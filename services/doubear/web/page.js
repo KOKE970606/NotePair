@@ -1,5 +1,4 @@
-// DouBear M4：五个状态（未上班 / 上班中 / 搬运 / 已下班 / 加班）+ 仓库入口。
-// 全部仍是占位：小镇是两个色块，熊是字，贴纸是虚线胶囊。素材在 M5 换。
+// DouBear M5：小镇贴图、五姿态、图片拖入/绕排/相框、搬运过渡。
 const $ = (id) => document.getElementById(id);
 
 const dateEl = $('date');
@@ -10,20 +9,31 @@ const clockout = $('clockout');
 const overtime = $('overtime');
 const pendingNote = $('pendingNote');
 const countdownEl = $('countdown');
-const house = $('house');
+const bear = $('bear');
 const barn = $('barn');
 const scene = $('scene');
+const frames = $('frames');
 const history = $('history');
 const historyBody = $('historyBody');
 const statusEl = $('status');
+const dropHint = $('dropHint');
+
+const POSES = {
+  not_started: '/assets/art/town-v1/bear-start.png',
+  working: '/assets/art/town-v1/bear-pencil.png',
+  clockout_pending: '/assets/art/town-v1/bear-rest.png',
+  done: '/assets/art/town-v1/bear-rest.png',
+};
 
 const dateParam = new URLSearchParams(location.search).get('date');
+const q = () => (dateParam ? `?date=${encodeURIComponent(dateParam)}` : '');
 
 let state = null;
 let dirty = false;
 let saving = false;
 let saveTimer = 0;
 let tickTimer = 0;
+let selectedPhoto = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -41,40 +51,84 @@ async function api(path, body) {
     body: JSON.stringify(body),
   } : undefined);
   const data = await r.json().catch(() => ({}));
-  return { ok: r.ok, status: r.status, data };
+  return { ok: r.ok, data };
 }
 
-function grow() {
-  if (draft.hidden) return;
-  draft.style.height = 'auto';
-  draft.style.height = `${draft.scrollHeight}px`;
+/* ---------- 正文渲染：段落 + 浮动图片 ---------- */
+
+function parsePos(pos) {
+  const m = /p:(\d+);side:(left|right)/.exec(pos ?? '');
+  return { para: m ? Number(m[1]) : 0, side: m && m[2] === 'left' ? 'left' : 'right' };
 }
 
-function fmt(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const p = (n) => String(n).padStart(2, '0');
-  return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
+function photoEl(img) {
+  const { side } = parsePos(img.pos);
+  const span = document.createElement('span');
+  span.className = `photo ${side === 'left' ? 'photo--left' : ''} ${img.frame ? 'has-frame' : ''}`;
+  span.dataset.id = img.id;
+  span.contentEditable = 'false';
+
+  const pic = document.createElement('img');
+  pic.className = 'photo__img';
+  pic.src = assetUrl(img.asset);
+  pic.alt = '';
+  pic.draggable = false;
+  span.append(pic);
+
+  if (img.frame) {
+    const fr = document.createElement('img');
+    fr.className = 'photo__frame';
+    fr.src = `/assets/art/town-v1/frame-${img.frame}.png`;
+    fr.alt = '';
+    span.append(fr);
+  }
+
+  span.addEventListener('pointerdown', onPhotoDown);
+  span.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openFrames(span, img);
+  });
+  return span;
 }
 
-function msToMidnight() {
-  const n = new Date();
-  const next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 0, 0);
-  return next.getTime() - n.getTime();
+/** 思源里的资源路径是 assets/xxx.png，实际文件在 data/assets/ 下；页面服务直接代理。 */
+function assetUrl(asset) {
+  return `/asset/${encodeURIComponent(asset.replace(/^assets\//, ''))}`;
 }
 
-function startCountdown() {
-  stopCountdown();
-  const paint = () => {
-    countdownEl.textContent = `距离明天 ${fmt(msToMidnight())}`;
-  };
-  paint();
-  tickTimer = window.setInterval(paint, 1000);
+function renderDraft(text, images) {
+  const paras = (text ?? '').split(/\n{2,}/);
+  if (paras.length === 1 && paras[0].trim() === '') paras.length = 0;
+  if (paras.length === 0) paras.push('');
+
+  const byPara = new Map();
+  for (const im of images ?? []) {
+    const { para } = parsePos(im.pos);
+    const i = Math.min(para, paras.length - 1);
+    if (!byPara.has(i)) byPara.set(i, []);
+    byPara.get(i).push(im);
+  }
+
+  draft.textContent = '';
+  paras.forEach((t, i) => {
+    const p = document.createElement('p');
+    // 段内的单换行要保留成换行，不能被 HTML 折叠
+    t.split('\n').forEach((line, j) => {
+      if (j > 0) p.append(document.createElement('br'));
+      p.append(document.createTextNode(line));
+    });
+    for (const im of byPara.get(i) ?? []) p.insertBefore(photoEl(im), p.firstChild);
+    draft.append(p);
+  });
 }
 
-function stopCountdown() {
-  if (tickTimer) window.clearInterval(tickTimer);
-  tickTimer = 0;
+function serialize() {
+  const ps = [...draft.querySelectorAll('p')];
+  return ps.map((p) => p.innerText.replace(/\u200b/g, '').replace(/\n+$/, '')).join('\n\n');
 }
+
+/* ---------- 状态 ---------- */
 
 function applyState(s) {
   state = s;
@@ -93,40 +147,37 @@ function applyState(s) {
   clockout.hidden = !s.canClockout;
   overtime.hidden = !s.canOvertime;
   pendingNote.hidden = phase !== 'clockout_pending';
+  bear.src = POSES[phase] ?? POSES.not_started;
 
   if (isWorking) {
-    if (!dirty) draft.value = s.draft ?? '';
-    grow();
+    if (!dirty) renderDraft(s.draft, s.images);
   }
   if (isResting) startCountdown();
   else stopCountdown();
+  hideFrames();
 }
 
 async function refresh() {
-  const q = dateParam ? `?date=${encodeURIComponent(dateParam)}` : '';
-  const { ok, data } = await api(`/api/day${q}`);
+  const { ok, data } = await api(`/api/day${q()}`);
   if (!ok) throw new Error(data.error ?? 'load failed');
+  dirty = false;
   applyState(data);
 }
 
-/** 页面开着过午夜时，服务端会自动收稿；这里定时对一下相位，变了就切过去。 */
 async function poll() {
-  const q = dateParam ? `?date=${encodeURIComponent(dateParam)}` : '';
   try {
-    const { ok, data } = await api(`/api/day${q}`);
+    const { ok, data } = await api(`/api/day${q()}`);
     if (!ok || !state) return;
     if (data.phase === state.phase && data.date === state.date) return;
-    dirty = false; // 服务端已按当时的稿子收过，别再回写
+    dirty = false;
     applyState(data);
     setStatus('状态更新了');
   } catch {
-    /* 网络抖动就算了，下次再对 */
+    /* 忽略抖动 */
   }
 }
-window.setInterval(poll, 15000);
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) void poll();
-});
+
+/* ---------- 保存 ---------- */
 
 function schedule() {
   dirty = true;
@@ -136,12 +187,13 @@ function schedule() {
 }
 
 async function flush() {
-  if (!dirty || saving || !draft || draft.hidden) return;
+  if (!dirty || saving || draft.hidden) return;
   saving = true;
   dirty = false;
   setStatus('保存中…', true);
   try {
-    const { ok, data } = await api('/api/day', { date: dateParam ?? undefined, text: draft.value });
+    const text = serialize();
+    const { ok, data } = await api('/api/day', { date: dateParam ?? undefined, text });
     if (!ok) throw new Error(data.error ?? 'save failed');
     setStatus('已保存');
   } catch (e) {
@@ -168,28 +220,23 @@ sticker.addEventListener('click', async () => {
   }
 });
 
-async function clockoutFlow() {
+clockout.addEventListener('click', async (e) => {
+  e.stopPropagation();
   clockout.disabled = true;
   try {
     await flush();
     const { ok, data } = await api('/api/action', { action: 'clockout', date: dateParam ?? undefined });
     if (!ok) throw new Error(data.error ?? 'clockout failed');
     scene.hidden = false;
-    await sleep(1150);
+    await sleep(1180);
     scene.hidden = true;
     applyState(data.state);
-  } catch (e) {
+  } catch (err) {
     scene.hidden = true;
-    setStatus(`没下成班：${e.message}`, true);
+    setStatus(`没下成班：${err.message}`, true);
   } finally {
     clockout.disabled = false;
   }
-}
-
-house.addEventListener('click', (e) => {
-  // 只有“下班”这块牌子（或上班中）才触发下班；看历史要点仓库
-  if (!state?.canClockout) return;
-  if (e.target.closest('.clockout') || state.canClockout) void clockoutFlow();
 });
 
 overtime.addEventListener('click', async () => {
@@ -203,6 +250,169 @@ overtime.addEventListener('click', async () => {
   } finally {
     overtime.disabled = false;
   }
+});
+
+/* ---------- 图片：拖入 / 挪位置 / 相框 ---------- */
+
+$('paper').addEventListener('dragover', (e) => {
+  if (!state || state.phase !== 'working') return;
+  e.preventDefault();
+  dropHint.hidden = false;
+});
+
+$('paper').addEventListener('dragleave', () => {
+  dropHint.hidden = true;
+});
+
+$('paper').addEventListener('drop', async (e) => {
+  dropHint.hidden = true;
+  if (!state || state.phase !== 'working') return;
+  const file = [...(e.dataTransfer?.files ?? [])].find((f) => f.type.startsWith('image/'));
+  if (!file) return;
+  e.preventDefault();
+
+  const sheetRect = $('sheet').getBoundingClientRect();
+  const para = paraAt(e.clientY);
+  const side = e.clientX < sheetRect.left + sheetRect.width / 2 ? 'left' : 'right';
+  const data = await fileToBase64(file);
+  setStatus('上传中…', true);
+  try {
+    const r = await api('/api/image', { date: dateParam ?? undefined, name: file.name, data, para, side });
+    if (!r.ok) throw new Error(r.data.error ?? 'upload failed');
+    await refresh();
+    setStatus('图放好了');
+  } catch (err) {
+    setStatus(`没放进去：${err.message}`, true);
+  }
+});
+
+function paraAt(y) {
+  const ps = [...draft.querySelectorAll('p')];
+  for (let i = 0; i < ps.length; i++) {
+    const r = ps[i].getBoundingClientRect();
+    if (y < r.bottom) return i;
+  }
+  return Math.max(0, ps.length - 1);
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result));
+    fr.onerror = () => reject(new Error('读文件失败'));
+    fr.readAsDataURL(file);
+  });
+}
+
+let dragInfo = null;
+
+function onPhotoDown(e) {
+  const span = e.currentTarget;
+  if (!state || state.phase !== 'working') return;
+  e.preventDefault();
+  e.stopPropagation();
+  span.setPointerCapture?.(e.pointerId);
+  dragInfo = {
+    span,
+    startX: e.clientX,
+    startY: e.clientY,
+    moved: false,
+    base: span.getBoundingClientRect(),
+  };
+  span.addEventListener('pointermove', onPhotoMove);
+  span.addEventListener('pointerup', onPhotoUp, { once: true });
+}
+
+function onPhotoMove(e) {
+  if (!dragInfo) return;
+  const dx = e.clientX - dragInfo.startX;
+  const dy = e.clientY - dragInfo.startY;
+  if (!dragInfo.moved && Math.hypot(dx, dy) > 6) {
+    dragInfo.moved = true;
+    dragInfo.span.classList.add('is-dragging');
+  }
+  if (dragInfo.moved) {
+    dragInfo.span.style.transform = `translate(${dx}px, ${dy}px)`;
+  }
+}
+
+async function onPhotoUp(e) {
+  if (!dragInfo) return;
+  const { span, moved } = dragInfo;
+  span.removeEventListener('pointermove', onPhotoMove);
+  span.style.transform = '';
+  span.classList.remove('is-dragging');
+  dragInfo = null;
+  if (!moved) return;
+
+  const para = paraAt(e.clientY);
+  const sheetRect = $('sheet').getBoundingClientRect();
+  const side = e.clientX < sheetRect.left + sheetRect.width / 2 ? 'left' : 'right';
+  try {
+    const { ok, data } = await api('/api/image/place', {
+      id: span.dataset.id,
+      pos: `p:${para};side:${side}`,
+    });
+    if (!ok) throw new Error(data.error ?? 'move failed');
+    await refresh();
+    setStatus('挪好了');
+  } catch (err) {
+    setStatus(`没挪成：${err.message}`, true);
+  }
+}
+
+function openFrames(span, img) {
+  selectedPhoto = img;
+  const r = span.getBoundingClientRect();
+  frames.hidden = false;
+  const w = frames.offsetWidth || 260;
+  frames.style.left = `${Math.min(window.innerWidth - w - 12, Math.max(12, r.left))}px`;
+  frames.style.top = `${Math.min(window.innerHeight - 90, r.bottom + 8)}px`;
+}
+
+function hideFrames() {
+  frames.hidden = true;
+  selectedPhoto = null;
+}
+
+frames.addEventListener('click', async (e) => {
+  if (!selectedPhoto) return;
+
+  // 删掉这一张：删的是文档里的图片块
+  if (e.target.closest('button[data-act="delete"]')) {
+    try {
+      const { ok, data } = await api('/api/image/delete', { id: selectedPhoto.id });
+      if (!ok) throw new Error(data.error ?? 'delete failed');
+      hideFrames();
+      await refresh();
+      setStatus('这张删掉了');
+    } catch (err) {
+      setStatus(`没删成：${err.message}`, true);
+    }
+    return;
+  }
+
+  const btn = e.target.closest('button[data-frame]');
+  if (!btn) return;
+  const frame = btn.dataset.frame;
+  const { para, side } = parsePos(selectedPhoto.pos);
+  try {
+    const { ok, data } = await api('/api/image/place', {
+      id: selectedPhoto.id,
+      pos: `p:${para};side:${side}`,
+      frame,
+    });
+    if (!ok) throw new Error(data.error ?? 'frame failed');
+    hideFrames();
+    await refresh();
+    setStatus('换好了');
+  } catch (err) {
+    setStatus(`没换成：${err.message}`, true);
+  }
+});
+
+document.addEventListener('pointerdown', (e) => {
+  if (!frames.hidden && !frames.contains(e.target) && !e.target.closest('.photo')) hideFrames();
 });
 
 /* ---------- 仓库 ---------- */
@@ -233,7 +443,7 @@ async function openHistory() {
 async function openCard(date) {
   const { ok, data } = await api(`/api/history/card?date=${encodeURIComponent(date)}`);
   if (!ok) {
-    historyBody.innerHTML = `<div class="history__empty">没有这一天的卡片</div>`;
+    historyBody.innerHTML = '<div class="history__empty">没有这一天的卡片</div>';
     return;
   }
   historyBody.innerHTML = `
@@ -258,22 +468,22 @@ history.addEventListener('click', (e) => {
   if (e.target === history) history.hidden = true;
 });
 
-/* ---------- 输入 ---------- */
+/* ---------- 输入 / 计时 ---------- */
 
 draft.addEventListener('input', () => {
-  grow();
   schedule();
 });
 draft.addEventListener('blur', flush);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) void flush();
+  else void poll();
 });
 window.addEventListener('beforeunload', () => {
   if (!dirty || draft.hidden) return;
   navigator.sendBeacon?.(
     '/api/day',
-    new Blob([JSON.stringify({ date: dateParam ?? undefined, text: draft.value })], { type: 'application/json' }),
+    new Blob([JSON.stringify({ date: dateParam ?? undefined, text: serialize() })], { type: 'application/json' }),
   );
 });
 window.addEventListener('keydown', (e) => {
@@ -281,12 +491,38 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     void flush();
   }
-  if (e.key === 'Escape') history.hidden = true;
+  if (e.key === 'Escape') {
+    history.hidden = true;
+    hideFrames();
+  }
 });
 
-refresh()
-  .then(() => {
-    // 截图/调试用：?panel=history 直接把仓库打开
-    if (new URLSearchParams(location.search).get('panel') === 'history') void openHistory();
-  })
-  .catch((e) => setStatus(`载入失败：${e.message}`, true));
+function fmt(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
+}
+
+function msToMidnight() {
+  const n = new Date();
+  const next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 0, 0);
+  return next.getTime() - n.getTime();
+}
+
+function startCountdown() {
+  stopCountdown();
+  const paint = () => {
+    countdownEl.textContent = `距离明天 ${fmt(msToMidnight())}`;
+  };
+  paint();
+  tickTimer = window.setInterval(paint, 1000);
+}
+
+function stopCountdown() {
+  if (tickTimer) window.clearInterval(tickTimer);
+  tickTimer = 0;
+}
+
+window.setInterval(poll, 15000);
+
+refresh().catch((e) => setStatus(`载入失败：${e.message}`, true));

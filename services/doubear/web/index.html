@@ -4,22 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>DouBear · 今天</title>
-    <link rel="stylesheet" href="/web/page.css?v=8" />
+    <link rel="stylesheet" href="/web/page.css?v=15" />
   </head>
   <body data-state="loading">
-    <!-- 小镇：M4 仍是占位。两个可点区：小屋（下班）、仓库（历史） -->
+    <!-- 小镇：两张底图淡入淡出；熊是独立透明层；仓库门就是仓库那块热区 -->
     <header id="town">
-      <div class="town__bg" aria-hidden="true"></div>
-
-      <button class="zone zone--house" id="house" type="button" aria-label="工作小屋">
-        <span class="zone__shape zone__shape--house" aria-hidden="true"></span>
-        <span class="zone__label">工作小屋</span>
-        <span class="clockout" id="clockout" hidden>下班</span>
-      </button>
-
-      <button class="zone zone--barn" id="barn" type="button" aria-label="仓库，查看历史">
-        <span class="zone__shape zone__shape--barn" aria-hidden="true"></span>
-        <span class="zone__label">仓库</span>
+      <img class="town__img" id="townClosed" src="/assets/art/town-v1/town-closed.png" alt="" draggable="false" />
+      <img class="town__img town__img--open" id="townOpen" src="/assets/art/town-v1/town-barn-open.png" alt="" draggable="false" />
+      <img class="bear" id="bear" src="/assets/art/town-v1/bear-start.png" alt="" draggable="false" />
+      <button class="barn" id="barn" type="button" aria-label="仓库，查看历史"></button>
+      <button class="clockout" id="clockout" type="button" aria-label="下班" hidden>
+        <img src="/assets/art/town-v1/clockout-sign.png" alt="下班" draggable="false" />
       </button>
     </header>
 
@@ -28,29 +23,29 @@
       <div id="sheet">
         <div class="date" id="date">&nbsp;</div>
 
-        <!-- A 未上班：一枚可点的占位贴纸 -->
+        <!-- A 未上班：一枚可点的贴纸 -->
         <button class="sticker" id="startSticker" type="button" hidden>
           <span class="sticker__house" aria-hidden="true"></span>
           <span class="sticker__bear" aria-hidden="true">熊</span>
           <span class="sticker__text">一起上班吧</span>
         </button>
 
-        <!-- B / E 上班中：正文 -->
-        <textarea
+        <!-- B / E 上班中：正文（可编辑，图片浮动，文字自然绕开） -->
+        <div
           id="draft"
+          class="draft"
+          contenteditable="true"
           spellcheck="false"
-          autocomplete="off"
-          placeholder="今天想做："
+          role="textbox"
+          aria-multiline="true"
           aria-label="今天的正文"
+          data-placeholder="今天想做："
           hidden
-        ></textarea>
+        ></div>
 
-        <!-- D 已下班：留白 + 休息 + 倒计时 + 加班 -->
+        <!-- D 已下班 -->
         <section class="rest" id="rest" hidden>
-          <div class="rest__sticker" aria-hidden="true">
-            <span class="rest__house"></span>
-            <span class="rest__bear">z z</span>
-          </div>
+          <img class="rest__bear" src="/assets/art/town-v1/bear-rest.png" alt="" draggable="false" />
           <p class="rest__hint">休息吧，明天再活力满满地上班</p>
           <p class="rest__count" id="countdown">距离明天 00:00:00</p>
           <p class="rest__pending" id="pendingNote" hidden>总结待完成，明天再看</p>
@@ -59,13 +54,23 @@
       </div>
     </main>
 
-    <!-- C 搬运：占位过渡 -->
+    <!-- 相框选择：点图才出现，选完收起 -->
+    <div class="frames" id="frames" hidden>
+      <button type="button" data-frame="sage-tape"><img src="/assets/art/town-v1/frame-sage-tape.png" alt="" /></button>
+      <button type="button" data-frame="daisy"><img src="/assets/art/town-v1/frame-daisy.png" alt="" /></button>
+      <button type="button" data-frame="terracotta-tape"><img src="/assets/art/town-v1/frame-terracotta-tape.png" alt="" /></button>
+      <button type="button" data-frame=""><span>去掉</span></button>
+      <button type="button" class="frames__del" data-act="delete"><span>删掉这张</span></button>
+    </div>
+
+    <!-- C 搬运：熊抱卡走向仓库 -->
     <div class="scene" id="scene" hidden>
-      <div class="scene__card" id="sceneCard"></div>
+      <img class="scene__town" src="/assets/art/town-v1/town-barn-open.png" alt="" />
+      <img class="scene__bear" src="/assets/art/town-v1/bear-carry-card.png" alt="" />
       <p class="scene__text">搬去仓库…</p>
     </div>
 
-    <!-- 仓库：只有点开才出现历史 -->
+    <!-- 仓库 -->
     <div class="history" id="history" hidden>
       <div class="history__panel" role="dialog" aria-label="历史日记">
         <div class="history__head">
@@ -77,7 +82,8 @@
     </div>
 
     <div id="status" role="status" aria-live="polite"></div>
+    <div id="dropHint" hidden>松手，图片放进纸页</div>
 
-    <script src="/web/page.js?v=8" type="module"></script>
+    <script src="/web/page.js?v=15" type="module"></script>
   </body>
 </html>

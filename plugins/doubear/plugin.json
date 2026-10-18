@@ -1,0 +1,24 @@
+{
+  "name": "doubear",
+  "author": "DouBear",
+  "url": "https://github.com/BearDouDou/doubear",
+  "version": "0.1.0",
+  "minAppVersion": "3.0.0",
+  "frontends": ["desktop", "desktop-window", "browser-desktop", "mobile", "browser-mobile"],
+  "displayName": {
+    "default": "DouBear",
+    "zh_CN": "豆豆熊"
+  },
+  "description": {
+    "default": "只负责开门的插件：一键打开豆豆熊小镇页面。",
+    "zh_CN": "只负责开门的插件：一键打开豆豆熊小镇页面。"
+  },
+  "readme": {
+    "default": "README.md",
+    "zh_CN": "README_zh_CN.md"
+  },
+  "funding": {
+    "custom": []
+  },
+  "keywords": ["diary", "journal"]
+}

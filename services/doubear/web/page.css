@@ -6,7 +6,6 @@
   font-display: swap;
 }
 
-/* hidden 必须压过组件自己的 display，否则贴纸和正文会一起露出来 */
 [hidden] {
   display: none !important;
 }
@@ -26,98 +25,92 @@ body {
   font-family: 'LXGW WenKai Lite', 'Microsoft YaHei', sans-serif;
 }
 
-/* ---------- 小镇（占位）---------- */
+/* ---------- 小镇：等比缩放，底对齐 ---------- */
 #town {
-  flex: 0 0 34vh;
-  min-height: 220px;
   position: relative;
-  background: linear-gradient(#eef4e2, #e4eed6);
-  border-bottom: 1px dashed rgba(120, 100, 80, 0.22);
+  flex: 0 0 auto;
+  /* 宽度决定高度（3:2 原图），最多占 46vh；窄屏不会把小镇压扁 */
+  height: min(46vh, 66.67vw);
+  min-height: 180px;
+  overflow: hidden;
+  background: #eef4e2;
 }
 
-.town__bg {
+.town__img {
   position: absolute;
-  inset: 0;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: bottom;
+  display: block;
+  transition: opacity 0.55s ease;
+  user-select: none;
 }
 
-.zone {
+.town__img--open {
+  opacity: 0;
+}
+
+body[data-state='done'] .town__img--open,
+body[data-state='clockout_pending'] .town__img--open {
+  opacity: 1;
+}
+
+/* 熊：独立透明层，只占小镇高度的约 16%，不跟小屋一样大 */
+.bear {
   position: absolute;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  left: 48%;
+  bottom: 5%;
+  height: 18%;
+  width: auto;
+  transition: height 0.2s ease, transform 0.2s ease;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* 仓库热区：盖在底图的仓库上 */
+.barn {
+  position: absolute;
+  left: 5%;
+  top: 30%;
+  width: 24%;
+  height: 46%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 10px;
+}
+
+.barn:focus-visible,
+.clockout:focus-visible {
+  outline: 2px solid #b08968;
+  outline-offset: 3px;
+}
+
+/* 下班牌：宽度约等于小屋，牌子和门口同一块可点区域 */
+.clockout {
+  position: absolute;
+  left: 66%;
+  top: 39%;
+  width: 19%;
   padding: 0;
   border: 0;
   background: transparent;
-  color: #6b7a58;
-  font: inherit;
   cursor: pointer;
+  filter: drop-shadow(0 3px 6px rgba(90, 70, 50, 0.18));
 }
 
-.zone:focus-visible {
-  outline: 2px solid #b08968;
-  outline-offset: 6px;
-  border-radius: 12px;
-}
-
-.zone--barn {
-  left: 8%;
-  top: 26%;
-}
-
-.zone--house {
-  right: 10%;
-  top: 30%;
-}
-
-.zone__shape {
+.clockout img {
+  width: 100%;
+  height: auto;
   display: block;
-  width: 92px;
-  height: 62px;
-  border-radius: 4px;
-  background: #d9c3a6;
-  box-shadow: inset 0 -6px 0 rgba(0, 0, 0, 0.06);
 }
 
-.zone__shape--house {
-  background: #e7d6bd;
-  width: 104px;
-}
-
-.zone__shape--barn {
-  background: #cbb193;
-}
-
-.zone__label {
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  color: #8b9a76;
-}
-
-/* 下班入口：挂在小屋那一带，只在上中班出现 */
-.clockout {
-  position: absolute;
-  left: 50%;
-  top: 74px;
-  transform: translateX(-50%);
-  padding: 6px 16px;
-  border-radius: 10px;
-  background: #f3e2c7;
-  border: 1px solid #d8bd94;
-  color: #7a5a3c;
-  font-size: 15px;
-  letter-spacing: 0.12em;
-  white-space: nowrap;
-  box-shadow: 0 2px 0 rgba(120, 96, 68, 0.18);
-}
-
-/* 上班中：牌子顶掉小屋标签，别叠在一起 */
-body[data-state='working'] .zone--house .zone__label {
-  display: none;
-}
-
-.zone--house:hover .clockout {
-  background: #f8ead2;
+.clockout:hover {
+  transform: translateY(-2px);
 }
 
 /* ---------- 纸页 ---------- */
@@ -136,7 +129,7 @@ body[data-state='working'] .zone--house .zone__label {
   max-width: 760px;
   min-height: 100%;
   margin: 0 auto;
-  /* 顶部必须是 56（底纹行高）的整数倍，否则字相对横线偏半行 */
+  /* 顶部必须是 56（底纹行高）的整数倍 */
   padding: 0 clamp(20px, 7vw, 64px) 45vh;
   background-color: #fbf8ef;
   background-image: url('/assets/art/town-v1/journal-paper-rule-tile.svg');
@@ -152,31 +145,121 @@ body[data-state='working'] .zone--house .zone__label {
   user-select: none;
 }
 
-#draft {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
+/* 正文：段落 = 一行行的横线；图片 float 在段首，文字自然绕开 */
+.draft {
   min-height: 62vh;
-  padding: 0;
-  border: 0;
   outline: 0;
-  resize: none;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  background: transparent;
-  color: #5b4636;
-  font: inherit;
   font-size: 19px;
   line-height: 56px;
+  color: #5b4636;
   caret-color: #b08968;
+  overflow-wrap: anywhere;
 }
 
-#draft::placeholder {
+.draft:empty::before {
+  content: attr(data-placeholder);
   color: #b9a894;
 }
 
-/* A 未上班：一枚可点的贴纸，不是矩形按钮 */
+.draft p {
+  margin: 0;
+  min-height: 56px;
+}
+
+/* 图片：浮在段落里，文字绕排 */
+.photo {
+  position: relative;
+  display: inline-block;
+  width: 32%;
+  max-width: 220px;
+  margin: 4px 0 4px 14px;
+  float: right;
+}
+
+.photo--left {
+  float: left;
+  margin: 4px 14px 4px 0;
+}
+
+.photo__img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 3px;
+}
+
+.photo__frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: 124%;
+  width: auto;
+  max-width: none;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  object-fit: contain; /* 保持框自己的比例，不拉伸 */
+}
+
+
+/*
+ * 套了相框：浮动盒就是“框的外沿”，文字让开框，不会钻到框下面。
+ * 照片按框的透明中心（宽 69%、高 53%）裁进框心，框用自己的 1448:1086 比例，不拉伸。
+ */
+.photo.has-frame {
+  width: 44%;
+  max-width: 290px;
+  aspect-ratio: 1448 / 1086;
+  margin: 10px 0 10px 20px;
+}
+
+.photo.has-frame.photo--left {
+  margin: 10px 20px 10px 0;
+}
+
+.photo.has-frame .photo__img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 69%;
+  height: 53%;
+  transform: translate(-50%, -50%);
+  object-fit: cover;
+  border-radius: 2px;
+}
+
+.photo.has-frame .photo__frame {
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  transform: none;
+  object-fit: fill; /* 容器已经是框自己的比例，填满不会变形 */
+}
+
+.photo::after {
+  content: '拖我换位置';
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 252, 244, 0.82);
+  color: #8a6f52;
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.photo:hover::after {
+  opacity: 1;
+}
+
+.photo.is-dragging {
+  opacity: 0.55;
+}
+
+/* ---------- A 未上班 ---------- */
 .sticker {
   display: block;
   margin: 10vh auto 0;
@@ -195,11 +278,6 @@ body[data-state='working'] .zone--house .zone__label {
 .sticker:hover {
   transform: translateY(-2px) scale(1.02);
   box-shadow: 0 6px 16px rgba(140, 110, 80, 0.12);
-}
-
-.sticker:focus-visible {
-  outline: 2px solid #b08968;
-  outline-offset: 4px;
 }
 
 .sticker__house {
@@ -226,37 +304,21 @@ body[data-state='working'] .zone--house .zone__label {
   vertical-align: middle;
 }
 
-/* D 已下班：留白、休息贴纸、倒计时、加班 */
+/* ---------- D 已下班 ---------- */
 .rest {
-  margin: 8vh auto 0;
+  margin: 7vh auto 0;
   text-align: center;
 }
 
-.rest__sticker {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 22px;
-  border-radius: 999px;
-  background: rgba(255, 252, 244, 0.8);
-  border: 2px dashed #d8c8b2;
-}
-
-.rest__house {
-  width: 34px;
-  height: 24px;
-  border-radius: 3px;
-  background: #e7d6bd;
-}
-
 .rest__bear {
-  font-size: 15px;
-  color: #a08a6e;
-  letter-spacing: 0.2em;
+  height: 120px;
+  width: auto;
+  display: inline-block;
+  user-select: none;
 }
 
 .rest__hint {
-  margin: 14px 0 0;
+  margin: 12px 0 0;
   font-size: 15px;
   color: #8a7458;
 }
@@ -274,7 +336,6 @@ body[data-state='working'] .zone--house .zone__label {
   color: #b09a7c;
 }
 
-/* 加班：在休息贴纸正下方 */
 .rest__ot {
   display: inline-block;
   margin-top: 18px;
@@ -293,57 +354,120 @@ body[data-state='working'] .zone--house .zone__label {
   background: #f7efdf;
 }
 
-/* C 搬运：占位过渡 */
-.scene {
+/* ---------- 相框气泡 ---------- */
+.frames {
   position: fixed;
-  inset: 0;
-  z-index: 20;
-  background: rgba(251, 248, 239, 0.72);
+  z-index: 40;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #fdf9f0;
+  border: 1px solid #e2d3bd;
+  box-shadow: 0 10px 24px rgba(80, 60, 40, 0.18);
+}
+
+.frames button {
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  border: 1px solid #eadcc7;
+  border-radius: 8px;
+  background: #fffdf8;
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-direction: column;
-  gap: 14px;
+}
+
+.frames button img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.frames button span {
+  font-size: 12px;
+  color: #8a6f52;
+}
+
+.frames button:hover {
+  border-color: #cbb193;
+}
+
+.frames__del {
+  border-color: #e6c9c0 !important;
+}
+
+.frames__del span {
+  color: #a4553f;
+  line-height: 1.2;
+  padding: 0 2px;
+}
+
+/* ---------- C 搬运 ---------- */
+.scene {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  background: #eef4e2;
 }
 
 .scene[hidden] {
   display: none;
 }
 
-.scene__card {
-  width: 54px;
-  height: 38px;
-  border-radius: 6px;
-  background: #f2e6d2;
-  border: 1px solid #d9c3a6;
-  animation: carry 1.1s ease-in-out forwards;
+.scene__town {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: auto;
+  opacity: 0.9;
+}
+
+.scene__bear {
+  position: absolute;
+  bottom: 8%;
+  height: 18%;
+  width: auto;
+  animation: carry 1.15s ease-in-out forwards;
 }
 
 .scene__text {
+  position: absolute;
+  left: 50%;
+  bottom: 22%;
+  transform: translateX(-50%);
   font-size: 14px;
-  color: #8a7458;
+  color: #7a5f45;
   letter-spacing: 0.1em;
+  background: rgba(255, 252, 244, 0.8);
+  padding: 4px 12px;
+  border-radius: 999px;
 }
 
 @keyframes carry {
   0% {
-    transform: translate(40vw, 12vh) scale(1);
-    opacity: 1;
+    left: 62%;
+    transform: scale(1);
   }
   70% {
-    opacity: 1;
+    left: 18%;
+    transform: scale(0.92);
   }
   100% {
-    transform: translate(-34vw, -4vh) scale(0.7);
-    opacity: 0.4;
+    left: 10%;
+    transform: scale(0.8);
+    opacity: 0.35;
   }
 }
 
-/* 仓库 */
+/* ---------- 仓库 ---------- */
 .history {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: 50;
   background: rgba(60, 48, 38, 0.35);
   display: flex;
   align-items: center;
@@ -443,7 +567,17 @@ body[data-state='working'] .zone--house .zone__label {
   cursor: pointer;
 }
 
-/* 保存状态 */
+/* ---------- 拖放提示 / 状态 ---------- */
+#dropHint {
+  position: fixed;
+  inset: auto 0 24px;
+  z-index: 60;
+  text-align: center;
+  font-size: 14px;
+  color: #7a5f45;
+  pointer-events: none;
+}
+
 #status {
   position: fixed;
   right: 14px;

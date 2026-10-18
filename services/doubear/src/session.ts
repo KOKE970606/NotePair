@@ -59,9 +59,29 @@ export class SessionService {
       };
     }
     await this.day.setPhase(doc.id, 'working');
+    await this.writeOpening(doc.id, now);
     const session = await this.resolver.saveFromDoc(doc.id);
     await this.log.append('work.start', { docId: doc.id, date: session.date });
     return { session, recovered };
+  }
+
+  /**
+   * 上班开场：只在第一次上班时往原稿开头写一次三段（TODO / 嘱咐 / 提醒），全部可编辑。
+   * 没有模型就不编句子：只写小标题；昨天的待续项原文放进嘱咐。
+   */
+  private async writeOpening(docId: string, now: Date): Promise<void> {
+    const attrs = await this.day.getAttrsSafe(docId);
+    if (attrs['custom-doubear-opened']) return;
+
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0, 0);
+    const yDoc = await this.day.findDay(yesterday);
+    const carry = yDoc ? await this.day.cardCarry(yDoc.id) : '';
+
+    const opening = ['今天想做：', carry ? `嘱咐：${carry}` : '嘱咐：', '提醒：'].join('\n\n');
+    const existing = (await this.day.readDraft(docId))?.markdown ?? '';
+    const text = existing.trim() ? `${opening}\n\n${existing}` : opening;
+    await this.day.saveDraft(docId, text);
+    await this.day.su.setAttrs(docId, { 'custom-doubear-opened': '1' });
   }
 
   /** 指定某一天上班（页面 ?date= 用）；非今天不走午夜补算，也不动今天的会话指针。 */

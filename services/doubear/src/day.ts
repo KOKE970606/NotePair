@@ -177,27 +177,50 @@ export class DayService {
     return kids.filter((k) => k.type === 'h' && (k.content ?? '').includes(CARD_TITLE)).length;
   }
 
-  /** 图片：引用 + 位置（位置记在块属性上，重启后仍可读回）。 */
+  /**
+   * 图片：引用 + 位置（位置记在块属性上，重启后仍可读回）。
+   * pos 形如 "p:2;side:right"：放在第 2 段旁边、靠右。
+   */
   async addImage(
     docId: string,
     assetPath: string,
-    opts: { afterBlockId?: string; order?: number } = {},
+    opts: { para?: number; side?: 'left' | 'right'; order?: number } = {},
   ): Promise<{ id: string; pos: string; order: number }> {
     const kids = await this.children(docId);
     const last = kids.filter((k) => k.type !== 'd').at(-1)?.id;
-    const after = opts.afterBlockId ?? last;
-    const alt = 'image';
-    const md = `![${alt}](${assetPath})`;
-    const id = after ? await this.su.insertAfter(after, md) : await this.su.append(docId, md);
-    const pos = `after:${after ?? 'doc'}`;
+    const md = `![image](${assetPath})`;
+    const id = last ? await this.su.insertAfter(last, md) : await this.su.append(docId, md);
+    const pos = `p:${opts.para ?? 0};side:${opts.side ?? 'right'}`;
     const order = opts.order ?? kids.length + 1;
-    await this.su.setAttrs(id, { [A.pos]: pos, [A.order]: String(order) });
+    // 只写属性，不用 updateBlock 改这个块（会清掉自定义属性）
+    await this.su.setAttrs(id, { [A.pos]: pos, [A.order]: String(order), 'custom-doubear-alt': assetPath });
     return { id, pos, order };
   }
 
-  async imagePlacements(docId: string): Promise<Array<{ id: string; pos: string; order: number; asset: string }>> {
+  /** 挪位置/换相框：只改属性，绝不 updateBlock 这张图。 */
+  async setImagePlacement(blockId: string, pos: string, frame?: string): Promise<void> {
+    const attrs: Record<string, string> = { [A.pos]: pos };
+    if (frame !== undefined) attrs['custom-doubear-frame'] = frame;
+    await this.su.setAttrs(blockId, attrs);
+  }
+
+  /** 读某一天卡片的“待续项”原文；没有就返回空串。 */
+  async cardCarry(docId: string): Promise<string> {
+    const attrs = await this.su.getAttrs(docId);
+    const id = attrs['custom-doubear-card-carry'];
+    if (!id) return '';
+    try {
+      return stripIdLine(await this.su.kramdown(id)).trim();
+    } catch {
+      return '';
+    }
+  }
+
+  async imagePlacements(
+    docId: string,
+  ): Promise<Array<{ id: string; pos: string; order: number; asset: string; frame: string }>> {
     const kids = await this.children(docId);
-    const out: Array<{ id: string; pos: string; order: number; asset: string }> = [];
+    const out: Array<{ id: string; pos: string; order: number; asset: string; frame: string }> = [];
     for (const k of kids) {
       if (k.type !== 'p') continue;
       const md = k.markdown ?? '';
@@ -205,7 +228,13 @@ export class DayService {
       const attrs = await this.su.getAttrs(k.id);
       if (!attrs[A.pos]) continue;
       const m = md.match(/!\[[^\]]*\]\(([^)]+)\)/);
-      out.push({ id: k.id, pos: attrs[A.pos], order: Number(attrs[A.order] ?? '0'), asset: m?.[1] ?? '' });
+      out.push({
+        id: k.id,
+        pos: attrs[A.pos],
+        order: Number(attrs[A.order] ?? '0'),
+        asset: m?.[1] ?? '',
+        frame: attrs['custom-doubear-frame'] ?? '',
+      });
     }
     return out;
   }

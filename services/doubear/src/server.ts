@@ -72,6 +72,7 @@ async function stateOf(d: Date) {
       canClockout: false,
       canOvertime: false,
       isToday: key === today,
+      images: [] as Array<{ id: string; pos: string; order: number; asset: string; frame: string }>,
     };
   }
   const attrs = await day.getAttrsSafe(docId);
@@ -87,6 +88,7 @@ async function stateOf(d: Date) {
     canClockout: phase === 'working' && isToday,
     canOvertime: (phase === 'done' || phase === 'clockout_pending') && isToday,
     isToday,
+    images: await day.imagePlacements(docId),
   };
 }
 
@@ -174,6 +176,12 @@ const server = createServer(async (req, res) => {
     if (p.startsWith('/web/')) return await sendFile(res, WEB, p.slice('/web/'.length));
     if (p.startsWith('/assets/')) return await sendFile(res, ASSETS, p.slice('/assets/'.length));
 
+    // 日记里的图片：只读地代理工作空间的 data/assets，图片真相仍在思源
+    if (p.startsWith('/asset/')) {
+      const name = decodeURIComponent(p.slice('/asset/'.length));
+      return await sendFile(res, join(root, 'siyuan', 'data', 'assets'), name);
+    }
+
     if (p === '/api/day' && req.method === 'GET') {
       return json(res, 200, await stateOf(parseDate(url.searchParams.get('date'))));
     }
@@ -222,6 +230,54 @@ const server = createServer(async (req, res) => {
     if (p === '/api/history/card' && req.method === 'GET') {
       const card = await historyCard(url.searchParams.get('date') ?? '');
       return card ? json(res, 200, card) : json(res, 404, { error: '没有这一天的卡片' });
+    }
+
+    if (p === '/api/image' && req.method === 'POST') {
+      const body = await readBody(req);
+      const d = parseDate(typeof body.date === 'string' ? body.date : null);
+      const doc = await day.ensureDay(d);
+      if ((await day.getPhase(doc.id)) === 'done') return json(res, 409, { error: '今天已归档，只读' });
+      const b64 = String(body.data ?? '').replace(/^data:[^,]+,/, '');
+      const name = String(body.name ?? 'image.png').replace(/[^\w.\-]/g, '_') || 'image.png';
+      const { mkdir, writeFile, rm } = await import('node:fs/promises');
+      const tmpDir = join(root, 'state', `upload-${Date.now()}`);
+      await mkdir(tmpDir, { recursive: true });
+      // 用原名落临时文件，思源会拿它当资源名
+      const tmp = join(tmpDir, name);
+      await writeFile(tmp, Buffer.from(b64, 'base64'));
+      try {
+        const asset = await su.uploadAsset(tmp);
+        const placed = await day.addImage(doc.id, asset, {
+          para: Number(body.para ?? 0),
+          side: body.side === 'left' ? 'left' : 'right',
+        });
+        await log.append('image.add', { docId: doc.id, date: dateKey(d), asset, pos: placed.pos });
+        return json(res, 200, { ok: true, asset, ...placed });
+      } finally {
+        await rm(tmpDir, { recursive: true, force: true });
+      }
+    }
+
+    if (p === '/api/image/place' && req.method === 'POST') {
+      const body = await readBody(req);
+      const id = String(body.id ?? '');
+      if (!id) return json(res, 400, { error: 'missing id' });
+      await day.setImagePlacement(
+        id,
+        String(body.pos ?? 'p:0;side:right'),
+        body.frame === undefined ? undefined : String(body.frame),
+      );
+      return json(res, 200, { ok: true });
+    }
+
+    if (p === '/api/image/delete' && req.method === 'POST') {
+      const body = await readBody(req);
+      const id = String(body.id ?? '');
+      if (!id) return json(res, 400, { error: 'missing id' });
+      // 删的是文档里的图片块本身；不是 updateBlock 改图
+      await su.deleteBlock(id);
+      await log.append('image.add', { deleted: id, via: 'page' });
+      return json(res, 200, { ok: true });
     }
 
     return json(res, 404, { error: 'not found' });
