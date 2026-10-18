@@ -1,0 +1,212 @@
+import type { BlockRef, SiyuanClient } from './siyuan.ts';
+
+export type Phase = 'not_started' | 'working' | 'clocking_out' | 'clockout_pending' | 'done';
+
+export const CARD_TITLE = '今日归档';
+const A = {
+  date: 'custom-doubear-date',
+  phase: 'custom-doubear-phase',
+  draft: 'custom-doubear-draft',
+  card: 'custom-doubear-card',
+  cardSummary: 'custom-doubear-card-summary',
+  cardCarry: 'custom-doubear-card-carry',
+  cardVersion: 'custom-doubear-card-version',
+  pos: 'custom-doubear-pos',
+  order: 'custom-doubear-order',
+} as const;
+
+const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+export function dateKey(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function hpath(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `/${d.getFullYear()}/${p(d.getMonth() + 1)}/${dateKey(d)}`;
+}
+
+export function dateHeading(d: Date): string {
+  return `# ${d.getMonth() + 1}月${d.getDate()}日 ${WEEK[d.getDay()]}`;
+}
+
+export type DayDoc = { id: string; phase: Phase; date: string };
+
+/** 一天一篇日记；相位与卡片位置都写在当天文档的块属性里，删掉 .index 也能读出来。 */
+export class DayService {
+  su: SiyuanClient;
+  notebook: string;
+  constructor(su: SiyuanClient, notebook: string) {
+    this.su = su;
+    this.notebook = notebook;
+  }
+
+  async ensureDay(d: Date): Promise<DayDoc> {
+    const key = dateKey(d);
+    const path = hpath(d);
+    let ids = await this.su.idsByHPath(this.notebook, path);
+    let id = ids[0];
+    if (!id) {
+      id = await this.su.createDoc(this.notebook, path, `${dateHeading(d)}\n`);
+      await this.su.setAttrs(id, { [A.date]: key, [A.phase]: 'not_started' });
+    }
+    const attrs = await this.su.getAttrs(id);
+    if (attrs[A.date] !== key) await this.su.setAttrs(id, { [A.date]: key });
+    const phase = (attrs[A.phase] as Phase) ?? 'not_started';
+    return { id, phase, date: key };
+  }
+
+  async getPhase(docId: string): Promise<Phase> {
+    const attrs = await this.su.getAttrs(docId);
+    return (attrs[A.phase] as Phase) ?? 'not_started';
+  }
+
+  async setPhase(docId: string, phase: Phase): Promise<void> {
+    await this.su.setAttrs(docId, { [A.phase]: phase });
+  }
+
+  async children(docId: string): Promise<BlockRef[]> {
+    return this.su.children(docId);
+  }
+
+  getAttrsSafe(docId: string): Promise<Record<string, string>> {
+    return this.su.getAttrs(docId);
+  }
+
+  /**
+   * 原稿：一个正文块。没有就建，有就改；从不删除。
+   * 注意：思源 updateBlock 会清掉该块的自定义属性（已实测），所以原稿块 id 记在**文档**属性上。
+   */
+  async saveDraft(docId: string, markdown: string): Promise<string> {
+    const docAttrs = await this.su.getAttrs(docId);
+    const known = docAttrs[A.draft];
+    if (known) {
+      try {
+        await this.su.update(known, markdown);
+        await this.su.setAttrs(known, { [A.draft]: known });
+        return known;
+      } catch {
+        // 块被删掉了，按新建处理
+      }
+    }
+    const kids = await this.children(docId);
+    for (const k of kids) {
+      if (k.type !== 'p') continue;
+      const attrs = await this.su.getAttrs(k.id);
+      if (attrs[A.draft] && attrs[A.draft] !== '') {
+        await this.su.update(k.id, markdown);
+        await this.su.setAttrs(k.id, { [A.draft]: k.id });
+        await this.su.setAttrs(docId, { [A.draft]: k.id });
+        return k.id;
+      }
+    }
+    const id = await this.su.append(docId, markdown);
+    await this.su.setAttrs(id, { [A.draft]: id });
+    await this.su.setAttrs(docId, { [A.draft]: id });
+    return id;
+  }
+
+  async readDraft(docId: string): Promise<{ id: string; markdown: string } | null> {
+    const docAttrs = await this.su.getAttrs(docId);
+    const known = docAttrs[A.draft];
+    if (known) {
+      try {
+        const kd = await this.su.kramdown(known);
+        return { id: known, markdown: stripIdLine(kd) };
+      } catch {
+        // 往下走，按标记扫描
+      }
+    }
+    const kids = await this.children(docId);
+    for (const k of kids) {
+      if (k.type !== 'p') continue;
+      const attrs = await this.su.getAttrs(k.id);
+      if (attrs[A.draft]) {
+        const kd = await this.su.kramdown(k.id);
+        return { id: k.id, markdown: stripIdLine(kd) };
+      }
+    }
+    return null;
+  }
+
+  /** 卡片：标题「今日归档」+ 总结、待续项两段。返回是否新建。 */
+  async ensureCard(
+    docId: string,
+    parts: { summary: string; carry: string },
+  ): Promise<{ created: boolean; headingId: string }> {
+    const attrs = await this.su.getAttrs(docId);
+    const existing = attrs[A.card];
+    if (existing) {
+      try {
+        await this.su.kramdown(existing);
+        await this.su.update(attrs[A.cardSummary], parts.summary);
+        await this.su.update(attrs[A.cardCarry], parts.carry);
+        const v = Number(attrs[A.cardVersion] ?? '1') + 1;
+        await this.su.setAttrs(docId, { [A.cardVersion]: String(v) });
+        return { created: false, headingId: existing };
+      } catch {
+        // 卡片块被删掉了，按新建处理
+      }
+    }
+    const headingId = await this.su.append(docId, `## ${CARD_TITLE}`);
+    const summaryId = await this.su.insertAfter(headingId, parts.summary);
+    const carryId = await this.su.insertAfter(summaryId, parts.carry);
+    await this.su.setAttrs(docId, {
+      [A.card]: headingId,
+      [A.cardSummary]: summaryId,
+      [A.cardCarry]: carryId,
+      [A.cardVersion]: '1',
+    });
+    return { created: true, headingId };
+  }
+
+  /** 唯一性校验用：当天文档里标题为「今日归档」的块数。 */
+  async countCards(docId: string): Promise<number> {
+    const kids = await this.children(docId);
+    return kids.filter((k) => k.type === 'h' && (k.content ?? '').includes(CARD_TITLE)).length;
+  }
+
+  /** 图片：引用 + 位置（位置记在块属性上，重启后仍可读回）。 */
+  async addImage(
+    docId: string,
+    assetPath: string,
+    opts: { afterBlockId?: string; order?: number } = {},
+  ): Promise<{ id: string; pos: string; order: number }> {
+    const kids = await this.children(docId);
+    const last = kids.filter((k) => k.type !== 'd').at(-1)?.id;
+    const after = opts.afterBlockId ?? last;
+    const alt = 'image';
+    const md = `![${alt}](${assetPath})`;
+    const id = after ? await this.su.insertAfter(after, md) : await this.su.append(docId, md);
+    const pos = `after:${after ?? 'doc'}`;
+    const order = opts.order ?? kids.length + 1;
+    await this.su.setAttrs(id, { [A.pos]: pos, [A.order]: String(order) });
+    return { id, pos, order };
+  }
+
+  async imagePlacements(docId: string): Promise<Array<{ id: string; pos: string; order: number; asset: string }>> {
+    const kids = await this.children(docId);
+    const out: Array<{ id: string; pos: string; order: number; asset: string }> = [];
+    for (const k of kids) {
+      if (k.type !== 'p') continue;
+      const md = k.markdown ?? '';
+      if (!md.includes('![')) continue;
+      const attrs = await this.su.getAttrs(k.id);
+      if (!attrs[A.pos]) continue;
+      const m = md.match(/!\[[^\]]*\]\(([^)]+)\)/);
+      out.push({ id: k.id, pos: attrs[A.pos], order: Number(attrs[A.order] ?? '0'), asset: m?.[1] ?? '' });
+    }
+    return out;
+  }
+}
+
+export function stripIdLine(kramdown: string): string {
+  return kramdown
+    .split(/\r?\n/)
+    .filter((l) => !/^\{:\s*id=/.test(l.trim()))
+    .join('\n')
+    .trim();
+}
+
+export const ATTRS = A;

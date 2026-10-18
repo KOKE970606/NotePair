@@ -1,0 +1,14 @@
+{
+  "name": "doubear",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DouBear 服务层：经思源接口保住当天原稿、一天一张「今日归档」、图片引用与位置往返。",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "test": "node --test test/m1.test.ts",
+    "cli": "node src/cli.ts"
+  }
+}
