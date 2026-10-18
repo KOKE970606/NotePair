@@ -61,36 +61,89 @@ function parsePos(pos) {
   return { para: m ? Number(m[1]) : 0, side: m && m[2] === 'left' ? 'left' : 'right' };
 }
 
+const FRAME_ASPECT = 1448 / 1086; // 三张框同一张画布
+const SIZES = [70, 85, 100, 120, 140, 170];
+
 function photoEl(img) {
   const { side } = parsePos(img.pos);
   const span = document.createElement('span');
   span.className = `photo ${side === 'left' ? 'photo--left' : ''} ${img.frame ? 'has-frame' : ''}`;
   span.dataset.id = img.id;
+  span.dataset.frame = img.frame ?? '';
+  span.dataset.size = String(img.size ?? 100);
+  span.dataset.rot = String(img.rot ?? 0);
   span.contentEditable = 'false';
+
+  const rot = document.createElement('span');
+  rot.className = 'photo__rot';
 
   const pic = document.createElement('img');
   pic.className = 'photo__img';
   pic.src = assetUrl(img.asset);
   pic.alt = '';
   pic.draggable = false;
-  span.append(pic);
+  pic.addEventListener('load', () => layoutPhoto(span));
+  rot.append(pic);
 
   if (img.frame) {
     const fr = document.createElement('img');
     fr.className = 'photo__frame';
     fr.src = `/assets/art/town-v1/frame-${img.frame}.png`;
     fr.alt = '';
-    span.append(fr);
+    fr.draggable = false;
+    rot.append(fr);
   }
 
+  span.append(rot);
   span.addEventListener('pointerdown', onPhotoDown);
   span.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
     openFrames(span, img);
   });
+  requestAnimationFrame(() => layoutPhoto(span));
   return span;
 }
+
+/**
+ * 浮动盒 = 旋转后的外接矩形，所以文字让开的是“转完之后框的外沿”。
+ * 大小按档（SIZES），角度按 15° 递增；两者都存在块的属性上。
+ */
+function layoutPhoto(span) {
+  const rotBox = span.querySelector('.photo__rot');
+  if (!rotBox) return;
+  const framed = Boolean(span.dataset.frame);
+  const size = Number(span.dataset.size ?? 100);
+  const deg = Number(span.dataset.rot ?? 0);
+
+  const contentW = draft.clientWidth || 480;
+  const base = Math.min(240, contentW * 0.34);
+  const w = base * (size / 100);
+
+  let h;
+  if (framed) {
+    h = w / FRAME_ASPECT;
+  } else {
+    const pic = rotBox.querySelector('.photo__img');
+    const nat = pic && pic.naturalWidth ? pic.naturalWidth / pic.naturalHeight : 4 / 3;
+    h = w / (nat || 4 / 3);
+  }
+
+  const rad = (deg * Math.PI) / 180;
+  const aabbW = Math.abs(w * Math.cos(rad)) + Math.abs(h * Math.sin(rad));
+  const aabbH = Math.abs(w * Math.sin(rad)) + Math.abs(h * Math.cos(rad));
+
+  span.style.width = `${aabbW}px`;
+  span.style.height = `${aabbH}px`;
+  rotBox.style.width = `${w}px`;
+  rotBox.style.height = `${h}px`;
+  rotBox.style.transform = `translate(-50%, -50%) rotate(${deg}deg)`;
+}
+
+function layoutAllPhotos() {
+  draft.querySelectorAll('.photo').forEach(layoutPhoto);
+}
+
 
 /** 思源里的资源路径是 assets/xxx.png，实际文件在 data/assets/ 下；页面服务直接代理。 */
 function assetUrl(asset) {
@@ -392,24 +445,50 @@ frames.addEventListener('click', async (e) => {
     return;
   }
 
+  // 大小：每次一档
+  const zoom = e.target.closest('button[data-act="zoom-in"], button[data-act="zoom-out"]');
+  if (zoom) {
+    const cur = Number(selectedPhoto.size ?? 100);
+    let i = SIZES.indexOf(cur);
+    if (i < 0) i = SIZES.indexOf(100);
+    i = Math.min(SIZES.length - 1, Math.max(0, i + (zoom.dataset.act === 'zoom-in' ? 1 : -1)));
+    await patchPhoto({ size: SIZES[i] }, `大小 ${SIZES[i]}%`);
+    return;
+  }
+
+  // 角度：每次 15°
+  if (e.target.closest('button[data-act="rotate"]')) {
+    const next = ((Number(selectedPhoto.rot ?? 0) + 15) % 360 + 360) % 360;
+    await patchPhoto({ rot: next }, `转了 ${next}°`);
+    return;
+  }
+
   const btn = e.target.closest('button[data-frame]');
   if (!btn) return;
   const frame = btn.dataset.frame;
   const { para, side } = parsePos(selectedPhoto.pos);
-  try {
-    const { ok, data } = await api('/api/image/place', {
-      id: selectedPhoto.id,
-      pos: `p:${para};side:${side}`,
-      frame,
-    });
-    if (!ok) throw new Error(data.error ?? 'frame failed');
-    hideFrames();
-    await refresh();
-    setStatus('换好了');
-  } catch (err) {
-    setStatus(`没换成：${err.message}`, true);
-  }
+  await patchPhoto({ pos: `p:${para};side:${side}`, frame }, frame ? '换好框了' : '去掉框了');
 });
+
+/** 只改属性（大小/角度/框/位置），不用 updateBlock 改这张图。 */
+async function patchPhoto(patch, okText) {
+  try {
+    const { ok, data } = await api('/api/image/place', { id: selectedPhoto.id, ...patch });
+    if (!ok) throw new Error(data.error ?? 'update failed');
+    const keepId = selectedPhoto.id;
+    await refresh();
+    hideFrames();
+    setStatus(okText);
+    // 面板关掉后停在原处，方便连着点
+    const span = draft.querySelector(`.photo[data-id="${keepId}"]`);
+    if (span) {
+      selectedPhoto = (state?.images ?? []).find((x) => x.id === keepId) ?? null;
+      if (selectedPhoto) openFrames(span, selectedPhoto);
+    }
+  } catch (err) {
+    setStatus(`没改成：${err.message}`, true);
+  }
+}
 
 document.addEventListener('pointerdown', (e) => {
   if (!frames.hidden && !frames.contains(e.target) && !e.target.closest('.photo')) hideFrames();
@@ -524,5 +603,12 @@ function stopCountdown() {
 }
 
 window.setInterval(poll, 15000);
+
+// 窗口变宽变窄，图片的外接矩形要重算（文字让位的范围跟着变）
+let relayoutTimer = 0;
+window.addEventListener('resize', () => {
+  window.clearTimeout(relayoutTimer);
+  relayoutTimer = window.setTimeout(layoutAllPhotos, 150);
+});
 
 refresh().catch((e) => setStatus(`载入失败：${e.message}`, true));

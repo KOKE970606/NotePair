@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>DouBear · 今天</title>
-    <link rel="stylesheet" href="/web/page.css?v=15" />
+    <link rel="stylesheet" href="/web/page.css?v=16" />
   </head>
   <body data-state="loading">
     <!-- 小镇：两张底图淡入淡出；熊是独立透明层；仓库门就是仓库那块热区 -->
@@ -54,11 +54,14 @@
       </div>
     </main>
 
-    <!-- 相框选择：点图才出现，选完收起 -->
+    <!-- 相框 / 大小 / 角度：点图才出现，用完收起 -->
     <div class="frames" id="frames" hidden>
       <button type="button" data-frame="sage-tape"><img src="/assets/art/town-v1/frame-sage-tape.png" alt="" /></button>
       <button type="button" data-frame="daisy"><img src="/assets/art/town-v1/frame-daisy.png" alt="" /></button>
       <button type="button" data-frame="terracotta-tape"><img src="/assets/art/town-v1/frame-terracotta-tape.png" alt="" /></button>
+      <button type="button" data-act="zoom-in" aria-label="放大"><span>放大</span></button>
+      <button type="button" data-act="zoom-out" aria-label="缩小"><span>缩小</span></button>
+      <button type="button" data-act="rotate" aria-label="转 15 度"><span>转 15°</span></button>
       <button type="button" data-frame=""><span>去掉</span></button>
       <button type="button" class="frames__del" data-act="delete"><span>删掉这张</span></button>
     </div>
@@ -84,6 +87,6 @@
     <div id="status" role="status" aria-live="polite"></div>
     <div id="dropHint" hidden>松手，图片放进纸页</div>
 
-    <script src="/web/page.js?v=15" type="module"></script>
+    <script src="/web/page.js?v=16" type="module"></script>
   </body>
 </html>

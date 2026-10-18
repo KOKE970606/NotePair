@@ -184,24 +184,42 @@ export class DayService {
   async addImage(
     docId: string,
     assetPath: string,
-    opts: { para?: number; side?: 'left' | 'right'; order?: number } = {},
-  ): Promise<{ id: string; pos: string; order: number }> {
+    opts: { para?: number; side?: 'left' | 'right'; order?: number; frame?: string } = {},
+  ): Promise<{ id: string; pos: string; order: number; frame: string; size: number; rot: number }> {
     const kids = await this.children(docId);
     const last = kids.filter((k) => k.type !== 'd').at(-1)?.id;
     const md = `![image](${assetPath})`;
     const id = last ? await this.su.insertAfter(last, md) : await this.su.append(docId, md);
     const pos = `p:${opts.para ?? 0};side:${opts.side ?? 'right'}`;
     const order = opts.order ?? kids.length + 1;
+    // 拖进来就随机套一张现有相框（三选一）
+    const frames = ['sage-tape', 'daisy', 'terracotta-tape'];
+    const frame = opts.frame ?? frames[Math.floor(Math.random() * frames.length)];
+    const size = 100;
+    const rot = 0;
     // 只写属性，不用 updateBlock 改这个块（会清掉自定义属性）
-    await this.su.setAttrs(id, { [A.pos]: pos, [A.order]: String(order), 'custom-doubear-alt': assetPath });
-    return { id, pos, order };
+    await this.su.setAttrs(id, {
+      [A.pos]: pos,
+      [A.order]: String(order),
+      'custom-doubear-alt': assetPath,
+      'custom-doubear-frame': frame,
+      'custom-doubear-size': String(size),
+      'custom-doubear-rot': String(rot),
+    });
+    return { id, pos, order, frame, size, rot };
   }
 
   /** 挪位置/换相框：只改属性，绝不 updateBlock 这张图。 */
-  async setImagePlacement(blockId: string, pos: string, frame?: string): Promise<void> {
-    const attrs: Record<string, string> = { [A.pos]: pos };
-    if (frame !== undefined) attrs['custom-doubear-frame'] = frame;
-    await this.su.setAttrs(blockId, attrs);
+  async setImagePlacement(
+    blockId: string,
+    patch: { pos?: string; frame?: string; size?: number; rot?: number },
+  ): Promise<void> {
+    const attrs: Record<string, string> = {};
+    if (patch.pos !== undefined) attrs[A.pos] = patch.pos;
+    if (patch.frame !== undefined) attrs['custom-doubear-frame'] = patch.frame;
+    if (patch.size !== undefined) attrs['custom-doubear-size'] = String(patch.size);
+    if (patch.rot !== undefined) attrs['custom-doubear-rot'] = String(patch.rot);
+    if (Object.keys(attrs).length) await this.su.setAttrs(blockId, attrs);
   }
 
   /** 读某一天卡片的“待续项”原文；没有就返回空串。 */
@@ -218,9 +236,19 @@ export class DayService {
 
   async imagePlacements(
     docId: string,
-  ): Promise<Array<{ id: string; pos: string; order: number; asset: string; frame: string }>> {
+  ): Promise<
+    Array<{ id: string; pos: string; order: number; asset: string; frame: string; size: number; rot: number }>
+  > {
     const kids = await this.children(docId);
-    const out: Array<{ id: string; pos: string; order: number; asset: string; frame: string }> = [];
+    const out: Array<{
+      id: string;
+      pos: string;
+      order: number;
+      asset: string;
+      frame: string;
+      size: number;
+      rot: number;
+    }> = [];
     for (const k of kids) {
       if (k.type !== 'p') continue;
       const md = k.markdown ?? '';
@@ -234,6 +262,8 @@ export class DayService {
         order: Number(attrs[A.order] ?? '0'),
         asset: m?.[1] ?? '',
         frame: attrs['custom-doubear-frame'] ?? '',
+        size: Number(attrs['custom-doubear-size'] ?? '100'),
+        rot: Number(attrs['custom-doubear-rot'] ?? '0'),
       });
     }
     return out;

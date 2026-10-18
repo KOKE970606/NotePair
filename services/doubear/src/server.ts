@@ -262,11 +262,13 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req);
       const id = String(body.id ?? '');
       if (!id) return json(res, 400, { error: 'missing id' });
-      await day.setImagePlacement(
-        id,
-        String(body.pos ?? 'p:0;side:right'),
-        body.frame === undefined ? undefined : String(body.frame),
-      );
+      // 只改属性：位置 / 相框 / 大小档 / 角度；绝不用 updateBlock 改这张图
+      await day.setImagePlacement(id, {
+        pos: body.pos === undefined ? undefined : String(body.pos),
+        frame: body.frame === undefined ? undefined : String(body.frame),
+        size: body.size === undefined ? undefined : Number(body.size),
+        rot: body.rot === undefined ? undefined : Number(body.rot),
+      });
       return json(res, 200, { ok: true });
     }
 

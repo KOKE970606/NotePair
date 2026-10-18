@@ -166,56 +166,49 @@ body[data-state='clockout_pending'] .town__img--open {
   min-height: 56px;
 }
 
-/* 图片：浮在段落里，文字绕排 */
+/*
+ * 图片：外层浮动盒 = 旋转后的外接矩形（JS 按大小档和角度算好宽高），
+ * 所以文字让开的是“转完之后框的外沿”。内层 .photo__rot 才做旋转，
+ * 框和照片一起转，框保持自己的比例。
+ */
 .photo {
   position: relative;
-  display: inline-block;
-  width: 32%;
-  max-width: 220px;
-  margin: 4px 0 4px 14px;
   float: right;
+  margin: 10px 0 10px 20px;
 }
 
 .photo--left {
   float: left;
-  margin: 4px 14px 4px 0;
+  margin: 10px 20px 10px 0;
+}
+
+.photo__rot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: center center;
 }
 
 .photo__img {
   display: block;
   width: 100%;
-  height: auto;
-  border-radius: 3px;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 2px;
 }
 
 .photo__frame {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  height: 124%;
-  width: auto;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
   max-width: none;
-  transform: translate(-50%, -50%);
   pointer-events: none;
-  object-fit: contain; /* 保持框自己的比例，不拉伸 */
+  object-fit: fill; /* 容器已经是框自己的比例，填满不变形 */
 }
 
-
-/*
- * 套了相框：浮动盒就是“框的外沿”，文字让开框，不会钻到框下面。
- * 照片按框的透明中心（宽 69%、高 53%）裁进框心，框用自己的 1448:1086 比例，不拉伸。
- */
-.photo.has-frame {
-  width: 44%;
-  max-width: 290px;
-  aspect-ratio: 1448 / 1086;
-  margin: 10px 0 10px 20px;
-}
-
-.photo.has-frame.photo--left {
-  margin: 10px 20px 10px 0;
-}
-
+/* 照片按框的透明中心（宽 69%、高 53%）裁进框心 */
 .photo.has-frame .photo__img {
   position: absolute;
   left: 50%;
@@ -223,18 +216,6 @@ body[data-state='clockout_pending'] .town__img--open {
   width: 69%;
   height: 53%;
   transform: translate(-50%, -50%);
-  object-fit: cover;
-  border-radius: 2px;
-}
-
-.photo.has-frame .photo__frame {
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  transform: none;
-  object-fit: fill; /* 容器已经是框自己的比例，填满不会变形 */
 }
 
 .photo::after {
