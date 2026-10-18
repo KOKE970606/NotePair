@@ -222,6 +222,32 @@ export class DayService {
     if (Object.keys(attrs).length) await this.su.setAttrs(blockId, attrs);
   }
 
+  /** 图片坐标：只写属性（x/y 从纸页内容区左上角起算，单位像素）。 */
+  async setImagePosition(blockId: string, x: number, y: number, order?: number): Promise<void> {
+    const attrs: Record<string, string> = {
+      'custom-doubear-x': String(Math.round(x)),
+      'custom-doubear-y': String(Math.round(y)),
+    };
+    if (order !== undefined && Number.isFinite(order)) attrs[A.order] = String(Math.round(order));
+    await this.su.setAttrs(blockId, attrs);
+  }
+
+  /** 行内标记：勾选/标题用文本前缀，高亮用字符范围；整篇存一个 JSON 属性。 */
+  async setMarks(docId: string, marks: unknown): Promise<void> {
+    await this.su.setAttrs(docId, { 'custom-doubear-marks': JSON.stringify(marks) });
+  }
+
+  async getMarks(docId: string): Promise<unknown> {
+    const attrs = await this.su.getAttrs(docId);
+    const raw = attrs['custom-doubear-marks'];
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
   /** 读某一天卡片的“待续项”原文；没有就返回空串。 */
   async cardCarry(docId: string): Promise<string> {
     const attrs = await this.su.getAttrs(docId);
@@ -237,7 +263,7 @@ export class DayService {
   async imagePlacements(
     docId: string,
   ): Promise<
-    Array<{ id: string; pos: string; order: number; asset: string; frame: string; size: number; rot: number }>
+    Array<{ id: string; pos: string; order: number; asset: string; frame: string; size: number; rot: number; x: number | null; y: number | null }>
   > {
     const kids = await this.children(docId);
     const out: Array<{
@@ -248,6 +274,8 @@ export class DayService {
       frame: string;
       size: number;
       rot: number;
+      x: number | null;
+      y: number | null;
     }> = [];
     for (const k of kids) {
       if (k.type !== 'p') continue;
@@ -262,6 +290,8 @@ export class DayService {
         order: Number(attrs[A.order] ?? '0'),
         asset: m?.[1] ?? '',
         frame: attrs['custom-doubear-frame'] ?? '',
+        x: attrs['custom-doubear-x'] === undefined ? null : Number(attrs['custom-doubear-x']),
+        y: attrs['custom-doubear-y'] === undefined ? null : Number(attrs['custom-doubear-y']),
         size: Number(attrs['custom-doubear-size'] ?? '100'),
         rot: Number(attrs['custom-doubear-rot'] ?? '0'),
       });

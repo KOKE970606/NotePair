@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>DouBear · 今天</title>
-    <link rel="stylesheet" href="/web/page.css?v=16" />
+    <link rel="stylesheet" href="/web/page.css?v=25" />
   </head>
   <body data-state="loading">
     <!-- 小镇：两张底图淡入淡出；熊是独立透明层；仓库门就是仓库那块热区 -->
@@ -42,10 +42,11 @@
           data-placeholder="今天想做："
           hidden
         ></div>
+        <!-- 图片不进正文。这一层盖在纸上，拖的是图，不是字。 -->
+        <div id="photos" hidden></div>
 
         <!-- D 已下班 -->
-        <section class="rest" id="rest" hidden>
-          <img class="rest__bear" src="/assets/art/town-v1/bear-rest.png" alt="" draggable="false" />
+        <section class="rest" id="rest" hidden>          <img class="rest__bear" src="/assets/art/town-v1/bear-rest.png" alt="" draggable="false" />
           <p class="rest__hint">休息吧，明天再活力满满地上班</p>
           <p class="rest__count" id="countdown">距离明天 00:00:00</p>
           <p class="rest__pending" id="pendingNote" hidden>总结待完成，明天再看</p>
@@ -64,6 +65,14 @@
       <button type="button" data-act="rotate" aria-label="转 15 度"><span>转 15°</span></button>
       <button type="button" data-frame=""><span>去掉</span></button>
       <button type="button" class="frames__del" data-act="delete"><span>删掉这张</span></button>
+    </div>
+
+    <!-- 右键：四项 -->
+    <div class="line-menu" id="lineMenu" hidden role="menu">
+      <button type="button" data-act="check" role="menuitem">勾选</button>
+      <button type="button" data-act="hl" role="menuitem">马克笔</button>
+      <button type="button" data-act="unhl" role="menuitem">取消马克笔</button>
+      <button type="button" data-act="head" role="menuitem">设为标题</button>
     </div>
 
     <!-- C 搬运：熊抱卡走向仓库 -->
@@ -87,6 +96,6 @@
     <div id="status" role="status" aria-live="polite"></div>
     <div id="dropHint" hidden>松手，图片放进纸页</div>
 
-    <script src="/web/page.js?v=16" type="module"></script>
+    <script src="/web/page.js?v=26" type="module"></script>
   </body>
 </html>

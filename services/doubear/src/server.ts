@@ -89,6 +89,7 @@ async function stateOf(d: Date) {
     canOvertime: (phase === 'done' || phase === 'clockout_pending') && isToday,
     isToday,
     images: await day.imagePlacements(docId),
+    marks: await day.getMarks(docId),
   };
 }
 
@@ -193,9 +194,20 @@ const server = createServer(async (req, res) => {
       const doc = await day.ensureDay(d);
       if ((await day.getPhase(doc.id)) === 'done') return json(res, 409, { error: '今天已归档，只读' });
       await day.saveDraft(doc.id, text);
+      // 勾选/标题在文本前缀里，高亮范围随正文一起存到文档属性
+      if (body.marks !== undefined) await day.setMarks(doc.id, body.marks);
       await resolver.saveFromDoc(doc.id);
       await log.append('draft.save', { docId: doc.id, date: dateKey(d), length: text.length, via: 'web' });
       return json(res, 200, { ok: true, savedAt: new Date().toISOString() });
+    }
+
+    if (p === '/api/image/move' && req.method === 'POST') {
+      const body = await readBody(req);
+      const id = String(body.id ?? '');
+      if (!id) return json(res, 400, { error: 'missing id' });
+      const order = body.order === undefined ? undefined : Number(body.order);
+      await day.setImagePosition(id, Number(body.x ?? 0), Number(body.y ?? 0), order);
+      return json(res, 200, { ok: true });
     }
 
     if (p === '/api/action' && req.method === 'POST') {
@@ -251,6 +263,10 @@ const server = createServer(async (req, res) => {
           para: Number(body.para ?? 0),
           side: body.side === 'left' ? 'left' : 'right',
         });
+        // 拖进来的落点：绝对坐标写进图片块属性
+        if (body.x !== undefined && body.y !== undefined) {
+          await day.setImagePosition(placed.id, Number(body.x), Number(body.y));
+        }
         await log.append('image.add', { docId: doc.id, date: dateKey(d), asset, pos: placed.pos });
         return json(res, 200, { ok: true, asset, ...placed });
       } finally {

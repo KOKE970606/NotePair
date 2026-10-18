@@ -124,6 +124,7 @@ body[data-state='clockout_pending'] .town__img--open {
 }
 
 #sheet {
+  position: relative;
   box-sizing: border-box;
   width: 100%;
   max-width: 760px;
@@ -171,15 +172,23 @@ body[data-state='clockout_pending'] .town__img--open {
  * 所以文字让开的是“转完之后框的外沿”。内层 .photo__rot 才做旋转，
  * 框和照片一起转，框保持自己的比例。
  */
+/* 图在正文外面，绝对定位。拖动只改位置，不带动可编辑文字。 */
+#photos {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+}
+
 .photo {
-  position: relative;
-  float: right;
-  margin: 10px 0 10px 20px;
+  position: absolute;
+  margin: 0;
+  z-index: 2;
+  user-select: none;
+  touch-action: none;
 }
 
 .photo--left {
-  float: left;
-  margin: 10px 20px 10px 0;
+  left: 0;
 }
 
 .photo__rot {
@@ -572,4 +581,109 @@ body[data-state='clockout_pending'] .town__img--open {
 
 #status.on {
   opacity: 1;
+}
+
+/* ---------- 纸页书写：勾选 / 标题 / 马克笔 ---------- */
+.draft {
+  position: relative;
+}
+
+.draft p {
+  position: relative;
+  z-index: 1;
+}
+
+.marker {
+  display: inline-block;
+  width: 1.2em;
+  margin-right: 2px;
+  color: #a08a6e;
+  font-size: 0.95em;
+  user-select: none;
+}
+
+.marker--check::before {
+  content: '\2610';
+}
+
+[data-check='1'] .marker--check::before {
+  content: '\2611';
+  color: #b08968;
+}
+
+.marker--head::before {
+  content: '\2756';
+  color: #b08968;
+}
+
+/* 勾选方框可点 */
+.marker--check {
+  cursor: pointer;
+}
+
+/* 标题：这一行变大加粗 */
+.draft p[data-head='1'] {
+  font-size: 24px;
+  font-weight: 700;
+  color: #463421;
+}
+
+mark.hl {
+  background: linear-gradient(transparent 42%, #f6e3b4 42%, #f6e3b4 88%, transparent 88%);
+  color: inherit;
+  padding: 0;
+  border-radius: 2px;
+}
+
+.photo {
+  pointer-events: auto;
+  cursor: grab;
+}
+
+.photo.is-dragging {
+  cursor: grabbing;
+  opacity: 0.92;
+}
+
+/* 幽灵只负责把字挤开，看不见，也点不中 */
+.ghost {
+  float: left;
+  shape-outside: margin-box;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* 右键菜单 */
+.line-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 132px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #fdf9f0;
+  border: 1px solid #e2d3bd;
+  box-shadow: 0 10px 24px rgba(80, 60, 40, 0.2);
+}
+
+.line-menu[hidden] {
+  display: none;
+}
+
+.line-menu button {
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #6b543d;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.line-menu button:hover {
+  background: #f4ead8;
 }
