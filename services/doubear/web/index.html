@@ -4,31 +4,80 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>DouBear · 今天</title>
-    <link rel="stylesheet" href="/web/page.css?v=5" />
+    <link rel="stylesheet" href="/web/page.css?v=8" />
   </head>
-  <body>
-    <!-- 小镇：M3 只占位，M5 换成 town-closed.png，位置与高度先按最终稿留 -->
-    <header id="town" aria-label="小镇占位">
-      <span class="town__hint">小镇占位</span>
+  <body data-state="loading">
+    <!-- 小镇：M4 仍是占位。两个可点区：小屋（下班）、仓库（历史） -->
+    <header id="town">
+      <div class="town__bg" aria-hidden="true"></div>
+
+      <button class="zone zone--house" id="house" type="button" aria-label="工作小屋">
+        <span class="zone__shape zone__shape--house" aria-hidden="true"></span>
+        <span class="zone__label">工作小屋</span>
+        <span class="clockout" id="clockout" hidden>下班</span>
+      </button>
+
+      <button class="zone zone--barn" id="barn" type="button" aria-label="仓库，查看历史">
+        <span class="zone__shape zone__shape--barn" aria-hidden="true"></span>
+        <span class="zone__label">仓库</span>
+      </button>
     </header>
 
-    <!-- 纸页：唯一可滚动区域，横线随内容无限向下 -->
-    <main id="paper" aria-label="日记纸页">
+    <!-- 纸页：唯一滚动区 -->
+    <main id="paper">
       <div id="sheet">
         <div class="date" id="date">&nbsp;</div>
+
+        <!-- A 未上班：一枚可点的占位贴纸 -->
+        <button class="sticker" id="startSticker" type="button" hidden>
+          <span class="sticker__house" aria-hidden="true"></span>
+          <span class="sticker__bear" aria-hidden="true">熊</span>
+          <span class="sticker__text">一起上班吧</span>
+        </button>
+
+        <!-- B / E 上班中：正文 -->
         <textarea
           id="draft"
           spellcheck="false"
           autocomplete="off"
           placeholder="今天想做："
           aria-label="今天的正文"
+          hidden
         ></textarea>
+
+        <!-- D 已下班：留白 + 休息 + 倒计时 + 加班 -->
+        <section class="rest" id="rest" hidden>
+          <div class="rest__sticker" aria-hidden="true">
+            <span class="rest__house"></span>
+            <span class="rest__bear">z z</span>
+          </div>
+          <p class="rest__hint">休息吧，明天再活力满满地上班</p>
+          <p class="rest__count" id="countdown">距离明天 00:00:00</p>
+          <p class="rest__pending" id="pendingNote" hidden>总结待完成，明天再看</p>
+          <button class="rest__ot" id="overtime" type="button" hidden>加班</button>
+        </section>
       </div>
     </main>
 
-    <div id="status" role="status" aria-live="polite"></div>
-    <div id="notice" hidden></div>
+    <!-- C 搬运：占位过渡 -->
+    <div class="scene" id="scene" hidden>
+      <div class="scene__card" id="sceneCard"></div>
+      <p class="scene__text">搬去仓库…</p>
+    </div>
 
-    <script src="/web/page.js?v=5" type="module"></script>
+    <!-- 仓库：只有点开才出现历史 -->
+    <div class="history" id="history" hidden>
+      <div class="history__panel" role="dialog" aria-label="历史日记">
+        <div class="history__head">
+          <span>仓库 · 历史</span>
+          <button class="history__close" id="historyClose" type="button" aria-label="关掉">×</button>
+        </div>
+        <div class="history__body" id="historyBody"></div>
+      </div>
+    </div>
+
+    <div id="status" role="status" aria-live="polite"></div>
+
+    <script src="/web/page.js?v=8" type="module"></script>
   </body>
 </html>

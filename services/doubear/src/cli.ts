@@ -31,9 +31,10 @@ async function main() {
   const summarizer: Summarizer = s ? async () => ({ summary: s, carry: arg('carry') ?? '' }) : unconfiguredSummarizer;
   const clockout = new Clockout(day, log, summarizer);
 
-  const store = new SessionStore(root);
+  const store = new SessionStore(root, notebook);
   const resolver = new SessionResolver(su, day, store, notebook);
-  const session = new SessionService(day, clock, store, resolver, clockout, log);
+  const hasModel = Object.values(cfg.models ?? {}).some((m) => m.model);
+  const session = new SessionService(day, clock, store, resolver, clockout, log, { retryPending: hasModel });
 
   const now = clock.now();
 

@@ -66,6 +66,13 @@ export class DayService {
     await this.su.setAttrs(docId, { [A.phase]: phase });
   }
 
+  /** 只读地找某一天的文档；没有就返回 null，不创建。 */
+  async findDay(d: Date): Promise<{ id: string; phase: Phase } | null> {
+    const ids = await this.su.idsByHPath(this.notebook, hpath(d));
+    if (!ids[0]) return null;
+    return { id: ids[0], phase: await this.getPhase(ids[0]) };
+  }
+
   async children(docId: string): Promise<BlockRef[]> {
     return this.su.children(docId);
   }

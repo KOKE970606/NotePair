@@ -25,6 +25,8 @@ export class SessionService {
   resolver: SessionResolver;
   clockout: Clockout;
   log: EventLog;
+  /** 配了模型才值得再试“总结待完成”；没配就让它停着，别每轮空转。 */
+  retryPending: boolean;
 
   constructor(
     day: DayService,
@@ -33,6 +35,7 @@ export class SessionService {
     resolver: SessionResolver,
     clockout: Clockout,
     log: EventLog,
+    opts: { retryPending?: boolean } = {},
   ) {
     this.day = day;
     this.clock = clock;
@@ -40,6 +43,7 @@ export class SessionService {
     this.resolver = resolver;
     this.clockout = clockout;
     this.log = log;
+    this.retryPending = opts.retryPending ?? false;
   }
 
   /** 上班：先把没结束的上一天收掉，再开今天。 */
@@ -60,19 +64,42 @@ export class SessionService {
     return { session, recovered };
   }
 
-  /** 加班：只对“今天已下班、还没跨日”有效。 */
+  /** 指定某一天上班（页面 ?date= 用）；非今天不走午夜补算，也不动今天的会话指针。 */
+  async startDay(d: Date): Promise<Session> {
+    const today = dateKey(this.clock.now());
+    if (dateKey(d) === today) return (await this.start()).session;
+    const doc = await this.day.ensureDay(d);
+    if ((await this.day.getPhase(doc.id)) === 'done') {
+      throw new Error(`start: ${dateKey(d)} 已归档，不能重新上班`);
+    }
+    await this.day.setPhase(doc.id, 'working');
+    await this.log.append('work.start', { docId: doc.id, date: dateKey(d), via: 'page', otherDay: true });
+    // 只返回那一天的会话，不写指针：看别的日子不能把“今天”挪走
+    return { date: dateKey(d), docId: doc.id, phase: 'working' };
+  }
+
+  /**
+   * 加班：认“今天这篇文档”，不认会话指针。
+   * 指针可能丢了、也可能因为今天已经做成卡片而重建不出来，都不该挡加班。
+   */
   async overtime(): Promise<{ session: Session; docId: string }> {
     const now = this.clock.now();
-    const s = await this.resolver.current();
-    if (!s) throw new Error('overtime: 没有当天会话');
-    if (s.date !== dateKey(now)) {
-      throw new Error(`overtime: 已跨日（会话 ${s.date}，现在 ${dateKey(now)}），只能从仓库回看`);
+    const today = dateKey(now);
+    const found = await this.day.findDay(now);
+    if (!found) {
+      const s = await this.resolver.current();
+      if (s && s.date !== today) {
+        throw new Error(`overtime: 已跨日（会话 ${s.date}，现在 ${today}），只能从仓库回看`);
+      }
+      throw new Error('overtime: 今天还没开始，先点上班');
     }
-    if (s.phase !== 'done') throw new Error(`overtime: 当前相位是 ${s.phase}，不是已下班`);
-    await this.day.setPhase(s.docId, 'working');
-    const session = await this.resolver.saveFromDoc(s.docId);
-    await this.log.append('work.start', { docId: s.docId, date: session.date, overtime: true });
-    return { session, docId: s.docId };
+    if (found.phase !== 'done' && found.phase !== 'clockout_pending') {
+      throw new Error(`overtime: 今天现在是 ${found.phase}，不能加班`);
+    }
+    await this.day.setPhase(found.id, 'working');
+    const session = await this.resolver.saveFromDoc(found.id); // 今天 → 会写指针
+    await this.log.append('work.start', { docId: found.id, date: today, overtime: true });
+    return { session, docId: found.id };
   }
 
   /** 手动下班：有今天的上班会话就收那天，否则收今天。 */
@@ -99,12 +126,14 @@ export class SessionService {
     if (s.phase === 'clocking_out') {
       const r = await this.clockout.clockOut(dateFromKey(s.date));
       await this.resolver.saveFromDoc(r.docId);
+      if (s.date !== today) this.store.clear(); // 不是今天，指针不该留着指它
       return { action: 'resume', date: s.date, clockout: r, detail: '上次归档中断，已续做' };
     }
 
     if (s.date < today && s.phase === 'working') {
       const r = await this.clockout.clockOut(dateFromKey(s.date));
       await this.resolver.saveFromDoc(r.docId);
+      this.store.clear(); // 收的是过去的某天，今天的指针不该停在它身上
       await this.log.append('clockout.begin', {
         docId: r.docId,
         date: s.date,
@@ -114,9 +143,10 @@ export class SessionService {
       return { action: 'auto-clockout', date: s.date, clockout: r, detail: `跨到 ${today}，补收 ${s.date}` };
     }
 
-    if (s.date < today && s.phase === 'clockout_pending') {
+    if (s.date < today && s.phase === 'clockout_pending' && this.retryPending) {
       const r = await this.clockout.clockOut(dateFromKey(s.date));
       await this.resolver.saveFromDoc(r.docId);
+      this.store.clear();
       return { action: 'retry-pending', date: s.date, clockout: r };
     }
 

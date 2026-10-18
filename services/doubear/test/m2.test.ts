@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { loadConfig } from '../src/config.ts';
@@ -29,9 +29,22 @@ const skip = up ? false : '思源内核没在跑，先执行 scripts/bootstrap.p
 const seed = Math.floor(Math.random() * 9000);
 const okSummary = async () => ({ summary: '自动下班的总结。', carry: '明天继续。' });
 
-/** 每个用例一个独立笔记本，避免 SQL 重建时互相串库。 */
+// 跑完把临时库删掉，别在思源里攒一堆 “M2测试 …”
+const createdNotebooks: string[] = [];
+after(async () => {
+  if (!up) return;
+  const list = await su.listNotebooks();
+  for (const name of createdNotebooks) {
+    const hit = list.find((n) => n.name === name);
+    if (hit) await su.api('/api/notebook/removeNotebook', { notebook: hit.id });
+  }
+});
+
+/** 每个用例一个独立笔记本，避免重建时互相串库。 */
 async function ctx(tag: string, start: Date) {
-  const notebook = await su.ensureNotebook(`DouBear M2测试 ${seed}-${tag}`);
+  const name = `DouBear M2测试 ${seed}-${tag}`;
+  createdNotebooks.push(name);
+  const notebook = await su.ensureNotebook(name);
   const day = new DayService(su, notebook);
   const store = new SessionStore(root);
   store.clear();
@@ -95,7 +108,8 @@ test('午夜：补算重复触发，仍只有一张卡', { skip }, async () => {
   await c.session.tick();
   c.clock.set(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 20));
   const r2 = await c.session.tick();
-  assert.equal(r2.action, 'waiting');
+  // 收完之后指针已清空，第二次要么没事可做，要么只是在等
+  assert.ok(r2.action === 'none' || r2.action === 'waiting', `unexpected ${r2.action}`);
   assert.equal(await c.day.countCards(doc.id), 1);
 });
 
@@ -191,6 +205,40 @@ test('上班：第二天开始时，先把昨天没结束的收掉再开今天',
   assert.equal(await c.day.countCards(yesterday.id), 1);
   assert.equal(r.session.date, dateKey(next));
   assert.equal(await c.day.getPhase(r.session.docId), 'working');
+});
+
+test('指针：在别的日子保存正文，不能把今天的指针带走', { skip }, async () => {
+  const c = await ctx('pointer-save', new Date());
+  await c.session.start(); // 今天上班
+  await c.session.clockOutNow(); // 今天下班（无模型 → pending）
+
+  const other = new Date();
+  other.setDate(other.getDate() + 1);
+  const doc = await c.day.ensureDay(other);
+  await c.day.saveDraft(doc.id, '在明天那一页写的字。');
+  const s = await c.resolver.saveFromDoc(doc.id);
+  assert.equal(s.date, dateKey(other), '返回的是那一天的会话');
+  assert.equal((await c.day.readDraft(doc.id))?.markdown, '在明天那一页写的字。');
+
+  // 指针还在今天，所以加班仍然可用
+  const ot = await c.session.overtime();
+  assert.equal(ot.session.date, dateKey(new Date()));
+});
+
+test('加班：指针丢了、今天已经做成卡片，也要能取回原稿', { skip }, async () => {
+  const c = await ctx('overtime-nopointer', new Date());
+  await c.session.start();
+  const doc = await c.day.ensureDay(c.clock.now());
+  await c.day.saveDraft(doc.id, '已经做成卡片的原稿。');
+  await c.session.clockOutNow(); // 有总结 → done，并且生成了卡片
+  assert.equal(await c.day.getPhase(doc.id), 'done');
+  assert.equal(await c.day.countCards(doc.id), 1);
+
+  c.store.clear(); // 指针丢了（正库就是这种：done 的日子重建不出来）
+  const ot = await c.session.overtime();
+  assert.equal(ot.docId, doc.id);
+  assert.equal(await c.day.getPhase(doc.id), 'working');
+  assert.equal((await c.day.readDraft(doc.id))?.markdown, '已经做成卡片的原稿。');
 });
 
 test('相位只认文档属性：清指针 + 新实例仍读得出 done', { skip }, async () => {

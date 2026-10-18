@@ -6,11 +6,12 @@ import { ATTRS, dateKey, hpath, type DayService, type Phase } from './day.ts';
 
 export type Session = { date: string; docId: string; phase: Phase };
 
-/** 指针只是缓存：丢了能从文档属性重建，所以放在 state/ 而不是当成真相。 */
+/** 指针只是缓存：丢了能从文档属性重建，所以放在 state/ 而不是当成真相。
+ *  scope 是文件名后缀：多个页面服务跑不同笔记本时，互不抢指针。 */
 export class SessionStore {
   file: string;
-  constructor(root: string) {
-    this.file = join(root, 'state', 'session.json');
+  constructor(root: string, scope = '') {
+    this.file = join(root, 'state', scope ? `session-${scope}.json` : 'session.json');
   }
   load(): Session | null {
     if (!existsSync(this.file)) return null;
@@ -81,15 +82,18 @@ export class SessionResolver {
     return null;
   }
 
-  /** 收尾之后仍留着指针，方便加班判断“今天是不是已经下过班”。 */
+  /**
+   * 把文档状态记成会话指针。
+   * 只有“今天”那一篇能写：看别的日子（保存、上班）不能把今天的指针带走。
+   */
   async saveFromDoc(docId: string): Promise<Session> {
     const attrs = await this.su.getAttrs(docId);
     const s: Session = {
-      date: attrs[ATTRS.date] ?? dateKey(new Date()),
+      date: attrs[ATTRS.date] ?? dateKey(this.clock.now()),
       docId,
       phase: (attrs[ATTRS.phase] as Phase) ?? 'not_started',
     };
-    this.store.save(s);
+    if (s.date === dateKey(this.clock.now())) this.store.save(s);
     return s;
   }
 }
