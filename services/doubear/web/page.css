@@ -1,0 +1,133 @@
+@font-face {
+  font-family: 'LXGW WenKai Lite';
+  src: url('/assets/fonts/LXGWWenKaiLite-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; /* 只有纸页滚，页面本身不动 */
+  background: #fbf8ef;
+  color: #5b4636;
+  font-family: 'LXGW WenKai Lite', 'Microsoft YaHei', sans-serif;
+}
+
+/* ---------- 小镇：固定在上方 ---------- */
+#town {
+  flex: 0 0 34vh;
+  min-height: 220px;
+  position: relative;
+  background: linear-gradient(#eef4e2, #e4eed6);
+  border-bottom: 1px dashed rgba(120, 100, 80, 0.22);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.town__hint {
+  margin-bottom: 10px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: #8b9a76;
+}
+
+/* ---------- 纸页：唯一滚动容器 ---------- */
+#paper {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: #fbf8ef;
+  overscroll-behavior: contain;
+}
+
+#sheet {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 760px;
+  min-height: 100%;
+  margin: 0 auto;
+  /* 顶部必须是 56（底纹行高）的整数倍，否则每行字会相对横线偏半行 */
+  padding: 0 clamp(20px, 7vw, 64px) 45vh;
+  background-color: #fbf8ef;
+  background-image: url('/assets/art/town-v1/journal-paper-rule-tile.svg');
+  background-repeat: repeat;
+  background-size: 32px 56px;
+}
+
+/* 日期、星期只在纸页起首出现一次 */
+.date {
+  font-size: 20px;
+  line-height: 56px;
+  color: #8a6a52;
+  letter-spacing: 0.04em;
+  user-select: none;
+}
+
+/* 正文：真实文字，无工具栏、无边框 */
+#draft {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-height: 62vh;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  background: transparent;
+  color: #5b4636;
+  font: inherit;
+  font-size: 19px;
+  line-height: 56px;
+  caret-color: #b08968;
+}
+
+#draft::placeholder {
+  color: #b9a894;
+}
+
+#draft:disabled {
+  color: #8f8578;
+}
+
+/* 只读提示（今天已归档时出现） */
+#notice {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(112, 85, 67, 0.82);
+  color: #fdf8ee;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+/* 保存状态：极小、不挡字，不构成工具栏 */
+#status {
+  position: fixed;
+  right: 14px;
+  bottom: 12px;
+  font-size: 12px;
+  color: #a79480;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+
+#status.on {
+  opacity: 1;
+}

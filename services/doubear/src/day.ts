@@ -79,55 +79,58 @@ export class DayService {
    * 注意：思源 updateBlock 会清掉该块的自定义属性（已实测），所以原稿块 id 记在**文档**属性上。
    */
   async saveDraft(docId: string, markdown: string): Promise<string> {
-    const docAttrs = await this.su.getAttrs(docId);
-    const known = docAttrs[A.draft];
-    if (known) {
-      try {
-        await this.su.update(known, markdown);
-        await this.su.setAttrs(known, { [A.draft]: known });
-        return known;
-      } catch {
-        // 块被删掉了，按新建处理
+    const parts = splitParagraphs(markdown);
+    const existing = await this.draftBlocks(docId);
+
+    // 先改/补，再删多余的：任何一步失败，用户的字都还在。
+    const ids: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const cur = existing[i];
+      if (cur) {
+        await this.su.updateParagraph(cur, parts[i]);
+        await this.su.setAttrs(cur, { [A.draft]: '1' }); // updateBlock 会清属性，得补回
+        ids.push(cur);
+      } else {
+        const id = await this.su.appendParagraph(docId, parts[i]);
+        await this.su.setAttrs(id, { [A.draft]: '1' });
+        ids.push(id);
       }
     }
+    for (let i = parts.length; i < existing.length; i++) {
+      await this.su.deleteBlock(existing[i]);
+    }
+    // 文档属性里留一份顺序表，方便排查；读取以块属性为准
+    await this.su.setAttrs(docId, { [A.draft]: ids.join(',') });
+    return ids[0] ?? '';
+  }
+
+  /** 原稿是若干段：空行分段，段内单换行保留在同一块里。 */
+  async draftBlocks(docId: string): Promise<string[]> {
     const kids = await this.children(docId);
+    const ids: string[] = [];
     for (const k of kids) {
       if (k.type !== 'p') continue;
       const attrs = await this.su.getAttrs(k.id);
-      if (attrs[A.draft] && attrs[A.draft] !== '') {
-        await this.su.update(k.id, markdown);
-        await this.su.setAttrs(k.id, { [A.draft]: k.id });
-        await this.su.setAttrs(docId, { [A.draft]: k.id });
-        return k.id;
-      }
+      if (attrs[A.draft]) ids.push(k.id);
     }
-    const id = await this.su.append(docId, markdown);
-    await this.su.setAttrs(id, { [A.draft]: id });
-    await this.su.setAttrs(docId, { [A.draft]: id });
-    return id;
+    return ids;
   }
 
   async readDraft(docId: string): Promise<{ id: string; markdown: string } | null> {
-    const docAttrs = await this.su.getAttrs(docId);
-    const known = docAttrs[A.draft];
-    if (known) {
-      try {
-        const kd = await this.su.kramdown(known);
-        return { id: known, markdown: stripIdLine(kd) };
-      } catch {
-        // 往下走，按标记扫描
-      }
-    }
+    // 读纯文本 content，不读 kramdown：kramdown 会把 "-- " 之类还原成列表/标题语法
+    const runs = await this.draftRuns(docId);
+    if (runs.length === 0) return null;
+    return { id: runs[0].id, markdown: runs.map((r) => r.text).join('\n\n') };
+  }
+
+  async draftRuns(docId: string): Promise<Array<{ id: string; text: string }>> {
     const kids = await this.children(docId);
+    const out: Array<{ id: string; text: string }> = [];
     for (const k of kids) {
-      if (k.type !== 'p') continue;
       const attrs = await this.su.getAttrs(k.id);
-      if (attrs[A.draft]) {
-        const kd = await this.su.kramdown(k.id);
-        return { id: k.id, markdown: stripIdLine(kd) };
-      }
+      if (attrs[A.draft]) out.push({ id: k.id, text: k.content ?? '' });
     }
-    return null;
+    return out;
   }
 
   /** 卡片：标题「今日归档」+ 总结、待续项两段。返回是否新建。 */
@@ -199,6 +202,15 @@ export class DayService {
     }
     return out;
   }
+}
+
+export function splitParagraphs(text: string): string[] {
+  const norm = text.replace(/\r\n/g, '\n').trimEnd();
+  if (norm.trim() === '') return [];
+  return norm
+    .split(/\n[ \t]*\n+/)
+    .map((s) => s.trimEnd())
+    .filter((s) => s !== '');
 }
 
 export function stripIdLine(kramdown: string): string {

@@ -43,6 +43,19 @@ node src/selftest.ts capture    # 记录当天原稿 + 图片位置
 node src/selftest.ts compare    # 重启后逐项比对
 ```
 
+## 竖屏页（M3）
+
+```powershell
+node src/server.ts                 # 默认 http://127.0.0.1:6820（DOUBEAR_WEB_PORT 可改）
+```
+
+- 上方小镇占位，下方纸页独立滚动；页面本身不动（`overflow:hidden` + 纸页 `overflow-y:auto`）。
+- 纸页是无四角、可无限重复的浅横线（`assets/art/town-v1/journal-paper-rule-tile.svg`），日期只在起首出现一次。
+- 正文写进当天原稿：输入停顿 700ms、失焦、切后台、关页都会保存；刷新后按文档读回。
+- 今天已归档（相位 `done`）时页面只读，弹一条提示；要看别的日子用 `?date=2026-10-19`。
+- 原稿按纯文本段落存：空行分段，段内单换行保留；`- `、`#` 不会被当成列表或标题（走 dom 写入，不经过 markdown 解析）。
+- 还没有：小镇照片、五态切换、图片拖入摆放、相框（都在 M4/M5）。
+
 ## 约定（M1 已落地的部分）
 - **一天一篇**：`/YYYY/MM/YYYY-MM-DD`，由思源按路径建。
 - **唯一卡**：「今日归档」标题 + 总结 + 待续项两段；卡片块 id 记在当天文档属性上；有就更新、没有才建。

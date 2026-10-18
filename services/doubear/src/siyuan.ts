@@ -1,6 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
+/** 段落 DOM：文本原样进 contenteditable，特殊字符先转义。 */
+export function paragraphDom(text: string, id?: string): string {
+  const esc = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n/g, '<br>');
+  const idAttr = id ? ` data-node-id="${id}"` : '';
+  const open = `<div${idAttr} data-type="NodeParagraph" class="p"><div contenteditable="true">`;
+  const close = '</div><div class="protyle-attr" contenteditable="false">\u200b</div></div>';
+  return open + esc + close;
+}
+
 export class SiyuanError extends Error {
   code: number;
   endpoint: string;
@@ -74,6 +87,23 @@ export class SiyuanClient {
     return this.api<{ id: string; kramdown: string }>('/api/block/getBlockKramdown', { id }).then((d) => d.kramdown);
   }
 
+  /** 按纯文本段落写入：不经过 markdown 解析，"- " 和 "#" 不会被变成列表或标题。 */
+  appendParagraph(parentID: string, text: string): Promise<string> {
+    return this.api<any[]>('/api/block/appendBlock', {
+      dataType: 'dom',
+      data: paragraphDom(text),
+      parentID,
+    }).then((ops) => ops[0].doOperations[0].id as string);
+  }
+
+  updateParagraph(id: string, text: string): Promise<void> {
+    return this.api('/api/block/updateBlock', {
+      dataType: 'dom',
+      data: paragraphDom(text, id),
+      id,
+    }).then(() => undefined);
+  }
+
   append(parentID: string, markdown: string): Promise<string> {
     return this.api<any[]>('/api/block/appendBlock', { dataType: 'markdown', data: markdown, parentID }).then(
       (ops) => ops[0].doOperations[0].id as string,
@@ -84,6 +114,10 @@ export class SiyuanClient {
     return this.api<any[]>('/api/block/insertBlock', { dataType: 'markdown', data: markdown, previousID }).then(
       (ops) => ops[0].doOperations[0].id as string,
     );
+  }
+
+  deleteBlock(id: string): Promise<void> {
+    return this.api('/api/block/deleteBlock', { id }).then(() => undefined);
   }
 
   update(id: string, markdown: string): Promise<void> {
