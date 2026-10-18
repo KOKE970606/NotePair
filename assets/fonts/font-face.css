@@ -1,0 +1,9 @@
+@font-face {
+  font-family: 'LXGW WenKai Lite';
+  src: url('./LXGWWenKaiLite-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* Copy this @font-face into the host app's stylesheet or import this file. */

@@ -1,0 +1,11 @@
+/* Apply to the independently scrolling, content-sized daily journal surface. */
+.doudou-journal-paper {
+  background-color: #fbf8ef;
+  background-image: url('./journal-paper-rule-tile.svg');
+  background-repeat: repeat;
+  background-size: 32px 56px;
+  color: #705543;
+  font-family: 'LXGW WenKai Lite', 'Microsoft YaHei', sans-serif;
+  line-height: 56px;
+  min-height: 100%;
+}

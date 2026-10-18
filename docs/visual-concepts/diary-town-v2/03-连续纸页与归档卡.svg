@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <pattern id="rules" width="32" height="56" patternUnits="userSpaceOnUse">
+      <rect width="32" height="56" fill="#fbf8ef"/>
+      <path d="M0 55.5H32" stroke="#d8c8b2" stroke-opacity=".48"/>
+    </pattern>
+    <clipPath id="townClip"><rect x="73" y="147" width="598" height="399" rx="12"/></clipPath>
+    <clipPath id="paperClip"><rect x="73" y="546" width="598" height="354"/></clipPath>
+  </defs>
+  <rect width="1600" height="900" fill="#f4eee3"/>
+  <text x="72" y="76" font-family="Microsoft YaHei, sans-serif" font-size="38" font-weight="700" fill="#604f3e">连续日记纸页与仓库卡片是两种物件</text>
+  <text x="75" y="115" font-family="Microsoft YaHei, sans-serif" font-size="20" fill="#8b765d">主页面向下生长；四角装饰只属于归档卡</text>
+  <rect x="52" y="130" width="640" height="800" rx="26" fill="#fffdf6"/>
+  <image href="../../../assets/art/town-v1/town-closed.png" x="73" y="147" width="598" height="399" preserveAspectRatio="xMidYMid slice" clip-path="url(#townClip)"/>
+  <rect x="73" y="546" width="598" height="354" fill="url(#rules)" clip-path="url(#paperClip)"/>
+  <text x="106" y="592" font-family="Microsoft YaHei, sans-serif" font-size="21" fill="#987456">10 月 18 日　星期日　晴 ☀</text>
+  <text x="106" y="652" font-family="Microsoft YaHei, sans-serif" font-size="23" fill="#735845">今天想做：</text>
+  <text x="106" y="708" font-family="Microsoft YaHei, sans-serif" font-size="22" fill="#735845">把想记下的事继续写在这里……</text>
+  <text x="106" y="792" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#ad8b69">↓ 只有纸页滚动，横线继续重复</text>
+  <text x="749" y="205" font-family="Microsoft YaHei, sans-serif" font-size="29" font-weight="700" fill="#604f3e">主日记纸页</text>
+  <text x="750" y="249" font-family="Microsoft YaHei, sans-serif" font-size="22" fill="#806a52">奶油纸色 + 很浅的横线；没有四角、边框、固定底边。</text>
+  <text x="750" y="287" font-family="Microsoft YaHei, sans-serif" font-size="22" fill="#806a52">文字、照片与涂鸦随内容向下延伸，日期只出现一次。</text>
+  <text x="750" y="325" font-family="Microsoft YaHei, sans-serif" font-size="22" fill="#806a52">具体资源：journal-paper-rule-tile.svg，可无限重复。</text>
+  <path d="M752 371H1524" stroke="#cdb99e" stroke-width="2" stroke-dasharray="8 9"/>
+  <text x="749" y="429" font-family="Microsoft YaHei, sans-serif" font-size="29" font-weight="700" fill="#604f3e">仓库里的归档卡</text>
+  <text x="750" y="471" font-family="Microsoft YaHei, sans-serif" font-size="22" fill="#806a52">下班后才生成，当天只有一张；可以打开阅读。</text>
+  <text x="750" y="508" font-family="Microsoft YaHei, sans-serif" font-size="22" fill="#806a52">它可以有边框和植物角饰，但不会铺满写作区。</text>
+  <rect x="1050" y="537" width="242" height="319" rx="20" fill="#e9dfce"/>
+  <image href="../../../assets/art/town-v1/archive-card-blank.png" x="1073" y="551" width="196" height="281" preserveAspectRatio="xMidYMid meet"/>
+  <text x="767" y="617" font-family="Microsoft YaHei, sans-serif" font-size="22" fill="#8c755b">仓库中展示 →</text>
+  <text x="1294" y="697" font-family="Microsoft YaHei, sans-serif" font-size="20" fill="#8c755b">不是日记背景</text>
+</svg>
