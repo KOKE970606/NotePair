@@ -1,7 +1,10 @@
+import { copyFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+
 import { defaultRoot, loadConfig } from './config.ts';
 import { clockFromString, systemClock, type Clock } from './clock.ts';
-import { SiyuanClient } from './siyuan.ts';
-import { CARD_TITLE, dateKey, DayService, hpath } from './day.ts';
+import { CARD_TITLE, dateKey, DayService } from './day.ts';
+import { DouBearStore } from './store.ts';
 import { Clockout, type Summarizer } from './clockout.ts';
 import { createModelRuntime } from './model.ts';
 import { EventLog } from './events.ts';
@@ -19,51 +22,51 @@ const clock: Clock = nowArg ? clockFromString(nowArg) : systemClock;
 
 const cfg = loadConfig();
 const root = cfg.paths.root || defaultRoot();
-const su = new SiyuanClient(cfg.siyuan.url, cfg.siyuan.token);
+
+// 日记只走数据根里的库；命令行不再连思源
+const db = new DouBearStore(root);
+const day = new DayService(db);
+const log = new EventLog(root);
+
+const s = arg('summary');
+const model = createModelRuntime({ root });
+// --summary 是人手写的句子：不调用模型，也不记成模型调用
+const summarizer: Summarizer = s
+  ? async () => ({ summary: s, carry: arg('carry') ?? '' })
+  : model.summarize;
+
+const clockout = new Clockout(day, log, summarizer);
+const store = new SessionStore(root, 'doubear');
+const resolver = new SessionResolver(day, store, clock);
+const session = new SessionService(day, clock, store, resolver, clockout, log, {
+  retryPending: () => model.isConfigured(),
+});
 
 async function main() {
-  const notebook = process.env.DOUBEAR_NOTEBOOK
-    ? await su.ensureNotebook(process.env.DOUBEAR_NOTEBOOK)
-    : cfg.siyuan.notebook || (await su.ensureNotebook('DouBear'));
-  const day = new DayService(su, notebook);
-  const log = new EventLog(root);
-
-  const s = arg('summary');
-  const model = createModelRuntime({ root });
-  // --summary 是人手写的句子，不调用模型、不记模型账
-  const summarizer: Summarizer = s
-    ? async () => ({ summary: s, carry: arg('carry') ?? '' })
-    : model.summarize;
-  const clockout = new Clockout(day, log, summarizer);
-
-  const store = new SessionStore(root, notebook);
-  const resolver = new SessionResolver(su, day, store, notebook);
-  const session = new SessionService(day, clock, store, resolver, clockout, log, {
-    retryPending: () => model.isConfigured(),
-  });
-
   const now = clock.now();
 
   if (cmd === 'status') {
-    const version = await su.version();
-    const sessionNow = await resolver.current();
-    const ids = await su.idsByHPath(notebook, hpath(now));
-    const docId = ids[0];
+    const today = dateKey(now);
+    const row = db.getDay(today);
     const out: Record<string, unknown> = {
-      siyuan: version,
-      notebook,
+      db: db.file,
       now: now.toISOString(),
-      today: dateKey(now),
-      session: sessionNow,
-      docId: docId ?? null,
+      today,
+      session: await resolver.current(),
     };
-    if (docId) {
-      const attrs = await day.getAttrsSafe(docId);
-      out.phase = attrs['custom-doubear-phase'] ?? 'not_started';
-      out.cards = await day.countCards(docId);
+    if (!row) {
+      out.phase = null;
+      out.cardVersion = 0;
+      out.draft = null;
+      out.images = [];
+      out.marks = null;
+    } else {
+      out.phase = row.phase;
       out.cardTitle = CARD_TITLE;
-      out.draft = (await day.readDraft(docId))?.markdown ?? null;
-      out.images = await day.imagePlacements(docId);
+      out.cardVersion = row.card_version;
+      out.draft = row.draft;
+      out.images = await day.imagePlacements(today);
+      out.marks = await day.getMarks(today);
     }
     console.log(JSON.stringify(out, null, 2));
   } else if (cmd === 'start') {
@@ -81,15 +84,17 @@ async function main() {
   } else if (cmd === 'save') {
     const doc = await day.ensureDay(now);
     const text = arg('text') ?? '';
-    const id = await day.saveDraft(doc.id, text);
+    await day.saveDraft(doc.id, text);
     if ((await day.getPhase(doc.id)) !== 'done') await day.setPhase(doc.id, 'working');
     await resolver.saveFromDoc(doc.id);
-    console.log(JSON.stringify({ docId: doc.id, draftBlockId: id, length: text.length }, null, 2));
+    console.log(JSON.stringify({ docId: doc.id, length: text.length }, null, 2));
   } else if (cmd === 'image') {
     const file = arg('file');
     if (!file) throw new Error('missing --file');
     const doc = await day.ensureDay(now);
-    const asset = await su.uploadAsset(file);
+    // 复制进数据根的 data/assets，再写自己的库；不上传思源
+    const asset = `${Date.now().toString(36)}-${basename(file)}`;
+    await copyFile(file, join(db.assetsDir, asset));
     const placed = await day.addImage(doc.id, asset);
     console.log(JSON.stringify({ docId: doc.id, asset, ...placed }, null, 2));
   } else if (cmd === 'placements') {

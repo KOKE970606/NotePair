@@ -1,0 +1,93 @@
+{
+  "frame-daisy.png": {
+    "width": 1122,
+    "height": 1402,
+    "alpha": true,
+    "cornerAlpha": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "centerAlpha": 255,
+    "paperContentMinAlpha": 255
+  },
+  "frame-sage-tape.png": {
+    "width": 1122,
+    "height": 1402,
+    "alpha": true,
+    "cornerAlpha": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "centerAlpha": 255,
+    "paperContentMinAlpha": 255
+  },
+  "frame-terracotta-tape.png": {
+    "width": 1122,
+    "height": 1402,
+    "alpha": true,
+    "cornerAlpha": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "centerAlpha": 255,
+    "paperContentMinAlpha": 255
+  },
+  "paper-base.png": {
+    "width": 1122,
+    "height": 1402,
+    "alpha": true,
+    "cornerAlpha": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "centerAlpha": 255,
+    "paperContentMinAlpha": 255
+  },
+  "tape-sage.png": {
+    "width": 1702,
+    "height": 384,
+    "alpha": true,
+    "cornerAlpha": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "centerAlpha": 255,
+    "paperContentMinAlpha": 255
+  },
+  "tape-terracotta.png": {
+    "width": 1687,
+    "height": 365,
+    "alpha": true,
+    "cornerAlpha": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "centerAlpha": 255,
+    "paperContentMinAlpha": 255
+  },
+  "flower-daisy.png": {
+    "width": 1243,
+    "height": 1060,
+    "alpha": true,
+    "cornerAlpha": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "centerAlpha": 255,
+    "paperContentMinAlpha": 255
+  }
+}

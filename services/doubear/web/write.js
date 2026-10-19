@@ -1,6 +1,6 @@
 // 纸页书写：勾选、标题、马克笔、回车 / 退格 / 删除、右键菜单、正文序列化。
 // 勾选和标题写成正文前缀（☐ / ☑ / ❖），马克笔范围按行存进文档属性。
-import { lineText, afterGhosts } from './shared.js?v=27';
+import { lineText, afterGhosts } from './shared.js?v=28';
 
 const CHECK_OFF = '\u2610'; // ☐
 const CHECK_ON = '\u2611'; // ☑

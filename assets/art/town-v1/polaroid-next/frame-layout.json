@@ -1,0 +1,161 @@
+{
+  "version": "2026-10-19-polaroid-v2",
+  "status": "live-layered-paper",
+  "runtime": {
+    "paper": "paper-base.png",
+    "sourceInsets": 96,
+    "displayCornerPx": 16,
+    "photoFit": "contain",
+    "initialPhotoMaxPx": [248, 390],
+    "initialCardMaxPx": [280, 480],
+    "tapeWidthRatio": 0.38,
+    "tapeLayouts": ["top", "top-left", "top-right", "sides"],
+    "tapeCounts": [1, 2],
+    "compositesUsedForPreviewOnly": true
+  },
+  "artwork": "built-in imagegen; technical alpha normalization and SVG diagram export",
+  "canvas": {
+    "width": 1122,
+    "height": 1402
+  },
+  "alpha": {
+    "paperInterior": 255,
+    "outside": 0,
+    "antialiasedEdge": true
+  },
+  "frameFiles": [
+    "frame-daisy.png",
+    "frame-sage-tape.png",
+    "frame-terracotta-tape.png"
+  ],
+  "defaultFrameNineSlice": {
+    "insets": {
+      "top": 256,
+      "right": 512,
+      "bottom": 256,
+      "left": 512
+    },
+    "cuts": {
+      "x": [
+        512,
+        610
+      ],
+      "y": [
+        256,
+        1146
+      ]
+    },
+    "exampleDisplayCorners": {
+      "width": 96,
+      "height": 48
+    },
+    "minimumDisplay": {
+      "width": 193,
+      "height": 97
+    }
+  },
+  "sourceContentZones": {
+    "photo": {
+      "x": 100,
+      "y": 240,
+      "width": 922,
+      "height": 850
+    },
+    "date": {
+      "x": 140,
+      "y": 1110,
+      "width": 700,
+      "height": 90
+    },
+    "caption": {
+      "x": 140,
+      "y": 1210,
+      "width": 700,
+      "height": 90
+    },
+    "note": "Source-size reference for precomposed frames only. Responsive content uses real layout, not stretched text."
+  },
+  "modular": {
+    "paper": "paper-base.png",
+    "paperNineSlice": {
+      "top": 96,
+      "right": 96,
+      "bottom": 96,
+      "left": 96
+    },
+    "tapes": [
+      "tape-sage.png",
+      "tape-terracotta.png"
+    ],
+    "tapeWidthRatio": [
+      0.32,
+      0.4
+    ],
+    "placementExamples": [
+      "top-center",
+      "top-left",
+      "top-right",
+      "side-corner",
+      "two-strips"
+    ],
+    "layerOrder": [
+      "paper",
+      "photo",
+      "date-and-caption",
+      "independent-tape"
+    ],
+    "tapeScaling": "uniform-only",
+    "decorations": [
+      "flower-daisy.png",
+      "tape-sage.png",
+      "tape-terracotta.png"
+    ],
+    "recommendedFor": "free decoration placement and large width/height changes",
+    "presets": {
+      "daisy": {
+        "paper": "paper-base.png",
+        "decorations": [
+          {
+            "asset": "flower-daisy.png",
+            "anchor": "bottom-right",
+            "widthRatio": 0.16
+          }
+        ]
+      },
+      "sage-tape": {
+        "paper": "paper-base.png",
+        "decorations": [
+          {
+            "asset": "tape-sage.png",
+            "anchor": "top-center",
+            "widthRatio": 0.38,
+            "rotation": -7
+          }
+        ]
+      },
+      "terracotta-tape": {
+        "paper": "paper-base.png",
+        "decorations": [
+          {
+            "asset": "tape-terracotta.png",
+            "anchor": "top-right",
+            "widthRatio": 0.36,
+            "rotation": 24
+          },
+          {
+            "asset": "tape-terracotta.png",
+            "anchor": "left-lower-side",
+            "widthRatio": 0.33,
+            "rotation": -32
+          }
+        ]
+      }
+    }
+  },
+  "notes": [
+    "New insertions start at 0 degrees; rotation belongs to program.",
+    "Date and caption are editable text; never baked into art.",
+    "Do not retain the old centered 69% x 53% photo crop or old 1448/1086 frame ratio.",
+    "Same-name live replacement is coordinated with the renderer change; do not copy the staged assets alone."
+  ]
+}

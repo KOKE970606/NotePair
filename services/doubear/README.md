@@ -1,4 +1,6 @@
-# doubear 服务层（M1）
+# doubear 服务层
+
+当前已换为自有 SQLite，运行 `node src/server.ts`，不启动思源。最新相纸实现见 `docs/相纸实现与验收-2026-10-19.md`；下文 M1/M2 的思源接口与块属性是早期实施记录，不再是当前日记存储路径。
 
 经思源接口读写当天日记；一天只有一张「今日归档」；原稿永不删除。M1 只做这一层，界面在后面的里程碑。
 
@@ -83,9 +85,9 @@ node src/server.ts                 # 默认 http://127.0.0.1:6820（DOUBEAR_WEB_
 - **熊**：五个透明姿态按相位换（start / pencil / walk / carry-card / rest），高度约为小镇的 16%，不会跟小屋一样大。
 - **下班牌**：`clockout-sign.png`，宽约小屋，牌子和门口是同一块可点区域；未上班、已下班隐藏。
 - **纸页**：仍是 `journal-paper-rule-tile.svg`，字落在横线之间；字体霞鹜文楷。
-- **图片**：拖进纸页 → 服务转给思源 `assets/`（真相仍在工作空间）→ 图片块记 `custom-doubear-pos="p:N;side:left|right"`，并**随机套一个现有相框**。挪位置、换框、改大小、转角度都只改属性，**不用 updateBlock 改这张图**（会清掉属性）。点图弹面板：三种框 / 放大 / 缩小 / 转 15° / 去掉 / 删掉这张；删除走 `deleteBlock`。
+- **图片**：拖进纸页 → 服务保存原文件到自有数据根 `data/assets/`，摆放写入 SQLite `images` 表。随机套三种相纸之一，默认正放。点图才出现款式、胶带位置/数量、缩放、角度、无框、删除菜单，宽高还可用三个控制点分别调整。
 - **大小与角度**：`custom-doubear-size`（70/85/100/120/140/170，默认 100）、`custom-doubear-rot`（每次 +15°）。框和照片包在同一个 `.photo__rot` 里一起转；**让位按旋转后的外接矩形算**（`w·|cos|+h·|sin|` × `w·|sin|+h·|cos|`），所以字让开的是转完之后框的外沿，不会钻到框角下面。图在正文外绝对定位，只按外沿高度把字挤到上下。GIF 与静态图走同一个 `<img>` 分支。
-- **相框**：框按自己的比例缩放，照片按框的透明中心比例裁切后放进去；让位高度按框的外沿算。框容器按 1448:1086 定比例，照片宽 69%、高 53% 居中裁切。
+- **相纸**：底纸 `paper-base.png` 真正九宫格（源四边 96px，角块显示 16px），照片/文字/装饰独立。照片 `contain` 完整等比显示，初始照片最大 248×390px，相纸最大约 280×480px。日期和八字单行标注用霞鹜文楷真实输入，14–20px，保存到 `label_date/label_text`；独立尺寸和胶带保存到 `width/height/tape_layout/tape_count`。旧库自动补列。
 - **位置**：小镇按底图 1536×1024 对齐；熊高度 18%、在路中间偏下；下班牌 19% 宽、贴在小屋门口，牌与门口同一热区；仓库热区盖在左侧仓库上。
 - **搬运**：1.15s 的短过渡，熊抱着卡走向仓库，不做逐帧。
 - **上班开场**：第一次上班时在当天原稿开头写一次三段 `今天想做：` / `嘱咐：` / `提醒：`，全部可编辑；没有模型不编句子，昨天的待续项原文放进嘱咐；写 `custom-doubear-opened=1` 防重复。
@@ -103,6 +105,19 @@ node src/server.ts                 # 默认 http://127.0.0.1:6820（DOUBEAR_WEB_
 - 每次调用记 `model-calls/年/月/年-月-日.jsonl`；管理页能看失败记录和按业务汇总的次数、成败、耗时、token。
 - 自验：`node --test test/m3.test.ts`（假 fetch，不联网）。
 
+
+## 库（D19：换库之后）
+
+日记正文不再走思源。服务启动、读写、下班、加班、午夜、仓库都只读这一个库：
+
+- 库文件：数据根 data/doubear.sqlite（Node 自带 
+ode:sqlite，没有 npm 依赖）。
+- 图片：数据根 data/assets/，页面通过 /asset/<文件名> 读。
+- 表 days：date（主键，一天一条）、phase、draft、marks（勾选/标题在文本前缀里，马克笔范围存这里）、summary、carry、card_version、opened、时间戳。
+- 表 images：id、date、sset、x/y、size、ot、rame、ord（叠放顺序，拖一下取 max+1）。
+- 卡片永远只有一张：card_version 第一次为 1，之后原地更新 +1。
+- 会话指针 state/session-doubear.json 只是缓存；丢了从 days 里 phase in (working, clocking_out, clockout_pending) 重建。
+- 旧的思源页是测试数据，没有导入。思源进程关掉，服务照常跑。
 ## 约定（M1 落地的底层）
 
 - **一天一篇**：`/YYYY/MM/YYYY-MM-DD`，由思源按路径建。

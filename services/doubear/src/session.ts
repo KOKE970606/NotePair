@@ -85,7 +85,7 @@ export class SessionService {
     const existing = (await this.day.readDraft(docId))?.markdown ?? '';
     const text = existing.trim() ? `${opening}\n\n${existing}` : opening;
     await this.day.saveDraft(docId, text);
-    await this.day.su.setAttrs(docId, { 'custom-doubear-opened': '1' });
+    await this.day.markOpened(docId);
   }
 
   /** 指定某一天上班（页面 ?date= 用）；非今天不走午夜补算，也不动今天的会话指针。 */

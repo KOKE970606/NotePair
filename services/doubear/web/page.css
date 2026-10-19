@@ -170,7 +170,7 @@ body[data-state='clockout_pending'] .town__img--open {
 /*
  * 图片：外层浮动盒 = 旋转后的外接矩形（JS 按大小档和角度算好宽高），
  * 所以文字让开的是“转完之后框的外沿”。内层 .photo__rot 才做旋转，
- * 框和照片一起转，框保持自己的比例。
+ * 纸卡、照片、文字一起转；纸卡宽高可独立改变，照片保持比例完整显示。
  */
 /* 图在正文外面，绝对定位。拖动只改位置，不带动可编辑文字。 */
 #photos {
@@ -202,47 +202,8 @@ body[data-state='clockout_pending'] .town__img--open {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 2px;
-}
-
-.photo__frame {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  pointer-events: none;
-  object-fit: fill; /* 容器已经是框自己的比例，填满不变形 */
-}
-
-/* 照片按框的透明中心（宽 69%、高 53%）裁进框心 */
-.photo.has-frame .photo__img {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 69%;
-  height: 53%;
-  transform: translate(-50%, -50%);
-}
-
-.photo::after {
-  content: '拖我换位置';
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(255, 252, 244, 0.82);
-  color: #8a6f52;
-  font-size: 11px;
-  opacity: 0;
-  transition: opacity 0.15s ease;
-}
-
-.photo:hover::after {
-  opacity: 1;
 }
 
 .photo.is-dragging {
@@ -687,3 +648,114 @@ mark.hl {
 .line-menu button:hover {
   background: #f4ead8;
 }
+/* ---------- 分层相纸：真正的九宫格底纸 + 独立照片 / 字 / 装饰 ---------- */
+.photo.has-frame .photo__rot {
+  position: absolute;
+  overflow: visible;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: minmax(40px, 1fr) auto;
+  gap: 8px;
+  padding: 16px 16px 14px;
+  filter: drop-shadow(0 2px 2px rgba(105, 85, 55, 0.12));
+}
+
+.polaroid__paper {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: 16px solid transparent;
+  border-image: url('/assets/art/town-v1/polaroid-next/paper-base.png') 96 fill / 16px / 0 stretch;
+  pointer-events: none;
+}
+
+.photo.has-frame .photo__img {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  transform: none;
+  object-fit: contain;
+  border-radius: 1px;
+  z-index: 1;
+}
+
+.polaroid__footer {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 0 6px;
+  z-index: 2;
+  min-width: 0;
+}
+.polaroid__date,
+.polaroid__caption {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 25px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #6b543d;
+  font-family: 'LXGW WenKai Lite', 'Microsoft YaHei', sans-serif;
+  font-size: clamp(14px, calc(var(--w, 240px) * 0.065), 20px);
+  line-height: 25px;
+  user-select: text;
+  touch-action: auto;
+}
+
+.polaroid__date {
+  letter-spacing: 0.035em;
+}
+
+.polaroid__date:focus,
+.polaroid__caption:focus {
+  background: rgba(255, 252, 244, 0.75);
+  border-radius: 3px;
+}
+
+.polaroid__tape, .polaroid__flower {
+  position: absolute;
+  z-index: 3;
+  height: auto;
+  pointer-events: none;
+}
+.polaroid__tape { width: 38%; }
+.polaroid__tape--top { left: 31%; top: -9px; transform: rotate(-7deg); }
+.polaroid__tape--top-left { left: -3%; top: 6px; transform: rotate(-25deg); }
+.polaroid__tape--top-right { right: -3%; top: 6px; transform: rotate(25deg); }
+.polaroid__tape--sides { left: -10%; top: calc(45% - 32px); transform: rotate(-40deg); }
+.polaroid__tape--second { left: -8%; bottom: calc(64px + var(--w, 240px) * 0.12); transform: rotate(-36deg); }
+.polaroid__tape--second-right { right: -10%; top: 28%; transform: rotate(40deg); }
+.polaroid__flower { width: 17%; max-width: 36px; right: 3%; bottom: 3%; }
+
+.photo__resize {
+  display: none;
+  position: absolute;
+  z-index: 5;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+}
+.photo__resize::after { content: ''; position: absolute; inset: 7px; border: 1px solid #a48b69; border-radius: 50%; background: #fffaf0; }
+.photo.is-selected .photo__resize { display: block; }
+.photo.is-selected { z-index: 2147483000 !important; }
+.photo__resize--x { right: -12px; top: calc(50% - 12px); cursor: ew-resize; }
+.photo__resize--y { left: calc(50% - 12px); bottom: -12px; cursor: ns-resize; }
+.photo__resize--xy { right: -12px; bottom: -12px; cursor: nwse-resize; }
+.photo__resize:focus-visible { outline: 1px dashed #a48b69; border-radius: 50%; }
+
+/* 仅选中照片时出现的小面板；窄屏也不溢出，纸页没有常驻工具栏。 */
+.frames { width: min(320px, calc(100vw - 24px)); box-sizing: border-box; display: grid; gap: 6px; }
+.frames__row { display: flex; gap: 5px; }
+.frames button { width: auto; flex: 1; min-width: 0; height: 32px; font: inherit; font-size: 12px; color: #8a6f52; }
+.frames__styles button { height: 48px; }
+.frames button[aria-pressed='true'] { border-color: #a48b69; background: #f0eadb; }
+.frames button:disabled { opacity: .35; cursor: default; }

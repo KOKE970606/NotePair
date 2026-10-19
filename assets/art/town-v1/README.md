@@ -24,7 +24,8 @@
 
 ## 手帐图片
 
-- `frame-sage-tape.png`、`frame-daisy.png`、`frame-terracotta-tape.png`：三种透明 PNG 相框覆盖层。图片本体由程序放在底层，相框叠在上面；相框中心具有真实透明通道。
+- `frame-sage-tape.png`、`frame-daisy.png`、`frame-terracotta-tape.png`：已换成暖白不透明相纸，圆角外透明，中心不再挖空。三张整图用于款式预览。
+- 页面实际使用 `polaroid-next/paper-base.png` 九宫格底纸（源切线四边 96px、显示角块 16px）＋独立照片、日期标注、胶带/雏菊。照片完整等比显示，不裁切。胶带为纸宽 38%，支持四种预设位置与单/双条。详见 `polaroid-next/README.md`。
 - 相框是局部装扮，不代表编辑器或文档固定尺寸。拖图、摆放、换框后，文字仍需按图片占位重新排版。
 
 ## 资源使用边界

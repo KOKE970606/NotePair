@@ -1,8 +1,8 @@
 // DouBear 入口：取出页面元素，接上五态 / 纸页书写 / 摆图，启动时拉一次当天状态。
 // 三块之间不互相 import；共用的纯函数在 shared.js，跨块调用走这个 app 对象。
-import { createState } from './state.js?v=27';
-import { createWrite } from './write.js?v=27';
-import { createPhotos } from './photos.js?v=27';
+import { createState } from './state.js?v=29';
+import { createWrite } from './write.js?v=28';
+import { createPhotos } from './photos.js?v=30';
 
 const $ = (id) => document.getElementById(id);
 
@@ -56,16 +56,17 @@ app.photos = createPhotos(app);
 /* ---------------- 页面级接线 ---------------- */
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) void app.state.flush();
+  if (document.hidden) { void app.state.flush(); void app.photos.flush().catch(() => {}); }
   else void app.state.poll();
 });
 
-window.addEventListener('beforeunload', () => app.state.saveOnLeave());
+window.addEventListener('beforeunload', () => { app.state.saveOnLeave(); app.photos.saveOnLeave(); });
 
 window.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();
     void app.state.flush();
+    void app.photos.flush().catch(() => {});
   }
   if (e.key === 'Escape') {
     app.state.hideHistory();

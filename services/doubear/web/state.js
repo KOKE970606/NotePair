@@ -129,6 +129,7 @@ export function createState(app) {
     els.clockout.disabled = true;
     try {
       await flush();
+      await app.photos.flush();
       const { ok, data } = await app.api('/api/action', { action: 'clockout', date: app.dateParam ?? undefined });
       if (!ok) throw new Error(data.error ?? 'clockout failed');
       els.scene.hidden = false;

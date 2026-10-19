@@ -1,8 +1,8 @@
 // 摆图：图在 #photos 里绝对定位，不进可编辑正文。
 // 不环绕：图只按外沿高度把字挤到上下，左右移动不改行距；图可以叠，后拖的在上。
-import { lineHasWriting } from './shared.js?v=27';
+import { lineHasWriting } from './shared.js?v=28';
+import { cardBox, makeCardContent } from './photo-card.js?v=30';
 
-const FRAME_ASPECT = 1448 / 1086;
 const SIZES = [70, 85, 100, 120, 140, 170];
 const LINE = 56;
 
@@ -11,6 +11,51 @@ export function createPhotos(app) {
   let selectedPhoto = null;
   let dragging = null;
   let gapFrame = 0;
+  const pending = new Map();
+  let saveTimer = 0;
+  let saving = null;
+  let resizing = null;
+
+  function currentImage(id) {
+    return app.state.current()?.images?.find((x) => x.id === id);
+  }
+
+  function remember(id, patch) {
+    const image = currentImage(id);
+    if (image) Object.assign(image, patch);
+    pending.set(id, { ...pending.get(id), ...patch });
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => void flush().catch(() => {}), 500);
+    app.setStatus('未保存', true);
+  }
+
+  // 串行合并同一张图的变更；失败保留待存字段，不能把 HTTP 错误当成功。
+  async function flush() {
+    clearTimeout(saveTimer);
+    if (saving) { await saving; if (pending.size) return flush(); return; }
+    saving = (async () => {
+      try {
+        while (pending.size) {
+          const [id, patch] = pending.entries().next().value;
+          const { ok, data } = await app.api('/api/image/place', { id, ...patch });
+          if (!ok) throw new Error(data.error || '相纸保存失败');
+          if (pending.get(id) === patch) pending.delete(id);
+        }
+        app.setStatus('相纸已保存');
+      } catch (err) {
+        app.setStatus(`相纸没保存上，会重试：${err.message}`, true);
+        saveTimer = setTimeout(() => void flush().catch(() => {}), 2000);
+        throw err;
+      }
+    })();
+    try { await saving; } finally { saving = null; }
+  }
+
+  function saveOnLeave() {
+    for (const [id, patch] of pending) {
+      navigator.sendBeacon?.('/api/image/place', new Blob([JSON.stringify({ id, ...patch })], { type: 'application/json' }));
+    }
+  }
 
   function assetUrl(asset) {
     return `/asset/${encodeURIComponent(asset.replace(/^assets\//, ''))}`;
@@ -21,22 +66,8 @@ export function createPhotos(app) {
   }
 
   function photoBox(span) {
-    const framed = Boolean(span.dataset.frame);
-    const size = Number(span.dataset.size ?? 100);
-    const deg = Number(span.dataset.rot ?? 0);
-    const base = Math.min(240, contentWidth() * 0.34);
-    const w = base * (size / 100);
-    let h;
-    if (framed) h = w / FRAME_ASPECT;
-    else {
-      const pic = span.querySelector('.photo__img');
-      const nat = pic && pic.naturalWidth ? pic.naturalWidth / pic.naturalHeight : 4 / 3;
-      h = w / (nat || 4 / 3);
-    }
-    const rad = (deg * Math.PI) / 180;
-    const aabbW = Math.abs(w * Math.cos(rad)) + Math.abs(h * Math.sin(rad));
-    const aabbH = Math.abs(w * Math.sin(rad)) + Math.abs(h * Math.cos(rad));
-    return { w, h, aabbW, aabbH, deg };
+    const pic = span.querySelector('.photo__img');
+    return cardBox(span.dataset, contentWidth(), pic?.naturalWidth ? pic.naturalWidth / pic.naturalHeight : 4 / 3);
   }
 
   function photoEl(img) {
@@ -46,6 +77,8 @@ export function createPhotos(app) {
     span.dataset.frame = img.frame ?? '';
     span.dataset.size = String(img.size ?? 100);
     span.dataset.rot = String(img.rot ?? 0);
+    span.dataset.width = String(img.width ?? '');
+    span.dataset.height = String(img.height ?? '');
     span.dataset.x = img.x === null || img.x === undefined ? '' : String(img.x);
     span.dataset.y = img.y === null || img.y === undefined ? '' : String(img.y);
     span.dataset.z = String(img.order ?? 0);
@@ -55,33 +88,40 @@ export function createPhotos(app) {
     const rot = document.createElement('span');
     rot.className = 'photo__rot';
 
-    const pic = document.createElement('img');
-    pic.className = 'photo__img';
-    pic.src = assetUrl(img.asset);
-    pic.alt = '';
-    pic.draggable = false;
+    const pic = makeCardContent(rot, img, assetUrl, (patch) => remember(img.id, patch), () => void flush().catch(() => {}));
     pic.addEventListener('load', () => layoutPhoto(span));
-    rot.append(pic);
-
-    if (img.frame) {
-      const fr = document.createElement('img');
-      fr.className = 'photo__frame';
-      fr.src = `/assets/art/town-v1/frame-${img.frame}.png`;
-      fr.alt = '';
-      fr.draggable = false;
-      rot.append(fr);
+    for (const [axis, label] of [['x', '调整相纸宽度'], ['y', '调整相纸高度'], ['xy', '调整相纸宽高']]) {
+      const handle = document.createElement('button');
+      handle.type = 'button';
+      handle.className = `photo__resize photo__resize--${axis}`;
+      handle.setAttribute('aria-label', label);
+      handle.addEventListener('pointerdown', (e) => resizeDown(e, span, axis));
+      handle.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); });
+      handle.addEventListener('keydown', (e) => {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        e.stopPropagation(); e.preventDefault();
+        const { w, h } = photoBox(span);
+        const step = e.shiftKey ? 24 : 8;
+        resizeTo(span, w + (axis.includes('x') ? (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0) : 0), h + (axis.includes('y') ? (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0) : 0));
+        rememberSize(span);
+      });
+      rot.append(handle);
     }
 
     span.append(rot);
-    span.addEventListener('pointerdown', onPhotoDown);
+    span.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('input, button')) return; // 改字、拉伸时不拖动
+      onPhotoDown(e);
+    });
     span.addEventListener('click', (e) => {
+      if (e.target.closest('input, button')) return;
       e.preventDefault();
       e.stopPropagation();
       if (span.dataset.skipClick === '1') {
         span.dataset.skipClick = '';
         return;
       }
-      openFrames(span, img);
+      openFrames(span, currentImage(img.id) || img);
     });
     return span;
   }
@@ -95,6 +135,7 @@ export function createPhotos(app) {
     rotBox.style.width = `${w}px`;
     rotBox.style.height = `${h}px`;
     rotBox.style.transform = `translate(-50%, -50%) rotate(${deg}deg)`;
+    rotBox.style.setProperty('--w', `${w}px`);
     const draggingThis = dragging && dragging.span === span;
     const rawX = draggingThis ? span.dataset.lx : span.dataset.x;
     const rawY = draggingThis ? span.dataset.ly : span.dataset.y;
@@ -200,9 +241,10 @@ export function createPhotos(app) {
   }
 
   function renderImages(images) {
+    hideFrames();
     photos.textContent = '';
     for (const im of images ?? []) {
-      const span = photoEl(im);
+      const span = photoEl({ ...im, ...pending.get(im.id) });
       photos.append(span);
       layoutPhoto(span);
     }
@@ -212,17 +254,26 @@ export function createPhotos(app) {
   /* ---------------- 相框 / 大小 / 角度 ---------------- */
 
   function openFrames(span, img) {
+    if (app.state.phase() !== 'working') return;
+    photos.querySelectorAll('.is-selected').forEach((p) => p.classList.remove('is-selected'));
+    span.classList.add('is-selected');
     selectedPhoto = img;
+    frames.querySelectorAll('[data-frame]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.frame === img.frame)));
+    frames.querySelectorAll('[data-tape-layout]').forEach((b) => { b.disabled = !img.frame || img.frame === 'daisy'; b.setAttribute('aria-pressed', String(b.dataset.tapeLayout === img.tapeLayout)); });
+    const countButton = frames.querySelector('[data-act="tape-count"]');
+    countButton.disabled = !img.frame || img.frame === 'daisy';
+    countButton.textContent = img.tapeCount === 2 ? '双条胶带' : '单条胶带';
     const r = span.getBoundingClientRect();
     frames.hidden = false;
     const w = frames.offsetWidth || 300;
     frames.style.left = `${Math.min(window.innerWidth - w - 12, Math.max(12, r.left))}px`;
-    frames.style.top = `${Math.min(window.innerHeight - 90, r.bottom + 8)}px`;
+    frames.style.top = `${Math.max(12, Math.min(window.innerHeight - frames.offsetHeight - 12, r.bottom + 8))}px`;
   }
 
   function hideFrames() {
     frames.hidden = true;
     selectedPhoto = null;
+    photos.querySelectorAll('.is-selected').forEach((p) => p.classList.remove('is-selected'));
   }
 
   frames.addEventListener('click', async (e) => {
@@ -230,6 +281,8 @@ export function createPhotos(app) {
 
     if (e.target.closest('button[data-act="delete"]')) {
       try {
+        await app.state.flush();
+        await flush();
         const { ok, data } = await app.api('/api/image/delete', { id: selectedPhoto.id });
         if (!ok) throw new Error(data.error ?? 'delete failed');
         hideFrames();
@@ -239,6 +292,12 @@ export function createPhotos(app) {
         app.setStatus(`没删成：${err.message}`, true);
       }
       return;
+    }
+
+    const tape = e.target.closest('button[data-tape-layout]');
+    if (tape) { await patchPhoto({ tapeLayout: tape.dataset.tapeLayout }, '胶带摆好了'); return; }
+    if (e.target.closest('button[data-act="tape-count"]')) {
+      await patchPhoto({ tapeCount: selectedPhoto.tapeCount === 2 ? 1 : 2 }, '胶带摆好了'); return;
     }
 
     const zoom = e.target.closest('button[data-act="zoom-in"], button[data-act="zoom-out"]');
@@ -264,20 +323,68 @@ export function createPhotos(app) {
   });
 
   async function patchPhoto(patch, okText) {
+    if (!selectedPhoto) return;
+    const id = selectedPhoto.id;
     try {
-      const { ok, data } = await app.api('/api/image/place', { id: selectedPhoto.id, ...patch });
-      if (!ok) throw new Error(data.error ?? 'update failed');
-      const keepId = selectedPhoto.id;
-      await app.state.refresh();
-      app.setStatus(okText);
-      const span = draft.querySelector(`.photo[data-id="${keepId}"]`);
-      if (span) {
-        selectedPhoto = (app.state.current()?.images ?? []).find((x) => x.id === keepId) ?? null;
-        if (selectedPhoto) openFrames(span, selectedPhoto);
+      remember(id, patch);
+      const old = photos.querySelector(`.photo[data-id="${id}"]`);
+      const image = currentImage(id);
+      if (old && image) {
+        const span = photoEl(image);
+        old.replaceWith(span);
+        layoutPhoto(span);
+        openFrames(span, image);
       }
+      await flush();
+      app.setStatus(okText);
     } catch (err) {
       app.setStatus(`没改成：${err.message}`, true);
     }
+  }
+
+  /* ---------------- 独立宽高：固定角块，只延展边与纸面 ---------------- */
+  function resizeTo(span, w, h) {
+    span.dataset.width = String(Math.round(Math.max(160, Math.min(1200, w))));
+    span.dataset.height = String(Math.round(Math.max(200, Math.min(1600, h))));
+    span.dataset.size = '100';
+    layoutPhoto(span);
+  }
+
+  function rememberSize(span) {
+    remember(span.dataset.id, { width: Number(span.dataset.width), height: Number(span.dataset.height), size: 100, x: Number(span.dataset.lx), y: Number(span.dataset.ly) });
+  }
+
+  function resizeDown(e, span, axis) {
+    if (app.state.phase() !== 'working' || e.button !== 0) return;
+    e.stopPropagation(); e.preventDefault();
+    const box = photoBox(span);
+    resizing = { span, axis, x: e.clientX, y: e.clientY, ...box };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    frames.hidden = true;
+    window.addEventListener('pointermove', resizeMove);
+    window.addEventListener('pointerup', resizeUp);
+    window.addEventListener('pointercancel', resizeUp);
+  }
+
+  function resizeMove(e) {
+    if (!resizing) return;
+    const r = resizing, rad = r.deg * Math.PI / 180;
+    const dx = e.clientX - r.x, dy = e.clientY - r.y;
+    // 在卡片自身坐标里拉边，旋转后的卡片也能调整。
+    const localX = dx * Math.cos(rad) + dy * Math.sin(rad);
+    const localY = -dx * Math.sin(rad) + dy * Math.cos(rad);
+    resizeTo(r.span, r.w + (r.axis.includes('x') ? localX : 0), r.h + (r.axis.includes('y') ? localY : 0));
+    e.preventDefault();
+  }
+
+  function resizeUp() {
+    if (!resizing) return;
+    rememberSize(resizing.span);
+    resizing = null;
+    window.removeEventListener('pointermove', resizeMove);
+    window.removeEventListener('pointerup', resizeUp);
+    window.removeEventListener('pointercancel', resizeUp);
+    void flush().catch(() => {});
   }
 
   /* ---------------- 拖动 ---------------- */
@@ -328,15 +435,15 @@ export function createPhotos(app) {
     if (!moved) return;
     span.dataset.skipClick = '1';
     try {
-      const { ok, data } = await app.api('/api/image/move', {
-        id: span.dataset.id,
+      remember(span.dataset.id, {
         x: Number(span.dataset.lx),
         y: Number(span.dataset.ly),
         order: Number(span.dataset.z),
       });
-      if (!ok) throw new Error(data.error ?? 'move failed');
+      await flush();
       span.dataset.x = span.dataset.lx;
       span.dataset.y = span.dataset.ly;
+      Object.assign(currentImage(span.dataset.id) || {}, { x: Number(span.dataset.lx), y: Number(span.dataset.ly), order: Number(span.dataset.z) });
       app.setStatus('摆好了');
     } catch (err) {
       app.setStatus(`没摆成：${err.message}`, true);
@@ -345,7 +452,7 @@ export function createPhotos(app) {
 
   /** 点空白处收起相框面板。 */
   document.addEventListener('pointerdown', (e) => {
-    if (!frames.hidden && !frames.contains(e.target) && !e.target.closest('.photo')) hideFrames();
+    if (!frames.contains(e.target) && !e.target.closest('.photo')) hideFrames();
   });
 
   /* ---------------- 拖入图片 ---------------- */
@@ -381,6 +488,8 @@ export function createPhotos(app) {
         y,
       });
       if (!r.ok) throw new Error(r.data.error ?? 'upload failed');
+      await app.state.flush();
+      await flush();
       await app.state.refresh();
       app.setStatus('图放好了');
     } catch (err) {
@@ -397,5 +506,5 @@ export function createPhotos(app) {
     });
   }
 
-  return { renderImages, layoutAllPhotos, relayoutGaps, hideFrames };
+  return { renderImages, layoutAllPhotos, relayoutGaps, hideFrames, flush, saveOnLeave };
 }

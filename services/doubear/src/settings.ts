@@ -32,7 +32,7 @@ export function defaultSettings(): Settings {
     v: 1,
     gateway: { provider: '', baseUrl: '', apiKey: '' },
     businesses: {
-      'daily-summary': { model: '', temperature: 0.3, maxTokens: 800, timeoutMs: 60_000 },
+      'daily-summary': { model: '', temperature: 0.3, maxTokens: 100_000, timeoutMs: 60_000 },
     },
   };
 }
@@ -62,7 +62,7 @@ function mergeSettings(raw: any): Settings {
   base.businesses[DAILY_SUMMARY] = {
     model: typeof m.model === 'string' ? m.model.trim() : '',
     temperature: clamp(m.temperature, 0, 2, 0.3),
-    maxTokens: Math.round(clamp(m.maxTokens, 1, 32_000, 800)),
+    maxTokens: Math.round(clamp(m.maxTokens, 1, 393_216, 100_000)),
     timeoutMs: Math.round(clamp(m.timeoutMs, 1000, 600_000, 60_000)),
   };
   return base;
@@ -110,7 +110,7 @@ export async function saveDailySummary(
   const cur = s.businesses[DAILY_SUMMARY];
   if (patch.model !== undefined) cur.model = String(patch.model).trim();
   if (patch.temperature !== undefined) cur.temperature = clamp(patch.temperature, 0, 2, cur.temperature);
-  if (patch.maxTokens !== undefined) cur.maxTokens = Math.round(clamp(patch.maxTokens, 1, 32_000, cur.maxTokens));
+  if (patch.maxTokens !== undefined) cur.maxTokens = Math.round(clamp(patch.maxTokens, 1, 393_216, cur.maxTokens));
   if (patch.timeoutMs !== undefined) cur.timeoutMs = Math.round(clamp(patch.timeoutMs, 1000, 600_000, cur.timeoutMs));
   await writeSettings(root, s);
   return s;
