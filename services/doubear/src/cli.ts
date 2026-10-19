@@ -2,7 +2,8 @@ import { defaultRoot, loadConfig } from './config.ts';
 import { clockFromString, systemClock, type Clock } from './clock.ts';
 import { SiyuanClient } from './siyuan.ts';
 import { CARD_TITLE, dateKey, DayService, hpath } from './day.ts';
-import { Clockout, unconfiguredSummarizer, type Summarizer } from './clockout.ts';
+import { Clockout, type Summarizer } from './clockout.ts';
+import { createModelRuntime } from './model.ts';
 import { EventLog } from './events.ts';
 import { SessionResolver, SessionStore } from './state.ts';
 import { SessionService } from './session.ts';
@@ -28,13 +29,18 @@ async function main() {
   const log = new EventLog(root);
 
   const s = arg('summary');
-  const summarizer: Summarizer = s ? async () => ({ summary: s, carry: arg('carry') ?? '' }) : unconfiguredSummarizer;
+  const model = createModelRuntime({ root });
+  // --summary 是人手写的句子，不调用模型、不记模型账
+  const summarizer: Summarizer = s
+    ? async () => ({ summary: s, carry: arg('carry') ?? '' })
+    : model.summarize;
   const clockout = new Clockout(day, log, summarizer);
 
   const store = new SessionStore(root, notebook);
   const resolver = new SessionResolver(su, day, store, notebook);
-  const hasModel = Object.values(cfg.models ?? {}).some((m) => m.model);
-  const session = new SessionService(day, clock, store, resolver, clockout, log, { retryPending: hasModel });
+  const session = new SessionService(day, clock, store, resolver, clockout, log, {
+    retryPending: () => model.isConfigured(),
+  });
 
   const now = clock.now();
 

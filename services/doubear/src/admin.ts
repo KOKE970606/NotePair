@@ -1,0 +1,221 @@
+import {
+  ADMIN_COOKIE,
+  clearedCookie,
+  createSessions,
+  isPasswordSet,
+  readCookie,
+  sessionCookie,
+  setPassword,
+  verifyPassword,
+} from './auth.ts';
+import { listModels, type FetchLike } from './gateway.ts';
+import { aggregateStats, failedCalls, readModelCalls } from './ledger.ts';
+import { loadPrompt, resetPrompt, savePrompt } from './prompt.ts';
+import {
+  DAILY_SUMMARY,
+  isConfigured,
+  loadSettings,
+  maskKey,
+  saveDailySummary,
+  saveGateway,
+  type Provider,
+} from './settings.ts';
+
+type Req = { method?: string; headers?: Record<string, any> };
+type Res = any;
+
+function sendJson(res: Res, code: number, body: unknown, headers: Record<string, string> = {}): void {
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...headers,
+  });
+  res.end(JSON.stringify(body));
+}
+
+export function createAdmin(opts: { root: string; fetchImpl?: FetchLike }) {
+  const root = opts.root;
+  const fetchImpl = opts.fetchImpl ?? (fetch as FetchLike);
+  const sessions = createSessions();
+
+  const tokenOf = (req: Req) => readCookie(req.headers?.cookie, ADMIN_COOKIE);
+  const authed = (req: Req) => sessions.check(tokenOf(req));
+
+  function requireAuth(req: Req, res: Res): boolean {
+    if (authed(req)) return true;
+    sendJson(res, 401, { error: '请先登录' });
+    return false;
+  }
+
+  function payload() {
+    const s = loadSettings(root);
+    const prompt = loadPrompt(root);
+    return {
+      gateway: {
+        provider: s.gateway.provider,
+        baseUrl: s.gateway.baseUrl,
+        hasKey: Boolean(s.gateway.apiKey),
+        keyMasked: maskKey(s.gateway.apiKey),
+      },
+      model: { ...s.businesses[DAILY_SUMMARY] },
+      prompt: { text: prompt.text, source: prompt.source },
+      configured: isConfigured(s),
+    };
+  }
+
+  /** 测试连接：允许用表单里的临时值试探，不落盘；密钥留空就用已保存的。 */
+  async function probe(body: any) {
+    const saved = loadSettings(root);
+    const provider = String(body?.provider ?? saved.gateway.provider ?? '') as Provider;
+    if (!['compatible', 'mock'].includes(provider)) return { ok: false, error: '先选接口类型' };
+    if (provider === 'mock') return { ok: true, models: ['mock'] };
+    const baseUrl = String(body?.baseUrl ?? saved.gateway.baseUrl ?? '').trim();
+    const apiKey = String(body?.apiKey ?? '') || saved.gateway.apiKey;
+    if (!baseUrl) return { ok: false, error: '地址还没填' };
+    if (!apiKey) return { ok: false, error: '密钥还没填' };
+    try {
+      const models = await listModels({ provider: 'compatible', baseUrl, apiKey }, fetchImpl);
+      return { ok: true, models };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+
+  async function handle(req: Req, res: Res, url: URL, body: any = {}): Promise<void> {
+    const p = url.pathname;
+    const method = req.method ?? 'GET';
+
+    if (p === '/api/admin/status' && method === 'GET') {
+      sendJson(res, 200, { passwordSet: isPasswordSet(root), authed: authed(req) });
+      return;
+    }
+
+    if (p === '/api/admin/setup' && method === 'POST') {
+      if (isPasswordSet(root)) {
+        sendJson(res, 409, { error: '已经设过密码，请登录' });
+        return;
+      }
+      try {
+        await setPassword(root, String(body?.password ?? ''));
+      } catch (e) {
+        sendJson(res, 400, { error: (e as Error).message });
+        return;
+      }
+      const token = sessions.create();
+      sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token) });
+      return;
+    }
+
+    if (p === '/api/admin/login' && method === 'POST') {
+      if (!isPasswordSet(root)) {
+        sendJson(res, 409, { error: '还没设过密码' });
+        return;
+      }
+      if (!(await verifyPassword(root, String(body?.password ?? '')))) {
+        sendJson(res, 401, { error: '密码不对' });
+        return;
+      }
+      const token = sessions.create();
+      sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token) });
+      return;
+    }
+
+    if (p === '/api/admin/logout' && method === 'POST') {
+      sessions.drop(tokenOf(req));
+      sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearedCookie() });
+      return;
+    }
+
+    // 以下都要登录
+    if (!requireAuth(req, res)) return;
+
+    if (p === '/api/admin/settings' && method === 'GET') {
+      sendJson(res, 200, payload());
+      return;
+    }
+
+    if (p === '/api/admin/gateway' && method === 'POST') {
+      try {
+        await saveGateway(root, {
+          provider: String(body?.provider ?? '') as Provider,
+          baseUrl: String(body?.baseUrl ?? ''),
+          apiKey: body?.apiKey === undefined ? undefined : String(body.apiKey),
+        });
+      } catch (e) {
+        sendJson(res, 400, { error: (e as Error).message });
+        return;
+      }
+      sendJson(res, 200, { ok: true, ...payload() });
+      return;
+    }
+
+    if (p === '/api/admin/model' && method === 'POST') {
+      try {
+        await saveDailySummary(root, {
+          model: body?.model === undefined ? undefined : String(body.model),
+          temperature: body?.temperature,
+          maxTokens: body?.maxTokens,
+          timeoutMs: body?.timeoutMs,
+        });
+      } catch (e) {
+        sendJson(res, 400, { error: (e as Error).message });
+        return;
+      }
+      sendJson(res, 200, { ok: true, ...payload() });
+      return;
+    }
+
+    if (p === '/api/admin/prompt' && method === 'POST') {
+      try {
+        if (body?.reset) await resetPrompt(root);
+        else await savePrompt(root, String(body?.prompt ?? ''));
+      } catch (e) {
+        sendJson(res, 400, { error: (e as Error).message });
+        return;
+      }
+      sendJson(res, 200, { ok: true, ...payload() });
+      return;
+    }
+
+    if (p === '/api/admin/password' && method === 'POST') {
+      try {
+        await setPassword(root, String(body?.password ?? ''));
+      } catch (e) {
+        sendJson(res, 400, { error: (e as Error).message });
+        return;
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if ((p === '/api/admin/test' && method === 'POST') || (p === '/api/admin/models' && method === 'GET')) {
+      sendJson(res, 200, await probe(body));
+      return;
+    }
+
+    if (p === '/api/admin/errors' && method === 'GET') {
+      const calls = await readModelCalls(root);
+      const items = failedCalls(calls)
+        .slice(0, 100)
+        .map((c) => ({
+          ts: c.ts,
+          business: c.business,
+          model: c.model,
+          reason: c.reason ?? '调用失败',
+          draftKept: Boolean(c.draftKept),
+        }));
+      sendJson(res, 200, { items });
+      return;
+    }
+
+    if (p === '/api/admin/stats' && method === 'GET') {
+      const calls = await readModelCalls(root);
+      sendJson(res, 200, { items: aggregateStats(calls) });
+      return;
+    }
+
+    sendJson(res, 404, { error: 'not found' });
+  }
+
+  return { handle };
+}

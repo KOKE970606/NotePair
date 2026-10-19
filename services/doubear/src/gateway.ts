@@ -1,0 +1,104 @@
+import type { Gateway } from './settings.ts';
+
+export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+function endpoint(baseUrl: string, path: string): string {
+  return `${baseUrl.trim().replace(/\/+$/, '')}${path}`;
+}
+
+async function request(
+  fetchImpl: FetchLike,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: ctrl.signal });
+  } catch (e) {
+    if ((e as { name?: string })?.name === 'AbortError') throw new Error(`请求超时（${timeoutMs} ms）`);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function snippet(text: string, max = 160): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/** 测试连接 / 取模型列表。模拟档不联网。 */
+export async function listModels(g: Gateway, fetchImpl: FetchLike, timeoutMs = 10_000): Promise<string[]> {
+  if (g.provider === 'mock') return ['mock'];
+  if (g.provider !== 'compatible') throw new Error('先选接口类型');
+  if (!g.baseUrl.trim()) throw new Error('地址还没填');
+  const res = await request(
+    fetchImpl,
+    endpoint(g.baseUrl, '/models'),
+    { method: 'GET', headers: { Authorization: `Bearer ${g.apiKey}` } },
+    timeoutMs,
+  );
+  const text = await res.text();
+  if (!res.ok) throw new Error(`获取模型列表失败：HTTP ${res.status}${text ? ` ${snippet(text)}` : ''}`);
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error('模型列表不是 JSON');
+  }
+  const arr = Array.isArray(json?.data) ? json.data : Array.isArray(json?.models) ? json.models : [];
+  return arr
+    .map((x: any) => (typeof x === 'string' ? x : x?.id))
+    .filter((x: any) => typeof x === 'string' && x.length > 0);
+}
+
+export type ChatResult = { content: string; promptTokens: number; completionTokens: number };
+
+/** 兼容 chat-completions 的接口。厂商名不进代码。 */
+export async function chatComplete(args: {
+  gateway: Gateway;
+  model: string;
+  prompt: string;
+  temperature: number;
+  maxTokens: number;
+  timeoutMs: number;
+  fetchImpl: FetchLike;
+}): Promise<ChatResult> {
+  const g = args.gateway;
+  if (g.provider === 'mock') throw new Error('模拟接口不走网络');
+  if (g.provider !== 'compatible') throw new Error('还没选接口类型');
+  if (!g.baseUrl.trim()) throw new Error('地址还没填');
+  const res = await request(
+    args.fetchImpl,
+    endpoint(g.baseUrl, '/chat/completions'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${g.apiKey}` },
+      body: JSON.stringify({
+        model: args.model,
+        messages: [{ role: 'user', content: args.prompt }],
+        temperature: args.temperature,
+        max_tokens: args.maxTokens,
+        stream: false,
+      }),
+    },
+    args.timeoutMs,
+  );
+  const text = await res.text();
+  if (!res.ok) throw new Error(`接口返回 HTTP ${res.status}${text ? `：${snippet(text)}` : ''}`);
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error('接口返回的不是 JSON');
+  }
+  const content = json?.choices?.[0]?.message?.content;
+  if (typeof content !== 'string') throw new Error('接口没有返回 content');
+  const usage = json?.usage ?? {};
+  return {
+    content,
+    promptTokens: Number(usage.prompt_tokens ?? usage.input_tokens ?? 0) || 0,
+    completionTokens: Number(usage.completion_tokens ?? usage.output_tokens ?? 0) || 0,
+  };
+}

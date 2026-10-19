@@ -26,7 +26,7 @@ export class SessionService {
   clockout: Clockout;
   log: EventLog;
   /** 配了模型才值得再试“总结待完成”；没配就让它停着，别每轮空转。 */
-  retryPending: boolean;
+  retryPending: boolean | (() => boolean);
 
   constructor(
     day: DayService,
@@ -35,7 +35,7 @@ export class SessionService {
     resolver: SessionResolver,
     clockout: Clockout,
     log: EventLog,
-    opts: { retryPending?: boolean } = {},
+    opts: { retryPending?: boolean | (() => boolean) } = {},
   ) {
     this.day = day;
     this.clock = clock;
@@ -44,6 +44,10 @@ export class SessionService {
     this.clockout = clockout;
     this.log = log;
     this.retryPending = opts.retryPending ?? false;
+  }
+
+  private retryEnabled(): boolean {
+    return typeof this.retryPending === 'function' ? this.retryPending() : this.retryPending;
   }
 
   /** 上班：先把没结束的上一天收掉，再开今天。 */
@@ -163,7 +167,7 @@ export class SessionService {
       return { action: 'auto-clockout', date: s.date, clockout: r, detail: `跨到 ${today}，补收 ${s.date}` };
     }
 
-    if (s.date < today && s.phase === 'clockout_pending' && this.retryPending) {
+    if (s.date < today && s.phase === 'clockout_pending' && this.retryEnabled()) {
       const r = await this.clockout.clockOut(dateFromKey(s.date));
       await this.resolver.saveFromDoc(r.docId);
       this.store.clear();

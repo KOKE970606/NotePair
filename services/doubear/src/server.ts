@@ -9,8 +9,10 @@ import { CARD_TITLE, dateKey, DayService, hpath, stripIdLine } from './day.ts';
 import { EventLog } from './events.ts';
 import { SessionResolver, SessionStore } from './state.ts';
 import { SessionService } from './session.ts';
-import { Clockout, unconfiguredSummarizer } from './clockout.ts';
+import { Clockout } from './clockout.ts';
 import { systemClock } from './clock.ts';
+import { createModelRuntime } from './model.ts';
+import { createAdmin } from './admin.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const REPO = resolve(HERE, '..', '..', '..');
@@ -29,9 +31,12 @@ const NOTEBOOK = process.env.DOUBEAR_NOTEBOOK
 const day = new DayService(su, NOTEBOOK);
 const store = new SessionStore(root, NOTEBOOK);
 const resolver = new SessionResolver(su, day, store, NOTEBOOK);
-const clockout = new Clockout(day, log, unconfiguredSummarizer);
-const hasModel = Object.values(cfg.models ?? {}).some((m) => m.model);
-const session = new SessionService(day, systemClock, store, resolver, clockout, log, { retryPending: hasModel });
+const model = createModelRuntime({ root });
+const clockout = new Clockout(day, log, model.summarize);
+const session = new SessionService(day, systemClock, store, resolver, clockout, log, {
+  retryPending: () => model.isConfigured(),
+});
+const admin = createAdmin({ root });
 
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 const A = {
@@ -174,8 +179,15 @@ const server = createServer(async (req, res) => {
   const p = url.pathname;
   try {
     if (p === '/' || p === '/index.html') return await sendFile(res, WEB, 'index.html');
+    if (p === '/admin' || p === '/admin/') return await sendFile(res, WEB, 'admin.html');
     if (p.startsWith('/web/')) return await sendFile(res, WEB, p.slice('/web/'.length));
     if (p.startsWith('/assets/')) return await sendFile(res, ASSETS, p.slice('/assets/'.length));
+
+    // 管理页接口：只走本机；未登录会被 admin 自己挡住
+    if (p.startsWith('/api/admin/')) {
+      const body = req.method === 'POST' ? await readBody(req) : {};
+      return await admin.handle(req, res, url, body);
+    }
 
     // 日记里的图片：只读地代理工作空间的 data/assets，图片真相仍在思源
     if (p.startsWith('/asset/')) {

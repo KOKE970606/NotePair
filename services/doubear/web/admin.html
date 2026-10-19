@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>豆豆熊 · 管理</title>
+    <link rel="stylesheet" href="/web/admin.css?v=2" />
+  </head>
+  <body>
+    <header class="top">
+      <h1>豆豆熊 · 管理</h1>
+      <div class="top__right">
+        <span id="badge" class="badge" hidden></span>
+        <button id="logout" type="button" class="ghost" hidden>退出</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="setup" class="card" hidden>
+        <h2>先设一个管理密码</h2>
+        <p class="hint">只存本机数据根里的盐和哈希，仓库里没有明文。设好后用它登录。</p>
+        <form id="setupForm">
+          <label>密码（至少 4 位）<input id="setupPw" type="password" autocomplete="new-password" minlength="4" required /></label>
+          <label>再输一次<input id="setupPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
+          <div class="row"><button type="submit">设好并进入</button><span class="msg" id="setupMsg"></span></div>
+        </form>
+      </section>
+
+      <section id="login" class="card" hidden>
+        <h2>登录</h2>
+        <form id="loginForm">
+          <label>管理密码<input id="loginPw" type="password" autocomplete="current-password" required /></label>
+          <div class="row"><button type="submit">进去</button><span class="msg" id="loginMsg"></span></div>
+        </form>
+      </section>
+
+      <div id="panel" hidden>
+        <section class="card">
+          <h2>网关</h2>
+          <p class="hint">密钥保存后打码；再保存时留空表示不改。</p>
+          <form id="gatewayForm">
+            <label>接口类型
+              <select id="provider">
+                <option value="">未选</option>
+                <option value="compatible">兼容接口（OpenAI 风格）</option>
+                <option value="mock">模拟（不联网，用原稿摘句）</option>
+              </select>
+            </label>
+            <label>地址<input id="baseUrl" type="url" placeholder="https://api.example.com/v1" /></label>
+            <label>密钥<input id="apiKey" type="password" autocomplete="off" placeholder="留空表示不改" /></label>
+            <div class="row">
+              <button type="submit">保存网关</button>
+              <button type="button" id="testBtn" class="ghost">测试连接</button>
+              <button type="button" id="modelsBtn" class="ghost">获取模型列表</button>
+              <span class="msg" id="gatewayMsg"></span>
+            </div>
+            <datalist id="modelOptions"></datalist>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>晚间总结</h2>
+          <p class="hint">只注册已有业务；这一版只有这一行。</p>
+          <form id="modelForm">
+            <label>模型<input id="model" list="modelOptions" placeholder="手填，或从模型列表里选" /></label>
+            <div class="grid3">
+              <label>温度<input id="temperature" type="number" min="0" max="2" step="0.1" /></label>
+              <label>最大输出<input id="maxTokens" type="number" min="1" max="32000" step="1" /></label>
+              <label>超时（毫秒）<input id="timeoutMs" type="number" min="1000" max="600000" step="1000" /></label>
+            </div>
+            <div class="row"><button type="submit">保存</button><span class="msg" id="modelMsg"></span></div>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>提示词</h2>
+          <p class="hint">现在用的是<span id="promptSource"></span>。改完只写到数据根，仓库里的默认稿不动。</p>
+          <textarea id="prompt" rows="12" spellcheck="false"></textarea>
+          <div class="row">
+            <button id="promptSave" type="button">保存提示词</button>
+            <button id="promptReset" type="button" class="ghost">恢复仓库默认稿</button>
+            <span class="msg" id="promptMsg"></span>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>错误记录 <button id="errorsBtn" class="ghost small" type="button">刷新</button></h2>
+          <div id="errors" class="table-wrap"></div>
+        </section>
+
+        <section class="card">
+          <h2>统计 <button id="statsBtn" class="ghost small" type="button">刷新</button></h2>
+          <div id="stats" class="table-wrap"></div>
+        </section>
+
+        <section class="card">
+          <h2>改密码</h2>
+          <form id="pwForm">
+            <label>新密码<input id="newPw" type="password" autocomplete="new-password" minlength="4" required /></label>
+            <label>再输一次<input id="newPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
+            <div class="row"><button type="submit">改</button><span class="msg" id="pwMsg"></span></div>
+          </form>
+        </section>
+      </div>
+    </main>
+
+    <script type="module" src="/web/admin.js?v=2"></script>
+  </body>
+</html>
