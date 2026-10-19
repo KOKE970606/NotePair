@@ -542,18 +542,87 @@ overtime.addEventListener('click', async () => {
 
 /* ---------------- 纸页书写 ---------------- */
 
-// 回车：从光标处拆开。后面的字到下一行，不继承勾选和标题。
+/** 光标所在的段落；不在段落里返回 null。 */
+function caretPara(sel) {
+  const range = sel.getRangeAt(0);
+  let p = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentNode;
+  while (p && p !== draft && p.nodeName !== 'P') p = p.parentNode;
+  return p && p !== draft ? p : null;
+}
+
+function checkMarkerOf(p) {
+  return p.querySelector('.marker--check');
+}
+
+/** 光标到这一行行首之间的字。方框和标题图标不算字。 */
+function textBeforeCaret(p, range) {
+  const r = document.createRange();
+  r.selectNodeContents(p);
+  r.setEnd(range.startContainer, range.startOffset);
+  return r.toString().replace(/\u00a0/g, ' ');
+}
+
+/** 光标在方框之后（含紧贴方框右侧）。 */
+function caretAfterCheck(p, range) {
+  const m = checkMarkerOf(p);
+  if (!m) return false;
+  const at = document.createRange();
+  at.setStartAfter(m);
+  at.collapse(true);
+  return range.compareBoundaryPoints(Range.START_TO_START, at) >= 0;
+}
+
+/** 光标在方框之前（含行首）。 */
+function caretBeforeCheck(p, range) {
+  const m = checkMarkerOf(p);
+  if (!m) return false;
+  const at = document.createRange();
+  at.setStartBefore(m);
+  at.collapse(true);
+  return range.compareBoundaryPoints(Range.START_TO_START, at) <= 0;
+}
+
+/** 去掉一行的方框。行里没有字时补一个换行占位，行高不变。 */
+function dropCheck(p) {
+  delete p.dataset.check;
+  checkMarkerOf(p)?.remove();
+  if (!lineText(p) && !p.querySelector('br, mark')) p.append(document.createElement('br'));
+}
+
+function placeCaret(node, offset) {
+  const sel = window.getSelection();
+  const r = document.createRange();
+  r.setStart(node, offset);
+  r.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
+// 回车：从光标处拆开。勾选行按笔记本习惯：下一行带一个未勾的空方框；只有空方框时回车把方框去掉。
 draft.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || e.shiftKey) return;
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   if (!state || state.phase !== 'working') return;
-  e.preventDefault();
   const sel = window.getSelection();
   if (!sel || !sel.rangeCount) return;
   if (!sel.isCollapsed) sel.getRangeAt(0).deleteContents();
   const live = sel.getRangeAt(0);
-  let p = live.startContainer.nodeType === 1 ? live.startContainer : live.startContainer.parentNode;
-  while (p && p !== draft && p.nodeName !== 'P') p = p.parentNode;
-  if (!p || p === draft) return;
+  const p = caretPara(sel);
+  if (!p) return;
+  e.preventDefault();
+
+  const hasCheck = p.dataset.check !== undefined;
+
+  // 只有空方框、没有字：回车去掉方框，变成普通空行，不再多出一行。
+  if (hasCheck && !lineText(p).trim()) {
+    dropCheck(p);
+    placeCaret(p, 0);
+    schedule();
+    relayoutGaps();
+    return;
+  }
+
+  // 有字的勾选行，光标在方框之后：新行带一个未勾的空方框（已勾、标题都不继承）。
+  const carryCheck = hasCheck && caretAfterCheck(p, live);
 
   const after = document.createRange();
   after.selectNodeContents(p);
@@ -563,16 +632,57 @@ draft.addEventListener('keydown', (e) => {
 
   const np = document.createElement('p');
   np.dataset.line = String(Date.now());
+  let newCheck = null;
+  if (carryCheck) {
+    np.dataset.check = '0';
+    newCheck = makeMarker('check');
+    np.append(newCheck);
+  }
   if (!frag.textContent && !frag.querySelector('mark')) np.append(document.createElement('br'));
   else np.append(frag);
   if (!lineText(p) && !p.querySelector('br, mark')) p.append(document.createElement('br'));
   p.after(np);
 
   const caret = document.createRange();
-  caret.setStart(np, 0);
+  if (newCheck) caret.setStartAfter(newCheck);
+  else caret.setStart(np, 0);
   caret.collapse(true);
   sel.removeAllRanges();
   sel.addRange(caret);
+  schedule();
+  relayoutGaps();
+});
+
+// 退格：光标在方框和第一个字之间，只去掉方框，字一个不动。
+draft.addEventListener('keydown', (e) => {
+  if (e.key !== 'Backspace' || e.isComposing) return;
+  if (!state || state.phase !== 'working') return;
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+  const p = caretPara(sel);
+  if (!p || p.dataset.check === undefined) return;
+  const range = sel.getRangeAt(0);
+  if (!caretAfterCheck(p, range) || textBeforeCaret(p, range).trim() !== '') return;
+  e.preventDefault();
+  dropCheck(p);
+  placeCaret(p, 0);
+  schedule();
+  relayoutGaps();
+});
+
+// 删除：光标在方框前面，只去掉方框，字一个不动。
+draft.addEventListener('keydown', (e) => {
+  if (e.key !== 'Delete' || e.isComposing) return;
+  if (!state || state.phase !== 'working') return;
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+  const p = caretPara(sel);
+  if (!p || p.dataset.check === undefined) return;
+  const range = sel.getRangeAt(0);
+  if (!caretBeforeCheck(p, range) || textBeforeCaret(p, range).trim() !== '') return;
+  e.preventDefault();
+  dropCheck(p);
+  placeCaret(p, 0);
   schedule();
   relayoutGaps();
 });
