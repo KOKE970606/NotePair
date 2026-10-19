@@ -146,7 +146,7 @@ body[data-state='clockout_pending'] .town__img--open {
   user-select: none;
 }
 
-/* 正文：段落 = 一行行的横线；图片 float 在段首，文字自然绕开 */
+/* 正文：段落 = 一行行的横线；图在正文外绝对定位，只按外沿高度把字挤到上下 */
 .draft {
   min-height: 62vh;
   outline: 0;

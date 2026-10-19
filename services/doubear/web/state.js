@@ -1,0 +1,261 @@
+// 五态：未上班 / 上班中 / 下班搬运 / 已下班 / 总结待完成。
+// 管相位切换、上班 / 下班 / 加班、倒计时、仓库列表、小镇姿态，以及正文的保存。
+const POSES = {
+  not_started: '/assets/art/town-v1/bear-start.png',
+  working: '/assets/art/town-v1/bear-pencil.png',
+  clockout_pending: '/assets/art/town-v1/bear-rest.png',
+  done: '/assets/art/town-v1/bear-rest.png',
+};
+
+export function createState(app) {
+  const els = app.els;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  let state = null;
+  let dirty = false;
+  let saving = false;
+  let saveTimer = 0;
+  let tickTimer = 0;
+
+  /* ---------------- 相位 ---------------- */
+
+  function applyState(s) {
+    state = s;
+    const phase = s.phase ?? 'not_started';
+    document.body.dataset.state = phase;
+    els.date.textContent = s.label ?? '';
+    document.title = `${s.label} · DouBear`;
+
+    const isNotStarted = phase === 'not_started';
+    const isWorking = phase === 'working';
+    const isResting = phase === 'done' || phase === 'clockout_pending';
+
+    els.sticker.hidden = !isNotStarted;
+    els.draft.hidden = !isWorking;
+    els.photos.hidden = !isWorking;
+    els.rest.hidden = !isResting;
+    els.clockout.hidden = !s.canClockout;
+    els.overtime.hidden = !s.canOvertime;
+    els.pendingNote.hidden = phase !== 'clockout_pending';
+    els.bear.src = POSES[phase] ?? POSES.not_started;
+
+    if (isWorking) {
+      if (!dirty) {
+        app.write.renderDraft(s.draft, s.marks);
+        app.photos.renderImages(s.images);
+      }
+    }
+    if (isResting) startCountdown();
+    else stopCountdown();
+    app.photos.hideFrames();
+    app.write.hideMenu();
+  }
+
+  async function refresh() {
+    const { ok, data } = await app.api(`/api/day${app.q()}`);
+    if (!ok) throw new Error(data.error ?? 'load failed');
+    dirty = false;
+    applyState(data);
+  }
+
+  async function poll() {
+    try {
+      const { ok, data } = await app.api(`/api/day${app.q()}`);
+      if (!ok || !state) return;
+      if (data.phase === state.phase && data.date === state.date) return;
+      dirty = false;
+      applyState(data);
+      app.setStatus('状态更新了');
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  /* ---------------- 保存 ---------------- */
+
+  function schedule() {
+    dirty = true;
+    app.setStatus('未保存', true);
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(flush, 700);
+  }
+
+  async function flush() {
+    if (!dirty || saving || els.draft.hidden) return;
+    saving = true;
+    dirty = false;
+    app.setStatus('保存中…', true);
+    try {
+      const { text, marks } = app.write.serialize();
+      const { ok, data } = await app.api('/api/day', { date: app.dateParam ?? undefined, text, marks });
+      if (!ok) throw new Error(data.error ?? 'save failed');
+      app.setStatus('已保存');
+    } catch (e) {
+      dirty = true;
+      app.setStatus('没保存上，会重试');
+      window.setTimeout(flush, 2000);
+    } finally {
+      saving = false;
+    }
+  }
+
+  /** 关页 / 切走时把没保存的字送出去。 */
+  function saveOnLeave() {
+    if (!dirty || els.draft.hidden) return;
+    const { text, marks } = app.write.serialize();
+    navigator.sendBeacon?.(
+      '/api/day',
+      new Blob([JSON.stringify({ date: app.dateParam ?? undefined, text, marks })], { type: 'application/json' }),
+    );
+  }
+
+  /* ---------------- 动作 ---------------- */
+
+  els.sticker.addEventListener('click', async () => {
+    els.sticker.disabled = true;
+    try {
+      const { ok, data } = await app.api('/api/action', { action: 'start', date: app.dateParam ?? undefined });
+      if (!ok) throw new Error(data.error ?? 'start failed');
+      applyState(data.state);
+    } catch (e) {
+      app.setStatus(`没进得去：${e.message}`, true);
+    } finally {
+      els.sticker.disabled = false;
+    }
+  });
+
+  els.clockout.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    els.clockout.disabled = true;
+    try {
+      await flush();
+      const { ok, data } = await app.api('/api/action', { action: 'clockout', date: app.dateParam ?? undefined });
+      if (!ok) throw new Error(data.error ?? 'clockout failed');
+      els.scene.hidden = false;
+      await sleep(1180);
+      els.scene.hidden = true;
+      applyState(data.state);
+    } catch (err) {
+      els.scene.hidden = true;
+      app.setStatus(`没下成班：${err.message}`, true);
+    } finally {
+      els.clockout.disabled = false;
+    }
+  });
+
+  els.overtime.addEventListener('click', async () => {
+    els.overtime.disabled = true;
+    try {
+      const { ok, data } = await app.api('/api/action', { action: 'overtime', date: app.dateParam ?? undefined });
+      if (!ok) throw new Error(data.error ?? 'overtime failed');
+      applyState(data.state);
+    } catch (e) {
+      app.setStatus(`加不了班：${e.message}`, true);
+    } finally {
+      els.overtime.disabled = false;
+    }
+  });
+
+  els.draft.addEventListener('blur', () => void flush());
+
+  /* ---------------- 倒计时 ---------------- */
+
+  function fmt(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
+  }
+
+  function msToMidnight() {
+    const n = new Date();
+    const next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 0, 0);
+    return next.getTime() - n.getTime();
+  }
+
+  function startCountdown() {
+    stopCountdown();
+    const paint = () => {
+      els.countdown.textContent = `距离明天 ${fmt(msToMidnight())}`;
+    };
+    paint();
+    tickTimer = window.setInterval(paint, 1000);
+  }
+
+  function stopCountdown() {
+    if (tickTimer) window.clearInterval(tickTimer);
+    tickTimer = 0;
+  }
+
+  /* ---------------- 仓库 ---------------- */
+
+  async function openHistory() {
+    els.history.hidden = false;
+    els.historyBody.innerHTML = '<div class="history__empty">翻一翻…</div>';
+    const { ok, data } = await app.api('/api/history');
+    if (!ok) {
+      els.historyBody.innerHTML = `<div class="history__empty">打不开：${data.error ?? ''}</div>`;
+      return;
+    }
+    if (!data.items.length) {
+      els.historyBody.innerHTML = '<div class="history__empty">仓库还是空的。下班后会有一张卡。</div>';
+      return;
+    }
+    els.historyBody.innerHTML = '';
+    for (const it of data.items) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'history__item';
+      b.innerHTML = `<span>${it.label}</span><span>第 ${it.version} 版</span>`;
+      b.addEventListener('click', () => void openCard(it.date));
+      els.historyBody.append(b);
+    }
+  }
+
+  async function openCard(date) {
+    const { ok, data } = await app.api(`/api/history/card?date=${encodeURIComponent(date)}`);
+    if (!ok) {
+      els.historyBody.innerHTML = '<div class="history__empty">没有这一天的卡片</div>';
+      return;
+    }
+    els.historyBody.innerHTML = `
+    <article class="history__card">
+      <h3>${data.label} · ${data.title}</h3>
+      <p>${escapeHtml(data.summary)}</p>
+      <p>${escapeHtml(data.carry)}</p>
+      <button class="history__back" type="button">← 回列表</button>
+    </article>`;
+    els.historyBody.querySelector('.history__back').addEventListener('click', () => void openHistory());
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+
+  els.barn.addEventListener('click', () => void openHistory());
+  els.historyClose.addEventListener('click', () => {
+    els.history.hidden = true;
+  });
+  els.history.addEventListener('click', (e) => {
+    if (e.target === els.history) els.history.hidden = true;
+  });
+
+  function hideHistory() {
+    els.history.hidden = true;
+  }
+
+  /* ---------------- 对外 ---------------- */
+
+  function phase() {
+    return state?.phase;
+  }
+
+  function current() {
+    return state;
+  }
+
+  function start() {
+    refresh().catch((e) => app.setStatus(`载入失败：${e.message}`, true));
+  }
+
+  return { refresh, poll, schedule, flush, saveOnLeave, phase, current, hideHistory, start };
+}

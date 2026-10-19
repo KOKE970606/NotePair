@@ -1,0 +1,426 @@
+// 纸页书写：勾选、标题、马克笔、回车 / 退格 / 删除、右键菜单、正文序列化。
+// 勾选和标题写成正文前缀（☐ / ☑ / ❖），马克笔范围按行存进文档属性。
+import { lineText, afterGhosts } from './shared.js?v=27';
+
+const CHECK_OFF = '\u2610'; // ☐
+const CHECK_ON = '\u2611'; // ☑
+const HEAD = '\u2756'; // ❖ 标题用的小图标
+
+export function createWrite(app) {
+  const { draft, menu } = app.els;
+
+  /* ---------------- 正文渲染 ---------------- */
+
+  function makeMarker(kind) {
+    const s = document.createElement('span');
+    s.className = `marker marker--${kind}`;
+    s.contentEditable = 'false';
+    if (kind === 'check') {
+      const stop = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      s.addEventListener('mousedown', stop);
+      s.addEventListener('pointerdown', stop);
+      s.addEventListener('click', (e) => {
+        stop(e);
+        const p = s.closest('p');
+        if (!p || p.dataset.check === undefined) return;
+        p.dataset.check = p.dataset.check === '1' ? '0' : '1';
+        app.state.schedule();
+      });
+    }
+    return s;
+  }
+
+  /** 把一行原文拆成：勾选前缀 / 标题前缀 / 正文。 */
+  function parseLine(raw) {
+    let text = raw;
+    let check = null;
+    let head = false;
+    const cm = /^([\u2610\u2611])\s?/.exec(text);
+    if (cm) {
+      check = cm[1] === CHECK_ON;
+      text = text.slice(cm[0].length);
+    }
+    if (text.startsWith(HEAD)) {
+      head = true;
+      text = text.slice(HEAD.length);
+    }
+    return { text, check, head };
+  }
+
+  function renderDraft(text, marks) {
+    const lines = (text ?? '').split('\n');
+    while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+    if (!lines.length) lines.push('');
+
+    const hlByLine = (marks && marks.hl) || {};
+    draft.textContent = '';
+
+    lines.forEach((raw, i) => {
+      const { text: body, check, head } = parseLine(raw);
+      const p = document.createElement('p');
+      p.dataset.line = String(i);
+      if (check !== null) p.dataset.check = check ? '1' : '0';
+      if (head) p.dataset.head = '1';
+      if (check !== null) p.append(makeMarker('check'));
+      if (head) p.append(makeMarker('head'));
+
+      const ranges = Array.isArray(hlByLine[i]) ? hlByLine[i] : [];
+      if (ranges.length && body) {
+        let cursor = 0;
+        ranges
+          .filter((r) => Array.isArray(r) && r[1] > r[0])
+          .sort((a, b) => a[0] - b[0])
+          .forEach(([s, e]) => {
+            if (s > cursor) p.append(document.createTextNode(body.slice(cursor, s)));
+            const mark = document.createElement('mark');
+            mark.className = 'hl';
+            mark.textContent = body.slice(s, e);
+            p.append(mark);
+            cursor = e;
+          });
+        if (cursor < body.length) p.append(document.createTextNode(body.slice(cursor)));
+      } else {
+        p.append(document.createTextNode(body));
+      }
+      draft.append(p);
+    });
+
+    // 末尾留一行空白，方便在最后一行下面直接双击写
+    const tail = document.createElement('p');
+    tail.dataset.line = 'tail';
+    tail.append(document.createElement('br'));
+    draft.append(tail);
+  }
+
+  /* ---------------- 序列化 ---------------- */
+
+  function serialize() {
+    const paras = [...draft.querySelectorAll('p[data-line]')];
+    const lines = [];
+    const hl = {};
+    paras.forEach((p, i) => {
+      let text = lineText(p);
+      // 末行哨兵：完全空且没有标记就跳过（除非它是唯一一行）
+      const hasCheck = p.dataset.check !== undefined;
+      const hasHead = p.dataset.head === '1';
+      if (!text && !hasCheck && !hasHead && i === paras.length - 1) return;
+
+      // 高亮范围：按文本节点数格子
+      const ranges = [];
+      let cursor = 0;
+      p.childNodes.forEach((n) => {
+        if (n.nodeType === Node.TEXT_NODE) {
+          cursor += n.textContent.length;
+        } else if (n.nodeName === 'MARK') {
+          const len = n.textContent.length;
+          if (len) ranges.push([cursor, cursor + len]);
+          cursor += len;
+        } else if (n.nodeName === 'BR') {
+          cursor += 0;
+        }
+      });
+      if (ranges.length) hl[i] = ranges;
+
+      let prefix = '';
+      if (hasCheck) prefix += (p.dataset.check === '1' ? CHECK_ON : CHECK_OFF) + ' ';
+      if (hasHead) prefix += HEAD;
+      lines.push(prefix + text);
+    });
+    return { text: lines.join('\n'), marks: { v: 1, hl } };
+  }
+
+  /* ---------------- 纸页按键 ---------------- */
+
+  /** 光标所在的段落；不在段落里返回 null。 */
+  function caretPara(sel) {
+    const range = sel.getRangeAt(0);
+    let p = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentNode;
+    while (p && p !== draft && p.nodeName !== 'P') p = p.parentNode;
+    return p && p !== draft ? p : null;
+  }
+
+  function checkMarkerOf(p) {
+    return p.querySelector('.marker--check');
+  }
+
+  /** 光标到这一行行首之间的字。方框和标题图标不算字。 */
+  function textBeforeCaret(p, range) {
+    const r = document.createRange();
+    r.selectNodeContents(p);
+    r.setEnd(range.startContainer, range.startOffset);
+    return r.toString().replace(/\u00a0/g, ' ');
+  }
+
+  /** 光标在方框之后（含紧贴方框右侧）。 */
+  function caretAfterCheck(p, range) {
+    const m = checkMarkerOf(p);
+    if (!m) return false;
+    const at = document.createRange();
+    at.setStartAfter(m);
+    at.collapse(true);
+    return range.compareBoundaryPoints(Range.START_TO_START, at) >= 0;
+  }
+
+  /** 光标在方框之前（含行首）。 */
+  function caretBeforeCheck(p, range) {
+    const m = checkMarkerOf(p);
+    if (!m) return false;
+    const at = document.createRange();
+    at.setStartBefore(m);
+    at.collapse(true);
+    return range.compareBoundaryPoints(Range.START_TO_START, at) <= 0;
+  }
+
+  /** 去掉一行的方框。行里没有字时补一个换行占位，行高不变。 */
+  function dropCheck(p) {
+    delete p.dataset.check;
+    checkMarkerOf(p)?.remove();
+    if (!lineText(p) && !p.querySelector('br, mark')) p.append(document.createElement('br'));
+  }
+
+  function placeCaret(node, offset) {
+    const sel = window.getSelection();
+    const r = document.createRange();
+    r.setStart(node, offset);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+
+  // 回车：从光标处拆开。勾选行按笔记本习惯：下一行带一个未勾的空方框；只有空方框时回车把方框去掉。
+  draft.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+    if (app.state.phase() !== 'working') return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    if (!sel.isCollapsed) sel.getRangeAt(0).deleteContents();
+    const live = sel.getRangeAt(0);
+    const p = caretPara(sel);
+    if (!p) return;
+    e.preventDefault();
+
+    const hasCheck = p.dataset.check !== undefined;
+
+    // 只有空方框、没有字：回车去掉方框，变成普通空行，不再多出一行。
+    if (hasCheck && !lineText(p).trim()) {
+      dropCheck(p);
+      placeCaret(p, 0);
+      app.state.schedule();
+      app.photos.relayoutGaps();
+      return;
+    }
+
+    // 有字的勾选行，光标在方框之后：新行带一个未勾的空方框（已勾、标题都不继承）。
+    const carryCheck = hasCheck && caretAfterCheck(p, live);
+
+    const after = document.createRange();
+    after.selectNodeContents(p);
+    after.setStart(live.startContainer, live.startOffset);
+    const frag = after.extractContents();
+    [...frag.querySelectorAll('.marker')].forEach((m) => p.insertBefore(m, p.firstChild));
+
+    const np = document.createElement('p');
+    np.dataset.line = String(Date.now());
+    let newCheck = null;
+    if (carryCheck) {
+      np.dataset.check = '0';
+      newCheck = makeMarker('check');
+      np.append(newCheck);
+    }
+    if (!frag.textContent && !frag.querySelector('mark')) np.append(document.createElement('br'));
+    else np.append(frag);
+    if (!lineText(p) && !p.querySelector('br, mark')) p.append(document.createElement('br'));
+    p.after(np);
+
+    const caret = document.createRange();
+    if (newCheck) caret.setStartAfter(newCheck);
+    else caret.setStart(np, 0);
+    caret.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(caret);
+    app.state.schedule();
+    app.photos.relayoutGaps();
+  });
+
+  // 退格：光标在方框和第一个字之间，只去掉方框，字一个不动。
+  draft.addEventListener('keydown', (e) => {
+    if (e.key !== 'Backspace' || e.isComposing) return;
+    if (app.state.phase() !== 'working') return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+    const p = caretPara(sel);
+    if (!p || p.dataset.check === undefined) return;
+    const range = sel.getRangeAt(0);
+    if (!caretAfterCheck(p, range) || textBeforeCaret(p, range).trim() !== '') return;
+    e.preventDefault();
+    dropCheck(p);
+    placeCaret(p, 0);
+    app.state.schedule();
+    app.photos.relayoutGaps();
+  });
+
+  // 删除：光标在方框前面，只去掉方框，字一个不动。
+  draft.addEventListener('keydown', (e) => {
+    if (e.key !== 'Delete' || e.isComposing) return;
+    if (app.state.phase() !== 'working') return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+    const p = caretPara(sel);
+    if (!p || p.dataset.check === undefined) return;
+    const range = sel.getRangeAt(0);
+    if (!caretBeforeCheck(p, range) || textBeforeCaret(p, range).trim() !== '') return;
+    e.preventDefault();
+    dropCheck(p);
+    placeCaret(p, 0);
+    app.state.schedule();
+    app.photos.relayoutGaps();
+  });
+
+  // 双击空白也能落光标：整块纸面都可点
+  draft.addEventListener('dblclick', (e) => {
+    if (e.target.closest('.photo')) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    if (!draft.contains(r.startContainer)) {
+      const p = draft.querySelector('p[data-line]');
+      if (!p) return;
+      const range = document.createRange();
+      range.selectNodeContents(p);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  });
+
+  /* ---------------- 右键菜单 ---------------- */
+
+  // 右键：只有四项
+  draft.addEventListener('contextmenu', (e) => {
+    if (app.state.phase() !== 'working') return;
+    const p = e.target.closest('p[data-line]');
+    if (!p) return;
+    e.preventDefault();
+    openMenuAt(p, e.clientX, e.clientY);
+  });
+
+  function openMenuAt(p, x, y) {
+    menu.hidden = false;
+    menu.dataset.line = p.dataset.line;
+    menu.style.left = `${Math.min(window.innerWidth - 150, x)}px`;
+    menu.style.top = `${Math.min(window.innerHeight - 130, y)}px`;
+    menu.querySelector('[data-act="check"]').textContent = p.dataset.check === '1' ? '取消勾选' : '勾选';
+    menu.querySelector('[data-act="head"]').textContent = p.dataset.head === '1' ? '取消标题' : '设为标题';
+    menu.querySelector('[data-act="hl"]').textContent = '马克笔';
+  }
+
+  function hideMenu() {
+    menu.hidden = true;
+  }
+
+  menu.addEventListener('mousedown', (e) => e.preventDefault()); // 别让选区丢掉
+
+  menu.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const p = draft.querySelector(`p[data-line="${menu.dataset.line}"]`);
+    if (!p) return;
+    const act = btn.dataset.act;
+
+    // 勾选：菜单管“有没有方框”，方框自己管“勾不勾”。方框要排在让位块后面，不然字会钻回图下。
+    if (act === 'check') {
+      if (p.dataset.check === undefined) {
+        p.dataset.check = '0';
+        p.insertBefore(makeMarker('check'), afterGhosts(p));
+      } else {
+        delete p.dataset.check;
+        p.querySelector('.marker--check')?.remove();
+      }
+      hideMenu();
+      app.state.schedule();
+      return;
+    }
+
+    // 标题：这一行变大加粗，行首加一个固定小图标
+    if (act === 'head') {
+      if (p.dataset.head === '1') {
+        delete p.dataset.head;
+        p.querySelector('.marker--head')?.remove();
+      } else {
+        p.dataset.head = '1';
+        const anchor = afterGhosts(p);
+        const first = anchor && anchor.classList?.contains('marker--check') ? anchor : null;
+        if (first) first.after(makeMarker('head'));
+        else p.insertBefore(makeMarker('head'), anchor);
+      }
+      hideMenu();
+      app.state.schedule();
+      return;
+    }
+
+    // 马克笔：只加；取消马克笔：只减
+    if (act === 'hl') {
+      applyHighlight(p);
+      hideMenu();
+      app.state.schedule();
+      return;
+    }
+    if (act === 'unhl') {
+      clearHighlight(p);
+      hideMenu();
+      app.state.schedule();
+    }
+  });
+
+  /** 点空白处收起菜单。 */
+  document.addEventListener('pointerdown', (e) => {
+    if (!menu.hidden && !menu.contains(e.target)) hideMenu();
+  });
+
+  /** 马克笔：只给选中的字加暖色；已经标过的不重复包。 */
+  function applyHighlight(p) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (range.collapsed || !p.contains(range.commonAncestorContainer)) {
+      app.setStatus('先选一段字', true);
+      return;
+    }
+    if ([...p.querySelectorAll('mark.hl')].some((m) => m.contains(range.startContainer) && m.contains(range.endContainer))) {
+      return; // 已标过，不叠加
+    }
+    const frag = range.extractContents();
+    const mark = document.createElement('mark');
+    mark.className = 'hl';
+    mark.append(frag);
+    range.insertNode(mark);
+    p.normalize();
+  }
+
+  /** 取消马克笔：只去掉选区里的颜色；没选中就什么都不做。 */
+  function clearHighlight(p) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (range.collapsed || !p.contains(range.commonAncestorContainer)) return;
+    const frag = range.extractContents();
+    frag.querySelectorAll('mark.hl').forEach((m) => {
+      const parent = m.parentNode;
+      while (m.firstChild) parent.insertBefore(m.firstChild, m);
+      parent.removeChild(m);
+    });
+    range.insertNode(frag);
+    p.normalize();
+  }
+
+  // 打字：先记脏，再按图的高度重排
+  draft.addEventListener('input', () => {
+    app.state.schedule();
+    app.photos.relayoutGaps();
+  });
+
+  return { renderDraft, serialize, hideMenu };
+}
