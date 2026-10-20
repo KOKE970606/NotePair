@@ -66,7 +66,7 @@ try {
   Remove-Item (Join-Path $stage 'resources\default_app.asar') -Force -ErrorAction SilentlyContinue
   $appDir = Join-Path $stage 'resources\app'
   New-Item -ItemType Directory -Force $appDir | Out-Null
-  foreach ($name in @('main.cjs', 'preload.cjs', 'workspace-preload.cjs', 'updater.cjs', 'install-update.ps1', 'pet.html', 'pet.css', 'pet.js', 'app-config.json', 'package.json')) {
+  foreach ($name in @('main.cjs', 'preload.cjs', 'workspace-preload.cjs', 'updater.cjs', 'install-update.ps1', 'pet-size.cjs', 'pet.html', 'pet.css', 'pet.js', 'app-config.json', 'package.json')) {
     Copy-Item (Join-Path $desktop $name) (Join-Path $appDir $name) -Force
   }
   Copy-Item (Join-Path $desktop 'assets') $appDir -Recurse -Force

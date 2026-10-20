@@ -1,10 +1,15 @@
 import type { DayService } from './day.ts';
 import type { EventLog } from './events.ts';
+import type { CardImage, CardStructure } from './card.ts';
 
-export type Summary = { summary: string; carry: string };
+export type Summary = { summary: string; carry: string; structure?: CardStructure };
 
 /** 模型薄壳的最小形态：调用方只认「有没有总结」，不认厂商。M1 不接任何模型。 */
-export type Summarizer = (input: { draft: string; date: string }) => Promise<Summary | null>;
+export type Summarizer = (input: {
+  draft: string;
+  date: string;
+  images?: CardImage[];
+}) => Promise<Summary | null>;
 
 export const unconfiguredSummarizer: Summarizer = async () => null;
 
@@ -64,11 +69,18 @@ export class Clockout {
       // 2. 再谈总结。模型失败/未配置：原稿保留、标待完成、不造卡。
       let summary: Summary | null = null;
       let reason: string | undefined;
+      const images = await this.day.cardImages(doc.id);
       try {
-        summary = await this.summarize({ draft, date: doc.date });
+        summary = await this.summarize({ draft, date: doc.date, images });
         if (!summary) reason = 'no-summarizer';
       } catch (e) {
         reason = `summarizer-error: ${(e as Error).message}`;
+      }
+      // 相纸只认库里的原文：模型（或调用方）带回来的 images 一律覆盖掉。
+      if (summary && summary.structure) {
+        summary.structure.images = images.map((x) => ({ date: x.date, note: x.note }));
+        summary.summary = summary.structure.overview;
+        summary.carry = summary.structure.todos.join('；');
       }
       if (!summary) {
         await this.day.setPhase(doc.id, 'clockout_pending');

@@ -4,6 +4,7 @@ import { dateKey, type DayService } from './day.ts';
 import type { Clockout, ClockoutResult } from './clockout.ts';
 import type { Session, SessionResolver, SessionStore } from './state.ts';
 import type { EventLog } from './events.ts';
+import { overlappingEarlierPoint } from './card.ts';
 
 export type TickAction = 'none' | 'waiting' | 'auto-clockout' | 'resume' | 'retry-pending';
 
@@ -79,9 +80,30 @@ export class SessionService {
 
     const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0, 0);
     const yDoc = await this.day.findDay(yesterday);
-    const carry = yDoc ? await this.day.cardCarry(yDoc.id) : '';
+    const structure = yDoc ? await this.day.cardStructure(yDoc.id) : null;
 
-    const opening = ['今天想做：', carry ? `嘱咐：${carry}` : '嘱咐：', '提醒：'].join('\n\n');
+    let todos: string[] = [];
+    let memories: string[] = [];
+    let earlier = '';
+    if (structure) {
+      todos = structure.todos;
+      memories = structure.memories;
+      // 更早的卡里，标签和昨天重叠的知识点最多带一条；重叠不上就不塞。
+      const old = await this.day.earlierStructures(dateKey(yesterday));
+      const hit = overlappingEarlierPoint(old, structure.tags, dateKey(yesterday));
+      if (hit) earlier = `- 知识点：${hit.point.text}`;
+    } else if (yDoc) {
+      // 旧卡没有结构：只用原来的待续文字。
+      const carry = await this.day.cardCarry(yDoc.id);
+      if (carry.trim()) todos = [carry.trim()];
+    }
+
+    const blocks = [
+      ['今天想做：', ...todos.map((x) => `- ${x}`)].join('\n'),
+      ['嘱咐：', ...memories.map((x) => `- ${x}`), earlier].filter(Boolean).join('\n'),
+      '提醒：',
+    ];
+    const opening = blocks.join('\n\n');
     const existing = (await this.day.readDraft(docId))?.markdown ?? '';
     const text = existing.trim() ? `${opening}\n\n${existing}` : opening;
     await this.day.saveDraft(docId, text);

@@ -37,5 +37,5 @@ pet.addEventListener('dblclick', (e) => {
 
 pet.addEventListener('contextmenu', (e) => {
   e.preventDefault();
-  window.doubear?.toggle();
+  window.doubear?.menu();
 });

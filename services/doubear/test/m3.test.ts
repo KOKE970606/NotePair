@@ -100,6 +100,9 @@ test('model: 模拟档写出两段并记一条成功', async () => {
     assert.ok(out);
     assert.match(out!.summary, /面包店/);
     assert.match(out!.carry, /明天/);
+    assert.ok(out!.structure);
+    assert.ok(out!.structure!.sections.length > 0);
+    assert.ok(out!.structure!.todos.some((x) => x.includes('明天')));
 
     const calls = await readModelCalls(root);
     assert.equal(calls.length, 1);
@@ -129,13 +132,23 @@ test('model: 兼容接口成功，账本有 token 且没有密钥', async () => 
       assert.equal(body.temperature, 0.2);
       assert.ok(body.messages[0].content.includes('今天写了日记'));
       return jsonResponse({
-        choices: [{ message: { content: '{"summary":"今天写了日记。","carry":"明天再写。"}' } }],
+        choices: [
+          {
+            message: {
+              content:
+                '{"overview":"今天写了日记。","sections":[{"title":"日记","text":"今天写了日记。"}],"points":[],"memories":["明天再写。"],"flow":"","todos":["明天再写。"],"tags":["日记"]}',
+            },
+          },
+        ],
         usage: { prompt_tokens: 12, completion_tokens: 34 },
       });
     });
     const runtime = createModelRuntime({ root, fetchImpl });
     const out = await runtime.summarize({ draft: '今天写了日记。明天再写。', date: '2026-10-19' });
-    assert.deepEqual(out, { summary: '今天写了日记。', carry: '明天再写。' });
+    assert.equal(out?.summary, '今天写了日记。');
+    assert.equal(out?.carry, '明天再写。');
+    assert.equal(out?.structure?.sections[0].title, '日记');
+    assert.deepEqual(out?.structure?.todos, ['明天再写。']);
 
     const calls = await readModelCalls(root);
     assert.equal(calls.length, 1);
@@ -428,6 +441,9 @@ function fakeDay(draft: string) {
     },
     async readDraft() {
       return { id: 'draft-1', markdown: s.draft };
+    },
+    async cardImages() {
+      return [];
     },
     async setPhase(_id: string, phase: string) {
       s.phase = phase;

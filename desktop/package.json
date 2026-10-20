@@ -1,6 +1,6 @@
 {
     "name":  "doubear-desktop",
-    "version":  "0.1.13",
+    "version":  "0.1.14",
     "private":  true,
     "description":  "豆豆熊桌面程序：先起桌宠，双击打开工作区窗口",
     "main":  "main.cjs",
@@ -30,7 +30,8 @@
                                 "pet.js",
                                 "app-config.json",
                                 "assets/**",
-                                "install-update.ps1"
+                                "install-update.ps1",
+                                "pet-size.cjs"
                             ],
                   "win":  {
                               "target":  [

@@ -165,6 +165,14 @@ function historyCard(userId: string, date: string) {
     version: row.card_version,
     summary: row.summary ?? '',
     carry: row.carry ?? '',
+    structure: (() => {
+      if (!row.structure) return null;
+      try {
+        return JSON.parse(row.structure);
+      } catch {
+        return null;
+      }
+    })(),
     title: CARD_TITLE,
   };
 }

@@ -219,11 +219,35 @@ export function createState(app) {
       els.historyBody.innerHTML = '<div class="history__empty">没有这一天的卡片</div>';
       return;
     }
+    const s = data.structure;
+    const ul = (items) => `<ul>${items.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`;
+    let body = '';
+    if (s) {
+      const sections = s.sections
+        .map((x) => `<p><strong>${escapeHtml(x.title)}</strong>${x.title && x.text ? '：' : ''}${escapeHtml(x.text)}</p>`)
+        .join('');
+      const points = s.points
+        .map((x) => `<li>${escapeHtml(x.text)}${x.tags.length ? `（${x.tags.map(escapeHtml).join('、')}）` : ''}</li>`)
+        .join('');
+      body = [
+        s.overview ? `<p>${escapeHtml(s.overview)}</p>` : '',
+        sections ? `<h4>智能章节</h4>${sections}` : '',
+        points ? `<h4>知识点</h4><ul>${points}</ul>` : '',
+        s.memories.length ? `<h4>记忆点</h4>${ul(s.memories)}` : '',
+        s.flow ? `<h4>流程</h4><p>${escapeHtml(s.flow)}</p>` : '',
+        s.todos.length ? `<h4>待办</h4>${ul(s.todos)}` : '',
+        s.tags.length ? `<h4>标签</h4><p>${s.tags.map(escapeHtml).join('、')}</p>` : '',
+        s.images.length
+          ? `<h4>相纸</h4><ul>${s.images.map((x) => `<li>${escapeHtml(x.date)} ${escapeHtml(x.note)}</li>`).join('')}</ul>`
+          : '',
+      ].join('');
+    } else {
+      body = `<p>${escapeHtml(data.summary)}</p><p>${escapeHtml(data.carry)}</p>`;
+    }
     els.historyBody.innerHTML = `
     <article class="history__card">
       <h3>${data.label} · ${data.title}</h3>
-      <p>${escapeHtml(data.summary)}</p>
-      <p>${escapeHtml(data.carry)}</p>
+      ${body}
       <button class="history__back" type="button">← 回列表</button>
     </article>`;
     els.historyBody.querySelector('.history__back').addEventListener('click', () => void openHistory());

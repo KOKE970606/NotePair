@@ -4,6 +4,12 @@ import { chatComplete, type FetchLike } from './gateway.ts';
 import { appendModelCall } from './ledger.ts';
 import { loadPrompt, renderPrompt } from './prompt.ts';
 import { DAILY_SUMMARY, isConfigured, loadSettings } from './settings.ts';
+import {
+  carryFromStructure,
+  normalizeStructure,
+  type CardImage,
+  type CardStructure,
+} from './card.ts';
 
 /** 从模型回复里认出两段；只接受 JSON 对象，两段都空当失败。 */
 export function parseSummary(text: string): Summary | null {
@@ -24,17 +30,69 @@ export function parseSummary(text: string): Summary | null {
   }
 }
 
-/** 模拟档：只从原稿里摘，不编原稿没有的事。 */
+/** 结构版：只收 JSON 对象；相纸一律用程序从库里读到的。 */
+export function parseCard(text: string, images: CardImage[] = []): CardStructure | null {
+  let t = String(text ?? '').trim();
+  if (!t) return null;
+  t = t.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  const start = t.indexOf('{');
+  const end = t.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return normalizeStructure(JSON.parse(t.slice(start, end + 1)), images);
+  } catch {
+    return null;
+  }
+}
+
+function sentences(flat: string, count = 2): string {
+  const parts = flat.split(/(?<=[。！？!?])/).map((x) => x.trim()).filter(Boolean);
+  return parts.slice(0, count).join('') || flat.slice(0, 120);
+}
+
+function words(text: string): string[] {
+  const found = [...text.matchAll(/#([^\s#，。；、]+)/g)].map((m) => m[1]);
+  return [...new Set(found)].slice(0, 4);
+}
+
+/** 模拟档：从原稿里摘一份结构，不编原稿没有的事实。 */
 export function mockAnswer(draft: string): string {
   const flat = draft.replace(/\s+/g, ' ').trim();
-  const summary = flat.slice(0, 80);
-  const carry = draft
+  const paras = draft
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const lines = draft
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => /待续|明天|未完成|还没|TODO/.test(l))
-    .join('；')
-    .slice(0, 120);
-  return JSON.stringify({ summary, carry });
+    .map((l) => l.replace(/^[-*•\d.、)\s]+/, '').trim())
+    .filter(Boolean);
+
+  const sections = paras.slice(0, 4).map((p, i) => ({
+    title: p.slice(0, 16) || `第 ${i + 1} 段`,
+    text: p,
+  }));
+  const todos = lines.filter((l) => /待续|明天|还没|未完成|TODO|继续/.test(l)).slice(0, 5);
+  const steps = lines.filter((l) => /^\d+[.、)]|^第[一二三四五]步|先|然后|接着|最后/.test(l));
+  const stepLine = lines.find((l) => (l.match(/先|然后|接着|最后/g) ?? []).length >= 2) ?? '';
+  const points = lines.filter((l) => /因为|所以|结论|发现|决定|要|需要/.test(l)).slice(0, 4);
+  const memories = lines.filter((l) => /记得|记住|重要|别忘/.test(l)).slice(0, 3);
+  const tags = words(draft);
+  if (tags.length === 0) {
+    const candidates = [...draft.matchAll(/[\u4e00-\u9fa5]{2,4}/g)]
+      .map((m) => m[0])
+      .filter((w) => !/今天|明天|一个|这个|那个|没有|已经|可以|自己|什么|因为|所以/.test(w));
+    tags.push(...[...new Set(candidates)].slice(0, 3));
+  }
+
+  return JSON.stringify({
+    overview: sentences(flat),
+    sections,
+    points: points.map((p) => ({ text: p, tags: [] })),
+    memories,
+    flow: steps.length >= 2 ? steps.join(' → ') : stepLine,
+    todos,
+    tags,
+  });
 }
 
 function sanitizeReason(reason: unknown, apiKey: string): string {
@@ -62,7 +120,7 @@ export function createModelRuntime(opts: {
     return isConfigured(loadSettings(root));
   }
 
-  const summarize: Summarizer = async ({ draft }) => {
+  const summarize: Summarizer = async ({ draft, images = [] }) => {
     const settings = loadSettings(root);
     if (!isConfigured(settings)) return null; // 没配好：不调用、不记账
 
@@ -75,7 +133,7 @@ export function createModelRuntime(opts: {
     };
 
     try {
-      const prompt = renderPrompt(loadPrompt(root).text, draft);
+      const prompt = renderPrompt(loadPrompt(root).text, draft, images);
       let content = '';
       let promptTokens = 0;
       let completionTokens = 0;
@@ -96,8 +154,8 @@ export function createModelRuntime(opts: {
         completionTokens = r.completionTokens;
       }
 
-      const parsed = parseSummary(content);
-      if (!parsed) throw new Error('总结内容解析不出两段');
+      const parsed = parseCard(content, images);
+      if (!parsed) throw new Error('总结内容解析不出结构');
 
       await appendModelCall(root, {
         ...base,
@@ -107,7 +165,7 @@ export function createModelRuntime(opts: {
         completionTokens,
         ok: true,
       });
-      return parsed;
+      return { summary: parsed.overview, carry: carryFromStructure(parsed), structure: parsed };
     } catch (e) {
       await appendModelCall(root, {
         ...base,

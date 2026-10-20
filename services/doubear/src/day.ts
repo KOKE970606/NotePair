@@ -1,4 +1,5 @@
 import { type DayRow, type ImageRow, type Phase, DouBearStore } from './store.ts';
+import type { CardImage, CardStructure } from './card.ts';
 
 export type { Phase };
 export const CARD_TITLE = '今日归档';
@@ -86,7 +87,7 @@ export class DayService {
   /** 卡片：一天一张，有就更新（版本 +1），没有才新建。 */
   async ensureCard(
     id: string,
-    parts: { summary: string; carry: string },
+    parts: { summary: string; carry: string; structure?: CardStructure | null },
   ): Promise<{ created: boolean; headingId: string }> {
     const r = this.store.setCard(this.userId, id, parts);
     return { created: r.created, headingId: `card:${id}` };
@@ -100,10 +101,48 @@ export class DayService {
     return this.store.getDay(this.userId, id)?.carry ?? '';
   }
 
-  async cardText(id: string): Promise<{ summary: string; carry: string; version: number } | null> {
+  async cardText(
+    id: string,
+  ): Promise<{ summary: string; carry: string; structure: CardStructure | null; version: number } | null> {
     const row = this.store.getDay(this.userId, id);
     if (!row || row.card_version === 0) return null;
-    return { summary: row.summary ?? '', carry: row.carry ?? '', version: row.card_version };
+    return {
+      summary: row.summary ?? '',
+      carry: row.carry ?? '',
+      structure: this.parseStructure(row.structure),
+      version: row.card_version,
+    };
+  }
+
+  private parseStructure(raw: string | null): CardStructure | null {
+    if (!raw) return null;
+    try {
+      const s = JSON.parse(raw) as CardStructure;
+      if (!s || typeof s !== 'object') return null;
+      return s;
+    } catch {
+      return null;
+    }
+  }
+
+  async cardStructure(id: string): Promise<CardStructure | null> {
+    return this.parseStructure(this.store.getDay(this.userId, id)?.structure ?? null);
+  }
+
+  /** 相纸备注以库里的原文为准；模型看不到图，只能拿到日期和备注。 */
+  async cardImages(id: string): Promise<CardImage[]> {
+    return (await this.imagePlacements(id)).map((p) => ({ date: p.labelDate, note: p.labelText }));
+  }
+
+  /** 更早的卡（不含 beforeDate），给开场找重叠知识点用。 */
+  async earlierStructures(beforeDate: string): Promise<Array<{ date: string; structure: CardStructure }>> {
+    const out: Array<{ date: string; structure: CardStructure }> = [];
+    for (const row of this.store.listCards(this.userId, 365)) {
+      if (row.date >= beforeDate) continue;
+      const structure = this.parseStructure(row.structure);
+      if (structure) out.push({ date: row.date, structure });
+    }
+    return out;
   }
 
   /** 兼容旧调用：把库里的状态摊平成一份 attrs。 */

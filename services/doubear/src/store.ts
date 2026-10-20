@@ -12,6 +12,7 @@ export type DayRow = {
   marks: string | null;
   summary: string | null;
   carry: string | null;
+  structure: string | null;
   card_version: number;
   opened: number;
 };
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS days (
   marks TEXT,
   summary TEXT,
   carry TEXT,
+  structure TEXT,
   card_version INTEGER NOT NULL DEFAULT 0,
   opened INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -122,6 +124,11 @@ export class DouBearStore {
   }
 
   private migrate(): void {
+    // 结构列是后加的：旧卡没有 structure，开场退回原来的 carry。
+    if (!this.columns('days').has('structure')) {
+      this.db.exec('ALTER TABLE days ADD COLUMN structure TEXT');
+    }
+
     // 老库：days.date 是主键，没有 user_id。整体重建，旧行归到 user_id=''。
     if (!this.columns('days').has('user_id')) {
       this.db.exec('BEGIN');
@@ -129,8 +136,8 @@ export class DouBearStore {
         this.db.exec('ALTER TABLE days RENAME TO days_legacy');
         this.db.exec(CREATE_DAYS);
         this.db.exec(
-          `INSERT INTO days (user_id, date, phase, draft, marks, summary, carry, card_version, opened, created_at, updated_at)
-           SELECT '', date, phase, draft, marks, summary, carry, card_version, opened, created_at, updated_at FROM days_legacy`,
+          `INSERT INTO days (user_id, date, phase, draft, marks, summary, carry, structure, card_version, opened, created_at, updated_at)
+           SELECT '', date, phase, draft, marks, summary, carry, NULL, card_version, opened, created_at, updated_at FROM days_legacy`,
         );
         this.db.exec('DROP TABLE days_legacy');
         this.db.exec('COMMIT');
@@ -289,26 +296,43 @@ export class DouBearStore {
   setCard(
     userId: string,
     date: string,
-    card: { summary: string; carry: string },
+    card: { summary: string; carry: string; structure?: unknown },
   ): { created: boolean; version: number } {
     this.ensureDay(userId, date);
     const row = this.getDay(userId, date)!;
     const version = row.card_version + 1;
     this.db
       .prepare(
-        'UPDATE days SET summary = ?, carry = ?, card_version = ?, updated_at = ? WHERE user_id = ? AND date = ?',
+        'UPDATE days SET summary = ?, carry = ?, structure = ?, card_version = ?, updated_at = ? WHERE user_id = ? AND date = ?',
       )
-      .run(card.summary, card.carry, version, this.now(), userId, date);
+      .run(
+        card.summary,
+        card.carry,
+        card.structure === undefined || card.structure === null ? null : JSON.stringify(card.structure),
+        version,
+        this.now(),
+        userId,
+        date,
+      );
     return { created: row.card_version === 0, version };
   }
 
-  listCards(userId: string, limit = 60): Array<{ date: string; version: number; summary: string; carry: string }> {
+  listCards(
+    userId: string,
+    limit = 60,
+  ): Array<{ date: string; version: number; summary: string; carry: string; structure: string | null }> {
     return this.db
       .prepare(
-        `SELECT date, card_version AS version, summary, carry FROM days
+        `SELECT date, card_version AS version, summary, carry, structure FROM days
          WHERE user_id = ? AND card_version > 0 ORDER BY date DESC LIMIT ?`,
       )
-      .all(userId, limit) as Array<{ date: string; version: number; summary: string; carry: string }>;
+      .all(userId, limit) as Array<{
+      date: string;
+      version: number;
+      summary: string;
+      carry: string;
+      structure: string | null;
+    }>;
   }
 
   /** 还没收尾的日子：午夜补算和崩溃恢复只看这里。 */

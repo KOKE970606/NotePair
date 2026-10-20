@@ -4,9 +4,12 @@ const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, session } 
 const fs = require('node:fs');
 const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
+const { normalizeSize, nextSize, sizePx, anchoredPosition } = require('./pet-size.cjs');
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
-const PET_SIZE = 180;
+const PET_BASE = 180;
+let petScale = 75;
+let petPx = sizePx(75);
 
 function readConfig() {
   try {
@@ -54,33 +57,33 @@ if (!gotLock) {
   app.on('second-instance', () => showWork(true));
 }
 
-function petStartPosition() {
+function petStartPosition(saved = readJson(petStateFile(), {})) {
   const area = screen.getPrimaryDisplay().workArea;
-  const saved = readJson(petStateFile(), {});
   let x = Number(saved.x);
   let y = Number(saved.y);
   if (!Number.isFinite(x) || !Number.isFinite(y)) {
-    x = area.x + area.width - PET_SIZE - 24;
-    y = area.y + area.height - PET_SIZE - 24;
+    x = area.x + area.width - petPx - 24;
+    y = area.y + area.height - petPx - 24;
   }
-  x = Math.min(Math.max(x, area.x), area.x + area.width - PET_SIZE);
-  y = Math.min(Math.max(y, area.y), area.y + area.height - PET_SIZE);
+  x = Math.min(Math.max(x, area.x), area.x + area.width - petPx);
+  y = Math.min(Math.max(y, area.y), area.y + area.height - petPx);
   return { x: Math.round(x), y: Math.round(y) };
 }
 
 function savePetPosition() {
   if (!petWin || petWin.isDestroyed()) return;
   const [x, y] = petWin.getPosition();
-  writeJson(petStateFile(), { x, y });
+  writeJson(petStateFile(), { x, y, size: petScale });
 }
 
 function createPet() {
-  const pos = petStartPosition();
+  const saved = readJson(petStateFile(), {});
+  petScale = normalizeSize(saved.size);
+  petPx = sizePx(petScale);
+  const pos = petStartPosition(saved);
   petWin = new BrowserWindow({
-    width: PET_SIZE,
-    height: PET_SIZE,
-    x: pos.x,
-    y: pos.y,
+    width: petPx,
+    height: petPx,
     frame: false,
     transparent: true,
     resizable: false,
@@ -178,6 +181,30 @@ function quitApp() {
 ipcMain.on('pet:toggle', () => showWork());
 ipcMain.on('pet:open', () => showWork(true));
 ipcMain.on('pet:quit', () => quitApp());
+
+function cyclePetSize() {
+  if (!petWin || petWin.isDestroyed()) return;
+  const oldPx = petPx;
+  const next = nextSize(petScale);
+  const nextPx = sizePx(next);
+  const bounds = petWin.getBounds();
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const pos = anchoredPosition({ x: bounds.x, y: bounds.y }, oldPx, nextPx, area);
+  petScale = next;
+  petPx = nextPx;
+  petWin.setBounds({ x: pos.x, y: pos.y, width: nextPx, height: nextPx });
+  savePetPosition();
+}
+
+// 右键菜单：大小、关闭。用桌面程序自己的菜单，不用网页里的右键。
+ipcMain.on('pet:menu', () => {
+  if (!petWin || petWin.isDestroyed()) return;
+  const menu = Menu.buildFromTemplate([
+    { label: `大小：${petScale}% → ${nextSize(petScale)}%`, click: () => cyclePetSize() },
+    { label: '关闭', click: () => quitApp() },
+  ]);
+  menu.popup({ window: petWin });
+});
 
 // 桌宠拖动：主进程按屏幕光标移动窗口；松手后把位置存进 userData。
 ipcMain.on('pet:drag-start', () => {

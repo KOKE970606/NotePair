@@ -19,6 +19,19 @@ function Find-Node {
   return $null
 }
 
+function Test-DouBearProcess([int]$ProcessId, [int]$Port) {
+  $info = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
+  if (-not $info) { return $false }
+  if ($info.Name -ne 'node.exe') { return $false }
+  if ($info.CommandLine -notmatch 'server\.ts') { return $false }
+  try {
+    $r = Invoke-WebRequest "http://127.0.0.1:$Port/api/auth/status" -UseBasicParsing -TimeoutSec 3
+    return ($r.StatusCode -eq 200 -and $r.Content -match 'hasUsers')
+  } catch {
+    return $false
+  }
+}
+
 $node = Find-Node
 if (-not $node) {
   Write-Host '没找到 Node.js，先用 winget 安装（需要一点时间）…' -ForegroundColor Yellow
@@ -45,20 +58,42 @@ if ([int]($nodeVersion.Split('.')[0]) -lt 22) {
   exit 1
 }
 
-# 端口被占用：停下，写清楚 PID，不继续启动
+# 端口被占用：先确认是不是豆豆熊自己的服务；是的话可以结束它再启动
 $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($busy) {
   $ownerPid = $busy.OwningProcess
   $proc = Get-Process -Id $ownerPid -ErrorAction SilentlyContinue
-  Write-Host "端口 $port 已经被占用，豆豆熊没有启动。" -ForegroundColor Red
-  if ($proc) {
-    Write-Host "占用 PID：$ownerPid（$($proc.ProcessName)）" -ForegroundColor Yellow
+  if (Test-DouBearProcess $ownerPid $port) {
+    Write-Host "端口 $port 上已经是豆豆熊服务（PID $ownerPid）。" -ForegroundColor Yellow
+    $answer = Read-Host '输入 Y 结束它并重新启动；直接回车退出'
+    if ($answer -match '^[Yy]$') {
+      Write-Host "正在结束旧服务 PID $ownerPid…" -ForegroundColor Yellow
+      Stop-Process -Id $ownerPid -Force -ErrorAction SilentlyContinue
+      for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 300
+        if (-not (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) { break }
+      }
+      if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
+        Write-Host "旧服务还没退干净，端口 $port 仍被占用。" -ForegroundColor Red
+        Read-Host '按回车关闭'
+        exit 1
+      }
+      Write-Host '旧服务已结束，重新启动。' -ForegroundColor Green
+    } else {
+      Write-Host '没有重启，旧服务继续运行。'
+      exit 0
+    }
   } else {
-    Write-Host "占用 PID：$ownerPid" -ForegroundColor Yellow
+    Write-Host "端口 $port 已经被占用，豆豆熊没有启动。" -ForegroundColor Red
+    if ($proc) {
+      Write-Host "占用 PID：$ownerPid（$($proc.ProcessName)）" -ForegroundColor Yellow
+    } else {
+      Write-Host "占用 PID：$ownerPid" -ForegroundColor Yellow
+    }
+    Write-Host "这个不是豆豆熊服务，脚本不会结束它。先手动关掉，或者设 DOUBEAR_WEB_PORT 换一个端口，再双击 start.bat。"
+    Read-Host '按回车关闭'
+    exit 1
   }
-  Write-Host "先关掉这个进程，或者设 DOUBEAR_WEB_PORT 换一个端口，再双击 start.bat。"
-  Read-Host '按回车关闭'
-  exit 1
 }
 
 Write-Host ''

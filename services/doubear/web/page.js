@@ -1,7 +1,7 @@
 // DouBear 入口：先看登录状态；没登录只显示注册 / 登录，登录后再接上五态 / 书写 / 摆图。
-import { createState } from './state.js?v=29';
+import { createState } from './state.js?v=30';
 import { createWrite } from './write.js?v=28';
-import { createPhotos } from './photos.js?v=31';
+import { createPhotos } from './photos.js?v=32';
 
 const $ = (id) => document.getElementById(id);
 

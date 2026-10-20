@@ -63,7 +63,7 @@ test('库：一天一张卡，再下班是更新不是第二张', async () => {
     assert.equal(a.created, true);
     assert.equal(b.created, false);
     assert.equal(await day.countCards(doc.id), 1);
-    assert.deepEqual(await day.cardText(doc.id), { summary: '第二版', carry: '明天继续', version: 2 });
+    assert.deepEqual(await day.cardText(doc.id), { summary: '第二版', carry: '明天继续', structure: null, version: 2 });
   } finally {
     db.close();
     await rm(root, { recursive: true, force: true });
