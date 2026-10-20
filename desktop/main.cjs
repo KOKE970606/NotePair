@@ -1,4 +1,4 @@
-// 豆豆熊桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏工作区窗口。
+// 豆豆小镇桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏工作区窗口。
 // 关掉工作区只是隐藏；退出程序才一起关掉桌宠和窗口，主机上的服务不受影响。
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, session } = require('electron');
 const fs = require('node:fs');
@@ -17,6 +17,9 @@ function readConfig() {
     if (typeof raw.serverUrl === 'string' && /^https?:\/\//.test(raw.serverUrl)) return raw;
   } catch {
     /* 没打包配置时退回本机 */
+  }
+  if (typeof process.env.DOUBEAR_SERVER_URL === 'string' && /^https?:\/\//.test(process.env.DOUBEAR_SERVER_URL)) {
+    return { serverUrl: process.env.DOUBEAR_SERVER_URL };
   }
   return { serverUrl: 'http://127.0.0.1:6820' };
 }
@@ -95,7 +98,7 @@ function createPet() {
     skipTaskbar: true,
     hasShadow: false,
     show: false,
-    title: '豆豆熊',
+    title: '豆豆小镇',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -129,7 +132,7 @@ function showWork(show) {
     height: 1000,
     minWidth: 460,
     minHeight: 680,
-    title: '豆豆熊',
+    title: '豆豆小镇',
     backgroundColor: '#fbf8ef',
     autoHideMenuBar: true,
     show: false,
@@ -141,6 +144,21 @@ function showWork(show) {
   });
   workWin.setMenuBarVisibility(false);
   workWin.loadURL(config.serverUrl);
+  workWin.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    if (!url || url.startsWith('data:')) return;
+    const html =
+      '<!doctype html><meta charset="utf-8">' +
+      '<body style="font:16px/1.8 system-ui;background:#fbf8ef;color:#5b4a37;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">' +
+      '<div style="text-align:center;max-width:520px;padding:24px">' +
+      '<h2 style="font-weight:600">连不上豆豆小镇服务</h2>' +
+      '<p>正在找：<b>' + url + '</b></p>' +
+      '<p style="color:#8a7358">' + (desc || '') + ' (' + (code || '') + ')</p>' +
+      '<p>先确认那台机器上的豆豆小镇服务开着，再点下面的按钮。</p>' +
+      '<p><button onclick="location.href=&#39;' + url + '&#39;" ' +
+      'style="padding:10px 22px;border:0;border-radius:8px;background:#b08968;color:#fff;font-size:15px;cursor:pointer">重试</button></p>' +
+      '</div></body>';
+    workWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  });
   workWin.once('ready-to-show', () => workWin.show());
   workWin.webContents.once('did-finish-load', () => {
     if (updater) void updater.checkNow();
@@ -160,13 +178,13 @@ function showWork(show) {
 function createTray() {
   const image = nativeImage.createFromPath(path.join(__dirname, 'assets', 'pet.png'));
   tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image.resize({ width: 16, height: 16 }));
-  tray.setToolTip('豆豆熊');
+  tray.setToolTip('豆豆小镇');
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '打开工作区', click: () => showWork(true) },
       { label: '隐藏工作区', click: () => showWork(false) },
       { type: 'separator' },
-      { label: '退出豆豆熊', click: () => quitApp() },
+      { label: '退出豆豆小镇', click: () => quitApp() },
     ]),
   );
   tray.on('double-click', () => showWork());

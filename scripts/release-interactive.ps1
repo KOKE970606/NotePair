@@ -37,7 +37,7 @@ $current = Get-CurrentVersion
 $next = Get-NextVersion $current
 
 Write-Host ''
-Write-Host '== 豆豆熊桌面发布 ==' -ForegroundColor Cyan
+Write-Host '== 豆豆小镇桌面发布 ==' -ForegroundColor Cyan
 Write-Host "当前桌面版本：$current"
 Write-Host "建议下一版：  $next"
 $typed = Read-Host "直接回车用 $next，或输入更高的版本号（输入 Q 退出）"

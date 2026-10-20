@@ -1,8 +1,8 @@
 {
     "name":  "doubear-desktop",
-    "version":  "0.1.14",
+    "version":  "0.1.16",
     "private":  true,
-    "description":  "豆豆熊桌面程序：先起桌宠，双击打开工作区窗口",
+    "description":  "豆豆小镇桌面程序：先起桌宠，双击打开工作区窗口",
     "main":  "main.cjs",
     "author":  "DouBear",
     "scripts":  {
@@ -50,7 +50,7 @@
                                "perMachine":  false,
                                "allowToChangeInstallationDirectory":  true,
                                "createDesktopShortcut":  false,
-                               "shortcutName":  "豆豆熊",
+                               "shortcutName":  "豆豆小镇",
                                "createStartMenuShortcut":  false,
                                "deleteAppDataOnUninstall":  false,
                                "include":  "installer.nsh"

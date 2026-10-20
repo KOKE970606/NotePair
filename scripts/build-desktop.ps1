@@ -51,7 +51,7 @@ Write-Utf8NoBom $pkgFile ($pkg | ConvertTo-Json -Depth 20)
 
 $installer = $null
 try {
-  Write-Host "组装豆豆熊 $Version（服务器 $serverUrl）…" -ForegroundColor Cyan
+  Write-Host "组装豆豆小镇 $Version（服务器 $serverUrl）…" -ForegroundColor Cyan
 
   $electronDist = Join-Path $desktop 'node_modules\electron\dist'
   if (-not (Test-Path (Join-Path $electronDist 'electron.exe'))) {
@@ -82,7 +82,7 @@ try {
       --set-file-version "$Version.0" `
       --set-product-version "$Version.0" `
       --set-version-string 'ProductName' 'DouBear' `
-      --set-version-string 'FileDescription' '豆豆熊' `
+      --set-version-string 'FileDescription' '豆豆小镇' `
       --set-version-string 'CompanyName' 'DouBear'
     if ($LASTEXITCODE -ne 0) { throw "写 exe 图标/版本失败（rcedit $LASTEXITCODE）" }
   } else {

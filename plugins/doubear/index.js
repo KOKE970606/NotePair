@@ -21,7 +21,7 @@
     const btn = document.createElement('div');
     btn.id = ID;
     btn.className = 'toolbar__item b3-tooltips b3-tooltips__se';
-    btn.setAttribute('aria-label', '豆豆熊');
+    btn.setAttribute('aria-label', '豆豆小镇');
     btn.innerHTML =
       '<svg class="b3-menu__icon" aria-hidden="true"><use xlink:href="#iconCamera"></use></svg>';
     btn.style.cursor = 'pointer';

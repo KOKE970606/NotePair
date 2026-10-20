@@ -1,4 +1,4 @@
-﻿# 豆豆熊一键启动：检查运行环境、端口，打印本机和局域网地址，然后启动服务。
+﻿# 豆豆小镇一键启动：检查运行环境、端口，打印本机和局域网地址，然后启动服务。
 # 这个黑窗口不要关；关掉服务就停。密码、密钥、日记内容都不会打印。
 [CmdletBinding()]
 param()
@@ -58,13 +58,13 @@ if ([int]($nodeVersion.Split('.')[0]) -lt 22) {
   exit 1
 }
 
-# 端口被占用：先确认是不是豆豆熊自己的服务；是的话可以结束它再启动
+# 端口被占用：先确认是不是豆豆小镇自己的服务；是的话可以结束它再启动
 $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($busy) {
   $ownerPid = $busy.OwningProcess
   $proc = Get-Process -Id $ownerPid -ErrorAction SilentlyContinue
   if (Test-DouBearProcess $ownerPid $port) {
-    Write-Host "端口 $port 上已经是豆豆熊服务（PID $ownerPid）。" -ForegroundColor Yellow
+    Write-Host "端口 $port 上已经是豆豆小镇服务（PID $ownerPid）。" -ForegroundColor Yellow
     $answer = Read-Host '输入 Y 结束它并重新启动；直接回车退出'
     if ($answer -match '^[Yy]$') {
       Write-Host "正在结束旧服务 PID $ownerPid…" -ForegroundColor Yellow
@@ -84,32 +84,39 @@ if ($busy) {
       exit 0
     }
   } else {
-    Write-Host "端口 $port 已经被占用，豆豆熊没有启动。" -ForegroundColor Red
+    Write-Host "端口 $port 已经被占用，豆豆小镇没有启动。" -ForegroundColor Red
     if ($proc) {
       Write-Host "占用 PID：$ownerPid（$($proc.ProcessName)）" -ForegroundColor Yellow
     } else {
       Write-Host "占用 PID：$ownerPid" -ForegroundColor Yellow
     }
-    Write-Host "这个不是豆豆熊服务，脚本不会结束它。先手动关掉，或者设 DOUBEAR_WEB_PORT 换一个端口，再双击 start.bat。"
+    Write-Host "这个不是豆豆小镇服务，脚本不会结束它。先手动关掉，或者设 DOUBEAR_WEB_PORT 换一个端口，再双击 start.bat。"
     Read-Host '按回车关闭'
     exit 1
   }
 }
 
 Write-Host ''
-Write-Host '豆豆熊服务正在启动。这个黑窗口不要关，关掉它服务就停。' -ForegroundColor Green
+Write-Host '豆豆小镇服务正在启动。这个黑窗口不要关，关掉它服务就停。' -ForegroundColor Green
 Write-Host ''
-Write-Host "本机        http://127.0.0.1:$port/" -ForegroundColor Cyan
-Write-Host "本机管理页  http://127.0.0.1:$port/admin" -ForegroundColor Cyan
+Write-Host "本机        http://127.0.0.1:$port/   （管理页 /admin）" -ForegroundColor Cyan
 
-$ips = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-  Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -ne '0.0.0.0' } |
-  Select-Object -ExpandProperty IPAddress -Unique)
-foreach ($ip in $ips) {
-  Write-Host "局域网      http://${ip}:$port/" -ForegroundColor Cyan
-}
-if ($ips.Count -eq 0) {
-  Write-Host '（没读到局域网 IPv4，确认这台机器已经连上网络）' -ForegroundColor Yellow
+# 只列一条真能连的局域网地址：跳过 169.254 链路本地和没有默认网关的适配器
+$lan = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+  Where-Object {
+    $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -ne '0.0.0.0' -and
+    $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown'
+  } |
+  ForEach-Object {
+    $cfg = Get-NetIPConfiguration -InterfaceAlias $_.InterfaceAlias -ErrorAction SilentlyContinue
+    [pscustomobject]@{ Ip = $_.IPAddress; Gw = [bool]($cfg -and $cfg.IPv4DefaultGateway) }
+  } |
+  Sort-Object -Property Gw -Descending |
+  Select-Object -Property Ip -First 1)
+if ($lan) {
+  Write-Host "局域网      http://$($lan.Ip):$port/" -ForegroundColor Cyan
+} else {
+  Write-Host '局域网      （没读到可用的 IPv4，确认这台机器已连上网络）' -ForegroundColor Yellow
 }
 
 Write-Host ''
