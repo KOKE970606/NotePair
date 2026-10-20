@@ -31,9 +31,10 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: min(600px, 100vw, 62.5vh);
+  /* 宽仍按 600 或窗口等比缩；高度跟窗口走：小镇固定 3:2，纸页拿走剩下的高度 */
   width: min(600px, 100vw, 62.5dvh);
-  aspect-ratio: 5 / 8;
+  height: 100dvh;
+  max-height: 100dvh;
   overflow: hidden;
   background: #fbf8ef;
 }

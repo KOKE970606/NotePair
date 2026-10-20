@@ -129,7 +129,8 @@ function showWork(show) {
 
   workWin = new BrowserWindow({
     width: 780,
-    height: Math.max(760, Math.round(screen.getPrimaryDisplay().workAreaSize.height * 0.92)),
+    // 默认就高一些：窗口高多少，纸页就多显示几行（小镇区域固定不变）
+    height: Math.min(1240, Math.max(760, screen.getPrimaryDisplay().workAreaSize.height - 60)),
     minWidth: 460,
     minHeight: 680,
     title: '豆豆小镇',
