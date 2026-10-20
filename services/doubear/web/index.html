@@ -4,9 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>DouBear · 今天</title>
-    <link rel="stylesheet" href="/web/page.css?v=30" />
+    <link rel="stylesheet" href="/web/page.css?v=33" />
   </head>
   <body data-state="loading">
+    <!-- 整页一条竖栏：小镇在上，纸页在下；窗口更大时四周留白 -->
+    <div id="stage">
     <!-- 小镇：两张底图淡入淡出；熊是独立透明层；仓库门就是仓库那块热区 -->
     <header id="town">
       <img class="town__img" id="townClosed" src="/assets/art/town-v1/town-closed.png" alt="" draggable="false" />
@@ -54,6 +56,10 @@
         </section>
       </div>
     </main>
+
+    <div id="status" role="status" aria-live="polite"></div>
+    <div id="dropHint" hidden>松手，图片放进纸页</div>
+    </div>
 
     <!-- 相框 / 大小 / 角度：点图才出现，用完收起 -->
     <div class="frames" id="frames" role="group" aria-label="相纸装饰" hidden>
@@ -104,9 +110,6 @@
       </div>
     </div>
 
-    <div id="status" role="status" aria-live="polite"></div>
-    <div id="dropHint" hidden>松手，图片放进纸页</div>
-
-    <script src="/web/page.js?v=30" type="module"></script>
+    <script src="/web/page.js?v=31" type="module"></script>
   </body>
 </html>

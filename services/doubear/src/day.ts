@@ -138,7 +138,7 @@ export class DayService {
   async addImage(
     id: string,
     asset: string,
-    opts: { x?: number | null; y?: number | null; frame?: string; labelDate?: string; labelText?: string } = {},
+    opts: { x?: number | null; y?: number | null; frame?: string; labelDate?: string; labelText?: string; width?: number | null; height?: number | null } = {},
   ): Promise<Placement> {
     const frame = opts.frame ?? FRAMES[Math.floor(Math.random() * FRAMES.length)];
     const row = this.store.addImage(id, {
@@ -148,6 +148,8 @@ export class DayService {
       frame,
       labelDate: opts.labelDate ?? mmddyyyy(id),
       labelText: opts.labelText ?? '',
+      width: opts.width ?? null,
+      height: opts.height ?? null,
     });
     return this.toPlacement(row);
   }

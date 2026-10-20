@@ -232,6 +232,11 @@ const server = createServer(async (req, res) => {
       const d = parseDate(typeof body.date === 'string' ? body.date : null);
       const doc = await day.ensureDay(d);
       if ((await day.getPhase(doc.id)) === 'done') return json(res, 409, { error: '今天已归档，只读' });
+      for (const [key, min, max] of [['width', 160, 1200], ['height', 200, 1600]] as const) {
+        if (body[key] !== undefined && (!Number.isFinite(Number(body[key])) || Number(body[key]) < min || Number(body[key]) > max)) {
+          return json(res, 400, { error: `相纸${key === 'width' ? '宽度' : '高度'}超出范围` });
+        }
+      }
       const b64 = String(body.data ?? '').replace(/^data:[^,]+,/, '');
       const name = String(body.name ?? 'image.png').replace(/[^\w.\-]/g, '_') || 'image.png';
       const assetName = `${Date.now().toString(36)}-${name}`;
@@ -240,6 +245,8 @@ const server = createServer(async (req, res) => {
       const placed = await day.addImage(doc.id, assetName, {
         x: body.x === undefined ? null : Number(body.x),
         y: body.y === undefined ? null : Number(body.y),
+        width: body.width === undefined ? null : Number(body.width),
+        height: body.height === undefined ? null : Number(body.height),
       });
       await log.append('image.add', { docId: doc.id, date: dateKey(d), asset: assetName });
       return json(res, 200, { ok: true, asset: assetName, ...placed });

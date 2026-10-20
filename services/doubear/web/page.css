@@ -18,20 +18,33 @@ body {
 
 body {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   overflow: hidden; /* 只有纸页滚 */
   background: #fbf8ef;
   color: #5b4636;
   font-family: 'LXGW WenKai Lite', 'Microsoft YaHei', sans-serif;
 }
 
+/* 竖栏：设计尺寸 600×960；窗口更大时保持并居中，更小时按比例缩到刚好放进 */
+#stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(600px, 100vw, 62.5vh);
+  width: min(600px, 100vw, 62.5dvh);
+  aspect-ratio: 5 / 8;
+  overflow: hidden;
+  background: #fbf8ef;
+}
+
 /* ---------- 小镇：等比缩放，底对齐 ---------- */
 #town {
   position: relative;
   flex: 0 0 auto;
-  /* 宽度决定高度（3:2 原图），最多占 46vh；窄屏不会把小镇压扁 */
-  height: min(46vh, 66.67vw);
-  min-height: 180px;
+  width: 100%;
+  /* 高度按竖栏实际宽度的 2/3（原图 3:2），不跟窗口宽度走 */
+  aspect-ratio: 3 / 2;
   overflow: hidden;
   background: #eef4e2;
 }
@@ -121,17 +134,25 @@ body[data-state='clockout_pending'] .town__img--open {
   overflow-x: hidden;
   background: #fbf8ef;
   overscroll-behavior: contain;
+  /* 还能滚，但不显示侧边滚动条 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+#paper::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 #sheet {
   position: relative;
   box-sizing: border-box;
   width: 100%;
-  max-width: 760px;
   min-height: 100%;
   margin: 0 auto;
-  /* 顶部必须是 56（底纹行高）的整数倍 */
-  padding: 0 clamp(20px, 7vw, 64px) 45vh;
+  /* 顶部必须是 56（底纹行高）的整数倍；左右随竖栏宽度伸缩 */
+  padding: 0 clamp(18px, 8.5%, 40px) 45vh;
   background-color: #fbf8ef;
   background-image: url('/assets/art/town-v1/journal-paper-rule-tile.svg');
   background-repeat: repeat;
@@ -520,7 +541,7 @@ body[data-state='clockout_pending'] .town__img--open {
 
 /* ---------- 拖放提示 / 状态 ---------- */
 #dropHint {
-  position: fixed;
+  position: absolute;
   inset: auto 0 24px;
   z-index: 60;
   text-align: center;
@@ -530,9 +551,9 @@ body[data-state='clockout_pending'] .town__img--open {
 }
 
 #status {
-  position: fixed;
-  right: 14px;
-  bottom: 12px;
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
   font-size: 12px;
   color: #a79480;
   opacity: 0;

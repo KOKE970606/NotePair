@@ -4,6 +4,8 @@ import { lineHasWriting } from './shared.js?v=28';
 import { cardBox, makeCardContent } from './photo-card.js?v=30';
 
 const SIZES = [70, 85, 100, 120, 140, 170];
+const MIN_W = 160;
+const MIN_H = 200;
 const LINE = 56;
 
 export function createPhotos(app) {
@@ -344,8 +346,8 @@ export function createPhotos(app) {
 
   /* ---------------- 独立宽高：固定角块，只延展边与纸面 ---------------- */
   function resizeTo(span, w, h) {
-    span.dataset.width = String(Math.round(Math.max(160, Math.min(1200, w))));
-    span.dataset.height = String(Math.round(Math.max(200, Math.min(1600, h))));
+    span.dataset.width = String(Math.round(Math.max(MIN_W, Math.min(1200, w))));
+    span.dataset.height = String(Math.round(Math.max(MIN_H, Math.min(1600, h))));
     span.dataset.size = '100';
     layoutPhoto(span);
   }
@@ -486,6 +488,8 @@ export function createPhotos(app) {
         data,
         x,
         y,
+        width: MIN_W,
+        height: MIN_H,
       });
       if (!r.ok) throw new Error(r.data.error ?? 'upload failed');
       await app.state.flush();

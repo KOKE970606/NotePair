@@ -2,7 +2,7 @@
 // 三块之间不互相 import；共用的纯函数在 shared.js，跨块调用走这个 app 对象。
 import { createState } from './state.js?v=29';
 import { createWrite } from './write.js?v=28';
-import { createPhotos } from './photos.js?v=30';
+import { createPhotos } from './photos.js?v=31';
 
 const $ = (id) => document.getElementById(id);
 

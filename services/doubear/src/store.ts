@@ -174,6 +174,8 @@ export class DouBearStore {
       frame?: string | null;
       labelDate?: string;
       labelText?: string;
+      width?: number | null;
+      height?: number | null;
     },
   ): ImageRow {
     this.ensureDay(date);
@@ -183,8 +185,8 @@ export class DouBearStore {
     ) + 1;
     this.db
       .prepare(
-        `INSERT INTO images (id, date, asset, x, y, size, rot, frame, label_date, label_text, ord, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO images (id, date, asset, x, y, size, rot, frame, label_date, label_text, width, height, ord, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -197,6 +199,8 @@ export class DouBearStore {
         img.frame ?? null,
         img.labelDate ?? null,
         img.labelText ?? null,
+        img.width ?? null,
+        img.height ?? null,
         ord,
         this.now(),
       );
