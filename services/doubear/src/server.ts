@@ -31,6 +31,9 @@ const ASSETS = resolve(REPO, 'assets');
 const cfg = loadConfig(process.env.DOUBEAR_ROOT);
 const root = cfg.paths.root || defaultRoot();
 const port = Number(process.env.DOUBEAR_WEB_PORT ?? 6820);
+const UPDATES = resolve(root, 'desktop-updates');
+// 桌面工作区要在局域网里用：默认监听所有网卡，日记接口仍要登录
+const host = process.env.DOUBEAR_HOST || '0.0.0.0';
 
 const log = new EventLog(root);
 // 换库之后：日记只在自己的库里，服务启动不再连思源
@@ -184,6 +187,33 @@ const server = createServer(async (req, res) => {
     if (p === '/admin' || p === '/admin/') return await sendFile(res, WEB, 'admin.html');
     if (p.startsWith('/web/')) return await sendFile(res, WEB, p.slice('/web/'.length));
     if (p.startsWith('/assets/')) return await sendFile(res, ASSETS, p.slice('/assets/'.length));
+
+    // 桌面更新源：局域网里的客户端拉已签名的安装包，不需要登录
+    if (p === '/desktop/latest.json.sig') {
+      try {
+        const raw = await readFile(join(UPDATES, 'latest.json.sig'), 'utf8');
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(raw);
+      } catch {
+        return json(res, 404, { error: '还没有桌面清单签名' });
+      }
+    }
+    if (p === '/desktop/latest.json') {
+      try {
+        const raw = await readFile(join(UPDATES, 'latest.json'), 'utf8');
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(raw);
+      } catch {
+        return json(res, 404, { error: '还没有桌面更新' });
+      }
+    }
+    if (p.startsWith('/desktop/')) {
+      const name = decodeURIComponent(p.slice('/desktop/'.length));
+      if (!name || name.includes('/') || name.includes('\\') || !name.toLowerCase().endsWith('.exe')) {
+        return res.writeHead(404).end('not found');
+      }
+      return await sendFile(res, UPDATES, name);
+    }
 
     // 管理页接口：只走本机；未登录会被 admin 自己挡住
     if (p.startsWith('/api/admin/')) {
@@ -399,8 +429,8 @@ async function tickOnce(labelText: string) {
   }
 }
 
-server.listen(port, '127.0.0.1', () => {
-  console.log(JSON.stringify({ listening: `http://127.0.0.1:${port}`, db: db.file, root, tickMs: TICK_MS }));
+server.listen(port, host, () => {
+  console.log(JSON.stringify({ listening: `http://${host}:${port}`, db: db.file, root, tickMs: TICK_MS }));
   void tickOnce('boot');
   setInterval(() => void tickOnce('tick'), TICK_MS);
 });

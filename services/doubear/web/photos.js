@@ -511,5 +511,9 @@ export function createPhotos(app) {
     });
   }
 
-  return { renderImages, layoutAllPhotos, relayoutGaps, hideFrames, flush, saveOnLeave };
+  function hasPending() {
+    return pending.size > 0;
+  }
+
+  return { renderImages, layoutAllPhotos, relayoutGaps, hideFrames, flush, saveOnLeave, hasPending };
 }

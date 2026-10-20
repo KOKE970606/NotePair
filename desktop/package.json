@@ -1,0 +1,58 @@
+{
+    "name":  "doubear-desktop",
+    "version":  "0.1.13",
+    "private":  true,
+    "description":  "豆豆熊桌面程序：先起桌宠，双击打开工作区窗口",
+    "main":  "main.cjs",
+    "author":  "DouBear",
+    "scripts":  {
+                    "start":  "electron .",
+                    "dist":  "electron-builder --win nsis --x64"
+                },
+    "devDependencies":  {
+                            "electron":  "^38.2.0",
+                            "electron-builder":  "^26.0.12"
+                        },
+    "build":  {
+                  "appId":  "com.doubear.desktop",
+                  "productName":  "DouBear",
+                  "directories":  {
+                                      "output":  "dist",
+                                      "buildResources":  "assets"
+                                  },
+                  "files":  [
+                                "main.cjs",
+                                "preload.cjs",
+                                "workspace-preload.cjs",
+                                "updater.cjs",
+                                "pet.html",
+                                "pet.css",
+                                "pet.js",
+                                "app-config.json",
+                                "assets/**",
+                                "install-update.ps1"
+                            ],
+                  "win":  {
+                              "target":  [
+                                             {
+                                                 "target":  "nsis",
+                                                 "arch":  [
+                                                              "x64"
+                                                          ]
+                                             }
+                                         ],
+                              "icon":  "assets/icon.ico",
+                              "signExecutable":  false
+                          },
+                  "nsis":  {
+                               "oneClick":  false,
+                               "perMachine":  false,
+                               "allowToChangeInstallationDirectory":  true,
+                               "createDesktopShortcut":  false,
+                               "shortcutName":  "豆豆熊",
+                               "createStartMenuShortcut":  false,
+                               "deleteAppDataOnUninstall":  false,
+                               "include":  "installer.nsh"
+                           }
+              }
+}

@@ -142,6 +142,19 @@ function startApp(user) {
   app.write = createWrite(app);
   app.photos = createPhotos(app);
 
+  // 桌面更新前：先把没保存的字存好；没存成功就不让程序退出安装。
+  if (window.doubearDesktop && window.doubearDesktop.onBeforeUpdate) {
+    window.doubearDesktop.onBeforeUpdate(async () => {
+      try {
+        await app.state.flush();
+        await app.photos.flush();
+      } catch {
+        /* 保存失败就当没准备好 */
+      }
+      return !app.state.isDirty() && !app.photos.hasPending();
+    });
+  }
+
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { void app.state.flush(); void app.photos.flush().catch(() => {}); }
     else void app.state.poll();

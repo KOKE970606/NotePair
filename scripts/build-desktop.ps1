@@ -1,0 +1,192 @@
+﻿# 构建桌面安装包；只有构建和签名都成功才记下新版本。
+# 先自己组装 win-unpacked，再让 electron-builder 只打 NSIS 安装包。
+# 这样绕开 electron-builder 解包后重命名目录在本机会遇到的 EPERM。
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory = $true)][string]$Version,
+  [switch]$SkipSign
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Write-Utf8NoBom([string]$path, [string]$text) {
+  [IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+$repo = Split-Path -Parent $PSScriptRoot
+$desktop = Join-Path $repo 'desktop'
+$pkgFile = Join-Path $desktop 'package.json'
+$localFile = Join-Path $desktop 'local.json'
+$versionFile = Join-Path $desktop 'version.json'
+$dist = Join-Path $desktop 'dist'
+$stage = Join-Path $desktop 'build\stage'
+
+if (-not (Test-Path $localFile)) {
+  throw '还没有本机设置。先运行 scripts\setup-desktop.ps1。'
+}
+$local = Get-Content $localFile -Raw -Encoding UTF8 | ConvertFrom-Json
+$serverUrl = ([string]$local.serverUrl).TrimEnd('/')
+if ($serverUrl -notmatch '^https?://[^/\s]+$') {
+  throw "local.json 里的 serverUrl 不对：$serverUrl"
+}
+
+# 打包时把服务器地址和“只认这把证书”的公钥写进程序；文件被 Git 忽略
+$publisherCert = ''
+if (-not $SkipSign) {
+  $pfx = [string]$local.certPfx
+  if (-not [IO.Path]::IsPathRooted($pfx)) { $pfx = Join-Path $desktop $pfx }
+  if (-not (Test-Path $pfx)) { throw "签名证书不见了：$pfx" }
+  if (-not $local.certPasswordProtected) { throw 'local.json 里没有证书密码。' }
+  $secure = ConvertTo-SecureString -String ([string]$local.certPasswordProtected)
+  $pubCert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $secure
+  $publisherCert = [Convert]::ToBase64String($pubCert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+}
+Write-Utf8NoBom (Join-Path $desktop 'app-config.json') (@{ serverUrl = $serverUrl; publisherCert = $publisherCert } | ConvertTo-Json)
+
+# 版本号临时写进 package.json，失败要还原
+$pkgRaw = Get-Content $pkgFile -Raw -Encoding UTF8
+$pkg = $pkgRaw | ConvertFrom-Json
+$pkg.version = $Version
+Write-Utf8NoBom $pkgFile ($pkg | ConvertTo-Json -Depth 20)
+
+$installer = $null
+try {
+  Write-Host "组装豆豆熊 $Version（服务器 $serverUrl）…" -ForegroundColor Cyan
+
+  $electronDist = Join-Path $desktop 'node_modules\electron\dist'
+  if (-not (Test-Path (Join-Path $electronDist 'electron.exe'))) {
+    throw '没找到 Electron 运行时，先运行 scripts\check-build-env.ps1。'
+  }
+
+  Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force $stage | Out-Null
+  cmd /c "robocopy `"$electronDist`" `"$stage`" /MIR /NFL /NDL /NJH /NJS /NP" | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "复制 Electron 运行时失败（robocopy $LASTEXITCODE）" }
+
+  Remove-Item (Join-Path $stage 'resources\default_app.asar') -Force -ErrorAction SilentlyContinue
+  $appDir = Join-Path $stage 'resources\app'
+  New-Item -ItemType Directory -Force $appDir | Out-Null
+  foreach ($name in @('main.cjs', 'preload.cjs', 'workspace-preload.cjs', 'updater.cjs', 'install-update.ps1', 'pet.html', 'pet.css', 'pet.js', 'app-config.json', 'package.json')) {
+    Copy-Item (Join-Path $desktop $name) (Join-Path $appDir $name) -Force
+  }
+  Copy-Item (Join-Path $desktop 'assets') $appDir -Recurse -Force
+
+  Rename-Item (Join-Path $stage 'electron.exe') 'DouBear.exe'
+  $appExePath = Join-Path $stage 'DouBear.exe'
+
+  # 图标和版本号写进 exe（rcedit 随 electron-builder 一起带下来）
+  $rcedit = Join-Path $desktop 'node_modules\electron-winstaller\vendor\rcedit.exe'
+  if (Test-Path $rcedit) {
+    & $rcedit $appExePath `
+      --set-icon (Join-Path $desktop 'assets\icon.ico') `
+      --set-file-version "$Version.0" `
+      --set-product-version "$Version.0" `
+      --set-version-string 'ProductName' 'DouBear' `
+      --set-version-string 'FileDescription' '豆豆熊' `
+      --set-version-string 'CompanyName' 'DouBear'
+    if ($LASTEXITCODE -ne 0) { throw "写 exe 图标/版本失败（rcedit $LASTEXITCODE）" }
+  } else {
+    Write-Host '没找到 rcedit，exe 图标和版本先用 Electron 默认值。' -ForegroundColor Yellow
+  }
+
+  # 先签程序本体，安装后留着的就是这份
+  $cert = $null
+  if (-not $SkipSign) {
+    $pfx = [string]$local.certPfx
+    if (-not [IO.Path]::IsPathRooted($pfx)) { $pfx = Join-Path $desktop $pfx }
+    if (-not (Test-Path $pfx)) { throw "签名证书不见了：$pfx" }
+    if (-not $local.certPasswordProtected) { throw 'local.json 里没有证书密码。' }
+    $secure = ConvertTo-SecureString -String ([string]$local.certPasswordProtected)
+    $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $secure
+    Write-Host '签名程序本体…'
+    $sig = Set-AuthenticodeSignature -FilePath $appExePath -Certificate $cert -HashAlgorithm SHA256
+    if (-not $sig.SignerCertificate) { throw "签名失败：$appExePath" }
+  }
+
+  Write-Host '打 NSIS 安装包…'
+  Push-Location $desktop
+  try {
+    & (Join-Path $desktop 'node_modules\.bin\electron-builder.cmd') `
+      --prepackaged $stage `
+      --win nsis `
+      --x64 `
+      --config.directories.output=$dist `
+      --config.extraMetadata.version=$Version
+    if ($LASTEXITCODE -ne 0) { throw "electron-builder 构建失败（exit=$LASTEXITCODE）" }
+  } finally {
+    Pop-Location
+  }
+
+  $installer = Get-ChildItem $dist -Filter "DouBear Setup $Version.exe" -File -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if (-not $installer) {
+    $installer = Get-ChildItem $dist -Filter '*Setup*.exe' -File -ErrorAction SilentlyContinue |
+      Sort-Object LastWriteTime -Descending |
+      Select-Object -First 1
+  }
+  if (-not $installer) { throw '构建结束但没找到安装包 exe。' }
+
+  if ($cert) {
+    Write-Host "签名安装包 $($installer.Name)…"
+    $sig = Set-AuthenticodeSignature -FilePath $installer.FullName -Certificate $cert -HashAlgorithm SHA256
+    if (-not $sig.SignerCertificate) { throw "签名失败：$($installer.FullName)" }
+    if ($sig.Status -eq 'HashMismatch' -or $sig.Status -eq 'NotSigned') {
+      throw "签名校验失败：$($installer.Name)（$($sig.Status)）"
+    }
+  }
+
+  # 发布到主机更新源：安装包 + 清单；序号只在构建成功后递增
+  $feedRoot = if ($env:DOUBEAR_ROOT) { $env:DOUBEAR_ROOT } else { Join-Path $env:USERPROFILE 'DouBear' }
+  $feedDir = Join-Path $feedRoot 'desktop-updates'
+  New-Item -ItemType Directory -Force $feedDir | Out-Null
+  $sequence = 1
+  if (Test-Path $versionFile) {
+    try {
+      $prev = Get-Content $versionFile -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ($prev.sequence) { $sequence = [int]$prev.sequence + 1 }
+    } catch {}
+  }
+  $published = Join-Path $feedDir $installer.Name
+  Copy-Item $installer.FullName $published -Force
+  $hash = (Get-FileHash $published -Algorithm SHA256).Hash.ToLower()
+  $manifest = [ordered]@{
+    version = $Version
+    sequence = $sequence
+    file = $installer.Name
+    size = (Get-Item $published).Length
+    sha256 = $hash
+    builtAt = (Get-Date).ToString('o')
+  }
+  Write-Utf8NoBom (Join-Path $feedDir 'latest.json') ($manifest | ConvertTo-Json)
+
+  # latest.json 用同一把私钥签；客户端先验清单再下载
+  $sigPath = Join-Path $feedDir 'latest.json.sig'
+  if ($cert) {
+    $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+    $jsonBytes = [IO.File]::ReadAllBytes((Join-Path $feedDir 'latest.json'))
+    $signature = $rsa.SignData(
+      $jsonBytes,
+      [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+      [System.Security.Cryptography.RSASignaturePadding]::Pkcs1
+    )
+    Write-Utf8NoBom $sigPath ([Convert]::ToBase64String($signature))
+  } else {
+    Remove-Item $sigPath -Force -ErrorAction SilentlyContinue
+  }
+
+  $record = [ordered]@{
+    version = $Version
+    sequence = $sequence
+    builtAt = (Get-Date).ToString('o')
+    installer = $installer.Name
+  }
+  Write-Utf8NoBom $versionFile ($record | ConvertTo-Json -Depth 4)
+
+  Write-Host ''
+  Write-Host "构建成功：$($installer.FullName)" -ForegroundColor Green
+  Write-Host "桌面版本：$Version"
+} catch {
+  # 失败不记版本，package.json 还原
+  Write-Utf8NoBom $pkgFile $pkgRaw
+  throw
+}

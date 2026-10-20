@@ -255,9 +255,13 @@ export function createState(app) {
     return state;
   }
 
+  function isDirty() {
+    return dirty;
+  }
+
   function start() {
     refresh().catch((e) => app.setStatus(`载入失败：${e.message}`, true));
   }
 
-  return { refresh, poll, schedule, flush, saveOnLeave, phase, current, hideHistory, start };
+  return { refresh, poll, schedule, flush, saveOnLeave, phase, current, isDirty, hideHistory, start };
 }
