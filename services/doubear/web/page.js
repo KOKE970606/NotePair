@@ -1,5 +1,4 @@
-// DouBear 入口：取出页面元素，接上五态 / 纸页书写 / 摆图，启动时拉一次当天状态。
-// 三块之间不互相 import；共用的纯函数在 shared.js，跨块调用走这个 app 对象。
+// DouBear 入口：先看登录状态；没登录只显示注册 / 登录，登录后再接上五态 / 书写 / 摆图。
 import { createState } from './state.js?v=29';
 import { createWrite } from './write.js?v=28';
 import { createPhotos } from './photos.js?v=31';
@@ -7,6 +6,8 @@ import { createPhotos } from './photos.js?v=31';
 const $ = (id) => document.getElementById(id);
 
 const els = {
+  town: $('town'),
+  paper: $('paper'),
   date: $('date'),
   sticker: $('startSticker'),
   draft: $('draft'),
@@ -26,6 +27,18 @@ const els = {
   historyClose: $('historyClose'),
   status: $('status'),
   dropHint: $('dropHint'),
+  auth: $('auth'),
+  authHint: $('authHint'),
+  authForm: $('authForm'),
+  authName: $('authName'),
+  authPw: $('authPw'),
+  authSubmit: $('authSubmit'),
+  authMsg: $('authMsg'),
+  authLoginTab: $('authLoginTab'),
+  authRegisterTab: $('authRegisterTab'),
+  userbar: $('userbar'),
+  whoName: $('whoName'),
+  logout: $('logout'),
 };
 
 const dateParam = new URLSearchParams(location.search).get('date');
@@ -38,6 +51,14 @@ function setStatus(text, keep = false) {
   if (!keep) setStatus._t = window.setTimeout(() => els.status.classList.remove('on'), 1600);
 }
 
+let authLostOnce = false;
+function authLost() {
+  if (authLostOnce) return;
+  authLostOnce = true;
+  setStatus('已在别处登录，刷新后重新登录', true);
+  window.setTimeout(() => location.reload(), 1800);
+}
+
 async function api(path, body) {
   const r = await fetch(path, body ? {
     method: 'POST',
@@ -45,59 +66,147 @@ async function api(path, body) {
     body: JSON.stringify(body),
   } : undefined);
   const data = await r.json().catch(() => ({}));
-  return { ok: r.ok, data };
+  if (r.status === 401 && !path.startsWith('/api/auth/')) authLost();
+  return { ok: r.ok, status: r.status, data };
 }
 
-const app = { els, dateParam, q, api, setStatus };
-app.state = createState(app);
-app.write = createWrite(app);
-app.photos = createPhotos(app);
+const app = { els, dateParam, q, api, setStatus, authLost };
 
-/* ---------------- 页面级接线 ---------------- */
+/* ---------------- 登录 / 注册 ---------------- */
 
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { void app.state.flush(); void app.photos.flush().catch(() => {}); }
-  else void app.state.poll();
-});
+let authMode = 'login';
 
-window.addEventListener('beforeunload', () => { app.state.saveOnLeave(); app.photos.saveOnLeave(); });
+function setAuthMode(mode) {
+  authMode = mode === 'register' ? 'register' : 'login';
+  els.authLoginTab.classList.toggle('is-on', authMode === 'login');
+  els.authRegisterTab.classList.toggle('is-on', authMode === 'register');
+  els.authSubmit.textContent = authMode === 'login' ? '登录' : '注册并进入';
+  els.authPw.autocomplete = authMode === 'login' ? 'current-password' : 'new-password';
+  els.authMsg.textContent = '';
+}
 
-window.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-    e.preventDefault();
-    void app.state.flush();
-    void app.photos.flush().catch(() => {});
+function showAuth(hasUsers) {
+  els.auth.hidden = false;
+  els.town.hidden = true;
+  els.paper.hidden = true;
+  els.userbar.hidden = true;
+  document.body.dataset.state = 'logged_out';
+  els.authHint.textContent = hasUsers ? '登录后继续写今天的日记' : '第一次来，先给自己起个名字';
+  setAuthMode('login');
+}
+
+els.authLoginTab.addEventListener('click', () => setAuthMode('login'));
+els.authRegisterTab.addEventListener('click', () => setAuthMode('register'));
+
+els.authForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = els.authName.value.trim();
+  const password = els.authPw.value;
+  if (!name) return void (els.authMsg.textContent = '名字不能为空');
+  els.authSubmit.disabled = true;
+  els.authMsg.textContent = '';
+  try {
+    const r = await api(authMode === 'register' ? '/api/auth/register' : '/api/auth/login', {
+      name,
+      password,
+    });
+    if (!r.ok) {
+      els.authMsg.textContent = r.data.error ?? '没成功';
+      return;
+    }
+    location.reload();
+  } catch {
+    els.authMsg.textContent = '连不上服务';
+  } finally {
+    els.authSubmit.disabled = false;
   }
-  if (e.key === 'Escape') {
-    app.state.hideHistory();
-    app.photos.hideFrames();
-    app.write.hideMenu();
-  }
 });
 
-let relayoutTimer = 0;
-window.addEventListener('resize', () => {
-  window.clearTimeout(relayoutTimer);
-  relayoutTimer = window.setTimeout(app.photos.layoutAllPhotos, 150);
+els.logout.addEventListener('click', async () => {
+  els.logout.disabled = true;
+  await api('/api/auth/logout', {});
+  location.href = '/';
 });
 
-// 调试：?debug=1 时把测量值画在页面上
-function debugPanel() {
-  if (new URLSearchParams(location.search).get('debug') !== '1') return;
-  const dRect = els.draft.getBoundingClientRect();
-  const rows = [...els.draft.querySelectorAll('p')].map(
-    (p) => `${p.dataset.line}: L${p.offsetLeft} W${p.offsetWidth}`,
-  );
-  const photosDebug = [...els.photos.querySelectorAll('.photo')].map((s) => {
-    const r = s.getBoundingClientRect();
-    return `photo x=${s.dataset.lx} y=${s.dataset.ly} z=${s.dataset.z} top=${Math.round(r.top - dRect.top)}`;
+/* ---------------- 登录之后 ---------------- */
+
+function startApp(user) {
+  els.auth.hidden = true;
+  els.town.hidden = false;
+  els.paper.hidden = false;
+  els.userbar.hidden = false;
+  els.whoName.textContent = user.name;
+  document.body.dataset.state = 'loading';
+
+  app.state = createState(app);
+  app.write = createWrite(app);
+  app.photos = createPhotos(app);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { void app.state.flush(); void app.photos.flush().catch(() => {}); }
+    else void app.state.poll();
   });
-  const box = document.createElement('pre');
-  box.style.cssText =
-    'position:fixed;left:8px;bottom:8px;z-index:99;background:#fff;color:#000;font:11px/1.4 monospace;padding:6px;max-width:92vw;white-space:pre-wrap';
-  box.textContent = [`draft.w=${els.draft.clientWidth} dLeft=${Math.round(dRect.left)}`, ...rows.slice(0, 4), ...photosDebug].join('\n');
-  document.body.append(box);
-}
-setTimeout(debugPanel, 1200);
 
-app.state.start();
+  window.addEventListener('beforeunload', () => { app.state.saveOnLeave(); app.photos.saveOnLeave(); });
+
+  window.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      void app.state.flush();
+      void app.photos.flush().catch(() => {});
+    }
+    if (e.key === 'Escape') {
+      app.state.hideHistory();
+      app.photos.hideFrames();
+      app.write.hideMenu();
+    }
+  });
+
+  let relayoutTimer = 0;
+  window.addEventListener('resize', () => {
+    window.clearTimeout(relayoutTimer);
+    relayoutTimer = window.setTimeout(app.photos.layoutAllPhotos, 150);
+  });
+
+  // 调试：?debug=1 时把测量值画在页面上
+  function debugPanel() {
+    if (new URLSearchParams(location.search).get('debug') !== '1') return;
+    const dRect = els.draft.getBoundingClientRect();
+    const rows = [...els.draft.querySelectorAll('p')].map(
+      (p) => `${p.dataset.line}: L${p.offsetLeft} W${p.offsetWidth}`,
+    );
+    const photosDebug = [...els.photos.querySelectorAll('.photo')].map((s) => {
+      const r = s.getBoundingClientRect();
+      return `photo x=${s.dataset.lx} y=${s.dataset.ly} z=${s.dataset.z} top=${Math.round(r.top - dRect.top)}`;
+    });
+    const box = document.createElement('pre');
+    box.style.cssText =
+      'position:fixed;left:8px;bottom:8px;z-index:99;background:#fff;color:#000;font:11px/1.4 monospace;padding:6px;max-width:92vw;white-space:pre-wrap';
+    box.textContent = [`draft.w=${els.draft.clientWidth} dLeft=${Math.round(dRect.left)}`, ...rows.slice(0, 4), ...photosDebug].join('\n');
+    document.body.append(box);
+  }
+  setTimeout(debugPanel, 1200);
+
+  app.state.start();
+}
+
+async function boot() {
+  try {
+    const st = await api('/api/auth/status');
+    if (!st.ok) {
+      showAuth(false);
+      els.authMsg.textContent = '连不上服务';
+      return;
+    }
+    if (!st.data.user) {
+      showAuth(Boolean(st.data.hasUsers));
+      return;
+    }
+    startApp(st.data.user);
+  } catch {
+    showAuth(false);
+    els.authMsg.textContent = '连不上服务';
+  }
+}
+
+boot();

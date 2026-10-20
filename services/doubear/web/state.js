@@ -60,8 +60,8 @@ export function createState(app) {
 
   async function poll() {
     try {
-      const { ok, data } = await app.api(`/api/day${app.q()}`);
-      if (!ok || !state) return;
+      const { ok, status, data } = await app.api(`/api/day${app.q()}`);
+      if (status === 401 || !ok || !state) return;
       if (data.phase === state.phase && data.date === state.date) return;
       dirty = false;
       applyState(data);
@@ -87,8 +87,9 @@ export function createState(app) {
     app.setStatus('保存中…', true);
     try {
       const { text, marks } = app.write.serialize();
-      const { ok, data } = await app.api('/api/day', { date: app.dateParam ?? undefined, text, marks });
-      if (!ok) throw new Error(data.error ?? 'save failed');
+      const res = await app.api('/api/day', { date: app.dateParam ?? undefined, text, marks });
+      if (res.status === 401) { dirty = false; return; } // 已被别处登录顶掉
+      if (!res.ok) throw new Error(res.data.error ?? 'save failed');
       app.setStatus('已保存');
     } catch (e) {
       dirty = true;

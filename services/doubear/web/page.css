@@ -780,3 +780,135 @@ mark.hl {
 .frames__styles button { height: 48px; }
 .frames button[aria-pressed='true'] { border-color: #a48b69; background: #f0eadb; }
 .frames button:disabled { opacity: .35; cursor: default; }
+
+/* ---------- 登录 / 注册 / 退出 ---------- */
+#auth {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: #fbf8ef;
+}
+
+.auth__card {
+  width: min(320px, 100%);
+  display: grid;
+  gap: 14px;
+}
+
+.auth__title {
+  margin: 0;
+  text-align: center;
+  font-size: 26px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  color: #6b543d;
+}
+
+.auth__hint {
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  color: #a08a6e;
+}
+
+.auth__tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid #e6d9c6;
+}
+
+.auth__tabs button {
+  flex: 1;
+  padding: 9px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #a08a6e;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.auth__tabs button.is-on {
+  color: #6b543d;
+  border-bottom-color: #b08968;
+}
+
+#authForm {
+  display: grid;
+  gap: 12px;
+}
+
+#authForm label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: #8a7761;
+}
+
+#authForm input {
+  padding: 10px 12px;
+  border: 1px solid #e6d9c6;
+  border-radius: 9px;
+  background: #fffdf8;
+  color: #4a3928;
+  font: inherit;
+  font-size: 14px;
+}
+
+#authForm input:focus {
+  outline: 2px solid #e2cfae;
+  outline-offset: 1px;
+}
+
+#authForm button[type='submit'] {
+  padding: 10px;
+  border: 1px solid #a9815f;
+  border-radius: 9px;
+  background: #b08968;
+  color: #fffaf1;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.auth__msg {
+  margin: 0;
+  min-height: 18px;
+  font-size: 13px;
+  color: #b4553f;
+}
+
+.userbar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid #e6d9c6;
+  border-radius: 999px;
+  background: rgba(251, 248, 239, 0.88);
+  font-size: 12px;
+  color: #8a6a52;
+}
+
+.userbar button {
+  padding: 2px 8px;
+  border: 0;
+  background: transparent;
+  color: #8a6a52;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.userbar button:hover {
+  color: #6b543d;
+}

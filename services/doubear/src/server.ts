@@ -13,6 +13,15 @@ import { Clockout } from './clockout.ts';
 import { systemClock } from './clock.ts';
 import { createModelRuntime } from './model.ts';
 import { createAdmin } from './admin.ts';
+import {
+  clearedUserCookie,
+  login,
+  logout,
+  register,
+  sessionUser,
+  userCookie,
+  type SessionUser,
+} from './users.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const REPO = resolve(HERE, '..', '..', '..');
@@ -26,15 +35,27 @@ const port = Number(process.env.DOUBEAR_WEB_PORT ?? 6820);
 const log = new EventLog(root);
 // 换库之后：日记只在自己的库里，服务启动不再连思源
 const db = new DouBearStore(root);
-const day = new DayService(db);
-const store = new SessionStore(root, 'doubear');
-const resolver = new SessionResolver(day, store);
 const model = createModelRuntime({ root });
-const clockout = new Clockout(day, log, model.summarize);
-const session = new SessionService(day, systemClock, store, resolver, clockout, log, {
-  retryPending: () => model.isConfigured(),
-});
 const admin = createAdmin({ root });
+
+type UserServices = { day: DayService; session: SessionService; resolver: SessionResolver };
+const servicesByUser = new Map<string, UserServices>();
+
+/** 每个用户一套日服务；会话指针也按用户分开。 */
+function servicesFor(userId: string): UserServices {
+  const hit = servicesByUser.get(userId);
+  if (hit) return hit;
+  const day = new DayService(db, userId);
+  const pointer = new SessionStore(root, `user-${userId}`);
+  const resolver = new SessionResolver(day, pointer);
+  const clockout = new Clockout(day, log, model.summarize);
+  const session = new SessionService(day, systemClock, pointer, resolver, clockout, log, {
+    retryPending: () => model.isConfigured(),
+  });
+  const made = { day, session, resolver };
+  servicesByUser.set(userId, made);
+  return made;
+}
 
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
@@ -48,10 +69,11 @@ function parseDate(s: string | null | undefined): Date {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
 }
 
-async function stateOf(d: Date) {
+async function stateOf(userId: string, d: Date) {
+  const { day } = servicesFor(userId);
   const today = dateKey(new Date());
   const key = dateKey(d);
-  const row = db.getDay(key);
+  const row = db.getDay(userId, key);
   const base = { date: key, label: label(d), today, docId: row ? row.date : null };
   if (!row) {
     return {
@@ -85,8 +107,8 @@ async function stateOf(d: Date) {
   };
 }
 
-function json(res: any, code: number, body: unknown) {
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+function json(res: any, code: number, body: unknown, headers: Record<string, string> = {}) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
   res.end(JSON.stringify(body));
 }
 
@@ -127,12 +149,12 @@ async function readBody(req: any): Promise<any> {
 }
 
 /** 仓库：只读自己的库，不碰正文。 */
-function historyList() {
-  return db.listCards().map((r) => ({ date: r.date, version: r.version, label: label(parseDate(r.date)) }));
+function historyList(userId: string) {
+  return db.listCards(userId).map((r) => ({ date: r.date, version: r.version, label: label(parseDate(r.date)) }));
 }
 
-function historyCard(date: string) {
-  const row = db.getDay(date);
+function historyCard(userId: string, date: string) {
+  const row = db.getDay(userId, date);
   if (!row || row.card_version === 0) return null;
   return {
     date,
@@ -142,6 +164,16 @@ function historyCard(date: string) {
     carry: row.carry ?? '',
     title: CARD_TITLE,
   };
+}
+
+function currentUser(req: any): SessionUser | null {
+  return sessionUser(db, req.headers?.cookie);
+}
+
+function requireUser(req: any, res: any): SessionUser | null {
+  const user = currentUser(req);
+  if (!user) json(res, 401, { error: '请先登录', needLogin: true });
+  return user;
 }
 
 const server = createServer(async (req, res) => {
@@ -159,144 +191,190 @@ const server = createServer(async (req, res) => {
       return await admin.handle(req, res, url, body);
     }
 
-    // 日记图片：文件在数据根的 data/assets，不再进思源资源目录
-    if (p.startsWith('/asset/')) {
-      const name = decodeURIComponent(p.slice('/asset/'.length));
-      return await sendFile(res, db.assetsDir, name);
+    /* ---------------- 用户 ---------------- */
+
+    if (p === '/api/auth/status' && req.method === 'GET') {
+      return json(res, 200, { user: currentUser(req), hasUsers: db.countUsers() > 0 });
     }
 
-    if (p === '/api/day' && req.method === 'GET') {
-      return json(res, 200, await stateOf(parseDate(url.searchParams.get('date'))));
-    }
-
-    if (p === '/api/day' && req.method === 'POST') {
+    if (p === '/api/auth/register' && req.method === 'POST') {
       const body = await readBody(req);
-      const d = parseDate(typeof body.date === 'string' ? body.date : null);
-      const text = String(body.text ?? '');
-      const doc = await day.ensureDay(d);
-      if ((await day.getPhase(doc.id)) === 'done') return json(res, 409, { error: '今天已归档，只读' });
-      await day.saveDraft(doc.id, text);
-      // 勾选/标题在文本前缀里，高亮范围随正文一起存
-      if (body.marks !== undefined) await day.setMarks(doc.id, body.marks);
-      await resolver.saveFromDoc(doc.id);
-      await log.append('draft.save', { docId: doc.id, date: dateKey(d), length: text.length, via: 'web' });
-      return json(res, 200, { ok: true, savedAt: new Date().toISOString() });
-    }
-
-    if (p === '/api/image/move' && req.method === 'POST') {
-      const body = await readBody(req);
-      const id = String(body.id ?? '');
-      if (!id) return json(res, 400, { error: 'missing id' });
-      await day.setImagePosition(id, Number(body.x ?? 0), Number(body.y ?? 0));
-      // 拖一下就把这张放到最上面
-      await day.bringToFront(id);
-      return json(res, 200, { ok: true });
-    }
-
-    if (p === '/api/action' && req.method === 'POST') {
-      const body = await readBody(req);
-      const d = parseDate(typeof body.date === 'string' ? body.date : null);
-      const action = String(body.action ?? '');
-      if (action === 'start') {
-        await session.startDay(d);
-        return json(res, 200, { ok: true, state: await stateOf(d) });
+      try {
+        const r = await register(db, body.name, body.password);
+        return json(res, 200, { ok: true, user: r.user }, { 'Set-Cookie': userCookie(r.token) });
+      } catch (e) {
+        const msg = (e as Error).message;
+        return json(res, /已经有人用/.test(msg) ? 409 : 400, { error: msg });
       }
-      if (action === 'clockout') {
-        const st = await stateOf(d);
-        if (!st.canClockout) return json(res, 409, { error: '现在不能下班', state: st });
-        const r = await session.clockOutNow();
-        return json(res, 200, { ok: true, result: r, state: await stateOf(d) });
+    }
+
+    if (p === '/api/auth/login' && req.method === 'POST') {
+      const body = await readBody(req);
+      try {
+        const r = await login(db, body.name, body.password);
+        if (!r) return json(res, 401, { error: '名字或密码不对' });
+        return json(res, 200, { ok: true, user: r.user }, { 'Set-Cookie': userCookie(r.token) });
+      } catch (e) {
+        return json(res, 400, { error: (e as Error).message });
       }
-      if (action === 'overtime') {
-        try {
-          await session.overtime();
-        } catch (e) {
-          return json(res, 409, { error: (e as Error).message, state: await stateOf(d) });
+    }
+
+    if (p === '/api/auth/logout' && req.method === 'POST') {
+      logout(db, req.headers?.cookie);
+      return json(res, 200, { ok: true }, { 'Set-Cookie': clearedUserCookie() });
+    }
+
+    // 下面都是日记接口，必须登录
+    if (p.startsWith('/api/')) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const { day, session } = servicesFor(user.id);
+
+      if (p === '/api/day' && req.method === 'GET') {
+        return json(res, 200, await stateOf(user.id, parseDate(url.searchParams.get('date'))));
+      }
+
+      if (p === '/api/day' && req.method === 'POST') {
+        const body = await readBody(req);
+        const d = parseDate(typeof body.date === 'string' ? body.date : null);
+        const text = String(body.text ?? '');
+        const doc = await day.ensureDay(d);
+        if ((await day.getPhase(doc.id)) === 'done') return json(res, 409, { error: '今天已归档，只读' });
+        await day.saveDraft(doc.id, text);
+        if (body.marks !== undefined) await day.setMarks(doc.id, body.marks);
+        await servicesFor(user.id).resolver.saveFromDoc(doc.id);
+        await log.append('draft.save', { docId: doc.id, date: dateKey(d), user: user.id, length: text.length, via: 'web' });
+        return json(res, 200, { ok: true, savedAt: new Date().toISOString() });
+      }
+
+      if (p === '/api/image/move' && req.method === 'POST') {
+        const body = await readBody(req);
+        const id = String(body.id ?? '');
+        if (!id) return json(res, 400, { error: 'missing id' });
+        if (!db.getImage(user.id, id)) return json(res, 404, { error: '没有这张照片' });
+        await day.setImagePosition(id, Number(body.x ?? 0), Number(body.y ?? 0));
+        await day.bringToFront(id);
+        return json(res, 200, { ok: true });
+      }
+
+      if (p === '/api/action' && req.method === 'POST') {
+        const body = await readBody(req);
+        const d = parseDate(typeof body.date === 'string' ? body.date : null);
+        const action = String(body.action ?? '');
+        if (action === 'start') {
+          await session.startDay(d);
+          return json(res, 200, { ok: true, state: await stateOf(user.id, d) });
         }
-        return json(res, 200, { ok: true, state: await stateOf(d) });
-      }
-      return json(res, 400, { error: 'unknown action' });
-    }
-
-    if (p === '/api/history' && req.method === 'GET') {
-      return json(res, 200, { items: historyList() });
-    }
-
-    if (p === '/api/history/card' && req.method === 'GET') {
-      const card = historyCard(url.searchParams.get('date') ?? '');
-      return card ? json(res, 200, card) : json(res, 404, { error: '没有这一天的卡片' });
-    }
-
-    if (p === '/api/image' && req.method === 'POST') {
-      const body = await readBody(req);
-      const d = parseDate(typeof body.date === 'string' ? body.date : null);
-      const doc = await day.ensureDay(d);
-      if ((await day.getPhase(doc.id)) === 'done') return json(res, 409, { error: '今天已归档，只读' });
-      for (const [key, min, max] of [['width', 160, 1200], ['height', 200, 1600]] as const) {
-        if (body[key] !== undefined && (!Number.isFinite(Number(body[key])) || Number(body[key]) < min || Number(body[key]) > max)) {
-          return json(res, 400, { error: `相纸${key === 'width' ? '宽度' : '高度'}超出范围` });
+        if (action === 'clockout') {
+          const st = await stateOf(user.id, d);
+          if (!st.canClockout) return json(res, 409, { error: '现在不能下班', state: st });
+          const r = await session.clockOutNow();
+          return json(res, 200, { ok: true, result: r, state: await stateOf(user.id, d) });
         }
-      }
-      const b64 = String(body.data ?? '').replace(/^data:[^,]+,/, '');
-      const name = String(body.name ?? 'image.png').replace(/[^\w.\-]/g, '_') || 'image.png';
-      const assetName = `${Date.now().toString(36)}-${name}`;
-      await mkdir(db.assetsDir, { recursive: true });
-      await writeFile(join(db.assetsDir, assetName), Buffer.from(b64, 'base64'));
-      const placed = await day.addImage(doc.id, assetName, {
-        x: body.x === undefined ? null : Number(body.x),
-        y: body.y === undefined ? null : Number(body.y),
-        width: body.width === undefined ? null : Number(body.width),
-        height: body.height === undefined ? null : Number(body.height),
-      });
-      await log.append('image.add', { docId: doc.id, date: dateKey(d), asset: assetName });
-      return json(res, 200, { ok: true, asset: assetName, ...placed });
-    }
-
-    if (p === '/api/image/place' && req.method === 'POST') {
-      const body = await readBody(req);
-      const id = String(body.id ?? '');
-      if (!id) return json(res, 400, { error: 'missing id' });
-      const image = db.getImage(id);
-      if (!image) return json(res, 404, { error: '没有这张照片' });
-      if (db.getDay(image.date)?.phase === 'done') return json(res, 409, { error: '今天已归档，请先加班再编辑照片' });
-      for (const [key, min, max] of [['width', 160, 1200], ['height', 200, 1600]] as const) {
-        if (body[key] !== undefined && (!Number.isFinite(Number(body[key])) || Number(body[key]) < min || Number(body[key]) > max)) {
-          return json(res, 400, { error: `相纸${key === 'width' ? '宽度' : '高度'}超出范围` });
+        if (action === 'overtime') {
+          try {
+            await session.overtime();
+          } catch (e) {
+            return json(res, 409, { error: (e as Error).message, state: await stateOf(user.id, d) });
+          }
+          return json(res, 200, { ok: true, state: await stateOf(user.id, d) });
         }
+        return json(res, 400, { error: 'unknown action' });
       }
-      if (body.tapeLayout !== undefined && !['top', 'top-left', 'top-right', 'sides'].includes(String(body.tapeLayout))) return json(res, 400, { error: '胶带位置无效' });
-      if (body.tapeCount !== undefined && ![1, 2].includes(Number(body.tapeCount))) return json(res, 400, { error: '胶带数量无效' });
-      for (const key of ['x', 'y', 'order']) {
-        if (body[key] !== undefined && !Number.isFinite(Number(body[key]))) return json(res, 400, { error: '照片位置无效' });
+
+      if (p === '/api/history' && req.method === 'GET') {
+        return json(res, 200, { items: historyList(user.id) });
       }
-      if (body.labelDate !== undefined || body.labelText !== undefined) {
-        await day.setImageLabel(id, {
-          labelDate: body.labelDate === undefined ? undefined : String(body.labelDate),
-          labelText: body.labelText === undefined ? undefined : String(body.labelText),
+
+      if (p === '/api/history/card' && req.method === 'GET') {
+        const card = historyCard(user.id, url.searchParams.get('date') ?? '');
+        return card ? json(res, 200, card) : json(res, 404, { error: '没有这一天的卡片' });
+      }
+
+      if (p === '/api/image' && req.method === 'POST') {
+        const body = await readBody(req);
+        const d = parseDate(typeof body.date === 'string' ? body.date : null);
+        const doc = await day.ensureDay(d);
+        if ((await day.getPhase(doc.id)) === 'done') return json(res, 409, { error: '今天已归档，只读' });
+        for (const [key, min, max] of [['width', 160, 1200], ['height', 200, 1600]] as const) {
+          if (body[key] !== undefined && (!Number.isFinite(Number(body[key])) || Number(body[key]) < min || Number(body[key]) > max)) {
+            return json(res, 400, { error: `相纸${key === 'width' ? '宽度' : '高度'}超出范围` });
+          }
+        }
+        const b64 = String(body.data ?? '').replace(/^data:[^,]+,/, '');
+        const name = String(body.name ?? 'image.png').replace(/[^\w.\-]/g, '_') || 'image.png';
+        const assetName = `${user.id.slice(-6)}-${Date.now().toString(36)}-${name}`;
+        await mkdir(db.assetsDir, { recursive: true });
+        await writeFile(join(db.assetsDir, assetName), Buffer.from(b64, 'base64'));
+        const placed = await day.addImage(doc.id, assetName, {
+          x: body.x === undefined ? null : Number(body.x),
+          y: body.y === undefined ? null : Number(body.y),
+          width: body.width === undefined ? null : Number(body.width),
+          height: body.height === undefined ? null : Number(body.height),
         });
+        await log.append('image.add', { docId: doc.id, date: dateKey(d), user: user.id, asset: assetName });
+        return json(res, 200, { ok: true, asset: assetName, ...placed });
       }
-      await day.setImagePlacement(id, {
-        frame: body.frame === undefined ? undefined : String(body.frame),
-        size: body.size === undefined ? undefined : Number(body.size),
-        rot: body.rot === undefined ? undefined : Number(body.rot),
-        width: body.width === undefined ? undefined : Number(body.width),
-        height: body.height === undefined ? undefined : Number(body.height),
-        tapeLayout: body.tapeLayout === undefined ? undefined : String(body.tapeLayout),
-        tapeCount: body.tapeCount === undefined ? undefined : Number(body.tapeCount),
-      });
-      if (body.x !== undefined || body.y !== undefined || body.order !== undefined) {
-        await day.setImagePosition(id, Number(body.x ?? image.x ?? 0), Number(body.y ?? image.y ?? 0), body.order === undefined ? undefined : Number(body.order));
+
+      if (p === '/api/image/place' && req.method === 'POST') {
+        const body = await readBody(req);
+        const id = String(body.id ?? '');
+        if (!id) return json(res, 400, { error: 'missing id' });
+        const image = db.getImage(user.id, id);
+        if (!image) return json(res, 404, { error: '没有这张照片' });
+        if (db.getDay(user.id, image.date)?.phase === 'done') return json(res, 409, { error: '今天已归档，请先加班再编辑照片' });
+        for (const [key, min, max] of [['width', 160, 1200], ['height', 200, 1600]] as const) {
+          if (body[key] !== undefined && (!Number.isFinite(Number(body[key])) || Number(body[key]) < min || Number(body[key]) > max)) {
+            return json(res, 400, { error: `相纸${key === 'width' ? '宽度' : '高度'}超出范围` });
+          }
+        }
+        if (body.tapeLayout !== undefined && !['top', 'top-left', 'top-right', 'sides'].includes(String(body.tapeLayout))) return json(res, 400, { error: '胶带位置无效' });
+        if (body.tapeCount !== undefined && ![1, 2].includes(Number(body.tapeCount))) return json(res, 400, { error: '胶带数量无效' });
+        for (const key of ['x', 'y', 'order']) {
+          if (body[key] !== undefined && !Number.isFinite(Number(body[key]))) return json(res, 400, { error: '照片位置无效' });
+        }
+        if (body.labelDate !== undefined || body.labelText !== undefined) {
+          await day.setImageLabel(id, {
+            labelDate: body.labelDate === undefined ? undefined : String(body.labelDate),
+            labelText: body.labelText === undefined ? undefined : String(body.labelText),
+          });
+        }
+        await day.setImagePlacement(id, {
+          frame: body.frame === undefined ? undefined : String(body.frame),
+          size: body.size === undefined ? undefined : Number(body.size),
+          rot: body.rot === undefined ? undefined : Number(body.rot),
+          width: body.width === undefined ? undefined : Number(body.width),
+          height: body.height === undefined ? undefined : Number(body.height),
+          tapeLayout: body.tapeLayout === undefined ? undefined : String(body.tapeLayout),
+          tapeCount: body.tapeCount === undefined ? undefined : Number(body.tapeCount),
+        });
+        if (body.x !== undefined || body.y !== undefined || body.order !== undefined) {
+          await day.setImagePosition(id, Number(body.x ?? image.x ?? 0), Number(body.y ?? image.y ?? 0), body.order === undefined ? undefined : Number(body.order));
+        }
+        return json(res, 200, { ok: true });
       }
-      return json(res, 200, { ok: true });
+
+      if (p === '/api/image/delete' && req.method === 'POST') {
+        const body = await readBody(req);
+        const id = String(body.id ?? '');
+        if (!id) return json(res, 400, { error: 'missing id' });
+        if (!db.getImage(user.id, id)) return json(res, 404, { error: '没有这张照片' });
+        await day.deleteImage(id);
+        await log.append('image.add', { deleted: id, user: user.id, via: 'page' });
+        return json(res, 200, { ok: true });
+      }
+
+      return json(res, 404, { error: 'not found' });
     }
 
-    if (p === '/api/image/delete' && req.method === 'POST') {
-      const body = await readBody(req);
-      const id = String(body.id ?? '');
-      if (!id) return json(res, 400, { error: 'missing id' });
-      await day.deleteImage(id);
-      await log.append('image.add', { deleted: id, via: 'page' });
-      return json(res, 200, { ok: true });
+    // 日记图片：文件在数据根的 data/assets；只有图片的主人能读到
+    if (p.startsWith('/asset/')) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const name = decodeURIComponent(p.slice('/asset/'.length));
+      if (!name || name.includes('/') || name.includes('\\')) return res.writeHead(404).end('not found');
+      if (!db.findImageByAsset(user.id, name)) return res.writeHead(404).end('not found');
+      return await sendFile(res, db.assetsDir, name);
     }
 
     return json(res, 404, { error: 'not found' });
@@ -305,17 +383,19 @@ const server = createServer(async (req, res) => {
   }
 });
 
-/** 页面服务也跑定时补算：只开着页面，午夜也要自动下班。 */
+/** 页面服务也跑定时补算：只开着页面，午夜也要自动下班。按用户逐个走。 */
 const TICK_MS = Number(process.env.DOUBEAR_TICK_MS ?? 15_000);
 
 async function tickOnce(labelText: string) {
-  try {
-    const r = await session.tick();
-    if (r.action !== 'none' && r.action !== 'waiting') {
-      console.log(JSON.stringify({ at: new Date().toISOString(), label: labelText, ...r }));
+  for (const userId of db.openDayOwners()) {
+    try {
+      const r = await servicesFor(userId).session.tick();
+      if (r.action !== 'none' && r.action !== 'waiting') {
+        console.log(JSON.stringify({ at: new Date().toISOString(), label: labelText, user: userId, ...r }));
+      }
+    } catch (e) {
+      console.error(JSON.stringify({ at: new Date().toISOString(), label: labelText, user: userId, error: (e as Error).message }));
     }
-  } catch (e) {
-    console.error(JSON.stringify({ at: new Date().toISOString(), label: labelText, error: (e as Error).message }));
   }
 }
 

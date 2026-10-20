@@ -23,6 +23,27 @@ export function passwordPath(root: string): string {
   return join(root, 'config', 'password.json');
 }
 
+export type PasswordHash = { salt: string; hash: string; N?: number; r?: number; p?: number; keylen?: number };
+
+/** 管理密码和用户密码共用这一套 scrypt：只落盐和哈希。 */
+export async function hashPassword(password: string): Promise<PasswordHash> {
+  const salt = randomBytes(16).toString('hex');
+  const hash = (await scrypt(String(password ?? ''), salt, KEYLEN, { N, r: R, p: P })).toString('hex');
+  return { salt, hash, N, r: R, p: P, keylen: KEYLEN };
+}
+
+export async function verifyPasswordHash(password: string, rec: PasswordHash): Promise<boolean> {
+  if (!rec?.salt || !rec?.hash) return false;
+  const got = await scrypt(String(password ?? ''), rec.salt, Number(rec.keylen) || KEYLEN, {
+    N: Number(rec.N) || N,
+    r: Number(rec.r) || R,
+    p: Number(rec.p) || P,
+  });
+  const want = Buffer.from(String(rec.hash), 'hex');
+  if (want.length !== got.length) return false;
+  return timingSafeEqual(want, got);
+}
+
 export function isPasswordSet(root: string): boolean {
   return existsSync(passwordPath(root));
 }
@@ -31,14 +52,13 @@ export async function setPassword(root: string, password: string): Promise<void>
   const pw = String(password ?? '');
   if (pw.length < 4) throw new Error('密码至少 4 位');
   if (pw.length > 200) throw new Error('密码太长');
-  const salt = randomBytes(16).toString('hex');
-  const hash = (await scrypt(pw, salt, KEYLEN, { N, r: R, p: P })).toString('hex');
+  const rec = await hashPassword(pw);
   const file = passwordPath(root);
   await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   await writeFile(
     tmp,
-    `${JSON.stringify({ v: 1, algo: 'scrypt', N, r: R, p: P, keylen: KEYLEN, salt, hash }, null, 2)}\n`,
+    `${JSON.stringify({ v: 1, algo: 'scrypt', N: rec.N, r: rec.r, p: rec.p, keylen: rec.keylen, salt: rec.salt, hash: rec.hash }, null, 2)}\n`,
     'utf8',
   );
   await rename(tmp, file);
@@ -52,15 +72,7 @@ export async function verifyPassword(root: string, password: string): Promise<bo
   } catch {
     return false;
   }
-  if (!rec?.salt || !rec?.hash) return false;
-  const got = await scrypt(String(password ?? ''), rec.salt, Number(rec.keylen) || KEYLEN, {
-    N: Number(rec.N) || N,
-    r: Number(rec.r) || R,
-    p: Number(rec.p) || P,
-  });
-  const want = Buffer.from(String(rec.hash), 'hex');
-  if (want.length !== got.length) return false;
-  return timingSafeEqual(want, got);
+  return verifyPasswordHash(password, rec);
 }
 
 export type Sessions = {

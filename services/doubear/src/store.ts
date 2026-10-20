@@ -5,6 +5,7 @@ import { join } from 'node:path';
 export type Phase = 'not_started' | 'working' | 'clocking_out' | 'clockout_pending' | 'done';
 
 export type DayRow = {
+  user_id: string;
   date: string;
   phase: Phase;
   draft: string;
@@ -17,6 +18,7 @@ export type DayRow = {
 
 export type ImageRow = {
   id: string;
+  user_id: string;
   date: string;
   asset: string;
   x: number | null;
@@ -33,9 +35,18 @@ export type ImageRow = {
   ord: number;
 };
 
-const SCHEMA = `
+export type UserRow = {
+  id: string;
+  name: string;
+  salt: string;
+  hash: string;
+  created_at: string;
+};
+
+const CREATE_DAYS = `
 CREATE TABLE IF NOT EXISTS days (
-  date TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  date TEXT NOT NULL,
   phase TEXT NOT NULL DEFAULT 'not_started',
   draft TEXT NOT NULL DEFAULT '',
   marks TEXT,
@@ -44,10 +55,15 @@ CREATE TABLE IF NOT EXISTS days (
   card_version INTEGER NOT NULL DEFAULT 0,
   opened INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, date)
+);`;
+
+const SCHEMA = `
+${CREATE_DAYS}
 CREATE TABLE IF NOT EXISTS images (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT '',
   date TEXT NOT NULL,
   asset TEXT NOT NULL,
   x REAL,
@@ -64,10 +80,25 @@ CREATE TABLE IF NOT EXISTS images (
   ord INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_images_date ON images(date);
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  salt TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_sessions (
+  user_id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
 `;
 
-/** 日记库：一天一条，正文、卡片、勾选/马克笔、图片摆放都只在这里。 */
+/**
+ * 日记库：按「用户 + 日期」存一天。
+ * 换库之前的旧行没有用户（user_id=''），第一个注册的人把它们收下。
+ */
 export class DouBearStore {
   readonly db: DatabaseSync;
   readonly file: string;
@@ -81,89 +112,231 @@ export class DouBearStore {
     this.db = new DatabaseSync(this.file);
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec(SCHEMA);
-    const columns = new Set((this.db.prepare('PRAGMA table_info(images)').all() as Array<{ name: string }>).map((c) => c.name));
-    for (const [name, definition] of Object.entries({
-      label_date: 'TEXT', label_text: 'TEXT', width: 'REAL', height: 'REAL',
-      tape_layout: 'TEXT', tape_count: 'INTEGER NOT NULL DEFAULT 1',
-    })) {
-      if (!columns.has(name)) this.db.exec(`ALTER TABLE images ADD COLUMN ${name} ${definition}`);
+    this.migrate();
+  }
+
+  private columns(table: string): Set<string> {
+    return new Set(
+      (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name),
+    );
+  }
+
+  private migrate(): void {
+    // 老库：days.date 是主键，没有 user_id。整体重建，旧行归到 user_id=''。
+    if (!this.columns('days').has('user_id')) {
+      this.db.exec('BEGIN');
+      try {
+        this.db.exec('ALTER TABLE days RENAME TO days_legacy');
+        this.db.exec(CREATE_DAYS);
+        this.db.exec(
+          `INSERT INTO days (user_id, date, phase, draft, marks, summary, carry, card_version, opened, created_at, updated_at)
+           SELECT '', date, phase, draft, marks, summary, carry, card_version, opened, created_at, updated_at FROM days_legacy`,
+        );
+        this.db.exec('DROP TABLE days_legacy');
+        this.db.exec('COMMIT');
+      } catch (e) {
+        this.db.exec('ROLLBACK');
+        throw e;
+      }
     }
+
+    // 图片补 user_id；其他相纸列沿用原来的补列逻辑。
+    const imageCols = this.columns('images');
+    if (!imageCols.has('user_id')) this.db.exec("ALTER TABLE images ADD COLUMN user_id TEXT NOT NULL DEFAULT ''");
+    for (const [name, definition] of Object.entries({
+      label_date: 'TEXT',
+      label_text: 'TEXT',
+      width: 'REAL',
+      height: 'REAL',
+      tape_layout: 'TEXT',
+      tape_count: 'INTEGER NOT NULL DEFAULT 1',
+    })) {
+      if (!this.columns('images').has(name)) this.db.exec(`ALTER TABLE images ADD COLUMN ${name} ${definition}`);
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_images_user_date ON images(user_id, date)');
   }
 
   private now(): string {
     return new Date().toISOString();
   }
 
-  ensureDay(date: string): DayRow {
-    const row = this.getDay(date);
+  /* ---------------- 用户 ---------------- */
+
+  countUsers(): number {
+    return Number((this.db.prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number }).c);
+  }
+
+  /** 命令行只认第一个注册的人。 */
+  firstUser(): UserRow | null {
+    return (
+      (this.db.prepare('SELECT * FROM users ORDER BY created_at ASC, rowid ASC LIMIT 1').get() as UserRow | undefined) ??
+      null
+    );
+  }
+
+  getUserByName(name: string): UserRow | null {
+    return (this.db.prepare('SELECT * FROM users WHERE name = ?').get(name) as UserRow | undefined) ?? null;
+  }
+
+  getUserById(id: string): UserRow | null {
+    return (this.db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined) ?? null;
+  }
+
+  /** 第一个注册的人接手换库前的日记；之后注册的人从空库开始。 */
+  createUser(name: string, salt: string, hash: string): UserRow {
+    const hadUsers = this.countUsers() > 0;
+    const id = `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const ts = this.now();
+    this.db.exec('BEGIN');
+    try {
+      this.db
+        .prepare('INSERT INTO users (id, name, salt, hash, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(id, name, salt, hash, ts);
+      if (!hadUsers) {
+        this.db.prepare("UPDATE days SET user_id = ? WHERE user_id = ''").run(id);
+        this.db.prepare("UPDATE images SET user_id = ? WHERE user_id = ''").run(id);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return this.getUserById(id)!;
+  }
+
+  /* ---------------- 会话 ---------------- */
+
+  saveUserSession(userId: string, tokenHash: string, expiresAt: string): void {
+    const ts = this.now();
+    this.db
+      .prepare(
+        `INSERT INTO user_sessions (user_id, token_hash, created_at, expires_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           token_hash = excluded.token_hash,
+           created_at = excluded.created_at,
+           expires_at = excluded.expires_at`,
+      )
+      .run(userId, tokenHash, ts, expiresAt);
+  }
+
+  userBySession(tokenHash: string, now = this.now()): { id: string; name: string } | null {
+    const r = this.db
+      .prepare(
+        `SELECT u.id, u.name FROM user_sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ? AND s.expires_at > ?`,
+      )
+      .get(tokenHash, now) as { id: string; name: string } | undefined;
+    return r ?? null;
+  }
+
+  deleteSessionByToken(tokenHash: string): void {
+    this.db.prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  /* ---------------- 一天 ---------------- */
+
+  ensureDay(userId: string, date: string): DayRow {
+    const row = this.getDay(userId, date);
     if (row) return row;
     const ts = this.now();
     this.db
       .prepare(
-        `INSERT INTO days (date, phase, draft, created_at, updated_at)
-         VALUES (?, 'not_started', '', ?, ?)`,
+        `INSERT INTO days (user_id, date, phase, draft, created_at, updated_at)
+         VALUES (?, ?, 'not_started', '', ?, ?)`,
       )
-      .run(date, ts, ts);
-    return this.getDay(date)!;
+      .run(userId, date, ts, ts);
+    return this.getDay(userId, date)!;
   }
 
-  getDay(date: string): DayRow | null {
-    const r = this.db.prepare('SELECT * FROM days WHERE date = ?').get(date) as DayRow | undefined;
+  getDay(userId: string, date: string): DayRow | null {
+    const r = this.db.prepare('SELECT * FROM days WHERE user_id = ? AND date = ?').get(userId, date) as
+      | DayRow
+      | undefined;
     return r ?? null;
   }
 
-  setPhase(date: string, phase: Phase): void {
-    this.ensureDay(date);
-    this.db.prepare('UPDATE days SET phase = ?, updated_at = ? WHERE date = ?').run(phase, this.now(), date);
+  setPhase(userId: string, date: string, phase: Phase): void {
+    this.ensureDay(userId, date);
+    this.db
+      .prepare('UPDATE days SET phase = ?, updated_at = ? WHERE user_id = ? AND date = ?')
+      .run(phase, this.now(), userId, date);
   }
 
-  setDraft(date: string, draft: string): void {
-    this.ensureDay(date);
-    this.db.prepare('UPDATE days SET draft = ?, updated_at = ? WHERE date = ?').run(draft, this.now(), date);
+  setDraft(userId: string, date: string, draft: string): void {
+    this.ensureDay(userId, date);
+    this.db
+      .prepare('UPDATE days SET draft = ?, updated_at = ? WHERE user_id = ? AND date = ?')
+      .run(draft, this.now(), userId, date);
   }
 
-  setMarks(date: string, marks: string | null): void {
-    this.ensureDay(date);
-    this.db.prepare('UPDATE days SET marks = ?, updated_at = ? WHERE date = ?').run(marks, this.now(), date);
+  setMarks(userId: string, date: string, marks: string | null): void {
+    this.ensureDay(userId, date);
+    this.db
+      .prepare('UPDATE days SET marks = ?, updated_at = ? WHERE user_id = ? AND date = ?')
+      .run(marks, this.now(), userId, date);
   }
 
-  markOpened(date: string): void {
-    this.ensureDay(date);
-    this.db.prepare('UPDATE days SET opened = 1, updated_at = ? WHERE date = ?').run(this.now(), date);
+  markOpened(userId: string, date: string): void {
+    this.ensureDay(userId, date);
+    this.db
+      .prepare('UPDATE days SET opened = 1, updated_at = ? WHERE user_id = ? AND date = ?')
+      .run(this.now(), userId, date);
   }
 
   /** 一天只有一张卡：第一次写版本 1，之后原地更新并 +1。 */
-  setCard(date: string, card: { summary: string; carry: string }): { created: boolean; version: number } {
-    this.ensureDay(date);
-    const row = this.getDay(date)!;
+  setCard(
+    userId: string,
+    date: string,
+    card: { summary: string; carry: string },
+  ): { created: boolean; version: number } {
+    this.ensureDay(userId, date);
+    const row = this.getDay(userId, date)!;
     const version = row.card_version + 1;
     this.db
-      .prepare('UPDATE days SET summary = ?, carry = ?, card_version = ?, updated_at = ? WHERE date = ?')
-      .run(card.summary, card.carry, version, this.now(), date);
+      .prepare(
+        'UPDATE days SET summary = ?, carry = ?, card_version = ?, updated_at = ? WHERE user_id = ? AND date = ?',
+      )
+      .run(card.summary, card.carry, version, this.now(), userId, date);
     return { created: row.card_version === 0, version };
   }
 
-  listCards(limit = 60): Array<{ date: string; version: number; summary: string; carry: string }> {
+  listCards(userId: string, limit = 60): Array<{ date: string; version: number; summary: string; carry: string }> {
     return this.db
       .prepare(
         `SELECT date, card_version AS version, summary, carry FROM days
-         WHERE card_version > 0 ORDER BY date DESC LIMIT ?`,
+         WHERE user_id = ? AND card_version > 0 ORDER BY date DESC LIMIT ?`,
       )
-      .all(limit) as Array<{ date: string; version: number; summary: string; carry: string }>;
+      .all(userId, limit) as Array<{ date: string; version: number; summary: string; carry: string }>;
   }
 
   /** 还没收尾的日子：午夜补算和崩溃恢复只看这里。 */
-  openDays(): DayRow[] {
+  openDays(userId: string): DayRow[] {
     return this.db
       .prepare(
         `SELECT * FROM days
-         WHERE phase IN ('working','clocking_out','clockout_pending')
+         WHERE user_id = ? AND phase IN ('working','clocking_out','clockout_pending')
          ORDER BY date DESC LIMIT 10`,
       )
-      .all() as DayRow[];
+      .all(userId) as DayRow[];
   }
 
+  /** 定时补算要按用户逐个走。 */
+  openDayOwners(): string[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT DISTINCT user_id FROM days WHERE phase IN ('working','clocking_out','clockout_pending')",
+        )
+        .all() as Array<{ user_id: string }>
+    ).map((r) => r.user_id);
+  }
+
+  /* ---------------- 图片 ---------------- */
+
   addImage(
+    userId: string,
     date: string,
     img: {
       asset: string;
@@ -178,18 +351,24 @@ export class DouBearStore {
       height?: number | null;
     },
   ): ImageRow {
-    this.ensureDay(date);
+    this.ensureDay(userId, date);
     const id = `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    const ord = Number(
-      (this.db.prepare('SELECT COALESCE(MAX(ord), 0) AS m FROM images WHERE date = ?').get(date) as { m: number }).m,
-    ) + 1;
+    const ord =
+      Number(
+        (
+          this.db
+            .prepare('SELECT COALESCE(MAX(ord), 0) AS m FROM images WHERE user_id = ? AND date = ?')
+            .get(userId, date) as { m: number }
+        ).m,
+      ) + 1;
     this.db
       .prepare(
-        `INSERT INTO images (id, date, asset, x, y, size, rot, frame, label_date, label_text, width, height, ord, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO images (id, user_id, date, asset, x, y, size, rot, frame, label_date, label_text, width, height, ord, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
+        userId,
         date,
         img.asset,
         img.x,
@@ -204,20 +383,34 @@ export class DouBearStore {
         ord,
         this.now(),
       );
-    return this.getImage(id)!;
+    return this.getImage(userId, id)!;
   }
 
-  getImage(id: string): ImageRow | null {
-    return (this.db.prepare('SELECT * FROM images WHERE id = ?').get(id) as ImageRow | undefined) ?? null;
+  getImage(userId: string, id: string): ImageRow | null {
+    return (
+      (this.db.prepare('SELECT * FROM images WHERE user_id = ? AND id = ?').get(userId, id) as
+        | ImageRow
+        | undefined) ?? null
+    );
   }
 
-  listImages(date: string): ImageRow[] {
+  /** /asset/ 只让图片的主人读到文件。 */
+  findImageByAsset(userId: string, asset: string): ImageRow | null {
+    return (
+      (this.db.prepare('SELECT * FROM images WHERE user_id = ? AND asset = ? LIMIT 1').get(userId, asset) as
+        | ImageRow
+        | undefined) ?? null
+    );
+  }
+
+  listImages(userId: string, date: string): ImageRow[] {
     return this.db
-      .prepare('SELECT * FROM images WHERE date = ? ORDER BY ord ASC')
-      .all(date) as ImageRow[];
+      .prepare('SELECT * FROM images WHERE user_id = ? AND date = ? ORDER BY ord ASC')
+      .all(userId, date) as ImageRow[];
   }
 
   updateImage(
+    userId: string,
     id: string,
     patch: {
       x?: number;
@@ -243,12 +436,12 @@ export class DouBearStore {
       }
     }
     if (!sets.length) return;
-    vals.push(id);
-    this.db.prepare(`UPDATE images SET ${sets.join(', ')} WHERE id = ?`).run(...(vals as any[]));
+    vals.push(userId, id);
+    this.db.prepare(`UPDATE images SET ${sets.join(', ')} WHERE user_id = ? AND id = ?`).run(...(vals as any[]));
   }
 
-  deleteImage(id: string): void {
-    this.db.prepare('DELETE FROM images WHERE id = ?').run(id);
+  deleteImage(userId: string, id: string): void {
+    this.db.prepare('DELETE FROM images WHERE user_id = ? AND id = ?').run(userId, id);
   }
 
   close(): void {

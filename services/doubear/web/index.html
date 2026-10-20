@@ -4,11 +4,34 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>DouBear · 今天</title>
-    <link rel="stylesheet" href="/web/page.css?v=33" />
+    <link rel="stylesheet" href="/web/page.css?v=34" />
   </head>
   <body data-state="loading">
     <!-- 整页一条竖栏：小镇在上，纸页在下；窗口更大时四周留白 -->
     <div id="stage">
+    <!-- 没登录：纸页只放注册和登录；登录后才是小镇与纸页 -->
+    <div id="auth" hidden>
+      <div class="auth__card">
+        <h1 class="auth__title">豆豆熊</h1>
+        <p class="auth__hint" id="authHint">先登录，再写今天的日记</p>
+        <div class="auth__tabs">
+          <button type="button" id="authLoginTab" class="is-on">登录</button>
+          <button type="button" id="authRegisterTab">注册</button>
+        </div>
+        <form id="authForm">
+          <label>名字<input id="authName" type="text" maxlength="24" autocomplete="username" required /></label>
+          <label>密码<input id="authPw" type="password" minlength="4" autocomplete="current-password" required /></label>
+          <button type="submit" id="authSubmit">登录</button>
+          <p class="auth__msg" id="authMsg"></p>
+        </form>
+      </div>
+    </div>
+
+    <div class="userbar" id="userbar" hidden>
+      <span id="whoName"></span>
+      <button type="button" id="logout">退出</button>
+    </div>
+
     <!-- 小镇：两张底图淡入淡出；熊是独立透明层；仓库门就是仓库那块热区 -->
     <header id="town">
       <img class="town__img" id="townClosed" src="/assets/art/town-v1/town-closed.png" alt="" draggable="false" />
@@ -110,6 +133,6 @@
       </div>
     </div>
 
-    <script src="/web/page.js?v=31" type="module"></script>
+    <script src="/web/page.js?v=32" type="module"></script>
   </body>
 </html>

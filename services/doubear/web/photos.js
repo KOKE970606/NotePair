@@ -39,7 +39,8 @@ export function createPhotos(app) {
       try {
         while (pending.size) {
           const [id, patch] = pending.entries().next().value;
-          const { ok, data } = await app.api('/api/image/place', { id, ...patch });
+          const { ok, status, data } = await app.api('/api/image/place', { id, ...patch });
+          if (status === 401) { pending.clear(); return; } // 已被别处登录顶掉
           if (!ok) throw new Error(data.error || '相纸保存失败');
           if (pending.get(id) === patch) pending.delete(id);
         }

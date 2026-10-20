@@ -47,36 +47,38 @@ export type Placement = {
  */
 export class DayService {
   store: DouBearStore;
+  userId: string;
 
-  constructor(store: DouBearStore) {
+  constructor(store: DouBearStore, userId: string) {
     this.store = store;
+    this.userId = userId;
   }
 
   async ensureDay(d: Date): Promise<DayDoc> {
-    const row = this.store.ensureDay(dateKey(d));
+    const row = this.store.ensureDay(this.userId, dateKey(d));
     return { id: row.date, phase: row.phase, date: row.date };
   }
 
   async getPhase(id: string): Promise<Phase> {
-    return this.store.getDay(id)?.phase ?? 'not_started';
+    return this.store.getDay(this.userId, id)?.phase ?? 'not_started';
   }
 
   async setPhase(id: string, phase: Phase): Promise<void> {
-    this.store.setPhase(id, phase);
+    this.store.setPhase(this.userId, id, phase);
   }
 
   async findDay(d: Date): Promise<{ id: string; phase: Phase } | null> {
-    const row = this.store.getDay(dateKey(d));
+    const row = this.store.getDay(this.userId, dateKey(d));
     return row ? { id: row.date, phase: row.phase } : null;
   }
 
   async saveDraft(id: string, markdown: string): Promise<string> {
-    this.store.setDraft(id, markdown);
+    this.store.setDraft(this.userId, id, markdown);
     return id;
   }
 
   async readDraft(id: string): Promise<{ id: string; markdown: string } | null> {
-    const row = this.store.getDay(id);
+    const row = this.store.getDay(this.userId, id);
     if (!row) return null;
     return { id: row.date, markdown: row.draft };
   }
@@ -86,27 +88,27 @@ export class DayService {
     id: string,
     parts: { summary: string; carry: string },
   ): Promise<{ created: boolean; headingId: string }> {
-    const r = this.store.setCard(id, parts);
+    const r = this.store.setCard(this.userId, id, parts);
     return { created: r.created, headingId: `card:${id}` };
   }
 
   async countCards(id: string): Promise<number> {
-    return (this.store.getDay(id)?.card_version ?? 0) > 0 ? 1 : 0;
+    return (this.store.getDay(this.userId, id)?.card_version ?? 0) > 0 ? 1 : 0;
   }
 
   async cardCarry(id: string): Promise<string> {
-    return this.store.getDay(id)?.carry ?? '';
+    return this.store.getDay(this.userId, id)?.carry ?? '';
   }
 
   async cardText(id: string): Promise<{ summary: string; carry: string; version: number } | null> {
-    const row = this.store.getDay(id);
+    const row = this.store.getDay(this.userId, id);
     if (!row || row.card_version === 0) return null;
     return { summary: row.summary ?? '', carry: row.carry ?? '', version: row.card_version };
   }
 
   /** 兼容旧调用：把库里的状态摊平成一份 attrs。 */
   async getAttrsSafe(id: string): Promise<Record<string, string>> {
-    const row = this.store.getDay(id);
+    const row = this.store.getDay(this.userId, id);
     if (!row) return {};
     return {
       'custom-doubear-date': row.date,
@@ -117,15 +119,15 @@ export class DayService {
   }
 
   async markOpened(id: string): Promise<void> {
-    this.store.markOpened(id);
+    this.store.markOpened(this.userId, id);
   }
 
   async setMarks(id: string, marks: unknown): Promise<void> {
-    this.store.setMarks(id, marks === null || marks === undefined ? null : JSON.stringify(marks));
+    this.store.setMarks(this.userId, id, marks === null || marks === undefined ? null : JSON.stringify(marks));
   }
 
   async getMarks(id: string): Promise<unknown> {
-    const raw = this.store.getDay(id)?.marks;
+    const raw = this.store.getDay(this.userId, id)?.marks;
     if (!raw) return null;
     try {
       return JSON.parse(raw);
@@ -141,7 +143,7 @@ export class DayService {
     opts: { x?: number | null; y?: number | null; frame?: string; labelDate?: string; labelText?: string; width?: number | null; height?: number | null } = {},
   ): Promise<Placement> {
     const frame = opts.frame ?? FRAMES[Math.floor(Math.random() * FRAMES.length)];
-    const row = this.store.addImage(id, {
+    const row = this.store.addImage(this.userId, id, {
       asset,
       x: opts.x ?? null,
       y: opts.y ?? null,
@@ -166,21 +168,21 @@ export class DayService {
     if (patch.height !== undefined) next.height = patch.height;
     if (patch.tapeLayout !== undefined) next.tape_layout = patch.tapeLayout;
     if (patch.tapeCount !== undefined) next.tape_count = patch.tapeCount;
-    this.store.updateImage(imageId, next);
+    this.store.updateImage(this.userId, imageId, next);
   }
 
   async setImagePosition(imageId: string, x: number, y: number, order?: number): Promise<void> {
     const patch: { x: number; y: number; ord?: number } = { x: Math.round(x), y: Math.round(y) };
     if (order !== undefined) patch.ord = order;
-    this.store.updateImage(imageId, patch);
+    this.store.updateImage(this.userId, imageId, patch);
   }
 
   /** 拖一下就把这张放到最上面：ord 取当前最大 +1。 */
   async bringToFront(imageId: string): Promise<void> {
-    const img = this.store.getImage(imageId);
+    const img = this.store.getImage(this.userId, imageId);
     if (!img) return;
-    const top = this.store.listImages(img.date).reduce((m, i) => Math.max(m, i.ord), 0);
-    this.store.updateImage(imageId, { ord: top + 1 });
+    const top = this.store.listImages(this.userId, img.date).reduce((m, i) => Math.max(m, i.ord), 0);
+    this.store.updateImage(this.userId, imageId, { ord: top + 1 });
   }
 
   /** 相纸上的日期与标注：只写库。 */
@@ -191,15 +193,15 @@ export class DayService {
       const singleLine = patch.labelText.replace(/[\r\n]+/g, ' ');
       next.label_text = Array.from(new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(singleLine), (x) => x.segment).slice(0, 8).join('');
     }
-    this.store.updateImage(imageId, next);
+    this.store.updateImage(this.userId, imageId, next);
   }
 
   async deleteImage(imageId: string): Promise<void> {
-    this.store.deleteImage(imageId);
+    this.store.deleteImage(this.userId, imageId);
   }
 
   async imagePlacements(id: string): Promise<Placement[]> {
-    return this.store.listImages(id).map((r) => this.toPlacement(r));
+    return this.store.listImages(this.userId, id).map((r) => this.toPlacement(r));
   }
 
   private toPlacement(r: ImageRow): Placement {

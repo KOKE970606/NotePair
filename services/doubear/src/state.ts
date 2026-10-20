@@ -53,7 +53,7 @@ export class SessionResolver {
 
   /** 库里还没收尾的日子；取最近的一天。 */
   async rebuild(): Promise<Session | null> {
-    const row = this.day.store.openDays()[0];
+    const row = this.day.store.openDays(this.day.userId)[0];
     if (!row) return null;
     const s: Session = { date: row.date, docId: row.date, phase: row.phase };
     this.store.save(s);

@@ -11,7 +11,7 @@ import { DouBearStore } from '../src/store.ts';
 async function fresh() {
   const root = await mkdtemp(join(tmpdir(), 'doubear-store-'));
   const db = new DouBearStore(root);
-  return { root, db, day: new DayService(db) };
+  return { root, db, day: new DayService(db, 'u-test') };
 }
 
 test('库：一天一条，重复 ensure 不新增', async () => {
@@ -42,7 +42,7 @@ test('库：原稿、相位、勾选/马克笔跨重启还在', async () => {
   }
 
   const db2 = new DouBearStore(root);
-  const day2 = new DayService(db2);
+  const day2 = new DayService(db2, 'u-test');
   try {
     const doc = await day2.ensureDay(d);
     assert.equal(await day2.getPhase(doc.id), 'working');
@@ -108,7 +108,7 @@ test('相纸：日期、八个完整字符、独立宽高和双胶带跨重启�
   } finally { db.close(); }
   const reopened = new DouBearStore(root);
   try {
-    const image = (await new DayService(reopened).imagePlacements('2026-11-11')).find((x) => x.id === imageId);
+    const image = (await new DayService(reopened, 'u-test').imagePlacements('2026-11-11')).find((x) => x.id === imageId);
     assert.equal(image?.labelDate, '11/12/2026');
     assert.equal(image?.labelText, '👨‍👩‍👧‍👦河边的光很好看');
     assert.equal(image?.width, 360);
@@ -130,7 +130,7 @@ test('相纸：旧表自动补列且旧照片和原稿不变', async () => {
   legacy.close();
   const migrated = new DouBearStore(root);
   try {
-    const service = new DayService(migrated);
+    const service = new DayService(migrated, 'u-test');
     const restored = (await service.imagePlacements(doc.id))[0];
     assert.equal(restored.id, image.id);
     assert.equal(restored.x, 40);
