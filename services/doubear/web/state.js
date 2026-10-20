@@ -47,7 +47,7 @@ export function createState(app) {
     }
     if (isResting) startCountdown();
     else stopCountdown();
-    app.photos.hideFrames();
+    app.photos.hidePhotoUi();
     app.write.hideMenu();
   }
 

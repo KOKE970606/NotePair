@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -399,6 +399,104 @@ const server = createServer(async (req, res) => {
         if (!db.getImage(user.id, id)) return json(res, 404, { error: '没有这张照片' });
         await day.deleteImage(id);
         await log.append('image.add', { deleted: id, user: user.id, via: 'page' });
+        return json(res, 200, { ok: true });
+      }
+
+      // 撤销删除：按原 id 和资源名把这一行插回去。文件一直都在 data/assets，删的只是库里的摆放。
+      if (p === '/api/image/restore' && req.method === 'POST') {
+        const body = await readBody(req);
+        const id = String(body.id ?? '');
+        if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return json(res, 400, { error: '照片 id 无效' });
+        const asset = String(body.asset ?? '');
+        if (!asset || asset.length > 200 || asset.includes('/') || asset.includes('\\')) {
+          return json(res, 400, { error: '原图名无效' });
+        }
+        if (typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date)) {
+          return json(res, 400, { error: 'missing date' });
+        }
+        const date = body.date;
+        const dayRow = db.getDay(user.id, date);
+        if (!dayRow) return json(res, 404, { error: '没有这一天' });
+        if (dayRow.phase === 'done') return json(res, 409, { error: '今天已归档，请先加班再编辑照片' });
+        // images.id 是全局主键：不能拿别人的 id 把自己的行顶掉。
+        const taken = db.db.prepare('SELECT user_id FROM images WHERE id = ?').get(id) as
+          | { user_id: string }
+          | undefined;
+        if (taken && taken.user_id !== user.id) return json(res, 409, { error: '照片 id 已被占用' });
+        // 新资源名带主人前缀；不是自己的就别把行插回来，免得借 restore 读到别人的文件。
+        if (/^[a-z0-9]{6}-/i.test(asset) && !asset.startsWith(`${user.id.slice(-6)}-`)) {
+          return json(res, 404, { error: '原图不在了' });
+        }
+        try {
+          await stat(join(db.assetsDir, asset));
+        } catch {
+          return json(res, 404, { error: '原图不在了' });
+        }
+
+        const optional = (v: unknown): number | null => {
+          if (v === undefined || v === null || v === '') return null;
+          const n = Number(v);
+          return Number.isFinite(n) ? n : null;
+        };
+        const width = optional(body.width);
+        const height = optional(body.height);
+        for (const [key, value, min, max] of [
+          ['width', width, 160, 1200],
+          ['height', height, 200, 1600],
+        ] as const) {
+          if (body[key] !== undefined && body[key] !== null && body[key] !== '' && (value === null || value < min || value > max)) {
+            return json(res, 400, { error: `相纸${key === 'width' ? '宽度' : '高度'}超出范围` });
+          }
+        }
+        const frame = body.frame === undefined || body.frame === null || body.frame === '' ? null : String(body.frame);
+        if (frame && !['sage-tape', 'daisy', 'terracotta-tape'].includes(frame)) {
+          return json(res, 400, { error: '相框款式无效' });
+        }
+        const tapeLayout =
+          body.tapeLayout === undefined || body.tapeLayout === null || body.tapeLayout === '' ? null : String(body.tapeLayout);
+        if (tapeLayout && !['top', 'top-left', 'top-right', 'sides'].includes(tapeLayout)) {
+          return json(res, 400, { error: '胶带位置无效' });
+        }
+        const tapeCount = body.tapeCount === undefined || body.tapeCount === null || body.tapeCount === '' ? 1 : Number(body.tapeCount);
+        if (![1, 2].includes(tapeCount)) return json(res, 400, { error: '胶带数量无效' });
+        const size = optional(body.size);
+        const rot = optional(body.rot);
+        if (body.size !== undefined && body.size !== null && body.size !== '' && (size === null || size <= 0)) {
+          return json(res, 400, { error: '相纸大小无效' });
+        }
+        if (body.rot !== undefined && body.rot !== null && body.rot !== '' && rot === null) {
+          return json(res, 400, { error: '相纸角度无效' });
+        }
+        const ord = optional(body.ord);
+        if (body.ord !== undefined && body.ord !== null && body.ord !== '' && ord === null) {
+          return json(res, 400, { error: '叠放顺序无效' });
+        }
+
+        db.restoreImage({
+          id,
+          userId: user.id,
+          date,
+          asset,
+          x: optional(body.x),
+          y: optional(body.y),
+          size: size ?? 100,
+          rot: rot ?? 0,
+          frame,
+          labelDate: typeof body.labelDate === 'string' ? body.labelDate : undefined,
+          labelText: typeof body.labelText === 'string' ? body.labelText : undefined,
+          width,
+          height,
+          tapeLayout,
+          tapeCount,
+          ord: ord ?? 0,
+        });
+        if (typeof body.labelDate === 'string' || typeof body.labelText === 'string') {
+          await day.setImageLabel(id, {
+            labelDate: typeof body.labelDate === 'string' ? body.labelDate : undefined,
+            labelText: typeof body.labelText === 'string' ? body.labelText : undefined,
+          });
+        }
+        await log.append('image.restore', { date, user: user.id, id, asset });
         return json(res, 200, { ok: true });
       }
 

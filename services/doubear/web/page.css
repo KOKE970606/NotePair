@@ -327,12 +327,14 @@ body[data-state='clockout_pending'] .town__img--open {
   background: #f7efdf;
 }
 
-/* ---------- 相框气泡 ---------- */
-.frames {
+/* ---------- 相纸右键菜单 ---------- */
+.photo-menu {
   position: fixed;
-  z-index: 40;
-  display: flex;
-  gap: 8px;
+  z-index: 60;
+  width: min(320px, calc(100vw - 24px));
+  box-sizing: border-box;
+  display: grid;
+  gap: 6px;
   padding: 8px;
   border-radius: 12px;
   background: #fdf9f0;
@@ -340,41 +342,75 @@ body[data-state='clockout_pending'] .town__img--open {
   box-shadow: 0 10px 24px rgba(80, 60, 40, 0.18);
 }
 
-.frames button {
-  width: 54px;
-  height: 54px;
+.photo-menu__row {
+  display: flex;
+  gap: 5px;
+}
+
+.photo-menu button {
+  width: auto;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
   padding: 0;
   border: 1px solid #eadcc7;
   border-radius: 8px;
   background: #fffdf8;
+  font: inherit;
+  font-size: 12px;
+  color: #8a6f52;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.frames button img {
+.photo-menu__styles button {
+  height: 48px;
+}
+
+.photo-menu button img {
   max-width: 100%;
   max-height: 100%;
 }
 
-.frames button span {
-  font-size: 12px;
-  color: #8a6f52;
-}
-
-.frames button:hover {
+.photo-menu button:hover {
   border-color: #cbb193;
 }
 
-.frames__del {
-  border-color: #e6c9c0 !important;
+.photo-menu button[aria-pressed='true'] {
+  border-color: #a48b69;
+  background: #f0eadb;
 }
 
-.frames__del span {
-  color: #a4553f;
-  line-height: 1.2;
-  padding: 0 2px;
+.photo-menu button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* ---------- 原图大图 ---------- */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(48, 38, 28, 0.74);
+  cursor: zoom-out;
+}
+
+.lightbox__img {
+  max-width: 94vw;
+  max-height: 92vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 4px;
+  background: #fffdf8;
+  box-shadow: 0 18px 48px rgba(20, 14, 8, 0.42);
+  cursor: default;
 }
 
 /* ---------- C 搬运 ---------- */
@@ -767,20 +803,50 @@ mark.hl {
   touch-action: none;
 }
 .photo__resize::after { content: ''; position: absolute; inset: 7px; border: 1px solid #a48b69; border-radius: 50%; background: #fffaf0; }
-.photo.is-selected .photo__resize { display: block; }
+.photo.is-selected .photo__resize,
+.photo.is-selected .photo__rotate { display: block; }
 .photo.is-selected { z-index: 2147483000 !important; }
 .photo__resize--x { right: -12px; top: calc(50% - 12px); cursor: ew-resize; }
 .photo__resize--y { left: calc(50% - 12px); bottom: -12px; cursor: ns-resize; }
 .photo__resize--xy { right: -12px; bottom: -12px; cursor: nwse-resize; }
-.photo__resize:focus-visible { outline: 1px dashed #a48b69; border-radius: 50%; }
+.photo__resize:focus-visible,
+.photo__rotate:focus-visible { outline: 1px dashed #a48b69; border-radius: 50%; }
 
-/* 仅选中照片时出现的小面板；窄屏也不溢出，纸页没有常驻工具栏。 */
-.frames { width: min(320px, calc(100vw - 24px)); box-sizing: border-box; display: grid; gap: 6px; }
-.frames__row { display: flex; gap: 5px; }
-.frames button { width: auto; flex: 1; min-width: 0; height: 32px; font: inherit; font-size: 12px; color: #8a6f52; }
-.frames__styles button { height: 48px; }
-.frames button[aria-pressed='true'] { border-color: #a48b69; background: #f0eadb; }
-.frames button:disabled { opacity: .35; cursor: default; }
+/* 旋转点：在相纸外缘上方，跟着相纸转 */
+.photo__rotate {
+  display: none;
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: -42px;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+.photo__rotate::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 20px;
+  width: 1px;
+  height: 22px;
+  background: #a48b69;
+  transform: translateX(-50%);
+}
+.photo__rotate::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border: 1px solid #a48b69;
+  border-radius: 50%;
+  background: #fffaf0;
+}
+.photo__rotate:active { cursor: grabbing; }
 
 /* ---------- 登录 / 注册 / 退出 ---------- */
 #auth {
@@ -912,4 +978,13 @@ mark.hl {
 
 .userbar button:hover {
   color: #6b543d;
+}
+
+/* 序号 / 要点的行首标识 */
+.marker--ol,
+.marker--ul {
+  color: #8a6a52;
+  margin-right: 0.45em;
+  font-size: 0.94em;
+  font-variant-numeric: tabular-nums;
 }

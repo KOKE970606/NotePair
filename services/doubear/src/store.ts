@@ -410,6 +410,52 @@ export class DouBearStore {
     return this.getImage(userId, id)!;
   }
 
+  /** 撤销删除：按原 id + 资源名把这一行插回去（已存在就覆盖）。 */
+  restoreImage(row: {
+    id: string;
+    userId: string;
+    date: string;
+    asset: string;
+    x: number | null;
+    y: number | null;
+    size: number;
+    rot: number;
+    frame: string | null;
+    labelDate?: string;
+    labelText?: string;
+    width?: number | null;
+    height?: number | null;
+    tapeLayout?: string | null;
+    tapeCount?: number;
+    ord: number;
+  }): void {
+    this.ensureDay(row.userId, row.date);
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO images (id, user_id, date, asset, x, y, size, rot, frame, label_date, label_text, width, height, tape_layout, tape_count, ord, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.userId,
+        row.date,
+        row.asset,
+        row.x,
+        row.y,
+        row.size,
+        row.rot,
+        row.frame,
+        row.labelDate ?? null,
+        row.labelText ?? null,
+        row.width ?? null,
+        row.height ?? null,
+        row.tapeLayout ?? null,
+        row.tapeCount ?? 1,
+        row.ord,
+        new Date().toISOString(),
+      );
+  }
+
   getImage(userId: string, id: string): ImageRow | null {
     return (
       (this.db.prepare('SELECT * FROM images WHERE user_id = ? AND id = ?').get(userId, id) as

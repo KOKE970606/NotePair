@@ -1,7 +1,7 @@
 // DouBear 入口：先看登录状态；没登录只显示注册 / 登录，登录后再接上五态 / 书写 / 摆图。
-import { createState } from './state.js?v=30';
+import { createState } from './state.js?v=31';
 import { createWrite } from './write.js?v=28';
-import { createPhotos } from './photos.js?v=32';
+import { createPhotos } from './photos.js?v=33';
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,7 +20,9 @@ const els = {
   bear: $('bear'),
   barn: $('barn'),
   scene: $('scene'),
-  frames: $('frames'),
+  photoMenu: $('photoMenu'),
+  lightbox: $('lightbox'),
+  lightboxImg: $('lightboxImg'),
   menu: $('lineMenu'),
   history: $('history'),
   historyBody: $('historyBody'),
@@ -142,6 +144,149 @@ function startApp(user) {
   app.write = createWrite(app);
   app.photos = createPhotos(app);
 
+  /* ---------------- 撤销：纸页自己记，不用浏览器原生撤销 ---------------- */
+  const undoStack = [];
+  const redoStack = [];
+  let quiet = 0;
+  let snapshotTimer = 0;
+
+  /** 记下光标在哪一行、行里第几个字：撤销后放回原位。 */
+  function caretInfo() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    const r = sel.getRangeAt(0);
+    if (!els.draft.contains(r.startContainer)) return null;
+    const node = r.startContainer;
+    const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const p = el?.closest?.('p[data-line]');
+    if (!p) return null;
+    const line = Number(p.dataset.line);
+    if (!Number.isFinite(line)) return null;
+    const pre = document.createRange();
+    pre.selectNodeContents(p);
+    try {
+      pre.setEnd(r.startContainer, r.startOffset);
+    } catch {
+      return null;
+    }
+    return { line, offset: pre.toString().length };
+  }
+
+  function placeCaretAt(info) {
+    if (!info) return;
+    const p = els.draft.querySelector(`p[data-line="${info.line}"]`);
+    if (!p) return;
+    const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    let left = info.offset;
+    let target = null;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (left <= n.textContent.length) {
+        target = { node: n, offset: left };
+        break;
+      }
+      left -= n.textContent.length;
+    }
+    if (!target) {
+      let last = null;
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) last = n;
+      target = last ? { node: last, offset: last.textContent.length } : { node: p, offset: 0 };
+    }
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.setStart(target.node, target.offset);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    p.scrollIntoView({ block: 'nearest' });
+  }
+
+  function snapshot() {
+    return { text: app.write.serialize(), images: app.photos.snapshot(), caret: caretInfo() };
+  }
+
+  function sameSnap(a, b) {
+    return (
+      a.text.text === b.text.text &&
+      JSON.stringify(a.text.marks) === JSON.stringify(b.text.marks) &&
+      JSON.stringify(a.images) === JSON.stringify(b.images)
+    );
+  }
+
+  function record() {
+    if (quiet) return;
+    const snap = snapshot();
+    const last = undoStack[undoStack.length - 1];
+    if (last && sameSnap(last, snap)) return;
+    undoStack.push(snap);
+    if (undoStack.length > 100) undoStack.shift();
+    redoStack.length = 0;
+  }
+
+  function restore(snap) {
+    quiet += 1;
+    try {
+      app.write.renderDraft(snap.text.text, snap.text.marks);
+      app.photos.restore(snap.images);
+      placeCaretAt(snap.caret);
+      app.state.schedule();
+    } finally {
+      window.setTimeout(() => {
+        quiet = Math.max(0, quiet - 1);
+      }, 0);
+    }
+  }
+
+  function bumpSnapshotSoon() {
+    if (quiet) return;
+    window.clearTimeout(snapshotTimer);
+    snapshotTimer = window.setTimeout(record, 1000);
+  }
+
+  const undoObserver = new MutationObserver(bumpSnapshotSoon);
+  undoObserver.observe(els.draft, { subtree: true, childList: true, characterData: true, attributes: true });
+  undoObserver.observe(els.photos, { subtree: true, childList: true, characterData: true, attributes: true });
+
+  function undoOnce() {
+    const current = snapshot();
+    // 记录的是“改动后的状态”，先丢掉和现在一样的那几条
+    while (undoStack.length && sameSnap(undoStack[undoStack.length - 1], current)) undoStack.pop();
+    const prev = undoStack.pop();
+    if (!prev) return false;
+    redoStack.push(current);
+    restore(prev);
+    return true;
+  }
+
+  function redoOnce() {
+    const next = redoStack.pop();
+    if (!next) return false;
+    undoStack.push(snapshot());
+    restore(next);
+    return true;
+  }
+
+  // 摆图在动手前先记一步，第一次删图 / 拉大小也能撤回来。
+  app.undo = { record };
+
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (app.state.phase() !== 'working') return;
+      const k = e.key.toLowerCase();
+      const isUndo = k === 'z' && !e.shiftKey;
+      const isRedo = k === 'y' || (k === 'z' && e.shiftKey);
+      if (!isUndo && !isRedo) return;
+      // 关掉浏览器自带的撤销，避免两边各撤各的
+      e.preventDefault();
+      window.clearTimeout(snapshotTimer);
+      record();
+      if (isUndo) undoOnce();
+      else redoOnce();
+    },
+    true,
+  );
+
   // 桌面更新前：先把没保存的字存好；没存成功就不让程序退出安装。
   if (window.doubearDesktop && window.doubearDesktop.onBeforeUpdate) {
     window.doubearDesktop.onBeforeUpdate(async () => {
@@ -170,7 +315,7 @@ function startApp(user) {
     }
     if (e.key === 'Escape') {
       app.state.hideHistory();
-      app.photos.hideFrames();
+      app.photos.hidePhotoUi();
       app.write.hideMenu();
     }
   });

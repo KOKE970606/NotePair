@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>豆豆小镇 · 今天</title>
-    <link rel="stylesheet" href="/web/page.css?v=34" />
+    <link rel="stylesheet" href="/web/page.css?v=35" />
   </head>
   <body data-state="loading">
     <!-- 整页一条竖栏：小镇在上，纸页在下；窗口更大时四周留白 -->
@@ -84,32 +84,36 @@
     <div id="dropHint" hidden>松手，图片放进纸页</div>
     </div>
 
-    <!-- 相框 / 大小 / 角度：点图才出现，用完收起 -->
-    <div class="frames" id="frames" role="group" aria-label="相纸装饰" hidden>
-      <div class="frames__row frames__styles">
-      <button type="button" data-frame="sage-tape" aria-label="鼠尾草胶带相纸"><img src="/assets/art/town-v1/frame-sage-tape.png" alt="" /></button>
-      <button type="button" data-frame="daisy" aria-label="雏菊相纸"><img src="/assets/art/town-v1/frame-daisy.png" alt="" /></button>
-      <button type="button" data-frame="terracotta-tape" aria-label="陶土胶带相纸"><img src="/assets/art/town-v1/frame-terracotta-tape.png" alt="" /></button>
-      <button type="button" data-frame=""><span>无框</span></button>
+    <!-- 相纸右键菜单：换框、胶带、下载原图，用完收起 -->
+    <div class="photo-menu" id="photoMenu" role="menu" aria-label="相纸操作" hidden>
+      <div class="photo-menu__row photo-menu__styles">
+        <button type="button" data-frame="sage-tape" role="menuitem" aria-label="鼠尾草胶带相纸"><img src="/assets/art/town-v1/frame-sage-tape.png" alt="" /></button>
+        <button type="button" data-frame="daisy" role="menuitem" aria-label="雏菊相纸"><img src="/assets/art/town-v1/frame-daisy.png" alt="" /></button>
+        <button type="button" data-frame="terracotta-tape" role="menuitem" aria-label="陶土胶带相纸"><img src="/assets/art/town-v1/frame-terracotta-tape.png" alt="" /></button>
+        <button type="button" data-frame="" role="menuitem"><span>无框</span></button>
       </div>
-      <div class="frames__row">
-      <button type="button" data-tape-layout="top">上沿</button>
-      <button type="button" data-tape-layout="top-left">左上角</button>
-      <button type="button" data-tape-layout="top-right">右上角</button>
-      <button type="button" data-tape-layout="sides">侧边</button>
-      <button type="button" data-act="tape-count">单条胶带</button>
+      <div class="photo-menu__row">
+        <button type="button" data-tape-layout="top" role="menuitem">上沿</button>
+        <button type="button" data-tape-layout="top-left" role="menuitem">左上角</button>
+        <button type="button" data-tape-layout="top-right" role="menuitem">右上角</button>
+        <button type="button" data-tape-layout="sides" role="menuitem">侧边</button>
       </div>
-      <div class="frames__row">
-      <button type="button" data-act="zoom-in" aria-label="放大"><span>放大</span></button>
-      <button type="button" data-act="zoom-out" aria-label="缩小"><span>缩小</span></button>
-      <button type="button" data-act="rotate" aria-label="转 15 度"><span>转 15°</span></button>
-      <button type="button" class="frames__del" data-act="delete"><span>删掉这张</span></button>
+      <div class="photo-menu__row">
+        <button type="button" data-act="tape-count" role="menuitem">单条胶带</button>
+        <button type="button" data-act="download" role="menuitem">下载原图</button>
       </div>
     </div>
 
-    <!-- 右键：四项 -->
+    <!-- 原图大图：原始照片、不裁切、保持比例 -->
+    <div class="lightbox" id="lightbox" hidden>
+      <img class="lightbox__img" id="lightboxImg" alt="原图" draggable="false" />
+    </div>
+
+    <!-- 纸页右键：勾选 / 序号 / 要点 / 马克笔 / 标题 -->
     <div class="line-menu" id="lineMenu" hidden role="menu">
       <button type="button" data-act="check" role="menuitem">勾选</button>
+      <button type="button" data-act="ol" role="menuitem">序号</button>
+      <button type="button" data-act="ul" role="menuitem">要点</button>
       <button type="button" data-act="hl" role="menuitem">马克笔</button>
       <button type="button" data-act="unhl" role="menuitem">取消马克笔</button>
       <button type="button" data-act="head" role="menuitem">设为标题</button>
@@ -133,6 +137,6 @@
       </div>
     </div>
 
-    <script src="/web/page.js?v=33" type="module"></script>
+    <script src="/web/page.js?v=34" type="module"></script>
   </body>
 </html>

@@ -33,11 +33,18 @@ export function createWrite(app) {
     return s;
   }
 
-  /** 把一行原文拆成：勾选前缀 / 标题前缀 / 正文。 */
+  const INDENT = '\u3000\u3000';
+
+  /** 把一行原文拆成：缩进层 / 勾选前缀 / 标题前缀 / 正文。 */
   function parseLine(raw) {
     let text = raw;
     let check = null;
     let head = false;
+    let indent = 0;
+    while (text.startsWith(INDENT)) {
+      indent += 1;
+      text = text.slice(INDENT.length);
+    }
     const cm = /^([\u2610\u2611])\s?/.exec(text);
     if (cm) {
       check = cm[1] === CHECK_ON;
@@ -47,7 +54,68 @@ export function createWrite(app) {
       head = true;
       text = text.slice(HEAD.length);
     }
-    return { text, check, head };
+
+    // 行首标识：1. / a. / i.（序号）或 • ○ ■（要点）。只认行首这一段。
+    let mark = null;
+    let markText = '';
+    const om = /^((?:\d{1,3}|[a-z]{1,2}|[ivxlcdm]{1,6})\.)\s/.exec(text);
+    const um = /^([\u2022\u25cb\u25a0])\s/.exec(text);
+    if (om) {
+      mark = 'ol';
+      markText = om[1];
+      text = text.slice(om[0].length);
+    } else if (um) {
+      mark = 'ul';
+      markText = um[1];
+      text = text.slice(um[0].length);
+    }
+    return { text, check, head, indent, mark, markText };
+  }
+
+  /** 三层一轮的标识：1. a. i. ／ • ○ ■ */
+  function olGlyph(level, n) {
+    const tier = ((level - 1) % 3 + 3) % 3; // 0=数字 1=字母 2=罗马
+    if (tier === 0) return `${n}.`;
+    if (tier === 1) {
+      let s = '';
+      let v = n;
+      while (v > 0) {
+        v -= 1;
+        s = String.fromCharCode(97 + (v % 26)) + s;
+        v = Math.floor(v / 26);
+      }
+      return `${s}.`;
+    }
+    const rom = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii'];
+    return `${rom[(n - 1) % rom.length]}.`;
+  }
+
+  function ulGlyph(level) {
+    const tier = ((level - 1) % 3 + 3) % 3;
+    return ['\u2022', '\u25cb', '\u25a0'][tier];
+  }
+
+  /** 同一层紧挨着的序号连号；被打断或换层就从 1 另数。 */
+  function renumber() {
+    const counters = {};
+    [...draft.querySelectorAll('p[data-line]')].forEach((p) => {
+      const level = Number(p.dataset.indent ?? 0) + 1;
+      // 普通行、空行把整段编号打断；更深的子项不算打断
+      if (p.dataset.mark !== 'ol') {
+        for (const k of Object.keys(counters)) delete counters[k];
+        return;
+      }
+      counters[level] = (counters[level] ?? 0) + 1;
+      for (const k of Object.keys(counters)) if (Number(k) > level) delete counters[k];
+      const span = p.querySelector('.marker--ol');
+      if (span) span.textContent = olGlyph(level, counters[level]);
+    });
+  }
+
+  function markerTextFor(p) {
+    if (p.dataset.mark === 'ul') return ulGlyph(Number(p.dataset.indent ?? 0) + 1);
+    const span = p.querySelector('.marker--ol');
+    return span ? span.textContent : '1.';
   }
 
   function renderDraft(text, marks) {
@@ -59,13 +127,25 @@ export function createWrite(app) {
     draft.textContent = '';
 
     lines.forEach((raw, i) => {
-      const { text: body, check, head } = parseLine(raw);
+      const { text: body, check, head, indent, mark } = parseLine(raw);
       const p = document.createElement('p');
       p.dataset.line = String(i);
+      if (indent) {
+        p.dataset.indent = String(indent);
+        p.style.paddingLeft = `${indent * 2}em`;
+      }
       if (check !== null) p.dataset.check = check ? '1' : '0';
       if (head) p.dataset.head = '1';
+      if (mark) p.dataset.mark = mark;
       if (check !== null) p.append(makeMarker('check'));
       if (head) p.append(makeMarker('head'));
+      if (mark === 'ul') {
+        const m = makeMarker('ul');
+        m.textContent = ulGlyph((indent ?? 0) + 1);
+        p.append(m);
+      } else if (mark === 'ol') {
+        p.append(makeMarker('ol'));
+      }
 
       const ranges = Array.isArray(hlByLine[i]) ? hlByLine[i] : [];
       if (ranges.length && body) {
@@ -93,6 +173,8 @@ export function createWrite(app) {
     tail.dataset.line = 'tail';
     tail.append(document.createElement('br'));
     draft.append(tail);
+
+    renumber();
   }
 
   /* ---------------- 序列化 ---------------- */
@@ -124,9 +206,11 @@ export function createWrite(app) {
       });
       if (ranges.length) hl[i] = ranges;
 
-      let prefix = '';
+      const indent = Number(p.dataset.indent ?? 0);
+      let prefix = INDENT.repeat(Math.max(0, indent));
       if (hasCheck) prefix += (p.dataset.check === '1' ? CHECK_ON : CHECK_OFF) + ' ';
       if (hasHead) prefix += HEAD;
+      if (p.dataset.mark) prefix += markerTextFor(p) + ' ';
       lines.push(prefix + text);
     });
     return { text: lines.join('\n'), marks: { v: 1, hl } };
@@ -203,6 +287,20 @@ export function createWrite(app) {
     e.preventDefault();
 
     const hasCheck = p.dataset.check !== undefined;
+    const mark = p.dataset.mark;
+
+    // 只有标识、没有字：回车把标识和缩进都去掉，变成左缘普通空行
+    if (mark && !lineText(p).trim()) {
+      delete p.dataset.mark;
+      p.querySelector('.marker--ol, .marker--ul')?.remove();
+      delete p.dataset.indent;
+      p.style.paddingLeft = '';
+      placeCaret(p, 0);
+      renumber();
+      app.state.schedule();
+      app.photos.relayoutGaps();
+      return;
+    }
 
     // 只有空方框、没有字：回车去掉方框，变成普通空行，不再多出一行。
     if (hasCheck && !lineText(p).trim()) {
@@ -224,6 +322,17 @@ export function createWrite(app) {
 
     const np = document.createElement('p');
     np.dataset.line = String(Date.now());
+    if (mark) {
+      // 序号/要点：新行留在同一层，标识跟着走（序号由 renumber 续）
+      np.dataset.mark = mark;
+      if (p.dataset.indent) {
+        np.dataset.indent = p.dataset.indent;
+        np.style.paddingLeft = `${Number(p.dataset.indent) * 2}em`;
+      }
+      const nm = makeMarker(mark);
+      if (mark === 'ul') nm.textContent = ulGlyph(Number(p.dataset.indent ?? 0) + 1);
+      np.append(nm);
+    }
     let newCheck = null;
     if (carryCheck) {
       np.dataset.check = '0';
@@ -234,6 +343,8 @@ export function createWrite(app) {
     else np.append(frag);
     if (!lineText(p) && !p.querySelector('br, mark')) p.append(document.createElement('br'));
     p.after(np);
+    // 序号/要点：新行留在同一层，序号接着数
+    if (mark) renumber();
 
     const caret = document.createRange();
     if (newCheck) caret.setStartAfter(newCheck);
@@ -241,6 +352,28 @@ export function createWrite(app) {
     caret.collapse(true);
     sel.removeAllRanges();
     sel.addRange(caret);
+    app.state.schedule();
+    app.photos.relayoutGaps();
+  });
+
+  // Tab / Shift+Tab：只改这一行的缩进层，一层 2em（两个汉字宽），靠左内边距画。
+  draft.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.isComposing) return;
+    if (app.state.phase() !== 'working') return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const p = caretPara(sel);
+    if (!p) return;
+    e.preventDefault();
+    const cur = Number(p.dataset.indent ?? 0);
+    const next = e.shiftKey ? Math.max(0, cur - 1) : cur + 1;
+    if (next === cur) return;
+    if (next > 0) p.dataset.indent = String(next);
+    else delete p.dataset.indent;
+    p.style.paddingLeft = next ? `${next * 2}em` : '';
+    const um = p.querySelector('.marker--ul');
+    if (um) um.textContent = ulGlyph(next + 1);
+    renumber();
     app.state.schedule();
     app.photos.relayoutGaps();
   });
@@ -311,8 +444,49 @@ export function createWrite(app) {
     app.photos.relayoutGaps();
   });
 
+  // 退格：光标在行首（标识之后、第一个字之前）先退一层缩进；已在左缘就去掉标识。
+  draft.addEventListener('keydown', (e) => {
+    if (e.key !== 'Backspace' || e.isComposing) return;
+    if (app.state.phase() !== 'working') return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+    const p = caretPara(sel);
+    if (!p) return;
+    const range = sel.getRangeAt(0);
+    if (textBeforeCaret(p, range).trim() !== '') return;
+
+    const level = Number(p.dataset.indent ?? 0);
+    if (level > 0) {
+      e.preventDefault();
+      const next = level - 1;
+      if (next > 0) {
+        p.dataset.indent = String(next);
+        p.style.paddingLeft = `${next * 2}em`;
+      } else {
+        delete p.dataset.indent;
+        p.style.paddingLeft = '';
+      }
+      const um = p.querySelector('.marker--ul');
+      if (um) um.textContent = ulGlyph(next + 1);
+      renumber();
+      app.state.schedule();
+      app.photos.relayoutGaps();
+      return;
+    }
+
+    if (p.dataset.mark) {
+      e.preventDefault();
+      delete p.dataset.mark;
+      p.querySelector('.marker--ol, .marker--ul')?.remove();
+      renumber();
+      app.state.schedule();
+      app.photos.relayoutGaps();
+    }
+  });
+
   // 退格：光标在方框和第一个字之间，只去掉方框，字一个不动。
   draft.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented) return;
     if (e.key !== 'Backspace' || e.isComposing) return;
     if (app.state.phase() !== 'working') return;
     const sel = window.getSelection();
@@ -422,6 +596,26 @@ export function createWrite(app) {
         if (first) first.after(makeMarker('head'));
         else p.insertBefore(makeMarker('head'), anchor);
       }
+      hideMenu();
+      app.state.schedule();
+      return;
+    }
+
+    // 序号 / 要点：点一次设上，再点一次去掉；设成它就拿走勾选
+    if (act === 'ol' || act === 'ul') {
+      if (p.dataset.mark === act) {
+        delete p.dataset.mark;
+        p.querySelector('.marker--ol, .marker--ul')?.remove();
+      } else {
+        delete p.dataset.check;
+        p.querySelector('.marker--check')?.remove();
+        p.dataset.mark = act;
+        p.querySelector('.marker--ol, .marker--ul')?.remove();
+        const m = makeMarker(act);
+        if (act === 'ul') m.textContent = ulGlyph(Number(p.dataset.indent ?? 0) + 1);
+        p.insertBefore(m, afterGhosts(p));
+      }
+      renumber();
       hideMenu();
       app.state.schedule();
       return;
