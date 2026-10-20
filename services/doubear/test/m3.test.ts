@@ -255,7 +255,7 @@ test('prompt: 数据根改稿优先，仓库默认稿不被改', async () => {
     await resetPrompt(root);
     assert.equal(loadPrompt(root).source, 'repo');
     await runtime.summarize({ draft: '今天的原稿。', date: '2026-10-19' });
-    assert.ok(bodies[1].includes('豆豆熊的日记助手'));
+    assert.ok(bodies[1].includes('豆豆小镇的日记助手'));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

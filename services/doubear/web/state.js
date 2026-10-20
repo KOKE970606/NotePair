@@ -127,20 +127,39 @@ export function createState(app) {
 
   els.clockout.addEventListener('click', async (e) => {
     e.stopPropagation();
+    if (els.clockout.disabled) return;
     els.clockout.disabled = true;
+
+    // 一点就先让熊搬起来，不等模型；这期间纸页只读
+    const MIN_SCENE = 1180;
+    const startedAt = Date.now();
+    els.scene.hidden = false;
+    els.draft.contentEditable = 'false';
+    document.body.classList.add('is-clockout-waiting');
+
     try {
       await flush();
       await app.photos.flush();
-      const { ok, data } = await app.api('/api/action', { action: 'clockout', date: app.dateParam ?? undefined });
+      const { ok, data } = await app.api('/api/action', {
+        action: 'clockout',
+        date: app.dateParam ?? undefined,
+      });
       if (!ok) throw new Error(data.error ?? 'clockout failed');
-      els.scene.hidden = false;
-      await sleep(1180);
+      // 整理很快回来时也让搬运画面停一下，别闪
+      const wait = MIN_SCENE - (Date.now() - startedAt);
+      if (wait > 0) await sleep(wait);
       els.scene.hidden = true;
       applyState(data.state);
     } catch (err) {
+      const wait = MIN_SCENE - (Date.now() - startedAt);
+      if (wait > 0) await sleep(wait);
       els.scene.hidden = true;
       app.setStatus(`没下成班：${err.message}`, true);
+      // 回读真实相位，别把界面停在“整理中”
+      await refresh().catch(() => {});
     } finally {
+      els.draft.contentEditable = 'true';
+      document.body.classList.remove('is-clockout-waiting');
       els.clockout.disabled = false;
     }
   });

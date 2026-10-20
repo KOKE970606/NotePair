@@ -245,6 +245,72 @@ export function createWrite(app) {
     app.photos.relayoutGaps();
   });
 
+  // 粘贴：只取纯文本，按换行拆成纸页自己的行。网页格式、背景色、字体全部丢掉。
+  draft.addEventListener('paste', (e) => {
+    if (app.state.phase() !== 'working') return;
+    const clip = e.clipboardData || window.clipboardData;
+    const raw = clip ? clip.getData('text/plain') : '';
+    if (!raw) return;
+    e.preventDefault();
+
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const live = sel.getRangeAt(0);
+    if (!draft.contains(live.commonAncestorContainer)) return;
+    const p = caretPara(sel);
+    if (!p) return;
+    if (!sel.isCollapsed) live.deleteContents();
+
+    const text = raw.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+    const parts = text.split('\n');
+
+    // 光标后面的字先摘出来，粘完接在最后一行
+    const after = document.createRange();
+    after.selectNodeContents(p);
+    after.setStart(live.startContainer, live.startOffset);
+    const tail = after.extractContents();
+
+    // 第一段接在光标处（从光标处拆开）
+    const first = document.createTextNode(parts[0] ?? '');
+    live.insertNode(first);
+
+    // 其余各段各自成一行，都是纸页自己的 p[data-line]
+    let anchor = p;
+    let lastP = p;
+    for (let i = 1; i < parts.length; i++) {
+      const np = document.createElement('p');
+      np.dataset.line = '0';
+      np.append(document.createTextNode(parts[i]));
+      anchor.after(np);
+      anchor = np;
+      lastP = np;
+    }
+
+    if (tail.textContent || tail.querySelector('mark')) {
+      const tailP = document.createElement('p');
+      tailP.dataset.line = '0';
+      tailP.append(tail);
+      anchor.after(tailP);
+      lastP = tailP;
+    }
+
+    // 重排行号，右键菜单和保存都按这个走
+    [...draft.querySelectorAll('p[data-line]')].forEach((el, i) => {
+      el.dataset.line = String(i);
+    });
+
+    const caret = document.createRange();
+    const lastNode = lastP.lastChild;
+    if (lastNode) caret.setStart(lastNode, lastNode.textContent ? lastNode.textContent.length : 0);
+    else caret.setStart(lastP, 0);
+    caret.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(caret);
+
+    app.state.schedule();
+    app.photos.relayoutGaps();
+  });
+
   // 退格：光标在方框和第一个字之间，只去掉方框，字一个不动。
   draft.addEventListener('keydown', (e) => {
     if (e.key !== 'Backspace' || e.isComposing) return;

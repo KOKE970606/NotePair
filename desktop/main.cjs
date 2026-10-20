@@ -129,7 +129,7 @@ function showWork(show) {
 
   workWin = new BrowserWindow({
     width: 780,
-    height: 1000,
+    height: Math.max(760, Math.round(screen.getPrimaryDisplay().workAreaSize.height * 0.92)),
     minWidth: 460,
     minHeight: 680,
     title: '豆豆小镇',
