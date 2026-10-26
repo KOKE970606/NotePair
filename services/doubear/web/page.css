@@ -13,6 +13,73 @@
   --page-inset: 32px;
 }
 
+/* 只在 Electron 信纸窗口启用；浏览器里的编辑页面沿用原布局。 */
+html.desktop-paper,
+html.desktop-paper body { background: transparent; }
+html.desktop-paper body {
+  box-sizing: border-box;
+  padding: 16px 24px;
+  filter: drop-shadow(0 1px 1px rgba(79, 59, 30, .23)) drop-shadow(1px 5px 8px rgba(60, 46, 28, .19));
+}
+html.desktop-paper #stage {
+  --town-height: calc(min(520px, calc(100vw - 48px)) * 2 / 3);
+  width: min(520px, calc(100vw - 48px));
+  height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 32px);
+  clip-path: polygon(1px 5px, 5% 3px, 9% 4px, 14% 1px, 20% 3px, 27% 2px, 33% 4px, 40% 1px, 46% 3px, 52% 0, 58% 2px, 65% 1px, 71% 4px, 78% 2px, 84% 3px, 91% 0, 96% 2px, calc(100% - 2px) 4px, 100% 9%, calc(100% - 3px) 17%, calc(100% - 1px) 24%, calc(100% - 4px) 33%, 100% 42%, calc(100% - 2px) 51%, 100% 59%, calc(100% - 3px) 68%, calc(100% - 1px) 77%, calc(100% - 4px) 86%, 100% 94%, calc(100% - 2px) calc(100% - 5px), 93% calc(100% - 2px), 86% calc(100% - 4px), 79% 100%, 72% calc(100% - 3px), 65% calc(100% - 1px), 58% calc(100% - 4px), 51% calc(100% - 2px), 44% 100%, 37% calc(100% - 3px), 30% calc(100% - 1px), 23% calc(100% - 4px), 16% calc(100% - 2px), 9% 100%, 2% calc(100% - 3px), 1px calc(100% - 5px), 3px 92%, 0 83%, 2px 74%, 4px 65%, 1px 56%, 3px 47%, 0 38%, 2px 29%, 4px 20%, 1px 11%);
+}
+html.desktop-paper #stage::before {
+  content: '';
+  position: absolute;
+  z-index: 27;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(90deg, rgba(156,122,72,.18), transparent 7px, transparent calc(100% - 8px), rgba(156,122,72,.17)), linear-gradient(to bottom, rgba(164,134,86,.12), transparent 7px, transparent calc(100% - 9px), rgba(148,114,66,.2)), url('/assets/art/town-v1/letter-paper-fiber.svg');
+  box-shadow: inset 0 -2px 1px rgba(183,157,111,.15), inset 1px 0 1px rgba(255,255,255,.75);
+}
+html.desktop-paper #town {
+  -webkit-app-region: drag;
+  pointer-events: auto;
+}
+html.desktop-paper #town img { pointer-events: none; }
+html.desktop-paper .barn,
+html.desktop-paper .clockout,
+html.desktop-paper .userbar { -webkit-app-region: no-drag; }
+.paper-drag {
+  position: absolute;
+  inset: 0 76px auto 0;
+  height: 25px;
+  z-index: 28;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.paper-controls {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  z-index: 29;
+  display: flex;
+  gap: 2px;
+  opacity: .55;
+  -webkit-app-region: no-drag;
+}
+.paper-controls:hover,
+.paper-controls:focus-within { opacity: 1; }
+.paper-controls button {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #967d60;
+  font: 19px/1 'LXGW WenKai Lite', sans-serif;
+  cursor: pointer;
+}
+.paper-controls button:hover { background: #efe5d3; }
+.paper-controls button:focus-visible { outline: 1px solid #b79b73; }
+html.desktop-paper .userbar { top: 32px; }
+
 [hidden] {
   display: none !important;
 }
@@ -466,61 +533,73 @@ body[data-state='clockout_pending'] .town__img--open {
 
 /* ---------- C 搬运 ---------- */
 .scene {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 30;
-  overflow: hidden;
-  background: #eef4e2;
+  z-index: 3;
+  pointer-events: none;
+  background: transparent;
 }
 
 .scene[hidden] {
   display: none;
 }
 
-.scene__town {
+.scene__actor {
   position: absolute;
-  left: 0;
-  top: 0;
+  left: 56.5%;
+  top: 91%;
+  width: 8.8%;
+  transform: translate(-50%, -100%);
+  will-change: left, top;
+}
+.scene__sprite {
+  position: relative;
   width: 100%;
-  height: auto;
-  opacity: 0.9;
+  overflow: hidden;
+  animation: sorting 1.1s ease-in-out infinite;
+  transform-origin: center bottom;
 }
 
 .scene__bear {
   position: absolute;
-  bottom: 8%;
-  height: 18%;
-  width: auto;
-  animation: carry 1.15s ease-in-out forwards;
+  max-width: none;
+  display: block;
+  user-select: none;
 }
 
 .scene__text {
   position: absolute;
   left: 50%;
-  bottom: 22%;
+  bottom: 0;
   transform: translateX(-50%);
-  font-size: 14px;
+  margin: 0;
+  white-space: nowrap;
+  font-size: 13px;
   color: #7a5f45;
   letter-spacing: 0.1em;
   background: rgba(255, 252, 244, 0.8);
-  padding: 4px 12px;
-  border-radius: 999px;
+  padding: 2px 10px;
+  border-radius: 5px 8px 6px 4px;
 }
 
-@keyframes carry {
-  0% {
-    left: 62%;
-    transform: scale(1);
-  }
-  70% {
-    left: 18%;
-    transform: scale(0.92);
-  }
-  100% {
-    left: 10%;
-    transform: scale(0.8);
-    opacity: 0.35;
-  }
+body.is-clockout-waiting #bear { opacity: 0; }
+body.is-clockout-waiting .clockout { opacity: .55; cursor: wait; }
+body.is-clockout-waiting .draft,
+body.is-clockout-waiting .photo { pointer-events: none; }
+body[data-clockout='carrying'] .town__img--open,
+body[data-clockout='arriving'] .town__img--open { opacity: 1; }
+body[data-clockout='carrying'] .scene__sprite { animation: carry-step .3s ease-in-out infinite; }
+body[data-clockout='arriving'] .scene__sprite { animation: none; }
+@keyframes sorting {
+  0%,100% { transform: rotate(-2deg); }
+  50% { transform: rotate(3deg) translateY(-2px); }
+}
+@keyframes carry-step {
+  0%,100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-3px) rotate(2deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene__sprite, body[data-clockout='carrying'] .scene__sprite { animation: none; }
 }
 
 /* ---------- 仓库 ---------- */

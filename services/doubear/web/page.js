@@ -1,5 +1,5 @@
 // DouBear 入口：先看登录状态；没登录只显示注册 / 登录，登录后再接上五态 / 书写 / 摆图。
-import { createState } from './state.js?v=32';
+import { createState } from './state.js?v=33';
 import { createWrite } from './write.js?v=28';
 import { createPhotos } from './photos.js?v=34';
 
@@ -277,6 +277,7 @@ function startApp(user) {
       const isUndo = k === 'z' && !e.shiftKey;
       const isRedo = k === 'y' || (k === 'z' && e.shiftKey);
       if (!isUndo && !isRedo) return;
+      if (els.clockout.disabled) { e.preventDefault(); return; }
       // 关掉浏览器自带的撤销，避免两边各撤各的
       e.preventDefault();
       window.clearTimeout(snapshotTimer);
@@ -290,6 +291,7 @@ function startApp(user) {
   // 桌面更新前：先把没保存的字存好；没存成功就不让程序退出安装。
   if (window.doubearDesktop && window.doubearDesktop.onBeforeUpdate) {
     window.doubearDesktop.onBeforeUpdate(async () => {
+      if (els.clockout.disabled) return false;
       try {
         await app.state.flush();
         await app.photos.flush();

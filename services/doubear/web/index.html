@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>豆豆小镇 · 今天</title>
     <link rel="preload" href="/assets/fonts/LXGWWenKaiLite-Regular.ttf" as="font" type="font/ttf" crossorigin />
-    <link rel="stylesheet" href="/web/page.css?v=36" />
+    <link rel="stylesheet" href="/web/page.css?v=38" />
   </head>
   <body data-state="loading">
     <!-- 整页一条竖栏：小镇在上，纸页在下；窗口更大时四周留白 -->
@@ -42,6 +42,10 @@
       <button class="clockout" id="clockout" type="button" aria-label="下班" hidden>
         <img src="/assets/art/town-v1/clockout-sign.png" alt="下班" draggable="false" />
       </button>
+      <div class="scene" id="scene" role="status" aria-live="polite" hidden>
+        <div class="scene__actor"><div class="scene__sprite"><img class="scene__bear" src="/assets/art/town-v1/bear-pencil.png" alt="" draggable="false" /></div></div>
+        <p class="scene__text">把今天的记录理一理…</p>
+      </div>
     </header>
 
     <!-- 纸页：唯一滚动区 -->
@@ -119,13 +123,6 @@
       <button type="button" data-act="head" role="menuitem">设为标题</button>
     </div>
 
-    <!-- C 搬运：熊抱卡走向仓库 -->
-    <div class="scene" id="scene" hidden>
-      <img class="scene__town" src="/assets/art/town-v1/town-barn-open.png" alt="" />
-      <img class="scene__bear" src="/assets/art/town-v1/bear-carry-card.png" alt="" />
-      <p class="scene__text">搬去仓库…</p>
-    </div>
-
     <!-- 仓库 -->
     <div class="history" id="history" hidden>
       <div class="history__panel" role="dialog" aria-label="历史日记">
@@ -137,6 +134,7 @@
       </div>
     </div>
 
-    <script src="/web/page.js?v=35" type="module"></script>
+    <script src="/web/desktop-shell.js?v=1" type="module"></script>
+    <script src="/web/page.js?v=36" type="module"></script>
   </body>
 </html>

@@ -1,5 +1,6 @@
 // 五态：未上班 / 上班中 / 下班搬运 / 已下班 / 总结待完成。
 // 管相位切换、上班 / 下班 / 加班、倒计时、仓库列表、小镇姿态，以及正文的保存。
+import { createClockoutScene } from './clockout-scene.js?v=1';
 const POSES = {
   not_started: '/assets/art/town-v1/bear-start.png',
   working: '/assets/art/town-v1/bear-pencil.png',
@@ -9,7 +10,7 @@ const POSES = {
 
 export function createState(app) {
   const els = app.els;
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clockoutScene = createClockoutScene(app);
 
   let state = null;
   let dirty = false;
@@ -68,6 +69,7 @@ export function createState(app) {
   }
 
   async function poll() {
+    if (els.clockout.disabled) return;
     try {
       const { ok, status, data } = await app.api(`/api/day${app.q()}`);
       if (status === 401 || !ok || !state) return;
@@ -139,36 +141,37 @@ export function createState(app) {
     if (els.clockout.disabled) return;
     els.clockout.disabled = true;
 
-    // 一点就先让熊搬起来，不等模型；这期间纸页只读
-    const MIN_SCENE = 1180;
-    const startedAt = Date.now();
-    els.scene.hidden = false;
+    // 立即整理，确认归档成功才入库；保留纸页，整个过程在原小镇内。
+    clockoutScene.begin();
     els.draft.contentEditable = 'false';
-    document.body.classList.add('is-clockout-waiting');
+    els.paper.setAttribute('aria-busy','true');
+    app.photos.hidePhotoUi();
+    app.write.hideMenu();
 
     try {
       await flush();
+      if (dirty || saving) throw new Error('原稿还没有保存成功，请稍后重试');
       await app.photos.flush();
       const { ok, data } = await app.api('/api/action', {
         action: 'clockout',
         date: app.dateParam ?? undefined,
       });
       if (!ok) throw new Error(data.error ?? 'clockout failed');
-      // 整理很快回来时也让搬运画面停一下，别闪
-      const wait = MIN_SCENE - (Date.now() - startedAt);
-      if (wait > 0) await sleep(wait);
-      els.scene.hidden = true;
+      if (!data.state) throw new Error('没有读到归档后的状态');
+      if (data.state.phase === 'done') await clockoutScene.deliver();
+      clockoutScene.end();
       applyState(data.state);
+      if (data.state.phase === 'clockout_pending') app.setStatus('原稿已保留，整理还未完成',true);
     } catch (err) {
-      const wait = MIN_SCENE - (Date.now() - startedAt);
-      if (wait > 0) await sleep(wait);
-      els.scene.hidden = true;
+      clockoutScene.end();
       app.setStatus(`没下成班：${err.message}`, true);
       // 回读真实相位，别把界面停在“整理中”
-      await refresh().catch(() => {});
+      // 本地还有未保存正文时不能用服务端旧稿覆盖它。
+      if (!dirty && !saving) await refresh().catch(() => {});
     } finally {
+      clockoutScene.end();
       els.draft.contentEditable = 'true';
-      document.body.classList.remove('is-clockout-waiting');
+      els.paper.removeAttribute('aria-busy');
       els.clockout.disabled = false;
     }
   });

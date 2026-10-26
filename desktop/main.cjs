@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
 const { normalizeSize, nextSize, sizePx, anchoredPosition } = require('./pet-size.cjs');
+const { workspaceOptions, registerWorkspaceControls, workspaceErrorPage } = require('./workspace-window.cjs');
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
 const PET_BASE = 180;
@@ -127,37 +128,15 @@ function showWork(show) {
   }
   if (show === false) return;
 
-  workWin = new BrowserWindow({
-    width: 640,
-    // 紧凑桌面窗口；纸页通过较密的行距增加每屏内容。
-    height: Math.min(940, Math.max(680, Math.round(screen.getPrimaryDisplay().workAreaSize.height * 0.86))),
-    minWidth: 420,
-    minHeight: 640,
-    title: '豆豆小镇',
-    backgroundColor: '#fbf8ef',
-    autoHideMenuBar: true,
-    show: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'workspace-preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
+  workWin = new BrowserWindow(workspaceOptions(
+    path.join(__dirname, 'workspace-preload.cjs'),
+    screen.getPrimaryDisplay().workAreaSize,
+  ));
   workWin.setMenuBarVisibility(false);
   workWin.loadURL(config.serverUrl);
   workWin.webContents.on('did-fail-load', (_e, code, desc, url) => {
     if (!url || url.startsWith('data:')) return;
-    const html =
-      '<!doctype html><meta charset="utf-8">' +
-      '<body style="font:16px/1.8 system-ui;background:#fbf8ef;color:#5b4a37;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">' +
-      '<div style="text-align:center;max-width:520px;padding:24px">' +
-      '<h2 style="font-weight:600">连不上豆豆小镇服务</h2>' +
-      '<p>正在找：<b>' + url + '</b></p>' +
-      '<p style="color:#8a7358">' + (desc || '') + ' (' + (code || '') + ')</p>' +
-      '<p>先确认那台机器上的豆豆小镇服务开着，再点下面的按钮。</p>' +
-      '<p><button onclick="location.href=&#39;' + url + '&#39;" ' +
-      'style="padding:10px 22px;border:0;border-radius:8px;background:#b08968;color:#fff;font-size:15px;cursor:pointer">重试</button></p>' +
-      '</div></body>';
+    const html = workspaceErrorPage(url, desc, code);
     workWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   });
   workWin.once('ready-to-show', () => workWin.show());
@@ -198,6 +177,7 @@ function quitApp() {
 }
 
 ipcMain.on('pet:toggle', () => showWork());
+registerWorkspaceControls(ipcMain, () => workWin);
 ipcMain.on('pet:open', () => showWork(true));
 ipcMain.on('pet:quit', () => quitApp());
 
