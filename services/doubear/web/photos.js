@@ -7,10 +7,10 @@ import { cardBox, makeCardContent } from './photo-card.js?v=30';
 
 const MIN_W = 160;
 const MIN_H = 200;
-const LINE = 56;
 
 export function createPhotos(app) {
   const { draft, photos, dropHint, photoMenu, lightbox, lightboxImg } = app.els;
+  const lineHeight = () => Number.parseFloat(getComputedStyle(draft).lineHeight) || 32;
   let selectedId = null;
   let selectedCopy = null;
   let dragging = null;
@@ -202,7 +202,7 @@ export function createPhotos(app) {
     const { aabbW } = photoBox(span);
     const cw = contentWidth();
     let x = Number.isFinite(xIn) ? xIn : Math.max(0, cw - aabbW - 16);
-    let y = Number.isFinite(yIn) ? yIn : 56;
+    let y = Number.isFinite(yIn) ? yIn : lineHeight();
     x = Math.max(0, Math.min(x, Math.max(0, cw - aabbW)));
     y = Math.max(0, y);
     span.style.left = `${x}px`;
@@ -244,6 +244,7 @@ export function createPhotos(app) {
 
   /** 图只占高度。几张图盖住的行合并，不按张数累加。左右不改行距。 */
   function layoutGaps() {
+    const LINE = lineHeight();
     syncPhotoLayer();
     draft.querySelectorAll('.ghost').forEach((g) => g.remove());
     const occupied = new Set();
@@ -264,18 +265,19 @@ export function createPhotos(app) {
 
     let visual = 0;
     for (const p of paras) {
+      const rows = Math.max(1, Math.round(p.getBoundingClientRect().height / LINE));
       if (!lineHasWriting(p) && occupied.has(visual)) {
         visual += 1;
         continue;
       }
       let gap = 0;
-      while (occupied.has(visual)) {
+      while (Array.from({ length: rows }, (_, i) => visual + i).some((r) => occupied.has(r))) {
         gap += 1;
         visual += 1;
       }
       // 用内边距。第一行的上边距会被折叠掉，图在首行时字就盖住了。
       if (gap) p.style.paddingTop = `${gap * LINE}px`;
-      visual += 1;
+      visual += rows;
     }
     let tailGap = 0;
     while (occupied.has(visual)) {

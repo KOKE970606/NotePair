@@ -23,7 +23,16 @@ export function createState(app) {
     state = s;
     const phase = s.phase ?? 'not_started';
     document.body.dataset.state = phase;
-    els.date.textContent = s.label ?? '';
+    const dateParts = /^(\d{1,2}月\d{1,2}日)\s+(星期[一二三四五六日天])$/.exec(s.label ?? '');
+    els.date.replaceChildren();
+    if (dateParts) {
+      const day = document.createElement('span');
+      day.textContent = dateParts[1];
+      const week = document.createElement('span');
+      week.className = 'date__week';
+      week.textContent = dateParts[2];
+      els.date.append(day, week);
+    } else els.date.textContent = s.label ?? '';
     document.title = `${s.label} · DouBear`;
 
     const isNotStarted = phase === 'not_started';

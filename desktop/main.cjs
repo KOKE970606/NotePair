@@ -128,11 +128,11 @@ function showWork(show) {
   if (show === false) return;
 
   workWin = new BrowserWindow({
-    width: 780,
-    // 默认就高一些：窗口高多少，纸页就多显示几行（小镇区域固定不变）
-    height: Math.min(1240, Math.max(760, screen.getPrimaryDisplay().workAreaSize.height - 60)),
-    minWidth: 460,
-    minHeight: 680,
+    width: 640,
+    // 紧凑桌面窗口；纸页通过较密的行距增加每屏内容。
+    height: Math.min(940, Math.max(680, Math.round(screen.getPrimaryDisplay().workAreaSize.height * 0.86))),
+    minWidth: 420,
+    minHeight: 640,
     title: '豆豆小镇',
     backgroundColor: '#fbf8ef',
     autoHideMenuBar: true,

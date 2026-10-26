@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>豆豆小镇 · 今天</title>
-    <link rel="stylesheet" href="/web/page.css?v=35" />
+    <link rel="preload" href="/assets/fonts/LXGWWenKaiLite-Regular.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="stylesheet" href="/web/page.css?v=36" />
   </head>
   <body data-state="loading">
     <!-- 整页一条竖栏：小镇在上，纸页在下；窗口更大时四周留白 -->
@@ -50,8 +51,7 @@
 
         <!-- A 未上班：一枚可点的贴纸 -->
         <button class="sticker" id="startSticker" type="button" hidden>
-          <span class="sticker__house" aria-hidden="true"></span>
-          <span class="sticker__bear" aria-hidden="true">熊</span>
+          <img class="sticker__art" src="/assets/art/town-v1/bear-start.png" alt="" draggable="false" />
           <span class="sticker__text">一起上班吧</span>
         </button>
 
@@ -137,6 +137,6 @@
       </div>
     </div>
 
-    <script src="/web/page.js?v=34" type="module"></script>
+    <script src="/web/page.js?v=35" type="module"></script>
   </body>
 </html>

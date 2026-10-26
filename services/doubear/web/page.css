@@ -6,6 +6,13 @@
   font-display: swap;
 }
 
+:root {
+  --paper-color: #fbf8ef;
+  --ink-color: #755940;
+  --rule-height: 32px;
+  --page-inset: 32px;
+}
+
 [hidden] {
   display: none !important;
 }
@@ -26,13 +33,14 @@ body {
   font-family: 'LXGW WenKai Lite', 'Microsoft YaHei', sans-serif;
 }
 
-/* 竖栏：设计尺寸 600×960；窗口更大时保持并居中，更小时按比例缩到刚好放进 */
+/* 桌面紧凑竖栏：最大宽 520，纸页使用窗口剩余高度。 */
 #stage {
+  --town-height: calc(min(520px, 100vw) * 2 / 3);
   position: relative;
   display: flex;
   flex-direction: column;
-  /* 宽仍按 600 或窗口等比缩；高度跟窗口走：小镇固定 3:2，纸页拿走剩下的高度 */
-  width: min(600px, 100vw, 62.5dvh);
+  /* 窄窗口收宽，字号保持可读；小镇固定 3:2，纸页拿走剩余高度。 */
+  width: min(520px, 100vw);
   height: 100dvh;
   max-height: 100dvh;
   overflow: hidden;
@@ -40,14 +48,28 @@ body {
 }
 
 /* ---------- 小镇：等比缩放，底对齐 ---------- */
+#stage::after {
+  content: '';
+  position: absolute;
+  z-index: 9;
+  inset: 0 0 auto;
+  height: calc(var(--town-height) + 12px);
+  background: linear-gradient(to bottom, var(--paper-color) 0, var(--paper-color) calc(var(--town-height) - 92px), transparent 100%);
+  pointer-events: none;
+}
+
 #town {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 10;
   flex: 0 0 auto;
   width: 100%;
   /* 高度按竖栏实际宽度的 2/3（原图 3:2），不跟窗口宽度走 */
   aspect-ratio: 3 / 2;
   overflow: hidden;
-  background: #eef4e2;
+  background: transparent;
+  pointer-events: none;
 }
 
 .town__img {
@@ -56,11 +78,13 @@ body {
   top: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   object-position: bottom;
   display: block;
   transition: opacity 0.55s ease;
   user-select: none;
+  /* 两种仓库状态共用真实 alpha 边缘，避免重绘建筑造成跳位。 */
+  mask: url('/assets/art/town-v1/town-edge-alpha.png') center / 100% 100% no-repeat;
 }
 
 .town__img--open {
@@ -86,6 +110,7 @@ body[data-state='clockout_pending'] .town__img--open {
 
 /* 仓库热区：盖在底图的仓库上 */
 .barn {
+  pointer-events: auto;
   position: absolute;
   left: 5%;
   top: 30%;
@@ -106,6 +131,7 @@ body[data-state='clockout_pending'] .town__img--open {
 
 /* 下班牌：宽度约等于小屋，牌子和门口同一块可点区域 */
 .clockout {
+  pointer-events: auto;
   position: absolute;
   left: 66%;
   top: 39%;
@@ -129,6 +155,8 @@ body[data-state='clockout_pending'] .town__img--open {
 
 /* ---------- 纸页 ---------- */
 #paper {
+  position: absolute;
+  inset: 0;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -138,6 +166,12 @@ body[data-state='clockout_pending'] .town__img--open {
   /* 还能滚，但不显示侧边滚动条 */
   scrollbar-width: none;
   -ms-overflow-style: none;
+  /* 沿草地下沿羽化退场：不规则遮挡与柔和渐隐同时保留。 */
+  mask-image: url('/assets/art/town-v1/journal-scroll-mask.svg'), linear-gradient(to bottom, transparent calc(var(--town-height) + 12px), #000 calc(var(--town-height) + 64px));
+  mask-size: 100% auto, 100% 100%;
+  mask-position: top;
+  mask-repeat: no-repeat;
+  mask-composite: add;
 }
 
 #paper::-webkit-scrollbar {
@@ -152,29 +186,46 @@ body[data-state='clockout_pending'] .town__img--open {
   width: 100%;
   min-height: 100%;
   margin: 0 auto;
-  /* 顶部必须是 56（底纹行高）的整数倍；左右随竖栏宽度伸缩 */
-  padding: 0 clamp(18px, 8.5%, 40px) 45vh;
+  /* 日期独立排版；正文与横线共享页边距。 */
+  padding: var(--town-height) var(--page-inset) 30vh;
   background-color: #fbf8ef;
-  background-image: url('/assets/art/town-v1/journal-paper-rule-tile.svg');
+  background-image: none;
   background-repeat: repeat;
-  background-size: 32px 56px;
 }
 
 .date {
-  font-size: 20px;
-  line-height: 56px;
-  color: #8a6a52;
-  letter-spacing: 0.04em;
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  min-height: 56px;
+  padding: 0 0 8px;
+  box-sizing: border-box;
+  font-size: 19px;
+  line-height: 48px;
+  color: #9a785b;
+  letter-spacing: 0.08em;
   user-select: none;
+}
+
+.date__week { font-size: 14px; letter-spacing: 0.12em; color: #a38a70; }
+
+/* 横线仅铺在书写宽度内；基线和照片让位共用同一个行高。 */
+#sheet::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--town-height) + 56px) var(--page-inset) 0;
+  background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--rule-height) - 1px), rgba(185, 155, 119, .23) calc(var(--rule-height) - 1px), rgba(185, 155, 119, .23) var(--rule-height));
+  background-size: 100% var(--rule-height);
+  pointer-events: none;
 }
 
 /* 正文：段落 = 一行行的横线；图在正文外绝对定位，只按外沿高度把字挤到上下 */
 .draft {
   min-height: 62vh;
   outline: 0;
-  font-size: 19px;
-  line-height: 56px;
-  color: #5b4636;
+  font-size: 17px;
+  line-height: var(--rule-height);
+  color: var(--ink-color);
   caret-color: #b08968;
   overflow-wrap: anywhere;
 }
@@ -186,7 +237,7 @@ body[data-state='clockout_pending'] .town__img--open {
 
 .draft p {
   margin: 0;
-  min-height: 56px;
+  min-height: var(--rule-height);
 }
 
 /*
@@ -622,17 +673,27 @@ body[data-state='clockout_pending'] .town__img--open {
 }
 
 .marker--check::before {
-  content: '\2610';
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px solid #b9a17f;
+  border-radius: 3px 2px 3px 2px;
+  vertical-align: -1px;
 }
 
 [data-check='1'] .marker--check::before {
-  content: '\2611';
-  color: #b08968;
+  background: #a6b28a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='m3 7 2.5 2.5L11 4' stroke='%23fffdf6' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat;
+  border-color: #a6b28a;
 }
 
 .marker--head::before {
-  content: '\2756';
-  color: #b08968;
+  content: '';
+  display: inline-block;
+  width: 19px;
+  height: 20px;
+  vertical-align: -3px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22c0-8 0-11 4-15' fill='none' stroke='%23939f6c' stroke-width='1.6' stroke-linecap='round'/%3E%3Cpath d='M12 14C4 14 2 9 3 5c6-1 10 3 9 9ZM13 11c-1-6 3-10 8-9 1 6-3 10-8 9Z' fill='%23a7b77c' stroke='%238c9f62' stroke-width='1'/%3E%3C/svg%3E") center/contain no-repeat;
 }
 
 /* 勾选方框可点 */
@@ -642,9 +703,9 @@ body[data-state='clockout_pending'] .town__img--open {
 
 /* 标题：这一行变大加粗 */
 .draft p[data-head='1'] {
-  font-size: 24px;
-  font-weight: 700;
-  color: #463421;
+  font-size: 20px;
+  font-weight: 400;
+  color: #76583d;
 }
 
 mark.hl {
@@ -983,8 +1044,40 @@ mark.hl {
 /* 序号 / 要点的行首标识 */
 .marker--ol,
 .marker--ul {
-  color: #8a6a52;
+  color: #9a785b;
   margin-right: 0.45em;
   font-size: 0.94em;
   font-variant-numeric: tabular-nums;
 }
+
+/* 桌面紧凑版：贴纸沿用真实熊素材，去掉灰盒胶囊。 */
+.sticker {
+  position: relative;
+  margin: 36px auto 0;
+  padding: 0 16px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 20px;
+  color: #99734b;
+}
+.sticker:hover { box-shadow: none; }
+.sticker__house, .sticker__bear { display: none; }
+.sticker__art {
+  display: block;
+  width: 146px;
+  height: 146px;
+  margin: 0 auto -4px;
+  object-fit: contain;
+  object-position: center;
+}
+.sticker__text { display: inline-block; padding: 0 8px 3px; border-bottom: 3px solid #ecd7a5; letter-spacing: .08em; }
+.bear { height: 28%; left: 47%; bottom: 2%; }
+body[data-state='not_started'] .bear { height: 19%; }
+.userbar { top: 8px; right: 12px; border: 0; background: rgba(251,248,239,.8); font-size: 11px; }
+.rest { margin: 28px auto 0; }
+.rest__bear { height: 240px; margin: -60px 0 -48px; }
+.rest__hint { font-size: 16px; }
+.rest__count { font-size: 16px; }
+.clockout { width: 23%; left: 65%; top: 40%; }
+@media (max-width: 440px) { :root { --page-inset: 24px; } .draft { font-size: 16px; } }
