@@ -98,6 +98,7 @@ test('开场：想做来自待续，嘱咐来自记忆点，重叠知识点最�
         tags: ['项目'],
       }),
     });
+    await day.setPhase(yesterday.id, 'done');
     const earlier = await day.ensureDay(new Date(2026, 9, 19, 12));
     await day.ensureCard(earlier.id, {
       summary: '前天。',
@@ -112,6 +113,7 @@ test('开场：想做来自待续，嘱咐来自记忆点，重叠知识点最�
     await sessionFor(day, now).start();
     const today = await day.ensureDay(now);
     const draft = (await day.readDraft(today.id))?.markdown ?? '';
+    assert.match(draft, /^承接昨天（10月20日 星期二）的整理。/);
     assert.match(draft, /今天想做：\n- 明天交报告/);
     assert.match(draft, /嘱咐：\n- 记得备份\n- 知识点：早睡才写得动/);
     assert.match(draft, /提醒：/);
@@ -126,13 +128,138 @@ test('开场：旧卡没有结构时只用原来的待续文字', async () => {
   try {
     const yesterday = await day.ensureDay(new Date(2026, 9, 20, 12));
     await day.ensureCard(yesterday.id, { summary: '旧卡', carry: '旧待续' });
+    await day.setPhase(yesterday.id, 'done');
 
     const now = new Date(2026, 9, 21, 9);
     await sessionFor(day, now).start();
     const today = await day.ensureDay(now);
     const draft = (await day.readDraft(today.id))?.markdown ?? '';
+    assert.match(draft, /承接昨天（10月20日 星期二）的整理/);
     assert.match(draft, /今天想做：\n- 旧待续/);
     assert.match(draft, /嘱咐：\n\n提醒：/);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('开场：昨天待整理、无卡或未归档时保持空开场，不捏造内容', async () => {
+  const { root, db, day } = await fresh();
+  try {
+    const pending = await day.ensureDay(new Date(2026, 9, 20, 12));
+    await day.saveDraft(pending.id, '昨天写了，但总结没做完。');
+    await day.setPhase(pending.id, 'clockout_pending');
+
+    const now = new Date(2026, 9, 21, 9);
+    await sessionFor(day, now).start();
+    const today = await day.ensureDay(now);
+    const draft = (await day.readDraft(today.id))?.markdown ?? '';
+    assert.equal(draft.includes('承接昨天'), false);
+    assert.equal(draft.includes('昨天写了'), false);
+    assert.equal(draft, '今天想做：\n\n嘱咐：\n\n提醒：');
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('开场：当天已有文字、勾选和用户编辑保留；重复上班不重复插入', async () => {
+  const { root, db, day } = await fresh();
+  try {
+    const yesterday = await day.ensureDay(new Date(2026, 9, 20, 12));
+    await day.ensureCard(yesterday.id, {
+      summary: '昨天。',
+      carry: '带一件事',
+      structure: structure({ todos: ['带一件事', '带一件事'], memories: ['记住这个'] }),
+    });
+    await day.setPhase(yesterday.id, 'done');
+
+    const now = new Date(2026, 9, 21, 9);
+    const today = await day.ensureDay(now);
+    await day.saveDraft(today.id, '今天已经写了一句。\n☑ 已经勾好的一项');
+    const marks = { v: 1, hl: { 0: [[0, 2]] } };
+    await day.setMarks(today.id, marks);
+
+    await sessionFor(day, now).start();
+    const first = (await day.readDraft(today.id))?.markdown ?? '';
+    assert.equal((first.match(/今天想做：/g) ?? []).length, 1);
+    assert.equal((first.match(/- 带一件事/g) ?? []).length, 1);
+    assert.match(first, /今天已经写了一句。\n☑ 已经勾好的一项$/);
+    assert.deepEqual(await day.getMarks(today.id), marks);
+
+    await sessionFor(day, now).start();
+    assert.equal((await day.readDraft(today.id))?.markdown, first);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('开场：昨天开始后重新归档、跨日和空字段都不重写今天已编辑的原稿', async () => {
+  const { root, db, day } = await fresh();
+  try {
+    const yesterday = await day.ensureDay(new Date(2026, 9, 20, 12));
+    await day.ensureCard(yesterday.id, {
+      summary: '昨天。',
+      carry: '旧待续',
+      structure: structure({ todos: ['旧待续'], memories: ['旧记忆'] }),
+    });
+    await day.setPhase(yesterday.id, 'done');
+
+    const now = new Date(2026, 9, 21, 9);
+    await sessionFor(day, now).start();
+    const today = await day.ensureDay(now);
+    const first = (await day.readDraft(today.id))?.markdown ?? '';
+    await day.saveDraft(today.id, `${first}\n\n用户补的一句话。`);
+
+    // 昨天重新归档后，不再改今天已经开始的稿子。
+    await day.ensureCard(yesterday.id, {
+      summary: '昨天新版。',
+      carry: '新待续',
+      structure: structure({ todos: ['新待续'], memories: ['新记忆'] }),
+    });
+    await sessionFor(day, now).start();
+    const second = (await day.readDraft(today.id))?.markdown ?? '';
+    assert.match(second, /用户补的一句话。/);
+    assert.equal(second.includes('新待续'), false);
+    assert.equal(second.includes('旧待续'), true);
+
+    // 跨日：00:05 上班承接的是“昨天”，不是更早的卡。
+    await day.ensureCard(today.id, {
+      summary: '21 日归档。',
+      carry: '二十一待办',
+      structure: structure({ todos: ['二十一待办'], memories: ['二十一记忆'] }),
+    });
+    await day.setPhase(today.id, 'done');
+    const midnight = new Date(2026, 9, 22, 0, 5);
+    await sessionFor(day, midnight).start();
+    const next = await day.ensureDay(midnight);
+    const draft = (await day.readDraft(next.id))?.markdown ?? '';
+    assert.match(draft, /^承接昨天（10月21日 星期三）的整理/);
+    assert.match(draft, /- 二十一待办/);
+    assert.match(draft, /- 二十一记忆/);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('开场：结构存在但没有待办/记忆时只留空小标题', async () => {
+  const { root, db, day } = await fresh();
+  try {
+    const yesterday = await day.ensureDay(new Date(2026, 9, 20, 12));
+    await day.ensureCard(yesterday.id, {
+      summary: '昨天。',
+      carry: '',
+      structure: structure({ todos: [], memories: [], points: [], tags: [] }),
+    });
+    await day.setPhase(yesterday.id, 'done');
+    const now = new Date(2026, 9, 21, 9);
+    await sessionFor(day, now).start();
+    const today = await day.ensureDay(now);
+    const draft = (await day.readDraft(today.id))?.markdown ?? '';
+    assert.equal(draft.includes('承接昨天'), false);
+    assert.equal(draft, '今天想做：\n\n嘱咐：\n\n提醒：');
   } finally {
     db.close();
     await rm(root, { recursive: true, force: true });

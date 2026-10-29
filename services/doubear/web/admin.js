@@ -45,7 +45,7 @@ function fill(s) {
   $('maxTokens').value = s.model.maxTokens;
   $('timeoutMs').value = s.model.timeoutMs;
   $('prompt').value = s.prompt.text;
-  $('promptSource').textContent = s.prompt.source === 'root' ? '数据根里的改稿' : '仓库默认稿';
+  $('promptSource').textContent = s.prompt.source === 'root' ? '你的改稿（数据根）' : '仓库默认稿';
   const badge = $('badge');
   badge.hidden = false;
   badge.textContent = s.configured ? '晚间总结：配好了' : '晚间总结：还没配好';
@@ -253,10 +253,12 @@ $('promptSave').addEventListener('click', async () => {
 });
 
 $('promptReset').addEventListener('click', async () => {
+  const source = $('promptSource').textContent || '';
+  if (!window.confirm('恢复仓库默认稿会覆盖数据根里的当前改稿，继续吗？')) return;
   const r = await api('/api/admin/prompt', { reset: true });
   if (!r.ok) return msg($('promptMsg'), r.data.error ?? '没恢复成', 'bad');
   fill(r.data);
-  msg($('promptMsg'), '已恢复仓库默认稿', 'good');
+  msg($('promptMsg'), source.includes('改稿') ? '已恢复仓库默认稿，原改稿已被覆盖' : '已恢复仓库默认稿', 'good');
 });
 
 /* ---------------- 错误 / 统计 ---------------- */

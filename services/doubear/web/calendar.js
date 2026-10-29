@@ -475,48 +475,122 @@ export function createCalendar(app, options = {}) {
     };
   }
 
-  function structureHtml(structure) {
-    if (!structure || typeof structure !== 'object') return '';
-    const sections = asArray(structure.sections)
-      .map((section) => {
-        const title = escapeHtml(section?.title ?? '');
-        const text = escapeHtml(section?.text ?? '');
-        return `<p><strong>${title}</strong>${title && text ? '：' : ''}${text}</p>`;
-      })
-      .join('');
-    const points = asArray(structure.points)
-      .map((point) => {
-        const tags = asArray(point?.tags).map(escapeHtml).join('、');
-        return `<li>${escapeHtml(point?.text ?? '')}${tags ? `（${tags}）` : ''}</li>`;
-      })
-      .join('');
-    const memories = asArray(structure.memories).map((memory) => `<li>${escapeHtml(memory)}</li>`).join('');
-    const todos = asArray(structure.todos).map((todo) => `<li>${escapeHtml(todo)}</li>`).join('');
-    const tags = asArray(structure.tags).map(escapeHtml).join('、');
-    const images = asArray(structure.images)
-      .map((image) => `<li>${escapeHtml(image?.date ?? '')} ${escapeHtml(image?.note ?? '')}</li>`)
-      .join('');
-    return [
-      structure.overview ? `<p>${escapeHtml(structure.overview)}</p>` : '',
-      sections ? `<h4>智能章节</h4>${sections}` : '',
-      points ? `<h4>知识点</h4><ul>${points}</ul>` : '',
-      memories ? `<h4>记忆点</h4><ul>${memories}</ul>` : '',
-      structure.flow ? `<h4>流程</h4><p>${escapeHtml(structure.flow)}</p>` : '',
-      todos ? `<h4>待续</h4><ul>${todos}</ul>` : '',
-      tags ? `<h4>标签</h4><p>${tags}</p>` : '',
-      images ? `<h4>相纸</h4><ul>${images}</ul>` : '',
-    ].join('');
+  function tagChips(tags) {
+    const clean = asArray(tags).map((tag) => String(tag ?? '').trim()).filter(Boolean);
+    if (!clean.length) return '';
+    return `<span class="calendar-card__chips">${clean
+      .map((tag) => `<span class="calendar-card__chip">${escapeHtml(tag)}</span>`)
+      .join('')}</span>`;
   }
 
-  function cardBodyHtml(data) {
-    const structured = structureHtml(data.structure);
-    const paragraphs = [
-      data.summary ? `<p>${escapeHtml(data.summary)}</p>` : '',
-      data.carry ? `<p class="calendar-card__carry">${escapeHtml(data.carry)}</p>` : '',
-    ].join('');
-    if (structured.trim()) return structured + paragraphs;
-    if (paragraphs.trim()) return paragraphs;
-    return '<p class="calendar-card__empty">这张旧卡没有留下可阅读的总结文字。</p>';
+  /** 只认当前结构里的七个字段；不完整或旧卡返回 null，由外层回退。 */
+  function structureView(data) {
+    const raw = data?.structure;
+    if (!raw || typeof raw !== 'object') return null;
+    const overview = String(raw.overview ?? '').trim();
+    const sections = asArray(raw.sections)
+      .map((section) => ({
+        title: String(section?.title ?? '').trim(),
+        text: String(section?.text ?? '').trim(),
+      }))
+      .filter((section) => section.title || section.text);
+    const points = asArray(raw.points)
+      .map((point) => ({
+        text: String(point?.text ?? '').trim(),
+        tags: asArray(point?.tags).map((tag) => String(tag ?? '').trim()).filter(Boolean),
+      }))
+      .filter((point) => point.text);
+    const memories = asArray(raw.memories).map((item) => String(item ?? '').trim()).filter(Boolean);
+    const flow = String(raw.flow ?? '').trim();
+    const todos = asArray(raw.todos).map((item) => String(item ?? '').trim()).filter(Boolean);
+    const tags = asArray(raw.tags).map((item) => String(item ?? '').trim()).filter(Boolean);
+    if (!overview && !sections.length && !points.length && !memories.length && !flow && !todos.length && !tags.length) {
+      return null;
+    }
+    return { overview, sections, points, memories, flow, todos, tags };
+  }
+
+  function sectionModules(sections) {
+    return sections
+      .map((section, index) => {
+        if (!section.title && !section.text) return '';
+        const heading = section.title ? `<h4>${escapeHtml(section.title)}</h4>` : '';
+        return `<section class="calendar-card__module calendar-card__module--${'abcd'[index % 4]}">${heading}${
+          section.text ? `<p>${escapeHtml(section.text)}</p>` : ''
+        }</section>`;
+      })
+      .join('');
+  }
+
+  function summaryPageHtml(data) {
+    const view = structureView(data);
+    if (!view) {
+      // 旧卡只有 summary/carry，或者结构无效：自然回退，不假装有章节。
+      const summary = String(data?.summary ?? '').trim();
+      const carry = String(data?.carry ?? '').trim();
+      const fallback = [
+        summary ? `<p class="calendar-card__lead">${escapeHtml(summary)}</p>` : '',
+        carry
+          ? `<section class="calendar-card__module calendar-card__module--a"><h4>未完成事项</h4><p>${escapeHtml(carry)}</p></section>`
+          : '',
+      ]
+        .join('')
+        .trim();
+      return `<h3 class="calendar-card__title">当日整理</h3>${
+        fallback || '<p class="calendar-card__empty">这张卡没有留下可阅读的总结。</p>'
+      }`;
+    }
+
+    // 没有独立主题字段：优先用第一个章节标题，缺失时用中性“当日整理”。
+    const theme = view.sections[0]?.title || '当日整理';
+    const firstSection = view.sections[0];
+    const parts = [
+      `<h3 class="calendar-card__title">${escapeHtml(theme)}</h3>`,
+      view.overview ? `<p class="calendar-card__lead">${escapeHtml(view.overview)}</p>` : '',
+      firstSection?.text ? `<p class="calendar-card__section-intro">${escapeHtml(firstSection.text)}</p>` : '',
+      sectionModules(view.sections.slice(1)),
+    ];
+
+    if (view.points.length) {
+      parts.push(`<section class="calendar-card__module calendar-card__module--b">
+        <h4>明确结论</h4>
+        <ul class="calendar-card__points">${view.points
+          .map((point) => `<li><span>${escapeHtml(point.text)}</span>${tagChips(point.tags)}</li>`)
+          .join('')}</ul>
+      </section>`);
+    }
+    if (view.memories.length) {
+      parts.push(`<section class="calendar-card__module calendar-card__module--c">
+        <h4>值得记住的事</h4>
+        <ul>${view.memories.map((memory) => `<li>${escapeHtml(memory)}</li>`).join('')}</ul>
+      </section>`);
+    }
+    if (view.flow) {
+      parts.push(`<section class="calendar-card__module calendar-card__module--d">
+        <h4>真实流程</h4>
+        <p class="calendar-card__flow">${escapeHtml(view.flow)}</p>
+      </section>`);
+    }
+    if (view.todos.length) {
+      parts.push(`<section class="calendar-card__module calendar-card__module--a">
+        <h4>未完成事项</h4>
+        <ul class="calendar-card__todos">${view.todos.map((todo) => `<li>${escapeHtml(todo)}</li>`).join('')}</ul>
+      </section>`);
+    }
+    if (view.tags.length) {
+      parts.push(`<section class="calendar-card__module calendar-card__module--tags">
+        <h4>关键词</h4>${tagChips(view.tags)}
+      </section>`);
+    }
+    return parts.join('');
+  }
+
+  function originalPageHtml() {
+    return `
+      <p class="calendar-card__original-status" data-original-status aria-live="polite">切换到原文时再读取。</p>
+      <pre class="calendar-card__original-text" data-original-text hidden></pre>
+      <button class="calendar-card__retry" type="button" data-original-retry hidden>重新加载原文</button>
+      <p class="calendar-card__original-note">只读 · 这是这一天当前保存的原稿，不是归档时的快照。</p>`;
   }
 
   function showCard(data) {
@@ -566,9 +640,26 @@ export function createCalendar(app, options = {}) {
           <button type="button" class="calendar-edit__cancel" data-calendar-cancel>取消</button>
         </div>
       </form>
-      <div class="calendar-card__body">${cardBodyHtml(data)}</div>
+      <div class="calendar-card__reader">
+        <nav class="calendar-card__tabs" role="tablist" aria-label="整理卡页面" aria-orientation="vertical">
+          <button class="calendar-card__tab is-selected" id="calendarSummaryTab" type="button" role="tab" aria-label="AI 总结" aria-selected="true" aria-controls="calendarSummaryPage" tabindex="0" data-card-page="summary">
+            <span>AI</span><span>总结</span>
+          </button>
+          <button class="calendar-card__tab" id="calendarOriginalTab" type="button" role="tab" aria-label="原文" aria-selected="false" aria-controls="calendarOriginalPage" tabindex="-1" data-card-page="original">
+            <span>原文</span>
+          </button>
+        </nav>
+        <div class="calendar-card__pages">
+          <section class="calendar-card__page" id="calendarSummaryPage" role="tabpanel" aria-labelledby="calendarSummaryTab" tabindex="0" data-card-page="summary">
+            <div class="calendar-card__body">${summaryPageHtml(data)}</div>
+          </section>
+          <section class="calendar-card__page" id="calendarOriginalPage" role="tabpanel" aria-labelledby="calendarOriginalTab" tabindex="0" data-card-page="original" hidden>
+            <div class="calendar-card__body calendar-card__original">${originalPageHtml()}</div>
+          </section>
+        </div>
+      </div>
       <footer class="calendar-card__foot">
-        <span>${data.demo ? '演示数据不会写入真实日记' : '卡片内容只读 · 日历图标和短记可编辑'}</span>
+        <span>${data.demo ? '演示数据不会写入真实日记' : 'AI 总结只读 · 原文按这一天当前保存的内容显示'}</span>
         <button class="calendar-card__back calendar-card__back--foot" type="button" data-calendar-back>← 返回月历</button>
       </footer>`;
 
@@ -578,6 +669,100 @@ export function createCalendar(app, options = {}) {
         backToMonth();
       });
     });
+
+    /* ---------------- 右侧页签：AI 总结 / 原文 ---------------- */
+    const pageSummary = els.card.querySelector('#calendarSummaryPage');
+    const pageOriginal = els.card.querySelector('#calendarOriginalPage');
+    const tabSummary = els.card.querySelector('#calendarSummaryTab');
+    const tabOriginal = els.card.querySelector('#calendarOriginalTab');
+    const tabNav = els.card.querySelector('.calendar-card__tabs');
+    const originalStatus = els.card.querySelector('[data-original-status]');
+    const originalText = els.card.querySelector('[data-original-text]');
+    const originalRetry = els.card.querySelector('[data-original-retry]');
+    const scrollTops = { summary: 0, original: 0 };
+    const originalState = { loaded: false, loading: false };
+    const cardRequest = cardSeq;
+    let activeTab = 'summary';
+
+    function setOriginalState(kind, message) {
+      originalStatus.hidden = false;
+      originalStatus.dataset.state = kind;
+      originalStatus.textContent = message;
+      originalText.hidden = kind !== 'ready';
+      originalRetry.hidden = kind !== 'error';
+    }
+
+    async function loadOriginal() {
+      if (data.demo) {
+        setOriginalState('demo', '演示卡不读取真实原文。');
+        return;
+      }
+      if (originalState.loaded || originalState.loading) return;
+      originalState.loading = true;
+      setOriginalState('loading', '正在翻到这一天的原文…');
+      try {
+        const response = await app.api(`/api/history/text?date=${encodeURIComponent(data.date)}`);
+        if (cardRequest !== cardSeq) return;
+        if (!response.ok) throw new Error(response.data.error ?? '原文读不出来');
+        const text = String(response.data.text ?? '');
+        if (!text.trim()) {
+          originalState.loaded = true;
+          setOriginalState('empty', '这一天还没有保存原稿。');
+          return;
+        }
+        originalState.loaded = true;
+        originalText.textContent = text;
+        setOriginalState('ready', '当前保存的原稿 · 只读');
+      } catch (error) {
+        if (cardRequest !== cardSeq) return;
+        const message = error.message === 'Failed to fetch' ? '连不上服务' : error.message;
+        setOriginalState('error', `原文读不出来：${message}`);
+      } finally {
+        if (cardRequest === cardSeq) originalState.loading = false;
+      }
+    }
+
+    function selectTab(name, { focus = false } = {}) {
+      const next = name === 'original' ? 'original' : 'summary';
+      const currentPage = activeTab === 'original' ? pageOriginal : pageSummary;
+      scrollTops[activeTab] = currentPage.scrollTop;
+      activeTab = next;
+      const showOriginal = next === 'original';
+      pageSummary.hidden = showOriginal;
+      pageOriginal.hidden = !showOriginal;
+      for (const [tab, selected] of [
+        [tabSummary, !showOriginal],
+        [tabOriginal, showOriginal],
+      ]) {
+        tab.classList.toggle('is-selected', selected);
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      }
+      const nextPage = showOriginal ? pageOriginal : pageSummary;
+      nextPage.scrollTop = scrollTops[next] ?? 0;
+      if (showOriginal) void loadOriginal();
+      if (focus) (showOriginal ? tabOriginal : tabSummary).focus({ preventScroll: true });
+    }
+
+    tabSummary.addEventListener('click', () => selectTab('summary'));
+    tabOriginal.addEventListener('click', () => selectTab('original'));
+    tabNav.addEventListener('keydown', (event) => {
+      let next = '';
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = 'original';
+      else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = 'summary';
+      else if (event.key === 'Home') next = 'summary';
+      else if (event.key === 'End') next = 'original';
+      if (!next) return;
+      event.preventDefault();
+      selectTab(next, { focus: true });
+    });
+    originalRetry.addEventListener('click', () => {
+      if (originalState.loading) return;
+      originalState.loaded = false;
+      originalText.textContent = '';
+      void loadOriginal();
+    });
+    selectTab('summary');
 
     const form = els.card.querySelector('[data-calendar-edit-form]');
     const editButton = els.card.querySelector('[data-calendar-edit]');
@@ -724,7 +909,7 @@ export function createCalendar(app, options = {}) {
     els.book.classList.add('is-card');
     requestAnimationFrame(() => {
       els.card.querySelector('[data-calendar-back]')?.focus({ preventScroll: true });
-      els.card.querySelector('.calendar-card__body')?.scrollTo?.({ top: 0 });
+      els.card.querySelector('#calendarSummaryPage')?.scrollTo?.({ top: 0 });
     });
   }
 

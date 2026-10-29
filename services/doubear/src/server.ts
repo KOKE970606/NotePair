@@ -360,6 +360,35 @@ const server = createServer(async (req, res) => {
         return card ? json(res, 200, card) : json(res, 404, { error: '没有这一天的卡片' });
       }
 
+      // 原文只读：按当前用户＋日期查，不创建日记、不改相位、不返回别人的稿子。
+      if (p === '/api/history/text' && req.method === 'GET') {
+        const date = url.searchParams.get('date') ?? '';
+        const parsed = parseDate(date);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || dateKey(parsed) !== date) {
+          return json(res, 400, { error: '日期格式不对' });
+        }
+        const row = db.getDay(user.id, date);
+        if (!row) {
+          return json(res, 200, { date, hasDoc: false, hasCard: false, text: '', marks: null });
+        }
+        let marks: unknown = null;
+        if (row.marks) {
+          try {
+            marks = JSON.parse(row.marks);
+          } catch {
+            marks = null;
+          }
+        }
+        return json(res, 200, {
+          date,
+          label: label(parsed),
+          hasDoc: true,
+          hasCard: row.card_version > 0,
+          text: row.draft ?? '',
+          marks,
+        });
+      }
+
       // 月历只读：当前用户 + 年月范围，不受 /api/history 最近 60 张限制。
       if (p === '/api/history/month' && req.method === 'GET') {
         const yearRaw = url.searchParams.get('year') ?? '';

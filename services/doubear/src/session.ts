@@ -8,6 +8,23 @@ import { overlappingEarlierPoint } from './card.ts';
 
 export type TickAction = 'none' | 'waiting' | 'auto-clockout' | 'resume' | 'retry-pending';
 
+const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+/** 开场只带昨天明确留下的条目：去重、去空，避免把同一句重复写进正文。 */
+function carriedList(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    if (typeof raw !== 'string') continue;
+    const item = raw.replace(/\s+/g, ' ').trim();
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
 export type TickResult = {
   action: TickAction;
   date?: string;
@@ -71,8 +88,8 @@ export class SessionService {
   }
 
   /**
-   * 上班开场：只在第一次上班时往原稿开头写一次三段（TODO / 嘱咐 / 提醒），全部可编辑。
-   * 没有模型就不编句子：只写小标题；昨天的待续项原文放进嘱咐。
+   * 上班开场：只在第一次上班时往原稿开头写一次三段（今天想做 / 嘱咐 / 提醒），全部可编辑。
+   * 只承接昨天同一用户“已成功归档”的结果；待整理、未归档、无卡都不编内容。
    */
   private async writeOpening(docId: string, now: Date): Promise<void> {
     const attrs = await this.day.getAttrsSafe(docId);
@@ -80,31 +97,44 @@ export class SessionService {
 
     const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0, 0);
     const yDoc = await this.day.findDay(yesterday);
-    const structure = yDoc ? await this.day.cardStructure(yDoc.id) : null;
+    const archived = yDoc?.phase === 'done';
+    const structure = archived && yDoc ? await this.day.cardStructure(yDoc.id) : null;
 
     let todos: string[] = [];
     let memories: string[] = [];
     let earlier = '';
     if (structure) {
-      todos = structure.todos;
-      memories = structure.memories;
+      todos = carriedList(structure.todos);
+      memories = carriedList(structure.memories);
       // 更早的卡里，标签和昨天重叠的知识点最多带一条；重叠不上就不塞。
       const old = await this.day.earlierStructures(dateKey(yesterday));
       const hit = overlappingEarlierPoint(old, structure.tags, dateKey(yesterday));
       if (hit) earlier = `- 知识点：${hit.point.text}`;
-    } else if (yDoc) {
+    } else if (archived && yDoc) {
       // 旧卡没有结构：只用原来的待续文字。
-      const carry = await this.day.cardCarry(yDoc.id);
-      if (carry.trim()) todos = [carry.trim()];
+      const carry = (await this.day.cardCarry(yDoc.id)).replace(/\s+/g, ' ').trim();
+      if (carry) todos = [carry];
     }
 
+    // 有承接内容时明确写出“昨天”，避免用户误以为来自今天或更早的旧卡。
+    const source = `${yesterday.getMonth() + 1}月${yesterday.getDate()}日 ${WEEK[yesterday.getDay()]}`;
+    const sourceLine = todos.length || memories.length || earlier ? `承接昨天（${source}）的整理。` : '';
     const blocks = [
+      sourceLine,
       ['今天想做：', ...todos.map((x) => `- ${x}`)].join('\n'),
       ['嘱咐：', ...memories.map((x) => `- ${x}`), earlier].filter(Boolean).join('\n'),
       '提醒：',
-    ];
+    ].filter((block) => block !== '');
+
     const opening = blocks.join('\n\n');
     const existing = (await this.day.readDraft(docId))?.markdown ?? '';
+
+    // 保存成功但“已开启”标记失败时，下一次不重复插入同一段开场。
+    if (existing.trim() && (existing === opening || existing.startsWith(`${opening}\n\n`))) {
+      await this.day.markOpened(docId);
+      return;
+    }
+
     const text = existing.trim() ? `${opening}\n\n${existing}` : opening;
     await this.day.saveDraft(docId, text);
     await this.day.markOpened(docId);

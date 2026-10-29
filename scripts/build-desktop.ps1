@@ -66,10 +66,21 @@ try {
   Remove-Item (Join-Path $stage 'resources\default_app.asar') -Force -ErrorAction SilentlyContinue
   $appDir = Join-Path $stage 'resources\app'
   New-Item -ItemType Directory -Force $appDir | Out-Null
-  foreach ($name in @('main.cjs', 'preload.cjs', 'workspace-preload.cjs', 'workspace-window.cjs', 'updater.cjs', 'install-update.ps1', 'pet-size.cjs', 'pet.html', 'pet.css', 'pet.js', 'app-config.json', 'package.json')) {
+  foreach ($name in @('main.cjs', 'preload.cjs', 'workspace-preload.cjs', 'workspace-window.cjs', 'calendar-window.cjs', 'calendar-preload.cjs', 'updater.cjs', 'install-update.ps1', 'pet-size.cjs', 'pet.html', 'pet.css', 'pet.js', 'app-config.json', 'package.json')) {
     Copy-Item (Join-Path $desktop $name) (Join-Path $appDir $name) -Force
   }
   Copy-Item (Join-Path $desktop 'assets') $appDir -Recurse -Force
+
+  # 主进程脚本引用的本地模块必须都在包里；漏一个安装后就会启动崩溃。
+  foreach ($entry in Get-ChildItem $appDir -Filter '*.cjs' -File) {
+    $text = Get-Content $entry.FullName -Raw -Encoding UTF8
+    foreach ($match in [regex]::Matches($text, "require\(['""]\./([^'""]+)['""]\)")) {
+      $dep = Join-Path $appDir $match.Groups[1].Value
+      if (-not (Test-Path $dep)) {
+        throw "打包缺少 $($entry.Name) 依赖的 $($match.Groups[1].Value)，主程序会启动失败。"
+      }
+    }
+  }
 
   Rename-Item (Join-Path $stage 'electron.exe') 'DouBear.exe'
   $appExePath = Join-Path $stage 'DouBear.exe'

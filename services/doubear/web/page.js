@@ -1,5 +1,5 @@
 // DouBear 入口：先看登录状态；没登录只显示注册 / 登录，登录后再接上五态 / 书写 / 摆图。
-import { createCalendar } from './calendar.js?v=7';
+import { createCalendar } from './calendar.js?v=8';
 import { createState } from './state.js?v=35';
 import { createWrite } from './write.js?v=28';
 import { createPhotos } from './photos.js?v=34';
@@ -40,9 +40,8 @@ const els = {
   authMsg: $('authMsg'),
   authLoginTab: $('authLoginTab'),
   authRegisterTab: $('authRegisterTab'),
-  userbar: $('userbar'),
+  userExit: $('userExit'),
   whoName: $('whoName'),
-  logout: $('logout'),
 };
 
 const dateParam = new URLSearchParams(location.search).get('date');
@@ -93,7 +92,7 @@ function showAuth(hasUsers) {
   els.auth.hidden = false;
   els.town.hidden = true;
   els.paper.hidden = true;
-  els.userbar.hidden = true;
+  els.userExit.hidden = true;
   els.calendarEntry.hidden = true;
   document.body.dataset.state = 'logged_out';
   els.authHint.textContent = hasUsers ? '登录后继续写今天的日记' : '第一次来，先给自己起个名字';
@@ -127,9 +126,16 @@ els.authForm.addEventListener('submit', async (e) => {
   }
 });
 
-els.logout.addEventListener('click', async () => {
-  els.logout.disabled = true;
-  await api('/api/auth/logout', {});
+// 退出：和日历入口一样，按钮自己接管点击，不依赖父级拖动区。
+els.userExit.addEventListener('click', async () => {
+  els.userExit.disabled = true;
+  try {
+    await api('/api/auth/logout', {});
+  } catch {
+    /* 连不上服务也照样回登录页，别把按钮卡在禁用状态 */
+  } finally {
+    els.userExit.disabled = false;
+  }
   location.href = '/';
 });
 
@@ -139,7 +145,7 @@ function startApp(user) {
   els.auth.hidden = true;
   els.town.hidden = false;
   els.paper.hidden = false;
-  els.userbar.hidden = false;
+  els.userExit.hidden = false;
   els.calendarEntry.hidden = false;
   els.whoName.textContent = user.name;
   document.body.dataset.state = 'loading';

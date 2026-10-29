@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,7 +16,14 @@ import {
   readModelCalls,
 } from '../src/ledger.ts';
 import { isConfigured, loadSettings, maskKey, saveDailySummary, saveGateway } from '../src/settings.ts';
-import { DEFAULT_PROMPT_PATH, loadPrompt, resetPrompt, savePrompt } from '../src/prompt.ts';
+import {
+  DEFAULT_PROMPT_PATH,
+  LEGACY_DEFAULT_PROMPT,
+  loadPrompt,
+  promptOverridePath,
+  resetPrompt,
+  savePrompt,
+} from '../src/prompt.ts';
 import { isPasswordSet, passwordPath, setPassword, verifyPassword } from '../src/auth.ts';
 import { createAdmin } from '../src/admin.ts';
 import { Clockout } from '../src/clockout.ts';
@@ -261,7 +268,39 @@ test('prompt: 数据根改稿优先，仓库默认稿不被改', async () => {
   }
 });
 
-/* ---------------- 密码：只存盐和哈希 ---------------- */
+test('prompt: 新版默认稿不覆盖改稿，旧版默认稿升级后改用仓库新版', async () => {
+  const root = await tempRoot();
+  try {
+    const repoDefault = loadPrompt(root);
+    assert.equal(repoDefault.source, 'repo');
+    assert.match(repoDefault.text, /日记卡/);
+    assert.match(repoDefault.text, /明确形成的结论或决定/);
+    assert.match(repoDefault.text, /不要把猜测写成结论或决定/);
+    assert.equal(repoDefault.text.includes('"images"'), false);
+
+    // 用户改稿原样保留，不因为仓库默认稿升级而被替换。
+    const custom = '我的改稿：只写总结。\n{{draft}}';
+    await savePrompt(root, custom);
+    assert.deepEqual(loadPrompt(root), { text: custom, source: 'root' });
+    assert.equal((await readFile(promptOverridePath(root), 'utf8')), custom);
+
+    // 只有仍是“旧版默认稿”原样时才迁移；这是升级兼容，不是覆盖用户改稿。
+    await mkdir(join(root, 'config'), { recursive: true });
+    await writeFile(promptOverridePath(root), LEGACY_DEFAULT_PROMPT, 'utf8');
+    const upgraded = loadPrompt(root);
+    assert.equal(upgraded.source, 'repo');
+    assert.match(upgraded.text, /日记卡/);
+
+    // 恢复默认后，数据根改稿删除，仓库默认稿不变。
+    await resetPrompt(root);
+    assert.equal(existsSync(promptOverridePath(root)), false);
+    assert.equal(loadPrompt(root).source, 'repo');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
 
 test('auth: 数据根只存盐和哈希，旧密码失效', async () => {
   const root = await tempRoot();
@@ -466,6 +505,26 @@ function fakeDay(draft: string) {
     },
   };
 }
+
+test('clockout: 总结失败时保留原稿、停在待完成、不伪装成功卡', async () => {
+  const root = await tempRoot();
+  try {
+    const log = new EventLog(root);
+    const day = fakeDay('今天写了一段。\n明天继续。');
+    const clockout = new Clockout(day as any, log, async () => {
+      throw new Error('模型挂了');
+    });
+    const r = await clockout.clockOut(new Date(2026, 9, 19, 12));
+    assert.equal(r.status, 'pending');
+    assert.match(String(r.reason), /模型挂了/);
+    assert.equal(day.s.phase, 'clockout_pending');
+    assert.equal(day.s.draft, '今天写了一段。\n明天继续。');
+    assert.equal(day.s.cards, 0);
+    assert.equal(day.s.created, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('clockout: 没配好待完成；配好后一张卡，再下班更新', async () => {
   const root = await tempRoot();

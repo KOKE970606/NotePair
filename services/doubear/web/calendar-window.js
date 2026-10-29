@@ -1,5 +1,5 @@
 // 独立透明日历窗口：复用同一套月历/卡片渲染，只负责取数和关闭信号。
-import { createCalendar } from './calendar.js?v=7';
+import { createCalendar } from './calendar.js?v=8';
 
 async function api(path, body) {
   const response = await fetch(

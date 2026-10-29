@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>豆豆小镇 · 今天</title>
     <link rel="preload" href="/assets/fonts/LXGWWenKaiLite-Regular.ttf" as="font" type="font/ttf" crossorigin />
-    <link rel="stylesheet" href="/web/page.css?v=43" />
+    <link rel="stylesheet" href="/web/page.css?v=45" />
   </head>
   <body data-state="loading">
     <!-- 整页一条竖栏：小镇在上，纸页在下；窗口更大时四周留白 -->
@@ -26,11 +26,6 @@
           <p class="auth__msg" id="authMsg"></p>
         </form>
       </div>
-    </div>
-
-    <div class="userbar" id="userbar" hidden>
-      <span id="whoName"></span>
-      <button type="button" id="logout">退出</button>
     </div>
 
     <!-- 小镇：两张底图淡入淡出；熊是独立透明层；仓库门就是仓库那块热区 -->
@@ -60,6 +55,12 @@
         aria-hidden="true"
         draggable="false"
       />
+    </button>
+
+    <!-- 退出：与日历入口同一套做法——小镇之后的独立按钮，自己声明 no-drag -->
+    <button class="user-exit" id="userExit" type="button" aria-label="退出登录" title="退出登录" hidden>
+      <span class="user-exit__name" id="whoName"></span>
+      <span class="user-exit__label">退出</span>
     </button>
 
     <!-- 纸页：唯一滚动区 -->
@@ -186,6 +187,6 @@
     </div>
 
     <script src="/web/desktop-shell.js?v=1" type="module"></script>
-    <script src="/web/page.js?v=44" type="module"></script>
+    <script src="/web/page.js?v=46" type="module"></script>
   </body>
 </html>
