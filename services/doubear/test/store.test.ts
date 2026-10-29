@@ -118,6 +118,32 @@ test('相纸：日期、八个完整字符、独立宽高和双胶带跨重启�
   } finally { reopened.close(); await rm(root, { recursive: true, force: true }); }
 });
 
+test('日历元数据：旧 days 表自动补列，旧卡仍可读写', async () => {
+  const { root, db, day } = await fresh();
+  const doc = await day.ensureDay(new Date(2026, 9, 19));
+  await day.ensureCard(doc.id, { summary: '旧卡', carry: '' });
+  const file = db.file;
+  db.close();
+  const legacy = new DatabaseSync(file);
+  for (const key of ['calendar_note_ai', 'calendar_note_manual', 'calendar_icon']) {
+    legacy.exec(`ALTER TABLE days DROP COLUMN ${key}`);
+  }
+  legacy.close();
+  const migrated = new DouBearStore(root);
+  try {
+    const row = migrated.getDay('u-test', doc.id)!;
+    assert.equal(row.summary, '旧卡');
+    assert.equal(row.calendar_note_ai, null);
+    assert.equal(row.calendar_note_manual, null);
+    assert.equal(row.calendar_icon, null);
+    migrated.setCalendarMeta('u-test', doc.id, { noteManual: '补上的短记', icon: 'journal' });
+    assert.equal(migrated.getDay('u-test', doc.id)!.calendar_note_manual, '补上的短记');
+  } finally {
+    migrated.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('相纸：旧表自动补列且旧照片和原稿不变', async () => {
   const { root, db, day } = await fresh();
   const doc = await day.ensureDay(new Date(2026, 9, 19));

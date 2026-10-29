@@ -1,5 +1,6 @@
 // DouBear 入口：先看登录状态；没登录只显示注册 / 登录，登录后再接上五态 / 书写 / 摆图。
-import { createState } from './state.js?v=33';
+import { createCalendar } from './calendar.js?v=7';
+import { createState } from './state.js?v=35';
 import { createWrite } from './write.js?v=28';
 import { createPhotos } from './photos.js?v=34';
 
@@ -27,6 +28,7 @@ const els = {
   history: $('history'),
   historyBody: $('historyBody'),
   historyClose: $('historyClose'),
+  calendarEntry: $('calendarEntry'),
   status: $('status'),
   dropHint: $('dropHint'),
   auth: $('auth'),
@@ -92,6 +94,7 @@ function showAuth(hasUsers) {
   els.town.hidden = true;
   els.paper.hidden = true;
   els.userbar.hidden = true;
+  els.calendarEntry.hidden = true;
   document.body.dataset.state = 'logged_out';
   els.authHint.textContent = hasUsers ? '登录后继续写今天的日记' : '第一次来，先给自己起个名字';
   setAuthMode('login');
@@ -137,9 +140,11 @@ function startApp(user) {
   els.town.hidden = false;
   els.paper.hidden = false;
   els.userbar.hidden = false;
+  els.calendarEntry.hidden = false;
   els.whoName.textContent = user.name;
   document.body.dataset.state = 'loading';
 
+  app.calendar = createCalendar(app);
   app.state = createState(app);
   app.write = createWrite(app);
   app.photos = createPhotos(app);
@@ -316,6 +321,8 @@ function startApp(user) {
       void app.photos.flush().catch(() => {});
     }
     if (e.key === 'Escape') {
+      if (app.calendar?.isOpen()) app.calendar.close();
+      else window.doubearDesktop?.closeCalendar?.();
       app.state.hideHistory();
       app.photos.hidePhotoUi();
       app.write.hideMenu();

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>日历日格 · 视觉样例</title>
+<style>
+@font-face{font-family:WenKai;src:url('/assets/fonts/LXGWWenKaiLite-Regular.ttf')}
+*{box-sizing:border-box}body{margin:0;padding:32px;background:#f4f1e9;color:#3f403b;font-family:WenKai,'Microsoft YaHei',sans-serif}main{max-width:920px;margin:auto;background:#fff;border-radius:14px;padding:28px 32px}h1{font-size:22px;font-weight:400;margin:0 0 8px}p{font-size:14px;color:#777b72;margin:0 0 22px}.examples{display:flex;flex-wrap:wrap;gap:24px}.example{width:174px}.caption{font-size:13px;margin:0 0 9px;color:#656a60}.paper{height:130px;display:flex;align-items:center;justify-content:center;background:#faf9f5;border-radius:8px}.cell{width:76px;height:90px;background:white;border:1px solid #dedfd9;position:relative;padding:4px;color:#40423f}.date{font-size:16px;line-height:22px;display:inline-block;position:relative;z-index:1;min-width:22px;text-align:center}.date svg{position:absolute;width:26px;height:26px;left:-2px;top:-2px;overflow:visible;z-index:-1}.today{font-size:11px;line-height:1;color:#3e9657;margin-left:2px;display:inline-block;transform:rotate(-4deg);white-space:nowrap}.note{position:absolute;left:2px;right:2px;top:31px;bottom:5px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}.journal{width:18px;height:19px;background-image:url('/assets/art/calendar-v1/icons/journal.png');background-size:54.66px 50px;background-position:-18.66px -16.35px;background-repeat:no-repeat}.words{text-align:center;color:#454943;font-size:12px;line-height:1.22;overflow-wrap:anywhere}.hint{margin-top:24px;color:#8b8e88;font-size:12px}.icon-note{font-size:12px;line-height:1.7;color:#777b72;margin:22px 0 0}.circle{fill:none;stroke:#45a85e;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</head><body><main>
+<h1>日历日格 · 视觉样例</h1>
+<p>以下是隔离示意，按宽约 76 px 的日格展示；日期与文字都是真实文字。</p>
+<div class="examples">
+<div class="example"><div class="caption">普通归档</div><div class="paper"><div class="cell"><span class="date">21</span><div class="note"><span class="journal"></span><span class="words">整理笔记</span></div></div></div></div>
+<div class="example"><div class="caption">今日 · 空日</div><div class="paper"><div class="cell"><span class="date"><svg viewBox="0 0 26 26" aria-hidden="true"><path class="circle" d="M21.4 6.8 C18.8 2.4 11.2 1.6 6.5 4.8 C2.9 7.2 2 13.1 4.1 17.5 C6.5 22.3 13.1 23.6 18.2 21.3 C22.2 19.5 23.5 13.8 22 9.6"/><path class="circle" opacity=".5" stroke-width=".7" d="M5.1 16.6 C7.3 20.8 12.1 22.1 16.5 21.2"/></svg>27</span><span class="today">今日</span></div></div></div>
+<div class="example"><div class="caption">今日 · 已归档</div><div class="paper"><div class="cell"><span class="date"><svg viewBox="0 0 26 26" aria-hidden="true"><path class="circle" d="M21.4 6.8 C18.8 2.4 11.2 1.6 6.5 4.8 C2.9 7.2 2 13.1 4.1 17.5 C6.5 22.3 13.1 23.6 18.2 21.3 C22.2 19.5 23.5 13.8 22 9.6"/><path class="circle" opacity=".5" stroke-width=".7" d="M5.1 16.6 C7.3 20.8 12.1 22.1 16.5 21.2"/></svg>27</span><span class="today">今日</span><div class="note"><span class="journal"></span><span class="words">读完一章</span></div></div></div></div>
+<div class="example"><div class="caption">较长短记 · 两行</div><div class="paper"><div class="cell"><span class="date">28</span><div class="note"><span class="journal"></span><span class="words">整理相纸<br>和票根</span></div></div></div></div>
+</div>
+<p class="icon-note">图标暂用现有的通用日记图标；其余图标与编辑方式等待设计确认。绿色笔圈为矢量手绘示意，“今日”使用项目已有字体。</p>
+<p class="hint">仅用于美术样例，不会读取或写入日记，也还不能设置内容。</p>
+</main></body></html>

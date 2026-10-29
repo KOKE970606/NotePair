@@ -6,6 +6,12 @@ const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
 const { normalizeSize, nextSize, sizePx, anchoredPosition } = require('./pet-size.cjs');
 const { workspaceOptions, registerWorkspaceControls, workspaceErrorPage } = require('./workspace-window.cjs');
+const {
+  calendarWindowSize,
+  calendarBounds,
+  calendarWindowOptions,
+  registerCalendarControls,
+} = require('./calendar-window.cjs');
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
 const PET_BASE = 180;
@@ -13,15 +19,17 @@ let petScale = 75;
 let petPx = sizePx(75);
 
 function readConfig() {
+  const envUrl = typeof process.env.DOUBEAR_SERVER_URL === 'string' && /^https?:\/\//.test(process.env.DOUBEAR_SERVER_URL)
+    ? process.env.DOUBEAR_SERVER_URL
+    : '';
   try {
     const raw = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-    if (typeof raw.serverUrl === 'string' && /^https?:\/\//.test(raw.serverUrl)) return raw;
+    const serverUrl = envUrl || raw.serverUrl;
+    if (typeof serverUrl === 'string' && /^https?:\/\//.test(serverUrl)) return { ...raw, serverUrl };
   } catch {
     /* 没打包配置时退回本机 */
   }
-  if (typeof process.env.DOUBEAR_SERVER_URL === 'string' && /^https?:\/\//.test(process.env.DOUBEAR_SERVER_URL)) {
-    return { serverUrl: process.env.DOUBEAR_SERVER_URL };
-  }
+  if (envUrl) return { serverUrl: envUrl };
   return { serverUrl: 'http://127.0.0.1:6820' };
 }
 
@@ -47,6 +55,10 @@ function writeJson(file, value) {
 const config = readConfig();
 let petWin = null;
 let workWin = null;
+let calendarWin = null;
+let calendarOpenedAt = 0;
+let calendarFocusCloseTimer = null;
+let calendarRefocusTimer = null;
 let tray = null;
 let quitting = false;
 let updater = null;
@@ -114,6 +126,124 @@ function createPet() {
   });
 }
 
+function calendarUrl() {
+  return `${config.serverUrl.replace(/\/+$/, '')}/calendar-window`;
+}
+
+function syncCalendarBounds() {
+  if (!calendarWin || calendarWin.isDestroyed()) return;
+  if (!workWin || workWin.isDestroyed() || !workWin.isVisible() || workWin.isMinimized()) return;
+  const area = screen.getDisplayMatching(workWin.getBounds()).workArea;
+  const size = calendarWindowSize(area);
+  calendarWin.setBounds(calendarBounds(area, workWin.getBounds(), size));
+}
+
+function cancelCalendarFocusClose() {
+  if (calendarFocusCloseTimer) {
+    clearTimeout(calendarFocusCloseTimer);
+    calendarFocusCloseTimer = null;
+  }
+}
+
+function cancelCalendarRefocus() {
+  if (calendarRefocusTimer) {
+    clearTimeout(calendarRefocusTimer);
+    calendarRefocusTimer = null;
+  }
+}
+
+function closeCalendar({ focusPaper = false } = {}) {
+  cancelCalendarFocusClose();
+  cancelCalendarRefocus();
+  const win = calendarWin;
+  calendarWin = null;
+  calendarOpenedAt = 0;
+  if (win && !win.isDestroyed()) win.destroy();
+  if (focusPaper && workWin && !workWin.isDestroyed() && workWin.isVisible() && !workWin.isMinimized()) {
+    workWin.focus();
+  }
+}
+
+/**
+ * 点一下信纸（不拖动）算“点本子外”，收起日历；
+ * 按着信纸拖动时 move/will-move 会取消这个延迟，日历继续跟随。
+ */
+function scheduleCalendarFocusClose() {
+  cancelCalendarFocusClose();
+  calendarFocusCloseTimer = setTimeout(() => {
+    calendarFocusCloseTimer = null;
+    if (!calendarWin || calendarWin.isDestroyed()) return;
+    if (workWin && !workWin.isDestroyed() && workWin.isFocused() && !calendarWin.isFocused()) {
+      closeCalendar({ focusPaper: false });
+    }
+  }, 350);
+}
+
+function openCalendar() {
+  if (!workWin || workWin.isDestroyed() || !workWin.isVisible() || workWin.isMinimized()) return;
+  cancelCalendarRefocus();
+  if (calendarWin && !calendarWin.isDestroyed()) {
+    syncCalendarBounds();
+    calendarWin.show();
+    calendarWin.focus();
+    return;
+  }
+
+  const area = screen.getDisplayMatching(workWin.getBounds()).workArea;
+  const size = calendarWindowSize(area);
+  const bounds = calendarBounds(area, workWin.getBounds(), size);
+  calendarWin = new BrowserWindow({
+    ...calendarWindowOptions(path.join(__dirname, 'calendar-preload.cjs')),
+    ...bounds,
+  });
+  calendarWin.setMenuBarVisibility(false);
+  calendarWin.setAlwaysOnTop(true, 'floating');
+  calendarWin.loadURL(calendarUrl());
+
+  calendarWin.once('ready-to-show', () => {
+    if (!calendarWin || calendarWin.isDestroyed()) return;
+    cancelCalendarFocusClose();
+    cancelCalendarRefocus();
+    syncCalendarBounds();
+    calendarOpenedAt = Date.now();
+    calendarWin.show();
+    calendarWin.focus();
+    setTimeout(() => {
+      if (calendarWin && !calendarWin.isDestroyed() && !calendarWin.isFocused()) calendarWin.focus();
+    }, 140);
+  });
+
+  calendarWin.on('focus', () => cancelCalendarFocusClose());
+
+  // 主进程也接 Esc，避免焦点在缩放/卡片子区域时漏掉。
+  calendarWin.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') {
+      event.preventDefault();
+      closeCalendar({ focusPaper: true });
+    }
+  });
+
+  // 点到桌面/别的窗口：立即收起。点到信纸：先等 350ms，
+  // 若信纸开始移动（拖动）就取消收起，让日历跟随。
+  calendarWin.on('blur', () => {
+    if (Date.now() - calendarOpenedAt < 250) return;
+    if (!calendarWin || calendarWin.isDestroyed() || calendarWin.isFocused()) return;
+    if (workWin && !workWin.isDestroyed() && workWin.isFocused()) {
+      cancelCalendarRefocus();
+      scheduleCalendarFocusClose();
+    } else closeCalendar({ focusPaper: false });
+  });
+
+  calendarWin.webContents.on('did-fail-load', (_event, _code, _desc, url, isMainFrame) => {
+    if (isMainFrame && url && !url.startsWith('data:')) closeCalendar({ focusPaper: true });
+  });
+
+  calendarWin.on('closed', () => {
+    calendarWin = null;
+  });
+  syncCalendarBounds();
+}
+
 function showWork(show) {
   if (workWin && !workWin.isDestroyed()) {
     const next = show === undefined ? !workWin.isVisible() : show;
@@ -122,6 +252,7 @@ function showWork(show) {
       workWin.focus();
       if (updater) void updater.checkNow();
     } else {
+      closeCalendar();
       workWin.hide();
     }
     return;
@@ -143,14 +274,41 @@ function showWork(show) {
   workWin.webContents.once('did-finish-load', () => {
     if (updater) void updater.checkNow();
   });
+
+  // 日历浮层跟随信纸；拖动开始就取消“点外收起”，最小化/隐藏/关闭时一起收起。
+  workWin.on('move', () => {
+    cancelCalendarFocusClose();
+    syncCalendarBounds();
+    // 拖动结束后把焦点还给日历；否则下一次点信纸不会产生 blur，无法点外关闭。
+    cancelCalendarRefocus();
+    calendarRefocusTimer = setTimeout(() => {
+      calendarRefocusTimer = null;
+      if (calendarWin && !calendarWin.isDestroyed() && workWin && !workWin.isDestroyed() && workWin.isFocused()) {
+        calendarWin.focus();
+      }
+    }, 280);
+  });
+  workWin.on('will-move', () => {
+    cancelCalendarFocusClose();
+    cancelCalendarRefocus();
+  });
+  workWin.on('resize', () => {
+    cancelCalendarFocusClose();
+    syncCalendarBounds();
+  });
+  workWin.on('minimize', () => closeCalendar());
+  workWin.on('hide', () => closeCalendar());
+
   // 关掉窗口只隐藏，桌宠还在；退出程序才真的关。
   workWin.on('close', (event) => {
+    closeCalendar();
     if (!quitting) {
       event.preventDefault();
       workWin.hide();
     }
   });
   workWin.on('closed', () => {
+    closeCalendar();
     workWin = null;
   });
 }
@@ -172,12 +330,19 @@ function createTray() {
 
 function quitApp() {
   quitting = true;
+  closeCalendar();
   savePetPosition();
   app.quit();
 }
 
 ipcMain.on('pet:toggle', () => showWork());
 registerWorkspaceControls(ipcMain, () => workWin);
+registerCalendarControls(ipcMain, {
+  getWorkWindow: () => workWin,
+  getCalendarWindow: () => calendarWin,
+  open: openCalendar,
+  close: closeCalendar,
+});
 ipcMain.on('pet:open', () => showWork(true));
 ipcMain.on('pet:quit', () => quitApp());
 
@@ -235,10 +400,13 @@ ipcMain.on('pet:drag-end', () => {
 
 app.on('before-quit', () => {
   quitting = true;
+  closeCalendar();
   savePetPosition();
 });
 
 app.whenReady().then(async () => {
+  screen.on('display-metrics-changed', () => syncCalendarBounds());
+  screen.on('display-removed', () => closeCalendar());
   // 只连主机，绕过系统代理，局域网地址才打得开
   try {
     await session.defaultSession.setProxy({ mode: 'direct' });
@@ -254,6 +422,7 @@ app.whenReady().then(async () => {
     getWorkWindow: () => workWin,
     quitForUpdate: () => {
       quitting = true;
+      closeCalendar();
       savePetPosition();
       app.quit();
     },

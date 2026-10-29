@@ -1,0 +1,53 @@
+{
+  "note": "candidate colors, subject to visual approval",
+  "months": {
+    "1": {
+      "color": "#D34343",
+      "contrast_on_white": 4.51
+    },
+    "2": {
+      "color": "#3378B6",
+      "contrast_on_white": 4.66
+    },
+    "3": {
+      "color": "#438B50",
+      "contrast_on_white": 4.16
+    },
+    "4": {
+      "color": "#805AA5",
+      "contrast_on_white": 5.35
+    },
+    "5": {
+      "color": "#17877A",
+      "contrast_on_white": 4.39
+    },
+    "6": {
+      "color": "#C45B20",
+      "contrast_on_white": 4.32
+    },
+    "7": {
+      "color": "#C4486F",
+      "contrast_on_white": 4.66
+    },
+    "8": {
+      "color": "#94710A",
+      "contrast_on_white": 4.54
+    },
+    "9": {
+      "color": "#287FA5",
+      "contrast_on_white": 4.5
+    },
+    "10": {
+      "color": "#39854D",
+      "contrast_on_white": 4.53
+    },
+    "11": {
+      "color": "#5B65AC",
+      "contrast_on_white": 5.38
+    },
+    "12": {
+      "color": "#B24F62",
+      "contrast_on_white": 5.01
+    }
+  }
+}

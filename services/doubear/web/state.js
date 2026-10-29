@@ -288,7 +288,8 @@ export function createState(app) {
     return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
 
-  els.barn.addEventListener('click', () => void openHistory());
+  // 历史阅读入口改为小镇上方的日历本；仓库建筑保留，点它同样打开日历。
+  els.barn.addEventListener('click', () => void app.calendar?.open());
   els.historyClose.addEventListener('click', () => {
     els.history.hidden = true;
   });

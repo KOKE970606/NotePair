@@ -1,0 +1,58 @@
+PASS 默认内容区 568 宽
+PASS 入口在小镇上方可见
+PASS 入口排除窗口拖动热区
+SHOT 00-entry-568.png 568x894
+PASS 纸页滚动后入口不动
+PASS 测试用长纸页确实滚动了
+PASS 开关日历不改变日记状态
+PASS 开关日历保留纸页滚动位置
+PASS 点击入口打开本子
+PASS 弹层焦点在本子内
+PASS 默认当前年月 2026-10
+PASS 2026-10 为五行
+PASS 2026-10 六天归档、一天待整理
+PASS 今天有独立状态且今天未归档
+PASS 默认窗口内容区 568x894
+PASS 10 由两张 alpha 数字组合
+PASS 10 的数字不重叠且底边对齐
+SHOT 01-default-568-oct.png 568x894
+PASS 归档日打开现有整理卡
+PASS 真实卡不冒充演示卡
+SHOT 04-real-card-568.png 568x894
+PASS 返回月历保留所选年月
+PASS 点击本子外关闭
+PASS 关闭后焦点回到入口
+PASS 点击本子内空白不关闭
+PASS Esc 关闭本子
+PASS Esc 后焦点回到入口
+PASS 点击空日不打开卡片、不关闭本子
+PASS 空日不生成记录、不切换会话
+PASS 进入隔离演示模式并明确标注
+PASS 2026-08 六行月份
+SHOT 03-six-row-2026-08-568.png 568x894
+PASS 演示日打开隔离演示卡
+SHOT 05-demo-card-568.png 568x894
+PASS 演示卡返回后仍是八月六行
+SHOT 06-demo-return-568.png 568x894
+PASS 空月无归档日且仍排六行
+SHOT 08-empty-2026-11-568.png 568x894
+PASS 10 月数字为笔画素材且底边对齐
+SHOT 07-month-10-568.png 568x894
+PASS 11 月数字为笔画素材且底边对齐
+SHOT 07-month-11-568.png 568x894
+PASS 12 月数字为笔画素材且底边对齐
+SHOT 07-month-12-568.png 568x894
+PASS 11 的两位数字不拥挤
+PASS 12 的两位数字不拥挤
+PASS 年份前进到 2027
+PASS 12 月跨到次年 1 月
+PASS 2027-02 四行且无 29 日
+PASS 2028-02 有 29 日
+PASS 最小宽 420 内容区生效
+PASS 420 宽七列不横向滚动
+PASS 420 宽右侧月签在窗口内
+PASS 420 宽六行月份仍完整
+SHOT 09-six-row-2026-08-420.png 420x700
+SHOT 02-min-420-oct.png 420x700
+PASS 页面无 JS 异常
+pass=45 fail=0

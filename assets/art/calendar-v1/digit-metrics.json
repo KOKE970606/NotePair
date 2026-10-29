@@ -1,0 +1,240 @@
+{
+  "version": 1,
+  "alpha_threshold": 32,
+  "bounds_convention": "x/y inclusive, right/bottom exclusive",
+  "recommended_baseline": "visible bottom edge; visual adjustment may be needed",
+  "reference_height_px": 64,
+  "pair_gap_px": 5,
+  "digits": {
+    "0": {
+      "file": "digits/0.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 170,
+        "y": 214,
+        "width": 710,
+        "height": 1135
+      },
+      "baseline_y": 1349,
+      "width_at_64px": 40.04,
+      "advance_at_64px": 45.04,
+      "alpha_intermediate_fraction": 0.253,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "1": {
+      "file": "digits/1.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 319,
+        "y": 330,
+        "width": 400,
+        "height": 950
+      },
+      "baseline_y": 1280,
+      "width_at_64px": 26.95,
+      "advance_at_64px": 31.95,
+      "alpha_intermediate_fraction": 0.17,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "2": {
+      "file": "digits/2.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 155,
+        "y": 255,
+        "width": 723,
+        "height": 1051
+      },
+      "baseline_y": 1306,
+      "width_at_64px": 44.03,
+      "advance_at_64px": 49.03,
+      "alpha_intermediate_fraction": 0.277,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "3": {
+      "file": "digits/3.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 172,
+        "y": 214,
+        "width": 721,
+        "height": 1129
+      },
+      "baseline_y": 1343,
+      "width_at_64px": 40.87,
+      "advance_at_64px": 45.87,
+      "alpha_intermediate_fraction": 0.223,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "4": {
+      "file": "digits/4.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 114,
+        "y": 207,
+        "width": 797,
+        "height": 1130
+      },
+      "baseline_y": 1337,
+      "width_at_64px": 45.14,
+      "advance_at_64px": 50.14,
+      "alpha_intermediate_fraction": 0.214,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "5": {
+      "file": "digits/5.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 151,
+        "y": 285,
+        "width": 749,
+        "height": 1006
+      },
+      "baseline_y": 1291,
+      "width_at_64px": 47.65,
+      "advance_at_64px": 52.65,
+      "alpha_intermediate_fraction": 0.276,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "6": {
+      "file": "digits/6.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 165,
+        "y": 208,
+        "width": 694,
+        "height": 1174
+      },
+      "baseline_y": 1382,
+      "width_at_64px": 37.83,
+      "advance_at_64px": 42.83,
+      "alpha_intermediate_fraction": 0.289,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "7": {
+      "file": "digits/7.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 174,
+        "y": 230,
+        "width": 680,
+        "height": 1132
+      },
+      "baseline_y": 1362,
+      "width_at_64px": 38.45,
+      "advance_at_64px": 43.45,
+      "alpha_intermediate_fraction": 0.238,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "8": {
+      "file": "digits/8.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 183,
+        "y": 214,
+        "width": 663,
+        "height": 1137
+      },
+      "baseline_y": 1351,
+      "width_at_64px": 37.32,
+      "advance_at_64px": 42.32,
+      "alpha_intermediate_fraction": 0.269,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "9": {
+      "file": "digits/9.png",
+      "canvas": {
+        "width": 1024,
+        "height": 1536
+      },
+      "visible_bounds": {
+        "x": 197,
+        "y": 245,
+        "width": 636,
+        "height": 1113
+      },
+      "baseline_y": 1358,
+      "width_at_64px": 36.57,
+      "advance_at_64px": 41.57,
+      "alpha_intermediate_fraction": 0.197,
+      "corner_alpha": [
+        0,
+        0,
+        0,
+        1
+      ]
+    }
+  }
+}

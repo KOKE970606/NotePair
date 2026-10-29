@@ -156,9 +156,34 @@ function historyList(userId: string) {
   return db.listCards(userId).map((r) => ({ date: r.date, version: r.version, label: label(parseDate(r.date)) }));
 }
 
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const CALENDAR_ICONS = new Set(['journal']);
+const CALENDAR_NOTE_MAX = 8;
+const CALENDAR_GRAPHEMES = new Intl.Segmenter('zh', { granularity: 'grapheme' });
+const calendarLength = (value: string) =>
+  Array.from(CALENDAR_GRAPHEMES.segment(value), (part) => part.segment).length;
+
+function calendarNoteOf(row: { calendar_note_manual: string | null; calendar_note_ai: string | null }) {
+  const manual = row.calendar_note_manual?.trim() || null;
+  const ai = row.calendar_note_ai?.trim() || null;
+  return manual ?? ai;
+}
+
+function calendarIconOf(row: { calendar_icon: string | null }, note: string | null) {
+  return row.calendar_icon || (note ? 'journal' : null);
+}
+
+/** 月历范围用半开区间 [YYYY-MM-01, 下月 01)，按本地日期口径。 */
+function monthBounds(year: number, month: number) {
+  const from = `${year}-${pad2(month)}-01`;
+  const to = month === 12 ? `${year + 1}-01-01` : `${year}-${pad2(month + 1)}-01`;
+  return { from, to };
+}
+
 function historyCard(userId: string, date: string) {
   const row = db.getDay(userId, date);
   if (!row || row.card_version === 0) return null;
+  const calendarNote = calendarNoteOf(row);
   return {
     date,
     label: label(parseDate(date)),
@@ -174,6 +199,11 @@ function historyCard(userId: string, date: string) {
       }
     })(),
     title: CARD_TITLE,
+    calendarNote,
+    calendarNoteManual: row.calendar_note_manual?.trim() || null,
+    calendarNoteAi: row.calendar_note_ai?.trim() || null,
+    calendarIcon: calendarIconOf(row, calendarNote),
+    calendarIconManual: row.calendar_icon || null,
   };
 }
 
@@ -193,6 +223,7 @@ const server = createServer(async (req, res) => {
   try {
     if (p === '/' || p === '/index.html') return await sendFile(res, WEB, 'index.html');
     if (p === '/admin' || p === '/admin/') return await sendFile(res, WEB, 'admin.html');
+    if (p === '/calendar-window' || p === '/calendar-window/') return await sendFile(res, WEB, 'calendar-window.html');
     if (p.startsWith('/web/')) return await sendFile(res, WEB, p.slice('/web/'.length));
     if (p.startsWith('/assets/')) return await sendFile(res, ASSETS, p.slice('/assets/'.length));
 
@@ -327,6 +358,81 @@ const server = createServer(async (req, res) => {
       if (p === '/api/history/card' && req.method === 'GET') {
         const card = historyCard(user.id, url.searchParams.get('date') ?? '');
         return card ? json(res, 200, card) : json(res, 404, { error: '没有这一天的卡片' });
+      }
+
+      // 月历只读：当前用户 + 年月范围，不受 /api/history 最近 60 张限制。
+      if (p === '/api/history/month' && req.method === 'GET') {
+        const yearRaw = url.searchParams.get('year') ?? '';
+        const monthRaw = url.searchParams.get('month') ?? '';
+        if (!/^\d{4}$/.test(yearRaw) || !/^\d{1,2}$/.test(monthRaw)) {
+          return json(res, 400, { error: '年月格式不对' });
+        }
+        const year = Number(yearRaw);
+        const month = Number(monthRaw);
+        if (year < 1900 || year > 2100) return json(res, 400, { error: '年份超出范围' });
+        if (month < 1 || month > 12) return json(res, 400, { error: '月份超出范围' });
+        const { from, to } = monthBounds(year, month);
+        const items = db.listCalendarMonth(user.id, from, to).map((r) => {
+          const archived = r.version > 0;
+          const note = calendarNoteOf(r);
+          return {
+            date: r.date,
+            status: archived ? 'archived' : 'pending',
+            version: archived ? r.version : 0,
+            note,
+            icon: archived ? calendarIconOf(r, note) : null,
+          };
+        });
+        return json(res, 200, {
+          year,
+          month,
+          from,
+          to,
+          source: 'month-range',
+          complete: true,
+          items,
+        });
+      }
+
+      // 日历图标/短记：只改当前用户的已归档卡；人工值单独保存，重归档不写这里。
+      if (p === '/api/history/calendar-meta' && req.method === 'POST') {
+        const body = await readBody(req);
+        const date = typeof body.date === 'string' ? body.date : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json(res, 400, { error: '日期格式不对' });
+        const row = db.getDay(user.id, date);
+        if (!row || row.card_version === 0) return json(res, 404, { error: '没有这一天的归档卡' });
+        if (body.note !== undefined && body.note !== null && typeof body.note !== 'string') {
+          return json(res, 400, { error: '短记格式不对' });
+        }
+        const rawNote = typeof body.note === 'string' ? body.note : '';
+        if (/[\r\n]/.test(rawNote)) return json(res, 400, { error: '短记不能换行' });
+        const note = rawNote.trim();
+        if (calendarLength(note) > CALENDAR_NOTE_MAX) {
+          return json(res, 400, { error: `短记最多 ${CALENDAR_NOTE_MAX} 个字` });
+        }
+        const iconRaw = typeof body.icon === 'string' ? body.icon.trim() : '';
+        if (iconRaw && !CALENDAR_ICONS.has(iconRaw)) return json(res, 400, { error: '图标不可用' });
+
+        db.setCalendarMeta(user.id, date, { noteManual: note || null, icon: iconRaw || null });
+        const updated = db.getDay(user.id, date)!;
+        const effectiveNote = calendarNoteOf(updated);
+        const effectiveIcon = calendarIconOf(updated, effectiveNote);
+        await log.append('calendar.meta', {
+          date,
+          user: user.id,
+          noteLength: note ? calendarLength(note) : 0,
+          icon: iconRaw || null,
+        });
+        return json(res, 200, {
+          ok: true,
+          date,
+          calendarNote: effectiveNote,
+          calendarNoteManual: updated.calendar_note_manual?.trim() || null,
+          calendarNoteAi: updated.calendar_note_ai?.trim() || null,
+          calendarIcon: effectiveIcon,
+          calendarIconManual: updated.calendar_icon || null,
+          noteSource: note ? 'manual' : updated.calendar_note_ai ? 'ai' : 'none',
+        });
       }
 
       if (p === '/api/image' && req.method === 'POST') {

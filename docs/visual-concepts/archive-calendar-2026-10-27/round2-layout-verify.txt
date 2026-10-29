@@ -1,0 +1,32 @@
+PASS 新入口 64×56 点击区、60×48 可见图
+PASS 1× 透明资源已加载
+PASS srcset 含 2×/3×
+PASS 入口仍排除拖动区
+SHOT round2-00-entry-568.png 568x894
+PASS 568 本子横向比例
+PASS 568 网格宽度给足
+PASS 568 日期字号 14px
+PASS 568 12 个月签在书内
+PASS 568 无横向滚动
+PASS 真实旧卡中性占位不重复图标
+PASS 日期格无按钮默认深色上/左边框
+SHOT round2-01-default-568.png 568x894
+PASS 568 六行演示有短记与图标
+PASS 短记最多两行且可读
+SHOT round2-02-six-row-568.png 568x894
+PASS 卡片阅读仍可用
+SHOT round2-05-card-568.png 568x894
+PASS 返回仍保留八月六行
+PASS 外部点击关闭仍可用
+PASS 420 七列无横向滚动
+PASS 420 12 个月签在书内
+PASS 420 本子仍在窗口内
+SHOT round2-03-default-420.png 420x700
+PASS 420 六行与两行短记仍可读
+SHOT round2-04-six-row-420.png 420x700
+PASS 420 日期格同样无深色上/左边框
+PASS 420 外部点击关闭仍可用
+PASS DPR 2 选择 2× 入口资源
+PASS DPR 3 选择 3× 入口资源
+PASS 页面无 JS 异常
+pass=25 fail=0

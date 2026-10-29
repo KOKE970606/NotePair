@@ -1,0 +1,28 @@
+initial {"month":"十月","rows":"5","count":"7 天归档 · 1 天待整理","today":"2026-10-27","todayArchived":true,"todayLabel":"今日","ring":true,"todayNote":"整理相纸和票根啦","icon":true,"viewport":{"w":700,"h":520}}
+PASS 700 今日已归档 + 今日环/今日文字
+PASS 今日 8 字短记 + 放大的手绘图标
+SHOT round4-01-calendar-700.png
+PASS 旧卡打开且显示未设置
+SHOT round4-02-old-card-700.png
+PASS 卡片内编辑面板打开，只有一个图标选项
+SHOT round4-03-edit-panel-700.png
+PASS 9 字输入保留不截断，明确报错并禁用保存
+SHOT round4-04-too-long-700.png
+PASS 8 字可保存
+PASS 保存成功后卡片显示短记与保存反馈
+SHOT round4-05-saved-card-700.png
+PASS 返回月历后日格显示图标与短记
+SHOT round4-06-month-saved-700.png
+PASS 刷新后保存的短记仍在
+PASS 保存失败保留输入并提示
+SHOT round4-07-save-fail-700.png
+PASS 今日未归档仍有今日环/文字，日格为空
+SHOT round4-08-today-empty-700.png
+PASS 700 六行月份完整
+SHOT round4-09-six-row-700.png
+PASS 窄窗实际内容宽度 396
+PASS 窄窗今日未归档标记仍完整
+SHOT round4-10-narrow-today-empty.png
+PASS 窄窗六行七列不横向滚动
+SHOT round4-11-narrow-six-row.png
+pass=15 fail=0

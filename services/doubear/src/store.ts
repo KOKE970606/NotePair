@@ -13,6 +13,9 @@ export type DayRow = {
   summary: string | null;
   carry: string | null;
   structure: string | null;
+  calendar_note_ai: string | null;
+  calendar_note_manual: string | null;
+  calendar_icon: string | null;
   card_version: number;
   opened: number;
 };
@@ -54,6 +57,9 @@ CREATE TABLE IF NOT EXISTS days (
   summary TEXT,
   carry TEXT,
   structure TEXT,
+  calendar_note_ai TEXT,
+  calendar_note_manual TEXT,
+  calendar_icon TEXT,
   card_version INTEGER NOT NULL DEFAULT 0,
   opened INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -125,8 +131,13 @@ export class DouBearStore {
 
   private migrate(): void {
     // 结构列是后加的：旧卡没有 structure，开场退回原来的 carry。
-    if (!this.columns('days').has('structure')) {
-      this.db.exec('ALTER TABLE days ADD COLUMN structure TEXT');
+    for (const [name, definition] of Object.entries({
+      structure: 'TEXT',
+      calendar_note_ai: 'TEXT',
+      calendar_note_manual: 'TEXT',
+      calendar_icon: 'TEXT',
+    })) {
+      if (!this.columns('days').has(name)) this.db.exec(`ALTER TABLE days ADD COLUMN ${name} ${definition}`);
     }
 
     // 老库：days.date 是主键，没有 user_id。整体重建，旧行归到 user_id=''。
@@ -317,6 +328,23 @@ export class DouBearStore {
     return { created: row.card_version === 0, version };
   }
 
+  /**
+   * 日历元数据只写人工值；AI 短记另存 calendar_note_ai。
+   * 空字符串统一存 null，表示没有人工覆盖，而不是空内容覆盖。
+   */
+  setCalendarMeta(
+    userId: string,
+    date: string,
+    meta: { noteManual: string | null; icon: string | null },
+  ): void {
+    this.ensureDay(userId, date);
+    this.db
+      .prepare(
+        'UPDATE days SET calendar_note_manual = ?, calendar_icon = ?, updated_at = ? WHERE user_id = ? AND date = ?',
+      )
+      .run(meta.noteManual, meta.icon, this.now(), userId, date);
+  }
+
   listCards(
     userId: string,
     limit = 60,
@@ -332,6 +360,45 @@ export class DouBearStore {
       summary: string;
       carry: string;
       structure: string | null;
+    }>;
+  }
+
+  /**
+   * 月历只读查询：按当前用户 + 半开日期区间 [from, to) 取日格状态。
+   * 不复用 listCards 的最近 60 张上限，避免早期月份被截掉。
+   * 只返回日期、版本和状态，不把原稿或总结带出月历接口。
+   */
+  listCalendarMonth(
+    userId: string,
+    from: string,
+    to: string,
+  ): Array<{
+    date: string;
+    version: number;
+    phase: Phase;
+    has_draft: number;
+    calendar_note_ai: string | null;
+    calendar_note_manual: string | null;
+    calendar_icon: string | null;
+  }> {
+    return this.db
+      .prepare(
+        `SELECT date, card_version AS version, phase,
+                CASE WHEN length(trim(draft)) > 0 THEN 1 ELSE 0 END AS has_draft,
+                calendar_note_ai, calendar_note_manual, calendar_icon
+         FROM days
+         WHERE user_id = ? AND date >= ? AND date < ?
+           AND (card_version > 0 OR length(trim(draft)) > 0)
+         ORDER BY date ASC`,
+      )
+      .all(userId, from, to) as Array<{
+      date: string;
+      version: number;
+      phase: Phase;
+      has_draft: number;
+      calendar_note_ai: string | null;
+      calendar_note_manual: string | null;
+      calendar_icon: string | null;
     }>;
   }
 

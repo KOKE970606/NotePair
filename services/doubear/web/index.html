@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>豆豆小镇 · 今天</title>
     <link rel="preload" href="/assets/fonts/LXGWWenKaiLite-Regular.ttf" as="font" type="font/ttf" crossorigin />
-    <link rel="stylesheet" href="/web/page.css?v=38" />
+    <link rel="stylesheet" href="/web/page.css?v=43" />
   </head>
   <body data-state="loading">
     <!-- 整页一条竖栏：小镇在上，纸页在下；窗口更大时四周留白 -->
@@ -48,6 +48,20 @@
       </div>
     </header>
 
+    <!-- 小镇上方固定日历入口：不跟随纸页滚动；排除窗口拖动热区 -->
+    <button class="calendar-entry" id="calendarEntry" type="button" aria-label="打开归档日历" title="归档日历" aria-haspopup="dialog" aria-expanded="false" hidden>
+      <img
+        class="calendar-entry__art"
+        src="/assets/art/calendar-v1/calendar-entry-small-1x.png"
+        srcset="/assets/art/calendar-v1/calendar-entry-small-1x.png 1x, /assets/art/calendar-v1/calendar-entry-small-2x.png 2x, /assets/art/calendar-v1/calendar-entry-small-3x.png 3x"
+        width="60"
+        height="48"
+        alt=""
+        aria-hidden="true"
+        draggable="false"
+      />
+    </button>
+
     <!-- 纸页：唯一滚动区 -->
     <main id="paper">
       <div id="sheet">
@@ -86,6 +100,43 @@
 
     <div id="status" role="status" aria-live="polite"></div>
     <div id="dropHint" hidden>松手，图片放进纸页</div>
+    </div>
+
+    <!-- 归档日历本：白底、书脊、七列日期、右侧 1–12 月签；无 X，点本子外关闭 -->
+    <div class="calendar" id="calendar" hidden>
+      <section class="calendar-book" id="calendarBook" role="dialog" aria-modal="true" aria-label="归档日历" tabindex="-1">
+        <span class="calendar-book__spine" aria-hidden="true"></span>
+        <div class="calendar-spread" id="calendarSpread">
+          <div class="calendar-month">
+            <div class="calendar-year">
+              <button class="calendar-year__btn" id="calendarPrevYear" type="button" aria-label="上一年">‹</button>
+              <span class="calendar-year__num" id="calendarYear">2026</span>
+              <button class="calendar-year__btn" id="calendarNextYear" type="button" aria-label="下一年">›</button>
+            </div>
+            <div class="calendar-digits" id="calendarDigits" aria-hidden="true"></div>
+            <p class="calendar-month__name">
+              <span id="calendarMonthName">十月</span>
+              <span class="calendar-month__en" id="calendarMonthEn">October</span>
+            </p>
+            <p class="calendar-month__count" id="calendarCount"></p>
+            <p class="calendar-demo-badge" id="calendarDemoBadge" hidden>演示数据 · 不读写真实日记</p>
+          </div>
+          <div class="calendar-grid-wrap">
+            <div class="calendar-weekdays" id="calendarWeekdays"></div>
+            <div class="calendar-scroll" id="calendarScroll">
+              <div class="calendar-grid" id="calendarGrid"></div>
+              <p class="calendar-error" id="calendarError" hidden></p>
+            </div>
+          </div>
+          <nav class="calendar-tabs" id="calendarTabs" aria-label="月份"></nav>
+          <div class="calendar-footer">
+            <span class="calendar-hint">点外关闭 · Esc</span>
+            <span class="calendar-source" id="calendarSource">只读</span>
+            <button class="calendar-demo-toggle" id="calendarDemoToggle" type="button">演示数据</button>
+          </div>
+        </div>
+        <article class="calendar-card" id="calendarCard" hidden></article>
+      </section>
     </div>
 
     <!-- 相纸右键菜单：换框、胶带、下载原图，用完收起 -->
@@ -135,6 +186,6 @@
     </div>
 
     <script src="/web/desktop-shell.js?v=1" type="module"></script>
-    <script src="/web/page.js?v=36" type="module"></script>
+    <script src="/web/page.js?v=44" type="module"></script>
   </body>
 </html>

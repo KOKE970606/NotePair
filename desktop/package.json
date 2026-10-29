@@ -25,6 +25,8 @@
                                 "preload.cjs",
                                 "workspace-preload.cjs",
                                 "workspace-window.cjs",
+                                "calendar-window.cjs",
+                                "calendar-preload.cjs",
                                 "updater.cjs",
                                 "pet.html",
                                 "pet.css",

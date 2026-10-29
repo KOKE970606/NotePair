@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>归档日历</title>
+    <link rel="stylesheet" href="/web/page.css?v=43" />
+    <link rel="stylesheet" href="/web/calendar-window.css?v=4" />
+  </head>
+  <body class="calendar-window-body">
+    <button id="calendarEntry" type="button" hidden aria-hidden="true"></button>
+
+    <div class="calendar calendar--window" id="calendar" hidden>
+      <section class="calendar-book" id="calendarBook" role="dialog" aria-modal="true" aria-label="归档日历" tabindex="-1">
+        <span class="calendar-book__spine" aria-hidden="true"></span>
+        <div class="calendar-spread" id="calendarSpread">
+          <div class="calendar-month">
+            <div class="calendar-year">
+              <button class="calendar-year__btn" id="calendarPrevYear" type="button" aria-label="上一年">‹</button>
+              <span class="calendar-year__num" id="calendarYear">2026</span>
+              <button class="calendar-year__btn" id="calendarNextYear" type="button" aria-label="下一年">›</button>
+            </div>
+            <div class="calendar-digits" id="calendarDigits" aria-hidden="true"></div>
+            <p class="calendar-month__name">
+              <span id="calendarMonthName">十月</span>
+              <span class="calendar-month__en" id="calendarMonthEn">October</span>
+            </p>
+            <p class="calendar-month__count" id="calendarCount"></p>
+            <p class="calendar-demo-badge" id="calendarDemoBadge" hidden>演示数据 · 不读写真实日记</p>
+          </div>
+          <div class="calendar-grid-wrap">
+            <div class="calendar-weekdays" id="calendarWeekdays"></div>
+            <div class="calendar-scroll" id="calendarScroll">
+              <div class="calendar-grid" id="calendarGrid"></div>
+              <p class="calendar-error" id="calendarError" hidden></p>
+            </div>
+          </div>
+          <nav class="calendar-tabs" id="calendarTabs" aria-label="月份"></nav>
+          <div class="calendar-footer">
+            <span class="calendar-hint">点外关闭 · Esc</span>
+            <span class="calendar-source" id="calendarSource">只读</span>
+            <button class="calendar-demo-toggle" id="calendarDemoToggle" type="button">演示数据</button>
+          </div>
+        </div>
+        <article class="calendar-card" id="calendarCard" hidden></article>
+      </section>
+    </div>
+
+    <script src="/web/calendar-window.js?v=4" type="module"></script>
+  </body>
+</html>

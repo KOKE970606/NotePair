@@ -1,0 +1,62 @@
+归档日历第二轮：新入口与布局调整 · 验收记录
+日期：2026-10-27
+环境：Windows，Electron 38，实际 desktop/workspace-window.cjs + workspace-preload.cjs；
+      隔离服务 127.0.0.1:6838，隔离测试账号 alice，测试数据根在验收后清理；
+      截图用 --disable-gpu 的测试启动参数，仅为透明窗口 CDP 截图稳定。
+
+一、新入口
+- 采用 assets/art/calendar-v1/calendar-entry-small-candidate.png。
+- 可见边界 (198,140)–(1254,979)，右下不含；按 48px 可见高度等比缩放。
+- 新导出 1×/2×/3× 透明 RGBA：
+  - calendar-entry-small-1x.png 60×48
+  - calendar-entry-small-2x.png 121×96
+  - calendar-entry-small-3x.png 181×144
+  四角 alpha=0，alpha 范围 0–255；预览 previews/entry-small-exports.png。
+- index.html 用 srcset 1x/2x/3x；Electron DPR2/DPR3 选择 2×/3× 资源，DPR1 用 1×。
+- 点击区保持 64×56，入口 no-drag；旧 calendar-entry.png 原样保留。
+
+二、布局
+- 568×894：本子 544×462（横向），网格 381×406，日格约 54.3px，日期字号 14px。
+- 420×700：本子 400×528，网格 353×401，日格约 50.3px，日期字号 13.5px，短记 10.5px。
+- 右侧 12 个月签 32px 宽；两种宽度下均在书内，无横向滚动。
+- 月份统计缩短为“6 天归档 · 1 天待整理”；脚注缩为“点外关闭 · Esc / 只读 / 演示数据”。
+- 真实旧卡无短记：显示“已归档”中性占位，不再重复蓝色图标；演示短记仍用 journal 图标 + 最多两行。
+- 演示短记示例扩到 7 字（如“河边散步遇到猫”），420 宽仍为完整两行，不出现截断省略号。
+
+三、日期格深色折线根因与修复
+- 根因：归档日使用 <button class="calendar-day">，旧 CSS 只设置 border-right / border-bottom，
+  没有清除浏览器按钮默认的 border（上/左），所以出现粗黑上边和左边。
+- 修复：.calendar-day 统一 border: 0，再只加右/下 1px 浅灰线；同时 appearance: none、
+  box-sizing: border-box、outline: 0。键盘焦点仍用 month-color 的 focus-visible 轮廓。
+- 计算样式复核：568 与 420 下所有日格 border-top-width / border-left-width 均为 0；
+  截图无深色折线。
+
+四、测试结果
+- Electron 布局与交互：25 项通过 / 0 失败，无页面 JS 异常。
+  - 入口 64×56、1× 加载、srcset、no-drag
+  - 568/420 本子比例、网格宽度、日期字号、12 月签、无横向滚动
+  - 真实中性占位、无重复图标、日期格无深色上/左边框
+  - 六行演示、两行短记、图标、卡片阅读与返回、外部点击关闭（568/420）
+  - DPR2/DPR3 选择 2×/3× 资源
+- 服务测试：31/31（未改查询/存储逻辑，仅回归）。
+- 原生拖动：小镇空白拖动窗口位移 26,17；从入口拖动窗口位移 0,0（no-drag）。
+- 完整原始输出见 round2-layout-verify.txt。
+
+五、截图
+- round2-00-entry-568.png：新入口 568×894
+- round2-01-default-568.png：568×894 普通月（真实只读，中性占位）
+- round2-02-six-row-568.png：568×894 六行演示（含短记）
+- round2-03-default-420.png：420×700 普通月
+- round2-04-six-row-420.png：420×700 六行演示（含短记）
+- round2-05-card-568.png：568×894 卡片阅读
+- round2-06-before-after-568.png：调整前后 568 对照
+- round2-07-before-after-420.png：调整前后 420 对照
+- round2-08-four-up.png：568/420 × 普通/六行 四联图
+- assets/art/calendar-v1/previews/entry-small-exports.png：1×/2×/3× 入口资源预览
+
+六、未完成 / 限制
+- 本轮只接新入口与布局，不做 AI 短记生成、人工编辑、数据库迁移、新卡牌美术或月度插画。
+- 真实旧卡仍显示“已归档”中性占位；没有新增短记字段，不伪造 AI 内容。
+- 旧 /api/history 仍是最远 60 张；月历继续用 /api/history/month 范围查询。
+- 未重打安装包；安装版 exe 未复测。截图来自仓库 Electron 测试壳，使用 --disable-gpu。
+- 视觉、入口实际观感、月份色和书脊/侧签细节仍待用户与美术验收。
