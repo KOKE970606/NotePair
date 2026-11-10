@@ -1,6 +1,6 @@
 {
     "name":  "doubear-desktop",
-    "version":  "0.1.22",
+    "version":  "0.1.23",
     "private":  true,
     "description":  "豆豆小镇桌面程序：先起桌宠，双击打开工作区窗口",
     "main":  "main.cjs",
@@ -34,7 +34,17 @@
                                 "app-config.json",
                                 "assets/**",
                                 "install-update.ps1",
-                                "pet-size.cjs"
+                                "pet-size.cjs",
+                                "sticky-prototype.cjs",
+                                "sticky-prototype-preload.cjs",
+                                "sticky-prototype.html",
+                                "sticky-prototype.css",
+                                "sticky-prototype.js",
+                                "notes-m2.cjs",
+                                "notes-m2-preload.cjs",
+                                "notes-m2.html",
+                                "notes-m2.css",
+                                "notes-m2.js"
                             ],
                   "win":  {
                               "target":  [

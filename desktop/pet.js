@@ -1,41 +1,87 @@
-// 桌宠：拖动改位置（存进 userData）；双击显示 / 隐藏工作区。不在这里登录，也不写日记。
+// 单击选中后拖出贴；未选中拖动仍移动宠物；双击打开工作区。
 const pet = document.getElementById('pet');
+const hint = document.querySelector('.pet__hint');
+const cue = document.getElementById('noteCue');
+const newNote = document.getElementById('newNote');
 let down = null;
 let moved = false;
+let selected = false;
+let mode = 'diary';
+let noteDown = null;
+// 拉贴/拖出属于 M4；M2 正式模式只用窗口内的按钮新建，不暴露未接正式存储的手势。
+const noteMode = () => mode === 'm1';
 
-pet.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
-  down = { x: e.screenX, y: e.screenY };
+function setSelected(value) {
+  selected = value;
+  pet.classList.toggle('is-selected', value);
+  cue.hidden = !value || !noteMode();
+  hint.textContent = noteMode() ? '单击拿纸 · 双击打开' : '双击';
+  pet.title = noteMode() ? '单击出现小便利贴；拖动宠物移动位置；双击打开窗口' : '双击打开 / 收起工作区';
+  window.doubear?.select(value);
+}
+function setMode(value) {
+  mode = typeof value === 'string' ? value : value ? 'm1' : 'diary';
+  setSelected(false);
+}
+function updateSize() { if (!selected) document.documentElement.style.setProperty('--pet-size', `${innerWidth}px`); }
+updateSize();
+window.addEventListener('resize', updateSize);
+window.doubear?.mode().then(setMode);
+window.doubear?.onMode(setMode);
+window.doubear?.onCueSide(side => document.body.classList.toggle('cue-right', side === 'right'));
+
+pet.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  down = { x: event.screenX, y: event.screenY };
   moved = false;
+  try { pet.setPointerCapture(event.pointerId); } catch { /* 已捕获 */ }
+});
+pet.addEventListener('pointermove', event => {
+  if (!down || moved || Math.hypot(event.screenX - down.x, event.screenY - down.y) < 6) return;
+  moved = true;
+  setSelected(false);
   window.doubear?.dragStart();
-  try {
-    pet.setPointerCapture(e.pointerId);
-  } catch {
-    /* 捕获不到也能拖 */
-  }
 });
-
-pet.addEventListener('pointermove', (e) => {
-  if (!down) return;
-  if (Math.hypot(e.screenX - down.x, e.screenY - down.y) > 4) moved = true;
-});
-
-window.addEventListener('pointerup', () => {
+function finish(cancelled = false) {
   if (!down) return;
   down = null;
-  window.doubear?.dragEnd();
-});
-
-pet.addEventListener('dblclick', (e) => {
-  e.preventDefault();
   if (moved) {
-    moved = false;
-    return;
-  }
-  window.doubear?.toggle();
+    window.doubear?.dragEnd();
+    setSelected(false);
+  } else if (!cancelled && noteMode()) setSelected(true);
+}
+window.addEventListener('pointerup', () => finish());
+window.addEventListener('pointercancel', () => finish(true));
+pet.addEventListener('lostpointercapture', () => finish(true));
+pet.addEventListener('dblclick', event => {
+  event.preventDefault();
+  if (moved) { moved = false; return; }
+  setSelected(false); window.doubear?.toggle();
 });
+pet.addEventListener('contextmenu', event => { event.preventDefault(); setSelected(false); window.doubear?.menu(); });
+window.addEventListener('keydown', event => { if (event.key === 'Escape') setSelected(false); });
+window.addEventListener('blur', () => { if (!down && !noteDown) setSelected(false); });
 
-pet.addEventListener('contextmenu', (e) => {
-  e.preventDefault();
-  window.doubear?.menu();
+newNote.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  event.preventDefault(); event.stopPropagation();
+  noteDown = { x: event.screenX, y: event.screenY, started: false };
+  newNote.setPointerCapture(event.pointerId);
+});
+newNote.addEventListener('pointermove', event => {
+  if (!noteDown || noteDown.started || Math.hypot(event.screenX - noteDown.x, event.screenY - noteDown.y) < 5) return;
+  noteDown.started = true; window.doubear?.noteStart();
+});
+function finishNote() {
+  if (!noteDown) return;
+  const started = noteDown.started; noteDown = null;
+  if (started) { window.doubear?.noteEnd(); setSelected(false); }
+}
+newNote.addEventListener('pointerup', finishNote);
+newNote.addEventListener('pointercancel', finishNote);
+newNote.addEventListener('lostpointercapture', finishNote);
+newNote.addEventListener('keydown', event => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault(); window.doubear?.noteStart(); window.doubear?.noteEnd(); setSelected(false);
+  }
 });

@@ -6,6 +6,14 @@
     <link rel="stylesheet" href="pet.css" />
   </head>
   <body>
+    <aside class="note-cue" id="noteCue" hidden aria-label="拿一张便利贴">
+      <div class="note-cue__title">拿一张，随手记</div>
+      <div class="note-cue__row">
+        <div class="note-cue__paper" id="newNote" role="button" tabindex="0" aria-label="拖出一张便利贴" title="按住小便利贴拖出去；也可按回车拿一张"><span>＋</span></div>
+        <span class="note-cue__arrow" aria-hidden="true">⤴</span>
+      </div>
+      <div class="note-cue__hint">拖出小贴，松手就能写</div>
+    </aside>
     <div class="pet" id="pet" title="双击打开 / 收起工作区">
       <img src="assets/pet.png" alt="豆豆小镇" draggable="false" />
       <span class="pet__hint">双击</span>

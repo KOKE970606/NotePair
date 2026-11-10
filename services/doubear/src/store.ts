@@ -101,6 +101,43 @@ CREATE TABLE IF NOT EXISTS user_sessions (
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notes (
+  user_id TEXT NOT NULL,
+  note_id TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  format_version INTEGER NOT NULL DEFAULT 1,
+  content_rev INTEGER NOT NULL DEFAULT 1,
+  row_version INTEGER NOT NULL DEFAULT 1,
+  x REAL NOT NULL DEFAULT 60,
+  y REAL NOT NULL DEFAULT 60,
+  width INTEGER NOT NULL DEFAULT 300,
+  height INTEGER NOT NULL DEFAULT 270,
+  color TEXT NOT NULL DEFAULT '#fff0ad',
+  z INTEGER NOT NULL DEFAULT 0,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, note_id)
+);
+CREATE TABLE IF NOT EXISTS note_revisions (
+  user_id TEXT NOT NULL,
+  note_id TEXT NOT NULL,
+  rev INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  format_version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, note_id, rev)
+);
+CREATE TABLE IF NOT EXISTS note_ops (
+  user_id TEXT NOT NULL,
+  op_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  note_id TEXT NOT NULL,
+  response TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, op_id)
+);
 `;
 
 /**
@@ -172,6 +209,9 @@ export class DouBearStore {
       if (!this.columns('images').has(name)) this.db.exec(`ALTER TABLE images ADD COLUMN ${name} ${definition}`);
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_images_user_date ON images(user_id, date)');
+    // 便利贴：按用户＋工作日列出、按日期找有内容的日子。旧库补表即可，不动旧数据。
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_notes_user_date ON notes(user_id, work_date, deleted)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_note_revisions_user_note ON note_revisions(user_id, note_id, rev)');
   }
 
   private now(): string {

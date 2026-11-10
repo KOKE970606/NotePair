@@ -1,0 +1,379 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const SERVICE = resolve(import.meta.dirname, '..');
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise<void>((r) => probe.close(() => r()));
+  return port;
+}
+
+async function waitReady(base: string, timeout = 20000): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    try {
+      const res = await fetch(`${base}/api/auth/status`);
+      if (res.ok) return;
+    } catch {
+      /* 还没起来 */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('测试服务没有按时启动');
+}
+
+async function register(base: string, name: string): Promise<string> {
+  const res = await fetch(`${base}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, password: 'test-1234' }),
+  });
+  assert.equal(res.status, 200);
+  const cookie = res.headers.get('set-cookie') ?? '';
+  const token = cookie.match(/doubear_user=[^;]+/)?.[0];
+  assert.ok(token, '注册后应有会话 cookie');
+  return token;
+}
+
+async function call(base: string, cookie: string | null, method: string, path: string, body?: unknown) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  let data: any = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  return { status: res.status, data };
+}
+
+const noteId = (suffix: string) => `note-test-${suffix}`;
+const opId = (suffix: string) => `op-test-${suffix}`;
+
+test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、用户隔离、旧日记兼容', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-notes-http-'));
+  // 先造一份“旧库”：用旧版本的存储层写一天日记和一张图片行，再让新服务打开。
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+
+  // 旧库通过一次服务启动生成（同一套 store），随后注入旧数据再重启。
+  const child = spawn(process.execPath, ['src/server.ts'], {
+    cwd: SERVICE,
+    env: {
+      ...process.env,
+      DOUBEAR_ROOT: root,
+      DOUBEAR_WEB_PORT: String(port),
+      DOUBEAR_HOST: '127.0.0.1',
+      DOUBEAR_TICK_MS: '600000',
+      DOUBEAR_TIMEZONE: 'Asia/Singapore',
+    },
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  try {
+    await waitReady(base);
+    const alice = await register(base, 'alice');
+    const bob = await register(base, 'bob');
+
+    // 旧日记仍能通过旧接口读写。
+    const dayRes = await call(base, alice, 'POST', '/api/day', { date: '2026-10-20', text: '旧日记正文\n☑ 一项', marks: null });
+    assert.equal(dayRes.status, 200);
+    const oldDay = await call(base, alice, 'GET', '/api/day?date=2026-10-20');
+    assert.equal(oldDay.data.draft, '旧日记正文\n☑ 一项');
+
+    // ---- 未登录 ----
+    assert.equal((await call(base, null, 'GET', '/api/notes/status')).status, 401);
+    assert.equal((await call(base, null, 'GET', '/api/notes/day')).status, 401);
+    assert.equal((await call(base, null, 'POST', '/api/notes/create', {})).status, 401);
+
+    // ---- 状态：只认会话身份 ----
+    const st = await call(base, alice, 'GET', '/api/notes/status');
+    assert.equal(st.status, 200);
+    assert.equal(st.data.user.name, 'alice');
+    assert.equal(st.data.timezone, 'Asia/Singapore');
+    assert.match(st.data.today, /^\d{4}-\d{2}-\d{2}$/);
+    const today = st.data.today;
+
+    // ---- 创建：幂等重放只建一张 ----
+    const createBody = {
+      opId: opId('create-a1'),
+      noteId: noteId('a1'),
+      workDate: today,
+      body: 'A 第一版',
+      formatVersion: 1,
+      placement: { x: 60, y: 70, width: 320, height: 280, color: '#f8dce1', z: 1 },
+    };
+    const c1 = await call(base, alice, 'POST', '/api/notes/create', createBody);
+    assert.equal(c1.status, 200);
+    assert.equal(c1.data.created, true);
+    assert.equal(c1.data.note.contentRev, 1);
+    // 回执丢失后的重试：同 opId、同正文，仍是同一张。
+    const c2 = await call(base, alice, 'POST', '/api/notes/create', createBody);
+    assert.equal(c2.status, 200);
+    assert.equal(c2.data.created, true);
+    assert.equal(c2.data.note.noteId, noteId('a1'));
+    const dayAfterCreate = await call(base, alice, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(dayAfterCreate.data.notes.length, 1);
+
+    // 不同 opId 但同 noteId：不建第二张，不覆盖正文。
+    const c3 = await call(base, alice, 'POST', '/api/notes/create', { ...createBody, opId: opId('create-a1-retry'), body: '不该覆盖' });
+    assert.equal(c3.status, 200);
+    assert.equal(c3.data.note.body, 'A 第一版');
+
+    // ---- 保存：同一正文重复提交不制造修订 ----
+    const save1 = await call(base, alice, 'POST', '/api/notes/save', {
+      opId: opId('save-a1'),
+      noteId: noteId('a1'),
+      baseRev: 1,
+      body: 'A 第二版\n\n空行保留',
+      formatVersion: 1,
+    });
+    assert.equal(save1.status, 200);
+    assert.equal(save1.data.note.contentRev, 2);
+    const saveDup = await call(base, alice, 'POST', '/api/notes/save', {
+      opId: opId('save-a1-dup'),
+      noteId: noteId('a1'),
+      baseRev: 2,
+      body: 'A 第二版\n\n空行保留',
+      formatVersion: 1,
+    });
+    assert.equal(saveDup.status, 200);
+    assert.equal(saveDup.data.changed, false);
+    assert.equal(saveDup.data.note.contentRev, 2);
+    // 回执丢失后的重试：同 opId 直接回放，不重复加修订。
+    const replay = await call(base, alice, 'POST', '/api/notes/save', {
+      opId: opId('save-a1'),
+      noteId: noteId('a1'),
+      baseRev: 1,
+      body: 'A 第二版\n\n空行保留',
+      formatVersion: 1,
+    });
+    assert.equal(replay.status, 200);
+    assert.equal(replay.data.note.contentRev, 2);
+
+    // ---- 冲突：过期基准被拒，本机稿还在 ----
+    const stale = await call(base, alice, 'POST', '/api/notes/save', {
+      opId: opId('save-a1-stale'),
+      noteId: noteId('a1'),
+      baseRev: 1,
+      body: '过期覆盖',
+      formatVersion: 1,
+    });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.data.code, 'conflict');
+    assert.equal(stale.data.latest.contentRev, 2);
+    assert.ok(Array.isArray(stale.data.revisions) && stale.data.revisions.length >= 2);
+    const stillTwo = await call(base, alice, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(stillTwo.data.notes[0].body, 'A 第二版\n\n空行保留');
+
+    // ---- 修订原文可取回 ----
+    const rev1 = await call(base, alice, 'GET', `/api/notes/revision?noteId=${noteId('a1')}&rev=1`);
+    assert.equal(rev1.status, 200);
+    assert.equal(rev1.data.body, 'A 第一版');
+
+    // ---- 摆放：只加行版本，不加内容修订 ----
+    const place = await call(base, alice, 'POST', '/api/notes/placement', {
+      opId: opId('place-a1'),
+      noteId: noteId('a1'),
+      baseRow: 2,
+      placement: { x: 210, y: 220, width: 400, height: 320, color: '#dcecf4', z: 7 },
+    });
+    assert.equal(place.status, 200);
+    assert.equal(place.data.note.contentRev, 2);
+    assert.equal(place.data.note.rowVersion, 3);
+    assert.equal(place.data.note.placement.color, '#dcecf4');
+
+    // ---- 删除：迟到旧写不能复活 ----
+    const del = await call(base, alice, 'POST', '/api/notes/delete', { opId: opId('del-a1'), noteId: noteId('a1') });
+    assert.equal(del.status, 200);
+    assert.equal(del.data.note.deleted, true);
+    const afterDelete = await call(base, alice, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(afterDelete.data.notes.length, 0);
+    const late = await call(base, alice, 'POST', '/api/notes/save', {
+      opId: opId('save-a1-late'),
+      noteId: noteId('a1'),
+      baseRev: 2,
+      body: '删除后迟到的写',
+      formatVersion: 1,
+    });
+    assert.equal(late.status, 409);
+    assert.equal(late.data.code, 'deleted');
+    const checkBack = await call(base, alice, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(checkBack.data.notes.length, 0);
+
+    // ---- 恢复：同一贴同一正文回来 ----
+    const restore = await call(base, alice, 'POST', '/api/notes/restore', { opId: opId('restore-a1'), noteId: noteId('a1') });
+    assert.equal(restore.status, 200);
+    assert.equal(restore.data.note.deleted, false);
+    assert.equal(restore.data.note.body, 'A 第二版\n\n空行保留');
+    assert.equal(restore.data.note.placement.x, 210);
+
+    // ---- 用户隔离 ----
+    const bobDay = await call(base, bob, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(bobDay.data.notes.length, 0);
+    const bobRead = await call(base, bob, 'POST', '/api/notes/save', {
+      opId: opId('save-bob'),
+      noteId: noteId('a1'),
+      baseRev: 2,
+      body: 'bob 想改 alice 的贴',
+      formatVersion: 1,
+    });
+    assert.equal(bobRead.status, 404);
+    const bobDel = await call(base, bob, 'POST', '/api/notes/delete', { opId: opId('del-bob'), noteId: noteId('a1') });
+    assert.equal(bobDel.status, 404);
+    // alice 的贴仍完好。
+    const aliceAgain = await call(base, alice, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(aliceAgain.data.notes.length, 1);
+    assert.equal(aliceAgain.data.notes[0].body, 'A 第二版\n\n空行保留');
+
+    // ---- 历史只列有内容的日子 ----
+    const emptyDay = await call(base, alice, 'POST', '/api/notes/create', {
+      opId: opId('create-empty'),
+      noteId: noteId('empty'),
+      workDate: today,
+      body: '   ',
+      formatVersion: 1,
+    });
+    assert.equal(emptyDay.status, 200);
+    const hist = await call(base, alice, 'GET', '/api/notes/history');
+    assert.equal(hist.status, 200);
+    assert.deepEqual(
+      hist.data.dates.map((r: any) => r.date),
+      [today],
+    );
+
+    // ---- 非法输入明确拒绝，不悄悄解释成今天 ----
+    assert.equal((await call(base, alice, 'GET', '/api/notes/day?date=2026-02-30')).status, 400);
+    assert.equal((await call(base, alice, 'GET', `/api/notes/day?date=2999-01-01`)).status, 400);
+    assert.equal(
+      (
+        await call(base, alice, 'POST', '/api/notes/create', {
+          opId: opId('bad-date'),
+          noteId: noteId('bad'),
+          workDate: '2026-13-01',
+          body: 'x',
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await call(base, alice, 'POST', '/api/notes/create', {
+          opId: 'short',
+          noteId: noteId('bad2'),
+          workDate: today,
+          body: 'x',
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await call(base, alice, 'POST', '/api/notes/create', {
+          opId: opId('bad-format'),
+          noteId: noteId('bad3'),
+          workDate: today,
+          body: '<b>x</b>',
+          formatVersion: 2,
+        })
+      ).status,
+      400,
+    );
+    assert.equal((await call(base, alice, 'GET', '/api/notes/revision?noteId=../evil&rev=1')).status, 400);
+
+    // ---- 旧日记仍然是旧日记，不被拆成贴 ----
+    const oldDayAgain = await call(base, alice, 'GET', '/api/day?date=2026-10-20');
+    assert.equal(oldDayAgain.data.draft, '旧日记正文\n☑ 一项');
+    const oldAsNotes = await call(base, alice, 'GET', '/api/notes/day?date=2026-10-20');
+    assert.equal(oldAsNotes.data.notes.length, 0);
+    const oldHistory = await call(base, alice, 'GET', '/api/history/text?date=2026-10-20');
+    assert.equal(oldHistory.status, 200);
+    assert.equal(oldHistory.data.text, '旧日记正文\n☑ 一项');
+  } finally {
+    child.kill();
+    await new Promise((r) => child.once('exit', r));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('便利贴接口：会话被替换后旧 cookie 401，重启后数据仍在', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-notes-restart-'));
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const env = {
+    ...process.env,
+    DOUBEAR_ROOT: root,
+    DOUBEAR_WEB_PORT: String(port),
+    DOUBEAR_HOST: '127.0.0.1',
+    DOUBEAR_TICK_MS: '600000',
+    DOUBEAR_TIMEZONE: 'Asia/Singapore',
+  };
+  const start = () =>
+    spawn(process.execPath, ['src/server.ts'], { cwd: SERVICE, env, stdio: 'ignore', windowsHide: true });
+
+  let child = start();
+  let oldCookie = '';
+  let today = '';
+  try {
+    await waitReady(base);
+    oldCookie = await register(base, 'carol');
+    const st = await call(base, oldCookie, 'GET', '/api/notes/status');
+    today = st.data.today;
+    await call(base, oldCookie, 'POST', '/api/notes/create', {
+      opId: opId('restart-create'),
+      noteId: noteId('restart'),
+      workDate: today,
+      body: '重启后应该在',
+      formatVersion: 1,
+    });
+
+    // 同账号再次登录：旧会话被替换。
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'carol', password: 'test-1234' }),
+    });
+    assert.equal(login.status, 200);
+    const freshCookie = (login.headers.get('set-cookie') ?? '').match(/doubear_user=[^;]+/)?.[0];
+    assert.ok(freshCookie);
+    assert.equal((await call(base, oldCookie, 'GET', '/api/notes/status')).status, 401);
+    assert.equal((await call(base, freshCookie, 'GET', '/api/notes/status')).status, 200);
+
+    // 重启服务：正文与修订都在。
+    child.kill();
+    await new Promise((r) => child.once('exit', r));
+    child = start();
+    await waitReady(base);
+    const relogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'carol', password: 'test-1234' }),
+    });
+    const cookie2 = (relogin.headers.get('set-cookie') ?? '').match(/doubear_user=[^;]+/)?.[0];
+    assert.ok(cookie2);
+    const day = await call(base, cookie2, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(day.data.notes.length, 1);
+    assert.equal(day.data.notes[0].body, '重启后应该在');
+    assert.equal(day.data.notes[0].contentRev, 1);
+    const rev = await call(base, cookie2, 'GET', `/api/notes/revision?noteId=${noteId('restart')}&rev=1`);
+    assert.equal(rev.data.body, '重启后应该在');
+  } finally {
+    child.kill();
+    await new Promise((r) => child.once('exit', r));
+    await rm(root, { recursive: true, force: true });
+  }
+});

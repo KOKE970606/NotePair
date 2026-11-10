@@ -7,6 +7,7 @@ import { defaultRoot, loadConfig } from './config.ts';
 import { CARD_TITLE, dateKey, DayService } from './day.ts';
 import { DouBearStore } from './store.ts';
 import { EventLog } from './events.ts';
+import { createNotesApi, NoteStore } from './notes.ts';
 import { SessionResolver, SessionStore } from './state.ts';
 import { SessionService } from './session.ts';
 import { Clockout } from './clockout.ts';
@@ -40,6 +41,12 @@ const log = new EventLog(root);
 const db = new DouBearStore(root);
 const model = createModelRuntime({ root });
 const admin = createAdmin({ root });
+// 便利贴：日界按明确的 IANA 时区（首版 Asia/Singapore，可用环境变量改），不跟随主机本地时区。
+const notes = createNotesApi({
+  store: new NoteStore(db.db),
+  log,
+  timezone: process.env.DOUBEAR_TIMEZONE || 'Asia/Singapore',
+});
 
 type UserServices = { day: DayService; session: SessionService; resolver: SessionResolver };
 const servicesByUser = new Map<string, UserServices>();
@@ -298,6 +305,13 @@ const server = createServer(async (req, res) => {
       const user = requireUser(req, res);
       if (!user) return;
       const { day, session } = servicesFor(user.id);
+
+      // 便利贴：正式文字记录闭环。身份只认 doubear_user 会话，不读请求体自报用户。
+      if (p === '/api/notes/status' || p.startsWith('/api/notes/')) {
+        const body = req.method === 'POST' ? await readBody(req) : {};
+        const r = await notes.handle({ method: req.method ?? 'GET', path: p, query: url.searchParams, body, user });
+        return json(res, r.status, r.body);
+      }
 
       if (p === '/api/day' && req.method === 'GET') {
         return json(res, 200, await stateOf(user.id, parseDate(url.searchParams.get('date'))));

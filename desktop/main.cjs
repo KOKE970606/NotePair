@@ -6,6 +6,8 @@ const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
 const { normalizeSize, nextSize, sizePx, anchoredPosition } = require('./pet-size.cjs');
 const { workspaceOptions, registerWorkspaceControls, workspaceErrorPage } = require('./workspace-window.cjs');
+const { createStickyPrototype } = require('./sticky-prototype.cjs');
+const { createNotesDesktop } = require('./notes-m2.cjs');
 const {
   calendarWindowSize,
   calendarBounds,
@@ -14,6 +16,11 @@ const {
 } = require('./calendar-window.cjs');
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
+// 本地验证使用独立目录与实例锁，避免碰正在使用的安装版。
+if (!app.isPackaged && process.env.DOUBEAR_TEST_USER_DATA) {
+  fs.mkdirSync(process.env.DOUBEAR_TEST_USER_DATA, { recursive: true });
+  app.setPath('userData', process.env.DOUBEAR_TEST_USER_DATA);
+}
 const PET_BASE = 180;
 let petScale = 75;
 let petPx = sizePx(75);
@@ -53,6 +60,18 @@ function writeJson(file, value) {
 }
 
 const config = readConfig();
+
+/**
+ * 便利贴请求复用工作区的用户会话：cookie 只在主进程里读，页面拿不到，
+ * 也不写进本机恢复稿或日志。Main 进程的全局 fetch 不带 Electron cookie 罐，所以自己拼。
+ */
+async function sessionFetch(url, init = {}) {
+  const cookies = await session.defaultSession.cookies.get({ url });
+  const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+  const headers = { ...(init.headers || {}) };
+  if (cookieHeader) headers.Cookie = cookieHeader;
+  return fetch(url, { ...init, headers, redirect: 'manual' });
+}
 let petWin = null;
 let workWin = null;
 let calendarWin = null;
@@ -63,6 +82,26 @@ let tray = null;
 let quitting = false;
 let updater = null;
 let petDrag = null;
+let petExpanded = false;
+let petCueSide = 'left';
+let stickyPrototype = null;
+let notesDesktop = null;
+const prototypeModeFile = path.join(app.getPath('userData'), 'sticky-m1-mode.json');
+const notesModeFile = path.join(app.getPath('userData'), 'notes-m2-mode.json');
+/**
+ * 三种工作模式，数据和入口各自独立：
+ * - diary：原日记工作区（主机网页）
+ * - notes：M2 正式文字便利贴（写主机库）
+ * - m1：M1 交互样例（只写本机 sticky-m1.json）
+ */
+function readMode() {
+  if (process.argv.includes('--sticky-m1')) return 'm1';
+  if (process.argv.includes('--notes-m2')) return 'notes';
+  if (readJson(notesModeFile, {}).enabled === true) return 'notes';
+  if (readJson(prototypeModeFile, {}).enabled === true) return 'm1';
+  return 'diary';
+}
+let mode = readMode();
 
 const petStateFile = () => path.join(app.getPath('userData'), 'pet.json');
 
@@ -88,7 +127,9 @@ function petStartPosition(saved = readJson(petStateFile(), {})) {
 
 function savePetPosition() {
   if (!petWin || petWin.isDestroyed()) return;
-  const [x, y] = petWin.getPosition();
+  const bounds = petWin.getBounds();
+  const x = bounds.x + (petExpanded && petCueSide === 'left' ? bounds.width - petPx : 0);
+  const y = bounds.y + bounds.height - petPx;
   writeJson(petStateFile(), { x, y, size: petScale });
 }
 
@@ -245,6 +286,14 @@ function openCalendar() {
 }
 
 function showWork(show) {
+  if (mode === 'm1' && stickyPrototype) {
+    stickyPrototype.show(show === undefined ? !stickyPrototype.isVisible() : show);
+    return;
+  }
+  if (mode === 'notes' && notesDesktop) {
+    void notesDesktop.show(show === undefined ? !notesDesktop.isVisible() : show);
+    return;
+  }
   if (workWin && !workWin.isDestroyed()) {
     const next = show === undefined ? !workWin.isVisible() : show;
     if (next) {
@@ -322,20 +371,79 @@ function createTray() {
       { label: '打开工作区', click: () => showWork(true) },
       { label: '隐藏工作区', click: () => showWork(false) },
       { type: 'separator' },
+      { label: '便利贴（正式文字版）', type: 'checkbox', checked: mode === 'notes', click: () => setMode('notes') },
+      { label: '便利贴体验（M1）', type: 'checkbox', checked: mode === 'm1', click: () => setMode('m1') },
+      { label: '日记工作区', click: () => setMode('diary') },
+      { type: 'separator' },
       { label: '退出豆豆小镇', click: () => quitApp() },
     ]),
   );
   tray.on('double-click', () => showWork());
 }
 
+/**
+ * 切换工作模式。三个入口互斥：正式便利贴、M1 样例、旧日记各自的数据和窗口分开。
+ * 切走前先让当前模式把未提交内容可靠落盘，失败就不切。
+ */
+async function setMode(next) {
+  if (next === mode) {
+    showWork(true);
+    return;
+  }
+  if (mode === 'notes' && notesDesktop) {
+    const result = await notesDesktop.flush();
+    if (!result.ok) {
+      // 本机都没写成功时不能静默离开，先留在正式便利贴。
+      notesDesktop.show(true);
+      return;
+    }
+  }
+  const previous = mode;
+  mode = next;
+  writeJson(notesModeFile, { enabled: next === 'notes' });
+  writeJson(prototypeModeFile, { enabled: next === 'm1' });
+  closeCalendar();
+  if (previous === 'notes') notesDesktop?.stop();
+  if (previous === 'm1') stickyPrototype?.stop();
+  if (mode === 'm1' && previous !== 'm1') stickyPrototype?.show(true);
+  if (mode === 'diary' || mode === 'notes') {
+    if (workWin && !workWin.isDestroyed()) workWin.hide();
+  }
+  if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:mode', mode);
+  showWork(true);
+}
+function fromPet(event) {
+  return petWin && !petWin.isDestroyed() && event.sender === petWin.webContents && event.senderFrame === petWin.webContents.mainFrame;
+}
+function setPetExpanded(value) {
+  if (!petWin || petWin.isDestroyed() || petExpanded === value) return;
+  const old = petWin.getBounds();
+  const baseX = old.x + (petExpanded && petCueSide === 'left' ? old.width - petPx : 0);
+  const baseY = old.y + old.height - petPx;
+  const area = screen.getDisplayMatching({ x: baseX, y: baseY, width: petPx, height: petPx }).workArea;
+  if (value) petCueSide = baseX - 156 >= area.x ? 'left' : 'right';
+  petExpanded = value;
+  const width = value ? petPx + 156 : petPx;
+  const height = value ? Math.max(160, petPx) : petPx;
+  petWin.webContents.send('pet:cue-side', petCueSide);
+  petWin.setBounds({ x: baseX - (value && petCueSide === 'left' ? 156 : 0), y: Math.max(area.y, baseY + petPx - height), width, height });
+}
+
 function quitApp() {
   quitting = true;
   closeCalendar();
   savePetPosition();
-  app.quit();
+  const pending = notesDesktop ? notesDesktop.flush() : Promise.resolve({ ok: true });
+  // 退出前等可靠落盘：本机已暂存、主机离线也允许退出，重开后继续补传。
+  void pending.then(() => notesDesktop?.shutdown()).then(() => app.quit());
 }
 
-ipcMain.on('pet:toggle', () => showWork());
+// 桌宠只在正式便利贴模式下提供“拖出新贴”，M1 样例沿用原逻辑。
+ipcMain.on('pet:toggle', event => { if (fromPet(event)) showWork(mode === 'diary' ? undefined : true); });
+ipcMain.handle('pet:mode', event => (fromPet(event) ? mode : 'diary'));
+ipcMain.on('pet:note-start', event => { if (fromPet(event)) { if (mode === 'm1') stickyPrototype?.beginPetDrag(); } });
+ipcMain.on('pet:note-end', event => { if (fromPet(event)) stickyPrototype?.finishDrag(); });
+ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpanded(mode === 'm1' && value === true); });
 registerWorkspaceControls(ipcMain, () => workWin);
 registerCalendarControls(ipcMain, {
   getWorkWindow: () => workWin,
@@ -348,6 +456,8 @@ ipcMain.on('pet:quit', () => quitApp());
 
 function cyclePetSize() {
   if (!petWin || petWin.isDestroyed()) return;
+  setPetExpanded(false);
+  petWin.webContents.send('pet:mode', mode);
   const oldPx = petPx;
   const next = nextSize(petScale);
   const nextPx = sizePx(next);
@@ -364,6 +474,10 @@ function cyclePetSize() {
 ipcMain.on('pet:menu', () => {
   if (!petWin || petWin.isDestroyed()) return;
   const menu = Menu.buildFromTemplate([
+    { label: '便利贴（正式文字版）', type: 'checkbox', checked: mode === 'notes', click: () => void setMode('notes') },
+    { label: '便利贴体验（M1）', type: 'checkbox', checked: mode === 'm1', click: () => void setMode('m1') },
+    { label: '日记工作区', click: () => void setMode('diary') },
+    { type: 'separator' },
     { label: `大小：${petScale}% → ${nextSize(petScale)}%`, click: () => cyclePetSize() },
     { label: '关闭', click: () => quitApp() },
   ]);
@@ -398,10 +512,23 @@ ipcMain.on('pet:drag-end', () => {
   savePetPosition();
 });
 
-app.on('before-quit', () => {
-  quitting = true;
+let quitSettled = false;
+
+/** 退出前把所有待存状态收干净；本机写没完成就等它完成，等过了才真正退出。 */
+async function shutdownAll() {
+  if (quitSettled) return;
+  quitSettled = true;
+  if (notesDesktop) await notesDesktop.shutdown();
+  stickyPrototype?.shutdown();
   closeCalendar();
   savePetPosition();
+}
+
+app.on('before-quit', (event) => {
+  quitting = true;
+  if (quitSettled) return;
+  event.preventDefault();
+  void shutdownAll().then(() => app.quit());
 });
 
 app.whenReady().then(async () => {
@@ -413,21 +540,43 @@ app.whenReady().then(async () => {
   } catch {
     /* 设不了就按系统设置走 */
   }
+  stickyPrototype = createStickyPrototype({ BrowserWindow, ipcMain, screen, root: app.getPath('userData'), onExit: () => setMode('diary') });
+  notesDesktop = createNotesDesktop({
+    BrowserWindow,
+    ipcMain,
+    screen,
+    root: app.getPath('userData'),
+    serverUrl: config.serverUrl,
+    openDiary: () => setMode('diary'),
+    // 复用用户在工作区登录的 HttpOnly 会话：每次请求从 Electron cookie 罐读，
+    // 页面拿不到凭据，凭据也不写进本机恢复稿或日志。
+    fetchImpl: sessionFetch,
+  });
   createPet();
   createTray();
 
-  updater = createUpdater({
+  if (!process.argv.includes('--sticky-m1-test')) updater = createUpdater({
     serverUrl: config.serverUrl,
     pinnedCert: config.publisherCert || '',
     getWorkWindow: () => workWin,
-    quitForUpdate: () => {
+    // 更新器只问 workWin；正式便利贴窗口也要纳入保存协调。
+    prepareForUpdate: async () => {
+      if (!notesDesktop) return true;
+      const result = await notesDesktop.flush();
+      return result.ok;
+    },
+    quitForUpdate: async () => {
       quitting = true;
       closeCalendar();
       savePetPosition();
+      if (notesDesktop) await notesDesktop.shutdown();
       app.quit();
     },
   });
-  updater.start();
+  updater?.start();
+
+  // 开发联调用：直接进入正式便利贴模式并打开窗口，不改变正式启动行为。
+  if (process.argv.includes('--notes-m2-open')) void setMode('notes');
 });
 
 // 不因为关掉窗口就退出：桌宠和托盘还要在。

@@ -11,6 +11,10 @@ export type EventKind =
   | 'card.create'
   | 'card.update'
   | 'image.add'
+  | 'note.create'
+  | 'note.save'
+  | 'note.delete'
+  | 'note.restore'
   | 'error';
 
 /** 追加式事件日志，按天分文件；只追加，不改旧行。 */

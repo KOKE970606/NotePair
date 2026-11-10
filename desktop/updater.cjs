@@ -189,26 +189,34 @@ function createUpdater(opts) {
 
   /** 问页面：现在能不能退出安装。页面保存成功才回 true。 */
   function askReady() {
+    const extra = opts.prepareForUpdate;
     const win = getWorkWindow();
-    if (!win || win.isDestroyed()) return Promise.resolve(true);
-    if (win.webContents.isLoading()) return Promise.resolve(false);
-
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = (value) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        ipcMain.removeListener('update:ready', onReady);
-        resolve(value);
-      };
-      const onReady = (event, ok) => {
-        if (event.sender === win.webContents) finish(ok === true);
-      };
-      const timer = setTimeout(() => finish(false), 10_000);
-      ipcMain.on('update:ready', onReady);
-      win.webContents.send('update:before');
-    });
+    const fromWindow = !win || win.isDestroyed() || win.webContents.isLoading()
+      ? Promise.resolve(!win || win.isDestroyed())
+      : new Promise((resolve) => {
+          let done = false;
+          const finish = (value) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            ipcMain.removeListener('update:ready', onReady);
+            resolve(value);
+          };
+          const onReady = (event, ok) => {
+            if (event.sender === win.webContents) finish(ok === true);
+          };
+          const timer = setTimeout(() => finish(false), 10_000);
+          ipcMain.on('update:ready', onReady);
+          win.webContents.send('update:before');
+        });
+    const fromMain = typeof extra === 'function'
+      ? Promise.resolve()
+          .then(() => extra())
+          .then((ok) => ok !== false)
+          .catch(() => false)
+      : Promise.resolve(true);
+    // 两边都要保存成功：网页正文与正式便利贴窗口都要算进来。
+    return Promise.all([fromWindow, fromMain]).then(([a, b]) => a && b);
   }
 
   function launchInstaller(file) {

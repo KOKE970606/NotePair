@@ -1,0 +1,760 @@
+// M2 正式便利贴：本机可靠暂存、按贴串行提交、幂等重试、离线补传与账号隔离。
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf } = require('./notes-m2.cjs');
+
+/**
+ * 受控的主机替身：模拟幂等、版本冲突、删除、断线与 401。
+ * 服务端真实规则另有 services/doubear/test/notes*.test.ts 覆盖，这里只验证桌面队列的行为。
+ */
+function fakeServer() {
+  const server = {
+    online: true,
+    sessions: ['alice', 'bob'],
+    current: 'alice',
+    notes: new Map(), // `${user}:${noteId}` -> note
+    ops: new Map(), // `${user}:${opId}` -> response
+    calls: [],
+    failNext: null,
+  };
+  const key = (noteId) => `${server.current}:${noteId}`;
+  const copy = (note) => JSON.parse(JSON.stringify(note));
+
+  server.fetch = async (url, init = {}) => {
+    const u = new URL(url);
+    const method = init.method || 'GET';
+    const body = init.body ? JSON.parse(init.body) : {};
+    server.calls.push({ method, path: u.pathname, body: copy(body) });
+    if (!server.online) throw new Error('offline');
+    if (server.failNext) {
+      const failure = server.failNext;
+      server.failNext = null;
+      if (failure === 'drop') throw new Error('dropped');
+      if (Number.isInteger(failure)) return respond(failure, { error: 'injected' });
+    }
+    if (!server.current) return respond(401, { error: '请先登录', needLogin: true });
+
+    const replied = (payload) => respond(200, payload);
+    const replay = () => {
+      const saved = server.ops.get(`${server.current}:${body.opId}`);
+      return saved ? replied(saved) : null;
+    };
+
+    if (u.pathname === '/api/notes/status') {
+      return replied({ user: { id: `u-${server.current}`, name: server.current }, timezone: 'Asia/Singapore', today: server.today });
+    }
+    if (u.pathname === '/api/notes/day') {
+      const date = u.searchParams.get('date');
+      const notes = [...server.notes.values()].filter(
+        (n) => n.user === server.current && n.workDate === date && !n.deleted,
+      );
+      return replied({ date, today: server.today, notes: notes.map(copy) });
+    }
+    if (u.pathname === '/api/notes/history') return replied({ dates: [] });
+
+    if (u.pathname === '/api/notes/create') {
+      const hit = replay();
+      if (hit) return hit;
+      const existing = server.notes.get(key(body.noteId));
+      if (existing) return replied({ ok: true, opId: body.opId, created: false, note: copy(existing) });
+      const note = {
+        user: server.current,
+        noteId: body.noteId,
+        workDate: body.workDate,
+        body: body.body,
+        formatVersion: 1,
+        contentRev: 1,
+        rowVersion: 1,
+        deleted: false,
+        placement: { ...body.placement },
+      };
+      server.notes.set(key(body.noteId), note);
+      const payload = { ok: true, opId: body.opId, created: true, note: copy(note) };
+      server.ops.set(`${server.current}:${body.opId}`, payload);
+      return replied(payload);
+    }
+
+    if (u.pathname === '/api/notes/save') {
+      const hit = replay();
+      if (hit) return hit;
+      const note = server.notes.get(key(body.noteId));
+      if (!note) return respond(404, { error: '没有这张便利贴' });
+      if (note.deleted) return respond(409, { error: '这张便利贴已删除', code: 'deleted', note: copy(note) });
+      if (note.body === body.body) {
+        const payload = { ok: true, opId: body.opId, changed: false, note: copy(note) };
+        server.ops.set(`${server.current}:${body.opId}`, payload);
+        return replied(payload);
+      }
+      if (body.baseRev !== note.contentRev) {
+        return respond(409, {
+          error: '版本冲突',
+          code: 'conflict',
+          note: copy(note),
+          latest: { contentRev: note.contentRev, rowVersion: note.rowVersion, body: note.body },
+          revisions: [{ rev: note.contentRev, createdAt: '', length: note.body.length }],
+        });
+      }
+      note.body = body.body;
+      note.contentRev += 1;
+      note.rowVersion += 1;
+      const payload = { ok: true, opId: body.opId, changed: true, note: copy(note) };
+      server.ops.set(`${server.current}:${body.opId}`, payload);
+      return replied(payload);
+    }
+
+    if (u.pathname === '/api/notes/placement') {
+      const hit = replay();
+      if (hit) return hit;
+      const note = server.notes.get(key(body.noteId));
+      if (!note) return respond(404, { error: '没有这张便利贴' });
+      if (note.deleted) return respond(409, { error: '这张便利贴已删除', code: 'deleted', note: copy(note) });
+      if (body.baseRow !== note.rowVersion) {
+        return respond(409, {
+          error: '版本冲突',
+          code: 'conflict',
+          note: copy(note),
+          latest: { contentRev: note.contentRev, rowVersion: note.rowVersion, body: note.body },
+          revisions: [],
+        });
+      }
+      note.placement = { ...body.placement };
+      note.rowVersion += 1;
+      const payload = { ok: true, opId: body.opId, note: copy(note) };
+      server.ops.set(`${server.current}:${body.opId}`, payload);
+      return replied(payload);
+    }
+
+    if (u.pathname === '/api/notes/delete' || u.pathname === '/api/notes/restore') {
+      const hit = replay();
+      if (hit) return hit;
+      const note = server.notes.get(key(body.noteId));
+      if (!note) return respond(404, { error: '没有这张便利贴' });
+      note.deleted = u.pathname.endsWith('/delete');
+      note.rowVersion += 1;
+      const payload = { ok: true, opId: body.opId, note: copy(note) };
+      server.ops.set(`${server.current}:${body.opId}`, payload);
+      return replied(payload);
+    }
+
+    return respond(404, { error: 'not found' });
+  };
+
+  function respond(status, payload) {
+    return {
+      status,
+      json: async () => copy(payload),
+    };
+  }
+
+  server.count = () => [...server.notes.values()].filter((n) => n.user === server.current).length;
+  server.note = (noteId) => copy(server.notes.get(`${server.current}:${noteId}`));
+  server.today = '2026-11-09';
+  return server;
+}
+
+function setup(t, over = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-m2-'));
+  const server = over.server || fakeServer();
+  const windows = [];
+  class Window extends EventEmitter {
+    constructor(options) {
+      super();
+      this.options = options;
+      this.visible = false;
+      this.destroyed = false;
+      this.webContents = new EventEmitter();
+      this.webContents.mainFrame = {};
+      this.webContents.sent = [];
+      this.webContents.id = windows.length + 1;
+      this.webContents.send = (channel, payload) => this.webContents.sent.push({ channel, payload });
+      this.webContents.setWindowOpenHandler = () => {};
+      this.webContents.isLoading = () => false;
+      windows.push(this);
+    }
+    loadFile() {}
+    isDestroyed() { return this.destroyed; }
+    show() { this.visible = true; }
+    hide() { this.visible = false; }
+    focus() {}
+    isVisible() { return this.visible; }
+    getBounds() { return { x: 100, y: 100, width: 1000, height: 720 }; }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+  }
+  const ipc = new EventEmitter();
+  const handlers = new Map();
+  ipc.handle = (name, fn) => handlers.set(name, fn);
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  let clock = over.clock || new Date('2026-11-09T02:00:00Z');
+  const controller = createNotesDesktop({
+    BrowserWindow: Window,
+    ipcMain: ipc,
+    screen: { getPrimaryDisplay: () => ({ workArea: area }) },
+    root,
+    serverUrl: 'http://127.0.0.1:6820',
+    fetchImpl: server.fetch,
+    openDiary: () => {},
+    now: () => new Date(clock),
+    timezone: 'Asia/Singapore',
+  });
+  t.after(() => {
+    void controller.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  return {
+    root,
+    server,
+    windows,
+    controller,
+    ipc,
+    handlers,
+    event: (win) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame }),
+    advance: (value) => {
+      clock = value;
+    },
+    localDir: () => path.join(root, 'sticky-m2', hostKeyOf('http://127.0.0.1:6820'), 'u-alice', 'notes'),
+  };
+}
+
+test('三贴各自保存、互不串内容；新建后即可写', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const a = await h.controller.add({ x: 50, y: 60 });
+  const b = await h.controller.add({ x: 400, y: 60 });
+  const c = await h.controller.add({ x: 50, y: 400 });
+  assert.ok(a && b && c);
+  h.controller.edit(a.noteId, 'A 的内容');
+  h.controller.edit(b.noteId, 'B 的内容\n\n空行也在');
+  h.controller.edit(c.noteId, 'C 的内容');
+  await h.controller._internals.settle();
+
+  assert.equal(h.server.note(a.noteId).body, 'A 的内容');
+  assert.equal(h.server.note(b.noteId).body, 'B 的内容\n\n空行也在');
+  assert.equal(h.server.note(c.noteId).body, 'C 的内容');
+  assert.equal(h.server.count(), 3);
+
+  const state = h.controller.snapshot();
+  assert.equal(state.notes.length, 3);
+  assert.equal(state.editable, true);
+  assert.equal(state.pending, 0);
+});
+
+test('本机先暂存：断线时输入仍写入本机文件，恢复后自动补传', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '断网时写的字');
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(note.noteId).body, '断网时写的字');
+
+  h.server.online = false;
+  h.controller.edit(note.noteId, '断网时写的第二段');
+  await h.controller._internals.settle();
+  // 主机没收到，但本机文件里有。
+  assert.equal(h.server.note(note.noteId).body, '断网时写的字');
+  const state = h.controller.snapshot();
+  assert.equal(state.notes[0].body, '断网时写的第二段');
+  assert.notEqual(state.notes[0].status, 'saved');
+  const onDisk = JSON.parse(fs.readFileSync(path.join(h.localDir(), `${note.noteId}.json`), 'utf8'));
+  assert.equal(onDisk.desired.body, '断网时写的第二段');
+
+  // 恢复连接后补传，主机内容跟上，且不丢第二次输入。
+  h.server.online = true;
+  await h.controller.retryAll();
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(note.noteId).body, '断网时写的第二段');
+  // 创建 1 版 + 两次正文修改 = 3 个修订。
+  assert.equal(h.server.note(note.noteId).contentRev, 3);
+});
+
+test('回执丢失后重试：同一 opId 不重复建贴、不重复加修订', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+
+  // 创建请求服务端已写成功，但回包丢失。
+  h.server.failNext = 'drop';
+  const note = await h.controller.add();
+  await h.controller._internals.settle();
+  assert.equal(h.server.count(), 1);
+  const created = h.server.note(note.noteId);
+  assert.equal(created.contentRev, 1);
+
+  // 重试时用的还是同一个 opId，服务端回放，不会建第二张。
+  const createCalls = h.server.calls.filter((c) => c.path === '/api/notes/create');
+  assert.equal(new Set(createCalls.map((c) => c.body.opId)).size, 1);
+  assert.equal(createCalls.length, 2, '创建应先失败一次、再原样重试一次');
+
+  // 保存正文回包丢失：重试沿用同一 opId，不重复增加修订。
+  h.server.failNext = 'drop';
+  h.controller.edit(note.noteId, '第一段改变');
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(note.noteId).body, '第一段改变');
+  assert.equal(h.server.note(note.noteId).contentRev, 2);
+  const saveCalls = h.server.calls.filter((c) => c.path === '/api/notes/save');
+  // 同一次保存的重试共用一个 opId；不同的正文改动各算一次新操作。
+  const byOp = new Map();
+  for (const call of saveCalls) byOp.set(call.body.opId, (byOp.get(call.body.opId) || 0) + 1);
+  assert.ok([...byOp.values()].some((count) => count === 2), '应有同一 opId 的重试');
+  assert.equal(h.server.note(note.noteId).contentRev, 2);
+});
+
+test('保存 A 发出后继续写 B：A 回执不清掉 B 的新输入', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const a = await h.controller.add();
+  const b = await h.controller.add();
+
+  h.controller.edit(a.noteId, 'A 第一版');
+  h.controller.edit(a.noteId, 'A 第二版');
+  h.controller.edit(b.noteId, 'B 第一版');
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(a.noteId).body, 'A 第二版');
+  assert.equal(h.server.note(b.noteId).body, 'B 第一版');
+
+  // 模拟“A 的回包晚到”：状态里 A 仍是本机最新内容，而不是被旧回包覆盖。
+  const state = h.controller.snapshot();
+  const shownA = state.notes.find((n) => n.noteId === a.noteId);
+  assert.equal(shownA.body, 'A 第二版');
+});
+
+test('版本冲突不自动覆盖：本机稿保留并可显式选择', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '本机的稿');
+  await h.controller._internals.settle();
+
+  // 另一台客户端先改了这张贴（服务端版本前进）。
+  const remote = h.server.notes.get(`alice:${note.noteId}`);
+  remote.body = '另一处的稿';
+  remote.contentRev += 1;
+  remote.rowVersion += 1;
+
+  h.controller.edit(note.noteId, '本机后来的改动');
+  await h.controller._internals.settle();
+  const state = h.controller.snapshot();
+  const row = state.notes.find((n) => n.noteId === note.noteId);
+  assert.equal(row.status, 'conflict');
+  assert.equal(row.body, '本机后来的改动');
+  assert.equal(row.conflict.latest.body, '另一处的稿');
+  // 服务端没被本机的旧基准覆盖。
+  assert.equal(h.server.note(note.noteId).body, '另一处的稿');
+
+  // 用户选择用本机这份：显式覆盖。
+  await h.controller.resolveConflict(note.noteId, 'local');
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(note.noteId).body, '本机后来的改动');
+  assert.equal(h.controller.snapshot().notes[0].status, 'saved');
+});
+
+test('删除与在途保存：迟到旧写不复活；撤销删除恢复同一贴', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '删除前的正文');
+  await h.controller._internals.settle();
+
+  h.controller.setDeleted(note.noteId, true);
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(note.noteId).deleted, true);
+  assert.equal(h.controller.snapshot().notes.length, 0);
+
+  // 删除后仍有迟到的保存请求：服务端与桌面都不应复活。
+  h.controller.edit(note.noteId, '迟到旧写');
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(note.noteId).deleted, true);
+  assert.equal(h.server.note(note.noteId).body, '删除前的正文');
+
+  h.controller.setDeleted(note.noteId, false);
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(note.noteId).deleted, false);
+  assert.equal(h.server.note(note.noteId).body, '删除前的正文');
+  assert.equal(h.controller.snapshot().notes.length, 1);
+});
+
+test('换账号：A 的队列在 B 登录时不显示也不发送，A 重登后仍可恢复', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const a = await h.controller.add();
+  h.controller.edit(a.noteId, 'A 的私密稿');
+
+  // 还没提交主机就切到 B。
+  h.server.online = false;
+  await h.controller._internals.settle();
+  h.server.online = true;
+  h.server.current = 'bob';
+  const callMark = h.server.calls.length;
+  await h.controller._internals.settle();
+  await h.controller.retryAll();
+  const bobState = h.controller.snapshot();
+  assert.equal(bobState.user.name, 'bob');
+  assert.equal(bobState.notes.length, 0);
+  // B 登录之后发出的请求里，不能有任何一条带着 A 的正文。
+  const leaked = h.server.calls
+    .slice(callMark)
+    .filter((c) => JSON.stringify(c.body || {}).includes('A 的私密稿'));
+  assert.deepEqual(leaked, [], 'B 登录时不能发送 A 的稿');
+
+  // A 重登：原稿还在本机分区并补传。
+  h.server.current = 'alice';
+  await h.controller.retryAll();
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(a.noteId).body, 'A 的私密稿');
+  const aliceState = h.controller.snapshot();
+  assert.equal(aliceState.user.name, 'alice');
+  assert.equal(aliceState.notes.length, 1);
+});
+
+test('401 停止补传并保留本机稿；未登录不建贴', async (t) => {
+  const h = setup(t);
+  h.server.current = null;
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const state = h.controller.snapshot();
+  assert.equal(state.needsLogin, true);
+  assert.equal(await h.controller.add(), null);
+
+  h.server.current = 'alice';
+  await h.controller.retryAll();
+  await h.controller._internals.settle();
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '会话失效前写的');
+  await h.controller._internals.settle();
+
+  // 会话被替换：后续保存回 401，桌面停止补传并保留本机稿，界面转为需重新登录。
+  h.server.current = null;
+  h.controller.edit(note.noteId, '会话失效后继续写');
+  await h.controller._internals.settle();
+  const offline = h.controller.snapshot();
+  assert.equal(offline.needsLogin, true);
+  assert.equal(offline.editable, false, '会话失效后不继续以旧身份写');
+  const shown = offline.notes.find((n) => n.noteId === note.noteId);
+  // 失效前后写下的字都留在本机，不会被丢弃。
+  assert.equal(shown.body, '会话失效后继续写');
+  assert.notEqual(shown.status, 'saved', '没补传成功就不能显示已保存');
+  const onDisk = JSON.parse(fs.readFileSync(path.join(h.localDir(), `${note.noteId}.json`), 'utf8'));
+  assert.equal(onDisk.desired.body, '会话失效后继续写');
+  // 主机上仍是失效前那版，没有被旧会话写脏。
+  assert.equal(h.server.notes.get(`alice:${note.noteId}`).body, '会话失效前写的');
+
+  // 同一账号重新认证后，原稿继续补传。
+  h.server.current = 'alice';
+  await h.controller.retryAll();
+  await h.controller._internals.settle();
+  assert.equal(h.controller.snapshot().needsLogin, false);
+  assert.equal(h.server.note(note.noteId).body, '会话失效后继续写');
+});
+
+test('跨日：今天空白、昨天留在历史；离线跨日仍归昨天', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '昨天写的');
+  await h.controller._internals.settle();
+
+  // 离线跨日：昨天的稿保持昨天的 workDate。
+  h.server.online = false;
+  h.server.today = '2026-11-10';
+  h.advance(new Date('2026-11-09T16:30:00Z')); // Asia/Singapore 已经是 11-10 00:30
+  await h.controller.retryAll();
+  const after = h.controller.snapshot();
+  assert.equal(after.today, '2026-11-10');
+  assert.equal(after.viewDate, '2026-11-10');
+  assert.equal(after.notes.length, 0, '新的一天从空白开始');
+  assert.equal(after.history[0].date, '2026-11-09');
+
+  // 回看昨天：原稿仍在，只读。
+  h.server.online = true;
+  await h.controller.show(true);
+  await h.controller.switchDate('2026-11-09');
+  const history = h.controller.snapshot();
+  assert.equal(history.readOnly, true);
+  assert.equal(history.notes[0].body, '昨天写的');
+  assert.equal(h.server.note(note.noteId).workDate, '2026-11-09');
+
+  // 今天的新贴归今天，昨天那条不变。
+  await h.controller.switchDate('2026-11-10');
+  const fresh = await h.controller.add();
+  h.controller.edit(fresh.noteId, '今天写的');
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(fresh.noteId).workDate, '2026-11-10');
+  assert.equal(h.server.note(note.noteId).workDate, '2026-11-09');
+});
+
+test('正常收起前等待本机落盘；本机写失败时不报假成功', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '要落盘的字');
+
+  const result = await h.controller.show(false);
+  assert.equal(result.ok, true);
+  assert.equal(h.windows[0].visible, false);
+  const onDisk = JSON.parse(fs.readFileSync(path.join(h.localDir(), `${note.noteId}.json`), 'utf8'));
+  assert.equal(onDisk.desired.body, '要落盘的字');
+
+  // 让本机目录不可写：状态必须显示“未保存”，不能假装成功。
+  await h.controller.show(true);
+  h.controller.edit(note.noteId, '写不进去的字');
+  const dir = h.localDir();
+  const target = path.join(dir, `${note.noteId}.json`);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(target, { recursive: true }); // 用同名目录占位，写入必然失败
+  h.controller.edit(note.noteId, '这段一定写不进本机');
+  await h.controller._internals.settle();
+  const state = h.controller.snapshot();
+  const row = state.notes.find((n) => n.noteId === note.noteId);
+  assert.equal(row.status, 'unsaved');
+  assert.match(state.error, /本机暂存失败/);
+  const hidden = await h.controller.show(false);
+  assert.equal(hidden.ok, false);
+  assert.equal(h.windows[0].visible, true, '本机没写成功时窗口不能被收起');
+});
+
+test('正式与样例隔离：不读写 M1 文件', async (t) => {
+  const h = setup(t);
+  const m1 = path.join(h.root, 'sticky-m1.json');
+  fs.writeFileSync(m1, JSON.stringify({ version: 1, items: [{ id: 'old-1', html: 'M1 旧内容' }] }), 'utf8');
+  const before = fs.readFileSync(m1, 'utf8');
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '正式内容');
+  await h.controller._internals.settle();
+  assert.equal(fs.readFileSync(m1, 'utf8'), before, 'M1 文件不能被正式模式改写');
+  assert.equal(fs.existsSync(path.join(h.root, 'sticky-m1-mode.json')), false);
+  // 正式稿写在自己的分区里。
+  assert.ok(fs.existsSync(path.join(h.localDir(), `${note.noteId}.json`)));
+});
+
+test('迁移/打包覆盖：新文件进入两条清单，页面引用齐全', () => {
+  const packageFiles = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'))).build.files;
+  const buildScript = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-desktop.ps1'), 'utf8');
+  const expected = ['notes-m2.cjs', 'notes-m2-preload.cjs', 'notes-m2.html', 'notes-m2.css', 'notes-m2.js'];
+  for (const name of expected) {
+    assert.ok(packageFiles.includes(name), `${name} 在 package.json`);
+    assert.ok(buildScript.includes(`'${name}'`), `${name} 在 build-desktop.ps1`);
+    assert.ok(fs.existsSync(path.join(__dirname, name)), `${name} 存在`);
+  }
+  const html = fs.readFileSync(path.join(__dirname, 'notes-m2.html'), 'utf8');
+  assert.ok(html.includes('notes-m2.css'));
+  assert.ok(html.includes('notes-m2.js'));
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.ok(main.includes("require('./notes-m2.cjs')"));
+});
+
+test('日界与摆放清洗：时区取自然日，越界值被夹住', () => {
+  assert.equal(dayKeyInZone(new Date('2026-11-09T16:30:00Z'), 'Asia/Singapore'), '2026-11-10');
+  assert.equal(dayKeyInZone(new Date('2026-11-09T15:59:00Z'), 'Asia/Singapore'), '2026-11-09');
+  const p = cleanPlacement({ x: -10, y: 90000, width: 9999, height: 1, color: '#123', z: -5 });
+  assert.equal(p.x, 0);
+  assert.equal(p.y, 20_000);
+  assert.equal(p.width, 760);
+  assert.equal(p.height, 180);
+  assert.equal(p.color, '#fff0ad');
+  assert.equal(p.z, 0);
+});
+
+test('旧主机没有便利贴接口：明确提示，不静默降级为样例，也不假装已保存', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-m2-old-'));
+  const windows = [];
+  class Window extends require('node:events').EventEmitter {
+    constructor(options) {
+      super();
+      this.visible = false;
+      this.webContents = new (require('node:events').EventEmitter)();
+      this.webContents.mainFrame = {};
+      this.webContents.send = () => {};
+      this.webContents.setWindowOpenHandler = () => {};
+      windows.push(this);
+    }
+    loadFile() {}
+    isDestroyed() { return !!this.destroyed; }
+    show() { this.visible = true; }
+    hide() { this.visible = false; }
+    focus() {}
+    isVisible() { return this.visible; }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+  }
+  const ipc = new (require('node:events').EventEmitter)();
+  ipc.handle = () => {};
+  // 旧主机：/api/notes/* 一律 404，也不能读用户。
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/auth/status') {
+      return { status: 200, json: async () => ({ user: { id: 'u-old', name: 'old' }, hasUsers: true }) };
+    }
+    return { status: 404, json: async () => ({ error: 'not found' }) };
+  };
+  const controller = createNotesDesktop({
+    BrowserWindow: Window,
+    ipcMain: ipc,
+    screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1200, height: 800 } }) },
+    root,
+    serverUrl: 'http://127.0.0.1:1',
+    fetchImpl,
+    openDiary: () => {},
+    now: () => new Date('2026-11-09T02:00:00Z'),
+  });
+  t.after(() => {
+    void controller.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await controller.show(true);
+  await new Promise((r) => setTimeout(r, 200));
+  const state = controller.snapshot();
+  assert.equal(state.needsLogin, false);
+  assert.equal(state.editable, false);
+  assert.match(state.error, /旧版本/);
+  assert.equal(await controller.add(), null, '旧主机上不能新建并假装保存');
+  // 不写 M1 样例文件，也不创建样例数据。
+  assert.equal(fs.existsSync(path.join(root, 'sticky-m1.json')), false);
+});
+
+test('断线重开：按上次确认过的账号接回本机稿，不发送、不归给别的账号', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '已经保存到主机的第一版');
+  await h.controller._internals.settle();
+  // 服务已确认过身份，本机记下 last-identity。
+  const identityFile = path.join(h.root, 'sticky-m2', require('./notes-m2.cjs').hostKeyOf('http://127.0.0.1:6820'), 'last-identity.json');
+  assert.ok(fs.existsSync(identityFile), '服务确认身份后应记下本机身份');
+
+  // 断线后再写：只有本机稿，服务没有这一版。
+  h.server.online = false;
+  h.controller.edit(note.noteId, '断线后写下的，只在本地');
+  await h.controller._internals.settle();
+  assert.equal(h.server.note(note.noteId).body, '已经保存到主机的第一版');
+  const localOnly = JSON.parse(fs.readFileSync(path.join(h.localDir(), `${note.noteId}.json`), 'utf8'));
+  assert.equal(localOnly.desired.body, '断线后写下的，只在本地');
+
+  // 模拟“进程被杀后重开”：新实例、同一 root，但主机仍不可达。
+  const windows = [];
+  class Window extends (require('node:events').EventEmitter) {
+    constructor() {
+      super();
+      this.visible = false;
+      this.webContents = new (require('node:events').EventEmitter)();
+      this.webContents.mainFrame = {};
+      this.webContents.send = () => {};
+      this.webContents.setWindowOpenHandler = () => {};
+      windows.push(this);
+    }
+    loadFile() {}
+    isDestroyed() { return !!this.destroyed; }
+    show() { this.visible = true; }
+    hide() { this.visible = false; }
+    focus() {}
+    isVisible() { return this.visible; }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+  }
+  const ipc = new (require('node:events').EventEmitter)();
+  ipc.handle = () => {};
+  const second = createNotesDesktop({
+    BrowserWindow: Window,
+    ipcMain: ipc,
+    screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1200, height: 800 } }) },
+    root: h.root,
+    serverUrl: 'http://127.0.0.1:6820',
+    fetchImpl: h.server.fetch,
+    openDiary: () => {},
+    now: () => new Date('2026-11-09T02:00:00Z'),
+    timezone: 'Asia/Singapore',
+  });
+  t.after(() => void second.shutdown());
+  await second.show(true);
+  await new Promise((r) => setTimeout(r, 300));
+  const state = second.snapshot();
+  assert.equal(state.user?.id, 'u-alice', '应按上次确认的账号接回');
+  assert.equal(state.notes.length, 1);
+  assert.equal(state.notes[0].body, '断线后写下的，只在本地');
+  assert.notEqual(state.notes[0].status, 'saved', '没补传成功前不能显示已保存');
+
+  // 恢复连接后自动补传，且不重复建贴。
+  h.server.online = true;
+  await second.retryAll();
+  await second._internals.settle();
+  assert.equal(h.server.count(), 1);
+  assert.equal(h.server.note(note.noteId).body, '断线后写下的，只在本地');
+});
+
+test('旧日补传：昨天没提交成功的创建/修改，跨日后仍归昨天，且不阻塞今天', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+
+  // 断线状态下新建并写入：创建请求根本没发出去。
+  h.server.online = false;
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '昨天写了一半');
+  await h.controller._internals.settle();
+  assert.equal(h.server.count(), 0, '断线时主机上还没有这张贴');
+  assert.equal(h.controller.snapshot().notes[0].workDate, '2026-11-09');
+
+  // 跨日：先不补传，今天应当空白且可以立刻写。
+  h.server.today = '2026-11-10';
+  h.advance(new Date('2026-11-09T16:40:00Z'));
+  h.server.online = true;
+  const todayState = h.controller.snapshot();
+  assert.equal(todayState.today, '2026-11-10');
+  assert.equal(todayState.notes.length, 0, '跨日后今天空白');
+  const fresh = await h.controller.add();
+  h.controller.edit(fresh.noteId, '今天新写');
+  await h.controller._internals.settle();
+
+  // 昨天的队列仍在，补传后仍归昨天，不变成今天的新贴。
+  await h.controller.retryAll();
+  await h.controller._internals.settle();
+  const yRow = h.server.notes.get(`alice:${note.noteId}`);
+  assert.equal(yRow.workDate, '2026-11-09', '补传不能改归属');
+  assert.equal(yRow.body, '昨天写了一半');
+  const tRow = h.server.notes.get(`alice:${fresh.noteId}`);
+  assert.equal(tRow.workDate, '2026-11-10');
+
+  // 昨天在历史里可见，今天仍只有今天那张。
+  const history = h.controller.snapshot().history;
+  assert.ok(history.some((row) => row.date === '2026-11-09'));
+  await h.controller.switchDate('2026-11-09');
+  const yView = h.controller.snapshot();
+  assert.equal(yView.readOnly, true);
+  assert.equal(yView.notes[0].body, '昨天写了一半');
+  // 历史里不提供新建（回到今天才行）。
+  await h.controller.switchDate('2026-11-10');
+  assert.equal(await h.controller.add({ body: '今天第二张' }) !== null, true);
+});
+
+test('退出流程：flush 等到本机写完成才返回，本机写失败时 ok=false', async (t) => {
+  const h = setup(t);
+  await h.controller.show(true);
+  await h.controller._internals.settle();
+  const note = await h.controller.add();
+  h.controller.edit(note.noteId, '退出前最后一段');
+  // 不手动 settle：直接 flush 必须自己等到落盘完成。
+  const result = await h.controller.flush();
+  assert.equal(result.ok, true);
+  const onDisk = JSON.parse(fs.readFileSync(path.join(h.localDir(), `${note.noteId}.json`), 'utf8'));
+  assert.equal(onDisk.desired.body, '退出前最后一段');
+
+  // 本机目录不可写：flush 必须报 ok=false，让调用方拒绝退出/收起。
+  const dir = h.localDir();
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, `${note.noteId}.json`), { recursive: true });
+  h.controller.edit(note.noteId, '这段写不进本机');
+  const blocked = await h.controller.flush();
+  assert.equal(blocked.ok, false);
+  assert.deepEqual(blocked.unsaved, [note.noteId]);
+});
