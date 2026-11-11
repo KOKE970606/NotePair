@@ -1,0 +1,19 @@
+M3 第 1 段隔离联调记录
+
+命令
+  node --test desktop/*.test.cjs
+  node scripts/verify-sticky-seg1.mjs
+
+桌面测试 48/48。联调使用真实 Electron、独立临时服务和资料目录，登录走现有表单。脚本调用实际菜单回调，使用合成鼠标及屏幕光标完成拖拽。
+
+PASS 同一 Electron 实例通过既有登录表单取得隔离账号
+PASS 正式窗口与同源服务记录使用同一账号，两张贴的 ID、正文和摆放一致
+PASS 合成鼠标和屏幕光标拖出原窗口，浮窗编辑写回同一 ID
+PASS R2 注入真实文件写失败，回收、收起及菜单退出保留编辑现场
+PASS 失败解除后回收成功，离线草稿本机落盘并在服务重启后补传
+PASS 选中桌宠后拖出正式新贴，框内占位使用同一 ID
+PASS 正常退出重开，原 ID、正文、位置和颜色恢复，桌面浮窗收回
+
+原生手势待复核。Windows 抓帧报告 FrameArrived timed out，尝试通过可访问元素点击时报告 coordinate input geometry is unavailable。
+实际安装更新未运行。普通退出和更新退出共用保存检查，桌面测试覆盖入口接线。
+手动复核命令为 node scripts/verify-sticky-seg1.mjs --native，按终端提示做右键菜单、窗口内拖出、桌宠拉贴。

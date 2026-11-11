@@ -3,20 +3,25 @@ const pet = document.getElementById('pet');
 const hint = document.querySelector('.pet__hint');
 const cue = document.getElementById('noteCue');
 const newNote = document.getElementById('newNote');
+const town = new URLSearchParams(location.search).get('town') === '1';
+if (town) {
+  document.body.classList.add('town-pet');
+  pet.removeAttribute('title');
+  newNote.removeAttribute('title');
+}
 let down = null;
 let moved = false;
 let selected = false;
 let mode = 'diary';
 let noteDown = null;
-// 拉贴/拖出属于 M4；M2 正式模式只用窗口内的按钮新建，不暴露未接正式存储的手势。
-const noteMode = () => mode === 'm1';
+const noteMode = () => mode === 'm1' || mode === 'notes';
 
 function setSelected(value) {
   selected = value;
   pet.classList.toggle('is-selected', value);
   cue.hidden = !value || !noteMode();
   hint.textContent = noteMode() ? '单击拿纸 · 双击打开' : '双击';
-  pet.title = noteMode() ? '单击出现小便利贴；拖动宠物移动位置；双击打开窗口' : '双击打开 / 收起工作区';
+  if (!town) pet.title = noteMode() ? '单击出现小便利贴；拖动宠物移动位置；双击打开窗口' : '双击打开 / 收起工作区';
   window.doubear?.select(value);
 }
 function setMode(value) {

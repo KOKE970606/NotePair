@@ -4,7 +4,8 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][string]$Version,
-  [switch]$SkipSign
+  [switch]$SkipSign,
+  [switch]$Acceptance
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,14 +21,25 @@ $localFile = Join-Path $desktop 'local.json'
 $versionFile = Join-Path $desktop 'version.json'
 $dist = Join-Path $desktop 'dist'
 $stage = Join-Path $desktop 'build\stage'
-
-if (-not (Test-Path $localFile)) {
-  throw '还没有本机设置。先运行 scripts\setup-desktop.ps1。'
+if ($Acceptance) {
+  $SkipSign = $true
+  $acceptanceRoot = Join-Path $dist ("m3-acceptance-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  $dist = Join-Path $acceptanceRoot 'installer'
+  $stage = Join-Path $acceptanceRoot 'stage'
 }
-$local = Get-Content $localFile -Raw -Encoding UTF8 | ConvertFrom-Json
-$serverUrl = ([string]$local.serverUrl).TrimEnd('/')
-if ($serverUrl -notmatch '^https?://[^/\s]+$') {
-  throw "local.json 里的 serverUrl 不对：$serverUrl"
+
+if ($Acceptance) {
+  # 联调脚本启动独立服务，再为该进程覆盖地址。验收快捷方式不会连接正式主机。
+  $serverUrl = 'http://127.0.0.1:16820'
+} else {
+  if (-not (Test-Path $localFile)) {
+    throw '还没有本机设置。先运行 scripts\setup-desktop.ps1。'
+  }
+  $local = Get-Content $localFile -Raw -Encoding UTF8 | ConvertFrom-Json
+  $serverUrl = ([string]$local.serverUrl).TrimEnd('/')
+  if ($serverUrl -notmatch '^https?://[^/\s]+$') {
+    throw "local.json 里的 serverUrl 不对：$serverUrl"
+  }
 }
 
 # 打包时把服务器地址和“只认这把证书”的公钥写进程序；文件被 Git 忽略
@@ -41,13 +53,14 @@ if (-not $SkipSign) {
   $pubCert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $secure
   $publisherCert = [Convert]::ToBase64String($pubCert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 }
-Write-Utf8NoBom (Join-Path $desktop 'app-config.json') (@{ serverUrl = $serverUrl; publisherCert = $publisherCert } | ConvertTo-Json)
+$appConfig = @{ serverUrl = $serverUrl; publisherCert = $publisherCert } | ConvertTo-Json
+if (-not $Acceptance) { Write-Utf8NoBom (Join-Path $desktop 'app-config.json') $appConfig }
 
 # 版本号临时写进 package.json，失败要还原
 $pkgRaw = Get-Content $pkgFile -Raw -Encoding UTF8
 $pkg = $pkgRaw | ConvertFrom-Json
 $pkg.version = $Version
-Write-Utf8NoBom $pkgFile ($pkg | ConvertTo-Json -Depth 20)
+if (-not $Acceptance) { Write-Utf8NoBom $pkgFile ($pkg | ConvertTo-Json -Depth 20) }
 
 $installer = $null
 try {
@@ -58,7 +71,11 @@ try {
     throw '没找到 Electron 运行时，先运行 scripts\check-build-env.ps1。'
   }
 
-  Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+  if (Test-Path -LiteralPath $stage) {
+    $resolvedStage = (Resolve-Path -LiteralPath $stage).Path
+    if (-not $resolvedStage.StartsWith($desktop + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '构建目录不在桌面项目内' }
+    Remove-Item -LiteralPath $resolvedStage -Recurse -Force
+  }
   New-Item -ItemType Directory -Force $stage | Out-Null
   cmd /c "robocopy `"$electronDist`" `"$stage`" /MIR /NFL /NDL /NJH /NJS /NP" | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "复制 Electron 运行时失败（robocopy $LASTEXITCODE）" }
@@ -66,10 +83,31 @@ try {
   Remove-Item (Join-Path $stage 'resources\default_app.asar') -Force -ErrorAction SilentlyContinue
   $appDir = Join-Path $stage 'resources\app'
   New-Item -ItemType Directory -Force $appDir | Out-Null
-  foreach ($name in @('main.cjs', 'preload.cjs', 'workspace-preload.cjs', 'workspace-window.cjs', 'calendar-window.cjs', 'calendar-preload.cjs', 'updater.cjs', 'install-update.ps1', 'pet-size.cjs', 'pet.html', 'pet.css', 'pet.js', 'sticky-prototype.cjs', 'sticky-prototype-preload.cjs', 'sticky-prototype.html', 'sticky-prototype.css', 'sticky-prototype.js', 'notes-m2.cjs', 'notes-m2-preload.cjs', 'notes-m2.html', 'notes-m2.css', 'notes-m2.js', 'app-config.json', 'package.json')) {
+  foreach ($name in @('main.cjs', 'preload.cjs', 'workspace-preload.cjs', 'workspace-window.cjs', 'calendar-window.cjs', 'calendar-preload.cjs', 'updater.cjs', 'install-update.ps1', 'pet-size.cjs', 'pet.html', 'pet.css', 'pet.js', 'sticky-prototype.cjs', 'sticky-prototype-preload.cjs', 'sticky-prototype.html', 'sticky-prototype.css', 'sticky-prototype.js', 'sticky-notes-adapter.cjs', 'notes-m2.cjs')) {
     Copy-Item (Join-Path $desktop $name) (Join-Path $appDir $name) -Force
   }
+  $stagedPackage = $pkg
+  if ($Acceptance) {
+    $stagedPackage = $pkg | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $stagedPackage | Add-Member -NotePropertyName productName -NotePropertyValue 'DouBear M3 QA' -Force
+  }
+  Write-Utf8NoBom (Join-Path $appDir 'package.json') ($stagedPackage | ConvertTo-Json -Depth 20)
+  Write-Utf8NoBom (Join-Path $appDir 'app-config.json') $appConfig
   Copy-Item (Join-Path $desktop 'assets') $appDir -Recurse -Force
+  foreach ($name in @('note-body.js', 'note-editor.js', 'note-editor', 'photo-card.js')) {
+    Copy-Item (Join-Path $desktop $name) $appDir -Recurse -Force
+  }
+  $sharedAssets = Join-Path $stage 'resources\assets'
+  $sharedFonts = Join-Path $sharedAssets 'fonts'
+  New-Item -ItemType Directory -Force $sharedFonts | Out-Null
+  Copy-Item (Join-Path $repo 'assets\looseleaf') $sharedAssets -Recurse -Force
+  $townAssets = Join-Path $sharedAssets 'art\town-v1'
+  New-Item -ItemType Directory -Force $townAssets | Out-Null
+  Copy-Item (Join-Path $repo 'assets\art\town-v1\polaroid-next') $townAssets -Recurse -Force
+  Copy-Item (Join-Path $repo 'assets\art\town-v1\town-closed.png') $townAssets -Force
+  foreach ($name in @('font-face.css', 'LXGWWenKaiLite-Regular.ttf', 'OFL-LXGW-WenKai-Lite.txt')) {
+    Copy-Item (Join-Path $repo "assets\fonts\$name") $sharedFonts -Force
+  }
 
   # 主进程脚本引用的本地模块必须都在包里；漏一个安装后就会启动崩溃。
   foreach ($entry in Get-ChildItem $appDir -Filter '*.cjs' -File) {
@@ -115,6 +153,24 @@ try {
   }
 
   Write-Host '打 NSIS 安装包…'
+  $builderConfig = @()
+  if ($Acceptance) {
+    $config = $pkg.build | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $config.appId = 'com.doubear.desktop.m3qa'
+    $config.productName = 'DouBear M3 QA'
+    $config.win | Add-Member -NotePropertyName executableName -NotePropertyValue 'DouBear' -Force
+    $qaInclude = Join-Path $acceptanceRoot 'installer.qa.nsh'
+    Write-Utf8NoBom $qaInclude '; 验收版使用独立的安装身份和快捷方式。'
+    $config.nsis.include = $qaInclude
+    $config.nsis.shortcutName = '豆豆小镇 M3 验收'
+    $config.nsis.createDesktopShortcut = $true
+    $config.nsis.createStartMenuShortcut = $true
+    $config.nsis | Add-Member -NotePropertyName runAfterFinish -NotePropertyValue $false -Force
+    $config.nsis | Add-Member -NotePropertyName artifactName -NotePropertyValue "DouBear M3 QA Setup $Version.exe" -Force
+    $configFile = Join-Path $acceptanceRoot 'electron-builder.qa.json'
+    Write-Utf8NoBom $configFile ($config | ConvertTo-Json -Depth 20)
+    $builderConfig = @('--config', $configFile)
+  }
   Push-Location $desktop
   try {
     & (Join-Path $desktop 'node_modules\.bin\electron-builder.cmd') `
@@ -122,7 +178,7 @@ try {
       --win nsis `
       --x64 `
       --config.directories.output=$dist `
-      --config.extraMetadata.version=$Version
+      --config.extraMetadata.version=$Version @builderConfig
     if ($LASTEXITCODE -ne 0) { throw "electron-builder 构建失败（exit=$LASTEXITCODE）" }
   } finally {
     Pop-Location
@@ -136,6 +192,10 @@ try {
       Select-Object -First 1
   }
   if (-not $installer) { throw '构建结束但没找到安装包 exe。' }
+  if ($Acceptance) {
+    Write-Host "隔离验收包：$($installer.FullName)" -ForegroundColor Green
+    return
+  }
 
   if ($cert) {
     Write-Host "签名安装包 $($installer.Name)…"
@@ -198,6 +258,6 @@ try {
   Write-Host "桌面版本：$Version"
 } catch {
   # 失败不记版本，package.json 还原
-  Write-Utf8NoBom $pkgFile $pkgRaw
+  if (-not $Acceptance) { Write-Utf8NoBom $pkgFile $pkgRaw }
   throw
 }

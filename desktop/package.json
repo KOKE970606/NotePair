@@ -40,12 +40,33 @@
                                 "sticky-prototype.html",
                                 "sticky-prototype.css",
                                 "sticky-prototype.js",
-                                "notes-m2.cjs",
-                                "notes-m2-preload.cjs",
-                                "notes-m2.html",
-                                "notes-m2.css",
-                                "notes-m2.js"
+                                "note-body.js",
+                                "note-editor.js",
+                                "note-editor/**",
+                                "photo-card.js",
+                                "sticky-notes-adapter.cjs",
+                                "notes-m2.cjs"
                             ],
+                  "extraResources":  [
+                                         {
+                                             "from":  "../assets/looseleaf",
+                                             "to":  "assets/looseleaf"
+                                         },
+                                         {
+                                             "from":  "../assets/fonts",
+                                             "to":  "assets/fonts",
+                                             "filter":  ["font-face.css", "LXGWWenKaiLite-Regular.ttf", "OFL-LXGW-WenKai-Lite.txt"]
+                                         },
+                                         {
+                                             "from":  "../assets/art/town-v1/polaroid-next",
+                                             "to":  "assets/art/town-v1/polaroid-next"
+                                         },
+                                         {
+                                             "from":  "../assets/art/town-v1",
+                                             "to":  "assets/art/town-v1",
+                                             "filter":  ["town-closed.png"]
+                                         }
+                                     ],
                   "win":  {
                               "target":  [
                                              {

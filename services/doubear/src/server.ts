@@ -7,7 +7,7 @@ import { defaultRoot, loadConfig } from './config.ts';
 import { CARD_TITLE, dateKey, DayService } from './day.ts';
 import { DouBearStore } from './store.ts';
 import { EventLog } from './events.ts';
-import { createNotesApi, NoteStore } from './notes.ts';
+import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NoteStore } from './notes.ts';
 import { SessionResolver, SessionStore } from './state.ts';
 import { SessionService } from './session.ts';
 import { Clockout } from './clockout.ts';
@@ -43,7 +43,7 @@ const model = createModelRuntime({ root });
 const admin = createAdmin({ root });
 // 便利贴：日界按明确的 IANA 时区（首版 Asia/Singapore，可用环境变量改），不跟随主机本地时区。
 const notes = createNotesApi({
-  store: new NoteStore(db.db),
+  store: new NoteStore(db.db, db.noteAssetsDir),
   log,
   timezone: process.env.DOUBEAR_TIMEZONE || 'Asia/Singapore',
 });
@@ -151,9 +151,19 @@ async function sendFile(res: any, base: string, rel: string) {
   }
 }
 
-async function readBody(req: any): Promise<any> {
+async function readBody(req: any, maxBytes?: number): Promise<any> {
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
+  let bytes = 0;
+  for await (const c of req) {
+    const chunk = c as Buffer;
+    bytes += chunk.length;
+    if (maxBytes !== undefined && bytes > maxBytes) {
+      const error = new Error('请求体过大');
+      (error as Error & { code?: string }).code = 'body_too_large';
+      throw error;
+    }
+    chunks.push(chunk);
+  }
   const raw = Buffer.concat(chunks).toString('utf8');
   return raw ? JSON.parse(raw) : {};
 }
@@ -308,8 +318,15 @@ const server = createServer(async (req, res) => {
 
       // 便利贴：正式文字记录闭环。身份只认 doubear_user 会话，不读请求体自报用户。
       if (p === '/api/notes/status' || p.startsWith('/api/notes/')) {
-        const body = req.method === 'POST' ? await readBody(req) : {};
+        const body = req.method === 'POST' ? await readBody(req, NOTE_ASSET_ENCODED_MAX + 1_000_000) : {};
         const r = await notes.handle({ method: req.method ?? 'GET', path: p, query: url.searchParams, body, user });
+        if (r.file) {
+          res.writeHead(200, {
+            'Content-Type': r.file.mime, 'Content-Length': r.file.data.length,
+            'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+          });
+          return res.end(r.file.data);
+        }
         return json(res, r.status, r.body);
       }
 
@@ -664,7 +681,8 @@ const server = createServer(async (req, res) => {
 
     return json(res, 404, { error: 'not found' });
   } catch (e) {
-    return json(res, 500, { error: (e as Error).message });
+    const error = e as Error & { code?: string };
+    return json(res, error.code === 'body_too_large' ? 413 : 500, { error: error.message, ...(error.code === 'body_too_large' ? { code: 'body_too_large' } : {}) });
   }
 });
 

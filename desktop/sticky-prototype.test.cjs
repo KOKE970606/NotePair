@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createStickyPrototype, cleanItem, fitPosition, COLORS } = require('./sticky-prototype.cjs');
 
-function setup(t) {
+function setup(t, backend) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-m1-'));
   let date = new Date(2026, 10, 9, 23, 59);
   const windows = [];
@@ -26,7 +26,7 @@ function setup(t) {
   let cursor = { x: 500, y: 200 };
   const controller = createStickyPrototype({ BrowserWindow: Window, ipcMain: ipc,
     screen: { getPrimaryDisplay: () => ({ workArea: area }), getDisplayNearestPoint: () => ({ workArea: area }), getDisplayMatching: () => ({ workArea: area }), getCursorScreenPoint: () => cursor },
-    root, onExit: () => {}, now: () => new Date(date),
+    root, onExit: () => {}, now: () => new Date(date), backend,
   });
   const event = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
   const get = win => handlers.get('sticky-m1:get')(event(win));
@@ -34,6 +34,29 @@ function setup(t) {
   t.after(() => { controller.shutdown(); fs.rmSync(root, { recursive: true, force: true }); });
   return { root, windows, controller, ipc, handlers, event, get, add, cursor: value => { cursor = value; }, advance: value => { date = value; controller.checkDay(); } };
 }
+
+test('正式后端切到新的一天时收回浮窗，画板保留历史日期', async t => {
+  const yesterday = '2026-11-09';
+  const note = { id: 'formal-note-01', kind: 'note', day: yesterday, x: 64, y: 52, width: 300, height: 270 };
+  let state = { today: yesterday, viewDate: yesterday, historyDates: [], editable: true, items: [note] };
+  let publish;
+  const h = setup(t, {
+    snapshot: () => state,
+    subscribe(listener) { publish = listener; return () => {}; },
+    add: async () => note,
+    holdDay() {},
+  });
+  h.controller.show();
+  h.controller.beginPetDrag();
+  await new Promise(resolve => setImmediate(resolve));
+  h.controller.finishDrag();
+  assert.equal(h.windows.length, 2);
+  state = { today: '2026-11-10', viewDate: '2026-11-10', historyDates: [yesterday], editable: true, items: [] };
+  publish(state);
+  assert.ok(h.windows[1].isDestroyed());
+  assert.deepEqual(h.get(h.windows[0]).detached, []);
+  assert.deepEqual(h.get(h.windows[0]).historyDates, [yesterday]);
+});
 
 test('首次今天空白，旧样例在昨日；内容修改、存储和历史只读各自隔离', t => {
   const h = setup(t); h.controller.show(); const win = h.windows[0];

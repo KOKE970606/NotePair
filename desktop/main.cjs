@@ -7,6 +7,7 @@ const { createUpdater } = require('./updater.cjs');
 const { normalizeSize, nextSize, sizePx, anchoredPosition } = require('./pet-size.cjs');
 const { workspaceOptions, registerWorkspaceControls, workspaceErrorPage } = require('./workspace-window.cjs');
 const { createStickyPrototype } = require('./sticky-prototype.cjs');
+const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 const { createNotesDesktop } = require('./notes-m2.cjs');
 const {
   calendarWindowSize,
@@ -86,6 +87,10 @@ let petExpanded = false;
 let petCueSide = 'left';
 let stickyPrototype = null;
 let notesDesktop = null;
+let townLogin = false;
+let townAccountPending = false;
+const unifiedTown = app.isPackaged || process.argv.includes('--town') ||
+  !['--sticky-m1-test', '--sticky-m1', '--notes-m2'].some(flag => process.argv.includes(flag));
 const prototypeModeFile = path.join(app.getPath('userData'), 'sticky-m1-mode.json');
 const notesModeFile = path.join(app.getPath('userData'), 'notes-m2-mode.json');
 /**
@@ -95,6 +100,7 @@ const notesModeFile = path.join(app.getPath('userData'), 'notes-m2-mode.json');
  * - m1：M1 交互样例（只写本机 sticky-m1.json）
  */
 function readMode() {
+  if (unifiedTown) return 'notes';
   if (process.argv.includes('--sticky-m1')) return 'm1';
   if (process.argv.includes('--notes-m2')) return 'notes';
   if (readJson(notesModeFile, {}).enabled === true) return 'notes';
@@ -160,7 +166,7 @@ function createPet() {
     },
   });
   petWin.setAlwaysOnTop(true, 'floating');
-  petWin.loadFile(path.join(__dirname, 'pet.html'));
+  petWin.loadFile(path.join(__dirname, 'pet.html'), unifiedTown ? { query: { town: '1' } } : undefined);
   petWin.once('ready-to-show', () => petWin.show());
   petWin.on('closed', () => {
     petWin = null;
@@ -171,12 +177,17 @@ function calendarUrl() {
   return `${config.serverUrl.replace(/\/+$/, '')}/calendar-window`;
 }
 
+function calendarHost() {
+  return unifiedTown ? stickyPrototype?.getBoard() : workWin;
+}
+
 function syncCalendarBounds() {
   if (!calendarWin || calendarWin.isDestroyed()) return;
-  if (!workWin || workWin.isDestroyed() || !workWin.isVisible() || workWin.isMinimized()) return;
-  const area = screen.getDisplayMatching(workWin.getBounds()).workArea;
+  const host = calendarHost();
+  if (!host || host.isDestroyed() || !host.isVisible() || host.isMinimized()) return;
+  const area = screen.getDisplayMatching(host.getBounds()).workArea;
   const size = calendarWindowSize(area);
-  calendarWin.setBounds(calendarBounds(area, workWin.getBounds(), size));
+  calendarWin.setBounds(calendarBounds(area, host.getBounds(), size));
 }
 
 function cancelCalendarFocusClose() {
@@ -200,8 +211,9 @@ function closeCalendar({ focusPaper = false } = {}) {
   calendarWin = null;
   calendarOpenedAt = 0;
   if (win && !win.isDestroyed()) win.destroy();
-  if (focusPaper && workWin && !workWin.isDestroyed() && workWin.isVisible() && !workWin.isMinimized()) {
-    workWin.focus();
+  const host = calendarHost();
+  if (focusPaper && host && !host.isDestroyed() && host.isVisible() && !host.isMinimized()) {
+    host.focus();
   }
 }
 
@@ -214,14 +226,16 @@ function scheduleCalendarFocusClose() {
   calendarFocusCloseTimer = setTimeout(() => {
     calendarFocusCloseTimer = null;
     if (!calendarWin || calendarWin.isDestroyed()) return;
-    if (workWin && !workWin.isDestroyed() && workWin.isFocused() && !calendarWin.isFocused()) {
+    const host = calendarHost();
+    if (host && !host.isDestroyed() && host.isFocused() && !calendarWin.isFocused()) {
       closeCalendar({ focusPaper: false });
     }
   }, 350);
 }
 
 function openCalendar() {
-  if (!workWin || workWin.isDestroyed() || !workWin.isVisible() || workWin.isMinimized()) return;
+  const host = calendarHost();
+  if (!host || host.isDestroyed() || !host.isVisible() || host.isMinimized()) return;
   cancelCalendarRefocus();
   if (calendarWin && !calendarWin.isDestroyed()) {
     syncCalendarBounds();
@@ -230,9 +244,9 @@ function openCalendar() {
     return;
   }
 
-  const area = screen.getDisplayMatching(workWin.getBounds()).workArea;
+  const area = screen.getDisplayMatching(host.getBounds()).workArea;
   const size = calendarWindowSize(area);
-  const bounds = calendarBounds(area, workWin.getBounds(), size);
+  const bounds = calendarBounds(area, host.getBounds(), size);
   calendarWin = new BrowserWindow({
     ...calendarWindowOptions(path.join(__dirname, 'calendar-preload.cjs')),
     ...bounds,
@@ -269,7 +283,8 @@ function openCalendar() {
   calendarWin.on('blur', () => {
     if (Date.now() - calendarOpenedAt < 250) return;
     if (!calendarWin || calendarWin.isDestroyed() || calendarWin.isFocused()) return;
-    if (workWin && !workWin.isDestroyed() && workWin.isFocused()) {
+    const host = calendarHost();
+    if (host && !host.isDestroyed() && host.isFocused()) {
       cancelCalendarRefocus();
       scheduleCalendarFocusClose();
     } else closeCalendar({ focusPaper: false });
@@ -286,14 +301,90 @@ function openCalendar() {
 }
 
 function showWork(show) {
+  if (unifiedTown && townLogin) {
+    showDiary(show);
+    return;
+  }
   if (mode === 'm1' && stickyPrototype) {
     stickyPrototype.show(show === undefined ? !stickyPrototype.isVisible() : show);
     return;
   }
-  if (mode === 'notes' && notesDesktop) {
-    void notesDesktop.show(show === undefined ? !notesDesktop.isVisible() : show);
+  if (mode === 'notes' && stickyPrototype) {
+    // 正式存储本身不建窗口，第 1 段统一由已验的贴纸窗口呈现。
+    stickyPrototype.show(show === undefined ? !stickyPrototype.isVisible() : show);
     return;
   }
+  showDiary(show);
+}
+
+async function openTownLogin() {
+  if (townLogin) { showDiary(true); return; }
+  const result = await stickyPrototype.show(false);
+  if (result?.ok === false) return;
+  townLogin = true;
+  showDiary(true);
+}
+
+async function openTownAccount() {
+  if (townAccountPending) return;
+  const account = notesDesktop.snapshot();
+  if (!account.user || account.needsLogin) {
+    await openTownLogin();
+    return;
+  }
+  townAccountPending = true;
+  try {
+    if (!(await stickyPrototype.flush()).ok) return;
+    stickyPrototype.stop();
+    await notesDesktop.localStore.forgetIdentity();
+    const base = config.serverUrl.replace(/\/+$/, '');
+    const response = await sessionFetch(`${base}/api/auth/logout`, { method: 'POST' });
+    if (!response.ok) throw new Error('主机未能退出登录');
+    await session.defaultSession.cookies.remove(base, 'doubear_user');
+    notesDesktop.clearIdentity();
+    stickyPrototype.show(true);
+  } catch {
+    stickyPrototype.show(true);
+    stickyPrototype.getBoard()?.webContents.send('sticky-m1:notice', '退出登录失败，请确认主机连接后再试');
+  } finally {
+    townAccountPending = false;
+  }
+}
+
+async function finishTownLogin(win) {
+  if (!townLogin || workWin !== win || win.isDestroyed()) return;
+  try {
+    const response = await sessionFetch(`${config.serverUrl.replace(/\/+$/, '')}/api/auth/status`);
+    if (!response.ok || !(await response.json()).user || !townLogin || workWin !== win || win.isDestroyed()) return;
+    townLogin = false;
+    win.destroy();
+    stickyPrototype.show(true);
+  } catch { /* 登录页继续显示原有的主机连接错误 */ }
+}
+
+function attachCalendarHost(win) {
+  win.on('move', () => {
+    cancelCalendarFocusClose();
+    syncCalendarBounds();
+    cancelCalendarRefocus();
+    calendarRefocusTimer = setTimeout(() => {
+      calendarRefocusTimer = null;
+      if (calendarWin && !calendarWin.isDestroyed() && !win.isDestroyed() && win.isFocused()) calendarWin.focus();
+    }, 280);
+  });
+  win.on('will-move', () => {
+    cancelCalendarFocusClose();
+    cancelCalendarRefocus();
+  });
+  win.on('resize', () => {
+    cancelCalendarFocusClose();
+    syncCalendarBounds();
+  });
+  win.on('minimize', () => closeCalendar());
+  win.on('hide', () => closeCalendar());
+}
+
+function showDiary(show) {
   if (workWin && !workWin.isDestroyed()) {
     const next = show === undefined ? !workWin.isVisible() : show;
     if (next) {
@@ -320,33 +411,12 @@ function showWork(show) {
     workWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   });
   workWin.once('ready-to-show', () => workWin.show());
-  workWin.webContents.once('did-finish-load', () => {
-    if (updater) void updater.checkNow();
-  });
+  const win = workWin;
+  if (townLogin) workWin.webContents.on('did-finish-load', () => { void finishTownLogin(win); });
+  else workWin.webContents.once('did-finish-load', () => { if (updater) void updater.checkNow(); });
 
   // 日历浮层跟随信纸；拖动开始就取消“点外收起”，最小化/隐藏/关闭时一起收起。
-  workWin.on('move', () => {
-    cancelCalendarFocusClose();
-    syncCalendarBounds();
-    // 拖动结束后把焦点还给日历；否则下一次点信纸不会产生 blur，无法点外关闭。
-    cancelCalendarRefocus();
-    calendarRefocusTimer = setTimeout(() => {
-      calendarRefocusTimer = null;
-      if (calendarWin && !calendarWin.isDestroyed() && workWin && !workWin.isDestroyed() && workWin.isFocused()) {
-        calendarWin.focus();
-      }
-    }, 280);
-  });
-  workWin.on('will-move', () => {
-    cancelCalendarFocusClose();
-    cancelCalendarRefocus();
-  });
-  workWin.on('resize', () => {
-    cancelCalendarFocusClose();
-    syncCalendarBounds();
-  });
-  workWin.on('minimize', () => closeCalendar());
-  workWin.on('hide', () => closeCalendar());
+  if (!unifiedTown) attachCalendarHost(workWin);
 
   // 关掉窗口只隐藏，桌宠还在；退出程序才真的关。
   workWin.on('close', (event) => {
@@ -354,6 +424,11 @@ function showWork(show) {
     if (!quitting) {
       event.preventDefault();
       workWin.hide();
+      if (townLogin) {
+        townLogin = false;
+        workWin.destroy();
+        stickyPrototype.show(true);
+      }
     }
   });
   workWin.on('closed', () => {
@@ -367,7 +442,12 @@ function createTray() {
   tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image.resize({ width: 16, height: 16 }));
   tray.setToolTip('豆豆小镇');
   tray.setContextMenu(
-    Menu.buildFromTemplate([
+    Menu.buildFromTemplate(unifiedTown ? [
+      { label: '打开豆豆小镇', click: () => showWork(true) },
+      { label: '隐藏小镇', click: () => showWork(false) },
+      { type: 'separator' },
+      { label: '退出豆豆小镇', click: () => quitApp() },
+    ] : [
       { label: '打开工作区', click: () => showWork(true) },
       { label: '隐藏工作区', click: () => showWork(false) },
       { type: 'separator' },
@@ -391,24 +471,20 @@ async function setMode(next) {
     return;
   }
   if (mode === 'notes' && notesDesktop) {
-    const result = await notesDesktop.flush();
+    const result = await stickyPrototype.flush();
     if (!result.ok) {
       // 本机都没写成功时不能静默离开，先留在正式便利贴。
-      notesDesktop.show(true);
+      stickyPrototype?.show(true);
       return;
     }
   }
   const previous = mode;
+  if (previous !== 'diary') stickyPrototype?.stop();
   mode = next;
   writeJson(notesModeFile, { enabled: next === 'notes' });
   writeJson(prototypeModeFile, { enabled: next === 'm1' });
   closeCalendar();
-  if (previous === 'notes') notesDesktop?.stop();
-  if (previous === 'm1') stickyPrototype?.stop();
-  if (mode === 'm1' && previous !== 'm1') stickyPrototype?.show(true);
-  if (mode === 'diary' || mode === 'notes') {
-    if (workWin && !workWin.isDestroyed()) workWin.hide();
-  }
+  if (workWin && !workWin.isDestroyed()) workWin.hide();
   if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:mode', mode);
   showWork(true);
 }
@@ -421,29 +497,25 @@ function setPetExpanded(value) {
   const baseX = old.x + (petExpanded && petCueSide === 'left' ? old.width - petPx : 0);
   const baseY = old.y + old.height - petPx;
   const area = screen.getDisplayMatching({ x: baseX, y: baseY, width: petPx, height: petPx }).workArea;
-  if (value) petCueSide = baseX - 156 >= area.x ? 'left' : 'right';
+  const cueWidth = unifiedTown ? 100 : 156;
+  if (value) petCueSide = baseX - cueWidth >= area.x ? 'left' : 'right';
   petExpanded = value;
-  const width = value ? petPx + 156 : petPx;
-  const height = value ? Math.max(160, petPx) : petPx;
+  const width = value ? petPx + cueWidth : petPx;
+  const height = value && !unifiedTown ? Math.max(160, petPx) : petPx;
   petWin.webContents.send('pet:cue-side', petCueSide);
-  petWin.setBounds({ x: baseX - (value && petCueSide === 'left' ? 156 : 0), y: Math.max(area.y, baseY + petPx - height), width, height });
+  petWin.setBounds({ x: baseX - (value && petCueSide === 'left' ? cueWidth : 0), y: Math.max(area.y, baseY + petPx - height), width, height });
 }
 
 function quitApp() {
-  quitting = true;
-  closeCalendar();
-  savePetPosition();
-  const pending = notesDesktop ? notesDesktop.flush() : Promise.resolve({ ok: true });
-  // 退出前等可靠落盘：本机已暂存、主机离线也允许退出，重开后继续补传。
-  void pending.then(() => notesDesktop?.shutdown()).then(() => app.quit());
+  app.quit();
 }
 
-// 桌宠只在正式便利贴模式下提供“拖出新贴”，M1 样例沿用原逻辑。
 ipcMain.on('pet:toggle', event => { if (fromPet(event)) showWork(mode === 'diary' ? undefined : true); });
 ipcMain.handle('pet:mode', event => (fromPet(event) ? mode : 'diary'));
-ipcMain.on('pet:note-start', event => { if (fromPet(event)) { if (mode === 'm1') stickyPrototype?.beginPetDrag(); } });
+// 桌宠拉贴：正式模式也由已验的贴纸窗口创建正式记录。
+ipcMain.on('pet:note-start', event => { if (fromPet(event)) { if (mode === 'm1' || mode === 'notes') stickyPrototype?.beginPetDrag(); } });
 ipcMain.on('pet:note-end', event => { if (fromPet(event)) stickyPrototype?.finishDrag(); });
-ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpanded(mode === 'm1' && value === true); });
+ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpanded((mode === 'm1' || mode === 'notes') && value === true); });
 registerWorkspaceControls(ipcMain, () => workWin);
 registerCalendarControls(ipcMain, {
   getWorkWindow: () => workWin,
@@ -474,9 +546,11 @@ function cyclePetSize() {
 ipcMain.on('pet:menu', () => {
   if (!petWin || petWin.isDestroyed()) return;
   const menu = Menu.buildFromTemplate([
+    ...(unifiedTown ? [{ label: '打开豆豆小镇', click: () => showWork(true) }] : [
     { label: '便利贴（正式文字版）', type: 'checkbox', checked: mode === 'notes', click: () => void setMode('notes') },
     { label: '便利贴体验（M1）', type: 'checkbox', checked: mode === 'm1', click: () => void setMode('m1') },
     { label: '日记工作区', click: () => void setMode('diary') },
+    ]),
     { type: 'separator' },
     { label: `大小：${petScale}% → ${nextSize(petScale)}%`, click: () => cyclePetSize() },
     { label: '关闭', click: () => quitApp() },
@@ -513,22 +587,35 @@ ipcMain.on('pet:drag-end', () => {
 });
 
 let quitSettled = false;
+let quitPending = false;
 
 /** 退出前把所有待存状态收干净；本机写没完成就等它完成，等过了才真正退出。 */
 async function shutdownAll() {
-  if (quitSettled) return;
+  if (mode === 'notes' && stickyPrototype && !(await stickyPrototype.flush()).ok) return false;
+  if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
   quitSettled = true;
-  if (notesDesktop) await notesDesktop.shutdown();
   stickyPrototype?.shutdown();
   closeCalendar();
   savePetPosition();
+  return true;
 }
 
 app.on('before-quit', (event) => {
   quitting = true;
   if (quitSettled) return;
   event.preventDefault();
-  void shutdownAll().then(() => app.quit());
+  if (quitPending) return;
+  quitPending = true;
+  void (async () => {
+    try {
+      if (await shutdownAll()) app.quit();
+    } catch (error) {
+      console.error('退出前保存失败', error.message);
+    } finally {
+      quitPending = false;
+      if (!quitSettled) quitting = false;
+    }
+  })();
 });
 
 app.whenReady().then(async () => {
@@ -540,7 +627,7 @@ app.whenReady().then(async () => {
   } catch {
     /* 设不了就按系统设置走 */
   }
-  stickyPrototype = createStickyPrototype({ BrowserWindow, ipcMain, screen, root: app.getPath('userData'), onExit: () => setMode('diary') });
+  // 正式存储不另开窗口；由既有的 M1 贴纸窗口呈现，第 1 段只接纯文字与摆放。
   notesDesktop = createNotesDesktop({
     BrowserWindow,
     ipcMain,
@@ -548,9 +635,21 @@ app.whenReady().then(async () => {
     root: app.getPath('userData'),
     serverUrl: config.serverUrl,
     openDiary: () => setMode('diary'),
+    headless: true,
     // 复用用户在工作区登录的 HttpOnly 会话：每次请求从 Electron cookie 罐读，
     // 页面拿不到凭据，凭据也不写进本机恢复稿或日志。
     fetchImpl: sessionFetch,
+  });
+  // 第 1 段：正式与样例共用这个已验窗口；入口决定用哪套后端。
+  // 切换模式时只换数据来源，窗口、拖拽和回收不重建。
+  const formalBackend = createStickyNotesAdapter({ notes: notesDesktop });
+  const backend = () => (mode === 'notes' ? formalBackend : null);
+  stickyPrototype = createStickyPrototype({
+    BrowserWindow, ipcMain, screen, root: app.getPath('userData'),
+    onExit: unifiedTown ? openTownAccount : () => setMode('diary'),
+    onBoard: unifiedTown ? attachCalendarHost : undefined,
+    onCalendar: openCalendar, town: unifiedTown,
+    backend,
   });
   createPet();
   createTray();
@@ -561,17 +660,12 @@ app.whenReady().then(async () => {
     getWorkWindow: () => workWin,
     // 更新器只问 workWin；正式便利贴窗口也要纳入保存协调。
     prepareForUpdate: async () => {
+      if (mode === 'notes') return (await stickyPrototype.flush()).ok;
       if (!notesDesktop) return true;
       const result = await notesDesktop.flush();
       return result.ok;
     },
-    quitForUpdate: async () => {
-      quitting = true;
-      closeCalendar();
-      savePetPosition();
-      if (notesDesktop) await notesDesktop.shutdown();
-      app.quit();
-    },
+    quitForUpdate: quitApp,
   });
   updater?.start();
 

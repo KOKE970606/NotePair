@@ -138,6 +138,32 @@ CREATE TABLE IF NOT EXISTS note_ops (
   created_at TEXT NOT NULL,
   PRIMARY KEY (user_id, op_id)
 );
+CREATE TABLE IF NOT EXISTS note_assets (
+  user_id TEXT NOT NULL,
+  asset_id TEXT NOT NULL,
+  note_id TEXT,
+  work_date TEXT NOT NULL,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  ext TEXT NOT NULL,
+  byte_size INTEGER NOT NULL,
+  row_version INTEGER NOT NULL DEFAULT 1,
+  x REAL NOT NULL DEFAULT 60,
+  y REAL NOT NULL DEFAULT 60,
+  width INTEGER NOT NULL DEFAULT 300,
+  height INTEGER NOT NULL DEFAULT 240,
+  size INTEGER NOT NULL DEFAULT 100,
+  rot INTEGER NOT NULL DEFAULT 0,
+  frame TEXT NOT NULL DEFAULT '',
+  tape_layout TEXT NOT NULL DEFAULT 'top',
+  tape_count INTEGER NOT NULL DEFAULT 1,
+  label_date TEXT NOT NULL DEFAULT '',
+  label_text TEXT NOT NULL DEFAULT '',
+  deleted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, asset_id)
+);
 `;
 
 /**
@@ -148,11 +174,14 @@ export class DouBearStore {
   readonly db: DatabaseSync;
   readonly file: string;
   readonly assetsDir: string;
+  readonly noteAssetsDir: string;
 
   constructor(root: string) {
     const dir = join(root, 'data');
     this.assetsDir = join(dir, 'assets');
+    this.noteAssetsDir = join(dir, 'note-assets');
     mkdirSync(this.assetsDir, { recursive: true });
+    mkdirSync(this.noteAssetsDir, { recursive: true });
     this.file = join(dir, 'doubear.sqlite');
     this.db = new DatabaseSync(this.file);
     this.db.exec('PRAGMA journal_mode = WAL;');
@@ -212,6 +241,7 @@ export class DouBearStore {
     // 便利贴：按用户＋工作日列出、按日期找有内容的日子。旧库补表即可，不动旧数据。
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_notes_user_date ON notes(user_id, work_date, deleted)');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_note_revisions_user_note ON note_revisions(user_id, note_id, rev)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_note_assets_user_date ON note_assets(user_id, work_date, note_id, deleted)');
   }
 
   private now(): string {

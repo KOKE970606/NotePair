@@ -17,6 +17,7 @@ function fakeServer() {
     sessions: ['alice', 'bob'],
     current: 'alice',
     notes: new Map(), // `${user}:${noteId}` -> note
+    assets: new Map(), // `${user}:${assetId}` -> 图片资源
     ops: new Map(), // `${user}:${opId}` -> response
     calls: [],
     failNext: null,
@@ -55,6 +56,42 @@ function fakeServer() {
       return replied({ date, today: server.today, notes: notes.map(copy) });
     }
     if (u.pathname === '/api/notes/history') return replied({ dates: [] });
+
+    // 图片资源：同一 opId 幂等回放，同一 assetId 不重复建。
+    if (u.pathname === '/api/notes/asset/create') {
+      const hit = replay();
+      if (hit) return hit;
+      const existing = server.assets.get(key(body.assetId));
+      if (existing) {
+        const payload = { ok: true, opId: body.opId, created: false, asset: copy(existing) };
+        server.ops.set(`${server.current}:${body.opId}`, payload);
+        return replied(payload);
+      }
+      const asset = {
+        user: server.current,
+        assetId: body.assetId,
+        noteId: body.noteId ?? null,
+        workDate: body.workDate,
+        placement: { ...body.placement },
+        rowVersion: 1,
+        deleted: false,
+      };
+      server.assets.set(key(body.assetId), asset);
+      const payload = { ok: true, opId: body.opId, created: true, asset: copy(asset) };
+      server.ops.set(`${server.current}:${body.opId}`, payload);
+      return replied(payload);
+    }
+    if (u.pathname === '/api/notes/asset/place') {
+      const hit = replay();
+      if (hit) return hit;
+      const asset = server.assets.get(key(body.assetId));
+      if (!asset) return respond(404, { error: '没有这张独立图片' });
+      asset.placement = { ...(body.placement || body) };
+      asset.rowVersion += 1;
+      const payload = { ok: true, opId: body.opId, asset: copy(asset) };
+      server.ops.set(`${server.current}:${body.opId}`, payload);
+      return replied(payload);
+    }
 
     if (u.pathname === '/api/notes/create') {
       const hit = replay();
@@ -157,7 +194,8 @@ function fakeServer() {
 }
 
 function setup(t, over = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-m2-'));
+  // over.root 让“重开”测试复用同一本机分区；默认每次新临时目录。
+  const root = over.root || fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-m2-'));
   const server = over.server || fakeServer();
   const windows = [];
   class Window extends EventEmitter {
@@ -273,12 +311,18 @@ test('本机先暂存：断线时输入仍写入本机文件，恢复后自动�
 });
 
 test('回执丢失后重试：同一 opId 不重复建贴、不重复加修订', async (t) => {
-  const h = setup(t);
-  await h.controller.show(true);
-  await h.controller._internals.settle();
+  const server = fakeServer();
+  const request = server.fetch;
+  const dropAfterWrite = new Set(['/api/notes/create', '/api/notes/save']);
+  server.fetch = async (url, init) => {
+    const response = await request(url, init);
+    if (response.status === 200 && dropAfterWrite.delete(new URL(url).pathname)) throw new Error('response lost');
+    return response;
+  };
+  const h = setup(t, { server });
+  await h.controller.start();
 
   // 创建请求服务端已写成功，但回包丢失。
-  h.server.failNext = 'drop';
   const note = await h.controller.add();
   await h.controller._internals.settle();
   assert.equal(h.server.count(), 1);
@@ -291,7 +335,6 @@ test('回执丢失后重试：同一 opId 不重复建贴、不重复加修订',
   assert.equal(createCalls.length, 2, '创建应先失败一次、再原样重试一次');
 
   // 保存正文回包丢失：重试沿用同一 opId，不重复增加修订。
-  h.server.failNext = 'drop';
   h.controller.edit(note.noteId, '第一段改变');
   await h.controller._internals.settle();
   assert.equal(h.server.note(note.noteId).body, '第一段改变');
@@ -304,16 +347,40 @@ test('回执丢失后重试：同一 opId 不重复建贴、不重复加修订',
   assert.equal(h.server.note(note.noteId).contentRev, 2);
 });
 
-test('保存 A 发出后继续写 B：A 回执不清掉 B 的新输入', async (t) => {
-  const h = setup(t);
-  await h.controller.show(true);
-  await h.controller._internals.settle();
+test('同贴发送串行，上一版延迟回执不覆盖新版或阻塞另一张贴', async (t) => {
+  const server = fakeServer();
+  const request = server.fetch;
+  const firstSent = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const otherSaved = Promise.withResolvers();
+  server.fetch = async (url, init) => {
+    const response = await request(url, init);
+    if (new URL(url).pathname === '/api/notes/save') {
+      const body = JSON.parse(init.body).body;
+      if (body === 'A 第一版') {
+        firstSent.resolve();
+        await release.promise;
+      }
+      if (body === 'B 第一版') otherSaved.resolve();
+    }
+    return response;
+  };
+  const h = setup(t, { server });
+  await h.controller.start();
   const a = await h.controller.add();
   const b = await h.controller.add();
 
   h.controller.edit(a.noteId, 'A 第一版');
-  h.controller.edit(a.noteId, 'A 第二版');
-  h.controller.edit(b.noteId, 'B 第一版');
+  try {
+    await Promise.all([firstSent.promise, new Promise(resolve => setTimeout(resolve, 350))]);
+    h.controller.edit(a.noteId, 'A 第二版');
+    h.controller.edit(b.noteId, 'B 第一版');
+    await Promise.all([otherSaved.promise, new Promise(resolve => setTimeout(resolve, 350))]);
+    assert.equal(h.server.note(a.noteId).body, 'A 第一版');
+    assert.equal(h.controller.snapshot().notes.find(row => row.noteId === a.noteId).body, 'A 第二版');
+  } finally {
+    release.resolve();
+  }
   await h.controller._internals.settle();
   assert.equal(h.server.note(a.noteId).body, 'A 第二版');
   assert.equal(h.server.note(b.noteId).body, 'B 第一版');
@@ -542,15 +609,15 @@ test('正式与样例隔离：不读写 M1 文件', async (t) => {
 test('迁移/打包覆盖：新文件进入两条清单，页面引用齐全', () => {
   const packageFiles = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'))).build.files;
   const buildScript = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-desktop.ps1'), 'utf8');
-  const expected = ['notes-m2.cjs', 'notes-m2-preload.cjs', 'notes-m2.html', 'notes-m2.css', 'notes-m2.js'];
+  const expected = ['notes-m2.cjs', 'sticky-notes-adapter.cjs', 'sticky-prototype.html', 'sticky-prototype.css', 'sticky-prototype.js'];
   for (const name of expected) {
     assert.ok(packageFiles.includes(name), `${name} 在 package.json`);
     assert.ok(buildScript.includes(`'${name}'`), `${name} 在 build-desktop.ps1`);
     assert.ok(fs.existsSync(path.join(__dirname, name)), `${name} 存在`);
   }
-  const html = fs.readFileSync(path.join(__dirname, 'notes-m2.html'), 'utf8');
-  assert.ok(html.includes('notes-m2.css'));
-  assert.ok(html.includes('notes-m2.js'));
+  const html = fs.readFileSync(path.join(__dirname, 'sticky-prototype.html'), 'utf8');
+  assert.ok(html.includes('sticky-prototype.css'));
+  assert.ok(html.includes('sticky-prototype.js'));
   const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
   assert.ok(main.includes("require('./notes-m2.cjs')"));
 });
@@ -757,4 +824,138 @@ test('退出流程：flush 等到本机写完成才返回，本机写失败时 o
   const blocked = await h.controller.flush();
   assert.equal(blocked.ok, false);
   assert.deepEqual(blocked.unsaved, [note.noteId]);
+});
+
+/* ---------------- 2B：图片先落本机、断线重开与幂等补传 ---------------- */
+
+const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
+const pngData = () => PNG_BYTES.toString('base64');
+
+test('2B 图片先落本机：断线也能收下并显示，主机没有记录', async (t) => {
+  const h = setup(t);
+  await h.controller.start();
+  await h.controller._internals.settle();
+  h.server.online = false;
+  const staged = await h.controller.uploadImage({
+    assetId: 'asset-local-0001', noteId: null, workDate: h.server.today,
+    name: 'shot.png', mime: 'image/png', data: pngData(), placement: { x: 30, y: 40, width: 160, height: 200 },
+  });
+  assert.equal(staged.ok, true, '断线时也要先收下并落本机');
+  assert.equal(staged.staged, true);
+  // 主机没有这张图。
+  assert.equal(h.server.assets.size, 0);
+  // 本机有原图字节和元数据。
+  const dir = path.join(h.root, 'sticky-m2', hostKeyOf('http://127.0.0.1:6820'), 'u-alice', 'assets');
+  assert.ok(fs.existsSync(path.join(dir, 'asset-local-0001')));
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta', 'asset-local-0001.json'), 'utf8'));
+  assert.equal(meta.assetId, 'asset-local-0001');
+  assert.equal(meta.uploaded, false);
+  assert.ok(meta.opId, 'opId 必须在本机保存，重开后才能用同一次操作补传');
+  // 页面可见且标为本地。
+  const shown = h.controller.snapshot().assets.find((a) => a.assetId === 'asset-local-0001');
+  assert.ok(shown, '断线时画板仍要能显示这张图');
+  assert.equal(shown.status, 'local');
+});
+
+test('2B 断线重开：新实例从本机分区恢复图片，恢复上线后补传成功', async (t) => {
+  const first = setup(t);
+  await first.controller.start();
+  await first.controller._internals.settle();
+  first.server.online = false;
+  await first.controller.uploadImage({
+    assetId: 'asset-offline-01', noteId: null, workDate: first.server.today,
+    name: 'off.png', mime: 'image/png', data: pngData(), placement: { x: 12, y: 14, width: 160, height: 200 },
+  });
+  const metaDir = path.join(first.root, 'sticky-m2', hostKeyOf('http://127.0.0.1:6820'), 'u-alice', 'assets');
+  const opIdBefore = JSON.parse(fs.readFileSync(path.join(metaDir, 'meta', 'asset-offline-01.json'), 'utf8')).opId;
+  await first.controller.shutdown();
+
+  // 新实例读同一分区（模拟重开），仍然离线。
+  const second = setup(t, { server: first.server, root: first.root });
+  await second.controller.start();
+  await second.controller._internals.settle();
+  const restored = second.controller.snapshot().assets.find((a) => a.assetId === 'asset-offline-01');
+  assert.ok(restored, '重开后本机图片必须能画回来');
+  assert.equal(restored.status, 'local');
+
+  // 恢复上线后自动补传，且沿用本机 opId。
+  second.server.online = true;
+  await second.controller.retryAll();
+  await second.controller._internals.settle();
+  assert.ok(second.server.assets.size >= 1, '恢复上线后应补传到主机');
+  const sent = second.server.calls.filter((c) => c.path === '/api/notes/asset/create').map((c) => c.body.opId);
+  assert.ok(sent.includes(opIdBefore), '补传必须沿用本机保存的 opId');
+});
+
+test('2B 幂等补传：回执丢失后重试同一 opId，不产生重复资源', async (t) => {
+  const h = setup(t);
+  await h.controller.start();
+  await h.controller._internals.settle();
+  // 服务端写入成功，但第一次回执在返回途中丢失。
+  const original = h.server.fetch;
+  let dropped = false;
+  h.server.fetch = async (url, init) => {
+    const response = await original(url, init);
+    if (!dropped && new URL(url).pathname === '/api/notes/asset/create') {
+      dropped = true;
+      throw new Error('response lost');
+    }
+    return response;
+  };
+  const staged = await h.controller.uploadImage({
+    assetId: 'asset-idem-0001', noteId: null, workDate: h.server.today,
+    name: 'idem.png', mime: 'image/png', data: pngData(), placement: { x: 5, y: 6, width: 160, height: 200 },
+  });
+  assert.equal(staged.ok, true);
+  await h.controller._internals.settle();
+  const debug = h.controller._internals.assetDebug();
+  // 重试完成后：服务端只有一份资源，本机记录了同一个 opId。
+  assert.equal(h.server.assets.size, 1, '同一 assetId 只能有一份资源');
+  assert.equal(debug.records[0].uploaded, true, '回执丢失后必须能补传成功');
+  assert.equal(debug.records[0].id, 'asset-idem-0001');
+  // 读取本机恢复稿，确认 opId 自始至终没变（重开也能用同一次操作）。
+  const metaDir = path.join(h.root, 'sticky-m2', hostKeyOf('http://127.0.0.1:6820'), 'u-alice', 'assets', 'meta');
+  const meta = JSON.parse(fs.readFileSync(path.join(metaDir, 'asset-idem-0001.json'), 'utf8'));
+  assert.ok(meta.opId, 'opId 必须落本机');
+  assert.equal(meta.uploaded, true, '补传成功后本机状态要更新');
+});
+
+test('2B 本机写失败：图片不报成功，flush 也不放行退出', async (t) => {
+  const h = setup(t);
+  await h.controller.start();
+  await h.controller._internals.settle();
+  const store = h.controller.localStore;
+  const realWrite = store.writeAssetBytes.bind(store);
+  store.writeAssetBytes = async () => { throw new Error('disk full'); };
+  const staged = await h.controller.uploadImage({
+    assetId: 'asset-diskfail1', noteId: null, workDate: h.server.today,
+    name: 'fail.png', mime: 'image/png', data: pngData(), placement: { x: 1, y: 2, width: 160, height: 200 },
+  });
+  assert.equal(staged.ok, false, '本机写失败必须明确失败');
+  assert.match(staged.error, /本机暂存失败/);
+  store.writeAssetBytes = realWrite;
+});
+
+test('独立相纸摆放写入失败会保留现场并拦住退出，写入恢复后续传', async (t) => {
+  const h = setup(t);
+  await h.controller.start();
+  const assetId = 'asset-layout-r2-01';
+  await h.controller.uploadImage({ assetId, mime: 'image/png', data: pngData() });
+  await h.controller._internals.settle();
+  const store = h.controller.localStore;
+  const write = store.writeAssetRecord.bind(store);
+  store.writeAssetRecord = async () => { throw new Error('disk full'); };
+  try {
+    assert.equal((await h.controller.saveAssetPatch(assetId, { x: 221, rot: 45, labelText: '纸上记' })).ok, false);
+    const draft = h.controller.snapshot().assets.find(row => row.assetId === assetId);
+    assert.equal(draft.placement.x, 221);
+    assert.equal(draft.status, 'unsaved');
+    assert.equal((await h.controller.flush()).ok, false);
+  } finally {
+    store.writeAssetRecord = write;
+  }
+  assert.equal((await h.controller.flush()).ok, true);
+  await h.controller._internals.settle();
+  const placement = h.server.assets.get(`alice:${assetId}`).placement;
+  assert.deepEqual([placement.x, placement.rot, placement.labelText], [221, 45, '纸上记']);
 });

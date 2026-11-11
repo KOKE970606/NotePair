@@ -1,0 +1,87 @@
+// 相纸的内容与装饰各自独立；九宫格底纸由 CSS 延展，照片始终完整等比显示。
+const ART = '../assets/art/town-v1/polaroid-next/';
+const segmenter = new Intl.Segmenter('zh', { granularity: 'grapheme' });
+
+export function captionText(value) {
+  return Array.from(segmenter.segment(value.replace(/[\r\n]+/g, ' ')), (x) => x.segment).slice(0, 8).join('');
+}
+
+export function cardBox(img, available, naturalAspect = 4 / 3) {
+  const base = Math.min(280, Math.max(190, available * 0.48));
+  // 初次放入：照片最大 248×390，按原图比例收进纸卡；原文件不压缩。
+  let photoW = img.frame ? base - 32 : base;
+  let photoH = photoW / naturalAspect;
+  if (photoH > 390) { photoH = 390; photoW = photoH * naturalAspect; }
+  let w = (Number(img.width) || (img.frame ? Math.max(190, photoW + 32) : photoW)) * (Number(img.size) || 100) / 100;
+  let h = (Number(img.height) || (img.frame ? Math.max(200, photoH + 90) : photoH)) * (Number(img.size) || 100) / 100;
+  const deg = Number(img.rot) || 0;
+  const rad = deg * Math.PI / 180;
+  const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  const outset = img.frame ? 18 : 0;
+  const fit = Math.min(1, 1600 / h, Math.max(1, available - outset * 2) / (w * c + h * s));
+  w *= fit; h *= fit;
+  return { w, h, deg, aabbW: w * c + h * s + outset * 2, aabbH: w * s + h * c + outset * 2 };
+}
+
+export function makeCardContent(rot, img, assetUrl, onLabel, onCommit) {
+  if (img.frame) {
+    const paper = document.createElement('span');
+    paper.className = 'polaroid__paper';
+    paper.setAttribute('aria-hidden', 'true');
+    rot.append(paper);
+  }
+  const pic = document.createElement('img');
+  pic.className = 'photo__img';
+  pic.src = assetUrl(img.asset);
+  pic.alt = '';
+  pic.draggable = false;
+  rot.append(pic);
+  if (!img.frame) return pic;
+
+  const footer = document.createElement('span');
+  footer.className = 'polaroid__footer';
+  for (const [key, name, label] of [['labelDate', 'date', '照片日期'], ['labelText', 'caption', '照片标注，最多八字']]) {
+    const input = document.createElement('input');
+    input.className = `polaroid__${name}`;
+    input.setAttribute('aria-label', label);
+    input.value = img[key] ?? '';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    if (name === 'date') input.maxLength = 10;
+    let composing = false;
+    const changed = () => {
+      if (composing) return;
+      if (name === 'caption') input.value = captionText(input.value);
+      onLabel({ [key]: input.value });
+    };
+    input.addEventListener('compositionstart', () => { composing = true; });
+    input.addEventListener('compositionend', () => { composing = false; changed(); });
+    input.addEventListener('input', changed);
+    input.addEventListener('pointerdown', (e) => e.stopPropagation());
+    input.addEventListener('blur', () => { changed(); onCommit(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); input.blur(); }
+    });
+    footer.append(input);
+  }
+  rot.append(footer);
+
+  if (img.frame === 'daisy') {
+    decoration('flower-daisy.png', 'polaroid__flower');
+  } else {
+    const color = img.frame === 'terracotta-tape' ? 'terracotta' : 'sage';
+    const layout = img.tapeLayout || (color === 'terracotta' ? 'top-right' : 'top');
+    decoration(`tape-${color}.png`, `polaroid__tape polaroid__tape--${layout}`);
+    if (img.tapeCount === 2) decoration(`tape-${color}.png`, `polaroid__tape polaroid__tape--second${layout === 'sides' ? '-right' : ''}`);
+  }
+  return pic;
+
+  function decoration(file, className) {
+    const el = document.createElement('img');
+    el.className = className;
+    el.src = ART + file;
+    el.alt = '';
+    el.draggable = false;
+    rot.append(el);
+  }
+}

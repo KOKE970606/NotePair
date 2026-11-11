@@ -1,0 +1,308 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+import { decodeNoteAsset, NoteStore, parseNoteBody } from '../src/notes.ts';
+import { DouBearStore } from '../src/store.ts';
+
+const SERVICE = resolve(import.meta.dirname, '..');
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
+
+function image(assetId: string, x = 60) {
+  return { assetId, x, y: 70, width: 300, height: 240, size: 100, rot: 0, frame: 'sage-tape', tapeLayout: 'top', tapeCount: 1, labelDate: '11/10/2026', labelText: '测试图片' };
+}
+
+function body(text: string, images: unknown[] = [], marks: unknown = { v: 1, hl: {} }) {
+  return JSON.stringify({ version: 2, text, marks, images });
+}
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise<void>((r) => probe.close(() => r()));
+  return port;
+}
+
+async function register(base: string, name: string): Promise<string> {
+  const res = await fetch(`${base}/api/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, password: 'test-1234' }),
+  });
+  assert.equal(res.status, 200);
+  const token = (res.headers.get('set-cookie') ?? '').match(/doubear_user=[^;]+/)?.[0];
+  assert.ok(token);
+  return token;
+}
+
+async function call(base: string, cookie: string | null, method: string, path: string, payload?: unknown) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { ...(cookie ? { Cookie: cookie } : {}), ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+  });
+  return { status: res.status, data: await res.json().catch(() => null) };
+}
+
+test('v2：完整保存两张图片和后续文字，修订原件不截断，超限保留原稿', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-town-v2-'));
+  const db = new DouBearStore(root);
+  try {
+    const dbUser = { id: 'u-test' };
+    for (const assetId of ['asset-aaaaaaaa', 'asset-bbbbbbbb']) {
+      db.db.prepare(`INSERT INTO note_assets (user_id, asset_id, note_id, work_date, name, mime, ext, byte_size, created_at, updated_at)
+        VALUES (?, ?, ?, '2026-11-10', 'test.png', 'image/png', 'png', 1, 'now', 'now')`).run(dbUser.id, assetId, 'note-v2-aaaaaaaa');
+    }
+    const notes = new NoteStore(db.db, db.noteAssetsDir);
+    const parsed = parseNoteBody(body('<img src=x>仍只是文字', [image('asset-aaaaaaaa'), image('asset-bbbbbbbb')], { v: 1, hl: { 0: [[0, 3]] } }), 2)!;
+    assert.ok(parsed);
+    const created = notes.create('u-test', {
+      opId: 'op-v2-create-0001', noteId: 'note-v2-aaaaaaaa', workDate: '2026-11-10', formatVersion: 2,
+      body: parsed.body, placement: {},
+    });
+    assert.ok('note' in created);
+    const next = body('后续文字完整保留，<script>不执行</script>', [image('asset-aaaaaaaa'), image('asset-bbbbbbbb', 140)], { v: 1, hl: { 0: [[0, 4]] } });
+    const saved = notes.saveBody('u-test', {
+      opId: 'op-v2-save-0001', noteId: 'note-v2-aaaaaaaa', baseRev: 1, formatVersion: 2, body: next,
+      imageAssetIds: JSON.parse(next).images.map((i: { assetId: string }) => i.assetId),
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.note.body, next);
+    assert.equal(saved.note.plainText, '后续文字完整保留，<script>不执行</script>');
+    assert.equal(saved.note.contentRev, 2);
+    assert.equal(notes.revision('u-test', 'note-v2-aaaaaaaa', 2)?.body, next);
+    assert.equal(JSON.parse(notes.revision('u-test', 'note-v2-aaaaaaaa', 1)!.body).images.length, 2);
+    assert.equal(notes.historyDates('u-test').length, 1);
+
+    for (const invalid of [
+      body('x'.repeat(100_001)),
+      body('x', Array.from({ length: 101 }, (_, i) => image(`asset-${String(i).padStart(8, '0')}`))),
+      '{bad json', '<b>不是 JSON</b>',
+    ]) {
+      const rejected = await createNotesHandlerForValidation(invalid);
+      assert.equal(rejected, 400);
+    }
+    assert.equal(notes.get('u-test', 'note-v2-aaaaaaaa')!.body, next);
+    assert.equal(notes.get('u-test', 'note-v2-aaaaaaaa')!.content_rev, 2);
+    assert.equal(notes.recentRevisions('u-test', 'note-v2-aaaaaaaa').length, 2);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// 直接走与 HTTP 相同的 body 解析边界：错误必须发生在存储前。
+async function createNotesHandlerForValidation(raw: string): Promise<number> {
+  return parseNoteBody(raw, 2) === null ? 400 : 200;
+}
+
+test('图片上传：四种 MIME 只接受对应签名，坏 base64 和越界 body 明确拒绝', () => {
+  assert.ok(decodeNoteAsset(PNG.toString('base64'), 'image/png'));
+  assert.equal(decodeNoteAsset(`data:image/png;base64,${PNG.toString('base64')}`, 'image/jpeg'), null);
+  assert.equal(decodeNoteAsset(PNG.toString('base64'), 'image/svg+xml'), null);
+  assert.equal(decodeNoteAsset('not base64!', 'image/png'), null);
+  assert.equal(decodeNoteAsset(Buffer.from('fake').toString('base64'), 'image/png'), null);
+  assert.ok(decodeNoteAsset(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]).toString('base64'), 'image/jpeg'));
+  assert.ok(decodeNoteAsset(Buffer.from('GIF89a-test').toString('base64'), 'image/gif'));
+  assert.ok(decodeNoteAsset(Buffer.from('RIFF1234WEBP-test').toString('base64'), 'image/webp'));
+  assert.equal(parseNoteBody(body('x', [{ ...image('asset-aaaaaaaa'), html: '<img>' }]), 2), null);
+  assert.equal(parseNoteBody(body('x', [image('../evil')]), 2), null);
+});
+
+test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、只有图片的历史、文件错误', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-town-http-'));
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, ['src/server.ts'], {
+    cwd: SERVICE,
+    env: { ...process.env, DOUBEAR_ROOT: root, DOUBEAR_WEB_PORT: String(port), DOUBEAR_HOST: '127.0.0.1', DOUBEAR_TICK_MS: '600000' },
+    stdio: 'ignore', windowsHide: true,
+  });
+  try {
+    const started = Date.now();
+    while (true) {
+      try { if ((await fetch(`${base}/api/auth/status`)).ok) break; } catch { /* 等待启动 */ }
+      if (Date.now() - started > 20_000) throw new Error('测试服务没有按时启动');
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const alice = await register(base, 'town-alice');
+    const bob = await register(base, 'town-bob');
+    const today = (await call(base, alice, 'GET', '/api/notes/status')).data.today;
+    assert.equal((await call(base, alice, 'GET', '/api/notes/status')).data.formatVersion, 2);
+    assert.equal((await call(base, null, 'GET', '/api/notes/asset?id=asset-window-01')).status, 401);
+
+    const create = {
+      opId: 'op-asset-create-01', assetId: 'asset-window-01', noteId: null, workDate: today,
+      name: 'town.png', mime: 'image/png', data: PNG.toString('base64'), ...image('asset-window-01'),
+    };
+    const first = await call(base, alice, 'POST', '/api/notes/asset/create', create);
+    assert.equal(first.status, 200);
+    assert.equal(first.data.created, true);
+    assert.equal(first.data.asset.noteId, null);
+    assert.equal(first.data.asset.rowVersion, 1);
+    const replay = await call(base, alice, 'POST', '/api/notes/asset/create', { ...create, name: 'replay.png' });
+    assert.equal(replay.status, 200);
+    assert.equal(replay.data.asset.name, 'town.png');
+    const otherOp = await call(base, alice, 'POST', '/api/notes/asset/create', { ...create, opId: 'op-asset-create-02' });
+    assert.equal(otherOp.status, 200, '同 assetId 的不同 op 重试不应重写已有资源');
+    assert.equal(otherOp.data.created, false);
+
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/create', { ...create, opId: 'op-asset-invalid-1', assetId: '../evil' })).status, 400);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/create', { ...create, opId: 'op-asset-invalid-2', assetId: 'asset-invalid-01', mime: 'image/svg+xml' })).status, 400);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/create', { ...create, opId: 'op-asset-invalid-3', assetId: 'asset-invalid-02', data: 'ZmFrZQ==' })).status, 400);
+    assert.equal((await call(base, bob, 'POST', '/api/notes/asset/create', {
+      ...create, opId: 'op-asset-bob-0001', name: 'bob.gif', mime: 'image/gif', data: Buffer.from('GIF89a-bob').toString('base64'),
+    })).status, 200, '相同客户端 ID 在不同用户命名空间独立');
+    assert.equal((await call(base, bob, 'POST', '/api/notes/asset/delete', { opId: 'op-bob-delete-own', assetId: 'asset-window-01', noteId: null })).status, 200, '隔离 Bob 的独立图片，后续只看 Alice');
+
+    const own = await fetch(`${base}/api/notes/asset?id=asset-window-01`, { headers: { Cookie: alice } });
+    assert.equal(own.status, 200);
+    assert.equal(own.headers.get('content-type'), 'image/png');
+    assert.ok(Buffer.from(await own.arrayBuffer()).equals(PNG));
+    assert.equal((await call(base, bob, 'GET', '/api/notes/asset?id=asset-window-01%2F..%2Fevil')).status, 400);
+    assert.equal((await call(base, bob, 'GET', '/api/notes/asset?id=asset-alice-only')).status, 404);
+
+    const placed = { ...image('asset-window-01', 420), width: 380, height: 260, size: 120, rot: 12, tapeLayout: 'sides', tapeCount: 2 };
+    const move = await call(base, alice, 'POST', '/api/notes/asset/place', { opId: 'op-asset-place-001', assetId: 'asset-window-01', noteId: null, baseRow: 1, ...placed });
+    assert.equal(move.status, 200);
+    assert.equal(move.data.asset.rowVersion, 2);
+    assert.equal(move.data.asset.tapeCount, 2);
+    assert.equal(move.data.asset.placement.x, 420);
+    assert.equal(move.data.asset.placement.tapeLayout, 'sides');
+    const wrappedPlace = await call(base, alice, 'POST', '/api/notes/asset/place', {
+      opId: 'op-asset-place-wrap', assetId: 'asset-window-01', baseRow: 2, placement: { ...placed, x: 440, labelText: null },
+    });
+    assert.equal(wrappedPlace.status, 200);
+    assert.equal(wrappedPlace.data.asset.placement.x, 440);
+    assert.equal(wrappedPlace.data.asset.placement.labelText, '');
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/place', {
+      opId: 'op-asset-place-bad', assetId: 'asset-window-01', noteId: 'note-v2-http-001', baseRow: 3, placement: placed,
+    })).status, 400);
+    assert.deepEqual(await call(base, alice, 'POST', '/api/notes/asset/place', { opId: 'op-asset-place-001', assetId: 'asset-window-01', noteId: null, baseRow: 1, ...placed }), move);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/place', { opId: 'op-asset-place-002', assetId: 'asset-window-01', noteId: null, baseRow: 1, ...placed })).status, 409);
+
+    const day = await call(base, alice, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(day.data.notes.length, 0);
+    assert.equal(day.data.assets.length, 1);
+    assert.equal(day.data.assets[0].x, 440);
+    assert.equal((await call(base, bob, 'GET', `/api/notes/day?date=${today}`)).data.assets.length, 0);
+    const history = await call(base, alice, 'GET', '/api/notes/history');
+    assert.deepEqual(history.data.dates, [{ date: today, count: 1 }]);
+
+    const del = { opId: 'op-asset-delete-001', assetId: 'asset-window-01', noteId: null };
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/delete', del)).status, 200);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/delete', del)).data.asset.rowVersion, 4);
+    assert.equal((await call(base, alice, 'GET', `/api/notes/day?date=${today}`)).data.assets.length, 0);
+    assert.equal((await call(base, alice, 'GET', '/api/notes/history')).data.dates.length, 0);
+    assert.equal((await fetch(`${base}/api/notes/asset?id=asset-window-01`, { headers: { Cookie: alice } })).status, 200, '软删仅移除摆放，不销毁原件');
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/restore', { opId: 'op-asset-restore-01', assetId: 'asset-window-01', noteId: null })).status, 200);
+    assert.equal((await call(base, alice, 'GET', `/api/notes/day?date=${today}`)).data.assets[0].rowVersion, 5);
+
+    // 贴内资源不会混入窗口独立 assets；贴内删除/恢复沿用 note body 修订。
+    assert.equal((await call(base, alice, 'POST', '/api/notes/create', {
+      opId: 'op-note-v2-create1', noteId: 'note-v2-http-001', workDate: today, formatVersion: 2, body: body('贴内图片'),
+    })).status, 200);
+    const attached = await call(base, alice, 'POST', '/api/notes/asset/create', {
+      ...create, opId: 'op-asset-create-in1', assetId: 'asset-inline-001', noteId: 'note-v2-http-001',
+    });
+    assert.equal(attached.status, 200);
+    assert.equal(attached.data.asset.noteId, 'note-v2-http-001');
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/place', { opId: 'op-inline-place-01', assetId: 'asset-inline-001', noteId: null, baseRow: 1, ...image('asset-inline-001') })).status, 404);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/asset/delete', { opId: 'op-inline-delete-01', assetId: 'asset-inline-001', noteId: null })).status, 404);
+    const inlineBody = body('文字和图片一起存', [image('asset-inline-001')]);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/save', { opId: 'op-note-v2-save-01', noteId: 'note-v2-http-001', baseRev: 1, formatVersion: 2, body: inlineBody })).status, 200);
+    const downgrade = await call(base, alice, 'POST', '/api/notes/save', {
+      opId: 'op-note-v1-downgrade', noteId: 'note-v2-http-001', baseRev: 2, formatVersion: 1, body: '旧客户端覆盖',
+    });
+    assert.equal(downgrade.status, 400);
+    assert.equal(downgrade.data.code, 'format_downgrade');
+    assert.equal((await call(base, bob, 'POST', '/api/notes/save', { opId: 'op-bob-steal-img1', noteId: 'note-bob-own-001', baseRev: 1, formatVersion: 2, body: inlineBody })).status, 404);
+    const dayWithInline = await call(base, alice, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(dayWithInline.data.assets.length, 1);
+    assert.equal(dayWithInline.data.notes[0].plainText, '文字和图片一起存');
+    assert.equal((await call(base, alice, 'GET', '/api/notes/revision?noteId=note-v2-http-001&rev=2')).data.body, inlineBody);
+    const tooLong = body('x'.repeat(100_001), [image('asset-inline-001')]);
+    const rejected = await call(base, alice, 'POST', '/api/notes/save', {
+      opId: 'op-note-v2-toolong', noteId: 'note-v2-http-001', baseRev: 2, formatVersion: 2, body: tooLong,
+    });
+    assert.equal(rejected.status, 400);
+    const unchanged = await call(base, alice, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(unchanged.data.notes[0].body, inlineBody);
+    assert.equal(unchanged.data.notes[0].contentRev, 2);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/save', {
+      opId: 'op-note-v2-100imgs', noteId: 'note-v2-http-001', baseRev: 2, formatVersion: 2,
+      body: body('追加文字', Array.from({ length: 101 }, (_, i) => image(`asset-${String(i).padStart(8, '0')}`))),
+    })).status, 400);
+
+    // 路径始终由服务端资源元数据决定；原图缺失时明确失败，不造空图。
+    await writeFile(join(root, 'data', 'note-assets', 'missing-check'), 'unrelated');
+    const missing = await call(base, alice, 'POST', '/api/notes/asset/create', { ...create, opId: 'op-asset-missing-1', assetId: 'asset-missing-01' });
+    assert.equal(missing.status, 200);
+    const db = new DouBearStore(root);
+    const user = db.getUserByName('town-alice')!;
+    await rm(join(root, 'data', 'note-assets', user.id, 'asset-missing-01.png'));
+    assert.equal((await call(base, alice, 'GET', '/api/notes/asset?id=asset-missing-01')).status, 500);
+    assert.equal((await call(base, alice, 'GET', '/api/notes/asset?id=asset-missing-01')).data.code, 'asset_io');
+    db.db.prepare('DELETE FROM note_assets WHERE user_id = ? AND asset_id = ?').run(user.id, 'asset-missing-01');
+    db.close();
+    assert.equal((await call(base, alice, 'GET', '/api/notes/asset?id=asset-missing-01')).status, 404);
+    // 已在上文删除隔离夹具文件，不重复删除。
+    assert.equal((await call(base, bob, 'GET', '/api/notes/asset?id=asset-window-01')).status, 200, 'Bob 自己的同 ID 资源可读取');
+    assert.ok(!Buffer.from(await (await fetch(`${base}/api/notes/asset?id=asset-window-01`, { headers: { Cookie: bob } })).arrayBuffer()).equals(PNG), 'Bob 的同 ID 资源不应读到 Alice 文件');
+    // Bob 恶意引用 Alice 的贴内资源，保存被拒且自己的原文不变。
+    assert.equal((await call(base, bob, 'POST', '/api/notes/create', {
+      opId: 'op-bob-own-note-1', noteId: 'note-bob-own-001', workDate: today, formatVersion: 2, body: body('Bob 原稿'),
+    })).status, 200);
+    const stolen = await call(base, bob, 'POST', '/api/notes/save', {
+      opId: 'op-bob-steal-img2', noteId: 'note-bob-own-001', baseRev: 1, formatVersion: 2, body: inlineBody,
+    });
+    assert.equal(stolen.status, 400);
+    assert.equal(stolen.data.code, 'image_reference');
+    const bobDay = await call(base, bob, 'GET', `/api/notes/day?date=${today}`);
+    assert.equal(bobDay.data.notes[0].plainText, 'Bob 原稿');
+    assert.equal(bobDay.data.notes[0].contentRev, 1);
+    assert.equal((await call(base, bob, 'POST', '/api/notes/asset/delete', { opId: 'op-bob-delete-001', assetId: 'asset-inline-001', noteId: null })).status, 404);
+    assert.equal((await call(base, bob, 'POST', '/api/notes/asset/place', { opId: 'op-bob-place-0001', assetId: 'asset-inline-001', noteId: null, baseRow: 1, ...image('asset-inline-001') })).status, 404);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
+      const timer = setTimeout(resolve, 3_000);
+      timer.unref();
+      child.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('文件系统失败：写文件失败时无数据库行和成功回执，读文件失败返回 500', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-town-io-'));
+  const db = new DouBearStore(root);
+  try {
+    const store = new NoteStore(db.db, db.noteAssetsDir);
+    await writeFile(join(db.noteAssetsDir, 'u-io'), 'not a directory');
+    await assert.rejects(store.createAsset('u-io', {
+      opId: 'op-io-create-0001', assetId: 'asset-io-000001', noteId: null, workDate: '2026-11-10', name: 'io.png',
+      mime: 'image/png', ext: 'png', data: PNG, image: image('asset-io-000001'),
+    }), /图片文件保存失败/);
+    assert.equal(store.getAsset('u-io', 'asset-io-000001'), null);
+    assert.equal(store.getOp('u-io', 'op-io-create-0001'), null);
+
+    await rm(join(db.noteAssetsDir, 'u-io'));
+    await store.createAsset('u-io', {
+      opId: 'op-io-create-0002', assetId: 'asset-io-000002', noteId: null, workDate: '2026-11-10', name: 'io.png',
+      mime: 'image/png', ext: 'png', data: PNG, image: image('asset-io-000002'),
+    });
+    await rm(join(db.noteAssetsDir, 'u-io', 'asset-io-000002.png'));
+    await assert.rejects(store.readAsset('u-io', 'asset-io-000002'), /图片文件读取失败/);
+    const disk = await readFile(join(root, 'data', 'doubear.sqlite'));
+    assert.ok(disk.length > 0, '测试只使用临时隔离数据库');
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

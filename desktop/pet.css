@@ -75,3 +75,13 @@ body {
 .note-cue__hint { font-size: 10px; color: #9a8c71; white-space: nowrap; }
 .cue-right .pet { right: auto; left: 0; }
 .cue-right .note-cue { left: auto; right: 9px; }
+.town-pet .pet:hover { transform: none; }
+.town-pet :is(.pet__hint,.note-cue__title,.note-cue__hint) { display: none; }
+body.town-pet[data-looseleaf="pet"] .note-cue {
+  width: 84px; padding: 0; bottom: 50%; transform: translateY(50%);
+  background: transparent; box-shadow: none;
+}
+.town-pet .note-cue__row { gap: 6px; margin: 0; flex-direction: row-reverse; }
+.town-pet.cue-right .note-cue__row { flex-direction: row; }
+body.town-pet[data-looseleaf="pet"] .note-cue__arrow { width: 26px; height: 23px; transform: scaleX(-1); }
+body.town-pet.cue-right[data-looseleaf="pet"] .note-cue__arrow { transform: none; }

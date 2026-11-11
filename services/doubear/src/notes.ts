@@ -1,5 +1,7 @@
 // 正式文字便利贴：用户隔离的记录、正文修订、行版本、软删除与操作幂等。
 // 与旧日记（days/images）并存：旧日记不拆贴、不转存，这里只承载新的便利贴记录。
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { EventLog } from './events.ts';
@@ -8,8 +10,18 @@ import type { SessionUser } from './users.ts';
 /** 与 M1 样例同一套纯色纸，便于手感一致。 */
 export const NOTE_COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'] as const;
 
-export const NOTE_FORMAT_VERSION = 1;
+export const NOTE_FORMAT_VERSION = 2;
 export const NOTE_BODY_MAX = 200_000;
+export const NOTE_TEXT_MAX = 100_000;
+export const NOTE_IMAGE_MAX = 100;
+export const NOTE_ASSET_MAX = 12 * 1024 * 1024;
+export const NOTE_ASSET_ENCODED_MAX = Math.ceil(NOTE_ASSET_MAX / 3) * 4 + 1024;
+const IMAGE_MIMES: Record<string, { ext: string; mime: string }> = {
+  'image/png': { ext: 'png', mime: 'image/png' },
+  'image/jpeg': { ext: 'jpg', mime: 'image/jpeg' },
+  'image/gif': { ext: 'gif', mime: 'image/gif' },
+  'image/webp': { ext: 'webp', mime: 'image/webp' },
+};
 
 const LIMITS = {
   x: [0, 20_000],
@@ -21,7 +33,21 @@ const LIMITS = {
 
 const ID = /^[A-Za-z0-9_-]{8,80}$/;
 const OP_ID = /^[A-Za-z0-9_-]{8,80}$/;
+const USER_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+const IMAGE_LIMITS = {
+  x: [0, 20_000], y: [0, 20_000], width: [20, 2_000], height: [20, 2_000],
+  size: [10, 500], rot: [-360, 360], tapeCount: [1, 2],
+} as const;
+const FRAMES = new Set(['', 'sage-tape', 'daisy', 'terracotta-tape']);
+const TAPE_LAYOUTS = new Set(['top', 'top-left', 'top-right', 'sides']);
+
+export type NoteImage = {
+  assetId: string; x: number; y: number; width: number; height: number;
+  size: number; rot: number; frame: string; tapeLayout: string; tapeCount: number;
+  labelDate: string; labelText: string;
+};
 
 export type NoteRow = {
   user_id: string;
@@ -46,6 +72,7 @@ export type NoteView = {
   noteId: string;
   workDate: string;
   body: string;
+  plainText: string;
   formatVersion: number;
   contentRev: number;
   rowVersion: number;
@@ -55,7 +82,24 @@ export type NoteView = {
   updatedAt: string;
 };
 
-export type ApiResult = { status: number; body: unknown };
+export type NoteAssetRow = {
+  user_id: string; asset_id: string; note_id: string | null; work_date: string;
+  name: string; mime: string; ext: string; byte_size: number; row_version: number;
+  x: number; y: number; width: number; height: number; size: number; rot: number;
+  frame: string; tape_layout: string; tape_count: number; label_date: string; label_text: string;
+  deleted: number; created_at: string; updated_at: string;
+};
+
+export type NoteAssetView = {
+  assetId: string; noteId: string | null; workDate: string; name: string; mime: string;
+  bytes: number; rowVersion: number; deleted: boolean; url: string;
+  placement: Omit<NoteImage, 'assetId'>;
+  x: number; y: number; width: number; height: number; size: number; rot: number;
+  frame: string; tapeLayout: string; tapeCount: number; labelDate: string; labelText: string;
+  createdAt: string; updatedAt: string;
+};
+
+export type ApiResult = { status: number; body: unknown; file?: { data: Buffer; mime: string } };
 
 /** 按 IANA 时区取自然日；不用本机时区，避免主机和客户端口径不一致。 */
 export function dayKeyInZone(now: Date, timeZone: string): string {
@@ -94,10 +138,16 @@ function placementOf(row: Partial<NoteRow>): NoteView['placement'] {
 }
 
 export function noteView(row: NoteRow): NoteView {
+  let plainText = row.body;
+  if (row.format_version === 2) {
+    const decoded = parseNoteBody(row.body, row.format_version);
+    if (decoded) plainText = JSON.parse(decoded.body).text;
+  }
   return {
     noteId: row.note_id,
     workDate: row.work_date,
     body: row.body,
+    plainText,
     formatVersion: row.format_version,
     contentRev: row.content_rev,
     rowVersion: row.row_version,
@@ -108,15 +158,121 @@ export function noteView(row: NoteRow): NoteView {
   };
 }
 
+function imageNumber(value: unknown, key: keyof typeof IMAGE_LIMITS): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const [min, max] = IMAGE_LIMITS[key];
+  return value >= min && value <= max ? value : null;
+}
+
+/** 图片摆放字段只保存数值和有限枚举，不接受 HTML、路径或客户端身份。 */
+export function validNoteImage(value: unknown): NoteImage | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.assetId !== 'string' || !ID.test(raw.assetId)) return null;
+  const out: Partial<NoteImage> = { assetId: raw.assetId };
+  for (const key of ['x', 'y', 'width', 'height', 'size', 'rot', 'tapeCount'] as const) {
+    const value = raw[key];
+    const n = (key === 'tapeCount' && (value === undefined || value === null || value === '')) ? 1 : imageNumber(value, key);
+    if (n === null) return null;
+    out[key] = n;
+  }
+  if (typeof raw.frame !== 'string' || !FRAMES.has(raw.frame)) return null;
+  if (raw.tapeLayout === undefined || raw.tapeLayout === null || raw.tapeLayout === '') raw.tapeLayout = raw.frame === 'terracotta-tape' ? 'top-right' : 'top';
+  if (raw.tapeCount === undefined || raw.tapeCount === null || raw.tapeCount === '') raw.tapeCount = 1;
+  if (raw.labelDate === null || raw.labelDate === undefined) raw.labelDate = '';
+  if (raw.labelText === null || raw.labelText === undefined) raw.labelText = '';
+  if (typeof raw.tapeLayout !== 'string' || !TAPE_LAYOUTS.has(raw.tapeLayout)) return null;
+  if (typeof raw.labelDate !== 'string' || raw.labelDate.length > 40 || /[\r\n<>]/.test(raw.labelDate)) return null;
+  if (typeof raw.labelText !== 'string' || raw.labelText.length > 160 || /[\r\n<>]/.test(raw.labelText)) return null;
+  return { ...out, frame: raw.frame, tapeLayout: raw.tapeLayout, labelDate: raw.labelDate, labelText: raw.labelText } as NoteImage;
+}
+
+function validMarks(value: unknown, text: string): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const marks = value as Record<string, unknown>;
+  if (Object.keys(marks).some((k) => k !== 'v' && k !== 'hl') || marks.v !== 1) return false;
+  if (!marks.hl || typeof marks.hl !== 'object' || Array.isArray(marks.hl)) return false;
+  const hl = marks.hl as Record<string, unknown>;
+  const lines = text.split('\n');
+  if (Object.keys(hl).length > 5_000) return false;
+  for (const [key, rawRanges] of Object.entries(hl)) {
+    if (!/^(0|[1-9]\d{0,4})$/.test(key) || Number(key) >= lines.length || !Array.isArray(rawRanges) || rawRanges.length > 1_000) return false;
+    for (const range of rawRanges) {
+      if (!Array.isArray(range) || range.length !== 2) return false;
+      const [start, end] = range;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > lines[Number(key)].length) return false;
+    }
+  }
+  return true;
+}
+
+export function parseNoteBody(value: unknown, formatVersion: number): { body: string; images: NoteImage[] } | null {
+  if (typeof value !== 'string' || value.length > NOTE_BODY_MAX) return null;
+  if (formatVersion === 1) return { body: value, images: [] };
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const raw = parsed as Record<string, unknown>;
+  if (Object.keys(raw).some((k) => !['version', 'text', 'marks', 'images'].includes(k))) return null;
+  if (raw.version !== 2 || typeof raw.text !== 'string' || raw.text.length > NOTE_TEXT_MAX || !validMarks(raw.marks, raw.text)) return null;
+  if (!Array.isArray(raw.images) || raw.images.length > NOTE_IMAGE_MAX) return null;
+  const images: NoteImage[] = [];
+  const ids = new Set<string>();
+  for (const item of raw.images) {
+    const image = validNoteImage(item);
+    if (!image || ids.has(image.assetId)) return null;
+    if (Object.keys(item as object).some((k) => !Object.keys(image).includes(k))) return null;
+    ids.add(image.assetId);
+    images.push(image);
+  }
+  return { body: value, images };
+}
+
+function imageSignatureMatches(data: Buffer, mime: string): boolean {
+  if (mime === 'image/png') return data.length >= 8 && data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  if (mime === 'image/jpeg') return data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff;
+  if (mime === 'image/gif') return data.length >= 6 && ['GIF87a', 'GIF89a'].includes(data.toString('ascii', 0, 6));
+  return data.length >= 12 && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP';
+}
+
+export function decodeNoteAsset(raw: unknown, mime: unknown): { data: Buffer; mime: string; ext: string } | null {
+  if (typeof raw !== 'string' || typeof mime !== 'string' || !IMAGE_MIMES[mime] || raw.length > NOTE_ASSET_ENCODED_MAX) return null;
+  const dataPrefix = /^data:([^;,]+);base64,/.exec(raw);
+  if (dataPrefix && dataPrefix[1] !== mime) return null;
+  const encoded = (dataPrefix ? raw.slice(dataPrefix[0].length) : raw).replace(/[\r\n]/g, '');
+  if (!encoded || encoded.length % 4 !== 0 || !BASE64.test(encoded) || /=/.test(encoded.slice(0, -2))) return null;
+  const data = Buffer.from(encoded, 'base64');
+  if (!data.length || data.length > NOTE_ASSET_MAX || data.toString('base64') !== encoded) return null;
+  if (!imageSignatureMatches(data, mime)) return null;
+  return { data, ...IMAGE_MIMES[mime] };
+}
+
+export function noteAssetView(row: NoteAssetRow): NoteAssetView {
+  return {
+    assetId: row.asset_id, noteId: row.note_id, workDate: row.work_date, name: row.name,
+    mime: row.mime, bytes: Number(row.byte_size), rowVersion: row.row_version, deleted: row.deleted === 1,
+    url: `/api/notes/asset?id=${encodeURIComponent(row.asset_id)}`,
+    placement: {
+      x: row.x, y: row.y, width: row.width, height: row.height, size: row.size, rot: row.rot,
+      frame: row.frame, tapeLayout: row.tape_layout, tapeCount: row.tape_count, labelDate: row.label_date, labelText: row.label_text,
+    },
+    x: row.x, y: row.y, width: row.width, height: row.height, size: row.size, rot: row.rot,
+    frame: row.frame, tapeLayout: row.tape_layout, tapeCount: row.tape_count,
+    labelDate: row.label_date, labelText: row.label_text, createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
 /**
  * 便利贴表。所有写操作都在一个事务里同时落正文、修订、行版本和操作回执，
  * 保证“客户端重试”与“重复提交”不会各写一半。
  */
 export class NoteStore {
   db: DatabaseSync;
+  readonly assetsRoot: string | null;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, assetsRoot?: string) {
     this.db = db;
+    this.assetsRoot = assetsRoot ?? null;
   }
 
   private now(): string {
@@ -141,16 +297,25 @@ export class NoteStore {
       .all(userId, date) as NoteRow[];
   }
 
-  /** 有内容的日子：至少有一张未删除且正文非空的贴；不伪造空日。 */
+  /** 有正文或独立图片的日子；仅有图片也必须能回看。 */
   historyDates(userId: string): Array<{ date: string; count: number }> {
     const rows = this.db
       .prepare(
-        `SELECT work_date AS date, COUNT(*) AS count FROM notes
-         WHERE user_id = ? AND deleted = 0 AND length(trim(body)) > 0
-         GROUP BY work_date
-         ORDER BY work_date DESC`,
+        `WITH entries AS (
+           SELECT work_date AS date, 1 AS present, 1 AS weight FROM notes
+           WHERE user_id = ? AND deleted = 0 AND (
+             (format_version = 1 AND length(trim(body)) > 0)
+             OR (format_version = 2 AND json_valid(body) AND (
+               length(trim(json_extract(body, '$.text'))) > 0 OR json_array_length(body, '$.images') > 0
+             ))
+           )
+           UNION ALL
+           SELECT work_date AS date, 1 AS present, 1 AS weight FROM note_assets
+           WHERE user_id = ? AND note_id IS NULL AND deleted = 0
+         )
+         SELECT date, SUM(weight) AS count FROM entries GROUP BY date ORDER BY date DESC`,
       )
-      .all(userId) as Array<{ date: string; count: number }>;
+      .all(userId, userId) as Array<{ date: string; count: number }>;
     return rows.map((r) => ({ date: r.date, count: Number(r.count) }));
   }
 
@@ -197,13 +362,18 @@ export class NoteStore {
       body: string;
       formatVersion: number;
       placement: Partial<NoteView['placement']>;
+      imageAssetIds?: string[];
     },
-  ): { created: boolean; note: NoteView } {
+  ): { created: boolean; note: NoteView } | { error: 'images' } {
     const existing = this.get(userId, input.noteId);
     if (existing) return { created: false, note: noteView(existing) };
     const ts = this.now();
     const place = placementOf(input.placement);
     return this.tx(() => {
+      for (const assetId of input.imageAssetIds ?? []) {
+        const asset = this.getAsset(userId, assetId);
+        if (!asset || asset.deleted === 1 || (asset.note_id !== null && asset.note_id !== input.noteId)) return { error: 'images' as const };
+      }
       this.db
         .prepare(
           `INSERT INTO notes (user_id, note_id, work_date, body, format_version, content_rev, row_version,
@@ -242,12 +412,13 @@ export class NoteStore {
    */
   saveBody(
     userId: string,
-    input: { opId: string; noteId: string; baseRev: number; body: string; formatVersion: number },
-  ): { ok: true; note: NoteView; changed: boolean } | { error: 'missing' | 'deleted' | 'conflict'; note?: NoteView } {
+    input: { opId: string; noteId: string; baseRev: number; body: string; formatVersion: number; imageAssetIds?: string[] },
+  ): { ok: true; note: NoteView; changed: boolean } | { error: 'missing' | 'deleted' | 'conflict' | 'images' | 'format'; note?: NoteView } {
     const row = this.get(userId, input.noteId);
     if (!row) return { error: 'missing' };
     if (row.deleted === 1) return { error: 'deleted', note: noteView(row) };
-    if (row.body === input.body) {
+    if (row.format_version === 2 && input.formatVersion === 1) return { error: 'format' };
+    if (row.body === input.body && row.format_version === input.formatVersion) {
       // 同一个正文的重试/重复提交：确认成功，不新增修订。
       this.saveOp(userId, input.opId, 'save', input.noteId, {
         ok: true,
@@ -261,6 +432,10 @@ export class NoteStore {
 
     const ts = this.now();
     return this.tx(() => {
+      for (const assetId of input.imageAssetIds ?? []) {
+        const asset = this.getAsset(userId, assetId);
+        if (!asset || asset.deleted === 1 || (asset.note_id !== null && asset.note_id !== input.noteId)) return { error: 'images' as const };
+      }
       const rev = row.content_rev + 1;
       this.db
         .prepare(
@@ -325,6 +500,109 @@ export class NoteStore {
     });
   }
 
+  getAsset(userId: string, assetId: string): NoteAssetRow | null {
+    return (this.db.prepare('SELECT * FROM note_assets WHERE user_id = ? AND asset_id = ?').get(userId, assetId) as NoteAssetRow | undefined) ?? null;
+  }
+
+  listAssetsByDate(userId: string, date: string): NoteAssetRow[] {
+    return this.db.prepare(
+      `SELECT * FROM note_assets WHERE user_id = ? AND work_date = ? AND note_id IS NULL AND deleted = 0
+       ORDER BY created_at ASC, asset_id ASC`,
+    ).all(userId, date) as NoteAssetRow[];
+  }
+
+  async createAsset(userId: string, input: {
+    opId: string; assetId: string; noteId: string | null; workDate: string;
+    name: string; mime: string; ext: string; data: Buffer; image: NoteImage;
+  }): Promise<{ created: boolean; asset: NoteAssetView }> {
+    if (!this.assetsRoot || !USER_ID.test(userId) || !ID.test(input.assetId)) throw new Error('图片资源路径不可用');
+    const existing = this.getAsset(userId, input.assetId);
+    if (existing) return { created: false, asset: noteAssetView(existing) };
+    const dir = join(this.assetsRoot, userId);
+    const target = join(dir, `${input.assetId}.${input.ext}`);
+    const temp = join(dir, `.${input.assetId}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`);
+    try {
+      await mkdir(dir, { recursive: true });
+      await writeFile(temp, input.data, { flag: 'wx' });
+      await rename(temp, target);
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => undefined);
+      throw new Error(`图片文件保存失败：${(error as Error).message}`);
+    }
+    let committed = false;
+    try {
+      return this.tx(() => {
+        const ts = this.now();
+        this.db.prepare(
+          `INSERT INTO note_assets (user_id, asset_id, note_id, work_date, name, mime, ext, byte_size,
+             row_version, x, y, width, height, size, rot, frame, tape_layout, tape_count, label_date, label_text,
+             deleted, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        ).run(userId, input.assetId, input.noteId, input.workDate, input.name, input.mime, input.ext, input.data.length,
+          input.image.x, input.image.y, input.image.width, input.image.height, input.image.size, input.image.rot,
+          input.image.frame, input.image.tapeLayout, input.image.tapeCount, input.image.labelDate, input.image.labelText, ts, ts);
+        const asset = noteAssetView(this.getAsset(userId, input.assetId)!);
+        this.saveOp(userId, input.opId, 'asset.create', input.noteId ?? input.assetId, { ok: true, opId: input.opId, created: true, asset });
+        committed = true;
+        return { created: true, asset };
+      });
+    } catch (error) {
+      // COMMIT 后的响应读取异常不能删除已经确认保存的文件。
+      if (!committed) {
+        const raced = this.getAsset(userId, input.assetId);
+        if (!raced) await rm(target, { force: true }).catch(() => undefined);
+      }
+      throw new Error(`图片资源保存失败：${(error as Error).message}`);
+    }
+  }
+
+  async readAsset(userId: string, assetId: string): Promise<{ data: Buffer; mime: string } | null> {
+    if (!this.assetsRoot || !USER_ID.test(userId) || !ID.test(assetId)) return null;
+    const row = this.getAsset(userId, assetId);
+    if (!row) return null;
+    try {
+      const data = await readFile(join(this.assetsRoot, userId, `${assetId}.${row.ext}`));
+      return { data, mime: row.mime };
+    } catch (error) {
+      throw new Error(`图片文件读取失败：${(error as Error).message}`);
+    }
+  }
+
+  saveAssetPlacement(userId: string, input: { opId: string; assetId: string; baseRow: number; image: NoteImage }):
+    { ok: true; asset: NoteAssetView } | { error: 'missing' | 'deleted' | 'conflict'; asset?: NoteAssetView } {
+    const row = this.getAsset(userId, input.assetId);
+    if (!row || row.note_id !== null) return { error: 'missing' };
+    if (row.deleted === 1) return { error: 'deleted', asset: noteAssetView(row) };
+    if (input.baseRow !== row.row_version) return { error: 'conflict', asset: noteAssetView(row) };
+    return this.tx(() => {
+      const ts = this.now();
+      this.db.prepare(
+        `UPDATE note_assets SET x = ?, y = ?, width = ?, height = ?, size = ?, rot = ?, frame = ?,
+           tape_layout = ?, tape_count = ?, label_date = ?, label_text = ?, row_version = row_version + 1, updated_at = ?
+         WHERE user_id = ? AND asset_id = ? AND row_version = ?`,
+      ).run(input.image.x, input.image.y, input.image.width, input.image.height, input.image.size, input.image.rot,
+        input.image.frame, input.image.tapeLayout, input.image.tapeCount, input.image.labelDate, input.image.labelText,
+        ts, userId, input.assetId, input.baseRow);
+      const asset = noteAssetView(this.getAsset(userId, input.assetId)!);
+      this.saveOp(userId, input.opId, 'asset.place', input.assetId, { ok: true, opId: input.opId, asset });
+      return { ok: true as const, asset };
+    });
+  }
+
+  setAssetDeleted(userId: string, input: { opId: string; assetId: string; deleted: boolean }):
+    { ok: true; asset: NoteAssetView } | { error: 'missing' } {
+    const row = this.getAsset(userId, input.assetId);
+    if (!row || row.note_id !== null) return { error: 'missing' };
+    return this.tx(() => {
+      const ts = this.now();
+      this.db.prepare('UPDATE note_assets SET deleted = ?, row_version = row_version + 1, updated_at = ? WHERE user_id = ? AND asset_id = ?')
+        .run(input.deleted ? 1 : 0, ts, userId, input.assetId);
+      const asset = noteAssetView(this.getAsset(userId, input.assetId)!);
+      this.saveOp(userId, input.opId, input.deleted ? 'asset.delete' : 'asset.restore', input.assetId, { ok: true, opId: input.opId, asset });
+      return { ok: true as const, asset };
+    });
+  }
+
   /** 取回某个修订的原文：为 M5 来源快照预留，也用于冲突时人工核对。 */
   revision(userId: string, noteId: string, rev: number): { rev: number; body: string; formatVersion: number; createdAt: string } | null {
     return (
@@ -364,22 +642,23 @@ export function createNotesApi(opts: {
   const { store } = opts;
 
   const bad = (error: string, code = 'invalid'): ApiResult => ({ status: 400, body: { error, code } });
+  const ioError = (error: unknown): ApiResult => ({ status: 500, body: { error: (error as Error).message || '图片文件操作失败', code: 'asset_io' } });
 
-  function validBody(value: unknown): string | null {
-    if (typeof value !== 'string') return null;
-    if (value.length > NOTE_BODY_MAX) return null;
-    return value;
+  function validBody(value: unknown, format: number): { body: string; images: NoteImage[] } | null {
+    return parseNoteBody(value, format);
   }
 
   function validFormatVersion(value: unknown): number | null {
-    if (value === undefined || value === null) return NOTE_FORMAT_VERSION;
-    // 本轮只有纯文本；不认识的格式版本明确拒绝，不猜。
-    return Number(value) === NOTE_FORMAT_VERSION ? NOTE_FORMAT_VERSION : null;
+    if (value === undefined || value === null) return 1;
+    // v1 原样保留；新客户端显式声明 v2，服务端不猜测 JSON。
+    const format = Number(value);
+    return format === 1 || format === 2 ? format : null;
   }
 
-  function opGuard(body: any): ApiResult | null {
+  function opGuard(body: any, allowNullNote = false): ApiResult | null {
     if (!body || typeof body !== 'object') return bad('请求格式不对');
     if (typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
+    if (allowNullNote && body.noteId === null) return null;
     if (typeof body.noteId !== 'string' || !ID.test(body.noteId)) return bad('便利贴标识无效');
     return null;
   }
@@ -439,12 +718,92 @@ export function createNotesApi(opts: {
         if (date > today) return bad('还不能看未来的日子');
         return {
           status: 200,
-          body: { date, today, editable: date === today, notes: store.listByDate(userId, date).map(noteView) },
+          body: {
+            date, today, editable: date === today,
+            notes: store.listByDate(userId, date).map(noteView),
+            assets: store.listAssetsByDate(userId, date).map(noteAssetView),
+          },
         };
       }
 
       if (path === '/api/notes/history' && method === 'GET') {
         return { status: 200, body: { dates: store.historyDates(userId) } };
+      }
+
+      if (path === '/api/notes/asset' && method === 'GET') {
+        const assetId = query.get('id') ?? '';
+        if (!ID.test(assetId)) return bad('图片资源标识无效');
+        try {
+          const found = await store.readAsset(userId, assetId);
+          if (!found) return { status: 404, body: { error: '没有这张图片' } };
+          return { status: 200, body: null, file: found };
+        } catch (error) { return ioError(error); }
+      }
+
+      if (path === '/api/notes/asset/create' && method === 'POST') {
+        if (!body || typeof body !== 'object' || typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
+        if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
+        if (body.noteId !== undefined && body.noteId !== null && (typeof body.noteId !== 'string' || !ID.test(body.noteId))) return bad('便利贴标识无效');
+        const done = replay(userId, body.opId);
+        if (done) return done;
+        if (!isValidDateKey(body.workDate) || body.workDate > today) return bad('工作日格式不对');
+        const noteId = body.noteId ?? null;
+        if (noteId) {
+          const note = store.get(userId, noteId);
+          if (!note) return { status: 404, body: { error: '没有这张便利贴' } };
+          if (note.deleted === 1) return { status: 409, body: { error: '这张便利贴已删除', code: 'deleted' } };
+          if (note.work_date !== body.workDate) return bad('图片工作日与便利贴不一致');
+        }
+        const decoded = decodeNoteAsset(body.data, body.mime);
+        if (!decoded) return bad('图片格式或大小不对（仅支持 12MB 内 PNG/JPEG/GIF/WebP）', 'invalid_asset');
+        if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 160 || /[<>\\\/?%]/.test(body.name) || body.name.includes('..')) return bad('图片名称无效');
+        const image = validNoteImage({
+          ...(typeof body.placement === 'object' && body.placement ? body.placement : body),
+          assetId: body.assetId, x: body.x ?? body.placement?.x ?? 60, y: body.y ?? body.placement?.y ?? 60,
+          width: body.width ?? body.placement?.width ?? 300, height: body.height ?? body.placement?.height ?? 240,
+          size: body.size ?? body.placement?.size ?? 100, rot: body.rot ?? body.placement?.rot ?? 0,
+          frame: body.frame ?? body.placement?.frame ?? '', tapeLayout: body.tapeLayout ?? body.placement?.tapeLayout ?? 'top',
+          tapeCount: body.tapeCount ?? body.placement?.tapeCount ?? 1, labelDate: body.labelDate ?? body.placement?.labelDate ?? '',
+          labelText: body.labelText ?? body.placement?.labelText ?? '',
+        });
+        if (!image) return bad('图片摆放数据格式不对');
+        try {
+          const result = await store.createAsset(userId, {
+            opId: body.opId, assetId: body.assetId, noteId, workDate: body.workDate,
+            name: body.name, ...decoded, image,
+          });
+          return { status: 200, body: { ok: true, opId: body.opId, created: result.created, asset: result.asset } };
+        } catch (error) { return ioError(error); }
+      }
+
+      if (path === '/api/notes/asset/place' && method === 'POST') {
+        if (!body || typeof body !== 'object' || typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
+        if (body.noteId !== undefined && body.noteId !== null) return bad('独立图片的 noteId 必须为 null');
+        if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
+        const done = replay(userId, body.opId);
+        if (done) return done;
+        if (!Number.isInteger(body.baseRow) || body.baseRow < 1) return bad('基准行版本无效');
+        const image = validNoteImage({ ...(body.placement && typeof body.placement === 'object' ? body.placement : body), assetId: body.assetId });
+        if (!image) return bad('图片摆放数据格式不对');
+        const result = store.saveAssetPlacement(userId, { opId: body.opId, assetId: body.assetId, baseRow: body.baseRow, image });
+        if ('error' in result) {
+          if (result.error === 'missing') return { status: 404, body: { error: '没有这张独立图片' } };
+          if (result.error === 'deleted') return { status: 409, body: { error: '这张图片已删除', code: 'deleted', asset: result.asset } };
+          return { status: 409, body: { error: '这张图片已经在别处改过', code: 'conflict', asset: result.asset } };
+        }
+        return { status: 200, body: { ok: true, opId: body.opId, asset: result.asset } };
+      }
+
+      if ((path === '/api/notes/asset/delete' || path === '/api/notes/asset/restore') && method === 'POST') {
+        if (!body || typeof body !== 'object' || typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
+        if (body.noteId !== undefined && body.noteId !== null) return bad('独立图片的 noteId 必须为 null');
+        if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
+        const done = replay(userId, body.opId);
+        if (done) return done;
+        const deleted = path.endsWith('/delete');
+        const result = store.setAssetDeleted(userId, { opId: body.opId, assetId: body.assetId, deleted });
+        if ('error' in result) return { status: 404, body: { error: '没有这张独立图片' } };
+        return { status: 200, body: { ok: true, opId: body.opId, asset: result.asset } };
       }
 
       if (path === '/api/notes/revision' && method === 'GET') {
@@ -466,19 +825,21 @@ export function createNotesApi(opts: {
         if (done) return done;
         if (!isValidDateKey(body.workDate)) return bad('工作日格式不对');
         if (body.workDate > today) return bad('工作日不能是未来');
-        const text = validBody(body.body ?? '');
-        if (text === null) return bad('正文格式或长度不对');
         const format = validFormatVersion(body.formatVersion);
         if (format === null) return bad('不支持的正文格式');
+        const parsed = validBody(body.body ?? '', format);
+        if (parsed === null) return bad('正文格式或长度不对');
         const placement = typeof body.placement === 'object' && body.placement ? body.placement : {};
         const result = store.create(userId, {
           opId: body.opId,
           noteId: body.noteId,
           workDate: body.workDate,
-          body: text,
+          body: parsed.body,
           formatVersion: format,
+          imageAssetIds: parsed.images.map((image) => image.assetId),
           placement,
         });
+        if ('error' in result) return bad('便利贴图片引用无效', 'image_reference');
         await opts.log.append('note.create', { user: userId, noteId: body.noteId, date: body.workDate, created: result.created });
         return { status: 200, body: { ok: true, opId: body.opId, created: result.created, note: result.note } };
       }
@@ -488,15 +849,20 @@ export function createNotesApi(opts: {
         if (guard) return guard;
         const done = replay(userId, body.opId);
         if (done) return done;
-        const text = validBody(body.body);
-        if (text === null) return bad('正文格式或长度不对');
         const format = validFormatVersion(body.formatVersion);
         if (format === null) return bad('不支持的正文格式');
+        const parsed = validBody(body.body, format);
+        if (parsed === null) return bad('正文格式或长度不对');
         const baseRev = Number(body.baseRev);
         if (!Number.isInteger(baseRev) || baseRev < 0) return bad('基准修订号无效');
-        const result = store.saveBody(userId, { opId: body.opId, noteId: body.noteId, baseRev, body: text, formatVersion: format });
+        const result = store.saveBody(userId, {
+          opId: body.opId, noteId: body.noteId, baseRev, body: parsed.body, formatVersion: format,
+          imageAssetIds: parsed.images.map((image) => image.assetId),
+        });
         if ('error' in result) {
           if (result.error === 'missing') return { status: 404, body: { error: '没有这张便利贴' } };
+          if (result.error === 'images') return bad('便利贴图片引用无效', 'image_reference');
+          if (result.error === 'format') return bad('请更新客户端后再编辑这张便利贴', 'format_downgrade');
           if (result.error === 'deleted') {
             return {
               status: 409,

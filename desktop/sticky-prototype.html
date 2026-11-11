@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
   <title>豆豆熊 · 便利贴体验</title>
   <link rel="stylesheet" href="sticky-prototype.css">
+  <link rel="stylesheet" href="../assets/looseleaf/theme.css">
 </head>
-<body>
+<body data-looseleaf="board">
   <header class="bar" id="bar">
     <div class="brand">随手留一点 <span id="dayLabel">便利贴体验 · M1</span></div>
     <nav aria-label="工作区操作">
@@ -18,11 +19,27 @@
       <button id="exit" title="收回桌面贴并返回日记工作区">返回日记</button>
     </nav>
   </header>
+  <section id="townScene" hidden aria-label="豆豆小镇">
+    <img src="../assets/art/town-v1/town-closed.png" alt="" draggable="false">
+    <button id="townCalendar" type="button">归档日历</button>
+  </section>
   <main id="viewport"><div id="board" aria-label="便利贴摆放区"></div></main>
   <aside id="historyPanel" hidden><div class="history-title">原始碎片</div><div id="historyDates"></div></aside>
   <div id="empty" class="empty"><p>新的一天，留一点想法。</p><button id="emptyAdd">＋ 拿一张便利贴</button></div>
   <div id="hint" class="hint">从纸的上沿拖动 · 贴图可以落在纸里，也可以放在外面</div>
   <div id="status" role="status" aria-live="polite"></div>
+  <button id="restorePhoto" type="button" hidden>撤销删除相纸</button>
+  <dialog id="originalPhoto" aria-label="查看原图">
+    <form method="dialog"><button aria-label="关闭原图">×</button></form>
+    <img alt="相纸原图">
+  </dialog>
+  <dialog id="photoSettings" aria-label="相纸设置">
+    <form method="dialog"><button aria-label="关闭相纸设置">×</button></form>
+    <label>纸边<select name="frame"><option value="">无边框</option><option value="sage-tape">绿胶带</option><option value="terracotta-tape">橙胶带</option><option value="daisy">雏菊</option></select></label>
+    <label>胶带位置<select name="tapeLayout"><option value="top">上沿</option><option value="top-left">左上</option><option value="top-right">右上</option><option value="sides">侧边</option></select></label>
+    <label>胶带条数<select name="tapeCount"><option value="1">单条</option><option value="2">双条</option></select></label>
+    <label>角度<input name="rot" type="range" min="-180" max="180" step="1"></label>
+  </dialog>
   <input type="file" id="files" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
   <script src="sticky-prototype.js"></script>
 </body>

@@ -1,0 +1,242 @@
+@import url("./tokens.css");
+@import url("./kevin-sans.css");
+@import url("../fonts/font-face.css");
+
+:root {
+  --ll-ui-font: "Kevin Sans", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
+  --ll-reading-font: "Microsoft YaHei", "Segoe UI", sans-serif;
+  --ll-edge: color-mix(in srgb, var(--ll-ink) 55%, transparent);
+  --ll-soft-edge: color-mix(in srgb, var(--ll-ink) 24%, transparent);
+  --ll-paper-shadow: 1px 2px 1px #3a2c1e1a, 2px 5px 12px #3a2c1e19;
+  --ll-paper-grain: url("./paper-grain.svg");
+  --ll-pen-frame: url("./pen-frame.svg");
+  --ll-pen-corners: 5px 7px 4px 6px / 6px 4px 7px 5px;
+}
+
+body[data-looseleaf] {
+  font-family: var(--ll-ui-font);
+  color: var(--ll-ink);
+  accent-color: var(--ll-marker);
+}
+
+body[data-looseleaf] ::selection {
+  color: var(--ll-ink);
+  background: color-mix(in srgb, var(--ll-hi) 58%, transparent);
+}
+
+body[data-looseleaf] :is(button, input, select, textarea, [role="button"]):focus-visible {
+  outline: 2px solid var(--ll-focus);
+  outline-offset: 2px;
+}
+
+/* Keep hit boxes and layout in the owning renderer. */
+body[data-looseleaf] :is(
+  .bar nav button, .empty button, #historyDates button,
+  .auth__tabs button, #authSubmit, .line-menu button, .photo-menu button,
+  .calendar-year__btn, .calendar-tab, .calendar-demo-toggle, .history__back,
+  .card button, .top button
+) {
+  font-family: var(--ll-ui-font);
+  border-radius: var(--ll-pen-corners);
+}
+
+body[data-looseleaf] :is(
+  .bar nav button, .empty button, .auth__tabs button, #authSubmit,
+  .card button, .top button
+) {
+  background-image: var(--ll-pen-frame);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+
+body[data-looseleaf] :is(
+  .bar .primary, .empty button, #authSubmit, .card button.primary, .top button.primary
+) {
+  color: var(--ll-ink);
+  background-color: var(--ll-sticky-orange);
+  box-shadow: 1px 2px 0 var(--ll-soft-edge);
+}
+
+body[data-looseleaf] :is(
+  .bar .primary, .empty button, #authSubmit, .card button.primary, .top button.primary
+):hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--ll-sticky-orange) 78%, var(--ll-hi));
+}
+
+body[data-looseleaf] :is(#historyPanel, .line-menu, .photo-menu, .history__panel, .calendar-card) {
+  color: var(--ll-ink);
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  border-radius: var(--ll-pen-corners);
+  box-shadow: inset 0 0 0 1px var(--ll-edge), var(--ll-paper-shadow);
+}
+
+/* The board can feel like a desk while blank notes remain solid paper. */
+body[data-looseleaf="board"]:not(.floating) {
+  background-color: var(--ll-desk);
+  background-image: var(--ll-paper-grain);
+  border-color: var(--ll-desk-deep);
+}
+
+[data-looseleaf="board"] .bar {
+  color: var(--ll-ink);
+  background-color: var(--ll-paper);
+  background-image: var(--ll-paper-grain);
+  border-bottom-color: var(--ll-soft-edge);
+}
+
+[data-looseleaf="board"] .bar nav button:not(.primary):hover:not(:disabled),
+[data-looseleaf="board"] #historyDates button:hover {
+  background-color: var(--ll-paper-shade);
+}
+
+[data-looseleaf="board"] :is(.brand span, .empty, .hint, .history-title) {
+  color: var(--ll-ink-soft);
+}
+
+[data-looseleaf="board"] .note {
+  border-radius: 3px 4px 6px 2px / 3px 2px 5px 4px;
+  box-shadow: var(--ll-paper-shadow);
+}
+
+[data-looseleaf="board"].floating .note {
+  box-shadow: inset 0 0 0 1px var(--ll-soft-edge);
+}
+
+[data-looseleaf="board"] :is(.note .editor, .note .draft, textarea.editor) {
+  font-family: var(--ll-reading-font);
+  color: var(--ll-ink);
+}
+
+[data-looseleaf="board"] .note .draft mark.hl,
+[data-looseleaf="town"] .draft mark.hl {
+  background: color-mix(in srgb, var(--ll-hi) 54%, transparent);
+}
+
+body[data-looseleaf] .draft .marker--check::before {
+  content: "";
+  display: inline-block;
+  width: .88em;
+  height: .88em;
+  vertical-align: -.08em;
+  background: url("./checkbox.svg") center / contain no-repeat;
+}
+
+body[data-looseleaf] .draft p[data-check="1"] .marker--check::before {
+  content: "";
+  background-image: url("./checkbox-checked.svg");
+}
+
+[data-looseleaf="board"] :is(.photo, .photo-card) {
+  background-color: var(--ll-photo);
+  background-image: var(--ll-paper-grain);
+}
+
+[data-looseleaf="board"] :is(.tools, .recycle) {
+  background-color: var(--ll-slip);
+  color: var(--ll-ink);
+  border-radius: var(--ll-pen-corners);
+}
+
+[data-looseleaf="board"].floating .tools {
+  background-color: transparent;
+}
+
+[data-looseleaf="pet"] .note-cue {
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-ink);
+  border-radius: var(--ll-pen-corners);
+  box-shadow: var(--ll-paper-shadow);
+  font-family: var(--ll-ui-font);
+}
+
+[data-looseleaf="pet"] .note-cue__paper {
+  color: var(--ll-ink-soft);
+  background-color: var(--ll-sticky-yellow);
+  box-shadow: var(--ll-paper-shadow);
+}
+
+[data-looseleaf="pet"] .note-cue__paper::after {
+  background-color: color-mix(in srgb, var(--ll-sticky-yellow), var(--ll-hi-deep) 20%);
+}
+
+[data-looseleaf="pet"] .note-cue__arrow {
+  color: transparent;
+  background: url("./paper-arrow.svg") center / contain no-repeat;
+  pointer-events: none;
+  transform: none;
+}
+
+[data-looseleaf="town"] {
+  --paper-color: var(--ll-paper);
+  --ink-color: var(--ll-ink-soft);
+}
+
+[data-looseleaf="town"] #stage {
+  background-color: var(--ll-paper);
+  background-image: var(--ll-paper-grain);
+}
+
+[data-looseleaf="town"] #auth {
+  background-color: var(--ll-desk);
+  background-image: var(--ll-paper-grain);
+}
+
+[data-looseleaf="town"] .auth__card {
+  box-sizing: border-box;
+  width: min(360px, 100%);
+  padding: 20px 22px 12px;
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  box-shadow: inset 0 0 0 1px var(--ll-soft-edge), var(--ll-paper-shadow);
+  border-radius: var(--ll-pen-corners);
+}
+
+[data-looseleaf="town"] .auth__tabs button.is-on {
+  background-color: var(--ll-sticky-yellow);
+  color: var(--ll-ink);
+  border-bottom-color: transparent;
+}
+
+[data-looseleaf="town"] #authSubmit {
+  border-color: transparent;
+}
+
+[data-looseleaf="town"] :is(#authName, #authPw),
+[data-looseleaf="admin"] :is(input:not([type="checkbox"]), textarea, select) {
+  color: var(--ll-ink);
+  background-color: var(--ll-slip);
+  border-color: var(--ll-edge);
+  border-radius: var(--ll-pen-corners);
+}
+
+body[data-looseleaf] .calendar-book {
+  background-color: var(--ll-paper);
+  box-shadow: var(--ll-paper-shadow);
+}
+
+body[data-looseleaf] .calendar-day.is-archived:hover {
+  background-color: var(--ll-card);
+}
+
+body[data-looseleaf="admin"] {
+  --paper: var(--ll-paper);
+  --ink: var(--ll-ink);
+  --muted: var(--ll-ink-soft);
+  --line: var(--ll-soft-edge);
+  --accent: var(--ll-marker);
+  --bad: var(--ll-red);
+  --good: var(--ll-green);
+  background-color: var(--ll-desk);
+  background-image: var(--ll-paper-grain);
+}
+
+[data-looseleaf="admin"] :is(.top, .card) {
+  background-image: var(--ll-paper-grain);
+}
+
+[data-looseleaf="admin"] .card {
+  border-radius: var(--ll-pen-corners);
+  box-shadow: var(--ll-paper-shadow);
+}
