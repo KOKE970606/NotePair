@@ -8,6 +8,12 @@ const board = document.getElementById('board');
 const viewport = document.getElementById('viewport');
 const status = document.getElementById('status');
 const deleteConfirmation = document.getElementById('deleteConfirmation');
+const memoryDialog = document.getElementById('memoryDialog');
+const memoryForm = document.getElementById('memorySearch');
+const memoryResults = document.getElementById('memoryResults');
+let memoryQuery = {};
+let memoryRequest = 0;
+let reusingHistory = false;
 let confirmedAction = null;
 const dateStyle = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: 'long', day: 'numeric' });
 const weekdayStyle = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', weekday: 'long' });
@@ -34,6 +40,7 @@ if (town) {
   const calendar = document.getElementById('townCalendar');
   calendar.hidden = false;
   calendar.onclick = () => api.calendar();
+  document.getElementById('openMemory').onclick = () => openMemory();
   document.getElementById('openDailyReview').onclick = () => void openDailyReview(!isHistory());
   document.getElementById('backToToday').onclick = () => { if (state) api.view(state.today); };
   const report = () => {
@@ -87,7 +94,10 @@ async function openDailyReview(run = false) {
     const list = write('ul', '', section);
     for (const text of values) write('li', text, list);
   };
-  listBlock('决定与结论', structure.points?.map(point => point.text), 'review-decisions');
+  const points = review.memoryPoints
+    ? review.memoryPoints.filter(point => point.label).map(point => point.label + (point.corrected ? '（已修正）' : ''))
+    : structure.points?.map(point => point.text);
+  listBlock('决定与结论', points, 'review-decisions');
   const topics = structure.sections ?? [];
   if (topics.length) {
     write('h3', '主题记录');
@@ -126,12 +136,179 @@ async function openDailyReview(run = false) {
   }
   listBlock('待续事项', structure.todos, 'review-todos');
   listBlock('留意', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
-  if (structure.tags?.length) {
+  const memoryTags = review.memoryTags ?? (structure.tags ?? []).map(label => ({ label }));
+  if (memoryTags.some(tag => tag.label)) {
     const tags = write('div', '');
     tags.className = 'review-tags';
-    for (const tag of structure.tags) write('span', tag, tags);
+    for (const { label } of memoryTags) {
+      if (label) write('button', label, tags).onclick = () => {
+        dialog.close();
+        openMemory({ topic: label });
+      };
+    }
+  }
+  for (const [kind, title, entries] of [
+    ['tag', '修正主题标签', review.memoryTags],
+    ['point', '修正决定与结论', review.memoryPoints],
+  ]) {
+    if (!entries?.length) continue;
+    const details = write('details', '');
+    details.className = 'review-tag-edit';
+    details.dataset.kind = kind;
+    write('summary', title, details);
+    for (const entry of entries) {
+      const form = write('form', '', details);
+      const field = write(kind === 'tag' ? 'input' : 'textarea', '', form);
+      field.maxLength = kind === 'tag' ? 80 : 1000;
+      field.value = entry.label;
+      field.setAttribute('aria-label', `修正 ${entry.original}`);
+      write('span', entry.label ? entry.original : `${entry.original}（已排除）`, form);
+      const save = write('button', '保存', form);
+      const exclude = write('button', entry.label ? '排除' : '恢复', form);
+      const message = write('small', '', form);
+      exclude.type = 'button';
+      const update = async (replacement) => {
+        save.disabled = exclude.disabled = true;
+        const result = await api.memory('correct', { date, kind, original: entry.original, replacement }).catch(() => null);
+        if (result?.ok && dialog.open && state?.viewDate === date) {
+          await openDailyReview();
+          dialog.querySelector(`.review-tag-edit[data-kind="${kind}"]`)?.setAttribute('open', '');
+        } else {
+          message.textContent = result?.error || '修正未保存';
+          save.disabled = exclude.disabled = false;
+        }
+      };
+      form.onsubmit = event => { event.preventDefault(); void update(field.value.trim()); };
+      exclude.onclick = () => void update(entry.label ? '' : entry.original);
+    }
   }
 }
+
+function memoryElement(parent, tag, text = '') {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  parent.append(element);
+  return element;
+}
+
+function openMemory(query = {}) {
+  memoryQuery = { ...query };
+  memoryForm.reset();
+  document.getElementById('memoryModes').hidden = !query.anchor;
+  if (!memoryDialog.open) memoryDialog.showModal();
+  void searchMemory();
+}
+
+async function openMemoryOriginal(entry) {
+  memoryDialog.close();
+  const next = await api.openMemory({ date: entry.date }).catch(() => null);
+  if (next) render(next);
+  if (!next || next.viewDate !== entry.date) { announce('暂时无法打开这天的原件'); return; }
+  if (!entry.noteId) return;
+  const item = next.items.find(item => item.id === entry.noteId);
+  if (!item) { announce('这张原件已变更或无法打开'); return; }
+  select(item.id);
+  nodes.get(item.id)?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  if (entry.revision && item.revision !== entry.revision) announce(`原件已更新，当前为第 ${item.revision} 版`);
+}
+
+function memoryEntry(parent, entry, query) {
+  const section = memoryElement(parent, 'article');
+  memoryElement(section, 'time', entry.date).dateTime = entry.date;
+  memoryElement(section, 'p', entry.excerpt ? (entry.caption ? `相纸备注 · ${entry.excerpt}` : entry.excerpt) : (entry.photo ? '相纸' : '图片便利贴'));
+  memoryElement(section, 'button', '打开原件').onclick = () => void openMemoryOriginal(entry);
+  const unlink = query.mode === 'linked' && entry.direct;
+  if (query.anchor && (query.mode !== 'linked' || unlink)) {
+    const link = memoryElement(section, 'button', unlink ? '取消直接关联' : '关联为同一事项');
+    link.onclick = async () => {
+      link.disabled = true;
+      const result = await api.memory('link', { from: query.anchor, to: entry.noteId, linked: !unlink }).catch(() => null);
+      if (query !== memoryQuery || !memoryDialog.open) return;
+      if (result?.ok) {
+        memoryQuery = { ...memoryQuery, mode: 'linked' };
+        memoryForm.elements.q.value = '';
+        void searchMemory();
+      } else {
+        memoryElement(section, 'p', result?.error || '关联未保存');
+        link.disabled = false;
+      }
+    };
+  }
+}
+
+async function searchMemory() {
+  const request = ++memoryRequest;
+  const query = memoryQuery;
+  const filters = Object.fromEntries(new FormData(memoryForm));
+  const resultQuery = { ...query, ...filters };
+  for (const button of document.querySelectorAll('#memoryModes button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === query.mode));
+  }
+  document.getElementById('memoryTitle').textContent = query.topic ? `主题 · ${query.topic}` : '找记录';
+  memoryResults.textContent = '正在查找…';
+  const result = await api.memory('search', resultQuery).catch(() => null);
+  if (request !== memoryRequest || !memoryDialog.open) return;
+  memoryResults.replaceChildren();
+  if (!result || result.error) { memoryElement(memoryResults, 'p', result?.error || '暂时无法查找'); return; }
+  if (query.mode === 'related') memoryElement(memoryResults, 'p', '按正文相似度推荐，可手动关联为同一事项。');
+  if (!result.days?.length && !result.entries?.length) {
+    memoryElement(memoryResults, 'p', query.mode === 'linked' ? '还没有已关联的原件。' : '没有找到符合条件的记录。');
+  }
+  for (const day of result.days ?? []) {
+    const group = memoryElement(memoryResults, 'section');
+    memoryElement(group, 'h3', `${day.date} · ${day.tags.some(tag => tag.corrected) ? '已修正的主题' : 'AI 归纳的主题'}`);
+    memoryElement(group, 'button', '打开当天').onclick = () => void openMemoryOriginal({ date: day.date });
+    for (const entry of day.entries) memoryEntry(group, entry, query);
+  }
+  for (const entry of result.entries ?? []) memoryEntry(memoryResults, entry, query);
+  if (result.truncated) memoryElement(memoryResults, 'p', '还有更多结果，可以缩小日期范围。');
+}
+
+memoryForm.onsubmit = event => {
+  event.preventDefault();
+  const typed = memoryForm.elements.q.value.trim();
+  memoryQuery = { ...memoryQuery, ...(typed ? { mode: 'search', topic: undefined } : {}) };
+  void searchMemory();
+};
+document.getElementById('memoryModes').onclick = event => {
+  const mode = event.target.closest('button')?.dataset.mode;
+  if (!mode) return;
+  memoryForm.elements.q.value = '';
+  memoryQuery = { ...memoryQuery, mode };
+  void searchMemory();
+};
+
+async function reuseHistory(id, floating = false) {
+  if (reusingHistory) return;
+  reusingHistory = true;
+  try {
+    const result = await api.reuseHistory({ id, floating });
+    if (!result?.ok) { announce(result?.error || '暂时无法复制原件'); return; }
+    if (result.show && !floating) {
+      render(await api.get());
+      nodes.get(result.note?.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (result.note) focusEditor(result.note.id);
+    }
+  } catch { announce('暂时无法复制原件，请重试'); }
+  finally { reusingHistory = false; }
+}
+
+function beginHistoryDrag(event, id, grip) {
+  if (event.button !== 0) return;
+  const pointer = event.pointerId;
+  const start = { x: event.clientX, y: event.clientY };
+  grip.setPointerCapture(pointer);
+  const finish = release => {
+    if (release.pointerId !== pointer) return;
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.removeEventListener(name, finish);
+    if (release.type !== 'pointerup' || !isHistory() || Math.hypot(release.clientX - start.x, release.clientY - start.y) < 10) return;
+    if (release.clientX < 0 || release.clientY < 0 || release.clientX >= innerWidth || release.clientY >= innerHeight) {
+      void reuseHistory(id, true);
+    }
+  };
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(name, finish);
+}
+
 function confirmDeletion(label, action) {
   if (deleteConfirmation.open) return;
   confirmedAction = action;
@@ -228,6 +405,9 @@ function toolsFor(item) {
     const button = document.createElement('button'); button.className = 'recycle'; button.textContent = '↙ 回收'; button.title = '收回主窗口，内容继续保留';
     button.onclick = () => api.recycle(item.id); tools.append(button);
   } else {
+    if (town && item.formal && item.kind === 'note' && !isHistory()) {
+      addMemoryTools(tools, item);
+    }
     if (item.kind === 'note') for (const [index, color] of COLORS.entries()) {
       const dot = document.createElement('button'); dot.className = 'swatch'; dot.style.setProperty('--swatch', color); dot.dataset.color = color;
       dot.title = ['浅黄', '浅粉', '浅绿', '浅紫', '浅蓝'][index]; dot.setAttribute('aria-label', `改为${dot.title}`);
@@ -255,6 +435,18 @@ function toolsFor(item) {
   }
   tools.addEventListener('pointerdown', event => event.stopPropagation());
   return tools;
+}
+
+function addMemoryTools(tools, item) {
+  const related = memoryElement(tools, 'button', '找相关');
+  related.type = 'button';
+  related.onclick = () => openMemory({ anchor: item.id, mode: 'related' });
+  if (item.source) {
+    const origin = memoryElement(tools, 'button', '来源');
+    origin.type = 'button';
+    origin.title = `${item.source.date} · 第 ${item.source.revision} 版`;
+    origin.onclick = () => void openMemoryOriginal(item.source);
+  }
 }
 // 正式贴：每贴一个编辑器实例，规则来自旧 write.js；撤销栈按贴隔离。
 const formalEditors = new Map();
@@ -580,6 +772,19 @@ function createNode(item) {
     }
   }
   node.append(grip, toolsFor(item));
+  if (town && item.formal && item.kind === 'note' && isHistory()) {
+    const historyTools = memoryElement(node, 'div');
+    historyTools.className = 'history-note-tools';
+    const reuse = memoryElement(historyTools, 'button', '带到今天');
+    reuse.type = 'button';
+    reuse.onclick = () => void reuseHistory(item.id);
+    addMemoryTools(historyTools, item);
+    historyTools.onpointerdown = event => event.stopPropagation();
+    grip.title = '拖出窗口，在桌面新建一张副本';
+    grip.setAttribute('aria-label', '拖出原件，在桌面新建一张副本');
+    grip.tabIndex = 0;
+    grip.onfocus = () => select(item.id);
+  }
   const away = document.createElement('span'); away.className = 'away'; away.textContent = '↗ 在桌面'; node.append(away);
   if (!floatId) {
     const controls = item.formal && item.kind === 'photo'
@@ -616,10 +821,13 @@ function createNode(item) {
   }
   node.addEventListener('pointerdown', event => {
     if (state.detached.includes(item.id) && !floatId) { api.reveal(item.id); return; }
-    if (!isHistory()) select(item.id);
+    if (!isHistory() || (town && item.formal && item.kind === 'note')) select(item.id);
     event.stopPropagation();
   });
-  grip.addEventListener('pointerdown', event => beginGesture(event, item.id, 'move', grip));
+  grip.addEventListener('pointerdown', event => {
+    if (town && item.formal && item.kind === 'note' && isHistory()) beginHistoryDrag(event, item.id, grip);
+    else beginGesture(event, item.id, 'move', grip);
+  });
   return node;
 }
 
@@ -892,6 +1100,7 @@ function render(next) {
       login.textContent = signedIn ? '退出登录' : '登录';
       login.title = signedIn ? `当前账号：${next.accountName}` : '登录小镇';
       document.getElementById('townCalendar').disabled = !next.accountName || !!next.needsLogin;
+      document.getElementById('openMemory').hidden = !signedIn;
       const review = document.getElementById('openDailyReview');
       review.hidden = !next.accountName || !!next.needsLogin;
       review.textContent = isHistory() ? '每日整理' : '整理到现在';

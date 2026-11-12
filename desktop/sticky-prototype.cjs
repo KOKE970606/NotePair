@@ -480,6 +480,27 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (store !== storeNow() || date !== snapshot().viewDate) return null;
     return store?.readReview(date, run === true);
   });
+  ipcMain.handle('sticky-m1:memory', (event, action, data) => {
+    if (!town || !board || ownWindow(event) !== board || !data || typeof data !== 'object') return null;
+    return storeNow()?.memory(action, data);
+  });
+  ipcMain.handle('sticky-m1:memory-open', async (event, data) => {
+    if (!town || !board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(data?.date)) return null;
+    const store = storeNow();
+    if (!store || !(await flush()).ok || store !== storeNow()) return null;
+    await store.view(data.date);
+    return store === storeNow() && ownWindow(event) === board ? snapshot() : null;
+  });
+  ipcMain.handle('sticky-m1:reuse-history', async (event, data) => {
+    if (!town || !board || ownWindow(event) !== board || typeof data?.id !== 'string') return null;
+    const cursor = data.floating === true ? screen.getCursorScreenPoint() : null;
+    const store = storeNow();
+    if (!store || !(await flush()).ok || store !== storeNow()) return { error: '还有未保存的内容，请先重试保存' };
+    const result = await store.reuseHistory(data.id);
+    if (store !== storeNow() || ownWindow(event) !== board) return null;
+    if (cursor && result.ok && result.show && result.note) detach(result.note, { x: cursor.x - 24, y: cursor.y - 12 });
+    return result;
+  });
   ipcMain.on('sticky-m1:composition', (event, data) => {
     const win = ownWindow(event);
     if (!win || !data) return;

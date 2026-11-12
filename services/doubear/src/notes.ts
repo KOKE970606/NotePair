@@ -1,10 +1,13 @@
 // 正式文字便利贴：用户隔离的记录、正文修订、行版本、软删除与操作幂等。
 // 与旧日记（days/images）并存：旧日记不拆贴、不转存，这里只承载新的便利贴记录。
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { EventLog } from './events.ts';
+import type { NoteMemory } from './note-memory.ts';
 import type { SessionUser } from './users.ts';
 
 /** 与 M1 样例同一套纯色纸，便于手感一致。 */
@@ -67,6 +70,9 @@ export type NoteRow = {
   deleted: number;
   created_at: string;
   updated_at: string;
+  source_id?: string | null;
+  source_date?: string | null;
+  source_revision?: number | null;
 };
 
 export type NoteView = {
@@ -81,6 +87,7 @@ export type NoteView = {
   placement: { x: number; y: number; width: number; height: number; color: string; z: number };
   createdAt: string;
   updatedAt: string;
+  source?: { noteId: string; date: string; revision: number };
 };
 
 export type NoteAssetRow = {
@@ -156,6 +163,9 @@ export function noteView(row: NoteRow): NoteView {
     placement: placementOf(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.source_id && row.source_date && row.source_revision ? {
+      source: { noteId: row.source_id, date: row.source_date, revision: row.source_revision },
+    } : {}),
   };
 }
 
@@ -267,6 +277,9 @@ export function noteAssetView(row: NoteAssetRow): NoteAssetView {
  * 便利贴表。所有写操作都在一个事务里同时落正文、修订、行版本和操作回执，
  * 保证“客户端重试”与“重复提交”不会各写一半。
  */
+const NOTES_WITH_SOURCE = `SELECT n.*, r.source_id, r.source_date, r.source_revision FROM notes n
+  LEFT JOIN note_reuses r ON r.user_id = n.user_id AND r.note_id = n.note_id`;
+
 export class NoteStore {
   db: DatabaseSync;
   readonly assetsRoot: string | null;
@@ -282,7 +295,7 @@ export class NoteStore {
 
   get(userId: string, noteId: string): NoteRow | null {
     return (
-      (this.db.prepare('SELECT * FROM notes WHERE user_id = ? AND note_id = ?').get(userId, noteId) as
+      (this.db.prepare(`${NOTES_WITH_SOURCE} WHERE n.user_id = ? AND n.note_id = ?`).get(userId, noteId) as
         | NoteRow
         | undefined) ?? null
     );
@@ -291,9 +304,9 @@ export class NoteStore {
   listByDate(userId: string, date: string): NoteRow[] {
     return this.db
       .prepare(
-        `SELECT * FROM notes
-         WHERE user_id = ? AND work_date = ? AND deleted = 0
-         ORDER BY z ASC, created_at ASC, note_id ASC`,
+        `${NOTES_WITH_SOURCE}
+         WHERE n.user_id = ? AND n.work_date = ? AND n.deleted = 0
+         ORDER BY n.z ASC, n.created_at ASC, n.note_id ASC`,
       )
       .all(userId, date) as NoteRow[];
   }
@@ -364,13 +377,23 @@ export class NoteStore {
       formatVersion: number;
       placement: Partial<NoteView['placement']>;
       imageAssetIds?: string[];
+      reuse?: { source: NoteRow; assets: Array<{ original: NoteAssetRow; id: string }> };
     },
-  ): { created: boolean; note: NoteView } | { error: 'images' } {
+  ): { created: boolean; note: NoteView } | { error: 'images' | 'source' } {
     const existing = this.get(userId, input.noteId);
     if (existing) return { created: false, note: noteView(existing) };
     const ts = this.now();
     const place = placementOf(input.placement);
     return this.tx(() => {
+      if (input.reuse) {
+        const { source, assets } = input.reuse;
+        const current = this.get(userId, source.note_id);
+        if (!current || current.deleted || current.content_rev !== source.content_rev) return { error: 'source' };
+        for (const { original } of assets) {
+          const asset = this.getAsset(userId, original.asset_id);
+          if (!asset || asset.deleted || asset.row_version !== original.row_version) return { error: 'images' };
+        }
+      }
       for (const assetId of input.imageAssetIds ?? []) {
         const asset = this.getAsset(userId, assetId);
         if (!asset || asset.deleted === 1 || (asset.note_id !== null && asset.note_id !== input.noteId)) return { error: 'images' as const };
@@ -401,10 +424,70 @@ export class NoteStore {
           'INSERT INTO note_revisions (user_id, note_id, rev, body, format_version, created_at) VALUES (?, ?, 1, ?, ?, ?)',
         )
         .run(userId, input.noteId, input.body, input.formatVersion, ts);
+      if (input.reuse) {
+        const { source, assets } = input.reuse;
+        this.db.prepare('INSERT INTO note_reuses VALUES (?, ?, ?, ?, ?)')
+          .run(userId, input.noteId, source.note_id, source.work_date, source.content_rev);
+        const insertAsset = this.db.prepare(`
+          INSERT INTO note_assets (user_id, asset_id, note_id, work_date, name, mime, ext, byte_size,
+            row_version, x, y, width, height, size, rot, frame, tape_layout, tape_count, label_date, label_text,
+            deleted, created_at, updated_at)
+          SELECT user_id, ?, ?, ?, name, mime, ext, byte_size, 1, x, y, width, height, size, rot,
+            frame, tape_layout, tape_count, label_date, label_text, 0, ?, ?
+          FROM note_assets WHERE user_id = ? AND asset_id = ?`);
+        for (const { original, id } of assets) {
+          insertAsset.run(id, input.noteId, input.workDate, ts, ts, userId, original.asset_id);
+        }
+      }
       const note = noteView(this.get(userId, input.noteId)!);
       this.saveOp(userId, input.opId, 'create', input.noteId, { ok: true, opId: input.opId, created: true, note });
       return { created: true, note };
     });
+  }
+
+  async reuse(userId: string, input: {
+    opId: string; noteId: string; sourceId: string; revision: number; workDate: string; today: () => string;
+  }): Promise<{ created: boolean; note: NoteView } | { error: 'images' | 'source' | 'day' }> {
+    const existing = this.get(userId, input.noteId);
+    if (existing) return existing.source_id === input.sourceId && existing.source_revision === input.revision
+      ? { created: false, note: noteView(existing) } : { error: 'source' };
+    const source = this.get(userId, input.sourceId);
+    if (!source || source.deleted || source.work_date >= input.workDate || source.content_rev !== input.revision) return { error: 'source' };
+    const body = parseNoteBody(source.body, source.format_version);
+    if (!body) return { error: 'source' };
+    const assets: NonNullable<Parameters<NoteStore['create']>[1]['reuse']>['assets'] = [];
+    const ids = new Map<string, string>();
+    const files: string[] = [];
+    let committed = false;
+    try {
+      for (const image of body.images) {
+        if (ids.has(image.assetId)) continue;
+        const original = this.getAsset(userId, image.assetId);
+        if (!this.assetsRoot || !USER_ID.test(userId) || !original || original.deleted) return { error: 'images' };
+        const id = randomUUID();
+        const dir = join(this.assetsRoot, userId);
+        const destination = join(dir, `${id}.${original.ext}`);
+        await copyFile(join(dir, `${original.asset_id}.${original.ext}`), destination, constants.COPYFILE_EXCL);
+        files.push(destination);
+        ids.set(image.assetId, id);
+        assets.push({ original, id });
+      }
+      if (input.today() !== input.workDate) return { error: 'day' };
+      const y = this.listByDate(userId, input.workDate).reduce((bottom, row) => Math.max(bottom, row.y + row.height + 22), 38);
+      const copiedBody = source.format_version === 2 ? JSON.stringify({
+        ...JSON.parse(body.body),
+        images: body.images.map(image => ({ ...image, assetId: ids.get(image.assetId)! })),
+      }) : body.body;
+      if (!parseNoteBody(copiedBody, source.format_version)) return { error: 'images' };
+      const result = this.create(userId, {
+        ...input, body: copiedBody, formatVersion: source.format_version,
+        placement: { ...placementOf(source), x: 40, y, z: 0 }, reuse: { source, assets },
+      });
+      committed = 'created' in result && result.created;
+      return result;
+    } finally {
+      if (!committed) await Promise.all(files.map(file => rm(file, { force: true }).catch(() => undefined)));
+    }
   }
 
   /**
@@ -647,6 +730,7 @@ export function createNotesApi(opts: {
   readReview?: (user: string, date: string) => unknown;
   readPreview?: (user: string, date: string) => unknown;
   runPreview?: (user: string, date: string, today: () => string) => Promise<unknown>;
+  memory?: NoteMemory;
 }) {
   const timezone = opts.timezone || 'Asia/Singapore';
   const clock = opts.now ?? (() => new Date());
@@ -744,10 +828,37 @@ export function createNotesApi(opts: {
         return { status: 200, body: { dates: store.historyDates(userId) } };
       }
 
+      if (path.startsWith('/api/notes/memory/') && opts.memory) {
+        return opts.memory.handle(userId, today, method, path, query, body);
+      }
+      if (path === '/api/notes/reuse' && method === 'POST') {
+        const invalid = opGuard(body);
+        if (invalid) return invalid;
+        if (typeof body.sourceId !== 'string' || !ID.test(body.sourceId) || !Number.isSafeInteger(body.revision) || body.revision < 1) {
+          return bad('原件标识无效');
+        }
+        const replayed = replay(userId, body.opId);
+        if (replayed) return replayed;
+        if (body.workDate !== today) return { status: 409, body: { error: '已经跨日，请重新打开原件' } };
+        try {
+          const result = await store.reuse(userId, { opId: body.opId, noteId: body.noteId, sourceId: body.sourceId,
+            revision: body.revision, workDate: today, today: () => dayKeyInZone(clock(), timezone) });
+          if ('error' in result) {
+            const messages = { source: '原件已变更或无法打开，请刷新后再试', images: '原件的图片无法复制', day: '已经跨日，请重新打开原件' };
+            return { status: 409, body: { error: messages[result.error] } };
+          }
+          return { status: 200, body: { ok: true, note: result.note } };
+        } catch { return { status: 500, body: { error: '复制原件失败，请稍后重试' } }; }
+      }
+
       if (path === '/api/notes/review' && method === 'GET') {
         const date = query.get('date') ?? '';
         if (!isValidDateKey(date) || date > today) return bad('还不能看未来的日子');
         const review = date === today ? opts.readPreview?.(userId, date) : opts.readReview?.(userId, date);
+        if (date < today && review && typeof review === 'object' && 'status' in review && review.status === 'ready' && opts.memory) {
+          const annotations = opts.memory.annotations(userId, date);
+          return { status: 200, body: { ...review, memoryTags: annotations?.tags ?? [], memoryPoints: annotations?.points ?? [] } };
+        }
         return { status: 200, body: review ?? { status: 'pending' } };
       }
       if (path === '/api/notes/review' && method === 'POST') {

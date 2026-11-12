@@ -289,6 +289,7 @@ function serialize(record) {
     noteId: record.noteId,
     ownerId: record.ownerId,
     workDate: record.workDate,
+    source: record.source,
     created: record.created,
     synced: record.synced,
     desired: record.desired,
@@ -308,6 +309,7 @@ function hydrate(raw) {
     noteId: raw.noteId,
     ownerId: raw.ownerId,
     workDate: raw.workDate,
+    source: raw.source,
     created: raw.created === true,
     synced: {
       body: cleanBody(synced.body),
@@ -348,6 +350,7 @@ function recordFromServer(note, ownerId) {
     noteId: note.noteId,
     ownerId,
     workDate: note.workDate,
+    source: note.source,
     created: true,
     synced: {
       body: cleanBody(note.body),
@@ -504,6 +507,7 @@ function createNotesDesktop({
     return {
       noteId: record.noteId,
       workDate: record.workDate,
+      source: record.source,
       // 展示始终用本机想达到的内容：服务旧稿覆盖不了本机新稿。
       body: record.desired.body,
       formatVersion: record.desired.formatVersion,
@@ -1324,6 +1328,71 @@ function createNotesDesktop({
     } catch { return null; }
   }
 
+  async function memory(action, data = {}) {
+    const owner = user?.id;
+    if (!owner || needsLogin) return { error: '请先登录小镇' };
+    try {
+      let result;
+      if (action === 'search') {
+        const query = new URLSearchParams();
+        for (const key of ['q', 'topic', 'from', 'to', 'anchor', 'mode']) {
+          if (typeof data[key] === 'string') query.set(key, data[key].slice(0, 160));
+        }
+        result = await request('GET', `/api/notes/memory/search?${query}`);
+      } else if (action === 'correct') {
+        result = await request('POST', '/api/notes/memory/correct', {
+          date: data.date, kind: data.kind, original: data.original, replacement: data.replacement,
+        });
+      } else if (action === 'link') {
+        result = await request('POST', '/api/notes/memory/link', { from: data.from, to: data.to, linked: data.linked });
+      } else return { error: '找不到这个操作' };
+      return user?.id === owner ? result.data ?? { error: '暂时无法查询主机' } : { error: '登录账号已变化' };
+    } catch { return { error: '暂时连不上主机，请联网后重试' }; }
+  }
+
+  const reuseRequests = new Map();
+  async function reuseHistory(sourceId) {
+    const owner = user?.id;
+    const source = records.get(sourceId);
+    if (!owner || needsLogin || !source || source.workDate !== viewDate || viewDate >= today || source.desired.deleted ||
+        isDirty(source) || !source.synced.contentRev) return { error: '请在历史画板选一张已同步的便利贴' };
+    const revision = source.synced.contentRev;
+    const workDate = today;
+    const key = `${owner}:${sourceId}:${revision}:${workDate}`;
+    let attempt = reuseRequests.get(key);
+    if (attempt?.pending) return { error: '正在复制这张便利贴' };
+    if (!attempt) {
+      attempt = { opId: crypto.randomUUID(), noteId: crypto.randomUUID() };
+      reuseRequests.set(key, attempt);
+    }
+    attempt.pending = true;
+    try {
+      const result = await request('POST', '/api/notes/reuse', {
+        opId: attempt.opId, noteId: attempt.noteId, sourceId, revision, workDate,
+      });
+      if (result.status < 500) reuseRequests.delete(key);
+      if (user?.id !== owner || needsLogin) return { error: '登录账号已变化' };
+      if (result.status !== 200 || result.data?.note?.noteId !== attempt.noteId) {
+        return { error: result.data?.error || '暂时无法复制原件' };
+      }
+      const note = result.data.note;
+      if (!records.has(note.noteId)) {
+        const record = recordFromServer(note, owner);
+        records.set(note.noteId, record);
+        track(persist(record).catch(() => {}));
+      }
+      if (viewDate === source.workDate && today === workDate) await switchDate(workDate);
+      if (user?.id !== owner || needsLogin) return { error: '登录账号已变化' };
+      return { ok: true, note: getRecordView(note.noteId), show: viewDate === workDate && today === workDate };
+    } catch { return { error: '未收到主机确认，请重试这张原件' }; }
+    finally { attempt.pending = false; }
+  }
+
+  function getRecordView(noteId) {
+    const record = records.get(noteId);
+    return record && !record.desired.deleted ? view(record) : null;
+  }
+
   async function loadPlanningDay(date) {
     const owner = user?.id;
     if (!owner) return;
@@ -1763,13 +1832,12 @@ function createNotesDesktop({
     clearIdentity,
     switchDate,
     readReview,
+    memory,
+    reuseHistory,
     refreshToday,
     holdDay,
     snapshot,
-    getNote(noteId) {
-      const record = records.get(noteId);
-      return record && !record.desired.deleted ? view(record) : null;
-    },
+    getNote: getRecordView,
     isVisible,
     localStore: local,
     uploadImage,

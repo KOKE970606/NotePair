@@ -108,6 +108,8 @@ function createStickyNotesAdapter({ notes }) {
         formal: true,
         body: note.body,
         formatVersion: note.formatVersion,
+        revision: note.contentRev,
+        source: note.source,
         // 每贴保存状态：本机暂存失败时必须明确可见，不能伪装成已保存。
         status: note.status,
     };
@@ -316,10 +318,12 @@ function createStickyNotesAdapter({ notes }) {
     return { ...result, ok: false, unsaved: [...new Set([...result.unsaved, ...rejected.keys()])] };
   }
 
-  function view(date) {
+  async function view(date) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return;
     if (rejected.size) { publish(); return; }
-    void notes.switchDate(date).then(() => { setLatest(notes.snapshot()); publish(); });
+    await notes.switchDate(date);
+    setLatest(notes.snapshot());
+    publish();
   }
 
   return {
@@ -338,6 +342,14 @@ function createStickyNotesAdapter({ notes }) {
     holdDay: (key, active) => notes.holdDay?.(key, active),
     restore,
     readReview: (date, run) => notes.readReview(date, run),
+    memory: (action, data) => notes.memory(action, data),
+    async reuseHistory(id) {
+      if (rejected.size) return { error: '还有未保存的内容，请先重试保存' };
+      const result = await notes.reuseHistory(id);
+      setLatest(notes.snapshot());
+      publish();
+      return result.note ? { ...result, note: noteItem(result.note) } : result;
+    },
     flush,
     view,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

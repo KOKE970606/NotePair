@@ -8,6 +8,7 @@ import { CARD_TITLE, dateKey, DayService } from './day.ts';
 import { DouBearStore } from './store.ts';
 import { EventLog } from './events.ts';
 import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NoteStore } from './notes.ts';
+import { NoteMemory } from './note-memory.ts';
 import { NoteReview } from './note-review.ts';
 import { SessionResolver, SessionStore } from './state.ts';
 import { SessionService } from './session.ts';
@@ -52,6 +53,7 @@ const notes = createNotesApi({
   readReview: (user, date) => noteReview.read(user, date),
   readPreview: (user, date) => noteReview.readPreview(user, date),
   runPreview: (user, date, today) => noteReview.preview(user, date, today),
+  memory: new NoteMemory(noteStore, noteReview),
 });
 
 type UserServices = { day: DayService; session: SessionService; resolver: SessionResolver };

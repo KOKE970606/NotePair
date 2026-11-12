@@ -12,8 +12,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const repo = resolve(import.meta.dirname, '..');
 const experience = process.argv.includes('--experience');
 const realReview = process.argv.includes('--real-review');
-const dailyReview = realReview || process.argv.includes('--daily-review');
-const reviewFlag = realReview ? ' --real-review' : dailyReview ? ' --daily-review' : '';
+const memory = process.argv.includes('--memory');
+const dailyReview = memory || realReview || process.argv.includes('--daily-review');
+const reviewFlag = (realReview ? ' --real-review' : dailyReview && !memory ? ' --daily-review' : '') + (memory ? ' --memory' : '');
 let modelSettingsRoot = '';
 const installedFlag = process.argv.indexOf('--installed');
 const installed = installedFlag >= 0 ? resolve(process.argv[installedFlag + 1]) : null;
@@ -169,7 +170,10 @@ async function startElectron() {
   if (installed) {
     await access(installed);
     const port = await freePort();
-    const child = launch(installed, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`], {
+    const child = launch(installed, [
+      `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`,
+      ...(!experience ? ['--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] : []),
+    ], {
       env: { ...process.env, DOUBEAR_SERVER_URL: base },
     });
     const pet = await target(port, '安装版桌宠', ({ url }) => /\/pet\.html\?town=1$/.test(url));
@@ -342,6 +346,8 @@ try {
     if (installed) console.log(`继续同一份验收资料：node scripts/verify-sticky-seg1.mjs --installed "${installed}" --experience${reviewFlag} --resume "${root}"`);
     if (running(app.child)) await once(app.child, 'exit');
     assert.equal(app.child.exitCode, 0);
+  } else if (memory) {
+    await verifyMemory(app, townBoard);
   } else if (dailyReview) {
     await verifyDailyReview(app, townBoard);
   } else if (installed) {
@@ -384,6 +390,101 @@ async function seedDailyReview(cookie) {
     placement: { x: 370, y: 62, width: 220, height: 235, frame: 'sage-tape', labelDate: date, labelText: '午后小熊' },
   });
   assert.equal(photo.status, 200);
+  if (!memory) return;
+  const original = (await note.json()).note;
+  const earlier = new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10);
+  assert.equal((await request('/api/notes/create', {
+    opId: 'memory-earlier-create', noteId: 'memory-earlier-original', workDate: earlier, formatVersion: 1,
+    body: '内部报表导出空白。已找到筛选条件错误，下一步验证空报表。',
+    placement: { x: 44, y: 46 },
+  })).status, 200);
+  const image = { assetId: 'memory-attached-photo', x: 10, y: 25, width: 110, height: 125, size: 100, rot: 15,
+    frame: 'sage-tape', tapeLayout: 'top', tapeCount: 1, labelDate: date, labelText: '原件里的相纸' };
+  const { assetId, ...placement } = image;
+  assert.equal((await request('/api/notes/asset/create', {
+    opId: 'memory-attached-create', assetId, noteId: original.noteId, workDate: date,
+    name: '原件相纸.png', mime: 'image/png',
+    data: (await readFile(join(repo, 'desktop', 'assets', 'pet.png'))).toString('base64'),
+    placement,
+  })).status, 200);
+  assert.equal((await request('/api/notes/save', {
+    opId: 'memory-original-edit', noteId: original.noteId, baseRev: 1, formatVersion: 2,
+    body: JSON.stringify({ version: 2, text: original.body, marks: { v: 1, hl: {} }, images: [image] }),
+  })).status, 200);
+}
+
+async function verifyMemory(app, board) {
+  const originalId = 'daily-fixture-original';
+  const originalSelector = noteSelector(originalId);
+  const plan = await waitFor('M6 隔离测试规划已生成', async () => {
+    const current = await noteState(board);
+    return current?.items.find(row => row.id.startsWith('daily-plan-') && row.body !== '今天规划');
+  }, 60_000);
+  const date = new Date(Date.parse(plan.day) - 86_400_000).toISOString().slice(0, 10);
+  await board.eval(`(() => { document.getElementById('openMemory').click();
+    const form = document.getElementById('memorySearch');
+    form.elements.q.value = '午后小熊'; form.requestSubmit(); })()`);
+  await waitFor('独立相纸可用备注找回', () => board.eval("document.querySelector('#memoryResults article')?.textContent.includes('相纸备注 · 午后小熊')"));
+  await board.eval("document.getElementById('memoryDialog').close()");
+  await board.eval(`(() => { document.getElementById('openMemory').click();
+    const form = document.getElementById('memorySearch');
+    form.elements.q.value = '内部报表'; form.elements.to.value = ${expr(date)}; form.requestSubmit(); })()`);
+  await waitFor('关键词和日期检索命中两天原件', () => board.eval("document.querySelectorAll('#memoryResults article').length === 2"));
+  await board.eval("document.querySelector('#memoryResults article button').click()");
+  await waitFor('打开并选中历史原件', () => board.eval(`document.querySelector(${expr(originalSelector)})?.classList.contains('is-selected')`));
+  await board.eval("document.getElementById('openDailyReview').click()");
+  await waitFor('昨日标签可点击', () => board.eval("!!document.querySelector('.review-tags button')"));
+  await board.eval("document.querySelector('.review-tags button').click()");
+  await waitFor('AI 主题链接返回相关日期和原件', () => board.eval("document.querySelector('#memoryDialog').open && !!document.querySelector('#memoryResults article')"));
+  await board.eval("document.getElementById('memoryDialog').close(); document.getElementById('openDailyReview').click()");
+  await waitFor('可修正模型标签', () => board.eval("!!document.querySelector('[data-kind=tag] form')"));
+  await board.eval(`(() => {
+    const details = document.querySelector('[data-kind=tag]'); details.open = true;
+    const form = details.querySelector('form'); form.querySelector('input').value = '归档实测主题'; form.requestSubmit();
+  })()`);
+  await waitFor('人工标签替换生效', () => board.eval("Array.from(document.querySelectorAll('.review-tags button')).some(button => button.textContent === '归档实测主题')"));
+  await board.eval("document.getElementById('dailyReview').close()");
+  await board.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const grip = await board.eval(`(() => {
+    const r = document.querySelector(${expr(originalSelector + ' .grip')}).getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + 10, outside: innerWidth + 35 };
+  })()`);
+  for (const [type, x, buttons] of [['mousePressed', grip.x, 1], ['mouseMoved', grip.outside, 1], ['mouseReleased', grip.outside, 0]]) {
+    await board.send('Input.dispatchMouseEvent', { type, x, y: grip.y, button: 'left', buttons, clickCount: 1 })
+      .catch(error => { throw new Error(`历史原件拖拽 ${type} 未完成`, { cause: error }); });
+  }
+  const copy = await waitFor('拖历史便利贴出窗后今天出现新 ID 和来源', async () => {
+    const state = await noteState(board);
+    return state.viewDate === plan.day && state.items.find(item => item.source?.noteId === originalId && item.id !== originalId);
+  });
+  assert.equal(copy.source.revision, 2);
+  assert.notEqual(JSON.parse(copy.body).images[0].assetId, 'memory-attached-photo');
+  const floating = await target(app.port, '历史原件的独立副本浮窗', ({ url }) => url.includes('note=' + copy.id));
+  await waitFor('浮窗相纸成功渲染', () => floating.eval("document.querySelector('.note-photos img')?.naturalWidth > 0"));
+  await floating.eval("window.stickyM1.recycle(new URLSearchParams(location.search).get('note'))");
+  await waitFor('副本回收后可继续编辑', async () => !(await noteState(board)).detached.includes(copy.id));
+  await board.eval(`document.querySelector(${expr(noteSelector(copy.id) + ' .grip')}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 1 }));`);
+  await board.eval(`Array.from(document.querySelector(${expr(noteSelector(copy.id))}).querySelectorAll('.tools button')).find(button => button.textContent === '找相关').click()`);
+  await waitFor('写贴时可按需找相似记录', () => board.eval("document.querySelectorAll('#memoryResults article').length >= 2"));
+  await board.eval(`(() => {
+    const entry = Array.from(document.querySelectorAll('#memoryResults article')).find(article => article.textContent.includes('筛选条件错误'));
+    Array.from(entry.querySelectorAll('button')).find(button => button.textContent === '关联为同一事项').click();
+  })()`);
+  await waitFor('已确认的关联显示在同一事项', () => board.eval(`document.querySelector('[data-mode=linked]').getAttribute('aria-pressed') === 'true'
+    && document.querySelectorAll('#memoryResults article').length === 1
+    && document.querySelector('#memoryResults article').textContent.includes('筛选条件错误')`));
+  await board.eval("document.getElementById('memoryDialog').close()");
+  await board.eval(`Array.from(document.querySelector(${expr(noteSelector(copy.id))}).querySelectorAll('.tools button')).find(button => button.textContent === '来源').click()`);
+  await waitFor('来源返回历史原件，保留旧资源和修订', async () => {
+    const state = await noteState(board);
+    const original = state.items.find(item => item.id === originalId);
+    return state.viewDate === date && original?.revision === 2 && JSON.parse(original.body).images[0].assetId === 'memory-attached-photo';
+  });
+  console.log('PASS M6 按词与日期找回、点击主题、修正标签、历史图文拖出成新贴、跨日关联、原件未改');
+  await app.pet.eval('window.doubear.quit()').catch(error => { if (running(app.child)) throw error; });
+  if (app.main) app.main.close();
+  await waitFor('M6 验收版正常退出', () => !running(app.child));
+  assert.equal(app.child.exitCode, 0);
 }
 
 async function verifyDailyReview(app, board) {

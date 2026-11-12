@@ -159,6 +159,30 @@ CREATE TABLE IF NOT EXISTS note_review_previews (
   captured_at TEXT NOT NULL,
   PRIMARY KEY (user_id, work_date)
 );
+CREATE TABLE IF NOT EXISTS note_reuses (
+  user_id TEXT NOT NULL,
+  note_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  source_date TEXT NOT NULL,
+  source_revision INTEGER NOT NULL,
+  PRIMARY KEY (user_id, note_id)
+);
+CREATE TABLE IF NOT EXISTS note_memory_links (
+  user_id TEXT NOT NULL,
+  left_id TEXT NOT NULL,
+  right_id TEXT NOT NULL,
+  PRIMARY KEY (user_id, left_id, right_id)
+);
+CREATE TABLE IF NOT EXISTS note_review_corrections (
+  user_id TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  original_key TEXT NOT NULL,
+  original TEXT NOT NULL,
+  replacement TEXT NOT NULL,
+  source_key TEXT NOT NULL,
+  PRIMARY KEY (user_id, work_date, kind, original_key)
+);
 CREATE TABLE IF NOT EXISTS note_assets (
   user_id TEXT NOT NULL,
   asset_id TEXT NOT NULL,
