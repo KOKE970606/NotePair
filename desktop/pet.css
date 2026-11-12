@@ -85,3 +85,6 @@ body.town-pet[data-looseleaf="pet"] .note-cue {
 .town-pet.cue-right .note-cue__row { flex-direction: row; }
 body.town-pet[data-looseleaf="pet"] .note-cue__arrow { width: 26px; height: 23px; transform: scaleX(-1); }
 body.town-pet.cue-right[data-looseleaf="pet"] .note-cue__arrow { transform: none; }
+.town-cue .pet { display: none; }
+body.town-cue[data-looseleaf="pet"] .note-cue { left: 5px; right: auto; }
+.town-pet .pet.is-selected { filter: drop-shadow(0 6px 8px rgba(80, 60, 40, 0.22)); }

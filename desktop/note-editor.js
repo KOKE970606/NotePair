@@ -10,7 +10,7 @@ import { parseBody, serializeBody } from './note-body.js';
  * @param {() => boolean} opts.editable
  * @param {(body: string) => void} opts.save 有变化时提交完整 v2 正文
  */
-export function createNoteEditor({ draft, menu, initialBody, initialVersion, editable, save, onStatus }) {
+export function createNoteEditor({ draft, menu, initialBody, initialVersion, editable, save, onStatus, relayoutGaps }) {
   let images = [];
   let applying = false;
   let composing = false;
@@ -28,15 +28,15 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
       phase: () => (editable() ? 'working' : 'done'),
       schedule: () => commit(),
     },
-    photos: { relayoutGaps: () => {} },
+    photos: { relayoutGaps },
     setStatus: (text) => onStatus?.(text),
   };
   const write = createWrite(app, listeners.signal);
 
   /** 从当前 DOM 生成 v2 正文；图片引用保持原样。 */
-  function capture() {
+  function capture(imageRefs = images) {
     const text = write.serialize();
-    return serializeBody(text.text, text.marks, images);
+    return serializeBody(text.text, text.marks, imageRefs);
   }
 
   function commit() {
@@ -64,6 +64,7 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
       images = doc.images;
       currentBody = body;
       currentVersion = doc.version;
+      relayoutGaps();
     } finally {
       applying = false;
     }
@@ -112,7 +113,13 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     undo: undoOnce,
     redo: redoOnce,
     serialize: () => ({ body: capture(), text: write.serialize() }),
-    setImages(next) { images = next; commit(); },
+    setImages(next) {
+      if (!editable() || composing || next.length > 100 || capture(next).length > 200_000) return false;
+      lastEditAt = -Infinity;
+      images = next;
+      commit();
+      return true;
+    },
     dispose() { write.hideMenu(); listeners.abort(); },
     get images() { return images; },
     get body() { return currentBody; },

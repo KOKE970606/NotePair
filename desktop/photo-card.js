@@ -45,6 +45,7 @@ export function makeCardContent(rot, img, assetUrl, onLabel, onCommit) {
     input.className = `polaroid__${name}`;
     input.setAttribute('aria-label', label);
     input.value = img[key] ?? '';
+    if (name === 'caption') input.placeholder = '备注';
     input.spellcheck = false;
     input.autocomplete = 'off';
     if (name === 'date') input.maxLength = 10;

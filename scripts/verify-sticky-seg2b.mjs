@@ -285,7 +285,7 @@ try {
   const floating = await target(app.port, '桌面浮窗', (entry) => floatTarget(entry) && entry.url.endsWith(noteId));
   await release();
   await waitFor('浮窗可写', () => floating.eval(`document.querySelector(${expr(noteSelector(noteId) + ' .editor')})?.contentEditable === 'true'`));
-  await waitFor('浮窗里两张图仍在', () => floating.eval(`document.querySelectorAll('.note-photos img').length === 2`));
+  await waitFor('浮窗里两张图仍在', () => floating.eval(`document.querySelectorAll('.note-photos img[data-asset-id]').length === 2`));
   await typeNote(floating, noteId, '，拖出后补充');
   await waitFor('浮窗补充写回同一 ID', async () => {
     const notes = (await workApi(diary, '/api/notes/day'))?.notes || [];
@@ -295,7 +295,7 @@ try {
   await floating.eval("document.querySelector('.recycle').click()");
   await waitFor('回收后框内保留同一贴', async () =>
     (await noteState(board))?.items.some((i) => i.id === noteId && i.body.includes('拖出后补充')));
-  await waitFor('回收后框内仍显示两张图', () => board.eval(`document.querySelectorAll('.note-photos img').length === 2`));
+  await waitFor('回收后框内仍显示两张图', () => board.eval(`document.querySelectorAll('.note-photos img[data-asset-id]').length === 2`));
   console.log('PASS 拖出、浮窗补充、回收后同 ID 与两张图保持');
 
   // 断开主机后再收一张相纸，连同两张贴内图一起离线重开。
@@ -324,7 +324,7 @@ try {
   const expectedIds = withImages.images.map(({ assetId }) => assetId).sort();
   await waitFor('重开后同一贴的两张原图均重画', () =>
     reopened.eval(`(() => {
-      const images = [...document.querySelectorAll(${expr(noteSelector(noteId) + ' .note-photos img')})];
+      const images = [...document.querySelectorAll(${expr(noteSelector(noteId) + ' .note-photos img[data-asset-id]')})];
       return images.every(img => img.complete && img.naturalWidth > 0)
         && JSON.stringify(images.map(img => img.dataset.assetId).sort()) === ${expr(JSON.stringify(expectedIds))};
     })()`));
@@ -363,6 +363,9 @@ try {
   await waitFor('相纸打开已解码的原图', () => reopened.eval("document.getElementById('originalPhoto').open && document.querySelector('#originalPhoto img').naturalWidth > 0"));
   await reopened.eval("document.getElementById('originalPhoto').close()");
   await reopened.eval(`document.querySelector(${expr(photoSelector + ' .delete')}).click()`);
+  await waitFor('删除前出现第二次确认', () => reopened.eval("document.getElementById('deleteConfirmation').open"));
+  assert.ok((await noteState(reopened)).items.some(row => row.id === independent.assetId));
+  await reopened.eval("document.querySelector('#deleteConfirmation button[value=delete]').click()");
   await waitFor('删除独立相纸后画板隐藏', async () => (await noteState(reopened))?.items.every(row => row.id !== independent.assetId));
   await reopened.eval("document.getElementById('restorePhoto').click()");
   await waitFor('撤销删除保留同一相纸 ID 和摆放', async () =>

@@ -48,6 +48,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     items = [cleanItem({ id: crypto.randomUUID(), day: dayKey(yesterday), x: 56, y: 52, width: 300, height: 260, color: COLORS[0], html: '昨天的样例碎片。<br><br>新的一天，从空白开始。<br>原来的想法仍留在这里。' })];
   }
   let board = null;
+  let boardViewport = null;
   const floats = new Map();
   let saveTimer = null;
   let drag = null;
@@ -178,7 +179,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (!board || board.isDestroyed()) {
       if (!visible) return;
       const area = screen.getPrimaryDisplay().workArea;
-      board = new BrowserWindow({ ...options(), width: Math.min(town ? 720 : 1000, area.width), height: Math.min(town ? 840 : 740, area.height), minWidth: Math.min(620, area.width), minHeight: Math.min(460, area.height), title: town ? '豆豆小镇' : storeNow() ? '豆豆熊 · 便利贴' : '豆豆熊 · 便利贴体验' });
+      board = new BrowserWindow({ ...options(), width: Math.min(town ? 720 : 1000, area.width), height: Math.min(town ? 920 : 740, area.height), minWidth: Math.min(620, area.width), minHeight: Math.min(460, area.height), title: town ? '豆豆小镇' : storeNow() ? '豆豆熊 · 便利贴' : '豆豆熊 · 便利贴体验' });
       attachGuards(board);
       onBoard?.(board);
       board.loadFile(path.join(__dirname, 'sticky-prototype.html'), town ? { query: { town: '1' } } : undefined);
@@ -187,7 +188,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
         event.preventDefault();
         show(false);
       });
-      board.on('closed', () => { board = null; });
+      board.on('closed', () => { board = null; boardViewport = null; });
       board.webContents.on('did-finish-load', () => { void refreshFormal(); });
     } else if (visible) { board.show(); board.focus(); void refreshFormal(); }
     else {
@@ -211,7 +212,21 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     broadcast();
   }
   function add(data = {}) {
-    if (storeNow()) return storeNow().add(data);
+    if (storeNow()) {
+      if (!town) return storeNow().add(data);
+      const current = storeNow().snapshot();
+      const width = numeric(data.width, 300, 220, 760);
+      const height = numeric(data.height, 270, 180, 940);
+      const x = numeric(data.x, 40, 0, 20_000);
+      let y = numeric(data.y, 40, 0, 20_000);
+      const inColumn = current.items
+        .filter(item => item.day === current.today && item.x < x + width + 20 && item.x + item.width + 20 > x)
+        .sort((a, b) => a.y - b.y);
+      for (const item of inColumn) {
+        if (item.y < y + height + 20 && item.y + item.height + 20 > y) y = item.y + item.height + 20;
+      }
+      return storeNow().add({ ...data, x, y, width, height });
+    }
     checkDay();
     if (items.length >= 200) throw new Error('样例最多放 200 张，请先整理一些');
     const index = serial++;
@@ -245,17 +260,23 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     broadcast();
     return win;
   }
-  function recycle(id) {
+  function recycle(id, placement) {
     const win = floats.get(id);
     if (!win) return { ok: true };
     if (drag?.id === id) finishDrag();
     // 正式存储先确认本机稿可靠；失败时浮窗保持打开，不销毁唯一编辑现场。
     const store = storeNow();
     if (store) {
-      return flush([win]).then((result) => {
+      return flush([win]).then(async (result) => {
         if (!win.isDestroyed()) {
-          if (result.ok) win.destroy();
-          else { win.show(); broadcast(); }
+          if (result.ok && placement && snapshot().editable) {
+            const saved = store.patch(id, placement);
+            if (saved.ok) result = await store.flush();
+          }
+          if (!win.isDestroyed()) {
+            if (result.ok) win.destroy();
+            else { win.show(); broadcast(); }
+          }
         }
         return result;
       });
@@ -267,7 +288,16 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     broadcast();
     return { ok: true };
   }
-  function finishDrag() {
+  function boardPoint(cursor) {
+    if (!boardViewport || !board || board.isDestroyed() || !board.isVisible() || !snapshot().editable) return null;
+    const bounds = board.getContentBounds();
+    const v = boardViewport;
+    const x = cursor.x - bounds.x - v.x;
+    const y = cursor.y - bounds.y - v.y;
+    if (x < 0 || y < 0 || x >= v.width || y >= v.height) return null;
+    return { x: x + v.scrollLeft, y: y + v.scrollTop };
+  }
+  function finishDrag(dropped = false) {
     if (petCreation) petCreation.release = screen.getCursorScreenPoint();
     if (!drag) return;
     const current = drag;
@@ -276,6 +306,12 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     clearTimeout(current.timeout);
     const win = floats.get(current.id);
     if (win && !win.isDestroyed()) {
+      const point = town && dropped ? boardPoint(screen.getCursorScreenPoint()) : null;
+      if (point) {
+        storeNow()?.holdDay?.('sticky-drag', false);
+        void recycle(current.id, { x: Math.max(0, point.x - current.offset.x), y: Math.max(8, point.y - current.offset.y) });
+        return;
+      }
       const area = screen.getDisplayMatching(win.getBounds()).workArea;
       const pos = fitPosition(win.getBounds(), win.getBounds(), area);
       win.setPosition(pos.x, pos.y);
@@ -376,7 +412,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   });
   ipcMain.handle('sticky-m1:add', (event, data) => {
     if (!board || ownWindow(event) !== board) return null;
-    if (storeNow()) return storeNow().add(data || {});
+    if (storeNow()) return add(data || {});
     if (viewDate !== today) return null;
     return add(data);
   });
@@ -421,7 +457,11 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (!win || !data || !itemForWindow(win, data.id)) return;
     startDrag(data.id, win, { x: numeric(data.x, 20, 0, 760), y: numeric(data.y, 14, 0, 940) });
   });
-  ipcMain.on('sticky-m1:drag-end', event => { if (ownWindow(event)) finishDrag(); });
+  ipcMain.on('sticky-m1:drag-end', (event, dropped) => { if (ownWindow(event)) finishDrag(dropped === true); });
+  ipcMain.on('sticky-m1:viewport', (event, v) => {
+    if (town && board && ownWindow(event) === board && v &&
+        ['x', 'y', 'width', 'height', 'scrollLeft', 'scrollTop'].every(key => Number.isFinite(v[key]))) boardViewport = v;
+  });
   ipcMain.on('sticky-m1:hide', event => { if (board && ownWindow(event) === board) show(false); });
   ipcMain.on('sticky-m1:exit', event => { if (board && ownWindow(event) === board) onExit(); });
   ipcMain.on('sticky-m1:calendar', event => {
@@ -464,6 +504,26 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   ipcMain.handle('sticky-m1:read-image', (event, id) => {
     if (!ownWindow(event) || !storeNow()) return '';
     return storeNow().assetUrl(String(id || ''));
+  });
+  ipcMain.handle('sticky-m1:release-photo', async (event, data) => {
+    const win = ownWindow(event);
+    const store = storeNow();
+    const item = win && data && itemForWindow(win, data.noteId);
+    if (!store || item?.kind !== 'note' || item.formatVersion !== 2) return { ok: false };
+    let image;
+    try { image = JSON.parse(item.body).images.find(row => row.assetId === data.assetId); }
+    catch { return { ok: false }; }
+    if (!image) return { ok: false };
+    if (data.remove === true) {
+      if (win === board) return { ok: false };
+      return store.releasePhoto(item.id, image, null);
+    }
+    const point = boardPoint(screen.getCursorScreenPoint());
+    if (!point) return { ok: false, confirm: win !== board };
+    if (snapshot().items.some(row => point.x >= row.x && point.x < row.x + row.width && point.y >= row.y && point.y < row.y + row.height)) {
+      return { ok: false, error: '请把相纸放在画板空白处' };
+    }
+    return store.releasePhoto(item.id, image, point);
   });
 
   return { show, stop, shutdown, beginPetDrag, finishDrag, persist, checkDay, isVisible: () => !!board?.isVisible(), getBoard: () => board, flush };

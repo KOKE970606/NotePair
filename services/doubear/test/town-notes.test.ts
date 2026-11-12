@@ -267,6 +267,17 @@ test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、�
     assert.equal(bobDay.data.notes[0].contentRev, 1);
     assert.equal((await call(base, bob, 'POST', '/api/notes/asset/delete', { opId: 'op-bob-delete-001', assetId: 'asset-inline-001', noteId: null })).status, 404);
     assert.equal((await call(base, bob, 'POST', '/api/notes/asset/place', { opId: 'op-bob-place-0001', assetId: 'asset-inline-001', noteId: null, baseRow: 1, ...image('asset-inline-001') })).status, 404);
+    const release = {
+      opId: 'op-inline-release-001', assetId: 'asset-inline-001', baseRow: 1,
+      placement: image('asset-inline-001'), association: { noteId: 'note-v2-http-001', toBoard: true },
+    };
+    assert.equal((await call(base, bob, 'POST', '/api/notes/asset/place', release)).status, 404);
+    const moved = await call(base, alice, 'POST', '/api/notes/asset/place', release);
+    assert.equal(moved.status, 200);
+    assert.equal(moved.data.asset.noteId, null);
+    assert.equal(moved.data.asset.assetId, 'asset-inline-001');
+    assert.deepEqual(await call(base, alice, 'POST', '/api/notes/asset/place', release), moved);
+    assert.equal((await call(base, alice, 'GET', '/api/notes/revision?noteId=note-v2-http-001&rev=2')).data.body, inlineBody);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await new Promise<void>((resolve) => {

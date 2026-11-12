@@ -4,10 +4,15 @@ const hint = document.querySelector('.pet__hint');
 const cue = document.getElementById('noteCue');
 const newNote = document.getElementById('newNote');
 const town = new URLSearchParams(location.search).get('town') === '1';
+const cueOnly = new URLSearchParams(location.search).get('cue') === '1';
 if (town) {
   document.body.classList.add('town-pet');
   pet.removeAttribute('title');
   newNote.removeAttribute('title');
+}
+if (cueOnly) {
+  document.body.classList.add('town-cue');
+  cue.hidden = false;
 }
 let down = null;
 let moved = false;
@@ -19,7 +24,7 @@ const noteMode = () => mode === 'm1' || mode === 'notes';
 function setSelected(value) {
   selected = value;
   pet.classList.toggle('is-selected', value);
-  cue.hidden = !value || !noteMode();
+  if (!town) cue.hidden = !value || !noteMode();
   hint.textContent = noteMode() ? '单击拿纸 · 双击打开' : '双击';
   if (!town) pet.title = noteMode() ? '单击出现小便利贴；拖动宠物移动位置；双击打开窗口' : '双击打开 / 收起工作区';
   window.doubear?.select(value);
@@ -31,8 +36,11 @@ function setMode(value) {
 function updateSize() { if (!selected) document.documentElement.style.setProperty('--pet-size', `${innerWidth}px`); }
 updateSize();
 window.addEventListener('resize', updateSize);
-window.doubear?.mode().then(setMode);
-window.doubear?.onMode(setMode);
+if (!cueOnly) {
+  window.doubear?.mode().then(setMode);
+  window.doubear?.onMode(setMode);
+  window.doubear?.onClearSelection(() => setSelected(false));
+}
 window.doubear?.onCueSide(side => document.body.classList.toggle('cue-right', side === 'right'));
 
 pet.addEventListener('pointerdown', event => {
@@ -53,7 +61,7 @@ function finish(cancelled = false) {
   if (moved) {
     window.doubear?.dragEnd();
     setSelected(false);
-  } else if (!cancelled && noteMode()) setSelected(true);
+  } else if (!cancelled && noteMode()) setSelected(town ? !selected : true);
 }
 window.addEventListener('pointerup', () => finish());
 window.addEventListener('pointercancel', () => finish(true));
@@ -64,8 +72,13 @@ pet.addEventListener('dblclick', event => {
   setSelected(false); window.doubear?.toggle();
 });
 pet.addEventListener('contextmenu', event => { event.preventDefault(); setSelected(false); window.doubear?.menu(); });
-window.addEventListener('keydown', event => { if (event.key === 'Escape') setSelected(false); });
-window.addEventListener('blur', () => { if (!down && !noteDown) setSelected(false); });
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !cueOnly) setSelected(false);
+  if (town && selected && event.key === 'Enter' && !event.repeat) {
+    window.doubear?.noteStart(); window.doubear?.noteEnd();
+  }
+});
+window.addEventListener('blur', () => { if (!cueOnly && !down && !noteDown) setSelected(false); });
 
 newNote.addEventListener('pointerdown', event => {
   if (event.button !== 0) return;

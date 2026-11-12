@@ -5,7 +5,8 @@
 param(
   [Parameter(Mandatory = $true)][string]$Version,
   [switch]$SkipSign,
-  [switch]$Acceptance
+  [switch]$Acceptance,
+  [ValidatePattern('^M[0-9]+$')][string]$AcceptanceMilestone = 'M3'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,7 +24,9 @@ $dist = Join-Path $desktop 'dist'
 $stage = Join-Path $desktop 'build\stage'
 if ($Acceptance) {
   $SkipSign = $true
-  $acceptanceRoot = Join-Path $dist ("m3-acceptance-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  $qaSlug = $AcceptanceMilestone.ToLowerInvariant()
+  $qaProduct = "DouBear $AcceptanceMilestone QA"
+  $acceptanceRoot = Join-Path $dist ("$qaSlug-acceptance-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
   $dist = Join-Path $acceptanceRoot 'installer'
   $stage = Join-Path $acceptanceRoot 'stage'
 }
@@ -89,7 +92,7 @@ try {
   $stagedPackage = $pkg
   if ($Acceptance) {
     $stagedPackage = $pkg | ConvertTo-Json -Depth 20 | ConvertFrom-Json
-    $stagedPackage | Add-Member -NotePropertyName productName -NotePropertyValue 'DouBear M3 QA' -Force
+    $stagedPackage | Add-Member -NotePropertyName productName -NotePropertyValue $qaProduct -Force
   }
   Write-Utf8NoBom (Join-Path $appDir 'package.json') ($stagedPackage | ConvertTo-Json -Depth 20)
   Write-Utf8NoBom (Join-Path $appDir 'app-config.json') $appConfig
@@ -105,6 +108,7 @@ try {
   New-Item -ItemType Directory -Force $townAssets | Out-Null
   Copy-Item (Join-Path $repo 'assets\art\town-v1\polaroid-next') $townAssets -Recurse -Force
   Copy-Item (Join-Path $repo 'assets\art\town-v1\town-closed.png') $townAssets -Force
+  Copy-Item (Join-Path $repo 'assets\art\town-v1\town-edge-alpha.png') $townAssets -Force
   foreach ($name in @('font-face.css', 'LXGWWenKaiLite-Regular.ttf', 'OFL-LXGW-WenKai-Lite.txt')) {
     Copy-Item (Join-Path $repo "assets\fonts\$name") $sharedFonts -Force
   }
@@ -156,17 +160,17 @@ try {
   $builderConfig = @()
   if ($Acceptance) {
     $config = $pkg.build | ConvertTo-Json -Depth 20 | ConvertFrom-Json
-    $config.appId = 'com.doubear.desktop.m3qa'
-    $config.productName = 'DouBear M3 QA'
+    $config.appId = "com.doubear.desktop.${qaSlug}qa"
+    $config.productName = $qaProduct
     $config.win | Add-Member -NotePropertyName executableName -NotePropertyValue 'DouBear' -Force
     $qaInclude = Join-Path $acceptanceRoot 'installer.qa.nsh'
     Write-Utf8NoBom $qaInclude '; 验收版使用独立的安装身份和快捷方式。'
     $config.nsis.include = $qaInclude
-    $config.nsis.shortcutName = '豆豆小镇 M3 验收'
+    $config.nsis.shortcutName = "豆豆小镇 $AcceptanceMilestone 验收"
     $config.nsis.createDesktopShortcut = $true
     $config.nsis.createStartMenuShortcut = $true
     $config.nsis | Add-Member -NotePropertyName runAfterFinish -NotePropertyValue $false -Force
-    $config.nsis | Add-Member -NotePropertyName artifactName -NotePropertyValue "DouBear M3 QA Setup $Version.exe" -Force
+    $config.nsis | Add-Member -NotePropertyName artifactName -NotePropertyValue "$qaProduct Setup $Version.exe" -Force
     $configFile = Join-Path $acceptanceRoot 'electron-builder.qa.json'
     Write-Utf8NoBom $configFile ($config | ConvertTo-Json -Depth 20)
     $builderConfig = @('--config', $configFile)

@@ -13,4 +13,5 @@ contextBridge.exposeInMainWorld('doubear', {
   noteEnd: () => ipcRenderer.send('pet:note-end'),
   select: value => ipcRenderer.send('pet:selection', value),
   onCueSide: fn => ipcRenderer.on('pet:cue-side', (_event, side) => fn(side)),
+  onClearSelection: fn => ipcRenderer.on('pet:clear-selection', () => fn()),
 });

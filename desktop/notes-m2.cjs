@@ -60,7 +60,7 @@ function cleanAssetPlacement(raw = {}) {
 }
 
 function assetDirty(record) {
-  return !record.uploaded || !!record.change || (record.noteId == null && (
+  return !record.uploaded || !!record.change || record.noteId !== record.syncedNoteId || (record.noteId == null && (
     record.deleted !== record.syncedDeleted || JSON.stringify(record.placement) !== JSON.stringify(record.syncedPlacement)
   ));
 }
@@ -233,6 +233,8 @@ class LocalNoteStore {
         opId: record.opId,
         ownerId: record.ownerId,
         noteId: record.noteId ?? null,
+        createNoteId: record.createNoteId ?? null,
+        syncedNoteId: record.syncedNoteId ?? null,
         workDate: record.workDate,
         name: record.name,
         mime: record.mime,
@@ -534,6 +536,8 @@ function createNotesDesktop({
       opId: assetOpIds.get(assetId) || crypto.randomUUID(),
       ownerId: user.id,
       noteId: input.noteId ?? null,
+      createNoteId: input.noteId ?? null,
+      syncedNoteId: input.noteId ?? null,
       workDate: DATE.test(String(input.workDate || '')) ? input.workDate : today,
       name: String(input.name || 'image.png').slice(0, 158),
       mime,
@@ -611,8 +615,10 @@ function createNotesDesktop({
     const creating = !record.uploaded;
     let operation = record.change;
     if (!creating && !operation) {
-      const kind = record.deleted !== record.syncedDeleted ? (record.deleted ? 'delete' : 'restore') : 'place';
-      operation = { kind, opId: crypto.randomUUID(), baseRow: record.rowVersion, placement: record.placement };
+      const changedAssociation = record.noteId !== record.syncedNoteId;
+      const kind = !changedAssociation && record.deleted !== record.syncedDeleted ? (record.deleted ? 'delete' : 'restore') : 'place';
+      const association = changedAssociation ? { noteId: record.noteId ?? record.syncedNoteId, toBoard: record.noteId == null } : undefined;
+      operation = { kind, opId: crypto.randomUUID(), baseRow: record.rowVersion, placement: record.placement, association };
       record.change = operation;
     }
     if (!(await persistAsset(record).then(() => true, () => false))) {
@@ -626,12 +632,12 @@ function createNotesDesktop({
         const bytes = await local.readAssetBytes(record.ownerId, assetId);
         if (!bytes || !current() || stopped) return;
         result = await request('POST', '/api/notes/asset/create', {
-          opId: record.opId, assetId, noteId: record.noteId, workDate: record.workDate,
+          opId: record.opId, assetId, noteId: record.createNoteId, workDate: record.workDate,
           name: record.name, mime: record.mime, data: bytes.toString('base64'), placement: record.createPlacement,
         });
       } else {
         result = await request('POST', `/api/notes/asset/${operation.kind}`, {
-          assetId, noteId: null, opId: operation.opId, baseRow: operation.baseRow, placement: operation.placement,
+          assetId, noteId: null, opId: operation.opId, baseRow: operation.baseRow, placement: operation.placement, association: operation.association,
         });
       }
     } catch {
@@ -651,6 +657,7 @@ function createNotesDesktop({
       const asset = result.data.asset;
       record.uploaded = true;
       record.rowVersion = Number(asset.rowVersion) || 1;
+      record.syncedNoteId = asset.noteId ?? null;
       record.syncedPlacement = cleanAssetPlacement(asset.placement);
       record.syncedDeleted = asset.deleted === true;
       record.change = null;
@@ -664,6 +671,7 @@ function createNotesDesktop({
     if (result.status === 409 && result.data?.asset && !creating) {
       const asset = result.data.asset;
       record.rowVersion = Number(asset.rowVersion) || record.rowVersion;
+      record.syncedNoteId = asset.noteId ?? null;
       record.syncedPlacement = cleanAssetPlacement(asset.placement);
       record.syncedDeleted = asset.deleted === true;
       record.change = null;
@@ -721,12 +729,15 @@ function createNotesDesktop({
    * 独立相纸摆放：只推进该资源的行版本，不动正文与其他贴。
    * 本地先记意图，服务端用 baseRow 做乐观锁；失败保留现有摆放并提示。
    */
-  async function saveAssetPatch(assetId, patch = {}) {
-    if (!user || needsLogin || viewDate !== today) return { ok: false, error: '这张相纸当前只读' };
+  async function saveAssetPatch(assetId, patch = {}, association) {
+    if (!user || needsLogin || (!association && viewDate !== today)) return { ok: false, error: '这张相纸当前只读' };
     const record = assetRecords.get(assetId);
-    if (!record || record.ownerId !== user.id || record.noteId != null || record.workDate !== today) {
+    if (!record || record.ownerId !== user.id || record.workDate !== today ||
+        (record.noteId !== null && (!association || record.noteId !== association.noteId))) {
       return { ok: false, error: '没有这张独立图片' };
     }
+    const previous = { noteId: record.noteId, placement: record.placement, deleted: record.deleted };
+    if (association) record.noteId = association.toBoard ? null : association.noteId;
     record.placement = cleanAssetPlacement({ ...record.placement, ...patch });
     if (typeof patch.deleted === 'boolean') record.deleted = patch.deleted;
     record.conflict = false;
@@ -734,6 +745,7 @@ function createNotesDesktop({
     try {
       await persistAsset(record);
     } catch {
+      if (association) { Object.assign(record, previous); broadcast(); }
       return { ok: false, error: '相纸摆放未能写入本机，编辑现场已保留' };
     }
     scheduleAsset(assetId, 220);
@@ -1158,6 +1170,8 @@ function createNotesDesktop({
         opId: String(raw.opId || crypto.randomUUID()),
         ownerId: raw.ownerId,
         noteId: raw.noteId ?? null,
+        createNoteId: Object.hasOwn(raw, 'createNoteId') ? raw.createNoteId : raw.noteId ?? null,
+        syncedNoteId: Object.hasOwn(raw, 'syncedNoteId') ? raw.syncedNoteId : raw.noteId ?? null,
         workDate: DATE.test(String(raw.workDate || '')) ? raw.workDate : today,
         name: String(raw.name || 'image.png'),
         mime: String(raw.mime || 'image/png'),
@@ -1195,7 +1209,7 @@ function createNotesDesktop({
     if (res.status !== 200 || !res.data || !Array.isArray(res.data.notes)) return;
     // 画板独立图片：只缓存服务返回的摆放，不改动正文与贴记录。
     if (Array.isArray(res.data.assets)) {
-      for (const asset of res.data.assets) {
+      for (const asset of [...res.data.assets, ...(res.data.attachedAssets || [])]) {
         if (!NOTE_ID.test(String(asset.assetId))) continue;
         assets.set(asset.assetId, { ...asset, workDate: res.data.date });
         const existing = assetRecords.get(asset.assetId);
@@ -1203,6 +1217,7 @@ function createNotesDesktop({
         const placement = cleanAssetPlacement(asset.placement);
         const record = {
           ...asset, ownerId: user.id, workDate: res.data.date, uploaded: true,
+          syncedNoteId: asset.noteId ?? null, createNoteId: asset.noteId ?? null,
           placement, syncedPlacement: placement, createPlacement: placement,
           syncedDeleted: asset.deleted === true, deleted: asset.deleted === true,
         };

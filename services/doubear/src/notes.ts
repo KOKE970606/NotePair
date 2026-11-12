@@ -504,9 +504,9 @@ export class NoteStore {
     return (this.db.prepare('SELECT * FROM note_assets WHERE user_id = ? AND asset_id = ?').get(userId, assetId) as NoteAssetRow | undefined) ?? null;
   }
 
-  listAssetsByDate(userId: string, date: string): NoteAssetRow[] {
+  listAssetsByDate(userId: string, date: string, attached = false): NoteAssetRow[] {
     return this.db.prepare(
-      `SELECT * FROM note_assets WHERE user_id = ? AND work_date = ? AND note_id IS NULL AND deleted = 0
+      `SELECT * FROM note_assets WHERE user_id = ? AND work_date = ? AND note_id IS ${attached ? 'NOT ' : ''}NULL AND deleted = 0
        ORDER BY created_at ASC, asset_id ASC`,
     ).all(userId, date) as NoteAssetRow[];
   }
@@ -568,19 +568,24 @@ export class NoteStore {
     }
   }
 
-  saveAssetPlacement(userId: string, input: { opId: string; assetId: string; baseRow: number; image: NoteImage }):
+  saveAssetPlacement(userId: string, input: { opId: string; assetId: string; baseRow: number; image: NoteImage; association?: { noteId: string; toBoard: boolean } }):
     { ok: true; asset: NoteAssetView } | { error: 'missing' | 'deleted' | 'conflict'; asset?: NoteAssetView } {
     const row = this.getAsset(userId, input.assetId);
-    if (!row || row.note_id !== null) return { error: 'missing' };
+    if (!row) return { error: 'missing' };
+    const association = input.association;
+    const note = association ? this.get(userId, association.noteId) : null;
+    if (association && (!note || note.deleted || note.work_date !== row.work_date)) return { error: 'missing' };
+    if (row.note_id !== (association?.toBoard ? association.noteId : null)) return { error: 'missing' };
     if (row.deleted === 1) return { error: 'deleted', asset: noteAssetView(row) };
     if (input.baseRow !== row.row_version) return { error: 'conflict', asset: noteAssetView(row) };
     return this.tx(() => {
       const ts = this.now();
       this.db.prepare(
-        `UPDATE note_assets SET x = ?, y = ?, width = ?, height = ?, size = ?, rot = ?, frame = ?,
+        `UPDATE note_assets SET note_id = ?, x = ?, y = ?, width = ?, height = ?, size = ?, rot = ?, frame = ?,
            tape_layout = ?, tape_count = ?, label_date = ?, label_text = ?, row_version = row_version + 1, updated_at = ?
          WHERE user_id = ? AND asset_id = ? AND row_version = ?`,
-      ).run(input.image.x, input.image.y, input.image.width, input.image.height, input.image.size, input.image.rot,
+      ).run(association && !association.toBoard ? association.noteId : null,
+        input.image.x, input.image.y, input.image.width, input.image.height, input.image.size, input.image.rot,
         input.image.frame, input.image.tapeLayout, input.image.tapeCount, input.image.labelDate, input.image.labelText,
         ts, userId, input.assetId, input.baseRow);
       const asset = noteAssetView(this.getAsset(userId, input.assetId)!);
@@ -722,6 +727,7 @@ export function createNotesApi(opts: {
             date, today, editable: date === today,
             notes: store.listByDate(userId, date).map(noteView),
             assets: store.listAssetsByDate(userId, date).map(noteAssetView),
+            attachedAssets: store.listAssetsByDate(userId, date, true).map(noteAssetView),
           },
         };
       }
@@ -785,7 +791,11 @@ export function createNotesApi(opts: {
         if (!Number.isInteger(body.baseRow) || body.baseRow < 1) return bad('基准行版本无效');
         const image = validNoteImage({ ...(body.placement && typeof body.placement === 'object' ? body.placement : body), assetId: body.assetId });
         if (!image) return bad('图片摆放数据格式不对');
-        const result = store.saveAssetPlacement(userId, { opId: body.opId, assetId: body.assetId, baseRow: body.baseRow, image });
+        const association = body.association;
+        if (association !== undefined && (!association || typeof association.noteId !== 'string' || !ID.test(association.noteId) || typeof association.toBoard !== 'boolean')) {
+          return bad('图片所属便利贴无效');
+        }
+        const result = store.saveAssetPlacement(userId, { opId: body.opId, assetId: body.assetId, baseRow: body.baseRow, image, association });
         if ('error' in result) {
           if (result.error === 'missing') return { status: 404, body: { error: '没有这张独立图片' } };
           if (result.error === 'deleted') return { status: 409, body: { error: '这张图片已删除', code: 'deleted', asset: result.asset } };

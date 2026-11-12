@@ -147,6 +147,20 @@ async function typeNote(page, id, content, wholeNote = false) {
   await waitFor('输入已显示', () => page.eval(`document.querySelector(${expr(selector)}).textContent === ${expr(content)}`));
 }
 
+async function dropTestImage(page, selector, x = 0, y = 0) {
+  await page.eval(`(() => {
+    const hex = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082';
+    const bytes = Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([bytes], 'smoke.png', { type: 'image/png' }));
+    const element = document.querySelector(${expr(selector)});
+    const box = element.getBoundingClientRect();
+    element.dispatchEvent(new DragEvent('drop', {
+      bubbles: true, cancelable: true, dataTransfer, clientX: box.left + ${x}, clientY: box.top + ${y},
+    }));
+  })()`);
+}
+
 async function startElectron() {
   if (installed) {
     await access(installed);
@@ -163,7 +177,7 @@ async function startElectron() {
     fixture, '--sticky-m1-test', ...(town ? ['--town'] : []), `--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspector}`,
   ], { env: { ...process.env, DOUBEAR_SERVER_URL: base, DOUBEAR_TEST_USER_DATA: profile } });
   const [pet, main] = await Promise.all([
-    target(port, '桌宠', ({ url }) => /\/pet\.html(?:\?|$)/.test(url)),
+    target(port, '桌宠', ({ url }) => /\/pet\.html(?:\?|$)/.test(url) && !new URL(url).searchParams.has('cue')),
     target(inspector, '测试主进程', () => true),
   ]);
   await waitFor('桌宠页面就绪', () => pet.eval("document.readyState === 'complete' && !!document.getElementById('pet') && !!window.doubear"));
@@ -189,7 +203,7 @@ async function dragPet({ main }, page, selector) {
     const r = document.querySelector(${expr(selector)}).getBoundingClientRect();
     return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)};
   })()`);
-  const source = await main.eval("globalThis.seg1.bounds('pet.html')");
+  const source = await main.eval("globalThis.seg1.bounds('pet.html'," + await page.eval("location.search.includes('cue=1')") + ")");
   assert.ok(source, '拖拽来源窗口仍存在');
   await main.eval(`globalThis.seg1.cursor = {x:${source.x + point.x},y:${source.y + point.y}}`);
   await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
@@ -223,14 +237,14 @@ try {
       menu = this;
       if (globalThis.seg1.useNativeMenu) return popup.apply(this, args);
     };
-    const findWindow = file => BrowserWindow.getAllWindows().find(w => {
+    const findWindow = (file, cue = false) => BrowserWindow.getAllWindows().find(w => {
       const url = new URL(w.webContents.getURL() || 'about:blank');
-      return url.pathname.endsWith('/' + file) && !url.searchParams.has('note');
+      return url.pathname.endsWith('/' + file) && !url.searchParams.has('note') && url.searchParams.has('cue') === cue;
     });
     globalThis.seg1 = {
       useNativeMenu: ${native},
-      bounds: file => findWindow(file)?.getBounds(),
-      visible: file => findWindow(file)?.isVisible(),
+      bounds: (file, cue) => findWindow(file, cue)?.getBounds(),
+      visible: (file, cue) => findWindow(file, cue)?.isVisible(),
       displayCount: () => screen.getAllDisplays().length,
       putPetAtEdge: (display, bottom) => {
         const area = screen.getAllDisplays()[display].workArea;
@@ -240,6 +254,7 @@ try {
         return { bounds: pet.getBounds(), area };
       },
       focused: suffix => BrowserWindow.getFocusedWindow()?.webContents.getURL().endsWith(suffix),
+      focusBoard: () => findWindow('sticky-prototype.html')?.focus(),
       menuLabels: () => menu?.items.map(item => item.label),
       request: path => session.defaultSession.fetch(${expr(base)} + path, { credentials: 'include' })
         .then(response => response.ok ? response.json() : null),
@@ -327,6 +342,16 @@ async function verifyInstalled(app, board) {
   await waitFor('安装版登录后回到同一小镇', async () => (await noteState(board))?.editable
     && (await targets(app.port)).every(entry => !entry.url.startsWith(base)));
   await waitFor('安装版插画就绪', () => board.eval("document.querySelector('#townScene img')?.naturalWidth > 0"));
+  await waitFor('安装版透明边缘素材就绪', () => board.eval(`(() => {
+    const scene = document.querySelector('#townScene img');
+    if (!getComputedStyle(scene).maskImage.includes('town-edge-alpha.png')) return false;
+    const mask = new Image();
+    return new Promise(resolve => {
+      mask.onload = () => resolve(mask.naturalWidth > 0);
+      mask.onerror = () => resolve(false);
+      mask.src = new URL('town-edge-alpha.png', scene.src).href;
+    });
+  })()`));
   const fonts = await board.eval(`Promise.all([
     document.fonts.load('16px "Kevin Sans"', 'DouBear'),
     document.fonts.load('16px "LXGW WenKai Lite"', '豆豆小镇'),
@@ -341,13 +366,7 @@ async function verifyInstalled(app, board) {
   })()`);
   const note = await waitFor('安装版空白处建贴', async () => (await noteState(board))?.items.find(row => row.kind === 'note'));
   await typeNote(board, note.id, '安装版中文内容');
-  await board.eval(`(() => {
-    const hex = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082';
-    const bytes = Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16));
-    const dataTransfer = new DataTransfer();
-    dataTransfer.items.add(new File([bytes], 'installed-smoke.png', { type: 'image/png' }));
-    document.querySelector('.editor').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
-  })()`);
+  await dropTestImage(board, '.editor');
   const image = `${noteSelector(note.id)} .note-photos img`;
   await waitFor('安装版贴内原图显示', () => board.eval(`document.querySelector(${expr(image)})?.naturalWidth > 0`));
 
@@ -388,13 +407,13 @@ async function verifyTown(app, board) {
         assert.equal(edge.width, 180 * currentScale / 100);
         await app.pet.eval('window.doubear.select(true)');
         const expanded = await waitFor('屏幕边缘展开纸张提示', async () => {
-          const current = await app.main.eval("globalThis.seg1.bounds('pet.html')");
-          return current?.width > edge.width && current;
+          return await app.main.eval("globalThis.seg1.visible('pet.html',true) && globalThis.seg1.bounds('pet.html',true)");
         });
+        assert.deepEqual(await app.main.eval("globalThis.seg1.bounds('pet.html')"), edge);
         assert.ok(expanded.x >= area.x && expanded.y >= area.y);
         assert.ok(expanded.x + expanded.width <= area.x + area.width && expanded.y + expanded.height <= area.y + area.height);
         await app.pet.eval('window.doubear.select(false)');
-        await waitFor('提示收起', async () => (await app.main.eval("globalThis.seg1.bounds('pet.html')"))?.width === edge.width);
+        await waitFor('提示收起', async () => await app.main.eval("!globalThis.seg1.visible('pet.html',true)"));
         assert.deepEqual(await app.main.eval("globalThis.seg1.bounds('pet.html')"), edge);
       }
     }
@@ -417,6 +436,12 @@ async function verifyTown(app, board) {
   const release = await dragBoard(app, board, note.id);
   const floating = await target(app.port, '同一贴移到桌面', entry => floatTarget(entry) && entry.url.endsWith(note.id));
   await release();
+  const doubleClickPet = () => app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
+  await doubleClickPet();
+  await waitFor('双击收起小镇，浮贴仍在', async () => await app.main.eval("!globalThis.seg1.visible('sticky-prototype.html')")
+    && (await noteState(floating))?.items[0]?.id === note.id);
+  await doubleClickPet();
+  await waitFor('再次双击打开同一小镇', () => app.main.eval("globalThis.seg1.visible('sticky-prototype.html')"));
   const today = (await noteState(board)).today;
   const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
   await board.eval(`window.stickyM1.view(${expr(yesterday)})`);
@@ -430,9 +455,36 @@ async function verifyTown(app, board) {
     return !state.detached.includes(note.id) && state.items.some(row => row.id === note.id && row.body.includes('从桌面写回同一个小镇'));
   });
   console.log('PASS 空白双击建贴、同 ID 拖出、看历史时浮窗可写并立即回收');
+  const photoId = await verifyTownPhoto(app, board, note.id);
+  await verifyFloatingPhotoDeletion(app, board, note.id, photoId);
+  await verifyTownBoard(app, board, note.id);
+  const cue = await target(app.port, '桌宠纸张窗口', ({ url }) => url.includes('pet.html?town=1&cue=1'));
+  await app.pet.eval('window.doubear.select(true)');
+  await waitFor('拉贴提示可操作', () => app.main.eval("globalThis.seg1.visible('pet.html',true)"));
+  const releaseCue = await dragPet(app, cue, '#newNote');
+  await releaseCue();
+  const newFloat = await target(app.port, '从独立纸张提示拉出新贴', floatTarget);
+  await waitFor('新桌面贴已可写', () => newFloat.eval("document.querySelector('.editor')?.isContentEditable"));
+  const floatingId = (await noteState(newFloat)).items[0].id;
+  const home = await app.main.eval("globalThis.seg1.bounds('sticky-prototype.html')");
+  const drop = await board.eval(`(() => {
+    const v = document.getElementById('viewport');
+    const rect = v.getBoundingClientRect();
+    return { x: Math.round(rect.left + 430), y: Math.round(rect.top + 70), scrollTop: v.scrollTop };
+  })()`);
+  await newFloat.eval(`window.stickyM1.dragStart({id:${expr(floatingId)},x:20,y:14})`);
+  await app.main.eval(`globalThis.seg1.cursor = {x:${home.x + drop.x}, y:${home.y + drop.y}}`);
+  await newFloat.eval('window.stickyM1.dragEnd(true)');
+  await waitFor('从纸张拉出的贴已回收', async () => !(await noteState(board)).detached.length
+    && (await targets(app.port)).every(entry => !floatTarget(entry)));
+  const moved = (await noteState(board)).items.find(row => row.id === floatingId);
+  assert.ok(Math.abs(moved.x - 410) <= 2 && Math.abs(moved.y - (56 + drop.scrollTop)) <= 2);
+  await waitFor('纸张提示随完成收起', () => app.main.eval("!globalThis.seg1.visible('pet.html',true)"));
+  console.log('PASS 独立纸张提示拉出新贴，拖回小镇时按松手位置回收同 ID');
 
   await board.eval("document.getElementById('townCalendar').click()");
   await target(app.port, '同一小镇打开归档日历', entry => entry.url.startsWith(base + '/calendar-window'));
+  await app.main.eval('globalThis.seg1.focusBoard()');
   await board.eval("document.getElementById('exit').click()");
   await waitFor('退出登录后小镇清空会话与呈现', async () => {
     const state = await noteState(board);
@@ -454,6 +506,213 @@ async function verifyTown(app, board) {
   await waitFor('统一小镇可正常退出', () => !running(app.child));
   assert.equal(app.child.exitCode, 0);
   console.log('PASS 统一小镇打开原归档日历，退出完成');
+  const restarted = await startElectron();
+  await restarted.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
+  const restored = await target(restarted.port, '重开后的小镇', boardTarget);
+  await waitFor('重开后滚动落点和嵌套相纸仍在', async () => {
+    const current = await noteState(restored);
+    return current?.editable && !current.detached.length && !current.items.some(row => row.id === photoId)
+      && current.items.some(row => row.id === note.id && row.y > note.y + 80 && row.body.includes(photoId))
+      && await restored.eval(`document.querySelector(${expr(noteSelector(note.id) + ' .note-photos img')})?.naturalWidth > 0`);
+  });
+  await openMenu(restarted, '关闭');
+  restarted.main.close();
+  await waitFor('重开的小镇正常退出', () => !running(restarted.child));
+  assert.equal(restarted.child.exitCode, 0);
+  console.log('PASS 退出重开后滚动落点和同 ID 贴内原图恢复，画板没有重复相纸');
+}
+
+async function verifyTownPhoto(app, board, noteId) {
+  await app.main.eval('globalThis.seg1.focusBoard()');
+  await board.eval("document.getElementById('viewport').scrollTop = 0");
+  await dropTestImage(board, '#board', 425, 52);
+  const photo = await waitFor('画板相纸已落盘', async () => (await noteState(board))?.items.find(row => row.kind === 'photo'));
+  assert.equal(photo.placement.labelDate, (await noteState(board)).today);
+  const selector = noteSelector(photo.id);
+  const point = async (query, rx = 0.5, ry = 0.5) => board.eval(`(() => {
+    const box = document.querySelector(${expr(query)}).getBoundingClientRect();
+    return { x: Math.round(box.left + box.width * ${rx}), y: Math.round(box.top + box.height * ${ry}) };
+  })()`);
+  const pointer = async (type, coords) => {
+    try {
+      await board.send('Input.dispatchMouseEvent', {
+        type, ...coords, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
+      });
+    } catch (error) {
+      throw new Error(`相纸鼠标事件 ${type} (${coords.x}, ${coords.y}) 未完成`, { cause: error });
+    }
+  };
+  const click = async (coords) => {
+    await pointer('mousePressed', coords);
+    await pointer('mouseReleased', coords);
+  };
+  await waitFor('相纸日期和备注字段已渲染', () => board.eval(`!!document.querySelector(${expr(selector + ' .polaroid__caption')})`));
+  await click(await point(selector + ' .polaroid__caption'));
+  await board.send('Input.insertText', { text: '午后随手拍' });
+  await waitFor('Electron 鼠标命中相纸备注并存储', async () =>
+    (await noteState(board)).items.find(row => row.id === photo.id)?.placement.labelText === '午后随手拍');
+  await click(await point(selector + ' .photo-rotate'));
+  await waitFor('点击旋转后角度增加', async () =>
+    (await noteState(board)).items.find(row => row.id === photo.id)?.placement.rot === 15);
+  const rotate = await point(selector + ' .photo-rotate');
+  const rotateTo = { x: rotate.x + 8, y: rotate.y + 105 };
+  await pointer('mousePressed', rotate);
+  await pointer('mouseMoved', rotateTo);
+  await pointer('mouseReleased', rotateTo);
+  await waitFor('拖动旋转后保存角度', async () =>
+    (await noteState(board)).items.find(row => row.id === photo.id)?.placement.rot !== 15);
+
+  if (process.argv.includes('--preview')) {
+    const preview = join(repo, '.tmp', 'm4-town-preview.png');
+    await mkdir(join(repo, '.tmp'), { recursive: true });
+    await board.eval('document.fonts.ready.then(() => true)');
+    const { data } = await board.send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(preview, Buffer.from(data, 'base64'));
+    console.log(`PREVIEW ${preview}`);
+  }
+
+  const source = await point(selector + ' .photo-card-face');
+  const destination = await point(noteSelector(noteId) + ' .editor', 0.45, 0.45);
+  await pointer('mousePressed', source);
+  await pointer('mouseMoved', destination);
+  await waitFor('相纸拖动到贴内高亮', () => board.eval(`document.querySelector(${expr(noteSelector(noteId))}).classList.contains('drop-target')`));
+  await pointer('mouseReleased', destination);
+  await waitFor('相纸同 ID 转入贴内，画板原位置不重复显示', async () => {
+    const current = await noteState(board);
+    return !current.items.some(row => row.id === photo.id)
+      && JSON.parse(current.items.find(row => row.id === noteId).body).images.some(row => row.assetId === photo.id);
+  });
+  await waitFor('同一原图与贴内引用在主机持久保存', async () => {
+    const current = await app.main.eval("globalThis.seg1.request('/api/notes/day')");
+    return current?.assets.some(row => row.assetId === photo.id)
+      && JSON.parse(current.notes.find(row => row.noteId === noteId).body).images.some(row => row.assetId === photo.id);
+  });
+  const inline = `${noteSelector(noteId)} .inline-photo`;
+  await waitFor('贴内原图保留相纸且可解码', () => board.eval(`(() => {
+    const card = document.querySelector(${expr(inline)});
+    return !!card?.querySelector('.has-frame') && card.querySelector('img[data-asset-id]')?.naturalWidth > 0;
+  })()`));
+  const inlinePoint = await point(inline);
+  const previousY = JSON.parse((await noteState(board)).items.find(row => row.id === noteId).body).images[0].y;
+  const moved = { x: inlinePoint.x, y: inlinePoint.y - 25 };
+  await pointer('mousePressed', inlinePoint);
+  await pointer('mouseMoved', moved);
+  await pointer('mouseReleased', moved);
+  await waitFor('贴内相纸移动后保持同 ID 并保存坐标', async () => {
+    const note = (await noteState(board)).items.find(row => row.id === noteId);
+    return JSON.parse(note.body).images.some(row => row.assetId === photo.id && row.y < previousY);
+  });
+  const movedPoint = await point(inline);
+  const boardDrop = await board.eval(`(() => {
+    const rect = document.getElementById('viewport').getBoundingClientRect();
+    return { x: Math.round(rect.left + 421), y: Math.round(rect.top + 54) };
+  })()`);
+  const home = await app.main.eval("globalThis.seg1.bounds('sticky-prototype.html')");
+  await app.main.eval(`globalThis.seg1.cursor = { x:${home.x + boardDrop.x}, y:${home.y + boardDrop.y} }`);
+  await pointer('mousePressed', movedPoint);
+  await pointer('mouseMoved', boardDrop);
+  await pointer('mouseReleased', boardDrop);
+  await waitFor('相纸拖出后仅在画板显示，日期与备注保留', async () => {
+    const current = await noteState(board);
+    return current.items.some(row => row.id === photo.id && row.placement.labelText === '午后随手拍')
+      && !JSON.parse(current.items.find(row => row.id === noteId).body).images.some(row => row.assetId === photo.id);
+  });
+  const returned = await point(selector + ' .photo-card-face');
+  await pointer('mousePressed', returned);
+  await pointer('mouseMoved', destination);
+  await pointer('mouseReleased', destination);
+  await waitFor('拖出的相纸可重新放入同一张贴', async () => {
+    const current = await noteState(board);
+    return !current.items.some(row => row.id === photo.id) && current.items.find(row => row.id === noteId).body.includes(photo.id);
+  });
+  const content = JSON.parse((await noteState(board)).items.find(row => row.id === noteId).body);
+  content.text += '\n贴内相纸上方\n随手记第三行\n随手记第四行\n随手记第五行\n贴内相纸下方';
+  await board.eval(`document.activeElement.blur(); window.stickyM1.patch({id:${expr(noteId)}, body:${expr(JSON.stringify(content))}})`);
+  await waitFor('相纸上下都有正文且文字未被挡住', () => board.eval(`(() => {
+    const note = document.querySelector(${expr(noteSelector(noteId))});
+    const frame = note.querySelector('.inline-photo .photo-card-face')?.getBoundingClientRect();
+    const lines = [...note.querySelectorAll('p[data-line]:not([data-line="tail"])')].filter(line => line.textContent.trim());
+    if (!frame || lines.length < 6) return false;
+    const positions = lines.map(line => {
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      return range.getBoundingClientRect();
+    });
+    return positions.some(rect => rect.bottom <= frame.top) && positions.some(rect => rect.top >= frame.bottom)
+      && positions.every(rect => rect.bottom <= frame.top || rect.top >= frame.bottom);
+  })()`));
+  console.log('PASS 相纸日期、备注、旋转，同 ID 贴内移动、拖出、重新嵌入，正文避开相纸');
+  return photo.id;
+}
+
+async function verifyFloatingPhotoDeletion(app, board, noteId, retainedId) {
+  const release = await dragBoard(app, board, noteId);
+  const floating = await target(app.port, '带相纸的浮贴', entry => floatTarget(entry) && entry.url.endsWith(noteId));
+  await release();
+  await waitFor('浮贴可编辑', () => floating.eval("document.querySelector('.editor')?.isContentEditable"));
+  await dropTestImage(floating, '.editor');
+  const added = await waitFor('浮贴新增独立引用', async () => {
+    const item = (await noteState(floating))?.items[0];
+    return item && JSON.parse(item.body).images.find(image => image.assetId !== retainedId);
+  });
+  const photo = `.inline-photo:has(img[data-asset-id="${added.assetId}"])`;
+  const dragOut = async () => {
+    const point = await waitFor('浮贴新相纸可见', () => floating.eval(`(() => {
+      const card = document.querySelector(${expr(photo)});
+      if (!card) return null;
+      card.scrollIntoView({ block: 'center' });
+      const rect = card.getBoundingClientRect();
+      return {x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2)};
+    })()`));
+    await floating.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+    await floating.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: -35, y: point.y, button: 'left', buttons: 1 });
+    await floating.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: -35, y: point.y, button: 'left', clickCount: 1 });
+    await waitFor('拖出浮贴后要求确认删除', () => floating.eval("document.getElementById('deleteConfirmation').open"));
+  };
+  await dragOut();
+  await floating.eval("document.querySelector('#deleteConfirmation button[value=cancel]').click()");
+  await waitFor('取消后相纸仍在', () => floating.eval(`!!document.querySelector(${expr(photo)})`));
+  assert.ok((await noteState(floating)).items[0].body.includes(added.assetId));
+  await dragOut();
+  await floating.eval("document.querySelector('#deleteConfirmation button[value=delete]').click()");
+  await waitFor('确认后只移除指定相纸', async () => {
+    const item = (await noteState(floating)).items[0];
+    return !item.body.includes(added.assetId) && item.body.includes(retainedId);
+  });
+  await floating.eval("document.querySelector('.recycle').click()");
+  await waitFor('删除后回收浮贴', async () => !(await noteState(board)).detached.length);
+  assert.ok(!(await noteState(board)).items.some(item => item.id === added.assetId));
+  console.log('PASS 从浮贴拖出相纸可取消，确认后只移除该图，画板无副本');
+}
+
+async function verifyTownBoard(app, board, id) {
+  const selector = noteSelector(id);
+  const initial = (await noteState(board)).items.find(item => item.id === id);
+  const second = await board.eval("window.stickyM1.add({x:65,y:58})");
+  assert.ok(second.y >= initial.y + initial.height);
+  const point = await board.eval(`(() => {
+    const grip = document.querySelector(${expr(selector + ' .grip')}).getBoundingClientRect();
+    const viewport = document.getElementById('viewport').getBoundingClientRect();
+    const v = document.getElementById('viewport');
+    return { x: Math.round(grip.left + 50), y: Math.round(grip.top + 10), bottom: Math.floor(viewport.bottom - 110), oldMax: v.scrollHeight - v.clientHeight };
+  })()`);
+  const area = await app.main.eval("globalThis.seg1.bounds('sticky-prototype.html')");
+  await app.main.eval(`globalThis.seg1.cursor = {x:${area.x + point.x}, y:${area.y + point.bottom}}`);
+  await board.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
+  await board.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.bottom, button: 'left', buttons: 1 });
+  const scrolled = await waitFor('贴纸拖到下缘时滚过原来的最底部', () => board.eval(`document.getElementById('viewport').scrollTop > ${point.oldMax + 80}`));
+  assert.ok(scrolled);
+  await board.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.bottom, button: 'left', clickCount: 1 });
+  await waitFor('滚动后的落点已保存且没拖出窗口', async () => {
+    const current = await noteState(board);
+    return !current.detached.includes(id) && current.items.find(row => row.id === id)?.y > initial.y + point.bottom - point.y + 70;
+  });
+  await waitFor('松手后贴纸下沿完整可见', () => board.eval(`(() => {
+    const card = document.querySelector(${expr(selector)}).getBoundingClientRect();
+    const viewport = document.getElementById('viewport').getBoundingClientRect();
+    return card.top >= viewport.top && card.bottom <= viewport.bottom;
+  })()`));
+  console.log('PASS 光标距下缘 110px 时，由贴纸下沿触发下滚，松手后整张贴可见');
 }
 
 async function verify(app, diary, user, service) {

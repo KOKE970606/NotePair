@@ -8,7 +8,8 @@ contextBridge.exposeInMainWorld('stickyM1', {
   recycle: id => ipcRenderer.send('sticky-m1:recycle', id),
   reveal: id => ipcRenderer.send('sticky-m1:reveal', id),
   dragStart: data => ipcRenderer.send('sticky-m1:drag-start', data),
-  dragEnd: () => ipcRenderer.send('sticky-m1:drag-end'),
+  dragEnd: dropped => ipcRenderer.send('sticky-m1:drag-end', dropped),
+  reportViewport: data => ipcRenderer.send('sticky-m1:viewport', data),
   hide: () => ipcRenderer.send('sticky-m1:hide'),
   exit: () => ipcRenderer.send('sticky-m1:exit'),
   calendar: () => ipcRenderer.send('sticky-m1:calendar'),
@@ -20,6 +21,7 @@ contextBridge.exposeInMainWorld('stickyM1', {
   // 图片经主进程上传，成功后拿回正式引用与原图数据；页面不接触主机地址。
   uploadImage: data => ipcRenderer.invoke('sticky-m1:upload-image', data),
   readImage: id => ipcRenderer.invoke('sticky-m1:read-image', id),
+  releasePhoto: data => ipcRenderer.invoke('sticky-m1:release-photo', data),
   onState: fn => ipcRenderer.on('sticky-m1:state', (_event, data) => fn(data)),
   onFocus: fn => ipcRenderer.on('sticky-m1:focus', (_event, id) => fn(id)),
   onNotice: fn => ipcRenderer.on('sticky-m1:notice', (_event, message) => fn(message)),

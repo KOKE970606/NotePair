@@ -74,6 +74,7 @@ async function sessionFetch(url, init = {}) {
   return fetch(url, { ...init, headers, redirect: 'manual' });
 }
 let petWin = null;
+let petCueWin = null;
 let workWin = null;
 let calendarWin = null;
 let calendarOpenedAt = 0;
@@ -145,6 +146,8 @@ function createPet() {
   petPx = sizePx(petScale);
   const pos = petStartPosition(saved);
   petWin = new BrowserWindow({
+    x: pos.x,
+    y: pos.y,
     width: petPx,
     height: petPx,
     frame: false,
@@ -170,7 +173,21 @@ function createPet() {
   petWin.once('ready-to-show', () => petWin.show());
   petWin.on('closed', () => {
     petWin = null;
+    if (petCueWin && !petCueWin.isDestroyed()) petCueWin.destroy();
   });
+  if (unifiedTown) {
+    petCueWin = new BrowserWindow({
+      width: 94, height: 66, frame: false, transparent: true, resizable: false,
+      focusable: false, skipTaskbar: true, hasShadow: false, show: false,
+      title: '便利贴', webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false,
+      },
+    });
+    petCueWin.setAlwaysOnTop(true, 'floating');
+    petCueWin.loadFile(path.join(__dirname, 'pet.html'), { query: { town: '1', cue: '1' } });
+    petCueWin.on('closed', () => { petCueWin = null; });
+    petWin.on('blur', () => setPetExpanded(false));
+  }
 }
 
 function calendarUrl() {
@@ -494,6 +511,20 @@ function fromPet(event) {
 function setPetExpanded(value) {
   if (!petWin || petWin.isDestroyed() || petExpanded === value) return;
   const old = petWin.getBounds();
+  if (unifiedTown) {
+    petExpanded = value;
+    if (!petCueWin || petCueWin.isDestroyed()) return;
+    if (!value) { petCueWin.hide(); return; }
+    const area = screen.getDisplayMatching(old).workArea;
+    const { width, height } = petCueWin.getBounds();
+    const left = old.x - width;
+    const x = left >= area.x ? left : Math.min(old.x + old.width, area.x + area.width - width);
+    const y = Math.max(area.y, Math.min(old.y + Math.round((old.height - height) / 2), area.y + area.height - height));
+    petCueWin.setPosition(x, y);
+    petCueWin.webContents.send('pet:cue-side', x >= old.x ? 'right' : 'left');
+    petCueWin.showInactive();
+    return;
+  }
   const baseX = old.x + (petExpanded && petCueSide === 'left' ? old.width - petPx : 0);
   const baseY = old.y + old.height - petPx;
   const area = screen.getDisplayMatching({ x: baseX, y: baseY, width: petPx, height: petPx }).workArea;
@@ -510,11 +541,23 @@ function quitApp() {
   app.quit();
 }
 
-ipcMain.on('pet:toggle', event => { if (fromPet(event)) showWork(mode === 'diary' ? undefined : true); });
+ipcMain.on('pet:toggle', event => { if (fromPet(event)) showWork(); });
 ipcMain.handle('pet:mode', event => (fromPet(event) ? mode : 'diary'));
 // 桌宠拉贴：正式模式也由已验的贴纸窗口创建正式记录。
-ipcMain.on('pet:note-start', event => { if (fromPet(event)) { if (mode === 'm1' || mode === 'notes') stickyPrototype?.beginPetDrag(); } });
-ipcMain.on('pet:note-end', event => { if (fromPet(event)) stickyPrototype?.finishDrag(); });
+function fromPetCue(event) {
+  return petCueWin && !petCueWin.isDestroyed() && event.sender === petCueWin.webContents && event.senderFrame === petCueWin.webContents.mainFrame;
+}
+ipcMain.on('pet:note-start', event => {
+  if ((fromPet(event) || fromPetCue(event) && petExpanded) && (mode === 'm1' || mode === 'notes')) stickyPrototype?.beginPetDrag();
+});
+ipcMain.on('pet:note-end', event => {
+  if (!fromPet(event) && !fromPetCue(event)) return;
+  stickyPrototype?.finishDrag();
+  if (unifiedTown) {
+    setPetExpanded(false);
+    petWin?.webContents.send('pet:clear-selection');
+  }
+});
 ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpanded((mode === 'm1' || mode === 'notes') && value === true); });
 registerWorkspaceControls(ipcMain, () => workWin);
 registerCalendarControls(ipcMain, {

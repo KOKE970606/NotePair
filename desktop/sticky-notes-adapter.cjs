@@ -115,9 +115,13 @@ function createStickyNotesAdapter({ notes }) {
 
   function itemsOf(state) {
     const notes = state.notes.filter(note => note.workDate === state.viewDate).map(noteItem);
+    const nested = new Set(notes
+      .filter(note => note.formatVersion === 2 && !['unsaved', 'conflict'].includes(note.status))
+      .flatMap(note => noteImages(note.body)));
+    // 保留同一原图和相纸摆放。正文撤销引用时，原相纸重新出现。
     // 画板独立图片作为 kind=photo 条目，复用原相纸的移动、缩放与查看。
     const photos = (state.assets || [])
-      .filter((asset) => asset.noteId == null && asset.workDate === state.viewDate && !asset.deleted)
+      .filter((asset) => asset.noteId == null && asset.workDate === state.viewDate && !asset.deleted && !nested.has(asset.assetId))
       .map((asset) => ({
         id: asset.assetId,
         kind: 'photo',
@@ -324,6 +328,8 @@ function createStickyNotesAdapter({ notes }) {
     add,
     patch,
     placePhoto,
+    releasePhoto: (noteId, image, point) => notes.saveAssetPatch(image.assetId,
+      point ? { ...image, ...point } : {}, { noteId, toBoard: !!point }),
     uploadImage,
     assetUrl,
     remove,
