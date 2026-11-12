@@ -53,7 +53,8 @@ function fakeServer() {
       const notes = [...server.notes.values()].filter(
         (n) => n.user === server.current && n.workDate === date && !n.deleted,
       );
-      return replied({ date, today: server.today, notes: notes.map(copy) });
+      const plan = server.notes.get(key(`daily-plan-${date}`));
+      return replied({ date, today: server.today, notes: notes.map(copy), deletedDailyPlan: plan?.deleted ? copy(plan) : undefined });
     }
     if (u.pathname === '/api/notes/history') return replied({ dates: [] });
 
@@ -237,6 +238,7 @@ function setup(t, over = {}) {
     openDiary: () => {},
     now: () => new Date(clock),
     timezone: 'Asia/Singapore',
+    dailyPlanning: over.dailyPlanning,
   });
   t.after(() => {
     void controller.shutdown();
@@ -557,6 +559,82 @@ test('跨日：今天空白、昨天留在历史；离线跨日仍归昨天', as
   await h.controller._internals.settle();
   assert.equal(h.server.note(fresh.noteId).workDate, '2026-11-10');
   assert.equal(h.server.note(note.noteId).workDate, '2026-11-09');
+});
+
+test('小镇日界：离线保留昨日原稿，今日规划同一账号每天只生成一次', async (t) => {
+  const h = setup(t, { dailyPlanning: true });
+  await Promise.all([h.controller.start(), h.controller.start()]);
+  await h.controller._internals.settle();
+  const yesterday = h.controller.snapshot().notes[0];
+  assert.equal(yesterday.noteId, 'daily-plan-2026-11-09');
+  h.controller.edit(yesterday.noteId, '昨天的亲笔规划');
+  await h.controller._internals.settle();
+
+  h.server.online = false;
+  h.server.today = '2026-11-10';
+  h.advance(new Date('2026-11-09T16:00:01Z'));
+  h.controller.holdDay('ime', true);
+  await h.controller.start();
+  assert.equal(h.controller.snapshot().today, '2026-11-09');
+  h.controller.holdDay('ime', false);
+  await Promise.all([h.controller.start(), h.controller.start()]);
+  const today = h.controller.snapshot();
+  assert.deepEqual(today.notes.map(note => [note.noteId, note.body]), [['daily-plan-2026-11-10', '今天规划']]);
+  assert.equal(today.history[0].date, yesterday.workDate);
+  h.controller.edit(today.notes[0].noteId, '今天离线写的规划');
+  assert.ok((await h.controller.shutdown()).ok);
+
+  const restarted = setup(t, { dailyPlanning: true, root: h.root, server: h.server, clock: new Date('2026-11-09T17:00:00Z') });
+  await restarted.controller.start();
+  assert.deepEqual(restarted.controller.snapshot().notes.map(note => note.body), ['今天离线写的规划']);
+  h.server.online = true;
+  await restarted.controller.start();
+  assert.ok(await restarted.controller._internals.settle());
+  assert.equal(h.server.note('daily-plan-2026-11-10').body, '今天离线写的规划');
+  await restarted.controller.switchDate(yesterday.workDate);
+  assert.equal(restarted.controller.snapshot().notes[0].body, '昨天的亲笔规划');
+});
+
+test('规划贴并发重开不覆盖另一端，删除后在新设备上也不补建', async (t) => {
+  const first = setup(t, { dailyPlanning: true });
+  await first.controller.start();
+  await first.controller._internals.settle();
+  const id = 'daily-plan-2026-11-09';
+  first.controller.edit(id, '另一端已填写');
+  await first.controller._internals.settle();
+  const second = setup(t, { dailyPlanning: true, server: first.server });
+  await second.controller.start();
+  assert.equal(second.controller.snapshot().notes[0].body, '另一端已填写');
+  second.controller.setDeleted(id, true);
+  await second.controller._internals.settle();
+  const third = setup(t, { dailyPlanning: true, server: first.server });
+  await third.controller.start();
+  assert.equal(third.controller.snapshot().notes.length, 0);
+  assert.equal(first.server.note(id).deleted, true);
+});
+
+test('离线规划补传遇到另一端先填写，保留本机稿和主机稿', async (t) => {
+  const host = setup(t);
+  await host.controller.start();
+  await host.controller._internals.settle();
+  await host.controller.shutdown();
+  host.server.online = false;
+  const offline = setup(t, { root: host.root, server: host.server, dailyPlanning: true });
+  await offline.controller.start();
+  const id = 'daily-plan-2026-11-09';
+  offline.controller.edit(id, '本机离线填写');
+
+  host.server.online = true;
+  const online = setup(t, { server: host.server, dailyPlanning: true });
+  await online.controller.start();
+  online.controller.edit(id, '另一台先提交');
+  await online.controller._internals.settle();
+  await offline.controller.start();
+  assert.equal(host.server.note(id).body, '另一台先提交');
+  await offline.controller._internals.settle();
+  assert.equal(offline.controller.snapshot().notes[0].body, '本机离线填写');
+  assert.equal(offline.controller.snapshot().notes[0].status, 'conflict');
+  assert.equal(host.server.note(id).body, '另一台先提交');
 });
 
 test('正常收起前等待本机落盘；本机写失败时不报假成功', async (t) => {

@@ -32,21 +32,105 @@ if (town) {
   document.querySelector('.brand').firstChild.textContent = '豆豆小镇 ';
   document.getElementById('townScene').hidden = false;
   const calendar = document.getElementById('townCalendar');
-  const panel = document.getElementById('historyPanel');
-  const archive = document.getElementById('openArchive');
   calendar.hidden = false;
-  archive.hidden = false;
-  calendar.onclick = () => {
-    if (!state?.historyDates.length && !isHistory()) { api.calendar(); return; }
-    panel.hidden = !panel.hidden;
-  };
-  archive.onclick = () => { panel.hidden = true; api.calendar(); };
+  calendar.onclick = () => api.calendar();
+  document.getElementById('openDailyReview').onclick = () => void openDailyReview(!isHistory());
+  document.getElementById('backToToday').onclick = () => { if (state) api.view(state.today); };
   const report = () => {
     const { x, y, width, height } = viewport.getBoundingClientRect();
     api.reportViewport({ x, y, width, height, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop });
   };
   new ResizeObserver(report).observe(viewport);
   viewport.addEventListener('scroll', report);
+}
+let reviewRequest = 0;
+async function openDailyReview(run = false) {
+  const date = state?.viewDate;
+  if (!date) return;
+  const request = ++reviewRequest;
+  const action = document.getElementById('openDailyReview');
+  const dialog = document.getElementById('dailyReview');
+  const content = document.getElementById('dailyReviewBody');
+  const write = (tag, value, parent = content) => {
+    const element = document.createElement(tag);
+    element.textContent = value;
+    parent.append(element);
+    return element;
+  };
+  document.getElementById('dailyReviewTitle').textContent = isHistory() ? '每日整理' : '整理到现在';
+  content.textContent = run ? '正在整理今天的记录…' : '正在读取…';
+  if (run) action.disabled = true;
+  if (!dialog.open) dialog.showModal();
+  const review = await api.review(date, run).catch(() => null);
+  if (request === reviewRequest) action.disabled = false;
+  if (request !== reviewRequest || !dialog.open || state?.viewDate !== date) return;
+  content.replaceChildren();
+  if (review?.status !== 'ready') {
+    const messages = { empty: '今天还没有可整理的记录。', unconfigured: '主机还没有配置模型。',
+      failed: '模型暂时没有返回可用的整理。', unsynced: '还有记录未同步到主机，请同步后再试。', stale: '已经跨日，请回到今日。' };
+    write('p', messages[review?.status] ?? (review ? '整理待完成，原稿可以照常回看。' : '暂时无法读取整理。'));
+    const retry = write('button', run ? '重试' : '刷新');
+    retry.onclick = () => void openDailyReview(run);
+    return;
+  }
+  const { summary, structure = {} } = review.result;
+  const stamp = review.capturedAt ? new Intl.DateTimeFormat('zh-CN', {
+    timeZone: state.timezone || 'Asia/Singapore', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(review.capturedAt)) : '';
+  write('p', stamp ? `${date} · 截至 ${stamp}` : date).className = 'review-date';
+  if (summary) write('p', summary).className = 'review-overview';
+  const listBlock = (title, values, variant) => {
+    if (!values?.length) return;
+    const section = write('section', '');
+    section.className = `review-block ${variant}`;
+    write('h3', title, section);
+    const list = write('ul', '', section);
+    for (const text of values) write('li', text, list);
+  };
+  listBlock('决定与结论', structure.points?.map(point => point.text), 'review-decisions');
+  const topics = structure.sections ?? [];
+  if (topics.length) {
+    write('h3', '主题记录');
+    const grid = write('div', '');
+    grid.className = 'review-topics';
+    for (const topic of topics) {
+      const panel = write('section', '', grid);
+      if (topic.title) write('h4', topic.title, panel);
+      if (topic.text) write('p', topic.text, panel);
+    }
+  }
+  if (structure.flows?.length) {
+    write('h3', '流程');
+    for (const flow of structure.flows) {
+      write('h4', flow.title);
+      const steps = write('ol', '');
+      steps.className = 'review-flow';
+      for (const step of flow.steps) write('li', step, steps);
+    }
+  } else if (structure.flow) {
+    write('h3', '流程');
+    write('p', structure.flow);
+  }
+  for (const comparison of structure.comparisons ?? []) {
+    write('h3', comparison.title);
+    const scroller = write('div', '');
+    scroller.className = 'review-table';
+    const table = write('table', '', scroller);
+    const header = write('tr', '', write('thead', '', table));
+    for (const column of comparison.columns) write('th', column, header).scope = 'col';
+    const body = write('tbody', '', table);
+    for (const values of comparison.rows) {
+      const row = write('tr', '', body);
+      for (const value of values) write('td', value, row);
+    }
+  }
+  listBlock('待续事项', structure.todos, 'review-todos');
+  listBlock('留意', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
+  if (structure.tags?.length) {
+    const tags = write('div', '');
+    tags.className = 'review-tags';
+    for (const tag of structure.tags) write('span', tag, tags);
+  }
 }
 function confirmDeletion(label, action) {
   if (deleteConfirmation.open) return;
@@ -741,8 +825,13 @@ document.addEventListener('lostpointercapture', endGesture);
 function render(next) {
   if (!next) return;
   const previousDay = state?.today;
+  const previousDate = state?.viewDate;
   const previousError = town && state?.needsLogin && state.error ? '请先登录小镇' : state?.error;
   state = next;
+  if (previousDate && previousDate !== next.viewDate) {
+    selected = null;
+    viewport.scrollTo(0, 0);
+  }
   if (previousDay && next.today !== previousDay) announce('新的一天，昨天的碎片已经收好');
   document.body.classList.toggle('is-history', isHistory());
   const visible = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
@@ -803,9 +892,18 @@ function render(next) {
       login.textContent = signedIn ? '退出登录' : '登录';
       login.title = signedIn ? `当前账号：${next.accountName}` : '登录小镇';
       document.getElementById('townCalendar').disabled = !next.accountName || !!next.needsLogin;
+      const review = document.getElementById('openDailyReview');
+      review.hidden = !next.accountName || !!next.needsLogin;
+      review.textContent = isHistory() ? '每日整理' : '整理到现在';
+      document.getElementById('backToToday').hidden = !next.accountName || !isHistory();
+      if (state.viewDate !== document.getElementById('dailyReview').dataset.date) {
+        const dialog = document.getElementById('dailyReview');
+        if (dialog.open) dialog.close();
+        dialog.dataset.date = state.viewDate;
+      }
     }
     const dates = document.getElementById('historyDates'); dates.replaceChildren();
-    for (const date of [next.today, ...next.historyDates]) {
+    for (const date of town ? [] : [next.today, ...next.historyDates]) {
       const button = document.createElement('button'); button.textContent = date === next.today ? '回到今天' : date;
       button.onclick = () => {
         if (pendingImages.size) { announce('图片正在保存，请稍等'); return; }

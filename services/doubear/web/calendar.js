@@ -233,6 +233,10 @@ export function createCalendar(app, options = {}) {
   }
 
   function renderCount() {
+    if (options.selectDate) {
+      els.count.textContent = loading ? '读取中…' : entries.size ? `${entries.size} 天有记录` : '本月暂无记录';
+      return;
+    }
     const archived = [...entries.values()].filter((item) => item.status === 'archived').length;
     const pending = [...entries.values()].filter((item) => item.status === 'pending').length;
     if (loading) {
@@ -265,7 +269,7 @@ export function createCalendar(app, options = {}) {
     const offset = firstWeekdayMonday(year, month);
     const total = daysInMonth(year, month);
     const rows = rowCount(year, month);
-    const today = localKey();
+    const today = options.today || localKey();
     const fragment = document.createDocumentFragment();
 
     for (let index = 0; index < rows * 7; index += 1) {
@@ -283,7 +287,8 @@ export function createCalendar(app, options = {}) {
       const item = entries.get(date);
       const archived = item?.status === 'archived';
       const pending = item?.status === 'pending';
-      const cell = document.createElement(archived ? 'button' : 'div');
+      const selectable = options.selectDate && date <= today;
+      const cell = document.createElement(archived || selectable ? 'button' : 'div');
       cell.className = 'calendar-day';
       cell.dataset.date = date;
       if (archived) {
@@ -293,6 +298,11 @@ export function createCalendar(app, options = {}) {
       if (pending) cell.classList.add('is-pending');
       if (date === today) cell.classList.add('is-today');
       if (date > today) cell.classList.add('is-future');
+      if (options.selectedDate === date) cell.setAttribute('aria-current', 'date');
+      if (selectable) {
+        cell.type = 'button';
+        cell.addEventListener('click', () => options.selectDate(date));
+      }
 
       const isToday = date === today;
       const top = document.createElement('span');
@@ -351,8 +361,8 @@ export function createCalendar(app, options = {}) {
           'aria-label',
           `${month}月${day}日${isToday ? '，今天' : ''}，已归档${hasNote ? `，${noteText}` : ''}`,
         );
-        cell.title = `打开 ${month}月${day}日 的归档卡`;
-        cell.addEventListener('click', () => void openCard(date));
+        cell.title = `打开 ${month}月${day}日 的${selectable ? '日记' : '归档卡'}`;
+        if (!selectable) cell.addEventListener('click', () => void openCard(date));
       } else {
         cell.setAttribute(
           'aria-label',
@@ -415,11 +425,15 @@ export function createCalendar(app, options = {}) {
       if (demo) {
         entries = demoEntries(year, month);
       } else {
-        const { ok, data } = await app.api(`/api/history/month?year=${year}&month=${month}`);
+        const { ok, data } = await app.api(options.selectDate ? '/api/notes/history' : `/api/history/month?year=${year}&month=${month}`);
         if (seq !== monthSeq) return;
         if (!ok) throw new Error(data.error ?? '这个月读不出来');
         const map = new Map();
-        for (const item of asArray(data.items)) {
+        const items = options.selectDate
+          ? asArray(data.dates).filter(item => typeof item?.date === 'string' && item.date.startsWith(`${year}-${pad2(month)}-`))
+            .map(item => ({ date: item.date, status: 'archived' }))
+          : asArray(data.items);
+        for (const item of items) {
           if (!item || typeof item.date !== 'string') continue;
           map.set(item.date, item);
         }

@@ -278,6 +278,15 @@ test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、�
     assert.equal(moved.data.asset.assetId, 'asset-inline-001');
     assert.deepEqual(await call(base, alice, 'POST', '/api/notes/asset/place', release), moved);
     assert.equal((await call(base, alice, 'GET', '/api/notes/revision?noteId=note-v2-http-001&rev=2')).data.body, inlineBody);
+    const plan = { noteId: `daily-plan-${today}`, workDate: today, formatVersion: 1, body: '今天规划' };
+    const firstPlan = await call(base, alice, 'POST', '/api/notes/create', { ...plan, opId: 'op-plan-create-alice' });
+    assert.equal(firstPlan.data.created, true);
+    const againPlan = await call(base, alice, 'POST', '/api/notes/create', { ...plan, opId: 'op-plan-create-again' });
+    assert.equal(againPlan.data.created, false);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/create', { ...plan, noteId: 'daily-plan-2001-01-01', opId: 'op-plan-wrong-date' })).status, 400);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/delete', { noteId: plan.noteId, opId: 'op-plan-delete-alice' })).status, 200);
+    assert.equal((await call(base, alice, 'GET', `/api/notes/day?date=${today}`)).data.deletedDailyPlan.noteId, plan.noteId);
+    assert.equal((await call(base, bob, 'GET', `/api/notes/day?date=${today}`)).data.deletedDailyPlan, undefined);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await new Promise<void>((resolve) => {

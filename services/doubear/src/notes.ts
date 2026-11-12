@@ -32,6 +32,7 @@ const LIMITS = {
 } as const;
 
 const ID = /^[A-Za-z0-9_-]{8,80}$/;
+const dailyPlanId = (date: string) => `daily-plan-${date}`;
 const OP_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const USER_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -413,6 +414,7 @@ export class NoteStore {
   saveBody(
     userId: string,
     input: { opId: string; noteId: string; baseRev: number; body: string; formatVersion: number; imageAssetIds?: string[] },
+    onChanged?: () => void,
   ): { ok: true; note: NoteView; changed: boolean } | { error: 'missing' | 'deleted' | 'conflict' | 'images' | 'format'; note?: NoteView } {
     const row = this.get(userId, input.noteId);
     if (!row) return { error: 'missing' };
@@ -450,6 +452,7 @@ export class NoteStore {
         .run(userId, input.noteId, rev, input.body, input.formatVersion, ts);
       const note = noteView(this.get(userId, input.noteId)!);
       this.saveOp(userId, input.opId, 'save', input.noteId, { ok: true, opId: input.opId, changed: true, note });
+      onChanged?.();
       return { ok: true as const, note, changed: true };
     });
   }
@@ -641,6 +644,9 @@ export function createNotesApi(opts: {
   log: EventLog;
   timezone?: string;
   now?: () => Date;
+  readReview?: (user: string, date: string) => unknown;
+  readPreview?: (user: string, date: string) => unknown;
+  runPreview?: (user: string, date: string, today: () => string) => Promise<unknown>;
 }) {
   const timezone = opts.timezone || 'Asia/Singapore';
   const clock = opts.now ?? (() => new Date());
@@ -721,11 +727,13 @@ export function createNotesApi(opts: {
         const date = query.get('date') ?? today;
         if (!isValidDateKey(date)) return bad('日期格式不对');
         if (date > today) return bad('还不能看未来的日子');
+        const plan = date === today ? store.get(userId, dailyPlanId(date)) : null;
         return {
           status: 200,
           body: {
             date, today, editable: date === today,
             notes: store.listByDate(userId, date).map(noteView),
+            ...(plan?.deleted === 1 ? { deletedDailyPlan: noteView(plan) } : {}),
             assets: store.listAssetsByDate(userId, date).map(noteAssetView),
             attachedAssets: store.listAssetsByDate(userId, date, true).map(noteAssetView),
           },
@@ -734,6 +742,17 @@ export function createNotesApi(opts: {
 
       if (path === '/api/notes/history' && method === 'GET') {
         return { status: 200, body: { dates: store.historyDates(userId) } };
+      }
+
+      if (path === '/api/notes/review' && method === 'GET') {
+        const date = query.get('date') ?? '';
+        if (!isValidDateKey(date) || date > today) return bad('还不能看未来的日子');
+        const review = date === today ? opts.readPreview?.(userId, date) : opts.readReview?.(userId, date);
+        return { status: 200, body: review ?? { status: 'pending' } };
+      }
+      if (path === '/api/notes/review' && method === 'POST') {
+        if (body.date !== today) return bad('只能整理今天截至现在的记录');
+        return { status: 200, body: await opts.runPreview?.(userId, today, () => dayKeyInZone(clock(), timezone)) ?? { status: 'unconfigured' } };
       }
 
       if (path === '/api/notes/asset' && method === 'GET') {
@@ -835,6 +854,7 @@ export function createNotesApi(opts: {
         if (done) return done;
         if (!isValidDateKey(body.workDate)) return bad('工作日格式不对');
         if (body.workDate > today) return bad('工作日不能是未来');
+        if (body.noteId.startsWith('daily-plan-') && body.noteId !== dailyPlanId(body.workDate)) return bad('规划贴日期与工作日不一致');
         const format = validFormatVersion(body.formatVersion);
         if (format === null) return bad('不支持的正文格式');
         const parsed = validBody(body.body ?? '', format);

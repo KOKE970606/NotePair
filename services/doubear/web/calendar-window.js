@@ -1,5 +1,5 @@
 // 独立透明日历窗口：复用同一套月历/卡片渲染，只负责取数和关闭信号。
-import { createCalendar } from './calendar.js?v=8';
+import { createCalendar } from './calendar.js?v=9';
 
 async function api(path, body) {
   const response = await fetch(
@@ -31,6 +31,11 @@ function closeWindow() {
 const calendar = createCalendar(app, {
   windowMode: true,
   onClose: closeWindow,
+  ...(new URLSearchParams(location.search).get('town') === '1' && window.doubearCalendar?.selectDate ? {
+    selectDate: date => window.doubearCalendar.selectDate(date),
+    selectedDate: new URLSearchParams(location.search).get('date'),
+    today: new URLSearchParams(location.search).get('today'),
+  } : {}),
 });
 
 window.addEventListener('keydown', (event) => {

@@ -8,6 +8,7 @@ import { CARD_TITLE, dateKey, DayService } from './day.ts';
 import { DouBearStore } from './store.ts';
 import { EventLog } from './events.ts';
 import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NoteStore } from './notes.ts';
+import { NoteReview } from './note-review.ts';
 import { SessionResolver, SessionStore } from './state.ts';
 import { SessionService } from './session.ts';
 import { Clockout } from './clockout.ts';
@@ -39,13 +40,18 @@ const host = process.env.DOUBEAR_HOST || '0.0.0.0';
 const log = new EventLog(root);
 // 换库之后：日记只在自己的库里，服务启动不再连思源
 const db = new DouBearStore(root);
-const model = createModelRuntime({ root });
+const model = createModelRuntime({ root, settingsRoot: process.env.DOUBEAR_MODEL_SETTINGS_ROOT || undefined });
 const admin = createAdmin({ root });
 // 便利贴：日界按明确的 IANA 时区（首版 Asia/Singapore，可用环境变量改），不跟随主机本地时区。
+const noteStore = new NoteStore(db.db, db.noteAssetsDir);
+const noteReview = new NoteReview(db.db, noteStore, model.summarize, model.isConfigured);
 const notes = createNotesApi({
-  store: new NoteStore(db.db, db.noteAssetsDir),
+  store: noteStore,
   log,
   timezone: process.env.DOUBEAR_TIMEZONE || 'Asia/Singapore',
+  readReview: (user, date) => noteReview.read(user, date),
+  readPreview: (user, date) => noteReview.readPreview(user, date),
+  runPreview: (user, date, today) => noteReview.preview(user, date, today),
 });
 
 type UserServices = { day: DayService; session: SessionService; resolver: SessionResolver };
@@ -705,5 +711,9 @@ async function tickOnce(labelText: string) {
 server.listen(port, host, () => {
   console.log(JSON.stringify({ listening: `http://${host}:${port}`, db: db.file, root, tickMs: TICK_MS }));
   void tickOnce('boot');
-  setInterval(() => void tickOnce('tick'), TICK_MS);
+  function review() {
+    void noteReview.tick(notes.today).catch(error => console.error('便利贴每日整理待重试', (error as Error).message));
+  }
+  review();
+  setInterval(() => { void tickOnce('tick'); review(); }, TICK_MS);
 });

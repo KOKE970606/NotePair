@@ -11,6 +11,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const repo = resolve(import.meta.dirname, '..');
 const experience = process.argv.includes('--experience');
+const realReview = process.argv.includes('--real-review');
+const dailyReview = realReview || process.argv.includes('--daily-review');
+const reviewFlag = realReview ? ' --real-review' : dailyReview ? ' --daily-review' : '';
+let modelSettingsRoot = '';
 const installedFlag = process.argv.indexOf('--installed');
 const installed = installedFlag >= 0 ? resolve(process.argv[installedFlag + 1]) : null;
 const resumeFlag = process.argv.indexOf('--resume');
@@ -20,7 +24,7 @@ if (resume) await access(join(resume, 'entry', 'entry.cjs'));
 const root = resume ?? await mkdtemp(join(tmpdir(), 'doubear-seg1-'));
 const profile = join(root, 'profile');
 const fixture = join(root, 'entry');
-const town = Boolean(installed) || process.argv.includes('--town');
+const town = Boolean(installed) || dailyReview || process.argv.includes('--town');
 const native = process.argv.includes('--native') || experience;
 const name = 'seg1-test';
 const password = 'seg1-local-password';
@@ -218,7 +222,8 @@ const base = `http://127.0.0.1:${port}`;
 async function startService() {
   const child = launch(process.execPath, ['src/server.ts'], {
     cwd: join(repo, 'services', 'doubear'),
-    env: { ...process.env, DOUBEAR_ROOT: join(root, 'service'), DOUBEAR_WEB_PORT: String(port), DOUBEAR_HOST: '127.0.0.1', DOUBEAR_TICK_MS: '600000' },
+    env: { ...process.env, DOUBEAR_ROOT: join(root, 'service'), DOUBEAR_MODEL_SETTINGS_ROOT: modelSettingsRoot,
+      DOUBEAR_WEB_PORT: String(port), DOUBEAR_HOST: '127.0.0.1', DOUBEAR_TICK_MS: dailyReview ? '700' : '600000' },
   });
   await waitFor('隔离服务启动', async () => (await fetch(`${base}/api/auth/status`)).ok);
   return child;
@@ -273,11 +278,24 @@ try {
     require(${expr(join(repo, 'desktop', 'main.cjs'))});
   `);
 
+  if (realReview) {
+    const { loadConfig } = await import('../services/doubear/src/config.ts');
+    const { loadSettings, isConfigured } = await import('../services/doubear/src/settings.ts');
+    modelSettingsRoot = loadConfig(process.env.DOUBEAR_ROOT).paths.root;
+    const settings = loadSettings(modelSettingsRoot);
+    if (settings.gateway.provider !== 'compatible' || !isConfigured(settings)) throw new Error('本机未配置真实模型网关');
+  } else if (dailyReview && !resume) {
+    const { saveGateway, saveDailySummary } = await import('../services/doubear/src/settings.ts');
+    const serviceRoot = join(root, 'service');
+    await saveGateway(serviceRoot, { provider: 'mock' });
+    await saveDailySummary(serviceRoot, { model: 'mock' });
+  }
   const service = await startService();
   const response = await fetch(`${base}/api/auth/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, password }),
   });
   assert.equal(response.status, resume ? 409 : 200);
+  if (dailyReview && !resume) await seedDailyReview(response.headers.get('set-cookie').split(';')[0]);
   const { user } = await response.json();
   const app = await startElectron();
   await app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
@@ -293,7 +311,10 @@ try {
   }
   let diary;
   if (needsLogin) {
-    if (town) await townBoard.eval("document.getElementById('exit').click()");
+    if (town) {
+      await waitFor('小镇登录按钮已接好', () => townBoard.eval("typeof document.getElementById('exit')?.onclick === 'function'"));
+      await townBoard.eval("document.getElementById('exit').click()");
+    }
     diary = await target(app.port, '旧日记登录页', ({ url }) => url.startsWith(base));
     await waitFor('登录表单可用', () => diary.eval("document.body.dataset.state === 'logged_out'"));
     await diary.eval(`document.getElementById('authName').value = ${expr(name)};
@@ -313,12 +334,16 @@ try {
     const board = await target(app.port, '正式贴纸窗口', boardTarget);
     await waitFor('正式贴纸可编辑且已显示', async () =>
       (await noteState(board))?.editable && (!app.main || await app.main.eval("globalThis.seg1.visible('sticky-prototype.html')")));
+    if (dailyReview && !resume) await waitFor('测试规划已填入', async () =>
+      (await noteState(board)).items.some(item => item.id.startsWith('daily-plan-') && item.body !== '今天规划'), 60_000);
     if (app.main) await app.main.eval('globalThis.seg1.useNativeMenu = true');
     for (const connection of connections) connection.close();
     console.log(`READY ${town ? '豆豆小镇' : '正式贴纸'}已打开，可自由体验，退出桌宠后关闭隔离服务`);
-    if (installed) console.log(`继续同一份验收资料：node scripts/verify-sticky-seg1.mjs --installed "${installed}" --experience --resume "${root}"`);
+    if (installed) console.log(`继续同一份验收资料：node scripts/verify-sticky-seg1.mjs --installed "${installed}" --experience${reviewFlag} --resume "${root}"`);
     if (running(app.child)) await once(app.child, 'exit');
     assert.equal(app.child.exitCode, 0);
+  } else if (dailyReview) {
+    await verifyDailyReview(app, townBoard);
   } else if (installed) {
     await verifyInstalled(app, townBoard);
   } else if (town) {
@@ -336,6 +361,80 @@ try {
 } finally {
   for (const connection of connections) connection.close();
   for (const child of children) if (running(child)) child.kill();
+}
+
+async function seedDailyReview(cookie) {
+  const request = (pathname, body) => fetch(base + pathname, {
+    method: body ? 'POST' : 'GET',
+    headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const { today } = await (await request('/api/notes/status')).json();
+  const date = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
+  const note = await request('/api/notes/create', {
+    opId: 'daily-fixture-note-create', noteId: 'daily-fixture-original', workDate: date, formatVersion: 1,
+    body: '今天试内部报表。旧流程先下载 CSV，再核对两列，最后手动发给团队。新流程可以在界面导出，暂时没有自动发送。决定这周先走新流程，由值班同事手动发。\n明天继续核对归档，验证空报表能否导出。\n别忘了回看午后的照片。',
+    placement: { x: 44, y: 46 },
+  });
+  assert.equal(note.status, 200);
+  const photo = await request('/api/notes/asset/create', {
+    opId: 'daily-fixture-photo-create', assetId: 'daily-fixture-photo', noteId: null, workDate: date,
+    name: '午后的照片.png', mime: 'image/png',
+    data: (await readFile(join(repo, 'desktop', 'assets', 'pet.png'))).toString('base64'),
+    placement: { x: 370, y: 62, width: 220, height: 235, frame: 'sage-tape', labelDate: date, labelText: '午后小熊' },
+  });
+  assert.equal(photo.status, 200);
+}
+
+async function verifyDailyReview(app, board) {
+  const plan = await waitFor('当天规划由测试整理填入', async () => {
+    const current = await noteState(board);
+    return current?.items.find(row => row.id.startsWith('daily-plan-') && row.body !== '今天规划');
+  }, 60_000);
+  const date = new Date(Date.parse(plan.day) - 86_400_000).toISOString().slice(0, 10);
+  await waitFor('归档日期进入日历菜单', async () => (await noteState(board)).historyDates.includes(date));
+  await board.eval("document.getElementById('townCalendar').click()");
+  const calendar = await target(app.port, '直接选日期的月历', entry => entry.url.startsWith(base + '/calendar-window'));
+  const day = `button.calendar-day[data-date="${date}"]`;
+  await waitFor('月历日期可选', () => calendar.eval(`!!document.querySelector(${expr(day)})`));
+  await calendar.eval(`document.querySelector(${expr(day)}).click()`).catch(error => {
+    if (!String(error.message).includes('调试连接已关闭')) throw error;
+  });
+  await waitFor('昨天原稿与相纸可回看', async () => {
+    const current = await noteState(board);
+    return current.viewDate === date && !current.editable &&
+      current.items.some(row => row.id === 'daily-fixture-original') && current.items.some(row => row.id === 'daily-fixture-photo');
+  });
+  await board.eval("document.getElementById('openDailyReview').click()");
+  await waitFor('每日整理按实际内容排版', () => board.eval(`(() => {
+    const dialog = document.getElementById('dailyReview');
+    return dialog.open && !!dialog.querySelector('.review-overview') && !!dialog.querySelector('.review-tags')
+      && !dialog.textContent.includes('定位原贴')${realReview ? " && !!dialog.querySelector('.review-flow') && !!dialog.querySelector('.review-table table')" : ''};
+  })()`));
+  if (process.argv.includes('--preview')) {
+    const { data } = await board.send('Page.captureScreenshot', { format: 'png' });
+    await mkdir(join(repo, '.tmp'), { recursive: true });
+    await writeFile(join(repo, '.tmp', 'm5-review-preview.png'), Buffer.from(data, 'base64'));
+  }
+  await board.eval("document.getElementById('dailyReview').close(); document.getElementById('backToToday').click()");
+  await waitFor('回到今天只有同一张计划', async () => {
+    const current = await noteState(board);
+    return current.viewDate === plan.day && current.items.length === 1 && current.items[0].id === plan.id;
+  });
+  const note = await board.eval("window.stickyM1.add({x:390,y:52})");
+  await typeNote(board, note.id, '午休确认更新文档。明天继续完善操作步骤。');
+  await board.eval("document.getElementById('openDailyReview').click()");
+  await waitFor('当天主动整理显示时间和最新记录', () => board.eval(`(() => {
+    const dialog = document.getElementById('dailyReview');
+    return dialog.open && dialog.querySelector('.review-date')?.textContent.includes('截至')
+      && dialog.querySelector('.review-overview')?.textContent.includes('文档');
+  })()`), 60_000);
+  assert.equal((await noteState(board)).items.find(item => item.id === plan.id).body, plan.body);
+  console.log('PASS 点月历日期直达日记、结构化纪要、回到今日、主动整理不改规划');
+  await app.pet.eval('window.doubear.quit()').catch(error => { if (running(app.child)) throw error; });
+  if (app.main) app.main.close();
+  await waitFor('体验版正常退出', () => !running(app.child));
+  assert.equal(app.child.exitCode, 0);
 }
 
 async function verifyInstalled(app, board) {
@@ -364,7 +463,8 @@ async function verifyInstalled(app, board) {
     const rect = board.getBoundingClientRect();
     board.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: rect.left + 65, clientY: rect.top + 58 }));
   })()`);
-  const note = await waitFor('安装版空白处建贴', async () => (await noteState(board))?.items.find(row => row.kind === 'note'));
+  const note = await waitFor('安装版空白处建贴', async () =>
+    (await noteState(board))?.items.find(row => row.kind === 'note' && !row.id.startsWith('daily-plan-')));
   await typeNote(board, note.id, '安装版中文内容');
   await dropTestImage(board, '.editor');
   const image = `${noteSelector(note.id)} .note-photos img`;
@@ -393,6 +493,13 @@ async function verifyTown(app, board) {
       && (await targets(app.port)).every(entry => !entry.url.startsWith(base));
   });
   await waitFor('小镇原有水彩图已显示', () => board.eval("document.querySelector('#townScene img')?.naturalWidth > 0"));
+  const plan = await waitFor('当前账号有一张普通可编辑的今天规划', async () => {
+    const state = await noteState(board);
+    return state.items.find(row => row.id === 'daily-plan-' + state.today && row.body === '今天规划');
+  });
+  assert.equal((await noteState(board)).items.filter(row => row.id.startsWith('daily-plan-')).length, 1);
+  await board.eval(`window.stickyM1.remove(${expr(plan.id)})`);
+  await waitFor('清空夹具画板后运行 M4 基线回归', async () => !(await noteState(board)).items.some(row => row.id === plan.id));
   await app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))");
   const labels = await waitFor('桌宠仅一个工作入口', () => app.main.eval('globalThis.seg1.menuLabels()'));
   assert.ok(labels.includes('打开豆豆小镇'));

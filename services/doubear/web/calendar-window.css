@@ -296,3 +296,5 @@ body.calendar-window-body {
   }
   .calendar--window .calendar-today-label { font-size: 9.5px; }
 }
+.calendar-window-body button.calendar-day[aria-current="date"] { box-shadow: inset 0 0 0 2px var(--month-color); }
+.calendar-window-body button.calendar-day:hover { background: #fbf3e4; }

@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-// 日历浮层只拿到关闭能力；它不写日记、不控制信纸窗口。
+// 日历浮层只请求关闭或切换到所选日期。
 contextBridge.exposeInMainWorld('doubearCalendar', {
   close: () => ipcRenderer.send('calendar:close'),
+  selectDate: date => ipcRenderer.send('calendar:select-date', date),
 });

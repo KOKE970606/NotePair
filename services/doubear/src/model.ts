@@ -2,7 +2,7 @@ import { defaultRoot, loadConfig } from './config.ts';
 import type { Summarizer, Summary } from './clockout.ts';
 import { chatComplete, type FetchLike } from './gateway.ts';
 import { appendModelCall } from './ledger.ts';
-import { loadPrompt, renderPrompt } from './prompt.ts';
+import { loadNoteReviewPrompt, loadPrompt, renderPrompt } from './prompt.ts';
 import { DAILY_SUMMARY, isConfigured, loadSettings } from './settings.ts';
 import {
   carryFromStructure,
@@ -108,20 +108,22 @@ export type ModelRuntime = {
 
 export function createModelRuntime(opts: {
   root?: string;
+  settingsRoot?: string;
   fetchImpl?: FetchLike;
   now?: () => Date;
 } = {}): ModelRuntime {
   const cfg = loadConfig();
   const root = opts.root ?? cfg.paths.root ?? defaultRoot();
+  const settingsRoot = opts.settingsRoot ?? root;
   const fetchImpl = opts.fetchImpl ?? (fetch as FetchLike);
   const now = opts.now ?? (() => new Date());
 
   function configured(): boolean {
-    return isConfigured(loadSettings(root));
+    return isConfigured(loadSettings(settingsRoot));
   }
 
-  const summarize: Summarizer = async ({ draft, images = [] }) => {
-    const settings = loadSettings(root);
+  const summarize: Summarizer = async ({ draft, images = [], layout }) => {
+    const settings = loadSettings(settingsRoot);
     if (!isConfigured(settings)) return null; // 没配好：不调用、不记账
 
     const b = settings.businesses[DAILY_SUMMARY];
@@ -131,12 +133,12 @@ export function createModelRuntime(opts: {
       model: b.model,
       draftKept: draft.trim().length > 0,
     };
+    let promptTokens = 0;
+    let completionTokens = 0;
 
     try {
-      const prompt = renderPrompt(loadPrompt(root).text, draft, images);
+      const prompt = renderPrompt(layout === 'note-review' ? loadNoteReviewPrompt() : loadPrompt(root).text, draft, images);
       let content = '';
-      let promptTokens = 0;
-      let completionTokens = 0;
       if (settings.gateway.provider === 'mock') {
         content = mockAnswer(draft);
       } else {
@@ -145,9 +147,11 @@ export function createModelRuntime(opts: {
           model: b.model,
           prompt,
           temperature: b.temperature,
-          maxTokens: b.maxTokens,
+          // 推理型模型会从同一预算扣推理 token。便签纪要要留出完整 JSON 的输出空间。
+          maxTokens: layout === 'note-review' ? Math.max(3000, b.maxTokens) : b.maxTokens,
           timeoutMs: b.timeoutMs,
           fetchImpl,
+          deepSeekJson: layout === 'note-review' && /^deepseek-(flash|v4-pro)$/i.test(b.model),
         });
         content = r.content;
         promptTokens = r.promptTokens;
@@ -171,8 +175,8 @@ export function createModelRuntime(opts: {
         ...base,
         ts: now().toISOString(),
         durationMs: Date.now() - started,
-        promptTokens: 0,
-        completionTokens: 0,
+        promptTokens,
+        completionTokens,
         ok: false,
         reason: sanitizeReason(e, settings.gateway.apiKey) || '调用失败',
       });

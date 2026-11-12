@@ -9,6 +9,7 @@ export type Summarizer = (input: {
   draft: string;
   date: string;
   images?: CardImage[];
+  layout?: 'note-review';
 }) => Promise<Summary | null>;
 
 export const unconfiguredSummarizer: Summarizer = async () => null;

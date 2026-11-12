@@ -5,6 +5,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
+const dailyPlanId = date => `daily-plan-${date}`;
+const DAILY_PLAN_BODY = '今天规划';
 const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const USER_ID = /^[A-Za-z0-9_-]{1,120}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -31,6 +33,12 @@ function dayKeyInZone(date, timeZone) {
   } catch {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
+}
+
+function validTimeZone(value, fallback) {
+  if (typeof value !== 'string' || !value) return fallback;
+  try { return new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone; }
+  catch { return fallback; }
 }
 
 function cleanPlacement(raw = {}) {
@@ -157,7 +165,7 @@ class LocalNoteStore {
     try {
       const raw = JSON.parse(await fsp.readFile(path.join(this.base, 'last-identity.json'), 'utf8'));
       if (raw && typeof raw.id === 'string' && USER_ID.test(raw.id) && typeof raw.name === 'string') {
-        return { id: raw.id, name: raw.name };
+        return { id: raw.id, name: raw.name, timezone: raw.timezone };
       }
     } catch {
       /* 还没有确认过身份 */
@@ -165,13 +173,13 @@ class LocalNoteStore {
     return null;
   }
 
-  async rememberIdentity(user) {
+  async rememberIdentity(user, timezone) {
     if (!user || !USER_ID.test(user.id)) return;
     try {
       await fsp.mkdir(this.base, { recursive: true });
       await fsp.writeFile(
         path.join(this.base, 'last-identity.json'),
-        `${JSON.stringify({ id: user.id, name: user.name, at: new Date().toISOString() })}\n`,
+        `${JSON.stringify({ id: user.id, name: user.name, timezone, at: new Date().toISOString() })}\n`,
         'utf8',
       );
     } catch {
@@ -376,6 +384,7 @@ function createNotesDesktop({
   pageDir = __dirname,
   /** 由既有贴纸窗口承担呈现时，本模块只做正式记录与队列，不创建自己的窗口。 */
   headless = false,
+  dailyPlanning = false,
 }) {
   const local = new LocalNoteStore(root, serverUrl);
   const base = String(serverUrl || '').replace(/\/+$/, '');
@@ -393,6 +402,7 @@ function createNotesDesktop({
   let visibilityToken = 0;
   /** 上一次服务交互是否已确认过“会话身份没变”。断线/失败后先复核再补传，避免把 A 的稿发进 B 的会话。 */
   let identityChecked = false;
+  let identityFlight = null;
   const records = new Map();
   const historyDays = new Map();
   const writes = new Set();
@@ -422,6 +432,12 @@ function createNotesDesktop({
     today = next;
     if (viewDate < next) viewDate = next;
     lastError = '新的一天，昨天的便利贴已经收进历史';
+    if (dailyPlanning && user && !stopped) {
+      const owner = user.id;
+      queueMicrotask(() => {
+        if (owner === user?.id && today === next && !stopped) void loadPlanningDay(next);
+      });
+    }
     return true;
   }
 
@@ -858,6 +874,7 @@ function createNotesDesktop({
       return false;
     }
     identityChecked = true;
+    timezone = validTimeZone(status.data.timezone, timezone);
     if (DATE.test(String(status.data.today))) {
       refreshToday({ respectComposing: true, next: status.data.today });
     }
@@ -1010,6 +1027,10 @@ function createNotesDesktop({
 
     if (result.status === 200 && result.data && result.data.note) {
       const note = result.data.note;
+      const racedPlan = dailyPlanning && noteId === dailyPlanId(record.workDate)
+        && op.kind === 'create' && result.data.created === false;
+      const untouchedPlan = racedPlan && record.desired.body === DAILY_PLAN_BODY && record.desired.formatVersion === 1
+        && !record.desired.deleted && samePlacement(record.desired.placement, record.synced.placement);
       record.synced = {
         body: cleanBody(note.body),
         formatVersion: bodyFormatVersion(note.body, note.formatVersion ?? op.formatVersion),
@@ -1019,10 +1040,20 @@ function createNotesDesktop({
         rowVersion: Number(note.rowVersion) || 0,
       };
       if (op.kind === 'create') record.created = true;
+      if (untouchedPlan) {
+        const { body, formatVersion, placement, deleted } = record.synced;
+        record.desired = { body, formatVersion, placement, deleted };
+      }
       // 回执只确认它自己那一版：synced 更新到服务结果后，如果 desired 在途中又被改过，
       // nextOp 仍会给出新的差异，继续提交——旧回执不会清掉之后的新输入。
       record.op = null;
       lastError = '';
+      if (racedPlan && !untouchedPlan && isDirty(record) &&
+          (record.synced.contentRev > 1 || record.synced.rowVersion > 1 || record.synced.deleted ||
+            record.synced.body !== DAILY_PLAN_BODY || record.synced.formatVersion !== 1)) {
+        record.conflict = { latest: note, revisions: [], at: new Date().toISOString(), deletedRemote: record.synced.deleted };
+        lastError = '今天规划已在别处修改，本机稿已保留';
+      }
       lastSyncAt = new Date().toISOString();
       await persist(record);
       broadcast();
@@ -1067,7 +1098,12 @@ function createNotesDesktop({
     schedule(noteId, 6000);
   }
 
-  async function ensureUser() {
+  function ensureUser() {
+    if (!identityFlight) identityFlight = readIdentity().finally(() => { identityFlight = null; });
+    return identityFlight;
+  }
+
+  async function readIdentity() {
     try {
       const status = await request('GET', '/api/notes/status');
       if (status.status === 401) {
@@ -1101,6 +1137,7 @@ function createNotesDesktop({
       const next = status.data.user;
       needsLogin = false;
       identityChecked = true;
+      timezone = validTimeZone(status.data.timezone, timezone);
       const servedToday = DATE.test(String(status.data.today)) ? status.data.today : zoneToday();
       if (!user || user.id !== next.id) {
         // 换账号：只换分区，旧账号的本机稿留在原目录，不显示也不发送。
@@ -1119,7 +1156,7 @@ function createNotesDesktop({
         refreshToday({ respectComposing: true, next: servedToday });
       }
       if (viewDate > today) viewDate = today;
-      track(local.rememberIdentity(user).catch(() => {}));
+      track(local.rememberIdentity(user, timezone).catch(() => {}));
       broadcast();
       return true;
     } catch {
@@ -1141,7 +1178,8 @@ function createNotesDesktop({
     if (user) return;
     const last = await local.lastIdentity();
     if (!last) return;
-    user = last;
+    timezone = validTimeZone(last.timezone, timezone);
+    user = { id: last.id, name: last.name };
     today = zoneToday();
     viewDate = today;
     await loadLocal();
@@ -1149,12 +1187,15 @@ function createNotesDesktop({
   }
 
   async function loadLocal() {
-    if (!user) return;
-    for (const raw of await local.list(user.id)) {
+    const owner = user?.id;
+    if (!owner) return;
+    const localRecords = await local.list(owner);
+    if (user?.id !== owner) return;
+    for (const raw of localRecords) {
       const record = hydrate(raw);
       if (!record) continue;
       // 只接回属于当前账号的记录；分区目录之外的一律不认。
-      if (record.ownerId !== user.id) continue;
+      if (record.ownerId !== owner || records.has(record.noteId)) continue;
       records.set(record.noteId, record);
     }
     await loadLocalAssets();
@@ -1195,13 +1236,15 @@ function createNotesDesktop({
   }
 
   async function loadRemote(date) {
-    if (!user) return;
+    const owner = user?.id;
+    if (!owner) return;
     let res;
     try {
       res = await request('GET', `/api/notes/day?date=${date}`);
     } catch {
       return; // 离线：只用本机稿
     }
+    if (user?.id !== owner) return;
     if (res.status === 401) {
       detachUser('登录已失效，内容只在本机；重新登录同一账号后补传');
       return;
@@ -1225,11 +1268,13 @@ function createNotesDesktop({
         void persistAsset(record).catch(() => {});
       }
     }
-    for (const note of res.data.notes) {
+    const remoteNotes = [...res.data.notes];
+    if (dailyPlanning && res.data.deletedDailyPlan?.noteId === dailyPlanId(date)) remoteNotes.push(res.data.deletedDailyPlan);
+    for (const note of remoteNotes) {
       if (!NOTE_ID.test(String(note.noteId))) continue;
       const existing = records.get(note.noteId);
       // 本机有未提交差异或冲突时不覆盖；否则以服务为准并同步本机缓存。
-      if (existing && (isDirty(existing) || existing.conflict || existing.op)) continue;
+      if (existing && (isDirty(existing) || existing.conflict || existing.op || existing.synced.rowVersion >= note.rowVersion)) continue;
       const record = recordFromServer(note, user.id);
       records.set(record.noteId, record);
       track(persist(record).catch(() => {}));
@@ -1253,8 +1298,47 @@ function createNotesDesktop({
   async function switchDate(date) {
     if (!DATE.test(date) || date > today || !user) return;
     viewDate = date;
-    await loadRemote(date);
     broadcast();
+    if (date === today && dailyPlanning) await loadPlanningDay(date);
+    else await loadRemote(date);
+    broadcast();
+  }
+
+  async function readReview(date, run = false) {
+    const owner = user?.id;
+    if (!owner || needsLogin || !DATE.test(date) || date > today || (run && date !== today)) return null;
+    try {
+      if (run) {
+        const dirtyNotes = () => [...records.values()].filter(record => record.workDate === date && isDirty(record));
+        const dirtyAssets = () => [...assetRecords.values()].filter(record => record.workDate === date && assetDirty(record));
+        await Promise.all(dirtyAssets().map(record => pumpAsset(record.assetId)));
+        for (let attempt = 0; attempt < 3 && dirtyNotes().length; attempt++) {
+          await Promise.all(dirtyNotes().map(record => pump(record.noteId)));
+        }
+        if (user?.id !== owner || date !== today || needsLogin) return null;
+        if (dirtyNotes().length || dirtyAssets().length) return { status: 'unsynced' };
+      }
+      const result = run ? await request('POST', '/api/notes/review', { date })
+        : await request('GET', `/api/notes/review?date=${encodeURIComponent(date)}`);
+      return user?.id === owner && result.status === 200 ? result.data : null;
+    } catch { return null; }
+  }
+
+  async function loadPlanningDay(date) {
+    const owner = user?.id;
+    if (!owner) return;
+    await loadRemote(date);
+    if (stopped || user?.id !== owner || needsLogin || today !== date || records.has(dailyPlanId(date))) return;
+    const placement = cleanPlacement({ x: 40, y: 38, color: COLORS[0], z: 0 });
+    const neighbors = [...records.values()].filter(record => record.workDate === date && !record.desired.deleted)
+      .map(record => record.desired.placement).sort((a, b) => a.y - b.y);
+    for (const other of neighbors) {
+      if (other.x < placement.x + placement.width + 20 && other.x + other.width + 20 > placement.x &&
+          other.y < placement.y + placement.height + 20 && other.y + other.height + 20 > placement.y) {
+        placement.y = Math.min(LIMITS.y[1], other.y + other.height + 20);
+      }
+    }
+    await createLocalNote(dailyPlanId(date), date, placement, { body: DAILY_PLAN_BODY, formatVersion: 1 });
   }
 
   async function add(seed = {}) {
@@ -1279,11 +1363,15 @@ function createNotesDesktop({
       color: seed.color ?? COLORS[Math.floor(Math.random() * COLORS.length)],
       z: count + 1,
     });
+    return createLocalNote(noteId, today, placement, seed);
+  }
+
+  async function createLocalNote(noteId, workDate, placement, seed) {
     const record = {
       v: 1,
       noteId,
       ownerId: user.id,
-      workDate: today,
+      workDate,
       created: false,
       synced: { body: '', formatVersion: 1, placement: { ...placement }, deleted: false, contentRev: 0, rowVersion: 0 },
       desired: { body: cleanBody(seed.body || ''), formatVersion: bodyFormatVersion(seed.body, seed.formatVersion), placement, deleted: false },
@@ -1390,7 +1478,8 @@ function createNotesDesktop({
     needsLogin = false;
     const ok = await ensureUser();
     if (!ok) return snapshot();
-    await loadRemote(viewDate);
+    if (dailyPlanning && viewDate === today) await loadPlanningDay(today);
+    else await loadRemote(viewDate);
     broadcast();
     scheduleAll(0);
     // 图片与本机暂存一起补传：同一 opId 重试，不产生重复资源。
@@ -1498,7 +1587,8 @@ function createNotesDesktop({
     void ensureUser().then(async () => {
       // 打开时按当前时钟重算今天：程序停机数日后重开，应显示今天。
       if (refreshToday()) viewDate = today;
-      await loadRemote(today);
+      if (dailyPlanning) await loadPlanningDay(today);
+      else await loadRemote(today);
       if (viewDate !== today) await loadRemote(viewDate);
       broadcast();
       scheduleAll(0);
@@ -1619,9 +1709,13 @@ function createNotesDesktop({
   // 日界：切日只换当前呈现，不删旧记录；正在组词时不打断。
   const dayTimer = setInterval(() => {
     if (stopped) return;
-    if (!refreshToday({ respectComposing: true })) return;
-    broadcast();
-    scheduleAll(0);
+    if (refreshToday({ respectComposing: true })) {
+      broadcast();
+      scheduleAll(0);
+    } else if (dailyPlanning && user && !needsLogin) {
+      const owner = user.id;
+      void loadRemote(today).then(() => { if (user?.id === owner && !stopped) broadcast(); });
+    }
   }, 20_000);
   dayTimer.unref?.();
 
@@ -1636,7 +1730,8 @@ function createNotesDesktop({
   async function start() {
     const ok = await ensureUser();
     if (ok) {
-      await loadRemote(today);
+      if (dailyPlanning) await loadPlanningDay(today);
+      else await loadRemote(today);
       if (viewDate !== today) await loadRemote(viewDate);
       void loadHistory();
     }
@@ -1667,6 +1762,7 @@ function createNotesDesktop({
     detachUser,
     clearIdentity,
     switchDate,
+    readReview,
     refreshToday,
     holdDay,
     snapshot,

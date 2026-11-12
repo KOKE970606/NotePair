@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('stickyM1', {
   exit: () => ipcRenderer.send('sticky-m1:exit'),
   calendar: () => ipcRenderer.send('sticky-m1:calendar'),
   view: date => ipcRenderer.send('sticky-m1:view', date),
+  review: (date, run = false) => ipcRenderer.invoke('sticky-m1:review', date, run),
   composition: data => ipcRenderer.send('sticky-m1:composition', data),
   // 登录或断线恢复后重新校验会话并补传；与正式存储的 retry 语义一致。
   retry: () => ipcRenderer.send('sticky-m1:retry'),

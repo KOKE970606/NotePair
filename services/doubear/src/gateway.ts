@@ -64,6 +64,7 @@ export async function chatComplete(args: {
   maxTokens: number;
   timeoutMs: number;
   fetchImpl: FetchLike;
+  deepSeekJson?: boolean;
 }): Promise<ChatResult> {
   const g = args.gateway;
   if (g.provider === 'mock') throw new Error('模拟接口不走网络');
@@ -81,6 +82,7 @@ export async function chatComplete(args: {
         temperature: args.temperature,
         max_tokens: args.maxTokens,
         stream: false,
+        ...(args.deepSeekJson ? { response_format: { type: 'json_object' }, thinking: { type: 'disabled' } } : {}),
       }),
     },
     args.timeoutMs,

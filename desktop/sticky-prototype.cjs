@@ -473,6 +473,13 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (date > today) return;
     viewDate = date; broadcast();
   });
+  ipcMain.handle('sticky-m1:review', async (event, date, run) => {
+    if (!town || !board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
+    const store = storeNow();
+    if (run === true && !(await flush()).ok) return { status: 'unsynced' };
+    if (store !== storeNow() || date !== snapshot().viewDate) return null;
+    return store?.readReview(date, run === true);
+  });
   ipcMain.on('sticky-m1:composition', (event, data) => {
     const win = ownWindow(event);
     if (!win || !data) return;

@@ -12,6 +12,8 @@ export type CardStructure = {
   todos: string[];
   tags: string[];
   images: CardImage[];
+  flows?: Array<{ title: string; steps: string[] }>;
+  comparisons?: Array<{ title: string; columns: string[]; rows: string[][] }>;
 };
 
 function text(value: unknown): string {
@@ -78,6 +80,24 @@ export function normalizeStructure(input: unknown, images: CardImage[]): CardStr
     tags: [...new Set(list(j.tags))],
     images: images.map((x) => ({ date: x.date, note: x.note })),
   };
+  if (Array.isArray(j.flows)) {
+    result.flows = j.flows.slice(0, 6).flatMap(entry => {
+      const title = text(entry?.title).slice(0, 120);
+      const steps = Array.isArray(entry?.steps) ? list(entry.steps).slice(0, 12).map(step => step.slice(0, 400)) : [];
+      return title && steps.length >= 2 ? [{ title, steps }] : [];
+    });
+  }
+  if (Array.isArray(j.comparisons)) {
+    result.comparisons = j.comparisons.slice(0, 4).flatMap(entry => {
+      const title = text(entry?.title).slice(0, 120);
+      const columns = Array.isArray(entry?.columns) ? entry.columns.map(value => text(value).slice(0, 120)) : [];
+      if (!title || columns.length < 2 || columns.length > 6 || columns.some(value => !value) || !Array.isArray(entry?.rows)) return [];
+      const rows = entry.rows.slice(0, 16).flatMap((row: unknown) =>
+        Array.isArray(row) && row.length === columns.length && row.every(cell => typeof cell === 'string') && row.some(cell => cell.trim())
+          ? [row.map(cell => text(cell).slice(0, 400))] : []);
+      return rows.length ? [{ title, columns, rows }] : [];
+    });
+  }
   const hasContent =
     Boolean(result.overview) ||
     Boolean(result.flow) ||
@@ -85,7 +105,7 @@ export function normalizeStructure(input: unknown, images: CardImage[]): CardStr
     result.points.length > 0 ||
     result.memories.length > 0 ||
     result.todos.length > 0 ||
-    result.tags.length > 0;
+    result.tags.length > 0 || Boolean(result.flows?.length || result.comparisons?.length);
   return hasContent ? result : null;
 }
 

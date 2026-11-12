@@ -8,6 +8,11 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 
 /** 仓库里的默认稿；管理页改了也只写数据根，这里不动。 */
 export const DEFAULT_PROMPT_PATH = resolve(HERE, '..', 'prompts', 'daily-summary.md');
+const NOTE_REVIEW_PROMPT = resolve(HERE, '..', 'prompts', 'note-review.md');
+
+export function loadNoteReviewPrompt(): string {
+  return readFileSync(NOTE_REVIEW_PROMPT, 'utf8');
+}
 
 const FALLBACK_PROMPT = `你是豆豆小镇的日记助手。只根据下面的当天原稿和相纸日期/备注，用中文整理成一份结构。
 

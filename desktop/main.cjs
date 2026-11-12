@@ -1,6 +1,6 @@
 // 豆豆小镇桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏工作区窗口。
 // 关掉工作区只是隐藏；退出程序才一起关掉桌宠和窗口，主机上的服务不受影响。
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, powerMonitor, screen, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
@@ -191,7 +191,12 @@ function createPet() {
 }
 
 function calendarUrl() {
-  return `${config.serverUrl.replace(/\/+$/, '')}/calendar-window`;
+  const url = new URL('/calendar-window', config.serverUrl);
+  if (unifiedTown && notesDesktop) {
+    const { today, viewDate } = notesDesktop.snapshot();
+    url.search = new URLSearchParams({ town: '1', today, date: viewDate, year: viewDate.slice(0, 4), month: viewDate.slice(5, 7) }).toString();
+  }
+  return url.href;
 }
 
 function calendarHost() {
@@ -566,6 +571,16 @@ registerCalendarControls(ipcMain, {
   open: openCalendar,
   close: closeCalendar,
 });
+ipcMain.on('calendar:select-date', async (event, date) => {
+  if (!unifiedTown || !calendarWin || calendarWin.isDestroyed() || event.sender !== calendarWin.webContents ||
+      event.senderFrame !== calendarWin.webContents.mainFrame || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+  const current = notesDesktop.snapshot();
+  if (!current.user || current.needsLogin || date > current.today) return;
+  const calendar = calendarWin;
+  if (!(await stickyPrototype.flush()).ok || calendar !== calendarWin || notesDesktop.snapshot().user?.id !== current.user.id) return;
+  closeCalendar({ focusPaper: true });
+  void notesDesktop.switchDate(date);
+});
 ipcMain.on('pet:open', () => showWork(true));
 ipcMain.on('pet:quit', () => quitApp());
 
@@ -679,6 +694,7 @@ app.whenReady().then(async () => {
     serverUrl: config.serverUrl,
     openDiary: () => setMode('diary'),
     headless: true,
+    dailyPlanning: unifiedTown,
     // 复用用户在工作区登录的 HttpOnly 会话：每次请求从 Electron cookie 罐读，
     // 页面拿不到凭据，凭据也不写进本机恢复稿或日志。
     fetchImpl: sessionFetch,
@@ -696,6 +712,10 @@ app.whenReady().then(async () => {
   });
   createPet();
   createTray();
+  if (unifiedTown) {
+    void notesDesktop.start();
+    powerMonitor.on('resume', () => { if (!quitting && !townAccountPending) void notesDesktop.start(); });
+  }
 
   if (!process.argv.includes('--sticky-m1-test')) updater = createUpdater({
     serverUrl: config.serverUrl,

@@ -138,6 +138,27 @@ CREATE TABLE IF NOT EXISTS note_ops (
   created_at TEXT NOT NULL,
   PRIMARY KEY (user_id, op_id)
 );
+
+CREATE TABLE IF NOT EXISTS note_daily_reviews (
+  user_id TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  source_key TEXT NOT NULL,
+  source_json TEXT NOT NULL,
+  result_json TEXT,
+  claim TEXT,
+  retry_at INTEGER NOT NULL DEFAULT 0,
+  filled_body TEXT,
+  PRIMARY KEY (user_id, work_date)
+);
+
+CREATE TABLE IF NOT EXISTS note_review_previews (
+  user_id TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  source_key TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  captured_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, work_date)
+);
 CREATE TABLE IF NOT EXISTS note_assets (
   user_id TEXT NOT NULL,
   asset_id TEXT NOT NULL,
