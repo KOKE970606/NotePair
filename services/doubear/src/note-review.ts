@@ -14,6 +14,9 @@ type Preview = { status: 'ready'; result: Summary; capturedAt: string } |
   { status: 'pending' | 'empty' | 'unconfigured' | 'failed' | 'stale' };
 
 const planId = (date: string) => `daily-plan-${date}`;
+// 起始贴没被动过的样子：现在是空白；旧版本建的是「今天规划」四个字，仍按没动过对待。
+const UNTOUCHED_STARTERS = ['', '今天规划'];
+const STARTER_LEAD = '昨天留下的：';
 const previousDate = (date: string) => new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10);
 
 export class NoteReview {
@@ -54,7 +57,7 @@ export class NoteReview {
       }
       const text = noteView(row).plainText.trim();
       const automatic = row.note_id === planId(date) &&
-        (row.content_rev === 1 && text === '今天规划' || row.content_rev === 2 && row.body === filledBody);
+        (row.content_rev === 1 && UNTOUCHED_STARTERS.includes(text) || row.content_rev === 2 && row.body === filledBody);
       if (images.length || text && !automatic) notes.push({ noteId: row.note_id, revision: row.content_rev, text: automatic ? '' : text });
     }
     for (const image of this.notes.listAssetsByDate(user, date)) {
@@ -172,13 +175,14 @@ export class NoteReview {
     if (row.filled_body || !row.result_json) return;
     const note = this.notes.get(user, planId(today));
     if (!note || note.deleted || note.work_date !== today || note.content_rev !== 1 ||
-        note.format_version !== 1 || note.body !== '今天规划') return;
+        note.format_version !== 1 || !UNTOUCHED_STARTERS.includes(note.body)) return;
     const result = JSON.parse(row.result_json) as Summary;
     const todos = result.structure?.todos ?? [];
     const reminders = result.structure?.memories ?? [];
     const lines = [...new Set([...todos, ...reminders].map(text => text.replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 8);
     if (!lines.length) return;
-    const body = ['今天规划', '', ...lines.map(text => `• ${text.slice(0, 500)}`)].join('\n');
+    // 线头写成普通文字：一句轻的开头，后面每条一行；不带标题、圆点或勾选框。
+    const body = [STARTER_LEAD, ...lines.map(text => text.slice(0, 500))].join('\n');
     this.notes.saveBody(user, { opId: randomUUID(), noteId: note.note_id, baseRev: 1, formatVersion: 1, body }, () => {
       this.db.prepare('UPDATE note_daily_reviews SET filled_body = ? WHERE user_id = ? AND work_date = ?')
         .run(body, user, sourceDate);

@@ -120,7 +120,7 @@ body.town[data-looseleaf="board"] .bar {
 .grip:active { cursor: grabbing; }
 .grip::after { content: ''; width: 24px; height: 3px; border-radius: 3px; background: #5b503326; position: absolute; top: 9px; left: calc(50% - 12px); opacity: 0; }
 .note:hover .grip::after, .note.is-selected .grip::after { opacity: 1; }
-.editor { position: absolute; inset: 24px 0 9px; padding: 0 22px 14px; overflow: auto; outline: none; font: 16px/1.85 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #453e35; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: none; cursor: text; }
+.editor { position: absolute; inset: 24px 0 9px; padding: 0 22px 14px; overflow: auto; outline: none; font: 17px/1.8 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #453e35; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: none; cursor: text; }
 .editor:empty::before { content: '想到什么，写在这里…'; color: #574e3860; pointer-events: none; }
 .editor img { display: block; max-width: 100%; max-height: 480px; width: auto; height: auto; border-radius: 2px; margin: 8px 0; }
 .tools { position: absolute; right: 0; top: -34px; height: 28px; display: none; align-items: center; gap: 5px; padding: 3px 5px; border-radius: 7px; background: #fffcf5; box-shadow: 0 2px 10px #453e3520; z-index: 30; }
@@ -133,7 +133,7 @@ body.town[data-looseleaf="board"] .bar {
 .note.is-detached { opacity: .32; box-shadow: none; outline: 1px dashed #887b64; cursor: pointer; }
 .note.is-detached .editor { pointer-events: none; }
 .note.is-detached .grip, .note.is-detached .resize, .note.is-detached .tools { display: none; }
-.away { display: none; position: absolute; bottom: 10px; right: 12px; font-size: 11px; color: #66583e; }
+.away { display: none; position: absolute; bottom: 10px; right: 12px; font-size: 12px; color: #66583e; font-family: var(--ll-ui-font, inherit); }
 .is-detached .away { display: block; }
 .photo { background: #fffdf7; padding: 9px 9px 16px; }
 .photo .photo-image { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
@@ -194,7 +194,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .floating .bar, .floating #hint { display: none; }
 .floating #viewport { inset: 0; overflow: hidden; }
 .floating #board { width: 100%; height: 100%; }
-.floating .note { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; border-radius: 4px; box-shadow: none; outline: none; }
+.floating .note { left: 12px !important; top: 12px !important; width: calc(100% - 24px) !important; height: calc(100% - 24px) !important; border-radius: 4px; outline: none; }
 .floating .tools { top: 2px; right: 4px; height: 22px; padding: 0; background: transparent; box-shadow: none; }
 .recycle { width: 26px; height: 24px; padding: 0; background: transparent; display: grid; place-items: center; }
 .recycle svg { width: 21px; height: 21px; fill: #f6e7cf; stroke: #6f5a43; stroke-width: 1.4; stroke-linejoin: round; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
@@ -232,11 +232,11 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 @media(max-width:700px) { .bar { padding: 0 12px; } nav { gap: 1px; } nav button { padding: 8px; } .brand { font-size: 16px; } }
 
 /* 正式贴：沿用旧纸页的行结构与行级标记 */
-.note .draft { position: absolute; inset: 24px 0 9px; padding: 0 22px 14px; overflow: auto; outline: none; font: 15px/1.8 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #453e35; overflow-wrap: anywhere; scrollbar-width: none; cursor: text; }
+.note .draft { position: absolute; inset: 24px 0 9px; padding: 0 22px 14px; overflow: auto; outline: none; font: 16.5px/1.75 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #453e35; overflow-wrap: anywhere; scrollbar-width: none; cursor: text; }
 .note .draft::-webkit-scrollbar { display: none; }
 .note .draft:empty::before { content: '想到什么，写在这里…'; color: #574e3860; pointer-events: none; }
 .note .draft p { margin: 0; min-height: 1.8em; }
-.note .draft p[data-head='1'] { font-size: 19px; font-weight: 700; }
+.note .draft p[data-head='1'] { font-size: 21px; font-weight: 400; }
 .note .draft .marker { user-select: none; }
 .note .draft .marker--check { display: inline-block; width: 1.1em; cursor: pointer; color: #7d6a4c; }
 .note .draft .marker--check::before { content: '☐'; }

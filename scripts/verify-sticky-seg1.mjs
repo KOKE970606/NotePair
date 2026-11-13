@@ -349,7 +349,7 @@ try {
     await waitFor('正式贴纸可编辑且已显示', async () =>
       (await noteState(board))?.editable && (!app.main || await app.main.eval("globalThis.seg1.visible('sticky-prototype.html')")));
     if (dailyReview && !resume) await waitFor('测试规划已填入', async () =>
-      (await noteState(board)).items.some(item => item.id.startsWith('daily-plan-') && item.body !== '今天规划'), 60_000);
+      (await noteState(board)).items.some(item => item.id.startsWith('daily-plan-') && item.body), 60_000);
     if (app.main) await app.main.eval('globalThis.seg1.useNativeMenu = true');
     for (const connection of connections) connection.close();
     console.log(`READY ${town ? '豆豆小镇' : '正式贴纸'}已打开，可自由体验，退出桌宠后关闭隔离服务`);
@@ -428,7 +428,7 @@ async function verifyMemory(app, board) {
   const originalSelector = noteSelector(originalId);
   const plan = await waitFor('M6 隔离测试规划已生成', async () => {
     const current = await noteState(board);
-    return current?.items.find(row => row.id.startsWith('daily-plan-') && row.body !== '今天规划');
+    return current?.items.find(row => row.id.startsWith('daily-plan-') && row.body);
   }, 60_000);
   const date = new Date(Date.parse(plan.day) - 86_400_000).toISOString().slice(0, 10);
   await board.eval(`(() => { document.getElementById('openMemory').click();
@@ -500,7 +500,7 @@ async function verifyMemory(app, board) {
 async function verifyDailyReview(app, board) {
   const plan = await waitFor('当天规划由测试整理填入', async () => {
     const current = await noteState(board);
-    return current?.items.find(row => row.id.startsWith('daily-plan-') && row.body !== '今天规划');
+    return current?.items.find(row => row.id.startsWith('daily-plan-') && row.body);
   }, 60_000);
   const date = new Date(Date.parse(plan.day) - 86_400_000).toISOString().slice(0, 10);
   await waitFor('归档日期进入日历菜单', async () => (await noteState(board)).historyDates.includes(date));
@@ -604,9 +604,9 @@ async function verifyTown(app, board) {
       && (await targets(app.port)).every(entry => !entry.url.startsWith(base));
   });
   await waitFor('小镇原有水彩图已显示', () => board.eval("document.querySelector('#townScene img')?.naturalWidth > 0"));
-  const plan = await waitFor('当前账号有一张普通可编辑的今天规划', async () => {
+  const plan = await waitFor('当前账号有一张普通可编辑的空白起始贴', async () => {
     const state = await noteState(board);
-    return state.items.find(row => row.id === 'daily-plan-' + state.today && row.body === '今天规划');
+    return state.items.find(row => row.id === 'daily-plan-' + state.today && row.body === '');
   });
   assert.equal((await noteState(board)).items.filter(row => row.id.startsWith('daily-plan-')).length, 1);
   await board.eval(`window.stickyM1.remove(${expr(plan.id)})`);
@@ -887,15 +887,15 @@ async function verifyFloatingPhotoDeletion(app, board, noteId, retainedId) {
     await floating.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
     await floating.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: -35, y: point.y, button: 'left', buttons: 1 });
     await floating.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: -35, y: point.y, button: 'left', clickCount: 1 });
-    await waitFor('拖出浮贴后要求确认删除', () => floating.eval("document.getElementById('deleteConfirmation').open"));
+    await waitFor('拖出浮贴后相纸被撕下，留下可撤销的纸屑', () => floating.eval("!!document.querySelector('.tear-pile')"));
   };
   await dragOut();
-  await floating.eval("document.querySelector('#deleteConfirmation button[value=cancel]').click()");
-  await waitFor('取消后相纸仍在', () => floating.eval(`!!document.querySelector(${expr(photo)})`));
+  assert.ok((await noteState(floating)).items[0].body.includes(added.assetId), '撤销时间内记录仍在');
+  await floating.eval("document.querySelector('.tear-pile').click()");
+  await waitFor('点纸屑后相纸回来', () => floating.eval(`!document.querySelector('.tear-pile') && !!document.querySelector(${expr(photo)})`));
   assert.ok((await noteState(floating)).items[0].body.includes(added.assetId));
   await dragOut();
-  await floating.eval("document.querySelector('#deleteConfirmation button[value=delete]').click()");
-  await waitFor('确认后只移除指定相纸', async () => {
+  await waitFor('撤销时间过后只移除指定相纸', async () => {
     const item = (await noteState(floating)).items[0];
     return !item.body.includes(added.assetId) && item.body.includes(retainedId);
   });

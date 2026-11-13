@@ -4,11 +4,14 @@
 
 :root {
   --ll-ui-font: "Kevin Sans", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
-  --ll-reading-font: "Microsoft YaHei", "Segoe UI", sans-serif;
+  --ll-reading-font: "LXGW WenKai Lite", "Microsoft YaHei", "Segoe UI", sans-serif;
+  /* 桌面贴落在桌面上的浅影；动画层的假纸落稳时用同一组数值。 */
+  --ll-note-rest-shadow: 0 2px 5px rgb(84 70 50 / .10), 0 1px 2px rgb(84 70 50 / .10);
   --ll-edge: color-mix(in srgb, var(--ll-ink) 55%, transparent);
   --ll-soft-edge: color-mix(in srgb, var(--ll-ink) 24%, transparent);
   --ll-paper-shadow: 1px 2px 1px #3a2c1e1a, 2px 5px 12px #3a2c1e19;
   --ll-paper-grain: url("./paper-grain.svg");
+  --ll-note-fiber: url("./note-fiber.svg");
   --ll-pen-frame: url("./pen-frame.svg");
   --ll-pen-corners: 5px 7px 4px 6px / 6px 4px 7px 5px;
 }
@@ -99,8 +102,45 @@ body[data-looseleaf="board"]:not(.floating) {
   box-shadow: var(--ll-paper-shadow);
 }
 
+/* 便签的颜色不是平涂：叠一层看得见的纸纤维和颗粒。 */
+[data-looseleaf="board"] .note:not(.photo) {
+  background-image: var(--ll-note-fiber);
+  background-size: 240px 240px;
+  background-blend-mode: multiply;
+}
+
 [data-looseleaf="board"].floating .note {
-  box-shadow: inset 0 0 0 1px var(--ll-soft-edge);
+  box-shadow: var(--ll-note-rest-shadow);
+}
+
+/* 贴已在桌面：原位只留一圈铅笔轮廓和一小段胶带，不再是半透明的整张。 */
+[data-looseleaf="board"] .note.is-detached {
+  opacity: 1;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  outline: 1.5px dashed color-mix(in srgb, var(--ll-pencil) 55%, transparent);
+  outline-offset: -3px;
+}
+[data-looseleaf="board"] .note.is-detached > :not(.away) { visibility: hidden; }
+[data-looseleaf="board"] .note.is-detached::before {
+  content: "";
+  position: absolute; left: calc(50% - 27px); top: -8px; width: 54px; height: 17px;
+  background-color: color-mix(in srgb, var(--paper) 78%, #fff);
+  box-shadow: 0 1px 2px rgb(var(--ll-shade) / .18);
+  transform: rotate(-3deg);
+  opacity: .9;
+}
+
+/* 状态提示：一张小纸条，不是黑色气泡。 */
+[data-looseleaf="board"] #status {
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-ink-soft);
+  border-radius: var(--ll-pen-corners);
+  box-shadow: var(--ll-paper-shadow);
+  font-family: var(--ll-ui-font);
+  font-size: 13px;
 }
 
 [data-looseleaf="board"] :is(.note .editor, .note .draft, textarea.editor) {
@@ -239,4 +279,321 @@ body[data-looseleaf="admin"] {
 [data-looseleaf="admin"] .card {
   border-radius: var(--ll-pen-corners);
   box-shadow: var(--ll-paper-shadow);
+}
+
+/* 回收按钮只是一个小熊头，不带底板。 */
+[data-looseleaf="board"] .recycle {
+  background-color: transparent;
+}
+
+/* ---- 贴内格式：只换成手画的画法 ---- */
+
+/* 标题：字后面一块蜡笔涂色，长度跟着字走。 */
+[data-looseleaf="board"] .note .draft p[data-head="1"] {
+  position: relative;
+  isolation: isolate;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 21px;
+  font-weight: 400;
+  padding: 0 .5em 0 .3em;
+  margin: .15em 0 .15em -.3em;
+  --crayon: var(--ll-tangerine);
+}
+[data-looseleaf="board"] .note .draft p[data-head="1"]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: .16em 0 .06em;
+  background-color: var(--crayon);
+  opacity: .8;
+  -webkit-mask: url("./crayon-fill.svg") center / 100% 100% no-repeat;
+  mask: url("./crayon-fill.svg") center / 100% 100% no-repeat;
+}
+[data-looseleaf="board"] .note .draft p[data-head="1"]:nth-of-type(4n+1) { --crayon: var(--ll-grass); }
+[data-looseleaf="board"] .note .draft p[data-head="1"]:nth-of-type(4n+2) { --crayon: var(--ll-sky); }
+[data-looseleaf="board"] .note .draft p[data-head="1"]:nth-of-type(4n+3) { --crayon: var(--ll-bubblegum); }
+[data-looseleaf="board"] .note .draft .marker--head::before { content: none; }
+
+/* 胶带：贴里的一条分隔带，也是画板上的分区标签。同一套样子。 */
+[data-looseleaf="board"] {
+  --tape-ends: polygon(0 0, 100% 0, calc(100% - 5px) 18%, 100% 36%, calc(100% - 4px) 55%, 100% 74%, calc(100% - 5px) 100%, 0 100%, 5px 82%, 0 64%, 4px 45%, 0 26%);
+  --tape-stripes: repeating-linear-gradient(118deg, rgb(255 255 255 / .26) 0 7px, transparent 7px 17px);
+}
+[data-looseleaf="board"] .note .draft p[data-tape="1"] {
+  /* 从纸的左边贴出来，长度跟着字走再多出一截，右端是撕口；不横贯整张贴。 */
+  width: fit-content;
+  min-width: 42%;
+  max-width: calc(100% + 22px);
+  margin: .6em 0 .6em -22px;
+  padding: .16em 2.1em .2em 24px;
+  min-height: 1.9em;
+  font-family: var(--ll-ui-font);
+  font-size: 18px;
+  letter-spacing: .05em;
+  --tape: #f2a98f;
+  color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  background: var(--tape-stripes), var(--ll-paper-grain), color-mix(in srgb, var(--tape) 86%, transparent);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 20%, 100% 40%, calc(100% - 5px) 60%, 100% 80%, calc(100% - 7px) 100%, 0 100%);
+  transform: rotate(-.9deg);
+  transform-origin: left center;
+}
+[data-looseleaf="board"] .note .draft p[data-tape="1"]:nth-of-type(3n) { --tape: #9cc5a1; transform: rotate(.7deg); }
+[data-looseleaf="board"] .note .draft p[data-tape="1"]:nth-of-type(3n+1) { --tape: #9db9dc; transform: rotate(-.4deg); }
+[data-looseleaf="board"] .note .draft p[data-tape="1"]:nth-of-type(4n+2) { --tape: #f3cf6b; }
+
+[data-looseleaf="board"] .note.is-tape {
+  width: 240px !important;
+  height: 46px !important;
+  isolation: isolate;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  filter: drop-shadow(0 2px 2px rgb(var(--ll-shade) / .2));
+  transform: rotate(-1.2deg);
+}
+[data-looseleaf="board"] .note.is-tape::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--tape-stripes), var(--ll-paper-grain), color-mix(in srgb, var(--paper) 90%, transparent);
+  clip-path: var(--tape-ends);
+}
+[data-looseleaf="board"] .note.is-tape :is(.editor, .draft, .note-scroll) {
+  inset: 0;
+  overflow: hidden;
+}
+[data-looseleaf="board"] .note.is-tape :is(.editor, .draft) {
+  padding: 0 18px;
+  font: 19px/46px var(--ll-ui-font);
+  letter-spacing: .05em;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--paper) 26%, var(--ll-ink));
+  min-height: 0;
+  cursor: text;
+}
+/* 空行也要有一整行的高度，否则放不进光标、写不了字。 */
+[data-looseleaf="board"] .note.is-tape .draft p { margin: 0; min-height: 46px; }
+[data-looseleaf="board"] .note.is-tape .draft p ~ p,
+[data-looseleaf="board"] .note.is-tape :is(.resize, .away, .note-photos) { display: none; }
+[data-looseleaf="board"] .note.is-tape .grip { height: 9px; }
+[data-looseleaf="board"] .note.is-tape.is-selected { outline: none; filter: drop-shadow(0 3px 4px rgb(var(--ll-shade) / .3)); }
+
+/* 马克笔：一笔荧光，两头不齐。空的标记不画。 */
+[data-looseleaf="board"] .note .draft mark.hl,
+[data-looseleaf="town"] .draft mark.hl {
+  padding: .08em .12em;
+  border-radius: .8em .3em .7em .35em;
+  background: linear-gradient(98deg,
+    color-mix(in srgb, var(--ll-hi) 12%, transparent),
+    color-mix(in srgb, var(--ll-hi) 66%, transparent) 5%,
+    color-mix(in srgb, var(--ll-hi) 50%, transparent) 62%,
+    color-mix(in srgb, var(--ll-hi) 30%, transparent));
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+[data-looseleaf="board"] .note .draft mark.hl:empty { display: none; }
+
+/* 勾选：两笔叠画的铅笔框；勾上后一笔甩出框外的红勾，文字被铅笔划掉。 */
+body[data-looseleaf] .draft .marker--check { width: 1.3em; }
+body[data-looseleaf] .draft .marker--check::before {
+  width: 1.08em;
+  height: 1.08em;
+  vertical-align: -.16em;
+  transform: rotate(-4deg);
+}
+body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform: rotate(3deg); }
+[data-looseleaf="board"] .note .draft p[data-check="1"] {
+  color: var(--ll-pencil-text);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--ll-pencil) 80%, transparent);
+  text-decoration-thickness: 1.4px;
+}
+
+/* 要点：墨点、手画小圈、小方块，按缩进层轮换；序号略歪。 */
+[data-looseleaf="board"] .note .draft .marker--ul {
+  display: inline-block;
+  width: .72em;
+  height: .72em;
+  margin-right: .4em;
+  vertical-align: .02em;
+  overflow: hidden;
+  color: transparent;
+  background: url("./hand-dot.svg") center / contain no-repeat;
+}
+[data-looseleaf="board"] .note .draft p:nth-of-type(2n) .marker--ul { transform: rotate(40deg) scale(.92); }
+[data-looseleaf="board"] .note .draft p[data-indent="1"] .marker--ul { background-image: url("./hand-ring.svg"); }
+[data-looseleaf="board"] .note .draft p[data-indent="2"] .marker--ul { background-image: url("./hand-square.svg"); }
+[data-looseleaf="board"] .note .draft .marker--ol {
+  display: inline-block;
+  color: var(--ll-ink-you);
+  transform: rotate(-5deg);
+}
+
+/* ---- 文具角：一叠便利贴、一卷胶带、一个收纳盒。抽出来用。 ---- */
+#kit {
+  position: fixed; right: var(--town-gutter, 16px); top: calc(var(--town-bar, 42px) + var(--town-scene-height, 300px) - 46px); z-index: 60;
+  display: flex; align-items: flex-end; gap: 13px;
+  -webkit-app-region: no-drag;
+}
+#kit[hidden], #kit [hidden] { display: none; }
+#kit button {
+  position: relative; padding: 0; background: none; cursor: grab; touch-action: none;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+  filter: drop-shadow(0 2px 2px rgb(var(--ll-shade) / .22));
+}
+#kit button:hover { transform: translateY(-3px) rotate(-3deg); }
+#kit button:active { cursor: grabbing; }
+#kit button:focus-visible { outline: 1.5px dashed var(--ll-pencil); outline-offset: 4px; }
+#kitPad { width: 40px; height: 40px; }
+#kitPad i {
+  position: absolute; inset: 0; border-radius: 2px 3px 7px 2px;
+  box-shadow: 0 0 0 .6px rgb(var(--ll-shade) / .28);
+  background: var(--ll-note-fiber) 0 0 / 240px, #f8dce1; background-blend-mode: multiply;
+}
+#kitPad i:nth-child(1) { transform: rotate(-9deg) translate(-2px, 1px); background-color: #dcecf4; }
+#kitPad i:nth-child(2) { transform: rotate(5deg) translate(2px, 0); background-color: #dfead6; }
+#kitPad i:nth-child(3) { background-color: var(--kit-paper, #fff0ad); }
+#kitTape svg, #kitBox svg { display: block; width: 44px; height: 40px; }
+.kit-ghost {
+  position: fixed; left: 0; top: 0; z-index: 900; pointer-events: none;
+  transform-origin: 20px 14px;
+  transition: scale .24s cubic-bezier(.34, 1.56, .64, 1), rotate .2s ease-out;
+  scale: .16;
+}
+.kit-ghost.is-out { scale: 1; }
+.kit-ghost--note {
+  width: 300px; height: 270px; border-radius: 3px 4px 6px 2px;
+  background: var(--ll-note-fiber) 0 0 / 240px, var(--paper); background-blend-mode: multiply;
+  box-shadow: 0 14px 26px rgb(84 70 50 / .2), 0 1px 2px rgb(84 70 50 / .1);
+}
+.kit-ghost--tape {
+  width: 240px; height: 46px;
+  background: var(--tape-stripes), var(--ll-paper-grain), color-mix(in srgb, var(--paper) 90%, transparent);
+  clip-path: var(--tape-ends);
+}
+.kit-ghost--box { width: 120px; height: 86px; border-radius: var(--ll-pen-corners); background: var(--ll-paper-grain), var(--ll-kraft); box-shadow: var(--ll-paper-shadow); }
+
+/* 整理结果：一张从盒子里抽出来的纸卡，顶上贴着一段胶带。 */
+[data-looseleaf="board"] #dailyReview {
+  overflow: visible;
+  background-image: var(--ll-paper-grain);
+  box-shadow: 0 18px 40px rgb(var(--ll-shade) / .22);
+  border: 0;
+  transform-origin: var(--from-x, 10%) var(--from-y, 100%);
+}
+[data-looseleaf="board"] #dailyReview[open] { animation: card-out .32s cubic-bezier(.3, 1.3, .6, 1); }
+[data-looseleaf="board"] #dailyReview::before {
+  content: "";
+  position: absolute; left: calc(50% - 58px); top: -13px; width: 116px; height: 26px;
+  background: var(--tape-stripes), color-mix(in srgb, #f2a98f 86%, transparent);
+  clip-path: var(--tape-ends);
+  transform: rotate(-2deg);
+}
+[data-looseleaf="board"] #dailyReviewBody { max-height: calc(86vh - 110px); overflow: auto; }
+@keyframes card-out { from { transform: scale(.12) rotate(-8deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-looseleaf="board"] #dailyReview[open] { animation: none; }
+  .kit-ghost { transition: none; }
+}
+
+/* ---- 日期行：大号手写日期、胶带上的星期、天气与心情两枚图章 ---- */
+[data-looseleaf="board"] #townDay {
+  position: absolute; left: var(--town-gutter); bottom: 2px;
+  display: flex; align-items: flex-end; gap: 12px;
+}
+[data-looseleaf="board"] #townDate {
+  position: static; display: flex; align-items: flex-end; gap: 7px; letter-spacing: 0;
+}
+[data-looseleaf="board"] #townDate .day-num {
+  font: 400 50px/.86 var(--ll-ui-font); color: var(--ll-ink-you); letter-spacing: -.02em;
+  transform: rotate(-3deg); transform-origin: left bottom;
+}
+[data-looseleaf="board"] #townDate .day-side { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding-bottom: 2px; }
+[data-looseleaf="board"] #townDate i { font-style: normal; }
+[data-looseleaf="board"] #townDate .day-month { font: 15px/1 var(--ll-ui-font); color: var(--ll-ink-soft); padding-left: 3px; }
+[data-looseleaf="board"] #townDate .day-week {
+  --tape: #f2a98f;
+  font: 14px/1 var(--ll-ui-font); letter-spacing: .08em; padding: 5px 13px 5px 9px;
+  color: color-mix(in srgb, var(--tape) 40%, var(--ll-ink));
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  clip-path: var(--tape-ends);
+  transform: rotate(-2deg);
+}
+[data-looseleaf="board"] #townDate .day-week[data-day="1"] { --tape: #9db9dc; }
+[data-looseleaf="board"] #townDate .day-week[data-day="2"] { --tape: #9cc5a1; }
+[data-looseleaf="board"] #townDate .day-week[data-day="3"] { --tape: #f3cf6b; }
+[data-looseleaf="board"] #townDate .day-week[data-day="4"] { --tape: #d7a6c9; }
+[data-looseleaf="board"] #townDate .day-week[data-day="6"] { --tape: #9cc5a1; }
+[data-looseleaf="board"] #townDate .day-week[data-day="0"] { --tape: #f3cf6b; }
+[data-looseleaf="board"] .stamp {
+  width: 34px; height: 34px; padding: 0; background: none; cursor: pointer;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+}
+[data-looseleaf="board"] .stamp[hidden] { display: none; }
+[data-looseleaf="board"] .stamp svg { display: block; width: 100%; height: 100%; }
+[data-looseleaf="board"] .stamp:nth-of-type(1) { transform: rotate(-5deg); }
+[data-looseleaf="board"] .stamp:nth-of-type(2) { transform: rotate(4deg); }
+[data-looseleaf="board"] .stamp:not(:disabled):hover { transform: translateY(-2px) scale(1.1); }
+[data-looseleaf="board"] .stamp:disabled { cursor: default; }
+/* 还没选：只有一圈淡淡的铅笔轮廓，不催人去选。 */
+[data-looseleaf="board"] .stamp.is-empty svg { stroke: var(--ll-pencil-mark); opacity: .5; }
+[data-looseleaf="board"] #stampPicker {
+  position: fixed; z-index: 120; display: flex; gap: 4px; padding: 6px 8px;
+  background-color: var(--ll-slip); background-image: var(--ll-paper-grain);
+  border-radius: var(--ll-pen-corners); box-shadow: var(--ll-paper-shadow);
+}
+[data-looseleaf="board"] #stampPicker[hidden] { display: none; }
+[data-looseleaf="board"] #stampPicker button { width: 36px; height: 36px; padding: 2px; background: none; border-radius: 50%; transition: transform .15s ease; }
+[data-looseleaf="board"] #stampPicker button:hover { transform: scale(1.15) rotate(-4deg); }
+[data-looseleaf="board"] #stampPicker button[aria-checked="true"] { background-color: color-mix(in srgb, var(--ll-hi) 40%, transparent); }
+[data-looseleaf="board"] #stampPicker svg { display: block; width: 100%; height: 100%; }
+
+/* ---- 顶部：换成和文具同一种手绘物件，只改样子 ---- */
+.bar-icon { display: none; }
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory) {
+  width: 34px; height: 30px; padding: 0; border: 0; background: none; box-shadow: none;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+}
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory):hover { background: none; transform: translateY(-2px) rotate(-4deg); }
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory) svg { display: block; width: 100%; height: 100%; }
+body.town[data-looseleaf="board"] .bar .bar-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory)[hidden] { display: none; }
+
+/* ---- 相片：拍立得的质感，和新放进来时的吐出与显影 ---- */
+[data-looseleaf="board"] .photo-card-face.has-frame { filter: drop-shadow(0 3px 5px rgb(var(--ll-shade) / .2)); }
+[data-looseleaf="board"] .photo-card-face.has-frame .photo-image {
+  outline: 1px solid rgb(var(--ll-shade) / .22);
+  outline-offset: -1px;
+  filter: saturate(.93) contrast(.97);
+}
+[data-looseleaf="board"] .photo-card-face :is(.polaroid__date, .polaroid__caption) {
+  font-family: var(--ll-ui-font);
+  color: var(--ll-ink-soft);
+}
+[data-looseleaf="board"] .photo-card-face span.polaroid__tape {
+  aspect-ratio: 3.3;
+  --tape: #9cc5a1;
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  clip-path: var(--tape-ends);
+}
+[data-looseleaf="board"] .photo-card-face span.polaroid__tape--terracotta { --tape: #f2a98f; }
+
+/* 咔：相片中心一闪。 */
+.shutter-flash {
+  position: fixed; z-index: 950; width: 10px; height: 10px; margin: -5px; border-radius: 50%; pointer-events: none;
+  background: #fff; box-shadow: 0 0 90px 110px rgb(255 255 255 / .9);
+  animation: shutter .4s ease-out forwards;
+}
+@keyframes shutter { 0% { opacity: 0; scale: .3; } 18% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1.5; } }
+@media (prefers-reduced-motion: reduce) {
+  .shutter-flash { display: none; }
+}
+
+/* 新相片吐出时盖在上面的白相纸，只是画面，不接收鼠标。 */
+.eject-sheet {
+  position: absolute; inset: 0; z-index: 5; pointer-events: none;
+  background-color: var(--ll-photo, #fffdf6); background-image: var(--ll-paper-grain);
+  border-radius: 3px; box-shadow: 0 3px 6px rgb(84 70 50 / .22), inset 0 0 0 1px rgb(84 70 50 / .12);
 }

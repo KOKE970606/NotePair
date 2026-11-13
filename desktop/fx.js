@@ -68,13 +68,12 @@ function stepPull(s, now, dt) {
     [s.tilt, s.vt] = spring(s.tilt, s.vt, 0, f.settleStiffness, f.settleDamping, dt);
     [s.grow, s.vg] = spring(s.grow, s.vg, 1, f.settleStiffness, f.settleDamping * 1.8, dt);
     s.grow = clamp(s.grow, 0, 1);
-    // 纸落到桌面：影子收掉，和真实浮窗一致。
+    // 纸落到桌面：抬起的影子收掉，留下和真实桌面贴一样的浅影。
     s.lift = Math.max(0, s.lift - dt * 5 * f.liftShadow);
-    s.shadow = Math.max(0, s.shadow - dt * 5);
     const still = Math.abs(tx - s.x) < 0.4 && Math.abs(ty - s.y) < 0.4 && Math.abs(s.tilt) < 0.15 &&
       Math.abs(s.vt) < 2 && s.grow > 0.995 && s.lift === 0 && Math.abs(s.pulse - 1) < 0.004 && Math.abs(s.sx - 1) < 0.004;
     if (still || now - s.settleStart > f.settleMaxMs) {
-      Object.assign(s, { x: tx, y: ty, tilt: 0, grow: 1, lift: 0, shadow: 0, pulse: 1, sx: 1, sy: 1, phase: 'held' });
+      Object.assign(s, { x: tx, y: ty, tilt: 0, grow: 1, lift: 0, pulse: 1, sx: 1, sy: 1, phase: 'held' });
       drawPull(s);
       window.fx.settled();
       return false;

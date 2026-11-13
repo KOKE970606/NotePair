@@ -72,10 +72,18 @@ export function makeCardContent(rot, img, assetUrl, onLabel, onCommit) {
   } else {
     const color = img.frame === 'terracotta-tape' ? 'terracotta' : 'sage';
     const layout = img.tapeLayout || (color === 'terracotta' ? 'top-right' : 'top');
-    decoration(`tape-${color}.png`, `polaroid__tape polaroid__tape--${layout}`);
-    if (img.tapeCount === 2) decoration(`tape-${color}.png`, `polaroid__tape polaroid__tape--second${layout === 'sides' ? '-right' : ''}`);
+    tape(color, `polaroid__tape polaroid__tape--${layout}`);
+    if (img.tapeCount === 2) tape(color, `polaroid__tape polaroid__tape--second${layout === 'sides' ? '-right' : ''}`);
   }
   return pic;
+
+  // 固定相纸的胶带与贴内、画板上的胶带是同一套画法，不再用位图。
+  function tape(color, className) {
+    const el = document.createElement('span');
+    el.className = `${className} polaroid__tape--${color}`;
+    el.setAttribute('aria-hidden', 'true');
+    rot.append(el);
+  }
 
   function decoration(file, className) {
     const el = document.createElement('img');

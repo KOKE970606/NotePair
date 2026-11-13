@@ -5,6 +5,7 @@ import { lineText, afterGhosts } from './shared.js';
 const CHECK_OFF = '\u2610'; // ☐
 const CHECK_ON = '\u2611'; // ☑
 const HEAD = '\u2756'; // ❖ 标题用的小图标
+const TAPE = '\u3013'; // 〓 贴内的胶带分隔行：一条有高度的带子，上面可以写字
 const menuOwners = new WeakMap();
 
 export function createWrite(app, signal) {
@@ -55,6 +56,12 @@ export function createWrite(app, signal) {
       head = true;
       text = text.slice(HEAD.length);
     }
+    let tape = false;
+    if (!head && check === null && text.startsWith(TAPE)) {
+      tape = true;
+      text = text.slice(TAPE.length);
+      return { text, check, head, tape, indent: 0, mark: null, markText: '' };
+    }
 
     // 行首标识：1. / a. / i.（序号）或 • ○ ■（要点）。只认行首这一段。
     let mark = null;
@@ -70,7 +77,7 @@ export function createWrite(app, signal) {
       markText = um[1];
       text = text.slice(um[0].length);
     }
-    return { text, check, head, indent, mark, markText };
+    return { text, check, head, tape, indent, mark, markText };
   }
 
   /** 三层一轮的标识：1. a. i. ／ • ○ ■ */
@@ -128,7 +135,7 @@ export function createWrite(app, signal) {
     draft.textContent = '';
 
     lines.forEach((raw, i) => {
-      const { text: body, check, head, indent, mark } = parseLine(raw);
+      const { text: body, check, head, tape, indent, mark } = parseLine(raw);
       const p = document.createElement('p');
       p.dataset.line = String(i);
       if (indent) {
@@ -137,6 +144,7 @@ export function createWrite(app, signal) {
       }
       if (check !== null) p.dataset.check = check ? '1' : '0';
       if (head) p.dataset.head = '1';
+      if (tape) p.dataset.tape = '1';
       if (mark) p.dataset.mark = mark;
       if (check !== null) p.append(makeMarker('check'));
       if (head) p.append(makeMarker('head'));
@@ -189,7 +197,8 @@ export function createWrite(app, signal) {
       // 末行哨兵：完全空且没有标记就跳过（除非它是唯一一行）
       const hasCheck = p.dataset.check !== undefined;
       const hasHead = p.dataset.head === '1';
-      if (!text && !hasCheck && !hasHead && i === paras.length - 1) return;
+      const hasTape = p.dataset.tape === '1';
+      if (!text && !hasCheck && !hasHead && !hasTape && i === paras.length - 1) return;
 
       // 高亮范围：按文本节点数格子
       const ranges = [];
@@ -211,6 +220,7 @@ export function createWrite(app, signal) {
       let prefix = INDENT.repeat(Math.max(0, indent));
       if (hasCheck) prefix += (p.dataset.check === '1' ? CHECK_ON : CHECK_OFF) + ' ';
       if (hasHead) prefix += HEAD;
+      if (hasTape) prefix = TAPE;
       if (p.dataset.mark) prefix += markerTextFor(p) + ' ';
       lines.push(prefix + text);
     });
@@ -320,6 +330,8 @@ export function createWrite(app, signal) {
     after.setStart(live.startContainer, live.startOffset);
     const frag = after.extractContents();
     [...frag.querySelectorAll('.marker')].forEach((m) => p.insertBefore(m, p.firstChild));
+    // 光标在马克笔里回车会把标记拆成两半；空的那一半不留，否则新行多出一截颜色、也放不进光标。
+    for (const m of [...frag.querySelectorAll('mark'), ...p.querySelectorAll('mark')]) if (!m.textContent) m.remove();
 
     const np = document.createElement('p');
     np.dataset.line = String(Date.now());
@@ -553,9 +565,11 @@ export function createWrite(app, signal) {
     menu.hidden = false;
     menu.dataset.line = p.dataset.line;
     menu.style.left = `${Math.min(window.innerWidth - 150, x)}px`;
-    menu.style.top = `${Math.min(window.innerHeight - 130, y)}px`;
+    menu.style.top = `${Math.max(4, Math.min(window.innerHeight - 220, y))}px`;
     menu.querySelector('[data-act="check"]').textContent = p.dataset.check === '1' ? '取消勾选' : '勾选';
     menu.querySelector('[data-act="head"]').textContent = p.dataset.head === '1' ? '取消标题' : '设为标题';
+    const tapeItem = menu.querySelector('[data-act="tape"]');
+    if (tapeItem) tapeItem.textContent = p.dataset.tape === '1' ? '取消胶带' : '贴一条胶带';
     menu.querySelector('[data-act="hl"]').textContent = '马克笔';
   }
 
@@ -591,8 +605,26 @@ export function createWrite(app, signal) {
       return;
     }
 
-    // 标题：这一行变大加粗，行首加一个固定小图标
+    // 胶带：这一行变成横贯整张贴的一条胶带，把贴分成几块；带上可以写字。
+    if (act === 'tape') {
+      if (p.dataset.tape === '1') delete p.dataset.tape;
+      else {
+        if (p.dataset.check !== undefined) dropCheck(p);
+        delete p.dataset.head; delete p.dataset.mark; delete p.dataset.indent;
+        p.style.paddingLeft = '';
+        p.querySelectorAll('.marker').forEach((m) => m.remove());
+        p.dataset.tape = '1';
+        renumber();
+      }
+      hideMenu();
+      app.state.schedule();
+      app.photos.relayoutGaps();
+      return;
+    }
+
+    // 标题：这一行字稍大，后面一块蜡笔涂色
     if (act === 'head') {
+      delete p.dataset.tape;
       if (p.dataset.head === '1') {
         delete p.dataset.head;
         p.querySelector('.marker--head')?.remove();

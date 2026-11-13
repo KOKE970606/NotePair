@@ -116,7 +116,7 @@ export class NoteMemory {
         FROM notes n WHERE n.user_id = ? AND n.work_date BETWEEN ? AND ? AND n.deleted = 0
           AND n.note_id != ?
           AND NOT (n.note_id = 'daily-plan-' || n.work_date AND n.format_version = 1 AND (
-            n.content_rev = 1 AND n.body = '今天规划' OR n.content_rev = 2 AND n.body = COALESCE((
+            n.content_rev = 1 AND n.body IN ('', '今天规划') OR n.content_rev = 2 AND n.body = COALESCE((
               SELECT r.filled_body FROM note_daily_reviews r
               WHERE r.user_id = n.user_id AND r.work_date = date(n.work_date, '-1 day')
             ), '')

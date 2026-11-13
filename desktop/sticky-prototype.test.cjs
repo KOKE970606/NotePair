@@ -181,7 +181,8 @@ test('有动画层时：假纸先跟手，真实浮窗画好并落稳后才在�
   fx.settle();
   await tickLater();
   assert.ok(float.visible);
-  assert.deepEqual({ x: float.bounds.x, y: float.bounds.y }, { x: 880, y: 386 });
+  // 窗口比纸大一圈（留给影子），所以窗口左上角在纸的左上角外侧 12px。
+  assert.deepEqual({ x: float.bounds.x, y: float.bounds.y }, { x: 868, y: 374 });
   assert.deepEqual(fx.calls.at(-1), ['clear']);
   // 换手之后可以再拉一张。
   h.controller.beginPetDrag({ color: COLORS[1] });

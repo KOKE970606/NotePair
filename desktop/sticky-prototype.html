@@ -11,19 +11,30 @@
 <body data-looseleaf="board">
   <header class="bar" id="bar">
     <button id="townCalendar" type="button" aria-label="归档日历" hidden><span aria-hidden="true"></span></button>
-    <button id="openMemory" type="button" hidden>找记录</button>
+    <button id="openMemory" type="button" hidden aria-label="找记录" title="找记录">
+      <svg viewBox="0 0 30 28" aria-hidden="true"><path d="M12.200000 4.200000C7.600000 4 4.100000 7.500000 4.300000 12 4.500000 16.400000 8 19.600000 12.400000 19.400000 16.700000 19.200000 19.900000 15.800000 19.700000 11.500000 19.500000 7.300000 16.400000 4.300000 12.200000 4.200000Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.500000" stroke-linejoin="round"/><path d="M17.800000 17.600000 25.400000 24.200000" stroke="#4a423b" stroke-width="2.600000" stroke-linecap="round"/><path d="M8 10.500000C8.600000 8.600000 10.200000 7.500000 12 7.400000" fill="none" stroke="#8e887f" stroke-width="1.200000" stroke-linecap="round"/></svg>
+    </button>
     <div class="brand">随手留一点 <span id="dayLabel">便利贴体验 · M1</span></div>
     <nav aria-label="工作区操作">
       <button id="add" class="primary">＋ 便利贴</button>
       <button id="addPhoto" title="放一张独立图片">图片</button>
       <button id="history" title="回看以前的原始碎片">历史</button>
-      <button id="hide" title="收起窗口，桌面贴继续保留">—</button>
-      <button id="exit" title="收回桌面贴并返回日记工作区">返回日记</button>
+      <button id="hide" title="收起窗口，桌面贴继续保留" aria-label="收起窗口"><span class="bar-text">—</span>
+        <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M6.500000 15.200000C11 14.200000 18 15.800000 23.800000 14.300000" fill="none" stroke="#4a423b" stroke-width="2.200000" stroke-linecap="round"/></svg>
+      </button>
+      <button id="exit" title="收回桌面贴并返回日记工作区"><span class="bar-text">返回日记</span>
+        <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M8.200000 4.600000 19.600000 3.800000 20.200000 24 7.600000 24.600000Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><circle cx="16.600000" cy="14.600000" r="1.200000" fill="#4a423b"/><path d="M22.500000 14.200000h5M25.500000 11.600000 28 14.200000 25.500000 16.800000" fill="none" stroke="#c2412d" stroke-width="1.500000" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
     </nav>
   </header>
   <section id="townScene" hidden aria-label="豆豆小镇">
     <img src="../assets/art/town-v1/town-closed.png" alt="" draggable="false">
-    <time id="townDate"></time>
+    <div id="townDay">
+      <time id="townDate"><b class="day-num"></b><span class="day-side"><i class="day-month"></i><i class="day-week"></i></span></time>
+      <button type="button" class="stamp" id="dayWeather" aria-label="今天的天气" aria-haspopup="true"></button>
+      <button type="button" class="stamp" id="dayMood" aria-label="今天的心情" aria-haspopup="true"></button>
+    </div>
+    <div id="stampPicker" role="menu" hidden></div>
     <div id="townDayActions">
       <button id="openDailyReview" type="button" hidden>每日整理</button>
       <button id="backToToday" type="button" hidden>回到今日</button>
@@ -33,6 +44,27 @@
   <aside id="historyPanel" hidden><div class="history-title">原始碎片</div><div id="historyDates"></div></aside>
   <div id="empty" class="empty"><p>新的一天，留一点想法。</p><button id="emptyAdd">＋ 拿一张便利贴</button></div>
   <div id="hint" class="hint">从纸的上沿拖动 · 贴图可以落在纸里，也可以放在外面</div>
+  <aside id="kit" hidden aria-label="文具">
+    <button type="button" id="kitPad" aria-label="抽一张便利贴"><i></i><i></i><i></i></button>
+    <button type="button" id="kitTape" aria-label="抽一条胶带">
+      <svg viewBox="0 0 44 40" aria-hidden="true">
+        <path d="M22 30 41 29.300000 42.500000 34.200000 40.800000 36.400000 42 38.600000 23 39Z" fill="var(--kit-tape, #f2a98f)"/>
+        <ellipse cx="17" cy="21" rx="15.500000" ry="16" fill="var(--kit-tape, #f2a98f)"/>
+        <ellipse cx="17" cy="21" rx="15.500000" ry="16" fill="none" stroke="#4a423b" stroke-width="1.200000" opacity=".55"/>
+        <path d="M5 14C9 8 16 5.500000 23 7M4 27C7 33 13 36 20 36" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".4"/>
+        <ellipse cx="17" cy="21" rx="6.800000" ry="7.200000" fill="#f8f5ee" stroke="#4a423b" stroke-width="1.100000"/>
+      </svg>
+    </button>
+    <button type="button" id="kitBox" aria-label="抽出整理">
+      <svg viewBox="0 0 44 40" aria-hidden="true">
+        <path d="M5.500000 17.500000 38.500000 16.800000 37 37.200000 7.200000 37.800000Z" fill="#dcc8a3" stroke="#4a423b" stroke-width="1.200000" stroke-linejoin="round"/>
+        <path d="M3 10.500000 40.800000 9.600000 41.500000 17 3.600000 18Z" fill="#e6d5b3" stroke="#4a423b" stroke-width="1.200000" stroke-linejoin="round"/>
+        <path d="M17.500000 22.500000h9.200000v4.600000h-9.200000Z" fill="#f8f5ee" stroke="#4a423b" stroke-width="1"/>
+        <path d="M12 9.800000 13.500000 3.500000 30 2.800000 31.500000 9.600000" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.100000" stroke-linejoin="round"/>
+        <path d="M16.500000 6.200000h10.500000" stroke="#8e887f" stroke-width="1" stroke-linecap="round"/>
+      </svg>
+    </button>
+  </aside>
   <div id="status" role="status" aria-live="polite"></div>
   <button id="restorePhoto" type="button" hidden>撤销删除相纸</button>
   <dialog id="originalPhoto" aria-label="查看原图">

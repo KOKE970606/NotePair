@@ -5,8 +5,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
+// 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
+// 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
+const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
 const dailyPlanId = date => `daily-plan-${date}`;
-const DAILY_PLAN_BODY = '今天规划';
+// 每天的起始贴：一张空白的普通便利贴，没有标题。昨天有线头时，由服务端在它还没被动过时写进几行普通文字。
+const DAILY_PLAN_BODY = '';
 const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const USER_ID = /^[A-Za-z0-9_-]{1,120}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -48,7 +52,7 @@ function cleanPlacement(raw = {}) {
     y: clampInt(p.y, LIMITS.y, 60),
     width: clampInt(p.width, LIMITS.width, 300),
     height: clampInt(p.height, LIMITS.height, 270),
-    color: COLORS.includes(p.color) ? p.color : COLORS[0],
+    color: COLORS.includes(p.color) || TAPE_COLORS.includes(p.color) ? p.color : COLORS[0],
     z: clampInt(p.z, LIMITS.z, 0),
   };
 }
@@ -1056,7 +1060,7 @@ function createNotesDesktop({
           (record.synced.contentRev > 1 || record.synced.rowVersion > 1 || record.synced.deleted ||
             record.synced.body !== DAILY_PLAN_BODY || record.synced.formatVersion !== 1)) {
         record.conflict = { latest: note, revisions: [], at: new Date().toISOString(), deletedRemote: record.synced.deleted };
-        lastError = '今天规划已在别处修改，本机稿已保留';
+        lastError = '今天的起始贴已在别处修改，本机稿已保留';
       }
       lastSyncAt = new Date().toISOString();
       await persist(record);
@@ -1306,6 +1310,18 @@ function createNotesDesktop({
     if (date === today && dailyPlanning) await loadPlanningDay(date);
     else await loadRemote(date);
     broadcast();
+  }
+
+  /** 读或写某天的天气与心情。只在联网时可用；失败返回 null，不影响记录。 */
+  async function dayMeta(date, patch) {
+    const owner = user?.id;
+    if (!owner || needsLogin || !DATE.test(date) || date > today) return null;
+    try {
+      const result = patch
+        ? await request('POST', '/api/notes/day-meta', { date, weather: String(patch.weather ?? ''), mood: String(patch.mood ?? '') })
+        : await request('GET', `/api/notes/day-meta?date=${encodeURIComponent(date)}`);
+      return user?.id === owner && result.status === 200 ? result.data : null;
+    } catch { return null; }
   }
 
   async function readReview(date, run = false) {
@@ -1832,6 +1848,7 @@ function createNotesDesktop({
     clearIdentity,
     switchDate,
     readReview,
+    dayMeta,
     memory,
     reuseHistory,
     refreshToday,

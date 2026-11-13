@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 40" preserveAspectRatio="none">
+  <filter id="rough" x="-5%" y="-25%" width="110%" height="150%">
+    <feTurbulence type="fractalNoise" baseFrequency=".35 .9" numOctaves="2" seed="3" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="7" result="d"/>
+    <feTurbulence type="fractalNoise" baseFrequency=".9 1.6" numOctaves="1" seed="11" result="t"/>
+    <feColorMatrix in="t" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 4.2 -1.55" result="holes"/>
+    <feComposite in="d" in2="holes" operator="in"/>
+  </filter>
+  <g filter="url(#rough)" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 8.500000C40 6 78 10 118 7.500000S170 9.500000 192 6.500000" stroke-width="6.500000"/>
+    <path d="M194 15.500000C150 18 96 13.500000 54 16.500000S20 15 5 17.500000" stroke-width="7"/>
+    <path d="M7 24.500000C52 22 104 26.500000 150 23.500000S182 25.500000 195 23" stroke-width="7"/>
+    <path d="M191 32C148 34.500000 92 30 48 33S22 31.500000 9 33.500000" stroke-width="6.500000"/>
+  </g>
+</svg>

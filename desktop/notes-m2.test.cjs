@@ -579,7 +579,7 @@ test('小镇日界：离线保留昨日原稿，今日规划同一账号每天�
   h.controller.holdDay('ime', false);
   await Promise.all([h.controller.start(), h.controller.start()]);
   const today = h.controller.snapshot();
-  assert.deepEqual(today.notes.map(note => [note.noteId, note.body]), [['daily-plan-2026-11-10', '今天规划']]);
+  assert.deepEqual(today.notes.map(note => [note.noteId, note.body]), [['daily-plan-2026-11-10', '']]);
   assert.equal(today.history[0].date, yesterday.workDate);
   h.controller.edit(today.notes[0].noteId, '今天离线写的规划');
   assert.ok((await h.controller.shutdown()).ok);

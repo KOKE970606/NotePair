@@ -1,6 +1,9 @@
 /* M1：本地交互样例。图文只在独立样例文件保存，不调用日记或模型接口。 */
 const api = window.stickyM1;
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
+// 画板胶带：颜色取自这组胶带色的便利贴记录，画成固定大小的一条彩色胶带，用来给一片区域写个标签。
+const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
+const isTape = item => !!item && TAPE_COLORS.includes(item.color);
 const params = new URLSearchParams(location.search);
 const floatId = params.get('note');
 const town = params.get('town') === '1' && !floatId;
@@ -404,7 +407,41 @@ function commitTorn(id, remove = true) {
   }
   api.remove(id);
 }
-function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id); }
+function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id); for (const pending of [...tornInline]) pending.commit(); }
+/** 贴内相片被拖出去删除：相片先落下淡出，原地留一堆纸屑；点纸屑就回来，过了时间才真正移除。 */
+const tornInline = new Set();
+function tearInlinePhoto(entry, image, card, remove) {
+  if ([...tornInline].some(pending => pending.assetId === image.assetId)) return;
+  api.feel?.().then(next => { if (next?.tear) tearFeel = next.tear; }, () => {});
+  const fall = card.animate([
+    { transform: 'none', opacity: 1 },
+    { transform: 'translateY(46px) rotate(9deg)', opacity: 0 },
+  ], { duration: still ? 1 : tearFeel.ms * 0.7, easing: 'cubic-bezier(.5, 0, .9, .5)', fill: 'forwards' });
+  card.style.pointerEvents = 'none';
+  const pile = document.createElement('button');
+  pile.type = 'button'; pile.className = 'tear-pile'; pile.setAttribute('aria-label', '撤销删除相纸');
+  const box = card.getBoundingClientRect(), host = entry.node.getBoundingClientRect();
+  pile.style.left = `${Math.max(4, Math.min(host.width - 72, box.left - host.left + box.width / 2 - 34))}px`;
+  pile.style.top = `${Math.max(4, Math.min(host.height - 50, box.top - host.top + box.height - 46))}px`;
+  pile.style.setProperty('--paper', '#fffdf7');
+  for (let i = 0; i < tearFeel.scraps; i++) {
+    const scrap = document.createElement('i');
+    const size = 7 + Math.random() * 8;
+    scrap.style.cssText = `left:${8 + Math.random() * 44}px;top:${14 + Math.random() * 18}px;width:${size}px;height:${size * 0.8}px;transform:rotate(${Math.random() * 360}deg);`;
+    pile.append(scrap);
+  }
+  entry.node.append(pile);
+  const pending = {
+    assetId: image.assetId,
+    timer: setTimeout(() => pending.commit(), tearFeel.undoMs),
+    finish() { clearTimeout(pending.timer); tornInline.delete(pending); pile.remove(); },
+    commit() { if (!tornInline.has(pending)) return; pending.finish(); remove(); },
+    undo() { if (!tornInline.has(pending)) return; pending.finish(); fall.cancel(); card.style.pointerEvents = ''; },
+  };
+  tornInline.add(pending);
+  pile.onclick = () => pending.undo();
+  pile.addEventListener('pointerdown', event => event.stopPropagation());
+}
 window.addEventListener('pagehide', commitAllTorn);
 
 function confirmDeletion(label, action) {
@@ -505,12 +542,14 @@ function toolsFor(item) {
     button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.4" cy="6.6" r="3.1"/><circle cx="17.6" cy="6.6" r="3.1"/><circle cx="12" cy="13.2" r="8.1"/><ellipse class="muzzle" cx="12" cy="15.6" rx="3.3" ry="2.6"/><circle class="dot" cx="8.9" cy="12" r=".95"/><circle class="dot" cx="15.1" cy="12" r=".95"/><ellipse class="dot" cx="12" cy="14.7" rx="1.1" ry=".8"/></svg>';
     button.onclick = () => api.recycle(item.id); tools.append(button);
   } else {
-    if (town && item.formal && item.kind === 'note' && !isHistory()) {
+    const tape = isTape(item);
+    if (town && item.formal && item.kind === 'note' && !isHistory() && !tape) {
       addMemoryTools(tools, item);
     }
-    if (item.kind === 'note') for (const [index, color] of COLORS.entries()) {
+    // 胶带只能换胶带色，便利贴只能换纸色。
+    if (item.kind === 'note') for (const [index, color] of (tape ? TAPE_COLORS : COLORS).entries()) {
       const dot = document.createElement('button'); dot.className = 'swatch'; dot.style.setProperty('--swatch', color); dot.dataset.color = color;
-      dot.title = ['浅黄', '浅粉', '浅绿', '浅紫', '浅蓝'][index]; dot.setAttribute('aria-label', `改为${dot.title}`);
+      dot.title = (tape ? ['橘', '绿', '黄', '蓝', '紫'] : ['浅黄', '浅粉', '浅绿', '浅紫', '浅蓝'])[index]; dot.setAttribute('aria-label', `改为${dot.title}`);
       dot.onclick = () => api.patch({ id: item.id, color }); tools.append(dot);
     }
     if (item.formal && item.kind === 'photo') {
@@ -612,7 +651,7 @@ function ensureLineMenu() {
   menu.className = 'line-menu';
   menu.hidden = true;
   menu.setAttribute('role', 'menu');
-  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'hl:马克笔', 'unhl:取消马克笔', 'head:设为标题']
+  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'hl:马克笔', 'unhl:取消马克笔', 'head:设为标题', 'tape:贴一条胶带']
     .map((pair) => { const [act, text] = pair.split(':'); return `<button type="button" data-act="${act}" role="menuitem">${text}</button>`; })
     .join('');
   document.body.append(menu);
@@ -675,6 +714,7 @@ async function attachImagesToNote(noteId, files, dropY) {
     const staged = await api.uploadImage({ assetId, noteId, workDate: item.day, name: file.name || 'image.png', mime: file.type, data, placement });
     if (!staged?.ok) { announce(`图片没有放进去：${staged?.error || '未知原因'}`); continue; }
     // 引用写进正文，图片随贴保存、拖出和回收。
+    freshPhotos.add(assetId);
     const images = [...entry.instance.images, { ...placement, assetId, y: notePhotoY(entry, dropY) }];
     if (!entry.instance.setImages(images)) { announce('这张贴暂时放不进更多图片'); return; }
     void renderNoteImages(noteId);
@@ -746,6 +786,7 @@ async function renderNoteImages(noteId) {
     for (const input of face.querySelectorAll('input')) { input.readOnly = true; input.tabIndex = -1; }
     card.append(face);
     card.addEventListener('pointerdown', event => dragInlinePhoto(event, entry, image, card));
+    if (freshPhotos.delete(image.assetId)) requestAnimationFrame(() => { if (card.isConnected) playFresh(card); });
     next.append(card);
   });
   layer.replaceChildren(next);
@@ -782,7 +823,7 @@ function dragInlinePhoto(event, entry, image, card) {
     const release = async (remove = false) => {
       if (!entry.instance.canEdit || !entry.instance.flush()) return;
       const result = await api.releasePhoto({ noteId: entry.id, assetId: image.assetId, remove });
-      if (result?.confirm) { confirmDeletion('从便利贴删除这张相纸？', () => stageImages(entry.id, () => release(true))); return; }
+      if (result?.confirm) { tearInlinePhoto(entry, image, card, () => stageImages(entry.id, () => release(true))); return; }
       if (!result?.ok) { if (result?.error) announce(result.error); return; }
       if (entry.instance.setImages(entry.instance.images.filter(row => row.assetId !== image.assetId))) void renderNoteImages(entry.id);
     };
@@ -802,6 +843,40 @@ function dragInlinePhoto(event, entry, image, card) {
  * 画板独立相纸：原图先落本机，回执后由正式资源列表画到画板；
  * 上传在后台继续，断网也不影响显示与摆放。
  */
+// 刚放进来的相片：先闪一下，相纸从上往下吐出来，画面慢慢显影。只对这次新放的那张播放。
+const freshPhotos = new Set();
+function playFresh(target) {
+  const rect = target.getBoundingClientRect();
+  const flash = document.createElement('div');
+  flash.className = 'shutter-flash';
+  flash.style.left = `${rect.left + rect.width / 2}px`;
+  flash.style.top = `${rect.top + rect.height / 2}px`;
+  document.body.append(flash);
+  setTimeout(() => flash.remove(), 420);
+  // 动画直接播在元素上、播完不留任何样式，不影响之后的拖动与命中。
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const face = target.querySelector('.photo-card-face');
+  const picture = target.querySelector('.photo-image');
+  // 吐出来的是一张盖在上面、不接收鼠标的白相纸；真实相片只做透明度变化。
+  // 这样相片本身的位置和可点区域从头到尾不变，放进来后马上去拖、去写备注都不受影响。
+  if (face) {
+    const sheet = document.createElement('div');
+    sheet.className = 'eject-sheet';
+    target.append(sheet);
+    const slide = sheet.animate([
+      { translate: '0 -58%', clipPath: 'inset(58% -12px -12px -12px)', opacity: 1 },
+      { translate: '0 0', clipPath: 'inset(-12px)', opacity: 1, offset: 0.72 },
+      { translate: '0 0', clipPath: 'inset(-12px)', opacity: 0 },
+    ], { duration: 860, delay: 120, easing: 'cubic-bezier(.2, .9, .3, 1.12)', fill: 'both' });
+    slide.finished.then(() => sheet.remove(), () => sheet.remove());
+    face.animate([{ opacity: 0 }, { opacity: 0, offset: 0.7 }, { opacity: 1 }], { duration: 980, easing: 'linear', fill: 'backwards' });
+  }
+  picture?.animate([
+    { filter: 'brightness(1.9) contrast(.2) saturate(0) sepia(.6)' },
+    { filter: 'brightness(1.4) contrast(.55) saturate(.3) sepia(.35)', offset: 0.4 },
+    { filter: 'saturate(.93) contrast(.97)' },
+  ], { duration: 2500, delay: 200, easing: 'ease-out', fill: 'backwards' });
+}
 async function addIndependentPhoto(files, point) {
   for (const file of files) {
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { announce('只支持 PNG、JPEG、WebP 或 GIF'); continue; }
@@ -809,6 +884,7 @@ async function addIndependentPhoto(files, point) {
     let data;
     try { data = await readFileBase64(file); } catch (error) { announce(error.message); continue; }
     const assetId = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    freshPhotos.add(assetId);
     const staged = await api.uploadImage({ assetId, noteId: null, workDate: state.today, name: file.name || 'image.png', mime: file.type, data, placement: { x: point.x, y: point.y, width: 240, height: 260, frame: 'sage-tape', labelDate: state.today } });
     if (!staged?.ok) { announce(`图片没有放进去：${staged?.error || '未知原因'}`); continue; }
     const next = await api.get();
@@ -1041,7 +1117,10 @@ function updateDraggedItem() {
   const node = current && nodes.get(current.id);
   if (!node || state.detached.includes(current.id)) return;
   const { x, y, dx, dy } = current.point;
-  node.style.left = `${Math.max(0, current.original.x + dx)}px`;
+  // 相片和胶带只属于画板：左右都不许出界，免得被窗口边缘遮住。便利贴还要能拖出窗口放到桌面，不限右边。
+  const boardOnly = current.original.kind === 'photo' || isTape(current.original);
+  const maxLeft = boardOnly ? Math.max(0, board.clientWidth - node.offsetWidth) : Infinity;
+  node.style.left = `${Math.min(maxLeft, Math.max(0, current.original.x + dx))}px`;
   node.style.top = `${Math.max(8, current.original.y + dy + viewport.scrollTop - current.scrollTop)}px`;
   if (!town || current.original.kind !== 'photo' || !current.original.formal) return;
   const target = document.elementsFromPoint(x, y)
@@ -1150,8 +1229,12 @@ function render(next) {
   }
   for (const item of visible) {
     let node = nodes.get(item.id);
-    if (!node) { node = createNode(item); nodes.set(item.id, node); board.append(node); }
+    if (!node) {
+      node = createNode(item); nodes.set(item.id, node); board.append(node);
+      if (item.kind === 'photo' && freshPhotos.delete(item.id)) { const fresh = node; requestAnimationFrame(() => { if (fresh.isConnected) playFresh(fresh); }); }
+    }
     node.style.setProperty('--paper', item.color);
+    node.classList.toggle('is-tape', isTape(item));
     const detached = next.detached.includes(item.id) && !floatId;
     node.classList.toggle('is-detached', detached);
     node.classList.toggle('is-selected', item.id === selected && !detached);
@@ -1189,16 +1272,24 @@ function render(next) {
       const date = document.getElementById('townDate');
       date.dateTime = next.viewDate;
       const day = new Date(next.viewDate + 'T00:00:00Z');
-      date.textContent = `${dateStyle.format(day)} · ${weekdayStyle.format(day)}`;
+      date.setAttribute('aria-label', `${dateStyle.format(day)} ${weekdayStyle.format(day)}`);
+      date.querySelector('.day-num').textContent = String(day.getUTCDate());
+      date.querySelector('.day-month').textContent = `${day.getUTCMonth() + 1}月`;
+      const week = date.querySelector('.day-week');
+      week.textContent = weekdayStyle.format(day);
+      week.dataset.day = String(day.getUTCDay());
+      void loadDayMeta(next.viewDate);
       const login = document.getElementById('exit');
       login.hidden = !next.needsLogin && !next.accountName;
       const signedIn = next.accountName && !next.needsLogin;
-      login.textContent = signedIn ? '退出登录' : '登录';
+      login.querySelector('.bar-text').textContent = signedIn ? '退出登录' : '登录';
+      login.setAttribute('aria-label', signedIn ? '退出登录' : '登录');
       login.title = signedIn ? `当前账号：${next.accountName}` : '登录小镇';
       document.getElementById('townCalendar').disabled = !next.accountName || !!next.needsLogin;
       document.getElementById('openMemory').hidden = !signedIn;
       const review = document.getElementById('openDailyReview');
-      review.hidden = !next.accountName || !!next.needsLogin;
+      review.hidden = true;
+      syncKit(next);
       review.textContent = isHistory() ? '每日整理' : '整理到现在';
       document.getElementById('backToToday').hidden = !next.accountName || !isHistory();
       if (state.viewDate !== document.getElementById('dailyReview').dataset.date) {
@@ -1226,8 +1317,9 @@ async function addNote(point) {
   try {
     const count = state.items.filter(item => item.day === state.today).length;
     const seed = town && point ? {
-      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, viewport.clientWidth - 314))),
-      y: Math.max(38, point.y),
+      ...(point.color ? { color: point.color } : {}),
+      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, viewport.clientWidth - (TAPE_COLORS.includes(point.color) ? 252 : 314)))),
+      y: Math.max(TAPE_COLORS.includes(point.color) ? 8 : 38, point.y),
     } : point;
     const item = await api.add(seed || { x: viewport.scrollLeft + 55 + count % 4 * 36, y: viewport.scrollTop + 48 + count % 4 * 30 });
     if (!item) return;
@@ -1249,6 +1341,182 @@ document.getElementById('files').onchange = event => {
   if (isFormalNote()) stageImages('board', () => addIndependentPhoto(files, point));
   else void addImages(files, null, point);
 };
+/* ---- 天气与心情：日期旁两枚可选的小图章，点一下选；不选也没关系 ---- */
+const face = mouth => `<circle cx="14" cy="14" r="10.500000" fill="#fbf2c8" stroke="#4a423b" stroke-width="1.400000"/><circle cx="10.200000" cy="11.800000" r="1.150000" fill="#4a423b"/><circle cx="17.800000" cy="11.800000" r="1.150000" fill="#4a423b"/><path d="${mouth}" fill="none" stroke="#4a423b" stroke-width="1.500000" stroke-linecap="round" stroke-linejoin="round"/>`;
+const cloud = 'M8.200000 20.500000C4.600000 20.600000 3.300000 16.200000 6.600000 14.800000 6.200000 11.200000 10.600000 9.400000 12.800000 12 14.800000 9.200000 19.800000 10.400000 19.600000 14.200000 23.600000 14.400000 23.800000 20.200000 19.800000 20.400000Z';
+const STAMPS = {
+  weather: {
+    sun: ['晴', '<circle cx="14" cy="14" r="5.200000" fill="#fbd63a" stroke="#4a423b" stroke-width="1.300000"/><path d="M14 3.200000v3M14 21.800000v3M3.200000 14h3M21.800000 14h3M6.400000 6.400000l2.100000 2.100000M19.500000 19.500000l2.100000 2.100000M6.400000 21.600000l2.100000-2.100000M19.500000 8.500000l2.100000-2.100000" stroke="#df6b3c" stroke-width="1.600000" stroke-linecap="round"/>'],
+    cloud: ['多云', `<path d="${cloud}" fill="#f8f5ee" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/>`],
+    rain: ['雨', `<path d="${cloud}" transform="translate(0 -4)" fill="#dcecf4" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><path d="M9 20.500000l-1.200000 3.600000M14 20.500000l-1.200000 3.600000M19 20.500000l-1.200000 3.600000" stroke="#4aa8e8" stroke-width="1.700000" stroke-linecap="round"/>`],
+    snow: ['雪', `<path d="${cloud}" transform="translate(0 -4)" fill="#f8f5ee" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><path d="M8.600000 22h.100000M14 23.600000h.100000M19.400000 22h.100000M11.300000 25.200000h.100000M16.700000 25.200000h.100000" stroke="#4aa8e8" stroke-width="2.600000" stroke-linecap="round"/>`],
+    wind: ['风', '<path d="M4 10.500000C10 9.200000 15 11.600000 19 9.800000 22.500000 8.200000 20.600000 4.400000 17.800000 6.200000M4.500000 15.500000C12 14.200000 18 16.800000 23.500000 14.600000M5 20.500000C9.500000 19.600000 13 21.600000 16.200000 20.200000 19 19 21.200000 22.200000 18.600000 23.600000" fill="none" stroke="#2fb1a3" stroke-width="1.700000" stroke-linecap="round"/>'],
+  },
+  mood: {
+    great: ['很开心', face('M8.600000 15.600000C10.200000 20.600000 17.800000 20.600000 19.400000 15.600000Z')],
+    good: ['不错', face('M9.200000 16.400000C11.200000 19.200000 16.800000 19.200000 18.800000 16.400000')],
+    okay: ['一般', face('M9.800000 17.600000C12 17 16 18.200000 18.200000 17.400000')],
+    low: ['有点低落', face('M9.400000 19C11.400000 16.400000 16.600000 16.400000 18.600000 19')],
+    bad: ['很糟', face('M9.200000 19.600000C10.800000 15.200000 17.200000 15.200000 18.800000 19.600000M7.600000 9.200000 11.400000 10.400000M20.400000 9.200000 16.600000 10.400000')],
+  },
+};
+const stampSvg = inner => `<svg viewBox="0 0 28 28" aria-hidden="true">${inner}</svg>`;
+const stampEmpty = { weather: '<path d="M14 5.500000v2.600000M14 19.900000v2.600000M5.500000 14h2.600000M19.900000 14h2.600000" stroke-width="1.400000" stroke-linecap="round"/><circle cx="14" cy="14" r="4.200000" fill="none" stroke-width="1.400000"/>', mood: '<circle cx="14" cy="14" r="9.500000" fill="none" stroke-width="1.400000" stroke-dasharray="2.600000 3"/><path d="M10 16.500000C11.600000 18.400000 16.400000 18.400000 18 16.500000" fill="none" stroke-width="1.400000" stroke-linecap="round"/>' };
+let dayMeta = { date: '', weather: '', mood: '' };
+const stampPicker = document.getElementById('stampPicker');
+function drawStamps() {
+  for (const [kind, id] of [['weather', 'dayWeather'], ['mood', 'dayMood']]) {
+    const button = document.getElementById(id);
+    if (!button) continue;
+    const value = dayMeta[kind];
+    const chosen = STAMPS[kind][value];
+    button.innerHTML = stampSvg(chosen ? chosen[1] : stampEmpty[kind]);
+    button.classList.toggle('is-empty', !chosen);
+    const canPick = !!state?.editable && !isHistory();
+    // 历史日期没选过就不显示空轮廓；今天没选时留一个淡淡的轮廓。
+    button.hidden = !state?.accountName || !!state?.needsLogin || (!chosen && !canPick);
+    button.disabled = !canPick;
+    button.setAttribute('aria-label', `${kind === 'weather' ? '天气' : '心情'}${chosen ? `：${chosen[0]}` : '：还没选'}`);
+  }
+}
+async function loadDayMeta(date) {
+  if (!api.dayMeta) return;
+  if (dayMeta.date !== date) { dayMeta = { date, weather: '', mood: '' }; stampPicker.hidden = true; }
+  drawStamps();
+  if (dayMeta.loaded || dayMeta.loading) return;
+  const current = dayMeta;
+  current.loading = true;
+  const result = await api.dayMeta(date).catch(() => null);
+  current.loading = false;
+  // 等结果的时候换了日期或用户已经自己点了，就不用这次的结果。
+  if (dayMeta !== current || !result) return;
+  dayMeta = { date, weather: result.weather || '', mood: result.mood || '', loaded: true };
+  drawStamps();
+}
+function openStampPicker(kind, anchor) {
+  if (!stampPicker.hidden && stampPicker.dataset.kind === kind) { stampPicker.hidden = true; return; }
+  stampPicker.dataset.kind = kind;
+  stampPicker.innerHTML = '';
+  for (const [value, [label, inner]] of Object.entries(STAMPS[kind])) {
+    const option = document.createElement('button');
+    option.type = 'button'; option.setAttribute('role', 'menuitemradio');
+    option.setAttribute('aria-label', label); option.setAttribute('aria-checked', String(dayMeta[kind] === value));
+    option.innerHTML = stampSvg(inner);
+    option.onclick = async () => {
+      stampPicker.hidden = true;
+      const date = dayMeta.date;
+      const before = { ...dayMeta };
+      // 再点一次已选的那枚就是取消。
+      dayMeta = { ...dayMeta, [kind]: dayMeta[kind] === value ? '' : value, loaded: true };
+      drawStamps();
+      const saved = await api.dayMeta(date, { weather: dayMeta.weather, mood: dayMeta.mood }).catch(() => null);
+      if (!saved && dayMeta.date === date) { dayMeta = before; drawStamps(); announce('这枚图章暂时没有记下，稍后再试'); }
+    };
+    stampPicker.append(option);
+  }
+  const rect = anchor.getBoundingClientRect();
+  stampPicker.hidden = false;
+  stampPicker.style.left = `${Math.max(8, Math.min(rect.left - 8, innerWidth - stampPicker.offsetWidth - 8))}px`;
+  stampPicker.style.top = `${rect.bottom + 6}px`;
+}
+document.getElementById('dayWeather')?.addEventListener('click', event => openStampPicker('weather', event.currentTarget));
+document.getElementById('dayMood')?.addEventListener('click', event => openStampPicker('mood', event.currentTarget));
+document.addEventListener('pointerdown', event => {
+  if (!stampPicker.hidden && !event.target.closest('#stampPicker, .stamp')) stampPicker.hidden = true;
+});
+
+/* ---- 文具角：从一叠便利贴、一卷胶带、一个收纳盒里把东西抽出来 ---- */
+const kit = document.getElementById('kit');
+const pick = list => list[Math.floor(Math.random() * list.length)];
+let kitPaper = pick(COLORS);
+let kitTape = pick(TAPE_COLORS);
+function syncKit(next) {
+  if (!kit) return;
+  const signedIn = !!next.accountName && !next.needsLogin;
+  kit.hidden = !town || !!floatId || !signedIn;
+  const writable = !!next.editable && !isHistory();
+  document.getElementById('kitPad').hidden = !writable;
+  document.getElementById('kitTape').hidden = !writable;
+  document.getElementById('kitPad').style.setProperty('--kit-paper', kitPaper);
+  document.getElementById('kitTape').style.setProperty('--kit-tape', kitTape);
+}
+function kitSource(button, { ghostClass, paper, drop }) {
+  let pull = null;
+  const end = (event, cancelled) => {
+    if (!pull || event.pointerId !== pull.pointer) return;
+    const current = pull; pull = null;
+    try { button.releasePointerCapture(current.pointer); } catch { /* 已释放 */ }
+    current.ghost?.remove();
+    if (cancelled || !current.ghost) return;
+    const inside = event.clientX >= 0 && event.clientY >= 0 && event.clientX < innerWidth && event.clientY < innerHeight;
+    if (inside) drop({ clientX: event.clientX, clientY: event.clientY });
+  };
+  button.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault(); event.stopPropagation();
+    pull = { pointer: event.pointerId, x: event.clientX, y: event.clientY, ghost: null, last: event.clientX };
+    button.setPointerCapture(event.pointerId);
+  });
+  button.addEventListener('pointermove', event => {
+    if (!pull || event.pointerId !== pull.pointer) return;
+    if (!pull.ghost) {
+      if (Math.hypot(event.clientX - pull.x, event.clientY - pull.y) < 6) return;
+      const ghost = document.createElement('div');
+      ghost.className = `kit-ghost ${ghostClass}`;
+      ghost.style.setProperty('--paper', paper());
+      document.body.append(ghost);
+      pull.ghost = ghost;
+      requestAnimationFrame(() => ghost.classList.add('is-out'));
+    }
+    // 纸跟着光标走，倾斜随左右移动的快慢。
+    const tilt = Math.max(-7, Math.min(7, (event.clientX - pull.last) * 0.9));
+    pull.last = event.clientX;
+    pull.ghost.style.translate = `${event.clientX - 20}px ${event.clientY - 14}px`;
+    pull.ghost.style.rotate = `${tilt}deg`;
+  });
+  button.addEventListener('pointerup', event => end(event, false));
+  button.addEventListener('pointercancel', event => end(event, true));
+  // 键盘：回车直接拿一个，放在默认位置。
+  button.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    const rect = viewport.getBoundingClientRect();
+    drop({ clientX: rect.left + 80, clientY: rect.top + 70 });
+  });
+}
+const boardPointAt = ({ clientX, clientY }) => {
+  const rect = board.getBoundingClientRect();
+  return { x: Math.max(0, clientX - rect.left - 20), y: Math.max(0, clientY - rect.top - 14) };
+};
+if (kit) {
+  kitSource(document.getElementById('kitPad'), {
+    ghostClass: 'kit-ghost--note', paper: () => kitPaper,
+    drop: at => { const color = kitPaper; kitPaper = pick(COLORS); if (state) syncKit(state); void addNote({ ...boardPointAt(at), color }); },
+  });
+  kitSource(document.getElementById('kitTape'), {
+    ghostClass: 'kit-ghost--tape', paper: () => kitTape,
+    drop: at => { const color = kitTape; kitTape = pick(TAPE_COLORS); if (state) syncKit(state); void addNote({ ...boardPointAt(at), color }); },
+  });
+  kitSource(document.getElementById('kitBox'), {
+    ghostClass: 'kit-ghost--box', paper: () => '#dcc8a3',
+    drop: at => {
+      // 整理卡片从松手的地方展开。
+      const dialog = document.getElementById('dailyReview');
+      dialog.style.setProperty('--from-x', `${Math.round(at.clientX / innerWidth * 100)}%`);
+      dialog.style.setProperty('--from-y', `${Math.round(at.clientY / innerHeight * 100)}%`);
+      void openDailyReview(!isHistory());
+    },
+  });
+}
+// 胶带只有一行：回车就是写完了。
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  const tape = event.target.closest?.('.note.is-tape');
+  if (!tape) return;
+  event.preventDefault(); event.stopPropagation();
+  document.activeElement?.blur(); select(null);
+}, true);
+
 board.addEventListener('pointerdown', () => { select(null); document.getElementById('historyPanel').hidden = true; });
 board.addEventListener('dblclick', event => {
   if (!town || event.target !== board || !state?.editable) return;

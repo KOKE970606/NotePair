@@ -342,6 +342,7 @@ function createStickyNotesAdapter({ notes }) {
     holdDay: (key, active) => notes.holdDay?.(key, active),
     restore,
     readReview: (date, run) => notes.readReview(date, run),
+    dayMeta: (date, patch) => notes.dayMeta(date, patch),
     memory: (action, data) => notes.memory(action, data),
     async reuseHistory(id) {
       if (rejected.size) return { error: '还有未保存的内容，请先重试保存' };

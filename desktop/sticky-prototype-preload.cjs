@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('stickyM1', {
   exit: () => ipcRenderer.send('sticky-m1:exit'),
   calendar: () => ipcRenderer.send('sticky-m1:calendar'),
   view: date => ipcRenderer.send('sticky-m1:view', date),
+  dayMeta: (date, patch) => ipcRenderer.invoke('sticky-m1:day-meta', date, patch),
   review: (date, run = false) => ipcRenderer.invoke('sticky-m1:review', date, run),
   memory: (action, data) => ipcRenderer.invoke('sticky-m1:memory', action, data),
   openMemory: data => ipcRenderer.invoke('sticky-m1:memory-open', data),

@@ -133,6 +133,14 @@ test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、�
     const bob = await register(base, 'town-bob');
     const today = (await call(base, alice, 'GET', '/api/notes/status')).data.today;
     assert.equal((await call(base, alice, 'GET', '/api/notes/status')).data.formatVersion, 2);
+    // 天气与心情：默认都空；只收认识的图章；各人各存；未来的日子不能记。
+    assert.deepEqual((await call(base, alice, 'GET', `/api/notes/day-meta?date=${today}`)).data, { date: today, weather: '', mood: '' });
+    assert.deepEqual((await call(base, alice, 'POST', '/api/notes/day-meta', { date: today, weather: 'rain', mood: 'good' })).data, { date: today, weather: 'rain', mood: 'good' });
+    assert.deepEqual((await call(base, alice, 'POST', '/api/notes/day-meta', { date: today, weather: 'rain', mood: '' })).data, { date: today, weather: 'rain', mood: '' });
+    assert.equal((await call(base, alice, 'POST', '/api/notes/day-meta', { date: today, weather: 'meteor', mood: '' })).status, 400);
+    assert.equal((await call(base, alice, 'POST', '/api/notes/day-meta', { date: '2999-01-01', weather: 'sun', mood: '' })).status, 400);
+    assert.deepEqual((await call(base, bob, 'GET', `/api/notes/day-meta?date=${today}`)).data, { date: today, weather: '', mood: '' });
+    assert.equal((await call(base, null, 'GET', `/api/notes/day-meta?date=${today}`)).status, 401);
     assert.equal((await call(base, null, 'GET', '/api/notes/asset?id=asset-window-01')).status, 401);
 
     const create = {
@@ -278,7 +286,7 @@ test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、�
     assert.equal(moved.data.asset.assetId, 'asset-inline-001');
     assert.deepEqual(await call(base, alice, 'POST', '/api/notes/asset/place', release), moved);
     assert.equal((await call(base, alice, 'GET', '/api/notes/revision?noteId=note-v2-http-001&rev=2')).data.body, inlineBody);
-    const plan = { noteId: `daily-plan-${today}`, workDate: today, formatVersion: 1, body: '今天规划' };
+    const plan = { noteId: `daily-plan-${today}`, workDate: today, formatVersion: 1, body: '' };
     const firstPlan = await call(base, alice, 'POST', '/api/notes/create', { ...plan, opId: 'op-plan-create-alice' });
     assert.equal(firstPlan.data.created, true);
     const againPlan = await call(base, alice, 'POST', '/api/notes/create', { ...plan, opId: 'op-plan-create-again' });

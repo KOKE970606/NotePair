@@ -139,6 +139,16 @@ CREATE TABLE IF NOT EXISTS note_ops (
   PRIMARY KEY (user_id, op_id)
 );
 
+-- 每天可选的两枚小图章：天气与心情。都可以留空。
+CREATE TABLE IF NOT EXISTS note_day_meta (
+  user_id TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  weather TEXT NOT NULL DEFAULT '',
+  mood TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, work_date)
+);
+
 CREATE TABLE IF NOT EXISTS note_daily_reviews (
   user_id TEXT NOT NULL,
   work_date TEXT NOT NULL,

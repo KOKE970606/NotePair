@@ -31,7 +31,7 @@ async function fixture(t: Parameters<Parameters<typeof test>[1]>[0]) {
   const db = new DouBearStore(root);
   t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
   const notes = new NoteStore(db.db);
-  for (const [noteId, workDate, body] of [[rawId, yesterday, '第一版原稿'], [planId, today, '今天规划']]) {
+  for (const [noteId, workDate, body] of [[rawId, yesterday, '第一版原稿'], [planId, today, '']]) {
     notes.create('alice', { opId: randomUUID(), noteId, workDate, body, formatVersion: 1, placement: {} });
   }
   const edit = (noteId: string, body: string) => notes.saveBody('alice', {
@@ -79,7 +79,7 @@ test('模型失败保留快照，重启后按原日期补做，规划只填一�
   await restarted.tick(todayKey);
   assert.equal(calls, 2);
   assert.equal(restarted.read('alice', yesterday).status, 'ready');
-  assert.equal(notes.get('alice', planId)?.body, '今天规划\n\n• 继续跟进');
+  assert.equal(notes.get('alice', planId)?.body, '昨天留下的：\n继续跟进');
   assert.equal(notes.get('alice', planId)?.content_rev, 2);
   assert.equal(notes.get('alice', rawId)?.body, '第一版原稿');
 });
@@ -101,7 +101,7 @@ test('今天的阶段整理等待同一份结果，复用快照，不写正式�
   assert.deepEqual(await review.preview('alice', today, todayKey), first);
   assert.equal(review.readPreview('bob', today).status, 'pending');
   assert.equal(review.read('alice', today).status, 'pending');
-  assert.equal(notes.get('alice', planId)?.body, '今天规划');
+  assert.equal(notes.get('alice', planId)?.body, '');
   edit(dayNote, '问题已修复，等待验收');
   await review.preview('alice', today, todayKey);
   assert.equal(calls, 2);

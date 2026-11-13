@@ -11,7 +11,12 @@ import type { NoteMemory } from './note-memory.ts';
 import type { SessionUser } from './users.ts';
 
 /** 与 M1 样例同一套纯色纸，便于手感一致。 */
+export const DAY_WEATHER = ['', 'sun', 'cloud', 'rain', 'snow', 'wind'];
+export const DAY_MOOD = ['', 'great', 'good', 'okay', 'low', 'bad'];
 export const NOTE_COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'] as const;
+// 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
+// 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
+export const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'] as const;
 
 export const NOTE_FORMAT_VERSION = 2;
 export const NOTE_BODY_MAX = 200_000;
@@ -140,7 +145,7 @@ function placementOf(row: Partial<NoteRow>): NoteView['placement'] {
     y: clampInt(row.y, LIMITS.y, 60),
     width: clampInt(row.width, LIMITS.width, 300),
     height: clampInt(row.height, LIMITS.height, 270),
-    color: NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number]) ? String(row.color) : NOTE_COLORS[0],
+    color: NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number]) || (TAPE_COLORS as readonly string[]).includes(String(row.color)) ? String(row.color) : NOTE_COLORS[0],
     z: clampInt(row.z, LIMITS.z, 0),
   };
 }
@@ -849,6 +854,23 @@ export function createNotesApi(opts: {
           }
           return { status: 200, body: { ok: true, note: result.note } };
         } catch { return { status: 500, body: { error: '复制原件失败，请稍后重试' } }; }
+      }
+
+      // 每天的天气与心情：两枚可选的小图章，只有用户自己点才会有。
+      if (path === '/api/notes/day-meta' && (method === 'GET' || method === 'POST')) {
+        const date = method === 'GET' ? query.get('date') ?? '' : String(body?.date ?? '');
+        if (!isValidDateKey(date) || date > today) return bad('还不能记未来的日子');
+        if (method === 'POST') {
+          const weather = String(body.weather ?? '');
+          const mood = String(body.mood ?? '');
+          if (!DAY_WEATHER.includes(weather) || !DAY_MOOD.includes(mood)) return bad('图章无效');
+          store.db.prepare(`INSERT INTO note_day_meta (user_id, work_date, weather, mood, updated_at) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, work_date) DO UPDATE SET weather = excluded.weather, mood = excluded.mood, updated_at = excluded.updated_at`)
+            .run(userId, date, weather, mood, new Date(clock()).toISOString());
+        }
+        const row = store.db.prepare('SELECT weather, mood FROM note_day_meta WHERE user_id = ? AND work_date = ?')
+          .get(userId, date) as { weather: string; mood: string } | undefined;
+        return { status: 200, body: { date, weather: row?.weather ?? '', mood: row?.mood ?? '' } };
       }
 
       if (path === '/api/notes/review' && method === 'GET') {

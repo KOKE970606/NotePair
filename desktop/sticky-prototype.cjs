@@ -5,6 +5,15 @@ const crypto = require('node:crypto');
 const { readFeel } = require('./fx-layer.cjs');
 
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
+// 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
+// 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
+const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
+const TAPE_SIZE = { width: 240, height: 46 };
+const isTape = item => !!item && TAPE_COLORS.includes(item.color);
+/** 摆放时占的大小：胶带按画出来的那一条算，不按记录里的默认纸张大小。 */
+const footprint = item => (isTape(item) ? TAPE_SIZE : item);
+// 桌面贴窗口四周留给影子的边；纸在屏幕上的位置 = 窗口位置 + 这个边。
+const FLOAT_PAD = 12;
 const numeric = (n, fallback, min, max) => Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 const imageSource = value => typeof value === 'string' && value.length < 8_000_000 && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value);
 function dayKey(now = new Date()) {
@@ -18,7 +27,7 @@ function cleanItem(raw) {
   return {
     id: raw.id, kind,
     day: /^\d{4}-\d{2}-\d{2}$/.test(raw.day || '') ? raw.day : dayKey(),
-    color: COLORS.includes(raw.color) ? raw.color : COLORS[0],
+    color: COLORS.includes(raw.color) || TAPE_COLORS.includes(raw.color) ? raw.color : COLORS[0],
     x: numeric(raw.x, 60, 0, 6000), y: numeric(raw.y, 60, 0, 6000),
     width: numeric(raw.width, 300, 220, 760), height: numeric(raw.height, 270, 180, 940),
     html: typeof raw.html === 'string' ? raw.html.slice(0, 12_000_000) : '',
@@ -223,11 +232,13 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
       const height = numeric(data.height, 270, 180, 940);
       const x = numeric(data.x, 40, 0, 20_000);
       let y = numeric(data.y, 40, 0, 20_000);
+      // 胶带是贴在别的东西旁边、上面的，落在哪就在哪，不自动让位。
+      if (isTape(data)) return storeNow().add({ ...data, x, y, width, height });
       const inColumn = current.items
-        .filter(item => item.day === current.today && item.x < x + width + 20 && item.x + item.width + 20 > x)
+        .filter(item => item.day === current.today && item.x < x + width + 20 && item.x + footprint(item).width + 20 > x)
         .sort((a, b) => a.y - b.y);
       for (const item of inColumn) {
-        if (item.y < y + height + 20 && item.y + item.height + 20 > y) y = item.y + item.height + 20;
+        if (item.y < y + height + 20 && item.y + footprint(item).height + 20 > y) y = item.y + footprint(item).height + 20;
       }
       return storeNow().add({ ...data, x, y, width, height });
     }
@@ -236,7 +247,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     const index = serial++;
     const item = cleanItem({ ...data, id: crypto.randomUUID(), day: today,
       x: data.x ?? 56 + (index % 3) * 70, y: data.y ?? 48 + (index % 4) * 55,
-      color: COLORS.includes(data.color) ? data.color : COLORS[Math.floor(Math.random() * COLORS.length)],
+      color: COLORS.includes(data.color) || TAPE_COLORS.includes(data.color) ? data.color : COLORS[Math.floor(Math.random() * COLORS.length)],
     });
     if (!item) throw new Error('这张图片暂时无法加入');
     items.push(item);
@@ -249,7 +260,8 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     const current = itemOf(id) || item;
     const area = screen.getDisplayNearestPoint(point).workArea;
     const size = { width: Math.min(Math.round(current.width), area.width), height: Math.min(Math.round(current.height), area.height) };
-    const win = new BrowserWindow({ ...options(), ...size, ...fitPosition(point, size, area), resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: '豆豆熊 · 桌面便利贴' });
+    const at = fitPosition(point, size, area);
+    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: '豆豆熊 · 桌面便利贴' });
     floats.set(id, win);
     attachGuards(win);
     win.loadFile(path.join(__dirname, 'sticky-prototype.html'), { query: { note: id } });
@@ -265,16 +277,21 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     broadcast();
     return win;
   }
+  /** 桌面贴里那张纸的屏幕矩形（去掉窗口四周的影子边）。 */
+  function paperRect(win) {
+    const b = win.getBounds();
+    return { x: b.x + FLOAT_PAD, y: b.y + FLOAT_PAD, width: b.width - FLOAT_PAD * 2, height: b.height - FLOAT_PAD * 2 };
+  }
   /** 关掉一张桌面贴。fly 为真且有动画层和桌宠时，纸先飞回小熊。 */
   function closeFloat(win, id, fly) {
     const home = fly && fx ? pet?.bounds?.() : null;
     if (!home || win.isDestroyed() || !win.isVisible()) { if (!win.isDestroyed()) win.destroy(); return; }
     if (win.flyingHome) return;
     win.flyingHome = true;
-    const rect = win.getBounds();
+    const rect = paperRect(win);
     const color = itemOf(id)?.color;
     const to = { x: home.x + home.width * 0.5, y: home.y + home.height * 0.56 };
-    void win.webContents.capturePage().then(image => image.toDataURL(), () => '').then(image => {
+    void win.webContents.capturePage({ x: FLOAT_PAD, y: FLOAT_PAD, width: rect.width, height: rect.height }).then(image => image.toDataURL(), () => '').then(image => {
       const flight = fx.fly({ rect, to, color, image });
       void flight.shown.then(() => { if (!win.isDestroyed()) win.destroy(); });
       void flight.arrived.then(() => pet?.react?.('gulp'));
@@ -345,8 +362,9 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
         return;
       }
       const area = screen.getDisplayMatching(win.getBounds()).workArea;
-      const pos = fitPosition(win.getBounds(), win.getBounds(), area);
-      win.setPosition(pos.x, pos.y);
+      const paper = paperRect(win);
+      const pos = fitPosition(paper, paper, area);
+      win.setPosition(pos.x - FLOAT_PAD, pos.y - FLOAT_PAD);
       win.show(); win.focus();
       win.webContents.send('sticky-m1:focus', current.id);
     }
@@ -364,7 +382,8 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     drag.timer = setInterval(() => {
       if (!drag) return;
       const cursor = screen.getCursorScreenPoint();
-      if (!floats.has(id) && board && !board.isDestroyed()) {
+      // 胶带只属于小镇窗口，拖出窗口也不变成桌面贴。
+      if (!floats.has(id) && !isTape(item) && board && !board.isDestroyed()) {
         const b = board.getBounds();
         if (cursor.x < b.x || cursor.y < b.y || cursor.x > b.x + b.width || cursor.y > b.y + b.height) {
           if (!storeNow()) { item.x = original.x; item.y = original.y; }
@@ -372,7 +391,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
         }
       }
       const win = floats.get(id);
-      if (win && !win.isDestroyed()) win.setPosition(Math.round(cursor.x - offset.x), Math.round(cursor.y - offset.y));
+      if (win && !win.isDestroyed()) win.setPosition(Math.round(cursor.x - offset.x) - FLOAT_PAD, Math.round(cursor.y - offset.y) - FLOAT_PAD);
       // 桌面贴拖到小熊上方时，小熊先做出要接的样子。
       const hovering = !!win && overPet(cursor);
       if (hovering !== !!drag.overPet) { drag.overPet = hovering; pet?.react?.('expect', hovering); }
@@ -400,7 +419,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   function handoff(state) {
     if (pull !== state || !state.settled || !state.ready || !state.win || state.win.isDestroyed()) return;
     endPull(state);
-    state.win.setPosition(state.rect.x, state.rect.y);
+    state.win.setPosition(state.rect.x - FLOAT_PAD, state.rect.y - FLOAT_PAD);
     state.win.show(); state.win.focus();
     state.win.webContents.send('sticky-m1:focus', state.item.id);
     setTimeout(() => fx.pullClear(), state.handoffMs);
@@ -574,6 +593,11 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (date > today) return;
     viewDate = date; broadcast();
   });
+  ipcMain.handle('sticky-m1:day-meta', (event, date, patch) => {
+    if (!town || !board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
+    if (patch && (typeof patch !== 'object' || !snapshot().editable || date !== snapshot().today)) return null;
+    return storeNow()?.dayMeta?.(date, patch || null) ?? null;
+  });
   ipcMain.handle('sticky-m1:review', async (event, date, run) => {
     if (!town || !board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
     const store = storeNow();
@@ -658,4 +682,4 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   return { show, stop, shutdown, beginPetDrag, finishDrag, persist, checkDay, isVisible: () => !!board?.isVisible(), getBoard: () => board, flush };
 }
 
-module.exports = { createStickyPrototype, cleanItem, fitPosition, COLORS, imageSource, dayKey };
+module.exports = { createStickyPrototype, cleanItem, fitPosition, COLORS, TAPE_COLORS, imageSource, dayKey, FLOAT_PAD };
