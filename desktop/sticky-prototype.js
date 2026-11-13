@@ -835,8 +835,36 @@ function dragInlinePhoto(event, entry, image, card) {
     const dy = move.screenY - start.y;
     if (!moved && Math.hypot(dx, dy) < 5) return;
     moved = true;
-    card.style.transform = `translate(${dx}px, ${dy}px)`;
+    last = { dx, dy, clientY: move.clientY };
+    place();
+    if (!autoScroll) autoScroll = requestAnimationFrame(scrollNote);
   }, { signal });
+  // 拖着相片靠近贴的上下边缘时，贴里的内容自动滚动；滚到底还往下拖，就把可放的空间往下延。
+  let last = null;
+  let autoScroll = 0;
+  function place() {
+    // 相片跟着内容一起滚，所以画面上的位移要把滚动量补回来，相片才一直在光标下。
+    card.style.transform = `translate(${last.dx}px, ${last.dy + entry.scroll.scrollTop - start.scrollTop}px)`;
+  }
+  function scrollNote() {
+    autoScroll = 0;
+    if (signal.aborted || !last) return;
+    const box = entry.scroll.getBoundingClientRect();
+    const edge = Math.min(46, box.height / 4);
+    const over = last.clientY < box.top + edge ? last.clientY - (box.top + edge)
+      : last.clientY > box.bottom - edge ? last.clientY - (box.bottom - edge) : 0;
+    if (over) {
+      const step = Math.max(-14, Math.min(14, over * 0.3));
+      if (step > 0 && entry.scroll.scrollTop + entry.scroll.clientHeight >= entry.scroll.scrollHeight - 1) {
+        const extent = Number.parseFloat(entry.editor.style.getPropertyValue('--photo-extent')) || 0;
+        entry.editor.style.setProperty('--photo-extent', `${Math.max(extent, entry.scroll.scrollHeight) + step}px`);
+      }
+      entry.scroll.scrollTop += step;
+      place();
+    }
+    autoScroll = requestAnimationFrame(scrollNote);
+  }
+  signal.addEventListener('abort', () => cancelAnimationFrame(autoScroll));
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) card.addEventListener(name, finish, { signal });
 }
 /**
@@ -846,36 +874,47 @@ function dragInlinePhoto(event, entry, image, card) {
 // 刚放进来的相片：先闪一下，相纸从上往下吐出来，画面慢慢显影。只对这次新放的那张播放。
 const freshPhotos = new Set();
 function playFresh(target) {
-  const rect = target.getBoundingClientRect();
-  const flash = document.createElement('div');
-  flash.className = 'shutter-flash';
-  flash.style.left = `${rect.left + rect.width / 2}px`;
-  flash.style.top = `${rect.top + rect.height / 2}px`;
-  document.body.append(flash);
-  setTimeout(() => flash.remove(), 420);
-  // 动画直接播在元素上、播完不留任何样式，不影响之后的拖动与命中。
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const face = target.querySelector('.photo-card-face');
   const picture = target.querySelector('.photo-image');
-  // 吐出来的是一张盖在上面、不接收鼠标的白相纸；真实相片只做透明度变化。
-  // 这样相片本身的位置和可点区域从头到尾不变，放进来后马上去拖、去写备注都不受影响。
-  if (face) {
-    const sheet = document.createElement('div');
-    sheet.className = 'eject-sheet';
-    target.append(sheet);
-    const slide = sheet.animate([
-      { translate: '0 -58%', clipPath: 'inset(58% -12px -12px -12px)', opacity: 1 },
-      { translate: '0 0', clipPath: 'inset(-12px)', opacity: 1, offset: 0.72 },
-      { translate: '0 0', clipPath: 'inset(-12px)', opacity: 0 },
-    ], { duration: 860, delay: 120, easing: 'cubic-bezier(.2, .9, .3, 1.12)', fill: 'both' });
-    slide.finished.then(() => sheet.remove(), () => sheet.remove());
-    face.animate([{ opacity: 0 }, { opacity: 0, offset: 0.7 }, { opacity: 1 }], { duration: 980, easing: 'linear', fill: 'backwards' });
-  }
-  picture?.animate([
-    { filter: 'brightness(1.9) contrast(.2) saturate(0) sepia(.6)' },
-    { filter: 'brightness(1.4) contrast(.55) saturate(.3) sepia(.35)', offset: 0.4 },
-    { filter: 'saturate(.93) contrast(.97)' },
-  ], { duration: 2500, delay: 200, easing: 'ease-out', fill: 'backwards' });
+  // 先把新相片轻轻移到视野中间，再让它吐出来；否则相片落在边上时只看得到一半。
+  const frames = [viewport, target.closest('.note-scroll')].filter(Boolean).map(element => element.getBoundingClientRect());
+  const rect = target.getBoundingClientRect();
+  const inView = frames.every(frame => rect.top >= frame.top + 4 && rect.bottom <= frame.bottom - 4);
+  if (!inView) target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+  if (calm) return;
+  // 等它滚到位的这一小会儿先不露出相片，免得先看到成品再看到吐出。
+  if (face) face.style.opacity = '0';
+  setTimeout(() => {
+    if (face) face.style.opacity = '';
+    if (!target.isConnected) return;
+    const box = target.getBoundingClientRect();
+    const flash = document.createElement('div');
+    flash.className = 'shutter-flash';
+    flash.style.left = `${box.left + box.width / 2}px`;
+    flash.style.top = `${box.top + box.height / 2}px`;
+    document.body.append(flash);
+    setTimeout(() => flash.remove(), 420);
+    // 吐出来的是一张盖在上面、不接收鼠标的白相纸；真实相片只做透明度变化。
+    // 这样相片本身的位置和可点区域从头到尾不变，放进来后马上去拖、去写备注都不受影响。
+    if (face) {
+      const sheet = document.createElement('div');
+      sheet.className = 'eject-sheet';
+      target.append(sheet);
+      const slide = sheet.animate([
+        { translate: '0 -58%', clipPath: 'inset(58% -12px -12px -12px)', opacity: 1 },
+        { translate: '0 0', clipPath: 'inset(-12px)', opacity: 1, offset: 0.72 },
+        { translate: '0 0', clipPath: 'inset(-12px)', opacity: 0 },
+      ], { duration: 860, delay: 120, easing: 'cubic-bezier(.2, .9, .3, 1.12)', fill: 'both' });
+      slide.finished.then(() => sheet.remove(), () => sheet.remove());
+      face.animate([{ opacity: 0 }, { opacity: 0, offset: 0.7 }, { opacity: 1 }], { duration: 980, easing: 'linear', fill: 'backwards' });
+    }
+    picture?.animate([
+      { filter: 'brightness(1.9) contrast(.2) saturate(0) sepia(.6)' },
+      { filter: 'brightness(1.4) contrast(.55) saturate(.3) sepia(.35)', offset: 0.4 },
+      { filter: 'saturate(.93) contrast(.97)' },
+    ], { duration: 2500, delay: 200, easing: 'ease-out', fill: 'backwards' });
+  }, inView ? 0 : 420);
 }
 async function addIndependentPhoto(files, point) {
   for (const file of files) {
@@ -1440,39 +1479,80 @@ function syncKit(next) {
   document.getElementById('kitPad').style.setProperty('--kit-paper', kitPaper);
   document.getElementById('kitTape').style.setProperty('--kit-tape', kitTape);
 }
+// 抽出的手感和从小熊手里拉纸一致：先绷紧（纸还小、被拉长，文具被扯歪），拖过一段「啵」地脱手，再展开。
+let kitFeel = { popDistance: 72, tensionFollow: 0.38, tensionStretch: 0.55, lean: 7, stretch: 0.07, popMs: 520 };
 function kitSource(button, { ghostClass, paper, drop }) {
   let pull = null;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const end = (event, cancelled) => {
     if (!pull || event.pointerId !== pull.pointer) return;
     const current = pull; pull = null;
     try { button.releasePointerCapture(current.pointer); } catch { /* 已释放 */ }
     current.ghost?.remove();
-    if (cancelled || !current.ghost) return;
+    button.style.transform = '';
+    // 没扯到「啵」就松手：算没拿，文具弹回去。
+    if (!current.popped) { if (current.ghost) bounce(0); return; }
+    if (cancelled) return;
     const inside = event.clientX >= 0 && event.clientY >= 0 && event.clientX < innerWidth && event.clientY < innerHeight;
     if (inside) drop({ clientX: event.clientX, clientY: event.clientY });
   };
+  function bounce(side) {
+    if (calm) return;
+    const { lean, stretch, popMs } = kitFeel;
+    button.animate([
+      { transform: button.style.transform || 'none' },
+      { transform: `rotate(${-lean * 1.4 * side}deg) scale(${1 - stretch * 1.6}, ${1 + stretch * 1.4})`, offset: 0.22 },
+      { transform: `rotate(${lean * 0.7 * side}deg) scale(${1 + stretch}, ${1 - stretch * 0.8})`, offset: 0.48 },
+      { transform: `rotate(${-lean * 0.25 * side}deg) scale(${1 - stretch * 0.4}, ${1 + stretch * 0.4})`, offset: 0.74 },
+      { transform: 'none' },
+    ], { duration: popMs, easing: 'ease-out' });
+  }
   button.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     event.preventDefault(); event.stopPropagation();
-    pull = { pointer: event.pointerId, x: event.clientX, y: event.clientY, ghost: null, last: event.clientX };
+    const box = button.getBoundingClientRect();
+    pull = { pointer: event.pointerId, x: event.clientX, y: event.clientY, cx: box.left + box.width / 2, cy: box.top + box.height / 2, ghost: null, popped: false, last: event.clientX };
     button.setPointerCapture(event.pointerId);
+    api.feel?.().then(next => {
+      if (next?.pull && next?.bear) kitFeel = { ...next.pull, lean: next.bear.lean, stretch: next.bear.stretch, popMs: next.bear.popMs };
+    }, () => {});
   });
   button.addEventListener('pointermove', event => {
     if (!pull || event.pointerId !== pull.pointer) return;
+    const dx = event.clientX - pull.x, dy = event.clientY - pull.y;
+    const dist = Math.hypot(dx, dy);
     if (!pull.ghost) {
-      if (Math.hypot(event.clientX - pull.x, event.clientY - pull.y) < 6) return;
+      if (dist < 6) return;
       const ghost = document.createElement('div');
       ghost.className = `kit-ghost ${ghostClass}`;
       ghost.style.setProperty('--paper', paper());
       document.body.append(ghost);
       pull.ghost = ghost;
-      requestAnimationFrame(() => ghost.classList.add('is-out'));
     }
-    // 纸跟着光标走，倾斜随左右移动的快慢。
+    const ghost = pull.ghost;
+    if (!pull.popped && dist < kitFeel.popDistance && !calm) {
+      // 绷紧：纸还卡在文具上，只跟一部分，被朝光标方向拉长；文具也被扯歪。
+      const t = dist / kitFeel.popDistance;
+      const dir = Math.atan2(dy, dx);
+      ghost.style.translate = `${pull.cx + dx * kitFeel.tensionFollow - 20}px ${pull.cy + dy * kitFeel.tensionFollow - 14}px`;
+      ghost.style.transform = `rotate(${dir}rad) scale(${1 + kitFeel.tensionStretch * t}, ${1 - 0.3 * kitFeel.tensionStretch * t}) rotate(${-dir}rad)`;
+      const ux = dx / (dist || 1), uy = dy / (dist || 1);
+      button.style.transform = `rotate(${kitFeel.lean * 1.6 * t * ux}deg) scale(${1 + kitFeel.stretch * 1.5 * t * Math.abs(ux)}, ${1 + kitFeel.stretch * 1.5 * t * Math.abs(uy)})`;
+      return;
+    }
+    if (!pull.popped) {
+      // 啵：脱手。纸弹开长大，文具向反方向弹回晃两下。
+      pull.popped = true;
+      ghost.style.transform = '';
+      ghost.classList.add('is-out');
+      bounce(dx >= 0 ? 1 : -1);
+      button.style.transform = '';
+    }
+    // 展开后完全跟手，倾斜随左右移动的快慢。
     const tilt = Math.max(-7, Math.min(7, (event.clientX - pull.last) * 0.9));
     pull.last = event.clientX;
-    pull.ghost.style.translate = `${event.clientX - 20}px ${event.clientY - 14}px`;
-    pull.ghost.style.rotate = `${tilt}deg`;
+    ghost.style.translate = `${event.clientX - 20}px ${event.clientY - 14}px`;
+    ghost.style.rotate = `${tilt}deg`;
   });
   button.addEventListener('pointerup', event => end(event, false));
   button.addEventListener('pointercancel', event => end(event, true));
