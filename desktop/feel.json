@@ -1,0 +1,43 @@
+{
+  "pull": {
+    "popDistance": 72,
+    "tensionFollow": 0.38,
+    "tensionStretch": 0.55,
+    "popKick": 0.16,
+    "unfoldStiffness": 150,
+    "unfoldDamping": 21,
+    "followStiffness": 420,
+    "followDamping": 30,
+    "tiltPerSpeed": 0.012,
+    "maxTilt": 7,
+    "tiltStiffness": 180,
+    "tiltDamping": 15,
+    "liftShadow": 1,
+    "settleStiffness": 300,
+    "settleDamping": 17,
+    "settleMaxMs": 520,
+    "handoffMs": 70,
+    "cancelMs": 180
+  },
+  "bear": {
+    "lean": 7,
+    "stretch": 0.07,
+    "popMs": 520,
+    "gulpMs": 460,
+    "gulpSquash": 0.14
+  },
+  "recycle": {
+    "liftMs": 90,
+    "flyMinMs": 340,
+    "flyMaxMs": 620,
+    "flyMsPerPx": 0.28,
+    "arc": 0.28,
+    "endScale": 0.1,
+    "spin": -16
+  },
+  "tear": {
+    "ms": 460,
+    "undoMs": 6000,
+    "scraps": 7
+  }
+}

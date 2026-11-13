@@ -1,0 +1,202 @@
+// 动画层页面：画跟手的纸（拉出）和飞回小熊的纸（回收）。坐标都是本窗口内的像素。
+const paper = document.getElementById('paper');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let run = null;            // 拉出
+const flights = new Map(); // 回收：id -> 状态
+let frame = 0;
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+/** 半隐式欧拉弹簧：返回新的 [位置, 速度]。 */
+function spring(x, v, target, stiffness, damping, dt) {
+  const a = stiffness * (target - x) - damping * v;
+  v += a * dt;
+  return [x + v * dt, v];
+}
+
+function drawPull(s) {
+  const w = lerp(s.from.width, s.size.width, s.grow);
+  const h = lerp(s.from.height, s.size.height, s.grow);
+  // 抓点随纸一起长大：小纸时抓在中心，长成后抓在左上角附近。
+  const gx = lerp(s.from.width / 2, s.grab.x, s.grow);
+  const gy = lerp(s.from.height / 2, s.grab.y, s.grow);
+  paper.style.width = `${w}px`;
+  paper.style.height = `${h}px`;
+  paper.style.transformOrigin = `${gx}px ${gy}px`;
+  // 先沿拖动方向拉长，再整体倾斜；pulse 是「啵」那一下的放大回落。
+  paper.style.transform = `translate(${s.x - gx}px, ${s.y - gy}px) rotate(${s.dir}rad) scale(${s.sx * s.pulse}, ${s.sy * s.pulse}) rotate(${-s.dir}rad) rotate(${s.tilt}deg)`;
+  paper.style.setProperty('--small', String(1 - clamp(s.grow * 2.2, 0, 1)));
+  paper.style.setProperty('--lift', String(s.lift));
+  paper.style.setProperty('--shadow', String(s.shadow));
+  paper.style.setProperty('--alpha', String(s.alpha));
+}
+
+function stepPull(s, now, dt) {
+  const f = s.feel;
+  if (s.phase === 'tension') {
+    // 第一拍：纸卡在熊手里，只跟一部分，被朝光标方向拉长；纸不长大。
+    const dx = s.cursor.x - s.origin.x;
+    const dy = s.cursor.y - s.origin.y;
+    const dist = Math.hypot(dx, dy);
+    const t = clamp(dist / f.popDistance, 0, 1);
+    if (dist > 2) s.dir = Math.atan2(dy, dx);
+    [s.x, s.vx] = spring(s.x, s.vx, s.origin.x + dx * f.tensionFollow, 600, 40, dt);
+    [s.y, s.vy] = spring(s.y, s.vy, s.origin.y + dy * f.tensionFollow, 600, 40, dt);
+    s.sx = 1 + f.tensionStretch * t;
+    s.sy = 1 - 0.3 * f.tensionStretch * t;
+    if (dist >= f.popDistance) {
+      // 第二拍：啵。脱手，给一个放大的冲量。
+      s.phase = 'follow';
+      s.vp = f.popKick * 34;
+    }
+  } else if (s.phase === 'follow') {
+    // 第三拍：脱手后按时间展开，同时完全跟手。
+    [s.x, s.vx] = spring(s.x, s.vx, s.cursor.x, f.followStiffness, f.followDamping, dt);
+    [s.y, s.vy] = spring(s.y, s.vy, s.cursor.y, f.followStiffness, f.followDamping, dt);
+    [s.grow, s.vg] = spring(s.grow, s.vg, 1, f.unfoldStiffness, f.unfoldDamping, dt);
+    s.grow = clamp(s.grow, 0, 1);
+    const want = clamp(s.vx * f.tiltPerSpeed, -f.maxTilt, f.maxTilt);
+    [s.tilt, s.vt] = spring(s.tilt, s.vt, want, f.tiltStiffness, f.tiltDamping, dt);
+    s.lift = f.liftShadow * s.grow;
+  } else if (s.phase === 'settle') {
+    const tx = s.rect.x + s.grab.x;
+    const ty = s.rect.y + s.grab.y;
+    [s.x, s.vx] = spring(s.x, s.vx, tx, f.settleStiffness, f.settleDamping * 1.6, dt);
+    [s.y, s.vy] = spring(s.y, s.vy, ty, f.settleStiffness, f.settleDamping * 1.6, dt);
+    [s.tilt, s.vt] = spring(s.tilt, s.vt, 0, f.settleStiffness, f.settleDamping, dt);
+    [s.grow, s.vg] = spring(s.grow, s.vg, 1, f.settleStiffness, f.settleDamping * 1.8, dt);
+    s.grow = clamp(s.grow, 0, 1);
+    // 纸落到桌面：影子收掉，和真实浮窗一致。
+    s.lift = Math.max(0, s.lift - dt * 5 * f.liftShadow);
+    s.shadow = Math.max(0, s.shadow - dt * 5);
+    const still = Math.abs(tx - s.x) < 0.4 && Math.abs(ty - s.y) < 0.4 && Math.abs(s.tilt) < 0.15 &&
+      Math.abs(s.vt) < 2 && s.grow > 0.995 && s.lift === 0 && Math.abs(s.pulse - 1) < 0.004 && Math.abs(s.sx - 1) < 0.004;
+    if (still || now - s.settleStart > f.settleMaxMs) {
+      Object.assign(s, { x: tx, y: ty, tilt: 0, grow: 1, lift: 0, shadow: 0, pulse: 1, sx: 1, sy: 1, phase: 'held' });
+      drawPull(s);
+      window.fx.settled();
+      return false;
+    }
+  } else if (s.phase === 'cancel') {
+    const t = clamp((now - s.cancelStart) / f.cancelMs, 0, 1);
+    s.alpha = 1 - t;
+    s.pulse = lerp(1, 0.6, t);
+    if (t >= 1) { run = null; paper.hidden = true; return false; }
+  } else return false;
+
+  if (s.phase !== 'tension' && s.phase !== 'cancel') {
+    // 拉长与放大都弹回 1；阻尼偏小，所以会有一下压扁再回正。
+    [s.sx, s.vsx] = spring(s.sx, s.vsx, 1, 520, 20, dt);
+    [s.sy, s.vsy] = spring(s.sy, s.vsy, 1, 520, 20, dt);
+    [s.pulse, s.vp] = spring(s.pulse, s.vp, 1, 330, 15, dt);
+  }
+  drawPull(s);
+  return true;
+}
+
+function stepFlight(s, now) {
+  const f = s.feel;
+  const age = now - s.start;
+  if (!s.shown) { s.shown = true; window.fx.flight(s.id, 'shown'); }
+  let x = s.c.x, y = s.c.y, scale = 1, squeeze = 1, turn = 0, alpha = 1, lift = 0;
+  if (age < f.liftMs) {
+    // 先抬起一点。
+    const t = smooth(0, 1, age / f.liftMs);
+    scale = 1 + 0.04 * t; lift = t; turn = f.spin * 0.12 * t;
+  } else {
+    const u = clamp((age - f.liftMs) / s.duration, 0, 1);
+    const e = u ** 2.3; // 起步慢，越靠近小熊越快
+    const a = (1 - e) * (1 - e), b = 2 * (1 - e) * e, c = e * e;
+    x = a * s.c.x + b * s.mid.x + c * s.to.x;
+    y = a * s.c.y + b * s.mid.y + c * s.to.y;
+    scale = lerp(1.04, f.endScale, e ** 0.8);
+    squeeze = 1 - 0.45 * smooth(0.72, 1, u); // 快到时变窄，钻进去
+    turn = lerp(f.spin * 0.12, f.spin, e);
+    alpha = 1 - smooth(0.9, 1, u);
+    lift = 1 - e;
+    if (!s.arrived && u >= 0.86) { s.arrived = true; window.fx.flight(s.id, 'arrived'); }
+    if (u >= 1) {
+      s.node.remove(); flights.delete(s.id);
+      window.fx.flight(s.id, 'done');
+      return;
+    }
+  }
+  s.node.style.transform = `translate(${x - s.w / 2}px, ${y - s.h / 2}px) rotate(${turn}deg) scale(${scale * squeeze}, ${scale})`;
+  s.node.style.setProperty('--lift', String(lift));
+  s.node.style.setProperty('--alpha', String(alpha));
+}
+
+function tick(now) {
+  frame = 0;
+  let busy = false;
+  if (run) {
+    const dt = Math.min(0.032, (now - run.last) / 1000 || 0.016);
+    run.last = now;
+    busy = stepPull(run, now, dt) || busy;
+  }
+  for (const flight of [...flights.values()]) stepFlight(flight, now);
+  if (busy || flights.size) frame = requestAnimationFrame(tick);
+}
+function wake() { if (!frame) frame = requestAnimationFrame(tick); }
+
+window.fx.onPullStart(data => {
+  const cx = data.from.x + data.from.width / 2;
+  const cy = data.from.y + data.from.height / 2;
+  const tilt = Number.isFinite(data.from.tilt) ? data.from.tilt : 0;
+  run = {
+    phase: 'tension', feel: data.feel, from: data.from, size: data.size, grab: data.grab,
+    origin: { x: cx, y: cy }, cursor: data.cursor,
+    x: cx, y: cy, vx: 0, vy: 0, tilt, vt: 0, grow: 0, vg: 0,
+    dir: 0, sx: 1, sy: 1, vsx: 0, vsy: 0, pulse: 1, vp: 0,
+    lift: 0, shadow: 1, alpha: 1, last: performance.now(),
+  };
+  if (reduced) Object.assign(run.feel, { maxTilt: 0, tensionStretch: 0, popKick: 0, followStiffness: 4000, followDamping: 130 });
+  paper.style.setProperty('--paper', data.color);
+  paper.hidden = false;
+  drawPull(run);
+  wake();
+});
+window.fx.onCursor(point => { if (run && (run.phase === 'tension' || run.phase === 'follow')) run.cursor = point; });
+// 动画层换了范围：把已有坐标一起平移，纸在屏幕上的位置不变。
+window.fx.onShift(({ dx, dy }) => {
+  if (run) {
+    for (const point of [run.origin, run.cursor, run]) { point.x += dx; point.y += dy; }
+    if (run.rect) { run.rect.x += dx; run.rect.y += dy; }
+  }
+  for (const flight of flights.values()) {
+    for (const point of [flight.c, flight.mid, flight.to]) { point.x += dx; point.y += dy; }
+  }
+});
+window.fx.onPullRelease(rect => {
+  if (!run) { window.fx.settled(); return; }
+  Object.assign(run, { phase: 'settle', rect, settleStart: performance.now(), last: performance.now() });
+  wake();
+});
+window.fx.onPullClear(() => { run = null; paper.hidden = true; });
+window.fx.onPullCancel(() => {
+  if (!run) return;
+  Object.assign(run, { phase: 'cancel', cancelStart: performance.now(), last: performance.now() });
+  wake();
+});
+
+window.fx.onFly(data => {
+  const node = document.createElement('div');
+  node.className = 'flyer';
+  node.style.width = `${data.rect.width}px`;
+  node.style.height = `${data.rect.height}px`;
+  node.style.setProperty('--paper', data.color || '#fff0ad');
+  if (typeof data.image === 'string' && data.image.startsWith('data:image/')) node.style.backgroundImage = `url("${data.image}")`;
+  const c = { x: data.rect.x + data.rect.width / 2, y: data.rect.y + data.rect.height / 2 };
+  const dist = Math.hypot(data.to.x - c.x, data.to.y - c.y);
+  const f = data.feel;
+  // 弧线的顶点：两点中间再往上抬一段。
+  const mid = { x: (c.x + data.to.x) / 2, y: Math.min(c.y, data.to.y) - clamp(dist * f.arc, 30, 240) };
+  const duration = reduced ? 160 : clamp(f.flyMinMs + dist * f.flyMsPerPx, f.flyMinMs, f.flyMaxMs);
+  const state = { id: data.id, feel: reduced ? { ...f, liftMs: 0 } : f, node, c, mid, to: data.to, w: data.rect.width, h: data.rect.height, duration, start: performance.now(), shown: false, arrived: false };
+  node.style.transform = `translate(${data.rect.x}px, ${data.rect.y}px)`;
+  document.body.append(node);
+  flights.set(data.id, state);
+  wake();
+});

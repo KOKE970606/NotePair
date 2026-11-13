@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createStickyPrototype, cleanItem, fitPosition, COLORS } = require('./sticky-prototype.cjs');
 
-function setup(t, backend) {
+function setup(t, backend, extra = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-m1-'));
   let date = new Date(2026, 10, 9, 23, 59);
   const windows = [];
@@ -14,6 +14,7 @@ function setup(t, backend) {
     constructor(options) {
       super(); this.options = options; this.bounds = { x: 200, y: 100, width: options.width, height: options.height }; this.visible = false;
       this.webContents = new EventEmitter(); this.webContents.mainFrame = {}; this.webContents.send = () => {}; this.webContents.setWindowOpenHandler = () => {};
+      this.webContents.capturePage = async () => ({ toDataURL: () => 'data:image/png;base64,AA==' });
       windows.push(this);
     }
     loadFile() {} isDestroyed() { return !!this.destroyed; } show() { this.visible = true; } hide() { this.visible = false; }
@@ -26,7 +27,7 @@ function setup(t, backend) {
   let cursor = { x: 500, y: 200 };
   const controller = createStickyPrototype({ BrowserWindow: Window, ipcMain: ipc,
     screen: { getPrimaryDisplay: () => ({ workArea: area }), getDisplayNearestPoint: () => ({ workArea: area }), getDisplayMatching: () => ({ workArea: area }), getCursorScreenPoint: () => cursor },
-    root, onExit: () => {}, now: () => new Date(date), backend,
+    root, onExit: () => {}, now: () => new Date(date), backend, ...extra,
   });
   const event = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
   const get = win => handlers.get('sticky-m1:get')(event(win));
@@ -146,4 +147,84 @@ test('M1 的运行文件同时进入两条打包路径，HTML 引用文件齐全
   for (const name of expected) { assert.ok(packageFiles.includes(name), name); assert.ok(buildScript.includes(`'${name}'`), name); assert.ok(fs.existsSync(path.join(__dirname, name))); }
   const html = fs.readFileSync(path.join(__dirname, 'sticky-prototype.html'), 'utf8');
   assert.ok(html.includes('sticky-prototype.css')); assert.ok(html.includes('sticky-prototype.js'));
+});
+
+function fakeFx() {
+  const calls = []; let settle = null;
+  return {
+    calls,
+    settle(ok = true) { const done = settle; settle = null; done?.(ok); },
+    pullStart(data) { calls.push(['start', data]); return { handoffMs: 0 }; },
+    pullRelease(rect) { calls.push(['release', rect]); return new Promise(resolve => { settle = resolve; }); },
+    pullClear() { calls.push(['clear']); },
+    pullCancel() { calls.push(['cancel']); },
+  };
+}
+const tickLater = () => new Promise(resolve => setTimeout(resolve, 5));
+
+test('有动画层时：假纸先跟手，真实浮窗画好并落稳后才在同一位置亮出', async t => {
+  const fx = fakeFx();
+  const h = setup(t, undefined, { fx });
+  h.controller.show();
+  h.controller.beginPetDrag({ from: { x: 480, y: 190, width: 43, height: 43 }, color: COLORS[3] });
+  await tickLater();
+  assert.equal(fx.calls[0][0], 'start');
+  assert.equal(fx.calls[0][1].color, COLORS[3]);
+  const float = h.windows[1];
+  assert.ok(float && !float.visible, '拖动期间真实浮窗不显示');
+  assert.equal(h.get(h.windows[0]).items.at(-1).color, COLORS[3]);
+  h.cursor({ x: 900, y: 400 });
+  h.controller.finishDrag();
+  assert.deepEqual(fx.calls.at(-1), ['release', { x: 880, y: 386, width: 300, height: 270 }]);
+  float.emit('ready-to-show');
+  assert.ok(!float.visible, '假纸没落稳前不换手');
+  fx.settle();
+  await tickLater();
+  assert.ok(float.visible);
+  assert.deepEqual({ x: float.bounds.x, y: float.bounds.y }, { x: 880, y: 386 });
+  assert.deepEqual(fx.calls.at(-1), ['clear']);
+  // 换手之后可以再拉一张。
+  h.controller.beginPetDrag({ color: COLORS[1] });
+  await tickLater();
+  assert.equal(h.windows.length, 3);
+});
+
+test('有动画层时：记录没建成则假纸收回，不留浮窗', async t => {
+  const fx = fakeFx();
+  const state = { today: '2026-11-09', viewDate: '2026-11-09', historyDates: [], editable: true, items: [] };
+  const h = setup(t, { snapshot: () => state, subscribe: () => () => {}, add: async () => null, holdDay() {} }, { fx });
+  h.controller.beginPetDrag({ color: COLORS[0] });
+  await tickLater();
+  assert.deepEqual(fx.calls.at(-1), ['cancel']);
+  assert.equal(h.windows.length, 0);
+  h.controller.finishDrag();
+  assert.deepEqual(fx.calls.at(-1), ['cancel']);
+});
+
+test('有动画层和桌宠时：点回收，纸先飞回小熊，假纸画出后才关浮窗，快到时小熊被压一下', async t => {
+  const fx = fakeFx();
+  let shown, arrived; const flights = [];
+  fx.fly = data => { flights.push(data); return { shown: new Promise(r => { shown = r; }), arrived: new Promise(r => { arrived = r; }) }; };
+  const reactions = [];
+  const pet = { bounds: () => ({ x: 1700, y: 900, width: 135, height: 135 }), react: (...args) => reactions.push(args) };
+  const h = setup(t, undefined, { fx, pet });
+  h.controller.show();
+  const note = h.add({ html: '带回去' });
+  h.ipc.emit('sticky-m1:drag-start', h.event(h.windows[0]), { id: note.id, x: 20, y: 14 });
+  h.cursor({ x: 2500, y: 300 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const float = h.windows[1];
+  assert.ok(float?.visible);
+  h.ipc.emit('sticky-m1:recycle', h.event(float), note.id);
+  await tickLater();
+  assert.equal(flights.length, 1);
+  assert.equal(flights[0].color, note.color);
+  assert.deepEqual(flights[0].to, { x: 1767.5, y: 975.6 });
+  assert.ok(!float.isDestroyed(), '假纸画出前真实浮窗还在');
+  shown(); await tickLater();
+  assert.ok(float.isDestroyed());
+  assert.deepEqual(h.get(h.windows[0]).detached, []);
+  arrived(); await tickLater();
+  assert.deepEqual(reactions.at(-1), ['gulp']);
 });

@@ -206,6 +206,16 @@ async function dragBoard({ main }, page, id) {
   return () => page.eval('window.stickyM1.dragEnd()');
 }
 
+/** 像真实单击那样选中或取消选中桌宠，页面状态与主进程一起变。 */
+async function selectPet({ pet }, value) {
+  const selected = await pet.eval("document.getElementById('pet').classList.contains('is-selected')");
+  if (selected === value) return;
+  await pet.eval(`(() => {
+    document.getElementById('pet').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { button: 0 }));
+  })()`);
+}
+
 async function dragPet({ main }, page, selector) {
   const point = await page.eval(`(() => {
     const r = document.querySelector(${expr(selector)}).getBoundingClientRect();
@@ -613,15 +623,18 @@ async function verifyTown(app, board) {
       for (const bottom of [false, true]) {
         const { bounds: edge, area } = await app.main.eval(`globalThis.seg1.putPetAtEdge(${display},${bottom})`);
         assert.equal(edge.width, 180 * currentScale / 100);
-        await app.pet.eval('window.doubear.select(true)');
-        const expanded = await waitFor('屏幕边缘展开纸张提示', async () => {
-          return await app.main.eval("globalThis.seg1.visible('pet.html',true) && globalThis.seg1.bounds('pet.html',true)");
-        });
+        await selectPet(app, true);
+        const paper = await waitFor('屏幕边缘举起小纸', () => app.pet.eval(`(() => {
+          const cue = document.getElementById('noteCue');
+          if (cue.hidden) return null;
+          const r = document.getElementById('newNote').getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: innerWidth, height: innerHeight };
+        })()`));
         assert.deepEqual(await app.main.eval("globalThis.seg1.bounds('pet.html')"), edge);
-        assert.ok(expanded.x >= area.x && expanded.y >= area.y);
-        assert.ok(expanded.x + expanded.width <= area.x + area.width && expanded.y + expanded.height <= area.y + area.height);
-        await app.pet.eval('window.doubear.select(false)');
-        await waitFor('提示收起', async () => await app.main.eval("!globalThis.seg1.visible('pet.html',true)"));
+        assert.ok(edge.x >= area.x && edge.y >= area.y);
+        assert.ok(paper.left >= 0 && paper.top >= 0 && paper.right <= paper.width && paper.bottom <= paper.height, '小纸完整画在桌宠窗口内');
+        await selectPet(app, false);
+        await waitFor('小纸收起', () => app.pet.eval("document.getElementById('noteCue').hidden"));
         assert.deepEqual(await app.main.eval("globalThis.seg1.bounds('pet.html')"), edge);
       }
     }
@@ -666,10 +679,9 @@ async function verifyTown(app, board) {
   const photoId = await verifyTownPhoto(app, board, note.id);
   await verifyFloatingPhotoDeletion(app, board, note.id, photoId);
   await verifyTownBoard(app, board, note.id);
-  const cue = await target(app.port, '桌宠纸张窗口', ({ url }) => url.includes('pet.html?town=1&cue=1'));
-  await app.pet.eval('window.doubear.select(true)');
-  await waitFor('拉贴提示可操作', () => app.main.eval("globalThis.seg1.visible('pet.html',true)"));
-  const releaseCue = await dragPet(app, cue, '#newNote');
+  await selectPet(app, true);
+  await waitFor('拉贴小纸可操作', () => app.pet.eval("!document.getElementById('noteCue').hidden"));
+  const releaseCue = await dragPet(app, app.pet, '#newNote');
   await releaseCue();
   const newFloat = await target(app.port, '从独立纸张提示拉出新贴', floatTarget);
   await waitFor('新桌面贴已可写', () => newFloat.eval("document.querySelector('.editor')?.isContentEditable"));
@@ -687,7 +699,7 @@ async function verifyTown(app, board) {
     && (await targets(app.port)).every(entry => !floatTarget(entry)));
   const moved = (await noteState(board)).items.find(row => row.id === floatingId);
   assert.ok(Math.abs(moved.x - 410) <= 2 && Math.abs(moved.y - (56 + drop.scrollTop)) <= 2);
-  await waitFor('纸张提示随完成收起', () => app.main.eval("!globalThis.seg1.visible('pet.html',true)"));
+  await waitFor('小纸随完成收起', () => app.pet.eval("document.getElementById('noteCue').hidden"));
   console.log('PASS 独立纸张提示拉出新贴，拖回小镇时按松手位置回收同 ID');
 
   await board.eval("document.getElementById('townCalendar').click()");

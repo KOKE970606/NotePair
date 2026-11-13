@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { readFeel } = require('./fx-layer.cjs');
 
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 const numeric = (n, fallback, min, max) => Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -32,7 +33,8 @@ function fitPosition(point, size, area) {
   };
 }
 
-function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, onCalendar, onBoard, town = false, now = () => new Date(), backend = null }) {
+function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, onCalendar, onBoard, town = false, now = () => new Date(), backend = null, fx = null, pet = null }) {
+  // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend 存在时，内容与摆放走正式记录；窗口、手势和回收仍由这里负责。
   // 允许传函数，便于只换数据来源而不重建窗口。
   const backendAt = typeof backend === 'function' ? backend : () => backend;
@@ -53,6 +55,8 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   let saveTimer = null;
   let drag = null;
   let petCreation = null;
+  // 有动画层时，桌宠拉贴先由假纸跟手，真实浮窗在落稳后接手。
+  let pull = null;
   let lastError = '';
   let serial = items.length;
   let today = dayKey(now());
@@ -232,14 +236,14 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     const index = serial++;
     const item = cleanItem({ ...data, id: crypto.randomUUID(), day: today,
       x: data.x ?? 56 + (index % 3) * 70, y: data.y ?? 48 + (index % 4) * 55,
-      color: COLORS[Math.floor(Math.random() * COLORS.length)],
+      color: COLORS.includes(data.color) ? data.color : COLORS[Math.floor(Math.random() * COLORS.length)],
     });
     if (!item) throw new Error('这张图片暂时无法加入');
     items.push(item);
     changed();
     return item;
   }
-  function detach(item, point, { focus = true } = {}) {
+  function detach(item, point, { focus = true, held = null } = {}) {
     const id = item.id;
     if (floats.has(id)) return floats.get(id);
     const current = itemOf(id) || item;
@@ -251,6 +255,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     win.loadFile(path.join(__dirname, 'sticky-prototype.html'), { query: { note: id } });
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
+      if (held && pull === held) { held.ready = true; handoff(held); return; }
       if (!drag) { win.show(); win.focus(); win.webContents.send('sticky-m1:focus', id); }
       else win.showInactive();
     });
@@ -260,7 +265,26 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     broadcast();
     return win;
   }
-  function recycle(id, placement) {
+  /** 关掉一张桌面贴。fly 为真且有动画层和桌宠时，纸先飞回小熊。 */
+  function closeFloat(win, id, fly) {
+    const home = fly && fx ? pet?.bounds?.() : null;
+    if (!home || win.isDestroyed() || !win.isVisible()) { if (!win.isDestroyed()) win.destroy(); return; }
+    if (win.flyingHome) return;
+    win.flyingHome = true;
+    const rect = win.getBounds();
+    const color = itemOf(id)?.color;
+    const to = { x: home.x + home.width * 0.5, y: home.y + home.height * 0.56 };
+    void win.webContents.capturePage().then(image => image.toDataURL(), () => '').then(image => {
+      const flight = fx.fly({ rect, to, color, image });
+      void flight.shown.then(() => { if (!win.isDestroyed()) win.destroy(); });
+      void flight.arrived.then(() => pet?.react?.('gulp'));
+    });
+  }
+  function overPet(point) {
+    const b = pet?.bounds?.();
+    return !!b && point.x >= b.x && point.y >= b.y && point.x < b.x + b.width && point.y < b.y + b.height;
+  }
+  function recycle(id, placement, { fly = false } = {}) {
     const win = floats.get(id);
     if (!win) return { ok: true };
     if (drag?.id === id) finishDrag();
@@ -274,16 +298,16 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
             if (saved.ok) result = await store.flush();
           }
           if (!win.isDestroyed()) {
-            if (result.ok) win.destroy();
+            if (result.ok) closeFloat(win, id, fly);
             else { win.show(); broadcast(); }
           }
         }
         return result;
       });
     }
-    floats.delete(id);
     composing.delete(id);
-    if (!win.isDestroyed()) win.destroy();
+    if (fly && fx && pet?.bounds?.() && !win.isDestroyed() && win.isVisible()) closeFloat(win, id, true);
+    else { floats.delete(id); if (!win.isDestroyed()) win.destroy(); }
     persist();
     broadcast();
     return { ok: true };
@@ -298,14 +322,22 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     return { x: x + v.scrollLeft, y: y + v.scrollTop };
   }
   function finishDrag(dropped = false) {
+    if (pull && !pull.rect) releasePull(pull);
     if (petCreation) petCreation.release = screen.getCursorScreenPoint();
     if (!drag) return;
     const current = drag;
     drag = null;
     clearInterval(current.timer);
     clearTimeout(current.timeout);
+    if (current.overPet) pet?.react?.('expect', false);
     const win = floats.get(current.id);
     if (win && !win.isDestroyed()) {
+      // 把桌面贴拖到小熊身上松手：收回小熊。
+      if (dropped && overPet(screen.getCursorScreenPoint())) {
+        storeNow()?.holdDay?.('sticky-drag', false);
+        void recycle(current.id, undefined, { fly: true });
+        return;
+      }
       const point = town && dropped ? boardPoint(screen.getCursorScreenPoint()) : null;
       if (point) {
         storeNow()?.holdDay?.('sticky-drag', false);
@@ -341,12 +373,79 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
       }
       const win = floats.get(id);
       if (win && !win.isDestroyed()) win.setPosition(Math.round(cursor.x - offset.x), Math.round(cursor.y - offset.y));
+      // 桌面贴拖到小熊上方时，小熊先做出要接的样子。
+      const hovering = !!win && overPet(cursor);
+      if (hovering !== !!drag.overPet) { drag.overPet = hovering; pet?.react?.('expect', hovering); }
     }, 16);
     // Lost pointer capture/renderer failure cannot leave a forever-moving window.
     drag.timeout = setTimeout(() => finishDrag(), 60_000);
   }
-  function beginPetDrag() {
-    if (petCreation) return;
+  const PULL_GRAB = { x: 20, y: 14 };
+  const PULL_SIZE = { width: 300, height: 270 };
+  function endPull(state) {
+    if (pull !== state) return false;
+    pull = null;
+    clearTimeout(state.timeout);
+    storeNow()?.holdDay?.('sticky-drag', false);
+    return true;
+  }
+  function failPull(state) {
+    if (!endPull(state)) return;
+    fx.pullCancel();
+    // 记录已经建成时照旧亮出浮窗，不让一张贴停在看不见的窗口里。
+    if (state.win && !state.win.isDestroyed()) { state.win.show(); state.win.focus(); }
+    broadcast();
+  }
+  /** 假纸落稳、真实浮窗也画好了，才在同一位置换手。 */
+  function handoff(state) {
+    if (pull !== state || !state.settled || !state.ready || !state.win || state.win.isDestroyed()) return;
+    endPull(state);
+    state.win.setPosition(state.rect.x, state.rect.y);
+    state.win.show(); state.win.focus();
+    state.win.webContents.send('sticky-m1:focus', state.item.id);
+    setTimeout(() => fx.pullClear(), state.handoffMs);
+    broadcast();
+  }
+  function releasePull(state) {
+    const cursor = screen.getCursorScreenPoint();
+    const area = screen.getDisplayNearestPoint(cursor).workArea;
+    const size = { width: Math.min(PULL_SIZE.width, area.width), height: Math.min(PULL_SIZE.height, area.height) };
+    state.rect = { ...fitPosition({ x: cursor.x - PULL_GRAB.x, y: cursor.y - PULL_GRAB.y }, size, area), ...size };
+    clearTimeout(state.timeout);
+    state.timeout = setTimeout(() => failPull(state), 8000);
+    void fx.pullRelease(state.rect).then(() => { state.settled = true; handoff(state); });
+  }
+  function beginPull({ from, color } = {}) {
+    const cursor = screen.getCursorScreenPoint();
+    const state = { item: null, win: null, rect: null, ready: false, settled: false, handoffMs: 70, timeout: null };
+    pull = state;
+    const paper = COLORS.includes(color) ? color : COLORS[Math.floor(Math.random() * COLORS.length)];
+    const start = from && ['x', 'y', 'width', 'height'].every(key => Number.isFinite(from[key])) && from.width > 0 && from.width < 200 && from.height > 0 && from.height < 200
+      ? { x: from.x, y: from.y, width: from.width, height: from.height, tilt: Number.isFinite(from.tilt) ? Math.max(-45, Math.min(45, from.tilt)) : 0 }
+      : { x: cursor.x - 21, y: cursor.y - 21, width: 43, height: 43, tilt: 0 };
+    storeNow()?.holdDay?.('sticky-drag', true);
+    state.handoffMs = fx.pullStart({ from: start, color: paper, size: PULL_SIZE, grab: PULL_GRAB })?.handoffMs ?? 70;
+    // 松手事件丢失时不让假纸永远跟着光标。
+    state.timeout = setTimeout(() => { if (pull === state && !state.rect) releasePull(state); }, 60_000);
+    void (async () => {
+      const store = storeNow();
+      if (store) {
+        subscribeTo(store);
+        // 桌宠可以在主窗口从未打开时直接拉贴。
+        if (!store.snapshot().editable) await store.start();
+        if (pull !== state) return;
+      }
+      const item = await add({ color: paper, ...PULL_SIZE });
+      if (pull !== state) return;
+      if (!item) { failPull(state); return; }
+      state.item = item;
+      const at = state.rect || { x: cursor.x - PULL_GRAB.x, y: cursor.y - PULL_GRAB.y };
+      state.win = detach(item, at, { focus: false, held: state });
+    })().catch(error => { console.error('便利贴未能创建', error.message); failPull(state); });
+  }
+  function beginPetDrag(hint) {
+    if (petCreation || pull) return;
+    if (fx) { beginPull(hint); return; }
     const store = storeNow();
     if (store) {
       subscribeTo(store);
@@ -375,6 +474,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     detach(item, { x: cursor.x - 20, y: cursor.y - 14 }, { focus: false });
   }
   function stop() {
+    if (pull) failPull(pull);
     petCreation = null;
     subscribeTo(null);
     finishDrag();
@@ -445,8 +545,9 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (board && ownWindow(event) === board && snapshot().editable) storeNow()?.restorePhoto(id);
   });
   ipcMain.on('sticky-m1:recycle', (event, id) => {
-    if (floats.has(id) && ownWindow(event) === floats.get(id)) recycle(id);
+    if (floats.has(id) && ownWindow(event) === floats.get(id)) recycle(id, undefined, { fly: true });
   });
+  ipcMain.handle('sticky-m1:feel', event => (ownWindow(event) ? readFeel() : null));
   ipcMain.on('sticky-m1:reveal', (event, id) => {
     if (!board || ownWindow(event) !== board) return;
     const win = floats.get(id);

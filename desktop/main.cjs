@@ -6,7 +6,8 @@ const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
 const { normalizeSize, nextSize, sizePx, anchoredPosition } = require('./pet-size.cjs');
 const { workspaceOptions, registerWorkspaceControls, workspaceErrorPage } = require('./workspace-window.cjs');
-const { createStickyPrototype } = require('./sticky-prototype.cjs');
+const { createStickyPrototype, COLORS: NOTE_COLORS } = require('./sticky-prototype.cjs');
+const { createFxLayer, readFeel } = require('./fx-layer.cjs');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 const { createNotesDesktop } = require('./notes-m2.cjs');
 const {
@@ -74,7 +75,6 @@ async function sessionFetch(url, init = {}) {
   return fetch(url, { ...init, headers, redirect: 'manual' });
 }
 let petWin = null;
-let petCueWin = null;
 let workWin = null;
 let calendarWin = null;
 let calendarOpenedAt = 0;
@@ -87,6 +87,9 @@ let petDrag = null;
 let petExpanded = false;
 let petCueSide = 'left';
 let stickyPrototype = null;
+let fxLayer = null;
+// 桌宠旁的小纸先亮出下一张贴的颜色，拉出来的就是这一张。
+let nextNoteColor = NOTE_COLORS[0];
 let notesDesktop = null;
 let townLogin = false;
 let townAccountPending = false;
@@ -173,21 +176,9 @@ function createPet() {
   petWin.once('ready-to-show', () => petWin.show());
   petWin.on('closed', () => {
     petWin = null;
-    if (petCueWin && !petCueWin.isDestroyed()) petCueWin.destroy();
   });
-  if (unifiedTown) {
-    petCueWin = new BrowserWindow({
-      width: 94, height: 66, frame: false, transparent: true, resizable: false,
-      focusable: false, skipTaskbar: true, hasShadow: false, show: false,
-      title: '便利贴', webPreferences: {
-        preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false,
-      },
-    });
-    petCueWin.setAlwaysOnTop(true, 'floating');
-    petCueWin.loadFile(path.join(__dirname, 'pet.html'), { query: { town: '1', cue: '1' } });
-    petCueWin.on('closed', () => { petCueWin = null; });
-    petWin.on('blur', () => setPetExpanded(false));
-  }
+  // 统一小镇里，小纸由熊举在手上，画在桌宠窗口内；窗口大小和位置始终不变。
+  if (unifiedTown) petWin.on('blur', () => setPetExpanded(false));
 }
 
 function calendarUrl() {
@@ -518,23 +509,21 @@ function setPetExpanded(value) {
   const old = petWin.getBounds();
   if (unifiedTown) {
     petExpanded = value;
-    if (!petCueWin || petCueWin.isDestroyed()) return;
-    if (!value) { petCueWin.hide(); return; }
-    const area = screen.getDisplayMatching(old).workArea;
-    const { width, height } = petCueWin.getBounds();
-    const left = old.x - width;
-    const x = left >= area.x ? left : Math.min(old.x + old.width, area.x + area.width - width);
-    const y = Math.max(area.y, Math.min(old.y + Math.round((old.height - height) / 2), area.y + area.height - height));
-    petCueWin.setPosition(x, y);
-    petCueWin.webContents.send('pet:cue-side', x >= old.x ? 'right' : 'left');
-    petCueWin.showInactive();
+    if (value) {
+      nextNoteColor = NOTE_COLORS[Math.floor(Math.random() * NOTE_COLORS.length)];
+      petWin.webContents.send('pet:cue-color', nextNoteColor);
+    }
     return;
   }
   const baseX = old.x + (petExpanded && petCueSide === 'left' ? old.width - petPx : 0);
   const baseY = old.y + old.height - petPx;
   const area = screen.getDisplayMatching({ x: baseX, y: baseY, width: petPx, height: petPx }).workArea;
   const cueWidth = unifiedTown ? 100 : 156;
-  if (value) petCueSide = baseX - cueWidth >= area.x ? 'left' : 'right';
+  if (value) {
+    petCueSide = baseX - cueWidth >= area.x ? 'left' : 'right';
+    nextNoteColor = NOTE_COLORS[Math.floor(Math.random() * NOTE_COLORS.length)];
+    petWin.webContents.send('pet:cue-color', nextNoteColor);
+  }
   petExpanded = value;
   const width = value ? petPx + cueWidth : petPx;
   const height = value && !unifiedTown ? Math.max(160, petPx) : petPx;
@@ -548,15 +537,13 @@ function quitApp() {
 
 ipcMain.on('pet:toggle', event => { if (fromPet(event)) showWork(); });
 ipcMain.handle('pet:mode', event => (fromPet(event) ? mode : 'diary'));
+ipcMain.handle('pet:feel', event => (fromPet(event) ? readFeel() : null));
 // 桌宠拉贴：正式模式也由已验的贴纸窗口创建正式记录。
-function fromPetCue(event) {
-  return petCueWin && !petCueWin.isDestroyed() && event.sender === petCueWin.webContents && event.senderFrame === petCueWin.webContents.mainFrame;
-}
-ipcMain.on('pet:note-start', event => {
-  if ((fromPet(event) || fromPetCue(event) && petExpanded) && (mode === 'm1' || mode === 'notes')) stickyPrototype?.beginPetDrag();
+ipcMain.on('pet:note-start', (event, from) => {
+  if (fromPet(event) && (mode === 'm1' || mode === 'notes')) stickyPrototype?.beginPetDrag({ from, color: nextNoteColor });
 });
 ipcMain.on('pet:note-end', event => {
-  if (!fromPet(event) && !fromPetCue(event)) return;
+  if (!fromPet(event)) return;
   stickyPrototype?.finishDrag();
   if (unifiedTown) {
     setPetExpanded(false);
@@ -653,6 +640,7 @@ async function shutdownAll() {
   if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
   quitSettled = true;
   stickyPrototype?.shutdown();
+  fxLayer?.destroy();
   closeCalendar();
   savePetPosition();
   return true;
@@ -703,7 +691,14 @@ app.whenReady().then(async () => {
   // 切换模式时只换数据来源，窗口、拖拽和回收不重建。
   const formalBackend = createStickyNotesAdapter({ notes: notesDesktop });
   const backend = () => (mode === 'notes' ? formalBackend : null);
+  fxLayer = createFxLayer({ BrowserWindow, ipcMain, screen });
+  fxLayer.warm();
   stickyPrototype = createStickyPrototype({
+    fx: fxLayer,
+    pet: {
+      bounds: () => (petWin && !petWin.isDestroyed() && petWin.isVisible() ? petWin.getBounds() : null),
+      react: (kind, value) => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', kind, value); },
+    },
     BrowserWindow, ipcMain, screen, root: app.getPath('userData'),
     onExit: unifiedTown ? openTownAccount : () => setMode('diary'),
     onBoard: unifiedTown ? attachCalendarHost : undefined,

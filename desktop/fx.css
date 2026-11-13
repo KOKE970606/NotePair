@@ -1,0 +1,18 @@
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; pointer-events: none; user-select: none; }
+.paper, .flyer {
+  position: absolute; left: 0; top: 0; will-change: transform;
+  background-color: var(--paper, #fff0ad);
+  box-shadow:
+    0 calc(2px + 12px * var(--lift, 0)) calc(5px + 22px * var(--lift, 0)) rgba(84, 70, 50, calc(.10 + .10 * var(--lift, 0))),
+    0 1px 2px rgba(84, 70, 50, calc(.10 * var(--shadow, 1)));
+  opacity: var(--alpha, 1);
+}
+.paper { border-radius: 3px 3px calc(4px + 5px * var(--small, 1)) 3px; }
+.paper[hidden] { display: none; }
+/* 小纸阶段沿用桌宠手里那张的折角，长大后淡出。 */
+.paper__fold {
+  position: absolute; right: 0; bottom: 0; width: 28%; height: 28%; max-width: 14px; max-height: 14px;
+  border-radius: 3px 0 9px 0; background: rgba(120, 96, 40, .16);
+  opacity: var(--small, 1);
+}
+.flyer { border-radius: 4px; background-size: 100% 100%; background-repeat: no-repeat; }

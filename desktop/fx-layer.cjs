@@ -1,0 +1,211 @@
+// 动画层：一个全屏透明、鼠标穿透的窗口，专门承接跨窗口的纸张动画。
+// 手感参数每次开始时从 feel.json 重新读取，改完不必重启。
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DEFAULT_FEEL = {
+  pull: {
+    popDistance: 72, tensionFollow: 0.38, tensionStretch: 0.55, popKick: 0.16,
+    unfoldStiffness: 150, unfoldDamping: 21, followStiffness: 420, followDamping: 30,
+    tiltPerSpeed: 0.012, maxTilt: 7, tiltStiffness: 180, tiltDamping: 15,
+    liftShadow: 1, settleStiffness: 300, settleDamping: 17, settleMaxMs: 520,
+    handoffMs: 70, cancelMs: 180,
+  },
+  bear: { lean: 7, stretch: 0.07, popMs: 520, gulpMs: 460, gulpSquash: 0.14 },
+  recycle: { liftMs: 90, flyMinMs: 340, flyMaxMs: 620, flyMsPerPx: 0.28, arc: 0.28, endScale: 0.1, spin: -16 },
+  tear: { ms: 460, undoMs: 6000, scraps: 7 },
+};
+const FEEL_FILE = path.join(__dirname, 'feel.json');
+
+function readFeel(file = FEEL_FILE) {
+  const feel = structuredClone(DEFAULT_FEEL);
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const [group, values] of Object.entries(feel)) {
+      for (const key of Object.keys(values)) {
+        if (Number.isFinite(raw?.[group]?.[key])) values[key] = raw[group][key];
+      }
+    }
+  } catch { /* 文件缺失或写坏时用默认手感 */ }
+  return feel;
+}
+
+function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE }) {
+  let win = null;
+  let loaded = false;
+  let queue = [];
+  let bounds = null;
+  let poll = null;
+  let pull = null; // { settle: resolve | null, cursor }
+  const flights = new Map(); // id -> { points, shown, arrived, timer }
+  let flightSerial = 0;
+  let hideTimer = null;
+
+  function send(channel, data) {
+    if (!win || win.isDestroyed()) return;
+    if (loaded) win.webContents.send(channel, data);
+    else queue.push([channel, data]);
+  }
+  function ensure() {
+    if (win && !win.isDestroyed()) return win;
+    loaded = false; queue = []; bounds = null;
+    win = new BrowserWindow({
+      frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+      resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      focusable: false, skipTaskbar: true, show: false, title: '豆豆熊 · 动画层',
+      // 这层从不拿焦点；不关后台降频的话动画会停在半路。
+      webPreferences: { preload: path.join(__dirname, 'fx-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    });
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setIgnoreMouseEvents(true);
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', event => event.preventDefault());
+    win.webContents.on('did-finish-load', () => {
+      loaded = true;
+      for (const [channel, data] of queue.splice(0)) win.webContents.send(channel, data);
+    });
+    win.on('closed', () => { win = null; loaded = false; });
+    win.loadFile(path.join(__dirname, 'fx.html'));
+    return win;
+  }
+  /** 动画层盖住当前所有动画要经过的屏；范围变了就整层搬过去，并让页面平移已有坐标。 */
+  function cover() {
+    const points = [...(pull ? [pull.cursor] : []), ...[...flights.values()].flatMap(flight => flight.points)];
+    if (!points.length) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const point of points) {
+      const b = screen.getDisplayNearestPoint(point).bounds;
+      x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
+      x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
+    }
+    // 少 1px，避免系统把它当成全屏程序而收起任务栏。
+    const next = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 - 1 };
+    if (bounds && next.x === bounds.x && next.y === bounds.y && next.width === bounds.width && next.height === bounds.height) return;
+    const previous = bounds;
+    bounds = next;
+    win.setBounds(next);
+    if (previous) send('fx:shift', { dx: previous.x - next.x, dy: previous.y - next.y });
+  }
+  const local = point => ({ x: point.x - bounds.x, y: point.y - bounds.y });
+  function stopPoll() { clearInterval(poll); poll = null; }
+  function settleIdle(delay = 120) {
+    clearTimeout(hideTimer);
+    if (pull || flights.size) return;
+    hideTimer = setTimeout(() => {
+      if (!pull && !flights.size && win && !win.isDestroyed()) { win.hide(); bounds = null; }
+    }, delay);
+  }
+  function wake() {
+    ensure();
+    clearTimeout(hideTimer);
+    cover();
+    if (!win.isVisible()) win.showInactive();
+  }
+
+  /** 开始拉出：纸从 from（桌宠手里小纸的屏幕矩形，可带 tilt）被扯出来，跟着光标走。 */
+  function pullStart({ from, color, size, grab }) {
+    if (pull?.settle) pull.settle(false);
+    const cursor = screen.getCursorScreenPoint();
+    pull = { settle: null, cursor };
+    wake();
+    const feel = readFeel(feelFile).pull;
+    send('fx:pull-start', {
+      feel, from: { ...from, ...local(from) }, cursor: local(cursor), color, size, grab,
+    });
+    stopPoll();
+    poll = setInterval(() => {
+      if (!pull) return;
+      pull.cursor = screen.getCursorScreenPoint();
+      cover();
+      send('fx:cursor', local(pull.cursor));
+    }, 8);
+    return feel;
+  }
+  /** 松手：纸落到 rect（真实浮窗将出现的屏幕矩形）。落稳后 resolve(true)。 */
+  function pullRelease(rect) {
+    if (!pull) return Promise.resolve(false);
+    stopPoll();
+    return new Promise(resolve => {
+      const current = pull;
+      const timer = setTimeout(() => finish(true), 1500);
+      function finish(ok) {
+        clearTimeout(timer);
+        if (current.settle !== finish) return;
+        current.settle = null;
+        resolve(ok);
+      }
+      current.settle = finish;
+      send('fx:pull-release', { ...local(rect), width: rect.width, height: rect.height });
+    });
+  }
+  /** 真实窗口已经显示在同一位置，可以撤掉假纸。 */
+  function pullClear() {
+    send('fx:pull-clear');
+    stopPoll(); pull = null;
+    settleIdle();
+  }
+  /** 没能建成：假纸缩回去淡出。 */
+  function pullCancel() {
+    if (!pull) return;
+    if (pull.settle) pull.settle(false);
+    send('fx:pull-cancel');
+    stopPoll(); pull = null;
+    settleIdle(400);
+  }
+  /**
+   * 回收：纸从 rect 抬起，沿弧线飞向 to（屏幕坐标），边飞边缩。image 是这张贴的截图。
+   * 返回 { shown, arrived }：shown 表示假纸已画出，可以关真实窗口；arrived 表示快钻进去了。
+   */
+  function fly({ rect, to, color, image }) {
+    const id = ++flightSerial;
+    const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    let shown, arrived;
+    const result = {
+      shown: new Promise(resolve => { shown = resolve; }),
+      arrived: new Promise(resolve => { arrived = resolve; }),
+    };
+    const flight = { points: [center, to], shown, arrived, timer: null };
+    flights.set(id, flight);
+    wake();
+    flight.timer = setTimeout(() => endFlight(id), 2500);
+    send('fx:fly', {
+      id, feel: readFeel(feelFile).recycle, color, image,
+      rect: { ...local(rect), width: rect.width, height: rect.height }, to: local(to),
+    });
+    return result;
+  }
+  function endFlight(id) {
+    const flight = flights.get(id);
+    if (!flight) return;
+    clearTimeout(flight.timer);
+    flights.delete(id);
+    flight.shown(); flight.arrived();
+    settleIdle();
+  }
+  const own = event => win && !win.isDestroyed() && event.sender === win.webContents;
+  function onSettled(event) { if (own(event)) pull?.settle?.(true); }
+  function onFlight(event, id, stage) {
+    if (!own(event)) return;
+    const flight = flights.get(id);
+    if (!flight) return;
+    if (stage === 'shown') flight.shown();
+    else if (stage === 'arrived') flight.arrived();
+    else if (stage === 'done') endFlight(id);
+  }
+  function destroy() {
+    stopPoll();
+    if (pull?.settle) pull.settle(false);
+    pull = null;
+    for (const id of [...flights.keys()]) endFlight(id);
+    clearTimeout(hideTimer);
+    ipcMain.removeListener('fx:settled', onSettled);
+    ipcMain.removeListener('fx:flight', onFlight);
+    if (win && !win.isDestroyed()) win.destroy();
+  }
+  ipcMain.on('fx:settled', onSettled);
+  ipcMain.on('fx:flight', onFlight);
+
+  return { warm: ensure, pullStart, pullRelease, pullClear, pullCancel, fly, destroy, getWindow: () => win };
+}
+
+module.exports = { createFxLayer, readFeel, DEFAULT_FEEL };

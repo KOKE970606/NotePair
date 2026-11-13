@@ -309,6 +309,104 @@ function beginHistoryDrag(event, id, grip) {
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(name, finish);
 }
 
+/* ---- 撕掉与撤销：不问「确定吗」，撕完留一小堆纸屑，点一下就拼回来 ---- */
+let tearFeel = { ms: 460, undoMs: 6000, scraps: 7 };
+const torn = new Map(); // id -> { node, halves, motions, pile, timer }
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function tearAway(id) {
+  const node = nodes.get(id);
+  const item = state?.items.find(row => row.id === id);
+  if (!node || !item || torn.has(id) || !state?.editable) return;
+  api.feel?.().then(next => { if (next?.tear) tearFeel = next.tear; }, () => {});
+  if (selected === id) select(null);
+  const w = node.offsetWidth, h = node.offsetHeight;
+  // 一条从上到下的锯齿撕裂线。
+  const steps = Math.max(5, Math.round(h / 34));
+  const base = w * (0.38 + Math.random() * 0.24);
+  const line = Array.from({ length: steps + 1 }, (_, i) => [
+    Math.max(8, Math.min(w - 8, base + (i % 2 ? 1 : -1) * (5 + Math.random() * 9) + (Math.random() - 0.5) * 6)), h * i / steps,
+  ]);
+  const polygon = points => `polygon(${points.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(',')})`;
+  const shapes = [[[0, 0], ...line, [0, h]], [[w, 0], ...line, [w, h]]];
+  const duration = still ? 1 : tearFeel.ms;
+  const motions = [];
+  const halves = shapes.map((shape, index) => {
+    const half = node.cloneNode(true);
+    half.classList.remove('is-selected'); half.classList.add('tear-half'); half.inert = true;
+    half.removeAttribute('data-id');
+    half.style.clipPath = polygon(shape);
+    board.append(half);
+    const side = index ? 1 : -1;
+    motions.push(half.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: `translate(${side * 5}px, 1px) rotate(${side * 1.6}deg)`, opacity: 1, offset: 0.22, easing: 'cubic-bezier(.5, 0, .9, .5)' },
+      { transform: `translate(${side * (16 + Math.random() * 10)}px, ${54 + Math.random() * 30}px) rotate(${side * (8 + Math.random() * 5)}deg)`, opacity: 0 },
+    ], { duration, fill: 'forwards' }));
+    return half;
+  });
+  node.classList.add('is-torn');
+  // 纸屑沿撕裂线掉下来，落成一小堆；这一堆就是撤销入口。
+  const pile = document.createElement('button');
+  pile.type = 'button'; pile.className = 'tear-pile'; pile.setAttribute('aria-label', item.kind === 'photo' ? '撤销删除相纸' : '撤销删除便利贴');
+  pile.style.left = `${node.offsetLeft + line[Math.floor(steps / 2)][0] - 34}px`;
+  pile.style.top = `${node.offsetTop + h - 46}px`;
+  pile.style.setProperty('--paper', item.kind === 'photo' ? '#fffdf7' : item.color);
+  for (let i = 0; i < tearFeel.scraps; i++) {
+    const scrap = document.createElement('i');
+    const size = 7 + Math.random() * 8;
+    const x = 8 + Math.random() * 44, y = 14 + Math.random() * 18, turn = Math.random() * 360;
+    scrap.style.cssText = `left:${x}px;top:${y}px;width:${size}px;height:${size * (0.6 + Math.random() * 0.5)}px;transform:rotate(${turn}deg);`;
+    scrap.style.clipPath = polygon([[0, size * 0.2], [size * 0.5, 0], [size, size * 0.3], [size * 0.8, size], [size * 0.15, size * 0.8]]);
+    pile.append(scrap);
+    motions.push(scrap.animate([
+      { transform: `translate(${(Math.random() - 0.5) * 30}px, ${-(h * (0.25 + Math.random() * 0.6))}px) rotate(${turn - 160}deg)`, opacity: 0 },
+      { opacity: 1, offset: 0.2 },
+      { transform: `rotate(${turn}deg)`, opacity: 1 },
+    ], { duration: duration * (0.75 + Math.random() * 0.4), easing: 'cubic-bezier(.4, 0, .7, 1)', fill: 'backwards' }));
+  }
+  pile.onclick = () => mendTorn(id);
+  pile.addEventListener('pointerdown', event => event.stopPropagation());
+  board.append(pile);
+  const entry = { node, halves, motions, pile, kind: item.kind, formal: !!item.formal, timer: setTimeout(() => commitTorn(id), tearFeel.undoMs) };
+  torn.set(id, entry);
+}
+/** 撤销：纸屑飞回去，两半拼合。 */
+function mendTorn(id) {
+  const entry = torn.get(id);
+  if (!entry || entry.mending) return;
+  entry.mending = true;
+  clearTimeout(entry.timer);
+  for (const motion of entry.motions) motion.reverse();
+  entry.pile.classList.add('is-leaving');
+  const done = () => {
+    if (torn.get(id) !== entry) return;
+    torn.delete(id);
+    for (const half of entry.halves) half.remove();
+    entry.pile.remove();
+    entry.node.classList.remove('is-torn');
+  };
+  Promise.allSettled(entry.motions.map(motion => motion.finished)).then(done);
+  setTimeout(done, tearFeel.ms + 400);
+}
+/** 撤销时间过了，或者窗口要收起、换日期：真正删除。 */
+function commitTorn(id, remove = true) {
+  const entry = torn.get(id);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  torn.delete(id);
+  for (const half of entry.halves) half.remove();
+  entry.pile.classList.add('is-leaving');
+  setTimeout(() => entry.pile.remove(), 260);
+  if (!remove || entry.mending) { entry.node.classList.remove('is-torn'); return; }
+  if (entry.formal && entry.kind === 'photo') {
+    lastDeletedPhoto = id;
+    document.getElementById('restorePhoto').hidden = false;
+  }
+  api.remove(id);
+}
+function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id); }
+window.addEventListener('pagehide', commitAllTorn);
+
 function confirmDeletion(label, action) {
   if (deleteConfirmation.open) return;
   confirmedAction = action;
@@ -402,7 +500,9 @@ async function addImages(files, editor, point) {
 function toolsFor(item) {
   const tools = document.createElement('div'); tools.className = 'tools';
   if (floatId) {
-    const button = document.createElement('button'); button.className = 'recycle'; button.textContent = '↙ 回收'; button.title = '收回主窗口，内容继续保留';
+    const button = document.createElement('button'); button.className = 'recycle'; button.type = 'button';
+    button.setAttribute('aria-label', '收回小熊，内容继续保留');
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.4" cy="6.6" r="3.1"/><circle cx="17.6" cy="6.6" r="3.1"/><circle cx="12" cy="13.2" r="8.1"/><ellipse class="muzzle" cx="12" cy="15.6" rx="3.3" ry="2.6"/><circle class="dot" cx="8.9" cy="12" r=".95"/><circle class="dot" cx="15.1" cy="12" r=".95"/><ellipse class="dot" cx="12" cy="14.7" rx="1.1" ry=".8"/></svg>';
     button.onclick = () => api.recycle(item.id); tools.append(button);
   } else {
     if (town && item.formal && item.kind === 'note' && !isHistory()) {
@@ -424,13 +524,7 @@ function toolsFor(item) {
     }
     const button = document.createElement('button'); button.className = 'delete'; button.textContent = '×';
     button.setAttribute('aria-label', item.kind === 'photo' ? '删除相纸' : '删除便利贴');
-    button.onclick = () => confirmDeletion(item.kind === 'photo' ? '删除这张相纸？' : '删除这张便利贴？', () => {
-      if (item.formal && item.kind === 'photo') {
-        lastDeletedPhoto = item.id;
-        document.getElementById('restorePhoto').hidden = false;
-      }
-      api.remove(item.id);
-    });
+    button.onclick = () => tearAway(item.id);
     tools.append(button);
   }
   tools.addEventListener('pointerdown', event => event.stopPropagation());
@@ -1035,6 +1129,7 @@ function render(next) {
   const previousDay = state?.today;
   const previousDate = state?.viewDate;
   const previousError = town && state?.needsLogin && state.error ? '请先登录小镇' : state?.error;
+  if (previousDate && previousDate !== next.viewDate) commitAllTorn();
   state = next;
   if (previousDate && previousDate !== next.viewDate) {
     selected = null;
@@ -1046,6 +1141,7 @@ function render(next) {
   const live = new Set(visible.map(item => item.id));
   for (const [id, node] of nodes) {
     if (live.has(id)) continue;
+    commitTorn(id, false);
     formalEditors.get(id)?.instance.dispose();
     formalEditors.get(id)?.resizeObserver.disconnect();
     formalEditors.delete(id);
@@ -1176,6 +1272,11 @@ document.addEventListener('paste', event => {
   stageImages('board', () => addIndependentPhoto(files, { x: viewport.scrollLeft + 40, y: viewport.scrollTop + 40 }));
 });
 document.addEventListener('keydown', event => {
+  // 不在输入时，Ctrl+Z 把最近撕掉的那张拼回来。
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && torn.size
+      && !event.target.closest?.('.editor, input, textarea, dialog')) {
+    event.preventDefault(); mendTorn([...torn.keys()].at(-1)); return;
+  }
   if (event.key === 'Escape') { endGesture(); select(null); document.activeElement?.blur(); document.getElementById('historyPanel').hidden = true; }
   // 整贴删除仅在框内按钮发生；Delete/Backspace 始终留给正文编辑。
 });
@@ -1183,6 +1284,7 @@ api.onState(render);
 api.onFocus(id => focusEditor(id));
 api.onNotice(announce);
 api.onFlushRequest(token => {
+  commitAllTorn();
   const ready = !pendingImages.size && ![...composingPhotoInputs].some(input => input.isConnected)
     && [...formalEditors.values()].every(({ instance }) => instance.flush());
   api.flushReady(token, ready);

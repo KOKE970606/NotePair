@@ -47,6 +47,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'dragEnd',
       'dragStart',
       'exit',
+      'feel',
       'flushReady',
       'get',
       'hide',
@@ -96,10 +97,12 @@ test('退出与自动更新都等正式窗口把内容可靠落盘', () => {
 
 test('桌宠拉贴在正式模式走正式记录，不再只限 M1', () => {
   assert.match(MAIN, /mode === 'm1' \|\| mode === 'notes'/);
-  assert.match(MAIN, /stickyPrototype\?\.beginPetDrag\(\)/);
+  assert.match(MAIN, /stickyPrototype\?\.beginPetDrag\(\{ from, color: nextNoteColor \}\)/);
   // 创建入口仍由已验的贴纸窗口负责，正式存储不重复建贴。
   const core = fs.readFileSync(path.join(__dirname, 'sticky-prototype.cjs'), 'utf8');
-  assert.match(core, /function beginPetDrag[\s\S]{0,620}const item = await add\(\)/);
+  assert.match(core, /function beginPetDrag[\s\S]{0,700}const item = await add\(\)/);
+  // 有动画层时同样只建一条正式记录，颜色与小纸预告一致。
+  assert.match(core, /function beginPull[\s\S]{0,1600}const item = await add\(\{ color: paper, \.\.\.PULL_SIZE \}\)/);
   assert.match(PET, /noteMode = \(\) => mode === 'm1' \|\| mode === 'notes'/);
 });
 

@@ -363,9 +363,12 @@ try {
   await waitFor('相纸打开已解码的原图', () => reopened.eval("document.getElementById('originalPhoto').open && document.querySelector('#originalPhoto img').naturalWidth > 0"));
   await reopened.eval("document.getElementById('originalPhoto').close()");
   await reopened.eval(`document.querySelector(${expr(photoSelector + ' .delete')}).click()`);
-  await waitFor('删除前出现第二次确认', () => reopened.eval("document.getElementById('deleteConfirmation').open"));
+  // 删除改为撕掉：先留一堆纸屑可撤销，记录此时仍在；点纸屑能拼回，再撕一次并等撤销时间过去才真正删除。
+  await waitFor('撕掉后出现可撤销的纸屑', () => reopened.eval("!!document.querySelector('.tear-pile:not(.is-leaving)')"));
   assert.ok((await noteState(reopened)).items.some(row => row.id === independent.assetId));
-  await reopened.eval("document.querySelector('#deleteConfirmation button[value=delete]').click()");
+  await reopened.eval("document.querySelector('.tear-pile').click()");
+  await waitFor('点纸屑拼回相纸', () => reopened.eval(`!document.querySelector('.tear-pile') && !document.querySelector(${expr(photoSelector)}).classList.contains('is-torn')`));
+  await reopened.eval(`document.querySelector(${expr(photoSelector + ' .delete')}).click()`);
   await waitFor('删除独立相纸后画板隐藏', async () => (await noteState(reopened))?.items.every(row => row.id !== independent.assetId));
   await reopened.eval("document.getElementById('restorePhoto').click()");
   await waitFor('撤销删除保留同一相纸 ID 和摆放', async () =>
