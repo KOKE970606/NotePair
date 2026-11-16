@@ -1216,11 +1216,15 @@ function endGesture(event) {
         api.patch({ id: current.id, x: parseFloat(node.style.left), y: parseFloat(node.style.top) });
       }
       if (current.original.kind === 'note') api.dragEnd(event?.type === 'pointerup');
-      board.style.height = `${Math.max(current.boardHeight, Math.min(20_940, node.offsetTop + node.offsetHeight + 55))}px`;
-      if (town && current.scrolledDown && event?.type === 'pointerup' && current.original.kind === 'note'
-          && !state.detached.includes(current.id) && node.offsetHeight <= viewport.clientHeight) {
-        const bottom = node.offsetTop + node.offsetHeight + 16;
-        viewport.scrollTop = Math.max(viewport.scrollTop, bottom - viewport.clientHeight);
+      // 桌面贴窗口里拖动只是挪窗口，不动贴里的东西；加高、滚动画板只属于小镇窗口。
+      // 原来这里在桌面贴里也加高画板，纸跟着变长、下半截跑出窗口，缩放角和折起的那一条都看不见了。
+      if (!floatId) {
+        board.style.height = `${Math.max(current.boardHeight, Math.min(20_940, node.offsetTop + node.offsetHeight + 55))}px`;
+        if (town && current.scrolledDown && event?.type === 'pointerup' && current.original.kind === 'note'
+            && !state.detached.includes(current.id) && node.offsetHeight <= viewport.clientHeight) {
+          const bottom = node.offsetTop + node.offsetHeight + 16;
+          viewport.scrollTop = Math.max(viewport.scrollTop, bottom - viewport.clientHeight);
+        }
       }
     }
   }
@@ -1234,7 +1238,7 @@ function render(next) {
   if (!next) return;
   const previousDay = state?.today;
   const previousDate = state?.viewDate;
-  const previousError = town && state?.needsLogin && state.error ? '请先登录小镇' : state?.error;
+  const previousError = town && state?.needsLogin && state.error ? '请先登录' : state?.error;
   if (previousDate && previousDate !== next.viewDate) commitAllTorn();
   state = next;
   if (previousDate && previousDate !== next.viewDate) {
@@ -1305,7 +1309,7 @@ function render(next) {
       dialog.dataset.date = state.viewDate;
     }
   }
-  if (next.error) status.textContent = town && next.needsLogin ? '请先登录小镇' : next.error;
+  if (next.error) status.textContent = town && next.needsLogin ? '请先登录' : next.error;
   else if (previousError && status.textContent === previousError) status.textContent = '';
 }
 
@@ -1819,17 +1823,25 @@ document.getElementById('photoSettings').addEventListener('change', event => {
 document.getElementById('photoSettings').addEventListener('close', () => { photoSettingsId = null; });
 if (floatId && api.passThrough) {
   let through = false;
+  // 鼠标在不在纸上：折起的那一条平时半透明，鼠标在纸上才清楚。移出纸面、移出窗口一定变回半透明。
+  const near = value => document.body.classList.toggle('is-near', value);
   const sync = event => {
-    // 按着鼠标（正在拖动、选字）时不切换，免得拖到一半失手。
-    if (event.buttons) return;
     const paper = document.querySelector('.note')?.getBoundingClientRect();
     const outside = !paper || event.clientX < paper.left || event.clientX >= paper.right || event.clientY < paper.top || event.clientY >= paper.bottom;
+    near(!outside);
+    // 按着鼠标（正在拖动、选字）时不切换穿透，免得拖到一半失手。
+    if (event.buttons) return;
     const overTools = !!event.target.closest?.('.tools, .line-menu, dialog, .tear-pile');
     const next = outside && !overTools;
     if (next !== through) { through = next; api.passThrough(next); }
   };
   window.addEventListener('mousemove', sync);
-  window.addEventListener('mouseleave', () => { if (through) { through = false; api.passThrough(false); } });
+  window.addEventListener('mouseleave', () => { near(false); if (through) { through = false; api.passThrough(false); } });
+  document.addEventListener('mouseleave', () => near(false));
+  // 主进程在拖动、缩放前后把开关关掉了，这边的记录也跟着归零，下一次移动再按光标位置重新判断。
+  api.onPassReset?.(() => { through = false; });
+  // 窗口重新拿到焦点时一律先关掉，别让开关停在旧状态。
+  window.addEventListener('focus', () => { if (through) { through = false; api.passThrough(false); } });
 }
 /* ---- 「⋯」菜单：点别处、按 Esc 就收起 ---- */
 document.addEventListener('pointerdown', event => { if (!event.target.closest?.('.tools')) closeMenus(); }, true);
@@ -1839,14 +1851,24 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape') clos
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let folded = false;
 let foldFeel = { ms: 220 };
-/** 折起后露出的高度：纸的上沿到第一行的底，第一行原样保留格式；第一行是空行就是一条空白纸。 */
-function foldedHeight(note) {
-  const editor = note.querySelector('.editor');
-  const first = editor?.querySelector('p') || editor;
-  const noteTop = note.getBoundingClientRect().top;
-  const scroll = note.querySelector('.note-scroll');
-  const lineBottom = first ? first.getBoundingClientRect().bottom - noteTop + (scroll?.scrollTop || 0) : 60;
-  return Math.round(Math.max(44, Math.min(160, lineBottom + 10)));
+// 折起后的那一条：一排「第一行 + 口 + 小熊头」，存在感低，整条都能拖，不能选字。
+const FOLDED = { width: 220, height: 34 };
+/** 把第一行原样（标题的蜡笔底、要点符号等）复制进那一条；第一行是空行就是一条空白纸。 */
+function fillStrip(note) {
+  let strip = note.querySelector('.fold-strip');
+  if (!strip) {
+    strip = document.createElement('div'); strip.className = 'fold-strip'; strip.setAttribute('aria-hidden', 'true');
+    note.append(strip);
+  }
+  const line = document.createElement('div'); line.className = 'draft fold-line';
+  const first = note.querySelector('.editor p');
+  if (first) {
+    const copy = first.cloneNode(true);
+    copy.removeAttribute('contenteditable');
+    copy.style.paddingLeft = '';
+    line.append(copy);
+  }
+  strip.replaceChildren(line);
 }
 async function setFolded(value) {
   const note = document.querySelector('.note');
@@ -1854,29 +1876,33 @@ async function setFolded(value) {
   closeMenus();
   api.feel?.().then(next => { if (next?.fold) foldFeel = next.fold; }, () => {});
   const ms = reducedMotion ? 0 : foldFeel.ms;
-  const full = note.getBoundingClientRect().height;
+  const box = note.getBoundingClientRect();
+  const clip = (width, height) => `inset(0 ${Math.max(0, width - FOLDED.width)}px ${Math.max(0, height - FOLDED.height)}px 0)`;
   if (value) {
-    const scroll = note.querySelector('.note-scroll');
-    if (scroll) scroll.scrollTop = 0;
-    const strip = foldedHeight(note);
     folded = true;
-    // 纸从下往上折：先在窗口里折好，再把窗口收成一条。
-    if (ms) await note.animate([{ clipPath: 'inset(0 0 0 0)' }, { clipPath: `inset(0 0 ${Math.max(0, full - strip)}px 0)` }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' }).finished.catch(() => {});
+    document.activeElement?.blur();
+    getSelection()?.removeAllRanges();
+    fillStrip(note);
+    // 纸从右下往左上折小：先在窗口里折好，再把窗口收成一条。
+    if (ms) await note.animate([{ clipPath: 'inset(0 0 0 0)' }, { clipPath: clip(box.width, box.height) }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' }).finished.catch(() => {});
     document.body.classList.add('is-folded');
-    api.fold({ id: floatId, folded: true, height: strip });
+    api.fold({ id: floatId, folded: true, width: FOLDED.width, height: FOLDED.height });
   } else {
     folded = false;
-    const strip = full;
     document.body.classList.remove('is-folded');
-    // 先把窗口放回原来的大小，再把纸往下展开。
+    // 先把窗口放回原来的大小，再把纸展开。
     api.fold({ id: floatId, folded: false });
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const now = note.getBoundingClientRect().height;
-    if (ms) note.animate([{ clipPath: `inset(0 0 ${Math.max(0, now - strip)}px 0)` }, { clipPath: 'inset(0 0 0 0)' }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+    const now = note.getBoundingClientRect();
+    if (ms) note.animate([{ clipPath: clip(now.width, now.height) }, { clipPath: 'inset(0 0 0 0)' }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' });
     focusEditor(floatId);
   }
 }
 if (floatId) {
+  // 折着的时候双击那一条也能展开（按钮之外的快捷方式）。
+  document.addEventListener('dblclick', event => {
+    if (folded && event.target.closest?.('.note') && !event.target.closest('.tools')) setFolded(false);
+  });
   document.addEventListener('scroll', event => {
     const target = event.target === document ? document.scrollingElement : event.target;
     // 折着的时候只露第一行：内容不跟着光标滚下去。

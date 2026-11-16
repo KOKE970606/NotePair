@@ -154,7 +154,10 @@ function showWork(show) {
     showDiary(show);
     return;
   }
-  stickyPrototype?.show(show === undefined ? !stickyPrototype.isVisible() : show);
+  const visible = show === undefined ? !stickyPrototype?.isVisible() : show;
+  // 没登录时不先摆一个空小镇，直接打开登录页；登录完成后回到小镇。
+  if (visible && notesDesktop?.snapshot().needsLogin) { void openTownLogin(); return; }
+  stickyPrototype?.show(visible);
 }
 
 async function openTownLogin() {
@@ -182,7 +185,8 @@ async function openTownAccount() {
     if (!response.ok) throw new Error('主机未能退出登录');
     await session.defaultSession.cookies.remove(base, 'doubear_user');
     notesDesktop.clearIdentity();
-    stickyPrototype.show(true);
+    // 退出后直接是登录页，不再先显示一个空的小镇。
+    await openTownLogin();
   } catch {
     stickyPrototype.show(true);
     stickyPrototype.getBoard()?.webContents.send('sticky-m1:notice', '退出登录失败，请确认主机连接后再试');

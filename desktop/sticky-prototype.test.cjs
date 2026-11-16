@@ -225,24 +225,43 @@ test('点回收：纸先飞回小熊，假纸画出后才关浮窗，快到时�
   assert.deepEqual(reactions.at(-1), ['gulp']);
 });
 
-test('桌面贴折起来：窗口收成一条、记录不变；展开回到记录里的大小', async t => {
+test('桌面贴折起来：窗口收成一窄条、记录不变；展开回到记录里的大小', async t => {
   const h = setup(t); h.controller.show();
   const floating = await pullNote(h);
   const noteId = h.get(h.windows[0]).detached[0];
   const before = { ...floating.bounds };
-  h.ipc.emit('sticky-m1:fold', h.event(floating), { id: noteId, folded: true, height: 58 });
-  assert.equal(floating.bounds.height, 58 + 24, '窗口只比那一条大一圈影子边');
-  assert.equal(floating.bounds.width, before.width);
+  h.ipc.emit('sticky-m1:fold', h.event(floating), { id: noteId, folded: true, width: 220, height: 34 });
+  assert.deepEqual({ width: floating.bounds.width, height: floating.bounds.height }, { width: 220 + 24, height: 34 + 24 }, '窗口只比那一条大一圈影子边');
   assert.deepEqual({ x: floating.bounds.x, y: floating.bounds.y }, { x: before.x, y: before.y }, '左上角不动');
   assert.equal(h.store.patches.length, 0, '折起不写进记录');
   // 折着的时候不能拖缩放角。
   h.ipc.emit('sticky-m1:float-size', h.event(floating), { id: noteId, width: 500, height: 500, done: true });
-  assert.equal(floating.bounds.height, 82);
+  assert.equal(floating.bounds.height, 58);
   h.ipc.emit('sticky-m1:fold', h.event(floating), { id: noteId, folded: false });
-  assert.equal(floating.bounds.height, 270 + 24);
+  assert.deepEqual({ width: floating.bounds.width, height: floating.bounds.height }, { width: 300 + 24, height: 270 + 24 });
   // 别的窗口不能替它折。
-  h.ipc.emit('sticky-m1:fold', h.event(h.windows[0]), { id: noteId, folded: true, height: 58 });
+  h.ipc.emit('sticky-m1:fold', h.event(h.windows[0]), { id: noteId, folded: true, width: 220, height: 34 });
   assert.equal(floating.bounds.height, 294);
+});
+
+test('拖动、缩放桌面贴前后都关掉点击穿透，免得之后点不到缩放角和右键菜单', async t => {
+  const h = setup(t); h.controller.show();
+  const floating = await pullNote(h);
+  const noteId = h.get(h.windows[0]).detached[0];
+  const ignored = [];
+  floating.setIgnoreMouseEvents = value => ignored.push(value);
+  h.ipc.emit('sticky-m1:pass-through', h.event(floating), true);
+  assert.deepEqual(ignored, [true]);
+  h.ipc.emit('sticky-m1:drag-start', h.event(floating), { id: noteId, x: 20, y: 14 });
+  assert.equal(ignored.at(-1), false, '一开始拖就关掉');
+  h.ipc.emit('sticky-m1:pass-through', h.event(floating), true);
+  h.cursor({ x: 700, y: 500 });
+  h.ipc.emit('sticky-m1:drag-end', h.event(floating), true);
+  assert.equal(ignored.at(-1), false, '松手后关掉');
+  assert.ok(floating.webContents.sent.some(([channel]) => channel === 'sticky-m1:pass-reset'), '页面的记录也归零');
+  h.ipc.emit('sticky-m1:pass-through', h.event(floating), true);
+  h.ipc.emit('sticky-m1:float-size', h.event(floating), { id: noteId, width: 340, height: 300, done: true });
+  assert.equal(ignored.at(-1), false, '缩放松手后关掉');
 });
 
 test('桌面贴拖缩放角：窗口跟着变，松手才写回大小；超出范围被夹住', async t => {

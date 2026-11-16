@@ -18,6 +18,9 @@ const FORMAT_VERSION = 1;
 const BODY_MAX = 200_000;
 const LIMITS = { x: [0, 20_000], y: [0, 20_000], width: [220, 760], height: [180, 940], z: [0, 100_000] };
 const DEFAULT_ZONE = 'Asia/Singapore';
+// 没登录时的提示；登录成功后要清掉，不能留到登录以后。
+const LOGIN_HINT = '请先登录';
+const isLoginHint = message => message === LOGIN_HINT || String(message || '').startsWith('登录已失效');
 
 const clampInt = (value, [min, max], fallback) => {
   const n = Number(value);
@@ -1108,7 +1111,7 @@ function createNotesDesktop({
         if (user) detachUser('登录已失效，内容只在本机；重新登录同一账号后补传');
         else {
           needsLogin = true;
-          lastError = '请先在日记工作区登录';
+          lastError = LOGIN_HINT;
           broadcast();
         }
         return false;
@@ -1134,6 +1137,7 @@ function createNotesDesktop({
       const next = status.data.user;
       needsLogin = false;
       identityChecked = true;
+      if (isLoginHint(lastError)) lastError = '';
       timezone = validTimeZone(status.data.timezone, timezone);
       const servedToday = DATE.test(String(status.data.today)) ? status.data.today : zoneToday();
       if (!user || user.id !== next.id) {
@@ -1369,7 +1373,7 @@ function createNotesDesktop({
 
   async function memory(action, data = {}) {
     const owner = user?.id;
-    if (!owner || needsLogin) return { error: '请先登录小镇' };
+    if (!owner || needsLogin) return { error: LOGIN_HINT };
     try {
       let result;
       if (action === 'search') {
@@ -1697,7 +1701,7 @@ function createNotesDesktop({
     composing.clear();
     viewDate = today;
     persistError = '';
-    lastError = '请先登录小镇';
+    lastError = LOGIN_HINT;
     broadcast();
   }
 

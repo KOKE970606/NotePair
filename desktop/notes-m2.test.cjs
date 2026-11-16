@@ -1035,3 +1035,15 @@ test('独立相纸摆放写入失败会保留现场并拦住退出，写入恢�
   const placement = h.server.assets.get(`alice:${assetId}`).placement;
   assert.deepEqual([placement.x, placement.rot, placement.labelText], [221, 45, '纸上记']);
 });
+
+test('没登录时提示「请先登录」，登录成功后提示清掉，不留到登录以后', async (t) => {
+  const h = setup(t);
+  h.server.current = null;
+  await h.controller.start();
+  assert.equal(h.controller.snapshot().needsLogin, true);
+  assert.equal(h.controller.snapshot().error, '请先登录');
+  h.server.current = 'alice';
+  await h.controller.start();
+  assert.equal(h.controller.snapshot().needsLogin, false);
+  assert.equal(h.controller.snapshot().error, '');
+});

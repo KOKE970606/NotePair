@@ -254,6 +254,15 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (x < 0 || y < 0 || x >= v.width || y >= v.height) return null;
     return { x: x + v.scrollLeft, y: y + v.scrollTop };
   }
+  /**
+   * 桌面贴四周透明边的「点击穿过去」开关，拖动、缩放时一律关掉。
+   * 拖动途中这个开关可能卡在打开：之后所有点击都落到贴后面的窗口，缩放角和右键菜单都没反应，只剩打字还能用。
+   */
+  function solid(win) {
+    if (!win || win.isDestroyed()) return;
+    if (typeof win.setIgnoreMouseEvents === 'function') win.setIgnoreMouseEvents(false);
+    win.webContents.send('sticky-m1:pass-reset');
+  }
   function finishDrag(dropped = false) {
     if (pull && !pull.rect) releasePull(pull);
     if (!drag) return;
@@ -263,6 +272,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     clearTimeout(current.timeout);
     if (current.overPet) pet?.react?.('expect', false);
     const win = floats.get(current.id);
+    solid(win);
     if (win && !win.isDestroyed()) {
       // 把桌面贴拖到小熊身上松手：收回小熊。
       if (dropped && overPet(screen.getCursorScreenPoint())) {
@@ -291,6 +301,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     const item = itemOf(id);
     if (!item || item.kind !== 'note') return;
     store.holdDay?.('sticky-drag', true);
+    solid(floats.get(id));
     const start = screen.getCursorScreenPoint();
     const original = { x: item.x, y: item.y };
     drag = { id, source, start, original, offset, timer: null };
@@ -456,10 +467,12 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     const paper = paperRect(win);
     if (data.folded === true) {
       win.folded = true;
-      setPaperSize(win, { width: paper.width, height: numeric(data.height, 60, 40, 200) });
+      // 折成一条：宽不超过原来的纸，高只够一行；左上角不动。
+      setPaperSize(win, { width: Math.min(paper.width, numeric(data.width, 220, 120, 400)), height: numeric(data.height, 34, 24, 80) });
     } else if (win.folded) {
       win.folded = false;
-      setPaperSize(win, { width: paper.width, height: itemOf(data.id)?.height ?? 270 });
+      const item = itemOf(data.id);
+      setPaperSize(win, { width: item?.width ?? 300, height: item?.height ?? 270 });
     }
   });
   ipcMain.on('sticky-m1:float-size', (event, data) => {
@@ -467,7 +480,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!win || win.folded) return;
     const size = { width: numeric(data.width, 300, 220, 760), height: numeric(data.height, 270, 180, 940) };
     setPaperSize(win, size);
-    if (data.done === true) store.patch(data.id, size, true);
+    if (data.done === true) { solid(win); store.patch(data.id, size, true); }
   });
   // 桌面贴里的「找相关」「来源」在小镇窗口里打开，桌面贴太小放不下找记录的纸卡。
   ipcMain.on('sticky-m1:memory-from-float', (event, data) => {

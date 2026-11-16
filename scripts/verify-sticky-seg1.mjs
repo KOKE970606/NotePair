@@ -312,28 +312,35 @@ try {
   const { user } = await response.json();
   const app = await startElectron();
   await app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
-  let townBoard;
+  // 没登录时双击小熊直接打开登录页；身份还没查完时可能先出现小镇，再从小镇点登录。
+  const loginPage = ({ url }) => url.startsWith(base);
+  const opened = await waitFor('小镇或登录页打开', async () => {
+    const list = await targets(app.port);
+    return list.find(loginPage) || list.find(boardTarget);
+  });
+  let townBoard = null;
   let needsLogin = true;
-  if (town) {
-    townBoard = await target(app.port, '统一小镇窗口', boardTarget);
+  if (boardTarget(opened)) {
+    townBoard = new Cdp(opened.webSocketDebuggerUrl);
     const state = await waitFor('小镇账号状态就绪', async () => {
       const current = await noteState(townBoard);
       return (current?.needsLogin || (resume && current?.editable)) && current;
     });
     needsLogin = state.needsLogin;
-  }
-  let diary;
-  if (needsLogin) {
-    if (town) {
+    if (needsLogin) {
       await waitFor('小镇登录按钮已接好', () => townBoard.eval("typeof document.getElementById('exit')?.onclick === 'function'"));
       await townBoard.eval("document.getElementById('exit').click()");
     }
-    diary = await target(app.port, '旧日记登录页', ({ url }) => url.startsWith(base));
+  }
+  let diary;
+  if (needsLogin) {
+    diary = await target(app.port, '登录页', loginPage);
     await waitFor('登录表单可用', () => diary.eval("document.body.dataset.state === 'logged_out'"));
     await diary.eval(`document.getElementById('authName').value = ${expr(name)};
       document.getElementById('authPw').value = ${expr(password)};
       document.getElementById('authForm').requestSubmit();`);
   }
+  townBoard ??= await target(app.port, '登录后的小镇', boardTarget);
   await waitFor('同源登录状态确认账号', async () => {
     if (installed) return (await noteState(townBoard))?.accountName === name;
     const state = await app.main.eval("globalThis.seg1.request('/api/auth/status')");
@@ -700,12 +707,13 @@ async function verifyTown(app, board) {
   await waitFor('月历收起', () => board.eval("document.getElementById('monthBook').hidden"));
   await app.main.eval('globalThis.seg1.focusBoard()');
   await board.eval("document.getElementById('exit').click()");
-  await waitFor('退出登录后小镇清空会话与呈现', async () => {
+  // 退出后直接是登录页，不再先显示一个空的小镇。
+  const login = await target(app.port, '退出后直接打开登录页', entry => entry.url === base + '/');
+  await waitFor('退出登录后小镇清空会话并收起', async () => {
     const state = await noteState(board);
-    return state?.needsLogin && !state.accountName && state.items.length === 0;
+    return state?.needsLogin && !state.accountName && state.items.length === 0
+      && !(await app.main.eval("globalThis.seg1.visible('sticky-prototype.html')"));
   });
-  await board.eval("document.getElementById('exit').click()");
-  const login = await target(app.port, '同一小镇重新打开登录', entry => entry.url === base + '/');
   await waitFor('登录表单就绪', () => login.eval("document.body.dataset.state === 'logged_out'"));
   await login.eval(`document.getElementById('authName').value = ${expr(name)};
     document.getElementById('authPw').value = ${expr(password)};
@@ -714,7 +722,8 @@ async function verifyTown(app, board) {
     const state = await noteState(board);
     return state?.editable && state.items.some(row => row.id === note.id && row.body.includes('从桌面写回同一个小镇'));
   });
-  console.log('PASS 退出登录后清空旧会话，重新登录恢复同一张贴');
+  await waitFor('重新登录后不留「请先登录」的提示', () => board.eval("!document.getElementById('status').textContent.includes('登录')"));
+  console.log('PASS 退出登录直接到登录页，重新登录恢复同一张贴，旧提示清掉');
   await openMenu(app, '关闭');
   app.main.close();
   await waitFor('统一小镇可正常退出', () => !running(app.child));
@@ -945,6 +954,18 @@ async function lineAction(page, selector, index, act) {
 }
 
 /** 「⋯」菜单、要点回车、桌面贴缩放、折起和展开、长贴回车不把纸推出窗口。 */
+/** 在桌面贴里按住上沿，往右挪 dx 像素再松手（真实的页面拖动，主进程按光标挪窗口）。 */
+async function dragFloatGrip(app, floating, dx) {
+  const at = await floating.eval(`(() => { const r = document.querySelector('.grip').getBoundingClientRect();
+    return { x: Math.round(r.left + 40), y: Math.round(r.top + Math.min(r.height, 22) / 2), sx: screenX, sy: screenY }; })()`);
+  await floating.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', buttons: 1, clickCount: 1 });
+  await app.main.eval(`globalThis.seg1.cursor = {x:${at.sx + at.x + dx}, y:${at.sy + at.y}}`);
+  await floating.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x + 8, y: at.y + 6, button: 'left', buttons: 1 });
+  await waitFor('桌面贴跟着光标挪', async () => await floating.eval('screenX') === at.sx + dx);
+  await floating.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x + 8, y: at.y + 6, button: 'left', clickCount: 1 });
+  await new Promise(resolve => setTimeout(resolve, 150));
+}
+
 async function verifyDesktopNote(app, board) {
   await app.main.eval('globalThis.seg1.focusBoard()');
   await board.eval("document.getElementById('viewport').scrollTop = 0");
@@ -1031,29 +1052,74 @@ async function verifyDesktopNote(app, board) {
   assert.ok(resized.height + 24 > startHeight);
   console.log('PASS 桌面贴拖缩放角，窗口和纸一起变大，松手写回大小');
 
-  // 折起来：只剩第一行（标题还是标题）、还原和小熊头；折着也能改第一行。
-  await floating.eval("document.querySelector('.fold').click()");
-  const strip = await waitFor('折成一条', () => floating.eval(`(() => {
-    if (!document.body.classList.contains('is-folded') || innerHeight > 120) return null;
-    const head = document.querySelector('.editor p[data-head="1"]').getBoundingClientRect();
-    const paper = document.querySelector('.note').getBoundingClientRect();
-    return { height: innerHeight, headVisible: head.top >= paper.top && head.bottom <= paper.bottom };
-  })()`));
-  assert.ok(strip.headVisible, '折起后标题行完整露出');
-  assert.deepEqual(await floatTools(), ['.unfold', '.recycle']);
-  await floating.eval(`(() => {
-    const p = document.querySelector('.editor p[data-line]'); p.closest('.editor').focus();
-    const range = document.createRange(); range.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(range);
+  // 在桌面贴里真的按住上沿拖两次：只挪窗口，纸不变长、不跑出窗口，缩放角还在。
+  // （原来松手时把小镇「加高画板」也做了一遍，每拖一次纸长出 43px，缩放角和折起的那一条都跑到窗口外。）
+  const paperFits = () => floating.eval(`(() => {
+    const n = document.querySelector('.note').getBoundingClientRect();
+    const r = document.querySelector('.resize'); const rr = r?.getBoundingClientRect();
+    return { top: Math.round(n.top), bottom: Math.round(n.bottom), h: innerHeight,
+      resizeIn: !!rr && r.getClientRects().length > 0 && rr.bottom <= innerHeight && rr.right <= innerWidth };
   })()`);
-  await floating.send('Input.insertText', { text: '折着改的标题' });
-  await waitFor('折着时第一行改好了', () => floating.eval("document.querySelector('.editor p[data-line]').textContent === '折着改的标题'"));
-  await waitFor('折着改的第一行写回', async () => (await noteState(board)).items.find(row => row.id === note.id)?.body.includes('折着改的标题'));
-  assert.equal(await floating.eval("document.body.classList.contains('is-folded')"), true);
+  for (const dx of [30, -30]) {
+    await dragFloatGrip(app, floating, dx);
+    const fit = await paperFits();
+    assert.ok(fit.top === 12 && fit.bottom === fit.h - 12 && fit.resizeIn, `拖动后纸还在窗口里、缩放角还在：${JSON.stringify(fit)}`);
+  }
+  console.log('PASS 桌面贴按住上沿拖两次，纸不变长，缩放角还在窗口里');
+
+  // 折起来：一窄条，一排「第一行 + 口 + 小熊头」；标题还是标题；不能选字，整条都能拖。
+  await floating.eval("document.querySelector('.fold').click()");
+  const strip = await waitFor('折成一窄条', () => floating.eval(`(() => {
+    if (!document.body.classList.contains('is-folded') || innerHeight > 70 || innerWidth > 260) return null;
+    const line = document.querySelector('.fold-strip p');
+    const grip = document.querySelector('.grip').getBoundingClientRect();
+    const paper = document.querySelector('.note').getBoundingClientRect();
+    return { head: line?.dataset.head, text: line?.textContent, editable: !!document.querySelector('.fold-strip [contenteditable="true"]'),
+      gripCovers: grip.height >= paper.height - 1, scrollHidden: getComputedStyle(document.querySelector('.note-scroll')).visibility === 'hidden' };
+  })()`));
+  assert.equal(strip.head, '1', '折起后第一行还是标题');
+  assert.ok(strip.text.includes('桌面贴标题'));
+  assert.ok(!strip.editable && strip.gripCovers && strip.scrollHidden, `折起后不能编辑、整条可拖：${JSON.stringify(strip)}`);
+  assert.deepEqual(await floatTools(), ['.unfold', '.recycle']);
   assert.equal((await noteState(board)).items.find(row => row.id === note.id).height, resized.height, '折起不改记录里的大小');
+  // 鼠标离开纸面就半透明，回到纸上才清楚。
+  const opacity = () => floating.eval("Number(getComputedStyle(document.querySelector('.note')).opacity)");
+  await floating.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 3, buttons: 0 });
+  await waitFor('移出纸面变半透明', async () => Math.abs(await opacity() - 0.5) < 0.02);
+  await floating.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 50, y: 29, buttons: 0 });
+  await waitFor('移回纸上变清楚', async () => await opacity() > 0.98);
+  await floating.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 3, buttons: 0 });
+  await waitFor('再移出又变半透明', async () => Math.abs(await opacity() - 0.5) < 0.02);
+  console.log('PASS 折起的那一条平时半透明（0.5），鼠标在纸上才清楚');
+  // 折着拖两次：那一条不偏，字和「口」还在条的正中。
+  for (const dx of [30, -30]) {
+    await dragFloatGrip(app, floating, dx);
+    const fit = await floating.eval(`(() => {
+      const n = document.querySelector('.note').getBoundingClientRect();
+      const line = document.querySelector('.fold-strip p').getBoundingClientRect();
+      const unfold = document.querySelector('.unfold').getBoundingClientRect();
+      const mid = r => r.top + r.height / 2;
+      return { top: Math.round(n.top), bottom: Math.round(n.bottom), h: innerHeight,
+        line: Math.round(mid(line) - mid(n)), unfold: Math.round(mid(unfold) - mid(n)) };
+    })()`);
+    assert.ok(fit.top === 12 && fit.bottom === fit.h - 12 && Math.abs(fit.line) <= 3 && Math.abs(fit.unfold) <= 3,
+      `折着拖动后那一条不偏：${JSON.stringify(fit)}`);
+  }
+  console.log('PASS 折着拖两次，那一条不偏，字和「口」在正中');
   await floating.eval("document.querySelector('.unfold').click()");
   await waitFor('展开回原来的大小', async () => !(await floating.eval("document.body.classList.contains('is-folded')"))
     && await floating.eval('innerHeight') === resized.height + 24);
-  console.log('PASS 桌面贴折起只留标题行、还原和小熊头，折着能改第一行，点还原回到原大小');
+  console.log('PASS 桌面贴折成一窄条（第一行 + 口 + 小熊头），不能编辑、整条可拖，点还原回到原大小');
+  // 折着双击那一条也能展开。
+  await floating.eval("document.querySelector('.fold').click()");
+  await waitFor('再次折起', async () => await floating.eval("document.body.classList.contains('is-folded')") && await floating.eval('innerHeight') < 70);
+  for (const clickCount of [1, 2]) {
+    await floating.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 50, y: 29, button: 'left', buttons: 1, clickCount });
+    await floating.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 50, y: 29, button: 'left', clickCount });
+  }
+  await waitFor('双击那一条展开回原来的大小', async () => !(await floating.eval("document.body.classList.contains('is-folded')"))
+    && await floating.eval('innerHeight') === resized.height + 24);
+  console.log('PASS 折着双击那一条也能展开');
   // 从小镇这边拉回：点占位右上角的小熊头，纸落回画板原位。
   await app.main.eval('globalThis.seg1.focusBoard()');
   assert.ok(await board.eval(`(() => { const b = document.querySelector(${expr(selector + ' .recall')}); return !!b && b.getClientRects().length > 0; })()`), '占位上有小熊头');

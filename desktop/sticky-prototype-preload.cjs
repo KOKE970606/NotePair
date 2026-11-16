@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('stickyM1', {
   remove: id => ipcRenderer.send('sticky-m1:remove', id),
   restorePhoto: id => ipcRenderer.send('sticky-m1:restore-photo', id),
   passThrough: value => ipcRenderer.send('sticky-m1:pass-through', value === true),
+  onPassReset: fn => ipcRenderer.on('sticky-m1:pass-reset', () => fn()),
   recycle: id => ipcRenderer.send('sticky-m1:recycle', id),
   // 桌面贴：折起 / 展开、拖缩放角改大小、在小镇窗口里找相关或看来源。
   fold: data => ipcRenderer.send('sticky-m1:fold', data),

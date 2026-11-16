@@ -177,7 +177,8 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .floating { border: 0; border-radius: 0; background: transparent; }
 .floating .bar { display: none; }
 .floating #viewport { inset: 0; overflow: hidden; }
-.floating #board { width: 100%; height: 100%; }
+/* 桌面贴的画板永远和窗口一样大：纸按它算大小，别处代码改了它也不能把纸撑出窗口。 */
+.floating #board { width: 100% !important; height: 100% !important; }
 .floating .note { left: 12px !important; top: 12px !important; width: calc(100% - 24px) !important; height: calc(100% - 24px) !important; border-radius: 4px; outline: none; }
 .floating .tools { top: 2px; right: 4px; }
 /* ---- 手画小图标：和小熊头同一套笔触与反馈 ---- */
@@ -215,8 +216,21 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .unfold { display: none; }
 .is-folded .fold, .is-folded .more, .is-folded .more-menu, .is-folded .note .resize { display: none !important; }
 .is-folded .unfold { display: grid; }
-.is-folded .note-scroll { overflow: hidden !important; }
-.is-folded .note::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; border-bottom: 1.2px dashed #6f5a4340; pointer-events: none; }
+/* 折起：一排「第一行 + 口 + 小熊头」，略透明、影子更浅，鼠标移上去才清楚；整条都能拖，不能选字。 */
+.fold-strip { display: none; }
+.is-folded .note { opacity: .5; box-shadow: 0 2px 5px #54463218; transition: opacity .16s ease; user-select: none; }
+/* 「鼠标在纸上」由页面自己判断（body.is-near），不用 :hover：鼠标快速移出窗口时 :hover 可能卡住，一直不变淡。 */
+.is-folded.is-near .note { opacity: 1; }
+.is-folded .note-scroll { visibility: hidden; }
+.is-folded .grip { height: 100%; z-index: 4; cursor: grab; }
+.is-folded .grip::after { display: none; }
+.is-folded .tools { top: 50%; transform: translateY(-50%); z-index: 6; }
+.is-folded .fold-strip { position: absolute; inset: 0 58px 0 12px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; pointer-events: none;
+  -webkit-mask-image: linear-gradient(to right, #000 70%, transparent); mask-image: linear-gradient(to right, #000 70%, transparent); }
+.is-folded .fold-strip .fold-line { position: static; inset: auto; padding: 0; min-height: 0; overflow: visible; font-size: 15px; line-height: 1.4; }
+.is-folded .fold-strip .fold-line p { margin: 0; min-height: 0; white-space: nowrap; line-height: 1.4; }
+.is-folded .fold-strip .fold-line p[data-head='1'] { font-size: 18px; }
+@media (prefers-reduced-motion: reduce) { .is-folded .note { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .ink { transition: none; } }
 /* 撕掉与撤销 */
 .is-torn { visibility: hidden; pointer-events: none; }
