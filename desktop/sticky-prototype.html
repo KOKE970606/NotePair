@@ -78,14 +78,13 @@
     <div class="book-page" id="bookPage">
       <header>
         <button type="button" id="bookPrev" aria-label="上个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.2C9.8 6.4 7.8 8.2 6.2 10.2 8 12.2 10 14 12.8 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <div class="book-title"><b id="bookMonth"></b><span><i id="bookMonthName"></i><i id="bookYear"></i></span></div>
+        <div class="book-title"><b id="bookMonth"></b><span><i id="bookMonthName"></i><i id="bookYear" class="book-year"></i></span></div>
         <button type="button" id="bookNext" aria-label="下个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.4 4.2C10.2 6.4 12.2 8.2 13.8 10.2 12 12.2 10 14 7.200000 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </header>
       <div class="book-week" aria-hidden="true"><i>一</i><i>二</i><i>三</i><i>四</i><i>五</i><i>六</i><i>日</i></div>
       <div class="book-grid" id="bookGrid"></div>
     </div>
     <nav class="book-tabs" id="bookTabs" aria-label="月份"></nav>
-    <button type="button" id="bookOld">旧日记</button>
   </section>
   <div id="status" role="status" aria-live="polite"></div>
   <button id="restorePhoto" type="button" hidden>撤销删除相纸</button>

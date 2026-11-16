@@ -1323,13 +1323,37 @@ function createNotesDesktop({
   }
 
   /** 读或写某天的天气与心情。只在联网时可用；失败返回 null，不影响记录。 */
+  // 没发出去的图章先记在这里（账号 + 日期），下次有机会再补；程序退出前没补上的会丢。
+  const pendingDayMeta = new Map();
+  async function flushDayMeta() {
+    const owner = user?.id;
+    if (!owner || needsLogin) return;
+    for (const [key, entry] of [...pendingDayMeta]) {
+      if (entry.owner !== owner) continue;
+      try {
+        const result = await request('POST', '/api/notes/day-meta', { date: entry.date, weather: entry.weather, mood: entry.mood });
+        // 等回执的时候用户又改了，就留着下一轮再发。
+        if (result.status === 200 && pendingDayMeta.get(key) === entry) pendingDayMeta.delete(key);
+        else if (result.status !== 200) return;
+      } catch { return; }
+    }
+  }
   async function dayMeta(date, patch) {
     const owner = user?.id;
-    if (!owner || needsLogin || !DATE.test(date) || date > today) return null;
+    if (!owner || !DATE.test(date) || date > today) return null;
+    const key = `${owner}:${date}`;
+    if (patch) {
+      const entry = { owner, date, weather: String(patch.weather ?? ''), mood: String(patch.mood ?? '') };
+      pendingDayMeta.set(key, entry);
+      await flushDayMeta();
+      // 没发出去也算记下了：页面照常显示，联网后补上。
+      return { date, weather: entry.weather, mood: entry.mood, pending: pendingDayMeta.get(key) === entry };
+    }
+    const waiting = pendingDayMeta.get(key);
+    if (waiting) { void flushDayMeta(); return { date, weather: waiting.weather, mood: waiting.mood, pending: true }; }
+    if (needsLogin) return null;
     try {
-      const result = patch
-        ? await request('POST', '/api/notes/day-meta', { date, weather: String(patch.weather ?? ''), mood: String(patch.mood ?? '') })
-        : await request('GET', `/api/notes/day-meta?date=${encodeURIComponent(date)}`);
+      const result = await request('GET', `/api/notes/day-meta?date=${encodeURIComponent(date)}`);
       return user?.id === owner && result.status === 200 ? result.data : null;
     } catch { return null; }
   }

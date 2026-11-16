@@ -17,6 +17,11 @@ const planId = (date: string) => `daily-plan-${date}`;
 // 起始贴没被动过的样子：现在是空白；旧版本建的是「今天规划」四个字，仍按没动过对待。
 const UNTOUCHED_STARTERS = ['', '今天规划'];
 const STARTER_LEAD = '昨天留下的：';
+const WEATHER_WORDS: Record<string, string> = { sun: '晴', cloud: '多云', rain: '雨', snow: '雪', wind: '有风' };
+const MOOD_WORDS: Record<string, string> = { great: '很开心', good: '不错', okay: '一般', low: '有点低落', bad: '很糟' };
+// 记忆唤起：从这些「正好满一段时间」的日子里找一句他自己写过的话。只引原话，不改写、不评论。
+const RECALLS: Array<[number, string]> = [[7, '一周前的今天'], [30, '一个月前的今天'], [365, '去年的今天']];
+const daysBefore = (date: string, days: number) => new Date(Date.parse(date) - days * 86_400_000).toISOString().slice(0, 10);
 const previousDate = (date: string) => new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10);
 
 export class NoteReview {
@@ -103,7 +108,7 @@ export class NoteReview {
     if (existing?.source_key === key) return this.readPreview(user, date);
     if (!this.configured()) return { status: 'unconfigured' };
     const capturedAt = new Date(this.now()).toISOString();
-    const result = await this.generate(source, date);
+    const result = await this.generate(source, date, user);
     if (today() !== date) return { status: 'stale' };
     if (!result) return { status: 'failed' };
     this.db.prepare(`INSERT INTO note_review_previews VALUES (?, ?, ?, ?, ?)
@@ -113,11 +118,36 @@ export class NoteReview {
     return { status: 'ready', result, capturedAt };
   }
 
-  private async generate(source: Source, date: string): Promise<Summary | null> {
+  /** 当天用户自己选的天气与心情，写成一句话交给模型作背景；没选返回空。 */
+  private dayLine(user: string, date: string): string {
+    const row = this.db.prepare('SELECT weather, mood FROM note_day_meta WHERE user_id = ? AND work_date = ?')
+      .get(user, date) as { weather: string; mood: string } | undefined;
+    return [row && WEATHER_WORDS[row.weather] && `天气：${WEATHER_WORDS[row.weather]}`, row && MOOD_WORDS[row.mood] && `心情：${MOOD_WORDS[row.mood]}`]
+      .filter(Boolean).join('；');
+  }
+
+  /**
+   * 记忆唤起：一周前、一个月前、去年的今天里，找一句他自己写过的短话，原样引用。
+   * 找不到就不写；太长的、只有图片的、自动填的起始贴都不引。
+   */
+  private recall(user: string, today: string): string {
+    for (const [days, label] of RECALLS) {
+      const date = daysBefore(today, days);
+      const rows = this.notes.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
+      for (const row of rows) {
+        if (row.note_id === planId(date)) continue;
+        const line = noteView(row).plainText.split('\n').map(text => text.replace(/\s+/g, ' ').trim()).find(text => text.length >= 4 && text.length <= 40);
+        if (line) return `${label}，你写过：「${line}」`;
+      }
+    }
+    return '';
+  }
+
+  private async generate(source: Source, date: string, user: string): Promise<Summary | null> {
     const draft = source.notes.filter(note => note.text).map(note => note.text).join('\n\n');
     const images = source.photos.map(photo => ({ date: photo.date, note: photo.note }));
     if (!draft && !images.some(image => image.note)) return { summary: '这一天留下了照片。', carry: '' };
-    try { return await this.summarize({ draft, date, images, layout: 'note-review' }); }
+    try { return await this.summarize({ draft, date, images, layout: 'note-review', day: this.dayLine(user, date) }); }
     catch { return null; }
   }
 
@@ -157,7 +187,7 @@ export class NoteReview {
           .run(claim, this.now() + 15 * 60_000, user, date, key, this.now());
         if (!held.changes) continue;
         attempts++;
-        const result = await this.generate(source, date);
+        const result = await this.generate(source, date, user);
         const unchanged = JSON.stringify(this.capture(user, date)) === json;
         const committed = this.db.prepare(`UPDATE note_daily_reviews SET result_json = ?, claim = NULL, retry_at = ?
           WHERE user_id = ? AND work_date = ? AND source_key = ? AND claim = ?`)
@@ -180,9 +210,15 @@ export class NoteReview {
     const todos = result.structure?.todos ?? [];
     const reminders = result.structure?.memories ?? [];
     const lines = [...new Set([...todos, ...reminders].map(text => text.replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 8);
-    if (!lines.length) return;
     // 线头写成普通文字：一句轻的开头，后面每条一行；不带标题、圆点或勾选框。
-    const body = [STARTER_LEAD, ...lines.map(text => text.slice(0, 500))].join('\n');
+    // 线头不多时，再轻轻带一句他以前同一天写过的话；两样都没有就让起始贴保持空白。
+    const recall = lines.length <= 3 ? this.recall(user, today) : '';
+    if (!lines.length && !recall) return;
+    const body = [
+      ...(lines.length ? [STARTER_LEAD, ...lines.map(text => text.slice(0, 500))] : []),
+      ...(lines.length && recall ? [''] : []),
+      ...(recall ? [recall] : []),
+    ].join('\n');
     this.notes.saveBody(user, { opId: randomUUID(), noteId: note.note_id, baseRev: 1, formatVersion: 1, body }, () => {
       this.db.prepare('UPDATE note_daily_reviews SET filled_body = ? WHERE user_id = ? AND work_date = ?')
         .run(body, user, sourceDate);

@@ -6,6 +6,8 @@ const CHECK_OFF = '\u2610'; // ☐
 const CHECK_ON = '\u2611'; // ☑
 const HEAD = '\u2756'; // ❖ 标题用的小图标
 const TAPE = '\u3013'; // 〓 贴内的胶带分隔行：一条有高度的带子，上面可以写字
+// 胶带后面紧跟 ①–④ 表示用户自己挑的颜色；没有就是按位置自动轮换。
+const TAPE_TINTS = ['\u2460', '\u2461', '\u2462', '\u2463'];
 const menuOwners = new WeakMap();
 
 export function createWrite(app, signal) {
@@ -60,7 +62,9 @@ export function createWrite(app, signal) {
     if (!head && check === null && text.startsWith(TAPE)) {
       tape = true;
       text = text.slice(TAPE.length);
-      return { text, check, head, tape, indent: 0, mark: null, markText: '' };
+      const tint = TAPE_TINTS.indexOf(text[0]);
+      if (tint >= 0) text = text.slice(1);
+      return { text, check, head, tape, tint: tint + 1, indent: 0, mark: null, markText: '' };
     }
 
     // 行首标识：1. / a. / i.（序号）或 • ○ ■（要点）。只认行首这一段。
@@ -135,7 +139,7 @@ export function createWrite(app, signal) {
     draft.textContent = '';
 
     lines.forEach((raw, i) => {
-      const { text: body, check, head, tape, indent, mark } = parseLine(raw);
+      const { text: body, check, head, tape, tint, indent, mark } = parseLine(raw);
       const p = document.createElement('p');
       p.dataset.line = String(i);
       if (indent) {
@@ -145,6 +149,7 @@ export function createWrite(app, signal) {
       if (check !== null) p.dataset.check = check ? '1' : '0';
       if (head) p.dataset.head = '1';
       if (tape) p.dataset.tape = '1';
+      if (tape && tint) p.dataset.tapeTint = String(tint);
       if (mark) p.dataset.mark = mark;
       if (check !== null) p.append(makeMarker('check'));
       if (head) p.append(makeMarker('head'));
@@ -220,7 +225,7 @@ export function createWrite(app, signal) {
       let prefix = INDENT.repeat(Math.max(0, indent));
       if (hasCheck) prefix += (p.dataset.check === '1' ? CHECK_ON : CHECK_OFF) + ' ';
       if (hasHead) prefix += HEAD;
-      if (hasTape) prefix = TAPE;
+      if (hasTape) prefix = TAPE + (TAPE_TINTS[Number(p.dataset.tapeTint) - 1] ?? '');
       if (p.dataset.mark) prefix += markerTextFor(p) + ' ';
       lines.push(prefix + text);
     });
@@ -572,6 +577,8 @@ export function createWrite(app, signal) {
     menu.querySelector('[data-act="head"]').textContent = p.dataset.head === '1' ? '取消标题' : '设为标题';
     const tapeItem = menu.querySelector('[data-act="tape"]');
     if (tapeItem) tapeItem.textContent = p.dataset.tape === '1' ? '取消胶带' : '贴一条胶带';
+    const tintItem = menu.querySelector('[data-act="tapecolor"]');
+    if (tintItem) tintItem.hidden = p.dataset.tape !== '1';
     menu.querySelector('[data-act="hl"]').textContent = '马克笔';
   }
 
@@ -607,9 +614,21 @@ export function createWrite(app, signal) {
       return;
     }
 
+    // 胶带换色：自动 → 四种颜色 → 回到自动。
+    if (act === 'tapecolor') {
+      if (p.dataset.tape === '1') {
+        const next = (Number(p.dataset.tapeTint) || 0) + 1;
+        if (next > TAPE_TINTS.length) delete p.dataset.tapeTint;
+        else p.dataset.tapeTint = String(next);
+        app.state.schedule();
+      }
+      hideMenu();
+      return;
+    }
+
     // 胶带：这一行变成横贯整张贴的一条胶带，把贴分成几块；带上可以写字。
     if (act === 'tape') {
-      if (p.dataset.tape === '1') delete p.dataset.tape;
+      if (p.dataset.tape === '1') { delete p.dataset.tape; delete p.dataset.tapeTint; }
       else {
         if (p.dataset.check !== undefined) dropCheck(p);
         delete p.dataset.head; delete p.dataset.mark; delete p.dataset.indent;

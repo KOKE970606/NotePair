@@ -106,3 +106,26 @@ test('今天的阶段整理等待同一份结果，复用快照，不写正式�
   await review.preview('alice', today, todayKey);
   assert.equal(calls, 2);
 });
+
+test('起始贴的记忆唤起：没有线头时只引一句以前同一天写过的原话；天气心情作为背景交给模型', async (t) => {
+  const { db, notes } = await fixture(t);
+  const weekAgo = '2026-11-05';
+  notes.create('alice', { opId: randomUUID(), noteId: 'week-ago-note', workDate: weekAgo, body: '海边的风很大\n这一行太长了'.padEnd(80, '啊'), formatVersion: 1, placement: {} });
+  db.prepare('INSERT INTO note_day_meta (user_id, work_date, weather, mood, updated_at) VALUES (?, ?, ?, ?, ?)')
+    .run('alice', yesterday, 'rain', 'good', new Date().toISOString());
+  const seen: Array<string | undefined> = [];
+  const review = new NoteReview(db, notes, async ({ date, day }) => {
+    if (date === yesterday) seen.push(day);
+    return { summary: '记了一点', carry: '', structure: normalizeStructure({ overview: '记了一点' }, [])! };
+  }, () => true);
+  await review.tick(todayKey);
+  assert.deepEqual(seen, ['天气：雨；心情：不错']);
+  assert.equal(notes.get('alice', planId)?.body, '一周前的今天，你写过：「海边的风很大」');
+});
+
+test('起始贴的记忆唤起：以前没有可引的话、也没有线头时，起始贴保持空白', async (t) => {
+  const { db, notes } = await fixture(t);
+  const review = new NoteReview(db, notes, async () => ({ summary: '记了一点', carry: '', structure: normalizeStructure({ overview: '记了一点' }, [])! }), () => true);
+  await review.tick(todayKey);
+  assert.equal(notes.get('alice', planId)?.body, '');
+});

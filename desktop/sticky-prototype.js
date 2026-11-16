@@ -67,7 +67,9 @@ async function openDailyReview(run = false) {
     parent.append(element);
     return element;
   };
-  document.getElementById('dailyReviewTitle').textContent = isHistory() ? '每日整理' : '整理到现在';
+  // 标题里写明是哪一天，免得把过去某天的整理当成今天的。
+  document.getElementById('dailyReviewTitle').textContent = isHistory()
+    ? `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日这一天` : '今天到现在';
   content.textContent = run ? '正在整理今天的记录…' : '正在读取…';
   if (run) action.disabled = true;
   if (!dialog.open) dialog.showModal();
@@ -89,21 +91,26 @@ async function openDailyReview(run = false) {
   }).format(new Date(review.capturedAt)) : '';
   write('p', stamp ? `${date} · 截至 ${stamp}` : date).className = 'review-date';
   if (summary) write('p', summary).className = 'review-overview';
-  const listBlock = (title, values, variant) => {
+  const points = review.memoryPoints
+    ? review.memoryPoints.filter(point => point.label).map(point => point.label + (point.corrected ? '（已修正）' : ''))
+    : structure.points?.map(point => point.text);
+  // 先看到的只有三样：一两句话的今天、几条线头、主题小胶带。步骤和对比有才出现，默认收着。
+  const threads = write('div', '');
+  threads.className = 'review-threads';
+  const listInto = (title, values, variant) => {
     if (!values?.length) return;
-    const section = write('section', '');
+    const section = write('section', '', threads);
     section.className = `review-block ${variant}`;
     write('h3', title, section);
     const list = write('ul', '', section);
     for (const text of values) write('li', text, list);
   };
-  const points = review.memoryPoints
-    ? review.memoryPoints.filter(point => point.label).map(point => point.label + (point.corrected ? '（已修正）' : ''))
-    : structure.points?.map(point => point.text);
-  listBlock('决定与结论', points, 'review-decisions');
+  listInto('还挂着的', structure.todos, 'review-todos');
+  listInto('定下来的', points, 'review-decisions');
+  listInto('想记住的', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
+  if (!threads.childElementCount) threads.remove();
   const topics = structure.sections ?? [];
   if (topics.length) {
-    write('h3', '主题记录');
     const grid = write('div', '');
     grid.className = 'review-topics';
     for (const topic of topics) {
@@ -112,21 +119,22 @@ async function openDailyReview(run = false) {
       if (topic.text) write('p', topic.text, panel);
     }
   }
+  const hasMore = structure.flows?.length || structure.flow || structure.comparisons?.length;
+  const more = hasMore ? write('details', '') : null;
+  if (more) { more.className = 'review-more'; write('summary', '步骤和对比', more); }
   if (structure.flows?.length) {
-    write('h3', '流程');
     for (const flow of structure.flows) {
-      write('h4', flow.title);
-      const steps = write('ol', '');
+      write('h4', flow.title, more);
+      const steps = write('ol', '', more);
       steps.className = 'review-flow';
       for (const step of flow.steps) write('li', step, steps);
     }
   } else if (structure.flow) {
-    write('h3', '流程');
-    write('p', structure.flow);
+    write('p', structure.flow, more);
   }
   for (const comparison of structure.comparisons ?? []) {
-    write('h3', comparison.title);
-    const scroller = write('div', '');
+    write('h4', comparison.title, more);
+    const scroller = write('div', '', more);
     scroller.className = 'review-table';
     const table = write('table', '', scroller);
     const header = write('tr', '', write('thead', '', table));
@@ -137,8 +145,6 @@ async function openDailyReview(run = false) {
       for (const value of values) write('td', value, row);
     }
   }
-  listBlock('待续事项', structure.todos, 'review-todos');
-  listBlock('留意', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
   const memoryTags = review.memoryTags ?? (structure.tags ?? []).map(label => ({ label }));
   if (memoryTags.some(tag => tag.label)) {
     const tags = write('div', '');
@@ -151,8 +157,8 @@ async function openDailyReview(run = false) {
     }
   }
   for (const [kind, title, entries] of [
-    ['tag', '修正主题标签', review.memoryTags],
-    ['point', '修正决定与结论', review.memoryPoints],
+    ['tag', '改一改主题', review.memoryTags],
+    ['point', '改一改定下来的', review.memoryPoints],
   ]) {
     if (!entries?.length) continue;
     const details = write('details', '');
@@ -651,7 +657,7 @@ function ensureLineMenu() {
   menu.className = 'line-menu';
   menu.hidden = true;
   menu.setAttribute('role', 'menu');
-  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'hl:马克笔', 'unhl:取消马克笔', 'head:设为标题', 'tape:贴一条胶带']
+  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'hl:马克笔', 'unhl:取消马克笔', 'head:设为标题', 'tape:贴一条胶带', 'tapecolor:换个胶带色']
     .map((pair) => { const [act, text] = pair.split(':'); return `<button type="button" data-act="${act}" role="menuitem">${text}</button>`; })
     .join('');
   document.body.append(menu);
@@ -1279,6 +1285,7 @@ function render(next) {
     }
     node.style.setProperty('--paper', item.color);
     node.classList.toggle('is-tape', isTape(item));
+    node.dataset.paper = item.color;
     const detached = next.detached.includes(item.id) && !floatId;
     node.classList.toggle('is-detached', detached);
     node.classList.toggle('is-selected', item.id === selected && !detached);
@@ -1540,6 +1547,8 @@ function fillBook(month) {
     cell.onclick = () => goDay(date, cell, info);
     bookGrid.append(cell);
   }
+  // 每个月都补满六行，翻页时本子的高度不变。
+  for (let i = lead + count; i < 42; i++) bookGrid.append(document.createElement('span'));
   const tabs = document.getElementById('bookTabs');
   tabs.textContent = '';
   for (let m = 1; m <= 12; m++) {
@@ -1548,6 +1557,7 @@ function fillBook(month) {
     tab.type = 'button'; tab.textContent = String(m); tab.setAttribute('aria-label', `${m}月`);
     tab.disabled = key > today.slice(0, 7);
     if (m === mm) tab.setAttribute('aria-current', 'true');
+    if (key === today.slice(0, 7)) { tab.classList.add('is-now'); tab.setAttribute('aria-label', `${m}月，本月`); }
     tab.onclick = () => { if (key !== bookMonth) void showMonth(key); };
     tabs.append(tab);
   }
@@ -1557,26 +1567,55 @@ async function loadMonth(month) {
   const result = await api.month?.(month).catch(() => null);
   bookCache.set(month, result || { days: [] });
 }
-/** 翻到另一个月：这一页先翻走，换好内容再翻回来。 */
+/**
+ * 翻到另一个月：整张纸翻过去，不只是字在动。
+ * 往后翻：旧的一页整张从右往左翻走，露出垫在下面的新一页。
+ * 往前翻：新的一页整张从左边翻回来，盖住旧的一页。
+ */
 async function showMonth(month) {
   if (bookBusy || month === bookMonth) return;
   bookBusy = true;
   const forward = month > bookMonth;
-  const loading = loadMonth(month);
   try {
-    if (!noMotion) {
-      bookPage.style.transformOrigin = forward ? 'left center' : 'right center';
-      await bookPage.animate([{ transform: 'perspective(900px) rotateY(0)', opacity: 1 }, { transform: `perspective(900px) rotateY(${forward ? -82 : 82}deg)`, opacity: 0.25 }],
-        { duration: 190, easing: 'ease-in' }).finished;
-    }
-    await loading;
+    await loadMonth(month);
+    if (noMotion) { fillBook(month); return; }
+    // 把现在这一页拍成一张不带标识的静态纸，真正的那一页换成目标月份。
+    const still = bookPage.cloneNode(true);
+    still.removeAttribute('id');
+    for (const element of still.querySelectorAll('[id]')) element.removeAttribute('id');
+    still.classList.add('book-sheet');
+    still.inert = true;
+    still.style.cssText = `left:${bookPage.offsetLeft}px;top:${bookPage.offsetTop}px;width:${bookPage.offsetWidth}px;height:${bookPage.offsetHeight}px;`;
     fillBook(month);
-    if (!noMotion) {
-      bookPage.style.transformOrigin = forward ? 'right center' : 'left center';
-      await bookPage.animate([{ transform: `perspective(900px) rotateY(${forward ? 82 : -82}deg)`, opacity: 0.25 }, { transform: 'perspective(900px) rotateY(0)', opacity: 1 }],
-        { duration: 230, easing: 'cubic-bezier(.2, .8, .3, 1.1)' }).finished;
+    const timing = { duration: 520, easing: 'cubic-bezier(.45, .05, .3, 1)' };
+    const lifted = 'perspective(1500px) rotateY(-97deg)';
+    const flat = 'perspective(1500px) rotateY(0deg)';
+    if (forward) {
+      // 旧页在上面翻走。
+      still.style.zIndex = '3';
+      bookPage.after(still);
+      await still.animate([
+        { transform: flat, filter: 'brightness(1)', opacity: 1 },
+        { filter: 'brightness(.78)', opacity: 1, offset: 0.82 },
+        { transform: lifted, filter: 'brightness(.6)', opacity: 0 },
+      ], timing).finished;
+    } else {
+      // 旧页垫在下面，新页从左边翻回来。
+      still.style.zIndex = '1';
+      bookPage.before(still);
+      bookPage.style.zIndex = '3';
+      await bookPage.animate([
+        { transform: lifted, filter: 'brightness(.6)', opacity: 0 },
+        { filter: 'brightness(.78)', opacity: 1, offset: 0.18 },
+        { transform: flat, filter: 'brightness(1)', opacity: 1 },
+      ], timing).finished;
+      bookPage.style.zIndex = '';
     }
-  } catch { /* 动画被打断也没关系 */ } finally { bookBusy = false; }
+    still.remove();
+  } catch { /* 动画被打断也没关系 */ } finally {
+    for (const leftover of book.querySelectorAll('.book-sheet')) leftover.remove();
+    bookBusy = false;
+  }
 }
 async function openBook(at) {
   if (!state || !book.hidden) return;
@@ -1625,7 +1664,6 @@ async function goDay(date, cell, info) {
 if (book) {
   document.getElementById('bookPrev').onclick = () => void showMonth(shiftMonth(bookMonth, -1));
   document.getElementById('bookNext').onclick = () => void showMonth(shiftMonth(bookMonth, 1));
-  document.getElementById('bookOld').onclick = () => { void closeBook(); api.calendar(); };
   bookVeil.addEventListener('pointerdown', () => void closeBook());
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && !book.hidden) void closeBook(); });
 }
@@ -1658,12 +1696,28 @@ function kitSource(button, { ghostClass, paper, drop }) {
     try { button.releasePointerCapture(current.pointer); } catch { /* 已释放 */ }
     current.ghost?.remove();
     button.style.transform = '';
-    // 没扯到「啵」就松手：算没拿，文具弹回去。
-    if (!current.popped) { if (current.ghost) bounce(0); return; }
+    // 没扯到「啵」就松手：算没拿，文具弹回去。只点了一下没拖的，俏皮地提醒要拖出来。
+    if (!current.popped) { if (current.ghost) bounce(0); else nudge(); return; }
     if (cancelled) return;
     const inside = event.clientX >= 0 && event.clientY >= 0 && event.clientX < innerWidth && event.clientY < innerHeight;
     if (inside) drop({ clientX: event.clientX, clientY: event.clientY });
   };
+  function nudge() {
+    document.querySelector('.kit-hint')?.remove();
+    const box = button.getBoundingClientRect();
+    const hint = document.createElement('div');
+    hint.className = 'kit-hint';
+    hint.textContent = '按住我，拖出来～';
+    document.body.append(hint);
+    hint.style.left = `${Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, box.left + box.width / 2 - hint.offsetWidth / 2))}px`;
+    hint.style.top = `${box.top - 36}px`;
+    setTimeout(() => hint.remove(), 1750);
+    if (calm) return;
+    button.animate([
+      { transform: 'none' }, { transform: 'rotate(-12deg) scale(1.1)', offset: 0.2 }, { transform: 'rotate(10deg) scale(1.1)', offset: 0.45 },
+      { transform: 'rotate(-6deg)', offset: 0.7 }, { transform: 'none' },
+    ], { duration: 520, easing: 'ease-out' });
+  }
   function bounce(side) {
     if (calm) return;
     const { lean, stretch, popMs } = kitFeel;
@@ -1821,4 +1875,18 @@ document.getElementById('photoSettings').addEventListener('change', event => {
   api.patch({ id: photoSettingsId, [control.name]: value });
 });
 document.getElementById('photoSettings').addEventListener('close', () => { photoSettingsId = null; });
+if (floatId && api.passThrough) {
+  let through = false;
+  const sync = event => {
+    // 按着鼠标（正在拖动、选字）时不切换，免得拖到一半失手。
+    if (event.buttons) return;
+    const paper = document.querySelector('.note')?.getBoundingClientRect();
+    const outside = !paper || event.clientX < paper.left || event.clientX >= paper.right || event.clientY < paper.top || event.clientY >= paper.bottom;
+    const overTools = !!event.target.closest?.('.tools, .line-menu, dialog, .tear-pile');
+    const next = outside && !overTools;
+    if (next !== through) { through = next; api.passThrough(next); }
+  };
+  window.addEventListener('mousemove', sync);
+  window.addEventListener('mouseleave', () => { if (through) { through = false; api.passThrough(false); } });
+}
 api.get().then(next => { render(next); if (floatId) select(floatId); });

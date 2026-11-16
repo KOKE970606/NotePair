@@ -606,14 +606,31 @@ body.town[data-looseleaf="board"] #townCalendar { display: none; }
 #bookVeil { position: fixed; inset: 0; z-index: 140; background: rgb(var(--ll-shade) / .12); }
 #bookVeil[hidden], #monthBook[hidden] { display: none; }
 #monthBook {
-  position: fixed; z-index: 150; left: 50%; top: calc(var(--town-bar, 42px) + 56px);
+  position: fixed; z-index: 150; left: 50%; top: clamp(96px, 19vh, 200px);
   width: min(590px, calc(100vw - 28px)); margin-left: calc(min(590px, calc(100vw - 28px)) / -2);
-  padding: 20px 46px 16px 22px;
+  padding: 14px 44px 14px 30px;
   color: var(--ll-ink);
-  background-color: var(--ll-slip); background-image: var(--ll-paper-grain);
+  background-color: var(--ll-kraft); background-image: var(--ll-paper-grain);
   border-radius: var(--ll-pen-corners);
-  box-shadow: 0 20px 44px rgb(var(--ll-shade) / .26), inset 5px 0 0 #f3cf6b;
+  box-shadow: 0 20px 44px rgb(var(--ll-shade) / .26);
 }
+/* 左边一排线圈：翻页绕着它转。 */
+#monthBook::after {
+  content: ""; position: absolute; left: 9px; top: 28px; bottom: 28px; width: 16px; z-index: 6; pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 50%, transparent 3.2px, #6b6660 3.4px, #6b6660 4.6px, transparent 4.8px) 0 0 / 16px 26px repeat-y,
+    linear-gradient(#8e887f, #8e887f) 7px 0 / 2px 100% no-repeat;
+  opacity: .8;
+}
+/* 一页纸：翻页时整张一起翻。 */
+#monthBook .book-page {
+  position: relative; z-index: 2; padding: 16px 16px 12px 20px;
+  background-color: var(--ll-slip); background-image: var(--ll-paper-grain);
+  border-radius: 3px 6px 6px 3px;
+  box-shadow: 1px 1px 3px rgb(var(--ll-shade) / .2), inset 1px 0 0 rgb(var(--ll-shade) / .08);
+  transform-origin: left center;
+}
+#monthBook .book-sheet { position: absolute; margin: 0; pointer-events: none; box-shadow: 6px 4px 14px rgb(var(--ll-shade) / .28); }
 #monthBook::before {
   content: ""; position: absolute; left: calc(50% - 60px); top: -13px; width: 120px; height: 26px;
   background: var(--tape-stripes), color-mix(in srgb, #9db9dc 86%, transparent);
@@ -628,7 +645,7 @@ body.town[data-looseleaf="board"] #townCalendar { display: none; }
 #monthBook .book-title b { font: 400 56px/.82 var(--ll-ui-font); color: var(--ll-ink-you); transform: rotate(-3deg); }
 #monthBook .book-title span { display: flex; flex-direction: column; gap: 2px; padding-bottom: 3px; }
 #monthBook .book-title i { font-style: normal; font: 14px/1.1 var(--ll-ui-font); color: var(--ll-ink-soft); }
-#monthBook .book-title #bookYear { font-size: 12px; color: var(--ll-pencil-mark); }
+#monthBook .book-title .book-year, #monthBook .book-title i:last-child { font-size: 12px; color: var(--ll-pencil-mark); }
 #monthBook .book-week, #monthBook .book-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
 #monthBook .book-week i { font: 12px/2 var(--ll-ui-font); font-style: normal; text-align: center; color: var(--ll-pencil-text); }
 #monthBook .book-week i:nth-child(n+6) { color: var(--ll-red); }
@@ -667,7 +684,6 @@ body.town[data-looseleaf="board"] #townCalendar { display: none; }
 #monthBook .book-tabs button:not(:disabled):hover { transform: translateX(3px); }
 #monthBook .book-tabs button:disabled { opacity: .35; cursor: default; }
 #monthBook .book-tabs button[aria-current="true"] { background-color: #f3cf6b; color: var(--ll-ink); transform: translateX(4px); }
-#monthBook #bookOld { margin-top: 10px; padding: 2px 6px; background: none; font: 12px var(--ll-ui-font); color: var(--ll-pencil-text); text-decoration: underline dotted; }
 .day-lift {
   position: fixed; z-index: 160; pointer-events: none; transform-origin: 0 0;
   background: var(--ll-note-fiber) 0 0 / 240px, var(--paper); background-blend-mode: multiply;
@@ -682,3 +698,155 @@ body.town[data-looseleaf="board"] #townCalendar { display: none; }
   transform: rotate(-2deg); transition: transform .16s cubic-bezier(.34, 1.56, .64, 1);
 }
 [data-looseleaf="board"] #backToToday:hover { transform: rotate(-2deg) translateX(3px); }
+
+/* ---- 整理卡片：替你收好的一页，不是纪要 ---- */
+[data-looseleaf="board"] #dailyReview h2 { font: 400 26px/1.2 var(--ll-ui-font); letter-spacing: .04em; }
+[data-looseleaf="board"] #dailyReviewBody { font-family: var(--ll-reading-font); font-size: 15.5px; }
+[data-looseleaf="board"] #dailyReviewBody .review-date { font-family: var(--ll-ui-font); color: var(--ll-pencil-text); }
+/* 一两句话的今天：直接写在纸上，下面一道蜡笔。 */
+[data-looseleaf="board"] .review-overview {
+  position: relative; isolation: isolate; padding: 2px 4px 10px; margin: 6px 0 16px;
+  background: none; border: 0; border-radius: 0; font-size: 18.5px; line-height: 1.7;
+}
+[data-looseleaf="board"] .review-overview::after {
+  content: ""; position: absolute; z-index: -1; left: 0; bottom: 0; width: min(180px, 60%); height: 10px;
+  background-color: var(--ll-tangerine); opacity: .6;
+  -webkit-mask: url("./crayon-fill.svg") center / 100% 300% no-repeat; mask: url("./crayon-fill.svg") center / 100% 300% no-repeat;
+}
+/* 线头：几张小便签并排。 */
+[data-looseleaf="board"] .review-threads { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+[data-looseleaf="board"] .review-block {
+  margin: 0; padding: 12px 14px 14px; border-radius: 3px 4px 6px 2px;
+  background: var(--ll-note-fiber) 0 0 / 240px, #fff0ad; background-blend-mode: multiply;
+  box-shadow: var(--ll-note-rest-shadow); transform: rotate(-.8deg);
+}
+[data-looseleaf="board"] .review-block.review-decisions { background-color: #dfead6; transform: rotate(.6deg); }
+[data-looseleaf="board"] .review-block.review-memories { background-color: #e4dff3; transform: rotate(-.3deg); }
+[data-looseleaf="board"] #dailyReview .review-block h3 { margin: 0 0 6px; font: 400 16px var(--ll-ui-font); color: var(--ll-ink-soft); }
+[data-looseleaf="board"] .review-block ul { list-style: none; padding: 0; }
+[data-looseleaf="board"] .review-block li { position: relative; padding-left: 1.15em; margin: 3px 0; line-height: 1.55; }
+[data-looseleaf="board"] .review-block li::before {
+  content: ""; position: absolute; left: 0; top: .5em; width: .62em; height: .62em;
+  background: url("./hand-dot.svg") center / contain no-repeat;
+}
+/* 主题：标题写在一小段胶带上。 */
+[data-looseleaf="board"] .review-topics { gap: 14px 12px; margin-bottom: 14px; }
+[data-looseleaf="board"] .review-topics section,
+[data-looseleaf="board"] .review-topics section:nth-child(even) { padding: 4px 2px; background: none; border-radius: 0; }
+[data-looseleaf="board"] #dailyReview .review-topics h4 {
+  --tape: #9db9dc; width: fit-content; margin: 0 0 6px -4px; padding: 4px 16px 4px 10px;
+  font: 400 15px var(--ll-ui-font); letter-spacing: .05em;
+  color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  clip-path: var(--tape-ends); transform: rotate(-1.2deg);
+}
+[data-looseleaf="board"] #dailyReview .review-topics section:nth-child(3n+2) h4 { --tape: #9cc5a1; transform: rotate(.8deg); }
+[data-looseleaf="board"] #dailyReview .review-topics section:nth-child(3n) h4 { --tape: #f2a98f; }
+[data-looseleaf="board"] .review-topics section p { line-height: 1.7; }
+/* 步骤和对比：有才出现，默认收着。 */
+[data-looseleaf="board"] .review-more { margin: 4px 0 12px; }
+[data-looseleaf="board"] .review-more summary { cursor: pointer; width: fit-content; font: 14px var(--ll-ui-font); color: var(--ll-pencil-text); text-decoration: underline dotted; }
+[data-looseleaf="board"] #dailyReview .review-more h4 { margin: 12px 0 6px; font: 400 16px var(--ll-ui-font); }
+[data-looseleaf="board"] .review-flow { list-style: none; padding-left: 0; counter-reset: step; gap: 4px; }
+[data-looseleaf="board"] .review-flow li { counter-increment: step; position: relative; padding: 3px 4px 3px 2em; background: none; border-radius: 0; }
+[data-looseleaf="board"] .review-flow li::before { content: counter(step) "."; position: absolute; left: .3em; color: var(--ll-ink-you); font-family: var(--ll-ui-font); transform: rotate(-5deg); }
+[data-looseleaf="board"] .review-table :is(th, td) { border: 0; border-bottom: 1.2px dashed rgb(var(--ll-shade) / .3); }
+[data-looseleaf="board"] .review-table th { background: none; font: 400 14px var(--ll-ui-font); color: var(--ll-ink-soft); }
+/* 主题词：一枚枚小胶带。 */
+[data-looseleaf="board"] #dailyReview .review-tags button {
+  --tape: #f3cf6b; padding: 4px 13px 4px 9px; border-radius: 0; font: 13px var(--ll-ui-font); letter-spacing: .04em;
+  color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  clip-path: var(--tape-ends); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
+}
+[data-looseleaf="board"] #dailyReview .review-tags button:nth-child(4n+2) { --tape: #9cc5a1; }
+[data-looseleaf="board"] #dailyReview .review-tags button:nth-child(4n+3) { --tape: #d7a6c9; }
+[data-looseleaf="board"] #dailyReview .review-tags button:nth-child(4n) { --tape: #9db9dc; }
+[data-looseleaf="board"] #dailyReview .review-tags button:hover { transform: translateY(-2px) rotate(-3deg); }
+[data-looseleaf="board"] .review-tag-edit summary { font: 13px var(--ll-ui-font); color: var(--ll-pencil-text); }
+
+/* ---- 找记录：和整理卡片同一种纸卡 ---- */
+[data-looseleaf="board"] #memoryDialog {
+  overflow: visible; border: 0; border-radius: var(--ll-pen-corners);
+  background-color: var(--ll-slip); background-image: var(--ll-paper-grain);
+  box-shadow: 0 18px 40px rgb(var(--ll-shade) / .22);
+}
+[data-looseleaf="board"] #memoryDialog[open] { animation: card-out .3s cubic-bezier(.3, 1.3, .6, 1); }
+[data-looseleaf="board"] #memoryDialog::before {
+  content: ""; position: absolute; left: calc(50% - 58px); top: -13px; width: 116px; height: 26px;
+  background: var(--tape-stripes), color-mix(in srgb, #9cc5a1 86%, transparent);
+  clip-path: var(--tape-ends); transform: rotate(1.5deg);
+}
+[data-looseleaf="board"] #memoryDialog h2 { font: 400 25px var(--ll-ui-font); letter-spacing: .04em; }
+[data-looseleaf="board"] #memorySearch label { font-family: var(--ll-ui-font); color: var(--ll-ink-soft); }
+[data-looseleaf="board"] #memorySearch input {
+  border: 0; border-bottom: 1.4px dashed rgb(var(--ll-shade) / .45); border-radius: 0; background: none; font-family: var(--ll-reading-font);
+}
+[data-looseleaf="board"] #memorySearch input:focus { outline: none; border-bottom-color: var(--ll-ink-you); }
+[data-looseleaf="board"] #memoryResults article {
+  background: var(--ll-note-fiber) 0 0 / 240px, #fff0ad; background-blend-mode: multiply;
+  border-radius: 3px 4px 6px 2px; box-shadow: var(--ll-note-rest-shadow);
+}
+[data-looseleaf="board"] #memoryResults article:nth-of-type(3n+2) { background-color: #dfead6; }
+[data-looseleaf="board"] #memoryResults article:nth-of-type(3n) { background-color: #dcecf4; }
+
+/* ---- 小项 ---- */
+/* 占位已有铅笔轮廓和胶带，不再写「在桌面」。 */
+[data-looseleaf="board"] .note.is-detached .away { display: none; }
+/* 蜡笔避开纸色：绿纸不用绿蜡笔，蓝纸不用蓝，粉纸不用粉。 */
+[data-looseleaf="board"] .note[data-paper="#dfead6"] .draft p[data-head="1"]:nth-of-type(4n+1) { --crayon: var(--ll-grape); }
+[data-looseleaf="board"] .note[data-paper="#dcecf4"] .draft p[data-head="1"]:nth-of-type(4n+2) { --crayon: var(--ll-tangerine); }
+[data-looseleaf="board"] .note[data-paper="#f8dce1"] .draft p[data-head="1"]:nth-of-type(4n+3) { --crayon: var(--ll-teal); }
+[data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"] { --crayon: var(--ll-tomato); }
+[data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"]:nth-of-type(4n+1) { --crayon: var(--ll-grass); }
+[data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"]:nth-of-type(4n+2) { --crayon: var(--ll-sky); }
+/* 贴内胶带：用户自己挑的颜色优先于自动轮换。 */
+[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="1"] { --tape: #f2a98f; }
+[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="2"] { --tape: #9cc5a1; }
+[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="3"] { --tape: #f3cf6b; }
+[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="4"] { --tape: #9db9dc; }
+.line-menu button[hidden] { display: none; }
+
+/* ---- 纸卡弹窗：不露滚动条，关闭是一个手画的叉 ---- */
+[data-looseleaf="board"] #dailyReviewBody,
+[data-looseleaf="board"] #memoryResults,
+[data-looseleaf="board"] :is(#dailyReview, #memoryDialog) { scrollbar-width: none; }
+[data-looseleaf="board"] #dailyReviewBody::-webkit-scrollbar,
+[data-looseleaf="board"] #memoryResults::-webkit-scrollbar,
+[data-looseleaf="board"] :is(#dailyReview, #memoryDialog)::-webkit-scrollbar { display: none; }
+/* 小便签略歪，会撑出一点横向滚动；左右留白并裁掉。上下仍可滚。 */
+[data-looseleaf="board"] #dailyReviewBody { overflow-x: hidden; padding: 0 8px 6px; margin: 0 -8px; }
+[data-looseleaf="board"] dialog form[method="dialog"] > button[aria-label^="关闭"] {
+  width: 34px; height: 34px; padding: 0; font-size: 0; color: transparent; border: 0; border-radius: 50%; outline: none; box-shadow: none;
+  background: url("./hand-close.svg") center / contain no-repeat !important;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+}
+[data-looseleaf="board"] dialog form[method="dialog"] > button[aria-label^="关闭"]:hover { transform: rotate(12deg) scale(1.12); }
+[data-looseleaf="board"] dialog form[method="dialog"] > button[aria-label^="关闭"]:focus-visible { outline: none; filter: drop-shadow(0 0 3px rgb(44 79 158 / .55)); }
+
+/* ---- 文具：只点没拖时，俏皮地提醒要拖出来 ---- */
+.kit-hint {
+  position: fixed; z-index: 130; pointer-events: none; white-space: nowrap;
+  padding: 5px 14px 5px 10px; font: 14px var(--ll-ui-font); letter-spacing: .06em; color: var(--ll-ink);
+  background: var(--tape-stripes), color-mix(in srgb, #f3cf6b 88%, transparent);
+  clip-path: var(--tape-ends);
+  animation: kit-hint 1.7s ease-out forwards;
+}
+@keyframes kit-hint {
+  0% { opacity: 0; transform: translateY(8px) rotate(-6deg) scale(.7); }
+  14% { opacity: 1; transform: translateY(-4px) rotate(3deg) scale(1.06); }
+  24%, 78% { opacity: 1; transform: translateY(0) rotate(-2deg) scale(1); }
+  100% { opacity: 0; transform: translateY(-6px) rotate(-2deg) scale(1); }
+}
+
+/* ---- 在看过去的某一天：日期数字是铅笔灰，一眼分得清不是今天 ---- */
+body.is-history[data-looseleaf="board"] #townDate .day-num { color: var(--ll-pencil); }
+body.is-history[data-looseleaf="board"] #townDate .day-month { color: var(--ll-pencil-text); }
+body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: " · 过去的一天"; font-size: 12px; color: var(--ll-pencil-mark); }
+
+/* 月份标签：本月的数字上有一个手画的圈，和日格里「今天」是同一个记号。 */
+#monthBook .book-tabs button.is-now { position: relative; opacity: 1; }
+#monthBook .book-tabs button.is-now::after {
+  content: ""; position: absolute; left: -1px; top: 0; width: 22px; height: 20px;
+  border: 1.5px solid var(--ll-green); border-radius: 55% 45% 52% 48% / 48% 55% 45% 52%; transform: rotate(-8deg);
+}

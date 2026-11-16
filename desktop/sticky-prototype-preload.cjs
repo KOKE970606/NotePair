@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('stickyM1', {
   patch: data => ipcRenderer.send('sticky-m1:patch', data),
   remove: id => ipcRenderer.send('sticky-m1:remove', id),
   restorePhoto: id => ipcRenderer.send('sticky-m1:restore-photo', id),
+  passThrough: value => ipcRenderer.send('sticky-m1:pass-through', value === true),
   recycle: id => ipcRenderer.send('sticky-m1:recycle', id),
   reveal: id => ipcRenderer.send('sticky-m1:reveal', id),
   dragStart: data => ipcRenderer.send('sticky-m1:drag-start', data),

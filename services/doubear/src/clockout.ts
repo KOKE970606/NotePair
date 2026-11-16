@@ -10,6 +10,8 @@ export type Summarizer = (input: {
   date: string;
   images?: CardImage[];
   layout?: 'note-review';
+  /** 当天用户自己选的天气与心情，一句话；没选就不传。 */
+  day?: string;
 }) => Promise<Summary | null>;
 
 export const unconfiguredSummarizer: Summarizer = async () => null;

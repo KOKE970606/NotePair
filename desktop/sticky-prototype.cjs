@@ -563,6 +563,12 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   ipcMain.on('sticky-m1:restore-photo', (event, id) => {
     if (board && ownWindow(event) === board && snapshot().editable) storeNow()?.restorePhoto(id);
   });
+  // 桌面贴四周留给影子的透明边不该挡住下面的窗口：光标在这圈上时让鼠标穿过去。
+  ipcMain.on('sticky-m1:pass-through', (event, value) => {
+    const win = ownWindow(event);
+    if (!win || win === board || typeof win.setIgnoreMouseEvents !== 'function') return;
+    win.setIgnoreMouseEvents(value === true, { forward: true });
+  });
   ipcMain.on('sticky-m1:recycle', (event, id) => {
     if (floats.has(id) && ownWindow(event) === floats.get(id)) recycle(id, undefined, { fly: true });
   });

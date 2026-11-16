@@ -122,7 +122,7 @@ export function createModelRuntime(opts: {
     return isConfigured(loadSettings(settingsRoot));
   }
 
-  const summarize: Summarizer = async ({ draft, images = [], layout }) => {
+  const summarize: Summarizer = async ({ draft, images = [], layout, day }) => {
     const settings = loadSettings(settingsRoot);
     if (!isConfigured(settings)) return null; // 没配好：不调用、不记账
 
@@ -137,7 +137,8 @@ export function createModelRuntime(opts: {
     let completionTokens = 0;
 
     try {
-      const prompt = renderPrompt(layout === 'note-review' ? loadNoteReviewPrompt() : loadPrompt(root).text, draft, images);
+      const prompt = renderPrompt(layout === 'note-review' ? loadNoteReviewPrompt() : loadPrompt(root).text, draft, images)
+        .split('{{day}}').join(day || '没有选');
       let content = '';
       if (settings.gateway.provider === 'mock') {
         content = mockAnswer(draft);
