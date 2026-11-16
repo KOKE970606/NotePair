@@ -40,9 +40,6 @@ if (town) {
   document.title = '豆豆小镇';
   document.querySelector('.brand').firstChild.textContent = '豆豆小镇 ';
   document.getElementById('townScene').hidden = false;
-  const calendar = document.getElementById('townCalendar');
-  calendar.hidden = false;
-  calendar.onclick = () => api.calendar();
   document.getElementById('openMemory').onclick = () => openMemory();
   document.getElementById('openDailyReview').onclick = () => void openDailyReview(!isHistory());
   document.getElementById('backToToday').onclick = () => { if (state) api.view(state.today); };
@@ -1336,7 +1333,6 @@ function render(next) {
       login.querySelector('.bar-text').textContent = signedIn ? '退出登录' : '登录';
       login.setAttribute('aria-label', signedIn ? '退出登录' : '登录');
       login.title = signedIn ? `当前账号：${next.accountName}` : '登录小镇';
-      document.getElementById('townCalendar').disabled = !next.accountName || !!next.needsLogin;
       document.getElementById('openMemory').hidden = !signedIn;
       const review = document.getElementById('openDailyReview');
       review.hidden = true;

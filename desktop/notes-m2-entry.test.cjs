@@ -21,7 +21,7 @@ test('安装版固定使用统一小镇，托盘和桌宠只公开小镇入口',
 });
 
 test('小镇退出账号前先完成本机落盘，登录完成后回原窗口', () => {
-  const account = MAIN.slice(MAIN.indexOf('async function openTownAccount'), MAIN.indexOf('function attachCalendarHost'));
+  const account = MAIN.slice(MAIN.indexOf('async function openTownAccount'), MAIN.indexOf('function showDiary'));
   assert.match(account, /stickyPrototype\.flush\(\)[\s\S]*?api\/auth\/logout/);
   assert.match(account, /win\.destroy\(\);\s*stickyPrototype\.show\(true\)/);
 });
@@ -41,7 +41,6 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
     exposed.sort(),
     [
       'add',
-      'calendar',
       'composition',
       'dayMeta',
       'diag',

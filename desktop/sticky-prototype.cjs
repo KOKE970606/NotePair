@@ -42,7 +42,7 @@ function fitPosition(point, size, area) {
   };
 }
 
-function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, onCalendar, onBoard, town = false, now = () => new Date(), backend = null, fx = null, pet = null }) {
+function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, onBoard, town = false, now = () => new Date(), backend = null, fx = null, pet = null }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend 存在时，内容与摆放走正式记录；窗口、手势和回收仍由这里负责。
   // 允许传函数，便于只换数据来源而不重建窗口。
@@ -590,9 +590,6 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   });
   ipcMain.on('sticky-m1:hide', event => { if (board && ownWindow(event) === board) show(false); });
   ipcMain.on('sticky-m1:exit', event => { if (board && ownWindow(event) === board) onExit(); });
-  ipcMain.on('sticky-m1:calendar', event => {
-    if (town && board && ownWindow(event) === board) onCalendar?.();
-  });
   ipcMain.on('sticky-m1:view', (event, date) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     if (storeNow()) { storeNow().view(date); broadcast(); return; }

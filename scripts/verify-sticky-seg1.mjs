@@ -504,13 +504,16 @@ async function verifyDailyReview(app, board) {
   }, 60_000);
   const date = new Date(Date.parse(plan.day) - 86_400_000).toISOString().slice(0, 10);
   await waitFor('归档日期进入日历菜单', async () => (await noteState(board)).historyDates.includes(date));
-  await board.eval("document.getElementById('townCalendar').click()");
-  const calendar = await target(app.port, '直接选日期的月历', entry => entry.url.startsWith(base + '/calendar-window'));
-  const day = `button.calendar-day[data-date="${date}"]`;
-  await waitFor('月历日期可选', () => calendar.eval(`!!document.querySelector(${expr(day)})`));
-  await calendar.eval(`document.querySelector(${expr(day)}).click()`).catch(error => {
-    if (!String(error.message).includes('调试连接已关闭')) throw error;
-  });
+  // 月历现在是小镇窗口里的一本纸质月历：摊开、等那天的记号出来、点那一格。
+  await board.eval('openBook({ clientX: 360, clientY: 300 })');
+  const day = `#monthBook .book-day[data-date="${date}"]`;
+  await waitFor('月历里那一天有记录、可以点', () => board.eval(`(() => {
+    const cell = document.querySelector(${expr(day)});
+    return !!cell && !cell.disabled && !!cell.querySelector('.book-dots');
+  })()`));
+  assert.equal(await board.eval("document.querySelectorAll('#bookGrid > *').length"), 42, '月历固定六行');
+  await board.eval(`document.querySelector(${expr(day)}).click()`);
+  await waitFor('点日期后月历收起', () => board.eval("document.getElementById('monthBook').hidden"));
   await waitFor('昨天原稿与相纸可回看', async () => {
     const current = await noteState(board);
     return current.viewDate === date && !current.editable &&
@@ -702,8 +705,11 @@ async function verifyTown(app, board) {
   await waitFor('小纸随完成收起', () => app.pet.eval("document.getElementById('noteCue').hidden"));
   console.log('PASS 独立纸张提示拉出新贴，拖回小镇时按松手位置回收同 ID');
 
-  await board.eval("document.getElementById('townCalendar').click()");
-  await target(app.port, '同一小镇打开归档日历', entry => entry.url.startsWith(base + '/calendar-window'));
+  // 抽出月历再放回去：摊开后按 Esc 收起。
+  await board.eval('openBook({ clientX: 360, clientY: 300 })');
+  await waitFor('月历摊开', () => board.eval("!document.getElementById('monthBook').hidden && document.querySelectorAll('#bookGrid .book-day').length >= 28"));
+  await board.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await waitFor('月历收起', () => board.eval("document.getElementById('monthBook').hidden"));
   await app.main.eval('globalThis.seg1.focusBoard()');
   await board.eval("document.getElementById('exit').click()");
   await waitFor('退出登录后小镇清空会话与呈现', async () => {
@@ -725,7 +731,7 @@ async function verifyTown(app, board) {
   app.main.close();
   await waitFor('统一小镇可正常退出', () => !running(app.child));
   assert.equal(app.child.exitCode, 0);
-  console.log('PASS 统一小镇打开原归档日历，退出完成');
+  console.log('PASS 小镇窗口内的月历摊开、收起，退出完成');
   const restarted = await startElectron();
   await restarted.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
   const restored = await target(restarted.port, '重开后的小镇', boardTarget);

@@ -10,12 +10,6 @@ const { createStickyPrototype, COLORS: NOTE_COLORS } = require('./sticky-prototy
 const { createFxLayer, readFeel } = require('./fx-layer.cjs');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 const { createNotesDesktop } = require('./notes-m2.cjs');
-const {
-  calendarWindowSize,
-  calendarBounds,
-  calendarWindowOptions,
-  registerCalendarControls,
-} = require('./calendar-window.cjs');
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
 // 本地验证使用独立目录与实例锁，避免碰正在使用的安装版。
@@ -76,10 +70,6 @@ async function sessionFetch(url, init = {}) {
 }
 let petWin = null;
 let workWin = null;
-let calendarWin = null;
-let calendarOpenedAt = 0;
-let calendarFocusCloseTimer = null;
-let calendarRefocusTimer = null;
 let tray = null;
 let quitting = false;
 let updater = null;
@@ -181,138 +171,6 @@ function createPet() {
   if (unifiedTown) petWin.on('blur', () => setPetExpanded(false));
 }
 
-function calendarUrl() {
-  const url = new URL('/calendar-window', config.serverUrl);
-  if (unifiedTown && notesDesktop) {
-    const { today, viewDate } = notesDesktop.snapshot();
-    url.search = new URLSearchParams({ town: '1', today, date: viewDate, year: viewDate.slice(0, 4), month: viewDate.slice(5, 7) }).toString();
-  }
-  return url.href;
-}
-
-function calendarHost() {
-  return unifiedTown ? stickyPrototype?.getBoard() : workWin;
-}
-
-function syncCalendarBounds() {
-  if (!calendarWin || calendarWin.isDestroyed()) return;
-  const host = calendarHost();
-  if (!host || host.isDestroyed() || !host.isVisible() || host.isMinimized()) return;
-  const area = screen.getDisplayMatching(host.getBounds()).workArea;
-  const size = calendarWindowSize(area);
-  calendarWin.setBounds(calendarBounds(area, host.getBounds(), size));
-}
-
-function cancelCalendarFocusClose() {
-  if (calendarFocusCloseTimer) {
-    clearTimeout(calendarFocusCloseTimer);
-    calendarFocusCloseTimer = null;
-  }
-}
-
-function cancelCalendarRefocus() {
-  if (calendarRefocusTimer) {
-    clearTimeout(calendarRefocusTimer);
-    calendarRefocusTimer = null;
-  }
-}
-
-function closeCalendar({ focusPaper = false } = {}) {
-  cancelCalendarFocusClose();
-  cancelCalendarRefocus();
-  const win = calendarWin;
-  calendarWin = null;
-  calendarOpenedAt = 0;
-  if (win && !win.isDestroyed()) win.destroy();
-  const host = calendarHost();
-  if (focusPaper && host && !host.isDestroyed() && host.isVisible() && !host.isMinimized()) {
-    host.focus();
-  }
-}
-
-/**
- * 点一下信纸（不拖动）算“点本子外”，收起日历；
- * 按着信纸拖动时 move/will-move 会取消这个延迟，日历继续跟随。
- */
-function scheduleCalendarFocusClose() {
-  cancelCalendarFocusClose();
-  calendarFocusCloseTimer = setTimeout(() => {
-    calendarFocusCloseTimer = null;
-    if (!calendarWin || calendarWin.isDestroyed()) return;
-    const host = calendarHost();
-    if (host && !host.isDestroyed() && host.isFocused() && !calendarWin.isFocused()) {
-      closeCalendar({ focusPaper: false });
-    }
-  }, 350);
-}
-
-function openCalendar() {
-  const host = calendarHost();
-  if (!host || host.isDestroyed() || !host.isVisible() || host.isMinimized()) return;
-  cancelCalendarRefocus();
-  if (calendarWin && !calendarWin.isDestroyed()) {
-    syncCalendarBounds();
-    calendarWin.show();
-    calendarWin.focus();
-    return;
-  }
-
-  const area = screen.getDisplayMatching(host.getBounds()).workArea;
-  const size = calendarWindowSize(area);
-  const bounds = calendarBounds(area, host.getBounds(), size);
-  calendarWin = new BrowserWindow({
-    ...calendarWindowOptions(path.join(__dirname, 'calendar-preload.cjs')),
-    ...bounds,
-  });
-  calendarWin.setMenuBarVisibility(false);
-  calendarWin.setAlwaysOnTop(true, 'floating');
-  calendarWin.loadURL(calendarUrl());
-
-  calendarWin.once('ready-to-show', () => {
-    if (!calendarWin || calendarWin.isDestroyed()) return;
-    cancelCalendarFocusClose();
-    cancelCalendarRefocus();
-    syncCalendarBounds();
-    calendarOpenedAt = Date.now();
-    calendarWin.show();
-    calendarWin.focus();
-    setTimeout(() => {
-      if (calendarWin && !calendarWin.isDestroyed() && !calendarWin.isFocused()) calendarWin.focus();
-    }, 140);
-  });
-
-  calendarWin.on('focus', () => cancelCalendarFocusClose());
-
-  // 主进程也接 Esc，避免焦点在缩放/卡片子区域时漏掉。
-  calendarWin.webContents.on('before-input-event', (event, input) => {
-    if (input.type === 'keyDown' && input.key === 'Escape') {
-      event.preventDefault();
-      closeCalendar({ focusPaper: true });
-    }
-  });
-
-  // 点到桌面/别的窗口：立即收起。点到信纸：先等 350ms，
-  // 若信纸开始移动（拖动）就取消收起，让日历跟随。
-  calendarWin.on('blur', () => {
-    if (Date.now() - calendarOpenedAt < 250) return;
-    if (!calendarWin || calendarWin.isDestroyed() || calendarWin.isFocused()) return;
-    const host = calendarHost();
-    if (host && !host.isDestroyed() && host.isFocused()) {
-      cancelCalendarRefocus();
-      scheduleCalendarFocusClose();
-    } else closeCalendar({ focusPaper: false });
-  });
-
-  calendarWin.webContents.on('did-fail-load', (_event, _code, _desc, url, isMainFrame) => {
-    if (isMainFrame && url && !url.startsWith('data:')) closeCalendar({ focusPaper: true });
-  });
-
-  calendarWin.on('closed', () => {
-    calendarWin = null;
-  });
-  syncCalendarBounds();
-}
-
 function showWork(show) {
   if (unifiedTown && townLogin) {
     showDiary(show);
@@ -375,28 +233,6 @@ async function finishTownLogin(win) {
   } catch { /* 登录页继续显示原有的主机连接错误 */ }
 }
 
-function attachCalendarHost(win) {
-  win.on('move', () => {
-    cancelCalendarFocusClose();
-    syncCalendarBounds();
-    cancelCalendarRefocus();
-    calendarRefocusTimer = setTimeout(() => {
-      calendarRefocusTimer = null;
-      if (calendarWin && !calendarWin.isDestroyed() && !win.isDestroyed() && win.isFocused()) calendarWin.focus();
-    }, 280);
-  });
-  win.on('will-move', () => {
-    cancelCalendarFocusClose();
-    cancelCalendarRefocus();
-  });
-  win.on('resize', () => {
-    cancelCalendarFocusClose();
-    syncCalendarBounds();
-  });
-  win.on('minimize', () => closeCalendar());
-  win.on('hide', () => closeCalendar());
-}
-
 function showDiary(show) {
   if (workWin && !workWin.isDestroyed()) {
     const next = show === undefined ? !workWin.isVisible() : show;
@@ -405,7 +241,6 @@ function showDiary(show) {
       workWin.focus();
       if (updater) void updater.checkNow();
     } else {
-      closeCalendar();
       workWin.hide();
     }
     return;
@@ -428,12 +263,8 @@ function showDiary(show) {
   if (townLogin) workWin.webContents.on('did-finish-load', () => { void finishTownLogin(win); });
   else workWin.webContents.once('did-finish-load', () => { if (updater) void updater.checkNow(); });
 
-  // 日历浮层跟随信纸；拖动开始就取消“点外收起”，最小化/隐藏/关闭时一起收起。
-  if (!unifiedTown) attachCalendarHost(workWin);
-
   // 关掉窗口只隐藏，桌宠还在；退出程序才真的关。
   workWin.on('close', (event) => {
-    closeCalendar();
     if (!quitting) {
       event.preventDefault();
       workWin.hide();
@@ -445,7 +276,6 @@ function showDiary(show) {
     }
   });
   workWin.on('closed', () => {
-    closeCalendar();
     workWin = null;
   });
 }
@@ -496,7 +326,6 @@ async function setMode(next) {
   mode = next;
   writeJson(notesModeFile, { enabled: next === 'notes' });
   writeJson(prototypeModeFile, { enabled: next === 'm1' });
-  closeCalendar();
   if (workWin && !workWin.isDestroyed()) workWin.hide();
   if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:mode', mode);
   showWork(true);
@@ -552,22 +381,6 @@ ipcMain.on('pet:note-end', event => {
 });
 ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpanded((mode === 'm1' || mode === 'notes') && value === true); });
 registerWorkspaceControls(ipcMain, () => workWin);
-registerCalendarControls(ipcMain, {
-  getWorkWindow: () => workWin,
-  getCalendarWindow: () => calendarWin,
-  open: openCalendar,
-  close: closeCalendar,
-});
-ipcMain.on('calendar:select-date', async (event, date) => {
-  if (!unifiedTown || !calendarWin || calendarWin.isDestroyed() || event.sender !== calendarWin.webContents ||
-      event.senderFrame !== calendarWin.webContents.mainFrame || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
-  const current = notesDesktop.snapshot();
-  if (!current.user || current.needsLogin || date > current.today) return;
-  const calendar = calendarWin;
-  if (!(await stickyPrototype.flush()).ok || calendar !== calendarWin || notesDesktop.snapshot().user?.id !== current.user.id) return;
-  closeCalendar({ focusPaper: true });
-  void notesDesktop.switchDate(date);
-});
 ipcMain.on('pet:open', () => showWork(true));
 ipcMain.on('pet:quit', () => quitApp());
 
@@ -641,7 +454,6 @@ async function shutdownAll() {
   quitSettled = true;
   stickyPrototype?.shutdown();
   fxLayer?.destroy();
-  closeCalendar();
   savePetPosition();
   return true;
 }
@@ -665,8 +477,6 @@ app.on('before-quit', (event) => {
 });
 
 app.whenReady().then(async () => {
-  screen.on('display-metrics-changed', () => syncCalendarBounds());
-  screen.on('display-removed', () => closeCalendar());
   // 只连主机，绕过系统代理，局域网地址才打得开
   try {
     await session.defaultSession.setProxy({ mode: 'direct' });
@@ -701,8 +511,7 @@ app.whenReady().then(async () => {
     },
     BrowserWindow, ipcMain, screen, root: app.getPath('userData'),
     onExit: unifiedTown ? openTownAccount : () => setMode('diary'),
-    onBoard: unifiedTown ? attachCalendarHost : undefined,
-    onCalendar: openCalendar, town: unifiedTown,
+    town: unifiedTown,
     backend,
   });
   createPet();

@@ -599,7 +599,6 @@ body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory)[hidden] { 
 }
 
 /* ---- 月历本 ---- */
-body.town[data-looseleaf="board"] #townCalendar { display: none; }
 #kitCalendar svg { display: block; width: 44px; height: 40px; }
 #kitCalendar .kit-day { font: 400 15px var(--ll-ui-font); fill: var(--ll-ink); }
 .kit-ghost--book { width: 220px; height: 170px; border-radius: var(--ll-pen-corners); background: var(--ll-paper-grain), var(--ll-slip); box-shadow: var(--ll-paper-shadow); border-top: 22px solid #e8483a; }

@@ -13,7 +13,6 @@ contextBridge.exposeInMainWorld('stickyM1', {
   reportViewport: data => ipcRenderer.send('sticky-m1:viewport', data),
   hide: () => ipcRenderer.send('sticky-m1:hide'),
   exit: () => ipcRenderer.send('sticky-m1:exit'),
-  calendar: () => ipcRenderer.send('sticky-m1:calendar'),
   view: date => ipcRenderer.send('sticky-m1:view', date),
   month: month => ipcRenderer.invoke('sticky-m1:month', month),
   dayMeta: (date, patch) => ipcRenderer.invoke('sticky-m1:day-meta', date, patch),
