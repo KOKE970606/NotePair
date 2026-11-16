@@ -141,6 +141,12 @@ test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、�
     assert.equal((await call(base, alice, 'POST', '/api/notes/day-meta', { date: '2999-01-01', weather: 'sun', mood: '' })).status, 400);
     assert.deepEqual((await call(base, bob, 'GET', `/api/notes/day-meta?date=${today}`)).data, { date: today, weather: '', mood: '' });
     assert.equal((await call(base, null, 'GET', `/api/notes/day-meta?date=${today}`)).status, 401);
+    // 月度概览：图章算进当天；别人的不混进来；月份格式不对拒绝。
+    const month = (await call(base, alice, 'GET', `/api/notes/month?month=${today.slice(0, 7)}`)).data;
+    assert.equal(month.today, today);
+    assert.deepEqual(month.days.find((row: { date: string }) => row.date === today), { date: today, colors: [], notes: 0, photos: 0, weather: 'rain', mood: '' });
+    assert.deepEqual((await call(base, bob, 'GET', `/api/notes/month?month=${today.slice(0, 7)}`)).data.days, []);
+    assert.equal((await call(base, alice, 'GET', '/api/notes/month?month=2026-13')).status, 400);
     assert.equal((await call(base, null, 'GET', '/api/notes/asset?id=asset-window-01')).status, 401);
 
     const create = {

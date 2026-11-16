@@ -728,6 +728,9 @@ function notePhotoY(entry, clientY) {
 function layoutNotePhotos(entry) {
   if (!entry.editor.isConnected) return;
   const lines = [...entry.editor.querySelectorAll('p[data-line]')];
+  // 重排时会先撤掉每行为避让相片留的空，内容瞬间变矮，滚动位置会被浏览器顶回上面。
+  // 所以先记下滚到哪了，排完再放回去。
+  const keepScroll = entry.scroll.scrollTop;
   for (const line of lines) line.style.paddingTop = '';
   const layerTop = entry.photosLayer.getBoundingClientRect().top;
   const occupied = [...entry.photosLayer.children].map(card => {
@@ -743,6 +746,7 @@ function layoutNotePhotos(entry) {
     if (y > top) line.style.paddingTop = `${y - top}px`;
   }
   entry.editor.style.setProperty('--photo-extent', `${Math.max(0, ...occupied.map(([, end]) => end))}px`);
+  if (entry.scroll.scrollTop !== keepScroll) entry.scroll.scrollTop = keepScroll;
 }
 /** 同一贴的一次重画完整提交，过期读图结果不能改动新画面。 */
 async function renderNoteImages(noteId) {
@@ -1252,6 +1256,7 @@ function render(next) {
   if (previousDate && previousDate !== next.viewDate) {
     selected = null;
     viewport.scrollTo(0, 0);
+    turnBoard(next.viewDate > previousDate ? 1 : -1);
   }
   if (previousDay && next.today !== previousDay) announce('新的一天，昨天的碎片已经收好');
   document.body.classList.toggle('is-history', isHistory());
@@ -1464,6 +1469,167 @@ document.addEventListener('pointerdown', event => {
   if (!stampPicker.hidden && !event.target.closest('#stampPicker, .stamp')) stampPicker.hidden = true;
 });
 
+/* ---- 月历本：从文具里抽出来，摊在小镇窗口里；翻页看月份，点一天翻到那天 ---- */
+const book = document.getElementById('monthBook');
+const bookVeil = document.getElementById('bookVeil');
+const bookPage = document.getElementById('bookPage');
+const bookGrid = document.getElementById('bookGrid');
+const noMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let bookMonth = '';
+let bookBusy = false;
+const bookCache = new Map(); // 月份 -> 概览；每次打开重新取
+const monthKey = (year, month) => `${year}-${String(month).padStart(2, '0')}`;
+const shiftMonth = (key, step) => {
+  const d = new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1 + step, 1));
+  return monthKey(d.getUTCFullYear(), d.getUTCMonth() + 1);
+};
+/** 换日期时画板像翻过一页：往后翻从右边进来，往前翻从左边进来；日期数字跟着翻一下。 */
+function turnBoard(direction) {
+  if (noMotion) return;
+  board.animate([
+    { opacity: 0, transform: `translateX(${direction * 34}px) rotate(${direction * 0.7}deg)` },
+    { opacity: 1, transform: 'none' },
+  ], { duration: 340, easing: 'cubic-bezier(.2, .8, .3, 1)' });
+  document.querySelector('#townDate .day-num')?.animate([
+    { transform: 'rotateX(-90deg)', opacity: 0 }, { transform: 'rotateX(0)', opacity: 1 },
+  ], { duration: 300, easing: 'cubic-bezier(.3, 1.4, .6, 1)' });
+}
+function fillBook(month) {
+  bookMonth = month;
+  const year = Number(month.slice(0, 4)), mm = Number(month.slice(5, 7));
+  document.getElementById('bookMonth').textContent = String(mm);
+  document.getElementById('bookMonthName').textContent = `${mm}月`;
+  document.getElementById('bookYear').textContent = String(year);
+  const today = state?.today || '';
+  document.getElementById('bookNext').disabled = month >= today.slice(0, 7);
+  const data = new Map((bookCache.get(month)?.days || []).map(day => [day.date, day]));
+  const lead = (new Date(Date.UTC(year, mm - 1, 1)).getUTCDay() + 6) % 7; // 周一开头
+  const count = new Date(Date.UTC(year, mm, 0)).getUTCDate();
+  bookGrid.textContent = '';
+  for (let i = 0; i < lead; i++) bookGrid.append(document.createElement('span'));
+  for (let dayNumber = 1; dayNumber <= count; dayNumber++) {
+    const date = `${month}-${String(dayNumber).padStart(2, '0')}`;
+    const info = data.get(date);
+    const cell = document.createElement('button');
+    cell.type = 'button'; cell.className = 'book-day'; cell.dataset.date = date;
+    const has = !!info && (info.notes > 0 || info.photos > 0);
+    cell.disabled = date > today || (!has && date !== today);
+    if (date === today) cell.classList.add('is-today');
+    if (date === state?.viewDate) cell.classList.add('is-viewing');
+    if (date > today) cell.classList.add('is-future');
+    const number = document.createElement('b'); number.textContent = String(dayNumber); cell.append(number);
+    const label = [`${mm}月${dayNumber}日`];
+    if (info && (info.weather || info.mood)) {
+      const stamps = document.createElement('span'); stamps.className = 'book-stamps';
+      for (const kind of ['weather', 'mood']) {
+        const chosen = STAMPS[kind][info[kind]];
+        if (!chosen) continue;
+        const mark = document.createElement('i'); mark.innerHTML = stampSvg(chosen[1]); stamps.append(mark);
+        label.push(chosen[0]);
+      }
+      cell.append(stamps);
+    }
+    if (has) {
+      const dots = document.createElement('span'); dots.className = 'book-dots';
+      for (const color of info.colors) { const dot = document.createElement('i'); dot.style.background = color; dots.append(dot); }
+      if (info.photos) { const photo = document.createElement('i'); photo.className = 'is-photo'; dots.append(photo); }
+      cell.append(dots);
+      label.push(`${info.notes} 张便利贴${info.photos ? `，${info.photos} 张相片` : ''}`);
+    }
+    cell.setAttribute('aria-label', label.join('，'));
+    cell.onclick = () => goDay(date, cell, info);
+    bookGrid.append(cell);
+  }
+  const tabs = document.getElementById('bookTabs');
+  tabs.textContent = '';
+  for (let m = 1; m <= 12; m++) {
+    const key = monthKey(year, m);
+    const tab = document.createElement('button');
+    tab.type = 'button'; tab.textContent = String(m); tab.setAttribute('aria-label', `${m}月`);
+    tab.disabled = key > today.slice(0, 7);
+    if (m === mm) tab.setAttribute('aria-current', 'true');
+    tab.onclick = () => { if (key !== bookMonth) void showMonth(key); };
+    tabs.append(tab);
+  }
+}
+async function loadMonth(month) {
+  if (bookCache.has(month)) return;
+  const result = await api.month?.(month).catch(() => null);
+  bookCache.set(month, result || { days: [] });
+}
+/** 翻到另一个月：这一页先翻走，换好内容再翻回来。 */
+async function showMonth(month) {
+  if (bookBusy || month === bookMonth) return;
+  bookBusy = true;
+  const forward = month > bookMonth;
+  const loading = loadMonth(month);
+  try {
+    if (!noMotion) {
+      bookPage.style.transformOrigin = forward ? 'left center' : 'right center';
+      await bookPage.animate([{ transform: 'perspective(900px) rotateY(0)', opacity: 1 }, { transform: `perspective(900px) rotateY(${forward ? -82 : 82}deg)`, opacity: 0.25 }],
+        { duration: 190, easing: 'ease-in' }).finished;
+    }
+    await loading;
+    fillBook(month);
+    if (!noMotion) {
+      bookPage.style.transformOrigin = forward ? 'right center' : 'left center';
+      await bookPage.animate([{ transform: `perspective(900px) rotateY(${forward ? 82 : -82}deg)`, opacity: 0.25 }, { transform: 'perspective(900px) rotateY(0)', opacity: 1 }],
+        { duration: 230, easing: 'cubic-bezier(.2, .8, .3, 1.1)' }).finished;
+    }
+  } catch { /* 动画被打断也没关系 */ } finally { bookBusy = false; }
+}
+async function openBook(at) {
+  if (!state || !book.hidden) return;
+  bookCache.clear();
+  const month = state.viewDate.slice(0, 7);
+  fillBook(month);
+  book.hidden = false; bookVeil.hidden = false;
+  const box = book.getBoundingClientRect();
+  book.style.transformOrigin = `${Math.round(at.clientX - box.left)}px ${Math.round(at.clientY - box.top)}px`;
+  if (!noMotion) book.animate([{ transform: 'scale(.08) rotate(-9deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 340, easing: 'cubic-bezier(.3, 1.3, .6, 1)' });
+  await loadMonth(month);
+  if (!book.hidden && bookMonth === month) fillBook(month);
+}
+/** 放回去：月历缩回文具里的台历。 */
+async function closeBook() {
+  if (book.hidden || book.dataset.closing) return;
+  book.dataset.closing = '1';
+  const home = document.getElementById('kitCalendar').getBoundingClientRect();
+  const box = book.getBoundingClientRect();
+  book.style.transformOrigin = `${Math.round(home.left + home.width / 2 - box.left)}px ${Math.round(home.top + home.height / 2 - box.top)}px`;
+  if (!noMotion) await book.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.06) rotate(8deg)', opacity: 0 }], { duration: 240, easing: 'cubic-bezier(.5, 0, .8, .4)' }).finished.catch(() => {});
+  book.hidden = true; bookVeil.hidden = true;
+  delete book.dataset.closing;
+}
+/** 点一天：那一格像一张纸被拿起来，放大铺到画板上，月历收起，画板翻到那天。 */
+async function goDay(date, cell, info) {
+  if (!state || bookBusy) return;
+  if (date === state.viewDate) { void closeBook(); return; }
+  if (!noMotion) {
+    const from = cell.getBoundingClientRect();
+    const to = viewport.getBoundingClientRect();
+    const sheet = document.createElement('div');
+    sheet.className = 'day-lift';
+    sheet.style.cssText = `left:${from.left}px;top:${from.top}px;width:${from.width}px;height:${from.height}px;`;
+    sheet.style.setProperty('--paper', info?.colors?.[0] || '#fbf8f1');
+    document.body.append(sheet);
+    const lift = sheet.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})`, opacity: 0.0 },
+    ], { duration: 380, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' });
+    lift.finished.then(() => sheet.remove(), () => sheet.remove());
+  }
+  void closeBook();
+  api.view(date);
+}
+if (book) {
+  document.getElementById('bookPrev').onclick = () => void showMonth(shiftMonth(bookMonth, -1));
+  document.getElementById('bookNext').onclick = () => void showMonth(shiftMonth(bookMonth, 1));
+  document.getElementById('bookOld').onclick = () => { void closeBook(); api.calendar(); };
+  bookVeil.addEventListener('pointerdown', () => void closeBook());
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !book.hidden) void closeBook(); });
+}
+
 /* ---- 文具角：从一叠便利贴、一卷胶带、一个收纳盒里把东西抽出来 ---- */
 const kit = document.getElementById('kit');
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -1474,6 +1640,8 @@ function syncKit(next) {
   const signedIn = !!next.accountName && !next.needsLogin;
   kit.hidden = !town || !!floatId || !signedIn;
   const writable = !!next.editable && !isHistory();
+  const kitDay = document.querySelector('#kitCalendar .kit-day');
+  if (kitDay) kitDay.textContent = String(Number((next.today || '').slice(8, 10)) || '');
   document.getElementById('kitPad').hidden = !writable;
   document.getElementById('kitTape').hidden = !writable;
   document.getElementById('kitPad').style.setProperty('--kit-paper', kitPaper);
@@ -1569,6 +1737,10 @@ const boardPointAt = ({ clientX, clientY }) => {
   return { x: Math.max(0, clientX - rect.left - 20), y: Math.max(0, clientY - rect.top - 14) };
 };
 if (kit) {
+  kitSource(document.getElementById('kitCalendar'), {
+    ghostClass: 'kit-ghost--book', paper: () => '#fbf8f1',
+    drop: at => void openBook(at),
+  });
   kitSource(document.getElementById('kitPad'), {
     ghostClass: 'kit-ghost--note', paper: () => kitPaper,
     drop: at => { const color = kitPaper; kitPaper = pick(COLORS); if (state) syncKit(state); void addNote({ ...boardPointAt(at), color }); },

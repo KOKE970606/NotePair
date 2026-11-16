@@ -45,6 +45,14 @@
   <div id="empty" class="empty"><p>新的一天，留一点想法。</p><button id="emptyAdd">＋ 拿一张便利贴</button></div>
   <div id="hint" class="hint">从纸的上沿拖动 · 贴图可以落在纸里，也可以放在外面</div>
   <aside id="kit" hidden aria-label="文具">
+    <button type="button" id="kitCalendar" aria-label="抽出月历">
+      <svg viewBox="0 0 44 40" aria-hidden="true">
+        <path d="M5.5 9.5 38.6 8.8 39.4 36 4.8 36.8Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.2" stroke-linejoin="round"/>
+        <path d="M5.5 9.5 38.6 8.8 38.9 16.4 5.3 17.2Z" fill="#e8483a" stroke="#4a423b" stroke-width="1.2" stroke-linejoin="round"/>
+        <path d="M13 5v8M22 4.6v8M31 4.4v8" stroke="#4a423b" stroke-width="2" stroke-linecap="round"/>
+        <text class="kit-day" x="22" y="32" text-anchor="middle"></text>
+      </svg>
+    </button>
     <button type="button" id="kitPad" aria-label="抽一张便利贴"><i></i><i></i><i></i></button>
     <button type="button" id="kitTape" aria-label="抽一条胶带">
       <svg viewBox="0 0 44 40" aria-hidden="true">
@@ -65,6 +73,20 @@
       </svg>
     </button>
   </aside>
+  <div id="bookVeil" hidden></div>
+  <section id="monthBook" hidden aria-label="月历">
+    <div class="book-page" id="bookPage">
+      <header>
+        <button type="button" id="bookPrev" aria-label="上个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.2C9.8 6.4 7.8 8.2 6.2 10.2 8 12.2 10 14 12.8 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="book-title"><b id="bookMonth"></b><span><i id="bookMonthName"></i><i id="bookYear"></i></span></div>
+        <button type="button" id="bookNext" aria-label="下个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.4 4.2C10.2 6.4 12.2 8.2 13.8 10.2 12 12.2 10 14 7.200000 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </header>
+      <div class="book-week" aria-hidden="true"><i>一</i><i>二</i><i>三</i><i>四</i><i>五</i><i>六</i><i>日</i></div>
+      <div class="book-grid" id="bookGrid"></div>
+    </div>
+    <nav class="book-tabs" id="bookTabs" aria-label="月份"></nav>
+    <button type="button" id="bookOld">旧日记</button>
+  </section>
   <div id="status" role="status" aria-live="polite"></div>
   <button id="restorePhoto" type="button" hidden>撤销删除相纸</button>
   <dialog id="originalPhoto" aria-label="查看原图">

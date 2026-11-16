@@ -1,6 +1,6 @@
 {
     "name":  "doubear-desktop",
-    "version":  "0.1.23",
+    "version":  "0.1.24",
     "private":  true,
     "description":  "豆豆小镇桌面程序：先起桌宠，双击打开工作区窗口",
     "main":  "main.cjs",
@@ -61,7 +61,11 @@
                                          {
                                              "from":  "../assets/fonts",
                                              "to":  "assets/fonts",
-                                             "filter":  ["font-face.css", "LXGWWenKaiLite-Regular.ttf", "OFL-LXGW-WenKai-Lite.txt"]
+                                             "filter":  [
+                                                            "font-face.css",
+                                                            "LXGWWenKaiLite-Regular.ttf",
+                                                            "OFL-LXGW-WenKai-Lite.txt"
+                                                        ]
                                          },
                                          {
                                              "from":  "../assets/art/town-v1/polaroid-next",
@@ -70,7 +74,10 @@
                                          {
                                              "from":  "../assets/art/town-v1",
                                              "to":  "assets/art/town-v1",
-                                             "filter":  ["town-closed.png", "town-edge-alpha.png"]
+                                             "filter":  [
+                                                            "town-closed.png",
+                                                            "town-edge-alpha.png"
+                                                        ]
                                          }
                                      ],
                   "win":  {

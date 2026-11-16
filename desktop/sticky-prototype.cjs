@@ -593,6 +593,10 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (date > today) return;
     viewDate = date; broadcast();
   });
+  ipcMain.handle('sticky-m1:month', (event, month) => {
+    if (!town || !board || ownWindow(event) !== board) return null;
+    return storeNow()?.monthSummary?.(String(month)) ?? null;
+  });
   ipcMain.handle('sticky-m1:day-meta', (event, date, patch) => {
     if (!town || !board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
     if (patch && (typeof patch !== 'object' || !snapshot().editable || date !== snapshot().today)) return null;

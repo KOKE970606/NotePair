@@ -367,6 +367,8 @@ export function createWrite(app, signal) {
     sel.addRange(caret);
     app.state.schedule();
     app.photos.relayoutGaps();
+    // 回车是自己接管的，浏览器不会替我们跟着光标滚；新的一行落在看不见的地方时，把它滚进来。
+    np.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 
   // Tab / Shift+Tab：只改这一行的缩进层，一层 2em（两个汉字宽），靠左内边距画。

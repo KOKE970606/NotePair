@@ -53,6 +53,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'get',
       'hide',
       'memory',
+      'month',
       'openMemory',
       'onState',
       'onFocus',
@@ -128,10 +129,13 @@ test('旧日记入口与 M1 继续可用，不被正式模式改坏', () => {
   assert.match(showWork, /mode === 'notes'/);
 });
 
-test('打包清单：小镇、编辑器与相纸进入两条路径，旧 M2 独立窗口仅保留开发源码', () => {
+test('打包清单：小镇、编辑器、相纸与动画层进入两条路径，旧 M2 独立窗口仅保留开发源码', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
   const build = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-desktop.ps1'), 'utf8');
-  const files = ['notes-m2.cjs', 'sticky-prototype.html', 'sticky-prototype.js', 'note-editor.js', 'photo-card.js'];
+  const files = [
+    'notes-m2.cjs', 'sticky-prototype.html', 'sticky-prototype.js', 'note-editor.js', 'photo-card.js',
+    'fx-layer.cjs', 'fx-preload.cjs', 'fx.html', 'fx.css', 'fx.js', 'feel.json',
+  ];
   for (const name of files) {
     assert.ok(pkg.build.files.includes(name), `package.json 缺 ${name}`);
     assert.ok(build.includes(`'${name}'`), `build-desktop.ps1 缺 ${name}`);
@@ -150,5 +154,6 @@ test('打包清单：小镇、编辑器与相纸进入两条路径，旧 M2 独�
       `main.cjs 依赖 ${dep} 不存在`,
     );
     assert.ok(pkg.build.files.includes(dep), `打包清单缺 main.cjs 依赖 ${dep}`);
+    assert.ok(build.includes(`'${dep}'`), `build-desktop.ps1 缺 main.cjs 依赖 ${dep}`);
   }
 });

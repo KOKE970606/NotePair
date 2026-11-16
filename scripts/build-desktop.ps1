@@ -89,6 +89,9 @@ try {
   foreach ($name in @('main.cjs', 'preload.cjs', 'workspace-preload.cjs', 'workspace-window.cjs', 'calendar-window.cjs', 'calendar-preload.cjs', 'updater.cjs', 'install-update.ps1', 'pet-size.cjs', 'pet.html', 'pet.css', 'pet.js', 'sticky-prototype.cjs', 'sticky-prototype-preload.cjs', 'sticky-prototype.html', 'sticky-prototype.css', 'sticky-prototype.js', 'sticky-notes-adapter.cjs', 'notes-m2.cjs')) {
     Copy-Item (Join-Path $desktop $name) (Join-Path $appDir $name) -Force
   }
+  foreach ($name in @('fx-layer.cjs', 'fx-preload.cjs', 'fx.html', 'fx.css', 'fx.js', 'feel.json')) {
+    Copy-Item (Join-Path $desktop $name) (Join-Path $appDir $name) -Force
+  }
   $stagedPackage = $pkg
   if ($Acceptance) {
     $stagedPackage = $pkg | ConvertTo-Json -Depth 20 | ConvertFrom-Json

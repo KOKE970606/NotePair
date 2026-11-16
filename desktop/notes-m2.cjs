@@ -1312,6 +1312,16 @@ function createNotesDesktop({
     broadcast();
   }
 
+  /** 月历用的一个月概览。只在联网时可用；失败返回 null。 */
+  async function monthSummary(month) {
+    const owner = user?.id;
+    if (!owner || needsLogin || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
+    try {
+      const result = await request('GET', `/api/notes/month?month=${encodeURIComponent(month)}`);
+      return user?.id === owner && result.status === 200 ? result.data : null;
+    } catch { return null; }
+  }
+
   /** 读或写某天的天气与心情。只在联网时可用；失败返回 null，不影响记录。 */
   async function dayMeta(date, patch) {
     const owner = user?.id;
@@ -1849,6 +1859,7 @@ function createNotesDesktop({
     switchDate,
     readReview,
     dayMeta,
+    monthSummary,
     memory,
     reuseHistory,
     refreshToday,

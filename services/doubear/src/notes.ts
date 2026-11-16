@@ -829,6 +829,37 @@ export function createNotesApi(opts: {
         };
       }
 
+      // 月历用的一个月概览：每天有哪几种颜色的便利贴、几张相片，以及当天选过的天气与心情。
+      if (path === '/api/notes/month' && method === 'GET') {
+        const month = query.get('month') ?? '';
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return bad('月份无效');
+        const from = `${month}-01`, to = `${month}-31`;
+        const days = new Map<string, { date: string; colors: string[]; notes: number; photos: number; weather: string; mood: string }>();
+        const day = (date: string) => {
+          let entry = days.get(date);
+          if (!entry) { entry = { date, colors: [], notes: 0, photos: 0, weather: '', mood: '' }; days.set(date, entry); }
+          return entry;
+        };
+        // 空白的贴（比如没动过的起始贴）不算这一天有记录；胶带只是标签，不算一张贴。
+        const notes = store.db.prepare(`SELECT work_date, color FROM notes
+          WHERE user_id = ? AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ?
+            AND body != '' AND body != '今天规划' ORDER BY work_date, created_at`).all(userId, from, to, today) as Array<{ work_date: string; color: string }>;
+        for (const row of notes) {
+          if ((TAPE_COLORS as readonly string[]).includes(row.color)) continue;
+          const entry = day(row.work_date);
+          entry.notes += 1;
+          if (entry.colors.length < 5) entry.colors.push(NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number]) ? row.color : NOTE_COLORS[0]);
+        }
+        const photos = store.db.prepare(`SELECT work_date, COUNT(*) AS n FROM note_assets
+          WHERE user_id = ? AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ? GROUP BY work_date`)
+          .all(userId, from, to, today) as Array<{ work_date: string; n: number }>;
+        for (const row of photos) day(row.work_date).photos = Number(row.n) || 0;
+        const meta = store.db.prepare(`SELECT work_date, weather, mood FROM note_day_meta
+          WHERE user_id = ? AND work_date BETWEEN ? AND ?`).all(userId, from, to) as Array<{ work_date: string; weather: string; mood: string }>;
+        for (const row of meta) { if (row.weather || row.mood) Object.assign(day(row.work_date), { weather: row.weather, mood: row.mood }); }
+        return { status: 200, body: { month, today, days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)) } };
+      }
+
       if (path === '/api/notes/history' && method === 'GET') {
         return { status: 200, body: { dates: store.historyDates(userId) } };
       }

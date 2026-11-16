@@ -597,3 +597,88 @@ body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory)[hidden] { 
   background-color: var(--ll-photo, #fffdf6); background-image: var(--ll-paper-grain);
   border-radius: 3px; box-shadow: 0 3px 6px rgb(84 70 50 / .22), inset 0 0 0 1px rgb(84 70 50 / .12);
 }
+
+/* ---- 月历本 ---- */
+body.town[data-looseleaf="board"] #townCalendar { display: none; }
+#kitCalendar svg { display: block; width: 44px; height: 40px; }
+#kitCalendar .kit-day { font: 400 15px var(--ll-ui-font); fill: var(--ll-ink); }
+.kit-ghost--book { width: 220px; height: 170px; border-radius: var(--ll-pen-corners); background: var(--ll-paper-grain), var(--ll-slip); box-shadow: var(--ll-paper-shadow); border-top: 22px solid #e8483a; }
+#bookVeil { position: fixed; inset: 0; z-index: 140; background: rgb(var(--ll-shade) / .12); }
+#bookVeil[hidden], #monthBook[hidden] { display: none; }
+#monthBook {
+  position: fixed; z-index: 150; left: 50%; top: calc(var(--town-bar, 42px) + 56px);
+  width: min(590px, calc(100vw - 28px)); margin-left: calc(min(590px, calc(100vw - 28px)) / -2);
+  padding: 20px 46px 16px 22px;
+  color: var(--ll-ink);
+  background-color: var(--ll-slip); background-image: var(--ll-paper-grain);
+  border-radius: var(--ll-pen-corners);
+  box-shadow: 0 20px 44px rgb(var(--ll-shade) / .26), inset 5px 0 0 #f3cf6b;
+}
+#monthBook::before {
+  content: ""; position: absolute; left: calc(50% - 60px); top: -13px; width: 120px; height: 26px;
+  background: var(--tape-stripes), color-mix(in srgb, #9db9dc 86%, transparent);
+  clip-path: var(--tape-ends); transform: rotate(1.5deg);
+}
+#monthBook header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+#monthBook header button { width: 34px; height: 34px; padding: 6px; background: none; color: var(--ll-ink-soft); border-radius: 50%; transition: transform .15s ease; }
+#monthBook header button:not(:disabled):hover { transform: scale(1.2); background: color-mix(in srgb, var(--ll-hi) 30%, transparent); }
+#monthBook header button:disabled { opacity: .22; cursor: default; }
+#monthBook header svg { display: block; width: 100%; height: 100%; }
+#monthBook .book-title { display: flex; align-items: flex-end; gap: 8px; }
+#monthBook .book-title b { font: 400 56px/.82 var(--ll-ui-font); color: var(--ll-ink-you); transform: rotate(-3deg); }
+#monthBook .book-title span { display: flex; flex-direction: column; gap: 2px; padding-bottom: 3px; }
+#monthBook .book-title i { font-style: normal; font: 14px/1.1 var(--ll-ui-font); color: var(--ll-ink-soft); }
+#monthBook .book-title #bookYear { font-size: 12px; color: var(--ll-pencil-mark); }
+#monthBook .book-week, #monthBook .book-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
+#monthBook .book-week i { font: 12px/2 var(--ll-ui-font); font-style: normal; text-align: center; color: var(--ll-pencil-text); }
+#monthBook .book-week i:nth-child(n+6) { color: var(--ll-red); }
+#monthBook .book-grid { gap: 3px; }
+#monthBook .book-grid > span { min-height: 62px; }
+.book-day {
+  position: relative; min-height: 62px; padding: 4px 5px; text-align: left; background: none;
+  border-radius: 6px 8px 5px 7px / 7px 5px 8px 6px;
+  box-shadow: inset 0 0 0 1px rgb(var(--ll-shade) / .09);
+  transition: transform .16s cubic-bezier(.34, 1.56, .64, 1), background-color .16s ease;
+}
+.book-day b { position: relative; display: inline-block; font: 400 17px/1 var(--ll-ui-font); color: var(--ll-ink-soft); }
+.book-day:disabled { cursor: default; }
+.book-day:disabled b { color: var(--ll-pencil-mark); opacity: .7; }
+.book-day.is-future b { opacity: .35; }
+.book-day:not(:disabled):hover { transform: translateY(-2px) rotate(-1.5deg); background-color: color-mix(in srgb, var(--ll-hi) 22%, transparent); }
+/* 今天：手画的一个圈。正在看的那天：一小段胶带垫在数字下面。 */
+.book-day.is-today b::after {
+  content: ""; position: absolute; left: -6px; top: -6px; width: 30px; height: 27px;
+  border: 1.6px solid var(--ll-green); border-radius: 55% 45% 52% 48% / 48% 55% 45% 52%; transform: rotate(-8deg);
+}
+.book-day.is-viewing { background: var(--tape-stripes), color-mix(in srgb, #f2a98f 46%, transparent); }
+.book-stamps { position: absolute; right: 3px; top: 3px; display: flex; gap: 1px; }
+.book-stamps i { display: block; width: 19px; height: 19px; }
+.book-stamps svg { display: block; width: 100%; height: 100%; }
+.book-dots { position: absolute; left: 5px; right: 4px; bottom: 5px; display: flex; flex-wrap: wrap; gap: 3px; }
+.book-dots i { display: block; width: 11px; height: 11px; border-radius: 2px 3px 4px 2px; box-shadow: 0 0 0 .6px rgb(var(--ll-shade) / .3); transform: rotate(-6deg); }
+.book-dots i:nth-child(2n) { transform: rotate(7deg); }
+.book-dots i.is-photo { background: #fffdf6; border-bottom: 3px solid #fffdf6; box-shadow: 0 0 0 .8px rgb(var(--ll-shade) / .45), inset 0 0 0 2px #b9c7c0; }
+#monthBook .book-tabs { position: absolute; right: -2px; top: 26px; display: flex; flex-direction: column; gap: 2px; }
+#monthBook .book-tabs button {
+  width: 34px; padding: 3px 0 3px 4px; text-align: left; font: 12px/1.3 var(--ll-ui-font); color: var(--ll-ink-soft);
+  background-color: var(--ll-paper-shade); border-radius: 0 7px 7px 0; box-shadow: 1px 1px 2px rgb(var(--ll-shade) / .16);
+  transition: transform .14s ease;
+}
+#monthBook .book-tabs button:not(:disabled):hover { transform: translateX(3px); }
+#monthBook .book-tabs button:disabled { opacity: .35; cursor: default; }
+#monthBook .book-tabs button[aria-current="true"] { background-color: #f3cf6b; color: var(--ll-ink); transform: translateX(4px); }
+#monthBook #bookOld { margin-top: 10px; padding: 2px 6px; background: none; font: 12px var(--ll-ui-font); color: var(--ll-pencil-text); text-decoration: underline dotted; }
+.day-lift {
+  position: fixed; z-index: 160; pointer-events: none; transform-origin: 0 0;
+  background: var(--ll-note-fiber) 0 0 / 240px, var(--paper); background-blend-mode: multiply;
+  border-radius: 4px; box-shadow: 0 6px 18px rgb(var(--ll-shade) / .25);
+}
+/* 回到今天：一枚书签。 */
+[data-looseleaf="board"] #townDayActions { right: auto; left: calc(var(--town-gutter) + 240px); bottom: 6px; }
+[data-looseleaf="board"] #backToToday {
+  padding: 5px 16px 5px 11px; border-radius: 0; font: 13px var(--ll-ui-font); letter-spacing: .08em; color: #fff;
+  background: var(--tape-stripes), var(--ll-tomato);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 9px) 50%, 100% 100%, 0 100%);
+  transform: rotate(-2deg); transition: transform .16s cubic-bezier(.34, 1.56, .64, 1);
+}
+[data-looseleaf="board"] #backToToday:hover { transform: rotate(-2deg) translateX(3px); }
