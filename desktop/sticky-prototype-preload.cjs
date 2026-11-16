@@ -7,7 +7,15 @@ contextBridge.exposeInMainWorld('stickyM1', {
   restorePhoto: id => ipcRenderer.send('sticky-m1:restore-photo', id),
   passThrough: value => ipcRenderer.send('sticky-m1:pass-through', value === true),
   recycle: id => ipcRenderer.send('sticky-m1:recycle', id),
+  // 桌面贴：折起 / 展开、拖缩放角改大小、在小镇窗口里找相关或看来源。
+  fold: data => ipcRenderer.send('sticky-m1:fold', data),
+  floatSize: data => ipcRenderer.send('sticky-m1:float-size', data),
+  memoryFromFloat: data => ipcRenderer.send('sticky-m1:memory-from-float', data),
+  onOpenMemory: fn => ipcRenderer.on('sticky-m1:open-memory', (_event, query) => fn(query)),
   reveal: id => ipcRenderer.send('sticky-m1:reveal', id),
+  // 小镇里点占位上的小熊头，把那张桌面贴拉回原位。
+  recall: id => ipcRenderer.send('sticky-m1:recall', id),
+  onLanding: fn => ipcRenderer.on('sticky-m1:landing', (_event, id, active) => fn(id, active)),
   dragStart: data => ipcRenderer.send('sticky-m1:drag-start', data),
   dragEnd: dropped => ipcRenderer.send('sticky-m1:drag-end', dropped),
   reportViewport: data => ipcRenderer.send('sticky-m1:viewport', data),

@@ -122,7 +122,7 @@ body[data-looseleaf="board"]:not(.floating) {
   outline: 1.5px dashed color-mix(in srgb, var(--ll-pencil) 55%, transparent);
   outline-offset: -3px;
 }
-[data-looseleaf="board"] .note.is-detached > :not(.away) { visibility: hidden; }
+[data-looseleaf="board"] .note.is-detached > :not(.away, .recall) { visibility: hidden; }
 [data-looseleaf="board"] .note.is-detached::before {
   content: "";
   position: absolute; left: calc(50% - 27px); top: -8px; width: 54px; height: 17px;
@@ -172,14 +172,10 @@ body[data-looseleaf] .draft p[data-check="1"] .marker--check::before {
   background-image: var(--ll-paper-grain);
 }
 
+/* 右上角的「⋯」、折起、小熊头都是直接画在纸上的手画小物件，不带底板。 */
 [data-looseleaf="board"] :is(.tools, .recycle) {
-  background-color: var(--ll-slip);
-  color: var(--ll-ink);
-  border-radius: var(--ll-pen-corners);
-}
-
-[data-looseleaf="board"].floating .tools {
   background-color: transparent;
+  color: var(--ll-ink);
 }
 
 [data-looseleaf="pet"] .note-cue {
@@ -199,13 +195,6 @@ body[data-looseleaf] .draft p[data-check="1"] .marker--check::before {
 
 [data-looseleaf="pet"] .note-cue__paper::after {
   background-color: color-mix(in srgb, var(--ll-sticky-yellow), var(--ll-hi-deep) 20%);
-}
-
-[data-looseleaf="pet"] .note-cue__arrow {
-  color: transparent;
-  background: url("./paper-arrow.svg") center / contain no-repeat;
-  pointer-events: none;
-  transform: none;
 }
 
 [data-looseleaf="town"] {

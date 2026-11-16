@@ -1,4 +1,4 @@
-/* M1：本地交互样例。图文只在独立样例文件保存，不调用日记或模型接口。 */
+/* 小镇窗口与桌面贴共用的页面。带 ?note=<id> 打开的是一张桌面贴，否则是小镇画板。 */
 const api = window.stickyM1;
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：颜色取自这组胶带色的便利贴记录，画成固定大小的一条彩色胶带，用来给一片区域写个标签。
@@ -6,7 +6,7 @@ const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
 const isTape = item => !!item && TAPE_COLORS.includes(item.color);
 const params = new URLSearchParams(location.search);
 const floatId = params.get('note');
-const town = params.get('town') === '1' && !floatId;
+const town = !floatId;
 const board = document.getElementById('board');
 const viewport = document.getElementById('viewport');
 const status = document.getElementById('status');
@@ -33,14 +33,11 @@ let scrollFrame = 0;
 let photoTarget = null;
 let saveMessageTimer;
 const nodes = new Map();
-const imageOK = src => /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(src || '');
 if (floatId) document.body.classList.add('floating');
 if (town) {
   document.body.classList.add('town');
   document.title = '豆豆小镇';
-  document.querySelector('.brand').firstChild.textContent = '豆豆小镇 ';
   document.getElementById('townScene').hidden = false;
-  document.getElementById('openMemory').onclick = () => openMemory();
   document.getElementById('openDailyReview').onclick = () => void openDailyReview(!isHistory());
   document.getElementById('backToToday').onclick = () => { if (state) api.view(state.today); };
   const report = () => {
@@ -460,29 +457,6 @@ deleteConfirmation.addEventListener('close', () => {
   if (deleteConfirmation.returnValue === 'delete') action?.();
 });
 
-// 所有载入内容重建为纯文本、换行和受限的本地图片，不执行存储中的 HTML。
-function safeHTML(value) {
-  const parsed = new DOMParser().parseFromString(String(value), 'text/html');
-  const target = document.createElement('div');
-  function walk(source, dest) {
-    for (const child of source.childNodes) {
-      if (child.nodeType === Node.TEXT_NODE) dest.append(document.createTextNode(child.textContent));
-      else if (child.nodeType === Node.ELEMENT_NODE) {
-        if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'SVG'].includes(child.tagName)) continue;
-        if (child.tagName === 'BR') dest.append(document.createElement('br'));
-        else if (child.tagName === 'IMG') {
-          if (imageOK(child.getAttribute('src'))) {
-            const img = document.createElement('img'); img.src = child.getAttribute('src'); img.alt = '贴入的图片'; dest.append(img);
-          }
-        } else if (['P', 'DIV'].includes(child.tagName)) {
-          const div = document.createElement('div'); walk(child, div); dest.append(div);
-        } else walk(child, dest);
-      }
-    }
-  }
-  walk(parsed.body, target);
-  return target.innerHTML;
-}
 function announce(message) {
   status.textContent = message;
   clearTimeout(saveMessageTimer);
@@ -493,7 +467,6 @@ function select(id) {
   selected = id;
   for (const [key, node] of nodes) node.classList.toggle('is-selected', key === id);
 }
-function saveEditor(id, editor) { api.patch({ id, html: safeHTML(editor.innerHTML) }); }
 function focusEditor(id) {
   pendingFocus = id;
   const editor = nodes.get(id)?.querySelector('.editor');
@@ -505,84 +478,108 @@ function focusEditor(id) {
     getSelection()?.collapse(line, line.childNodes.length);
   }
 }
-function insert(editor, node) {
-  editor.focus();
-  const sel = window.getSelection();
-  const range = sel?.rangeCount && editor.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.getRangeAt(0) : document.createRange();
-  if (!editor.contains(range.commonAncestorContainer)) { range.selectNodeContents(editor); range.collapse(false); }
-  range.deleteContents(); range.insertNode(node); range.setStartAfter(node); range.collapse(true);
-  sel.removeAllRanges(); sel.addRange(range);
+/*
+ * 手画小图标：和小熊头同一套笔触——深棕描边、圆头圆角、米色纸填充、线条略歪。
+ * 描边与填充由 CSS 的 .ink 统一给，这里只画形状；红色只用在动作提示上（箭头、撕口）。
+ */
+const ICONS = {
+  bear: '<circle cx="6.4" cy="6.6" r="3.1"/><circle cx="17.6" cy="6.6" r="3.1"/><circle cx="12" cy="13.2" r="8.1"/><ellipse class="muzzle" cx="12" cy="15.6" rx="3.3" ry="2.6"/><circle class="dot" cx="8.9" cy="12" r=".95"/><circle class="dot" cx="15.1" cy="12" r=".95"/><ellipse class="dot" cx="12" cy="14.7" rx="1.1" ry=".8"/>',
+  more: '<circle class="dot" cx="5" cy="12.4" r="1.75"/><circle class="dot" cx="11.4" cy="11.6" r="1.6"/><circle class="dot" cx="17.8" cy="12.2" r="1.85"/>',
+  fold: '<path d="M3.6 4 19.4 3.5 19.9 12.2 3.8 12.8Z"/><path class="shade" d="M3.8 12.8 19.9 12.2 19.2 19 4.5 19.5Z" stroke-dasharray="2 1.6"/><path class="red" d="M11.6 15.6V9.2M9 11.6l2.6-2.7 2.6 2.7"/>',
+  unfold: '<path d="M4.5 5 18.8 4.4 19.4 18.6 4 19.2Z"/>',
+  resize: '<path class="line" d="M20 9.5 9.6 19.8M20.2 15.4 15.4 20.2"/>',
+  related: '<path d="M3.8 6.4 13 5.6 13.6 16.4 4.4 17Z"/><path d="M10.6 8.8 19.6 8.2 20.2 19 11 19.6Z"/><path class="line" d="M13.4 12.6h3.6M13.6 15.2h3"/>',
+  source: '<path d="M4.4 4.6 14.6 4 15.2 19.6 4 20Z"/><path class="red" d="M10.4 12.4C14 12 17 11.6 20.2 11.8M17.6 9.2l2.8 2.6-2.8 2.6"/>',
+  reuse: '<path d="M4.4 4.6 15 4 15.6 19.6 4 20Z"/><path class="red" d="M9.8 8.4v7.2M6.2 12h7.2"/>',
+  tear: '<path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/>',
+  original: '<path d="M3.8 5.2 20 4.6 20.4 19 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.8 18.6 17"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
+  frame: '<path d="M5.4 3.6 18.6 3.4 19 20.4 5 20.6Z"/><path class="shade" d="M7.6 5.8 16.4 5.6 16.6 15.2 7.6 15.4Z"/><path class="tape" d="M9.2 2.4 15 2.2 15 4.8 9.2 5Z"/>',
+  rotate: '<path class="line" d="M18.6 13.4A7 7 0 1 1 15.8 6.6"/><path class="red" d="M13.4 4.4 16.4 6.4 14.4 9.4"/>',
+};
+function icon(name) { return `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; }
+function iconButton(name, label, run, className = '') {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `ink-button ${className}`.trim();
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.innerHTML = icon(name);
+  button.onclick = event => { event.stopPropagation(); run(event); };
+  return button;
 }
-async function readImage(file) {
-  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) throw new Error('可以贴 PNG、JPEG、WebP 或 GIF 图片');
-  if (file.size > 5_000_000) throw new Error('这张图片超过样例的 5 MB 上限');
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('图片没有读成功')); reader.readAsDataURL(file);
-  });
+function closeMenus(except = null) {
+  for (const node of document.querySelectorAll('.note.menu-open')) if (node !== except) node.classList.remove('menu-open');
 }
-async function addImages(files, editor, point) {
-  try {
-    for (const file of files) {
-      const src = await readImage(file);
-      if (editor) {
-        if (editor.contentEditable !== 'true' || !editor.isConnected) break;
-        const img = document.createElement('img'); img.src = src; img.alt = '贴入的图片';
-        insert(editor, img); insert(editor, document.createElement('br'));
-        saveEditor(editor.closest('.note').dataset.id, editor);
-      } else {
-        const image = new Image(); image.src = src; await image.decode();
-        const width = Math.min(330, Math.max(220, image.width));
-        await api.add({ kind: 'photo', src, width, height: Math.max(180, Math.min(450, width * image.height / image.width + 25)), ...point });
-      }
+/** 「⋯」里能做的事：只在点开后出现，输入时什么都不冒出来。桌面贴里没有撕掉。 */
+function menuEntries(item) {
+  const entries = [];
+  const tape = isTape(item);
+  if (isHistory()) {
+    if (item.kind === 'note' && !tape) {
+      entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
+      entries.push(['related', '找相关', () => openMemory({ anchor: item.id, mode: 'related' })]);
+      if (item.source) entries.push(['source', '来源', () => void openMemoryOriginal(item.source)]);
     }
-  } catch (error) { announce(error.message); }
+    if (item.kind === 'photo') entries.push(['original', '看原图', () => showOriginal(item.id)]);
+    return entries;
+  }
+  if (item.kind === 'note' && !tape) {
+    entries.push(['related', '找相关', () => floatId ? api.memoryFromFloat({ id: item.id, action: 'related' }) : openMemory({ anchor: item.id, mode: 'related' })]);
+    const source = state?.items.find(row => row.id === item.id)?.source || item.source;
+    if (source) entries.push(['source', '来源', () => floatId ? api.memoryFromFloat({ id: item.id, action: 'source' }) : void openMemoryOriginal(source)]);
+  }
+  if (item.kind === 'photo') {
+    entries.push(['original', '看原图', () => showOriginal(item.id)]);
+    entries.push(['frame', '相纸样式', () => showPhotoSettings(item.id)]);
+  }
+  if (!floatId) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
+  return entries;
 }
 function toolsFor(item) {
   const tools = document.createElement('div'); tools.className = 'tools';
-  if (floatId) {
-    const button = document.createElement('button'); button.className = 'recycle'; button.type = 'button';
-    button.setAttribute('aria-label', '收回小熊，内容继续保留');
-    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.4" cy="6.6" r="3.1"/><circle cx="17.6" cy="6.6" r="3.1"/><circle cx="12" cy="13.2" r="8.1"/><ellipse class="muzzle" cx="12" cy="15.6" rx="3.3" ry="2.6"/><circle class="dot" cx="8.9" cy="12" r=".95"/><circle class="dot" cx="15.1" cy="12" r=".95"/><ellipse class="dot" cx="12" cy="14.7" rx="1.1" ry=".8"/></svg>';
-    button.onclick = () => api.recycle(item.id); tools.append(button);
-  } else {
-    const tape = isTape(item);
-    if (town && item.formal && item.kind === 'note' && !isHistory() && !tape) {
-      addMemoryTools(tools, item);
-    }
-    // 胶带只能换胶带色，便利贴只能换纸色。
-    if (item.kind === 'note') for (const [index, color] of (tape ? TAPE_COLORS : COLORS).entries()) {
-      const dot = document.createElement('button'); dot.className = 'swatch'; dot.style.setProperty('--swatch', color); dot.dataset.color = color;
-      dot.title = (tape ? ['橘', '绿', '黄', '蓝', '紫'] : ['浅黄', '浅粉', '浅绿', '浅紫', '浅蓝'])[index]; dot.setAttribute('aria-label', `改为${dot.title}`);
-      dot.onclick = () => api.patch({ id: item.id, color }); tools.append(dot);
-    }
-    if (item.formal && item.kind === 'photo') {
-      for (const [label, run] of [
-        ['原图', () => showOriginal(item.id)],
-        ['相纸', () => showPhotoSettings(item.id)],
-      ]) {
-        const action = document.createElement('button');
-        action.type = 'button'; action.textContent = label; action.onclick = run; tools.append(action);
+  const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
+  const fill = () => {
+    menu.replaceChildren();
+    // 胶带只能换胶带色，便利贴只能换纸色；看过去的一天不能改。
+    if (item.kind === 'note' && !isHistory()) {
+      const row = document.createElement('div'); row.className = 'swatches';
+      const tape = isTape(item);
+      for (const [index, color] of (tape ? TAPE_COLORS : COLORS).entries()) {
+        const dot = document.createElement('button'); dot.type = 'button'; dot.className = 'swatch'; dot.style.setProperty('--swatch', color); dot.dataset.color = color;
+        dot.title = (tape ? ['橘', '绿', '黄', '蓝', '紫'] : ['浅黄', '浅粉', '浅绿', '浅紫', '浅蓝'])[index]; dot.setAttribute('aria-label', `改为${dot.title}`);
+        dot.setAttribute('aria-pressed', String((state?.items.find(row => row.id === item.id)?.color ?? item.color) === color));
+        dot.onclick = event => { event.stopPropagation(); api.patch({ id: item.id, color }); closeMenus(); };
+        row.append(dot);
       }
+      menu.append(row);
     }
-    const button = document.createElement('button'); button.className = 'delete'; button.textContent = '×';
-    button.setAttribute('aria-label', item.kind === 'photo' ? '删除相纸' : '删除便利贴');
-    button.onclick = () => tearAway(item.id);
-    tools.append(button);
+    for (const [name, label, run, extra] of menuEntries(item)) {
+      const entry = iconButton(name, label, () => { closeMenus(); run(); }, `menu-item ${extra || ''}`);
+      entry.setAttribute('role', 'menuitem');
+      entry.insertAdjacentHTML('beforeend', `<span>${label}</span>`);
+      menu.append(entry);
+    }
+  };
+  fill();
+  const node = () => tools.closest('.note');
+  if (menu.childElementCount) {
+    const more = iconButton('more', '更多', () => {
+      fill();
+      const open = !node()?.classList.contains('menu-open');
+      closeMenus(node());
+      node()?.classList.toggle('menu-open', open);
+    }, 'more');
+    more.setAttribute('aria-haspopup', 'menu');
+    tools.append(more);
   }
+  if (floatId) {
+    // 桌面贴右上角：折起 / 还原、⋯、小熊头（收回）。折起后只剩还原和小熊头。
+    tools.prepend(iconButton('fold', '折起来', () => setFolded(true), 'fold'), iconButton('unfold', '展开', () => setFolded(false), 'unfold'));
+    tools.append(iconButton('bear', '收回小熊，内容继续保留', () => api.recycle(item.id), 'recycle'));
+  }
+  tools.append(menu);
   tools.addEventListener('pointerdown', event => event.stopPropagation());
   return tools;
-}
-
-function addMemoryTools(tools, item) {
-  const related = memoryElement(tools, 'button', '找相关');
-  related.type = 'button';
-  related.onclick = () => openMemory({ anchor: item.id, mode: 'related' });
-  if (item.source) {
-    const origin = memoryElement(tools, 'button', '来源');
-    origin.type = 'button';
-    origin.title = `${item.source.date} · 第 ${item.source.revision} 版`;
-    origin.onclick = () => void openMemoryOriginal(item.source);
-  }
 }
 // 正式贴：每贴一个编辑器实例，规则来自旧 write.js；撤销栈按贴隔离。
 const formalEditors = new Map();
@@ -684,7 +681,6 @@ document.addEventListener('keydown', (event) => {
   else entry.instance.redo();
 }, true);
 
-function isFormalNote() { return state?.storage === 'notes'; }
 function stageImages(id, job) {
   pendingImages.set(id, (pendingImages.get(id) || 0) + 1);
   void job().catch(() => announce('图片未能保存，请重试')).finally(() => {
@@ -941,28 +937,7 @@ async function addIndependentPhoto(files, point) {
 function createNode(item) {
   const node = document.createElement('section'); node.className = `note${item.kind === 'photo' ? ' photo' : ''}`; node.dataset.id = item.id;
   const grip = document.createElement('div'); grip.className = 'grip'; grip.title = '从这里拖动，移出窗口可放到桌面'; grip.setAttribute('aria-label', '移动便利贴');
-  if (item.kind === 'note' && !item.formal) {
-    const editor = document.createElement('div'); editor.className = 'editor'; editor.contentEditable = 'true'; editor.spellcheck = false;
-    editor.setAttribute('role', 'textbox'); editor.setAttribute('aria-multiline', 'true'); editor.setAttribute('aria-label', '便利贴内容');
-    editor.innerHTML = safeHTML(item.html);
-    editor.addEventListener('input', () => saveEditor(item.id, editor));
-    editor.addEventListener('compositionstart', () => api.composition({ id: item.id, active: true }));
-    editor.addEventListener('compositionend', () => { saveEditor(item.id, editor); api.composition({ id: item.id, active: false }); });
-    editor.addEventListener('paste', event => {
-      if (editor.contentEditable !== 'true') return;
-      event.preventDefault();
-      const images = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
-      if (images.length) void addImages(images, editor);
-      else { insert(editor, document.createTextNode(event.clipboardData.getData('text/plain'))); saveEditor(item.id, editor); }
-    });
-    editor.addEventListener('dragover', event => { if (!isHistory()) { event.preventDefault(); node.classList.add('drop-target'); } });
-    editor.addEventListener('dragleave', () => node.classList.remove('drop-target'));
-    editor.addEventListener('drop', event => {
-      event.preventDefault(); event.stopPropagation(); node.classList.remove('drop-target');
-      if (editor.contentEditable === 'true') void addImages([...event.dataTransfer.files], editor);
-    });
-    node.append(editor);
-  } else if (item.kind === 'note') {
+  if (item.kind === 'note') {
     // 正式贴：正文按旧 write.js 的行结构渲染，图片放进独立图层。
     const photos = document.createElement('div'); photos.className = 'note-photos';
     const editor = document.createElement('div'); editor.className = 'draft editor'; editor.contentEditable = 'false'; editor.spellcheck = false;
@@ -972,47 +947,52 @@ function createNode(item) {
     node.append(scroll);
     void mountFormalEditor(node, item, editor, photos);
   } else {
-    if (item.formal) {
-      node.classList.add('formal-photo');
-      const face = document.createElement('div');
-      face.className = 'photo-card-face';
-      node.append(face);
-      face.addEventListener('pointerdown', event => {
-        if (!event.target.closest('input,button')) beginGesture(event, item.id, 'move', face);
-      });
-      node.addEventListener('dblclick', event => {
-        if (!event.target.closest('input,button')) void showOriginal(item.id);
-      });
-    } else {
-      const image = document.createElement('img'); image.className = 'photo-image'; image.alt = '独立图片'; image.draggable = false; node.append(image);
-    }
+    node.classList.add('formal-photo');
+    const face = document.createElement('div');
+    face.className = 'photo-card-face';
+    node.append(face);
+    face.addEventListener('pointerdown', event => {
+      if (!event.target.closest('input,button')) beginGesture(event, item.id, 'move', face);
+    });
+    node.addEventListener('dblclick', event => {
+      if (!event.target.closest('input,button')) void showOriginal(item.id);
+    });
   }
   node.append(grip, toolsFor(item));
-  if (town && item.formal && item.kind === 'note' && isHistory()) {
-    const historyTools = memoryElement(node, 'div');
-    historyTools.className = 'history-note-tools';
-    const reuse = memoryElement(historyTools, 'button', '带到今天');
-    reuse.type = 'button';
-    reuse.onclick = () => void reuseHistory(item.id);
-    addMemoryTools(historyTools, item);
-    historyTools.onpointerdown = event => event.stopPropagation();
+  if (town && item.kind === 'note' && isHistory()) {
     grip.title = '拖出窗口，在桌面新建一张副本';
     grip.setAttribute('aria-label', '拖出原件，在桌面新建一张副本');
     grip.tabIndex = 0;
     grip.onfocus = () => select(item.id);
   }
-  const away = document.createElement('span'); away.className = 'away'; away.textContent = '↗ 在桌面'; node.append(away);
-  if (!floatId) {
+  if (!floatId && item.kind === 'note') {
+    // 已拖到桌面的占位上一个小熊头：点一下把那张桌面贴拉回这里。
+    const recall = iconButton('bear', '把桌面上的这张拉回来', () => api.recall(item.id), 'recall recycle');
+    recall.addEventListener('pointerdown', event => event.stopPropagation());
+    node.append(recall);
+  }
+  if (floatId) {
+    // 桌面贴的缩放角：拖动时窗口和纸一起变大变小，松手后写回这张贴的大小。
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'resize ink-button';
+    handle.title = '改变纸张大小';
+    handle.setAttribute('aria-label', '改变纸张大小');
+    handle.innerHTML = icon('resize');
+    handle.addEventListener('pointerdown', event => beginFloatResize(event, item.id, handle));
+    node.append(handle);
+  } else {
     const controls = item.formal && item.kind === 'photo'
       ? [['resize-x', '调整相纸宽度'], ['resize-y', '调整相纸高度'], ['resize', '调整相纸大小'], ['rotate', '旋转相纸']]
       : [['resize', '改变纸张大小']];
     for (const [kind, label] of controls) {
       const handle = document.createElement('button');
       handle.type = 'button';
-      handle.className = kind === 'rotate' ? 'photo-rotate' : `resize ${kind}`;
+      handle.className = kind === 'rotate' ? 'photo-rotate ink-button' : `resize ${kind}${kind === 'resize' ? ' ink-button' : ''}`;
       handle.title = label;
       handle.setAttribute('aria-label', label);
-      if (kind === 'rotate') handle.textContent = '↻';
+      if (kind === 'rotate') handle.innerHTML = icon('rotate');
+      if (kind === 'resize') handle.innerHTML = icon('resize');
       handle.addEventListener('pointerdown', event => beginGesture(event, item.id, kind, handle));
       if (kind === 'rotate') handle.addEventListener('click', event => {
         if (event.detail !== 0 || !state?.editable) return;
@@ -1036,6 +1016,7 @@ function createNode(item) {
     }
   }
   node.addEventListener('pointerdown', event => {
+    if (event.target.closest?.('.recall')) return;
     if (state.detached.includes(item.id) && !floatId) { api.reveal(item.id); return; }
     if (!isHistory() || (town && item.formal && item.kind === 'note')) select(item.id);
     event.stopPropagation();
@@ -1289,70 +1270,39 @@ function render(next) {
     if (gesture?.id !== item.id || detached) {
       node.style.left = `${item.x}px`; node.style.top = `${item.y}px`; node.style.width = `${item.width}px`; node.style.height = `${item.height}px`;
     }
-    const editor = node.querySelector('.editor');
-    if (editor && item.formal) {
-      syncFormalEntry(item);
-    } else if (editor) {
-      const editable = !detached && !isHistory(); editor.contentEditable = String(editable);
-      const html = safeHTML(item.html);
-      if (editor !== document.activeElement && editor.innerHTML !== html) editor.innerHTML = html;
-    } else if (item.kind === 'photo') {
-      if (item.formal) { renderPhoto(item, node); continue; }
-      const image = node.querySelector('.photo-image');
-      if (image && image.getAttribute('src') !== (item.src || null)) {
-        if (item.src) image.src = item.src;
-        else image.removeAttribute('src');
-      }
-    }
+    if (item.kind === 'note') syncFormalEntry(item);
+    else { renderPhoto(item, node); continue; }
     for (const dot of node.querySelectorAll('.swatch')) dot.setAttribute('aria-pressed', String(dot.dataset.color === item.color));
   }
   if (!floatId) {
     const width = Math.max(viewport.clientWidth, ...visible.map(item => item.x + item.width + 55));
     const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0, ...visible.map(item => item.y + item.height + 55));
     board.style.width = `${width}px`; board.style.height = `${height}px`;
-    // 正式记录下不写“M1 体验”，避免把同一窗口误认成样例。
-    const label = town ? '' : next.storage === 'notes' ? ' · 正式' : '　/　M1 体验';
-    document.getElementById('dayLabel').textContent = `${next.viewDate}${isHistory() ? ' · 原始碎片' : ' · 今天'}${label}`;
-    const readOnly = isHistory() || (town && !next.editable);
-    document.getElementById('add').disabled = readOnly; document.getElementById('addPhoto').disabled = readOnly;
-    document.getElementById('empty').hidden = visible.length > 0 || readOnly;
-    if (town) {
-      const date = document.getElementById('townDate');
-      date.dateTime = next.viewDate;
-      const day = new Date(next.viewDate + 'T00:00:00Z');
-      date.setAttribute('aria-label', `${dateStyle.format(day)} ${weekdayStyle.format(day)}`);
-      date.querySelector('.day-num').textContent = String(day.getUTCDate());
-      date.querySelector('.day-month').textContent = `${day.getUTCMonth() + 1}月`;
-      const week = date.querySelector('.day-week');
-      week.textContent = weekdayStyle.format(day);
-      week.dataset.day = String(day.getUTCDay());
-      void loadDayMeta(next.viewDate);
-      const login = document.getElementById('exit');
-      login.hidden = !next.needsLogin && !next.accountName;
-      const signedIn = next.accountName && !next.needsLogin;
-      login.querySelector('.bar-text').textContent = signedIn ? '退出登录' : '登录';
-      login.setAttribute('aria-label', signedIn ? '退出登录' : '登录');
-      login.title = signedIn ? `当前账号：${next.accountName}` : '登录小镇';
-      document.getElementById('openMemory').hidden = !signedIn;
-      const review = document.getElementById('openDailyReview');
-      review.hidden = true;
-      syncKit(next);
-      review.textContent = isHistory() ? '每日整理' : '整理到现在';
-      document.getElementById('backToToday').hidden = !next.accountName || !isHistory();
-      if (state.viewDate !== document.getElementById('dailyReview').dataset.date) {
-        const dialog = document.getElementById('dailyReview');
-        if (dialog.open) dialog.close();
-        dialog.dataset.date = state.viewDate;
-      }
-    }
-    const dates = document.getElementById('historyDates'); dates.replaceChildren();
-    for (const date of town ? [] : [next.today, ...next.historyDates]) {
-      const button = document.createElement('button'); button.textContent = date === next.today ? '回到今天' : date;
-      button.onclick = () => {
-        if (pendingImages.size) { announce('图片正在保存，请稍等'); return; }
-        api.view(date); document.getElementById('historyPanel').hidden = true; selected = null; viewport.scrollTo(0, 0);
-      };
-      dates.append(button);
+    const date = document.getElementById('townDate');
+    date.dateTime = next.viewDate;
+    const day = new Date(next.viewDate + 'T00:00:00Z');
+    date.setAttribute('aria-label', `${dateStyle.format(day)} ${weekdayStyle.format(day)}`);
+    date.querySelector('.day-num').textContent = String(day.getUTCDate());
+    date.querySelector('.day-month').textContent = `${day.getUTCMonth() + 1}月`;
+    const week = date.querySelector('.day-week');
+    week.textContent = weekdayStyle.format(day);
+    week.dataset.day = String(day.getUTCDay());
+    void loadDayMeta(next.viewDate);
+    const login = document.getElementById('exit');
+    login.hidden = !next.needsLogin && !next.accountName;
+    const signedIn = next.accountName && !next.needsLogin;
+    login.querySelector('.bar-text').textContent = signedIn ? '退出登录' : '登录';
+    login.setAttribute('aria-label', signedIn ? '退出登录' : '登录');
+    login.title = signedIn ? `当前账号：${next.accountName}` : '登录小镇';
+    const review = document.getElementById('openDailyReview');
+    review.hidden = true;
+    syncKit(next);
+    review.textContent = isHistory() ? '每日整理' : '整理到现在';
+    document.getElementById('backToToday').hidden = !next.accountName || !isHistory();
+    if (state.viewDate !== document.getElementById('dailyReview').dataset.date) {
+      const dialog = document.getElementById('dailyReview');
+      if (dialog.open) dialog.close();
+      dialog.dataset.date = state.viewDate;
     }
   }
   if (next.error) status.textContent = town && next.needsLogin ? '请先登录小镇' : next.error;
@@ -1375,19 +1325,8 @@ async function addNote(point) {
     focusEditor(item.id);
   } catch (error) { announce(error.message); }
 }
-document.getElementById('add').onclick = () => addNote();
-document.getElementById('emptyAdd').onclick = () => addNote();
 document.getElementById('hide').onclick = () => api.hide();
 document.getElementById('exit').onclick = () => api.exit();
-document.getElementById('history').onclick = () => { const panel = document.getElementById('historyPanel'); panel.hidden = !panel.hidden; };
-document.getElementById('addPhoto').onclick = () => document.getElementById('files').click();
-document.getElementById('files').onchange = event => {
-  const files = [...event.target.files];
-  event.target.value = '';
-  const point = { x: viewport.scrollLeft + 80, y: viewport.scrollTop + 70 };
-  if (isFormalNote()) stageImages('board', () => addIndependentPhoto(files, point));
-  else void addImages(files, null, point);
-};
 /* ---- 天气与心情：日期旁两枚可选的小图章，点一下选；不选也没关系 ---- */
 const face = mouth => `<circle cx="14" cy="14" r="10.500000" fill="#fbf2c8" stroke="#4a423b" stroke-width="1.400000"/><circle cx="10.200000" cy="11.800000" r="1.150000" fill="#4a423b"/><circle cx="17.800000" cy="11.800000" r="1.150000" fill="#4a423b"/><path d="${mouth}" fill="none" stroke="#4a423b" stroke-width="1.500000" stroke-linecap="round" stroke-linejoin="round"/>`;
 const cloud = 'M8.200000 20.500000C4.600000 20.600000 3.300000 16.200000 6.600000 14.800000 6.200000 11.200000 10.600000 9.400000 12.800000 12 14.800000 9.200000 19.800000 10.400000 19.600000 14.200000 23.600000 14.400000 23.800000 20.200000 19.800000 20.400000Z';
@@ -1819,7 +1758,7 @@ document.addEventListener('keydown', event => {
   document.activeElement?.blur(); select(null);
 }, true);
 
-board.addEventListener('pointerdown', () => { select(null); document.getElementById('historyPanel').hidden = true; });
+board.addEventListener('pointerdown', () => select(null));
 board.addEventListener('dblclick', event => {
   if (!town || event.target !== board || !state?.editable) return;
   const rect = board.getBoundingClientRect();
@@ -1831,8 +1770,7 @@ board.addEventListener('drop', event => {
   const rect = board.getBoundingClientRect();
   const files = [...event.dataTransfer.files];
   const point = { x: Math.max(0, event.clientX - rect.x), y: Math.max(8, event.clientY - rect.y) };
-  if (isFormalNote()) stageImages('board', () => addIndependentPhoto(files, point));
-  else void addImages(files, null, point);
+  stageImages('board', () => addIndependentPhoto(files, point));
 });
 document.addEventListener('paste', event => {
   if (!town || !state?.editable || event.target.closest('.editor, input, dialog')) return;
@@ -1847,12 +1785,20 @@ document.addEventListener('keydown', event => {
       && !event.target.closest?.('.editor, input, textarea, dialog')) {
     event.preventDefault(); mendTorn([...torn.keys()].at(-1)); return;
   }
-  if (event.key === 'Escape') { endGesture(); select(null); document.activeElement?.blur(); document.getElementById('historyPanel').hidden = true; }
+  if (event.key === 'Escape') { endGesture(); select(null); document.activeElement?.blur(); }
   // 整贴删除仅在框内按钮发生；Delete/Backspace 始终留给正文编辑。
 });
 api.onState(render);
 api.onFocus(id => focusEditor(id));
 api.onNotice(announce);
+// 桌面贴正落回画板原位：先藏着画板上这张，纸落稳了再露出来。
+api.onLanding?.((id, active) => nodes.get(id)?.classList.toggle('is-landing', active === true));
+// 桌面贴里点的「找相关」「来源」，在小镇窗口里接着打开。
+api.onOpenMemory?.(query => {
+  if (floatId || !query) return;
+  if (query.source) void openMemoryOriginal(query.source);
+  else openMemory({ anchor: query.anchor, mode: 'related' });
+});
 api.onFlushRequest(token => {
   commitAllTorn();
   const ready = !pendingImages.size && ![...composingPhotoInputs].some(input => input.isConnected)
@@ -1885,4 +1831,87 @@ if (floatId && api.passThrough) {
   window.addEventListener('mousemove', sync);
   window.addEventListener('mouseleave', () => { if (through) { through = false; api.passThrough(false); } });
 }
+/* ---- 「⋯」菜单：点别处、按 Esc 就收起 ---- */
+document.addEventListener('pointerdown', event => { if (!event.target.closest?.('.tools')) closeMenus(); }, true);
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenus(); });
+
+/* ---- 桌面贴：折起来 / 展开、拖缩放角改大小 ---- */
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let folded = false;
+let foldFeel = { ms: 220 };
+/** 折起后露出的高度：纸的上沿到第一行的底，第一行原样保留格式；第一行是空行就是一条空白纸。 */
+function foldedHeight(note) {
+  const editor = note.querySelector('.editor');
+  const first = editor?.querySelector('p') || editor;
+  const noteTop = note.getBoundingClientRect().top;
+  const scroll = note.querySelector('.note-scroll');
+  const lineBottom = first ? first.getBoundingClientRect().bottom - noteTop + (scroll?.scrollTop || 0) : 60;
+  return Math.round(Math.max(44, Math.min(160, lineBottom + 10)));
+}
+async function setFolded(value) {
+  const note = document.querySelector('.note');
+  if (!floatId || !note || folded === value) return;
+  closeMenus();
+  api.feel?.().then(next => { if (next?.fold) foldFeel = next.fold; }, () => {});
+  const ms = reducedMotion ? 0 : foldFeel.ms;
+  const full = note.getBoundingClientRect().height;
+  if (value) {
+    const scroll = note.querySelector('.note-scroll');
+    if (scroll) scroll.scrollTop = 0;
+    const strip = foldedHeight(note);
+    folded = true;
+    // 纸从下往上折：先在窗口里折好，再把窗口收成一条。
+    if (ms) await note.animate([{ clipPath: 'inset(0 0 0 0)' }, { clipPath: `inset(0 0 ${Math.max(0, full - strip)}px 0)` }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' }).finished.catch(() => {});
+    document.body.classList.add('is-folded');
+    api.fold({ id: floatId, folded: true, height: strip });
+  } else {
+    folded = false;
+    const strip = full;
+    document.body.classList.remove('is-folded');
+    // 先把窗口放回原来的大小，再把纸往下展开。
+    api.fold({ id: floatId, folded: false });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const now = note.getBoundingClientRect().height;
+    if (ms) note.animate([{ clipPath: `inset(0 0 ${Math.max(0, now - strip)}px 0)` }, { clipPath: 'inset(0 0 0 0)' }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+    focusEditor(floatId);
+  }
+}
+if (floatId) {
+  document.addEventListener('scroll', event => {
+    const target = event.target === document ? document.scrollingElement : event.target;
+    // 折着的时候只露第一行：内容不跟着光标滚下去。
+    if (folded && target?.classList?.contains('note-scroll')) target.scrollTop = 0;
+    // 桌面贴的外框不滚：长贴里换行、聚焦时浏览器会连外层一起滚，纸的上沿（拖动条和按钮）就被推出窗口。
+    // 只有贴自己的内容区可以滚。
+    if (target && !target.classList?.contains('note-scroll') && (target.scrollTop || target.scrollLeft)) {
+      target.scrollTop = 0; target.scrollLeft = 0;
+    }
+  }, true);
+}
+let floatResize = null;
+function beginFloatResize(event, id, handle) {
+  if (event.button !== 0 || folded) return;
+  event.preventDefault(); event.stopPropagation();
+  const note = document.querySelector('.note');
+  const rect = note.getBoundingClientRect();
+  floatResize = { id, handle, pointerId: event.pointerId, startX: event.screenX, startY: event.screenY, width: rect.width, height: rect.height };
+  handle.setPointerCapture(event.pointerId);
+}
+document.addEventListener('pointermove', event => {
+  if (!floatResize || event.pointerId !== floatResize.pointerId) return;
+  const width = Math.round(Math.max(220, Math.min(760, floatResize.width + event.screenX - floatResize.startX)));
+  const height = Math.round(Math.max(180, Math.min(940, floatResize.height + event.screenY - floatResize.startY)));
+  if (width === floatResize.lastWidth && height === floatResize.lastHeight) return;
+  floatResize.lastWidth = width; floatResize.lastHeight = height;
+  api.floatSize({ id: floatResize.id, width, height, done: false });
+});
+function endFloatResize(event) {
+  if (!floatResize || (event?.pointerId != null && event.pointerId !== floatResize.pointerId)) return;
+  const current = floatResize; floatResize = null;
+  if (current.lastWidth) api.floatSize({ id: current.id, width: current.lastWidth, height: current.lastHeight, done: true });
+  try { current.handle.releasePointerCapture(current.pointerId); } catch { /* 已释放 */ }
+}
+document.addEventListener('pointerup', endFloatResize);
+document.addEventListener('pointercancel', endFloatResize);
+
 api.get().then(next => { render(next); if (floatId) select(floatId); });

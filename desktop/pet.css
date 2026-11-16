@@ -16,94 +16,56 @@ body {
   cursor: pointer;
 }
 
+/* 小熊只做形变：被扯歪、回弹、压扁、放大一点。不做表情和姿态。 */
 .pet {
   position: absolute;
   right: 0;
   bottom: 0;
-  width: var(--pet-size, 100%);
-  height: var(--pet-size, 100%);
+  width: 100%;
+  height: 100%;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   filter: drop-shadow(0 6px 8px rgba(80, 60, 40, 0.22));
-  transition: transform 0.15s ease;
+  transition: transform .16s cubic-bezier(.34, 1.56, .64, 1);
+  transform-origin: 50% 94%;
 }
-
-.pet:hover {
-  transform: translateY(-3px) scale(1.03);
-}
-
 .pet img {
   width: 100%;
   height: 100%;
   object-fit: contain;
   pointer-events: none;
+  transform-origin: 50% 94%;
+  will-change: transform;
 }
+/* 桌面贴拖到身上时，先做出要接的样子。 */
+.pet.is-expecting { transform: scale(1.07); }
 
-.pet__hint {
-  position: absolute;
-  left: 50%;
-  top: 6px;
-  transform: translateX(-50%);
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: rgba(251, 248, 239, 0.82);
-  color: #8a6a52;
-  font: 11px/1.6 'Microsoft YaHei', sans-serif;
-  opacity: 0;
-  transition: opacity 0.15s ease;
-  white-space: nowrap;
+/* 小纸由熊举在抬起的那只手上，画在桌宠窗口内，不另开窗口。 */
+body[data-looseleaf="pet"] .note-cue {
+  position: absolute; left: 65%; top: 5%; width: 28%; height: 28%; padding: 0; z-index: 2;
+  background: transparent; box-shadow: none; cursor: default;
 }
-
-.pet:hover .pet__hint {
-  opacity: 1;
-}
-
-.pet.is-selected { filter: drop-shadow(0 0 3px #fff0ad) drop-shadow(0 0 8px #ceb568); }
-.pet.is-selected .pet__hint { opacity: 1; background: #fff0ad; color: #715e3a; }
-.pet.is-selected .pet__hint { display: none; }
-.note-cue { position: absolute; left: 9px; bottom: 12px; width: 138px; padding: 12px 8px 10px; border-radius: 14px; background: #fffdf4f5; box-shadow: 0 3px 8px #58472920; color: #6f6049; font-family: 'Microsoft YaHei', sans-serif; text-align: center; cursor: default; }
 .note-cue[hidden] { display: none; }
-.note-cue__title { font-size: 12px; }
-.note-cue__row { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 12px 0 9px; }
-.note-cue__paper { position: relative; width: 43px; height: 43px; border-radius: 2px 2px 9px 2px; background: var(--cue-paper, #ffe995); box-shadow: 0 3px 5px #92774025; cursor: grab; touch-action: none; }
-.note-cue__paper:active { cursor: grabbing; transform: rotate(-4deg); }
-.note-cue__paper::after { content: ''; position: absolute; bottom: 0; right: 0; width: 12px; height: 12px; border-radius: 3px 0 9px 0; background: rgba(120, 96, 40, .16); }
-/* 拉出时小纸由动画层接手，入口这边让出位置。 */
-.is-pulling .note-cue__paper, .is-pulling .note-cue__arrow { opacity: 0; }
-.note-cue__paper span { font-size: 24px; line-height: 42px; color: #a18b48; }
-.note-cue__paper:focus-visible { outline: 2px solid #9c844d; outline-offset: 3px; }
-.note-cue__arrow { font-size: 30px; color: #ad9b74; transform: rotate(35deg); }
-.note-cue__hint { font-size: 10px; color: #9a8c71; white-space: nowrap; }
-.cue-right .pet { right: auto; left: 0; }
-.cue-right .note-cue { left: auto; right: 9px; }
-.town-pet .pet:hover { transform: none; }
-.town-pet :is(.pet__hint,.note-cue__title,.note-cue__hint) { display: none; }
-/* 统一小镇：小纸由熊举在抬起的那只手上，画在桌宠窗口内，不另开窗口。 */
-body.town-pet[data-looseleaf="pet"] .note-cue {
-  left: 65%; top: 5%; right: auto; bottom: auto; width: 28%; height: 28%; padding: 0; z-index: 2;
-  background: transparent; box-shadow: none; transform: none;
-}
-.town-pet .note-cue__row { display: block; width: 100%; height: 100%; margin: 0; }
-body.town-pet[data-looseleaf="pet"] .note-cue__paper {
+body[data-looseleaf="pet"] .note-cue__paper {
   --cue-tilt: 10;
-  width: 100%; height: 100%; background-color: var(--cue-paper, #ffe995);
+  position: relative; width: 100%; height: 100%; background-color: var(--cue-paper, #ffe995);
   border-radius: 2px 2px 22% 2px; box-shadow: 0 2px 4px rgba(84, 70, 50, .22);
-  transform: rotate(10deg); transform-origin: 20% 95%;
+  transform: rotate(10deg); transform-origin: 20% 95%; cursor: grab; touch-action: none;
   animation: cue-pop .28s cubic-bezier(.34, 1.56, .64, 1);
 }
 /* 小纸本身很小，命中区放宽，不用精确捏住。 */
-.town-pet .note-cue__paper::before { content: ''; position: absolute; inset: -9px; }
-body.town-pet[data-looseleaf="pet"] .note-cue__paper::after { width: 28%; height: 28%; border-radius: 3px 0 60% 0; background-color: rgba(120, 96, 40, .16); }
-body.town-pet[data-looseleaf="pet"] .note-cue__paper:active { transform: rotate(10deg); }
-.town-pet .note-cue__paper span, .town-pet .note-cue__arrow { display: none; }
-@keyframes cue-pop { from { transform: rotate(-24deg) scale(.15); opacity: 0; } }
-.town-pet .pet img { transform-origin: 50% 94%; will-change: transform; }
-/* 桌面贴拖到身上时，先做出要接的样子。 */
-.town-pet .pet { transition: transform .16s cubic-bezier(.34, 1.56, .64, 1); transform-origin: 50% 94%; }
-.town-pet .pet.is-expecting, .town-pet .pet.is-expecting:hover { transform: scale(1.07); }
-@media (prefers-reduced-motion: reduce) {
-  body.town-pet[data-looseleaf="pet"] .note-cue__paper { animation: none; }
-  .town-pet .pet { transition: none; }
+.note-cue__paper::before { content: ''; position: absolute; inset: -9px; }
+body[data-looseleaf="pet"] .note-cue__paper::after {
+  content: ''; position: absolute; bottom: 0; right: 0; width: 28%; height: 28%;
+  border-radius: 3px 0 60% 0; background-color: rgba(120, 96, 40, .16);
 }
-.town-pet .pet.is-selected { filter: drop-shadow(0 6px 8px rgba(80, 60, 40, 0.22)); }
+.note-cue__paper:focus-visible { outline: 2px solid #9c844d; outline-offset: 3px; }
+/* 拉出时小纸由动画层接手，入口这边让出位置。 */
+.is-pulling .note-cue__paper { opacity: 0; }
+@keyframes cue-pop { from { transform: rotate(-24deg) scale(.15); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-looseleaf="pet"] .note-cue__paper { animation: none; }
+  .pet { transition: none; }
+}

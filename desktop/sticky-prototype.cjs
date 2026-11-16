@@ -1,7 +1,6 @@
-// 便利贴窗口与拖拽。样例独立落盘，正式记录由适配层提供。
-const fs = require('node:fs');
-const path = require('node:path');
+// 小镇窗口、桌面贴窗口与拖拽。内容与摆放都走正式记录（backend）；这里负责窗口、手势和回收。
 const crypto = require('node:crypto');
+const path = require('node:path');
 const { readFeel } = require('./fx-layer.cjs');
 
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
@@ -15,25 +14,6 @@ const footprint = item => (isTape(item) ? TAPE_SIZE : item);
 // 桌面贴窗口四周留给影子的边；纸在屏幕上的位置 = 窗口位置 + 这个边。
 const FLOAT_PAD = 12;
 const numeric = (n, fallback, min, max) => Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
-const imageSource = value => typeof value === 'string' && value.length < 8_000_000 && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value);
-function dayKey(now = new Date()) {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-}
-
-function cleanItem(raw) {
-  if (!raw || typeof raw.id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(raw.id)) return null;
-  const kind = raw.kind === 'photo' ? 'photo' : 'note';
-  if (kind === 'photo' && !imageSource(raw.src)) return null;
-  return {
-    id: raw.id, kind,
-    day: /^\d{4}-\d{2}-\d{2}$/.test(raw.day || '') ? raw.day : dayKey(),
-    color: COLORS.includes(raw.color) || TAPE_COLORS.includes(raw.color) ? raw.color : COLORS[0],
-    x: numeric(raw.x, 60, 0, 6000), y: numeric(raw.y, 60, 0, 6000),
-    width: numeric(raw.width, 300, 220, 760), height: numeric(raw.height, 270, 180, 940),
-    html: typeof raw.html === 'string' ? raw.html.slice(0, 12_000_000) : '',
-    ...(kind === 'photo' ? { src: raw.src } : {}),
-  };
-}
 
 function fitPosition(point, size, area) {
   return {
@@ -42,34 +22,16 @@ function fitPosition(point, size, area) {
   };
 }
 
-function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, onBoard, town = false, now = () => new Date(), backend = null, fx = null, pet = null }) {
+function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
-  // backend 存在时，内容与摆放走正式记录；窗口、手势和回收仍由这里负责。
-  // 允许传函数，便于只换数据来源而不重建窗口。
-  const backendAt = typeof backend === 'function' ? backend : () => backend;
-  const storeNow = () => backendAt() || null;
-  const file = path.join(root, 'sticky-m1.json');
-  let items;
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    items = Array.isArray(raw.items) ? raw.items.slice(0, 200).map(cleanItem).filter(Boolean) : null;
-  } catch { /* 首次体验 */ }
-  if (!items) {
-    const yesterday = now(); yesterday.setDate(yesterday.getDate() - 1);
-    items = [cleanItem({ id: crypto.randomUUID(), day: dayKey(yesterday), x: 56, y: 52, width: 300, height: 260, color: COLORS[0], html: '昨天的样例碎片。<br><br>新的一天，从空白开始。<br>原来的想法仍留在这里。' })];
-  }
+  // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
+  const store = backend;
   let board = null;
   let boardViewport = null;
   const floats = new Map();
-  let saveTimer = null;
   let drag = null;
-  let petCreation = null;
   // 有动画层时，桌宠拉贴先由假纸跟手，真实浮窗在落稳后接手。
   let pull = null;
-  let lastError = '';
-  let serial = items.length;
-  let today = dayKey(now());
-  let viewDate = today;
   const composing = new Set();
   const readyRenderers = new WeakSet();
   const flushRequests = new Map();
@@ -78,12 +40,12 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   let subscribedStore = null;
   let unsubscribe = null;
 
-  function subscribeTo(store) {
-    if (subscribedStore === store) return;
+  function subscribeTo(target) {
+    if (subscribedStore === target) return;
     unsubscribe?.();
-    subscribedStore = store;
-    let previousDay = store?.snapshot().today;
-    unsubscribe = store?.subscribe(state => {
+    subscribedStore = target;
+    let previousDay = target?.snapshot().today;
+    unsubscribe = target?.subscribe(state => {
       if (state.today !== previousDay) {
         previousDay = state.today;
         for (const win of [...floats.values()]) if (!win.isDestroyed()) win.destroy();
@@ -92,50 +54,22 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     });
   }
 
-  function persist() {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-    try {
-      fs.mkdirSync(root, { recursive: true });
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, items }));
-      fs.renameSync(`${file}.tmp`, file);
-      lastError = '';
-      return true;
-    } catch {
-      lastError = '样例暂未保存，请先保留窗口，稍后再试';
-      broadcast();
-      return false;
-    }
-  }
-
   function snapshot(win) {
-    const store = storeNow();
-    if (store) {
-      const formal = store.snapshot();
-      if (win && win !== board && store.floating) {
-        const id = [...floats].find(([, candidate]) => candidate === win)?.[0];
-        const item = id && store.floating(id);
-        return { ...formal, items: item ? [item] : [], viewDate: formal.today, detached: [...floats.keys()], editable: formal.accountEditable, error: formal.error || handoffError };
-      }
-      return { ...formal, error: formal.error || handoffError, detached: [...floats.keys()] };
+    const formal = store.snapshot();
+    if (win && win !== board && store.floating) {
+      const id = [...floats].find(([, candidate]) => candidate === win)?.[0];
+      const item = id && store.floating(id);
+      return { ...formal, items: item ? [item] : [], viewDate: formal.today, detached: [...floats.keys()], editable: formal.accountEditable, error: formal.error || handoffError };
     }
-    return { items, detached: [...floats.keys()], error: lastError, today, viewDate, historyDates: [...new Set(items.map(item => item.day))].filter(day => day < today).sort().reverse() };
+    return { ...formal, error: formal.error || handoffError, detached: [...floats.keys()] };
   }
   function broadcast() {
     for (const win of [board, ...floats.values()]) {
       if (win && !win.isDestroyed()) win.webContents.send('sticky-m1:state', snapshot(win));
     }
   }
-  function changed() {
-    if (storeNow()) { broadcast(); return; }
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(persist, 180);
-    broadcast();
-  }
-  /** 正式模式下条目来自记录本身；样例模式仍从 items 里取。 */
   function itemOf(id) {
-    if (storeNow()) return snapshot().items.find(row => row.id === id) || storeNow().floating?.(id) || null;
-    return items.find((row) => row.id === id) || null;
+    return snapshot().items.find(row => row.id === id) || store.floating?.(id) || null;
   }
   function ownWindow(event) {
     if (event.senderFrame !== event.sender.mainFrame) return null;
@@ -156,8 +90,6 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     });
   }
   async function flush(windows = [board, ...floats.values()]) {
-    const store = storeNow();
-    if (!store) return { ok: persist(), pending: 0 };
     const ready = await Promise.all(windows.map(rendererReadyToClose));
     const previousError = handoffError;
     handoffError = ready.every(Boolean) ? '' : '编辑还没结束，请完成输入后再试';
@@ -166,14 +98,10 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     return store.flush();
   }
   function itemForWindow(win, id) {
-    if (storeNow()) {
-      const state = snapshot(win);
-      const item = state.items.find(row => row.id === id);
-      if (!item || !state.editable) return null;
-      return win === board ? (!floats.has(id) ? item : null) : (floats.get(id) === win ? item : null);
-    }
-    return win === board ? items.find(item => item.id === id && item.day === today && viewDate === today && !floats.has(id)) :
-      (floats.get(id) === win ? items.find(item => item.id === id) : null);
+    const state = snapshot(win);
+    const item = state.items.find(row => row.id === id);
+    if (!item || !state.editable) return null;
+    return win === board ? (!floats.has(id) ? item : null) : (floats.get(id) === win ? item : null);
   }
   function attachGuards(win) {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -187,15 +115,13 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     };
   }
   function show(visible = true) {
-    checkDay();
-    if (visible) subscribeTo(storeNow());
+    if (visible) subscribeTo(store);
     if (!board || board.isDestroyed()) {
       if (!visible) return;
       const area = screen.getPrimaryDisplay().workArea;
-      board = new BrowserWindow({ ...options(), width: Math.min(town ? 720 : 1000, area.width), height: Math.min(town ? 920 : 740, area.height), minWidth: Math.min(620, area.width), minHeight: Math.min(460, area.height), title: town ? '豆豆小镇' : storeNow() ? '豆豆熊 · 便利贴' : '豆豆熊 · 便利贴体验' });
+      board = new BrowserWindow({ ...options(), width: Math.min(720, area.width), height: Math.min(920, area.height), minWidth: Math.min(620, area.width), minHeight: Math.min(460, area.height), title: '豆豆小镇' });
       attachGuards(board);
-      onBoard?.(board);
-      board.loadFile(path.join(__dirname, 'sticky-prototype.html'), town ? { query: { town: '1' } } : undefined);
+      board.loadFile(path.join(__dirname, 'sticky-prototype.html'), { query: { town: '1' } });
       board.once('ready-to-show', () => { if (board && !board.isDestroyed()) board.show(); });
       board.on('close', event => {
         event.preventDefault();
@@ -205,54 +131,34 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
       board.webContents.on('did-finish-load', () => { void refreshFormal(); });
     } else if (visible) { board.show(); board.focus(); void refreshFormal(); }
     else {
-      const store = storeNow();
-      if (store) {
-        const win = board;
-        return flush([win]).then((result) => {
-          if (win.isDestroyed() || storeNow() !== store) return result;
-          if (!result.ok) { win.show(); broadcast(); return result; }
-          finishDrag(); win.hide();
-          return result;
-        });
-      }
-      finishDrag(); persist(); board.hide();
+      const win = board;
+      return flush([win]).then((result) => {
+        if (win.isDestroyed()) return result;
+        if (!result.ok) { win.show(); broadcast(); return result; }
+        finishDrag(); win.hide();
+        return result;
+      });
     }
   }
   async function refreshFormal() {
-    const store = storeNow();
-    if (!store) return;
     await store.start();
     broadcast();
   }
   function add(data = {}) {
-    if (storeNow()) {
-      if (!town) return storeNow().add(data);
-      const current = storeNow().snapshot();
-      const width = numeric(data.width, 300, 220, 760);
-      const height = numeric(data.height, 270, 180, 940);
-      const x = numeric(data.x, 40, 0, 20_000);
-      let y = numeric(data.y, 40, 0, 20_000);
-      // 胶带是贴在别的东西旁边、上面的，落在哪就在哪，不自动让位。
-      if (isTape(data)) return storeNow().add({ ...data, x, y, width, height });
-      const inColumn = current.items
-        .filter(item => item.day === current.today && item.x < x + width + 20 && item.x + footprint(item).width + 20 > x)
-        .sort((a, b) => a.y - b.y);
-      for (const item of inColumn) {
-        if (item.y < y + height + 20 && item.y + footprint(item).height + 20 > y) y = item.y + footprint(item).height + 20;
-      }
-      return storeNow().add({ ...data, x, y, width, height });
+    const current = store.snapshot();
+    const width = numeric(data.width, 300, 220, 760);
+    const height = numeric(data.height, 270, 180, 940);
+    const x = numeric(data.x, 40, 0, 20_000);
+    let y = numeric(data.y, 40, 0, 20_000);
+    // 胶带是贴在别的东西旁边、上面的，落在哪就在哪，不自动让位。
+    if (isTape(data)) return store.add({ ...data, x, y, width, height });
+    const inColumn = current.items
+      .filter(item => item.day === current.today && item.x < x + width + 20 && item.x + footprint(item).width + 20 > x)
+      .sort((a, b) => a.y - b.y);
+    for (const item of inColumn) {
+      if (item.y < y + height + 20 && item.y + footprint(item).height + 20 > y) y = item.y + footprint(item).height + 20;
     }
-    checkDay();
-    if (items.length >= 200) throw new Error('样例最多放 200 张，请先整理一些');
-    const index = serial++;
-    const item = cleanItem({ ...data, id: crypto.randomUUID(), day: today,
-      x: data.x ?? 56 + (index % 3) * 70, y: data.y ?? 48 + (index % 4) * 55,
-      color: COLORS.includes(data.color) || TAPE_COLORS.includes(data.color) ? data.color : COLORS[Math.floor(Math.random() * COLORS.length)],
-    });
-    if (!item) throw new Error('这张图片暂时无法加入');
-    items.push(item);
-    changed();
-    return item;
+    return store.add({ ...data, x, y, width, height });
   }
   function detach(item, point, { focus = true, held = null } = {}) {
     const id = item.id;
@@ -282,19 +188,38 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     const b = win.getBounds();
     return { x: b.x + FLOAT_PAD, y: b.y + FLOAT_PAD, width: b.width - FLOAT_PAD * 2, height: b.height - FLOAT_PAD * 2 };
   }
-  /** 关掉一张桌面贴。fly 为真且有动画层和桌宠时，纸先飞回小熊。 */
+  /** 这张贴在小镇画板里原位的屏幕中心；小镇没开或原位不在视野里时为 null。 */
+  function boardSpot(id) {
+    const item = itemOf(id);
+    if (!item || !boardViewport || !board || board.isDestroyed() || !board.isVisible()) return null;
+    const bounds = board.getContentBounds();
+    const v = boardViewport;
+    const x = item.x - v.scrollLeft + item.width / 2, y = item.y - v.scrollTop + item.height / 2;
+    if (x < 0 || y < 0 || x > v.width || y > v.height) return null;
+    return { x: bounds.x + v.x + x, y: bounds.y + v.y + y };
+  }
+  /**
+   * 关掉一张桌面贴。fly 为 'pet' 时纸飞回小熊，小熊被压一下；
+   * 为 'board' 时纸落回小镇画板里的原位（从小镇这边拉回）。没有动画层时直接关。
+   */
   function closeFloat(win, id, fly) {
     const home = fly && fx ? pet?.bounds?.() : null;
-    if (!home || win.isDestroyed() || !win.isVisible()) { if (!win.isDestroyed()) win.destroy(); return; }
+    const spot = fly === 'board' && fx ? boardSpot(id) : null;
+    if ((!home && !spot) || win.isDestroyed() || !win.isVisible()) { if (!win.isDestroyed()) win.destroy(); return; }
     if (win.flyingHome) return;
     win.flyingHome = true;
     const rect = paperRect(win);
     const color = itemOf(id)?.color;
-    const to = { x: home.x + home.width * 0.5, y: home.y + home.height * 0.56 };
+    const to = spot || { x: home.x + home.width * 0.5, y: home.y + home.height * 0.56 };
+    // 落回原位时，画板上那张先藏着，纸落稳了再露出来，免得同一张贴出现两次。
+    if (spot) board.webContents.send('sticky-m1:landing', id, true);
     void win.webContents.capturePage({ x: FLOAT_PAD, y: FLOAT_PAD, width: rect.width, height: rect.height }).then(image => image.toDataURL(), () => '').then(image => {
-      const flight = fx.fly({ rect, to, color, image });
+      const flight = fx.fly({ rect, to, color, image, land: !!spot });
       void flight.shown.then(() => { if (!win.isDestroyed()) win.destroy(); });
-      void flight.arrived.then(() => pet?.react?.('gulp'));
+      void flight.arrived.then(() => {
+        if (spot) { if (board && !board.isDestroyed()) board.webContents.send('sticky-m1:landing', id, false); }
+        else pet?.react?.('gulp');
+      });
     });
   }
   function overPet(point) {
@@ -305,29 +230,20 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     const win = floats.get(id);
     if (!win) return { ok: true };
     if (drag?.id === id) finishDrag();
-    // 正式存储先确认本机稿可靠；失败时浮窗保持打开，不销毁唯一编辑现场。
-    const store = storeNow();
-    if (store) {
-      return flush([win]).then(async (result) => {
-        if (!win.isDestroyed()) {
-          if (result.ok && placement && snapshot().editable) {
-            const saved = store.patch(id, placement);
-            if (saved.ok) result = await store.flush();
-          }
-          if (!win.isDestroyed()) {
-            if (result.ok) closeFloat(win, id, fly);
-            else { win.show(); broadcast(); }
-          }
+    // 先确认本机稿可靠；失败时浮窗保持打开，不销毁唯一编辑现场。
+    return flush([win]).then(async (result) => {
+      if (!win.isDestroyed()) {
+        if (result.ok && placement && snapshot().editable) {
+          const saved = store.patch(id, placement);
+          if (saved.ok) result = await store.flush();
         }
-        return result;
-      });
-    }
-    composing.delete(id);
-    if (fly && fx && pet?.bounds?.() && !win.isDestroyed() && win.isVisible()) closeFloat(win, id, true);
-    else { floats.delete(id); if (!win.isDestroyed()) win.destroy(); }
-    persist();
-    broadcast();
-    return { ok: true };
+        if (!win.isDestroyed()) {
+          if (result.ok) closeFloat(win, id, fly === true ? 'pet' : fly);
+          else { win.show(); broadcast(); }
+        }
+      }
+      return result;
+    });
   }
   function boardPoint(cursor) {
     if (!boardViewport || !board || board.isDestroyed() || !board.isVisible() || !snapshot().editable) return null;
@@ -340,7 +256,6 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   }
   function finishDrag(dropped = false) {
     if (pull && !pull.rect) releasePull(pull);
-    if (petCreation) petCreation.release = screen.getCursorScreenPoint();
     if (!drag) return;
     const current = drag;
     drag = null;
@@ -351,13 +266,13 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (win && !win.isDestroyed()) {
       // 把桌面贴拖到小熊身上松手：收回小熊。
       if (dropped && overPet(screen.getCursorScreenPoint())) {
-        storeNow()?.holdDay?.('sticky-drag', false);
+        store.holdDay?.('sticky-drag', false);
         void recycle(current.id, undefined, { fly: true });
         return;
       }
-      const point = town && dropped ? boardPoint(screen.getCursorScreenPoint()) : null;
+      const point = dropped ? boardPoint(screen.getCursorScreenPoint()) : null;
       if (point) {
-        storeNow()?.holdDay?.('sticky-drag', false);
+        store.holdDay?.('sticky-drag', false);
         void recycle(current.id, { x: Math.max(0, point.x - current.offset.x), y: Math.max(8, point.y - current.offset.y) });
         return;
       }
@@ -368,14 +283,14 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
       win.show(); win.focus();
       win.webContents.send('sticky-m1:focus', current.id);
     }
-    if (storeNow()) storeNow().holdDay?.('sticky-drag', false); else persist();
+    store.holdDay?.('sticky-drag', false);
     broadcast();
   }
   function startDrag(id, source, offset = { x: 20, y: 14 }) {
     finishDrag();
     const item = itemOf(id);
     if (!item || item.kind !== 'note') return;
-    storeNow()?.holdDay?.('sticky-drag', true);
+    store.holdDay?.('sticky-drag', true);
     const start = screen.getCursorScreenPoint();
     const original = { x: item.x, y: item.y };
     drag = { id, source, start, original, offset, timer: null };
@@ -386,7 +301,6 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
       if (!floats.has(id) && !isTape(item) && board && !board.isDestroyed()) {
         const b = board.getBounds();
         if (cursor.x < b.x || cursor.y < b.y || cursor.x > b.x + b.width || cursor.y > b.y + b.height) {
-          if (!storeNow()) { item.x = original.x; item.y = original.y; }
           detach(item, { x: cursor.x - offset.x, y: cursor.y - offset.y }, { focus: false });
         }
       }
@@ -405,7 +319,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (pull !== state) return false;
     pull = null;
     clearTimeout(state.timeout);
-    storeNow()?.holdDay?.('sticky-drag', false);
+    store.holdDay?.('sticky-drag', false);
     return true;
   }
   function failPull(state) {
@@ -442,18 +356,15 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     const start = from && ['x', 'y', 'width', 'height'].every(key => Number.isFinite(from[key])) && from.width > 0 && from.width < 200 && from.height > 0 && from.height < 200
       ? { x: from.x, y: from.y, width: from.width, height: from.height, tilt: Number.isFinite(from.tilt) ? Math.max(-45, Math.min(45, from.tilt)) : 0 }
       : { x: cursor.x - 21, y: cursor.y - 21, width: 43, height: 43, tilt: 0 };
-    storeNow()?.holdDay?.('sticky-drag', true);
+    store.holdDay?.('sticky-drag', true);
     state.handoffMs = fx.pullStart({ from: start, color: paper, size: PULL_SIZE, grab: PULL_GRAB })?.handoffMs ?? 70;
     // 松手事件丢失时不让假纸永远跟着光标。
     state.timeout = setTimeout(() => { if (pull === state && !state.rect) releasePull(state); }, 60_000);
     void (async () => {
-      const store = storeNow();
-      if (store) {
-        subscribeTo(store);
-        // 桌宠可以在主窗口从未打开时直接拉贴。
-        if (!store.snapshot().editable) await store.start();
-        if (pull !== state) return;
-      }
+      subscribeTo(store);
+      // 桌宠可以在主窗口从未打开时直接拉贴。
+      if (!store.snapshot().editable) await store.start();
+      if (pull !== state) return;
       const item = await add({ color: paper, ...PULL_SIZE });
       if (pull !== state) return;
       if (!item) { failPull(state); return; }
@@ -463,62 +374,21 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     })().catch(error => { console.error('便利贴未能创建', error.message); failPull(state); });
   }
   function beginPetDrag(hint) {
-    if (petCreation || pull) return;
-    if (fx) { beginPull(hint); return; }
-    const store = storeNow();
-    if (store) {
-      subscribeTo(store);
-      const creation = { release: null };
-      petCreation = creation;
-      void (async () => {
-        try {
-          // 桌宠可以在主窗口从未打开时直接拉贴。
-          if (!store.snapshot().editable) await store.start();
-          if (petCreation !== creation) return;
-          const item = await add();
-          if (petCreation !== creation || !item) return;
-          petCreation = null;
-          const cursor = creation.release || screen.getCursorScreenPoint();
-          if (!creation.release) startDrag(item.id, 'pet');
-          detach(item, { x: cursor.x - 20, y: cursor.y - 14 }, { focus: false });
-        } finally {
-          if (petCreation === creation) petCreation = null;
-        }
-      })().catch(error => console.error('便利贴未能创建', error.message));
-      return;
-    }
-    const cursor = screen.getCursorScreenPoint();
-    const item = add();
-    startDrag(item.id, 'pet');
-    detach(item, { x: cursor.x - 20, y: cursor.y - 14 }, { focus: false });
+    if (!pull) beginPull(hint);
   }
   function stop() {
     if (pull) failPull(pull);
-    petCreation = null;
     subscribeTo(null);
     finishDrag();
     for (const win of floats.values()) if (!win.isDestroyed()) win.destroy();
-    for (const id of composing) storeNow()?.holdDay?.(id, false);
+    for (const id of composing) store.holdDay?.(id, false);
     composing.clear();
     if (board && !board.isDestroyed()) board.hide();
-    if (!storeNow()) persist();
   }
   function shutdown() {
     stop();
-    clearInterval(dayTimer);
     if (board && !board.isDestroyed()) board.destroy();
   }
-  function checkDay() {
-    if (storeNow()) return;
-    const next = dayKey(now());
-    if (next === today || drag || composing.size) return;
-    for (const id of [...floats.keys()]) recycle(id);
-    today = next; viewDate = next;
-    changed();
-  }
-  const dayTimer = setInterval(checkDay, 10_000);
-  dayTimer.unref?.();
-
   ipcMain.handle('sticky-m1:get', event => {
     const win = ownWindow(event);
     if (!win) return null;
@@ -531,37 +401,29 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   });
   ipcMain.handle('sticky-m1:add', (event, data) => {
     if (!board || ownWindow(event) !== board) return null;
-    if (storeNow()) return add(data || {});
-    if (viewDate !== today) return null;
-    return add(data);
+    return add(data || {});
   });
   ipcMain.on('sticky-m1:patch', (event, patch) => {
     const win = ownWindow(event);
     const item = win && patch && itemForWindow(win, patch.id);
     if (!item) return;
-    if (storeNow()) {
-      // 正式正文用结构化的 body；窗口归属、历史只读与浮窗权限检查保留在原处。
-      const allow = item.kind === 'photo'
-        ? ['x', 'y', 'width', 'height', 'size', 'rot', 'frame', 'tapeLayout', 'tapeCount', 'labelDate', 'labelText']
-        : win === board ? ['body', 'html', 'x', 'y', 'width', 'height', 'color'] : ['body', 'html'];
-      const next = {};
-      for (const key of allow) if (Object.hasOwn(patch, key)) next[key] = patch[key];
-      storeNow().patch(item.id, next, win !== board);
-      return;
-    }
-    const allow = win === board ? ['html', 'x', 'y', 'width', 'height', 'color'] : ['html'];
-    const next = { ...item };
+    // 窗口归属、历史只读与浮窗权限在这里检查；桌面贴能改正文和颜色，大小走缩放角，不能删除。
+    const allow = item.kind === 'photo'
+      ? ['x', 'y', 'width', 'height', 'size', 'rot', 'frame', 'tapeLayout', 'tapeCount', 'labelDate', 'labelText']
+      : win === board ? ['body', 'html', 'x', 'y', 'width', 'height', 'color'] : ['body', 'html', 'color'];
+    const next = {};
     for (const key of allow) if (Object.hasOwn(patch, key)) next[key] = patch[key];
-    const clean = cleanItem(next);
-    if (clean) { Object.assign(item, clean); changed(); }
+    // 颜色只认那几种纸色和胶带色；不认识的值直接不改，不要被清洗成默认黄。
+    if (Object.hasOwn(next, 'color') && !COLORS.includes(next.color) && !TAPE_COLORS.includes(next.color)) delete next.color;
+    if (!Object.keys(next).length) return;
+    store.patch(item.id, next, win !== board);
   });
   ipcMain.on('sticky-m1:remove', (event, id) => {
     if (!board || ownWindow(event) !== board || !itemForWindow(board, id)) return;
-    if (storeNow()) { storeNow().remove(id); broadcast(); return; }
-    items = items.filter(item => item.id !== id); changed();
+    store.remove(id); broadcast();
   });
   ipcMain.on('sticky-m1:restore-photo', (event, id) => {
-    if (board && ownWindow(event) === board && snapshot().editable) storeNow()?.restorePhoto(id);
+    if (board && ownWindow(event) === board && snapshot().editable) store.restorePhoto(id);
   });
   // 桌面贴四周留给影子的透明边不该挡住下面的窗口：光标在这圈上时让鼠标穿过去。
   ipcMain.on('sticky-m1:pass-through', (event, value) => {
@@ -573,6 +435,56 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     if (floats.has(id) && ownWindow(event) === floats.get(id)) recycle(id, undefined, { fly: true });
   });
   ipcMain.handle('sticky-m1:feel', event => (ownWindow(event) ? readFeel() : null));
+  /** 只认这张桌面贴自己的窗口发来的、关于它自己的请求。 */
+  function ownFloat(event, id) {
+    const win = typeof id === 'string' && floats.get(id);
+    return win && !win.isDestroyed() && ownWindow(event) === win ? win : null;
+  }
+  /** 桌面贴换大小：窗口始终比纸大一圈影子边，并且整张纸留在当前屏幕的工作区里。 */
+  function setPaperSize(win, size) {
+    const paper = paperRect(win);
+    const area = screen.getDisplayMatching(win.getBounds()).workArea;
+    const width = Math.min(Math.round(size.width), area.width);
+    const height = Math.min(Math.round(size.height), area.height);
+    const at = fitPosition(paper, { width, height }, area);
+    win.setBounds({ x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, width: width + FLOAT_PAD * 2, height: height + FLOAT_PAD * 2 });
+  }
+  // 折起来只是这张桌面贴窗口当下的样子，不写进记录；展开回到记录里的大小。
+  ipcMain.on('sticky-m1:fold', (event, data) => {
+    const win = ownFloat(event, data?.id);
+    if (!win) return;
+    const paper = paperRect(win);
+    if (data.folded === true) {
+      win.folded = true;
+      setPaperSize(win, { width: paper.width, height: numeric(data.height, 60, 40, 200) });
+    } else if (win.folded) {
+      win.folded = false;
+      setPaperSize(win, { width: paper.width, height: itemOf(data.id)?.height ?? 270 });
+    }
+  });
+  ipcMain.on('sticky-m1:float-size', (event, data) => {
+    const win = ownFloat(event, data?.id);
+    if (!win || win.folded) return;
+    const size = { width: numeric(data.width, 300, 220, 760), height: numeric(data.height, 270, 180, 940) };
+    setPaperSize(win, size);
+    if (data.done === true) store.patch(data.id, size, true);
+  });
+  // 桌面贴里的「找相关」「来源」在小镇窗口里打开，桌面贴太小放不下找记录的纸卡。
+  ipcMain.on('sticky-m1:memory-from-float', (event, data) => {
+    if (!ownFloat(event, data?.id) || !['related', 'source'].includes(data.action)) return;
+    const item = itemOf(data.id);
+    if (!item) return;
+    const query = data.action === 'source' ? (item.source ? { source: item.source } : null) : { anchor: data.id, mode: 'related' };
+    if (!query) return;
+    show(true);
+    const send = () => { if (board && !board.isDestroyed()) board.webContents.send('sticky-m1:open-memory', query); };
+    if (board?.webContents.isLoading?.()) board.webContents.once('did-finish-load', send);
+    else send();
+  });
+  // 从小镇这边把桌面贴拉回来：点占位上的小熊头，纸落回画板里的原位。
+  ipcMain.on('sticky-m1:recall', (event, id) => {
+    if (board && ownWindow(event) === board && floats.has(id)) recycle(id, undefined, { fly: 'board' });
+  });
   ipcMain.on('sticky-m1:reveal', (event, id) => {
     if (!board || ownWindow(event) !== board) return;
     const win = floats.get(id);
@@ -585,51 +497,46 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
   });
   ipcMain.on('sticky-m1:drag-end', (event, dropped) => { if (ownWindow(event)) finishDrag(dropped === true); });
   ipcMain.on('sticky-m1:viewport', (event, v) => {
-    if (town && board && ownWindow(event) === board && v &&
+    if (board && ownWindow(event) === board && v &&
         ['x', 'y', 'width', 'height', 'scrollLeft', 'scrollTop'].every(key => Number.isFinite(v[key]))) boardViewport = v;
   });
   ipcMain.on('sticky-m1:hide', event => { if (board && ownWindow(event) === board) show(false); });
   ipcMain.on('sticky-m1:exit', event => { if (board && ownWindow(event) === board) onExit(); });
   ipcMain.on('sticky-m1:view', (event, date) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
-    if (storeNow()) { storeNow().view(date); broadcast(); return; }
-    if (date > today) return;
-    viewDate = date; broadcast();
+    store.view(date); broadcast();
   });
   ipcMain.handle('sticky-m1:month', (event, month) => {
-    if (!town || !board || ownWindow(event) !== board) return null;
-    return storeNow()?.monthSummary?.(String(month)) ?? null;
+    if (!board || ownWindow(event) !== board) return null;
+    return store.monthSummary?.(String(month)) ?? null;
   });
   ipcMain.handle('sticky-m1:day-meta', (event, date, patch) => {
-    if (!town || !board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
+    if (!board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
     if (patch && (typeof patch !== 'object' || !snapshot().editable || date !== snapshot().today)) return null;
-    return storeNow()?.dayMeta?.(date, patch || null) ?? null;
+    return store.dayMeta?.(date, patch || null) ?? null;
   });
   ipcMain.handle('sticky-m1:review', async (event, date, run) => {
-    if (!town || !board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
-    const store = storeNow();
+    if (!board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
     if (run === true && !(await flush()).ok) return { status: 'unsynced' };
-    if (store !== storeNow() || date !== snapshot().viewDate) return null;
-    return store?.readReview(date, run === true);
+    if (date !== snapshot().viewDate) return null;
+    return store.readReview(date, run === true);
   });
   ipcMain.handle('sticky-m1:memory', (event, action, data) => {
-    if (!town || !board || ownWindow(event) !== board || !data || typeof data !== 'object') return null;
-    return storeNow()?.memory(action, data);
+    if (!board || ownWindow(event) !== board || !data || typeof data !== 'object') return null;
+    return store.memory(action, data);
   });
   ipcMain.handle('sticky-m1:memory-open', async (event, data) => {
-    if (!town || !board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(data?.date)) return null;
-    const store = storeNow();
-    if (!store || !(await flush()).ok || store !== storeNow()) return null;
+    if (!board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(data?.date)) return null;
+    if (!(await flush()).ok) return null;
     await store.view(data.date);
-    return store === storeNow() && ownWindow(event) === board ? snapshot() : null;
+    return ownWindow(event) === board ? snapshot() : null;
   });
   ipcMain.handle('sticky-m1:reuse-history', async (event, data) => {
-    if (!town || !board || ownWindow(event) !== board || typeof data?.id !== 'string') return null;
+    if (!board || ownWindow(event) !== board || typeof data?.id !== 'string') return null;
     const cursor = data.floating === true ? screen.getCursorScreenPoint() : null;
-    const store = storeNow();
-    if (!store || !(await flush()).ok || store !== storeNow()) return { error: '还有未保存的内容，请先重试保存' };
+    if (!(await flush()).ok) return { error: '还有未保存的内容，请先重试保存' };
     const result = await store.reuseHistory(data.id);
-    if (store !== storeNow() || ownWindow(event) !== board) return null;
+    if (ownWindow(event) !== board) return null;
     if (cursor && result.ok && result.show && result.note) detach(result.note, { x: cursor.x - 24, y: cursor.y - 12 });
     return result;
   });
@@ -640,21 +547,18 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
       if (!itemForWindow(win, data.id)) return;
       composing.add(data.id);
     } else if (!composing.delete(data.id)) return;
-    storeNow()?.holdDay?.(data.id, !!data.active);
-    checkDay();
+    store.holdDay?.(data.id, !!data.active);
   });
   // 登录或断线恢复后重新校验会话；失败仍保留本机稿与现场。
   ipcMain.on('sticky-m1:retry', (event) => {
-    if (!ownWindow(event) || !storeNow()) return;
-    void storeNow().start().then(() => broadcast());
+    if (!ownWindow(event)) return;
+    void store.start().then(() => broadcast());
   });
   // 只读诊断：确认主进程会话是否已带登录态，不返回凭据内容。
-  ipcMain.handle('sticky-m1:diag', (event) => ownWindow(event) ? { storage: storeNow() ? 'notes' : 'm1', state: snapshot().error || '', today: snapshot().today } : null);
-  // 图片上传与读取只走正式存储；样例模式明确不支持。
+  ipcMain.handle('sticky-m1:diag', (event) => ownWindow(event) ? { storage: 'notes', state: snapshot().error || '', today: snapshot().today } : null);
   ipcMain.handle('sticky-m1:upload-image', (event, data) => {
     const win = ownWindow(event);
-    const store = storeNow();
-    if (!win || !store || !data) return { ok: false, error: '当前窗口无法保存图片' };
+    if (!win || !data) return { ok: false, error: '当前窗口无法保存图片' };
     const item = data.noteId != null ? itemForWindow(win, data.noteId) : null;
     if (data.noteId != null ? item?.kind !== 'note' : win !== board || !snapshot().editable) {
       return { ok: false, error: '图片需要放在今天的可编辑便利贴或画板' };
@@ -662,14 +566,13 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     return store.uploadImage({ ...data, workDate: item?.day ?? snapshot().today });
   });
   ipcMain.handle('sticky-m1:read-image', (event, id) => {
-    if (!ownWindow(event) || !storeNow()) return '';
-    return storeNow().assetUrl(String(id || ''));
+    if (!ownWindow(event)) return '';
+    return store.assetUrl(String(id || ''));
   });
   ipcMain.handle('sticky-m1:release-photo', async (event, data) => {
     const win = ownWindow(event);
-    const store = storeNow();
     const item = win && data && itemForWindow(win, data.noteId);
-    if (!store || item?.kind !== 'note' || item.formatVersion !== 2) return { ok: false };
+    if (item?.kind !== 'note' || item.formatVersion !== 2) return { ok: false };
     let image;
     try { image = JSON.parse(item.body).images.find(row => row.assetId === data.assetId); }
     catch { return { ok: false }; }
@@ -686,7 +589,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, root, onExit, o
     return store.releasePhoto(item.id, image, point);
   });
 
-  return { show, stop, shutdown, beginPetDrag, finishDrag, persist, checkDay, isVisible: () => !!board?.isVisible(), getBoard: () => board, flush };
+  return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible(), getBoard: () => board, flush };
 }
 
-module.exports = { createStickyPrototype, cleanItem, fitPosition, COLORS, TAPE_COLORS, imageSource, dayKey, FLOAT_PAD };
+module.exports = { createStickyPrototype, fitPosition, COLORS, TAPE_COLORS, FLOAT_PAD };

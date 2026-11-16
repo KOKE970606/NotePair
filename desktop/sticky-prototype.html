@@ -4,30 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
-  <title>豆豆熊 · 便利贴体验</title>
+  <title>豆豆小镇</title>
   <link rel="stylesheet" href="sticky-prototype.css">
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
 </head>
 <body data-looseleaf="board">
   <header class="bar" id="bar">
-    <button id="openMemory" type="button" hidden aria-label="找记录" title="找记录">
-      <svg viewBox="0 0 30 28" aria-hidden="true"><path d="M12.200000 4.200000C7.600000 4 4.100000 7.500000 4.300000 12 4.500000 16.400000 8 19.600000 12.400000 19.400000 16.700000 19.200000 19.900000 15.800000 19.700000 11.500000 19.500000 7.300000 16.400000 4.300000 12.200000 4.200000Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.500000" stroke-linejoin="round"/><path d="M17.800000 17.600000 25.400000 24.200000" stroke="#4a423b" stroke-width="2.600000" stroke-linecap="round"/><path d="M8 10.500000C8.600000 8.600000 10.200000 7.500000 12 7.400000" fill="none" stroke="#8e887f" stroke-width="1.200000" stroke-linecap="round"/></svg>
-    </button>
-    <div class="brand">随手留一点 <span id="dayLabel">便利贴体验 · M1</span></div>
-    <nav aria-label="工作区操作">
-      <button id="add" class="primary">＋ 便利贴</button>
-      <button id="addPhoto" title="放一张独立图片">图片</button>
-      <button id="history" title="回看以前的原始碎片">历史</button>
+    <nav aria-label="窗口操作">
       <button id="hide" title="收起窗口，桌面贴继续保留" aria-label="收起窗口"><span class="bar-text">—</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M6.500000 15.200000C11 14.200000 18 15.800000 23.800000 14.300000" fill="none" stroke="#4a423b" stroke-width="2.200000" stroke-linecap="round"/></svg>
       </button>
-      <button id="exit" title="收回桌面贴并返回日记工作区"><span class="bar-text">返回日记</span>
+      <button id="exit" title="登录"><span class="bar-text">登录</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M8.200000 4.600000 19.600000 3.800000 20.200000 24 7.600000 24.600000Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><circle cx="16.600000" cy="14.600000" r="1.200000" fill="#4a423b"/><path d="M22.500000 14.200000h5M25.500000 11.600000 28 14.200000 25.500000 16.800000" fill="none" stroke="#c2412d" stroke-width="1.500000" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
     </nav>
   </header>
-  <section id="townScene" hidden aria-label="豆豆小镇">
-    <img src="../assets/art/town-v1/town-closed.png" alt="" draggable="false">
+  <section id="townScene" hidden aria-label="日期">
     <div id="townDay">
       <time id="townDate"><b class="day-num"></b><span class="day-side"><i class="day-month"></i><i class="day-week"></i></span></time>
       <button type="button" class="stamp" id="dayWeather" aria-label="今天的天气" aria-haspopup="true"></button>
@@ -40,9 +32,6 @@
     </div>
   </section>
   <main id="viewport"><div id="board" aria-label="便利贴摆放区"></div></main>
-  <aside id="historyPanel" hidden><div class="history-title">原始碎片</div><div id="historyDates"></div></aside>
-  <div id="empty" class="empty"><p>新的一天，留一点想法。</p><button id="emptyAdd">＋ 拿一张便利贴</button></div>
-  <div id="hint" class="hint">从纸的上沿拖动 · 贴图可以落在纸里，也可以放在外面</div>
   <aside id="kit" hidden aria-label="文具">
     <button type="button" id="kitCalendar" aria-label="抽出月历">
       <svg viewBox="0 0 44 40" aria-hidden="true">
@@ -98,7 +87,6 @@
     <label>胶带条数<select name="tapeCount"><option value="1">单条</option><option value="2">双条</option></select></label>
     <label>角度<input name="rot" type="range" min="-180" max="180" step="1"></label>
   </dialog>
-  <input type="file" id="files" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
   <dialog id="deleteConfirmation" aria-labelledby="deletePrompt">
     <form method="dialog">
       <p id="deletePrompt"></p>

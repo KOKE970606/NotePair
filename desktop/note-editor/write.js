@@ -340,6 +340,7 @@ export function createWrite(app, signal) {
 
     const np = document.createElement('p');
     np.dataset.line = String(Date.now());
+    let newMark = null;
     if (mark) {
       // 序号/要点：新行留在同一层，标识跟着走（序号由 renumber 续）
       np.dataset.mark = mark;
@@ -350,6 +351,7 @@ export function createWrite(app, signal) {
       const nm = makeMarker(mark);
       if (mark === 'ul') nm.textContent = ulGlyph(Number(p.dataset.indent ?? 0) + 1);
       np.append(nm);
+      newMark = nm;
     }
     let newCheck = null;
     if (carryCheck) {
@@ -365,7 +367,8 @@ export function createWrite(app, signal) {
     if (mark) renumber();
 
     const caret = document.createRange();
-    if (newCheck) caret.setStartAfter(newCheck);
+    // 光标放在新行的标识之后（勾选框、序号、要点），接着打字就写在符号后面。
+    if (newCheck || newMark) caret.setStartAfter(newCheck || newMark);
     else caret.setStart(np, 0);
     caret.collapse(true);
     sel.removeAllRanges();
@@ -373,7 +376,13 @@ export function createWrite(app, signal) {
     app.state.schedule();
     app.photos.relayoutGaps();
     // 回车是自己接管的，浏览器不会替我们跟着光标滚；新的一行落在看不见的地方时，把它滚进来。
-    np.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // 只滚这张贴自己的内容区；scrollIntoView 会连外层一起滚，桌面贴的上沿和按钮就被推出窗口、再也滚不回来。
+    const scroller = np.closest('.note-scroll');
+    if (scroller) {
+      const line = np.getBoundingClientRect(), box = scroller.getBoundingClientRect();
+      if (line.bottom > box.bottom) scroller.scrollTop += line.bottom - box.bottom;
+      else if (line.top < box.top) scroller.scrollTop -= box.top - line.top;
+    } else np.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 
   // Tab / Shift+Tab：只改这一行的缩进层，一层 2em（两个汉字宽），靠左内边距画。

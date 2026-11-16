@@ -1,4 +1,4 @@
-// M2 正式文字便利贴：桌面窗口 + 本机可靠暂存 + 按贴串行的服务提交队列。
+// 正式便利贴存储：本机可靠暂存 + 按贴串行的服务提交队列；不建窗口，由小镇窗口呈现。
 // 正式内容的权威是主机 SQLite；本机只保留可恢复的未提交稿与操作队列，不写 M1 的 sticky-m1.json。
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -379,25 +379,17 @@ function recordFromServer(note, ownerId) {
  * - 401 停止补传并保留原账号分区；本机稿不会被旧服务响应覆盖。
  */
 function createNotesDesktop({
-  BrowserWindow,
-  ipcMain,
-  screen,
   root,
   serverUrl,
   fetchImpl,
-  openDiary,
   now = () => new Date(),
   timezone = DEFAULT_ZONE,
-  pageDir = __dirname,
-  /** 由既有贴纸窗口承担呈现时，本模块只做正式记录与队列，不创建自己的窗口。 */
-  headless = false,
   dailyPlanning = false,
 }) {
   const local = new LocalNoteStore(root, serverUrl);
   const base = String(serverUrl || '').replace(/\/+$/, '');
   const call = fetchImpl || ((url, init) => fetch(url, init));
 
-  let board = null;
   let user = null;
   let today = dayKeyInZone(now(), timezone);
   let viewDate = today;
@@ -853,9 +845,6 @@ function createNotesDesktop({
     for (const listener of listeners) {
       try { listener(state); } catch { /* 呈现层的异常不能中断保存队列 */ }
     }
-    if (headless) return;
-    if (!board || board.isDestroyed()) return;
-    board.webContents.send('notes-m2:state', state);
   }
 
   /**
@@ -1504,8 +1493,7 @@ function createNotesDesktop({
     const ok = await persist(record);
     broadcast();
     if (!ok) return view(record);
-    if (headless) schedule(noteId, 0);
-    else await pump(noteId);
+    schedule(noteId, 0);
     return view(record);
   }
 
@@ -1526,9 +1514,10 @@ function createNotesDesktop({
   }
 
   function place(noteId, patch) {
-    if (!user || viewDate !== today) return;
+    if (!user) return;
     const record = records.get(noteId);
-    if (!record) return;
+    // 只改今天的贴；小镇正在看过去某一天时，桌面上的今天的贴照样能换色、改大小。
+    if (!record || record.workDate !== today) return;
     record.desired.placement = cleanPlacement({ ...record.desired.placement, ...(patch || {}) });
     record.updatedAt = new Date().toISOString();
     broadcast();
@@ -1608,28 +1597,6 @@ function createNotesDesktop({
     return snapshot();
   }
 
-  function attachGuards(win) {
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.webContents.on('will-navigate', (event) => event.preventDefault());
-  }
-
-  function windowOptions() {
-    return {
-      frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
-      hasShadow: false,
-      autoHideMenuBar: true,
-      show: false,
-      webPreferences: {
-        preload: path.join(__dirname, 'notes-m2-preload.cjs'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    };
-  }
-
   /** 收起/退出/更新前等待可靠落盘：异步写没完成就等它完成，再判定能不能退出。 */
   /**
    * 2026-11 会话被换掉的判断：待提交稿只能发给自己那次会话确认过的账号。
@@ -1654,56 +1621,26 @@ function createNotesDesktop({
     return { ok: unsaved.length === 0 && unsavedAssets.length === 0, unsaved: [...unsaved, ...unsavedAssets], pending };
   }
 
+  /**
+   * 呈现由小镇窗口负责，这里不建窗口。show(true) 恢复队列并读当天；
+   * show(false) 只等本机可靠落盘，结果交给调用方决定能不能收起。
+   */
   function show(visible = true) {
     const token = ++visibilityToken;
-    // 从别的模式切回来时恢复队列（stop() 只是暂停，不丢本机稿）。
+    // 从暂停中恢复队列（stop() 只是暂停，不丢本机稿）。
     stopped = false;
     if (!visible) {
-      const win = board;
-      if (!win || win.isDestroyed()) return Promise.resolve({ ok: true, pending: 0 });
       return flush().then((result) => {
         if (!result.ok) {
           persistError = '有内容没能可靠写到本机，窗口先留着';
           broadcast();
-          return result;
         }
-        // 落盘期间用户又打开了窗口：这次收起作废，不能把新窗口藏掉。
-        if (token !== visibilityToken) return result;
-        if (win && !win.isDestroyed()) win.hide();
         return result;
       });
     }
     viewDate = today;
-    if (!board || board.isDestroyed()) {      const area = screen.getPrimaryDisplay().workArea;
-      board = new BrowserWindow({
-        ...windowOptions(),
-        width: Math.min(1020, area.width),
-        height: Math.min(760, area.height),
-        minWidth: Math.min(640, area.width),
-        minHeight: Math.min(480, area.height),
-        title: '豆豆熊 · 便利贴',
-      });
-      attachGuards(board);
-      board.loadFile(path.join(pageDir, 'notes-m2.html'));
-      board.once('ready-to-show', () => {
-        if (board && !board.isDestroyed()) {
-          board.show();
-          board.focus();
-        }
-      });
-      board.on('close', (event) => {
-        event.preventDefault();
-        void show(false);
-      });
-      board.on('closed', () => {
-        board = null;
-      });
-      board.webContents.on('did-finish-load', () => broadcast());
-    } else {
-      board.show();
-      board.focus();
-    }
     void ensureUser().then(async () => {
+      if (token !== visibilityToken) return;
       // 打开时按当前时钟重算今天：程序停机数日后重开，应显示今天。
       if (refreshToday()) viewDate = today;
       if (dailyPlanning) await loadPlanningDay(today);
@@ -1718,7 +1655,6 @@ function createNotesDesktop({
   function stop() {
     stopped = true;
     stopTimers();
-    if (board && !board.isDestroyed()) board.hide();
   }
 
   async function shutdown() {
@@ -1733,8 +1669,6 @@ function createNotesDesktop({
       scheduleAll();
       return result;
     }
-    if (!headless && board && !board.isDestroyed()) board.destroy();
-    if (!headless) board = null;
     return result;
   }
 
@@ -1767,64 +1701,6 @@ function createNotesDesktop({
     broadcast();
   }
 
-  function ownWindow(event) {
-    return !!(
-      board &&
-      !board.isDestroyed() &&
-      event.sender === board.webContents &&
-      event.senderFrame === board.webContents.mainFrame
-    );
-  }
-
-  function isVisible() {
-    return !!board && !board.isDestroyed() && board.isVisible();
-  }
-
-  ipcMain.handle('notes-m2:state', (event) => (ownWindow(event) ? snapshot() : null));
-  // 只读诊断：给桌面自测核对窗口是否真的可见，不暴露路径、凭据或任意调用。
-  ipcMain.handle('notes-m2:diag', (event) =>
-    ownWindow(event)
-      ? { visible: isVisible(), today, viewDate, editable: !!user && !needsLogin, pending: snapshot().pending }
-      : null,
-  );
-  ipcMain.handle('notes-m2:add', async (event, data) => (ownWindow(event) ? add(data || {}) : null));
-  ipcMain.handle('notes-m2:close', (event) => (ownWindow(event) ? show(false) : { ok: false }));
-  ipcMain.on('notes-m2:edit', (event, data) => {
-    if (!ownWindow(event) || !data || !NOTE_ID.test(String(data.noteId))) return;
-    edit(data.noteId, data.body);
-  });
-  ipcMain.on('notes-m2:place', (event, data) => {
-    if (!ownWindow(event) || !data || !NOTE_ID.test(String(data.noteId))) return;
-    place(data.noteId, data.patch);
-  });
-  ipcMain.on('notes-m2:delete', (event, noteId) => {
-    if (ownWindow(event) && NOTE_ID.test(String(noteId))) setDeleted(noteId, true);
-  });
-  ipcMain.on('notes-m2:restore', (event, noteId) => {
-    if (ownWindow(event) && NOTE_ID.test(String(noteId))) setDeleted(noteId, false);
-  });
-  ipcMain.on('notes-m2:view', (event, date) => {
-    if (ownWindow(event) && DATE.test(String(date))) void switchDate(date);
-  });
-  ipcMain.on('notes-m2:compose', (event, data) => {
-    if (!ownWindow(event) || !data || !NOTE_ID.test(String(data.noteId))) return;
-    if (data.active) composing.add(data.noteId);
-    else composing.delete(data.noteId);
-  });
-  ipcMain.on('notes-m2:retry', (event) => {
-    if (ownWindow(event)) void retryAll();
-  });
-  ipcMain.on('notes-m2:conflict', (event, data) => {
-    if (!ownWindow(event) || !data || !NOTE_ID.test(String(data.noteId))) return;
-    void resolveConflict(data.noteId, data.choice === 'server' ? 'server' : 'local');
-  });
-  ipcMain.on('notes-m2:hide', (event) => {
-    if (ownWindow(event)) void show(false);
-  });
-  ipcMain.on('notes-m2:diary', (event) => {
-    if (ownWindow(event) && typeof openDiary === 'function') openDiary();
-  });
-
   // 日界：切日只换当前呈现，不删旧记录；正在组词时不打断。
   const dayTimer = setInterval(() => {
     if (stopped) return;
@@ -1838,7 +1714,7 @@ function createNotesDesktop({
   }, 20_000);
   dayTimer.unref?.();
 
-  /** 呈现层订阅正式状态；headless 时由既有窗口接住，不另开第二个窗口。 */
+  /** 呈现层订阅正式状态：由小镇窗口接住，本模块不开窗口。 */
   function subscribe(listener) {
     if (typeof listener !== 'function') return () => {};
     listeners.add(listener);
@@ -1890,7 +1766,6 @@ function createNotesDesktop({
     holdDay,
     snapshot,
     getNote: getRecordView,
-    isVisible,
     localStore: local,
     uploadImage,
     readAsset,

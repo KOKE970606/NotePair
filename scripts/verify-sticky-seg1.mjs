@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { access, mkdtemp, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -25,14 +25,14 @@ if (resume) await access(join(resume, 'entry', 'entry.cjs'));
 const root = resume ?? await mkdtemp(join(tmpdir(), 'doubear-seg1-'));
 const profile = join(root, 'profile');
 const fixture = join(root, 'entry');
-const town = Boolean(installed) || dailyReview || process.argv.includes('--town');
+// 只有统一小镇一种形态；--town 仍可写，含义不变。
+const town = true;
 const native = process.argv.includes('--native') || experience;
 const name = 'seg1-test';
 const password = 'seg1-local-password';
 const children = [];
 const connections = new Set();
 const require = createRequire(import.meta.url);
-const { LocalNoteStore } = require('../desktop/notes-m2.cjs');
 
 async function waitFor(label, read, timeout = 12_000) {
   const end = Date.now() + timeout;
@@ -133,7 +133,6 @@ const boardTarget = ({ url }) => url.includes('sticky-prototype.html') && !url.i
 const floatTarget = ({ url }) => url.includes('sticky-prototype.html?note=');
 const expr = JSON.stringify;
 const noteState = (page) => page.eval('window.stickyM1?.get()');
-const workApi = (page, path) => page.eval(`fetch(${expr(path)}).then(r => r.ok ? r.json() : null)`);
 const noteSelector = (id) => `.note[data-id="${id}"]`;
 
 async function typeNote(page, id, content, wholeNote = false) {
@@ -176,13 +175,13 @@ async function startElectron() {
     ], {
       env: { ...process.env, DOUBEAR_SERVER_URL: base },
     });
-    const pet = await target(port, '安装版桌宠', ({ url }) => /\/pet\.html\?town=1$/.test(url));
+    const pet = await target(port, '安装版桌宠', ({ url }) => /\/pet\.html$/.test(url));
     await waitFor('安装版桌宠就绪', () => pet.eval("document.readyState === 'complete' && !!document.getElementById('pet') && !!window.doubear"));
     return { child, port, pet };
   }
   const [port, inspector] = await Promise.all([freePort(), freePort()]);
   const child = launch(require('../desktop/node_modules/electron'), [
-    fixture, '--sticky-m1-test', ...(town ? ['--town'] : []), `--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspector}`,
+    fixture, '--sticky-m1-test', `--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspector}`,
   ], { env: { ...process.env, DOUBEAR_SERVER_URL: base, DOUBEAR_TEST_USER_DATA: profile } });
   const [pet, main] = await Promise.all([
     target(port, '桌宠', ({ url }) => /\/pet\.html(?:\?|$)/.test(url) && !new URL(url).searchParams.has('cue')),
@@ -337,14 +336,13 @@ try {
   }
   await waitFor('同源登录状态确认账号', async () => {
     if (installed) return (await noteState(townBoard))?.accountName === name;
-    const state = town ? await app.main.eval("globalThis.seg1.request('/api/auth/status')") : await workApi(diary, '/api/auth/status');
+    const state = await app.main.eval("globalThis.seg1.request('/api/auth/status')");
     return state?.user?.id === user.id;
   });
   console.log('PASS 同一 Electron 实例通过既有登录表单取得隔离账号');
 
   if (experience) {
     if (app.main) await app.main.eval('globalThis.seg1.useNativeMenu = false');
-    if (!town) await openMenu(app, '便利贴（正式文字版）');
     const board = await target(app.port, '正式贴纸窗口', boardTarget);
     await waitFor('正式贴纸可编辑且已显示', async () =>
       (await noteState(board))?.editable && (!app.main || await app.main.eval("globalThis.seg1.visible('sticky-prototype.html')")));
@@ -362,10 +360,8 @@ try {
     await verifyDailyReview(app, townBoard);
   } else if (installed) {
     await verifyInstalled(app, townBoard);
-  } else if (town) {
-    await verifyTown(app, townBoard);
   } else {
-    await verify(app, diary, user, service);
+    await verifyTown(app, townBoard);
   }
 } catch (error) {
   console.error(error);
@@ -431,12 +427,12 @@ async function verifyMemory(app, board) {
     return current?.items.find(row => row.id.startsWith('daily-plan-') && row.body);
   }, 60_000);
   const date = new Date(Date.parse(plan.day) - 86_400_000).toISOString().slice(0, 10);
-  await board.eval(`(() => { document.getElementById('openMemory').click();
+  await board.eval(`(() => { openMemory();
     const form = document.getElementById('memorySearch');
     form.elements.q.value = '午后小熊'; form.requestSubmit(); })()`);
   await waitFor('独立相纸可用备注找回', () => board.eval("document.querySelector('#memoryResults article')?.textContent.includes('相纸备注 · 午后小熊')"));
   await board.eval("document.getElementById('memoryDialog').close()");
-  await board.eval(`(() => { document.getElementById('openMemory').click();
+  await board.eval(`(() => { openMemory();
     const form = document.getElementById('memorySearch');
     form.elements.q.value = '内部报表'; form.elements.to.value = ${expr(date)}; form.requestSubmit(); })()`);
   await waitFor('关键词和日期检索命中两天原件', () => board.eval("document.querySelectorAll('#memoryResults article').length === 2"));
@@ -554,23 +550,13 @@ async function verifyDailyReview(app, board) {
 async function verifyInstalled(app, board) {
   await waitFor('安装版登录后回到同一小镇', async () => (await noteState(board))?.editable
     && (await targets(app.port)).every(entry => !entry.url.startsWith(base)));
-  await waitFor('安装版插画就绪', () => board.eval("document.querySelector('#townScene img')?.naturalWidth > 0"));
-  await waitFor('安装版透明边缘素材就绪', () => board.eval(`(() => {
-    const scene = document.querySelector('#townScene img');
-    if (!getComputedStyle(scene).maskImage.includes('town-edge-alpha.png')) return false;
-    const mask = new Image();
-    return new Promise(resolve => {
-      mask.onload = () => resolve(mask.naturalWidth > 0);
-      mask.onerror = () => resolve(false);
-      mask.src = new URL('town-edge-alpha.png', scene.src).href;
-    });
-  })()`));
+  await waitFor('安装版顶部只有日期栏', () => board.eval("!document.querySelector('#townScene img') && !document.getElementById('townScene').hidden"));
   const fonts = await board.eval(`Promise.all([
     document.fonts.load('16px "Kevin Sans"', 'DouBear'),
     document.fonts.load('16px "LXGW WenKai Lite"', '豆豆小镇'),
   ]).then(groups => groups.map(group => group.some(font => font.status === 'loaded')))`);
   assert.deepEqual(fonts, [true, true]);
-  console.log('PASS 安装版默认进入小镇，登录原窗返回，水彩和两套字体加载');
+  console.log('PASS 安装版默认进入小镇，登录原窗返回，顶部只有日期栏，两套字体加载');
 
   await board.eval(`(() => {
     const board = document.getElementById('board');
@@ -606,7 +592,8 @@ async function verifyTown(app, board) {
     return (await noteState(board))?.editable
       && (await targets(app.port)).every(entry => !entry.url.startsWith(base));
   });
-  await waitFor('小镇原有水彩图已显示', () => board.eval("document.querySelector('#townScene img')?.naturalWidth > 0"));
+  await waitFor('顶部只有日期栏，没有小镇图和放大镜', () => board.eval(`!document.querySelector('#townScene img') && !document.getElementById('openMemory')
+    && !document.getElementById('townScene').hidden && document.getElementById('townScene').getBoundingClientRect().height <= 80`));
   const plan = await waitFor('当前账号有一张普通可编辑的空白起始贴', async () => {
     const state = await noteState(board);
     return state.items.find(row => row.id === 'daily-plan-' + state.today && row.body === '');
@@ -682,6 +669,7 @@ async function verifyTown(app, board) {
   const photoId = await verifyTownPhoto(app, board, note.id);
   await verifyFloatingPhotoDeletion(app, board, note.id, photoId);
   await verifyTownBoard(app, board, note.id);
+  await verifyDesktopNote(app, board);
   await selectPet(app, true);
   await waitFor('拉贴小纸可操作', () => app.pet.eval("!document.getElementById('noteCue').hidden"));
   const releaseCue = await dragPet(app, app.pet, '#newNote');
@@ -941,168 +929,139 @@ async function verifyTownBoard(app, board, id) {
   console.log('PASS 光标距下缘 110px 时，由贴纸下沿触发下滚，松手后整张贴可见');
 }
 
-async function verify(app, diary, user, service) {
-  const legacyId = 'legacy-v1-seg1-01';
-  const legacyText = JSON.stringify({ version: 2, text: '这是旧贴里原样记录的 JSON' });
-  const status = await workApi(diary, '/api/notes/status');
-  const seeded = await diary.eval(`fetch('/api/notes/create', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
-      opId: 'op-legacy-v1-seg1', noteId: ${expr(legacyId)}, workDate: ${expr(status.today)},
-      body: ${expr(legacyText)}, formatVersion: 1, placement: { x: 54, y: 600 },
-    }),
-  }).then(r => r.status)`);
-  assert.equal(seeded, 200);
-  if (native) console.log('等待实际右键菜单进入「便利贴（正式文字版）」');
-  else await openMenu(app, '便利贴（正式文字版）');
-  const board = await target(app.port, '正式贴纸窗口', boardTarget, native ? 180_000 : undefined);
-  await board.send('Runtime.enable');
-  board.ws.addEventListener('message', ({ data }) => { const m = JSON.parse(data); if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'log') console.log('PAGE', m.params.args.map(a=>a.value).join(' ')); });
-  if (native) await app.main.eval('globalThis.seg1.useNativeMenu = false');
-  await waitFor('正式窗口从同一会话取得编辑权限', async () => (await noteState(board))?.editable);
-  await waitFor('旧贴保留原字面值和 v1', () => board.eval(`(() => {
-    const editor = document.querySelector(${expr(noteSelector(legacyId) + ' .editor')});
-    return editor?.contentEditable === 'true' && editor.textContent === ${expr(legacyText)};
-  })()`));
-  console.log('PASS v1 旧贴保留原文，即使内容恰好像 JSON');
-
-  const ids = [];
-  for (const content of ['第一张随手记', '第二张独立想法']) {
-    await board.eval("document.getElementById('add').click()");
-    const item = await waitFor('通过原窗口建贴', async () => (await noteState(board))?.items.find(({ id }) => id !== legacyId && !ids.includes(id)));
-    ids.push(item.id);
-    await waitFor('新贴编辑区', () => board.eval(`!!document.querySelector(${expr(noteSelector(item.id) + ' .editor')})`));
-    await typeNote(board, item.id, content, true);
+async function pressEnter(page) {
+  for (const type of ['keyDown', 'keyUp']) {
+    await page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
   }
-  const [first, second] = ids;
-  const firstSelector = noteSelector(first);
-  await board.eval(`(() => {
-    const editor = document.querySelector(${expr(firstSelector + ' .editor')});
-    editor.focus();
-    editor.querySelector('p[data-line]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 150 }));
-    document.querySelector('#lineMenu [data-act="head"]').click();
+}
+/** 右键某一行，点行菜单里的一项（设为标题、要点等）。 */
+async function lineAction(page, selector, index, act) {
+  await page.eval(`(() => {
+    const p = document.querySelectorAll(${expr(selector + ' p[data-line]')})[${index}];
+    const box = p.getBoundingClientRect();
+    p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 20, clientY: box.top + 8 }));
+    document.querySelector('#lineMenu [data-act="${act}"]').click();
   })()`);
-  assert.equal(await board.eval(`document.querySelector(${expr(firstSelector + ' p[data-line]')}).dataset.head`), '1');
-  assert.equal(await board.eval(`document.querySelector(${expr(noteSelector(second) + ' p[data-line]')}).dataset.head`), undefined);
-  const historyKey = (shiftKey) => board.eval(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'z',ctrlKey:true,shiftKey:${shiftKey},bubbles:true,cancelable:true}))`);
-  await historyKey(false);
-  assert.equal(await board.eval(`document.querySelector(${expr(firstSelector + ' p[data-line]')}).dataset.head`), undefined);
-  await historyKey(true);
-  assert.equal(await board.eval(`document.querySelector(${expr(firstSelector + ' p[data-line]')}).dataset.head`), '1');
+}
 
-  await board.eval(`window.stickyM1.patch({id:${expr(first)}, x:118,y:94,width:340,height:310,color:'#dfead6'})`);
-  await board.eval(`window.stickyM1.patch({id:${expr(second)}, x:495,y:118})`);
-  const serverNotes = async () => (await workApi(diary, '/api/notes/day'))?.notes;
-  // 正文按 v2 结构保存：比较可读文本，而不是整段 JSON。
-  const decoded = (body) => { try { const v = JSON.parse(body); return v?.version === 2 ? v.text : body; } catch { return body; } };
-  const plain = (body) => decoded(body)?.replace(/^❖\s*/u, '');
-  const original = await waitFor('同账号两条正式正文与摆放落主机', async () => {
-    const notes = await serverNotes();
-    const firstNote = notes?.find(({ noteId }) => noteId === first);
-    return notes?.length === 3 && firstNote?.formatVersion === 2 && decoded(firstNote.body)?.startsWith('❖') && plain(firstNote.body) === '第一张随手记'
-      && firstNote.placement.x === 118 && firstNote.placement.color === '#dfead6'
-      && notes.some(({ noteId, body, placement }) => noteId === second && plain(body) === '第二张独立想法' && placement.x === 495)
-      && notes.filter(({ noteId }) => ids.includes(noteId));
+/** 「⋯」菜单、要点回车、桌面贴缩放、折起和展开、长贴回车不把纸推出窗口。 */
+async function verifyDesktopNote(app, board) {
+  await app.main.eval('globalThis.seg1.focusBoard()');
+  await board.eval("document.getElementById('viewport').scrollTop = 0");
+  const note = await board.eval('window.stickyM1.add({x:40,y:40})');
+  const selector = noteSelector(note.id);
+  await typeNote(board, note.id, '桌面贴标题');
+  await lineAction(board, selector, 0, 'head');
+  await board.eval(`document.querySelector(${expr(selector)}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
+  const shown = () => board.eval(`(() => {
+    const node = document.querySelector(${expr(selector)});
+    const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+    return { more: visible(node.querySelector('.tools .more')), menu: visible(node.querySelector('.more-menu')),
+      swatches: [...node.querySelectorAll('.swatch')].filter(visible).length, resize: visible(node.querySelector('.resize')) };
+  })()`);
+  assert.deepEqual(await shown(), { more: true, menu: false, swatches: 0, resize: true }, '选中时只有 ⋯ 和缩放角');
+  await board.eval(`document.querySelector(${expr(selector + ' .tools .more')}).click()`);
+  assert.deepEqual(await shown(), { more: true, menu: true, swatches: 5, resize: true }, '点 ⋯ 才展开换色等');
+  await board.eval(`document.querySelectorAll(${expr(selector + ' .swatch')})[3].click()`);
+  await waitFor('从 ⋯ 换了纸色', async () => (await noteState(board)).items.find(row => row.id === note.id)?.color === '#e4dff3');
+  assert.equal((await shown()).menu, false, '选完颜色菜单收起');
+  console.log('PASS 选中便利贴只露出 ⋯ 和缩放角，点开才能换色、找相关、撕掉');
+
+  // 要点：回车后光标在新要点符号的后面，接着打的字写在符号后。
+  await board.eval(`(() => {
+    const p = document.querySelector(${expr(selector + ' p[data-line]')});
+    p.closest('.editor').focus(); getSelection().collapse(p, p.childNodes.length);
+  })()`);
+  await pressEnter(board);
+  await board.send('Input.insertText', { text: '第一条' });
+  await lineAction(board, selector, 1, 'ul');
+  await board.eval(`(() => {
+    const p = document.querySelectorAll(${expr(selector + ' p[data-line]')})[1];
+    p.closest('.editor').focus(); getSelection().collapse(p, p.childNodes.length);
+  })()`);
+  await pressEnter(board);
+  await board.send('Input.insertText', { text: '第二条' });
+  const bullet = await board.eval(`(() => {
+    const p = document.querySelectorAll(${expr(selector + ' p[data-line]')})[2];
+    return { mark: p.dataset.mark, first: !!p.firstChild?.classList?.contains('marker'), text: p.textContent };
+  })()`);
+  assert.equal(bullet.mark, 'ul');
+  assert.ok(bullet.first && bullet.text.endsWith('第二条'), `新要点的字写在符号后面：${JSON.stringify(bullet)}`);
+  console.log('PASS 要点行回车后，光标在新要点符号的后面');
+
+  // 拖到桌面：右上角是折起、⋯、小熊头，右下角是缩放角。
+  const release = await dragBoard(app, board, note.id);
+  const floating = await target(app.port, '带标题的桌面贴', entry => floatTarget(entry) && entry.url.endsWith(note.id));
+  await release();
+  await waitFor('桌面贴可写', () => floating.eval("document.querySelector('.editor')?.isContentEditable"));
+  const floatTools = () => floating.eval(`(() => {
+    const visible = el => !!el && el.getClientRects().length > 0;
+    return ['.fold', '.unfold', '.more', '.recycle', '.resize'].filter(q => visible(document.querySelector(q)));
+  })()`);
+  assert.deepEqual(await floatTools(), ['.fold', '.more', '.recycle', '.resize']);
+  await floating.eval("document.querySelector('.more').click()");
+  const floatMenu = await floating.eval("[...document.querySelectorAll('.more-menu .menu-item span')].map(s => s.textContent)");
+  assert.ok(!floatMenu.includes('撕掉'), '桌面贴的 ⋯ 里没有撕掉');
+  await floating.eval("document.querySelectorAll('.swatch')[1].click()");
+  await waitFor('桌面贴也能换色', async () => (await noteState(board)).items.find(row => row.id === note.id)?.color === '#f8dce1');
+
+  // 长贴连按回车：只滚贴自己的内容，纸的上沿和按钮一直在窗口里。
+  await floating.eval(`(() => {
+    const lines = document.querySelectorAll('.editor p[data-line]');
+    const last = lines[lines.length - 1]; last.closest('.editor').focus(); getSelection().collapse(last, last.childNodes.length);
+  })()`);
+  for (let i = 0; i < 16; i++) { await pressEnter(floating); await floating.send('Input.insertText', { text: `第${i + 3}行` }); }
+  const frame = await floating.eval(`({ outer: document.getElementById('viewport').scrollTop + document.scrollingElement.scrollTop,
+    gripTop: document.querySelector('.grip').getBoundingClientRect().top, inner: document.querySelector('.note-scroll').scrollTop })`);
+  assert.equal(frame.outer, 0, '桌面贴外框没有被滚动');
+  assert.ok(frame.gripTop >= 0 && frame.inner > 0, `上沿还在，内容区自己滚了：${JSON.stringify(frame)}`);
+  console.log('PASS 长桌面贴连续回车，纸的上沿和按钮不被推出窗口');
+
+  // 缩放角：拖动时窗口跟着变，松手写回大小。
+  const startHeight = await floating.eval('innerHeight');
+  const handle = await floating.eval(`(() => { const r = document.querySelector('.resize').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+  await floating.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...handle, button: 'left', buttons: 1, clickCount: 1 });
+  await floating.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle.x + 60, y: handle.y + 50, button: 'left', buttons: 1 });
+  await floating.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: handle.x + 60, y: handle.y + 50, button: 'left', clickCount: 1 });
+  const resized = await waitFor('桌面贴改了大小并写回', async () => {
+    const item = (await noteState(board)).items.find(row => row.id === note.id);
+    return item.width >= 350 && item.height >= 310 && item;
   });
-  console.log('PASS 两张正式贴的 ID、正文和摆放一致，v2 标题持久化、撤销重做仅作用于本贴');
+  await waitFor('窗口跟着纸变大', async () => await floating.eval('innerHeight') === resized.height + 24);
+  assert.ok(resized.height + 24 > startHeight);
+  console.log('PASS 桌面贴拖缩放角，窗口和纸一起变大，松手写回大小');
 
-  if (native) console.log('等待从第一张便利贴顶部拖到正式窗口外');
-  const release = native ? null : await dragBoard(app, board, first);
-  const floating = await target(app.port, '桌面浮窗', entry => floatTarget(entry) && entry.url.endsWith(first), native ? 180_000 : undefined);
-  await release?.();
-  if (native) await waitFor('原生拖拽松手后浮窗获得焦点', () => app.main.eval(`globalThis.seg1.focused(${expr(first)})`), 45_000);
-  await waitFor('同一张贴在板上显示占位，浮窗保有编辑区', async () =>
-    (await board.eval(`document.querySelector(${expr(noteSelector(first))})?.classList.contains('is-detached')`))
-    && (await floating.eval(`document.querySelector(${expr(firstSelector + ' .editor')})?.contentEditable === 'true'`)));
-  assert.equal(await floating.eval(`document.querySelector(${expr(firstSelector + ' p[data-line]')}).dataset.head`), '1');
-  assert.equal(await floating.eval(`document.querySelector(${expr(firstSelector + ' .editor')}).textContent`), '第一张随手记');
-  await typeNote(floating, first, '浮窗里继续写');
-  await waitFor('桌面编辑写回同一条记录', async () => (await serverNotes())?.some(note => note.noteId === first && plain(note.body) === '浮窗里继续写'));
-  console.log(`PASS ${native ? '原生鼠标' : '应用拖拽 IPC 和模拟光标'}拖出原窗口，浮窗编辑写回同一 ID`);
-
-  const dir = new LocalNoteStore(profile, base).userDir(user.id);
-  const blockedDraft = '本机暂存失败时保留这一稿';
-  await rename(dir, `${dir}-available`);
-  await writeFile(dir, '阻止测试资料目录写入');
-  try {
-    await typeNote(floating, first, blockedDraft);
-    await floating.eval("document.querySelector('.recycle').click()");
-    await waitFor('界面报告本机暂存失败', async () => (await noteState(floating))?.error.includes('本机暂存失败'));
-    await board.eval("document.getElementById('hide').click()");
-    await openMenu(app, '关闭');
-    await sleep(450);
-    assert.ok(running(app.child), '退出被阻止');
-    assert.ok(await app.main.eval("globalThis.seg1.visible('sticky-prototype.html')"), '主窗口仍打开');
-    assert.ok((await noteState(board)).detached.includes(first), '失败回收保留桌面浮窗');
-    assert.equal(plain(await floating.eval("document.querySelector('.editor').textContent")), blockedDraft);
-    // 写盘失败时主机必须仍是上一版，不能出现半份新稿。
-    assert.equal(plain((await serverNotes()).find(note => note.noteId === first).body), '浮窗里继续写');
-    console.log('PASS R2 注入真实文件写失败，回收、收起及菜单退出保留编辑现场');
-  } finally {
-    await unlink(dir);
-    await rename(`${dir}-available`, dir);
-  }
-  const finalFirstText = '写完立即回收';
-  await typeNote(floating, first, finalFirstText);
-  await floating.eval("document.querySelector('.recycle').click()");
-  await waitFor('刚输入的最后一笔随回收返回框内', async () =>
-    (await targets(app.port)).every(entry => !floatTarget(entry))
-    && (await noteState(board)).items.some(item => item.id === first && plain(item.body) === finalFirstText));
-  await waitFor('暂存恢复后清除原失败提示', () => board.eval("!document.getElementById('status').textContent.includes('本机暂存失败')"));
-
-  service.kill();
-  await waitFor('隔离服务已退出', () => !running(service));
-  const offlineText = '断线时继续记录';
-  await typeNote(board, second, offlineText);
-  await waitFor('断线时新稿已落本机', async () =>
-    plain(JSON.parse(await readFile(join(dir, `${second}.json`), 'utf8')).desired.body) === offlineText);
-  service = await startService();
-  await board.eval('window.stickyM1.retry()');
-  await waitFor('恢复连接后补传同 ID 的正文', async () => {
-    const notes = await serverNotes();
-    return notes?.some(note => note.noteId === second && plain(note.body) === offlineText)
-      && notes.some(note => note.noteId === first && plain(note.body) === finalFirstText);
-  });
-  console.log('PASS 失败解除后回收成功，离线草稿本机落盘并在服务重启后补传');
-
-  if (native) console.log('等待单击选中桌宠后拖出小便利贴图标');
-  else {
-    await app.pet.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 30, y: 30, button: 'left', buttons: 1, clickCount: 1 });
-    await app.pet.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 30, y: 30, button: 'left', clickCount: 1 });
-    await waitFor('正式模式的桌宠选中提示', () => app.pet.eval("!document.getElementById('noteCue').hidden"));
-    const releasePet = await dragPet(app, app.pet, '#newNote');
-    await releasePet();
-  }
-  const petNote = await target(app.port, '桌宠拖出的新贴', floatTarget, native ? 180_000 : undefined);
-  const third = await waitFor('桌宠新贴与框内占位共用 ID', async () =>
-    (await noteState(petNote))?.detached.find(id => !ids.includes(id)));
-  if (native) await waitFor('松开桌宠拖拽后新贴获得焦点', () => app.main.eval(`globalThis.seg1.focused(${expr(third)})`), 45_000);
-  await waitFor('桌宠新贴可写', () => petNote.eval("document.querySelector('.editor')?.contentEditable === 'true'"));
-  await typeNote(petNote, third, '桌宠拉出的新想法');
-  console.log('PASS 选中桌宠后拖出正式新贴，框内占位使用同一 ID');
-
-  await openMenu(app, '关闭');
-  app.main.close();
-  await waitFor('上一实例正常退出', () => !running(app.child));
-  assert.equal(app.child.exitCode, 0);
-  app = await startElectron();
-  await app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
-  const reopened = await target(app.port, '重开后的正式窗口', boardTarget);
-  const after = await waitFor('重开后同账号三张贴回到窗口内', async () => {
-    const state = await noteState(reopened);
-    return state?.editable && state.items.length === 4 && state;
-  });
-  for (const saved of original) {
-    const item = after.items.find(({ id }) => id === saved.noteId);
-    assert.equal(plain(item.body ?? item.html), saved.noteId === first ? finalFirstText : offlineText);
-    for (const field of ['x', 'y', 'width', 'height', 'color']) assert.equal(item[field], saved.placement[field], field);
-  }
-  assert.equal(plain(after.items.find(({ id }) => id === third)?.body ?? ''), '桌宠拉出的新想法');
-  assert.equal(after.items.find(({ id }) => id === legacyId)?.formatVersion, 1);
-  assert.equal(after.items.find(({ id }) => id === legacyId)?.body, legacyText);
-  assert.ok(decoded(after.items.find(({ id }) => id === first)?.body)?.startsWith('❖'));
-  assert.deepEqual(after.detached, []);
-  assert.ok((await targets(app.port)).every(entry => !floatTarget(entry)));
-  console.log('PASS 正常退出重开，原 ID、正文、位置和颜色恢复，桌面浮窗收回');
+  // 折起来：只剩第一行（标题还是标题）、还原和小熊头；折着也能改第一行。
+  await floating.eval("document.querySelector('.fold').click()");
+  const strip = await waitFor('折成一条', () => floating.eval(`(() => {
+    if (!document.body.classList.contains('is-folded') || innerHeight > 120) return null;
+    const head = document.querySelector('.editor p[data-head="1"]').getBoundingClientRect();
+    const paper = document.querySelector('.note').getBoundingClientRect();
+    return { height: innerHeight, headVisible: head.top >= paper.top && head.bottom <= paper.bottom };
+  })()`));
+  assert.ok(strip.headVisible, '折起后标题行完整露出');
+  assert.deepEqual(await floatTools(), ['.unfold', '.recycle']);
+  await floating.eval(`(() => {
+    const p = document.querySelector('.editor p[data-line]'); p.closest('.editor').focus();
+    const range = document.createRange(); range.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(range);
+  })()`);
+  await floating.send('Input.insertText', { text: '折着改的标题' });
+  await waitFor('折着时第一行改好了', () => floating.eval("document.querySelector('.editor p[data-line]').textContent === '折着改的标题'"));
+  await waitFor('折着改的第一行写回', async () => (await noteState(board)).items.find(row => row.id === note.id)?.body.includes('折着改的标题'));
+  assert.equal(await floating.eval("document.body.classList.contains('is-folded')"), true);
+  assert.equal((await noteState(board)).items.find(row => row.id === note.id).height, resized.height, '折起不改记录里的大小');
+  await floating.eval("document.querySelector('.unfold').click()");
+  await waitFor('展开回原来的大小', async () => !(await floating.eval("document.body.classList.contains('is-folded')"))
+    && await floating.eval('innerHeight') === resized.height + 24);
+  console.log('PASS 桌面贴折起只留标题行、还原和小熊头，折着能改第一行，点还原回到原大小');
+  // 从小镇这边拉回：点占位右上角的小熊头，纸落回画板原位。
+  await app.main.eval('globalThis.seg1.focusBoard()');
+  assert.ok(await board.eval(`(() => { const b = document.querySelector(${expr(selector + ' .recall')}); return !!b && b.getClientRects().length > 0; })()`), '占位上有小熊头');
+  await board.eval(`document.querySelector(${expr(selector + ' .recall')}).click()`);
+  await waitFor('从小镇拉回桌面贴', async () => !(await noteState(board)).detached.includes(note.id)
+    && (await targets(app.port)).every(entry => !floatTarget(entry))
+    && await board.eval(`!document.querySelector(${expr(selector)}).classList.contains('is-landing')`));
+  console.log('PASS 小镇占位上的小熊头把桌面贴拉回原位');
+  await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
+  await waitFor('测试贴已移走', async () => !(await noteState(board)).items.some(row => row.id === note.id));
 }

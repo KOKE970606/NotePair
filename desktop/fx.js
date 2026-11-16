@@ -110,10 +110,15 @@ function stepFlight(s, now) {
     const a = (1 - e) * (1 - e), b = 2 * (1 - e) * e, c = e * e;
     x = a * s.c.x + b * s.mid.x + c * s.to.x;
     y = a * s.c.y + b * s.mid.y + c * s.to.y;
-    scale = lerp(1.04, f.endScale, e ** 0.8);
-    squeeze = 1 - 0.45 * smooth(0.72, 1, u); // 快到时变窄，钻进去
-    turn = lerp(f.spin * 0.12, f.spin, e);
-    alpha = 1 - smooth(0.9, 1, u);
+    if (s.land) {
+      // 落回小镇画板里的原位：大小不变、摆正，落到占位上。
+      scale = lerp(1.04, 1, e); turn = lerp(f.spin * 0.12, 0, e); alpha = 1 - smooth(0.96, 1, u);
+    } else {
+      scale = lerp(1.04, f.endScale, e ** 0.8);
+      squeeze = 1 - 0.45 * smooth(0.72, 1, u); // 快到时变窄，钻进去
+      turn = lerp(f.spin * 0.12, f.spin, e);
+      alpha = 1 - smooth(0.9, 1, u);
+    }
     lift = 1 - e;
     if (!s.arrived && u >= 0.86) { s.arrived = true; window.fx.flight(s.id, 'arrived'); }
     if (u >= 1) {
@@ -193,7 +198,7 @@ window.fx.onFly(data => {
   // 弧线的顶点：两点中间再往上抬一段。
   const mid = { x: (c.x + data.to.x) / 2, y: Math.min(c.y, data.to.y) - clamp(dist * f.arc, 30, 240) };
   const duration = reduced ? 160 : clamp(f.flyMinMs + dist * f.flyMsPerPx, f.flyMinMs, f.flyMaxMs);
-  const state = { id: data.id, feel: reduced ? { ...f, liftMs: 0 } : f, node, c, mid, to: data.to, w: data.rect.width, h: data.rect.height, duration, start: performance.now(), shown: false, arrived: false };
+  const state = { land: data.land === true, id: data.id, feel: reduced ? { ...f, liftMs: 0 } : f, node, c, mid, to: data.to, w: data.rect.width, h: data.rect.height, duration, start: performance.now(), shown: false, arrived: false };
   node.style.transform = `translate(${data.rect.x}px, ${data.rect.y}px)`;
   document.body.append(node);
   flights.set(data.id, state);

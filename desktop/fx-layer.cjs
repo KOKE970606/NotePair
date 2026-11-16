@@ -14,6 +14,8 @@ const DEFAULT_FEEL = {
   bear: { lean: 7, stretch: 0.07, popMs: 520, gulpMs: 460, gulpSquash: 0.14 },
   recycle: { liftMs: 90, flyMinMs: 340, flyMaxMs: 620, flyMsPerPx: 0.28, arc: 0.28, endScale: 0.1, spin: -16 },
   tear: { ms: 460, undoMs: 6000, scraps: 7 },
+  // 桌面贴折起 / 展开的时长（毫秒）；系统「减少动画」打开时不做动画。
+  fold: { ms: 220 },
 };
 const FEEL_FILE = path.join(__dirname, 'feel.json');
 
@@ -156,7 +158,8 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
    * 回收：纸从 rect 抬起，沿弧线飞向 to（屏幕坐标），边飞边缩。image 是这张贴的截图。
    * 返回 { shown, arrived }：shown 表示假纸已画出，可以关真实窗口；arrived 表示快钻进去了。
    */
-  function fly({ rect, to, color, image }) {
+  /** land 为真时纸落回小镇画板里的原位（大小不变、不钻进去）；否则飞回小熊。 */
+  function fly({ rect, to, color, image, land = false }) {
     const id = ++flightSerial;
     const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     let shown, arrived;
@@ -169,7 +172,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     wake();
     flight.timer = setTimeout(() => endFlight(id), 2500);
     send('fx:fly', {
-      id, feel: readFeel(feelFile).recycle, color, image,
+      id, feel: readFeel(feelFile).recycle, color, image, land,
       rect: { ...local(rect), width: rect.width, height: rect.height }, to: local(to),
     });
     return result;

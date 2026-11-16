@@ -1,45 +1,24 @@
-// 单击选中后熊举起一张小纸，拖小纸拉出便利贴；未选中拖动仍移动宠物；双击打开工作区。
+// 单击小熊，它举起一张小纸，拖小纸拉出便利贴；拖熊本体是移动；双击打开小镇。
 const pet = document.getElementById('pet');
 const bear = pet.querySelector('img');
-const hint = document.querySelector('.pet__hint');
 const cue = document.getElementById('noteCue');
 const newNote = document.getElementById('newNote');
-const town = new URLSearchParams(location.search).get('town') === '1';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-if (town) {
-  document.body.classList.add('town-pet');
-  pet.removeAttribute('title');
-  newNote.removeAttribute('title');
-}
 let down = null;
 let moved = false;
 let selected = false;
-let mode = 'diary';
 let noteDown = null;
 // 手感参数来自 feel.json；每次选中时重新取，改完不用重启。
 let feel = { pull: { popDistance: 72 }, bear: { lean: 7, stretch: 0.07, popMs: 520, gulpMs: 460, gulpSquash: 0.14 } };
-const noteMode = () => mode === 'm1' || mode === 'notes';
 
 function setSelected(value) {
   selected = value;
   pet.classList.toggle('is-selected', value);
-  cue.hidden = !value || !noteMode();
-  hint.textContent = noteMode() ? '单击拿纸 · 双击打开' : '双击';
-  if (!town) pet.title = noteMode() ? '单击出现小便利贴；拖动宠物移动位置；双击打开窗口' : '双击打开 / 收起工作区';
+  cue.hidden = !value;
   if (value) window.doubear?.feel?.().then(next => { if (next?.pull && next?.bear) feel = next; }, () => {});
   window.doubear?.select(value);
 }
-function setMode(value) {
-  mode = typeof value === 'string' ? value : value ? 'm1' : 'diary';
-  setSelected(false);
-}
-function updateSize() { if (!selected || town) document.documentElement.style.setProperty('--pet-size', `${innerWidth}px`); }
-updateSize();
-window.addEventListener('resize', updateSize);
-window.doubear?.mode().then(setMode);
-window.doubear?.onMode(setMode);
 window.doubear?.onClearSelection(() => setSelected(false));
-window.doubear?.onCueSide(side => document.body.classList.toggle('cue-right', side === 'right'));
 // 小纸预告下一张贴的颜色；拉出时把它在屏幕上的位置交给动画层。
 window.doubear?.onCueColor(color => { if (/^#[0-9a-f]{6}$/i.test(color)) newNote.style.setProperty('--cue-paper', color); });
 
@@ -124,7 +103,7 @@ function finish(cancelled = false) {
   if (moved) {
     window.doubear?.dragEnd();
     setSelected(false);
-  } else if (!cancelled && noteMode()) setSelected(town ? !selected : true);
+  } else if (!cancelled) setSelected(!selected);
 }
 window.addEventListener('pointerup', () => finish());
 window.addEventListener('pointercancel', () => finish(true));
@@ -137,7 +116,7 @@ pet.addEventListener('dblclick', event => {
 pet.addEventListener('contextmenu', event => { event.preventDefault(); setSelected(false); window.doubear?.menu(); });
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape') setSelected(false);
-  if (town && selected && event.key === 'Enter' && !event.repeat) {
+  if (selected && event.key === 'Enter' && !event.repeat) {
     pullStart(); pullEnd();
   }
 });

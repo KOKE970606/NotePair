@@ -1,5 +1,6 @@
-// 豆豆小镇桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏工作区窗口。
-// 关掉工作区只是隐藏；退出程序才一起关掉桌宠和窗口，主机上的服务不受影响。
+// 豆豆小镇桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏小镇窗口。
+// 关掉小镇只是隐藏；退出程序才一起关掉桌宠、小镇和桌面贴，主机上的服务不受影响。
+// 主机网页窗口（workWin）只在登录时出现。
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, powerMonitor, screen, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -75,7 +76,6 @@ let quitting = false;
 let updater = null;
 let petDrag = null;
 let petExpanded = false;
-let petCueSide = 'left';
 let stickyPrototype = null;
 let fxLayer = null;
 // 桌宠旁的小纸先亮出下一张贴的颜色，拉出来的就是这一张。
@@ -83,26 +83,6 @@ let nextNoteColor = NOTE_COLORS[0];
 let notesDesktop = null;
 let townLogin = false;
 let townAccountPending = false;
-const unifiedTown = app.isPackaged || process.argv.includes('--town') ||
-  !['--sticky-m1-test', '--sticky-m1', '--notes-m2'].some(flag => process.argv.includes(flag));
-const prototypeModeFile = path.join(app.getPath('userData'), 'sticky-m1-mode.json');
-const notesModeFile = path.join(app.getPath('userData'), 'notes-m2-mode.json');
-/**
- * 三种工作模式，数据和入口各自独立：
- * - diary：原日记工作区（主机网页）
- * - notes：M2 正式文字便利贴（写主机库）
- * - m1：M1 交互样例（只写本机 sticky-m1.json）
- */
-function readMode() {
-  if (unifiedTown) return 'notes';
-  if (process.argv.includes('--sticky-m1')) return 'm1';
-  if (process.argv.includes('--notes-m2')) return 'notes';
-  if (readJson(notesModeFile, {}).enabled === true) return 'notes';
-  if (readJson(prototypeModeFile, {}).enabled === true) return 'm1';
-  return 'diary';
-}
-let mode = readMode();
-
 const petStateFile = () => path.join(app.getPath('userData'), 'pet.json');
 
 const gotLock = app.requestSingleInstanceLock();
@@ -128,9 +108,7 @@ function petStartPosition(saved = readJson(petStateFile(), {})) {
 function savePetPosition() {
   if (!petWin || petWin.isDestroyed()) return;
   const bounds = petWin.getBounds();
-  const x = bounds.x + (petExpanded && petCueSide === 'left' ? bounds.width - petPx : 0);
-  const y = bounds.y + bounds.height - petPx;
-  writeJson(petStateFile(), { x, y, size: petScale });
+  writeJson(petStateFile(), { x: bounds.x, y: bounds.y, size: petScale });
 }
 
 function createPet() {
@@ -162,30 +140,21 @@ function createPet() {
     },
   });
   petWin.setAlwaysOnTop(true, 'floating');
-  petWin.loadFile(path.join(__dirname, 'pet.html'), unifiedTown ? { query: { town: '1' } } : undefined);
+  petWin.loadFile(path.join(__dirname, 'pet.html'));
   petWin.once('ready-to-show', () => petWin.show());
   petWin.on('closed', () => {
     petWin = null;
   });
-  // 统一小镇里，小纸由熊举在手上，画在桌宠窗口内；窗口大小和位置始终不变。
-  if (unifiedTown) petWin.on('blur', () => setPetExpanded(false));
+  // 小纸由熊举在手上，画在桌宠窗口内；窗口大小和位置始终不变。
+  petWin.on('blur', () => setPetExpanded(false));
 }
 
 function showWork(show) {
-  if (unifiedTown && townLogin) {
+  if (townLogin) {
     showDiary(show);
     return;
   }
-  if (mode === 'm1' && stickyPrototype) {
-    stickyPrototype.show(show === undefined ? !stickyPrototype.isVisible() : show);
-    return;
-  }
-  if (mode === 'notes' && stickyPrototype) {
-    // 正式存储本身不建窗口，第 1 段统一由已验的贴纸窗口呈现。
-    stickyPrototype.show(show === undefined ? !stickyPrototype.isVisible() : show);
-    return;
-  }
-  showDiary(show);
+  stickyPrototype?.show(show === undefined ? !stickyPrototype.isVisible() : show);
 }
 
 async function openTownLogin() {
@@ -285,18 +254,9 @@ function createTray() {
   tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image.resize({ width: 16, height: 16 }));
   tray.setToolTip('豆豆小镇');
   tray.setContextMenu(
-    Menu.buildFromTemplate(unifiedTown ? [
+    Menu.buildFromTemplate([
       { label: '打开豆豆小镇', click: () => showWork(true) },
       { label: '隐藏小镇', click: () => showWork(false) },
-      { type: 'separator' },
-      { label: '退出豆豆小镇', click: () => quitApp() },
-    ] : [
-      { label: '打开工作区', click: () => showWork(true) },
-      { label: '隐藏工作区', click: () => showWork(false) },
-      { type: 'separator' },
-      { label: '便利贴（正式文字版）', type: 'checkbox', checked: mode === 'notes', click: () => setMode('notes') },
-      { label: '便利贴体验（M1）', type: 'checkbox', checked: mode === 'm1', click: () => setMode('m1') },
-      { label: '日记工作区', click: () => setMode('diary') },
       { type: 'separator' },
       { label: '退出豆豆小镇', click: () => quitApp() },
     ]),
@@ -304,60 +264,16 @@ function createTray() {
   tray.on('double-click', () => showWork());
 }
 
-/**
- * 切换工作模式。三个入口互斥：正式便利贴、M1 样例、旧日记各自的数据和窗口分开。
- * 切走前先让当前模式把未提交内容可靠落盘，失败就不切。
- */
-async function setMode(next) {
-  if (next === mode) {
-    showWork(true);
-    return;
-  }
-  if (mode === 'notes' && notesDesktop) {
-    const result = await stickyPrototype.flush();
-    if (!result.ok) {
-      // 本机都没写成功时不能静默离开，先留在正式便利贴。
-      stickyPrototype?.show(true);
-      return;
-    }
-  }
-  const previous = mode;
-  if (previous !== 'diary') stickyPrototype?.stop();
-  mode = next;
-  writeJson(notesModeFile, { enabled: next === 'notes' });
-  writeJson(prototypeModeFile, { enabled: next === 'm1' });
-  if (workWin && !workWin.isDestroyed()) workWin.hide();
-  if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:mode', mode);
-  showWork(true);
-}
 function fromPet(event) {
   return petWin && !petWin.isDestroyed() && event.sender === petWin.webContents && event.senderFrame === petWin.webContents.mainFrame;
 }
 function setPetExpanded(value) {
   if (!petWin || petWin.isDestroyed() || petExpanded === value) return;
-  const old = petWin.getBounds();
-  if (unifiedTown) {
-    petExpanded = value;
-    if (value) {
-      nextNoteColor = NOTE_COLORS[Math.floor(Math.random() * NOTE_COLORS.length)];
-      petWin.webContents.send('pet:cue-color', nextNoteColor);
-    }
-    return;
-  }
-  const baseX = old.x + (petExpanded && petCueSide === 'left' ? old.width - petPx : 0);
-  const baseY = old.y + old.height - petPx;
-  const area = screen.getDisplayMatching({ x: baseX, y: baseY, width: petPx, height: petPx }).workArea;
-  const cueWidth = unifiedTown ? 100 : 156;
+  petExpanded = value;
   if (value) {
-    petCueSide = baseX - cueWidth >= area.x ? 'left' : 'right';
     nextNoteColor = NOTE_COLORS[Math.floor(Math.random() * NOTE_COLORS.length)];
     petWin.webContents.send('pet:cue-color', nextNoteColor);
   }
-  petExpanded = value;
-  const width = value ? petPx + cueWidth : petPx;
-  const height = value && !unifiedTown ? Math.max(160, petPx) : petPx;
-  petWin.webContents.send('pet:cue-side', petCueSide);
-  petWin.setBounds({ x: baseX - (value && petCueSide === 'left' ? cueWidth : 0), y: Math.max(area.y, baseY + petPx - height), width, height });
 }
 
 function quitApp() {
@@ -365,21 +281,18 @@ function quitApp() {
 }
 
 ipcMain.on('pet:toggle', event => { if (fromPet(event)) showWork(); });
-ipcMain.handle('pet:mode', event => (fromPet(event) ? mode : 'diary'));
 ipcMain.handle('pet:feel', event => (fromPet(event) ? readFeel() : null));
-// 桌宠拉贴：正式模式也由已验的贴纸窗口创建正式记录。
+// 桌宠拉贴：假纸先跟手，记录与桌面贴在后台建好。
 ipcMain.on('pet:note-start', (event, from) => {
-  if (fromPet(event) && (mode === 'm1' || mode === 'notes')) stickyPrototype?.beginPetDrag({ from, color: nextNoteColor });
+  if (fromPet(event)) stickyPrototype?.beginPetDrag({ from, color: nextNoteColor });
 });
 ipcMain.on('pet:note-end', event => {
   if (!fromPet(event)) return;
   stickyPrototype?.finishDrag();
-  if (unifiedTown) {
-    setPetExpanded(false);
-    petWin?.webContents.send('pet:clear-selection');
-  }
+  setPetExpanded(false);
+  petWin?.webContents.send('pet:clear-selection');
 });
-ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpanded((mode === 'm1' || mode === 'notes') && value === true); });
+ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpanded(value === true); });
 registerWorkspaceControls(ipcMain, () => workWin);
 ipcMain.on('pet:open', () => showWork(true));
 ipcMain.on('pet:quit', () => quitApp());
@@ -387,7 +300,7 @@ ipcMain.on('pet:quit', () => quitApp());
 function cyclePetSize() {
   if (!petWin || petWin.isDestroyed()) return;
   setPetExpanded(false);
-  petWin.webContents.send('pet:mode', mode);
+  petWin.webContents.send('pet:clear-selection');
   const oldPx = petPx;
   const next = nextSize(petScale);
   const nextPx = sizePx(next);
@@ -404,11 +317,7 @@ function cyclePetSize() {
 ipcMain.on('pet:menu', () => {
   if (!petWin || petWin.isDestroyed()) return;
   const menu = Menu.buildFromTemplate([
-    ...(unifiedTown ? [{ label: '打开豆豆小镇', click: () => showWork(true) }] : [
-    { label: '便利贴（正式文字版）', type: 'checkbox', checked: mode === 'notes', click: () => void setMode('notes') },
-    { label: '便利贴体验（M1）', type: 'checkbox', checked: mode === 'm1', click: () => void setMode('m1') },
-    { label: '日记工作区', click: () => void setMode('diary') },
-    ]),
+    { label: '打开豆豆小镇', click: () => showWork(true) },
     { type: 'separator' },
     { label: `大小：${petScale}% → ${nextSize(petScale)}%`, click: () => cyclePetSize() },
     { label: '关闭', click: () => quitApp() },
@@ -449,7 +358,7 @@ let quitPending = false;
 
 /** 退出前把所有待存状态收干净；本机写没完成就等它完成，等过了才真正退出。 */
 async function shutdownAll() {
-  if (mode === 'notes' && stickyPrototype && !(await stickyPrototype.flush()).ok) return false;
+  if (stickyPrototype && !(await stickyPrototype.flush()).ok) return false;
   if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
   quitSettled = true;
   stickyPrototype?.shutdown();
@@ -483,24 +392,16 @@ app.whenReady().then(async () => {
   } catch {
     /* 设不了就按系统设置走 */
   }
-  // 正式存储不另开窗口；由既有的 M1 贴纸窗口呈现，第 1 段只接纯文字与摆放。
+  // 正式存储不开窗口，由小镇窗口呈现。
   notesDesktop = createNotesDesktop({
-    BrowserWindow,
-    ipcMain,
-    screen,
     root: app.getPath('userData'),
     serverUrl: config.serverUrl,
-    openDiary: () => setMode('diary'),
-    headless: true,
-    dailyPlanning: unifiedTown,
+    dailyPlanning: true,
     // 复用用户在工作区登录的 HttpOnly 会话：每次请求从 Electron cookie 罐读，
     // 页面拿不到凭据，凭据也不写进本机恢复稿或日志。
     fetchImpl: sessionFetch,
   });
-  // 第 1 段：正式与样例共用这个已验窗口；入口决定用哪套后端。
-  // 切换模式时只换数据来源，窗口、拖拽和回收不重建。
-  const formalBackend = createStickyNotesAdapter({ notes: notesDesktop });
-  const backend = () => (mode === 'notes' ? formalBackend : null);
+  const backend = createStickyNotesAdapter({ notes: notesDesktop });
   fxLayer = createFxLayer({ BrowserWindow, ipcMain, screen });
   fxLayer.warm();
   stickyPrototype = createStickyPrototype({
@@ -509,35 +410,24 @@ app.whenReady().then(async () => {
       bounds: () => (petWin && !petWin.isDestroyed() && petWin.isVisible() ? petWin.getBounds() : null),
       react: (kind, value) => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', kind, value); },
     },
-    BrowserWindow, ipcMain, screen, root: app.getPath('userData'),
-    onExit: unifiedTown ? openTownAccount : () => setMode('diary'),
-    town: unifiedTown,
+    BrowserWindow, ipcMain, screen,
+    onExit: openTownAccount,
     backend,
   });
   createPet();
   createTray();
-  if (unifiedTown) {
-    void notesDesktop.start();
-    powerMonitor.on('resume', () => { if (!quitting && !townAccountPending) void notesDesktop.start(); });
-  }
+  void notesDesktop.start();
+  powerMonitor.on('resume', () => { if (!quitting && !townAccountPending) void notesDesktop.start(); });
 
   if (!process.argv.includes('--sticky-m1-test')) updater = createUpdater({
     serverUrl: config.serverUrl,
     pinnedCert: config.publisherCert || '',
     getWorkWindow: () => workWin,
     // 更新器只问 workWin；正式便利贴窗口也要纳入保存协调。
-    prepareForUpdate: async () => {
-      if (mode === 'notes') return (await stickyPrototype.flush()).ok;
-      if (!notesDesktop) return true;
-      const result = await notesDesktop.flush();
-      return result.ok;
-    },
+    prepareForUpdate: async () => (await stickyPrototype.flush()).ok,
     quitForUpdate: quitApp,
   });
   updater?.start();
-
-  // 开发联调用：直接进入正式便利贴模式并打开窗口，不改变正式启动行为。
-  if (process.argv.includes('--notes-m2-open')) void setMode('notes');
 });
 
 // 不因为关掉窗口就退出：桌宠和托盘还要在。

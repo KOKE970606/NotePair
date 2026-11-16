@@ -86,11 +86,16 @@ try {
   Remove-Item (Join-Path $stage 'resources\default_app.asar') -Force -ErrorAction SilentlyContinue
   $appDir = Join-Path $stage 'resources\app'
   New-Item -ItemType Directory -Force $appDir | Out-Null
-  foreach ($name in @('main.cjs', 'preload.cjs', 'workspace-preload.cjs', 'workspace-window.cjs', 'calendar-window.cjs', 'calendar-preload.cjs', 'updater.cjs', 'install-update.ps1', 'pet-size.cjs', 'pet.html', 'pet.css', 'pet.js', 'sticky-prototype.cjs', 'sticky-prototype-preload.cjs', 'sticky-prototype.html', 'sticky-prototype.css', 'sticky-prototype.js', 'sticky-notes-adapter.cjs', 'notes-m2.cjs')) {
-    Copy-Item (Join-Path $desktop $name) (Join-Path $appDir $name) -Force
-  }
-  foreach ($name in @('fx-layer.cjs', 'fx-preload.cjs', 'fx.html', 'fx.css', 'fx.js', 'feel.json')) {
-    Copy-Item (Join-Path $desktop $name) (Join-Path $appDir $name) -Force
+  # 直接复用 electron-builder 的应用清单。app-config.json 按本次构建生成。
+  foreach ($entry in $pkg.build.files) {
+    if ($entry -eq 'app-config.json') { continue }
+    if ($entry -match '^([\w.-]+)/\*\*$') {
+      Copy-Item -LiteralPath (Join-Path $desktop $Matches[1]) -Destination $appDir -Recurse -Force
+    } elseif ($entry -match '^[\w.-]+\.[\w-]+$') {
+      Copy-Item -LiteralPath (Join-Path $desktop $entry) -Destination $appDir -Force
+    } else {
+      throw "Windows 预组装无法处理 package.json build.files 条目：$entry"
+    }
   }
   $stagedPackage = $pkg
   if ($Acceptance) {
@@ -99,10 +104,6 @@ try {
   }
   Write-Utf8NoBom (Join-Path $appDir 'package.json') ($stagedPackage | ConvertTo-Json -Depth 20)
   Write-Utf8NoBom (Join-Path $appDir 'app-config.json') $appConfig
-  Copy-Item (Join-Path $desktop 'assets') $appDir -Recurse -Force
-  foreach ($name in @('note-body.js', 'note-editor.js', 'note-editor', 'photo-card.js')) {
-    Copy-Item (Join-Path $desktop $name) $appDir -Recurse -Force
-  }
   $sharedAssets = Join-Path $stage 'resources\assets'
   $sharedFonts = Join-Path $sharedAssets 'fonts'
   New-Item -ItemType Directory -Force $sharedFonts | Out-Null
@@ -110,8 +111,6 @@ try {
   $townAssets = Join-Path $sharedAssets 'art\town-v1'
   New-Item -ItemType Directory -Force $townAssets | Out-Null
   Copy-Item (Join-Path $repo 'assets\art\town-v1\polaroid-next') $townAssets -Recurse -Force
-  Copy-Item (Join-Path $repo 'assets\art\town-v1\town-closed.png') $townAssets -Force
-  Copy-Item (Join-Path $repo 'assets\art\town-v1\town-edge-alpha.png') $townAssets -Force
   foreach ($name in @('font-face.css', 'LXGWWenKaiLite-Regular.ttf', 'OFL-LXGW-WenKai-Lite.txt')) {
     Copy-Item (Join-Path $repo "assets\fonts\$name") $sharedFonts -Force
   }

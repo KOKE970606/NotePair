@@ -9,15 +9,11 @@ const PRELOAD = fs.readFileSync(path.join(__dirname, 'sticky-prototype-preload.c
 const PET = fs.readFileSync(path.join(__dirname, 'pet.js'), 'utf8');
 const UPDATER = fs.readFileSync(path.join(__dirname, 'updater.cjs'), 'utf8');
 
-test('安装版固定使用统一小镇，托盘和桌宠只公开小镇入口', () => {
-  assert.match(MAIN, /const unifiedTown = app\.isPackaged \|\|/);
-  assert.match(MAIN, /function readMode\(\) \{\s*if \(unifiedTown\) return 'notes'/);
-  const menus = [...MAIN.matchAll(/unifiedTown \? \[([\s\S]*?)\] : \[/g)].map(match => match[1]);
-  assert.equal(menus.length, 2);
-  for (const menu of menus) {
-    assert.match(menu, /打开豆豆小镇/);
-    assert.doesNotMatch(menu, /便利贴体验|正式文字版|日记工作区/);
-  }
+test('只有统一小镇一种形态，托盘和桌宠菜单不再有模式切换', () => {
+  assert.doesNotMatch(MAIN, /unifiedTown|readMode|setMode|sticky-m1-mode|notes-m2-mode/);
+  assert.match(MAIN, /打开豆豆小镇/);
+  assert.doesNotMatch(MAIN, /便利贴体验|正式文字版|日记工作区/);
+  assert.doesNotMatch(PET, /\bmode\b|\btown\b/);
 });
 
 test('小镇退出账号前先完成本机落盘，登录完成后回原窗口', () => {
@@ -26,13 +22,11 @@ test('小镇退出账号前先完成本机落盘，登录完成后回原窗口',
   assert.match(account, /win\.destroy\(\);\s*stickyPrototype\.show\(true\)/);
 });
 
-test('正式存储由既有的贴纸窗口承载，不另开第二个窗口', () => {
-  // 第 1 段：正式内容挂在已验的 M1 窗口上，存储本身 headless。
-  assert.match(MAIN, /headless: true/);
-  assert.match(MAIN, /createStickyNotesAdapter\(\{ notes: notesDesktop \}\)/);
+test('正式存储不开窗口，由小镇窗口呈现', () => {
+  assert.match(MAIN, /backend = createStickyNotesAdapter\(\{ notes: notesDesktop \}\)/);
   assert.match(MAIN, /backend,/);
   const core = fs.readFileSync(path.join(__dirname, 'notes-m2.cjs'), 'utf8');
-  assert.match(core, /if \(headless\) return;/);
+  assert.doesNotMatch(core, /BrowserWindow|ipcMain|headless/);
 });
 
 test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行', () => {
@@ -48,10 +42,13 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'dragStart',
       'exit',
       'feel',
+      'floatSize',
       'flushReady',
+      'fold',
       'get',
       'hide',
       'memory',
+      'memoryFromFloat',
       'month',
       'openMemory',
       'passThrough',
@@ -59,8 +56,11 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'onFocus',
       'onFlushRequest',
       'onNotice',
+      'onLanding',
+      'onOpenMemory',
       'patch',
       'readImage',
+      'recall',
       'recycle',
       'releasePhoto',
       'remove',
@@ -83,7 +83,8 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
 
 test('正式画板图片走独立资源接口', () => {
   const html = fs.readFileSync(path.join(__dirname, 'sticky-prototype.html'), 'utf8');
-  assert.match(html, /id="addPhoto"/);
+  // 顶部不再有文字按钮、放大镜和小镇场景图；图片靠拖进、粘贴进画板。
+  assert.doesNotMatch(html, /id="(addPhoto|add|history|openMemory)"|town-closed\.png/);
   assert.match(PRELOAD, /uploadImage: data => ipcRenderer.invoke\('sticky-m1:upload-image', data\)/);
   assert.match(PRELOAD, /readImage: id => ipcRenderer.invoke\('sticky-m1:read-image', id\)/);
 });
@@ -97,15 +98,11 @@ test('退出与自动更新都等正式窗口把内容可靠落盘', () => {
   assert.match(MAIN, /quitForUpdate: quitApp/);
 });
 
-test('桌宠拉贴在正式模式走正式记录，不再只限 M1', () => {
-  assert.match(MAIN, /mode === 'm1' \|\| mode === 'notes'/);
-  assert.match(MAIN, /stickyPrototype\?\.beginPetDrag\(\{ from, color: nextNoteColor \}\)/);
-  // 创建入口仍由已验的贴纸窗口负责，正式存储不重复建贴。
+test('桌宠拉贴走正式记录，颜色与小纸预告一致', () => {
+  assert.ok(MAIN.includes('stickyPrototype?.beginPetDrag({ from, color: nextNoteColor })'));
   const core = fs.readFileSync(path.join(__dirname, 'sticky-prototype.cjs'), 'utf8');
-  assert.match(core, /function beginPetDrag[\s\S]{0,700}const item = await add\(\)/);
-  // 有动画层时同样只建一条正式记录，颜色与小纸预告一致。
   assert.match(core, /function beginPull[\s\S]{0,1600}const item = await add\(\{ color: paper, \.\.\.PULL_SIZE \}\)/);
-  assert.match(PET, /noteMode = \(\) => mode === 'm1' \|\| mode === 'notes'/);
+  assert.ok(!core.includes('sticky-m1.json') && !core.includes('persist()'), '样例存储已移除');
 });
 
 test('主进程通信复用会话 cookie，不把凭据交给页面或本机稿', () => {
@@ -120,29 +117,32 @@ test('主进程通信复用会话 cookie，不把凭据交给页面或本机稿'
   assert.ok(!/token|cookie/i.test(persistPart), '落盘字段里不能带凭据');
 });
 
-test('旧日记入口与 M1 继续可用，不被正式模式改坏', () => {
-  assert.match(MAIN, /loadURL\(config\.serverUrl\)/, '旧日记工作区仍加载主机网页');
-  assert.match(MAIN, /createStickyPrototype\(\{/);
-  // 三个模式在 showWork 里都还接得上。
-  const showWork = MAIN.slice(MAIN.indexOf('function showWork'), MAIN.indexOf('function createTray'));
-  assert.match(showWork, /mode === 'm1'/);
-  assert.match(showWork, /mode === 'notes'/);
+test('登录仍用主机网页窗口，登录后回到小镇', () => {
+  assert.ok(MAIN.includes('loadURL(config.serverUrl)'));
+  assert.ok(MAIN.includes('createStickyPrototype({'));
+  const showWork = MAIN.slice(MAIN.indexOf('function showWork'), MAIN.indexOf('async function openTownLogin'));
+  assert.match(showWork, /townLogin/);
+  assert.ok(showWork.includes('stickyPrototype?.show'));
 });
 
-test('打包清单：小镇、编辑器、相纸与动画层进入两条路径，旧 M2 独立窗口仅保留开发源码', () => {
+test('Windows 预组装使用应用清单，小镇与动画文件齐全', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
   const build = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-desktop.ps1'), 'utf8');
+  assert.match(build, /foreach \(\$entry in \$pkg\.build\.files\)/);
   const files = [
     'notes-m2.cjs', 'sticky-prototype.html', 'sticky-prototype.js', 'note-editor.js', 'photo-card.js',
     'fx-layer.cjs', 'fx-preload.cjs', 'fx.html', 'fx.css', 'fx.js', 'feel.json',
   ];
   for (const name of files) {
     assert.ok(pkg.build.files.includes(name), `package.json 缺 ${name}`);
-    assert.ok(build.includes(`'${name}'`), `build-desktop.ps1 缺 ${name}`);
-    assert.ok(fs.existsSync(path.join(__dirname, name)), `文件不存在：${name}`);
   }
   assert.ok(pkg.build.files.includes('note-editor/**'));
-  for (const old of ['notes-m2-preload.cjs', 'notes-m2.html', 'notes-m2.css', 'notes-m2.js']) {
+  for (const entry of pkg.build.files) {
+    if (entry === 'app-config.json') continue;
+    const source = entry.endsWith('/**') ? entry.slice(0, -3) : entry;
+    assert.ok(fs.existsSync(path.join(__dirname, source)), `打包源文件不存在：${source}`);
+  }
+  for (const old of ['notes-m2-preload.cjs', 'notes-m2.html', 'notes-m2.css', 'notes-m2.js', 'calendar-window.cjs', 'calendar-preload.cjs']) {
     assert.ok(!pkg.build.files.includes(old));
     assert.ok(!build.includes(`'${old}'`));
   }
@@ -154,6 +154,5 @@ test('打包清单：小镇、编辑器、相纸与动画层进入两条路径�
       `main.cjs 依赖 ${dep} 不存在`,
     );
     assert.ok(pkg.build.files.includes(dep), `打包清单缺 main.cjs 依赖 ${dep}`);
-    assert.ok(build.includes(`'${dep}'`), `build-desktop.ps1 缺 main.cjs 依赖 ${dep}`);
   }
 });

@@ -68,14 +68,6 @@
                                          {
                                              "from":  "../assets/art/town-v1/polaroid-next",
                                              "to":  "assets/art/town-v1/polaroid-next"
-                                         },
-                                         {
-                                             "from":  "../assets/art/town-v1",
-                                             "to":  "assets/art/town-v1",
-                                             "filter":  [
-                                                            "town-closed.png",
-                                                            "town-edge-alpha.png"
-                                                        ]
                                          }
                                      ],
                   "win":  {
