@@ -18,6 +18,17 @@ if (!app.isPackaged && process.env.DOUBEAR_TEST_USER_DATA) {
   fs.mkdirSync(process.env.DOUBEAR_TEST_USER_DATA, { recursive: true });
   app.setPath('userData', process.env.DOUBEAR_TEST_USER_DATA);
 }
+// 检核版（检核.bat 打开的开发版）：小镇窗口右下角写一行红色小字，免得和正式版搞混。安装版永远不会有。
+if (!app.isPackaged && process.env.DOUBEAR_CHECK) {
+  app.on('browser-window-created', (_, win) => {
+    win.webContents.on('did-finish-load', () => {
+      const url = win.webContents.getURL();
+      if (!url.includes('sticky-prototype.html') || url.includes('note=')) return;
+      void win.webContents.insertCSS(`html::after { content: "检核版 · 用的是数据副本，关掉就丢"; position: fixed; right: 14px; bottom: 10px;
+        z-index: 2147483647; pointer-events: none; font: 12px "LXGW WenKai Lite", sans-serif; color: #c2412d; opacity: .85; }`);
+    });
+  });
+}
 const PET_BASE = 180;
 let petScale = 75;
 let petPx = sizePx(75);

@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +28,11 @@ import {
 } from './users.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
+// 版本号跟着发布提交走：正式文件夹里就是那次发布的版本。读不到时报「开发中」。
+const HOST_VERSION = (() => {
+  try { return String(JSON.parse(readFileSync(join(HERE, '..', '..', '..', 'desktop', 'version.json'), 'utf8').replace(/^﻿/, '')).version || '开发中'); }
+  catch { return '开发中'; }
+})();
 const REPO = resolve(HERE, '..', '..', '..');
 const WEB = resolve(HERE, '..', 'web');
 const ASSETS = resolve(REPO, 'assets');
@@ -288,6 +294,10 @@ const server = createServer(async (req, res) => {
 
     /* ---------------- 用户 ---------------- */
 
+    // 主机跑的是哪个版本：发布脚本靠它确认新主机真的起来了。
+    if (p === '/api/version' && req.method === 'GET') {
+      return json(res, 200, { version: HOST_VERSION });
+    }
     if (p === '/api/auth/status' && req.method === 'GET') {
       return json(res, 200, { user: currentUser(req), hasUsers: db.countUsers() > 0 });
     }
@@ -697,17 +707,25 @@ const server = createServer(async (req, res) => {
 
 /** 页面服务也跑定时补算：只开着页面，午夜也要自动下班。按用户逐个走。 */
 const TICK_MS = Number(process.env.DOUBEAR_TICK_MS ?? 15_000);
+let legacyTickRunning = false;
 
 async function tickOnce(labelText: string) {
-  for (const userId of db.openDayOwners()) {
-    try {
-      const r = await servicesFor(userId).session.tick();
-      if (r.action !== 'none' && r.action !== 'waiting') {
-        console.log(JSON.stringify({ at: new Date().toISOString(), label: labelText, user: userId, ...r }));
+  // 模型可能跑过一个 tick，避免同一份旧日记被重复排队归档。
+  if (legacyTickRunning) return;
+  legacyTickRunning = true;
+  try {
+    for (const userId of db.openDayOwners()) {
+      try {
+        const r = await servicesFor(userId).session.tick();
+        if (r.action !== 'none' && r.action !== 'waiting') {
+          console.log(JSON.stringify({ at: new Date().toISOString(), label: labelText, user: userId, ...r }));
+        }
+      } catch (e) {
+        console.error(JSON.stringify({ at: new Date().toISOString(), label: labelText, user: userId, error: (e as Error).message }));
       }
-    } catch (e) {
-      console.error(JSON.stringify({ at: new Date().toISOString(), label: labelText, user: userId, error: (e as Error).message }));
     }
+  } finally {
+    legacyTickRunning = false;
   }
 }
 

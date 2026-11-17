@@ -32,6 +32,8 @@ if (-not (Test-DouBearProcess $ownerPid $port)) {
 }
 
 Write-Host "正在结束豆豆小镇服务 PID $ownerPid…" -ForegroundColor Yellow
+# 留个记号，服务那个黑窗口就知道是有意停的，安静关掉。
+Set-Content -Path (Join-Path $env:TEMP "doubear-host-$port.stopping") -Value $ownerPid -Encoding ASCII
 Stop-Process -Id $ownerPid -Force -ErrorAction SilentlyContinue
 for ($i = 0; $i -lt 20; $i++) {
   Start-Sleep -Milliseconds 300

@@ -6,7 +6,9 @@ param(
   [Parameter(Mandatory = $true)][string]$Version,
   [switch]$SkipSign,
   [switch]$Acceptance,
-  [ValidatePattern('^M[0-9]+$')][string]$AcceptanceMilestone = 'M3'
+  [ValidatePattern('^M[0-9]+$')][string]$AcceptanceMilestone = 'M3',
+  # 发布脚本先把安装包和清单放到这里，等新主机确认起来了才挪进主机的更新目录。
+  [string]$FeedDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -214,7 +216,7 @@ try {
 
   # 发布到主机更新源：安装包 + 清单；序号只在构建成功后递增
   $feedRoot = if ($env:DOUBEAR_ROOT) { $env:DOUBEAR_ROOT } else { Join-Path $env:USERPROFILE 'DouBear' }
-  $feedDir = Join-Path $feedRoot 'desktop-updates'
+  $feedDir = if ($FeedDir) { $FeedDir } else { Join-Path $feedRoot 'desktop-updates' }
   New-Item -ItemType Directory -Force $feedDir | Out-Null
   $sequence = 1
   if (Test-Path $versionFile) {

@@ -1,0 +1,74 @@
+﻿# 检核：用开发中的代码、在一份数据副本上试新东西。正在用的主机、豆豆熊和真实记录都不动。
+# 由仓库根目录的 检核.bat 调用。关掉检核版豆豆熊，检核主机跟着停。
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+$port = 16820
+$source = if ($env:DOUBEAR_CHECK_SOURCE) { $env:DOUBEAR_CHECK_SOURCE } else { Join-Path $env:USERPROFILE 'DouBear' }
+$checkHome = if ($env:DOUBEAR_CHECK_HOME) { $env:DOUBEAR_CHECK_HOME } else { Join-Path $env:LOCALAPPDATA 'DouBear-check' }
+$checkRoot = Join-Path $checkHome 'root'
+$profileDir = Join-Path $checkHome 'profile'
+$electron = Join-Path $repo 'desktop\node_modules\electron\dist\electron.exe'
+
+function Fail([string]$text) {
+  Write-Host ''
+  Write-Host $text -ForegroundColor Red
+  exit 1
+}
+
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+if (-not $node) { Fail '没有 Node.js，先双击 start.bat 按提示装好。' }
+if (-not (Test-Path $electron)) { Fail '没找到开发用的 Electron（desktop\node_modules），先运行一次打包环境检查 scripts\check-build-env.ps1。' }
+
+# 上一次检核没关干净的主机：确认是豆豆小镇自己的才结束它。
+$busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($busy) {
+  $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($busy.OwningProcess)" -ErrorAction SilentlyContinue
+  if ($info -and $info.Name -eq 'node.exe' -and $info.CommandLine -match 'server\.ts') {
+    Stop-Process -Id $busy.OwningProcess -Force
+    Start-Sleep -Milliseconds 800
+  } else {
+    Fail "端口 $port 被别的程序占着，检核主机起不来。"
+  }
+}
+
+Write-Host '== 复制一份最新的数据' -ForegroundColor Cyan
+& $node (Join-Path $PSScriptRoot 'check-copy.mjs') $source $checkRoot
+if ($LASTEXITCODE -ne 0) { Fail '数据副本没复制成功。' }
+foreach ($dir in @('assets', 'note-assets')) {
+  $from = Join-Path $source "data\$dir"
+  if (-not (Test-Path $from)) { continue }
+  cmd /c "robocopy `"$from`" `"$(Join-Path $checkRoot "data\$dir")`" /MIR /NFL /NDL /NJH /NJS /NP" | Out-Null
+  if ($LASTEXITCODE -ge 8) { Fail "图片没复制成功（robocopy $LASTEXITCODE）。" }
+}
+
+Write-Host '== 用开发中的代码起检核主机' -ForegroundColor Cyan
+$env:DOUBEAR_ROOT = $checkRoot
+$env:DOUBEAR_WEB_PORT = "$port"
+$env:DOUBEAR_HOST = '127.0.0.1'
+$hostProc = Start-Process -FilePath $node -ArgumentList 'src/server.ts' -WorkingDirectory (Join-Path $repo 'services\doubear') -NoNewWindow -PassThru
+try {
+  $up = $false
+  for ($i = 0; $i -lt 30 -and -not $up; $i++) {
+    Start-Sleep -Seconds 1
+    if ($hostProc.HasExited) { break }
+    try { $up = (Invoke-WebRequest "http://127.0.0.1:$port/api/auth/status" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch {}
+  }
+  if (-not $up) { Fail '检核主机没起来，原因在上面几行。' }
+
+  Write-Host '== 打开检核版豆豆熊' -ForegroundColor Cyan
+  Write-Host '  小镇窗口右下角有一行红字「检核版」。这里写的东西只进副本，关掉就丢。'
+  Write-Host '  第一次检核要用平时的账号登录一次，之后会记住。'
+  Write-Host '  试完从小熊或托盘退出豆豆熊，检核主机会跟着停。'
+  $env:DOUBEAR_SERVER_URL = "http://127.0.0.1:$port"
+  $env:DOUBEAR_TEST_USER_DATA = $profileDir
+  $env:DOUBEAR_CHECK = '1'
+  $app = Start-Process -FilePath $electron -ArgumentList "`"$(Join-Path $repo 'desktop')`"" -PassThru
+  $app.WaitForExit()
+} finally {
+  if (-not $hostProc.HasExited) { Stop-Process -Id $hostProc.Id -Force -ErrorAction SilentlyContinue }
+}
+Write-Host ''
+Write-Host '检核结束，检核主机已停。正在用的主机和数据没有动过。' -ForegroundColor Green

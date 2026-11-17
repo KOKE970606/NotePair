@@ -6,6 +6,17 @@ param()
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $port = if ($env:DOUBEAR_WEB_PORT) { [int]$env:DOUBEAR_WEB_PORT } else { 6820 }
+# 发布脚本换主机前会留这个记号；主机停了以后有记号就安静关窗，没有就是意外停了。
+$stopMarker = Join-Path $env:TEMP "doubear-host-$port.stopping"
+
+# 正式主机只从正式文件夹跑：开发文件夹里双击 start.bat，会转去正式文件夹启动。
+$releaseDir = if ($env:DOUBEAR_RELEASE_DIR) { $env:DOUBEAR_RELEASE_DIR } else { Join-Path (Split-Path -Parent $root) ((Split-Path -Leaf $root) + '-release') }
+$releaseStart = Join-Path $releaseDir 'scripts\start.ps1'
+if ((Test-Path $releaseStart) -and ((Resolve-Path $releaseDir).Path.TrimEnd('\') -ne $root.TrimEnd('\'))) {
+  Write-Host "从正式文件夹启动：$releaseDir" -ForegroundColor Cyan
+  & $releaseStart
+  exit $LASTEXITCODE
+}
 
 function Find-Node {
   $cmd = Get-Command node -ErrorAction SilentlyContinue
@@ -68,6 +79,7 @@ if ($busy) {
     $answer = Read-Host '输入 Y 结束它并重新启动；直接回车退出'
     if ($answer -match '^[Yy]$') {
       Write-Host "正在结束旧服务 PID $ownerPid…" -ForegroundColor Yellow
+      Set-Content -Path $stopMarker -Value $ownerPid -Encoding ASCII
       Stop-Process -Id $ownerPid -Force -ErrorAction SilentlyContinue
       for ($i = 0; $i -lt 20; $i++) {
         Start-Sleep -Milliseconds 300
@@ -126,5 +138,14 @@ Write-Host ''
 Set-Location (Join-Path $root 'services\doubear')
 $env:DOUBEAR_HOST = '0.0.0.0'
 $env:DOUBEAR_WEB_PORT = "$port"
+Remove-Item $stopMarker -Force -ErrorAction SilentlyContinue
 & $node 'src/server.ts'
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# 是发布或 stop.bat 停的：安静关窗。不是的话就是意外停了，把窗口留着看原因。
+if (Test-Path $stopMarker) {
+  Remove-Item $stopMarker -Force -ErrorAction SilentlyContinue
+  exit 0
+}
+Write-Host ''
+Write-Host '豆豆小镇服务意外停了，原因在上面几行。重新双击 start.bat 可以再启动。' -ForegroundColor Red
+Read-Host '按回车关闭'
+exit 0

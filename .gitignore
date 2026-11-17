@@ -20,3 +20,6 @@ desktop/app-config.json
 desktop/local.json
 desktop/.local/
 desktop/build/
+
+# 本机快捷方式不进仓库
+*.lnk
