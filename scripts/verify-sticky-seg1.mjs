@@ -446,8 +446,8 @@ async function verifyMemory(app, board) {
   await board.eval("document.querySelector('#memoryResults article button').click()");
   await waitFor('打开并选中历史原件', () => board.eval(`document.querySelector(${expr(originalSelector)})?.classList.contains('is-selected')`));
   await board.eval("document.getElementById('openDailyReview').click()");
-  await waitFor('昨日标签可点击', () => board.eval("!!document.querySelector('.review-tags button')"));
-  await board.eval("document.querySelector('.review-tags button').click()");
+  await waitFor('昨日主题可点击', () => board.eval("!!document.querySelector('.review-minutes h4 button, .review-tags button')"));
+  await board.eval("document.querySelector('.review-minutes h4 button, .review-tags button').click()");
   await waitFor('AI 主题链接返回相关日期和原件', () => board.eval("document.querySelector('#memoryDialog').open && !!document.querySelector('#memoryResults article')"));
   await board.eval("document.getElementById('memoryDialog').close(); document.getElementById('openDailyReview').click()");
   await waitFor('可修正模型标签', () => board.eval("!!document.querySelector('[data-kind=tag] form')"));
@@ -455,7 +455,7 @@ async function verifyMemory(app, board) {
     const details = document.querySelector('[data-kind=tag]'); details.open = true;
     const form = details.querySelector('form'); form.querySelector('input').value = '归档实测主题'; form.requestSubmit();
   })()`);
-  await waitFor('人工标签替换生效', () => board.eval("Array.from(document.querySelectorAll('.review-tags button')).some(button => button.textContent === '归档实测主题')"));
+  await waitFor('人工标签替换生效', () => board.eval("Array.from(document.querySelectorAll('.review-minutes h4 button, .review-tags button')).some(button => button.textContent === '归档实测主题')"));
   await board.eval("document.getElementById('dailyReview').close()");
   await board.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const grip = await board.eval(`(() => {
@@ -525,14 +525,23 @@ async function verifyDailyReview(app, board) {
   await board.eval("document.getElementById('openDailyReview').click()");
   await waitFor('每日整理按实际内容排版', () => board.eval(`(() => {
     const dialog = document.getElementById('dailyReview');
-    return dialog.open && !!dialog.querySelector('.review-overview') && !!dialog.querySelector('.review-tags')
-      && !dialog.textContent.includes('定位原贴')${realReview ? " && !!dialog.querySelector('.review-flow') && !!dialog.querySelector('.review-table table')" : ''};
+    // 纪要式：按主题分点，没有一段话的概览；旧报表那段有先后，画成一串步骤。
+    return dialog.open && !dialog.querySelector('.review-overview') && dialog.querySelectorAll('.review-minutes section').length > 0
+      && !!dialog.querySelector('.review-minutes h4 button') && !!dialog.querySelector('.review-chain li')
+      && !dialog.textContent.includes('定位原贴')${realReview ? " && !!dialog.querySelector('.review-table table')" : ''};
   })()`));
   if (process.argv.includes('--preview')) {
     const { data } = await board.send('Page.captureScreenshot', { format: 'png' });
     await mkdir(join(repo, '.tmp'), { recursive: true });
     await writeFile(join(repo, '.tmp', 'm5-review-preview.png'), Buffer.from(data, 'base64'));
   }
+  // 关闭旁边的小图标：过去的日子再理一次，理完照样是纪要。
+  await board.eval("document.querySelector('#dailyReview .review-rerun').click()");
+  await waitFor('过去的日子可以再理一次', () => board.eval(`(() => {
+    const dialog = document.getElementById('dailyReview');
+    return dialog.open && !dialog.querySelector('.review-rerun').hidden && dialog.querySelectorAll('.review-minutes section').length > 0
+      && !dialog.querySelector('.review-slip');
+  })()`), 60_000);
   await board.eval("document.getElementById('dailyReview').close(); document.getElementById('backToToday').click()");
   await waitFor('回到今天只有同一张计划', async () => {
     const current = await noteState(board);
@@ -540,11 +549,23 @@ async function verifyDailyReview(app, board) {
   });
   const note = await board.eval("window.stickyM1.add({x:390,y:52})");
   await typeNote(board, note.id, '午休确认更新文档。明天继续完善操作步骤。');
+  // 拉出来只读，不自动整理；点「帮我理一理」才理。
   await board.eval("document.getElementById('openDailyReview').click()");
+  await waitFor('拉出来不自动整理，只给一段胶带', () => board.eval(`(() => {
+    const dialog = document.getElementById('dailyReview');
+    return dialog.open && dialog.querySelector('.review-wait')?.textContent === '今天的纸还没理过。'
+      && dialog.querySelector('.review-ask')?.textContent === '帮我理一理' && dialog.querySelector('.review-rerun').hidden;
+  })()`));
+  if (process.argv.includes('--preview')) {
+    const { data } = await board.send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(join(repo, '.tmp', 'm5-review-ask.png'), Buffer.from(data, 'base64'));
+  }
+  await board.eval("document.querySelector('#dailyReview .review-ask').click()");
   await waitFor('当天主动整理显示时间和最新记录', () => board.eval(`(() => {
     const dialog = document.getElementById('dailyReview');
     return dialog.open && dialog.querySelector('.review-date')?.textContent.includes('截至')
-      && dialog.querySelector('.review-overview')?.textContent.includes('文档');
+      && dialog.querySelector('.review-minutes')?.textContent.includes('文档')
+      && dialog.querySelector('.review-open li.is-todo')?.textContent.includes('操作步骤');
   })()`), 60_000);
   assert.equal((await noteState(board)).items.find(item => item.id === plan.id).body, plan.body);
   console.log('PASS 点月历日期直达日记、结构化纪要、回到今日、主动整理不改规划');

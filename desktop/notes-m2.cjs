@@ -1353,7 +1353,8 @@ function createNotesDesktop({
 
   async function readReview(date, run = false) {
     const owner = user?.id;
-    if (!owner || needsLogin || !DATE.test(date) || date > today || (run && date !== today)) return null;
+    // 只有他自己点了才整理：今天整理到现在，过去的日子再理一次。
+    if (!owner || needsLogin || !DATE.test(date) || date > today) return null;
     try {
       if (run) {
         const dirtyNotes = () => [...records.values()].filter(record => record.workDate === date && isDirty(record));
@@ -1362,7 +1363,7 @@ function createNotesDesktop({
         for (let attempt = 0; attempt < 3 && dirtyNotes().length; attempt++) {
           await Promise.all(dirtyNotes().map(record => pump(record.noteId)));
         }
-        if (user?.id !== owner || date !== today || needsLogin) return null;
+        if (user?.id !== owner || needsLogin) return null;
         if (dirtyNotes().length || dirtyAssets().length) return { status: 'unsynced' };
       }
       const result = run ? await request('POST', '/api/notes/review', { date })

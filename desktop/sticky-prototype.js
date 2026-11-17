@@ -38,7 +38,7 @@ if (town) {
   document.body.classList.add('town');
   document.title = '豆豆小镇';
   document.getElementById('townScene').hidden = false;
-  document.getElementById('openDailyReview').onclick = () => void openDailyReview(!isHistory());
+  document.getElementById('openDailyReview').onclick = () => void openDailyReview();
   document.getElementById('backToToday').onclick = () => { if (state) api.view(state.today); };
   const report = () => {
     const { x, y, width, height } = viewport.getBoundingClientRect();
@@ -47,14 +47,122 @@ if (town) {
   new ResizeObserver(report).observe(viewport);
   viewport.addEventListener('scroll', report);
 }
+/** 表格：虚线格子，横向放不下时在自己的框里滚。 */
+function reviewTable(write, parent, { columns, rows }) {
+  const scroller = write('div', '', parent);
+  scroller.className = 'review-table';
+  const table = write('table', '', scroller);
+  const header = write('tr', '', write('thead', '', table));
+  for (const column of columns) write('th', column, header).scope = 'col';
+  const body = write('tbody', '', table);
+  for (const values of rows) {
+    const row = write('tr', '', body);
+    for (const value of values) write('td', value, row);
+  }
+}
+// 主题里各条的先后：定下来的在前，做完的放最后。
+const MINUTES_ORDER = { decision: 0, memo: 1, fact: 2, done: 3 };
+/**
+ * 纪要式整理：最上面一张「还挂着的」小便签，下面单栏按主题分点。
+ * 每条只出现一次：还要做的只在上面，不再在主题里重复；主题标题就是那段小胶带，点了找相关记录。
+ */
+function renderMinutes({ review, structure, write, dialog }) {
+  const { topics } = structure;
+  const pointLabel = new Map((review.memoryPoints ?? []).map(point => [point.original, point.label]));
+  const tagLabel = new Map((review.memoryTags ?? []).map(tag => [tag.original, tag.label]));
+  const open = topics.flatMap(topic => topic.items.filter(item => item.kind === 'todo').map(item => ({ ...item, topic: topic.title })));
+  if (open.length) {
+    const block = write('section', '');
+    block.className = 'review-open';
+    write('h3', '还挂着的', block);
+    const list = write('ul', '', block);
+    for (const item of open) {
+      const row = write('li', item.text, list);
+      row.className = 'is-todo';
+      if (item.topic) write('small', item.topic, row);
+    }
+  }
+  const sheet = write('div', '');
+  sheet.className = 'review-minutes';
+  const titles = new Set();
+  for (const topic of topics) {
+    const items = topic.items.filter(item => item.kind !== 'todo')
+      .sort((a, b) => (MINUTES_ORDER[a.kind] ?? 2) - (MINUTES_ORDER[b.kind] ?? 2));
+    if (!items.length && !topic.flow && !topic.table) continue;
+    const section = write('section', '', sheet);
+    if (topic.title) {
+      // 改过的主题词按改过的显示；改成空（排除）时只留字，不能点。
+      const label = tagLabel.has(topic.title) ? tagLabel.get(topic.title) : topic.title;
+      const heading = write('h4', '', section);
+      if (label) {
+        titles.add(label);
+        const button = write('button', label, heading);
+        button.type = 'button';
+        button.title = '找相关记录';
+        button.onclick = () => { dialog.close(); openMemory({ topic: label }); };
+      } else write('span', topic.title, heading);
+    }
+    if (topic.flow) {
+      const chain = write('ol', '', section);
+      chain.className = 'review-chain';
+      chain.setAttribute('aria-label', '先后');
+      for (const step of topic.flow) write('span', step, write('li', '', chain));
+    }
+    if (items.length) {
+      const list = write('ul', '', section);
+      for (const item of items) {
+        const text = item.kind === 'decision' && pointLabel.get(item.text) ? pointLabel.get(item.text) : item.text;
+        write('li', text, list).className = `is-${item.kind}`;
+      }
+    }
+    if (topic.table) reviewTable(write, section, topic.table);
+  }
+  // 主题词里没当标题用过的，才在最后排一排小胶带。
+  const rest = (review.memoryTags ?? (structure.tags ?? []).map(label => ({ label }))).filter(tag => tag.label && !titles.has(tag.label));
+  if (rest.length) {
+    const tags = write('div', '');
+    tags.className = 'review-tags';
+    for (const { label } of rest) write('button', label, tags).onclick = () => { dialog.close(); openMemory({ topic: label }); };
+  }
+}
 let reviewRequest = 0;
+let reviewRerun = null;
+/**
+ * 整理卡上的话：轻一点、像身边的人随口说一句；不催、不夸、不评价。
+ * 第一项是今天的说法，第二项是过去某天的说法；只有一种说法的两处一样。
+ */
+const REVIEW_WORDS = {
+  reading: ['翻一下今天的整理…', '翻一下这一天的整理…'],
+  running: ['正在把今天写下的翻一遍，稍等一下…', '正在把这一天的纸再翻一遍，稍等一下…'],
+  pending: ['今天的纸还没理过。', '这一天的纸还没理过。'],
+  queued: ['这一天正在后台慢慢理，过一会儿再来看看。', '这一天正在后台慢慢理，过一会儿再来看看。'],
+  empty: ['今天还空着，没有要理的。', '这一天是空白的，没有要理的。'],
+  unconfigured: ['主机还没接上模型，暂时理不了。', '主机还没接上模型，暂时理不了。'],
+  failed: ['这次没理出来，过一会儿再试试。', '这次没理出来，过一会儿再试试。'],
+  unsynced: ['还有几张纸没传到主机，等它们到了再理。', '还有几张纸没传到主机，等它们到了再理。'],
+  stale: ['已经到第二天了，回到今日再理。', '已经到第二天了，回到今日再理。'],
+  offline: ['暂时连不上主机，原稿照常能看。', '暂时连不上主机，原稿照常能看。'],
+  kept: ['这次没理出来，原来那份还在。', '这次没理出来，原来那份还在。'],
+};
+// 没整理时卡上那段胶带写什么、点了做什么；没写的状态不给胶带。
+const REVIEW_ASK = { pending: ['帮我理一理', true], failed: ['再试一次', true], unsynced: ['再试一次', true], offline: ['再试一次', true], queued: ['再看一眼', false] };
+/**
+ * 整理卡：拉出来只读已有的整理，不自动整理；只有跨日时后台会自己理一次，其余都由他自己点。
+ * 关闭旁边的小图标是「再理一次」：先出新的，成功了才换掉旧的。
+ */
 async function openDailyReview(run = false) {
   const date = state?.viewDate;
   if (!date) return;
   const request = ++reviewRequest;
+  const past = isHistory() ? 1 : 0;
+  const words = key => REVIEW_WORDS[key][past];
   const action = document.getElementById('openDailyReview');
   const dialog = document.getElementById('dailyReview');
   const content = document.getElementById('dailyReviewBody');
+  if (!reviewRerun) {
+    reviewRerun = iconButton('redo', '再理一次', () => void openDailyReview(true), 'review-rerun');
+    dialog.querySelector('form').prepend(reviewRerun);
+  }
   const write = (tag, value, parent = content) => {
     const element = document.createElement(tag);
     element.textContent = value;
@@ -62,92 +170,113 @@ async function openDailyReview(run = false) {
     return element;
   };
   // 标题里写明是哪一天，免得把过去某天的整理当成今天的。
-  document.getElementById('dailyReviewTitle').textContent = isHistory()
+  document.getElementById('dailyReviewTitle').textContent = past
     ? `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日这一天` : '今天到现在';
-  content.textContent = run ? '正在整理今天的记录…' : '正在读取…';
+  content.replaceChildren();
+  write('p', words(run ? 'running' : 'reading')).className = 'review-wait';
+  reviewRerun.hidden = true;
   if (run) action.disabled = true;
   if (!dialog.open) dialog.showModal();
-  const review = await api.review(date, run).catch(() => null);
+  let review = await api.review(date, run).catch(() => null);
+  let kept = '';
+  if (run && review?.status !== 'ready' && request === reviewRequest) {
+    // 没理出来：原来那份还在就照旧摆着，上面夹一张小纸条说一声。
+    const old = await api.review(date, false).catch(() => null);
+    if (old?.status === 'ready') {
+      kept = review && review.status !== 'failed' ? REVIEW_WORDS[review.status]?.[past] ?? words('kept') : words('kept');
+      review = old;
+    }
+  }
   if (request === reviewRequest) action.disabled = false;
   if (request !== reviewRequest || !dialog.open || state?.viewDate !== date) return;
   content.replaceChildren();
   if (review?.status !== 'ready') {
-    const messages = { empty: '今天还没有可整理的记录。', unconfigured: '主机还没有配置模型。',
-      failed: '模型暂时没有返回可用的整理。', unsynced: '还有记录未同步到主机，请同步后再试。', stale: '已经跨日，请回到今日。' };
-    write('p', messages[review?.status] ?? (review ? '整理待完成，原稿可以照常回看。' : '暂时无法读取整理。'));
-    const retry = write('button', run ? '重试' : '刷新');
-    retry.onclick = () => void openDailyReview(run);
+    const status = !review ? 'offline' : review.status === 'running' ? 'queued' : REVIEW_WORDS[review.status] ? review.status : 'pending';
+    write('p', words(status)).className = 'review-wait';
+    const ask = REVIEW_ASK[status];
+    if (ask && !(status === 'pending' && run)) {
+      const button = write('button', ask[0]);
+      button.type = 'button';
+      button.className = 'review-ask';
+      button.onclick = () => void openDailyReview(ask[1]);
+    }
     return;
   }
+  reviewRerun.hidden = false;
+  if (kept) write('p', kept).className = 'review-slip';
   const { summary, structure = {} } = review.result;
   const stamp = review.capturedAt ? new Intl.DateTimeFormat('zh-CN', {
     timeZone: state.timezone || 'Asia/Singapore', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(review.capturedAt)) : '';
   write('p', stamp ? `${date} · 截至 ${stamp}` : date).className = 'review-date';
-  if (summary) write('p', summary).className = 'review-overview';
-  const points = review.memoryPoints
-    ? review.memoryPoints.filter(point => point.label).map(point => point.label + (point.corrected ? '（已修正）' : ''))
-    : structure.points?.map(point => point.text);
-  // 先看到的只有三样：一两句话的今天、几条线头、主题小胶带。步骤和对比有才出现，默认收着。
-  const threads = write('div', '');
-  threads.className = 'review-threads';
-  const listInto = (title, values, variant) => {
-    if (!values?.length) return;
-    const section = write('section', '', threads);
-    section.className = `review-block ${variant}`;
-    write('h3', title, section);
-    const list = write('ul', '', section);
-    for (const text of values) write('li', text, list);
-  };
-  listInto('还挂着的', structure.todos, 'review-todos');
-  listInto('定下来的', points, 'review-decisions');
-  listInto('想记住的', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
-  if (!threads.childElementCount) threads.remove();
-  const topics = structure.sections ?? [];
-  if (topics.length) {
-    const grid = write('div', '');
-    grid.className = 'review-topics';
-    for (const topic of topics) {
-      const panel = write('section', '', grid);
-      if (topic.title) write('h4', topic.title, panel);
-      if (topic.text) write('p', topic.text, panel);
+  // 纪要式整理（按主题分点）走新的排法；以前存下的整理仍按原来的样子显示。
+  if (structure.topics?.length) renderMinutes({ review, structure, write, dialog });
+  else {
+    if (summary) write('p', summary).className = 'review-overview';
+    const points = review.memoryPoints
+      ? review.memoryPoints.filter(point => point.label).map(point => point.label + (point.corrected ? '（已修正）' : ''))
+      : structure.points?.map(point => point.text);
+    // 先看到的只有三样：一两句话的今天、几条线头、主题小胶带。步骤和对比有才出现，默认收着。
+    const threads = write('div', '');
+    threads.className = 'review-threads';
+    const listInto = (title, values, variant) => {
+      if (!values?.length) return;
+      const section = write('section', '', threads);
+      section.className = `review-block ${variant}`;
+      write('h3', title, section);
+      const list = write('ul', '', section);
+      for (const text of values) write('li', text, list);
+    };
+    listInto('还挂着的', structure.todos, 'review-todos');
+    listInto('定下来的', points, 'review-decisions');
+    listInto('想记住的', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
+    if (!threads.childElementCount) threads.remove();
+    const topics = structure.sections ?? [];
+    if (topics.length) {
+      const grid = write('div', '');
+      grid.className = 'review-topics';
+      for (const topic of topics) {
+        const panel = write('section', '', grid);
+        if (topic.title) write('h4', topic.title, panel);
+        if (topic.text) write('p', topic.text, panel);
+      }
     }
-  }
-  const hasMore = structure.flows?.length || structure.flow || structure.comparisons?.length;
-  const more = hasMore ? write('details', '') : null;
-  if (more) { more.className = 'review-more'; write('summary', '步骤和对比', more); }
-  if (structure.flows?.length) {
-    for (const flow of structure.flows) {
-      write('h4', flow.title, more);
-      const steps = write('ol', '', more);
-      steps.className = 'review-flow';
-      for (const step of flow.steps) write('li', step, steps);
+    const hasMore = structure.flows?.length || structure.flow || structure.comparisons?.length;
+    const more = hasMore ? write('details', '') : null;
+    if (more) { more.className = 'review-more'; write('summary', '步骤和对比', more); }
+    if (structure.flows?.length) {
+      for (const flow of structure.flows) {
+        write('h4', flow.title, more);
+        const steps = write('ol', '', more);
+        steps.className = 'review-flow';
+        for (const step of flow.steps) write('li', step, steps);
+      }
+    } else if (structure.flow) {
+      write('p', structure.flow, more);
     }
-  } else if (structure.flow) {
-    write('p', structure.flow, more);
-  }
-  for (const comparison of structure.comparisons ?? []) {
-    write('h4', comparison.title, more);
-    const scroller = write('div', '', more);
-    scroller.className = 'review-table';
-    const table = write('table', '', scroller);
-    const header = write('tr', '', write('thead', '', table));
-    for (const column of comparison.columns) write('th', column, header).scope = 'col';
-    const body = write('tbody', '', table);
-    for (const values of comparison.rows) {
-      const row = write('tr', '', body);
-      for (const value of values) write('td', value, row);
+    for (const comparison of structure.comparisons ?? []) {
+      write('h4', comparison.title, more);
+      const scroller = write('div', '', more);
+      scroller.className = 'review-table';
+      const table = write('table', '', scroller);
+      const header = write('tr', '', write('thead', '', table));
+      for (const column of comparison.columns) write('th', column, header).scope = 'col';
+      const body = write('tbody', '', table);
+      for (const values of comparison.rows) {
+        const row = write('tr', '', body);
+        for (const value of values) write('td', value, row);
+      }
     }
-  }
-  const memoryTags = review.memoryTags ?? (structure.tags ?? []).map(label => ({ label }));
-  if (memoryTags.some(tag => tag.label)) {
-    const tags = write('div', '');
-    tags.className = 'review-tags';
-    for (const { label } of memoryTags) {
-      if (label) write('button', label, tags).onclick = () => {
-        dialog.close();
-        openMemory({ topic: label });
-      };
+    const memoryTags = review.memoryTags ?? (structure.tags ?? []).map(label => ({ label }));
+    if (memoryTags.some(tag => tag.label)) {
+      const tags = write('div', '');
+      tags.className = 'review-tags';
+      for (const { label } of memoryTags) {
+        if (label) write('button', label, tags).onclick = () => {
+          dialog.close();
+          openMemory({ topic: label });
+        };
+      }
     }
   }
   for (const [kind, title, entries] of [
@@ -495,6 +624,8 @@ const ICONS = {
   original: '<path d="M3.8 5.2 20 4.6 20.4 19 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.8 18.6 17"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
   frame: '<path d="M5.4 3.6 18.6 3.4 19 20.4 5 20.6Z"/><path class="shade" d="M7.6 5.8 16.4 5.6 16.6 15.2 7.6 15.4Z"/><path class="tape" d="M9.2 2.4 15 2.2 15 4.8 9.2 5Z"/>',
   rotate: '<path class="line" d="M18.6 13.4A7 7 0 1 1 15.8 6.6"/><path class="red" d="M13.4 4.4 16.4 6.4 14.4 9.4"/>',
+  // 再理一次：一张纸，外面绕一道红色手写箭头。
+  redo: '<path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z"/><path class="line" d="M6.8 8.4h4.8M7 11.2h3.8"/><path class="red" d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19"/><path class="red" d="M17.2 10.9 19.4 9.4 20.8 11.8"/>',
 };
 function icon(name) { return `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; }
 function iconButton(name, label, run, className = '') {
@@ -1749,7 +1880,7 @@ if (kit) {
       const dialog = document.getElementById('dailyReview');
       dialog.style.setProperty('--from-x', `${Math.round(at.clientX / innerWidth * 100)}%`);
       dialog.style.setProperty('--from-y', `${Math.round(at.clientY / innerHeight * 100)}%`);
-      void openDailyReview(!isHistory());
+      void openDailyReview();
     },
   });
 }

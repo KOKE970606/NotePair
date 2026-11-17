@@ -53,6 +53,7 @@ const notes = createNotesApi({
   readReview: (user, date) => noteReview.read(user, date),
   readPreview: (user, date) => noteReview.readPreview(user, date),
   runPreview: (user, date, today) => noteReview.preview(user, date, today),
+  rerunReview: (user, date) => noteReview.rerun(user, date),
   memory: new NoteMemory(noteStore, noteReview),
 });
 

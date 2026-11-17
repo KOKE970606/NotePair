@@ -735,6 +735,7 @@ export function createNotesApi(opts: {
   readReview?: (user: string, date: string) => unknown;
   readPreview?: (user: string, date: string) => unknown;
   runPreview?: (user: string, date: string, today: () => string) => Promise<unknown>;
+  rerunReview?: (user: string, date: string) => Promise<string>;
   memory?: NoteMemory;
 }) {
   const timezone = opts.timezone || 'Asia/Singapore';
@@ -904,19 +905,29 @@ export function createNotesApi(opts: {
         return { status: 200, body: { date, weather: row?.weather ?? '', mood: row?.mood ?? '' } };
       }
 
+      // 过去某天的整理带上主题词与结论的修正，和读的时候一个样子。
+      const pastReview = (date: string) => {
+        const review = opts.readReview?.(userId, date);
+        if (review && typeof review === 'object' && 'status' in review && review.status === 'ready' && opts.memory) {
+          const annotations = opts.memory.annotations(userId, date);
+          return { ...review, memoryTags: annotations?.tags ?? [], memoryPoints: annotations?.points ?? [] };
+        }
+        return review ?? { status: 'pending' };
+      };
       if (path === '/api/notes/review' && method === 'GET') {
         const date = query.get('date') ?? '';
         if (!isValidDateKey(date) || date > today) return bad('还不能看未来的日子');
-        const review = date === today ? opts.readPreview?.(userId, date) : opts.readReview?.(userId, date);
-        if (date < today && review && typeof review === 'object' && 'status' in review && review.status === 'ready' && opts.memory) {
-          const annotations = opts.memory.annotations(userId, date);
-          return { status: 200, body: { ...review, memoryTags: annotations?.tags ?? [], memoryPoints: annotations?.points ?? [] } };
-        }
-        return { status: 200, body: review ?? { status: 'pending' } };
+        return { status: 200, body: date === today ? opts.readPreview?.(userId, date) ?? { status: 'pending' } : pastReview(date) };
       }
+      // 只有他自己点了才整理：今天是「截至现在」，过去的日子是再理一次。
       if (path === '/api/notes/review' && method === 'POST') {
-        if (body.date !== today) return bad('只能整理今天截至现在的记录');
-        return { status: 200, body: await opts.runPreview?.(userId, today, () => dayKeyInZone(clock(), timezone)) ?? { status: 'unconfigured' } };
+        const date = typeof body.date === 'string' ? body.date : '';
+        if (!isValidDateKey(date) || date > today) return bad('还不能整理未来的日子');
+        if (date === today) {
+          return { status: 200, body: await opts.runPreview?.(userId, today, () => dayKeyInZone(clock(), timezone)) ?? { status: 'unconfigured' } };
+        }
+        const status = await opts.rerunReview?.(userId, date) ?? 'unconfigured';
+        return { status: 200, body: status === 'ready' ? pastReview(date) : { status } };
       }
 
       if (path === '/api/notes/asset' && method === 'GET') {

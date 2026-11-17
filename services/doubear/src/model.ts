@@ -55,6 +55,35 @@ function words(text: string): string[] {
   return [...new Set(found)].slice(0, 4);
 }
 
+/** 模拟档的主题词：先认 #词，没有就取几个字面词。 */
+function mockTags(draft: string): string[] {
+  const tags = words(draft);
+  if (tags.length === 0) {
+    const candidates = [...draft.matchAll(/[一-龥]{2,4}/g)]
+      .map((m) => m[0])
+      .filter((w) => !/今天|明天|一个|这个|那个|没有|已经|可以|自己|什么|因为|所以/.test(w));
+    tags.push(...[...new Set(candidates)].slice(0, 3));
+  }
+  return tags;
+}
+
+/** 模拟档的纪要式整理：一段一个主题，一句一条，按字面词分 kind；不编原稿没有的事实。 */
+export function mockMinutes(draft: string): string {
+  const paras = draft.split(/\r?\n\s*\r?\n|\r?\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const kindOf = (s: string) => /明天|继续|还没|下一步|待续/.test(s) ? 'todo'
+    : /决定|结论|定下/.test(s) ? 'decision' : /别忘|记住|记得/.test(s) ? 'memo' : /已经|做完|完成|已找到/.test(s) ? 'done' : 'fact';
+  const topics = paras.slice(0, 6).map((p, i) => {
+    const parts = p.split(/(?<=[。！？!?；;])/).map((x) => x.replace(/[。！？!?；;]$/, '').trim()).filter(Boolean);
+    const steps = parts.flatMap((x) => x.split(/[，,]/)).map((x) => x.trim()).filter((x) => /^(先|再|然后|接着|最后)/.test(x));
+    return {
+      title: (parts[0] ?? '').replace(/^(今天|明天)/, '').slice(0, 6) || `第 ${i + 1} 段`,
+      items: parts.map((x) => ({ kind: kindOf(x), text: x.slice(0, 28) })),
+      ...(steps.length >= 2 ? { flow: steps.map((x) => x.slice(0, 12)) } : {}),
+    };
+  });
+  return JSON.stringify({ topics, tags: mockTags(draft) });
+}
+
 /** 模拟档：从原稿里摘一份结构，不编原稿没有的事实。 */
 export function mockAnswer(draft: string): string {
   const flat = draft.replace(/\s+/g, ' ').trim();
@@ -76,13 +105,7 @@ export function mockAnswer(draft: string): string {
   const stepLine = lines.find((l) => (l.match(/先|然后|接着|最后/g) ?? []).length >= 2) ?? '';
   const points = lines.filter((l) => /因为|所以|结论|发现|决定|要|需要/.test(l)).slice(0, 4);
   const memories = lines.filter((l) => /记得|记住|重要|别忘/.test(l)).slice(0, 3);
-  const tags = words(draft);
-  if (tags.length === 0) {
-    const candidates = [...draft.matchAll(/[\u4e00-\u9fa5]{2,4}/g)]
-      .map((m) => m[0])
-      .filter((w) => !/今天|明天|一个|这个|那个|没有|已经|可以|自己|什么|因为|所以/.test(w));
-    tags.push(...[...new Set(candidates)].slice(0, 3));
-  }
+  const tags = mockTags(draft);
 
   return JSON.stringify({
     overview: sentences(flat),
@@ -141,7 +164,7 @@ export function createModelRuntime(opts: {
         .split('{{day}}').join(day || '没有选');
       let content = '';
       if (settings.gateway.provider === 'mock') {
-        content = mockAnswer(draft);
+        content = layout === 'note-review' ? mockMinutes(draft) : mockAnswer(draft);
       } else {
         const r = await chatComplete({
           gateway: settings.gateway,

@@ -753,6 +753,54 @@ body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory)[hidden] { 
 [data-looseleaf="board"] #dailyReview .review-tags button:hover { transform: translateY(-2px) rotate(-3deg); }
 [data-looseleaf="board"] .review-tag-edit summary { font: 13px var(--ll-ui-font); color: var(--ll-pencil-text); }
 
+/* ---- 纪要式整理：上面一张「还挂着的」，下面单栏按主题分点；每条很短，只出现一次 ---- */
+[data-looseleaf="board"] .review-open {
+  width: fit-content; min-width: min(260px, 100%); max-width: 100%; margin: 6px 0 22px; padding: 10px 18px 12px 14px;
+  border-radius: 3px 4px 6px 2px; background: var(--ll-note-fiber) 0 0 / 240px, #fff0ad; background-blend-mode: multiply;
+  box-shadow: var(--ll-note-rest-shadow); transform: rotate(-.6deg);
+}
+[data-looseleaf="board"] #dailyReview .review-open h3 { margin: 0 0 4px; font: 400 15px var(--ll-ui-font); color: var(--ll-ink-soft); }
+[data-looseleaf="board"] :is(.review-open, .review-minutes) ul { list-style: none; margin: 0; padding: 0; }
+[data-looseleaf="board"] :is(.review-open, .review-minutes) li { position: relative; margin: 5px 0; padding-left: 1.55em; line-height: 1.55; }
+[data-looseleaf="board"] :is(.review-open, .review-minutes) li::before {
+  content: ""; position: absolute; left: .1em; top: .3em; width: 1em; height: 1em;
+  background: url("./hand-dot.svg") center / 58% no-repeat;
+}
+[data-looseleaf="board"] .review-open small { margin-left: .6em; font: 12px var(--ll-ui-font); color: var(--ll-pencil-text); white-space: nowrap; }
+/* 各条前面的小记号，和贴里同一套：铅笔框、红勾、墨点、圈。 */
+[data-looseleaf="board"] li.is-todo::before { background: url("./checkbox.svg") center / contain no-repeat; }
+[data-looseleaf="board"] li.is-done { color: var(--ll-pencil-text); }
+[data-looseleaf="board"] li.is-done::before { background: url("./checkbox-checked.svg") center / contain no-repeat; }
+[data-looseleaf="board"] li.is-decision::before {
+  content: "→"; top: 0; width: auto; height: auto; background: none;
+  font: 600 15px/1.55 var(--ll-ui-font); color: var(--ll-tomato); transform: rotate(-4deg);
+}
+[data-looseleaf="board"] li.is-memo::before { background: url("./hand-ring.svg") center / 70% no-repeat; }
+[data-looseleaf="board"] .review-minutes { margin-bottom: 10px; }
+[data-looseleaf="board"] .review-minutes section { margin: 0 0 20px; }
+[data-looseleaf="board"] #dailyReview .review-minutes h4 { margin: 0 0 7px -4px; font: inherit; }
+[data-looseleaf="board"] #dailyReview .review-minutes h4 :is(button, span) {
+  --tape: #9db9dc; display: inline-block; padding: 4px 16px 4px 10px; border: 0; border-radius: 0;
+  font: 400 15px var(--ll-ui-font); letter-spacing: .05em;
+  color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  clip-path: var(--tape-ends); transform: rotate(-1.2deg); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
+}
+[data-looseleaf="board"] #dailyReview .review-minutes h4 button { cursor: pointer; }
+[data-looseleaf="board"] #dailyReview .review-minutes h4 button:hover { transform: translateY(-2px) rotate(-2.5deg); }
+[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n+2) h4 :is(button, span) { --tape: #9cc5a1; transform: rotate(.8deg); }
+[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n) h4 :is(button, span) { --tape: #f2a98f; }
+/* 先后：一串虚线小框，中间是红色手写箭头。 */
+[data-looseleaf="board"] .review-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 0; margin: 2px 0 8px; padding: 0; list-style: none; }
+[data-looseleaf="board"] .review-minutes .review-chain li { display: flex; align-items: center; margin: 0; padding: 0; }
+[data-looseleaf="board"] .review-minutes .review-chain li::before { content: none; }
+[data-looseleaf="board"] .review-chain span {
+  padding: 2px 10px; border: 1.2px dashed rgb(var(--ll-shade) / .38); border-radius: var(--ll-pen-corners);
+  font: 14px/1.5 var(--ll-ui-font); color: var(--ll-ink-soft); background: color-mix(in srgb, #fff 40%, transparent);
+}
+[data-looseleaf="board"] .review-chain li:not(:last-child)::after { content: "→"; margin: 0 7px; font: 600 15px var(--ll-ui-font); color: var(--ll-tomato); }
+@media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] #dailyReview .review-minutes h4 button { transition: none; } }
+
 /* ---- 找记录：和整理卡片同一种纸卡 ---- */
 [data-looseleaf="board"] #memoryDialog {
   overflow: visible; border: 0; border-radius: var(--ll-pen-corners);
@@ -811,6 +859,27 @@ body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory)[hidden] { 
 }
 [data-looseleaf="board"] dialog form[method="dialog"] > button[aria-label^="关闭"]:hover { transform: rotate(12deg) scale(1.12); }
 [data-looseleaf="board"] dialog form[method="dialog"] > button[aria-label^="关闭"]:focus-visible { outline: none; filter: drop-shadow(0 0 3px rgb(44 79 158 / .55)); }
+/* 再理一次：关闭旁边一个手画小图标，和叉一样大。 */
+[data-looseleaf="board"] #dailyReview > form { display: flex; align-items: center; gap: 4px; }
+[data-looseleaf="board"] #dailyReview .review-rerun { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 0; background: none; }
+[data-looseleaf="board"] #dailyReview .review-rerun .ink { width: 27px; height: 27px; }
+[data-looseleaf="board"] #dailyReview .review-rerun[hidden] { display: none; }
+/* 等着、还没理过时的那句话：铅笔字。 */
+[data-looseleaf="board"] #dailyReview .review-wait { margin: 16px 0 14px; font: 15.5px/1.7 var(--ll-ui-font); color: var(--ll-pencil-text); }
+/* 「帮我理一理」：一段可以点的胶带。 */
+[data-looseleaf="board"] #dailyReview .review-ask {
+  --tape: #f3cf6b; padding: 6px 22px 6px 14px; border: 0; border-radius: 0; cursor: pointer;
+  font: 15px var(--ll-ui-font); letter-spacing: .06em; color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  clip-path: var(--tape-ends); transform: rotate(-1.5deg); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
+}
+[data-looseleaf="board"] #dailyReview .review-ask:hover { transform: translateY(-2px) rotate(-3deg); }
+/* 没理出来时，夹在原来那份上面的一张小纸条。 */
+[data-looseleaf="board"] #dailyReview .review-slip {
+  width: fit-content; margin: 6px 0 16px; padding: 4px 12px; font: 13.5px var(--ll-ui-font); color: var(--ll-ink-soft);
+  background: var(--ll-paper-shade); border-radius: 2px 3px 4px 2px; box-shadow: var(--ll-note-rest-shadow); transform: rotate(-.8deg);
+}
+@media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] #dailyReview .review-ask { transition: none; } }
 
 /* ---- 文具：只点没拖时，俏皮地提醒要拖出来 ---- */
 .kit-hint {

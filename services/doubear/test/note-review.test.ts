@@ -129,3 +129,80 @@ test('起始贴的记忆唤起：以前没有可引的话、也没有线头时�
   await review.tick(todayKey);
   assert.equal(notes.get('alice', planId)?.body, '');
 });
+
+test('纪要式整理：按主题分点，旧字段由主题推出来，同一条不在几处各写一遍', () => {
+  const card = normalizeStructure({
+    topics: [
+      { title: '笔记项目', items: [{ kind: 'done', text: '桌面贴能调大小' }, { kind: 'decision', text: '设置收进「⋯」' }, { kind: 'odd', text: '没认出的类别当事实' }],
+        flow: ['电脑端', '手机端'], table: { columns: ['方案', '代价'], rows: [['甲', '慢'], ['缺一格']] } },
+      { title: '练习输入', items: [{ kind: 'todo', text: '个人画像总结（上周 7 延期）' }, { kind: 'memo', text: '二阶效应' }], flow: ['只有一步'] },
+      { title: '空主题', items: [] },
+    ],
+    tags: ['学习', '笔记项目'],
+  }, []);
+  assert.equal(card?.topics?.length, 2, '空主题丢掉');
+  assert.equal(card?.topics?.[0].items[2].kind, 'fact');
+  assert.equal(card?.topics?.[1].flow, undefined, '只有一步不算流程');
+  assert.deepEqual(card?.todos, ['个人画像总结（上周 7 延期）']);
+  assert.deepEqual(card?.points, [{ text: '设置收进「⋯」', tags: ['笔记项目'] }]);
+  assert.deepEqual(card?.memories, ['二阶效应']);
+  assert.deepEqual(card?.tags, ['笔记项目', '练习输入', '学习']);
+  assert.deepEqual(card?.flows, [{ title: '笔记项目', steps: ['电脑端', '手机端'] }]);
+  assert.deepEqual(card?.comparisons, [{ title: '笔记项目', columns: ['方案', '代价'], rows: [['甲', '慢']] }]);
+  assert.equal(card?.overview, '', '不额外总结');
+});
+
+test('纪要式整理：起始贴线头取还要做的和想记住的；马克笔重点用【】交给模型', async (t) => {
+  const { db, notes } = await fixture(t);
+  notes.create('alice', { opId: randomUUID(), noteId: 'marked-note', workDate: yesterday, formatVersion: 2, placement: {},
+    body: JSON.stringify({ version: 2, text: '先写纪要\n重点在这里', marks: { v: 1, hl: { 1: [[0, 2]] } }, images: [] }) });
+  const drafts: string[] = [];
+  const review = new NoteReview(db, notes, async ({ draft }) => {
+    drafts.push(draft);
+    return { summary: '', carry: '', structure: normalizeStructure({ topics: [{ title: '纪要', items: [
+      { kind: 'done', text: '写完了' }, { kind: 'todo', text: '接着验证' }, { kind: 'memo', text: '记住这个' }, { kind: 'fact', text: '一件事实' },
+    ] }] }, [])! };
+  }, () => true);
+  await review.tick(todayKey);
+  assert.ok(drafts[0].includes('先写纪要\n【重点】在这里'), drafts[0]);
+  assert.equal(notes.get('alice', planId)?.body, '昨天留下的：\n接着验证\n记住这个');
+});
+
+test('过去的日子手动再理一次：没理出来旧的留着，理出来才换；不回填已写过的起始贴，后台不再重理', async (t) => {
+  const { db, notes, edit } = await fixture(t);
+  let answer: string | null = '第一份';
+  let calls = 0;
+  const review = new NoteReview(db, notes, async () => { calls++; return answer ? result(answer) : null; }, () => true);
+  edit(planId, '我已经在今天写字了');
+  await review.tick(todayKey);
+  assert.equal(review.read('alice', yesterday).result?.summary, '第一份');
+  answer = null;
+  assert.equal(await review.rerun('alice', yesterday), 'failed');
+  assert.equal(review.read('alice', yesterday).result?.summary, '第一份', '没理出来，原来那份还在');
+  answer = '第二份';
+  const [first, concurrent] = await Promise.all([review.rerun('alice', yesterday), review.rerun('alice', yesterday)]);
+  assert.deepEqual([first, concurrent], ['ready', 'ready']);
+  assert.equal(calls, 3, '同时点两次只理一遍');
+  assert.equal(review.read('alice', yesterday).result?.summary, '第二份');
+  await review.tick(todayKey);
+  assert.equal(calls, 3, '原稿没变，后台不再重理');
+  assert.equal(notes.get('alice', planId)?.body, '我已经在今天写字了');
+  assert.equal(await review.rerun('alice', '2026-11-01'), 'empty');
+  const unconfigured = new NoteReview(db, notes, async () => result('不该调用'), () => false);
+  assert.equal(await unconfigured.rerun('alice', yesterday), 'unconfigured');
+});
+
+test('整理写法换代后，今天的整理即使原稿没变也重新整理一次', async (t) => {
+  const { db, notes } = await fixture(t);
+  notes.create('alice', { opId: randomUUID(), noteId: 'today-note', workDate: today, body: '今天写了一点', formatVersion: 1, placement: {} });
+  // 旧写法存下的今天整理：键只按原稿算。
+  const source = JSON.stringify({ notes: [{ noteId: 'today-note', revision: 1, text: '今天写了一点' }], photos: [] });
+  const { createHash } = await import('node:crypto');
+  db.prepare('INSERT INTO note_review_previews VALUES (?, ?, ?, ?, ?)').run('alice', today,
+    createHash('sha256').update(source).digest('hex'), JSON.stringify(result('旧写法')), new Date().toISOString());
+  let calls = 0;
+  const review = new NoteReview(db, notes, async ({ draft }) => { calls++; return result(draft); }, () => true);
+  const fresh = await review.preview('alice', today, todayKey);
+  assert.equal(calls, 1);
+  assert.equal(fresh.status === 'ready' && fresh.result.summary, '今天写了一点');
+});

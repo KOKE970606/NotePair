@@ -9,7 +9,7 @@ import { DayService, dateKey } from '../src/day.ts';
 import { Clockout } from '../src/clockout.ts';
 import { SessionService } from '../src/session.ts';
 import type { CardStructure } from '../src/card.ts';
-import { mockAnswer, parseCard } from '../src/model.ts';
+import { mockAnswer, mockMinutes, parseCard } from '../src/model.ts';
 
 const quietLog = { append: async () => undefined } as any;
 
@@ -289,4 +289,11 @@ test('结构不合规：旧两段 JSON 不收，没步骤时流程图为空', ()
   const withSteps = parseCard(mockAnswer('先读原稿，然后归纳，最后落卡。'));
   assert.ok(withSteps);
   assert.match(withSteps!.flow, /先读原稿/);
+});
+
+test('模拟档的纪要式整理：一段一个主题，有先后才有流程，明天继续的算还要做', () => {
+  const card = parseCard(mockMinutes('先读原稿，然后归纳，最后落卡。明天继续核对。'));
+  assert.ok(card?.topics?.length);
+  assert.deepEqual(card!.topics![0].flow, ['先读原稿', '然后归纳', '最后落卡']);
+  assert.deepEqual(card!.todos, ['明天继续核对']);
 });

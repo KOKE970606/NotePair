@@ -17,6 +17,8 @@ const planId = (date: string) => `daily-plan-${date}`;
 // 起始贴没被动过的样子：现在是空白；旧版本建的是「今天规划」四个字，仍按没动过对待。
 const UNTOUCHED_STARTERS = ['', '今天规划'];
 const STARTER_LEAD = '昨天留下的：';
+// 整理写法的版本：2 是纪要式（按主题分点、每条很短）。
+const REVIEW_FORMAT = 'minutes-2:';
 const WEATHER_WORDS: Record<string, string> = { sun: '晴', cloud: '多云', rain: '雨', snow: '雪', wind: '有风' };
 const MOOD_WORDS: Record<string, string> = { great: '很开心', good: '不错', okay: '一般', low: '有点低落', bad: '很糟' };
 // 记忆唤起：从这些「正好满一段时间」的日子里找一句他自己写过的话。只引原话，不改写、不评论。
@@ -27,6 +29,7 @@ const previousDate = (date: string) => new Date(Date.parse(date) - 86_400_000).t
 export class NoteReview {
   private running = false;
   private previews = new Map<string, Promise<Preview>>();
+  private reruns = new Map<string, Promise<'ready' | 'empty' | 'unconfigured' | 'failed'>>();
   private db: DatabaseSync;
   private notes: NoteStore;
   private summarize: Summarizer;
@@ -103,7 +106,8 @@ export class NoteReview {
   private async generatePreview(user: string, date: string, today: () => string): Promise<Preview> {
     const source = this.capture(user, date);
     if (!source.notes.length && !source.photos.length) return { status: 'empty' };
-    const key = createHash('sha256').update(JSON.stringify(source)).digest('hex');
+    // 整理的写法换了（REVIEW_FORMAT）时，今天的整理即使原稿没变也重新整理一次。
+    const key = createHash('sha256').update(REVIEW_FORMAT + JSON.stringify(source)).digest('hex');
     const existing = this.previewRow(user, date);
     if (existing?.source_key === key) return this.readPreview(user, date);
     if (!this.configured()) return { status: 'unconfigured' };
@@ -143,12 +147,58 @@ export class NoteReview {
     return '';
   }
 
+  /** 交给模型的正文：马克笔划过的地方用【】括起来，让模型知道哪里是他自己标的重点。 */
+  private marked(user: string, noteId: string, text: string): string {
+    const row = this.notes.get(user, noteId);
+    const decoded = row?.format_version === 2 ? parseNoteBody(row.body, 2) : null;
+    if (!decoded) return text;
+    const { text: raw, marks } = JSON.parse(decoded.body) as { text: string; marks?: { hl?: Record<string, Array<[number, number]>> } };
+    if (raw.trim() !== text) return text;
+    return raw.split('\n').map((line, index) => {
+      // 从后往前插括号，前面的位置不受影响。
+      for (const [start, end] of [...(marks?.hl?.[index] ?? [])].sort((a, b) => b[0] - a[0])) {
+        line = `${line.slice(0, start)}【${line.slice(start, end)}】${line.slice(end)}`;
+      }
+      return line;
+    }).join('\n').trim();
+  }
+
   private async generate(source: Source, date: string, user: string): Promise<Summary | null> {
-    const draft = source.notes.filter(note => note.text).map(note => note.text).join('\n\n');
+    const draft = source.notes.filter(note => note.text).map(note => this.marked(user, note.noteId, note.text)).join('\n\n');
     const images = source.photos.map(photo => ({ date: photo.date, note: photo.note }));
     if (!draft && !images.some(image => image.note)) return { summary: '这一天留下了照片。', carry: '' };
     try { return await this.summarize({ draft, date, images, layout: 'note-review', day: this.dayLine(user, date) }); }
     catch { return null; }
+  }
+
+  /**
+   * 过去某天手动再理一次。平时只有跨日时后台自动整理，其余都由他自己点。
+   * 先出新的，成功了才换掉旧的；没理出来时旧的原样留着。不回填已经写过字的起始贴。
+   */
+  rerun(user: string, date: string): Promise<'ready' | 'empty' | 'unconfigured' | 'failed'> {
+    const key = `rerun:${user}:${date}`;
+    const pending = this.reruns.get(key);
+    if (pending) return pending;
+    const run = this.regenerate(user, date).finally(() => this.reruns.delete(key));
+    this.reruns.set(key, run);
+    return run;
+  }
+
+  private async regenerate(user: string, date: string): Promise<'ready' | 'empty' | 'unconfigured' | 'failed'> {
+    const source = this.capture(user, date);
+    if (!source.notes.length && !source.photos.length) return 'empty';
+    if (!this.configured()) return 'unconfigured';
+    const json = JSON.stringify(source);
+    const result = await this.generate(source, date, user);
+    if (!result || JSON.stringify(this.capture(user, date)) !== json) return 'failed';
+    // 和后台整理用同一种来源指纹，后台看到结果已在、来源没变，就不会再理一遍。
+    const sourceKey = createHash('sha256').update(json).digest('hex');
+    this.db.prepare(`
+      INSERT INTO note_daily_reviews (user_id, work_date, source_key, source_json, result_json) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key, source_json = excluded.source_json,
+        result_json = excluded.result_json, claim = NULL, retry_at = 0
+    `).run(user, date, sourceKey, json, JSON.stringify(result));
+    return 'ready';
   }
 
   async tick(todayKey: () => string) {
