@@ -42,5 +42,15 @@
   },
   "fold": {
     "ms": 220
+  },
+  "letter": {
+    "flyMs": 240,
+    "tenseMs": 150,
+    "tension": 0.05,
+    "popMs": 200,
+    "slideMs": 230,
+    "unfoldMs": 360,
+    "foldMs": 320,
+    "flipMs": 300
   }
 }

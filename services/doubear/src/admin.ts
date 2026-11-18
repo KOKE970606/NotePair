@@ -11,6 +11,7 @@ import {
 import { listModels, type FetchLike } from './gateway.ts';
 import { aggregateStats, failedCalls, readModelCalls } from './ledger.ts';
 import { loadNoteReviewPrompt } from './prompt.ts';
+import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
 import {
   DAILY_SUMMARY,
   isConfigured,
@@ -33,8 +34,9 @@ function sendJson(res: Res, code: number, body: unknown, headers: Record<string,
   res.end(JSON.stringify(body));
 }
 
-export function createAdmin(opts: { root: string; fetchImpl?: FetchLike }) {
+export function createAdmin(opts: { root: string; fetchImpl?: FetchLike; letters?: LetterStore }) {
   const root = opts.root;
+  const letters = opts.letters ?? null;
   const fetchImpl = opts.fetchImpl ?? (fetch as FetchLike);
   const sessions = createSessions();
 
@@ -177,6 +179,41 @@ export function createAdmin(opts: { root: string; fetchImpl?: FetchLike }) {
 
     if ((p === '/api/admin/test' && method === 'POST') || (p === '/api/admin/models' && method === 'GET')) {
       sendJson(res, 200, await probe(body));
+      return;
+    }
+
+    // 来信：列出全部、存草稿、寄出、收回、删草稿。规则都在 letters.ts。
+    if (p === '/api/admin/letters' || p.startsWith('/api/admin/letters/')) {
+      if (!letters) {
+        sendJson(res, 404, { error: 'not found' });
+        return;
+      }
+      // 管理页要的样子：多带一句写信建议和按主机时区算好的寄出日期（预览用）。
+      const view = (row: Letter) => ({ ...row, advice: letterAdvice(row), date: row.sentAt ? dayInZone(new Date(row.sentAt), letters.timezone) : null });
+      const list = () => letters.list().map(view);
+      try {
+        if (p === '/api/admin/letters' && method === 'GET') {
+          sendJson(res, 200, { items: list(), limits: LETTER_LIMITS, advice: LETTER_ADVICE, today: dayInZone(new Date(), letters.timezone) });
+          return;
+        }
+        if (method !== 'POST') {
+          sendJson(res, 404, { error: 'not found' });
+          return;
+        }
+        const id = body?.id === undefined || body?.id === null || body?.id === '' ? null : body.id;
+        let letter;
+        if (p === '/api/admin/letters/save') letter = letters.save({ ...body, id });
+        else if (p === '/api/admin/letters/send') letter = letters.send(id ?? letters.save({ ...body, id: null }).id, id === null ? undefined : body);
+        else if (p === '/api/admin/letters/recall') letter = letters.recall(id);
+        else if (p === '/api/admin/letters/delete') letters.removeDraft(id);
+        else {
+          sendJson(res, 404, { error: 'not found' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, letter: letter ? view(letter) : null, items: list() });
+      } catch (e) {
+        sendJson(res, e instanceof LetterError ? e.status : 500, { error: (e as Error).message });
+      }
       return;
     }
 

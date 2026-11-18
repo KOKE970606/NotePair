@@ -11,6 +11,7 @@ const { createStickyPrototype, COLORS: NOTE_COLORS } = require('./sticky-prototy
 const { createFxLayer, readFeel } = require('./fx-layer.cjs');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 const { createNotesDesktop } = require('./notes-m2.cjs');
+const { createLetterReads } = require('./letter-reads.cjs');
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
 // 本地验证使用独立目录与实例锁，避免碰正在使用的安装版。
@@ -428,6 +429,7 @@ app.whenReady().then(async () => {
     BrowserWindow, ipcMain, screen,
     onExit: openTownAccount,
     backend,
+    letterReads: createLetterReads(path.join(app.getPath('userData'), 'letters-read.json')),
   });
   createPet();
   createTray();

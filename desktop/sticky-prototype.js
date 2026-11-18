@@ -1432,6 +1432,7 @@ function render(next) {
     const review = document.getElementById('openDailyReview');
     review.hidden = true;
     syncKit(next);
+    if (typeof syncLetters === 'function') syncLetters(next);
     review.textContent = isHistory() ? '每日整理' : '整理到现在';
     document.getElementById('backToToday').hidden = !next.accountName || !isHistory();
     if (state.viewDate !== document.getElementById('dailyReview').dataset.date) {

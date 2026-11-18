@@ -16,6 +16,9 @@ const DEFAULT_FEEL = {
   tear: { ms: 460, undoMs: 6000, scraps: 7 },
   // 桌面贴折起 / 展开的时长（毫秒）；系统「减少动画」打开时不做动画。
   fold: { ms: 220 },
+  // 来信：点一封，它飞到前面（flyMs），封口绷紧（tenseMs、tension 是挤扁的比例），啵地打开（popMs），
+  // 信纸滑出（slideMs）再展开（unfoldMs）；看完折回去塞回那一摞（foldMs）。左右翻一封用 flipMs。
+  letter: { flyMs: 240, tenseMs: 150, tension: 0.05, popMs: 200, slideMs: 230, unfoldMs: 360, foldMs: 320, flipMs: 300 },
 };
 const FEEL_FILE = path.join(__dirname, 'feel.json');
 

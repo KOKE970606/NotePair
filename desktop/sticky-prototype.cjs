@@ -2,6 +2,7 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { readFeel } = require('./fx-layer.cjs');
+const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
 
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
@@ -22,7 +23,7 @@ function fitPosition(point, size, area) {
   };
 }
 
-function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null }) {
+function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
@@ -533,6 +534,21 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (run === true && !(await flush()).ok) return { status: 'unsynced' };
     if (date !== snapshot().viewDate) return null;
     return store.readReview(date, run === true);
+  });
+  // 来信：只给小镇窗口。主机读不到时返回 null，页面留着上次的那一摞。读过只记在本机。
+  let lastLetters = [];
+  ipcMain.handle('sticky-m1:letters', async event => {
+    if (!board || ownWindow(event) !== board) return null;
+    const raw = await store.letters?.();
+    if (!raw) return null;
+    lastLetters = cleanLetters(raw);
+    const read = letterReads?.list() ?? [];
+    return { letters: lastLetters, read, unread: hasUnread(lastLetters, read) };
+  });
+  ipcMain.handle('sticky-m1:letter-read', (event, key) => {
+    if (!board || ownWindow(event) !== board || typeof key !== 'string') return null;
+    const read = letterReads?.mark(key, lastLetters) ?? [];
+    return { read, unread: hasUnread(lastLetters, read) };
   });
   ipcMain.handle('sticky-m1:memory', (event, action, data) => {
     if (!board || ownWindow(event) !== board || !data || typeof data !== 'object') return null;

@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('stickyM1', {
   month: month => ipcRenderer.invoke('sticky-m1:month', month),
   dayMeta: (date, patch) => ipcRenderer.invoke('sticky-m1:day-meta', date, patch),
   review: (date, run = false) => ipcRenderer.invoke('sticky-m1:review', date, run),
+  // 来信：读一摞（含本机读过的记号）；打开过一封就记成读过。
+  letters: () => ipcRenderer.invoke('sticky-m1:letters'),
+  letterRead: key => ipcRenderer.invoke('sticky-m1:letter-read', key),
   memory: (action, data) => ipcRenderer.invoke('sticky-m1:memory', action, data),
   openMemory: data => ipcRenderer.invoke('sticky-m1:memory-open', data),
   reuseHistory: data => ipcRenderer.invoke('sticky-m1:reuse-history', data),

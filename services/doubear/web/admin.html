@@ -4,102 +4,166 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>豆豆小镇 · 管理</title>
-    <link rel="stylesheet" href="/web/admin.css?v=2" />
     <link rel="stylesheet" href="/assets/looseleaf/theme.css" />
+    <link rel="stylesheet" href="/assets/looseleaf/letter.css" />
+    <link rel="stylesheet" href="/web/admin.css?v=3" />
   </head>
   <body data-looseleaf="admin">
-    <header class="top">
-      <h1>豆豆小镇 · 管理</h1>
-      <div class="top__right">
+    <header class="masthead">
+      <h1 class="tape-title">豆豆小镇 · 管理</h1>
+      <div class="masthead__right">
         <span id="badge" class="badge" hidden></span>
-        <button id="logout" type="button" class="ghost" hidden>退出</button>
+        <button id="logout" type="button" class="tape-btn ghost small" hidden>退出</button>
       </div>
     </header>
 
     <main>
-      <section id="setup" class="card" hidden>
-        <h2>先设一个管理密码</h2>
+      <section id="setup" class="sheet narrow" hidden>
+        <h2 class="tape-title">先设一个管理密码</h2>
         <p class="hint">只存本机数据根里的盐和哈希，仓库里没有明文。设好后用它登录。</p>
         <form id="setupForm">
           <label>密码（至少 4 位）<input id="setupPw" type="password" autocomplete="new-password" minlength="4" required /></label>
           <label>再输一次<input id="setupPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
-          <div class="row"><button type="submit">设好并进入</button><span class="msg" id="setupMsg"></span></div>
+          <div class="row"><button type="submit" class="tape-btn">设好并进入</button><span class="msg" id="setupMsg"></span></div>
         </form>
       </section>
 
-      <section id="login" class="card" hidden>
-        <h2>登录</h2>
+      <section id="login" class="sheet narrow" hidden>
+        <h2 class="tape-title">登录</h2>
         <form id="loginForm">
           <label>管理密码<input id="loginPw" type="password" autocomplete="current-password" required /></label>
-          <div class="row"><button type="submit">进去</button><span class="msg" id="loginMsg"></span></div>
+          <div class="row"><button type="submit" class="tape-btn">进去</button><span class="msg" id="loginMsg"></span></div>
         </form>
       </section>
 
       <div id="panel" hidden>
-        <section class="card">
-          <h2>网关</h2>
-          <p class="hint">密钥保存后打码；再保存时留空表示不改。</p>
-          <form id="gatewayForm">
-            <label>接口类型
-              <select id="provider">
-                <option value="">未选</option>
-                <option value="compatible">兼容接口（OpenAI 风格）</option>
-                <option value="mock">模拟（不联网，用原稿摘句）</option>
-              </select>
-            </label>
-            <label>地址<input id="baseUrl" type="url" placeholder="https://api.example.com/v1" /></label>
-            <label>密钥<input id="apiKey" type="password" autocomplete="off" placeholder="留空表示不改" /></label>
-            <div class="row">
-              <button type="submit">保存网关</button>
-              <button type="button" id="testBtn" class="ghost">测试连接</button>
-              <button type="button" id="modelsBtn" class="ghost">获取模型列表</button>
-              <span class="msg" id="gatewayMsg"></span>
+        <nav class="toc" aria-label="目录">
+          <button type="button" data-page="letters">寄信</button>
+          <button type="button" data-page="model">模型</button>
+          <button type="button" data-page="errors">错误记录</button>
+          <button type="button" data-page="stats">统计</button>
+          <button type="button" data-page="password">密码</button>
+        </nav>
+
+        <div class="pages">
+          <!-- 寄信：左边写，右边是桌面上拆开时的样子；底下一排已有的信。 -->
+          <section id="page-letters" class="page" data-page="letters" hidden>
+            <div class="letter-desk">
+              <form id="letterForm" class="sheet" autocomplete="off" novalidate>
+                <h2 class="tape-title" id="letterHeading">写一封信</h2>
+                <p class="hint">只写用户能感觉到的变化；相近的细节合并成一条，3 到 5 条。不催、不夸、不评价。</p>
+                <p class="letter-state" id="letterState">新的一封，还没存过。</p>
+                <div class="grid2">
+                  <label>编号<input id="lNumber" inputmode="decimal" placeholder="0.2.1" /></label>
+                  <label>系列名<input id="lSeries" placeholder="大版本的名字" /></label>
+                </div>
+                <label><span>标题 <small class="count" data-count="title"></small></span><input id="lTitle" placeholder="一句有意思的话" /></label>
+                <label><span>开头 <small class="count" data-count="opening"></small></span><textarea id="lOpening" rows="2" placeholder="一句温馨的开场"></textarea></label>
+                <fieldset class="changes">
+                  <legend>变化 <small class="count" data-count="changes"></small></legend>
+                  <ol id="lChanges"></ol>
+                  <button type="button" id="lAddChange" class="tape-btn green small">加一条</button>
+                </fieldset>
+                <div class="row actions">
+                  <button type="submit" id="lSave" class="tape-btn">存草稿</button>
+                  <button type="button" id="lSend" class="tape-btn red">寄出</button>
+                  <button type="button" id="lRecall" class="tape-btn ghost" hidden>收回成草稿</button>
+                  <button type="button" id="lDelete" class="tape-btn ghost" hidden>删掉这封草稿</button>
+                  <button type="button" id="lNew" class="tape-btn ghost">新写一封</button>
+                </div>
+                <div class="confirm-slip" id="confirmSlip" hidden role="alertdialog" aria-live="polite">
+                  <p></p>
+                  <div class="row"><button type="button" class="tape-btn red" data-answer="yes"></button><button type="button" class="tape-btn ghost" data-answer="no">再想想</button></div>
+                </div>
+                <p class="msg" id="letterMsg"></p>
+              </form>
+              <div class="letter-preview">
+                <p class="pencil">桌面上拆开就是这样</p>
+                <div id="letterPreview"></div>
+              </div>
             </div>
-            <datalist id="modelOptions"></datalist>
-          </form>
-        </section>
-
-        <section class="card">
-          <h2>晚间总结</h2>
-          <p class="hint">只注册已有业务；这一版只有这一行。</p>
-          <form id="modelForm">
-            <label>模型<input id="model" list="modelOptions" placeholder="手填，或从模型列表里选" /></label>
-            <div class="grid3">
-              <label>温度<input id="temperature" type="number" min="0" max="2" step="0.1" /></label>
-              <label>最大输出<input id="maxTokens" type="number" min="1" max="393216" step="1" /></label>
-              <label>超时（毫秒）<input id="timeoutMs" type="number" min="1000" max="600000" step="1000" /></label>
+            <div class="mailbox">
+              <h3 class="tape-title small">已有的信</h3>
+              <div id="letterShelf" class="shelf"></div>
             </div>
-            <div class="row"><button type="submit">保存</button><span class="msg" id="modelMsg"></span></div>
-          </form>
-        </section>
+          </section>
 
-        <section class="card">
-          <h2>提示词</h2>
-          <p class="hint">每日整理使用随主机版本发布的纪要提示词。</p>
-          <textarea id="prompt" rows="12" spellcheck="false" readonly aria-label="每日整理提示词"></textarea>
-        </section>
+          <section id="page-model" class="page" data-page="model" hidden>
+            <div class="sheet">
+              <h2 class="tape-title">网关</h2>
+              <p class="hint">密钥保存后打码；再保存时留空表示不改。</p>
+              <form id="gatewayForm">
+                <label>接口类型
+                  <select id="provider">
+                    <option value="">未选</option>
+                    <option value="compatible">兼容接口（OpenAI 风格）</option>
+                    <option value="mock">模拟（不联网，用原稿摘句）</option>
+                  </select>
+                </label>
+                <label>地址<input id="baseUrl" type="url" placeholder="https://api.example.com/v1" /></label>
+                <label>密钥<input id="apiKey" type="password" autocomplete="off" placeholder="留空表示不改" /></label>
+                <div class="row">
+                  <button type="submit" class="tape-btn">保存网关</button>
+                  <button type="button" id="testBtn" class="tape-btn ghost">测试连接</button>
+                  <button type="button" id="modelsBtn" class="tape-btn ghost">获取模型列表</button>
+                  <span class="msg" id="gatewayMsg"></span>
+                </div>
+                <datalist id="modelOptions"></datalist>
+              </form>
+            </div>
 
-        <section class="card">
-          <h2>错误记录 <button id="errorsBtn" class="ghost small" type="button">刷新</button></h2>
-          <div id="errors" class="table-wrap"></div>
-        </section>
+            <div class="sheet">
+              <h2 class="tape-title green">每日整理</h2>
+              <p class="hint">只注册已有业务；这一版只有这一行。</p>
+              <form id="modelForm">
+                <label>模型<input id="model" list="modelOptions" placeholder="手填，或从模型列表里选" /></label>
+                <div class="grid3">
+                  <label>温度<input id="temperature" type="number" min="0" max="2" step="0.1" /></label>
+                  <label>最大输出<input id="maxTokens" type="number" min="1" max="393216" step="1" /></label>
+                  <label>超时（毫秒）<input id="timeoutMs" type="number" min="1000" max="600000" step="1000" /></label>
+                </div>
+                <div class="row"><button type="submit" class="tape-btn">保存</button><span class="msg" id="modelMsg"></span></div>
+              </form>
+            </div>
 
-        <section class="card">
-          <h2>统计 <button id="statsBtn" class="ghost small" type="button">刷新</button></h2>
-          <div id="stats" class="table-wrap"></div>
-        </section>
+            <div class="sheet">
+              <h2 class="tape-title blue">提示词</h2>
+              <p class="hint">每日整理使用随主机版本发布的纪要提示词。</p>
+              <textarea id="prompt" rows="12" spellcheck="false" readonly aria-label="每日整理提示词"></textarea>
+            </div>
+          </section>
 
-        <section class="card">
-          <h2>改密码</h2>
-          <form id="pwForm">
-            <label>新密码<input id="newPw" type="password" autocomplete="new-password" minlength="4" required /></label>
-            <label>再输一次<input id="newPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
-            <div class="row"><button type="submit">改</button><span class="msg" id="pwMsg"></span></div>
-          </form>
-        </section>
+          <section id="page-errors" class="page" data-page="errors" hidden>
+            <div class="sheet">
+              <h2 class="tape-title">错误记录</h2>
+              <div class="row"><button id="errorsBtn" class="tape-btn ghost small" type="button">刷新</button></div>
+              <div id="errors" class="table-wrap"></div>
+            </div>
+          </section>
+
+          <section id="page-stats" class="page" data-page="stats" hidden>
+            <div class="sheet">
+              <h2 class="tape-title blue">统计</h2>
+              <div class="row"><button id="statsBtn" class="tape-btn ghost small" type="button">刷新</button></div>
+              <div id="stats" class="table-wrap"></div>
+            </div>
+          </section>
+
+          <section id="page-password" class="page" data-page="password" hidden>
+            <div class="sheet narrow">
+              <h2 class="tape-title">改密码</h2>
+              <form id="pwForm">
+                <label>新密码<input id="newPw" type="password" autocomplete="new-password" minlength="4" required /></label>
+                <label>再输一次<input id="newPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
+                <div class="row"><button type="submit" class="tape-btn">改</button><span class="msg" id="pwMsg"></span></div>
+              </form>
+            </div>
+          </section>
+        </div>
       </div>
     </main>
 
-    <script type="module" src="/web/admin.js?v=3"></script>
+    <script src="/assets/looseleaf/letter.js"></script>
+    <script type="module" src="/web/admin.js?v=4"></script>
   </body>
 </html>

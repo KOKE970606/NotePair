@@ -615,6 +615,92 @@ async function verifyInstalled(app, board) {
   console.log('PASS 安装版建贴、写中文、拖入图片，正常退出重开后同 ID 正文和原图恢复');
 }
 
+/** 来信：有已寄出的信时小信封有封蜡；点开是一摞；拆开一封看到标题与几条变化；都读过、放回后封蜡消失。 */
+async function verifyLetters(app, board) {
+  const admin = await fetch(`${base}/api/admin/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'seg1-admin' }) });
+  const cookie = admin.headers.get('set-cookie').split(';')[0];
+  const send = async letter => {
+    const response = await fetch(`${base}/api/admin/letters/send`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify(letter) });
+    assert.equal(response.status, 200, '管理页寄出来信');
+  };
+  await send({ number: '0.1.0', series: '新的开始', title: '熊来了', opening: '从今天起，桌上多了一只会帮你收纸的熊。', changes: ['从小熊手里拉一张纸，随手写', '桌面贴想贴哪就贴哪', '每天的纸都收进小镇'] });
+  await send({ number: '0.2.0', series: '纸会回信', title: '熊开始写信了', opening: '以后有什么新变化，熊会写信告诉你。', changes: ['左上角的小信封里攒着信', '每天的整理像一页纪要', '整理卡上能再理一次'] });
+  // 草稿不给正式主机的用户看。
+  await fetch(`${base}/api/admin/letters/save`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify({ number: '0.2.1', title: '还没寄' }) });
+  await board.eval("window.dispatchEvent(new Event('focus'))");
+  await waitFor('有没读过的信：小信封上有封蜡', () => board.eval(`(() => {
+    const button = document.getElementById('letters');
+    const seal = button.querySelector('.bar-seal');
+    return !button.hidden && button.classList.contains('has-unread') && seal.getBoundingClientRect().width > 0;
+  })()`));
+  const nav = await board.eval("Array.from(document.querySelectorAll('.bar nav button')).map(b => b.id)");
+  assert.deepEqual(nav, ['hide', 'exit', 'letters'], '信封在「—」和门旁边');
+  assert.equal(await board.eval("!!document.querySelector('#kit #letters, .more-menu #letters')"), false);
+
+  await board.eval("document.getElementById('letters').click()");
+  const pile = await waitFor('点开是一摞，不是列表', () => board.eval(`(() => {
+    const cards = Array.from(document.querySelectorAll('#letterPile .letter-card'));
+    if (document.getElementById('letterStack').hidden || cards.length !== 2) return null;
+    const [a, b] = cards.map(card => card.getBoundingClientRect());
+    const overlap = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    return { overlap, tilts: cards.map(card => card.style.transform), front: cards.findIndex(card => card.tabIndex === 0),
+      tapes: cards.map(card => card.querySelector('.letter-tape').textContent), drafts: document.querySelectorAll('#letterPile .letter-draft').length };
+  })()`));
+  assert.ok(pile.overlap, '信叠在一起');
+  assert.notEqual(pile.tilts[0], pile.tilts[1], '每封略歪');
+  assert.equal(pile.front, 0, '最新的在最前');
+  assert.deepEqual(pile.tapes, ['0.2.0 · 熊开始写信了', '0.1.0 · 熊来了']);
+  assert.equal(pile.drafts, 0, '正式主机不露草稿');
+  await sleep(500);
+  await shot(board, 'letters-1-stack.png');
+  await board.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))");
+  await waitFor('方向键往后翻一封', () => board.eval("document.querySelectorAll('#letterPile .letter-card')[1].tabIndex === 0"));
+  await sleep(700);
+  await board.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))");
+  await waitFor('再翻回来', () => board.eval("document.querySelectorAll('#letterPile .letter-card')[0].tabIndex === 0"));
+  await sleep(700);
+
+  for (const [index, title] of [[0, '熊开始写信了'], [1, '熊来了']]) {
+    await board.eval(`(() => {
+      const card = document.querySelectorAll('#letterPile .letter-card')[${index}];
+      const box = card.getBoundingClientRect();
+      const at = { bubbles: true, button: 0, pointerId: 7, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+      card.dispatchEvent(new PointerEvent('pointerdown', at));
+      card.dispatchEvent(new PointerEvent('pointerup', at));
+    })()`);
+    const sheet = await waitFor(`拆开「${title}」：看到标题与几条变化`, () => board.eval(`(() => {
+      const paper = document.querySelector('#letterSheet .letter-sheet');
+      if (!paper || document.getElementById('letterSheet').dataset.state !== 'open') return null; // 三拍走完才算拆开
+      const box = paper.getBoundingClientRect();
+      return { title: paper.querySelector('.letter-title').textContent, changes: paper.querySelectorAll('.letter-changes li').length,
+        sign: paper.querySelector('.letter-sign').textContent, width: box.width, inside: box.left >= 0 && box.right <= innerWidth,
+        tear: !!paper.querySelector('[aria-label*="撕"], .tear') };
+    })()`), 8000);
+    assert.equal(sheet.title, title);
+    assert.equal(sheet.changes, 3);
+    assert.equal(sheet.sign, '—— 豆豆熊');
+    assert.ok(sheet.inside && sheet.width > 200, '信纸摊开在窗口里');
+    assert.equal(sheet.tear, false, '来信不能撕');
+    if (index === 0) await shot(board, 'letters-2-open.png');
+    await board.eval("document.getElementById('letterSheet').click()");
+    await waitFor('点一下，信折回塞回那一摞', () => board.eval("document.getElementById('letterSheet').hidden && !document.getElementById('letterStack').hidden"), 8000);
+    await sleep(400);
+  }
+  await waitFor('都读过：封蜡消失', () => board.eval("!document.getElementById('letters').classList.contains('has-unread')"));
+  const reads = JSON.parse(await readFile(join(profile, 'letters-read.json'), 'utf8'));
+  assert.equal(reads.read.length, 2, '读过只记在本机 userData');
+  await board.eval("document.getElementById('letters').click()");
+  await waitFor('再点信封，这一摞收起', () => board.eval("document.getElementById('letterStack').hidden && document.getElementById('letterVeil').hidden"));
+  console.log('PASS 来信：封蜡、一摞、翻页、拆开看到标题与变化、放回后封蜡消失、读过记在本机');
+}
+
+async function shot(page, name) {
+  const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+  const file = join(root, name);
+  await writeFile(file, Buffer.from(data, 'base64'));
+  console.log(`截图 ${file}`);
+}
+
 async function verifyTown(app, board) {
   await waitFor('登录后回到同一个小镇窗口', async () => {
     return (await noteState(board))?.editable
@@ -635,6 +721,7 @@ async function verifyTown(app, board) {
   assert.ok(labels.every(label => !['便利贴（正式文字版）', '便利贴体验（M1）', '日记工作区'].includes(label)));
   assert.ok(await app.pet.eval("document.body.classList.contains('town-pet') && !document.getElementById('pet').hasAttribute('title')"));
   console.log('PASS 桌宠唯一入口打开小镇，登录后回到原小镇窗口');
+  await verifyLetters(app, board);
   const displays = await app.main.eval('globalThis.seg1.displayCount()');
   for (const [currentScale, nextScale] of [[75, 50], [50, 100], [100, 75]]) {
     for (let display = 0; display < displays; display++) {

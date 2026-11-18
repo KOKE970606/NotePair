@@ -1351,6 +1351,16 @@ function createNotesDesktop({
     } catch { return null; }
   }
 
+  /** 来信：所有人共用的一组，只读已寄出的（检核主机还带草稿）。没登录或没连上时给 null。 */
+  async function letters() {
+    const owner = user?.id;
+    if (!owner || needsLogin) return null;
+    try {
+      const result = await request('GET', '/api/letters');
+      return user?.id === owner && result.status === 200 && Array.isArray(result.data?.letters) ? result.data.letters : null;
+    } catch { return null; }
+  }
+
   async function readReview(date, run = false) {
     const owner = user?.id;
     // 只有他自己点了才整理：今天整理到现在，过去的日子再理一次。
@@ -1763,6 +1773,7 @@ function createNotesDesktop({
     clearIdentity,
     switchDate,
     readReview,
+    letters,
     dayMeta,
     monthSummary,
     memory,

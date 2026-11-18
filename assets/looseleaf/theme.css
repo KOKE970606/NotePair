@@ -523,14 +523,19 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
 
 /* ---- 顶部：换成和文具同一种手绘物件，只改样子 ---- */
 .bar-icon { display: none; }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory) {
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #openMemory) {
   width: 34px; height: 30px; padding: 0; border: 0; background: none; box-shadow: none;
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
 }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory):hover { background: none; transform: translateY(-2px) rotate(-4deg); }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory) svg { display: block; width: 100%; height: 100%; }
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #openMemory):hover { background: none; transform: translateY(-2px) rotate(-4deg); }
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #openMemory) svg { display: block; width: 100%; height: 100%; }
 body.town[data-looseleaf="board"] .bar .bar-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openMemory)[hidden] { display: none; }
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #openMemory)[hidden] { display: none; }
+/* 来信：按下缩一下；有没读过的信时封口上一枚小红封蜡，都读过是素信封。 */
+body.town[data-looseleaf="board"] .bar #letters:active { transform: scale(.92); }
+body.town[data-looseleaf="board"] .bar #letters .bar-seal { display: none; }
+body.town[data-looseleaf="board"] .bar #letters.has-unread .bar-seal { display: inline; }
+@media (prefers-reduced-motion: reduce) { body.town[data-looseleaf="board"] .bar #letters { transition: none; } }
 
 /* ---- 相片：拍立得的质感，和新放进来时的吐出与显影 ---- */
 [data-looseleaf="board"] .photo-card-face.has-frame { filter: drop-shadow(0 3px 5px rgb(var(--ll-shade) / .2)); }

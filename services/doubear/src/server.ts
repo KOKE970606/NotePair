@@ -12,6 +12,7 @@ import { NoteMemory } from './note-memory.ts';
 import { NoteReview } from './note-review.ts';
 import { createModelRuntime } from './model.ts';
 import { createAdmin } from './admin.ts';
+import { LetterStore } from './letters.ts';
 import {
   clearedUserCookie,
   login,
@@ -42,14 +43,18 @@ const host = process.env.DOUBEAR_HOST || '0.0.0.0';
 const log = new EventLog(root);
 const db = new DouBearStore(root);
 const model = createModelRuntime({ root, settingsRoot: process.env.DOUBEAR_MODEL_SETTINGS_ROOT || undefined });
-const admin = createAdmin({ root });
+const timezone = process.env.DOUBEAR_TIMEZONE || 'Asia/Singapore';
+// 来信：所有用户共用一组。检核主机（scripts/check.ps1）设 DOUBEAR_LETTER_DRAFTS=1，读接口才带上草稿；正式主机永远只给已寄出的。
+const letters = new LetterStore(db.db, { timezone });
+const letterDrafts = process.env.DOUBEAR_LETTER_DRAFTS === '1';
+const admin = createAdmin({ root, letters });
 // 便利贴：日界按明确的 IANA 时区（首版 Asia/Singapore，可用环境变量改），不跟随主机本地时区。
 const noteStore = new NoteStore(db.db, db.noteAssetsDir);
 const noteReview = new NoteReview(db.db, noteStore, model.summarize, model.isConfigured);
 const notes = createNotesApi({
   store: noteStore,
   log,
-  timezone: process.env.DOUBEAR_TIMEZONE || 'Asia/Singapore',
+  timezone,
   readReview: (user, date) => noteReview.read(user, date),
   readPreview: (user, date) => noteReview.readPreview(user, date),
   runPreview: (user, date, today) => noteReview.preview(user, date, today),
@@ -196,6 +201,9 @@ const server = createServer(async (req, res) => {
     if (p.startsWith('/api/')) {
       const user = currentUser(req);
       if (!user) return json(res, 401, { error: '请先登录', needLogin: true });
+      if (p === '/api/letters' && req.method === 'GET') {
+        return json(res, 200, { letters: letters.forReader({ drafts: letterDrafts }) });
+      }
       if (p.startsWith('/api/notes/')) {
         const body = req.method === 'POST' ? await readBody(req, NOTE_ASSET_ENCODED_MAX + 1_000_000) : {};
         const r = await notes.handle({ method: req.method ?? 'GET', path: p, query: url.searchParams, body, user });

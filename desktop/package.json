@@ -49,7 +49,9 @@
                                 "note-editor/**",
                                 "photo-card.js",
                                 "sticky-notes-adapter.cjs",
-                                "notes-m2.cjs"
+                                "notes-m2.cjs",
+                                "letter-reads.cjs",
+                                "letter-stack.js"
                             ],
                   "extraResources":  [
                                          {

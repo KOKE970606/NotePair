@@ -48,6 +48,8 @@ Write-Host '== 用开发中的代码起检核主机' -ForegroundColor Cyan
 $env:DOUBEAR_ROOT = $checkRoot
 $env:DOUBEAR_WEB_PORT = "$port"
 $env:DOUBEAR_HOST = '127.0.0.1'
+# 检核主机读来信时带上草稿（信封上贴「草稿」小胶带）；正式主机不设这个，永远只给已寄出的。
+$env:DOUBEAR_LETTER_DRAFTS = '1'
 $hostProc = Start-Process -FilePath $node -ArgumentList 'src/server.ts' -WorkingDirectory (Join-Path $repo 'services\doubear') -NoNewWindow -PassThru
 try {
   $up = $false
@@ -61,12 +63,17 @@ try {
   Write-Host '== 打开检核版豆豆熊' -ForegroundColor Cyan
   Write-Host '  小镇窗口右下角有一行红字「检核版」。这里写的东西只进副本，关掉就丢。'
   Write-Host '  第一次检核要用平时的账号登录一次，之后会记住。'
-  Write-Host '  试完从小熊或托盘退出豆豆熊，检核主机会跟着停。'
+  Write-Host "  写信、改信：浏览器打开 http://127.0.0.1:$port/admin （管理密码和正在用的一样）。草稿在检核版里也看得到。"
+  Write-Host '  退出豆豆熊以后，管理页还开着；在这个黑窗口按回车，检核才结束。'
   $env:DOUBEAR_SERVER_URL = "http://127.0.0.1:$port"
   $env:DOUBEAR_TEST_USER_DATA = $profileDir
   $env:DOUBEAR_CHECK = '1'
   $app = Start-Process -FilePath $electron -ArgumentList "`"$(Join-Path $repo 'desktop')`"" -PassThru
   $app.WaitForExit()
+  # 豆豆熊关了，管理页还要能接着检核：等这里按回车，再停检核主机。
+  Write-Host ''
+  Write-Host "检核版豆豆熊已关。管理页 http://127.0.0.1:$port/admin 还开着，可以接着看。" -ForegroundColor Cyan
+  if (-not $hostProc.HasExited) { [void](Read-Host '看完了在这里按回车，结束检核') }
 } finally {
   if (-not $hostProc.HasExited) { Stop-Process -Id $hostProc.Id -Force -ErrorAction SilentlyContinue }
 }

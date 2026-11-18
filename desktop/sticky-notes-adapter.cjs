@@ -342,6 +342,7 @@ function createStickyNotesAdapter({ notes }) {
     holdDay: (key, active) => notes.holdDay?.(key, active),
     restore,
     readReview: (date, run) => notes.readReview(date, run),
+    letters: () => notes.letters?.() ?? null,
     dayMeta: (date, patch) => notes.dayMeta(date, patch),
     monthSummary: month => notes.monthSummary(month),
     memory: (action, data) => notes.memory(action, data),
