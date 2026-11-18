@@ -64,13 +64,11 @@ async function call(base: string, cookie: string | null, method: string, path: s
 const noteId = (suffix: string) => `note-test-${suffix}`;
 const opId = (suffix: string) => `op-test-${suffix}`;
 
-test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、用户隔离、旧日记兼容', async () => {
+test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、用户隔离', async () => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-notes-http-'));
-  // 先造一份“旧库”：用旧版本的存储层写一天日记和一张图片行，再让新服务打开。
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
 
-  // 旧库通过一次服务启动生成（同一套 store），随后注入旧数据再重启。
   const child = spawn(process.execPath, ['src/server.ts'], {
     cwd: SERVICE,
     env: {
@@ -89,11 +87,10 @@ test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、�
     const alice = await register(base, 'alice');
     const bob = await register(base, 'bob');
 
-    // 旧日记仍能通过旧接口读写。
-    const dayRes = await call(base, alice, 'POST', '/api/day', { date: '2026-10-20', text: '旧日记正文\n☑ 一项', marks: null });
-    assert.equal(dayRes.status, 200);
-    const oldDay = await call(base, alice, 'GET', '/api/day?date=2026-10-20');
-    assert.equal(oldDay.data.draft, '旧日记正文\n☑ 一项');
+    const loginPage = await fetch(base);
+    assert.equal(loginPage.status, 200);
+    assert.match(await loginPage.text(), /id="authForm"/);
+    assert.equal((await call(base, alice, 'GET', '/api/day')).status, 404);
 
     // ---- 未登录 ----
     assert.equal((await call(base, null, 'GET', '/api/notes/status')).status, 401);
@@ -295,14 +292,6 @@ test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、�
     );
     assert.equal((await call(base, alice, 'GET', '/api/notes/revision?noteId=../evil&rev=1')).status, 400);
 
-    // ---- 旧日记仍然是旧日记，不被拆成贴 ----
-    const oldDayAgain = await call(base, alice, 'GET', '/api/day?date=2026-10-20');
-    assert.equal(oldDayAgain.data.draft, '旧日记正文\n☑ 一项');
-    const oldAsNotes = await call(base, alice, 'GET', '/api/notes/day?date=2026-10-20');
-    assert.equal(oldAsNotes.data.notes.length, 0);
-    const oldHistory = await call(base, alice, 'GET', '/api/history/text?date=2026-10-20');
-    assert.equal(oldHistory.status, 200);
-    assert.equal(oldHistory.data.text, '旧日记正文\n☑ 一项');
   } finally {
     child.kill();
     await new Promise((r) => child.once('exit', r));

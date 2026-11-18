@@ -10,7 +10,7 @@ import {
 } from './auth.ts';
 import { listModels, type FetchLike } from './gateway.ts';
 import { aggregateStats, failedCalls, readModelCalls } from './ledger.ts';
-import { loadPrompt, resetPrompt, savePrompt } from './prompt.ts';
+import { loadNoteReviewPrompt } from './prompt.ts';
 import {
   DAILY_SUMMARY,
   isConfigured,
@@ -49,7 +49,6 @@ export function createAdmin(opts: { root: string; fetchImpl?: FetchLike }) {
 
   function payload() {
     const s = loadSettings(root);
-    const prompt = loadPrompt(root);
     return {
       gateway: {
         provider: s.gateway.provider,
@@ -58,7 +57,7 @@ export function createAdmin(opts: { root: string; fetchImpl?: FetchLike }) {
         keyMasked: maskKey(s.gateway.apiKey),
       },
       model: { ...s.businesses[DAILY_SUMMARY] },
-      prompt: { text: prompt.text, source: prompt.source },
+      prompt: { text: loadNoteReviewPrompt(), source: 'repo' },
       configured: isConfigured(s),
     };
   }
@@ -157,18 +156,6 @@ export function createAdmin(opts: { root: string; fetchImpl?: FetchLike }) {
           maxTokens: body?.maxTokens,
           timeoutMs: body?.timeoutMs,
         });
-      } catch (e) {
-        sendJson(res, 400, { error: (e as Error).message });
-        return;
-      }
-      sendJson(res, 200, { ok: true, ...payload() });
-      return;
-    }
-
-    if (p === '/api/admin/prompt' && method === 'POST') {
-      try {
-        if (body?.reset) await resetPrompt(root);
-        else await savePrompt(root, String(body?.prompt ?? ''));
       } catch (e) {
         sendJson(res, 400, { error: (e as Error).message });
         return;

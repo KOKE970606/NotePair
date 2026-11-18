@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Summary, Summarizer } from './clockout.ts';
+import type { Summary, Summarizer } from './model.ts';
 import { NoteStore, noteView, parseNoteBody } from './notes.ts';
 
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
@@ -167,7 +167,7 @@ export class NoteReview {
     const draft = source.notes.filter(note => note.text).map(note => this.marked(user, note.noteId, note.text)).join('\n\n');
     const images = source.photos.map(photo => ({ date: photo.date, note: photo.note }));
     if (!draft && !images.some(image => image.note)) return { summary: '这一天留下了照片。', carry: '' };
-    try { return await this.summarize({ draft, date, images, layout: 'note-review', day: this.dayLine(user, date) }); }
+    try { return await this.summarize({ draft, date, images, day: this.dayLine(user, date) }); }
     catch { return null; }
   }
 

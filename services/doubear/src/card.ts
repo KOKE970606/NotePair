@@ -70,11 +70,6 @@ function points(value: unknown): CardPoint[] {
   return out;
 }
 
-/** 相纸只认库里读出来的；传进来的模型 images 一律忽略。 */
-export function cardImages(images: Array<{ labelDate?: string; labelText?: string }>): CardImage[] {
-  return images.map((x) => ({ date: x.labelDate ?? '', note: x.labelText ?? '' }));
-}
-
 /** 对比表：列 2–6 个且都有名字，每行单元格与列一一对应；不合规返回 null。 */
 function table(entry: any): CardTable | null {
   const columns = Array.isArray(entry?.columns) ? entry.columns.map((value: unknown) => text(value).slice(0, 120)) : [];
@@ -162,21 +157,4 @@ export function normalizeStructure(input: unknown, images: CardImage[]): CardStr
 
 export function carryFromStructure(s: CardStructure): string {
   return s.todos.join('；');
-}
-
-/** 开场里「嘱咐」用：昨天标签和更早知识点标签有重叠，最多带一条。 */
-export function overlappingEarlierPoint(
-  structures: Array<{ date: string; structure: CardStructure }>,
-  yesterdayTags: string[],
-  beforeDate: string,
-): { date: string; point: CardPoint } | null {
-  const tags = new Set(yesterdayTags.map((x) => x.trim()).filter(Boolean));
-  if (tags.size === 0) return null;
-  for (const item of structures) {
-    if (item.date >= beforeDate) continue;
-    for (const point of item.structure.points) {
-      if (point.tags.some((t) => tags.has(t))) return { date: item.date, point };
-    }
-  }
-  return null;
 }

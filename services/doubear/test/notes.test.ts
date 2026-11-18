@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { DouBearStore } from '../src/store.ts';
 import { NoteStore, dayKeyInZone, isValidDateKey, noteView } from '../src/notes.ts';
@@ -155,24 +156,35 @@ test('便利贴：按用户隔离，历史只列有内容的日子', async () =>
 test('便利贴：旧库增量补表，旧日记与图片数据不受影响', async () => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-notes-legacy-'));
   try {
-    const first = new DouBearStore(root);
-    first.ensureDay('u-old', '2026-10-20');
-    first.setDraft('u-old', '2026-10-20', '旧日记正文\n☑ 一项');
-    first.close();
-
-    const again = new DouBearStore(root);
+    const data = join(root, 'data');
+    await mkdir(join(data, 'assets'), { recursive: true });
+    const image = join(data, 'assets', 'legacy.png');
+    await writeFile(image, '原有图片文件');
+    const file = join(data, 'doubear.sqlite');
+    const legacy = new DatabaseSync(file);
     try {
-      // 旧行仍在。
-      assert.equal(again.getDay('u-old', '2026-10-20')!.draft, '旧日记正文\n☑ 一项');
-      // 新表可用，且不影响旧表。
-      const notes = new NoteStore(again.db);
+      legacy.exec(`
+        CREATE TABLE days (user_id TEXT, date TEXT, draft TEXT);
+        CREATE TABLE images (user_id TEXT, date TEXT, asset TEXT);
+        INSERT INTO days VALUES ('u-old', '2026-10-20', '旧日记正文');
+        INSERT INTO images VALUES ('u-old', '2026-10-20', 'legacy.png');
+      `);
+    } finally {
+      legacy.close();
+    }
+
+    const current = new DouBearStore(root);
+    try {
+      const notes = new NoteStore(current.db);
       notes.create('u-old', base());
-      assert.equal(again.getDay('u-old', '2026-10-20')!.draft, '旧日记正文\n☑ 一项');
+      assert.equal(current.db.prepare('SELECT draft FROM days').get()?.draft, '旧日记正文');
+      assert.equal(current.db.prepare('SELECT asset FROM images').get()?.asset, 'legacy.png');
+      assert.equal(await readFile(image, 'utf8'), '原有图片文件');
       assert.equal(notes.listByDate('u-old', '2026-11-09').length, 1);
       // 旧日记不因新建表被拆成贴。
       assert.equal(notes.listByDate('u-old', '2026-10-20').length, 0);
     } finally {
-      again.close();
+      current.close();
     }
   } finally {
     await rm(root, { recursive: true, force: true });

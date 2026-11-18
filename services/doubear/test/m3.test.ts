@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createModelRuntime, parseSummary } from '../src/model.ts';
+import { createModelRuntime } from '../src/model.ts';
 import {
   aggregateStats,
   appendModelCall,
@@ -16,18 +16,9 @@ import {
   readModelCalls,
 } from '../src/ledger.ts';
 import { isConfigured, loadSettings, maskKey, saveDailySummary, saveGateway } from '../src/settings.ts';
-import {
-  DEFAULT_PROMPT_PATH,
-  LEGACY_DEFAULT_PROMPT,
-  loadPrompt,
-  promptOverridePath,
-  resetPrompt,
-  savePrompt,
-} from '../src/prompt.ts';
 import { isPasswordSet, passwordPath, setPassword, verifyPassword } from '../src/auth.ts';
 import { createAdmin } from '../src/admin.ts';
-import { Clockout } from '../src/clockout.ts';
-import { EventLog } from '../src/events.ts';
+import { loadNoteReviewPrompt } from '../src/prompt.ts';
 
 // 测试里的密钥和密码都临时生成，不写死明文
 const KEY = `sk-test-${randomBytes(8).toString('hex')}`;
@@ -58,20 +49,6 @@ function fakeFetch(handler: (url: string, init: any) => Promise<Response>) {
 
 /* ---------------- 解析 ---------------- */
 
-test('parse: 只认两段 JSON，两段都空算失败', () => {
-  assert.deepEqual(parseSummary('{"summary":"今天写了日记。","carry":"明天再写。"}'), {
-    summary: '今天写了日记。',
-    carry: '明天再写。',
-  });
-  assert.deepEqual(parseSummary('```json\n{"summary":"甲","carry":"乙"}\n```'), { summary: '甲', carry: '乙' });
-  assert.deepEqual(parseSummary('好的：{"summary":"甲","carry":""}'), { summary: '甲', carry: '' });
-  assert.equal(parseSummary('{"summary":"","carry":""}'), null);
-  assert.equal(parseSummary('不是 JSON'), null);
-  assert.equal(parseSummary(''), null);
-});
-
-/* ---------------- 没配好：不调用、不记账 ---------------- */
-
 test('model: 没配好时不调用接口、不记账', async () => {
   const root = await tempRoot();
   try {
@@ -95,7 +72,7 @@ test('model: 没配好时不调用接口、不记账', async () => {
 
 /* ---------------- 模拟档：只从原稿摘 ---------------- */
 
-test('model: 模拟档写出两段并记一条成功', async () => {
+test('model: 模拟档写出纪要并记一条成功', async () => {
   const root = await tempRoot();
   try {
     await saveGateway(root, { provider: 'mock' });
@@ -105,7 +82,7 @@ test('model: 模拟档写出两段并记一条成功', async () => {
     const draft = '今天整理了面包店。\n明天把照片补进日记。';
     const out = await runtime.summarize({ draft, date: '2026-10-19' });
     assert.ok(out);
-    assert.match(out!.summary, /面包店/);
+    assert.match(out!.structure!.topics![0].items[0].text, /面包店/);
     assert.match(out!.carry, /明天/);
     assert.ok(out!.structure);
     assert.ok(out!.structure!.sections.length > 0);
@@ -135,7 +112,7 @@ test('model: 兼容接口成功，账本有 token 且没有密钥', async () => 
       assert.equal(init.headers.Authorization, `Bearer ${KEY}`);
       const body = JSON.parse(init.body);
       assert.equal(body.model, 'chat-1');
-      assert.equal(body.max_tokens, 500);
+      assert.equal(body.max_tokens, 3000);
       assert.equal(body.temperature, 0.2);
       assert.ok(body.messages[0].content.includes('今天写了日记'));
       return jsonResponse({
@@ -195,7 +172,7 @@ test('model: 接口报错时记失败，原稿不动', async () => {
   }
 });
 
-test('model: 空内容、解析不出两段都算失败', async () => {
+test('model: 空内容、解析不出纪要都算失败', async () => {
   const root = await tempRoot();
   try {
     await saveGateway(root, { provider: 'compatible', baseUrl: 'http://fake.local/v1', apiKey: KEY });
@@ -239,68 +216,6 @@ test('settings: 只填模型名不算配好；模拟要显式选', async () => {
 });
 
 /* ---------------- 提示词：改稿在数据根，默认稿不动 ---------------- */
-
-test('prompt: 数据根改稿优先，仓库默认稿不被改', async () => {
-  const root = await tempRoot();
-  try {
-    const before = await readFile(DEFAULT_PROMPT_PATH, 'utf8');
-    await saveGateway(root, { provider: 'compatible', baseUrl: 'http://fake.local/v1', apiKey: KEY });
-    await saveDailySummary(root, { model: 'chat-1' });
-    await savePrompt(root, 'OVERRIDE 只写总结：{{draft}}');
-
-    const bodies: string[] = [];
-    const fetchImpl = fakeFetch(async (_url, init) => {
-      bodies.push(JSON.parse(init.body).messages[0].content);
-      return jsonResponse({ choices: [{ message: { content: '{"summary":"甲","carry":""}' } }], usage: {} });
-    });
-    const runtime = createModelRuntime({ root, fetchImpl });
-    await runtime.summarize({ draft: '今天的原稿。', date: '2026-10-19' });
-    assert.ok(bodies[0].includes('OVERRIDE'));
-    assert.ok(bodies[0].includes('今天的原稿。'));
-    assert.equal(await readFile(DEFAULT_PROMPT_PATH, 'utf8'), before);
-
-    await resetPrompt(root);
-    assert.equal(loadPrompt(root).source, 'repo');
-    await runtime.summarize({ draft: '今天的原稿。', date: '2026-10-19' });
-    assert.ok(bodies[1].includes('豆豆小镇的日记助手'));
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('prompt: 新版默认稿不覆盖改稿，旧版默认稿升级后改用仓库新版', async () => {
-  const root = await tempRoot();
-  try {
-    const repoDefault = loadPrompt(root);
-    assert.equal(repoDefault.source, 'repo');
-    assert.match(repoDefault.text, /日记卡/);
-    assert.match(repoDefault.text, /明确形成的结论或决定/);
-    assert.match(repoDefault.text, /不要把猜测写成结论或决定/);
-    assert.equal(repoDefault.text.includes('"images"'), false);
-
-    // 用户改稿原样保留，不因为仓库默认稿升级而被替换。
-    const custom = '我的改稿：只写总结。\n{{draft}}';
-    await savePrompt(root, custom);
-    assert.deepEqual(loadPrompt(root), { text: custom, source: 'root' });
-    assert.equal((await readFile(promptOverridePath(root), 'utf8')), custom);
-
-    // 只有仍是“旧版默认稿”原样时才迁移；这是升级兼容，不是覆盖用户改稿。
-    await mkdir(join(root, 'config'), { recursive: true });
-    await writeFile(promptOverridePath(root), LEGACY_DEFAULT_PROMPT, 'utf8');
-    const upgraded = loadPrompt(root);
-    assert.equal(upgraded.source, 'repo');
-    assert.match(upgraded.text, /日记卡/);
-
-    // 恢复默认后，数据根改稿删除，仓库默认稿不变。
-    await resetPrompt(root);
-    assert.equal(existsSync(promptOverridePath(root)), false);
-    assert.equal(loadPrompt(root).source, 'repo');
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-
 
 test('auth: 数据根只存盐和哈希，旧密码失效', async () => {
   const root = await tempRoot();
@@ -429,9 +344,8 @@ test('admin: 设密码、登录、设置打码、错误与统计、退出', asyn
       assert.equal(r.data.items[0].promptTokens, 10);
       assert.equal(r.data.items[0].completionTokens, 20);
 
-      r = await call('/api/admin/prompt', { prompt: '改稿 {{draft}}' }, 'POST');
-      assert.equal(r.data.prompt.source, 'root');
-      assert.match(r.data.prompt.text, /改稿/);
+      r = await call('/api/admin/settings');
+      assert.deepEqual(r.data.prompt, { source: 'repo', text: loadNoteReviewPrompt() });
 
       r = await call('/api/admin/logout', {}, 'POST');
       assert.equal(r.status, 200);
@@ -457,117 +371,6 @@ test('admin: 设密码、登录、设置打码、错误与统计、退出', asyn
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-/* ---------------- 下班链路：没配好待完成；配好一张卡，再下班更新 ---------------- */
-
-function fakeDay(draft: string) {
-  const s = {
-    phase: 'working',
-    draft,
-    cards: 0,
-    created: 0,
-    updated: 0,
-    last: null as null | { summary: string; carry: string },
-  };
-  return {
-    s,
-    async ensureDay() {
-      return { id: 'doc-1', phase: s.phase as any, date: '2026-10-19' };
-    },
-    async readDraft() {
-      return { id: 'draft-1', markdown: s.draft };
-    },
-    async cardImages() {
-      return [];
-    },
-    async setPhase(_id: string, phase: string) {
-      s.phase = phase;
-    },
-    async countCards() {
-      return s.cards;
-    },
-    async ensureCard(_id: string, parts: { summary: string; carry: string }) {
-      s.last = parts;
-      if (s.cards === 0) {
-        s.cards = 1;
-        s.created += 1;
-        return { created: true, headingId: 'h-1' };
-      }
-      s.updated += 1;
-      return { created: false, headingId: 'h-1' };
-    },
-    async getAttrsSafe() {
-      return { 'custom-doubear-card-version': String(1 + s.updated) };
-    },
-  };
-}
-
-test('clockout: 总结失败时保留原稿、停在待完成、不伪装成功卡', async () => {
-  const root = await tempRoot();
-  try {
-    const log = new EventLog(root);
-    const day = fakeDay('今天写了一段。\n明天继续。');
-    const clockout = new Clockout(day as any, log, async () => {
-      throw new Error('模型挂了');
-    });
-    const r = await clockout.clockOut(new Date(2026, 9, 19, 12));
-    assert.equal(r.status, 'pending');
-    assert.match(String(r.reason), /模型挂了/);
-    assert.equal(day.s.phase, 'clockout_pending');
-    assert.equal(day.s.draft, '今天写了一段。\n明天继续。');
-    assert.equal(day.s.cards, 0);
-    assert.equal(day.s.created, 0);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('clockout: 没配好待完成；配好后一张卡，再下班更新', async () => {
-  const root = await tempRoot();
-  try {
-    const log = new EventLog(root);
-
-    // 没配好
-    {
-      const runtime = createModelRuntime({ root, fetchImpl: async () => jsonResponse({}) });
-      const day = fakeDay('今天整理了面包店。\n明天把照片补进日记。');
-      const clockout = new Clockout(day as any, log, runtime.summarize);
-      const r = await clockout.clockOut(new Date(2026, 9, 19, 12));
-      assert.equal(r.status, 'pending');
-      assert.equal(day.s.cards, 0);
-      assert.equal(day.s.created, 0);
-      assert.equal(existsSync(join(root, 'model-calls')), false);
-    }
-
-    // 配好（模拟）
-    await saveGateway(root, { provider: 'mock' });
-    await saveDailySummary(root, { model: 'mock-1' });
-    const runtime = createModelRuntime({ root });
-    const day = fakeDay('今天整理了面包店。\n明天把照片补进日记。');
-    const clockout = new Clockout(day as any, log, runtime.summarize);
-
-    const first = await clockout.clockOut(new Date(2026, 9, 19, 12));
-    assert.equal(first.status, 'done');
-    assert.equal(first.created, true);
-    assert.equal(day.s.cards, 1);
-    assert.match(day.s.last!.summary, /面包店/);
-    assert.match(day.s.last!.carry, /明天/);
-
-    const second = await clockout.clockOut(new Date(2026, 9, 19, 13));
-    assert.equal(second.status, 'done');
-    assert.equal(second.created, false);
-    assert.equal(day.s.cards, 1);
-    assert.equal(day.s.updated, 1);
-
-    const calls = await readModelCalls(root);
-    assert.equal(calls.length, 2);
-    assert.ok(calls.every((c) => c.ok));
-    assert.equal(aggregateStats(calls)[0].count, 2);
-    assert.equal(failedCalls(calls).length, 0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

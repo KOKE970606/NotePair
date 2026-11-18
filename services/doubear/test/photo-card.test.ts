@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardBox, captionText } from '../web/photo-card.js';
+import { cardBox, captionText } from '../../../desktop/photo-card.js';
 
 test('941×1672 竖图初始照片区按原比例，上限 248×390，不按原图像素铺开', () => {
   const b = cardBox({ frame: 'daisy', size: 100 }, 632, 941 / 1672);

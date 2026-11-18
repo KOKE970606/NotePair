@@ -75,13 +75,8 @@
 
         <section class="card">
           <h2>提示词</h2>
-          <p class="hint">现在用的是<span id="promptSource"></span>。改完只写到数据根，仓库里的默认稿不动。数据根里已有改稿时，升级不会自动替换；想采用新版默认稿，请点“恢复仓库默认稿”。</p>
-          <textarea id="prompt" rows="12" spellcheck="false"></textarea>
-          <div class="row">
-            <button id="promptSave" type="button">保存提示词</button>
-            <button id="promptReset" type="button" class="ghost">恢复仓库默认稿</button>
-            <span class="msg" id="promptMsg"></span>
-          </div>
+          <p class="hint">每日整理使用随主机版本发布的纪要提示词。</p>
+          <textarea id="prompt" rows="12" spellcheck="false" readonly aria-label="每日整理提示词"></textarea>
         </section>
 
         <section class="card">

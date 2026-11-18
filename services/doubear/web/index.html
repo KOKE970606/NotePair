@@ -3,19 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>豆豆小镇 · 今天</title>
+    <title>豆豆小镇</title>
     <link rel="preload" href="/assets/fonts/LXGWWenKaiLite-Regular.ttf" as="font" type="font/ttf" crossorigin />
-    <link rel="stylesheet" href="/web/page.css?v=45" />
+    <link rel="stylesheet" href="/web/page.css?v=46" />
     <link rel="stylesheet" href="/assets/looseleaf/theme.css" />
   </head>
   <body data-looseleaf="town" data-state="loading">
-    <!-- 整页一条竖栏：小镇在上，纸页在下；窗口更大时四周留白 -->
-    <div id="stage">
-    <!-- 没登录：纸页只放注册和登录；登录后才是小镇与纸页 -->
+    <main id="stage">
     <div id="auth" hidden>
       <div class="auth__card">
         <h1 class="auth__title">豆豆小镇</h1>
-        <p class="auth__hint" id="authHint">先登录，再写今天的日记</p>
+        <p class="auth__hint" id="authHint">登录后回到小镇</p>
         <div class="auth__tabs">
           <button type="button" id="authLoginTab" class="is-on">登录</button>
           <button type="button" id="authRegisterTab">注册</button>
@@ -24,170 +22,12 @@
           <label>名字<input id="authName" type="text" maxlength="24" autocomplete="username" required /></label>
           <label>密码<input id="authPw" type="password" minlength="4" autocomplete="current-password" required /></label>
           <button type="submit" id="authSubmit">登录</button>
-          <p class="auth__msg" id="authMsg"></p>
+          <p class="auth__msg" id="authMsg" role="status"></p>
         </form>
       </div>
     </div>
-
-    <!-- 小镇：两张底图淡入淡出；熊是独立透明层；仓库门就是仓库那块热区 -->
-    <header id="town">
-      <img class="town__img" id="townClosed" src="/assets/art/town-v1/town-closed.png" alt="" draggable="false" />
-      <img class="town__img town__img--open" id="townOpen" src="/assets/art/town-v1/town-barn-open.png" alt="" draggable="false" />
-      <img class="bear" id="bear" src="/assets/art/town-v1/bear-start.png" alt="" draggable="false" />
-      <button class="barn" id="barn" type="button" aria-label="仓库，查看历史"></button>
-      <button class="clockout" id="clockout" type="button" aria-label="下班" hidden>
-        <img src="/assets/art/town-v1/clockout-sign.png" alt="下班" draggable="false" />
-      </button>
-      <div class="scene" id="scene" role="status" aria-live="polite" hidden>
-        <div class="scene__actor"><div class="scene__sprite"><img class="scene__bear" src="/assets/art/town-v1/bear-pencil.png" alt="" draggable="false" /></div></div>
-        <p class="scene__text">把今天的记录理一理…</p>
-      </div>
-    </header>
-
-    <!-- 小镇上方固定日历入口：不跟随纸页滚动；排除窗口拖动热区 -->
-    <button class="calendar-entry" id="calendarEntry" type="button" aria-label="打开归档日历" title="归档日历" aria-haspopup="dialog" aria-expanded="false" hidden>
-      <img
-        class="calendar-entry__art"
-        src="/assets/art/calendar-v1/calendar-entry-small-1x.png"
-        srcset="/assets/art/calendar-v1/calendar-entry-small-1x.png 1x, /assets/art/calendar-v1/calendar-entry-small-2x.png 2x, /assets/art/calendar-v1/calendar-entry-small-3x.png 3x"
-        width="60"
-        height="48"
-        alt=""
-        aria-hidden="true"
-        draggable="false"
-      />
-    </button>
-
-    <!-- 退出：与日历入口同一套做法——小镇之后的独立按钮，自己声明 no-drag -->
-    <button class="user-exit" id="userExit" type="button" aria-label="退出登录" title="退出登录" hidden>
-      <span class="user-exit__name" id="whoName"></span>
-      <span class="user-exit__label">退出</span>
-    </button>
-
-    <!-- 纸页：唯一滚动区 -->
-    <main id="paper">
-      <div id="sheet">
-        <div class="date" id="date">&nbsp;</div>
-
-        <!-- A 未上班：一枚可点的贴纸 -->
-        <button class="sticker" id="startSticker" type="button" hidden>
-          <img class="sticker__art" src="/assets/art/town-v1/bear-start.png" alt="" draggable="false" />
-          <span class="sticker__text">一起上班吧</span>
-        </button>
-
-        <!-- B / E 上班中：正文（可编辑；图在正文外绝对定位，只按外沿高度把字挤到上下） -->
-        <div
-          id="draft"
-          class="draft"
-          contenteditable="true"
-          spellcheck="false"
-          role="textbox"
-          aria-multiline="true"
-          aria-label="今天的正文"
-          data-placeholder="今天想做："
-          hidden
-        ></div>
-        <!-- 图片不进正文。这一层盖在纸上，拖的是图，不是字。 -->
-        <div id="photos" hidden></div>
-
-        <!-- D 已下班 -->
-        <section class="rest" id="rest" hidden>          <img class="rest__bear" src="/assets/art/town-v1/bear-rest.png" alt="" draggable="false" />
-          <p class="rest__hint">休息吧，明天再活力满满地上班</p>
-          <p class="rest__count" id="countdown">距离明天 00:00:00</p>
-          <p class="rest__pending" id="pendingNote" hidden>总结待完成，明天再看</p>
-          <button class="rest__ot" id="overtime" type="button" hidden>加班</button>
-        </section>
-      </div>
     </main>
-
-    <div id="status" role="status" aria-live="polite"></div>
-    <div id="dropHint" hidden>松手，图片放进纸页</div>
-    </div>
-
-    <!-- 归档日历本：白底、书脊、七列日期、右侧 1–12 月签；无 X，点本子外关闭 -->
-    <div class="calendar" id="calendar" hidden>
-      <section class="calendar-book" id="calendarBook" role="dialog" aria-modal="true" aria-label="归档日历" tabindex="-1">
-        <span class="calendar-book__spine" aria-hidden="true"></span>
-        <div class="calendar-spread" id="calendarSpread">
-          <div class="calendar-month">
-            <div class="calendar-year">
-              <button class="calendar-year__btn" id="calendarPrevYear" type="button" aria-label="上一年">‹</button>
-              <span class="calendar-year__num" id="calendarYear">2026</span>
-              <button class="calendar-year__btn" id="calendarNextYear" type="button" aria-label="下一年">›</button>
-            </div>
-            <div class="calendar-digits" id="calendarDigits" aria-hidden="true"></div>
-            <p class="calendar-month__name">
-              <span id="calendarMonthName">十月</span>
-              <span class="calendar-month__en" id="calendarMonthEn">October</span>
-            </p>
-            <p class="calendar-month__count" id="calendarCount"></p>
-            <p class="calendar-demo-badge" id="calendarDemoBadge" hidden>演示数据 · 不读写真实日记</p>
-          </div>
-          <div class="calendar-grid-wrap">
-            <div class="calendar-weekdays" id="calendarWeekdays"></div>
-            <div class="calendar-scroll" id="calendarScroll">
-              <div class="calendar-grid" id="calendarGrid"></div>
-              <p class="calendar-error" id="calendarError" hidden></p>
-            </div>
-          </div>
-          <nav class="calendar-tabs" id="calendarTabs" aria-label="月份"></nav>
-          <div class="calendar-footer">
-            <span class="calendar-hint">点外关闭 · Esc</span>
-            <span class="calendar-source" id="calendarSource">只读</span>
-            <button class="calendar-demo-toggle" id="calendarDemoToggle" type="button">演示数据</button>
-          </div>
-        </div>
-        <article class="calendar-card" id="calendarCard" hidden></article>
-      </section>
-    </div>
-
-    <!-- 相纸右键菜单：换框、胶带、下载原图，用完收起 -->
-    <div class="photo-menu" id="photoMenu" role="menu" aria-label="相纸操作" hidden>
-      <div class="photo-menu__row photo-menu__styles">
-        <button type="button" data-frame="sage-tape" role="menuitem" aria-label="鼠尾草胶带相纸"><img src="/assets/art/town-v1/frame-sage-tape.png" alt="" /></button>
-        <button type="button" data-frame="daisy" role="menuitem" aria-label="雏菊相纸"><img src="/assets/art/town-v1/frame-daisy.png" alt="" /></button>
-        <button type="button" data-frame="terracotta-tape" role="menuitem" aria-label="陶土胶带相纸"><img src="/assets/art/town-v1/frame-terracotta-tape.png" alt="" /></button>
-        <button type="button" data-frame="" role="menuitem"><span>无框</span></button>
-      </div>
-      <div class="photo-menu__row">
-        <button type="button" data-tape-layout="top" role="menuitem">上沿</button>
-        <button type="button" data-tape-layout="top-left" role="menuitem">左上角</button>
-        <button type="button" data-tape-layout="top-right" role="menuitem">右上角</button>
-        <button type="button" data-tape-layout="sides" role="menuitem">侧边</button>
-      </div>
-      <div class="photo-menu__row">
-        <button type="button" data-act="tape-count" role="menuitem">单条胶带</button>
-        <button type="button" data-act="download" role="menuitem">下载原图</button>
-      </div>
-    </div>
-
-    <!-- 原图大图：原始照片、不裁切、保持比例 -->
-    <div class="lightbox" id="lightbox" hidden>
-      <img class="lightbox__img" id="lightboxImg" alt="原图" draggable="false" />
-    </div>
-
-    <!-- 纸页右键：勾选 / 序号 / 要点 / 马克笔 / 标题 -->
-    <div class="line-menu" id="lineMenu" hidden role="menu">
-      <button type="button" data-act="check" role="menuitem">勾选</button>
-      <button type="button" data-act="ol" role="menuitem">序号</button>
-      <button type="button" data-act="ul" role="menuitem">要点</button>
-      <button type="button" data-act="hl" role="menuitem">马克笔</button>
-      <button type="button" data-act="unhl" role="menuitem">取消马克笔</button>
-      <button type="button" data-act="head" role="menuitem">设为标题</button>
-    </div>
-
-    <!-- 仓库 -->
-    <div class="history" id="history" hidden>
-      <div class="history__panel" role="dialog" aria-label="历史日记">
-        <div class="history__head">
-          <span>仓库 · 历史</span>
-          <button class="history__close" id="historyClose" type="button" aria-label="关掉">×</button>
-        </div>
-        <div class="history__body" id="historyBody"></div>
-      </div>
-    </div>
-
     <script src="/web/desktop-shell.js?v=1" type="module"></script>
-    <script src="/web/page.js?v=46" type="module"></script>
+    <script src="/web/page.js?v=47" type="module"></script>
   </body>
 </html>

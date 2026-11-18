@@ -3,12 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "DouBear 服务层：经思源接口保住当天原稿、一天一张「今日归档」、图片引用与位置往返。",
+  "description": "豆豆小镇服务：账号、便利贴、相纸与每日整理。",
   "engines": {
     "node": ">=22.6"
   },
   "scripts": {
-    "test": "node --test test/*.test.ts",
-    "cli": "node src/cli.ts"
+    "test": "node --test test/*.test.ts"
   }
 }

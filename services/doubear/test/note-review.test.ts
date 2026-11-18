@@ -89,8 +89,8 @@ test('今天的阶段整理等待同一份结果，复用快照，不写正式�
   const dayNote = 'today-manual-note';
   notes.create('alice', { opId: randomUUID(), noteId: dayNote, workDate: today, body: '先排查问题，再记录结论', formatVersion: 1, placement: {} });
   let calls = 0;
-  const review = new NoteReview(db, notes, async ({ draft, layout }) => {
-    assert.equal(layout, 'note-review');
+  const review = new NoteReview(db, notes, async ({ draft, date }) => {
+    assert.equal(date, today);
     calls++;
     return result(draft);
   }, () => true);
