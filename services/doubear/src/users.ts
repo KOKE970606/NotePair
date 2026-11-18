@@ -40,7 +40,7 @@ function issue(store: DouBearStore, user: UserRow): { user: SessionUser; token: 
   return { user: { id: user.id, name: user.name }, token };
 }
 
-/** 注册成功就直接登录；第一个注册的人接手换库前的日记。 */
+/** 注册成功就直接登录。 */
 export async function register(
   store: DouBearStore,
   name: unknown,

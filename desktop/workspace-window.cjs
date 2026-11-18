@@ -1,4 +1,4 @@
-// 信纸窗口的外壳。页面仍负责书写，主进程只处理窗口动作。
+// 主机网页窗口的外壳：现在只用来登录，页面负责登录表单，主进程只处理窗口动作。
 function workspaceOptions(preload, area) {
   return {
     width: Math.min(568, area.width),

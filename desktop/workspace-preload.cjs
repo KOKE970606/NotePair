@@ -1,22 +1,14 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-// 工作区页面用：更新前先把没保存的字落盘，成功才允许退出安装。
+// 主机网页窗口现在只用来登录：给页面一个拖动外壳和收起、最小化两个动作。
 contextBridge.exposeInMainWorld('doubearDesktop', {
   paperShell: true,
   hide: () => ipcRenderer.send('workspace:hide'),
   minimize: () => ipcRenderer.send('workspace:minimize'),
-  onBeforeUpdate(handler) {
-    ipcRenderer.on('update:before', async () => {
-      let ok = false;
-      try {
-        ok = (await handler()) === true;
-      } catch {
-        ok = false;
-      }
-      ipcRenderer.send('update:ready', ok);
-    });
-  },
 });
+
+// 登录页没有要保存的东西：更新前问一声，直接答「可以」，不让更新白等 10 秒。
+ipcRenderer.on('update:before', () => ipcRenderer.send('update:ready', true));
 
 window.addEventListener('DOMContentLoaded', () => {
   document.documentElement.classList.add('desktop-paper');

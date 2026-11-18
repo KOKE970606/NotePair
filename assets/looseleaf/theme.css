@@ -32,11 +32,9 @@ body[data-looseleaf] :is(button, input, select, textarea, [role="button"]):focus
   outline-offset: 2px;
 }
 
-/* Keep hit boxes and layout in the owning renderer. */
+/* 按钮的大小和位置留给各自的页面，这里只换字体和手画边角。 */
 body[data-looseleaf] :is(
-  .bar nav button, .empty button, #historyDates button,
-  .auth__tabs button, #authSubmit, .line-menu button, .photo-menu button,
-  .calendar-year__btn, .calendar-tab, .calendar-demo-toggle, .history__back,
+  .bar nav button, .auth__tabs button, #authSubmit, .line-menu button,
   .card button, .top button
 ) {
   font-family: var(--ll-ui-font);
@@ -44,7 +42,7 @@ body[data-looseleaf] :is(
 }
 
 body[data-looseleaf] :is(
-  .bar nav button, .empty button, .auth__tabs button, #authSubmit,
+  .bar nav button, .auth__tabs button, #authSubmit,
   .card button, .top button
 ) {
   background-image: var(--ll-pen-frame);
@@ -53,7 +51,7 @@ body[data-looseleaf] :is(
 }
 
 body[data-looseleaf] :is(
-  .bar .primary, .empty button, #authSubmit, .card button.primary, .top button.primary
+  .bar .primary, #authSubmit, .card button.primary, .top button.primary
 ) {
   color: var(--ll-ink);
   background-color: var(--ll-sticky-orange);
@@ -61,12 +59,12 @@ body[data-looseleaf] :is(
 }
 
 body[data-looseleaf] :is(
-  .bar .primary, .empty button, #authSubmit, .card button.primary, .top button.primary
+  .bar .primary, #authSubmit, .card button.primary, .top button.primary
 ):hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--ll-sticky-orange) 78%, var(--ll-hi));
 }
 
-body[data-looseleaf] :is(#historyPanel, .line-menu, .photo-menu, .history__panel, .calendar-card) {
+body[data-looseleaf] .line-menu {
   color: var(--ll-ink);
   background-color: var(--ll-slip);
   background-image: var(--ll-paper-grain);
@@ -88,13 +86,8 @@ body[data-looseleaf="board"]:not(.floating) {
   border-bottom-color: var(--ll-soft-edge);
 }
 
-[data-looseleaf="board"] .bar nav button:not(.primary):hover:not(:disabled),
-[data-looseleaf="board"] #historyDates button:hover {
+[data-looseleaf="board"] .bar nav button:not(.primary):hover:not(:disabled) {
   background-color: var(--ll-paper-shade);
-}
-
-[data-looseleaf="board"] :is(.brand span, .empty, .hint, .history-title) {
-  color: var(--ll-ink-soft);
 }
 
 [data-looseleaf="board"] .note {
@@ -148,8 +141,7 @@ body[data-looseleaf="board"]:not(.floating) {
   color: var(--ll-ink);
 }
 
-[data-looseleaf="board"] .note .draft mark.hl,
-[data-looseleaf="town"] .draft mark.hl {
+[data-looseleaf="board"] .note .draft mark.hl {
   background: color-mix(in srgb, var(--ll-hi) 54%, transparent);
 }
 
@@ -238,15 +230,6 @@ body[data-looseleaf] .draft p[data-check="1"] .marker--check::before {
   background-color: var(--ll-slip);
   border-color: var(--ll-edge);
   border-radius: var(--ll-pen-corners);
-}
-
-body[data-looseleaf] .calendar-book {
-  background-color: var(--ll-paper);
-  box-shadow: var(--ll-paper-shadow);
-}
-
-body[data-looseleaf] .calendar-day.is-archived:hover {
-  background-color: var(--ll-card);
 }
 
 body[data-looseleaf="admin"] {
@@ -370,8 +353,7 @@ body[data-looseleaf="admin"] {
 [data-looseleaf="board"] .note.is-tape.is-selected { outline: none; filter: drop-shadow(0 3px 4px rgb(var(--ll-shade) / .3)); }
 
 /* 马克笔：一笔荧光，两头不齐。空的标记不画。 */
-[data-looseleaf="board"] .note .draft mark.hl,
-[data-looseleaf="town"] .draft mark.hl {
+[data-looseleaf="board"] .note .draft mark.hl {
   padding: .08em .12em;
   border-radius: .8em .3em .7em .35em;
   background: linear-gradient(98deg,

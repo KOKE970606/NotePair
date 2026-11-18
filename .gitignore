@@ -10,8 +10,6 @@ config/
 *.secret
 .tmp/
 
-# 思源测试工作空间（若有人把 -Root 指到仓库里）
-/siyuan-workspace/
 
 # 桌面程序：依赖、构建产物、本机地址与证书
 desktop/node_modules/

@@ -1,5 +1,4 @@
-// 正式文字便利贴：用户隔离的记录、正文修订、行版本、软删除与操作幂等。
-// 与旧日记（days/images）并存：旧日记不拆贴、不转存，这里只承载新的便利贴记录。
+// 正式文字便利贴：用户隔离的记录、正文修订、行版本、软删除与操作幂等。换库前的旧日记表留在库里，这里不读写。
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';

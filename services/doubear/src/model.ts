@@ -14,7 +14,7 @@ import {
 export type Summary = { summary: string; carry: string; structure?: CardStructure };
 
 /** 模型薄壳：调用方只认「有没有整理出来」，不认厂商。 */
-export type Summarizer = (input: { draft: string; date: string; images?: CardImage[]; day?: string }) => Promise<Summary | null>;
+export type Summarizer = (input: { draft: string; date: string; images?: CardImage[] }) => Promise<Summary | null>;
 
 /** 结构版：只收 JSON 对象；相纸一律用程序从库里读到的。 */
 export function parseCard(text: string, images: CardImage[] = []): CardStructure | null {

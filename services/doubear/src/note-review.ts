@@ -19,8 +19,6 @@ const UNTOUCHED_STARTERS = ['', '今天规划'];
 const STARTER_LEAD = '昨天留下的：';
 // 整理写法的版本：2 是纪要式（按主题分点、每条很短）。
 const REVIEW_FORMAT = 'minutes-2:';
-const WEATHER_WORDS: Record<string, string> = { sun: '晴', cloud: '多云', rain: '雨', snow: '雪', wind: '有风' };
-const MOOD_WORDS: Record<string, string> = { great: '很开心', good: '不错', okay: '一般', low: '有点低落', bad: '很糟' };
 // 记忆唤起：从这些「正好满一段时间」的日子里找一句他自己写过的话。只引原话，不改写、不评论。
 const RECALLS: Array<[number, string]> = [[7, '一周前的今天'], [30, '一个月前的今天'], [365, '去年的今天']];
 const daysBefore = (date: string, days: number) => new Date(Date.parse(date) - days * 86_400_000).toISOString().slice(0, 10);
@@ -122,14 +120,6 @@ export class NoteReview {
     return { status: 'ready', result, capturedAt };
   }
 
-  /** 当天用户自己选的天气与心情，写成一句话交给模型作背景；没选返回空。 */
-  private dayLine(user: string, date: string): string {
-    const row = this.db.prepare('SELECT weather, mood FROM note_day_meta WHERE user_id = ? AND work_date = ?')
-      .get(user, date) as { weather: string; mood: string } | undefined;
-    return [row && WEATHER_WORDS[row.weather] && `天气：${WEATHER_WORDS[row.weather]}`, row && MOOD_WORDS[row.mood] && `心情：${MOOD_WORDS[row.mood]}`]
-      .filter(Boolean).join('；');
-  }
-
   /**
    * 记忆唤起：一周前、一个月前、去年的今天里，找一句他自己写过的短话，原样引用。
    * 找不到就不写；太长的、只有图片的、自动填的起始贴都不引。
@@ -167,7 +157,7 @@ export class NoteReview {
     const draft = source.notes.filter(note => note.text).map(note => this.marked(user, note.noteId, note.text)).join('\n\n');
     const images = source.photos.map(photo => ({ date: photo.date, note: photo.note }));
     if (!draft && !images.some(image => image.note)) return { summary: '这一天留下了照片。', carry: '' };
-    try { return await this.summarize({ draft, date, images, day: this.dayLine(user, date) }); }
+    try { return await this.summarize({ draft, date, images }); }
     catch { return null; }
   }
 
