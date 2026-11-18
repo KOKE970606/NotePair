@@ -12,6 +12,8 @@ const menuOwners = new WeakMap();
 
 export function createWrite(app, signal) {
   const { draft, menu } = app.els;
+  /** 行首「/」摊开的纸条：{ p } 是敲「/」的那一行；没开是 null。 */
+  let slash = null;
 
   /* ---------------- 正文渲染 ---------------- */
 
@@ -136,6 +138,7 @@ export function createWrite(app, signal) {
     if (!lines.length) lines.push('');
 
     const hlByLine = (marks && marks.hl) || {};
+    const folds = new Set(Array.isArray(marks?.fold) ? marks.fold : []);
     draft.textContent = '';
 
     lines.forEach((raw, i) => {
@@ -147,6 +150,7 @@ export function createWrite(app, signal) {
         p.style.paddingLeft = `${indent * 2}em`;
       }
       if (check !== null) p.dataset.check = check ? '1' : '0';
+      if (check !== null && folds.has(i)) p.dataset.fold = '1';
       if (head) p.dataset.head = '1';
       if (tape) p.dataset.tape = '1';
       if (tape && tint) p.dataset.tapeTint = String(tint);
@@ -189,14 +193,17 @@ export function createWrite(app, signal) {
     draft.append(tail);
 
     renumber();
+    refreshFolds();
   }
 
   /* ---------------- 序列化 ---------------- */
 
   function serialize() {
+    refreshFolds();
     const paras = [...draft.querySelectorAll('p[data-line]')];
     const lines = [];
     const hl = {};
+    const fold = [];
     paras.forEach((p, i) => {
       let text = lineText(p);
       // 末行哨兵：完全空且没有标记就跳过（除非它是唯一一行）
@@ -220,6 +227,7 @@ export function createWrite(app, signal) {
         }
       });
       if (ranges.length) hl[i] = ranges;
+      if (p.dataset.fold === '1' && p.classList.contains('foldable')) fold.push(i);
 
       const indent = Number(p.dataset.indent ?? 0);
       let prefix = INDENT.repeat(Math.max(0, indent));
@@ -229,7 +237,8 @@ export function createWrite(app, signal) {
       if (p.dataset.mark) prefix += markerTextFor(p) + ' ';
       lines.push(prefix + text);
     });
-    return { text: lines.join('\n'), marks: { v: 1, hl } };
+    // 一处都没收的贴不写 fold，正文和以前一模一样。
+    return { text: lines.join('\n'), marks: fold.length ? { v: 1, hl, fold } : { v: 1, hl } };
   }
 
   /* ---------------- 纸页按键 ---------------- */
@@ -292,7 +301,7 @@ export function createWrite(app, signal) {
 
   // 回车：从光标处拆开。勾选行按笔记本习惯：下一行带一个未勾的空方框；只有空方框时回车把方框去掉。
   draft.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || slash) return;
     if (app.state.phase() !== 'working') return;
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return;
@@ -362,7 +371,9 @@ export function createWrite(app, signal) {
     if (!frag.textContent && !frag.querySelector('mark')) np.append(document.createElement('br'));
     else np.append(frag);
     if (!lineText(p) && !p.querySelector('br, mark')) p.append(document.createElement('br'));
-    p.after(np);
+    // 要点收着的那一行：新行接在塞着的要点后面，不插进它们中间。
+    const folded = p.dataset.fold === '1' && p.classList.contains('foldable') ? childrenOf(p) : [];
+    (folded.at(-1) ?? p).after(np);
     // 序号/要点：新行留在同一层，序号接着数
     if (mark) renumber();
 
@@ -387,7 +398,7 @@ export function createWrite(app, signal) {
 
   // Tab / Shift+Tab：只改这一行的缩进层，一层 2em（两个汉字宽），靠左内边距画。
   draft.addEventListener('keydown', (e) => {
-    if (e.key !== 'Tab' || e.isComposing) return;
+    if (e.key !== 'Tab' || e.isComposing || slash) return;
     if (app.state.phase() !== 'working') return;
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return;
@@ -565,41 +576,76 @@ export function createWrite(app, signal) {
     }
   });
 
-  /* ---------------- 右键菜单 ---------------- */
+  /* ---------------- 格式纸条：右键、行首「/」共用一张 ---------------- */
 
-  // 右键：只有四项
+  // 右键：这一行能套的格式都在；马克笔管选中的字。
   draft.addEventListener('contextmenu', (e) => {
     if (app.state.phase() !== 'working') return;
     const p = e.target.closest('p[data-line]');
     if (!p) return;
     e.preventDefault();
-    openMenuAt(p, e.clientX, e.clientY);
+    openMenuAt(p, e.clientX, e.clientY, 'context');
   });
 
-  function openMenuAt(p, x, y) {
+  function setItem(act, label, on) {
+    const btn = menu.querySelector(`[data-act="${act}"]`);
+    if (!btn) return;
+    (btn.querySelector('.slip-label') ?? btn).textContent = label;
+    btn.classList.toggle('is-on', !!on);
+  }
+
+  /** 摊开纸条。mode：'context' 右键，'slash' 行首敲了「/」。 */
+  function openMenuAt(p, x, y, mode) {
     menuOwners.set(menu, draft);
+    if (mode !== 'slash') slash = null;
     menu.hidden = false;
+    menu.dataset.mode = mode;
+    menu.querySelectorAll('.slip-miss').forEach((b) => b.classList.remove('slip-miss'));
     menu.dataset.line = p.dataset.line;
-    menu.style.left = `${Math.min(window.innerWidth - 150, x)}px`;
-    menu.style.top = `${Math.max(4, Math.min(window.innerHeight - 220, y))}px`;
-    menu.querySelector('[data-act="check"]').textContent = p.dataset.check === '1' ? '取消勾选' : '勾选';
-    menu.querySelector('[data-act="head"]').textContent = p.dataset.head === '1' ? '取消标题' : '设为标题';
-    const tapeItem = menu.querySelector('[data-act="tape"]');
-    if (tapeItem) tapeItem.textContent = p.dataset.tape === '1' ? '取消胶带' : '贴一条胶带';
-    const tintItem = menu.querySelector('[data-act="tapecolor"]');
-    if (tintItem) tintItem.hidden = p.dataset.tape !== '1';
-    menu.querySelector('[data-act="hl"]').textContent = '马克笔';
+    const hasCheck = p.dataset.check !== undefined;
+    setItem('check', hasCheck ? '去掉勾选' : '勾选', hasCheck);
+    setItem('ol', p.dataset.mark === 'ol' ? '去掉序号' : '序号', p.dataset.mark === 'ol');
+    setItem('ul', p.dataset.mark === 'ul' ? '去掉要点' : '要点', p.dataset.mark === 'ul');
+    setItem('head', p.dataset.head === '1' ? '去掉标题' : '设为标题', p.dataset.head === '1');
+    setItem('tape', p.dataset.tape === '1' ? '去掉胶带' : '贴一条胶带', p.dataset.tape === '1');
+    setItem('hl', '马克笔', false);
+    setItem('unhl', '取消马克笔', false);
+    for (const btn of menu.querySelectorAll('button[data-act]')) {
+      const act = btn.dataset.act;
+      // 行首没有选中的字，马克笔留在右键里；胶带色只给胶带行。
+      btn.hidden = (act === 'tapecolor' && p.dataset.tape !== '1') || (mode === 'slash' && (act === 'hl' || act === 'unhl'));
+    }
+    if (mode === 'slash') filterSlash('');
+    else menu.querySelectorAll('.is-active').forEach((b) => b.classList.remove('is-active'));
+    placeMenu(x, y);
+  }
+
+  /** 纸条放在点的位置（或光标下面）；放不下就往上、往左挪，整张都留在窗口里。 */
+  function placeMenu(x, y, above = y) {
+    const w = menu.offsetWidth || 150;
+    const h = menu.offsetHeight || 220;
+    menu.style.left = `${Math.max(4, Math.min(window.innerWidth - w - 4, x))}px`;
+    const top = y + h + 4 > window.innerHeight ? above - h - 4 : y;
+    menu.style.top = `${Math.max(4, Math.min(window.innerHeight - h - 4, top))}px`;
   }
 
   function hideMenu() {
     if (menuOwners.get(menu) !== draft) return;
     menu.hidden = true;
+    delete menu.dataset.mode;
     menuOwners.delete(menu);
+    slash = null;
   }
 
   menu.addEventListener('mousedown', (e) => {
     if (menuOwners.get(menu) === draft) e.preventDefault();
   }, { signal }); // 别让选区丢掉
+
+  menu.addEventListener('pointermove', (e) => {
+    if (menuOwners.get(menu) !== draft || !slash) return;
+    const btn = e.target.closest('button[data-act]');
+    if (btn && !btn.hidden) setActive(btn);
+  }, { signal });
 
   menu.addEventListener('click', (e) => {
     if (menuOwners.get(menu) !== draft || app.state.phase() !== 'working') return;
@@ -607,19 +653,27 @@ export function createWrite(app, signal) {
     if (!btn) return;
     const p = draft.querySelector(`p[data-line="${menu.dataset.line}"]`);
     if (!p) return;
-    const act = btn.dataset.act;
+    if (slash) applySlash(p, btn.dataset.act);
+    else {
+      applyAct(p, btn.dataset.act);
+      hideMenu();
+      app.state.schedule();
+    }
+  }, { signal });
 
+  /** 给一行套上（或去掉）一种格式。右键、「/」、行首写法都走这里。 */
+  function applyAct(p, act) {
     // 勾选：菜单管“有没有方框”，方框自己管“勾不勾”。方框要排在让位块后面，不然字会钻回图下。
     if (act === 'check') {
       if (p.dataset.check === undefined) {
+        delete p.dataset.tape; delete p.dataset.tapeTint;
         p.dataset.check = '0';
         p.insertBefore(makeMarker('check'), afterGhosts(p));
       } else {
         delete p.dataset.check;
+        delete p.dataset.fold;
         p.querySelector('.marker--check')?.remove();
       }
-      hideMenu();
-      app.state.schedule();
       return;
     }
 
@@ -629,25 +683,21 @@ export function createWrite(app, signal) {
         const next = (Number(p.dataset.tapeTint) || 0) + 1;
         if (next > TAPE_TINTS.length) delete p.dataset.tapeTint;
         else p.dataset.tapeTint = String(next);
-        app.state.schedule();
       }
-      hideMenu();
       return;
     }
 
-    // 胶带：这一行变成横贯整张贴的一条胶带，把贴分成几块；带上可以写字。
+    // 胶带：这一行变成从纸边贴出来的一条胶带，把贴分成几块；带上可以写字。
     if (act === 'tape') {
       if (p.dataset.tape === '1') { delete p.dataset.tape; delete p.dataset.tapeTint; }
       else {
         if (p.dataset.check !== undefined) dropCheck(p);
-        delete p.dataset.head; delete p.dataset.mark; delete p.dataset.indent;
+        delete p.dataset.head; delete p.dataset.mark; delete p.dataset.indent; delete p.dataset.fold;
         p.style.paddingLeft = '';
         p.querySelectorAll('.marker').forEach((m) => m.remove());
         p.dataset.tape = '1';
         renumber();
       }
-      hideMenu();
-      app.state.schedule();
       app.photos.relayoutGaps();
       return;
     }
@@ -665,8 +715,6 @@ export function createWrite(app, signal) {
         if (first) first.after(makeMarker('head'));
         else p.insertBefore(makeMarker('head'), anchor);
       }
-      hideMenu();
-      app.state.schedule();
       return;
     }
 
@@ -677,6 +725,8 @@ export function createWrite(app, signal) {
         p.querySelector('.marker--ol, .marker--ul')?.remove();
       } else {
         delete p.dataset.check;
+        delete p.dataset.fold;
+        delete p.dataset.tape; delete p.dataset.tapeTint;
         p.querySelector('.marker--check')?.remove();
         p.dataset.mark = act;
         p.querySelector('.marker--ol, .marker--ul')?.remove();
@@ -685,29 +735,378 @@ export function createWrite(app, signal) {
         p.insertBefore(m, afterGhosts(p));
       }
       renumber();
-      hideMenu();
-      app.state.schedule();
       return;
     }
 
     // 马克笔：只加；取消马克笔：只减
-    if (act === 'hl') {
-      applyHighlight(p);
-      hideMenu();
-      app.state.schedule();
-      return;
-    }
-    if (act === 'unhl') {
-      clearHighlight(p);
-      hideMenu();
-      app.state.schedule();
-    }
-  }, { signal });
+    if (act === 'hl') applyHighlight(p);
+    else if (act === 'unhl') clearHighlight(p);
+  }
 
   /** 点空白处收起菜单。 */
   document.addEventListener('pointerdown', (e) => {
     if (!menu.hidden && !menu.contains(e.target)) hideMenu();
   }, { signal });
+
+  /* ---------------- 行首「/」：摊开格式纸条 ---------------- */
+  // 只认一行开头的「/」。句子中间的「/」永远只是字。
+  // 接着打字是在纸条里找（「/勾」「/gx」）；对不上任何一项，纸条悄悄收起，字照常留着。
+
+  const SLASH_WORDS = {
+    check: ['勾选', 'gx', 'todo', 'check'],
+    ol: ['序号', 'xh', 'ol', 'number'],
+    ul: ['要点', 'yd', 'ul', 'list'],
+    head: ['标题', 'bt', 'title', 'head'],
+    tape: ['胶带', 'jd', 'tape'],
+    tapecolor: ['胶带色', 'jds', 'color'],
+  };
+
+  function slashItems() {
+    return [...menu.querySelectorAll('button[data-act]')].filter((b) => !b.hidden && !b.classList.contains('slip-miss'));
+  }
+
+  function setActive(btn) {
+    menu.querySelectorAll('.is-active').forEach((b) => b.classList.remove('is-active'));
+    btn?.classList.add('is-active');
+  }
+
+  /** 按「/」后面打的字筛纸条；一项都对不上就返回 false。 */
+  function filterSlash(query) {
+    const q = query.trim().toLowerCase();
+    for (const btn of menu.querySelectorAll('button[data-act]')) {
+      const words = SLASH_WORDS[btn.dataset.act] ?? [];
+      const label = (btn.querySelector('.slip-label') ?? btn).textContent;
+      const hit = !q || label.includes(q) || words.some((w) => w.startsWith(q));
+      btn.classList.toggle('slip-miss', !hit);
+    }
+    const items = slashItems();
+    const keep = items.find((b) => b.classList.contains('is-active'));
+    setActive(keep ?? items[0]);
+    return items.length > 0;
+  }
+
+  /** 光标前面、这一行里用户写的字（方框、序号这些标识不算）。 */
+  function typedBeforeCaret(p, range) {
+    const r = document.createRange();
+    r.selectNodeContents(p);
+    r.setEnd(range.startContainer, range.startOffset);
+    const frag = r.cloneContents();
+    frag.querySelectorAll('.marker').forEach((m) => m.remove());
+    return frag.textContent.replace(/ /g, ' ');
+  }
+
+  /** 把光标前面这一截字擦掉（只在这一截就是行首写的全部时用），光标留在标识后面。 */
+  function eraseTyped(p, range) {
+    const r = document.createRange();
+    const marks = p.querySelectorAll(':scope > .marker');
+    if (marks.length) r.setStartAfter(marks[marks.length - 1]);
+    else r.setStart(p, 0);
+    r.setEnd(range.startContainer, range.startOffset);
+    r.deleteContents();
+    for (const m of p.querySelectorAll('mark')) if (!m.textContent) m.remove();
+    if (!lineText(p) && !p.querySelector('br')) p.append(document.createElement('br'));
+  }
+
+  function caretAfterMarks(p) {
+    const marks = p.querySelectorAll(':scope > .marker');
+    const next = marks.length ? marks[marks.length - 1].nextSibling : p.firstChild;
+    if (next && next.nodeType === Node.TEXT_NODE) placeCaret(next, 0);
+    else placeCaret(p, marks.length);
+  }
+
+  /** 光标在不在「/…」的后面；在就返回「/」后面打的字。 */
+  function slashQuery() {
+    const sel = window.getSelection();
+    if (!slash || !sel || !sel.rangeCount || !sel.isCollapsed) return null;
+    const p = caretPara(sel);
+    if (p !== slash.p) return null;
+    const typed = typedBeforeCaret(p, sel.getRangeAt(0));
+    return typed.startsWith('/') ? typed.slice(1) : null;
+  }
+
+  function openSlash(p) {
+    const sel = window.getSelection();
+    const range = sel.getRangeAt(0);
+    let box = range.getBoundingClientRect();
+    if (!box.height) box = p.getBoundingClientRect();
+    slash = { p };
+    openMenuAt(p, box.left, box.bottom + 4, 'slash');
+    placeMenu(box.left, box.bottom + 4, box.top);
+  }
+
+  function updateSlash() {
+    if (!slash) return;
+    const query = slashQuery();
+    if (query === null || !filterSlash(query)) hideMenu();
+  }
+
+  function applySlash(p, act) {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && slashQuery() !== null) {
+      app.state.boundary?.();
+      eraseTyped(p, sel.getRangeAt(0));
+    }
+    hideMenu();
+    applyAct(p, act);
+    caretAfterMarks(p);
+    refreshFolds();
+    app.state.boundary?.(); // 套格式单独记一步，接着打的字是下一步
+    app.state.schedule();
+    app.photos.relayoutGaps();
+  }
+
+  // 纸条开着时：↑↓ 挑，回车套上，Esc 收起。要排在回车拆行之前。
+  draft.addEventListener('keydown', (e) => {
+    if (!slash || e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const items = slashItems();
+      const at = items.findIndex((b) => b.classList.contains('is-active'));
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      setActive(items[(at + step + items.length) % items.length]);
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      const btn = slashItems().find((b) => b.classList.contains('is-active'));
+      const p = slash.p;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (btn && p.isConnected) applySlash(p, btn.dataset.act);
+      else hideMenu();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      hideMenu();
+    }
+  });
+  draft.addEventListener('keyup', (e) => {
+    if (slash && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) updateSlash();
+  });
+  draft.addEventListener('focusout', () => { if (slash) hideMenu(); });
+
+  /* ---------------- 行首写法：打完就变，什么都不冒出来 ---------------- */
+  // 勾选框打完就变，不用空格：「[]」「[ ]」「【】」是空方框，「[x]」是勾好的。要点行、序号行上打也直接换成方框。
+  // 另外三种要先敲一个空格才变（「- 」「* 」要点，「1. 」序号，「# 」标题）：不然「#22」「-3度」「1.5倍」会被变走。
+  // 这三种只在还没有任何格式的普通行上变。变完按 Ctrl+Z 退回打的原字。
+  const INSTANT = [
+    [/^(\[ ?\]|【 ?】)$/, 'check'],
+    [/^\[[xX]\]$/, 'checked'],
+  ];
+  const SPACED = [
+    [/^[-*] $/, 'ul'],
+    [/^\d{1,3}[.。] $/, 'ol'],
+    [/^# $/, 'head'],
+  ];
+
+  /** 光标所在这一行，要不要按行首写法变。spaced：刚敲的是空格。 */
+  function tryQuiet(p, range, spaced) {
+    if (p.dataset.check !== undefined || p.dataset.head === '1' || p.dataset.tape === '1') return false;
+    const typed = typedBeforeCaret(p, range);
+    let rule = null;
+    let end = range;
+    if (spaced) {
+      if (!p.dataset.mark) rule = SPACED.find(([re]) => re.test(typed));
+    } else {
+      rule = INSTANT.find(([re]) => re.test(typed));
+      // 输入法自动配对时光标落在「【|】」中间：整行就是一对括号也算，连光标后面那半一起擦掉。
+      if (!rule) {
+        const whole = lineText(p);
+        rule = INSTANT.find(([re]) => re.test(whole)) ?? null;
+        if (rule) { end = document.createRange(); end.selectNodeContents(p); end.collapse(false); }
+      }
+    }
+    if (!rule) return false;
+    app.state.boundary?.(); // 先把打的原字记成一步，Ctrl+Z 能退回来
+    eraseTyped(p, end);
+    const act = rule[1] === 'checked' ? 'check' : rule[1];
+    if (act === 'check' && p.dataset.mark) {
+      // 要点、序号行换成方框：标识拿走，缩进留着，正好是一条子任务。
+      delete p.dataset.mark;
+      p.querySelector('.marker--ol, .marker--ul')?.remove();
+      renumber();
+    }
+    applyAct(p, act);
+    if (rule[1] === 'checked') p.dataset.check = '1';
+    caretAfterMarks(p);
+    app.state.boundary?.(); // 变格式单独记一步，接着打的字是下一步
+    refreshFolds();
+    app.photos.relayoutGaps();
+    return true;
+  }
+
+  // 打字的时候看两件事：行首是不是刚敲了「/」，或者刚打完一个行首写法。要排在记脏之前。
+  draft.addEventListener('input', (e) => {
+    if (app.state.phase() !== 'working' || e.isComposing) return;
+    if (slash) { updateSlash(); return; }
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+    const p = caretPara(sel);
+    if (!p || e.inputType !== 'insertText') return;
+    const range = sel.getRangeAt(0);
+    if (e.data === '/' && typedBeforeCaret(p, range) === '/') { openSlash(p); return; }
+    if (e.data === ' ') tryQuiet(p, range, true);
+    else if (/[\]】]$/.test(e.data ?? '')) tryQuiet(p, range, false);
+  });
+  // 中文输入法打出来的「【】」走的是输入法提交；等这一轮提交收尾（编辑器记完这一笔）再看要不要变方框。
+  draft.addEventListener('compositionend', (e) => {
+    if (slash) { updateSlash(); return; }
+    if (!/[\]】]/.test(e.data ?? '')) return;
+    setTimeout(() => {
+      if (app.state.phase() !== 'working') return;
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+      const p = caretPara(sel);
+      if (p && draft.contains(p)) tryQuiet(p, sel.getRangeAt(0), false);
+    }, 0);
+  });
+
+  /* ---------------- 勾选项的要点：收起 / 摊开 ---------------- */
+  // 一行勾选底下、缩进比它深的行，是它的要点。点行尾的小折角，要点塞进这一行底下；再点抽出来。
+  // 只在他自己点的时候收，勾上不自动收。收没收记在 marks.fold（行号），和马克笔范围同一个属性；
+  // 一处都没收的贴，正文和以前一模一样。
+
+  function indentOf(p) { return Number(p.dataset.indent ?? 0); }
+
+  /** 一行底下的要点：紧跟着、缩进比它深的行。 */
+  function childrenOf(p) {
+    const out = [];
+    const level = indentOf(p);
+    for (let n = p.nextElementSibling; n; n = n.nextElementSibling) {
+      if (!n.matches?.('p[data-line]')) continue;
+      if (indentOf(n) <= level) break;
+      out.push(n);
+    }
+    return out;
+  }
+
+  function caretLine() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !draft.contains(sel.anchorNode)) return null;
+    return caretPara(sel);
+  }
+
+  /** 按 data-fold 重算哪几行能收、哪几行正塞着。光标所在的行不会被塞进去：那样就先摊开。 */
+  function refreshFolds() {
+    const here = caretLine();
+    let owner = null;
+    for (const p of draft.querySelectorAll('p[data-line]')) {
+      const level = indentOf(p);
+      if (owner && level > indentOf(owner)) {
+        if (p === here) { delete owner.dataset.fold; refreshFolds(); return; }
+        p.classList.add('tucked');
+        p.classList.remove('foldable', 'fold-hot');
+        continue;
+      }
+      owner = null;
+      p.classList.remove('tucked');
+      const foldable = p.dataset.check !== undefined && childrenOf(p).length > 0;
+      p.classList.toggle('foldable', foldable);
+      if (!foldable) { delete p.dataset.fold; p.classList.remove('fold-hot'); }
+      else if (p.dataset.fold === '1') owner = p;
+    }
+  }
+
+  const calm = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  /** 收起或摊开一行的要点。fold 不传就是翻过来。 */
+  function setFold(p, fold = p.dataset.fold !== '1') {
+    if (!p.classList.contains('foldable') || (p.dataset.fold === '1') === fold) return;
+    const kids = childrenOf(p);
+    app.state.boundary?.();
+    if (fold) {
+      // 光标在要塞进去的要点里：先挪到这一行末尾
+      const here = caretLine();
+      if (here && kids.includes(here)) {
+        const r = document.createRange();
+        r.selectNodeContents(p);
+        r.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+      p.dataset.fold = '1';
+      if (!calm()) for (const k of kids) k.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-.4em) scaleY(.7)' }], { duration: 140, easing: 'ease-in' });
+      // 记下来要等塞好之后：记的时候会按 data-fold 重算，太早就看不到收的那一下。
+      const done = () => { refreshFolds(); app.photos.relayoutGaps(); app.state.schedule(); };
+      if (calm()) done(); else setTimeout(done, 130);
+    } else {
+      delete p.dataset.fold;
+      refreshFolds();
+      app.photos.relayoutGaps();
+      if (!calm()) for (const k of childrenOf(p)) k.animate([{ opacity: 0, transform: 'translateY(-.4em) scaleY(.7)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.3, 1.3, .6, 1)' });
+      app.state.schedule();
+    }
+  }
+
+  /** 整张一起：fold 为 true 全收起，false 全摊开。 */
+  function setAllFolds(fold) {
+    refreshFolds();
+    app.state.boundary?.();
+    const lines = [...draft.querySelectorAll('p.foldable')];
+    if (fold) {
+      const here = caretLine();
+      const owner = here && lines.find((p) => childrenOf(p).includes(here));
+      if (owner) { const r = document.createRange(); r.selectNodeContents(owner); r.collapse(false); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+    }
+    for (const p of lines) {
+      if (fold) p.dataset.fold = '1';
+      else delete p.dataset.fold;
+    }
+    refreshFolds();
+    app.photos.relayoutGaps();
+    app.state.schedule();
+  }
+
+  function foldInfo() {
+    refreshFolds();
+    const lines = [...draft.querySelectorAll('p.foldable')];
+    return { foldable: lines.length, folded: lines.filter((p) => p.dataset.fold === '1').length };
+  }
+
+  /** 点到的是不是行尾的小折角：能收的那一行，最右边一小块、第一行字的高度里。 */
+  function foldHit(e) {
+    const p = e.target.closest?.('p.foldable');
+    if (!p || !draft.contains(p)) return null;
+    const box = p.getBoundingClientRect();
+    const line = parseFloat(getComputedStyle(p).lineHeight) || 26;
+    if (e.clientX < box.right - 26 || e.clientY > box.top + line + 2) return null;
+    return p;
+  }
+
+  draft.addEventListener('pointerdown', (e) => {
+    const p = foldHit(e);
+    if (!p) return;
+    e.preventDefault(); // 不落光标、不拖贴
+    e.stopPropagation();
+    setFold(p);
+  });
+  draft.addEventListener('pointermove', (e) => {
+    const p = foldHit(e);
+    for (const hot of draft.querySelectorAll('p.fold-hot')) if (hot !== p) hot.classList.remove('fold-hot');
+    p?.classList.add('fold-hot');
+  });
+  draft.addEventListener('pointerleave', () => draft.querySelectorAll('p.fold-hot').forEach((p) => p.classList.remove('fold-hot')));
+
+  // 收着的那一行：在行末按 Delete、或在下一行行首按退格，会把字并进看不见的要点里。先摊开给他看。
+  draft.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || (e.key !== 'Backspace' && e.key !== 'Delete')) return;
+    if (app.state.phase() !== 'working') return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+    const p = caretPara(sel);
+    if (!p) return;
+    const range = sel.getRangeAt(0);
+    let owner = null;
+    if (e.key === 'Backspace' && typedBeforeCaret(p, range) === '' && p.previousElementSibling?.classList.contains('tucked')) {
+      for (let n = p.previousElementSibling; n; n = n.previousElementSibling) if (!n.classList.contains('tucked')) { owner = n; break; }
+    } else if (e.key === 'Delete' && p.dataset.fold === '1' && p.classList.contains('foldable')) {
+      const after = document.createRange();
+      after.selectNodeContents(p);
+      after.setStart(range.startContainer, range.startOffset);
+      if (!after.toString().trim()) owner = p;
+    }
+    if (!owner) return;
+    e.preventDefault();
+    setFold(owner, false);
+  });
 
   /** 马克笔：只给选中的字加暖色；已经标过的不重复包。 */
   function applyHighlight(p) {
@@ -751,5 +1150,5 @@ export function createWrite(app, signal) {
     app.photos.relayoutGaps();
   });
 
-  return { renderDraft, serialize, hideMenu };
+  return { renderDraft, serialize, hideMenu, foldInfo, setAllFolds };
 }

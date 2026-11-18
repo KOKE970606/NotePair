@@ -624,6 +624,10 @@ const ICONS = {
   original: '<path d="M3.8 5.2 20 4.6 20.4 19 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.8 18.6 17"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
   frame: '<path d="M5.4 3.6 18.6 3.4 19 20.4 5 20.6Z"/><path class="shade" d="M7.6 5.8 16.4 5.6 16.6 15.2 7.6 15.4Z"/><path class="tape" d="M9.2 2.4 15 2.2 15 4.8 9.2 5Z"/>',
   rotate: '<path class="line" d="M18.6 13.4A7 7 0 1 1 15.8 6.6"/><path class="red" d="M13.4 4.4 16.4 6.4 14.4 9.4"/>',
+  // 只看清单：一张纸下半截折到后面，红箭头往上收。
+  tuck: '<path d="M4.4 3.8 19.6 3.4 19.9 12 4.6 12.4Z"/><path class="line" d="M7 6.8h9M7 9.4h6.2"/><path class="shade" d="M4.6 12.4 19.9 12 18.8 15.2 5.6 15.6Z"/><path class="red" d="M12.2 21.2V17.6M10 19.4l2.2-2.2 2.2 2.2"/>',
+  // 全部摊开：折着的纸拉直，红箭头往下抽。
+  untuck: '<path d="M4.4 3.8 19.6 3.4 20 20 4.8 20.4Z"/><path class="line" d="M7 6.8h9M7 9.4h6.2M7 12h8M7 14.6h5"/><path class="red" d="M17.2 14.2V18.4M15 16.4l2.2 2.2 2.2-2.2"/>',
   // 再理一次：一张纸，外面绕一道红色手写箭头。
   redo: '<path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z"/><path class="line" d="M6.8 8.4h4.8M7 11.2h3.8"/><path class="red" d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19"/><path class="red" d="M17.2 10.9 19.4 9.4 20.8 11.8"/>',
 };
@@ -647,6 +651,7 @@ function menuEntries(item) {
   const tape = isTape(item);
   if (isHistory()) {
     if (item.kind === 'note' && !tape) {
+      foldEntry(item, entries);
       entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
       entries.push(['related', '找相关', () => openMemory({ anchor: item.id, mode: 'related' })]);
       if (item.source) entries.push(['source', '来源', () => void openMemoryOriginal(item.source)]);
@@ -655,6 +660,7 @@ function menuEntries(item) {
     return entries;
   }
   if (item.kind === 'note' && !tape) {
+    foldEntry(item, entries);
     entries.push(['related', '找相关', () => floatId ? api.memoryFromFloat({ id: item.id, action: 'related' }) : openMemory({ anchor: item.id, mode: 'related' })]);
     const source = state?.items.find(row => row.id === item.id)?.source || item.source;
     if (source) entries.push(['source', '来源', () => floatId ? api.memoryFromFloat({ id: item.id, action: 'source' }) : void openMemoryOriginal(source)]);
@@ -665,6 +671,16 @@ function menuEntries(item) {
   }
   if (!floatId) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
   return entries;
+}
+/** 这张贴里有勾选项带着要点时，「⋯」里多一项：一次收起所有要点，只看清单；都收着时是「全部摊开」。 */
+function foldEntry(item, entries) {
+  const instance = formalEditors.get(item.id)?.instance;
+  const info = instance?.folds?.();
+  if (!info?.foldable) return;
+  const allTucked = info.folded === info.foldable;
+  entries.push(allTucked
+    ? ['untuck', '全部摊开', () => formalEditors.get(item.id)?.instance?.setAllFolds(false)]
+    : ['tuck', '只看清单', () => formalEditors.get(item.id)?.instance?.setAllFolds(true)]);
 }
 function toolsFor(item) {
   const tools = document.createElement('div'); tools.className = 'tools';
@@ -782,8 +798,10 @@ function ensureLineMenu() {
   menu.className = 'line-menu';
   menu.hidden = true;
   menu.setAttribute('role', 'menu');
-  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'hl:马克笔', 'unhl:取消马克笔', 'head:设为标题', 'tape:贴一条胶带', 'tapecolor:换个胶带色']
-    .map((pair) => { const [act, text] = pair.split(':'); return `<button type="button" data-act="${act}" role="menuitem">${text}</button>`; })
+  menu.setAttribute('aria-label', '格式');
+  // 一条文具样本：每项前面画出套上之后真正的样子，字只是旁边的小注。
+  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:马克笔', 'unhl:取消马克笔', 'tape:贴一条胶带', 'tapecolor:换个胶带色']
+    .map((pair) => { const [act, text] = pair.split(':'); return `<button type="button" data-act="${act}" role="menuitem"><i class="slip-sample" aria-hidden="true"></i><span class="slip-label">${text}</span></button>`; })
     .join('');
   document.body.append(menu);
   return menu;

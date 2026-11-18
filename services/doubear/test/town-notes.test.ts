@@ -95,6 +95,16 @@ test('v2：完整保存两张图片和后续文字，修订原件不截断，超
   }
 });
 
+test('收起要点：marks.fold 是可选的行号列表，越界、重复、不是整数都拒绝', () => {
+  const text = '☐ 第一件\n　　○ 要点\n☑ 第二件\n　　○ 要点';
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, fold: [0, 2] }), 2));
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {} }), 2), '没收的贴照旧');
+  for (const fold of [[4], [-1], [0, 0], [1.5], '0', { 0: true }]) {
+    assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, fold }), 2), null, JSON.stringify(fold));
+  }
+  assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, other: [] }), 2), null, '别的字段仍不收');
+});
+
 // 直接走与 HTTP 相同的 body 解析边界：错误必须发生在存储前。
 async function createNotesHandlerForValidation(raw: string): Promise<number> {
   return parseNoteBody(raw, 2) === null ? 400 : 200;

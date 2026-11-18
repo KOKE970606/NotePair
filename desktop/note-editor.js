@@ -27,6 +27,8 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     state: {
       phase: () => (editable() ? 'working' : 'done'),
       schedule: () => commit(),
+      // 记一个撤销的断点：先把眼前的改动记成一步，下一次改动单独成一步（行首写法、收起要点用）。
+      boundary: () => { commit(); lastEditAt = -Infinity; },
     },
     photos: { relayoutGaps },
     setStatus: (text) => onStatus?.(text),
@@ -124,6 +126,10 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     get images() { return images; },
     get body() { return currentBody; },
     hideMenu: () => write.hideMenu(),
+    /** 勾选项的要点：有几行能收、几行收着。 */
+    folds: () => write.foldInfo(),
+    /** 整张一起收起（true）或摊开（false）；看过去的一天只改眼前的样子，不记。 */
+    setAllFolds: (fold) => write.setAllFolds(fold),
     get canEdit() { return editable(); },
     get canUndo() { return undo.length > 0; },
     get canRedo() { return redo.length > 0; },

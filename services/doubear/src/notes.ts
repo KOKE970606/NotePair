@@ -205,10 +205,16 @@ export function validNoteImage(value: unknown): NoteImage | null {
 function validMarks(value: unknown, text: string): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const marks = value as Record<string, unknown>;
-  if (Object.keys(marks).some((k) => k !== 'v' && k !== 'hl') || marks.v !== 1) return false;
+  if (Object.keys(marks).some((k) => k !== 'v' && k !== 'hl' && k !== 'fold') || marks.v !== 1) return false;
   if (!marks.hl || typeof marks.hl !== 'object' || Array.isArray(marks.hl)) return false;
   const hl = marks.hl as Record<string, unknown>;
   const lines = text.split('\n');
+  // 收起要点的勾选行：行号列表，可以没有。只记眼前的样子，整理和检索照旧读全文。
+  if (marks.fold !== undefined) {
+    const fold = marks.fold;
+    if (!Array.isArray(fold) || fold.length > 5_000) return false;
+    if (fold.some((n) => !Number.isInteger(n) || n < 0 || n >= lines.length) || new Set(fold).size !== fold.length) return false;
+  }
   if (Object.keys(hl).length > 5_000) return false;
   for (const [key, rawRanges] of Object.entries(hl)) {
     if (!/^(0|[1-9]\d{0,4})$/.test(key) || Number(key) >= lines.length || !Array.isArray(rawRanges) || rawRanges.length > 1_000) return false;

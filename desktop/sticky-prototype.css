@@ -3,7 +3,7 @@
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
 body { border: 1px solid #dcd5c8; border-radius: 14px; background: #f5f3ed; }
 button { font: inherit; border: 0; cursor: pointer; color: inherit; }
-.bar { height: 68px; padding: 0 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e5e0d6; -webkit-app-region: drag; }
+.bar { height: 68px; padding: 0 22px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; border-bottom: 1px solid #e5e0d6; -webkit-app-region: drag; }
 nav { display: flex; gap: 6px; -webkit-app-region: no-drag; }
 nav button { background: transparent; padding: 8px 10px; font-size: 12px; border-radius: 7px; }
 nav button:hover { background: #e8e3d9; }
@@ -273,8 +273,8 @@ aside[hidden] { display: none; }
 .inline-photo .photo-image { width: 100%; height: 100%; object-fit: contain; }
 .inline-photo .polaroid__footer { pointer-events: none; }
 .is-detached .note-scroll { pointer-events: none; }
-.line-menu { position: fixed; z-index: 1200; display: flex; flex-direction: column; min-width: 118px; padding: 4px; background: #fffdf6; border-radius: 8px; box-shadow: 0 6px 20px #453e3533; }
+.line-menu { position: fixed; z-index: 1200; display: flex; flex-direction: column; min-width: 132px; padding: 9px 4px 6px; }
 .line-menu[hidden] { display: none; }
-.line-menu button { padding: 6px 10px; border: 0; border-radius: 5px; background: transparent; text-align: left; font-size: 12px; color: #5f5142; }
-.line-menu button:hover { background: #efe7d7; }
+.line-menu button { display: flex; align-items: center; gap: 9px; padding: 4px 12px 4px 8px; border: 0; background: transparent; text-align: left; font-size: 13px; color: #5f5142; cursor: pointer; }
+.line-menu button.slip-miss { display: none; }
 .note.drop-target { outline: 2px dashed #a38a55; outline-offset: 3px; }

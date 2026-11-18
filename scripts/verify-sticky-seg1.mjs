@@ -634,7 +634,7 @@ async function verifyLetters(app, board) {
     return !button.hidden && button.classList.contains('has-unread') && seal.getBoundingClientRect().width > 0;
   })()`));
   const nav = await board.eval("Array.from(document.querySelectorAll('.bar nav button')).map(b => b.id)");
-  assert.deepEqual(nav, ['hide', 'exit', 'letters'], '信封在「—」和门旁边');
+  assert.deepEqual(nav, ['letters', 'exit', 'hide'], '右上角一排：信封、门、「—」');
   assert.equal(await board.eval("!!document.querySelector('#kit #letters, .more-menu #letters')"), false);
 
   await board.eval("document.getElementById('letters').click()");
@@ -785,6 +785,7 @@ async function verifyTown(app, board) {
   await verifyFloatingPhotoDeletion(app, board, note.id, photoId);
   await verifyTownBoard(app, board, note.id);
   await verifyDesktopNote(app, board);
+  await verifyFormatSlip(app, board);
   await selectPet(app, true);
   await waitFor('拉贴小纸可操作', () => app.pet.eval("!document.getElementById('noteCue').hidden"));
   const releaseCue = await dragPet(app, app.pet, '#newNote');
@@ -1239,3 +1240,118 @@ async function verifyDesktopNote(app, board) {
   await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
   await waitFor('测试贴已移走', async () => !(await noteState(board)).items.some(row => row.id === note.id));
 }
+
+/** 一个键一个键地敲（带字的键会触发真实的 insertText 输入）。 */
+async function typeKeys(page, text) {
+  for (const ch of text) {
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+  }
+}
+/** 不带字的键（退格、Tab、Esc）：rawKeyDown 才会走浏览器自己的编辑动作，比如退格删字。 */
+async function pressKey(page, key, code = key, vk = 0) {
+  for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+}
+
+/** 格式纸条：行首「/」摊开、按字筛、回车套上；行首写法；勾选项的要点手动收起、记住、「⋯」里只看清单；右键同一张纸条。 */
+async function verifyFormatSlip(app, board) {
+  await app.main.eval('globalThis.seg1.focusBoard()');
+  await board.eval("document.getElementById('viewport').scrollTop = 0");
+  const note = await board.eval('window.stickyM1.add({x:60,y:40})');
+  const selector = noteSelector(note.id);
+  await typeNote(board, note.id, '清单');
+  const lines = () => board.eval(`[...document.querySelectorAll(${expr(selector + ' p[data-line]')})].map(p => ({
+    check: p.dataset.check ?? null, mark: p.dataset.mark ?? null, head: p.dataset.head ?? null, indent: Number(p.dataset.indent ?? 0),
+    fold: p.dataset.fold ?? null, foldable: p.classList.contains('foldable'), tucked: p.classList.contains('tucked'), text: p.textContent }))`);
+  const slip = () => board.eval(`(() => { const m = document.getElementById('lineMenu');
+    return { open: !m.hidden, mode: m.dataset.mode ?? null,
+      items: [...m.querySelectorAll('button')].filter(b => b.getClientRects().length).map(b => b.textContent + (b.classList.contains('is-active') ? '*' : '')) }; })()`);
+
+  // 句中的「/」只是字
+  await typeKeys(board, '/');
+  assert.equal((await slip()).open, false, '句中的「/」不摊开纸条');
+  await pressKey(board, 'Backspace', 'Backspace', 8);
+  // 行首「/」摊开纸条，没有马克笔
+  await pressEnter(board);
+  await typeKeys(board, '/');
+  const opened = await slip();
+  assert.equal(opened.mode, 'slash');
+  assert.deepEqual(opened.items, ['勾选*', '序号', '要点', '设为标题', '贴一条胶带'], '行首纸条：没有马克笔，第一项先挑着');
+  await shot(board, 'format-1-slash.png');
+  await typeKeys(board, 'gx');
+  assert.deepEqual((await slip()).items, ['勾选*'], '「/gx」只剩勾选');
+  await pressEnter(board);
+  assert.equal((await slip()).open, false);
+  await typeKeys(board, '第一件');
+  let rows = await lines();
+  assert.deepEqual([rows[1].check, rows[1].text], ['0', '第一件'], '回车套上勾选框，「/gx」擦掉');
+
+  // 行首写法：空方框回车变普通行 → Tab → 「- 」变要点
+  await pressEnter(board);
+  await pressEnter(board);
+  await pressKey(board, 'Tab', 'Tab', 9);
+  await typeKeys(board, '- 要点一');
+  await pressEnter(board);
+  await typeKeys(board, '要点二');
+  await pressEnter(board);
+  await pressEnter(board);
+  await typeKeys(board, '[]第二件');
+  rows = await lines();
+  assert.deepEqual(rows.slice(0, 5).map(r => [r.check, r.mark, r.indent, r.text.replace(/^[•○■]/, '')]), [
+    [null, null, 0, '清单'], ['0', null, 0, '第一件'], [null, 'ul', 1, '要点一'], [null, 'ul', 1, '要点二'], ['0', null, 0, '第二件'],
+  ], '「- 」变要点、「[]」不用空格直接变勾选框');
+  assert.deepEqual(rows.map(r => r.foldable), [false, true, false, false, false, false], '只有带要点的勾选行能收');
+  // 「#22」没有空格，原样留着
+  await pressEnter(board);
+  await pressEnter(board);
+  await typeKeys(board, '#22');
+  assert.deepEqual((await lines()).at(-2), { check: null, mark: null, head: null, indent: 0, fold: null, foldable: false, tucked: false, text: '#22' }, '「#22」不变标题');
+  await pressKey(board, 'Backspace', 'Backspace', 8); await pressKey(board, 'Backspace', 'Backspace', 8); await pressKey(board, 'Backspace', 'Backspace', 8);
+  await pressKey(board, 'Backspace', 'Backspace', 8);
+  console.log('PASS 行首「/」摊开格式纸条、按字筛、回车套上；行首「- 」「[]」直接变格式，「#22」不变');
+
+  // 点行尾小折角：要点塞进去，记进 marks.fold；再点抽出来
+  const corner = await board.eval(`(() => { const p = document.querySelectorAll(${expr(selector + ' p[data-line]')})[1]; const b = p.getBoundingClientRect();
+    return { x: Math.round(b.right - 9), y: Math.round(b.top + 12) }; })()`);
+  const click = async ({ x, y }) => {
+    await board.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await board.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await board.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+  };
+  await click(corner);
+  await waitFor('要点塞进第一件底下', async () => (await lines()).filter(r => r.tucked).length === 2);
+  await waitFor('收起记进正文', async () => {
+    const row = (await noteState(board)).items.find(item => item.id === note.id);
+    return JSON.parse(row.body).marks.fold?.join() === '1';
+  });
+  await shot(board, 'format-2-folded.png');
+  await click(corner);
+  await waitFor('点折角抽出来', async () => (await lines()).every(r => !r.tucked));
+  await waitFor('摊开后正文不再带 fold', async () => !('fold' in JSON.parse((await noteState(board)).items.find(item => item.id === note.id).body).marks));
+  console.log('PASS 勾选项行尾小折角：点一下收起要点并记住，再点抽出来');
+
+  // 「⋯」里只看清单 / 全部摊开
+  await board.eval(`document.querySelector(${expr(selector)}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
+  const moreLabels = () => board.eval(`(() => { document.querySelector(${expr(selector + ' .tools .more')}).click();
+    return [...document.querySelectorAll(${expr(selector + ' .more-menu .menu-item span')})].map(s => s.textContent); })()`);
+  assert.ok((await moreLabels()).includes('只看清单'), '「⋯」里有只看清单');
+  await board.eval(`[...document.querySelectorAll(${expr(selector + ' .more-menu .menu-item')})].find(b => b.textContent.includes('只看清单')).click()`);
+  await waitFor('只看清单：要点都收起', async () => (await lines()).filter(r => r.tucked).length === 2);
+  assert.ok((await moreLabels()).includes('全部摊开'), '都收着时是全部摊开');
+  await board.eval(`[...document.querySelectorAll(${expr(selector + ' .more-menu .menu-item')})].find(b => b.textContent.includes('全部摊开')).click()`);
+  await waitFor('全部摊开', async () => (await lines()).every(r => !r.tucked));
+  console.log('PASS 「⋯」里只看清单 / 全部摊开');
+
+  // 右键：同一张纸条，带马克笔；已有勾选框的行写「去掉勾选」
+  await board.eval(`(() => { const p = document.querySelectorAll(${expr(selector + ' p[data-line]')})[1]; const b = p.getBoundingClientRect();
+    p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 8 })); })()`);
+  const context = await slip();
+  assert.equal(context.mode, 'context');
+  assert.deepEqual(context.items, ['去掉勾选', '序号', '要点', '设为标题', '马克笔', '取消马克笔', '贴一条胶带']);
+  await shot(board, 'format-3-context.png');
+  await pressKey(board, 'Escape', 'Escape', 27);
+  await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
+  console.log('PASS 右键是同一张格式纸条，带马克笔，已有的格式写「去掉…」');
+}
+

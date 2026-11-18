@@ -64,13 +64,125 @@ body[data-looseleaf] :is(
   background-color: color-mix(in srgb, var(--ll-sticky-orange) 78%, var(--ll-hi));
 }
 
+/* 格式纸条：右键、行首「/」共用。一条略歪的小纸，上沿是撕口；每项前面是套上后的样子。 */
 body[data-looseleaf] .line-menu {
   color: var(--ll-ink);
+  isolation: isolate;
+  transform: rotate(-1.2deg);
+  filter: drop-shadow(1px 2px 1px #3a2c1e1f) drop-shadow(2px 6px 10px #3a2c1e1c);
+  animation: slip-in .16s cubic-bezier(.3, 1.4, .6, 1);
+}
+body[data-looseleaf] .line-menu::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   background-color: var(--ll-slip);
   background-image: var(--ll-paper-grain);
-  border-radius: var(--ll-pen-corners);
-  box-shadow: inset 0 0 0 1px var(--ll-edge), var(--ll-paper-shadow);
+  clip-path: polygon(0 5px, 7% 1px, 15% 4px, 24% 0, 33% 3px, 42% 1px, 52% 4px, 61% 0, 70% 3px, 79% 1px, 88% 4px, 100% 1px, 100% 100%, 0 100%);
 }
+@keyframes slip-in { from { opacity: 0; transform: translateY(-4px) rotate(-3deg) scale(.96); } }
+body[data-looseleaf] .line-menu button { font-family: var(--ll-ui-font); color: var(--ll-ink-soft); }
+body[data-looseleaf] .line-menu button:is(:hover, .is-active) { color: var(--ll-ink); }
+body[data-looseleaf] .line-menu button.is-active .slip-label {
+  text-decoration: underline wavy color-mix(in srgb, var(--ll-pencil) 55%, transparent) 1px;
+  text-underline-offset: 4px;
+}
+.line-menu .slip-sample {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 18px;
+  background-repeat: no-repeat;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+}
+.line-menu button:is(:hover, .is-active) .slip-sample { transform: translateY(-1px) rotate(-6deg) scale(1.1); }
+.line-menu button:active .slip-sample { transform: scale(.92); }
+.line-menu [data-act="check"] .slip-sample { background: url("./checkbox-checked.svg") 5px 50% / 17px 17px no-repeat; }
+.line-menu [data-act="ol"] .slip-sample::before {
+  content: "1.";
+  position: absolute;
+  left: 6px;
+  top: -2px;
+  font: 16px/1.2 var(--ll-ui-font);
+  color: var(--ll-ink-you);
+  transform: rotate(-5deg);
+}
+.line-menu [data-act="ul"] .slip-sample {
+  background:
+    url("./hand-dot.svg") 5px 50% / 8px 8px no-repeat,
+    linear-gradient(var(--ll-pencil), var(--ll-pencil)) 16px 52% / 10px 1.4px no-repeat;
+}
+.line-menu [data-act="head"] .slip-sample {
+  background-color: var(--ll-tangerine);
+  opacity: .8;
+  -webkit-mask: url("./crayon-fill.svg") center / 100% 76% no-repeat;
+  mask: url("./crayon-fill.svg") center / 100% 76% no-repeat;
+}
+.line-menu :is([data-act="hl"], [data-act="unhl"]) .slip-sample {
+  background: linear-gradient(98deg,
+    color-mix(in srgb, var(--ll-hi) 18%, transparent),
+    color-mix(in srgb, var(--ll-hi) 72%, transparent) 8%,
+    color-mix(in srgb, var(--ll-hi) 54%, transparent) 70%,
+    color-mix(in srgb, var(--ll-hi) 30%, transparent)) 2px 50% / 24px 10px no-repeat;
+  border-radius: .8em .3em .7em .35em;
+}
+.line-menu [data-act="unhl"] .slip-sample { opacity: .5; }
+.line-menu :is([data-act="tape"], [data-act="tapecolor"]) .slip-sample {
+  background: repeating-linear-gradient(118deg, rgb(255 255 255 / .3) 0 4px, transparent 4px 9px), color-mix(in srgb, #f2a98f 88%, transparent);
+  height: 11px;
+  margin: 3px 0 4px;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 3px) 25%, 100% 50%, calc(100% - 3px) 75%, 100% 100%, 0 100%);
+  transform: rotate(-3deg);
+}
+.line-menu [data-act="tapecolor"] .slip-sample {
+  background:
+    repeating-linear-gradient(118deg, rgb(255 255 255 / .3) 0 4px, transparent 4px 9px),
+    linear-gradient(90deg, #9cc5a1 0 33%, #f3cf6b 33% 66%, #9db9dc 66%);
+}
+/* 这一行已经有了：样本上一笔红色划掉，字写「去掉…」。 */
+.line-menu button.is-on .slip-sample::after,
+.line-menu [data-act="unhl"] .slip-sample::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 25px;
+  height: 1.6px;
+  border-radius: 2px;
+  background: var(--ll-red);
+  transform: rotate(-22deg);
+  opacity: .9;
+}
+.line-menu [data-act="unhl"] .slip-sample::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  body[data-looseleaf] .line-menu { animation: none; }
+  .line-menu .slip-sample { transition: none; }
+}
+
+/* 勾选项的要点：行尾一个铅笔小折角。摊开时是「﹀」，点一下要点塞进这一行底下；
+   收着时是一小叠纸，点一下抽出来。 */
+[data-looseleaf="board"] .note .draft p.foldable { position: relative; padding-right: 24px; }
+[data-looseleaf="board"] .note .draft p.foldable::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: .3em;
+  width: 16px;
+  height: 16px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.4 5.8 8.1 10.6 12.7 6.2' fill='none' stroke='%236f5a43' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  opacity: .45;
+  cursor: pointer;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), opacity .18s;
+}
+[data-looseleaf="board"] .note .draft p.foldable[data-fold="1"]::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 2.6 14 2.2 14.4 10.4 5.4 10.8Z' fill='%23fbf8f1' stroke='%236f5a43' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M2.4 5.2 11.4 4.8 11.8 13.4 2.8 13.8Z' fill='%23f6e7cf' stroke='%236f5a43' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M4.6 8h4.6M4.8 10.4h3.2' fill='none' stroke='%236f5a43' stroke-width='1' stroke-linecap='round'/%3E%3C/svg%3E");
+  opacity: .85;
+}
+[data-looseleaf="board"] .note .draft p.foldable.fold-hot::after { opacity: 1; transform: translateY(-1px) rotate(-8deg) scale(1.15); }
+[data-looseleaf="board"] .note .draft p.tucked { display: none; }
+[data-looseleaf="board"] .fold-strip .draft p.foldable::after { content: none; }
+@media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] .note .draft p.foldable::after { transition: none; } }
 
 /* The board can feel like a desk while blank notes remain solid paper. */
 body[data-looseleaf="board"]:not(.floating) {

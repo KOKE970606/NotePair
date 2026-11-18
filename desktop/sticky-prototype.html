@@ -12,15 +12,16 @@
 <body data-looseleaf="board">
   <header class="bar" id="bar">
     <nav aria-label="窗口操作">
-      <button id="hide" title="收起窗口，桌面贴继续保留" aria-label="收起窗口"><span class="bar-text">—</span>
-        <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M6.500000 15.200000C11 14.200000 18 15.800000 23.800000 14.300000" fill="none" stroke="#4a423b" stroke-width="2.200000" stroke-linecap="round"/></svg>
+      <!-- 右上角一排：信封、门、「—」。最常点的「—」在最角上，和系统窗口收起的位置一样。 -->
+      <!-- 来信：一个手画小信封；有没读过的信时封口上一枚小红封蜡。不写数字、不弹提示。 -->
+      <button id="letters" type="button" title="来信" aria-label="来信" hidden><span class="bar-text">来信</span>
+        <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M4.400000 8.200000 25.600000 7.400000 26.200000 22.400000 4 23Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><path d="M4.600000 22.600000 11.800000 16.600000M26 22 18.800000 16.200000" fill="none" stroke="#4a423b" stroke-width="1" stroke-linecap="round" opacity=".45"/><path d="M4.600000 8.500000C9.200000 12 12.400000 14.700000 15.200000 16.300000 18 14.500000 21.600000 11.600000 25.400000 7.700000" fill="#f6e7cf" stroke="#4a423b" stroke-width="1.400000" stroke-linecap="round" stroke-linejoin="round"/><path class="bar-seal" d="M15.300000 13.200000C17.300000 13.100000 18.500000 14.500000 18.300000 16.300000 18.100000 18.100000 16.600000 19.200000 15 19 13.300000 18.800000 12.300000 17.400000 12.500000 15.800000 12.600000 14.300000 13.800000 13.300000 15.300000 13.200000Z" fill="#c2412d" stroke="#8f2f20" stroke-width=".700000"/></svg>
       </button>
       <button id="exit" title="登录"><span class="bar-text">登录</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M8.200000 4.600000 19.600000 3.800000 20.200000 24 7.600000 24.600000Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><circle cx="16.600000" cy="14.600000" r="1.200000" fill="#4a423b"/><path d="M22.500000 14.200000h5M25.500000 11.600000 28 14.200000 25.500000 16.800000" fill="none" stroke="#c2412d" stroke-width="1.500000" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
-      <!-- 来信：一个手画小信封；有没读过的信时封口上一枚小红封蜡。不写数字、不弹提示。 -->
-      <button id="letters" type="button" title="来信" aria-label="来信" hidden><span class="bar-text">来信</span>
-        <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M4.400000 8.200000 25.600000 7.400000 26.200000 22.400000 4 23Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><path d="M4.600000 22.600000 11.800000 16.600000M26 22 18.800000 16.200000" fill="none" stroke="#4a423b" stroke-width="1" stroke-linecap="round" opacity=".45"/><path d="M4.600000 8.500000C9.200000 12 12.400000 14.700000 15.200000 16.300000 18 14.500000 21.600000 11.600000 25.400000 7.700000" fill="#f6e7cf" stroke="#4a423b" stroke-width="1.400000" stroke-linecap="round" stroke-linejoin="round"/><path class="bar-seal" d="M15.300000 13.200000C17.300000 13.100000 18.500000 14.500000 18.300000 16.300000 18.100000 18.100000 16.600000 19.200000 15 19 13.300000 18.800000 12.300000 17.400000 12.500000 15.800000 12.600000 14.300000 13.800000 13.300000 15.300000 13.200000Z" fill="#c2412d" stroke="#8f2f20" stroke-width=".700000"/></svg>
+      <button id="hide" title="收起窗口，桌面贴继续保留" aria-label="收起窗口"><span class="bar-text">—</span>
+        <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M6.500000 15.200000C11 14.200000 18 15.800000 23.800000 14.300000" fill="none" stroke="#4a423b" stroke-width="2.200000" stroke-linecap="round"/></svg>
       </button>
     </nav>
   </header>

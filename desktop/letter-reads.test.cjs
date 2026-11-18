@@ -97,9 +97,11 @@ test('来信接线：只有小镇窗口能取信记读过；页面先载信纸�
   const order = ['../assets/looseleaf/letter.js', 'sticky-prototype.js', 'letter-stack.js'].map(src => html.indexOf(`<script src="${src}">`));
   assert.ok(order.every(at => at > 0) && order[0] < order[1] && order[1] < order[2]);
   assert.match(html, /href="\.\.\/assets\/looseleaf\/letter\.css"/);
-  // 入口在「—」和门旁边，不在文具角、也不在「⋯」里。
+  // 入口在右上角一排：信封、门、「—」，不在文具角、也不在「⋯」里。
   const nav = html.slice(html.indexOf('<nav'), html.indexOf('</nav>'));
-  assert.ok(nav.indexOf('id="hide"') < nav.indexOf('id="exit"') && nav.indexOf('id="exit"') < nav.indexOf('id="letters"'));
+  assert.ok(nav.indexOf('id="letters"') < nav.indexOf('id="exit"') && nav.indexOf('id="exit"') < nav.indexOf('id="hide"'));
+  const css = fs.readFileSync(path.join(__dirname, 'sticky-prototype.css'), 'utf8');
+  assert.match(css, /^\.bar \{[^}]*justify-content: flex-end/m);
   const kit = html.slice(html.indexOf('<aside id="kit"'), html.indexOf('</aside>'));
   assert.doesNotMatch(kit, /letter/);
 
