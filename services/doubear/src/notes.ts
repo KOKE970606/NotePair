@@ -16,6 +16,15 @@ export const NOTE_COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4
 // 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
 // 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
 export const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'] as const;
+// 饮品：喝水一排也是一条便利贴记录，靠这种专门的颜色认出来；正文只存每瓶的时间（一行一个「HH:MM」）。
+export const WATER_COLOR = '#cfe8f4';
+export const DRINK_COLORS = [WATER_COLOR] as const;
+export const isDrinkColor = (color: unknown) => (DRINK_COLORS as readonly string[]).includes(String(color));
+/** 喝水一排的事实：几瓶、多少升。一瓶 200ml。 */
+export function waterLine(body: string): string {
+  const cups = String(body || '').split(/\r?\n/).filter(line => /^\d{2}:\d{2}$/.test(line.trim())).length;
+  return cups ? `喝水 ${(cups * 0.2).toFixed(1).replace(/\.0$/, '')}L（${cups} 瓶）` : '';
+}
 
 export const NOTE_FORMAT_VERSION = 2;
 export const NOTE_BODY_MAX = 200_000;
@@ -144,7 +153,7 @@ function placementOf(row: Partial<NoteRow>): NoteView['placement'] {
     y: clampInt(row.y, LIMITS.y, 60),
     width: clampInt(row.width, LIMITS.width, 300),
     height: clampInt(row.height, LIMITS.height, 270),
-    color: NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number]) || (TAPE_COLORS as readonly string[]).includes(String(row.color)) ? String(row.color) : NOTE_COLORS[0],
+    color: NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number]) || (TAPE_COLORS as readonly string[]).includes(String(row.color)) || isDrinkColor(row.color) ? String(row.color) : NOTE_COLORS[0],
     z: clampInt(row.z, LIMITS.z, 0),
   };
 }
@@ -851,7 +860,7 @@ export function createNotesApi(opts: {
           WHERE user_id = ? AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ?
             AND body != '' AND body != '今天规划' ORDER BY work_date, created_at`).all(userId, from, to, today) as Array<{ work_date: string; color: string }>;
         for (const row of notes) {
-          if ((TAPE_COLORS as readonly string[]).includes(row.color)) continue;
+          if ((TAPE_COLORS as readonly string[]).includes(row.color) || isDrinkColor(row.color)) continue;
           const entry = day(row.work_date);
           entry.notes += 1;
           if (entry.colors.length < 5) entry.colors.push(NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number]) ? row.color : NOTE_COLORS[0]);

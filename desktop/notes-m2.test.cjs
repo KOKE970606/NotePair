@@ -5,7 +5,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf } = require('./notes-m2.cjs');
+const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf, WATER_COLOR } = require('./notes-m2.cjs');
 
 /**
  * 受控的主机替身：模拟幂等、版本冲突、删除、断线与 401。
@@ -99,12 +99,14 @@ function fakeServer() {
       if (hit) return hit;
       const existing = server.notes.get(key(body.noteId));
       if (existing) return replied({ ok: true, opId: body.opId, created: false, note: copy(existing) });
+      // 和真主机一样：说是 v2 却不是结构正文，拒收。
+      if (Number(body.formatVersion) === 2 && !String(body.body || '').trimStart().startsWith('{')) return respond(400, { error: '正文格式或长度不对' });
       const note = {
         user: server.current,
         noteId: body.noteId,
         workDate: body.workDate,
         body: body.body,
-        formatVersion: 1,
+        formatVersion: Number(body.formatVersion) || 1,
         contentRev: 1,
         rowVersion: 1,
         deleted: false,
@@ -121,6 +123,7 @@ function fakeServer() {
       if (hit) return hit;
       const note = server.notes.get(key(body.noteId));
       if (!note) return respond(404, { error: '没有这张便利贴' });
+      if (Number(body.formatVersion) === 2 && !String(body.body || '').trimStart().startsWith('{')) return respond(400, { error: '正文格式或长度不对' });
       if (note.deleted) return respond(409, { error: '这张便利贴已删除', code: 'deleted', note: copy(note) });
       if (note.body === body.body) {
         const payload = { ok: true, opId: body.opId, changed: false, note: copy(note) };
@@ -149,6 +152,7 @@ function fakeServer() {
       if (hit) return hit;
       const note = server.notes.get(key(body.noteId));
       if (!note) return respond(404, { error: '没有这张便利贴' });
+      if (Number(body.formatVersion) === 2 && !String(body.body || '').trimStart().startsWith('{')) return respond(400, { error: '正文格式或长度不对' });
       if (note.deleted) return respond(409, { error: '这张便利贴已删除', code: 'deleted', note: copy(note) });
       if (body.baseRow !== note.rowVersion) {
         return respond(409, {
@@ -593,6 +597,37 @@ test('小镇日界：离线保留昨日原稿，今日规划同一账号每天�
   assert.equal(h.server.note('daily-plan-2026-11-10').body, '今天离线写的规划');
   await restarted.controller.switchDate(yesterday.workDate);
   assert.equal(restarted.controller.snapshot().notes[0].body, '昨天的亲笔规划');
+});
+
+test('喝水一排：用过之后，新的一天在老位置摆回空的一排；撕掉今天那排，之后不再摆回', async (t) => {
+  const h = setup(t, { dailyPlanning: true });
+  await h.controller.start();
+  await h.controller._internals.settle();
+  assert.ok(!h.controller.snapshot().notes.some(note => note.placement.color === WATER_COLOR), '没用过的人看不到');
+  const water = await h.controller.add({ color: WATER_COLOR, x: 420, y: 60, width: 380, height: 180 });
+  // 0.2.2 检核时的 bug：喝水一排被按 v2 交出去。存储自己改回 v1，主机收得下。
+  h.controller.edit(water.noteId, '09:10\n10:32', 2);
+  h.controller.place(water.noteId, { x: 460, y: 80 });
+  assert.ok(await h.controller._internals.settle());
+  assert.deepEqual([h.server.note(water.noteId).body, h.server.note(water.noteId).formatVersion], ['09:10\n10:32', 1], '喝水记录存进主机');
+
+  h.server.today = '2026-11-10';
+  h.advance(new Date('2026-11-09T16:00:01Z'));
+  await h.controller.start();
+  assert.ok(await h.controller._internals.settle());
+  const next = h.controller.snapshot().notes.filter(note => note.placement.color === WATER_COLOR);
+  assert.deepEqual(next.map(note => [note.noteId, note.body, note.placement.x, note.placement.y]), [['water-2026-11-10', '', 460, 80]]);
+  assert.equal(h.server.note('water-2026-11-10').workDate, '2026-11-10');
+  await h.controller.start();
+  assert.equal(h.controller.snapshot().notes.filter(note => note.placement.color === WATER_COLOR).length, 1, '重开不多摆一排');
+
+  h.controller.setDeleted('water-2026-11-10', true);
+  assert.ok(await h.controller._internals.settle());
+  h.server.today = '2026-11-11';
+  h.advance(new Date('2026-11-10T16:00:01Z'));
+  await h.controller.start();
+  assert.ok(await h.controller._internals.settle());
+  assert.ok(!h.controller.snapshot().notes.some(note => note.placement.color === WATER_COLOR), '撕掉以后不再摆回');
 });
 
 test('规划贴并发重开不覆盖另一端，删除后在新设备上也不补建', async (t) => {

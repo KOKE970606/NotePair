@@ -11,6 +11,12 @@
 </head>
 <body data-looseleaf="board">
   <header class="bar" id="bar">
+    <!-- 顶栏左边：日期、天气心情；右边：窗口操作。 -->
+    <div id="townDay">
+      <time id="townDate"><b class="day-num"></b><span class="day-side"><i class="day-month"></i><i class="day-week"></i></span></time>
+      <button type="button" class="stamp" id="dayWeather" aria-label="今天的天气" aria-haspopup="true"></button>
+      <button type="button" class="stamp" id="dayMood" aria-label="今天的心情" aria-haspopup="true"></button>
+    </div>
     <nav aria-label="窗口操作">
       <!-- 右上角一排：信封、门、「—」。最常点的「—」在最角上，和系统窗口收起的位置一样。 -->
       <!-- 来信：一个手画小信封；有没读过的信时封口上一枚小红封蜡。不写数字、不弹提示。 -->
@@ -25,11 +31,15 @@
       </button>
     </nav>
   </header>
-  <section id="townScene" hidden aria-label="日期">
-    <div id="townDay">
-      <time id="townDate"><b class="day-num"></b><span class="day-side"><i class="day-month"></i><i class="day-week"></i></span></time>
-      <button type="button" class="stamp" id="dayWeather" aria-label="今天的天气" aria-haspopup="true"></button>
-      <button type="button" class="stamp" id="dayMood" aria-label="今天的心情" aria-haspopup="true"></button>
+  <section id="townScene" hidden aria-label="小工具">
+    <!-- 二级小工具：日期下面左边一个手画抽屉，点开托出一排可以拖出来的小工具，工具多了往下长；右边是常驻文具。不点就看不见。 -->
+    <div class="drawer" id="drawer" hidden>
+      <button id="drawerPull" type="button" title="小工具" aria-label="小工具" aria-expanded="false" aria-controls="toolShelf">
+        <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M3.4 7.6 26.8 7 27.4 22.6 3.8 23.2Z" fill="#f6e7cf" stroke="#4a423b" stroke-width="1.4" stroke-linejoin="round"/><path d="M10.4 14.6C12.8 13.6 17.8 13.8 20.4 14.8" fill="none" stroke="#4a423b" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+      <div class="tool-shelf" id="toolShelf" role="group" aria-label="小工具" hidden>
+        <button type="button" class="shelf-tool" id="shelfWater" title="喝水：按住拖出来一排水瓶" aria-label="拖出喝水一排"><svg viewBox="0 0 25 40" aria-hidden="true"><path d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z" fill="#fbf8f1"/><path d="M3.7 18C8 16.6 12 19 15.6 17.6 18.4 16.6 20 17 21.2 17.4L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8Z" fill="#9fd3ec"/><path d="M7 21.5v9" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/><path d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z" fill="none" stroke="#4a423b" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
+      </div>
     </div>
     <div id="stampPicker" role="menu" hidden></div>
     <div id="townDayActions">

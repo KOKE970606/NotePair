@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createStickyPrototype, fitPosition, COLORS } = require('./sticky-prototype.cjs');
+const { createStickyPrototype, fitPosition, COLORS, WATER_COLOR } = require('./sticky-prototype.cjs');
 
 /** 内存里的正式记录：只实现窗口层会调用的那几样。 */
 function fakeStore({ today = '2026-11-09', addResult } = {}) {
@@ -72,17 +72,18 @@ function setup(t, { store = fakeStore(), fx = fakeFx(), pet = null } = {}) {
     destroy() { this.destroyed = true; this.emit('closed'); }
   }
   const ipc = new EventEmitter(); const handlers = new Map(); ipc.handle = (name, fn) => handlers.set(name, fn);
+  const copied = [];
   const area = { x: 0, y: 0, width: 1920, height: 1040 };
   let cursor = { x: 500, y: 200 };
   const controller = createStickyPrototype({ BrowserWindow: Window, ipcMain: ipc,
     screen: { getPrimaryDisplay: () => ({ workArea: area }), getDisplayNearestPoint: () => ({ workArea: area }), getDisplayMatching: () => ({ workArea: area }), getCursorScreenPoint: () => cursor },
-    onExit: () => {}, backend: store, fx, pet,
+    onExit: () => {}, backend: store, fx, pet, clipboard: { writeText: text => copied.push(text) },
   });
   const event = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
   const get = win => handlers.get('sticky-m1:get')(event(win));
   const add = data => handlers.get('sticky-m1:add')(event(windows[0]), data);
   t.after(() => controller.shutdown());
-  return { windows, controller, ipc, handlers, event, get, add, store, fx, cursor: value => { cursor = value; } };
+  return { windows, controller, ipc, handlers, event, get, add, store, fx, copied, cursor: value => { cursor = value; } };
 }
 
 /** 从小熊拉一张贴：开始、松手、假纸落稳、浮窗画好，换手完成。 */
@@ -128,6 +129,27 @@ test('桌面贴能改正文和颜色、能回收，不能挪位置或删除；�
   await tickLater();
   assert.equal(floating.isDestroyed(), true); assert.equal(h.get(board).detached.length, 0);
   assert.ok(h.store.items.some(row => row.body === '桌面输入'));
+});
+
+test('一键复制只认自己的窗口；喝水一排的颜色改得上，不认识的颜色不改', async t => {
+  const h = setup(t); h.controller.show();
+  const floating = await pullNote(h);
+  const board = h.windows[0];
+  const noteId = h.get(board).detached[0];
+  h.ipc.emit('sticky-m1:copy-text', h.event(board), '☐ 第一件\n　　○ 要点');
+  h.ipc.emit('sticky-m1:copy-text', h.event(floating), '桌面贴里复制');
+  h.ipc.emit('sticky-m1:copy-text', { sender: {}, senderFrame: {} }, '陌生窗口');
+  h.ipc.emit('sticky-m1:copy-text', h.event(board), 42);
+  assert.deepEqual(h.copied, ['☐ 第一件\n　　○ 要点', '桌面贴里复制']);
+  h.ipc.emit('sticky-m1:patch', h.event(floating), { id: noteId, color: WATER_COLOR });
+  assert.deepEqual(h.store.patches.at(-1), { id: noteId, next: { color: WATER_COLOR }, fromFloat: true });
+});
+
+test('桌面贴上不挂「移出窗口可放到桌面」的拖动提示，只在小镇里挂', () => {
+  const page = fs.readFileSync(path.join(__dirname, 'sticky-prototype.js'), 'utf8');
+  const sets = [...page.matchAll(/^.*grip\.title = '从这里拖动，移出窗口可放到桌面'.*$/gm)].map(m => m[0]);
+  assert.equal(sets.length, 1);
+  assert.match(sets[0], /if \(!floatId\) grip\.title =/);
 });
 
 test('IPC 拒绝未知窗口及子框架；落点夹在工作区里', t => {

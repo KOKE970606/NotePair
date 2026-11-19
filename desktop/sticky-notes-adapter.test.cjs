@@ -36,11 +36,12 @@ function fakeNotes(over = {}) {
       if (online) n.synced = true;
       return { ...n };
     },
-    edit(id, body) {
+    edit(id, body, formatVersion) {
       const n = notes.get(id);
       if (!n || localFailed) return;
-      if (body === n.body) return;
+      if (body === n.body && formatVersion === n.formatVersion) return;
       n.body = body;
+      n.formatVersion = formatVersion;
       n.edits = (n.edits || 0) + 1;
       if (online) n.synced = true;
       publish();
@@ -100,6 +101,18 @@ test('建两张贴分别写字和摆放，重开后是同一批 note_id 与内�
   await reopened.start();
   assert.deepEqual(reopened.snapshot().items.map((i) => i.id).sort(), [a.id, b.id].sort());
   assert.equal((await adapter.flush()).ok, true);
+});
+
+test('喝水一排的正文按 v1 纯文本存（一行一个时间），普通贴仍是 v2 结构正文', async () => {
+  const notes = fakeNotes();
+  const adapter = createStickyNotesAdapter({ notes });
+  await adapter.start();
+  const water = await adapter.add({ x: 400, y: 40, color: '#cfe8f4' });
+  const note = await adapter.add({ x: 40, y: 40, color: '#fff0ad' });
+  adapter.patch(water.id, { body: '09:10\n10:32' });
+  adapter.patch(note.id, { body: JSON.stringify({ version: 2, text: '字', marks: { v: 1, hl: {} }, images: [] }) });
+  assert.deepEqual([notes._notes.get(water.id).body, notes._notes.get(water.id).formatVersion], ['09:10\n10:32', 1]);
+  assert.equal(notes._notes.get(note.id).formatVersion, 2);
 });
 
 test('离线仍写入本机稿并能在恢复后补传，不丢第二次输入', async () => {

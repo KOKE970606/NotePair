@@ -8,7 +8,12 @@ const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
 // 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
 const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
+// 饮品：喝水一排是一条特殊颜色的便利贴记录，正文只存每瓶的时间（一行一个「HH:MM」）。
+const WATER_COLOR = '#cfe8f4';
+const DRINK_COLORS = [WATER_COLOR];
 const dailyPlanId = date => `daily-plan-${date}`;
+// 用过喝水一排的人，新的一天在老位置摆回一排；编号按日期定死，两台电脑不会各摆一排。
+const dailyWaterId = date => `water-${date}`;
 // 每天的起始贴：一张空白的普通便利贴，没有标题。昨天有线头时，由服务端在它还没被动过时写进几行普通文字。
 const DAILY_PLAN_BODY = '';
 const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
@@ -55,7 +60,7 @@ function cleanPlacement(raw = {}) {
     y: clampInt(p.y, LIMITS.y, 60),
     width: clampInt(p.width, LIMITS.width, 300),
     height: clampInt(p.height, LIMITS.height, 270),
-    color: COLORS.includes(p.color) || TAPE_COLORS.includes(p.color) ? p.color : COLORS[0],
+    color: COLORS.includes(p.color) || TAPE_COLORS.includes(p.color) || DRINK_COLORS.includes(p.color) ? p.color : COLORS[0],
     z: clampInt(p.z, LIMITS.z, 0),
   };
 }
@@ -390,6 +395,34 @@ function createNotesDesktop({
   dailyPlanning = false,
 }) {
   const local = new LocalNoteStore(root, serverUrl);
+  // 本机记一笔：每个账号的喝水一排上次摆在哪。撕掉今天那一排就忘掉，第二天不再摆回。
+  const toolsFile = path.join(root, 'sticky-m2', 'tools.json');
+  let toolsCache = null;
+  async function readTools() {
+    if (toolsCache) return toolsCache;
+    try { toolsCache = JSON.parse(await fsp.readFile(toolsFile, 'utf8')) || {}; } catch { toolsCache = {}; }
+    if (typeof toolsCache !== 'object' || Array.isArray(toolsCache)) toolsCache = {};
+    return toolsCache;
+  }
+  async function rememberWater(record) {
+    if (!record || !DRINK_COLORS.includes(record.desired.placement.color) || record.workDate !== today || !USER_ID.test(record.ownerId)) return;
+    const tools = await readTools();
+    const mine = { ...(tools[record.ownerId] || {}) };
+    if (record.desired.deleted) delete mine.water;
+    else mine.water = { x: record.desired.placement.x, y: record.desired.placement.y };
+    tools[record.ownerId] = mine;
+    try {
+      await fsp.mkdir(path.dirname(toolsFile), { recursive: true });
+      await fsp.writeFile(toolsFile, JSON.stringify(tools));
+    } catch { /* 记不下就算了，最多第二天不自动摆回 */ }
+  }
+  async function ensureWater(date) {
+    const home = (await readTools())[user?.id]?.water;
+    if (!home || records.has(dailyWaterId(date))) return;
+    const already = [...records.values()].some(r => r.workDate === date && DRINK_COLORS.includes(r.desired.placement.color));
+    if (already) return;
+    await createLocalNote(dailyWaterId(date), date, cleanPlacement({ x: home.x, y: home.y, width: 380, height: 180, color: WATER_COLOR, z: 0 }), { body: '', formatVersion: 1 });
+  }
   const base = String(serverUrl || '').replace(/\/+$/, '');
   const call = fetchImpl || ((url, init) => fetch(url, init));
 
@@ -920,6 +953,12 @@ function createNotesDesktop({
 
   /** 这一步要提交什么；没有差异就返回 null。 */
   function nextOp(record) {
+    // 喝水一排的正文是纯文本时间，只能按 v1 存。0.2.2 检核时曾误按 v2 交给主机被拒，这里改回 v1 重发
+    //（被拒的那一次主机没有收下，丢掉重来不会重复）。
+    if (DRINK_COLORS.includes(record.desired.placement.color) && record.desired.formatVersion !== 1 && !String(record.desired.body).trimStart().startsWith('{')) {
+      record.desired.formatVersion = 1;
+      if (record.op && record.op.formatVersion !== 1) record.op = null;
+    }
     if (record.op) return record.op;
     if (!record.created) {
       return {
@@ -1451,7 +1490,9 @@ function createNotesDesktop({
     const owner = user?.id;
     if (!owner) return;
     await loadRemote(date);
-    if (stopped || user?.id !== owner || needsLogin || today !== date || records.has(dailyPlanId(date))) return;
+    if (stopped || user?.id !== owner || needsLogin || today !== date) return;
+    await ensureWater(date);
+    if (stopped || user?.id !== owner || today !== date || records.has(dailyPlanId(date))) return;
     const placement = cleanPlacement({ x: 40, y: 38, color: COLORS[0], z: 0 });
     const neighbors = [...records.values()].filter(record => record.workDate === date && !record.desired.deleted)
       .map(record => record.desired.placement).sort((a, b) => a.y - b.y);
@@ -1504,6 +1545,7 @@ function createNotesDesktop({
       updatedAt: new Date().toISOString(),
     };
     records.set(noteId, record);
+    void rememberWater(record);
     // 新建也必须先本机落盘，再谈服务。
     const ok = await persist(record);
     broadcast();
@@ -1535,6 +1577,7 @@ function createNotesDesktop({
     if (!record || record.workDate !== today) return;
     record.desired.placement = cleanPlacement({ ...record.desired.placement, ...(patch || {}) });
     record.updatedAt = new Date().toISOString();
+    void rememberWater(record);
     broadcast();
     void persist(record);
     schedule(noteId, 500);
@@ -1545,6 +1588,7 @@ function createNotesDesktop({
     const record = records.get(noteId);
     if (!record) return null;
     record.desired.deleted = !!deleted;
+    void rememberWater(record);
     // 恢复时如果冲突来自“服务端已删除”，这条冲突已经由显式恢复解决。
     if (!deleted && record.conflict && record.conflict.deletedRemote) {
       record.conflict = null;
@@ -1823,6 +1867,8 @@ module.exports = {
   hostKeyOf,
   samePlacement,
   COLORS,
+  DRINK_COLORS,
+  WATER_COLOR,
   BODY_MAX,
   FORMAT_VERSION,
 };

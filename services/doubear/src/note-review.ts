@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Summary, Summarizer } from './model.ts';
-import { NoteStore, noteView, parseNoteBody } from './notes.ts';
+import { NoteStore, isDrinkColor, noteView, parseNoteBody, waterLine } from './notes.ts';
 
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
 type Source = { notes: Array<{ noteId: string; revision: number; text: string }>; photos: Photo[] };
@@ -60,6 +60,12 @@ export class NoteReview {
       for (const image of images) {
         if (this.notes.getAsset(user, image.assetId)?.deleted !== 0) continue;
         photos.set(image.assetId, { assetId: image.assetId, noteId: row.note_id, date: image.labelDate, note: image.labelText });
+      }
+      // 喝水一排：不把一串时间交给模型，由程序算好一行事实（「喝水 1.6L（8 瓶）」）。
+      if (isDrinkColor(row.color)) {
+        const line = waterLine(row.body);
+        if (line) notes.push({ noteId: row.note_id, revision: row.content_rev, text: line });
+        continue;
       }
       const text = noteView(row).plainText.trim();
       const automatic = row.note_id === planId(date) &&
@@ -129,7 +135,7 @@ export class NoteReview {
       const date = daysBefore(today, days);
       const rows = this.notes.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
       for (const row of rows) {
-        if (row.note_id === planId(date)) continue;
+        if (row.note_id === planId(date) || isDrinkColor(row.color)) continue;
         const line = noteView(row).plainText.split('\n').map(text => text.replace(/\s+/g, ' ').trim()).find(text => text.length >= 4 && text.length <= 40);
         if (line) return `${label}，你写过：「${line}」`;
       }

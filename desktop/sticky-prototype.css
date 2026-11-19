@@ -9,9 +9,9 @@ nav button { background: transparent; padding: 8px 10px; font-size: 12px; border
 nav button:hover { background: #e8e3d9; }
 #viewport { position: absolute; inset: 68px 0 32px; overflow: auto; scrollbar-width: none; }
 body.town[data-looseleaf="board"]:not(.floating) {
-  --town-bar: 42px;
+  --town-bar: 62px;
   /* 顶部只剩一条日期栏：日期、天气心情图章、文具。原来的小镇场景图已去掉。 */
-  --town-scene-height: 70px;
+  --town-scene-height: 56px;
   --town-gutter: clamp(16px, 5vw, 40px);
   background-color: var(--ll-paper);
   border-color: #aa987747;
@@ -278,3 +278,83 @@ aside[hidden] { display: none; }
 .line-menu button { display: flex; align-items: center; gap: 9px; padding: 4px 12px 4px 8px; border: 0; background: transparent; text-align: left; font-size: 13px; color: #5f5142; cursor: pointer; }
 .line-menu button.slip-miss { display: none; }
 .note.drop-target { outline: 2px dashed #a38a55; outline-offset: 3px; }
+
+/* ---- 二级小工具：日期下面左边的抽屉，点开托出一排，工具多了往下长 ---- */
+.drawer { position: fixed; left: var(--town-gutter, 16px); top: calc(var(--town-bar, 42px) + var(--town-scene-height, 56px) - 46px); z-index: 60;
+  display: flex; align-items: flex-start; gap: 8px; -webkit-app-region: no-drag; }
+.drawer[hidden], .tool-shelf[hidden] { display: none; }
+#drawerPull { width: 40px; height: 38px; padding: 0; border: 0; background: none; cursor: pointer;
+  filter: drop-shadow(0 2px 2px rgb(58 44 30 / .22)); transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+#drawerPull svg { display: block; width: 100%; height: 100%; }
+#drawerPull:hover { transform: translateY(-2px) rotate(-4deg); }
+#drawerPull:active, .drawer.is-open #drawerPull { transform: translateY(1px) scale(.94); }
+.tool-shelf { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: min(260px, calc(50vw - 120px));
+  padding: 6px 14px 6px 12px; animation: shelf-out .22s cubic-bezier(.3, 1.3, .6, 1); transform-origin: left top; }
+.shelf-tool { width: 30px; height: 40px; padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; display: grid; place-items: center; }
+.shelf-tool svg { width: 22px; height: 35px; overflow: visible; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+.shelf-tool:hover svg { transform: translateY(-1px) rotate(-8deg) scale(1.1); }
+.shelf-tool:active svg { transform: scale(.92); }
+@keyframes shelf-out { from { opacity: 0; transform: translateY(-6px) scaleY(.7); } }
+@media (prefers-reduced-motion: reduce) { #drawerPull { transition: none; } }
+
+/* ---- 喝水一排 ---- */
+.note.is-drink { width: auto !important; height: auto !important; }
+.note.is-drink > .resize, .note.is-drink > .photo-rotate { display: none !important; }
+/* 整条都能拖，不再只靠左边一道竖条。 */
+.note.is-drink .grip { display: none; }
+.drink-face { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 10px; padding: 12px 52px 10px 14px; cursor: grab; touch-action: none; }
+.drink-face:active { cursor: grabbing; }
+.drink-rows { display: flex; flex-direction: column; gap: 6px; }
+.drink-row { display: flex; align-items: flex-end; gap: 6px; }
+.drink-sum { min-width: 34px; text-align: right; font-size: 15px; white-space: nowrap; }
+/* 「⋯」让开右边那只大按钮。 */
+.note.is-drink > .tools { right: 34px; }
+.bottle { position: relative; display: block; width: 24px; height: 38px; padding: 0; border: 0; background: none; transform-origin: 50% 100%; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+button.bottle { cursor: pointer; }
+.bottle svg { width: 100%; height: 100%; overflow: visible; display: block; }
+.bottle .b-line { fill: none; stroke: #6f5a43; stroke-width: 1.2; stroke-dasharray: 2.6 2.2; stroke-linejoin: round; opacity: .6; }
+.bottle .b-water { fill: #9fd3ec; clip-path: inset(100% 0 0 0); transition: clip-path .5s cubic-bezier(.3, .9, .4, 1); }
+.bottle .b-shine { fill: none; stroke: #fff; stroke-width: 1.6; stroke-linecap: round; opacity: 0; }
+.bottle.is-full .b-line { stroke-dasharray: none; stroke-width: 1.4; opacity: 1; }
+.bottle.is-full .b-water { clip-path: inset(40% 0 0 0); }
+.bottle.is-full .b-shine { opacity: .55; }
+/* 超过 2.5L：新长的瓶子小一点、淡一点。不出字，这就是轻柔的提醒。 */
+.bottle.is-soft { scale: .8; opacity: .6; }
+.bottle.is-full:hover { transform: rotate(-4deg); }
+.note.is-drink.is-closed .drink-face { cursor: default; }
+/* 喝的按钮：一双手抱着瓶子。移上去微抬微歪，按下缩一下。 */
+/* 喝的按钮：一枚浅蓝色圆贴纸，贴在这一排的右端、压住右边框伸出去一截；和瓶子分开，一整块都能点。 */
+.sip { position: absolute; right: -26px; top: 50%; translate: 0 -50%; width: 62px; height: 62px; padding: 6px 7px 4px; border: 0; border-radius: 50%;
+  background: #cfe8f4; box-shadow: inset 0 0 0 1.6px #6f5a43, 0 3px 6px #3a2c1e33; cursor: pointer; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+.sip svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.sip .s-fill { fill: #fbf8f1; }
+.sip .s-water { fill: #9fd3ec; clip-path: inset(42% 0 0 0); }
+.sip .s-line { fill: none; stroke: #6f5a43; stroke-width: 1.8; stroke-linejoin: round; }
+.sip .s-paw path { fill: #f6e7cf; stroke: #6f5a43; stroke-width: 1.3; stroke-linejoin: round; }
+.sip .s-bean circle { fill: #e9a3a0; }
+.sip:hover { transform: translateY(-2px) rotate(-8deg) scale(1.08); box-shadow: inset 0 0 0 1.6px #6f5a43, 0 5px 9px #3a2c1e3d; }
+.sip:active { transform: scale(.92); }
+/* 桌面上：窗口只比纸大一圈影子边，圆贴纸放回这一排的右端（小熊头左边），小一号。 */
+.floating .note.is-drink .sip { position: relative; right: auto; top: auto; translate: none; width: 36px; height: 36px; padding: 3px 4px 2px; box-shadow: inset 0 0 0 1.3px #6f5a43; }
+.bottle.just-filled .b-water { animation: bottle-fill .6s cubic-bezier(.3, .9, .4, 1); }
+@keyframes bottle-fill { from { clip-path: inset(100% 0 0 0); } }
+.drink-time { position: absolute; left: 50%; bottom: calc(100% + 2px); transform: translateX(-50%); font-size: 12px; white-space: nowrap; pointer-events: none; animation: drink-time 2.6s ease forwards; }
+@keyframes drink-time { 0% { opacity: 0; translate: 0 4px; } 12% { opacity: .9; translate: 0 0; } 75% { opacity: .9; } 100% { opacity: 0; } }
+/* 桌面上：一窄条，瓶子小一号；平时半透明，鼠标在纸上才清楚。 */
+.floating .note.is-drink .drink-face { padding: 4px 36px 4px 10px; gap: 8px; }
+.floating .note.is-drink .drink-rows { gap: 4px; }
+.floating .note.is-drink .bottle { width: 18px; height: 29px; }
+.floating .note.is-drink .drink-row { gap: 4px; }
+.floating .note.is-drink .drink-sum { font-size: 13px; min-width: 28px; }
+.floating .note.is-drink > .tools { top: 50%; right: 5px; transform: translateY(-50%); z-index: 6; }
+.floating.drink-float .note { opacity: .5; box-shadow: 0 2px 5px #54463218; transition: opacity .16s ease; user-select: none; }
+.floating.drink-float.is-near .note { opacity: 1; }
+/* 一键复制：揭起来的那层薄影。 */
+.copy-sheet { position: fixed; z-index: 1300; pointer-events: none; border-radius: 4px; background: var(--paper); box-shadow: 0 4px 10px #3a2c1e26; }
+@media (prefers-reduced-motion: reduce) {
+  .tool-shelf { animation: none; }
+  .shelf-tool svg, .bottle, .sip { transition: none; }
+  .bottle .b-water { transition: none; }
+  .bottle.just-filled .b-water, .drink-time { animation: none; }
+  .floating.drink-float .note { transition: none; }
+}

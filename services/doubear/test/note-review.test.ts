@@ -163,6 +163,18 @@ test('纪要式整理：起始贴线头取还要做的和想记住的；马克�
   assert.equal(notes.get('alice', planId)?.body, '昨天留下的：\n接着验证\n记住这个');
 });
 
+test('喝水一排：交给整理的是程序算好的一行事实，不是一串时间', async (t) => {
+  const { db, notes } = await fixture(t);
+  notes.create('alice', { opId: randomUUID(), noteId: 'plain-note', workDate: yesterday, formatVersion: 1, placement: {}, body: '写了一点' });
+  notes.create('alice', { opId: randomUUID(), noteId: `water-${yesterday}`, workDate: yesterday, formatVersion: 1,
+    placement: { color: '#cfe8f4' }, body: ['09:10', '10:32', '11:05', '13:40', '15:00', '16:20', '17:45', '18:30'].join('\n') });
+  const drafts: string[] = [];
+  const review = new NoteReview(db, notes, async ({ draft }) => { drafts.push(draft); return result(draft); }, () => true);
+  await review.tick(todayKey);
+  assert.ok(drafts[0].includes('喝水 1.6L（8 瓶）'), drafts[0]);
+  assert.ok(!drafts[0].includes('10:32'), '时间不交给模型');
+});
+
 test('过去的日子手动再理一次：没理出来旧的留着，理出来才换；不回填已写过的起始贴，后台不再重理', async (t) => {
   const { db, notes, edit } = await fixture(t);
   let answer: string | null = '第一份';

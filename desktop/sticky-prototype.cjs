@@ -10,8 +10,14 @@ const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
 const TAPE_SIZE = { width: 240, height: 46 };
 const isTape = item => !!item && TAPE_COLORS.includes(item.color);
-/** 摆放时占的大小：胶带按画出来的那一条算，不按记录里的默认纸张大小。 */
-const footprint = item => (isTape(item) ? TAPE_SIZE : item);
+// 饮品：喝水一排也是一条便利贴记录，靠这种专门的颜色认出来；正文只存每瓶的时间，纸上只画瓶子。
+// 可以拖到桌面。以后的咖啡、牛奶、奶茶各加一种颜色。
+const WATER_COLOR = '#cfe8f4';
+const DRINK_COLORS = [WATER_COLOR];
+const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
+const DRINK_SIZE = { width: 380, height: 96 };
+/** 摆放时占的大小：胶带、饮品按画出来的那一条算，不按记录里的默认纸张大小。 */
+const footprint = item => (isTape(item) ? TAPE_SIZE : isDrink(item) ? DRINK_SIZE : item);
 // 桌面贴窗口四周留给影子的边；纸在屏幕上的位置 = 窗口位置 + 这个边。
 const FLOAT_PAD = 12;
 const numeric = (n, fallback, min, max) => Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -23,7 +29,7 @@ function fitPosition(point, size, area) {
   };
 }
 
-function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null }) {
+function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null, clipboard = null }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
@@ -426,9 +432,14 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     const next = {};
     for (const key of allow) if (Object.hasOwn(patch, key)) next[key] = patch[key];
     // 颜色只认那几种纸色和胶带色；不认识的值直接不改，不要被清洗成默认黄。
-    if (Object.hasOwn(next, 'color') && !COLORS.includes(next.color) && !TAPE_COLORS.includes(next.color)) delete next.color;
+    if (Object.hasOwn(next, 'color') && !COLORS.includes(next.color) && !TAPE_COLORS.includes(next.color) && !DRINK_COLORS.includes(next.color)) delete next.color;
     if (!Object.keys(next).length) return;
     store.patch(item.id, next, win !== board);
+  });
+  // 一键复制：页面把整张贴的纯文本交过来，主进程写进系统剪贴板。
+  ipcMain.on('sticky-m1:copy-text', (event, text) => {
+    if (!ownWindow(event) || typeof text !== 'string' || text.length > 200_000) return;
+    clipboard?.writeText(text);
   });
   ipcMain.on('sticky-m1:remove', (event, id) => {
     if (!board || ownWindow(event) !== board || !itemForWindow(board, id)) return;
@@ -621,4 +632,4 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible(), getBoard: () => board, flush };
 }
 
-module.exports = { createStickyPrototype, fitPosition, COLORS, TAPE_COLORS, FLOAT_PAD };
+module.exports = { createStickyPrototype, fitPosition, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };

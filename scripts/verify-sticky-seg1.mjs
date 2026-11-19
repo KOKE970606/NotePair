@@ -248,7 +248,7 @@ try {
   await writeFile(join(fixture, 'package.json'), JSON.stringify({ name: 'doubear-seg1-test', main: 'entry.cjs' }));
   // 只在临时启动器中观察窗口、记录菜单回调和替代屏幕光标。
   await writeFile(join(fixture, 'entry.cjs'), `
-    const { app, BrowserWindow, Menu, screen, session } = require('electron');
+    const { app, BrowserWindow, Menu, clipboard, screen, session } = require('electron');
     let menu;
     const popup = Menu.prototype.popup;
     Menu.prototype.popup = function (...args) {
@@ -274,6 +274,7 @@ try {
       focused: suffix => BrowserWindow.getFocusedWindow()?.webContents.getURL().endsWith(suffix),
       focusBoard: () => findWindow('sticky-prototype.html')?.focus(),
       menuLabels: () => menu?.items.map(item => item.label),
+      clipboard: () => clipboard.readText(),
       request: path => session.defaultSession.fetch(${expr(base)} + path, { credentials: 'include' })
         .then(response => response.ok ? response.json() : null),
       click: label => {
@@ -786,6 +787,7 @@ async function verifyTown(app, board) {
   await verifyTownBoard(app, board, note.id);
   await verifyDesktopNote(app, board);
   await verifyFormatSlip(app, board);
+  await verifyWaterAndCopy(app, board);
   await selectPet(app, true);
   await waitFor('拉贴小纸可操作', () => app.pet.eval("!document.getElementById('noteCue').hidden"));
   const releaseCue = await dragPet(app, app.pet, '#newNote');
@@ -1239,6 +1241,98 @@ async function verifyDesktopNote(app, board) {
   console.log('PASS 小镇占位上的小熊头把桌面贴拉回原位');
   await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
   await waitFor('测试贴已移走', async () => !(await noteState(board)).items.some(row => row.id === note.id));
+}
+
+/** 一键复制（含收起的要点）；左上角抽屉拿出喝水一排，点空瓶喝一瓶、点喝过的看时间，一天只有一排。 */
+async function verifyWaterAndCopy(app, board) {
+  await app.main.eval('globalThis.seg1.focusBoard()');
+  await board.eval("document.getElementById('viewport').scrollTop = 0");
+  const note = await board.eval('window.stickyM1.add({x:60,y:40})');
+  const selector = noteSelector(note.id);
+  await typeNote(board, note.id, '复制这张');
+  await pressEnter(board);
+  await typeKeys(board, '[]第一件');
+  await pressEnter(board);
+  await pressEnter(board);
+  await pressKey(board, 'Tab', 'Tab', 9);
+  await typeKeys(board, '- 收着的要点');
+  // 先收起，复制里也要有收起的那行
+  await board.eval(`(() => { const p = document.querySelectorAll(${expr(selector + ' p[data-line]')})[1];
+    const b = p.getBoundingClientRect(); p.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: b.right - 8, clientY: b.top + 10 })); })()`);
+  await waitFor('要点收起', () => board.eval(`document.querySelectorAll(${expr(selector + ' p.tucked')}).length === 1`));
+  await board.eval(`document.querySelector(${expr(selector)}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
+  await board.eval(`document.querySelector(${expr(selector + ' .tools .more')}).click()`);
+  await board.eval(`[...document.querySelectorAll(${expr(selector + ' .more-menu .menu-item')})].find(b => b.textContent.includes('复制')).click()`);
+  const copied = await waitFor('复制进剪贴板', async () => {
+    const text = await app.main.eval('globalThis.seg1.clipboard()');
+    return text.startsWith('复制这张') ? text : null;
+  });
+  assert.equal(copied, '复制这张\n☐ 第一件\n　　○ 收着的要点', '复制含收起的要点，☐ 和缩进照原样');
+  await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
+  console.log('PASS 「⋯」里复制整张贴的纯文本，收起的要点也在');
+
+  // 日期在顶栏左边；顶栏下面左边是二级抽屉，右边是常驻文具
+  const layout = await board.eval(`(() => {
+    const day = document.getElementById('townDay'), drawer = document.getElementById('drawer'), kit = document.getElementById('kit');
+    const d = drawer.getBoundingClientRect(), k = kit.getBoundingClientRect(), bar = document.getElementById('bar').getBoundingClientRect();
+    return { dayInBar: !!day.closest('#bar'), drawerBelowBar: d.top >= bar.bottom - 2, drawerLeftOfKit: d.right < k.left, sameRow: Math.abs(d.bottom - k.bottom) < 24 };
+  })()`);
+  assert.deepEqual(layout, { dayInBar: true, drawerBelowBar: true, drawerLeftOfKit: true, sameRow: true }, '日期在顶栏；抽屉在左下、文具在右下');
+  // 二级抽屉：点拉手托出一排，从里面拿出喝水一排（键盘回车 = 放在默认位置）
+  assert.equal(await board.eval("document.getElementById('toolShelf').hidden"), true, '不点就看不见');
+  await board.eval("document.getElementById('drawerPull').click()");
+  assert.equal(await board.eval("document.getElementById('toolShelf').hidden"), false);
+  await shot(board, 'water-0-drawer.png');
+  await board.eval("document.getElementById('shelfWater').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+  const water = await waitFor('拿出喝水一排', async () => {
+    const current = await noteState(board);
+    return current.items.find(row => row.color === '#cfe8f4' && row.day === current.today);
+  });
+  const waterSel = noteSelector(water.id);
+  await waitFor('一排 10 个虚线瓶', () => board.eval(`document.querySelectorAll(${expr(waterSel + ' .bottle')}).length === 10 && !document.querySelector(${expr(waterSel + ' .bottle.is-full')})`));
+  const bottleAt = index => board.eval(`(() => { const b = document.querySelectorAll(${expr(waterSel + ' .bottle')})[${index}].getBoundingClientRect();
+    return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  const click = async ({ x, y }) => {
+    await board.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await board.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+  };
+  const sipAt = () => board.eval(`(() => { const b = document.querySelector(${expr(waterSel + ' .sip')}).getBoundingClientRect();
+    return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  await click(await bottleAt(7));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(await board.eval(`document.querySelectorAll(${expr(waterSel + ' .bottle.is-full')}).length`), 0, '点空瓶不算喝');
+  await click(await sipAt());
+  await waitFor('点抱着瓶子的手：按顺序灌满第一瓶', () => board.eval(`document.querySelectorAll(${expr(waterSel + ' .bottle')})[0].classList.contains('is-full')`));
+  await click(await sipAt());
+  await waitFor('再喝一瓶：0.4L', () => board.eval(`document.querySelector(${expr(waterSel + ' .drink-sum')}).textContent === '0.4L'`));
+  const body = (await noteState(board)).items.find(row => row.id === water.id).body;
+  assert.match(body, /^\d{2}:\d{2}\n\d{2}:\d{2}$/, '正文只存每瓶的时间');
+  // 真的存进了主机（0.2.2 检核时按 v2 交出去被主机拒收，只留在本机）
+  const saved = await waitFor('喝水记录存进主机', async () => {
+    const day = await app.main.eval('globalThis.seg1.request("/api/notes/day")');
+    const row = day?.notes?.find(note => note.noteId === water.id);
+    return row?.body === body ? row : null;
+  });
+  assert.equal(saved.formatVersion, 1, '喝水一排按纯文本存');
+  // 按住瓶子拖一段：挪位置，不算喝。假光标放在小镇窗口里，免得被当成拖到桌面。
+  const from = await bottleAt(3);
+  const home = await app.main.eval("globalThis.seg1.bounds('sticky-prototype.html')");
+  await app.main.eval(`globalThis.seg1.cursor = {x:${home.x + from.x + 60}, y:${home.y + from.y + 30}}`);
+  await board.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+  for (const step of [10, 30, 60]) await board.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + step, y: from.y + step / 2, button: 'left', buttons: 1 });
+  await board.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x + 60, y: from.y + 30, button: 'left', clickCount: 1 });
+  await waitFor('整条都能拖：挪了位置', async () => (await noteState(board)).items.find(row => row.id === water.id).x !== water.x);
+  assert.equal((await noteState(board)).items.find(row => row.id === water.id).body, body, '拖动不算喝');
+  await click(await bottleAt(0));
+  await waitFor('点喝过的瓶子：浮出几点喝的', () => board.eval(`/^\\d{2}:\\d{2}$/.test(document.querySelector(${expr(waterSel + ' .drink-time')})?.textContent || '')`));
+  await shot(board, 'water-1-row.png');
+  // 一天只有一排
+  await board.eval("document.getElementById('drawerPull').click()");
+  await board.eval("document.getElementById('shelfWater').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal((await noteState(board)).items.filter(row => row.color === '#cfe8f4' && !row.deleted).length, 1, '已经有一排就不再拿新的');
+  await board.eval(`window.stickyM1.remove(${expr(water.id)})`);
+  console.log('PASS 日期在顶栏、抽屉在左下：拿出喝水一排，点抱着瓶子的手喝一瓶、存进主机，点喝过的看时间，整条能拖，一天只有一排');
 }
 
 /** 一个键一个键地敲（带字的键会触发真实的 insertText 输入）。 */

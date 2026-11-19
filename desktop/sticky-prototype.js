@@ -4,6 +4,12 @@ const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：颜色取自这组胶带色的便利贴记录，画成固定大小的一条彩色胶带，用来给一片区域写个标签。
 const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
 const isTape = item => !!item && TAPE_COLORS.includes(item.color);
+// 饮品：喝水一排也是一条便利贴记录，靠专门的颜色认出来；正文只存每瓶的时间（一行一个「HH:MM」），纸上只画瓶子。
+const WATER_COLOR = '#cfe8f4';
+const DRINK_COLORS = [WATER_COLOR];
+const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
+// 喝水：一瓶 200ml，一排 10 瓶是一天的 2L；超过 2.5L（第 13 瓶起）新长的瓶子小一点、淡一点。
+const WATER = { cupMl: 200, goal: 10, softFrom: 12 };
 const params = new URLSearchParams(location.search);
 const floatId = params.get('note');
 const town = !floatId;
@@ -624,6 +630,8 @@ const ICONS = {
   original: '<path d="M3.8 5.2 20 4.6 20.4 19 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.8 18.6 17"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
   frame: '<path d="M5.4 3.6 18.6 3.4 19 20.4 5 20.6Z"/><path class="shade" d="M7.6 5.8 16.4 5.6 16.6 15.2 7.6 15.4Z"/><path class="tape" d="M9.2 2.4 15 2.2 15 4.8 9.2 5Z"/>',
   rotate: '<path class="line" d="M18.6 13.4A7 7 0 1 1 15.8 6.6"/><path class="red" d="M13.4 4.4 16.4 6.4 14.4 9.4"/>',
+  // 复制：后面一张浅色的纸，前面一张带字的，像复写纸揭下来一张。
+  copy: '<path class="shade" d="M4.4 3.8 14.8 3.4 15.2 15.8 4.8 16.2Z"/><path d="M8.6 7.6 19.4 7.2 19.8 20.4 9 20.8Z"/><path class="line" d="M11.4 11.4h5.4M11.6 14.2h4.6M11.6 17h3.4"/>',
   // 只看清单：一张纸下半截折到后面，红箭头往上收。
   tuck: '<path d="M4.4 3.8 19.6 3.4 19.9 12 4.6 12.4Z"/><path class="line" d="M7 6.8h9M7 9.4h6.2"/><path class="shade" d="M4.6 12.4 19.9 12 18.8 15.2 5.6 15.6Z"/><path class="red" d="M12.2 21.2V17.6M10 19.4l2.2-2.2 2.2 2.2"/>',
   // 全部摊开：折着的纸拉直，红箭头往下抽。
@@ -648,10 +656,16 @@ function closeMenus(except = null) {
 /** 「⋯」里能做的事：只在点开后出现，输入时什么都不冒出来。桌面贴里没有撕掉。 */
 function menuEntries(item) {
   const entries = [];
+  // 喝水一排：小镇里今天的那排只能撕掉；桌面上、过去的日子里什么都没有。
+  if (isDrink(item)) {
+    if (!floatId && !isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
+    return entries;
+  }
   const tape = isTape(item);
   if (isHistory()) {
     if (item.kind === 'note' && !tape) {
       foldEntry(item, entries);
+      entries.push(['copy', '复制', () => copyNote(item.id)]);
       entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
       entries.push(['related', '找相关', () => openMemory({ anchor: item.id, mode: 'related' })]);
       if (item.source) entries.push(['source', '来源', () => void openMemoryOriginal(item.source)]);
@@ -661,6 +675,7 @@ function menuEntries(item) {
   }
   if (item.kind === 'note' && !tape) {
     foldEntry(item, entries);
+    entries.push(['copy', '复制', () => copyNote(item.id)]);
     entries.push(['related', '找相关', () => floatId ? api.memoryFromFloat({ id: item.id, action: 'related' }) : openMemory({ anchor: item.id, mode: 'related' })]);
     const source = state?.items.find(row => row.id === item.id)?.source || item.source;
     if (source) entries.push(['source', '来源', () => floatId ? api.memoryFromFloat({ id: item.id, action: 'source' }) : void openMemoryOriginal(source)]);
@@ -682,13 +697,37 @@ function foldEntry(item, entries) {
     ? ['untuck', '全部摊开', () => formalEditors.get(item.id)?.instance?.setAllFolds(false)]
     : ['tuck', '只看清单', () => formalEditors.get(item.id)?.instance?.setAllFolds(true)]);
 }
+/** 一键复制：整张贴的纯文本，收起的要点也在；☐ ☑ • 1. 和缩进照原样，标题和胶带的记号去掉。 */
+function noteCopyText(raw) {
+  return String(raw || '').split('\n')
+    .map(line => line.replace(/^((?:　　)*(?:[☐☑] )?)❖/, '$1').replace(/^〓[①-④]?/, ''))
+    .join('\n').replace(/\s+$/, '');
+}
+function copyNote(id) {
+  const entry = formalEditors.get(id);
+  if (!entry) return;
+  api.copyText?.(noteCopyText(entry.instance.serialize().text.text));
+  // 不出「已复制」：纸面上揭起一层薄影再落下，像揭下一张复写纸。
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = entry.node.getBoundingClientRect();
+  const sheet = document.createElement('div');
+  sheet.className = 'copy-sheet';
+  Object.assign(sheet.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+  sheet.style.setProperty('--paper', entry.node.dataset.paper || '#fff0ad');
+  document.body.append(sheet);
+  sheet.animate([
+    { opacity: .7, transform: 'none' },
+    { opacity: .55, transform: 'translate(-5px, -9px) rotate(-2.5deg)', offset: .45 },
+    { opacity: 0, transform: 'translate(-3px, -14px) rotate(-3.5deg)' },
+  ], { duration: 520, easing: 'cubic-bezier(.3, .7, .4, 1)' }).finished.finally(() => sheet.remove());
+}
 function toolsFor(item) {
   const tools = document.createElement('div'); tools.className = 'tools';
   const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
   const fill = () => {
     menu.replaceChildren();
     // 胶带只能换胶带色，便利贴只能换纸色；看过去的一天不能改。
-    if (item.kind === 'note' && !isHistory()) {
+    if (item.kind === 'note' && !isHistory() && !isDrink(item)) {
       const row = document.createElement('div'); row.className = 'swatches';
       const tape = isTape(item);
       for (const [index, color] of (tape ? TAPE_COLORS : COLORS).entries()) {
@@ -721,7 +760,8 @@ function toolsFor(item) {
   }
   if (floatId) {
     // 桌面贴右上角：折起 / 还原、⋯、小熊头（收回）。折起后只剩还原和小熊头。
-    tools.prepend(iconButton('fold', '折起来', () => setFolded(true), 'fold'), iconButton('unfold', '展开', () => setFolded(false), 'unfold'));
+    // 喝水一排本来就是一窄条，不折。
+    if (!isDrink(item)) tools.prepend(iconButton('fold', '折起来', () => setFolded(true), 'fold'), iconButton('unfold', '展开', () => setFolded(false), 'unfold'));
     tools.append(iconButton('bear', '收回小熊，内容继续保留', () => api.recycle(item.id), 'recycle'));
   }
   tools.append(menu);
@@ -1085,8 +1125,23 @@ async function addIndependentPhoto(files, point) {
 
 function createNode(item) {
   const node = document.createElement('section'); node.className = `note${item.kind === 'photo' ? ' photo' : ''}`; node.dataset.id = item.id;
-  const grip = document.createElement('div'); grip.className = 'grip'; grip.title = '从这里拖动，移出窗口可放到桌面'; grip.setAttribute('aria-label', '移动便利贴');
-  if (item.kind === 'note') {
+  const grip = document.createElement('div'); grip.className = 'grip'; grip.setAttribute('aria-label', '移动便利贴');
+  // 「移出窗口可放到桌面」只对小镇里的贴说得通；桌面贴（尤其折起后整条都是拖动处）不挂这句，免得鼠标一停就冒出来。
+  if (!floatId) grip.title = '从这里拖动，移出窗口可放到桌面';
+  if (isDrink(item)) {
+    // 喝水一排：一排瓶子和尽头一句总结。点空瓶（或这一排的空处）喝一瓶，点喝过的瓶子看是几点喝的。
+    node.classList.add('is-drink', 'is-water');
+    grip.setAttribute('aria-label', '移动喝水一排');
+    const face = document.createElement('div'); face.className = 'drink-face';
+    face.setAttribute('role', 'group'); face.setAttribute('aria-label', '喝水');
+    node.append(face);
+    // 整条都能拖：按住任何地方拖一小段就是挪位置（拖出窗口到桌面）；没拖开的才算点。
+    face.addEventListener('pointerdown', event => {
+      drinkPress = { id: item.id, x: event.clientX, y: event.clientY, target: event.target.closest?.('.bottle, .sip') || null };
+      beginGesture(event, item.id, 'move', face);
+    });
+    face.addEventListener('click', event => onDrinkClick(item.id, event));
+  } else if (item.kind === 'note') {
     // 正式贴：正文按旧 write.js 的行结构渲染，图片放进独立图层。
     const photos = document.createElement('div'); photos.className = 'note-photos';
     const editor = document.createElement('div'); editor.className = 'draft editor'; editor.contentEditable = 'false'; editor.spellcheck = false;
@@ -1108,7 +1163,7 @@ function createNode(item) {
     });
   }
   node.append(grip, toolsFor(item));
-  if (town && item.kind === 'note' && isHistory()) {
+  if (town && item.kind === 'note' && isHistory() && !isDrink(item)) {
     grip.title = '拖出窗口，在桌面新建一张副本';
     grip.setAttribute('aria-label', '拖出原件，在桌面新建一张副本');
     grip.tabIndex = 0;
@@ -1171,6 +1226,8 @@ function createNode(item) {
     event.stopPropagation();
   });
   grip.addEventListener('pointerdown', event => {
+    // 过去某天的喝水一排只留着看，不能拖出副本。
+    if (isDrink(item) && isHistory()) return;
     if (town && item.formal && item.kind === 'note' && isHistory()) beginHistoryDrag(event, item.id, grip);
     else beginGesture(event, item.id, 'move', grip);
   });
@@ -1423,6 +1480,7 @@ function render(next) {
     if (gesture?.id !== item.id || detached) {
       node.style.left = `${item.x}px`; node.style.top = `${item.y}px`; node.style.width = `${item.width}px`; node.style.height = `${item.height}px`;
     }
+    if (isDrink(item)) { renderDrink(item, node); continue; }
     if (item.kind === 'note') syncFormalEntry(item);
     else { renderPhoto(item, node); continue; }
     for (const dot of node.querySelectorAll('.swatch')) dot.setAttribute('aria-pressed', String(dot.dataset.color === item.color));
@@ -1450,6 +1508,7 @@ function render(next) {
     const review = document.getElementById('openDailyReview');
     review.hidden = true;
     syncKit(next);
+    syncDrawer(next);
     if (typeof syncLetters === 'function') syncLetters(next);
     review.textContent = isHistory() ? '每日整理' : '整理到现在';
     document.getElementById('backToToday').hidden = !next.accountName || !isHistory();
@@ -1459,19 +1518,106 @@ function render(next) {
       dialog.dataset.date = state.viewDate;
     }
   }
+  // 桌面上的喝水一排：平时半透明，鼠标在纸上才清楚（和折起的便利贴一样）。
+  if (floatId) document.body.classList.toggle('drink-float', isDrink(visible[0]));
   if (next.error) status.textContent = town && next.needsLogin ? '请先登录' : next.error;
   else if (previousError && status.textContent === previousError) status.textContent = '';
 }
 
+/* ---- 喝水一排 ---- */
+// 瓶子：手画的瓶身；水是同一个瓶身填蓝色、按高度裁掉上半截，灌水就是把裁口往上推。
+const BOTTLE_PATH = 'M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z';
+const BOTTLE = `<svg viewBox="0 0 25 40" aria-hidden="true"><path class="b-water" d="${BOTTLE_PATH}"/><path class="b-shine" d="M7 21.5v9"/><path class="b-line" d="${BOTTLE_PATH}"/></svg>`;
+const drinkTimes = item => String(item?.body || '').split('\n').map(line => line.trim()).filter(line => /^\d{2}:\d{2}$/.test(line));
+const liters = cups => `${(cups * WATER.cupMl / 1000).toFixed(1).replace(/\.0$/, '')}L`;
+// 喝的按钮：一双手抱着这一种饮品（不画熊头，留白）。以后的咖啡、牛奶、奶茶只换手里那件。
+const SIP = {
+  water: `<svg viewBox="0 0 36 40" aria-hidden="true"><g transform="translate(6.6 .8) scale(.92)"><path class="s-fill" d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z"/><path class="s-water" d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z"/><path class="s-line" d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z"/></g><g class="s-paw"><path d="M3.4 25.2C2.6 21.6 5.6 19.4 9.4 20 12.6 20.6 14.4 23 13.8 25.6 13.2 28.4 9.6 29.6 6.6 29 4.8 28.6 3.8 27.2 3.4 25.2Z"/><path d="M32.6 25.2C33.4 21.6 30.4 19.4 26.6 20 23.4 20.6 21.6 23 22.2 25.6 22.8 28.4 26.4 29.6 29.4 29 31.2 28.6 32.2 27.2 32.6 25.2Z"/></g><g class="s-bean"><circle cx="11.6" cy="22.4" r=".95"/><circle cx="12.6" cy="24.6" r=".95"/><circle cx="12.2" cy="26.9" r=".95"/><circle cx="24.4" cy="22.4" r=".95"/><circle cx="23.4" cy="24.6" r=".95"/><circle cx="23.8" cy="26.9" r=".95"/></g></svg>`,
+};
+/** 这一排现在能不能喝：今天的、可写的、在这扇窗口里不是半隐藏的占位。 */
+function canDrink(item) {
+  if (!state?.editable || isHistory() || item.day !== state.today) return false;
+  return !!floatId || !state.detached.includes(item.id);
+}
+function renderDrink(item, node) {
+  const times = drinkTimes(item);
+  const open = canDrink(item);
+  const key = `${times.join(',')}|${open}`;
+  if (node.dataset.drinkKey === key) return;
+  const first = node.dataset.drinkKey === undefined;
+  const before = Number(node.dataset.cups || 0);
+  node.dataset.drinkKey = key;
+  node.dataset.cups = String(times.length);
+  node.classList.toggle('is-closed', !open);
+  const total = Math.max(WATER.goal, times.length + (open ? 1 : 0));
+  const rows = [];
+  for (let start = 0; start < total; start += WATER.goal) {
+    const cells = [];
+    for (let i = start; i < Math.min(total, start + WATER.goal); i++) {
+      const full = i < times.length;
+      const fresh = !first && full && i >= before;
+      const cls = ['bottle', full && 'is-full', i >= WATER.softFrom && 'is-soft', fresh && 'just-filled'].filter(Boolean).join(' ');
+      // 喝过的瓶子点一下看时间；空瓶只是个虚线位置，点了什么都不发生。
+      cells.push(full
+        ? `<button type="button" class="${cls}" data-time="${times[i]}" aria-label="第 ${i + 1} 瓶，${times[i]}">${BOTTLE}</button>`
+        : `<span class="${cls}" aria-hidden="true">${BOTTLE}</span>`);
+    }
+    rows.push(`<div class="drink-row">${cells.join('')}</div>`);
+  }
+  const face = node.querySelector('.drink-face');
+  const sip = open ? `<button type="button" class="sip" title="喝一瓶" aria-label="喝一瓶">${SIP.water}</button>` : '';
+  // 总结在最左边，瓶子在中间，喝的按钮在最右边（小镇里压住右边框伸出去一截）。
+  face.innerHTML = `<span class="drink-sum">${times.length ? liters(times.length) : ''}</span><div class="drink-rows">${rows.join('')}</div>${sip}`;
+  if (floatId) requestAnimationFrame(() => fitDrinkFloat(node));
+}
+/** 桌面上的喝水一排：窗口收成刚好放下这一排的一窄条。 */
+function fitDrinkFloat(node) {
+  const face = node.querySelector('.drink-face');
+  if (!face) return;
+  const box = face.getBoundingClientRect();
+  api.fold({ id: floatId, folded: true, width: Math.ceil(box.width), height: Math.ceil(box.height) });
+}
+let drinkPress = null;
+function onDrinkClick(id, event) {
+  // 键盘按下按钮时（detail 为 0）直接看按的是谁；鼠标点的要先确认没有拖开。
+  const press = drinkPress; drinkPress = null;
+  let target;
+  if (event.detail === 0) target = event.target.closest?.('.bottle, .sip');
+  else {
+    if (!press || press.id !== id || Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 5) return;
+    target = press.target;
+  }
+  if (target?.classList.contains('is-full')) { showDrinkTime(target); return; }
+  if (!target?.classList.contains('sip')) return;
+  const item = state?.items.find(row => row.id === id);
+  if (!item || !canDrink(item)) return;
+  const now = new Date();
+  const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  api.patch({ id, body: [...drinkTimes(item), time].join('\n') });
+  // 抱着杯子仰一下：小小的形变。
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    target.animate([{ transform: 'none' }, { transform: 'translateY(-3px) rotate(-14deg) scale(1.06)', offset: .4 }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.3, 1.4, .6, 1)' });
+  }
+}
+/** 点一下喝过的瓶子：瓶身上方淡淡浮出几点喝的，几秒后消失。 */
+function showDrinkTime(bottle) {
+  bottle.querySelector('.drink-time')?.remove();
+  const tag = document.createElement('span');
+  tag.className = 'drink-time';
+  tag.textContent = bottle.dataset.time || '';
+  bottle.append(tag);
+  setTimeout(() => tag.remove(), 2600);
+}
 async function addNote(point) {
   if (!state || (town && !state.editable)) return;
   try {
     const count = state.items.filter(item => item.day === state.today).length;
     const seed = town && point ? {
       ...(point.color ? { color: point.color } : {}),
-      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, viewport.clientWidth - (TAPE_COLORS.includes(point.color) ? 252 : 314)))),
+      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, viewport.clientWidth - (TAPE_COLORS.includes(point.color) ? 252 : DRINK_COLORS.includes(point.color) ? 400 : 314)))),
       y: Math.max(TAPE_COLORS.includes(point.color) ? 8 : 38, point.y),
     } : point;
+    if (seed && point?.width) Object.assign(seed, { width: point.width, height: point.height });
     const item = await api.add(seed || { x: viewport.scrollLeft + 55 + count % 4 * 36, y: viewport.scrollTop + 48 + count % 4 * 30 });
     if (!item) return;
     render(await api.get());
@@ -1799,7 +1945,8 @@ function kitSource(button, { ghostClass, paper, drop }) {
     hint.textContent = '按住我，拖出来～';
     document.body.append(hint);
     hint.style.left = `${Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, box.left + box.width / 2 - hint.offsetWidth / 2))}px`;
-    hint.style.top = `${box.top - 36}px`;
+    // 顶部抽屉里的工具上面没地方，提示放到下面。
+    hint.style.top = `${box.top > 44 ? box.top - 36 : box.bottom + 8}px`;
     setTimeout(() => hint.remove(), 1750);
     if (calm) return;
     button.animate([
@@ -1875,11 +2022,49 @@ function kitSource(button, { ghostClass, paper, drop }) {
     drop({ clientX: rect.left + 80, clientY: rect.top + 70 });
   });
 }
+/* ---- 小工具抽屉：点拉手滑出一排，从里面把工具拖出来；点别处、按 Esc 收回 ---- */
+const drawer = document.getElementById('drawer');
+const toolShelf = document.getElementById('toolShelf');
+function setShelf(open) {
+  if (!drawer || toolShelf.hidden === !open) return;
+  toolShelf.hidden = !open;
+  drawer.classList.toggle('is-open', open);
+  document.getElementById('drawerPull').setAttribute('aria-expanded', String(open));
+}
+if (drawer) {
+  document.getElementById('drawerPull').onclick = () => setShelf(toolShelf.hidden);
+  document.addEventListener('pointerdown', event => { if (!toolShelf.hidden && !event.target.closest?.('#drawer')) setShelf(false); }, true);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') setShelf(false); });
+}
+/** 抽屉显不显：登录了、在小镇窗口、看的是今天。 */
+function syncDrawer(next) {
+  if (!drawer) return;
+  const show = town && !floatId && !!next.accountName && !next.needsLogin && !!next.editable && !isHistory();
+  drawer.hidden = !show;
+  if (!show) setShelf(false);
+}
+/** 喝水一排一天只有一排：已经有了就让那一排晃一下，不再拿新的。 */
+async function addWater(at) {
+  const existing = state?.items.find(item => item.day === state.today && item.color === WATER_COLOR);
+  if (existing) {
+    const node = nodes.get(existing.id);
+    node?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (node && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      node.animate([{ rotate: '0deg' }, { rotate: '-1.5deg', offset: .3 }, { rotate: '1deg', offset: .65 }, { rotate: '0deg' }], { duration: 420, easing: 'ease-out' });
+    }
+    return;
+  }
+  await addNote({ ...boardPointAt(at), color: WATER_COLOR, width: 380, height: 180 });
+}
 const boardPointAt = ({ clientX, clientY }) => {
   const rect = board.getBoundingClientRect();
   return { x: Math.max(0, clientX - rect.left - 20), y: Math.max(0, clientY - rect.top - 14) };
 };
 if (kit) {
+  if (drawer) kitSource(document.getElementById('shelfWater'), {
+    ghostClass: 'kit-ghost--water', paper: () => WATER_COLOR,
+    drop: at => { setShelf(false); void addWater(at); },
+  });
   kitSource(document.getElementById('kitCalendar'), {
     ghostClass: 'kit-ghost--book', paper: () => '#fbf8f1',
     drop: at => void openBook(at),

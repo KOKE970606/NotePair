@@ -1,5 +1,5 @@
 import type { NoteReview } from './note-review.ts';
-import { isValidDateKey, NoteStore, noteView, parseNoteBody, type ApiResult, type NoteRow } from './notes.ts';
+import { DRINK_COLORS, isValidDateKey, NoteStore, noteView, parseNoteBody, type ApiResult, type NoteRow } from './notes.ts';
 
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase();
 const idOk = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{8,80}$/.test(value);
@@ -115,6 +115,7 @@ export class NoteMemory {
         SELECT n.note_id, n.work_date, n.content_rev, n.body, n.format_version, n.created_at, 0 AS photo
         FROM notes n WHERE n.user_id = ? AND n.work_date BETWEEN ? AND ? AND n.deleted = 0
           AND n.note_id != ?
+          AND n.color NOT IN (${DRINK_COLORS.map(color => `'${color}'`).join(', ')})
           AND NOT (n.note_id = 'daily-plan-' || n.work_date AND n.format_version = 1 AND (
             n.content_rev = 1 AND n.body IN ('', '今天规划') OR n.content_rev = 2 AND n.body = COALESCE((
               SELECT r.filled_body FROM note_daily_reviews r

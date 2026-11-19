@@ -2,7 +2,7 @@
 const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
 // 与正式存储同一套纸色；独立相纸条目需要一个基础色。
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
-const { BODY_MAX } = require('./notes-m2.cjs');
+const { BODY_MAX, DRINK_COLORS } = require('./notes-m2.cjs');
 
 function decodeEntities(value) {
   return value
@@ -240,7 +240,9 @@ function createStickyNotesAdapter({ notes }) {
         return { ok: false, error };
       }
       const corrected = rejected.delete(id);
-      if (body !== current.body || current.formatVersion !== 2) notes.edit(id, body, 2);
+      // 喝水一排的正文是一行一个时间的纯文本，按 v1 存；别的贴都是 v2 结构正文。
+      const format = DRINK_COLORS.includes(current.placement?.color) ? 1 : 2;
+      if (body !== current.body || current.formatVersion !== format) notes.edit(id, body, format);
       else if (corrected) publish();
     }
     if (Object.hasOwn(patch, 'html')) {

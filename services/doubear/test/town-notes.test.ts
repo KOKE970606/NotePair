@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { decodeNoteAsset, NoteStore, parseNoteBody } from '../src/notes.ts';
+import { decodeNoteAsset, NoteStore, parseNoteBody, WATER_COLOR, waterLine } from '../src/notes.ts';
 import { DouBearStore } from '../src/store.ts';
 
 const SERVICE = resolve(import.meta.dirname, '..');
@@ -103,6 +103,24 @@ test('收起要点：marks.fold 是可选的行号列表，越界、重复、不
     assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, fold }), 2), null, JSON.stringify(fold));
   }
   assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, other: [] }), 2), null, '别的字段仍不收');
+});
+
+test('喝水一排：专门的颜色存得住，总结按 200ml 一瓶算', async () => {
+  assert.equal(waterLine(''), '');
+  assert.equal(waterLine('09:10\n10:32\n11:05'), '喝水 0.6L（3 瓶）');
+  assert.equal(waterLine(Array.from({ length: 10 }, () => '10:00').join('\n')), '喝水 2L（10 瓶）');
+  assert.equal(waterLine('乱写的\n10:00'), '喝水 0.2L（1 瓶）', '不是时间的行不算');
+  const root = await mkdtemp(join(tmpdir(), 'doubear-town-water-'));
+  const db = new DouBearStore(root);
+  try {
+    const notes = new NoteStore(db.db, db.noteAssetsDir);
+    const created = notes.create('u-test', { opId: 'op-water-create-01', noteId: 'water-2026-11-19', workDate: '2026-11-19', formatVersion: 1, body: '09:10', placement: { color: WATER_COLOR } });
+    assert.ok('note' in created);
+    assert.equal(created.note.placement.color, WATER_COLOR);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 // 直接走与 HTTP 相同的 body 解析边界：错误必须发生在存储前。

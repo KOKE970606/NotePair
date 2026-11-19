@@ -586,6 +586,8 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
   position: absolute; left: var(--town-gutter); bottom: 2px;
   display: flex; align-items: flex-end; gap: 12px;
 }
+/* 日期在顶栏左边（和右边的窗口操作同一行）：顶栏下面那一行左边是二级抽屉、右边是常驻文具。 */
+[data-looseleaf="board"] .bar #townDay { position: static; margin-right: auto; align-self: flex-end; padding-bottom: 4px; -webkit-app-region: no-drag; }
 [data-looseleaf="board"] #townDate {
   position: static; display: flex; align-items: flex-end; gap: 7px; letter-spacing: 0;
 }
@@ -1005,4 +1007,22 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 #monthBook .book-tabs button.is-now::after {
   content: ""; position: absolute; left: -1px; top: 0; width: 22px; height: 20px;
   border: 1.5px solid var(--ll-green); border-radius: 55% 45% 52% 48% / 48% 55% 45% 52%; transform: rotate(-8deg);
+}
+
+/* ---- 喝水一排：一条米色纸，瓶子是手画的；总结和时间是铅笔小字 ---- */
+[data-looseleaf="board"] .note.is-drink {
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  border-radius: var(--ll-pen-corners);
+  box-shadow: var(--ll-note-rest-shadow, var(--ll-paper-shadow));
+}
+[data-looseleaf="board"] .note.is-drink .drink-sum,
+[data-looseleaf="board"] .note.is-drink .drink-time { font-family: var(--ll-reading-font); color: var(--ll-pencil-text, #6b6660); }
+.kit-ghost--water { width: 160px; height: 40px; border-radius: var(--ll-pen-corners); background: var(--ll-paper-grain), var(--ll-slip); box-shadow: var(--ll-paper-shadow); }
+
+/* 二级抽屉打开时：底下垫一块浅牛皮纸托盘，和右边直接摆着的常驻文具分开。 */
+[data-looseleaf="board"] .tool-shelf {
+  background: var(--ll-paper-grain), color-mix(in srgb, var(--ll-kraft, #dcc8a3) 45%, var(--ll-slip));
+  border-radius: var(--ll-pen-corners);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-kraft, #dcc8a3) 70%, transparent), var(--ll-paper-shadow);
 }
