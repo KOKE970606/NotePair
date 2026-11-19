@@ -5,13 +5,14 @@ const { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, nativeImage, powerMo
 const fs = require('node:fs');
 const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
-const { normalizeSize, nextSize, sizePx, anchoredPosition } = require('./pet-size.cjs');
+const { normalizeSize, nextSize, sizePx, anchoredPosition, footPx, petHeight } = require('./pet-size.cjs');
 const { workspaceOptions, registerWorkspaceControls, workspaceErrorPage } = require('./workspace-window.cjs');
 const { createStickyPrototype, COLORS: NOTE_COLORS } = require('./sticky-prototype.cjs');
 const { createFxLayer, readFeel } = require('./fx-layer.cjs');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 const { createNotesDesktop } = require('./notes-m2.cjs');
 const { createLetterReads } = require('./letter-reads.cjs');
+const { createKeyCount } = require('./keycount.cjs');
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
 // 本地验证使用独立目录与实例锁，避免碰正在使用的安装版。
@@ -86,6 +87,7 @@ let workWin = null;
 let tray = null;
 let quitting = false;
 let updater = null;
+let keyCount = null;
 let petDrag = null;
 let petExpanded = false;
 let stickyPrototype = null;
@@ -110,11 +112,18 @@ function petStartPosition(saved = readJson(petStateFile(), {})) {
   let y = Number(saved.y);
   if (!Number.isFinite(x) || !Number.isFinite(y)) {
     x = area.x + area.width - petPx - 24;
-    y = area.y + area.height - petPx - 24;
+    y = area.y + area.height - petHeight(petPx) - 24;
   }
   x = Math.min(Math.max(x, area.x), area.x + area.width - petPx);
-  y = Math.min(Math.max(y, area.y), area.y + area.height - petPx);
+  y = Math.min(Math.max(y, area.y), area.y + area.height - petHeight(petPx));
   return { x: Math.round(x), y: Math.round(y) };
+}
+
+/** 熊本身的屏幕矩形（不含脚下计数牌那条）：纸飞回小熊、安装小纸都对着熊。 */
+function bearBounds() {
+  if (!petWin || petWin.isDestroyed() || !petWin.isVisible()) return null;
+  const bounds = petWin.getBounds();
+  return { ...bounds, height: bounds.height - footPx(bounds.width) };
 }
 
 function savePetPosition() {
@@ -132,7 +141,7 @@ function createPet() {
     x: pos.x,
     y: pos.y,
     width: petPx,
-    height: petPx,
+    height: petHeight(petPx),
     frame: false,
     transparent: true,
     resizable: false,
@@ -322,6 +331,7 @@ function fromBoard(event) {
   const board = stickyPrototype?.getBoard();
   return !!board && !board.isDestroyed() && event.sender === board.webContents;
 }
+ipcMain.handle('pet:keys-status', event => (fromPet(event) ? keyCount?.status() ?? null : null));
 ipcMain.handle('pet:update-status', event => (fromPet(event) ? updater?.status() ?? null : null));
 ipcMain.handle('town:update-status', event => (fromBoard(event) ? updater?.status() ?? null : null));
 ipcMain.handle('pet:update-install', event => (fromPet(event) ? updater?.install() ?? false : false));
@@ -337,10 +347,14 @@ function cyclePetSize() {
   const nextPx = sizePx(next);
   const bounds = petWin.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
-  const pos = anchoredPosition({ x: bounds.x, y: bounds.y }, oldPx, nextPx, area);
+  // 右下角锚定：横向按熊宽，竖向按熊加脚下计数牌的高。
+  const pos = {
+    x: anchoredPosition({ x: bounds.x, y: bounds.y }, oldPx, nextPx, area).x,
+    y: anchoredPosition({ x: bounds.x, y: bounds.y }, petHeight(oldPx), petHeight(nextPx), area).y,
+  };
   petScale = next;
   petPx = nextPx;
-  petWin.setBounds({ x: pos.x, y: pos.y, width: nextPx, height: nextPx });
+  petWin.setBounds({ x: pos.x, y: pos.y, width: nextPx, height: petHeight(nextPx) });
   savePetPosition();
 }
 
@@ -391,6 +405,8 @@ let quitPending = false;
 async function shutdownAll() {
   if (stickyPrototype && !(await stickyPrototype.flush()).ok) return false;
   if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
+  // 键盘和鼠标的次数：关掉小助手、存盘、再交一次主机（最多等 3 秒）。
+  await keyCount?.stop();
   // 下好了但没点开的新版：都保存完了，退出时顺手装上，下次打开就是新版。
   await updater?.installOnQuit();
   quitSettled = true;
@@ -440,7 +456,7 @@ app.whenReady().then(async () => {
   stickyPrototype = createStickyPrototype({
     fx: fxLayer,
     pet: {
-      bounds: () => (petWin && !petWin.isDestroyed() && petWin.isVisible() ? petWin.getBounds() : null),
+      bounds: bearBounds,
       react: (kind, value) => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', kind, value); },
     },
     BrowserWindow, ipcMain, screen,
@@ -454,6 +470,18 @@ app.whenReady().then(async () => {
   void notesDesktop.start();
   powerMonitor.on('resume', () => { if (!quitting && !townAccountPending) void notesDesktop.start(); });
 
+  // 键盘和鼠标计数：只数次数；小熊下面一个数字，每按一下轻轻一颤，停够 8 秒再打字点一下头。
+  if (!process.argv.includes('--sticky-m1-test')) {
+    keyCount = createKeyCount({
+      exe: path.join(__dirname, 'keycount', 'keycount.exe'),
+      file: path.join(app.getPath('userData'), 'keycount.json'),
+      serverUrl: config.serverUrl,
+      fetchImpl: sessionFetch,
+      onPress: (press) => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:keys', press); },
+    });
+    keyCount.start();
+  }
+
   if (!process.argv.includes('--sticky-m1-test')) updater = createUpdater({
     serverUrl: config.serverUrl,
     pinnedCert: config.publisherCert || '',
@@ -463,7 +491,7 @@ app.whenReady().then(async () => {
     quitForUpdate: quitApp,
     // 包裹与进度：小熊身边、小镇顶栏各一份。
     onStatus: sendUpdateStatus,
-    petBounds: () => (petWin && !petWin.isDestroyed() && petWin.isVisible() ? petWin.getBounds() : null),
+    petBounds: bearBounds,
   });
   updater?.start();
 });

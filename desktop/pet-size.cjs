@@ -30,4 +30,14 @@ function anchoredPosition(pos, oldPx, newPx, area) {
   };
 }
 
-module.exports = { SIZES, BASE, normalizeSize, nextSize, sizePx, anchoredPosition };
+/** 小熊脚下留一条放计数牌：熊本身是 px×px 的正方形，窗口再往下高出这么多；牌子还会往上借熊图底下那一成空白。 */
+function footPx(px) {
+  // 牌子是配角：整体比熊小一号（用户 11-19：之前太大、主次不对，缩到约 75%）。50% 档至少留 15px。
+  return Math.max(15, Math.round(px * 0.105));
+}
+/** 桌宠窗口的高：熊加脚下那条。 */
+function petHeight(px) {
+  return px + footPx(px);
+}
+
+module.exports = { SIZES, BASE, normalizeSize, nextSize, sizePx, anchoredPosition, footPx, petHeight };

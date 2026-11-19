@@ -20,9 +20,10 @@ body {
 .pet {
   position: absolute;
   right: 0;
-  bottom: 0;
+  top: 0;
   width: 100%;
-  height: 100%;
+  /* 熊是窗口宽那么大的正方形；窗口底下多出的一条放计数牌。 */
+  height: 100vw;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -43,7 +44,7 @@ body {
 
 /* 小纸由熊举在抬起的那只手上，画在桌宠窗口内，不另开窗口。 */
 body[data-looseleaf="pet"] .note-cue {
-  position: absolute; left: 65%; top: 5%; width: 28%; height: 28%; padding: 0; z-index: 2;
+  position: absolute; left: 65%; top: 5vw; width: 28vw; height: 28vw; padding: 0; z-index: 2;
   background: transparent; box-shadow: none; cursor: default;
 }
 .note-cue[hidden] { display: none; }
@@ -67,7 +68,7 @@ body[data-looseleaf="pet"] .note-cue__paper::after {
 
 /* 新版的包裹：蹲在小熊脚边左下角。下载时淡淡的、点不动，底下一道铅笔线跟着进度长；下好了亮起来，可以点开。 */
 .parcel {
-  position: absolute; left: 2%; bottom: 3%; width: 32%; padding: 0 0 6px; z-index: 3;
+  position: absolute; left: 2%; top: 56vw; width: 32%; padding: 0 0 6px; z-index: 3;
   border: 0; background: none; cursor: default; opacity: .55; pointer-events: none;
   transition: opacity .3s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1);
 }
@@ -91,7 +92,7 @@ body[data-looseleaf="pet"] .note-cue__paper::after {
 
 /* 刚换上新版：一张牛皮纸小标签挂在小熊左上，写着版本号，3 秒后被撕下飘走。 */
 .pet-tag {
-  position: absolute; left: 4%; top: 10%; z-index: 3; padding: 2px 7px;
+  position: absolute; left: 4%; top: 10vw; z-index: 3; padding: 2px 7px;
   font: 12px/1.3 "LXGW WenKai Lite", "Microsoft YaHei", sans-serif; color: #4a423b;
   background: #ead2a8; border: 1px solid #a0703f; border-radius: 2px 6px 6px 2px;
   transform: rotate(-8deg); transform-origin: 0 50%; box-shadow: 0 1px 3px rgba(80, 60, 40, .25);
@@ -101,6 +102,24 @@ body[data-looseleaf="pet"] .note-cue__paper::after {
 .pet-tag.is-torn { animation: tag-tear .7s cubic-bezier(.5, 0, .8, .5) forwards; }
 @keyframes tag-hang { from { transform: rotate(-40deg) scale(.4); opacity: 0; } }
 @keyframes tag-tear { 0% { transform: rotate(-8deg); } 25% { transform: rotate(6deg) translateY(-2px); } 100% { transform: rotate(38deg) translate(10px, 60px); opacity: 0; } }
+
+/* 今天按了多少下：熊脚下一块手画计数牌。熊的图底下本来有一成空白，牌子往上贴住脚，不留空隙；
+   数字用和小镇日期「19」同一种手写体的粗体（胖一点、可爱一点）、同一种蓝墨水，三位一空，上下左右都留白，远看也认得出。只有数字。 */
+.key-count {
+  position: absolute; left: 50%; top: 91vw; z-index: 3; pointer-events: none;
+  height: calc(100vh - 91vw - 4px); min-width: 48vw; max-width: calc(100vw - 10px); box-sizing: border-box; padding: 0 .6em;
+  display: flex; align-items: center; justify-content: center;
+  translate: -50% 0; rotate: -2deg;
+  font: 700 calc((100vh - 91vw) * .6)/1 var(--ll-ui-font, "Kevin Sans", "LXGW WenKai Lite", sans-serif); letter-spacing: .01em;
+  color: var(--ll-ink-you, #2c4f9e); white-space: nowrap;
+  /* 描一圈同色的边，笔画更圆更胖。 */
+  -webkit-text-stroke: .06em currentColor; paint-order: stroke fill; letter-spacing: .05em;
+  background: #fbf8f1; border: 1.5px solid #4a423b; border-radius: 5px 8px 6px 9px / 8px 5px 9px 6px;
+  box-shadow: 1px 2px 0 rgba(74, 66, 59, .28);
+}
+/* 只按数字本身的高（大写字高到基线）来居中：手写体的字身上面空得多，不裁掉就会贴着上边框。 */
+.key-count b { display: block; font: inherit; text-box: trim-both cap alphabetic; }
+.key-count[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   body[data-looseleaf="pet"] .note-cue__paper { animation: none; }

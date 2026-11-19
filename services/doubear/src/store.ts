@@ -142,6 +142,17 @@ CREATE TABLE IF NOT EXISTS note_assets (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, asset_id)
 );
+-- 键盘和鼠标：只记每小时按了几下，永远不记按的是哪个键。按账号、本机、日期、小时一行。
+CREATE TABLE IF NOT EXISTS note_key_counts (
+  user_id TEXT NOT NULL,
+  device TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  hour INTEGER NOT NULL,
+  keys INTEGER NOT NULL DEFAULT 0,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, device, work_date, hour)
+);
 `;
 
 /**

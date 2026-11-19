@@ -34,6 +34,9 @@ if ($busy) {
   }
 }
 
+# 键盘和鼠标计数小助手：源码改过才重编。
+& (Join-Path $PSScriptRoot 'build-keycount.ps1')
+
 Write-Host '== 复制一份最新的数据' -ForegroundColor Cyan
 & $node (Join-Path $PSScriptRoot 'check-copy.mjs') $source $checkRoot
 if ($LASTEXITCODE -ne 0) { Fail '数据副本没复制成功。' }

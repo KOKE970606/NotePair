@@ -81,6 +81,8 @@ try {
     if (-not $resolvedStage.StartsWith($desktop + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '构建目录不在桌面项目内' }
     Remove-Item -LiteralPath $resolvedStage -Recurse -Force
   }
+  # 键盘和鼠标计数小助手：每次打包都重编一遍，随安装包一起装。
+  & (Join-Path $PSScriptRoot 'build-keycount.ps1') -Force
   New-Item -ItemType Directory -Force $stage | Out-Null
   cmd /c "robocopy `"$electronDist`" `"$stage`" /MIR /NFL /NDL /NJH /NJS /NP" | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "复制 Electron 运行时失败（robocopy $LASTEXITCODE）" }
@@ -158,6 +160,9 @@ try {
     Write-Host '签名程序本体…'
     $sig = Set-AuthenticodeSignature -FilePath $appExePath -Certificate $cert -HashAlgorithm SHA256
     if (-not $sig.SignerCertificate) { throw "签名失败：$appExePath" }
+    $keycount = Join-Path $appDir 'keycount\keycount.exe'
+    $sig = Set-AuthenticodeSignature -FilePath $keycount -Certificate $cert -HashAlgorithm SHA256
+    if (-not $sig.SignerCertificate) { throw "签名失败：$keycount" }
   }
 
   Write-Host '打 NSIS 安装包…'

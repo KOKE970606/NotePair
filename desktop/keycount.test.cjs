@@ -1,0 +1,141 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { createKeyCount, NOD_AFTER_MS } = require('./keycount.cjs');
+
+function setup(extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-keys-'));
+  const exe = path.join(dir, 'keycount.exe');
+  fs.writeFileSync(exe, '');
+  let clock = new Date(2026, 10, 19, 9, 30, 0);
+  const presses = [];
+  const posts = [];
+  const children = [];
+  const spawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stdout.setEncoding = () => {};
+    child.stdin = { end: () => { child.ended = true; } };
+    child.kill = () => { child.killed = true; };
+    children.push(child);
+    return child;
+  };
+  const noop = () => 0;
+  const keys = createKeyCount({
+    exe,
+    file: path.join(dir, 'keycount.json'),
+    serverUrl: 'http://host',
+    fetchImpl: async (url, init) => { posts.push({ url, body: JSON.parse(init.body) }); return { ok: extra.ok ?? true }; },
+    onPress: (press) => presses.push(press),
+    now: () => clock,
+    spawn,
+    timers: { setInterval: noop, clearInterval: noop, setTimeout: noop, clearTimeout: noop },
+  });
+  return { dir, keys, presses, posts, children, at: (date) => { clock = date; }, clock: () => clock };
+}
+
+test('按小时攒次数；今天的数字是键盘加鼠标；每一批是一颤，停够 8 秒再打字是点头', () => {
+  const { keys, presses, children, at, clock } = setup();
+  keys.start();
+  const line = (text) => children[0].stdout.emit('data', `${text}\n`);
+  line('ready');
+  assert.deepEqual(presses.at(-1), { total: 0, motion: null, running: true });
+  line('3 1');
+  assert.deepEqual(presses.at(-1), { total: 4, motion: 'tick', running: true });
+  at(new Date(clock().getTime() + NOD_AFTER_MS - 1));
+  line('2 0');
+  assert.equal(presses.at(-1).motion, 'tick');
+  at(new Date(clock().getTime() + NOD_AFTER_MS));
+  children[0].stdout.emit('data', '1 0\n0 2');
+  children[0].stdout.emit('data', '\n');
+  assert.deepEqual(presses.slice(-2).map((p) => [p.total, p.motion]), [[7, 'nod'], [9, 'tick']], '只点鼠标不算重新开始打字');
+  at(new Date(2026, 10, 19, 10, 5));
+  line('1 0');
+  assert.deepEqual(keys._state.days['2026-11-19'], { 9: [6, 3], 10: [1, 0] });
+  // 过了零点就是新的一天，数字从头数。
+  at(new Date(2026, 10, 20, 0, 1));
+  line('2 0');
+  assert.equal(presses.at(-1).total, 2);
+  assert.equal(keys.status().running, true);
+});
+
+test('只交变过的小时；交的是总数；没交上就留着下次再交', async () => {
+  const { keys, posts, children } = setup();
+  keys.start();
+  children[0].stdout.emit('data', 'ready\n5 2\n');
+  assert.equal(await keys.sync(), true);
+  assert.deepEqual(posts[0].body.rows, [{ date: '2026-11-19', hour: 9, keys: 5, clicks: 2 }]);
+  assert.match(posts[0].body.device, /^pc-[a-f0-9]{12}$/);
+  assert.equal(posts[0].url, 'http://host/api/notes/keys');
+  await keys.sync();
+  assert.equal(posts.length, 1, '没变就不交');
+  children[0].stdout.emit('data', '1 0\n');
+  await keys.sync();
+  assert.deepEqual(posts[1].body.rows, [{ date: '2026-11-19', hour: 9, keys: 6, clicks: 2 }]);
+
+  const offline = setup({ ok: false });
+  offline.keys.start();
+  offline.children[0].stdout.emit('data', 'ready\n4 0\n');
+  assert.equal(await offline.keys.sync(), false);
+  assert.equal(await offline.keys.sync(), false);
+  assert.equal(offline.posts.length, 2, '没交上下次还交');
+});
+
+test('退出时关掉小助手、存盘；重开后本机标识和次数都在；小助手不在就不显示数字', async () => {
+  const { dir, keys, children, presses } = setup();
+  keys.start();
+  children[0].stdout.emit('data', 'ready\n2 1\n');
+  const device = keys._state.device;
+  await keys.stop();
+  assert.ok(children[0].ended && children[0].killed);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'keycount.json'), 'utf8'));
+  assert.equal(saved.device, device);
+  assert.deepEqual(saved.days['2026-11-19'], { 9: [2, 1] });
+  assert.ok(!JSON.stringify(saved).match(/vk|key[A-Z]/), '只有次数');
+
+  // 小助手意外退出：数字收起来。
+  const other = setup();
+  other.keys.start();
+  other.children[0].stdout.emit('data', 'ready\n');
+  other.children[0].emit('exit', 1);
+  assert.equal(other.presses.at(-1).running, false);
+  assert.ok(presses.length);
+
+  // 小助手的程序不在：不启动，也不报错。
+  fs.rmSync(path.join(other.dir, 'keycount.exe'));
+  const missing = createKeyCount({ exe: path.join(other.dir, 'keycount.exe'), file: path.join(other.dir, 'k2.json'), timers: { setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {} } });
+  missing.start();
+  assert.equal(missing.status().running, false);
+});
+
+test('计数牌在熊脚下：窗口比熊高出一条，飞回小熊和安装小纸仍对着熊本身', () => {
+  const { petHeight, footPx, sizePx } = require('./pet-size.cjs');
+  for (const size of [50, 75, 100]) {
+    const px = sizePx(size);
+    assert.equal(petHeight(px), px + footPx(px));
+    // 计数牌从熊图底下那一成空白开始（91%），一直到窗口底。
+    assert.ok(petHeight(px) - px * 0.91 >= 18, '计数牌不能太矮');
+  }
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.match(main, /height: petHeight\(petPx\)/);
+  assert.match(main, /bounds: bearBounds,/);
+  assert.match(main, /petBounds: bearBounds,/);
+  const pet = fs.readFileSync(path.join(__dirname, 'pet.js'), 'utf8');
+  assert.match(pet, /\\u202f/, '三位一空');
+});
+
+test('主进程和桌宠接上计数：只给桌宠发，退出时先停计数', () => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.match(main, /exe: path\.join\(__dirname, 'keycount', 'keycount\.exe'\)/);
+  assert.match(main, /'pet:keys-status', event => \(fromPet\(event\)/);
+  assert.match(main, /await keyCount\?\.stop\(\);[\s\S]{0,200}installOnQuit/, '停了计数小助手才安装，不占着文件');
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  assert.ok(pkg.build.files.includes('keycount/**'), '小助手随安装包一起装');
+  const source = fs.readFileSync(path.join(__dirname, 'keycount', 'KeyCount.cs'), 'utf8');
+  assert.match(source, /LLKHF_INJECTED/, '软件模拟的按键不算');
+  assert.match(source, /!held\[vk\]/, '按住不放的连发不算');
+  assert.doesNotMatch(source, /File\.|StreamWriter|vkCode \+|WriteLine\(vk/, '永远不记按的是哪个键');
+});

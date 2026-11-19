@@ -24,11 +24,17 @@ window.doubear?.onCueColor(color => { if (/^#[0-9a-f]{6}$/i.test(color)) newNote
 
 /* ---- 小熊的形变反馈：只对现有这张图做拉扯、回弹、压扁 ---- */
 let bearMotion = null;
-function bearPlay(frames, duration) {
+let bearKind = '';
+function bearPlay(frames, duration, kind = '') {
   bearMotion?.cancel();
   bear.style.transform = '';
   if (reduced) return;
+  bearKind = kind;
   bearMotion = bear.animate(frames, { duration, easing: 'ease-out' });
+}
+/** 别的形变（扯、弹、吞、点头）还在做时，键盘的轻颤让路。 */
+function bearBusy() {
+  return !!bear.style.transform || (bearMotion?.playState === 'running' && bearKind !== 'tick');
 }
 /** 纸还卡在手里：身体朝拖动方向被扯歪、略拉长。t 为 0–1 的绷紧程度。 */
 function bearTug(dx, dy, t) {
@@ -63,6 +69,50 @@ function bearGulp() {
     { transform: 'none' },
   ], gulpMs);
 }
+/* ---- 键盘和鼠标：每按一下轻轻一颤（最快 0.2 秒一次），停够 8 秒再打字点一下头 ---- */
+const keyCount = document.getElementById('keyCount');
+const keyNum = document.getElementById('keyNum');
+let tickSide = 1;
+function bearTick() {
+  if (bearBusy()) return;
+  tickSide = -tickSide;
+  bearPlay([
+    { transform: 'none' },
+    { transform: `rotate(${0.9 * tickSide}deg) scale(1.012, .985)`, offset: 0.35 },
+    { transform: 'none' },
+  ], 180, 'tick');
+}
+function bearNod() {
+  if (bearBusy()) return;
+  bearPlay([
+    { transform: 'none' },
+    { transform: 'rotate(-2.5deg) scale(1.02, .94)', offset: 0.3 },
+    { transform: 'rotate(1deg) scale(.99, 1.025)', offset: 0.62 },
+    { transform: 'none' },
+  ], 420, 'nod');
+}
+function showKeys(press) {
+  if (!press || typeof press !== 'object') return;
+  keyCount.hidden = press.running !== true;
+  // 如实写全，三位一空（69 423），一眼认得出。
+  if (press.running === true && Number.isFinite(press.total)) keyNum.textContent = String(Math.max(0, Math.floor(press.total))).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
+  fitKeyCount();
+  if (press.motion === 'nod') bearNod();
+  else if (press.motion === 'tick') bearTick();
+}
+/** 数字长了（上百万）牌子装不下：字一点点缩小，直到放得进熊的宽度。 */
+let keyDigits = 0;
+function fitKeyCount() {
+  if (keyCount.hidden || keyCount.textContent.length === keyDigits) return;
+  keyDigits = keyCount.textContent.length;
+  keyCount.style.fontSize = '';
+  for (let i = 0; i < 12 && keyCount.scrollWidth > keyCount.clientWidth + 1; i++) {
+    keyCount.style.fontSize = (parseFloat(getComputedStyle(keyCount).fontSize) * 0.92).toFixed(1) + 'px';
+  }
+}
+window.doubear?.onKeys?.(showKeys);
+window.doubear?.keysStatus?.().then(showKeys, () => {});
+
 window.doubear?.onReact?.((kind, value) => {
   if (kind === 'gulp') { pet.classList.remove('is-expecting'); bearGulp(); }
   else if (kind === 'expect') pet.classList.toggle('is-expecting', value === true);

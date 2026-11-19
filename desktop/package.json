@@ -51,7 +51,9 @@
                                 "sticky-notes-adapter.cjs",
                                 "notes-m2.cjs",
                                 "letter-reads.cjs",
-                                "letter-stack.js"
+                                "letter-stack.js",
+                                "keycount.cjs",
+                                "keycount/**"
                             ],
                   "extraResources":  [
                                          {

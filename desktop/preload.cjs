@@ -14,6 +14,9 @@ contextBridge.exposeInMainWorld('doubear', {
   feel: () => ipcRenderer.invoke('pet:feel'),
   onReact: fn => ipcRenderer.on('pet:react', (_event, kind, value) => fn(kind, value)),
   onClearSelection: fn => ipcRenderer.on('pet:clear-selection', () => fn()),
+  // 键盘和鼠标：今天按了多少下，和每一下的手感（tick 轻颤 / nod 点头）。
+  keysStatus: () => ipcRenderer.invoke('pet:keys-status'),
+  onKeys: fn => ipcRenderer.on('pet:keys', (_event, press) => fn(press)),
   // 新版的包裹：下载进度、下好了点开才装、刚换上新版的标签。
   updateStatus: () => ipcRenderer.invoke('pet:update-status'),
   onUpdate: fn => ipcRenderer.on('pet:update', (_event, status) => fn(status)),

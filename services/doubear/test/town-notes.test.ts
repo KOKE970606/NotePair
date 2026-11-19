@@ -357,6 +357,20 @@ test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、�
     assert.equal((await call(base, null, 'GET', `/api/notes/drinks?year=${today.slice(0, 4)}`)).status, 401);
     const colors = (await call(base, alice, 'GET', `/api/notes/month?month=${today.slice(0, 7)}`)).data.days.find((row: { date: string }) => row.date === today).colors;
     assert.ok(![WATER_COLOR, COFFEE_COLOR, TEA_COLOR].some(color => colors.includes(color)), '饮品不算进月历的贴');
+    // 键盘和鼠标：按小时补交总数；补交几次都一样，只增不减；两台电脑加在一起；别人的不混进来。
+    const keys = (device: string, rows: unknown[]) => call(base, alice, 'POST', '/api/notes/keys', { device, rows });
+    assert.equal((await keys('pc-aaaaaaaa', [{ date: today, hour: 9, keys: 120, clicks: 30 }, { date: today, hour: 14, keys: 50, clicks: 4 }])).data.saved, 2);
+    assert.equal((await keys('pc-aaaaaaaa', [{ date: today, hour: 9, keys: 120, clicks: 30 }])).status, 200);
+    await keys('pc-aaaaaaaa', [{ date: today, hour: 14, keys: 20, clicks: 1 }]);
+    await keys('pc-bbbbbbbb', [{ date: today, hour: 9, keys: 5, clicks: 0 }]);
+    assert.deepEqual((await call(base, alice, 'GET', `/api/notes/keys?date=${today}`)).data.hours,
+      [{ hour: 9, keys: 125, clicks: 30 }, { hour: 14, keys: 50, clicks: 4 }]);
+    assert.deepEqual((await call(base, bob, 'GET', `/api/notes/keys?date=${today}`)).data.hours, []);
+    for (const row of [{ date: today, hour: 24, keys: 1, clicks: 0 }, { date: today, hour: 1, keys: -1, clicks: 0 }, { date: today, hour: 1, keys: 1.5, clicks: 0 }, { date: '2999-01-01', hour: 1, keys: 1, clicks: 0 }]) {
+      assert.equal((await keys('pc-aaaaaaaa', [row])).status, 400);
+    }
+    assert.equal((await keys('PC 坏标识', [])).status, 400);
+    assert.equal((await call(base, null, 'POST', '/api/notes/keys', { device: 'pc-aaaaaaaa', rows: [] })).status, 401);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await new Promise<void>((resolve) => {

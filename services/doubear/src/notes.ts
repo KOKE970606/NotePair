@@ -162,6 +162,16 @@ export function isValidDateKey(value: unknown): value is string {
   return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d;
 }
 
+/** 第二天的日期键：本机钟可能比主机快一点，次数允许记到明天。 */
+function nextDateKey(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+/** 本机标识：桌面端第一次启动时随机生成。 */
+const KEY_DEVICE = /^[a-z0-9-]{8,64}$/;
+/** 一小时最多记这么多下，防止坏数据。 */
+const KEY_COUNT_MAX = 1_000_000;
+
 const clampInt = (value: unknown, [min, max]: readonly [number, number], fallback: number): number => {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -918,6 +928,38 @@ export function createNotesApi(opts: {
           WHERE user_id = ? AND deleted = 0 AND work_date <= ? AND body != '' AND color IN (${DRINK_COLORS.map(() => '?').join(', ')}) ORDER BY y`)
           .all(userId, today, ...DRINK_COLORS) as Array<{ y: string }>).map(row => row.y);
         return { status: 200, body: { year, today, years, days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)) } };
+      }
+
+      // 键盘和鼠标的次数：桌面端按小时补交「这个小时一共多少下」。
+      // 只增不减（取大的那个）：补交几次都一样，本机记录丢了重来也不会把主机上的数冲小。
+      if (path === '/api/notes/keys' && method === 'POST') {
+        const device = String(body?.device ?? '');
+        const rows = Array.isArray(body?.rows) ? body.rows : null;
+        if (!KEY_DEVICE.test(device)) return bad('本机标识无效');
+        if (!rows || rows.length > 24 * 40) return bad('次数格式不对');
+        const latest = nextDateKey(today);
+        const clean: Array<{ date: string; hour: number; keys: number; clicks: number }> = [];
+        for (const row of rows) {
+          const date = String(row?.date ?? '');
+          const hour = Number(row?.hour), keys = Number(row?.keys), clicks = Number(row?.clicks);
+          if (!isValidDateKey(date) || date > latest) return bad('日期无效');
+          if (!Number.isInteger(hour) || hour < 0 || hour > 23) return bad('小时无效');
+          if (![keys, clicks].every(n => Number.isInteger(n) && n >= 0 && n <= KEY_COUNT_MAX)) return bad('次数无效');
+          clean.push({ date, hour, keys, clicks });
+        }
+        const at = new Date(clock()).toISOString();
+        const save = store.db.prepare(`INSERT INTO note_key_counts (user_id, device, work_date, hour, keys, clicks, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(user_id, device, work_date, hour) DO UPDATE SET keys = max(keys, excluded.keys), clicks = max(clicks, excluded.clicks), updated_at = excluded.updated_at`);
+        for (const row of clean) save.run(userId, device, row.date, row.hour, row.keys, row.clicks, at);
+        return { status: 200, body: { saved: clean.length } };
+      }
+      // 某一天每小时按了几下（几台电脑加在一起），给键鼠统计纸用。
+      if (path === '/api/notes/keys' && method === 'GET') {
+        const date = query.get('date') ?? '';
+        if (!isValidDateKey(date)) return bad('日期无效');
+        const hours = store.db.prepare(`SELECT hour, sum(keys) AS keys, sum(clicks) AS clicks FROM note_key_counts
+          WHERE user_id = ? AND work_date = ? GROUP BY hour ORDER BY hour`).all(userId, date) as Array<{ hour: number; keys: number; clicks: number }>;
+        return { status: 200, body: { date, hours: hours.map(row => ({ hour: Number(row.hour), keys: Number(row.keys), clicks: Number(row.clicks) })) } };
       }
 
       if (path === '/api/notes/history' && method === 'GET') {
