@@ -13,7 +13,8 @@ const isTape = item => !!item && TAPE_COLORS.includes(item.color);
 // 饮品：喝水一排也是一条便利贴记录，靠这种专门的颜色认出来；正文只存每瓶的时间，纸上只画瓶子。
 // 可以拖到桌面。以后的咖啡、牛奶、奶茶各加一种颜色。
 const WATER_COLOR = '#cfe8f4';
-const DRINK_COLORS = [WATER_COLOR];
+// 咖啡、牛奶、奶茶：和喝水一样，每种一条特殊的便利贴记录，靠各自的颜色认出来。
+const DRINK_COLORS = [WATER_COLOR, '#e6d3bf', '#f4efe4', '#ecd9bd'];
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 const DRINK_SIZE = { width: 380, height: 96 };
 /** 摆放时占的大小：胶带、饮品按画出来的那一条算，不按记录里的默认纸张大小。 */
@@ -157,8 +158,10 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     const height = numeric(data.height, 270, 180, 940);
     const x = numeric(data.x, 40, 0, 20_000);
     let y = numeric(data.y, 40, 0, 20_000);
-    // 胶带是贴在别的东西旁边、上面的，落在哪就在哪，不自动让位。
-    if (isTape(data)) return store.add({ ...data, x, y, width, height });
+    // 从文具角、抽屉拖出来的（带着松手的落点）落在哪就在哪，可以和别的贴叠在一起；胶带也一样。
+    // 只有没有落点的（从桌宠小熊身上拉到桌面的那张）才在小镇里排到这一列最下面，免得盖住别的贴。
+    const placed = Number.isFinite(data.x) && Number.isFinite(data.y);
+    if (placed || isTape(data)) return store.add({ ...data, x, y, width, height });
     const inColumn = current.items
       .filter(item => item.day === current.today && item.x < x + width + 20 && item.x + footprint(item).width + 20 > x)
       .sort((a, b) => a.y - b.y);
@@ -479,6 +482,14 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     const paper = paperRect(win);
     if (data.folded === true) {
       win.folded = true;
+      if (isDrink(itemOf(data.id))) {
+        // 饮品一排：按内容开多大（不受原来那张纸的宽度限制，咖啡喝多了也放得下「喝」和小熊头）；
+        // 豆子往上多冒出一层时，窗口往上挪同样多，纸本身不动。
+        const lift = numeric(data.lift, 0, -400, 400);
+        if (lift) { const b = win.getBounds(); win.setPosition(b.x, Math.round(b.y - lift)); }
+        setPaperSize(win, { width: numeric(data.width, 220, 60, 1600), height: numeric(data.height, 34, 24, 600) });
+        return;
+      }
       // 折成一条：宽不超过原来的纸，高只够一行；左上角不动。
       setPaperSize(win, { width: Math.min(paper.width, numeric(data.width, 220, 120, 400)), height: numeric(data.height, 34, 24, 80) });
     } else if (win.folded) {
@@ -534,6 +545,11 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   ipcMain.handle('sticky-m1:month', (event, month) => {
     if (!board || ownWindow(event) !== board) return null;
     return store.monthSummary?.(String(month)) ?? null;
+  });
+  // 饮品统计纸：一年里每天每种饮品喝了几杯。
+  ipcMain.handle('sticky-m1:drinks', (event, year) => {
+    if (!board || ownWindow(event) !== board || !/^\d{4}$/.test(String(year))) return null;
+    return store.drinkYear?.(String(year)) ?? null;
   });
   ipcMain.handle('sticky-m1:day-meta', (event, date, patch) => {
     if (!board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;

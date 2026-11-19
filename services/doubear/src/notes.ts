@@ -16,15 +16,36 @@ export const NOTE_COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4
 // 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
 // 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
 export const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'] as const;
-// 饮品：喝水一排也是一条便利贴记录，靠这种专门的颜色认出来；正文只存每瓶的时间（一行一个「HH:MM」）。
+// 饮品：每一种是一条便利贴记录，靠各自专门的颜色认出来；正文只存每杯的时间（一行一个「HH:MM」）。
 export const WATER_COLOR = '#cfe8f4';
-export const DRINK_COLORS = [WATER_COLOR] as const;
+export const COFFEE_COLOR = '#e6d3bf';
+export const MILK_COLOR = '#f4efe4';
+export const TEA_COLOR = '#ecd9bd';
+export const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR] as const;
 export const isDrinkColor = (color: unknown) => (DRINK_COLORS as readonly string[]).includes(String(color));
-/** 喝水一排的事实：几瓶、多少升。一瓶 200ml。 */
-export function waterLine(body: string): string {
-  const cups = String(body || '').split(/\r?\n/).filter(line => /^\d{2}:\d{2}$/.test(line.trim())).length;
-  return cups ? `喝水 ${(cups * 0.2).toFixed(1).replace(/\.0$/, '')}L（${cups} 瓶）` : '';
+/** 每种饮品在统计里的名字。 */
+export const DRINK_KEYS: Record<string, 'water' | 'coffee' | 'milk' | 'tea'> = {
+  [WATER_COLOR]: 'water', [COFFEE_COLOR]: 'coffee', [MILK_COLOR]: 'milk', [TEA_COLOR]: 'tea',
+};
+/** 一条饮品记录里喝了几杯。 */
+export const drinkCups = (body: string) => String(body || '').split(/\r?\n/).filter(line => /^\d{2}:\d{2}$/.test(line.trim())).length;
+/**
+ * 饮品一排的事实，交给每日整理：由程序按记录算好，不让模型自己估。
+ * 每杯是固定估计值：水一瓶 200ml，咖啡一杯约 100mg 咖啡因，奶茶一杯约 30g 糖。
+ */
+export function drinkLine(color: string, body: string): string {
+  const cups = drinkCups(body);
+  if (!cups) return '';
+  switch (DRINK_KEYS[color]) {
+    case 'water': return `喝水 ${(cups * 0.2).toFixed(1).replace(/\.0$/, '')}L（${cups} 瓶）`;
+    case 'coffee': return `咖啡 ${cups} 杯（约 ${cups * 100}mg 咖啡因）`;
+    case 'milk': return `牛奶 ${cups} 杯`;
+    case 'tea': return `奶茶 ${cups} 杯（约 ${cups * 30}g 糖）`;
+    default: return '';
+  }
 }
+/** 喝水一排的事实：几瓶、多少升。 */
+export const waterLine = (body: string) => drinkLine(WATER_COLOR, body);
 
 export const NOTE_FORMAT_VERSION = 2;
 export const NOTE_BODY_MAX = 200_000;
@@ -873,6 +894,30 @@ export function createNotesApi(opts: {
           WHERE user_id = ? AND work_date BETWEEN ? AND ?`).all(userId, from, to) as Array<{ work_date: string; weather: string; mood: string }>;
         for (const row of meta) { if (row.weather || row.mood) Object.assign(day(row.work_date), { weather: row.weather, mood: row.mood }); }
         return { status: 200, body: { month, today, days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)) } };
+      }
+
+      // 饮品统计纸用的一年：每天每种饮品喝了几杯（按记录里的时间行数）。
+      if (path === '/api/notes/drinks' && method === 'GET') {
+        const year = query.get('year') ?? '';
+        if (!/^\d{4}$/.test(year)) return bad('年份无效');
+        const rows = store.db.prepare(`SELECT work_date, color, body FROM notes
+          WHERE user_id = ? AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ?
+            AND color IN (${DRINK_COLORS.map(() => '?').join(', ')})`)
+          .all(userId, `${year}-01-01`, `${year}-12-31`, today, ...DRINK_COLORS) as Array<{ work_date: string; color: string; body: string }>;
+        const days = new Map<string, { date: string; water: number; coffee: number; milk: number; tea: number }>();
+        for (const row of rows) {
+          const cups = drinkCups(row.body);
+          const key = DRINK_KEYS[row.color];
+          if (!cups || !key) continue;
+          let entry = days.get(row.work_date);
+          if (!entry) { entry = { date: row.work_date, water: 0, coffee: 0, milk: 0, tea: 0 }; days.set(row.work_date, entry); }
+          entry[key] += cups;
+        }
+        // 有饮品记录的年份：统计纸的「今年」一页靠它决定能不能往前翻。
+        const years = (store.db.prepare(`SELECT DISTINCT substr(work_date, 1, 4) AS y FROM notes
+          WHERE user_id = ? AND deleted = 0 AND work_date <= ? AND body != '' AND color IN (${DRINK_COLORS.map(() => '?').join(', ')}) ORDER BY y`)
+          .all(userId, today, ...DRINK_COLORS) as Array<{ y: string }>).map(row => row.y);
+        return { status: 200, body: { year, today, years, days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)) } };
       }
 
       if (path === '/api/notes/history' && method === 'GET') {

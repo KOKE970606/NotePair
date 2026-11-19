@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { decodeNoteAsset, NoteStore, parseNoteBody, WATER_COLOR, waterLine } from '../src/notes.ts';
+import { COFFEE_COLOR, decodeNoteAsset, drinkLine, MILK_COLOR, NoteStore, parseNoteBody, TEA_COLOR, WATER_COLOR, waterLine } from '../src/notes.ts';
 import { DouBearStore } from '../src/store.ts';
 
 const SERVICE = resolve(import.meta.dirname, '..');
@@ -117,10 +117,23 @@ test('喝水一排：专门的颜色存得住，总结按 200ml 一瓶算', asyn
     const created = notes.create('u-test', { opId: 'op-water-create-01', noteId: 'water-2026-11-19', workDate: '2026-11-19', formatVersion: 1, body: '09:10', placement: { color: WATER_COLOR } });
     assert.ok('note' in created);
     assert.equal(created.note.placement.color, WATER_COLOR);
+    for (const [index, color] of [COFFEE_COLOR, MILK_COLOR, TEA_COLOR].entries()) {
+      const drink = notes.create('u-test', { opId: `op-drink-create-0${index}`, noteId: `drink-0${index}`, workDate: '2026-11-19', formatVersion: 1, body: '09:10', placement: { color } });
+      assert.ok('note' in drink);
+      assert.equal(drink.note.placement.color, color, '咖啡、牛奶、奶茶的颜色也存得住');
+    }
   } finally {
     db.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('咖啡、牛奶、奶茶：总结按固定估计值算（咖啡一杯约 100mg、奶茶一杯约 30g 糖）', () => {
+  assert.equal(drinkLine(COFFEE_COLOR, '08:30\n14:00'), '咖啡 2 杯（约 200mg 咖啡因）');
+  assert.equal(drinkLine(MILK_COLOR, '07:40'), '牛奶 1 杯');
+  assert.equal(drinkLine(TEA_COLOR, '15:20'), '奶茶 1 杯（约 30g 糖）');
+  assert.equal(drinkLine(COFFEE_COLOR, ''), '');
+  assert.equal(drinkLine('#fff0ad', '10:00'), '', '普通便利贴不算饮品');
 });
 
 // 直接走与 HTTP 相同的 body 解析边界：错误必须发生在存储前。
@@ -329,6 +342,21 @@ test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、�
     assert.equal((await call(base, alice, 'POST', '/api/notes/delete', { noteId: plan.noteId, opId: 'op-plan-delete-alice' })).status, 200);
     assert.equal((await call(base, alice, 'GET', `/api/notes/day?date=${today}`)).data.deletedDailyPlan.noteId, plan.noteId);
     assert.equal((await call(base, bob, 'GET', `/api/notes/day?date=${today}`)).data.deletedDailyPlan, undefined);
+    // 饮品统计：一年里每天每种几杯；别人的不混进来；饮品不算进月历的贴；年份不对拒绝。
+    for (const [noteId, color, drinks] of [['water-http', WATER_COLOR, '09:00\n10:00\n11:00'], ['coffee-http', COFFEE_COLOR, '08:30\n14:00'], ['tea-http', TEA_COLOR, '']]) {
+      assert.equal((await call(base, alice, 'POST', '/api/notes/create', { opId: `op-${noteId}`, noteId, workDate: today, formatVersion: 1, body: drinks, placement: { color } })).status, 200);
+    }
+    const drinkYear = (await call(base, alice, 'GET', `/api/notes/drinks?year=${today.slice(0, 4)}`)).data;
+    assert.equal(drinkYear.today, today);
+    assert.deepEqual(drinkYear.days, [{ date: today, water: 3, coffee: 2, milk: 0, tea: 0 }]);
+    assert.deepEqual(drinkYear.years, [today.slice(0, 4)], '有记录的年份，统计纸靠它翻往年');
+    assert.deepEqual((await call(base, alice, 'GET', '/api/notes/drinks?year=2001')).data.days, []);
+    const bobYear = (await call(base, bob, 'GET', `/api/notes/drinks?year=${today.slice(0, 4)}`)).data;
+    assert.deepEqual([bobYear.days, bobYear.years], [[], []]);
+    assert.equal((await call(base, alice, 'GET', '/api/notes/drinks?year=26')).status, 400);
+    assert.equal((await call(base, null, 'GET', `/api/notes/drinks?year=${today.slice(0, 4)}`)).status, 401);
+    const colors = (await call(base, alice, 'GET', `/api/notes/month?month=${today.slice(0, 7)}`)).data.days.find((row: { date: string }) => row.date === today).colors;
+    assert.ok(![WATER_COLOR, COFFEE_COLOR, TEA_COLOR].some(color => colors.includes(color)), '饮品不算进月历的贴');
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await new Promise<void>((resolve) => {

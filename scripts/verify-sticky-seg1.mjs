@@ -1333,6 +1333,48 @@ async function verifyWaterAndCopy(app, board) {
   assert.equal((await noteState(board)).items.filter(row => row.color === '#cfe8f4' && !row.deleted).length, 1, '已经有一排就不再拿新的');
   await board.eval(`window.stickyM1.remove(${expr(water.id)})`);
   console.log('PASS 日期在顶栏、抽屉在左下：拿出喝水一排，点抱着瓶子的手喝一瓶、存进主机，点喝过的看时间，整条能拖，一天只有一排');
+
+  // 0.2.3 咖啡一排：先只有一个虚线杯，喝一杯长出下一个；总结「约 100mg」，杯旁攒起两颗咖啡豆；按 v1 存进主机
+  await board.eval("document.getElementById('drawerPull').click()");
+  await board.eval("document.getElementById('shelfCoffee').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+  const coffee = await waitFor('拿出咖啡一排', async () => {
+    const current = await noteState(board);
+    return current.items.find(row => row.color === '#e6d3bf' && row.day === current.today);
+  });
+  const coffeeSel = noteSelector(coffee.id);
+  await waitFor('先只有一个虚线杯', () => board.eval(`document.querySelectorAll(${expr(coffeeSel + ' .bottle')}).length === 1`));
+  await click(await board.eval(`(() => { const b = document.querySelector(${expr(coffeeSel + ' .sip')}).getBoundingClientRect();
+    return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`));
+  await waitFor('喝一杯咖啡：约 100mg，长出下一个虚线杯，杯旁两颗豆子', () => board.eval(`(() => { const n = document.querySelector(${expr(coffeeSel)});
+    return n.querySelector('.drink-sum').textContent === '约 100mg' && n.querySelectorAll('.bottle').length === 2 && n.querySelectorAll('.drink-pile.is-bean i').length === 2; })()`));
+  const coffeeBody = (await noteState(board)).items.find(row => row.id === coffee.id).body;
+  const coffeeSaved = await waitFor('咖啡记录存进主机', async () => {
+    const day = await app.main.eval('globalThis.seg1.request("/api/notes/day")');
+    const row = day?.notes?.find(note => note.noteId === coffee.id);
+    return row?.body === coffeeBody ? row : null;
+  });
+  assert.equal(coffeeSaved.formatVersion, 1, '咖啡一排按纯文本存');
+  // 有了饮品记录，抽屉里多出统计纸；拖出来是一张方格纸，四种放在一起比：今天叠成一堆
+  await board.eval("document.getElementById('drawerPull').click()");
+  await waitFor('统计纸出现在抽屉里', () => board.eval("!document.getElementById('shelfStats').hidden"));
+  await board.eval("document.getElementById('shelfStats').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+  await waitFor('统计纸：今天咖啡叠成一堆（一杯），底下写约 100mg', () => board.eval(`(() => {
+    if (document.getElementById('drinkSheet').hidden) return false;
+    const heaps = [...document.querySelectorAll('#sheetChart .sheet-heap')];
+    return heaps.length === 1 && heaps[0].querySelectorAll('.heap-pile svg').length === 1 && heaps[0].textContent.includes('约 100mg 咖啡因');
+  })()`));
+  await board.eval("document.querySelector('#drinkSheet [data-range=month]').click()");
+  await waitFor('本月：也是叠成一堆', () => board.eval("document.querySelectorAll('#sheetChart .sheet-heap').length >= 1"));
+  await board.eval("document.querySelector('#drinkSheet [data-range=year]').click()");
+  await waitFor('今年：咖啡一行，12 根统计条和全年总数', () => board.eval(`(() => {
+    const rows = [...document.querySelectorAll('#sheetChart .year-row:not(.year-months)')];
+    return rows.length >= 1 && rows.every(row => row.querySelectorAll('.year-bar').length === 12 && /全年\\s*\\d/.test(row.querySelector('b').textContent));
+  })()`));
+  await shot(board, 'drink-2-sheet.png');
+  await board.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await waitFor('Esc 放回去', () => board.eval("document.getElementById('drinkSheet').hidden"));
+  await board.eval(`window.stickyM1.remove(${expr(coffee.id)})`);
+  console.log('PASS 咖啡一排：喝一杯长一杯、约 100mg 和两颗豆子、存进主机；有了记录抽屉里出现统计纸，今天、本月叠成堆，今年是统计条');
 }
 
 /** 一个键一个键地敲（带字的键会触发真实的 insertText 输入）。 */

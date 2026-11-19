@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('stickyM1', {
   exit: () => ipcRenderer.send('sticky-m1:exit'),
   view: date => ipcRenderer.send('sticky-m1:view', date),
   month: month => ipcRenderer.invoke('sticky-m1:month', month),
+  // 饮品统计纸：一年里每天每种饮品几杯。
+  drinks: year => ipcRenderer.invoke('sticky-m1:drinks', year),
   dayMeta: (date, patch) => ipcRenderer.invoke('sticky-m1:day-meta', date, patch),
   review: (date, run = false) => ipcRenderer.invoke('sticky-m1:review', date, run),
   // 来信：读一摞（含本机读过的记号）；打开过一封就记成读过。

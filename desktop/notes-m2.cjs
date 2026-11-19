@@ -10,7 +10,8 @@ const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
 // 饮品：喝水一排是一条特殊颜色的便利贴记录，正文只存每瓶的时间（一行一个「HH:MM」）。
 const WATER_COLOR = '#cfe8f4';
-const DRINK_COLORS = [WATER_COLOR];
+// 咖啡、牛奶、奶茶：和喝水一样，每种一条特殊的便利贴记录，靠各自的颜色认出来；只有喝水每天自动摆回老位置。
+const DRINK_COLORS = [WATER_COLOR, '#e6d3bf', '#f4efe4', '#ecd9bd'];
 const dailyPlanId = date => `daily-plan-${date}`;
 // 用过喝水一排的人，新的一天在老位置摆回一排；编号按日期定死，两台电脑不会各摆一排。
 const dailyWaterId = date => `water-${date}`;
@@ -405,7 +406,7 @@ function createNotesDesktop({
     return toolsCache;
   }
   async function rememberWater(record) {
-    if (!record || !DRINK_COLORS.includes(record.desired.placement.color) || record.workDate !== today || !USER_ID.test(record.ownerId)) return;
+    if (!record || record.desired.placement.color !== WATER_COLOR || record.workDate !== today || !USER_ID.test(record.ownerId)) return;
     const tools = await readTools();
     const mine = { ...(tools[record.ownerId] || {}) };
     if (record.desired.deleted) delete mine.water;
@@ -419,7 +420,7 @@ function createNotesDesktop({
   async function ensureWater(date) {
     const home = (await readTools())[user?.id]?.water;
     if (!home || records.has(dailyWaterId(date))) return;
-    const already = [...records.values()].some(r => r.workDate === date && DRINK_COLORS.includes(r.desired.placement.color));
+    const already = [...records.values()].some(r => r.workDate === date && r.desired.placement.color === WATER_COLOR);
     if (already) return;
     await createLocalNote(dailyWaterId(date), date, cleanPlacement({ x: home.x, y: home.y, width: 380, height: 180, color: WATER_COLOR, z: 0 }), { body: '', formatVersion: 1 });
   }
@@ -1354,6 +1355,16 @@ function createNotesDesktop({
     } catch { return null; }
   }
 
+  /** 饮品统计纸用的一年：每天每种饮品几杯。只在联网时可用；失败返回 null。 */
+  async function drinkYear(year) {
+    const owner = user?.id;
+    if (!owner || needsLogin || !/^\d{4}$/.test(year)) return null;
+    try {
+      const result = await request('GET', `/api/notes/drinks?year=${encodeURIComponent(year)}`);
+      return user?.id === owner && result.status === 200 ? result.data : null;
+    } catch { return null; }
+  }
+
   /** 读或写某天的天气与心情。只在联网时可用；失败返回 null，不影响记录。 */
   // 没发出去的图章先记在这里（账号 + 日期），下次有机会再补；程序退出前没补上的会丢。
   const pendingDayMeta = new Map();
@@ -1820,6 +1831,7 @@ function createNotesDesktop({
     letters,
     dayMeta,
     monthSummary,
+    drinkYear,
     memory,
     reuseHistory,
     refreshToday,

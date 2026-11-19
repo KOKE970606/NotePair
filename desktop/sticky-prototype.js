@@ -4,12 +4,19 @@ const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：颜色取自这组胶带色的便利贴记录，画成固定大小的一条彩色胶带，用来给一片区域写个标签。
 const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
 const isTape = item => !!item && TAPE_COLORS.includes(item.color);
-// 饮品：喝水一排也是一条便利贴记录，靠专门的颜色认出来；正文只存每瓶的时间（一行一个「HH:MM」），纸上只画瓶子。
+// 饮品：每一种是一条便利贴记录，靠各自专门的颜色认出来；正文只存每杯的时间（一行一个「HH:MM」），纸上只画杯子。
 const WATER_COLOR = '#cfe8f4';
-const DRINK_COLORS = [WATER_COLOR];
+const COFFEE_COLOR = '#e6d3bf';
+const MILK_COLOR = '#f4efe4';
+const TEA_COLOR = '#ecd9bd';
+const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR];
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 // 喝水：一瓶 200ml，一排 10 瓶是一天的 2L；超过 2.5L（第 13 瓶起）新长的瓶子小一点、淡一点。
 const WATER = { cupMl: 200, goal: 10, softFrom: 12 };
+// 每杯是固定的估计值，不让改：咖啡一杯约 100mg 咖啡因，奶茶一杯约 30g 糖（一块方糖按 4g）。
+const COFFEE_MG = 100;
+const TEA_SUGAR_G = 30;
+const SUGAR_CUBE_G = 4;
 const params = new URLSearchParams(location.search);
 const floatId = params.get('note');
 const town = !floatId;
@@ -1129,11 +1136,14 @@ function createNode(item) {
   // 「移出窗口可放到桌面」只对小镇里的贴说得通；桌面贴（尤其折起后整条都是拖动处）不挂这句，免得鼠标一停就冒出来。
   if (!floatId) grip.title = '从这里拖动，移出窗口可放到桌面';
   if (isDrink(item)) {
-    // 喝水一排：一排瓶子和尽头一句总结。点空瓶（或这一排的空处）喝一瓶，点喝过的瓶子看是几点喝的。
-    node.classList.add('is-drink', 'is-water');
-    grip.setAttribute('aria-label', '移动喝水一排');
+    // 饮品一排：左边一句总结，中间一排杯子，右边「手抱着杯子」的按钮。点按钮喝一杯，点喝过的杯子看是几点喝的。
+    const drink = drinkOf(item);
+    node.classList.add('is-drink', `is-${drink.key}`);
+    node.style.setProperty('--drink', drink.badge);
+    node.style.setProperty('--drink-paper', drink.paper);
+    grip.setAttribute('aria-label', `移动${drink.name}一排`);
     const face = document.createElement('div'); face.className = 'drink-face';
-    face.setAttribute('role', 'group'); face.setAttribute('aria-label', '喝水');
+    face.setAttribute('role', 'group'); face.setAttribute('aria-label', drink.name);
     node.append(face);
     // 整条都能拖：按住任何地方拖一小段就是挪位置（拖出窗口到桌面）；没拖开的才算点。
     face.addEventListener('pointerdown', event => {
@@ -1524,22 +1534,61 @@ function render(next) {
   else if (previousError && status.textContent === previousError) status.textContent = '';
 }
 
-/* ---- 喝水一排 ---- */
-// 瓶子：手画的瓶身；水是同一个瓶身填蓝色、按高度裁掉上半截，灌水就是把裁口往上推。
+/* ---- 饮品一排：喝水、咖啡、牛奶、奶茶 ---- */
+// 杯子都画在同一块 25×40 的格子里，一排高低一致。body 是杯身（装饮品的形状），outline 是描边（可以带把手、盖子），
+// level 是满杯时饮品的高度（从杯身顶上往下裁掉多少），deco 一直画着，extra 只在喝过的杯子上出现。
 const BOTTLE_PATH = 'M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z';
-const BOTTLE = `<svg viewBox="0 0 25 40" aria-hidden="true"><path class="b-water" d="${BOTTLE_PATH}"/><path class="b-shine" d="M7 21.5v9"/><path class="b-line" d="${BOTTLE_PATH}"/></svg>`;
+const MUG_PATH = 'M3.8 17.4 19 17 18.6 34.2C18.6 36.4 17.2 37.4 15.2 37.4L7.4 37.6C5.2 37.6 4.2 36.4 4.2 34.2Z';
+const CARTON_PATH = 'M4.6 16.6 8.6 9.8 8.6 6.6 16.4 6.4 16.6 9.6 20.4 16.2 20.6 37 4.4 37.2Z';
+const TEA_CUP_PATH = 'M5.2 16 19.8 15.8 18 36.8C17.9 37.4 17.4 37.6 16.8 37.6L8.2 37.8C7.6 37.8 7.1 37.4 7 36.8Z';
+const CUPS = {
+  water: { body: BOTTLE_PATH, outline: BOTTLE_PATH, liquid: '#9fd3ec', level: 40,
+    extra: '<path d="M7 21.5v9" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>' },
+  coffee: { body: MUG_PATH, outline: `${MUG_PATH}M18.9 21.4C23 20.8 24 25.8 22.6 28.2 21.6 30 19.9 30.4 18.7 30.2`, liquid: '#8a5a3b', level: 16,
+    extra: '<path d="M8.4 14.2C7 12.4 9.6 11 8.2 8.8M13.6 14C12.2 12.2 14.8 10.8 13.4 8.6" fill="none" stroke="#8e887f" stroke-width="1.2" stroke-linecap="round" opacity=".7"/>' },
+  milk: { body: CARTON_PATH, outline: `${CARTON_PATH}M4.6 16.6 20.4 16.2M8.6 9.8 16.6 9.6`, liquid: '#fffdf8', level: 0,
+    extra: '<path d="M4.5 23.8 20.5 23.4 20.5 28.6 4.5 29Z" fill="#9db9dc" opacity=".85"/><path d="M12.4 31.2C11.2 32.6 11.4 34 12.6 34 13.8 34 14 32.6 12.4 31.2Z" fill="#9db9dc"/>' },
+  tea: { body: TEA_CUP_PATH, outline: `${TEA_CUP_PATH}M3.8 16.2C3.6 11.6 21.4 11.4 21.2 15.8Z`, liquid: '#d9b48c', level: 8,
+    deco: '<path d="M14.2 12.4 17.4 2.4" fill="none" stroke="#e9a3a0" stroke-width="2.2" stroke-linecap="round"/>',
+    extra: '<g fill="#4a3426"><circle cx="10" cy="34.2" r="1.3"/><circle cx="12.9" cy="34.6" r="1.3"/><circle cx="15.6" cy="34" r="1.3"/><circle cx="11.5" cy="31.6" r="1.3"/><circle cx="14.4" cy="31.6" r="1.3"/></g>' },
+};
+/** 一排里的一个杯子：空杯只有虚线，喝过的杯子从杯底涨满（CSS 按 --level 裁）。 */
+const cupSvg = key => {
+  const cup = CUPS[key];
+  return `<svg viewBox="0 0 25 40" aria-hidden="true" style="--liquid:${cup.liquid};--level:${cup.level}%"><path class="b-water" d="${cup.body}"/>${cup.deco ? `<g class="b-deco">${cup.deco}</g>` : ''}<g class="b-extra">${cup.extra || ''}</g><path class="b-line" d="${cup.outline}"/></svg>`;
+};
+/** 画好的一整杯（抽屉里的工具、「喝」按钮手里抱着的那件）。 */
+const cupArt = (key, stroke = 1.4) => {
+  const cup = CUPS[key];
+  return `<path d="${cup.body}" fill="#fbf8f1"/><path d="${cup.body}" fill="${cup.liquid}" style="clip-path:inset(${cup.level}% 0 0 0)"/>${cup.deco || ''}${cup.extra || ''}<path d="${cup.outline}" fill="none" stroke="#6f5a43" stroke-width="${stroke}" stroke-linejoin="round" stroke-linecap="round"/>`;
+};
+// 喝的按钮：一双手抱着这一种饮品（不画熊头，留白）。
+const PAWS = '<g class="s-paw"><path d="M3.4 25.2C2.6 21.6 5.6 19.4 9.4 20 12.6 20.6 14.4 23 13.8 25.6 13.2 28.4 9.6 29.6 6.6 29 4.8 28.6 3.8 27.2 3.4 25.2Z"/><path d="M32.6 25.2C33.4 21.6 30.4 19.4 26.6 20 23.4 20.6 21.6 23 22.2 25.6 22.8 28.4 26.4 29.6 29.4 29 31.2 28.6 32.2 27.2 32.6 25.2Z"/></g><g class="s-bean"><circle cx="11.6" cy="22.4" r=".95"/><circle cx="12.6" cy="24.6" r=".95"/><circle cx="12.2" cy="26.9" r=".95"/><circle cx="24.4" cy="22.4" r=".95"/><circle cx="23.4" cy="24.6" r=".95"/><circle cx="23.8" cy="26.9" r=".95"/></g>';
+const sipSvg = key => `<svg viewBox="0 0 36 40" aria-hidden="true"><g transform="translate(6.6 .8) scale(.92)">${cupArt(key, 1.8)}</g>${PAWS}</svg>`;
 const drinkTimes = item => String(item?.body || '').split('\n').map(line => line.trim()).filter(line => /^\d{2}:\d{2}$/.test(line));
 const liters = cups => `${(cups * WATER.cupMl / 1000).toFixed(1).replace(/\.0$/, '')}L`;
-// 喝的按钮：一双手抱着这一种饮品（不画熊头，留白）。以后的咖啡、牛奶、奶茶只换手里那件。
-const SIP = {
-  water: `<svg viewBox="0 0 36 40" aria-hidden="true"><g transform="translate(6.6 .8) scale(.92)"><path class="s-fill" d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z"/><path class="s-water" d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z"/><path class="s-line" d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z"/></g><g class="s-paw"><path d="M3.4 25.2C2.6 21.6 5.6 19.4 9.4 20 12.6 20.6 14.4 23 13.8 25.6 13.2 28.4 9.6 29.6 6.6 29 4.8 28.6 3.8 27.2 3.4 25.2Z"/><path d="M32.6 25.2C33.4 21.6 30.4 19.4 26.6 20 23.4 20.6 21.6 23 22.2 25.6 22.8 28.4 26.4 29.6 29.4 29 31.2 28.6 32.2 27.2 32.6 25.2Z"/></g><g class="s-bean"><circle cx="11.6" cy="22.4" r=".95"/><circle cx="12.6" cy="24.6" r=".95"/><circle cx="12.2" cy="26.9" r=".95"/><circle cx="24.4" cy="22.4" r=".95"/><circle cx="23.4" cy="24.6" r=".95"/><circle cx="23.8" cy="26.9" r=".95"/></g></svg>`,
+// 每种饮品：名字、杯子怎么数、尽头那句总结、杯旁攒起的小东西（咖啡豆一颗按 50mg，方糖一块按 4g）。
+// 喝水有目标（一排 10 瓶）；其他的只记录、不鼓励多喝：先只有一个虚线杯，喝一杯长出下一个。
+// 颜色：paper 是这一排纸的底色（柔和、一眼分得开），badge 是「喝」那枚圆贴纸，ink 是统计纸上画它用的颜色。
+// 存储认的是记录颜色（WATER_COLOR 等），这几样只管画，以后想换随时换。
+const DRINKS = {
+  [WATER_COLOR]: { key: 'water', name: '喝水', unit: '瓶', sip: '喝一瓶', width: 380, goal: WATER.goal, softFrom: WATER.softFrom, sum: n => liters(n),
+    paper: '#e1f2fb', badge: '#bce2f6', ink: '#6dbbe6' },
+  [COFFEE_COLOR]: { key: 'coffee', name: '咖啡', unit: '杯', sip: '喝一杯咖啡', width: 240, sum: n => `约 ${n * COFFEE_MG}mg`, pile: n => ['bean', n * COFFEE_MG / 50],
+    paper: '#f6e7d6', badge: '#ebcfb0', ink: '#b07a52' },
+  [MILK_COLOR]: { key: 'milk', name: '牛奶', unit: '杯', sip: '喝一杯牛奶', width: 240, sum: n => `${n} 杯`,
+    paper: '#ecf0fc', badge: '#d3ddf6', ink: '#8faee0' },
+  [TEA_COLOR]: { key: 'tea', name: '奶茶', unit: '杯', sip: '喝一杯奶茶', width: 240, sum: n => `约 ${n * TEA_SUGAR_G}g 糖`, pile: n => ['cube', Math.round(n * TEA_SUGAR_G / SUGAR_CUBE_G)],
+    paper: '#fde5d6', badge: '#f8caae', ink: '#ee9b6c' },
 };
+const drinkOf = item => DRINKS[item?.color] || DRINKS[WATER_COLOR];
 /** 这一排现在能不能喝：今天的、可写的、在这扇窗口里不是半隐藏的占位。 */
 function canDrink(item) {
   if (!state?.editable || isHistory() || item.day !== state.today) return false;
   return !!floatId || !state.detached.includes(item.id);
 }
 function renderDrink(item, node) {
+  const drink = drinkOf(item);
   const times = drinkTimes(item);
   const open = canDrink(item);
   const key = `${times.join(',')}|${open}`;
@@ -1549,33 +1598,54 @@ function renderDrink(item, node) {
   node.dataset.drinkKey = key;
   node.dataset.cups = String(times.length);
   node.classList.toggle('is-closed', !open);
-  const total = Math.max(WATER.goal, times.length + (open ? 1 : 0));
+  const grown = times.length + (open ? 1 : 0);
+  const total = drink.goal ? Math.max(drink.goal, grown) : Math.max(1, grown);
   const rows = [];
-  for (let start = 0; start < total; start += WATER.goal) {
+  for (let start = 0; start < total; start += 10) {
     const cells = [];
-    for (let i = start; i < Math.min(total, start + WATER.goal); i++) {
+    for (let i = start; i < Math.min(total, start + 10); i++) {
       const full = i < times.length;
       const fresh = !first && full && i >= before;
-      const cls = ['bottle', full && 'is-full', i >= WATER.softFrom && 'is-soft', fresh && 'just-filled'].filter(Boolean).join(' ');
-      // 喝过的瓶子点一下看时间；空瓶只是个虚线位置，点了什么都不发生。
+      const cls = ['bottle', `cup-${drink.key}`, full && 'is-full', drink.softFrom && i >= drink.softFrom && 'is-soft', fresh && 'just-filled'].filter(Boolean).join(' ');
+      // 喝过的杯子点一下看时间；空杯只是个虚线位置，点了什么都不发生。
       cells.push(full
-        ? `<button type="button" class="${cls}" data-time="${times[i]}" aria-label="第 ${i + 1} 瓶，${times[i]}">${BOTTLE}</button>`
-        : `<span class="${cls}" aria-hidden="true">${BOTTLE}</span>`);
+        ? `<button type="button" class="${cls}" data-time="${times[i]}" aria-label="第 ${i + 1} ${drink.unit}，${times[i]}">${cupSvg(drink.key)}</button>`
+        : `<span class="${cls}" aria-hidden="true">${cupSvg(drink.key)}</span>`);
     }
     rows.push(`<div class="drink-row">${cells.join('')}</div>`);
   }
+  // 杯旁攒起的小东西：咖啡豆、方糖。只是事实，不吓人。
+  const [pileKind, pileCount] = times.length && drink.pile ? drink.pile(times.length) : ['', 0];
+  // 刚喝的那一杯带来的豆子、方糖：从上面一颗颗掉下来落进那一堆。
+  const had = first ? pileCount : before && drink.pile ? drink.pile(before)[1] : 0;
+  const beans = Array.from({ length: pileCount }, (_, i) => (i >= had ? `<i class="is-new" style="--k:${i - had}"></i>` : '<i></i>')).join('');
+  const pile = pileCount ? `<span class="drink-pile is-${pileKind}" aria-hidden="true">${beans}</span>` : '';
   const face = node.querySelector('.drink-face');
-  const sip = open ? `<button type="button" class="sip" title="喝一瓶" aria-label="喝一瓶">${SIP.water}</button>` : '';
-  // 总结在最左边，瓶子在中间，喝的按钮在最右边（小镇里压住右边框伸出去一截）。
-  face.innerHTML = `<span class="drink-sum">${times.length ? liters(times.length) : ''}</span><div class="drink-rows">${rows.join('')}</div>${sip}`;
+  const sip = open ? `<button type="button" class="sip" title="${drink.sip}" aria-label="${drink.sip}">${sipSvg(drink.key)}</button>` : '';
+  // 总结在最左边，杯子在中间，喝的按钮在最右边（小镇里压住右边框伸出去一截）。
+  // 还没喝的时候左边整栏收掉，只剩虚线杯和抱杯子的手；不加引导字，虚线杯就是引导。
+  const left = times.length ? `<span class="drink-left">${pile}<span class="drink-sum">${drink.sum(times.length)}</span></span>` : '';
+  face.innerHTML = `${left}<div class="drink-rows">${rows.join('')}</div>${sip}`;
   if (floatId) requestAnimationFrame(() => fitDrinkFloat(node));
 }
-/** 桌面上的喝水一排：窗口收成刚好放下这一排的一窄条。 */
+/**
+ * 桌面上的饮品一排：和小镇里完全一样（豆子、方糖往上冒，「喝」压住右边框伸出去），
+ * 窗口按内容开，比纸大出冒出去的那一圈。豆子多冒出一层时窗口往上挪同样多，纸本身不动。
+ */
+let drinkSpill = null;
 function fitDrinkFloat(node) {
   const face = node.querySelector('.drink-face');
   if (!face) return;
   const box = face.getBoundingClientRect();
-  api.fold({ id: floatId, folded: true, width: Math.ceil(box.width), height: Math.ceil(box.height) });
+  const pile = face.querySelector('.drink-pile')?.getBoundingClientRect();
+  const sip = face.querySelector('.sip')?.getBoundingClientRect();
+  const top = Math.ceil(Math.max(0, pile ? box.top - pile.top + 2 : 0));
+  const right = Math.ceil(Math.max(0, sip ? sip.right - box.right + 6 : 0));
+  node.style.setProperty('--spill-top', `${top}px`);
+  // 第一次只按现在的位置开（重开程序时窗口已经在老地方），之后冒出的高度变了才挪。
+  const lift = drinkSpill === null ? 0 : top - drinkSpill;
+  drinkSpill = top;
+  api.fold({ id: floatId, folded: true, width: Math.ceil(box.width) + right, height: Math.ceil(box.height) + top, lift });
 }
 let drinkPress = null;
 function onDrinkClick(id, event) {
@@ -1594,12 +1664,15 @@ function onDrinkClick(id, event) {
   const now = new Date();
   const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   api.patch({ id, body: [...drinkTimes(item), time].join('\n') });
-  // 抱着杯子仰一下：小小的形变。
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // 抱着杯子仰一下；整条纸像被按了一下的果冻：先压扁，再弹高，晃两下停住。
     target.animate([{ transform: 'none' }, { transform: 'translateY(-3px) rotate(-14deg) scale(1.06)', offset: .4 }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.3, 1.4, .6, 1)' });
+    target.closest('.note')?.animate([
+      { scale: '1 1' }, { scale: '1.035 .92', offset: .16 }, { scale: '.975 1.06', offset: .42 }, { scale: '1.012 .985', offset: .68 }, { scale: '1 1' },
+    ], { duration: 560, easing: 'ease-out' });
   }
 }
-/** 点一下喝过的瓶子：瓶身上方淡淡浮出几点喝的，几秒后消失。 */
+/** 点一下喝过的杯子：杯子上方淡淡浮出几点喝的，几秒后消失。 */
 function showDrinkTime(bottle) {
   bottle.querySelector('.drink-time')?.remove();
   const tag = document.createElement('span');
@@ -2042,10 +2115,12 @@ function syncDrawer(next) {
   const show = town && !floatId && !!next.accountName && !next.needsLogin && !!next.editable && !isHistory();
   drawer.hidden = !show;
   if (!show) setShelf(false);
+  else void checkDrinkSeen();
+  if (drinkSheet && !drinkSheet.hidden) fillDrinkSheet();
 }
-/** 喝水一排一天只有一排：已经有了就让那一排晃一下，不再拿新的。 */
-async function addWater(at) {
-  const existing = state?.items.find(item => item.day === state.today && item.color === WATER_COLOR);
+/** 每种饮品一天只有一排：已经有了就让那一排晃一下，不再拿新的。 */
+async function addDrink(color, at) {
+  const existing = state?.items.find(item => item.day === state.today && item.color === color);
   if (existing) {
     const node = nodes.get(existing.id);
     node?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -2054,16 +2129,303 @@ async function addWater(at) {
     }
     return;
   }
-  await addNote({ ...boardPointAt(at), color: WATER_COLOR, width: 380, height: 180 });
+  await addNote({ ...boardPointAt(at), color, width: DRINKS[color].width, height: 180 });
 }
 const boardPointAt = ({ clientX, clientY }) => {
   const rect = board.getBoundingClientRect();
   return { x: Math.max(0, clientX - rect.left - 20), y: Math.max(0, clientY - rect.top - 14) };
 };
+
+/* ---- 饮品统计纸：抽屉里有了饮品记录才出现；拖出来是一张方格纸，四种饮品放在一起比 ----
+   今天、本月：每种饮品叠成一堆，喝多少叠多少（一个月的水可能叠几百瓶，不用精确看，看的是那一堆）。
+   今年：每种一行，图标 + 12 根统计条 + 全年总数；有往年的记录就能往前翻。 */
+const drinkSheet = document.getElementById('drinkSheet');
+const drinkVeil = document.getElementById('drinkVeil');
+const shelfStats = document.getElementById('shelfStats');
+const DRINK_KEYS = ['water', 'coffee', 'milk', 'tea'];
+const drinkByKey = key => Object.values(DRINKS).find(drink => drink.key === key);
+let sheetRange = 'day';
+let sheetYear = '';
+const sheetCache = new Map();
+let drinkSeen = false;
+let drinkProbe = '';
+const roundUnit = (value, small, big) => value >= 1000 ? `${(value / 1000).toFixed(1).replace(/\.0$/, '')}${big}` : `${value}${small}`;
+/** 一堆底下的两行字：几杯，和换算出来的那一样。 */
+function drinkStat(drink, n) {
+  if (drink.key === 'water') return [`${n} 瓶`, liters(n)];
+  if (drink.key === 'coffee') return [`${n} 杯`, `约 ${roundUnit(n * COFFEE_MG, 'mg', 'g')} 咖啡因`];
+  if (drink.key === 'tea') return [`${n} 杯`, `约 ${roundUnit(n * TEA_SUGAR_G, 'g', 'kg')} 糖`];
+  return [`${n} 杯`, ''];
+}
+/** 今天每种喝了几杯：直接看画板上今天的那几排（比主机上的新）。 */
+function todayDrinks() {
+  const counts = { water: 0, coffee: 0, milk: 0, tea: 0 };
+  for (const item of state?.items || []) {
+    if (item.day === state.today && isDrink(item)) counts[drinkOf(item).key] += drinkTimes(item).length;
+  }
+  return counts;
+}
+async function loadDrinkYear(year) {
+  if (sheetCache.has(year)) return sheetCache.get(year);
+  const result = await api.drinks?.(year).catch(() => null);
+  const data = { year, days: new Map((result?.days || []).map(day => [day.date, day])), years: (result?.years || []).map(String) };
+  if (result) sheetCache.set(year, data);
+  return data;
+}
+const anyDrink = day => DRINK_KEYS.some(key => Number(day?.[key]) > 0);
+/** 统计纸这一样只在有过饮品记录后才放进抽屉。今天有就立刻出现；没有的话每天问一次主机有没有。 */
+async function checkDrinkSeen() {
+  if (!shelfStats || drinkSeen || !state) return;
+  if (anyDrink(todayDrinks())) drinkSeen = true;
+  else if (drinkProbe !== state.today) {
+    drinkProbe = state.today;
+    sheetCache.clear();
+    const data = await loadDrinkYear(state.today.slice(0, 4));
+    drinkSeen = data.years.length > 0 || [...data.days.values()].some(anyDrink);
+  }
+  shelfStats.hidden = !drinkSeen;
+}
+/** 今天或这个月每种喝了几杯；今天那一天用画板上的。 */
+function rangeDrinks(range) {
+  const counts = todayDrinks();
+  if (range === 'day') return counts;
+  const month = state.today.slice(0, 7);
+  for (const [date, day] of sheetCache.get(state.today.slice(0, 4))?.days || []) {
+    if (!date.startsWith(month) || date === state.today) continue;
+    for (const key of DRINK_KEYS) counts[key] += Number(day[key]) || 0;
+  }
+  return counts;
+}
+/**
+ * 叠成一堆：四堆用同一个杯子大小，比得公平；最高的那堆放不下时一起缩小。
+ * 每层错开半个、每个微微歪一点，像真的堆起来；歪多少按位置算，每次打开都是同一个样子。
+ */
+function heapsHtml(counts, empty) {
+  const shown = DRINK_KEYS.filter(key => counts[key] > 0);
+  if (!shown.length) return `<p class="sheet-empty">${empty}</p>`;
+  const most = Math.max(...shown.map(key => counts[key]));
+  let best = { cols: 1, h: 0 };
+  for (let cols = 1; cols <= 30; cols++) {
+    const layers = Math.ceil(most / cols);
+    const h = Math.min(40, 230 / (layers * 0.9 + 0.1), 104 / ((cols + 0.5) * 0.62));
+    if (h > best.h + 0.01) best = { cols, h };
+  }
+  const { cols, h } = best;
+  const w = h * 0.62;
+  return `<div class="sheet-heaps">${shown.map(key => {
+    const drink = drinkByKey(key);
+    const n = counts[key];
+    const art = cupArt(key);
+    const used = Math.min(cols, n);
+    const layers = Math.ceil(n / cols);
+    const cups = [];
+    for (let i = 0; i < n; i++) {
+      const layer = Math.floor(i / cols);
+      const col = i % cols;
+      const shift = layer % 2 ? w / 2 : 0;
+      const wobble = ((i * 29) % 5 - 2) * 0.1 * w;
+      const tilt = (i * 47) % 13 - 6;
+      // 从下往上一个个掉下来：杯子多就掉得快，一堆总共不超过 0.6 秒。
+      const delay = Math.round(i * Math.min(40, 600 / n));
+      cups.push(`<svg viewBox="0 0 25 40" aria-hidden="true" style="left:${(col * w + shift + wobble).toFixed(1)}px;bottom:${(layer * h * 0.9).toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;rotate:${tilt}deg;--d:${delay}ms">${art}</svg>`);
+    }
+    const [count, extra] = drinkStat(drink, n);
+    return `<figure class="sheet-heap" style="--ink:${drink.ink}"><div class="heap-pile" style="width:${((used + 0.5) * w).toFixed(1)}px;height:${((layers * 0.9 + 0.1) * h).toFixed(1)}px">${cups.join('')}</div>`
+      + `<figcaption aria-label="${drink.name}"><b>${count}</b>${extra ? `<small>${extra}</small>` : ''}</figcaption></figure>`;
+  }).join('')}</div>`;
+}
+/**
+ * 今年：每种一行，图标 + 12 根统计条 + 全年总数。
+ * 四种用同一个基准：这一年里最多的那一根（不论哪种、哪个月）顶满，其余都按它等比压缩；点一根条看那个月的数。
+ */
+function yearHtml(data, year) {
+  const totals = Object.fromEntries(DRINK_KEYS.map(key => [key, Array.from({ length: 12 }, () => 0)]));
+  for (const [date, day] of data.days) {
+    if (!date.startsWith(year) || date === state.today) continue;
+    for (const key of DRINK_KEYS) totals[key][Number(date.slice(5, 7)) - 1] += Number(day[key]) || 0;
+  }
+  const thisYear = year === state.today.slice(0, 4);
+  if (thisYear) { const today = todayDrinks(); for (const key of DRINK_KEYS) totals[key][Number(state.today.slice(5, 7)) - 1] += today[key]; }
+  const shown = DRINK_KEYS.filter(key => totals[key].some(Boolean));
+  if (!shown.length) return `<p class="sheet-empty">${year}年还没有记录</p>`;
+  const now = thisYear ? Number(state.today.slice(5, 7)) : 13;
+  const most = Math.max(1, ...shown.flatMap(key => totals[key]));
+  const rows = shown.map((key, row) => {
+    const drink = drinkByKey(key);
+    const months = totals[key];
+    const sum = months.reduce((a, b) => a + b, 0);
+    const bars = months.map((n, i) => (n
+      ? `<button type="button" class="year-bar${i + 1 === now ? ' is-now' : ''}" style="--h:${Math.max(0.04, n / most).toFixed(3)};--d:${row * 60 + i * 25}ms" data-count="${drinkStat(drink, n)[0]}" aria-label="${i + 1}月 ${drink.name} ${drinkStat(drink, n)[0]}"></button>`
+      : '<span class="year-bar is-zero" aria-hidden="true"></span>')).join('');
+    return `<div class="year-row" style="--ink:${drink.ink}"><svg viewBox="0 0 25 40" aria-label="${drink.name}">${cupArt(key)}</svg><div class="year-bars">${bars}</div><b><small>全年</small>${drinkStat(drink, sum)[0]}</b></div>`;
+  });
+  const labels = Array.from({ length: 12 }, (_, i) => `<span class="${i + 1 === now ? 'is-now' : ''}">${i + 1}</span>`).join('');
+  return `<div class="sheet-year">${rows.join('')}<div class="year-row year-months" aria-hidden="true"><i></i><div class="year-bars">${labels}</div><b></b></div></div>`;
+}
+let sheetHtml = '';
+/** 换图：内容一样就不动，免得画板一刷新，杯子又掉一遍、统计条又长一遍。 */
+function setSheetChart(chart, html) {
+  if (html === sheetHtml && chart.innerHTML) return;
+  sheetHtml = html;
+  chart.innerHTML = html;
+}
+function fillDrinkSheet() {
+  if (!state || !drinkSheet) return;
+  for (const button of drinkSheet.querySelectorAll('[data-range]')) button.setAttribute('aria-pressed', String(button.dataset.range === sheetRange));
+  const chart = document.getElementById('sheetChart');
+  const title = document.getElementById('sheetSum');
+  const prev = document.getElementById('sheetPrev');
+  const next = document.getElementById('sheetNext');
+  chart.dataset.range = sheetRange;
+  const [y, m, d] = state.today.split('-').map(Number);
+  prev.hidden = next.hidden = sheetRange !== 'year';
+  if (sheetRange === 'day') {
+    title.textContent = `${m}月${d}日`;
+    setSheetChart(chart, heapsHtml(rangeDrinks('day'), '今天还没有记录'));
+    return;
+  }
+  if (sheetRange === 'month') {
+    title.textContent = `${y}年${m}月`;
+    setSheetChart(chart, heapsHtml(rangeDrinks('month'), '这个月还没有记录'));
+    return;
+  }
+  const year = sheetYear || String(y);
+  const data = sheetCache.get(year) || { days: new Map(), years: [] };
+  const years = (sheetCache.get(String(y))?.years || []).filter(item => item <= String(y));
+  title.textContent = `${year}年`;
+  prev.disabled = !years.some(item => item < year);
+  next.disabled = year >= String(y);
+  setSheetChart(chart, yearHtml(data, year));
+}
+/** 往年：只在有记录的年份之间翻。 */
+async function shiftSheetYear(step) {
+  const now = state.today.slice(0, 4);
+  const years = [...new Set([...(sheetCache.get(now)?.years || []), now])].filter(item => item <= now).sort();
+  const at = years.indexOf(sheetYear || now);
+  const target = years[at + step];
+  if (!target) return;
+  await loadDrinkYear(target);
+  await turnSheet(() => { sheetYear = target; fillDrinkSheet(); }, step > 0);
+}
+/**
+ * 换页：方格纸像月历那样整张翻过去，不只是图在变。
+ * 往后翻：旧的一页从右往左翻走，露出垫在下面的新一页；往前翻：新的一页从左边翻回来盖住旧的。
+ */
+let sheetBusy = false;
+async function turnSheet(change, forward) {
+  const paper = drinkSheet.querySelector('.sheet-paper');
+  const chart = document.getElementById('sheetChart');
+  // 换页一定重画：两页内容碰巧一样（比如这个月的记录全在今天）也要再落一遍。
+  sheetHtml = '';
+  if (noMotion || sheetBusy || drinkSheet.hidden) { change(); return; }
+  sheetBusy = true;
+  // 往后翻时新一页垫在旧页下面，立刻开始落就会在旧页背后落完；先憋住，翻过大半再放。
+  chart.classList.add('is-held');
+  const release = setTimeout(() => chart.classList.remove('is-held'), 300);
+  try {
+    const still = paper.cloneNode(true);
+    still.removeAttribute('id');
+    for (const element of still.querySelectorAll('[id]')) element.removeAttribute('id');
+    still.classList.add('sheet-still');
+    still.inert = true;
+    still.style.cssText = `left:${paper.offsetLeft}px;top:${paper.offsetTop}px;width:${paper.offsetWidth}px;height:${paper.offsetHeight}px;`;
+    change();
+    const timing = { duration: 480, easing: 'cubic-bezier(.45, .05, .3, 1)' };
+    const lifted = 'perspective(1500px) rotateY(-97deg)';
+    const flat = 'perspective(1500px) rotateY(0deg)';
+    if (forward) {
+      still.style.zIndex = '4';
+      paper.after(still);
+      await still.animate([
+        { transform: flat, filter: 'brightness(1)', opacity: 1 },
+        { filter: 'brightness(.8)', opacity: 1, offset: 0.82 },
+        { transform: lifted, filter: 'brightness(.6)', opacity: 0 },
+      ], timing).finished;
+    } else {
+      still.style.zIndex = '1';
+      paper.before(still);
+      paper.style.zIndex = '4';
+      await paper.animate([
+        { transform: lifted, filter: 'brightness(.6)', opacity: 0 },
+        { filter: 'brightness(.8)', opacity: 1, offset: 0.18 },
+        { transform: flat, filter: 'brightness(1)', opacity: 1 },
+      ], timing).finished;
+      paper.style.zIndex = '';
+    }
+  } catch { /* 动画被打断也没关系 */ } finally {
+    for (const leftover of drinkSheet.querySelectorAll('.sheet-still')) leftover.remove();
+    clearTimeout(release);
+    chart.classList.remove('is-held');
+    sheetBusy = false;
+  }
+}
+/** 点一根统计条：条顶上浮出那个月的数，几秒后消失。 */
+function showBarCount(bar) {
+  bar.querySelector('.bar-count')?.remove();
+  const tag = document.createElement('span');
+  tag.className = 'bar-count';
+  tag.textContent = bar.dataset.count || '';
+  bar.append(tag);
+  setTimeout(() => tag.remove(), 2600);
+}
+async function openDrinkSheet(at) {
+  if (!state || !drinkSheet || !drinkSheet.hidden) return;
+  sheetRange = 'day';
+  sheetYear = state.today.slice(0, 4);
+  sheetCache.clear();
+  sheetHtml = '';
+  fillDrinkSheet();
+  drinkSheet.hidden = false; drinkVeil.hidden = false;
+  const box = drinkSheet.getBoundingClientRect();
+  drinkSheet.style.transformOrigin = `${Math.round(at.clientX - box.left)}px ${Math.round(at.clientY - box.top)}px`;
+  if (!noMotion) drinkSheet.animate([{ transform: 'scale(.08) rotate(-9deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 340, easing: 'cubic-bezier(.3, 1.3, .6, 1)' });
+  await loadDrinkYear(sheetYear);
+  if (!drinkSheet.hidden) fillDrinkSheet();
+}
+/** 放回去：方格纸缩回抽屉拉手。 */
+async function closeDrinkSheet() {
+  if (!drinkSheet || drinkSheet.hidden || drinkSheet.dataset.closing) return;
+  drinkSheet.dataset.closing = '1';
+  const home = document.getElementById('drawerPull').getBoundingClientRect();
+  const box = drinkSheet.getBoundingClientRect();
+  drinkSheet.style.transformOrigin = `${Math.round(home.left + home.width / 2 - box.left)}px ${Math.round(home.top + home.height / 2 - box.top)}px`;
+  if (!noMotion) await drinkSheet.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.06) rotate(8deg)', opacity: 0 }], { duration: 240, easing: 'cubic-bezier(.5, 0, .8, .4)' }).finished.catch(() => {});
+  drinkSheet.hidden = true; drinkVeil.hidden = true;
+  delete drinkSheet.dataset.closing;
+}
+if (drinkSheet) {
+  const RANGES = ['day', 'month', 'year'];
+  drinkSheet.addEventListener('click', event => {
+    const bar = event.target.closest?.('button.year-bar');
+    if (bar) { showBarCount(bar); return; }
+    const range = event.target.closest?.('[data-range]');
+    if (!range || range.dataset.range === sheetRange) return;
+    const next = range.dataset.range;
+    const forward = RANGES.indexOf(next) > RANGES.indexOf(sheetRange);
+    // 标签先压下去，纸再翻。
+    sheetRange = next;
+    for (const button of drinkSheet.querySelectorAll('[data-range]')) button.setAttribute('aria-pressed', String(button.dataset.range === next));
+    void turnSheet(() => fillDrinkSheet(), forward);
+  });
+  document.getElementById('sheetPrev').onclick = () => void shiftSheetYear(-1);
+  document.getElementById('sheetNext').onclick = () => void shiftSheetYear(1);
+  drinkVeil.addEventListener('pointerdown', () => void closeDrinkSheet());
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !drinkSheet.hidden) void closeDrinkSheet(); });
+}
 if (kit) {
-  if (drawer) kitSource(document.getElementById('shelfWater'), {
-    ghostClass: 'kit-ghost--water', paper: () => WATER_COLOR,
-    drop: at => { setShelf(false); void addWater(at); },
+  // 抽屉里的饮品：每样画成自己的杯子，按住拖出来一排。
+  if (drawer) for (const button of toolShelf.querySelectorAll('[data-drink]')) {
+    const color = button.dataset.drink;
+    if (!DRINKS[color]) continue;
+    button.innerHTML = `<svg viewBox="0 0 25 40" aria-hidden="true">${cupArt(DRINKS[color].key)}</svg>`;
+    kitSource(button, {
+      ghostClass: 'kit-ghost--drink', paper: () => DRINKS[color].paper,
+      drop: at => { setShelf(false); void addDrink(color, at); },
+    });
+  }
+  if (drawer && shelfStats) kitSource(shelfStats, {
+    ghostClass: 'kit-ghost--sheet', paper: () => '#fbf8f1',
+    drop: at => { setShelf(false); void openDrinkSheet(at); },
   });
   kitSource(document.getElementById('kitCalendar'), {
     ghostClass: 'kit-ghost--book', paper: () => '#fbf8f1',
@@ -2162,7 +2524,9 @@ if (floatId && api.passThrough) {
   const near = value => document.body.classList.toggle('is-near', value);
   const sync = event => {
     const paper = document.querySelector('.note')?.getBoundingClientRect();
-    const outside = !paper || event.clientX < paper.left || event.clientX >= paper.right || event.clientY < paper.top || event.clientY >= paper.bottom;
+    // 饮品一排的「喝」压住右边框伸出纸外，那一截也算在纸上，免得点下去穿透到桌面。
+    const outside = (!paper || event.clientX < paper.left || event.clientX >= paper.right || event.clientY < paper.top || event.clientY >= paper.bottom)
+      && !event.target.closest?.('.sip');
     near(!outside);
     // 按着鼠标（正在拖动、选字）时不切换穿透，免得拖到一半失手。
     if (event.buttons) return;

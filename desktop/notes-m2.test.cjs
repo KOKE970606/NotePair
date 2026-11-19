@@ -610,6 +610,13 @@ test('喝水一排：用过之后，新的一天在老位置摆回空的一排�
   h.controller.place(water.noteId, { x: 460, y: 80 });
   assert.ok(await h.controller._internals.settle());
   assert.deepEqual([h.server.note(water.noteId).body, h.server.note(water.noteId).formatVersion], ['09:10\n10:32', 1], '喝水记录存进主机');
+  // 咖啡一排也按 v1 存；撕掉它不会让喝水忘了老位置，它自己也不会第二天自动摆回。
+  const coffee = await h.controller.add({ color: '#e6d3bf', x: 40, y: 300, width: 240, height: 180 });
+  h.controller.edit(coffee.noteId, '08:30', 2);
+  assert.ok(await h.controller._internals.settle());
+  assert.deepEqual([h.server.note(coffee.noteId).body, h.server.note(coffee.noteId).formatVersion], ['08:30', 1], '咖啡记录存进主机');
+  h.controller.setDeleted(coffee.noteId, true);
+  assert.ok(await h.controller._internals.settle());
 
   h.server.today = '2026-11-10';
   h.advance(new Date('2026-11-09T16:00:01Z'));
@@ -618,6 +625,7 @@ test('喝水一排：用过之后，新的一天在老位置摆回空的一排�
   const next = h.controller.snapshot().notes.filter(note => note.placement.color === WATER_COLOR);
   assert.deepEqual(next.map(note => [note.noteId, note.body, note.placement.x, note.placement.y]), [['water-2026-11-10', '', 460, 80]]);
   assert.equal(h.server.note('water-2026-11-10').workDate, '2026-11-10');
+  assert.ok(!h.controller.snapshot().notes.some(note => note.placement.color === '#e6d3bf'), '咖啡不自动摆回');
   await h.controller.start();
   assert.equal(h.controller.snapshot().notes.filter(note => note.placement.color === WATER_COLOR).length, 1, '重开不多摆一排');
 

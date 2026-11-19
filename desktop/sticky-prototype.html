@@ -38,7 +38,13 @@
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M3.4 7.6 26.8 7 27.4 22.6 3.8 23.2Z" fill="#f6e7cf" stroke="#4a423b" stroke-width="1.4" stroke-linejoin="round"/><path d="M10.4 14.6C12.8 13.6 17.8 13.8 20.4 14.8" fill="none" stroke="#4a423b" stroke-width="2.2" stroke-linecap="round"/></svg>
       </button>
       <div class="tool-shelf" id="toolShelf" role="group" aria-label="小工具" hidden>
-        <button type="button" class="shelf-tool" id="shelfWater" title="喝水：按住拖出来一排水瓶" aria-label="拖出喝水一排"><svg viewBox="0 0 25 40" aria-hidden="true"><path d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z" fill="#fbf8f1"/><path d="M3.7 18C8 16.6 12 19 15.6 17.6 18.4 16.6 20 17 21.2 17.4L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8Z" fill="#9fd3ec"/><path d="M7 21.5v9" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/><path d="M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z" fill="none" stroke="#4a423b" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
+        <!-- 饮品的杯子由页面按同一套画法画进去。 -->
+        <button type="button" class="shelf-tool" id="shelfWater" data-drink="#cfe8f4" title="喝水：按住拖出来一排水瓶" aria-label="拖出喝水一排"></button>
+        <button type="button" class="shelf-tool" id="shelfCoffee" data-drink="#e6d3bf" title="咖啡：按住拖出来一排咖啡杯" aria-label="拖出咖啡一排"></button>
+        <button type="button" class="shelf-tool" id="shelfMilk" data-drink="#f4efe4" title="牛奶：按住拖出来一排牛奶" aria-label="拖出牛奶一排"></button>
+        <button type="button" class="shelf-tool" id="shelfTea" data-drink="#ecd9bd" title="奶茶：按住拖出来一排奶茶" aria-label="拖出奶茶一排"></button>
+        <!-- 有过饮品记录才出现。 -->
+        <button type="button" class="shelf-tool" id="shelfStats" title="饮品统计：按住拖出来一张方格纸" aria-label="拖出饮品统计" hidden><svg viewBox="0 0 25 40" aria-hidden="true"><path d="M2.6 8.4 22.2 7.8 22.8 34.6 3 35.2Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round"/><path d="M3 15h19.4M3 22h19.6M3 29h19.6M9.4 8.2v26.8M15.8 8v26.8" stroke="#9db9dc" stroke-width=".8"/><path d="M6.2 30.6V24M12.6 30.6V18.4M19 30.6V13.6" stroke="#df6b3c" stroke-width="2.6" stroke-linecap="round"/></svg></button>
       </div>
     </div>
     <div id="stampPicker" role="menu" hidden></div>
@@ -89,6 +95,23 @@
       <div class="book-grid" id="bookGrid"></div>
     </div>
     <nav class="book-tabs" id="bookTabs" aria-label="月份"></nav>
+  </section>
+  <!-- 饮品统计纸：从抽屉里拖出来的一张方格纸，四种饮品放在一起比。上面翻今天 / 本月 / 今年；今年可以往前翻往年。点纸外面或按 Esc 放回去。 -->
+  <div id="drinkVeil" hidden></div>
+  <section id="drinkSheet" hidden aria-label="饮品统计">
+    <nav class="sheet-range" aria-label="范围">
+      <button type="button" data-range="day">今天</button>
+      <button type="button" data-range="month">本月</button>
+      <button type="button" data-range="year">今年</button>
+    </nav>
+    <div class="sheet-paper">
+      <header class="sheet-head">
+        <button type="button" id="sheetPrev" aria-label="往年" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.2C9.8 6.4 7.8 8.2 6.2 10.2 8 12.2 10 14 12.8 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <p class="sheet-sum" id="sheetSum" aria-live="polite"></p>
+        <button type="button" id="sheetNext" aria-label="下一年" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.4 4.2C10.2 6.4 12.2 8.2 13.8 10.2 12 12.2 10 14 7.2 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </header>
+      <div class="sheet-chart" id="sheetChart"></div>
+    </div>
   </section>
   <!-- 来信：点小信封出现一摞，点一封拆开看，点一下塞回去。来信不能撕。 -->
   <div id="letterVeil" hidden></div>

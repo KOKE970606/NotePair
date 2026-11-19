@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Summary, Summarizer } from './model.ts';
-import { NoteStore, isDrinkColor, noteView, parseNoteBody, waterLine } from './notes.ts';
+import { NoteStore, drinkLine, isDrinkColor, noteView, parseNoteBody } from './notes.ts';
 
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
 type Source = { notes: Array<{ noteId: string; revision: number; text: string }>; photos: Photo[] };
@@ -61,9 +61,9 @@ export class NoteReview {
         if (this.notes.getAsset(user, image.assetId)?.deleted !== 0) continue;
         photos.set(image.assetId, { assetId: image.assetId, noteId: row.note_id, date: image.labelDate, note: image.labelText });
       }
-      // 喝水一排：不把一串时间交给模型，由程序算好一行事实（「喝水 1.6L（8 瓶）」）。
+      // 饮品一排：不把一串时间交给模型，由程序算好一行事实（「喝水 1.6L（8 瓶）」「咖啡 2 杯（约 200mg 咖啡因）」）。
       if (isDrinkColor(row.color)) {
-        const line = waterLine(row.body);
+        const line = drinkLine(row.color, row.body);
         if (line) notes.push({ noteId: row.note_id, revision: row.content_rev, text: line });
         continue;
       }

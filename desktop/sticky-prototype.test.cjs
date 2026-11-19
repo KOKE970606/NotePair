@@ -152,6 +152,33 @@ test('桌面贴上不挂「移出窗口可放到桌面」的拖动提示，只�
   assert.match(sets[0], /if \(!floatId\) grip\.title =/);
 });
 
+test('拖出来的贴落在松手的地方，可以叠在别的贴上；从小熊拉出来的才排到这一列最下面', async t => {
+  const h = setup(t); h.controller.show();
+  const first = await h.add({ x: 60, y: 80 });
+  const dropped = await h.add({ x: 90, y: 100, color: COLORS[1] });
+  const water = await h.add({ x: 70, y: 90, color: WATER_COLOR, width: 380, height: 180 });
+  assert.deepEqual([first.y, dropped.x, dropped.y, water.y], [80, 90, 100, 90]);
+  await pullNote(h);
+  const pulled = h.store.items.at(-1);
+  assert.ok(pulled.y > 300, `从小熊拉出来的贴应排到下面，实际 y=${pulled.y}`);
+});
+
+test('桌面上的饮品一排按内容开窗口：可以比原来的纸宽，豆子多冒出一层时窗口往上挪', async t => {
+  const h = setup(t); h.controller.show(); const board = h.windows[0];
+  const coffee = await h.add({ x: 50, y: 60, color: '#e6d3bf', width: 240, height: 180 });
+  h.ipc.emit('sticky-m1:drag-start', h.event(board), { id: coffee.id, x: 20, y: 14 });
+  h.cursor({ x: 1500, y: 500 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const float = h.windows.at(-1);
+  assert.equal(h.get(board).detached[0], coffee.id);
+  h.ipc.emit('sticky-m1:fold', h.event(float), { id: coffee.id, folded: true, width: 420, height: 70, lift: 0 });
+  const first = { ...float.getBounds() };
+  assert.deepEqual([first.width, first.height], [420 + 24, 70 + 24], '咖啡喝多了也不被原来 240 宽的纸裁掉');
+  h.ipc.emit('sticky-m1:fold', h.event(float), { id: coffee.id, folded: true, width: 420, height: 80, lift: 10 });
+  assert.deepEqual([float.getBounds().y, float.getBounds().height], [first.y - 10, 80 + 24], '多冒出 10px，窗口往上挪 10px，纸不动');
+});
+
 test('IPC 拒绝未知窗口及子框架；落点夹在工作区里', t => {
   const h = setup(t); h.controller.show();
   const event = h.event(h.windows[0]); event.senderFrame = {};
