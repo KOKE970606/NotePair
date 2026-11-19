@@ -1,5 +1,6 @@
 // 桌面更新：向主机要已签名的安装包，校验序号、大小、哈希和签名后才交给外部安装程序。
-// 没有弹窗；窗口藏着也可以先下载。保存没完成时不动。
+// 没有弹窗：下载时小熊身边一个包裹、底下一道铅笔进度线；下好了等用户点开包裹才装，不点就在退出时顺手装。
+// 保存没完成时不动。
 const { app, ipcMain, net } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -88,11 +89,24 @@ function createUpdater(opts) {
   const userData = app.getPath('userData');
   const stateFile = path.join(userData, 'update-state.json');
   const updatesDir = path.join(userData, 'updates');
+  const onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : () => {};
+  // 安装小助手的小窗放在小熊原来的位置；拿不到就放屏幕右下角。
+  const petBounds = typeof opts.petBounds === 'function' ? opts.petBounds : () => null;
   let state = readJson(stateFile, { sequence: 0, pendingVersion: '', pendingSequence: 0 });
   let busy = false;
   let started = false;
+  // 下好、核对过、等用户点包裹的那一版。
+  let ready = null;
+  let installing = false;
+  // idle / downloading（progress 0–1）/ ready / installing / updated（刚换上新版）
+  let status = { phase: 'idle' };
 
   const saveState = () => writeJson(stateFile, state);
+  function setStatus(next) {
+    status = next;
+    try { onStatus(status); } catch { /* 显示不了不影响更新 */ }
+  }
+  const readyStatus = () => (ready ? { phase: 'ready', version: ready.manifest.version } : { phase: 'idle' });
 
   function settle() {
     if (!state.pendingVersion) return;
@@ -101,6 +115,8 @@ function createUpdater(opts) {
       state.pendingVersion = '';
       state.pendingSequence = 0;
       saveState();
+      // 刚换上新版：小熊身边的标签留 3 秒再撕掉。
+      setStatus({ phase: 'updated', version: app.getVersion() });
     }
   }
 
@@ -168,8 +184,26 @@ function createUpdater(opts) {
         signal: controller.signal,
         cache: 'no-store',
       });
-      if (!res.ok) return null;
-      const buf = Buffer.from(await res.arrayBuffer());
+      if (!res.ok || !res.body) return null;
+      // 边下边报进度：小熊身边的包裹底下那道铅笔线跟着长。
+      setStatus({ phase: 'downloading', version: manifest.version, progress: 0 });
+      const reader = res.body.getReader();
+      const chunks = [];
+      let got = 0;
+      let told = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+        got += value.byteLength;
+        if (got > manifest.size) return null;
+        if (Date.now() - told > 120) {
+          told = Date.now();
+          setStatus({ phase: 'downloading', version: manifest.version, progress: got / manifest.size });
+        }
+      }
+      setStatus({ phase: 'downloading', version: manifest.version, progress: 1 });
+      const buf = Buffer.concat(chunks);
       if (buf.length !== manifest.size) return null;
       const hash = crypto.createHash('sha256').update(buf).digest('hex');
       if (hash !== manifest.sha256) return null;
@@ -219,13 +253,24 @@ function createUpdater(opts) {
     return Promise.all([fromWindow, fromMain]).then(([a, b]) => a && b);
   }
 
-  function launchInstaller(file) {
-    // 用 WMI 在豆豆熊进程之外启动助手：等程序完全退出后再静默安装。
+  /**
+   * 用 WMI 在豆豆熊进程之外启动安装小助手：它先在小熊的位置摆出一个晃着的包裹和一道进度线，
+   * 等程序完全退出后静默安装；relaunch 时装完再把豆豆熊打开。
+   * 小助手的小窗摆出来以后才返回，小熊消失和包裹出现之间不留空档（最多等 6 秒）。
+   */
+  async function launchInstaller(file, relaunch) {
     const script = path.join(__dirname, 'install-update.ps1');
     const installedExe = /DouBear\.exe$/i.test(process.execPath) ? process.execPath : '';
+    const marker = path.join(updatesDir, 'helper-shown');
+    try { fs.rmSync(marker, { force: true }); } catch { /* 没有就算了 */ }
+    const at = petBounds();
+    const place = at && [at.x, at.y, at.width].every(Number.isFinite)
+      ? ` -X ${Math.round(at.x)} -Y ${Math.round(at.y)} -Size ${Math.round(at.width)}`
+      : '';
     const commandLine =
       `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${script}" -Installer "${file}"` +
-      (installedExe ? ` -AppExe "${installedExe}"` : '');
+      ` -Shown "${marker}" -Timing "${path.join(updatesDir, 'install-seconds.txt')}"${place}` +
+      (relaunch && installedExe ? ` -AppExe "${installedExe}"` : '');
     const ps = `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${commandLine.replace(/'/g, "''")}' } | Out-Null`;
     try {
       const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
@@ -236,12 +281,12 @@ function createUpdater(opts) {
     } catch {
       return false;
     }
-    setTimeout(() => quitForUpdate(), 400);
+    for (let i = 0; i < 60 && !fs.existsSync(marker); i++) await new Promise((done) => setTimeout(done, 100));
     return true;
   }
 
   async function checkNow() {
-    if (busy || !serverUrl || !pinnedCert) return;
+    if (busy || installing || !serverUrl || !pinnedCert) return;
     busy = true;
     try {
       settle();
@@ -249,18 +294,51 @@ function createUpdater(opts) {
       if (!manifest) return;
       if (cmpVersion(manifest.version, app.getVersion()) <= 0) return;
       if (manifest.sequence <= Number(state.sequence || 0)) return;
+      if (ready && ready.manifest.sequence >= manifest.sequence) return;
       const file = await download(manifest);
-      if (!file) return;
-      if (!(await askReady())) return; // 还有没保存的字：这轮不装，下次再试
-      state.pendingVersion = manifest.version;
-      state.pendingSequence = manifest.sequence;
-      saveState();
-      launchInstaller(file);
+      if (!file) { setStatus(readyStatus()); return; }
+      // 下好了不再自己退出：小熊身边出现包裹，等用户点开；不点就等退出时顺手装。
+      ready = { file, manifest };
+      setStatus(readyStatus());
     } catch {
-      /* 失败就留在当前版本 */
+      setStatus(readyStatus()); // 失败就留在当前版本
     } finally {
       busy = false;
     }
+  }
+
+  function remember(manifest) {
+    state.pendingVersion = manifest.version;
+    state.pendingSequence = manifest.sequence;
+    saveState();
+  }
+
+  /** 用户点开包裹：保存好了才退出安装，装完重新打开。没保存好就还是包裹，回 false。 */
+  async function install() {
+    if (!ready || installing) return false;
+    installing = true;
+    setStatus({ phase: 'installing', version: ready.manifest.version });
+    try {
+      if (!(await askReady()) || !(await launchInstaller(ready.file, true))) {
+        installing = false;
+        setStatus(readyStatus());
+        return false;
+      }
+      remember(ready.manifest);
+      quitForUpdate();
+      return true;
+    } catch {
+      installing = false;
+      setStatus(readyStatus());
+      return false;
+    }
+  }
+
+  /** 退出豆豆熊时顺手装上（已经保存完才会调到这里）；装完不重新打开。 */
+  async function installOnQuit() {
+    if (!ready || installing) return;
+    installing = true;
+    if (await launchInstaller(ready.file, false)) remember(ready.manifest);
   }
 
   function start() {
@@ -278,7 +356,7 @@ function createUpdater(opts) {
     }, 15_000);
   }
 
-  return { start, checkNow };
+  return { start, checkNow, install, installOnQuit, status: () => status };
 }
 
 module.exports = { createUpdater };

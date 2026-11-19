@@ -311,6 +311,21 @@ ipcMain.on('pet:note-end', event => {
 ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpanded(value === true); });
 registerWorkspaceControls(ipcMain, () => workWin);
 ipcMain.on('pet:open', () => showWork(true));
+
+/* ---- 更新的包裹：下载时一道铅笔进度线，下好了点开才装 ---- */
+function sendUpdateStatus(status) {
+  if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:update', status);
+  const board = stickyPrototype?.getBoard();
+  if (board && !board.isDestroyed()) board.webContents.send('sticky-m1:update', status);
+}
+function fromBoard(event) {
+  const board = stickyPrototype?.getBoard();
+  return !!board && !board.isDestroyed() && event.sender === board.webContents;
+}
+ipcMain.handle('pet:update-status', event => (fromPet(event) ? updater?.status() ?? null : null));
+ipcMain.handle('town:update-status', event => (fromBoard(event) ? updater?.status() ?? null : null));
+ipcMain.handle('pet:update-install', event => (fromPet(event) ? updater?.install() ?? false : false));
+ipcMain.handle('town:update-install', event => (fromBoard(event) ? updater?.install() ?? false : false));
 ipcMain.on('pet:quit', () => quitApp());
 
 function cyclePetSize() {
@@ -376,6 +391,8 @@ let quitPending = false;
 async function shutdownAll() {
   if (stickyPrototype && !(await stickyPrototype.flush()).ok) return false;
   if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
+  // 下好了但没点开的新版：都保存完了，退出时顺手装上，下次打开就是新版。
+  await updater?.installOnQuit();
   quitSettled = true;
   stickyPrototype?.shutdown();
   fxLayer?.destroy();
@@ -444,6 +461,9 @@ app.whenReady().then(async () => {
     // 更新器只问 workWin；正式便利贴窗口也要纳入保存协调。
     prepareForUpdate: async () => (await stickyPrototype.flush()).ok,
     quitForUpdate: quitApp,
+    // 包裹与进度：小熊身边、小镇顶栏各一份。
+    onStatus: sendUpdateStatus,
+    petBounds: () => (petWin && !petWin.isDestroyed() && petWin.isVisible() ? petWin.getBounds() : null),
   });
   updater?.start();
 });

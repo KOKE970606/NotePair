@@ -68,6 +68,48 @@ window.doubear?.onReact?.((kind, value) => {
   else if (kind === 'expect') pet.classList.toggle('is-expecting', value === true);
 });
 
+/* ---- 新版的包裹：下载进度、下好了点开才换、刚换上新版的标签 ---- */
+const parcel = document.getElementById('parcel');
+const petTag = document.getElementById('petTag');
+let tagShown = '';
+function showUpdate(status) {
+  const phase = status?.phase;
+  if (phase === 'updated') {
+    parcel.hidden = true;
+    if (!status.version || tagShown === status.version) return;
+    tagShown = status.version;
+    petTag.textContent = status.version;
+    petTag.classList.remove('is-torn');
+    petTag.hidden = false;
+    setTimeout(() => petTag.classList.add('is-torn'), 3000);
+    setTimeout(() => { petTag.hidden = true; petTag.classList.remove('is-torn'); }, 3800);
+    return;
+  }
+  if (phase !== 'downloading' && phase !== 'ready' && phase !== 'installing') { parcel.hidden = true; return; }
+  const wasReady = parcel.dataset.phase === 'ready';
+  // 装不了（还有字没保存好）就退回包裹：摇一摇，告诉你这次没换。
+  if (phase === 'ready' && parcel.dataset.phase === 'installing') {
+    parcel.classList.remove('is-nope'); void parcel.offsetWidth; parcel.classList.add('is-nope');
+  }
+  parcel.hidden = false;
+  if (!(phase === 'ready' && wasReady)) parcel.dataset.phase = phase;
+  parcel.style.setProperty('--p', String(Math.max(0, Math.min(1, Number(status.progress) || 0))));
+  parcel.setAttribute('aria-label', phase === 'ready' ? `新版 ${status.version}，点开换上` : `新版 ${status.version || ''} 正在下载`);
+  parcel.title = phase === 'ready' ? status.version : '';
+}
+window.doubear?.onUpdate?.(showUpdate);
+window.doubear?.updateStatus?.().then(showUpdate, () => {});
+parcel.addEventListener('animationend', () => parcel.classList.remove('is-nope'));
+parcel.addEventListener('pointerdown', event => event.stopPropagation());
+parcel.addEventListener('click', event => {
+  event.stopPropagation();
+  if (parcel.dataset.phase !== 'ready') return;
+  setSelected(false);
+  parcel.dataset.phase = 'installing';
+  bearGulp();
+  window.doubear?.installUpdate?.();
+});
+
 function paperOnScreen() {
   const rect = newNote.getBoundingClientRect();
   const width = newNote.offsetWidth, height = newNote.offsetHeight;

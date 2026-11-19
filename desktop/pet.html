@@ -13,6 +13,12 @@
     <div class="pet" id="pet">
       <img src="assets/pet.png" alt="豆豆小镇" draggable="false" />
     </div>
+    <!-- 新版的包裹：下载时淡淡的，底下一道铅笔进度线；下好了点开才换上。刚换上新版时只挂一张小标签，3 秒后撕掉。 -->
+    <button class="parcel" id="parcel" type="button" hidden>
+      <svg viewBox="0 0 30 28" aria-hidden="true"><path d="M4 11.5 22.5 11 23 25.5 4.3 26Z" fill="#dcbd8e"/><path d="M4 11.5 9 6.8 27 6.4 22.5 11Z" fill="#ead2a8"/><path d="M22.5 11 27 6.4 27.3 20.8 23 25.5Z" fill="#c9a06c"/><path d="M4 11.5 22.5 11 23 25.5 4.3 26ZM4 11.5 9 6.8 27 6.4 22.5 11M27 6.4 27.3 20.8 23 25.5" fill="none" stroke="#4a423b" stroke-width="1.3" stroke-linejoin="round"/><path d="M13.3 11.3 13.6 25.8M13.3 11.3 18 6.6M4.2 18.6 22.8 18.3 27.1 13.6" fill="none" stroke="#a0703f" stroke-width="1.3" stroke-linecap="round"/><path d="M15.6 9C13 6.4 11.2 8.6 15.6 9 18.6 6 20.4 8.4 15.6 9Z" fill="none" stroke="#a0703f" stroke-width="1.2" stroke-linejoin="round"/></svg>
+      <span class="parcel-line"><b></b></span>
+    </button>
+    <span class="pet-tag" id="petTag" hidden></span>
     <script src="pet.js"></script>
   </body>
 </html>

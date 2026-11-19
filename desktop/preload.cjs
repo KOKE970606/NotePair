@@ -14,4 +14,8 @@ contextBridge.exposeInMainWorld('doubear', {
   feel: () => ipcRenderer.invoke('pet:feel'),
   onReact: fn => ipcRenderer.on('pet:react', (_event, kind, value) => fn(kind, value)),
   onClearSelection: fn => ipcRenderer.on('pet:clear-selection', () => fn()),
+  // 新版的包裹：下载进度、下好了点开才装、刚换上新版的标签。
+  updateStatus: () => ipcRenderer.invoke('pet:update-status'),
+  onUpdate: fn => ipcRenderer.on('pet:update', (_event, status) => fn(status)),
+  installUpdate: () => ipcRenderer.invoke('pet:update-install'),
 });

@@ -49,6 +49,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'fold',
       'get',
       'hide',
+      'installUpdate',
       'letterRead',
       'letters',
       'memory',
@@ -60,6 +61,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'onFocus',
       'onFlushRequest',
       'onNotice',
+      'onUpdate',
       'onLanding',
       'onOpenMemory',
       'onPassReset',
@@ -75,6 +77,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'retry',
       'review',
       'reuseHistory',
+      'updateStatus',
       'uploadImage',
       'view',
     ].sort(),
@@ -101,6 +104,22 @@ test('退出与自动更新都等正式窗口把内容可靠落盘', () => {
   assert.match(UPDATER, /opts\.prepareForUpdate/);
   assert.match(UPDATER, /Promise\.all\(\[fromWindow, fromMain\]\)/);
   assert.match(MAIN, /quitForUpdate: quitApp/);
+});
+
+test('新版下好了不自己退出：点开包裹才装，不点就在退出时装', () => {
+  const check = UPDATER.match(/async function checkNow\(\) \{[\s\S]*?\n  \}\n/)[0];
+  assert.doesNotMatch(check, /launchInstaller|quitForUpdate/, '下载完不能直接装');
+  assert.match(check, /ready = \{ file, manifest \};\s*setStatus\(readyStatus\(\)\)/);
+  const install = UPDATER.match(/async function install\(\) \{[\s\S]*?\n  \}\n/)[0];
+  assert.match(install, /await askReady\(\)[\s\S]*launchInstaller\(ready\.file, true\)[\s\S]*quitForUpdate\(\)/, '点开后先保存好、小窗摆出来，再退出');
+  assert.match(UPDATER, /async function installOnQuit\(\) \{[\s\S]{0,200}launchInstaller\(ready\.file, false\)/, '退出时装，装完不重新打开');
+  assert.match(MAIN, /notesDesktop\.shutdown\(\)\)\.ok\) return false;[\s\S]{0,200}await updater\?\.installOnQuit\(\);[\s\S]{0,40}quitSettled = true/, '都保存完了才顺手装');
+  // 只有桌宠和小镇画板能点开安装。
+  assert.match(MAIN, /'pet:update-install', event => \(fromPet\(event\)/);
+  assert.match(MAIN, /'town:update-install', event => \(fromBoard\(event\)/);
+  const helper = fs.readFileSync(path.join(__dirname, 'install-update.ps1'), 'utf8');
+  assert.match(helper, /\$form\.Add_Shown\(\{ Set-Shown \}\)/, '小窗摆出来才让豆豆熊退出');
+  assert.doesNotMatch(helper, /\[Math\]::M(in|ax)\(1, /, 'PowerShell 会挑整数版本，把 0.4 截成 0');
 });
 
 test('桌宠拉贴走正式记录，颜色与小纸预告一致', () => {

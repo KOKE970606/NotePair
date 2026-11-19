@@ -48,6 +48,10 @@ contextBridge.exposeInMainWorld('stickyM1', {
   onState: fn => ipcRenderer.on('sticky-m1:state', (_event, data) => fn(data)),
   onFocus: fn => ipcRenderer.on('sticky-m1:focus', (_event, id) => fn(id)),
   onNotice: fn => ipcRenderer.on('sticky-m1:notice', (_event, message) => fn(message)),
+  // 顶栏的新版包裹：下载进度、下好了点开才装。
+  updateStatus: () => ipcRenderer.invoke('town:update-status'),
+  onUpdate: fn => ipcRenderer.on('sticky-m1:update', (_event, status) => fn(status)),
+  installUpdate: () => ipcRenderer.invoke('town:update-install'),
   onFlushRequest: fn => ipcRenderer.on('sticky-m1:flush-request', (_event, token) => fn(token)),
   flushReady: (token, ready) => ipcRenderer.send('sticky-m1:flush-ready', token, ready),
 });

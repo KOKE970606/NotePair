@@ -2639,4 +2639,30 @@ function endFloatResize(event) {
 document.addEventListener('pointerup', endFloatResize);
 document.addEventListener('pointercancel', endFloatResize);
 
+/* ---- 顶栏的新版包裹：和小熊脚边那个同一个，点哪个都一样 ---- */
+const updateParcel = document.getElementById('updateParcel');
+if (updateParcel && !floatId && api.onUpdate) {
+  const show = status => {
+    const phase = status?.phase;
+    if (phase !== 'downloading' && phase !== 'ready' && phase !== 'installing') { updateParcel.hidden = true; return; }
+    if (phase === 'ready' && updateParcel.dataset.phase === 'installing') {
+      updateParcel.classList.remove('is-nope'); void updateParcel.offsetWidth; updateParcel.classList.add('is-nope');
+    }
+    updateParcel.hidden = false;
+    if (updateParcel.dataset.phase !== phase) updateParcel.dataset.phase = phase;
+    updateParcel.style.setProperty('--p', String(Math.max(0, Math.min(1, Number(status.progress) || 0))));
+    const label = phase === 'ready' ? `新版 ${status.version}，点开换上` : `新版 ${status.version || ''} 正在下载`;
+    updateParcel.setAttribute('aria-label', label);
+    updateParcel.title = phase === 'ready' ? status.version : '';
+  };
+  api.onUpdate(show);
+  api.updateStatus?.().then(show, () => {});
+  updateParcel.addEventListener('animationend', () => updateParcel.classList.remove('is-nope'));
+  updateParcel.addEventListener('click', () => {
+    if (updateParcel.dataset.phase !== 'ready') return;
+    updateParcel.dataset.phase = 'installing';
+    void api.installUpdate?.();
+  });
+}
+
 api.get().then(next => { render(next); if (floatId) select(floatId); });
