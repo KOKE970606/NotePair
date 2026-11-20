@@ -28,6 +28,9 @@ contextBridge.exposeInMainWorld('stickyM1', {
   month: month => ipcRenderer.invoke('sticky-m1:month', month),
   // 饮品统计纸：一年里每天每种饮品几杯。
   drinks: year => ipcRenderer.invoke('sticky-m1:drinks', year),
+  // 键鼠统计纸：一年里每天按了几下；今天这台电脑数到多少（比主机上的新）。
+  keys: year => ipcRenderer.invoke('sticky-m1:keys', year),
+  keysStatus: () => ipcRenderer.invoke('town:keys-status'),
   dayMeta: (date, patch) => ipcRenderer.invoke('sticky-m1:day-meta', date, patch),
   review: (date, run = false) => ipcRenderer.invoke('sticky-m1:review', date, run),
   // 来信：读一摞（含本机读过的记号）；打开过一封就记成读过。

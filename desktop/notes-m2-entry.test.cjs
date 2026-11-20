@@ -50,6 +50,8 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'get',
       'hide',
       'installUpdate',
+      'keys',
+      'keysStatus',
       'letterRead',
       'letters',
       'memory',

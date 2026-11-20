@@ -551,6 +551,11 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!board || ownWindow(event) !== board || !/^\d{4}$/.test(String(year))) return null;
     return store.drinkYear?.(String(year)) ?? null;
   });
+  // 键鼠统计纸：一年里每天一共按了几下。
+  ipcMain.handle('sticky-m1:keys', (event, year) => {
+    if (!board || ownWindow(event) !== board || !/^\d{4}$/.test(String(year))) return null;
+    return store.keyYear?.(String(year)) ?? null;
+  });
   ipcMain.handle('sticky-m1:day-meta', (event, date, patch) => {
     if (!board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
     if (patch && (typeof patch !== 'object' || !snapshot().editable || date !== snapshot().today)) return null;

@@ -953,7 +953,18 @@ export function createNotesApi(opts: {
         for (const row of clean) save.run(userId, device, row.date, row.hour, row.keys, row.clicks, at);
         return { status: 200, body: { saved: clean.length } };
       }
-      // 某一天每小时按了几下（几台电脑加在一起），给键鼠统计纸用。
+      // 键鼠统计纸用的一年：每天一共按了几下（几台电脑加在一起），和有记录的年份。
+      if (path === '/api/notes/keys' && method === 'GET' && query.has('year')) {
+        const year = query.get('year') ?? '';
+        if (!/^\d{4}$/.test(year)) return bad('年份无效');
+        const days = store.db.prepare(`SELECT work_date, sum(keys) AS keys, sum(clicks) AS clicks FROM note_key_counts
+          WHERE user_id = ? AND work_date BETWEEN ? AND ? AND work_date <= ? GROUP BY work_date ORDER BY work_date`)
+          .all(userId, `${year}-01-01`, `${year}-12-31`, today) as Array<{ work_date: string; keys: number; clicks: number }>;
+        const years = (store.db.prepare(`SELECT DISTINCT substr(work_date, 1, 4) AS y FROM note_key_counts
+          WHERE user_id = ? AND work_date <= ? AND keys + clicks > 0 ORDER BY y`).all(userId, today) as Array<{ y: string }>).map(row => row.y);
+        return { status: 200, body: { year, today, years, days: days.map(row => ({ date: row.work_date, keys: Number(row.keys), clicks: Number(row.clicks) })) } };
+      }
+      // 某一天每小时按了几下（几台电脑加在一起）。
       if (path === '/api/notes/keys' && method === 'GET') {
         const date = query.get('date') ?? '';
         if (!isValidDateKey(date)) return bad('日期无效');

@@ -366,6 +366,14 @@ test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、�
     assert.deepEqual((await call(base, alice, 'GET', `/api/notes/keys?date=${today}`)).data.hours,
       [{ hour: 9, keys: 125, clicks: 30 }, { hour: 14, keys: 50, clicks: 4 }]);
     assert.deepEqual((await call(base, bob, 'GET', `/api/notes/keys?date=${today}`)).data.hours, []);
+    // 统计纸的一年：每天一个总数，几台电脑、几个小时加在一起。
+    const keyYear = (await call(base, alice, 'GET', `/api/notes/keys?year=${today.slice(0, 4)}`)).data;
+    assert.deepEqual(keyYear.days, [{ date: today, keys: 175, clicks: 34 }]);
+    assert.deepEqual(keyYear.years, [today.slice(0, 4)]);
+    assert.deepEqual((await call(base, alice, 'GET', '/api/notes/keys?year=2001')).data.days, []);
+    assert.deepEqual((await call(base, bob, 'GET', `/api/notes/keys?year=${today.slice(0, 4)}`)).data, { year: today.slice(0, 4), today, years: [], days: [] });
+    assert.equal((await call(base, alice, 'GET', '/api/notes/keys?year=26')).status, 400);
+    assert.equal((await call(base, null, 'GET', `/api/notes/keys?year=${today.slice(0, 4)}`)).status, 401);
     for (const row of [{ date: today, hour: 24, keys: 1, clicks: 0 }, { date: today, hour: 1, keys: -1, clicks: 0 }, { date: today, hour: 1, keys: 1.5, clicks: 0 }, { date: '2999-01-01', hour: 1, keys: 1, clicks: 0 }]) {
       assert.equal((await keys('pc-aaaaaaaa', [row])).status, 400);
     }

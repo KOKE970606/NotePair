@@ -127,6 +127,24 @@ test('计数牌在熊脚下：窗口比熊高出一条，飞回小熊和安装�
   assert.match(pet, /\\u202f/, '三位一空');
 });
 
+test('键鼠统计纸：抽屉第二排单独一样；今天、本月各堆一堆手指只写一个数，不分小时、不分天；今年和饮品一样 12 根条', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'sticky-prototype.html'), 'utf8');
+  const rows = html.slice(html.indexOf('id="toolShelf"')).split('class="shelf-row"');
+  assert.match(rows[1], /data-drink="#cfe8f4"/, '第一排是喝的');
+  assert.match(rows[2], /id="shelfStats"[\s\S]*id="shelfKeys"/, '第二排是两张统计纸');
+  const js = fs.readFileSync(path.join(__dirname, 'sticky-prototype.js'), 'utf8');
+  assert.match(js, /const KEYS_PER_FINGER = \{ day: 100, month: 1000 \}/);
+  assert.match(js, /fingerHeapHtml\(rangeKeys\('day'\)/);
+  assert.match(js, /fingerHeapHtml\(rangeKeys\('month'\), KEYS_PER_FINGER\.month, '[^']*', 'keyFingerGold'\)/, '本月一根一千下，是金手指');
+  assert.match(js, /keys \? keyYearHtml\(data, year\)/);
+  const sheet = js.slice(js.indexOf('/* ---- 键鼠统计纸的数 ---- */'), js.indexOf('/** 统计纸现在是哪一种'));
+  assert.doesNotMatch(sheet, /hours|hour\b|心疼/, '不按小时、不写深夜那句');
+  const preload = fs.readFileSync(path.join(__dirname, 'sticky-prototype-preload.cjs'), 'utf8');
+  assert.match(preload, /keysStatus: \(\) => ipcRenderer\.invoke\('town:keys-status'\)/);
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.match(main, /'town:keys-status', event => \(fromBoard\(event\)/, '只有小镇窗口能问今天的数');
+});
+
 test('主进程和桌宠接上计数：只给桌宠发，退出时先停计数', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
   assert.match(main, /exe: path\.join\(__dirname, 'keycount', 'keycount\.exe'\)/);

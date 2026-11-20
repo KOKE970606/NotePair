@@ -1365,6 +1365,16 @@ function createNotesDesktop({
     } catch { return null; }
   }
 
+  /** 键鼠统计纸用的一年：每天一共按了几下。只在联网时可用；失败返回 null。 */
+  async function keyYear(year) {
+    const owner = user?.id;
+    if (!owner || needsLogin || !/^\d{4}$/.test(year)) return null;
+    try {
+      const result = await request('GET', `/api/notes/keys?year=${encodeURIComponent(year)}`);
+      return user?.id === owner && result.status === 200 ? result.data : null;
+    } catch { return null; }
+  }
+
   /** 读或写某天的天气与心情。只在联网时可用；失败返回 null，不影响记录。 */
   // 没发出去的图章先记在这里（账号 + 日期），下次有机会再补；程序退出前没补上的会丢。
   const pendingDayMeta = new Map();
@@ -1832,6 +1842,7 @@ function createNotesDesktop({
     dayMeta,
     monthSummary,
     drinkYear,
+    keyYear,
     memory,
     reuseHistory,
     refreshToday,

@@ -110,7 +110,7 @@ body[data-looseleaf="pet"] .note-cue__paper::after {
   height: calc(100vh - 91vw - 4px); min-width: 48vw; max-width: calc(100vw - 10px); box-sizing: border-box; padding: 0 .6em;
   display: flex; align-items: center; justify-content: center;
   translate: -50% 0; rotate: -2deg;
-  font: 700 calc((100vh - 91vw) * .6)/1 var(--ll-ui-font, "Kevin Sans", "LXGW WenKai Lite", sans-serif); letter-spacing: .01em;
+  font: 700 calc((100vh - 91vw) * .475)/1 var(--ll-ui-font, "Kevin Sans", "LXGW WenKai Lite", sans-serif); letter-spacing: .01em;
   color: var(--ll-ink-you, #2c4f9e); white-space: nowrap;
   /* 描一圈同色的边，笔画更圆更胖。 */
   -webkit-text-stroke: .06em currentColor; paint-order: stroke fill; letter-spacing: .05em;

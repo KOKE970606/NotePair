@@ -288,12 +288,19 @@ aside[hidden] { display: none; }
 #drawerPull svg { display: block; width: 100%; height: 100%; }
 #drawerPull:hover { transform: translateY(-2px) rotate(-4deg); }
 #drawerPull:active, .drawer.is-open #drawerPull { transform: translateY(1px) scale(.94); }
-.tool-shelf { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: min(260px, calc(50vw - 120px));
+.tool-shelf { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: min(260px, calc(50vw - 120px));
   padding: 6px 14px 6px 12px; animation: shelf-out .22s cubic-bezier(.3, 1.3, .6, 1); transform-origin: left top; }
+.shelf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+/* 第二排两样都还没出现，就不占地方。 */
+.shelf-row:not(:has(> :not([hidden]))) { display: none; }
+.shelf-tool[hidden] { display: none; }
 .shelf-tool { width: 30px; height: 40px; padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; display: grid; place-items: center; }
 .shelf-tool svg { width: 22px; height: 35px; overflow: visible; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
 .shelf-tool:hover svg { transform: translateY(-1px) rotate(-8deg) scale(1.1); }
 .shelf-tool:active svg { transform: scale(.92); }
+/* 统计纸：一样东西 + 一张小方格图，比杯子宽一些。 */
+.shelf-tool--sheet { width: 44px; }
+.shelf-tool--sheet svg { width: 40px; height: 36px; }
 @keyframes shelf-out { from { opacity: 0; transform: translateY(-6px) scaleY(.7); } }
 @media (prefers-reduced-motion: reduce) { #drawerPull { transition: none; } }
 

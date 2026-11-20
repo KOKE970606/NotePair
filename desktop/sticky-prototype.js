@@ -2115,7 +2115,7 @@ function syncDrawer(next) {
   const show = town && !floatId && !!next.accountName && !next.needsLogin && !!next.editable && !isHistory();
   drawer.hidden = !show;
   if (!show) setShelf(false);
-  else void checkDrinkSeen();
+  else { void checkDrinkSeen(); void checkKeysSeen(); }
   if (drinkSheet && !drinkSheet.hidden) fillDrinkSheet();
 }
 /** 每种饮品一天只有一排：已经有了就让那一排晃一下，不再拿新的。 */
@@ -2136,7 +2136,7 @@ const boardPointAt = ({ clientX, clientY }) => {
   return { x: Math.max(0, clientX - rect.left - 20), y: Math.max(0, clientY - rect.top - 14) };
 };
 
-/* ---- 饮品统计纸：抽屉里有了饮品记录才出现；拖出来是一张方格纸，四种饮品放在一起比 ----
+/* ---- 饮品统计纸：抽屉第二排，有了饮品记录才出现；拖出来是一张方格纸，四种饮品放在一起比 ----
    今天、本月：每种饮品叠成一堆，喝多少叠多少（一个月的水可能叠几百瓶，不用精确看，看的是那一堆）。
    今年：每种一行，图标 + 12 根统计条 + 全年总数；有往年的记录就能往前翻。 */
 const drinkSheet = document.getElementById('drinkSheet');
@@ -2149,6 +2149,35 @@ let sheetYear = '';
 const sheetCache = new Map();
 let drinkSeen = false;
 let drinkProbe = '';
+/* 同一张方格纸也是键鼠统计纸（sheetKind = 'keys'）：只有一个数（键盘加鼠标），不分小时、不分天，堆成一堆手指。 */
+let sheetKind = 'drinks';
+const shelfKeys = document.getElementById('shelfKeys');
+const keyCache = new Map();
+let keysSeen = false;
+let keysProbe = '';
+let keysLocal = 0;
+// 一根手指算多少下：今天一百下一根，本月一千下一根金手指（一个月按一百下算要堆几千根；换成金的，单位大了不显得少）。
+const KEYS_PER_FINGER = { day: 100, month: 1000 };
+const KEY_INK = '#7f9fd6';
+// 一只竖着食指的小手（戴着蓝袖口），和杯子同一个画框（25×40），堆起来和杯子一样排。
+// 食指在左边、拇指横在前面（像 ☝）；手指居中两边握拳会像比中指，不要那样画。
+// 金手指（本月，一根一千下）：整只手是金的，食指上一道亮边，单位变大不显得少了；闪光另画在每根手指上，好各闪各的。
+const fingerArt = ({ skin, nail, cuff, sheen }) => `<path d="M4.6 31.4 21.2 31 21.4 38 4.4 38.2Z" fill="${cuff}" stroke="#6f5a43" stroke-width="1.3" stroke-linejoin="round"/>`
+  + `<path d="M5 30 5 6.6C5 4.4 6.4 3 8 3 9.6 3 10.9 4.4 10.9 6.6L11 16.4C11.6 15.4 13 15 14.2 15.2 15.4 15.4 16 16.2 16.1 17 16.9 16.3 18.2 16.2 19 16.8 19.7 17.3 19.9 18.1 19.9 18.8 20.8 18.6 21.6 19.6 21.5 21L21.2 27.4C21 30.6 19.6 32 18 32.4L7.2 32.6C5.8 32 5 31 5 30Z" fill="${skin}" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round"/>`
+  + `<path d="M6.4 7C6.4 5.2 9.6 5.2 9.6 7 9.6 8.4 6.4 8.4 6.4 7Z" fill="${nail}" stroke="#6f5a43" stroke-width=".9"/>`
+  + '<path d="M11 16.4C11.1 18 11 19.4 10.8 20.4M16.1 17C16.2 18.4 16.1 19.6 15.9 20.4M19.9 18.8C20 20 19.9 21 19.7 21.6" fill="none" stroke="#6f5a43" stroke-width="1.1" stroke-linecap="round"/>'
+  + `<path d="M5.1 23.2C8.6 21.6 13 22 14.7 23.8 15.5 24.8 14.5 26.1 12.6 25.9 10.4 25.7 7.6 26.1 5.2 27.2" fill="${skin}" stroke="#6f5a43" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>`
+  + (sheen ? `<path d="M6.9 10.4V20.6M13.4 17.2 13.3 19.2" fill="none" stroke="${sheen}" stroke-width="1.3" stroke-linecap="round"/>` : '');
+/** 金手指右上角的一颗小星：平时看不见，隔一会儿闪一下。 */
+const GLINT = '<path class="finger-glint" d="M17.6 3.6Q18 7.6 22 8 18 8.4 17.6 12.4 17.2 8.4 13.2 8 17.2 7.6 17.6 3.6Z" fill="#fffbe6" stroke="#d99a2b" stroke-width="1.1" stroke-linejoin="round"';
+const FINGER_ART = fingerArt({ skin: '#f7dcc4', nail: '#fdf0e4', cuff: '#b9cdec' });
+const GOLD_FINGER_ART = fingerArt({ skin: '#f3c94e', nail: '#fff1b8', cuff: '#d99a2b', sheen: '#fff3c4' });
+const fmtKeys = n => String(Math.max(0, Math.floor(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+/** 抽屉第二排的图标：一样东西，旁边斜放一张画着三根条的小方格纸。 */
+const sheetIcon = art => `<svg viewBox="0 0 44 40" aria-hidden="true"><g transform="translate(1 2) scale(.88)">${art}</g>`
+  + '<g transform="rotate(5 32 26)"><path d="M21.4 14.2 41.6 13.8 42 37.4 21.6 37.8Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.3" stroke-linejoin="round"/>'
+  + '<path d="M21.6 20h20.2M21.6 26h20.2M21.6 32h20.2M28.2 14v23.6M35 13.9v23.6" stroke="#9db9dc" stroke-width=".7"/>'
+  + '<path d="M25 34.2V28.6M31.6 34.2V23M38.2 34.2V18" stroke="#df6b3c" stroke-width="2.4" stroke-linecap="round"/></g></svg>';
 const roundUnit = (value, small, big) => value >= 1000 ? `${(value / 1000).toFixed(1).replace(/\.0$/, '')}${big}` : `${value}${small}`;
 /** 一堆底下的两行字：几杯，和换算出来的那一样。 */
 function drinkStat(drink, n) {
@@ -2185,6 +2214,106 @@ async function checkDrinkSeen() {
   }
   shelfStats.hidden = !drinkSeen;
 }
+/* ---- 键鼠统计纸的数 ---- */
+const keyDayTotal = day => (Number(day?.keys) || 0) + (Number(day?.clicks) || 0);
+async function loadKeyYear(year) {
+  if (keyCache.has(year)) return keyCache.get(year);
+  const result = await api.keys?.(year).catch(() => null);
+  const data = { year, days: new Map((result?.days || []).map(day => [day.date, keyDayTotal(day)])), years: (result?.years || []).map(String) };
+  if (result) keyCache.set(year, data);
+  return data;
+}
+/** 今天这台电脑数到多少（比主机上的新，和小熊脚下的牌子同一个数）；几台电脑时主机上的可能更多，取大的。 */
+async function loadKeysLocal() {
+  const status = await api.keysStatus?.().catch(() => null);
+  keysLocal = Number(status?.total) || 0;
+  return keysLocal;
+}
+const todayKeys = () => Math.max(keysLocal, keyCache.get(state.today.slice(0, 4))?.days.get(state.today) || 0);
+/** 今天或这个月一共按了几下；不分小时、不分天，只有一个数。 */
+function rangeKeys(range) {
+  let sum = todayKeys();
+  if (range === 'day') return sum;
+  const month = state.today.slice(0, 7);
+  for (const [date, n] of keyCache.get(state.today.slice(0, 4))?.days || []) if (date.startsWith(month) && date !== state.today) sum += n;
+  return sum;
+}
+/** 键鼠统计纸这一样：今天按过（小熊脚下有数）或主机上有过记录才放进抽屉。 */
+async function checkKeysSeen() {
+  if (!shelfKeys || keysSeen || !state) return;
+  if (await loadKeysLocal() > 0) keysSeen = true;
+  else if (keysProbe !== state.today) {
+    keysProbe = state.today;
+    keyCache.clear();
+    const data = await loadKeyYear(state.today.slice(0, 4));
+    keysSeen = data.years.length > 0;
+  }
+  shelfKeys.hidden = !keysSeen;
+}
+/**
+ * 一堆手指：一根手指算一百下（本月是金手指，一根一千下），不满也算一根。只有一堆，所以堆成一座小山：
+ * 每往上一层两边各少一根、居中，两边自然斜下去；每根歪得不一样、有的朝左有的朝右，像随手倒出来的。
+ * 歪多少按位置算，每次打开都是同一个样子。底下只写一个数，没有字。
+ */
+function fingerHeapHtml(total, per, empty, symbol = 'keyFinger') {
+  if (!(total > 0)) return `<p class="sheet-empty">${empty}</p>`;
+  const n = Math.min(2000, Math.ceil(total / per));
+  const STEP = 0.78;
+  const layersFor = cols => { let left = n, layers = 0; while (left > 0) { left -= Math.max(1, cols - 2 * layers); layers++; } return layers; };
+  // 底下至少要宽到能堆成一个尖顶，不然几根手指会叠成一根柱子。
+  let minCols = 1;
+  for (let sum = 1; sum < n; ) { minCols++; sum = 0; for (let k = minCols; k > 0; k -= 2) sum += k; }
+  let best = { cols: minCols, h: 0 };
+  for (let cols = minCols; cols <= Math.max(120, minCols); cols++) {
+    const layers = layersFor(cols);
+    const h = Math.min(40, 226 / ((layers - 1) * STEP + 1), 470 / ((Math.min(cols, n) + 0.3) * 0.62));
+    if (h > best.h + 0.01) best = { cols, h };
+  }
+  const { cols, h } = best;
+  const w = h * 0.62;
+  const used = Math.min(cols, n);
+  const fingers = [];
+  let i = 0;
+  for (let layer = 0; i < n; layer++) {
+    const inLayer = Math.min(Math.max(1, cols - 2 * layer), n - i);
+    const start = (used - inLayer) * w / 2;
+    for (let col = 0; col < inLayer; col++, i++) {
+      const wobble = ((i * 29) % 5 - 2) * 0.12 * w;
+      const lift = ((i * 13) % 3) * 0.04 * h;
+      const tilt = (i * 47) % 29 - 14;
+      const flip = (i * 7) % 3 === 1 ? 'scale:-1 1;' : '';
+      const delay = Math.round(i * Math.min(40, 700 / n));
+      // 金手指闪一闪：落定以后各隔一阵闪一下，错开着来，一堆里总有几根在闪。多了只让三根里的一根闪，不至于满纸乱闪。
+      const glint = symbol === 'keyFingerGold' && (n <= 12 || i % 3 === 0)
+        ? `${GLINT} style="--g:${delay + 500 + ((i * 37) % 23) * 140}ms;--p:${2600 + ((i * 53) % 7) * 350}ms"/>` : '';
+      fingers.push(`<svg viewBox="0 0 25 40" aria-hidden="true" style="left:${(start + col * w + wobble).toFixed(1)}px;bottom:${(layer * h * STEP + lift).toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;rotate:${tilt}deg;${flip}--d:${delay}ms"><use href="#${symbol}"/>${glint}</svg>`);
+    }
+  }
+  const layers = layersFor(cols);
+  return `<div class="sheet-heaps"><figure class="sheet-heap sheet-heap--keys" style="--ink:${KEY_INK}"><div class="heap-pile" style="width:${((used + 0.3) * w).toFixed(1)}px;height:${(((layers - 1) * STEP + 1) * h).toFixed(1)}px">${fingers.join('')}</div>`
+    + `<figcaption><b class="key-total">${fmtKeys(total)}</b></figcaption></figure></div>`;
+}
+/** 今年：和饮品一样，一行 12 根统计条 + 全年总数；只有一种，条高一些。点一根条看那个月按了几下。 */
+function keyYearHtml(data, year) {
+  const months = Array.from({ length: 12 }, () => 0);
+  for (const [date, n] of data.days) if (date.startsWith(year) && date !== state.today) months[Number(date.slice(5, 7)) - 1] += n;
+  const thisYear = year === state.today.slice(0, 4);
+  if (thisYear) months[Number(state.today.slice(5, 7)) - 1] += todayKeys();
+  if (!months.some(Boolean)) return `<p class="sheet-empty">${year}年还没有记录</p>`;
+  const now = thisYear ? Number(state.today.slice(5, 7)) : 13;
+  const most = Math.max(1, ...months);
+  const sum = months.reduce((a, b) => a + b, 0);
+  const bars = months.map((n, i) => (n
+    ? `<button type="button" class="year-bar${i + 1 === now ? ' is-now' : ''}" style="--h:${Math.max(0.03, n / most).toFixed(3)};--d:${i * 30}ms" data-count="${fmtKeys(n)}" aria-label="${i + 1}月 ${fmtKeys(n)}"></button>`
+    : '<span class="year-bar is-zero" aria-hidden="true"></span>')).join('');
+  const labels = Array.from({ length: 12 }, (_, i) => `<span class="${i + 1 === now ? 'is-now' : ''}">${i + 1}</span>`).join('');
+  return `<div class="sheet-year sheet-year--keys"><div class="year-row" style="--ink:${KEY_INK}"><svg viewBox="0 0 25 40" aria-label="键盘和鼠标"><use href="#keyFinger"/></svg><div class="year-bars">${bars}</div><b><small>全年</small>${fmtKeys(sum)}</b></div>`
+    + `<div class="year-row year-months" aria-hidden="true"><i></i><div class="year-bars">${labels}</div><b></b></div></div>`;
+}
+/** 统计纸现在是哪一种：年份数据从哪里来、怎么取。 */
+const yearCache = () => (sheetKind === 'keys' ? keyCache : sheetCache);
+const loadSheetYear = year => (sheetKind === 'keys' ? loadKeyYear(year) : loadDrinkYear(year));
+
 /** 今天或这个月每种喝了几杯；今天那一天用画板上的。 */
 function rangeDrinks(range) {
   const counts = todayDrinks();
@@ -2279,32 +2408,33 @@ function fillDrinkSheet() {
   chart.dataset.range = sheetRange;
   const [y, m, d] = state.today.split('-').map(Number);
   prev.hidden = next.hidden = sheetRange !== 'year';
+  const keys = sheetKind === 'keys';
   if (sheetRange === 'day') {
     title.textContent = `${m}月${d}日`;
-    setSheetChart(chart, heapsHtml(rangeDrinks('day'), '今天还没有记录'));
+    setSheetChart(chart, keys ? fingerHeapHtml(rangeKeys('day'), KEYS_PER_FINGER.day, '今天还没有记录') : heapsHtml(rangeDrinks('day'), '今天还没有记录'));
     return;
   }
   if (sheetRange === 'month') {
     title.textContent = `${y}年${m}月`;
-    setSheetChart(chart, heapsHtml(rangeDrinks('month'), '这个月还没有记录'));
+    setSheetChart(chart, keys ? fingerHeapHtml(rangeKeys('month'), KEYS_PER_FINGER.month, '这个月还没有记录', 'keyFingerGold') : heapsHtml(rangeDrinks('month'), '这个月还没有记录'));
     return;
   }
   const year = sheetYear || String(y);
-  const data = sheetCache.get(year) || { days: new Map(), years: [] };
-  const years = (sheetCache.get(String(y))?.years || []).filter(item => item <= String(y));
+  const data = yearCache().get(year) || { days: new Map(), years: [] };
+  const years = (yearCache().get(String(y))?.years || []).filter(item => item <= String(y));
   title.textContent = `${year}年`;
   prev.disabled = !years.some(item => item < year);
   next.disabled = year >= String(y);
-  setSheetChart(chart, yearHtml(data, year));
+  setSheetChart(chart, keys ? keyYearHtml(data, year) : yearHtml(data, year));
 }
 /** 往年：只在有记录的年份之间翻。 */
 async function shiftSheetYear(step) {
   const now = state.today.slice(0, 4);
-  const years = [...new Set([...(sheetCache.get(now)?.years || []), now])].filter(item => item <= now).sort();
+  const years = [...new Set([...(yearCache().get(now)?.years || []), now])].filter(item => item <= now).sort();
   const at = years.indexOf(sheetYear || now);
   const target = years[at + step];
   if (!target) return;
-  await loadDrinkYear(target);
+  await loadSheetYear(target);
   await turnSheet(() => { sheetYear = target; fillDrinkSheet(); }, step > 0);
 }
 /**
@@ -2368,18 +2498,22 @@ function showBarCount(bar) {
   bar.append(tag);
   setTimeout(() => tag.remove(), 2600);
 }
-async function openDrinkSheet(at) {
+async function openDrinkSheet(at, kind = 'drinks') {
   if (!state || !drinkSheet || !drinkSheet.hidden) return;
+  sheetKind = kind;
+  drinkSheet.setAttribute('aria-label', kind === 'keys' ? '键盘和鼠标统计' : '饮品统计');
   sheetRange = 'day';
   sheetYear = state.today.slice(0, 4);
   sheetCache.clear();
+  keyCache.clear();
   sheetHtml = '';
+  if (kind === 'keys') await loadKeysLocal();
   fillDrinkSheet();
   drinkSheet.hidden = false; drinkVeil.hidden = false;
   const box = drinkSheet.getBoundingClientRect();
   drinkSheet.style.transformOrigin = `${Math.round(at.clientX - box.left)}px ${Math.round(at.clientY - box.top)}px`;
   if (!noMotion) drinkSheet.animate([{ transform: 'scale(.08) rotate(-9deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 340, easing: 'cubic-bezier(.3, 1.3, .6, 1)' });
-  await loadDrinkYear(sheetYear);
+  await loadSheetYear(sheetYear);
   if (!drinkSheet.hidden) fillDrinkSheet();
 }
 /** 放回去：方格纸缩回抽屉拉手。 */
@@ -2423,10 +2557,22 @@ if (kit) {
       drop: at => { setShelf(false); void addDrink(color, at); },
     });
   }
-  if (drawer && shelfStats) kitSource(shelfStats, {
-    ghostClass: 'kit-ghost--sheet', paper: () => '#fbf8f1',
-    drop: at => { setShelf(false); void openDrinkSheet(at); },
-  });
+  // 第二排：两张统计纸，各自单独拖出来。
+  if (drawer && shelfStats) {
+    shelfStats.innerHTML = sheetIcon(cupArt('water'));
+    kitSource(shelfStats, {
+      ghostClass: 'kit-ghost--sheet', paper: () => '#fbf8f1',
+      drop: at => { setShelf(false); void openDrinkSheet(at); },
+    });
+  }
+  if (drawer && shelfKeys) {
+    document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="keyFinger" viewBox="0 0 25 40">${FINGER_ART}</symbol><symbol id="keyFingerGold" viewBox="0 0 25 40">${GOLD_FINGER_ART}</symbol></svg>`);
+    shelfKeys.innerHTML = sheetIcon(FINGER_ART);
+    kitSource(shelfKeys, {
+      ghostClass: 'kit-ghost--sheet', paper: () => '#fbf8f1',
+      drop: at => { setShelf(false); void openDrinkSheet(at, 'keys'); },
+    });
+  }
   kitSource(document.getElementById('kitCalendar'), {
     ghostClass: 'kit-ghost--book', paper: () => '#fbf8f1',
     drop: at => void openBook(at),

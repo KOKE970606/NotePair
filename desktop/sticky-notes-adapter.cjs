@@ -348,6 +348,7 @@ function createStickyNotesAdapter({ notes }) {
     dayMeta: (date, patch) => notes.dayMeta(date, patch),
     monthSummary: month => notes.monthSummary(month),
     drinkYear: year => notes.drinkYear?.(year) ?? null,
+    keyYear: year => notes.keyYear?.(year) ?? null,
     memory: (action, data) => notes.memory(action, data),
     async reuseHistory(id) {
       if (rejected.size) return { error: '还有未保存的内容，请先重试保存' };

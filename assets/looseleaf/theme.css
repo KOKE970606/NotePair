@@ -1119,6 +1119,25 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 #drinkSheet .year-months .year-bars { height: auto; }
 #drinkSheet .year-months span { font: 11px/1 var(--ll-ui-font); text-align: center; color: var(--ll-pencil-text); }
 #drinkSheet .year-months span.is-now { color: var(--ll-ink); text-decoration: underline wavy var(--ll-green) 1px; text-underline-offset: 3px; }
+/* 键鼠统计纸：一堆手指，底下只有一个大号手写数（和小熊脚下的牌子同一种字）；今年只有一行，条高一些。 */
+#drinkSheet .sheet-heap--keys figcaption b.key-total {
+  font: 700 30px/1 var(--ll-ui-font, "Kevin Sans", "LXGW WenKai Lite", sans-serif); letter-spacing: .05em;
+  color: var(--ll-ink-you, #2c4f9e); -webkit-text-stroke: .05em currentColor; paint-order: stroke fill;
+  border-bottom: 0; padding-top: 6px; rotate: -1.5deg;
+}
+#drinkSheet .sheet-year--keys .year-row:first-child { grid-template-columns: 22px 1fr 96px; }
+#drinkSheet .sheet-year--keys .year-months { grid-template-columns: 22px 1fr 96px; }
+#drinkSheet .sheet-year--keys .year-row:first-child .year-bars { height: 190px; }
+#drinkSheet .sheet-year--keys .year-row > b { font: 700 19px/1.15 var(--ll-ui-font, "Kevin Sans", sans-serif); color: var(--ll-ink-you, #2c4f9e); }
+#drinkSheet .sheet-year--keys .year-row > b small { font: 400 11px var(--ll-reading-font); }
+/* 金手指（本月）：右上角的小星隔一会儿闪一下，各闪各的。 */
+#drinkSheet .heap-pile .finger-glint { transform-box: fill-box; transform-origin: center; opacity: 0; animation: finger-twinkle var(--p, 3s) ease-in-out var(--g, 0ms) infinite; }
+@keyframes finger-twinkle {
+  0%, 70%, 100% { opacity: 0; scale: .2; rotate: 0deg; }
+  79% { opacity: 1; scale: 1.6; rotate: 25deg; }
+  88% { opacity: .85; scale: .9; rotate: 45deg; }
+}
 @media (prefers-reduced-motion: reduce) {
   #drinkSheet .heap-pile svg, #drinkSheet .year-bar, #drinkSheet .bar-count { animation: none; }
+  #drinkSheet .heap-pile .finger-glint { animation: none; opacity: .9; scale: .8; }
 }

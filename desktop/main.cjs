@@ -332,6 +332,7 @@ function fromBoard(event) {
   return !!board && !board.isDestroyed() && event.sender === board.webContents;
 }
 ipcMain.handle('pet:keys-status', event => (fromPet(event) ? keyCount?.status() ?? null : null));
+ipcMain.handle('town:keys-status', event => (fromBoard(event) ? keyCount?.status() ?? null : null));
 ipcMain.handle('pet:update-status', event => (fromPet(event) ? updater?.status() ?? null : null));
 ipcMain.handle('town:update-status', event => (fromBoard(event) ? updater?.status() ?? null : null));
 ipcMain.handle('pet:update-install', event => (fromPet(event) ? updater?.install() ?? false : false));
