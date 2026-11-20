@@ -22,6 +22,19 @@ const floatId = params.get('note');
 const town = !floatId;
 const board = document.getElementById('board');
 const viewport = document.getElementById('viewport');
+/** 小镇画板左右各留的空白（CSS --town-side）；画板的可用宽度要扣掉它。 */
+const townSide = () => parseFloat(getComputedStyle(viewport).paddingLeft) || 0;
+const boardWidth = () => viewport.clientWidth - townSide() * 2;
+/**
+ * 小镇里东西都收在画板里，右边留白和左边一样空着：最宽是画板宽，右沿不出画板。
+ * 只改显示，不改记录；窗口拉宽就回到原位，下次挪动时才按收进来的位置存。桌面贴窗口不管这个。
+ */
+function fitOnBoard(item) {
+  if (!town || floatId) return { x: item.x, width: item.width };
+  const room = Math.max(0, boardWidth());
+  const width = Math.min(item.width, Math.max(room, 80));
+  return { x: Math.max(0, Math.min(item.x, room - width)), width };
+}
 const status = document.getElementById('status');
 const deleteConfirmation = document.getElementById('deleteConfirmation');
 const memoryDialog = document.getElementById('memoryDialog');
@@ -36,7 +49,6 @@ const weekdayStyle = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', weekday
 let state = null;
 let selected = null;
 let pendingFocus = null;
-let lastDeletedPhoto = null;
 let photoSettingsId = null;
 let photoCardModule;
 const composingPhotoInputs = new Set();
@@ -52,11 +64,22 @@ if (town) {
   document.getElementById('townScene').hidden = false;
   document.getElementById('openDailyReview').onclick = () => void openDailyReview();
   document.getElementById('backToToday').onclick = () => { if (state) api.view(state.today); };
+  // 交给主进程的是画板本身的原点和宽度：两边的空白不算画板，主进程换算落点时不用再管它。
   const report = () => {
     const { x, y, width, height } = viewport.getBoundingClientRect();
-    api.reportViewport({ x, y, width, height, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop });
+    const side = townSide();
+    api.reportViewport({ x: x + side, y, width: width - side * 2, height, side, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop });
   };
   new ResizeObserver(report).observe(viewport);
+  // 窗口变宽变窄：画板跟着变，东西重新收进画板。
+  let boardSpan = 0;
+  new ResizeObserver(() => {
+    if (floatId || !state || viewport.clientWidth === boardSpan) return;
+    boardSpan = viewport.clientWidth;
+    render(state);
+  }).observe(viewport);
+  // 画板不横着滚：聚焦、拖动时浏览器偶尔会把它横着推一点，推回来。
+  viewport.addEventListener('scroll', () => { if (!floatId && viewport.scrollLeft) viewport.scrollLeft = 0; });
   viewport.addEventListener('scroll', report);
 }
 /** 表格：虚线格子，横向放不下时在自己的框里滚。 */
@@ -542,10 +565,6 @@ function commitTorn(id, remove = true) {
   entry.pile.classList.add('is-leaving');
   setTimeout(() => entry.pile.remove(), 260);
   if (!remove || entry.mending) { entry.node.classList.remove('is-torn'); return; }
-  if (entry.formal && entry.kind === 'photo') {
-    lastDeletedPhoto = id;
-    document.getElementById('restorePhoto').hidden = false;
-  }
   api.remove(id);
 }
 function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id); }
@@ -1101,7 +1120,7 @@ function beginGesture(event, id, kind, handle) {
   const centerX = rect.x + rect.width / 2;
   const centerY = rect.y + rect.height / 2;
   gesture = {
-    id, kind, startX: event.screenX, startY: event.screenY, original: { ...item },
+    id, kind, startX: event.screenX, startY: event.screenY, original: { ...item, ...fitOnBoard(item) },
     x: event.clientX - rect.x, y: event.clientY - rect.y, centerX, centerY,
     angle: Math.atan2(event.clientY - centerY, event.clientX - centerX),
     scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight,
@@ -1124,7 +1143,9 @@ document.addEventListener('pointermove', event => {
     node.querySelector('.photo-card-face').style.transform = `rotate(${gesture.rotation}deg) scale(${gesture.original.placement.size / 100})`;
   } else if (gesture.kind.startsWith('resize')) {
     const photo = gesture.original.kind === 'photo' && gesture.original.formal;
-    if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : 220, Math.min(photo ? 2000 : 760, gesture.original.width + dx))}px`;
+    // 小镇里往右拉不超过画板右沿。
+    const room = town && !floatId ? boardWidth() - node.offsetLeft : Infinity;
+    if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : 220, Math.min(photo ? 2000 : 760, room, gesture.original.width + dx))}px`;
     if (gesture.kind !== 'resize-x') node.style.height = `${Math.max(photo ? 80 : 180, Math.min(photo ? 2000 : 940, gesture.original.height + dy))}px`;
   } else if (!floatId && !state.detached.includes(gesture.id)) {
     const previousY = gesture.point?.y ?? event.clientY - dy;
@@ -1188,7 +1209,10 @@ function endGesture(event) {
     else {
       // 相纸只在画板上：拖到贴上也只是叠在上面，不进贴。
       if (!floatId && !state.detached.includes(current.id) && event?.type !== 'pointercancel') {
-        api.patch({ id: current.id, x: parseFloat(node.style.left), y: parseFloat(node.style.top) });
+        // 在小镇里松手：右沿收回画板里，和左边停在 0 一样；拖出窗口的贴已经变成桌面贴，不走这里。
+        const x = Math.max(0, Math.min(parseFloat(node.style.left), boardWidth() - node.offsetWidth));
+        node.style.left = `${x}px`;
+        api.patch({ id: current.id, x, y: parseFloat(node.style.top) });
       }
       if (current.original.kind === 'note') api.dragEnd(event?.type === 'pointerup');
       // 桌面贴窗口里拖动只是挪窗口，不动贴里的东西；加高、滚动画板只属于小镇窗口。
@@ -1247,7 +1271,8 @@ function render(next) {
     node.classList.toggle('is-detached', detached);
     node.classList.toggle('is-selected', item.id === selected && !detached);
     if (gesture?.id !== item.id || detached) {
-      node.style.left = `${item.x}px`; node.style.top = `${item.y}px`; node.style.width = `${item.width}px`; node.style.height = `${item.height}px`;
+      const fit = fitOnBoard(item);
+      node.style.left = `${fit.x}px`; node.style.top = `${item.y}px`; node.style.width = `${fit.width}px`; node.style.height = `${item.height}px`;
     }
     if (isDrink(item)) { renderDrink(item, node); continue; }
     if (item.kind === 'note') syncFormalEntry(item);
@@ -1255,7 +1280,8 @@ function render(next) {
     for (const dot of node.querySelectorAll('.swatch')) dot.setAttribute('aria-pressed', String(dot.dataset.color === item.color));
   }
   if (!floatId) {
-    const width = Math.max(viewport.clientWidth, ...visible.map(item => item.x + item.width + 55));
+    // 画板不往右撑：东西都收在画板宽里（fitOnBoard），右边留白才空得出来。
+    const width = boardWidth();
     const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0, ...visible.map(item => item.y + item.height + 55));
     board.style.width = `${width}px`; board.style.height = `${height}px`;
     const date = document.getElementById('townDate');
@@ -1446,7 +1472,7 @@ async function addNote(point) {
     const count = state.items.filter(item => item.day === state.today).length;
     const seed = town && point ? {
       ...(point.color ? { color: point.color } : {}),
-      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, viewport.clientWidth - (TAPE_COLORS.includes(point.color) ? 252 : DRINK_COLORS.includes(point.color) ? 400 : 314)))),
+      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, boardWidth() - (TAPE_COLORS.includes(point.color) ? 252 : DRINK_COLORS.includes(point.color) ? 400 : 314)))),
       y: Math.max(TAPE_COLORS.includes(point.color) ? 8 : 38, point.y),
     } : point;
     if (seed && point?.width) Object.assign(seed, { width: point.width, height: point.height });
@@ -2411,11 +2437,6 @@ api.onFlushRequest(token => {
     && [...formalEditors.values()].every(({ instance }) => instance.flush());
   api.flushReady(token, ready);
 });
-document.getElementById('restorePhoto').onclick = () => {
-  if (lastDeletedPhoto) api.restorePhoto(lastDeletedPhoto);
-  lastDeletedPhoto = null;
-  document.getElementById('restorePhoto').hidden = true;
-};
 document.getElementById('photoSettings').addEventListener('change', event => {
   const control = event.target;
   if (!photoSettingsId || !state?.editable || !['frame', 'tapeLayout', 'tapeCount', 'rot'].includes(control.name)) return;

@@ -127,7 +127,8 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!board || board.isDestroyed()) {
       if (!visible) return;
       const area = screen.getPrimaryDisplay().workArea;
-      board = new BrowserWindow({ ...options(), width: Math.min(720, area.width), height: Math.min(920, area.height), minWidth: Math.min(620, area.width), minHeight: Math.min(460, area.height), title: '豆豆小镇' });
+      // 宽度含画板左右各 64 的空白（--town-side），原来能看到的画板不变少。
+      board = new BrowserWindow({ ...options(), width: Math.min(848, area.width), height: Math.min(920, area.height), minWidth: Math.min(748, area.width), minHeight: Math.min(460, area.height), title: '豆豆小镇' });
       attachGuards(board);
       board.loadFile(path.join(__dirname, 'sticky-prototype.html'), { query: { town: '1' } });
       board.once('ready-to-show', () => { if (board && !board.isDestroyed()) board.show(); });
@@ -259,9 +260,12 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!boardViewport || !board || board.isDestroyed() || !board.isVisible() || !snapshot().editable) return null;
     const bounds = board.getContentBounds();
     const v = boardViewport;
-    const x = cursor.x - bounds.x - v.x;
+    // v.x、v.width 是画板本身（不含两边空白）；落在空白里的算落在画板最边上。
+    const side = Number.isFinite(v.side) ? v.side : 0;
+    const raw = cursor.x - bounds.x - v.x;
     const y = cursor.y - bounds.y - v.y;
-    if (x < 0 || y < 0 || x >= v.width || y >= v.height) return null;
+    if (raw < -side || y < 0 || raw >= v.width + side || y >= v.height) return null;
+    const x = Math.max(0, Math.min(Math.max(0, v.width - 1), raw));
     return { x: x + v.scrollLeft, y: y + v.scrollTop };
   }
   /**
@@ -293,7 +297,10 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
       const point = dropped ? boardPoint(screen.getCursorScreenPoint()) : null;
       if (point) {
         store.holdDay?.('sticky-drag', false);
-        void recycle(current.id, { x: Math.max(0, point.x - current.offset.x), y: Math.max(8, point.y - current.offset.y) });
+        // 右沿也收在画板里：小镇右边的留白和左边一样空着。
+        const width = itemOf(current.id)?.width ?? 0;
+        const right = Math.max(0, (boardViewport?.width ?? Infinity) - width);
+        void recycle(current.id, { x: Math.max(0, Math.min(right, point.x - current.offset.x)), y: Math.max(8, point.y - current.offset.y) });
         return;
       }
       const area = screen.getDisplayMatching(win.getBounds()).workArea;
@@ -447,9 +454,6 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   ipcMain.on('sticky-m1:remove', (event, id) => {
     if (!board || ownWindow(event) !== board || !itemForWindow(board, id)) return;
     store.remove(id); broadcast();
-  });
-  ipcMain.on('sticky-m1:restore-photo', (event, id) => {
-    if (board && ownWindow(event) === board && snapshot().editable) store.restorePhoto(id);
   });
   // 桌面贴四周留给影子的透明边不该挡住下面的窗口：光标在这圈上时让鼠标穿过去。
   ipcMain.on('sticky-m1:pass-through', (event, value) => {

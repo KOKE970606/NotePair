@@ -163,6 +163,32 @@ test('拖出来的贴落在松手的地方，可以叠在别的贴上；从小�
   assert.ok(pulled.y > 300, `从小熊拉出来的贴应排到下面，实际 y=${pulled.y}`);
 });
 
+test('小镇画板两边留白：桌面贴松手在留白里算落在画板最边上，留白外面不算', async t => {
+  const h = setup(t); h.controller.show(); const board = h.windows[0];
+  board.emit('ready-to-show');
+  assert.equal(board.options.width, 848, '窗口宽度含两边各 64 的留白');
+  // 画板本身从窗口内 64 开始、宽 720（页面报的已经扣掉留白）。窗口在屏幕 (200, 100)。
+  h.ipc.emit('sticky-m1:viewport', h.event(board), { x: 64, y: 112, width: 720, height: 700, side: 64, scrollLeft: 0, scrollTop: 0 });
+  const note = await h.add({ x: 60, y: 80 });
+  const dropAt = async cursor => {
+    h.ipc.emit('sticky-m1:drag-start', h.event(board), { id: note.id, x: 20, y: 14 });
+    h.cursor({ x: 1500, y: 500 });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    h.controller.finishDrag();
+    const float = h.windows.at(-1);
+    float.emit('ready-to-show'); h.fx.settle(); await tickLater();
+    h.ipc.emit('sticky-m1:drag-start', h.event(float), { id: note.id, x: 20, y: 14 });
+    h.cursor(cursor);
+    h.ipc.emit('sticky-m1:drag-end', h.event(float), true);
+    await tickLater(); h.fx.settle(); await tickLater();
+    return h.store.items.find(item => item.id === note.id);
+  };
+  const left = await dropAt({ x: 200 + 64 - 30, y: 100 + 112 + 200 });
+  assert.deepEqual([left.x, left.y], [0, 186], '左边留白里松手：落在画板最左');
+  const right = await dropAt({ x: 200 + 64 + 720 + 30, y: 100 + 112 + 200 });
+  assert.deepEqual([right.x + right.width, right.y], [720, 186], '右边留白里松手：落在画板最右，右沿不出画板');
+});
+
 test('桌面上的饮品一排按内容开窗口：可以比原来的纸宽，豆子多冒出一层时窗口往上挪', async t => {
   const h = setup(t); h.controller.show(); const board = h.windows[0];
   const coffee = await h.add({ x: 50, y: 60, color: '#e6d3bf', width: 240, height: 180 });

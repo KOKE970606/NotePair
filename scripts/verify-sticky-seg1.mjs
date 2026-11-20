@@ -800,7 +800,7 @@ async function verifyTown(app, board) {
   const drop = await board.eval(`(() => {
     const v = document.getElementById('viewport');
     const rect = v.getBoundingClientRect();
-    return { x: Math.round(rect.left + 430), y: Math.round(rect.top + 70), scrollTop: v.scrollTop };
+    return { x: Math.round(rect.left + 430), y: Math.round(rect.top + 70), scrollTop: v.scrollTop, side: parseFloat(getComputedStyle(v).paddingLeft) || 0 };
   })()`);
   await newFloat.eval(`window.stickyM1.dragStart({id:${expr(floatingId)},x:20,y:14})`);
   await app.main.eval(`globalThis.seg1.cursor = {x:${home.x + drop.x}, y:${home.y + drop.y}}`);
@@ -808,7 +808,8 @@ async function verifyTown(app, board) {
   await waitFor('从纸张拉出的贴已回收', async () => !(await noteState(board)).detached.length
     && (await targets(app.port)).every(entry => !floatTarget(entry)));
   const moved = (await noteState(board)).items.find(row => row.id === floatingId);
-  assert.ok(Math.abs(moved.x - 410) <= 2 && Math.abs(moved.y - (56 + drop.scrollTop)) <= 2);
+  // 画板左右各有一条留白（--town-side），画板原点要再往里扣掉它。
+  assert.ok(Math.abs(moved.x - (410 - drop.side)) <= 2 && Math.abs(moved.y - (56 + drop.scrollTop)) <= 2);
   await waitFor('小纸随完成收起', () => app.pet.eval("document.getElementById('noteCue').hidden"));
   console.log('PASS 独立纸张提示拉出新贴，拖回小镇时按松手位置回收同 ID');
 

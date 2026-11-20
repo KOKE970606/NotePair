@@ -6,7 +6,6 @@ contextBridge.exposeInMainWorld('stickyM1', {
   remove: id => ipcRenderer.send('sticky-m1:remove', id),
   // 一键复制整张贴（含收起的要点）的纯文本。
   copyText: text => ipcRenderer.send('sticky-m1:copy-text', text),
-  restorePhoto: id => ipcRenderer.send('sticky-m1:restore-photo', id),
   passThrough: value => ipcRenderer.send('sticky-m1:pass-through', value === true),
   onPassReset: fn => ipcRenderer.on('sticky-m1:pass-reset', () => fn()),
   recycle: id => ipcRenderer.send('sticky-m1:recycle', id),

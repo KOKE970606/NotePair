@@ -336,7 +336,6 @@ function createStickyNotesAdapter({ notes }) {
     uploadImage,
     assetUrl,
     remove,
-    restorePhoto: id => notes.saveAssetPatch(id, { deleted: false }),
     holdDay: (key, active) => notes.holdDay?.(key, active),
     restore,
     readReview: (date, run) => notes.readReview(date, run),
