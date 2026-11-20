@@ -372,3 +372,20 @@ test('小镇里点占位上的小熊头：桌面贴落回画板原位，落稳�
   assert.deepEqual(landing(), [[note.id, true], [note.id, false]]);
   assert.equal(reactions.filter(([kind]) => kind === 'gulp').length, 0, '落回画板不是钻进小熊');
 });
+
+test('图片只在画板上：只收小镇窗口放到画板的图，指名放进贴、桌面贴里放图都不收；贴内图的通道没有了', async t => {
+  const h = setup(t); h.controller.show();
+  const board = h.windows[0];
+  const uploads = [];
+  h.store.uploadImage = data => { uploads.push(data); return { ok: true }; };
+  const upload = (win, data) => h.handlers.get('sticky-m1:upload-image')(h.event(win), data);
+  assert.deepEqual(await upload(board, { assetId: 'asset-0000aaaa', noteId: null }), { ok: true });
+  assert.equal(uploads[0].noteId, null);
+  assert.equal(uploads[0].workDate, h.store.state.today);
+  assert.equal((await upload(board, { assetId: 'asset-0000bbbb', noteId: 'note-0000photo' })).ok, false);
+  const float = await pullNote(h);
+  assert.equal((await upload(float, { assetId: 'asset-0000cccc', noteId: null })).ok, false);
+  assert.equal(uploads.length, 1);
+  assert.equal(h.handlers.has('sticky-m1:release-photo'), false);
+  assert.equal(h.handlers.has('sticky-m1:adopt-photo'), false);
+});

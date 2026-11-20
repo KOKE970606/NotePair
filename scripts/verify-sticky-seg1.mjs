@@ -474,7 +474,6 @@ async function verifyMemory(app, board) {
   assert.equal(copy.source.revision, 2);
   assert.notEqual(JSON.parse(copy.body).images[0].assetId, 'memory-attached-photo');
   const floating = await target(app.port, '历史原件的独立副本浮窗', ({ url }) => url.includes('note=' + copy.id));
-  await waitFor('浮窗相纸成功渲染', () => floating.eval("document.querySelector('.note-photos img')?.naturalWidth > 0"));
   await floating.eval("window.stickyM1.recycle(new URLSearchParams(location.search).get('note'))");
   await waitFor('副本回收后可继续编辑', async () => !(await noteState(board)).detached.includes(copy.id));
   await board.eval(`document.querySelector(${expr(noteSelector(copy.id) + ' .grip')}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 1 }));`);
@@ -596,8 +595,10 @@ async function verifyInstalled(app, board) {
     (await noteState(board))?.items.find(row => row.kind === 'note' && !row.id.startsWith('daily-plan-')));
   await typeNote(board, note.id, '安装版中文内容');
   await dropTestImage(board, '.editor');
-  const image = `${noteSelector(note.id)} .note-photos img`;
-  await waitFor('安装版贴内原图显示', () => board.eval(`document.querySelector(${expr(image)})?.naturalWidth > 0`));
+  // 图片只在画板上：拖到贴上的图落成画板相纸，贴里不放图。
+  const dropped = await waitFor('安装版拖到贴上的图落在画板上', async () => (await noteState(board))?.items.find(row => row.kind === 'photo'));
+  const image = `${noteSelector(dropped.id)} img`;
+  await waitFor('安装版画板相纸原图显示', () => board.eval(`document.querySelector(${expr(image)})?.naturalWidth > 0`));
 
   await app.pet.eval('window.doubear.quit()').catch(error => { if (running(app.child)) throw error; });
   await waitFor('安装版退出', () => !running(app.child));
@@ -607,13 +608,13 @@ async function verifyInstalled(app, board) {
   const restored = await target(reopened.port, '安装版重开后的小镇', boardTarget);
   await waitFor('安装版重开后正文和图恢复', async () => {
     const state = await noteState(restored);
-    return state?.editable && state.items.some(row => row.id === note.id && row.body.includes('安装版中文内容'))
+    return state?.editable && state.items.some(row => row.id === note.id && row.body.includes('安装版中文内容') && !row.body.includes(dropped.id))
       && await restored.eval(`document.querySelector(${expr(image)})?.naturalWidth > 0`);
   });
   await reopened.pet.eval('window.doubear.quit()').catch(error => { if (running(reopened.child)) throw error; });
   await waitFor('安装版重开后退出', () => !running(reopened.child));
   assert.equal(reopened.child.exitCode, 0);
-  console.log('PASS 安装版建贴、写中文、拖入图片，正常退出重开后同 ID 正文和原图恢复');
+  console.log('PASS 安装版建贴、写中文、往贴上拖图落到画板，正常退出重开后同 ID 正文和画板原图恢复');
 }
 
 /** 来信：有已寄出的信时小信封有封蜡；点开是一摞；拆开一封看到标题与几条变化；都读过、放回后封蜡消失。 */
@@ -783,7 +784,7 @@ async function verifyTown(app, board) {
   });
   console.log('PASS 空白双击建贴、同 ID 拖出、看历史时浮窗可写并立即回收');
   const photoId = await verifyTownPhoto(app, board, note.id);
-  await verifyFloatingPhotoDeletion(app, board, note.id, photoId);
+  await verifyFloatingNoImage(app, board, note.id);
   await verifyTownBoard(app, board, note.id);
   await verifyDesktopNote(app, board);
   await verifyFormatSlip(app, board);
@@ -843,17 +844,17 @@ async function verifyTown(app, board) {
   const restarted = await startElectron();
   await restarted.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
   const restored = await target(restarted.port, '重开后的小镇', boardTarget);
-  await waitFor('重开后滚动落点和嵌套相纸仍在', async () => {
+  await waitFor('重开后滚动落点仍在，相纸还在画板上', async () => {
     const current = await noteState(restored);
-    return current?.editable && !current.detached.length && !current.items.some(row => row.id === photoId)
-      && current.items.some(row => row.id === note.id && row.y > note.y + 80 && row.body.includes(photoId))
-      && await restored.eval(`document.querySelector(${expr(noteSelector(note.id) + ' .note-photos img')})?.naturalWidth > 0`);
+    return current?.editable && !current.detached.length && current.items.some(row => row.id === photoId && row.kind === 'photo')
+      && current.items.some(row => row.id === note.id && row.y > note.y + 80 && !row.body.includes(photoId))
+      && await restored.eval(`document.querySelector(${expr(noteSelector(photoId) + ' img')})?.naturalWidth > 0`);
   });
   await openMenu(restarted, '关闭');
   restarted.main.close();
   await waitFor('重开的小镇正常退出', () => !running(restarted.child));
   assert.equal(restarted.child.exitCode, 0);
-  console.log('PASS 退出重开后滚动落点和同 ID 贴内原图恢复，画板没有重复相纸');
+  console.log('PASS 退出重开后滚动落点恢复，相纸同 ID 留在画板上，贴里没有图');
 }
 
 async function verifyTownPhoto(app, board, noteId) {
@@ -905,118 +906,54 @@ async function verifyTownPhoto(app, board, noteId) {
     console.log(`PREVIEW ${preview}`);
   }
 
+  // 图片只在画板上：相纸拖到贴上也只是叠在上面，同一个 ID、还是画板相纸，贴的正文里没有它。
   const source = await point(selector + ' .photo-card-face');
   const destination = await point(noteSelector(noteId) + ' .editor', 0.45, 0.45);
   await pointer('mousePressed', source);
   await pointer('mouseMoved', destination);
-  await waitFor('相纸拖动到贴内高亮', () => board.eval(`document.querySelector(${expr(noteSelector(noteId))}).classList.contains('drop-target')`));
   await pointer('mouseReleased', destination);
-  await waitFor('相纸同 ID 转入贴内，画板原位置不重复显示', async () => {
+  const overNote = await waitFor('相纸拖到贴上仍是画板相纸，挪到了贴上面', async () => {
     const current = await noteState(board);
-    return !current.items.some(row => row.id === photo.id)
-      && JSON.parse(current.items.find(row => row.id === noteId).body).images.some(row => row.assetId === photo.id);
+    const moved = current.items.find(row => row.id === photo.id && row.kind === 'photo');
+    const note = current.items.find(row => row.id === noteId);
+    return moved && moved.x !== photo.x && !note.body.includes(photo.id)
+      && moved.x < note.x + note.width && moved.x + moved.width > note.x ? moved : null;
   });
-  await waitFor('同一原图与贴内引用在主机持久保存', async () => {
+  await waitFor('主机上相纸仍归画板，贴正文没有图', async () => {
     const current = await app.main.eval("globalThis.seg1.request('/api/notes/day')");
-    return current?.assets.some(row => row.assetId === photo.id)
-      && JSON.parse(current.notes.find(row => row.noteId === noteId).body).images.some(row => row.assetId === photo.id);
+    return current?.assets.some(row => row.assetId === photo.id && row.noteId == null && row.x === overNote.x)
+      && !current.notes.find(row => row.noteId === noteId).body.includes(photo.id);
   });
-  const inline = `${noteSelector(noteId)} .inline-photo`;
-  await waitFor('贴内原图保留相纸且可解码', () => board.eval(`(() => {
-    const card = document.querySelector(${expr(inline)});
-    return !!card?.querySelector('.has-frame') && card.querySelector('img[data-asset-id]')?.naturalWidth > 0;
-  })()`));
-  const inlinePoint = await point(inline);
-  const previousY = JSON.parse((await noteState(board)).items.find(row => row.id === noteId).body).images[0].y;
-  const moved = { x: inlinePoint.x, y: inlinePoint.y - 25 };
-  await pointer('mousePressed', inlinePoint);
-  await pointer('mouseMoved', moved);
-  await pointer('mouseReleased', moved);
-  await waitFor('贴内相纸移动后保持同 ID 并保存坐标', async () => {
-    const note = (await noteState(board)).items.find(row => row.id === noteId);
-    return JSON.parse(note.body).images.some(row => row.assetId === photo.id && row.y < previousY);
-  });
-  const movedPoint = await point(inline);
-  const boardDrop = await board.eval(`(() => {
-    const rect = document.getElementById('viewport').getBoundingClientRect();
-    return { x: Math.round(rect.left + 421), y: Math.round(rect.top + 54) };
-  })()`);
-  const home = await app.main.eval("globalThis.seg1.bounds('sticky-prototype.html')");
-  await app.main.eval(`globalThis.seg1.cursor = { x:${home.x + boardDrop.x}, y:${home.y + boardDrop.y} }`);
-  await pointer('mousePressed', movedPoint);
-  await pointer('mouseMoved', boardDrop);
-  await pointer('mouseReleased', boardDrop);
-  await waitFor('相纸拖出后仅在画板显示，日期与备注保留', async () => {
+  const before = (await noteState(board)).items.filter(row => row.kind === 'photo').length;
+  await dropTestImage(board, noteSelector(noteId) + ' .editor', 30, 30);
+  await waitFor('文件拖到贴上落成画板相纸，贴里不放图', async () => {
     const current = await noteState(board);
-    return current.items.some(row => row.id === photo.id && row.placement.labelText === '午后随手拍')
-      && !JSON.parse(current.items.find(row => row.id === noteId).body).images.some(row => row.assetId === photo.id);
+    return current.items.filter(row => row.kind === 'photo').length === before + 1
+      && !JSON.parse(current.items.find(row => row.id === noteId).body).images?.length;
   });
-  const returned = await point(selector + ' .photo-card-face');
-  await pointer('mousePressed', returned);
-  await pointer('mouseMoved', destination);
-  await pointer('mouseReleased', destination);
-  await waitFor('拖出的相纸可重新放入同一张贴', async () => {
-    const current = await noteState(board);
-    return !current.items.some(row => row.id === photo.id) && current.items.find(row => row.id === noteId).body.includes(photo.id);
-  });
-  const content = JSON.parse((await noteState(board)).items.find(row => row.id === noteId).body);
-  content.text += '\n贴内相纸上方\n随手记第三行\n随手记第四行\n随手记第五行\n贴内相纸下方';
-  await board.eval(`document.activeElement.blur(); window.stickyM1.patch({id:${expr(noteId)}, body:${expr(JSON.stringify(content))}})`);
-  await waitFor('相纸上下都有正文且文字未被挡住', () => board.eval(`(() => {
-    const note = document.querySelector(${expr(noteSelector(noteId))});
-    const frame = note.querySelector('.inline-photo .photo-card-face')?.getBoundingClientRect();
-    const lines = [...note.querySelectorAll('p[data-line]:not([data-line="tail"])')].filter(line => line.textContent.trim());
-    if (!frame || lines.length < 6) return false;
-    const positions = lines.map(line => {
-      const range = document.createRange();
-      range.selectNodeContents(line);
-      return range.getBoundingClientRect();
-    });
-    return positions.some(rect => rect.bottom <= frame.top) && positions.some(rect => rect.top >= frame.bottom)
-      && positions.every(rect => rect.bottom <= frame.top || rect.top >= frame.bottom);
-  })()`));
-  console.log('PASS 相纸日期、备注、旋转，同 ID 贴内移动、拖出、重新嵌入，正文避开相纸');
+  // 后面的步骤要用鼠标拖这张贴：把叠在上面的相纸挪到画板右下，别挡住。
+  for (const row of (await noteState(board)).items.filter(item => item.kind === 'photo')) {
+    await board.eval(`window.stickyM1.patch({ id: ${expr(row.id)}, x: 640, y: 900 })`);
+  }
+  await waitFor('相纸挪开', async () => (await noteState(board)).items.filter(row => row.kind === 'photo').every(row => row.x === 640));
+  console.log('PASS 相纸日期、备注、旋转；相纸拖到贴上只叠着，文件拖到贴上落到画板，贴里不放图');
   return photo.id;
 }
 
-async function verifyFloatingPhotoDeletion(app, board, noteId, retainedId) {
+async function verifyFloatingNoImage(app, board, noteId) {
   const release = await dragBoard(app, board, noteId);
-  const floating = await target(app.port, '带相纸的浮贴', entry => floatTarget(entry) && entry.url.endsWith(noteId));
+  const floating = await target(app.port, '拖到桌面的贴', entry => floatTarget(entry) && entry.url.endsWith(noteId));
   await release();
   await waitFor('浮贴可编辑', () => floating.eval("document.querySelector('.editor')?.isContentEditable"));
+  const photos = (await noteState(board)).items.filter(row => row.kind === 'photo').length;
   await dropTestImage(floating, '.editor');
-  const added = await waitFor('浮贴新增独立引用', async () => {
-    const item = (await noteState(floating))?.items[0];
-    return item && JSON.parse(item.body).images.find(image => image.assetId !== retainedId);
-  });
-  const photo = `.inline-photo:has(img[data-asset-id="${added.assetId}"])`;
-  const dragOut = async () => {
-    const point = await waitFor('浮贴新相纸可见', () => floating.eval(`(() => {
-      const card = document.querySelector(${expr(photo)});
-      if (!card) return null;
-      card.scrollIntoView({ block: 'center' });
-      const rect = card.getBoundingClientRect();
-      return {x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2)};
-    })()`));
-    await floating.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
-    await floating.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: -35, y: point.y, button: 'left', buttons: 1 });
-    await floating.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: -35, y: point.y, button: 'left', clickCount: 1 });
-    await waitFor('拖出浮贴后相纸被撕下，留下可撤销的纸屑', () => floating.eval("!!document.querySelector('.tear-pile')"));
-  };
-  await dragOut();
-  assert.ok((await noteState(floating)).items[0].body.includes(added.assetId), '撤销时间内记录仍在');
-  await floating.eval("document.querySelector('.tear-pile').click()");
-  await waitFor('点纸屑后相纸回来', () => floating.eval(`!document.querySelector('.tear-pile') && !!document.querySelector(${expr(photo)})`));
-  assert.ok((await noteState(floating)).items[0].body.includes(added.assetId));
-  await dragOut();
-  await waitFor('撤销时间过后只移除指定相纸', async () => {
-    const item = (await noteState(floating)).items[0];
-    return !item.body.includes(added.assetId) && item.body.includes(retainedId);
-  });
+  await waitFor('桌面贴里放图：说一句不放', () => floating.eval("document.getElementById('status').textContent.includes('便利贴里不放图')"));
+  const item = (await noteState(floating)).items[0];
+  assert.ok(!JSON.parse(item.body).images?.length, '桌面贴正文里没有图');
+  assert.equal((await noteState(board)).items.filter(row => row.kind === 'photo').length, photos, '画板上没有多出相纸');
   await floating.eval("document.querySelector('.recycle').click()");
-  await waitFor('删除后回收浮贴', async () => !(await noteState(board)).detached.length);
-  assert.ok(!(await noteState(board)).items.some(item => item.id === added.assetId));
-  console.log('PASS 从浮贴拖出相纸可取消，确认后只移除该图，画板无副本');
+  await waitFor('回收浮贴', async () => !(await noteState(board)).detached.length);
+  console.log('PASS 桌面贴里放图不收，正文和画板都不变');
 }
 
 async function verifyTownBoard(app, board, id) {

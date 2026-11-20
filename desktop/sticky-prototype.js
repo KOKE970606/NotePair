@@ -43,7 +43,6 @@ const composingPhotoInputs = new Set();
 const pendingImages = new Map();
 let gesture = null;
 let scrollFrame = 0;
-let photoTarget = null;
 let saveMessageTimer;
 const nodes = new Map();
 if (floatId) document.body.classList.add('floating');
@@ -549,41 +548,7 @@ function commitTorn(id, remove = true) {
   }
   api.remove(id);
 }
-function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id); for (const pending of [...tornInline]) pending.commit(); }
-/** 贴内相片被拖出去删除：相片先落下淡出，原地留一堆纸屑；点纸屑就回来，过了时间才真正移除。 */
-const tornInline = new Set();
-function tearInlinePhoto(entry, image, card, remove) {
-  if ([...tornInline].some(pending => pending.assetId === image.assetId)) return;
-  api.feel?.().then(next => { if (next?.tear) tearFeel = next.tear; }, () => {});
-  const fall = card.animate([
-    { transform: 'none', opacity: 1 },
-    { transform: 'translateY(46px) rotate(9deg)', opacity: 0 },
-  ], { duration: still ? 1 : tearFeel.ms * 0.7, easing: 'cubic-bezier(.5, 0, .9, .5)', fill: 'forwards' });
-  card.style.pointerEvents = 'none';
-  const pile = document.createElement('button');
-  pile.type = 'button'; pile.className = 'tear-pile'; pile.setAttribute('aria-label', '撤销删除相纸');
-  const box = card.getBoundingClientRect(), host = entry.node.getBoundingClientRect();
-  pile.style.left = `${Math.max(4, Math.min(host.width - 72, box.left - host.left + box.width / 2 - 34))}px`;
-  pile.style.top = `${Math.max(4, Math.min(host.height - 50, box.top - host.top + box.height - 46))}px`;
-  pile.style.setProperty('--paper', '#fffdf7');
-  for (let i = 0; i < tearFeel.scraps; i++) {
-    const scrap = document.createElement('i');
-    const size = 7 + Math.random() * 8;
-    scrap.style.cssText = `left:${8 + Math.random() * 44}px;top:${14 + Math.random() * 18}px;width:${size}px;height:${size * 0.8}px;transform:rotate(${Math.random() * 360}deg);`;
-    pile.append(scrap);
-  }
-  entry.node.append(pile);
-  const pending = {
-    assetId: image.assetId,
-    timer: setTimeout(() => pending.commit(), tearFeel.undoMs),
-    finish() { clearTimeout(pending.timer); tornInline.delete(pending); pile.remove(); },
-    commit() { if (!tornInline.has(pending)) return; pending.finish(); remove(); },
-    undo() { if (!tornInline.has(pending)) return; pending.finish(); fall.cancel(); card.style.pointerEvents = ''; },
-  };
-  tornInline.add(pending);
-  pile.onclick = () => pending.undo();
-  pile.addEventListener('pointerdown', event => event.stopPropagation());
-}
+function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id); }
 window.addEventListener('pagehide', commitAllTorn);
 
 function confirmDeletion(label, action) {
@@ -778,7 +743,7 @@ function toolsFor(item) {
 // 正式贴：每贴一个编辑器实例，规则来自旧 write.js；撤销栈按贴隔离。
 const formalEditors = new Map();
 let formalEditorModule;
-async function mountFormalEditor(node, item, editor, photosLayer) {
+async function mountFormalEditor(node, item, editor) {
   let createNoteEditor;
   try {
     ({ createNoteEditor } = await (formalEditorModule ??= import('./note-editor.js')));
@@ -789,7 +754,7 @@ async function mountFormalEditor(node, item, editor, photosLayer) {
   const latest = state?.items.find(row => row.id === item.id);
   if (!editor.isConnected || !latest) return;
   const lineMenu = ensureLineMenu();
-  const entry = { editor, node, photosLayer, scroll: editor.parentElement, id: item.id };
+  const entry = { editor, node, scroll: editor.parentElement, id: item.id };
   const instance = createNoteEditor({
     draft: editor,
     menu: lineMenu,
@@ -798,40 +763,30 @@ async function mountFormalEditor(node, item, editor, photosLayer) {
     editable: () => editor.contentEditable === 'true',
     save: (body) => api.patch({ id: item.id, body }),
     onStatus: (text) => announce(text),
-    relayoutGaps: () => layoutNotePhotos(entry),
+    // 贴里不放图，文字不用给图让位。
+    relayoutGaps: () => {},
   });
   entry.instance = instance;
   formalEditors.set(item.id, entry);
   node._formal = entry;
-  entry.resizeObserver = new ResizeObserver(() => layoutNotePhotos(entry));
-  entry.resizeObserver.observe(entry.scroll);
   editor.addEventListener('compositionstart', () => api.composition({ id: item.id, active: true }));
   editor.addEventListener('compositionend', () => api.composition({ id: item.id, active: false }));
+  // 图片只在画板上，不进便利贴：在贴里粘贴、往贴上拖文件，图都落到画板上（小镇里）。
+  // 粘贴落在这张贴右边；拖的落在松手的地方，叠在贴上面。桌面贴没有画板，说一句不放。
   editor.addEventListener('paste', (event) => {
     if (editor.contentEditable !== 'true') return;
     const files = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
     if (!files.length) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    stageImages(item.id, () => attachImagesToNote(item.id, files));
+    if (!town || floatId) { announce('图片放在小镇的画板上，便利贴里不放图'); return; }
+    const here = state?.items.find(row => row.id === item.id) || item;
+    stageImages('board', () => addIndependentPhoto(files, { x: here.x + here.width + 16, y: here.y }));
   }, true);
-  // 贴内拖入图片：属于这张贴（2B 接线）。
-  editor.addEventListener('dragover', (event) => {
-    if (editor.contentEditable !== 'true') return;
-    if (![...(event.dataTransfer?.items || [])].some(entry => entry.kind === 'file' && entry.type.startsWith('image/'))) return;
-    event.preventDefault();
-    event.stopPropagation();
-    node.classList.add('drop-target');
-  });
-  editor.addEventListener('dragleave', () => node.classList.remove('drop-target'));
   editor.addEventListener('drop', (event) => {
-    if (editor.contentEditable !== 'true') return;
-    const files = [...(event.dataTransfer?.files || [])].filter((f) => f.type.startsWith('image/'));
-    if (!files.length) return;
-    event.preventDefault();
-    event.stopPropagation();
-    node.classList.remove('drop-target');
-    stageImages(item.id, () => attachImagesToNote(item.id, files, event.clientY));
+    if (![...(event.dataTransfer?.files || [])].some(file => file.type.startsWith('image/'))) return;
+    // 交给画板去放；这里只拦住浏览器把图塞进正文。
+    if (!town || floatId) { event.preventDefault(); event.stopPropagation(); announce('图片放在小镇的画板上，便利贴里不放图'); }
   });
   editor.addEventListener('dblclick', (event) => event.stopPropagation());
   syncFormalEntry(latest);
@@ -861,8 +816,6 @@ function syncFormalEntry(item) {
   entry.editor.contentEditable = String(state.editable && !isHistory() && !detachedHere);
   // 正在输入的贴由编辑器自己守住 DOM；这里只同步记录。
   entry.instance.sync(item.body ?? '', item.formatVersion);
-  // 重开、回收或浮窗打开后，都从已保存的引用重画贴内图。
-  void renderNoteImages(item.id);
 }
 document.addEventListener('keydown', (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.isComposing) return;
@@ -892,179 +845,6 @@ function readFileBase64(file) {
     reader.onerror = () => reject(new Error('图片没有读成功'));
     reader.readAsDataURL(file);
   });
-}
-/** 把图片放进这张贴：原图先落本机，拿到回执后写进该贴 v2 正文。 */
-async function attachImagesToNote(noteId, files, dropY) {
-  const entry = formalEditors.get(noteId);
-  const item = state?.items.find((row) => row.id === noteId);
-  if (!entry || !item) return;
-  for (const file of files) {
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { announce('只支持 PNG、JPEG、WebP 或 GIF'); continue; }
-    if (file.size > 8 * 1024 * 1024) { announce('这张图超过 8 MB，没有放进去'); continue; }
-    let data;
-    try { data = await readFileBase64(file); } catch (error) { announce(error.message); continue; }
-    const assetId = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-    const placement = { x: 14, y: 28, width: 180, height: 215, size: 100, rot: 0,
-      frame: 'sage-tape', tapeLayout: 'top', tapeCount: 1, labelDate: item.day, labelText: '' };
-    const staged = await api.uploadImage({ assetId, noteId, workDate: item.day, name: file.name || 'image.png', mime: file.type, data, placement });
-    if (!staged?.ok) { announce(`图片没有放进去：${staged?.error || '未知原因'}`); continue; }
-    // 引用写进正文，图片随贴保存、拖出和回收。
-    freshPhotos.add(assetId);
-    const images = [...entry.instance.images, { ...placement, assetId, y: notePhotoY(entry, dropY) }];
-    if (!entry.instance.setImages(images)) { announce('这张贴暂时放不进更多图片'); return; }
-    void renderNoteImages(noteId);
-  }
-}
-function notePhotoY(entry, clientY) {
-  const last = entry.instance.images.reduce((end, image) => Math.max(end, image.y + image.height + 16), 28);
-  const top = entry.scroll.getBoundingClientRect().top;
-  return Math.max(last, Number.isFinite(clientY) ? Math.round(clientY - top + entry.scroll.scrollTop) : 28);
-}
-function layoutNotePhotos(entry) {
-  if (!entry.editor.isConnected) return;
-  const lines = [...entry.editor.querySelectorAll('p[data-line]')];
-  // 重排时会先撤掉每行为避让相片留的空，内容瞬间变矮，滚动位置会被浏览器顶回上面。
-  // 所以先记下滚到哪了，排完再放回去。
-  const keepScroll = entry.scroll.scrollTop;
-  for (const line of lines) line.style.paddingTop = '';
-  const layerTop = entry.photosLayer.getBoundingClientRect().top;
-  const occupied = [...entry.photosLayer.children].map(card => {
-    const rect = card.firstElementChild.getBoundingClientRect();
-    return [rect.top - layerTop - 6, rect.bottom - layerTop + 8];
-  }).sort((a, b) => a[0] - b[0]);
-  for (const line of lines) {
-    const top = line.offsetTop;
-    let y = top;
-    for (const [start, end] of occupied) {
-      if (y < end && y + line.offsetHeight > start) y = end;
-    }
-    if (y > top) line.style.paddingTop = `${y - top}px`;
-  }
-  entry.editor.style.setProperty('--photo-extent', `${Math.max(0, ...occupied.map(([, end]) => end))}px`);
-  if (entry.scroll.scrollTop !== keepScroll) entry.scroll.scrollTop = keepScroll;
-}
-/** 同一贴的一次重画完整提交，过期读图结果不能改动新画面。 */
-async function renderNoteImages(noteId) {
-  const entry = formalEditors.get(noteId);
-  if (!entry) return;
-  const layer = entry.photosLayer;
-  const item = state?.items.find(row => row.id === noteId);
-  const unresolved = ['unsaved', 'conflict'].includes(item?.status);
-  const images = unresolved ? entry.instance.images.filter(image =>
-    !state.items.some(row => row.kind === 'photo' && row.id === image.assetId)) : entry.instance.images;
-  const key = JSON.stringify(images);
-  const previous = entry.imageRender;
-  if (previous?.key === key) {
-    if (previous.pending) { previous.refresh = true; return; }
-    if (previous.complete) return;
-  }
-  const render = { key, pending: true, complete: false, refresh: false };
-  entry.imageRender = render;
-  const [{ makeCardContent }, sources] = await Promise.all([
-    (photoCardModule ??= import('./photo-card.js')),
-    Promise.all(images.map(({ assetId }) => api.readImage(assetId).catch(() => ''))),
-  ]);
-  if (formalEditors.get(noteId) !== entry || entry.imageRender !== render || !layer.isConnected) return;
-  const next = document.createDocumentFragment();
-  images.forEach((image, index) => {
-    if (!sources[index]) return;
-    const card = document.createElement('div');
-    card.className = 'inline-photo';
-    card.style.setProperty('--photo-x', `${image.x}px`);
-    card.style.setProperty('--photo-width', `${image.width}px`);
-    card.style.top = `${image.y}px`;
-    card.style.width = `${image.width}px`;
-    card.style.height = `${image.height}px`;
-    const face = document.createElement('div');
-    face.className = `photo-card-face${image.frame ? ' has-frame' : ''}`;
-    face.style.transform = `rotate(${image.rot || 0}deg)`;
-    const img = makeCardContent(face, image, () => sources[index], () => {}, () => {});
-    img.classList.add('photo-image');
-    img.dataset.assetId = image.assetId;
-    img.alt = '贴内图片';
-    for (const input of face.querySelectorAll('input')) { input.readOnly = true; input.tabIndex = -1; }
-    card.append(face);
-    card.addEventListener('pointerdown', event => dragInlinePhoto(event, entry, image, card));
-    if (freshPhotos.delete(image.assetId)) requestAnimationFrame(() => { if (card.isConnected) playFresh(card); });
-    next.append(card);
-  });
-  layer.replaceChildren(next);
-  layoutNotePhotos(entry);
-  render.pending = false;
-  render.complete = sources.every(Boolean);
-  if (!render.complete && render.refresh) void renderNoteImages(noteId);
-}
-function dragInlinePhoto(event, entry, image, card) {
-  if (event.button !== 0 || !entry.instance.canEdit || pendingImages.has(entry.id)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  select(entry.id);
-  const start = { x: event.screenX, y: event.screenY, scrollTop: entry.scroll.scrollTop };
-  const pointerId = event.pointerId;
-  let moved = false;
-  const listeners = new AbortController();
-  const { signal } = listeners;
-  card.setPointerCapture(pointerId);
-  const finish = (end) => {
-    if (end.pointerId !== pointerId) return;
-    listeners.abort();
-    card.style.transform = '';
-    if (!moved || end.type !== 'pointerup' || !entry.instance.canEdit) return;
-    const bounds = entry.node.getBoundingClientRect();
-    const inside = end.clientX >= bounds.left && end.clientX < bounds.right && end.clientY >= bounds.top && end.clientY < bounds.bottom;
-    if (inside) {
-      const width = Math.min(image.width, entry.scroll.clientWidth);
-      const x = Math.max(0, Math.min(entry.scroll.clientWidth - width, image.x + end.screenX - start.x));
-      const y = Math.max(0, image.y + end.screenY - start.y + entry.scroll.scrollTop - start.scrollTop);
-      if (entry.instance.setImages(entry.instance.images.map(row => row.assetId === image.assetId ? { ...row, x, y } : row))) void renderNoteImages(entry.id);
-      return;
-    }
-    const release = async (remove = false) => {
-      if (!entry.instance.canEdit || !entry.instance.flush()) return;
-      const result = await api.releasePhoto({ noteId: entry.id, assetId: image.assetId, remove });
-      if (result?.confirm) { tearInlinePhoto(entry, image, card, () => stageImages(entry.id, () => release(true))); return; }
-      if (!result?.ok) { if (result?.error) announce(result.error); return; }
-      if (entry.instance.setImages(entry.instance.images.filter(row => row.assetId !== image.assetId))) void renderNoteImages(entry.id);
-    };
-    stageImages(entry.id, release);
-  };
-  card.addEventListener('pointermove', move => {
-    if (move.pointerId !== pointerId) return;
-    const dx = move.screenX - start.x;
-    const dy = move.screenY - start.y;
-    if (!moved && Math.hypot(dx, dy) < 5) return;
-    moved = true;
-    last = { dx, dy, clientY: move.clientY };
-    place();
-    if (!autoScroll) autoScroll = requestAnimationFrame(scrollNote);
-  }, { signal });
-  // 拖着相片靠近贴的上下边缘时，贴里的内容自动滚动；滚到底还往下拖，就把可放的空间往下延。
-  let last = null;
-  let autoScroll = 0;
-  function place() {
-    // 相片跟着内容一起滚，所以画面上的位移要把滚动量补回来，相片才一直在光标下。
-    card.style.transform = `translate(${last.dx}px, ${last.dy + entry.scroll.scrollTop - start.scrollTop}px)`;
-  }
-  function scrollNote() {
-    autoScroll = 0;
-    if (signal.aborted || !last) return;
-    const box = entry.scroll.getBoundingClientRect();
-    const edge = Math.min(46, box.height / 4);
-    const over = last.clientY < box.top + edge ? last.clientY - (box.top + edge)
-      : last.clientY > box.bottom - edge ? last.clientY - (box.bottom - edge) : 0;
-    if (over) {
-      const step = Math.max(-14, Math.min(14, over * 0.3));
-      if (step > 0 && entry.scroll.scrollTop + entry.scroll.clientHeight >= entry.scroll.scrollHeight - 1) {
-        const extent = Number.parseFloat(entry.editor.style.getPropertyValue('--photo-extent')) || 0;
-        entry.editor.style.setProperty('--photo-extent', `${Math.max(extent, entry.scroll.scrollHeight) + step}px`);
-      }
-      entry.scroll.scrollTop += step;
-      place();
-    }
-    autoScroll = requestAnimationFrame(scrollNote);
-  }
-  signal.addEventListener('abort', () => cancelAnimationFrame(autoScroll));
-  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) card.addEventListener(name, finish, { signal });
 }
 /**
  * 画板独立相纸：原图先落本机，回执后由正式资源列表画到画板；
@@ -1152,14 +932,13 @@ function createNode(item) {
     });
     face.addEventListener('click', event => onDrinkClick(item.id, event));
   } else if (item.kind === 'note') {
-    // 正式贴：正文按旧 write.js 的行结构渲染，图片放进独立图层。
-    const photos = document.createElement('div'); photos.className = 'note-photos';
+    // 正式贴：正文按旧 write.js 的行结构渲染。贴里不放图。
     const editor = document.createElement('div'); editor.className = 'draft editor'; editor.contentEditable = 'false'; editor.spellcheck = false;
     editor.setAttribute('role', 'textbox'); editor.setAttribute('aria-multiline', 'true'); editor.setAttribute('aria-label', '便利贴内容');
     const scroll = document.createElement('div'); scroll.className = 'note-scroll';
-    scroll.append(photos, editor);
+    scroll.append(editor);
     node.append(scroll);
-    void mountFormalEditor(node, item, editor, photos);
+    void mountFormalEditor(node, item, editor);
   } else {
     node.classList.add('formal-photo');
     const face = document.createElement('div');
@@ -1359,20 +1138,12 @@ function updateDraggedItem() {
   const current = gesture;
   const node = current && nodes.get(current.id);
   if (!node || state.detached.includes(current.id)) return;
-  const { x, y, dx, dy } = current.point;
+  const { dx, dy } = current.point;
   // 相片和胶带只属于画板：左右都不许出界，免得被窗口边缘遮住。便利贴还要能拖出窗口放到桌面，不限右边。
   const boardOnly = current.original.kind === 'photo' || isTape(current.original);
   const maxLeft = boardOnly ? Math.max(0, board.clientWidth - node.offsetWidth) : Infinity;
   node.style.left = `${Math.min(maxLeft, Math.max(0, current.original.x + dx))}px`;
   node.style.top = `${Math.max(8, current.original.y + dy + viewport.scrollTop - current.scrollTop)}px`;
-  if (!town || current.original.kind !== 'photo' || !current.original.formal) return;
-  const target = document.elementsFromPoint(x, y)
-    .map(element => element.closest('.note:not(.photo):not(.is-detached)'))
-    .find(note => note?.querySelector('.editor')?.isContentEditable);
-  if (photoTarget === target) return;
-  photoTarget?.classList.remove('drop-target');
-  photoTarget = target;
-  photoTarget?.classList.add('drop-target');
 }
 function scrollWhileDragging() {
   scrollFrame = 0;
@@ -1402,9 +1173,6 @@ function endGesture(event) {
   if (!gesture) return;
   if (event?.pointerId != null && event.pointerId !== gesture.pointerId) return;
   const current = gesture; gesture = null;
-  const target = photoTarget;
-  photoTarget?.classList.remove('drop-target');
-  photoTarget = null;
   cancelAnimationFrame(scrollFrame); scrollFrame = 0;
   if (event?.type === 'pointerup' && current.kind === 'rotate' && !current.started) {
     api.patch({ id: current.id, rot: wrapRotation(current.original.placement.rot + 15) });
@@ -1418,17 +1186,8 @@ function endGesture(event) {
       api.patch(patch);
     }
     else {
-      const entry = event?.type === 'pointerup' && target && formalEditors.get(target.dataset.id);
-      if (entry?.instance.canEdit && !entry.instance.images.some(image => image.assetId === current.id)) {
-        const { placement } = current.original;
-        const width = Math.min(placement.width, 180);
-        const height = Math.max(40, Math.round(placement.height * width / placement.width));
-        const placed = entry.instance.setImages([...entry.instance.images, {
-          ...placement, assetId: current.id, x: 14, y: notePhotoY(entry, event.clientY), width, height,
-        }]);
-        if (placed) void renderNoteImages(target.dataset.id);
-        else { render(state); announce('这张贴暂时放不进更多图片'); }
-      } else if (!floatId && !state.detached.includes(current.id) && event?.type !== 'pointercancel') {
+      // 相纸只在画板上：拖到贴上也只是叠在上面，不进贴。
+      if (!floatId && !state.detached.includes(current.id) && event?.type !== 'pointercancel') {
         api.patch({ id: current.id, x: parseFloat(node.style.left), y: parseFloat(node.style.top) });
       }
       if (current.original.kind === 'note') api.dragEnd(event?.type === 'pointerup');

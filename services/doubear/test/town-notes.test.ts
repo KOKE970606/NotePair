@@ -95,6 +95,51 @@ test('v2：完整保存两张图片和后续文字，修订原件不截断，超
   }
 });
 
+test('图片只在画板上：启动时把没撕掉的贴里的图挪到画板上那张贴的右边，正文去掉图、记一次修订；撕掉的贴不动', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-town-move-'));
+  const db = new DouBearStore(root);
+  try {
+    const insert = db.db.prepare(`INSERT INTO note_assets (user_id, asset_id, note_id, work_date, name, mime, ext, byte_size, created_at, updated_at)
+      VALUES ('u-m', ?, ?, '2026-11-10', 'test.png', 'image/png', 'png', 1, 'now', 'now')`);
+    insert.run('asset-move-owned1', 'note-move-keep0001');
+    insert.run('asset-move-board1', null);
+    insert.run('asset-move-torn01', 'note-move-torn0001');
+    const first = new NoteStore(db.db, db.noteAssetsDir);
+    const keep = body('留着的字', [{ ...image('asset-move-owned1'), width: 180, height: 215, labelText: '贴里写的' }, image('asset-move-board1')]);
+    for (const [noteId, text] of [['note-move-keep0001', keep], ['note-move-torn0001', body('', [image('asset-move-torn01')])]] as const) {
+      const created = first.create('u-m', {
+        opId: `op-${noteId}`, noteId, workDate: '2026-11-10', formatVersion: 2, body: text,
+        placement: { x: 60, y: 100, width: 300, height: 280, color: '#f8dce1', z: 1 },
+      });
+      assert.ok('note' in created);
+    }
+    first.setDeleted('u-m', { opId: 'op-move-torn-del1', noteId: 'note-move-torn0001', deleted: true });
+
+    // 主机重启：两张图都挪到画板上贴的右边，从上往下排，贴里写的备注和大小带过去。
+    const notes = new NoteStore(db.db, db.noteAssetsDir);
+    const owned = notes.getAsset('u-m', 'asset-move-owned1')!;
+    assert.deepEqual([owned.note_id, owned.x, owned.y, owned.width, owned.height, owned.label_text], [null, 376, 100, 180, 215, '贴里写的']);
+    const board = notes.getAsset('u-m', 'asset-move-board1')!;
+    assert.deepEqual([board.note_id, board.x, board.y], [null, 376, 331]);
+    assert.deepEqual(notes.listAssetsByDate('u-m', '2026-11-10').map((row) => row.asset_id).sort(), ['asset-move-board1', 'asset-move-owned1']);
+    const kept = notes.get('u-m', 'note-move-keep0001')!;
+    assert.deepEqual(JSON.parse(kept.body).images, []);
+    assert.equal(JSON.parse(kept.body).text, '留着的字');
+    assert.equal(kept.content_rev, 2);
+    assert.equal(JSON.parse(notes.revision('u-m', 'note-move-keep0001', 1)!.body).images.length, 2, '原来的修订还在');
+    // 撕掉的贴不动。
+    assert.equal(notes.getAsset('u-m', 'asset-move-torn01')!.note_id, 'note-move-torn0001');
+    assert.equal(JSON.parse(notes.get('u-m', 'note-move-torn0001')!.body).images.length, 1);
+    // 再跑一次没有影响。
+    new NoteStore(db.db, db.noteAssetsDir);
+    assert.equal(notes.get('u-m', 'note-move-keep0001')!.content_rev, 2);
+    assert.equal(notes.getAsset('u-m', 'asset-move-owned1')!.row_version, owned.row_version);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('收起要点：marks.fold 是可选的行号列表，越界、重复、不是整数都拒绝', () => {
   const text = '☐ 第一件\n　　○ 要点\n☑ 第二件\n　　○ 要点';
   assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, fold: [0, 2] }), 2));

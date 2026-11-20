@@ -337,6 +337,54 @@ export class NoteStore {
   constructor(db: DatabaseSync, assetsRoot?: string) {
     this.db = db;
     this.assetsRoot = assetsRoot ?? null;
+    this.moveInlineImagesToBoard();
+  }
+
+  /**
+   * 图片只在画板上，不进便利贴（0.3 起）。启动时把没撕掉的贴正文里的图拿出来：
+   * 图片记录改归画板，摆到画板上这张贴的右边，从上往下排；备注、相框、大小沿用贴里那份；正文去掉 images，记一次修订。
+   * 撕掉的贴不动（拼回来以后下次启动再挪）；正文里已经没有图的贴不动，重复跑没有影响。
+   */
+  private moveInlineImagesToBoard(): void {
+    // 正文在 JS 里解析：坏 JSON 跳过，不让一张坏贴拦住主机启动。
+    const rows = (this.db.prepare(
+      `SELECT * FROM notes WHERE format_version = 2 AND deleted = 0 AND body LIKE '%"assetId"%' ORDER BY created_at ASC, note_id ASC`,
+    ).all() as unknown as NoteRow[]).flatMap((row) => {
+      try {
+        const body = JSON.parse(row.body) as { images?: unknown } & Record<string, unknown>;
+        return Array.isArray(body.images) && body.images.length ? [{ row, body: body as { images: unknown[] } & Record<string, unknown> }] : [];
+      } catch { return []; }
+    });
+    if (!rows.length) return;
+    const place = this.db.prepare(
+      `UPDATE note_assets SET note_id = NULL, x = ?, y = ?, width = ?, height = ?, size = ?, rot = ?, frame = ?,
+         tape_layout = ?, tape_count = ?, label_date = ?, label_text = ?, row_version = row_version + 1, updated_at = ?
+       WHERE user_id = ? AND asset_id = ? AND work_date = ? AND (note_id IS NULL OR note_id = ?)`,
+    );
+    const ts = this.now();
+    this.tx(() => {
+      for (const { row, body } of rows) {
+        let y = row.y;
+        for (const raw of body.images) {
+          const image = validNoteImage(raw);
+          if (!image) continue;
+          const width = Math.max(80, Math.round(image.width));
+          const height = Math.max(80, Math.round(image.height));
+          place.run(row.x + row.width + 16, y, width, height, image.size, image.rot, image.frame,
+            image.tapeLayout, image.tapeCount, image.labelDate, image.labelText, ts,
+            row.user_id, image.assetId, row.work_date, row.note_id);
+          y += height + 16;
+        }
+        const next = JSON.stringify({ ...body, images: [] });
+        const rev = row.content_rev + 1;
+        this.db.prepare(
+          `UPDATE notes SET body = ?, content_rev = ?, row_version = row_version + 1, updated_at = ?
+           WHERE user_id = ? AND note_id = ? AND content_rev = ?`,
+        ).run(next, rev, ts, row.user_id, row.note_id, row.content_rev);
+        this.db.prepare('INSERT INTO note_revisions (user_id, note_id, rev, body, format_version, created_at) VALUES (?, ?, ?, ?, 2, ?)')
+          .run(row.user_id, row.note_id, rev, next, ts);
+      }
+    });
   }
 
   private now(): string {

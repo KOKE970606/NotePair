@@ -617,37 +617,16 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   });
   // 只读诊断：确认主进程会话是否已带登录态，不返回凭据内容。
   ipcMain.handle('sticky-m1:diag', (event) => ownWindow(event) ? { storage: 'notes', state: snapshot().error || '', today: snapshot().today } : null);
+  // 图片只在画板上，不进便利贴：只收小镇窗口、今天可编辑时放到画板上的图。
   ipcMain.handle('sticky-m1:upload-image', (event, data) => {
     const win = ownWindow(event);
     if (!win || !data) return { ok: false, error: '当前窗口无法保存图片' };
-    const item = data.noteId != null ? itemForWindow(win, data.noteId) : null;
-    if (data.noteId != null ? item?.kind !== 'note' : win !== board || !snapshot().editable) {
-      return { ok: false, error: '图片需要放在今天的可编辑便利贴或画板' };
-    }
-    return store.uploadImage({ ...data, workDate: item?.day ?? snapshot().today });
+    if (win !== board || data.noteId != null || !snapshot().editable) return { ok: false, error: '图片放在今天的小镇画板上' };
+    return store.uploadImage({ ...data, noteId: null, workDate: snapshot().today });
   });
   ipcMain.handle('sticky-m1:read-image', (event, id) => {
     if (!ownWindow(event)) return '';
     return store.assetUrl(String(id || ''));
-  });
-  ipcMain.handle('sticky-m1:release-photo', async (event, data) => {
-    const win = ownWindow(event);
-    const item = win && data && itemForWindow(win, data.noteId);
-    if (item?.kind !== 'note' || item.formatVersion !== 2) return { ok: false };
-    let image;
-    try { image = JSON.parse(item.body).images.find(row => row.assetId === data.assetId); }
-    catch { return { ok: false }; }
-    if (!image) return { ok: false };
-    if (data.remove === true) {
-      if (win === board) return { ok: false };
-      return store.releasePhoto(item.id, image, null);
-    }
-    const point = boardPoint(screen.getCursorScreenPoint());
-    if (!point) return { ok: false, confirm: win !== board };
-    if (snapshot().items.some(row => point.x >= row.x && point.x < row.x + row.width && point.y >= row.y && point.y < row.y + row.height)) {
-      return { ok: false, error: '请把相纸放在画板空白处' };
-    }
-    return store.releasePhoto(item.id, image, point);
   });
 
   return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible(), getBoard: () => board, flush };

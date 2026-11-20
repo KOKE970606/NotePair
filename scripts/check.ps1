@@ -47,6 +47,21 @@ foreach ($dir in @('assets', 'note-assets')) {
   if ($LASTEXITCODE -ge 8) { Fail "图片没复制成功（robocopy $LASTEXITCODE）。" }
 }
 
+# 检核版豆豆熊在本机还记着上一次检核的贴和图片（含「主机上是第几版」）。
+# 副本每次都是新复制的，旧记录会比副本新，一存就被判成「已在别处改过」。
+# 所以每次都清掉，只留登录和抽屉状态（tools.json、last-identity.json）。
+$localCache = Join-Path $profileDir 'sticky-m2'
+if (Test-Path $localCache) {
+  Get-ChildItem $localCache -Directory | ForEach-Object {
+    Get-ChildItem $_.FullName -Directory | ForEach-Object {
+      foreach ($dir in @('notes', 'assets')) {
+        $target = Join-Path $_.FullName $dir
+        if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+      }
+    }
+  }
+}
+
 Write-Host '== 用开发中的代码起检核主机' -ForegroundColor Cyan
 $env:DOUBEAR_ROOT = $checkRoot
 $env:DOUBEAR_WEB_PORT = "$port"
