@@ -555,6 +555,12 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!board || ownWindow(event) !== board || !/^\d{4}$/.test(String(year))) return null;
     return store.drinkYear?.(String(year)) ?? null;
   });
+  // 统计纸「今年」藏起来的饮品：读（null）或整份换掉；只给小镇窗口。
+  ipcMain.handle('sticky-m1:hidden-drinks', async (event, next) => {
+    if (!board || ownWindow(event) !== board) return [];
+    if (next != null && !Array.isArray(next)) return [];
+    return await store.hiddenDrinks?.(next == null ? null : next.slice(0, 8).map(String)) ?? [];
+  });
   // 键鼠统计纸：一年里每天一共按了几下。
   ipcMain.handle('sticky-m1:keys', (event, year) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}$/.test(String(year))) return null;

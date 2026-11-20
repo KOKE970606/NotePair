@@ -2151,7 +2151,26 @@ function heapsHtml(counts, empty) {
 /**
  * 今年：每种一行，图标 + 12 根统计条 + 全年总数。
  * 四种用同一个基准：这一年里最多的那一根（不论哪种、哪个月）顶满，其余都按它等比压缩；点一根条看那个月的数。
+ * 点行首的饮品图标把这一种藏起来：只留一个淡图标在原位，其余的按剩下最多的那根重新拉满；再点一下回来。
+ * 藏哪几种记在本机（每个账号一份），重开、翻往年都还藏着；最后一种不能藏。
  */
+let hiddenDrinks = null;
+function loadHiddenDrinks() {
+  if (hiddenDrinks) return;
+  hiddenDrinks = new Set();
+  void Promise.resolve(api.hiddenDrinks?.()).then(list => {
+    if (!Array.isArray(list) || !list.length) return;
+    hiddenDrinks = new Set(list);
+    if (!drinkSheet.hidden && sheetKind === 'drinks') fillDrinkSheet();
+  }).catch(() => {});
+}
+function toggleDrink(key) {
+  if (!hiddenDrinks) hiddenDrinks = new Set();
+  if (hiddenDrinks.has(key)) hiddenDrinks.delete(key);
+  else hiddenDrinks.add(key);
+  void Promise.resolve(api.hiddenDrinks?.([...hiddenDrinks])).catch(() => {});
+  fillDrinkSheet();
+}
 function yearHtml(data, year) {
   const totals = Object.fromEntries(DRINK_KEYS.map(key => [key, Array.from({ length: 12 }, () => 0)]));
   for (const [date, day] of data.days) {
@@ -2163,15 +2182,25 @@ function yearHtml(data, year) {
   const shown = DRINK_KEYS.filter(key => totals[key].some(Boolean));
   if (!shown.length) return `<p class="sheet-empty">${year}年还没有记录</p>`;
   const now = thisYear ? Number(state.today.slice(5, 7)) : 13;
-  const most = Math.max(1, ...shown.flatMap(key => totals[key]));
+  // 藏起来的不算进基准；这一年只剩一种有记录时它不能藏（藏了就什么都看不到）。
+  const hidden = key => hiddenDrinks?.has(key) && shown.some(other => other !== key && !hiddenDrinks.has(other));
+  const open = shown.filter(key => !hidden(key));
+  const most = Math.max(1, ...open.flatMap(key => totals[key]));
   const rows = shown.map((key, row) => {
     const drink = drinkByKey(key);
+    if (hidden(key)) {
+      // 藏起来也占原来那么高：上下几行不挪位置，只是这一行空了、图标变淡。
+      return `<div class="year-row is-hidden" style="--ink:${drink.ink}"><button type="button" class="year-toggle" data-drink="${key}" aria-pressed="true" aria-label="把${drink.name}拿回来"><svg viewBox="0 0 25 40">${cupArt(key)}</svg></button><div class="year-bars" aria-hidden="true"></div><b></b></div>`;
+    }
+    const icon = open.length > 1
+      ? `<button type="button" class="year-toggle" data-drink="${key}" aria-pressed="false" aria-label="先把${drink.name}藏起来"><svg viewBox="0 0 25 40">${cupArt(key)}</svg></button>`
+      : `<svg viewBox="0 0 25 40" aria-label="${drink.name}">${cupArt(key)}</svg>`;
     const months = totals[key];
     const sum = months.reduce((a, b) => a + b, 0);
     const bars = months.map((n, i) => (n
       ? `<button type="button" class="year-bar${i + 1 === now ? ' is-now' : ''}" style="--h:${Math.max(0.04, n / most).toFixed(3)};--d:${row * 60 + i * 25}ms" data-count="${drinkStat(drink, n)[0]}" aria-label="${i + 1}月 ${drink.name} ${drinkStat(drink, n)[0]}"></button>`
       : '<span class="year-bar is-zero" aria-hidden="true"></span>')).join('');
-    return `<div class="year-row" style="--ink:${drink.ink}"><svg viewBox="0 0 25 40" aria-label="${drink.name}">${cupArt(key)}</svg><div class="year-bars">${bars}</div><b><small>全年</small>${drinkStat(drink, sum)[0]}</b></div>`;
+    return `<div class="year-row" style="--ink:${drink.ink}">${icon}<div class="year-bars">${bars}</div><b><small>全年</small>${drinkStat(drink, sum)[0]}</b></div>`;
   });
   const labels = Array.from({ length: 12 }, (_, i) => `<span class="${i + 1 === now ? 'is-now' : ''}">${i + 1}</span>`).join('');
   return `<div class="sheet-year">${rows.join('')}<div class="year-row year-months" aria-hidden="true"><i></i><div class="year-bars">${labels}</div><b></b></div></div>`;
@@ -2283,6 +2312,108 @@ function showBarCount(bar) {
   bar.append(tag);
   setTimeout(() => tag.remove(), 2600);
 }
+/*
+ * 拨一拨：鼠标划过今天、本月那一堆，划到的杯子、手指往划的方向一歪、轻轻蹦一下，落回来时压扁一点再晃两下站稳。
+ * 「今年」也一样：划过一行，行首的图标蹦一下，统计条像果冻一样晃一晃。
+ * 划得快歪得多、蹦得高；一路划过去就像手指拨过一排小东西。只是好玩，不改任何数，不出声。
+ * 命中按每个小东西写在 style 里的位置算（不用屏幕上的样子），刚掉下来还在落的时候也拨得准。
+ */
+let strumLast = null;
+const plucked = new WeakMap();
+const strumBox = new WeakMap();
+function strumRect(el, pile) {
+  let box = strumBox.get(el);
+  if (!box) {
+    box = { x: parseFloat(el.style.left) || 0, b: parseFloat(el.style.bottom) || 0, w: parseFloat(el.style.width) || 0, h: parseFloat(el.style.height) || 0, flip: (el.style.scale || '').trim().startsWith('-') };
+    strumBox.set(el, box);
+  }
+  return { left: pile.left + box.x, right: pile.left + box.x + box.w, top: pile.bottom - box.b - box.h, bottom: pile.bottom - box.b, h: box.h, flip: box.flip };
+}
+/** 线段 (x0,y0)→(x1,y1) 有没有碰到这个框（Liang–Barsky）。 */
+function segmentHits(x0, y0, x1, y1, r) {
+  let t0 = 0, t1 = 1;
+  const dx = x1 - x0, dy = y1 - y0;
+  for (const [p, q] of [[-dx, x0 - r.left], [dx, r.right - x0], [-dy, y0 - r.top], [dy, r.bottom - y0]]) {
+    if (p === 0) { if (q < 0) return false; continue; }
+    const t = q / p;
+    if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+    else { if (t < t0) return false; if (t < t1) t1 = t; }
+  }
+  return true;
+}
+function pluck(el, rect, dir, power, now) {
+  if (now - (plucked.get(el) || 0) < 280) return;
+  plucked.set(el, now);
+  const tip = (rect.flip ? -dir : dir) * (12 + 22 * power);
+  const hop = -(0.12 + 0.3 * power) * rect.h;
+  el.animate([
+    { transform: 'none' },
+    { transform: `translateY(${hop.toFixed(1)}px) rotate(${tip.toFixed(1)}deg)`, offset: 0.24 },
+    { transform: `rotate(${(-tip * 0.42).toFixed(1)}deg) scale(1.08, .9)`, offset: 0.52 },
+    { transform: `rotate(${(tip * 0.16).toFixed(1)}deg) scale(.98, 1.03)`, offset: 0.76 },
+    { transform: 'none' },
+  ], { duration: Math.round(560 + 180 * power), easing: 'cubic-bezier(.25, .8, .35, 1)' });
+}
+/** 「今年」的统计条被拨到：从底下往划的方向晃一晃，像果冻一样拉长、压扁再站稳。原来那一点歪（±2°）照旧留着。 */
+function sway(el, dir, power, now) {
+  if (now - (plucked.get(el) || 0) < 280) return;
+  plucked.set(el, now);
+  const tip = dir * (5 + 10 * power);
+  const stretch = 1.06 + 0.12 * power;
+  el.animate([
+    { rotate: '0deg', scale: '1 1' },
+    { rotate: `${tip.toFixed(1)}deg`, scale: `1 ${stretch.toFixed(3)}`, offset: 0.24 },
+    { rotate: `${(-tip * 0.45).toFixed(1)}deg`, scale: '1.04 .93', offset: 0.52 },
+    { rotate: `${(tip * 0.16).toFixed(1)}deg`, scale: '.99 1.02', offset: 0.78 },
+    { rotate: '0deg', scale: '1 1' },
+  ], { duration: Math.round(560 + 180 * power), easing: 'cubic-bezier(.25, .8, .35, 1)' });
+}
+/** 「今年」：划过一行，行首的图标和这一行的统计条都被拨到。条按整列算命中，矮的条也拨得到。 */
+function strumYear(prev, event, dir, power, now) {
+  for (const row of drinkSheet.querySelectorAll('.sheet-year .year-row:not(.year-months)')) {
+    const box = row.getBoundingClientRect();
+    if (Math.max(prev.x, event.clientX) < box.left - 8 || Math.min(prev.x, event.clientX) > box.right + 8
+      || Math.max(prev.y, event.clientY) < box.top - 8 || Math.min(prev.y, event.clientY) > box.bottom + 8) continue;
+    const icon = row.querySelector(':scope > svg, .year-toggle svg');
+    if (icon) {
+      const r = icon.getBoundingClientRect();
+      if (segmentHits(prev.x, prev.y, event.clientX, event.clientY, r)) {
+        icon.style.transformOrigin = '50% 100%';
+        pluck(icon, { h: r.height, flip: false }, dir, power, now);
+      }
+    }
+    const column = row.querySelector('.year-bars')?.getBoundingClientRect();
+    if (!column) continue;
+    for (const bar of row.querySelectorAll('.year-bar')) {
+      const r = bar.getBoundingClientRect();
+      if (segmentHits(prev.x, prev.y, event.clientX, event.clientY, { left: r.left - 2, right: r.right + 2, top: column.top, bottom: column.bottom })) sway(bar, dir, power, now);
+    }
+  }
+}
+function strumSheet(event) {
+  if (noMotion || event.pointerType === 'touch' && event.buttons) { strumLast = null; return; }
+  const now = performance.now();
+  const prev = strumLast;
+  strumLast = { x: event.clientX, y: event.clientY, t: now };
+  if (!prev || now - prev.t > 120) return;
+  const dx = event.clientX - prev.x, dy = event.clientY - prev.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return;
+  // 横着划就往划的方向歪；几乎竖着划就左右随它，主要是蹦。
+  const dir = Math.abs(dx) >= Math.abs(dy) * 0.4 ? Math.sign(dx) : ((Math.round(now) & 1) ? 1 : -1);
+  const power = Math.min(1, 0.25 + (length / Math.max(8, now - prev.t)) * 0.8);
+  if (sheetRange === 'year') { strumYear(prev, event, dir, power, now); return; }
+  for (const pile of drinkSheet.querySelectorAll('.heap-pile')) {
+    const box = pile.getBoundingClientRect();
+    if (Math.max(prev.x, event.clientX) < box.left - 8 || Math.min(prev.x, event.clientX) > box.right + 8
+      || Math.max(prev.y, event.clientY) < box.top - 8 || Math.min(prev.y, event.clientY) > box.bottom + 8) continue;
+    for (const el of pile.children) {
+      if (el.tagName.toLowerCase() !== 'svg') continue;
+      const rect = strumRect(el, box);
+      if (segmentHits(prev.x, prev.y, event.clientX, event.clientY, rect)) pluck(el, rect, dir, power, now);
+    }
+  }
+}
 async function openDrinkSheet(at, kind = 'drinks') {
   if (!state || !drinkSheet || !drinkSheet.hidden) return;
   sheetKind = kind;
@@ -2293,6 +2424,7 @@ async function openDrinkSheet(at, kind = 'drinks') {
   keyCache.clear();
   sheetHtml = '';
   if (kind === 'keys') await loadKeysLocal();
+  else loadHiddenDrinks();
   fillDrinkSheet();
   drinkSheet.hidden = false; drinkVeil.hidden = false;
   const box = drinkSheet.getBoundingClientRect();
@@ -2314,9 +2446,13 @@ async function closeDrinkSheet() {
 }
 if (drinkSheet) {
   const RANGES = ['day', 'month', 'year'];
+  drinkSheet.addEventListener('pointermove', strumSheet);
+  drinkSheet.addEventListener('pointerleave', () => { strumLast = null; });
   drinkSheet.addEventListener('click', event => {
     const bar = event.target.closest?.('button.year-bar');
     if (bar) { showBarCount(bar); return; }
+    const drink = event.target.closest?.('button.year-toggle');
+    if (drink) { toggleDrink(drink.dataset.drink); return; }
     const range = event.target.closest?.('[data-range]');
     if (!range || range.dataset.range === sheetRange) return;
     const next = range.dataset.range;

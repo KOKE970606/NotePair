@@ -638,6 +638,19 @@ test('喝水一排：用过之后，新的一天在老位置摆回空的一排�
   assert.ok(!h.controller.snapshot().notes.some(note => note.placement.color === WATER_COLOR), '撕掉以后不再摆回');
 });
 
+test('统计纸藏起来的饮品：每个账号记在本机，重开还在；不认识的饮品不收，清空就忘掉', async (t) => {
+  const h = setup(t);
+  await h.controller.start();
+  assert.deepEqual(await h.controller.hiddenDrinks(null), []);
+  assert.deepEqual(await h.controller.hiddenDrinks(['water', 'water', 'beer', 'coffee']), ['water', 'coffee']);
+  const restarted = setup(t, { root: h.root, server: h.server });
+  await restarted.controller.start();
+  assert.deepEqual(await restarted.controller.hiddenDrinks(null), ['water', 'coffee'], '重开以后还藏着');
+  assert.deepEqual(await restarted.controller.hiddenDrinks([]), []);
+  const tools = JSON.parse(fs.readFileSync(path.join(h.root, 'sticky-m2', 'tools.json'), 'utf8'));
+  assert.equal(tools['u-alice'].hiddenDrinks, undefined, '清空后不留空字段');
+});
+
 test('规划贴并发重开不覆盖另一端，删除后在新设备上也不补建', async (t) => {
   const first = setup(t, { dailyPlanning: true });
   await first.controller.start();

@@ -19,6 +19,8 @@ const dailyWaterId = date => `water-${date}`;
 const DAILY_PLAN_BODY = '';
 const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const USER_ID = /^[A-Za-z0-9_-]{1,120}$/;
+/** 统计纸上的四种饮品。 */
+const SHEET_DRINKS = ['water', 'coffee', 'milk', 'tea'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const FORMAT_VERSION = 1;
 const BODY_MAX = 200_000;
@@ -412,10 +414,28 @@ function createNotesDesktop({
     if (record.desired.deleted) delete mine.water;
     else mine.water = { x: record.desired.placement.x, y: record.desired.placement.y };
     tools[record.ownerId] = mine;
+    await writeTools(tools);
+  }
+  async function writeTools(tools) {
     try {
       await fsp.mkdir(path.dirname(toolsFile), { recursive: true });
       await fsp.writeFile(toolsFile, JSON.stringify(tools));
-    } catch { /* 记不下就算了，最多第二天不自动摆回 */ }
+    } catch { /* 记不下就算了：最多第二天不自动摆回、统计纸藏的饮品重开后又出来 */ }
+  }
+  /** 统计纸「今年」里藏起来的饮品：每个账号记一份，重开、翻往年都还藏着。next 为空时只读。 */
+  async function hiddenDrinks(next) {
+    const owner = user?.id;
+    if (!owner || !USER_ID.test(owner)) return [];
+    const tools = await readTools();
+    if (next != null) {
+      const list = Array.isArray(next) ? [...new Set(next.filter(key => SHEET_DRINKS.includes(key)))] : [];
+      const mine = { ...(tools[owner] || {}) };
+      if (list.length) mine.hiddenDrinks = list; else delete mine.hiddenDrinks;
+      tools[owner] = mine;
+      await writeTools(tools);
+    }
+    const saved = tools[owner]?.hiddenDrinks;
+    return Array.isArray(saved) ? saved.filter(key => SHEET_DRINKS.includes(key)) : [];
   }
   async function ensureWater(date) {
     const home = (await readTools())[user?.id]?.water;
@@ -1842,6 +1862,7 @@ function createNotesDesktop({
     dayMeta,
     monthSummary,
     drinkYear,
+    hiddenDrinks,
     keyYear,
     memory,
     reuseHistory,

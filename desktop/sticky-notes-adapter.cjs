@@ -343,6 +343,7 @@ function createStickyNotesAdapter({ notes }) {
     dayMeta: (date, patch) => notes.dayMeta(date, patch),
     monthSummary: month => notes.monthSummary(month),
     drinkYear: year => notes.drinkYear?.(year) ?? null,
+    hiddenDrinks: next => notes.hiddenDrinks?.(next) ?? [],
     keyYear: year => notes.keyYear?.(year) ?? null,
     memory: (action, data) => notes.memory(action, data),
     async reuseHistory(id) {

@@ -1096,6 +1096,14 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 #drinkSheet .sheet-year { gap: 12px; }
 #drinkSheet .year-row { display: grid; grid-template-columns: 22px 1fr 78px; align-items: end; gap: 10px; }
 #drinkSheet .year-row > svg { width: 20px; height: 32px; overflow: visible; }
+/* 行首的饮品图标可以点：藏起来 / 拿回来。看起来还是那个图标，不加框。 */
+#drinkSheet .year-toggle { display: block; width: 22px; height: 32px; padding: 0; border: 0; background: none; cursor: pointer; }
+#drinkSheet .year-toggle svg { display: block; width: 20px; height: 32px; overflow: visible; pointer-events: none; }
+#drinkSheet .year-toggle:hover svg { transform: rotate(-6deg); }
+#drinkSheet .year-toggle:focus-visible { outline: 1.5px dashed var(--ink); outline-offset: 2px; border-radius: 3px; }
+/* 藏起来的一种：原位只留一个变淡的图标，条和全年总数都不画；这一行照旧占原来那么高，上下不挪。 */
+#drinkSheet .year-row.is-hidden .year-toggle { opacity: .3; }
+#drinkSheet .year-row.is-hidden .year-toggle:hover { opacity: .65; }
 #drinkSheet .year-row > b { display: flex; flex-direction: column; font: 400 15px/1.15 var(--ll-reading-font); color: var(--ll-ink-soft); white-space: nowrap; padding-bottom: 1px; }
 #drinkSheet .year-row > b small { font-size: 11px; color: var(--ll-pencil-text, #6b6660); }
 #drinkSheet .year-bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; align-items: end; height: 58px; }

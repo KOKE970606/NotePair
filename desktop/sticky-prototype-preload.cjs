@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('stickyM1', {
   month: month => ipcRenderer.invoke('sticky-m1:month', month),
   // 饮品统计纸：一年里每天每种饮品几杯。
   drinks: year => ipcRenderer.invoke('sticky-m1:drinks', year),
+  // 统计纸「今年」藏起来的饮品：不传是读，传一份是整份换掉。
+  hiddenDrinks: next => ipcRenderer.invoke('sticky-m1:hidden-drinks', next ?? null),
   // 键鼠统计纸：一年里每天按了几下；今天这台电脑数到多少（比主机上的新）。
   keys: year => ipcRenderer.invoke('sticky-m1:keys', year),
   keysStatus: () => ipcRenderer.invoke('town:keys-status'),
