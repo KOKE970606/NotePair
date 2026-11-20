@@ -199,6 +199,10 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 /* 「⋯」点开的小纸条 */
 .more-menu { position: absolute; top: 26px; right: -2px; display: none; flex-direction: column; align-items: stretch; gap: 2px; min-width: 128px; padding: 8px 8px 6px; background: var(--ll-slip, #fffdf6); border-radius: var(--ll-pen-corners, 5px); box-shadow: 0 6px 18px #4a3d2a2e, 0 1px 2px #4a3d2a24; transform: rotate(-.6deg); z-index: 40; }
 .note.menu-open .more-menu { display: flex; }
+/* 整理卡上「还挂着的」那张小便签：右上角常驻一个「⋯」，和便利贴同一个样子。 */
+:is(.review-open, .review-todos) { position: relative; }
+:is(.review-open, .review-todos) > .tools { display: flex; top: 4px; right: 4px; }
+:is(.review-open, .review-todos).menu-open .more-menu { display: flex; }
 .more-menu .swatches { display: flex; gap: 6px; padding: 2px 2px 7px; margin-bottom: 3px; border-bottom: 1px dashed #b6a78d80; }
 .more-menu .menu-item { width: auto; height: 28px; display: flex; justify-content: flex-start; gap: 8px; padding: 0 6px 0 2px; border-radius: 4px; font: 15px/1 var(--ll-ui-font, sans-serif); color: var(--ll-ink, #4a423b); white-space: nowrap; }
 .more-menu .menu-item:hover { background: #8e7a5a14; }

@@ -101,7 +101,41 @@ const MINUTES_ORDER = { decision: 0, memo: 1, fact: 2, done: 3 };
  * 纪要式整理：最上面一张「还挂着的」小便签，下面单栏按主题分点。
  * 每条只出现一次：还要做的只在上面，不再在主题里重复；主题标题就是那段小胶带，点了找相关记录。
  */
-function renderMinutes({ review, structure, write, dialog }) {
+/**
+ * 整理卡上「还挂着的」那张小便签：和便利贴一样，右上角一个「⋯」，里面「带到今天」。
+ * 点了整块变成今天的一张新贴：第一行写是哪天还挂着的，下面每条一行 ☐。不新增动作、不记来源。
+ */
+function carryMenu(block, texts, date) {
+  if (!texts.length || !state?.accountEditable) return;
+  const tools = document.createElement('div'); tools.className = 'tools';
+  const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
+  const entry = iconButton('reuse', '带到今天', () => { closeMenus(); void carryToToday(texts, date); }, 'menu-item');
+  entry.setAttribute('role', 'menuitem');
+  entry.insertAdjacentHTML('beforeend', '<span>带到今天</span>');
+  menu.append(entry);
+  const more = iconButton('more', '更多', () => {
+    const open = !block.classList.contains('menu-open');
+    closeMenus();
+    block.classList.toggle('menu-open', open);
+  }, 'more');
+  more.setAttribute('aria-haspopup', 'menu');
+  tools.append(more, menu);
+  block.append(tools);
+}
+async function carryToToday(texts, date) {
+  if (!state) return;
+  const dialog = document.getElementById('dailyReview');
+  if (dialog.open) dialog.close();
+  if (state.viewDate !== state.today) {
+    api.view(state.today);
+    for (let i = 0; i < 60 && state.viewDate !== state.today; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    if (state.viewDate !== state.today) { announce('没能回到今天，请再试一次'); return; }
+  }
+  const day = date === state.today ? '今天' : `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
+  const text = [`❖ ${day}还挂着的`, ...texts.map(line => `☐ ${line}`)].join('\n');
+  await addNote(undefined, JSON.stringify({ version: 2, text, marks: { v: 1, hl: {} }, images: [] }));
+}
+function renderMinutes({ review, structure, write, dialog, date }) {
   const { topics } = structure;
   const pointLabel = new Map((review.memoryPoints ?? []).map(point => [point.original, point.label]));
   const tagLabel = new Map((review.memoryTags ?? []).map(tag => [tag.original, tag.label]));
@@ -116,6 +150,7 @@ function renderMinutes({ review, structure, write, dialog }) {
       row.className = 'is-todo';
       if (item.topic) write('small', item.topic, row);
     }
+    carryMenu(block, open.map(item => item.text), date);
   }
   const sheet = write('div', '');
   sheet.className = 'review-minutes';
@@ -245,7 +280,7 @@ async function openDailyReview(run = false) {
   }).format(new Date(review.capturedAt)) : '';
   write('p', stamp ? `${date} · 截至 ${stamp}` : date).className = 'review-date';
   // 纪要式整理（按主题分点）走新的排法；以前存下的整理仍按原来的样子显示。
-  if (structure.topics?.length) renderMinutes({ review, structure, write, dialog });
+  if (structure.topics?.length) renderMinutes({ review, structure, write, dialog, date });
   else {
     if (summary) write('p', summary).className = 'review-overview';
     const points = review.memoryPoints
@@ -263,6 +298,8 @@ async function openDailyReview(run = false) {
       for (const text of values) write('li', text, list);
     };
     listInto('还挂着的', structure.todos, 'review-todos');
+    const todos = threads.querySelector('.review-todos');
+    if (todos) carryMenu(todos, structure.todos, date);
     listInto('定下来的', points, 'review-decisions');
     listInto('想记住的', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
     if (!threads.childElementCount) threads.remove();
@@ -642,7 +679,7 @@ function iconButton(name, label, run, className = '') {
   return button;
 }
 function closeMenus(except = null) {
-  for (const node of document.querySelectorAll('.note.menu-open')) if (node !== except) node.classList.remove('menu-open');
+  for (const node of document.querySelectorAll('.note.menu-open, .review-open.menu-open, .review-todos.menu-open')) if (node !== except) node.classList.remove('menu-open');
 }
 /** 「⋯」里能做的事：只在点开后出现，输入时什么都不冒出来。桌面贴里没有撕掉。 */
 function menuEntries(item) {
@@ -1253,7 +1290,6 @@ function render(next) {
     if (live.has(id)) continue;
     commitTorn(id, false);
     formalEditors.get(id)?.instance.dispose();
-    formalEditors.get(id)?.resizeObserver.disconnect();
     formalEditors.delete(id);
     node.remove();
     nodes.delete(id);
@@ -1466,7 +1502,7 @@ function showDrinkTime(bottle) {
   bottle.append(tag);
   setTimeout(() => tag.remove(), 2600);
 }
-async function addNote(point) {
+async function addNote(point, body = '') {
   if (!state || (town && !state.editable)) return;
   try {
     const count = state.items.filter(item => item.day === state.today).length;
@@ -1478,9 +1514,12 @@ async function addNote(point) {
     if (seed && point?.width) Object.assign(seed, { width: point.width, height: point.height });
     const item = await api.add(seed || { x: viewport.scrollLeft + 55 + count % 4 * 36, y: viewport.scrollTop + 48 + count % 4 * 30 });
     if (!item) return;
+    // 带着字建的贴（整理卡「带到今天」）：先写进去再画出来、再聚焦，编辑器一出来就是这些字。
+    if (body) api.patch({ id: item.id, body });
     render(await api.get());
     if (town) nodes.get(item.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     focusEditor(item.id);
+    return item;
   } catch (error) { announce(error.message); }
 }
 document.getElementById('hide').onclick = () => api.hide();
