@@ -9,8 +9,10 @@ import { parseBody, serializeBody } from './note-body.js';
  * @param {HTMLElement} opts.menu  行级右键菜单
  * @param {() => boolean} opts.editable
  * @param {(body: string) => void} opts.save 有变化时提交完整 v2 正文
+ * @param {() => boolean} [opts.canStar] 字不能改的时候（过去的日子）还能不能打星
+ * @param {(body: string) => void} [opts.saveStars] 只改了星的正文（过去的日子用这一条路记）
  */
-export function createNoteEditor({ draft, menu, initialBody, initialVersion, editable, save, onStatus, relayoutGaps }) {
+export function createNoteEditor({ draft, menu, initialBody, initialVersion, editable, save, onStatus, relayoutGaps, canStar, saveStars }) {
   let images = [];
   let applying = false;
   let composing = false;
@@ -29,6 +31,9 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
       schedule: () => commit(),
       // 记一个撤销的断点：先把眼前的改动记成一步，下一次改动单独成一步（行首写法、收起要点用）。
       boundary: () => { commit(); lastEditAt = -Infinity; },
+      // 过去的日子：字不能改，只能打星 / 取消星。
+      starOnly: () => !editable() && !!canStar?.(),
+      starsChanged: () => commitStars(),
     },
     photos: { relayoutGaps },
     setStatus: (text) => onStatus?.(text),
@@ -56,6 +61,30 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     currentBody = next;
     currentVersion = 2;
     send(next);
+  }
+
+  /** 屏幕上哪几行打了星（行号和正文的行一一对应，末尾留的空白行不算）。 */
+  function starLines() {
+    return [...draft.querySelectorAll('p[data-line]:not([data-line="tail"])')]
+      .map((p, i) => (p.querySelector(':scope > .marker--star') ? i : -1)).filter((i) => i >= 0);
+  }
+
+  /** 过去的日子：只把星换进原来的正文，字、格式、图片一个都不动；不进撤销。 */
+  function commitStars() {
+    if (editable() || !canStar?.() || composing) return;
+    const doc = parseBody(currentBody, currentVersion);
+    const marks = { ...doc.marks };
+    delete marks.star;
+    delete marks.starNote;
+    const star = starLines();
+    if (star.length) marks.star = star;
+    if (write.noteStarred()) marks.starNote = true;
+    const next = serializeBody(doc.text, marks, doc.images);
+    if (next === currentBody) return;
+    currentBody = next;
+    currentVersion = 2;
+    awaitingEcho = true;
+    saveStars?.(next);
   }
 
   function apply(body, formatVersion = 2) {
@@ -126,6 +155,23 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     get images() { return images; },
     get body() { return currentBody; },
     hideMenu: () => write.hideMenu(),
+    /** 整张打了星没有。 */
+    get starNote() { return write.noteStarred(); },
+    /** 整张打星 / 取消星：今天照常记一步（能撤销）；过去的日子只记星。 */
+    setStarNote(on) {
+      if (composing || write.noteStarred() === !!on) return false;
+      if (editable()) {
+        write.setNoteStar(on);
+        lastEditAt = -Infinity;
+        commit();
+        lastEditAt = -Infinity;
+        return true;
+      }
+      if (!canStar?.()) return false;
+      write.setNoteStar(on);
+      commitStars();
+      return true;
+    },
     /** 勾选项的要点：有几行能收、几行收着。 */
     folds: () => write.foldInfo(),
     /** 整张一起收起（true）或摊开（false）；看过去的一天只改眼前的样子，不记。 */

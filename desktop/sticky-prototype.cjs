@@ -446,6 +446,15 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!Object.keys(next).length) return;
     store.patch(item.id, next, win !== board);
   });
+  // 过去的日子补星：小镇在看哪天，那天的贴就能补星（字不能改，存储层会查）。桌面贴是今天的，走 patch。
+  ipcMain.on('sticky-m1:stars', (event, data) => {
+    const win = ownWindow(event);
+    if (win !== board || !data || typeof data.body !== 'string') return;
+    const state = snapshot(win);
+    const item = state.items.find(row => row.id === data.id && row.kind === 'note');
+    if (!item || !state.accountEditable || item.formatVersion === 1 && DRINK_COLORS.includes(item.color)) return;
+    store.stars?.(item.id, data.body);
+  });
   // 一键复制：页面把整张贴的纯文本交过来，主进程写进系统剪贴板。
   ipcMain.on('sticky-m1:copy-text', (event, text) => {
     if (!ownWindow(event) || typeof text !== 'string' || text.length > 200_000) return;

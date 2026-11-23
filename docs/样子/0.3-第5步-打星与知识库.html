@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0.3-第5步 样子</title>
+<link rel="stylesheet" href="../../assets/looseleaf/theme.css">
+<style>
+  /* 0.3-第 5 步：只画、不接功能。每样两三个样子，挑定后写进原则和代码。 */
+  /* 纸纹写在 CSS 变量里，相对路径按这一页算，所以这里改成从这一页找过去。 */
+  :root { --ll-paper-grain: url("../../assets/looseleaf/paper-grain.svg"); --ll-note-fiber: url("../../assets/looseleaf/note-fiber.svg"); }
+  body[data-looseleaf="board"].samples { margin: 0; padding: 26px 30px 60px; background: var(--ll-paper) var(--ll-paper-grain); }
+  h1 { margin: 0 0 4px; font: 400 26px var(--ll-ui-font); letter-spacing: .04em; }
+  .lead { margin: 0 0 24px; font: 14px/1.7 var(--ll-reading-font); color: var(--ll-pencil-text); max-width: 760px; }
+  section.group { margin: 0 0 34px; }
+  h2 { display: inline-block; margin: 0 0 14px; padding: 4px 18px 4px 10px; font: 400 17px var(--ll-ui-font);
+    --tape: #9db9dc; color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+    background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent); clip-path: var(--tape-ends); transform: rotate(-1deg); }
+  .group:nth-of-type(2n) h2 { --tape: #9cc5a1; transform: rotate(.8deg); }
+  .group:nth-of-type(3n) h2 { --tape: #f2a98f; }
+  .row { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+  .opt { display: flex; flex-direction: column; gap: 10px; }
+  .opt > b { font: 400 15px var(--ll-ui-font); color: var(--ll-ink-soft); }
+  .opt > small { max-width: 300px; font: 13px/1.6 var(--ll-reading-font); color: var(--ll-pencil-text); }
+  .pick { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 3px; background: #fff0ad; font-size: 12px; }
+
+  /* 便利贴（和小镇里的一样的纸） */
+  .paper { position: relative; width: 290px; min-height: 150px; padding: 26px 18px 16px; border-radius: 3px 3px 8px 3px;
+    background: var(--ll-note-fiber) 0 0 / 240px, var(--paper, #fff0ad); background-blend-mode: multiply;
+    box-shadow: 0 5px 12px #54463216, 0 1px 2px #54463210; font: 15px/1.9 var(--ll-reading-font); color: var(--ll-ink); }
+  .paper p { margin: 0; display: flex; align-items: center; gap: 4px; }
+  .paper p.sub { padding-left: 2.2em; color: var(--ll-ink-soft); }
+  .box { width: 16px; height: 16px; flex: none; background: url("../../assets/looseleaf/checkbox.svg") center / contain no-repeat; }
+  .dot { width: 8px; height: 8px; flex: none; margin: 0 4px 0 2px; background: url("../../assets/looseleaf/hand-dot.svg") center / contain no-repeat; }
+  .star { width: 17px; height: 17px; flex: none; margin-left: -21px; margin-right: 4px; overflow: visible; }
+  .paper .lead-in { padding-left: 21px; }
+
+  /* 图标放大看 */
+  .icons { display: flex; gap: 26px; align-items: flex-end; }
+  .icons figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font: 12px var(--ll-ui-font); color: var(--ll-pencil-text); }
+  .icons svg { overflow: visible; }
+
+  /* 知识库窗口 */
+  .win { position: relative; width: 560px; height: 380px; border-radius: 6px; overflow: hidden; background: var(--ll-paper) var(--ll-paper-grain);
+    box-shadow: 0 18px 40px rgb(84 70 50 / .18), 0 1px 2px rgb(84 70 50 / .2); font-family: var(--ll-reading-font); color: var(--ll-ink); }
+  .win .titlebar { height: 30px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 0 12px; font: 13px var(--ll-ui-font); color: var(--ll-pencil-text); }
+  .tape { display: inline-block; padding: 3px 14px 3px 9px; font: 14px var(--ll-ui-font); letter-spacing: .04em; white-space: nowrap;
+    --tape: #f3cf6b; color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+    background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent); clip-path: var(--tape-ends); }
+  .tape small { margin-left: 5px; font-size: 11px; opacity: .7; }
+  .tape.t2 { --tape: #9cc5a1; } .tape.t3 { --tape: #d7a6c9; } .tape.t4 { --tape: #9db9dc; } .tape.t5 { --tape: #e3dccd; }
+  .tape.on { transform: translateX(6px) rotate(-1.5deg); filter: saturate(1.25); }
+  .summary { margin: 0 0 12px; padding: 10px 14px; border-radius: 3px 4px 6px 2px; font-size: 14px; line-height: 1.7;
+    background: var(--ll-note-fiber) 0 0 / 240px, #fff0ad; background-blend-mode: multiply; box-shadow: var(--ll-note-rest-shadow); transform: rotate(-.4deg); }
+  .summary h3 { margin: 0 0 2px; font: 400 13px var(--ll-ui-font); color: var(--ll-pencil-text); display: flex; justify-content: space-between; }
+  .items { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  .items li { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; align-items: baseline; padding: 6px 2px; border-bottom: 1.2px dashed rgb(var(--ll-shade, 84 70 50) / .22); }
+  .items time { font: 12px var(--ll-ui-font); color: var(--ll-pencil-text); }
+  .items .orig { line-height: 1; }
+  .now { --tape: #f2a98f; font-size: 12px; padding: 2px 12px 2px 8px; }
+</style>
+</head>
+<body data-looseleaf="board" class="samples">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- 手画五角星：线条略歪 -->
+    <path id="starPath" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/>
+    <filter id="crayon" x="-20%" y="-20%" width="140%" height="140%">
+      <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="4"/>
+      <feDisplacementMap in="SourceGraphic" scale="1.8"/>
+    </filter>
+    <linearGradient id="foil" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbe8a2"/><stop offset=".45" stop-color="#e8b94a"/><stop offset=".7" stop-color="#f6da7c"/><stop offset="1" stop-color="#c9952f"/>
+    </linearGradient>
+    <!-- 行星 A：描边黄星 -->
+    <g id="lineA"><use href="#starPath" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round" transform="rotate(-8 12 12)"/></g>
+    <!-- 行星 B：蜡笔涂的星 -->
+    <g id="lineB"><use href="#starPath" fill="#f2b23f" filter="url(#crayon)" transform="rotate(6 12 12)"/>
+      <path d="M9.6 10.2 12 9.4 14 11" fill="none" stroke="#fff6d8" stroke-width="1.1" stroke-linecap="round" opacity=".8"/></g>
+    <!-- 行星 A2：A 的描边，填色是蜡笔涂的（用户 11-23 偏爱蜡笔） -->
+    <g id="lineA2" transform="rotate(-8 12 12)">
+      <use href="#starPath" fill="#f2b23f" filter="url(#crayon)" transform="translate(12 12) scale(.9) translate(-12 -12.2)"/>
+      <path d="M9.4 10.6 11.9 9.6 14.2 11.2M10.6 14.2l2.6-.4" fill="none" stroke="#fff3cf" stroke-width="1" stroke-linecap="round" opacity=".85"/>
+      <use href="#starPath" fill="none" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round"/></g>
+    <!-- 行星 C：一枚圆形小贴纸，上面一颗星 -->
+    <g id="lineC"><circle cx="12" cy="12" r="10.4" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.2"/>
+      <use href="#starPath" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.1" stroke-linejoin="round" transform="translate(12 12) scale(.62) translate(-12 -12.4)"/></g>
+    <!-- 邮戳甲：三道波浪注销线 + 小圆 -->
+    <g id="pmA" fill="none" stroke="#2c4f9e" stroke-width="1.3" stroke-linecap="round" opacity=".78">
+      <circle cx="9" cy="12" r="6.2"/><path d="M15.5 8.6q2.2-1.6 4.4 0t4.4 0M15.5 12q2.2-1.6 4.4 0t4.4 0M15.5 15.4q2.2-1.6 4.4 0t4.4 0"/></g>
+    <!-- 邮戳乙：双圈日戳，中间一个「到」 -->
+    <g id="pmB" opacity=".8"><circle cx="12" cy="12" r="10" fill="none" stroke="#2c4f9e" stroke-width="1.4"/>
+      <circle cx="12" cy="12" r="7.4" fill="none" stroke="#2c4f9e" stroke-width=".9" stroke-dasharray="1.6 1.4"/>
+      <text x="12" y="15.4" text-anchor="middle" font-size="9.5" fill="#2c4f9e" font-family="LXGW WenKai Lite, Microsoft YaHei">到</text></g>
+    <!-- 放大镜 -->
+    <g id="magA" fill="none" stroke="#6f5a43" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="10" cy="9.8" r="6.3" fill="#e4f1f6"/><path d="M6.8 7.6q1.4-2 3.6-2.3" stroke="#fff" stroke-width="1.3"/>
+      <path d="m14.6 14.4 5.6 5.8" stroke-width="3.2"/><path d="m14.6 14.4 5.6 5.8" stroke="#f6e7cf" stroke-width="1.2"/></g>
+    <g id="magB"><use href="#magA"/><use href="#starPath" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.8" stroke-linejoin="round" transform="translate(10 9.8) scale(.34) translate(-12 -12.4)"/></g>
+    <g id="magC"><path d="M3.6 4.4 15.4 3.8 16.2 19.6 4.2 20.2Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round" transform="rotate(-6 10 12)"/>
+      <path d="M6.2 8.6h6.4M6.4 11.2h5.2M6.5 13.8h6" stroke="#8e887f" stroke-width="1" stroke-linecap="round" transform="rotate(-6 10 12)"/>
+      <g transform="translate(5 4) scale(.8)"><use href="#magA"/></g></g>
+    <g id="icRedo" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4">
+      <path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z" fill="#fbf8f1" stroke="#6f5a43"/><path d="M6.8 8.4h4.8M7 11.2h3.8" fill="none" stroke="#8e887f"/>
+      <path d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19M17.2 10.9 19.4 9.4 20.8 11.8" fill="none" stroke="#c2412d"/></g>
+    <g id="icCopy" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4">
+      <path d="M4.4 3.8 14.8 3.4 15.2 15.8 4.8 16.2Z" fill="#f6e7cf" stroke="#6f5a43"/><path d="M8.6 7.6 19.4 7.2 19.8 20.4 9 20.8Z" fill="#fbf8f1" stroke="#6f5a43"/>
+      <path d="M11.4 11.4h5.4M11.6 14.2h4.6M11.6 17h3.4" fill="none" stroke="#8e887f"/></g>
+    <g id="icOrig" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4">
+      <path d="M8.4 4.2 19.4 3.8 19.8 19.6 8.8 20Z" fill="#fbf8f1" stroke="#6f5a43"/><path d="M11.4 8.2h5.6M11.6 11h4.6M11.6 13.8h5" fill="none" stroke="#8e887f"/>
+      <path d="M2.8 15.8h8.4M5.8 12.8l-3 3 3 3" fill="none" stroke="#c2412d"/></g>
+  </defs>
+</svg>
+
+<h1>0.3-第 5 步 · 打星与知识库的样子</h1>
+<p class="lead">只是画出来挑，什么都还不能点。每样两三个样子；挑哪个告诉我编号就好（比如「行星 A、贴纸 B、邮戳甲、放大镜 B、窗口 A」），也可以说「A 但颜色淡一点」。挑定的写进《美术表达与交互设计原则》第 2 节。</p>
+
+<!-- 一、行星 -->
+<section class="group">
+  <h2>一、一行的星（格式纸条里「打星」）</h2>
+  <div class="row">
+    <div class="opt"><b>A · 描边黄星</b>
+      <div class="paper">
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineA"/></svg><span class="box"></span>日记项目结论形成方案</p>
+        <p class="sub"><span class="dot"></span>只做打星一件事，别的交给熊</p>
+        <p class="lead-in"><span class="box"></span>锻造与挖矿项目审核</p>
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineA"/></svg>标签由熊打，人后管</p>
+      </div>
+      <small>和小熊头同一套笔法：深棕描边、黄色填。最「图标」，一眼就认得。</small></div>
+    <div class="opt"><b>B · 蜡笔涂的星</b>
+      <div class="paper">
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineB"/></svg><span class="box"></span>日记项目结论形成方案</p>
+        <p class="sub"><span class="dot"></span>只做打星一件事，别的交给熊</p>
+        <p class="lead-in"><span class="box"></span>锻造与挖矿项目审核</p>
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineB"/></svg>标签由熊打，人后管</p>
+      </div>
+      <small>没有描边，像拿蜡笔点了一下，和标题的蜡笔涂色是一家。更「手写」，存在感低一点。</small></div>
+    <div class="opt"><b>A2 · 描边 + 蜡笔填色<span class="pick">用户 11-23 选</span></b>
+      <div class="paper">
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineA2"/></svg><span class="box"></span>日记项目结论形成方案</p>
+        <p class="sub"><span class="dot"></span>只做打星一件事，别的交给熊</p>
+        <p class="lead-in"><span class="box"></span>锻造与挖矿项目审核</p>
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineA2"/><g transform="translate(1 3) scale(.95)"><use href="#pmA"/></g></svg>标签由熊打，人后管</p>
+      </div>
+      <div class="icons"><figure><svg viewBox="0 0 24 24" width="54" height="54"><use href="#lineA2"/></svg>放大看</figure><figure><svg viewBox="0 0 24 24" width="54" height="54"><use href="#lineA2"/><g transform="translate(1 3) scale(.95)"><use href="#pmA"/></g></svg>寄到了</figure></div>
+      <small>用户选 A、又说可能更喜欢蜡笔：保留 A 的深棕描边，一眼认得是星；里面换成蜡笔涂的黄，边缘毛、有几处没涂满。</small></div>
+    <div class="opt"><b>C · 圆形小贴纸</b>
+      <div class="paper">
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineC"/></svg><span class="box"></span>日记项目结论形成方案</p>
+        <p class="sub"><span class="dot"></span>只做打星一件事，别的交给熊</p>
+        <p class="lead-in"><span class="box"></span>锻造与挖矿项目审核</p>
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineC"/></svg>标签由熊打，人后管</p>
+      </div>
+      <small>一枚小圆贴纸贴在行首，和整张贴的星星贴纸成一套；行里看着稍重。</small></div>
+  </div>
+</section>
+
+<!-- 二、整张星贴纸 -->
+<section class="group">
+  <h2>二、整张的星（「⋯」里「打星」）</h2>
+  <div class="row">
+    <div class="opt"><b>A · 白边星星贴纸<span class="pick">用户选</span></b>
+      <div class="paper" style="--paper:#cfe6f4">
+        <svg viewBox="0 0 24 24" style="position:absolute;right:-12px;top:-14px;width:40px;height:40px;transform:rotate(12deg);filter:drop-shadow(0 2px 2px #54463233);overflow:visible">
+          <use href="#starPath" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.4" stroke-linejoin="round"/>
+          <use href="#starPath" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/></svg>
+        <p>将注意力集中于几个关键的差异化元素，是更可能实现目标的方法。</p>
+      </div>
+      <small>右上角一颗白边贴纸，一半压出纸外，像小学的奖励贴纸。</small></div>
+    <div class="opt"><b>B · 一段印着星的胶带</b>
+      <div class="paper" style="--paper:#cfe6f4">
+        <span class="tape" style="position:absolute;right:-14px;top:6px;transform:rotate(38deg);--tape:#f3cf6b;padding:3px 16px">
+          <svg viewBox="0 0 24 24" width="14" height="14" style="vertical-align:-2px"><use href="#starPath" fill="#fff6d8" stroke="#a5813a" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          <svg viewBox="0 0 24 24" width="14" height="14" style="vertical-align:-2px"><use href="#starPath" fill="#fff6d8" stroke="#a5813a" stroke-width="1.4" stroke-linejoin="round"/></svg></span>
+        <p>将注意力集中于几个关键的差异化元素，是更可能实现目标的方法。</p>
+      </div>
+      <small>斜贴在角上的一段黄胶带，上面印小星。和画板胶带、贴里的胶带一个材料。</small></div>
+    <div class="opt"><b>C · 金色锡纸星</b>
+      <div class="paper" style="--paper:#cfe6f4">
+        <svg viewBox="0 0 24 24" style="position:absolute;right:-12px;top:-14px;width:40px;height:40px;transform:rotate(-10deg);filter:drop-shadow(0 2px 2px #54463233);overflow:visible">
+          <use href="#starPath" fill="url(#foil)" stroke="#a5813a" stroke-width="1" stroke-linejoin="round"/>
+          <path d="M9.5 9.4 12 5.6M7.2 11.6l3.4.2" stroke="#fffbe6" stroke-width="1.2" stroke-linecap="round"/></svg>
+        <p>将注意力集中于几个关键的差异化元素，是更可能实现目标的方法。</p>
+      </div>
+      <small>闪一点的锡纸金星，带一道高光。最显眼，但和整套米色手绘比偏亮。</small></div>
+  </div>
+</section>
+
+<!-- 三、寄到了 -->
+<section class="group">
+  <h2>三、寄到了（原来的星上盖一个小邮戳）</h2>
+  <div class="row">
+    <div class="opt"><b>甲 · 波浪注销线<span class="pick">用户选</span></b>
+      <div class="paper">
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineA"/><g transform="translate(1 3) scale(.95)"><use href="#pmA"/></g></svg>标签由熊打，人后管</p>
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineA"/></svg>汇总只读，可以复制<span style="margin-left:8px;font:11px var(--ll-ui-font);color:var(--ll-pencil-text)">← 还没寄</span></p>
+        <svg viewBox="0 0 24 24" style="position:absolute;right:-12px;top:-14px;width:40px;height:40px;transform:rotate(12deg);filter:drop-shadow(0 2px 2px #54463233);overflow:visible">
+          <use href="#starPath" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.4" stroke-linejoin="round"/>
+          <use href="#starPath" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/>
+          <g transform="translate(7 8) scale(.6)"><use href="#pmA"/></g></svg>
+      </div>
+      <div class="icons"><figure><svg viewBox="0 0 24 24" width="54" height="54"><use href="#lineA"/><g transform="translate(1 3) scale(.95)"><use href="#pmA"/></g></svg>行星放大看</figure>
+        <figure><svg viewBox="0 0 24 24" width="54" height="54"><use href="#starPath" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/><g transform="translate(7 8) scale(.6)"><use href="#pmA"/></g></svg>贴纸放大看</figure></div>
+      <small>信封上盖过邮戳的那几道波浪线，蓝墨水、有点透。一看就是「寄走了」。</small></div>
+    <div class="opt"><b>乙 · 圆形日戳「到」</b>
+      <div class="paper">
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineA"/><g transform="translate(4 4) scale(.85)"><use href="#pmB"/></g></svg>标签由熊打，人后管</p>
+        <p class="lead-in"><svg class="star" viewBox="0 0 24 24"><use href="#lineA"/></svg>汇总只读，可以复制<span style="margin-left:8px;font:11px var(--ll-ui-font);color:var(--ll-pencil-text)">← 还没寄</span></p>
+        <svg viewBox="0 0 24 24" style="position:absolute;right:-12px;top:-14px;width:40px;height:40px;transform:rotate(12deg);filter:drop-shadow(0 2px 2px #54463233);overflow:visible">
+          <use href="#starPath" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.4" stroke-linejoin="round"/>
+          <use href="#starPath" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/>
+          <g transform="translate(9 9) scale(.62)"><use href="#pmB"/></g></svg>
+      </div>
+      <div class="icons"><figure><svg viewBox="0 0 24 24" width="54" height="54"><use href="#lineA"/><g transform="translate(4 4) scale(.85)"><use href="#pmB"/></g></svg>行星放大看</figure>
+        <figure><svg viewBox="0 0 24 24" width="54" height="54"><use href="#starPath" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/><g transform="translate(9 9) scale(.62)"><use href="#pmB"/></g></svg>贴纸放大看</figure></div>
+      <small>一枚小圆戳，中间写「到」。行星上太小看不清字，整张贴纸上看得清。</small></div>
+  </div>
+</section>
+
+<!-- 四、放大镜 -->
+<section class="group">
+  <h2>四、抽屉里的放大镜（拖出来就是知识库）</h2>
+  <div class="row">
+    <div class="opt"><b>A · 一把放大镜</b>
+      <div class="icons"><figure><svg viewBox="0 0 24 24" width="21" height="21"><use href="#magA"/></svg>原大</figure><figure><svg viewBox="0 0 24 24" width="72" height="72"><use href="#magA"/></svg>放大看</figure></div>
+      <small>最直白。浅蓝镜片一道白高光，手柄缠一圈米色。</small></div>
+    <div class="opt"><b>B · 镜片里一颗星<span class="pick">用户选：一定要有星，帮人记住</span></b>
+      <div class="icons"><figure><svg viewBox="0 0 24 24" width="21" height="21"><use href="#magB"/></svg>原大</figure><figure><svg viewBox="0 0 24 24" width="72" height="72"><use href="#magB"/></svg>放大看</figure></div>
+      <small>镜片里放大着一颗星：「打了星的都在这里」，和打星连起来。</small></div>
+    <div class="opt"><b>C · 压在一张纸上</b>
+      <div class="icons"><figure><svg viewBox="0 0 24 24" width="21" height="21"><use href="#magC"/></svg>原大</figure><figure><svg viewBox="0 0 24 24" width="72" height="72"><use href="#magC"/></svg>放大看</figure></div>
+      <small>放大镜压着一张写了字的纸，「翻资料」的意思；原大时略挤。</small></div>
+  </div>
+</section>
+
+<!-- 五、知识库窗口 -->
+<section class="group">
+  <h2>五、知识库窗口（普通窗口，按标签翻）</h2>
+  <p class="lead" style="margin-bottom:14px">三个窗口里同一套小东西：右上「现在就理」是一段胶带（和整理卡「帮我理一理」一样）；汇总右上是「再理一次」「复制」两个已有的手画图标；每条最右是新画的「原文」：一张纸，红箭头往回指。窗口右上的「— ×」只是占位，真做时用和小镇顶栏同一套图标。</p>
+  <div class="row">
+    <div class="opt"><b>A · 左边一列胶带，右边一页<span class="pick">用户选</span></b>
+      <div class="win">
+        <div class="titlebar"><span class="tape now">现在就理</span><span>—</span><span>×</span></div>
+        <div style="display:grid;grid-template-columns:132px 1fr;gap:12px;padding:4px 16px 0 12px">
+          <div style="display:flex;flex-direction:column;gap:9px;align-items:flex-start">
+            <span class="tape">输入统计<small>12</small></span>
+            <span class="tape t2 on">日记项目<small>8</small></span>
+            <span class="tape t3">读书<small>5</small></span>
+            <span class="tape t4">饮食<small>3</small></span>
+            <span class="tape t5">没贴标签<small>1</small></span>
+          </div>
+          <div>
+            <div class="summary"><h3><span>熊理的汇总</span><span style="display:flex;gap:6px"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icRedo"/></svg><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icCopy"/></svg></span></h3>想把随手记理成翻得回的知识：人只做打星一件事，熊来清理和归类；按标签翻，不做搜索框。</div>
+            <ul class="items">
+              <li><time>11-18</time><span>打星就是寄出去，不另设按钮。</span><span class="orig" title="回到原文"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icOrig"/></svg></span></li>
+              <li><time>11-19</time><span>标签由熊打、人后管；只差写法的由程序并。</span><span class="orig" title="回到原文"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icOrig"/></svg></span></li>
+              <li><time>11-20</time><span>汇总只读可复制，有新条目时后台重理。</span><span class="orig" title="回到原文"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icOrig"/></svg></span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <small>和对齐稿里写的一样。标签多了左边往下长，按条目多少排。</small></div>
+    <div class="opt"><b>B · 标签像索引贴，插在纸的上沿</b>
+      <div class="win">
+        <div class="titlebar"><span class="tape now">现在就理</span><span>—</span><span>×</span></div>
+        <div style="display:flex;gap:4px;padding:0 18px;align-items:flex-end;height:30px">
+          <span class="tape" style="clip-path:none;border-radius:5px 5px 0 0;padding-bottom:8px">输入统计<small>12</small></span>
+          <span class="tape t2" style="clip-path:none;border-radius:5px 5px 0 0;padding-bottom:14px">日记项目<small>8</small></span>
+          <span class="tape t3" style="clip-path:none;border-radius:5px 5px 0 0;padding-bottom:8px">读书<small>5</small></span>
+          <span class="tape t4" style="clip-path:none;border-radius:5px 5px 0 0;padding-bottom:8px">饮食<small>3</small></span>
+          <span class="tape t5" style="clip-path:none;border-radius:5px 5px 0 0;padding-bottom:8px">没贴标签<small>1</small></span>
+        </div>
+        <div style="margin:0 12px;padding:14px 16px;height:270px;background:#fbf8f1;border-radius:3px;box-shadow:0 1px 3px #54463222">
+          <div class="summary"><h3><span>熊理的汇总</span><span style="display:flex;gap:6px"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icRedo"/></svg><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icCopy"/></svg></span></h3>想把随手记理成翻得回的知识：人只做打星一件事，熊来清理和归类；按标签翻，不做搜索框。</div>
+          <ul class="items">
+            <li><time>11-18</time><span>打星就是寄出去，不另设按钮。</span><span class="orig" title="回到原文"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icOrig"/></svg></span></li>
+            <li><time>11-19</time><span>标签由熊打、人后管；只差写法的由程序并。</span><span class="orig" title="回到原文"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icOrig"/></svg></span></li>
+          </ul>
+        </div>
+      </div>
+      <small>像活页夹的彩色索引贴，选中的那一枚伸得高一点。页面最宽；标签多了要横着滚或折到第二排。</small></div>
+    <div class="opt"><b>C · 摊开的小册子</b>
+      <div class="win" style="background:#e9e2d3">
+        <div class="titlebar"><span class="tape now">现在就理</span><span>—</span><span>×</span></div>
+        <div style="display:grid;grid-template-columns:150px 1fr;margin:0 14px;height:326px;box-shadow:0 2px 6px #54463226">
+          <div style="background:#f6f1e5;padding:14px 12px;border-right:1.5px dashed #b6a78d;font:14px/2.1 var(--ll-reading-font)">
+            <div style="font:12px var(--ll-ui-font);color:var(--ll-pencil-text)">目录</div>
+            <div>输入统计 ········ 12</div><div style="color:var(--ll-ink-you)">日记项目 ········ 8</div><div>读书 ············ 5</div><div>饮食 ············ 3</div><div>没贴标签 ········ 1</div>
+          </div>
+          <div style="background:#fbf8f1;padding:14px 16px">
+            <div class="summary"><h3><span>熊理的汇总</span><span style="display:flex;gap:6px"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icRedo"/></svg><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icCopy"/></svg></span></h3>想把随手记理成翻得回的知识：人只做打星一件事，熊来清理和归类；按标签翻，不做搜索框。</div>
+            <ul class="items">
+              <li><time>11-18</time><span>打星就是寄出去，不另设按钮。</span><span class="orig" title="回到原文"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icOrig"/></svg></span></li>
+              <li><time>11-19</time><span>标签由熊打、人后管。</span><span class="orig" title="回到原文"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px"><use href="#icOrig"/></svg></span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <small>左页手写目录、右页内容，像一本自己的小本子。标签不是胶带，拖一个到另一个上合并时手感弱一些。</small></div>
+  </div>
+</section>
+</body>
+</html>

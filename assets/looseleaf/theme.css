@@ -99,6 +99,7 @@ body[data-looseleaf] .line-menu button.is-active .slip-label {
 .line-menu button:is(:hover, .is-active) .slip-sample { transform: translateY(-1px) rotate(-6deg) scale(1.1); }
 .line-menu button:active .slip-sample { transform: scale(.92); }
 .line-menu [data-act="check"] .slip-sample { background: url("./checkbox-checked.svg") 5px 50% / 17px 17px no-repeat; }
+.line-menu [data-act="star"] .slip-sample { background: url("./star-line.svg") 4px 50% / 18px 18px no-repeat; }
 .line-menu [data-act="ol"] .slip-sample::before {
   content: "1.";
   position: absolute;
@@ -181,6 +182,27 @@ body[data-looseleaf] .line-menu button.is-active .slip-label {
 }
 [data-looseleaf="board"] .note .draft p.foldable.fold-hot::after { opacity: 1; transform: translateY(-1px) rotate(-8deg) scale(1.15); }
 [data-looseleaf="board"] .note .draft p.tucked { display: none; }
+/* 打星（0.3）：一行的星画在行首外面的空白里，不占字的位置，缩进的行也在同一列。 */
+[data-looseleaf="board"] .note .draft p:has(> .marker--star) { position: relative; }
+[data-looseleaf="board"] .note .draft .marker--star {
+  position: absolute; left: -19px; top: .42em; width: 16px; height: 16px; pointer-events: none;
+  background: url("./star-line.svg") center / contain no-repeat;
+}
+[data-looseleaf="board"] .note .draft p[data-head="1"] > .marker--star { top: .55em; }
+/* 整张的星：左上角一枚白边星星贴纸，一半压出纸外。放左边：和一行的星同一边，从左往右读；也不挤右上角的「⋯」（用户 11-23）。 */
+[data-looseleaf="board"] .note .note-star {
+  position: absolute; left: -16px; top: -17px; z-index: 6; width: 36px; height: 36px; display: none; pointer-events: none;
+  background: url("./star-sticker.svg") center / contain no-repeat; transform: rotate(-12deg);
+  filter: drop-shadow(0 2px 2px rgb(84 70 50 / .22));
+}
+[data-looseleaf="board"] .note.is-starred .note-star { display: block; }
+/* 桌面贴窗口四周只留了一圈影子的空，贴纸往里收一点，不被窗口裁掉。 */
+[data-looseleaf="board"].floating .note .note-star { left: -11px; top: -11px; width: 30px; height: 30px; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-looseleaf="board"] .note.is-starred.star-fresh .note-star { animation: star-stick .42s cubic-bezier(.3, 1.4, .5, 1); }
+  [data-looseleaf="board"] .note .draft .marker--star.is-fresh { animation: star-stick .36s cubic-bezier(.3, 1.4, .5, 1); }
+}
+@keyframes star-stick { 0% { opacity: 0; scale: 1.6; rotate: -20deg; } 60% { opacity: 1; } 100% { scale: 1; rotate: 0deg; } }
 [data-looseleaf="board"] .fold-strip .draft p.foldable::after { content: none; }
 @media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] .note .draft p.foldable::after { transition: none; } }
 

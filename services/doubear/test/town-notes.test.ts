@@ -150,6 +150,19 @@ test('收起要点：marks.fold 是可选的行号列表，越界、重复、不
   assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, other: [] }), 2), null, '别的字段仍不收');
 });
 
+test('打星：marks.star 是行号列表，marks.starNote 只能是 true；和收起要点同一种规矩', () => {
+  const text = '☐ 第一件\n　　○ 要点\n普通一行';
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, star: [0, 2] }), 2), '一行的星');
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, starNote: true }), 2), '整张的星');
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, fold: [0], star: [2], starNote: true }), 2), '和收起要点一起');
+  for (const star of [[3], [-1], [1, 1], [0.5], '0', { 0: true }]) {
+    assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, star }), 2), null, JSON.stringify(star));
+  }
+  for (const starNote of [false, 1, 'true', {}]) {
+    assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, starNote }), 2), null, JSON.stringify(starNote));
+  }
+});
+
 test('喝水一排：专门的颜色存得住，总结按 200ml 一瓶算', async () => {
   assert.equal(waterLine(''), '');
   assert.equal(waterLine('09:10\n10:32\n11:05'), '喝水 0.6L（3 瓶）');

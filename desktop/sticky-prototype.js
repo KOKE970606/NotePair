@@ -521,6 +521,8 @@ const ICONS = {
   frame: '<path d="M5.4 3.6 18.6 3.4 19 20.4 5 20.6Z"/><path class="shade" d="M7.6 5.8 16.4 5.6 16.6 15.2 7.6 15.4Z"/><path class="tape" d="M9.2 2.4 15 2.2 15 4.8 9.2 5Z"/>',
   rotate: '<path class="line" d="M18.6 13.4A7 7 0 1 1 15.8 6.6"/><path class="red" d="M13.4 4.4 16.4 6.4 14.4 9.4"/>',
   // 复制：后面一张浅色的纸，前面一张带字的，像复写纸揭下来一张。
+  star: '<path class="gold" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/>',
+  unstar: '<path class="gold" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/><path class="red" d="M4.2 19.6 19.8 4.6"/>',
   copy: '<path class="shade" d="M4.4 3.8 14.8 3.4 15.2 15.8 4.8 16.2Z"/><path d="M8.6 7.6 19.4 7.2 19.8 20.4 9 20.8Z"/><path class="line" d="M11.4 11.4h5.4M11.6 14.2h4.6M11.6 17h3.4"/>',
   // 只看清单：一张纸下半截折到后面，红箭头往上收。
   tuck: '<path d="M4.4 3.8 19.6 3.4 19.9 12 4.6 12.4Z"/><path class="line" d="M7 6.8h9M7 9.4h6.2"/><path class="shade" d="M4.6 12.4 19.9 12 18.8 15.2 5.6 15.6Z"/><path class="red" d="M12.2 21.2V17.6M10 19.4l2.2-2.2 2.2 2.2"/>',
@@ -543,6 +545,20 @@ function iconButton(name, label, run, className = '') {
 function closeMenus(except = null) {
   for (const node of document.querySelectorAll('.note.menu-open, .review-open.menu-open, .review-todos.menu-open')) if (node !== except) node.classList.remove('menu-open');
 }
+/** 整张打了星没有：看正文里的 marks.starNote。 */
+function starNoteOf(item) {
+  if (item?.kind !== 'note' || item.formatVersion !== 2 || typeof item.body !== 'string') return false;
+  try { return JSON.parse(item.body)?.marks?.starNote === true; } catch { return false; }
+}
+/** 「⋯」里的「打星 / 取消星」：整张的星。今天、桌面贴、过去的日子（补星）都有。 */
+function starEntry(item, entries) {
+  const instance = formalEditors.get(item.id)?.instance;
+  if (!instance) return;
+  const on = instance.starNote;
+  entries.push([on ? 'unstar' : 'star', on ? '取消星' : '打星', () => {
+    if (!instance.setStarNote(!on)) announce(isHistory() && !state?.accountEditable ? '登录以后才能补星' : '现在还不能打星');
+  }]);
+}
 /** 「⋯」里能做的事：只在点开后出现，输入时什么都不冒出来。桌面贴里没有撕掉。 */
 function menuEntries(item) {
   const entries = [];
@@ -555,6 +571,7 @@ function menuEntries(item) {
   if (isHistory()) {
     if (item.kind === 'note' && !tape) {
       foldEntry(item, entries);
+      if (state?.accountEditable) starEntry(item, entries);
       entries.push(['copy', '复制', () => copyNote(item.id)]);
       entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
     }
@@ -563,6 +580,7 @@ function menuEntries(item) {
   }
   if (item.kind === 'note' && !tape) {
     foldEntry(item, entries);
+    starEntry(item, entries);
     entries.push(['copy', '复制', () => copyNote(item.id)]);
   }
   if (item.kind === 'photo') {
@@ -675,6 +693,9 @@ async function mountFormalEditor(node, item, editor) {
     initialVersion: latest.formatVersion,
     editable: () => editor.contentEditable === 'true',
     save: (body) => api.patch({ id: item.id, body }),
+    // 过去的日子（月历本翻到的旧日子）：字不能改，只能补星；只记星，走另一条路。
+    canStar: () => !floatId && isHistory() && !!state?.accountEditable && !isDrink(item) && !isTape(item),
+    saveStars: (body) => api.stars({ id: item.id, body }),
     onStatus: (text) => announce(text),
     // 贴里不放图，文字不用给图让位。
     relayoutGaps: () => {},
@@ -715,7 +736,7 @@ function ensureLineMenu() {
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', '格式');
   // 一条文具样本：每项前面画出套上之后真正的样子，字只是旁边的小注。
-  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:马克笔', 'unhl:取消马克笔', 'tape:贴一条胶带', 'tapecolor:换个胶带色']
+  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:马克笔', 'unhl:取消马克笔', 'tape:贴一条胶带', 'tapecolor:换个胶带色', 'star:打星']
     .map((pair) => { const [act, text] = pair.split(':'); return `<button type="button" data-act="${act}" role="menuitem"><i class="slip-sample" aria-hidden="true"></i><span class="slip-label">${text}</span></button>`; })
     .join('');
   document.body.append(menu);
@@ -850,7 +871,8 @@ function createNode(item) {
     editor.setAttribute('role', 'textbox'); editor.setAttribute('aria-multiline', 'true'); editor.setAttribute('aria-label', '便利贴内容');
     const scroll = document.createElement('div'); scroll.className = 'note-scroll';
     scroll.append(editor);
-    node.append(scroll);
+    const sticker = document.createElement('span'); sticker.className = 'note-star'; sticker.setAttribute('aria-hidden', 'true');
+    node.append(scroll, sticker);
     void mountFormalEditor(node, item, editor);
   } else {
     node.classList.add('formal-photo');
@@ -1168,7 +1190,16 @@ function render(next) {
       node.style.left = `${fit.x}px`; node.style.top = `${item.y}px`; node.style.width = `${fit.width}px`; node.style.height = `${item.height}px`;
     }
     if (isDrink(item)) { renderDrink(item, node); continue; }
-    if (item.kind === 'note') syncFormalEntry(item);
+    if (item.kind === 'note') {
+      const starred = starNoteOf(item);
+      if (starred && !node.classList.contains('is-starred') && node.dataset.starSeen) {
+        node.classList.add('star-fresh');
+        setTimeout(() => node.classList.remove('star-fresh'), 500);
+      }
+      node.classList.toggle('is-starred', starred);
+      node.dataset.starSeen = '1';
+      syncFormalEntry(item);
+    }
     else { renderPhoto(item, node); continue; }
     for (const dot of node.querySelectorAll('.swatch')) dot.setAttribute('aria-pressed', String(dot.dataset.color === item.color));
   }

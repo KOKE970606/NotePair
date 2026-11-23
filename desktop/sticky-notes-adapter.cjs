@@ -344,6 +344,11 @@ function createStickyNotesAdapter({ notes }) {
     monthSummary: month => notes.monthSummary(month),
     drinkYear: year => notes.drinkYear?.(year) ?? null,
     hiddenDrinks: next => notes.hiddenDrinks?.(next) ?? [],
+    // 过去的日子补星：只认「除了星什么都没变」的正文，存储层再查一遍。
+    stars: (id, body) => {
+      if (!NOTE_ID.test(String(id)) || typeof body !== 'string' || !latest.user || latest.needsLogin) return { ok: false };
+      return notes.editStars?.(id, body, 2) ?? { ok: false };
+    },
     keyYear: year => notes.keyYear?.(year) ?? null,
     async reuseHistory(id) {
       if (rejected.size) return { error: '还有未保存的内容，请先重试保存' };

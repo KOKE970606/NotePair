@@ -162,6 +162,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .ink .line, .ink .red { fill: none; }
 .ink .red { stroke: #c2412d; }
 .ink .shade { fill: #f6e7cf; }
+.ink .gold { fill: #f6cf5a; }
 .ink .tape { fill: #9cc5a1; stroke-width: 1; }
 .recycle .ink { fill: #f6e7cf; }
 .ink-button:hover .ink { transform: translateY(-1px) rotate(-8deg) scale(1.12); }

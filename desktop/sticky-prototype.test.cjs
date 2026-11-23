@@ -351,6 +351,24 @@ test('桌面贴拖缩放角：窗口跟着变，松手才写回大小；超出�
   assert.deepEqual({ width: floating.bounds.width, height: floating.bounds.height }, { width: 784, height: 204 });
 });
 
+test('补星的通道：只认小镇窗口、小镇在看的那天的贴、登录着的账号；桌面贴不走这条', async t => {
+  const h = setup(t); h.controller.show();
+  const board = h.windows[0];
+  const note = await h.add({ x: 60, y: 80 });
+  const calls = [];
+  h.store.stars = (id, body) => { calls.push([id, body]); return { ok: true }; };
+  h.store.state.accountEditable = true;
+  h.ipc.emit('sticky-m1:stars', h.event(board), { id: note.id, body: '{}' });
+  assert.deepEqual(calls, [[note.id, '{}']]);
+  h.ipc.emit('sticky-m1:stars', h.event(board), { id: 'note-not-here', body: '{}' });
+  h.ipc.emit('sticky-m1:stars', h.event(board), { id: note.id, body: 42 });
+  const floating = await pullNote(h);
+  h.ipc.emit('sticky-m1:stars', h.event(floating), { id: h.get(board).detached[0], body: '{}' });
+  h.store.state.accountEditable = false;
+  h.ipc.emit('sticky-m1:stars', h.event(board), { id: note.id, body: '{}' });
+  assert.equal(calls.length, 1);
+});
+
 test('「找记录」「来源」都去掉了：通道都不在；翻到原件那天的通道留给知识库的「原文」，只认小镇窗口', async t => {
   const h = setup(t); h.controller.show();
   const floating = await pullNote(h);

@@ -14,6 +14,8 @@ export function createWrite(app, signal) {
   const { draft, menu } = app.els;
   /** 行首「/」摊开的纸条：{ p } 是敲「/」的那一行；没开是 null。 */
   let slash = null;
+  /** 整张打了星（marks.starNote）。一行的星是行里的 .marker--star，跟着行走。 */
+  let noteStar = false;
 
   /* ---------------- 正文渲染 ---------------- */
 
@@ -139,6 +141,8 @@ export function createWrite(app, signal) {
 
     const hlByLine = (marks && marks.hl) || {};
     const folds = new Set(Array.isArray(marks?.fold) ? marks.fold : []);
+    const stars = new Set(Array.isArray(marks?.star) ? marks.star : []);
+    noteStar = marks?.starNote === true;
     draft.textContent = '';
 
     lines.forEach((raw, i) => {
@@ -155,6 +159,8 @@ export function createWrite(app, signal) {
       if (tape) p.dataset.tape = '1';
       if (tape && tint) p.dataset.tapeTint = String(tint);
       if (mark) p.dataset.mark = mark;
+      // 打了星的行：行首外面一颗星，画在左边空白里，不占字的位置。
+      if (stars.has(i)) p.append(makeMarker('star'));
       if (check !== null) p.append(makeMarker('check'));
       if (head) p.append(makeMarker('head'));
       if (mark === 'ul') {
@@ -204,6 +210,7 @@ export function createWrite(app, signal) {
     const lines = [];
     const hl = {};
     const fold = [];
+    const star = [];
     paras.forEach((p, i) => {
       let text = lineText(p);
       // 末行哨兵：完全空且没有标记就跳过（除非它是唯一一行）
@@ -228,6 +235,7 @@ export function createWrite(app, signal) {
       });
       if (ranges.length) hl[i] = ranges;
       if (p.dataset.fold === '1' && p.classList.contains('foldable')) fold.push(i);
+      if (p.querySelector(':scope > .marker--star')) star.push(i);
 
       const indent = Number(p.dataset.indent ?? 0);
       let prefix = INDENT.repeat(Math.max(0, indent));
@@ -237,8 +245,12 @@ export function createWrite(app, signal) {
       if (p.dataset.mark) prefix += markerTextFor(p) + ' ';
       lines.push(prefix + text);
     });
-    // 一处都没收的贴不写 fold，正文和以前一模一样。
-    return { text: lines.join('\n'), marks: fold.length ? { v: 1, hl, fold } : { v: 1, hl } };
+    // 一处都没收、没打星的贴不写这几样，正文和以前一模一样。
+    const marks = { v: 1, hl };
+    if (fold.length) marks.fold = fold;
+    if (star.length) marks.star = star;
+    if (noteStar) marks.starNote = true;
+    return { text: lines.join('\n'), marks };
   }
 
   /* ---------------- 纸页按键 ---------------- */
@@ -580,11 +592,13 @@ export function createWrite(app, signal) {
 
   // 右键：这一行能套的格式都在；马克笔管选中的字。
   draft.addEventListener('contextmenu', (e) => {
-    if (app.state.phase() !== 'working') return;
-    const p = e.target.closest('p[data-line]');
+    const working = app.state.phase() === 'working';
+    // 过去的日子：字不能改，右键只摊出「打星」一项（月历本里补星）。
+    if (!working && !app.state.starOnly?.()) return;
+    const p = e.target.closest('p[data-line]:not([data-line="tail"])');
     if (!p) return;
     e.preventDefault();
-    openMenuAt(p, e.clientX, e.clientY, 'context');
+    openMenuAt(p, e.clientX, e.clientY, working ? 'context' : 'star');
   });
 
   function setItem(act, label, on) {
@@ -610,10 +624,13 @@ export function createWrite(app, signal) {
     setItem('tape', p.dataset.tape === '1' ? '去掉胶带' : '贴一条胶带', p.dataset.tape === '1');
     setItem('hl', '马克笔', false);
     setItem('unhl', '取消马克笔', false);
+    const starred = !!p.querySelector(':scope > .marker--star');
+    setItem('star', starred ? '取消星' : '打星', starred);
     for (const btn of menu.querySelectorAll('button[data-act]')) {
       const act = btn.dataset.act;
-      // 行首没有选中的字，马克笔留在右键里；胶带色只给胶带行。
-      btn.hidden = (act === 'tapecolor' && p.dataset.tape !== '1') || (mode === 'slash' && (act === 'hl' || act === 'unhl'));
+      // 行首没有选中的字，马克笔留在右键里；胶带色只给胶带行；过去的日子只给打星。
+      btn.hidden = (act === 'tapecolor' && p.dataset.tape !== '1') || (mode === 'slash' && (act === 'hl' || act === 'unhl'))
+        || (mode === 'star' && act !== 'star');
     }
     if (mode === 'slash') filterSlash('');
     else menu.querySelectorAll('.is-active').forEach((b) => b.classList.remove('is-active'));
@@ -648,11 +665,20 @@ export function createWrite(app, signal) {
   }, { signal });
 
   menu.addEventListener('click', (e) => {
-    if (menuOwners.get(menu) !== draft || app.state.phase() !== 'working') return;
+    if (menuOwners.get(menu) !== draft) return;
     const btn = e.target.closest('button[data-act]');
     if (!btn) return;
     const p = draft.querySelector(`p[data-line="${menu.dataset.line}"]`);
     if (!p) return;
+    // 过去的日子：只改星，走只记星的那条路。
+    if (menu.dataset.mode === 'star') {
+      if (btn.dataset.act !== 'star' || !app.state.starOnly?.()) return;
+      applyAct(p, 'star');
+      hideMenu();
+      app.state.starsChanged?.();
+      return;
+    }
+    if (app.state.phase() !== 'working') return;
     if (slash) applySlash(p, btn.dataset.act);
     else {
       applyAct(p, btn.dataset.act);
@@ -663,6 +689,18 @@ export function createWrite(app, signal) {
 
   /** 给一行套上（或去掉）一种格式。右键、「/」、行首写法都走这里。 */
   function applyAct(p, act) {
+    // 打星：行首外面一颗星；再点一次取消。不动这一行别的格式。
+    if (act === 'star') {
+      const marks = p.querySelectorAll(':scope > .marker--star');
+      if (marks.length) marks.forEach((m) => m.remove());
+      else {
+        // 刚打上的那一颗贴上去时弹一下；重画出来的不弹。
+        const star = makeMarker('star');
+        star.classList.add('is-fresh');
+        p.prepend(star);
+      }
+      return;
+    }
     // 勾选：菜单管“有没有方框”，方框自己管“勾不勾”。方框要排在让位块后面，不然字会钻回图下。
     if (act === 'check') {
       if (p.dataset.check === undefined) {
@@ -694,7 +732,7 @@ export function createWrite(app, signal) {
         if (p.dataset.check !== undefined) dropCheck(p);
         delete p.dataset.head; delete p.dataset.mark; delete p.dataset.indent; delete p.dataset.fold;
         p.style.paddingLeft = '';
-        p.querySelectorAll('.marker').forEach((m) => m.remove());
+        p.querySelectorAll('.marker:not(.marker--star)').forEach((m) => m.remove());
         p.dataset.tape = '1';
         renumber();
       }
@@ -759,6 +797,7 @@ export function createWrite(app, signal) {
     head: ['标题', 'bt', 'title', 'head'],
     tape: ['胶带', 'jd', 'tape'],
     tapecolor: ['胶带色', 'jds', 'color'],
+    star: ['打星', '星', 'dx', 'xing', 'star'],
   };
 
   function slashItems() {
@@ -1150,5 +1189,9 @@ export function createWrite(app, signal) {
     app.photos.relayoutGaps();
   });
 
-  return { renderDraft, serialize, hideMenu, foldInfo, setAllFolds };
+  /** 整张星：读、改。改完由外面决定怎么记（今天照常记一步；过去的日子只记星）。 */
+  const noteStarred = () => noteStar;
+  function setNoteStar(on) { noteStar = !!on; }
+
+  return { renderDraft, serialize, hideMenu, foldInfo, setAllFolds, noteStarred, setNoteStar };
 }

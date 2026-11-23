@@ -244,16 +244,19 @@ export function validNoteImage(value: unknown): NoteImage | null {
 function validMarks(value: unknown, text: string): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const marks = value as Record<string, unknown>;
-  if (Object.keys(marks).some((k) => k !== 'v' && k !== 'hl' && k !== 'fold') || marks.v !== 1) return false;
+  if (Object.keys(marks).some((k) => !['v', 'hl', 'fold', 'star', 'starNote'].includes(k)) || marks.v !== 1) return false;
   if (!marks.hl || typeof marks.hl !== 'object' || Array.isArray(marks.hl)) return false;
   const hl = marks.hl as Record<string, unknown>;
   const lines = text.split('\n');
-  // 收起要点的勾选行：行号列表，可以没有。只记眼前的样子，整理和检索照旧读全文。
-  if (marks.fold !== undefined) {
-    const fold = marks.fold;
-    if (!Array.isArray(fold) || fold.length > 5_000) return false;
-    if (fold.some((n) => !Number.isInteger(n) || n < 0 || n >= lines.length) || new Set(fold).size !== fold.length) return false;
+  // 收起要点的勾选行、打了星的行：都是行号列表，可以没有。
+  for (const key of ['fold', 'star'] as const) {
+    if (marks[key] === undefined) continue;
+    const rows = marks[key];
+    if (!Array.isArray(rows) || rows.length > 5_000) return false;
+    if (rows.some((n) => !Number.isInteger(n) || n < 0 || n >= lines.length) || new Set(rows).size !== rows.length) return false;
   }
+  // 整张打星：只有 true 一种写法，没打就不写。
+  if (marks.starNote !== undefined && marks.starNote !== true) return false;
   if (Object.keys(hl).length > 5_000) return false;
   for (const [key, rawRanges] of Object.entries(hl)) {
     if (!/^(0|[1-9]\d{0,4})$/.test(key) || Number(key) >= lines.length || !Array.isArray(rawRanges) || rawRanges.length > 1_000) return false;

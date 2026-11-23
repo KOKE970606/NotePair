@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <!-- 一行的星（0.3-第 5 步 A2）：深棕描边，里面是蜡笔涂的黄，边缘毛、有几处没涂满，略歪。 -->
+  <defs>
+    <filter id="crayon" x="-20%" y="-20%" width="140%" height="140%">
+      <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="4"/>
+      <feDisplacementMap in="SourceGraphic" scale="1.8"/>
+    </filter>
+    <path id="s" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/>
+  </defs>
+  <g transform="rotate(-8 12 12)">
+    <use href="#s" fill="#f2b23f" filter="url(#crayon)" transform="translate(12 12) scale(.9) translate(-12 -12.2)"/>
+    <path d="M9.4 10.6 11.9 9.6 14.2 11.2M10.6 14.2l2.6-.4" fill="none" stroke="#fff3cf" stroke-width="1" stroke-linecap="round" opacity=".85"/>
+    <use href="#s" fill="none" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round"/>
+  </g>
+</svg>

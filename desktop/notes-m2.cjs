@@ -97,6 +97,25 @@ function bodyFormatVersion(body, version) {
   try { return JSON.parse(body)?.version === 2 ? 2 : 1; } catch { return 1; }
 }
 
+/** 把正文拆成「字 + 除星以外的格式 + 图片」，用来比两份正文是不是只差星。 */
+function withoutStars(body, version) {
+  const format = bodyFormatVersion(body, version);
+  if (format === 1) return { text: String(body ?? ''), marks: { hl: {}, fold: [] }, images: [] };
+  try {
+    const raw = JSON.parse(body);
+    return {
+      text: String(raw.text ?? ''),
+      marks: { hl: raw.marks?.hl ?? {}, fold: raw.marks?.fold ?? [] },
+      images: Array.isArray(raw.images) ? raw.images : [],
+    };
+  } catch { return null; }
+}
+function onlyStarsDiffer(before, beforeVersion, after, afterVersion) {
+  const a = withoutStars(before, beforeVersion);
+  const b = withoutStars(after, afterVersion);
+  return !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+}
+
 /** 本机恢复分区按「主机地址 + 用户 ID」分开；主机地址只取哈希。 */
 function hostKeyOf(serverUrl) {
   return crypto.createHash('sha1').update(String(serverUrl || '')).digest('hex').slice(0, 12);
@@ -1589,6 +1608,28 @@ function createNotesDesktop({
     schedule(noteId, 320);
   }
 
+  /**
+   * 过去的日子补星（月历本里翻到的旧日子）：只认「除了星，什么都没变」的正文。
+   * 字、格式、图片有一点不同就不收，过去的日子照旧只读。今天的贴打星走 edit，能撤销。
+   */
+  function editStars(noteId, body, version) {
+    if (!user) return { ok: false };
+    const record = records.get(noteId);
+    if (!record || record.desired.deleted) return { ok: false };
+    if (!onlyStarsDiffer(record.desired.body, record.desired.formatVersion, body, version)) return { ok: false, error: '过去的日子只能打星' };
+    const text = cleanBody(body);
+    const formatVersion = bodyFormatVersion(body, version);
+    if (text === record.desired.body && formatVersion === record.desired.formatVersion) return { ok: true };
+    record.desired.body = text;
+    record.desired.formatVersion = formatVersion;
+    record.conflict = null;
+    record.updatedAt = new Date().toISOString();
+    broadcast();
+    void persist(record);
+    schedule(noteId, 320);
+    return { ok: true };
+  }
+
   function place(noteId, patch) {
     if (!user) return;
     const record = records.get(noteId);
@@ -1843,6 +1884,7 @@ function createNotesDesktop({
     hiddenDrinks,
     keyYear,
     reuseHistory,
+    editStars,
     refreshToday,
     holdDay,
     snapshot,
