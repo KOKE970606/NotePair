@@ -1462,28 +1462,6 @@ function createNotesDesktop({
     } catch { return null; }
   }
 
-  async function memory(action, data = {}) {
-    const owner = user?.id;
-    if (!owner || needsLogin) return { error: LOGIN_HINT };
-    try {
-      let result;
-      if (action === 'search') {
-        const query = new URLSearchParams();
-        for (const key of ['q', 'topic', 'from', 'to', 'anchor', 'mode']) {
-          if (typeof data[key] === 'string') query.set(key, data[key].slice(0, 160));
-        }
-        result = await request('GET', `/api/notes/memory/search?${query}`);
-      } else if (action === 'correct') {
-        result = await request('POST', '/api/notes/memory/correct', {
-          date: data.date, kind: data.kind, original: data.original, replacement: data.replacement,
-        });
-      } else if (action === 'link') {
-        result = await request('POST', '/api/notes/memory/link', { from: data.from, to: data.to, linked: data.linked });
-      } else return { error: '找不到这个操作' };
-      return user?.id === owner ? result.data ?? { error: '暂时无法查询主机' } : { error: '登录账号已变化' };
-    } catch { return { error: '暂时连不上主机，请联网后重试' }; }
-  }
-
   const reuseRequests = new Map();
   async function reuseHistory(sourceId) {
     const owner = user?.id;
@@ -1864,7 +1842,6 @@ function createNotesDesktop({
     drinkYear,
     hiddenDrinks,
     keyYear,
-    memory,
     reuseHistory,
     refreshToday,
     holdDay,

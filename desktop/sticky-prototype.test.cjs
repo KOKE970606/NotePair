@@ -351,16 +351,14 @@ test('桌面贴拖缩放角：窗口跟着变，松手才写回大小；超出�
   assert.deepEqual({ width: floating.bounds.width, height: floating.bounds.height }, { width: 784, height: 204 });
 });
 
-test('桌面贴里的找相关、来源在小镇窗口里打开', async t => {
+test('「找记录」「来源」都去掉了：通道都不在；翻到原件那天的通道留给知识库的「原文」，只认小镇窗口', async t => {
   const h = setup(t); h.controller.show();
   const floating = await pullNote(h);
-  const noteId = h.get(h.windows[0]).detached[0];
-  h.store.items.find(row => row.id === noteId).source = { date: '2026-11-01', revision: 2 };
-  h.ipc.emit('sticky-m1:memory-from-float', h.event(floating), { id: noteId, action: 'related' });
-  h.ipc.emit('sticky-m1:memory-from-float', h.event(floating), { id: noteId, action: 'source' });
-  h.ipc.emit('sticky-m1:memory-from-float', h.event(floating), { id: noteId, action: 'delete' });
-  const sent = h.windows[0].webContents.sent.filter(([channel]) => channel === 'sticky-m1:open-memory').map(([, query]) => query);
-  assert.deepEqual(sent, [{ anchor: noteId, mode: 'related' }, { source: { date: '2026-11-01', revision: 2 } }]);
+  for (const channel of ['sticky-m1:memory', 'sticky-m1:memory-open']) assert.equal(h.handlers.has(channel), false);
+  for (const channel of ['sticky-m1:memory-from-float', 'sticky-m1:source-from-float']) assert.equal(h.ipc.listenerCount(channel), 0);
+  const open = h.handlers.get('sticky-m1:open-original');
+  assert.equal(await open(h.event(floating), { date: '2026-11-01' }), null, '桌面贴不能让小镇翻页');
+  assert.equal(await open(h.event(h.windows[0]), { date: '11-01' }), null, '日期写错不翻');
 });
 
 test('小镇里点占位上的小熊头：桌面贴落回画板原位，落稳前画板上那张先藏着', async t => {

@@ -509,18 +509,6 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     setPaperSize(win, size);
     if (data.done === true) { solid(win); store.patch(data.id, size, true); }
   });
-  // 桌面贴里的「找相关」「来源」在小镇窗口里打开，桌面贴太小放不下找记录的纸卡。
-  ipcMain.on('sticky-m1:memory-from-float', (event, data) => {
-    if (!ownFloat(event, data?.id) || !['related', 'source'].includes(data.action)) return;
-    const item = itemOf(data.id);
-    if (!item) return;
-    const query = data.action === 'source' ? (item.source ? { source: item.source } : null) : { anchor: data.id, mode: 'related' };
-    if (!query) return;
-    show(true);
-    const send = () => { if (board && !board.isDestroyed()) board.webContents.send('sticky-m1:open-memory', query); };
-    if (board?.webContents.isLoading?.()) board.webContents.once('did-finish-load', send);
-    else send();
-  });
   // 从小镇这边把桌面贴拉回来：点占位上的小熊头，纸落回画板里的原位。
   ipcMain.on('sticky-m1:recall', (event, id) => {
     if (board && ownWindow(event) === board && floats.has(id)) recycle(id, undefined, { fly: 'board' });
@@ -592,11 +580,8 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     const read = letterReads?.mark(key, lastLetters) ?? [];
     return { read, unread: hasUnread(lastLetters, read) };
   });
-  ipcMain.handle('sticky-m1:memory', (event, action, data) => {
-    if (!board || ownWindow(event) !== board || !data || typeof data !== 'object') return null;
-    return store.memory(action, data);
-  });
-  ipcMain.handle('sticky-m1:memory-open', async (event, data) => {
+  // 小镇翻到原件那一天（先把手上的存掉）。给主线知识库的「原文」用；「⋯」里的「来源」已去掉。
+  ipcMain.handle('sticky-m1:open-original', async (event, data) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(data?.date)) return null;
     if (!(await flush()).ok) return null;
     await store.view(data.date);

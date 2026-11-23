@@ -61,36 +61,7 @@ body.town[data-looseleaf="board"] .bar {
 .review-table :is(th, td) { padding: 6px 9px; border: 1px solid #c2b9a9; vertical-align: top; min-width: 78px; }
 .review-table th { background: #ece7dc; }
 .review-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 15px; }
-.review-tags button { font-size: 12px; }
-#dailyReview .review-tag-edit { margin-top: 10px; }
-.review-tag-edit summary { cursor: pointer; color: var(--ll-ink-soft); }
-#dailyReview .review-tag-edit form { float: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-.review-tag-edit input { width: min(140px, 100%); }
-.review-tag-edit textarea { width: 100%; min-height: 50px; }
-.review-tag-edit span, .review-tag-edit small { color: var(--ll-ink-soft); font-size: 12px; }
-#openMemory { padding: 4px 8px; background: transparent; }
-#memoryDialog {
-  width: min(620px, 92vw); max-height: 82vh; overflow: auto; padding: 20px;
-  border: 1px solid var(--ll-edge); border-radius: var(--ll-pen-corners); background: var(--ll-slip); color: var(--ll-ink);
-}
-#memoryDialog::backdrop { background: #241c1430; }
-#memoryDialog .dialog-close { float: right; }
-#memoryDialog h2 { margin: 0 0 12px; font-size: 24px; }
-#memoryDialog button { padding: 4px 8px; background: var(--ll-paper-shade); border-radius: 5px; }
-#memoryDialog button[aria-pressed="true"] { background: #f0dfa2; }
-#memorySearch { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
-#memorySearch label { display: grid; gap: 3px; font-size: 12px; }
-#memorySearch input, .review-tag-edit :is(input, textarea) {
-  min-height: 27px; max-width: 100%; padding: 3px 5px; border: 1px solid var(--ll-edge);
-  border-radius: 5px; background: var(--ll-slip); color: var(--ll-ink); font: inherit;
-}
-#memoryModes { margin-top: 10px; }
-#memoryResults { margin-top: 12px; font: 14px/1.5 var(--ll-reading-font); }
-#memoryResults article { padding: 10px; border-radius: var(--ll-pen-corners); background: #eee8d9; margin-top: 8px; }
-#memoryResults h3 { margin: 12px 0 5px; font-size: 14px; }
-#memoryResults time { font-size: 12px; color: var(--ll-ink-soft); }
-#memoryResults p { margin: 4px 0 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
-#memoryResults article button + button { margin-left: 7px; }
+.review-tags span { font-size: 12px; }
 #openArchive { padding: 5px 8px; margin-bottom: 8px; background: var(--ll-paper-shade); border-radius: var(--ll-pen-corners); }
 #viewport::-webkit-scrollbar, .editor::-webkit-scrollbar { display: none; }
 #board { position: relative; min-width: 100%; min-height: 100%; }

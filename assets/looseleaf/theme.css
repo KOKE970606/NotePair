@@ -637,14 +637,14 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
 
 /* ---- 顶部：换成和文具同一种手绘物件，只改样子 ---- */
 .bar-icon { display: none; }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #openMemory, #updateParcel) {
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #updateParcel) {
   width: 34px; height: 30px; padding: 0; border: 0; background: none; box-shadow: none;
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
 }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #openMemory, #updateParcel):hover { background: none; transform: translateY(-2px) rotate(-4deg); }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #openMemory, #updateParcel) svg { display: block; width: 100%; height: 100%; }
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #updateParcel):hover { background: none; transform: translateY(-2px) rotate(-4deg); }
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #updateParcel) svg { display: block; width: 100%; height: 100%; }
 body.town[data-looseleaf="board"] .bar .bar-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #openMemory, #updateParcel)[hidden] { display: none; }
+body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #letters, #updateParcel)[hidden] { display: none; }
 /* 来信：按下缩一下；有没读过的信时封口上一枚小红封蜡，都读过是素信封。 */
 body.town[data-looseleaf="board"] .bar #letters:active { transform: scale(.92); }
 body.town[data-looseleaf="board"] .bar #letters .bar-seal { display: none; }
@@ -855,18 +855,16 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 [data-looseleaf="board"] .review-flow li::before { content: counter(step) "."; position: absolute; left: .3em; color: var(--ll-ink-you); font-family: var(--ll-ui-font); transform: rotate(-5deg); }
 [data-looseleaf="board"] .review-table :is(th, td) { border: 0; border-bottom: 1.2px dashed rgb(var(--ll-shade) / .3); }
 [data-looseleaf="board"] .review-table th { background: none; font: 400 14px var(--ll-ui-font); color: var(--ll-ink-soft); }
-/* 主题词：一枚枚小胶带。 */
-[data-looseleaf="board"] #dailyReview .review-tags button {
+/* 主题词：一枚枚小胶带，只是字，点了不做什么。 */
+[data-looseleaf="board"] #dailyReview .review-tags span {
   --tape: #f3cf6b; padding: 4px 13px 4px 9px; border-radius: 0; font: 13px var(--ll-ui-font); letter-spacing: .04em;
   color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
   background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
-  clip-path: var(--tape-ends); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
+  clip-path: var(--tape-ends);
 }
-[data-looseleaf="board"] #dailyReview .review-tags button:nth-child(4n+2) { --tape: #9cc5a1; }
-[data-looseleaf="board"] #dailyReview .review-tags button:nth-child(4n+3) { --tape: #d7a6c9; }
-[data-looseleaf="board"] #dailyReview .review-tags button:nth-child(4n) { --tape: #9db9dc; }
-[data-looseleaf="board"] #dailyReview .review-tags button:hover { transform: translateY(-2px) rotate(-3deg); }
-[data-looseleaf="board"] .review-tag-edit summary { font: 13px var(--ll-ui-font); color: var(--ll-pencil-text); }
+[data-looseleaf="board"] #dailyReview .review-tags span:nth-child(4n+2) { --tape: #9cc5a1; }
+[data-looseleaf="board"] #dailyReview .review-tags span:nth-child(4n+3) { --tape: #d7a6c9; }
+[data-looseleaf="board"] #dailyReview .review-tags span:nth-child(4n) { --tape: #9db9dc; }
 
 /* ---- 纪要式整理：上面一张「还挂着的」，下面单栏按主题分点；每条很短，只出现一次 ---- */
 [data-looseleaf="board"] .review-open {
@@ -894,17 +892,15 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 [data-looseleaf="board"] .review-minutes { margin-bottom: 10px; }
 [data-looseleaf="board"] .review-minutes section { margin: 0 0 20px; }
 [data-looseleaf="board"] #dailyReview .review-minutes h4 { margin: 0 0 7px -4px; font: inherit; }
-[data-looseleaf="board"] #dailyReview .review-minutes h4 :is(button, span) {
+[data-looseleaf="board"] #dailyReview .review-minutes h4 span {
   --tape: #9db9dc; display: inline-block; padding: 4px 16px 4px 10px; border: 0; border-radius: 0;
   font: 400 15px var(--ll-ui-font); letter-spacing: .05em;
   color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
   background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
-  clip-path: var(--tape-ends); transform: rotate(-1.2deg); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
+  clip-path: var(--tape-ends); transform: rotate(-1.2deg);
 }
-[data-looseleaf="board"] #dailyReview .review-minutes h4 button { cursor: pointer; }
-[data-looseleaf="board"] #dailyReview .review-minutes h4 button:hover { transform: translateY(-2px) rotate(-2.5deg); }
-[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n+2) h4 :is(button, span) { --tape: #9cc5a1; transform: rotate(.8deg); }
-[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n) h4 :is(button, span) { --tape: #f2a98f; }
+[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n+2) h4 span { --tape: #9cc5a1; transform: rotate(.8deg); }
+[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n) h4 span { --tape: #f2a98f; }
 /* 先后：一串虚线小框，中间是红色手写箭头。 */
 [data-looseleaf="board"] .review-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 0; margin: 2px 0 8px; padding: 0; list-style: none; }
 [data-looseleaf="board"] .review-minutes .review-chain li { display: flex; align-items: center; margin: 0; padding: 0; }
@@ -914,32 +910,6 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
   font: 14px/1.5 var(--ll-ui-font); color: var(--ll-ink-soft); background: color-mix(in srgb, #fff 40%, transparent);
 }
 [data-looseleaf="board"] .review-chain li:not(:last-child)::after { content: "→"; margin: 0 7px; font: 600 15px var(--ll-ui-font); color: var(--ll-tomato); }
-@media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] #dailyReview .review-minutes h4 button { transition: none; } }
-
-/* ---- 找记录：和整理卡片同一种纸卡 ---- */
-[data-looseleaf="board"] #memoryDialog {
-  overflow: visible; border: 0; border-radius: var(--ll-pen-corners);
-  background-color: var(--ll-slip); background-image: var(--ll-paper-grain);
-  box-shadow: 0 18px 40px rgb(var(--ll-shade) / .22);
-}
-[data-looseleaf="board"] #memoryDialog[open] { animation: card-out .3s cubic-bezier(.3, 1.3, .6, 1); }
-[data-looseleaf="board"] #memoryDialog::before {
-  content: ""; position: absolute; left: calc(50% - 58px); top: -13px; width: 116px; height: 26px;
-  background: var(--tape-stripes), color-mix(in srgb, #9cc5a1 86%, transparent);
-  clip-path: var(--tape-ends); transform: rotate(1.5deg);
-}
-[data-looseleaf="board"] #memoryDialog h2 { font: 400 25px var(--ll-ui-font); letter-spacing: .04em; }
-[data-looseleaf="board"] #memorySearch label { font-family: var(--ll-ui-font); color: var(--ll-ink-soft); }
-[data-looseleaf="board"] #memorySearch input {
-  border: 0; border-bottom: 1.4px dashed rgb(var(--ll-shade) / .45); border-radius: 0; background: none; font-family: var(--ll-reading-font);
-}
-[data-looseleaf="board"] #memorySearch input:focus { outline: none; border-bottom-color: var(--ll-ink-you); }
-[data-looseleaf="board"] #memoryResults article {
-  background: var(--ll-note-fiber) 0 0 / 240px, #fff0ad; background-blend-mode: multiply;
-  border-radius: 3px 4px 6px 2px; box-shadow: var(--ll-note-rest-shadow);
-}
-[data-looseleaf="board"] #memoryResults article:nth-of-type(3n+2) { background-color: #dfead6; }
-[data-looseleaf="board"] #memoryResults article:nth-of-type(3n) { background-color: #dcecf4; }
 
 /* ---- 小项 ---- */
 /* 占位已有铅笔轮廓和胶带，不再写「在桌面」。 */
@@ -960,11 +930,9 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 
 /* ---- 纸卡弹窗：不露滚动条，关闭是一个手画的叉 ---- */
 [data-looseleaf="board"] #dailyReviewBody,
-[data-looseleaf="board"] #memoryResults,
-[data-looseleaf="board"] :is(#dailyReview, #memoryDialog) { scrollbar-width: none; }
+[data-looseleaf="board"] #dailyReview { scrollbar-width: none; }
 [data-looseleaf="board"] #dailyReviewBody::-webkit-scrollbar,
-[data-looseleaf="board"] #memoryResults::-webkit-scrollbar,
-[data-looseleaf="board"] :is(#dailyReview, #memoryDialog)::-webkit-scrollbar { display: none; }
+[data-looseleaf="board"] #dailyReview::-webkit-scrollbar { display: none; }
 /* 小便签略歪，会撑出一点横向滚动；左右留白并裁掉。上下仍可滚。 */
 [data-looseleaf="board"] #dailyReviewBody { overflow-x: hidden; padding: 0 8px 6px; margin: 0 -8px; }
 [data-looseleaf="board"] dialog form[method="dialog"] > button[aria-label^="关闭"] {

@@ -12,9 +12,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const repo = resolve(import.meta.dirname, '..');
 const experience = process.argv.includes('--experience');
 const realReview = process.argv.includes('--real-review');
-const memory = process.argv.includes('--memory');
-const dailyReview = memory || realReview || process.argv.includes('--daily-review');
-const reviewFlag = (realReview ? ' --real-review' : dailyReview && !memory ? ' --daily-review' : '') + (memory ? ' --memory' : '');
+// --history：历史原件拖出成今天的新贴；也确认「找记录」「来源」的痕迹都没了（0.3 删掉）。
+const source = process.argv.includes('--history');
+const dailyReview = source || realReview || process.argv.includes('--daily-review');
+const reviewFlag = (realReview ? ' --real-review' : dailyReview && !source ? ' --daily-review' : '') + (source ? ' --history' : '');
 let modelSettingsRoot = '';
 const installedFlag = process.argv.indexOf('--installed');
 const installed = installedFlag >= 0 ? resolve(process.argv[installedFlag + 1]) : null;
@@ -362,8 +363,8 @@ try {
     if (installed) console.log(`继续同一份验收资料：node scripts/verify-sticky-seg1.mjs --installed "${installed}" --experience${reviewFlag} --resume "${root}"`);
     if (running(app.child)) await once(app.child, 'exit');
     assert.equal(app.child.exitCode, 0);
-  } else if (memory) {
-    await verifyMemory(app, townBoard);
+  } else if (source) {
+    await verifySource(app, townBoard);
   } else if (dailyReview) {
     await verifyDailyReview(app, townBoard);
   } else if (installed) {
@@ -404,14 +405,8 @@ async function seedDailyReview(cookie) {
     placement: { x: 370, y: 62, width: 220, height: 235, frame: 'sage-tape', labelDate: date, labelText: '午后小熊' },
   });
   assert.equal(photo.status, 200);
-  if (!memory) return;
+  if (!source) return;
   const original = (await note.json()).note;
-  const earlier = new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10);
-  assert.equal((await request('/api/notes/create', {
-    opId: 'memory-earlier-create', noteId: 'memory-earlier-original', workDate: earlier, formatVersion: 1,
-    body: '内部报表导出空白。已找到筛选条件错误，下一步验证空报表。',
-    placement: { x: 44, y: 46 },
-  })).status, 200);
   const image = { assetId: 'memory-attached-photo', x: 10, y: 25, width: 110, height: 125, size: 100, rot: 15,
     frame: 'sage-tape', tapeLayout: 'top', tapeCount: 1, labelDate: date, labelText: '原件里的相纸' };
   const { assetId, ...placement } = image;
@@ -427,37 +422,25 @@ async function seedDailyReview(cookie) {
   })).status, 200);
 }
 
-async function verifyMemory(app, board) {
+async function verifySource(app, board) {
   const originalId = 'daily-fixture-original';
   const originalSelector = noteSelector(originalId);
-  const plan = await waitFor('M6 隔离测试规划已生成', async () => {
+  const plan = await waitFor('隔离测试规划已生成', async () => {
     const current = await noteState(board);
     return current?.items.find(row => row.id.startsWith('daily-plan-') && row.body);
   }, 60_000);
   const date = new Date(Date.parse(plan.day) - 86_400_000).toISOString().slice(0, 10);
-  await board.eval(`(() => { openMemory();
-    const form = document.getElementById('memorySearch');
-    form.elements.q.value = '午后小熊'; form.requestSubmit(); })()`);
-  await waitFor('独立相纸可用备注找回', () => board.eval("document.querySelector('#memoryResults article')?.textContent.includes('相纸备注 · 午后小熊')"));
-  await board.eval("document.getElementById('memoryDialog').close()");
-  await board.eval(`(() => { openMemory();
-    const form = document.getElementById('memorySearch');
-    form.elements.q.value = '内部报表'; form.elements.to.value = ${expr(date)}; form.requestSubmit(); })()`);
-  await waitFor('关键词和日期检索命中两天原件', () => board.eval("document.querySelectorAll('#memoryResults article').length === 2"));
-  await board.eval("document.querySelector('#memoryResults article button').click()");
-  await waitFor('打开并选中历史原件', () => board.eval(`document.querySelector(${expr(originalSelector)})?.classList.contains('is-selected')`));
+  // 「找记录」0.3 删掉了：没有弹窗、没有「找相关」，整理卡上的主题胶带只是标题。
+  assert.equal(await board.eval("!!document.getElementById('memoryDialog') || typeof window.stickyM1.memory === 'function'"), false, '找记录的弹窗和通道都没了');
+  await board.eval(`window.stickyM1.view(${expr(date)})`);
+  await waitFor('翻到昨天', async () => (await noteState(board))?.viewDate === date && (await noteState(board)).items.some(row => row.id === originalId));
   await board.eval("document.getElementById('openDailyReview').click()");
-  await waitFor('昨日主题可点击', () => board.eval("!!document.querySelector('.review-minutes h4 button, .review-tags button')"));
-  await board.eval("document.querySelector('.review-minutes h4 button, .review-tags button').click()");
-  await waitFor('AI 主题链接返回相关日期和原件', () => board.eval("document.querySelector('#memoryDialog').open && !!document.querySelector('#memoryResults article')"));
-  await board.eval("document.getElementById('memoryDialog').close(); document.getElementById('openDailyReview').click()");
-  await waitFor('可修正模型标签', () => board.eval("!!document.querySelector('[data-kind=tag] form')"));
-  await board.eval(`(() => {
-    const details = document.querySelector('[data-kind=tag]'); details.open = true;
-    const form = details.querySelector('form'); form.querySelector('input').value = '归档实测主题'; form.requestSubmit();
-  })()`);
-  await waitFor('人工标签替换生效', () => board.eval("Array.from(document.querySelectorAll('.review-minutes h4 button, .review-tags button')).some(button => button.textContent === '归档实测主题')"));
+  await waitFor('昨天的整理卡：主题胶带只是字', () => board.eval("document.getElementById('dailyReview').open && !!document.querySelector('.review-minutes h4 span, .review-tags span') && !document.querySelector('.review-minutes h4 button, .review-tags button, .review-tag-edit')"));
   await board.eval("document.getElementById('dailyReview').close()");
+  await board.eval(`document.querySelector(${expr(originalSelector)}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
+  await board.eval(`document.querySelector(${expr(originalSelector + ' .tools .more')}).click()`);
+  const entries = await board.eval(`Array.from(document.querySelectorAll(${expr(originalSelector + ' .more-menu .menu-item span')})).map(span => span.textContent)`);
+  assert.ok(!entries.includes('找相关') && !entries.includes('来源') && entries.includes('带到今天'), `历史原件的「⋯」里没有找相关、来源：${entries}`);
   await board.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const grip = await board.eval(`(() => {
     const r = document.querySelector(${expr(originalSelector + ' .grip')}).getBoundingClientRect();
@@ -472,31 +455,22 @@ async function verifyMemory(app, board) {
     return state.viewDate === plan.day && state.items.find(item => item.source?.noteId === originalId && item.id !== originalId);
   });
   assert.equal(copy.source.revision, 2);
-  assert.notEqual(JSON.parse(copy.body).images[0].assetId, 'memory-attached-photo');
   const floating = await target(app.port, '历史原件的独立副本浮窗', ({ url }) => url.includes('note=' + copy.id));
   await floating.eval("window.stickyM1.recycle(new URLSearchParams(location.search).get('note'))");
   await waitFor('副本回收后可继续编辑', async () => !(await noteState(board)).detached.includes(copy.id));
-  await board.eval(`document.querySelector(${expr(noteSelector(copy.id) + ' .grip')}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 1 }));`);
-  await board.eval(`Array.from(document.querySelector(${expr(noteSelector(copy.id))}).querySelectorAll('.tools button')).find(button => button.textContent === '找相关').click()`);
-  await waitFor('写贴时可按需找相似记录', () => board.eval("document.querySelectorAll('#memoryResults article').length >= 2"));
-  await board.eval(`(() => {
-    const entry = Array.from(document.querySelectorAll('#memoryResults article')).find(article => article.textContent.includes('筛选条件错误'));
-    Array.from(entry.querySelectorAll('button')).find(button => button.textContent === '关联为同一事项').click();
-  })()`);
-  await waitFor('已确认的关联显示在同一事项', () => board.eval(`document.querySelector('[data-mode=linked]').getAttribute('aria-pressed') === 'true'
-    && document.querySelectorAll('#memoryResults article').length === 1
-    && document.querySelector('#memoryResults article').textContent.includes('筛选条件错误')`));
-  await board.eval("document.getElementById('memoryDialog').close()");
-  await board.eval(`Array.from(document.querySelector(${expr(noteSelector(copy.id))}).querySelectorAll('.tools button')).find(button => button.textContent === '来源').click()`);
-  await waitFor('来源返回历史原件，保留旧资源和修订', async () => {
+  await board.eval(`document.querySelector(${expr(noteSelector(copy.id))}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
+  await board.eval(`document.querySelector(${expr(noteSelector(copy.id) + ' .tools .more')}).click()`);
+  const copyEntries = await board.eval(`Array.from(document.querySelectorAll(${expr(noteSelector(copy.id) + ' .more-menu .menu-item span')})).map(span => span.textContent)`);
+  assert.ok(!copyEntries.includes('来源'), `拖出来的新贴「⋯」里没有来源：${copyEntries}`);
+  await board.eval(`window.stickyM1.view(${expr(date)})`);
+  await waitFor('原件未改', async () => {
     const state = await noteState(board);
-    const original = state.items.find(item => item.id === originalId);
-    return state.viewDate === date && original?.revision === 2 && JSON.parse(original.body).images[0].assetId === 'memory-attached-photo';
+    return state.viewDate === date && state.items.find(item => item.id === originalId)?.revision === 2;
   });
-  console.log('PASS M6 按词与日期找回、点击主题、修正标签、历史图文拖出成新贴、跨日关联、原件未改');
+  console.log('PASS 找记录、来源已删干净；历史原件拖出成今天的新贴，原件未改');
   await app.pet.eval('window.doubear.quit()').catch(error => { if (running(app.child)) throw error; });
   if (app.main) app.main.close();
-  await waitFor('M6 验收版正常退出', () => !running(app.child));
+  await waitFor('验收版正常退出', () => !running(app.child));
   assert.equal(app.child.exitCode, 0);
 }
 
@@ -527,7 +501,7 @@ async function verifyDailyReview(app, board) {
     const dialog = document.getElementById('dailyReview');
     // 纪要式：按主题分点，没有一段话的概览；旧报表那段有先后，画成一串步骤。
     return dialog.open && !dialog.querySelector('.review-overview') && dialog.querySelectorAll('.review-minutes section').length > 0
-      && !!dialog.querySelector('.review-minutes h4 button') && !!dialog.querySelector('.review-chain li')
+      && !!dialog.querySelector('.review-minutes h4 span') && !!dialog.querySelector('.review-chain li')
       && !dialog.textContent.includes('定位原贴')${realReview ? " && !!dialog.querySelector('.review-table table')" : ''};
   })()`));
   if (process.argv.includes('--preview')) {
@@ -1035,7 +1009,7 @@ async function verifyDesktopNote(app, board) {
   await board.eval(`document.querySelectorAll(${expr(selector + ' .swatch')})[3].click()`);
   await waitFor('从 ⋯ 换了纸色', async () => (await noteState(board)).items.find(row => row.id === note.id)?.color === '#e4dff3');
   assert.equal((await shown()).menu, false, '选完颜色菜单收起');
-  console.log('PASS 选中便利贴只露出 ⋯ 和缩放角，点开才能换色、找相关、撕掉');
+  console.log('PASS 选中便利贴只露出 ⋯ 和缩放角，点开才能换色、撕掉');
 
   // 要点：回车后光标在新要点符号的后面，接着打的字写在符号后。
   await board.eval(`(() => {

@@ -37,11 +37,6 @@ function fitOnBoard(item) {
 }
 const status = document.getElementById('status');
 const deleteConfirmation = document.getElementById('deleteConfirmation');
-const memoryDialog = document.getElementById('memoryDialog');
-const memoryForm = document.getElementById('memorySearch');
-const memoryResults = document.getElementById('memoryResults');
-let memoryQuery = {};
-let memoryRequest = 0;
 let reusingHistory = false;
 let confirmedAction = null;
 const dateStyle = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: 'long', day: 'numeric' });
@@ -99,7 +94,7 @@ function reviewTable(write, parent, { columns, rows }) {
 const MINUTES_ORDER = { decision: 0, memo: 1, fact: 2, done: 3 };
 /**
  * 纪要式整理：最上面一张「还挂着的」小便签，下面单栏按主题分点。
- * 每条只出现一次：还要做的只在上面，不再在主题里重复；主题标题就是那段小胶带，点了找相关记录。
+ * 每条只出现一次：还要做的只在上面，不再在主题里重复；主题标题就是那段小胶带，只是标题，点了不做什么。
  */
 /**
  * 整理卡上「还挂着的」那张小便签：和便利贴一样，右上角一个「⋯」，里面「带到今天」。
@@ -137,8 +132,6 @@ async function carryToToday(texts, date) {
 }
 function renderMinutes({ review, structure, write, dialog, date }) {
   const { topics } = structure;
-  const pointLabel = new Map((review.memoryPoints ?? []).map(point => [point.original, point.label]));
-  const tagLabel = new Map((review.memoryTags ?? []).map(tag => [tag.original, tag.label]));
   const open = topics.flatMap(topic => topic.items.filter(item => item.kind === 'todo').map(item => ({ ...item, topic: topic.title })));
   if (open.length) {
     const block = write('section', '');
@@ -161,16 +154,8 @@ function renderMinutes({ review, structure, write, dialog, date }) {
     if (!items.length && !topic.flow && !topic.table) continue;
     const section = write('section', '', sheet);
     if (topic.title) {
-      // 改过的主题词按改过的显示；改成空（排除）时只留字，不能点。
-      const label = tagLabel.has(topic.title) ? tagLabel.get(topic.title) : topic.title;
-      const heading = write('h4', '', section);
-      if (label) {
-        titles.add(label);
-        const button = write('button', label, heading);
-        button.type = 'button';
-        button.title = '找相关记录';
-        button.onclick = () => { dialog.close(); openMemory({ topic: label }); };
-      } else write('span', topic.title, heading);
+      titles.add(topic.title);
+      write('span', topic.title, write('h4', '', section));
     }
     if (topic.flow) {
       const chain = write('ol', '', section);
@@ -181,18 +166,17 @@ function renderMinutes({ review, structure, write, dialog, date }) {
     if (items.length) {
       const list = write('ul', '', section);
       for (const item of items) {
-        const text = item.kind === 'decision' && pointLabel.get(item.text) ? pointLabel.get(item.text) : item.text;
-        write('li', text, list).className = `is-${item.kind}`;
+        write('li', item.text, list).className = `is-${item.kind}`;
       }
     }
     if (topic.table) reviewTable(write, section, topic.table);
   }
   // 主题词里没当标题用过的，才在最后排一排小胶带。
-  const rest = (review.memoryTags ?? (structure.tags ?? []).map(label => ({ label }))).filter(tag => tag.label && !titles.has(tag.label));
+  const rest = (structure.tags ?? []).filter(label => label && !titles.has(label));
   if (rest.length) {
     const tags = write('div', '');
     tags.className = 'review-tags';
-    for (const { label } of rest) write('button', label, tags).onclick = () => { dialog.close(); openMemory({ topic: label }); };
+    for (const label of rest) write('span', label, tags);
   }
 }
 let reviewRequest = 0;
@@ -283,9 +267,7 @@ async function openDailyReview(run = false) {
   if (structure.topics?.length) renderMinutes({ review, structure, write, dialog, date });
   else {
     if (summary) write('p', summary).className = 'review-overview';
-    const points = review.memoryPoints
-      ? review.memoryPoints.filter(point => point.label).map(point => point.label + (point.corrected ? '（已修正）' : ''))
-      : structure.points?.map(point => point.text);
+    const points = structure.points?.map(point => point.text);
     // 先看到的只有三样：一两句话的今天、几条线头、主题小胶带。步骤和对比有才出现，默认收着。
     const threads = write('div', '');
     threads.className = 'review-threads';
@@ -339,73 +321,21 @@ async function openDailyReview(run = false) {
         for (const value of values) write('td', value, row);
       }
     }
-    const memoryTags = review.memoryTags ?? (structure.tags ?? []).map(label => ({ label }));
-    if (memoryTags.some(tag => tag.label)) {
+    const labels = (structure.tags ?? []).filter(Boolean);
+    if (labels.length) {
       const tags = write('div', '');
       tags.className = 'review-tags';
-      for (const { label } of memoryTags) {
-        if (label) write('button', label, tags).onclick = () => {
-          dialog.close();
-          openMemory({ topic: label });
-        };
-      }
-    }
-  }
-  for (const [kind, title, entries] of [
-    ['tag', '改一改主题', review.memoryTags],
-    ['point', '改一改定下来的', review.memoryPoints],
-  ]) {
-    if (!entries?.length) continue;
-    const details = write('details', '');
-    details.className = 'review-tag-edit';
-    details.dataset.kind = kind;
-    write('summary', title, details);
-    for (const entry of entries) {
-      const form = write('form', '', details);
-      const field = write(kind === 'tag' ? 'input' : 'textarea', '', form);
-      field.maxLength = kind === 'tag' ? 80 : 1000;
-      field.value = entry.label;
-      field.setAttribute('aria-label', `修正 ${entry.original}`);
-      write('span', entry.label ? entry.original : `${entry.original}（已排除）`, form);
-      const save = write('button', '保存', form);
-      const exclude = write('button', entry.label ? '排除' : '恢复', form);
-      const message = write('small', '', form);
-      exclude.type = 'button';
-      const update = async (replacement) => {
-        save.disabled = exclude.disabled = true;
-        const result = await api.memory('correct', { date, kind, original: entry.original, replacement }).catch(() => null);
-        if (result?.ok && dialog.open && state?.viewDate === date) {
-          await openDailyReview();
-          dialog.querySelector(`.review-tag-edit[data-kind="${kind}"]`)?.setAttribute('open', '');
-        } else {
-          message.textContent = result?.error || '修正未保存';
-          save.disabled = exclude.disabled = false;
-        }
-      };
-      form.onsubmit = event => { event.preventDefault(); void update(field.value.trim()); };
-      exclude.onclick = () => void update(entry.label ? '' : entry.original);
+      for (const label of labels) write('span', label, tags);
     }
   }
 }
 
-function memoryElement(parent, tag, text = '') {
-  const element = document.createElement(tag);
-  element.textContent = text;
-  parent.append(element);
-  return element;
-}
-
-function openMemory(query = {}) {
-  memoryQuery = { ...query };
-  memoryForm.reset();
-  document.getElementById('memoryModes').hidden = !query.anchor;
-  if (!memoryDialog.open) memoryDialog.showModal();
-  void searchMemory();
-}
-
-async function openMemoryOriginal(entry) {
-  memoryDialog.close();
-  const next = await api.openMemory({ date: entry.date }).catch(() => null);
+/**
+ * 小镇翻到原件那一天，选中那张原件。「⋯」里的「来源」0.3 去掉了（用户 11-20）；
+ * 留着给主线知识库里每条的「原文」用。
+ */
+async function openOriginal(entry) {
+  const next = await api.openOriginal({ date: entry.date }).catch(() => null);
   if (next) render(next);
   if (!next || next.viewDate !== entry.date) { announce('暂时无法打开这天的原件'); return; }
   if (!entry.noteId) return;
@@ -415,72 +345,6 @@ async function openMemoryOriginal(entry) {
   nodes.get(item.id)?.scrollIntoView({ block: 'center', inline: 'nearest' });
   if (entry.revision && item.revision !== entry.revision) announce(`原件已更新，当前为第 ${item.revision} 版`);
 }
-
-function memoryEntry(parent, entry, query) {
-  const section = memoryElement(parent, 'article');
-  memoryElement(section, 'time', entry.date).dateTime = entry.date;
-  memoryElement(section, 'p', entry.excerpt ? (entry.caption ? `相纸备注 · ${entry.excerpt}` : entry.excerpt) : (entry.photo ? '相纸' : '图片便利贴'));
-  memoryElement(section, 'button', '打开原件').onclick = () => void openMemoryOriginal(entry);
-  const unlink = query.mode === 'linked' && entry.direct;
-  if (query.anchor && (query.mode !== 'linked' || unlink)) {
-    const link = memoryElement(section, 'button', unlink ? '取消直接关联' : '关联为同一事项');
-    link.onclick = async () => {
-      link.disabled = true;
-      const result = await api.memory('link', { from: query.anchor, to: entry.noteId, linked: !unlink }).catch(() => null);
-      if (query !== memoryQuery || !memoryDialog.open) return;
-      if (result?.ok) {
-        memoryQuery = { ...memoryQuery, mode: 'linked' };
-        memoryForm.elements.q.value = '';
-        void searchMemory();
-      } else {
-        memoryElement(section, 'p', result?.error || '关联未保存');
-        link.disabled = false;
-      }
-    };
-  }
-}
-
-async function searchMemory() {
-  const request = ++memoryRequest;
-  const query = memoryQuery;
-  const filters = Object.fromEntries(new FormData(memoryForm));
-  const resultQuery = { ...query, ...filters };
-  for (const button of document.querySelectorAll('#memoryModes button')) {
-    button.setAttribute('aria-pressed', String(button.dataset.mode === query.mode));
-  }
-  document.getElementById('memoryTitle').textContent = query.topic ? `主题 · ${query.topic}` : '找记录';
-  memoryResults.textContent = '正在查找…';
-  const result = await api.memory('search', resultQuery).catch(() => null);
-  if (request !== memoryRequest || !memoryDialog.open) return;
-  memoryResults.replaceChildren();
-  if (!result || result.error) { memoryElement(memoryResults, 'p', result?.error || '暂时无法查找'); return; }
-  if (query.mode === 'related') memoryElement(memoryResults, 'p', '按正文相似度推荐，可手动关联为同一事项。');
-  if (!result.days?.length && !result.entries?.length) {
-    memoryElement(memoryResults, 'p', query.mode === 'linked' ? '还没有已关联的原件。' : '没有找到符合条件的记录。');
-  }
-  for (const day of result.days ?? []) {
-    const group = memoryElement(memoryResults, 'section');
-    memoryElement(group, 'h3', `${day.date} · ${day.tags.some(tag => tag.corrected) ? '已修正的主题' : 'AI 归纳的主题'}`);
-    memoryElement(group, 'button', '打开当天').onclick = () => void openMemoryOriginal({ date: day.date });
-    for (const entry of day.entries) memoryEntry(group, entry, query);
-  }
-  for (const entry of result.entries ?? []) memoryEntry(memoryResults, entry, query);
-  if (result.truncated) memoryElement(memoryResults, 'p', '还有更多结果，可以缩小日期范围。');
-}
-
-memoryForm.onsubmit = event => {
-  event.preventDefault();
-  const typed = memoryForm.elements.q.value.trim();
-  memoryQuery = { ...memoryQuery, ...(typed ? { mode: 'search', topic: undefined } : {}) };
-  void searchMemory();
-};
-document.getElementById('memoryModes').onclick = event => {
-  const mode = event.target.closest('button')?.dataset.mode;
-  if (!mode) return;
-  memoryForm.elements.q.value = '';
-  memoryQuery = { ...memoryQuery, mode };
-  void searchMemory();
-};
 
 async function reuseHistory(id, floating = false) {
   if (reusingHistory) return;
@@ -651,8 +515,6 @@ const ICONS = {
   fold: '<path d="M3.6 4 19.4 3.5 19.9 12.2 3.8 12.8Z"/><path class="shade" d="M3.8 12.8 19.9 12.2 19.2 19 4.5 19.5Z" stroke-dasharray="2 1.6"/><path class="red" d="M11.6 15.6V9.2M9 11.6l2.6-2.7 2.6 2.7"/>',
   unfold: '<path d="M4.5 5 18.8 4.4 19.4 18.6 4 19.2Z"/>',
   resize: '<path class="line" d="M20 9.5 9.6 19.8M20.2 15.4 15.4 20.2"/>',
-  related: '<path d="M3.8 6.4 13 5.6 13.6 16.4 4.4 17Z"/><path d="M10.6 8.8 19.6 8.2 20.2 19 11 19.6Z"/><path class="line" d="M13.4 12.6h3.6M13.6 15.2h3"/>',
-  source: '<path d="M4.4 4.6 14.6 4 15.2 19.6 4 20Z"/><path class="red" d="M10.4 12.4C14 12 17 11.6 20.2 11.8M17.6 9.2l2.8 2.6-2.8 2.6"/>',
   reuse: '<path d="M4.4 4.6 15 4 15.6 19.6 4 20Z"/><path class="red" d="M9.8 8.4v7.2M6.2 12h7.2"/>',
   tear: '<path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/>',
   original: '<path d="M3.8 5.2 20 4.6 20.4 19 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.8 18.6 17"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
@@ -695,8 +557,6 @@ function menuEntries(item) {
       foldEntry(item, entries);
       entries.push(['copy', '复制', () => copyNote(item.id)]);
       entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
-      entries.push(['related', '找相关', () => openMemory({ anchor: item.id, mode: 'related' })]);
-      if (item.source) entries.push(['source', '来源', () => void openMemoryOriginal(item.source)]);
     }
     if (item.kind === 'photo') entries.push(['original', '看原图', () => showOriginal(item.id)]);
     return entries;
@@ -704,9 +564,6 @@ function menuEntries(item) {
   if (item.kind === 'note' && !tape) {
     foldEntry(item, entries);
     entries.push(['copy', '复制', () => copyNote(item.id)]);
-    entries.push(['related', '找相关', () => floatId ? api.memoryFromFloat({ id: item.id, action: 'related' }) : openMemory({ anchor: item.id, mode: 'related' })]);
-    const source = state?.items.find(row => row.id === item.id)?.source || item.source;
-    if (source) entries.push(['source', '来源', () => floatId ? api.memoryFromFloat({ id: item.id, action: 'source' }) : void openMemoryOriginal(source)]);
   }
   if (item.kind === 'photo') {
     entries.push(['original', '看原图', () => showOriginal(item.id)]);
@@ -2600,12 +2457,6 @@ api.onFocus(id => focusEditor(id));
 api.onNotice(announce);
 // 桌面贴正落回画板原位：先藏着画板上这张，纸落稳了再露出来。
 api.onLanding?.((id, active) => nodes.get(id)?.classList.toggle('is-landing', active === true));
-// 桌面贴里点的「找相关」「来源」，在小镇窗口里接着打开。
-api.onOpenMemory?.(query => {
-  if (floatId || !query) return;
-  if (query.source) void openMemoryOriginal(query.source);
-  else openMemory({ anchor: query.anchor, mode: 'related' });
-});
 api.onFlushRequest(token => {
   commitAllTorn();
   const ready = !pendingImages.size && ![...composingPhotoInputs].some(input => input.isConnected)

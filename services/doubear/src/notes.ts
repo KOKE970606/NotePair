@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { EventLog } from './events.ts';
-import type { NoteMemory } from './note-memory.ts';
 import type { SessionUser } from './users.ts';
 
 /** 与 M1 样例同一套纯色纸，便于手感一致。 */
@@ -829,7 +828,6 @@ export function createNotesApi(opts: {
   readPreview?: (user: string, date: string) => unknown;
   runPreview?: (user: string, date: string, today: () => string) => Promise<unknown>;
   rerunReview?: (user: string, date: string) => Promise<string>;
-  memory?: NoteMemory;
 }) {
   const timezone = opts.timezone || 'Asia/Singapore';
   const clock = opts.now ?? (() => new Date());
@@ -1025,9 +1023,6 @@ export function createNotesApi(opts: {
         return { status: 200, body: { dates: store.historyDates(userId) } };
       }
 
-      if (path.startsWith('/api/notes/memory/') && opts.memory) {
-        return opts.memory.handle(userId, today, method, path, query, body);
-      }
       if (path === '/api/notes/reuse' && method === 'POST') {
         const invalid = opGuard(body);
         if (invalid) return invalid;
@@ -1068,10 +1063,6 @@ export function createNotesApi(opts: {
       // 过去某天的整理带上主题词与结论的修正，和读的时候一个样子。
       const pastReview = (date: string) => {
         const review = opts.readReview?.(userId, date);
-        if (review && typeof review === 'object' && 'status' in review && review.status === 'ready' && opts.memory) {
-          const annotations = opts.memory.annotations(userId, date);
-          return { ...review, memoryTags: annotations?.tags ?? [], memoryPoints: annotations?.points ?? [] };
-        }
         return review ?? { status: 'pending' };
       };
       if (path === '/api/notes/review' && method === 'GET') {

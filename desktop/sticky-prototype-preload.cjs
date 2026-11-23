@@ -9,11 +9,9 @@ contextBridge.exposeInMainWorld('stickyM1', {
   passThrough: value => ipcRenderer.send('sticky-m1:pass-through', value === true),
   onPassReset: fn => ipcRenderer.on('sticky-m1:pass-reset', () => fn()),
   recycle: id => ipcRenderer.send('sticky-m1:recycle', id),
-  // 桌面贴：折起 / 展开、拖缩放角改大小、在小镇窗口里找相关或看来源。
+  // 桌面贴：折起 / 展开、拖缩放角改大小。
   fold: data => ipcRenderer.send('sticky-m1:fold', data),
   floatSize: data => ipcRenderer.send('sticky-m1:float-size', data),
-  memoryFromFloat: data => ipcRenderer.send('sticky-m1:memory-from-float', data),
-  onOpenMemory: fn => ipcRenderer.on('sticky-m1:open-memory', (_event, query) => fn(query)),
   reveal: id => ipcRenderer.send('sticky-m1:reveal', id),
   // 小镇里点占位上的小熊头，把那张桌面贴拉回原位。
   recall: id => ipcRenderer.send('sticky-m1:recall', id),
@@ -37,8 +35,7 @@ contextBridge.exposeInMainWorld('stickyM1', {
   // 来信：读一摞（含本机读过的记号）；打开过一封就记成读过。
   letters: () => ipcRenderer.invoke('sticky-m1:letters'),
   letterRead: key => ipcRenderer.invoke('sticky-m1:letter-read', key),
-  memory: (action, data) => ipcRenderer.invoke('sticky-m1:memory', action, data),
-  openMemory: data => ipcRenderer.invoke('sticky-m1:memory-open', data),
+  openOriginal: data => ipcRenderer.invoke('sticky-m1:open-original', data),
   reuseHistory: data => ipcRenderer.invoke('sticky-m1:reuse-history', data),
   composition: data => ipcRenderer.send('sticky-m1:composition', data),
   // 登录或断线恢复后重新校验会话并补传；与正式存储的 retry 语义一致。

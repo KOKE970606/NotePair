@@ -345,7 +345,6 @@ function createStickyNotesAdapter({ notes }) {
     drinkYear: year => notes.drinkYear?.(year) ?? null,
     hiddenDrinks: next => notes.hiddenDrinks?.(next) ?? [],
     keyYear: year => notes.keyYear?.(year) ?? null,
-    memory: (action, data) => notes.memory(action, data),
     async reuseHistory(id) {
       if (rejected.size) return { error: '还有未保存的内容，请先重试保存' };
       const result = await notes.reuseHistory(id);

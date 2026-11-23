@@ -153,21 +153,6 @@
     <h2 id="dailyReviewTitle">每日整理</h2>
     <div id="dailyReviewBody" aria-live="polite"></div>
   </dialog>
-  <dialog id="memoryDialog" aria-labelledby="memoryTitle">
-    <form class="dialog-close" method="dialog"><button aria-label="关闭找记录">×</button></form>
-    <h2 id="memoryTitle">找记录</h2>
-    <form id="memorySearch">
-      <label>关键词<input type="search" name="q" maxlength="160"></label>
-      <label>从<input type="date" name="from"></label>
-      <label>到<input type="date" name="to"></label>
-      <button>查找</button>
-    </form>
-    <div id="memoryModes" hidden>
-      <button type="button" data-mode="linked">同一事项</button>
-      <button type="button" data-mode="related">找相似记录</button>
-    </div>
-    <div id="memoryResults" aria-live="polite"></div>
-  </dialog>
   <script src="../assets/looseleaf/letter.js"></script>
   <script src="sticky-prototype.js"></script>
   <script src="letter-stack.js"></script>

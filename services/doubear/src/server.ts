@@ -8,7 +8,6 @@ import { defaultRoot, loadConfig } from './config.ts';
 import { DouBearStore } from './store.ts';
 import { EventLog } from './events.ts';
 import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NoteStore } from './notes.ts';
-import { NoteMemory } from './note-memory.ts';
 import { NoteReview } from './note-review.ts';
 import { createModelRuntime } from './model.ts';
 import { createAdmin } from './admin.ts';
@@ -59,7 +58,6 @@ const notes = createNotesApi({
   readPreview: (user, date) => noteReview.readPreview(user, date),
   runPreview: (user, date, today) => noteReview.preview(user, date, today),
   rerunReview: (user, date) => noteReview.rerun(user, date),
-  memory: new NoteMemory(noteStore, noteReview),
 });
 
 function json(res: any, code: number, body: unknown, headers: Record<string, string> = {}) {
