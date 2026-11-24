@@ -155,7 +155,9 @@ test('Windows 预组装使用应用清单，小镇与动画文件齐全', () => 
   const build = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-desktop.ps1'), 'utf8');
   assert.match(build, /foreach \(\$entry in \$pkg\.build\.files\)/);
   const files = [
-    'notes-local.cjs', 'town.html', 'town.js', 'note-editor.js', 'photo-card.js',
+    'notes-local.cjs', 'town.html', 'town.js',
+    'town-drinks.js', 'town-stamps.js', 'town-calendar.js', 'town-kit.js', 'town-sheets.js', 'town-float.js', 'town-boot.js',
+    'note-editor.js', 'photo-card.js',
     'fx-layer.cjs', 'fx-preload.cjs', 'fx.html', 'fx.css', 'fx.js', 'feel.json',
   ];
   for (const name of files) {

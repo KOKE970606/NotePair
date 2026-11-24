@@ -1,0 +1,98 @@
+// 桌面贴：「⋯」菜单收起，折起来、展开，拖缩放角改大小。
+/* ---- 「⋯」菜单：点别处、按 Esc 就收起 ---- */
+document.addEventListener('pointerdown', event => { if (!event.target.closest?.('.tools')) closeMenus(); }, true);
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenus(); });
+
+/* ---- 桌面贴：折起来 / 展开、拖缩放角改大小 ---- */
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let folded = false;
+let foldFeel = { ms: 220 };
+// 折起后的那一条：一排「第一行 + 口 + 小熊头」，存在感低，整条都能拖，不能选字。
+const FOLDED = { width: 220, height: 34 };
+/** 把第一行原样（标题的蜡笔底、要点符号等）复制进那一条；第一行是空行就是一条空白纸。 */
+function fillStrip(note) {
+  let strip = note.querySelector('.fold-strip');
+  if (!strip) {
+    strip = document.createElement('div'); strip.className = 'fold-strip'; strip.setAttribute('aria-hidden', 'true');
+    note.append(strip);
+  }
+  const line = document.createElement('div'); line.className = 'draft fold-line';
+  const first = note.querySelector('.editor p');
+  if (first) {
+    const copy = first.cloneNode(true);
+    copy.removeAttribute('contenteditable');
+    copy.style.paddingLeft = '';
+    line.append(copy);
+  }
+  strip.replaceChildren(line);
+}
+async function setFolded(value) {
+  const note = document.querySelector('.note');
+  if (!floatId || !note || folded === value) return;
+  closeMenus();
+  api.feel?.().then(next => { if (next?.fold) foldFeel = next.fold; }, () => {});
+  const ms = reducedMotion ? 0 : foldFeel.ms;
+  const box = note.getBoundingClientRect();
+  const clip = (width, height) => `inset(0 ${Math.max(0, width - FOLDED.width)}px ${Math.max(0, height - FOLDED.height)}px 0)`;
+  if (value) {
+    folded = true;
+    document.activeElement?.blur();
+    getSelection()?.removeAllRanges();
+    fillStrip(note);
+    // 纸从右下往左上折小：先在窗口里折好，再把窗口收成一条。
+    if (ms) await note.animate([{ clipPath: 'inset(0 0 0 0)' }, { clipPath: clip(box.width, box.height) }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' }).finished.catch(() => {});
+    document.body.classList.add('is-folded');
+    api.fold({ id: floatId, folded: true, width: FOLDED.width, height: FOLDED.height });
+  } else {
+    folded = false;
+    document.body.classList.remove('is-folded');
+    // 先把窗口放回原来的大小，再把纸展开。
+    api.fold({ id: floatId, folded: false });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const now = note.getBoundingClientRect();
+    if (ms) note.animate([{ clipPath: clip(now.width, now.height) }, { clipPath: 'inset(0 0 0 0)' }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+    focusEditor(floatId);
+  }
+}
+if (floatId) {
+  // 折着的时候双击那一条也能展开（按钮之外的快捷方式）。
+  document.addEventListener('dblclick', event => {
+    if (folded && event.target.closest?.('.note') && !event.target.closest('.tools')) setFolded(false);
+  });
+  document.addEventListener('scroll', event => {
+    const target = event.target === document ? document.scrollingElement : event.target;
+    // 折着的时候只露第一行：内容不跟着光标滚下去。
+    if (folded && target?.classList?.contains('note-scroll')) target.scrollTop = 0;
+    // 桌面贴的外框不滚：长贴里换行、聚焦时浏览器会连外层一起滚，纸的上沿（拖动条和按钮）就被推出窗口。
+    // 只有贴自己的内容区可以滚。
+    if (target && !target.classList?.contains('note-scroll') && (target.scrollTop || target.scrollLeft)) {
+      target.scrollTop = 0; target.scrollLeft = 0;
+    }
+  }, true);
+}
+let floatResize = null;
+function beginFloatResize(event, id, handle) {
+  if (event.button !== 0 || folded) return;
+  event.preventDefault(); event.stopPropagation();
+  const note = document.querySelector('.note');
+  const rect = note.getBoundingClientRect();
+  floatResize = { id, handle, pointerId: event.pointerId, startX: event.screenX, startY: event.screenY, width: rect.width, height: rect.height };
+  handle.setPointerCapture(event.pointerId);
+}
+document.addEventListener('pointermove', event => {
+  if (!floatResize || event.pointerId !== floatResize.pointerId) return;
+  const width = Math.round(Math.max(220, Math.min(760, floatResize.width + event.screenX - floatResize.startX)));
+  const height = Math.round(Math.max(180, Math.min(940, floatResize.height + event.screenY - floatResize.startY)));
+  if (width === floatResize.lastWidth && height === floatResize.lastHeight) return;
+  floatResize.lastWidth = width; floatResize.lastHeight = height;
+  api.floatSize({ id: floatResize.id, width, height, done: false });
+});
+function endFloatResize(event) {
+  if (!floatResize || (event?.pointerId != null && event.pointerId !== floatResize.pointerId)) return;
+  const current = floatResize; floatResize = null;
+  if (current.lastWidth) api.floatSize({ id: current.id, width: current.lastWidth, height: current.lastHeight, done: true });
+  try { current.handle.releasePointerCapture(current.pointerId); } catch { /* 已释放 */ }
+}
+document.addEventListener('pointerup', endFloatResize);
+document.addEventListener('pointercancel', endFloatResize);
+

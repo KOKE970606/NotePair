@@ -94,8 +94,11 @@ test('来信接线：只有小镇窗口能取信记读过；页面先载信纸�
   assert.match(main, /letterReads: createLetterReads\(path\.join\(app\.getPath\('userData'\), 'letters-read\.json'\)\)/);
 
   const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
-  const order = ['../assets/looseleaf/letter.js', 'town.js', 'letter-stack.js'].map(src => html.indexOf(`<script src="${src}">`));
-  assert.ok(order.every(at => at > 0) && order[0] < order[1] && order[1] < order[2]);
+  const order = [
+    '../assets/looseleaf/letter.js', 'town.js', 'town-drinks.js', 'town-stamps.js', 'town-calendar.js',
+    'town-kit.js', 'town-sheets.js', 'town-float.js', 'town-boot.js', 'letter-stack.js',
+  ].map(src => html.indexOf(`<script src="${src}">`));
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || order[i - 1] < at)));
   assert.match(html, /href="\.\.\/assets\/looseleaf\/letter\.css"/);
   // 入口在右上角一排：信封、门、「—」，不在文具角、也不在「⋯」里。
   const nav = html.slice(html.indexOf('<nav'), html.indexOf('</nav>'));

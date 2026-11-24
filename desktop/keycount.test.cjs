@@ -132,7 +132,7 @@ test('键鼠统计纸：抽屉第二排单独一样；今天、本月各堆一�
   const rows = html.slice(html.indexOf('id="toolShelf"')).split('class="shelf-row"');
   assert.match(rows[1], /data-drink="#cfe8f4"/, '第一排是喝的');
   assert.match(rows[2], /id="shelfStats"[\s\S]*id="shelfKeys"/, '第二排是两张统计纸');
-  const js = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, 'town-sheets.js'), 'utf8');
   assert.match(js, /const KEYS_PER_FINGER = \{ day: 100, month: 1000 \}/);
   assert.match(js, /fingerHeapHtml\(rangeKeys\('day'\)/);
   assert.match(js, /fingerHeapHtml\(rangeKeys\('month'\), KEYS_PER_FINGER\.month, '[^']*', 'keyFingerGold'\)/, '本月一根一千下，是金手指');

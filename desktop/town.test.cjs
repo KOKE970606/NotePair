@@ -230,7 +230,10 @@ test('跨窗口边界后创建独立浮窗，框内保留原位置；独立图�
 
 test('小镇窗口的运行文件进入应用清单，HTML 引用文件齐全', () => {
   const packageFiles = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'))).build.files;
-  const expected = ['town.cjs', 'town-preload.cjs', 'town.html', 'town.css', 'town.js'];
+  const expected = [
+    'town.cjs', 'town-preload.cjs', 'town.html', 'town.css', 'town.js',
+    'town-drinks.js', 'town-stamps.js', 'town-calendar.js', 'town-kit.js', 'town-sheets.js', 'town-float.js', 'town-boot.js',
+  ];
   for (const name of expected) { assert.ok(packageFiles.includes(name), name); assert.ok(fs.existsSync(path.join(__dirname, name))); }
   const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
   assert.ok(html.includes('town.css')); assert.ok(html.includes('town.js'));
