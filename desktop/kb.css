@@ -81,12 +81,16 @@ body { padding: 10px; box-sizing: border-box; font-family: var(--ll-reading-font
 .kb-summary.is-empty { padding-bottom: 12px; }
 .kb-summary.is-empty .kb-note { margin: 0; font-size: 15px; }
 
-/* 条目：没有汇总时就是正文；有汇总时退后一层。 */
+/* 条目：回原文的路，一条一行标题（用户 11-24）。有汇总时退后一层、只露标题；没有汇总时标题下面露出正文。 */
 .kb-from { margin: 0 0 2px; font: 12.5px var(--ll-ui-font); letter-spacing: .04em; color: var(--ll-pencil-text); }
 .kb-items { list-style: none; margin: 0; padding: 0; }
 .kb-item { position: relative; display: grid; grid-template-columns: 48px 1fr auto auto; gap: 6px; align-items: start; padding: 8px 2px; border-bottom: 1.2px dashed rgb(84 70 50 / .2); }
 .kb-item time { padding-top: 3px; font: 12px var(--ll-ui-font); color: var(--ll-pencil-text); }
-.kb-item .kb-text { min-width: 0; font-size: 15px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; border-radius: 3px; cursor: text; }
+.kb-item .kb-main { min-width: 0; }
+.kb-item .kb-text { min-width: 0; font-size: 15px; line-height: 1.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; outline: none; border-radius: 3px; cursor: text; }
+.kb-item .kb-text:focus { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+.kb-item .kb-gist { margin-top: 2px; font-size: 13.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ll-pencil-text); }
+.kb-items.is-quiet .kb-gist { display: none; }
 .kb-item .kb-text:focus { background: #fffdf3; box-shadow: 0 0 0 1px rgb(84 70 50 / .18); }
 .kb-item .ink-button { width: 26px; height: 26px; }
 .kb-item .ink { width: 18px; height: 18px; }
@@ -96,7 +100,6 @@ body { padding: 10px; box-sizing: border-box; font-family: var(--ll-reading-font
 .kb-items.is-quiet .kb-item { padding: 6px 2px; border-bottom-color: rgb(84 70 50 / .13); }
 .kb-items.is-quiet .kb-item time { padding-top: 2px; font-size: 11.5px; opacity: .8; }
 .kb-items.is-quiet .kb-text { font-size: 13.5px; line-height: 1.65; color: var(--ll-pencil-text); }
-.kb-items.is-quiet .kb-text:not(:focus) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .kb-items.is-quiet .kb-text:focus { color: var(--ll-ink); }
 .kb-items.is-quiet .ink-button { width: 24px; height: 24px; }
 .kb-items.is-quiet .ink { width: 16px; height: 16px; }

@@ -12,7 +12,8 @@ import { isValidDateKey, STAR_KEY, type ApiResult, type NoteRow, type NoteStore 
  * 改了字星还是那颗，不再寄；取消再打上是新编号，会再寄一份（用户 11-20）。
  * 今天的星跟跨日一起寄（当天还在改）；「现在就理」连今天的一起寄。模型没配、失败：星留着等下一次，不丢不报错。
  * 先按行归类、再按标签整理（用户 11-23）：熊一行一行往下看，接着上一行说的用同一个标签，不是就挑已有的或新起一个；
- * 一行一个标签，整张星里连续同一个标签的几行合成一条。一个标签下两条起，熊再把它们理成主次两层。
+ * 一行一个标签，整张星里连续同一个标签的几行合成一条。一个标签下的条目（一条也算），熊再把它们理成主次两层。
+ * 一页里汇总是主角；条目只是回原文的路，窗口里只露日期和熊起的一个大致标题（用户 11-24）。
  */
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -24,8 +25,24 @@ const INDENT = '　　';
 const MAX_TEXT = 4_000;
 const INGEST = 'kb-ingest';
 const SUMMARY = 'kb-summary';
-/** 一个标签几条起才整理：一条理出来只能是复述（用户 11-23）。 */
-export const MIN_SUMMARY = 2;
+/** 一个标签几条起才整理：一条也理（用户 11-24）。条目只当回原文的路，一页要看的是汇总。 */
+export const MIN_SUMMARY = 1;
+/** 条目标题：熊起的不超过 12 个字，程序收的时候放宽到 20；没有就用正文第一行压一压。 */
+const TITLE_SHOW = 12;
+const MAX_TITLE = 20;
+
+/** 条目标题的兜底：老条目、熊没给标题的，取正文第一行，去掉行首序号和符号，压到 12 个字。只用来显示，不写回。 */
+export function fallbackTitle(text: string): string {
+  const first = String(text ?? '').split('\n')
+    .map((l) => l.replace(/^[\s　☐☑❖〓•○■·\-]+/u, '').replace(/^(?:\d+|[a-z]|[一二三四五六七八九十]+)[.、．)）]\s*/iu, '').trim())
+    .find(Boolean) ?? '';
+  const chars = [...first];
+  return chars.length > TITLE_SHOW ? `${chars.slice(0, TITLE_SHOW).join('')}…` : first;
+}
+
+function cleanTitle(value: unknown): string {
+  return typeof value === 'string' ? [...value.replace(/[\r\n]+/g, ' ').replace(/【\d+】/g, '').trim()].slice(0, MAX_TITLE).join('') : '';
+}
 
 /**
  * 熊回的整理：{"points": [{"text": "主点", "sub": ["次点", …]}, "只有主点的也行"]}。
@@ -104,13 +121,13 @@ type Batch = {
   covers: Map<string, string>;
 };
 /** 熊回来的一颗星：分成几条，每条一个标签、记着来自原件哪几行。 */
-type Part = { text: string; tag: string; lines: number[] };
+type Part = { text: string; title: string; tag: string; lines: number[] };
 type Item = { key: string; parts: Part[] };
 
 export const KB_SCHEMA = `
 CREATE TABLE IF NOT EXISTS kb_items (
   user_id TEXT NOT NULL, item_id TEXT NOT NULL,
-  kind TEXT NOT NULL, text TEXT NOT NULL,
+  kind TEXT NOT NULL, text TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
   source_date TEXT NOT NULL, source_note_id TEXT, source_lines TEXT NOT NULL DEFAULT '[]', source_rev INTEGER NOT NULL DEFAULT 0,
   edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -202,13 +219,13 @@ function mockItems(pack: Batch[]): string {
   return JSON.stringify({
     items: pack.flatMap((batch) => batch.snippets).map((s) => ({
       key: s.key,
-      parts: s.text.split(/【(\d+)】/).slice(1).reduce<Array<{ from: number; to: number; text: string; tag: string }>>((out, piece, i, all) => {
+      parts: s.text.split(/【(\d+)】/).slice(1).reduce<Array<{ from: number; to: number; title: string; text: string; tag: string }>>((out, piece, i, all) => {
         if (i % 2) return out;
         const n = Number(piece);
         const text = String(all[i + 1] ?? '').split('\n').map((l) => l.replace(/^[　\s☐☑❖〓•○■]+/u, '').trim()).filter(Boolean).join('\n');
         const hashes = [...text.matchAll(/#([^\s#，。；、]+)/g)].map((m) => m[1]);
         const words = [...text.matchAll(/[一-龥]{2,4}/g)].map((m) => m[0]).filter((w) => !/今天|明天|一个|这个|没有|已经|可以|自己|什么/.test(w));
-        if (text) out.push({ from: n, to: n, text, tag: hashes[0] ?? words[0] ?? '随手记' });
+        if (text) out.push({ from: n, to: n, title: [...text.split('\n')[0]].slice(0, TITLE_SHOW).join(''), text, tag: hashes[0] ?? words[0] ?? '随手记' });
         return out;
       }, []),
     })),
@@ -232,6 +249,9 @@ export class KnowledgeBase {
     this.configured = configured;
     this.now = now;
     db.exec(KB_SCHEMA);
+    // 0.3.0 的库里条目没有标题这一列（用户 11-24 加）：没有才加，老条目留空，显示时用正文第一行兜底。
+    const cols = db.prepare('PRAGMA table_info(kb_items)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'title')) db.exec("ALTER TABLE kb_items ADD COLUMN title TEXT NOT NULL DEFAULT ''");
   }
 
   private stamp(): string { return new Date(this.now()).toISOString(); }
@@ -347,19 +367,22 @@ export class KnowledgeBase {
       };
       const parts: Part[] = [];
       let next = 1;
-      for (const p of (whole ? [r] : r.parts as unknown[]) as Array<{ from?: unknown; to?: unknown; text?: unknown; tag?: unknown; tags?: unknown }>) {
+      for (const p of (whole ? [r] : r.parts as unknown[]) as Array<{ from?: unknown; to?: unknown; title?: unknown; text?: unknown; tag?: unknown; tags?: unknown }>) {
         const text = typeof p?.text === 'string' ? p.text.replace(/\r/g, '').replace(/【\d+】/g, '').trim().slice(0, MAX_TEXT) : '';
         if (!text) continue;
         const from = whole ? 1 : at(p.from, next);
         const to = whole ? n : Math.max(at(p.to, from), from);
         next = Math.min(to + 1, n);
         const tag = cleanTag(typeof p.tag === 'string' ? p.tag : Array.isArray(p.tags) ? p.tags[0] : '');
+        const title = cleanTitle(p.title);
         const lines = snippet.segs.slice(from - 1, to).flat();
         const last = parts[parts.length - 1];
         if (last && tag && tagForm(last.tag) === tagForm(tag)) {
+          // 合成一条：标题留前一条的，前一条没有才用这一条的。
           last.text = `${last.text}\n${text}`.slice(0, MAX_TEXT);
+          last.title ||= title;
           last.lines = [...new Set([...last.lines, ...lines])].sort((a, b) => a - b);
-        } else parts.push({ text, tag, lines });
+        } else parts.push({ text, title, tag, lines });
       }
       if (!parts.length) continue;
       wanted.delete(key);
@@ -396,9 +419,9 @@ export class KnowledgeBase {
         for (const part of item.parts) {
           const id = randomUUID();
           itemId ||= id;
-          this.db.prepare(`INSERT INTO kb_items (user_id, item_id, kind, text, source_date, source_note_id, source_lines, source_rev, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .run(batch.user, id, snippet.kind, part.text, batch.date, batch.noteId, JSON.stringify(part.lines), batch.rev, ts, ts);
+          this.db.prepare(`INSERT INTO kb_items (user_id, item_id, kind, text, title, source_date, source_note_id, source_lines, source_rev, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(batch.user, id, snippet.kind, part.text, part.title, batch.date, batch.noteId, JSON.stringify(part.lines), batch.rev, ts, ts);
           const tagId = part.tag ? this.tagId(batch.user, part.tag) : '';
           if (tagId) this.db.prepare('INSERT OR IGNORE INTO kb_item_tags (user_id, item_id, tag_id) VALUES (?, ?, ?)').run(batch.user, id, tagId);
         }
@@ -498,7 +521,8 @@ export class KnowledgeBase {
     const tagRows = this.db.prepare(`SELECT it.user_id, it.item_id, t.name FROM kb_item_tags it JOIN kb_tags t ON t.user_id = it.user_id AND t.tag_id = it.tag_id`)
       .all() as Array<{ user_id: string; item_id: string; name: string }>;
     return items.map((i) => ({
-      user: i.user_name ?? i.user_id, kind: i.kind, text: i.text, date: i.source_date, createdAt: i.created_at,
+      user: i.user_name ?? i.user_id, kind: i.kind, title: String(i.title ?? '') || fallbackTitle(String(i.text)), text: i.text,
+      date: i.source_date, createdAt: i.created_at,
       tags: tagRows.filter((t) => t.user_id === i.user_id && t.item_id === i.item_id).map((t) => t.name),
     }));
   }
@@ -562,7 +586,8 @@ export class KnowledgeBase {
           WHERE i.user_id = ? AND it.tag_id = ? AND i.deleted = 0 ORDER BY i.source_date DESC, i.created_at DESC`).all(user, tagId)
     ) as Array<Record<string, any>>;
     return rows.map((r) => ({
-      id: String(r.item_id), kind: String(r.kind), text: String(r.text), date: String(r.source_date),
+      id: String(r.item_id), kind: String(r.kind), text: String(r.text), title: String(r.title ?? '') || fallbackTitle(String(r.text)),
+      date: String(r.source_date),
       noteId: r.source_note_id ? String(r.source_note_id) : null, edited: Number(r.edited) === 1,
     }));
   }
@@ -571,7 +596,7 @@ export class KnowledgeBase {
     return createHash('sha1').update(items.map((i) => `${i.id}\n${i.text}`).sort().join('\n\n')).digest('hex');
   }
 
-  /** 一个标签一页：条目（新的在上）、熊的汇总（理的时候用的条目变了就标成要重理）。只有一条的不理，那一条就是正文。 */
+  /** 一个标签一页：条目（新的在上）、熊的汇总（理的时候用的条目变了就标成要重理）。一条也理；「没贴标签」那页不理。 */
   tagPage(user: string, tagId: string) {
     const tag = tagId === UNTAGGED ? { id: UNTAGGED, name: '没贴标签' }
       : this.db.prepare('SELECT tag_id AS id, name FROM kb_tags WHERE user_id = ? AND tag_id = ?').get(user, tagId) as { id: string; name: string } | undefined;
@@ -619,11 +644,19 @@ export class KnowledgeBase {
     return { status: 'ready' as const, summary: this.tagPage(user, tagId)?.summary ?? null };
   }
 
-  /** 人改了一条：记下来，熊以后不再动它。 */
+  /** 人改了一条的正文：记下来（edited），熊以后不再动它。窗口里现在只改标题，这条路留给以后。 */
   editItem(user: string, itemId: string, text: string): boolean {
     const clean = text.replace(/\r/g, '').trim().slice(0, MAX_TEXT);
     if (!clean) return false;
     return this.db.prepare('UPDATE kb_items SET text = ?, edited = 1, updated_at = ? WHERE user_id = ? AND item_id = ? AND deleted = 0')
+      .run(clean, this.stamp(), user, itemId).changes > 0;
+  }
+
+  /** 人改了一条的标题：只是回原文路上的那个名字，不动正文，汇总也不用重理（指纹只认正文）。 */
+  editItemTitle(user: string, itemId: string, title: string): boolean {
+    const clean = cleanTitle(title);
+    if (!clean) return false;
+    return this.db.prepare('UPDATE kb_items SET title = ?, edited = 1, updated_at = ? WHERE user_id = ? AND item_id = ? AND deleted = 0')
       .run(clean, this.stamp(), user, itemId).changes > 0;
   }
 
@@ -700,7 +733,9 @@ export class KnowledgeBase {
     }
     if (path === '/api/notes/kb/summary' && method === 'POST') return ok(await this.summarize(user, id(body?.tagId)));
     if (path === '/api/notes/kb/item' && method === 'POST') {
-      return this.editItem(user, id(body?.id), typeof body?.text === 'string' ? body.text : '') ? ok({ ok: true }) : missing;
+      const done = typeof body?.title === 'string' ? this.editItemTitle(user, id(body?.id), body.title)
+        : this.editItem(user, id(body?.id), typeof body?.text === 'string' ? body.text : '');
+      return done ? ok({ ok: true }) : missing;
     }
     if (path === '/api/notes/kb/item/delete' && method === 'POST') {
       return this.setItemDeleted(user, id(body?.id), body?.deleted !== false) ? ok({ ok: true }) : missing;

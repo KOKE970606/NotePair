@@ -353,15 +353,96 @@ test('熊回的不按段：只回 text 的当整段一条；段号不对的按�
   assert.deepEqual(h.tags(), ['丁', '丙', '甲'].sort());
 });
 
-test('只有一条的标签不理汇总：不调熊，旧的汇总也不拿出来', async (t) => {
+test('一条也理汇总（用户 11-24）：只有一条的标签调一次熊、出得来汇总；「没贴标签」那页照旧不理', async (t) => {
   const h = await fresh(t);
   h.create('n1', YESTERDAY, '一\n二', { star: { 0: 'one001', 1: 'one002' } });
   await h.kb.run('u-kb', TODAY, false);
   const tag = h.kb.overview('u-kb', TODAY).tags[0].id;
-  assert.equal(((await h.kb.summarize('u-kb', tag)) as { status: string }).status, 'ready');
   h.kb.setItemDeleted('u-kb', h.kb.tagPage('u-kb', tag)!.items[0].id, true);
+  assert.equal(h.kb.tagPage('u-kb', tag)!.items.length, 1);
   h.bear.prompts.length = 0;
-  assert.equal(((await h.kb.summarize('u-kb', tag)) as { status: string }).status, 'single');
-  assert.equal(h.bear.prompts.length, 0);
-  assert.equal(h.kb.tagPage('u-kb', tag)!.summary, null);
+  const r = await h.kb.summarize('u-kb', tag) as { status: string; summary: { text: string } };
+  assert.equal(r.status, 'ready');
+  assert.equal(h.bear.prompts.length, 1, '调了一次熊');
+  assert.equal(h.kb.tagPage('u-kb', tag)!.summary!.text, '· 第一点\n　· 细节\n· 第二点');
+  // 模拟档：只有一条也出得来汇总，不走网络。
+  const mockBear = { complete: async ({ mock }: { mock: () => string }) => mock(), prompts: [], set: () => {} };
+  const m = await fresh(t, mockBear as never);
+  m.create('n1', YESTERDAY, '只有这一条 #独苗', { star: { 0: 'one003' } });
+  await m.kb.run('u-kb', TODAY, false);
+  const solo = m.kb.overview('u-kb', TODAY).tags.find((x) => x.name === '独苗')!;
+  assert.equal(solo.count, 1);
+  assert.equal(((await m.kb.summarize('u-kb', solo.id)) as { status: string }).status, 'ready');
+  assert.ok(m.kb.tagPage('u-kb', solo.id)!.summary!.text.startsWith('· '));
+  // 撕掉唯一的标签：条目进「没贴标签」，那一页不理汇总。
+  m.kb.removeTag('u-kb', solo.id);
+  assert.equal(m.kb.tagPage('u-kb', UNTAGGED)!.summary, null);
+  assert.equal(((await m.kb.summarize('u-kb', UNTAGGED)) as { status: string }).status, 'missing');
+});
+
+test('条目标题（用户 11-24）：熊起的标题存下来，合成一条时留前一条的；没给的用正文第一行兜底、不写回；改标题不动正文、汇总不用重理', async (t) => {
+  const answers = [
+    (key: string) => ({ key, parts: [
+      { from: 1, to: 1, tag: '饮品统计', title: '拖拽误计数', text: '1. 松手时会误计数\n2. 想要撤回计数' },
+      { from: 2, to: 2, tag: '饮品统计', title: '撤回交互', text: '点瓶子出一个短暂的撤销' },
+      { from: 3, to: 3, tag: '别的', text: '☐ 3. 没有标题的这一条写得很长很长很长' },
+    ] }),
+  ];
+  const bear = {
+    prompts: [] as string[],
+    complete: async ({ prompt, business }: { prompt: string; business: string }) => (business === 'kb-summary'
+      ? JSON.stringify({ points: ['一点'] })
+      : JSON.stringify({ items: [answers[0](/编号：(\S+)/.exec(prompt)![1])] })),
+  };
+  const h = await fresh(t, bear as never);
+  h.create('n1', YESTERDAY, '甲\n乙\n丙', { starNote: 'title1' });
+  await h.kb.run('u-kb', TODAY, false);
+  assert.deepEqual(h.items().map((i) => [i.title, i.text]), [
+    ['拖拽误计数', '1. 松手时会误计数\n2. 想要撤回计数\n点瓶子出一个短暂的撤销'],
+    ['', '☐ 3. 没有标题的这一条写得很长很长很长'],
+  ], '同一个标签连着的合成一条，标题留前一条的；没给标题的存空');
+  const view = h.kb.overview('u-kb', TODAY);
+  const other = h.kb.tagPage('u-kb', view.tags.find((x) => x.name === '别的')!.id)!;
+  assert.equal(other.items[0].title, '没有标题的这一条写得很长…', '兜底：去掉行首符号和序号，压到 12 个字');
+  assert.equal(h.items()[1].title, '', '兜底只用来显示，不写回');
+  const drink = view.tags.find((x) => x.name === '饮品统计')!.id;
+  await h.kb.summarize('u-kb', drink);
+  const id = h.kb.tagPage('u-kb', drink)!.items[0].id;
+  assert.equal((await h.kb.handle('u-kb', TODAY, 'POST', '/api/notes/kb/item', { id, title: '  饮品\n误计数  ' }))?.status, 200);
+  const after = h.kb.tagPage('u-kb', drink)!;
+  assert.deepEqual([after.items[0].title, after.items[0].text, after.items[0].edited], ['饮品 误计数', '1. 松手时会误计数\n2. 想要撤回计数\n点瓶子出一个短暂的撤销', true]);
+  assert.equal(after.summary!.fresh, true, '改标题不用重理汇总');
+  assert.equal((await h.kb.handle('u-kb', TODAY, 'POST', '/api/notes/kb/item', { id, title: '   ' }))?.status, 404, '空标题不收');
+  assert.equal([...h.kb.tagPage('u-kb', drink)!.items[0].title].length <= 20, true);
+  assert.equal(h.kb.listItems()[0].title !== undefined, true, '管理页的只读列表也带标题');
+});
+
+test('老库里条目没有标题这一列：起来时补上，老条目留空、显示用正文第一行', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-kb-old-'));
+  const db = new DouBearStore(root);
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  db.db.exec(`CREATE TABLE kb_items (
+    user_id TEXT NOT NULL, item_id TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+    source_date TEXT NOT NULL, source_note_id TEXT, source_lines TEXT NOT NULL DEFAULT '[]', source_rev INTEGER NOT NULL DEFAULT 0,
+    edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, item_id))`);
+  db.db.prepare(`INSERT INTO kb_items (user_id, item_id, kind, text, source_date, created_at, updated_at) VALUES ('u-kb', 'old1', 'line', '• 老条目第一行\n第二行', ?, 'x', 'x')`).run(YESTERDAY);
+  const notes = new NoteStore(db.db);
+  const kb = new KnowledgeBase(db.db, notes, (async () => null) as never, () => true);
+  new KnowledgeBase(db.db, notes, (async () => null) as never, () => true);
+  const cols = (db.db.prepare('PRAGMA table_info(kb_items)').all() as Array<{ name: string }>).map((c) => c.name);
+  assert.ok(cols.includes('title'));
+  assert.equal(kb.tagPage('u-kb', UNTAGGED)!.items[0].title, '老条目第一行');
+});
+
+test('提示词里的规矩在：入库分行、起标题；汇总一条也理成主次两层', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const ingest = await readFile(new URL('../prompts/kb-ingest.md', import.meta.url), 'utf8');
+  const summary = await readFile(new URL('../prompts/kb-summary.md', import.meta.url), 'utf8');
+  assert.match(ingest, /一件事另起一行/);
+  assert.match(ingest, /原文有序号就保留序号，没有就不加/);
+  assert.match(ingest, /不自己加小标题，不拆成字段/);
+  assert.match(ingest, /不超过 12 个字/);
+  assert.match(ingest, /"title": /);
+  assert.match(summary, /只有一条时也理成主次两层/);
 });

@@ -1,14 +1,15 @@
 // 知识库窗口（0.3 主线）：按标签翻打了星寄进来的想法。
 // 左边一列标签胶带（按条目多少排）；右边一页：熊理的汇总是这一页的焦点（只读、能复制、能再理一次），
-// 下面退后一层是理出它的那些条目（就地改、撕掉、回原文）。汇总分主次两层，次点缩进、小一号、铅笔色，不折叠。
-// 只有一条的标签不理汇总，那一条就是正文；没有汇总时条目照常当正文。
+// 下面退后一层是理出它的那些条目：只是回原文的路，一条一行「日期 · 熊起的大致标题 · 原文」（用户 11-24），
+// 标题能就地改、条目能撕。汇总分主次两层，次点缩进、小一号、铅笔色，不折叠。
+// 一条也理汇总；没有汇总时（没配、没理出来、「没贴标签」那页）标题下面露出熊清理过的正文。
 // 标签：双击改名，拖到另一个上合并，撕掉只摘标签。没有搜索框。所有动作都落在「抽出来、放回去、撕掉」里。
 'use strict';
 
 const kb = window.doubearKb;
 const UNTAGGED = 'untagged';
-/** 几条起才理汇总（和主机的 MIN_SUMMARY 一样）：一条理出来只能是复述。 */
-const MIN_SUMMARY = 2;
+/** 几条起才理汇总（和主机的 MIN_SUMMARY 一样）：一条也理（用户 11-24）。 */
+const MIN_SUMMARY = 1;
 const ICONS = {
   bear: '<circle cx="6.4" cy="6.6" r="3.1"/><circle cx="17.6" cy="6.6" r="3.1"/><circle cx="12" cy="13.2" r="8.1"/><ellipse class="muzzle" cx="12" cy="15.6" rx="3.3" ry="2.6"/><circle class="dot" cx="8.9" cy="12" r=".95"/><circle class="dot" cx="15.1" cy="12" r=".95"/><ellipse class="dot" cx="12" cy="14.7" rx="1.1" ry=".8"/>',
   redo: '<path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z"/><path class="line" d="M6.8 8.4h4.8M7 11.2h3.8"/><path class="red" d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19"/><path class="red" d="M17.2 10.9 19.4 9.4 20.8 11.8"/>',
@@ -294,7 +295,7 @@ function renderPage() {
   if (sums) parts.push(summarySheet());
   if (!page.items.length) parts.push(empty('这一页还空着。'));
   else {
-    // 有汇总时条目退后一层：小一号、铅笔色、每条最多两行，点进去才看全、才能改。
+    // 有汇总时条目退后一层：小一号、铅笔色，一条只有一行标题。没有汇总时标题下面露出正文。
     const from = document.createElement('p');
     from.className = 'kb-from';
     from.textContent = hasSummary ? `从这 ${page.items.length} 条理出来的` : `这一页的 ${page.items.length} 条`;
@@ -388,32 +389,40 @@ function itemRow(item) {
   const time = document.createElement('time');
   time.dateTime = item.date;
   time.textContent = `${Number(item.date.slice(5, 7))}-${String(Number(item.date.slice(8, 10))).padStart(2, '0')}`;
-  const text = document.createElement('div');
-  text.className = 'kb-text';
-  text.contentEditable = 'plaintext-only';
-  text.spellcheck = false;
-  text.textContent = item.text;
-  text.setAttribute('aria-label', '这一条，可以直接改');
-  // 就地改：点别处（或回车）才存；改过的熊以后不再动。
-  text.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); text.blur(); }
-    if (event.key === 'Escape') { text.textContent = item.text; text.blur(); }
+  const main = document.createElement('div');
+  main.className = 'kb-main';
+  // 标题：熊起的一个大致的名字，老条目是正文第一行压一压。就地改：点别处（或回车）才存，只改标题，正文和汇总不动。
+  const title = document.createElement('div');
+  title.className = 'kb-text kb-title';
+  title.contentEditable = 'plaintext-only';
+  title.spellcheck = false;
+  title.textContent = item.title || item.text;
+  title.setAttribute('aria-label', '这一条的标题，可以直接改');
+  title.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); title.blur(); }
+    if (event.key === 'Escape') { title.textContent = item.title; title.blur(); }
   });
-  text.addEventListener('blur', async () => {
-    const next = text.textContent.trim();
-    if (!next) { text.textContent = item.text; return; }
-    if (next === item.text) return;
-    const r = await call('POST', '/api/notes/kb/item', { id: item.id, text: next });
-    if (r.status === 200) { item.text = next; item.edited = true; }
-    else { text.textContent = item.text; say('没存上，原来的字还在'); }
+  title.addEventListener('blur', async () => {
+    const next = title.textContent.replace(/\s+/g, ' ').trim();
+    if (!next) { title.textContent = item.title; return; }
+    if (next === item.title) return;
+    const r = await call('POST', '/api/notes/kb/item', { id: item.id, title: next });
+    if (r.status === 200) { item.title = next; item.edited = true; }
+    else { title.textContent = item.title; say('没存上，原来的标题还在'); }
   });
+  main.append(title);
+  // 没有汇总时，标题下面露出熊清理过的正文（只读；要看当时的样子点「原文」）。
+  const body = document.createElement('div');
+  body.className = 'kb-gist';
+  body.textContent = item.text;
+  main.append(body);
   const original = iconButton('original', item.noteId ? '回到原文' : '回到那天的整理卡', () => kb.original({ date: item.date, noteId: item.noteId }));
   const tear = iconButton('tear', '撕掉这一条（原件不动）', () => tearAway(row, '#fffdf6', async () => {
     const r = await call('POST', '/api/notes/kb/item/delete', { id: item.id, deleted: true });
     if (r.status !== 200) say('没撕成');
     await refresh();
   }), 'kb-tear');
-  row.append(time, text, original, tear);
+  row.append(time, main, original, tear);
   return row;
 }
 
