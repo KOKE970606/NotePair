@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { writeTextAtomic } from './atomic-file.ts';
 
 export type Provider = '' | 'compatible' | 'mock';
 
@@ -118,11 +118,7 @@ export function loadSettings(root: string): Settings {
 }
 
 async function writeSettings(root: string, s: Settings): Promise<void> {
-  const file = settingsPath(root);
-  await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  await writeFile(tmp, `${JSON.stringify(s, null, 2)}\n`, 'utf8');
-  await rename(tmp, file);
+  await writeTextAtomic(settingsPath(root), `${JSON.stringify(s, null, 2)}\n`);
 }
 
 export async function saveGateway(

@@ -1500,5 +1500,25 @@ async function verifyFormatSlip(app, board) {
   await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
   await board.eval(`window.doubearTown.remove(${expr(note.id)})`);
   console.log('PASS 右键是同一张格式纸条，带马克笔，已有的格式写「去掉…」');
+
+  // 末尾那行空白：空着时右键不摊；在里面打了字（新贴的第二行常是这样写出来的）就照常能右键（用户 11-24 黑盒发现）。
+  const fresh = await board.eval('window.doubearTown.add({x:60,y:60})');
+  const freshSel = noteSelector(fresh.id);
+  await typeNote(board, fresh.id, '第一行');
+  const rightClickTail = () => board.eval(`(() => {
+    const m = document.getElementById('lineMenu'); if (m) m.hidden = true;
+    const p = document.querySelector(${expr(freshSel + ' p[data-line="tail"]')}); const b = p.getBoundingClientRect();
+    p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.top + 8 }));
+    return !document.getElementById('lineMenu').hidden;
+  })()`);
+  assert.equal(await rightClickTail(), false, '末尾空白行空着时不摊纸条');
+  await board.eval(`(() => { const p = document.querySelector(${expr(freshSel + ' p[data-line="tail"]')});
+    p.closest('.editor').focus(); getSelection().collapse(p, 0); })()`);
+  await board.send('Input.insertText', { text: '第二行写在末尾空白里' });
+  assert.equal(await rightClickTail(), true, '末尾那行打了字，右键能摊开格式纸条');
+  await pressKey(board, 'Escape', 'Escape', 27);
+  await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  await board.eval(`window.doubearTown.remove(${expr(fresh.id)})`);
+  console.log('PASS 在末尾空白行里写的字，右键照常摊开格式纸条');
 }
 

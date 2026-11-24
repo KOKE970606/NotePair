@@ -101,33 +101,39 @@ export function createModelRuntime(opts: {
     return isConfigured(loadSettings(settingsRoot), callId);
   }
 
-  const summarize: Summarizer = async ({ draft, images = [] }) => {
-    const settings = loadSettings(settingsRoot);
-    if (!isConfigured(settings)) return null; // 没配好：不调用、不记账
-
-    const b = settings.businesses[DAILY_SUMMARY];
+  /**
+   * 看配好没有由调用方先做。这里统一：模拟档或调网关、计时、拿 token、记账。
+   * 失败时密钥打码。draftKept 只在传入时写入账本（每日整理有，知识库没有）。
+   */
+  async function invoke<T>(input: {
+    settings: ReturnType<typeof loadSettings>;
+    business: string;
+    draftKept?: boolean;
+    maxTokens: () => number;
+    prompt: () => string;
+    mock: () => string;
+    finish: (content: string) => T;
+  }): Promise<T | null> {
+    const b = input.settings.businesses[input.business];
     const started = Date.now();
     const base = {
-      business: DAILY_SUMMARY,
+      business: input.business,
       model: b.model,
-      draftKept: draft.trim().length > 0,
+      ...(input.draftKept === undefined ? {} : { draftKept: input.draftKept }),
     };
     let promptTokens = 0;
     let completionTokens = 0;
-
     try {
-      const prompt = renderPrompt(loadNoteReviewPrompt(), draft, images);
+      const prompt = input.prompt();
       let content = '';
-      if (settings.gateway.provider === 'mock') {
-        content = mockMinutes(draft);
-      } else {
+      if (input.settings.gateway.provider === 'mock') content = input.mock();
+      else {
         const r = await chatComplete({
-          gateway: settings.gateway,
+          gateway: input.settings.gateway,
           model: b.model,
           prompt,
           temperature: b.temperature,
-          // 推理型模型会从同一预算扣推理 token。便签纪要要留出完整 JSON 的输出空间。
-          maxTokens: Math.max(3000, b.maxTokens),
+          maxTokens: input.maxTokens(),
           timeoutMs: b.timeoutMs,
           fetchImpl,
           deepSeekJson: /^deepseek-(flash|v4-pro)$/i.test(b.model),
@@ -136,10 +142,7 @@ export function createModelRuntime(opts: {
         promptTokens = r.promptTokens;
         completionTokens = r.completionTokens;
       }
-
-      const parsed = parseCard(content, images);
-      if (!parsed) throw new Error('总结内容解析不出结构');
-
+      const value = input.finish(content);
       await appendModelCall(root, {
         ...base,
         ts: now().toISOString(),
@@ -148,7 +151,7 @@ export function createModelRuntime(opts: {
         completionTokens,
         ok: true,
       });
-      return { summary: parsed.overview, carry: carryFromStructure(parsed), structure: parsed };
+      return value;
     } catch (e) {
       await appendModelCall(root, {
         ...base,
@@ -157,41 +160,44 @@ export function createModelRuntime(opts: {
         promptTokens,
         completionTokens,
         ok: false,
-        reason: sanitizeReason(e, settings.gateway.apiKey) || '调用失败',
+        reason: sanitizeReason(e, input.settings.gateway.apiKey) || '调用失败',
       });
       return null;
     }
+  }
+
+  const summarize: Summarizer = async ({ draft, images = [] }) => {
+    const settings = loadSettings(settingsRoot);
+    if (!isConfigured(settings)) return null; // 没配好：不调用、不记账
+    const b = settings.businesses[DAILY_SUMMARY];
+    return invoke({
+      settings,
+      business: DAILY_SUMMARY,
+      draftKept: draft.trim().length > 0,
+      // 推理型模型会从同一预算扣推理 token。便签纪要要留出完整 JSON 的输出空间。
+      maxTokens: () => Math.max(3000, b.maxTokens),
+      prompt: () => renderPrompt(loadNoteReviewPrompt(), draft, images),
+      mock: () => mockMinutes(draft),
+      finish: (content) => {
+        const parsed = parseCard(content, images);
+        if (!parsed) throw new Error('总结内容解析不出结构');
+        return { summary: parsed.overview, carry: carryFromStructure(parsed), structure: parsed };
+      },
+    });
   };
 
   const complete: Completer = async ({ business, prompt, mock, maxTokens }) => {
     const settings = loadSettings(settingsRoot);
     if (!isConfigured(settings, business)) return null;
     const b = settings.businesses[business];
-    const started = Date.now();
-    let promptTokens = 0;
-    let completionTokens = 0;
-    try {
-      let content = '';
-      if (settings.gateway.provider === 'mock') content = mock();
-      else {
-        const r = await chatComplete({
-          gateway: settings.gateway, model: b.model, prompt, temperature: b.temperature,
-          maxTokens: Math.max(2000, Math.min(b.maxTokens, maxTokens ?? b.maxTokens)), timeoutMs: b.timeoutMs, fetchImpl,
-          deepSeekJson: /^deepseek-(flash|v4-pro)$/i.test(b.model),
-        });
-        content = r.content;
-        promptTokens = r.promptTokens;
-        completionTokens = r.completionTokens;
-      }
-      await appendModelCall(root, { business, model: b.model, ts: now().toISOString(), durationMs: Date.now() - started, promptTokens, completionTokens, ok: true });
-      return content;
-    } catch (e) {
-      await appendModelCall(root, {
-        business, model: b.model, ts: now().toISOString(), durationMs: Date.now() - started, promptTokens, completionTokens,
-        ok: false, reason: sanitizeReason(e, settings.gateway.apiKey) || '调用失败',
-      });
-      return null;
-    }
+    return invoke({
+      settings,
+      business,
+      maxTokens: () => Math.max(2000, Math.min(b.maxTokens, maxTokens ?? b.maxTokens)),
+      prompt: () => prompt,
+      mock,
+      finish: (content) => content,
+    });
   };
 
   return { isConfigured: configured, summarize, complete };

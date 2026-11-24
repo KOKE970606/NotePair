@@ -1,7 +1,7 @@
 // 来信：哪些读过只记在本机（userData 里的 letters-read.json），主机不记。换一台电脑，封蜡会再亮一次。
 // 一封信的 key 是「编号@寄出时间」：收回后再寄出算新到的一封；草稿（检核主机才有）从来不记。
 const fs = require('node:fs');
-const path = require('node:path');
+const { writeTextSync } = require('./atomic-file.cjs');
 
 const MAX_KEYS = 500;
 const TEXT_MAX = { number: 12, major: 8, series: 16, title: 24, opening: 80, change: 40, key: 80, date: 10 };
@@ -48,10 +48,7 @@ function createLetterReads(file) {
   }
   function save(keys) {
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ read: keys }));
-      fs.renameSync(tmp, file);
+      writeTextSync(file, JSON.stringify({ read: keys }));
     } catch { /* 记不下来也没关系：下次封蜡还亮着 */ }
   }
   return {

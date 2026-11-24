@@ -13,6 +13,7 @@ const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 const { createNotesDesktop } = require('./notes-local.cjs');
 const { createLetterReads } = require('./letter-reads.cjs');
 const { createKeyCount } = require('./keycount.cjs');
+const { writeTextSync } = require('./atomic-file.cjs');
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
 // 本地验证使用独立目录与实例锁，避免碰正在使用的安装版。
@@ -60,10 +61,7 @@ function readJson(file, fallback) {
 
 function writeJson(file, value) {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-    fs.renameSync(tmp, file);
+    writeTextSync(file, `${JSON.stringify(value, null, 2)}\n`);
   } catch {
     /* 位置存不下不影响使用 */
   }

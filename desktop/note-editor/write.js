@@ -615,8 +615,9 @@ export function createWrite(app, signal) {
     const working = app.state.phase() === 'working';
     // 过去的日子：字不能改，右键只摊出「打星」一项（月历本里补星）。
     if (!working && !app.state.starOnly?.()) return;
-    const p = e.target.closest('p[data-line]:not([data-line="tail"])');
-    if (!p) return;
+    // 末尾那行空白（tail）还空着时不摊纸条；在里面打了字，它就是一行正经的字，照常能右键。
+    const p = e.target.closest('p[data-line]');
+    if (!p || (p.dataset.line === 'tail' && !lineText(p).trim())) return;
     e.preventDefault();
     openMenuAt(p, e.clientX, e.clientY, working ? 'context' : 'star');
   });

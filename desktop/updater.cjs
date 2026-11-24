@@ -7,6 +7,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile, spawnSync } = require('node:child_process');
+const { writeTextSync } = require('./atomic-file.cjs');
 
 function cmpVersion(a, b) {
   const pa = String(a).split('.').map((n) => Number(n) || 0);
@@ -27,10 +28,7 @@ function readJson(file, fallback) {
 
 function writeJson(file, value) {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-    fs.renameSync(tmp, file);
+    writeTextSync(file, `${JSON.stringify(value, null, 2)}\n`);
   } catch {
     /* 更新状态写不了就下次再来 */
   }

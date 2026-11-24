@@ -1,8 +1,8 @@
 // 键盘和鼠标计数：启动计数小助手，按本机的日期和小时攒次数，定时补交主机，给小熊送今天的数字和手感。
 // 只有次数，永远不知道按的是哪个键。小助手起不来就什么都不显示，也不报错。
 const fs = require('node:fs');
-const path = require('node:path');
 const crypto = require('node:crypto');
+const { writeTextSync } = require('./atomic-file.cjs');
 const childProcess = require('node:child_process');
 
 /** 停这么久再打字，那一下小熊点头。 */
@@ -53,9 +53,7 @@ function createKeyCount(opts) {
   function save() {
     if (!dirty) return;
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify(state));
-      fs.renameSync(`${file}.tmp`, file);
+      writeTextSync(file, JSON.stringify(state));
       dirty = false;
     } catch { /* 写不了下次再写 */ }
   }

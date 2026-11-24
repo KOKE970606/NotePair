@@ -19,7 +19,8 @@ import { BACKUP_KINDS, backupNow, backupTime, defaultBackupDir, describeBackup, 
 import type { EventLog } from './events.ts';
 import type { AdminAccess } from './net.ts';
 import type { KnowledgeBase } from './kb.ts';
-import { RETRY_MAX, type NoteReview } from './note-review.ts';
+import type { NoteReview } from './note-review.ts';
+import { RETRY_MAX } from './retry.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
 import {
   DAILY_SUMMARY,

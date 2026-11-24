@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Completer } from './model.ts';
-import { RETRY_MAX, retryNextAt } from './note-review.ts';
+import { RETRY_MAX, retryNextAt } from './retry.ts';
 import { isValidDateKey, STAR_KEY, type ApiResult, type NoteRow, type NoteStore } from './notes.ts';
 
 /*

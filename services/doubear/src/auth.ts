@@ -1,7 +1,7 @@
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { writeTextAtomic } from './atomic-file.ts';
 import { promisify } from 'node:util';
 
 const scrypt = promisify(scryptCb) as (
@@ -53,15 +53,10 @@ export async function setPassword(root: string, password: string): Promise<void>
   if (pw.length < 4) throw new Error('密码至少 4 位');
   if (pw.length > 200) throw new Error('密码太长');
   const rec = await hashPassword(pw);
-  const file = passwordPath(root);
-  await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  await writeFile(
-    tmp,
+  await writeTextAtomic(
+    passwordPath(root),
     `${JSON.stringify({ v: 1, algo: 'scrypt', N: rec.N, r: rec.r, p: rec.p, keylen: rec.keylen, salt: rec.salt, hash: rec.hash }, null, 2)}\n`,
-    'utf8',
   );
-  await rename(tmp, file);
 }
 
 export async function verifyPassword(root: string, password: string): Promise<boolean> {

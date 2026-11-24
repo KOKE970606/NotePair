@@ -57,6 +57,8 @@
       "photo-card.js",
       "sticky-notes-adapter.cjs",
       "notes-local.cjs",
+      "local-note-store.cjs",
+      "atomic-file.cjs",
       "note-kinds.cjs",
       "letter-reads.cjs",
       "letter-stack.js",

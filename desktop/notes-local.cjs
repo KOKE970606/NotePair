@@ -5,13 +5,13 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 // 纸色、胶带色、饮品色、编号和星的格式、正文上限：见 note-kinds.cjs。
 const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
+const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs');
 
 const dailyPlanId = date => `daily-plan-${date}`;
 // 用过喝水一排的人，新的一天在老位置摆回一排；编号按日期定死，两台电脑不会各摆一排。
 const dailyWaterId = date => `water-${date}`;
 // 每天的起始贴：一张空白的普通便利贴，没有标题。昨天有线头时，由服务端在它还没被动过时写进几行普通文字。
 const DAILY_PLAN_BODY = '';
-const USER_ID = /^[A-Za-z0-9_-]{1,120}$/;
 /** 统计纸上的四种饮品。 */
 const SHEET_DRINKS = ['water', 'coffee', 'milk', 'tea'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -108,11 +108,6 @@ function onlyStarsDiffer(before, beforeVersion, after, afterVersion) {
   return !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** 本机恢复分区按「主机地址 + 用户 ID」分开；主机地址只取哈希。 */
-function hostKeyOf(serverUrl) {
-  return crypto.createHash('sha1').update(String(serverUrl || '')).digest('hex').slice(0, 12);
-}
-
 const samePlacement = (a, b) =>
   !!a &&
   !!b &&
@@ -122,208 +117,6 @@ const samePlacement = (a, b) =>
   a.height === b.height &&
   a.color === b.color &&
   a.z === b.z;
-
-/** 每张贴一个文件，先写临时文件并刷盘再改名，避免半截稿。 */
-class LocalNoteStore {
-  constructor(root, serverUrl) {
-    // 历史目录名，存着用户的本机稿，不改。
-    this.base = path.join(root, 'sticky-m2', hostKeyOf(serverUrl));
-  }
-
-  userDir(userId) {
-    if (!USER_ID.test(userId)) throw new Error('用户标识无效');
-    return path.join(this.base, userId, 'notes');
-  }
-
-  async list(userId) {
-    const dir = this.userDir(userId);
-    let names = [];
-    try {
-      names = await fsp.readdir(dir);
-    } catch {
-      return [];
-    }
-    const out = [];
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue;
-      try {
-        out.push(JSON.parse(await fsp.readFile(path.join(dir, name), 'utf8')));
-      } catch {
-        /* 坏文件跳过，不阻塞其余贴 */
-      }
-    }
-    return out;
-  }
-
-  async write(userId, record) {
-    const dir = this.userDir(userId);
-    await fsp.mkdir(dir, { recursive: true });
-    const target = path.join(dir, `${record.noteId}.json`);
-    const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
-    const handle = await fsp.open(tmp, 'w');
-    try {
-      await handle.writeFile(`${JSON.stringify(serialize(record))}\n`, 'utf8');
-      // 内容先刷到磁盘再改名：拿到这条回执才算“已暂存到本机”。
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await fsp.rename(tmp, target);
-  }
-
-  async remove(userId, noteId) {
-    try {
-      await fsp.unlink(path.join(this.userDir(userId), `${noteId}.json`));
-    } catch {
-      /* 已经不在了 */
-    }
-  }
-
-  async count() {
-    try {
-      return (await fsp.readdir(this.base, { withFileTypes: true })).filter((d) => d.isDirectory()).length;
-    } catch {
-      return 0;
-    }
-  }
-
-  /** 上次由服务确认过的账号：断线重开时用来找回本机稿，不靠猜。 */
-  async lastIdentity() {
-    try {
-      const raw = JSON.parse(await fsp.readFile(path.join(this.base, 'last-identity.json'), 'utf8'));
-      if (raw && typeof raw.id === 'string' && USER_ID.test(raw.id) && typeof raw.name === 'string') {
-        return { id: raw.id, name: raw.name, timezone: raw.timezone };
-      }
-    } catch {
-      /* 还没有确认过身份 */
-    }
-    return null;
-  }
-
-  async rememberIdentity(user, timezone) {
-    if (!user || !USER_ID.test(user.id)) return;
-    try {
-      await fsp.mkdir(this.base, { recursive: true });
-      await fsp.writeFile(
-        path.join(this.base, 'last-identity.json'),
-        `${JSON.stringify({ id: user.id, name: user.name, timezone, at: new Date().toISOString() })}\n`,
-        'utf8',
-      );
-    } catch {
-      /* 记不住身份不影响正文 */
-    }
-  }
-
-  async forgetIdentity() {
-    try {
-      await fsp.unlink(path.join(this.base, 'last-identity.json'));
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
-
-  /* ---------------- 图片：原图与待补传操作都先落本机 ---------------- */
-
-  assetDir(userId) {
-    if (!USER_ID.test(userId)) throw new Error('用户标识无效');
-    return path.join(this.base, userId, 'assets');
-  }
-
-  /** 原图字节单独存文件，不把 base64 塞进 JSON 恢复稿。 */
-  async writeAssetBytes(userId, assetId, bytes) {
-    const dir = this.assetDir(userId);
-    await fsp.mkdir(dir, { recursive: true });
-    const target = path.join(dir, assetId);
-    const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
-    const handle = await fsp.open(tmp, 'w');
-    try {
-      await handle.writeFile(bytes);
-      // 原图刷盘后再改名：断线重开必须能画回来。
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await fsp.rename(tmp, target);
-  }
-
-  async readAssetBytes(userId, assetId) {
-    try {
-      return await fsp.readFile(path.join(this.assetDir(userId), assetId));
-    } catch {
-      return null;
-    }
-  }
-
-  /** 每张图一条元数据：稳定 assetId、opId、所属贴、摆放与上传状态。 */
-  async writeAssetRecord(userId, record) {
-    const dir = path.join(this.assetDir(userId), 'meta');
-    await fsp.mkdir(dir, { recursive: true });
-    const target = path.join(dir, `${record.assetId}.json`);
-    const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
-    const handle = await fsp.open(tmp, 'w');
-    try {
-      await handle.writeFile(`${JSON.stringify({
-        v: 1,
-        assetId: record.assetId,
-        opId: record.opId,
-        ownerId: record.ownerId,
-        noteId: record.noteId ?? null,
-        createNoteId: record.createNoteId ?? null,
-        syncedNoteId: record.syncedNoteId ?? null,
-        workDate: record.workDate,
-        name: record.name,
-        mime: record.mime,
-        ext: record.ext,
-        placement: record.placement,
-        createPlacement: record.createPlacement,
-        syncedPlacement: record.syncedPlacement,
-        rowVersion: record.rowVersion,
-        syncedDeleted: record.syncedDeleted,
-        change: record.change,
-        conflict: record.conflict,
-        uploaded: record.uploaded === true,
-        deleted: record.deleted === true,
-      })}\n`, 'utf8');
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await fsp.rename(tmp, target);
-  }
-
-  async listAssetRecords(userId) {
-    const dir = path.join(this.assetDir(userId), 'meta');
-    let names = [];
-    try { names = await fsp.readdir(dir); } catch { return []; }
-    const out = [];
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue;
-      try { out.push(JSON.parse(await fsp.readFile(path.join(dir, name), 'utf8'))); } catch { /* 坏文件跳过 */ }
-    }
-    return out;
-  }
-
-  async removeAsset(userId, assetId) {
-    for (const file of [path.join(this.assetDir(userId), assetId), path.join(this.assetDir(userId), 'meta', `${assetId}.json`)]) {
-      try { await fsp.unlink(file); } catch { /* 已经不在了 */ }
-    }
-  }
-}
-
-function serialize(record) {
-  return {
-    v: 1,
-    noteId: record.noteId,
-    ownerId: record.ownerId,
-    workDate: record.workDate,
-    source: record.source,
-    created: record.created,
-    synced: record.synced,
-    desired: record.desired,
-    op: record.op,
-    updatedAt: record.updatedAt,
-  };
-}
 
 function hydrate(raw) {
   if (!raw || !NOTE_ID.test(String(raw.noteId)) || !DATE.test(String(raw.workDate))) return null;

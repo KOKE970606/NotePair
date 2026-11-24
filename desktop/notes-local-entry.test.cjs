@@ -135,10 +135,14 @@ test('主进程通信复用会话 cookie，不把凭据交给页面或本机稿'
   assert.match(MAIN, /session\.defaultSession\.cookies\.get/);
   assert.match(MAIN, /fetchImpl: sessionFetch/);
   const notes = fs.readFileSync(path.join(__dirname, 'notes-local.cjs'), 'utf8');
+  const store = fs.readFileSync(path.join(__dirname, 'local-note-store.cjs'), 'utf8');
   // 本机恢复稿里只有正文与摆放，不写 cookie/token（token 只用于可见性竞态判断，与凭据无关）。
   assert.ok(!/cookie/i.test(notes), '本机模块不应出现 cookie');
-  assert.ok(!/doubear_user|sessionToken|authToken/i.test(notes), '本机模块不应接触会话凭据');
-  const persistPart = notes.slice(notes.indexOf('function serialize'), notes.indexOf('function recordFromServer'));
+  assert.ok(!/cookie/i.test(store), '本机暂存不应出现 cookie');
+  assert.ok(!/doubear_user|sessionToken|authToken/i.test(notes + store), '本机模块不应接触会话凭据');
+  const persistPart = store.slice(store.indexOf('function serialize'), store.indexOf('class LocalNoteStore'))
+    + notes.slice(notes.indexOf('function hydrate'), notes.indexOf('function recordFromServer'));
+  assert.ok(persistPart.includes('function serialize') && persistPart.includes('function hydrate'));
   assert.ok(!/token|cookie/i.test(persistPart), '落盘字段里不能带凭据');
 });
 
