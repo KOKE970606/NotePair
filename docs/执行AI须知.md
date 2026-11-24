@@ -23,6 +23,7 @@
 - 环境是 Windows + PowerShell 5.1。用 PowerShell 管道把中文传给 node 时，前面会多出一个 BOM。要写文件，用 node 自己写。
 - 主机用 Node 24 直接跑 TypeScript，只去掉类型、不做转译。所以不支持构造函数参数属性（`constructor(private x)`）、`enum` 这类 TS 专有写法。
 - Node 24 的 `fs.cpSync` 遇到中文路径会写出乱码文件夹，甚至让进程崩溃。要复制文件，用 `services/doubear/src/backup.ts` 里的 `copyTree`。
+- 小镇页面是好几个普通 `<script>` 按顺序加载（`town.js` → `town-*.js` → `town-boot.js`）。脚本和脚本之间浏览器会先处理别的事件（比如主进程的回复），所以任何「一加载就发请求、回来再画」的代码都只能放在最后的 `town-boot.js` 末尾；放在前面的文件里，回复可能在后面的文件加载前就到，用到还没加载的函数就报错。
 - `.bat` 文件里不要写中文，注释也不行：cmd 按 GBK 读，会把下一行吞掉。
 
 ## 交付（写在你最后一条消息里）

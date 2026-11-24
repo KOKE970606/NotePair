@@ -86,3 +86,6 @@ if (floatId && api.passThrough) {
   // 窗口重新拿到焦点时一律先关掉，别让开关停在旧状态。
   window.addEventListener('focus', () => { if (through) { through = false; api.passThrough(false); } });
 }
+// 第一次取状态、画出来：必须放在最后加载的这个文件的最后。普通 <script> 之间会先处理别的事件，
+// 放在前面的文件里，回复可能在后面的文件加载前就到，render 用到还没加载的函数就会报错（卡 5 踩过）。
+api.get().then(next => { render(next); if (floatId) select(floatId); });

@@ -1327,5 +1327,3 @@ if (updateParcel && !floatId && api.onUpdate) {
     void api.installUpdate?.();
   });
 }
-
-api.get().then(next => { render(next); if (floatId) select(floatId); });
