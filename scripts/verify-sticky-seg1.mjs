@@ -609,7 +609,8 @@ async function verifyLetters(app, board) {
     const seal = button.querySelector('.bar-seal');
     return !button.hidden && button.classList.contains('has-unread') && seal.getBoundingClientRect().width > 0;
   })()`));
-  const nav = await board.eval("Array.from(document.querySelectorAll('.bar nav button')).map(b => b.id)");
+  // 「新版」包裹平时藏着（有更新时才出来），只数看得见的。
+  const nav = await board.eval("Array.from(document.querySelectorAll('.bar nav button')).filter(b => !b.hidden).map(b => b.id)");
   assert.deepEqual(nav, ['letters', 'exit', 'hide'], '右上角一排：信封、门、「—」');
   assert.equal(await board.eval("!!document.querySelector('#kit #letters, .more-menu #letters')"), false);
 
@@ -934,8 +935,9 @@ async function verifyFloatingNoImage(app, board, noteId) {
 async function verifyTownBoard(app, board, id) {
   const selector = noteSelector(id);
   const initial = (await noteState(board)).items.find(item => item.id === id);
-  const second = await board.eval("window.stickyM1.add({x:65,y:58})");
-  assert.ok(second.y >= initial.y + initial.height);
+  // 给了落点的落在哪就在哪（11-13 起）；没有落点的才排到这一列最下面，不盖住别的贴。
+  const second = await board.eval(`window.stickyM1.add({x:${initial.x}})`);
+  assert.ok(second.y >= initial.y + initial.height, '没有落点的新贴排到这一列下面');
   const point = await board.eval(`(() => {
     const grip = document.querySelector(${expr(selector + ' .grip')}).getBoundingClientRect();
     const viewport = document.getElementById('viewport').getBoundingClientRect();
@@ -1324,7 +1326,7 @@ async function verifyFormatSlip(app, board) {
   await typeKeys(board, '/');
   const opened = await slip();
   assert.equal(opened.mode, 'slash');
-  assert.deepEqual(opened.items, ['勾选*', '序号', '要点', '设为标题', '贴一条胶带'], '行首纸条：没有马克笔，第一项先挑着');
+  assert.deepEqual(opened.items, ['勾选*', '序号', '要点', '设为标题', '贴一条胶带', '打星'], '行首纸条：没有马克笔，第一项先挑着，最后是打星（0.3）');
   await shot(board, 'format-1-slash.png');
   await typeKeys(board, 'gx');
   assert.deepEqual((await slip()).items, ['勾选*'], '「/gx」只剩勾选');
@@ -1395,7 +1397,7 @@ async function verifyFormatSlip(app, board) {
     p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 8 })); })()`);
   const context = await slip();
   assert.equal(context.mode, 'context');
-  assert.deepEqual(context.items, ['去掉勾选', '序号', '要点', '设为标题', '马克笔', '取消马克笔', '贴一条胶带']);
+  assert.deepEqual(context.items, ['去掉勾选', '序号', '要点', '设为标题', '马克笔', '取消马克笔', '贴一条胶带', '打星']);
   await shot(board, 'format-3-context.png');
   await pressKey(board, 'Escape', 'Escape', 27);
   await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
