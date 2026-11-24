@@ -126,6 +126,7 @@ const samePlacement = (a, b) =>
 /** 每张贴一个文件，先写临时文件并刷盘再改名，避免半截稿。 */
 class LocalNoteStore {
   constructor(root, serverUrl) {
+    // 历史目录名，存着用户的本机稿，不改。
     this.base = path.join(root, 'sticky-m2', hostKeyOf(serverUrl));
   }
 
@@ -412,6 +413,7 @@ function createNotesDesktop({
   /** 知识库：主机说已经寄到的星的编号（看过的日子攒起来）。 */
   const kbSent = new Set();
   // 本机记一笔：每个账号的喝水一排上次摆在哪。撕掉今天那一排就忘掉，第二天不再摆回。
+  // 历史目录名，存着用户的本机稿，不改。
   const toolsFile = path.join(root, 'sticky-m2', 'tools.json');
   let toolsCache = null;
   async function readTools() {

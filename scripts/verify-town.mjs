@@ -130,10 +130,10 @@ async function target(port, label, match, timeout) {
   return new Cdp(entry.webSocketDebuggerUrl);
 }
 
-const boardTarget = ({ url }) => url.includes('sticky-prototype.html') && !url.includes('note=');
-const floatTarget = ({ url }) => url.includes('sticky-prototype.html?note=');
+const boardTarget = ({ url }) => url.includes('town.html') && !url.includes('note=');
+const floatTarget = ({ url }) => url.includes('town.html?note=');
 const expr = JSON.stringify;
-const noteState = (page) => page.eval('window.stickyM1?.get()');
+const noteState = (page) => page.eval('window.doubearTown?.get()');
 const noteSelector = (id) => `.note[data-id="${id}"]`;
 
 async function typeNote(page, id, content, wholeNote = false) {
@@ -182,7 +182,7 @@ async function startElectron() {
   }
   const [port, inspector] = await Promise.all([freePort(), freePort()]);
   const child = launch(require('../desktop/node_modules/electron'), [
-    fixture, '--sticky-m1-test', `--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspector}`,
+    fixture, '--town-test', `--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspector}`,
   ], { env: { ...process.env, DOUBEAR_SERVER_URL: base, DOUBEAR_TEST_USER_DATA: profile } });
   const [pet, main] = await Promise.all([
     target(port, '桌宠', ({ url }) => /\/pet\.html(?:\?|$)/.test(url) && !new URL(url).searchParams.has('cue')),
@@ -198,12 +198,12 @@ async function openMenu({ main, pet }, label) {
 }
 
 async function dragBoard({ main }, page, id) {
-  const source = await main.eval("globalThis.seg1.bounds('sticky-prototype.html')");
+  const source = await main.eval("globalThis.seg1.bounds('town.html')");
   assert.ok(source, '拖拽来源窗口仍存在');
   await main.eval(`globalThis.seg1.cursor = {x:${source.x + 80},y:${source.y + 120}}`);
-  await page.eval(`window.stickyM1.dragStart({id:${expr(id)},x:20,y:14})`);
+  await page.eval(`window.doubearTown.dragStart({id:${expr(id)},x:20,y:14})`);
   await main.eval(`globalThis.seg1.cursor = {x:${source.x + source.width + 36},y:${source.y + 125}}`);
-  return () => page.eval('window.stickyM1.dragEnd()');
+  return () => page.eval('window.doubearTown.dragEnd()');
 }
 
 /** 像真实单击那样选中或取消选中桌宠，页面状态与主进程一起变。 */
@@ -273,7 +273,7 @@ try {
         return { bounds: pet.getBounds(), area };
       },
       focused: suffix => BrowserWindow.getFocusedWindow()?.webContents.getURL().endsWith(suffix),
-      focusBoard: () => findWindow('sticky-prototype.html')?.focus(),
+      focusBoard: () => findWindow('town.html')?.focus(),
       menuLabels: () => menu?.items.map(item => item.label),
       clipboard: () => clipboard.readText(),
       request: path => session.defaultSession.fetch(${expr(base)} + path, { credentials: 'include' })
@@ -354,13 +354,13 @@ try {
     if (app.main) await app.main.eval('globalThis.seg1.useNativeMenu = false');
     const board = await target(app.port, '正式贴纸窗口', boardTarget);
     await waitFor('正式贴纸可编辑且已显示', async () =>
-      (await noteState(board))?.editable && (!app.main || await app.main.eval("globalThis.seg1.visible('sticky-prototype.html')")));
+      (await noteState(board))?.editable && (!app.main || await app.main.eval("globalThis.seg1.visible('town.html')")));
     if (dailyReview && !resume) await waitFor('测试规划已填入', async () =>
       (await noteState(board)).items.some(item => item.id.startsWith('daily-plan-') && item.body), 60_000);
     if (app.main) await app.main.eval('globalThis.seg1.useNativeMenu = true');
     for (const connection of connections) connection.close();
     console.log(`READY ${town ? '豆豆小镇' : '正式贴纸'}已打开，可自由体验，退出桌宠后关闭隔离服务`);
-    if (installed) console.log(`继续同一份验收资料：node scripts/verify-sticky-seg1.mjs --installed "${installed}" --experience${reviewFlag} --resume "${root}"`);
+    if (installed) console.log(`继续同一份验收资料：node scripts/verify-town.mjs --installed "${installed}" --experience${reviewFlag} --resume "${root}"`);
     if (running(app.child)) await once(app.child, 'exit');
     assert.equal(app.child.exitCode, 0);
   } else if (source) {
@@ -431,8 +431,8 @@ async function verifySource(app, board) {
   }, 60_000);
   const date = new Date(Date.parse(plan.day) - 86_400_000).toISOString().slice(0, 10);
   // 「找记录」0.3 删掉了：没有弹窗、没有「找相关」，整理卡上的主题胶带只是标题。
-  assert.equal(await board.eval("!!document.getElementById('memoryDialog') || typeof window.stickyM1.memory === 'function'"), false, '找记录的弹窗和通道都没了');
-  await board.eval(`window.stickyM1.view(${expr(date)})`);
+  assert.equal(await board.eval("!!document.getElementById('memoryDialog') || typeof window.doubearTown.memory === 'function'"), false, '找记录的弹窗和通道都没了');
+  await board.eval(`window.doubearTown.view(${expr(date)})`);
   await waitFor('翻到昨天', async () => (await noteState(board))?.viewDate === date && (await noteState(board)).items.some(row => row.id === originalId));
   await board.eval("document.getElementById('openDailyReview').click()");
   await waitFor('昨天的整理卡：主题胶带只是字', () => board.eval("document.getElementById('dailyReview').open && !!document.querySelector('.review-minutes h4 span, .review-tags span') && !document.querySelector('.review-minutes h4 button, .review-tags button, .review-tag-edit')"));
@@ -456,13 +456,13 @@ async function verifySource(app, board) {
   });
   assert.equal(copy.source.revision, 2);
   const floating = await target(app.port, '历史原件的独立副本浮窗', ({ url }) => url.includes('note=' + copy.id));
-  await floating.eval("window.stickyM1.recycle(new URLSearchParams(location.search).get('note'))");
+  await floating.eval("window.doubearTown.recycle(new URLSearchParams(location.search).get('note'))");
   await waitFor('副本回收后可继续编辑', async () => !(await noteState(board)).detached.includes(copy.id));
   await board.eval(`document.querySelector(${expr(noteSelector(copy.id))}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
   await board.eval(`document.querySelector(${expr(noteSelector(copy.id) + ' .tools .more')}).click()`);
   const copyEntries = await board.eval(`Array.from(document.querySelectorAll(${expr(noteSelector(copy.id) + ' .more-menu .menu-item span')})).map(span => span.textContent)`);
   assert.ok(!copyEntries.includes('来源'), `拖出来的新贴「⋯」里没有来源：${copyEntries}`);
-  await board.eval(`window.stickyM1.view(${expr(date)})`);
+  await board.eval(`window.doubearTown.view(${expr(date)})`);
   await waitFor('原件未改', async () => {
     const state = await noteState(board);
     return state.viewDate === date && state.items.find(item => item.id === originalId)?.revision === 2;
@@ -521,7 +521,7 @@ async function verifyDailyReview(app, board) {
     const current = await noteState(board);
     return current.viewDate === plan.day && current.items.length === 1 && current.items[0].id === plan.id;
   });
-  const note = await board.eval("window.stickyM1.add({x:390,y:52})");
+  const note = await board.eval("window.doubearTown.add({x:390,y:52})");
   await typeNote(board, note.id, '午休确认更新文档。明天继续完善操作步骤。');
   // 拉出来只读，不自动整理；点「帮我理一理」才理。
   await board.eval("document.getElementById('openDailyReview').click()");
@@ -690,7 +690,7 @@ async function verifyTown(app, board) {
     return state.items.find(row => row.id === 'daily-plan-' + state.today && row.body === '');
   });
   assert.equal((await noteState(board)).items.filter(row => row.id.startsWith('daily-plan-')).length, 1);
-  await board.eval(`window.stickyM1.remove(${expr(plan.id)})`);
+  await board.eval(`window.doubearTown.remove(${expr(plan.id)})`);
   await waitFor('清空夹具画板后运行 M4 基线回归', async () => !(await noteState(board)).items.some(row => row.id === plan.id));
   await app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))");
   const labels = await waitFor('桌宠仅一个工作入口', () => app.main.eval('globalThis.seg1.menuLabels()'));
@@ -741,17 +741,17 @@ async function verifyTown(app, board) {
   await release();
   const doubleClickPet = () => app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
   await doubleClickPet();
-  await waitFor('双击收起小镇，浮贴仍在', async () => await app.main.eval("!globalThis.seg1.visible('sticky-prototype.html')")
+  await waitFor('双击收起小镇，浮贴仍在', async () => await app.main.eval("!globalThis.seg1.visible('town.html')")
     && (await noteState(floating))?.items[0]?.id === note.id);
   await doubleClickPet();
-  await waitFor('再次双击打开同一小镇', () => app.main.eval("globalThis.seg1.visible('sticky-prototype.html')"));
+  await waitFor('再次双击打开同一小镇', () => app.main.eval("globalThis.seg1.visible('town.html')"));
   const today = (await noteState(board)).today;
   const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
-  await board.eval(`window.stickyM1.view(${expr(yesterday)})`);
+  await board.eval(`window.doubearTown.view(${expr(yesterday)})`);
   await waitFor('主窗口查看历史时桌面贴仍可写', async () =>
     (await noteState(board))?.viewDate === yesterday && (await noteState(floating))?.editable);
   await typeNote(floating, note.id, '从桌面写回同一个小镇');
-  await board.eval(`window.stickyM1.view(${expr(today)})`);
+  await board.eval(`window.doubearTown.view(${expr(today)})`);
   await floating.eval("document.querySelector('.recycle').click()");
   await waitFor('回收后主窗口同一 ID 与最后一笔', async () => {
     const state = await noteState(board);
@@ -772,15 +772,15 @@ async function verifyTown(app, board) {
   const newFloat = await target(app.port, '从独立纸张提示拉出新贴', floatTarget);
   await waitFor('新桌面贴已可写', () => newFloat.eval("document.querySelector('.editor')?.isContentEditable"));
   const floatingId = (await noteState(newFloat)).items[0].id;
-  const home = await app.main.eval("globalThis.seg1.bounds('sticky-prototype.html')");
+  const home = await app.main.eval("globalThis.seg1.bounds('town.html')");
   const drop = await board.eval(`(() => {
     const v = document.getElementById('viewport');
     const rect = v.getBoundingClientRect();
     return { x: Math.round(rect.left + 430), y: Math.round(rect.top + 70), scrollTop: v.scrollTop, side: parseFloat(getComputedStyle(v).paddingLeft) || 0 };
   })()`);
-  await newFloat.eval(`window.stickyM1.dragStart({id:${expr(floatingId)},x:20,y:14})`);
+  await newFloat.eval(`window.doubearTown.dragStart({id:${expr(floatingId)},x:20,y:14})`);
   await app.main.eval(`globalThis.seg1.cursor = {x:${home.x + drop.x}, y:${home.y + drop.y}}`);
-  await newFloat.eval('window.stickyM1.dragEnd(true)');
+  await newFloat.eval('window.doubearTown.dragEnd(true)');
   await waitFor('从纸张拉出的贴已回收', async () => !(await noteState(board)).detached.length
     && (await targets(app.port)).every(entry => !floatTarget(entry)));
   const moved = (await noteState(board)).items.find(row => row.id === floatingId);
@@ -801,7 +801,7 @@ async function verifyTown(app, board) {
   await waitFor('退出登录后小镇清空会话并收起', async () => {
     const state = await noteState(board);
     return state?.needsLogin && !state.accountName && state.items.length === 0
-      && !(await app.main.eval("globalThis.seg1.visible('sticky-prototype.html')"));
+      && !(await app.main.eval("globalThis.seg1.visible('town.html')"));
   });
   await waitFor('登录表单就绪', () => login.eval("document.body.dataset.state === 'logged_out'"));
   await login.eval(`document.getElementById('authName').value = ${expr(name)};
@@ -910,7 +910,7 @@ async function verifyTownPhoto(app, board, noteId) {
   });
   // 后面的步骤要用鼠标拖这张贴：把叠在上面的相纸挪到画板右下，别挡住。
   for (const row of (await noteState(board)).items.filter(item => item.kind === 'photo')) {
-    await board.eval(`window.stickyM1.patch({ id: ${expr(row.id)}, x: 640, y: 900 })`);
+    await board.eval(`window.doubearTown.patch({ id: ${expr(row.id)}, x: 640, y: 900 })`);
   }
   await waitFor('相纸挪开', async () => (await noteState(board)).items.filter(row => row.kind === 'photo').every(row => row.x === 640));
   console.log('PASS 相纸日期、备注、旋转；相纸拖到贴上只叠着，文件拖到贴上落到画板，贴里不放图');
@@ -937,7 +937,7 @@ async function verifyTownBoard(app, board, id) {
   const selector = noteSelector(id);
   const initial = (await noteState(board)).items.find(item => item.id === id);
   // 给了落点的落在哪就在哪（11-13 起）；没有落点的才排到这一列最下面，不盖住别的贴。
-  const second = await board.eval(`window.stickyM1.add({x:${initial.x}})`);
+  const second = await board.eval(`window.doubearTown.add({x:${initial.x}})`);
   assert.ok(second.y >= initial.y + initial.height, '没有落点的新贴排到这一列下面');
   const point = await board.eval(`(() => {
     const grip = document.querySelector(${expr(selector + ' .grip')}).getBoundingClientRect();
@@ -945,7 +945,7 @@ async function verifyTownBoard(app, board, id) {
     const v = document.getElementById('viewport');
     return { x: Math.round(grip.left + 50), y: Math.round(grip.top + 10), bottom: Math.floor(viewport.bottom - 110), oldMax: v.scrollHeight - v.clientHeight };
   })()`);
-  const area = await app.main.eval("globalThis.seg1.bounds('sticky-prototype.html')");
+  const area = await app.main.eval("globalThis.seg1.bounds('town.html')");
   await app.main.eval(`globalThis.seg1.cursor = {x:${area.x + point.x}, y:${area.y + point.bottom}}`);
   await board.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
   await board.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.bottom, button: 'left', buttons: 1 });
@@ -995,7 +995,7 @@ async function dragFloatGrip(app, floating, dx) {
 async function verifyDesktopNote(app, board) {
   await app.main.eval('globalThis.seg1.focusBoard()');
   await board.eval("document.getElementById('viewport').scrollTop = 0");
-  const note = await board.eval('window.stickyM1.add({x:40,y:40})');
+  const note = await board.eval('window.doubearTown.add({x:40,y:40})');
   const selector = noteSelector(note.id);
   await typeNote(board, note.id, '桌面贴标题');
   await lineAction(board, selector, 0, 'head');
@@ -1154,7 +1154,7 @@ async function verifyDesktopNote(app, board) {
     && (await targets(app.port)).every(entry => !floatTarget(entry))
     && await board.eval(`!document.querySelector(${expr(selector)}).classList.contains('is-landing')`));
   console.log('PASS 小镇占位上的小熊头把桌面贴拉回原位');
-  await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
+  await board.eval(`window.doubearTown.remove(${expr(note.id)})`);
   await waitFor('测试贴已移走', async () => !(await noteState(board)).items.some(row => row.id === note.id));
 }
 
@@ -1162,7 +1162,7 @@ async function verifyDesktopNote(app, board) {
 async function verifyWaterAndCopy(app, board) {
   await app.main.eval('globalThis.seg1.focusBoard()');
   await board.eval("document.getElementById('viewport').scrollTop = 0");
-  const note = await board.eval('window.stickyM1.add({x:60,y:40})');
+  const note = await board.eval('window.doubearTown.add({x:60,y:40})');
   const selector = noteSelector(note.id);
   await typeNote(board, note.id, '复制这张');
   await pressEnter(board);
@@ -1183,7 +1183,7 @@ async function verifyWaterAndCopy(app, board) {
     return text.startsWith('复制这张') ? text : null;
   });
   assert.equal(copied, '复制这张\n☐ 第一件\n　　○ 收着的要点', '复制含收起的要点，☐ 和缩进照原样');
-  await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
+  await board.eval(`window.doubearTown.remove(${expr(note.id)})`);
   console.log('PASS 「⋯」里复制整张贴的纯文本，收起的要点也在');
 
   // 日期在顶栏左边；顶栏下面左边是二级抽屉，右边是常驻文具
@@ -1231,7 +1231,7 @@ async function verifyWaterAndCopy(app, board) {
   assert.equal(saved.formatVersion, 1, '喝水一排按纯文本存');
   // 按住瓶子拖一段：挪位置，不算喝。假光标放在小镇窗口里，免得被当成拖到桌面。
   const from = await bottleAt(3);
-  const home = await app.main.eval("globalThis.seg1.bounds('sticky-prototype.html')");
+  const home = await app.main.eval("globalThis.seg1.bounds('town.html')");
   await app.main.eval(`globalThis.seg1.cursor = {x:${home.x + from.x + 60}, y:${home.y + from.y + 30}}`);
   await board.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
   for (const step of [10, 30, 60]) await board.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + step, y: from.y + step / 2, button: 'left', buttons: 1 });
@@ -1246,7 +1246,7 @@ async function verifyWaterAndCopy(app, board) {
   await board.eval("document.getElementById('shelfWater').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
   await new Promise(resolve => setTimeout(resolve, 400));
   assert.equal((await noteState(board)).items.filter(row => row.color === '#cfe8f4' && !row.deleted).length, 1, '已经有一排就不再拿新的');
-  await board.eval(`window.stickyM1.remove(${expr(water.id)})`);
+  await board.eval(`window.doubearTown.remove(${expr(water.id)})`);
   console.log('PASS 日期在顶栏、抽屉在左下：拿出喝水一排，点抱着瓶子的手喝一瓶、存进主机，点喝过的看时间，整条能拖，一天只有一排');
 
   // 0.2.3 咖啡一排：先只有一个虚线杯，喝一杯长出下一个；总结「约 100mg」，杯旁攒起两颗咖啡豆；按 v1 存进主机
@@ -1288,7 +1288,7 @@ async function verifyWaterAndCopy(app, board) {
   await shot(board, 'drink-2-sheet.png');
   await board.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
   await waitFor('Esc 放回去', () => board.eval("document.getElementById('drinkSheet').hidden"));
-  await board.eval(`window.stickyM1.remove(${expr(coffee.id)})`);
+  await board.eval(`window.doubearTown.remove(${expr(coffee.id)})`);
   console.log('PASS 咖啡一排：喝一杯长一杯、约 100mg 和两颗豆子、存进主机；有了记录抽屉里出现统计纸，今天、本月叠成堆，今年是统计条');
 }
 
@@ -1306,7 +1306,7 @@ async function verifyKb(app, board) {
 
   await app.main.eval('globalThis.seg1.focusBoard()');
   await board.eval("document.getElementById('viewport').scrollTop = 0");
-  const note = await board.eval('window.stickyM1.add({x:60,y:40})');
+  const note = await board.eval('window.doubearTown.add({x:60,y:40})');
   const selector = noteSelector(note.id);
   await typeNote(board, note.id, '今天读了一章');
   await pressEnter(board);
@@ -1341,7 +1341,7 @@ async function verifyKb(app, board) {
   const kb = await target(app.port, '拖出放大镜打开知识库窗口', kbTarget);
   await waitFor('知识库窗口就绪', () => kb.eval("document.readyState === 'complete' && !!window.doubearKb"));
   // 再从同一条通道开一次：还是那一扇。
-  await board.eval('window.stickyM1.openKb({ x: 100, y: 120 })');
+  await board.eval('window.doubearTown.openKb({ x: 100, y: 120 })');
   await sleep(500);
   assert.equal((await targets(app.port)).filter(kbTarget).length, 1, '知识库窗口只开一扇');
   console.log('PASS 抽屉第三排拖出放大镜打开知识库，再开还是同一扇');
@@ -1364,12 +1364,12 @@ async function verifyKb(app, board) {
   // 「原文」：小镇先翻到昨天，点了以后翻回那天、选中原件。
   const today = (await noteState(board)).today;
   const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
-  await board.eval(`window.stickyM1.view(${expr(yesterday)})`);
+  await board.eval(`window.doubearTown.view(${expr(yesterday)})`);
   await waitFor('小镇先翻到昨天', async () => (await noteState(board))?.viewDate === yesterday);
   await kb.eval(`document.querySelector('#kbPage .kb-item button[aria-label="回到原文"]').click()`);
   await waitFor('小镇翻回那天、选中原件', async () => (await noteState(board))?.viewDate === today
     && await board.eval(`document.querySelector(${expr(selector)})?.classList.contains('is-selected')`));
-  assert.ok(await app.main.eval("globalThis.seg1.visible('sticky-prototype.html')"), '小镇窗口在前面');
+  assert.ok(await app.main.eval("globalThis.seg1.visible('town.html')"), '小镇窗口在前面');
   console.log('PASS 点那一条的「原文」：小镇翻到那天，原件选中');
 
   // 寄到了：那颗星盖上邮戳。
@@ -1383,7 +1383,7 @@ async function verifyKb(app, board) {
   await waitFor('知识库窗口收回', async () => (await targets(app.port)).every(entry => !kbTarget(entry)));
   kb.close();
   await app.main.eval('globalThis.seg1.focusBoard()');
-  await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
+  await board.eval(`window.doubearTown.remove(${expr(note.id)})`);
   await waitFor('测试贴已移走', async () => !(await noteState(board)).items.some(row => row.id === note.id));
   console.log('PASS 知识库窗口的小熊头收回窗口');
 }
@@ -1404,7 +1404,7 @@ async function pressKey(page, key, code = key, vk = 0) {
 async function verifyFormatSlip(app, board) {
   await app.main.eval('globalThis.seg1.focusBoard()');
   await board.eval("document.getElementById('viewport').scrollTop = 0");
-  const note = await board.eval('window.stickyM1.add({x:60,y:40})');
+  const note = await board.eval('window.doubearTown.add({x:60,y:40})');
   const selector = noteSelector(note.id);
   await typeNote(board, note.id, '清单');
   const lines = () => board.eval(`[...document.querySelectorAll(${expr(selector + ' p[data-line]')})].map(p => ({
@@ -1498,7 +1498,7 @@ async function verifyFormatSlip(app, board) {
   await shot(board, 'format-3-context.png');
   await pressKey(board, 'Escape', 'Escape', 27);
   await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
-  await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
+  await board.eval(`window.doubearTown.remove(${expr(note.id)})`);
   console.log('PASS 右键是同一张格式纸条，带马克笔，已有的格式写「去掉…」');
 }
 

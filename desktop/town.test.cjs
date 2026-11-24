@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createStickyPrototype, fitPosition, COLORS, WATER_COLOR } = require('./sticky-prototype.cjs');
+const { createTown, fitPosition, COLORS, WATER_COLOR } = require('./town.cjs');
 
 /** 内存里的正式记录：只实现窗口层会调用的那几样。 */
 function fakeStore({ today = '2026-11-09', addResult } = {}) {
@@ -76,13 +76,13 @@ function setup(t, { store = fakeStore(), fx = fakeFx(), pet = null } = {}) {
   const copied = [];
   const area = { x: 0, y: 0, width: 1920, height: 1040 };
   let cursor = { x: 500, y: 200 };
-  const controller = createStickyPrototype({ BrowserWindow: Window, ipcMain: ipc,
+  const controller = createTown({ BrowserWindow: Window, ipcMain: ipc,
     screen: { getPrimaryDisplay: () => ({ workArea: area }), getDisplayNearestPoint: () => ({ workArea: area }), getDisplayMatching: () => ({ workArea: area }), getCursorScreenPoint: () => cursor },
     onExit: () => {}, backend: store, fx, pet, clipboard: { writeText: text => copied.push(text) },
   });
   const event = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
-  const get = win => handlers.get('sticky-m1:get')(event(win));
-  const add = data => handlers.get('sticky-m1:add')(event(windows[0]), data);
+  const get = win => handlers.get('town:get')(event(win));
+  const add = data => handlers.get('town:add')(event(windows[0]), data);
   t.after(() => controller.shutdown());
   return { windows, controller, ipc, handlers, event, get, add, store, fx, copied, cursor: value => { cursor = value; } };
 }
@@ -117,16 +117,16 @@ test('桌面贴能改正文和颜色、能回收，不能挪位置或删除；�
   const floating = await pullNote(h);
   const board = h.windows[0];
   const noteId = h.get(board).detached[0]; assert.ok(noteId);
-  h.ipc.emit('sticky-m1:patch', h.event(floating), { id: noteId, body: '桌面输入', color: COLORS[4], x: 900 });
+  h.ipc.emit('town:patch', h.event(floating), { id: noteId, body: '桌面输入', color: COLORS[4], x: 900 });
   assert.deepEqual(h.store.patches.at(-1), { id: noteId, next: { body: '桌面输入', color: COLORS[4] }, fromFloat: true });
   // 不认识的颜色不改，也不会被清洗成默认黄。
-  h.ipc.emit('sticky-m1:patch', h.event(floating), { id: noteId, color: '#bad' });
-  h.ipc.emit('sticky-m1:remove', h.event(floating), noteId);
-  h.ipc.emit('sticky-m1:remove', h.event(board), noteId);
-  h.ipc.emit('sticky-m1:patch', h.event(board), { id: noteId, body: '不能覆盖' });
+  h.ipc.emit('town:patch', h.event(floating), { id: noteId, color: '#bad' });
+  h.ipc.emit('town:remove', h.event(floating), noteId);
+  h.ipc.emit('town:remove', h.event(board), noteId);
+  h.ipc.emit('town:patch', h.event(board), { id: noteId, body: '不能覆盖' });
   assert.deepEqual(h.store.removed, []);
   assert.equal(h.store.patches.length, 1);
-  h.ipc.emit('sticky-m1:recycle', h.event(floating), noteId);
+  h.ipc.emit('town:recycle', h.event(floating), noteId);
   await tickLater();
   assert.equal(floating.isDestroyed(), true); assert.equal(h.get(board).detached.length, 0);
   assert.ok(h.store.items.some(row => row.body === '桌面输入'));
@@ -137,17 +137,17 @@ test('一键复制只认自己的窗口；喝水一排的颜色改得上，不�
   const floating = await pullNote(h);
   const board = h.windows[0];
   const noteId = h.get(board).detached[0];
-  h.ipc.emit('sticky-m1:copy-text', h.event(board), '☐ 第一件\n　　○ 要点');
-  h.ipc.emit('sticky-m1:copy-text', h.event(floating), '桌面贴里复制');
-  h.ipc.emit('sticky-m1:copy-text', { sender: {}, senderFrame: {} }, '陌生窗口');
-  h.ipc.emit('sticky-m1:copy-text', h.event(board), 42);
+  h.ipc.emit('town:copy-text', h.event(board), '☐ 第一件\n　　○ 要点');
+  h.ipc.emit('town:copy-text', h.event(floating), '桌面贴里复制');
+  h.ipc.emit('town:copy-text', { sender: {}, senderFrame: {} }, '陌生窗口');
+  h.ipc.emit('town:copy-text', h.event(board), 42);
   assert.deepEqual(h.copied, ['☐ 第一件\n　　○ 要点', '桌面贴里复制']);
-  h.ipc.emit('sticky-m1:patch', h.event(floating), { id: noteId, color: WATER_COLOR });
+  h.ipc.emit('town:patch', h.event(floating), { id: noteId, color: WATER_COLOR });
   assert.deepEqual(h.store.patches.at(-1), { id: noteId, next: { color: WATER_COLOR }, fromFloat: true });
 });
 
 test('桌面贴上不挂「移出窗口可放到桌面」的拖动提示，只在小镇里挂', () => {
-  const page = fs.readFileSync(path.join(__dirname, 'sticky-prototype.js'), 'utf8');
+  const page = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
   const sets = [...page.matchAll(/^.*grip\.title = '从这里拖动，移出窗口可放到桌面'.*$/gm)].map(m => m[0]);
   assert.equal(sets.length, 1);
   assert.match(sets[0], /if \(!floatId\) grip\.title =/);
@@ -169,18 +169,18 @@ test('小镇画板两边留白：桌面贴松手在留白里算落在画板最�
   board.emit('ready-to-show');
   assert.equal(board.options.width, 848, '窗口宽度含两边各 64 的留白');
   // 画板本身从窗口内 64 开始、宽 720（页面报的已经扣掉留白）。窗口在屏幕 (200, 100)。
-  h.ipc.emit('sticky-m1:viewport', h.event(board), { x: 64, y: 112, width: 720, height: 700, side: 64, scrollLeft: 0, scrollTop: 0 });
+  h.ipc.emit('town:viewport', h.event(board), { x: 64, y: 112, width: 720, height: 700, side: 64, scrollLeft: 0, scrollTop: 0 });
   const note = await h.add({ x: 60, y: 80 });
   const dropAt = async cursor => {
-    h.ipc.emit('sticky-m1:drag-start', h.event(board), { id: note.id, x: 20, y: 14 });
+    h.ipc.emit('town:drag-start', h.event(board), { id: note.id, x: 20, y: 14 });
     h.cursor({ x: 1500, y: 500 });
     await new Promise(resolve => setTimeout(resolve, 40));
     h.controller.finishDrag();
     const float = h.windows.at(-1);
     float.emit('ready-to-show'); h.fx.settle(); await tickLater();
-    h.ipc.emit('sticky-m1:drag-start', h.event(float), { id: note.id, x: 20, y: 14 });
+    h.ipc.emit('town:drag-start', h.event(float), { id: note.id, x: 20, y: 14 });
     h.cursor(cursor);
-    h.ipc.emit('sticky-m1:drag-end', h.event(float), true);
+    h.ipc.emit('town:drag-end', h.event(float), true);
     await tickLater(); h.fx.settle(); await tickLater();
     return h.store.items.find(item => item.id === note.id);
   };
@@ -193,47 +193,47 @@ test('小镇画板两边留白：桌面贴松手在留白里算落在画板最�
 test('桌面上的饮品一排按内容开窗口：可以比原来的纸宽，豆子多冒出一层时窗口往上挪', async t => {
   const h = setup(t); h.controller.show(); const board = h.windows[0];
   const coffee = await h.add({ x: 50, y: 60, color: '#e6d3bf', width: 240, height: 180 });
-  h.ipc.emit('sticky-m1:drag-start', h.event(board), { id: coffee.id, x: 20, y: 14 });
+  h.ipc.emit('town:drag-start', h.event(board), { id: coffee.id, x: 20, y: 14 });
   h.cursor({ x: 1500, y: 500 });
   await new Promise(resolve => setTimeout(resolve, 40));
   h.controller.finishDrag();
   const float = h.windows.at(-1);
   assert.equal(h.get(board).detached[0], coffee.id);
-  h.ipc.emit('sticky-m1:fold', h.event(float), { id: coffee.id, folded: true, width: 420, height: 70, lift: 0 });
+  h.ipc.emit('town:fold', h.event(float), { id: coffee.id, folded: true, width: 420, height: 70, lift: 0 });
   const first = { ...float.getBounds() };
   assert.deepEqual([first.width, first.height], [420 + 24, 70 + 24], '咖啡喝多了也不被原来 240 宽的纸裁掉');
-  h.ipc.emit('sticky-m1:fold', h.event(float), { id: coffee.id, folded: true, width: 420, height: 80, lift: 10 });
+  h.ipc.emit('town:fold', h.event(float), { id: coffee.id, folded: true, width: 420, height: 80, lift: 10 });
   assert.deepEqual([float.getBounds().y, float.getBounds().height], [first.y - 10, 80 + 24], '多冒出 10px，窗口往上挪 10px，纸不动');
 });
 
 test('IPC 拒绝未知窗口及子框架；落点夹在工作区里', t => {
   const h = setup(t); h.controller.show();
   const event = h.event(h.windows[0]); event.senderFrame = {};
-  assert.equal(h.handlers.get('sticky-m1:add')(event, {}), null);
+  assert.equal(h.handlers.get('town:add')(event, {}), null);
   assert.deepEqual(fitPosition({ x: -400, y: 900 }, { width: 300, height: 270 }, { x: 0, y: 0, width: 900, height: 700 }), { x: 0, y: 430 });
 });
 
 test('跨窗口边界后创建独立浮窗，框内保留原位置；独立图片不变成桌面贴', async t => {
   const h = setup(t); h.controller.show(); const board = h.windows[0];
   const note = await h.add({ x: 50, y: 60 });
-  h.ipc.emit('sticky-m1:drag-start', h.event(board), { id: note.id, x: 20, y: 14 });
+  h.ipc.emit('town:drag-start', h.event(board), { id: note.id, x: 20, y: 14 });
   h.cursor({ x: 1500, y: 600 });
   await new Promise(resolve => setTimeout(resolve, 40));
   h.controller.finishDrag();
   assert.equal(h.get(board).detached.length, 1);
   assert.equal(note.x, 50); assert.equal(note.y, 60);
   const photo = await h.add({ kind: 'photo' });
-  h.ipc.emit('sticky-m1:drag-start', h.event(board), { id: photo.id });
+  h.ipc.emit('town:drag-start', h.event(board), { id: photo.id });
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal(h.get(board).detached.length, 1);
 });
 
 test('小镇窗口的运行文件进入应用清单，HTML 引用文件齐全', () => {
   const packageFiles = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'))).build.files;
-  const expected = ['sticky-prototype.cjs', 'sticky-prototype-preload.cjs', 'sticky-prototype.html', 'sticky-prototype.css', 'sticky-prototype.js'];
+  const expected = ['town.cjs', 'town-preload.cjs', 'town.html', 'town.css', 'town.js'];
   for (const name of expected) { assert.ok(packageFiles.includes(name), name); assert.ok(fs.existsSync(path.join(__dirname, name))); }
-  const html = fs.readFileSync(path.join(__dirname, 'sticky-prototype.html'), 'utf8');
-  assert.ok(html.includes('sticky-prototype.css')); assert.ok(html.includes('sticky-prototype.js'));
+  const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
+  assert.ok(html.includes('town.css')); assert.ok(html.includes('town.js'));
 });
 
 test('拉贴：假纸先跟手，真实浮窗画好并落稳后才在同一位置亮出', async t => {
@@ -282,13 +282,13 @@ test('点回收：纸先飞回小熊，假纸画出后才关浮窗，快到时�
   const h = setup(t, { fx, pet });
   h.controller.show();
   const note = await h.add({ body: '带回去' });
-  h.ipc.emit('sticky-m1:drag-start', h.event(h.windows[0]), { id: note.id, x: 20, y: 14 });
+  h.ipc.emit('town:drag-start', h.event(h.windows[0]), { id: note.id, x: 20, y: 14 });
   h.cursor({ x: 2500, y: 300 });
   await new Promise(resolve => setTimeout(resolve, 40));
   h.controller.finishDrag();
   const float = h.windows[1];
   assert.ok(float?.visible);
-  h.ipc.emit('sticky-m1:recycle', h.event(float), note.id);
+  h.ipc.emit('town:recycle', h.event(float), note.id);
   await tickLater();
   assert.equal(flights.length, 1);
   assert.equal(flights[0].color, note.color);
@@ -306,17 +306,17 @@ test('桌面贴折起来：窗口收成一窄条、记录不变；展开回到�
   const floating = await pullNote(h);
   const noteId = h.get(h.windows[0]).detached[0];
   const before = { ...floating.bounds };
-  h.ipc.emit('sticky-m1:fold', h.event(floating), { id: noteId, folded: true, width: 220, height: 34 });
+  h.ipc.emit('town:fold', h.event(floating), { id: noteId, folded: true, width: 220, height: 34 });
   assert.deepEqual({ width: floating.bounds.width, height: floating.bounds.height }, { width: 220 + 24, height: 34 + 24 }, '窗口只比那一条大一圈影子边');
   assert.deepEqual({ x: floating.bounds.x, y: floating.bounds.y }, { x: before.x, y: before.y }, '左上角不动');
   assert.equal(h.store.patches.length, 0, '折起不写进记录');
   // 折着的时候不能拖缩放角。
-  h.ipc.emit('sticky-m1:float-size', h.event(floating), { id: noteId, width: 500, height: 500, done: true });
+  h.ipc.emit('town:float-size', h.event(floating), { id: noteId, width: 500, height: 500, done: true });
   assert.equal(floating.bounds.height, 58);
-  h.ipc.emit('sticky-m1:fold', h.event(floating), { id: noteId, folded: false });
+  h.ipc.emit('town:fold', h.event(floating), { id: noteId, folded: false });
   assert.deepEqual({ width: floating.bounds.width, height: floating.bounds.height }, { width: 300 + 24, height: 270 + 24 });
   // 别的窗口不能替它折。
-  h.ipc.emit('sticky-m1:fold', h.event(h.windows[0]), { id: noteId, folded: true, width: 220, height: 34 });
+  h.ipc.emit('town:fold', h.event(h.windows[0]), { id: noteId, folded: true, width: 220, height: 34 });
   assert.equal(floating.bounds.height, 294);
 });
 
@@ -326,17 +326,17 @@ test('拖动、缩放桌面贴前后都关掉点击穿透，免得之后点不�
   const noteId = h.get(h.windows[0]).detached[0];
   const ignored = [];
   floating.setIgnoreMouseEvents = value => ignored.push(value);
-  h.ipc.emit('sticky-m1:pass-through', h.event(floating), true);
+  h.ipc.emit('town:pass-through', h.event(floating), true);
   assert.deepEqual(ignored, [true]);
-  h.ipc.emit('sticky-m1:drag-start', h.event(floating), { id: noteId, x: 20, y: 14 });
+  h.ipc.emit('town:drag-start', h.event(floating), { id: noteId, x: 20, y: 14 });
   assert.equal(ignored.at(-1), false, '一开始拖就关掉');
-  h.ipc.emit('sticky-m1:pass-through', h.event(floating), true);
+  h.ipc.emit('town:pass-through', h.event(floating), true);
   h.cursor({ x: 700, y: 500 });
-  h.ipc.emit('sticky-m1:drag-end', h.event(floating), true);
+  h.ipc.emit('town:drag-end', h.event(floating), true);
   assert.equal(ignored.at(-1), false, '松手后关掉');
-  assert.ok(floating.webContents.sent.some(([channel]) => channel === 'sticky-m1:pass-reset'), '页面的记录也归零');
-  h.ipc.emit('sticky-m1:pass-through', h.event(floating), true);
-  h.ipc.emit('sticky-m1:float-size', h.event(floating), { id: noteId, width: 340, height: 300, done: true });
+  assert.ok(floating.webContents.sent.some(([channel]) => channel === 'town:pass-reset'), '页面的记录也归零');
+  h.ipc.emit('town:pass-through', h.event(floating), true);
+  h.ipc.emit('town:float-size', h.event(floating), { id: noteId, width: 340, height: 300, done: true });
   assert.equal(ignored.at(-1), false, '缩放松手后关掉');
 });
 
@@ -344,10 +344,10 @@ test('桌面贴拖缩放角：窗口跟着变，松手才写回大小；超出�
   const h = setup(t); h.controller.show();
   const floating = await pullNote(h);
   const noteId = h.get(h.windows[0]).detached[0];
-  h.ipc.emit('sticky-m1:float-size', h.event(floating), { id: noteId, width: 420, height: 360, done: false });
+  h.ipc.emit('town:float-size', h.event(floating), { id: noteId, width: 420, height: 360, done: false });
   assert.deepEqual({ width: floating.bounds.width, height: floating.bounds.height }, { width: 444, height: 384 });
   assert.equal(h.store.patches.length, 0);
-  h.ipc.emit('sticky-m1:float-size', h.event(floating), { id: noteId, width: 5000, height: 10, done: true });
+  h.ipc.emit('town:float-size', h.event(floating), { id: noteId, width: 5000, height: 10, done: true });
   assert.deepEqual(h.store.patches.at(-1), { id: noteId, next: { width: 760, height: 180 }, fromFloat: true });
   assert.deepEqual({ width: floating.bounds.width, height: floating.bounds.height }, { width: 784, height: 204 });
 });
@@ -359,14 +359,14 @@ test('补星的通道：只认小镇窗口、小镇在看的那天的贴、登�
   const calls = [];
   h.store.stars = (id, body) => { calls.push([id, body]); return { ok: true }; };
   h.store.state.accountEditable = true;
-  h.ipc.emit('sticky-m1:stars', h.event(board), { id: note.id, body: '{}' });
+  h.ipc.emit('town:stars', h.event(board), { id: note.id, body: '{}' });
   assert.deepEqual(calls, [[note.id, '{}']]);
-  h.ipc.emit('sticky-m1:stars', h.event(board), { id: 'note-not-here', body: '{}' });
-  h.ipc.emit('sticky-m1:stars', h.event(board), { id: note.id, body: 42 });
+  h.ipc.emit('town:stars', h.event(board), { id: 'note-not-here', body: '{}' });
+  h.ipc.emit('town:stars', h.event(board), { id: note.id, body: 42 });
   const floating = await pullNote(h);
-  h.ipc.emit('sticky-m1:stars', h.event(floating), { id: h.get(board).detached[0], body: '{}' });
+  h.ipc.emit('town:stars', h.event(floating), { id: h.get(board).detached[0], body: '{}' });
   h.store.state.accountEditable = false;
-  h.ipc.emit('sticky-m1:stars', h.event(board), { id: note.id, body: '{}' });
+  h.ipc.emit('town:stars', h.event(board), { id: note.id, body: '{}' });
   assert.equal(calls.length, 1);
 });
 
@@ -376,12 +376,12 @@ test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知�
   h.store.state.accountEditable = true;
   const calls = [];
   h.store.kb = (method, path) => { calls.push([method, path]); return { status: 200, data: { ok: true } }; };
-  h.ipc.emit('sticky-m1:open-kb', h.event(board), { x: 100, y: 120 });
+  h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });
   const kbWin = h.windows.at(-1);
   assert.ok(kbWin.loaded.file.endsWith('kb.html'));
   assert.match(kbWin.options.webPreferences.preload, /kb-preload\.cjs$/);
   assert.equal(kbWin.options.alwaysOnTop, undefined, '普通窗口，不置顶');
-  h.ipc.emit('sticky-m1:open-kb', h.event(board), { x: 300, y: 300 });
+  h.ipc.emit('town:open-kb', h.event(board), { x: 300, y: 300 });
   assert.equal(h.windows.filter(w => w.loaded?.file?.endsWith('kb.html')).length, 1, '只开一扇');
   const ask = (win, req) => h.handlers.get('kb:call')(h.event(win), req);
   assert.deepEqual(await ask(kbWin, { method: 'GET', path: '/api/notes/kb/overview' }), { status: 200, data: { ok: true } });
@@ -389,27 +389,27 @@ test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知�
   assert.deepEqual(calls, [['GET', '/api/notes/kb/overview']]);
   h.ipc.emit('kb:original', h.event(kbWin), { date: '2026-11-22', noteId: 'note-1234' });
   h.ipc.emit('kb:original', h.event(kbWin), { date: '坏日期' });
-  assert.deepEqual(board.webContents.sent.filter(([channel]) => channel === 'sticky-m1:kb-original').map(([, x]) => x), [{ date: '2026-11-22', noteId: 'note-1234' }]);
+  assert.deepEqual(board.webContents.sent.filter(([channel]) => channel === 'town:kb-original').map(([, x]) => x), [{ date: '2026-11-22', noteId: 'note-1234' }]);
   h.ipc.emit('kb:close', h.event(board));
   assert.equal(kbWin.isDestroyed(), false, '别的窗口收不了它');
   h.ipc.emit('kb:close', h.event(kbWin));
   assert.equal(kbWin.isDestroyed(), true);
   // 再开一扇，退出登录时跟着收起。
-  h.ipc.emit('sticky-m1:open-kb', h.event(board), { x: 100, y: 120 });
+  h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });
   const again = h.windows.at(-1);
   h.store.publish({ accountEditable: false });
   assert.equal(again.isDestroyed(), true);
   // 没登录不打开。
-  h.ipc.emit('sticky-m1:open-kb', h.event(board), { x: 100, y: 120 });
+  h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });
   assert.equal(h.windows.at(-1), again);
 });
 
 test('「找记录」「来源」都去掉了：通道都不在；翻到原件那天的通道留给知识库的「原文」，只认小镇窗口', async t => {
   const h = setup(t); h.controller.show();
   const floating = await pullNote(h);
-  for (const channel of ['sticky-m1:memory', 'sticky-m1:memory-open']) assert.equal(h.handlers.has(channel), false);
-  for (const channel of ['sticky-m1:memory-from-float', 'sticky-m1:source-from-float']) assert.equal(h.ipc.listenerCount(channel), 0);
-  const open = h.handlers.get('sticky-m1:open-original');
+  for (const channel of ['town:memory', 'town:memory-open']) assert.equal(h.handlers.has(channel), false);
+  for (const channel of ['town:memory-from-float', 'town:source-from-float']) assert.equal(h.ipc.listenerCount(channel), 0);
+  const open = h.handlers.get('town:open-original');
   assert.equal(await open(h.event(floating), { date: '2026-11-01' }), null, '桌面贴不能让小镇翻页');
   assert.equal(await open(h.event(h.windows[0]), { date: '11-01' }), null, '日期写错不翻');
 });
@@ -424,24 +424,24 @@ test('小镇里点占位上的小熊头：桌面贴落回画板原位，落稳�
   h.controller.show();
   const board = h.windows[0];
   board.emit('ready-to-show');
-  h.ipc.emit('sticky-m1:viewport', h.event(board), { x: 0, y: 112, width: 720, height: 700, scrollLeft: 0, scrollTop: 0 });
+  h.ipc.emit('town:viewport', h.event(board), { x: 0, y: 112, width: 720, height: 700, scrollLeft: 0, scrollTop: 0 });
   const note = await h.add({ x: 60, y: 80 });
-  h.ipc.emit('sticky-m1:drag-start', h.event(board), { id: note.id, x: 20, y: 14 });
+  h.ipc.emit('town:drag-start', h.event(board), { id: note.id, x: 20, y: 14 });
   h.cursor({ x: 1500, y: 300 });
   await new Promise(resolve => setTimeout(resolve, 40));
   h.controller.finishDrag();
   const float = h.windows[1];
   // 别的窗口不能替小镇拉回。
-  h.ipc.emit('sticky-m1:recall', h.event(float), note.id);
+  h.ipc.emit('town:recall', h.event(float), note.id);
   await tickLater();
   assert.equal(flights.length, 0);
-  h.ipc.emit('sticky-m1:recall', h.event(board), note.id);
+  h.ipc.emit('town:recall', h.event(board), note.id);
   await tickLater();
   assert.equal(flights.length, 1);
   assert.equal(flights[0].land, true);
   // 画板内容区左上角 (200, 100+112)，贴的中心在 (60+150, 80+135)。
   assert.deepEqual(flights[0].to, { x: 200 + 60 + 150, y: 100 + 112 + 80 + 135 });
-  const landing = () => board.webContents.sent.filter(([channel]) => channel === 'sticky-m1:landing').map(([, id, on]) => [id, on]);
+  const landing = () => board.webContents.sent.filter(([channel]) => channel === 'town:landing').map(([, id, on]) => [id, on]);
   assert.deepEqual(landing(), [[note.id, true]]);
   shown(); await tickLater();
   assert.ok(float.isDestroyed());
@@ -455,7 +455,7 @@ test('图片只在画板上：只收小镇窗口放到画板的图，指名放�
   const board = h.windows[0];
   const uploads = [];
   h.store.uploadImage = data => { uploads.push(data); return { ok: true }; };
-  const upload = (win, data) => h.handlers.get('sticky-m1:upload-image')(h.event(win), data);
+  const upload = (win, data) => h.handlers.get('town:upload-image')(h.event(win), data);
   assert.deepEqual(await upload(board, { assetId: 'asset-0000aaaa', noteId: null }), { ok: true });
   assert.equal(uploads[0].noteId, null);
   assert.equal(uploads[0].workDate, h.store.state.today);
@@ -463,6 +463,6 @@ test('图片只在画板上：只收小镇窗口放到画板的图，指名放�
   const float = await pullNote(h);
   assert.equal((await upload(float, { assetId: 'asset-0000cccc', noteId: null })).ok, false);
   assert.equal(uploads.length, 1);
-  assert.equal(h.handlers.has('sticky-m1:release-photo'), false);
-  assert.equal(h.handlers.has('sticky-m1:adopt-photo'), false);
+  assert.equal(h.handlers.has('town:release-photo'), false);
+  assert.equal(h.handlers.has('town:adopt-photo'), false);
 });

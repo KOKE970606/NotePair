@@ -366,7 +366,7 @@ footer { color: var(--soft); font-size: 13px; }
   </figure>
   <ul class="keep">
     <li>检核前要先复制一份正在用的库，用的是 <code>VACUUM INTO</code>：主机开着也能复制出一份完整、一致的库。以后做备份也用这个办法。</li>
-    <li>回归脚本 <code>verify-sticky-seg1.mjs --town</code> 会自己起一个空主机、一个测试账号、一个开发版豆豆熊，把主要手势走一遍。它会弹窗口、抢焦点，跑之前先问你。</li>
+    <li>回归脚本 <code>verify-town.mjs --town</code> 会自己起一个空主机、一个测试账号、一个开发版豆豆熊，把主要手势走一遍。它会弹窗口、抢焦点，跑之前先问你。</li>
   </ul>
 </section>
 
@@ -457,8 +457,8 @@ footer { color: var(--soft); font-size: 13px; }
         <thead><tr><th>前缀</th><th>方向</th><th>通道</th></tr></thead>
         <tbody>
           <tr><td class="mono">pet:</td><td>桌宠 ↔ 主进程</td><td class="mono">toggle open quit menu drag-start drag-end note-start note-end selection feel keys-status update-status update-install；推 cue-color react clear-selection keys update</td></tr>
-          <tr><td class="mono">sticky-m1:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image view hide exit retry open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready get feel month drinks keys letters read-image diag</td></tr>
-          <tr><td class="mono">sticky-m1:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice landing flush-request pass-reset kb-original update</td></tr>
+          <tr><td class="mono">town:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image view hide exit retry open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready get feel month drinks keys letters read-image diag</td></tr>
+          <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice landing flush-request pass-reset kb-original update</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
           <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy close</td></tr>
           <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly；回 settled flight</td></tr>

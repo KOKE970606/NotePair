@@ -1,11 +1,11 @@
-// 桌面入口的静态接线检查。真实窗口行为由 scripts/verify-sticky-seg1.mjs --town 验证。
+// 桌面入口的静态接线检查。真实窗口行为由 scripts/verify-town.mjs --town 验证。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const MAIN = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
-const PRELOAD = fs.readFileSync(path.join(__dirname, 'sticky-prototype-preload.cjs'), 'utf8');
+const PRELOAD = fs.readFileSync(path.join(__dirname, 'town-preload.cjs'), 'utf8');
 const PET = fs.readFileSync(path.join(__dirname, 'pet.js'), 'utf8');
 const UPDATER = fs.readFileSync(path.join(__dirname, 'updater.cjs'), 'utf8');
 
@@ -18,14 +18,14 @@ test('只有统一小镇一种形态，托盘和桌宠菜单不再有模式切�
 
 test('小镇退出账号前先完成本机落盘，登录完成后回原窗口', () => {
   const account = MAIN.slice(MAIN.indexOf('async function openTownAccount'), MAIN.indexOf('function showDiary'));
-  assert.match(account, /stickyPrototype\.flush\(\)[\s\S]*?api\/auth\/logout/);
-  assert.match(account, /win\.destroy\(\);\s*stickyPrototype\.show\(true\)/);
+  assert.match(account, /town\.flush\(\)[\s\S]*?api\/auth\/logout/);
+  assert.match(account, /win\.destroy\(\);\s*town\.show\(true\)/);
 });
 
 test('正式存储不开窗口，由小镇窗口呈现', () => {
   assert.match(MAIN, /backend = createStickyNotesAdapter\(\{ notes: notesDesktop \}\)/);
   assert.match(MAIN, /backend,/);
-  const core = fs.readFileSync(path.join(__dirname, 'notes-m2.cjs'), 'utf8');
+  const core = fs.readFileSync(path.join(__dirname, 'notes-local.cjs'), 'utf8');
   assert.doesNotMatch(core, /BrowserWindow|ipcMain|headless/);
 });
 
@@ -87,21 +87,21 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
   assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(PRELOAD), '通道名必须写死');
   assert.ok(!/require\(['"]node:(fs|child_process|http)/.test(PRELOAD));
   assert.ok(!/\bexec\b|\bspawn\b|\beval\b/.test(PRELOAD));
-  assert.ok(PRELOAD.includes("'sticky-m1:state'"));
+  assert.ok(PRELOAD.includes("'town:state'"));
 });
 
 test('正式画板图片走独立资源接口', () => {
-  const html = fs.readFileSync(path.join(__dirname, 'sticky-prototype.html'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
   // 顶部不再有文字按钮、放大镜和小镇场景图；图片靠拖进、粘贴进画板。
   assert.doesNotMatch(html, /id="(addPhoto|add|history|openMemory)"|town-closed\.png/);
-  assert.match(PRELOAD, /uploadImage: data => ipcRenderer.invoke\('sticky-m1:upload-image', data\)/);
-  assert.match(PRELOAD, /readImage: id => ipcRenderer.invoke\('sticky-m1:read-image', id\)/);
+  assert.match(PRELOAD, /uploadImage: data => ipcRenderer.invoke\('town:upload-image', data\)/);
+  assert.match(PRELOAD, /readImage: id => ipcRenderer.invoke\('town:read-image', id\)/);
 });
 
 test('退出与自动更新都等正式窗口把内容可靠落盘', () => {
   assert.match(MAIN, /app\.on\('before-quit', \(event\) =>[\s\S]{0,420}if \(await shutdownAll\(\)\) app\.quit\(\)/);
   assert.match(MAIN, /if \(notesDesktop && !\(await notesDesktop\.shutdown\(\)\)\.ok\) return false/);
-  assert.match(MAIN, /prepareForUpdate: async \(\) =>[\s\S]{0,200}stickyPrototype\.flush\(\)/);
+  assert.match(MAIN, /prepareForUpdate: async \(\) =>[\s\S]{0,200}town\.flush\(\)/);
   assert.match(UPDATER, /opts\.prepareForUpdate/);
   assert.match(UPDATER, /Promise\.all\(\[fromWindow, fromMain\]\)/);
   assert.match(MAIN, /quitForUpdate: quitApp/);
@@ -124,8 +124,8 @@ test('新版下好了不自己退出：点开包裹才装，不点就在退出�
 });
 
 test('桌宠拉贴走正式记录，颜色与小纸预告一致', () => {
-  assert.ok(MAIN.includes('stickyPrototype?.beginPetDrag({ from, color: nextNoteColor })'));
-  const core = fs.readFileSync(path.join(__dirname, 'sticky-prototype.cjs'), 'utf8');
+  assert.ok(MAIN.includes('town?.beginPetDrag({ from, color: nextNoteColor })'));
+  const core = fs.readFileSync(path.join(__dirname, 'town.cjs'), 'utf8');
   assert.match(core, /function beginPull[\s\S]{0,1600}const item = await add\(\{ color: paper, \.\.\.PULL_SIZE \}\)/);
   assert.ok(!core.includes('sticky-m1.json') && !core.includes('persist()'), '样例存储已移除');
 });
@@ -134,7 +134,7 @@ test('主进程通信复用会话 cookie，不把凭据交给页面或本机稿'
   assert.match(MAIN, /async function sessionFetch/);
   assert.match(MAIN, /session\.defaultSession\.cookies\.get/);
   assert.match(MAIN, /fetchImpl: sessionFetch/);
-  const notes = fs.readFileSync(path.join(__dirname, 'notes-m2.cjs'), 'utf8');
+  const notes = fs.readFileSync(path.join(__dirname, 'notes-local.cjs'), 'utf8');
   // 本机恢复稿里只有正文与摆放，不写 cookie/token（token 只用于可见性竞态判断，与凭据无关）。
   assert.ok(!/cookie/i.test(notes), '本机模块不应出现 cookie');
   assert.ok(!/doubear_user|sessionToken|authToken/i.test(notes), '本机模块不应接触会话凭据');
@@ -144,10 +144,10 @@ test('主进程通信复用会话 cookie，不把凭据交给页面或本机稿'
 
 test('登录仍用主机网页窗口，登录后回到小镇', () => {
   assert.ok(MAIN.includes('loadURL(config.serverUrl)'));
-  assert.ok(MAIN.includes('createStickyPrototype({'));
+  assert.ok(MAIN.includes('createTown({'));
   const showWork = MAIN.slice(MAIN.indexOf('function showWork'), MAIN.indexOf('async function openTownLogin'));
   assert.match(showWork, /townLogin/);
-  assert.ok(showWork.includes('stickyPrototype?.show'));
+  assert.ok(showWork.includes('town?.show'));
 });
 
 test('Windows 预组装使用应用清单，小镇与动画文件齐全', () => {
@@ -155,7 +155,7 @@ test('Windows 预组装使用应用清单，小镇与动画文件齐全', () => 
   const build = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-desktop.ps1'), 'utf8');
   assert.match(build, /foreach \(\$entry in \$pkg\.build\.files\)/);
   const files = [
-    'notes-m2.cjs', 'sticky-prototype.html', 'sticky-prototype.js', 'note-editor.js', 'photo-card.js',
+    'notes-local.cjs', 'town.html', 'town.js', 'note-editor.js', 'photo-card.js',
     'fx-layer.cjs', 'fx-preload.cjs', 'fx.html', 'fx.css', 'fx.js', 'feel.json',
   ];
   for (const name of files) {

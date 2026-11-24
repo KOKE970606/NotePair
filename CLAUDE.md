@@ -34,4 +34,4 @@ PC 桌面宠物 + 桌面窗口的个人记录工具：随手写便利贴，AI �
 
 - `desktop` 下 `node --test`
 - `services/doubear` 下 `npm test`
-- `node scripts/verify-sticky-seg1.mjs --town`（会弹窗口、抢焦点，跑之前先问用户）；`--experience` 给用户自由体验
+- `node scripts/verify-town.mjs --town`（会弹窗口、抢焦点，跑之前先问用户）；`--experience` 给用户自由体验

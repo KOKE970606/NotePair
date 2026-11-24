@@ -24,7 +24,7 @@ PC 桌面宠物 + 桌面窗口的个人记录工具：随手写便利贴，AI �
 - 装完当前用户桌面和开始菜单都有「豆豆熊」快捷方式；设置里的「已安装的应用」能卸载。卸载只删程序和快捷方式，登录缓存和桌宠位置留在 `%APPDATA%\doubear-desktop`。
 - 桌面更新：程序启动、打开工作区、断线恢复和每 10 分钟向主机查 `desktop-updates/latest.json`；先验 `latest.json.sig`，再要求安装包的签名证书就是打包时钉进程序的那张，才下载安装。装完由安装助手启动安装目录里的豆豆熊，程序自己回来。桌宠不弹更新。0.1.11 及更早没有钉证书，要先手动装一次 0.1.13；换证书后也要再手动装一次。
 - 打包前检查环境：`scripts\check-build-env.ps1`；第一次打包会问服务器根地址和签名证书，写在 `desktop\local.json` 与 `desktop\.local\`（都被 Git 忽略）。
-- 本地验收包用 `pwsh -File scripts/build-desktop.ps1 -Version 0.1.24 -Acceptance` 构建。安装到独立目录后，从仓库运行 `node scripts/verify-sticky-seg1.mjs --installed "安装目录\DouBear.exe" --experience`，自动打开小镇并登入临时账号。验收服务跟随桌宠退出关闭。
+- 本地验收包用 `pwsh -File scripts/build-desktop.ps1 -Version 0.1.24 -Acceptance` 构建。安装到独立目录后，从仓库运行 `node scripts/verify-town.mjs --installed "安装目录\DouBear.exe" --experience`，自动打开小镇并登入临时账号。验收服务跟随桌宠退出关闭。
 - **开发和正式分开**：仓库文件夹只用来开发；正式主机从旁边的 `<仓库名>-release` 文件夹跑（第一次发布时自动建好），里面只放某次发布的提交。开发中的改动不会漏进正在用的主机。
 - **检核**：双击根目录 `检核.bat`。复制一份正在用的数据（`%LOCALAPPDATA%\DouBear-check`），用开发中的代码在 16820 端口起检核主机，打开检核版豆豆熊（小镇右下角有红字「检核版」）。写的东西只进副本；退出豆豆熊，检核主机跟着停。第一次要登录一次。
 - **发布**：双击 `build_doubear_desk.bat`（小版本号自动加一，也可传版本号：`build_doubear_desk.bat 0.4.0`）或 `release_doubear_desk.bat`（问版本号，大写 Y 才开始）。两者都走 `scripts\publish.ps1`：

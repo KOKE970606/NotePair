@@ -26,7 +26,7 @@ function fitPosition(point, size, area) {
   };
 }
 
-function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null, clipboard = null }) {
+function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null, clipboard = null }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
@@ -71,7 +71,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   }
   function broadcast() {
     for (const win of [board, ...floats.values()]) {
-      if (win && !win.isDestroyed()) win.webContents.send('sticky-m1:state', snapshot(win));
+      if (win && !win.isDestroyed()) win.webContents.send('town:state', snapshot(win));
     }
     // 退出登录了：知识库窗口跟着收起，不留别人的东西。
     if (kbWin && !kbWin.isDestroyed() && !snapshot().accountEditable) kbWin.close();
@@ -94,7 +94,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
       };
       const timer = setTimeout(() => finish(false), 1500);
       flushRequests.set(token, { win, finish });
-      win.webContents.send('sticky-m1:flush-request', token);
+      win.webContents.send('town:flush-request', token);
     });
   }
   async function flush(windows = [board, ...floats.values()]) {
@@ -119,7 +119,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     return {
       frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
       autoHideMenuBar: true, show: false,
-      webPreferences: { preload: path.join(__dirname, 'sticky-prototype-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+      webPreferences: { preload: path.join(__dirname, 'town-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     };
   }
   function show(visible = true) {
@@ -130,7 +130,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
       // 宽度含画板左右各 64 的空白（--town-side），原来能看到的画板不变少。
       board = new BrowserWindow({ ...options(), width: Math.min(848, area.width), height: Math.min(920, area.height), minWidth: Math.min(748, area.width), minHeight: Math.min(460, area.height), title: '豆豆小镇' });
       attachGuards(board);
-      board.loadFile(path.join(__dirname, 'sticky-prototype.html'), { query: { town: '1' } });
+      board.loadFile(path.join(__dirname, 'town.html'), { query: { town: '1' } });
       board.once('ready-to-show', () => { if (board && !board.isDestroyed()) board.show(); });
       board.on('close', event => {
         event.preventDefault();
@@ -181,11 +181,11 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: '豆豆熊 · 桌面便利贴' });
     floats.set(id, win);
     attachGuards(win);
-    win.loadFile(path.join(__dirname, 'sticky-prototype.html'), { query: { note: id } });
+    win.loadFile(path.join(__dirname, 'town.html'), { query: { note: id } });
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       if (held && pull === held) { held.ready = true; handoff(held); return; }
-      if (!drag) { win.show(); win.focus(); win.webContents.send('sticky-m1:focus', id); }
+      if (!drag) { win.show(); win.focus(); win.webContents.send('town:focus', id); }
       else win.showInactive();
     });
     // Alt+F4 也只回收，不提供整贴删除。
@@ -223,12 +223,12 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     const color = itemOf(id)?.color;
     const to = spot || { x: home.x + home.width * 0.5, y: home.y + home.height * 0.56 };
     // 落回原位时，画板上那张先藏着，纸落稳了再露出来，免得同一张贴出现两次。
-    if (spot) board.webContents.send('sticky-m1:landing', id, true);
+    if (spot) board.webContents.send('town:landing', id, true);
     void win.webContents.capturePage({ x: FLOAT_PAD, y: FLOAT_PAD, width: rect.width, height: rect.height }).then(image => image.toDataURL(), () => '').then(image => {
       const flight = fx.fly({ rect, to, color, image, land: !!spot });
       void flight.shown.then(() => { if (!win.isDestroyed()) win.destroy(); });
       void flight.arrived.then(() => {
-        if (spot) { if (board && !board.isDestroyed()) board.webContents.send('sticky-m1:landing', id, false); }
+        if (spot) { if (board && !board.isDestroyed()) board.webContents.send('town:landing', id, false); }
         else pet?.react?.('gulp');
       });
     });
@@ -275,7 +275,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   function solid(win) {
     if (!win || win.isDestroyed()) return;
     if (typeof win.setIgnoreMouseEvents === 'function') win.setIgnoreMouseEvents(false);
-    win.webContents.send('sticky-m1:pass-reset');
+    win.webContents.send('town:pass-reset');
   }
   function finishDrag(dropped = false) {
     if (pull && !pull.rect) releasePull(pull);
@@ -308,7 +308,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
       const pos = fitPosition(paper, paper, area);
       win.setPosition(pos.x - FLOAT_PAD, pos.y - FLOAT_PAD);
       win.show(); win.focus();
-      win.webContents.send('sticky-m1:focus', current.id);
+      win.webContents.send('town:focus', current.id);
     }
     store.holdDay?.('sticky-drag', false);
     broadcast();
@@ -363,7 +363,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     endPull(state);
     state.win.setPosition(state.rect.x - FLOAT_PAD, state.rect.y - FLOAT_PAD);
     state.win.show(); state.win.focus();
-    state.win.webContents.send('sticky-m1:focus', state.item.id);
+    state.win.webContents.send('town:focus', state.item.id);
     setTimeout(() => fx.pullClear(), state.handoffMs);
     broadcast();
   }
@@ -439,7 +439,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   }
   const fromKb = event => !!kbWin && !kbWin.isDestroyed() && event.sender === kbWin.webContents && event.senderFrame === event.sender.mainFrame;
   // 小镇抽屉里拖出放大镜：页面给的是小镇窗口里的位置，换成屏幕上的。
-  ipcMain.on('sticky-m1:open-kb', (event, at) => {
+  ipcMain.on('town:open-kb', (event, at) => {
     if (!board || ownWindow(event) !== board || !snapshot().accountEditable) return;
     const b = board.getContentBounds();
     const ok = at && Number.isFinite(at.x) && Number.isFinite(at.y);
@@ -454,28 +454,28 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!fromKb(event) || !data || !/^\d{4}-\d{2}-\d{2}$/.test(String(data.date))) return;
     const target = { date: String(data.date), noteId: typeof data.noteId === 'string' && /^[\w-]{1,80}$/.test(data.noteId) ? data.noteId : null };
     show(true);
-    const send = () => { if (board && !board.isDestroyed()) { board.show(); board.focus(); board.webContents.send('sticky-m1:kb-original', target); } };
+    const send = () => { if (board && !board.isDestroyed()) { board.show(); board.focus(); board.webContents.send('town:kb-original', target); } };
     if (board?.webContents.isLoading?.()) board.webContents.once('did-finish-load', send);
     else send();
   });
   ipcMain.on('kb:copy', (event, text) => { if (fromKb(event) && typeof text === 'string') clipboard?.writeText(text.slice(0, 20_000)); });
   ipcMain.on('kb:close', event => { if (fromKb(event)) kbWin.close(); });
 
-  ipcMain.handle('sticky-m1:get', event => {
+  ipcMain.handle('town:get', event => {
     const win = ownWindow(event);
     if (!win) return null;
     readyRenderers.add(win);
     return snapshot(win);
   });
-  ipcMain.on('sticky-m1:flush-ready', (event, token, ready) => {
+  ipcMain.on('town:flush-ready', (event, token, ready) => {
     const request = flushRequests.get(token);
     if (request && ownWindow(event) === request.win) request.finish(ready === true);
   });
-  ipcMain.handle('sticky-m1:add', (event, data) => {
+  ipcMain.handle('town:add', (event, data) => {
     if (!board || ownWindow(event) !== board) return null;
     return add(data || {});
   });
-  ipcMain.on('sticky-m1:patch', (event, patch) => {
+  ipcMain.on('town:patch', (event, patch) => {
     const win = ownWindow(event);
     const item = win && patch && itemForWindow(win, patch.id);
     if (!item) return;
@@ -491,12 +491,12 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     store.patch(item.id, next, win !== board);
   });
   // 整理卡里「想记住」那一条后面的淡星：点一下交给主机排队，寄进知识库。只给小镇窗口。
-  ipcMain.handle('sticky-m1:kb-memo', async (event, data) => {
+  ipcMain.handle('town:kb-memo', async (event, data) => {
     if (!board || ownWindow(event) !== board || !data || typeof data.text !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(String(data.date))) return { ok: false };
     return await store.kbMemo?.(String(data.date), data.text.slice(0, 500)) ?? { ok: false };
   });
   // 过去的日子补星：小镇在看哪天，那天的贴就能补星（字不能改，存储层会查）。桌面贴是今天的，走 patch。
-  ipcMain.on('sticky-m1:stars', (event, data) => {
+  ipcMain.on('town:stars', (event, data) => {
     const win = ownWindow(event);
     if (win !== board || !data || typeof data.body !== 'string') return;
     const state = snapshot(win);
@@ -505,24 +505,24 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     store.stars?.(item.id, data.body);
   });
   // 一键复制：页面把整张贴的纯文本交过来，主进程写进系统剪贴板。
-  ipcMain.on('sticky-m1:copy-text', (event, text) => {
+  ipcMain.on('town:copy-text', (event, text) => {
     if (!ownWindow(event) || typeof text !== 'string' || text.length > 200_000) return;
     clipboard?.writeText(text);
   });
-  ipcMain.on('sticky-m1:remove', (event, id) => {
+  ipcMain.on('town:remove', (event, id) => {
     if (!board || ownWindow(event) !== board || !itemForWindow(board, id)) return;
     store.remove(id); broadcast();
   });
   // 桌面贴四周留给影子的透明边不该挡住下面的窗口：光标在这圈上时让鼠标穿过去。
-  ipcMain.on('sticky-m1:pass-through', (event, value) => {
+  ipcMain.on('town:pass-through', (event, value) => {
     const win = ownWindow(event);
     if (!win || win === board || typeof win.setIgnoreMouseEvents !== 'function') return;
     win.setIgnoreMouseEvents(value === true, { forward: true });
   });
-  ipcMain.on('sticky-m1:recycle', (event, id) => {
+  ipcMain.on('town:recycle', (event, id) => {
     if (floats.has(id) && ownWindow(event) === floats.get(id)) recycle(id, undefined, { fly: true });
   });
-  ipcMain.handle('sticky-m1:feel', event => (ownWindow(event) || fromKb(event) ? readFeel() : null));
+  ipcMain.handle('town:feel', event => (ownWindow(event) || fromKb(event) ? readFeel() : null));
   /** 只认这张桌面贴自己的窗口发来的、关于它自己的请求。 */
   function ownFloat(event, id) {
     const win = typeof id === 'string' && floats.get(id);
@@ -538,7 +538,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     win.setBounds({ x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, width: width + FLOAT_PAD * 2, height: height + FLOAT_PAD * 2 });
   }
   // 折起来只是这张桌面贴窗口当下的样子，不写进记录；展开回到记录里的大小。
-  ipcMain.on('sticky-m1:fold', (event, data) => {
+  ipcMain.on('town:fold', (event, data) => {
     const win = ownFloat(event, data?.id);
     if (!win) return;
     const paper = paperRect(win);
@@ -560,7 +560,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
       setPaperSize(win, { width: item?.width ?? 300, height: item?.height ?? 270 });
     }
   });
-  ipcMain.on('sticky-m1:float-size', (event, data) => {
+  ipcMain.on('town:float-size', (event, data) => {
     const win = ownFloat(event, data?.id);
     if (!win || win.folded) return;
     const size = { width: numeric(data.width, 300, 220, 760), height: numeric(data.height, 270, 180, 940) };
@@ -568,56 +568,56 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (data.done === true) { solid(win); store.patch(data.id, size, true); }
   });
   // 从小镇这边把桌面贴拉回来：点占位上的小熊头，纸落回画板里的原位。
-  ipcMain.on('sticky-m1:recall', (event, id) => {
+  ipcMain.on('town:recall', (event, id) => {
     if (board && ownWindow(event) === board && floats.has(id)) recycle(id, undefined, { fly: 'board' });
   });
-  ipcMain.on('sticky-m1:reveal', (event, id) => {
+  ipcMain.on('town:reveal', (event, id) => {
     if (!board || ownWindow(event) !== board) return;
     const win = floats.get(id);
     if (win && !win.isDestroyed()) { win.show(); win.focus(); }
   });
-  ipcMain.on('sticky-m1:drag-start', (event, data) => {
+  ipcMain.on('town:drag-start', (event, data) => {
     const win = ownWindow(event);
     if (!win || !data || !itemForWindow(win, data.id)) return;
     startDrag(data.id, win, { x: numeric(data.x, 20, 0, 760), y: numeric(data.y, 14, 0, 940) });
   });
-  ipcMain.on('sticky-m1:drag-end', (event, dropped) => { if (ownWindow(event)) finishDrag(dropped === true); });
-  ipcMain.on('sticky-m1:viewport', (event, v) => {
+  ipcMain.on('town:drag-end', (event, dropped) => { if (ownWindow(event)) finishDrag(dropped === true); });
+  ipcMain.on('town:viewport', (event, v) => {
     if (board && ownWindow(event) === board && v &&
         ['x', 'y', 'width', 'height', 'scrollLeft', 'scrollTop'].every(key => Number.isFinite(v[key]))) boardViewport = v;
   });
-  ipcMain.on('sticky-m1:hide', event => { if (board && ownWindow(event) === board) show(false); });
-  ipcMain.on('sticky-m1:exit', event => { if (board && ownWindow(event) === board) onExit(); });
-  ipcMain.on('sticky-m1:view', (event, date) => {
+  ipcMain.on('town:hide', event => { if (board && ownWindow(event) === board) show(false); });
+  ipcMain.on('town:exit', event => { if (board && ownWindow(event) === board) onExit(); });
+  ipcMain.on('town:view', (event, date) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     store.view(date); broadcast();
   });
-  ipcMain.handle('sticky-m1:month', (event, month) => {
+  ipcMain.handle('town:month', (event, month) => {
     if (!board || ownWindow(event) !== board) return null;
     return store.monthSummary?.(String(month)) ?? null;
   });
   // 饮品统计纸：一年里每天每种饮品喝了几杯。
-  ipcMain.handle('sticky-m1:drinks', (event, year) => {
+  ipcMain.handle('town:drinks', (event, year) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}$/.test(String(year))) return null;
     return store.drinkYear?.(String(year)) ?? null;
   });
   // 统计纸「今年」藏起来的饮品：读（null）或整份换掉；只给小镇窗口。
-  ipcMain.handle('sticky-m1:hidden-drinks', async (event, next) => {
+  ipcMain.handle('town:hidden-drinks', async (event, next) => {
     if (!board || ownWindow(event) !== board) return [];
     if (next != null && !Array.isArray(next)) return [];
     return await store.hiddenDrinks?.(next == null ? null : next.slice(0, 8).map(String)) ?? [];
   });
   // 键鼠统计纸：一年里每天一共按了几下。
-  ipcMain.handle('sticky-m1:keys', (event, year) => {
+  ipcMain.handle('town:keys', (event, year) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}$/.test(String(year))) return null;
     return store.keyYear?.(String(year)) ?? null;
   });
-  ipcMain.handle('sticky-m1:day-meta', (event, date, patch) => {
+  ipcMain.handle('town:day-meta', (event, date, patch) => {
     if (!board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
     if (patch && (typeof patch !== 'object' || !snapshot().editable || date !== snapshot().today)) return null;
     return store.dayMeta?.(date, patch || null) ?? null;
   });
-  ipcMain.handle('sticky-m1:review', async (event, date, run) => {
+  ipcMain.handle('town:review', async (event, date, run) => {
     if (!board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
     if (run === true && !(await flush()).ok) return { status: 'unsynced' };
     if (date !== snapshot().viewDate) return null;
@@ -625,7 +625,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   });
   // 来信：只给小镇窗口。主机读不到时返回 null，页面留着上次的那一摞。读过只记在本机。
   let lastLetters = [];
-  ipcMain.handle('sticky-m1:letters', async event => {
+  ipcMain.handle('town:letters', async event => {
     if (!board || ownWindow(event) !== board) return null;
     const raw = await store.letters?.();
     if (!raw) return null;
@@ -633,19 +633,19 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     const read = letterReads?.list() ?? [];
     return { letters: lastLetters, read, unread: hasUnread(lastLetters, read) };
   });
-  ipcMain.handle('sticky-m1:letter-read', (event, key) => {
+  ipcMain.handle('town:letter-read', (event, key) => {
     if (!board || ownWindow(event) !== board || typeof key !== 'string') return null;
     const read = letterReads?.mark(key, lastLetters) ?? [];
     return { read, unread: hasUnread(lastLetters, read) };
   });
   // 小镇翻到原件那一天（先把手上的存掉）。给主线知识库的「原文」用；「⋯」里的「来源」已去掉。
-  ipcMain.handle('sticky-m1:open-original', async (event, data) => {
+  ipcMain.handle('town:open-original', async (event, data) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(data?.date)) return null;
     if (!(await flush()).ok) return null;
     await store.view(data.date);
     return ownWindow(event) === board ? snapshot() : null;
   });
-  ipcMain.handle('sticky-m1:reuse-history', async (event, data) => {
+  ipcMain.handle('town:reuse-history', async (event, data) => {
     if (!board || ownWindow(event) !== board || typeof data?.id !== 'string') return null;
     const cursor = data.floating === true ? screen.getCursorScreenPoint() : null;
     if (!(await flush()).ok) return { error: '还有未保存的内容，请先重试保存' };
@@ -654,7 +654,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (cursor && result.ok && result.show && result.note) detach(result.note, { x: cursor.x - 24, y: cursor.y - 12 });
     return result;
   });
-  ipcMain.on('sticky-m1:composition', (event, data) => {
+  ipcMain.on('town:composition', (event, data) => {
     const win = ownWindow(event);
     if (!win || !data) return;
     if (data.active) {
@@ -664,18 +664,18 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     store.holdDay?.(data.id, !!data.active);
   });
   // 登录或断线恢复后重新校验会话；失败仍保留本机稿与现场。
-  ipcMain.on('sticky-m1:retry', (event) => {
+  ipcMain.on('town:retry', (event) => {
     if (!ownWindow(event)) return;
     void store.start().then(() => broadcast());
   });
   // 图片只在画板上，不进便利贴：只收小镇窗口、今天可编辑时放到画板上的图。
-  ipcMain.handle('sticky-m1:upload-image', (event, data) => {
+  ipcMain.handle('town:upload-image', (event, data) => {
     const win = ownWindow(event);
     if (!win || !data) return { ok: false, error: '当前窗口无法保存图片' };
     if (win !== board || data.noteId != null || !snapshot().editable) return { ok: false, error: '图片放在今天的小镇画板上' };
     return store.uploadImage({ ...data, noteId: null, workDate: snapshot().today });
   });
-  ipcMain.handle('sticky-m1:read-image', (event, id) => {
+  ipcMain.handle('town:read-image', (event, id) => {
     if (!ownWindow(event)) return '';
     return store.assetUrl(String(id || ''));
   });
@@ -683,4 +683,4 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible(), getBoard: () => board, flush };
 }
 
-module.exports = { createStickyPrototype, fitPosition, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };
+module.exports = { createTown, fitPosition, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };

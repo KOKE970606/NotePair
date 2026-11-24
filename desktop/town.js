@@ -1,5 +1,5 @@
 /* 小镇窗口与桌面贴共用的页面。带 ?note=<id> 打开的是一张桌面贴，否则是小镇画板。 */
-const api = window.stickyM1;
+const api = window.doubearTown;
 // 下面几样固定值和桌面主进程的 note-kinds.cjs、主机的 notes.ts 一样，note-kinds.test.cjs 逐项对比。
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：颜色取自这组胶带色的便利贴记录，画成固定大小的一条彩色胶带，用来给一片区域写个标签。

@@ -7,10 +7,10 @@ const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
 const { normalizeSize, nextSize, sizePx, anchoredPosition, footPx, petHeight } = require('./pet-size.cjs');
 const { workspaceOptions, registerWorkspaceControls, workspaceErrorPage } = require('./workspace-window.cjs');
-const { createStickyPrototype, COLORS: NOTE_COLORS } = require('./sticky-prototype.cjs');
+const { createTown, COLORS: NOTE_COLORS } = require('./town.cjs');
 const { createFxLayer, readFeel } = require('./fx-layer.cjs');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
-const { createNotesDesktop } = require('./notes-m2.cjs');
+const { createNotesDesktop } = require('./notes-local.cjs');
 const { createLetterReads } = require('./letter-reads.cjs');
 const { createKeyCount } = require('./keycount.cjs');
 
@@ -25,7 +25,7 @@ if (!app.isPackaged && process.env.DOUBEAR_CHECK) {
   app.on('browser-window-created', (_, win) => {
     win.webContents.on('did-finish-load', () => {
       const url = win.webContents.getURL();
-      if (!url.includes('sticky-prototype.html') || url.includes('note=')) return;
+      if (!url.includes('town.html') || url.includes('note=')) return;
       void win.webContents.insertCSS(`html::after { content: "检核版 · 用的是数据副本，关掉就丢"; position: fixed; right: 14px; bottom: 10px;
         z-index: 2147483647; pointer-events: none; font: 12px "LXGW WenKai Lite", sans-serif; color: #c2412d; opacity: .85; }`);
     });
@@ -90,7 +90,7 @@ let updater = null;
 let keyCount = null;
 let petDrag = null;
 let petExpanded = false;
-let stickyPrototype = null;
+let town = null;
 let fxLayer = null;
 // 桌宠旁的小纸先亮出下一张贴的颜色，拉出来的就是这一张。
 let nextNoteColor = NOTE_COLORS[0];
@@ -175,15 +175,15 @@ function showWork(show) {
     showDiary(show);
     return;
   }
-  const visible = show === undefined ? !stickyPrototype?.isVisible() : show;
+  const visible = show === undefined ? !town?.isVisible() : show;
   // 没登录时不先摆一个空小镇，直接打开登录页；登录完成后回到小镇。
   if (visible && notesDesktop?.snapshot().needsLogin) { void openTownLogin(); return; }
-  stickyPrototype?.show(visible);
+  town?.show(visible);
 }
 
 async function openTownLogin() {
   if (townLogin) { showDiary(true); return; }
-  const result = await stickyPrototype.show(false);
+  const result = await town.show(false);
   if (result?.ok === false) return;
   townLogin = true;
   showDiary(true);
@@ -198,8 +198,8 @@ async function openTownAccount() {
   }
   townAccountPending = true;
   try {
-    if (!(await stickyPrototype.flush()).ok) return;
-    stickyPrototype.stop();
+    if (!(await town.flush()).ok) return;
+    town.stop();
     await notesDesktop.localStore.forgetIdentity();
     const base = config.serverUrl.replace(/\/+$/, '');
     const response = await sessionFetch(`${base}/api/auth/logout`, { method: 'POST' });
@@ -209,8 +209,8 @@ async function openTownAccount() {
     // 退出后直接是登录页，不再先显示一个空的小镇。
     await openTownLogin();
   } catch {
-    stickyPrototype.show(true);
-    stickyPrototype.getBoard()?.webContents.send('sticky-m1:notice', '退出登录失败，请确认主机连接后再试');
+    town.show(true);
+    town.getBoard()?.webContents.send('town:notice', '退出登录失败，请确认主机连接后再试');
   } finally {
     townAccountPending = false;
   }
@@ -223,7 +223,7 @@ async function finishTownLogin(win) {
     if (!response.ok || !(await response.json()).user || !townLogin || workWin !== win || win.isDestroyed()) return;
     townLogin = false;
     win.destroy();
-    stickyPrototype.show(true);
+    town.show(true);
   } catch { /* 登录页继续显示原有的主机连接错误 */ }
 }
 
@@ -265,7 +265,7 @@ function showDiary(show) {
       if (townLogin) {
         townLogin = false;
         workWin.destroy();
-        stickyPrototype.show(true);
+        town.show(true);
       }
     }
   });
@@ -309,11 +309,11 @@ ipcMain.on('pet:toggle', event => { if (fromPet(event)) showWork(); });
 ipcMain.handle('pet:feel', event => (fromPet(event) ? readFeel() : null));
 // 桌宠拉贴：假纸先跟手，记录与桌面贴在后台建好。
 ipcMain.on('pet:note-start', (event, from) => {
-  if (fromPet(event)) stickyPrototype?.beginPetDrag({ from, color: nextNoteColor });
+  if (fromPet(event)) town?.beginPetDrag({ from, color: nextNoteColor });
 });
 ipcMain.on('pet:note-end', event => {
   if (!fromPet(event)) return;
-  stickyPrototype?.finishDrag();
+  town?.finishDrag();
   setPetExpanded(false);
   petWin?.webContents.send('pet:clear-selection');
 });
@@ -324,11 +324,11 @@ ipcMain.on('pet:open', () => showWork(true));
 /* ---- 更新的包裹：下载时一道铅笔进度线，下好了点开才装 ---- */
 function sendUpdateStatus(status) {
   if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:update', status);
-  const board = stickyPrototype?.getBoard();
-  if (board && !board.isDestroyed()) board.webContents.send('sticky-m1:update', status);
+  const board = town?.getBoard();
+  if (board && !board.isDestroyed()) board.webContents.send('town:update', status);
 }
 function fromBoard(event) {
-  const board = stickyPrototype?.getBoard();
+  const board = town?.getBoard();
   return !!board && !board.isDestroyed() && event.sender === board.webContents;
 }
 ipcMain.handle('pet:keys-status', event => (fromPet(event) ? keyCount?.status() ?? null : null));
@@ -404,14 +404,14 @@ let quitPending = false;
 
 /** 退出前把所有待存状态收干净；本机写没完成就等它完成，等过了才真正退出。 */
 async function shutdownAll() {
-  if (stickyPrototype && !(await stickyPrototype.flush()).ok) return false;
+  if (town && !(await town.flush()).ok) return false;
   if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
   // 键盘和鼠标的次数：关掉小助手、存盘、再交一次主机（最多等 3 秒）。
   await keyCount?.stop();
   // 下好了但没点开的新版：都保存完了，退出时顺手装上，下次打开就是新版。
   await updater?.installOnQuit();
   quitSettled = true;
-  stickyPrototype?.shutdown();
+  town?.shutdown();
   fxLayer?.destroy();
   savePetPosition();
   return true;
@@ -454,7 +454,7 @@ app.whenReady().then(async () => {
   const backend = createStickyNotesAdapter({ notes: notesDesktop });
   fxLayer = createFxLayer({ BrowserWindow, ipcMain, screen });
   fxLayer.warm();
-  stickyPrototype = createStickyPrototype({
+  town = createTown({
     fx: fxLayer,
     pet: {
       bounds: bearBounds,
@@ -472,7 +472,7 @@ app.whenReady().then(async () => {
   powerMonitor.on('resume', () => { if (!quitting && !townAccountPending) void notesDesktop.start(); });
 
   // 键盘和鼠标计数：只数次数；小熊下面一个数字，每按一下轻轻一颤，停够 8 秒再打字点一下头。
-  if (!process.argv.includes('--sticky-m1-test')) {
+  if (!process.argv.includes('--town-test')) {
     keyCount = createKeyCount({
       exe: path.join(__dirname, 'keycount', 'keycount.exe'),
       file: path.join(app.getPath('userData'), 'keycount.json'),
@@ -483,12 +483,12 @@ app.whenReady().then(async () => {
     keyCount.start();
   }
 
-  if (!process.argv.includes('--sticky-m1-test')) updater = createUpdater({
+  if (!process.argv.includes('--town-test')) updater = createUpdater({
     serverUrl: config.serverUrl,
     pinnedCert: config.publisherCert || '',
     getWorkWindow: () => workWin,
     // 更新器只问 workWin；正式便利贴窗口也要纳入保存协调。
-    prepareForUpdate: async () => (await stickyPrototype.flush()).ok,
+    prepareForUpdate: async () => (await town.flush()).ok,
     quitForUpdate: quitApp,
     // 包裹与进度：小熊身边、小镇顶栏各一份。
     onStatus: sendUpdateStatus,

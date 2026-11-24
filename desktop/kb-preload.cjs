@@ -11,5 +11,5 @@ contextBridge.exposeInMainWorld('doubearKb', {
   // 小熊头：收回这个窗口。
   close: () => ipcRenderer.send('kb:close'),
   // 撕掉的手感（纸屑留多久）和小镇同一份。
-  feel: () => ipcRenderer.invoke('sticky-m1:feel'),
+  feel: () => ipcRenderer.invoke('town:feel'),
 });

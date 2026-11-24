@@ -1,11 +1,11 @@
-// 来信：本机读过的记号、主机来信的清洗、取信与接线。真实窗口里的一摞和拆信由 scripts/verify-sticky-seg1.mjs --town 验证。
+// 来信：本机读过的记号、主机来信的清洗、取信与接线。真实窗口里的一摞和拆信由 scripts/verify-town.mjs --town 验证。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createLetterReads, cleanLetters, hasUnread } = require('./letter-reads.cjs');
-const { createNotesDesktop } = require('./notes-m2.cjs');
+const { createNotesDesktop } = require('./notes-local.cjs');
 const { readFeel } = require('./fx-layer.cjs');
 
 const SENT = { key: '0.2.0@2026-11-18T03:00:00.000Z', number: '0.2.0', major: '0.2', series: '纸会回信', title: '熊开始写信了', opening: '以后有什么新变化，熊会写信告诉你。', changes: ['一', '二', '三'], date: '2026-11-18' };
@@ -84,8 +84,8 @@ test('取信：登录后读主机的 /api/letters，没登录或主机拒绝时�
 });
 
 test('来信接线：只有小镇窗口能取信记读过；页面先载信纸再载一摞；手感有 letter 一组', () => {
-  const core = fs.readFileSync(path.join(__dirname, 'sticky-prototype.cjs'), 'utf8');
-  for (const channel of ['sticky-m1:letters', 'sticky-m1:letter-read']) {
+  const core = fs.readFileSync(path.join(__dirname, 'town.cjs'), 'utf8');
+  for (const channel of ['town:letters', 'town:letter-read']) {
     const at = core.indexOf(`'${channel}'`);
     assert.ok(at > 0, `缺 ${channel}`);
     assert.match(core.slice(at, at + 160), /!board \|\| ownWindow\(event\) !== board/);
@@ -93,14 +93,14 @@ test('来信接线：只有小镇窗口能取信记读过；页面先载信纸�
   const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
   assert.match(main, /letterReads: createLetterReads\(path\.join\(app\.getPath\('userData'\), 'letters-read\.json'\)\)/);
 
-  const html = fs.readFileSync(path.join(__dirname, 'sticky-prototype.html'), 'utf8');
-  const order = ['../assets/looseleaf/letter.js', 'sticky-prototype.js', 'letter-stack.js'].map(src => html.indexOf(`<script src="${src}">`));
+  const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
+  const order = ['../assets/looseleaf/letter.js', 'town.js', 'letter-stack.js'].map(src => html.indexOf(`<script src="${src}">`));
   assert.ok(order.every(at => at > 0) && order[0] < order[1] && order[1] < order[2]);
   assert.match(html, /href="\.\.\/assets\/looseleaf\/letter\.css"/);
   // 入口在右上角一排：信封、门、「—」，不在文具角、也不在「⋯」里。
   const nav = html.slice(html.indexOf('<nav'), html.indexOf('</nav>'));
   assert.ok(nav.indexOf('id="letters"') < nav.indexOf('id="exit"') && nav.indexOf('id="exit"') < nav.indexOf('id="hide"'));
-  const css = fs.readFileSync(path.join(__dirname, 'sticky-prototype.css'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, 'town.css'), 'utf8');
   assert.match(css, /^\.bar \{[^}]*justify-content: flex-end/m);
   const kit = html.slice(html.indexOf('<aside id="kit"'), html.indexOf('</aside>'));
   assert.doesNotMatch(kit, /letter/);

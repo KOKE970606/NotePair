@@ -1,5 +1,5 @@
 // 便利贴记录的几样固定值：纸色、胶带色、饮品色、编号和星的格式、正文上限。桌面主进程只认这一份。
-// 页面 sticky-prototype.js 和主机 services/doubear/src/notes.ts 在别的进程里，各自留一份同样的值；
+// 页面 town.js 和主机 services/doubear/src/notes.ts 在别的进程里，各自留一份同样的值；
 // note-kinds.test.cjs 会逐项对比，改这里时三处一起改。
 
 /** 便利贴的纯色纸。 */

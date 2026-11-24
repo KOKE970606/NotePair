@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const kinds = require('./note-kinds.cjs');
 
-const PAGE = path.join(__dirname, 'sticky-prototype.js');
+const PAGE = path.join(__dirname, 'town.js');
 const HOST = path.join(__dirname, '..', 'services', 'doubear', 'src', 'notes.ts');
 
 /**
@@ -49,20 +49,20 @@ test('note-kinds.cjs：几样固定值齐全，颜色互不重复', () => {
 });
 
 test('桌面主进程三份都从 note-kinds.cjs 取，不再自己写', () => {
-  for (const name of ['notes-m2.cjs', 'sticky-prototype.cjs', 'sticky-notes-adapter.cjs']) {
+  for (const name of ['notes-local.cjs', 'town.cjs', 'sticky-notes-adapter.cjs']) {
     const source = fs.readFileSync(path.join(__dirname, name), 'utf8');
     assert.match(source, /require\('\.\/note-kinds\.cjs'\)/, `${name} 没从 note-kinds.cjs 取`);
     for (const key of Object.keys(kinds)) assert.doesNotMatch(source, new RegExp(`^const ${key}\\s*=`, 'm'), `${name} 又自己写了 ${key}`);
   }
-  const notes = require('./notes-m2.cjs');
-  const prototype = require('./sticky-prototype.cjs');
-  for (const key of ['COLORS', 'DRINK_COLORS', 'WATER_COLOR', 'BODY_MAX']) assert.equal(notes[key], kinds[key], `notes-m2.cjs 导出的 ${key}`);
-  for (const key of ['COLORS', 'TAPE_COLORS', 'DRINK_COLORS', 'WATER_COLOR']) assert.equal(prototype[key], kinds[key], `sticky-prototype.cjs 导出的 ${key}`);
+  const notes = require('./notes-local.cjs');
+  const prototype = require('./town.cjs');
+  for (const key of ['COLORS', 'DRINK_COLORS', 'WATER_COLOR', 'BODY_MAX']) assert.equal(notes[key], kinds[key], `notes-local.cjs 导出的 ${key}`);
+  for (const key of ['COLORS', 'TAPE_COLORS', 'DRINK_COLORS', 'WATER_COLOR']) assert.equal(prototype[key], kinds[key], `town.cjs 导出的 ${key}`);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
   assert.ok(pkg.build.files.includes('note-kinds.cjs'), '打包清单缺 note-kinds.cjs');
 });
 
-test('页面 sticky-prototype.js 那一份和 note-kinds.cjs 一样', () => {
+test('页面 town.js 那一份和 note-kinds.cjs 一样', () => {
   // 页面不校验编号、不限正文长度，没有 NOTE_ID、BODY_MAX。
   const values = assertSame(PAGE, [
     ['COLORS', 'COLORS'],

@@ -5,7 +5,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf, WATER_COLOR } = require('./notes-m2.cjs');
+const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf, WATER_COLOR } = require('./notes-local.cjs');
 
 /**
  * 受控的主机替身：模拟幂等、版本冲突、删除、断线与 401。
@@ -771,16 +771,16 @@ test('正式与样例隔离：不读写 M1 文件', async (t) => {
 
 test('迁移/打包覆盖：新文件进入应用清单，页面引用齐全', () => {
   const packageFiles = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'))).build.files;
-  const expected = ['notes-m2.cjs', 'sticky-notes-adapter.cjs', 'sticky-prototype.html', 'sticky-prototype.css', 'sticky-prototype.js'];
+  const expected = ['notes-local.cjs', 'sticky-notes-adapter.cjs', 'town.html', 'town.css', 'town.js'];
   for (const name of expected) {
     assert.ok(packageFiles.includes(name), `${name} 在 package.json`);
     assert.ok(fs.existsSync(path.join(__dirname, name)), `${name} 存在`);
   }
-  const html = fs.readFileSync(path.join(__dirname, 'sticky-prototype.html'), 'utf8');
-  assert.ok(html.includes('sticky-prototype.css'));
-  assert.ok(html.includes('sticky-prototype.js'));
+  const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
+  assert.ok(html.includes('town.css'));
+  assert.ok(html.includes('town.js'));
   const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
-  assert.ok(main.includes("require('./notes-m2.cjs')"));
+  assert.ok(main.includes("require('./notes-local.cjs')"));
 });
 
 test('日界与摆放清洗：时区取自然日，越界值被夹住', () => {
@@ -859,7 +859,7 @@ test('断线重开：按上次确认过的账号接回本机稿，不发送、�
   h.controller.edit(note.noteId, '已经保存到主机的第一版');
   await h.controller._internals.settle();
   // 服务已确认过身份，本机记下 last-identity。
-  const identityFile = path.join(h.root, 'sticky-m2', require('./notes-m2.cjs').hostKeyOf('http://127.0.0.1:6820'), 'last-identity.json');
+  const identityFile = path.join(h.root, 'sticky-m2', require('./notes-local.cjs').hostKeyOf('http://127.0.0.1:6820'), 'last-identity.json');
   assert.ok(fs.existsSync(identityFile), '服务确认身份后应记下本机身份');
 
   // 断线后再写：只有本机稿，服务没有这一版。

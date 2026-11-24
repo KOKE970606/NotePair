@@ -1,0 +1,63 @@
+const { contextBridge, ipcRenderer } = require('electron');
+contextBridge.exposeInMainWorld('doubearTown', {
+  get: () => ipcRenderer.invoke('town:get'),
+  add: data => ipcRenderer.invoke('town:add', data),
+  patch: data => ipcRenderer.send('town:patch', data),
+  remove: id => ipcRenderer.send('town:remove', id),
+  // 一键复制整张贴（含收起的要点）的纯文本。
+  copyText: text => ipcRenderer.send('town:copy-text', text),
+  // 过去的日子补星：只改星的正文。
+  stars: data => ipcRenderer.send('town:stars', data),
+  // 整理卡「想记住」那一条点了淡星：寄进知识库。
+  kbMemo: data => ipcRenderer.invoke('town:kb-memo', data),
+  // 知识库：抽屉里拖出放大镜打开窗口；知识库里点「原文」，小镇翻到那一天、选中原件。
+  openKb: at => ipcRenderer.send('town:open-kb', at),
+  onKbOriginal: fn => ipcRenderer.on('town:kb-original', (_event, target) => fn(target)),
+  passThrough: value => ipcRenderer.send('town:pass-through', value === true),
+  onPassReset: fn => ipcRenderer.on('town:pass-reset', () => fn()),
+  recycle: id => ipcRenderer.send('town:recycle', id),
+  // 桌面贴：折起 / 展开、拖缩放角改大小。
+  fold: data => ipcRenderer.send('town:fold', data),
+  floatSize: data => ipcRenderer.send('town:float-size', data),
+  reveal: id => ipcRenderer.send('town:reveal', id),
+  // 小镇里点占位上的小熊头，把那张桌面贴拉回原位。
+  recall: id => ipcRenderer.send('town:recall', id),
+  onLanding: fn => ipcRenderer.on('town:landing', (_event, id, active) => fn(id, active)),
+  dragStart: data => ipcRenderer.send('town:drag-start', data),
+  dragEnd: dropped => ipcRenderer.send('town:drag-end', dropped),
+  reportViewport: data => ipcRenderer.send('town:viewport', data),
+  hide: () => ipcRenderer.send('town:hide'),
+  exit: () => ipcRenderer.send('town:exit'),
+  view: date => ipcRenderer.send('town:view', date),
+  month: month => ipcRenderer.invoke('town:month', month),
+  // 饮品统计纸：一年里每天每种饮品几杯。
+  drinks: year => ipcRenderer.invoke('town:drinks', year),
+  // 统计纸「今年」藏起来的饮品：不传是读，传一份是整份换掉。
+  hiddenDrinks: next => ipcRenderer.invoke('town:hidden-drinks', next ?? null),
+  // 键鼠统计纸：一年里每天按了几下；今天这台电脑数到多少（比主机上的新）。
+  keys: year => ipcRenderer.invoke('town:keys', year),
+  keysStatus: () => ipcRenderer.invoke('town:keys-status'),
+  dayMeta: (date, patch) => ipcRenderer.invoke('town:day-meta', date, patch),
+  review: (date, run = false) => ipcRenderer.invoke('town:review', date, run),
+  // 来信：读一摞（含本机读过的记号）；打开过一封就记成读过。
+  letters: () => ipcRenderer.invoke('town:letters'),
+  letterRead: key => ipcRenderer.invoke('town:letter-read', key),
+  openOriginal: data => ipcRenderer.invoke('town:open-original', data),
+  reuseHistory: data => ipcRenderer.invoke('town:reuse-history', data),
+  composition: data => ipcRenderer.send('town:composition', data),
+  // 登录或断线恢复后重新校验会话并补传；与正式存储的 retry 语义一致。
+  retry: () => ipcRenderer.send('town:retry'),
+  feel: () => ipcRenderer.invoke('town:feel'),
+  // 图片经主进程上传，成功后拿回正式引用与原图数据；页面不接触主机地址。
+  uploadImage: data => ipcRenderer.invoke('town:upload-image', data),
+  readImage: id => ipcRenderer.invoke('town:read-image', id),
+  onState: fn => ipcRenderer.on('town:state', (_event, data) => fn(data)),
+  onFocus: fn => ipcRenderer.on('town:focus', (_event, id) => fn(id)),
+  onNotice: fn => ipcRenderer.on('town:notice', (_event, message) => fn(message)),
+  // 顶栏的新版包裹：下载进度、下好了点开才装。
+  updateStatus: () => ipcRenderer.invoke('town:update-status'),
+  onUpdate: fn => ipcRenderer.on('town:update', (_event, status) => fn(status)),
+  installUpdate: () => ipcRenderer.invoke('town:update-install'),
+  onFlushRequest: fn => ipcRenderer.on('town:flush-request', (_event, token) => fn(token)),
+  flushReady: (token, ready) => ipcRenderer.send('town:flush-ready', token, ready),
+});

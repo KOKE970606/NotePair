@@ -2,11 +2,11 @@
  * 来信：小镇左上角的小信封 → 一摞信 → 拆开一封 → 塞回去。
  * 只用「抽出来」「放回去」两个动作；来信是历史，不能撕。
  * 信封、信纸的样子在 ../assets/looseleaf/letter.js / letter.css，和管理页的预览是同一套。
- * 依赖 sticky-prototype.js 里的 town、floatId（同一页面的普通脚本）。
+ * 依赖 town.js 里的 town、floatId（同一页面的普通脚本）。
  */
 (() => {
   if (typeof town === 'undefined' || !town || floatId || !window.LetterPaper) return;
-  const api = window.stickyM1;
+  const api = window.doubearTown;
   const button = document.getElementById('letters');
   const veil = document.getElementById('letterVeil');
   const stack = document.getElementById('letterStack');

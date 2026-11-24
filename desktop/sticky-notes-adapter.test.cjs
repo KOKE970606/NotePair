@@ -1,4 +1,4 @@
-// 适配层：正式记录 ↔ 窗口条目。只验证数据接线；窗口、拖拽和回收由 sticky-prototype.test.cjs 覆盖。
+// 适配层：正式记录 ↔ 窗口条目。只验证数据接线；窗口、拖拽和回收由 town.test.cjs 覆盖。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
