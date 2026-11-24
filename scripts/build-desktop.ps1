@@ -65,7 +65,10 @@ if (-not $Acceptance) { Write-Utf8NoBom (Join-Path $desktop 'app-config.json') $
 $pkgRaw = Get-Content $pkgFile -Raw -Encoding UTF8
 $pkg = $pkgRaw | ConvertFrom-Json
 $pkg.version = $Version
-if (-not $Acceptance) { Write-Utf8NoBom $pkgFile ($pkg | ConvertTo-Json -Depth 20) }
+# 只换版本号那一处，其余照原样：ConvertTo-Json 会把整份文件写成很怪的缩进。
+$versionPattern = New-Object System.Text.RegularExpressions.Regex('"version"\s*:\s*"[^"]*"')
+$pkgText = $versionPattern.Replace($pkgRaw, "`"version`": `"$Version`"", 1)
+if (-not $Acceptance) { Write-Utf8NoBom $pkgFile $pkgText }
 
 $installer = $null
 try {
@@ -258,13 +261,9 @@ try {
     Remove-Item $sigPath -Force -ErrorAction SilentlyContinue
   }
 
-  $record = [ordered]@{
-    version = $Version
-    sequence = $sequence
-    builtAt = (Get-Date).ToString('o')
-    installer = $installer.Name
-  }
-  Write-Utf8NoBom $versionFile ($record | ConvertTo-Json -Depth 4)
+  # 两格缩进手写，和仓库里别的 JSON 一样（ConvertTo-Json 的缩进很怪）。
+  $builtAt = (Get-Date).ToString('o')
+  Write-Utf8NoBom $versionFile "{`n  `"version`": `"$Version`",`n  `"sequence`": $sequence,`n  `"builtAt`": `"$builtAt`",`n  `"installer`": `"$($installer.Name)`"`n}`n"
 
   Write-Host ''
   Write-Host "构建成功：$($installer.FullName)" -ForegroundColor Green

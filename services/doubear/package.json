@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "豆豆小镇服务：账号、便利贴、相纸与每日整理。",
+  "description": "豆豆小镇主机：账号、便利贴、相纸、每日整理、知识库与来信。版本号以 desktop/version.json 为准。",
   "engines": {
-    "node": ">=22.6"
+    "node": ">=22.18"
   },
   "scripts": {
     "test": "node --test test/*.test.ts"

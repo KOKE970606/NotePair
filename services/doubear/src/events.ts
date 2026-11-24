@@ -2,15 +2,6 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export type EventKind =
-  | 'draft.save'
-  | 'draft.fail'
-  | 'work.start'
-  | 'clockout.begin'
-  | 'clockout.pending'
-  | 'clockout.done'
-  | 'card.create'
-  | 'card.update'
-  | 'image.add'
   | 'note.create'
   | 'note.save'
   | 'note.delete'

@@ -1,0 +1,504 @@
+<title>豆豆熊程序地图</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* 版式：一张纸上从上往下讲，每节一张图 + 几句要记住的；图太宽时在自己的框里横滑 */
+:root {
+  --bg: #f3efe6;      /* 桌面上的纸 */
+  --paper: #fbf8f1;   /* 卡片、图里的盒子 */
+  --ink: #2a2420;
+  --soft: #5a554e;
+  --line: #b9b1a4;
+  --blue: #2c4f9e;    /* 链接、强调的字 */
+  --mark: #c9562a;    /* 图里「这一处要看」 */
+  --mark-fill: #fbe3d6;
+  --pc: #e3eff6;      /* 桌面端的地盘 */
+  --host: #e6efdf;    /* 主机的地盘 */
+  --out: #f1e6d4;     /* 外面的东西 */
+  --ok: #3b7a4b;
+  --no: #b23a28;
+  --f-body: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", Consolas, "Courier New", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1c1a17; --paper: #26231f; --ink: #ece6da; --soft: #b8b0a4; --line: #6b655c;
+    --blue: #9db9e8; --mark: #f0905f; --mark-fill: #4a2c1e; --pc: #20303a; --host: #24322a; --out: #3a3126;
+    --ok: #7cc28d; --no: #f08a78; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1c1a17; --paper: #26231f; --ink: #ece6da; --soft: #b8b0a4; --line: #6b655c;
+  --blue: #9db9e8; --mark: #f0905f; --mark-fill: #4a2c1e; --pc: #20303a; --host: #24322a; --out: #3a3126;
+  --ok: #7cc28d; --no: #f08a78; color-scheme: dark;
+}
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.75; }
+.wrap { max-width: 1060px; margin: 0 auto; padding-block: 40px 80px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 56px; }
+header { display: grid; gap: 12px; }
+.eyebrow { font-size: 12px; letter-spacing: .12em; color: var(--soft); }
+h1 { font-size: 34px; line-height: 1.25; margin: 0; text-wrap: balance; }
+h2 { font-size: 22px; line-height: 1.35; margin: 0; text-wrap: balance; }
+h3 { font-size: 16px; margin: 0; }
+p { margin: 0; max-width: 46em; }
+.lead { color: var(--soft); }
+code, .mono { font-family: var(--f-mono); font-size: .88em; }
+code { background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+nav ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+nav a { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; font-size: 14px; background: var(--paper); }
+nav a:hover { border-color: var(--blue); color: var(--blue); }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+section { display: grid; gap: 16px; scroll-margin-top: 16px; }
+figure { margin: 0; display: grid; gap: 10px; }
+.fig { overflow-x: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.fig svg { display: block; width: 100%; min-width: 760px; height: auto; color: var(--ink); font-family: var(--f-body); }
+figcaption { font-size: 13.5px; color: var(--soft); max-width: 60em; }
+ul.keep { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; max-width: 52em; }
+/* 图里的元素 */
+.box { fill: var(--paper); stroke: currentColor; stroke-width: 1.2; }
+.box-mark { fill: var(--mark-fill); stroke: var(--mark); stroke-width: 1.8; }
+.box-warn { fill: var(--paper); stroke: var(--no); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.r-pc { fill: var(--pc); stroke: none; }
+.r-host { fill: var(--host); stroke: none; }
+.r-out { fill: var(--out); stroke: currentColor; stroke-width: 1.2; }
+.t { fill: currentColor; font-size: 14px; font-weight: 700; }
+.s { fill: var(--soft); font-size: 12px; }
+.rt { fill: currentColor; font-size: 14px; font-weight: 700; letter-spacing: .04em; }
+.lbl { fill: var(--soft); font-size: 12px; }
+.lbl-mark { fill: var(--mark); font-size: 12px; font-weight: 500; }
+.lbl-no { fill: var(--no); font-size: 12px; }
+.ln { stroke: currentColor; stroke-width: 1.3; fill: none; }
+.ln-mark { stroke: var(--mark); stroke-width: 2; fill: none; }
+.ln-dash { stroke: currentColor; stroke-width: 1.3; fill: none; stroke-dasharray: 5 4; }
+.ln-no { stroke: var(--no); stroke-width: 1.3; fill: none; stroke-dasharray: 5 4; }
+.ah { fill: currentColor; }
+.ah-mark { fill: var(--mark); }
+.ah-no { fill: var(--no); }
+.mk { fill: var(--mark); }
+/* 数据在哪：三张卡 */
+.places { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.place { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.place h3 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.place h3 .mono { font-weight: 400; color: var(--soft); font-size: 12.5px; word-break: break-all; }
+.place.pc { border-top: 6px solid var(--pc); }
+.place.host { border-top: 6px solid var(--host); }
+.place.app { border-top: 6px solid var(--out); }
+dl { margin: 0; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 4px 12px; font-size: 13.5px; }
+dt { font-family: var(--f-mono); font-size: 12px; color: var(--ink); word-break: break-all; padding-top: 2px; }
+dd { margin: 0; color: var(--soft); }
+/* 表 */
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; min-width: 640px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: 0; }
+th { font-weight: 700; font-size: 12.5px; color: var(--soft); background: var(--bg); }
+.st { display: inline-block; font-size: 12px; padding: 0 8px; border-radius: 999px; white-space: nowrap; border: 1px solid currentColor; }
+.st.ok { color: var(--ok); }
+.st.no { color: var(--no); }
+.st.half { color: var(--mark); }
+details { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; }
+details + details { margin-top: 10px; }
+summary { cursor: pointer; font-weight: 700; }
+details[open] summary { margin-bottom: 10px; }
+details .tbl { border: 0; }
+footer { color: var(--soft); font-size: 13px; }
+@media (max-width: 560px) { h1 { font-size: 27px; } .wrap { gap: 44px; } }
+</style>
+
+<div class="wrap">
+<header>
+  <div class="eyebrow">0.3.0 · 提交 755d220 · 2026-11-24</div>
+  <h1>豆豆熊程序地图</h1>
+  <p class="lead">豆豆熊由两个程序组成：每台电脑上的<strong>桌面程序</strong>（桌宠、小镇、桌面贴、知识库），和一台<strong>主机</strong>（存所有内容、在后台叫熊整理）。下面六张图依次讲：谁和谁说话，一张贴怎么存下来，后台在做什么，数据放在哪，怎么检核和发布，以及以后上公网要改哪几处。</p>
+  <nav aria-label="目录"><ol>
+    <li><a href="#overview">全貌</a></li>
+    <li><a href="#save">一张贴怎么存下来</a></li>
+    <li><a href="#background">后台在做什么</a></li>
+    <li><a href="#data">数据放在哪</a></li>
+    <li><a href="#release">检核与发布</a></li>
+    <li><a href="#cloud">上公网以后</a></li>
+    <li><a href="#security">安全基础</a></li>
+    <li><a href="#reference">查表</a></li>
+  </ol></nav>
+</header>
+
+<!-- 1 全貌 -->
+<section id="overview">
+  <h2>全貌：两个程序，一条 HTTP 线</h2>
+  <p class="lead">桌面程序里，页面只管画和接手势；真正存东西、和主机说话的是主进程。主机只有一个 Node 进程，内容都在一个 SQLite 库里。</p>
+  <figure>
+    <div class="fig">
+      <svg viewBox="0 0 1000 470" role="img" aria-label="桌面程序的窗口通过 IPC 交给主进程，主进程先写本机稿，再用带登录会话的 HTTP 交给主机；主机把内容存进 SQLite，并调用模型网关；管理页用浏览器单独登录。">
+        <defs>
+          <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="a1m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-mark" d="M0 0L10 5L0 10z"/></marker>
+        </defs>
+        <rect class="r-pc" x="10" y="20" width="440" height="440" rx="14"/>
+        <text class="rt" x="28" y="46">每台电脑 · 豆豆熊桌面程序（Electron）</text>
+        <text class="s" x="28" y="72">窗口：只负责画画面、接住手势</text>
+        <rect class="box" x="28" y="84" width="128" height="46" rx="8"/><text class="t" x="92" y="112" text-anchor="middle">桌宠</text>
+        <rect class="box" x="164" y="84" width="128" height="46" rx="8"/><text class="t" x="228" y="112" text-anchor="middle">小镇</text>
+        <rect class="box" x="300" y="84" width="128" height="46" rx="8"/><text class="t" x="364" y="112" text-anchor="middle">桌面贴 × 几张</text>
+        <rect class="box" x="28" y="140" width="128" height="46" rx="8"/><text class="t" x="92" y="168" text-anchor="middle">知识库</text>
+        <rect class="box" x="164" y="140" width="128" height="46" rx="8"/><text class="t" x="228" y="168" text-anchor="middle">动画层（透明）</text>
+        <rect class="box" x="300" y="140" width="128" height="46" rx="8"/><text class="t" x="364" y="164" text-anchor="middle">登录页</text><text class="s" x="364" y="180" text-anchor="middle">只在登录时出现</text>
+        <line class="ln" x1="228" y1="192" x2="228" y2="246" marker-end="url(#a1)"/>
+        <text class="lbl" x="240" y="224">IPC：每条先查是哪扇窗发的</text>
+        <rect class="box" x="28" y="250" width="400" height="108" rx="10"/>
+        <text class="t" x="44" y="276">主进程</text>
+        <text class="s" x="44" y="300">守门：哪扇窗、今天还是过去的日子、能不能改</text>
+        <text class="s" x="44" y="322">存储：先把本机稿刷到磁盘，再排队交给主机</text>
+        <text class="s" x="44" y="344">另外：查更新、键鼠计数、纸张动画</text>
+        <line class="ln" x1="123" y1="358" x2="123" y2="388" marker-end="url(#a1)"/>
+        <text class="lbl" x="132" y="378">刷盘</text>
+        <line class="ln" x1="333" y1="358" x2="333" y2="388" marker-end="url(#a1)"/>
+        <text class="lbl" x="342" y="378">子进程</text>
+        <rect class="box" x="28" y="390" width="190" height="56" rx="8"/><text class="t" x="123" y="414" text-anchor="middle">本机稿</text><text class="s" x="123" y="434" text-anchor="middle">断网也能写，回来再补交</text>
+        <rect class="box" x="238" y="390" width="190" height="56" rx="8"/><text class="t" x="333" y="414" text-anchor="middle">keycount.exe</text><text class="s" x="333" y="434" text-anchor="middle">只数次数，不记哪个键</text>
+
+        <path class="ln-mark" d="M428 300 H500 V132 H576" marker-end="url(#a1m)"/>
+        <text class="lbl-mark" x="494" y="206" text-anchor="end">HTTP</text>
+        <text class="lbl-mark" x="494" y="222" text-anchor="end">带登录会话</text>
+
+        <rect class="r-host" x="560" y="20" width="300" height="300" rx="14"/>
+        <text class="rt" x="578" y="46">主机那台电脑（Node 24）</text>
+        <text class="s" x="578" y="72">内容的唯一权威在这里</text>
+        <rect class="box" x="578" y="84" width="264" height="96" rx="10"/>
+        <text class="t" x="594" y="110">server.ts · 端口 6820</text>
+        <text class="s" x="594" y="134">接口、登录页、管理页、更新源</text>
+        <text class="s" x="594" y="156">每 15 秒：每日整理、寄星、备份</text>
+        <line class="ln" x1="641" y1="180" x2="641" y2="220" marker-end="url(#a1)"/>
+        <line class="ln" x1="779" y1="180" x2="779" y2="220" marker-end="url(#a1)"/>
+        <text class="lbl" x="650" y="205">读写</text>
+        <rect class="box" x="578" y="222" width="126" height="72" rx="8"/><text class="t" x="641" y="252" text-anchor="middle">doubear.sqlite</text><text class="s" x="641" y="274" text-anchor="middle">全部内容</text>
+        <rect class="box" x="716" y="222" width="126" height="72" rx="8"/><text class="t" x="779" y="252" text-anchor="middle">数据根文件</text><text class="s" x="779" y="274" text-anchor="middle">相纸·配置·账本</text>
+
+        <line class="ln" x1="842" y1="132" x2="888" y2="132" marker-end="url(#a1)"/>
+        <text class="lbl" x="865" y="124" text-anchor="middle">叫熊</text>
+        <rect class="r-out" x="890" y="100" width="100" height="64" rx="8"/><text class="t" x="940" y="128" text-anchor="middle">模型网关</text><text class="s" x="940" y="150" text-anchor="middle">三个 AI 调用</text>
+        <line class="ln" x1="890" y1="258" x2="844" y2="170" marker-end="url(#a1)"/>
+        <text class="lbl" x="902" y="210">管理密码</text>
+        <rect class="r-out" x="890" y="228" width="100" height="64" rx="8"/><text class="t" x="940" y="256" text-anchor="middle">管理页</text><text class="s" x="940" y="278" text-anchor="middle">浏览器打开</text>
+      </svg>
+    </div>
+    <figcaption>橙色那条线是两个程序之间唯一的通道。主机可以和桌面程序在同一台电脑，也可以在局域网另一台；登录页其实就是主机的首页，用的也是这条线。</figcaption>
+  </figure>
+  <ul class="keep">
+    <li>页面拿不到主机地址和登录凭据。登录用的 cookie 只在主进程里读，所以页面就算出了问题，也偷不走你的登录。</li>
+    <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的，例如桌面贴不能删贴，过去的日子只能补星。</li>
+    <li>主机零依赖：只用 Node 自带的 HTTP 和 SQLite，没有第三方包。</li>
+  </ul>
+</section>
+
+<!-- 2 存一张贴 -->
+<section id="save">
+  <h2>一张贴怎么存下来</h2>
+  <p class="lead">先存本机、再交主机。断网、主机关了、登录过期，写的字都不会丢。</p>
+  <figure>
+    <div class="fig">
+      <svg viewBox="0 0 1000 230" role="img" aria-label="打字后经 IPC 交给主进程，主进程检查后把本机稿刷到磁盘，这时才算存住；然后补交队列把它交给主机；主机连不上就留在本机，之后再试。">
+        <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="a2n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-no" d="M0 0L10 5L0 10z"/></marker></defs>
+        <rect class="box" x="10" y="30" width="130" height="70" rx="8"/><text class="t" x="75" y="60" text-anchor="middle">你打字</text><text class="s" x="75" y="82" text-anchor="middle">小镇或桌面贴</text>
+        <line class="ln" x1="140" y1="65" x2="176" y2="65" marker-end="url(#a2)"/>
+        <rect class="box" x="178" y="30" width="130" height="70" rx="8"/><text class="t" x="243" y="60" text-anchor="middle">IPC 送过去</text><text class="s" x="243" y="82" text-anchor="middle">只交改了的那几项</text>
+        <line class="ln" x1="308" y1="65" x2="344" y2="65" marker-end="url(#a2)"/>
+        <rect class="box" x="346" y="30" width="130" height="70" rx="8"/><text class="t" x="411" y="60" text-anchor="middle">主进程守门</text><text class="s" x="411" y="82" text-anchor="middle">今天的、自己窗口的</text>
+        <line class="ln" x1="476" y1="65" x2="512" y2="65" marker-end="url(#a2)"/>
+        <rect class="box-mark" x="514" y="30" width="130" height="70" rx="8"/><text class="t" x="579" y="60" text-anchor="middle">本机稿刷盘</text><text class="lbl-mark" x="579" y="82" text-anchor="middle">到这一步才算存住</text>
+        <line class="ln" x1="644" y1="65" x2="680" y2="65" marker-end="url(#a2)"/>
+        <rect class="box" x="682" y="30" width="130" height="70" rx="8"/><text class="t" x="747" y="60" text-anchor="middle">补交队列</text><text class="s" x="747" y="82" text-anchor="middle">一张贴排一条队</text>
+        <line class="ln" x1="812" y1="65" x2="848" y2="65" marker-end="url(#a2)"/>
+        <rect class="box" x="850" y="30" width="130" height="70" rx="8"/><text class="t" x="915" y="60" text-anchor="middle">主机入库</text><text class="s" x="915" y="82" text-anchor="middle">正文 + 每次一版修订</text>
+        <line class="ln-no" x1="747" y1="100" x2="747" y2="148" marker-end="url(#a2n)"/>
+        <text class="lbl-no" x="756" y="130">交不上</text>
+        <rect class="box-warn" x="560" y="150" width="330" height="60" rx="8"/>
+        <text class="t" x="725" y="176" text-anchor="middle">主机连不上、登录过期</text>
+        <text class="s" x="725" y="196" text-anchor="middle">留在本机稿里，过一会儿或重新登录后再交</text>
+        <path class="ln-dash" d="M890 180 H915 V102" marker-end="url(#a2)"/>
+        <text class="lbl" x="924" y="146">再试</text>
+      </svg>
+    </div>
+    <figcaption>本机稿是每张贴一个小文件，先写临时文件、刷盘、再改名，所以不会出现写了一半的稿。主机每收一次正文就多存一版修订，同一次提交重复送到也只算一次（<code>note_ops</code> 记着回执）。</figcaption>
+  </figure>
+  <ul class="keep">
+    <li>退出豆豆熊时，主进程会先等所有窗口把输入收完、本机稿写完，才真的退。</li>
+    <li>撕掉一张贴也走这条路，只是交给主机的是「删掉」；6 秒内的纸屑和 Ctrl+Z 都在页面这一层。</li>
+  </ul>
+</section>
+
+<!-- 3 后台 -->
+<section id="background">
+  <h2>后台在做什么：每日整理和寄星</h2>
+  <p class="lead">主机每 15 秒看一眼有没有活干。熊只在这里干活，一共三个 AI 调用，每个可以配不同的模型。</p>
+  <figure>
+    <div class="fig">
+      <svg viewBox="0 0 1000 370" role="img" aria-label="主机每 15 秒检查一次：跨日了就用 daily-summary 整理昨天、存进整理表、在小镇整理卡里看；有没寄的星就用 kb-ingest 清理打标签存进知识库，知识库窗口里能翻，一个标签两条起再用 kb-summary 汇总；知识库窗口的现在就理可以不等跨日。">
+        <defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
+        <circle class="r-out" cx="62" cy="165" r="44"/>
+        <text class="t" x="62" y="162" text-anchor="middle">每 15 秒</text>
+        <text class="s" x="62" y="182" text-anchor="middle">主机节拍</text>
+        <line class="ln" x1="100" y1="144" x2="138" y2="96" marker-end="url(#a3)"/>
+        <line class="ln" x1="100" y1="186" x2="138" y2="234" marker-end="url(#a3)"/>
+
+        <text class="lbl" x="140" y="50">每日整理</text>
+        <rect class="box" x="140" y="60" width="170" height="60" rx="8"/><text class="t" x="225" y="86" text-anchor="middle">跨日了？</text><text class="s" x="225" y="106" text-anchor="middle">理昨天的便利贴</text>
+        <line class="ln" x1="310" y1="90" x2="348" y2="90" marker-end="url(#a3)"/>
+        <rect class="box-mark" x="350" y="60" width="170" height="60" rx="8"/><text class="t" x="435" y="86" text-anchor="middle">模型 daily-summary</text><text class="s" x="435" y="106" text-anchor="middle">提示词 note-review.md</text>
+        <line class="ln" x1="520" y1="90" x2="558" y2="90" marker-end="url(#a3)"/>
+        <rect class="box" x="560" y="60" width="170" height="60" rx="8"/><text class="t" x="645" y="86" text-anchor="middle">存进整理表</text><text class="s mono" x="645" y="106" text-anchor="middle">note_daily_reviews</text>
+        <line class="ln" x1="730" y1="90" x2="768" y2="90" marker-end="url(#a3)"/>
+        <rect class="box" x="770" y="60" width="170" height="60" rx="8"/><text class="t" x="855" y="86" text-anchor="middle">整理卡</text><text class="s" x="855" y="106" text-anchor="middle">小镇里拉出来看</text>
+
+        <path class="ln-dash" d="M855 208 V172 H225 V208" marker-end="url(#a3)"/>
+        <text class="lbl" x="540" y="164" text-anchor="middle">点「现在就理」：不等跨日，今天的星也一起寄</text>
+
+        <text class="lbl" x="140" y="200">星标整理</text>
+        <rect class="box" x="140" y="210" width="170" height="60" rx="8"/><text class="t" x="225" y="236" text-anchor="middle">还没寄的星</text><text class="s" x="225" y="256" text-anchor="middle">过去日子打的</text>
+        <line class="ln" x1="310" y1="240" x2="348" y2="240" marker-end="url(#a3)"/>
+        <rect class="box-mark" x="350" y="210" width="170" height="60" rx="8"/><text class="t" x="435" y="236" text-anchor="middle">模型 kb-ingest</text><text class="s" x="435" y="256" text-anchor="middle">清理、打 1–3 个标签</text>
+        <line class="ln" x1="520" y1="240" x2="558" y2="240" marker-end="url(#a3)"/>
+        <rect class="box" x="560" y="210" width="170" height="60" rx="8"/><text class="t" x="645" y="236" text-anchor="middle">存进知识库</text><text class="s mono" x="645" y="256" text-anchor="middle">kb_items + 标签</text>
+        <line class="ln" x1="730" y1="240" x2="768" y2="240" marker-end="url(#a3)"/>
+        <rect class="box" x="770" y="210" width="170" height="60" rx="8"/><text class="t" x="855" y="236" text-anchor="middle">知识库窗口</text><text class="s" x="855" y="256" text-anchor="middle">按标签翻、回原文</text>
+
+        <line class="ln" x1="645" y1="270" x2="645" y2="298" marker-end="url(#a3)"/>
+        <text class="lbl" x="654" y="290">有新条目</text>
+        <rect class="box-mark" x="560" y="300" width="170" height="56" rx="8"/><text class="t" x="645" y="324" text-anchor="middle">模型 kb-summary</text><text class="s" x="645" y="344" text-anchor="middle">一个标签两条起才汇总</text>
+        <path class="ln" d="M730 328 H855 V272" marker-end="url(#a3)"/>
+        <text class="lbl" x="790" y="320" text-anchor="middle">汇总</text>
+      </svg>
+    </div>
+    <figcaption>橙框是花钱叫熊的地方。星是你在小镇里打的，记在便利贴正文里（<code>marks.star</code>），主机读正文就知道哪些行打了星。一次寄出合成一次调用，超过约 8,000 字或 20 条才分批。</figcaption>
+  </figure>
+  <ul class="keep">
+    <li>没配模型就不调、不记账；调失败或回来的东西读不懂，原稿都留着，过一会儿再试（知识库隔 10 分钟）。</li>
+    <li>每次调用都在 <code>model-calls/</code> 记一行：哪个调用、哪个模型、多久、多少 token、成没成。管理页的「错误记录」「统计」就读这里。</li>
+    <li>三个调用在 <code>settings.ts</code> 的 <code>MODULES</code> 里列着，管理页照这张单子画；以后加调用只加一行。</li>
+  </ul>
+</section>
+
+<!-- 4 数据 -->
+<section id="data">
+  <h2>数据放在哪</h2>
+  <p class="lead">一共三处。只有主机那一处是「真的」；电脑上的是还没交上去的稿和自己的小设置；安装目录只放跟程序走的东西。</p>
+  <div class="places">
+    <div class="place host">
+      <h3>主机数据根 <span class="mono">%USERPROFILE%\DouBear</span></h3>
+      <dl>
+        <dt>data/doubear.sqlite</dt><dd>账号、会话、便利贴和修订、相纸记录、整理、知识库、来信、键鼠次数</dd>
+        <dt>data/note-assets/</dt><dd>相纸原图</dd>
+        <dt>config/models.json</dt><dd>模型网关（含密钥）、每个调用的模型</dd>
+        <dt>config/password.json</dt><dd>管理密码的盐和散列</dd>
+        <dt>model-calls/</dt><dd>模型账本，一天一个文件</dd>
+        <dt>events/</dt><dd>便利贴建、改、撕、还原的事件</dd>
+        <dt>desktop-updates/</dt><dd>放出的安装包、清单和签名</dd>
+        <dt>backups/</dt><dd>备份：每日 14、每月 12、发布前 10、手动 10 份，各删各的</dd>
+      </dl>
+    </div>
+    <div class="place pc">
+      <h3>每台电脑 <span class="mono">%APPDATA%\doubear-desktop</span></h3>
+      <dl>
+        <dt>sticky-m2/…/notes/</dt><dd>每张贴一份本机稿（还没交上的就在这）</dd>
+        <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态</dd>
+        <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
+        <dt>pet.json</dt><dd>小熊在哪、多大</dd>
+        <dt>keycount.json</dt><dd>还没交给主机的键鼠次数</dd>
+        <dt>letters-read.json</dt><dd>哪些来信读过</dd>
+        <dt>update-state.json</dt><dd>下好的新版</dd>
+      </dl>
+    </div>
+    <div class="place app">
+      <h3>安装目录 <span class="mono">随程序走</span></h3>
+      <dl>
+        <dt>app-config.json</dt><dd>主机地址、钉住的签名证书（打包时写进去）</dd>
+        <dt>feel.json</dt><dd>手感参数</dd>
+        <dt>version.json</dt><dd>版本号，主机的 <code>/api/version</code> 也报它</dd>
+      </dl>
+    </div>
+  </div>
+  <p>库里一共 19 张表：<code>store.ts</code> 建账号、会话和所有 <code>note_*</code>；<code>kb.ts</code> 建 <code>kb_*</code> 七张；<code>letters.ts</code> 建 <code>letters</code>（全体共用）。思源时期的 <code>days</code>、<code>images</code> 还在库里，代码不读不写。表的清单在页尾「查表」里。</p>
+</section>
+
+<!-- 5 检核发布 -->
+<section id="release">
+  <h2>检核与发布</h2>
+  <p class="lead">开发和正式分在两个文件夹。你检核时用的是数据副本，正在用的主机和记录一直不动；发布时主机确认起来了，才把新版放给各台电脑。</p>
+  <figure>
+    <div class="fig">
+      <svg viewBox="0 0 1000 310" role="img" aria-label="开发：改代码、两套测试、检核.bat 在数据副本上起检核主机、你黑盒检核、你开口才提交。发布：没提交就停并再跑测试、打安装包、提交发布并打记号、换正式主机并确认版本号、放出安装包让各台电脑更新；新主机起不来就换回上一版。">
+        <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="a5n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-no" d="M0 0L10 5L0 10z"/></marker></defs>
+        <text class="rt" x="10" y="26">开发 · D:\doubear</text>
+        <rect class="box" x="10" y="40" width="150" height="64" rx="8"/><text class="t" x="85" y="68" text-anchor="middle">改代码</text><text class="s" x="85" y="88" text-anchor="middle">直接在 main 上</text>
+        <line class="ln" x1="160" y1="72" x2="198" y2="72" marker-end="url(#a5)"/>
+        <rect class="box" x="200" y="40" width="150" height="64" rx="8"/><text class="t" x="275" y="68" text-anchor="middle">两套测试</text><text class="s" x="275" y="88" text-anchor="middle">桌面端 + 服务端</text>
+        <line class="ln" x1="350" y1="72" x2="388" y2="72" marker-end="url(#a5)"/>
+        <rect class="box" x="390" y="40" width="150" height="64" rx="8"/><text class="t" x="465" y="68" text-anchor="middle">检核.bat</text><text class="s" x="465" y="88" text-anchor="middle">数据副本 · 端口 16820</text>
+        <line class="ln" x1="540" y1="72" x2="578" y2="72" marker-end="url(#a5)"/>
+        <rect class="box-mark" x="580" y="40" width="150" height="64" rx="8"/><text class="t" x="655" y="68" text-anchor="middle">你黑盒检核</text><text class="lbl-mark" x="655" y="88" text-anchor="middle">过了才往下</text>
+        <line class="ln" x1="730" y1="72" x2="768" y2="72" marker-end="url(#a5)"/>
+        <rect class="box" x="770" y="40" width="150" height="64" rx="8"/><text class="t" x="845" y="68" text-anchor="middle">你开口才提交</text><text class="s" x="845" y="88" text-anchor="middle">AI 不自己提交、不推送</text>
+
+        <path class="ln" d="M845 104 V137 H85 V168" marker-end="url(#a5)"/>
+        <text class="lbl" x="465" y="131" text-anchor="middle">双击 build_doubear_desk.bat 或 release_doubear_desk.bat</text>
+
+        <text class="rt" x="10" y="160">发布 · publish.ps1</text>
+        <rect class="box" x="10" y="170" width="150" height="64" rx="8"/><text class="t" x="85" y="198" text-anchor="middle">没提交就停</text><text class="s" x="85" y="218" text-anchor="middle">再跑一遍测试</text>
+        <line class="ln" x1="160" y1="202" x2="198" y2="202" marker-end="url(#a5)"/>
+        <rect class="box" x="200" y="170" width="150" height="64" rx="8"/><text class="t" x="275" y="198" text-anchor="middle">打安装包</text><text class="s" x="275" y="218" text-anchor="middle">签名，先放暂存处</text>
+        <line class="ln" x1="350" y1="202" x2="388" y2="202" marker-end="url(#a5)"/>
+        <rect class="box" x="390" y="170" width="150" height="64" rx="8"/><text class="t" x="465" y="198" text-anchor="middle">提交「发布 x.y.z」</text><text class="s" x="465" y="218" text-anchor="middle">打记号，不推送</text>
+        <line class="ln" x1="540" y1="202" x2="578" y2="202" marker-end="url(#a5)"/>
+        <rect class="box-mark" x="580" y="170" width="150" height="64" rx="8"/><text class="t" x="655" y="198" text-anchor="middle">换正式主机</text><text class="lbl-mark" x="655" y="218" text-anchor="middle">/api/version 对上才算</text>
+        <line class="ln" x1="730" y1="202" x2="768" y2="202" marker-end="url(#a5)"/>
+        <rect class="box" x="770" y="170" width="150" height="64" rx="8"/><text class="t" x="845" y="198" text-anchor="middle">放出安装包</text><text class="s" x="845" y="218" text-anchor="middle">各台电脑自己更新</text>
+
+        <line class="ln-no" x1="655" y1="234" x2="655" y2="262" marker-end="url(#a5n)"/>
+        <rect class="box-warn" x="500" y="264" width="310" height="34" rx="8"/>
+        <text class="lbl-no" x="655" y="286" text-anchor="middle">90 秒没起来：换回上一版，安装包不放出去</text>
+      </svg>
+    </div>
+    <figcaption>正式主机从仓库旁边的 <code>D:\doubear-release</code> 跑，那里只放某次发布的提交，开发中的改动漏不进去。两个橙框是「停下来」的关口。</figcaption>
+  </figure>
+  <ul class="keep">
+    <li>检核前要先复制一份正在用的库，用的是 <code>VACUUM INTO</code>：主机开着也能复制出一份完整、一致的库。以后做备份也用这个办法。</li>
+    <li>回归脚本 <code>verify-sticky-seg1.mjs --town</code> 会自己起一个空主机、一个测试账号、一个开发版豆豆熊，把主要手势走一遍。它会弹窗口、抢焦点，跑之前先问你。</li>
+  </ul>
+</section>
+
+<!-- 6 上公网 -->
+<section id="cloud">
+  <h2>上公网以后，要改的就是橙色这几处</h2>
+  <p class="lead">你定的方向：主机上公网云服务器；电脑端一个账号只在一台电脑登录，以后加手机；管理页只能从你们的局域网进。</p>
+  <figure>
+    <div class="fig">
+      <svg viewBox="0 0 1000 360" role="img" aria-label="左边是现在：电脑和管理页都直接用 HTTP 连局域网里的主机，数据只有一份。右边是以后：电脑和手机经 HTTPS 入口连云上的主机，主机只听本机，管理页只能走 VPN 或 SSH 隧道，数据每天备份到别处。">
+        <defs><marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+          <marker id="a6m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-mark" d="M0 0L10 5L0 10z"/></marker></defs>
+        <rect class="r-pc" x="10" y="10" width="480" height="340" rx="14"/>
+        <text class="rt" x="26" y="40">现在：主机在家里局域网</text>
+        <rect class="box" x="30" y="80" width="140" height="56" rx="8"/><text class="t" x="100" y="104" text-anchor="middle">豆豆熊</text><text class="s" x="100" y="124" text-anchor="middle">电脑</text>
+        <rect class="box" x="30" y="230" width="140" height="56" rx="8"/><text class="t" x="100" y="254" text-anchor="middle">管理页</text><text class="s" x="100" y="274" text-anchor="middle">局域网里谁都打得开</text>
+        <line class="ln" x1="170" y1="108" x2="288" y2="150" marker-end="url(#a6)"/>
+        <text class="lbl" x="226" y="114" text-anchor="middle">HTTP 明文</text>
+        <line class="ln" x1="170" y1="258" x2="288" y2="205" marker-end="url(#a6)"/>
+        <text class="lbl" x="226" y="252" text-anchor="middle">同一个端口</text>
+        <rect class="box" x="290" y="120" width="180" height="110" rx="10"/>
+        <text class="t" x="380" y="150" text-anchor="middle">主机</text>
+        <text class="s" x="380" y="174" text-anchor="middle">监听 0.0.0.0:6820</text>
+        <text class="s" x="380" y="194" text-anchor="middle">一个账号一个会话</text>
+        <line class="ln" x1="380" y1="230" x2="380" y2="278" marker-end="url(#a6)"/>
+        <rect class="box-warn" x="290" y="280" width="180" height="56" rx="8"/><text class="t" x="380" y="304" text-anchor="middle">数据只有一份</text><text class="lbl-no" x="380" y="324" text-anchor="middle">没有备份</text>
+
+        <rect class="r-host" x="510" y="10" width="480" height="340" rx="14"/>
+        <text class="rt" x="526" y="40">以后：主机在公网云服务器</text>
+        <rect class="box" x="526" y="66" width="130" height="50" rx="8"/><text class="t" x="591" y="88" text-anchor="middle">豆豆熊</text><text class="s" x="591" y="106" text-anchor="middle">一台电脑</text>
+        <rect class="box-mark" x="526" y="132" width="130" height="50" rx="8"/><text class="t" x="591" y="154" text-anchor="middle">手机</text><text class="lbl-mark" x="591" y="172" text-anchor="middle">以后加</text>
+        <rect class="box-mark" x="526" y="222" width="130" height="56" rx="8"/><text class="t" x="591" y="246" text-anchor="middle">管理页</text><text class="lbl-mark" x="591" y="266" text-anchor="middle">只在局域网 / VPN</text>
+        <line class="ln-mark" x1="656" y1="92" x2="688" y2="112" marker-end="url(#a6m)"/>
+        <line class="ln-mark" x1="656" y1="157" x2="688" y2="148" marker-end="url(#a6m)"/>
+        <rect class="box-mark" x="690" y="80" width="110" height="110" rx="10"/>
+        <text class="t" x="745" y="114" text-anchor="middle">HTTPS 入口</text>
+        <text class="s" x="745" y="138" text-anchor="middle">证书、加密</text>
+        <text class="s" x="745" y="158" text-anchor="middle">登录限次数</text>
+        <line class="ln" x1="800" y1="135" x2="834" y2="135" marker-end="url(#a6)"/>
+        <rect class="box" x="836" y="80" width="140" height="110" rx="10"/>
+        <text class="t" x="906" y="110" text-anchor="middle">主机</text>
+        <text class="s" x="906" y="134" text-anchor="middle">只听本机</text>
+        <text class="lbl-mark" x="906" y="154" text-anchor="middle">电脑、手机</text>
+        <text class="lbl-mark" x="906" y="172" text-anchor="middle">各一个会话</text>
+        <path class="ln-mark" d="M656 250 H906 V192" marker-end="url(#a6m)"/>
+        <text class="lbl-mark" x="780" y="242" text-anchor="middle">走 VPN 或 SSH 隧道</text>
+        <line class="ln-mark" x1="960" y1="190" x2="960" y2="288" marker-end="url(#a6m)"/>
+        <text class="lbl-mark" x="952" y="262" text-anchor="end">每天复制</text>
+        <rect class="box-mark" x="836" y="290" width="140" height="50" rx="8"/><text class="t" x="906" y="312" text-anchor="middle">备份</text><text class="lbl-mark" x="906" y="330" text-anchor="middle">放到另一个地方</text>
+      </svg>
+    </div>
+    <figcaption>HTTPS 入口一般用现成的反向代理（比如 Caddy、Nginx）放在主机前面，证书它自己申请；主机只听本机，外面的人只能经过这道门。</figcaption>
+  </figure>
+  <ul class="keep">
+    <li><strong>会话：</strong>现在一个账号只有一个会话，正好符合「电脑只在一台登录」。以后加手机，会话改成按设备种类各一个，电脑挤掉电脑，手机挤掉手机。</li>
+    <li><strong>管理页：</strong>已改成只许本机和局域网地址打开（<code>src/net.ts</code>）。上云以后主机在反向代理后面，所有请求看起来都来自本机，这一条就挡不住了：那时在代理上挡掉 <code>/admin</code>，只经 VPN 或 SSH 隧道进去。</li>
+    <li><strong>备份：</strong>已有每日、每月、发布前、手动四种，各有上限（<code>src/backup.ts</code>）。上云以后再把每天那份复制到云服务器以外的地方。</li>
+  </ul>
+</section>
+
+<!-- 7 安全 -->
+<section id="security">
+  <h2>安全基础：这几件事是行业里的常规做法</h2>
+  <p class="lead">每件事说明它防的是什么，以及豆豆熊现在做到了没有。</p>
+  <div class="tbl"><table>
+    <thead><tr><th>做法</th><th>防的是什么</th><th>豆豆熊现在</th></tr></thead>
+    <tbody>
+      <tr><td>密码只存散列</td><td>库被人拷走，也算不出原来的密码。用的是故意算得很慢的 scrypt，让人没法一秒试几百万次。</td><td><span class="st ok">已做</span> 用户密码和管理密码都是</td></tr>
+      <tr><td>登录凭据放在 HttpOnly cookie</td><td>页面里的脚本读不到这个 cookie，就算页面被塞了坏脚本，也偷不走登录。<code>SameSite=Strict</code> 让别的网站没法冒用你的登录发请求。</td><td><span class="st ok">已做</span> 库里只存令牌的散列</td></tr>
+      <tr><td>密钥不进仓库</td><td>代码会被公开或被复制，密钥一旦进了 Git 历史就收不回来。</td><td><span class="st ok">已做</span> 模型密钥只在数据根，管理页只显示后四位</td></tr>
+      <tr><td>更新包签名、客户端验签</td><td>有人在半路换掉安装包，或者冒充主机放一个假更新。</td><td><span class="st ok">已做</span> 先验清单签名，再要求安装包的证书就是打包时钉进去的那张</td></tr>
+      <tr><td>传输加密（HTTPS）</td><td>明文 HTTP 下，同一个网络里的人能看到你的登录 cookie，拿到就能冒充你。上公网后必须有；有了 HTTPS，cookie 再加上 <code>Secure</code>，只在加密连接里送。</td><td><span class="st half">局域网暂可</span> 上公网前必须做</td></tr>
+      <tr><td>管理入口不对外</td><td>开着的入口越少，能被试密码、找漏洞的地方越少。这叫「缩小暴露面」。</td><td><span class="st half">局域网已做</span> 只许本机和局域网；上云时收成只许本机 + VPN / SSH 隧道</td></tr>
+      <tr><td>登录限次数</td><td>不限次数，别人可以一直猜密码。常见做法是同一个名字或地址连错几次，就要等一会儿才能再试。</td><td><span class="st no">没做</span> 上公网前要有</td></tr>
+      <tr><td>备份，且真的试过还原</td><td>硬盘坏、误删、中了勒索软件。常说的 3-2-1：三份数据、两种存放介质、一份不在同一个地方。没试过还原的备份不算备份。每天备一份，最多丢一天的数据（这叫 RPO 一天）。</td><td><span class="st half">本机已做</span> 主机每天自动备、发布前和手动各一种，各有上限；放到另一块盘或云外还没做</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 8 查表 -->
+<section id="reference">
+  <h2>查表</h2>
+  <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。</p>
+  <div>
+    <details>
+      <summary>IPC 通道（窗口和主进程之间）</summary>
+      <div class="tbl"><table>
+        <thead><tr><th>前缀</th><th>方向</th><th>通道</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">pet:</td><td>桌宠 ↔ 主进程</td><td class="mono">toggle open quit menu drag-start drag-end note-start note-end selection feel keys-status update-status update-install；推 cue-color react clear-selection keys update</td></tr>
+          <tr><td class="mono">sticky-m1:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image view hide exit retry open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready get feel month drinks keys letters read-image diag</td></tr>
+          <tr><td class="mono">sticky-m1:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice landing flush-request pass-reset kb-original update</td></tr>
+          <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
+          <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy close</td></tr>
+          <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly；回 settled flight</td></tr>
+          <tr><td class="mono">workspace: update:</td><td>登录页 ↔ 主进程</td><td class="mono">workspace:hide workspace:minimize update:before update:ready</td></tr>
+        </tbody>
+      </table></div>
+    </details>
+    <details>
+      <summary>主机接口</summary>
+      <div class="tbl"><table>
+        <thead><tr><th>组</th><th>接口</th><th>谁用</th></tr></thead>
+        <tbody>
+          <tr><td>登录</td><td class="mono">GET /api/auth/status · POST /api/auth/register login logout · GET /api/version</td><td>登录页、桌面主进程、发布脚本</td></tr>
+          <tr><td>便利贴</td><td class="mono">GET /api/notes/status day history month drinks keys revision asset · POST create save placement delete restore reuse keys day-meta</td><td>本机存储、键鼠计数</td></tr>
+          <tr><td>相纸</td><td class="mono">POST /api/notes/asset/create place delete restore</td><td>本机存储</td></tr>
+          <tr><td>每日整理</td><td class="mono">GET /api/notes/review · POST /api/notes/review</td><td>小镇整理卡</td></tr>
+          <tr><td>知识库</td><td class="mono">GET kb/overview kb/tag · POST kb/run kb/memo kb/summary kb/item kb/item/delete kb/tag/rename kb/tag/merge kb/tag/delete</td><td>知识库窗口、整理卡的淡星</td></tr>
+          <tr><td>来信</td><td class="mono">GET /api/letters</td><td>小镇信封</td></tr>
+          <tr><td>管理</td><td class="mono">/api/admin/status setup login logout settings gateway model password test models letters… errors stats kb（检核主机多 kb/simulate）</td><td>管理页</td></tr>
+          <tr><td>更新源</td><td class="mono">/desktop/latest.json latest.json.sig *.exe（不用登录）</td><td>各台电脑的更新器</td></tr>
+        </tbody>
+      </table></div>
+    </details>
+    <details>
+      <summary>库里的表</summary>
+      <div class="tbl"><table>
+        <thead><tr><th>谁建</th><th>表</th><th>存什么</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">store.ts</td><td class="mono">users · user_sessions</td><td>账号；每个账号一个登录会话（令牌只存散列）</td></tr>
+          <tr><td class="mono">store.ts</td><td class="mono">notes · note_revisions · note_ops</td><td>便利贴正文和摆放；每次改字一版；重复提交的回执</td></tr>
+          <tr><td class="mono">store.ts</td><td class="mono">note_assets</td><td>相纸记录（原图在 data/note-assets/）</td></tr>
+          <tr><td class="mono">store.ts</td><td class="mono">note_daily_reviews · note_review_previews</td><td>跨日后的每日整理；「今天到现在」</td></tr>
+          <tr><td class="mono">store.ts</td><td class="mono">note_day_meta · note_reuses · note_key_counts</td><td>天气心情；带到今天；按机、日、小时的键鼠次数</td></tr>
+          <tr><td class="mono">kb.ts</td><td class="mono">kb_items · kb_tags · kb_item_tags · kb_aliases · kb_summaries · kb_sends · kb_memos</td><td>知识库条目、标签和写法合并、熊的汇总、哪些星寄过、整理卡里想记住的</td></tr>
+          <tr><td class="mono">letters.ts</td><td class="mono">letters</td><td>来信（全体共用）</td></tr>
+        </tbody>
+      </table></div>
+    </details>
+  </div>
+</section>
+
+<footer>照着提交 755d220 的代码画。改了进程、窗口、通道、接口、表或配置时，这一页和 docs/程序架构-0.3.0-2026-11-24.md 一起改。</footer>
+</div>

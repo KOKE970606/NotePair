@@ -47,7 +47,6 @@ contextBridge.exposeInMainWorld('stickyM1', {
   composition: data => ipcRenderer.send('sticky-m1:composition', data),
   // 登录或断线恢复后重新校验会话并补传；与正式存储的 retry 语义一致。
   retry: () => ipcRenderer.send('sticky-m1:retry'),
-  diag: () => ipcRenderer.invoke('sticky-m1:diag'),
   feel: () => ipcRenderer.invoke('sticky-m1:feel'),
   // 图片经主进程上传，成功后拿回正式引用与原图数据；页面不接触主机地址。
   uploadImage: data => ipcRenderer.invoke('sticky-m1:upload-image', data),

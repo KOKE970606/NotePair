@@ -486,7 +486,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     // 窗口归属、历史只读与浮窗权限在这里检查；桌面贴能改正文和颜色，大小走缩放角，不能删除。
     const allow = item.kind === 'photo'
       ? ['x', 'y', 'width', 'height', 'size', 'rot', 'frame', 'tapeLayout', 'tapeCount', 'labelDate', 'labelText']
-      : win === board ? ['body', 'html', 'x', 'y', 'width', 'height', 'color'] : ['body', 'html', 'color'];
+      : win === board ? ['body', 'x', 'y', 'width', 'height', 'color'] : ['body', 'color'];
     const next = {};
     for (const key of allow) if (Object.hasOwn(patch, key)) next[key] = patch[key];
     // 颜色只认那几种纸色和胶带色；不认识的值直接不改，不要被清洗成默认黄。
@@ -672,8 +672,6 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!ownWindow(event)) return;
     void store.start().then(() => broadcast());
   });
-  // 只读诊断：确认主进程会话是否已带登录态，不返回凭据内容。
-  ipcMain.handle('sticky-m1:diag', (event) => ownWindow(event) ? { storage: 'notes', state: snapshot().error || '', today: snapshot().today } : null);
   // 图片只在画板上，不进便利贴：只收小镇窗口、今天可编辑时放到画板上的图。
   ipcMain.handle('sticky-m1:upload-image', (event, data) => {
     const win = ownWindow(event);

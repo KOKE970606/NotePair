@@ -17,8 +17,6 @@ export type CallModel = {
   maxTokens: number;
   timeoutMs: number;
 };
-/** 旧名字，留给每日整理那一处。 */
-export type DailySummaryModel = CallModel;
 
 export type Settings = {
   v: 1;

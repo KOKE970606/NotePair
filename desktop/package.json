@@ -1,105 +1,105 @@
 {
-    "name":  "doubear-desktop",
-    "version":  "0.3.0",
-    "private":  true,
-    "description":  "豆豆小镇桌面程序：先起桌宠，双击打开工作区窗口",
-    "main":  "main.cjs",
-    "author":  "DouBear",
-    "scripts":  {
-                    "start":  "electron .",
-                    "dist":  "electron-builder --win nsis --x64"
-                },
-    "devDependencies":  {
-                            "electron":  "^38.2.0",
-                            "electron-builder":  "^26.0.12"
-                        },
-    "build":  {
-                  "appId":  "com.doubear.desktop",
-                  "productName":  "DouBear",
-                  "directories":  {
-                                      "output":  "dist",
-                                      "buildResources":  "assets"
-                                  },
-                  "files":  [
-                                "main.cjs",
-                                "preload.cjs",
-                                "workspace-preload.cjs",
-                                "workspace-window.cjs",
-                                "updater.cjs",
-                                "pet.html",
-                                "pet.css",
-                                "pet.js",
-                                "app-config.json",
-                                "assets/**",
-                                "install-update.ps1",
-                                "pet-size.cjs",
-                                "fx-layer.cjs",
-                                "fx-preload.cjs",
-                                "fx.html",
-                                "fx.css",
-                                "fx.js",
-                                "feel.json",
-                                "sticky-prototype.cjs",
-                                "sticky-prototype-preload.cjs",
-                                "sticky-prototype.html",
-                                "sticky-prototype.css",
-                                "sticky-prototype.js",
-                                "note-body.js",
-                                "note-editor.js",
-                                "note-editor/**",
-                                "photo-card.js",
-                                "sticky-notes-adapter.cjs",
-                                "notes-m2.cjs",
-                                "letter-reads.cjs",
-                                "letter-stack.js",
-                                "kb-preload.cjs",
-                                "kb.html",
-                                "kb.css",
-                                "kb.js",
-                                "kb-lens.svg",
-                                "keycount.cjs",
-                                "keycount/**"
-                            ],
-                  "extraResources":  [
-                                         {
-                                             "from":  "../assets/looseleaf",
-                                             "to":  "assets/looseleaf"
-                                         },
-                                         {
-                                             "from":  "../assets/fonts",
-                                             "to":  "assets/fonts",
-                                             "filter":  [
-                                                            "font-face.css",
-                                                            "LXGWWenKaiLite-Regular.ttf",
-                                                            "OFL-LXGW-WenKai-Lite.txt"
-                                                        ]
-                                         },
-                                         {
-                                             "from":  "../assets/art/town-v1/polaroid-next",
-                                             "to":  "assets/art/town-v1/polaroid-next"
-                                         }
-                                     ],
-                  "win":  {
-                              "target":  [
-                                             {
-                                                 "target":  "nsis",
-                                                 "arch":  [
-                                                              "x64"
-                                                          ]
-                                             }
-                                         ],
-                              "icon":  "assets/icon.ico",
-                              "signExecutable":  false
-                          },
-                  "nsis":  {
-                               "oneClick":  false,
-                               "perMachine":  false,
-                               "allowToChangeInstallationDirectory":  true,
-                               "createDesktopShortcut":  false,
-                               "shortcutName":  "豆豆小镇",
-                               "createStartMenuShortcut":  false,
-                               "deleteAppDataOnUninstall":  false,
-                               "include":  "installer.nsh"
-                           }
-              }
+  "name": "doubear-desktop",
+  "version": "0.3.0",
+  "private": true,
+  "description": "豆豆小镇桌面程序：先起桌宠，双击打开工作区窗口",
+  "main": "main.cjs",
+  "author": "DouBear",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^38.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.doubear.desktop",
+    "productName": "DouBear",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "workspace-preload.cjs",
+      "workspace-window.cjs",
+      "updater.cjs",
+      "pet.html",
+      "pet.css",
+      "pet.js",
+      "app-config.json",
+      "assets/**",
+      "install-update.ps1",
+      "pet-size.cjs",
+      "fx-layer.cjs",
+      "fx-preload.cjs",
+      "fx.html",
+      "fx.css",
+      "fx.js",
+      "feel.json",
+      "sticky-prototype.cjs",
+      "sticky-prototype-preload.cjs",
+      "sticky-prototype.html",
+      "sticky-prototype.css",
+      "sticky-prototype.js",
+      "note-body.js",
+      "note-editor.js",
+      "note-editor/**",
+      "photo-card.js",
+      "sticky-notes-adapter.cjs",
+      "notes-m2.cjs",
+      "letter-reads.cjs",
+      "letter-stack.js",
+      "kb-preload.cjs",
+      "kb.html",
+      "kb.css",
+      "kb.js",
+      "kb-lens.svg",
+      "keycount.cjs",
+      "keycount/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../assets/looseleaf",
+        "to": "assets/looseleaf"
+      },
+      {
+        "from": "../assets/fonts",
+        "to": "assets/fonts",
+        "filter": [
+          "font-face.css",
+          "LXGWWenKaiLite-Regular.ttf",
+          "OFL-LXGW-WenKai-Lite.txt"
+        ]
+      },
+      {
+        "from": "../assets/art/town-v1/polaroid-next",
+        "to": "assets/art/town-v1/polaroid-next"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": false,
+      "shortcutName": "豆豆小镇",
+      "createStartMenuShortcut": false,
+      "deleteAppDataOnUninstall": false,
+      "include": "installer.nsh"
+    }
+  }
 }

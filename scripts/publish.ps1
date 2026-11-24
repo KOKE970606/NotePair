@@ -1,4 +1,4 @@
-﻿# 发布一版：检查都已提交 → 跑测试 → 打安装包 → 记版本并提交 → 换正式主机并确认 → 放出安装包。
+﻿# 发布一版：检查都已提交 → 备份正在用的数据 → 跑测试 → 打安装包 → 记版本并提交 → 换正式主机并确认 → 放出安装包。
 # 由 build_doubear_desk.bat / release_doubear_desk.bat 调用。任何一步失败都停下，正在用的主机和客户端不动。
 # 正式主机只从正式文件夹（默认是仓库旁边的 <仓库名>-release）跑，开发文件夹的改动不会漏进去。
 [CmdletBinding()]
@@ -71,6 +71,12 @@ if ($CheckOnly) { exit 0 }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { Stop-Release "版本号要是 x.y.z：$Version" }
 $tag = "v$Version"
 if ((Get-GitText $repo "rev-parse -q --verify refs/tags/$tag").Code -eq 0) { Stop-Release "已经有 $tag 这个发布记号了，换一个更高的版本号。" }
+
+# ---- 1b. 先备份正在用的数据：换主机出了岔子，数据还能拿回来 ----
+Step '备份正在用的数据'
+# 数据根的找法和主机一样（DOUBEAR_ROOT，否则 %USERPROFILE%\DouBear，再看 doubear.toml），不在这里改环境变量，免得后面的测试也跟着指到真数据。
+& node (Join-Path $PSScriptRoot 'backup.mjs') --kind release --note $Version
+if ($LASTEXITCODE -ne 0) { Stop-Release '数据没备份成功，先不发布。' }
 
 # ---- 2. 测试 ----
 Step '跑测试（服务端、桌面端）'

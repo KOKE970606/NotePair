@@ -1,6 +1,6 @@
 {
-    "version":  "0.3.0",
-    "sequence":  38,
-    "builtAt":  "2026-11-24T09:53:40.2211984+08:00",
-    "installer":  "DouBear Setup 0.3.0.exe"
+  "version": "0.3.0",
+  "sequence": 38,
+  "builtAt": "2026-11-24T09:53:40.2211984+08:00",
+  "installer": "DouBear Setup 0.3.0.exe"
 }

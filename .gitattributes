@@ -1,0 +1,5 @@
+# 换行符：仓库里和工作区里的文本一律 LF，不随本机 core.autocrlf 变。
+# .bat / .cmd 交给 cmd 执行，用 CRLF 更稳。
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf

@@ -13,6 +13,8 @@ import { KnowledgeBase } from './kb.ts';
 import { createModelRuntime } from './model.ts';
 import { createAdmin } from './admin.ts';
 import { LetterStore } from './letters.ts';
+import { adminAccess, adminAllowed } from './net.ts';
+import { AutoBackup } from './backup.ts';
 import {
   clearedUserCookie,
   login,
@@ -49,6 +51,8 @@ const letters = new LetterStore(db.db, { timezone });
 const letterDrafts = process.env.DOUBEAR_LETTER_DRAFTS === '1';
 // 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页知识库一页多「当成已经跨日，跑一次后台寄送」。
 const admin = createAdmin({ root, letters, kb: () => kb, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1' });
+// 管理页只许本机和局域网打开（DOUBEAR_ADMIN_ACCESS=local 时只许本机）。别的地址当它不存在，回 404。
+const adminScope = adminAccess(process.env.DOUBEAR_ADMIN_ACCESS);
 // 便利贴：日界按明确的 IANA 时区（首版 Asia/Singapore，可用环境变量改），不跟随主机本地时区。
 const noteStore = new NoteStore(db.db, db.noteAssetsDir);
 const noteReview = new NoteReview(db.db, noteStore, model.summarize, model.isConfigured);
@@ -124,6 +128,8 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const p = url.pathname;
   try {
+    const adminPath = p === '/admin' || p === '/admin/' || p.startsWith('/api/admin/') || p === '/web/admin.html';
+    if (adminPath && !adminAllowed(req.socket.remoteAddress, adminScope)) return json(res, 404, { error: 'not found' });
     // 首页只是登录页：桌面程序没登录时打开它，登录好就回到小镇。
     if (p === '/' || p === '/index.html') return await sendFile(res, WEB, 'index.html');
     if (p === '/admin' || p === '/admin/') return await sendFile(res, WEB, 'admin.html');
@@ -157,7 +163,7 @@ const server = createServer(async (req, res) => {
       return await sendFile(res, UPDATES, name);
     }
 
-    // 管理页接口：只走本机；未登录会被 admin 自己挡住
+    // 管理页接口：上面已经只放本机和局域网进来；没登录管理密码的由 admin 自己挡住
     if (p.startsWith('/api/admin/')) {
       const body = req.method === 'POST' ? await readBody(req) : {};
       return await admin.handle(req, res, url, body);
@@ -230,12 +236,18 @@ const server = createServer(async (req, res) => {
 
 /** 每日整理的后台补算：跨日时整理昨天。 */
 const TICK_MS = Number(process.env.DOUBEAR_TICK_MS ?? 15_000);
+// 每日自动备份：今天还没备过就备一份到 <数据根>\backups\（见 backup.ts）。DOUBEAR_AUTO_BACKUP=0 关掉（测试里用）。
+const autoBackup = process.env.DOUBEAR_AUTO_BACKUP === '0' ? null : new AutoBackup(root, (message) => {
+  console.error('每日备份没成功，过一会儿再试', message);
+  void log.append('error', { what: 'backup', message }).catch(() => {});
+});
 
 server.listen(port, host, () => {
   console.log(JSON.stringify({ listening: `http://${host}:${port}`, db: db.file, root, tickMs: TICK_MS }));
   function review() {
     void noteReview.tick(notes.today).catch(error => console.error('便利贴每日整理待重试', (error as Error).message));
     void kb.tick(notes.today).catch(error => console.error('知识库寄送待重试', (error as Error).message));
+    if (autoBackup) setImmediate(() => { const r = autoBackup.tick(); if (r) console.log(JSON.stringify({ backup: r.name, files: r.files, bytes: r.bytes, removed: r.removed })); });
   }
   review();
   setInterval(review, TICK_MS);
