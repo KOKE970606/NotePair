@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { normalizeStructure } from '../src/card.ts';
 import { NoteReview } from '../src/note-review.ts';
 import { NoteStore } from '../src/notes.ts';
@@ -212,4 +214,114 @@ test('整理写法换代后，今天的整理即使原稿没变也重新整理�
   const fresh = await review.preview('alice', today, todayKey);
   assert.equal(calls, 1);
   assert.equal(fresh.status === 'ready' && fresh.result.summary, '今天写了一点');
+});
+
+const reviewRow = (db: DouBearStore['db'], user: string, date: string) => db.prepare(
+  'SELECT attempts, retry_at, result_json FROM note_daily_reviews WHERE user_id = ? AND work_date = ?',
+).get(user, date) as { attempts: number; retry_at: number; result_json: string | null };
+
+test('一直失败正好调 5 次，间隔 1、5、15、60 分钟，第 6 次不调；空的一天和没配好都不计', async (t) => {
+  const { db, notes } = await fixture(t);
+  notes.create('bob', { opId: randomUUID(), noteId: 'empty-bob', workDate: yesterday, body: '', formatVersion: 1, placement: {} });
+  let time = 1_000_000;
+  let calls = 0;
+  const review = new NoteReview(db, notes, async () => { calls++; return null; }, () => true, () => time);
+  const waits = [1, 5, 15, 60].map((minutes) => minutes * 60_000);
+  for (let i = 0; i < 4; i++) {
+    await review.tick(todayKey);
+    assert.equal(calls, i + 1, `第 ${i + 1} 次应该调`);
+    const row = reviewRow(db, 'alice', yesterday);
+    assert.equal(row.attempts, i + 1);
+    assert.equal(row.retry_at, time + waits[i]);
+    await review.tick(todayKey);
+    assert.equal(calls, i + 1, '没到点不再调');
+    time = row.retry_at;
+  }
+  await review.tick(todayKey);
+  assert.equal(calls, 5);
+  const stopped = reviewRow(db, 'alice', yesterday);
+  assert.equal(stopped.attempts, 5);
+  assert.equal(stopped.retry_at, 0);
+  time += 24 * 60 * 60_000;
+  await review.tick(todayKey);
+  assert.equal(calls, 5, '第 6 次不调');
+  await review.tick(todayKey, { ignoreWait: true });
+  assert.equal(calls, 5, '检核按钮到了上限也不再调');
+  assert.equal(reviewRow(db, 'bob', yesterday).attempts, 0, '空的一天不计次数');
+  assert.equal(calls, 5, '空的一天不调模型');
+
+  let skipped = 0;
+  const off = new NoteReview(db, notes, async () => { skipped++; return null; }, () => false, () => time);
+  await off.tick(todayKey);
+  assert.equal(skipped, 0, '没配好不调、不计次数');
+});
+
+test('原稿变了，失败次数归零；次数清掉之后不用再等就能试', async (t) => {
+  const { db, notes, edit } = await fixture(t);
+  let time = 5_000_000;
+  let calls = 0;
+  const review = new NoteReview(db, notes, async () => { calls++; return null; }, () => true, () => time);
+  await review.tick(todayKey);
+  time += 60_000;
+  await review.tick(todayKey);
+  assert.equal(calls, 2);
+  assert.equal(reviewRow(db, 'alice', yesterday).attempts, 2);
+  edit(rawId, '原稿变了');
+  await review.tick(todayKey);
+  assert.equal(calls, 3, '还在 5 分钟的等待里，但原稿变了，马上按新的再试');
+  assert.equal(reviewRow(db, 'alice', yesterday).attempts, 1, '新原稿从 0 开始，这一次失败记成 1');
+
+  review.clearAutoRetry();
+  await review.tick(todayKey);
+  assert.equal(calls, 4, '清掉等待之后马上再试');
+  assert.equal(reviewRow(db, 'alice', yesterday).attempts, 1);
+});
+
+test('手动再理一次不算次数，也不受上限；理好了后台不再调', async (t) => {
+  const { db, notes } = await fixture(t);
+  let time = 8_000_000;
+  let answer: string | null = null;
+  let calls = 0;
+  const review = new NoteReview(db, notes, async () => { calls++; return answer ? result(answer) : null; }, () => true, () => time);
+  await review.tick(todayKey);
+  assert.equal(await review.rerun('alice', yesterday), 'failed');
+  assert.equal(calls, 2);
+  assert.equal(reviewRow(db, 'alice', yesterday).attempts, 1, '手动失败不记次数');
+  assert.equal(reviewRow(db, 'alice', yesterday).result_json, null);
+  answer = '手动这份';
+  assert.equal(await review.rerun('alice', yesterday), 'ready');
+  await review.tick(todayKey);
+  assert.equal(calls, 3, '手动理好了，后台不再调');
+});
+
+test('旧库没有 attempts 列也能起来，已有的行默认 0', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-review-old-'));
+  mkdirSync(join(root, 'data'), { recursive: true });
+  const raw = new DatabaseSync(join(root, 'data', 'doubear.sqlite'));
+  raw.exec(`CREATE TABLE note_daily_reviews (
+    user_id TEXT NOT NULL,
+    work_date TEXT NOT NULL,
+    source_key TEXT NOT NULL,
+    source_json TEXT NOT NULL,
+    result_json TEXT,
+    claim TEXT,
+    retry_at INTEGER NOT NULL DEFAULT 0,
+    filled_body TEXT,
+    PRIMARY KEY (user_id, work_date)
+  )`);
+  raw.prepare('INSERT INTO note_daily_reviews (user_id, work_date, source_key, source_json) VALUES (?, ?, ?, ?)').run('alice', yesterday, 'old', '{}');
+  raw.close();
+  const store = new DouBearStore(root);
+  t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
+  const cols = store.db.prepare('PRAGMA table_info(note_daily_reviews)').all() as Array<{ name: string }>;
+  assert.ok(cols.some((col) => col.name === 'attempts'));
+  assert.equal(reviewRow(store.db, 'alice', yesterday).attempts, 0);
+  const notes = new NoteStore(store.db);
+  notes.create('alice', { opId: randomUUID(), noteId: rawId, workDate: yesterday, body: '旧库里的原稿', formatVersion: 1, placement: {} });
+  notes.create('alice', { opId: randomUUID(), noteId: planId, workDate: today, body: '', formatVersion: 1, placement: {} });
+  let calls = 0;
+  const review = new NoteReview(store.db, notes, async () => { calls++; return result('补上了'); }, () => true);
+  await review.tick(todayKey);
+  assert.equal(calls, 1);
+  assert.equal(review.read('alice', yesterday).status, 'ready');
 });

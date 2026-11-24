@@ -19,6 +19,7 @@ import { BACKUP_KINDS, backupNow, backupTime, defaultBackupDir, describeBackup, 
 import type { EventLog } from './events.ts';
 import type { AdminAccess } from './net.ts';
 import type { KnowledgeBase } from './kb.ts';
+import { RETRY_MAX, type NoteReview } from './note-review.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
 import {
   DAILY_SUMMARY,
@@ -142,7 +143,7 @@ function lastFailure(calls: ModelCall[], business: string) {
 }
 
 export function createAdmin(opts: {
-  root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; today?: () => string; checkTools?: boolean;
+  root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; noteReview?: () => NoteReview; today?: () => string; checkTools?: boolean;
   /** 主机的库：「主机」「后台」两页从这里数行数、看每日整理。 */
   db?: DatabaseSync;
   /** 主机版本（和 /api/version 同一个）、启动时刻、日界时区、管理页放行范围。 */
@@ -254,8 +255,9 @@ export function createAdmin(opts: {
 
   /**
    * 「后台」一页：后台有没有在偷偷失败。账号只给名字，不给便利贴内容。
-   * 每日整理：最近 7 天（不含今天），每天一格：理好了 / 正在理 / 失败了（下次什么时候再试）/ 在排队 / 空的一天。
-   * 失败后 note-review.ts 记 retry_at = 一分钟后、claim 清空；正在理时 claim 有值、retry_at 是租约到期。
+   * 每日整理：最近 7 天（不含今天）；检核按钮理过今天时，今天也给一格。
+   * 每天一格：理好了 / 正在理 / 失败了（第几次、下次什么时候再试）/ 已停 / 在排队 / 空的一天。
+   * 失败后 note-review.ts 按 1、5、15、60 分钟记 retry_at，claim 清空；满 5 次不再约。正在理时 claim 有值、retry_at 是租约到期。
    */
   async function background() {
     const db = opts.db;
@@ -266,19 +268,20 @@ export function createAdmin(opts: {
     const users = db ? (db.prepare('SELECT id, name FROM users ORDER BY created_at, name').all() as Array<{ id: string; name: string }>) : [];
     const from = daysBack(today, 7);
     const review = users.map((u) => {
-      const rows = db!.prepare('SELECT work_date, source_json, result_json, claim, retry_at FROM note_daily_reviews WHERE user_id = ? AND work_date >= ? AND work_date < ?')
-        .all(u.id, from, today) as Array<{ work_date: string; source_json: string; result_json: string | null; claim: string | null; retry_at: number }>;
+      const rows = db!.prepare('SELECT work_date, source_json, result_json, claim, retry_at, attempts FROM note_daily_reviews WHERE user_id = ? AND work_date >= ? AND work_date <= ?')
+        .all(u.id, from, today) as Array<{ work_date: string; source_json: string; result_json: string | null; claim: string | null; retry_at: number; attempts: number }>;
       const byDate = new Map(rows.map((r) => [r.work_date, r]));
       // 还没进整理表的日子（后台还没轮到）：有没撕的贴或单独的图就算在排队。
       const written = new Set((db!.prepare(`SELECT work_date FROM notes WHERE user_id = ? AND deleted = 0 AND work_date >= ? AND work_date < ?
         UNION SELECT work_date FROM note_assets WHERE user_id = ? AND note_id IS NULL AND deleted = 0 AND work_date >= ? AND work_date < ?`)
         .all(u.id, from, today, u.id, from, today) as Array<{ work_date: string }>).map((r) => r.work_date));
       const days = [];
-      for (let n = 1; n <= 7; n++) {
+      for (let n = 0; n <= 7; n++) {
         const date = daysBack(today, n);
         const row = byDate.get(date);
+        // 今天平时不整理。只有库里已经有这一天（检核按钮把今天当成过去）才列出来，不因为写了贴就显示在排队。
         if (!row) {
-          if (written.has(date)) days.push({ date, status: 'queued' });
+          if (n > 0 && written.has(date)) days.push({ date, status: 'queued' });
           continue;
         }
         if (row.result_json) { days.push({ date, status: 'ready' }); continue; }
@@ -288,9 +291,11 @@ export function createAdmin(opts: {
           empty = !(source?.notes?.length) && !(source?.photos?.length);
         } catch { /* 读不出来当成有东西 */ }
         const retryAt = Number(row.retry_at) || 0;
+        const attempts = Number(row.attempts) || 0;
         if (empty) days.push({ date, status: 'empty' });
         else if (row.claim && retryAt > now) days.push({ date, status: 'running' });
-        else if (!row.claim && retryAt > now) days.push({ date, status: 'failed', retryAt: new Date(retryAt).toISOString() });
+        else if (attempts >= RETRY_MAX) days.push({ date, status: 'stopped', attempts });
+        else if (!row.claim && retryAt > now) days.push({ date, status: 'failed', retryAt: new Date(retryAt).toISOString(), attempts });
         else days.push({ date, status: 'queued' });
       }
       return { user: u.name, days };
@@ -300,16 +305,17 @@ export function createAdmin(opts: {
     const kb = opts.kb?.();
     const yesterday = daysBack(today, 1);
     const stars = users.map((u) => {
-      if (!kb) return { user: u.name, pending: null, due: null };
+      if (!kb) return { user: u.name, pending: null, due: null, attempts: 0, nextAt: null, stopped: false };
       const pending = kb.overview(u.id, today).pending;
       const due = kb.overview(u.id, yesterday).pending;
-      return { user: u.name, pending, due };
+      return { user: u.name, pending, due, ...kb.autoRetry(u.id) };
     });
 
     const { latest, latestAuto } = latestBackups();
     const auto = opts.autoBackup;
     return {
       today,
+      checkTools: !!opts.checkTools,
       review: { configured: isConfigured(settings, DAILY_SUMMARY), lastFailure: lastFailure(calls, DAILY_SUMMARY), users: review },
       kb: { configured: isConfigured(settings, 'kb-ingest'), lastFailure: lastFailure(calls, 'kb-ingest'), users: stars },
       backup: {
@@ -398,6 +404,8 @@ export function createAdmin(opts: {
         sendJson(res, 400, { error: (e as Error).message });
         return;
       }
+      opts.noteReview?.().clearAutoRetry();
+      opts.kb?.().clearAutoRetry();
       sendJson(res, 200, { ok: true, ...payload() });
       return;
     }
@@ -414,6 +422,8 @@ export function createAdmin(opts: {
         sendJson(res, 400, { error: (e as Error).message });
         return;
       }
+      opts.noteReview?.().clearAutoRetry();
+      opts.kb?.().clearAutoRetry();
       sendJson(res, 200, { ok: true, ...payload() });
       return;
     }
@@ -481,6 +491,21 @@ export function createAdmin(opts: {
 
     if (p === '/api/admin/background' && method === 'GET') {
       sendJson(res, 200, await background());
+      return;
+    }
+
+    // 检核主机：把今天当成过去的日子，每日整理和知识库各按后台规矩跑一次。不等间隔，次数和 5 次上限照旧。
+    if (p === '/api/admin/background/simulate' && method === 'POST') {
+      if (!opts.checkTools || !opts.noteReview || !opts.kb || !opts.today) {
+        sendJson(res, 404, { error: 'not found' });
+        return;
+      }
+      const today = opts.today();
+      const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+      const asOf = () => tomorrow;
+      await opts.noteReview().tick(asOf, { ignoreWait: true });
+      await opts.kb().tick(asOf, { ignoreWait: true });
+      sendJson(res, 200, { ok: true, as: tomorrow });
       return;
     }
 

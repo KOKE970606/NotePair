@@ -275,7 +275,7 @@ footer { color: var(--soft); font-size: 13px; }
     <figcaption>橙框是花钱叫熊的地方。星是你在小镇里打的，记在便利贴正文里（<code>marks.star</code>），主机读正文就知道哪些行打了星。一次寄出合成一次调用，超过约 8,000 字或 20 条才分批。</figcaption>
   </figure>
   <ul class="keep">
-    <li>没配模型就不调、不记账；调失败或回来的东西读不懂，原稿都留着，过一会儿再试（知识库隔 10 分钟）。</li>
+    <li>没配模型就不调、不记账；调失败或回来的东西读不懂，原稿都留着。后台自动重试最多 5 次，间隔 1、5、15、60 分钟，第 5 次还失败就「已停」，在管理页改好模型后重新开始（每日整理的次数记在整理表的 <code>attempts</code> 列，知识库的只在内存里）。你自己点的「再理一次」「现在就理」不算次数。</li>
     <li>每次调用都在 <code>model-calls/</code> 记一行：哪个调用、哪个模型、多久、多少 token、成没成。管理页的「错误记录」「统计」就读这里。</li>
     <li>三个调用在 <code>settings.ts</code> 的 <code>MODULES</code> 里列着，管理页照这张单子画；以后加调用只加一行。</li>
   </ul>
@@ -490,7 +490,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">store.ts</td><td class="mono">users · user_sessions</td><td>账号；每个账号一个登录会话（令牌只存散列）</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">notes · note_revisions · note_ops</td><td>便利贴正文和摆放；每次改字一版；重复提交的回执</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_assets</td><td>相纸记录（原图在 data/note-assets/）</td></tr>
-          <tr><td class="mono">store.ts</td><td class="mono">note_daily_reviews · note_review_previews</td><td>跨日后的每日整理；「今天到现在」</td></tr>
+          <tr><td class="mono">store.ts</td><td class="mono">note_daily_reviews · note_review_previews</td><td>跨日后的每日整理（含自动重试次数 attempts）；「今天到现在」</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_day_meta · note_reuses · note_key_counts</td><td>天气心情；带到今天；按机、日、小时的键鼠次数</td></tr>
           <tr><td class="mono">kb.ts</td><td class="mono">kb_items · kb_tags · kb_item_tags · kb_aliases · kb_summaries · kb_sends · kb_memos</td><td>知识库条目（正文给汇总用；<span class="mono">title</span> 是窗口里露的大致标题，0.3.1 加，老库起来时补列）、标签和写法合并、熊的汇总、哪些星寄过、整理卡里想记住的</td></tr>
           <tr><td class="mono">letters.ts</td><td class="mono">letters</td><td>来信（全体共用）</td></tr>

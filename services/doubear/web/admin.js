@@ -274,6 +274,7 @@ const DAY = {
   running: { text: '正在理', cls: 'st-wait' },
   queued: { text: '在排队', cls: 'st-wait' },
   failed: { text: '失败了', cls: 'st-bad' },
+  stopped: { text: '已停，试了 5 次没成，改好模型后会重新开始', cls: 'st-bad' },
   empty: { text: '空的一天', cls: 'st-none' },
 };
 function failureLine(f, what) {
@@ -286,11 +287,16 @@ async function loadBackground() {
   if (!r.ok) return msg($('backgroundMsg'), r.data.error ?? '读不到后台', 'bad');
   msg($('backgroundMsg'), `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 看的`);
   const d = r.data;
+  $('backgroundSim').hidden = !d.checkTools;
 
-  // 每日整理：一个账号一行，最近 7 天一天一格（左边是昨天）。
-  const dates = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${d.today}T00:00:00Z`) - (i + 1) * 86400000).toISOString().slice(0, 10));
+  // 每日整理：一个账号一行，最近 7 天一天一格（左边是昨天）。检核把今天理过之后，今天也放在最左边。
+  const past = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${d.today}T00:00:00Z`) - (i + 1) * 86400000).toISOString().slice(0, 10));
+  const hasToday = d.review.users.some((u) => u.days.some((x) => x.date === d.today));
+  const dates = hasToday ? [d.today, ...past] : past;
   $('reviewHint').textContent = [
-    d.review.configured ? '跨日以后，熊在后台把昨天理成纪要。这里是最近 7 天（不含今天）每天理好了没有；没写东西的日子空着。' : '每日整理的模型还没配好：后台不理，日子都在排队。到「模型」一页配好就会接着理。',
+    d.review.configured
+      ? `跨日以后，熊在后台把昨天理成纪要。这里是最近 7 天${hasToday ? '，加上今天（检核把今天当成已经过去）' : '（不含今天）'}每天理好了没有；没写东西的日子空着。`
+      : '每日整理的模型还没配好：后台不理，日子都在排队。到「模型」一页配好就会接着理。',
     failureLine(d.review.lastFailure, '整理'),
   ].filter(Boolean).join('');
   $('reviewHint').classList.toggle('overdue', !d.review.configured);
@@ -300,7 +306,11 @@ async function loadBackground() {
       const day = u.days.find((x) => x.date === date);
       if (!day) return '';
       const look = DAY[day.status] ?? { text: day.status };
-      return day.status === 'failed' && day.retryAt ? { ...look, text: `失败了，${clock(day.retryAt)} 再试` } : look;
+      if (day.status === 'failed' && day.retryAt) {
+        const nth = day.attempts > 0 ? `第 ${day.attempts} 次，` : '';
+        return { ...look, text: `失败了，${nth}${clock(day.retryAt)} 再试` };
+      }
+      return look;
     })]),
     '还没有账号。',
   ));
@@ -312,10 +322,15 @@ async function loadBackground() {
   ].filter(Boolean).join('');
   $('kbSendHint').classList.toggle('overdue', !d.kb.configured);
   $('kbPending').replaceChildren(table(
-    ['账号', '该寄还没寄的', '今天的（明天寄）'],
+    ['账号', '该寄还没寄的', '今天的（明天寄）', '重试'],
     d.kb.users.map((u) => {
-      if (u.pending === null) return [u.user, '—', '—'];
-      return [u.user, u.due ? { text: `${u.due} 颗`, cls: 'st-wait' } : { text: '都寄到了', cls: 'st-ok' }, u.pending - u.due ? `${u.pending - u.due} 颗` : ''];
+      const retry = u.stopped
+        ? { text: '已停', cls: 'st-bad' }
+        : u.attempts > 0 && u.nextAt
+          ? { text: `失败 ${u.attempts} 次，${clock(u.nextAt)} 再试`, cls: 'st-bad' }
+          : '';
+      if (u.pending === null) return [u.user, '—', '—', '—'];
+      return [u.user, u.due ? { text: `${u.due} 颗`, cls: 'st-wait' } : { text: '都寄到了', cls: 'st-ok' }, u.pending - u.due ? `${u.pending - u.due} 颗` : '', retry];
     }),
     '还没有账号。',
   ));
@@ -566,6 +581,21 @@ $('errorsBtn').addEventListener('click', () => void loadErrors());
 $('statsBtn').addEventListener('click', () => void loadStats());
 $('kbBtn').addEventListener('click', () => void loadKb());
 $('backgroundBtn').addEventListener('click', () => void loadBackground());
+$('backgroundSim').addEventListener('click', async () => {
+  $('backgroundSim').disabled = true;
+  msg($('backgroundMsg'), '熊在跑…');
+  try {
+    const r = await api('/api/admin/background/simulate', {});
+    if (r.status === 401) return show('login');
+    if (!r.ok) return msg($('backgroundMsg'), r.data.error ?? '没跑成', 'bad');
+    await loadBackground();
+    msg($('backgroundMsg'), `当成 ${r.data.as ?? '明天'} 跑了一次。`);
+  } catch (e) {
+    msg($('backgroundMsg'), `没跑成：${e.message}`, 'bad');
+  } finally {
+    $('backgroundSim').disabled = false;
+  }
+});
 $('backupsBtn').addEventListener('click', () => void loadBackups());
 $('hostBtn').addEventListener('click', () => void loadHost());
 $('kbRun').addEventListener('click', async () => {

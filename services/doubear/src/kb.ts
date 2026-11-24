@@ -4,13 +4,15 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Completer } from './model.ts';
+import { RETRY_MAX, retryNextAt } from './note-review.ts';
 import { isValidDateKey, STAR_KEY, type ApiResult, type NoteRow, type NoteStore } from './notes.ts';
 
 /*
  * 知识库（0.3 主线）：打了星的，会攒进知识库。
  * 人只打星；熊在后台把星清理干净、打上标签，寄进来。寄过的星记在 kb_sends，编号认「这一颗星」：
  * 改了字星还是那颗，不再寄；取消再打上是新编号，会再寄一份（用户 11-20）。
- * 今天的星跟跨日一起寄（当天还在改）；「现在就理」连今天的一起寄。模型没配、失败：星留着等下一次，不丢不报错。
+ * 今天的星跟跨日一起寄（当天还在改）；「现在就理」连今天的一起寄。模型没配、失败：星留着，不丢不报错。
+ * 后台失败后按 1、5、15、60 分钟再试，第 5 次还失败就停下；次数只在内存里，主机重启清零。「现在就理」不算次数。
  * 先按行归类、再按标签整理（用户 11-23）：熊一行一行往下看，接着上一行说的用同一个标签，不是就挑已有的或新起一个；
  * 一行一个标签，整张星里连续同一个标签的几行合成一条。一个标签下的条目（一条也算），熊再把它们理成主次两层。
  * 一页里汇总是主角；条目只是回原文的路，窗口里只露日期和熊起的一个大致标题（用户 11-24）。
@@ -240,7 +242,8 @@ export class KnowledgeBase {
   private configured: (callId: string) => boolean;
   private now: () => number;
   private running = false;
-  private backoff = new Map<string, number>();
+  /** 每个账号后台寄送失败了几次、下次可以再试的时刻。全部寄完就删掉。重启清零。 */
+  private retry = new Map<string, { attempts: number; nextAt: number }>();
 
   constructor(db: DatabaseSync, notes: NoteStore, complete: Completer, configured: (callId: string) => boolean, now = Date.now) {
     this.db = db;
@@ -442,22 +445,35 @@ export class KnowledgeBase {
 
   /**
    * 寄一个人的星：所有没寄的合成一次交给熊，太大（PACK_LIMITS）才拆成几批，一批一次调用。
-   * 某一批没回来：这一批都等下次，不丢不报错；后台隔 10 分钟再试，「现在就理」不等。
+   * 某一批没回来：这一批都等下次，不丢不报错。
+   * 后台（includeToday 为假）才计失败次数：真的调了模型并且没寄完，才算一次；没配好、没有要寄的不算。
+   * 「现在就理」（includeToday）点一下调一次，不算次数、不受上限。全部寄完，后台的次数清掉。
+   * ignoreWait 只给检核：不等那一阵，次数和上限照旧。
    */
-  async run(user: string, today: string, includeToday: boolean): Promise<{ status: 'ready' | 'unconfigured' | 'empty'; sent: number; left: number }> {
+  async run(user: string, today: string, includeToday: boolean, opts?: { ignoreWait?: boolean }): Promise<{ status: 'ready' | 'unconfigured' | 'empty'; sent: number; left: number }> {
     const batches = this.batches(user, today, includeToday);
     const total = batches.reduce((n, b) => n + b.snippets.length, 0);
-    if (!batches.length) return { status: 'empty', sent: 0, left: 0 };
+    if (!batches.length) {
+      // 连今天的也没有要寄的，才算全部寄完。后台这次没看见今天的星，不能把次数清掉。
+      if (!this.batches(user, today, true).length) this.retry.delete(user);
+      return { status: 'empty', sent: 0, left: 0 };
+    }
     if (!this.configured(INGEST)) return { status: 'unconfigured', sent: 0, left: total };
-    if (!includeToday && (this.backoff.get(user) ?? 0) > this.now()) return { status: 'ready', sent: 0, left: total };
+    const state = this.retry.get(user) ?? { attempts: 0, nextAt: 0 };
+    if (!includeToday && state.attempts >= RETRY_MAX) return { status: 'ready', sent: 0, left: total };
+    if (!includeToday && !opts?.ignoreWait && state.nextAt > this.now()) return { status: 'ready', sent: 0, left: total };
     let sent = 0;
+    let failedCalls = 0;
     const packs = packUnits(batches, (b) => ({
       chars: b.context.length + b.snippets.reduce((n, s) => n + s.text.length, 0),
       items: b.snippets.length,
     }));
     for (const pack of packs) {
+      if (!includeToday && state.attempts + failedCalls >= RETRY_MAX) break;
       const content = await this.complete({ business: INGEST, prompt: this.prompt(user, pack), mock: () => mockItems(pack), maxTokens: 8000 });
       const items = content ? this.parse(content, pack.flatMap((b) => b.snippets)) : [];
+      const expected = pack.reduce((n, b) => n + b.snippets.length, 0);
+      let covered = 0;
       for (const batch of pack) {
         // 寄的时候原件又被改了：这张贴这次先不收，下次按新的寄。
         if (batch.noteId) {
@@ -466,27 +482,50 @@ export class KnowledgeBase {
         }
         const mine = new Set(batch.snippets.map((s) => s.key));
         const got = items.filter((item) => mine.has(item.key));
-        if (got.length) sent += this.save(batch, got);
+        if (got.length) {
+          sent += this.save(batch, got);
+          covered += got.length;
+        }
       }
+      // 这一批调了模型，却没把该寄的都寄完：算一次失败。
+      if (!includeToday && covered < expected) failedCalls++;
     }
     const left = total - sent;
-    if (left) this.backoff.set(user, this.now() + 10 * 60_000);
-    else this.backoff.delete(user);
+    // 全部寄完（含今天还没到点的）才清次数。这一轮没寄的还在，就留下次数。
+    if (!this.batches(user, today, true).length) this.retry.delete(user);
+    else if (!includeToday && failedCalls > 0) {
+      const attempts = Math.min(RETRY_MAX, state.attempts + failedCalls);
+      this.retry.set(user, { attempts, nextAt: retryNextAt(this.now(), attempts) });
+    }
     return { status: 'ready', sent, left };
   }
 
-  /** 后台：跨日以后把过去日子的星寄出去。一次最多几批，不抢整理的模型。 */
-  async tick(todayKey: () => string) {
+  /** 后台：跨日以后把过去日子的星寄出去。一次最多几批，不抢整理的模型。ignoreWait 只给检核按钮。 */
+  async tick(todayKey: () => string, opts?: { ignoreWait?: boolean }) {
     if (this.running || !this.configured(INGEST)) return;
     this.running = true;
     try {
       const today = todayKey();
       const users = this.db.prepare(`SELECT DISTINCT user_id FROM notes WHERE deleted = 0 AND format_version = 2 AND work_date < ? AND body LIKE '%"star%'
         UNION SELECT DISTINCT user_id FROM kb_memos`).all(today) as Array<{ user_id: string }>;
-      for (const { user_id: user } of users) await this.run(user, today, false);
+      for (const { user_id: user } of users) await this.run(user, today, false, opts);
     } finally {
       this.running = false;
     }
+  }
+
+  /** 后台这个账号失败了几次。没有失败记录就是 0 次。nextAt 是还在等的那一刻，到点或已停就是 null。 */
+  autoRetry(user: string): { attempts: number; nextAt: string | null; stopped: boolean } {
+    const state = this.retry.get(user);
+    const attempts = state?.attempts ?? 0;
+    const stopped = attempts >= RETRY_MAX;
+    const nextAt = !stopped && state && state.nextAt > this.now() ? new Date(state.nextAt).toISOString() : null;
+    return { attempts, nextAt, stopped };
+  }
+
+  /** 模型设置改好了：所有账号的失败次数清掉，下一拍马上可以再寄。 */
+  clearAutoRetry(): void {
+    this.retry.clear();
   }
 
   /** 那一天里哪些星已经寄到（给小镇画「寄到了」的邮戳）。 */
@@ -528,12 +567,13 @@ export class KnowledgeBase {
   }
 
   /**
-   * 检核用：当成已经到了明天，按后台的规矩跑一次寄送（今天的星这时就算「过去的日子」）。
-   * 先清掉失败后的等待，免得刚才失败过要等 10 分钟。正式主机上没有这个入口。
+   * 检核用（知识库一页那个按钮）：当成已经到了明天，跑一次寄送。
+   * 先清掉失败次数和等待，这一下一定跑，不受 5 次上限。正式主机上没有这个入口。
+   * 「后台」一页的检核按钮不走这里，它不清次数。
    */
   async simulateNextDay(today: string) {
     const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-    this.backoff.clear();
+    this.retry.clear();
     const users = this.db.prepare('SELECT id FROM users').all() as Array<{ id: string }>;
     let sent = 0;
     let left = 0;

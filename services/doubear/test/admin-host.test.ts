@@ -12,6 +12,7 @@ import { AutoBackup, stamp } from '../src/backup.ts';
 import { EventLog } from '../src/events.ts';
 import { KnowledgeBase } from '../src/kb.ts';
 import { appendModelCall } from '../src/ledger.ts';
+import { NoteReview } from '../src/note-review.ts';
 import { NoteStore } from '../src/notes.ts';
 import { saveGateway } from '../src/settings.ts';
 import { DouBearStore } from '../src/store.ts';
@@ -141,7 +142,7 @@ test('admin 后台：7 天的每日整理各是什么样、没寄的星、两天
       '2026-11-23': 'ready', '2026-11-22': 'failed', '2026-11-21': 'queued', '2026-11-20': 'empty', '2026-11-19': 'running',
     });
     assert.ok(r.data.review.users[0].days.find((x: any) => x.date === '2026-11-22').retryAt);
-    assert.deepEqual(r.data.kb.users, [{ user: '小豆', pending: 0, due: 0 }]);
+    assert.deepEqual(r.data.kb.users, [{ user: '小豆', pending: 0, due: 0, attempts: 0, nextAt: null, stopped: false }]);
     assert.ok(!JSON.stringify(r.data).includes(SECRET));
     // 还没有任何备份：标红。
     assert.equal(r.data.backup.on, true);
@@ -239,6 +240,84 @@ test('admin 错误记录：模型失败和主机报错合在一起，新的在�
     assert.ok(!all.includes(SECRET) && !all.includes(key));
   } finally {
     await s.close();
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('检核按钮受 5 次上限；后台能看到次数、下次时间和已停；保存网关或模型后清零；正式主机没有这个接口', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-admin-sim-'));
+  const store = new DouBearStore(root);
+  const user = store.createUser('小豆', 'salt', HASH);
+  const notes = new NoteStore(store.db);
+  const body = JSON.stringify({ version: 2, text: '今天要记住', marks: { v: 1, hl: {}, star: { 0: 'star01' } }, images: [] });
+  notes.create(user.id, { opId: 'op-sim', noteId: 'n-sim', workDate: TODAY, formatVersion: 2, body, placement: {} });
+  let reviewCalls = 0;
+  let kbCalls = 0;
+  const review = new NoteReview(store.db, notes, async () => { reviewCalls++; return null; }, () => true);
+  const kb = new KnowledgeBase(store.db, notes, (async () => { kbCalls++; return null; }) as never, () => true);
+  const shared = {
+    root, db: store.db, kb: () => kb, noteReview: () => review, today: () => TODAY,
+    version: '9.9.9', startedAt: Date.now(), timezone: 'Asia/Singapore', access: 'local' as const,
+  };
+  const off = await adminServer(createAdmin({ ...shared, checkTools: false }));
+  const on = await adminServer(createAdmin({ ...shared, checkTools: true }));
+  try {
+    await off.call('/api/admin/setup', { password: PW });
+    await on.call('/api/admin/login', { password: PW });
+    assert.equal((await off.call('/api/admin/background')).data.checkTools, false);
+    assert.equal((await on.call('/api/admin/background')).data.checkTools, true);
+    assert.equal((await off.call('/api/admin/background/simulate', {})).status, 404);
+    assert.equal((await off.call('/api/admin/kb/simulate', {})).status, 404);
+
+    for (let i = 1; i <= 5; i++) {
+      const r = await on.call('/api/admin/background/simulate', {});
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+      assert.equal(r.data.as, '2026-11-25');
+      assert.equal(reviewCalls, i);
+      assert.equal(kbCalls, i);
+      if (i === 1) {
+        const bg = await on.call('/api/admin/background');
+        const day = bg.data.review.users[0].days.find((d: { date: string }) => d.date === TODAY);
+        assert.equal(day.status, 'failed');
+        assert.equal(day.attempts, 1);
+        assert.ok(Date.parse(day.retryAt) > Date.now());
+        assert.equal(bg.data.kb.users[0].attempts, 1);
+        assert.equal(bg.data.kb.users[0].stopped, false);
+        assert.ok(Date.parse(bg.data.kb.users[0].nextAt) > Date.now());
+      }
+    }
+    const stopped = await on.call('/api/admin/background');
+    const day = stopped.data.review.users[0].days.find((d: { date: string }) => d.date === TODAY);
+    assert.equal(day.status, 'stopped');
+    assert.equal(day.attempts, 5);
+    assert.equal(stopped.data.kb.users[0].stopped, true);
+    assert.equal(stopped.data.kb.users[0].attempts, 5);
+    assert.equal(stopped.data.kb.users[0].nextAt, null);
+
+    await on.call('/api/admin/background/simulate', {});
+    assert.equal(reviewCalls, 5, '第 6 次每日整理不调');
+    assert.equal(kbCalls, 5, '第 6 次知识库不调');
+
+    const saved = await on.call('/api/admin/model', { call: 'daily-summary', model: '没有这个模型' });
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    const cleared = store.db.prepare('SELECT attempts, retry_at FROM note_daily_reviews WHERE work_date = ?').get(TODAY) as { attempts: number; retry_at: number };
+    assert.equal(cleared.attempts, 0);
+    assert.equal(cleared.retry_at, 0);
+    assert.deepEqual(kb.autoRetry(user.id), { attempts: 0, nextAt: null, stopped: false });
+    await on.call('/api/admin/background/simulate', {});
+    assert.equal(reviewCalls, 6, '保存模型后马上能再试');
+    assert.equal(kbCalls, 6);
+
+    const gateway = await on.call('/api/admin/gateway', { provider: 'mock', baseUrl: '', apiKey: '' });
+    assert.equal(gateway.status, 200, JSON.stringify(gateway.data));
+    const again = store.db.prepare('SELECT attempts, retry_at FROM note_daily_reviews WHERE work_date = ?').get(TODAY) as { attempts: number; retry_at: number };
+    assert.equal(again.attempts, 0);
+    assert.equal(again.retry_at, 0);
+    assert.equal(kb.autoRetry(user.id).attempts, 0);
+  } finally {
+    await off.close();
+    await on.close();
     store.close();
     await rm(root, { recursive: true, force: true });
   }

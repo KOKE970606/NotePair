@@ -61,9 +61,9 @@ const autoBackup = process.env.DOUBEAR_AUTO_BACKUP === '0' ? null : new AutoBack
 function logError(what: string, error: unknown, extra: Record<string, string> = {}) {
   void log.append('error', hostErrorPayload(root, what, error, extra)).catch(() => {});
 }
-// 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页知识库一页多「当成已经跨日，跑一次后台寄送」。
+// 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页多两个检核按钮。知识库一页寄一次；后台一页整理和寄送各跑一次。
 const admin = createAdmin({
-  root, letters, kb: () => kb, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1',
+  root, letters, kb: () => kb, noteReview: () => noteReview, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1',
   db: db.db, version: HOST_VERSION, startedAt, timezone, access: adminScope, autoBackup, log,
 });
 // 便利贴：日界按明确的 IANA 时区（首版 Asia/Singapore，可用环境变量改），不跟随主机本地时区。

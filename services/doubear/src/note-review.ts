@@ -3,11 +3,21 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Summary, Summarizer } from './model.ts';
 import { NoteStore, drinkLine, isDrinkColor, noteView, parseNoteBody } from './notes.ts';
 
+/** 后台自动调模型失败后的等待：第 1～4 次之后分别再等这些分钟，第 5 次还失败就停下。每日整理和知识库寄送共用这一份。 */
+export const RETRY_WAITS_MS = [1, 5, 15, 60].map((minutes) => minutes * 60_000);
+export const RETRY_MAX = 5;
+
+/** 已经失败 attempts 次之后，下一次可以自动试的时刻。到了上限返回 0，不再约下一次。 */
+export function retryNextAt(now: number, attempts: number): number {
+  if (attempts < 1 || attempts >= RETRY_MAX) return 0;
+  return now + RETRY_WAITS_MS[attempts - 1];
+}
+
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
 type Source = { notes: Array<{ noteId: string; revision: number; text: string }>; photos: Photo[] };
 type ReviewRow = {
   source_key: string; source_json: string; result_json: string | null;
-  claim: string | null; retry_at: number; filled_body: string | null;
+  claim: string | null; retry_at: number; attempts: number; filled_body: string | null;
 };
 type PreviewRow = { source_key: string; result_json: string; captured_at: string };
 type Preview = { status: 'ready'; result: Summary; capturedAt: string } |
@@ -197,9 +207,16 @@ export class NoteReview {
     return 'ready';
   }
 
-  async tick(todayKey: () => string) {
+  /**
+   * 跨日以后整理过去的日子。一拍里最多理 4 天。
+   * 真的调了模型并且没成，才记一次；没配好、这一天是空的，都不记。
+   * 失败后按 RETRY_WAITS_MS 再等，满 RETRY_MAX 次就停下。
+   * ignoreWait 只给检核按钮：不等那一阵，次数和上限照旧。
+   */
+  async tick(todayKey: () => string, opts?: { ignoreWait?: boolean }) {
     if (this.running || !this.configured()) return;
     const today = todayKey();
+    const ignoreWait = opts?.ignoreWait === true;
     this.running = true;
     try {
       const dates = this.db.prepare(`
@@ -208,7 +225,7 @@ export class NoteReview {
         UNION SELECT user_id, work_date FROM note_daily_reviews WHERE work_date < ?
         ORDER BY work_date DESC, user_id
       `).all(today, today, today) as Array<{ user_id: string; work_date: string }>;
-      let attempts = 0;
+      let taken = 0;
       for (const { user_id: user, work_date: date } of dates) {
         const source = this.capture(user, date);
         const json = JSON.stringify(source);
@@ -218,7 +235,7 @@ export class NoteReview {
           this.db.prepare(`
             INSERT INTO note_daily_reviews (user_id, work_date, source_key, source_json) VALUES (?, ?, ?, ?)
             ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key,
-              source_json = excluded.source_json, result_json = NULL, claim = NULL, retry_at = 0
+              source_json = excluded.source_json, result_json = NULL, claim = NULL, retry_at = 0, attempts = 0
           `).run(user, date, key, json);
           row = this.row(user, date);
         }
@@ -226,18 +243,26 @@ export class NoteReview {
           if (date === previousDate(today) && todayKey() === today) this.fillPlan(user, date, today, row);
           continue;
         }
-        if ((!source.notes.length && !source.photos.length) || (row?.retry_at ?? 0) > this.now() || attempts >= 4) continue;
+        const empty = !source.notes.length && !source.photos.length;
+        if (empty || taken >= 4) continue;
+        if ((row?.attempts ?? 0) >= RETRY_MAX) continue;
+        if (!ignoreWait && (row?.retry_at ?? 0) > this.now()) continue;
         const claim = randomUUID();
         const held = this.db.prepare(`UPDATE note_daily_reviews SET claim = ?, retry_at = ?
-          WHERE user_id = ? AND work_date = ? AND source_key = ? AND result_json IS NULL AND retry_at <= ?`)
-          .run(claim, this.now() + 15 * 60_000, user, date, key, this.now());
+          WHERE user_id = ? AND work_date = ? AND source_key = ? AND result_json IS NULL AND attempts < ?
+            AND ${ignoreWait ? '(claim IS NULL OR retry_at <= ?)' : 'retry_at <= ?'}`)
+          .run(claim, this.now() + 15 * 60_000, user, date, key, RETRY_MAX, this.now());
         if (!held.changes) continue;
-        attempts++;
+        taken++;
         const result = await this.generate(source, date, user);
         const unchanged = JSON.stringify(this.capture(user, date)) === json;
-        const committed = this.db.prepare(`UPDATE note_daily_reviews SET result_json = ?, claim = NULL, retry_at = ?
+        // 原稿在整理过程中变了：这次不算失败，次数归零，下一拍按新的来。
+        const failed = unchanged && !result;
+        const attempts = failed ? (row?.attempts ?? 0) + 1 : (unchanged ? (row?.attempts ?? 0) : 0);
+        const retryAt = failed ? retryNextAt(this.now(), attempts) : 0;
+        const committed = this.db.prepare(`UPDATE note_daily_reviews SET result_json = ?, claim = NULL, retry_at = ?, attempts = ?
           WHERE user_id = ? AND work_date = ? AND source_key = ? AND claim = ?`)
-          .run(result && unchanged ? JSON.stringify(result) : null, unchanged && !result ? this.now() + 60_000 : 0, user, date, key, claim);
+          .run(result && unchanged ? JSON.stringify(result) : null, retryAt, attempts, user, date, key, claim);
         if (result && unchanged && committed.changes && date === previousDate(today) && todayKey() === today) {
           this.fillPlan(user, date, today, this.row(user, date)!);
         }
@@ -245,6 +270,11 @@ export class NoteReview {
     } finally {
       this.running = false;
     }
+  }
+
+  /** 模型设置改好了：还没理好的日子次数和等待都清掉，下一拍马上可以再试。 */
+  clearAutoRetry(): void {
+    this.db.prepare('UPDATE note_daily_reviews SET attempts = 0, retry_at = 0 WHERE result_json IS NULL').run();
   }
 
   private fillPlan(user: string, sourceDate: string, today: string, row: ReviewRow) {

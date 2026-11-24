@@ -446,3 +446,74 @@ test('提示词里的规矩在：入库分行、起标题；汇总一条也理�
   assert.match(ingest, /"title": /);
   assert.match(summary, /只有一条时也理成主次两层/);
 });
+
+test('后台寄送一直失败正好 5 次后停，间隔 1、5、15、60 分钟；没配好和手动都不计；清掉之后马上能再试', async (t) => {
+  let configured = false;
+  const bear = fakeBear();
+  const h = await fresh(t, bear, () => configured);
+  h.create('n1', YESTERDAY, '想留下的', { star: { 0: 'keep01' } });
+  assert.equal((await h.kb.run('u-kb', TODAY, false)).status, 'unconfigured');
+  assert.equal(bear.prompts.length, 0);
+  assert.equal(h.kb.autoRetry('u-kb').attempts, 0, '没配好不计次数');
+  configured = true;
+  bear.set('fail');
+  const origin = Date.parse('2026-11-23T08:00:00Z');
+  const waits = [1, 5, 15, 60].map((minutes) => minutes * 60_000);
+  for (let i = 0; i < 4; i++) {
+    const before = bear.prompts.length;
+    assert.equal((await h.kb.run('u-kb', TODAY, false)).left, 1);
+    assert.equal(bear.prompts.length, before + 1, `第 ${i + 1} 次应该调`);
+    const state = h.kb.autoRetry('u-kb');
+    assert.equal(state.attempts, i + 1);
+    assert.equal(state.stopped, false);
+    assert.equal(Date.parse(state.nextAt ?? ''), origin + waits.slice(0, i + 1).reduce((sum, wait) => sum + wait, 0));
+    await h.kb.run('u-kb', TODAY, false);
+    assert.equal(bear.prompts.length, before + 1, '没到点不再调');
+    await h.kb.run('u-kb', TODAY, true);
+    assert.equal(bear.prompts.length, before + 2, '手动不等、不受上限');
+    assert.equal(h.kb.autoRetry('u-kb').attempts, i + 1, '手动失败不记次数');
+    h.later(waits[i]);
+  }
+  const beforeFifth = bear.prompts.length;
+  assert.equal((await h.kb.run('u-kb', TODAY, false)).left, 1);
+  assert.equal(bear.prompts.length, beforeFifth + 1);
+  assert.equal(h.kb.autoRetry('u-kb').attempts, 5);
+  assert.equal(h.kb.autoRetry('u-kb').stopped, true);
+  assert.equal(h.kb.autoRetry('u-kb').nextAt, null);
+  const stoppedCalls = bear.prompts.length;
+  h.later(24 * 60 * 60_000);
+  await h.kb.run('u-kb', TODAY, false);
+  await h.kb.run('u-kb', TODAY, false, { ignoreWait: true });
+  assert.equal(bear.prompts.length, stoppedCalls, '第 6 次不调，不等间隔也不调');
+  await h.kb.run('u-kb', TODAY, true);
+  assert.equal(bear.prompts.length, stoppedCalls + 1, '停了以后手动还能点一次');
+  assert.equal(h.kb.autoRetry('u-kb').attempts, 5);
+  h.kb.clearAutoRetry();
+  await h.kb.run('u-kb', TODAY, false);
+  assert.equal(bear.prompts.length, stoppedCalls + 2, '清掉之后马上再试');
+  assert.equal(h.kb.autoRetry('u-kb').attempts, 1);
+});
+
+test('全部寄完，失败次数清零；今天的星失败后，按真正的今天跑不会把次数清掉', async (t) => {
+  const bear = fakeBear();
+  const h = await fresh(t, bear);
+  h.create('n1', YESTERDAY, '第一颗', { star: { 0: 'one001' } });
+  bear.set('fail');
+  await h.kb.run('u-kb', TODAY, false);
+  assert.equal(h.kb.autoRetry('u-kb').attempts, 1);
+  bear.set('ok');
+  h.later(60_000);
+  assert.equal((await h.kb.run('u-kb', TODAY, false)).sent, 1);
+  assert.deepEqual(h.kb.autoRetry('u-kb'), { attempts: 0, nextAt: null, stopped: false });
+  h.create('n2', YESTERDAY, '第二颗', { star: { 0: 'two002' } });
+  assert.equal((await h.kb.run('u-kb', TODAY, false)).sent, 1, '清掉之后不用再等');
+
+  h.create('n-today', TODAY, '今天的星', { star: { 0: 'today1' } });
+  bear.set('fail');
+  const before = bear.prompts.length;
+  assert.equal((await h.kb.run('u-kb', '2026-11-24', false)).left, 1);
+  assert.equal(h.kb.autoRetry('u-kb').attempts, 1);
+  assert.equal((await h.kb.run('u-kb', TODAY, false)).status, 'empty');
+  assert.equal(h.kb.autoRetry('u-kb').attempts, 1, '今天的星还没寄完，按今天跑不能把次数清掉');
+  assert.equal(bear.prompts.length, before + 1);
+});

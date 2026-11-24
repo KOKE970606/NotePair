@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS note_daily_reviews (
   result_json TEXT,
   claim TEXT,
   retry_at INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
   filled_body TEXT,
   PRIMARY KEY (user_id, work_date)
 );
@@ -164,6 +165,11 @@ export class DouBearStore {
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_notes_user_date ON notes(user_id, work_date, deleted)');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_note_revisions_user_note ON note_revisions(user_id, note_id, rev)');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_note_assets_user_date ON note_assets(user_id, work_date, note_id, deleted)');
+    // 每日整理的自动重试次数。旧库没有这一列：补上，已有的行默认 0。
+    const reviewCols = this.db.prepare('PRAGMA table_info(note_daily_reviews)').all() as Array<{ name: string }>;
+    if (!reviewCols.some((col) => col.name === 'attempts')) {
+      this.db.exec('ALTER TABLE note_daily_reviews ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   private now(): string {

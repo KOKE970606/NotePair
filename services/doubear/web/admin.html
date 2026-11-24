@@ -123,7 +123,11 @@
 
           <!-- 后台：每日整理、知识库寄送、自动备份有没有在偷偷失败。账号只给名字，不给便利贴内容。 -->
           <section id="page-background" class="page" data-page="background" hidden>
-            <div class="row page-tools"><button id="backgroundBtn" class="tape-btn ghost small" type="button">刷新</button><span class="msg" id="backgroundMsg"></span></div>
+            <div class="row page-tools">
+              <button id="backgroundSim" class="tape-btn" type="button" hidden>当成已经跨日，后台马上跑一次</button>
+              <button id="backgroundBtn" class="tape-btn ghost small" type="button">刷新</button>
+              <span class="msg" id="backgroundMsg"></span>
+            </div>
             <div class="sheet">
               <h2 class="tape-title">每日整理</h2>
               <p class="hint" id="reviewHint">跨日以后，熊在后台把昨天理成纪要。这里是最近 7 天（不含今天）每天理好了没有。</p>
