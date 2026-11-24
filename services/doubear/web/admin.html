@@ -6,7 +6,7 @@
     <title>豆豆小镇 · 管理</title>
     <link rel="stylesheet" href="/assets/looseleaf/theme.css" />
     <link rel="stylesheet" href="/assets/looseleaf/letter.css" />
-    <link rel="stylesheet" href="/web/admin.css?v=3" />
+    <link rel="stylesheet" href="/web/admin.css?v=4" />
   </head>
   <body data-looseleaf="admin">
     <header class="masthead">
@@ -40,9 +40,12 @@
         <nav class="toc" aria-label="目录">
           <button type="button" data-page="letters">寄信</button>
           <button type="button" data-page="model">模型</button>
+          <button type="button" data-page="background">后台</button>
           <button type="button" data-page="errors">错误记录</button>
           <button type="button" data-page="stats">统计</button>
           <button type="button" data-page="kb">知识库</button>
+          <button type="button" data-page="backups">备份</button>
+          <button type="button" data-page="host">主机</button>
           <button type="button" data-page="password">密码</button>
         </nav>
 
@@ -118,9 +121,29 @@
             <p class="msg" id="modelMsg"></p>
           </section>
 
+          <!-- 后台：每日整理、知识库寄送、自动备份有没有在偷偷失败。账号只给名字，不给便利贴内容。 -->
+          <section id="page-background" class="page" data-page="background" hidden>
+            <div class="row page-tools"><button id="backgroundBtn" class="tape-btn ghost small" type="button">刷新</button><span class="msg" id="backgroundMsg"></span></div>
+            <div class="sheet">
+              <h2 class="tape-title">每日整理</h2>
+              <p class="hint" id="reviewHint">跨日以后，熊在后台把昨天理成纪要。这里是最近 7 天（不含今天）每天理好了没有。</p>
+              <div id="reviewDays" class="table-wrap"></div>
+            </div>
+            <div class="sheet">
+              <h2 class="tape-title green">知识库寄送</h2>
+              <p class="hint" id="kbSendHint">打了星的，跨日以后寄进知识库。今天的星要到明天才寄。</p>
+              <div id="kbPending" class="table-wrap"></div>
+            </div>
+            <div class="sheet">
+              <h2 class="tape-title blue">备份</h2>
+              <div id="backupState"></div>
+            </div>
+          </section>
+
           <section id="page-errors" class="page" data-page="errors" hidden>
             <div class="sheet">
               <h2 class="tape-title">错误记录</h2>
+              <p class="hint">模型调用失败和主机自己的报错放在一起，新的在上面，最多 100 条。</p>
               <div class="row"><button id="errorsBtn" class="tape-btn ghost small" type="button">刷新</button></div>
               <div id="errors" class="table-wrap"></div>
             </div>
@@ -148,6 +171,37 @@
             </div>
           </section>
 
+          <!-- 备份：四种各几份；现在备一份「手动」。不做还原：还原要先停主机，留给 scripts/restore.mjs。 -->
+          <section id="page-backups" class="page" data-page="backups" hidden>
+            <div class="sheet">
+              <h2 class="tape-title blue">备份</h2>
+              <p class="hint" id="backupsHint">主机每天自动备一份；发布前、双击 备份.bat 也会备。还原要先停主机，再用 scripts/restore.mjs（见 docs/备份与还原.md）。</p>
+              <div class="row">
+                <button id="backupRun" class="tape-btn" type="button">现在备一份</button>
+                <button id="backupsBtn" class="tape-btn ghost small" type="button">刷新</button>
+              </div>
+              <div class="confirm-slip" id="backupSlip" hidden role="alertdialog" aria-live="polite">
+                <p></p>
+                <div class="row"><button type="button" class="tape-btn green" data-answer="yes"></button><button type="button" class="tape-btn ghost" data-answer="no">再想想</button></div>
+              </div>
+              <p class="msg" id="backupsMsg"></p>
+            </div>
+            <div id="backupKinds"></div>
+          </section>
+
+          <!-- 主机：只读看一眼它是谁、开了多久、数据放在哪。 -->
+          <section id="page-host" class="page" data-page="host" hidden>
+            <div class="sheet">
+              <h2 class="tape-title">主机</h2>
+              <div class="row"><button id="hostBtn" class="tape-btn ghost small" type="button">刷新</button></div>
+              <dl id="hostFacts" class="facts"></dl>
+            </div>
+            <div class="sheet">
+              <h2 class="tape-title green small">库里有多少</h2>
+              <div id="hostTables" class="table-wrap"></div>
+            </div>
+          </section>
+
           <section id="page-password" class="page" data-page="password" hidden>
             <div class="sheet narrow">
               <h2 class="tape-title">改密码</h2>
@@ -163,6 +217,6 @@
     </main>
 
     <script src="/assets/looseleaf/letter.js"></script>
-    <script type="module" src="/web/admin.js?v=4"></script>
+    <script type="module" src="/web/admin.js?v=5"></script>
   </body>
 </html>

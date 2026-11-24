@@ -11,7 +11,7 @@ import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NoteStore } from './notes.ts';
 import { NoteReview } from './note-review.ts';
 import { KnowledgeBase } from './kb.ts';
 import { createModelRuntime } from './model.ts';
-import { createAdmin } from './admin.ts';
+import { createAdmin, hostErrorPayload } from './admin.ts';
 import { LetterStore } from './letters.ts';
 import { adminAccess, adminAllowed } from './net.ts';
 import { AutoBackup } from './backup.ts';
@@ -49,10 +49,23 @@ const timezone = process.env.DOUBEAR_TIMEZONE || 'Asia/Singapore';
 // 来信：所有用户共用一组。检核主机（scripts/check.ps1）设 DOUBEAR_LETTER_DRAFTS=1，读接口才带上草稿；正式主机永远只给已寄出的。
 const letters = new LetterStore(db.db, { timezone });
 const letterDrafts = process.env.DOUBEAR_LETTER_DRAFTS === '1';
-// 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页知识库一页多「当成已经跨日，跑一次后台寄送」。
-const admin = createAdmin({ root, letters, kb: () => kb, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1' });
 // 管理页只许本机和局域网打开（DOUBEAR_ADMIN_ACCESS=local 时只许本机）。别的地址当它不存在，回 404。
 const adminScope = adminAccess(process.env.DOUBEAR_ADMIN_ACCESS);
+const startedAt = Date.now();
+// 每日自动备份：今天还没备过就备一份到 <数据根>\backups\（见 backup.ts）。DOUBEAR_AUTO_BACKUP=0 关掉（测试里用）。
+const autoBackup = process.env.DOUBEAR_AUTO_BACKUP === '0' ? null : new AutoBackup(root, (message) => {
+  console.error('每日备份没成功，过一会儿再试', message);
+  void log.append('error', { what: 'backup', message }).catch(() => {});
+});
+/** 主机自己的报错记一笔进 events/，管理页「错误记录」里和模型失败一起看。只记哪一类、哪个接口、错误信息。 */
+function logError(what: string, error: unknown, extra: Record<string, string> = {}) {
+  void log.append('error', hostErrorPayload(root, what, error, extra)).catch(() => {});
+}
+// 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页知识库一页多「当成已经跨日，跑一次后台寄送」。
+const admin = createAdmin({
+  root, letters, kb: () => kb, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1',
+  db: db.db, version: HOST_VERSION, startedAt, timezone, access: adminScope, autoBackup, log,
+});
 // 便利贴：日界按明确的 IANA 时区（首版 Asia/Singapore，可用环境变量改），不跟随主机本地时区。
 const noteStore = new NoteStore(db.db, db.noteAssetsDir);
 const noteReview = new NoteReview(db.db, noteStore, model.summarize, model.isConfigured);
@@ -230,23 +243,20 @@ const server = createServer(async (req, res) => {
     return json(res, 404, { error: 'not found' });
   } catch (e) {
     const error = e as Error & { code?: string };
-    return json(res, error.code === 'body_too_large' ? 413 : 500, { error: error.message, ...(error.code === 'body_too_large' ? { code: 'body_too_large' } : {}) });
+    if (error.code === 'body_too_large') return json(res, 413, { error: error.message, code: 'body_too_large' });
+    logError('http', error, { path: p });
+    return json(res, 500, { error: error.message });
   }
 });
 
 /** 每日整理的后台补算：跨日时整理昨天。 */
 const TICK_MS = Number(process.env.DOUBEAR_TICK_MS ?? 15_000);
-// 每日自动备份：今天还没备过就备一份到 <数据根>\backups\（见 backup.ts）。DOUBEAR_AUTO_BACKUP=0 关掉（测试里用）。
-const autoBackup = process.env.DOUBEAR_AUTO_BACKUP === '0' ? null : new AutoBackup(root, (message) => {
-  console.error('每日备份没成功，过一会儿再试', message);
-  void log.append('error', { what: 'backup', message }).catch(() => {});
-});
 
 server.listen(port, host, () => {
   console.log(JSON.stringify({ listening: `http://${host}:${port}`, db: db.file, root, tickMs: TICK_MS }));
   function review() {
-    void noteReview.tick(notes.today).catch(error => console.error('便利贴每日整理待重试', (error as Error).message));
-    void kb.tick(notes.today).catch(error => console.error('知识库寄送待重试', (error as Error).message));
+    void noteReview.tick(notes.today).catch(error => { console.error('便利贴每日整理待重试', (error as Error).message); logError('note-review', error); });
+    void kb.tick(notes.today).catch(error => { console.error('知识库寄送待重试', (error as Error).message); logError('kb', error); });
     if (autoBackup) setImmediate(() => { const r = autoBackup.tick(); if (r) console.log(JSON.stringify({ backup: r.name, files: r.files, bytes: r.bytes, removed: r.removed })); });
   }
   review();

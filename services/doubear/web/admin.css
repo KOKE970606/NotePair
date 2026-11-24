@@ -125,6 +125,10 @@ textarea { resize: vertical; }
 .toc button[data-page="errors"][aria-current="true"] { --tape: #f3cf6b; }
 .toc button[data-page="stats"][aria-current="true"] { --tape: #9db9dc; }
 .toc button[data-page="password"][aria-current="true"] { --tape: #d7a6c9; }
+.toc button[data-page="background"][aria-current="true"] { --tape: #f2a98f; }
+.toc button[data-page="kb"][aria-current="true"] { --tape: #9cc5a1; }
+.toc button[data-page="backups"][aria-current="true"] { --tape: #9db9dc; }
+.toc button[data-page="host"][aria-current="true"] { --tape: #f3cf6b; }
 .toc button:focus-visible { outline: none; filter: drop-shadow(0 0 3px rgb(44 79 158 / .55)); }
 .page[hidden] { display: none; }
 
@@ -185,6 +189,29 @@ table { width: 100%; border-collapse: collapse; font: 14px/1.5 var(--ll-reading-
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1.2px dashed rgb(var(--ll-shade) / .3); vertical-align: top; }
 th { font: 400 14px var(--ll-ui-font); color: var(--ll-ink-soft); white-space: nowrap; }
 .empty { padding: 8px 0; font: 14px var(--ll-ui-font); color: var(--ll-pencil-text); }
+.empty:empty { display: none; }
+
+/* ---- 后台、备份、主机 ---- */
+.page-tools { margin: 0 0 12px 4px; }
+/* 状态是手写的几个字：理好了是墨色带一个红勾，排队是铅笔，失败了是红铅笔。 */
+.st-ok { color: var(--ll-check-ink); font-family: var(--ll-ui-font); }
+.st-ok::before { content: "✓ "; color: var(--ll-red); }
+.st-wait { color: var(--ll-pencil-text); font-family: var(--ll-ui-font); }
+.st-bad { color: var(--ll-red); font-family: var(--ll-ui-font); }
+.st-none { color: var(--ll-pencil-mark); font: 13px var(--ll-ui-font); opacity: .75; }
+#reviewDays td:not(:first-child), #reviewDays th:not(:first-child) { white-space: nowrap; }
+.state-line { margin: 0 0 8px; font: 15px/1.6 var(--ll-ui-font); color: var(--ll-ink-soft); }
+.state-line.st-ok::before { content: "✓ "; }
+/* 红铅笔：不用系统红框，像拿红铅笔在这一行下面歪歪地划了一道。 */
+.overdue {
+  width: fit-content; color: var(--ll-red);
+  text-decoration: underline wavy color-mix(in srgb, var(--ll-red) 70%, transparent) 1.3px;
+  text-underline-offset: 4px; text-decoration-skip-ink: none;
+  transform: rotate(-.4deg);
+}
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 12px 0 0; }
+.facts dt { font: 14px var(--ll-ui-font); color: var(--ll-pencil-text); }
+.facts dd { margin: 0; font: 15px/1.5 var(--ll-reading-font); overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
   .tape-btn, .toc button, .drop-change, .shelf-item .letter-envelope { transition: none; }

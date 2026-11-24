@@ -7,7 +7,7 @@
  * 文件夹名：<日期_时间>_<种类>[-说明]，例如 2026-11-25_000312_每日、2026-11-25_101500_发布前-0.3.1。
  * 只认这种名字的文件夹，别的（还原前-…、自己放进去的）一律不碰。
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -78,6 +78,34 @@ export function listBackups(into: string, kind: BackupKind): string[] {
 
 export function defaultBackupDir(root: string): string {
   return join(root, 'backups');
+}
+
+/** 文件夹名里的「日期_时间」（本机时间）换成时刻；认不出就是 null。 */
+export function backupTime(name: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})_/.exec(name);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * 管理页看的一份备份（只读）：时间、文件数、大小。大小先读 说明.txt 里备份时记下的，
+ * 读不到（旧份、被人改过）才现算一遍。
+ */
+export function describeBackup(into: string, name: string): { name: string; at: string | null; files: number | null; bytes: number | null } {
+  const at = backupTime(name)?.toISOString() ?? null;
+  const dir = join(into, name);
+  try {
+    const text = readFileSync(join(dir, '说明.txt'), 'utf8');
+    const m = /文件：(\d+) 个，共 ([\d.]+) MB/.exec(text);
+    if (m) return { name, at, files: Number(m[1]), bytes: Math.round(Number(m[2]) * 1024 * 1024) };
+  } catch { /* 没有说明，现算 */ }
+  try {
+    const size = measure(dir);
+    return { name, at, ...size };
+  } catch {
+    return { name, at, files: null, bytes: null };
+  }
 }
 
 export type BackupResult = { path: string; name: string; users: number; notes: number; files: number; bytes: number; removed: string[] };

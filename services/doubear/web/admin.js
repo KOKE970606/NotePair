@@ -1,4 +1,4 @@
-// 豆豆小镇管理页：寄信、模型（网关 + 各业务模块的调用）、错误记录、统计、知识库、密码；首次设密码、登录、退出。
+// 豆豆小镇管理页：寄信、模型（网关 + 各业务模块的调用）、后台、错误记录、统计、知识库、备份、主机、密码；首次设密码、登录、退出。
 // 只用原生模块和 fetch，没有框架、没有打包。信封和信纸用 /assets/looseleaf/letter.js（和桌面端同一套）。
 const $ = (id) => document.getElementById(id);
 const LetterPaper = window.LetterPaper;
@@ -35,7 +35,7 @@ function show(which) {
 
 /* ---------------- 左边的胶带目录 ---------------- */
 
-const PAGES = ['letters', 'model', 'errors', 'stats', 'kb', 'password'];
+const PAGES = ['letters', 'model', 'background', 'errors', 'stats', 'kb', 'backups', 'host', 'password'];
 function go(page, remember = true) {
   if (!PAGES.includes(page)) page = 'letters';
   for (const section of document.querySelectorAll('.page')) section.hidden = section.dataset.page !== page;
@@ -44,14 +44,17 @@ function go(page, remember = true) {
   if (page === 'errors') void loadErrors();
   if (page === 'stats') void loadStats();
   if (page === 'kb') void loadKb();
+  if (page === 'background') void loadBackground();
+  if (page === 'backups') void loadBackups();
+  if (page === 'host') void loadHost();
 }
 for (const tab of document.querySelectorAll('.toc button')) tab.addEventListener('click', () => go(tab.dataset.page));
 
 /* ---------------- 就地确认：一张纸片，不弹系统框 ---------------- */
 
+// 寄信一页用 #confirmSlip；别的页面可以给自己那张（例如备份一页的 #backupSlip）。同一时刻只开一张。
 let answerSlip = null;
-function confirmSlip(text, yes) {
-  const slip = $('confirmSlip');
+function confirmSlip(text, yes, slip = $('confirmSlip')) {
   answerSlip?.(false);
   slip.querySelector('p').textContent = text;
   slip.querySelector('[data-answer="yes"]').textContent = yes;
@@ -65,10 +68,12 @@ function confirmSlip(text, yes) {
     };
   });
 }
-$('confirmSlip').addEventListener('click', (e) => {
-  const answer = e.target.closest?.('[data-answer]')?.dataset.answer;
-  if (answer) answerSlip?.(answer === 'yes');
-});
+for (const slip of document.querySelectorAll('.confirm-slip')) {
+  slip.addEventListener('click', (e) => {
+    const answer = e.target.closest?.('[data-answer]')?.dataset.answer;
+    if (answer) answerSlip?.(answer === 'yes');
+  });
+}
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') answerSlip?.(false);
 });
@@ -217,7 +222,12 @@ function table(headers, rows, emptyText) {
     const tr = document.createElement('tr');
     for (const v of row) {
       const td = document.createElement('td');
-      td.textContent = String(v ?? '');
+      // 一格可以是 { text, cls, title }：带样子的字（后台一页的状态、红铅笔）。
+      if (v && typeof v === 'object') {
+        td.textContent = String(v.text ?? '');
+        if (v.cls) td.className = v.cls;
+        if (v.title) td.title = v.title;
+      } else td.textContent = String(v ?? '');
       tr.append(td);
     }
     tbody.append(tr);
@@ -226,6 +236,8 @@ function table(headers, rows, emptyText) {
   return t;
 }
 
+const SOURCE = { model: '模型', host: '主机', backup: '备份' };
+const WHAT = { http: '接口', 'note-review': '每日整理', kb: '知识库寄送', backup: '自动备份', 'backup-manual': '手动备份' };
 async function loadErrors() {
   const r = await api('/api/admin/errors');
   if (r.status === 401) return show('login');
@@ -234,11 +246,184 @@ async function loadErrors() {
   wrap.textContent = '';
   wrap.append(
     table(
-      ['时间', '业务', '模型', '原因', '原稿还在'],
-      items.map((it) => [fmtTime(it.ts), it.business, it.model, it.reason, it.draftKept ? '在' : '不在']),
+      ['时间', '哪里', '业务', '模型', '原因', '原稿还在'],
+      items.map((it) => it.source === 'model'
+        ? [fmtTime(it.ts), SOURCE.model, it.business, it.model, it.reason, it.draftKept ? '在' : '不在']
+        : [fmtTime(it.ts), SOURCE[it.source] ?? it.source, [WHAT[it.what] ?? it.what, it.path].filter(Boolean).join(' '), '', it.reason, '']),
       '还没有失败记录。',
     ),
   );
+}
+
+/* ---------------- 后台、备份、主机 ---------------- */
+
+const mbText = (bytes) => (bytes === null || bytes === undefined ? '—' : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+function ago(ms) {
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return '不到一分钟';
+  if (m < 60) return `${m} 分钟`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} 小时 ${m % 60} 分钟`;
+  return `${Math.floor(h / 24)} 天 ${h % 24} 小时`;
+}
+const clock = (ts) => new Date(ts).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+const shortDate = (date) => date.slice(5).replace('-', '/');
+
+const DAY = {
+  ready: { text: '理好了', cls: 'st-ok' },
+  running: { text: '正在理', cls: 'st-wait' },
+  queued: { text: '在排队', cls: 'st-wait' },
+  failed: { text: '失败了', cls: 'st-bad' },
+  empty: { text: '空的一天', cls: 'st-none' },
+};
+function failureLine(f, what) {
+  return f ? `${what}最近一次失败：${fmtTime(f.ts)}，${f.reason}。` : '';
+}
+
+async function loadBackground() {
+  const r = await api('/api/admin/background');
+  if (r.status === 401) return show('login');
+  if (!r.ok) return msg($('backgroundMsg'), r.data.error ?? '读不到后台', 'bad');
+  msg($('backgroundMsg'), `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 看的`);
+  const d = r.data;
+
+  // 每日整理：一个账号一行，最近 7 天一天一格（左边是昨天）。
+  const dates = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${d.today}T00:00:00Z`) - (i + 1) * 86400000).toISOString().slice(0, 10));
+  $('reviewHint').textContent = [
+    d.review.configured ? '跨日以后，熊在后台把昨天理成纪要。这里是最近 7 天（不含今天）每天理好了没有；没写东西的日子空着。' : '每日整理的模型还没配好：后台不理，日子都在排队。到「模型」一页配好就会接着理。',
+    failureLine(d.review.lastFailure, '整理'),
+  ].filter(Boolean).join('');
+  $('reviewHint').classList.toggle('overdue', !d.review.configured);
+  $('reviewDays').replaceChildren(table(
+    ['账号', ...dates.map(shortDate)],
+    d.review.users.map((u) => [u.user, ...dates.map((date) => {
+      const day = u.days.find((x) => x.date === date);
+      if (!day) return '';
+      const look = DAY[day.status] ?? { text: day.status };
+      return day.status === 'failed' && day.retryAt ? { ...look, text: `失败了，${clock(day.retryAt)} 再试` } : look;
+    })]),
+    '还没有账号。',
+  ));
+
+  // 知识库：还有几颗星没寄。
+  $('kbSendHint').textContent = [
+    d.kb.configured ? '打了星的，跨日以后寄进知识库。今天的星要到明天才寄，单独数出来。' : '入库的模型还没配好：星都留着，不会丢。',
+    failureLine(d.kb.lastFailure, '入库'),
+  ].filter(Boolean).join('');
+  $('kbSendHint').classList.toggle('overdue', !d.kb.configured);
+  $('kbPending').replaceChildren(table(
+    ['账号', '该寄还没寄的', '今天的（明天寄）'],
+    d.kb.users.map((u) => {
+      if (u.pending === null) return [u.user, '—', '—'];
+      return [u.user, u.due ? { text: `${u.due} 颗`, cls: 'st-wait' } : { text: '都寄到了', cls: 'st-ok' }, u.pending - u.due ? `${u.pending - u.due} 颗` : ''];
+    }),
+    '还没有账号。',
+  ));
+
+  // 备份：最近一次自动备份；每一种最新一份。两天多没有一份成功的自动备份，用红铅笔标出来。
+  const b = d.backup;
+  const box = $('backupState');
+  box.textContent = '';
+  const line = (text, cls = '') => {
+    const p = document.createElement('p');
+    p.className = `state-line${cls ? ` ${cls}` : ''}`;
+    p.textContent = text;
+    box.append(p);
+    return p;
+  };
+  if (!b.on) line('这台主机关着每日自动备份（DOUBEAR_AUTO_BACKUP=0）。');
+  else if (!b.lastResult) line('主机这次开起来以后还没轮到自动备份（今天已经备过，或刚开）。');
+  else if (b.lastResult.ok) line(`最近一次自动备份：${fmtTime(b.lastResult.at)} 备好了 ${b.lastResult.name}。`, 'st-ok');
+  else line(`最近一次自动备份：${fmtTime(b.lastResult.at)} 没成功：${b.lastResult.error}。过一会儿会再试。`, 'st-bad');
+  const auto = b.latestAuto ? `最近一份成功的自动备份：${fmtTime(b.latestAuto)}（${ago(Date.now() - Date.parse(b.latestAuto))}前）` : '还没有一份成功的自动备份';
+  const why = b.latestAuto ? '超过两天了' : '';
+  line(b.overdue ? `${auto}${why ? `，${why}` : ''}。去「错误记录」看看是怎么回事。` : `${auto}。`, b.overdue ? 'overdue' : '');
+  const LABEL = { daily: '每日', monthly: '每月', release: '发布前', manual: '手动' };
+  const latest = document.createElement('div');
+  latest.className = 'table-wrap';
+  latest.append(table(
+    ['种类', '最新一份'],
+    Object.entries(LABEL).map(([kind, label]) => [label, b.latest[kind]?.at ? fmtTime(b.latest[kind].at) : '还没有']),
+    '',
+  ));
+  box.append(latest);
+}
+
+async function loadBackups(data) {
+  let d = data;
+  if (!d) {
+    const r = await api('/api/admin/backups');
+    if (r.status === 401) return show('login');
+    if (!r.ok) return msg($('backupsMsg'), r.data.error ?? '读不到备份', 'bad');
+    d = r.data;
+  }
+  $('backupsHint').textContent = `放在 ${d.dir}。主机每天自动备一份；发布前、双击 备份.bat 也会备。还原要先停主机，再用 scripts/restore.mjs（见 docs/备份与还原.md）。`;
+  const TAPE = { daily: '', monthly: 'green', release: 'blue', manual: '' };
+  $('backupKinds').replaceChildren(...d.kinds.map((k) => {
+    const sheet = document.createElement('div');
+    sheet.className = 'sheet';
+    const title = document.createElement('h3');
+    title.className = `tape-title small ${TAPE[k.kind] ?? ''}`;
+    title.textContent = k.label;
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = `${k.items.length} 份，最多留 ${k.keep} 份，多了自动删最旧的。`;
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    wrap.append(table(
+      ['备份时间', '文件', '大小', '文件夹'],
+      k.items.map((it) => [it.at ? fmtTime(it.at) : '—', it.files ?? '—', mbText(it.bytes), it.name]),
+      '还没有。',
+    ));
+    sheet.append(title, hint, wrap);
+    return sheet;
+  }));
+}
+
+$('backupRun').addEventListener('click', async () => {
+  if (!(await confirmSlip('现在备一份「手动」？主机开着也能备，要一小会儿。手动的最多留 10 份，多了删最旧的。', '备一份', $('backupSlip')))) return;
+  $('backupRun').disabled = true;
+  msg($('backupsMsg'), '正在备…');
+  try {
+    const r = await api('/api/admin/backups/run', {});
+    if (r.status === 401) return show('login');
+    if (!r.ok) return msg($('backupsMsg'), `没备成：${r.data.error ?? '出错了'}`, 'bad');
+    const x = r.data.result;
+    msg($('backupsMsg'), `备好了：${x.name}，${x.users} 个账号、${x.notes} 张没撕的便利贴，${x.files} 个文件，共 ${mbText(x.bytes)}${x.removed?.length ? `；删掉了最旧的 ${x.removed.join('、')}` : ''}。`, 'good');
+    await loadBackups(r.data);
+  } catch (e) {
+    msg($('backupsMsg'), `没备成：${e.message}`, 'bad');
+  } finally {
+    $('backupRun').disabled = false;
+  }
+});
+
+async function loadHost() {
+  const r = await api('/api/admin/host');
+  if (r.status === 401) return show('login');
+  const d = r.data ?? {};
+  const facts = [
+    ['版本', d.version],
+    ['开了多久', `${ago(d.uptimeMs ?? 0)}（${fmtTime(d.startedAt)} 开的）`],
+    ['数据根', d.root],
+    ['库文件', `${mbText(d.db?.bytes)}${d.db?.walBytes ? `，另有还没并进去的 ${mbText(d.db.walBytes)}（-wal）` : ''}`],
+    ['账号', d.users === null ? '—' : `${d.users} 个`],
+    ['更新源里的版本', d.updates ?? '没有'],
+    ['管理页谁能打开', d.access === 'local' ? '只许本机' : '本机和局域网'],
+    ['日界时区', `${d.timezone}（今天是 ${d.today}）`],
+  ];
+  $('hostFacts').replaceChildren(...facts.flatMap(([k, v]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = k;
+    const dd = document.createElement('dd');
+    dd.textContent = String(v ?? '');
+    return [dt, dd];
+  }));
+  $('hostTables').replaceChildren(table(
+    ['', '多少', '表'],
+    (d.tables ?? []).map((t) => [t.label, t.count === null ? '没有这张表' : t.count, t.name]),
+    '',
+  ));
 }
 
 async function loadStats() {
@@ -380,6 +565,9 @@ $('modelsBtn').addEventListener('click', () => probe('模型列表已更新'));
 $('errorsBtn').addEventListener('click', () => void loadErrors());
 $('statsBtn').addEventListener('click', () => void loadStats());
 $('kbBtn').addEventListener('click', () => void loadKb());
+$('backgroundBtn').addEventListener('click', () => void loadBackground());
+$('backupsBtn').addEventListener('click', () => void loadBackups());
+$('hostBtn').addEventListener('click', () => void loadHost());
 $('kbRun').addEventListener('click', async () => {
   $('kbRun').disabled = true;
   $('kbMsg').textContent = '熊在理…';

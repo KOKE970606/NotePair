@@ -4,17 +4,13 @@ const path = require('node:path');
 const { readFeel } = require('./fx-layer.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
 
-const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
-// 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
-// 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
-const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
+// 纸色、胶带色、饮品色：见 note-kinds.cjs。
+const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS } = require('./note-kinds.cjs');
+
+// 画板胶带画成固定大小的一条，只属于小镇窗口，不能拖到桌面。
 const TAPE_SIZE = { width: 240, height: 46 };
 const isTape = item => !!item && TAPE_COLORS.includes(item.color);
-// 饮品：喝水一排也是一条便利贴记录，靠这种专门的颜色认出来；正文只存每瓶的时间，纸上只画瓶子。
-// 可以拖到桌面。以后的咖啡、牛奶、奶茶各加一种颜色。
-const WATER_COLOR = '#cfe8f4';
-// 咖啡、牛奶、奶茶：和喝水一样，每种一条特殊的便利贴记录，靠各自的颜色认出来。
-const DRINK_COLORS = [WATER_COLOR, '#e6d3bf', '#f4efe4', '#ecd9bd'];
+// 饮品纸上只画杯子，可以拖到桌面。
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 const DRINK_SIZE = { width: 380, height: 96 };
 /** 摆放时占的大小：胶带、饮品按画出来的那一条算，不按记录里的默认纸张大小。 */

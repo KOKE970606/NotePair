@@ -3,29 +3,19 @@
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+// 纸色、胶带色、饮品色、编号和星的格式、正文上限：见 note-kinds.cjs。
+const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
 
-const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
-// 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
-// 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
-const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
-// 饮品：喝水一排是一条特殊颜色的便利贴记录，正文只存每瓶的时间（一行一个「HH:MM」）。
-const WATER_COLOR = '#cfe8f4';
-// 咖啡、牛奶、奶茶：和喝水一样，每种一条特殊的便利贴记录，靠各自的颜色认出来；只有喝水每天自动摆回老位置。
-const DRINK_COLORS = [WATER_COLOR, '#e6d3bf', '#f4efe4', '#ecd9bd'];
 const dailyPlanId = date => `daily-plan-${date}`;
 // 用过喝水一排的人，新的一天在老位置摆回一排；编号按日期定死，两台电脑不会各摆一排。
 const dailyWaterId = date => `water-${date}`;
 // 每天的起始贴：一张空白的普通便利贴，没有标题。昨天有线头时，由服务端在它还没被动过时写进几行普通文字。
 const DAILY_PLAN_BODY = '';
-const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const USER_ID = /^[A-Za-z0-9_-]{1,120}$/;
-/** 星的编号（和主机 notes.ts 的 STAR_KEY 一样）。 */
-const STAR_KEY = /^[a-z0-9]{4,16}$/;
 /** 统计纸上的四种饮品。 */
 const SHEET_DRINKS = ['water', 'coffee', 'milk', 'tea'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const FORMAT_VERSION = 1;
-const BODY_MAX = 200_000;
 const LIMITS = { x: [0, 20_000], y: [0, 20_000], width: [220, 760], height: [180, 940], z: [0, 100_000] };
 const DEFAULT_ZONE = 'Asia/Singapore';
 // 没登录时的提示；登录成功后要清掉，不能留到登录以后。

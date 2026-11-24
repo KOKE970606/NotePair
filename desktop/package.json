@@ -50,6 +50,7 @@
       "photo-card.js",
       "sticky-notes-adapter.cjs",
       "notes-m2.cjs",
+      "note-kinds.cjs",
       "letter-reads.cjs",
       "letter-stack.js",
       "kb-preload.cjs",

@@ -1,5 +1,6 @@
 /* 小镇窗口与桌面贴共用的页面。带 ?note=<id> 打开的是一张桌面贴，否则是小镇画板。 */
 const api = window.stickyM1;
+// 下面几样固定值和桌面主进程的 note-kinds.cjs、主机的 notes.ts 一样，note-kinds.test.cjs 逐项对比。
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：颜色取自这组胶带色的便利贴记录，画成固定大小的一条彩色胶带，用来给一片区域写个标签。
 const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
@@ -11,6 +12,8 @@ const MILK_COLOR = '#f4efe4';
 const TEA_COLOR = '#ecd9bd';
 const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR];
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
+/** 星的编号。 */
+const STAR_KEY = /^[a-z0-9]{4,16}$/;
 // 喝水：一瓶 200ml，一排 10 瓶是一天的 2L；超过 2.5L（第 13 瓶起）新长的瓶子小一点、淡一点。
 const WATER = { cupMl: 200, goal: 10, softFrom: 12 };
 // 每杯是固定的估计值，不让改：咖啡一杯约 100mg 咖啡因，奶茶一杯约 30g 糖（一块方糖按 4g）。
@@ -551,7 +554,7 @@ function closeMenus(except = null) {
 /** 整张那颗星的编号（marks.starNote）；没打是空。 */
 function starNoteKeyOf(item) {
   if (item?.kind !== 'note' || item.formatVersion !== 2 || typeof item.body !== 'string') return '';
-  try { const key = JSON.parse(item.body)?.marks?.starNote; return typeof key === 'string' && /^[a-z0-9]{4,16}$/.test(key) ? key : ''; } catch { return ''; }
+  try { const key = JSON.parse(item.body)?.marks?.starNote; return typeof key === 'string' && STAR_KEY.test(key) ? key : ''; } catch { return ''; }
 }
 /**
  * 寄到了：主机说已经寄进知识库的星，盖上邮戳（三道波浪线加一个小圆）。
@@ -561,7 +564,7 @@ const sentStyle = document.createElement('style');
 document.head.append(sentStyle);
 let sentSignature = '';
 function paintSent(keys) {
-  const ok = [...new Set(keys || [])].filter(key => /^[a-z0-9]{4,16}$/.test(key)).sort();
+  const ok = [...new Set(keys || [])].filter(key => STAR_KEY.test(key)).sort();
   const signature = ok.join(',');
   if (signature === sentSignature) return;
   sentSignature = signature;

@@ -1,0 +1,21 @@
+// 便利贴记录的几样固定值：纸色、胶带色、饮品色、编号和星的格式、正文上限。桌面主进程只认这一份。
+// 页面 sticky-prototype.js 和主机 services/doubear/src/notes.ts 在别的进程里，各自留一份同样的值；
+// note-kinds.test.cjs 会逐项对比，改这里时三处一起改。
+
+/** 便利贴的纯色纸。 */
+const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
+// 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
+// 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
+const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
+// 饮品：每一种是一条特殊颜色的便利贴记录，正文只存每杯的时间（一行一个「HH:MM」）。
+// 喝水、咖啡、牛奶、奶茶依次排；只有喝水每天自动摆回老位置。
+const WATER_COLOR = '#cfe8f4';
+const DRINK_COLORS = [WATER_COLOR, '#e6d3bf', '#f4efe4', '#ecd9bd'];
+/** 便利贴和图片的编号。 */
+const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
+/** 星的编号。 */
+const STAR_KEY = /^[a-z0-9]{4,16}$/;
+/** 正文上限（字）。 */
+const BODY_MAX = 200_000;
+
+module.exports = { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, NOTE_ID, STAR_KEY, BODY_MAX };

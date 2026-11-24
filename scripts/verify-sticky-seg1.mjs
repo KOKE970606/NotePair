@@ -764,6 +764,7 @@ async function verifyTown(app, board) {
   await verifyDesktopNote(app, board);
   await verifyFormatSlip(app, board);
   await verifyWaterAndCopy(app, board);
+  await verifyKb(app, board);
   await selectPet(app, true);
   await waitFor('拉贴小纸可操作', () => app.pet.eval("!document.getElementById('noteCue').hidden"));
   const releaseCue = await dragPet(app, app.pet, '#newNote');
@@ -1289,6 +1290,102 @@ async function verifyWaterAndCopy(app, board) {
   await waitFor('Esc 放回去', () => board.eval("document.getElementById('drinkSheet').hidden"));
   await board.eval(`window.stickyM1.remove(${expr(coffee.id)})`);
   console.log('PASS 咖啡一排：喝一杯长一杯、约 100mg 和两颗豆子、存进主机；有了记录抽屉里出现统计纸，今天、本月叠成堆，今年是统计条');
+}
+
+/**
+ * 知识库一段（0.3 主线）：今天的贴里给一行打星 → 抽屉第三排拖出放大镜，知识库窗口只开一扇 →
+ * 「现在就理」（模拟模型）→ 左边有标签、右边有那一条 → 点「原文」小镇翻回那天、选中原件 → 那颗星盖上邮戳 → 小熊头收回。
+ */
+async function verifyKb(app, board) {
+  // 隔离主机的「星标整理 · 入库」配成模拟。主机每次调用都重读设置，开着也能改；只动这份临时资料。
+  // （先存一次接口时会把各个调用都写成空模型，「第一次出现照抄每日整理」就不再起作用，所以入库单独配。）
+  const { saveGateway, saveCallModel } = await import('../services/doubear/src/settings.ts');
+  const serviceRoot = join(root, 'service');
+  await saveGateway(serviceRoot, { provider: 'mock' });
+  await saveCallModel(serviceRoot, 'kb-ingest', { model: 'mock' });
+
+  await app.main.eval('globalThis.seg1.focusBoard()');
+  await board.eval("document.getElementById('viewport').scrollTop = 0");
+  const note = await board.eval('window.stickyM1.add({x:60,y:40})');
+  const selector = noteSelector(note.id);
+  await typeNote(board, note.id, '今天读了一章');
+  await pressEnter(board);
+  await board.send('Input.insertText', { text: '番茄钟要配休息 #读书' });
+  await lineAction(board, selector, 1, 'star');
+  const starred = await waitFor('打星的那一行存进主机', async () => {
+    const day = await app.main.eval("globalThis.seg1.request('/api/notes/day')");
+    const row = day?.notes?.find(item => item.noteId === note.id);
+    if (!row || row.formatVersion !== 2) return null;
+    const body = JSON.parse(row.body);
+    const key = body.marks?.star?.['1'];
+    return body.text === '今天读了一章\n番茄钟要配休息 #读书' && typeof key === 'string' && !body.marks.star['0'] ? { key } : null;
+  });
+  const marker = `${selector} .marker--star[data-key="${starred.key}"]`;
+  assert.ok(await board.eval(`!!document.querySelector(${expr(marker)})`), '打了星的那一行行首有一颗星');
+  assert.ok(!(await noteState(board)).kbSent.includes(starred.key), '还没寄，星上没有邮戳');
+  console.log('PASS 格式纸条里给一行打星，星的编号存进主机');
+
+  // 抽屉第三排：按住放大镜真的拖出来，松手处开知识库窗口。
+  const kbTarget = ({ url }) => url.endsWith('/kb.html');
+  assert.equal((await targets(app.port)).filter(kbTarget).length, 0, '开始时没有知识库窗口');
+  await board.eval("document.getElementById('drawerPull').click()");
+  await waitFor('抽屉里有放大镜', () => board.eval(`(() => { const lens = document.getElementById('shelfKb');
+    return !document.getElementById('toolShelf').hidden && !lens.hidden && lens.getClientRects().length > 0; })()`));
+  const lens = await board.eval(`(() => { const r = document.getElementById('shelfKb').getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+  await board.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...lens, button: 'left', buttons: 1, clickCount: 1 });
+  for (const step of [10, 40, 80, 120, 160]) {
+    await board.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: lens.x + step, y: lens.y + step, button: 'left', buttons: 1 });
+  }
+  await board.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: lens.x + 160, y: lens.y + 160, button: 'left', clickCount: 1 });
+  const kb = await target(app.port, '拖出放大镜打开知识库窗口', kbTarget);
+  await waitFor('知识库窗口就绪', () => kb.eval("document.readyState === 'complete' && !!window.doubearKb"));
+  // 再从同一条通道开一次：还是那一扇。
+  await board.eval('window.stickyM1.openKb({ x: 100, y: 120 })');
+  await sleep(500);
+  assert.equal((await targets(app.port)).filter(kbTarget).length, 1, '知识库窗口只开一扇');
+  console.log('PASS 抽屉第三排拖出放大镜打开知识库，再开还是同一扇');
+
+  // 「现在就理」：有一处没寄才出现；点了以后左边长出标签，右边是那一条。
+  await waitFor('「现在就理 · 1」出现', () => kb.eval(`(() => { const now = document.getElementById('kbNow');
+    return !now.hidden && now.textContent.trim() === '现在就理 · 1'; })()`));
+  await kb.eval("document.getElementById('kbNow').click()");
+  const page = await waitFor('理好了：左边有标签，右边有那一条', () => kb.eval(`(() => {
+    const tags = [...document.querySelectorAll('#kbTags .kb-tagrow:not(.is-untagged) .kb-tape')].map(t => t.firstChild.textContent);
+    const items = [...document.querySelectorAll('#kbPage .kb-item .kb-text')].map(t => t.textContent);
+    return tags.length && items.length ? { tags, items, now: !document.getElementById('kbNow').hidden } : null;
+  })()`), 20_000);
+  assert.deepEqual(page.tags, ['读书'], `模拟模型按 # 写法归到「读书」：${JSON.stringify(page)}`);
+  assert.equal(page.items.length, 1);
+  assert.ok(page.items[0].includes('番茄钟要配休息') && !page.items[0].includes('今天读了一章'), `只寄打了星的那一行：${JSON.stringify(page)}`);
+  assert.equal(page.now, false, '都寄了，「现在就理」藏起来');
+  console.log('PASS 「现在就理」用模拟模型寄进知识库：左边「读书」，右边那一条，按钮藏起');
+
+  // 「原文」：小镇先翻到昨天，点了以后翻回那天、选中原件。
+  const today = (await noteState(board)).today;
+  const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
+  await board.eval(`window.stickyM1.view(${expr(yesterday)})`);
+  await waitFor('小镇先翻到昨天', async () => (await noteState(board))?.viewDate === yesterday);
+  await kb.eval(`document.querySelector('#kbPage .kb-item button[aria-label="回到原文"]').click()`);
+  await waitFor('小镇翻回那天、选中原件', async () => (await noteState(board))?.viewDate === today
+    && await board.eval(`document.querySelector(${expr(selector)})?.classList.contains('is-selected')`));
+  assert.ok(await app.main.eval("globalThis.seg1.visible('sticky-prototype.html')"), '小镇窗口在前面');
+  console.log('PASS 点那一条的「原文」：小镇翻到那天，原件选中');
+
+  // 寄到了：那颗星盖上邮戳。
+  await waitFor('那颗星盖上邮戳', async () => (await noteState(board)).kbSent.includes(starred.key)
+    && await board.eval(`getComputedStyle(document.querySelector(${expr(marker)})).backgroundImage.includes('postmark.svg')`));
+  await shot(board, 'kb-1-postmark.png');
+  console.log('PASS 寄到的星盖上邮戳');
+
+  // 小熊头收回知识库窗口。
+  await kb.eval("document.getElementById('kbClose').click()");
+  await waitFor('知识库窗口收回', async () => (await targets(app.port)).every(entry => !kbTarget(entry)));
+  kb.close();
+  await app.main.eval('globalThis.seg1.focusBoard()');
+  await board.eval(`window.stickyM1.remove(${expr(note.id)})`);
+  await waitFor('测试贴已移走', async () => !(await noteState(board)).items.some(row => row.id === note.id));
+  console.log('PASS 知识库窗口的小熊头收回窗口');
 }
 
 /** 一个键一个键地敲（带字的键会触发真实的 insertText 输入）。 */

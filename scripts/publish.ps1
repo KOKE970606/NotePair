@@ -80,12 +80,9 @@ if ($LASTEXITCODE -ne 0) { Stop-Release '数据没备份成功，先不发布。
 
 # ---- 2. 测试 ----
 Step '跑测试（服务端、桌面端）'
-if ((Invoke-Shown (Join-Path $repo 'services\doubear') 'npm test') -ne 0) { Stop-Release '服务端测试没过。' }
-# 桌面端有个别计时类测试偶尔不稳，没过就再跑一次，两次都没过才算。
-if ((Invoke-Shown (Join-Path $repo 'desktop') 'node --test') -ne 0) {
-  Write-Host '桌面端测试没过，再跑一次确认…' -ForegroundColor Yellow
-  if ((Invoke-Shown (Join-Path $repo 'desktop') 'node --test') -ne 0) { Stop-Release '桌面端测试连着两次没过。' }
-}
+# 见 scripts/test.ps1：服务端 npm test，桌面端 node --test（没过再跑一次，两次都没过才算）。
+& (Join-Path $PSScriptRoot 'test.ps1')
+if ($LASTEXITCODE -ne 0) { Stop-Release '测试没过（哪一套见上面最后一行）。' }
 
 # ---- 3. 打安装包（先放在暂存处，不给客户端） ----
 Step "打安装包 $Version"

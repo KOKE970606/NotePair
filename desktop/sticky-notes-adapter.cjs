@@ -1,8 +1,6 @@
 // 正式记录 ↔ 小镇窗口里条目的形状。只管内容与摆放的存取，不管窗口、手势和回收。
-const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
-// 与正式存储同一套纸色；独立相纸条目需要一个基础色。
-const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
-const { BODY_MAX, DRINK_COLORS } = require('./notes-m2.cjs');
+// 与正式存储同一套纸色（见 note-kinds.cjs）；独立相纸条目需要一个基础色。
+const { COLORS, NOTE_ID, BODY_MAX, DRINK_COLORS } = require('./note-kinds.cjs');
 
 /**
  * 把正式记录映射成窗口里的条目：

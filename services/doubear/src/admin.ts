@@ -9,10 +9,15 @@ import {
   verifyPassword,
 } from './auth.ts';
 import { listModels, type FetchLike } from './gateway.ts';
-import { aggregateStats, failedCalls, readModelCalls } from './ledger.ts';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { aggregateStats, failedCalls, readModelCalls, type ModelCall } from './ledger.ts';
+import { readFileSync, statSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { DatabaseSync } from 'node:sqlite';
+import { BACKUP_KINDS, backupNow, backupTime, defaultBackupDir, describeBackup, listBackups, type AutoBackup, type BackupKind } from './backup.ts';
+import type { EventLog } from './events.ts';
+import type { AdminAccess } from './net.ts';
 import type { KnowledgeBase } from './kb.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
 import {
@@ -43,8 +48,113 @@ function sendJson(res: Res, code: number, body: unknown, headers: Record<string,
   res.end(JSON.stringify(body));
 }
 
-export function createAdmin(opts: { root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; today?: () => string; checkTools?: boolean }) {
+/* ---------------- 主机自己的报错 ---------------- */
+
+/**
+ * 主机记进 events/ 的一笔错误：只写哪一类、哪个接口、错误信息。
+ * 不写请求体、正文、密钥：JSON 解析错误的原话里会带着请求体的片段，换成一句话；模型密钥出现在信息里就打码。
+ */
+export function hostErrorPayload(root: string, what: string, error: unknown, extra: Record<string, string> = {}): Record<string, string> {
+  let message: string;
+  if (error instanceof SyntaxError) message = '请求体不是合法的 JSON';
+  else {
+    message = String((error as Error)?.message ?? error ?? '').replace(/\s+/g, ' ').trim();
+    let key = '';
+    try { key = loadSettings(root).gateway.apiKey; } catch { /* 读不到设置就不打码 */ }
+    if (key) message = message.split(key).join('••••');
+    message = message.slice(0, 300) || '出错了';
+  }
+  return { what, ...extra, message };
+}
+
+export type ErrorSource = 'model' | 'host' | 'backup';
+/** 新的在前；时间一样的保持原来的先后（sort 是稳定的）。 */
+const newestFirst = (a: { ts: string }, b: { ts: string }) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0);
+type HostError = { ts: string; what: string; path?: string; message: string };
+
+/** events/ 里最近的 error，新的在前，最多 limit 条。从最新的一天往回读，够数就停，不把所有事件都读一遍。 */
+async function readHostErrors(root: string, limit: number): Promise<HostError[]> {
+  const files: string[] = [];
+  async function walk(dir: string) {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.isDirectory()) await walk(join(dir, e.name));
+      else if (e.name.endsWith('.jsonl')) files.push(join(dir, e.name));
+    }
+  }
+  await walk(join(root, 'events'));
+  // 文件名就是日期（yyyy-mm-dd.jsonl），按名字倒排就是新的在前。
+  files.sort((a, b) => (a.slice(-16) < b.slice(-16) ? 1 : -1));
+  const out: HostError[] = [];
+  for (const file of files) {
+    let text = '';
+    try { text = await readFile(file, 'utf8'); } catch { continue; }
+    // 一个文件里后写的在下面：倒着读，同一毫秒的几条也是新的在前。
+    for (const line of text.split(/\r?\n/).reverse()) {
+      if (!line.includes('"error"')) continue;
+      try {
+        const r = JSON.parse(line);
+        if (r?.kind !== 'error' || typeof r.ts !== 'string') continue;
+        out.push({ ts: r.ts, what: String(r.what ?? ''), ...(typeof r.path === 'string' ? { path: r.path } : {}), message: String(r.message ?? '') });
+      } catch { /* 坏行跳过 */ }
+    }
+    if (out.length >= limit) break;
+  }
+  return out.sort(newestFirst).slice(0, limit);
+}
+
+/** 错误记录：模型调用失败和主机自己的报错合在一起，新的在前，最多 limit 条，各标一个来源。 */
+export async function mergedErrors(root: string, limit = 100) {
+  const model = failedCalls(await readModelCalls(root)).slice(0, limit).map((c) => ({
+    ts: c.ts, source: 'model' as ErrorSource, business: c.business, model: c.model,
+    reason: c.reason ?? '调用失败', draftKept: Boolean(c.draftKept),
+  }));
+  const host = (await readHostErrors(root, limit)).map((e) => ({
+    ts: e.ts, source: (e.what.startsWith('backup') ? 'backup' : 'host') as ErrorSource,
+    what: e.what, ...(e.path ? { path: e.path } : {}), reason: e.message || '出错了',
+  }));
+  return [...host, ...model].sort(newestFirst).slice(0, limit);
+}
+
+/* ---------------- 主机、后台、备份（只读看一眼） ---------------- */
+
+/** 超过这么久没有一份成功的自动备份（每日或每月），「后台」一页那一行用红铅笔标出来。 */
+export const BACKUP_OVERDUE_MS = 2 * 24 * 60 * 60 * 1000;
+export function backupOverdue(latestAuto: Date | null, now: Date): boolean {
+  return !latestAuto || now.getTime() - latestAuto.getTime() > BACKUP_OVERDUE_MS;
+}
+
+function fileSize(path: string): number | null {
+  try { return statSync(path).size; } catch { return null; }
+}
+
+function countRows(db: DatabaseSync | undefined, sql: string): number | null {
+  if (!db) return null;
+  try { return Number((db.prepare(sql).get() as { c: number } | undefined)?.c ?? 0); } catch { return null; }
+}
+
+const daysBack = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+
+function lastFailure(calls: ModelCall[], business: string) {
+  const c = failedCalls(calls).find((x) => x.business === business);
+  return c ? { ts: c.ts, reason: c.reason ?? '调用失败' } : null;
+}
+
+export function createAdmin(opts: {
+  root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; today?: () => string; checkTools?: boolean;
+  /** 主机的库：「主机」「后台」两页从这里数行数、看每日整理。 */
+  db?: DatabaseSync;
+  /** 主机版本（和 /api/version 同一个）、启动时刻、日界时区、管理页放行范围。 */
+  version?: string; startedAt?: number; timezone?: string; access?: AdminAccess;
+  /** 主机里的每日自动备份；null 是关着（DOUBEAR_AUTO_BACKUP=0）。 */
+  autoBackup?: AutoBackup | null;
+  /** 手动备份失败时记一笔进 events/。 */
+  log?: EventLog;
+}) {
   const root = opts.root;
+  const timezone = opts.timezone || 'Asia/Singapore';
+  const startedAt = opts.startedAt ?? Date.now();
   const letters = opts.letters ?? null;
   const fetchImpl = opts.fetchImpl ?? (fetch as FetchLike);
   const sessions = createSessions();
@@ -96,6 +206,132 @@ export function createAdmin(opts: { root: string; fetchImpl?: FetchLike; letters
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
+  }
+
+  const todayKey = () => opts.today?.() ?? dayInZone(new Date(), timezone);
+
+  /** 「主机」一页：版本、开了多久、数据放在哪、库多大、各表多少行、更新源里是哪一版、管理页放行范围、日界时区。 */
+  function hostInfo() {
+    const dbFile = join(root, 'data', 'doubear.sqlite');
+    let updates: string | null = null;
+    try {
+      const raw = readFileSync(join(root, 'desktop-updates', 'latest.json'), 'utf8').replace(/^﻿/, '');
+      updates = String(JSON.parse(raw)?.version ?? '') || null;
+    } catch { /* 没有就是没有 */ }
+    const db = opts.db;
+    return {
+      version: opts.version ?? '开发中',
+      startedAt: new Date(startedAt).toISOString(),
+      uptimeMs: Date.now() - startedAt,
+      root,
+      db: { file: dbFile, bytes: fileSize(dbFile), walBytes: fileSize(`${dbFile}-wal`) },
+      users: countRows(db, 'SELECT COUNT(*) AS c FROM users'),
+      tables: [
+        { name: 'notes', label: '便利贴（没撕的）', count: countRows(db, 'SELECT COUNT(*) AS c FROM notes WHERE deleted = 0') },
+        { name: 'note_assets', label: '图片', count: countRows(db, 'SELECT COUNT(*) AS c FROM note_assets') },
+        { name: 'note_daily_reviews', label: '每日整理', count: countRows(db, 'SELECT COUNT(*) AS c FROM note_daily_reviews') },
+        { name: 'kb_items', label: '知识库条目', count: countRows(db, 'SELECT COUNT(*) AS c FROM kb_items') },
+        { name: 'letters', label: '来信', count: countRows(db, 'SELECT COUNT(*) AS c FROM letters') },
+      ],
+      updates,
+      access: opts.access ?? 'lan',
+      timezone,
+      today: todayKey(),
+    };
+  }
+
+  /** 每一种备份最新一份的时间；还有最近一份成功的自动备份（每日、每月）是什么时候。 */
+  function latestBackups() {
+    const into = defaultBackupDir(root);
+    const latest = Object.fromEntries((Object.keys(BACKUP_KINDS) as BackupKind[]).map((kind) => {
+      const name = listBackups(into, kind)[0];
+      return [kind, name ? { name, at: backupTime(name)?.toISOString() ?? null } : null];
+    })) as Record<BackupKind, { name: string; at: string | null } | null>;
+    const autos = [latest.daily, latest.monthly].map((x) => (x?.at ? new Date(x.at) : null)).filter((d): d is Date => !!d);
+    const latestAuto = autos.length ? new Date(Math.max(...autos.map((d) => d.getTime()))) : null;
+    return { latest, latestAuto };
+  }
+
+  /**
+   * 「后台」一页：后台有没有在偷偷失败。账号只给名字，不给便利贴内容。
+   * 每日整理：最近 7 天（不含今天），每天一格：理好了 / 正在理 / 失败了（下次什么时候再试）/ 在排队 / 空的一天。
+   * 失败后 note-review.ts 记 retry_at = 一分钟后、claim 清空；正在理时 claim 有值、retry_at 是租约到期。
+   */
+  async function background() {
+    const db = opts.db;
+    const today = todayKey();
+    const now = Date.now();
+    const settings = loadSettings(root);
+    const calls = await readModelCalls(root);
+    const users = db ? (db.prepare('SELECT id, name FROM users ORDER BY created_at, name').all() as Array<{ id: string; name: string }>) : [];
+    const from = daysBack(today, 7);
+    const review = users.map((u) => {
+      const rows = db!.prepare('SELECT work_date, source_json, result_json, claim, retry_at FROM note_daily_reviews WHERE user_id = ? AND work_date >= ? AND work_date < ?')
+        .all(u.id, from, today) as Array<{ work_date: string; source_json: string; result_json: string | null; claim: string | null; retry_at: number }>;
+      const byDate = new Map(rows.map((r) => [r.work_date, r]));
+      // 还没进整理表的日子（后台还没轮到）：有没撕的贴或单独的图就算在排队。
+      const written = new Set((db!.prepare(`SELECT work_date FROM notes WHERE user_id = ? AND deleted = 0 AND work_date >= ? AND work_date < ?
+        UNION SELECT work_date FROM note_assets WHERE user_id = ? AND note_id IS NULL AND deleted = 0 AND work_date >= ? AND work_date < ?`)
+        .all(u.id, from, today, u.id, from, today) as Array<{ work_date: string }>).map((r) => r.work_date));
+      const days = [];
+      for (let n = 1; n <= 7; n++) {
+        const date = daysBack(today, n);
+        const row = byDate.get(date);
+        if (!row) {
+          if (written.has(date)) days.push({ date, status: 'queued' });
+          continue;
+        }
+        if (row.result_json) { days.push({ date, status: 'ready' }); continue; }
+        let empty = false;
+        try {
+          const source = JSON.parse(row.source_json);
+          empty = !(source?.notes?.length) && !(source?.photos?.length);
+        } catch { /* 读不出来当成有东西 */ }
+        const retryAt = Number(row.retry_at) || 0;
+        if (empty) days.push({ date, status: 'empty' });
+        else if (row.claim && retryAt > now) days.push({ date, status: 'running' });
+        else if (!row.claim && retryAt > now) days.push({ date, status: 'failed', retryAt: new Date(retryAt).toISOString() });
+        else days.push({ date, status: 'queued' });
+      }
+      return { user: u.name, days };
+    });
+
+    // 知识库：还有几颗星没寄。今天的星跨日才寄，单独数出来；失败原因 kb.ts 没按账号记，只给账本里最近一次。
+    const kb = opts.kb?.();
+    const yesterday = daysBack(today, 1);
+    const stars = users.map((u) => {
+      if (!kb) return { user: u.name, pending: null, due: null };
+      const pending = kb.overview(u.id, today).pending;
+      const due = kb.overview(u.id, yesterday).pending;
+      return { user: u.name, pending, due };
+    });
+
+    const { latest, latestAuto } = latestBackups();
+    const auto = opts.autoBackup;
+    return {
+      today,
+      review: { configured: isConfigured(settings, DAILY_SUMMARY), lastFailure: lastFailure(calls, DAILY_SUMMARY), users: review },
+      kb: { configured: isConfigured(settings, 'kb-ingest'), lastFailure: lastFailure(calls, 'kb-ingest'), users: stars },
+      backup: {
+        on: auto !== null && auto !== undefined,
+        lastResult: auto?.lastResult ?? null,
+        latest,
+        latestAuto: latestAuto?.toISOString() ?? null,
+        overdue: backupOverdue(latestAuto, new Date()),
+      },
+    };
+  }
+
+  /** 「备份」一页：四种各几份，每份的时间和大小。 */
+  function backups() {
+    const into = defaultBackupDir(root);
+    return {
+      dir: into,
+      kinds: (Object.keys(BACKUP_KINDS) as BackupKind[]).map((kind) => ({
+        kind, label: BACKUP_KINDS[kind].label, keep: BACKUP_KINDS[kind].keep,
+        items: listBackups(into, kind).map((name) => describeBackup(into, name)),
+      })),
+    };
   }
 
   async function handle(req: Req, res: Res, url: URL, body: any = {}): Promise<void> {
@@ -234,17 +470,39 @@ export function createAdmin(opts: { root: string; fetchImpl?: FetchLike; letters
     }
 
     if (p === '/api/admin/errors' && method === 'GET') {
-      const calls = await readModelCalls(root);
-      const items = failedCalls(calls)
-        .slice(0, 100)
-        .map((c) => ({
-          ts: c.ts,
-          business: c.business,
-          model: c.model,
-          reason: c.reason ?? '调用失败',
-          draftKept: Boolean(c.draftKept),
-        }));
-      sendJson(res, 200, { items });
+      sendJson(res, 200, { items: await mergedErrors(root, 100) });
+      return;
+    }
+
+    if (p === '/api/admin/host' && method === 'GET') {
+      sendJson(res, 200, hostInfo());
+      return;
+    }
+
+    if (p === '/api/admin/background' && method === 'GET') {
+      sendJson(res, 200, await background());
+      return;
+    }
+
+    if (p === '/api/admin/backups' && method === 'GET') {
+      sendJson(res, 200, backups());
+      return;
+    }
+
+    // 现在备一份「手动」。不做还原：还原要先停主机，留给 scripts/restore.mjs。
+    if (p === '/api/admin/backups/run' && method === 'POST') {
+      try {
+        const r = backupNow(root, { kind: 'manual' });
+        sendJson(res, 200, {
+          ok: true,
+          result: { name: r.name, at: backupTime(r.name)?.toISOString() ?? null, users: r.users, notes: r.notes, files: r.files, bytes: r.bytes, removed: r.removed },
+          ...backups(),
+        });
+      } catch (e) {
+        const entry = hostErrorPayload(root, 'backup-manual', e);
+        void opts.log?.append('error', entry).catch(() => {});
+        sendJson(res, 500, { error: entry.message });
+      }
       return;
     }
 
