@@ -1,6 +1,6 @@
 {
   "name": "doubear-desktop",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "豆豆小镇桌面程序：先起桌宠，双击打开工作区窗口",
   "main": "main.cjs",
