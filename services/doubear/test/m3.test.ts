@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,10 +15,12 @@ import {
   modelCallPath,
   readModelCalls,
 } from '../src/ledger.ts';
-import { isConfigured, loadSettings, maskKey, saveDailySummary, saveGateway } from '../src/settings.ts';
+import { isConfigured, loadSettings, maskKey, saveCallModel, saveDailySummary, saveGateway } from '../src/settings.ts';
 import { isPasswordSet, passwordPath, setPassword, verifyPassword } from '../src/auth.ts';
 import { createAdmin } from '../src/admin.ts';
 import { loadNoteReviewPrompt } from '../src/prompt.ts';
+
+const callOf = (data: any, id: string) => data.modules.flatMap((m: any) => m.calls).find((c: any) => c.id === id);
 
 // 测试里的密钥和密码都临时生成，不写死明文
 const KEY = `sk-test-${randomBytes(8).toString('hex')}`;
@@ -195,6 +197,53 @@ test('model: 空内容、解析不出纪要都算失败', async () => {
 
 /* ---------------- 「配好」的判定 ---------------- */
 
+test('settings: 新加的调用第一次出现先照抄每日整理，存过以后各管各的', async () => {
+  const root = await tempRoot();
+  try {
+    // 老的设置文件只有每日整理一行
+    await mkdir(join(root, 'config'), { recursive: true });
+    await writeFile(join(root, 'config', 'models.json'), JSON.stringify({
+      v: 1, gateway: { provider: 'mock', baseUrl: '', apiKey: '' },
+      businesses: { 'daily-summary': { model: 'pro-1', temperature: 0.2, maxTokens: 9000, timeoutMs: 30000 } },
+    }));
+    let s = loadSettings(root);
+    assert.deepEqual(s.businesses['kb-ingest'], s.businesses['daily-summary']);
+    assert.equal(isConfigured(s, 'kb-summary'), true);
+
+    await saveCallModel(root, 'kb-summary', { model: 'cheap-1' });
+    await saveDailySummary(root, { model: 'pro-2' });
+    s = loadSettings(root);
+    assert.equal(s.businesses['daily-summary'].model, 'pro-2');
+    assert.equal(s.businesses['kb-ingest'].model, 'pro-1');
+    assert.equal(s.businesses['kb-summary'].model, 'cheap-1');
+    await assert.rejects(saveCallModel(root, 'nope', { model: 'x' }));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('model: 每个调用用自己的模型，账本按调用记', async () => {
+  const root = await tempRoot();
+  try {
+    await saveGateway(root, { provider: 'compatible', baseUrl: 'http://x', apiKey: KEY });
+    await saveDailySummary(root, { model: 'pro-1' });
+    await saveCallModel(root, 'kb-summary', { model: 'cheap-1' });
+    const asked: string[] = [];
+    const fetchImpl = (async (_url: string, init: any) => {
+      asked.push(JSON.parse(init.body).model);
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"points":["一"]}' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200 });
+    }) as any;
+    const runtime = createModelRuntime({ root, fetchImpl });
+    assert.equal(await runtime.complete({ business: 'kb-summary', prompt: 'p', mock: () => '' }), '{"points":["一"]}');
+    assert.deepEqual(asked, ['cheap-1']);
+    assert.equal(runtime.isConfigured('kb-ingest'), false);
+    assert.equal(await runtime.complete({ business: 'kb-ingest', prompt: 'p', mock: () => '' }), null);
+    assert.deepEqual(asked, ['cheap-1']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('settings: 只填模型名不算配好；模拟要显式选', async () => {
   const root = await tempRoot();
   try {
@@ -315,7 +364,10 @@ test('admin: 设密码、登录、设置打码、错误与统计、退出', asyn
       assert.equal(r.status, 200);
       assert.equal(r.data.gateway.apiKey, undefined);
       assert.equal(r.data.gateway.hasKey, false);
-      assert.equal(r.data.configured, false);
+      assert.equal(callOf(r.data, 'daily-summary').configured, false);
+      // 管理页按「业务模块 → 调用」的清单画：每日整理一个调用，星标整理两个。
+      assert.deepEqual(r.data.modules.map((m: any) => [m.name, m.calls.map((c: any) => c.id)]),
+        [['每日整理', ['daily-summary']], ['星标整理', ['kb-ingest', 'kb-summary']]]);
 
       r = await call('/api/admin/gateway', { provider: 'compatible', baseUrl: 'http://x', apiKey: KEY }, 'POST');
       assert.equal(r.status, 200);
@@ -325,7 +377,14 @@ test('admin: 设密码、登录、设置打码、错误与统计、退出', asyn
       assert.ok(r.data.gateway.keyMasked.endsWith(KEY.slice(-4)));
 
       r = await call('/api/admin/model', { model: 'chat-1' }, 'POST');
-      assert.equal(r.data.configured, true);
+      assert.equal(callOf(r.data, 'daily-summary').configured, true);
+      assert.equal(callOf(r.data, 'kb-summary').configured, false);
+      r = await call('/api/admin/model', { call: 'kb-summary', model: 'cheap-1', temperature: 0.5 }, 'POST');
+      assert.equal(callOf(r.data, 'kb-summary').configured, true);
+      assert.equal(callOf(r.data, 'kb-summary').model.model, 'cheap-1');
+      assert.equal(callOf(r.data, 'daily-summary').model.model, 'chat-1');
+      r = await call('/api/admin/model', { call: 'nope', model: 'x' }, 'POST');
+      assert.equal(r.status, 400);
 
       r = await call('/api/admin/test', { provider: 'mock' }, 'POST');
       assert.equal(r.status, 200);
@@ -345,7 +404,8 @@ test('admin: 设密码、登录、设置打码、错误与统计、退出', asyn
       assert.equal(r.data.items[0].completionTokens, 20);
 
       r = await call('/api/admin/settings');
-      assert.deepEqual(r.data.prompt, { source: 'repo', text: loadNoteReviewPrompt() });
+      assert.equal(callOf(r.data, 'daily-summary').prompt, loadNoteReviewPrompt());
+      assert.match(callOf(r.data, 'kb-summary').prompt, /\{\{tag\}\}/);
 
       r = await call('/api/admin/logout', {}, 'POST');
       assert.equal(r.status, 200);

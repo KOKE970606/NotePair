@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+  <title>知识库</title>
+  <link rel="stylesheet" href="../assets/looseleaf/theme.css">
+  <link rel="stylesheet" href="kb.css">
+</head>
+<body data-looseleaf="board">
+  <!-- 知识库窗口（0.3 主线，第 5 步样子 A）：左边一列标签胶带，右边一页——上面熊理的汇总，下面一条条。 -->
+  <div class="kb-paper">
+    <header class="kb-bar">
+      <h1><span class="kb-lens" aria-hidden="true"></span>知识库</h1>
+      <!-- 还有星没寄才出现：点了马上寄，寄完它就藏起来。 -->
+      <button type="button" id="kbNow" class="kb-now" hidden></button>
+      <button type="button" id="kbClose" class="ink-button kb-close" title="收回" aria-label="收回知识库"></button>
+    </header>
+    <div class="kb-body">
+      <nav id="kbTags" class="kb-tags" aria-label="标签"></nav>
+      <main id="kbPage" class="kb-page" aria-live="polite"></main>
+    </div>
+    <p id="kbStatus" class="kb-status" role="status" hidden></p>
+  </div>
+  <script src="kb.js"></script>
+</body>
+</html>

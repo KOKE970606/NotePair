@@ -8,6 +8,11 @@ contextBridge.exposeInMainWorld('stickyM1', {
   copyText: text => ipcRenderer.send('sticky-m1:copy-text', text),
   // 过去的日子补星：只改星的正文。
   stars: data => ipcRenderer.send('sticky-m1:stars', data),
+  // 整理卡「想记住」那一条点了淡星：寄进知识库。
+  kbMemo: data => ipcRenderer.invoke('sticky-m1:kb-memo', data),
+  // 知识库：抽屉里拖出放大镜打开窗口；知识库里点「原文」，小镇翻到那一天、选中原件。
+  openKb: at => ipcRenderer.send('sticky-m1:open-kb', at),
+  onKbOriginal: fn => ipcRenderer.on('sticky-m1:kb-original', (_event, target) => fn(target)),
   passThrough: value => ipcRenderer.send('sticky-m1:pass-through', value === true),
   onPassReset: fn => ipcRenderer.on('sticky-m1:pass-reset', () => fn()),
   recycle: id => ipcRenderer.send('sticky-m1:recycle', id),

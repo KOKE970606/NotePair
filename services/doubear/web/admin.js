@@ -1,4 +1,4 @@
-// 豆豆小镇管理页：寄信、模型（网关 + 每日整理）、错误记录、统计、密码；首次设密码、登录、退出。
+// 豆豆小镇管理页：寄信、模型（网关 + 各业务模块的调用）、错误记录、统计、知识库、密码；首次设密码、登录、退出。
 // 只用原生模块和 fetch，没有框架、没有打包。信封和信纸用 /assets/looseleaf/letter.js（和桌面端同一套）。
 const $ = (id) => document.getElementById(id);
 const LetterPaper = window.LetterPaper;
@@ -35,7 +35,7 @@ function show(which) {
 
 /* ---------------- 左边的胶带目录 ---------------- */
 
-const PAGES = ['letters', 'model', 'errors', 'stats', 'password'];
+const PAGES = ['letters', 'model', 'errors', 'stats', 'kb', 'password'];
 function go(page, remember = true) {
   if (!PAGES.includes(page)) page = 'letters';
   for (const section of document.querySelectorAll('.page')) section.hidden = section.dataset.page !== page;
@@ -43,6 +43,7 @@ function go(page, remember = true) {
   if (remember && location.hash !== `#${page}`) history.replaceState(null, '', `#${page}`);
   if (page === 'errors') void loadErrors();
   if (page === 'stats') void loadStats();
+  if (page === 'kb') void loadKb();
 }
 for (const tab of document.querySelectorAll('.toc button')) tab.addEventListener('click', () => go(tab.dataset.page));
 
@@ -79,15 +80,106 @@ function fill(s) {
   $('baseUrl').value = s.gateway.baseUrl || '';
   $('apiKey').value = '';
   $('apiKey').placeholder = s.gateway.hasKey ? `已保存 ${s.gateway.keyMasked}，留空表示不改` : '还没填';
-  $('model').value = s.model.model || '';
-  $('temperature').value = s.model.temperature;
-  $('maxTokens').value = s.model.maxTokens;
-  $('timeoutMs').value = s.model.timeoutMs;
-  $('prompt').value = s.prompt.text;
+  renderModules(s.modules);
+  const calls = s.modules.flatMap((m) => m.calls.map((c) => ({ ...c, module: m.name })));
+  const missing = calls.filter((c) => !c.configured);
   const badge = $('badge');
   badge.hidden = false;
-  badge.textContent = s.configured ? '每日整理：配好了' : '每日整理：还没配好';
-  badge.classList.toggle('on', s.configured);
+  badge.textContent = missing.length ? `${missing[0].module}·${missing[0].name}：还没配好${missing.length > 1 ? ` 等 ${missing.length} 个` : ''}` : '模型：都配好了';
+  badge.classList.toggle('on', !missing.length);
+}
+
+/* ---------------- 业务模块：一个模块一张纸，每个调用一组设置 ----------------
+   第一层只有模型；温度、最大输出、超时、提示词收在「更多设置」里。
+   提示词随主机版本发布，只看不改：要改就改代码、过测试和检核。 */
+
+const TAPES = ['green', 'blue', ''];
+function field(label, input) {
+  const l = document.createElement('label');
+  l.append(label, input);
+  return l;
+}
+function numberInput(value, min, max, step) {
+  const i = document.createElement('input');
+  Object.assign(i, { type: 'number', min, max, step, value });
+  return i;
+}
+function renderModules(modules) {
+  const box = $('modules');
+  const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.dataset.call));
+  box.replaceChildren(...modules.map((m, i) => {
+    const sheet = document.createElement('div');
+    sheet.className = 'sheet module';
+    const title = document.createElement('h2');
+    title.className = `tape-title ${TAPES[i % TAPES.length]}`;
+    title.textContent = m.name;
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = m.hint;
+    sheet.append(title, hint, ...m.calls.map((c) => callForm(c, open.has(c.id))));
+    return sheet;
+  }));
+}
+function callForm(c, opened) {
+  const form = document.createElement('form');
+  form.className = 'call';
+  const head = document.createElement('h3');
+  head.className = 'call-name';
+  head.textContent = c.name;
+  const state = document.createElement('small');
+  state.className = `call-state${c.configured ? ' on' : ''}`;
+  state.textContent = c.configured ? '配好了' : '还没配好';
+  head.append(state);
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = c.hint;
+  const model = document.createElement('input');
+  Object.assign(model, { value: c.model.model || '', placeholder: '手填，或从模型列表里选' });
+  model.setAttribute('list', 'modelOptions');
+  const temperature = numberInput(c.model.temperature, 0, 2, 0.1);
+  const maxTokens = numberInput(c.model.maxTokens, 1, 393216, 1);
+  const timeoutMs = numberInput(c.model.timeoutMs, 1000, 600000, 1000);
+  const more = document.createElement('details');
+  more.dataset.call = c.id;
+  more.open = opened;
+  const sum = document.createElement('summary');
+  sum.textContent = '更多设置';
+  const grid = document.createElement('div');
+  grid.className = 'grid3';
+  grid.append(field('温度', temperature), field('最大输出', maxTokens), field('超时（毫秒）', timeoutMs));
+  const prompt = document.createElement('textarea');
+  Object.assign(prompt, { rows: 10, spellcheck: false, readOnly: true, value: c.prompt });
+  prompt.setAttribute('aria-label', `${c.name}提示词`);
+  const promptHint = document.createElement('p');
+  promptHint.className = 'hint';
+  promptHint.textContent = '提示词随主机版本发布，这里只看不改。';
+  more.append(sum, grid, field('提示词', prompt), promptHint);
+  const save = document.createElement('button');
+  save.type = 'submit';
+  save.className = 'tape-btn';
+  save.textContent = '保存';
+  const note = document.createElement('span');
+  note.className = 'msg';
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.append(save, note);
+  form.append(head, hint, field('模型', model), more, row);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const r = await api('/api/admin/model', {
+      call: c.id,
+      model: model.value,
+      temperature: Number(temperature.value),
+      maxTokens: Number(maxTokens.value),
+      timeoutMs: Number(timeoutMs.value),
+    });
+    if (r.status === 401) return show('login');
+    if (!r.ok) return msg(note, r.data.error ?? '没保存上', 'bad');
+    fill(r.data);
+    const fresh = $('modules').querySelector(`details[data-call="${c.id}"]`)?.closest('form')?.querySelector('.msg');
+    if (fresh) msg(fresh, '保存了', 'good');
+  });
+  return form;
 }
 
 async function loadSettings() {
@@ -168,6 +260,23 @@ async function loadStats() {
         it.completionTokens,
       ]),
       '还没有调用记录。',
+    ),
+  );
+}
+
+const KB_KIND = { line: '一行', note: '整张', memo: '想记住' };
+async function loadKb() {
+  const r = await api('/api/admin/kb');
+  if (r.status === 401) return show('login');
+  const items = r.data?.items ?? [];
+  $('kbRun').hidden = !r.data?.checkTools;
+  const wrap = $('kb');
+  wrap.textContent = '';
+  wrap.append(
+    table(
+      ['寄到', '谁', '哪天', '种类', '清理后的文字', '标签'],
+      items.map((it) => [fmtTime(it.createdAt), it.user, it.date, KB_KIND[it.kind] ?? it.kind, it.text, (it.tags ?? []).join('、')]),
+      '还没有寄进来的。',
     ),
   );
 }
@@ -266,25 +375,21 @@ async function probe(okText) {
 $('testBtn').addEventListener('click', () => probe('连上了'));
 $('modelsBtn').addEventListener('click', () => probe('模型列表已更新'));
 
-/* ---------------- 每日整理 ---------------- */
-
-$('modelForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const r = await api('/api/admin/model', {
-    model: $('model').value,
-    temperature: Number($('temperature').value),
-    maxTokens: Number($('maxTokens').value),
-    timeoutMs: Number($('timeoutMs').value),
-  });
-  if (!r.ok) return msg($('modelMsg'), r.data.error ?? '没保存上', 'bad');
-  fill(r.data);
-  msg($('modelMsg'), '保存了', 'good');
-});
-
 /* ---------------- 错误 / 统计 ---------------- */
 
 $('errorsBtn').addEventListener('click', () => void loadErrors());
 $('statsBtn').addEventListener('click', () => void loadStats());
+$('kbBtn').addEventListener('click', () => void loadKb());
+$('kbRun').addEventListener('click', async () => {
+  $('kbRun').disabled = true;
+  $('kbMsg').textContent = '熊在理…';
+  const r = await api('/api/admin/kb/simulate', {});
+  $('kbRun').disabled = false;
+  if (r.status === 401) return show('login');
+  const d = r.data ?? {};
+  $('kbMsg').textContent = d.unconfigured ? '模型还没配好，星都留着' : `当成 ${d.as ?? '明天'} 跑了一次：寄到 ${d.sent ?? 0} 条${d.left ? `，还有 ${d.left} 条没寄到` : ''}。小镇翻一下日子就能看到邮戳。`;
+  await loadKb();
+});
 
 /* ---------------- 改密码 ---------------- */
 

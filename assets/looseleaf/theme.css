@@ -202,6 +202,15 @@ body[data-looseleaf] .line-menu button.is-active .slip-label {
   [data-looseleaf="board"] .note.is-starred.star-fresh .note-star { animation: star-stick .42s cubic-bezier(.3, 1.4, .5, 1); }
   [data-looseleaf="board"] .note .draft .marker--star.is-fresh { animation: star-stick .36s cubic-bezier(.3, 1.4, .5, 1); }
 }
+/* 纪要里「想记住」那一条后面的星：没点是淡的；点了排上队是实心的；寄到了盖邮戳。 */
+[data-looseleaf="board"] .memo-star {
+  display: inline-block; width: 16px; height: 16px; margin-left: 6px; padding: 0; border: 0; vertical-align: -2px; cursor: pointer;
+  background: url("./star-line.svg") center / contain no-repeat; opacity: .32; transition: opacity .15s, transform .18s cubic-bezier(.34, 1.56, .64, 1);
+}
+[data-looseleaf="board"] .memo-star:hover:not(:disabled) { opacity: .8; transform: translateY(-1px) rotate(-8deg) scale(1.12); }
+[data-looseleaf="board"] .memo-star:disabled { cursor: default; }
+[data-looseleaf="board"] .memo-star[data-state="queued"] { opacity: 1; }
+[data-looseleaf="board"] .memo-star[data-state="sent"] { opacity: 1; background-image: url("./postmark.svg"), url("./star-line.svg"); background-size: contain, contain; }
 @keyframes star-stick { 0% { opacity: 0; scale: 1.6; rotate: -20deg; } 60% { opacity: 1; } 100% { scale: 1; rotate: 0deg; } }
 [data-looseleaf="board"] .fold-strip .draft p.foldable::after { content: none; }
 @media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] .note .draft p.foldable::after { transition: none; } }

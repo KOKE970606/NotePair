@@ -1,0 +1,729 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Completer } from './model.ts';
+import { isValidDateKey, STAR_KEY, type ApiResult, type NoteRow, type NoteStore } from './notes.ts';
+
+/*
+ * 知识库（0.3 主线）：打了星的，会攒进知识库。
+ * 人只打星；熊在后台把星清理干净、打上标签，寄进来。寄过的星记在 kb_sends，编号认「这一颗星」：
+ * 改了字星还是那颗，不再寄；取消再打上是新编号，会再寄一份（用户 11-20）。
+ * 今天的星跟跨日一起寄（当天还在改）；「现在就理」连今天的一起寄。模型没配、失败：星留着等下一次，不丢不报错。
+ * 先按行归类、再按标签整理（用户 11-23）：熊一行一行往下看，接着上一行说的用同一个标签，不是就挑已有的或新起一个；
+ * 一行一个标签，整张星里连续同一个标签的几行合成一条。一个标签下两条起，熊再把它们理成主次两层。
+ */
+
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+const PROMPT = resolve(HERE, '..', 'prompts', 'kb-ingest.md');
+const SUMMARY_PROMPT = resolve(HERE, '..', 'prompts', 'kb-summary.md');
+/** 「没贴标签」那一页的编号（标签都撕掉了的条目收在这里）。 */
+export const UNTAGGED = 'untagged';
+const INDENT = '　　';
+const MAX_TEXT = 4_000;
+const INGEST = 'kb-ingest';
+const SUMMARY = 'kb-summary';
+/** 一个标签几条起才整理：一条理出来只能是复述（用户 11-23）。 */
+export const MIN_SUMMARY = 2;
+
+/**
+ * 熊回的整理：{"points": [{"text": "主点", "sub": ["次点", …]}, "只有主点的也行"]}。
+ * 存成一点一行：主点行首「· 」，次点行首「　· 」（全角空格缩进，和便签里的子项一个写法）。
+ * 不是 JSON 的（换了模型）就按行收，行首有空白的算上一点的次点。
+ */
+export function summaryText(content: string | null): string {
+  const t = String(content ?? '').trim().replace(/^```\w*\s*/, '').replace(/```\s*$/, '').trim();
+  if (!t) return '';
+  type Point = { text: string; sub: string[] };
+  let points: Point[] | null = null;
+  const start = t.indexOf('{');
+  const end = t.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      const raw = JSON.parse(t.slice(start, end + 1))?.points;
+      if (Array.isArray(raw)) {
+        points = raw.map((p) => (typeof p === 'string' ? { text: p, sub: [] }
+          : { text: String(p?.text ?? ''), sub: Array.isArray(p?.sub) ? p.sub.map((x: unknown) => String(x ?? '')) : [] }));
+      }
+    } catch { /* 不是 JSON，按行收 */ }
+  }
+  if (!points) {
+    if (t.startsWith('{') || t.startsWith('[')) return '';
+    points = [];
+    for (const line of t.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      if (/^\s/.test(line) && points.length) points[points.length - 1].sub.push(line);
+      else points.push({ text: line, sub: [] });
+    }
+  }
+  const clean = (x: string) => x.replace(/^\s*(?:[·•\-*]|\d+[.、)])\s*/, '').replace(/\s+/g, ' ').trim();
+  const out: string[] = [];
+  for (const point of points) {
+    const main = clean(point.text);
+    if (!main) continue;
+    out.push(`· ${main}`);
+    for (const sub of point.sub.map(clean).filter(Boolean)) out.push(`　· ${sub}`);
+  }
+  return out.join('\n').slice(0, MAX_TEXT);
+}
+/** 一次交给熊的上限：字数（上下文 + 要寄的）和条数，超过就另开一批（用户 11-23：普通一天一个账号只调一次）。 */
+export const PACK_LIMITS = { maxChars: 8_000, maxItems: 20 };
+
+/**
+ * 按大小装批：从前往后装，装满（字数或条数到上限）就另开一批；一个单位不拆开（一张贴的星总在同一批）。
+ * 单个单位就超过上限的，自己一批。只按大小算，不看意思；以后别的业务要拆批也可以用这一个。
+ */
+export function packUnits<T>(units: T[], weigh: (unit: T) => { chars: number; items: number }, limits = PACK_LIMITS): T[][] {
+  const packs: T[][] = [];
+  let current: T[] = [];
+  let chars = 0;
+  let items = 0;
+  for (const unit of units) {
+    const w = weigh(unit);
+    if (current.length && (chars + w.chars > limits.maxChars || items + w.items > limits.maxItems)) {
+      packs.push(current);
+      current = [];
+      chars = 0;
+      items = 0;
+    }
+    current.push(unit);
+    chars += w.chars;
+    items += w.items;
+  }
+  if (current.length) packs.push(current);
+  return packs;
+}
+
+/** 要寄的一段。segs 是它分成的几段行（一行连同下面缩进的子项是一段），熊按段归标签；「想记住」只有一段、没有行号。 */
+type Snippet = { key: string; kind: 'note' | 'line' | 'memo'; text: string; segs: number[][] };
+type Batch = {
+  user: string; date: string; noteId: string | null; rev: number;
+  context: string; snippets: Snippet[];
+  /** 这一批寄到以后，一起记成寄过的星（整张寄的时候，里面的行星也算寄过）。 */
+  covers: Map<string, string>;
+};
+/** 熊回来的一颗星：分成几条，每条一个标签、记着来自原件哪几行。 */
+type Part = { text: string; tag: string; lines: number[] };
+type Item = { key: string; parts: Part[] };
+
+export const KB_SCHEMA = `
+CREATE TABLE IF NOT EXISTS kb_items (
+  user_id TEXT NOT NULL, item_id TEXT NOT NULL,
+  kind TEXT NOT NULL, text TEXT NOT NULL,
+  source_date TEXT NOT NULL, source_note_id TEXT, source_lines TEXT NOT NULL DEFAULT '[]', source_rev INTEGER NOT NULL DEFAULT 0,
+  edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS kb_tags (
+  user_id TEXT NOT NULL, tag_id TEXT NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, tag_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kb_tags_name ON kb_tags(user_id, name);
+CREATE TABLE IF NOT EXISTS kb_aliases (
+  user_id TEXT NOT NULL, alias TEXT NOT NULL, tag_id TEXT NOT NULL,
+  PRIMARY KEY (user_id, alias)
+);
+CREATE TABLE IF NOT EXISTS kb_item_tags (
+  user_id TEXT NOT NULL, item_id TEXT NOT NULL, tag_id TEXT NOT NULL,
+  PRIMARY KEY (user_id, item_id, tag_id)
+);
+CREATE TABLE IF NOT EXISTS kb_summaries (
+  user_id TEXT NOT NULL, tag_id TEXT NOT NULL, summary TEXT NOT NULL, item_key TEXT NOT NULL, updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, tag_id)
+);
+CREATE TABLE IF NOT EXISTS kb_sends (
+  user_id TEXT NOT NULL, star_key TEXT NOT NULL, source_date TEXT NOT NULL, source_note_id TEXT, item_id TEXT, sent_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, star_key)
+);
+CREATE INDEX IF NOT EXISTS idx_kb_sends_date ON kb_sends(user_id, source_date);
+CREATE TABLE IF NOT EXISTS kb_memos (
+  user_id TEXT NOT NULL, memo_key TEXT NOT NULL, work_date TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, memo_key)
+);
+`;
+
+/**
+ * 标签写法归一：全角半角、大小写、空格标点、「的」不同的，算同一个标签。
+ * 只差一个字的不在这里并：那可能是真不一样的两件事（前端 / 后端），交给熊拿着标签表挑（用户 11-20）。
+ */
+export function tagForm(name: string): string {
+  return name.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '').replace(/的/g, '');
+}
+
+function cleanTag(name: unknown): string {
+  return typeof name === 'string' ? name.normalize('NFKC').replace(/[\s#＃]+/g, ' ').trim().slice(0, 12) : '';
+}
+
+/** 一张便签的字：v2 取 text，v1 就是正文。 */
+function noteText(row: NoteRow): { lines: string[]; marks: Record<string, unknown> } {
+  if (row.format_version !== 2) return { lines: row.body.split('\n'), marks: {} };
+  try {
+    const raw = JSON.parse(row.body) as { text?: string; marks?: Record<string, unknown> };
+    return { lines: String(raw.text ?? '').split('\n'), marks: raw.marks ?? {} };
+  } catch { return { lines: [], marks: {} }; }
+}
+
+function indentOf(line: string): number {
+  let n = 0;
+  while (line.startsWith(INDENT.repeat(n + 1))) n++;
+  return n;
+}
+
+/** 一行和它下面缩进更深的要点。 */
+function withChildren(lines: string[], at: number): number[] {
+  const out = [at];
+  const level = indentOf(lines[at] ?? '');
+  for (let i = at + 1; i < lines.length && indentOf(lines[i]) > level && lines[i].trim(); i++) out.push(i);
+  return out;
+}
+
+/** 一张贴按行分段：一行连同它下面缩进更深的子项是一段；空行不算。 */
+function segmentsOf(lines: string[]): number[][] {
+  const out: number[][] = [];
+  for (let i = 0; i < lines.length;) {
+    if (!lines[i].trim()) { i++; continue; }
+    const seg = withChildren(lines, i);
+    out.push(seg);
+    i = seg[seg.length - 1] + 1;
+  }
+  return out;
+}
+
+/** 交给熊的原文：每段第一行前面标上段号【1】【2】…，子项照原样跟在下面；打了星的行标成重点。 */
+function segmentText(lines: string[], segs: number[][], emphasis: Set<number> = new Set()): string {
+  return segs.map((seg, n) => seg.map((at, j) => `${j ? '' : `【${n + 1}】`}${lines[at]}${emphasis.has(at) ? '　（重点）' : ''}`).join('\n'))
+    .join('\n').slice(0, MAX_TEXT);
+}
+
+/** 模拟档：每段原文压一压当清理结果；标签取 #词，没有就取第一个字面词；连着同一个标签的由程序合成一条。 */
+function mockItems(pack: Batch[]): string {
+  return JSON.stringify({
+    items: pack.flatMap((batch) => batch.snippets).map((s) => ({
+      key: s.key,
+      parts: s.text.split(/【(\d+)】/).slice(1).reduce<Array<{ from: number; to: number; text: string; tag: string }>>((out, piece, i, all) => {
+        if (i % 2) return out;
+        const n = Number(piece);
+        const text = String(all[i + 1] ?? '').split('\n').map((l) => l.replace(/^[　\s☐☑❖〓•○■]+/u, '').trim()).filter(Boolean).join('\n');
+        const hashes = [...text.matchAll(/#([^\s#，。；、]+)/g)].map((m) => m[1]);
+        const words = [...text.matchAll(/[一-龥]{2,4}/g)].map((m) => m[0]).filter((w) => !/今天|明天|一个|这个|没有|已经|可以|自己|什么/.test(w));
+        if (text) out.push({ from: n, to: n, text, tag: hashes[0] ?? words[0] ?? '随手记' });
+        return out;
+      }, []),
+    })),
+  });
+}
+
+export class KnowledgeBase {
+  private db: DatabaseSync;
+  private notes: NoteStore;
+  private complete: Completer;
+  /** 某个调用配好没有（编号见 settings.ts 的 MODULES）。 */
+  private configured: (callId: string) => boolean;
+  private now: () => number;
+  private running = false;
+  private backoff = new Map<string, number>();
+
+  constructor(db: DatabaseSync, notes: NoteStore, complete: Completer, configured: (callId: string) => boolean, now = Date.now) {
+    this.db = db;
+    this.notes = notes;
+    this.complete = complete;
+    this.configured = configured;
+    this.now = now;
+    db.exec(KB_SCHEMA);
+  }
+
+  private stamp(): string { return new Date(this.now()).toISOString(); }
+
+  private sent(user: string): Set<string> {
+    return new Set((this.db.prepare('SELECT star_key FROM kb_sends WHERE user_id = ?').all(user) as Array<{ star_key: string }>).map((r) => r.star_key));
+  }
+
+  /** 还没寄的星，按便签一批一批。includeToday 为假时，今天的先不寄（当天还在改）。 */
+  private batches(user: string, today: string, includeToday: boolean): Batch[] {
+    const sent = this.sent(user);
+    const rows = this.db.prepare(
+      `SELECT * FROM notes WHERE user_id = ? AND deleted = 0 AND format_version = 2 AND work_date <= ? AND body LIKE '%"star%'
+       ORDER BY work_date ASC, note_id ASC`,
+    ).all(user, today) as unknown as NoteRow[];
+    const out: Batch[] = [];
+    for (const row of rows) {
+      if (!includeToday && row.work_date >= today) continue;
+      const { lines, marks } = noteText(row);
+      const lineStars = new Map<number, string>();
+      if (marks.star && typeof marks.star === 'object' && !Array.isArray(marks.star)) {
+        for (const [i, key] of Object.entries(marks.star as Record<string, unknown>)) {
+          if (typeof key === 'string' && STAR_KEY.test(key) && Number(i) < lines.length) lineStars.set(Number(i), key);
+        }
+      }
+      const noteKey = typeof marks.starNote === 'string' && STAR_KEY.test(marks.starNote) ? marks.starNote : '';
+      const context = lines.join('\n').slice(0, MAX_TEXT);
+      const covers = new Map<string, string>();
+      const snippets: Snippet[] = [];
+      if (noteKey && !sent.has(noteKey)) {
+        // 整张优先：按行分段交给熊，连着同一个标签的合成一条；里面的行星只当作「这里是重点」，一起算寄过。
+        const segs = segmentsOf(lines);
+        snippets.push({ key: noteKey, kind: 'note', text: segmentText(lines, segs, new Set(lineStars.keys())), segs });
+        covers.set(noteKey, noteKey);
+        for (const key of lineStars.values()) if (!sent.has(key)) covers.set(key, noteKey);
+      } else {
+        for (const [i, key] of [...lineStars.entries()].sort((a, b) => a[0] - b[0])) {
+          if (sent.has(key)) continue;
+          const segs = [withChildren(lines, i)];
+          snippets.push({ key, kind: 'line', text: segmentText(lines, segs), segs });
+          covers.set(key, key);
+        }
+      }
+      if (snippets.length) out.push({ user, date: row.work_date, noteId: row.note_id, rev: row.content_rev, context, snippets, covers });
+    }
+    // 纪要里「想记住」点了淡星的：一天一批。
+    const memos = this.db.prepare('SELECT memo_key, work_date, text FROM kb_memos WHERE user_id = ? ORDER BY work_date, created_at')
+      .all(user) as Array<{ memo_key: string; work_date: string; text: string }>;
+    const byDate = new Map<string, Batch>();
+    for (const memo of memos) {
+      if (sent.has(memo.memo_key)) continue;
+      let batch = byDate.get(memo.work_date);
+      if (!batch) {
+        batch = { user, date: memo.work_date, noteId: null, rev: 0, context: '', snippets: [], covers: new Map() };
+        byDate.set(memo.work_date, batch);
+        out.push(batch);
+      }
+      batch.snippets.push({ key: memo.memo_key, kind: 'memo', text: `【1】${memo.text}`, segs: [[]] });
+      batch.covers.set(memo.memo_key, memo.memo_key);
+    }
+    return out;
+  }
+
+  private tagTable(user: string): string {
+    const tags = this.db.prepare('SELECT tag_id, name FROM kb_tags WHERE user_id = ? ORDER BY name').all(user) as Array<{ tag_id: string; name: string }>;
+    const aliases = this.db.prepare('SELECT alias, tag_id FROM kb_aliases WHERE user_id = ?').all(user) as Array<{ alias: string; tag_id: string }>;
+    if (!tags.length) return '（还没有）';
+    return tags.map((t) => {
+      const also = aliases.filter((a) => a.tag_id === t.tag_id).map((a) => a.alias);
+      return `- ${t.name}${also.length ? `（也叫：${also.join('、')}）` : ''}`;
+    }).join('\n');
+  }
+
+  /** 一批里的每张贴一段：贴的全文当上下文写一次，下面是这张贴要寄的几段。 */
+  private prompt(user: string, pack: Batch[]): string {
+    const sources = pack.map((batch, n) => {
+      const head = batch.noteId ? `来源 ${n + 1}：${batch.date} 的一张便签` : `来源 ${n + 1}：${batch.date} 整理卡里「想记住」的几条`;
+      const needsContext = batch.context && batch.snippets.some((s) => s.kind !== 'note');
+      const snippets = batch.snippets.map((s) => `编号：${s.key}\n种类：${s.kind}\n段数：${s.segs.length}\n原文：\n<<<\n${s.text}\n>>>`).join('\n\n');
+      return [head, ...(needsContext ? [`上下文：\n<<<\n${batch.context}\n>>>`] : []), snippets].join('\n\n');
+    }).join('\n\n====\n\n');
+    let out = readFileSync(PROMPT, 'utf8');
+    out = out.split('{{tags}}').join(this.tagTable(user));
+    out = out.split('{{snippets}}').join(sources);
+    return out;
+  }
+
+  /**
+   * 熊回来的 JSON：每个编号一项，里面按段分成几条（from–to 是段号，一条一个标签）。
+   * 连着两条标签写法一样的由程序合成一条；段号不对的按顺序接着算。没有 parts、只回了 text 的（换了模型）当成整段一条。
+   * 缺的编号这次不算寄到，下次再来。
+   */
+  private parse(content: string, snippets: Snippet[]): Item[] {
+    const t = String(content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const start = t.indexOf('{');
+    const end = t.lastIndexOf('}');
+    if (start < 0 || end <= start) return [];
+    let raw: unknown;
+    try { raw = JSON.parse(t.slice(start, end + 1)); } catch { return []; }
+    const items = Array.isArray((raw as { items?: unknown })?.items) ? (raw as { items: unknown[] }).items : [];
+    const wanted = new Map(snippets.map((s) => [s.key, s]));
+    const out: Item[] = [];
+    for (const it of items) {
+      const r = it as { key?: unknown; parts?: unknown };
+      const key = typeof r.key === 'string' ? r.key.trim() : '';
+      const snippet = wanted.get(key);
+      if (!snippet) continue;
+      const whole = !Array.isArray(r.parts);
+      const n = Math.max(snippet.segs.length, 1);
+      const at = (value: unknown, fallback: number) => {
+        const x = Number(value);
+        return Number.isInteger(x) && x >= 1 && x <= n ? x : fallback;
+      };
+      const parts: Part[] = [];
+      let next = 1;
+      for (const p of (whole ? [r] : r.parts as unknown[]) as Array<{ from?: unknown; to?: unknown; text?: unknown; tag?: unknown; tags?: unknown }>) {
+        const text = typeof p?.text === 'string' ? p.text.replace(/\r/g, '').replace(/【\d+】/g, '').trim().slice(0, MAX_TEXT) : '';
+        if (!text) continue;
+        const from = whole ? 1 : at(p.from, next);
+        const to = whole ? n : Math.max(at(p.to, from), from);
+        next = Math.min(to + 1, n);
+        const tag = cleanTag(typeof p.tag === 'string' ? p.tag : Array.isArray(p.tags) ? p.tags[0] : '');
+        const lines = snippet.segs.slice(from - 1, to).flat();
+        const last = parts[parts.length - 1];
+        if (last && tag && tagForm(last.tag) === tagForm(tag)) {
+          last.text = `${last.text}\n${text}`.slice(0, MAX_TEXT);
+          last.lines = [...new Set([...last.lines, ...lines])].sort((a, b) => a - b);
+        } else parts.push({ text, tag, lines });
+      }
+      if (!parts.length) continue;
+      wanted.delete(key);
+      out.push({ key, parts });
+    }
+    return out;
+  }
+
+  /** 标签：写法一样的并进已有的（含别名）；都不像才新建。 */
+  private tagId(user: string, name: string): string {
+    const form = tagForm(name);
+    if (!form) return '';
+    const tags = this.db.prepare('SELECT tag_id, name FROM kb_tags WHERE user_id = ?').all(user) as Array<{ tag_id: string; name: string }>;
+    const hit = tags.find((t) => tagForm(t.name) === form);
+    if (hit) return hit.tag_id;
+    const aliases = this.db.prepare('SELECT alias, tag_id FROM kb_aliases WHERE user_id = ?').all(user) as Array<{ alias: string; tag_id: string }>;
+    const alias = aliases.find((a) => tagForm(a.alias) === form);
+    if (alias) return alias.tag_id;
+    const id = randomUUID();
+    this.db.prepare('INSERT INTO kb_tags (user_id, tag_id, name, created_at) VALUES (?, ?, ?, ?)').run(user, id, name, this.stamp());
+    return id;
+  }
+
+  private save(batch: Batch, items: Item[]): number {
+    const ts = this.stamp();
+    let saved = 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const item of items) {
+        const snippet = batch.snippets.find((s) => s.key === item.key)!;
+        // 寄出去以后原件又改了、星又取消了：照样收下，知识库那份不跟着原件变（用户 11-20）。
+        // 一颗星可能分成几条（整张星里不同标签的几段）；寄送记录记第一条。
+        let itemId = '';
+        for (const part of item.parts) {
+          const id = randomUUID();
+          itemId ||= id;
+          this.db.prepare(`INSERT INTO kb_items (user_id, item_id, kind, text, source_date, source_note_id, source_lines, source_rev, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(batch.user, id, snippet.kind, part.text, batch.date, batch.noteId, JSON.stringify(part.lines), batch.rev, ts, ts);
+          const tagId = part.tag ? this.tagId(batch.user, part.tag) : '';
+          if (tagId) this.db.prepare('INSERT OR IGNORE INTO kb_item_tags (user_id, item_id, tag_id) VALUES (?, ?, ?)').run(batch.user, id, tagId);
+        }
+        for (const [star, owner] of batch.covers) {
+          if (owner !== item.key) continue;
+          this.db.prepare(`INSERT OR IGNORE INTO kb_sends (user_id, star_key, source_date, source_note_id, item_id, sent_at)
+            VALUES (?, ?, ?, ?, ?, ?)`).run(batch.user, star, batch.date, batch.noteId, itemId, ts);
+        }
+        saved++;
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return saved;
+  }
+
+  /**
+   * 寄一个人的星：所有没寄的合成一次交给熊，太大（PACK_LIMITS）才拆成几批，一批一次调用。
+   * 某一批没回来：这一批都等下次，不丢不报错；后台隔 10 分钟再试，「现在就理」不等。
+   */
+  async run(user: string, today: string, includeToday: boolean): Promise<{ status: 'ready' | 'unconfigured' | 'empty'; sent: number; left: number }> {
+    const batches = this.batches(user, today, includeToday);
+    const total = batches.reduce((n, b) => n + b.snippets.length, 0);
+    if (!batches.length) return { status: 'empty', sent: 0, left: 0 };
+    if (!this.configured(INGEST)) return { status: 'unconfigured', sent: 0, left: total };
+    if (!includeToday && (this.backoff.get(user) ?? 0) > this.now()) return { status: 'ready', sent: 0, left: total };
+    let sent = 0;
+    const packs = packUnits(batches, (b) => ({
+      chars: b.context.length + b.snippets.reduce((n, s) => n + s.text.length, 0),
+      items: b.snippets.length,
+    }));
+    for (const pack of packs) {
+      const content = await this.complete({ business: INGEST, prompt: this.prompt(user, pack), mock: () => mockItems(pack), maxTokens: 8000 });
+      const items = content ? this.parse(content, pack.flatMap((b) => b.snippets)) : [];
+      for (const batch of pack) {
+        // 寄的时候原件又被改了：这张贴这次先不收，下次按新的寄。
+        if (batch.noteId) {
+          const now = this.notes.get(user, batch.noteId);
+          if (!now || now.deleted || now.content_rev !== batch.rev) continue;
+        }
+        const mine = new Set(batch.snippets.map((s) => s.key));
+        const got = items.filter((item) => mine.has(item.key));
+        if (got.length) sent += this.save(batch, got);
+      }
+    }
+    const left = total - sent;
+    if (left) this.backoff.set(user, this.now() + 10 * 60_000);
+    else this.backoff.delete(user);
+    return { status: 'ready', sent, left };
+  }
+
+  /** 后台：跨日以后把过去日子的星寄出去。一次最多几批，不抢整理的模型。 */
+  async tick(todayKey: () => string) {
+    if (this.running || !this.configured(INGEST)) return;
+    this.running = true;
+    try {
+      const today = todayKey();
+      const users = this.db.prepare(`SELECT DISTINCT user_id FROM notes WHERE deleted = 0 AND format_version = 2 AND work_date < ? AND body LIKE '%"star%'
+        UNION SELECT DISTINCT user_id FROM kb_memos`).all(today) as Array<{ user_id: string }>;
+      for (const { user_id: user } of users) await this.run(user, today, false);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** 那一天里哪些星已经寄到（给小镇画「寄到了」的邮戳）。 */
+  sentKeys(user: string, date: string): string[] {
+    return (this.db.prepare('SELECT star_key FROM kb_sends WHERE user_id = ? AND source_date = ?').all(user, date) as Array<{ star_key: string }>)
+      .map((r) => r.star_key);
+  }
+
+  /** 纪要里「想记住」的一条：编号由日期和字算出来，同一条只排一次队。 */
+  memoKey(date: string, text: string): string {
+    return 'm' + createHash('sha1').update(`${date}\n${text}`).digest('hex').slice(0, 11);
+  }
+
+  /** 那一天纪要里点过淡星的：哪条在等、哪条寄到了。 */
+  memos(user: string, date: string): Record<string, 'queued' | 'sent'> {
+    const sent = this.sent(user);
+    const rows = this.db.prepare('SELECT memo_key, text FROM kb_memos WHERE user_id = ? AND work_date = ?').all(user, date) as Array<{ memo_key: string; text: string }>;
+    return Object.fromEntries(rows.map((r) => [r.text, sent.has(r.memo_key) ? 'sent' : 'queued']));
+  }
+
+  addMemo(user: string, date: string, text: string): string {
+    const key = this.memoKey(date, text);
+    this.db.prepare('INSERT OR IGNORE INTO kb_memos (user_id, memo_key, work_date, text, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(user, key, date, text, this.stamp());
+    return key;
+  }
+
+  /** 检核页（管理页）看的只读列表：最近寄到的条目和它们的标签。 */
+  listItems(limit = 200) {
+    const items = this.db.prepare(`SELECT i.*, u.name AS user_name FROM kb_items i LEFT JOIN users u ON u.id = i.user_id
+      WHERE i.deleted = 0 ORDER BY i.created_at DESC LIMIT ?`).all(limit) as Array<Record<string, unknown>>;
+    const tagRows = this.db.prepare(`SELECT it.user_id, it.item_id, t.name FROM kb_item_tags it JOIN kb_tags t ON t.user_id = it.user_id AND t.tag_id = it.tag_id`)
+      .all() as Array<{ user_id: string; item_id: string; name: string }>;
+    return items.map((i) => ({
+      user: i.user_name ?? i.user_id, kind: i.kind, text: i.text, date: i.source_date, createdAt: i.created_at,
+      tags: tagRows.filter((t) => t.user_id === i.user_id && t.item_id === i.item_id).map((t) => t.name),
+    }));
+  }
+
+  /**
+   * 检核用：当成已经到了明天，按后台的规矩跑一次寄送（今天的星这时就算「过去的日子」）。
+   * 先清掉失败后的等待，免得刚才失败过要等 10 分钟。正式主机上没有这个入口。
+   */
+  async simulateNextDay(today: string) {
+    const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    this.backoff.clear();
+    const users = this.db.prepare('SELECT id FROM users').all() as Array<{ id: string }>;
+    let sent = 0;
+    let left = 0;
+    let unconfigured = false;
+    for (const { id } of users) {
+      const r = await this.run(id, tomorrow, false);
+      sent += r.sent;
+      left += r.left;
+      if (r.status === 'unconfigured') unconfigured = true;
+    }
+    return { sent, left, unconfigured, as: tomorrow };
+  }
+
+  /** 所有人的星都寄一遍，连今天的。 */
+  async runAll(today: string) {
+    const users = this.db.prepare('SELECT id FROM users').all() as Array<{ id: string }>;
+    let sent = 0;
+    let left = 0;
+    let unconfigured = false;
+    for (const { id } of users) {
+      const r = await this.run(id, today, true);
+      sent += r.sent;
+      left += r.left;
+      if (r.status === 'unconfigured') unconfigured = true;
+    }
+    return { sent, left, unconfigured };
+  }
+
+  /* ---------------- 知识库窗口（第 7 步）：按标签翻、改、撕、合并、汇总 ---------------- */
+
+  /** 左边一列标签（按条目多少排）、「没贴标签」几条、还有几条星没寄（「现在就理」有没有可理的）。 */
+  overview(user: string, today: string) {
+    const tags = this.db.prepare(`SELECT t.tag_id AS id, t.name, COUNT(i.item_id) AS count FROM kb_tags t
+      JOIN kb_item_tags it ON it.user_id = t.user_id AND it.tag_id = t.tag_id
+      JOIN kb_items i ON i.user_id = it.user_id AND i.item_id = it.item_id AND i.deleted = 0
+      WHERE t.user_id = ? GROUP BY t.tag_id ORDER BY count DESC, t.name`).all(user) as Array<{ id: string; name: string; count: number }>;
+    const untagged = this.db.prepare(`SELECT COUNT(*) AS c FROM kb_items i WHERE i.user_id = ? AND i.deleted = 0
+      AND NOT EXISTS (SELECT 1 FROM kb_item_tags it JOIN kb_tags t ON t.user_id = it.user_id AND t.tag_id = it.tag_id
+        WHERE it.user_id = i.user_id AND it.item_id = i.item_id)`).get(user) as { c: number };
+    const pending = this.batches(user, today, true).reduce((n, b) => n + b.snippets.length, 0);
+    return { tags: tags.map((t) => ({ ...t, count: Number(t.count) })), untagged: Number(untagged.c), pending };
+  }
+
+  private tagItems(user: string, tagId: string) {
+    const rows = (tagId === UNTAGGED
+      ? this.db.prepare(`SELECT * FROM kb_items i WHERE i.user_id = ? AND i.deleted = 0 AND NOT EXISTS (
+          SELECT 1 FROM kb_item_tags it JOIN kb_tags t ON t.user_id = it.user_id AND t.tag_id = it.tag_id
+          WHERE it.user_id = i.user_id AND it.item_id = i.item_id) ORDER BY i.source_date DESC, i.created_at DESC`).all(user)
+      : this.db.prepare(`SELECT i.* FROM kb_items i JOIN kb_item_tags it ON it.user_id = i.user_id AND it.item_id = i.item_id
+          WHERE i.user_id = ? AND it.tag_id = ? AND i.deleted = 0 ORDER BY i.source_date DESC, i.created_at DESC`).all(user, tagId)
+    ) as Array<Record<string, any>>;
+    return rows.map((r) => ({
+      id: String(r.item_id), kind: String(r.kind), text: String(r.text), date: String(r.source_date),
+      noteId: r.source_note_id ? String(r.source_note_id) : null, edited: Number(r.edited) === 1,
+    }));
+  }
+
+  private itemsKey(items: Array<{ id: string; text: string }>): string {
+    return createHash('sha1').update(items.map((i) => `${i.id}\n${i.text}`).sort().join('\n\n')).digest('hex');
+  }
+
+  /** 一个标签一页：条目（新的在上）、熊的汇总（理的时候用的条目变了就标成要重理）。只有一条的不理，那一条就是正文。 */
+  tagPage(user: string, tagId: string) {
+    const tag = tagId === UNTAGGED ? { id: UNTAGGED, name: '没贴标签' }
+      : this.db.prepare('SELECT tag_id AS id, name FROM kb_tags WHERE user_id = ? AND tag_id = ?').get(user, tagId) as { id: string; name: string } | undefined;
+    if (!tag) return null;
+    const items = this.tagItems(user, tagId);
+    const row = tagId === UNTAGGED || items.length < MIN_SUMMARY ? undefined
+      : this.db.prepare('SELECT summary, item_key, updated_at FROM kb_summaries WHERE user_id = ? AND tag_id = ?').get(user, tagId) as { summary: string; item_key: string; updated_at: string } | undefined;
+    const summary = row ? { text: row.summary, updatedAt: row.updated_at, fresh: row.item_key === this.itemsKey(items) } : null;
+    return { tag, items, summary };
+  }
+
+  private summarizing = new Map<string, Promise<unknown>>();
+  /** 理一个标签的汇总：有新条目时打开就理（先显示旧的），也能手动「再理一次」。没配、失败就留着旧的。 */
+  summarize(user: string, tagId: string) {
+    const id = `${user}:${tagId}`;
+    const pending = this.summarizing.get(id);
+    if (pending) return pending;
+    const run = this.writeSummary(user, tagId).finally(() => this.summarizing.delete(id));
+    this.summarizing.set(id, run);
+    return run;
+  }
+
+  private async writeSummary(user: string, tagId: string) {
+    const page = tagId === UNTAGGED ? null : this.tagPage(user, tagId);
+    if (!page) return { status: 'missing' as const };
+    if (!page.items.length) return { status: 'empty' as const };
+    if (page.items.length < MIN_SUMMARY) return { status: 'single' as const };
+    if (!this.configured(SUMMARY)) return { status: 'unconfigured' as const };
+    const key = this.itemsKey(page.items);
+    const list = page.items.slice(0, 120).map((i) => `- ${i.date}：${i.text.replace(/\n+/g, '；')}`).join('\n');
+    const prompt = readFileSync(SUMMARY_PROMPT, 'utf8').split('{{tag}}').join(page.tag.name).split('{{items}}').join(list);
+    const content = await this.complete({
+      business: SUMMARY, prompt, maxTokens: 3000,
+      mock: () => JSON.stringify({ points: page.items.slice(0, 5).map((i) => {
+        const [main, ...sub] = i.text.split('\n');
+        return { text: main.slice(0, 30), sub: sub.slice(0, 3).map((x) => x.trim().slice(0, 30)) };
+      }) }),
+    });
+    const text = summaryText(content);
+    if (!text) return { status: 'failed' as const };
+    // 理的时候条目又变了：先存着，下次打开看到「要重理」再理。
+    this.db.prepare(`INSERT INTO kb_summaries (user_id, tag_id, summary, item_key, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (user_id, tag_id) DO UPDATE SET summary = excluded.summary, item_key = excluded.item_key, updated_at = excluded.updated_at`)
+      .run(user, tagId, text, key, this.stamp());
+    return { status: 'ready' as const, summary: this.tagPage(user, tagId)?.summary ?? null };
+  }
+
+  /** 人改了一条：记下来，熊以后不再动它。 */
+  editItem(user: string, itemId: string, text: string): boolean {
+    const clean = text.replace(/\r/g, '').trim().slice(0, MAX_TEXT);
+    if (!clean) return false;
+    return this.db.prepare('UPDATE kb_items SET text = ?, edited = 1, updated_at = ? WHERE user_id = ? AND item_id = ? AND deleted = 0')
+      .run(clean, this.stamp(), user, itemId).changes > 0;
+  }
+
+  /** 撕掉一条（纸屑过了时间才来）；拼回来就是 deleted = false。原件、纪要都不动。 */
+  setItemDeleted(user: string, itemId: string, deleted: boolean): boolean {
+    return this.db.prepare('UPDATE kb_items SET deleted = ?, updated_at = ? WHERE user_id = ? AND item_id = ?')
+      .run(deleted ? 1 : 0, this.stamp(), user, itemId).changes > 0;
+  }
+
+  /** 改标签名：原来的名字记成别名，熊以后不会再长出来。改成和另一个标签写法一样，就并进那一个。 */
+  renameTag(user: string, tagId: string, name: string): { ok: boolean; into?: string } {
+    const clean = cleanTag(name);
+    const tag = this.db.prepare('SELECT name FROM kb_tags WHERE user_id = ? AND tag_id = ?').get(user, tagId) as { name: string } | undefined;
+    if (!tag || !clean) return { ok: false };
+    if (clean === tag.name) return { ok: true };
+    const other = (this.db.prepare('SELECT tag_id, name FROM kb_tags WHERE user_id = ? AND tag_id <> ?').all(user, tagId) as Array<{ tag_id: string; name: string }>)
+      .find((t) => tagForm(t.name) === tagForm(clean));
+    if (other) return this.mergeTags(user, tagId, other.tag_id) ? { ok: true, into: other.tag_id } : { ok: false };
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('UPDATE kb_tags SET name = ? WHERE user_id = ? AND tag_id = ?').run(clean, user, tagId);
+      if (tagForm(tag.name) !== tagForm(clean)) {
+        this.db.prepare('INSERT OR REPLACE INTO kb_aliases (user_id, alias, tag_id) VALUES (?, ?, ?)').run(user, tag.name, tagId);
+      }
+      this.db.prepare('DELETE FROM kb_aliases WHERE user_id = ? AND alias = ?').run(user, clean);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    return { ok: true };
+  }
+
+  /** 把一个标签拖到另一个上：条目都挂到那一个，原来的名字和别名都记成那一个的别名（放回去）。 */
+  mergeTags(user: string, fromId: string, intoId: string): boolean {
+    if (fromId === intoId) return false;
+    const from = this.db.prepare('SELECT name FROM kb_tags WHERE user_id = ? AND tag_id = ?').get(user, fromId) as { name: string } | undefined;
+    const into = this.db.prepare('SELECT name FROM kb_tags WHERE user_id = ? AND tag_id = ?').get(user, intoId) as { name: string } | undefined;
+    if (!from || !into) return false;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare(`INSERT OR IGNORE INTO kb_item_tags (user_id, item_id, tag_id)
+        SELECT user_id, item_id, ? FROM kb_item_tags WHERE user_id = ? AND tag_id = ?`).run(intoId, user, fromId);
+      this.db.prepare('DELETE FROM kb_item_tags WHERE user_id = ? AND tag_id = ?').run(user, fromId);
+      this.db.prepare('UPDATE kb_aliases SET tag_id = ? WHERE user_id = ? AND tag_id = ?').run(intoId, user, fromId);
+      this.db.prepare('INSERT OR REPLACE INTO kb_aliases (user_id, alias, tag_id) VALUES (?, ?, ?)').run(user, from.name, intoId);
+      this.db.prepare('DELETE FROM kb_summaries WHERE user_id = ? AND tag_id = ?').run(user, fromId);
+      this.db.prepare('DELETE FROM kb_tags WHERE user_id = ? AND tag_id = ?').run(user, fromId);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    return true;
+  }
+
+  /** 撕掉一个标签：条目不删，只摘掉这个标签；一个标签都不剩的条目收进「没贴标签」（用户 11-20）。 */
+  removeTag(user: string, tagId: string): boolean {
+    const tag = this.db.prepare('SELECT 1 FROM kb_tags WHERE user_id = ? AND tag_id = ?').get(user, tagId);
+    if (!tag) return false;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const table of ['kb_item_tags', 'kb_aliases', 'kb_summaries', 'kb_tags']) {
+        this.db.prepare(`DELETE FROM ${table} WHERE user_id = ? AND tag_id = ?`).run(user, tagId);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    return true;
+  }
+
+  /** 便利贴接口里的知识库部分：纪要淡星排队、「现在就理」、知识库窗口的翻看和整理。 */
+  async handle(user: string, today: string, method: string, path: string, body: any, query?: URLSearchParams): Promise<ApiResult | null> {
+    const ok = (data: unknown): ApiResult => ({ status: 200, body: data });
+    const missing: ApiResult = { status: 404, body: { error: '这一条已经不在了' } };
+    const id = (value: unknown) => (typeof value === 'string' && /^[\w-]{1,80}$/.test(value) ? value : '');
+    if (path === '/api/notes/kb/overview' && method === 'GET') return ok(this.overview(user, today));
+    if (path === '/api/notes/kb/tag' && method === 'GET') {
+      const page = this.tagPage(user, id(query?.get('id')));
+      return page ? ok(page) : missing;
+    }
+    if (path === '/api/notes/kb/summary' && method === 'POST') return ok(await this.summarize(user, id(body?.tagId)));
+    if (path === '/api/notes/kb/item' && method === 'POST') {
+      return this.editItem(user, id(body?.id), typeof body?.text === 'string' ? body.text : '') ? ok({ ok: true }) : missing;
+    }
+    if (path === '/api/notes/kb/item/delete' && method === 'POST') {
+      return this.setItemDeleted(user, id(body?.id), body?.deleted !== false) ? ok({ ok: true }) : missing;
+    }
+    if (path === '/api/notes/kb/tag/rename' && method === 'POST') {
+      const r = this.renameTag(user, id(body?.id), typeof body?.name === 'string' ? body.name : '');
+      return r.ok ? ok(r) : missing;
+    }
+    if (path === '/api/notes/kb/tag/merge' && method === 'POST') {
+      return this.mergeTags(user, id(body?.from), id(body?.into)) ? ok({ ok: true }) : missing;
+    }
+    if (path === '/api/notes/kb/tag/delete' && method === 'POST') {
+      return this.removeTag(user, id(body?.id)) ? ok({ ok: true }) : missing;
+    }
+    if (path === '/api/notes/kb/memo' && method === 'POST') {
+      const date = typeof body?.date === 'string' ? body.date : '';
+      const text = typeof body?.text === 'string' ? body.text.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
+      if (!isValidDateKey(date) || date > today || !text) return { status: 400, body: { error: '这一条寄不了' } };
+      return { status: 200, body: { ok: true, key: this.addMemo(user, date, text) } };
+    }
+    if (path === '/api/notes/kb/run' && method === 'POST') {
+      return { status: 200, body: await this.run(user, today, true) };
+    }
+    return null;
+  }
+}

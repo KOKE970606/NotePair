@@ -150,15 +150,15 @@ test('收起要点：marks.fold 是可选的行号列表，越界、重复、不
   assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, other: [] }), 2), null, '别的字段仍不收');
 });
 
-test('打星：marks.star 是行号列表，marks.starNote 只能是 true；和收起要点同一种规矩', () => {
+test('打星：每颗星一个短编号；marks.star 是 { 行号: 编号 }，marks.starNote 是一个编号', () => {
   const text = '☐ 第一件\n　　○ 要点\n普通一行';
-  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, star: [0, 2] }), 2), '一行的星');
-  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, starNote: true }), 2), '整张的星');
-  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, fold: [0], star: [2], starNote: true }), 2), '和收起要点一起');
-  for (const star of [[3], [-1], [1, 1], [0.5], '0', { 0: true }]) {
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, star: { 0: 'a1b2c3', 2: 'zz9900' } }), 2), '一行的星');
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, starNote: 'k3k3k3' }), 2), '整张的星');
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, fold: [0], star: { 2: 'abcd12' }, starNote: 'efgh34' }), 2), '和收起要点一起');
+  for (const star of [{ 3: 'abcd12' }, { '-1': 'abcd12' }, { 0.5: 'abcd12' }, { 0: 'AB' }, { 0: 'has space' }, { 0: true }, [0, 2], '0']) {
     assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, star }), 2), null, JSON.stringify(star));
   }
-  for (const starNote of [false, 1, 'true', {}]) {
+  for (const starNote of [true, false, 1, 'TRUE', 'ab', {}]) {
     assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, starNote }), 2), null, JSON.stringify(starNote));
   }
 });

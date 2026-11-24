@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { EventLog } from './events.ts';
+import type { KnowledgeBase } from './kb.ts';
 import type { SessionUser } from './users.ts';
 
 /** 与 M1 样例同一套纯色纸，便于手感一致。 */
@@ -241,6 +242,9 @@ export function validNoteImage(value: unknown): NoteImage | null {
   return { ...out, frame: raw.frame, tapeLayout: raw.tapeLayout, labelDate: raw.labelDate, labelText: raw.labelText } as NoteImage;
 }
 
+/** 星的编号：几位小写字母和数字。 */
+export const STAR_KEY = /^[a-z0-9]{4,16}$/;
+
 function validMarks(value: unknown, text: string): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const marks = value as Record<string, unknown>;
@@ -248,15 +252,22 @@ function validMarks(value: unknown, text: string): boolean {
   if (!marks.hl || typeof marks.hl !== 'object' || Array.isArray(marks.hl)) return false;
   const hl = marks.hl as Record<string, unknown>;
   const lines = text.split('\n');
-  // 收起要点的勾选行、打了星的行：都是行号列表，可以没有。
-  for (const key of ['fold', 'star'] as const) {
-    if (marks[key] === undefined) continue;
-    const rows = marks[key];
+  // 收起要点的勾选行：行号列表，可以没有。
+  if (marks.fold !== undefined) {
+    const rows = marks.fold;
     if (!Array.isArray(rows) || rows.length > 5_000) return false;
     if (rows.some((n) => !Number.isInteger(n) || n < 0 || n >= lines.length) || new Set(rows).size !== rows.length) return false;
   }
-  // 整张打星：只有 true 一种写法，没打就不写。
-  if (marks.starNote !== undefined && marks.starNote !== true) return false;
+  // 打星：每颗星一个短编号。一行的星 { 行号: 编号 }，整张的星就是一个编号；没打就不写。
+  // 编号认「这一颗星」：寄过的不再寄，取消再打上是新编号（见 kb.ts）。
+  if (marks.star !== undefined) {
+    const star = marks.star;
+    if (!star || typeof star !== 'object' || Array.isArray(star) || Object.keys(star).length > 5_000) return false;
+    for (const [line, key] of Object.entries(star as Record<string, unknown>)) {
+      if (!/^(0|[1-9]\d{0,4})$/.test(line) || Number(line) >= lines.length || !STAR_KEY.test(String(key)) || typeof key !== 'string') return false;
+    }
+  }
+  if (marks.starNote !== undefined && (typeof marks.starNote !== 'string' || !STAR_KEY.test(marks.starNote))) return false;
   if (Object.keys(hl).length > 5_000) return false;
   for (const [key, rawRanges] of Object.entries(hl)) {
     if (!/^(0|[1-9]\d{0,4})$/.test(key) || Number(key) >= lines.length || !Array.isArray(rawRanges) || rawRanges.length > 1_000) return false;
@@ -831,6 +842,7 @@ export function createNotesApi(opts: {
   readPreview?: (user: string, date: string) => unknown;
   runPreview?: (user: string, date: string, today: () => string) => Promise<unknown>;
   rerunReview?: (user: string, date: string) => Promise<string>;
+  kb?: KnowledgeBase;
 }) {
   const timezone = opts.timezone || 'Asia/Singapore';
   const clock = opts.now ?? (() => new Date());
@@ -920,6 +932,8 @@ export function createNotesApi(opts: {
             ...(plan?.deleted === 1 ? { deletedDailyPlan: noteView(plan) } : {}),
             assets: store.listAssetsByDate(userId, date).map(noteAssetView),
             attachedAssets: store.listAssetsByDate(userId, date, true).map(noteAssetView),
+            // 知识库：这一天里已经寄到的星（编号），小镇在这些星上盖邮戳。
+            kbSent: opts.kb?.sentKeys(userId, date) ?? [],
           },
         };
       }
@@ -1063,22 +1077,25 @@ export function createNotesApi(opts: {
         return { status: 200, body: { date, weather: row?.weather ?? '', mood: row?.mood ?? '' } };
       }
 
-      // 过去某天的整理带上主题词与结论的修正，和读的时候一个样子。
-      const pastReview = (date: string) => {
-        const review = opts.readReview?.(userId, date);
-        return review ?? { status: 'pending' };
-      };
+      // 整理卡上「想记住」那几条：点过淡星的，哪条在等、哪条寄到了。
+      const withMemos = (date: string, review: unknown) =>
+        review && typeof review === 'object' && opts.kb ? { ...review, kbMemos: opts.kb.memos(userId, date) } : review;
+      const pastReview = (date: string) => withMemos(date, opts.readReview?.(userId, date) ?? { status: 'pending' });
+      if (path.startsWith('/api/notes/kb/') && opts.kb) {
+        const r = await opts.kb.handle(userId, today, method, path, body, query);
+        if (r) return r;
+      }
       if (path === '/api/notes/review' && method === 'GET') {
         const date = query.get('date') ?? '';
         if (!isValidDateKey(date) || date > today) return bad('还不能看未来的日子');
-        return { status: 200, body: date === today ? opts.readPreview?.(userId, date) ?? { status: 'pending' } : pastReview(date) };
+        return { status: 200, body: date === today ? withMemos(date, opts.readPreview?.(userId, date) ?? { status: 'pending' }) : pastReview(date) };
       }
       // 只有他自己点了才整理：今天是「截至现在」，过去的日子是再理一次。
       if (path === '/api/notes/review' && method === 'POST') {
         const date = typeof body.date === 'string' ? body.date : '';
         if (!isValidDateKey(date) || date > today) return bad('还不能整理未来的日子');
         if (date === today) {
-          return { status: 200, body: await opts.runPreview?.(userId, today, () => dayKeyInZone(clock(), timezone)) ?? { status: 'unconfigured' } };
+          return { status: 200, body: withMemos(today, await opts.runPreview?.(userId, today, () => dayKeyInZone(clock(), timezone)) ?? { status: 'unconfigured' }) };
         }
         const status = await opts.rerunReview?.(userId, date) ?? 'unconfigured';
         return { status: 200, body: status === 'ready' ? pastReview(date) : { status } };

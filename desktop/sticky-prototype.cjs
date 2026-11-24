@@ -36,6 +36,8 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   const store = backend;
   let board = null;
   let boardViewport = null;
+  // 知识库窗口（0.3 主线）：从抽屉里拖出放大镜打开；普通窗口，不置顶，能和小镇、桌面贴同时开着；小熊头收回。
+  let kbWin = null;
   const floats = new Map();
   let drag = null;
   // 有动画层时，桌宠拉贴先由假纸跟手，真实浮窗在落稳后接手。
@@ -75,6 +77,8 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     for (const win of [board, ...floats.values()]) {
       if (win && !win.isDestroyed()) win.webContents.send('sticky-m1:state', snapshot(win));
     }
+    // 退出登录了：知识库窗口跟着收起，不留别人的东西。
+    if (kbWin && !kbWin.isDestroyed() && !snapshot().accountEditable) kbWin.close();
   }
   function itemOf(id) {
     return snapshot().items.find(row => row.id === id) || store.floating?.(id) || null;
@@ -405,6 +409,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!pull) beginPull(hint);
   }
   function stop() {
+    if (kbWin && !kbWin.isDestroyed()) kbWin.destroy();
     if (pull) failPull(pull);
     subscribeTo(null);
     finishDrag();
@@ -417,6 +422,49 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     stop();
     if (board && !board.isDestroyed()) board.destroy();
   }
+  /** 打开知识库窗口：已经开着就拿到前面来；新开的落在放大镜松手的地方附近，整个留在屏幕里。 */
+  function openKb(at) {
+    if (kbWin && !kbWin.isDestroyed()) { kbWin.show(); kbWin.focus(); return; }
+    const point = at ?? screen.getCursorScreenPoint();
+    const area = screen.getDisplayNearestPoint(point).workArea;
+    const width = Math.min(820, area.width);
+    const height = Math.min(600, area.height);
+    const x = Math.round(Math.max(area.x, Math.min(area.x + area.width - width, point.x - 80)));
+    const y = Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 40)));
+    const base = options();
+    kbWin = new BrowserWindow({
+      ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: '豆豆熊 · 知识库',
+      webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'kb-preload.cjs') },
+    });
+    attachGuards(kbWin);
+    kbWin.loadFile(path.join(__dirname, 'kb.html'));
+    kbWin.once('ready-to-show', () => { if (kbWin && !kbWin.isDestroyed()) { kbWin.show(); kbWin.focus(); } });
+    kbWin.on('closed', () => { kbWin = null; });
+  }
+  const fromKb = event => !!kbWin && !kbWin.isDestroyed() && event.sender === kbWin.webContents && event.senderFrame === event.sender.mainFrame;
+  // 小镇抽屉里拖出放大镜：页面给的是小镇窗口里的位置，换成屏幕上的。
+  ipcMain.on('sticky-m1:open-kb', (event, at) => {
+    if (!board || ownWindow(event) !== board || !snapshot().accountEditable) return;
+    const b = board.getContentBounds();
+    const ok = at && Number.isFinite(at.x) && Number.isFinite(at.y);
+    openKb(ok ? { x: b.x + at.x, y: b.y + at.y } : null);
+  });
+  // 知识库窗口只认这几条：问主机（/api/notes/kb/ 一组）、回原文、复制汇总、收回。
+  ipcMain.handle('kb:call', async (event, req) => {
+    if (!fromKb(event) || !req || typeof req.path !== 'string' || typeof req.method !== 'string') return { status: 400, data: {} };
+    return await store.kb?.(req.method, req.path, req.body) ?? { status: 0, data: {} };
+  });
+  ipcMain.on('kb:original', (event, data) => {
+    if (!fromKb(event) || !data || !/^\d{4}-\d{2}-\d{2}$/.test(String(data.date))) return;
+    const target = { date: String(data.date), noteId: typeof data.noteId === 'string' && /^[\w-]{1,80}$/.test(data.noteId) ? data.noteId : null };
+    show(true);
+    const send = () => { if (board && !board.isDestroyed()) { board.show(); board.focus(); board.webContents.send('sticky-m1:kb-original', target); } };
+    if (board?.webContents.isLoading?.()) board.webContents.once('did-finish-load', send);
+    else send();
+  });
+  ipcMain.on('kb:copy', (event, text) => { if (fromKb(event) && typeof text === 'string') clipboard?.writeText(text.slice(0, 20_000)); });
+  ipcMain.on('kb:close', event => { if (fromKb(event)) kbWin.close(); });
+
   ipcMain.handle('sticky-m1:get', event => {
     const win = ownWindow(event);
     if (!win) return null;
@@ -446,6 +494,11 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
     if (!Object.keys(next).length) return;
     store.patch(item.id, next, win !== board);
   });
+  // 整理卡里「想记住」那一条后面的淡星：点一下交给主机排队，寄进知识库。只给小镇窗口。
+  ipcMain.handle('sticky-m1:kb-memo', async (event, data) => {
+    if (!board || ownWindow(event) !== board || !data || typeof data.text !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(String(data.date))) return { ok: false };
+    return await store.kbMemo?.(String(data.date), data.text.slice(0, 500)) ?? { ok: false };
+  });
   // 过去的日子补星：小镇在看哪天，那天的贴就能补星（字不能改，存储层会查）。桌面贴是今天的，走 patch。
   ipcMain.on('sticky-m1:stars', (event, data) => {
     const win = ownWindow(event);
@@ -473,7 +526,7 @@ function createStickyPrototype({ BrowserWindow, ipcMain, screen, onExit, backend
   ipcMain.on('sticky-m1:recycle', (event, id) => {
     if (floats.has(id) && ownWindow(event) === floats.get(id)) recycle(id, undefined, { fly: true });
   });
-  ipcMain.handle('sticky-m1:feel', event => (ownWindow(event) ? readFeel() : null));
+  ipcMain.handle('sticky-m1:feel', event => (ownWindow(event) || fromKb(event) ? readFeel() : null));
   /** 只认这张桌面贴自己的窗口发来的、关于它自己的请求。 */
   function ownFloat(event, id) {
     const win = typeof id === 'string' && floats.get(id);

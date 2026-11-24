@@ -9,6 +9,7 @@ import { DouBearStore } from './store.ts';
 import { EventLog } from './events.ts';
 import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NoteStore } from './notes.ts';
 import { NoteReview } from './note-review.ts';
+import { KnowledgeBase } from './kb.ts';
 import { createModelRuntime } from './model.ts';
 import { createAdmin } from './admin.ts';
 import { LetterStore } from './letters.ts';
@@ -46,10 +47,13 @@ const timezone = process.env.DOUBEAR_TIMEZONE || 'Asia/Singapore';
 // 来信：所有用户共用一组。检核主机（scripts/check.ps1）设 DOUBEAR_LETTER_DRAFTS=1，读接口才带上草稿；正式主机永远只给已寄出的。
 const letters = new LetterStore(db.db, { timezone });
 const letterDrafts = process.env.DOUBEAR_LETTER_DRAFTS === '1';
-const admin = createAdmin({ root, letters });
+// 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页知识库一页多「当成已经跨日，跑一次后台寄送」。
+const admin = createAdmin({ root, letters, kb: () => kb, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1' });
 // 便利贴：日界按明确的 IANA 时区（首版 Asia/Singapore，可用环境变量改），不跟随主机本地时区。
 const noteStore = new NoteStore(db.db, db.noteAssetsDir);
 const noteReview = new NoteReview(db.db, noteStore, model.summarize, model.isConfigured);
+// 知识库：打了星的，跨日后由熊清理、打标签寄进来。
+const kb = new KnowledgeBase(db.db, noteStore, model.complete, model.isConfigured);
 const notes = createNotesApi({
   store: noteStore,
   log,
@@ -58,6 +62,7 @@ const notes = createNotesApi({
   readPreview: (user, date) => noteReview.readPreview(user, date),
   runPreview: (user, date, today) => noteReview.preview(user, date, today),
   rerunReview: (user, date) => noteReview.rerun(user, date),
+  kb,
 });
 
 function json(res: any, code: number, body: unknown, headers: Record<string, string> = {}) {
@@ -230,6 +235,7 @@ server.listen(port, host, () => {
   console.log(JSON.stringify({ listening: `http://${host}:${port}`, db: db.file, root, tickMs: TICK_MS }));
   function review() {
     void noteReview.tick(notes.today).catch(error => console.error('便利贴每日整理待重试', (error as Error).message));
+    void kb.tick(notes.today).catch(error => console.error('知识库寄送待重试', (error as Error).message));
   }
   review();
   setInterval(review, TICK_MS);

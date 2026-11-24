@@ -177,6 +177,8 @@ function createStickyNotesAdapter({ notes }) {
       accountName: latest.user?.name || '',
       editable: latest.editable && latest.viewDate === latest.today,
       accountEditable: !!latest.user && !latest.needsLogin,
+      // 知识库：已经寄到的星的编号，小镇在这些星上盖邮戳。
+      kbSent: latest.kbSent || [],
     };
   }
 
@@ -344,6 +346,9 @@ function createStickyNotesAdapter({ notes }) {
     monthSummary: month => notes.monthSummary(month),
     drinkYear: year => notes.drinkYear?.(year) ?? null,
     hiddenDrinks: next => notes.hiddenDrinks?.(next) ?? [],
+    kbMemo: (date, text) => notes.kbMemo?.(date, text) ?? { ok: false },
+    // 知识库窗口：翻看、改、撕、标签、汇总、「现在就理」都走这一条，路径由存储层再查一遍。
+    kb: (method, urlPath, body) => notes.kb?.(method, urlPath, body) ?? { status: 0, data: {} },
     // 过去的日子补星：只认「除了星什么都没变」的正文，存储层再查一遍。
     stars: (id, body) => {
       if (!NOTE_ID.test(String(id)) || typeof body !== 'string' || !latest.user || latest.needsLogin) return { ok: false };

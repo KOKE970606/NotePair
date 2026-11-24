@@ -71,9 +71,18 @@ function sanitizeReason(reason: unknown, apiKey: string): string {
   return s.slice(0, 300);
 }
 
+/**
+ * 通用的一次模型调用：给提示词，拿回原样的文字；没配好、失败都返回 null。
+ * business 是调用编号（见 settings.ts 的 MODULES）：用这个调用自己配的模型，账本里也按它记。
+ * 模拟档不走网络，用调用方给的 mock 算出结果。
+ */
+export type Completer = (input: { business: string; prompt: string; mock: () => string; maxTokens?: number }) => Promise<string | null>;
+
 export type ModelRuntime = {
-  isConfigured(): boolean;
+  /** 不给编号就是每日整理。 */
+  isConfigured(callId?: string): boolean;
   summarize: Summarizer;
+  complete: Completer;
 };
 
 export function createModelRuntime(opts: {
@@ -88,8 +97,8 @@ export function createModelRuntime(opts: {
   const fetchImpl = opts.fetchImpl ?? (fetch as FetchLike);
   const now = opts.now ?? (() => new Date());
 
-  function configured(): boolean {
-    return isConfigured(loadSettings(settingsRoot));
+  function configured(callId: string = DAILY_SUMMARY): boolean {
+    return isConfigured(loadSettings(settingsRoot), callId);
   }
 
   const summarize: Summarizer = async ({ draft, images = [] }) => {
@@ -154,5 +163,36 @@ export function createModelRuntime(opts: {
     }
   };
 
-  return { isConfigured: configured, summarize };
+  const complete: Completer = async ({ business, prompt, mock, maxTokens }) => {
+    const settings = loadSettings(settingsRoot);
+    if (!isConfigured(settings, business)) return null;
+    const b = settings.businesses[business];
+    const started = Date.now();
+    let promptTokens = 0;
+    let completionTokens = 0;
+    try {
+      let content = '';
+      if (settings.gateway.provider === 'mock') content = mock();
+      else {
+        const r = await chatComplete({
+          gateway: settings.gateway, model: b.model, prompt, temperature: b.temperature,
+          maxTokens: Math.max(2000, Math.min(b.maxTokens, maxTokens ?? b.maxTokens)), timeoutMs: b.timeoutMs, fetchImpl,
+          deepSeekJson: /^deepseek-(flash|v4-pro)$/i.test(b.model),
+        });
+        content = r.content;
+        promptTokens = r.promptTokens;
+        completionTokens = r.completionTokens;
+      }
+      await appendModelCall(root, { business, model: b.model, ts: now().toISOString(), durationMs: Date.now() - started, promptTokens, completionTokens, ok: true });
+      return content;
+    } catch (e) {
+      await appendModelCall(root, {
+        business, model: b.model, ts: now().toISOString(), durationMs: Date.now() - started, promptTokens, completionTokens,
+        ok: false, reason: sanitizeReason(e, settings.gateway.apiKey) || '调用失败',
+      });
+      return null;
+    }
+  };
+
+  return { isConfigured: configured, summarize, complete };
 }

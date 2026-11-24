@@ -646,15 +646,15 @@ test('补星：只差星的正文才收（字、马克笔、收起要点、图�
   h.controller.edit(note.noteId, v2('第一行\n第二行', { hl: { 0: [[0, 2]] } }), 2);
   assert.ok(await h.controller._internals.settle());
 
-  const starred = v2('第一行\n第二行', { hl: { 0: [[0, 2]] }, star: [1], starNote: true });
+  const starred = v2('第一行\n第二行', { hl: { 0: [[0, 2]] }, star: { 1: 'abc123' }, starNote: 'note12' });
   assert.deepEqual(h.controller.editStars(note.noteId, starred, 2), { ok: true });
   assert.ok(await h.controller._internals.settle());
   assert.equal(h.server.note(note.noteId).body, starred, '星存进主机');
 
   for (const [label, body] of [
-    ['改了字', v2('第一行改了\n第二行', { hl: { 0: [[0, 2]] }, star: [1] })],
-    ['改了马克笔', v2('第一行\n第二行', { star: [1] })],
-    ['改了收起要点', v2('第一行\n第二行', { hl: { 0: [[0, 2]] }, fold: [0], star: [1] })],
+    ['改了字', v2('第一行改了\n第二行', { hl: { 0: [[0, 2]] }, star: { 1: 'abc123' } })],
+    ['改了马克笔', v2('第一行\n第二行', { star: { 1: 'abc123' } })],
+    ['改了收起要点', v2('第一行\n第二行', { hl: { 0: [[0, 2]] }, fold: [0], star: { 1: 'abc123' } })],
     ['坏 JSON', '{"version":2,'],
   ]) {
     assert.equal(h.controller.editStars(note.noteId, body, 2).ok, false, label);
@@ -664,7 +664,7 @@ test('补星：只差星的正文才收（字、马克笔、收起要点、图�
   const old = await h.controller.add({ x: 80, y: 80 });
   h.controller.edit(old.noteId, '旧的一行', 1);
   assert.ok(await h.controller._internals.settle());
-  assert.equal(h.controller.editStars(old.noteId, v2('旧的一行', { starNote: true }), 2).ok, true);
+  assert.equal(h.controller.editStars(old.noteId, v2('旧的一行', { starNote: 'old123' }), 2).ok, true);
 });
 
 test('统计纸藏起来的饮品：每个账号记在本机，重开还在；不认识的饮品不收，清空就忘掉', async (t) => {

@@ -70,6 +70,7 @@ function setup(t, { store = fakeStore(), fx = fakeFx(), pet = null } = {}) {
     setPosition(x, y) { Object.assign(this.bounds, { x, y }); }
     setBounds(next) { Object.assign(this.bounds, next); }
     destroy() { this.destroyed = true; this.emit('closed'); }
+    close() { let stopped = false; this.emit('close', { preventDefault() { stopped = true; } }); if (!stopped) this.destroy(); }
   }
   const ipc = new EventEmitter(); const handlers = new Map(); ipc.handle = (name, fn) => handlers.set(name, fn);
   const copied = [];
@@ -367,6 +368,40 @@ test('补星的通道：只认小镇窗口、小镇在看的那天的贴、登�
   h.store.state.accountEditable = false;
   h.ipc.emit('sticky-m1:stars', h.event(board), { id: note.id, body: '{}' });
   assert.equal(calls.length, 1);
+});
+
+test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知识库那一组；原文翻回小镇；小熊头收回；退出登录跟着收', async t => {
+  const h = setup(t); h.controller.show();
+  const board = h.windows[0];
+  h.store.state.accountEditable = true;
+  const calls = [];
+  h.store.kb = (method, path) => { calls.push([method, path]); return { status: 200, data: { ok: true } }; };
+  h.ipc.emit('sticky-m1:open-kb', h.event(board), { x: 100, y: 120 });
+  const kbWin = h.windows.at(-1);
+  assert.ok(kbWin.loaded.file.endsWith('kb.html'));
+  assert.match(kbWin.options.webPreferences.preload, /kb-preload\.cjs$/);
+  assert.equal(kbWin.options.alwaysOnTop, undefined, '普通窗口，不置顶');
+  h.ipc.emit('sticky-m1:open-kb', h.event(board), { x: 300, y: 300 });
+  assert.equal(h.windows.filter(w => w.loaded?.file?.endsWith('kb.html')).length, 1, '只开一扇');
+  const ask = (win, req) => h.handlers.get('kb:call')(h.event(win), req);
+  assert.deepEqual(await ask(kbWin, { method: 'GET', path: '/api/notes/kb/overview' }), { status: 200, data: { ok: true } });
+  assert.deepEqual(await ask(board, { method: 'GET', path: '/api/notes/kb/overview' }), { status: 400, data: {} }, '小镇窗口不能借这条');
+  assert.deepEqual(calls, [['GET', '/api/notes/kb/overview']]);
+  h.ipc.emit('kb:original', h.event(kbWin), { date: '2026-11-22', noteId: 'note-1234' });
+  h.ipc.emit('kb:original', h.event(kbWin), { date: '坏日期' });
+  assert.deepEqual(board.webContents.sent.filter(([channel]) => channel === 'sticky-m1:kb-original').map(([, x]) => x), [{ date: '2026-11-22', noteId: 'note-1234' }]);
+  h.ipc.emit('kb:close', h.event(board));
+  assert.equal(kbWin.isDestroyed(), false, '别的窗口收不了它');
+  h.ipc.emit('kb:close', h.event(kbWin));
+  assert.equal(kbWin.isDestroyed(), true);
+  // 再开一扇，退出登录时跟着收起。
+  h.ipc.emit('sticky-m1:open-kb', h.event(board), { x: 100, y: 120 });
+  const again = h.windows.at(-1);
+  h.store.publish({ accountEditable: false });
+  assert.equal(again.isDestroyed(), true);
+  // 没登录不打开。
+  h.ipc.emit('sticky-m1:open-kb', h.event(board), { x: 100, y: 120 });
+  assert.equal(h.windows.at(-1), again);
 });
 
 test('「找记录」「来源」都去掉了：通道都不在；翻到原件那天的通道留给知识库的「原文」，只认小镇窗口', async t => {

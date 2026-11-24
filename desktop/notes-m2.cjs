@@ -19,6 +19,8 @@ const dailyWaterId = date => `water-${date}`;
 const DAILY_PLAN_BODY = '';
 const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const USER_ID = /^[A-Za-z0-9_-]{1,120}$/;
+/** 星的编号（和主机 notes.ts 的 STAR_KEY 一样）。 */
+const STAR_KEY = /^[a-z0-9]{4,16}$/;
 /** 统计纸上的四种饮品。 */
 const SHEET_DRINKS = ['water', 'coffee', 'milk', 'tea'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -417,6 +419,8 @@ function createNotesDesktop({
   dailyPlanning = false,
 }) {
   const local = new LocalNoteStore(root, serverUrl);
+  /** 知识库：主机说已经寄到的星的编号（看过的日子攒起来）。 */
+  const kbSent = new Set();
   // 本机记一笔：每个账号的喝水一排上次摆在哪。撕掉今天那一排就忘掉，第二天不再摆回。
   const toolsFile = path.join(root, 'sticky-m2', 'tools.json');
   let toolsCache = null;
@@ -906,6 +910,7 @@ function createNotesDesktop({
       editable: !!user && viewDate === today && !needsLogin,
       readOnly: viewDate !== today,
       timezone,
+      kbSent: [...kbSent],
       notes: sorted.map(view),
       // 画板图片：主机摆放 + 本机已暂存未上传的，断网时也要能画回来。
       assets: mergedAssets(),
@@ -1330,6 +1335,8 @@ function createNotesDesktop({
       return;
     }
     if (res.status !== 200 || !res.data || !Array.isArray(res.data.notes)) return;
+    // 知识库：这一天里已经寄到的星（编号）。小镇在这些星上盖「寄到了」的邮戳。
+    if (Array.isArray(res.data.kbSent)) for (const key of res.data.kbSent) if (STAR_KEY.test(String(key))) kbSent.add(String(key));
     // 画板独立图片：只缓存服务返回的摆放，不改动正文与贴记录。
     if (Array.isArray(res.data.assets)) {
       for (const asset of [...res.data.assets, ...(res.data.attachedAssets || [])]) {
@@ -1458,6 +1465,38 @@ function createNotesDesktop({
       const result = await request('GET', '/api/letters');
       return user?.id === owner && result.status === 200 && Array.isArray(result.data?.letters) ? result.data.letters : null;
     } catch { return null; }
+  }
+
+  /**
+   * 知识库窗口的翻看和整理：只走主机 /api/notes/kb/ 这一组。
+   * 「现在就理」寄到了东西：把小镇在看的日子和今天重新读一遍，寄到的星跟着盖上邮戳。
+   */
+  async function kb(method, urlPath, body) {
+    const owner = user?.id;
+    if (!owner || needsLogin) return { status: 401, data: { error: '请先登录' } };
+    if (!['GET', 'POST'].includes(method) || !/^\/api\/notes\/kb\/[a-z/]+(\?id=[\w-]{1,80})?$/.test(String(urlPath))) {
+      return { status: 400, data: { error: '不认识的请求' } };
+    }
+    try {
+      const result = await request(method, urlPath, method === 'POST' ? (body && typeof body === 'object' ? body : {}) : undefined);
+      if (user?.id !== owner) return { status: 401, data: { error: '登录账号已变化' } };
+      if (urlPath === '/api/notes/kb/run' && result.status === 200 && result.data?.sent) {
+        await loadRemote(viewDate);
+        if (viewDate !== today) await loadRemote(today);
+        broadcast();
+      }
+      return { status: result.status, data: result.data };
+    } catch { return { status: 0, data: { error: '暂时连不上主机，过一会儿再试' } }; }
+  }
+
+  /** 纪要「想记住」那一条点了淡星：交给主机排队，跨日或「现在就理」时寄进知识库。 */
+  async function kbMemo(date, text) {
+    const owner = user?.id;
+    if (!owner || needsLogin || !DATE.test(String(date)) || date > today || typeof text !== 'string' || !text.trim()) return { ok: false };
+    try {
+      const result = await request('POST', '/api/notes/kb/memo', { date, text: text.slice(0, 500) });
+      return user?.id === owner && result.status === 200 ? { ok: true } : { ok: false, error: result.data?.error };
+    } catch { return { ok: false, error: '暂时连不上主机，过一会儿再点' }; }
   }
 
   async function readReview(date, run = false) {
@@ -1885,6 +1924,8 @@ function createNotesDesktop({
     keyYear,
     reuseHistory,
     editStars,
+    kbMemo,
+    kb,
     refreshToday,
     holdDay,
     snapshot,

@@ -52,6 +52,11 @@
                                 "notes-m2.cjs",
                                 "letter-reads.cjs",
                                 "letter-stack.js",
+                                "kb-preload.cjs",
+                                "kb.html",
+                                "kb.css",
+                                "kb.js",
+                                "kb-lens.svg",
                                 "keycount.cjs",
                                 "keycount/**"
                             ],

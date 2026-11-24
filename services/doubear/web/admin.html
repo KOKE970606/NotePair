@@ -42,6 +42,7 @@
           <button type="button" data-page="model">模型</button>
           <button type="button" data-page="errors">错误记录</button>
           <button type="button" data-page="stats">统计</button>
+          <button type="button" data-page="kb">知识库</button>
           <button type="button" data-page="password">密码</button>
         </nav>
 
@@ -112,25 +113,9 @@
               </form>
             </div>
 
-            <div class="sheet">
-              <h2 class="tape-title green">每日整理</h2>
-              <p class="hint">只注册已有业务；这一版只有这一行。</p>
-              <form id="modelForm">
-                <label>模型<input id="model" list="modelOptions" placeholder="手填，或从模型列表里选" /></label>
-                <div class="grid3">
-                  <label>温度<input id="temperature" type="number" min="0" max="2" step="0.1" /></label>
-                  <label>最大输出<input id="maxTokens" type="number" min="1" max="393216" step="1" /></label>
-                  <label>超时（毫秒）<input id="timeoutMs" type="number" min="1000" max="600000" step="1000" /></label>
-                </div>
-                <div class="row"><button type="submit" class="tape-btn">保存</button><span class="msg" id="modelMsg"></span></div>
-              </form>
-            </div>
-
-            <div class="sheet">
-              <h2 class="tape-title blue">提示词</h2>
-              <p class="hint">每日整理使用随主机版本发布的纪要提示词。</p>
-              <textarea id="prompt" rows="12" spellcheck="false" readonly aria-label="每日整理提示词"></textarea>
-            </div>
+            <!-- 业务模块：按主机给的「模块 → 调用」清单画（admin.js 的 renderModules），这里不写具体业务。 -->
+            <div id="modules"></div>
+            <p class="msg" id="modelMsg"></p>
           </section>
 
           <section id="page-errors" class="page" data-page="errors" hidden>
@@ -146,6 +131,20 @@
               <h2 class="tape-title blue">统计</h2>
               <div class="row"><button id="statsBtn" class="tape-btn ghost small" type="button">刷新</button></div>
               <div id="stats" class="table-wrap"></div>
+            </div>
+          </section>
+
+          <!-- 知识库（0.3-第 6b 步检核用）：攒进来的条目只读看一眼。知识库窗口（第 7 步）做好后，「现在就理」挪到窗口里。 -->
+          <section id="page-kb" class="page" data-page="kb" hidden>
+            <div class="sheet">
+              <h2 class="tape-title green">知识库</h2>
+              <p class="hint">打了星的，跨日后由熊清理、打标签寄进来；用每日整理的那个模型，账本里记作 kb-ingest（汇总记作 kb-summary）。「现在就理」在小镇抽屉里拖出的知识库窗口里。</p>
+              <div class="row">
+                <button id="kbRun" class="tape-btn" type="button" hidden>当成已经跨日，跑一次后台寄送</button>
+                <button id="kbBtn" class="tape-btn ghost small" type="button">刷新</button>
+                <span class="msg" id="kbMsg"></span>
+              </div>
+              <div id="kb" class="table-wrap"></div>
             </div>
           </section>
 

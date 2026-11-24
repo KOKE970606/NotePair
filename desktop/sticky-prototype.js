@@ -166,7 +166,9 @@ function renderMinutes({ review, structure, write, dialog, date }) {
     if (items.length) {
       const list = write('ul', '', section);
       for (const item of items) {
-        write('li', item.text, list).className = `is-${item.kind}`;
+        const row = write('li', item.text, list);
+        row.className = `is-${item.kind}`;
+        if (item.kind === 'memo') memoStar(row, date, item.text, review.kbMemos?.[item.text]);
       }
     }
     if (topic.table) reviewTable(write, section, topic.table);
@@ -284,6 +286,7 @@ async function openDailyReview(run = false) {
     if (todos) carryMenu(todos, structure.todos, date);
     listInto('定下来的', points, 'review-decisions');
     listInto('想记住的', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
+    for (const row of threads.querySelectorAll('.review-memories li')) memoStar(row, date, row.textContent, review.kbMemos?.[row.textContent]);
     if (!threads.childElementCount) threads.remove();
     const topics = structure.sections ?? [];
     if (topics.length) {
@@ -545,10 +548,55 @@ function iconButton(name, label, run, className = '') {
 function closeMenus(except = null) {
   for (const node of document.querySelectorAll('.note.menu-open, .review-open.menu-open, .review-todos.menu-open')) if (node !== except) node.classList.remove('menu-open');
 }
+/** 整张那颗星的编号（marks.starNote）；没打是空。 */
+function starNoteKeyOf(item) {
+  if (item?.kind !== 'note' || item.formatVersion !== 2 || typeof item.body !== 'string') return '';
+  try { const key = JSON.parse(item.body)?.marks?.starNote; return typeof key === 'string' && /^[a-z0-9]{4,16}$/.test(key) ? key : ''; } catch { return ''; }
+}
+/**
+ * 寄到了：主机说已经寄进知识库的星，盖上邮戳（三道波浪线加一个小圆）。
+ * 按星的编号写成一段样式：贴重画、撤销重画以后邮戳都还在。图的地址按 theme.css 的位置算。
+ */
+const sentStyle = document.createElement('style');
+document.head.append(sentStyle);
+let sentSignature = '';
+function paintSent(keys) {
+  const ok = [...new Set(keys || [])].filter(key => /^[a-z0-9]{4,16}$/.test(key)).sort();
+  const signature = ok.join(',');
+  if (signature === sentSignature) return;
+  sentSignature = signature;
+  if (!ok.length) { sentStyle.textContent = ''; return; }
+  const base = document.querySelector('link[href$="theme.css"]')?.href || location.href;
+  const asset = name => new URL(name, base).href;
+  const line = ok.map(key => `[data-looseleaf="board"] .note .draft .marker--star[data-key="${key}"]`).join(',');
+  const sticker = ok.map(key => `[data-looseleaf="board"] .note[data-star-note="${key}"] .note-star`).join(',');
+  sentStyle.textContent = `${line}{background-image:url("${asset('postmark.svg')}"),url("${asset('star-line.svg')}")}`
+    + `${sticker}{background-image:url("${asset('postmark.svg')}"),url("${asset('star-sticker.svg')}");background-size:66% 66%,contain;background-position:78% 74%,center;background-repeat:no-repeat}`;
+}
+/** 整理卡里「想记住」那一条后面的淡星：点一下寄进知识库；排上队是实心星，寄到了盖邮戳。 */
+function memoStar(row, date, text, status) {
+  if (!state?.accountEditable || !text) return;
+  const star = document.createElement('button');
+  star.type = 'button';
+  star.className = 'memo-star';
+  const set = value => {
+    star.dataset.state = value || 'none';
+    star.disabled = !!value;
+    star.setAttribute('aria-label', value === 'sent' ? '已经寄进知识库' : value === 'queued' ? '等着寄进知识库' : '寄进知识库');
+  };
+  set(status);
+  star.onclick = async () => {
+    star.disabled = true;
+    const result = await api.kbMemo?.({ date, text }).catch(() => null);
+    if (result?.ok) set('queued');
+    else { star.disabled = false; announce(result?.error || '没寄成，过一会儿再点'); }
+  };
+  row.append(star);
+}
 /** 整张打了星没有：看正文里的 marks.starNote。 */
 function starNoteOf(item) {
   if (item?.kind !== 'note' || item.formatVersion !== 2 || typeof item.body !== 'string') return false;
-  try { return JSON.parse(item.body)?.marks?.starNote === true; } catch { return false; }
+  try { const key = JSON.parse(item.body)?.marks?.starNote; return typeof key === 'string' && key.length > 0; } catch { return false; }
 }
 /** 「⋯」里的「打星 / 取消星」：整张的星。今天、桌面贴、过去的日子（补星）都有。 */
 function starEntry(item, entries) {
@@ -1162,6 +1210,10 @@ function render(next) {
     turnBoard(next.viewDate > previousDate ? 1 : -1);
   }
   if (previousDay && next.today !== previousDay) announce('新的一天，昨天的碎片已经收好');
+  paintSent(next.kbSent);
+  // 知识库的放大镜：登录了才有。
+  const lens = document.getElementById('shelfKb');
+  if (lens) lens.hidden = !next.accountEditable;
   document.body.classList.toggle('is-history', isHistory());
   const visible = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
   const live = new Set(visible.map(item => item.id));
@@ -1198,6 +1250,8 @@ function render(next) {
       }
       node.classList.toggle('is-starred', starred);
       node.dataset.starSeen = '1';
+      const noteKey = starNoteKeyOf(item);
+      if (noteKey) node.dataset.starNote = noteKey; else delete node.dataset.starNote;
       syncFormalEntry(item);
     }
     else { renderPhoto(item, node); continue; }
@@ -2421,6 +2475,15 @@ if (kit) {
       drop: at => { setShelf(false); void openDrinkSheet(at, 'keys'); },
     });
   }
+  // 第三排：放大镜（镜片里一颗星），拖出来是知识库窗口。
+  const shelfKb = document.getElementById('shelfKb');
+  if (drawer && shelfKb) {
+    shelfKb.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="#6f5a43" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="9.8" r="6.3" fill="#e4f1f6"/><path d="M6.8 7.6q1.4-2 3.6-2.3" stroke="#fff" stroke-width="1.3"/><path d="m14.6 14.4 5.6 5.8" stroke-width="3.2"/><path d="m14.6 14.4 5.6 5.8" stroke="#f6e7cf" stroke-width="1.2"/></g><path transform="translate(10 9.8) scale(.34) translate(-12 -12.4)" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+    kitSource(shelfKb, {
+      ghostClass: 'kit-ghost--sheet', paper: () => '#fbf8f1',
+      drop: at => { setShelf(false); api.openKb?.({ x: at.clientX, y: at.clientY }); },
+    });
+  }
   kitSource(document.getElementById('kitCalendar'), {
     ghostClass: 'kit-ghost--book', paper: () => '#fbf8f1',
     drop: at => void openBook(at),
@@ -2488,6 +2551,12 @@ api.onFocus(id => focusEditor(id));
 api.onNotice(announce);
 // 桌面贴正落回画板原位：先藏着画板上这张，纸落稳了再露出来。
 api.onLanding?.((id, active) => nodes.get(id)?.classList.toggle('is-landing', active === true));
+// 知识库里点「原文」：小镇翻到那一天、选中原件；整理卡里「想记住」寄来的那条，翻开那天的整理卡。
+api.onKbOriginal?.(async target => {
+  if (floatId || !target?.date) return;
+  await openOriginal({ date: target.date, noteId: target.noteId || undefined });
+  if (!target.noteId && state?.viewDate === target.date) void openDailyReview();
+});
 api.onFlushRequest(token => {
   commitAllTorn();
   const ready = !pendingImages.size && ![...composingPhotoInputs].some(input => input.isConnected)

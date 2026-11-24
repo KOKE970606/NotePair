@@ -63,10 +63,14 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     send(next);
   }
 
-  /** 屏幕上哪几行打了星（行号和正文的行一一对应，末尾留的空白行不算）。 */
+  /** 屏幕上哪几行打了星：{ 行号: 星的编号 }（行号和正文的行一一对应，末尾留的空白行不算）。 */
   function starLines() {
-    return [...draft.querySelectorAll('p[data-line]:not([data-line="tail"])')]
-      .map((p, i) => (p.querySelector(':scope > .marker--star') ? i : -1)).filter((i) => i >= 0);
+    const out = {};
+    [...draft.querySelectorAll('p[data-line]:not([data-line="tail"])')].forEach((p, i) => {
+      const star = p.querySelector(':scope > .marker--star');
+      if (star) out[i] = star.dataset.key || (star.dataset.key = Math.random().toString(36).slice(2, 10).padEnd(6, '0'));
+    });
+    return out;
   }
 
   /** 过去的日子：只把星换进原来的正文，字、格式、图片一个都不动；不进撤销。 */
@@ -77,8 +81,8 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     delete marks.star;
     delete marks.starNote;
     const star = starLines();
-    if (star.length) marks.star = star;
-    if (write.noteStarred()) marks.starNote = true;
+    if (Object.keys(star).length) marks.star = star;
+    if (write.noteStarred()) marks.starNote = write.noteStarred();
     const next = serializeBody(doc.text, marks, doc.images);
     if (next === currentBody) return;
     currentBody = next;
@@ -156,10 +160,10 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     get body() { return currentBody; },
     hideMenu: () => write.hideMenu(),
     /** 整张打了星没有。 */
-    get starNote() { return write.noteStarred(); },
+    get starNote() { return !!write.noteStarred(); },
     /** 整张打星 / 取消星：今天照常记一步（能撤销）；过去的日子只记星。 */
     setStarNote(on) {
-      if (composing || write.noteStarred() === !!on) return false;
+      if (composing || !!write.noteStarred() === !!on) return false;
       if (editable()) {
         write.setNoteStar(on);
         lastEditAt = -Infinity;

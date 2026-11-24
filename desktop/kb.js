@@ -1,0 +1,427 @@
+// 知识库窗口（0.3 主线）：按标签翻打了星寄进来的想法。
+// 左边一列标签胶带（按条目多少排）；右边一页：熊理的汇总是这一页的焦点（只读、能复制、能再理一次），
+// 下面退后一层是理出它的那些条目（就地改、撕掉、回原文）。汇总分主次两层，次点缩进、小一号、铅笔色，不折叠。
+// 只有一条的标签不理汇总，那一条就是正文；没有汇总时条目照常当正文。
+// 标签：双击改名，拖到另一个上合并，撕掉只摘标签。没有搜索框。所有动作都落在「抽出来、放回去、撕掉」里。
+'use strict';
+
+const kb = window.doubearKb;
+const UNTAGGED = 'untagged';
+/** 几条起才理汇总（和主机的 MIN_SUMMARY 一样）：一条理出来只能是复述。 */
+const MIN_SUMMARY = 2;
+const ICONS = {
+  bear: '<circle cx="6.4" cy="6.6" r="3.1"/><circle cx="17.6" cy="6.6" r="3.1"/><circle cx="12" cy="13.2" r="8.1"/><ellipse class="muzzle" cx="12" cy="15.6" rx="3.3" ry="2.6"/><circle class="dot" cx="8.9" cy="12" r=".95"/><circle class="dot" cx="15.1" cy="12" r=".95"/><ellipse class="dot" cx="12" cy="14.7" rx="1.1" ry=".8"/>',
+  redo: '<path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z"/><path class="line" d="M6.8 8.4h4.8M7 11.2h3.8"/><path class="red" d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19"/><path class="red" d="M17.2 10.9 19.4 9.4 20.8 11.8"/>',
+  copy: '<path class="shade" d="M4.4 3.8 14.8 3.4 15.2 15.8 4.8 16.2Z"/><path d="M8.6 7.6 19.4 7.2 19.8 20.4 9 20.8Z"/><path class="line" d="M11.4 11.4h5.4M11.6 14.2h4.6M11.6 17h3.4"/>',
+  tear: '<path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/>',
+  // 原文（0.3-第 5 步新画）：一张纸，红箭头往回指。
+  original: '<path d="M8.4 4.2 19.4 3.8 19.8 19.6 8.8 20Z"/><path class="line" d="M11.4 8.2h5.6M11.6 11h4.6M11.6 13.8h5"/><path class="red" d="M2.8 15.8h8.4M5.8 12.8l-3 3 3 3"/>',
+};
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let tearFeel = { ms: 420, undoMs: 6000, scraps: 7 };
+const $ = id => document.getElementById(id);
+const tagsEl = $('kbTags');
+const pageEl = $('kbPage');
+const nowEl = $('kbNow');
+let overview = { tags: [], untagged: 0, pending: 0 };
+let current = null;
+let page = null;
+/** 汇总按标签各记各的：哪几页熊正在理、哪页理失败过（失败时的条目样子）、给哪页留了一句话。 */
+const summarizing = new Set();
+const failedFor = new Map();
+const summaryNotes = new Map();
+const torn = new Set();
+/** 正在拖标签、改名、改一条的时候，别整页重画（窗口拿到焦点时会刷新一次）。 */
+let busyHands = 0;
+const handsBusy = () => busyHands > 0 || !!document.querySelector('.kb-rename') || document.activeElement?.classList?.contains('kb-text');
+
+function iconButton(name, label, run, extra = '') {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `ink-button ${extra}`.trim();
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.innerHTML = `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+  button.addEventListener('click', event => { event.stopPropagation(); run(event); });
+  return button;
+}
+
+let statusTimer = 0;
+function say(text) {
+  const el = $('kbStatus');
+  el.textContent = text;
+  el.hidden = !text;
+  clearTimeout(statusTimer);
+  if (text) statusTimer = setTimeout(() => { el.hidden = true; }, 3200);
+}
+
+async function call(method, path, body) {
+  try { return await kb.call(method, path, body); } catch { return { status: 0, data: {} }; }
+}
+
+/* ---------------- 整页 ---------------- */
+
+async function refresh() {
+  const r = await call('GET', '/api/notes/kb/overview');
+  if (r.status !== 200) { renderNow(); pageEl.replaceChildren(empty(r.status === 401 ? '先登录豆豆熊，再来翻知识库。' : '暂时连不上主机，过一会儿再打开看看。')); return; }
+  overview = r.data;
+  renderNow();
+  const ids = [...overview.tags.map(t => t.id), ...(overview.untagged ? [UNTAGGED] : [])];
+  if (!ids.includes(current)) current = ids[0] ?? null;
+  renderTags();
+  if (current) await openTag(current);
+  else { page = null; pageEl.replaceChildren(empty('还没有寄进来的。随手写的时候，给想留下的地方打一颗星，跨日以后熊会把它理好寄来。')); }
+}
+
+function empty(text) {
+  const p = document.createElement('p');
+  p.className = 'kb-empty';
+  p.textContent = text;
+  return p;
+}
+
+/* ---------------- 现在就理 ---------------- */
+
+/** 还有星没寄才出现；没东西可理就藏起来（用户 11-23）。 */
+function renderNow() {
+  const n = overview.pending || 0;
+  nowEl.hidden = n <= 0;
+  if (!nowEl.disabled) nowEl.textContent = `现在就理 · ${n}`;
+  nowEl.title = `还有 ${n} 处打了星的没寄进来，点一下马上理`;
+}
+nowEl.addEventListener('click', async () => {
+  nowEl.disabled = true;
+  nowEl.textContent = '熊在理…';
+  const r = await call('POST', '/api/notes/kb/run', {});
+  nowEl.disabled = false;
+  const d = r.data || {};
+  if (r.status !== 200) say(d.error || '这次没寄成，星都留着');
+  else if (d.status === 'unconfigured') say('模型还没配好，星都留着，配好再理');
+  else if (d.left) say(`寄来 ${d.sent} 条，还有 ${d.left} 条这次没理出来，星都留着`);
+  await refresh();
+});
+
+/* ---------------- 左边的标签 ---------------- */
+
+function renderTags() {
+  const rows = overview.tags.map(tag => tagRow(tag.id, tag.name, tag.count));
+  if (overview.untagged) rows.push(tagRow(UNTAGGED, '没贴标签', overview.untagged));
+  tagsEl.replaceChildren(...rows);
+}
+
+function tagRow(id, name, count) {
+  const row = document.createElement('div');
+  row.className = 'kb-tagrow';
+  row.dataset.id = id;
+  row.classList.toggle('is-on', id === current);
+  row.classList.toggle('is-untagged', id === UNTAGGED);
+  const tape = document.createElement('button');
+  tape.type = 'button';
+  tape.className = 'kb-tape';
+  tape.title = id === UNTAGGED ? '标签都撕掉了的条目' : '点开看这一页；双击改名；拖到另一个标签上合并';
+  tape.append(name);
+  const small = document.createElement('small');
+  small.textContent = String(count);
+  tape.append(small);
+  row.append(tape);
+  if (id !== UNTAGGED) {
+    tape.addEventListener('dblclick', () => rename(row, id, name));
+    dragToMerge(tape, row, id);
+    row.append(iconButton('tear', '撕掉这个标签（条目留着）', () => tearTag(row, id, name), 'kb-tear'));
+  } else tape.addEventListener('click', () => select(id));
+  return row;
+}
+
+async function select(id) {
+  if (current === id) return;
+  current = id;
+  for (const row of tagsEl.querySelectorAll('.kb-tagrow')) row.classList.toggle('is-on', row.dataset.id === id);
+  await openTag(id);
+}
+
+/** 双击改名：就地写，回车或点别处存，Esc 不改。改成和另一个标签一样，就并进那一个。 */
+function rename(row, id, name) {
+  const tape = row.querySelector('.kb-tape');
+  const input = document.createElement('input');
+  input.className = 'kb-rename';
+  input.value = name;
+  input.maxLength = 12;
+  tape.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async save => {
+    if (done) return;
+    done = true;
+    const next = input.value.trim();
+    if (!save || !next || next === name) { renderTags(); return; }
+    const r = await call('POST', '/api/notes/kb/tag/rename', { id, name: next });
+    if (r.status === 200 && r.data?.into) { current = r.data.into; say(`和「${next}」是一个，并在一起了`); }
+    else if (r.status !== 200) say('没改成');
+    await refresh();
+  };
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void finish(true); }
+    if (event.key === 'Escape') { event.preventDefault(); void finish(false); }
+  });
+  input.addEventListener('blur', () => void finish(true));
+}
+
+/** 按住一个标签拖到另一个上松手：并成一个（放回去）。只点一下就是打开这一页。 */
+function dragToMerge(tape, row, id) {
+  tape.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    const start = { x: event.clientX, y: event.clientY };
+    let ghost = null;
+    let target = null;
+    const pointer = event.pointerId;
+    busyHands++;
+    const move = e => {
+      if (e.pointerId !== pointer) return;
+      if (!ghost && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 6) return;
+      if (!ghost) {
+        ghost = tape.cloneNode(true);
+        ghost.classList.add('kb-ghost');
+        document.body.append(ghost);
+        row.classList.add('is-dragging');
+      }
+      ghost.style.left = `${e.clientX - 20}px`;
+      ghost.style.top = `${e.clientY - 14}px`;
+      const hit = document.elementsFromPoint(e.clientX, e.clientY).map(el => el.closest?.('.kb-tagrow')).find(r => r && r !== row && r.dataset.id !== UNTAGGED) || null;
+      if (hit !== target) { target?.classList.remove('is-target'); target = hit; target?.classList.add('is-target'); }
+    };
+    const end = async e => {
+      if (e.pointerId !== pointer) return;
+      document.removeEventListener('pointermove', move, true);
+      document.removeEventListener('pointerup', end, true);
+      document.removeEventListener('pointercancel', end, true);
+      busyHands--;
+      row.classList.remove('is-dragging');
+      target?.classList.remove('is-target');
+      if (!ghost) { if (e.type === 'pointerup') void select(id); return; }
+      const into = e.type === 'pointerup' ? target : null;
+      if (into && !calm) {
+        const box = into.querySelector('.kb-tape').getBoundingClientRect();
+        // 动画只是样子：窗口在后台时动画会停住，最多等 0.3 秒就往下走。
+        const flight = ghost.animate([{ opacity: 1 }, { left: `${box.left}px`, top: `${box.top}px`, opacity: 0, transform: 'scale(.6) rotate(8deg)' }], { duration: 220, easing: 'ease-in' }).finished.catch(() => {});
+        await Promise.race([flight, new Promise(resolve => setTimeout(resolve, 300))]);
+      }
+      ghost.remove();
+      if (!into) return;
+      const r = await call('POST', '/api/notes/kb/tag/merge', { from: id, into: into.dataset.id });
+      if (r.status === 200) { current = into.dataset.id; say(`并进「${into.querySelector('.kb-tape').firstChild.textContent}」了`); }
+      else say('没并成');
+      await refresh();
+    };
+    // 挂在整页上：拖的时候列表重画了也收得到松手。
+    document.addEventListener('pointermove', move, true);
+    document.addEventListener('pointerup', end, true);
+    document.addEventListener('pointercancel', end, true);
+  });
+}
+
+/* ---------------- 撕掉：落下、留纸屑、过了时间才算 ---------------- */
+
+function tearAway(el, paper, commit, restore) {
+  const box = el.getBoundingClientRect();
+  const pile = document.createElement('button');
+  pile.type = 'button';
+  pile.className = 'kb-pile';
+  pile.setAttribute('aria-label', '拼回来');
+  pile.style.setProperty('--paper', paper);
+  for (let i = 0; i < tearFeel.scraps; i++) {
+    const scrap = document.createElement('i');
+    const size = 6 + Math.random() * 7;
+    scrap.style.cssText = `left:${6 + Math.random() * 46}px;top:${10 + Math.random() * 16}px;width:${size}px;height:${size * .8}px;transform:rotate(${Math.random() * 360}deg)`;
+    pile.append(scrap);
+  }
+  const fall = calm ? null : el.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(30px) rotate(7deg)', opacity: 0 }], { duration: tearFeel.ms * .7, easing: 'cubic-bezier(.5, 0, .9, .5)', fill: 'forwards' });
+  let placed = false;
+  const placeholder = () => { if (placed) return; placed = true; el.after(pile); el.hidden = true; };
+  // 落下的动画只是样子：窗口在后台时动画会停住，最多等一会儿就把纸屑放上。
+  if (fall) { fall.finished.then(placeholder, placeholder); setTimeout(placeholder, tearFeel.ms); } else placeholder();
+  void box;
+  const pending = {
+    timer: setTimeout(() => finish(true), tearFeel.undoMs),
+  };
+  torn.add(pending);
+  function finish(keep) {
+    clearTimeout(pending.timer);
+    if (!torn.delete(pending)) return;
+    pile.remove();
+    if (keep) void commit();
+    else { el.hidden = false; fall?.cancel(); restore?.(); }
+  }
+  pile.addEventListener('click', () => finish(false));
+  pending.finish = finish;
+}
+// 关窗前把没到时间的撕掉都算数，免得撕了等于没撕。
+addEventListener('beforeunload', () => { for (const pending of [...torn]) pending.finish(true); });
+
+function tearTag(row, id, name) {
+  tearAway(row, '#f3cf6b', async () => {
+    const r = await call('POST', '/api/notes/kb/tag/delete', { id });
+    if (r.status !== 200) say(`「${name}」没撕成`);
+    if (current === id) current = null;
+    await refresh();
+  });
+}
+
+/* ---------------- 右边一页 ---------------- */
+
+async function openTag(id) {
+  const r = await call('GET', `/api/notes/kb/tag?id=${encodeURIComponent(id)}`);
+  if (current !== id) return;
+  if (r.status !== 200) { page = null; pageEl.replaceChildren(empty('这一页已经不在了。')); return; }
+  page = r.data;
+  renderPage();
+  // 有新条目：先显示旧的汇总，熊在后台重理，理好了换上。
+  // 这一页理失败过、条目也没变：不再自己重理，等条目变了或点「再理一次」。
+  const stale = page.items.length >= MIN_SUMMARY && (!page.summary || !page.summary.fresh);
+  if (id !== UNTAGGED && stale && failedFor.get(id) !== itemsSig(page.items)) void summarize(id, false);
+}
+
+const itemsSig = items => items.map(i => `${i.id}:${i.text}`).join('\n');
+
+function renderPage() {
+  if (!page) return;
+  const parts = [];
+  const title = document.createElement('h2');
+  title.textContent = page.tag.name;
+  parts.push(title);
+  const sums = page.tag.id !== UNTAGGED && page.items.length >= MIN_SUMMARY;
+  const hasSummary = sums && !!page.summary?.text;
+  if (sums) parts.push(summarySheet());
+  if (!page.items.length) parts.push(empty('这一页还空着。'));
+  else {
+    // 有汇总时条目退后一层：小一号、铅笔色、每条最多两行，点进去才看全、才能改。
+    const from = document.createElement('p');
+    from.className = 'kb-from';
+    from.textContent = hasSummary ? `从这 ${page.items.length} 条理出来的` : `这一页的 ${page.items.length} 条`;
+    const list = document.createElement('ul');
+    list.className = 'kb-items';
+    list.classList.toggle('is-quiet', hasSummary);
+    for (const item of page.items) list.append(itemRow(item));
+    parts.push(from, list);
+  }
+  pageEl.replaceChildren(...parts);
+}
+
+/** 熊理的汇总：这一页的焦点。一点一行；两个工具收淡，鼠标停上去才明显。 */
+function summarySheet() {
+  const id = page.tag.id;
+  const busy = summarizing.has(id);
+  const sheet = document.createElement('section');
+  sheet.className = 'kb-summary';
+  sheet.classList.toggle('is-busy', busy);
+  const text = page.summary?.text || '';
+  sheet.classList.toggle('is-empty', !text);
+  const head = document.createElement('header');
+  const label = document.createElement('span');
+  label.textContent = '熊理的';
+  head.append(label,
+    iconButton('redo', '再理一次', () => void summarize(id, true)),
+    ...(text ? [iconButton('copy', '复制汇总', () => copySummary(sheet))] : []));
+  sheet.append(head);
+  if (text) {
+    const list = document.createElement('ul');
+    list.className = 'kb-points';
+    // 主点「· 」开头；次点前面多一个全角空格，挂在上一个主点下面。
+    let main = null;
+    for (const raw of text.split('\n')) {
+      const line = raw.replace(/^[\s　]*·\s*/, '').trim();
+      if (!line) continue;
+      const li = document.createElement('li');
+      li.textContent = line;
+      if (/^[\s　]/.test(raw) && main) {
+        let sub = main.querySelector('ul');
+        if (!sub) { sub = document.createElement('ul'); sub.className = 'kb-sub'; main.append(sub); }
+        sub.append(li);
+      } else { list.append(li); main = li; }
+    }
+    sheet.append(list);
+  }
+  const note = busy ? (text ? '有新的条目，熊在重理，先看旧的。' : '熊在理这一页…') : (summaryNotes.get(id) || (text ? '' : '还没理过。'));
+  if (note) {
+    const small = document.createElement('p');
+    small.className = 'kb-note';
+    small.textContent = note;
+    sheet.append(small);
+  }
+  return sheet;
+}
+
+async function summarize(id, manual) {
+  if (summarizing.has(id)) return;
+  summarizing.add(id);
+  summaryNotes.delete(id);
+  if (manual) failedFor.delete(id);
+  if (current === id) renderPage();
+  const r = await call('POST', '/api/notes/kb/summary', { tagId: id });
+  summarizing.delete(id);
+  const status = r.status === 200 ? r.data?.status : 'failed';
+  const fresh = current === id && page?.tag.id === id;
+  if (status === 'ready' && r.data.summary) {
+    failedFor.delete(id);
+    if (fresh) page.summary = r.data.summary;
+  } else if (status === 'unconfigured') summaryNotes.set(id, '「星标整理 · 汇总」的模型还没配好，配好再理。');
+  else if (status !== 'empty' && status !== 'single') {
+    if (fresh) failedFor.set(id, itemsSig(page.items));
+    summaryNotes.set(id, '这次没理出来，点右上角再理一次。');
+  }
+  // 理好的时候已经翻到别的页：那一页下次打开就是新的。
+  if (fresh) renderPage();
+}
+
+function copySummary(sheet) {
+  const text = page?.summary?.text;
+  if (!text) return;
+  kb.copy(text);
+  // 不出「已复制」：纸面上揭起一层薄影再落下，和小镇的复制一样。
+  if (calm) return;
+  sheet.animate([{ transform: 'none' }, { transform: 'translate(-4px, -7px) rotate(-1.2deg)', offset: .45 }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.3, .7, .4, 1)' });
+}
+
+function itemRow(item) {
+  const row = document.createElement('li');
+  row.className = 'kb-item';
+  const time = document.createElement('time');
+  time.dateTime = item.date;
+  time.textContent = `${Number(item.date.slice(5, 7))}-${String(Number(item.date.slice(8, 10))).padStart(2, '0')}`;
+  const text = document.createElement('div');
+  text.className = 'kb-text';
+  text.contentEditable = 'plaintext-only';
+  text.spellcheck = false;
+  text.textContent = item.text;
+  text.setAttribute('aria-label', '这一条，可以直接改');
+  // 就地改：点别处（或回车）才存；改过的熊以后不再动。
+  text.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); text.blur(); }
+    if (event.key === 'Escape') { text.textContent = item.text; text.blur(); }
+  });
+  text.addEventListener('blur', async () => {
+    const next = text.textContent.trim();
+    if (!next) { text.textContent = item.text; return; }
+    if (next === item.text) return;
+    const r = await call('POST', '/api/notes/kb/item', { id: item.id, text: next });
+    if (r.status === 200) { item.text = next; item.edited = true; }
+    else { text.textContent = item.text; say('没存上，原来的字还在'); }
+  });
+  const original = iconButton('original', item.noteId ? '回到原文' : '回到那天的整理卡', () => kb.original({ date: item.date, noteId: item.noteId }));
+  const tear = iconButton('tear', '撕掉这一条（原件不动）', () => tearAway(row, '#fffdf6', async () => {
+    const r = await call('POST', '/api/notes/kb/item/delete', { id: item.id, deleted: true });
+    if (r.status !== 200) say('没撕成');
+    await refresh();
+  }), 'kb-tear');
+  row.append(time, text, original, tear);
+  return row;
+}
+
+/* ---------------- 窗口 ---------------- */
+
+$('kbClose').innerHTML = `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS.bear}</svg>`;
+$('kbClose').addEventListener('click', () => kb.close());
+// 窗口拿到焦点时刷新一次（别处寄来了新的、小镇里打了星）；手上正忙着就不刷。
+addEventListener('focus', () => { if (!handsBusy()) void refresh(); });
+Promise.resolve(kb.feel?.()).then(next => { if (next?.tear) tearFeel = { ...tearFeel, ...next.tear }; }, () => {});
+void refresh();

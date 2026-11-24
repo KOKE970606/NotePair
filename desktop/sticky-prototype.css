@@ -271,6 +271,8 @@ aside[hidden] { display: none; }
 /* 统计纸：一样东西 + 一张小方格图，比杯子宽一些。 */
 .shelf-tool--sheet { width: 44px; }
 .shelf-tool--sheet svg { width: 40px; height: 36px; }
+.shelf-tool--lens { width: 40px; }
+.shelf-tool--lens svg { width: 32px; height: 32px; }
 @keyframes shelf-out { from { opacity: 0; transform: translateY(-6px) scaleY(.7); } }
 @media (prefers-reduced-motion: reduce) { #drawerPull { transition: none; } }
 

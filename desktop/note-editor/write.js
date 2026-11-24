@@ -14,8 +14,27 @@ export function createWrite(app, signal) {
   const { draft, menu } = app.els;
   /** 行首「/」摊开的纸条：{ p } 是敲「/」的那一行；没开是 null。 */
   let slash = null;
-  /** 整张打了星（marks.starNote）。一行的星是行里的 .marker--star，跟着行走。 */
-  let noteStar = false;
+  /**
+   * 星都带一个短编号：一行的星编号在行里的 .marker--star 上（跟着行走），整张的星编号在 noteStar。
+   * 编号认的是「这一颗星」：改了字星还是那颗，寄过不再寄；取消再打上是新的一颗，会再寄一份（用户 11-20）。
+   */
+  let noteStar = '';
+
+  /* ---------------- 星的编号 ---------------- */
+
+  function starKey() { return Math.random().toString(36).slice(2, 10).padEnd(6, '0'); }
+  /** marks.star：{ 行号: 编号 }；早先的写法是行号列表，读到就补上编号。 */
+  function starMap(value) {
+    const out = new Map();
+    if (Array.isArray(value)) for (const i of value) out.set(i, starKey());
+    else if (value && typeof value === 'object') for (const [i, key] of Object.entries(value)) out.set(Number(i), String(key));
+    return out;
+  }
+  function starMarker(key) {
+    const m = makeMarker('star');
+    m.dataset.key = key;
+    return m;
+  }
 
   /* ---------------- 正文渲染 ---------------- */
 
@@ -141,8 +160,8 @@ export function createWrite(app, signal) {
 
     const hlByLine = (marks && marks.hl) || {};
     const folds = new Set(Array.isArray(marks?.fold) ? marks.fold : []);
-    const stars = new Set(Array.isArray(marks?.star) ? marks.star : []);
-    noteStar = marks?.starNote === true;
+    const stars = starMap(marks?.star);
+    noteStar = typeof marks?.starNote === 'string' ? marks.starNote : marks?.starNote === true ? starKey() : '';
     draft.textContent = '';
 
     lines.forEach((raw, i) => {
@@ -160,7 +179,7 @@ export function createWrite(app, signal) {
       if (tape && tint) p.dataset.tapeTint = String(tint);
       if (mark) p.dataset.mark = mark;
       // 打了星的行：行首外面一颗星，画在左边空白里，不占字的位置。
-      if (stars.has(i)) p.append(makeMarker('star'));
+      if (stars.has(i)) p.append(starMarker(stars.get(i)));
       if (check !== null) p.append(makeMarker('check'));
       if (head) p.append(makeMarker('head'));
       if (mark === 'ul') {
@@ -210,7 +229,7 @@ export function createWrite(app, signal) {
     const lines = [];
     const hl = {};
     const fold = [];
-    const star = [];
+    const star = {};
     paras.forEach((p, i) => {
       let text = lineText(p);
       // 末行哨兵：完全空且没有标记就跳过（除非它是唯一一行）
@@ -235,7 +254,8 @@ export function createWrite(app, signal) {
       });
       if (ranges.length) hl[i] = ranges;
       if (p.dataset.fold === '1' && p.classList.contains('foldable')) fold.push(i);
-      if (p.querySelector(':scope > .marker--star')) star.push(i);
+      const starred = p.querySelector(':scope > .marker--star');
+      if (starred) star[i] = starred.dataset.key || (starred.dataset.key = starKey());
 
       const indent = Number(p.dataset.indent ?? 0);
       let prefix = INDENT.repeat(Math.max(0, indent));
@@ -248,8 +268,8 @@ export function createWrite(app, signal) {
     // 一处都没收、没打星的贴不写这几样，正文和以前一模一样。
     const marks = { v: 1, hl };
     if (fold.length) marks.fold = fold;
-    if (star.length) marks.star = star;
-    if (noteStar) marks.starNote = true;
+    if (Object.keys(star).length) marks.star = star;
+    if (noteStar) marks.starNote = noteStar;
     return { text: lines.join('\n'), marks };
   }
 
@@ -695,7 +715,7 @@ export function createWrite(app, signal) {
       if (marks.length) marks.forEach((m) => m.remove());
       else {
         // 刚打上的那一颗贴上去时弹一下；重画出来的不弹。
-        const star = makeMarker('star');
+        const star = starMarker(starKey());
         star.classList.add('is-fresh');
         p.prepend(star);
       }
@@ -1191,7 +1211,7 @@ export function createWrite(app, signal) {
 
   /** 整张星：读、改。改完由外面决定怎么记（今天照常记一步；过去的日子只记星）。 */
   const noteStarred = () => noteStar;
-  function setNoteStar(on) { noteStar = !!on; }
+  function setNoteStar(on) { noteStar = on ? (noteStar || starKey()) : ''; }
 
   return { renderDraft, serialize, hideMenu, foldInfo, setAllFolds, noteStarred, setNoteStar };
 }

@@ -10,17 +10,26 @@ import {
 } from './auth.ts';
 import { listModels, type FetchLike } from './gateway.ts';
 import { aggregateStats, failedCalls, readModelCalls } from './ledger.ts';
-import { loadNoteReviewPrompt } from './prompt.ts';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { KnowledgeBase } from './kb.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
 import {
   DAILY_SUMMARY,
+  MODULES,
   isConfigured,
   loadSettings,
   maskKey,
-  saveDailySummary,
+  saveCallModel,
   saveGateway,
   type Provider,
 } from './settings.ts';
+
+const PROMPTS = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', 'prompts');
+function promptText(file: string): string {
+  try { return readFileSync(resolve(PROMPTS, file), 'utf8'); } catch { return '（找不到这份提示词）'; }
+}
 
 type Req = { method?: string; headers?: Record<string, any> };
 type Res = any;
@@ -34,7 +43,7 @@ function sendJson(res: Res, code: number, body: unknown, headers: Record<string,
   res.end(JSON.stringify(body));
 }
 
-export function createAdmin(opts: { root: string; fetchImpl?: FetchLike; letters?: LetterStore }) {
+export function createAdmin(opts: { root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; today?: () => string; checkTools?: boolean }) {
   const root = opts.root;
   const letters = opts.letters ?? null;
   const fetchImpl = opts.fetchImpl ?? (fetch as FetchLike);
@@ -58,9 +67,16 @@ export function createAdmin(opts: { root: string; fetchImpl?: FetchLike; letters
         hasKey: Boolean(s.gateway.apiKey),
         keyMasked: maskKey(s.gateway.apiKey),
       },
-      model: { ...s.businesses[DAILY_SUMMARY] },
-      prompt: { text: loadNoteReviewPrompt(), source: 'repo' },
-      configured: isConfigured(s),
+      // 按业务模块 → 调用的清单给；管理页照着画，不认具体业务。
+      modules: MODULES.map((m) => ({
+        id: m.id, name: m.name, hint: m.hint,
+        calls: m.calls.map((c) => ({
+          id: c.id, name: c.name, hint: c.hint,
+          model: { ...s.businesses[c.id] },
+          prompt: promptText(c.prompt),
+          configured: isConfigured(s, c.id),
+        })),
+      })),
     };
   }
 
@@ -152,7 +168,7 @@ export function createAdmin(opts: { root: string; fetchImpl?: FetchLike; letters
 
     if (p === '/api/admin/model' && method === 'POST') {
       try {
-        await saveDailySummary(root, {
+        await saveCallModel(root, String(body?.call ?? DAILY_SUMMARY), {
           model: body?.model === undefined ? undefined : String(body.model),
           temperature: body?.temperature,
           maxTokens: body?.maxTokens,
@@ -235,6 +251,19 @@ export function createAdmin(opts: { root: string; fetchImpl?: FetchLike; letters
     if (p === '/api/admin/stats' && method === 'GET') {
       const calls = await readModelCalls(root);
       sendJson(res, 200, { items: aggregateStats(calls) });
+      return;
+    }
+
+    // 知识库：攒进来的条目只读看一眼。「现在就理」在知识库窗口里（第 7 步）。
+    // 检核主机（scripts/check.ps1 设 DOUBEAR_CHECK_TOOLS=1）多一个「当成已经跨日，跑一次后台寄送」，不用等到明天。
+    if (p === '/api/admin/kb' && method === 'GET') {
+      if (!opts.kb) { sendJson(res, 404, { error: '没有知识库' }); return; }
+      sendJson(res, 200, { items: opts.kb().listItems(), checkTools: !!opts.checkTools });
+      return;
+    }
+    if (p === '/api/admin/kb/simulate' && method === 'POST') {
+      if (!opts.kb || !opts.today || !opts.checkTools) { sendJson(res, 404, { error: 'not found' }); return; }
+      sendJson(res, 200, await opts.kb().simulateNextDay(opts.today()));
       return;
     }
 

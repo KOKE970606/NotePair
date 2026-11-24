@@ -1,0 +1,15 @@
+// 知识库窗口的预加载：只给这几样，通道名写死；页面拿不到主机地址、凭据和别的窗口的通道。
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('doubearKb', {
+  // 问主机：只认 /api/notes/kb/ 这一组，主进程和存储层各再查一遍。
+  call: (method, path, body) => ipcRenderer.invoke('kb:call', { method, path, body }),
+  // 「原文」：小镇翻到那一天，选中那张原件（整理卡里「想记住」的那条就翻开那天的整理卡）。
+  original: data => ipcRenderer.send('kb:original', data),
+  // 复制汇总：主进程写进剪贴板。
+  copy: text => ipcRenderer.send('kb:copy', text),
+  // 小熊头：收回这个窗口。
+  close: () => ipcRenderer.send('kb:close'),
+  // 撕掉的手感（纸屑留多久）和小镇同一份。
+  feel: () => ipcRenderer.invoke('sticky-m1:feel'),
+});
