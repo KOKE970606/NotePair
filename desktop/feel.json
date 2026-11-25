@@ -24,7 +24,18 @@
     "stretch": 0.07,
     "popMs": 520,
     "gulpMs": 460,
-    "gulpSquash": 0.14
+    "gulpSquash": 0.14,
+    "tickTilt": 1.6,
+    "tickSquash": 0.028,
+    "turnMs": 170,
+    "turnHoldMs": 900,
+    "dragTilt": 5,
+    "dragMaxTilt": 9,
+    "dragStretch": 0.045,
+    "landSquash": 0.06,
+    "landMs": 380,
+    "breathMs": 3800,
+    "breathAmp": 0.03
   },
   "recycle": {
     "liftMs": 90,

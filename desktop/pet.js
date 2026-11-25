@@ -27,6 +27,7 @@ let bearMotion = null;
 let bearKind = '';
 function bearPlay(frames, duration, kind = '') {
   stopIdle();
+  endTurn();
   bearMotion?.cancel();
   bear.style.transform = '';
   if (reduced) return;
@@ -44,6 +45,7 @@ function bearTug(dx, dy, t) {
   const { lean, stretch } = feel.bear;
   const ux = dx / dist, uy = dy / dist;
   stopIdle();
+  endTurn();
   bearMotion?.cancel();
   bear.style.transform = `rotate(${lean * t * ux}deg) scale(${1 + stretch * t * Math.abs(ux)}, ${1 + stretch * t * (uy < 0 ? -uy : uy * -0.5)})`;
 }
@@ -78,9 +80,11 @@ let tickSide = 1;
 function bearTick() {
   if (bearBusy() || idleRun) return; // 逐帧在播或正淡回：这一下不颤，免得把淡回打断成硬切
   tickSide = -tickSide;
+  // 幅度在 feel.json 的 bear.tickTilt（歪几度）、tickSquash（压扁多少）；用户 11-25 要再大一点更可爱。
+  const { tickTilt = 1.6, tickSquash = 0.028 } = feel.bear;
   bearPlay([
     { transform: 'none' },
-    { transform: `rotate(${0.9 * tickSide}deg) scale(1.012, .985)`, offset: 0.35 },
+    { transform: `rotate(${tickTilt * tickSide}deg) scale(${1 + tickSquash * 0.8}, ${1 - tickSquash})`, offset: 0.35 },
     { transform: 'none' },
   ], 180, 'tick');
 }
@@ -92,6 +96,105 @@ function bearNod() {
     { transform: 'rotate(1deg) scale(.99, 1.025)', offset: 0.62 },
     { transform: 'none' },
   ], 420, 'nod');
+}
+
+/* ---- 双击（开关小镇窗口）：熊按 3D 方式转到背面，停一下，再转回来 ----
+   用一张背面图（assets/bear/pose/back.png，背上露出粉色 7 字尾巴）：静止图转到侧面看不见时换成背面图，再转出来；回来同理。
+   背面图还没有时不转（用户 11-25：转身要用背面图）。 */
+const FRONT = bear.getAttribute('src');
+const BACK = 'assets/bear/pose/back.png';
+let backReady = null; // Promise<boolean>：背面图读得出来没有
+let turn = null; // 正在转：{ cancelled }
+function loadBack() {
+  backReady ??= new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => img.decode().then(() => resolve(true), () => resolve(true));
+    img.onerror = () => resolve(false);
+    img.src = BACK;
+  });
+  return backReady;
+}
+/** 别的形变要来、被拖走：立刻转回正面。 */
+function endTurn() {
+  if (!turn) return;
+  turn.cancelled = true;
+  turn = null;
+  if (bearKind === 'turn') bearMotion?.cancel();
+  bear.src = FRONT;
+  document.body.classList.remove('is-turned');
+}
+async function bearTurn() {
+  if (reduced || !(await loadBack())) return;
+  if (down || noteDown) return;
+  stopIdle(); endTurn(); bearMotion?.cancel(); bear.style.transform = '';
+  const t = { cancelled: false };
+  turn = t;
+  const { turnMs = 170, turnHoldMs = 900 } = feel.bear;
+  const step = (frames, ms, easing) => {
+    bearKind = 'turn';
+    bearMotion = bear.animate(frames, { duration: ms, easing });
+    return bearMotion.finished.then(() => !t.cancelled, () => false);
+  };
+  const spin = (from, to, easing) => step([{ transform: `perspective(700px) rotateY(${from}deg)` }, { transform: `perspective(700px) rotateY(${to}deg)` }], turnMs, easing);
+  if (!await spin(0, 90, 'ease-in')) return;
+  bear.src = BACK; document.body.classList.add('is-turned');
+  if (!await spin(-90, 0, 'ease-out')) return;
+  if (!await step([{ transform: 'none' }, { transform: 'none' }], turnHoldMs, 'linear')) return;
+  if (!await spin(0, 90, 'ease-in')) return;
+  bear.src = FRONT; document.body.classList.remove('is-turned');
+  if (!await spin(-90, 0, 'ease-out')) return;
+  turn = null;
+}
+
+/* ---- 拖着熊走：身子顺着拖的方向斜过去（被提着走，脚落在后面），往上拖拉长一点、往下拖压一点；松手落地压扁一下 ----
+   只用形变；之后有了侧身、背面的图再换图（见《柒豆熊IP-设计记录》第 10 节）。 */
+let lean = null; // { x, y, at, vx, vy, angle, av, sy, sv, last, raf }
+function leanStart(event) {
+  if (reduced) return;
+  stopIdle(); endTurn(); bearMotion?.cancel();
+  const now = performance.now();
+  lean = { x: event.screenX, y: event.screenY, at: now, vx: 0, vy: 0, angle: 0, av: 0, sy: 0, sv: 0, last: now, raf: 0 };
+  lean.raf = requestAnimationFrame(leanStep);
+}
+function leanMove(event) {
+  const d = lean;
+  if (!d) return;
+  const now = performance.now(), dt = Math.max(8, now - d.at);
+  const k = Math.min(1, dt / 70); // 速度平滑一下，手抖不晃
+  d.vx += ((event.screenX - d.x) / dt - d.vx) * k;
+  d.vy += ((event.screenY - d.y) / dt - d.vy) * k;
+  d.x = event.screenX; d.y = event.screenY; d.at = now;
+}
+function leanStep(now) {
+  const d = lean;
+  if (!d) return;
+  const dt = Math.min(0.05, (now - d.last) / 1000);
+  d.last = now;
+  if (now - d.at > 40) { const fall = Math.exp(-dt * 9); d.vx *= fall; d.vy *= fall; } // 手停下，速度慢慢归零
+  const { dragTilt = 5, dragMaxTilt = 9, dragStretch = 0.045 } = feel.bear;
+  const clamp = (v, m) => Math.max(-m, Math.min(m, v));
+  const targetAngle = clamp(d.vx * dragTilt, dragMaxTilt);
+  const targetSy = clamp(-d.vy * dragStretch, dragStretch);
+  // 欠阻尼的弹簧：跟上去时带一点晃。
+  d.av += ((targetAngle - d.angle) * 170 - d.av * 13) * dt; d.angle += d.av * dt;
+  d.sv += ((targetSy - d.sy) * 170 - d.sv * 13) * dt; d.sy += d.sv * dt;
+  bear.style.transform = `rotate(${d.angle.toFixed(2)}deg) scale(${(1 - d.sy * 0.5).toFixed(4)}, ${(1 + d.sy).toFixed(4)})`;
+  d.raf = requestAnimationFrame(leanStep);
+}
+function leanEnd() {
+  const d = lean;
+  if (!d) return;
+  cancelAnimationFrame(d.raf);
+  lean = null;
+  const { landSquash = 0.06, landMs = 380 } = feel.bear;
+  const from = bear.style.transform || 'none';
+  bear.style.transform = '';
+  bearPlay([
+    { transform: from },
+    { transform: `rotate(${(-d.angle * 0.3).toFixed(2)}deg) scale(${1 + landSquash}, ${1 - landSquash})`, offset: 0.35 },
+    { transform: `scale(${1 - landSquash * 0.3}, ${1 + landSquash * 0.3})`, offset: 0.7 },
+    { transform: 'none' },
+  ], landMs, 'land');
 }
 
 /* ---- 没人碰时偶尔伸个懒腰：逐帧画在静止图上面一层，进出分两步换层（见 fadeTo 上面的说明） ----
@@ -158,7 +261,7 @@ async function playStretch(force = false) {
   stretchLoaded ??= Promise.all(STRETCH.map(src => { const img = new Image(); img.src = src; return img.decode(); }));
   try { await stretchLoaded; } catch { stretchLoaded = null; return; } // 帧读不出来就不播，静止图照常
   if (reduced) return;
-  if (force) { stopIdle(); clearTimeout(idleTimer); bearMotion?.cancel(); bear.style.transform = ''; }
+  if (force) { stopIdle(); endTurn(); clearTimeout(idleTimer); bearMotion?.cancel(); bear.style.transform = ''; }
   else if (idleRun || !idleOk()) { scheduleIdle(3000); return; }
   const run = { timer: 0, fades: [], ending: false, force };
   idleRun = run;
@@ -294,15 +397,19 @@ pet.addEventListener('pointerdown', event => {
   try { pet.setPointerCapture(event.pointerId); } catch { /* 已捕获 */ }
 });
 pet.addEventListener('pointermove', event => {
-  if (!down || moved || Math.hypot(event.screenX - down.x, event.screenY - down.y) < 6) return;
+  if (!down) return;
+  if (moved) { leanMove(event); return; }
+  if (Math.hypot(event.screenX - down.x, event.screenY - down.y) < 6) return;
   moved = true;
   setSelected(false);
   window.doubear?.dragStart();
+  leanStart(event);
 });
 function finish(cancelled = false) {
   if (!down) return;
   down = null;
   if (moved) {
+    leanEnd();
     window.doubear?.dragEnd();
     setSelected(false);
   } else if (!cancelled) setSelected(!selected);
@@ -314,6 +421,7 @@ pet.addEventListener('dblclick', event => {
   event.preventDefault();
   if (moved) { moved = false; return; }
   setSelected(false); window.doubear?.toggle();
+  bearTurn();
 });
 pet.addEventListener('contextmenu', event => { event.preventDefault(); setSelected(false); window.doubear?.menu(); });
 window.addEventListener('keydown', event => {
@@ -363,4 +471,10 @@ newNote.addEventListener('keydown', event => {
 });
 
 // 开机后先等 firstMs 再第一次伸懒腰；手感参数从 feel.json 取。
-window.doubear?.feel?.().then(next => { if (next?.idle) idleFeel = next.idle; }, () => {}).finally(() => scheduleIdle(idleFeel.firstMs));
+window.doubear?.feel?.().then(next => {
+  if (next?.idle) idleFeel = next.idle;
+  if (next?.pull && next?.bear) feel = next;
+  // 待机呼吸的快慢、幅度交给 CSS（pet.css 的 bear-breath）；幅度 0 就是不呼吸。
+  if (Number.isFinite(next?.bear?.breathMs)) document.body.style.setProperty('--breath-ms', `${next.bear.breathMs}ms`);
+  if (Number.isFinite(next?.bear?.breathAmp)) document.body.style.setProperty('--breath-amp', String(next.bear.breathAmp));
+}, () => {}).finally(() => scheduleIdle(idleFeel.firstMs));

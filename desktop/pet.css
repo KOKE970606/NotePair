@@ -43,6 +43,12 @@ body {
   transform-origin: 50% 94%;
   will-change: transform;
 }
+/* 待机呼吸：静止图从脚底慢慢鼓一点再落回。只动 scale，和形变用的 transform 分开叠，互不打架；
+   快慢、幅度在 feel.json 的 bear.breathMs、breathAmp（幅度 0 就不呼吸）。 */
+.pet img:not(.bear-frames) { animation: bear-breath var(--breath-ms, 3800ms) ease-in-out infinite; }
+@keyframes bear-breath { 50% { scale: calc(1 + var(--breath-amp, .03) * .3) calc(1 + var(--breath-amp, .03)); } }
+/* 转到背面时，口袋在另一边，小纸先收起来。 */
+body.is-turned .note-cue { visibility: hidden; }
 /* 逐帧动作叠在静止图上，大小、位置和静止图一模一样（帧是按静止图校准过的 512 方图）。 */
 .pet .bear-frames { position: absolute; inset: 0; }
 .pet .bear-frames[hidden] { display: none; }
@@ -134,5 +140,6 @@ body[data-looseleaf="pet"] .note-cue__paper::after {
 @media (prefers-reduced-motion: reduce) {
   body[data-looseleaf="pet"] .note-cue__paper { animation: none; }
   .pet { transition: none; }
+  .pet img { animation: none; }
   .parcel, .parcel[data-phase], .parcel-line b, .pet-tag, .pet-tag.is-torn { animation: none; transition: none; }
 }
