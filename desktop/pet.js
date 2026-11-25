@@ -1,4 +1,4 @@
-// 单击小熊，它举起一张小纸，拖小纸拉出便利贴；拖熊本体是移动；双击打开小镇。
+// 单击小熊，它肚子上的口袋里探出一张小纸，拖小纸拉出便利贴；拖熊本体是移动；双击打开小镇。
 const pet = document.getElementById('pet');
 const bear = pet.querySelector('img');
 const cue = document.getElementById('noteCue');

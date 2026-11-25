@@ -42,29 +42,32 @@ body {
 /* 桌面贴拖到身上时，先做出要接的样子。 */
 .pet.is-expecting { transform: scale(1.07); }
 
-/* 小纸由熊举在抬起的那只手上，画在桌宠窗口内，不另开窗口。 */
+/* 小纸从熊肚子上的粉口袋里探出来，下沿插在袋口里；画在桌宠窗口内，不另开窗口。
+   位置按 assets/pet.png 量的：口袋横向居中在 49.6%，袋口在 62.5vw；纸顶不碰下巴（约 50vw）。换图要重量。 */
 body[data-looseleaf="pet"] .note-cue {
-  position: absolute; left: 65%; top: 5vw; width: 28vw; height: 28vw; padding: 0; z-index: 2;
+  position: absolute; left: 41.1vw; top: 51vw; width: 17vw; height: 12vw; padding: 0; z-index: 2;
   background: transparent; box-shadow: none; cursor: default;
 }
 .note-cue[hidden] { display: none; }
 body[data-looseleaf="pet"] .note-cue__paper {
-  --cue-tilt: 10;
+  --cue-tilt: -4;
   position: relative; width: 100%; height: 100%; background-color: var(--cue-paper, #ffe995);
-  border-radius: 2px 2px 22% 2px; box-shadow: 0 2px 4px rgba(84, 70, 50, .22);
-  transform: rotate(10deg); transform-origin: 20% 95%; cursor: grab; touch-action: none;
+  border-radius: 2px 22% 2px 2px; box-shadow: 0 2px 4px rgba(84, 70, 50, .22);
+  transform: rotate(-4deg); transform-origin: 50% 100%; cursor: grab; touch-action: none;
   animation: cue-pop .28s cubic-bezier(.34, 1.56, .64, 1);
 }
 /* 小纸本身很小，命中区放宽，不用精确捏住。 */
 .note-cue__paper::before { content: ''; position: absolute; inset: -9px; }
+/* 下沿在口袋里，翘起来的角挪到右上。 */
 body[data-looseleaf="pet"] .note-cue__paper::after {
-  content: ''; position: absolute; bottom: 0; right: 0; width: 28%; height: 28%;
-  border-radius: 3px 0 60% 0; background-color: rgba(120, 96, 40, .16);
+  content: ''; position: absolute; top: 0; right: 0; width: 28%; height: 38%;
+  border-radius: 0 3px 0 60%; background-color: rgba(120, 96, 40, .16);
 }
 .note-cue__paper:focus-visible { outline: 2px solid #9c844d; outline-offset: 3px; }
 /* 拉出时小纸由动画层接手，入口这边让出位置。 */
 .is-pulling .note-cue__paper { opacity: 0; }
-@keyframes cue-pop { from { transform: rotate(-24deg) scale(.15); opacity: 0; } }
+/* 从袋口往上冒出来。 */
+@keyframes cue-pop { from { transform: rotate(0deg) scale(.7, 0); opacity: 0; } }
 
 /* 新版的包裹：蹲在小熊脚边左下角。下载时淡淡的、点不动，底下一道铅笔线跟着进度长；下好了亮起来，可以点开。 */
 .parcel {
