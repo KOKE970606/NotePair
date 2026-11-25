@@ -529,6 +529,15 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     if (!win || win === board || typeof win.setIgnoreMouseEvents !== 'function') return;
     win.setIgnoreMouseEvents(value === true, { forward: true });
   });
+  // 鼠标现在在哪（用户 11-25：折起的贴、饮品一排移出后还亮着）：透明窗口在鼠标快速移出时收不到「离开」，
+  // 页面亮着的时候隔一会儿问一次，按窗口里的坐标回；不在这扇桌面贴窗口里也照样回，页面自己判断。只给桌面贴。
+  ipcMain.handle('town:cursor', event => {
+    const win = ownWindow(event);
+    if (!win || win === board || typeof win.getContentBounds !== 'function') return null;
+    const point = screen.getCursorScreenPoint();
+    const box = win.getContentBounds();
+    return { x: point.x - box.x, y: point.y - box.y };
+  });
   ipcMain.on('town:recycle', (event, id) => {
     if (floats.has(id) && ownWindow(event) === floats.get(id)) recycle(id, undefined, { fly: true });
   });

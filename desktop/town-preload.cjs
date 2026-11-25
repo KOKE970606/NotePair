@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('doubearTown', {
   openKb: at => ipcRenderer.send('town:open-kb', at),
   onKbOriginal: fn => ipcRenderer.on('town:kb-original', (_event, target) => fn(target)),
   passThrough: value => ipcRenderer.send('town:pass-through', value === true),
+  // 桌面贴亮着时问一下鼠标还在不在纸上（窗口里的坐标）。
+  cursor: () => ipcRenderer.invoke('town:cursor'),
   onPassReset: fn => ipcRenderer.on('town:pass-reset', () => fn()),
   recycle: id => ipcRenderer.send('town:recycle', id),
   // 桌面贴：折起 / 展开、拖缩放角改大小。

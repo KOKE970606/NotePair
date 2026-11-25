@@ -37,6 +37,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'add',
       'composition',
       'copyText',
+      'cursor',
       'dayMeta',
       'dragEnd',
       'dragStart',
@@ -96,6 +97,7 @@ test('正式画板图片走独立资源接口', () => {
   assert.doesNotMatch(html, /id="(addPhoto|add|history|openMemory)"|town-closed\.png/);
   assert.match(PRELOAD, /uploadImage: data => ipcRenderer.invoke\('town:upload-image', data\)/);
   assert.match(PRELOAD, /readImage: id => ipcRenderer.invoke\('town:read-image', id\)/);
+  assert.match(PRELOAD, /cursor: \(\) => ipcRenderer.invoke\('town:cursor'\)/, '桌面贴问鼠标在哪（11-25）');
 });
 
 test('退出与自动更新都等正式窗口把内容可靠落盘', () => {

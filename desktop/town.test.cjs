@@ -343,6 +343,17 @@ test('拖动、缩放桌面贴前后都关掉点击穿透，免得之后点不�
   assert.equal(ignored.at(-1), false, '缩放松手后关掉');
 });
 
+test('鼠标在哪（11-25）：只给桌面贴窗口，按窗口里的坐标回；小镇窗口不给', async t => {
+  const h = setup(t); h.controller.show();
+  const floating = await pullNote(h);
+  const box = floating.getContentBounds();
+  h.cursor({ x: box.x + 30, y: box.y + 12 });
+  assert.deepEqual(h.handlers.get('town:cursor')(h.event(floating)), { x: 30, y: 12 });
+  h.cursor({ x: box.x - 50, y: box.y + 400 });
+  assert.deepEqual(h.handlers.get('town:cursor')(h.event(floating)), { x: -50, y: 400 }, '移出窗口也照样回，页面自己判断');
+  assert.equal(h.handlers.get('town:cursor')(h.event(h.windows[0])), null, '小镇窗口不给');
+});
+
 test('桌面贴拖缩放角：窗口跟着变，松手才写回大小；超出范围被夹住', async t => {
   const h = setup(t); h.controller.show();
   const floating = await pullNote(h);

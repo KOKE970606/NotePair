@@ -65,12 +65,27 @@ document.getElementById('photoSettings').addEventListener('close', () => { photo
 if (floatId && api.passThrough) {
   let through = false;
   // 鼠标在不在纸上：折起的那一条平时半透明，鼠标在纸上才清楚。移出纸面、移出窗口一定变回半透明。
-  const near = value => document.body.classList.toggle('is-near', value);
-  const sync = event => {
+  // 透明窗口在鼠标快速移出、直接移到别的窗口上时，有时收不到「离开」（用户 11-25：移出后还亮着）：
+  // 亮着的时候隔 0.3 秒问主进程一次鼠标在哪，不在纸上就变回半透明。不亮的时候不问。
+  let watch = 0;
+  const offPaper = (x, y, target) => {
     const paper = document.querySelector('.note')?.getBoundingClientRect();
     // 饮品一排的「喝」压住右边框伸出纸外，那一截也算在纸上，免得点下去穿透到桌面。
-    const outside = (!paper || event.clientX < paper.left || event.clientX >= paper.right || event.clientY < paper.top || event.clientY >= paper.bottom)
-      && !event.target.closest?.('.sip');
+    const sip = document.querySelector('.sip')?.getBoundingClientRect();
+    const inside = box => !!box && x >= box.left && x < box.right && y >= box.top && y < box.bottom;
+    return !inside(paper) && !(target ? target.closest?.('.sip') : inside(sip));
+  };
+  const near = value => {
+    document.body.classList.toggle('is-near', value);
+    if (value && !watch && api.cursor) {
+      watch = setInterval(async () => {
+        const point = await api.cursor().catch(() => null);
+        if (point && offPaper(point.x, point.y, null)) near(false);
+      }, 300);
+    } else if (!value && watch) { clearInterval(watch); watch = 0; }
+  };
+  const sync = event => {
+    const outside = offPaper(event.clientX, event.clientY, event.target);
     near(!outside);
     // 按着鼠标（正在拖动、选字）时不切换穿透，免得拖到一半失手。
     if (event.buttons) return;
