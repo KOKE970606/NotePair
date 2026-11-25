@@ -236,6 +236,7 @@ aside[hidden] { display: none; }
 .note .draft .marker--check { display: inline-block; width: 1.1em; cursor: pointer; color: #7d6a4c; }
 .note .draft .marker--check::before { content: '☐'; }
 .note .draft p[data-check='1'] .marker--check::before { content: '☑'; }
+.note .draft p[data-check='2'] .marker--check::before { content: '◐'; }
 .note .draft .marker--head::before { content: '❖'; margin-right: .2em; color: #a58a4f; }
 .note .draft .marker--ol, .note .draft .marker--ul { color: #8a7550; margin-right: .25em; }
 .note .draft mark.hl { background: #ffe9a8; color: inherit; border-radius: 2px; }

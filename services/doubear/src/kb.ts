@@ -36,7 +36,7 @@ const MAX_TITLE = 20;
 /** 条目标题的兜底：老条目、熊没给标题的，取正文第一行，去掉行首序号和符号，压到 12 个字。只用来显示，不写回。 */
 export function fallbackTitle(text: string): string {
   const first = String(text ?? '').split('\n')
-    .map((l) => l.replace(/^[\s　☐☑❖〓•○■·\-]+/u, '').replace(/^(?:\d+|[a-z]|[一二三四五六七八九十]+)[.、．)）]\s*/iu, '').trim())
+    .map((l) => l.replace(/^[\s　☐☑◐❖〓•○■·\-]+/u, '').replace(/^(?:\d+|[a-z]|[一二三四五六七八九十]+)[.、．)）]\s*/iu, '').trim())
     .find(Boolean) ?? '';
   const chars = [...first];
   return chars.length > TITLE_SHOW ? `${chars.slice(0, TITLE_SHOW).join('')}…` : first;
@@ -224,7 +224,7 @@ function mockItems(pack: Batch[]): string {
       parts: s.text.split(/【(\d+)】/).slice(1).reduce<Array<{ from: number; to: number; title: string; text: string; tag: string }>>((out, piece, i, all) => {
         if (i % 2) return out;
         const n = Number(piece);
-        const text = String(all[i + 1] ?? '').split('\n').map((l) => l.replace(/^[　\s☐☑❖〓•○■]+/u, '').trim()).filter(Boolean).join('\n');
+        const text = String(all[i + 1] ?? '').split('\n').map((l) => l.replace(/^[　\s☐☑◐❖〓•○■]+/u, '').trim()).filter(Boolean).join('\n');
         const hashes = [...text.matchAll(/#([^\s#，。；、]+)/g)].map((m) => m[1]);
         const words = [...text.matchAll(/[一-龥]{2,4}/g)].map((m) => m[0]).filter((w) => !/今天|明天|一个|这个|没有|已经|可以|自己|什么/.test(w));
         if (text) out.push({ from: n, to: n, title: [...text.split('\n')[0]].slice(0, TITLE_SHOW).join(''), text, tag: hashes[0] ?? words[0] ?? '随手记' });

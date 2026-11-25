@@ -150,6 +150,15 @@ test('收起要点：marks.fold 是可选的行号列表，越界、重复、不
   assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, other: [] }), 2), null, '别的字段仍不收');
 });
 
+test('勾选三态与急急急（11-25）：◐ 进行中是正文里的行首；marks.pri 是可选的行号列表，越界、重复、不是整数都拒绝', () => {
+  const text = '☐ 第一件\n◐ 做到一半\n☑ 做完了';
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, pri: [0, 1] }), 2));
+  assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, fold: [0], pri: [1], star: { 2: 'abcd12' } }), 2), '和收起要点、打星一起');
+  for (const pri of [[3], [-1], [1, 1], [0.5], '0', { 0: true }]) {
+    assert.equal(parseNoteBody(body(text, [], { v: 1, hl: {}, pri }), 2), null, JSON.stringify(pri));
+  }
+});
+
 test('打星：每颗星一个短编号；marks.star 是 { 行号: 编号 }，marks.starNote 是一个编号', () => {
   const text = '☐ 第一件\n　　○ 要点\n普通一行';
   assert.ok(parseNoteBody(body(text, [], { v: 1, hl: {}, star: { 0: 'a1b2c3', 2: 'zz9900' } }), 2), '一行的星');

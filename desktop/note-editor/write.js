@@ -4,6 +4,10 @@ import { lineText, afterGhosts, copyableText } from './shared.js';
 
 const CHECK_OFF = '\u2610'; // ☐
 const CHECK_ON = '\u2611'; // ☑
+const CHECK_DOING = '\u25d0'; // ◐ 进行中（用户 11-25）：复制出去也是这个，别处一眼看得懂「做了一半」
+/** 方框的三种状态写在 data-check 上：0 未开始、2 进行中、1 完成。点一下轮一格：0 → 2 → 1 → 0。 */
+const CHECK_PREFIX = { 0: CHECK_OFF, 1: CHECK_ON, 2: CHECK_DOING };
+const CHECK_NEXT = { 0: '2', 2: '1', 1: '0' };
 const HEAD = '\u2756'; // ❖ 标题用的小图标
 const TAPE = '\u3013'; // 〓 贴内的胶带分隔行：一条有高度的带子，上面可以写字
 // 胶带后面紧跟 ①–④ 表示用户自己挑的颜色；没有就是按位置自动轮换。
@@ -53,7 +57,9 @@ export function createWrite(app, signal) {
         stop(e);
         const p = s.closest('p');
         if (!p || p.dataset.check === undefined) return;
-        p.dataset.check = p.dataset.check === '1' ? '0' : '1';
+        p.dataset.check = CHECK_NEXT[p.dataset.check] ?? '0';
+        // 完成了，急急急自动去掉（用户 11-25）；再点回未开始也不回来。
+        if (p.dataset.check === '1') delete p.dataset.pri;
         app.state.schedule();
       });
     }
@@ -72,9 +78,9 @@ export function createWrite(app, signal) {
       indent += 1;
       text = text.slice(INDENT.length);
     }
-    const cm = /^([\u2610\u2611])\s?/.exec(text);
+    const cm = /^([\u2610\u2611\u25d0])\s?/.exec(text);
     if (cm) {
-      check = cm[1] === CHECK_ON;
+      check = cm[1] === CHECK_ON ? '1' : cm[1] === CHECK_DOING ? '2' : '0';
       text = text.slice(cm[0].length);
     }
     if (text.startsWith(HEAD)) {
@@ -160,6 +166,7 @@ export function createWrite(app, signal) {
 
     const hlByLine = (marks && marks.hl) || {};
     const folds = new Set(Array.isArray(marks?.fold) ? marks.fold : []);
+    const urgent = new Set(Array.isArray(marks?.pri) ? marks.pri : []);
     const stars = starMap(marks?.star);
     noteStar = typeof marks?.starNote === 'string' ? marks.starNote : marks?.starNote === true ? starKey() : '';
     draft.textContent = '';
@@ -172,8 +179,9 @@ export function createWrite(app, signal) {
         p.dataset.indent = String(indent);
         p.style.paddingLeft = `${indent * 2}em`;
       }
-      if (check !== null) p.dataset.check = check ? '1' : '0';
+      if (check !== null) p.dataset.check = check;
       if (check !== null && folds.has(i)) p.dataset.fold = '1';
+      if (check !== null && check !== '1' && urgent.has(i)) p.dataset.pri = '1';
       if (head) p.dataset.head = '1';
       if (tape) p.dataset.tape = '1';
       if (tape && tint) p.dataset.tapeTint = String(tint);
@@ -229,6 +237,7 @@ export function createWrite(app, signal) {
     const lines = [];
     const hl = {};
     const fold = [];
+    const pri = [];
     const star = {};
     paras.forEach((p, i) => {
       let text = lineText(p);
@@ -254,6 +263,8 @@ export function createWrite(app, signal) {
       });
       if (ranges.length) hl[i] = ranges;
       if (p.dataset.fold === '1' && p.classList.contains('foldable')) fold.push(i);
+      // 急急急只认没完成的方框行；方框被拿掉、勾完了，留下的记号不算。
+      if (p.dataset.pri === '1' && (p.dataset.check === '0' || p.dataset.check === '2')) pri.push(i);
       const starred = p.querySelector(':scope > .marker--star');
       if (starred) star[i] = starred.dataset.key || (starred.dataset.key = starKey());
 
@@ -262,6 +273,7 @@ export function createWrite(app, signal) {
     // 一处都没收、没打星的贴不写这几样，正文和以前一模一样。
     const marks = { v: 1, hl };
     if (fold.length) marks.fold = fold;
+    if (pri.length) marks.pri = pri;
     if (Object.keys(star).length) marks.star = star;
     if (noteStar) marks.starNote = noteStar;
     return { text: lines.join('\n'), marks };
@@ -270,7 +282,7 @@ export function createWrite(app, signal) {
   /** 一行写进正文时的行首：缩进、勾选框、标题、胶带、要点或序号。 */
   function linePrefix(p) {
     let prefix = INDENT.repeat(Math.max(0, Number(p.dataset.indent ?? 0)));
-    if (p.dataset.check !== undefined) prefix += (p.dataset.check === '1' ? CHECK_ON : CHECK_OFF) + ' ';
+    if (p.dataset.check !== undefined) prefix += (CHECK_PREFIX[p.dataset.check] ?? CHECK_OFF) + ' ';
     if (p.dataset.head === '1') prefix += HEAD;
     if (p.dataset.tape === '1') prefix = TAPE + (TAPE_TINTS[Number(p.dataset.tapeTint) - 1] ?? '');
     if (p.dataset.mark) prefix += markerTextFor(p) + ' ';
@@ -362,6 +374,7 @@ export function createWrite(app, signal) {
   /** 去掉一行的方框。行里没有字时补一个换行占位，行高不变。 */
   function dropCheck(p) {
     delete p.dataset.check;
+    delete p.dataset.pri;
     checkMarkerOf(p)?.remove();
     if (!lineText(p) && !p.querySelector('br, mark')) p.append(document.createElement('br'));
   }
@@ -697,11 +710,15 @@ export function createWrite(app, signal) {
     setItem('unhl', '取消马克笔', false);
     const starred = !!p.querySelector(':scope > .marker--star');
     setItem('star', starred ? '不用搬了' : '请熊搬进知识库', starred);
+    const urgent = p.dataset.pri === '1';
+    setItem('pri', urgent ? '不急' : '急急急', urgent);
+    // 急急急只给还没完成的方框行（完成的设不了；用户 11-25）。
+    const canUrge = hasCheck && p.dataset.check !== '1';
     for (const btn of menu.querySelectorAll('button[data-act]')) {
       const act = btn.dataset.act;
       // 行首没有选中的字，马克笔留在右键里；胶带色只给胶带行；过去的日子只给打星。
       btn.hidden = (act === 'tapecolor' && p.dataset.tape !== '1') || (mode === 'slash' && (act === 'hl' || act === 'unhl'))
-        || (mode === 'star' && act !== 'star');
+        || (act === 'pri' && !canUrge) || (mode === 'star' && act !== 'star');
     }
     if (mode === 'slash') filterSlash('');
     else menu.querySelectorAll('.is-active').forEach((b) => b.classList.remove('is-active'));
@@ -772,6 +789,13 @@ export function createWrite(app, signal) {
       }
       return;
     }
+    // 急急急：只给没完成的方框行，再点一次就是不急。
+    if (act === 'pri') {
+      if (p.dataset.check === undefined || p.dataset.check === '1') return;
+      if (p.dataset.pri === '1') delete p.dataset.pri;
+      else p.dataset.pri = '1';
+      return;
+    }
     // 勾选：菜单管“有没有方框”，方框自己管“勾不勾”。方框要排在让位块后面，不然字会钻回图下。
     if (act === 'check') {
       if (p.dataset.check === undefined) {
@@ -781,6 +805,7 @@ export function createWrite(app, signal) {
       } else {
         delete p.dataset.check;
         delete p.dataset.fold;
+        delete p.dataset.pri;
         p.querySelector('.marker--check')?.remove();
       }
       return;
@@ -880,6 +905,7 @@ export function createWrite(app, signal) {
     ul: ['要点', 'yd', 'ul', 'list'],
     head: ['标题', 'bt', 'title', 'head'],
     tape: ['胶带', 'jd', 'tape'],
+    pri: ['急急急', '急', '不急', 'jjj', 'ji', 'urgent'],
     tapecolor: ['胶带色', 'jds', 'color'],
     // 「打星」是术语，一眼看不出做什么（用户 11-25）：界面上叫「请熊搬进知识库」，老叫法也认得。
     star: ['请熊搬进知识库', '搬', '知识库', 'bj', 'zsk', 'banjin', '打星', '星', 'dx', 'xing', 'star'],
@@ -1013,6 +1039,7 @@ export function createWrite(app, signal) {
   const INSTANT = [
     [/^(\[ ?\]|【 ?】)$/, 'check'],
     [/^\[[xX]\]$/, 'checked'],
+    [/^(\[-\]|【-】)$/, 'doing'], // 进行中（用户 11-25）
   ];
   const SPACED = [
     [/^[-*] $/, 'ul'],
@@ -1040,7 +1067,7 @@ export function createWrite(app, signal) {
     if (!rule) return false;
     app.state.boundary?.(); // 先把打的原字记成一步，Ctrl+Z 能退回来
     eraseTyped(p, end);
-    const act = rule[1] === 'checked' ? 'check' : rule[1];
+    const act = rule[1] === 'checked' || rule[1] === 'doing' ? 'check' : rule[1];
     if (act === 'check' && p.dataset.mark) {
       // 要点、序号行换成方框：标识拿走，缩进留着，正好是一条子任务。
       delete p.dataset.mark;
@@ -1049,6 +1076,7 @@ export function createWrite(app, signal) {
     }
     applyAct(p, act);
     if (rule[1] === 'checked') p.dataset.check = '1';
+    if (rule[1] === 'doing') p.dataset.check = '2';
     caretAfterMarks(p);
     app.state.boundary?.(); // 变格式单独记一步，接着打的字是下一步
     refreshFolds();

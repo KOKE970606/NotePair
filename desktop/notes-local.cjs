@@ -92,12 +92,12 @@ function bodyFormatVersion(body, version) {
 /** 把正文拆成「字 + 除星以外的格式 + 图片」，用来比两份正文是不是只差星。 */
 function withoutStars(body, version) {
   const format = bodyFormatVersion(body, version);
-  if (format === 1) return { text: String(body ?? ''), marks: { hl: {}, fold: [] }, images: [] };
+  if (format === 1) return { text: String(body ?? ''), marks: { hl: {}, fold: [], pri: [] }, images: [] };
   try {
     const raw = JSON.parse(body);
     return {
       text: String(raw.text ?? ''),
-      marks: { hl: raw.marks?.hl ?? {}, fold: raw.marks?.fold ?? [] },
+      marks: { hl: raw.marks?.hl ?? {}, fold: raw.marks?.fold ?? [], pri: raw.marks?.pri ?? [] },
       images: Array.isArray(raw.images) ? raw.images : [],
     };
   } catch { return null; }

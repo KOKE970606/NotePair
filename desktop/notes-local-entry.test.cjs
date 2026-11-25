@@ -191,8 +191,8 @@ test('Windows 预组装使用应用清单，小镇与动画文件齐全', () => 
 test('复制出去的样子（用户 11-25）：「⋯」里的复制和选中复制共用一份规则，勾选框、要点、序号、缩进留着，标题和胶带的记号去掉', async () => {
   const { copyableText } = await import(require('node:url').pathToFileURL(path.join(__dirname, 'note-editor', 'shared.js')).href);
   assert.equal(
-    copyableText('❖标题\n☐ 待办\n　　• 要点\n1. 第一件\n〓②分段\n☑ ❖勾过的标题\n\n'),
-    '标题\n☐ 待办\n　　• 要点\n1. 第一件\n分段\n☑ 勾过的标题',
+    copyableText('❖标题\n☐ 待办\n◐ ❖做到一半的标题\n　　• 要点\n1. 第一件\n〓②分段\n☑ ❖勾过的标题\n\n'),
+    '标题\n☐ 待办\n◐ 做到一半的标题\n　　• 要点\n1. 第一件\n分段\n☑ 勾过的标题',
   );
   const TOWN = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
   const WRITE = fs.readFileSync(path.join(__dirname, 'note-editor', 'write.js'), 'utf8');

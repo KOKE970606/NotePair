@@ -811,7 +811,7 @@ function ensureLineMenu() {
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', '格式');
   // 一条文具样本：每项前面画出套上之后真正的样子，字只是旁边的小注。
-  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:马克笔', 'unhl:取消马克笔', 'tape:贴一条胶带', 'tapecolor:换个胶带色', 'star:请熊搬进知识库']
+  menu.innerHTML = ['check:勾选', 'pri:急急急', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:马克笔', 'unhl:取消马克笔', 'tape:贴一条胶带', 'tapecolor:换个胶带色', 'star:请熊搬进知识库']
     .map((pair) => { const [act, text] = pair.split(':'); return `<button type="button" data-act="${act}" role="menuitem"><i class="slip-sample" aria-hidden="true"></i><span class="slip-label">${text}</span></button>`; })
     .join('');
   document.body.append(menu);

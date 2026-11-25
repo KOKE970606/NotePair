@@ -1494,7 +1494,8 @@ async function verifyFormatSlip(app, board) {
     p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 8 })); })()`);
   const context = await slip();
   assert.equal(context.mode, 'context');
-  assert.deepEqual(context.items, ['去掉勾选', '序号', '要点', '设为标题', '马克笔', '取消马克笔', '贴一条胶带', '请熊搬进知识库']);
+  // 没完成的方框行多一项「急急急」（11-25）。
+  assert.deepEqual(context.items, ['去掉勾选', '急急急', '序号', '要点', '设为标题', '马克笔', '取消马克笔', '贴一条胶带', '请熊搬进知识库']);
   await shot(board, 'format-3-context.png');
   await pressKey(board, 'Escape', 'Escape', 27);
   await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");

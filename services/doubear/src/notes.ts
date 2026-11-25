@@ -248,13 +248,19 @@ export const STAR_KEY = /^[a-z0-9]{4,16}$/;
 function validMarks(value: unknown, text: string): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const marks = value as Record<string, unknown>;
-  if (Object.keys(marks).some((k) => !['v', 'hl', 'fold', 'star', 'starNote'].includes(k)) || marks.v !== 1) return false;
+  if (Object.keys(marks).some((k) => !['v', 'hl', 'fold', 'pri', 'star', 'starNote'].includes(k)) || marks.v !== 1) return false;
   if (!marks.hl || typeof marks.hl !== 'object' || Array.isArray(marks.hl)) return false;
   const hl = marks.hl as Record<string, unknown>;
   const lines = text.split('\n');
   // 收起要点的勾选行：行号列表，可以没有。
   if (marks.fold !== undefined) {
     const rows = marks.fold;
+    if (!Array.isArray(rows) || rows.length > 5_000) return false;
+    if (rows.some((n) => !Number.isInteger(n) || n < 0 || n >= lines.length) || new Set(rows).size !== rows.length) return false;
+  }
+  // 急急急（用户 11-25）：没完成的方框行，行号列表，可以没有。只是纸上的颜色，整理不用它。
+  if (marks.pri !== undefined) {
+    const rows = marks.pri;
     if (!Array.isArray(rows) || rows.length > 5_000) return false;
     if (rows.some((n) => !Number.isInteger(n) || n < 0 || n >= lines.length) || new Set(rows).size !== rows.length) return false;
   }

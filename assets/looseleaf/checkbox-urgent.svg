@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -4 22 22">
+  <!-- 急急急（用户 11-25 选乙）：亮橘蜡笔涂满、粗铅笔框描两遍、右上角甩出三道「急」线。画布往右、往上多留 4，框的位置和普通框一样。 -->
+  <defs><filter id="crayon" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="1.4" numOctaves="2" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="1.3" result="d"/><feTurbulence type="fractalNoise" baseFrequency="2.6" numOctaves="1" seed="9" result="g"/><feColorMatrix in="g" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.2 1.7" result="holes"/><feComposite in="d" in2="holes" operator="in"/></filter></defs>
+  <path d="M3.1 2.6C6.8 2.1 11 2.3 14.6 2.2 15.9 2.3 16 3.4 15.9 4.6 15.7 7.9 15.9 11.2 15.6 14.6 15.5 15.8 14.6 16 13.4 16 10.1 15.8 6.7 16.1 3.4 15.8 2.2 15.7 2.1 14.8 2.2 13.6 2.4 10.2 2 6.9 2.3 3.6 2.4 3 2.6 2.7 3.1 2.6Z" fill="#ff8c1a" opacity=".92" filter="url(#crayon)"/>
+  <path d="M3.1 2.6C6.8 2.1 11 2.3 14.6 2.2 15.9 2.3 16 3.4 15.9 4.6 15.7 7.9 15.9 11.2 15.6 14.6 15.5 15.8 14.6 16 13.4 16 10.1 15.8 6.7 16.1 3.4 15.8 2.2 15.7 2.1 14.8 2.2 13.6 2.4 10.2 2 6.9 2.3 3.6 2.4 3 2.6 2.7 3.1 2.6Z" fill="none" stroke="#3d342c" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M3.1 2.6C6.8 2.1 11 2.3 14.6 2.2 15.9 2.3 16 3.4 15.9 4.6 15.7 7.9 15.9 11.2 15.6 14.6 15.5 15.8 14.6 16 13.4 16 10.1 15.8 6.7 16.1 3.4 15.8 2.2 15.7 2.1 14.8 2.2 13.6 2.4 10.2 2 6.9 2.3 3.6 2.4 3 2.6 2.7 3.1 2.6Z" fill="none" stroke="#3d342c" stroke-width="1.2" stroke-linejoin="round" transform="translate(.7 -.5) rotate(1.2 9 9)" opacity=".75"/>
+  <path d="M17.2 1.2 19.6 -.9M18.4 4.4 21.4 3.8M14.2 -.2 14.9 -2.9" fill="none" stroke="#ff6a00" stroke-width="1.5" stroke-linecap="round"/>
+  
+</svg>

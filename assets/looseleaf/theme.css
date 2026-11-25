@@ -99,6 +99,7 @@ body[data-looseleaf] .line-menu button.is-active .slip-label {
 .line-menu button:is(:hover, .is-active) .slip-sample { transform: translateY(-1px) rotate(-6deg) scale(1.1); }
 .line-menu button:active .slip-sample { transform: scale(.92); }
 .line-menu [data-act="check"] .slip-sample { background: url("./checkbox-checked.svg") 5px 50% / 17px 17px no-repeat; }
+.line-menu [data-act="pri"] .slip-sample { background: url("./checkbox-urgent.svg") 5px 56% / 21px 21px no-repeat; }
 .line-menu [data-act="star"] .slip-sample { background: url("./star-line.svg") 4px 50% / 18px 18px no-repeat; }
 .line-menu [data-act="ol"] .slip-sample::before {
   content: "1.";
@@ -300,6 +301,23 @@ body[data-looseleaf] .draft .marker--check::before {
 body[data-looseleaf] .draft p[data-check="1"] .marker--check::before {
   content: "";
   background-image: url("./checkbox-checked.svg");
+}
+/* 进行中：铅笔框里三个蓝点（用户 11-25）。 */
+body[data-looseleaf] .draft p[data-check="2"] .marker--check::before {
+  content: "";
+  background-image: url("./checkbox-doing.svg");
+}
+/* 急急急：亮橘蜡笔、粗框描两遍、右上角三道「急」线（用户 11-25 选乙）。只认没完成的方框行。
+   画布比普通框往右、往上各多 4/18，框本身和普通框对齐，「急」线甩出去不占字的位置。 */
+body[data-looseleaf] .draft p[data-pri="1"]:is([data-check="0"], [data-check="2"]) .marker--check::before {
+  width: 1.32em;
+  height: 1.32em;
+  margin: -.24em -.24em 0 0;
+  vertical-align: -.16em;
+  background-image: url("./checkbox-urgent.svg");
+}
+body[data-looseleaf] .draft p[data-pri="1"][data-check="2"] .marker--check::before {
+  background-image: url("./checkbox-urgent-doing.svg");
 }
 
 [data-looseleaf="board"] :is(.photo, .photo-card) {
