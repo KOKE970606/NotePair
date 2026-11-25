@@ -280,6 +280,11 @@ function createStickyNotesAdapter({ notes }) {
       if (!NOTE_ID.test(String(id)) || typeof body !== 'string' || !latest.user || latest.needsLogin) return { ok: false };
       return notes.editStars?.(id, body, 2) ?? { ok: false };
     },
+    // 过去的日子挪位置：只认 x、y，存储层再查一遍是不是过去的日子。
+    moveHistory: (id, place) => {
+      if (!NOTE_ID.test(String(id)) || !latest.user || latest.needsLogin || latest.viewDate === latest.today) return { ok: false };
+      return notes.placeHistory?.(id, place) ?? { ok: false };
+    },
     keyYear: year => notes.keyYear?.(year) ?? null,
     async reuseHistory(id) {
       if (rejected.size) return { error: '还有未保存的内容，请先重试保存' };

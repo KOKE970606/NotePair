@@ -367,19 +367,47 @@ async function reuseHistory(id, floating = false) {
   finally { reusingHistory = false; }
 }
 
-function beginHistoryDrag(event, id, grip) {
+/** reuse：拖出窗口算不算「带到今天」（饮品一排不算，拖出去就回原位）。 */
+function beginHistoryDrag(event, id, grip, reuse = true) {
   if (event.button !== 0) return;
   const pointer = event.pointerId;
   const start = { x: event.clientX, y: event.clientY };
+  // 过去的日子也能挪位置（用户 11-25：归档后贴叠住了也能挪开）：纸跟着手走，在窗口里松手就停在那里。
+  const node = nodes.get(id);
+  const from = node ? { left: parseFloat(node.style.left) || 0, top: parseFloat(node.style.top) || 0 } : null;
+  const canMove = !!node && !!state?.accountEditable;
+  let moved = false;
   grip.setPointerCapture(pointer);
+  const follow = move => {
+    if (move.pointerId !== pointer || !canMove) return;
+    const dx = move.clientX - start.x; const dy = move.clientY - start.y;
+    if (!moved && Math.hypot(dx, dy) < 5) return;
+    moved = true;
+    node.classList.add('is-dragging');
+    node.style.left = `${Math.max(0, from.left + dx)}px`;
+    node.style.top = `${Math.max(0, from.top + dy)}px`;
+  };
   const finish = release => {
     if (release.pointerId !== pointer) return;
+    grip.removeEventListener('pointermove', follow);
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.removeEventListener(name, finish);
-    if (release.type !== 'pointerup' || !isHistory() || Math.hypot(release.clientX - start.x, release.clientY - start.y) < 10) return;
-    if (release.clientX < 0 || release.clientY < 0 || release.clientX >= innerWidth || release.clientY >= innerHeight) {
+    node?.classList.remove('is-dragging');
+    const outside = release.clientX < 0 || release.clientY < 0 || release.clientX >= innerWidth || release.clientY >= innerHeight;
+    const far = Math.hypot(release.clientX - start.x, release.clientY - start.y) >= 10;
+    if (release.type === 'pointerup' && isHistory() && far && outside && reuse) {
+      // 拖出窗口：照旧是带到今天的桌面贴，原件回到原位。
+      if (moved) Object.assign(node.style, { left: `${from.left}px`, top: `${from.top}px` });
       void reuseHistory(id, true);
+      return;
     }
+    if (!moved) return;
+    if (release.type !== 'pointerup' || !isHistory() || outside) { Object.assign(node.style, { left: `${from.left}px`, top: `${from.top}px` }); return; }
+    const x = Math.max(0, Math.min(parseFloat(node.style.left), boardWidth() - node.offsetWidth));
+    const y = Math.max(0, parseFloat(node.style.top));
+    Object.assign(node.style, { left: `${x}px`, top: `${y}px` });
+    api.patch({ id, x, y });
   };
+  grip.addEventListener('pointermove', follow);
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(name, finish);
 }
 
@@ -606,8 +634,9 @@ function starEntry(item, entries) {
   const instance = formalEditors.get(item.id)?.instance;
   if (!instance) return;
   const on = instance.starNote;
-  entries.push([on ? 'unstar' : 'star', on ? '取消星' : '打星', () => {
-    if (!instance.setStarNote(!on)) announce(isHistory() && !state?.accountEditable ? '登录以后才能补星' : '现在还不能打星');
+  // 界面上不叫「打星」（术语，看不出做什么；用户 11-25），叫「请熊搬进知识库」。
+  entries.push([on ? 'unstar' : 'star', on ? '不用搬了' : '请熊搬进知识库', () => {
+    if (!instance.setStarNote(!on)) announce(isHistory() && !state?.accountEditable ? '登录以后才能请熊搬' : '现在还搬不了');
   }]);
 }
 /** 「⋯」里能做的事：只在点开后出现，输入时什么都不冒出来。桌面贴里没有撕掉。 */
@@ -652,15 +681,10 @@ function foldEntry(item, entries) {
     : ['tuck', '只看清单', () => formalEditors.get(item.id)?.instance?.setAllFolds(true)]);
 }
 /** 一键复制：整张贴的纯文本，收起的要点也在；☐ ☑ • 1. 和缩进照原样，标题和胶带的记号去掉。 */
-function noteCopyText(raw) {
-  return String(raw || '').split('\n')
-    .map(line => line.replace(/^((?:　　)*(?:[☐☑] )?)❖/, '$1').replace(/^〓[①-④]?/, ''))
-    .join('\n').replace(/\s+$/, '');
-}
 function copyNote(id) {
   const entry = formalEditors.get(id);
   if (!entry) return;
-  api.copyText?.(noteCopyText(entry.instance.serialize().text.text));
+  api.copyText?.(entry.instance.copyText());
   // 不出「已复制」：纸面上揭起一层薄影再落下，像揭下一张复写纸。
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const box = entry.node.getBoundingClientRect();
@@ -787,7 +811,7 @@ function ensureLineMenu() {
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', '格式');
   // 一条文具样本：每项前面画出套上之后真正的样子，字只是旁边的小注。
-  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:马克笔', 'unhl:取消马克笔', 'tape:贴一条胶带', 'tapecolor:换个胶带色', 'star:打星']
+  menu.innerHTML = ['check:勾选', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:马克笔', 'unhl:取消马克笔', 'tape:贴一条胶带', 'tapecolor:换个胶带色', 'star:请熊搬进知识库']
     .map((pair) => { const [act, text] = pair.split(':'); return `<button type="button" data-act="${act}" role="menuitem"><i class="slip-sample" aria-hidden="true"></i><span class="slip-label">${text}</span></button>`; })
     .join('');
   document.body.append(menu);
@@ -912,8 +936,10 @@ function createNode(item) {
     node.append(face);
     // 整条都能拖：按住任何地方拖一小段就是挪位置（拖出窗口到桌面）；没拖开的才算点。
     face.addEventListener('pointerdown', event => {
-      drinkPress = { id: item.id, x: event.clientX, y: event.clientY, target: event.target.closest?.('.bottle, .sip') || null };
-      beginGesture(event, item.id, 'move', face);
+      drinkPress = { id: item.id, x: event.clientX, y: event.clientY, sx: event.screenX, sy: event.screenY, target: event.target.closest?.('.bottle, .sip') || null };
+      // 过去的日子：只能挪位置，不能喝、不能拖出副本（用户 11-25）。
+      if (town && isHistory()) beginHistoryDrag(event, item.id, face, false);
+      else beginGesture(event, item.id, 'move', face);
     });
     face.addEventListener('click', event => onDrinkClick(item.id, event));
   } else if (item.kind === 'note') {
@@ -1001,8 +1027,8 @@ function createNode(item) {
     event.stopPropagation();
   });
   grip.addEventListener('pointerdown', event => {
-    // 过去某天的喝水一排只留着看，不能拖出副本。
-    if (isDrink(item) && isHistory()) return;
+    // 过去某天的饮品一排：能挪位置，不能拖出副本（拖出窗口就回原位）。
+    if (isDrink(item) && isHistory()) { if (town) beginHistoryDrag(event, item.id, grip, false); return; }
     if (town && item.formal && item.kind === 'note' && isHistory()) beginHistoryDrag(event, item.id, grip);
     else beginGesture(event, item.id, 'move', grip);
   });
@@ -1101,6 +1127,7 @@ document.addEventListener('pointermove', event => {
   if (!gesture.started && Math.hypot(dx, dy) < 5) return;
   if (!gesture.started) {
     gesture.started = true;
+    if (drinkPress?.id === gesture.id) drinkPress.moved = true; // 饮品一排拖开了：松手不算喝
     if (gesture.kind === 'move' && gesture.original.kind === 'note') api.dragStart({ id: gesture.id, x: gesture.x, y: gesture.y });
   }
   const node = nodes.get(gesture.id);

@@ -667,6 +667,28 @@ test('补星：只差星的正文才收（字、马克笔、收起要点、图�
   assert.equal(h.controller.editStars(old.noteId, v2('旧的一行', { starNote: 'old123' }), 2).ok, true);
 });
 
+test('过去的日子挪位置（用户 11-25）：只收 x、y，存进主机；今天的贴、别的字段都不走这条路', async (t) => {
+  const h = setup(t);
+  await h.controller.start();
+  const note = await h.controller.add({ x: 40, y: 40 });
+  h.controller.edit(note.noteId, '昨天的一张', 1);
+  assert.ok(await h.controller._internals.settle());
+  assert.equal(h.controller.placeHistory(note.noteId, { x: 300, y: 200 }).ok, false, '今天的贴走平常的摆放');
+  h.server.today = '2026-11-11';
+  h.advance(new Date('2026-11-10T16:00:01Z'));
+  await h.controller.start();
+  assert.ok(await h.controller._internals.settle());
+  await h.controller.switchDate('2026-11-10');
+  const before = h.server.note(note.noteId);
+  assert.deepEqual(h.controller.placeHistory(note.noteId, { x: 300, y: 200, width: 999, color: '#000000' }), { ok: true });
+  assert.ok(await h.controller._internals.settle());
+  const after = h.server.note(note.noteId);
+  assert.deepEqual([after.placement.x, after.placement.y], [300, 200], '位置存进主机');
+  assert.deepEqual([after.placement.width, after.placement.color, after.body], [before.placement.width, before.placement.color, before.body], '大小、颜色、字都不动');
+  assert.equal(h.controller.placeHistory(note.noteId, { width: 500 }).ok, false, '没有 x、y 的不收');
+  assert.equal(h.controller.placeHistory('no-such-note', { x: 1, y: 1 }).ok, false);
+});
+
 test('统计纸藏起来的饮品：每个账号记在本机，重开还在；不认识的饮品不收，清空就忘掉', async (t) => {
   const h = setup(t);
   await h.controller.start();

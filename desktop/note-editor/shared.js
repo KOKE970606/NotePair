@@ -26,3 +26,13 @@ export function lineHasWriting(p) {
 export function afterGhosts(p) {
   return p.firstChild;
 }
+
+/**
+ * 复制出去的样子（「⋯」里的复制、选中复制共用）：正文去掉只在纸上有意义的记号——
+ * 标题前的 ❖、胶带行的 〓 和颜色序号；勾选框、要点、序号、缩进留着，别处都认得。
+ */
+export function copyableText(raw) {
+  return String(raw || '').split('\n')
+    .map((line) => line.replace(/^((?:　　)*(?:[☐☑] )?)❖/, '$1').replace(/^〓[①-④]?/, ''))
+    .join('\n').replace(/\s+$/, '');
+}

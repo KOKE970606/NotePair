@@ -477,6 +477,16 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   });
   ipcMain.on('town:patch', (event, patch) => {
     const win = ownWindow(event);
+    // 过去的日子（只在小镇窗口）：只能挪位置（用户 11-25，贴和饮品一排都行），字、颜色、大小照旧只读。
+    if (win && win === board && patch) {
+      const state = snapshot(win);
+      if (state.viewDate !== state.today) {
+        const item = state.items.find(row => row.id === patch.id && row.kind === 'note');
+        if (!item || !state.accountEditable) return;
+        store.moveHistory?.(item.id, { x: patch.x, y: patch.y });
+        return;
+      }
+    }
     const item = win && patch && itemForWindow(win, patch.id);
     if (!item) return;
     // 窗口归属、历史只读与浮窗权限在这里检查；桌面贴能改正文和颜色，大小走缩放角，不能删除。
@@ -614,7 +624,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   });
   ipcMain.handle('town:day-meta', (event, date, patch) => {
     if (!board || ownWindow(event) !== board || date !== snapshot().viewDate) return null;
-    if (patch && (typeof patch !== 'object' || !snapshot().editable || date !== snapshot().today)) return null;
+    // 过去的日子也能补、能改天气心情（用户 11-25）：图章不是记录正文，每日整理不用它。只认正在看的那一天。
+    if (patch && (typeof patch !== 'object' || !snapshot().accountEditable)) return null;
     return store.dayMeta?.(date, patch || null) ?? null;
   });
   ipcMain.handle('town:review', async (event, date, run) => {

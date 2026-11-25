@@ -30,8 +30,9 @@ function drawStamps() {
     const chosen = STAMPS[kind][value];
     button.innerHTML = stampSvg(chosen ? chosen[1] : stampEmpty[kind]);
     button.classList.toggle('is-empty', !chosen);
-    const canPick = !!state?.editable && !isHistory();
-    // 历史日期没选过就不显示空轮廓；今天没选时留一个淡淡的轮廓。
+    // 过去的日子也能补、能改（用户 11-25）：图章是自己的印，不是记录正文，每日整理也不用它。
+    const canPick = isHistory() ? !!state?.accountEditable : !!state?.editable;
+    // 没选过时留一个淡淡的轮廓（今天、过去的日子都一样），点了就能补。
     button.hidden = !state?.accountName || !!state?.needsLogin || (!chosen && !canPick);
     button.disabled = !canPick;
     button.setAttribute('aria-label', `${kind === 'weather' ? '天气' : '心情'}${chosen ? `：${chosen[0]}` : '：还没选'}`);

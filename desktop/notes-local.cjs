@@ -1467,6 +1467,25 @@ function createNotesDesktop({
     schedule(noteId, 500);
   }
 
+  /**
+   * 过去的日子挪一挪位置（用户 11-25：归档后贴叠住了也能挪开；饮品一排也能挪）。只认 x、y，字、颜色、大小都不动。
+   * 和今天的摆放走同一条排队，主机按行版本收。
+   */
+  function placeHistory(noteId, patch) {
+    if (!user) return { ok: false };
+    const record = records.get(noteId);
+    if (!record || record.desired.deleted || record.workDate >= today) return { ok: false };
+    const next = {};
+    for (const key of ['x', 'y']) if (Number.isFinite(Number(patch?.[key]))) next[key] = Number(patch[key]);
+    if (!Object.keys(next).length) return { ok: false };
+    record.desired.placement = cleanPlacement({ ...record.desired.placement, ...next });
+    record.updatedAt = new Date().toISOString();
+    broadcast();
+    void persist(record);
+    schedule(noteId, 500);
+    return { ok: true };
+  }
+
   function setDeleted(noteId, deleted) {
     if (!user) return null;
     const record = records.get(noteId);
@@ -1709,6 +1728,7 @@ function createNotesDesktop({
     keyYear,
     reuseHistory,
     editStars,
+    placeHistory,
     kbMemo,
     kb,
     refreshToday,

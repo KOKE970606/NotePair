@@ -1423,7 +1423,7 @@ async function verifyFormatSlip(app, board) {
   await typeKeys(board, '/');
   const opened = await slip();
   assert.equal(opened.mode, 'slash');
-  assert.deepEqual(opened.items, ['勾选*', '序号', '要点', '设为标题', '贴一条胶带', '打星'], '行首纸条：没有马克笔，第一项先挑着，最后是打星（0.3）');
+  assert.deepEqual(opened.items, ['勾选*', '序号', '要点', '设为标题', '贴一条胶带', '请熊搬进知识库'], '行首纸条：没有马克笔，第一项先挑着，最后是请熊搬进知识库（打星，0.3；改名 11-25）');
   await shot(board, 'format-1-slash.png');
   await typeKeys(board, 'gx');
   assert.deepEqual((await slip()).items, ['勾选*'], '「/gx」只剩勾选');
@@ -1494,7 +1494,7 @@ async function verifyFormatSlip(app, board) {
     p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 8 })); })()`);
   const context = await slip();
   assert.equal(context.mode, 'context');
-  assert.deepEqual(context.items, ['去掉勾选', '序号', '要点', '设为标题', '马克笔', '取消马克笔', '贴一条胶带', '打星']);
+  assert.deepEqual(context.items, ['去掉勾选', '序号', '要点', '设为标题', '马克笔', '取消马克笔', '贴一条胶带', '请熊搬进知识库']);
   await shot(board, 'format-3-context.png');
   await pressKey(board, 'Escape', 'Escape', 27);
   await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");

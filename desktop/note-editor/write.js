@@ -1,6 +1,6 @@
 // 纸页书写：勾选、标题、马克笔、回车 / 退格 / 删除、右键菜单、正文序列化。
 // 勾选和标题写成正文前缀（☐ / ☑ / ❖），马克笔范围按行存进文档属性。
-import { lineText, afterGhosts } from './shared.js';
+import { lineText, afterGhosts, copyableText } from './shared.js';
 
 const CHECK_OFF = '\u2610'; // ☐
 const CHECK_ON = '\u2611'; // ☑
@@ -257,13 +257,7 @@ export function createWrite(app, signal) {
       const starred = p.querySelector(':scope > .marker--star');
       if (starred) star[i] = starred.dataset.key || (starred.dataset.key = starKey());
 
-      const indent = Number(p.dataset.indent ?? 0);
-      let prefix = INDENT.repeat(Math.max(0, indent));
-      if (hasCheck) prefix += (p.dataset.check === '1' ? CHECK_ON : CHECK_OFF) + ' ';
-      if (hasHead) prefix += HEAD;
-      if (hasTape) prefix = TAPE + (TAPE_TINTS[Number(p.dataset.tapeTint) - 1] ?? '');
-      if (p.dataset.mark) prefix += markerTextFor(p) + ' ';
-      lines.push(prefix + text);
+      lines.push(linePrefix(p) + text);
     });
     // 一处都没收、没打星的贴不写这几样，正文和以前一模一样。
     const marks = { v: 1, hl };
@@ -272,6 +266,56 @@ export function createWrite(app, signal) {
     if (noteStar) marks.starNote = noteStar;
     return { text: lines.join('\n'), marks };
   }
+
+  /** 一行写进正文时的行首：缩进、勾选框、标题、胶带、要点或序号。 */
+  function linePrefix(p) {
+    let prefix = INDENT.repeat(Math.max(0, Number(p.dataset.indent ?? 0)));
+    if (p.dataset.check !== undefined) prefix += (p.dataset.check === '1' ? CHECK_ON : CHECK_OFF) + ' ';
+    if (p.dataset.head === '1') prefix += HEAD;
+    if (p.dataset.tape === '1') prefix = TAPE + (TAPE_TINTS[Number(p.dataset.tapeTint) - 1] ?? '');
+    if (p.dataset.mark) prefix += markerTextFor(p) + ' ';
+    return prefix;
+  }
+
+  /** 一行里落在 range 里的字（只数用户写的字，序号、方框这些记号不算）。 */
+  function textInRange(p, range) {
+    let s = '';
+    const walk = (node) => node.childNodes.forEach((n) => {
+      if (n.nodeType === Node.TEXT_NODE) {
+        if (!range.intersectsNode(n)) return;
+        const from = n === range.startContainer ? range.startOffset : 0;
+        const to = n === range.endContainer ? range.endOffset : n.textContent.length;
+        s += n.textContent.slice(from, to);
+      } else if (n.nodeName === 'MARK') walk(n);
+    });
+    walk(p);
+    return s.replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+  }
+
+  /**
+   * 选中复制（用户 11-25）：和「⋯」里的复制同一个样子，贴到聊天、Word 里都认得——
+   * 勾选框、要点、序号、缩进带上，标题和胶带的记号去掉。一行从中间选起的，只带选中的字。马克笔是纸上的颜色，纯文字里带不走。
+   */
+  draft.addEventListener('copy', (e) => {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed || !e.clipboardData) return;
+    const range = sel.getRangeAt(0);
+    if (!draft.contains(range.commonAncestorContainer) && range.commonAncestorContainer !== draft) return;
+    const paras = [...draft.querySelectorAll('p[data-line]')].filter((p) => range.intersectsNode(p));
+    if (!paras.length) return;
+    const lines = paras.map((p) => {
+      let fromStart = true;
+      if (p.contains(range.startContainer)) {
+        const before = document.createRange();
+        before.selectNodeContents(p);
+        before.setEnd(range.startContainer, range.startOffset);
+        fromStart = !textInRange(p, before);
+      }
+      return (fromStart ? linePrefix(p) : '') + textInRange(p, range);
+    });
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', copyableText(lines.join('\n')));
+  }, { signal });
 
   /* ---------------- 纸页按键 ---------------- */
 
@@ -609,9 +653,15 @@ export function createWrite(app, signal) {
   });
 
   /* ---------------- 格式纸条：右键、行首「/」共用一张 ---------------- */
+  /** 刚才那一下右键是用来收起纸条的。 */
+  let rightClosed = false;
 
   // 右键：这一行能套的格式都在；马克笔管选中的字。
   draft.addEventListener('contextmenu', (e) => {
+    // 纸条开着时再右键一下：收起，不再摊开（用户 11-25：不选一项也能关）。按下右键时 pointerdown 已经收了，这里只拦住别再摊开。
+    if (rightClosed) { rightClosed = false; e.preventDefault(); return; }
+    // 万一按下没收到（比如只来了右键菜单事件）：纸条还开着，就只收起、不再摊开。
+    if (!menu.hidden && menuOwners.get(menu) === draft && menu.dataset.mode !== 'slash') { e.preventDefault(); hideMenu(); return; }
     const working = app.state.phase() === 'working';
     // 过去的日子：字不能改，右键只摊出「打星」一项（月历本里补星）。
     if (!working && !app.state.starOnly?.()) return;
@@ -646,7 +696,7 @@ export function createWrite(app, signal) {
     setItem('hl', '马克笔', false);
     setItem('unhl', '取消马克笔', false);
     const starred = !!p.querySelector(':scope > .marker--star');
-    setItem('star', starred ? '取消星' : '打星', starred);
+    setItem('star', starred ? '不用搬了' : '请熊搬进知识库', starred);
     for (const btn of menu.querySelectorAll('button[data-act]')) {
       const act = btn.dataset.act;
       // 行首没有选中的字，马克笔留在右键里；胶带色只给胶带行；过去的日子只给打星。
@@ -802,10 +852,23 @@ export function createWrite(app, signal) {
     else if (act === 'unhl') clearHighlight(p);
   }
 
-  /** 点空白处收起菜单。 */
+  /**
+   * 点空白处收起菜单；开着时按下右键也收，并记下这一下，接着来的右键菜单事件就不再摊开。
+   * 在捕获阶段听：贴自己的按下会拦住冒泡（选中贴用），不然在贴里按右键这里收不到（用户 11-25 检核：再右键成了关了又开）。
+   */
   document.addEventListener('pointerdown', (e) => {
-    if (!menu.hidden && !menu.contains(e.target)) hideMenu();
+    rightClosed = false;
+    if (menu.hidden || menu.contains(e.target) || menuOwners.get(menu) !== draft) return;
+    if (e.button === 2 && menu.dataset.mode !== 'slash') rightClosed = true;
+    hideMenu();
+  }, { signal, capture: true });
+  // 右键、补星摊开的纸条：Esc 收起；窗口失去焦点（桌面贴上点到窗口外面）也收起。
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || menu.hidden || menu.dataset.mode === 'slash' || menuOwners.get(menu) !== draft) return;
+    e.preventDefault();
+    hideMenu();
   }, { signal });
+  window.addEventListener('blur', () => { if (!menu.hidden && menu.dataset.mode !== 'slash') hideMenu(); }, { signal });
 
   /* ---------------- 行首「/」：摊开格式纸条 ---------------- */
   // 只认一行开头的「/」。句子中间的「/」永远只是字。
@@ -818,7 +881,8 @@ export function createWrite(app, signal) {
     head: ['标题', 'bt', 'title', 'head'],
     tape: ['胶带', 'jd', 'tape'],
     tapecolor: ['胶带色', 'jds', 'color'],
-    star: ['打星', '星', 'dx', 'xing', 'star'],
+    // 「打星」是术语，一眼看不出做什么（用户 11-25）：界面上叫「请熊搬进知识库」，老叫法也认得。
+    star: ['请熊搬进知识库', '搬', '知识库', 'bj', 'zsk', 'banjin', '打星', '星', 'dx', 'xing', 'star'],
   };
 
   function slashItems() {
@@ -1214,5 +1278,5 @@ export function createWrite(app, signal) {
   const noteStarred = () => noteStar;
   function setNoteStar(on) { noteStar = on ? (noteStar || starKey()) : ''; }
 
-  return { renderDraft, serialize, hideMenu, foldInfo, setAllFolds, noteStarred, setNoteStar };
+  return { renderDraft, serialize, hideMenu, foldInfo, setAllFolds, noteStarred, setNoteStar, copyText: () => copyableText(serialize().text) };
 }

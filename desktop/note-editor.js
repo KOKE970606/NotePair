@@ -148,6 +148,8 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     undo: undoOnce,
     redo: redoOnce,
     serialize: () => ({ body: capture(), text: write.serialize() }),
+    /** 整张复制出去的字（勾选框、要点、序号带上）。 */
+    copyText: () => write.copyText(),
     setImages(next) {
       if (!editable() || composing || next.length > 100 || capture(next).length > 200_000) return false;
       lastEditAt = -Infinity;

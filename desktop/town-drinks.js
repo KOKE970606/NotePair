@@ -119,7 +119,9 @@ function onDrinkClick(id, event) {
   let target;
   if (event.detail === 0) target = event.target.closest?.('.bottle, .sip');
   else {
-    if (!press || press.id !== id || Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 5) return;
+    // 桌面上的一排是整扇窗口跟着鼠标走，窗口里的坐标不变；所以屏幕上的坐标也要看，挪开过就不算喝（用户 11-25）。
+    if (!press || press.id !== id || press.moved || Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 5
+      || Math.hypot(event.screenX - press.sx, event.screenY - press.sy) >= 5) return;
     target = press.target;
   }
   if (target?.classList.contains('is-full')) { showDrinkTime(target); return; }
