@@ -7,9 +7,17 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape') clos
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let folded = false;
 let foldFeel = { ms: 220 };
-// 折起后的那一条：一排「第一行 + 口 + 小熊头」，存在感低，整条都能拖，不能选字。
+// 折起后的那一条：一排「一行 + 口 + 小熊头」，存在感低，整条都能拖，不能选字。
+// 露哪一行（用户 11-25）：有急急急就露最上面那条急急急，没有就露最上面那条进行中，都没有才露第一行。
+// 都是他自己标的，只是挑哪一行露在外面，不加字、不加颜色、不动；勾完了、不急了，下次折起就换回去。
 const FOLDED = { width: 220, height: 34 };
-/** 把第一行原样（标题的蜡笔底、要点符号等）复制进那一条；第一行是空行就是一条空白纸。 */
+/** 折起时露在外面的那一行：急急急 > 进行中 > 第一行。 */
+function stripLine(note) {
+  return note.querySelector('.editor p[data-pri="1"]:is([data-check="0"], [data-check="2"])')
+    || note.querySelector('.editor p[data-check="2"]')
+    || note.querySelector('.editor p');
+}
+/** 把挑出的那一行原样（方框、标题的蜡笔底、要点符号等）复制进那一条；是空行就是一条空白纸。 */
 function fillStrip(note) {
   let strip = note.querySelector('.fold-strip');
   if (!strip) {
@@ -17,7 +25,7 @@ function fillStrip(note) {
     note.append(strip);
   }
   const line = document.createElement('div'); line.className = 'draft fold-line';
-  const first = note.querySelector('.editor p');
+  const first = stripLine(note);
   if (first) {
     const copy = first.cloneNode(true);
     copy.removeAttribute('contenteditable');
