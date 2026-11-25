@@ -19,6 +19,10 @@ const DEFAULT_FEEL = {
   // 来信：点一封，它飞到前面（flyMs），封口绷紧（tenseMs、tension 是挤扁的比例），啵地打开（popMs），
   // 信纸滑出（slideMs）再展开（unfoldMs）；看完折回去塞回那一摞（foldMs）。左右翻一封用 flipMs。
   letter: { flyMs: 240, tenseMs: 150, tension: 0.05, popMs: 200, slideMs: 230, unfoldMs: 360, foldMs: 320, flipMs: 300 },
+  // 小熊没人碰时偶尔伸个懒腰（逐帧）：启动或最后一次碰熊、拉纸、接纸后 firstMs 来第一次，之后每隔 minMs–maxMs 随机一次；
+  // 到点时键盘、鼠标停手不够 quietMs 就再等一会儿（不在打字中间冒出来）；
+  // 每帧 frameMs；进出分两步换层（逐帧层始终在上），每步 fadeMs。系统「减少动画」打开时不播。
+  idle: { firstMs: 60000, minMs: 240000, maxMs: 480000, quietMs: 8000, frameMs: 125, fadeMs: 120 },
 };
 const FEEL_FILE = path.join(__dirname, 'feel.json');
 

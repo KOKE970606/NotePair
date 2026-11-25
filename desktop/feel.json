@@ -52,5 +52,13 @@
     "unfoldMs": 360,
     "foldMs": 320,
     "flipMs": 300
+  },
+  "idle": {
+    "firstMs": 60000,
+    "minMs": 240000,
+    "maxMs": 480000,
+    "quietMs": 8000,
+    "frameMs": 125,
+    "fadeMs": 120
   }
 }

@@ -16,7 +16,7 @@ body {
   cursor: pointer;
 }
 
-/* 小熊只做形变：被扯歪、回弹、压扁、放大一点。不做表情和姿态。 */
+/* 小熊的形变（扯歪、回弹、压扁、放大）做在静止图上；偶尔的逐帧动作（伸懒腰）画在 .bear-frames。 */
 .pet {
   position: absolute;
   right: 0;
@@ -27,9 +27,13 @@ body {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  filter: drop-shadow(0 6px 8px rgba(80, 60, 40, 0.22));
+  /* 白熊不描外影（一圈暖棕影子会让它看着发脏，用户 11-25）；只在脚下垫一小片接触影。 */
   transition: transform .16s cubic-bezier(.34, 1.56, .64, 1);
   transform-origin: 50% 94%;
+}
+.pet::before {
+  content: ''; position: absolute; left: 31%; right: 31%; top: 86.5%; height: 5%; z-index: -1; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(50, 52, 62, .3), rgba(50, 52, 62, 0));
 }
 .pet img {
   width: 100%;
@@ -39,6 +43,9 @@ body {
   transform-origin: 50% 94%;
   will-change: transform;
 }
+/* 逐帧动作叠在静止图上，大小、位置和静止图一模一样（帧是按静止图校准过的 512 方图）。 */
+.pet .bear-frames { position: absolute; inset: 0; }
+.pet .bear-frames[hidden] { display: none; }
 /* 桌面贴拖到身上时，先做出要接的样子。 */
 .pet.is-expecting { transform: scale(1.07); }
 

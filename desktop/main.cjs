@@ -364,6 +364,10 @@ ipcMain.on('pet:menu', () => {
     { label: '打开豆豆小镇', click: () => showWork(true) },
     { type: 'separator' },
     { label: `大小：${petScale}% → ${nextSize(petScale)}%`, click: () => cyclePetSize() },
+    // 检核版才有：不用等，直接看一遍逐帧动作。安装版永远没有。
+    ...(!app.isPackaged && process.env.DOUBEAR_CHECK
+      ? [{ type: 'separator' }, { label: '（检核）伸个懒腰', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'stretch'); } }]
+      : []),
     { label: '关闭', click: () => quitApp() },
   ]);
   menu.popup({ window: petWin });

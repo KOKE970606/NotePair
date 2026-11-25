@@ -12,6 +12,8 @@
     </aside>
     <div class="pet" id="pet">
       <img src="assets/pet.png" alt="豆豆小镇" draggable="false" />
+      <!-- 逐帧动作（伸懒腰）画在这一层，平时藏着；播的时候分两步和下面的静止图换层（见 pet.js 的 fadeTo）。 -->
+      <img class="bear-frames" id="bearFrames" alt="" draggable="false" hidden />
     </div>
     <!-- 新版的包裹：下载时淡淡的，底下一道铅笔进度线；下好了点开才换上。刚换上新版时只挂一张小标签，3 秒后撕掉。 -->
     <button class="parcel" id="parcel" type="button" hidden>
