@@ -165,6 +165,8 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .ink .gold { fill: #f6cf5a; }
 .ink .tape { fill: #9cc5a1; stroke-width: 1; }
 .recycle .ink { fill: #f6e7cf; }
+/* 软陶熊头贴纸：比墨线图标略大一点才看得清脸，带一点点影子像贴上去的。 */
+.ink.ink-sticker { width: 23px; height: 23px; object-fit: contain; filter: drop-shadow(0 1px 1px rgb(58 44 30 / .18)); }
 .ink-button:hover .ink { transform: translateY(-1px) rotate(-8deg) scale(1.12); }
 .ink-button:active .ink { transform: scale(.92); }
 .ink-button:focus-visible { outline: 1.5px dashed #9b8c70; outline-offset: 1px; border-radius: 4px; }

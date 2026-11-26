@@ -565,7 +565,12 @@ const ICONS = {
   // 再理一次：一张纸，外面绕一道红色手写箭头。
   redo: '<path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z"/><path class="line" d="M6.8 8.4h4.8M7 11.2h3.8"/><path class="red" d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19"/><path class="red" d="M17.2 10.9 19.4 9.4 20.8 11.8"/>',
 };
-function icon(name) { return `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; }
+// 小熊头（收回、拉回来）用软陶熊头贴纸（和桌宠、图标同一只，用户 11-26）；别的小图标仍是手画墨线。
+const BEAR_HEAD = '../assets/looseleaf/doodle/stamp-bear.png';
+function icon(name) {
+  if (name === 'bear') return `<img class="ink ink-sticker" src="${BEAR_HEAD}" alt="" draggable="false" aria-hidden="true">`;
+  return `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+}
 function iconButton(name, label, run, className = '') {
   const button = document.createElement('button');
   button.type = 'button';
