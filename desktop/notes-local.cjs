@@ -201,6 +201,9 @@ function createNotesDesktop({
   now = () => new Date(),
   timezone = DEFAULT_ZONE,
   dailyPlanning = false,
+  // 每天自动摆一张空的规划贴。用户 11-26：用不上、还有点压力，桌面程序关掉（传 false）；空的一天改成页角趴着一只熊。
+  // 喝水一排照旧（用过之后，新的一天在老位置摆回空的一排）。
+  dailyPlanNote = true,
 }) {
   const local = new LocalNoteStore(root, serverUrl);
   /** 知识库：主机说已经寄到的星的编号（看过的日子攒起来）。 */
@@ -1354,6 +1357,7 @@ function createNotesDesktop({
     await loadRemote(date);
     if (stopped || user?.id !== owner || needsLogin || today !== date) return;
     await ensureWater(date);
+    if (!dailyPlanNote) return;
     if (stopped || user?.id !== owner || today !== date || records.has(dailyPlanId(date))) return;
     const placement = cleanPlacement({ x: 40, y: 38, color: COLORS[0], z: 0 });
     const neighbors = [...records.values()].filter(record => record.workDate === date && !record.desired.deleted)

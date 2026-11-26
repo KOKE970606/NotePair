@@ -243,6 +243,7 @@ function setup(t, over = {}) {
     now: () => new Date(clock),
     timezone: 'Asia/Singapore',
     dailyPlanning: over.dailyPlanning,
+    dailyPlanNote: over.dailyPlanNote,
   });
   t.after(() => {
     void controller.shutdown();
@@ -563,6 +564,14 @@ test('跨日：今天空白、昨天留在历史；离线跨日仍归昨天', as
   await h.controller._internals.settle();
   assert.equal(h.server.note(fresh.noteId).workDate, '2026-11-10');
   assert.equal(h.server.note(note.noteId).workDate, '2026-11-09');
+});
+
+test('空的一天不再自动摆规划贴（用户 11-26）：dailyPlanNote 关掉时今天什么都不建', async (t) => {
+  const h = setup(t, { dailyPlanning: true, dailyPlanNote: false });
+  await h.controller.start();
+  await h.controller._internals.settle();
+  assert.deepEqual(h.controller.snapshot().notes.map(note => note.noteId).filter(id => id.startsWith('daily-plan-')), []);
+  assert.ok(![...h.server.notes.keys()].some(key => String(key).includes('daily-plan-')), '主机上也没有');
 });
 
 test('小镇日界：离线保留昨日原稿，今日规划同一账号每天只生成一次', async (t) => {

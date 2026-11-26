@@ -325,8 +325,9 @@ button.bottle { cursor: pointer; }
 .sip { position: absolute; right: -26px; top: 50%; translate: 0 -50%; width: 62px; height: 62px; padding: 6px 7px 4px; border: 0; border-radius: 50%;
   background: var(--drink, #cfe8f4); box-shadow: inset 0 0 0 1.6px #6f5a43, 0 3px 6px #3a2c1e33; cursor: pointer; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
 .sip svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.sip .s-paw path { fill: #f6e7cf; stroke: #6f5a43; stroke-width: 1.3; stroke-linejoin: round; }
-.sip .s-bean circle { fill: #e9a3a0; }
+/* 爪子是柒豆熊的白，肉垫用口袋的粉（用户 11-26 换形象后改；原来是米色爪子）。 */
+.sip .s-paw path { fill: #fdfbf7; stroke: #6f5a43; stroke-width: 1.3; stroke-linejoin: round; }
+.sip .s-bean circle { fill: #f2a7b5; }
 .sip:hover { transform: translateY(-2px) rotate(-8deg) scale(1.08); box-shadow: inset 0 0 0 1.6px #6f5a43, 0 5px 9px #3a2c1e3d; }
 .sip:active { transform: scale(.92); }
 /* 桌面上：窗口只比纸大一圈影子边，圆贴纸放回这一排的右端（小熊头左边），小一号。 */
@@ -352,3 +353,27 @@ button.bottle { cursor: pointer; }
   .bottle.just-filled .b-water, .bottle.just-filled, .drink-pile i.is-new, .drink-time { animation: none; }
   .floating.drink-float .note { transition: none; }
 }
+
+/* ---- 空的一天（用户 11-26）：页角坐着一只捧着空白小纸的熊（软陶立体贴纸）+ 几个涂鸦 + 一行很淡的铅笔字。不挡点击、不占写字的地方。 ---- */
+.blank-day { position: fixed; right: 26px; bottom: 22px; width: 250px; height: 200px; pointer-events: none; z-index: 1; animation: blank-in .9s ease-out both; }
+.blank-day[hidden] { display: none; }
+.blank-bear { position: absolute; right: 8px; bottom: 26px; width: 116px; height: auto; rotate: 3deg; filter: drop-shadow(0 2px 3px rgb(58 44 30 / .18)); }
+.blank-doodles .doodle { position: absolute; width: 38px; height: 38px; object-fit: contain; }
+.blank-doodles .is-smile { left: 34px; top: 62px; rotate: -8deg; }
+.blank-doodles .is-sky { left: 70px; top: 4px; width: 44px; height: 44px; rotate: 6deg; }
+.blank-doodles .is-ground { left: 6px; bottom: 34px; rotate: -4deg; }
+.blank-line { position: absolute; right: 4px; bottom: 0; margin: 0; white-space: nowrap; font: 14px/1.4 var(--ll-ui-font, 'LXGW WenKai Lite', 'Microsoft YaHei', sans-serif); color: rgb(111 90 67 / .55); rotate: -1.5deg; }
+@keyframes blank-in { from { opacity: 0; translate: 0 6px; } }
+@media (prefers-reduced-motion: reduce) { .blank-day { animation: none; } }
+
+/* ---- 熊花纹胶带（用户 11-26）：底色 + 一排 GPT 画的小图案（assets/doodle/tape-*.png，见《柒豆熊IP-设计记录》第 14 节）。
+   图案淡一点，压在字下面也看得清字；图还没有时就是一条素色胶带。 ---- */
+[data-looseleaf="board"] .note.is-tape:is([data-paper="#f3e6cf"], [data-paper="#f7d5dc"], [data-paper="#d3e4f1"])::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; opacity: .5; pointer-events: none;
+  background: var(--tape-motif) 10px 50% / auto 22px space no-repeat; clip-path: var(--tape-ends);
+}
+/* 熊花纹胶带不要斜白条纹（和图案叠在一起太花）。 */
+[data-looseleaf="board"] .note.is-tape:is([data-paper="#f3e6cf"], [data-paper="#f7d5dc"], [data-paper="#d3e4f1"]) { --tape-stripes: linear-gradient(transparent, transparent); }
+[data-looseleaf="board"] .note.is-tape[data-paper="#f3e6cf"] { --tape-motif: url("../assets/looseleaf/doodle/tape-bear.png"); }
+[data-looseleaf="board"] .note.is-tape[data-paper="#f7d5dc"] { --tape-motif: url("../assets/looseleaf/doodle/tape-paw.png"); }
+[data-looseleaf="board"] .note.is-tape[data-paper="#d3e4f1"] { --tape-motif: url("../assets/looseleaf/doodle/tape-seven.png"); }

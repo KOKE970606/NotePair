@@ -104,6 +104,9 @@ body { padding: 10px; box-sizing: border-box; font-family: var(--ll-reading-font
 .kb-items.is-quiet .ink-button { width: 24px; height: 24px; }
 .kb-items.is-quiet .ink { width: 16px; height: 16px; }
 .kb-empty { margin: 40px 10px; font-size: 15px; line-height: 1.9; color: var(--ll-pencil-text); }
+/* 空着的时候上面坐着一只捧着空白小纸的熊（软陶立体贴纸，用户 11-26）。 */
+.kb-empty::before { content: ""; display: block; width: 110px; height: 124px; margin-bottom: 8px;
+  background: url("../assets/looseleaf/doodle/bear-sitting.png") left bottom / contain no-repeat; }
 
 /* 撕掉：落下，留一小堆纸屑，约 6 秒内点纸屑拼回。 */
 .kb-pile { position: relative; width: 64px; height: 34px; padding: 0; border: 0; background: none; cursor: pointer; }

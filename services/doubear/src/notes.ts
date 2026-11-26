@@ -15,7 +15,8 @@ export const DAY_MOOD = ['', 'great', 'good', 'okay', 'low', 'bad'];
 export const NOTE_COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'] as const;
 // 画板胶带：仍是一条普通便利贴记录，只是颜色取自这组胶带色。画成固定大小的一条彩色胶带，
 // 用来给画板上的一片区域写个标签；只属于小镇窗口，不能拖到桌面。不参与便利贴的随机取色。
-export const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'] as const;
+// 后三种是带熊花纹的胶带（用户 11-26）。
+export const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9', '#f3e6cf', '#f7d5dc', '#d3e4f1'] as const;
 // 饮品：每一种是一条便利贴记录，靠各自专门的颜色认出来；正文只存每杯的时间（一行一个「HH:MM」）。
 export const WATER_COLOR = '#cfe8f4';
 export const COFFEE_COLOR = '#e6d3bf';

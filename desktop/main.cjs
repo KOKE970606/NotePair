@@ -495,6 +495,8 @@ app.whenReady().then(async () => {
     root: app.getPath('userData'),
     serverUrl: config.serverUrl,
     dailyPlanning: true,
+    // 不再每天摆一张空的规划贴（用户 11-26：用不上、有压力）；空的一天由小镇页角的熊和涂鸦接住。
+    dailyPlanNote: false,
     // 复用用户在工作区登录的 HttpOnly 会话：每次请求从 Electron cookie 罐读，
     // 页面拿不到凭据，凭据也不写进本机恢复稿或日志。
     fetchImpl: sessionFetch,

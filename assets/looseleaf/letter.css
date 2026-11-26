@@ -118,6 +118,9 @@
   background: url("./hand-dot.svg") center / 58% no-repeat;
 }
 .letter-sign { margin: 0; text-align: right; font: 17px var(--ll-ui-font); color: var(--ll-ink-soft, #4a423b); letter-spacing: .06em; }
+/* 落款后面盖一枚熊头邮戳（手账涂鸦，用户 11-26）。 */
+.letter-sign::after { content: ""; display: inline-block; width: 36px; height: 36px; margin-left: 6px; vertical-align: -12px;
+  background: url("doodle/stamp-bear.png") center / contain no-repeat; transform: rotate(-10deg); opacity: .9; }
 .letter-paper .letter-draft { right: 18px; top: -8px; transform: rotate(6deg); }
 
 /* ---- 小镇窗口里的一摞（只有桌面端用） ---- */

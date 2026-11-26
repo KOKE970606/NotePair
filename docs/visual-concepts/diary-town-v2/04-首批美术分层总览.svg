@@ -5,7 +5,7 @@
   <rect x="54" y="151" width="940" height="881" rx="25" fill="#fffcf5"/>
   <image href="../../../assets/art/town-v1/town-closed.png" x="71" y="169" width="906" height="604"/>
   <image href="../../../assets/art/town-v1/clockout-sign.png" x="558" y="316" width="282" height="151"/>
-  <image href="../../../assets/art/town-v1/bear-pencil.png" x="400" y="590" width="235" height="235"/>
+  <image href="../../_archive/2026-11-26-旧熊美术/bear-pencil.png" x="400" y="590" width="235" height="235"/>
   <text x="79" y="815" font-family="Microsoft YaHei, sans-serif" font-size="23" fill="#705943">小镇底图固定；熊与「下班」木牌是独立叠层</text>
   <text x="79" y="857" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#9b8064">下班木牌在正式工作态的可见宽度约等于小屋</text>
   <rect x="79" y="885" width="884" height="122" fill="#fbf8ef"/>
@@ -13,14 +13,14 @@
   <text x="105" y="925" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#9b8064">主日记是无限重复的浅横线纸页，没有四角或底边</text>
   <rect x="1023" y="151" width="728" height="881" rx="25" fill="#fffcf5"/>
   <text x="1055" y="204" font-family="Microsoft YaHei, sans-serif" font-size="27" font-weight="700" fill="#604f3e">豆豆熊关键姿态</text>
-  <image href="../../../assets/art/town-v1/bear-start.png" x="1052" y="224" width="215" height="215"/>
-  <image href="../../../assets/art/town-v1/bear-pencil.png" x="1276" y="224" width="215" height="215"/>
-  <image href="../../../assets/art/town-v1/bear-walk.png" x="1501" y="224" width="215" height="215"/>
+  <image href="../../_archive/2026-11-26-旧熊美术/bear-start.png" x="1052" y="224" width="215" height="215"/>
+  <image href="../../_archive/2026-11-26-旧熊美术/bear-pencil.png" x="1276" y="224" width="215" height="215"/>
+  <image href="../../_archive/2026-11-26-旧熊美术/bear-walk.png" x="1501" y="224" width="215" height="215"/>
   <text x="1132" y="458" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#806a52">上班</text>
   <text x="1355" y="458" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#806a52">持笔</text>
   <text x="1578" y="458" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#806a52">行走</text>
-  <image href="../../../assets/art/town-v1/bear-carry-card.png" x="1138" y="459" width="240" height="240"/>
-  <image href="../../../assets/art/town-v1/bear-rest.png" x="1422" y="459" width="240" height="240"/>
+  <image href="../../_archive/2026-11-26-旧熊美术/bear-carry-card.png" x="1138" y="459" width="240" height="240"/>
+  <image href="../../_archive/2026-11-26-旧熊美术/bear-rest.png" x="1422" y="459" width="240" height="240"/>
   <text x="1221" y="709" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#806a52">搬卡</text>
   <text x="1511" y="709" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#806a52">休息</text>
   <path d="M1055 735H1718" stroke="#d6c3a8" stroke-width="2"/>

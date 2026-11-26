@@ -3,7 +3,7 @@ const api = window.doubearTown;
 // 下面几样固定值和桌面主进程的 note-kinds.cjs、主机的 notes.ts 一样，note-kinds.test.cjs 逐项对比。
 const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：颜色取自这组胶带色的便利贴记录，画成固定大小的一条彩色胶带，用来给一片区域写个标签。
-const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9'];
+const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9', '#f3e6cf', '#f7d5dc', '#d3e4f1'];
 const isTape = item => !!item && TAPE_COLORS.includes(item.color);
 // 饮品：每一种是一条便利贴记录，靠各自专门的颜色认出来；正文只存每杯的时间（一行一个「HH:MM」），纸上只画杯子。
 const WATER_COLOR = '#cfe8f4';
@@ -1239,6 +1239,52 @@ document.addEventListener('pointerup', endGesture);
 document.addEventListener('pointercancel', endGesture);
 document.addEventListener('lostpointercapture', endGesture);
 
+/* ---- 空的一天（用户 11-26）：不再每天自动摆一张空的规划贴；今天完全空白时，页角坐着一只捧着空白小纸的熊（软陶立体贴纸），
+   旁边随机几个涂鸦（笑脸 / 太阳 / 花朵 / 小鸟），加一行很淡的铅笔字。放上任何东西（喝水一排喝过一杯也算）就收起。
+   涂鸦是 GPT 画的手账涂鸦（《柒豆熊IP-设计记录》第 14 节），放在 assets/looseleaf/doodle/（窗口、知识库、来信、登录页都从这一处拿）；哪张还没有就不画那张。
+   同一天里组合不变（按日期取随机数），换一天换一组。 */
+const BLANK_DOODLES = {
+  smile: ['smile-1', 'smile-2', 'smile-3', 'smile-4'],
+  sky: ['sun-1', 'sun-2', 'cloud'],
+  ground: ['daisy', 'tulip', 'flowers', 'bird-1', 'bird-2'],
+};
+const BLANK_LINES = ['新的一天，空白的一页～', '想到什么，抽一张纸记一笔就好。', '今天还是干干净净的一页。'];
+const blankDay = document.getElementById('blankDay');
+let blankShown = '';
+function dayRandom(date) {
+  let h = 2166136261;
+  for (const ch of date) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+}
+function doodleImg(name, cls) {
+  const img = document.createElement('img');
+  img.className = cls; img.alt = ''; img.draggable = false;
+  img.onerror = () => img.remove();
+  img.src = `../assets/looseleaf/doodle/${name}.png`;
+  return img;
+}
+function syncBlankDay(next, visible) {
+  if (!blankDay) return;
+  const empty = !!town && !floatId && !isHistory() && !next.needsLogin
+    && visible.every(item => isDrink(item) && !String(item.body ?? '').trim());
+  blankDay.hidden = !empty;
+  if (!empty || blankShown === next.viewDate) return;
+  blankShown = next.viewDate;
+  const rand = dayRandom(next.viewDate);
+  const pick = list => list[Math.floor(rand() * list.length)];
+  const doodles = blankDay.querySelector('.blank-doodles');
+  doodles.replaceChildren(
+    doodleImg(pick(BLANK_DOODLES.smile), 'doodle is-smile'),
+    doodleImg(pick(BLANK_DOODLES.sky), 'doodle is-sky'),
+    doodleImg(pick(BLANK_DOODLES.ground), 'doodle is-ground'),
+  );
+  const bear = blankDay.querySelector('.blank-bear');
+  bear.onerror = () => { bear.hidden = true; };
+  bear.hidden = false;
+  bear.src = '../assets/looseleaf/doodle/bear-sitting.png';
+  blankDay.querySelector('.blank-line').textContent = pick(BLANK_LINES);
+}
+
 function render(next) {
   if (!next) return;
   const previousDay = state?.today;
@@ -1333,6 +1379,7 @@ function render(next) {
       dialog.dataset.date = state.viewDate;
     }
   }
+  syncBlankDay(next, visible);
   // 桌面上的喝水一排：平时半透明，鼠标在纸上才清楚（和折起的便利贴一样）。
   if (floatId) document.body.classList.toggle('drink-float', isDrink(visible[0]));
   if (next.error) status.textContent = town && next.needsLogin ? '请先登录' : next.error;
