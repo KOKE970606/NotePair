@@ -66,6 +66,7 @@ function setup(t, { store = fakeStore(), fx = fakeFx(), pet = null } = {}) {
     loadFile(file, options) { this.loaded = { file, options }; }
     isDestroyed() { return !!this.destroyed; } show() { this.visible = true; } hide() { this.visible = false; }
     showInactive() { this.visible = true; } focus() {} isVisible() { return this.visible; }
+    isFocused() { return !!this.focused; } setAlwaysOnTop(value) { this.onTop = value; }
     getBounds() { return this.bounds; } getContentBounds() { return this.bounds; }
     setPosition(x, y) { Object.assign(this.bounds, { x, y }); }
     setBounds(next) { Object.assign(this.bounds, next); }
@@ -382,6 +383,30 @@ test('补星的通道：只认小镇窗口、小镇在看的那天的贴、登�
   h.store.state.accountEditable = false;
   h.ipc.emit('town:stars', h.event(board), { id: note.id, body: '{}' });
   assert.equal(calls.length, 1);
+});
+
+test('小镇、知识库在前面时桌面贴让一让（11-26）：拿着焦点时桌面贴不置顶，焦点离开就回到置顶', async t => {
+  const h = setup(t); h.controller.show();
+  const board = h.windows[0];
+  board.visible = true;
+  const floating = await pullNote(h);
+  board.focused = true; board.emit('focus');
+  assert.equal(floating.onTop, false, '小镇拿着焦点：桌面贴让到下面');
+  board.focused = false; board.emit('blur');
+  await tickLater();
+  assert.equal(floating.onTop, true, '焦点离开：桌面贴回到置顶');
+  h.store.state.accountEditable = true;
+  h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });
+  const kbWin = h.windows.at(-1);
+  kbWin.visible = true; kbWin.focused = true; kbWin.emit('focus');
+  assert.equal(floating.onTop, false, '知识库拿着焦点也一样');
+  // 从知识库点回小镇：中间失焦那一下不让贴闪回来。
+  kbWin.focused = false; kbWin.emit('blur'); board.focused = true; board.emit('focus');
+  await tickLater();
+  assert.equal(floating.onTop, false);
+  board.focused = false; board.emit('blur'); board.visible = false; board.emit('hide');
+  await tickLater();
+  assert.equal(floating.onTop, true, '小镇收起：桌面贴回到置顶');
 });
 
 test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知识库那一组；原文翻回小镇；小熊头收回；退出登录跟着收', async t => {

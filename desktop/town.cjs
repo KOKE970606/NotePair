@@ -152,6 +152,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       // 宽度含画板左右各 64 的空白（--town-side），原来能看到的画板不变少。
       board = new BrowserWindow({ ...options(), width: Math.min(848, area.width), height: Math.min(920, area.height), minWidth: Math.min(748, area.width), minHeight: Math.min(460, area.height), title: '手账熊' });
       attachGuards(board);
+      watchFront(board);
       board.loadFile(path.join(__dirname, 'town.html'), { query: { town: '1' } });
       board.once('ready-to-show', () => { if (board && !board.isDestroyed()) { board.show(); playOpen(); } });
       board.on('close', event => {
@@ -231,6 +232,19 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     win.on('closed', () => { floats.delete(id); broadcast(); });
     broadcast();
     return win;
+  }
+  /**
+   * 小镇、知识库在前面时，桌面贴和饮品一排让一让（用户 11-26：被桌面贴挡住的小镇点了也上不来，只能先挪开贴）。
+   * 两扇窗口有一扇拿着焦点：桌面贴都不再置顶，点到的窗口就能盖在它们上面；焦点一离开（点了贴、别的程序、桌面），
+   * 桌面贴回到置顶。不挪、不折、不藏，只换上下。失焦后等一拍再看，免得从小镇点到知识库时贴闪一下。
+   */
+  function layerFloats() {
+    const front = [board, kbWin].some(w => w && !w.isDestroyed() && w.isVisible() && w.isFocused?.());
+    for (const win of floats.values()) if (!win.isDestroyed()) win.setAlwaysOnTop?.(!front);
+  }
+  function watchFront(win) {
+    win.on('focus', layerFloats);
+    for (const name of ['blur', 'hide', 'closed']) win.on(name, () => setTimeout(layerFloats, 0));
   }
   /** 桌面贴里那张纸的屏幕矩形（去掉窗口四周的影子边）。 */
   function paperRect(win) {
@@ -471,6 +485,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'kb-preload.cjs') },
     });
     attachGuards(kbWin);
+    watchFront(kbWin);
     kbWin.loadFile(path.join(__dirname, 'kb.html'));
     kbWin.once('ready-to-show', () => { if (kbWin && !kbWin.isDestroyed()) { kbWin.show(); kbWin.focus(); } });
     kbWin.on('closed', () => { kbWin = null; });
