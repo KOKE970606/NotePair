@@ -1,6 +1,6 @@
 {
   "name": "doubear-desktop",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "private": true,
   "description": "手账熊桌面程序：先起桌宠，双击打开工作区窗口",
   "main": "main.cjs",
