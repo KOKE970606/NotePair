@@ -273,8 +273,9 @@ function showDiary(show) {
 }
 
 function createTray() {
-  const image = nativeImage.createFromPath(path.join(__dirname, 'assets', 'pet.png'));
-  tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image.resize({ width: 16, height: 16 }));
+  // 托盘用 APP 图标（米色方纸 + 熊 + 粉口袋）：直接给 .ico 路径，Windows 按屏幕缩放挑 16、24、32 哪一档。
+  const icon = path.join(__dirname, 'assets', 'icon.ico');
+  tray = new Tray(fs.existsSync(icon) ? icon : nativeImage.createEmpty());
   tray.setToolTip('手账熊');
   tray.setContextMenu(
     Menu.buildFromTemplate([
