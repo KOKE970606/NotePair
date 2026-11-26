@@ -730,7 +730,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   ipcMain.handle('town:upload-image', (event, data) => {
     const win = ownWindow(event);
     if (!win || !data) return { ok: false, error: '当前窗口无法保存图片' };
-    if (win !== board || data.noteId != null || !snapshot().editable) return { ok: false, error: '图片放在今天的小镇画板上' };
+    if (win !== board || data.noteId != null || !snapshot().editable) return { ok: false, error: '图片放在今天的手账上' };
     return store.uploadImage({ ...data, noteId: null, workDate: snapshot().today });
   });
   ipcMain.handle('town:read-image', (event, id) => {

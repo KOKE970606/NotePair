@@ -6,8 +6,10 @@
   Delete "$SMPROGRAMS\豆豆熊.lnk"
   Delete "$DESKTOP\豆豆小镇.lnk"
   Delete "$SMPROGRAMS\豆豆小镇.lnk"
-  CreateShortCut "$DESKTOP\手账熊.lnk" "$INSTDIR\DouBear.exe"
-  CreateShortCut "$SMPROGRAMS\手账熊.lnk" "$INSTDIR\DouBear.exe"
+  CreateShortCut "$DESKTOP\手账熊.lnk" "$INSTDIR\DouBear.exe" "" "$INSTDIR\DouBear.exe" 0
+  CreateShortCut "$SMPROGRAMS\手账熊.lnk" "$INSTDIR\DouBear.exe" "" "$INSTDIR\DouBear.exe" 0
+  ; 通知资源管理器：图标、名字换了，桌面立刻刷新（不然要等它自己刷，看着像白纸图标、没装上，用户 0.4.0 遇到过）
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 !macroend
 
 ; 卸载只删程序和快捷方式；%APPDATA%\DouBear 里的登录缓存、桌宠位置保留。

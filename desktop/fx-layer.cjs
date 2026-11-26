@@ -13,13 +13,18 @@ const DEFAULT_FEEL = {
   },
   // 小熊形变。tickTilt / tickSquash：按键时轻颤歪几度、压扁多少；turnMs：小镇窗口打开时转身每转四分之一圈多久；
   // turnHoldMs / wiggleDeg：背过去扭屁股多久、甩几度；peekMs：回头偷瞄停多久（没有偷瞄图就不停）；
-  // dragTilt / dragMaxTilt / dragStretch：拖熊时每 1px/ms 斜几度、最多斜几度、上下拖拉长压扁多少；landSquash / landMs：松手落地压扁；
+  // dragTilt / dragMaxTilt / dragStretch：拖熊时每 1px/ms 斜几度、最多斜几度（快到头慢慢顶住）、上下拖拉长压扁多少；
+  // dragSwing：分量感，速度变化每 1px/ms/s 多甩几度（起步脚甩在后面、急停往前冲过头再荡回）；landSquash / landMs：松手落地压扁；
   // breathMs / breathAmp：待机呼吸一口气多长、从脚底鼓起多少（0 就不呼吸）。
+  // 甩出去（彩蛋）：松手时速度到 flingMin（像素 / 毫秒）就滑出去，每秒按 flingFriction 指数减速（越大停得越快），撞边留下 flingBounce 的速度弹回；
+  // 松手速度到 panicSpeed 就慌（好几滴汗、惊吓线）；撞边速度到 hardHit 就晕。拖着来回晃：速度过 shakeSpeed 的掉头，shakeWindowMs 里有 shakeTurns 次就晕；晕 dizzyMs。
   bear: {
     lean: 7, stretch: 0.07, popMs: 520, gulpMs: 460, gulpSquash: 0.14,
     tickTilt: 1.6, tickSquash: 0.028, turnMs: 170, turnHoldMs: 900, wiggleDeg: 6, peekMs: 900,
-    dragTilt: 5, dragMaxTilt: 9, dragStretch: 0.045, landSquash: 0.06, landMs: 380,
+    dragTilt: 5, dragMaxTilt: 14, dragStretch: 0.045, dragSwing: 0.6, landSquash: 0.06, landMs: 380,
     breathMs: 3800, breathAmp: 0.03,
+    flingMin: 0.5, flingFriction: 6.5, flingBounce: 0.35, panicSpeed: 1.8, hardHit: 1.6,
+    shakeSpeed: 0.6, shakeTurns: 3, shakeWindowMs: 1300, dizzyMs: 1800,
   },
   // 小镇窗口进出：从小熊这里长出来（openMs，开始时从 fromScale 那么小），收回小熊（closeMs）；
   // openDelayMs：小熊先转身「往身后掏」，转到一半窗口才长出来（窗口这时已在屏幕上、全透明，正好先画好，不卡）。

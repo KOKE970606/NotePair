@@ -26,7 +26,7 @@ window.doubear?.onCueColor(color => { if (/^#[0-9a-f]{6}$/i.test(color)) newNote
 let bearMotion = null;
 let bearKind = '';
 function bearPlay(frames, duration, kind = '') {
-  stopIdle();
+  stopIdle(); endEgg();
   endFace(); endTurn();
   bearMotion?.cancel();
   bear.style.transform = '';
@@ -129,7 +129,7 @@ function endTurn() {
 async function bearTurn() {
   if (reduced || !(await loadBack())) return;
   if (down || noteDown) return;
-  stopIdle(); endFace(); endTurn(); bearMotion?.cancel(); bear.style.transform = '';
+  stopIdle(); endFace(); endTurn(); endEgg(); bearMotion?.cancel(); bear.style.transform = '';
   clearMarks();
   const t = { cancelled: false };
   turn = t;
@@ -182,15 +182,20 @@ const MARK_SVG = {
   dots: '<svg class="mark mark--dots" viewBox="0 0 44 16"><circle cx="7" cy="10" r="2.9"/><circle cx="21" cy="8.6" r="2.9"/><circle cx="35" cy="10.4" r="2.9"/></svg>',
   zz: '<svg class="mark mark--zz" viewBox="0 0 40 34"><path d="M4.5 17.2c4.2-.5 8.6-.2 12.8-.7L5.2 30c4.4-.3 8.9 0 13.4-.6"/><path d="M23.2 4.3c3-.4 6-.2 9-.5l-8.3 8.8c3.1-.2 6.1 0 9.2-.4" style="stroke-width:2.1"/></svg>',
   sweat: '<svg class="mark mark--sweat" viewBox="0 0 20 28"><path d="M10 2.6C8.1 7.2 3.3 12.4 3.3 17.6c0 4.4 3 7.7 6.9 7.7 3.8 0 6.7-3.3 6.6-7.6C16.7 12.7 12 7.3 10 2.6Z" fill="#9fd3ec"/><path class="hl" d="M6.9 16.3c-.4 1.9.2 3.8 1.6 5"/></svg>',
+  // 晕：头上三颗小星星绕着转（一个扁椭圆，转到后面的小一点、淡一点）。
+  stars: '<svg class="mark mark--stars" viewBox="0 0 60 26"><g class="star"><path d="M0-5.4C.7-1.8 1.7-.9 5.2-.2 1.8.5.8 1.4.2 5.3-.6 1.6-1.6.7-5.3.2-1.7-.6-.8-1.6 0-5.4Z"/></g><g class="star"><path d="M0-5.4C.7-1.8 1.7-.9 5.2-.2 1.8.5.8 1.4.2 5.3-.6 1.6-1.6.7-5.3.2-1.7-.6-.8-1.6 0-5.4Z"/></g><g class="star"><path d="M0-5.4C.7-1.8 1.7-.9 5.2-.2 1.8.5.8 1.4.2 5.3-.6 1.6-1.6.7-5.3.2-1.7-.6-.8-1.6 0-5.4Z"/></g></svg>',
+  // 吓一跳：三道亮黄的惊吓线，外面一圈深棕边（先画粗的深棕，再在上面画细的黄）。
+  shock: '<svg class="mark mark--shock" viewBox="-2 -2 28 28"><path class="edge" d="M15.5 19.5 6.2 14.6"/><path class="edge" d="M17.4 13 10.6 4.7"/><path class="edge" d="M21.8 11.2 21 2.4"/><path class="core" d="M15.5 19.5 6.2 14.6"/><path class="core" d="M17.4 13 10.6 4.7"/><path class="core" d="M21.8 11.2 21 2.4"/></svg>',
   puff: '<svg class="mark mark--puff" viewBox="0 0 32 20"><path d="M6 16.4c-3 .1-3.6-4.3-.6-5 .1-3.9 5-5.4 7.4-2.4 1.6-4 7.4-3.8 8.3.6 3.4-1 6.3 2.1 4.9 5 2.5 1 2 4.1-1 4.1H7c-1.8 0-2.4-1.5-1-2.3Z"/></svg>',
 };
-function showMark(name, { ms, cls = '' } = {}) {
+/** 冒一个符号。stay：开头的淡入播完也不收（星星要一直转到松手、停稳），到 ms 或 clearMarks 才收。 */
+function showMark(name, { ms, cls = '', stay = false } = {}) {
   if (reduced || !MARK_SVG[name]) return null;
   marks.insertAdjacentHTML('beforeend', MARK_SVG[name]);
   const el = marks.lastElementChild;
-  if (cls) el.classList.add(cls);
+  if (cls) el.classList.add(...cls.split(' ').filter(Boolean)); // 可以给好几个类，空格隔开
   if (ms) el.style.setProperty('--mark-ms', `${ms}ms`);
-  el.addEventListener('animationend', event => { if (event.target === el) el.remove(); });
+  if (!stay) el.addEventListener('animationend', event => { if (event.target === el) el.remove(); });
   setTimeout(() => el.remove(), (ms ?? 1800) + 300); // 兜底：动画没跑完（窗口藏起）也收掉
   return el;
 }
@@ -269,57 +274,171 @@ function scheduleFace(ms) {
 }
 
 /* ---- 拖着熊走：身子顺着拖的方向斜过去（被提着走，脚落在后面），往上拖拉长一点、往下拖压一点；松手落地压扁一下 ----
-   左右只用形变，不出侧身图（用户 11-25 定，见《柒豆熊IP-设计记录》第 10 节）。 */
-let lean = null; // { x, y, at, vx, vy, angle, av, sy, sv, last, raf }
+   左右只用形变，不出侧身图（用户 11-25 定，见《柒豆熊IP-设计记录》第 10 节）。
+   彩蛋（用户 11-26，见《设计记录》第 13 节）：
+   - 甩出去：松手时还在快速移动，主进程顺着速度把窗口滑出去、慢慢减速（不定死时长）；身子照样顺着滑的方向斜。
+   - 甩得快就慌：汗从一滴变成好几滴往后飞，头边冒惊吓线；停下后落地重一点，再甩甩身子把汗甩掉、闭眼松口气。
+   - 撞到屏幕边：往墙上一扁、弹回来，撞的那边冒一团烟；撞得重就晕。
+   - 拖着来回快速晃：头上转起小星星；松手（或甩出去停下）后晃悠悠站一会儿才回神。 */
+let lean = null; // { x, y, at, vx, vy, angle, av, sy, sv, wx, wxv, wy, wyv, last, raf, turns, dir, dizzy, fling, panic, wx0, wy0 }
 function leanStart(event) {
   if (reduced) return;
+  if (lean) cancelAnimationFrame(lean.raf); // 甩出去还在滑，又被抓住
+  endEgg();
   stopIdle(); endFace(); endTurn(); bearMotion?.cancel();
+  clearMarks();
   const now = performance.now();
-  lean = { x: event.screenX, y: event.screenY, at: now, vx: 0, vy: 0, angle: 0, av: 0, sy: 0, sv: 0, last: now, raf: 0 };
+  lean = { x: event.screenX, y: event.screenY, at: now, vx: 0, vy: 0, angle: 0, av: 0, sy: 0, sv: 0, wx: 0, wxv: 0, wy: 0, wyv: 0, pvx: 0, pvy: 0, last: now, raf: 0, turns: [], dir: 0, dizzy: false, fling: false, panic: false, wx0: 0, wy0: 0 };
   lean.raf = requestAnimationFrame(leanStep);
   showMark('sweat'); // 被拎起来，有点慌
 }
 function leanMove(event) {
   const d = lean;
-  if (!d) return;
+  if (!d || d.fling) return;
   const now = performance.now(), dt = Math.max(8, now - d.at);
   const k = Math.min(1, dt / 70); // 速度平滑一下，手抖不晃
   d.vx += ((event.screenX - d.x) / dt - d.vx) * k;
   d.vy += ((event.screenY - d.y) / dt - d.vy) * k;
   d.x = event.screenX; d.y = event.screenY; d.at = now;
+  // 来回晃：左右（或上下）方向快速掉头，一小段时间里掉头够多次就晕。
+  const { shakeSpeed = 0.6, shakeTurns = 3, shakeWindowMs = 1300 } = feel.bear;
+  const fast = Math.abs(d.vx) >= Math.abs(d.vy) ? d.vx : d.vy;
+  if (Math.abs(fast) > shakeSpeed) {
+    const dir = Math.sign(fast);
+    if (d.dir && dir !== d.dir) d.turns.push(now);
+    d.dir = dir;
+  }
+  d.turns = d.turns.filter(at => now - at < shakeWindowMs);
+  if (!d.dizzy && d.turns.length >= shakeTurns) { d.dizzy = true; showMark('stars', { ms: 60000, stay: true }); } // 转到松手、停稳为止
 }
 function leanStep(now) {
   const d = lean;
   if (!d) return;
   const dt = Math.min(0.05, (now - d.last) / 1000);
   d.last = now;
-  if (now - d.at > 40) { const fall = Math.exp(-dt * 9); d.vx *= fall; d.vy *= fall; } // 手停下，速度慢慢归零
-  const { dragTilt = 5, dragMaxTilt = 9, dragStretch = 0.045 } = feel.bear;
+  if (d.fling) {
+    // 甩出去以后：手不在了，速度看窗口自己怎么动（主进程在挪）。
+    const x = window.screenX, y = window.screenY, ms = Math.max(1, dt * 1000);
+    d.vx += ((x - d.wx0) / ms - d.vx) * 0.5; d.vy += ((y - d.wy0) / ms - d.vy) * 0.5;
+    d.wx0 = x; d.wy0 = y;
+  } else if (now - d.at > 40) { const fall = Math.exp(-dt * 16); d.vx *= fall; d.vy *= fall; } // 手停下，速度很快归零（急停才甩得出去）
+  const { dragTilt = 5, dragMaxTilt = 14, dragStretch = 0.045, dragSwing = 0.6 } = feel.bear;
   const clamp = (v, m) => Math.max(-m, Math.min(m, v));
-  const targetAngle = clamp(d.vx * dragTilt, dragMaxTilt);
-  const targetSy = clamp(-d.vy * dragStretch, dragStretch);
-  // 欠阻尼的弹簧：跟上去时带一点晃。
-  d.av += ((targetAngle - d.angle) * 170 - d.av * 13) * dt; d.angle += d.av * dt;
-  d.sv += ((targetSy - d.sy) * 170 - d.sv * 13) * dt; d.sy += d.sv * dt;
-  bear.style.transform = `rotate(${d.angle.toFixed(2)}deg) scale(${(1 - d.sy * 0.5).toFixed(4)}, ${(1 + d.sy).toFixed(4)})`;
-  marks.style.transform = bear.style.transform; // 汗滴跟着头走
+  // 斜多少跟着速度走：越快越斜，快到头慢慢顶住（不是一下卡死）。
+  const targetAngle = dragMaxTilt * Math.tanh(d.vx * dragTilt / dragMaxTilt);
+  const targetSy = dragStretch * Math.tanh(-d.vy);
+  // 有分量（用户 11-26）：速度变得越猛，身子被多甩一把——起步时脚被甩在后面更多，急停时往前冲过头再荡回来，
+  // 左右快晃时来回荡得更大。ax 是每秒速度变了多少；dragSwing 是每单位变化多斜几度。
+  const step = Math.max(dt, 0.001);
+  const ax = clamp((d.vx - d.pvx) / step, 60), ay = clamp((d.vy - d.pvy) / step, 60);
+  d.pvx = d.vx; d.pvy = d.vy;
+  // 欠阻尼的弹簧：跟上去时带一点晃（阻尼小一点，荡得起来）。撞墙扁下去的 wx / wy 也是弹簧，弹回来带一点过头。
+  d.av += ((targetAngle + ax * dragSwing - d.angle) * 170 - d.av * 10) * dt; d.angle = clamp(d.angle + d.av * dt, dragMaxTilt + 8);
+  d.sv += ((targetSy - ay * dragSwing * 0.003 - d.sy) * 170 - d.sv * 10) * dt; d.sy = clamp(d.sy + d.sv * dt, 0.12);
+  d.wxv += (-d.wx * 260 - d.wxv * 11) * dt; d.wx += d.wxv * dt;
+  d.wyv += (-d.wy * 260 - d.wyv * 11) * dt; d.wy += d.wyv * dt;
+  const sx = 1 - d.sy * 0.5 - d.wx + d.wy * 0.6, sy = 1 + d.sy + d.wx * 0.6 - d.wy;
+  bear.style.transform = `rotate(${d.angle.toFixed(2)}deg) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+  marks.style.transform = bear.style.transform; // 汗滴、星星跟着头走
   d.raf = requestAnimationFrame(leanStep);
+}
+/** 松手：快就甩出去（交给主进程滑），慢就原地落地。返回给主进程的速度（像素 / 毫秒），不甩就是 null。 */
+function leanRelease() {
+  const d = lean;
+  if (!d) return null;
+  const { flingMin = 0.5, panicSpeed = 1.8 } = feel.bear;
+  const recent = performance.now() - d.at < 80; // 松手前停住了就不算甩
+  const speed = Math.hypot(d.vx, d.vy);
+  if (!recent || speed < flingMin) { leanEnd(); return null; }
+  d.fling = true; d.wx0 = window.screenX; d.wy0 = window.screenY;
+  if (speed >= panicSpeed) { // 甩太快：慌了
+    d.panic = true;
+    clearMarks('sweat');
+    const back = d.vx >= 0 ? 'is-back-left' : 'is-back-right'; // 汗往后飞（和滑的方向相反）
+    showMark('sweat', { cls: `is-panic ${back}`, ms: 60000 });
+    showMark('sweat', { cls: `is-panic is-two ${back}`, ms: 60000 });
+    showMark('sweat', { cls: `is-panic is-three ${back}`, ms: 60000 });
+    showMark('shock', { ms: 60000, stay: true, cls: d.vx >= 0 ? 'is-front-right' : 'is-front-left' }); // 惊吓线在前面那侧，汗往后飞，两边不挤
+  }
+  return { vx: d.vx, vy: d.vy };
+}
+/** 主进程说：撞边了 / 停下了。 */
+function leanFling(info) {
+  const d = lean;
+  if (!d || !d.fling || !info) return;
+  if (info.kind === 'hit') {
+    const { hardHit = 1.6 } = feel.bear;
+    const speed = Number(info.speed) || 0;
+    const hit = Math.min(0.2, 0.05 + speed * 0.06); // 撞得越快扁得越多
+    if (info.side === 'left' || info.side === 'right') { d.wx = hit; d.wxv = 0; d.av += (info.side === 'left' ? 1 : -1) * 120 * hit; }
+    else { d.wy = hit; d.wyv = 0; }
+    showMark('puff', { cls: `is-wall is-wall-${info.side}` });
+    if (speed >= hardHit && !d.dizzy) { d.dizzy = true; showMark('stars', { ms: 60000, stay: true }); }
+  } else if (info.kind === 'stop') leanEnd();
+}
+let egg = null; // 落地后的小尾巴（甩汗、晕乎乎）还在演：{ timers }
+function endEgg() {
+  if (!egg) return;
+  egg.timers.forEach(clearTimeout);
+  egg = null;
+  if (bear.getAttribute('src') === FACES.blink && !face) bear.src = FRONT;
+  clearMarks('stars', 'shock');
 }
 function leanEnd() {
   const d = lean;
   if (!d) return;
   cancelAnimationFrame(d.raf);
   lean = null;
-  const { landSquash = 0.06, landMs = 380 } = feel.bear;
+  const { landSquash = 0.06, landMs = 380, dizzyMs = 1800 } = feel.bear;
   const from = bear.style.transform || 'none';
   bear.style.transform = '';
   marks.style.transform = '';
-  clearMarks('sweat');
+  clearMarks('sweat', 'shock');
   // 落地：两只脚边各冒一小团烟。
   showMark('puff', { cls: 'is-left' }); showMark('puff', { cls: 'is-right' });
+  const tilt = (-d.angle * 0.3).toFixed(2);
+  if (d.dizzy) {
+    // 晕了：落地后脚底不动、身子左右晃悠悠，越晃越小，头上星星转着；晃完摇摇头回神。
+    const s = landSquash;
+    bearPlay([
+      { transform: from },
+      { transform: `rotate(${tilt}deg) scale(${1 + s}, ${1 - s})`, offset: 0.08 },
+      { transform: 'rotate(-6deg) scale(1.01, .99)', offset: 0.24, easing: 'ease-in-out' },
+      { transform: 'rotate(5deg) scale(.99, 1.01)', offset: 0.42, easing: 'ease-in-out' },
+      { transform: 'rotate(-4deg)', offset: 0.58, easing: 'ease-in-out' },
+      { transform: 'rotate(3deg)', offset: 0.72, easing: 'ease-in-out' },
+      { transform: 'rotate(-2deg)', offset: 0.82 },
+      { transform: 'rotate(1.5deg)', offset: 0.88 }, // 摇摇头
+      { transform: 'rotate(-1.5deg)', offset: 0.93 },
+      { transform: 'none' },
+    ], dizzyMs, 'dizzy');
+    egg = { timers: [setTimeout(() => clearMarks('stars'), dizzyMs * 0.8)] };
+    return;
+  }
+  if (d.panic) {
+    // 慌过了：落地重一点，再甩甩身子（汗往两边飞掉），闭眼松一口气。
+    const s = landSquash * 1.8;
+    bearPlay([
+      { transform: from },
+      { transform: `rotate(${tilt}deg) scale(${1 + s}, ${1 - s})`, offset: 0.16 },
+      { transform: `scale(${1 - s * 0.4}, ${1 + s * 0.4})`, offset: 0.3 },
+      { transform: 'none', offset: 0.4 },
+      { transform: 'rotate(4deg)', offset: 0.5 },
+      { transform: 'rotate(-4deg)', offset: 0.6 },
+      { transform: 'rotate(3deg)', offset: 0.7 },
+      { transform: 'rotate(-2deg)', offset: 0.8 },
+      { transform: 'none' },
+    ], landMs * 3, 'shake');
+    const timers = [];
+    timers.push(setTimeout(() => { showMark('sweat', { cls: 'is-off is-back-left' }); showMark('sweat', { cls: 'is-off is-back-right' }); }, landMs * 1.3));
+    timers.push(setTimeout(() => { if (egg && !turn && !face) bear.src = FACES.blink; }, landMs * 2.3)); // 呼——
+    timers.push(setTimeout(() => endEgg(), landMs * 3.4));
+    egg = { timers };
+    return;
+  }
   bearPlay([
     { transform: from },
-    { transform: `rotate(${(-d.angle * 0.3).toFixed(2)}deg) scale(${1 + landSquash}, ${1 - landSquash})`, offset: 0.35 },
+    { transform: `rotate(${tilt}deg) scale(${1 + landSquash}, ${1 - landSquash})`, offset: 0.35 },
     { transform: `scale(${1 - landSquash * 0.3}, ${1 + landSquash * 0.3})`, offset: 0.7 },
     { transform: 'none' },
   ], landMs, 'land');
@@ -456,6 +575,7 @@ window.doubear?.onReact?.((kind, value) => {
   if (kind === 'stretch') { playStretch(true); return; } // 检核菜单「播一遍」
   if (kind === 'face') { playFace(CHECK_FACES[checkFace++ % CHECK_FACES.length], true); return; } // 检核菜单「换个表情」：依次轮一遍
   idleReset();
+  if (kind === 'fling') { leanFling(value); return; } // 甩出去：撞边、停下
   if (kind === 'gulp') { pet.classList.remove('is-expecting'); bearGulp(); }
   else if (kind === 'board') { if (value === 'open') bearTurn(); else bearGulp(); } // 小镇窗口从熊这里长出来 / 收回熊这里
   else if (kind === 'expect') pet.classList.toggle('is-expecting', value === true);
@@ -540,8 +660,9 @@ function finish(cancelled = false) {
   if (!down) return;
   down = null;
   if (moved) {
-    leanEnd();
-    window.doubear?.dragEnd();
+    // 拖得飞快时松手就甩出去（cancelled 是被系统打断的，不甩）。
+    const fling = cancelled ? (leanEnd(), null) : leanRelease();
+    window.doubear?.dragEnd(fling);
     setSelected(false);
   } else if (!cancelled) setSelected(!selected);
 }

@@ -68,7 +68,7 @@ async function boot() {
     if (!result.ok) throw new Error();
     if (result.data.user) {
       state = 'logged_in';
-      hint.textContent = '已登录 ' + result.data.user.name + '，可以回到小镇。';
+      hint.textContent = '已登录 ' + result.data.user.name + '，可以回到手账。';
       login.parentElement.hidden = true;
       form.hidden = true;
       const exit = document.createElement('button');

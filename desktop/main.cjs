@@ -280,7 +280,7 @@ function createTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '打开手账熊', click: () => showWork(true) },
-      { label: '隐藏小镇', click: () => showWork(false) },
+      { label: '收起手账', click: () => showWork(false) },
       { type: 'separator' },
       { label: '退出手账熊', click: () => quitApp() },
     ]),
@@ -381,6 +381,7 @@ ipcMain.on('pet:menu', () => {
 // 桌宠拖动：主进程按屏幕光标移动窗口；松手后把位置存进 userData。
 ipcMain.on('pet:drag-start', () => {
   if (!petWin || petWin.isDestroyed()) return;
+  stopPetFling(false);
   const cursor = screen.getCursorScreenPoint();
   const [x, y] = petWin.getPosition();
   if (petDrag) clearInterval(petDrag.timer);
@@ -398,13 +399,53 @@ ipcMain.on('pet:drag-start', () => {
   };
 });
 
-ipcMain.on('pet:drag-end', () => {
+ipcMain.on('pet:drag-end', (event, fling) => {
   if (petDrag) {
     clearInterval(petDrag.timer);
     petDrag = null;
   }
-  savePetPosition();
+  if (fromPet(event) && fling && Number.isFinite(fling.vx) && Number.isFinite(fling.vy)) startPetFling(fling);
+  else savePetPosition();
 });
+
+/* 甩出去（彩蛋）：松手时熊还在快速移动，就顺着这个速度滑出去，速度按指数慢慢减（不定死时长，甩得快滑得远）；
+   撞到屏幕边（当前显示器的工作区）就反弹一点。撞边、停下都告诉桌宠（pet:react 'fling'），熊那边做撞扁、晕、甩汗。
+   速度单位是像素 / 毫秒，由桌宠按松手前的拖动算出来；摩擦、反弹在 feel.json 的 bear.flingFriction / flingBounce。 */
+let petFling = null; // { timer, x, y, vx, vy, last }
+function stopPetFling(report = true) {
+  if (!petFling) return;
+  clearInterval(petFling.timer);
+  petFling = null;
+  savePetPosition();
+  if (report && petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'fling', { kind: 'stop' });
+}
+function startPetFling({ vx, vy }) {
+  stopPetFling(false);
+  if (!petWin || petWin.isDestroyed()) return;
+  const cap = v => Math.max(-6, Math.min(6, v));
+  const { flingFriction = 6.5, flingBounce = 0.35 } = readFeel().bear;
+  const [x, y] = petWin.getPosition();
+  const f = { x, y, vx: cap(vx), vy: cap(vy), last: Date.now(), timer: 0 };
+  petFling = f;
+  f.timer = setInterval(() => {
+    if (!petWin || petWin.isDestroyed() || petFling !== f) { clearInterval(f.timer); return; }
+    const now = Date.now(), dt = Math.min(40, now - f.last);
+    f.last = now;
+    const fall = Math.exp(-flingFriction * dt / 1000);
+    f.vx *= fall; f.vy *= fall;
+    f.x += f.vx * dt; f.y += f.vy * dt;
+    const [w, h] = petWin.getSize();
+    const area = screen.getDisplayMatching({ x: Math.round(f.x), y: Math.round(f.y), width: w, height: h }).workArea;
+    const hits = [];
+    if (f.x < area.x) { f.x = area.x; hits.push(['left', -f.vx]); f.vx = -f.vx * flingBounce; }
+    else if (f.x + w > area.x + area.width) { f.x = area.x + area.width - w; hits.push(['right', f.vx]); f.vx = -f.vx * flingBounce; }
+    if (f.y < area.y) { f.y = area.y; hits.push(['top', -f.vy]); f.vy = -f.vy * flingBounce; }
+    else if (f.y + h > area.y + area.height) { f.y = area.y + area.height - h; hits.push(['bottom', f.vy]); f.vy = -f.vy * flingBounce; }
+    petWin.setPosition(Math.round(f.x), Math.round(f.y));
+    for (const [side, speed] of hits) petWin.webContents.send('pet:react', 'fling', { kind: 'hit', side, speed: Math.max(0, speed) });
+    if (Math.hypot(f.vx, f.vy) < 0.03) stopPetFling();
+  }, 16);
+}
 
 let quitSettled = false;
 let quitPending = false;

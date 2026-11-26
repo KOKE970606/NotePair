@@ -97,6 +97,54 @@ body.is-turned .note-cue { visibility: hidden; }
   25% { opacity: 1; }
   100% { opacity: 0; transform: translateX(var(--out)) scale(1.1); }
 }
+/* 甩得太快（彩蛋）：汗从一滴变成好几滴，接连往后飞（和滑的方向相反），一直飞到停下。 */
+.mark--sweat.is-panic { width: 7vw; top: 21vw; animation: mark-sweat-fly .62s ease-out infinite; }
+.mark--sweat.is-panic.is-two { top: 13vw; animation-delay: .2s; }
+.mark--sweat.is-panic.is-three { top: 29vw; animation-delay: .4s; }
+/* 汗从头边上冒出来、只往外飞一小段，贴着熊（用户 11-26：更接近熊）。 */
+.mark--sweat.is-back-left { left: 21vw; --fx: -6vw; --fr: -30deg; }
+.mark--sweat.is-back-right { left: 72vw; --fx: 6vw; --fr: 30deg; }
+/* 落地后甩甩身子：最后两滴往两边甩掉，只飞一次。 */
+.mark--sweat.is-off { width: 7vw; top: 22vw; animation: mark-sweat-fly .55s ease-out forwards; }
+@keyframes mark-sweat-fly {
+  0% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(.5); }
+  20% { opacity: 1; transform: translate(calc(var(--fx) * .15), -1vw) rotate(calc(var(--fr) * .3)) scale(1); }
+  100% { opacity: 0; transform: translate(var(--fx), 4vw) rotate(var(--fr)) scale(.8); }
+}
+/* 吓一跳：三道亮黄的惊吓线（用户 11-26：亮黄、鲜艳），在头往前冲的那一侧上方（汗往后飞，两边不挤）。
+   黄线外面包一圈深棕边：浅色桌面上靠深棕边认、深色桌面上靠黄认；不再描米色细边（细线描米色看着发灰发脏）。
+   冒出来一跳，之后一胀一胀，到停下为止。 */
+.mark--shock { top: 0; width: 18vw; filter: none; animation: mark-pop .2s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+.mark--shock.is-front-left { left: 2vw; }
+.mark--shock.is-front-right { left: 80vw; scale: -1 1; }
+.mark--shock path { fill: none; transform-box: fill-box; transform-origin: 100% 100%; animation: mark-shock .32s ease-in-out .2s infinite alternate; }
+.mark--shock .edge { stroke: #4a3a2b; stroke-width: 5.4; }
+.mark--shock .core { stroke: #ffd21a; stroke-width: 2.8; }
+@keyframes mark-shock { to { transform: scale(1.18); } }
+/* 撞到屏幕边：撞的那边冒一团烟，就地散开。 */
+.mark--puff.is-wall { --out: 0vw; width: 18vw; }
+.mark--puff.is-wall-left { left: -2vw; top: 44vw; rotate: -90deg; }
+.mark--puff.is-wall-right { left: 84vw; top: 44vw; rotate: 90deg; }
+.mark--puff.is-wall-top { left: 41vw; top: 0; scale: 1 -1; }
+.mark--puff.is-wall-bottom { left: 41vw; top: 84vw; }
+/* 晕：头顶上三颗小星星绕着转。一颗一圈 1.1 秒，三颗错开；转到后面（椭圆上半）小一点、淡一点。 */
+.mark--stars { left: 23vw; top: 1vw; width: 54vw; animation: mark-hold-in .25s ease-out backwards; }
+.mark--stars .star { animation: mark-orbit 1.1s linear infinite; }
+.mark--stars .star:nth-child(2) { animation-delay: -.367s; }
+.mark--stars .star:nth-child(3) { animation-delay: -.733s; }
+.mark--stars path { fill: #f4cf5a; stroke-width: 1.3; }
+@keyframes mark-hold-in { from { opacity: 0; transform: scale(.6); } }
+@keyframes mark-orbit {
+  0% { transform: translate(52px, 13px) scale(1); opacity: 1; }
+  12.5% { transform: translate(45.6px, 17.2px) scale(1.06); opacity: 1; }
+  25% { transform: translate(30px, 19px) scale(1.1); opacity: 1; }
+  37.5% { transform: translate(14.4px, 17.2px) scale(1.06); opacity: 1; }
+  50% { transform: translate(8px, 13px) scale(.95); opacity: .9; }
+  62.5% { transform: translate(14.4px, 8.8px) scale(.8); opacity: .7; }
+  75% { transform: translate(30px, 7px) scale(.72); opacity: .6; }
+  87.5% { transform: translate(45.6px, 8.8px) scale(.8); opacity: .7; }
+  100% { transform: translate(52px, 13px) scale(1); opacity: 1; }
+}
 /* 桌面贴拖到身上时，先做出要接的样子。 */
 .pet.is-expecting { transform: scale(1.07); }
 

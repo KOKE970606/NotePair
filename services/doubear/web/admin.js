@@ -605,7 +605,7 @@ $('kbRun').addEventListener('click', async () => {
   $('kbRun').disabled = false;
   if (r.status === 401) return show('login');
   const d = r.data ?? {};
-  $('kbMsg').textContent = d.unconfigured ? '模型还没配好，星都留着' : `当成 ${d.as ?? '明天'} 跑了一次：寄到 ${d.sent ?? 0} 条${d.left ? `，还有 ${d.left} 条没寄到` : ''}。小镇翻一下日子就能看到邮戳。`;
+  $('kbMsg').textContent = d.unconfigured ? '模型还没配好，星都留着' : `当成 ${d.as ?? '明天'} 跑了一次：寄到 ${d.sent ?? 0} 条${d.left ? `，还有 ${d.left} 条没寄到` : ''}。手账翻一下日子就能看到邮戳。`;
   await loadKb();
 });
 

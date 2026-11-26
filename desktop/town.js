@@ -788,14 +788,14 @@ async function mountFormalEditor(node, item, editor) {
     if (!files.length) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!town || floatId) { announce('图片放在小镇的画板上，便利贴里不放图'); return; }
+    if (!town || floatId) { announce('图片放在手账上，便利贴里不放图'); return; }
     const here = state?.items.find(row => row.id === item.id) || item;
     stageImages('board', () => addIndependentPhoto(files, { x: here.x + here.width + 16, y: here.y }));
   }, true);
   editor.addEventListener('drop', (event) => {
     if (![...(event.dataTransfer?.files || [])].some(file => file.type.startsWith('image/'))) return;
     // 交给画板去放；这里只拦住浏览器把图塞进正文。
-    if (!town || floatId) { event.preventDefault(); event.stopPropagation(); announce('图片放在小镇的画板上，便利贴里不放图'); }
+    if (!town || floatId) { event.preventDefault(); event.stopPropagation(); announce('图片放在手账上，便利贴里不放图'); }
   });
   editor.addEventListener('dblclick', (event) => event.stopPropagation());
   syncFormalEntry(latest);
@@ -1307,7 +1307,7 @@ function render(next) {
     const signedIn = next.accountName && !next.needsLogin;
     login.querySelector('.bar-text').textContent = signedIn ? '退出登录' : '登录';
     login.setAttribute('aria-label', signedIn ? '退出登录' : '登录');
-    login.title = signedIn ? `当前账号：${next.accountName}` : '登录小镇';
+    login.title = signedIn ? `当前账号：${next.accountName}` : '登录手账熊';
     const review = document.getElementById('openDailyReview');
     review.hidden = true;
     syncKit(next);

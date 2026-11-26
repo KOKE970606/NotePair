@@ -6,7 +6,8 @@ contextBridge.exposeInMainWorld('doubear', {
   quit: () => ipcRenderer.send('pet:quit'),
   menu: () => ipcRenderer.send('pet:menu'),
   dragStart: () => ipcRenderer.send('pet:drag-start'),
-  dragEnd: () => ipcRenderer.send('pet:drag-end'),
+  // 松手：fling 是松手那一刻的速度（像素 / 毫秒），给了就顺着甩出去。
+  dragEnd: fling => ipcRenderer.send('pet:drag-end', fling ? { vx: Number(fling.vx), vy: Number(fling.vy) } : null),
   noteStart: from => ipcRenderer.send('pet:note-start', from),
   noteEnd: () => ipcRenderer.send('pet:note-end'),
   select: value => ipcRenderer.send('pet:selection', value),
