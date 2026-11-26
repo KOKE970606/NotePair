@@ -122,6 +122,28 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       webPreferences: { preload: path.join(__dirname, 'town-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     };
   }
+  // 小镇窗口进出（页面那边在 town-motion.js）：打开时从小熊这里长出来，收起时缩回小熊。
+  // 窗口先全透明地摆上屏幕，等小熊转身「往身后掏」的那一下再长出来：藏着的这一会儿正好把画面画好，不卡。
+  let closing = null; // 正在缩回小熊：{ timer, done }
+  function motionOrigin() {
+    const bear = pet?.bounds?.();
+    if (!bear || !board || board.isDestroyed()) return null;
+    const b = board.getContentBounds();
+    return { x: Math.round(bear.x + bear.width / 2 - b.x), y: Math.round(bear.y + bear.height * 0.55 - b.y) };
+  }
+  function playOpen() {
+    if (!board || board.isDestroyed()) return;
+    const origin = motionOrigin();
+    board.webContents.send('town:motion', { kind: 'open', origin, delay: origin ? readFeel().window.openDelayMs : 0 });
+    if (origin) pet?.react?.('board', 'open');
+  }
+  function cancelClosing() {
+    if (!closing) return false;
+    clearTimeout(closing.timer);
+    closing.done();
+    closing = null;
+    return true;
+  }
   function show(visible = true) {
     if (visible) subscribeTo(store);
     if (!board || board.isDestroyed()) {
@@ -131,21 +153,37 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       board = new BrowserWindow({ ...options(), width: Math.min(848, area.width), height: Math.min(920, area.height), minWidth: Math.min(748, area.width), minHeight: Math.min(460, area.height), title: '豆豆小镇' });
       attachGuards(board);
       board.loadFile(path.join(__dirname, 'town.html'), { query: { town: '1' } });
-      board.once('ready-to-show', () => { if (board && !board.isDestroyed()) board.show(); });
+      board.once('ready-to-show', () => { if (board && !board.isDestroyed()) { board.show(); playOpen(); } });
       board.on('close', event => {
         event.preventDefault();
         show(false);
       });
-      board.on('closed', () => { board = null; boardViewport = null; });
+      board.on('closed', () => { board = null; boardViewport = null; closing = null; });
       board.webContents.on('did-finish-load', () => { void refreshFormal(); });
-    } else if (visible) { board.show(); board.focus(); void refreshFormal(); }
-    else {
+    } else if (visible) {
+      const away = cancelClosing() || !board.isVisible();
+      board.show(); board.focus();
+      if (away) playOpen();
+      void refreshFormal();
+    } else {
+      if (closing || !board.isVisible()) return Promise.resolve({ ok: true });
       const win = board;
       return flush([win]).then((result) => {
         if (win.isDestroyed()) return result;
         if (!result.ok) { win.show(); broadcast(); return result; }
-        finishDrag(); win.hide();
-        return result;
+        finishDrag();
+        const origin = motionOrigin();
+        const { closeMs } = readFeel().window;
+        win.webContents.send('town:motion', { kind: 'close', origin });
+        return new Promise(resolve => {
+          const timer = setTimeout(() => {
+            closing = null;
+            if (!win.isDestroyed()) win.hide();
+            if (origin) pet?.react?.('board', 'close');
+            resolve(result);
+          }, closeMs + 30);
+          closing = { timer, done: () => resolve(result) };
+        });
       });
     }
   }
@@ -700,7 +738,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     return store.assetUrl(String(id || ''));
   });
 
-  return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible(), getBoard: () => board, flush };
+  return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible() && !closing, getBoard: () => board, flush };
 }
 
 module.exports = { createTown, fitPosition, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };

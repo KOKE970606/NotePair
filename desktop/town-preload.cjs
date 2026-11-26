@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld('doubearTown', {
   onState: fn => ipcRenderer.on('town:state', (_event, data) => fn(data)),
   onFocus: fn => ipcRenderer.on('town:focus', (_event, id) => fn(id)),
   onNotice: fn => ipcRenderer.on('town:notice', (_event, message) => fn(message)),
+  // 小镇窗口进出：打开时从小熊这里长出来、收起时缩回小熊。
+  onMotion: fn => ipcRenderer.on('town:motion', (_event, data) => fn(data)),
   // 顶栏的新版包裹：下载进度、下好了点开才装。
   updateStatus: () => ipcRenderer.invoke('town:update-status'),
   onUpdate: fn => ipcRenderer.on('town:update', (_event, status) => fn(status)),

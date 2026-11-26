@@ -98,22 +98,25 @@ function bearNod() {
   ], 420, 'nod');
 }
 
-/* ---- 双击（开关小镇窗口）：熊按 3D 方式转到背面，停一下，再转回来 ----
+/* ---- 小镇窗口打开时（双击、托盘）：熊按 3D 方式转到背面，扭两下屁股、回头偷瞄一眼，再转回来 ----
+   主进程开窗时发 pet:react 'board' 'open'；关窗时发 'close'，熊压扁一下把窗口「接回来」。
    用一张背面图（assets/bear/pose/back.png，背上露出粉色 7 字尾巴）：静止图转到侧面看不见时换成背面图，再转出来；回来同理。
-   背面图还没有时不转（用户 11-25：转身要用背面图）。背面图在《设计记录》10.2，校准后剪影和静止图重合 99%。 */
+   背面图还没有时不转（用户 11-25：转身要用背面图）。回头偷瞄图（back-peek.png）没有时只扭屁股。见《设计记录》10.2、11。 */
 const FRONT = bear.getAttribute('src');
 const BACK = 'assets/bear/pose/back.png';
-let backReady = null; // Promise<boolean>：背面图读得出来没有
-let turn = null; // 正在转：{ cancelled }
-function loadBack() {
-  backReady ??= new Promise(resolve => {
+const PEEK = 'assets/bear/pose/back-peek.png';
+const imageReady = new Map(); // 图 → Promise<boolean>：读得出来没有
+function loadImage(src) {
+  if (!imageReady.has(src)) imageReady.set(src, new Promise(resolve => {
     const img = new Image();
     img.onload = () => img.decode().then(() => resolve(true), () => resolve(true));
     img.onerror = () => resolve(false);
-    img.src = BACK;
-  });
-  return backReady;
+    img.src = src;
+  }));
+  return imageReady.get(src);
 }
+const loadBack = () => loadImage(BACK);
+let turn = null; // 正在转：{ cancelled }
 /** 别的形变要来、被拖走：立刻转回正面。 */
 function endTurn() {
   if (!turn) return;
@@ -143,7 +146,22 @@ async function bearTurn() {
   bear.src = BACK; document.body.classList.add('is-turned');
   // 转到背面：冲过头一点，晃一下停住（软陶的重量）。
   if (!await step([k(-90, 0.98, 1.03, { easing: 'cubic-bezier(.2, .7, .4, 1)' }), k(9, 1.02, 0.98, { offset: 0.5, easing: 'ease-in-out' }), k(-3, 1, 1, { offset: 0.78, easing: 'ease-in-out' }), k(0)], turnMs * 2.2)) return;
-  if (!await step([{ transform: 'none' }, { transform: 'none' }], turnHoldMs)) return;
+  // 背对着：先扭两下屁股。一张图没法弯腰，就绕胸口转：头几乎不动，屁股连着背上的 7 左右甩。
+  const { wiggleDeg = 6, peekMs = 900 } = feel.bear;
+  const w = (deg, more = {}) => ({ transform: `rotate(${deg}deg) scale(${1 + Math.abs(deg) * 0.004}, ${1 - Math.abs(deg) * 0.003})`, transformOrigin: '50% 38%', easing: 'ease-in-out', ...more });
+  if (!await step([w(0), w(0, { offset: 0.16 }), w(-wiggleDeg, { offset: 0.3 }), w(wiggleDeg, { offset: 0.48 }), w(-wiggleDeg * 0.8, { offset: 0.64 }), w(wiggleDeg * 0.6, { offset: 0.8 }), w(0)], turnHoldMs)) return;
+  // 再回头偷瞄一眼、坏笑一下（只换头，直接换图）；没有这张图就跳过。
+  if (await loadImage(PEEK) && !t.cancelled) {
+    bear.src = PEEK;
+    const ok = await step([
+      { transform: 'none', easing: 'ease-out' },
+      { transform: 'rotate(-3deg) scale(1.01, .99)', offset: 0.18, easing: 'ease-in-out' },
+      { transform: 'rotate(-2deg)', offset: 0.75, easing: 'ease-in' },
+      { transform: 'none' },
+    ], peekMs);
+    if (!ok) return;
+    bear.src = BACK;
+  }
   // 转回来（干脆）：不蓄力，一下转到侧面。
   if (!await step([k(0, 1, 1, { easing: 'cubic-bezier(.5, 0, .9, .5)' }), k(90, 0.98, 1.03)], turnMs * 0.85)) return;
   bear.src = FRONT; document.body.classList.remove('is-turned');
@@ -439,6 +457,7 @@ window.doubear?.onReact?.((kind, value) => {
   if (kind === 'face') { playFace(CHECK_FACES[checkFace++ % CHECK_FACES.length], true); return; } // 检核菜单「换个表情」：依次轮一遍
   idleReset();
   if (kind === 'gulp') { pet.classList.remove('is-expecting'); bearGulp(); }
+  else if (kind === 'board') { if (value === 'open') bearTurn(); else bearGulp(); } // 小镇窗口从熊这里长出来 / 收回熊这里
   else if (kind === 'expect') pet.classList.toggle('is-expecting', value === true);
 });
 
@@ -532,8 +551,8 @@ pet.addEventListener('lostpointercapture', () => finish(true));
 pet.addEventListener('dblclick', event => {
   event.preventDefault();
   if (moved) { moved = false; return; }
+  // 转身还是接住，看主进程是开窗还是关窗（pet:react 'board'）。
   setSelected(false); window.doubear?.toggle();
-  bearTurn();
 });
 pet.addEventListener('contextmenu', event => { event.preventDefault(); setSelected(false); window.doubear?.menu(); });
 window.addEventListener('keydown', event => {
@@ -591,4 +610,4 @@ window.doubear?.feel?.().then(next => {
   if (Number.isFinite(next?.bear?.breathAmp)) document.body.style.setProperty('--breath-amp', String(next.bear.breathAmp));
 }, () => {}).finally(() => { scheduleIdle(idleFeel.firstMs); scheduleFace(); });
 // 背面图、表情图启动时就读好：第一次双击、第一次换脸不用等图。
-loadBack(); loadFaces();
+loadBack(); loadImage(PEEK); loadFaces();

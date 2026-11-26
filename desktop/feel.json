@@ -29,6 +29,8 @@
     "tickSquash": 0.028,
     "turnMs": 170,
     "turnHoldMs": 900,
+    "wiggleDeg": 6,
+    "peekMs": 900,
     "dragTilt": 5,
     "dragMaxTilt": 9,
     "dragStretch": 0.045,
@@ -36,6 +38,12 @@
     "landMs": 380,
     "breathMs": 3800,
     "breathAmp": 0.03
+  },
+  "window": {
+    "openMs": 300,
+    "closeMs": 190,
+    "openDelayMs": 220,
+    "fromScale": 0.42
   },
   "recycle": {
     "liftMs": 90,

@@ -11,15 +11,19 @@ const DEFAULT_FEEL = {
     liftShadow: 1, settleStiffness: 300, settleDamping: 17, settleMaxMs: 520,
     handoffMs: 70, cancelMs: 180,
   },
-  // 小熊形变。tickTilt / tickSquash：按键时轻颤歪几度、压扁多少；turnMs / turnHoldMs：双击转身每转四分之一圈、背过去停多久；
+  // 小熊形变。tickTilt / tickSquash：按键时轻颤歪几度、压扁多少；turnMs：小镇窗口打开时转身每转四分之一圈多久；
+  // turnHoldMs / wiggleDeg：背过去扭屁股多久、甩几度；peekMs：回头偷瞄停多久（没有偷瞄图就不停）；
   // dragTilt / dragMaxTilt / dragStretch：拖熊时每 1px/ms 斜几度、最多斜几度、上下拖拉长压扁多少；landSquash / landMs：松手落地压扁；
   // breathMs / breathAmp：待机呼吸一口气多长、从脚底鼓起多少（0 就不呼吸）。
   bear: {
     lean: 7, stretch: 0.07, popMs: 520, gulpMs: 460, gulpSquash: 0.14,
-    tickTilt: 1.6, tickSquash: 0.028, turnMs: 170, turnHoldMs: 900,
+    tickTilt: 1.6, tickSquash: 0.028, turnMs: 170, turnHoldMs: 900, wiggleDeg: 6, peekMs: 900,
     dragTilt: 5, dragMaxTilt: 9, dragStretch: 0.045, landSquash: 0.06, landMs: 380,
     breathMs: 3800, breathAmp: 0.03,
   },
+  // 小镇窗口进出：从小熊这里长出来（openMs，开始时从 fromScale 那么小），收回小熊（closeMs）；
+  // openDelayMs：小熊先转身「往身后掏」，转到一半窗口才长出来（窗口这时已在屏幕上、全透明，正好先画好，不卡）。
+  window: { openMs: 300, closeMs: 190, openDelayMs: 220, fromScale: 0.42 },
   recycle: { liftMs: 90, flyMinMs: 340, flyMaxMs: 620, flyMsPerPx: 0.28, arc: 0.28, endScale: 0.1, spin: -16 },
   tear: { ms: 460, undoMs: 6000, scraps: 7 },
   // 桌面贴折起 / 展开的时长（毫秒）；系统「减少动画」打开时不做动画。
