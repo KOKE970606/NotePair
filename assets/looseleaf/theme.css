@@ -4,7 +4,10 @@
 
 :root {
   --ll-ui-font: "Kevin Sans", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
-  --ll-reading-font: "LXGW WenKai Lite", "Microsoft YaHei", "Segoe UI", sans-serif;
+  /* 正文：悠哉（圆润手写感）；标题、胶带、日期：霞鹜漫黑（粗一点、有趣一点）。用户 11-26 选，缺字回退文楷。 */
+  --ll-reading-font: "Yozai", "LXGW WenKai Lite", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --ll-wavy-line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='7' viewBox='0 0 26 7'%3E%3Cpath d='M0 4.2C3 1.6 6 1.8 9 3.9s6.5 2.5 9.5-.3 5.1-1.7 7.5.4' fill='none' stroke='%23e8743b' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  --ll-title-font: "LXGW Marker Gothic", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
   /* 桌面贴落在桌面上的浅影；动画层的假纸落稳时用同一组数值。 */
   --ll-note-rest-shadow: 0 2px 5px rgb(84 70 50 / .10), 0 1px 2px rgb(84 70 50 / .10);
   --ll-edge: color-mix(in srgb, var(--ll-ink) 55%, transparent);
@@ -101,19 +104,23 @@ body[data-looseleaf] .line-menu button.is-active .slip-label {
 .line-menu [data-act="check"] .slip-sample { background: url("./checkbox-checked.svg") 5px 50% / 17px 17px no-repeat; }
 .line-menu [data-act="pri"] .slip-sample { background: url("./checkbox-urgent.svg") 5px 56% / 21px 21px no-repeat; }
 .line-menu [data-act="star"] .slip-sample { background: url("./star-line.svg") 4px 50% / 18px 18px no-repeat; }
+/* 纸条上的样本和纸上一样（用户 11-26）：序号是漫黑天蓝色、垫一小团淡橘；要点是第一层那道粉色短斜杠。 */
 .line-menu [data-act="ol"] .slip-sample::before {
   content: "1.";
   position: absolute;
-  left: 6px;
+  left: 4px;
   top: -2px;
-  font: 16px/1.2 var(--ll-ui-font);
-  color: var(--ll-ink-you);
+  min-width: 18px;
+  text-align: center;
+  font: 16px/1.2 var(--ll-title-font);
+  color: #2f7fc0;
   transform: rotate(-5deg);
+  background: radial-gradient(circle at 46% 58%, rgb(245 154 47 / .3) 0 8px, transparent 8.5px);
 }
-.line-menu [data-act="ul"] .slip-sample {
-  background:
-    url("./hand-dot.svg") 5px 50% / 8px 8px no-repeat,
-    linear-gradient(var(--ll-pencil), var(--ll-pencil)) 16px 52% / 10px 1.4px no-repeat;
+.line-menu [data-act="ul"] .slip-sample { background: linear-gradient(var(--ll-pencil), var(--ll-pencil)) 16px 52% / 10px 1.4px no-repeat; }
+.line-menu [data-act="ul"] .slip-sample::before {
+  content: ""; position: absolute; left: 6px; top: 2px; width: 5px; height: 14px; border-radius: 3px;
+  background: var(--ll-bubblegum); transform: rotate(9deg);
 }
 .line-menu [data-act="head"] .slip-sample {
   background-color: var(--ll-tangerine);
@@ -122,12 +129,7 @@ body[data-looseleaf] .line-menu button.is-active .slip-label {
   mask: url("./crayon-fill.svg") center / 100% 76% no-repeat;
 }
 .line-menu :is([data-act="hl"], [data-act="unhl"]) .slip-sample {
-  background: linear-gradient(98deg,
-    color-mix(in srgb, var(--ll-hi) 18%, transparent),
-    color-mix(in srgb, var(--ll-hi) 72%, transparent) 8%,
-    color-mix(in srgb, var(--ll-hi) 54%, transparent) 70%,
-    color-mix(in srgb, var(--ll-hi) 30%, transparent)) 2px 50% / 24px 10px no-repeat;
-  border-radius: .8em .3em .7em .35em;
+  background: var(--ll-wavy-line) 2px 78% / 22px 6px no-repeat;
 }
 .line-menu [data-act="unhl"] .slip-sample { opacity: .5; }
 .line-menu :is([data-act="tape"], [data-act="tapecolor"]) .slip-sample {
@@ -286,7 +288,7 @@ body[data-looseleaf="board"]:not(.floating) {
 }
 
 [data-looseleaf="board"] .note .draft mark.hl {
-  background: color-mix(in srgb, var(--ll-hi) 54%, transparent);
+  background: none;
 }
 
 body[data-looseleaf] .draft .marker--check::before {
@@ -427,7 +429,8 @@ body[data-looseleaf="admin"] {
   isolation: isolate;
   width: fit-content;
   max-width: 100%;
-  font-size: 21px;
+  font-family: var(--ll-title-font);
+  font-size: 22px;
   font-weight: 400;
   padding: 0 .5em 0 .3em;
   margin: .15em 0 .15em -.3em;
@@ -461,11 +464,13 @@ body[data-looseleaf="admin"] {
   margin: .6em 0 .6em -22px;
   padding: .16em 2.1em .2em 24px;
   min-height: 1.9em;
-  font-family: var(--ll-ui-font);
+  font-family: var(--ll-title-font);
   font-size: 18px;
   letter-spacing: .05em;
   --tape: #f2a98f;
-  color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  /* 胶带上的字：漫黑 + 胶带色的深一档，略描粗（用户 11-26：原来的字太不显眼、和胶带不搭）。 */
+  color: color-mix(in srgb, var(--tape) 30%, #241c16);
+  -webkit-text-stroke: .3px currentColor;
   background: var(--tape-stripes), var(--ll-paper-grain), color-mix(in srgb, var(--tape) 86%, transparent);
   clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 20%, 100% 40%, calc(100% - 5px) 60%, 100% 80%, calc(100% - 7px) 100%, 0 100%);
   transform: rotate(-.9deg);
@@ -499,10 +504,11 @@ body[data-looseleaf="admin"] {
 }
 [data-looseleaf="board"] .note.is-tape :is(.editor, .draft) {
   padding: 0 18px;
-  font: 19px/46px var(--ll-ui-font);
+  font: 20px/46px var(--ll-title-font);
   letter-spacing: .05em;
   white-space: nowrap;
-  color: color-mix(in srgb, var(--paper) 26%, var(--ll-ink));
+  color: color-mix(in srgb, var(--paper) 30%, #241c16);
+  -webkit-text-stroke: .3px currentColor;
   min-height: 0;
   cursor: text;
 }
@@ -513,15 +519,12 @@ body[data-looseleaf="admin"] {
 [data-looseleaf="board"] .note.is-tape .grip { height: 9px; }
 [data-looseleaf="board"] .note.is-tape.is-selected { outline: none; filter: drop-shadow(0 3px 4px rgb(var(--ll-shade) / .3)); }
 
-/* 马克笔：一笔荧光，两头不齐。空的标记不画。 */
+/* 画重点（原来叫马克笔）：字描粗一点 + 下面一道手画的橙色波浪线，跟着换行走（用户 11-26：荧光底丑，照参考改）。空的标记不画。 */
 [data-looseleaf="board"] .note .draft mark.hl {
-  padding: .08em .12em;
-  border-radius: .8em .3em .7em .35em;
-  background: linear-gradient(98deg,
-    color-mix(in srgb, var(--ll-hi) 12%, transparent),
-    color-mix(in srgb, var(--ll-hi) 66%, transparent) 5%,
-    color-mix(in srgb, var(--ll-hi) 50%, transparent) 62%,
-    color-mix(in srgb, var(--ll-hi) 30%, transparent));
+  background: var(--ll-wavy-line) 0 100% / 26px 7px repeat-x;
+  color: inherit;
+  padding: 0 0 .14em;
+  -webkit-text-stroke: .45px currentColor;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
@@ -543,24 +546,37 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
   text-decoration-thickness: 1.4px;
 }
 
-/* 要点：墨点、手画小圈、小方块，按缩进层轮换；序号略歪。 */
+/* 要点（用户 11-26：黑墨点太像 Word，要生动、鲜艳）：还是按缩进三层轮换，但每层一种蜡笔记号、颜色固定——
+   第一层一道粉色蜡笔短斜杠，第二层一颗蓝色蜡笔圆点，第三层一个绿色小菱形（不用小勾：勾像「完成」，意思变了，用户 11-26）。序号用漫黑、天蓝色，底下垫一小团淡橘蜡笔。 */
 [data-looseleaf="board"] .note .draft .marker--ul {
   display: inline-block;
-  width: .72em;
-  height: .72em;
-  margin-right: .4em;
-  vertical-align: .02em;
+  width: .34em;
+  height: .9em;
+  margin: 0 .55em 0 .2em;
+  vertical-align: -.1em;
   overflow: hidden;
   color: transparent;
-  background: url("./hand-dot.svg") center / contain no-repeat;
+  border-radius: .2em;
+  background: var(--ll-bubblegum);
+  transform: rotate(9deg);
 }
-[data-looseleaf="board"] .note .draft p:nth-of-type(2n) .marker--ul { transform: rotate(40deg) scale(.92); }
-[data-looseleaf="board"] .note .draft p[data-indent="1"] .marker--ul { background-image: url("./hand-ring.svg"); }
-[data-looseleaf="board"] .note .draft p[data-indent="2"] .marker--ul { background-image: url("./hand-square.svg"); }
+[data-looseleaf="board"] .note .draft p[data-indent="1"] .marker--ul {
+  width: .5em; height: .5em; margin: 0 .5em 0 .1em; vertical-align: .08em; border-radius: 50%;
+  background: var(--ll-sky); transform: none;
+}
+[data-looseleaf="board"] .note .draft p[data-indent="2"] .marker--ul {
+  width: .44em; height: .44em; margin: 0 .55em 0 .15em; vertical-align: .1em; border-radius: .1em;
+  background: var(--ll-grass); transform: rotate(45deg);
+}
 [data-looseleaf="board"] .note .draft .marker--ol {
   display: inline-block;
-  color: var(--ll-ink-you);
+  min-width: 1.15em;
+  margin-right: .3em;
+  font-family: var(--ll-title-font);
+  text-align: center;
+  color: #2f7fc0;
   transform: rotate(-5deg);
+  background: radial-gradient(circle at 46% 58%, rgb(245 154 47 / .3) 0 .5em, transparent .52em);
 }
 
 /* ---- 文具角：一叠便利贴、一卷胶带、一个收纳盒。抽出来用。 ---- */
@@ -641,7 +657,7 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
   position: static; display: flex; align-items: flex-end; gap: 7px; letter-spacing: 0;
 }
 [data-looseleaf="board"] #townDate .day-num {
-  font: 400 50px/.86 var(--ll-ui-font); color: var(--ll-ink-you); letter-spacing: -.02em;
+  font: 400 50px/.86 var(--ll-title-font); color: var(--ll-ink-you); letter-spacing: -.02em;
   transform: rotate(-3deg); transform-origin: left bottom;
 }
 [data-looseleaf="board"] #townDate .day-side { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding-bottom: 2px; }

@@ -1,4 +1,4 @@
-// 纸页书写：勾选、标题、马克笔、回车 / 退格 / 删除、右键菜单、正文序列化。
+// 纸页书写：勾选、标题、画重点（原马克笔）、回车 / 退格 / 删除、右键菜单、正文序列化。
 // 勾选和标题写成正文前缀（☐ / ☑ / ❖），马克笔范围按行存进文档属性。
 import { lineText, afterGhosts, copyableText } from './shared.js';
 
@@ -706,8 +706,9 @@ export function createWrite(app, signal) {
     setItem('ul', p.dataset.mark === 'ul' ? '去掉要点' : '要点', p.dataset.mark === 'ul');
     setItem('head', p.dataset.head === '1' ? '去掉标题' : '设为标题', p.dataset.head === '1');
     setItem('tape', p.dataset.tape === '1' ? '去掉胶带' : '贴一条胶带', p.dataset.tape === '1');
-    setItem('hl', '马克笔', false);
-    setItem('unhl', '取消马克笔', false);
+    // 高亮在纸条上叫「画重点」（用户 11-26：现在是加粗 + 波浪下划线，不再像马克笔）。
+    setItem('hl', '画重点', false);
+    setItem('unhl', '取消重点', false);
     const starred = !!p.querySelector(':scope > .marker--star');
     setItem('star', starred ? '不用搬了' : '请熊搬进知识库', starred);
     const urgent = p.dataset.pri === '1';

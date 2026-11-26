@@ -1423,7 +1423,7 @@ async function verifyFormatSlip(app, board) {
   await typeKeys(board, '/');
   const opened = await slip();
   assert.equal(opened.mode, 'slash');
-  assert.deepEqual(opened.items, ['勾选*', '序号', '要点', '设为标题', '贴一条胶带', '请熊搬进知识库'], '行首纸条：没有马克笔，第一项先挑着，最后是请熊搬进知识库（打星，0.3；改名 11-25）');
+  assert.deepEqual(opened.items, ['勾选*', '序号', '要点', '设为标题', '贴一条胶带', '请熊搬进知识库'], '行首纸条：没有画重点，第一项先挑着，最后是请熊搬进知识库（打星，0.3；改名 11-25）');
   await shot(board, 'format-1-slash.png');
   await typeKeys(board, 'gx');
   assert.deepEqual((await slip()).items, ['勾选*'], '「/gx」只剩勾选');
@@ -1495,12 +1495,12 @@ async function verifyFormatSlip(app, board) {
   const context = await slip();
   assert.equal(context.mode, 'context');
   // 没完成的方框行多一项「急急急」（11-25）。
-  assert.deepEqual(context.items, ['去掉勾选', '急急急', '序号', '要点', '设为标题', '马克笔', '取消马克笔', '贴一条胶带', '请熊搬进知识库']);
+  assert.deepEqual(context.items, ['去掉勾选', '急急急', '序号', '要点', '设为标题', '画重点', '取消重点', '贴一条胶带', '请熊搬进知识库']);
   await shot(board, 'format-3-context.png');
   await pressKey(board, 'Escape', 'Escape', 27);
   await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
   await board.eval(`window.doubearTown.remove(${expr(note.id)})`);
-  console.log('PASS 右键是同一张格式纸条，带马克笔，已有的格式写「去掉…」');
+  console.log('PASS 右键是同一张格式纸条，带画重点，已有的格式写「去掉…」');
 
   // 末尾那行空白：空着时右键不摊；在里面打了字（新贴的第二行常是这样写出来的）就照常能右键（用户 11-24 黑盒发现）。
   const fresh = await board.eval('window.doubearTown.add({x:60,y:60})');

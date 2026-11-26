@@ -81,7 +81,11 @@
         "filter": [
           "font-face.css",
           "LXGWWenKaiLite-Regular.ttf",
-          "OFL-LXGW-WenKai-Lite.txt"
+          "OFL-LXGW-WenKai-Lite.txt",
+          "LXGWMarkerGothic-Regular.ttf",
+          "OFL-LXGW-Marker-Gothic.txt",
+          "Yozai-Regular.ttf",
+          "OFL-Yozai.txt"
         ]
       },
       {

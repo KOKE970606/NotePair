@@ -118,7 +118,7 @@ try {
   $townAssets = Join-Path $sharedAssets 'art\town-v1'
   New-Item -ItemType Directory -Force $townAssets | Out-Null
   Copy-Item (Join-Path $repo 'assets\art\town-v1\polaroid-next') $townAssets -Recurse -Force
-  foreach ($name in @('font-face.css', 'LXGWWenKaiLite-Regular.ttf', 'OFL-LXGW-WenKai-Lite.txt')) {
+  foreach ($name in @('font-face.css', 'LXGWWenKaiLite-Regular.ttf', 'OFL-LXGW-WenKai-Lite.txt', 'LXGWMarkerGothic-Regular.ttf', 'OFL-LXGW-Marker-Gothic.txt', 'Yozai-Regular.ttf', 'OFL-Yozai.txt')) {
     Copy-Item (Join-Path $repo "assets\fonts\$name") $sharedFonts -Force
   }
 

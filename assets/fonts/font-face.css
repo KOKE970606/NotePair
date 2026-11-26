@@ -6,4 +6,22 @@
   font-display: swap;
 }
 
+/* 手账的标题、胶带、日期：霞鹜漫黑，像圆头马克笔写的，粗一点、有趣一点（用户 11-26 选）。 */
+@font-face {
+  font-family: 'LXGW Marker Gothic';
+  src: url('./LXGWMarkerGothic-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* 手账正文：悠哉字体，圆润的手写感（用户 11-26 选）。缺字回退到霞鹜文楷。 */
+@font-face {
+  font-family: 'Yozai';
+  src: url('./Yozai-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 /* Copy this @font-face into the host app's stylesheet or import this file. */
