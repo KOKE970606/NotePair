@@ -30,7 +30,11 @@ const DEFAULT_FEEL = {
   // 小熊没人碰时偶尔伸个懒腰（逐帧）：启动或最后一次碰熊、拉纸、接纸后 firstMs 来第一次，之后每隔 minMs–maxMs 随机一次；
   // 到点时键盘、鼠标停手不够 quietMs 就再等一会儿（不在打字中间冒出来）；
   // 每帧 frameMs；进出分两步换层（逐帧层始终在上），每步 fadeMs。系统「减少动画」打开时不播。
-  idle: { firstMs: 60000, minMs: 240000, maxMs: 480000, quietMs: 8000, frameMs: 125, fadeMs: 120 },
+  // 偶尔的表情：每隔 faceMinMs–faceMaxMs 随机换一下脸（同样要没人碰、停手够 quietMs）；眨眼闭 blinkMs，瞄口袋、瞟旁边停 lookMs，哈欠停 yawnMs。
+  idle: {
+    firstMs: 60000, minMs: 240000, maxMs: 480000, quietMs: 8000, frameMs: 125, fadeMs: 120,
+    faceMinMs: 45000, faceMaxMs: 150000, blinkMs: 160, lookMs: 1800, yawnMs: 1500,
+  },
 };
 const FEEL_FILE = path.join(__dirname, 'feel.json');
 

@@ -27,7 +27,7 @@ let bearMotion = null;
 let bearKind = '';
 function bearPlay(frames, duration, kind = '') {
   stopIdle();
-  endTurn();
+  endFace(); endTurn();
   bearMotion?.cancel();
   bear.style.transform = '';
   if (reduced) return;
@@ -45,7 +45,7 @@ function bearTug(dx, dy, t) {
   const { lean, stretch } = feel.bear;
   const ux = dx / dist, uy = dy / dist;
   stopIdle();
-  endTurn();
+  endFace(); endTurn();
   bearMotion?.cancel();
   bear.style.transform = `rotate(${lean * t * ux}deg) scale(${1 + stretch * t * Math.abs(ux)}, ${1 + stretch * t * (uy < 0 ? -uy : uy * -0.5)})`;
 }
@@ -100,7 +100,7 @@ function bearNod() {
 
 /* ---- 双击（开关小镇窗口）：熊按 3D 方式转到背面，停一下，再转回来 ----
    用一张背面图（assets/bear/pose/back.png，背上露出粉色 7 字尾巴）：静止图转到侧面看不见时换成背面图，再转出来；回来同理。
-   背面图还没有时不转（用户 11-25：转身要用背面图）。 */
+   背面图还没有时不转（用户 11-25：转身要用背面图）。背面图在《设计记录》10.2，校准后剪影和静止图重合 99%。 */
 const FRONT = bear.getAttribute('src');
 const BACK = 'assets/bear/pose/back.png';
 let backReady = null; // Promise<boolean>：背面图读得出来没有
@@ -126,35 +126,140 @@ function endTurn() {
 async function bearTurn() {
   if (reduced || !(await loadBack())) return;
   if (down || noteDown) return;
-  stopIdle(); endTurn(); bearMotion?.cancel(); bear.style.transform = '';
+  stopIdle(); endFace(); endTurn(); bearMotion?.cancel(); bear.style.transform = '';
+  clearMarks();
   const t = { cancelled: false };
   turn = t;
   const { turnMs = 170, turnHoldMs = 900 } = feel.bear;
-  const step = (frames, ms, easing) => {
+  const step = (frames, ms) => {
     bearKind = 'turn';
-    bearMotion = bear.animate(frames, { duration: ms, easing });
+    bearMotion = bear.animate(frames, { duration: ms, easing: 'linear' }); // 每段的快慢写在关键帧自己的 easing 上
     return bearMotion.finished.then(() => !t.cancelled, () => false);
   };
-  const spin = (from, to, easing) => step([{ transform: `perspective(700px) rotateY(${from}deg)` }, { transform: `perspective(700px) rotateY(${to}deg)` }], turnMs, easing);
-  if (!await spin(0, 90, 'ease-in')) return;
+  // 一个姿态：绕竖轴转 ry 度，再横竖各缩放一点（压低蓄力、转的时候身子拔高、落定时压扁）。
+  const k = (ry, sx = 1, sy = 1, more = {}) => ({ transform: `perspective(700px) rotateY(${ry}deg) scale(${sx}, ${sy})`, ...more });
+  // 转过去（懒懒的）：先往反方向拧一下、身子压低蓄力，再越转越快转到侧面看不见。
+  if (!await step([k(0, 1, 1, { easing: 'ease-out' }), k(-14, 1.03, 0.96, { offset: 0.4, easing: 'cubic-bezier(.55, 0, .9, .45)' }), k(90, 0.98, 1.03)], turnMs * 1.9)) return;
   bear.src = BACK; document.body.classList.add('is-turned');
-  if (!await spin(-90, 0, 'ease-out')) return;
-  if (!await step([{ transform: 'none' }, { transform: 'none' }], turnHoldMs, 'linear')) return;
-  if (!await spin(0, 90, 'ease-in')) return;
+  // 转到背面：冲过头一点，晃一下停住（软陶的重量）。
+  if (!await step([k(-90, 0.98, 1.03, { easing: 'cubic-bezier(.2, .7, .4, 1)' }), k(9, 1.02, 0.98, { offset: 0.5, easing: 'ease-in-out' }), k(-3, 1, 1, { offset: 0.78, easing: 'ease-in-out' }), k(0)], turnMs * 2.2)) return;
+  if (!await step([{ transform: 'none' }, { transform: 'none' }], turnHoldMs)) return;
+  // 转回来（干脆）：不蓄力，一下转到侧面。
+  if (!await step([k(0, 1, 1, { easing: 'cubic-bezier(.5, 0, .9, .5)' }), k(90, 0.98, 1.03)], turnMs * 0.85)) return;
   bear.src = FRONT; document.body.classList.remove('is-turned');
-  if (!await spin(-90, 0, 'ease-out')) return;
+  // 回正：冲过头更多、来回弹两下，落定时压扁一下——「好啦，转回来了」。
+  if (!await step([
+    k(-90, 0.98, 1.03, { easing: 'cubic-bezier(.15, .8, .35, 1)' }),
+    k(16, 1.03, 0.96, { offset: 0.42, easing: 'ease-in-out' }),
+    k(-7, 0.99, 1.02, { offset: 0.66, easing: 'ease-in-out' }),
+    k(3, 1.01, 0.99, { offset: 0.85, easing: 'ease-in-out' }),
+    k(0),
+  ], turnMs * 2.8)) return;
   turn = null;
 }
 
+/* ---- 漫画符号（样子在 pet.css 的 .mark）：只在少数时刻冒一下，一两秒就消失；只表达熊自己的状态 ---- */
+const marks = document.getElementById('bearMarks');
+const MARK_SVG = {
+  dots: '<svg class="mark mark--dots" viewBox="0 0 44 16"><circle cx="7" cy="10" r="2.9"/><circle cx="21" cy="8.6" r="2.9"/><circle cx="35" cy="10.4" r="2.9"/></svg>',
+  zz: '<svg class="mark mark--zz" viewBox="0 0 40 34"><path d="M4.5 17.2c4.2-.5 8.6-.2 12.8-.7L5.2 30c4.4-.3 8.9 0 13.4-.6"/><path d="M23.2 4.3c3-.4 6-.2 9-.5l-8.3 8.8c3.1-.2 6.1 0 9.2-.4" style="stroke-width:2.1"/></svg>',
+  sweat: '<svg class="mark mark--sweat" viewBox="0 0 20 28"><path d="M10 2.6C8.1 7.2 3.3 12.4 3.3 17.6c0 4.4 3 7.7 6.9 7.7 3.8 0 6.7-3.3 6.6-7.6C16.7 12.7 12 7.3 10 2.6Z" fill="#9fd3ec"/><path class="hl" d="M6.9 16.3c-.4 1.9.2 3.8 1.6 5"/></svg>',
+  puff: '<svg class="mark mark--puff" viewBox="0 0 32 20"><path d="M6 16.4c-3 .1-3.6-4.3-.6-5 .1-3.9 5-5.4 7.4-2.4 1.6-4 7.4-3.8 8.3.6 3.4-1 6.3 2.1 4.9 5 2.5 1 2 4.1-1 4.1H7c-1.8 0-2.4-1.5-1-2.3Z"/></svg>',
+};
+function showMark(name, { ms, cls = '' } = {}) {
+  if (reduced || !MARK_SVG[name]) return null;
+  marks.insertAdjacentHTML('beforeend', MARK_SVG[name]);
+  const el = marks.lastElementChild;
+  if (cls) el.classList.add(cls);
+  if (ms) el.style.setProperty('--mark-ms', `${ms}ms`);
+  el.addEventListener('animationend', event => { if (event.target === el) el.remove(); });
+  setTimeout(() => el.remove(), (ms ?? 1800) + 300); // 兜底：动画没跑完（窗口藏起）也收掉
+  return el;
+}
+function clearMarks(...names) {
+  for (const el of [...marks.children]) {
+    if (!names.length || names.some(name => el.classList.contains(`mark--${name}`))) el.remove();
+  }
+}
+
+/* ---- 偶尔的表情：没人碰、也没在用电脑时，隔一阵换一下脸（闭眼眨一下、低头瞄口袋、瞟旁边、打个小哈欠），停一会儿换回 ----
+   图是局部改过的静止图（只有脸不同，见《设计记录》10.2），所以直接换图，不淡入淡出——眨眼、转眼珠本来就是一下子的事；
+   呼吸、形变照常叠在上面。一按键、一碰熊、一拖、一转身、伸懒腰，立刻换回正脸。 */
+const FACES = {
+  blink: 'assets/bear/face/blink.png',
+  pocket: 'assets/bear/face/look-pocket.png',
+  side: 'assets/bear/face/look-side.png',
+  yawn: 'assets/bear/face/yawn.png',
+};
+// 眨眼最常见，打哈欠最少。
+const FACE_WEIGHTS = [['blink', 5], ['pocket', 2], ['side', 2], ['yawn', 1]];
+const CHECK_FACES = ['blink', 'pocket', 'side', 'yawn'];
+let checkFace = 0;
+let facesLoaded = null;
+let faceTimer = 0;
+let face = null; // 正在换脸：{ timers }
+function loadFaces() {
+  facesLoaded ??= Promise.all(Object.values(FACES).map(src => { const img = new Image(); img.src = src; return img.decode(); }))
+    .then(() => true, () => { facesLoaded = null; return false; });
+  return facesLoaded;
+}
+function endFace() {
+  if (!face) return;
+  face.timers.forEach(clearTimeout);
+  face = null;
+  bear.src = FRONT;
+  clearMarks('dots', 'zz');
+}
+function pickFace() {
+  let r = Math.random() * FACE_WEIGHTS.reduce((sum, [, w]) => sum + w, 0);
+  for (const [name, w] of FACE_WEIGHTS) { r -= w; if (r < 0) return name; }
+  return 'blink';
+}
+/** 一段换脸：[[图, 停多久], …] 依次换，最后回正脸。force：检核菜单点的，不看时机。 */
+async function playFace(name, force = false) {
+  if (reduced || !(await loadFaces())) return;
+  if (!force && (face || turn || idleRun || lean || !idleOk())) return;
+  if (turn || idleRun || lean) return; // 检核时也不和转身、伸懒腰、拖动抢
+  endFace();
+  const { blinkMs = 160, lookMs = 1800, yawnMs = 1500 } = idleFeel;
+  const steps = {
+    blink: Math.random() < 0.3 ? [[FACES.blink, blinkMs], [FRONT, blinkMs * 1.4], [FACES.blink, blinkMs]] : [[FACES.blink, blinkMs]],
+    pocket: [[FACES.pocket, lookMs]],
+    side: [[FACES.side, lookMs]],
+    yawn: [[FACES.yawn, yawnMs], [FACES.blink, blinkMs * 2]],
+  }[name] ?? [];
+  const f = { timers: [] };
+  face = f;
+  let at = 0;
+  for (const [src, ms] of steps) {
+    f.timers.push(setTimeout(() => { if (face === f) bear.src = src; }, at));
+    at += ms;
+  }
+  f.timers.push(setTimeout(() => { if (face === f) endFace(); }, at));
+  // 瞟旁边时头边冒「…」（发呆）；打哈欠时飘起 z（犯困）。眨眼、看口袋太常见或太轻，不配符号。
+  if (name === 'side') f.timers.push(setTimeout(() => { if (face === f) showMark('dots', { ms: lookMs - 250 }); }, 250));
+  if (name === 'yawn') f.timers.push(setTimeout(() => { if (face === f) showMark('zz', { ms: yawnMs + blinkMs * 2 }); }, 150));
+}
+function scheduleFace(ms) {
+  clearTimeout(faceTimer);
+  if (reduced) return;
+  const { faceMinMs = 45000, faceMaxMs = 150000 } = idleFeel;
+  faceTimer = setTimeout(() => {
+    playFace(pickFace());
+    scheduleFace();
+  }, ms ?? faceMinMs + Math.random() * Math.max(0, faceMaxMs - faceMinMs));
+}
+
 /* ---- 拖着熊走：身子顺着拖的方向斜过去（被提着走，脚落在后面），往上拖拉长一点、往下拖压一点；松手落地压扁一下 ----
-   只用形变；之后有了侧身、背面的图再换图（见《柒豆熊IP-设计记录》第 10 节）。 */
+   左右只用形变，不出侧身图（用户 11-25 定，见《柒豆熊IP-设计记录》第 10 节）。 */
 let lean = null; // { x, y, at, vx, vy, angle, av, sy, sv, last, raf }
 function leanStart(event) {
   if (reduced) return;
-  stopIdle(); endTurn(); bearMotion?.cancel();
+  stopIdle(); endFace(); endTurn(); bearMotion?.cancel();
   const now = performance.now();
   lean = { x: event.screenX, y: event.screenY, at: now, vx: 0, vy: 0, angle: 0, av: 0, sy: 0, sv: 0, last: now, raf: 0 };
   lean.raf = requestAnimationFrame(leanStep);
+  showMark('sweat'); // 被拎起来，有点慌
 }
 function leanMove(event) {
   const d = lean;
@@ -179,6 +284,7 @@ function leanStep(now) {
   d.av += ((targetAngle - d.angle) * 170 - d.av * 13) * dt; d.angle += d.av * dt;
   d.sv += ((targetSy - d.sy) * 170 - d.sv * 13) * dt; d.sy += d.sv * dt;
   bear.style.transform = `rotate(${d.angle.toFixed(2)}deg) scale(${(1 - d.sy * 0.5).toFixed(4)}, ${(1 + d.sy).toFixed(4)})`;
+  marks.style.transform = bear.style.transform; // 汗滴跟着头走
   d.raf = requestAnimationFrame(leanStep);
 }
 function leanEnd() {
@@ -189,6 +295,10 @@ function leanEnd() {
   const { landSquash = 0.06, landMs = 380 } = feel.bear;
   const from = bear.style.transform || 'none';
   bear.style.transform = '';
+  marks.style.transform = '';
+  clearMarks('sweat');
+  // 落地：两只脚边各冒一小团烟。
+  showMark('puff', { cls: 'is-left' }); showMark('puff', { cls: 'is-right' });
   bearPlay([
     { transform: from },
     { transform: `rotate(${(-d.angle * 0.3).toFixed(2)}deg) scale(${1 + landSquash}, ${1 - landSquash})`, offset: 0.35 },
@@ -203,7 +313,7 @@ function leanEnd() {
    已经停手 quietMs（不在打字中间冒出来）；播的时候一按键、一点鼠标就淡回。 */
 const frameLayer = document.getElementById('bearFrames');
 const STRETCH = Array.from({ length: 16 }, (_, i) => `assets/bear/stretch/f${String(i + 1).padStart(2, '0')}.png`);
-let idleFeel = { firstMs: 60000, minMs: 240000, maxMs: 480000, quietMs: 8000, frameMs: 125, fadeMs: 120 };
+let idleFeel = { firstMs: 60000, minMs: 240000, maxMs: 480000, quietMs: 8000, frameMs: 125, fadeMs: 120, faceMinMs: 45000, faceMaxMs: 150000, blinkMs: 160, lookMs: 1800, yawnMs: 1500 };
 let lastInputAt = 0; // 最近一次按键或点鼠标（键盘计数送来的）
 let idleTimer = 0;
 let idleRun = null; // 正在播或正在淡回：{ timer, fades, ending }
@@ -261,11 +371,12 @@ async function playStretch(force = false) {
   stretchLoaded ??= Promise.all(STRETCH.map(src => { const img = new Image(); img.src = src; return img.decode(); }));
   try { await stretchLoaded; } catch { stretchLoaded = null; return; } // 帧读不出来就不播，静止图照常
   if (reduced) return;
-  if (force) { stopIdle(); endTurn(); clearTimeout(idleTimer); bearMotion?.cancel(); bear.style.transform = ''; }
+  if (force) { stopIdle(); endFace(); endTurn(); clearTimeout(idleTimer); bearMotion?.cancel(); bear.style.transform = ''; }
   else if (idleRun || !idleOk()) { scheduleIdle(3000); return; }
   const run = { timer: 0, fades: [], ending: false, force };
   idleRun = run;
   let i = 0;
+  endFace();
   frameLayer.src = STRETCH[0];
   frameLayer.style.opacity = '0';
   frameLayer.hidden = false;
@@ -325,6 +436,7 @@ window.doubear?.keysStatus?.().then(showKeys, () => {});
 
 window.doubear?.onReact?.((kind, value) => {
   if (kind === 'stretch') { playStretch(true); return; } // 检核菜单「播一遍」
+  if (kind === 'face') { playFace(CHECK_FACES[checkFace++ % CHECK_FACES.length], true); return; } // 检核菜单「换个表情」：依次轮一遍
   idleReset();
   if (kind === 'gulp') { pet.classList.remove('is-expecting'); bearGulp(); }
   else if (kind === 'expect') pet.classList.toggle('is-expecting', value === true);
@@ -477,4 +589,6 @@ window.doubear?.feel?.().then(next => {
   // 待机呼吸的快慢、幅度交给 CSS（pet.css 的 bear-breath）；幅度 0 就是不呼吸。
   if (Number.isFinite(next?.bear?.breathMs)) document.body.style.setProperty('--breath-ms', `${next.bear.breathMs}ms`);
   if (Number.isFinite(next?.bear?.breathAmp)) document.body.style.setProperty('--breath-amp', String(next.bear.breathAmp));
-}, () => {}).finally(() => scheduleIdle(idleFeel.firstMs));
+}, () => {}).finally(() => { scheduleIdle(idleFeel.firstMs); scheduleFace(); });
+// 背面图、表情图启动时就读好：第一次双击、第一次换脸不用等图。
+loadBack(); loadFaces();

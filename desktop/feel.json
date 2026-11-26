@@ -70,6 +70,11 @@
     "maxMs": 480000,
     "quietMs": 8000,
     "frameMs": 125,
-    "fadeMs": 120
+    "fadeMs": 120,
+    "faceMinMs": 45000,
+    "faceMaxMs": 150000,
+    "blinkMs": 160,
+    "lookMs": 1800,
+    "yawnMs": 1500
   }
 }

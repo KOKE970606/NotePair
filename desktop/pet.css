@@ -52,6 +52,51 @@ body.is-turned .note-cue { visibility: hidden; }
 /* 逐帧动作叠在静止图上，大小、位置和静止图一模一样（帧是按静止图校准过的 512 方图）。 */
 .pet .bear-frames { position: absolute; inset: 0; }
 .pet .bear-frames[hidden] { display: none; }
+
+/* 漫画符号：只表达熊自己的状态（发呆、犯困、被拎着有点慌、落地），不表达对人的情绪——不用生气、黑线（用户 11-26 定）。
+   画法同手画小图标：深棕描边 #6f5a43、圆头圆角、线条略歪；汗滴是水瓶那种浅蓝。位置按 assets/pet.png 量（头顶约 10vw、头右侧约 72vw、脚底约 90vw）。
+   和熊同一个变形原点：拖着斜的时候，JS 把熊的 transform 也抄给这一层，符号跟着头走。 */
+.pet .bear-marks { position: absolute; inset: 0; pointer-events: none; transform-origin: 50% 94%; }
+/* 一圈纸色细边，深色桌面上也认得出（像贴纸）。 */
+.mark { position: absolute; display: block; overflow: visible; filter: drop-shadow(0 0 .7px #fbf8f1) drop-shadow(0 0 .7px #fbf8f1); }
+.mark path, .mark circle { stroke: #6f5a43; stroke-linecap: round; stroke-linejoin: round; }
+/* 发呆：头右上冒出三个墨点，一个接一个，停一会儿淡掉。 */
+.mark--dots { left: 72vw; top: 15vw; width: 22vw; }
+.mark--dots circle { fill: #6f5a43; stroke: none; transform-box: fill-box; transform-origin: center; animation: mark-pop .22s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+.mark--dots circle:nth-child(2) { animation-delay: .2s; }
+.mark--dots circle:nth-child(3) { animation-delay: .4s; }
+.mark--dots { animation: mark-hold var(--mark-ms, 1700ms) linear forwards; }
+/* 哈欠：头右上一大一小两个 z，慢慢往上飘、淡掉。 */
+.mark--zz { left: 73vw; top: 19vw; width: 20vw; animation: mark-float var(--mark-ms, 1700ms) ease-out forwards; }
+.mark--zz path { fill: none; stroke-width: 2.6; }
+/* 被拎起来：头左边一滴汗，冒出来往下滑一点。 */
+.mark--sweat { left: 19vw; top: 18vw; width: 9vw; animation: mark-sweat var(--mark-ms, 1400ms) ease-out forwards; }
+.mark--sweat path { stroke-width: 2.2; }
+/* 落地：两只脚边各冒一小团烟，往外散开、淡掉。 */
+.mark--puff { top: 80vw; width: 16vw; animation: mark-puff var(--mark-ms, 520ms) ease-out forwards; }
+.mark--puff.is-left { left: 20vw; --out: -5vw; }
+.mark--puff.is-right { left: 64vw; --out: -5vw; scale: -1 1; } /* 镜像过，往外散也是 -5vw */
+.mark .hl { stroke: #fff; fill: none; stroke-width: 1.6; }
+.mark--puff path { fill: #fbf8f1; stroke-width: 2.2; }
+@keyframes mark-pop { from { transform: scale(0); } }
+@keyframes mark-hold { 0%, 82% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes mark-float {
+  0% { opacity: 0; transform: translate(0, 0) rotate(-6deg) scale(.6); }
+  18% { opacity: 1; }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(3vw, -12vw) rotate(8deg) scale(1); }
+}
+@keyframes mark-sweat {
+  0% { opacity: 0; transform: translateY(-1vw) scale(.4); }
+  15% { opacity: 1; transform: translateY(0) scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(4vw) scale(.9); }
+}
+@keyframes mark-puff {
+  0% { opacity: 0; transform: translateX(0) scale(.4); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(var(--out)) scale(1.1); }
+}
 /* 桌面贴拖到身上时，先做出要接的样子。 */
 .pet.is-expecting { transform: scale(1.07); }
 
@@ -141,5 +186,6 @@ body[data-looseleaf="pet"] .note-cue__paper::after {
   body[data-looseleaf="pet"] .note-cue__paper { animation: none; }
   .pet { transition: none; }
   .pet img { animation: none; }
+  .pet .bear-marks { display: none; }
   .parcel, .parcel[data-phase], .parcel-line b, .pet-tag, .pet-tag.is-torn { animation: none; transition: none; }
 }
