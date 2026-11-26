@@ -41,7 +41,7 @@
     const flap = el('i', 'letter-flap');
     const seal = el('i', 'letter-seal');
     const mark = el('span', 'letter-postmark');
-    mark.append(el('b', '', major || '·'), el('small', '', '豆豆熊'));
+    mark.append(el('b', '', major || '·'), el('small', '', '手账熊'));
     const label = [letter.number, letter.title].filter(Boolean).join(' · ');
     node.append(folds, flap, seal, mark, el('span', 'letter-tape', label || '还没写标题'));
     if (letter.draft) node.append(el('span', 'letter-draft', '草稿'));
@@ -68,7 +68,7 @@
     const list = el('ul', 'letter-changes');
     for (const row of letter.changes || []) list.append(el('li', '', row));
     if (list.childElementCount) node.append(list);
-    node.append(el('p', 'letter-sign', '—— 豆豆熊'));
+    node.append(el('p', 'letter-sign', '—— 手账熊'));
     if (letter.draft) node.append(el('span', 'letter-draft', '草稿'));
     return node;
   }

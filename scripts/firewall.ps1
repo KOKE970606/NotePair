@@ -1,4 +1,4 @@
-﻿# 只给豆豆小镇放行一个 TCP 端口的入站；需要管理员权限。
+﻿# 只给手账熊放行一个 TCP 端口的入站；需要管理员权限。
 [CmdletBinding()]
 param([int]$Port = 6820)
 
@@ -19,7 +19,7 @@ $name = "DouBear $Port"
 Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule `
   -DisplayName $name `
-  -Description '豆豆小镇本机服务的局域网入站（只这一个端口）' `
+  -Description '手账熊本机服务的局域网入站（只这一个端口）' `
   -Direction Inbound `
   -Action Allow `
   -Protocol TCP `

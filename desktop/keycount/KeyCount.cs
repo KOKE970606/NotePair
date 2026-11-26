@@ -1,10 +1,10 @@
-// 豆豆熊的键盘和鼠标计数小助手：只数次数，永远不记按的是哪个键。
+// 手账熊的键盘和鼠标计数小助手：只数次数，永远不记按的是哪个键。
 //
 // - 算一下：按下一个键（含 Alt 组合键）、按下鼠标左键或右键。
 // - 不算：按住不放时系统自动连发的「按下」（内存里记着「这个键还按着」，松开前只算一次；
 //   这个状态不落盘、不输出）；由软件模拟出来的按键和点击（远程控制、连点器）。
 // - 输出：每 0.2 秒有新的就往标准输出写一行「键盘次数 鼠标次数」（这 0.2 秒里新增的）。
-// - 豆豆熊退出、标准输入关掉时自己退出，不留钩子。
+// - 手账熊退出、标准输入关掉时自己退出，不留钩子。
 //
 // 用 Windows 自带的 .NET 编译器编：scripts\build-keycount.ps1。
 using System;
@@ -94,7 +94,7 @@ static class KeyCount
             try { Console.Out.WriteLine(k + " " + m); Console.Out.Flush(); }
             catch { PostThreadMessage(loop, 0x0012, IntPtr.Zero, IntPtr.Zero); }
         }, null, 200, 200);
-        // 豆豆熊关掉标准输入（退出了）就结束消息循环。
+        // 手账熊关掉标准输入（退出了）就结束消息循环。
         var watch = new Thread(() =>
         {
             try { while (Console.In.Read() >= 0) { } } catch { }

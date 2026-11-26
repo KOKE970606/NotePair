@@ -4,7 +4,7 @@
 // 用法：
 //   node scripts/backup.mjs                               手动备一份（双击 备份.bat 就是这个）
 //   node scripts/backup.mjs --kind release --note 0.3.1   发布前那一份（publish.ps1 用）
-//   node scripts/backup.mjs --to E:\豆豆熊备份              放到别的盘或同步文件夹（不和数据放在同一块盘更稳）
+//   node scripts/backup.mjs --to E:\手账熊备份              放到别的盘或同步文件夹（不和数据放在同一块盘更稳）
 //
 // 四种备份各自有上限、各删各的：每日 14、每月 12、发布前 10、手动 10。
 // 不带：backups\ 自己、desktop-updates\（安装包）、siyuan\（思源时期的旧东西）。

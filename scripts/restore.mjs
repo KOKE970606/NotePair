@@ -30,7 +30,7 @@ if (rest.length !== 1) fail('用法：node scripts/restore.mjs <备份文件夹>
 
 const backup = resolve(rest[0]);
 const backupDb = join(backup, 'data', 'doubear.sqlite');
-if (!existsSync(backupDb)) fail(`这不是一份豆豆熊备份（没有 data\\doubear.sqlite）：${backup}`);
+if (!existsSync(backupDb)) fail(`这不是一份手账熊备份（没有 data\\doubear.sqlite）：${backup}`);
 const root = resolve(opts.root || loadConfig(process.env.DOUBEAR_ROOT || defaultRoot()).paths.root);
 if (backup.startsWith(join(root, 'data')) || backup === root) fail('备份文件夹不能在要还原的 data 里面。');
 

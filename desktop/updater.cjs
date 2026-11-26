@@ -252,8 +252,8 @@ function createUpdater(opts) {
   }
 
   /**
-   * 用 WMI 在豆豆熊进程之外启动安装小助手：它先在小熊的位置摆出一个晃着的包裹和一道进度线，
-   * 等程序完全退出后静默安装；relaunch 时装完再把豆豆熊打开。
+   * 用 WMI 在手账熊进程之外启动安装小助手：它先在小熊的位置摆出一个晃着的包裹和一道进度线，
+   * 等程序完全退出后静默安装；relaunch 时装完再把手账熊打开。
    * 小助手的小窗摆出来以后才返回，小熊消失和包裹出现之间不留空档（最多等 6 秒）。
    */
   async function launchInstaller(file, relaunch) {
@@ -332,7 +332,7 @@ function createUpdater(opts) {
     }
   }
 
-  /** 退出豆豆熊时顺手装上（已经保存完才会调到这里）；装完不重新打开。 */
+  /** 退出手账熊时顺手装上（已经保存完才会调到这里）；装完不重新打开。 */
   async function installOnQuit() {
     if (!ready || installing) return;
     installing = true;

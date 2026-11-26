@@ -1,5 +1,5 @@
-﻿# 检核：用开发中的代码、在一份数据副本上试新东西。正在用的主机、豆豆熊和真实记录都不动。
-# 由仓库根目录的 检核.bat 调用。关掉检核版豆豆熊，检核主机跟着停。
+﻿# 检核：用开发中的代码、在一份数据副本上试新东西。正在用的主机、手账熊和真实记录都不动。
+# 由仓库根目录的 检核.bat 调用。关掉检核版手账熊，检核主机跟着停。
 [CmdletBinding()]
 param()
 
@@ -22,7 +22,7 @@ $node = (Get-Command node -ErrorAction SilentlyContinue).Source
 if (-not $node) { Fail '没有 Node.js，先双击 start.bat 按提示装好。' }
 if (-not (Test-Path $electron)) { Fail '没找到开发用的 Electron（desktop\node_modules），先运行一次打包环境检查 scripts\check-build-env.ps1。' }
 
-# 上一次检核没关干净的主机：确认是豆豆小镇自己的才结束它。
+# 上一次检核没关干净的主机：确认是手账熊自己的才结束它。
 $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($busy) {
   $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($busy.OwningProcess)" -ErrorAction SilentlyContinue
@@ -47,7 +47,7 @@ foreach ($dir in @('assets', 'note-assets')) {
   if ($LASTEXITCODE -ge 8) { Fail "图片没复制成功（robocopy $LASTEXITCODE）。" }
 }
 
-# 检核版豆豆熊在本机还记着上一次检核的贴和图片（含「主机上是第几版」）。
+# 检核版手账熊在本机还记着上一次检核的贴和图片（含「主机上是第几版」）。
 # 副本每次都是新复制的，旧记录会比副本新，一存就被判成「已在别处改过」。
 # 所以每次都清掉，只留登录和抽屉状态（tools.json、last-identity.json）。
 $localCache = Join-Path $profileDir 'sticky-m2'
@@ -80,20 +80,20 @@ try {
   }
   if (-not $up) { Fail '检核主机没起来，原因在上面几行。' }
 
-  Write-Host '== 打开检核版豆豆熊' -ForegroundColor Cyan
+  Write-Host '== 打开检核版手账熊' -ForegroundColor Cyan
   Write-Host '  小镇窗口右下角有一行红字「检核版」。这里写的东西只进副本，关掉就丢。'
   Write-Host '  第一次检核要用平时的账号登录一次，之后会记住。'
   Write-Host "  写信、改信：浏览器打开 http://127.0.0.1:$port/admin （管理密码和正在用的一样）。草稿在检核版里也看得到。"
   Write-Host "  知识库：小镇抽屉里拖出放大镜；管理页「知识库」一页能看攒进来的条目，还能「当成已经跨日，跑一次后台寄送」。"
-  Write-Host '  退出豆豆熊以后，管理页还开着；在这个黑窗口按回车，检核才结束。'
+  Write-Host '  退出手账熊以后，管理页还开着；在这个黑窗口按回车，检核才结束。'
   $env:DOUBEAR_SERVER_URL = "http://127.0.0.1:$port"
   $env:DOUBEAR_TEST_USER_DATA = $profileDir
   $env:DOUBEAR_CHECK = '1'
   $app = Start-Process -FilePath $electron -ArgumentList "`"$(Join-Path $repo 'desktop')`"" -PassThru
   $app.WaitForExit()
-  # 豆豆熊关了，管理页还要能接着检核：等这里按回车，再停检核主机。
+  # 手账熊关了，管理页还要能接着检核：等这里按回车，再停检核主机。
   Write-Host ''
-  Write-Host "检核版豆豆熊已关。管理页 http://127.0.0.1:$port/admin 还开着，可以接着看。" -ForegroundColor Cyan
+  Write-Host "检核版手账熊已关。管理页 http://127.0.0.1:$port/admin 还开着，可以接着看。" -ForegroundColor Cyan
   if (-not $hostProc.HasExited) { [void](Read-Host '看完了在这里按回车，结束检核') }
 } finally {
   if (-not $hostProc.HasExited) { Stop-Process -Id $hostProc.Id -Force -ErrorAction SilentlyContinue }

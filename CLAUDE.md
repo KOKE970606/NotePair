@@ -1,4 +1,4 @@
-# 豆豆熊（DouBear）
+# 手账熊（DouBear）
 
 PC 桌面宠物 + 桌面窗口的个人记录工具：随手写便利贴，AI 在后台默默整理成个人数据集，不催促、不评价。
 桌面端是 Electron（`desktop/`），服务端是 Node（`services/doubear/`）。

@@ -34,7 +34,7 @@ $next = if ($current -eq '0.0.0') { '0.1.0' } else { "$($p[0]).$($p[1]).$($p[2] 
 $target = if ([string]::IsNullOrWhiteSpace($Version)) { $next } else { $Version.Trim() }
 if ($Ask) {
   Write-Host ''
-  Write-Host '== 豆豆小镇发布 ==' -ForegroundColor Cyan
+  Write-Host '== 手账熊发布 ==' -ForegroundColor Cyan
   Write-Host "当前版本：  $current"
   Write-Host "建议下一版：$next"
   $typed = Read-Host "直接回车用 $next，或输入更高的版本号（输入 Q 退出）"

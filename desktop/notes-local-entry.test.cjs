@@ -11,7 +11,7 @@ const UPDATER = fs.readFileSync(path.join(__dirname, 'updater.cjs'), 'utf8');
 
 test('只有统一小镇一种形态，托盘和桌宠菜单不再有模式切换', () => {
   assert.doesNotMatch(MAIN, /unifiedTown|readMode|setMode|sticky-m1-mode|notes-m2-mode/);
-  assert.match(MAIN, /打开豆豆小镇/);
+  assert.match(MAIN, /打开手账熊/);
   assert.doesNotMatch(MAIN, /便利贴体验|正式文字版|日记工作区/);
   assert.doesNotMatch(PET, /\bmode\b|\btown\b/);
 });
@@ -122,7 +122,7 @@ test('新版下好了不自己退出：点开包裹才装，不点就在退出�
   assert.match(MAIN, /'pet:update-install', event => \(fromPet\(event\)/);
   assert.match(MAIN, /'town:update-install', event => \(fromBoard\(event\)/);
   const helper = fs.readFileSync(path.join(__dirname, 'install-update.ps1'), 'utf8');
-  assert.match(helper, /\$form\.Add_Shown\(\{ Set-Shown \}\)/, '小窗摆出来才让豆豆熊退出');
+  assert.match(helper, /\$form\.Add_Shown\(\{ Set-Shown \}\)/, '小窗摆出来才让手账熊退出');
   assert.doesNotMatch(helper, /\[Math\]::M(in|ax)\(1, /, 'PowerShell 会挑整数版本，把 0.4 截成 0');
 });
 

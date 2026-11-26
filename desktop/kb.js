@@ -64,7 +64,7 @@ async function call(method, path, body) {
 
 async function refresh() {
   const r = await call('GET', '/api/notes/kb/overview');
-  if (r.status !== 200) { renderNow(); pageEl.replaceChildren(empty(r.status === 401 ? '先登录豆豆熊，再来翻知识库。' : '暂时连不上主机，过一会儿再打开看看。')); return; }
+  if (r.status !== 200) { renderNow(); pageEl.replaceChildren(empty(r.status === 401 ? '先登录手账熊，再来翻知识库。' : '暂时连不上主机，过一会儿再打开看看。')); return; }
   overview = r.data;
   renderNow();
   const ids = [...overview.tags.map(t => t.id), ...(overview.untagged ? [UNTAGGED] : [])];

@@ -155,5 +155,5 @@ Write-Host ''
 Write-Host '== 发布好了 ==' -ForegroundColor Green
 Write-Host "版本：      $Version（记号 $tag，未推送）"
 Write-Host "正式主机：  已起来，从 $releaseDir 运行"
-Write-Host "安装包：    $($installer.Name) 已放出，各台电脑的豆豆熊会自己更新"
+Write-Host "安装包：    $($installer.Name) 已放出，各台电脑的手账熊会自己更新"
 exit 0

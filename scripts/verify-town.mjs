@@ -359,7 +359,7 @@ try {
       (await noteState(board)).items.some(item => item.id.startsWith('daily-plan-') && item.body), 60_000);
     if (app.main) await app.main.eval('globalThis.seg1.useNativeMenu = true');
     for (const connection of connections) connection.close();
-    console.log(`READY ${town ? '豆豆小镇' : '正式贴纸'}已打开，可自由体验，退出桌宠后关闭隔离服务`);
+    console.log(`READY ${town ? '手账熊' : '正式贴纸'}已打开，可自由体验，退出桌宠后关闭隔离服务`);
     if (installed) console.log(`继续同一份验收资料：node scripts/verify-town.mjs --installed "${installed}" --experience${reviewFlag} --resume "${root}"`);
     if (running(app.child)) await once(app.child, 'exit');
     assert.equal(app.child.exitCode, 0);
@@ -555,7 +555,7 @@ async function verifyInstalled(app, board) {
   await waitFor('安装版顶部只有日期栏', () => board.eval("!document.querySelector('#townScene img') && !document.getElementById('townScene').hidden"));
   const fonts = await board.eval(`Promise.all([
     document.fonts.load('16px "Kevin Sans"', 'DouBear'),
-    document.fonts.load('16px "LXGW WenKai Lite"', '豆豆小镇'),
+    document.fonts.load('16px "LXGW WenKai Lite"', '手账熊'),
   ]).then(groups => groups.map(group => group.some(font => font.status === 'loaded')))`);
   assert.deepEqual(fonts, [true, true]);
   console.log('PASS 安装版默认进入小镇，登录原窗返回，顶部只有日期栏，两套字体加载');
@@ -655,7 +655,7 @@ async function verifyLetters(app, board) {
     })()`), 8000);
     assert.equal(sheet.title, title);
     assert.equal(sheet.changes, 3);
-    assert.equal(sheet.sign, '—— 豆豆熊');
+    assert.equal(sheet.sign, '—— 手账熊');
     assert.ok(sheet.inside && sheet.width > 200, '信纸摊开在窗口里');
     assert.equal(sheet.tear, false, '来信不能撕');
     if (index === 0) await shot(board, 'letters-2-open.png');
@@ -694,7 +694,7 @@ async function verifyTown(app, board) {
   await waitFor('清空夹具画板后运行 M4 基线回归', async () => !(await noteState(board)).items.some(row => row.id === plan.id));
   await app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))");
   const labels = await waitFor('桌宠仅一个工作入口', () => app.main.eval('globalThis.seg1.menuLabels()'));
-  assert.ok(labels.includes('打开豆豆小镇'));
+  assert.ok(labels.includes('打开手账熊'));
   assert.ok(labels.every(label => !['便利贴（正式文字版）', '便利贴体验（M1）', '日记工作区'].includes(label)));
   assert.ok(await app.pet.eval("document.body.classList.contains('town-pet') && !document.getElementById('pet').hasAttribute('title')"));
   console.log('PASS 桌宠唯一入口打开小镇，登录后回到原小镇窗口');

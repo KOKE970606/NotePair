@@ -72,7 +72,7 @@ if (-not $Acceptance) { Write-Utf8NoBom $pkgFile $pkgText }
 
 $installer = $null
 try {
-  Write-Host "组装豆豆小镇 $Version（服务器 $serverUrl）…" -ForegroundColor Cyan
+  Write-Host "组装手账熊 $Version（服务器 $serverUrl）…" -ForegroundColor Cyan
 
   $electronDist = Join-Path $desktop 'node_modules\electron\dist'
   if (-not (Test-Path (Join-Path $electronDist 'electron.exe'))) {
@@ -144,7 +144,7 @@ try {
       --set-file-version "$Version.0" `
       --set-product-version "$Version.0" `
       --set-version-string 'ProductName' 'DouBear' `
-      --set-version-string 'FileDescription' '豆豆小镇' `
+      --set-version-string 'FileDescription' '手账熊' `
       --set-version-string 'CompanyName' 'DouBear'
     if ($LASTEXITCODE -ne 0) { throw "写 exe 图标/版本失败（rcedit $LASTEXITCODE）" }
   } else {
@@ -178,7 +178,7 @@ try {
     $qaInclude = Join-Path $acceptanceRoot 'installer.qa.nsh'
     Write-Utf8NoBom $qaInclude '; 验收版使用独立的安装身份和快捷方式。'
     $config.nsis.include = $qaInclude
-    $config.nsis.shortcutName = "豆豆小镇 $AcceptanceMilestone 验收"
+    $config.nsis.shortcutName = "手账熊 $AcceptanceMilestone 验收"
     $config.nsis.createDesktopShortcut = $true
     $config.nsis.createStartMenuShortcut = $true
     $config.nsis | Add-Member -NotePropertyName runAfterFinish -NotePropertyValue $false -Force

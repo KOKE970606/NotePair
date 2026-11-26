@@ -152,9 +152,9 @@ async function bearTurn() {
   if (!await step([w(0), w(0, { offset: 0.16 }), w(-wiggleDeg, { offset: 0.3 }), w(wiggleDeg, { offset: 0.48 }), w(-wiggleDeg * 0.8, { offset: 0.64 }), w(wiggleDeg * 0.6, { offset: 0.8 }), w(0)], turnHoldMs)) return;
   // 再回头偷瞄一眼、坏笑一下（只换头，直接换图）；没有这张图就跳过。
   if (await loadImage(PEEK) && !t.cancelled) {
-    bear.src = PEEK;
+    bear.src = PEEK; // 回头是一下扭过来的（直接换图），配一下压扁当「猛一回头」
     const ok = await step([
-      { transform: 'none', easing: 'ease-out' },
+      { transform: 'scale(1.035, .965)', easing: 'ease-out' },
       { transform: 'rotate(-3deg) scale(1.01, .99)', offset: 0.18, easing: 'ease-in-out' },
       { transform: 'rotate(-2deg)', offset: 0.75, easing: 'ease-in' },
       { transform: 'none' },

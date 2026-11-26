@@ -162,7 +162,7 @@ export function backupNow(rootIn: string, opts: { kind: BackupKind; note?: strin
 
     const size = measure(work);
     writeFileSync(join(work, '说明.txt'), [
-      `豆豆熊数据备份（${kind.label}${note ? ` · ${note}` : ''}）`,
+      `手账熊数据备份（${kind.label}${note ? ` · ${note}` : ''}）`,
       `备份时间：${now.toLocaleString('zh-CN', { hour12: false })}`,
       `数据根：${root}`,
       `库检查：通过（${users} 个账号，${notes} 张没撕掉的便利贴）`,

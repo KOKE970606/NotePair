@@ -150,7 +150,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       if (!visible) return;
       const area = screen.getPrimaryDisplay().workArea;
       // 宽度含画板左右各 64 的空白（--town-side），原来能看到的画板不变少。
-      board = new BrowserWindow({ ...options(), width: Math.min(848, area.width), height: Math.min(920, area.height), minWidth: Math.min(748, area.width), minHeight: Math.min(460, area.height), title: '豆豆小镇' });
+      board = new BrowserWindow({ ...options(), width: Math.min(848, area.width), height: Math.min(920, area.height), minWidth: Math.min(748, area.width), minHeight: Math.min(460, area.height), title: '手账熊' });
       attachGuards(board);
       board.loadFile(path.join(__dirname, 'town.html'), { query: { town: '1' } });
       board.once('ready-to-show', () => { if (board && !board.isDestroyed()) { board.show(); playOpen(); } });
@@ -216,7 +216,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     const area = screen.getDisplayNearestPoint(point).workArea;
     const size = { width: Math.min(Math.round(current.width), area.width), height: Math.min(Math.round(current.height), area.height) };
     const at = fitPosition(point, size, area);
-    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: '豆豆熊 · 桌面便利贴' });
+    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: '手账熊 · 桌面便利贴' });
     floats.set(id, win);
     attachGuards(win);
     win.loadFile(path.join(__dirname, 'town.html'), { query: { note: id } });
@@ -467,7 +467,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     const y = Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 40)));
     const base = options();
     kbWin = new BrowserWindow({
-      ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: '豆豆熊 · 知识库',
+      ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: '手账熊 · 知识库',
       webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'kb-preload.cjs') },
     });
     attachGuards(kbWin);

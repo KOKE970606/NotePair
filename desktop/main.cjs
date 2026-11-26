@@ -1,4 +1,4 @@
-// 豆豆小镇桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏小镇窗口。
+// 手账熊桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏小镇窗口。
 // 关掉小镇只是隐藏；退出程序才一起关掉桌宠、小镇和桌面贴，主机上的服务不受影响。
 // 主机网页窗口（workWin）只在登录时出现。
 const { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, nativeImage, powerMonitor, screen, session } = require('electron');
@@ -151,7 +151,7 @@ function createPet() {
     skipTaskbar: true,
     hasShadow: false,
     show: false,
-    title: '豆豆小镇',
+    title: '手账熊',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -275,13 +275,13 @@ function showDiary(show) {
 function createTray() {
   const image = nativeImage.createFromPath(path.join(__dirname, 'assets', 'pet.png'));
   tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image.resize({ width: 16, height: 16 }));
-  tray.setToolTip('豆豆小镇');
+  tray.setToolTip('手账熊');
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: '打开豆豆小镇', click: () => showWork(true) },
+      { label: '打开手账熊', click: () => showWork(true) },
       { label: '隐藏小镇', click: () => showWork(false) },
       { type: 'separator' },
-      { label: '退出豆豆小镇', click: () => quitApp() },
+      { label: '退出手账熊', click: () => quitApp() },
     ]),
   );
   tray.on('double-click', () => showWork());
@@ -361,7 +361,7 @@ function cyclePetSize() {
 ipcMain.on('pet:menu', () => {
   if (!petWin || petWin.isDestroyed()) return;
   const menu = Menu.buildFromTemplate([
-    { label: '打开豆豆小镇', click: () => showWork(true) },
+    { label: '打开手账熊', click: () => showWork(true) },
     { type: 'separator' },
     { label: `大小：${petScale}% → ${nextSize(petScale)}%`, click: () => cyclePetSize() },
     // 检核版才有：不用等，直接看一遍逐帧动作。安装版永远没有。

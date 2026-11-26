@@ -1,4 +1,4 @@
-﻿# 豆豆小镇一键启动：检查运行环境、端口，打印本机和局域网地址，然后启动服务。
+﻿# 手账熊一键启动：检查运行环境、端口，打印本机和局域网地址，然后启动服务。
 # 这个黑窗口不要关；关掉服务就停。密码、密钥、日记内容都不会打印。
 [CmdletBinding()]
 param()
@@ -69,13 +69,13 @@ if ([int]($nodeVersion.Split('.')[0]) -lt 22) {
   exit 1
 }
 
-# 端口被占用：先确认是不是豆豆小镇自己的服务；是的话可以结束它再启动
+# 端口被占用：先确认是不是手账熊自己的服务；是的话可以结束它再启动
 $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($busy) {
   $ownerPid = $busy.OwningProcess
   $proc = Get-Process -Id $ownerPid -ErrorAction SilentlyContinue
   if (Test-DouBearProcess $ownerPid $port) {
-    Write-Host "端口 $port 上已经是豆豆小镇服务（PID $ownerPid）。" -ForegroundColor Yellow
+    Write-Host "端口 $port 上已经是手账熊服务（PID $ownerPid）。" -ForegroundColor Yellow
     $answer = Read-Host '输入 Y 结束它并重新启动；直接回车退出'
     if ($answer -match '^[Yy]$') {
       Write-Host "正在结束旧服务 PID $ownerPid…" -ForegroundColor Yellow
@@ -96,20 +96,20 @@ if ($busy) {
       exit 0
     }
   } else {
-    Write-Host "端口 $port 已经被占用，豆豆小镇没有启动。" -ForegroundColor Red
+    Write-Host "端口 $port 已经被占用，手账熊没有启动。" -ForegroundColor Red
     if ($proc) {
       Write-Host "占用 PID：$ownerPid（$($proc.ProcessName)）" -ForegroundColor Yellow
     } else {
       Write-Host "占用 PID：$ownerPid" -ForegroundColor Yellow
     }
-    Write-Host "这个不是豆豆小镇服务，脚本不会结束它。先手动关掉，或者设 DOUBEAR_WEB_PORT 换一个端口，再双击 start.bat。"
+    Write-Host "这个不是手账熊服务，脚本不会结束它。先手动关掉，或者设 DOUBEAR_WEB_PORT 换一个端口，再双击 start.bat。"
     Read-Host '按回车关闭'
     exit 1
   }
 }
 
 Write-Host ''
-Write-Host '豆豆小镇服务正在启动。这个黑窗口不要关，关掉它服务就停。' -ForegroundColor Green
+Write-Host '手账熊服务正在启动。这个黑窗口不要关，关掉它服务就停。' -ForegroundColor Green
 Write-Host ''
 Write-Host "本机        http://127.0.0.1:$port/   （管理页 /admin）" -ForegroundColor Cyan
 
@@ -146,6 +146,6 @@ if (Test-Path $stopMarker) {
   exit 0
 }
 Write-Host ''
-Write-Host '豆豆小镇服务意外停了，原因在上面几行。重新双击 start.bat 可以再启动。' -ForegroundColor Red
+Write-Host '手账熊服务意外停了，原因在上面几行。重新双击 start.bat 可以再启动。' -ForegroundColor Red
 Read-Host '按回车关闭'
 exit 0

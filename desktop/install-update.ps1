@@ -1,7 +1,7 @@
 ﻿param(
   [Parameter(Mandatory = $true)][string]$Installer,
   [string]$AppExe = '',
-  # 小窗摆出来以后写这个文件，豆豆熊看到它才退出，小熊消失和包裹出现之间不留空档。
+  # 小窗摆出来以后写这个文件，手账熊看到它才退出，小熊消失和包裹出现之间不留空档。
   [string]$Shown = '',
   # 上一次安装用了几秒；进度线按它估，装完再记下这一次的。
   [string]$Timing = '',
@@ -13,9 +13,9 @@
   [string]$AppName = 'DouBear'
 )
 
-# 安装小助手：由 WMI 在豆豆熊进程之外启动，豆豆熊退出后它还在。
+# 安装小助手：由 WMI 在手账熊进程之外启动，手账熊退出后它还在。
 # 在小熊原来的位置摆一张小纸，上面一个轻轻晃的包裹、底下一道铅笔进度线；
-# 等豆豆熊完全退出后静默安装，装完（给了 AppExe 时）把豆豆熊重新打开。没有字、不出声。
+# 等手账熊完全退出后静默安装，装完（给了 AppExe 时）把手账熊重新打开。没有字、不出声。
 $log = Join-Path $env:TEMP 'doubear-update.log'
 function Write-Log([string]$text) { try { "[$(Get-Date -Format o)] $text" | Out-File -Append -Encoding UTF8 $log } catch {} }
 function Set-Shown { if ($Shown) { try { Set-Content -LiteralPath $Shown -Value 'ok' -Encoding ASCII } catch {} } }

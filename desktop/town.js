@@ -58,7 +58,7 @@ const nodes = new Map();
 if (floatId) document.body.classList.add('floating');
 if (town) {
   document.body.classList.add('town');
-  document.title = '豆豆小镇';
+  document.title = '手账熊';
   document.getElementById('townScene').hidden = false;
   document.getElementById('openDailyReview').onclick = () => void openDailyReview();
   document.getElementById('backToToday').onclick = () => { if (state) api.view(state.today); };

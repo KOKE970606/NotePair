@@ -1,4 +1,4 @@
-// 豆豆小镇管理页：寄信、模型（网关 + 各业务模块的调用）、后台、错误记录、统计、知识库、备份、主机、密码；首次设密码、登录、退出。
+// 手账熊管理页：寄信、模型（网关 + 各业务模块的调用）、后台、错误记录、统计、知识库、备份、主机、密码；首次设密码、登录、退出。
 // 只用原生模块和 fetch，没有框架、没有打包。信封和信纸用 /assets/looseleaf/letter.js（和桌面端同一套）。
 const $ = (id) => document.getElementById(id);
 const LetterPaper = window.LetterPaper;

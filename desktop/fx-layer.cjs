@@ -77,7 +77,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     win = new BrowserWindow({
       frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
       resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
-      focusable: false, skipTaskbar: true, show: false, title: '豆豆熊 · 动画层',
+      focusable: false, skipTaskbar: true, show: false, title: '手账熊 · 动画层',
       // 这层从不拿焦点；不关后台降频的话动画会停在半路。
       webPreferences: { preload: path.join(__dirname, 'fx-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
     });
