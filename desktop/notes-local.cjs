@@ -67,7 +67,7 @@ function cleanAssetPlacement(raw = {}) {
     x: clampInt(p.x, LIMITS.x, 60), y: clampInt(p.y, LIMITS.y, 60),
     width: clampInt(p.width, [20, 2000], 240), height: clampInt(p.height, [20, 2000], 260),
     size: clampInt(p.size, [10, 500], 100), rot: clampInt(p.rot, [-360, 360], 0),
-    frame: ['sage-tape', 'daisy', 'terracotta-tape'].includes(p.frame) ? p.frame : '',
+    frame: ['sage-tape', 'daisy', 'terracotta-tape', 'yellow-tape', 'blue-tape', 'pink-tape'].includes(p.frame) ? p.frame : '',
     tapeLayout: ['top-left', 'top-right', 'sides'].includes(p.tapeLayout) ? p.tapeLayout : 'top',
     tapeCount: p.tapeCount === 2 ? 2 : 1,
     labelDate: label(p.labelDate, 40), labelText: label(p.labelText, 160),

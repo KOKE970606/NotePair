@@ -912,7 +912,7 @@ async function addIndependentPhoto(files, point) {
     try { data = await readFileBase64(file); } catch (error) { announce(error.message); continue; }
     const assetId = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
     freshPhotos.add(assetId);
-    const staged = await api.uploadImage({ assetId, noteId: null, workDate: state.today, name: file.name || 'image.png', mime: file.type, data, placement: { x: point.x, y: point.y, width: 240, height: 260, frame: 'sage-tape', labelDate: state.today } });
+    const staged = await api.uploadImage({ assetId, noteId: null, workDate: state.today, name: file.name || 'image.png', mime: file.type, data, placement: { x: point.x, y: point.y, width: 240, height: 260, ...freshPhotoLook(), labelDate: state.today } });
     if (!staged?.ok) { announce(`图片没有放进去：${staged?.error || '未知原因'}`); continue; }
     const next = await api.get();
     if (next) render(next);
@@ -1058,6 +1058,18 @@ function wrapRotation(value) {
   return ((value + 180) % 360 + 360) % 360 - 180;
 }
 
+/**
+ * 新放到画板上的相纸，样子随手一点（用户 11-26：太规整一致，不够随意、不够好玩）：
+ * 胶带五种颜色里挑一种，位置上沿 / 左上 / 右上 / 侧边挑一个，偶尔两条。纸照旧摆正，角度不随机（用户 11-26）。
+ * 只在放下那一刻挑一次，之后照旧在「相纸样式」里改；放哪就在哪，不替他挪。
+ */
+function freshPhotoLook(random = Math.random) {
+  const pick = list => list[Math.floor(random() * list.length) % list.length];
+  const frame = pick(['sage-tape', 'terracotta-tape', 'yellow-tape', 'blue-tape', 'pink-tape']);
+  const tapeLayout = pick(['top', 'top', 'top-left', 'top-right', 'sides']);
+  const tapeCount = random() < 0.25 ? 2 : 1;
+  return { frame, tapeLayout, tapeCount };
+}
 function renderPhoto(item, node) {
   const face = node.querySelector('.photo-card-face');
   const { frame, tapeLayout, tapeCount, rot, size } = item.placement;

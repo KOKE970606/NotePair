@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { COFFEE_COLOR, decodeNoteAsset, drinkLine, MILK_COLOR, NoteStore, parseNoteBody, TEA_COLOR, WATER_COLOR, waterLine } from '../src/notes.ts';
+import { COFFEE_COLOR, decodeNoteAsset, drinkLine, MILK_COLOR, NoteStore, parseNoteBody, TEA_COLOR, validNoteImage, WATER_COLOR, waterLine } from '../src/notes.ts';
 import { DouBearStore } from '../src/store.ts';
 
 const SERVICE = resolve(import.meta.dirname, '..');
@@ -138,6 +138,13 @@ test('图片只在画板上：启动时把没撕掉的贴里的图挪到画板�
     db.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('相纸胶带五种颜色（11-26）：绿、橙之外黄、蓝、粉也收；认不出的边框照旧拒绝', () => {
+  for (const frame of ['', 'daisy', 'sage-tape', 'terracotta-tape', 'yellow-tape', 'blue-tape', 'pink-tape']) {
+    assert.equal(validNoteImage({ ...image('a1b2c3d4'), frame })?.frame, frame, frame || '无边框');
+  }
+  assert.equal(validNoteImage({ ...image('a1b2c3d4'), frame: 'gold-tape' }), null);
 });
 
 test('收起要点：marks.fold 是可选的行号列表，越界、重复、不是整数都拒绝', () => {

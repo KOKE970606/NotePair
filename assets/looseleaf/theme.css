@@ -732,6 +732,10 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
   clip-path: var(--tape-ends);
 }
 [data-looseleaf="board"] .photo-card-face span.polaroid__tape--terracotta { --tape: #f2a98f; }
+/* 11-26：和贴内胶带同一套颜色（note-kinds.cjs 的 TAPE_COLORS）。 */
+[data-looseleaf="board"] .photo-card-face span.polaroid__tape--yellow { --tape: #f3cf6b; }
+[data-looseleaf="board"] .photo-card-face span.polaroid__tape--blue { --tape: #9db9dc; }
+[data-looseleaf="board"] .photo-card-face span.polaroid__tape--pink { --tape: #d7a6c9; }
 
 /* 咔：相片中心一闪。 */
 .shutter-flash {

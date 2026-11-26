@@ -78,7 +78,8 @@ const IMAGE_LIMITS = {
   x: [0, 20_000], y: [0, 20_000], width: [20, 2_000], height: [20, 2_000],
   size: [10, 500], rot: [-360, 360], tapeCount: [1, 2],
 } as const;
-const FRAMES = new Set(['', 'sage-tape', 'daisy', 'terracotta-tape']);
+// 相纸的纸边：无、雏菊、五种胶带（和贴内胶带同一套颜色；黄、蓝、粉是 11-26 加的，新放的相纸随机挑一种）。
+const FRAMES = new Set(['', 'sage-tape', 'daisy', 'terracotta-tape', 'yellow-tape', 'blue-tape', 'pink-tape']);
 const TAPE_LAYOUTS = new Set(['top', 'top-left', 'top-right', 'sides']);
 
 export type NoteImage = {
