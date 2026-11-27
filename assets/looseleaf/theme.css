@@ -872,7 +872,7 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 [data-looseleaf="board"] #backToToday:hover { transform: rotate(-2deg) translateX(3px); }
 
 /* ---- 整理卡片：替你收好的一页，不是纪要 ---- */
-[data-looseleaf="board"] #dailyReview h2 { font: 400 26px/1.2 var(--ll-ui-font); letter-spacing: .04em; }
+[data-looseleaf="board"] #dailyReview h2 { font: 400 26px/1.2 var(--ll-title-font); letter-spacing: .04em; }
 [data-looseleaf="board"] #dailyReviewBody { font-family: var(--ll-reading-font); font-size: 15.5px; }
 [data-looseleaf="board"] #dailyReviewBody .review-date { font-family: var(--ll-ui-font); color: var(--ll-pencil-text); }
 /* 一两句话的今天：直接写在纸上，下面一道蜡笔。 */
@@ -897,18 +897,16 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 [data-looseleaf="board"] #dailyReview .review-block h3 { margin: 0 0 6px; font: 400 16px var(--ll-ui-font); color: var(--ll-ink-soft); }
 [data-looseleaf="board"] .review-block ul { list-style: none; padding: 0; }
 [data-looseleaf="board"] .review-block li { position: relative; padding-left: 1.15em; margin: 3px 0; line-height: 1.55; }
-[data-looseleaf="board"] .review-block li::before {
-  content: ""; position: absolute; left: 0; top: .5em; width: .62em; height: .62em;
-  background: url("./hand-dot.svg") center / contain no-repeat;
-}
+/* 整理卡上的记号和贴里同一套（用户 11-27）：要点是粉色蜡笔短斜杠。 */
+[data-looseleaf="board"] .review-block li::before { content: ""; position: absolute; left: .25em; top: .42em; width: .32em; height: .88em; border-radius: .2em; background: var(--ll-bubblegum); transform: rotate(9deg); left: .1em; }
 /* 主题：标题写在一小段胶带上。 */
 [data-looseleaf="board"] .review-topics { gap: 14px 12px; margin-bottom: 14px; }
 [data-looseleaf="board"] .review-topics section,
 [data-looseleaf="board"] .review-topics section:nth-child(even) { padding: 4px 2px; background: none; border-radius: 0; }
 [data-looseleaf="board"] #dailyReview .review-topics h4 {
   --tape: #9db9dc; width: fit-content; margin: 0 0 6px -4px; padding: 4px 16px 4px 10px;
-  font: 400 15px var(--ll-ui-font); letter-spacing: .05em;
-  color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  font: 400 15px var(--ll-title-font); letter-spacing: .05em;
+  color: color-mix(in srgb, var(--tape) 30%, #241c16); -webkit-text-stroke: .3px currentColor;
   background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
   clip-path: var(--tape-ends); transform: rotate(-1.2deg);
 }
@@ -921,13 +919,13 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 [data-looseleaf="board"] #dailyReview .review-more h4 { margin: 12px 0 6px; font: 400 16px var(--ll-ui-font); }
 [data-looseleaf="board"] .review-flow { list-style: none; padding-left: 0; counter-reset: step; gap: 4px; }
 [data-looseleaf="board"] .review-flow li { counter-increment: step; position: relative; padding: 3px 4px 3px 2em; background: none; border-radius: 0; }
-[data-looseleaf="board"] .review-flow li::before { content: counter(step) "."; position: absolute; left: .3em; color: var(--ll-ink-you); font-family: var(--ll-ui-font); transform: rotate(-5deg); }
+[data-looseleaf="board"] .review-flow li::before { content: counter(step) "."; position: absolute; left: .1em; min-width: 1.15em; text-align: center; color: #2f7fc0; font-family: var(--ll-title-font); transform: rotate(-5deg); background: radial-gradient(circle at 46% 58%, rgb(245 154 47 / .3) 0 .5em, transparent .52em); }
 [data-looseleaf="board"] .review-table :is(th, td) { border: 0; border-bottom: 1.2px dashed rgb(var(--ll-shade) / .3); }
 [data-looseleaf="board"] .review-table th { background: none; font: 400 14px var(--ll-ui-font); color: var(--ll-ink-soft); }
 /* 主题词：一枚枚小胶带，只是字，点了不做什么。 */
 [data-looseleaf="board"] #dailyReview .review-tags span {
-  --tape: #f3cf6b; padding: 4px 13px 4px 9px; border-radius: 0; font: 13px var(--ll-ui-font); letter-spacing: .04em;
-  color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  --tape: #f3cf6b; padding: 4px 13px 4px 9px; border-radius: 0; font: 13px var(--ll-title-font); letter-spacing: .04em;
+  color: color-mix(in srgb, var(--tape) 30%, #241c16);
   background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
   clip-path: var(--tape-ends);
 }
@@ -944,27 +942,26 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 [data-looseleaf="board"] #dailyReview .review-open h3 { margin: 0 0 4px; font: 400 15px var(--ll-ui-font); color: var(--ll-ink-soft); }
 [data-looseleaf="board"] :is(.review-open, .review-minutes) ul { list-style: none; margin: 0; padding: 0; }
 [data-looseleaf="board"] :is(.review-open, .review-minutes) li { position: relative; margin: 5px 0; padding-left: 1.55em; line-height: 1.55; }
-[data-looseleaf="board"] :is(.review-open, .review-minutes) li::before {
-  content: ""; position: absolute; left: .1em; top: .3em; width: 1em; height: 1em;
-  background: url("./hand-dot.svg") center / 58% no-repeat;
-}
+/* 记事实的条目（饮食、相纸……）：蓝色蜡笔圆点。 */
+[data-looseleaf="board"] :is(.review-open, .review-minutes) li::before { content: ""; position: absolute; left: .3em; top: .62em; width: .46em; height: .46em; border-radius: 50%; background: var(--ll-sky); }
 [data-looseleaf="board"] .review-open small { margin-left: .6em; font: 12px var(--ll-ui-font); color: var(--ll-pencil-text); white-space: nowrap; }
 /* 各条前面的小记号，和贴里同一套：铅笔框、红勾、墨点、圈。 */
-[data-looseleaf="board"] li.is-todo::before { background: url("./checkbox.svg") center / contain no-repeat; }
+[data-looseleaf="board"] li.is-todo::before { left: .1em; top: .3em; width: 1em; height: 1em; border-radius: 0; transform: none; background: url("./checkbox.svg") center / contain no-repeat; }
 [data-looseleaf="board"] li.is-done { color: var(--ll-pencil-text); }
-[data-looseleaf="board"] li.is-done::before { background: url("./checkbox-checked.svg") center / contain no-repeat; }
+[data-looseleaf="board"] li.is-done::before { left: .1em; top: .3em; width: 1em; height: 1em; border-radius: 0; transform: none; background: url("./checkbox-checked.svg") center / contain no-repeat; }
 [data-looseleaf="board"] li.is-decision::before {
-  content: "→"; top: 0; width: auto; height: auto; background: none;
-  font: 600 15px/1.55 var(--ll-ui-font); color: var(--ll-tomato); transform: rotate(-4deg);
+  content: "→"; left: .1em; top: 0; width: auto; height: auto; border-radius: 0; background: none;
+  font: 400 16px/1.55 var(--ll-title-font); color: var(--ll-tomato); transform: rotate(-4deg);
 }
-[data-looseleaf="board"] li.is-memo::before { background: url("./hand-ring.svg") center / 70% no-repeat; }
+/* 要点（原来是空心圈）：粉色蜡笔短斜杠，和贴里第一层要点一样。 */
+[data-looseleaf="board"] li.is-memo::before { content: ""; position: absolute; left: .25em; top: .42em; width: .32em; height: .88em; border-radius: .2em; background: var(--ll-bubblegum); transform: rotate(9deg); }
 [data-looseleaf="board"] .review-minutes { margin-bottom: 10px; }
 [data-looseleaf="board"] .review-minutes section { margin: 0 0 20px; }
 [data-looseleaf="board"] #dailyReview .review-minutes h4 { margin: 0 0 7px -4px; font: inherit; }
 [data-looseleaf="board"] #dailyReview .review-minutes h4 span {
   --tape: #9db9dc; display: inline-block; padding: 4px 16px 4px 10px; border: 0; border-radius: 0;
-  font: 400 15px var(--ll-ui-font); letter-spacing: .05em;
-  color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  font: 400 15px var(--ll-title-font); letter-spacing: .05em;
+  color: color-mix(in srgb, var(--tape) 30%, #241c16); -webkit-text-stroke: .3px currentColor;
   background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
   clip-path: var(--tape-ends); transform: rotate(-1.2deg);
 }
@@ -978,7 +975,7 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
   padding: 2px 10px; border: 1.2px dashed rgb(var(--ll-shade) / .38); border-radius: var(--ll-pen-corners);
   font: 14px/1.5 var(--ll-ui-font); color: var(--ll-ink-soft); background: color-mix(in srgb, #fff 40%, transparent);
 }
-[data-looseleaf="board"] .review-chain li:not(:last-child)::after { content: "→"; margin: 0 7px; font: 600 15px var(--ll-ui-font); color: var(--ll-tomato); }
+[data-looseleaf="board"] .review-chain li:not(:last-child)::after { content: "→"; margin: 0 7px; font: 400 16px var(--ll-title-font); color: var(--ll-tomato); }
 
 /* ---- 小项 ---- */
 /* 占位已有铅笔轮廓和胶带，不再写「在桌面」。 */
