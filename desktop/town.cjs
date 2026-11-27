@@ -1,6 +1,7 @@
 // 小镇窗口、桌面贴窗口与拖拽。内容与摆放都走正式记录（backend）；这里负责窗口、手势和回收。
 const crypto = require('node:crypto');
 const path = require('node:path');
+const fs = require('node:fs/promises');
 const { readFeel } = require('./fx-layer.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
 
@@ -26,7 +27,18 @@ function fitPosition(point, size, area) {
   };
 }
 
-function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null, clipboard = null }) {
+/**
+ * 「洗一张出来」存下的原图叫什么：用当初放进来时的名字；粘贴进来的没有名字（浏览器给的是 image.png），
+ * 就叫「手账熊-那天日期」。扩展名跟着图的真实格式；去掉 Windows 文件名里不许有的字。
+ */
+function originalFileName(name, day, mime) {
+  const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[mime] || 'png';
+  const clean = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim();
+  const stem = clean && clean.toLowerCase() !== 'image.png' ? clean.replace(/\.[^.]*$/, '').trim() : '';
+  return `${stem || `手账熊-${day || '相纸'}`}.${ext}`;
+}
+
+function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = fs.writeFile }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
@@ -752,8 +764,26 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     if (!ownWindow(event)) return '';
     return store.assetUrl(String(id || ''));
   });
+  // 原图框里的「洗一张出来」：系统另存为，存的是原文件的字节，不压缩、不转格式。
+  // 默认放「下载」，存过一次后记住那个文件夹（只记在这次运行里，不加存储）。取消返回 canceled。
+  let developDir = '';
+  ipcMain.handle('town:save-image', async (event, id) => {
+    const win = ownWindow(event);
+    if (win !== board || !dialog) return { ok: false };
+    const item = snapshot().items.find(row => row.kind === 'photo' && row.id === String(id || ''));
+    if (!item) return { ok: false };
+    const url = await store.assetUrl(item.id);
+    const head = /^data:([^;,]+)?(;base64)?,/.exec(url || '');
+    if (!head?.[2]) return { ok: false };
+    const name = originalFileName(item.name, item.day, head[1]);
+    const choice = await dialog.showSaveDialog(win, { title: '洗一张出来', defaultPath: path.join(developDir || downloads || '', name) });
+    if (choice.canceled || !choice.filePath) return { ok: true, canceled: true };
+    try { await writeFile(choice.filePath, Buffer.from(url.slice(head[0].length), 'base64')); } catch { return { ok: false }; }
+    developDir = path.dirname(choice.filePath);
+    return { ok: true };
+  });
 
   return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible() && !closing, getBoard: () => board, flush };
 }
 
-module.exports = { createTown, fitPosition, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };
+module.exports = { createTown, fitPosition, originalFileName, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };

@@ -1,7 +1,7 @@
 // 手账熊桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏小镇窗口。
 // 关掉小镇只是隐藏；退出程序才一起关掉桌宠、小镇和桌面贴，主机上的服务不受影响。
 // 主机网页窗口（workWin）只在登录时出现。
-const { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, nativeImage, powerMonitor, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage, powerMonitor, screen, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
@@ -515,6 +515,8 @@ app.whenReady().then(async () => {
     backend,
     letterReads: createLetterReads(path.join(app.getPath('userData'), 'letters-read.json')),
     clipboard,
+    dialog,
+    downloads: app.getPath('downloads'),
   });
   createPet();
   createTray();

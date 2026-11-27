@@ -53,6 +53,8 @@ contextBridge.exposeInMainWorld('doubearTown', {
   // 图片经主进程上传，成功后拿回正式引用与原图数据；页面不接触主机地址。
   uploadImage: data => ipcRenderer.invoke('town:upload-image', data),
   readImage: id => ipcRenderer.invoke('town:read-image', id),
+  // 原图框里的「洗一张出来」：主进程弹另存为、写文件。
+  saveImage: id => ipcRenderer.invoke('town:save-image', id),
   onState: fn => ipcRenderer.on('town:state', (_event, data) => fn(data)),
   onFocus: fn => ipcRenderer.on('town:focus', (_event, id) => fn(id)),
   onNotice: fn => ipcRenderer.on('town:notice', (_event, message) => fn(message)),

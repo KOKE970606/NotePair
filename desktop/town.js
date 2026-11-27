@@ -1040,12 +1040,23 @@ function createNode(item) {
   return node;
 }
 
+let originalId = null;
 async function showOriginal(id) {
   const src = state.items.find(item => item.id === id)?.src || await api.readImage(id);
   if (!src) { announce('原图暂时无法打开'); return; }
   const dialog = document.getElementById('originalPhoto');
   dialog.querySelector('img').src = src;
+  dialog.querySelector('.develop-slip').hidden = true;
+  originalId = id;
   if (!dialog.open) dialog.showModal();
+}
+/** 「洗一张出来」：存原图到电脑。存好、取消都不说话；没存上才出一张小纸条。 */
+async function developOriginal() {
+  const slip = document.querySelector('#originalPhoto .develop-slip');
+  slip.hidden = true;
+  if (!originalId) return;
+  const result = await api.saveImage(originalId).catch(() => null);
+  if (!result?.ok) slip.hidden = false;
 }
 
 function showPhotoSettings(id) {

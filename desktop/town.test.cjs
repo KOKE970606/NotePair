@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTown, fitPosition, COLORS, WATER_COLOR } = require('./town.cjs');
+const { createTown, fitPosition, originalFileName, COLORS, WATER_COLOR } = require('./town.cjs');
 
 /** 内存里的正式记录：只实现窗口层会调用的那几样。 */
 function fakeStore({ today = '2026-11-09', addResult } = {}) {
@@ -52,7 +52,7 @@ function fakeFx() {
 }
 const tickLater = () => new Promise(resolve => setTimeout(resolve, 5));
 
-function setup(t, { store = fakeStore(), fx = fakeFx(), pet = null } = {}) {
+function setup(t, { store = fakeStore(), fx = fakeFx(), pet = null, extra = {} } = {}) {
   const windows = [];
   class Window extends EventEmitter {
     constructor(options) {
@@ -79,7 +79,7 @@ function setup(t, { store = fakeStore(), fx = fakeFx(), pet = null } = {}) {
   let cursor = { x: 500, y: 200 };
   const controller = createTown({ BrowserWindow: Window, ipcMain: ipc,
     screen: { getPrimaryDisplay: () => ({ workArea: area }), getDisplayNearestPoint: () => ({ workArea: area }), getDisplayMatching: () => ({ workArea: area }), getCursorScreenPoint: () => cursor },
-    onExit: () => {}, backend: store, fx, pet, clipboard: { writeText: text => copied.push(text) },
+    onExit: () => {}, backend: store, fx, pet, clipboard: { writeText: text => copied.push(text) }, ...extra,
   });
   const event = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
   const get = win => handlers.get('town:get')(event(win));
@@ -504,4 +504,42 @@ test('图片只在画板上：只收小镇窗口放到画板的图，指名放�
   assert.equal(uploads.length, 1);
   assert.equal(h.handlers.has('town:release-photo'), false);
   assert.equal(h.handlers.has('town:adopt-photo'), false);
+});
+
+test('洗出来的原图叫什么（11-27）：用当初的名字、扩展名跟着真实格式；粘贴进来的叫「手账熊-那天」', () => {
+  assert.equal(originalFileName('海边.JPG', '2026-11-27', 'image/jpeg'), '海边.jpg');
+  assert.equal(originalFileName('猫猫.png', '2026-11-27', 'image/webp'), '猫猫.webp');
+  assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), '手账熊-2026-11-27.png');
+  assert.equal(originalFileName('', '2026-11-20', 'image/gif'), '手账熊-2026-11-20.gif');
+  assert.equal(originalFileName('a/b:c?.png', '2026-11-27', 'image/png'), 'abc.png', '去掉文件名里不许有的字');
+});
+
+test('洗一张出来（11-27）：小镇窗口里弹另存为，写原图字节；取消不写；默认在下载，之后记住上次的文件夹', async t => {
+  const store = fakeStore();
+  const bytes = Buffer.from('原图的字节');
+  store.items.push({ id: 'photo-1', kind: 'photo', name: '海边.jpg', day: store.state.today, x: 0, y: 0, width: 240, height: 260 });
+  store.assetUrl = async id => (id === 'photo-1' ? `data:image/jpeg;base64,${bytes.toString('base64')}` : '');
+  const asked = []; const written = []; let answer = { canceled: false, filePath: path.join('D:', '相册', '海边.jpg') };
+  const dialog = { showSaveDialog: async (win, options) => { asked.push({ win, options }); return answer; } };
+  const h = setup(t, { store, extra: { dialog, downloads: path.join('C:', '下载'), writeFile: async (file, data) => { written.push([file, data]); } } });
+  h.controller.show();
+  const save = (win, id) => h.handlers.get('town:save-image')(h.event(win), id);
+
+  assert.deepEqual(await save(h.windows[0], 'photo-1'), { ok: true });
+  assert.equal(asked[0].win, h.windows[0]);
+  assert.equal(asked[0].options.defaultPath, path.join('C:', '下载', '海边.jpg'));
+  assert.equal(written[0][0], answer.filePath);
+  assert.ok(Buffer.from(written[0][1]).equals(bytes), '写的是原图字节');
+
+  answer = { canceled: true };
+  assert.deepEqual(await save(h.windows[0], 'photo-1'), { ok: true, canceled: true });
+  assert.equal(asked[1].options.defaultPath, path.join('D:', '相册', '海边.jpg'), '记住上次的文件夹');
+  assert.equal(written.length, 1, '取消不写');
+
+  assert.deepEqual(await save(h.windows[0], 'nope'), { ok: false }, '认不出的图不弹');
+  answer = { canceled: false, filePath: path.join('D:', '相册', 'x.jpg') };
+  h.controller.show();
+  const writeFailing = setup(t, { store, extra: { dialog, downloads: '', writeFile: async () => { throw new Error('满了'); } } });
+  writeFailing.controller.show();
+  assert.deepEqual(await writeFailing.handlers.get('town:save-image')(writeFailing.event(writeFailing.windows[0]), 'photo-1'), { ok: false }, '没写上就回不成');
 });

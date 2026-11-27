@@ -73,6 +73,7 @@ function createStickyNotesAdapter({ notes }) {
         id: asset.assetId,
         kind: 'photo',
         assetId: asset.assetId,
+        name: asset.name || '',
         day: asset.workDate,
         color: COLORS[0],
         x: asset.placement.x,

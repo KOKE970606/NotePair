@@ -1033,6 +1033,24 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 }
 @media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] #dailyReview .review-ask { transition: none; } }
 
+/* ---- 原图框：「洗一张出来」，和「帮我理一理」同一种胶带，斜贴在照片右下角 ---- */
+[data-looseleaf="board"] #originalPhoto .develop { position: relative; z-index: 1; display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; align-items: center; gap: 6px 10px; margin: -16px 6px 0 0; }
+[data-looseleaf="board"] #originalPhoto .develop-tape {
+  --tape: #f3cf6b; display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; padding: 7px 20px 7px 15px; white-space: nowrap; border: 0; border-radius: 0; cursor: pointer;
+  font: 16px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .06em; color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 88%, transparent);
+  clip-path: var(--tape-ends); transform: rotate(-3deg); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
+}
+[data-looseleaf="board"] #originalPhoto .develop-tape svg { width: 13px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+[data-looseleaf="board"] #originalPhoto .develop-tape:hover { transform: translateY(-2px) rotate(-5deg); }
+[data-looseleaf="board"] #originalPhoto .develop-tape:hover svg { transform: translateY(2px); }
+[data-looseleaf="board"] #originalPhoto .develop-slip {
+  margin: 0; padding: 4px 12px; font: 13.5px var(--ll-ui-font); color: var(--ll-ink-soft); white-space: nowrap;
+  background: var(--ll-paper-shade); border-radius: 2px 3px 4px 2px; box-shadow: var(--ll-note-rest-shadow); transform: rotate(1deg);
+}
+[data-looseleaf="board"] #originalPhoto .develop-slip[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] #originalPhoto .develop-tape { transition: none; } }
+
 /* ---- 文具：只点没拖时，俏皮地提醒要拖出来 ---- */
 .kit-hint {
   position: fixed; z-index: 130; pointer-events: none; white-space: nowrap;
