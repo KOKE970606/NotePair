@@ -8,6 +8,14 @@ let down = null;
 let moved = false;
 let selected = false;
 let noteDown = null;
+// 单击后先等一下再冒小纸（用户 11-27：第一下就冒出来的小纸正好盖在肚子上，双击的第二下常点到纸上，
+// 窗口没开没关，手一抖还被当成拽便利贴）。等的这段里又按下去，就是双击，小纸不出来。
+const SELECT_WAIT_MS = 320;
+// 第一下松手后这么久之内按到小纸上，也算双击的第二下，不拽便利贴（Windows 默认双击间隔 500ms）。
+const DOUBLE_MS = 500;
+let selectTimer = 0;
+let lastTapAt = 0;
+function cancelPendingSelect() { clearTimeout(selectTimer); selectTimer = 0; }
 // 手感参数来自 feel.json；每次选中时重新取，改完不用重启。
 let feel = { pull: { popDistance: 72 }, bear: { lean: 7, stretch: 0.07, popMs: 520, gulpMs: 460, gulpSquash: 0.14 } };
 
@@ -643,7 +651,10 @@ function pullEnd() {
 pet.addEventListener('pointerdown', event => {
   idleReset();
   if (event.button !== 0) return;
-  down = { x: event.screenX, y: event.screenY };
+  // 等着冒小纸时又按下去：这是双击的第二下，不选中、不冒纸。
+  const second = !!selectTimer;
+  cancelPendingSelect();
+  down = { x: event.screenX, y: event.screenY, second };
   moved = false;
   try { pet.setPointerCapture(event.pointerId); } catch { /* 已捕获 */ }
 });
@@ -653,41 +664,53 @@ pet.addEventListener('pointermove', event => {
   if (Math.hypot(event.screenX - down.x, event.screenY - down.y) < 6) return;
   moved = true;
   setSelected(false);
+  // 拖着走：鼠标换成攥紧的手，松手换回来。
+  document.body.classList.add('is-moving');
   window.doubear?.dragStart();
   leanStart(event);
 });
 function finish(cancelled = false) {
   if (!down) return;
+  const { second } = down;
   down = null;
+  document.body.classList.remove('is-moving');
   if (moved) {
     // 拖得飞快时松手就甩出去（cancelled 是被系统打断的，不甩）。
     const fling = cancelled ? (leanEnd(), null) : leanRelease();
     window.doubear?.dragEnd(fling);
     setSelected(false);
-  } else if (!cancelled) setSelected(!selected);
+  } else if (!cancelled && !second) {
+    lastTapAt = performance.now();
+    selectTimer = setTimeout(() => { selectTimer = 0; setSelected(!selected); }, SELECT_WAIT_MS);
+  }
 }
 window.addEventListener('pointerup', () => finish());
 window.addEventListener('pointercancel', () => finish(true));
 pet.addEventListener('lostpointercapture', () => finish(true));
-pet.addEventListener('dblclick', event => {
+// 双击听在整页上：第二下落在小纸上也算（小纸和小熊是兄弟节点，冒不到小熊身上）。包裹自己管自己。
+document.addEventListener('dblclick', event => {
+  if (event.target.closest?.('.parcel')) return;
   event.preventDefault();
+  cancelPendingSelect();
   if (moved) { moved = false; return; }
   // 转身还是接住，看主进程是开窗还是关窗（pet:react 'board'）。
   setSelected(false); window.doubear?.toggle();
 });
-pet.addEventListener('contextmenu', event => { event.preventDefault(); setSelected(false); window.doubear?.menu(); });
+pet.addEventListener('contextmenu', event => { event.preventDefault(); cancelPendingSelect(); setSelected(false); window.doubear?.menu(); });
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape') setSelected(false);
   if (selected && event.key === 'Enter' && !event.repeat) {
     pullStart(); pullEnd();
   }
 });
-window.addEventListener('blur', () => { if (!down && !noteDown) setSelected(false); });
+window.addEventListener('blur', () => { cancelPendingSelect(); if (!down && !noteDown) setSelected(false); });
 
 newNote.addEventListener('pointerdown', event => {
   idleReset();
   if (event.button !== 0) return;
   event.preventDefault(); event.stopPropagation();
+  // 双击慢了一点、小纸已经冒出来时，第二下落在纸上：不拽，交给双击。
+  if (performance.now() - lastTapAt < DOUBLE_MS) return;
   noteDown = { x: event.screenX, y: event.screenY, started: false, popped: false };
   newNote.setPointerCapture(event.pointerId);
 });

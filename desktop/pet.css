@@ -148,6 +148,9 @@ body.is-turned .note-cue { visibility: hidden; }
 /* 桌面贴拖到身上时，先做出要接的样子。 */
 .pet.is-expecting { transform: scale(1.07); }
 
+/* 拖着小熊走时是攥紧的手，松手换回点一下的手指（用户 11-27）。 */
+body.is-moving, body.is-moving * { cursor: grabbing !important; }
+
 /* 小纸从熊肚子上的粉口袋里探出来，下沿插在袋口里；画在桌宠窗口内，不另开窗口。
    位置按 assets/pet.png 量的：口袋横向居中在 49.6%，袋口在 62.5vw；纸顶不碰下巴（约 50vw）。换图要重量。 */
 body[data-looseleaf="pet"] .note-cue {
