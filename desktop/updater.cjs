@@ -1,6 +1,7 @@
 // 桌面更新：向主机要已签名的安装包，校验序号、大小、哈希和签名后才交给外部安装程序。
-// 没有弹窗：下载时小熊身边一个包裹、底下一道铅笔进度线；下好了等用户点开包裹才装，不点就在退出时顺手装。
-// 保存没完成时不动。
+// 没有弹窗：下载时小熊身边一个包裹、底下一道铅笔进度线；下好了可以点开包裹马上装，
+// 不点的话：离开键盘鼠标一会儿就自己装上、重新打开（见 update-when.cjs），退出时也顺手装。
+// 旧版配不上主机（清单里的 forceUpdateBelow）时下好就装。保存没完成时不动；装不上就照旧能用，过一会儿再试。
 const { app, ipcMain, net } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -8,6 +9,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile, spawnSync } = require('node:child_process');
 const { writeTextSync } = require('./atomic-file.cjs');
+const { autoWaitSeconds, retryAfterMs } = require('./update-when.cjs');
 
 function cmpVersion(a, b) {
   const pa = String(a).split('.').map((n) => Number(n) || 0);
@@ -90,6 +92,11 @@ function createUpdater(opts) {
   const onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : () => {};
   // 安装小助手的小窗放在小熊原来的位置；拿不到就放屏幕右下角。
   const petBounds = typeof opts.petBounds === 'function' ? opts.petBounds : () => null;
+  // 自动装：多久没碰键盘鼠标（秒）；小镇、知识库是不是在最前面。
+  const idleSeconds = typeof opts.idleSeconds === 'function' ? opts.idleSeconds : () => 0;
+  const inFront = typeof opts.inFront === 'function' ? opts.inFront : () => false;
+  let startedAt = Date.now();
+  let autoAfter = 0;
   let state = readJson(stateFile, { sequence: 0, pendingVersion: '', pendingSequence: 0 });
   let busy = false;
   let started = false;
@@ -144,7 +151,10 @@ function createUpdater(opts) {
       if (!Number.isFinite(Number(m.sequence)) || Number(m.sequence) < 1) return null;
       if (!Number.isFinite(Number(m.size)) || Number(m.size) <= 0) return null;
       if (!/^[a-f0-9]{64}$/i.test(String(m.sha256 || ''))) return null;
+      // 低于这个版本的旧版配不上主机了，要马上换（发布时写在 desktop/package.json 的 forceUpdateBelow）。
+      const below = String(m.forceUpdateBelow || '');
       return {
+        forceUpdateBelow: /^\d+\.\d+\.\d+$/.test(below) ? below : '',
         version,
         sequence: Number(m.sequence),
         file,
@@ -296,8 +306,9 @@ function createUpdater(opts) {
       const file = await download(manifest);
       if (!file) { setStatus(readyStatus()); return; }
       // 下好了不再自己退出：小熊身边出现包裹，等用户点开；不点就等退出时顺手装。
-      ready = { file, manifest };
+      ready = { file, manifest, forced: !!manifest.forceUpdateBelow && cmpVersion(app.getVersion(), manifest.forceUpdateBelow) < 0 };
       setStatus(readyStatus());
+      tryAutoInstall();
     } catch {
       setStatus(readyStatus()); // 失败就留在当前版本
     } finally {
@@ -332,6 +343,17 @@ function createUpdater(opts) {
     }
   }
 
+  /** 下好了、你又离开了一会儿（或旧版配不上主机），就自己装；没装成照旧能用，隔一会儿再试。 */
+  function tryAutoInstall() {
+    if (!ready || installing || Date.now() < autoAfter) return;
+    const wait = autoWaitSeconds({ forced: ready.forced, sinceStartMs: Date.now() - startedAt, front: !!inFront() });
+    let idle = 0;
+    try { idle = Number(idleSeconds()) || 0; } catch { return; }
+    if (idle < wait) return;
+    const forced = ready.forced;
+    void install().then((ok) => { if (!ok) autoAfter = Date.now() + retryAfterMs(forced); });
+  }
+
   /** 退出手账熊时顺手装上（已经保存完才会调到这里）；装完不重新打开。 */
   async function installOnQuit() {
     if (!ready || installing) return;
@@ -342,8 +364,10 @@ function createUpdater(opts) {
   function start() {
     if (started) return;
     started = true;
+    startedAt = Date.now();
     settle();
     setTimeout(() => void checkNow(), 5000);
+    setInterval(tryAutoInstall, 15_000);
     setInterval(() => void checkNow(), 10 * 60 * 1000);
     // 断线恢复：网络从断开变回在线时再查一次
     let wasOnline = net.isOnline();

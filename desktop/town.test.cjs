@@ -392,6 +392,7 @@ test('小镇、知识库在前面时桌面贴让一让（11-26）：拿着焦点
   const floating = await pullNote(h);
   board.focused = true; board.emit('focus');
   assert.equal(floating.onTop, false, '小镇拿着焦点：桌面贴让到下面');
+  assert.equal(h.controller.isFront(), true, '更新器也问得到：小镇在最前面');
   board.focused = false; board.emit('blur');
   await tickLater();
   assert.equal(floating.onTop, true, '焦点离开：桌面贴回到置顶');
@@ -407,6 +408,7 @@ test('小镇、知识库在前面时桌面贴让一让（11-26）：拿着焦点
   board.focused = false; board.emit('blur'); board.visible = false; board.emit('hide');
   await tickLater();
   assert.equal(floating.onTop, true, '小镇收起：桌面贴回到置顶');
+  assert.equal(h.controller.isFront(), false);
 });
 
 test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知识库那一组；原文翻回小镇；小熊头收回；退出登录跟着收', async t => {

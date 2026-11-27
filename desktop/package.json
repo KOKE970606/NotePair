@@ -3,6 +3,7 @@
   "version": "0.4.2",
   "private": true,
   "description": "手账熊桌面程序：先起桌宠，双击打开工作区窗口",
+  "forceUpdateBelow": "",
   "main": "main.cjs",
   "author": "DouBear",
   "scripts": {
@@ -26,6 +27,7 @@
       "workspace-preload.cjs",
       "workspace-window.cjs",
       "updater.cjs",
+      "update-when.cjs",
       "pet.html",
       "pet.css",
       "pet.js",

@@ -250,8 +250,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
    * 两扇窗口有一扇拿着焦点：桌面贴都不再置顶，点到的窗口就能盖在它们上面；焦点一离开（点了贴、别的程序、桌面），
    * 桌面贴回到置顶。不挪、不折、不藏，只换上下。失焦后等一拍再看，免得从小镇点到知识库时贴闪一下。
    */
+  function frontFocused() {
+    return [board, kbWin].some(w => w && !w.isDestroyed() && w.isVisible() && w.isFocused?.());
+  }
   function layerFloats() {
-    const front = [board, kbWin].some(w => w && !w.isDestroyed() && w.isVisible() && w.isFocused?.());
+    const front = frontFocused();
     for (const win of floats.values()) if (!win.isDestroyed()) win.setAlwaysOnTop?.(!front);
   }
   function watchFront(win) {
@@ -783,7 +786,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     return { ok: true };
   });
 
-  return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible() && !closing, getBoard: () => board, flush };
+  // isFront：小镇或知识库拿着焦点（更新器据此多等一会儿再自动装）。
+  return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible() && !closing, isFront: frontFocused, getBoard: () => board, flush };
 }
 
 module.exports = { createTown, fitPosition, originalFileName, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };

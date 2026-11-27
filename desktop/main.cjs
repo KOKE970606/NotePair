@@ -545,6 +545,9 @@ app.whenReady().then(async () => {
     // 包裹与进度：小熊身边、小镇顶栏各一份。
     onStatus: sendUpdateStatus,
     petBounds: bearBounds,
+    // 自动装：多久没碰键盘鼠标；小镇、知识库在最前面时多等等（可能正在看）。
+    idleSeconds: () => powerMonitor.getSystemIdleTime(),
+    inFront: () => town.isFront(),
   });
   updater?.start();
 });

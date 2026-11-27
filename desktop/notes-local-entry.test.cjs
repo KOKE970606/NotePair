@@ -111,10 +111,12 @@ test('退出与自动更新都等正式窗口把内容可靠落盘', () => {
   assert.match(MAIN, /quitForUpdate: quitApp/);
 });
 
-test('新版下好了不自己退出：点开包裹才装，不点就在退出时装', () => {
+test('新版下好了：点开包裹马上装；离开一会儿自己装（11-27）；不点就在退出时装', () => {
   const check = UPDATER.match(/async function checkNow\(\) \{[\s\S]*?\n  \}\n/)[0];
-  assert.doesNotMatch(check, /launchInstaller|quitForUpdate/, '下载完不能直接装');
-  assert.match(check, /ready = \{ file, manifest \};\s*setStatus\(readyStatus\(\)\)/);
+  assert.doesNotMatch(check, /launchInstaller|quitForUpdate/, '下载完不能绕过保存直接装');
+  assert.match(check, /ready = \{ file, manifest, forced: [^\n]+\n\s*setStatus\(readyStatus\(\)\);\s*tryAutoInstall\(\)/);
+  const auto = UPDATER.match(/function tryAutoInstall\(\) \{[\s\S]*?\n  \}\n/)[0];
+  assert.match(auto, /idle < wait\) return;[\s\S]*install\(\)/, '自动装也走 install：先保存好再装');
   const install = UPDATER.match(/async function install\(\) \{[\s\S]*?\n  \}\n/)[0];
   assert.match(install, /await askReady\(\)[\s\S]*launchInstaller\(ready\.file, true\)[\s\S]*quitForUpdate\(\)/, '点开后先保存好、小窗摆出来，再退出');
   assert.match(UPDATER, /async function installOnQuit\(\) \{[\s\S]{0,200}launchInstaller\(ready\.file, false\)/, '退出时装，装完不重新打开');

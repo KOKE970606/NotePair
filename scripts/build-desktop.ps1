@@ -244,6 +244,10 @@ try {
     sha256 = $hash
     builtAt = (Get-Date).ToString('o')
   }
+  # 旧版配不上主机时：desktop/package.json 的 forceUpdateBelow 写上版本号，低于它的桌面下好新版就马上装（用户 11-27）。
+  # 平时留空，各台电脑等你离开键盘鼠标一会儿再自己装。
+  $floor = [string]$pkg.forceUpdateBelow
+  if ($floor -match '^\d+\.\d+\.\d+$') { $manifest.forceUpdateBelow = $floor }
   Write-Utf8NoBom (Join-Path $feedDir 'latest.json') ($manifest | ConvertTo-Json)
 
   # latest.json 用同一把私钥签；客户端先验清单再下载
