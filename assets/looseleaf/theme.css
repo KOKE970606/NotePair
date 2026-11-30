@@ -774,6 +774,8 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 /* ---- 月历本 ---- */
 #kitCalendar svg { display: block; width: 44px; height: 40px; }
 #kitCalendar .kit-day { font: 400 15px var(--ll-ui-font); fill: var(--ll-ink); }
+/* 在看过去的一天：台历上的数字和左上角的大日期一样是铅笔灰。 */
+body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 .kit-ghost--book { width: 220px; height: 170px; border-radius: var(--ll-pen-corners); background: var(--ll-paper-grain), var(--ll-slip); box-shadow: var(--ll-paper-shadow); border-top: 22px solid #e8483a; }
 #bookVeil { position: fixed; inset: 0; z-index: 140; background: rgb(var(--ll-shade) / .12); }
 #bookVeil[hidden], #monthBook[hidden] { display: none; }

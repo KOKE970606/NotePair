@@ -189,6 +189,13 @@ test('月历（11-30）：760 宽居中；标题只说一遍月份；手画格�
   assert.deepEqual([1, 2, 3, 5, 6, 8, 9, 11, 12].map(seasonOf), ['winter', 'winter', 'spring', 'spring', 'summer', 'summer', 'autumn', 'autumn', 'winter']);
 });
 
+test('文具里的台历（11-30）：数字跟着画板正在看的那天；过去的一天是铅笔灰', () => {
+  const kit = fs.readFileSync(path.join(__dirname, 'town-kit.js'), 'utf8');
+  assert.match(kit, /kitDay\.textContent = String\(Number\(\(next\.viewDate \|\| next\.today \|\| ''\)\.slice\(8, 10\)\) \|\| ''\)/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'theme.css'), 'utf8');
+  assert.match(css, /body\.is-history #kitCalendar \.kit-day \{ fill: var\(--ll-pencil\); \}/);
+});
+
 test('新抽出的空贴（11-30）：光标在第一行开头，第一行淡淡一句水印，打字就没了', () => {
   const js = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
   assert.match(js, /if \(line && isBlankDraft\(editor\)\) \{\n\s*if \(!line\.firstChild \|\| !line\.textContent\) line\.replaceChildren\(document\.createElement\('br'\)\);\n\s*getSelection\(\)\?\.collapse\(line, 0\);/);
