@@ -1,6 +1,7 @@
 // 纸页书写：勾选、标题、画重点（原马克笔）、回车 / 退格 / 删除、右键菜单、正文序列化。
 // 勾选和标题写成正文前缀（☐ / ☑ / ❖），马克笔范围按行存进文档属性。
 import { lineText, afterGhosts, copyableText } from './shared.js';
+import { pasteLines } from './markdown.js';
 
 const CHECK_OFF = '\u2610'; // ☐
 const CHECK_ON = '\u2611'; // ☑
@@ -141,9 +142,9 @@ export function createWrite(app, signal) {
     const counters = {};
     [...draft.querySelectorAll('p[data-line]')].forEach((p) => {
       const level = Number(p.dataset.indent ?? 0) + 1;
-      // 普通行、空行把整段编号打断；更深的子项不算打断
+      // 普通行、空行把整段编号打断；更深的子项不算打断（序号底下缩进的要点，不让下一号从 1 重数）
       if (p.dataset.mark !== 'ol') {
-        for (const k of Object.keys(counters)) delete counters[k];
+        for (const k of Object.keys(counters)) if (Number(k) >= level) delete counters[k];
         return;
       }
       counters[level] = (counters[level] ?? 0) + 1;
@@ -159,6 +160,59 @@ export function createWrite(app, signal) {
     return span ? span.textContent : '1.';
   }
 
+  /** 字接到一行末尾：ranges 里的段落画重点（mark.hl），其余是普通字。 */
+  function appendBody(p, body, ranges) {
+    const list = (Array.isArray(ranges) ? ranges : [])
+      .filter((r) => Array.isArray(r) && r[1] > r[0])
+      .sort((a, b) => a[0] - b[0]);
+    if (!list.length || !body) {
+      p.append(document.createTextNode(body));
+      return;
+    }
+    let cursor = 0;
+    list.forEach(([s, e]) => {
+      if (s < cursor) return;
+      if (s > cursor) p.append(document.createTextNode(body.slice(cursor, s)));
+      const mark = document.createElement('mark');
+      mark.className = 'hl';
+      mark.textContent = body.slice(s, e);
+      p.append(mark);
+      cursor = e;
+    });
+    if (cursor < body.length) p.append(document.createTextNode(body.slice(cursor)));
+  }
+
+  /** 正文里的一行原文做成纸页上的一行：行首记号变成勾选框、标题、胶带、要点、序号。 */
+  function buildLine(raw, i, { ranges, fold = false, urgent = false, star } = {}) {
+    const { text: body, check, head, tape, tint, indent, mark } = parseLine(raw);
+    const p = document.createElement('p');
+    p.dataset.line = String(i);
+    if (indent) {
+      p.dataset.indent = String(indent);
+      p.style.paddingLeft = `${indent * 2}em`;
+    }
+    if (check !== null) p.dataset.check = check;
+    if (check !== null && fold) p.dataset.fold = '1';
+    if (check !== null && check !== '1' && urgent) p.dataset.pri = '1';
+    if (head) p.dataset.head = '1';
+    if (tape) p.dataset.tape = '1';
+    if (tape && tint) p.dataset.tapeTint = String(tint);
+    if (mark) p.dataset.mark = mark;
+    // 打了星的行：行首外面一颗星，画在左边空白里，不占字的位置。
+    if (star) p.append(starMarker(star));
+    if (check !== null) p.append(makeMarker('check'));
+    if (head) p.append(makeMarker('head'));
+    if (mark === 'ul') {
+      const m = makeMarker('ul');
+      m.textContent = ulGlyph((indent ?? 0) + 1);
+      p.append(m);
+    } else if (mark === 'ol') {
+      p.append(makeMarker('ol'));
+    }
+    appendBody(p, body, ranges);
+    return p;
+  }
+
   function renderDraft(text, marks) {
     const lines = (text ?? '').split('\n');
     while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
@@ -172,51 +226,12 @@ export function createWrite(app, signal) {
     draft.textContent = '';
 
     lines.forEach((raw, i) => {
-      const { text: body, check, head, tape, tint, indent, mark } = parseLine(raw);
-      const p = document.createElement('p');
-      p.dataset.line = String(i);
-      if (indent) {
-        p.dataset.indent = String(indent);
-        p.style.paddingLeft = `${indent * 2}em`;
-      }
-      if (check !== null) p.dataset.check = check;
-      if (check !== null && folds.has(i)) p.dataset.fold = '1';
-      if (check !== null && check !== '1' && urgent.has(i)) p.dataset.pri = '1';
-      if (head) p.dataset.head = '1';
-      if (tape) p.dataset.tape = '1';
-      if (tape && tint) p.dataset.tapeTint = String(tint);
-      if (mark) p.dataset.mark = mark;
-      // 打了星的行：行首外面一颗星，画在左边空白里，不占字的位置。
-      if (stars.has(i)) p.append(starMarker(stars.get(i)));
-      if (check !== null) p.append(makeMarker('check'));
-      if (head) p.append(makeMarker('head'));
-      if (mark === 'ul') {
-        const m = makeMarker('ul');
-        m.textContent = ulGlyph((indent ?? 0) + 1);
-        p.append(m);
-      } else if (mark === 'ol') {
-        p.append(makeMarker('ol'));
-      }
-
-      const ranges = Array.isArray(hlByLine[i]) ? hlByLine[i] : [];
-      if (ranges.length && body) {
-        let cursor = 0;
-        ranges
-          .filter((r) => Array.isArray(r) && r[1] > r[0])
-          .sort((a, b) => a[0] - b[0])
-          .forEach(([s, e]) => {
-            if (s > cursor) p.append(document.createTextNode(body.slice(cursor, s)));
-            const mark = document.createElement('mark');
-            mark.className = 'hl';
-            mark.textContent = body.slice(s, e);
-            p.append(mark);
-            cursor = e;
-          });
-        if (cursor < body.length) p.append(document.createTextNode(body.slice(cursor)));
-      } else {
-        p.append(document.createTextNode(body));
-      }
-      draft.append(p);
+      draft.append(buildLine(raw, i, {
+        ranges: hlByLine[i],
+        fold: folds.has(i),
+        urgent: urgent.has(i),
+        star: stars.get(i),
+      }));
     });
 
     // 末尾留一行空白，方便在最后一行下面直接双击写
@@ -508,6 +523,13 @@ export function createWrite(app, signal) {
   });
 
   // 粘贴：只取纯文本，按换行拆成纸页自己的行。网页格式、背景色、字体全部丢掉。
+  // 像 Markdown 的（AI 写的那种）一贴就换成手账的格式，字一个不动（用户 11-28，对照见 markdown.js）；
+  // 纸页自己的行首记号（❖ 〓 ☐ • 1. 等）也当场认出来，不用等重开。
+  function isBlankLine(p) {
+    return !lineText(p).trim() && p.dataset.check === undefined && p.dataset.head !== '1'
+      && p.dataset.tape !== '1' && !p.dataset.mark && !p.querySelector('mark.hl, .marker--star');
+  }
+
   draft.addEventListener('paste', (e) => {
     if (app.state.phase() !== 'working') return;
     const clip = e.clipboardData || window.clipboardData;
@@ -521,55 +543,61 @@ export function createWrite(app, signal) {
     if (!draft.contains(live.commonAncestorContainer)) return;
     const p = caretPara(sel);
     if (!p) return;
+    app.state.boundary?.(); // 粘之前的样子记成一步，Ctrl+Z 能退回来
     if (!sel.isCollapsed) live.deleteContents();
 
-    const text = raw.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
-    const parts = text.split('\n');
+    const items = pasteLines(raw.replace(/\u00a0/g, ' '));
+    if (!items.length) {
+      app.state.schedule();
+      return;
+    }
 
-    // 光标后面的字先摘出来，粘完接在最后一行
+    // 光标后面的字先摘出来，粘完接在最后一行末尾
     const after = document.createRange();
     after.selectNodeContents(p);
     after.setStart(live.startContainer, live.startOffset);
     const tail = after.extractContents();
+    tail.querySelectorAll('.marker').forEach((m) => m.remove());
 
-    // 第一段接在光标处（从光标处拆开）
-    const first = document.createTextNode(parts[0] ?? '');
-    live.insertNode(first);
-
-    // 其余各段各自成一行，都是纸页自己的 p[data-line]
+    // 第一行没有行首记号：接在光标处。有记号（标题、要点……）：光标这行空着就整行换掉，不空就另起一行。
     let anchor = p;
     let lastP = p;
-    for (let i = 1; i < parts.length; i++) {
-      const np = document.createElement('p');
-      np.dataset.line = '0';
-      np.append(document.createTextNode(parts[i]));
+    let rest = items;
+    const first = parseLine(items[0].line);
+    if (first.check === null && !first.head && !first.tape && !first.indent && !first.mark) {
+      appendBody(p, first.text, items[0].hl);
+      rest = items.slice(1);
+    } else if (isBlankLine(p)) {
+      const np = buildLine(items[0].line, 0, { ranges: items[0].hl });
+      p.replaceWith(np);
+      anchor = np;
+      lastP = np;
+      rest = items.slice(1);
+    }
+    for (const item of rest) {
+      const np = buildLine(item.line, 0, { ranges: item.hl });
       anchor.after(np);
       anchor = np;
       lastP = np;
     }
 
-    if (tail.textContent || tail.querySelector('mark')) {
-      const tailP = document.createElement('p');
-      tailP.dataset.line = '0';
-      tailP.append(tail);
-      anchor.after(tailP);
-      lastP = tailP;
-    }
+    // 光标停在粘进来的最后一个字后面，原来光标后的字接在它后面
+    const caret = document.createRange();
+    caret.selectNodeContents(lastP);
+    caret.collapse(false);
+    if (tail.textContent || tail.querySelector('mark')) lastP.append(tail);
 
     // 重排行号，右键菜单和保存都按这个走
     [...draft.querySelectorAll('p[data-line]')].forEach((el, i) => {
       el.dataset.line = String(i);
     });
-
-    const caret = document.createRange();
-    const lastNode = lastP.lastChild;
-    if (lastNode) caret.setStart(lastNode, lastNode.textContent ? lastNode.textContent.length : 0);
-    else caret.setStart(lastP, 0);
-    caret.collapse(true);
     sel.removeAllRanges();
     sel.addRange(caret);
 
+    renumber();
+    refreshFolds();
     app.state.schedule();
+    app.state.boundary?.(); // 粘进来的单独记一步
     app.photos.relayoutGaps();
   });
 
