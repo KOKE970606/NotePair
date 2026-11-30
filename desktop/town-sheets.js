@@ -129,7 +129,8 @@ function fingerHeapHtml(total, per, empty, symbol = 'keyFinger') {
   let best = { cols: minCols, h: 0 };
   for (let cols = minCols; cols <= Math.max(120, minCols); cols++) {
     const layers = layersFor(cols);
-    const h = Math.min(40, 226 / ((layers - 1) * STEP + 1), 470 / ((Math.min(cols, n) + 0.3) * 0.62));
+    // 纸放大后（用户 11-30）一堆能占的地方：高约 330、宽约 660；一根手指最大 52 高。
+    const h = Math.min(52, 330 / ((layers - 1) * STEP + 1), 660 / ((Math.min(cols, n) + 0.3) * 0.62));
     if (h > best.h + 0.01) best = { cols, h };
   }
   const { cols, h } = best;
@@ -199,7 +200,8 @@ function heapsHtml(counts, empty) {
   let best = { cols: 1, h: 0 };
   for (let cols = 1; cols <= 30; cols++) {
     const layers = Math.ceil(most / cols);
-    const h = Math.min(40, 230 / (layers * 0.9 + 0.1), 104 / ((cols + 0.5) * 0.62));
+    // 纸放大后（用户 11-30）：每堆高约 330、宽约 140；一个杯子最大 52 高。
+    const h = Math.min(52, 330 / (layers * 0.9 + 0.1), 140 / ((cols + 0.5) * 0.62));
     if (h > best.h + 0.01) best = { cols, h };
   }
   const { cols, h } = best;

@@ -535,9 +535,30 @@ function focusEditor(id) {
   pendingFocus = null;
   select(id); editor.focus();
   const line = editor.querySelector('p[data-line]');
-  if (line && !editor.contains(getSelection()?.anchorNode)) {
+  // 一个字都没有的贴（刚抽出来的）：光标放在第一行开头，水印就在那一行（用户 11-30）。
+  // 原来空的第一行里什么都没有，光标没有可落的一行，浏览器会把它落到末尾那行空白里，看着像在第二行。
+  // 垫一个换行占位（和末尾那行一样），存的时候不算字。
+  if (line && isBlankDraft(editor)) {
+    if (!line.firstChild || !line.textContent) line.replaceChildren(document.createElement('br'));
+    getSelection()?.collapse(line, 0);
+  }
+  else if (line && !editor.contains(getSelection()?.anchorNode)) {
     getSelection()?.collapse(line, line.childNodes.length);
   }
+}
+/** 贴里一个字、一个记号都没有：只有空的第一行（加末尾那行空白）。 */
+function isBlankDraft(editor) {
+  if (editor.textContent.trim()) return false;
+  const lines = editor.querySelectorAll('p[data-line]:not([data-line="tail"])');
+  if (lines.length > 1) return false;
+  const p = lines[0];
+  return !p || (p.dataset.check === undefined && !p.dataset.head && !p.dataset.tape && !p.dataset.mark && !p.querySelector('.marker'));
+}
+/** 空贴第一行显示水印「想到什么，写在这里…」：打第一个字就没了，删空了又回来。 */
+function watchBlank(editor) {
+  const mark = () => editor.classList.toggle('is-blank', isBlankDraft(editor));
+  new MutationObserver(mark).observe(editor, { childList: true, subtree: true, characterData: true });
+  mark();
 }
 /*
  * 手画小图标：和小熊头同一套笔触——深棕描边、圆头圆角、米色纸填充、线条略歪。
@@ -781,6 +802,7 @@ async function mountFormalEditor(node, item, editor) {
     relayoutGaps: () => {},
   });
   entry.instance = instance;
+  watchBlank(editor);
   formalEditors.set(item.id, entry);
   node._formal = entry;
   editor.addEventListener('compositionstart', () => api.composition({ id: item.id, active: true }));

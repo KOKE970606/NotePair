@@ -145,6 +145,28 @@ test('键鼠统计纸：抽屉第二排单独一样；今天、本月各堆一�
   assert.match(main, /'town:keys-status', event => \(fromBoard\(event\)/, '只有小镇窗口能问今天的数');
 });
 
+test('统计纸放大（11-30）：纸 760 宽、图表 420 高；分页是三张彩色索引贴，字前一个手画小图，没有随机贴纸', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'theme.css'), 'utf8');
+  assert.match(css, /width: min\(760px, calc\(100vw - 40px\)\)/);
+  assert.match(css, /#drinkSheet \.sheet-chart \{ min-height: 420px;/);
+  assert.match(css, /button\[data-range="month"\] \{ --flag: #f2a98f;/);
+  assert.match(css, /button\[data-range="year"\] \{ --flag: #9db9dc;/);
+  const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
+  const nav = html.slice(html.indexOf('class="sheet-range"'), html.indexOf('</nav>', html.indexOf('class="sheet-range"')));
+  for (const [range, label] of [['day', '今天'], ['month', '本月'], ['year', '今年']]) {
+    assert.match(nav, new RegExp(`data-range="${range}"><svg viewBox="0 0 20 20" aria-hidden="true">[\\s\\S]*?</svg>${label}</button>`), `${label}前面有手画小图`);
+  }
+  assert.doesNotMatch(nav, /<img|doodle\//, '不用软陶贴纸');
+});
+
+test('新抽出的空贴（11-30）：光标在第一行开头，第一行淡淡一句水印，打字就没了', () => {
+  const js = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  assert.match(js, /if \(line && isBlankDraft\(editor\)\) \{\n\s*if \(!line\.firstChild \|\| !line\.textContent\) line\.replaceChildren\(document\.createElement\('br'\)\);\n\s*getSelection\(\)\?\.collapse\(line, 0\);/);
+  assert.match(js, /entry\.instance = instance;\n\s*watchBlank\(editor\);/);
+  const css = fs.readFileSync(path.join(__dirname, 'town.css'), 'utf8');
+  assert.match(css, /\.note \.draft\.is-blank\[contenteditable='true'\] > p\[data-line='0'\]::before \{ content: '想到什么，写在这里…'; position: absolute;/);
+});
+
 test('主进程和桌宠接上计数：只给桌宠发，退出时先停计数', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
   assert.match(main, /exe: path\.join\(__dirname, 'keycount', 'keycount\.exe'\)/);
