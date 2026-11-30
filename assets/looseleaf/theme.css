@@ -777,15 +777,24 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 .kit-ghost--book { width: 220px; height: 170px; border-radius: var(--ll-pen-corners); background: var(--ll-paper-grain), var(--ll-slip); box-shadow: var(--ll-paper-shadow); border-top: 22px solid #e8483a; }
 #bookVeil { position: fixed; inset: 0; z-index: 140; background: rgb(var(--ll-shade) / .12); }
 #bookVeil[hidden], #monthBook[hidden] { display: none; }
+/* 用户 11-30：原来 590 宽显得小气、闷，放到和统计纸一样的 760，在窗口里上下左右都居中。
+   封面不再是棕色牛皮纸板（像一本没意思的台历），跟着翻到的季节换色：春绿、夏黄、秋橙、冬蓝，和月份标签同一套；纸页白一点。 */
 #monthBook {
-  position: fixed; z-index: 150; left: 50%; top: clamp(96px, 19vh, 200px);
-  width: min(590px, calc(100vw - 28px)); margin-left: calc(min(590px, calc(100vw - 28px)) / -2);
-  padding: 14px 44px 14px 30px;
+  --season: #f2a98f;
+  position: fixed; z-index: 150; inset: 0; margin: auto;
+  width: min(760px, calc(100vw - 40px)); height: fit-content; max-height: calc(100vh - 24px);
+  padding: 16px 56px 16px 32px;
   color: var(--ll-ink);
-  background-color: var(--ll-kraft); background-image: var(--ll-paper-grain);
+  background-color: color-mix(in srgb, var(--season) 42%, #fbf6ea); background-image: var(--ll-paper-grain);
   border-radius: var(--ll-pen-corners);
-  box-shadow: 0 20px 44px rgb(var(--ll-shade) / .26);
+  box-shadow: 0 20px 44px rgb(var(--ll-shade) / .26), inset 0 0 0 1px rgb(110 85 55 / .14);
+  transition: background-color .45s ease;
 }
+#monthBook[data-season="spring"] { --season: #9cc5a1; }
+#monthBook[data-season="summer"] { --season: #f3cf6b; }
+#monthBook[data-season="winter"] { --season: #9db9dc; }
+/* 冬天封面是蓝的，顶上的蓝胶带换成黄的，不糊在一起。 */
+#monthBook[data-season="winter"]::before { background: var(--tape-stripes), color-mix(in srgb, #f3cf6b 86%, transparent); }
 /* 左边一排线圈：翻页绕着它转。 */
 #monthBook::after {
   content: ""; position: absolute; left: 9px; top: 28px; bottom: 28px; width: 16px; z-index: 6; pointer-events: none;
@@ -796,8 +805,8 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 }
 /* 一页纸：翻页时整张一起翻。 */
 #monthBook .book-page {
-  position: relative; z-index: 2; padding: 16px 16px 12px 20px;
-  background-color: var(--ll-slip); background-image: var(--ll-paper-grain);
+  position: relative; z-index: 2; padding: 18px 22px 16px 26px;
+  background-color: #fffdf8; background-image: var(--ll-paper-grain);
   border-radius: 3px 6px 6px 3px;
   box-shadow: 1px 1px 3px rgb(var(--ll-shade) / .2), inset 1px 0 0 rgb(var(--ll-shade) / .08);
   transform-origin: left center;
@@ -813,49 +822,81 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 #monthBook header button:not(:disabled):hover { transform: scale(1.2); background: color-mix(in srgb, var(--ll-hi) 30%, transparent); }
 #monthBook header button:disabled { opacity: .22; cursor: default; }
 #monthBook header svg { display: block; width: 100%; height: 100%; }
-#monthBook .book-title { display: flex; align-items: flex-end; gap: 8px; }
-#monthBook .book-title b { font: 400 56px/.82 var(--ll-ui-font); color: var(--ll-ink-you); transform: rotate(-3deg); }
-#monthBook .book-title span { display: flex; flex-direction: column; gap: 2px; padding-bottom: 3px; }
-#monthBook .book-title i { font-style: normal; font: 14px/1.1 var(--ll-ui-font); color: var(--ll-ink-soft); }
-#monthBook .book-title .book-year, #monthBook .book-title i:last-child { font-size: 12px; color: var(--ll-pencil-mark); }
+/* 标题只说一遍（用户 11-30）：漫黑大字「11月」，「月」小一号；年份写在一小段蓝胶带上。 */
+#monthBook .book-title { display: flex; align-items: center; gap: 14px; }
+#monthBook .book-title b { font: 400 50px/.9 var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink-you); transform: rotate(-3deg); }
+#monthBook .book-title b small { margin-left: 3px; font-size: .5em; }
+#monthBook .book-title .book-year {
+  --tape: #9db9dc; padding: 3px 14px 3px 10px; font: 15px/1.2 var(--ll-title-font, var(--ll-ui-font)); font-style: normal; letter-spacing: .06em;
+  color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink)); background: var(--tape-stripes), color-mix(in srgb, var(--tape) 82%, transparent);
+  clip-path: var(--tape-ends); transform: rotate(3deg) translateY(4px);
+}
 #monthBook .book-week, #monthBook .book-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
-#monthBook .book-week i { font: 12px/2 var(--ll-ui-font); font-style: normal; text-align: center; color: var(--ll-pencil-text); }
+#monthBook .book-week i { font: 15px/2.1 var(--ll-title-font, var(--ll-ui-font)); font-style: normal; text-align: center; color: var(--ll-pencil-text); }
 #monthBook .book-week i:nth-child(n+6) { color: var(--ll-red); }
-#monthBook .book-grid { gap: 3px; }
-#monthBook .book-grid > span { min-height: 62px; }
+/* 不再每天描一个框（像软件日历）：整张一套手画铅笔格线，只画里面的线，略弯、两头不齐、深浅不一（用户 11-30）。 */
+#monthBook .book-grid { gap: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 700 504' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%238e887f' stroke-width='1.3' stroke-linecap='round' vector-effect='non-scaling-stroke'%3E%3Cpath d='M100.0 6 Q98.9 252 100.7 496' stroke-opacity='0.55' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M201.2 7 Q200.0 252 199.3 499' stroke-opacity='0.75' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M299.4 5 Q301.1 252 301.4 496' stroke-opacity='0.5' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M400.6 6 Q402.2 252 400.0 499' stroke-opacity='0.7' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M498.8 7 Q497.8 252 498.6 496' stroke-opacity='0.6' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M600.0 5 Q598.9 252 600.7 499' stroke-opacity='0.8' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M5 83.0 Q350 86.0 692 84.6' stroke-opacity='0.7' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M6 167.0 Q350 169.0 696 167.4' stroke-opacity='0.5' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M4 251.0 Q350 252.0 692 253.2' stroke-opacity='0.8' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M5 335.0 Q350 335.0 696 336.0' stroke-opacity='0.6' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M6 419.0 Q350 418.0 692 418.8' stroke-opacity='0.65' vector-effect='non-scaling-stroke'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+/* 格子 84 高；窗口矮时跟着矮下来，整本月历不出窗口（最矮 52）。 */
+#monthBook { --day-h: clamp(52px, calc((100vh - 190px) / 6), 84px); }
+#monthBook .book-grid > span { min-height: var(--day-h); }
 .book-day {
-  position: relative; min-height: 62px; padding: 4px 5px; text-align: left; background: none;
+  position: relative; min-height: var(--day-h, 84px); padding: 7px 9px; text-align: left; background: none;
   border-radius: 6px 8px 5px 7px / 7px 5px 8px 6px;
-  box-shadow: inset 0 0 0 1px rgb(var(--ll-shade) / .09);
   transition: transform .16s cubic-bezier(.34, 1.56, .64, 1), background-color .16s ease;
 }
-.book-day b { position: relative; display: inline-block; font: 400 17px/1 var(--ll-ui-font); color: var(--ll-ink-soft); }
+/* 数字按「有没有写」分深浅：写过的是深墨，没写的是铅笔灰，还没到的更淡；周六、周日带一点红墨。 */
+.book-day b { position: relative; z-index: 1; display: inline-block; font: 400 21px/1 var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink); }
 .book-day:disabled { cursor: default; }
 .book-day:disabled b { color: var(--ll-pencil-mark); opacity: .7; }
+#monthBook .book-grid > :is(:nth-child(7n+6), :nth-child(7n)) b { color: color-mix(in srgb, var(--ll-red) 82%, var(--ll-ink)); }
+#monthBook .book-grid > :is(:nth-child(7n+6), :nth-child(7n)):disabled b { opacity: .45; }
+/* 写过的那天：淡淡一层蜡笔涂色，颜色是那天用得最多的贴色；斜着涂、边不齐，每格歪得不一样。 */
+.book-day.has-wash::before {
+  content: ""; position: absolute; inset: 9px 8px 8px 7px; z-index: 0; pointer-events: none;
+  border-radius: 42% 58% 46% 54% / 56% 42% 58% 44%;
+  background: repeating-linear-gradient(-24deg, color-mix(in srgb, var(--wash) 62%, transparent) 0 2.4px, color-mix(in srgb, var(--wash) 34%, transparent) 2.4px 5px);
+  opacity: .62; transform: rotate(-3deg);
+}
+#monthBook .book-grid > .book-day.has-wash:nth-child(2n)::before { transform: rotate(2.5deg); border-radius: 55% 45% 58% 42% / 44% 58% 42% 56%; }
+#monthBook .book-grid > .book-day.has-wash:nth-child(3n)::before { inset: 7px 10px 10px 6px; }
 .book-day.is-future b { opacity: .35; }
 .book-day:not(:disabled):hover { transform: translateY(-2px) rotate(-1.5deg); background-color: color-mix(in srgb, var(--ll-hi) 22%, transparent); }
 /* 今天：手画的一个圈。正在看的那天：一小段胶带垫在数字下面。 */
 .book-day.is-today b::after {
-  content: ""; position: absolute; left: -6px; top: -6px; width: 30px; height: 27px;
+  content: ""; position: absolute; left: -7px; top: -7px; width: 35px; height: 32px;
   border: 1.6px solid var(--ll-green); border-radius: 55% 45% 52% 48% / 48% 55% 45% 52%; transform: rotate(-8deg);
 }
 .book-day.is-viewing { background: var(--tape-stripes), color-mix(in srgb, #f2a98f 46%, transparent); }
-.book-stamps { position: absolute; right: 3px; top: 3px; display: flex; gap: 1px; }
-.book-stamps i { display: block; width: 19px; height: 19px; }
+.book-stamps { position: absolute; z-index: 1; right: 5px; top: 5px; display: flex; gap: 2px; }
+.book-stamps i { display: block; width: 24px; height: 24px; }
 .book-stamps svg { display: block; width: 100%; height: 100%; }
-.book-dots { position: absolute; left: 5px; right: 4px; bottom: 5px; display: flex; flex-wrap: wrap; gap: 3px; }
-.book-dots i { display: block; width: 11px; height: 11px; border-radius: 2px 3px 4px 2px; box-shadow: 0 0 0 .6px rgb(var(--ll-shade) / .3); transform: rotate(-6deg); }
+.book-dots { position: absolute; z-index: 1; left: 8px; right: 6px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 4px; }
+.book-dots i { display: block; width: 14px; height: 14px; border-radius: 2px 3px 4px 2px; box-shadow: 0 0 0 .6px rgb(var(--ll-shade) / .3); transform: rotate(-6deg); }
 .book-dots i:nth-child(2n) { transform: rotate(7deg); }
 .book-dots i.is-photo { background: #fffdf6; border-bottom: 3px solid #fffdf6; box-shadow: 0 0 0 .8px rgb(var(--ll-shade) / .45), inset 0 0 0 2px #b9c7c0; }
-#monthBook .book-tabs { position: absolute; right: -2px; top: 26px; display: flex; flex-direction: column; gap: 2px; }
+/* 封面四季印花（用户 11-30）：月份标签下面那条空处，三个手画小印花，淡淡的，不抢眼。
+   冬天雪花、秋天落叶、春天小花、夏天小太阳；位置固定，不随机。窗口矮时被标签盖住也没关系。 */
+#monthBook .book-prints { position: absolute; right: 4px; bottom: 22px; z-index: 0; width: 46px; height: 220px; pointer-events: none; background: no-repeat center / contain; opacity: .42; }
+#monthBook[data-season="winter"] .book-prints { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 220'%3E%3Cg fill='none' stroke='%235f82b0' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg transform='translate%2824 34%29 rotate%28-14%29 scale%281.0%29'%3E%3Cpath d='M0 0L0.0 -11.0 M0.0 -6.5L-2.4 -9.2 M0.0 -6.5L2.4 -9.2 M0 0L9.5 -5.5 M5.6 -3.2L6.7 -6.7 M5.6 -3.2L9.2 -2.5 M0 0L9.5 5.5 M5.6 3.2L9.2 2.5 M5.6 3.2L6.7 6.7 M0 0L0.0 11.0 M0.0 6.5L2.4 9.2 M0.0 6.5L-2.4 9.2 M0 0L-9.5 5.5 M-5.6 3.2L-6.7 6.7 M-5.6 3.2L-9.2 2.5 M0 0L-9.5 -5.5 M-5.6 -3.3L-9.2 -2.5 M-5.6 -3.3L-6.7 -6.7'/%3E%3C/g%3E%3Cg transform='translate%2813 112%29 rotate%2822%29 scale%280.72%29'%3E%3Cpath d='M0 0L0.0 -11.0 M0.0 -6.5L-2.4 -9.2 M0.0 -6.5L2.4 -9.2 M0 0L9.5 -5.5 M5.6 -3.2L6.7 -6.7 M5.6 -3.2L9.2 -2.5 M0 0L9.5 5.5 M5.6 3.2L9.2 2.5 M5.6 3.2L6.7 6.7 M0 0L0.0 11.0 M0.0 6.5L2.4 9.2 M0.0 6.5L-2.4 9.2 M0 0L-9.5 5.5 M-5.6 3.2L-6.7 6.7 M-5.6 3.2L-9.2 2.5 M0 0L-9.5 -5.5 M-5.6 -3.3L-9.2 -2.5 M-5.6 -3.3L-6.7 -6.7'/%3E%3C/g%3E%3Cg transform='translate%2828 188%29 rotate%28-4%29 scale%280.9%29'%3E%3Cpath d='M0 0L0.0 -11.0 M0.0 -6.5L-2.4 -9.2 M0.0 -6.5L2.4 -9.2 M0 0L9.5 -5.5 M5.6 -3.2L6.7 -6.7 M5.6 -3.2L9.2 -2.5 M0 0L9.5 5.5 M5.6 3.2L9.2 2.5 M5.6 3.2L6.7 6.7 M0 0L0.0 11.0 M0.0 6.5L2.4 9.2 M0.0 6.5L-2.4 9.2 M0 0L-9.5 5.5 M-5.6 3.2L-6.7 6.7 M-5.6 3.2L-9.2 2.5 M0 0L-9.5 -5.5 M-5.6 -3.3L-9.2 -2.5 M-5.6 -3.3L-6.7 -6.7'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E"); }
+#monthBook .book-prints { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 220'%3E%3Cg fill='none' stroke='%23c9744f' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg transform='translate%2824 34%29 rotate%28-14%29 scale%281.0%29'%3E%3Cpath d='M0.4 -12C7.6 -6.8 8.2 5.2 0.2 11.6-7.8 5.6-7.4-6.2 0.4-12Z'/%3E%3Cpath d='M0.3 -9.6 0 15.4M0.1 -3.4 4.2 -6.6M0 1.6-4.4-1.6M0.1 6 4.4 3'/%3E%3C/g%3E%3Cg transform='translate%2813 112%29 rotate%2822%29 scale%280.72%29'%3E%3Cpath d='M0.4 -12C7.6 -6.8 8.2 5.2 0.2 11.6-7.8 5.6-7.4-6.2 0.4-12Z'/%3E%3Cpath d='M0.3 -9.6 0 15.4M0.1 -3.4 4.2 -6.6M0 1.6-4.4-1.6M0.1 6 4.4 3'/%3E%3C/g%3E%3Cg transform='translate%2828 188%29 rotate%28-4%29 scale%280.9%29'%3E%3Cpath d='M0.4 -12C7.6 -6.8 8.2 5.2 0.2 11.6-7.8 5.6-7.4-6.2 0.4-12Z'/%3E%3Cpath d='M0.3 -9.6 0 15.4M0.1 -3.4 4.2 -6.6M0 1.6-4.4-1.6M0.1 6 4.4 3'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E"); }
+#monthBook[data-season="spring"] .book-prints { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 220'%3E%3Cg fill='none' stroke='%235f9a6a' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg transform='translate%2824 34%29 rotate%28-14%29 scale%281.0%29'%3E%3Cellipse cx='0.0' cy='-4.6' rx='3.3' ry='3.8' transform='rotate%280 0.0 -4.6%29'/%3E%3Cellipse cx='4.4' cy='-1.4' rx='3.3' ry='3.8' transform='rotate%2872 4.4 -1.4%29'/%3E%3Cellipse cx='2.7' cy='3.7' rx='3.3' ry='3.8' transform='rotate%28144 2.7 3.7%29'/%3E%3Cellipse cx='-2.7' cy='3.7' rx='3.3' ry='3.8' transform='rotate%28216 -2.7 3.7%29'/%3E%3Cellipse cx='-4.4' cy='-1.4' rx='3.3' ry='3.8' transform='rotate%28288 -4.4 -1.4%29'/%3E%3Ccircle r='1.8'/%3E%3C/g%3E%3Cg transform='translate%2813 112%29 rotate%2822%29 scale%280.72%29'%3E%3Cellipse cx='0.0' cy='-4.6' rx='3.3' ry='3.8' transform='rotate%280 0.0 -4.6%29'/%3E%3Cellipse cx='4.4' cy='-1.4' rx='3.3' ry='3.8' transform='rotate%2872 4.4 -1.4%29'/%3E%3Cellipse cx='2.7' cy='3.7' rx='3.3' ry='3.8' transform='rotate%28144 2.7 3.7%29'/%3E%3Cellipse cx='-2.7' cy='3.7' rx='3.3' ry='3.8' transform='rotate%28216 -2.7 3.7%29'/%3E%3Cellipse cx='-4.4' cy='-1.4' rx='3.3' ry='3.8' transform='rotate%28288 -4.4 -1.4%29'/%3E%3Ccircle r='1.8'/%3E%3C/g%3E%3Cg transform='translate%2828 188%29 rotate%28-4%29 scale%280.9%29'%3E%3Cellipse cx='0.0' cy='-4.6' rx='3.3' ry='3.8' transform='rotate%280 0.0 -4.6%29'/%3E%3Cellipse cx='4.4' cy='-1.4' rx='3.3' ry='3.8' transform='rotate%2872 4.4 -1.4%29'/%3E%3Cellipse cx='2.7' cy='3.7' rx='3.3' ry='3.8' transform='rotate%28144 2.7 3.7%29'/%3E%3Cellipse cx='-2.7' cy='3.7' rx='3.3' ry='3.8' transform='rotate%28216 -2.7 3.7%29'/%3E%3Cellipse cx='-4.4' cy='-1.4' rx='3.3' ry='3.8' transform='rotate%28288 -4.4 -1.4%29'/%3E%3Ccircle r='1.8'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E"); }
+#monthBook[data-season="summer"] .book-prints { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 220'%3E%3Cg fill='none' stroke='%23c99a2a' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg transform='translate%2824 34%29 rotate%28-14%29 scale%281.0%29'%3E%3Cpath d='M0.2-5.2C3.2-5 5.2-2.6 5-0.1 4.8 3 2.6 5.1-0.2 5-3 4.9-5.1 2.7-5 0-4.9-2.9-2.8-5.3 0.2-5.2Z'/%3E%3Cpath d='M8.0 0.0L11.2 0.0 M5.7 5.7L7.9 7.9 M0.0 8.0L0.0 11.2 M-5.7 5.7L-7.9 7.9 M-8.0 0.0L-11.2 0.0 M-5.7 -5.7L-7.9 -7.9 M-0.0 -8.0L-0.0 -11.2 M5.7 -5.7L7.9 -7.9'/%3E%3C/g%3E%3Cg transform='translate%2813 112%29 rotate%2822%29 scale%280.72%29'%3E%3Cpath d='M0.2-5.2C3.2-5 5.2-2.6 5-0.1 4.8 3 2.6 5.1-0.2 5-3 4.9-5.1 2.7-5 0-4.9-2.9-2.8-5.3 0.2-5.2Z'/%3E%3Cpath d='M8.0 0.0L11.2 0.0 M5.7 5.7L7.9 7.9 M0.0 8.0L0.0 11.2 M-5.7 5.7L-7.9 7.9 M-8.0 0.0L-11.2 0.0 M-5.7 -5.7L-7.9 -7.9 M-0.0 -8.0L-0.0 -11.2 M5.7 -5.7L7.9 -7.9'/%3E%3C/g%3E%3Cg transform='translate%2828 188%29 rotate%28-4%29 scale%280.9%29'%3E%3Cpath d='M0.2-5.2C3.2-5 5.2-2.6 5-0.1 4.8 3 2.6 5.1-0.2 5-3 4.9-5.1 2.7-5 0-4.9-2.9-2.8-5.3 0.2-5.2Z'/%3E%3Cpath d='M8.0 0.0L11.2 0.0 M5.7 5.7L7.9 7.9 M0.0 8.0L0.0 11.2 M-5.7 5.7L-7.9 7.9 M-8.0 0.0L-11.2 0.0 M-5.7 -5.7L-7.9 -7.9 M-0.0 -8.0L-0.0 -11.2 M5.7 -5.7L7.9 -7.9'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E"); }
+/* 右边 12 张月份索引贴，按季节上色（用户 11-30：颜色有意义、不随机）：春绿、夏黄、秋橙、冬蓝，三个月一种。
+   没翻到的颜色淡、微微歪着；翻到的那个月颜色满、往外伸。字用漫黑。 */
+#monthBook .book-tabs { position: absolute; z-index: 1; right: -4px; top: 34px; display: flex; flex-direction: column; gap: 3px; }
 #monthBook .book-tabs button {
-  width: 34px; padding: 3px 0 3px 4px; text-align: left; font: 12px/1.3 var(--ll-ui-font); color: var(--ll-ink-soft);
-  background-color: var(--ll-paper-shade); border-radius: 0 7px 7px 0; box-shadow: 1px 1px 2px rgb(var(--ll-shade) / .16);
-  transition: transform .14s ease;
+  --flag: #9db9dc; width: 46px; padding: 4px 0 4px 9px; text-align: left; font: 15px/1.3 var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink-soft);
+  background-color: color-mix(in srgb, var(--flag) 26%, #fffdf8); border-radius: 0 8px 8px 0;
+  box-shadow: 1px 1px 2px rgb(var(--ll-shade) / .2), inset 0 0 0 1px rgb(110 85 55 / .16);
+  transform: rotate(-1deg); transition: transform .14s ease, background-color .14s ease;
 }
-#monthBook .book-tabs button:not(:disabled):hover { transform: translateX(3px); }
+#monthBook .book-tabs button:nth-child(2n) { transform: rotate(1.2deg); }
+#monthBook .book-tabs button:is(:nth-child(3), :nth-child(4), :nth-child(5)) { --flag: #9cc5a1; }
+#monthBook .book-tabs button:is(:nth-child(6), :nth-child(7), :nth-child(8)) { --flag: #f3cf6b; }
+#monthBook .book-tabs button:is(:nth-child(9), :nth-child(10), :nth-child(11)) { --flag: #f2a98f; }
+#monthBook .book-tabs button:not(:disabled):hover { transform: translateX(4px) rotate(-2deg); }
 #monthBook .book-tabs button:disabled { opacity: .35; cursor: default; }
-#monthBook .book-tabs button[aria-current="true"] { background-color: #f3cf6b; color: var(--ll-ink); transform: translateX(4px); }
+#monthBook .book-tabs button[aria-current="true"] { background-color: var(--flag); color: var(--ll-ink); transform: translateX(7px); }
 .day-lift {
   position: fixed; z-index: 160; pointer-events: none; transform-origin: 0 0;
   background: var(--ll-note-fiber) 0 0 / 240px, var(--paper); background-blend-mode: multiply;
@@ -1071,7 +1112,7 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 /* 月份标签：本月的数字上有一个手画的圈，和日格里「今天」是同一个记号。 */
 #monthBook .book-tabs button.is-now { position: relative; opacity: 1; }
 #monthBook .book-tabs button.is-now::after {
-  content: ""; position: absolute; left: -1px; top: 0; width: 22px; height: 20px;
+  content: ""; position: absolute; left: 3px; top: 1px; width: 25px; height: 23px;
   border: 1.5px solid var(--ll-green); border-radius: 55% 45% 52% 48% / 48% 55% 45% 52%; transform: rotate(-8deg);
 }
 

@@ -102,13 +102,16 @@
     <div class="book-page" id="bookPage">
       <header>
         <button type="button" id="bookPrev" aria-label="上个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.2C9.8 6.4 7.8 8.2 6.2 10.2 8 12.2 10 14 12.8 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <div class="book-title"><b id="bookMonth"></b><span><i id="bookMonthName"></i><i id="bookYear" class="book-year"></i></span></div>
+        <!-- 月份只说一遍（用户 11-30：两个 11 别扭）：漫黑大字「11月」，年份写在旁边一小段蓝胶带上。 -->
+        <div class="book-title"><b><span id="bookMonth"></span><small>月</small></b><i id="bookYear" class="book-year"></i></div>
         <button type="button" id="bookNext" aria-label="下个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.4 4.2C10.2 6.4 12.2 8.2 13.8 10.2 12 12.2 10 14 7.200000 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </header>
       <div class="book-week" aria-hidden="true"><i>一</i><i>二</i><i>三</i><i>四</i><i>五</i><i>六</i><i>日</i></div>
       <div class="book-grid" id="bookGrid"></div>
     </div>
     <nav class="book-tabs" id="bookTabs" aria-label="月份"></nav>
+    <!-- 封面四季印花：月份标签下面淡淡的三个小印花，跟着封面换季（用户 11-30）。 -->
+    <div class="book-prints" aria-hidden="true"></div>
   </section>
   <!-- 统计纸：从抽屉第二排拖出来的一张方格纸。饮品那张四种放在一起比；键鼠那张今天、本月各是一堆手指加一个数。上面翻今天 / 本月 / 今年；今年可以往前翻往年。点纸外面或按 Esc 放回去。 -->
   <div id="drinkVeil" hidden></div>

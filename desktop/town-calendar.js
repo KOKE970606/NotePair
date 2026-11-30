@@ -24,12 +24,23 @@ function turnBoard(direction) {
     { transform: 'rotateX(-90deg)', opacity: 0 }, { transform: 'rotateX(0)', opacity: 1 },
   ], { duration: 300, easing: 'cubic-bezier(.3, 1.4, .6, 1)' });
 }
+/** 几月是哪个季节：3–5 春，6–8 夏，9–11 秋，12–2 冬。 */
+const seasonOf = mm => (mm >= 3 && mm <= 5 ? 'spring' : mm >= 6 && mm <= 8 ? 'summer' : mm >= 9 && mm <= 11 ? 'autumn' : 'winter');
+/** 那天用得最多的贴色；一样多取先出现的。 */
+function mostColor(colors) {
+  const counts = new Map();
+  for (const color of colors || []) if (typeof color === 'string' && color) counts.set(color, (counts.get(color) || 0) + 1);
+  let best = '', most = 0;
+  for (const [color, n] of counts) if (n > most) { best = color; most = n; }
+  return best;
+}
 function fillBook(month) {
   bookMonth = month;
   const year = Number(month.slice(0, 4)), mm = Number(month.slice(5, 7));
   document.getElementById('bookMonth').textContent = String(mm);
-  document.getElementById('bookMonthName').textContent = `${mm}月`;
   document.getElementById('bookYear').textContent = String(year);
+  // 封面跟着翻到的季节换色（用户 11-30），和右边的月份标签同一套：春绿、夏黄、秋橙、冬蓝。
+  book.dataset.season = seasonOf(mm);
   const today = state?.today || '';
   document.getElementById('bookNext').disabled = month >= today.slice(0, 7);
   const data = new Map((bookCache.get(month)?.days || []).map(day => [day.date, day]));
@@ -60,6 +71,9 @@ function fillBook(month) {
       cell.append(stamps);
     }
     if (has) {
+      // 写过的那天，格子里淡淡一层蜡笔涂色，颜色取那天用得最多的贴色（用户 11-30）：一翻开就看得出哪几天写了。
+      const wash = mostColor(info.colors);
+      if (wash) { cell.classList.add('has-wash'); cell.style.setProperty('--wash', wash); }
       const dots = document.createElement('span'); dots.className = 'book-dots';
       for (const color of info.colors) { const dot = document.createElement('i'); dot.style.background = color; dots.append(dot); }
       if (info.photos) { const photo = document.createElement('i'); photo.className = 'is-photo'; dots.append(photo); }

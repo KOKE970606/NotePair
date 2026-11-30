@@ -159,6 +159,36 @@ test('统计纸放大（11-30）：纸 760 宽、图表 420 高；分页是三�
   assert.doesNotMatch(nav, /<img|doodle\//, '不用软陶贴纸');
 });
 
+test('月历（11-30）：760 宽居中；标题只说一遍月份；手画格线不描框；写过的天有蜡笔底色；月份标签按季节上色', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
+  assert.match(html, /<div class="book-title"><b><span id="bookMonth"><\/span><small>月<\/small><\/b><i id="bookYear" class="book-year"><\/i><\/div>/);
+  assert.doesNotMatch(html, /bookMonthName/, '旁边不再写一遍「11月」');
+  const js = fs.readFileSync(path.join(__dirname, 'town-calendar.js'), 'utf8');
+  assert.doesNotMatch(js, /bookMonthName/);
+  assert.match(js, /const wash = mostColor\(info\.colors\);\n\s*if \(wash\) \{ cell\.classList\.add\('has-wash'\); cell\.style\.setProperty\('--wash', wash\); \}/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'theme.css'), 'utf8');
+  assert.match(css, /#monthBook \{\n\s*--season: #f2a98f;\n\s*position: fixed; z-index: 150; inset: 0; margin: auto;\n\s*width: min\(760px, calc\(100vw - 40px\)\);/);
+  assert.match(css, /#monthBook \.book-grid \{ gap: 0; background: url\("data:image\/svg\+xml,/);
+  assert.doesNotMatch(css, /box-shadow: inset 0 0 0 1px rgb\(var\(--ll-shade\) \/ \.09\);/, '日格不再描框');
+  for (const [months, color] of [['3), :nth-child(4), :nth-child(5', '#9cc5a1'], ['6), :nth-child(7), :nth-child(8', '#f3cf6b'], ['9), :nth-child(10), :nth-child(11', '#f2a98f']]) {
+    assert.ok(css.includes(`#monthBook .book-tabs button:is(:nth-child(${months})) { --flag: ${color}; }`), months);
+  }
+  assert.match(css, /#monthBook \.book-tabs button \{\n\s*--flag: #9db9dc;/, '冬天（12、1、2 月）是蓝');
+  // 封面不再是棕色牛皮纸板：跟着翻到的季节换淡色。
+  assert.match(js, /book\.dataset\.season = seasonOf\(mm\);/);
+  assert.match(css, /background-color: color-mix\(in srgb, var\(--season\) 42%, #fbf6ea\);/);
+  for (const [season, color] of [['spring', '#9cc5a1'], ['summer', '#f3cf6b'], ['winter', '#9db9dc']]) {
+    assert.ok(css.includes(`#monthBook[data-season="${season}"] { --season: ${color}; }`), season);
+  }
+  // 封面四季印花：标签下面淡淡三个，冬雪花、秋落叶、春小花、夏小太阳；盖在标签底下。
+  assert.match(html, /<div class="book-prints" aria-hidden="true"><\/div>/);
+  assert.match(css, /#monthBook \.book-prints \{[^}]*opacity: \.42; \}/);
+  for (const season of ['winter', 'spring', 'summer']) assert.ok(css.includes(`#monthBook[data-season="${season}"] .book-prints { background-image: url("data:image/svg+xml,`), season);
+  assert.match(css, /#monthBook \.book-tabs \{ position: absolute; z-index: 1;/);
+  const seasonOf = new Function(`${js.match(/const seasonOf = [^\n]+/)[0]}; return seasonOf;`)();
+  assert.deepEqual([1, 2, 3, 5, 6, 8, 9, 11, 12].map(seasonOf), ['winter', 'winter', 'spring', 'spring', 'summer', 'summer', 'autumn', 'autumn', 'winter']);
+});
+
 test('新抽出的空贴（11-30）：光标在第一行开头，第一行淡淡一句水印，打字就没了', () => {
   const js = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
   assert.match(js, /if \(line && isBlankDraft\(editor\)\) \{\n\s*if \(!line\.firstChild \|\| !line\.textContent\) line\.replaceChildren\(document\.createElement\('br'\)\);\n\s*getSelection\(\)\?\.collapse\(line, 0\);/);
