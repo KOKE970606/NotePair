@@ -527,7 +527,38 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     else send();
   });
   ipcMain.on('kb:copy', (event, text) => { if (fromKb(event) && typeof text === 'string') clipboard?.writeText(text.slice(0, 20_000)); });
-  ipcMain.on('kb:close', event => { if (fromKb(event)) kbWin.close(); });
+  ipcMain.on('kb:close', event => { if (fromKb(event)) closeKb(); });
+  /**
+   * 小熊头收回知识库（用户 12-01：原来一下就没了，没意思）：整张拍成一张纸飞回去，和桌面贴收回同一套动画。
+   * 小镇开着：钻回小镇里放大镜所在的地方（抽屉开着是放大镜，关着是日期下面的小抽屉），那里弹一下；
+   * 小镇收着：飞回小熊，小熊被压一下。没有动画层、窗口没露出来时直接关。
+   */
+  function closeKb() {
+    const win = kbWin;
+    if (!win || win.isDestroyed() || win.flyingHome) return;
+    const target = kbHome();
+    if (!fx?.fly || !target || !win.isVisible() || win.isMinimized?.()) { win.close(); return; }
+    win.flyingHome = true;
+    const rect = win.getContentBounds();
+    void win.webContents.capturePage().then(image => image.toDataURL(), () => '').then(image => {
+      const flight = fx.fly({ rect, to: target.to, color: '#fffdf8', image });
+      void flight.shown.then(() => { if (!win.isDestroyed()) win.close(); });
+      void flight.arrived.then(() => {
+        if (!target.board) pet?.react?.('gulp');
+        else if (board && !board.isDestroyed()) board.webContents.send('town:kb-home');
+      });
+    });
+  }
+  /** 知识库飞回哪里：小镇露着就回小镇（放大镜的位置，没报上来就回画板上沿中间），否则回小熊。 */
+  function kbHome() {
+    if (board && !board.isDestroyed() && board.isVisible() && !board.isMinimized?.()) {
+      const b = board.getContentBounds();
+      const home = boardViewport?.kbHome;
+      return { board: true, to: home ? { x: b.x + home.x, y: b.y + home.y } : { x: b.x + b.width / 2, y: b.y + 80 } };
+    }
+    const bear = pet?.bounds?.();
+    return bear ? { board: false, to: { x: bear.x + bear.width * 0.5, y: bear.y + bear.height * 0.56 } } : null;
+  }
 
   ipcMain.handle('town:get', event => {
     const win = ownWindow(event);
@@ -671,7 +702,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   ipcMain.on('town:drag-end', (event, dropped) => { if (ownWindow(event)) finishDrag(dropped === true); });
   ipcMain.on('town:viewport', (event, v) => {
     if (board && ownWindow(event) === board && v &&
-        ['x', 'y', 'width', 'height', 'scrollLeft', 'scrollTop'].every(key => Number.isFinite(v[key]))) boardViewport = v;
+        ['x', 'y', 'width', 'height', 'scrollLeft', 'scrollTop'].every(key => Number.isFinite(v[key]))) {
+      // kbHome：放大镜（或收着的小抽屉）在小镇窗口里的中心，知识库收回时飞回这里；没有或不对就不要。
+      const home = v.kbHome && Number.isFinite(v.kbHome.x) && Number.isFinite(v.kbHome.y) ? { x: v.kbHome.x, y: v.kbHome.y } : null;
+      boardViewport = { ...v, kbHome: home };
+    }
   });
   ipcMain.on('town:hide', event => { if (board && ownWindow(event) === board) show(false); });
   ipcMain.on('town:exit', event => { if (board && ownWindow(event) === board) onExit(); });

@@ -56,6 +56,32 @@ let scrollFrame = 0;
 let saveMessageTimer;
 const nodes = new Map();
 if (floatId) document.body.classList.add('floating');
+/** 把画板位置再报一次给主进程（抽屉开关、换天时放大镜挪了位置）。小镇窗口里才有。 */
+let reportBoard = () => {};
+/** 知识库收回时飞回哪里：抽屉开着是放大镜，收着是日期下面的小抽屉；都看不见就不报。 */
+function kbHomeTarget() {
+  const lens = document.getElementById('shelfKb');
+  const pull = document.getElementById('drawerPull');
+  for (const el of [lens, pull]) {
+    if (!el || el.closest('[hidden]')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height) return el;
+  }
+  return null;
+}
+function kbHomeSpot() {
+  const r = kbHomeTarget()?.getBoundingClientRect();
+  return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null;
+}
+/** 知识库钻回来了：放大镜（或小抽屉）弹一下，像被塞进去了。 */
+function catchKb() {
+  const el = kbHomeTarget();
+  if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.animate([
+    { transform: 'none' }, { transform: 'translateY(2px) scale(1.18, .82)' },
+    { transform: 'translateY(-3px) scale(.94, 1.08) rotate(-4deg)' }, { transform: 'none' },
+  ], { duration: 420, easing: 'cubic-bezier(.3, 1.4, .5, 1)' });
+}
 if (town) {
   document.body.classList.add('town');
   document.title = '手账熊';
@@ -66,8 +92,9 @@ if (town) {
   const report = () => {
     const { x, y, width, height } = viewport.getBoundingClientRect();
     const side = townSide();
-    api.reportViewport({ x: x + side, y, width: width - side * 2, height, side, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop });
+    api.reportViewport({ x: x + side, y, width: width - side * 2, height, side, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop, kbHome: kbHomeSpot() });
   };
+  reportBoard = report;
   new ResizeObserver(report).observe(viewport);
   // 窗口变宽变窄：画板跟着变，东西重新收进画板。
   let boardSpan = 0;

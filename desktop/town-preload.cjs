@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('doubearTown', {
   // 知识库：抽屉里拖出放大镜打开窗口；知识库里点「原文」，小镇翻到那一天、选中原件。
   openKb: at => ipcRenderer.send('town:open-kb', at),
   onKbOriginal: fn => ipcRenderer.on('town:kb-original', (_event, target) => fn(target)),
+  // 知识库收回、钻回小镇时：放大镜（或小抽屉）弹一下。
+  onKbHome: fn => ipcRenderer.on('town:kb-home', () => fn()),
   passThrough: value => ipcRenderer.send('town:pass-through', value === true),
   // 桌面贴亮着时问一下鼠标还在不在纸上（窗口里的坐标）。
   cursor: () => ipcRenderer.invoke('town:cursor'),

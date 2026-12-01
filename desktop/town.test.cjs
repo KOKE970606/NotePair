@@ -445,6 +445,54 @@ test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知�
   assert.equal(h.windows.at(-1), again);
 });
 
+test('小熊头收回知识库（12-01）：小镇开着飞回放大镜、那里弹一下；小镇收着飞回小熊、小熊被压一下；假纸画出后才关', async t => {
+  const fx = fakeFx();
+  const flights = []; const waits = [];
+  fx.fly = data => { let shown, arrived; flights.push(data); waits.push({ shown: () => shown(), arrived: () => arrived() }); return { shown: new Promise(r => { shown = r; }), arrived: new Promise(r => { arrived = r; }) }; };
+  const reactions = [];
+  const pet = { bounds: () => ({ x: 1700, y: 900, width: 135, height: 135 }), react: (...args) => reactions.push(args) };
+  const h = setup(t, { fx, pet });
+  h.controller.show();
+  const board = h.windows[0];
+  board.visible = true;
+  h.store.state.accountEditable = true;
+  h.ipc.emit('town:viewport', h.event(board), { x: 0, y: 112, width: 720, height: 700, scrollLeft: 0, scrollTop: 0, kbHome: { x: 40, y: 96 } });
+  h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });
+  const kbWin = h.windows.at(-1); kbWin.visible = true;
+  h.ipc.emit('kb:close', h.event(kbWin));
+  await tickLater();
+  assert.equal(flights.length, 1);
+  assert.deepEqual(flights[0].to, { x: board.bounds.x + 40, y: board.bounds.y + 96 }, '飞回小镇里放大镜的位置');
+  assert.equal(flights[0].land, undefined, '钻进去，不是落在画板上');
+  assert.equal(kbWin.isDestroyed(), false, '假纸画出前真实窗口还在');
+  h.ipc.emit('kb:close', h.event(kbWin));
+  await tickLater();
+  assert.equal(flights.length, 1, '飞着的时候再点不重复');
+  waits[0].shown(); await tickLater();
+  assert.equal(kbWin.isDestroyed(), true);
+  waits[0].arrived(); await tickLater();
+  assert.equal(board.webContents.sent.filter(([channel]) => channel === 'town:kb-home').length, 1, '放大镜接住，弹一下');
+  assert.equal(reactions.length, 0);
+  // 小镇收着：飞回小熊。
+  h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });
+  const again = h.windows.at(-1); again.visible = true;
+  board.visible = false;
+  h.ipc.emit('kb:close', h.event(again));
+  await tickLater();
+  assert.deepEqual(flights[1].to, { x: 1767.5, y: 975.6 });
+  waits[1].shown(); waits[1].arrived(); await tickLater();
+  assert.equal(again.isDestroyed(), true);
+  assert.deepEqual(reactions.at(-1), ['gulp']);
+  // 页面报来的位置不对就不要，飞回画板上沿中间。
+  h.ipc.emit('town:viewport', h.event(board), { x: 0, y: 112, width: 720, height: 700, scrollLeft: 0, scrollTop: 0, kbHome: { x: '坏', y: 1 } });
+  board.visible = true;
+  h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });
+  const third = h.windows.at(-1); third.visible = true;
+  h.ipc.emit('kb:close', h.event(third));
+  await tickLater();
+  assert.deepEqual(flights[2].to, { x: board.bounds.x + board.bounds.width / 2, y: board.bounds.y + 80 });
+});
+
 test('「找记录」「来源」都去掉了：通道都不在；翻到原件那天的通道留给知识库的「原文」，只认小镇窗口', async t => {
   const h = setup(t); h.controller.show();
   const floating = await pullNote(h);

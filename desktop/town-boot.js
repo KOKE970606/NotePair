@@ -43,6 +43,8 @@ api.onFocus(id => focusEditor(id));
 api.onNotice(announce);
 // 桌面贴正落回画板原位：先藏着画板上这张，纸落稳了再露出来。
 api.onLanding?.((id, active) => nodes.get(id)?.classList.toggle('is-landing', active === true));
+// 知识库收回、钻回小镇：放大镜（或小抽屉）接住，弹一下。
+api.onKbHome?.(() => { if (!floatId) catchKb(); });
 // 知识库里点「原文」：小镇翻到那一天、选中原件；整理卡里「想记住」寄来的那条，翻开那天的整理卡。
 api.onKbOriginal?.(async target => {
   if (floatId || !target?.date) return;

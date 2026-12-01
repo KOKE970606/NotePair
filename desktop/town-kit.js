@@ -127,6 +127,7 @@ function setShelf(open) {
   toolShelf.hidden = !open;
   drawer.classList.toggle('is-open', open);
   document.getElementById('drawerPull').setAttribute('aria-expanded', String(open));
+  reportBoard();
 }
 if (drawer) {
   document.getElementById('drawerPull').onclick = () => setShelf(toolShelf.hidden);
@@ -141,6 +142,8 @@ function syncDrawer(next) {
   if (!show) setShelf(false);
   else { void checkDrinkSeen(); void checkKeysSeen(); }
   if (drinkSheet && !drinkSheet.hidden) fillDrinkSheet();
+  // 抽屉露不露变了，知识库收回时飞去的地方也跟着变。
+  reportBoard();
 }
 /** 每种饮品一天只有一排：已经有了就让那一排晃一下，不再拿新的。 */
 async function addDrink(color, at) {
