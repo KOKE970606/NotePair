@@ -1148,7 +1148,7 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
   padding: 38px 0 0; color: var(--ll-ink);
 }
 #drinkSheet .sheet-paper {
-  position: relative; z-index: 2; padding: 22px 34px 26px;
+  position: relative; z-index: 2; padding: 22px 34px 26px; overflow: visible;
   background: var(--ll-sheet-grid), var(--ll-slip, #fbf8f1);
   border-radius: 3px 5px 4px 6px; box-shadow: 0 20px 44px rgb(var(--ll-shade) / .26), 0 1px 3px rgb(var(--ll-shade) / .2);
   transform-origin: left center;
@@ -1187,7 +1187,9 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 #drinkSheet .sheet-heap { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 84px; }
 #drinkSheet .heap-pile { position: relative; }
 #drinkSheet .heap-pile svg { position: absolute; display: block; overflow: visible; transform-origin: 50% 100%; animation: cup-fall .42s cubic-bezier(.3, 1.35, .5, 1) both; animation-delay: var(--d, 0ms); }
+#drinkSheet .heap-pile svg.is-big { animation: big-fall .56s cubic-bezier(.24, 1.25, .42, 1) both; animation-delay: var(--d, 0ms); }
 @keyframes cup-fall { 0% { translate: 0 -46px; opacity: 0; } 45% { opacity: 1; } 100% { translate: 0 0; opacity: 1; } }
+@keyframes big-fall { 0% { translate: 0 -58px; opacity: 0; } 40% { opacity: 1; } 100% { translate: 0 0; opacity: 1; } }
 #drinkSheet .sheet-heap figcaption { display: flex; flex-direction: column; align-items: center; gap: 1px; font-family: var(--ll-reading-font); color: var(--ll-pencil-text, #6b6660); white-space: nowrap; }
 #drinkSheet .sheet-heap figcaption b { font-weight: 400; font-size: 18px; color: var(--ll-ink-soft); border-bottom: 3px solid color-mix(in srgb, var(--ink) 55%, transparent); line-height: 1.1; }
 #drinkSheet .sheet-heap figcaption small { font-size: 14px; }

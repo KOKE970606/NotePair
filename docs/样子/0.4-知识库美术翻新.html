@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库轻量美术翻新 样子</title>
+<link rel="stylesheet" href="../../assets/looseleaf/theme.css">
+<style>
+  /* 0.4 体验期：知识库纯美术翻新（不动数据结构与核心交互），给出两套样子挑定。 */
+  :root {
+    --ll-paper-grain: url("../../assets/looseleaf/paper-grain.svg");
+    --ll-note-fiber: url("../../assets/looseleaf/note-fiber.svg");
+    --kb-dot: radial-gradient(rgb(138 118 92 / .18) 1px, transparent 1px) 0 0 / 16px 16px;
+  }
+  body[data-looseleaf="board"].samples {
+    margin: 0;
+    padding: 26px 34px 76px;
+    background: var(--ll-paper) var(--ll-paper-grain);
+    color: var(--ll-ink);
+  }
+  h1 { margin: 0 0 6px; font: 400 26px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .04em; }
+  .lead { margin: 0 0 28px; font: 14.5px/1.8 var(--ll-reading-font); color: var(--ll-pencil-text); max-width: 840px; }
+  section.group { margin: 0 0 50px; }
+  h2.section-tag {
+    display: inline-block; margin: 0 0 10px; padding: 5px 20px 5px 12px;
+    font: 400 17px var(--ll-title-font, var(--ll-ui-font));
+    --tape: #9db9dc;
+    color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+    background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+    clip-path: var(--tape-ends);
+    transform: rotate(-.8deg);
+  }
+  .group:nth-of-type(2n) h2.section-tag { --tape: #f2a98f; transform: rotate(.6deg); }
+  .note-line { margin: 0 0 16px; font: 13.5px/1.75 var(--ll-reading-font); color: var(--ll-pencil-text); max-width: 830px; }
+
+  /* 公共小图标和软陶熊头收回按钮 */
+  .ink-btn {
+    display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer;
+    transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  .ink-btn:hover { transform: translateY(-1px) rotate(-7deg) scale(1.1); }
+  .ink-btn svg { width: 19px; height: 19px; overflow: visible; fill: #fbf8f1; stroke: #6f5a43; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  .ink-btn svg .line, .ink-btn svg .red { fill: none; }
+  .ink-btn svg .line { stroke: #8e887f; }
+  .ink-btn svg .red { stroke: #c2412d; }
+  .ink-btn svg .shade { fill: #f6e7cf; }
+
+  .bear-close {
+    width: 32px; height: 32px; padding: 0; border: 0; background: none; cursor: pointer;
+    display: grid; place-items: center; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  .bear-close:hover { transform: translateY(-1px) rotate(-6deg) scale(1.1); }
+  .bear-close img { width: 25px; height: 25px; object-fit: contain; filter: drop-shadow(0 1px 2px rgb(84 70 50 / .24)); pointer-events: none; }
+
+  /* ============ 方案甲：摊开的活页收藏册 ============ */
+  .win-a {
+    position: relative; width: min(840px, 100%); height: 575px;
+    display: flex; flex-direction: column;
+    border-radius: 10px 12px 12px 10px;
+    background: #fffdf5 var(--ll-paper-grain);
+    box-shadow: 0 18px 42px rgb(84 70 50 / .22), 0 2px 6px rgb(84 70 50 / .14);
+    border: 1px solid rgb(111 90 67 / .16);
+    overflow: hidden;
+  }
+  .win-a .kb-bar {
+    height: 50px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px 0 20px;
+    border-bottom: 1.2px dashed rgb(111 90 67 / .18);
+  }
+  .win-a .kb-bar h3 {
+    margin: 0 auto 0 0; display: flex; align-items: center; gap: 8px;
+    font: 400 20px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .04em; color: var(--ll-ink);
+  }
+  .kb-lens { width: 24px; height: 24px; background: url("../../desktop/kb-lens.svg") center / contain no-repeat; flex: none; }
+  .kb-now-tape {
+    --tape: #f2a98f; padding: 4px 16px 4px 10px; border: 0; cursor: pointer; white-space: nowrap;
+    font: 14px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .04em;
+    color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+    background: var(--tape-stripes), color-mix(in srgb, var(--tape) 86%, transparent);
+    clip-path: var(--tape-ends); transform: rotate(-1.6deg);
+  }
+
+  .win-a .book-body {
+    position: relative; flex: 1; min-height: 0;
+    display: grid; grid-template-columns: 222px 1fr;
+  }
+  /* 中间装订线与几枚手画活页环 */
+  .win-a .book-body::after {
+    content: ""; position: absolute; left: 222px; top: 8px; bottom: 8px; width: 22px; transform: translateX(-50%);
+    pointer-events: none; z-index: 4;
+    background:
+      linear-gradient(90deg, transparent, rgb(84 70 50 / .07) 48%, rgb(84 70 50 / .13) 50%, rgb(84 70 50 / .04) 54%, transparent),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='92' viewBox='0 0 22 92'%3E%3Ccircle cx='5' cy='46' r='2.3' fill='%23d8cdb9' stroke='%236f5a43' stroke-width='.9'/%3E%3Ccircle cx='17' cy='46' r='2.3' fill='%23d8cdb9' stroke='%236f5a43' stroke-width='.9'/%3E%3Cpath d='M4.8 44.6C8.5 39 14.5 39 17.2 44.6' fill='none' stroke='%236f5a43' stroke-width='1.5' stroke-linecap='round'/%3E%3Cpath d='M4.8 46.8C8.5 42.2 14.5 42.2 17.2 46.8' fill='none' stroke='%23fbf8f1' stroke-width='.8' stroke-linecap='round' opacity='.7'/%3E%3C/svg%3E") center / 22px 92px repeat-y;
+  }
+
+  .win-a .kb-tags {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 7px;
+    padding: 12px 18px 16px 14px; overflow: auto; scrollbar-width: none;
+    background: linear-gradient(90deg, rgb(246 239 224 / .35), rgb(246 239 224 / .75));
+  }
+  .win-a .kb-tags::-webkit-scrollbar { display: none; }
+  .win-a .tag-tape {
+    --tape: #f3cf6b; display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+    padding: 4px 15px 4px 10px; border: 0; cursor: pointer; text-align: left;
+    font: 14px/1.3 var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .02em;
+    color: color-mix(in srgb, var(--tape) 24%, var(--ll-ink));
+    background: var(--tape-stripes), color-mix(in srgb, var(--tape) 86%, transparent);
+    clip-path: var(--tape-ends);
+    transition: transform .16s cubic-bezier(.34, 1.56, .64, 1), opacity .16s;
+  }
+  .win-a .tag-tape span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .win-a .tag-tape small { font: 11.5px var(--ll-reading-font); opacity: .75; flex: none; }
+  .win-a .tag-tape:nth-child(4n+2) { --tape: #9cc5a1; }
+  .win-a .tag-tape:nth-child(4n+3) { --tape: #d7a6c9; }
+  .win-a .tag-tape:nth-child(4n) { --tape: #9db9dc; }
+  /* 只有 1 条的零散标签轻一点、退后一点，突出 2+ 条的核心主题 */
+  .win-a .tag-tape.is-single {
+    padding: 3px 13px 3px 9px; font-size: 13px;
+    font-family: var(--ll-reading-font); opacity: .82;
+  }
+  .win-a .tag-tape:hover { transform: translateX(3px) rotate(-1.5deg); opacity: 1; }
+  .win-a .tag-tape.is-on {
+    transform: translateX(10px) rotate(-1.4deg); filter: saturate(1.22); opacity: 1;
+    box-shadow: 0 2px 5px rgb(84 70 50 / .14);
+  }
+  .win-a .tags-bear {
+    margin-top: auto; padding-top: 10px; display: flex; align-items: flex-end; gap: 6px;
+    color: var(--ll-pencil-mark); font: 12px/1.5 var(--ll-reading-font);
+  }
+  .win-a .tags-bear img { width: 54px; height: 60px; object-fit: contain; opacity: .92; pointer-events: none; }
+
+  .win-a .kb-page {
+    position: relative; padding: 16px 26px 26px 30px; overflow: auto; scrollbar-width: none;
+    background: var(--kb-dot);
+  }
+  .win-a .kb-page::-webkit-scrollbar { display: none; }
+  .win-a .page-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 14px; }
+  .win-a .page-head h4 { margin: 0; font: 400 24px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .03em; color: var(--ll-ink); }
+  .win-a .page-stamp {
+    padding: 1px 8px; border: 1.2px dashed rgb(111 90 67 / .38); border-radius: 10px;
+    font: 12px var(--ll-reading-font); color: var(--ll-pencil-text); transform: rotate(-2deg);
+  }
+
+  /* 汇总大便签：上方一点装饰小胶带 + 彩色手绘要点记号 */
+  .win-a .kb-summary {
+    position: relative; margin: 0 0 22px; padding: 14px 20px 18px;
+    border-radius: 3px 4px 7px 3px; transform: rotate(-.35deg);
+    background: var(--ll-note-fiber) 0 0 / 240px, #fff0ad; background-blend-mode: multiply;
+    box-shadow: 0 4px 12px rgb(84 70 50 / .12), 0 1px 2px rgb(84 70 50 / .1);
+  }
+  .win-a .kb-summary::before {
+    content: ""; position: absolute; left: 50%; top: -8px; width: 66px; height: 15px; transform: translateX(-50%) rotate(-1.5deg);
+    background: var(--tape-stripes), rgb(157 185 220 / .72); clip-path: var(--tape-ends); pointer-events: none;
+  }
+  .win-a .kb-summary header {
+    display: flex; align-items: center; gap: 2px; margin-bottom: 8px;
+    font: 12.5px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .05em; color: var(--ll-pencil-text);
+  }
+  .win-a .kb-summary header span { margin-right: auto; }
+  .win-a .kb-summary .ink-btn { width: 26px; height: 26px; opacity: .45; }
+  .win-a .kb-summary:hover .ink-btn { opacity: 1; }
+
+  /* 汇总内容：主点漫黑 + 粉斜杠，次点悠哉 + 蓝点，拉开层级 */
+  .sum-points { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  .sum-points > li { position: relative; padding-left: 18px; font: 400 16.5px/1.65 var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink); }
+  .sum-points > li::before {
+    content: ""; position: absolute; left: 2px; top: 8px; width: 5px; height: 12px; border-radius: 3px;
+    background: var(--ll-bubblegum, #ec8ca5); transform: rotate(12deg);
+  }
+  .sum-sub { margin: 3px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+  .sum-sub li { position: relative; padding-left: 15px; font: 400 14.5px/1.7 var(--ll-reading-font); color: var(--ll-pencil-text); }
+  .sum-sub li::before {
+    content: ""; position: absolute; left: 3px; top: 10px; width: 5.5px; height: 5.5px; border-radius: 50%;
+    background: #6f9ed1;
+  }
+
+  .kb-from { margin: 0 0 4px; font: 12.5px var(--ll-reading-font); color: var(--ll-pencil-mark); }
+  .kb-items { list-style: none; margin: 0; padding: 0; }
+  .kb-item {
+    display: grid; grid-template-columns: 46px 1fr auto auto; gap: 6px; align-items: center;
+    padding: 7px 4px; border-bottom: 1.2px dashed rgb(84 70 50 / .16);
+    font: 14px/1.6 var(--ll-reading-font); color: var(--ll-pencil-text);
+  }
+  .kb-item time { font-size: 12px; opacity: .82; }
+  .kb-item .ink-btn { width: 24px; height: 24px; opacity: .28; }
+  .kb-item:hover .ink-btn { opacity: .9; }
+
+  /* ============ 方案乙：小熊剪贴夹 · 卡片本 ============ */
+  .win-b-cover {
+    position: relative; width: min(850px, 100%); height: 588px; padding: 10px; box-sizing: border-box;
+    border-radius: 14px;
+    background: #dcc7a4 var(--ll-paper-grain);
+    box-shadow: 0 20px 44px rgb(84 70 50 / .24), inset 0 1px 0 rgb(255 255 255 / .45);
+  }
+  .win-b {
+    position: relative; height: 100%; display: flex; flex-direction: column;
+    border-radius: 9px; background: #fbf8f1 var(--ll-paper-grain);
+    box-shadow: 0 2px 6px rgb(84 70 50 / .16); overflow: hidden;
+  }
+  .win-b .kb-bar {
+    height: 48px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 18px;
+    background: rgb(246 239 224 / .55); border-bottom: 1px solid rgb(111 90 67 / .12);
+  }
+  .win-b .kb-bar h3 {
+    margin: 0 auto 0 0; display: flex; align-items: center; gap: 8px;
+    font: 400 19px var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink);
+  }
+  .win-b .kb-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 226px 1fr; }
+
+  /* 方案乙左侧：把「常聊的主题（2+条）」和「散落的一笔（1条）」自然分开 */
+  .win-b .kb-tags {
+    padding: 12px 10px 14px 14px; overflow: auto; scrollbar-width: none;
+    border-right: 1.4px dashed rgb(111 90 67 / .18);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .win-b .kb-tags::-webkit-scrollbar { display: none; }
+  .tags-cap {
+    margin: 2px 0 2px 4px; font: 11.5px var(--ll-reading-font); color: var(--ll-pencil-mark); letter-spacing: .04em;
+  }
+  .tags-sep {
+    margin: 8px 4px 4px; padding-top: 8px; border-top: 1.2px dashed rgb(111 90 67 / .22);
+    font: 11.5px var(--ll-reading-font); color: var(--ll-pencil-mark);
+  }
+  .win-b .tag-tape {
+    --tape: #f3cf6b; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; align-self: flex-start;
+    padding: 4px 15px 4px 10px; border: 0; cursor: pointer;
+    font: 14px/1.3 var(--ll-title-font, var(--ll-ui-font));
+    color: color-mix(in srgb, var(--tape) 24%, var(--ll-ink));
+    background: var(--tape-stripes), color-mix(in srgb, var(--tape) 86%, transparent);
+    clip-path: var(--tape-ends);
+    transition: transform .16s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  .win-b .tag-tape span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .win-b .tag-tape small { font: 11.5px var(--ll-reading-font); opacity: .75; flex: none; }
+  .win-b .tag-tape:nth-of-type(4n+2) { --tape: #9cc5a1; }
+  .win-b .tag-tape:nth-of-type(4n+3) { --tape: #d7a6c9; }
+  .win-b .tag-tape:nth-of-type(4n) { --tape: #9db9dc; }
+  .win-b .tag-tape.is-on { transform: translateX(8px) rotate(-1.5deg); filter: saturate(1.25); }
+
+  /* 单条零散标签：轻盈的手写小纸签，不和核心大胶带抢眼 */
+  .win-b .tag-slip {
+    display: inline-flex; align-items: center; gap: 5px; max-width: 100%; align-self: flex-start;
+    padding: 2px 10px 2px 8px; border: 1px solid rgb(111 90 67 / .18); border-radius: 4px 6px 4px 5px;
+    background: #fffdf6; cursor: pointer;
+    font: 13px/1.45 var(--ll-reading-font); color: var(--ll-pencil-text);
+    transition: transform .14s, background .14s;
+  }
+  .win-b .tag-slip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .win-b .tag-slip:hover { background: #fff4c8; color: var(--ll-ink); transform: translateX(3px); }
+  .win-b .tag-slip.is-on { background: #fff0ad; border-color: #6f5a43; color: var(--ll-ink); transform: translateX(6px); }
+
+  /* 方案乙右侧：白纸卡片块 + 页角小软陶贴纸 */
+  .win-b .kb-page { position: relative; padding: 16px 26px 26px 24px; overflow: auto; scrollbar-width: none; }
+  .win-b .kb-page::-webkit-scrollbar { display: none; }
+  .win-b .page-doodle {
+    position: absolute; right: 20px; top: 10px; width: 46px; height: 46px;
+    object-fit: contain; opacity: .88; transform: rotate(8deg); pointer-events: none;
+  }
+  .win-b .page-head { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; }
+  .win-b .page-head h4 { margin: 0; font: 400 24px var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink); }
+
+  .win-b .kb-summary {
+    position: relative; margin: 0 0 20px; padding: 14px 20px 18px;
+    border-radius: 5px 6px 8px 4px;
+    background: var(--ll-note-fiber) 0 0 / 240px, #fff2b8; background-blend-mode: multiply;
+    box-shadow: 0 3px 10px rgb(84 70 50 / .11);
+  }
+  .win-b .kb-summary header {
+    display: flex; align-items: center; gap: 4px; margin-bottom: 10px;
+    font: 12.5px var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-pencil-text);
+  }
+  .win-b .kb-summary header span { margin-right: auto; }
+  .win-b .kb-summary .ink-btn { width: 26px; height: 26px; opacity: .48; }
+  .win-b .kb-summary:hover .ink-btn { opacity: 1; }
+
+  .win-b .sum-points { gap: 11px; }
+  .win-b .sum-points > li {
+    padding: 0 0 9px 20px; border-bottom: 1px dashed rgb(111 90 67 / .14);
+  }
+  .win-b .sum-points > li:last-child { padding-bottom: 0; border-bottom: 0; }
+  .win-b .sum-points > li::before {
+    width: 11px; height: 11px; left: 1px; top: 7px; border-radius: 50%;
+    background: #f6cf5a; border: 1.3px solid #6f5a43; transform: none;
+  }
+
+  /* 右页切页小动画 */
+  .page-fade { animation: page-flip .2s ease-out; }
+  @keyframes page-flip { from { opacity: .45; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body data-looseleaf="board" class="samples">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="iconRedo"><path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z"/><path class="line" d="M6.8 8.4h4.8M7 11.2h3.8"/><path class="red" d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19"/><path class="red" d="M17.2 10.9 19.4 9.4 20.8 11.8"/></g>
+    <g id="iconCopy"><path class="shade" d="M4.4 3.8 14.8 3.4 15.2 15.8 4.8 16.2Z"/><path d="M8.6 7.6 19.4 7.2 19.8 20.4 9 20.8Z"/><path class="line" d="M11.4 11.4h5.4M11.6 14.2h4.6M11.6 17h3.4"/></g>
+    <g id="iconOriginal"><path d="M8.4 4.2 19.4 3.8 19.8 19.6 8.8 20Z"/><path class="line" d="M11.4 8.2h5.6M11.6 11h4.6M11.6 13.8h5"/><path class="red" d="M2.8 15.8h8.4M5.8 12.8l-3 3 3 3"/></g>
+    <g id="iconTear"><path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/></g>
+  </defs>
+</svg>
+
+<h1>知识库轻量美术翻新：样子</h1>
+<p class="lead">不动数据结构、不改「抽出来、放回去、撕掉」交互、不加搜索框，只换上 0.4 的手账材质和软陶熊贴纸。两套样子都用了你截图里的真实标签与「创新灵感」文案，左边前几个标签可以直接点着切页试手感，右上角收回都已统一换成软陶熊头贴纸。</p>
+
+<!-- ============ 方案甲：摊开的活页收藏册 ============ -->
+<section class="group">
+  <h2 class="section-tag">一、方案甲　摊开的活页收藏册</h2>
+  <p class="note-line">整扇窗口做成摊开的双页活页本：中间是手画小活页环，左边是稍微放宽的暖纸目录（2+ 条主题用饱和胶带，1 条标签降成轻盈小号字体，左下角坐着捧小纸的软陶熊）；右边是点阵收藏页，黄便签顶部斜贴一小段蓝胶带，<b>主点用漫黑体 + 粉色蜡笔斜杠，次点用悠哉体 + 蓝色小圆点</b>，扫读一下就抓得到重点。</p>
+
+  <div class="win-a" id="winA">
+    <header class="kb-bar">
+      <h3><i class="kb-lens"></i>知识库</h3>
+      <button type="button" class="kb-now-tape">现在就理 · 3</button>
+      <button type="button" class="bear-close" title="收回"><img src="../../assets/looseleaf/doodle/stamp-bear.png" alt="收回"></button>
+    </header>
+    <div class="book-body">
+      <aside class="kb-tags" id="tagsA"></aside>
+      <main class="kb-page" id="pageA"></main>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 方案乙：小熊剪贴夹 · 卡片本 ============ -->
+<section class="group">
+  <h2 class="section-tag">二、方案乙　小熊剪贴夹 · 卡片本</h2>
+  <p class="note-line">外圈加一层温润的浅牛皮纸硬夹板边（和月历换季统一）；左边用一道虚线把「攒起来的主题（2+ 条）」和「零散的一笔（1 条小纸签）」自然分开，不让一堆 `1` 淹没重点；右边黄便签里用小黄星圆标 + 虚线把每条主点隔开，右上角贴一枚太阳/花朵软陶贴纸。</p>
+
+  <div class="win-b-cover">
+    <div class="win-b" id="winB">
+      <header class="kb-bar">
+        <h3><i class="kb-lens"></i>知识库</h3>
+        <button type="button" class="kb-now-tape">现在就理 · 3</button>
+        <button type="button" class="bear-close" title="收回"><img src="../../assets/looseleaf/doodle/stamp-bear.png" alt="收回"></button>
+      </header>
+      <div class="kb-body">
+        <aside class="kb-tags" id="tagsB"></aside>
+        <main class="kb-page" id="pageB"></main>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+'use strict';
+
+const TAGS = [
+  { id: 'insp', name: '创新灵感', count: 4, doodle: '../../assets/looseleaf/doodle/sun-1.png',
+    points: [
+      { text: '迭代与重构本身会带来新发现', sub: ['每次迭代、新版本、重组和重新构想都能发现更好、很棒的东西', '不必成为所有领域专家，只需保持关注'] },
+      { text: '创新不是乱投飞镖，产能高后稀缺的是瞄准', sub: ['往墙上乱飞飞镖不是找灵感的好方法', '产能变高后，稀缺的不是投出更多飞镖，而是瞄准'] },
+      { text: '做全新产品要面对未知之未知', sub: ['必须勇敢面对让你夜夜不能寐的未知之未知'] },
+      { text: 'Super Hexagon 范式改包装：盾牌反射子弹', sub: ['类似守卫，最重要的是绝不后退', '题材：洁癖妈妈对熊孩子'] },
+    ],
+    items: [
+      { date: '12-02', title: '迭代中发现新东西' },
+      { date: '12-01', title: '产能高后瞄准比乱投飞镖重要' },
+      { date: '11-29', title: '面对未知之未知' },
+      { date: '11-28', title: '盾牌反射子弹的守卫题材' },
+    ]
+  },
+  { id: 'talent', name: '人才判断', count: 2, doodle: '../../assets/looseleaf/doodle/flowers.png',
+    points: [
+      { text: '看人在没写进要求的地方肯不肯多走一步', sub: ['对作品有自觉的人，不等别人催就会顺手修掉别扭'] },
+      { text: '沟通时能直接讲清取舍理由，比面面俱到更重要', sub: [] },
+    ],
+    items: [
+      { date: '11-27', title: '自驱力和作品自觉' },
+      { date: '11-24', title: '讲清取舍比迎合更稳' },
+    ]
+  },
+  { id: 'good', name: '好想法的标准', count: 2, doodle: '../../assets/looseleaf/doodle/tulip.png',
+    points: [
+      { text: '不用解释半天就能让人立刻想试一下', sub: ['越需要靠口头兜售的设计，往往内核还不够硬'] },
+      { text: '拿掉以后行为真的会变，才算有效能力', sub: [] },
+    ],
+    items: [
+      { date: '11-26', title: '好东西不需要长篇解释' },
+      { date: '11-22', title: '用删掉测试检验每一项改动' },
+    ]
+  },
+  { id: 'predict', name: '底层认识与预测能力', count: 2, doodle: '../../assets/looseleaf/doodle/cloud.png',
+    points: [
+      { text: '先分清什么是不会变的规律，再看表层花样', sub: ['工具和形式换得很快，人的懒、好奇和怕麻烦几乎没变'] },
+    ],
+    items: [
+      { date: '11-25', title: '看不变的人性底座' },
+      { date: '11-20', title: '底层判断决定预测准度' },
+    ]
+  },
+  { id: 'design', name: '设计心法', count: 2, doodle: '../../assets/looseleaf/doodle/bird-1.png',
+    points: [
+      { text: '能用现有的几样组合出来，就不新造控件', sub: ['每次新增一个按钮或概念，都是在向使用的人收认知税'] },
+    ],
+    items: [
+      { date: '12-01', title: '能组合出来就不新增' },
+      { date: '11-23', title: '收起复杂，留出呼吸' },
+    ]
+  },
+  { id: 'ip', name: 'IP形象设计', count: 1 },
+  { id: 'consist', name: '一致性与自洽设计', count: 1 },
+  { id: 'task', name: '任务式指挥', count: 1 },
+  { id: 'counter', name: '反事实思维', count: 1 },
+  { id: 'delay', name: '延迟满足', count: 1 },
+  { id: 'pure', name: '思考纯度', count: 1 },
+  { id: 'explore', name: '探索与利用', count: 1 },
+  { id: 'eff', name: '效率与质量', count: 1 },
+  { id: 'time', name: '时间约束', count: 1 },
+  { id: 'org', name: '组织思考', count: 1 },
+  { id: 'chain', name: '连锁改局范式', count: 1 },
+];
+
+function pageHtml(tag, showDoodle) {
+  const pts = tag.points || [
+    { text: `关于「${tag.name}」记下的一段想法`, sub: ['可以在左栏点前 5 个多条标签看完整汇总效果'] },
+  ];
+  const items = tag.items || [{ date: '11-28', title: `${tag.name}的随手记` }];
+  const doodle = showDoodle ? `<img class="page-doodle" src="${tag.doodle || '../../assets/looseleaf/doodle/smile-1.png'}" alt="">` : '';
+  return `
+    <div class="page-fade">
+      ${doodle}
+      <div class="page-head">
+        <h4>${tag.name}</h4>
+        <span class="page-stamp">${tag.count} 条</span>
+      </div>
+      <section class="kb-summary">
+        <header>
+          <span>熊理的</span>
+          <button type="button" class="ink-btn" title="再理一次"><svg viewBox="0 0 24 24"><use href="#iconRedo"/></svg></button>
+          <button type="button" class="ink-btn" title="复制汇总"><svg viewBox="0 0 24 24"><use href="#iconCopy"/></svg></button>
+        </header>
+        <ul class="sum-points">
+          ${pts.map(p => `<li>${p.text}${p.sub?.length ? `<ul class="sum-sub">${p.sub.map(s => `<li>${s}</li>`).join('')}</ul>` : ''}</li>`).join('')}
+        </ul>
+      </section>
+      <p class="kb-from">从这 ${items.length} 条理出来的</p>
+      <ul class="kb-items">
+        ${items.map(it => `
+          <li class="kb-item">
+            <time>${it.date}</time>
+            <span>${it.title}</span>
+            <button type="button" class="ink-btn" title="回到原文"><svg viewBox="0 0 24 24"><use href="#iconOriginal"/></svg></button>
+            <button type="button" class="ink-btn" title="撕掉这一条"><svg viewBox="0 0 24 24"><use href="#iconTear"/></svg></button>
+          </li>
+        `).join('')}
+      </ul>
+    </div>`;
+}
+
+/* 方案甲渲染与交互 */
+let activeA = 'insp';
+function renderA() {
+  const tagsA = document.getElementById('tagsA');
+  const buttons = TAGS.map(t => `<button type="button" class="tag-tape${t.count === 1 ? ' is-single' : ''}${t.id === activeA ? ' is-on' : ''}" data-id="${t.id}" title="${t.name}"><span>${t.name}</span><small>${t.count}</small></button>`).join('');
+  tagsA.innerHTML = `${buttons}<div class="tags-bear"><img src="../../assets/looseleaf/doodle/bear-sitting.png" alt=""><span>打了星的想法都攒在这本里</span></div>`;
+  const tag = TAGS.find(t => t.id === activeA);
+  document.getElementById('pageA').innerHTML = pageHtml(tag, false);
+}
+document.getElementById('tagsA').addEventListener('click', e => {
+  const btn = e.target.closest('[data-id]');
+  if (!btn || btn.dataset.id === activeA) return;
+  activeA = btn.dataset.id;
+  renderA();
+});
+
+/* 方案乙渲染与交互 */
+let activeB = 'insp';
+function renderB() {
+  const tagsB = document.getElementById('tagsB');
+  const multi = TAGS.filter(t => t.count > 1);
+  const single = TAGS.filter(t => t.count === 1);
+  const multiHtml = multi.map(t => `<button type="button" class="tag-tape${t.id === activeB ? ' is-on' : ''}" data-id="${t.id}" title="${t.name}"><span>${t.name}</span><small>${t.count}</small></button>`).join('');
+  const singleHtml = single.map(t => `<button type="button" class="tag-slip${t.id === activeB ? ' is-on' : ''}" data-id="${t.id}" title="${t.name}"><span>${t.name}</span></button>`).join('');
+  tagsB.innerHTML = `<span class="tags-cap">攒起来的主题</span>${multiHtml}<span class="tags-sep">零散一笔（1 条）</span>${singleHtml}`;
+  const tag = TAGS.find(t => t.id === activeB);
+  document.getElementById('pageB').innerHTML = pageHtml(tag, true);
+}
+document.getElementById('tagsB').addEventListener('click', e => {
+  const btn = e.target.closest('[data-id]');
+  if (!btn || btn.dataset.id === activeB) return;
+  activeB = btn.dataset.id;
+  renderB();
+});
+
+renderA();
+renderB();
+</script>
+</body>
+</html>

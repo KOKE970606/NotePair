@@ -8,6 +8,7 @@ const shelfStats = document.getElementById('shelfStats');
 const DRINK_KEYS = ['water', 'coffee', 'milk', 'tea'];
 const drinkByKey = key => Object.values(DRINKS).find(drink => drink.key === key);
 let sheetRange = 'day';
+let sheetMonth = '';
 let sheetYear = '';
 const sheetCache = new Map();
 let drinkSeen = false;
@@ -19,8 +20,11 @@ const keyCache = new Map();
 let keysSeen = false;
 let keysProbe = '';
 let keysLocal = 0;
-// 一根手指算多少下：今天一百下一根，本月一千下一根金手指（一个月按一百下算要堆几千根；换成金的，单位大了不显得少）。
+// 一根手指算多少下：今天一百下一根，本月一千下一根金手指（一个月按一百下算要堆几千根；换成金的，单位大了不显得少）；
+// 本月满 10 万下合并为一根大钻石手指（面积 8 倍，线性高 2.85 倍），和金手指纯上下叠放、不前后遮挡。
 const KEYS_PER_FINGER = { day: 100, month: 1000 };
+const KEYS_PER_DIAMOND = 100000;
+const DIAMOND_RATIO = 2.85;
 const KEY_INK = '#7f9fd6';
 // 一只竖着食指的小手（戴着蓝袖口），和杯子同一个画框（25×40），堆起来和杯子一样排。
 // 食指在左边、拇指横在前面（像 ☝）；手指居中两边握拳会像比中指，不要那样画。
@@ -33,8 +37,58 @@ const fingerArt = ({ skin, nail, cuff, sheen }) => `<path d="M4.6 31.4 21.2 31 2
   + (sheen ? `<path d="M6.9 10.4V20.6M13.4 17.2 13.3 19.2" fill="none" stroke="${sheen}" stroke-width="1.3" stroke-linecap="round"/>` : '');
 /** 金手指右上角的一颗小星：平时看不见，隔一会儿闪一下。 */
 const GLINT = '<path class="finger-glint" d="M17.6 3.6Q18 7.6 22 8 18 8.4 17.6 12.4 17.2 8.4 13.2 8 17.2 7.6 17.6 3.6Z" fill="#fffbe6" stroke="#d99a2b" stroke-width="1.1" stroke-linejoin="round"';
+const DIAMOND_GLINT = '<path class="finger-glint" d="M18.2 2Q18.7 7 23.8 7.5 18.7 8 18.2 13 17.7 8 12.6 7.5 17.7 7 18.2 2Z" fill="#ffffff" stroke="#538bb8" stroke-width=".9" stroke-linejoin="round"';
 const FINGER_ART = fingerArt({ skin: '#f7dcc4', nail: '#fdf0e4', cuff: '#b9cdec' });
 const GOLD_FINGER_ART = fingerArt({ skin: '#f3c94e', nail: '#fff1b8', cuff: '#d99a2b', sheen: '#fff3c4' });
+const DIAMOND_FINGER_ART = '<path d="M4.5 31.3 21.3 30.9 21.6 38.2 4.3 38.4Z" fill="#4f88c9" stroke="#6f5a43" stroke-width="1.25" stroke-linejoin="round"/>'
+  + '<path d="M5.2 33.4 20.6 33.1" fill="none" stroke="#d8f3ff" stroke-width="1.05" stroke-linecap="round"/><circle cx="17.8" cy="35.6" r=".85" fill="#fff"/>'
+  + '<path d="M5 30 5 6.6C5 4.4 6.4 3 8 3 9.6 3 10.9 4.4 10.9 6.6L11 16.4C11.6 15.4 13 15 14.2 15.2 15.4 15.4 16 16.2 16.1 17 16.9 16.3 18.2 16.2 19 16.8 19.7 17.3 19.9 18.1 19.9 18.8 20.8 18.6 21.6 19.6 21.5 21L21.2 27.4C21 30.6 19.6 32 18 32.4L7.2 32.6C5.8 32 5 31 5 30Z" fill="#b8ebff" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/>'
+  + '<path d="M5.4 10.2 8.1 8.8 8.3 21.5 5.4 22.8Z" fill="#effbff"/><path d="M8.1 8.8 10.6 10.6 10.8 17.2 8.3 21.5Z" fill="#89d3f5"/>'
+  + '<path d="M11 16.8 15.6 16.4 18.6 24.4 13.8 26.8 10.8 22.6Z" fill="#dff7ff" opacity=".88"/>'
+  + '<path d="M13.6 26.6 20.8 23.6 20.4 28.4 17.4 31.6 7.8 31.8 6.4 28.4Z" fill="#9cd6fa" opacity=".82"/>'
+  + '<path d="M5.4 12.2 8.1 10.6 10.6 12.4M8.1 10.6 8.3 22M11 18.4 15.4 20.6 20.8 19.8M15.4 20.6 14.2 27.4 19.6 29.2M14.2 27.4 8.2 31.2" fill="none" stroke="#538bb8" stroke-width=".65" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>'
+  + '<path d="M6.4 7C6.4 5.2 9.6 5.2 9.6 7 9.6 8.4 6.4 8.4 6.4 7Z" fill="#fff" stroke="#6f5a43" stroke-width=".85"/>'
+  + '<path d="M11 16.4C11.1 18 11 19.4 10.8 20.4M16.1 17C16.2 18.4 16.1 19.6 15.9 20.4M19.9 18.8C20 20 19.9 21 19.7 21.6" fill="none" stroke="#6f5a43" stroke-width=".95" stroke-linecap="round"/>'
+  + '<path d="M5.1 23.2C8.6 21.6 13 22 14.7 23.8 15.5 24.8 14.5 26.1 12.6 25.9 10.4 25.7 7.6 26.1 5.2 27.2" fill="#e6f9ff" stroke="#6f5a43" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"/>'
+  + '<path d="M6.5 13.4 7.7 18.2M12.2 17.6 14.2 18.8" fill="none" stroke="#fff" stroke-width="1.15" stroke-linecap="round"/>';
+// 本月饮品大号容器（46×56 格）：水 20 瓶合成大桶装水，咖啡/牛奶/奶茶 10 杯合成大壶/大鲜奶桶/分享桶奶茶。
+const DRINK_BIG = {
+  water: { unit: 20, sym: 'jugWater' },
+  coffee: { unit: 10, sym: 'jugCoffee' },
+  milk: { unit: 10, sym: 'jugMilk' },
+  tea: { unit: 10, sym: 'jugTea' },
+};
+const JUG_ARTS = {
+  jugWater: '<path d="M18.4 4.4 28 4.2 28.2 9.4C35.8 10.8 40 15.2 40 21.2L39.6 46.8C39.6 50.6 36.8 52.4 32.8 52.6L13.4 52.8C9.2 52.8 6.4 50.8 6.4 46.8L6.6 21.2C6.6 15.2 10.8 10.8 18.2 9.4Z" fill="#fbf8f1"/>'
+    + '<path d="M6.5 21.8C13.6 20.6 32.8 20.6 39.9 21.8L39.6 46.8C39.6 50.6 36.8 52.4 32.8 52.6L13.4 52.8C9.2 52.8 6.4 50.8 6.4 46.8Z" fill="#9fd3ec"/>'
+    + '<path d="M17.8 4.4 28.6 4.2 28.8 8.4 17.6 8.6Z" fill="#6dbbe6" stroke="#6f5a43" stroke-width="1.3" stroke-linejoin="round"/>'
+    + '<path d="M7.6 29.8C15.8 31.2 30.6 31.2 38.8 29.8M7.6 39.4C15.8 40.8 30.6 40.8 38.8 39.4" fill="none" stroke="#6f5a43" stroke-width="1.2" stroke-linecap="round" opacity=".55"/>'
+    + '<path d="M12.4 22.8V45.4" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".62"/>'
+    + '<path d="M39.8 23.6C44.2 23.2 44.6 31.8 39.8 32.2" fill="none" stroke="#6f5a43" stroke-width="1.5" stroke-linecap="round"/>'
+    + '<path d="M18.4 4.4 28 4.2 28.2 9.4C35.8 10.8 40 15.2 40 21.2L39.6 46.8C39.6 50.6 36.8 52.4 32.8 52.6L13.4 52.8C9.2 52.8 6.4 50.8 6.4 46.8L6.6 21.2C6.6 15.2 10.8 10.8 18.2 9.4Z" fill="none" stroke="#6f5a43" stroke-width="1.55" stroke-linejoin="round"/>',
+  jugCoffee: '<path d="M16.2 11.4C14.2 8.8 17.8 6.8 15.8 3.6M24.6 10.8C22.6 8.2 26.2 6.2 24.2 3" fill="none" stroke="#8e887f" stroke-width="1.35" stroke-linecap="round" opacity=".75"/>'
+    + '<path d="M12.2 19.6 29.4 19.2 33 34.4C34.4 44.6 30.4 52 21 52.2 11.4 52.2 7.4 44.8 9 34.4Z" fill="#fbf8f1"/>'
+    + '<path d="M9.6 31.8C15.8 30.8 26.4 30.8 32.2 31.8L33 34.4C34.4 44.6 30.4 52 21 52.2 11.4 52.2 7.4 44.8 9 34.4Z" fill="#8a5a3b"/>'
+    + '<path d="M12.2 19.6 6.2 18.4 9.8 25.8" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>'
+    + '<path d="M30.4 23.4C39.2 22.4 40.6 37.8 33.4 40.4" fill="none" stroke="#6f5a43" stroke-width="1.8" stroke-linecap="round"/>'
+    + '<path d="M11 19.6C11.2 14.8 30.4 14.6 30.6 19.2Z" fill="#d8b998" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/><circle cx="20.8" cy="14.2" r="2.1" fill="#6f5a43"/>'
+    + '<path d="M13.6 36.2C12.8 41.2 13.8 45.4 16 47.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity=".45"/>'
+    + '<path d="M12.2 19.6 29.4 19.2 33 34.4C34.4 44.6 30.4 52 21 52.2 11.4 52.2 7.4 44.8 9 34.4Z" fill="none" stroke="#6f5a43" stroke-width="1.55" stroke-linejoin="round"/>',
+  jugMilk: '<path d="M12.6 20.6C12.2 7.8 33.8 7.8 33.4 20.6" fill="none" stroke="#6f5a43" stroke-width="1.5" stroke-linecap="round"/>'
+    + '<path d="M12.8 18.4 33.2 18.2 36.8 26.8 36.8 49.4C36.8 51.6 35 52.8 32.4 52.8L13.6 53C11 53 9.2 51.6 9.2 49.4L9.2 26.8Z" fill="#fffdf8"/>'
+    + '<path d="M9.3 32.8 36.7 32.4 36.7 39.6 9.3 40Z" fill="#9db9dc" opacity=".88"/><path d="M23 42.4C21.2 44.8 21.4 47.4 23.2 47.4 25 47.4 25.2 44.8 23 42.4Z" fill="#9db9dc"/>'
+    + '<path d="M11.6 15.2 34.4 14.8 34.6 18.4 11.4 18.6Z" fill="#e9eff8" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/>'
+    + '<path d="M9.4 26.8 36.6 26.4" fill="none" stroke="#6f5a43" stroke-width="1.35" stroke-linecap="round"/>'
+    + '<path d="M12.8 18.4 33.2 18.2 36.8 26.8 36.8 49.4C36.8 51.6 35 52.8 32.4 52.8L13.6 53C11 53 9.2 51.6 9.2 49.4L9.2 26.8Z" fill="none" stroke="#6f5a43" stroke-width="1.55" stroke-linejoin="round"/>',
+  jugTea: '<path d="M10.4 20.6C8.8 10.4 37.2 10.4 35.6 20.6" fill="none" stroke="#6f5a43" stroke-width="1.45" stroke-linecap="round"/>'
+    + '<path d="M27.4 15.8 32.4 3.4" fill="none" stroke="#e9a3a0" stroke-width="3.2" stroke-linecap="round"/>'
+    + '<path d="M8.8 19.6 37.2 19.2 34.8 49.6C34.6 51.8 33.2 52.8 31 52.8L15 53C12.8 53 11.4 51.8 11.2 49.6Z" fill="#d9b48c"/>'
+    + '<path d="M9.4 20.2 36.6 19.8 36.2 25.4C29.8 26.8 16.4 26.6 9.8 25.2Z" fill="#f7ebd8" opacity=".88"/>'
+    + '<g fill="#4a3426"><circle cx="15.2" cy="48.8" r="2.2"/><circle cx="20.4" cy="49.4" r="2.2"/><circle cx="25.8" cy="49" r="2.2"/><circle cx="30.8" cy="48.6" r="2.2"/>'
+    + '<circle cx="17.8" cy="44.8" r="2.1"/><circle cx="23.2" cy="45.2" r="2.1"/><circle cx="28.4" cy="44.6" r="2.1"/><circle cx="20.6" cy="41.2" r="2"/></g>'
+    + '<path d="M7 19.8C7.2 12.8 38.8 12.6 39 19.4Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.5" stroke-linejoin="round"/>'
+    + '<path d="M8.8 19.6 37.2 19.2 34.8 49.6C34.6 51.8 33.2 52.8 31 52.8L15 53C12.8 53 11.4 51.8 11.2 49.6Z" fill="none" stroke="#6f5a43" stroke-width="1.55" stroke-linejoin="round"/>',
+};
 const fmtKeys = n => String(Math.max(0, Math.floor(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 /** 抽屉第二排的图标：一样东西，旁边斜放一张画着三根条的小方格纸。 */
 const sheetIcon = art => `<svg viewBox="0 0 44 40" aria-hidden="true"><g transform="translate(1 2) scale(.88)">${art}</g>`
@@ -93,12 +147,12 @@ async function loadKeysLocal() {
   return keysLocal;
 }
 const todayKeys = () => Math.max(keysLocal, keyCache.get(state.today.slice(0, 4))?.days.get(state.today) || 0);
-/** 今天或这个月一共按了几下；不分小时、不分天，只有一个数。 */
-function rangeKeys(range) {
-  let sum = todayKeys();
+/** 今天或指定月份一共按了几下；不分小时、不分天，只有一个数。 */
+function rangeKeys(range, month = state.today.slice(0, 7)) {
+  const curMonth = state.today.slice(0, 7);
+  let sum = range === 'day' || month === curMonth ? todayKeys() : 0;
   if (range === 'day') return sum;
-  const month = state.today.slice(0, 7);
-  for (const [date, n] of keyCache.get(state.today.slice(0, 4))?.days || []) if (date.startsWith(month) && date !== state.today) sum += n;
+  for (const [date, n] of keyCache.get(month.slice(0, 4))?.days || []) if (date.startsWith(month) && date !== state.today) sum += n;
   return sum;
 }
 /** 键鼠统计纸这一样：今天按过（小熊脚下有数）或主机上有过记录才放进抽屉。 */
@@ -114,12 +168,118 @@ async function checkKeysSeen() {
   shelfKeys.hidden = !keysSeen;
 }
 /**
- * 一堆手指：一根手指算一百下（本月是金手指，一根一千下），不满也算一根。只有一堆，所以堆成一座小山：
- * 每往上一层两边各少一根、居中，两边自然斜下去；每根歪得不一样、有的朝左有的朝右，像随手倒出来的。
- * 歪多少按位置算，每次打开都是同一个样子。底下只写一个数，没有字。
+ * 本月有 10 万以上时：大钻石先稳坐地面，金手指按重力落进两侧空地，
+ * 填到齐高后再一起往上堆成一座不悬空、无前后遮挡的完整小山。
+ */
+function diamondHeapHtml(total, per) {
+  const bigCount = Math.floor(total / KEYS_PER_DIAMOND);
+  const rem = total - bigCount * KEYS_PER_DIAMOND;
+  const goldCount = rem > 0 ? Math.ceil(rem / per) : 0;
+  const BIG_SLOT_COLS = 3;
+  const BIG_MAX_COLS = 6;
+  const BIG_STEP = 0.88;
+  const STEP = 0.78;
+  const GW = 0.62;
+  const bh = DIAMOND_RATIO;
+  const bw = bh * GW;
+
+  const bigCols = Math.min(bigCount, BIG_MAX_COLS);
+  const bigLayers = Math.ceil(bigCount / BIG_MAX_COLS);
+  const bigSlots = bigCols * BIG_SLOT_COLS;
+  const maxSearchCols = Math.max(bigSlots + 44, 80);
+
+  const simulate = cols => {
+    const colH = Array(cols).fill(0);
+    const bigs = [];
+    const mid = (cols - 1) / 2;
+    for (let b = 0; b < bigCount; b++) {
+      const layer = Math.floor(b / BIG_MAX_COLS);
+      const inRow = Math.min(BIG_MAX_COLS, bigCount - layer * BIG_MAX_COLS);
+      const col = b % BIG_MAX_COLS;
+      const startSlot = (cols - inRow * BIG_SLOT_COLS) / 2 + col * BIG_SLOT_COLS;
+      const bottom = layer * bh * BIG_STEP;
+      const centerSlot = startSlot + (BIG_SLOT_COLS - 1) / 2;
+      const left = centerSlot * GW + GW / 2 - bw / 2;
+      bigs.push({ left, bottom, layer, col, b });
+      for (let s = 0; s < BIG_SLOT_COLS; s++) {
+        const cIdx = Math.round(startSlot + s);
+        if (cIdx >= 0 && cIdx < cols) colH[cIdx] = Math.max(colH[cIdx], bottom + bh);
+      }
+    }
+
+    const golds = [];
+    for (let i = 0; i < goldCount; i++) {
+      let pick = -1;
+      let bestH = Infinity;
+      let bestDist = Infinity;
+      for (let c = 0; c < cols; c++) {
+        const cap = Math.min(c, cols - 1 - c) * STEP + 0.35;
+        if (colH[c] > cap) continue;
+        const dist = Math.abs(c - mid);
+        const sideBias = (i % 2 === 0 ? c < mid : c > mid) ? -0.05 : 0.05;
+        if (colH[c] < bestH - 1e-4 || (Math.abs(colH[c] - bestH) < 1e-4 && dist + sideBias < bestDist)) {
+          pick = c;
+          bestH = colH[c];
+          bestDist = dist + sideBias;
+        }
+      }
+      if (pick === -1) return null;
+      const bottom = colH[pick];
+      golds.push({ col: pick, bottom, i });
+      colH[pick] += STEP;
+    }
+
+    let normH = 0;
+    for (let c = 0; c < cols; c++) normH = Math.max(normH, colH[c]);
+    for (const g of golds) normH = Math.max(normH, g.bottom + 1);
+    const normW = Math.max(cols * GW + 0.3, (bigSlots * GW) + 0.3);
+    const goldH = Math.min(46, 330 / Math.max(1, normH), 660 / Math.max(1, normW));
+    return { cols, bigs, golds, normH, normW, goldH };
+  };
+
+  let best = null;
+  for (let cols = bigSlots; cols <= maxSearchCols; cols += 2) {
+    const res = simulate(cols);
+    if (res && (!best || res.goldH > best.goldH + 0.01)) best = res;
+  }
+  if (!best) best = simulate(maxSearchCols);
+
+  const goldH = best.goldH;
+  const goldW = goldH * GW;
+  const bigH = goldH * DIAMOND_RATIO;
+  const bigW = bigH * GW;
+  const pileW = best.normW * goldH;
+  const pileH = best.normH * goldH;
+
+  const fingers = [];
+  for (const item of best.bigs) {
+    const { b, left, bottom } = item;
+    const tilt = ((b * 23) % 9) - 4;
+    const delay = b * 55;
+    const glint = `${DIAMOND_GLINT} style="--g:${delay + 450 + b * 240}ms;--p:2800ms"/>`;
+    fingers.push(`<svg class="is-big" data-heavy="1" viewBox="0 0 25 40" aria-hidden="true" style="left:${(left * goldH).toFixed(1)}px;bottom:${(bottom * goldH).toFixed(1)}px;width:${bigW.toFixed(1)}px;height:${bigH.toFixed(1)}px;rotate:${tilt}deg;--d:${delay}ms"><use href="#keyFingerDiamond"/>${glint}</svg>`);
+  }
+  for (const item of best.golds) {
+    const { col, bottom, i } = item;
+    const wobble = ((i * 29) % 3 - 1) * 0.05 * goldW;
+    const tilt = (i * 47) % 25 - 12;
+    const flip = (i * 7) % 3 === 1 ? 'scale:-1 1;' : '';
+    const delay = 100 + Math.round(i * Math.min(36, 620 / Math.max(1, goldCount)));
+    const glint = (goldCount <= 12 || i % 3 === 0)
+      ? `${GLINT} style="--g:${delay + 500 + ((i * 37) % 23) * 140}ms;--p:${2600 + ((i * 53) % 7) * 350}ms"/>` : '';
+    fingers.push(`<svg viewBox="0 0 25 40" aria-hidden="true" style="left:${(col * goldW + wobble).toFixed(1)}px;bottom:${(bottom * goldH).toFixed(1)}px;width:${goldW.toFixed(1)}px;height:${goldH.toFixed(1)}px;rotate:${tilt}deg;${flip}--d:${delay}ms"><use href="#keyFingerGold"/>${glint}</svg>`);
+  }
+
+  return `<div class="sheet-heaps"><figure class="sheet-heap sheet-heap--keys" style="--ink:${KEY_INK}"><div class="heap-pile" style="width:${pileW.toFixed(1)}px;height:${pileH.toFixed(1)}px">${fingers.join('')}</div>`
+    + `<figcaption><b class="key-total">${fmtKeys(total)}</b></figcaption></figure></div>`;
+}
+/**
+ * 一堆手指：一根手指算一百下（本月是金手指，一根一千下；满十万合一根大钻石手指），不满也算一根。
+ * 今天保持慢堆舒适底线（不压成芝麻），爆满时山尖顶出纸上沿、两侧滚出两根到纸边外。
  */
 function fingerHeapHtml(total, per, empty, symbol = 'keyFinger') {
   if (!(total > 0)) return `<p class="sheet-empty">${empty}</p>`;
+  if (symbol === 'keyFingerGold' && total >= KEYS_PER_DIAMOND) return diamondHeapHtml(total, per);
   const n = Math.min(2000, Math.ceil(total / per));
   const STEP = 0.78;
   const layersFor = cols => { let left = n, layers = 0; while (left > 0) { left -= Math.max(1, cols - 2 * layers); layers++; } return layers; };
@@ -133,7 +293,9 @@ function fingerHeapHtml(total, per, empty, symbol = 'keyFinger') {
     const h = Math.min(52, 330 / ((layers - 1) * STEP + 1), 660 / ((Math.min(cols, n) + 0.3) * 0.62));
     if (h > best.h + 0.01) best = { cols, h };
   }
-  const { cols, h } = best;
+  const overflow = symbol === 'keyFinger' && best.h < 32;
+  const cols = overflow ? Math.min(Math.max(best.cols, 28), 33) : best.cols;
+  const h = overflow ? 32 : best.h;
   const w = h * 0.62;
   const used = Math.min(cols, n);
   const fingers = [];
@@ -153,8 +315,14 @@ function fingerHeapHtml(total, per, empty, symbol = 'keyFinger') {
       fingers.push(`<svg viewBox="0 0 25 40" aria-hidden="true" style="left:${(start + col * w + wobble).toFixed(1)}px;bottom:${(layer * h * STEP + lift).toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;rotate:${tilt}deg;${flip}--d:${delay}ms"><use href="#${symbol}"/>${glint}</svg>`);
     }
   }
+  const pileW = (used + 0.3) * w;
+  if (overflow) {
+    fingers.push(`<svg viewBox="0 0 25 40" aria-hidden="true" style="left:-26px;bottom:4px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;rotate:-48deg;--d:620ms"><use href="#${symbol}"/></svg>`);
+    fingers.push(`<svg viewBox="0 0 25 40" aria-hidden="true" style="left:${(pileW + 6).toFixed(1)}px;bottom:8px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;rotate:42deg;scale:-1 1;--d:660ms"><use href="#${symbol}"/></svg>`);
+  }
   const layers = layersFor(cols);
-  return `<div class="sheet-heaps"><figure class="sheet-heap sheet-heap--keys" style="--ink:${KEY_INK}"><div class="heap-pile" style="width:${((used + 0.3) * w).toFixed(1)}px;height:${(((layers - 1) * STEP + 1) * h).toFixed(1)}px">${fingers.join('')}</div>`
+  const pileH = Math.min(overflow ? 340 : 999, ((layers - 1) * STEP + 1) * h);
+  return `<div class="sheet-heaps"><figure class="sheet-heap sheet-heap--keys" style="--ink:${KEY_INK}"><div class="heap-pile" style="width:${pileW.toFixed(1)}px;height:${pileH.toFixed(1)}px">${fingers.join('')}</div>`
     + `<figcaption><b class="key-total">${fmtKeys(total)}</b></figcaption></figure></div>`;
 }
 /** 今年：和饮品一样，一行 12 根统计条 + 全年总数；只有一种，条高一些。点一根条看那个月按了几下。 */
@@ -178,24 +346,112 @@ function keyYearHtml(data, year) {
 const yearCache = () => (sheetKind === 'keys' ? keyCache : sheetCache);
 const loadSheetYear = year => (sheetKind === 'keys' ? loadKeyYear(year) : loadDrinkYear(year));
 
-/** 今天或这个月每种喝了几杯；今天那一天用画板上的。 */
-function rangeDrinks(range) {
-  const counts = todayDrinks();
+/** 今天或指定月份每种喝了几杯；今天那一天用画板上的。 */
+function rangeDrinks(range, month = state.today.slice(0, 7)) {
+  const curMonth = state.today.slice(0, 7);
+  const counts = range === 'day' || month === curMonth ? todayDrinks() : { water: 0, coffee: 0, milk: 0, tea: 0 };
   if (range === 'day') return counts;
-  const month = state.today.slice(0, 7);
-  for (const [date, day] of sheetCache.get(state.today.slice(0, 4))?.days || []) {
+  for (const [date, day] of sheetCache.get(month.slice(0, 4))?.days || []) {
     if (!date.startsWith(month) || date === state.today) continue;
     for (const key of DRINK_KEYS) counts[key] += Number(day[key]) || 0;
   }
   return counts;
 }
+/** 本月统一堆（重力落地：大容器坐稳底层，单杯先填大容器身旁的空地，再一起往上叠；零悬空、无前后遮挡），四堆共用比例尺保证公平。 */
+function bigDrinksHtml(counts, shown) {
+  const BIG_RATIO = 1.75;
+  const BIG_COLS = 2;
+  const SMALL_COLS = 5;
+  const SIDE_COLS = 2;
+  const pileW = 148;
+  const plan = shown.map(key => {
+    const n = counts[key];
+    const spec = DRINK_BIG[key];
+    const bigN = Math.floor(n / spec.unit);
+    const smallN = n % spec.unit;
+    const fullPairs = Math.floor(bigN / BIG_COLS);
+    const hasOddTop = bigN % BIG_COLS === 1;
+    // 最顶一层只有一个大容器时，右半边空地先落地放小杯（每层 2 列、最多 2 层），剩下的小杯才落到最上方
+    const sideCap = hasOddTop ? SIDE_COLS * 2 : 0;
+    const sideN = Math.min(smallN, sideCap);
+    const topN = smallN - sideN;
+    const bigLayers = Math.ceil(bigN / BIG_COLS);
+    const topLayers = Math.ceil(topN / SMALL_COLS);
+    return { key, n, spec, bigN, smallN, fullPairs, hasOddTop, sideN, topN, bigLayers, topLayers };
+  });
+  let bigH = 66;
+  for (const p of plan) {
+    const topPart = p.topLayers ? (p.topLayers * 0.88 + 0.12) / BIG_RATIO : 0;
+    const bigPart = p.bigLayers ? p.bigLayers * 0.86 + 0.14 : 0;
+    const gapH = p.bigLayers && p.topLayers ? 0.1 : 0;
+    const hFromH = 330 / Math.max(0.5, bigPart + gapH + topPart);
+    const bigInRow = Math.min(BIG_COLS, p.bigN);
+    const smallInRow = Math.min(SMALL_COLS, p.topN);
+    const wBig = bigInRow ? pileW / (bigInRow * (46 / 56) * 0.94) : 999;
+    const wSmall = smallInRow ? (pileW * BIG_RATIO) / ((smallInRow * 0.9 + 0.1) * 0.62) : 999;
+    bigH = Math.min(bigH, hFromH, wBig, wSmall);
+  }
+  const bigW = bigH * (46 / 56);
+  const smallH = bigH / BIG_RATIO;
+  const smallW = smallH * 0.62;
+
+  return `<div class="sheet-heaps">${plan.map((p, idx) => {
+    const drink = drinkByKey(p.key);
+    const items = [];
+    for (let i = 0; i < p.bigN; i++) {
+      const layer = Math.floor(i / BIG_COLS);
+      const col = i % BIG_COLS;
+      const oddRow = layer === p.bigLayers - 1 && p.hasOddTop;
+      const inRow = oddRow ? 1 : Math.min(BIG_COLS, p.bigN - layer * BIG_COLS);
+      const rowW = inRow * bigW * 0.92;
+      // 如果这一层只有一个大容器且右边要落小杯，大容器靠左半边放稳，空出右边
+      const x = oddRow && p.sideN > 0
+        ? (pileW / 2 - bigW) / 2 + 4
+        : (pileW - rowW) / 2 + col * bigW * 0.92 + ((i * 13) % 5 - 2);
+      const bottom = layer * bigH * 0.86;
+      const tilt = ((i * 19) % 9) - 4;
+      const delay = idx * 40 + i * 28;
+      items.push(`<svg class="is-big" data-heavy="1" viewBox="0 0 46 56" aria-hidden="true" style="left:${x.toFixed(1)}px;bottom:${bottom.toFixed(1)}px;width:${bigW.toFixed(1)}px;height:${bigH.toFixed(1)}px;rotate:${tilt}deg;--d:${delay}ms"><use href="#${p.spec.sym}"/></svg>`);
+    }
+    const art = cupArt(p.key);
+    // 右侧空位重力落地小杯
+    const oddFloor = p.fullPairs * bigH * 0.86;
+    for (let i = 0; i < p.sideN; i++) {
+      const layer = Math.floor(i / SIDE_COLS);
+      const col = i % SIDE_COLS;
+      const x = pileW / 2 + 6 + col * smallW * 0.95 + ((i * 17) % 3 - 1);
+      const bottom = oddFloor + layer * smallH * 0.86;
+      const tilt = ((i * 31) % 13) - 6;
+      const delay = idx * 40 + p.bigN * 28 + i * 18;
+      items.push(`<svg viewBox="0 0 25 40" aria-hidden="true" style="left:${x.toFixed(1)}px;bottom:${bottom.toFixed(1)}px;width:${smallW.toFixed(1)}px;height:${smallH.toFixed(1)}px;rotate:${tilt}deg;--d:${delay}ms">${art}</svg>`);
+    }
+    const baseTop = p.bigLayers ? (p.bigLayers - 1) * bigH * 0.86 + bigH * 0.96 : 0;
+    for (let i = 0; i < p.topN; i++) {
+      const layer = Math.floor(i / SMALL_COLS);
+      const col = i % SMALL_COLS;
+      const inRow = Math.min(SMALL_COLS, p.topN - layer * SMALL_COLS);
+      const rowW = inRow * smallW * 0.9;
+      const x = (pileW - rowW) / 2 + col * smallW * 0.9 + ((i * 17) % 5 - 2);
+      const bottom = baseTop + layer * smallH * 0.88;
+      const tilt = ((i * 31) % 13) - 6;
+      const delay = idx * 40 + p.bigN * 28 + (p.sideN + i) * 18;
+      items.push(`<svg viewBox="0 0 25 40" aria-hidden="true" style="left:${x.toFixed(1)}px;bottom:${bottom.toFixed(1)}px;width:${smallW.toFixed(1)}px;height:${smallH.toFixed(1)}px;rotate:${tilt}deg;--d:${delay}ms">${art}</svg>`);
+    }
+    const sideTop = p.sideN ? oddFloor + (Math.ceil(p.sideN / SIDE_COLS) - 1) * smallH * 0.86 + smallH : 0;
+    const pileH = p.topLayers ? baseTop + (p.topLayers - 1) * smallH * 0.88 + smallH : Math.max(bigH, baseTop, sideTop);
+    const [count, extra] = drinkStat(drink, p.n);
+    return `<figure class="sheet-heap" style="--ink:${drink.ink}"><div class="heap-pile" style="width:${pileW}px;height:${pileH.toFixed(1)}px">${items.join('')}</div>`
+      + `<figcaption aria-label="${drink.name}"><b>${count}</b>${extra ? `<small>${extra}</small>` : ''}</figcaption></figure>`;
+  }).join('')}</div>`;
+}
 /**
  * 叠成一堆：四堆用同一个杯子大小，比得公平；最高的那堆放不下时一起缩小。
  * 每层错开半个、每个微微歪一点，像真的堆起来；歪多少按位置算，每次打开都是同一个样子。
  */
-function heapsHtml(counts, empty) {
+function heapsHtml(counts, empty, useBig = false) {
   const shown = DRINK_KEYS.filter(key => counts[key] > 0);
   if (!shown.length) return `<p class="sheet-empty">${empty}</p>`;
+  if (useBig && shown.some(key => counts[key] >= DRINK_BIG[key].unit)) return bigDrinksHtml(counts, shown);
   const most = Math.max(...shown.map(key => counts[key]));
   let best = { cols: 1, h: 0 };
   for (let cols = 1; cols <= 30; cols++) {
@@ -292,6 +548,27 @@ function setSheetChart(chart, html) {
   sheetHtml = html;
   chart.innerHTML = html;
 }
+/** 已知有记录的年份（升序，不含未来年）。 */
+function knownYears() {
+  const now = state.today.slice(0, 4);
+  return [...new Set([...(yearCache().get(now)?.years || []), now])].filter(item => item <= now).sort();
+}
+/** 某一年里所有有记录的月份（YYYY-MM 升序，不含未来月）。 */
+function monthsInYear(year) {
+  const curMonth = state.today.slice(0, 7);
+  const set = new Set();
+  const data = yearCache().get(year);
+  if (data) {
+    for (const [date, val] of data.days) {
+      if (!date.startsWith(year)) continue;
+      const m = date.slice(0, 7);
+      if (m > curMonth) continue;
+      if (sheetKind === 'keys' ? val > 0 : anyDrink(val)) set.add(m);
+    }
+  }
+  if (year === state.today.slice(0, 4)) set.add(curMonth);
+  return [...set].sort();
+}
 function fillDrinkSheet() {
   if (!state || !drinkSheet) return;
   for (const button of drinkSheet.querySelectorAll('[data-range]')) button.setAttribute('aria-pressed', String(button.dataset.range === sheetRange));
@@ -301,7 +578,7 @@ function fillDrinkSheet() {
   const next = document.getElementById('sheetNext');
   chart.dataset.range = sheetRange;
   const [y, m, d] = state.today.split('-').map(Number);
-  prev.hidden = next.hidden = sheetRange !== 'year';
+  prev.hidden = next.hidden = sheetRange === 'day';
   const keys = sheetKind === 'keys';
   if (sheetRange === 'day') {
     title.textContent = `${m}月${d}日`;
@@ -309,22 +586,59 @@ function fillDrinkSheet() {
     return;
   }
   if (sheetRange === 'month') {
-    title.textContent = `${y}年${m}月`;
-    setSheetChart(chart, keys ? fingerHeapHtml(rangeKeys('month'), KEYS_PER_FINGER.month, '这个月还没有记录', 'keyFingerGold') : heapsHtml(rangeDrinks('month'), '这个月还没有记录'));
+    const curMonth = state.today.slice(0, 7);
+    const month = sheetMonth || curMonth;
+    const [my, mm] = month.split('-').map(Number);
+    const yearStr = month.slice(0, 4);
+    const months = monthsInYear(yearStr);
+    const years = knownYears();
+    prev.setAttribute('aria-label', '上个月');
+    next.setAttribute('aria-label', '下个月');
+    title.textContent = `${my}年${mm}月`;
+    prev.disabled = !months.some(item => item < month) && !years.some(item => item < yearStr);
+    next.disabled = month >= curMonth;
+    setSheetChart(chart, keys
+      ? fingerHeapHtml(rangeKeys('month', month), KEYS_PER_FINGER.month, '这个月还没有记录', 'keyFingerGold')
+      : heapsHtml(rangeDrinks('month', month), '这个月还没有记录', true));
     return;
   }
   const year = sheetYear || String(y);
   const data = yearCache().get(year) || { days: new Map(), years: [] };
   const years = (yearCache().get(String(y))?.years || []).filter(item => item <= String(y));
+  prev.setAttribute('aria-label', '往年');
+  next.setAttribute('aria-label', '下一年');
   title.textContent = `${year}年`;
   prev.disabled = !years.some(item => item < year);
   next.disabled = year >= String(y);
   setSheetChart(chart, keys ? keyYearHtml(data, year) : yearHtml(data, year));
 }
+/** 往月：只在有记录的月份之间翻，跨年自动拉那一年的数据。 */
+async function shiftSheetMonth(step) {
+  const curMonth = state.today.slice(0, 7);
+  const month = sheetMonth || curMonth;
+  const yearStr = month.slice(0, 4);
+  await loadSheetYear(yearStr);
+  const months = monthsInYear(yearStr);
+  const at = months.indexOf(month);
+  let target = months[at + step];
+  if (!target) {
+    const years = knownYears();
+    let yIdx = years.indexOf(yearStr) + step;
+    while (yIdx >= 0 && yIdx < years.length) {
+      const ny = years[yIdx];
+      await loadSheetYear(ny);
+      const list = monthsInYear(ny);
+      if (list.length) { target = step < 0 ? list[list.length - 1] : list[0]; break; }
+      yIdx += step;
+    }
+  }
+  if (!target || target > curMonth) return;
+  await turnSheet(() => { sheetMonth = target; fillDrinkSheet(); }, step > 0);
+}
 /** 往年：只在有记录的年份之间翻。 */
 async function shiftSheetYear(step) {
   const now = state.today.slice(0, 4);
-  const years = [...new Set([...(yearCache().get(now)?.years || []), now])].filter(item => item <= now).sort();
+  const years = knownYears();
   const at = years.indexOf(sheetYear || now);
   const target = years[at + step];
   if (!target) return;
@@ -424,15 +738,16 @@ function segmentHits(x0, y0, x1, y1, r) {
 function pluck(el, rect, dir, power, now) {
   if (now - (plucked.get(el) || 0) < 280) return;
   plucked.set(el, now);
-  const tip = (rect.flip ? -dir : dir) * (12 + 22 * power);
-  const hop = -(0.12 + 0.3 * power) * rect.h;
+  const heavy = el.dataset.heavy === '1';
+  const tip = (heavy ? 0.55 : 1) * (rect.flip ? -dir : dir) * (12 + 22 * power);
+  const hop = -(heavy ? 0.06 + 0.1 * power : 0.12 + 0.3 * power) * rect.h;
   el.animate([
     { transform: 'none' },
     { transform: `translateY(${hop.toFixed(1)}px) rotate(${tip.toFixed(1)}deg)`, offset: 0.24 },
     { transform: `rotate(${(-tip * 0.42).toFixed(1)}deg) scale(1.08, .9)`, offset: 0.52 },
     { transform: `rotate(${(tip * 0.16).toFixed(1)}deg) scale(.98, 1.03)`, offset: 0.76 },
     { transform: 'none' },
-  ], { duration: Math.round(560 + 180 * power), easing: 'cubic-bezier(.25, .8, .35, 1)' });
+  ], { duration: Math.round((heavy ? 680 : 560) + 180 * power), easing: 'cubic-bezier(.25, .8, .35, 1)' });
 }
 /** 「今年」的统计条被拨到：从底下往划的方向晃一晃，像果冻一样拉长、压扁再站稳。原来那一点歪（±2°）照旧留着。 */
 function sway(el, dir, power, now) {
@@ -499,6 +814,7 @@ async function openDrinkSheet(at, kind = 'drinks') {
   sheetKind = kind;
   drinkSheet.setAttribute('aria-label', kind === 'keys' ? '键盘和鼠标统计' : '饮品统计');
   sheetRange = 'day';
+  sheetMonth = state.today.slice(0, 7);
   sheetYear = state.today.slice(0, 4);
   sheetCache.clear();
   keyCache.clear();
@@ -542,8 +858,8 @@ if (drinkSheet) {
     for (const button of drinkSheet.querySelectorAll('[data-range]')) button.setAttribute('aria-pressed', String(button.dataset.range === next));
     void turnSheet(() => fillDrinkSheet(), forward);
   });
-  document.getElementById('sheetPrev').onclick = () => void shiftSheetYear(-1);
-  document.getElementById('sheetNext').onclick = () => void shiftSheetYear(1);
+  document.getElementById('sheetPrev').onclick = () => void (sheetRange === 'month' ? shiftSheetMonth(-1) : shiftSheetYear(-1));
+  document.getElementById('sheetNext').onclick = () => void (sheetRange === 'month' ? shiftSheetMonth(1) : shiftSheetYear(1));
   drinkVeil.addEventListener('pointerdown', () => void closeDrinkSheet());
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && !drinkSheet.hidden) void closeDrinkSheet(); });
 }
@@ -560,6 +876,8 @@ if (kit) {
   }
   // 第二排：两张统计纸，各自单独拖出来。
   if (drawer && shelfStats) {
+    const jugSymbols = Object.entries(JUG_ARTS).map(([id, art]) => `<symbol id="${id}" viewBox="0 0 46 56">${art}</symbol>`).join('');
+    document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true">${jugSymbols}</svg>`);
     shelfStats.innerHTML = sheetIcon(cupArt('water'));
     kitSource(shelfStats, {
       ghostClass: 'kit-ghost--sheet', paper: () => '#fbf8f1',
@@ -567,7 +885,7 @@ if (kit) {
     });
   }
   if (drawer && shelfKeys) {
-    document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="keyFinger" viewBox="0 0 25 40">${FINGER_ART}</symbol><symbol id="keyFingerGold" viewBox="0 0 25 40">${GOLD_FINGER_ART}</symbol></svg>`);
+    document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="keyFinger" viewBox="0 0 25 40">${FINGER_ART}</symbol><symbol id="keyFingerGold" viewBox="0 0 25 40">${GOLD_FINGER_ART}</symbol><symbol id="keyFingerDiamond" viewBox="0 0 25 40">${DIAMOND_FINGER_ART}</symbol></svg>`);
     shelfKeys.innerHTML = sheetIcon(FINGER_ART);
     kitSource(shelfKeys, {
       ghostClass: 'kit-ghost--sheet', paper: () => '#fbf8f1',

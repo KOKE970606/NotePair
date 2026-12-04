@@ -9,19 +9,21 @@
   <link rel="stylesheet" href="kb.css">
 </head>
 <body data-looseleaf="board">
-  <!-- 知识库窗口（0.3 主线，第 5 步样子 A）：左边一列标签胶带，右边一页——上面熊理的汇总，下面一条条。 -->
-  <div class="kb-paper">
-    <header class="kb-bar">
-      <h1><span class="kb-lens" aria-hidden="true"></span>知识库</h1>
-      <!-- 还有星没寄才出现：点了马上寄，寄完它就藏起来。 -->
-      <button type="button" id="kbNow" class="kb-now" hidden></button>
-      <button type="button" id="kbClose" class="ink-button kb-close" title="收回" aria-label="收回知识库"></button>
-    </header>
-    <div class="kb-body">
-      <nav id="kbTags" class="kb-tags" aria-label="标签"></nav>
-      <main id="kbPage" class="kb-page" aria-live="polite"></main>
+  <!-- 知识库窗口（0.3 主线；0.4.6 方案乙小熊剪贴夹）：左边分攒起来的主题和零散一笔，右边一页——上面熊理的汇总，下面一条条。 -->
+  <div class="kb-cover">
+    <div class="kb-paper">
+      <header class="kb-bar">
+        <h1><span class="kb-lens" aria-hidden="true"></span>知识库</h1>
+        <!-- 还有星没寄才出现：点了马上寄，寄完它就藏起来。 -->
+        <button type="button" id="kbNow" class="kb-now" hidden></button>
+        <button type="button" id="kbClose" class="ink-button kb-close" title="收回" aria-label="收回知识库"></button>
+      </header>
+      <div class="kb-body">
+        <nav id="kbTags" class="kb-tags" aria-label="标签"></nav>
+        <main id="kbPage" class="kb-page" aria-live="polite"></main>
+      </div>
+      <p id="kbStatus" class="kb-status" role="status" hidden></p>
     </div>
-    <p id="kbStatus" class="kb-status" role="status" hidden></p>
   </div>
   <script src="kb.js"></script>
 </body>

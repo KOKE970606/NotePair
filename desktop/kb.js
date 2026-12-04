@@ -11,13 +11,18 @@ const UNTAGGED = 'untagged';
 /** 几条起才理汇总（和主机的 MIN_SUMMARY 一样）：一条也理（用户 11-24）。 */
 const MIN_SUMMARY = 1;
 const ICONS = {
-  bear: '<circle cx="6.4" cy="6.6" r="3.1"/><circle cx="17.6" cy="6.6" r="3.1"/><circle cx="12" cy="13.2" r="8.1"/><ellipse class="muzzle" cx="12" cy="15.6" rx="3.3" ry="2.6"/><circle class="dot" cx="8.9" cy="12" r=".95"/><circle class="dot" cx="15.1" cy="12" r=".95"/><ellipse class="dot" cx="12" cy="14.7" rx="1.1" ry=".8"/>',
   redo: '<path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z"/><path class="line" d="M6.8 8.4h4.8M7 11.2h3.8"/><path class="red" d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19"/><path class="red" d="M17.2 10.9 19.4 9.4 20.8 11.8"/>',
   copy: '<path class="shade" d="M4.4 3.8 14.8 3.4 15.2 15.8 4.8 16.2Z"/><path d="M8.6 7.6 19.4 7.2 19.8 20.4 9 20.8Z"/><path class="line" d="M11.4 11.4h5.4M11.6 14.2h4.6M11.6 17h3.4"/>',
   tear: '<path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/>',
   // 原文（0.3-第 5 步新画）：一张纸，红箭头往回指。
   original: '<path d="M8.4 4.2 19.4 3.8 19.8 19.6 8.8 20Z"/><path class="line" d="M11.4 8.2h5.6M11.6 11h4.6M11.6 13.8h5"/><path class="red" d="M2.8 15.8h8.4M5.8 12.8l-3 3 3 3"/>',
 };
+const PAGE_DOODLES = ['sun-1.png', 'flowers.png', 'tulip.png', 'cloud.png', 'bird-1.png', 'smile-1.png', 'daisy.png'];
+function pageDoodleFor(name) {
+  let hash = 0;
+  for (const ch of String(name || '')) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return PAGE_DOODLES[hash % PAGE_DOODLES.length];
+}
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let tearFeel = { ms: 420, undoMs: 6000, scraps: 7 };
 const $ = id => document.getElementById(id);
@@ -27,6 +32,7 @@ const nowEl = $('kbNow');
 let overview = { tags: [], untagged: 0, pending: 0 };
 let current = null;
 let page = null;
+let lastRenderedTag = null;
 /** 汇总按标签各记各的：哪几页熊正在理、哪页理失败过（失败时的条目样子）、给哪页留了一句话。 */
 const summarizing = new Set();
 const failedFor = new Map();
@@ -105,25 +111,43 @@ nowEl.addEventListener('click', async () => {
 /* ---------------- 左边的标签 ---------------- */
 
 function renderTags() {
-  const rows = overview.tags.map(tag => tagRow(tag.id, tag.name, tag.count));
-  if (overview.untagged) rows.push(tagRow(UNTAGGED, '没贴标签', overview.untagged));
-  tagsEl.replaceChildren(...rows);
+  const multi = overview.tags.filter(tag => tag.count > 1);
+  const single = overview.tags.filter(tag => tag.count <= 1);
+  const nodes = [];
+  const cap = (cls, text) => {
+    const span = document.createElement('span');
+    span.className = cls;
+    span.textContent = text;
+    return span;
+  };
+  if (multi.length && single.length) nodes.push(cap('kb-tags-cap', '攒起来的主题'));
+  for (const tag of multi) nodes.push(tagRow(tag.id, tag.name, tag.count));
+  if (multi.length && single.length) nodes.push(cap('kb-tags-sep', '零散一笔（1 条）'));
+  for (const tag of single) nodes.push(tagRow(tag.id, tag.name, tag.count));
+  if (overview.untagged) nodes.push(tagRow(UNTAGGED, '没贴标签', overview.untagged));
+  tagsEl.replaceChildren(...nodes);
 }
 
 function tagRow(id, name, count) {
   const row = document.createElement('div');
   row.className = 'kb-tagrow';
   row.dataset.id = id;
+  row.dataset.name = name;
   row.classList.toggle('is-on', id === current);
   row.classList.toggle('is-untagged', id === UNTAGGED);
+  row.classList.toggle('is-single', id !== UNTAGGED && count <= 1);
   const tape = document.createElement('button');
   tape.type = 'button';
   tape.className = 'kb-tape';
   tape.title = id === UNTAGGED ? '标签都撕掉了的条目' : '点开看这一页；双击改名；拖到另一个标签上合并';
-  tape.append(name);
-  const small = document.createElement('small');
-  small.textContent = String(count);
-  tape.append(small);
+  const label = document.createElement('span');
+  label.textContent = name;
+  tape.append(label);
+  if (id === UNTAGGED || count > 1) {
+    const small = document.createElement('small');
+    small.textContent = String(count);
+    tape.append(small);
+  }
   row.append(tape);
   if (id !== UNTAGGED) {
     tape.addEventListener('dblclick', () => rename(row, id, name));
@@ -210,7 +234,7 @@ function dragToMerge(tape, row, id) {
       ghost.remove();
       if (!into) return;
       const r = await call('POST', '/api/notes/kb/tag/merge', { from: id, into: into.dataset.id });
-      if (r.status === 200) { current = into.dataset.id; say(`并进「${into.querySelector('.kb-tape').firstChild.textContent}」了`); }
+      if (r.status === 200) { current = into.dataset.id; say(`并进「${into.dataset.name || ''}」了`); }
       else say('没并成');
       await refresh();
     };
@@ -287,9 +311,27 @@ const itemsSig = items => items.map(i => `${i.id}:${i.text}`).join('\n');
 function renderPage() {
   if (!page) return;
   const parts = [];
+  if (page.items.length) {
+    const doodle = document.createElement('img');
+    doodle.className = 'kb-page-doodle';
+    doodle.src = `../assets/looseleaf/doodle/${pageDoodleFor(page.tag.name)}`;
+    doodle.alt = '';
+    doodle.setAttribute('aria-hidden', 'true');
+    doodle.draggable = false;
+    parts.push(doodle);
+  }
+  const head = document.createElement('div');
+  head.className = 'kb-page-head';
   const title = document.createElement('h2');
   title.textContent = page.tag.name;
-  parts.push(title);
+  head.append(title);
+  if (page.items.length) {
+    const stamp = document.createElement('span');
+    stamp.className = 'kb-page-stamp';
+    stamp.textContent = `${page.items.length} 条`;
+    head.append(stamp);
+  }
+  parts.push(head);
   const sums = page.tag.id !== UNTAGGED && page.items.length >= MIN_SUMMARY;
   const hasSummary = sums && !!page.summary?.text;
   if (sums) parts.push(summarySheet());
@@ -305,7 +347,10 @@ function renderPage() {
     for (const item of page.items) list.append(itemRow(item));
     parts.push(from, list);
   }
+  const switched = lastRenderedTag !== page.tag.id;
+  lastRenderedTag = page.tag.id;
   pageEl.replaceChildren(...parts);
+  if (switched && !calm) pageEl.animate([{ opacity: .45, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 190, easing: 'ease-out' });
 }
 
 /** 熊理的汇总：这一页的焦点。一点一行；两个工具收淡，鼠标停上去才明显。 */
@@ -428,7 +473,7 @@ function itemRow(item) {
 
 /* ---------------- 窗口 ---------------- */
 
-$('kbClose').innerHTML = `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS.bear}</svg>`;
+$('kbClose').innerHTML = '<img src="../assets/looseleaf/doodle/stamp-bear.png" alt="" draggable="false">';
 $('kbClose').addEventListener('click', () => kb.close());
 // 窗口拿到焦点时刷新一次（别处寄来了新的、小镇里打了星）；手上正忙着就不刷。
 addEventListener('focus', () => { if (!handsBusy()) void refresh(); });

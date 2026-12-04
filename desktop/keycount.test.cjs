@@ -135,7 +135,7 @@ test('键鼠统计纸：抽屉第二排单独一样；今天、本月各堆一�
   const js = fs.readFileSync(path.join(__dirname, 'town-sheets.js'), 'utf8');
   assert.match(js, /const KEYS_PER_FINGER = \{ day: 100, month: 1000 \}/);
   assert.match(js, /fingerHeapHtml\(rangeKeys\('day'\)/);
-  assert.match(js, /fingerHeapHtml\(rangeKeys\('month'\), KEYS_PER_FINGER\.month, '[^']*', 'keyFingerGold'\)/, '本月一根一千下，是金手指');
+  assert.match(js, /fingerHeapHtml\(rangeKeys\('month', month\), KEYS_PER_FINGER\.month, '[^']*', 'keyFingerGold'\)/, '本月一根一千下，是金手指');
   assert.match(js, /keys \? keyYearHtml\(data, year\)/);
   const sheet = js.slice(js.indexOf('/* ---- 键鼠统计纸的数 ---- */'), js.indexOf('/** 统计纸现在是哪一种'));
   assert.doesNotMatch(sheet, /hours|hour\b|心疼/, '不按小时、不写深夜那句');
@@ -215,4 +215,89 @@ test('主进程和桌宠接上计数：只给桌宠发，退出时先停计数',
   assert.match(source, /LLKHF_INJECTED/, '软件模拟的按键不算');
   assert.match(source, /!held\[vk\]/, '按住不放的连发不算');
   assert.doesNotMatch(source, /File\.|StreamWriter|vkCode \+|WriteLine\(vk/, '永远不记按的是哪个键');
+});
+
+test('统计纸大形象与往月翻页（12-04）：本月 10 万合大钻石手指（8 倍面积、纯上下叠），今天敲爆溢出纸外；饮品本月四种大容器；支持翻往月', () => {
+  const js = fs.readFileSync(path.join(__dirname, 'town-sheets.js'), 'utf8');
+  assert.match(js, /const KEYS_PER_DIAMOND = 100000;/);
+  assert.match(js, /const DIAMOND_RATIO = 2\.85;/, '面积约 8 倍');
+  assert.match(js, /symbol === 'keyFingerGold' && total >= KEYS_PER_DIAMOND[\s\S]{0,60}diamondHeapHtml/);
+  assert.match(js, /id="keyFingerDiamond"/);
+  assert.match(js, /const overflow = symbol === 'keyFinger' && best\.h < 32;/, '今天保持慢堆底线并允许溢出');
+  assert.match(js, /const DRINK_BIG = \{\s*water: \{ unit: 20, sym: 'jugWater' \},\s*coffee: \{ unit: 10, sym: 'jugCoffee' \},\s*milk: \{ unit: 10, sym: 'jugMilk' \},\s*tea: \{ unit: 10, sym: 'jugTea' \},/);
+  assert.match(js, /prev\.hidden = next\.hidden = sheetRange === 'day';/, '本月和今年显示翻页箭头');
+  assert.match(js, /sheetRange === 'month' \? shiftSheetMonth\(-1\) : shiftSheetYear\(-1\)/);
+
+  // 检验键鼠本月大钻石手指重力落堆（186768：地面有大钻石也有金手指，不悬空、无前后遮挡、面积 8 倍）
+  const fnSrc = [
+    'const KEY_INK = "#7f9fd6";',
+    'const KEYS_PER_DIAMOND = 100000;',
+    'const DIAMOND_RATIO = 2.85;',
+    'const GLINT = "<g";',
+    'const DIAMOND_GLINT = "<g";',
+    'const fmtKeys = n => String(n);',
+    js.match(/function diamondHeapHtml\([\s\S]*?\n\}/)[0],
+    'return diamondHeapHtml;',
+  ].join('\n');
+  const diamondHeapHtml = new Function(fnSrc)();
+  const boxOf = s => ({
+    left: Number(s.match(/left:([-\d.]+)px/)[1]),
+    bottom: Number(s.match(/bottom:([-\d.]+)px/)[1]),
+    width: Number(s.match(/width:([-\d.]+)px/)[1]),
+    height: Number(s.match(/height:([-\d.]+)px/)[1]),
+  });
+  for (const [sample, expBig, expGold] of [[186768, 1, 87], [105000, 1, 5], [348200, 3, 49]]) {
+    const out = diamondHeapHtml(sample, 1000);
+    const svgs = [...out.matchAll(/<svg([^>]*)>/g)].map(m => m[1]);
+    const bigs = svgs.filter(s => s.includes('is-big')).map(boxOf);
+    const golds = svgs.filter(s => !s.includes('is-big')).map(boxOf);
+    assert.equal(bigs.length, expBig, `${sample} 应有 ${expBig} 根大钻石手指`);
+    assert.equal(golds.length, expGold, `${sample} 应有 ${expGold} 根金手指`);
+    const minGoldBottom = Math.min(...golds.map(g => g.bottom));
+    assert.ok(minGoldBottom < 1, `${sample} 应有金手指直接落到地面(${minGoldBottom})，不再整堆悬空`);
+    const ratio = bigs[0].height / golds[0].height;
+    assert.ok(Math.abs(ratio - 2.85) < 0.01, `线性比应保持 2.85（面积约 8 倍），实得 ${ratio}`);
+    for (const b of bigs) for (const g of golds) {
+      const overlapX = Math.min(b.left + b.width, g.left + g.width) - Math.max(b.left, g.left);
+      const overlapY = Math.min(b.bottom + b.height, g.bottom + g.height) - Math.max(b.bottom, g.bottom);
+      assert.ok(overlapX <= 2 || overlapY <= 2, `金手指与大钻石不应前后遮挡: overlap=(${overlapX}, ${overlapY})`);
+    }
+  }
+
+  // 检验本月翻月跨年逻辑
+  const navSrc = [
+    'let sheetKind = "keys";',
+    'const state = { today: "2026-01-05" };',
+    'const anyDrink = () => false;',
+    'const keyCache = new Map([["2026", { days: new Map([["2026-01-05", 100]]), years: ["2025", "2026"] }], ["2025", { days: new Map([["2025-11-18", 500], ["2025-12-20", 800]]), years: ["2025", "2026"] }]]);',
+    'const sheetCache = new Map();',
+    'const yearCache = () => (sheetKind === "keys" ? keyCache : sheetCache);',
+    js.match(/function knownYears\(\)[\s\S]*?\n\}/)[0],
+    js.match(/function monthsInYear\([\s\S]*?\n\}/)[0],
+    'return { knownYears, monthsInYear };',
+  ].join('\n');
+  const { knownYears, monthsInYear } = new Function(navSrc)();
+  assert.deepEqual(knownYears(), ['2025', '2026']);
+  assert.deepEqual(monthsInYear('2025'), ['2025-11', '2025-12']);
+  assert.deepEqual(monthsInYear('2026'), ['2026-01']);
+
+  const css = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'theme.css'), 'utf8');
+  assert.match(css, /#drinkSheet \.sheet-paper \{[^}]*overflow: visible;/);
+  assert.match(css, /@keyframes big-fall/);
+});
+
+test('知识库方案乙（12-04）：浅牛皮纸剪贴夹、软陶熊头贴纸收回、多条与单条分组、漫黑主点小黄标', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'kb.html'), 'utf8');
+  assert.match(html, /class="kb-cover"/);
+  const js = fs.readFileSync(path.join(__dirname, 'kb.js'), 'utf8');
+  assert.match(js, /stamp-bear\.png/);
+  assert.match(js, /攒起来的主题/);
+  assert.match(js, /零散一笔（1 条）/);
+  assert.match(js, /row\.classList\.toggle\('is-single'/);
+  assert.match(js, /kb-page-doodle/);
+  const css = fs.readFileSync(path.join(__dirname, 'kb.css'), 'utf8');
+  assert.match(css, /\.kb-cover \{[^}]*background: #dcc7a4/);
+  assert.match(css, /\.kb-tagrow\.is-single \.kb-tape/);
+  assert.match(css, /\.kb-points > li::before \{[^}]*background: #f6cf5a;/);
+  assert.match(css, /\.kb-points \.kb-sub li::before \{[^}]*background: #6f9ed1;/);
 });
