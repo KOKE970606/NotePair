@@ -1339,7 +1339,7 @@ function createNotesDesktop({
         records.set(note.noteId, record);
         track(persist(record).catch(() => {}));
       }
-      if (viewDate === source.workDate && today === workDate) await switchDate(workDate);
+      // 带到今天后留在当前过去这一天，不强切回今天，方便连续挑多张（用户 12-05）。
       if (user?.id !== owner || needsLogin) return { error: '登录账号已变化' };
       return { ok: true, note: getRecordView(note.noteId), show: viewDate === workDate && today === workDate };
     } catch { return { error: '未收到主机确认，请重试这张原件' }; }
@@ -1378,16 +1378,31 @@ function createNotesDesktop({
       broadcast();
       return null;
     }
-    if (viewDate !== today) {
+    const toToday = seed.toToday === true;
+    if (viewDate !== today && !toToday) {
       lastError = '历史只读，回到今天再新建';
       broadcast();
       return null;
     }
     const count = [...records.values()].filter((r) => r.workDate === today && !r.desired.deleted).length;
     const noteId = crypto.randomUUID();
+    let x = seed.x ?? 56 + (count % 4) * 46;
+    let y = seed.y ?? 52 + (count % 4) * 42;
+    const width = cleanPlacement({ width: seed.width }).width;
+    const height = cleanPlacement({ height: seed.height }).height;
+    if (toToday && seed.x === undefined && seed.y === undefined) {
+      // 从过去那天的整理卡「带到今天」时，在今天已有贴下方顺排落点，免得叠住。
+      const todayNotes = [...records.values()].filter((r) => r.workDate === today && !r.desired.deleted).map((r) => r.desired.placement).sort((a, b) => a.y - b.y);
+      x = 40; y = 40;
+      for (const other of todayNotes) {
+        if (other.x < x + width + 20 && other.x + other.width + 20 > x && other.y < y + height + 20 && other.y + other.height + 20 > y) {
+          y = other.y + other.height + 20;
+        }
+      }
+    }
     const placement = cleanPlacement({
-      x: seed.x ?? 56 + (count % 4) * 46,
-      y: seed.y ?? 52 + (count % 4) * 42,
+      x,
+      y,
       width: seed.width,
       height: seed.height,
       color: seed.color ?? COLORS[Math.floor(Math.random() * COLORS.length)],

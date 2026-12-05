@@ -213,6 +213,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     // 从文具角、抽屉拖出来的（带着松手的落点）落在哪就在哪，可以和别的贴叠在一起；胶带也一样。
     // 只有没有落点的（从桌宠小熊身上拉到桌面的那张）才在小镇里排到这一列最下面，免得盖住别的贴。
     const placed = Number.isFinite(data.x) && Number.isFinite(data.y);
+    if (data.toToday === true) return store.add({ width, height, color: data.color, body: data.body, toToday: true });
     if (placed || isTape(data)) return store.add({ ...data, x, y, width, height });
     const inColumn = current.items
       .filter(item => item.day === current.today && item.x < x + width + 20 && item.x + footprint(item).width + 20 > x)
@@ -774,7 +775,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     if (!(await flush()).ok) return { error: '还有未保存的内容，请先重试保存' };
     const result = await store.reuseHistory(data.id);
     if (ownWindow(event) !== board) return null;
-    if (cursor && result.ok && result.show && result.note) detach(result.note, { x: cursor.x - 24, y: cursor.y - 12 });
+    if (cursor && result.ok && result.note) detach(result.note, { x: cursor.x - 24, y: cursor.y - 12 });
     return result;
   });
   ipcMain.on('town:composition', (event, data) => {

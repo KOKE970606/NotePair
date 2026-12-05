@@ -134,7 +134,7 @@ function carryMenu(block, texts, date) {
   if (!texts.length || !state?.accountEditable) return;
   const tools = document.createElement('div'); tools.className = 'tools';
   const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
-  const entry = iconButton('reuse', '带到今天', () => { closeMenus(); void carryToToday(texts, date); }, 'menu-item');
+  const entry = iconButton('reuse', '带到今天', () => { closeMenus(); void carryToToday(texts, date, block); }, 'menu-item');
   entry.setAttribute('role', 'menuitem');
   entry.insertAdjacentHTML('beforeend', '<span>带到今天</span>');
   menu.append(entry);
@@ -147,18 +147,111 @@ function carryMenu(block, texts, date) {
   tools.append(more, menu);
   block.append(tools);
 }
-async function carryToToday(texts, date) {
+let carriedCount = 0;
+let carriedDay = '';
+const carriedKeys = new Set();
+
+function syncBackToToday(next = state) {
+  const button = document.getElementById('backToToday');
+  if (!button) return;
+  button.hidden = !next?.accountName || !isHistory();
+  if (carriedCount > 0) button.innerHTML = `回到今日<span class="carry-badge">+${carriedCount}</span>`;
+  else button.textContent = '回到今日';
+}
+
+function markCarried(el, key) {
+  if (!el || !key || !carriedKeys.has(key)) return;
+  if (el.querySelector('.carry-stamp')) return;
+  const stamp = document.createElement('span');
+  stamp.className = 'carry-stamp';
+  stamp.setAttribute('aria-hidden', 'true');
+  stamp.textContent = '已带去今天';
+  el.append(stamp);
+}
+
+/**
+ * 带到今天成功后：不强切回今天，就地盖轻印 + 纸旁轻飘「熊叼去今天啦～」+ 揭一张同色小纸飞向「回到今日」。
+ * 整理卡弹窗里触发时把飞纸和飘字挂在 dialog 里，保证在 top-layer 上不被遮挡。
+ */
+function celebrateCarry(sourceEl, { color = '#fff0ad', key = '', container = null, fly = true } = {}) {
+  if (key) carriedKeys.add(key);
+  markCarried(sourceEl, key);
+  carriedCount++;
+  syncBackToToday();
+
+  const host = container || document.body;
+  const backBtn = document.getElementById('backToToday');
+  const rect = sourceEl?.getBoundingClientRect?.();
+
+  if (rect && rect.width && rect.height) {
+    const floatText = document.createElement('span');
+    floatText.className = 'carry-float';
+    floatText.textContent = '熊叼去今天啦～';
+    floatText.style.left = `${Math.round(Math.min(innerWidth - 150, Math.max(16, rect.right - 128)))}px`;
+    floatText.style.top = `${Math.round(Math.max(16, rect.top + 8))}px`;
+    host.append(floatText);
+    if (noMotion) setTimeout(() => floatText.remove(), 1400);
+    else {
+      const anim = floatText.animate([
+        { opacity: 0, transform: 'translateY(6px) rotate(-2deg) scale(.9)' },
+        { opacity: 1, transform: 'translateY(-4px) rotate(-3deg) scale(1.04)', offset: .18 },
+        { opacity: 1, transform: 'translateY(-14px) rotate(-2deg)', offset: .72 },
+        { opacity: 0, transform: 'translateY(-24px) rotate(-1deg)' },
+      ], { duration: 1550, easing: 'ease-out', fill: 'forwards' });
+      anim.finished.then(() => floatText.remove(), () => floatText.remove());
+    }
+  }
+
+  const catchBack = () => {
+    if (!backBtn || backBtn.hidden || noMotion) return;
+    backBtn.animate([
+      { transform: 'rotate(-2deg)' },
+      { transform: 'rotate(-4deg) scale(1.16, .88)', offset: .35 },
+      { transform: 'rotate(-1deg) scale(.96, 1.06)', offset: .7 },
+      { transform: 'rotate(-2deg)' },
+    ], { duration: 360, easing: 'cubic-bezier(.3, 1.4, .5, 1)' });
+  };
+
+  if (!fly || noMotion || !rect?.width || !backBtn || backBtn.hidden) { catchBack(); return; }
+  const target = backBtn.getBoundingClientRect();
+  if (!target.width || !target.height) { catchBack(); return; }
+
+  const flyer = document.createElement('div');
+  flyer.className = 'carry-flyer';
+  flyer.style.setProperty('--paper', color || '#fff0ad');
+  const w = Math.max(88, Math.min(180, rect.width * 0.45));
+  const h = Math.max(66, Math.min(130, rect.height * 0.45));
+  const startX = rect.left + rect.width * 0.28;
+  const startY = rect.top + rect.height * 0.14;
+  flyer.style.cssText += `;left:${Math.round(startX)}px;top:${Math.round(startY)}px;width:${Math.round(w)}px;height:${Math.round(h)}px;`;
+  host.append(flyer);
+
+  const dx = target.left + target.width / 2 - (startX + w / 2);
+  const dy = target.top + target.height / 2 - (startY + h / 2);
+  const arcX = dx * 0.42;
+  const arcY = Math.min(-34, dy * 0.35 - 40);
+  const flight = flyer.animate([
+    { transform: 'translate(0, 0) rotate(-1deg) scale(1)', opacity: .96 },
+    { transform: `translate(${Math.round(arcX)}px, ${Math.round(arcY)}px) rotate(-10deg) scale(.62)`, opacity: .95, offset: .45 },
+    { transform: `translate(${Math.round(dx)}px, ${Math.round(dy)}px) rotate(-16deg) scale(.14)`, opacity: .2 },
+  ], { duration: 460, easing: 'cubic-bezier(.28, .82, .42, 1)', fill: 'forwards' });
+  flight.finished.then(() => { flyer.remove(); catchBack(); }, () => flyer.remove());
+}
+
+async function carryToToday(texts, date, block) {
   if (!state) return;
   const dialog = document.getElementById('dailyReview');
-  if (dialog.open) dialog.close();
+  const text = [`❖ ${date === state.today ? '今天' : `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`}还挂着的`, ...texts.map(line => `☐ ${line}`)].join('\n');
+  const body = JSON.stringify({ version: 2, text, marks: { v: 1, hl: {} }, images: [] });
   if (state.viewDate !== state.today) {
-    api.view(state.today);
-    for (let i = 0; i < 60 && state.viewDate !== state.today; i++) await new Promise(resolve => setTimeout(resolve, 50));
-    if (state.viewDate !== state.today) { announce('没能回到今天，请再试一次'); return; }
+    // 留在当前过去这一天，不关整理卡、不强切回今天（用户 12-05）。
+    const created = await api.add({ body, toToday: true }).catch(() => null);
+    if (!created) { announce('没能带到今天，请再试一次'); return; }
+    celebrateCarry(block, { color: '#fff0ad', key: `review:${date}`, container: dialog.open ? dialog : null, fly: true });
+    return;
   }
-  const day = date === state.today ? '今天' : `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
-  const text = [`❖ ${day}还挂着的`, ...texts.map(line => `☐ ${line}`)].join('\n');
-  await addNote(undefined, JSON.stringify({ version: 2, text, marks: { v: 1, hl: {} }, images: [] }));
+  if (dialog.open) dialog.close();
+  await addNote(undefined, body);
 }
 function renderMinutes({ review, structure, write, dialog, date }) {
   const { topics } = structure;
@@ -174,6 +267,7 @@ function renderMinutes({ review, structure, write, dialog, date }) {
       if (item.topic) write('small', item.topic, row);
     }
     carryMenu(block, open.map(item => item.text), date);
+    markCarried(block, `review:${date}`);
   }
   const sheet = write('div', '');
   sheet.className = 'review-minutes';
@@ -389,6 +483,9 @@ async function reuseHistory(id, floating = false) {
       render(await api.get());
       nodes.get(result.note?.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       if (result.note) focusEditor(result.note.id);
+    } else {
+      const color = state?.items?.find(item => item.id === id)?.color || '#fff0ad';
+      celebrateCarry(nodes.get(id), { color, key: id, fly: !floating });
     }
   } catch { announce('暂时无法复制原件，请重试'); }
   finally { reusingHistory = false; }
@@ -1363,6 +1460,11 @@ function render(next) {
     turnBoard(next.viewDate > previousDate ? 1 : -1);
   }
   if (previousDay && next.today !== previousDay) announce('新的一天，昨天的碎片已经收好');
+  if (!floatId && next.viewDate !== carriedDay) {
+    carriedDay = next.viewDate;
+    carriedKeys.clear();
+    if (next.viewDate === next.today) carriedCount = 0;
+  }
   paintSent(next.kbSent);
   // 知识库的放大镜：登录了才有。
   const lens = document.getElementById('shelfKb');
@@ -1406,6 +1508,7 @@ function render(next) {
       const noteKey = starNoteKeyOf(item);
       if (noteKey) node.dataset.starNote = noteKey; else delete node.dataset.starNote;
       syncFormalEntry(item);
+      if (isHistory()) markCarried(node, item.id);
     }
     else { renderPhoto(item, node); continue; }
     for (const dot of node.querySelectorAll('.swatch')) dot.setAttribute('aria-pressed', String(dot.dataset.color === item.color));
@@ -1437,7 +1540,7 @@ function render(next) {
     syncDrawer(next);
     if (typeof syncLetters === 'function') syncLetters(next);
     review.textContent = isHistory() ? '每日整理' : '整理到现在';
-    document.getElementById('backToToday').hidden = !next.accountName || !isHistory();
+    syncBackToToday(next);
     if (state.viewDate !== document.getElementById('dailyReview').dataset.date) {
       const dialog = document.getElementById('dailyReview');
       if (dialog.open) dialog.close();

@@ -593,3 +593,38 @@ test('洗一张出来（11-27）：小镇窗口里弹另存为，写原图字节
   writeFailing.controller.show();
   assert.deepEqual(await writeFailing.handlers.get('town:save-image')(writeFailing.event(writeFailing.windows[0]), 'photo-1'), { ok: false }, '没写上就回不成');
 });
+
+test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；整理卡带到今天直通 today；俏皮反馈接线齐全', async t => {
+  const store = fakeStore();
+  const addedSeeds = [];
+  const origAdd = store.add.bind(store);
+  store.add = async seed => { addedSeeds.push(seed); return origAdd(seed); };
+  store.state.viewDate = '2026-11-20';
+  store.reuseHistory = async id => ({
+    ok: true,
+    show: false,
+    note: { id: 'reused-1', kind: 'note', day: store.state.today, color: '#fff0ad', x: 50, y: 50, width: 300, height: 270, body: '{}' },
+  });
+  const h = setup(t, { store });
+  h.controller.show();
+  const board = h.windows[0];
+  h.cursor({ x: 300, y: 260 });
+  const res = await h.handlers.get('town:reuse-history')(h.event(board), { id: 'hist-1', floating: true });
+  assert.equal(res.ok, true);
+  assert.equal(h.windows.length, 2, '留在历史页时拖出窗口照样弹出桌面贴');
+
+  const added = await h.handlers.get('town:add')(h.event(board), { body: '{"version":2}', toToday: true });
+  assert.ok(added);
+  assert.equal(addedSeeds.at(-1).toToday, true);
+
+  const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  assert.match(townJs, /function celebrateCarry\(/);
+  assert.match(townJs, /熊叼去今天啦～/);
+  assert.match(townJs, /已带去今天/);
+  assert.match(townJs, /container: dialog\.open \? dialog : null/);
+  const themeCss = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'theme.css'), 'utf8');
+  assert.match(themeCss, /\.carry-flyer/);
+  assert.match(themeCss, /\.carry-float/);
+  assert.match(themeCss, /\.carry-stamp/);
+  assert.match(themeCss, /#backToToday \.carry-badge/);
+});

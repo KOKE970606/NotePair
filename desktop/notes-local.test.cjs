@@ -1163,3 +1163,61 @@ test('没登录时提示「请先登录」，登录成功后提示清掉，不�
   assert.equal(h.controller.snapshot().needsLogin, false);
   assert.equal(h.controller.snapshot().error, '');
 });
+
+test('带到今天（12-05）：历史复用与整理卡带到今天都不强切回今天，普通历史新建仍拦住', async (t) => {
+  const s = fakeServer();
+  const oldNote = {
+    user: 'alice',
+    noteId: 'note-hist-0001',
+    workDate: '2026-11-08',
+    body: JSON.stringify({ version: 2, text: '昨天的想法', marks: { v: 1, hl: {} }, images: [] }),
+    formatVersion: 2,
+    contentRev: 1,
+    rowVersion: 1,
+    deleted: false,
+    placement: { x: 40, y: 40, width: 300, height: 270, color: '#fff0ad', z: 1 },
+  };
+  s.notes.set('alice:note-hist-0001', oldNote);
+  s.reuseNote = (noteId, body) => ({
+    user: 'alice',
+    noteId,
+    workDate: body.workDate,
+    body: oldNote.body,
+    formatVersion: 2,
+    contentRev: 1,
+    rowVersion: 1,
+    deleted: false,
+    placement: { x: 60, y: 60, width: 300, height: 270, color: '#fff0ad', z: 2 },
+  });
+  const baseFetch = s.fetch;
+  s.fetch = async (url, init = {}) => {
+    if (new URL(url).pathname === '/api/notes/reuse') {
+      const body = JSON.parse(init.body || '{}');
+      const created = s.reuseNote(body.noteId, body);
+      s.notes.set(`alice:${created.noteId}`, created);
+      return { status: 200, json: async () => ({ ok: true, opId: body.opId, note: JSON.parse(JSON.stringify(created)) }) };
+    }
+    return baseFetch(url, init);
+  };
+  const h = setup(t, { server: s });
+  await h.controller.start();
+  await h.controller.switchDate('2026-11-08');
+  assert.equal(h.controller.snapshot().viewDate, '2026-11-08');
+
+  const reused = await h.controller.reuseHistory('note-hist-0001');
+  assert.equal(reused.ok, true);
+  assert.equal(reused.show, false, '留在过去这一天，不跳回今天');
+  assert.equal(h.controller.snapshot().viewDate, '2026-11-08');
+  assert.equal(reused.note.workDate, s.today);
+  assert.equal(h.controller._internals.records.has(reused.note.noteId), true);
+
+  assert.equal(await h.controller.add({}), null, '历史页普通新建照旧被拦住');
+  const reviewBody = JSON.stringify({ version: 2, text: '❖ 11月8日还挂着的\n☐ 写测试', marks: { v: 1, hl: {} }, images: [] });
+  const carried = await h.controller.add({ body: reviewBody, formatVersion: 2, toToday: true });
+  assert.ok(carried);
+  assert.equal(carried.workDate, s.today);
+  assert.equal(h.controller.snapshot().viewDate, '2026-11-08', '整理卡带到今天也不强切回今天');
+  await h.controller.switchDate(s.today);
+  assert.equal(h.controller.snapshot().notes.some(n => n.noteId === reused.note.noteId), true);
+  assert.equal(h.controller.snapshot().notes.some(n => n.noteId === carried.noteId), true);
+});

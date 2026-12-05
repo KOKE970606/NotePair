@@ -133,13 +133,27 @@ function createStickyNotesAdapter({ notes }) {
   async function add(seed = {}) {
     // 图片不走这里：放到画板上的图走 uploadImage。
     if (seed.kind === 'photo') throw new Error('图片走 uploadImage，不建便利贴');
+    const toToday = seed.toToday === true;
+    let body = '';
+    let formatVersion;
+    if (toToday && typeof seed.body === 'string') {
+      if (seed.body.length > BODY_MAX) {
+        lastError = `正文超过 ${BODY_MAX} 字，请缩短后再保存`;
+        publish();
+        return null;
+      }
+      body = seed.body;
+      formatVersion = 2;
+    }
     const note = await notes.add({
       x: seed.x,
       y: seed.y,
       width: seed.width,
       height: seed.height,
       color: seed.color,
-      body: '',
+      body,
+      formatVersion,
+      toToday,
     });
     if (!note) {
       lastError = notes.snapshot().error || '现在还不能新建便利贴';
@@ -147,6 +161,10 @@ function createStickyNotesAdapter({ notes }) {
       return null;
     }
     lastError = '';
+    if (toToday) {
+      setLatest(notes.snapshot());
+      publish();
+    }
     return {
       id: note.noteId,
       kind: 'note',
