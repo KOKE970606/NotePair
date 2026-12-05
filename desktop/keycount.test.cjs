@@ -301,3 +301,33 @@ test('知识库方案乙（12-04）：浅牛皮纸剪贴夹、软陶熊头贴纸
   assert.match(css, /\.kb-points > li::before \{[^}]*background: #f6cf5a;/);
   assert.match(css, /\.kb-points \.kb-sub li::before \{[^}]*background: #6f9ed1;/);
 });
+
+test('小熊醒目出场（12-05）：手画纸洞钻出 + 极速2圈3D转 + 重力变速砸地 + 灰尘震动星芒 PUNCH 定格', () => {
+  const feel = JSON.parse(fs.readFileSync(path.join(__dirname, 'feel.json'), 'utf8'));
+  const fx = fs.readFileSync(path.join(__dirname, 'fx-layer.cjs'), 'utf8');
+  for (const key of ['arriveAirMs', 'arriveSpins', 'arriveLandMs', 'arriveSquash']) {
+    assert.ok(Number.isFinite(feel.bear[key]), `feel.json bear.${key}`);
+    assert.match(fx, new RegExp(`\\b${key}:`), `fx-layer DEFAULT_FEEL.${key}`);
+  }
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.match(main, /ready-to-show[\s\S]{0,120}petWin\.webContents\.send\('pet:react', 'arrive'\)/);
+  assert.match(main, /DOUBEAR_CHECK[\s\S]{0,400}再来一遍出场/);
+  const html = fs.readFileSync(path.join(__dirname, 'pet.html'), 'utf8');
+  assert.match(html, /id="bearPortal"/);
+  const css = fs.readFileSync(path.join(__dirname, 'pet.css'), 'utf8');
+  assert.match(css, /body\.is-arriving \.pet img/);
+  assert.match(css, /\.bear-portal/);
+  assert.match(css, /\.pet\.is-shaking/);
+  assert.match(css, /\.mark--dust/);
+  assert.match(css, /\.mark--ring/);
+  assert.match(css, /\.mark--sparkle/);
+  assert.match(css, /\.key-count\.is-pop/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.bear-portal/);
+  const pet = fs.readFileSync(path.join(__dirname, 'pet.js'), 'utf8');
+  assert.match(pet, /async function bearArrive\(/);
+  assert.match(pet, /function endArrive\(/);
+  assert.match(pet, /if \(kind === 'arrive'\)/);
+  assert.match(pet, /showMark\('dust'/);
+  assert.match(pet, /showMark\('ring'/);
+  assert.match(pet, /showMark\('sparkle'/);
+});

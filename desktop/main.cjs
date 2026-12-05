@@ -160,7 +160,10 @@ function createPet() {
   });
   petWin.setAlwaysOnTop(true, 'floating');
   petWin.loadFile(path.join(__dirname, 'pet.html'));
-  petWin.once('ready-to-show', () => petWin.show());
+  petWin.once('ready-to-show', () => {
+    petWin.show();
+    petWin.webContents.send('pet:react', 'arrive');
+  });
   petWin.on('closed', () => {
     petWin = null;
   });
@@ -371,6 +374,7 @@ ipcMain.on('pet:menu', () => {
         { type: 'separator' },
         { label: '（检核）伸个懒腰', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'stretch'); } },
         { label: '（检核）换个表情（依次轮）', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'face'); } },
+        { label: '（检核）再来一遍出场', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'arrive'); } },
       ]
       : []),
     { label: '关闭', click: () => quitApp() },

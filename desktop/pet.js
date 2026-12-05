@@ -3,7 +3,9 @@ const pet = document.getElementById('pet');
 const bear = pet.querySelector('img');
 const cue = document.getElementById('noteCue');
 const newNote = document.getElementById('newNote');
+const portal = document.getElementById('bearPortal');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (!reduced) document.body.classList.add('is-arriving');
 let down = null;
 let moved = false;
 let selected = false;
@@ -35,7 +37,7 @@ let bearMotion = null;
 let bearKind = '';
 function bearPlay(frames, duration, kind = '') {
   stopIdle(); endEgg();
-  endFace(); endTurn();
+  endFace(); endTurn(); endArrive();
   bearMotion?.cancel();
   bear.style.transform = '';
   if (reduced) return;
@@ -53,7 +55,7 @@ function bearTug(dx, dy, t) {
   const { lean, stretch } = feel.bear;
   const ux = dx / dist, uy = dy / dist;
   stopIdle();
-  endFace(); endTurn();
+  endFace(); endTurn(); endArrive();
   bearMotion?.cancel();
   bear.style.transform = `rotate(${lean * t * ux}deg) scale(${1 + stretch * t * Math.abs(ux)}, ${1 + stretch * t * (uy < 0 ? -uy : uy * -0.5)})`;
 }
@@ -125,6 +127,37 @@ function loadImage(src) {
 }
 const loadBack = () => loadImage(BACK);
 let turn = null; // 正在转：{ cancelled }
+let arriving = null; // 正在出场：{ cancelled, raf, portalAnim, timer }
+function clearArriveVars() {
+  bear.style.transformOrigin = '';
+  pet.style.removeProperty('--shadow-sx');
+  pet.style.removeProperty('--shadow-sy');
+  pet.style.removeProperty('--shadow-op');
+}
+function endArrive() {
+  if (!arriving) {
+    document.body.classList.remove('is-arriving');
+    pet.classList.remove('is-shaking');
+    clearArriveVars();
+    if (portal) portal.hidden = true;
+    return;
+  }
+  arriving.cancelled = true;
+  if (arriving.raf) cancelAnimationFrame(arriving.raf);
+  clearTimeout(arriving.timer);
+  arriving.portalAnim?.cancel();
+  arriving = null;
+  if (bearKind === 'arrive') bearMotion?.cancel();
+  bear.style.opacity = '';
+  bear.style.clipPath = '';
+  bear.style.transform = '';
+  clearArriveVars();
+  bear.src = FRONT;
+  document.body.classList.remove('is-arriving', 'is-turned');
+  pet.classList.remove('is-shaking');
+  if (portal) portal.hidden = true;
+  clearMarks('sparkle', 'dust', 'ring');
+}
 /** 别的形变要来、被拖走：立刻转回正面。 */
 function endTurn() {
   if (!turn) return;
@@ -134,10 +167,174 @@ function endTurn() {
   bear.src = FRONT;
   document.body.classList.remove('is-turned');
 }
+async function bearArrive() {
+  if (reduced) { endArrive(); return; }
+  if (down || noteDown) return;
+  stopIdle(); endFace(); endTurn(); endEgg(); endArrive();
+  bearMotion?.cancel(); bear.style.transform = '';
+  clearMarks();
+  const a = { cancelled: false, raf: 0, portalAnim: null, timer: 0 };
+  arriving = a;
+  document.body.classList.add('is-arriving');
+  pet.style.setProperty('--shadow-op', '0');
+  // 预热背面图，最多等 120ms 不卡开场；没加载好就不换背面图照样转。
+  const hasBack = await Promise.race([loadBack(), new Promise(r => setTimeout(() => r(false), 120))]);
+  if (arriving !== a || a.cancelled) return;
+  const { arriveAirMs = 380, arriveSpins = 2, arriveLandMs = 350, arriveSquash = 0.34 } = feel.bear;
+
+  // 0. 脚底纸洞「啵」地猛撑开（90ms）
+  if (portal) {
+    portal.hidden = false;
+    a.portalAnim = portal.animate([
+      { transform: 'scale(.05, .08)', opacity: 0 },
+      { transform: 'scale(1.16, 1.08)', opacity: 1, offset: .6 },
+      { transform: 'scale(1)', opacity: 1 },
+    ], { duration: 90, easing: 'cubic-bezier(.34, 1.56, .64, 1)' });
+    await a.portalAnim.finished.catch(() => {});
+    if (arriving !== a || a.cancelled) return;
+  }
+
+  // 1. 单 rAF 五拍体积守恒形变 + 地面影子联动 + 极速 2 圈 3D 旋转
+  bear.style.opacity = '1';
+  bear.style.transformOrigin = '50% 58%';
+  const totalDeg = Math.max(1, Math.round(arriveSpins)) * 360;
+  let portalClosed = false;
+  await new Promise(resolve => {
+    const start = performance.now();
+    const lerp = (u, v, k) => u + (v - u) * k;
+    const tick = now => {
+      if (arriving !== a || a.cancelled) { resolve(); return; }
+      const t = Math.min(1, (now - start) / arriveAirMs);
+
+      let y = 0;
+      let sx = 1;
+      let sy = 1;
+      let tilt = 0;
+      let shScale = 0.42;
+      let shOp = 0;
+
+      if (t <= 0.12) {
+        // 第1拍：出洞压扁蓄力（长宽反差积蓄弹射势能）
+        const p = t / 0.12;
+        y = lerp(16, 12.5, p);
+        sx = lerp(0.55, 1.18, p);
+        sy = lerp(0.55, 0.72, p);
+        tilt = -3 * p;
+        shOp = 0;
+      } else if (t <= 0.44) {
+        // 第2拍：剧烈竖向拉长弹射起跳（长软陶柱 + 前倾，影子升空变小淡）
+        const p = (t - 0.12) / 0.32;
+        const easeOut = 1 - Math.pow(1 - p, 2.8);
+        y = lerp(12.5, -13, easeOut);
+        const mid = Math.sin(p * Math.PI);
+        sx = lerp(0.68, 0.94, easeOut) - mid * 0.04;
+        sy = lerp(1.32, 1.04, easeOut) + mid * 0.06;
+        tilt = -9 * (1 - p * 0.8);
+        shScale = lerp(0.82, 0.42, easeOut);
+        shOp = lerp(0.55, 0.26, easeOut);
+      } else if (t <= 0.58) {
+        // 第3拍：顶点滞空团身成圆球（横向鼓圆、俏皮偏角，影子最淡最小）
+        const p = (t - 0.44) / 0.14;
+        const bulge = Math.sin(p * Math.PI);
+        y = -13 - bulge * 0.8;
+        sx = 1 + bulge * 0.16;
+        sy = 1 - bulge * 0.15;
+        tilt = 6 * bulge;
+        shScale = 0.4;
+        shOp = 0.25;
+      } else {
+        // 第4拍：重力加速俯冲再拉长（越落越猛，影子迅速放大变黑提示撞击）
+        const q = (t - 0.58) / 0.42;
+        const fall = Math.pow(q, 2.5);
+        y = -13 * (1 - fall);
+        sx = lerp(1.04, 0.72, fall);
+        sy = lerp(0.96, 1.34, fall);
+        tilt = 5 * Math.sin(q * Math.PI * 0.8);
+        shScale = lerp(0.42, 1.28, fall);
+        shOp = lerp(0.26, 0.88, fall);
+      }
+
+      pet.style.setProperty('--shadow-sx', shScale.toFixed(2));
+      pet.style.setProperty('--shadow-sy', shScale.toFixed(2));
+      pet.style.setProperty('--shadow-op', shOp.toFixed(2));
+
+      if (t < 0.24) {
+        const clip = (1 - t / 0.24) * 24;
+        bear.style.clipPath = `inset(0 0 ${clip.toFixed(1)}% 0)`;
+      } else if (bear.style.clipPath) {
+        bear.style.clipPath = '';
+      }
+      if (!portalClosed && t >= 0.18 && portal) {
+        portalClosed = true;
+        a.portalAnim = portal.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.04, .08)', opacity: 0 }], { duration: 100, easing: 'ease-in' });
+        a.portalAnim.finished.then(() => { if (arriving === a && !a.cancelled) portal.hidden = true; }, () => {});
+      }
+
+      // 极速 3D 转圈：爆发旋转（1 - (1-t)^2.2），落前刹正回 0°
+      const spin = 1 - Math.pow(1 - t, 2.2);
+      const deg = (totalDeg * spin) % 360;
+      const isBack = hasBack && deg > 90 && deg < 270;
+      const nextSrc = isBack ? BACK : FRONT;
+      if (bear.getAttribute('src') !== nextSrc) {
+        bear.src = nextSrc;
+        document.body.classList.toggle('is-turned', isBack);
+      }
+      const ry = isBack ? deg - 180 : (deg >= 270 ? deg - 360 : deg);
+      bear.style.transform = `translateY(${y.toFixed(2)}vw) perspective(460px) rotate(${tilt.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+
+      if (t < 1) a.raf = requestAnimationFrame(tick);
+      else { a.raf = 0; resolve(); }
+    };
+    a.raf = requestAnimationFrame(tick);
+  });
+  if (arriving !== a || a.cancelled) return;
+
+  // 2. 第5拍：砸地顿帧 + 影子横压放大 + 灰尘冲击波震动 + PUNCH 亮姿定格
+  document.body.classList.remove('is-arriving', 'is-turned');
+  bear.src = FRONT;
+  bear.style.opacity = '';
+  bear.style.clipPath = '';
+  bear.style.transformOrigin = '';
+  if (portal) portal.hidden = true;
+
+  pet.style.setProperty('--shadow-sx', '1.55');
+  pet.style.setProperty('--shadow-sy', '1.25');
+  pet.style.setProperty('--shadow-op', '0.95');
+  setTimeout(() => {
+    if (arriving === a && !a.cancelled) {
+      pet.style.removeProperty('--shadow-sx');
+      pet.style.removeProperty('--shadow-sy');
+      pet.style.removeProperty('--shadow-op');
+    }
+  }, Math.round(arriveLandMs * 0.45));
+
+  pet.classList.remove('is-shaking'); void pet.offsetWidth; pet.classList.add('is-shaking');
+  a.timer = setTimeout(() => pet.classList.remove('is-shaking'), 130);
+  if (!keyCount.hidden) {
+    keyCount.classList.remove('is-pop'); void keyCount.offsetWidth; keyCount.classList.add('is-pop');
+  }
+  showMark('ring', { ms: 340 });
+  showMark('dust', { cls: 'is-left', ms: 540 });
+  showMark('dust', { cls: 'is-right', ms: 540 });
+  showMark('sparkle', { ms: 460 });
+
+  const squashX = (1 + arriveSquash * 1.06).toFixed(3);
+  const squashY = (1 - arriveSquash).toFixed(3);
+  bearKind = 'arrive';
+  bearMotion = bear.animate([
+    { transform: `scale(${squashX}, ${squashY})` },
+    { transform: `scale(${squashX}, ${squashY})`, offset: 0.15, easing: 'cubic-bezier(.2, 1.45, .4, 1)' },
+    { transform: 'translateY(-4.5vw) rotate(-5deg) scale(.88, 1.14)', offset: 0.38, easing: 'ease-in-out' },
+    { transform: 'rotate(2.2deg) scale(1.06, .94)', offset: 0.68, easing: 'ease-in-out' },
+    { transform: 'none' },
+  ], { duration: arriveLandMs, easing: 'linear' });
+  await bearMotion.finished.catch(() => {});
+  if (arriving === a) { bear.style.transform = ''; clearArriveVars(); arriving = null; }
+}
 async function bearTurn() {
   if (reduced || !(await loadBack())) return;
   if (down || noteDown) return;
-  stopIdle(); endFace(); endTurn(); endEgg(); bearMotion?.cancel(); bear.style.transform = '';
+  stopIdle(); endFace(); endTurn(); endArrive(); endEgg(); bearMotion?.cancel(); bear.style.transform = '';
   clearMarks();
   const t = { cancelled: false };
   turn = t;
@@ -194,6 +391,9 @@ const MARK_SVG = {
   stars: '<svg class="mark mark--stars" viewBox="0 0 60 26"><g class="star"><path d="M0-5.4C.7-1.8 1.7-.9 5.2-.2 1.8.5.8 1.4.2 5.3-.6 1.6-1.6.7-5.3.2-1.7-.6-.8-1.6 0-5.4Z"/></g><g class="star"><path d="M0-5.4C.7-1.8 1.7-.9 5.2-.2 1.8.5.8 1.4.2 5.3-.6 1.6-1.6.7-5.3.2-1.7-.6-.8-1.6 0-5.4Z"/></g><g class="star"><path d="M0-5.4C.7-1.8 1.7-.9 5.2-.2 1.8.5.8 1.4.2 5.3-.6 1.6-1.6.7-5.3.2-1.7-.6-.8-1.6 0-5.4Z"/></g></svg>',
   // 吓一跳：三道亮黄的惊吓线，外面一圈深棕边（先画粗的深棕，再在上面画细的黄）。
   shock: '<svg class="mark mark--shock" viewBox="-2 -2 28 28"><path class="edge" d="M15.5 19.5 6.2 14.6"/><path class="edge" d="M17.4 13 10.6 4.7"/><path class="edge" d="M21.8 11.2 21 2.4"/><path class="core" d="M15.5 19.5 6.2 14.6"/><path class="core" d="M17.4 13 10.6 4.7"/><path class="core" d="M21.8 11.2 21 2.4"/></svg>',
+  sparkle: '<svg class="mark mark--sparkle" viewBox="-2 -2 30 30"><path class="edge" d="M4 19 11 12M6 10 17 2M14 21 24 14"/><path class="core" d="M4 19 11 12M6 10 17 2M14 21 24 14"/><path class="star" d="M22.5 4.5Q23 7.5 26 8 23 8.5 22.5 11.5 22 8.5 19 8 22 7.5 22.5 4.5Z"/></svg>',
+  dust: '<svg class="mark mark--dust" viewBox="0 0 46 28"><path class="cloud" d="M8 22.5c-4.2.2-5.4-5.4-1.6-6.8-.4-4.8 5.2-7.6 9-4.4 2.4-5.4 10.6-5 12 1.2 4.6-1.4 8.6 2.8 6.4 7 3.2 1.2 2.4 5.2-1.8 5.2H9.6c-2.6 0-3.4-1.4-1.6-2.2Z"/><path class="shade" d="M9 21.8c3.6-1.2 18.8-1.4 24.4-.2"/><circle class="bit" cx="4" cy="11" r="1.7"/><circle class="bit" cx="12" cy="5.5" r="1.4"/><circle class="bit" cx="37" cy="9.5" r="1.5"/></svg>',
+  ring: '<svg class="mark mark--ring" viewBox="0 0 88 26"><ellipse class="outer" cx="44" cy="13" rx="38" ry="8.5"/><ellipse class="inner" cx="44" cy="13" rx="38" ry="8.5"/></svg>',
   puff: '<svg class="mark mark--puff" viewBox="0 0 32 20"><path d="M6 16.4c-3 .1-3.6-4.3-.6-5 .1-3.9 5-5.4 7.4-2.4 1.6-4 7.4-3.8 8.3.6 3.4-1 6.3 2.1 4.9 5 2.5 1 2 4.1-1 4.1H7c-1.8 0-2.4-1.5-1-2.3Z"/></svg>',
 };
 /** 冒一个符号。stay：开头的淡入播完也不收（星星要一直转到松手、停稳），到 ms 或 clearMarks 才收。 */
@@ -293,7 +493,7 @@ function leanStart(event) {
   if (reduced) return;
   if (lean) cancelAnimationFrame(lean.raf); // 甩出去还在滑，又被抓住
   endEgg();
-  stopIdle(); endFace(); endTurn(); bearMotion?.cancel();
+  stopIdle(); endFace(); endTurn(); endArrive(); bearMotion?.cancel();
   clearMarks();
   const now = performance.now();
   lean = { x: event.screenX, y: event.screenY, at: now, vx: 0, vy: 0, angle: 0, av: 0, sy: 0, sv: 0, wx: 0, wxv: 0, wy: 0, wyv: 0, pvx: 0, pvy: 0, last: now, raf: 0, turns: [], dir: 0, dizzy: false, fling: false, panic: false, wx0: 0, wy0: 0 };
@@ -580,6 +780,7 @@ window.doubear?.onKeys?.(showKeys);
 window.doubear?.keysStatus?.().then(showKeys, () => {});
 
 window.doubear?.onReact?.((kind, value) => {
+  if (kind === 'arrive') { clearTimeout(arriveFallback); void bearArrive(); return; }
   if (kind === 'stretch') { playStretch(true); return; } // 检核菜单「播一遍」
   if (kind === 'face') { playFace(CHECK_FACES[checkFace++ % CHECK_FACES.length], true); return; } // 检核菜单「换个表情」：依次轮一遍
   idleReset();
@@ -755,3 +956,7 @@ window.doubear?.feel?.().then(next => {
 }, () => {}).finally(() => { scheduleIdle(idleFeel.firstMs); scheduleFace(); });
 // 背面图、表情图启动时就读好：第一次双击、第一次换脸不用等图。
 loadBack(); loadImage(PEEK); loadFaces();
+// 兜底：若主进程未发 arrive（或非标准页面环境），最多等 650ms 就自动出场/显出熊，绝不让熊一直隐身。
+const arriveFallback = setTimeout(() => {
+  if (document.body.classList.contains('is-arriving') && !arriving) void bearArrive();
+}, 650);

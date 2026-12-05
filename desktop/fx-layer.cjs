@@ -25,6 +25,7 @@ const DEFAULT_FEEL = {
     breathMs: 3800, breathAmp: 0.03,
     flingMin: 0.5, flingFriction: 6.5, flingBounce: 0.35, panicSpeed: 1.8, hardHit: 1.6,
     shakeSpeed: 0.6, shakeTurns: 3, shakeWindowMs: 1300, dizzyMs: 1800,
+    arriveAirMs: 380, arriveSpins: 2, arriveLandMs: 350, arriveSquash: 0.34,
   },
   // 小镇窗口进出：从小熊这里长出来（openMs，开始时从 fromScale 那么小），收回小熊（closeMs）；
   // openDelayMs：小熊先转身「往身后掏」，转到一半窗口才长出来（窗口这时已在屏幕上、全透明，正好先画好，不卡）。

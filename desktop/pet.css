@@ -34,7 +34,24 @@ body {
 .pet::before {
   content: ''; position: absolute; left: 31%; right: 31%; top: 86.5%; height: 5%; z-index: -1; border-radius: 50%;
   background: radial-gradient(closest-side, rgba(50, 52, 62, .3), rgba(50, 52, 62, 0));
+  transform: scale(var(--shadow-sx, 1), var(--shadow-sy, 1));
+  opacity: var(--shadow-op, 1);
+  transition: transform 90ms ease-out, opacity 90ms ease-out;
 }
+/* 启动出场中：先藏起静止熊、脚下影子和计数牌，防止播出场前硬闪一下。 */
+body.is-arriving .pet img:not(.bear-frames) { opacity: 0; animation: none; }
+body.is-arriving .pet::before { opacity: var(--shadow-op, 0); transition: none; }
+body.is-arriving .key-count { opacity: 0; }
+/* 出场纸洞：落在熊脚底，撑开、钻出、收起。 */
+.bear-portal {
+  position: absolute; left: 14vw; top: 80vw; width: 72vw; height: 22vw; z-index: 0; pointer-events: none;
+  transform-origin: 50% 50%;
+}
+.bear-portal[hidden] { display: none; }
+.bear-portal svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 1px 2px rgba(74, 66, 59, .2)); }
+.bear-portal .rim { fill: #fbf8f1; stroke: #6f5a43; stroke-width: 1.7; stroke-linejoin: round; }
+.bear-portal .hole { fill: #6f5a43; }
+
 .pet img {
   width: 100%;
   height: 100%;
@@ -56,7 +73,17 @@ body.is-turned .note-cue { visibility: hidden; }
 /* 漫画符号：只表达熊自己的状态（发呆、犯困、被拎着有点慌、落地），不表达对人的情绪——不用生气、黑线（用户 11-26 定）。
    画法同手画小图标：深棕描边 #6f5a43、圆头圆角、线条略歪；汗滴是水瓶那种浅蓝。位置按 assets/pet.png 量（头顶约 10vw、头右侧约 72vw、脚底约 90vw）。
    和熊同一个变形原点：拖着斜的时候，JS 把熊的 transform 也抄给这一层，符号跟着头走。 */
-.pet .bear-marks { position: absolute; inset: 0; pointer-events: none; transform-origin: 50% 94%; }
+.pet .bear-marks { position: absolute; inset: 0; z-index: 4; pointer-events: none; transform-origin: 50% 94%; }
+/* 砸地瞬间整只熊窗口内的冲击震动（110ms 快速衰减）。 */
+.pet.is-shaking { animation: pet-impact 120ms linear; }
+@keyframes pet-impact {
+  0% { translate: 0 3px; }
+  20% { translate: -3px -2px; }
+  40% { translate: 3px 1.5px; }
+  65% { translate: -2px -1px; }
+  85% { translate: 1px 0; }
+  100% { translate: 0 0; }
+}
 /* 一圈纸色细边，深色桌面上也认得出（像贴纸）。 */
 .mark { position: absolute; display: block; overflow: visible; filter: drop-shadow(0 0 .7px #fbf8f1) drop-shadow(0 0 .7px #fbf8f1); }
 .mark path, .mark circle { stroke: #6f5a43; stroke-linecap: round; stroke-linejoin: round; }
@@ -121,6 +148,41 @@ body.is-turned .note-cue { visibility: hidden; }
 .mark--shock .edge { stroke: #4a3a2b; stroke-width: 5.4; }
 .mark--shock .core { stroke: #ffd21a; stroke-width: 2.8; }
 @keyframes mark-shock { to { transform: scale(1.18); } }
+/* 出场 PUNCH 星芒：三道亮黄射线 + 四角小星，落地定格那一拍炸开。 */
+.mark--sparkle { left: 68vw; top: 4vw; width: 22vw; filter: none; animation: mark-sparkle var(--mark-ms, 460ms) cubic-bezier(.22, 1.2, .45, 1) forwards; transform-origin: 18% 82%; }
+.mark--sparkle path { fill: none; stroke-linecap: round; }
+.mark--sparkle .edge { stroke: #4a3a2b; stroke-width: 5.2; }
+.mark--sparkle .core { stroke: #ffd23f; stroke-width: 2.6; }
+.mark--sparkle .star { fill: #ffd23f; stroke: #4a3a2b; stroke-width: 1.5; }
+@keyframes mark-sparkle {
+  0% { opacity: 0; transform: scale(.35) rotate(-8deg); }
+  24% { opacity: 1; transform: scale(1.16) rotate(3deg); }
+  75% { opacity: 1; transform: scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: scale(.86) translate(2vw, -2vw); }
+}
+/* 砸地大团翻滚灰尘 + 飞溅尘粒（在熊脚前面）。 */
+.mark--dust { top: 72vw; width: 34vw; filter: none; animation: mark-dust var(--mark-ms, 540ms) cubic-bezier(.18, .9, .32, 1) forwards; }
+.mark--dust.is-left { left: 12vw; --dx: -12vw; }
+.mark--dust.is-right { left: 54vw; --dx: -12vw; scale: -1 1; }
+.mark--dust .cloud { fill: #f7f1e3; stroke: #6f5a43; stroke-width: 2.1; }
+.mark--dust .shade { fill: none; stroke: #cfc3ad; stroke-width: 2.2; }
+.mark--dust .bit { fill: #e7dcc7; stroke: #6f5a43; stroke-width: 1.3; }
+@keyframes mark-dust {
+  0% { opacity: 0; transform: translate(0, 4vw) scale(.28); }
+  18% { opacity: 1; transform: translate(calc(var(--dx) * .45), -1vw) scale(1.08); }
+  65% { opacity: .9; transform: translate(calc(var(--dx) * .9), -2.5vw) scale(1.18); }
+  100% { opacity: 0; transform: translate(var(--dx), -4vw) scale(1.26); }
+}
+/* 脚底贴地手画椭圆冲击波环。 */
+.mark--ring { left: 10vw; top: 80vw; width: 80vw; filter: none; animation: mark-ring var(--mark-ms, 340ms) cubic-bezier(.16, .88, .35, 1) forwards; }
+.mark--ring ellipse { fill: none; }
+.mark--ring .outer { stroke: #fbf8f1; stroke-width: 4.2; opacity: .85; }
+.mark--ring .inner { stroke: #6f5a43; stroke-width: 1.8; stroke-dasharray: 24 8 14 7; }
+@keyframes mark-ring {
+  0% { opacity: 0; transform: scale(.32, .45); }
+  20% { opacity: 1; transform: scale(.82, .88); }
+  100% { opacity: 0; transform: scale(1.15, 1.05); }
+}
 /* 撞到屏幕边：撞的那边冒一团烟，就地散开。 */
 .mark--puff.is-wall { --out: 0vw; width: 18vw; }
 .mark--puff.is-wall-left { left: -2vw; top: 44vw; rotate: -90deg; }
@@ -232,11 +294,19 @@ body[data-looseleaf="pet"] .note-cue__paper::after {
 /* 只按数字本身的高（大写字高到基线）来居中：手写体的字身上面空得多，不裁掉就会贴着上边框。 */
 .key-count b { display: block; font: inherit; text-box: trim-both cap alphabetic; }
 .key-count[hidden] { display: none; }
+.key-count.is-pop { animation: keycount-pop .3s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes keycount-pop {
+  0% { opacity: 0; transform: translateY(-4px) scale(.6, .3); }
+  22% { opacity: 1; transform: translateY(5px) rotate(-6deg) scale(1.14, .76); }
+  58% { opacity: 1; transform: translateY(-2px) rotate(2deg) scale(.96, 1.08); }
+  100% { opacity: 1; transform: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   body[data-looseleaf="pet"] .note-cue__paper { animation: none; }
-  .pet { transition: none; }
+  .pet, .pet.is-shaking { transition: none; animation: none; }
   .pet img { animation: none; }
-  .pet .bear-marks { display: none; }
+  .pet .bear-marks, .bear-portal { display: none; }
+  .key-count.is-pop { animation: none; }
   .parcel, .parcel[data-phase], .parcel-line b, .pet-tag, .pet-tag.is-torn { animation: none; transition: none; }
 }

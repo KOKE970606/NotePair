@@ -47,7 +47,11 @@
     "shakeSpeed": 0.6,
     "shakeTurns": 3,
     "shakeWindowMs": 1300,
-    "dizzyMs": 1800
+    "dizzyMs": 1800,
+    "arriveAirMs": 380,
+    "arriveSpins": 2,
+    "arriveLandMs": 350,
+    "arriveSquash": 0.34
   },
   "window": {
     "openMs": 300,
