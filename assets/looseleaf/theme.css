@@ -1167,9 +1167,10 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 #drinkVeil[hidden], #drinkSheet[hidden] { display: none; }
 /* 放大一号，在窗口里上下左右都居中。用户 11-30：原来 560 宽显得小气、挤，放到 760，四周留出呼吸的地方。 */
 #drinkSheet {
+  --sheet-paper-top: 38px;
   position: fixed; z-index: 150; inset: 0; margin: auto;
   width: min(760px, calc(100vw - 40px)); height: fit-content; max-height: calc(100vh - 24px);
-  padding: 38px 0 0; color: var(--ll-ink);
+  padding: var(--sheet-paper-top) 0 0; color: var(--ll-ink);
 }
 #drinkSheet .sheet-paper {
   position: relative; z-index: 2; padding: 22px 34px 26px; overflow: visible;
@@ -1181,19 +1182,40 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 #drinkSheet .sheet-still { position: absolute; margin: 0; pointer-events: none; box-shadow: 6px 4px 14px rgb(var(--ll-shade) / .28); }
 #drinkSheet .sheet-still * { animation: none !important; }
 /* 上面三张彩色索引贴（用户 11-30）：今天黄、本月橙、今年蓝，字前一个手画墨线小图，字用漫黑。
-   没翻到的颜色淡、微微歪着；翻到的那张颜色满、摆正、往下压住纸。 */
-#drinkSheet .sheet-range { position: absolute; left: 30px; top: 4px; display: flex; gap: 8px; }
+   纸边压住三张签的尾端；当前纸签稍抬起、放大，用大字和同色蜡笔线画出重点。 */
+#drinkSheet .sheet-range {
+  position: absolute; z-index: 0; left: 30px; top: 4px; height: calc(var(--sheet-paper-top) - 4px);
+  display: flex; align-items: flex-start; gap: 8px;
+  clip-path: inset(-12px -8px 0); /* 签尾始终裁在纸沿，翻页时也一样。 */
+}
 #drinkSheet .sheet-range button {
-  --flag: #f3cf6b; display: inline-flex; align-items: center; gap: 5px;
-  padding: 6px 16px 12px 12px; border: 0; font: 15px/1.2 var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .04em; color: var(--ll-ink-soft); cursor: pointer;
-  background-color: color-mix(in srgb, var(--flag) 45%, var(--ll-slip, #fbf8f1)); border-radius: 4px 6px 0 0; box-shadow: 1px -1px 2px rgb(var(--ll-shade) / .14);
-  transform: rotate(-2deg); transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), background-color .2s ease;
+  --flag: #f3cf6b; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  width: 84px; height: 42px; padding: 6px 0 15px; border: 0; font: 15px/1.2 var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .04em; color: var(--ll-ink-soft); cursor: pointer;
+  background-color: color-mix(in srgb, var(--flag) 34%, var(--ll-slip)); border-radius: 5px 7px 0 0; box-shadow: 1px -1px 2px rgb(var(--ll-shade) / .14);
+  transform: rotate(-2deg); transform-origin: center bottom; transition: transform .18s ease;
 }
 #drinkSheet .sheet-range button[data-range="month"] { --flag: #f2a98f; transform: rotate(1.5deg); }
 #drinkSheet .sheet-range button[data-range="year"] { --flag: #9db9dc; transform: rotate(-1deg); }
 #drinkSheet .sheet-range svg { width: 17px; height: 17px; flex-shrink: 0; fill: none; stroke: #6f5a43; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #drinkSheet .sheet-range button:hover { transform: translateY(-3px) rotate(-3deg); }
-#drinkSheet .sheet-range button[aria-pressed="true"] { background-color: var(--flag); color: var(--ll-ink); transform: translateY(5px); }
+#drinkSheet .sheet-range button[aria-pressed="true"] {
+  background-color: color-mix(in srgb, var(--flag) 47%, var(--ll-slip));
+  color: var(--ll-ink); transform: translateY(-2px) scale(1.05);
+  box-shadow: 0 -1px 2px rgb(var(--ll-shade) / .14);
+}
+#drinkSheet .sheet-range button[aria-pressed="true"] span {
+  position: relative; font-size: 18px; -webkit-text-stroke: .25px currentColor;
+}
+#drinkSheet .sheet-range button[aria-pressed="true"] span::after {
+  content: ''; position: absolute; inset-inline: 0; bottom: -6px; height: 7px;
+  background-color: color-mix(in srgb, var(--flag) 56%, var(--ll-ink));
+  mask: var(--ll-wavy-line) left center / 26px 7px repeat-x;
+}
+#drinkSheet .sheet-range button:focus-visible { outline: none; }
+#drinkSheet .sheet-range button:focus-visible span {
+  outline: 1.5px dashed var(--ll-pencil); outline-offset: 2px; border-radius: 2px;
+}
+#drinkSheet .sheet-range button:active { scale: .96 .84; translate: 0 2px; }
 /* 纸上一行：日子，今年那一页两边是翻往年的箭头。 */
 #drinkSheet .sheet-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
 #drinkSheet .sheet-head button { width: 26px; height: 26px; padding: 4px; background: none; color: var(--ll-ink-soft); border-radius: 50%; cursor: pointer; transition: transform .15s ease; }
@@ -1272,6 +1294,8 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
   88% { opacity: .85; scale: .9; rotate: 45deg; }
 }
 @media (prefers-reduced-motion: reduce) {
+  #drinkSheet .sheet-range button { transition: none; }
+  #drinkSheet .sheet-range button:active { scale: none; translate: none; }
   #drinkSheet .heap-pile svg, #drinkSheet .year-bar, #drinkSheet .bar-count { animation: none; }
   #drinkSheet .heap-pile .finger-glint { animation: none; opacity: .9; scale: .8; }
 }

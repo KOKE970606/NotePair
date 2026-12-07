@@ -850,10 +850,16 @@ if (drinkSheet) {
     const drink = event.target.closest?.('button.year-toggle');
     if (drink) { toggleDrink(drink.dataset.drink); return; }
     const range = event.target.closest?.('[data-range]');
-    if (!range || range.dataset.range === sheetRange) return;
+    if (!range) return;
+    if (!noMotion) range.animate([
+      { scale: '.96 .84', translate: '0 2px' },
+      { scale: '1.04 1.12', translate: '0 -1px', offset: .46 },
+      { scale: '1', translate: '0 0' },
+    ], { duration: 210, easing: 'ease-out' });
+    if (range.dataset.range === sheetRange) return;
     const next = range.dataset.range;
     const forward = RANGES.indexOf(next) > RANGES.indexOf(sheetRange);
-    // 标签先压下去，纸再翻。
+    // 纸签回弹时，整页跟着翻开。
     sheetRange = next;
     for (const button of drinkSheet.querySelectorAll('[data-range]')) button.setAttribute('aria-pressed', String(button.dataset.range === next));
     void turnSheet(() => fillDrinkSheet(), forward);

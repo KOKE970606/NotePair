@@ -160,6 +160,13 @@ export function createWrite(app, signal) {
     return span ? span.textContent : '1.';
   }
 
+  function makeHighlight(content) {
+    const mark = document.createElement('mark');
+    mark.className = 'hl';
+    mark.append(content);
+    return mark;
+  }
+
   /** 字接到一行末尾：ranges 里的段落画重点（mark.hl），其余是普通字。 */
   function appendBody(p, body, ranges) {
     const list = (Array.isArray(ranges) ? ranges : [])
@@ -173,10 +180,7 @@ export function createWrite(app, signal) {
     list.forEach(([s, e]) => {
       if (s < cursor) return;
       if (s > cursor) p.append(document.createTextNode(body.slice(cursor, s)));
-      const mark = document.createElement('mark');
-      mark.className = 'hl';
-      mark.textContent = body.slice(s, e);
-      p.append(mark);
+      p.append(makeHighlight(body.slice(s, e)));
       cursor = e;
     });
     if (cursor < body.length) p.append(document.createTextNode(body.slice(cursor)));
@@ -269,9 +273,13 @@ export function createWrite(app, signal) {
         if (n.nodeType === Node.TEXT_NODE) {
           cursor += n.textContent.length;
         } else if (n.nodeName === 'MARK') {
-          const len = n.textContent.length;
-          if (len) ranges.push([cursor, cursor + len]);
-          cursor += len;
+          const end = cursor + n.textContent.length;
+          if (end > cursor) {
+            const previous = ranges.at(-1);
+            if (previous?.[1] === cursor) previous[1] = end;
+            else ranges.push([cursor, end]);
+          }
+          cursor = end;
         } else if (n.nodeName === 'BR') {
           cursor += 0;
         }
@@ -901,9 +909,9 @@ export function createWrite(app, signal) {
       return;
     }
 
-    // 马克笔：只加；取消马克笔：只减
-    if (act === 'hl') applyHighlight(p);
-    else if (act === 'unhl') clearHighlight(p);
+    if (act === 'hl' || act === 'unhl') {
+      if (!changeHighlight(act, p) && act === 'hl') app.setStatus('先选一段字', true);
+    }
   }
 
   /**
@@ -1289,41 +1297,70 @@ export function createWrite(app, signal) {
     setFold(owner, false);
   });
 
-  /** 马克笔：只给选中的字加暖色；已经标过的不重复包。 */
-  function applyHighlight(p) {
-    const sel = window.getSelection();
-    if (!sel || !sel.rangeCount) return;
-    const range = sel.getRangeAt(0);
-    if (range.collapsed || !p.contains(range.commonAncestorContainer)) {
-      app.setStatus('先选一段字', true);
-      return;
-    }
-    if ([...p.querySelectorAll('mark.hl')].some((m) => m.contains(range.startContainer) && m.contains(range.endContainer))) {
-      return; // 已标过，不叠加
-    }
-    const frag = range.extractContents();
-    const mark = document.createElement('mark');
-    mark.className = 'hl';
-    mark.append(frag);
-    range.insertNode(mark);
-    p.normalize();
+  /** 拆开选区两边的文字，保留它们原有的重点和换行。 */
+  function changeHighlightPart({ node, range, marked }, on) {
+    if (marked === on) return range;
+    const before = document.createRange();
+    before.selectNodeContents(node);
+    before.setEnd(range.startContainer, range.startOffset);
+    const after = document.createRange();
+    after.selectNodeContents(node);
+    after.setStart(range.endContainer, range.endOffset);
+    const head = before.cloneContents();
+    const middle = range.cloneContents();
+    const tail = after.cloneContents();
+    // 早先反复画重点可能叠了两层，取消时一起剥掉。
+    for (const mark of middle.querySelectorAll('mark.hl')) mark.replaceWith(...mark.childNodes);
+    const first = middle.firstChild;
+    const last = middle.lastChild;
+    node.replaceWith(marked && head.textContent ? makeHighlight(head) : head,
+      on ? makeHighlight(middle) : middle,
+      marked && tail.textContent ? makeHighlight(tail) : tail);
+    range.setStartBefore(first);
+    range.setEndAfter(last);
+    return range;
   }
 
-  /** 取消马克笔：只去掉选区里的颜色；没选中就什么都不做。 */
-  function clearHighlight(p) {
+  /** 格式纸条管右键所在行，快捷键可以一起处理同一张贴里选中的几行。 */
+  function changeHighlight(action, line) {
     const sel = window.getSelection();
-    if (!sel || !sel.rangeCount) return;
-    const range = sel.getRangeAt(0);
-    if (range.collapsed || !p.contains(range.commonAncestorContainer)) return;
-    const frag = range.extractContents();
-    frag.querySelectorAll('mark.hl').forEach((m) => {
-      const parent = m.parentNode;
-      while (m.firstChild) parent.insertBefore(m.firstChild, m);
-      parent.removeChild(m);
-    });
-    range.insertNode(frag);
-    p.normalize();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
+    const selected = sel.getRangeAt(0);
+    if (!(line ?? draft).contains(selected.commonAncestorContainer)) return false;
+    const lines = line ? [line] : draft.querySelectorAll('p[data-line]:not(.tucked)');
+    const parts = [];
+    for (const p of lines) {
+      if (!selected.intersectsNode(p)) continue;
+      for (const node of p.childNodes) {
+        const marked = node.nodeName === 'MARK';
+        if ((!marked && node.nodeType !== Node.TEXT_NODE) || !selected.intersectsNode(node)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if (node.contains(selected.startContainer)) range.setStart(selected.startContainer, selected.startOffset);
+        if (node.contains(selected.endContainer)) range.setEnd(selected.endContainer, selected.endOffset);
+        if (range.toString()) parts.push({ node, range, marked });
+      }
+    }
+    if (!parts.length) return false;
+    const on = action === 'hl' || (action === 'toggle' && parts.some(({ marked }) => !marked));
+    if (parts.every(({ marked }) => marked === on)) return true;
+    const backward = sel.anchorNode === selected.endContainer && sel.anchorOffset === selected.endOffset;
+    app.state.boundary();
+    const ranges = parts.map(part => changeHighlightPart(part, on));
+    const start = ranges[0];
+    const end = ranges.at(-1);
+    if (backward) sel.setBaseAndExtent(end.endContainer, end.endOffset, start.startContainer, start.startOffset);
+    else sel.setBaseAndExtent(start.startContainer, start.startOffset, end.endContainer, end.endOffset);
+    app.state.boundary();
+    return true;
   }
+
+  draft.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'b'
+      || e.isComposing || e.defaultPrevented || app.state.phase() !== 'working') return;
+    e.preventDefault(); // 拦住浏览器自己的粗体，连按住不放时也一样。
+    if (!e.repeat && !slash && changeHighlight('toggle')) hideMenu();
+  }, { signal });
 
   // 打字：先记脏，再按图的高度重排
   draft.addEventListener('input', () => {

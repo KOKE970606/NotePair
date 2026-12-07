@@ -154,7 +154,7 @@ test('统计纸放大（11-30）：纸 760 宽、图表 420 高；分页是三�
   const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
   const nav = html.slice(html.indexOf('class="sheet-range"'), html.indexOf('</nav>', html.indexOf('class="sheet-range"')));
   for (const [range, label] of [['day', '今天'], ['month', '本月'], ['year', '今年']]) {
-    assert.match(nav, new RegExp(`data-range="${range}"><svg viewBox="0 0 20 20" aria-hidden="true">[\\s\\S]*?</svg>${label}</button>`), `${label}前面有手画小图`);
+    assert.match(nav, new RegExp(`data-range="${range}"><svg viewBox="0 0 20 20" aria-hidden="true">[\\s\\S]*?</svg><span>${label}</span></button>`), `${label}前面有手画小图`);
   }
   assert.doesNotMatch(nav, /<img|doodle\//, '不用软陶贴纸');
 });

@@ -1396,8 +1396,8 @@ async function typeKeys(page, text) {
   }
 }
 /** 不带字的键（退格、Tab、Esc）：rawKeyDown 才会走浏览器自己的编辑动作，比如退格删字。 */
-async function pressKey(page, key, code = key, vk = 0) {
-  for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+async function pressKey(page, key, code = key, vk = 0, modifiers = 0) {
+  for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers });
 }
 
 /** 格式纸条：行首「/」摊开、按字筛、回车套上；行首写法；勾选项的要点手动收起、记住、「⋯」里只看清单；右键同一张纸条。 */
@@ -1519,6 +1519,21 @@ async function verifyFormatSlip(app, board) {
   assert.equal(await rightClickTail(), true, '末尾那行打了字，右键能摊开格式纸条');
   await pressKey(board, 'Escape', 'Escape', 27);
   await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  // 快捷键走画重点，同一段能再按一次取消，撤销后能找回重点。
+  const firstLine = `${freshSel} .editor p[data-line="0"]`;
+  await board.eval(`(() => {
+    const p = document.querySelector(${expr(firstLine)});
+    p.closest('.editor').focus();
+    getSelection().selectAllChildren(p);
+  })()`);
+  const highlight = () => board.eval(`document.querySelector(${expr(firstLine + ' mark.hl')})?.textContent ?? ''`);
+  await pressKey(board, 'b', 'KeyB', 66, 2);
+  assert.equal(await highlight(), '第一行', 'Ctrl+B 给选区画重点');
+  await pressKey(board, 'b', 'KeyB', 66, 2);
+  assert.equal(await highlight(), '', '再按一次 Ctrl+B 取消重点');
+  await pressKey(board, 'z', 'KeyZ', 90, 2);
+  assert.equal(await highlight(), '第一行', '一次 Ctrl+Z 撤销上次格式操作');
+  console.log('PASS Ctrl+B 画重点和取消重点，Ctrl+Z 撤销');
   await board.eval(`window.doubearTown.remove(${expr(fresh.id)})`);
   console.log('PASS 在末尾空白行里写的字，右键照常摊开格式纸条');
 }
