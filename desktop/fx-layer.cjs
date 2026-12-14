@@ -27,6 +27,8 @@ const DEFAULT_FEEL = {
     shakeSpeed: 0.6, shakeTurns: 3, shakeWindowMs: 1300, dizzyMs: 1800,
     arriveAirMs: 380, arriveSpins: 2, arriveLandMs: 350, arriveSquash: 0.34,
   },
+  // 单朵碰撞图案从弹开到扩散淡出的时长，以及同盒两次起拍之间的最短间隔。
+  tray: { bonkMs: 800, bonkIntervalMs: 110 },
   // 小镇窗口进出：从小熊这里长出来（openMs，开始时从 fromScale 那么小），收回小熊（closeMs）；
   // openDelayMs：小熊先转身「往身后掏」，转到一半窗口才长出来（窗口这时已在屏幕上、全透明，正好先画好，不卡）。
   window: { openMs: 300, closeMs: 190, openDelayMs: 220, fromScale: 0.42 },

@@ -216,6 +216,7 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'dropExternal',
     'filePath',
     'focusWindow',
+    'getFeel',
     'getState',
     'launchItem',
     'moveLoose',
@@ -227,6 +228,7 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'stageReady',
     'updateBox',
   ]);
+  assert.match(preload, /getFeel: \(\) => ipcRenderer\.invoke\('tray:feel'\)/);
   assert.match(preload, /stageReady: \(\) => ipcRenderer\.send\('tray:stage-ready'\)/);
   assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(preload), '通道名必须写死');
 });

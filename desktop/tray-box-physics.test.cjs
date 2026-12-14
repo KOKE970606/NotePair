@@ -83,15 +83,14 @@ test('图标弹簧往格子靠，减少动效时一步贴住', () => {
     previewSlot: null,
     area: { width: 250, height: 160 },
     crest: physics.createCrest('办公'),
-    lastBonkAt: 0,
   };
   world.items[0].x = slot.x + 40;
   const before = Math.abs(world.items[0].x - slot.x);
-  for (let i = 0; i < 12; i += 1) physics.stepWorld(world, { cols: 3, rows: 2 }, i * 16);
+  for (let i = 0; i < 12; i += 1) physics.stepWorld(world, { cols: 3, rows: 2 });
   assert.ok(Math.abs(world.items[0].x - slot.x) < before);
   world.calm = true;
   world.items[0].x = slot.x + 40;
-  physics.stepWorld(world, { cols: 3, rows: 2 }, 1000);
+  physics.stepWorld(world, { cols: 3, rows: 2 });
   assert.equal(world.items[0].x, slot.x);
   assert.equal(world.items[0].vx, 0);
 });
@@ -110,11 +109,29 @@ test('挤在一起并且冲得够快时记下碰撞点', () => {
     previewSlot: null,
     area: { width: 300, height: 220 },
     crest: physics.createCrest('盒'),
-    lastBonkAt: 0,
   };
-  const result = physics.stepWorld(world, { cols: 3, rows: 2 }, 200);
+  const result = physics.stepWorld(world, { cols: 3, rows: 2 });
   assert.equal(result.bonks.length, 1);
-  assert.ok(world.items[1].x - world.items[0].x > 20);
+  const [a, b] = world.items;
+  assert.ok(a.vx < 0 && b.vx > 0);
+  assert.ok(a.sx < 1 && b.sy < 1);
+  assert.ok(b.x - a.x > 20);
+});
+
+test('同一帧多处相撞只报告最重的一处，轻碰不冒图案', () => {
+  const box = { cols: 4, rows: 1 };
+  function collide(speeds) {
+    const items = speeds.map((vx, i) => ({
+      ...physics.createItem(String(i), i, box.cols), x: [30, 80, 210, 260][i], vx,
+    }));
+    return physics.stepWorld({
+      chaos: 1, items, order: items.map((p) => p.key), area: { width: 380, height: 110 },
+    }, box).bonks;
+  }
+  const hits = collide([5, -5, 12, -12]);
+  assert.equal(hits.length, 1);
+  assert.ok(hits[0].x > 200);
+  assert.deepEqual(collide([1, -1, 1, -1]), []);
 });
 
 test('甩动会抬高混乱，慢划不推动图标', () => {
@@ -128,7 +145,6 @@ test('甩动会抬高混乱，慢划不推动图标', () => {
     previewSlot: null,
     area: { width: 250, height: 160 },
     crest: physics.createCrest('办公盒子'),
-    lastBonkAt: 0,
   };
   physics.injectImpulse(world, 20, 0);
   assert.ok(world.chaos > 0);
@@ -179,21 +195,20 @@ test('未归位时物理保持醒着，收敛或减少动效后休眠', () => {
     previewSlot: null,
     area: { width: 280, height: 180 },
     crest: physics.createCrest('办公'),
-    lastBonkAt: 0,
   };
   world.items[0].x = slot.x + 30;
   const box = { cols: 3, rows: 2 };
-  const first = physics.stepWorld(world, box, 0);
+  const first = physics.stepWorld(world, box);
   assert.equal(first.active, true);
   let last = first;
-  for (let i = 1; i < 400 && last.active; i += 1) last = physics.stepWorld(world, box, i * 16);
+  for (let i = 1; i < 400 && last.active; i += 1) last = physics.stepWorld(world, box);
   assert.equal(last.active, false);
   assert.equal(world.items[0].x, slot.x);
   assert.equal(world.items[0].vx, 0);
   world.calm = true;
   world.items[0].x = slot.x + 40;
   world.items[0].vx = 3;
-  const calm = physics.stepWorld(world, box, 9000);
+  const calm = physics.stepWorld(world, box);
   assert.equal(calm.active, false);
   assert.deepEqual(calm.bonks, []);
   assert.equal(world.items[0].x, slot.x);

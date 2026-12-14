@@ -319,7 +319,7 @@ footer { color: var(--soft); font-size: 13px; }
       <h3>安装目录 <span class="mono">随程序走</span></h3>
       <dl>
         <dt>app-config.json</dt><dd>主机地址、钉住的签名证书（打包时写进去）</dd>
-        <dt>feel.json</dt><dd>手感参数</dd>
+        <dt>feel.json</dt><dd>手感参数。收纳盒在每串碰撞开始时读取 tray 组的时长和间隔</dd>
         <dt>version.json</dt><dd>版本号，主机的 <code>/api/version</code> 也报它</dd>
       </dl>
     </div>
@@ -476,7 +476,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly tray-pull burst；回 settled flight</td></tr>
           <tr><td class="mono">workspace: update:</td><td>登录页 ↔ 主进程</td><td class="mono">workspace:hide workspace:minimize update:before update:ready</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">viewport spawn-tray-box drawer-pull</td></tr>
-          <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state stage-ready update-box put-item remove-item move-loose dissolve-box launch-item context-menu delete-item drop-external stage-pass stage-focus；推 state blur</td></tr>
+          <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state stage-ready feel update-box put-item remove-item move-loose dissolve-box launch-item context-menu delete-item drop-external stage-pass stage-focus；推 state blur</td></tr>
         </tbody>
       </table></div>
     </details>

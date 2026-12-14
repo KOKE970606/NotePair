@@ -53,6 +53,10 @@
     "arriveLandMs": 350,
     "arriveSquash": 0.34
   },
+  "tray": {
+    "bonkMs": 800,
+    "bonkIntervalMs": 110
+  },
   "window": {
     "openMs": 300,
     "closeMs": 190,

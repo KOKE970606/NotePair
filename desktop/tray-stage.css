@@ -351,6 +351,19 @@ html, body, .desktop-stage {
   pointer-events: none; transform: translate(6px, 4px); transition: left .14s ease, top .14s ease;
 }
 
+/* 图案跟着盒子走，围绕碰撞点缩放，解码前保持透明。 */
+.fx-bonk, .fx-bonk-dust {
+  position: absolute; z-index: 3; width: 32px; height: 32px;
+  translate: -50% -50%; opacity: 0; object-fit: contain; pointer-events: none;
+}
+
+.fx-bonk-dust {
+  background:
+    var(--puff-art) center 1px / 8px 8px no-repeat,
+    var(--puff-art) 0 20px / 6px 6px no-repeat,
+    var(--puff-art) 22px 22px / 7px 7px no-repeat;
+}
+
 /* ============ 全舞台不裁切跟手浮卡与手绘特效 ============ */
 .drag-ghost {
   position: fixed; z-index: 9999; pointer-events: none; display: flex; flex-direction: column;
@@ -362,18 +375,6 @@ html, body, .desktop-stage {
 .drag-ghost img { width: 44px; height: 44px; object-fit: contain; display: block; filter: drop-shadow(0 3px 6px rgb(34 26 16 / .2)); }
 .drag-ghost .ico-fallback { width: 38px; height: 38px; border-radius: 10px; background: rgb(246 226 184 / .8); }
 .drag-ghost span { font: 12px var(--ll-reading-font); color: #241e1a; white-space: nowrap; max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
-
-.fx-bonk {
-  position: fixed; z-index: 9997; width: 32px; height: 32px; pointer-events: none;
-  transform: translate(-50%, -50%) scale(.5);
-  animation: bonk-pop .24s cubic-bezier(.34, 1.56, .64, 1) forwards;
-}
-.fx-bonk img { width: 100%; height: 100%; object-fit: contain; display: block; }
-@keyframes bonk-pop {
-  0%   { opacity: 0; transform: translate(-50%, -50%) scale(.4) rotate(-14deg); }
-  45%  { opacity: 1; transform: translate(-50%, -50%) scale(1.18) rotate(8deg); }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(.92) rotate(14deg); }
-}
 
 /* ============ 智能四周吸附极简美化面板（零多余字，俏皮锚角出入） ============ */
 .customize-panel {
@@ -454,7 +455,7 @@ html, body, .desktop-stage {
 .icon-pick-btn img { width: 50px; height: 50px; object-fit: contain; pointer-events: none; display: block; }
 
 @media (prefers-reduced-motion: reduce) {
-  .glass-box, .title-char, .box-big-ico, .tear-confirm-slip, .watercolor-drop, .fx-bonk, .customize-panel {
+  .glass-box, .title-char, .box-big-ico, .tear-confirm-slip, .watercolor-drop, .customize-panel {
     animation: none !important;
     transition: none !important;
   }

@@ -201,7 +201,7 @@
     return targets;
   }
 
-  function stepWorld(world, box, now) {
+  function stepWorld(world, box) {
     const bonks = [];
     const targets = targetsFor(world, box.cols);
     if (world.calm) {
@@ -254,6 +254,8 @@
     }
 
     const minD = 60;
+    // 同帧只取最重的一次相撞，落点对准图标之间，避开下方文件名。
+    let strongest = 4.2;
     for (let i = 0; i < active.length; i += 1) {
       const pi = active[i];
       for (let j = i + 1; j < active.length; j += 1) {
@@ -284,9 +286,9 @@
           pi.sy = 1.12;
           pj.sx = 1.12;
           pj.sy = 0.9;
-          if (Math.abs(sepVel) > 4.2 && now - world.lastBonkAt > 110) {
-            world.lastBonkAt = now;
-            bonks.push({ x: (pi.x + pj.x) * 0.5 + 40, y: (pi.y + pj.y) * 0.5 + 42 });
+          if (-sepVel > strongest) {
+            strongest = -sepVel;
+            bonks[0] = { x: (pi.x + pj.x) * 0.5 + 39, y: (pi.y + pj.y) * 0.5 + 27 };
           }
         }
       }

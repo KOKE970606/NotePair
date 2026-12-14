@@ -63,18 +63,62 @@
       });
     }
 
-    function spawnBonk(cx, cy) {
-      const el = document.createElement('div');
-      el.className = 'fx-bonk';
-      el.style.left = `${cx}px`;
-      el.style.top = `${cy}px`;
-      const file = host.FX.bonk[Math.floor(Math.random() * host.FX.bonk.length)];
+    // 起拍间隔和单朵寿命分开。连撞可以叠放，整串共用第一次读到的手感。
+    const beats = new WeakMap();
+    async function spawnBonk(area, cx, cy, now) {
+      if (host.calmQuery.matches) return;
+      const last = beats.get(area);
+      if (last && now < last.nextAt) return;
+      const files = host.FX.bonk;
+      const src = host.art(files[Math.floor(Math.random() * files.length)]);
+      if (!src) return;
       const img = document.createElement('img');
-      img.src = host.art(file);
+      img.className = 'fx-bonk';
+      img.src = src;
       img.alt = '';
-      el.appendChild(img);
-      host.stage.appendChild(el);
-      window.setTimeout(() => el.remove(), 250);
+      img.draggable = false;
+      // 三小朵共用一层，从同一撞点向四周散开。
+      const dust = document.createElement('span');
+      dust.className = 'fx-bonk-dust';
+      dust.style.setProperty('--puff-art', `url("${src}")`);
+      dust.style.rotate = `${Math.round(Math.random() * 360)}deg`;
+      dust.style.left = img.style.left = `clamp(34px, ${cx}px, 100% - 34px)`;
+      dust.style.top = img.style.top = `clamp(34px, ${cy}px, 100% - 34px)`;
+      const beat = { nextAt: Infinity, feel: last?.feel ?? host.getFeel() };
+      beats.set(area, beat);
+      area.append(dust, img);
+      try {
+        const [feel] = await Promise.all([beat.feel, img.decode()]);
+        if (!feel || !img.isConnected || host.calmQuery.matches) return;
+        beat.nextAt = now + feel.bonkIntervalMs;
+        dust.animate([
+          { offset: 0, opacity: 0, scale: '.52' },
+          { offset: .38, opacity: .88, scale: '1.55', easing: 'ease-out' },
+          { offset: 1, opacity: 0, scale: '2.15' },
+        ], { duration: feel.bonkMs * .54, easing: 'ease-out' });
+        // 原地鼓开、回弹、停一拍，最后从撞点向外扩散。
+        const motion = img.animate([
+          { offset: 0, opacity: 0, transform: 'scale(.36, .25) rotate(-6deg)', easing: 'ease-out' },
+          { offset: .18, opacity: .94, transform: 'scale(1.18, 1.12) rotate(2deg)', easing: 'ease-in-out' },
+          { offset: .31, opacity: .94, transform: 'scale(.96, 1.02) rotate(-1deg)', easing: 'ease-out' },
+          { offset: .44, opacity: .94, transform: 'scale(1) rotate(0deg)' },
+          { offset: .55, opacity: .94, transform: 'scale(1) rotate(0deg)', easing: 'cubic-bezier(.25, 0, .35, 1)' },
+          { offset: 1, opacity: 0, transform: 'scale(1.5) rotate(0deg)' },
+        ], { duration: feel.bonkMs });
+        const stop = () => motion.cancel();
+        host.calmQuery.addEventListener('change', stop);
+        try {
+          await motion.finished;
+        } finally {
+          host.calmQuery.removeEventListener('change', stop);
+        }
+      } catch (error) {
+        if (error.name !== 'AbortError' && error.name !== 'EncodingError') console.warn('碰撞图案未播放', error);
+      } finally {
+        if (beats.get(area) === beat) beats.delete(area);
+        dust.remove();
+        img.remove();
+      }
     }
 
     return { GLASS_ANIMS, playBoxAnim, spawnPopRing, spawnDropSparks, spawnBonk };

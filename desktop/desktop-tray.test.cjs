@@ -513,6 +513,10 @@ test('只认小镇窗口与舞台主框架；多屏和高 DPI 坐标正确换算
   const stranger = townWindow();
   assert.equal((await h.ipc.handleMap.get('town:spawn-tray-box')(ev(stranger), { screenX: 400, screenY: 300 })).reason, 'window');
   assert.equal((await h.ipc.handleMap.get('tray:launch-item')(ev(stranger), { parsePath: 'C:\\a.lnk' })).reason, 'window');
+  const feel = h.ipc.handleMap.get('tray:feel');
+  assert.equal(feel(ev(stranger)), null);
+  assert.equal(feel({ ...ev(stage), senderFrame: {} }), null);
+  assert.deepEqual(feel(ev(stage)), require('./feel.json').tray);
   await h.ipc.handleMap.get('tray:context-menu')(ev(stage), { parsePath: 'C:\\a.lnk', x: 200, y: 100 });
   assert.deepEqual(menuCalls, [{ parsePath: 'C:\\a.lnk', x: 300, y: 150 }]);
 });
@@ -1207,6 +1211,74 @@ test('动画层共用收纳盒特效，缺素材只画圈，系统减少动画�
   burst('pop-ring', 'file:///art/');
   burst('sparks', 'file:///art/');
   assert.equal(nodes.length, 0);
+});
+
+test('同盒按碰撞间隔连续弹开，每朵独立扩散淡出，减少动画立即收起', async () => {
+  const calmQuery = new EventTarget();
+  const live = new Set();
+  const area = { append(...nodes) { nodes.forEach(node => live.add(node)); } };
+  const animations = [];
+  const document = {
+    createElement: () => ({
+      style: { setProperty() {} }, isConnected: true, decode: async () => {},
+      animate(frames, timing) {
+        if (this.className === 'fx-bonk-dust') {
+          assert.ok(Number(frames.at(-1).scale) > Number(frames[0].scale));
+          assert.equal(frames.at(-1).opacity, 0);
+          return;
+        }
+        const { promise, resolve } = Promise.withResolvers();
+        animations.push({ frames, timing, finish: resolve });
+        return { finished: promise, cancel: resolve };
+      },
+      remove() { live.delete(this); },
+    }),
+  };
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'tray-stage-fx.js'), 'utf8'), { document, window });
+  const feel = { bonkMs: 760, bonkIntervalMs: 120 };
+  let reads = 0;
+  const { spawnBonk } = window.trayStageFx.create({
+    calmQuery, FX: physics.FX, art: file => file, getFeel: async () => { reads++; return feel; },
+  });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const first = spawnBonk(area, 60, 40, 0);
+  await flush();
+  await spawnBonk(area, 100, 90, 119);
+  assert.equal(live.size, 2);
+  const second = spawnBonk(area, 100, 90, 120);
+  await flush();
+  assert.equal(live.size, 4);
+  const { frames, timing, finish } = animations[0];
+  assert.equal(timing.duration, feel.bonkMs);
+  assert.ok(frames.every(frame => !frame.transform.includes('translate')));
+  assert.equal(frames[0].opacity, 0);
+  assert.equal(frames.at(-1).opacity, 0);
+  const visible = frames.filter(frame => frame.opacity > 0.8);
+  assert.ok(visible.at(-1).offset - visible[0].offset >= 0.3);
+  const scale = frame => parseFloat(frame.transform.match(/scale\(([.\d]+)/)[1]);
+  assert.ok(scale(visible[0]) > scale(visible[1]));
+  assert.ok(scale(frames.at(-1)) > scale(visible.at(-1)));
+  finish();
+  await first;
+  assert.equal(live.size, 2);
+  const third = spawnBonk(area, 80, 50, 770);
+  await flush();
+  assert.equal(live.size, 4);
+  assert.equal(reads, 1);
+  calmQuery.matches = true;
+  calmQuery.dispatchEvent(new Event('change'));
+  await Promise.all([second, third]);
+  await spawnBonk(area, 80, 50, 900);
+  assert.equal(live.size, 0);
+  assert.equal(animations.length, 3);
+  calmQuery.matches = false;
+  const next = spawnBonk(area, 80, 50, 1800);
+  await flush();
+  assert.equal(reads, 2);
+  animations.at(-1).finish();
+  await next;
+  assert.equal(live.size, 0);
 });
 
 test('浮卡通道已撤，旧图标缓存只删非 v2', () => {

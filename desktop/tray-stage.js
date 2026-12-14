@@ -48,6 +48,7 @@
   const stageFx = window.trayStageFx.create({
     get stage() { return stage; },
     calmQuery,
+    getFeel: api.getFeel,
     art,
     FX,
   });
@@ -553,12 +554,11 @@
         previewSlot,
         area: { width: area.clientWidth || 200, height: area.clientHeight || 120 },
         crest: cp,
-        lastBonkAt: bp.lastBonkAt || 0,
       };
-      const result = stepWorld(world, box, now);
+      const { active, bonks } = stepWorld(world, box);
       bp.chaos = world.chaos;
-      bp.lastBonkAt = world.lastBonkAt;
-      if (result.active) keep = true;
+      if (active) keep = true;
+      if (bonks.length) void spawnBonk(area, bonks[0].x, bonks[0].y, now);
 
       for (const it of box.items) {
         if (it.key === heldInBox) continue;
@@ -567,11 +567,6 @@
         if (p && cell) {
           cell.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) rotate(${p.rot.toFixed(1)}deg) scale(${p.sx.toFixed(3)}, ${p.sy.toFixed(3)})`;
         }
-      }
-
-      if (!calm && result.bonks.length) {
-        const ar = area.getBoundingClientRect();
-        result.bonks.forEach((bk) => spawnBonk(ar.left + bk.x, ar.top + bk.y));
       }
 
       if (cp) {

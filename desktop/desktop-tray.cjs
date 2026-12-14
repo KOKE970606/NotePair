@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const physics = require('./tray-box-physics.cjs');
+const { readFeel } = require('./fx-layer.cjs');
 const { sweepLegacyIconCache } = require('./tray-helper.cjs');
 
 function boxSize(box) {
@@ -601,6 +602,7 @@ function createDesktopTray(opts) {
     ipcMain.on('tray:stage-ready', (event) => {
       if (isStage(event)) signalReady?.();
     });
+    ipcMain.handle('tray:feel', (event) => isStage(event) ? readFeel().tray : null);
     ipcMain.handle('tray:stage-state', (event) => {
       if (!isStage(event)) return { ok: false, reason: 'window' };
       return { ok: true, ...stagePayload() };
