@@ -223,7 +223,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     }
     return store.add({ ...data, x, y, width, height });
   }
-  function detach(item, point, { focus = true, held = null } = {}) {
+  function detach(item, point, held = null) {
     const id = item.id;
     if (floats.has(id)) return floats.get(id);
     const current = itemOf(id) || item;
@@ -397,7 +397,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       if (!floats.has(id) && !isTape(item) && board && !board.isDestroyed()) {
         const b = board.getBounds();
         if (cursor.x < b.x || cursor.y < b.y || cursor.x > b.x + b.width || cursor.y > b.y + b.height) {
-          detach(item, { x: cursor.x - offset.x, y: cursor.y - offset.y }, { focus: false });
+          detach(item, { x: cursor.x - offset.x, y: cursor.y - offset.y });
         }
       }
       const win = floats.get(id);
@@ -466,7 +466,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       if (!item) { failPull(state); return; }
       state.item = item;
       const at = state.rect || { x: cursor.x - PULL_GRAB.x, y: cursor.y - PULL_GRAB.y };
-      state.win = detach(item, at, { focus: false, held: state });
+      state.win = detach(item, at, state);
     })().catch(error => { console.error('便利贴未能创建', error.message); failPull(state); });
   }
   function beginPetDrag(hint) {
@@ -786,11 +786,6 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       composing.add(data.id);
     } else if (!composing.delete(data.id)) return;
     store.holdDay?.(data.id, !!data.active);
-  });
-  // 登录或断线恢复后重新校验会话；失败仍保留本机稿与现场。
-  ipcMain.on('town:retry', (event) => {
-    if (!ownWindow(event)) return;
-    void store.start().then(() => broadcast());
   });
   // 图片只在画板上，不进便利贴：只收小镇窗口、今天可编辑时放到画板上的图。
   ipcMain.handle('town:upload-image', (event, data) => {

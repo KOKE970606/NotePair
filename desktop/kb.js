@@ -340,7 +340,10 @@ function renderPage() {
     // 有汇总时条目退后一层：小一号、铅笔色，一条只有一行标题。没有汇总时标题下面露出正文。
     const from = document.createElement('p');
     from.className = 'kb-from';
-    from.textContent = hasSummary ? `从这 ${page.items.length} 条理出来的` : `这一页的 ${page.items.length} 条`;
+    const count = hasSummary && page.summary.fresh ? page.summary.sourceCount : null;
+    from.textContent = `这一页的 ${page.items.length} 条`;
+    if (count === page.items.length) from.textContent = `从这 ${count} 条理出来的`;
+    else if (count > 0 && count < page.items.length) from.textContent = `从最近 ${count} 条理出来的 · 共 ${page.items.length} 条`;
     const list = document.createElement('ul');
     list.className = 'kb-items';
     list.classList.toggle('is-quiet', hasSummary);

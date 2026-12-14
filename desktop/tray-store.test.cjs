@@ -6,39 +6,43 @@ const path = require('node:path');
 const {
   TRAY_COLORS,
   TRAY_ICONS,
+  TRAY_ICON_NAMES,
   createTrayStore,
   resolveDeviceFingerprint,
   planCapacity,
   sanitizeItem,
 } = require('./tray-store.cjs');
 
-function tempDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-tray-store-'));
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-tray-store-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
 }
 
 function item(key, name) {
   return { key, parsePath: `C:\\Desktop\\${name}.lnk`, name, isVirtual: false };
 }
 
-test('本机指纹：写下来就不变，沿用计数器的标识，两台电脑不混', () => {
-  const fresh = tempDir();
+test('本机指纹：写下来就不变，沿用计数器的标识，两台电脑不混', (t) => {
+  const fresh = tempDir(t);
   const made = resolveDeviceFingerprint(fresh, { machineId: 'machine-a' });
   assert.match(made, /^[a-f0-9]{24}$/);
   assert.equal(resolveDeviceFingerprint(fresh, { machineId: 'machine-b' }), made);
   const saved = JSON.parse(fs.readFileSync(path.join(fresh, 'tray-device.json'), 'utf8'));
   assert.equal(saved.fingerprint, made);
 
-  const fromKeys = tempDir();
+  const fromKeys = tempDir(t);
   fs.writeFileSync(path.join(fromKeys, 'keycount.json'), JSON.stringify({ device: 'pc-abcdef012345' }));
   fs.writeFileSync(path.join(fromKeys, 'tray-device.json'), JSON.stringify({ fingerprint: 'NO' }));
   assert.equal(resolveDeviceFingerprint(fromKeys, { machineId: 'ignored' }), 'pc-abcdef012345');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fromKeys, 'tray-device.json'), 'utf8')), { fingerprint: 'NO' });
 
-  const kept = tempDir();
+  const kept = tempDir(t);
   fs.writeFileSync(path.join(kept, 'tray-device.json'), JSON.stringify({ fingerprint: 'kept-finger-01' }));
   fs.writeFileSync(path.join(kept, 'keycount.json'), JSON.stringify({ device: 'pc-zzzzzzzzzzzz' }));
   assert.equal(resolveDeviceFingerprint(kept, { machineId: 'other' }), 'kept-finger-01');
 
-  const shared = tempDir();
+  const shared = tempDir(t);
   const left = createTrayStore({ userDataDir: shared, fingerprint: 'finger-aaa1' });
   const right = createTrayStore({ userDataDir: shared, fingerprint: 'finger-bbb2' });
   left.createBox({ title: '甲盒', icon: 'work' });
@@ -49,8 +53,8 @@ test('本机指纹：写下来就不变，沿用计数器的标识，两台电�
   assert.equal(fs.existsSync(path.join(shared, 'desktop-tray', 'finger-bbb2.json')), false);
 });
 
-test('同名可以并存；不认识的颜色和图标落到白名单；盒子不能套盒子', () => {
-  const store = createTrayStore({ userDataDir: tempDir(), fingerprint: 'finger-box01' });
+test('同名可以并存；不认识的颜色和图标落到白名单；盒子不能套盒子', (t) => {
+  const store = createTrayStore({ userDataDir: tempDir(t), fingerprint: 'finger-box01' });
   const first = store.createBox({ title: '工作盒子', icon: 'work', color: 'butter' });
   const second = store.createBox({ title: '工作盒子', icon: 'game', color: 'mint' });
   assert.equal(first.ok && second.ok, true);
@@ -80,8 +84,8 @@ test('同名可以并存；不认识的颜色和图标落到白名单；盒子�
   assert.equal(store.getBox(listed[0].id).title, '工作盒子');
 });
 
-test('格位装得下才许缩小：五个图标改窄变成 2×3，写死 2×2 会被拒绝，放满了自动加一行', () => {
-  const store = createTrayStore({ userDataDir: tempDir(), fingerprint: 'finger-grid1' });
+test('格位装得下才许缩小：五个图标改窄变成 2×3，写死 2×2 会被拒绝，放满了自动加一行', (t) => {
+  const store = createTrayStore({ userDataDir: tempDir(t), fingerprint: 'finger-grid1' });
   const created = store.createBox({ title: '工作盒子', icon: 'work', cols: 3, rows: 2 });
   const id = created.box.id;
   for (let i = 0; i < 5; i += 1) {
@@ -114,8 +118,8 @@ test('格位装得下才许缩小：五个图标改窄变成 2×3，写死 2×2 
   assert.equal(grown.box.cols * grown.box.rows >= grown.box.items.length, true);
 });
 
-test('跨盒移走、同盒调序、移出不碰文件、解除后散落列表不再包含盒里的图标，临时文件不残留', () => {
-  const dir = tempDir();
+test('跨盒移走、同盒调序、移出不碰文件、解除后散落列表不再包含盒里的图标，临时文件不残留', (t) => {
+  const dir = tempDir(t);
   const file = path.join(dir, '假的.lnk');
   fs.writeFileSync(file, 'not a real shortcut');
   const store = createTrayStore({ userDataDir: dir, fingerprint: 'finger-move1' });
@@ -157,4 +161,135 @@ test('跨盒移走、同盒调序、移出不碰文件、解除后散落列表�
   const again = createTrayStore({ userDataDir: dir, fingerprint: 'finger-move1' });
   assert.deepEqual(again.getBox(work.id).items.map((entry) => entry.key), ['c', 'a']);
   assert.equal(again.listBoxes().length, 1);
+});
+
+test('十色九图的标识、顺序和默认名称与界面相同，重开保留自定义名称', (t) => {
+  const { COLORS, THEME_ICONS } = require('./tray-box-physics.cjs');
+  const colors = ['butter', 'mint', 'sky', 'apricot', 'lilac', 'obsidian', 'midnight', 'rose', 'crimson', 'frost'];
+  const names = { game: '游戏', work: '办公', draw: '画图', web: '网页', code: '代码', music: '音乐', galaxy: '日常', ai: '灵感', blackhole: '杂物' };
+  assert.deepEqual(TRAY_COLORS, colors);
+  assert.deepEqual(TRAY_COLORS, COLORS.map((entry) => entry.id));
+  assert.deepEqual(TRAY_ICONS, Object.keys(names));
+  assert.deepEqual(TRAY_ICONS, THEME_ICONS.map((entry) => entry.id));
+  assert.deepEqual(TRAY_ICON_NAMES, names);
+  const opts = { userDataDir: tempDir(t), fingerprint: 'finger-colors' };
+  const store = createTrayStore(opts);
+  for (const [index, { id, name }] of THEME_ICONS.entries()) {
+    const { box } = store.createBox({ icon: id, color: colors[index] });
+    assert.equal(box.icon, id);
+    assert.equal(box.title, name + '盒子');
+    assert.equal(box.color, colors[index]);
+  }
+  const { box } = store.createBox({ color: colors.at(-1) });
+  const title = '一二三四五六七八九熊';
+  assert.equal(store.updateBox(box.id, { title: '  ' + title + '  ' }).box.title, title);
+  assert.deepEqual(createTrayStore(opts).listBoxes(), store.listBoxes());
+});
+
+test('指纹或盒子配置损坏时不接管桌面、不写空配置，原件可恢复', (t) => {
+  const userDataDir = tempDir(t);
+  const errors = [];
+  const opts = { userDataDir, machineId: 'machine-a', onError: (error) => errors.push(error) };
+  const original = createTrayStore(opts);
+  const box = original.createBox({ title: '还在这儿' }).box;
+  const deviceFile = path.join(userDataDir, 'tray-device.json');
+  const { fingerprint, file } = original;
+  const entry = item('a', '甲');
+  const badBytes = fs.readFileSync(file);
+  badBytes[badBytes.indexOf(box.title)] = 0xff;
+  for (const [target, broken] of [
+    [deviceFile, '{'],
+    [deviceFile, '{"fingerprint":"NO"}'],
+    [file, '{"boxes":'],
+    [file, 'null'],
+    [file, badBytes],
+    [file, JSON.stringify({ fingerprint, boxes: {} })],
+    [file, JSON.stringify({ fingerprint: 'other-device', boxes: [box] })],
+    [file, JSON.stringify({ fingerprint, boxes: [box, {}] })],
+    [file, JSON.stringify({ fingerprint, boxes: [box, box] })],
+    [file, JSON.stringify({ fingerprint, boxes: [{ ...box, items: [entry, {}] }] })],
+    [file, JSON.stringify({ fingerprint, boxes: [{ ...box, items: [entry, entry] }] })],
+    [file, JSON.stringify({ fingerprint, boxes: [{ ...box, items: [entry] }, { ...box, id: 'other', items: [entry] }] })],
+  ]) {
+    const saved = fs.readFileSync(target, 'utf8');
+    fs.writeFileSync(target, broken);
+    const store = createTrayStore(opts);
+    assert.deepEqual(store.listBoxes(), []);
+    assert.deepEqual(store.looseDesktopItems([entry]), [entry]);
+    assert.deepEqual(store.createBox({}), { ok: false, reason: 'storage' });
+    assert.equal(errors.length, 1);
+    assert.ok(errors.pop() instanceof Error);
+    assert.deepEqual(fs.readFileSync(target), Buffer.from(broken));
+    fs.writeFileSync(target, saved);
+    assert.deepEqual(createTrayStore(opts).listBoxes(), [box]);
+  }
+});
+
+test('首次写指纹失败时仍可启动，排除故障后重开才建立盒子', (t) => {
+  const userDataDir = tempDir(t);
+  const errors = [];
+  const opts = { userDataDir, machineId: 'machine-a', onError: (error) => errors.push(error) };
+  const tmp = path.join(userDataDir, 'tray-device.json.tmp');
+  fs.mkdirSync(tmp);
+  const failed = createTrayStore(opts);
+  assert.deepEqual(failed.listBoxes(), []);
+  assert.deepEqual(failed.createBox({}), { ok: false, reason: 'storage' });
+  assert.equal(errors.length, 1);
+  assert.deepEqual(fs.readdirSync(userDataDir), ['tray-device.json.tmp']);
+  fs.rmdirSync(tmp);
+  const created = createTrayStore(opts).createBox({});
+  assert.equal(created.ok, true);
+  assert.deepEqual(createTrayStore(opts).listBoxes(), [created.box]);
+});
+
+test('无权限读取配置时保留原件；权限恢复后重开仍是上一版', (t) => {
+  const errors = [];
+  const opts = { userDataDir: tempDir(t), fingerprint: 'finger-denied', onError: (error) => errors.push(error) };
+  const original = createTrayStore(opts);
+  const box = original.createBox({ title: '旧盒子' }).box;
+  const read = fs.readFileSync;
+  const blocked = t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === original.file) throw Object.assign(new Error('无权读取'), { code: 'EACCES' });
+    return read(file, ...args);
+  });
+  const store = createTrayStore(opts);
+  blocked.mock.restore();
+  assert.deepEqual(store.listBoxes(), []);
+  assert.deepEqual(store.createBox({}), { ok: false, reason: 'storage' });
+  assert.deepEqual(errors.map((error) => error.code), ['EACCES']);
+  assert.deepEqual(createTrayStore(opts).listBoxes(), [box]);
+});
+
+test('新建、改名、跨盒、移出和解除写失败时均不改变内存或原件，恢复后可重试', (t) => {
+  const errors = [];
+  const opts = { userDataDir: tempDir(t), fingerprint: 'finger-write', onError: (error) => errors.push(error) };
+  const store = createTrayStore(opts);
+  const a = store.createBox({ title: '甲盒' }).box.id;
+  const b = store.createBox({ title: '乙盒' }).box.id;
+  const entry = item('file-a', '文件');
+  store.putItem(a, entry);
+  const previous = store.listBoxes();
+  const bytes = fs.readFileSync(store.file);
+  const tmp = store.file + '.tmp';
+  fs.mkdirSync(tmp);
+  const failure = { ok: false, reason: 'storage' };
+  for (const [action, expected] of [
+    [() => store.createBox({}), failure],
+    [() => store.updateBox(a, { title: '改名', x: 23, cols: 4 }), failure],
+    [() => store.putItem(b, entry), failure],
+    [() => store.removeItem(a, entry.key), { ...failure, removed: null, box: previous[0] }],
+    [() => store.dissolveBox(a), { ...failure, releasedItems: [], remainingCount: 2 }],
+  ]) {
+    assert.deepEqual(action(), expected);
+    assert.deepEqual(store.listBoxes(), previous);
+    assert.deepEqual(fs.readFileSync(store.file), bytes);
+    assert.deepEqual(createTrayStore(opts).listBoxes(), previous);
+  }
+  assert.equal(errors.length, 5);
+  fs.rmdirSync(tmp);
+  assert.equal(store.updateBox(a, { title: '改名' }).ok, true);
+  assert.equal(store.putItem(b, entry).ok, true);
+  assert.deepEqual(store.getBox(a).items, []);
+  assert.deepEqual(store.dissolveBox(b).releasedItems, [entry]);
+  assert.deepEqual(createTrayStore(opts).listBoxes(), store.listBoxes());
 });

@@ -210,7 +210,7 @@ function createTrayHelper(opts) {
   async function setDesktopVisible(visible) {
     const msg = await rpc('setDesktopVisible', { visible: !!visible }, REQUEST_TIMEOUT_MS);
     if (!msg.ok) throw new Error(msg.error || 'setDesktopVisible failed');
-    return { found: !!msg.found, visible: !!msg.visible };
+    return { found: !!msg.found, visible: !!msg.visible, wasVisible: msg.wasVisible };
   }
 
   async function attachDesktopLayer(hwnd, bounds) {
@@ -250,7 +250,7 @@ function createTrayHelper(opts) {
   }
 
   async function recycleItem(parsePath) {
-    const msg = await rpc('recycleItem', { parsePath }, REQUEST_TIMEOUT_MS);
+    const msg = await rpc('recycleItem', { parsePath }, CONTEXT_MENU_TIMEOUT_MS);
     return { ok: !!msg.ok, error: msg.error };
   }
 

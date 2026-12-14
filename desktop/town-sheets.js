@@ -184,7 +184,6 @@ function diamondHeapHtml(total, per) {
   const bw = bh * GW;
 
   const bigCols = Math.min(bigCount, BIG_MAX_COLS);
-  const bigLayers = Math.ceil(bigCount / BIG_MAX_COLS);
   const bigSlots = bigCols * BIG_SLOT_COLS;
   const maxSearchCols = Math.max(bigSlots + 44, 80);
 

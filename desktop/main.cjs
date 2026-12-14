@@ -30,14 +30,13 @@ if (!app.isPackaged && process.env.DOUBEAR_CHECK) {
     win.webContents.on('did-finish-load', () => {
       const url = win.webContents.getURL();
       if (!url.includes('town.html') || url.includes('note=')) return;
-      void win.webContents.insertCSS(`html::after { content: "检核版 · 用的是数据副本，关掉就丢"; position: fixed; right: 14px; bottom: 10px;
+      void win.webContents.insertCSS(`html::after { content: "检核版 · 手账用副本，收纳盒操作真实桌面"; position: fixed; right: 14px; bottom: 10px;
         z-index: 2147483647; pointer-events: none; font: 12px "LXGW WenKai Lite", sans-serif; color: #c2412d; opacity: .85; }`);
     });
   });
 }
-const PET_BASE = 180;
 let petScale = 75;
-let petPx = sizePx(75);
+let petPx = sizePx(petScale);
 
 function readConfig() {
   const envUrl = typeof process.env.DOUBEAR_SERVER_URL === 'string' && /^https?:\/\//.test(process.env.DOUBEAR_SERVER_URL)
@@ -177,7 +176,7 @@ function createPet() {
 
 function showWork(show) {
   if (townLogin) {
-    showDiary(show);
+    showLoginWindow(show);
     return;
   }
   const visible = show === undefined ? !town?.isVisible() : show;
@@ -187,11 +186,11 @@ function showWork(show) {
 }
 
 async function openTownLogin() {
-  if (townLogin) { showDiary(true); return; }
+  if (townLogin) { showLoginWindow(true); return; }
   const result = await town.show(false);
   if (result?.ok === false) return;
   townLogin = true;
-  showDiary(true);
+  showLoginWindow(true);
 }
 
 async function openTownAccount() {
@@ -232,7 +231,7 @@ async function finishTownLogin(win) {
   } catch { /* 登录页继续显示原有的主机连接错误 */ }
 }
 
-function showDiary(show) {
+function showLoginWindow(show) {
   if (workWin && !workWin.isDestroyed()) {
     const next = show === undefined ? !workWin.isVisible() : show;
     if (next) {
@@ -259,10 +258,9 @@ function showDiary(show) {
   });
   workWin.once('ready-to-show', () => workWin.show());
   const win = workWin;
-  if (townLogin) workWin.webContents.on('did-finish-load', () => { void finishTownLogin(win); });
-  else workWin.webContents.once('did-finish-load', () => { if (updater) void updater.checkNow(); });
+  workWin.webContents.on('did-finish-load', () => { void finishTownLogin(win); });
 
-  // 关掉窗口只隐藏，桌宠还在；退出程序才真的关。
+  // 关闭登录窗口时回到小镇。退出程序时不再打开小镇。
   workWin.on('close', (event) => {
     if (!quitting) {
       event.preventDefault();
@@ -289,7 +287,9 @@ function createTray() {
       { label: '打开手账熊', click: () => showWork(true) },
       { label: '收起手账', click: () => showWork(false) },
       { type: 'separator' },
-      { label: '新建桌面收纳盒', click: () => { if (desktopTray) void desktopTray.spawnAtDefault(); } },
+      { label: '新建桌面收纳盒', click: () => {
+        void desktopTray?.spawnAtDefault().catch((error) => console.error('桌面收纳盒没接上', error.message));
+      } },
       { label: '恢复桌面图标', click: () => { if (desktopTray) void desktopTray.restoreNativeDesktop(); } },
       { type: 'separator' },
       { label: '退出手账熊', click: () => quitApp() },
@@ -328,7 +328,6 @@ ipcMain.on('pet:note-end', event => {
 });
 ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpanded(value === true); });
 registerWorkspaceControls(ipcMain, () => workWin);
-ipcMain.on('pet:open', () => showWork(true));
 
 /* ---- 更新的包裹：下载时一道铅笔进度线，下好了点开才装 ---- */
 function sendUpdateStatus(status) {
@@ -346,7 +345,7 @@ ipcMain.handle('pet:update-status', event => (fromPet(event) ? updater?.status()
 ipcMain.handle('town:update-status', event => (fromBoard(event) ? updater?.status() ?? null : null));
 ipcMain.handle('pet:update-install', event => (fromPet(event) ? updater?.install() ?? false : false));
 ipcMain.handle('town:update-install', event => (fromBoard(event) ? updater?.install() ?? false : false));
-ipcMain.on('pet:quit', () => quitApp());
+ipcMain.on('pet:quit', event => { if (fromPet(event)) quitApp(); });
 
 function cyclePetSize() {
   if (!petWin || petWin.isDestroyed()) return;
@@ -369,8 +368,8 @@ function cyclePetSize() {
 }
 
 // 右键菜单：大小、关闭。用桌面程序自己的菜单，不用网页里的右键。
-ipcMain.on('pet:menu', () => {
-  if (!petWin || petWin.isDestroyed()) return;
+ipcMain.on('pet:menu', event => {
+  if (!fromPet(event)) return;
   const menu = Menu.buildFromTemplate([
     { label: '打开手账熊', click: () => showWork(true) },
     { type: 'separator' },
@@ -390,8 +389,8 @@ ipcMain.on('pet:menu', () => {
 });
 
 // 桌宠拖动：主进程按屏幕光标移动窗口；松手后把位置存进 userData。
-ipcMain.on('pet:drag-start', () => {
-  if (!petWin || petWin.isDestroyed()) return;
+ipcMain.on('pet:drag-start', event => {
+  if (!fromPet(event)) return;
   stopPetFling(false);
   const cursor = screen.getCursorScreenPoint();
   const [x, y] = petWin.getPosition();
@@ -411,11 +410,12 @@ ipcMain.on('pet:drag-start', () => {
 });
 
 ipcMain.on('pet:drag-end', (event, fling) => {
+  if (!fromPet(event)) return;
   if (petDrag) {
     clearInterval(petDrag.timer);
     petDrag = null;
   }
-  if (fromPet(event) && fling && Number.isFinite(fling.vx) && Number.isFinite(fling.vy)) startPetFling(fling);
+  if (fling && Number.isFinite(fling.vx) && Number.isFinite(fling.vy)) startPetFling(fling);
   else savePetPosition();
 });
 
@@ -527,9 +527,6 @@ app.whenReady().then(async () => {
   notesDesktop = createNotesDesktop({
     root: app.getPath('userData'),
     serverUrl: config.serverUrl,
-    dailyPlanning: true,
-    // 不再每天摆一张空的规划贴（用户 11-26：用不上、有压力）；空的一天由小镇页角的熊和涂鸦接住。
-    dailyPlanNote: false,
     // 复用用户在工作区登录的 HttpOnly 会话：每次请求从 Electron cookie 罐读，
     // 页面拿不到凭据，凭据也不写进本机恢复稿或日志。
     fetchImpl: sessionFetch,

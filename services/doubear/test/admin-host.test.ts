@@ -177,6 +177,33 @@ test('backupOverdue：没有、超过两天标红，两天以内不标', () => {
   assert.equal(backupOverdue(new Date(now.getTime() - BACKUP_OVERDUE_MS + 1000), now), false);
 });
 
+test('备份目录不可读时后台仍能看，清单明确提示，恢复后能再读', async () => {
+  const { root, store, admin } = await setup();
+  const s = await adminServer(admin);
+  try {
+    await s.call('/api/admin/setup', { password: PW });
+    const dir = join(root, 'backups');
+    writeFileSync(dir, '模拟目录不可用');
+    const bg = await s.call('/api/admin/background');
+    assert.equal(bg.status, 200);
+    assert.ok(bg.data.review.users.length);
+    assert.match(bg.data.backup.readError, /备份目录/);
+    assert.equal(bg.data.backup.overdue, null);
+    const list = await s.call('/api/admin/backups');
+    assert.equal(list.status, 503);
+    assert.equal(list.data.error, bg.data.backup.readError);
+    await rm(dir);
+    const ok = await s.call('/api/admin/background');
+    assert.equal(ok.data.backup.readError, undefined);
+    assert.equal(ok.data.backup.overdue, true);
+    assert.equal((await s.call('/api/admin/backups')).status, 200);
+  } finally {
+    await s.close();
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('admin 备份：列出四种，「现在备一份」真的多出一份手动，有时间和大小', async () => {
   const { root, store, admin } = await setup();
   const s = await adminServer(admin);

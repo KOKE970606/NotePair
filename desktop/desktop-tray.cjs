@@ -38,8 +38,14 @@ function createDesktopTray(opts) {
   let fxToken = 0;
   let spawnSeq = 0;
   let drawerPull = null;
-  let hidDesktop = false;
-  let booted = false;
+  let restoreDue = false;
+  let stopping = false;
+  let generation = 0;
+  let refreshSeq = 0;
+  let layerQueue = Promise.resolve();
+  let signalReady = null;
+  let cancelLoading = null;
+  let deleting = false;
   let wired = false;
   let liveSync = false;
   let desktopTimer = null;
@@ -162,9 +168,17 @@ function createDesktopTray(opts) {
     };
   }
 
-  function sendStageState() {
+  function sendStageState(notice) {
     if (!stageWin || stageWin.isDestroyed()) return;
-    stageWin.webContents.send('tray:state', stagePayload());
+    stageWin.webContents.send('tray:state', { ...stagePayload(), notice });
+  }
+
+  // 布局编辑有即时预览。没能落盘就回推上一版，避免用户看到未保存的改动。
+  function rejectedChange(result) {
+    const notice = result.recycled ? '桌面项目已删除，盒子没能记下这次变化，先检查磁盘空间。'
+      : result.reason === 'storage' ? '盒子没能记下这次变化，检查磁盘空间后再试。' : undefined;
+    sendStageState(notice);
+    return result;
   }
 
   function guard(win) {
@@ -179,11 +193,19 @@ function createDesktopTray(opts) {
   }
 
   function rebuildLoose() {
+    const keep = new Set(allDesktopItems.map((item) => item.key));
+    for (const box of trayStore.listBoxes()) {
+      for (const item of box.items) keep.add(item.key);
+    }
+    for (const key of known.keys()) if (!keep.has(key)) known.delete(key);
+    for (const key of positions.keys()) if (!keep.has(key)) positions.delete(key);
     loose = trayStore.looseDesktopItems(allDesktopItems).map(viewItem);
   }
 
   async function refreshLoose() {
+    const seq = ++refreshSeq;
     const all = await trayHelper.listDesktopItems();
+    if (seq !== refreshSeq) return;
     allDesktopItems = all;
     for (const item of all) remember(item);
     rebuildLoose();
@@ -214,29 +236,75 @@ function createDesktopTray(opts) {
     win.on('blur', () => {
       if (!win.isDestroyed()) win.webContents.send('tray:blur');
     });
-    win.loadFile(path.join(__dirname, 'tray-stage.html'));
-    win.webContents.once('did-finish-load', () => sendStageState());
-    win.once('ready-to-show', () => { if (!win.isDestroyed()) win.show(); });
+    const failed = () => {
+      if (win === stageWin) void restoreNativeDesktop();
+    };
+    win.webContents.on('render-process-gone', failed);
+    win.webContents.on('did-fail-load', (_event, _code, _msg, _url, main) => {
+      if (main) failed();
+    });
+    win.on('closed', failed);
     return win;
   }
 
-  async function bringUpLayer() {
-    if (hidDesktop && stageWin && !stageWin.isDestroyed()) return;
-    await trayHelper.start();
+  // 系统图标只能串行切换。恢复先取消尚在加载的舞台，再等正在执行的系统调用收尾。
+  function queueLayer(task) {
+    const result = layerQueue.then(task);
+    layerQueue = result.catch(() => {});
+    return result;
+  }
+
+  async function loadStage(win) {
+    let timer;
+    const painted = new Promise((resolve) => win.once('ready-to-show', resolve));
+    const ready = new Promise((resolve) => { signalReady = resolve; });
+    const cancelled = new Promise((resolve, reject) => {
+      cancelLoading = () => resolve(false);
+      timer = setTimeout(() => reject(new Error('桌面舞台加载超时')), 15000);
+    });
     try {
-      await refreshLoose();
-      if (!stageWin || stageWin.isDestroyed()) {
-        stageWin = openStage();
-        await trayHelper.attachDesktopLayer(stageWin.getNativeWindowHandle(), physicalDesktopBounds());
-        sendStageState();
-      }
-      await trayHelper.setDesktopVisible(false);
-      hidDesktop = true;
-      ensureLiveSync();
-    } catch (error) {
-      await restoreNativeDesktop();
-      throw error;
+      const loaded = win.loadFile(path.join(__dirname, 'tray-stage.html'));
+      return await Promise.race([Promise.all([loaded, painted, ready]).then(() => true), cancelled]);
+    } finally {
+      clearTimeout(timer);
+      signalReady = null;
+      cancelLoading = null;
     }
+  }
+
+  function bringUpLayer() {
+    const turn = generation;
+    return queueLayer(async () => {
+      if (turn !== generation || stopping) return false;
+      if (liveSync && stageWin && !stageWin.isDestroyed()) {
+        sendStageState();
+        return true;
+      }
+      try {
+        await trayHelper.start();
+        if (turn !== generation) return false;
+        await refreshLoose();
+        if (turn !== generation) return false;
+        const win = stageWin = openStage();
+        if (!await loadStage(win) || turn !== generation) return false;
+        await trayHelper.attachDesktopLayer(win.getNativeWindowHandle(), physicalDesktopBounds());
+        if (turn !== generation) return false;
+        sendStageState();
+        win.show();
+        if (turn !== generation || win.isDestroyed() || win.isVisible?.() === false) throw new Error('桌面舞台未显示');
+        const pending = restoreDue;
+        restoreDue = true;
+        const result = await trayHelper.setDesktopVisible(false);
+        if (!result.found || result.visible || result.wasVisible === false) restoreDue = pending;
+        if (!result.found || result.visible) throw new Error('未能接管桌面图标');
+        if (turn !== generation) return false;
+        ensureLiveSync();
+        return true;
+      } catch (error) {
+        await releaseLayer();
+        throw error;
+      }
+    });
   }
 
   function placeAt(screenX, screenY, size) {
@@ -251,12 +319,13 @@ function createDesktopTray(opts) {
 
   async function spawnBox(point) {
     wire();
+    if (stopping) return { ok: false, reason: 'stopping' };
     const probe = boxSize({ cols: 3, rows: 2 });
     const at = placeAt(point.screenX, point.screenY, probe);
     const created = trayStore.createBox({ x: at.x, y: at.y, icon: point.icon, color: point.color, title: point.title });
+    if (!created.ok) return rejectedChange(created);
     if (point.justSpawned !== false) lastSpawn = { id: created.box.id, token: ++fxToken };
-    if (!hidDesktop) await bringUpLayer();
-    else sendStageState();
+    if (!await bringUpLayer()) return { ok: false, reason: 'cancelled' };
     if (fxLayer && point.justSpawned !== false) {
       fxLayer.burst({
         kind: 'sparks',
@@ -352,13 +421,17 @@ function createDesktopTray(opts) {
     if (displayTimer) clearTimeout(displayTimer);
     displayTimer = setTimeout(() => {
       displayTimer = null;
-      if (!stageWin || stageWin.isDestroyed()) return;
-      const rect = desktopRect();
-      stageWin.setBounds(rect);
-      if (typeof trayHelper.attachDesktopLayer === 'function') {
-        void trayHelper.attachDesktopLayer(stageWin.getNativeWindowHandle(), physicalDesktopBounds()).catch(() => {});
-      }
-      sendStageState();
+      const win = stageWin;
+      const turn = generation;
+      void queueLayer(async () => {
+        if (turn !== generation || !liveSync || !win || win.isDestroyed()) return;
+        win.setBounds(desktopRect());
+        await trayHelper.attachDesktopLayer(win.getNativeWindowHandle(), physicalDesktopBounds());
+        if (turn === generation) sendStageState();
+      }).catch((error) => {
+        console.error('桌面显示区域更新失败', error.message);
+        if (turn === generation) void restoreNativeDesktop();
+      });
     }, 400);
   }
 
@@ -402,49 +475,52 @@ function createDesktopTray(opts) {
     }
   }
 
-  async function restoreNativeDesktop() {
-    releaseLiveSync();
-    if (hidDesktop) {
-      try { await trayHelper.setDesktopVisible(true); } catch (error) {
+  async function releaseLayer() {
+    if (restoreDue) {
+      try {
+        const result = await trayHelper.setDesktopVisible(true);
+        if (!result.found || !result.visible) throw new Error('未找到可见的桌面图标层');
+        restoreDue = false;
+      } catch (error) {
         console.error('恢复桌面图标失败', error.message);
+        // 恢复失败先留着仍可使用的舞台，下一次恢复或退出时再试。
+        if (!stopping && liveSync && stageWin && !stageWin.isDestroyed() && !stageWin.webContents.isCrashed?.()) return false;
       }
-      hidDesktop = false;
     }
-    if (stageWin && !stageWin.isDestroyed()) {
-      try { await trayHelper.detachDesktopLayer(stageWin.getNativeWindowHandle()); } catch {}
-    }
-    destroyWin(stageWin);
+    releaseLiveSync();
+    ++refreshSeq;
+    const win = stageWin;
     stageWin = null;
+    if (win && !win.isDestroyed()) {
+      try { await trayHelper.detachDesktopLayer(win.getNativeWindowHandle()); } catch (error) {
+        console.error('桌面舞台脱离失败', error.message);
+      }
+    }
+    destroyWin(win);
     loose = [];
     allDesktopItems = [];
+    known.clear();
     positions.clear();
     lastSpawn = null;
+    return !restoreDue;
+  }
+
+  function restoreNativeDesktop() {
+    ++generation;
+    cancelLoading?.();
+    return queueLayer(releaseLayer);
   }
 
   async function stop() {
-    releaseLiveSync();
+    stopping = true;
     if (drawerPull) {
       drawerPull = null;
       fxLayer?.trayPullCancel();
     }
-    if (hidDesktop) {
-      try { await trayHelper.setDesktopVisible(true); } catch (error) {
-        console.error('恢复桌面图标失败', error.message);
-      }
-      hidDesktop = false;
-    }
-    if (stageWin && !stageWin.isDestroyed()) {
-      try { await trayHelper.detachDesktopLayer(stageWin.getNativeWindowHandle()); } catch {}
-    }
+    await restoreNativeDesktop();
     try { await trayHelper.stop(); } catch (error) {
       console.error('桌面收纳盒小助手没停下', error.message);
     }
-    destroyWin(stageWin);
-    stageWin = null;
-    loose = [];
-    allDesktopItems = [];
-    positions.clear();
-    lastSpawn = null;
   }
 
   async function handleDrawerPull(event, payload) {
@@ -496,7 +572,7 @@ function createDesktopTray(opts) {
         color: current.color,
         justSpawned: true,
       });
-      return { ok: true, popped: true, box: created.box };
+      return created.ok ? { ok: true, popped: true, box: created.box } : created;
     }
     return { ok: false, reason: 'phase' };
   }
@@ -510,6 +586,9 @@ function createDesktopTray(opts) {
       if (!point || !Number.isFinite(point.screenX) || !Number.isFinite(point.screenY)) return { ok: false, reason: 'point' };
       return spawnBox(point);
     });
+    ipcMain.on('tray:stage-ready', (event) => {
+      if (isStage(event)) signalReady?.();
+    });
     ipcMain.handle('tray:stage-state', (event) => {
       if (!isStage(event)) return { ok: false, reason: 'window' };
       return { ok: true, ...stagePayload() };
@@ -517,7 +596,7 @@ function createDesktopTray(opts) {
     ipcMain.handle('tray:update-box', (event, data) => {
       if (!isStage(event) || !data || typeof data.id !== 'string') return { ok: false, reason: 'window' };
       const saved = trayStore.updateBox(data.id, data.patch || {});
-      if (!saved.ok) return saved;
+      if (!saved.ok) return rejectedChange(saved);
       return { ok: true, box: saved.box };
     });
     ipcMain.handle('tray:put-item', async (event, data) => {
@@ -533,7 +612,7 @@ function createDesktopTray(opts) {
       const before = trayStore.getBox(data.boxId);
       const slot = Number.isInteger(data.slot) ? data.slot : undefined;
       const saved = trayStore.putItem(data.boxId, item, slot);
-      if (!saved.ok) return saved;
+      if (!saved.ok) return rejectedChange(saved);
       const expanded = before ? (saved.box.cols * saved.box.rows > before.cols * before.rows) : false;
       positions.delete(item.key);
       rebuildLoose();
@@ -542,6 +621,7 @@ function createDesktopTray(opts) {
     ipcMain.handle('tray:remove-item', async (event, data) => {
       if (!isStage(event) || !data || typeof data.boxId !== 'string' || typeof data.key !== 'string') return { ok: false, reason: 'window' };
       const removed = trayStore.removeItem(data.boxId, data.key);
+      if (removed.ok === false) return rejectedChange(removed);
       if (removed.removed && data.pos && Number.isFinite(data.pos.x) && Number.isFinite(data.pos.y)) {
         positions.set(data.key, { x: Math.round(data.pos.x), y: Math.round(data.pos.y) });
       }
@@ -556,6 +636,7 @@ function createDesktopTray(opts) {
     ipcMain.handle('tray:dissolve-box', async (event, data) => {
       if (!isStage(event) || !data || typeof data.id !== 'string') return { ok: false, reason: 'window' };
       const res = await dissolve(data.id, { silent: true });
+      if (!res.ok) rejectedChange(res);
       return { ...res, state: stagePayload() };
     });
     ipcMain.handle('tray:launch-item', async (event, payload) => {
@@ -577,24 +658,36 @@ function createDesktopTray(opts) {
       if (!isStage(event) || !payload || typeof payload.parsePath !== 'string' || !payload.parsePath) return { ok: false, reason: 'window' };
       const parsePath = payload.parsePath;
       if (parsePath.startsWith('::') || parsePath.includes('::{')) return { ok: false, reason: 'virtual' };
-      // 严禁碰桌面目录以外的任何原文件/原文件夹：只删桌面里的图标或新建的 .lnk / .url。
-      if (!isInDesktopDir(parsePath)) return { ok: false, reason: 'not-desktop' };
-      if (typeof trayHelper.recycleItem !== 'function') return { ok: false, reason: 'unsupported' };
-      const recycled = await trayHelper.recycleItem(parsePath);
-      if (!recycled || !recycled.ok) return { ok: false, reason: (recycled && recycled.error) || 'recycle' };
-      const key = typeof payload.key === 'string' ? payload.key : '';
-      if (key) {
-        if (typeof payload.boxId === 'string' && payload.boxId) {
-          trayStore.removeItem(payload.boxId, key);
-        } else {
-          for (const box of trayStore.listBoxes()) {
-            if (box.items.some((entry) => entry.key === key)) trayStore.removeItem(box.id, key);
-          }
-        }
-        positions.delete(key);
+      // 与 Windows 桌面一致，文件和文件夹也是真实项目。只把当前所选项的完整路径交给系统。
+      if (!isInDesktopDir(parsePath) || /[\0*?]/.test(parsePath) || path.resolve(parsePath) !== parsePath) {
+        return { ok: false, reason: 'not-desktop' };
       }
-      await refreshLoose();
-      return { ok: true, state: stagePayload() };
+      const { boxId, key } = payload;
+      const items = boxId ? trayStore.getBox(boxId)?.items : loose;
+      const item = items?.find((entry) => entry.key === key);
+      if (!item || item.parsePath !== parsePath || item.isVirtual) return { ok: false, reason: 'selection' };
+      if (typeof trayHelper.recycleItem !== 'function') return { ok: false, reason: 'unsupported' };
+      if (deleting) return { ok: false, reason: 'busy' };
+      deleting = true;
+      try {
+        const recycled = await trayHelper.recycleItem(parsePath);
+        if (!recycled?.ok) return { ok: false, reason: recycled?.error || 'recycle' };
+        // 系统确认框打开期间，归属可能已变，只清理同一实体的映射。
+        const owner = trayStore.listBoxes().find((box) => box.items.some((entry) => entry.key === key && entry.parsePath === parsePath));
+        const removed = owner && trayStore.removeItem(owner.id, key);
+        if (!isStage(event)) return { ok: false, reason: 'window' };
+        positions.delete(key);
+        allDesktopItems = allDesktopItems.filter((entry) => entry.key !== key);
+        rebuildLoose();
+        try { await refreshLoose(); } catch (error) { console.error('删除后刷新桌面失败', error.message); }
+        if (removed?.ok === false) return rejectedChange({ ...removed, recycled: true });
+        return { ok: true, state: stagePayload() };
+      } catch (error) {
+        console.error('桌面项目删除失败', error.message);
+        return { ok: false, reason: 'recycle' };
+      } finally {
+        deleting = false;
+      }
     });
     ipcMain.handle('tray:drop-external', async (event, payload) => {
       if (!isStage(event) || !payload || typeof payload.boxId !== 'string') return { ok: false, reason: 'window' };
@@ -628,7 +721,10 @@ function createDesktopTray(opts) {
       for (const item of resolved) {
         remember(item);
         const saved = trayStore.putItem(payload.boxId, item);
-        if (!saved.ok) return saved;
+        if (!saved.ok) {
+          rebuildLoose();
+          return rejectedChange({ ...saved, added });
+        }
         added += 1;
       }
       await refreshLoose();
@@ -648,12 +744,9 @@ function createDesktopTray(opts) {
   async function start() {
     wire();
     if (opts.cacheDir) sweepLegacyIconCache(opts.cacheDir);
-    if (booted) return { active: hidDesktop };
-    booted = true;
     const list = trayStore.listBoxes();
     if (list.length === 0) return { active: false };
-    await bringUpLayer();
-    return { active: true };
+    return { active: await bringUpLayer() };
   }
 
   return {

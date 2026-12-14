@@ -22,6 +22,7 @@ function serialize(record) {
     synced: record.synced,
     desired: record.desired,
     op: record.op,
+    conflict: record.conflict || undefined,
     updatedAt: record.updatedAt,
   };
 }
@@ -64,6 +65,35 @@ class LocalNoteStore {
     const target = path.join(dir, `${record.noteId}.json`);
     // 内容先刷到磁盘再改名：拿到这条回执才算“已暂存到本机”。
     await writeDurable(target, `${JSON.stringify(serialize(record))}\n`);
+  }
+
+  /** 图章按主机和账号分区，只保留每天最后一次未确认的选择。 */
+  dayMetaFile(userId) {
+    return path.join(path.dirname(this.userDir(userId)), 'day-meta.json');
+  }
+
+  async readDayMeta(userId) {
+    let raw;
+    try { raw = JSON.parse(await fsp.readFile(this.dayMetaFile(userId), 'utf8')); }
+    catch (error) {
+      if (error.code === 'ENOENT') return new Map();
+      throw error;
+    }
+    // 读不全或分区不符时不能当成空队列，避免下次保存覆盖原稿。
+    if (raw?.v !== 1 || raw.ownerId !== userId || !Array.isArray(raw.entries)) throw new Error('图章暂存不可读');
+    const entries = new Map();
+    for (const { date, weather, mood, opId } of raw.entries) {
+      if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || typeof weather !== 'string' || typeof mood !== 'string' ||
+          typeof opId !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(opId) || entries.has(date)) throw new Error('图章暂存不完整');
+      entries.set(date, { date, weather, mood, opId });
+    }
+    return entries;
+  }
+
+  async writeDayMeta(userId, entries) {
+    const file = this.dayMetaFile(userId);
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    await writeDurable(file, `${JSON.stringify({ v: 1, ownerId: userId, entries: [...entries.values()] })}\n`);
   }
 
   async remove(userId, noteId) {

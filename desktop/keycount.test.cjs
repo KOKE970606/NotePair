@@ -210,7 +210,7 @@ test('主进程和桌宠接上计数：只给桌宠发，退出时先停计数',
   assert.match(main, /'pet:keys-status', event => \(fromPet\(event\)/);
   assert.match(main, /await keyCount\?\.stop\(\);[\s\S]{0,200}installOnQuit/, '停了计数小助手才安装，不占着文件');
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
-  assert.ok(pkg.build.files.includes('keycount/**'), '小助手随安装包一起装');
+  assert.deepEqual(pkg.build.files.filter(name => name.startsWith('keycount/')), ['keycount/keycount.exe'], '只带计数程序');
   const source = fs.readFileSync(path.join(__dirname, 'keycount', 'KeyCount.cs'), 'utf8');
   assert.match(source, /LLKHF_INJECTED/, '软件模拟的按键不算');
   assert.match(source, /!held\[vk\]/, '按住不放的连发不算');

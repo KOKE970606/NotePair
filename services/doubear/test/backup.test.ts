@@ -134,7 +134,7 @@ test('四种备份各有上限、各删各的：手动多了只删最旧的手�
   }
 });
 
-test('每日自动备份：每个月第一份算「每月」，同一天只备一次，第二天是「每日」；失败记一笔，过一阵再试', async () => {
+test('每日自动备份：每个月第一份算「每月」，同一天只备一次，第二天是「每日」；失败记一笔，过一阵再试', async (t) => {
   const root = await tempRoot();
   try {
     let now = new Date(2026, 10, 24, 0, 0, 20);
@@ -154,6 +154,7 @@ test('每日自动备份：每个月第一份算「每月」，同一天只备�
     // 库没了（比如数据根挪走）：不抛出去，记一笔，等一阵才再试。
     const broken = await mkdtemp(join(tmpdir(), 'doubear-backup-broken-'));
     try {
+      t.mock.method(Date, 'now', () => now.getTime());
       const failing = new AutoBackup(broken, (m) => errors.push(m), () => now, 60_000);
       assert.equal(failing.tick(), null);
       assert.equal(errors.length, 1);
@@ -161,9 +162,46 @@ test('每日自动备份：每个月第一份算「每月」，同一天只备�
       assert.equal(failing.lastResult?.ok, false);
       assert.equal(failing.tick(), null);
       assert.equal(errors.length, 1, '没到重试时间不再试');
+      new DouBearStore(broken).close();
+      now = new Date(now.getTime() + 60_000);
+      assert.equal(failing.tick()?.name, '2026-12-03_090100_每月');
+      assert.equal(failing.lastResult?.ok, true);
+      assert.equal(failing.tick(), null);
+      assert.equal(errors.length, 1);
     } finally {
       await rm(broken, { recursive: true, force: true });
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('自动备份列目录失败不影响主机，十分钟后按新月份补一次', async (t) => {
+  const root = await tempRoot();
+  try {
+    const into = join(root, 'backups');
+    // 用同名文件模拟目录不可读，避开不同系统和管理员账号的权限差异。
+    writeFileSync(into, '保留原件');
+    let now = new Date(2026, 10, 30, 23, 55).getTime();
+    t.mock.method(Date, 'now', () => now);
+    const errors: string[] = [];
+    const auto = new AutoBackup(root, (message) => errors.push(message), () => new Date(now));
+    assert.equal(auto.tick(), null);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /backups/);
+    assert.equal(auto.lastResult?.ok, false);
+    assert.equal(auto.lastResult?.error, errors[0]);
+    assert.equal(readFileSync(into, 'utf8'), '保留原件');
+    await rm(into);
+    now += 10 * 60 * 1000 - 1;
+    assert.equal(auto.tick(), null, '到期前不触发补备');
+    assert.equal(existsSync(into), false);
+    now++;
+    assert.equal(auto.tick()?.name, '2026-12-01_000500_每月');
+    assert.equal(auto.lastResult?.ok, true);
+    assert.equal(auto.tick(), null);
+    assert.deepEqual(readdirSync(into), ['2026-12-01_000500_每月']);
+    assert.equal(errors.length, 1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

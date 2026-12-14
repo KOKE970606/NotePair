@@ -49,7 +49,7 @@ foreach ($dir in @('assets', 'note-assets')) {
   if ($LASTEXITCODE -ge 8) { Fail "图片没复制成功（robocopy $LASTEXITCODE）。" }
 }
 
-# 检核版手账熊在本机还记着上一次检核的贴和图片（含「主机上是第几版」）。
+# 检核版手账熊在本机还记着上一次检核的贴、图片和未补传的图章。
 # 副本每次都是新复制的，旧记录会比副本新，一存就被判成「已在别处改过」。
 # 所以每次都清掉，只留登录和抽屉状态（tools.json、last-identity.json）。
 $localCache = Join-Path $profileDir 'sticky-m2'
@@ -60,6 +60,8 @@ if (Test-Path $localCache) {
         $target = Join-Path $_.FullName $dir
         if (Test-Path $target) { Remove-Item $target -Recurse -Force }
       }
+      $stamps = Join-Path $_.FullName 'day-meta.json'
+      if (Test-Path -LiteralPath $stamps -PathType Leaf) { Remove-Item -LiteralPath $stamps -Force }
     }
   }
 }
@@ -83,7 +85,8 @@ try {
   if (-not $up) { Fail '检核主机没起来，原因在上面几行。' }
 
   Write-Host '== 打开检核版手账熊' -ForegroundColor Cyan
-  Write-Host '  小镇窗口右下角有一行红字「检核版」。这里写的东西只进副本，关掉就丢。'
+  Write-Host '  小镇窗口右下角有一行红字「检核版」。手账记录写入副本。'
+  Write-Host '  收纳盒连接真实 Windows 桌面。Delete、右键菜单和外拖创建快捷方式都会作用于真实桌面。' -ForegroundColor Yellow
   Write-Host '  第一次检核要用平时的账号登录一次，之后会记住。'
   Write-Host "  写信、改信：浏览器打开 http://127.0.0.1:$port/admin （管理密码和正在用的一样）。草稿在检核版里也看得到。"
   Write-Host "  知识库：手账抽屉里拖出放大镜；管理页「知识库」一页能看攒进来的条目，还能「当成已经跨日，跑一次后台寄送」。"

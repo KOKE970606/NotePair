@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
 const { createTrayStore } = require('./tray-store.cjs');
 const { createDesktopTray } = require('./desktop-tray.cjs');
 const physics = require('./tray-box-physics.cjs');
@@ -29,27 +30,29 @@ function fakeIpc() {
   };
 }
 
-function installWindows() {
+function installWindows(ipc) {
   const created = [];
-  class FakeBrowserWindow {
+  class FakeBrowserWindow extends EventEmitter {
     constructor(options) {
+      super();
       this.options = options;
       this.destroyed = false;
       this.focusable = options.focusable !== false;
       this.bounds = { x: options.x || 0, y: options.y || 0, width: options.width, height: options.height };
       this.sent = [];
-      this.events = new Map();
-      this.webContents = {
+      this.webContents = Object.assign(new EventEmitter(), {
         mainFrame: {},
         send: (channel, payload) => { this.sent.push({ channel, payload }); },
         setWindowOpenHandler() {},
-        on() {},
-        once() {},
-      };
+      });
       created.push(this);
     }
     isDestroyed() { return this.destroyed; }
-    loadFile(file, options) { this.loaded = { file, options }; }
+    loadFile(file, options) {
+      this.loaded = { file, options };
+      this.emit('ready-to-show');
+      ipc.onMap.get('tray:stage-ready')(ev(this));
+    }
     show() { this.shown = true; }
     destroy() { this.destroyed = true; }
     getNativeWindowHandle() { return Buffer.alloc(8, 1); }
@@ -59,8 +62,6 @@ function installWindows() {
     setIgnoreMouseEvents(ignore) { this.ignore = ignore; }
     setFocusable(flag) { this.focusable = flag; }
     focus() { this.focused = true; }
-    once() {}
-    on(name, fn) { this.events.set(name, fn); }
   }
   return { FakeBrowserWindow, created };
 }
@@ -96,7 +97,7 @@ function harness(preset, extra) {
     async attachDesktopLayer(_hwnd, bounds) { calls.push(bounds ? `attach:${bounds.x},${bounds.y},${bounds.width}x${bounds.height}` : 'attach'); return { mode: 'setparent' }; },
     async detachDesktopLayer() { calls.push('detach'); return { ok: true }; },
     async launchItem(parsePath) { calls.push(`launch:${parsePath}`); return { ok: true }; },
-    async openContextMenu(parsePath, x, y) { calls.push(`menu:${x},${y}`); return { invoked: false }; },
+    async openContextMenu(_parsePath, x, y) { calls.push(`menu:${x},${y}`); return { invoked: false }; },
     async resolvePaths(paths) {
       calls.push('resolve');
       return paths.map((file, idx) => ({ key: `k_ext_${idx}`, name: path.basename(file, path.extname(file)), parsePath: file, isVirtual: false, iconPath: '' }));
@@ -113,7 +114,7 @@ function harness(preset, extra) {
     },
   };
   const ipc = fakeIpc();
-  const windows = installWindows();
+  const windows = installWindows(ipc);
   const town = townWindow();
   const tray = createDesktopTray({
     trayStore: store,
@@ -227,7 +228,7 @@ test('外部文件夹或网页拖进盒子会先在桌面建快捷方式再放�
   }
 });
 
-test('Delete 删除只走回收站并只限桌面目录，绝不碰原文件或虚拟项', async () => {
+test('Delete 走系统删除桌面快捷方式，不碰目标文件、虚拟项或目录以外的项目', async () => {
   const desk = tempDir();
   const shortcut = path.join(desk, 'MusicGame.lnk');
   fs.writeFileSync(shortcut, '');
@@ -250,6 +251,158 @@ test('Delete 删除只走回收站并只限桌面目录，绝不碰原文件或�
   } finally {
     await h.tray.stop();
   }
+});
+
+test('盒内文件和文件夹、散落网址和公共桌面遵循系统删除，取消或重复按不改变归属', async (t) => {
+  const desk = tempDir();
+  const pub = tempDir();
+  const entries = ['日记.txt', '图集', '入口.url'].map((name, i) => ({
+    key: 'item' + i, name, parsePath: path.join(i === 1 ? pub : desk, name), isVirtual: false, x: 0, y: 0,
+  }));
+  const h = harness([{ items: entries.slice(0, 2) }], { watchDesktop: [desk, pub] });
+  t.after(() => h.tray.stop());
+  h.items.splice(0, 2, ...entries);
+  await h.tray.start();
+  const stage = h.windows.created[0];
+  const del = (data) => h.ipc.handleMap.get('tray:delete-item')(ev(stage), data);
+  const target = { ...entries[0], boxId: h.ids[0] };
+  assert.equal((await del({ ...target, key: entries[1].key })).ok, false);
+  assert.equal((await del({ ...target, boxId: null })).ok, false);
+  assert.equal(h.calls.some((c) => c.startsWith('recycle:')), false);
+  const recycle = h.helper.recycleItem;
+  let resolve;
+  h.helper.recycleItem = () => new Promise((done) => { resolve = done; });
+  const first = del(target);
+  assert.equal((await del(target)).reason, 'busy');
+  resolve({ ok: false, error: 'cancelled' });
+  assert.equal((await first).ok, false);
+  assert.equal(h.store.getBox(h.ids[0]).items.length, 2);
+  h.helper.recycleItem = async (file) => {
+    h.items.splice(h.items.findIndex((entry) => entry.parsePath === file), 1);
+    return recycle(file);
+  };
+  for (const entry of entries) {
+    const res = await del({ ...entry, boxId: entry === entries[2] ? null : h.ids[0] });
+    assert.ok(res.ok);
+    assert.equal(res.state.loose.some((item) => item.key === entry.key), false);
+  }
+  assert.deepEqual(h.calls.filter((c) => c.startsWith('recycle:')), entries.map((e) => 'recycle:' + e.parsePath));
+  assert.equal(h.store.getBox(h.ids[0]).items.length, 0);
+});
+
+test('等舞台首帧和本窗状态就绪后才隐藏，恢复能取消加载，迟到信号无效', async () => {
+  const h = harness([{}]);
+  h.windows.FakeBrowserWindow.prototype.loadFile = function () { this.emit('ready-to-show'); };
+  const starting = h.tray.start();
+  const another = h.tray.spawnAtDefault();
+  await new Promise(setImmediate);
+  const ready = h.ipc.onMap.get('tray:stage-ready');
+  ready(ev(h.town));
+  await new Promise(setImmediate);
+  assert.equal(h.windows.created.length, 1);
+  assert.ok(!h.calls.includes('hide'));
+  const old = h.windows.created[0];
+  await h.tray.restoreNativeDesktop();
+  ready(ev(old));
+  assert.equal((await starting).active, false);
+  await another;
+  assert.equal(old.destroyed, true);
+  assert.ok(!h.calls.includes('hide'));
+  await h.tray.stop();
+});
+
+test('退出遇到未完成的隐藏，等它返回再恢复，不留下舞台和监听', async () => {
+  const screen = new EventEmitter();
+  const h = harness([{}], { screen });
+  let hidden;
+  h.helper.setDesktopVisible = async (visible) => {
+    h.calls.push(visible ? 'show' : 'hide');
+    if (!visible) await new Promise((resolve) => { hidden = resolve; });
+    return { found: true, visible, wasVisible: !visible };
+  };
+  const boot = h.tray.start();
+  await new Promise(setImmediate);
+  assert.equal(h.calls.at(-1), 'hide');
+  const closing = h.tray.stop();
+  hidden();
+  assert.equal((await boot).active, false);
+  await closing;
+  assert.deepEqual(h.calls.slice(-4), ['hide', 'show', 'detach', 'stop']);
+  assert.equal(screen.listenerCount('display-added'), 0);
+  assert.equal(h.windows.created[0].destroyed, true);
+});
+
+test('显示器变化后挂接失败，恢复原生桌面并保留原布局', async () => {
+  const screen = new EventEmitter();
+  const h = harness([{ box: { x: 2000, y: 20 } }], { screen });
+  await h.tray.start();
+  h.helper.attachDesktopLayer = async () => { throw new Error('模拟挂接失败'); };
+  screen.emit('display-removed');
+  await new Promise((resolve) => setTimeout(resolve, 550));
+  assert.equal(screen.listenerCount('display-added'), 0);
+  assert.equal(h.windows.created[0].destroyed, true);
+  assert.equal(h.store.getBox(h.ids[0]).x, 2000);
+  assert.ok(h.calls.includes('show'));
+  await h.tray.stop();
+});
+
+test('舞台文件加载失败能重试，渲染进程退出后恢复且只恢复一次', async () => {
+  const h = harness([{}]);
+  const proto = h.windows.FakeBrowserWindow.prototype;
+  const load = proto.loadFile;
+  proto.loadFile = async () => { throw new Error('模拟加载失败'); };
+  await assert.rejects(h.tray.start(), /模拟加载失败/);
+  assert.ok(!h.calls.includes('hide'));
+  proto.loadFile = load;
+  await Promise.all([h.tray.start(), h.tray.start()]);
+  assert.equal(h.calls.filter((v) => v === 'hide').length, 1);
+  const stage = h.windows.created.at(-1);
+  stage.webContents.emit('render-process-gone');
+  await new Promise(setImmediate);
+  assert.equal(stage.destroyed, true);
+  await h.tray.stop();
+  assert.equal(h.calls.filter((v) => v === 'show').length, 1);
+});
+
+test('不打开原先隐藏的图标，恢复找不到图标层或抛错时可以再试', async () => {
+  const original = harness([{}]);
+  original.helper.setDesktopVisible = async (visible) => {
+    assert.equal(visible, false);
+    return { found: true, visible, wasVisible: false };
+  };
+  assert.ok((await original.tray.start()).active);
+  await original.tray.stop();
+  const h = harness([{}]);
+  let times = 0;
+  h.helper.setDesktopVisible = async (visible) => {
+    if (visible && ++times === 1) return { found: false, visible: false };
+    if (visible && times === 2) throw new Error('模拟恢复失败');
+    return { found: true, visible, wasVisible: !visible };
+  };
+  await h.tray.start();
+  await h.tray.restoreNativeDesktop();
+  await h.tray.restoreNativeDesktop();
+  assert.equal(h.windows.created[0].destroyed, false);
+  await h.tray.restoreNativeDesktop();
+  assert.equal(h.windows.created[0].destroyed, true);
+  await h.tray.stop();
+  assert.equal(times, 3);
+});
+
+test('创建和拖出保存失败不发成功信号，舞台使用上一次落盘的布局', async () => {
+  const h = harness([{ items: [dragItem('k1', '记事本')] }]);
+  h.store.createBox = h.store.removeItem = h.store.updateBox = () => ({ ok: false, reason: 'storage' });
+  assert.equal((await h.tray.spawnAtDefault()).reason, 'storage');
+  assert.equal(h.windows.created.length, 0);
+  await h.tray.start();
+  const stage = h.windows.created[0];
+  const remove = h.ipc.handleMap.get('tray:remove-item');
+  assert.equal((await remove(ev(stage), { boxId: h.ids[0], key: 'k1' })).reason, 'storage');
+  const update = h.ipc.handleMap.get('tray:update-box');
+  assert.equal((await update(ev(stage), { id: h.ids[0], patch: { title: '没保存' } })).reason, 'storage');
+  assert.notEqual(stage.sent.at(-1).payload.boxes[0].title, '没保存');
+  assert.match(stage.sent.at(-1).payload.notice, /没能记下/);
+  await h.tray.stop();
 });
 
 test('双屏开启大窗标志、传入双屏物理边界并附带多屏工作区', async () => {
@@ -493,6 +646,7 @@ test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点�
   const winObj = {
     trayBoxPhysics: physics,
     trayStageApi: {
+      stageReady() {},
       getState: () => Promise.resolve({
         ok: true,
         origin: { x: 0, y: 0 },
@@ -724,6 +878,7 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   const winObj = {
     trayBoxPhysics: physics,
     trayStageApi: {
+      stageReady() {},
       getState: () => Promise.resolve({ ok: true, ...curState }),
       updateBox: () => Promise.resolve({ ok: true }),
       putItem: async (boxId, item, slot) => {
@@ -884,7 +1039,16 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
     if (node && node.className) fxClasses.push(node.className);
     return rawAppend(node);
   };
-  for (const fn of [...(winListeners.get('keydown') || [])]) fn({ key: 'Delete' });
+  for (const fn of [...(winListeners.get('keydown') || [])]) {
+    await fn({ key: 'Delete', repeat: true });
+    docObj.activeElement = { tagName: 'INPUT' };
+    await fn({ key: 'Delete' });
+    docObj.activeElement = { isContentEditable: true };
+    await fn({ key: 'Delete' });
+    docObj.activeElement = null;
+    assert.equal(deleteCalls.length, 0, '改字或按住 Delete 不删除项目');
+    await fn({ key: 'Delete' });
+  }
   await new Promise((r) => setImmediate(r));
   stageEl.appendChild = rawAppend;
   assert.equal(deleteCalls.length, 1);
@@ -961,6 +1125,40 @@ test('桌面目录变更和屏幕变化会刷新舞台，收起后监听都卸�
     await h.tray.restoreNativeDesktop();
     await h.tray.stop();
   }
+});
+
+test('动画层共用收纳盒特效，缺素材只画圈，系统减少动画时停用', () => {
+  const calm = { matches: false };
+  const nodes = [];
+  const layer = { appendChild: node => nodes.push(node) };
+  const document = {
+    getElementById: () => layer,
+    createElement: () => ({ style: { setProperty() {} }, appendChild(img) { this.img = img; } }),
+  };
+  const events = {};
+  const fx = new Proxy({}, { get: (_, key) => fn => { events[key] = fn; } });
+  const ctx = vm.createContext({ document, window: { fx, setTimeout() {} }, URL, matchMedia: () => calm });
+  const html = fs.readFileSync(path.join(__dirname, 'fx.html'), 'utf8');
+  const { build } = require('./package.json');
+  for (const [, name] of html.matchAll(/<script src="([^"]+)"/g)) {
+    assert.ok(build.files.includes(name), name);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, name), 'utf8'), ctx);
+  }
+  const burst = (kind, artBaseUrl) => events.onBurst({ kind, x: 15, y: 28, artBaseUrl });
+  burst('pop-ring');
+  burst('sparks');
+  assert.deepEqual(nodes.map(n => n.className), ['pop-ring']);
+  nodes.length = 0;
+  burst('pop-ring', 'file:///art/');
+  burst('sparks', 'file:///art');
+  assert.equal(nodes.filter(n => n.className === 'bubble-drop').length, 3);
+  assert.deepEqual(nodes.filter(n => n.className === 'drop-spark').map(n => n.img.src),
+    physics.FX.spark.map(name => 'file:///art/' + name));
+  calm.matches = true;
+  nodes.length = 0;
+  burst('pop-ring', 'file:///art/');
+  burst('sparks', 'file:///art/');
+  assert.equal(nodes.length, 0);
 });
 
 test('浮卡通道已撤，旧图标缓存只删非 v2', () => {

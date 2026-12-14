@@ -2,7 +2,8 @@
 //
 // 只做这些事：读桌面图标、抽出带透明通道的图标、临时藏起或放回系统桌面图标、
 // 把窗口挂到桌面那一层、用系统自己的方式打开和弹出右键菜单。
-// 不写注册表，不搬、不删桌面上的文件。藏过图标的话，退出、标准输入关掉、进程结束时都要放回来。
+// 收纳本身不搬文件。用户明确删除时交给系统，外拖时可在桌面建快捷方式。
+// 不写注册表。退出或标准输入关掉时，只恢复本次藏过的图标。
 //
 // 图标和坐标走 IShellWindows → IFolderView。高清图走 SHGetImageList，不用 IShellItemImageFactory。
 // 也不去读 explorer 的内存。x64 下 STRRET 必须是 272 字节。
@@ -34,6 +35,8 @@ static class TrayHelper
     const int SW_SHOW = 5;
     const int GWLP_HWNDPARENT = -8;
     const int GWL_EXSTYLE = -20;
+    const int GWL_STYLE = -16;
+    const int WS_VISIBLE = 0x10000000;
     const int WS_EX_APPWINDOW = 0x00040000;
     const int WS_EX_TOOLWINDOW = 0x00000080;
     const uint SWP_NOSIZE = 0x0001;
@@ -52,10 +55,8 @@ static class TrayHelper
     const uint LWA_ALPHA = 2;
     const uint SEE_MASK_IDLIST = 0x00000004;
     const uint FO_DELETE = 0x0003;
-    const ushort FOF_SILENT = 0x0004;
-    const ushort FOF_NOCONFIRMATION = 0x0010;
     const ushort FOF_ALLOWUNDO = 0x0040;
-    const ushort FOF_NOERRORUI = 0x0400;
+    const ushort FOF_WANTNUKEWARNING = 0x4000;
 
     static readonly IntPtr HWND_TOP = IntPtr.Zero;
     static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
@@ -513,7 +514,7 @@ static class TrayHelper
             FindDesktop(out host, out list);
             if (list == IntPtr.Zero) return;
             ShowWindow(list, SW_SHOW);
-            hidDesktop = false;
+            if ((GetWindowLong(list, GWL_STYLE) & WS_VISIBLE) != 0) hidDesktop = false;
         }
     }
 
@@ -630,12 +631,20 @@ static class TrayHelper
         IntPtr list;
         FindDesktop(out host, out list);
         bool found = list != IntPtr.Zero;
+        bool wasVisible = false;
+        bool nowVisible = false;
         if (found)
         {
-            ShowWindow(list, visible ? SW_SHOW : SW_HIDE);
-            lock (gate) hidDesktop = !visible;
+            lock (gate)
+            {
+                wasVisible = ShowWindow(list, visible ? SW_SHOW : SW_HIDE);
+                nowVisible = (GetWindowLong(list, GWL_STYLE) & WS_VISIBLE) != 0;
+                if (nowVisible) hidDesktop = false;
+                else if (!visible && wasVisible) hidDesktop = true;
+            }
         }
-        ReplyOk(id, "\"found\":" + (found ? "true" : "false") + ",\"visible\":" + (found && visible ? "true" : "false"));
+        ReplyOk(id, "\"found\":" + (found ? "true" : "false") + ",\"visible\":" + (nowVisible ? "true" : "false")
+            + ",\"wasVisible\":" + (wasVisible ? "true" : "false"));
     }
 
     static void Attach(IntPtr hwnd, int id, int x, int y, int width, int height)
@@ -781,7 +790,8 @@ static class TrayHelper
             op.wFunc = FO_DELETE;
             op.pFrom = fromPtr;
             op.pTo = IntPtr.Zero;
-            op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+            // 优先回收，保留系统确认、无法回收时的警告和错误提示。
+            op.fFlags = FOF_ALLOWUNDO | FOF_WANTNUKEWARNING;
             int res = SHFileOperation(ref op);
             if (res != 0 || op.fAnyOperationsAborted)
             {

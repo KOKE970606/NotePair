@@ -65,15 +65,29 @@ function kindPattern(kind: BackupKind): RegExp {
   return new RegExp(`^\\d{4}-\\d{2}-\\d{2}_\\d{6}_${BACKUP_KINDS[kind].label}(-.+)?$`);
 }
 
+function backupDirectories(into: string): string[] {
+  try {
+    return readdirSync(into, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  } catch (error) {
+    // 初次备份还没有目录。权限和其他读取错误交由调用方处理。
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
 /** 某一种备份现有哪些，新的在前。 */
 export function listBackups(into: string, kind: BackupKind): string[] {
-  if (!existsSync(into)) return [];
   const pattern = kindPattern(kind);
-  return readdirSync(into, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && pattern.test(d.name))
-    .map((d) => d.name)
-    .sort()
-    .reverse();
+  return backupDirectories(into).filter((name) => pattern.test(name)).sort().reverse();
+}
+
+/** 管理页一次读齐四种目录，同一页只展示同一轮结果。 */
+export function backupGroups(into: string) {
+  const names = backupDirectories(into).sort().reverse();
+  return (Object.keys(BACKUP_KINDS) as BackupKind[]).map((kind) => {
+    const pattern = kindPattern(kind);
+    return { kind, names: names.filter((name) => pattern.test(name)) };
+  });
 }
 
 export function defaultBackupDir(root: string): string {
@@ -213,29 +227,29 @@ export class AutoBackup {
   }
 
   /** 今天该备哪一种；今天已经备过就是 null。 */
-  due(): BackupKind | null {
-    const d = this.now();
+  due(d = this.now()): BackupKind | null {
     const today = stamp(d).slice(0, 10);
     const month = today.slice(0, 7);
-    const into = defaultBackupDir(this.root);
-    const daily = listBackups(into, 'daily');
-    const monthly = listBackups(into, 'monthly');
-    if ([...daily, ...monthly].some((n) => n.startsWith(today))) return null;
-    return monthly.some((n) => n.startsWith(month)) ? 'daily' : 'monthly';
+    const names = backupDirectories(defaultBackupDir(this.root));
+    const daily = kindPattern('daily');
+    const monthly = kindPattern('monthly');
+    if (names.some((n) => n.startsWith(today) && (daily.test(n) || monthly.test(n)))) return null;
+    return names.some((n) => n.startsWith(month) && monthly.test(n)) ? 'daily' : 'monthly';
   }
 
   tick(): BackupResult | null {
     if (this.running || Date.now() < this.retryAt) return null;
-    const kind = this.due();
-    if (!kind) return null;
     this.running = true;
     try {
-      const result = backupNow(this.root, { kind, now: this.now() });
+      const now = this.now();
+      const kind = this.due(now);
+      if (!kind) return null;
+      const result = backupNow(this.root, { kind, now });
       this.lastResult = { at: new Date().toISOString(), ok: true, name: result.name };
       this.retryAt = 0;
       return result;
     } catch (error) {
-      const message = (error as Error).message;
+      const message = error instanceof Error ? error.message : String(error);
       this.lastResult = { at: new Date().toISOString(), ok: false, error: message };
       this.retryAt = Date.now() + this.retryMs;
       this.onError(message);

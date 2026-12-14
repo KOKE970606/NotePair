@@ -40,16 +40,20 @@ function drawStamps() {
 }
 async function loadDayMeta(date) {
   if (!api.dayMeta) return;
-  if (dayMeta.date !== date) { dayMeta = { date, weather: '', mood: '' }; stampPicker.hidden = true; }
+  const accountName = state?.needsLogin ? '' : state?.accountName || '';
+  if (dayMeta.date !== date || dayMeta.accountName !== accountName) {
+    dayMeta = { date, accountName, weather: '', mood: '' };
+    stampPicker.hidden = true;
+  }
   drawStamps();
-  if (dayMeta.loaded || dayMeta.loading) return;
+  if (!accountName || dayMeta.loaded || dayMeta.loading) return;
   const current = dayMeta;
   current.loading = true;
   const result = await api.dayMeta(date).catch(() => null);
   current.loading = false;
   // 等结果的时候换了日期或用户已经自己点了，就不用这次的结果。
   if (dayMeta !== current || !result) return;
-  dayMeta = { date, weather: result.weather || '', mood: result.mood || '', loaded: true };
+  dayMeta = { date, accountName, weather: result.weather || '', mood: result.mood || '', loaded: true };
   drawStamps();
 }
 function openStampPicker(kind, anchor) {
@@ -64,12 +68,17 @@ function openStampPicker(kind, anchor) {
     option.onclick = async () => {
       stampPicker.hidden = true;
       const date = dayMeta.date;
-      const before = { ...dayMeta };
+      const before = dayMeta;
       // 再点一次已选的那枚就是取消。
-      dayMeta = { ...dayMeta, [kind]: dayMeta[kind] === value ? '' : value, loaded: true };
+      const chosen = dayMeta = { ...before, [kind]: before[kind] === value ? '' : value, loaded: true, loading: false };
       drawStamps();
-      const saved = await api.dayMeta(date, { weather: dayMeta.weather, mood: dayMeta.mood }).catch(() => null);
-      if (!saved && dayMeta.date === date) { dayMeta = before; drawStamps(); announce('这枚图章暂时没有记下，稍后再试'); }
+      const saved = await api.dayMeta(date, { accountName: chosen.accountName, weather: chosen.weather, mood: chosen.mood }).catch(() => null);
+      // 等本机写入时又改了、换日或换号，旧回执不能回滚新的选择。
+      if (!saved && dayMeta === chosen) {
+        dayMeta = before;
+        void loadDayMeta(date);
+        announce('这枚图章暂时没有记下，稍后再试');
+      }
     };
     stampPicker.append(option);
   }

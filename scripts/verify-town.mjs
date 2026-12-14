@@ -185,7 +185,7 @@ async function startElectron() {
     fixture, '--town-test', `--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspector}`,
   ], { env: { ...process.env, DOUBEAR_SERVER_URL: base, DOUBEAR_TEST_USER_DATA: profile } });
   const [pet, main] = await Promise.all([
-    target(port, '桌宠', ({ url }) => /\/pet\.html(?:\?|$)/.test(url) && !new URL(url).searchParams.has('cue')),
+    target(port, '桌宠', ({ url }) => /\/pet\.html(?:\?|$)/.test(url)),
     target(inspector, '测试主进程', () => true),
   ]);
   await waitFor('桌宠页面就绪', () => pet.eval("document.readyState === 'complete' && !!document.getElementById('pet') && !!window.doubear"));
@@ -221,7 +221,7 @@ async function dragPet({ main }, page, selector) {
     const r = document.querySelector(${expr(selector)}).getBoundingClientRect();
     return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)};
   })()`);
-  const source = await main.eval("globalThis.seg1.bounds('pet.html'," + await page.eval("location.search.includes('cue=1')") + ")");
+  const source = await main.eval("globalThis.seg1.bounds('pet.html')");
   assert.ok(source, '拖拽来源窗口仍存在');
   await main.eval(`globalThis.seg1.cursor = {x:${source.x + point.x},y:${source.y + point.y}}`);
   await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
@@ -234,13 +234,12 @@ async function dragPet({ main }, page, selector) {
 const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
 async function startService() {
-  const child = launch(process.execPath, ['src/server.ts'], {
+  launch(process.execPath, ['src/server.ts'], {
     cwd: join(repo, 'services', 'doubear'),
     env: { ...process.env, DOUBEAR_ROOT: join(root, 'service'), DOUBEAR_MODEL_SETTINGS_ROOT: modelSettingsRoot,
       DOUBEAR_WEB_PORT: String(port), DOUBEAR_HOST: '127.0.0.1', DOUBEAR_TICK_MS: dailyReview ? '700' : '600000' },
   });
   await waitFor('隔离服务启动', async () => (await fetch(`${base}/api/auth/status`)).ok);
-  return child;
 }
 
 try {
@@ -256,14 +255,14 @@ try {
       menu = this;
       if (globalThis.seg1.useNativeMenu) return popup.apply(this, args);
     };
-    const findWindow = (file, cue = false) => BrowserWindow.getAllWindows().find(w => {
+    const findWindow = file => BrowserWindow.getAllWindows().find(w => {
       const url = new URL(w.webContents.getURL() || 'about:blank');
-      return url.pathname.endsWith('/' + file) && !url.searchParams.has('note') && url.searchParams.has('cue') === cue;
+      return url.pathname.endsWith('/' + file) && !url.searchParams.has('note');
     });
     globalThis.seg1 = {
       useNativeMenu: ${native},
-      bounds: (file, cue) => findWindow(file, cue)?.getBounds(),
-      visible: (file, cue) => findWindow(file, cue)?.isVisible(),
+      bounds: file => findWindow(file)?.getBounds(),
+      visible: file => findWindow(file)?.isVisible(),
       displayCount: () => screen.getAllDisplays().length,
       putPetAtEdge: (display, bottom) => {
         const area = screen.getAllDisplays()[display].workArea;
@@ -305,7 +304,7 @@ try {
     await saveGateway(serviceRoot, { provider: 'mock' });
     await saveDailySummary(serviceRoot, { model: 'mock' });
   }
-  const service = await startService();
+  await startService();
   const response = await fetch(`${base}/api/auth/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, password }),
   });
@@ -592,7 +591,7 @@ async function verifyInstalled(app, board) {
 }
 
 /** 来信：有已寄出的信时小信封有封蜡；点开是一摞；拆开一封看到标题与几条变化；都读过、放回后封蜡消失。 */
-async function verifyLetters(app, board) {
+async function verifyLetters(board) {
   const admin = await fetch(`${base}/api/admin/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'seg1-admin' }) });
   const cookie = admin.headers.get('set-cookie').split(';')[0];
   const send = async letter => {
@@ -685,20 +684,21 @@ async function verifyTown(app, board) {
   });
   await waitFor('顶部只有日期栏，没有小镇图和放大镜', () => board.eval(`!document.querySelector('#townScene img') && !document.getElementById('openMemory')
     && !document.getElementById('townScene').hidden && document.getElementById('townScene').getBoundingClientRect().height <= 80`));
-  const plan = await waitFor('当前账号有一张普通可编辑的空白起始贴', async () => {
-    const state = await noteState(board);
-    return state.items.find(row => row.id === 'daily-plan-' + state.today && row.body === '');
-  });
-  assert.equal((await noteState(board)).items.filter(row => row.id.startsWith('daily-plan-')).length, 1);
-  await board.eval(`window.doubearTown.remove(${expr(plan.id)})`);
-  await waitFor('清空夹具画板后运行 M4 基线回归', async () => !(await noteState(board)).items.some(row => row.id === plan.id));
+  // 11-26 起新账号不再自动建空白规划贴。空白页只显示页角的熊和涂鸦。
+  await waitFor('空白的一天有页角熊和涂鸦', () => board.eval(`(() => {
+    const blank = document.getElementById('blankDay');
+    return !blank.hidden && blank.querySelector('.blank-bear').naturalWidth > 0
+      && blank.querySelectorAll('.blank-doodles img').length === 3 && !!blank.querySelector('.blank-line').textContent;
+  })()`));
+  assert.ok(!(await noteState(board)).items.some(row => row.id.startsWith('daily-plan-')), '新账号不自动建规划贴');
+  console.log('PASS 新账号没有空白规划贴，页角有熊和涂鸦');
   await app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))");
   const labels = await waitFor('桌宠仅一个工作入口', () => app.main.eval('globalThis.seg1.menuLabels()'));
   assert.ok(labels.includes('打开手账熊'));
   assert.ok(labels.every(label => !['便利贴（正式文字版）', '便利贴体验（M1）', '日记工作区'].includes(label)));
   assert.ok(await app.pet.eval("document.body.classList.contains('town-pet') && !document.getElementById('pet').hasAttribute('title')"));
   console.log('PASS 桌宠唯一入口打开小镇，登录后回到原小镇窗口');
-  await verifyLetters(app, board);
+  await verifyLetters(board);
   const displays = await app.main.eval('globalThis.seg1.displayCount()');
   for (const [currentScale, nextScale] of [[75, 50], [50, 100], [100, 75]]) {
     for (let display = 0; display < displays; display++) {
@@ -731,6 +731,7 @@ async function verifyTown(app, board) {
     board.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: rect.left + 65, clientY: rect.top + 58 }));
   })()`);
   const note = await waitFor('双击背景创建正式贴', async () => (await noteState(board))?.items.find(row => row.kind === 'note'));
+  await waitFor('有了第一张贴页角熊就收起', () => board.eval("document.getElementById('blankDay').hidden"));
   assert.equal(note.x, 65);
   assert.equal(note.y, 58);
   await typeNote(board, note.id, '小镇同一张正式贴');
@@ -766,7 +767,13 @@ async function verifyTown(app, board) {
   await verifyWaterAndCopy(app, board);
   await verifyKb(app, board);
   await selectPet(app, true);
-  await waitFor('拉贴小纸可操作', () => app.pet.eval("!document.getElementById('noteCue').hidden"));
+  // 小纸出现时仍可能处在双击判定期。等第二下能真的开始拖，再按纸片中心。
+  await waitFor('拉贴小纸可操作', () => app.pet.eval(`(() => {
+    const paper = document.getElementById('newNote');
+    if (document.getElementById('noteCue').hidden || performance.now() - lastTapAt < DOUBLE_MS) return false;
+    const rect = paper.getBoundingClientRect();
+    return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === paper;
+  })()`));
   const releaseCue = await dragPet(app, app.pet, '#newNote');
   await releaseCue();
   const newFloat = await target(app.port, '从独立纸张提示拉出新贴', floatTarget);
@@ -858,21 +865,36 @@ async function verifyTownPhoto(app, board, noteId) {
     await pointer('mousePressed', coords);
     await pointer('mouseReleased', coords);
   };
-  await waitFor('相纸日期和备注字段已渲染', () => board.eval(`!!document.querySelector(${expr(selector + ' .polaroid__caption')})`));
-  await click(await point(selector + ' .polaroid__caption'));
+  // 从历史翻回今天时，画板还在平移。等翻页结束并确认中心点命中控件，避免把旋转拖成移动。
+  const controlPoint = (query, label) => waitFor(label, () => board.eval(`(() => {
+    const control = document.querySelector(${expr(query)});
+    if (!control || control.readOnly || !document.hasFocus()) return null;
+    if (document.getElementById('board').getAnimations().some(a => a.playState === 'running')) return null;
+    const rect = control.getBoundingClientRect();
+    const x = Math.round(rect.left + rect.width / 2), y = Math.round(rect.top + rect.height / 2);
+    return rect.width && rect.height && control.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  })()`));
+  const caption = selector + ' .polaroid__caption';
+  const rotateButton = selector + ' .photo-rotate';
+  await click(await controlPoint(caption, '相纸备注能接收鼠标'));
+  await waitFor('点击后焦点在相纸备注', () => board.eval(`document.activeElement === document.querySelector(${expr(caption)})`));
   await board.send('Input.insertText', { text: '午后随手拍' });
   await waitFor('Electron 鼠标命中相纸备注并存储', async () =>
     (await noteState(board)).items.find(row => row.id === photo.id)?.placement.labelText === '午后随手拍');
-  await click(await point(selector + ' .photo-rotate'));
+  await click(await controlPoint(rotateButton, '可以点击旋转按钮'));
   await waitFor('点击旋转后角度增加', async () =>
     (await noteState(board)).items.find(row => row.id === photo.id)?.placement.rot === 15);
-  const rotate = await point(selector + ' .photo-rotate');
+  const rotate = await controlPoint(rotateButton, '可以拖动旋转按钮');
   const rotateTo = { x: rotate.x + 8, y: rotate.y + 105 };
   await pointer('mousePressed', rotate);
   await pointer('mouseMoved', rotateTo);
   await pointer('mouseReleased', rotateTo);
-  await waitFor('拖动旋转后保存角度', async () =>
-    (await noteState(board)).items.find(row => row.id === photo.id)?.placement.rot !== 15);
+  const rotated = await waitFor('拖动旋转后保存角度', async () => {
+    const row = (await noteState(board)).items.find(item => item.id === photo.id);
+    return Number.isFinite(row?.placement.rot) && row.placement.rot !== 15 && row;
+  });
+  assert.notEqual(rotated.placement.rot, 30, '拖动不能被当成第二次点击');
+  assert.deepEqual([rotated.x, rotated.y], [photo.x, photo.y], '旋转不改变相纸位置');
 
   if (process.argv.includes('--preview')) {
     const preview = join(repo, '.tmp', 'm4-town-preview.png');

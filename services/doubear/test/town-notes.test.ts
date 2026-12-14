@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { COFFEE_COLOR, decodeNoteAsset, drinkLine, MILK_COLOR, NoteStore, parseNoteBody, TEA_COLOR, validNoteImage, WATER_COLOR, waterLine } from '../src/notes.ts';
+import { COFFEE_COLOR, decodeNoteAsset, drinkLine, MILK_COLOR, NoteStore, parseNoteBody, TEA_COLOR, validNoteImage, WATER_COLOR } from '../src/notes.ts';
 import { DouBearStore } from '../src/store.ts';
 
 const SERVICE = resolve(import.meta.dirname, '..');
@@ -180,10 +180,10 @@ test('打星：每颗星一个短编号；marks.star 是 { 行号: 编号 }，ma
 });
 
 test('喝水一排：专门的颜色存得住，总结按 200ml 一瓶算', async () => {
-  assert.equal(waterLine(''), '');
-  assert.equal(waterLine('09:10\n10:32\n11:05'), '喝水 0.6L（3 瓶）');
-  assert.equal(waterLine(Array.from({ length: 10 }, () => '10:00').join('\n')), '喝水 2L（10 瓶）');
-  assert.equal(waterLine('乱写的\n10:00'), '喝水 0.2L（1 瓶）', '不是时间的行不算');
+  assert.equal(drinkLine(WATER_COLOR, ''), '');
+  assert.equal(drinkLine(WATER_COLOR, '09:10\n10:32\n11:05'), '喝水 0.6L（3 瓶）');
+  assert.equal(drinkLine(WATER_COLOR, Array.from({ length: 10 }, () => '10:00').join('\n')), '喝水 2L（10 瓶）');
+  assert.equal(drinkLine(WATER_COLOR, '乱写的\n10:00'), '喝水 0.2L（1 瓶）', '不是时间的行不算');
   const root = await mkdtemp(join(tmpdir(), 'doubear-town-water-'));
   const db = new DouBearStore(root);
   try {

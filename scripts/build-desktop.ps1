@@ -3,7 +3,7 @@
 # 这样绕开 electron-builder 解包后重命名目录在本机会遇到的 EPERM。
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][string]$Version,
+  [Parameter(Mandatory = $true)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
   [switch]$SkipSign,
   [switch]$Acceptance,
   [ValidatePattern('^M[0-9]+$')][string]$AcceptanceMilestone = 'M3',
@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'desktop-package.ps1')
 
 function Write-Utf8NoBom([string]$path, [string]$text) {
   [IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
@@ -29,6 +30,7 @@ if ($Acceptance) {
   $qaSlug = $AcceptanceMilestone.ToLowerInvariant()
   $qaProduct = "DouBear $AcceptanceMilestone QA"
   $acceptanceRoot = Join-Path $dist ("$qaSlug-acceptance-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  New-Item -ItemType Directory -Path $acceptanceRoot | Out-Null
   $dist = Join-Path $acceptanceRoot 'installer'
   $stage = Join-Path $acceptanceRoot 'stage'
 }
@@ -97,13 +99,13 @@ try {
   New-Item -ItemType Directory -Force $appDir | Out-Null
   # 直接复用 electron-builder 的应用清单。app-config.json 按本次构建生成。
   foreach ($entry in $pkg.build.files) {
-    if ($entry -eq 'app-config.json') { continue }
-    if ($entry -match '^([\w.-]+)/\*\*$') {
-      Copy-Item -LiteralPath (Join-Path $desktop $Matches[1]) -Destination $appDir -Recurse -Force
-    } elseif ($entry -match '^[\w.-]+\.[\w-]+$') {
-      Copy-Item -LiteralPath (Join-Path $desktop $entry) -Destination $appDir -Force
-    } else {
-      throw "Windows 预组装无法处理 package.json build.files 条目：$entry"
+    Copy-DouBearAppEntry $desktop $appDir $entry
+  }
+  $keycount = Join-Path $appDir 'keycount\keycount.exe'
+  $trayHelper = Join-Path $appDir 'tray-helper\tray-helper.exe'
+  foreach ($helper in @($keycount, $trayHelper)) {
+    if (-not (Test-Path -LiteralPath $helper -PathType Leaf) -or (Get-Item -LiteralPath $helper).Length -le 0) {
+      throw "打包缺少可执行的小助手：$helper"
     }
   }
   $stagedPackage = $pkg
@@ -113,20 +115,10 @@ try {
   }
   Write-Utf8NoBom (Join-Path $appDir 'package.json') ($stagedPackage | ConvertTo-Json -Depth 20)
   Write-Utf8NoBom (Join-Path $appDir 'app-config.json') $appConfig
-  $sharedAssets = Join-Path $stage 'resources\assets'
-  $sharedFonts = Join-Path $sharedAssets 'fonts'
-  New-Item -ItemType Directory -Force $sharedFonts | Out-Null
-  Copy-Item (Join-Path $repo 'assets\looseleaf') $sharedAssets -Recurse -Force
-  $artAssets = Join-Path $sharedAssets 'art'
-  $townAssets = Join-Path $artAssets 'town-v1'
-  New-Item -ItemType Directory -Force $townAssets | Out-Null
-  Copy-Item (Join-Path $repo 'assets\art\town-v1\polaroid-next') $townAssets -Recurse -Force
-  Copy-Item (Join-Path $repo 'assets\art\desktop-tray') $artAssets -Recurse -Force
-  if (-not (Test-Path (Join-Path $artAssets 'desktop-tray\tray-work.png'))) {
+  $resources = Join-Path $stage 'resources'
+  Copy-DouBearExtraResources $desktop $resources $pkg.build.extraResources
+  if (-not (Test-Path -LiteralPath (Join-Path $resources 'assets\art\desktop-tray\tray-work.png') -PathType Leaf)) {
     throw '打包缺少桌面收纳盒美术资源 assets\art\desktop-tray'
-  }
-  foreach ($name in @('font-face.css', 'LXGWWenKaiLite-Regular.ttf', 'OFL-LXGW-WenKai-Lite.txt', 'LXGWMarkerGothic-Regular.ttf', 'OFL-LXGW-Marker-Gothic.txt', 'Yozai-Regular.ttf', 'OFL-Yozai.txt')) {
-    Copy-Item (Join-Path $repo "assets\fonts\$name") $sharedFonts -Force
   }
 
   # 主进程脚本引用的本地模块必须都在包里；漏一个安装后就会启动崩溃。
@@ -170,15 +162,16 @@ try {
     Write-Host '签名程序本体…'
     $sig = Set-AuthenticodeSignature -FilePath $appExePath -Certificate $cert -HashAlgorithm SHA256
     if (-not $sig.SignerCertificate) { throw "签名失败：$appExePath" }
-    $keycount = Join-Path $appDir 'keycount\keycount.exe'
     $sig = Set-AuthenticodeSignature -FilePath $keycount -Certificate $cert -HashAlgorithm SHA256
     if (-not $sig.SignerCertificate) { throw "签名失败：$keycount" }
-    $trayHelper = Join-Path $appDir 'tray-helper\tray-helper.exe'
     $sig = Set-AuthenticodeSignature -FilePath $trayHelper -Certificate $cert -HashAlgorithm SHA256
     if (-not $sig.SignerCertificate) { throw "签名失败：$trayHelper" }
   }
 
   Write-Host '打 NSIS 安装包…'
+  # 目录必须是新建的，哪怕 dist 已有同版本的安装包也不参与本次选取。
+  $outputDir = if ($Acceptance) { $dist } else { Join-Path $desktop ('build\nsis-' + [guid]::NewGuid().ToString('N')) }
+  New-Item -ItemType Directory -Path $outputDir | Out-Null
   $builderConfig = @()
   if ($Acceptance) {
     $config = $pkg.build | ConvertTo-Json -Depth 20 | ConvertFrom-Json
@@ -203,21 +196,15 @@ try {
       --prepackaged $stage `
       --win nsis `
       --x64 `
-      --config.directories.output=$dist `
+      --config.directories.output=$outputDir `
       --config.extraMetadata.version=$Version @builderConfig
     if ($LASTEXITCODE -ne 0) { throw "electron-builder 构建失败（exit=$LASTEXITCODE）" }
   } finally {
     Pop-Location
   }
 
-  $installer = Get-ChildItem $dist -Filter "DouBear Setup $Version.exe" -File -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-  if (-not $installer) {
-    $installer = Get-ChildItem $dist -Filter '*Setup*.exe' -File -ErrorAction SilentlyContinue |
-      Sort-Object LastWriteTime -Descending |
-      Select-Object -First 1
-  }
-  if (-not $installer) { throw '构建结束但没找到安装包 exe。' }
+  $product = if ($Acceptance) { $qaProduct } else { 'DouBear' }
+  $installer = Get-DouBearInstaller -Folder $outputDir -Version $Version -Product $product
   if ($Acceptance) {
     Write-Host "隔离验收包：$($installer.FullName)" -ForegroundColor Green
     return
@@ -232,6 +219,20 @@ try {
     }
   }
 
+  # 校验和签名完成后，仍按原有目录交付本次产物。
+  New-Item -ItemType Directory -Force $dist | Out-Null
+  $installer.Refresh()
+  $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  $size = $installer.Length
+  $installer = Move-Item -LiteralPath $installer.FullName -Destination (Join-Path $dist $installer.Name) -Force -PassThru
+  foreach ($name in @("$($installer.Name).blockmap", 'builder-debug.yml', 'builder-effective-config.yaml')) {
+    $artifact = Join-Path $outputDir $name
+    if (Test-Path -LiteralPath $artifact -PathType Leaf) {
+      Move-Item -LiteralPath $artifact -Destination (Join-Path $dist $name) -Force
+    }
+  }
+  if (-not (Get-ChildItem -LiteralPath $outputDir -Force)) { [IO.Directory]::Delete($outputDir) }
+
   # 发布到主机更新源：安装包 + 清单；序号只在构建成功后递增
   $feedRoot = if ($env:DOUBEAR_ROOT) { $env:DOUBEAR_ROOT } else { Join-Path $env:USERPROFILE 'DouBear' }
   $feedDir = if ($FeedDir) { $FeedDir } else { Join-Path $feedRoot 'desktop-updates' }
@@ -244,13 +245,12 @@ try {
     } catch {}
   }
   $published = Join-Path $feedDir $installer.Name
-  Copy-Item $installer.FullName $published -Force
-  $hash = (Get-FileHash $published -Algorithm SHA256).Hash.ToLower()
+  Copy-Item -LiteralPath $installer.FullName -Destination $published -Force
   $manifest = [ordered]@{
     version = $Version
     sequence = $sequence
     file = $installer.Name
-    size = (Get-Item $published).Length
+    size = $size
     sha256 = $hash
     builtAt = (Get-Date).ToString('o')
   }
@@ -258,22 +258,25 @@ try {
   # 平时留空，各台电脑等你离开键盘鼠标一会儿再自己装。
   $floor = [string]$pkg.forceUpdateBelow
   if ($floor -match '^\d+\.\d+\.\d+$') { $manifest.forceUpdateBelow = $floor }
-  Write-Utf8NoBom (Join-Path $feedDir 'latest.json') ($manifest | ConvertTo-Json)
+  $publishedFile = Get-Item -LiteralPath $published
+  Assert-DouBearManifest $manifest $publishedFile $Version
+  $jsonBytes = [Text.Encoding]::UTF8.GetBytes(($manifest | ConvertTo-Json))
 
   # latest.json 用同一把私钥签；客户端先验清单再下载
   $sigPath = Join-Path $feedDir 'latest.json.sig'
   if ($cert) {
     $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
-    $jsonBytes = [IO.File]::ReadAllBytes((Join-Path $feedDir 'latest.json'))
     $signature = $rsa.SignData(
       $jsonBytes,
       [System.Security.Cryptography.HashAlgorithmName]::SHA256,
       [System.Security.Cryptography.RSASignaturePadding]::Pkcs1
     )
+    Assert-DouBearSignatures $publishedFile $publisherCert $jsonBytes $signature
     Write-Utf8NoBom $sigPath ([Convert]::ToBase64String($signature))
   } else {
     Remove-Item $sigPath -Force -ErrorAction SilentlyContinue
   }
+  [IO.File]::WriteAllBytes((Join-Path $feedDir 'latest.json'), $jsonBytes)
 
   # 两格缩进手写，和仓库里别的 JSON 一样（ConvertTo-Json 的缩进很怪）。
   $builtAt = (Get-Date).ToString('o')

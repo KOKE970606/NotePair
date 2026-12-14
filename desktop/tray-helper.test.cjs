@@ -156,6 +156,9 @@ test('小助手源码只走约定的接口，打包清单带上新文件', () =>
   assert.match(source, /-v2\.png/);
   assert.match(source, /SHFileOperation/);
   assert.match(source, /FOF_ALLOWUNDO/);
+  assert.match(code, /FOF_ALLOWUNDO \| FOF_WANTNUKEWARNING/);
+  assert.doesNotMatch(code, /FOF_NOCONFIRMATION|FOF_NOERRORUI|FOF_SILENT/);
+  assert.match(code, /wasVisible = ShowWindow/);
   assert.match(source, /IShellLinkW/);
   assert.match(source, /IContextMenu/);
   assert.match(source, /hidDesktop/);
@@ -168,9 +171,10 @@ test('小助手源码只走约定的接口，打包清单带上新文件', () =>
   assert.doesNotMatch(code, /WS_EX_NOACTIVATE/);
   assert.doesNotMatch(code, /VirtualAllocEx|IShellItemImageFactory|RegSetValue|Microsoft\.Win32\.Registry/);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
-  for (const name of ['tray-store.cjs', 'tray-helper.cjs', 'tray-helper/**']) {
+  for (const name of ['tray-store.cjs', 'tray-helper.cjs']) {
     assert.ok(pkg.build.files.includes(name), name);
   }
+  assert.deepEqual(pkg.build.files.filter(name => name.startsWith('tray-helper/')), ['tray-helper/tray-helper.exe'], '只带收纳盒程序');
   assert.ok(pkg.build.extraResources.some((entry) => entry.from === '../assets/art/desktop-tray' && entry.to === 'assets/art/desktop-tray'));
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'art', 'desktop-tray', 'tray-work.png')));
   const check = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'check.ps1'), 'utf8');
@@ -257,7 +261,7 @@ test('实机只读列出桌面图标', {
   const helper = createTrayHelper({
     exe: helperExe,
     cacheDir: dir,
-    spawn(exe, args, opts) {
+    spawn(exe, args) {
       const child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       child.stderr.setEncoding('utf8');
       child.stderr.on('data', (chunk) => { stderr += chunk; });

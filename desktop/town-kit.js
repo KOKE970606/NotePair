@@ -183,7 +183,9 @@ function desktopPullSource(button, { kind, fallback }) {
       api.drawerPull?.({ phase: 'cancel', kind });
       return;
     }
-    api.drawerPull?.({ phase: 'end', kind });
+    api.drawerPull?.({ phase: 'end', kind })?.then((result) => {
+      if (result?.reason === 'storage') announce('盒子还没放好，检查磁盘空间后再试。');
+    }).catch(() => announce('这次没能打开，稍后再试。'));
   };
   button.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;

@@ -1,7 +1,6 @@
 // M2 正式便利贴：本机可靠暂存、按贴串行提交、幂等重试、离线补传与账号隔离。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -18,12 +17,27 @@ function fakeServer() {
     current: 'alice',
     notes: new Map(), // `${user}:${noteId}` -> note
     assets: new Map(), // `${user}:${assetId}` -> 图片资源
+    stamps: new Map(),
     ops: new Map(), // `${user}:${opId}` -> response
     calls: [],
     failNext: null,
   };
   const key = (noteId) => `${server.current}:${noteId}`;
   const copy = (note) => JSON.parse(JSON.stringify(note));
+  server.day = date => {
+    const rows = store => [...store.values()].filter(row => row.user === server.current && row.workDate === date);
+    const notes = rows(server.notes), assets = rows(server.assets);
+    const plan = server.notes.get(key(`daily-plan-${date}`));
+    return copy({
+      date, today: server.today, ownerId: `u-${server.current}`,
+      notes: notes.filter(row => !row.deleted), assets: assets.filter(row => !row.deleted),
+      deletedDailyPlan: plan?.deleted ? plan : undefined,
+      deletions: {
+        notes: notes.filter(row => row.deleted).map(({ noteId, rowVersion }) => ({ noteId, rowVersion })),
+        assets: assets.filter(row => row.deleted).map(({ assetId, rowVersion }) => ({ assetId, rowVersion })),
+      },
+    });
+  };
 
   server.fetch = async (url, init = {}) => {
     const u = new URL(url);
@@ -49,12 +63,18 @@ function fakeServer() {
       return replied({ user: { id: `u-${server.current}`, name: server.current }, timezone: 'Asia/Singapore', today: server.today });
     }
     if (u.pathname === '/api/notes/day') {
-      const date = u.searchParams.get('date');
-      const notes = [...server.notes.values()].filter(
-        (n) => n.user === server.current && n.workDate === date && !n.deleted,
-      );
-      const plan = server.notes.get(key(`daily-plan-${date}`));
-      return replied({ date, today: server.today, notes: notes.map(copy), deletedDailyPlan: plan?.deleted ? copy(plan) : undefined });
+      return replied(await server.day(u.searchParams.get('date')));
+    }
+    if (u.pathname === '/api/notes/day-meta') {
+      const date = body.date || u.searchParams.get('date');
+      if ((body.expectedOwnerId || u.searchParams.get('expectedOwnerId')) !== `u-${server.current}`) return respond(401, {});
+      if (method === 'POST') {
+        const hit = replay();
+        if (hit) return hit;
+        server.stamps.set(key(date), { date, weather: body.weather, mood: body.mood });
+        server.ops.set(key(body.opId), server.stamps.get(key(date)));
+      }
+      return replied(server.stamps.get(key(date)) || { date, weather: '', mood: '' });
     }
     if (u.pathname === '/api/notes/history') return replied({ dates: [] });
 
@@ -87,6 +107,7 @@ function fakeServer() {
       if (hit) return hit;
       const asset = server.assets.get(key(body.assetId));
       if (!asset) return respond(404, { error: '没有这张独立图片' });
+      if (asset.deleted) return respond(409, { code: 'deleted', asset: copy(asset) });
       asset.placement = { ...(body.placement || body) };
       asset.rowVersion += 1;
       const payload = { ok: true, opId: body.opId, asset: copy(asset) };
@@ -202,61 +223,22 @@ function setup(t, over = {}) {
   // over.root 让“重开”测试复用同一本机分区；默认每次新临时目录。
   const root = over.root || fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-m2-'));
   const server = over.server || fakeServer();
-  const windows = [];
-  class Window extends EventEmitter {
-    constructor(options) {
-      super();
-      this.options = options;
-      this.visible = false;
-      this.destroyed = false;
-      this.webContents = new EventEmitter();
-      this.webContents.mainFrame = {};
-      this.webContents.sent = [];
-      this.webContents.id = windows.length + 1;
-      this.webContents.send = (channel, payload) => this.webContents.sent.push({ channel, payload });
-      this.webContents.setWindowOpenHandler = () => {};
-      this.webContents.isLoading = () => false;
-      windows.push(this);
-    }
-    loadFile() {}
-    isDestroyed() { return this.destroyed; }
-    show() { this.visible = true; }
-    hide() { this.visible = false; }
-    focus() {}
-    isVisible() { return this.visible; }
-    getBounds() { return { x: 100, y: 100, width: 1000, height: 720 }; }
-    destroy() { this.destroyed = true; this.emit('closed'); }
-  }
-  const ipc = new EventEmitter();
-  const handlers = new Map();
-  ipc.handle = (name, fn) => handlers.set(name, fn);
-  const area = { x: 0, y: 0, width: 1920, height: 1040 };
   let clock = over.clock || new Date('2026-11-09T02:00:00Z');
   const controller = createNotesDesktop({
-    BrowserWindow: Window,
-    ipcMain: ipc,
-    screen: { getPrimaryDisplay: () => ({ workArea: area }) },
     root,
     serverUrl: 'http://127.0.0.1:6820',
     fetchImpl: server.fetch,
-    openDiary: () => {},
     now: () => new Date(clock),
     timezone: 'Asia/Singapore',
-    dailyPlanning: over.dailyPlanning,
-    dailyPlanNote: over.dailyPlanNote,
   });
-  t.after(() => {
-    void controller.shutdown();
+  t.after(async () => {
+    await controller.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   });
   return {
     root,
     server,
-    windows,
     controller,
-    ipc,
-    handlers,
-    event: (win) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame }),
     advance: (value) => {
       clock = value;
     },
@@ -266,7 +248,7 @@ function setup(t, over = {}) {
 
 test('三贴各自保存、互不串内容；新建后即可写', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const a = await h.controller.add({ x: 50, y: 60 });
   const b = await h.controller.add({ x: 400, y: 60 });
@@ -290,9 +272,12 @@ test('三贴各自保存、互不串内容；新建后即可写', async (t) => {
 
 test('本机先暂存：断线时输入仍写入本机文件，恢复后自动补传', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const note = await h.controller.add();
+  // 先确认空贴已单独建好，避免首次编辑并入创建请求、只生成两版。
+  assert.ok(await h.controller._internals.settle());
+  assert.equal(h.server.note(note.noteId).contentRev, 1);
   h.controller.edit(note.noteId, '断网时写的字');
   await h.controller._internals.settle();
   assert.equal(h.server.note(note.noteId).body, '断网时写的字');
@@ -310,7 +295,7 @@ test('本机先暂存：断线时输入仍写入本机文件，恢复后自动�
 
   // 恢复连接后补传，主机内容跟上，且不丢第二次输入。
   h.server.online = true;
-  await h.controller.retryAll();
+  await h.controller.start();
   await h.controller._internals.settle();
   assert.equal(h.server.note(note.noteId).body, '断网时写的第二段');
   // 创建 1 版 + 两次正文修改 = 3 个修订。
@@ -400,7 +385,7 @@ test('同贴发送串行，上一版延迟回执不覆盖新版或阻塞另一�
 
 test('版本冲突不自动覆盖：本机稿保留并可显式选择', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const note = await h.controller.add();
   h.controller.edit(note.noteId, '本机的稿');
@@ -431,7 +416,7 @@ test('版本冲突不自动覆盖：本机稿保留并可显式选择', async (t
 
 test('删除与在途保存：迟到旧写不复活；撤销删除恢复同一贴', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const note = await h.controller.add();
   h.controller.edit(note.noteId, '删除前的正文');
@@ -455,9 +440,292 @@ test('删除与在途保存：迟到旧写不复活；撤销删除恢复同一�
   assert.equal(h.controller.snapshot().notes.length, 1);
 });
 
+async function savedPair(t) {
+  const h = setup(t);
+  const { controller, server } = h;
+  await controller.start();
+  const { noteId } = await controller.add({ body: '原文' });
+  const assetId = 'asset-sync-0001';
+  await controller.uploadImage({ assetId, name: 'test.png', mime: 'image/png', data: pngData() });
+  assert.equal(await controller._internals.settle(), true);
+  const note = server.notes.get(`alice:${noteId}`), asset = server.assets.get(`alice:${assetId}`);
+  for (const row of [note, asset]) { row.deleted = true; row.rowVersion++; }
+  return { ...h, note, asset, noteId, assetId };
+}
+
+test('远端删除只认同日同账号较新标记，离线重开仍隐藏，主机恢复后再次可见', async t => {
+  const { controller, root, server, note, asset, noteId, assetId } = await savedPair(t);
+  const { today, day } = server;
+  const snapshot = day(today);
+  for (const response of [
+    { date: today, notes: [], assets: [] }, // 旧主机
+    { ...snapshot, ownerId: 'u-bob' },
+    { ...snapshot, date: '2026-11-08' },
+    { ...snapshot, deletions: { notes: [{ noteId, rowVersion: 1 }], assets: [{ assetId, rowVersion: '9' }] } },
+  ]) {
+    server.day = () => response;
+    await controller.switchDate(today);
+    assert.equal(controller.snapshot().notes.length, 1);
+    assert.equal(controller.snapshot().assets.length, 1);
+  }
+  server.day = day;
+  await controller.switchDate(today);
+  assert.equal(controller.snapshot().notes.length, 0);
+  assert.equal(controller.snapshot().assets.length, 0);
+  assert.equal((await controller.shutdown()).pending, 0);
+  assert.equal((await controller.localStore.list('u-alice'))[0].desired.body, '原文');
+  assert.equal((await controller.localStore.readAssetBytes('u-alice', assetId)).toString('base64'), pngData());
+  server.online = false;
+  const again = setup(t, { root, server }).controller;
+  await again.start();
+  assert.equal(again.snapshot().notes.length + again.snapshot().assets.length, 0);
+  server.online = true;
+  for (const row of [note, asset]) { row.deleted = false; row.rowVersion++; }
+  note.body = '主机还原';
+  await again.start();
+  assert.equal(again.getNote(noteId).body, '主机还原');
+  assert.equal(again.snapshot().assets[0].assetId, assetId);
+});
+
+test('等删除标记时编辑、撤销、新建或收到较新的响应，旧响应都不能清掉本机记录', async t => {
+  const { controller, server, noteId, assetId } = await savedPair(t);
+  const { today, day } = server;
+  const first = Promise.withResolvers();
+  server.day = () => first.promise;
+  const loading = controller.switchDate(today);
+  controller.edit(noteId, '改了');
+  controller.edit(noteId, '原文');
+  await controller.saveAssetPatch(assetId, { x: 333 });
+  const newNote = await controller.add({ body: '后来新建' });
+  const deleted = day(today);
+  deleted.deletions.notes.push({ noteId: newNote.noteId, rowVersion: 99 });
+  first.resolve(deleted);
+  await loading;
+  assert.equal(controller.getNote(noteId).body, '原文');
+  assert.equal(controller.getNote(newNote.noteId).body, '后来新建');
+  assert.equal(controller.snapshot().assets[0].placement.x, 333);
+  const late = Promise.withResolvers();
+  server.day = () => late.promise;
+  const stale = controller.switchDate(today);
+  server.day = () => ({ date: today, notes: [] });
+  await controller.switchDate(today);
+  late.resolve(day(today));
+  await stale;
+  assert.ok(controller.getNote(noteId));
+});
+
+test('远端删除遇到离线稿和相纸改动，保留冲突，重启和换号不自动覆盖', async t => {
+  const { controller, root, server, noteId, assetId } = await savedPair(t);
+  server.online = false;
+  controller.edit(noteId, '离线稿');
+  await controller.saveAssetPatch(assetId, { x: 310 });
+  await controller._internals.settle(1);
+  server.online = true;
+  await controller.switchDate(server.today);
+  assert.equal(controller.getNote(noteId).body, '离线稿');
+  assert.equal(controller.snapshot().assets[0].placement.x, 310);
+  await controller._internals.settle();
+  assert.equal(controller.getNote(noteId).status, 'conflict');
+  assert.equal(controller.snapshot().assets[0].status, 'conflict');
+  await controller.shutdown();
+  const again = setup(t, { root, server }).controller;
+  await again.start();
+  assert.equal(again.getNote(noteId).status, 'conflict');
+  assert.equal(again.snapshot().assets[0].status, 'conflict');
+  server.current = 'bob';
+  await again.start();
+  assert.equal(again.snapshot().notes.length + again.snapshot().assets.length, 0);
+});
+
+test('图章离线改动按天保留，退出重开后换号不串，原账号联网后自动补齐', async t => {
+  const { root, controller, server } = setup(t);
+  const { today } = server, yesterday = '2026-11-08';
+  await controller.start();
+  server.online = false;
+  await controller.dayMeta(today, { weather: 'sun', mood: 'good' });
+  await controller.dayMeta(yesterday, { weather: 'rain', mood: 'low' });
+  await controller.dayMeta(today, { weather: '', mood: 'great' });
+  assert.deepEqual(await controller.shutdown(), { ok: true, pending: 2, unsaved: [] });
+  const again = setup(t, { root, server }).controller;
+  await again.start();
+  assert.deepEqual(await again.dayMeta(today), { date: today, weather: '', mood: 'great', pending: true });
+  assert.equal((await again.dayMeta(yesterday)).weather, 'rain');
+  server.current = 'bob';
+  server.online = true;
+  await again.start();
+  assert.equal((await again.dayMeta(today)).mood, '');
+  assert.equal(await again.dayMeta(today, { accountName: 'alice', weather: 'wind' }), null);
+  assert.equal(server.stamps.size, 0);
+  assert.equal((await again.shutdown()).pending, 0);
+  server.current = 'alice';
+  const restored = setup(t, { root, server }).controller;
+  await restored.start();
+  await restored._internals.settle();
+  assert.deepEqual(server.stamps.get(`alice:${today}`), { date: today, weather: '', mood: 'great' });
+  assert.equal(server.stamps.get(`alice:${yesterday}`).weather, 'rain');
+  assert.equal((await restored.localStore.readDayMeta('u-alice')).size, 0);
+  assert.equal((await restored.shutdown()).pending, 0);
+});
+
+test('图章先等本机写入再放行退出，写失败不报成功也不覆盖上一次选择', async t => {
+  const { root, controller, server } = setup(t);
+  await controller.start();
+  server.online = false;
+  const store = controller.localStore, write = store.writeDayMeta.bind(store);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  store.writeDayMeta = async (...args) => {
+    started.resolve();
+    await release.promise;
+    return write(...args);
+  };
+  const saving = controller.dayMeta(server.today, { weather: 'rain', mood: 'good' });
+  await started.promise;
+  let closed = false;
+  const closing = controller.shutdown().then(result => { closed = true; return result; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  release.resolve();
+  assert.ok(await saving);
+  assert.equal((await closing).pending, 1);
+  const again = setup(t, { root, server }).controller;
+  await again.start();
+  again.localStore.writeDayMeta = async () => { throw new Error('模拟磁盘不可写'); };
+  assert.equal(await again.dayMeta(server.today, { weather: 'wind' }), null);
+  assert.equal((await again.dayMeta(server.today)).weather, 'rain');
+  assert.equal((await store.readDayMeta('u-alice')).get(server.today).mood, 'good');
+});
+
+test('图章在途时连续改章，旧回执不能抹掉新选择，收起不等网络', async t => {
+  const server = fakeServer(), request = server.fetch;
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  let sending = 0;
+  server.fetch = async (url, init) => {
+    const result = await request(url, init);
+    if (init.method === 'POST' && url.endsWith('/day-meta') && ++sending === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    return result;
+  };
+  const { controller } = setup(t, { server });
+  await controller.start();
+  await controller.dayMeta(server.today, { weather: 'sun' });
+  await started.promise;
+  try {
+    await Promise.all([
+      controller.dayMeta(server.today, { weather: 'rain' }),
+      controller.dayMeta(server.today, { weather: 'wind', mood: 'great' }),
+    ]);
+    assert.equal(sending, 1);
+    assert.equal((await controller.dayMeta(server.today)).weather, 'wind');
+    assert.equal((await controller.flush()).pending, 1);
+  } finally { release.resolve(); }
+  await controller._internals.settle();
+  assert.equal(sending, 2);
+  assert.equal(server.stamps.get(`alice:${server.today}`).weather, 'wind');
+  assert.equal((await controller.localStore.readDayMeta('u-alice')).size, 0);
+});
+
+test('图章回执丢失后重启沿用原操作编号，不用旧选择覆盖另一台电脑的更新', async t => {
+  const server = fakeServer(), request = server.fetch;
+  const sent = Promise.withResolvers();
+  let lost = true;
+  server.fetch = async (url, init) => {
+    const res = await request(url, init);
+    if (lost && init.method === 'POST' && url.endsWith('/day-meta')) {
+      lost = false;
+      sent.resolve();
+      throw new Error('回执丢失');
+    }
+    return res;
+  };
+  const { controller, root } = setup(t, { server });
+  await controller.start();
+  await controller.dayMeta(server.today, { weather: 'sun' });
+  await sent.promise;
+  assert.equal((await controller.shutdown()).pending, 1);
+  server.stamps.set(`alice:${server.today}`, { date: server.today, weather: 'snow', mood: 'okay' });
+  const again = setup(t, { server, root }).controller;
+  await again.start();
+  await again._internals.settle();
+  const ops = server.calls.filter(call => call.path.endsWith('/day-meta') && call.method === 'POST');
+  assert.equal(ops.length, 2);
+  assert.ok(ops[0].body.opId);
+  assert.equal(ops[0].body.opId, ops[1].body.opId);
+  assert.equal((await again.dayMeta(server.today)).weather, 'snow');
+  assert.equal((await again.flush()).pending, 0);
+});
+
+test('图章分区不符时不读取、不补传，也不用新选择覆盖异常原稿', async t => {
+  const { controller, server } = setup(t);
+  const file = controller.localStore.dayMetaFile('u-alice');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const raw = JSON.stringify({ v: 1, ownerId: 'u-bob', entries: [{ date: server.today, weather: 'rain', mood: '', opId: 'stamp-other' }] });
+  fs.writeFileSync(file, raw);
+  await controller.start();
+  assert.equal(await controller.dayMeta(server.today), null);
+  assert.equal(await controller.dayMeta(server.today, { weather: 'wind' }), null);
+  assert.equal(fs.readFileSync(file, 'utf8'), raw);
+  assert.equal(server.stamps.size, 0);
+});
+
+test('图章界面同日换号后重新读取，旧账号和旧选择的迟到回执不回滚当前选择', async () => {
+  const options = [], notices = [];
+  const button = {
+    classList: { toggle() {} }, setAttribute() {}, addEventListener() {},
+    getBoundingClientRect: () => ({ left: 0, bottom: 0 }),
+  };
+  const picker = { style: {}, dataset: {}, hidden: true, append: item => options.push(item), set innerHTML(_) { options.length = 0; } };
+  const state = { accountName: 'alice', editable: true };
+  const oldRead = Promise.withResolvers(), oldWrite = Promise.withResolvers();
+  const context = {
+    state, innerWidth: 1024, isHistory: () => false, announce: message => notices.push(message),
+    document: {
+      getElementById: id => id === 'stampPicker' ? picker : button,
+      createElement: () => ({ setAttribute() {} }), addEventListener() {},
+    },
+    api: { dayMeta: async (date, patch) => {
+      if (patch) return patch.weather === 'sun' ? oldWrite.promise : patch;
+      return state.accountName === 'alice' ? oldRead.promise : { date, weather: 'cloud' };
+    } },
+  };
+  const source = fs.readFileSync(path.join(__dirname, 'town-stamps.js'), 'utf8');
+  const ui = require('node:vm').runInNewContext(source + '\n({ loadDayMeta, openStampPicker, current: () => dayMeta })', context);
+  const date = '2026-11-09';
+  const late = ui.loadDayMeta(date);
+  state.accountName = 'bob';
+  await ui.loadDayMeta(date);
+  oldRead.resolve({ date, weather: 'snow' });
+  await late;
+  assert.equal(ui.current().weather, 'cloud');
+  ui.openStampPicker('weather', button);
+  const saving = options[0].onclick();
+  ui.openStampPicker('weather', button);
+  await options[2].onclick();
+  oldWrite.resolve(null);
+  await saving;
+  assert.equal(ui.current().weather, 'rain');
+  assert.equal(notices.length, 0);
+});
+
+test('主动退出账号清空当前视图，重新登录仍能读回原稿', async (t) => {
+  const { controller } = setup(t);
+  await controller.start();
+  const note = await controller.add({ body: '我的稿' });
+  assert.ok(await controller._internals.settle());
+  await controller.localStore.forgetIdentity();
+  controller.clearIdentity();
+  const state = controller.snapshot();
+  assert.equal(state.user, null);
+  assert.equal(state.needsLogin, true);
+  assert.deepEqual(state.notes, []);
+  await controller.start();
+  assert.equal(controller.getNote(note.noteId).body, '我的稿');
+});
+
 test('换账号：A 的队列在 B 登录时不显示也不发送，A 重登后仍可恢复', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const a = await h.controller.add();
   h.controller.edit(a.noteId, 'A 的私密稿');
@@ -469,7 +737,7 @@ test('换账号：A 的队列在 B 登录时不显示也不发送，A 重登后�
   h.server.current = 'bob';
   const callMark = h.server.calls.length;
   await h.controller._internals.settle();
-  await h.controller.retryAll();
+  await h.controller.start();
   const bobState = h.controller.snapshot();
   assert.equal(bobState.user.name, 'bob');
   assert.equal(bobState.notes.length, 0);
@@ -481,7 +749,7 @@ test('换账号：A 的队列在 B 登录时不显示也不发送，A 重登后�
 
   // A 重登：原稿还在本机分区并补传。
   h.server.current = 'alice';
-  await h.controller.retryAll();
+  await h.controller.start();
   await h.controller._internals.settle();
   assert.equal(h.server.note(a.noteId).body, 'A 的私密稿');
   const aliceState = h.controller.snapshot();
@@ -492,14 +760,14 @@ test('换账号：A 的队列在 B 登录时不显示也不发送，A 重登后�
 test('401 停止补传并保留本机稿；未登录不建贴', async (t) => {
   const h = setup(t);
   h.server.current = null;
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const state = h.controller.snapshot();
   assert.equal(state.needsLogin, true);
   assert.equal(await h.controller.add(), null);
 
   h.server.current = 'alice';
-  await h.controller.retryAll();
+  await h.controller.start();
   await h.controller._internals.settle();
   const note = await h.controller.add();
   h.controller.edit(note.noteId, '会话失效前写的');
@@ -523,7 +791,7 @@ test('401 停止补传并保留本机稿；未登录不建贴', async (t) => {
 
   // 同一账号重新认证后，原稿继续补传。
   h.server.current = 'alice';
-  await h.controller.retryAll();
+  await h.controller.start();
   await h.controller._internals.settle();
   assert.equal(h.controller.snapshot().needsLogin, false);
   assert.equal(h.server.note(note.noteId).body, '会话失效后继续写');
@@ -531,7 +799,7 @@ test('401 停止补传并保留本机稿；未登录不建贴', async (t) => {
 
 test('跨日：今天空白、昨天留在历史；离线跨日仍归昨天', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const note = await h.controller.add();
   h.controller.edit(note.noteId, '昨天写的');
@@ -541,7 +809,7 @@ test('跨日：今天空白、昨天留在历史；离线跨日仍归昨天', as
   h.server.online = false;
   h.server.today = '2026-11-10';
   h.advance(new Date('2026-11-09T16:30:00Z')); // Asia/Singapore 已经是 11-10 00:30
-  await h.controller.retryAll();
+  await h.controller.start();
   const after = h.controller.snapshot();
   assert.equal(after.today, '2026-11-10');
   assert.equal(after.viewDate, '2026-11-10');
@@ -550,7 +818,7 @@ test('跨日：今天空白、昨天留在历史；离线跨日仍归昨天', as
 
   // 回看昨天：原稿仍在，只读。
   h.server.online = true;
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller.switchDate('2026-11-09');
   const history = h.controller.snapshot();
   assert.equal(history.readOnly, true);
@@ -566,20 +834,19 @@ test('跨日：今天空白、昨天留在历史；离线跨日仍归昨天', as
   assert.equal(h.server.note(note.noteId).workDate, '2026-11-09');
 });
 
-test('空的一天不再自动摆规划贴（用户 11-26）：dailyPlanNote 关掉时今天什么都不建', async (t) => {
-  const h = setup(t, { dailyPlanning: true, dailyPlanNote: false });
-  await h.controller.start();
+test('并发启动也不会给空白日补建规划贴', async (t) => {
+  const h = setup(t);
+  await Promise.all([h.controller.start(), h.controller.start()]);
   await h.controller._internals.settle();
   assert.deepEqual(h.controller.snapshot().notes.map(note => note.noteId).filter(id => id.startsWith('daily-plan-')), []);
   assert.ok(![...h.server.notes.keys()].some(key => String(key).includes('daily-plan-')), '主机上也没有');
 });
 
-test('小镇日界：离线保留昨日原稿，今日规划同一账号每天只生成一次', async (t) => {
-  const h = setup(t, { dailyPlanning: true });
+test('离线跨日先等输入法结束，保留昨日原稿，新贴重开后继续补传', async (t) => {
+  const h = setup(t);
   await Promise.all([h.controller.start(), h.controller.start()]);
   await h.controller._internals.settle();
-  const yesterday = h.controller.snapshot().notes[0];
-  assert.equal(yesterday.noteId, 'daily-plan-2026-11-09');
+  const yesterday = await h.controller.add();
   h.controller.edit(yesterday.noteId, '昨天的亲笔规划');
   await h.controller._internals.settle();
 
@@ -592,24 +859,24 @@ test('小镇日界：离线保留昨日原稿，今日规划同一账号每天�
   h.controller.holdDay('ime', false);
   await Promise.all([h.controller.start(), h.controller.start()]);
   const today = h.controller.snapshot();
-  assert.deepEqual(today.notes.map(note => [note.noteId, note.body]), [['daily-plan-2026-11-10', '']]);
+  assert.deepEqual(today.notes, []);
   assert.equal(today.history[0].date, yesterday.workDate);
-  h.controller.edit(today.notes[0].noteId, '今天离线写的规划');
+  const added = await h.controller.add({ body: '今天离线写的规划' });
   assert.ok((await h.controller.shutdown()).ok);
 
-  const restarted = setup(t, { dailyPlanning: true, root: h.root, server: h.server, clock: new Date('2026-11-09T17:00:00Z') });
+  const restarted = setup(t, { root: h.root, server: h.server, clock: new Date('2026-11-09T17:00:00Z') });
   await restarted.controller.start();
   assert.deepEqual(restarted.controller.snapshot().notes.map(note => note.body), ['今天离线写的规划']);
   h.server.online = true;
   await restarted.controller.start();
   assert.ok(await restarted.controller._internals.settle());
-  assert.equal(h.server.note('daily-plan-2026-11-10').body, '今天离线写的规划');
+  assert.equal(h.server.note(added.noteId).body, '今天离线写的规划');
   await restarted.controller.switchDate(yesterday.workDate);
   assert.equal(restarted.controller.snapshot().notes[0].body, '昨天的亲笔规划');
 });
 
 test('喝水一排：用过之后，新的一天在老位置摆回空的一排；撕掉今天那排，之后不再摆回', async (t) => {
-  const h = setup(t, { dailyPlanning: true });
+  const h = setup(t);
   await h.controller.start();
   await h.controller._internals.settle();
   assert.ok(!h.controller.snapshot().notes.some(note => note.placement.color === WATER_COLOR), '没用过的人看不到');
@@ -711,42 +978,50 @@ test('统计纸藏起来的饮品：每个账号记在本机，重开还在；�
   assert.equal(tools['u-alice'].hiddenDrinks, undefined, '清空后不留空字段');
 });
 
-test('规划贴并发重开不覆盖另一端，删除后在新设备上也不补建', async (t) => {
-  const first = setup(t, { dailyPlanning: true });
-  await first.controller.start();
-  await first.controller._internals.settle();
-  const id = 'daily-plan-2026-11-09';
-  first.controller.edit(id, '另一端已填写');
-  await first.controller._internals.settle();
-  const second = setup(t, { dailyPlanning: true, server: first.server });
+// 模拟旧版设备已有的规划贴，新版只读写已有内容，不主动新建。
+async function seedOldPlan(server, body) {
+  const noteId = `daily-plan-${server.today}`;
+  const response = await server.fetch('http://host.test/api/notes/create', {
+    method: 'POST', body: JSON.stringify({ noteId, opId: 'old-plan', workDate: server.today, body, placement: cleanPlacement({}) }),
+  });
+  assert.equal(response.status, 200);
+  return noteId;
+}
+
+test('能读旧版的规划贴，删除后新设备不补建', async (t) => {
+  const server = fakeServer();
+  const id = await seedOldPlan(server, '另一端已填写');
+  const second = setup(t, { server });
   await second.controller.start();
   assert.equal(second.controller.snapshot().notes[0].body, '另一端已填写');
   second.controller.setDeleted(id, true);
   await second.controller._internals.settle();
-  const third = setup(t, { dailyPlanning: true, server: first.server });
+  const third = setup(t, { server });
   await third.controller.start();
   assert.equal(third.controller.snapshot().notes.length, 0);
-  assert.equal(first.server.note(id).deleted, true);
+  assert.equal(server.note(id).deleted, true);
 });
 
 test('离线规划补传遇到另一端先填写，保留本机稿和主机稿', async (t) => {
   const host = setup(t);
   await host.controller.start();
   await host.controller._internals.settle();
+  const id = `daily-plan-${host.server.today}`;
+  const blank = { body: '', formatVersion: 1, placement: cleanPlacement({}), deleted: false };
+  // 直接写入旧版本尚未成功创建的离线稿，走正式的分区恢复路径。
+  await host.controller.localStore.write('u-alice', {
+    ownerId: 'u-alice', workDate: host.server.today, noteId: id, created: false,
+    synced: { ...blank, contentRev: 0, rowVersion: 0 }, desired: { ...blank, body: '本机离线填写' },
+  });
   await host.controller.shutdown();
   host.server.online = false;
-  const offline = setup(t, { root: host.root, server: host.server, dailyPlanning: true });
+  const offline = setup(t, { root: host.root, server: host.server });
   await offline.controller.start();
-  const id = 'daily-plan-2026-11-09';
-  offline.controller.edit(id, '本机离线填写');
   // 先让离线这台真的在断线时试发一次，再恢复联网。
   await offline.controller._internals.settle(1);
 
   host.server.online = true;
-  const online = setup(t, { server: host.server, dailyPlanning: true });
-  await online.controller.start();
-  online.controller.edit(id, '另一台先提交');
-  await online.controller._internals.settle();
+  await seedOldPlan(host.server, '另一台先提交');
   await offline.controller.start();
   assert.equal(host.server.note(id).body, '另一台先提交');
   await offline.controller._internals.settle();
@@ -757,18 +1032,18 @@ test('离线规划补传遇到另一端先填写，保留本机稿和主机稿',
 
 test('正常收起前等待本机落盘；本机写失败时不报假成功', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const note = await h.controller.add();
   h.controller.edit(note.noteId, '要落盘的字');
 
-  const result = await h.controller.show(false);
+  const result = await h.controller.flush();
   assert.equal(result.ok, true);
   const onDisk = JSON.parse(fs.readFileSync(path.join(h.localDir(), `${note.noteId}.json`), 'utf8'));
   assert.equal(onDisk.desired.body, '要落盘的字');
 
   // 让本机目录不可写：状态必须显示“未保存”，不能假装成功。
-  await h.controller.show(true);
+  await h.controller.start();
   h.controller.edit(note.noteId, '写不进去的字');
   const dir = h.localDir();
   const target = path.join(dir, `${note.noteId}.json`);
@@ -780,7 +1055,7 @@ test('正常收起前等待本机落盘；本机写失败时不报假成功', as
   const row = state.notes.find((n) => n.noteId === note.noteId);
   assert.equal(row.status, 'unsaved');
   assert.match(state.error, /本机暂存失败/);
-  const hidden = await h.controller.show(false);
+  const hidden = await h.controller.flush();
   assert.equal(hidden.ok, false, '本机没写成功时不能放行收起');
 });
 
@@ -789,7 +1064,7 @@ test('正式与样例隔离：不读写 M1 文件', async (t) => {
   const m1 = path.join(h.root, 'sticky-m1.json');
   fs.writeFileSync(m1, JSON.stringify({ version: 1, items: [{ id: 'old-1', html: 'M1 旧内容' }] }), 'utf8');
   const before = fs.readFileSync(m1, 'utf8');
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const note = await h.controller.add();
   h.controller.edit(note.noteId, '正式内容');
@@ -827,52 +1102,10 @@ test('日界与摆放清洗：时区取自然日，越界值被夹住', () => {
 });
 
 test('旧主机没有便利贴接口：明确提示，不静默降级为样例，也不假装已保存', async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-m2-old-'));
-  const windows = [];
-  class Window extends require('node:events').EventEmitter {
-    constructor(options) {
-      super();
-      this.visible = false;
-      this.webContents = new (require('node:events').EventEmitter)();
-      this.webContents.mainFrame = {};
-      this.webContents.send = () => {};
-      this.webContents.setWindowOpenHandler = () => {};
-      windows.push(this);
-    }
-    loadFile() {}
-    isDestroyed() { return !!this.destroyed; }
-    show() { this.visible = true; }
-    hide() { this.visible = false; }
-    focus() {}
-    isVisible() { return this.visible; }
-    destroy() { this.destroyed = true; this.emit('closed'); }
-  }
-  const ipc = new (require('node:events').EventEmitter)();
-  ipc.handle = () => {};
-  // 旧主机：/api/notes/* 一律 404，也不能读用户。
-  const fetchImpl = async (url) => {
-    const path = new URL(url).pathname;
-    if (path === '/api/auth/status') {
-      return { status: 200, json: async () => ({ user: { id: 'u-old', name: 'old' }, hasUsers: true }) };
-    }
-    return { status: 404, json: async () => ({ error: 'not found' }) };
-  };
-  const controller = createNotesDesktop({
-    BrowserWindow: Window,
-    ipcMain: ipc,
-    screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1200, height: 800 } }) },
-    root,
-    serverUrl: 'http://127.0.0.1:1',
-    fetchImpl,
-    openDiary: () => {},
-    now: () => new Date('2026-11-09T02:00:00Z'),
-  });
-  t.after(() => {
-    void controller.shutdown();
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  await controller.show(true);
-  await new Promise((r) => setTimeout(r, 200));
+  const server = fakeServer();
+  server.fetch = async () => ({ status: 404, json: async () => ({ error: 'not found' }) });
+  const { controller, root } = setup(t, { server });
+  await controller.start();
   const state = controller.snapshot();
   assert.equal(state.needsLogin, false);
   assert.equal(state.editable, false);
@@ -884,13 +1117,13 @@ test('旧主机没有便利贴接口：明确提示，不静默降级为样例�
 
 test('断线重开：按上次确认过的账号接回本机稿，不发送、不归给别的账号', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const note = await h.controller.add();
   h.controller.edit(note.noteId, '已经保存到主机的第一版');
   await h.controller._internals.settle();
   // 服务已确认过身份，本机记下 last-identity。
-  const identityFile = path.join(h.root, 'sticky-m2', require('./notes-local.cjs').hostKeyOf('http://127.0.0.1:6820'), 'last-identity.json');
+  const identityFile = path.join(h.root, 'sticky-m2', hostKeyOf('http://127.0.0.1:6820'), 'last-identity.json');
   assert.ok(fs.existsSync(identityFile), '服务确认身份后应记下本机身份');
 
   // 断线后再写：只有本机稿，服务没有这一版。
@@ -902,41 +1135,8 @@ test('断线重开：按上次确认过的账号接回本机稿，不发送、�
   assert.equal(localOnly.desired.body, '断线后写下的，只在本地');
 
   // 模拟“进程被杀后重开”：新实例、同一 root，但主机仍不可达。
-  const windows = [];
-  class Window extends (require('node:events').EventEmitter) {
-    constructor() {
-      super();
-      this.visible = false;
-      this.webContents = new (require('node:events').EventEmitter)();
-      this.webContents.mainFrame = {};
-      this.webContents.send = () => {};
-      this.webContents.setWindowOpenHandler = () => {};
-      windows.push(this);
-    }
-    loadFile() {}
-    isDestroyed() { return !!this.destroyed; }
-    show() { this.visible = true; }
-    hide() { this.visible = false; }
-    focus() {}
-    isVisible() { return this.visible; }
-    destroy() { this.destroyed = true; this.emit('closed'); }
-  }
-  const ipc = new (require('node:events').EventEmitter)();
-  ipc.handle = () => {};
-  const second = createNotesDesktop({
-    BrowserWindow: Window,
-    ipcMain: ipc,
-    screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1200, height: 800 } }) },
-    root: h.root,
-    serverUrl: 'http://127.0.0.1:6820',
-    fetchImpl: h.server.fetch,
-    openDiary: () => {},
-    now: () => new Date('2026-11-09T02:00:00Z'),
-    timezone: 'Asia/Singapore',
-  });
-  t.after(() => void second.shutdown());
-  await second.show(true);
-  await new Promise((r) => setTimeout(r, 300));
+  const { controller: second } = setup(t, { root: h.root, server: h.server });
+  await second.start();
   const state = second.snapshot();
   assert.equal(state.user?.id, 'u-alice', '应按上次确认的账号接回');
   assert.equal(state.notes.length, 1);
@@ -945,7 +1145,7 @@ test('断线重开：按上次确认过的账号接回本机稿，不发送、�
 
   // 恢复连接后自动补传，且不重复建贴。
   h.server.online = true;
-  await second.retryAll();
+  await second.start();
   await second._internals.settle();
   assert.equal(h.server.count(), 1);
   assert.equal(h.server.note(note.noteId).body, '断线后写下的，只在本地');
@@ -953,7 +1153,7 @@ test('断线重开：按上次确认过的账号接回本机稿，不发送、�
 
 test('旧日补传：昨天没提交成功的创建/修改，跨日后仍归昨天，且不阻塞今天', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
 
   // 断线状态下新建并写入：创建请求根本没发出去。
@@ -976,7 +1176,7 @@ test('旧日补传：昨天没提交成功的创建/修改，跨日后仍归昨�
   await h.controller._internals.settle();
 
   // 昨天的队列仍在，补传后仍归昨天，不变成今天的新贴。
-  await h.controller.retryAll();
+  await h.controller.start();
   await h.controller._internals.settle();
   const yRow = h.server.notes.get(`alice:${note.noteId}`);
   assert.equal(yRow.workDate, '2026-11-09', '补传不能改归属');
@@ -998,7 +1198,7 @@ test('旧日补传：昨天没提交成功的创建/修改，跨日后仍归昨�
 
 test('退出流程：flush 等到本机写完成才返回，本机写失败时 ok=false', async (t) => {
   const h = setup(t);
-  await h.controller.show(true);
+  await h.controller.start();
   await h.controller._internals.settle();
   const note = await h.controller.add();
   h.controller.edit(note.noteId, '退出前最后一段');
@@ -1072,7 +1272,7 @@ test('2B 断线重开：新实例从本机分区恢复图片，恢复上线后�
 
   // 恢复上线后自动补传，且沿用本机 opId。
   second.server.online = true;
-  await second.controller.retryAll();
+  await second.controller.start();
   await second.controller._internals.settle();
   assert.ok(second.server.assets.size >= 1, '恢复上线后应补传到主机');
   const sent = second.server.calls.filter((c) => c.path === '/api/notes/asset/create').map((c) => c.body.opId);
@@ -1080,13 +1280,11 @@ test('2B 断线重开：新实例从本机分区恢复图片，恢复上线后�
 });
 
 test('2B 幂等补传：回执丢失后重试同一 opId，不产生重复资源', async (t) => {
-  const h = setup(t);
-  await h.controller.start();
-  await h.controller._internals.settle();
+  const server = fakeServer();
   // 服务端写入成功，但第一次回执在返回途中丢失。
-  const original = h.server.fetch;
+  const original = server.fetch;
   let dropped = false;
-  h.server.fetch = async (url, init) => {
+  server.fetch = async (url, init) => {
     const response = await original(url, init);
     if (!dropped && new URL(url).pathname === '/api/notes/asset/create') {
       dropped = true;
@@ -1094,21 +1292,24 @@ test('2B 幂等补传：回执丢失后重试同一 opId，不产生重复资源
     }
     return response;
   };
+  const h = setup(t, { server });
+  await h.controller.start();
   const staged = await h.controller.uploadImage({
     assetId: 'asset-idem-0001', noteId: null, workDate: h.server.today,
     name: 'idem.png', mime: 'image/png', data: pngData(), placement: { x: 5, y: 6, width: 160, height: 200 },
   });
   assert.equal(staged.ok, true);
-  await h.controller._internals.settle();
-  const debug = h.controller._internals.assetDebug();
-  // 重试完成后：服务端只有一份资源，本机记录了同一个 opId。
-  assert.equal(h.server.assets.size, 1, '同一 assetId 只能有一份资源');
-  assert.equal(debug.records[0].uploaded, true, '回执丢失后必须能补传成功');
-  assert.equal(debug.records[0].id, 'asset-idem-0001');
+  assert.ok(await h.controller._internals.settle());
+  assert.ok(dropped, '应真实模拟过一次回执丢失');
+  const ids = server.calls.filter(call => call.path === '/api/notes/asset/create').map(call => call.body.opId);
+  assert.ok(ids.length >= 2, '丢失回执后必须重试');
+  assert.equal(server.assets.size, 1, '同一 assetId 只能有一份资源');
+  assert.equal(h.controller.snapshot().assets.find(asset => asset.assetId === 'asset-idem-0001').status, 'saved');
   // 读取本机恢复稿，确认 opId 自始至终没变（重开也能用同一次操作）。
   const metaDir = path.join(h.root, 'sticky-m2', hostKeyOf('http://127.0.0.1:6820'), 'u-alice', 'assets', 'meta');
   const meta = JSON.parse(fs.readFileSync(path.join(metaDir, 'asset-idem-0001.json'), 'utf8'));
   assert.ok(meta.opId, 'opId 必须落本机');
+  assert.deepEqual([...new Set(ids)], [meta.opId], '每次发送都沿用落盘的 opId');
   assert.equal(meta.uploaded, true, '补传成功后本机状态要更新');
 });
 

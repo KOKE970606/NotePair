@@ -352,11 +352,6 @@ body[data-looseleaf] .draft p[data-pri="1"][data-check="2"] .marker--check::befo
   background-color: color-mix(in srgb, var(--ll-sticky-yellow), var(--ll-hi-deep) 20%);
 }
 
-[data-looseleaf="town"] {
-  --paper-color: var(--ll-paper);
-  --ink-color: var(--ll-ink-soft);
-}
-
 [data-looseleaf="town"] #stage {
   background-color: var(--ll-paper);
   background-image: var(--ll-paper-grain);
@@ -398,11 +393,6 @@ body[data-looseleaf] .draft p[data-pri="1"][data-check="2"] .marker--check::befo
 body[data-looseleaf="admin"] {
   --paper: var(--ll-paper);
   --ink: var(--ll-ink);
-  --muted: var(--ll-ink-soft);
-  --line: var(--ll-soft-edge);
-  --accent: var(--ll-marker);
-  --bad: var(--ll-red);
-  --good: var(--ll-green);
   background-color: var(--ll-desk);
   background-image: var(--ll-paper-grain);
 }
@@ -515,7 +505,7 @@ body[data-looseleaf="admin"] {
 /* 空行也要有一整行的高度，否则放不进光标、写不了字。 */
 [data-looseleaf="board"] .note.is-tape .draft p { margin: 0; min-height: 46px; }
 [data-looseleaf="board"] .note.is-tape .draft p ~ p,
-[data-looseleaf="board"] .note.is-tape :is(.resize, .away, .note-photos) { display: none; }
+[data-looseleaf="board"] .note.is-tape :is(.resize, .away) { display: none; }
 [data-looseleaf="board"] .note.is-tape .grip { height: 9px; }
 [data-looseleaf="board"] .note.is-tape.is-selected { outline: none; filter: drop-shadow(0 3px 4px rgb(var(--ll-shade) / .3)); }
 

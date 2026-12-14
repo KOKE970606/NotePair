@@ -303,7 +303,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   }
 
   /** 全屏手绘特效（啵环、四星芒）。不被任何盒子边缘裁切。 */
-  function burst({ kind, x, y, artBaseUrl = '', boxWidth = 250, boxHeight = 204 }) {
+  function burst({ kind, x, y, artBaseUrl = '' }) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const id = ++burstSerial;
     const point = { x, y };
@@ -314,7 +314,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     burstPoints.set(id, { point, timer });
     wake();
     const pt = local(point);
-    send('fx:burst', { kind, x: pt.x, y: pt.y, artBaseUrl, boxWidth, boxHeight });
+    send('fx:burst', { kind, x: pt.x, y: pt.y, artBaseUrl });
   }
 
   function destroy() {

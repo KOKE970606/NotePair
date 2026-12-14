@@ -10,12 +10,11 @@ const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs')
 const dailyPlanId = date => `daily-plan-${date}`;
 // 用过喝水一排的人，新的一天在老位置摆回一排；编号按日期定死，两台电脑不会各摆一排。
 const dailyWaterId = date => `water-${date}`;
-// 每天的起始贴：一张空白的普通便利贴，没有标题。昨天有线头时，由服务端在它还没被动过时写进几行普通文字。
+// 只用于识别旧版尚未补传的空白规划贴，避免它覆盖另一台设备已写的正文。
 const DAILY_PLAN_BODY = '';
 /** 统计纸上的四种饮品。 */
 const SHEET_DRINKS = ['water', 'coffee', 'milk', 'tea'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const FORMAT_VERSION = 1;
 const LIMITS = { x: [0, 20_000], y: [0, 20_000], width: [220, 760], height: [180, 940], z: [0, 100_000] };
 const DEFAULT_ZONE = 'Asia/Singapore';
 // 没登录时的提示；登录成功后要清掉，不能留到登录以后。
@@ -156,7 +155,7 @@ function hydrate(raw) {
           baseRow: Number(op.baseRow) || 0,
         }
       : null,
-    conflict: null,
+    conflict: raw.conflict && typeof raw.conflict === 'object' ? raw.conflict : null,
     persistFailed: false,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
   };
@@ -200,10 +199,6 @@ function createNotesDesktop({
   fetchImpl,
   now = () => new Date(),
   timezone = DEFAULT_ZONE,
-  dailyPlanning = false,
-  // 每天自动摆一张空的规划贴。用户 11-26：用不上、还有点压力，桌面程序关掉（传 false）；空的一天改成页角趴着一只熊。
-  // 喝水一排照旧（用过之后，新的一天在老位置摆回空的一排）。
-  dailyPlanNote = true,
 }) {
   const local = new LocalNoteStore(root, serverUrl);
   /** 知识库：主机说已经寄到的星的编号（看过的日子攒起来）。 */
@@ -248,8 +243,9 @@ function createNotesDesktop({
     const saved = tools[owner]?.hiddenDrinks;
     return Array.isArray(saved) ? saved.filter(key => SHEET_DRINKS.includes(key)) : [];
   }
-  async function ensureWater(date) {
-    const home = (await readTools())[user?.id]?.water;
+  async function ensureWater(date, owner) {
+    const home = (await readTools())[owner]?.water;
+    if (stopped || user?.id !== owner || needsLogin || today !== date) return;
     if (!home || records.has(dailyWaterId(date))) return;
     const already = [...records.values()].some(r => r.workDate === date && r.desired.placement.color === WATER_COLOR);
     if (already) return;
@@ -266,18 +262,20 @@ function createNotesDesktop({
   let lastSyncAt = '';
   let stopped = false;
   /** 每次显示/收起递增；晚到的收起不能把之后重新打开的窗口再藏一次。 */
-  let visibilityToken = 0;
   /** 上一次服务交互是否已确认过“会话身份没变”。断线/失败后先复核再补传，避免把 A 的稿发进 B 的会话。 */
   let identityChecked = false;
   let identityFlight = null;
   const records = new Map();
   const historyDays = new Map();
   const writes = new Set();
+  let dayQueue = null;
+  let dayWrite = Promise.resolve();
+  let dayRetry;
   const timers = new Map();
   const inFlight = new Map();
   const composing = new Set();
-  /** 画板上的独立正式图片（note_id IS NULL），按 assetId 缓存服务摆放。 */
-  const assets = new Map();
+  /** 同一天的请求只采纳最后一轮；切账号、退出时使旧响应失效。 */
+  const remoteReads = new Map();
   /** 本机图片记录：原图、opId 与上传状态都在这里，断线重开靠它恢复。 */
   const assetRecords = new Map();
   const assetOpIds = new Map();
@@ -299,10 +297,10 @@ function createNotesDesktop({
     today = next;
     if (viewDate < next) viewDate = next;
     lastError = '新的一天，昨天的便利贴已经收进历史';
-    if (dailyPlanning && user && !stopped) {
+    if (user && !stopped) {
       const owner = user.id;
       queueMicrotask(() => {
-        if (owner === user?.id && today === next && !stopped) void loadPlanningDay(next);
+        if (owner === user?.id && today === next && !stopped) void loadToday(next);
       });
     }
     return true;
@@ -444,7 +442,6 @@ function createNotesDesktop({
       return { ok: false, error: '本机暂存失败，图片没有收下；原文件仍在原处' };
     }
     broadcast();
-    // 先回本机回执，再尝试上传；界面此时显示的是本机原图。
     // 先回本机回执，再尝试上传；失败也保留待传状态，由重试补上。
     void Promise.resolve(pumpAsset(assetId)).catch(() => {
       lastError = '图片已暂存在本机，稍后自动补传';
@@ -545,7 +542,6 @@ function createNotesDesktop({
       record.syncedPlacement = cleanAssetPlacement(asset.placement);
       record.syncedDeleted = asset.deleted === true;
       record.change = null;
-      assets.set(assetId, asset);
       await persistAsset(record).catch(() => {});
       lastError = '';
       broadcast();
@@ -636,38 +632,23 @@ function createNotesDesktop({
     return { ok: true };
   }
 
-  /** 合并主机与本机图片记录；本机未上传的排在前面，界面能继续显示和编辑。 */
-  function mergedAssets() {
-    const out = new Map();
-    for (const asset of assets.values()) {
-      if (asset.workDate !== viewDate || asset.deleted) continue;
-      out.set(asset.assetId, {
-        assetId: asset.assetId,
-        noteId: asset.noteId ?? null,
-        workDate: asset.workDate,
-        name: asset.name,
-        mime: asset.mime,
-        rowVersion: asset.rowVersion,
-        placement: asset.placement,
-        status: 'saved',
-      });
-    }
+  /** 主机相纸与离线稿共用一份本机记录，避免旧摆放在删除后重新出现。 */
+  function visibleAssets() {
+    const out = [];
     for (const record of assetRecords.values()) {
-      if (record.workDate !== viewDate) continue;
-      if (record.deleted) { out.delete(record.assetId); continue; }
-      const existing = out.get(record.assetId);
-      out.set(record.assetId, {
+      if (record.workDate !== viewDate || record.deleted) continue;
+      out.push({
         assetId: record.assetId,
         noteId: record.noteId,
         workDate: record.workDate,
         name: record.name,
         mime: record.mime,
-        rowVersion: record.rowVersion || existing?.rowVersion || 1,
+        rowVersion: record.rowVersion || 1,
         placement: record.placement,
         status: record.persistFailed ? 'unsaved' : record.conflict ? 'conflict' : assetDirty(record) ? 'local' : 'saved',
       });
     }
-    return [...out.values()];
+    return out;
   }
 
   function snapshot() {
@@ -689,7 +670,7 @@ function createNotesDesktop({
         date,
         count: historyDays.get(date) ?? localDays.filter(day => day === date).length,
       }));
-    const pending = [...records.values()].filter((r) => statusOf(r) !== 'saved').length;
+    const pending = [...records.values()].filter((r) => statusOf(r) !== 'saved').length + (dayQueue?.entries?.size || 0);
     return {
       user: user ? { id: user.id, name: user.name } : null,
       needsLogin,
@@ -701,7 +682,7 @@ function createNotesDesktop({
       kbSent: [...kbSent],
       notes: sorted.map(view),
       // 画板图片：主机摆放 + 本机已暂存未上传的，断网时也要能画回来。
-      assets: mergedAssets(),
+      assets: visibleAssets(),
       history,
       error: persistError || ([...assetRecords.values()].some(record => record.persistFailed) ? '相纸暂存失败，编辑现场已保留' : lastError),
       pending,
@@ -721,7 +702,8 @@ function createNotesDesktop({
    * 返回 true 表示发送安全；false 表示这里不该再发（已自行处理状态）。
    */
   async function verifyIdentity() {
-    if (!user) return false;
+    const owner = user?.id;
+    if (!owner) return false;
     let status;
     try {
       status = await request('GET', '/api/notes/status');
@@ -729,6 +711,7 @@ function createNotesDesktop({
       // 断线：不发送，等下次重试；本机稿照旧保留。
       return false;
     }
+    if (user?.id !== owner || needsLogin || stopped) return false;
     if (status.status === 401) {
       detachUser('登录已失效，内容只在本机；重新登录同一账号后补传');
       return false;
@@ -763,6 +746,8 @@ function createNotesDesktop({
   }
 
   function stopTimers() {
+    clearTimeout(dayRetry);
+    remoteReads.clear();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
     for (const timer of assetTimers.values()) clearTimeout(timer);
@@ -782,6 +767,7 @@ function createNotesDesktop({
 
   function scheduleAll(delay = 0) {
     for (const noteId of records.keys()) schedule(noteId, delay);
+    void flushDayMeta();
   }
 
   /** 这一步要提交什么；没有差异就返回 null。 */
@@ -899,7 +885,7 @@ function createNotesDesktop({
 
     if (result.status === 200 && result.data && result.data.note) {
       const note = result.data.note;
-      const racedPlan = dailyPlanning && noteId === dailyPlanId(record.workDate)
+      const racedPlan = noteId === dailyPlanId(record.workDate)
         && op.kind === 'create' && result.data.created === false;
       const untouchedPlan = racedPlan && record.desired.body === DAILY_PLAN_BODY && record.desired.formatVersion === 1
         && !record.desired.deleted && samePlacement(record.desired.placement, record.synced.placement);
@@ -1018,7 +1004,9 @@ function createNotesDesktop({
         today = servedToday;
         records.clear();
         historyDays.clear();
-        assets.clear();
+        kbSent.clear();
+        composing.clear();
+        stopTimers();
         // 换账号：本机图片记录按分区重载，绝不跨账号显示或补传。
         assetRecords.clear();
         assetOpIds.clear();
@@ -1026,6 +1014,7 @@ function createNotesDesktop({
         await loadLocal();
       } else {
         user = { id: next.id, name: next.name };
+        if (!dayQueue?.entries) await loadDayQueue(next.id);
         refreshToday({ respectComposing: true, next: servedToday });
       }
       if (viewDate > today) viewDate = today;
@@ -1062,6 +1051,8 @@ function createNotesDesktop({
   async function loadLocal() {
     const owner = user?.id;
     if (!owner) return;
+    await loadDayQueue(owner);
+    if (user?.id !== owner) return;
     const localRecords = await local.list(owner);
     if (user?.id !== owner) return;
     for (const raw of localRecords) {
@@ -1076,9 +1067,11 @@ function createNotesDesktop({
 
   /** 断线重开：本机图片记录复原，未上传的继续排队补传。 */
   async function loadLocalAssets() {
-    if (!user) return;
-    for (const raw of await local.listAssetRecords(user.id)) {
-      if (!raw || !NOTE_ID.test(String(raw.assetId)) || raw.ownerId !== user.id) continue;
+    const owner = user?.id;
+    if (!owner) return;
+    for (const raw of await local.listAssetRecords(owner)) {
+      if (user?.id !== owner) return;
+      if (!raw || !NOTE_ID.test(String(raw.assetId)) || raw.ownerId !== owner) continue;
       const record = {
         assetId: raw.assetId,
         opId: String(raw.opId || crypto.randomUUID()),
@@ -1110,31 +1103,46 @@ function createNotesDesktop({
 
   async function loadRemote(date) {
     const owner = user?.id;
-    if (!owner) return;
+    if (!owner || needsLogin || stopped) return;
+    // 只接管请求前后都干净的缓存。期间新建、编辑再撤销或刚提交的稿也留到下次核对。
+    const clean = record => record.ownerId === owner && record.workDate === date && !record.persistFailed && !record.conflict &&
+      !composing.has('sticky-drag') &&
+      (record.assetId ? !assetDirty(record) && !assetFlights.has(record)
+        : !record.op && !isDirty(record) && !inFlight.has(record) && !composing.has(record.noteId));
+    const before = new Map();
+    for (const rows of [records, assetRecords]) {
+      for (const record of rows.values()) if (clean(record)) before.set(record, record.pendingWrite);
+    }
+    const newer = (record, version) => before.has(record) && before.get(record) === record.pendingWrite &&
+      clean(record) && Number.isSafeInteger(version) && version > (record.synced?.rowVersion ?? record.rowVersion);
+    remoteReads.set(date, before);
     let res;
     try {
       res = await request('GET', `/api/notes/day?date=${date}`);
+      if (remoteReads.get(date) !== before || user?.id !== owner || needsLogin || stopped) return;
     } catch {
       return; // 离线：只用本机稿
+    } finally {
+      if (remoteReads.get(date) === before) remoteReads.delete(date);
     }
-    if (user?.id !== owner) return;
     if (res.status === 401) {
       detachUser('登录已失效，内容只在本机；重新登录同一账号后补传');
       return;
     }
-    if (res.status !== 200 || !res.data || !Array.isArray(res.data.notes)) return;
+    if (res.status !== 200 || res.data?.date !== date || !Array.isArray(res.data.notes)) return;
+    if (res.data.ownerId !== undefined && res.data.ownerId !== owner) return;
     // 知识库：这一天里已经寄到的星（编号）。小镇在这些星上盖「寄到了」的邮戳。
     if (Array.isArray(res.data.kbSent)) for (const key of res.data.kbSent) if (STAR_KEY.test(String(key))) kbSent.add(String(key));
-    // 画板独立图片：只缓存服务返回的摆放，不改动正文与贴记录。
+    // 画板独立图片与贴内图片都缓存元数据，原图仍单独存放。
     if (Array.isArray(res.data.assets)) {
-      for (const asset of [...res.data.assets, ...(res.data.attachedAssets || [])]) {
-        if (!NOTE_ID.test(String(asset.assetId))) continue;
-        assets.set(asset.assetId, { ...asset, workDate: res.data.date });
+      const attached = Array.isArray(res.data.attachedAssets) ? res.data.attachedAssets : [];
+      for (const asset of [...res.data.assets, ...attached]) {
+        if (typeof asset?.assetId !== 'string' || !NOTE_ID.test(asset.assetId) || (asset.workDate && asset.workDate !== date) || asset.deleted) continue;
         const existing = assetRecords.get(asset.assetId);
-        if (existing && (assetDirty(existing) || existing.rowVersion >= asset.rowVersion)) continue;
+        if (existing && !newer(existing, asset.rowVersion)) continue;
         const placement = cleanAssetPlacement(asset.placement);
         const record = {
-          ...asset, ownerId: user.id, workDate: res.data.date, uploaded: true,
+          ...asset, ownerId: owner, workDate: date, uploaded: true, pendingWrite: existing?.pendingWrite,
           syncedNoteId: asset.noteId ?? null, createNoteId: asset.noteId ?? null,
           placement, syncedPlacement: placement, createPlacement: placement,
           syncedDeleted: asset.deleted === true, deleted: asset.deleted === true,
@@ -1143,16 +1151,34 @@ function createNotesDesktop({
         void persistAsset(record).catch(() => {});
       }
     }
-    const remoteNotes = [...res.data.notes];
-    if (dailyPlanning && res.data.deletedDailyPlan?.noteId === dailyPlanId(date)) remoteNotes.push(res.data.deletedDailyPlan);
+    const remoteNotes = res.data.notes.filter(note => note && !note.deleted);
+    if (res.data.deletedDailyPlan?.noteId === dailyPlanId(date)) remoteNotes.push(res.data.deletedDailyPlan);
     for (const note of remoteNotes) {
-      if (!NOTE_ID.test(String(note.noteId))) continue;
+      if (typeof note.noteId !== 'string' || !NOTE_ID.test(note.noteId) || note.workDate !== date) continue;
       const existing = records.get(note.noteId);
       // 本机有未提交差异或冲突时不覆盖；否则以服务为准并同步本机缓存。
-      if (existing && (isDirty(existing) || existing.conflict || existing.op || existing.synced.rowVersion >= note.rowVersion)) continue;
-      const record = recordFromServer(note, user.id);
+      if (existing && !newer(existing, note.rowVersion)) continue;
+      const record = recordFromServer(note, owner);
+      record.pendingWrite = existing?.pendingWrite;
       records.set(record.noteId, record);
-      track(persist(record).catch(() => {}));
+      void persist(record);
+    }
+    // 空列表不是删除证据。旧主机无标记时照旧保留；只同步删除状态，保留正文和原图。
+    const deleted = res.data.deletions;
+    if (res.data.ownerId !== owner || !Array.isArray(deleted?.notes) || !Array.isArray(deleted.assets)) return;
+    for (const marker of deleted.notes) {
+      const record = records.get(marker?.noteId);
+      if (!record || !newer(record, marker.rowVersion)) continue;
+      record.synced.rowVersion = marker.rowVersion;
+      record.synced.deleted = record.desired.deleted = true;
+      void persist(record);
+    }
+    for (const marker of deleted.assets) {
+      const record = assetRecords.get(marker?.assetId);
+      if (!record || !newer(record, marker.rowVersion)) continue;
+      record.rowVersion = marker.rowVersion;
+      record.syncedDeleted = record.deleted = true;
+      void persistAsset(record).catch(() => {});
     }
   }
 
@@ -1174,7 +1200,7 @@ function createNotesDesktop({
     if (!DATE.test(date) || date > today || !user) return;
     viewDate = date;
     broadcast();
-    if (date === today && dailyPlanning) await loadPlanningDay(date);
+    if (date === today) await loadToday(date);
     else await loadRemote(date);
     broadcast();
   }
@@ -1209,39 +1235,81 @@ function createNotesDesktop({
     } catch { return null; }
   }
 
-  /** 读或写某天的天气与心情。只在联网时可用；失败返回 null，不影响记录。 */
-  // 没发出去的图章先记在这里（账号 + 日期），下次有机会再补；程序退出前没补上的会丢。
-  const pendingDayMeta = new Map();
-  async function flushDayMeta() {
-    const owner = user?.id;
-    if (!owner || needsLogin) return;
-    for (const [key, entry] of [...pendingDayMeta]) {
-      if (entry.owner !== owner) continue;
-      try {
-        const result = await request('POST', '/api/notes/day-meta', { date: entry.date, weather: entry.weather, mood: entry.mood });
-        // 等回执的时候用户又改了，就留着下一轮再发。
-        if (result.status === 200 && pendingDayMeta.get(key) === entry) pendingDayMeta.delete(key);
-        else if (result.status !== 200) return;
-      } catch { return; }
+  async function loadDayQueue(owner) {
+    const queue = dayQueue = { owner, entries: null, flight: null };
+    await dayWrite;
+    try { queue.entries = await local.readDayMeta(owner); }
+    catch { lastError = '图章暂存不可读，已保留原文件'; }
+  }
+
+  function dayQueueActive(queue) {
+    return queue?.entries && dayQueue === queue && user?.id === queue.owner && !stopped && !needsLogin;
+  }
+
+  // 同一文件的改章和确认串行落盘。仅在写入成功后替换内存，写失败时界面能回滚到上一次选择。
+  function saveDayEntry(queue, entry, confirmed = false) {
+    dayWrite = track(dayWrite.then(async () => {
+      if (confirmed && queue.entries.get(entry.date) !== entry) return true;
+      const next = new Map(queue.entries);
+      if (confirmed) next.delete(entry.date);
+      else next.set(entry.date, entry);
+      await local.writeDayMeta(queue.owner, next);
+      queue.entries = next;
+      return true;
+    }).catch(() => false));
+    return dayWrite;
+  }
+
+  async function sendDayMeta(queue) {
+    if (!(await verifyIdentity())) return;
+    for (const entry of queue.entries.values()) {
+      if (!dayQueueActive(queue)) return;
+      if (queue.entries.get(entry.date) !== entry) continue;
+      const result = await request('POST', '/api/notes/day-meta', { ...entry, expectedOwnerId: queue.owner });
+      if (!dayQueueActive(queue)) return;
+      if (result.status === 401) return detachUser('登录已失效，内容只在本机；重新登录同一账号后补传');
+      const ack = result.data;
+      if (result.status !== 200 || ack?.date !== entry.date || ack.weather !== entry.weather || ack.mood !== entry.mood) continue;
+      if (await saveDayEntry(queue, entry, true) && dayQueueActive(queue)) broadcast();
     }
   }
+
+  function flushDayMeta() {
+    const queue = dayQueue;
+    if (!dayQueueActive(queue) || !queue.entries.size) return;
+    if (queue.flight) return queue.flight;
+    clearTimeout(dayRetry);
+    const sent = queue.entries;
+    queue.flight = sendDayMeta(queue).catch(() => { /* 断线后按原操作编号重试 */ }).finally(() => {
+      queue.flight = null;
+      if (!dayQueueActive(queue) || !queue.entries.size) return;
+      // 等回执时又改了图章，立即接着发。普通断线稍后重试。
+      const changed = [...queue.entries].some(([date, entry]) => sent.get(date) !== entry);
+      dayRetry = setTimeout(flushDayMeta, changed ? 0 : 4000);
+      dayRetry.unref?.();
+    });
+    return queue.flight;
+  }
+
   async function dayMeta(date, patch) {
-    const owner = user?.id;
-    if (!owner || !DATE.test(date) || date > today) return null;
-    const key = `${owner}:${date}`;
+    const queue = dayQueue;
+    if (!dayQueueActive(queue) || !DATE.test(date) || date > today) return null;
     if (patch) {
-      const entry = { owner, date, weather: String(patch.weather ?? ''), mood: String(patch.mood ?? '') };
-      pendingDayMeta.set(key, entry);
-      await flushDayMeta();
-      // 没发出去也算记下了：页面照常显示，联网后补上。
-      return { date, weather: entry.weather, mood: entry.mood, pending: pendingDayMeta.get(key) === entry };
+      if (patch.accountName !== undefined && patch.accountName !== user.name) return null;
+      const entry = { date, weather: String(patch.weather ?? ''), mood: String(patch.mood ?? ''), opId: crypto.randomUUID() };
+      if (!(await saveDayEntry(queue, entry)) || dayQueue !== queue) return null;
+      void flushDayMeta();
+      return { date, weather: entry.weather, mood: entry.mood, pending: true };
     }
-    const waiting = pendingDayMeta.get(key);
+    await dayWrite;
+    if (!dayQueueActive(queue)) return null;
+    const waiting = queue.entries.get(date);
     if (waiting) { void flushDayMeta(); return { date, weather: waiting.weather, mood: waiting.mood, pending: true }; }
-    if (needsLogin) return null;
     try {
-      const result = await request('GET', `/api/notes/day-meta?date=${encodeURIComponent(date)}`);
-      return user?.id === owner && result.status === 200 ? result.data : null;
+      const result = await request('GET', `/api/notes/day-meta?date=${encodeURIComponent(date)}&expectedOwnerId=${encodeURIComponent(queue.owner)}`);
+      if (!dayQueueActive(queue)) return null;
+      if (result.status === 401) detachUser('登录已失效，内容只在本机；重新登录同一账号后补传');
+      return result.status === 200 && result.data?.date === date ? result.data : null;
     } catch { return null; }
   }
 
@@ -1351,24 +1419,13 @@ function createNotesDesktop({
     return record && !record.desired.deleted ? view(record) : null;
   }
 
-  async function loadPlanningDay(date) {
+  // 空白日不再生成规划贴，只恢复用户曾经放过的喝水一排。
+  async function loadToday(date) {
     const owner = user?.id;
     if (!owner) return;
     await loadRemote(date);
     if (stopped || user?.id !== owner || needsLogin || today !== date) return;
-    await ensureWater(date);
-    if (!dailyPlanNote) return;
-    if (stopped || user?.id !== owner || today !== date || records.has(dailyPlanId(date))) return;
-    const placement = cleanPlacement({ x: 40, y: 38, color: COLORS[0], z: 0 });
-    const neighbors = [...records.values()].filter(record => record.workDate === date && !record.desired.deleted)
-      .map(record => record.desired.placement).sort((a, b) => a.y - b.y);
-    for (const other of neighbors) {
-      if (other.x < placement.x + placement.width + 20 && other.x + other.width + 20 > placement.x &&
-          other.y < placement.y + placement.height + 20 && other.y + other.height + 20 > placement.y) {
-        placement.y = Math.min(LIMITS.y[1], other.y + other.height + 20);
-      }
-    }
-    await createLocalNote(dailyPlanId(date), date, placement, { body: DAILY_PLAN_BODY, formatVersion: 1 });
+    await ensureWater(date, owner);
   }
 
   async function add(seed = {}) {
@@ -1563,26 +1620,7 @@ function createNotesDesktop({
     schedule(noteId, 0);
   }
 
-  async function retryAll() {
-    needsLogin = false;
-    const ok = await ensureUser();
-    if (!ok) return snapshot();
-    if (dailyPlanning && viewDate === today) await loadPlanningDay(today);
-    else await loadRemote(viewDate);
-    broadcast();
-    scheduleAll(0);
-    // 图片与本机暂存一起补传：同一 opId 重试，不产生重复资源。
-    for (const record of assetRecords.values()) {
-      if (record.ownerId === user?.id && assetDirty(record) && !record.conflict) scheduleAsset(record.assetId, 0);
-    }
-    return snapshot();
-  }
-
   /** 收起/退出/更新前等待可靠落盘：异步写没完成就等它完成，再判定能不能退出。 */
-  /**
-   * 2026-11 会话被换掉的判断：待提交稿只能发给自己那次会话确认过的账号。
-   * 切账号后 identityChecked 置 false，第一次发送前会复核，不一致就不再发。
-   */
   async function flush() {
     // 磁盘/权限恢复后先重试没落盘的稿；仍失败才判定不能收起或退出。
     const failed = [...records.values()].filter((r) => r.persistFailed);
@@ -1598,44 +1636,8 @@ function createNotesDesktop({
     const unsaved = [...records.values()].filter((r) => r.persistFailed).map((r) => r.noteId);
     const unsavedAssets = [...assetRecords.values()].filter((r) => r.persistFailed).map((r) => r.assetId);
     const pending = [...records.values()].filter((r) => statusOf(r) !== 'saved').length
-      + [...assetRecords.values()].filter(assetDirty).length;
+      + [...assetRecords.values()].filter(assetDirty).length + (dayQueue?.entries?.size || 0);
     return { ok: unsaved.length === 0 && unsavedAssets.length === 0, unsaved: [...unsaved, ...unsavedAssets], pending };
-  }
-
-  /**
-   * 呈现由小镇窗口负责，这里不建窗口。show(true) 恢复队列并读当天；
-   * show(false) 只等本机可靠落盘，结果交给调用方决定能不能收起。
-   */
-  function show(visible = true) {
-    const token = ++visibilityToken;
-    // 从暂停中恢复队列（stop() 只是暂停，不丢本机稿）。
-    stopped = false;
-    if (!visible) {
-      return flush().then((result) => {
-        if (!result.ok) {
-          persistError = '有内容没能可靠写到本机，窗口先留着';
-          broadcast();
-        }
-        return result;
-      });
-    }
-    viewDate = today;
-    void ensureUser().then(async () => {
-      if (token !== visibilityToken) return;
-      // 打开时按当前时钟重算今天：程序停机数日后重开，应显示今天。
-      if (refreshToday()) viewDate = today;
-      if (dailyPlanning) await loadPlanningDay(today);
-      else await loadRemote(today);
-      if (viewDate !== today) await loadRemote(viewDate);
-      broadcast();
-      scheduleAll(0);
-    });
-    return Promise.resolve({ ok: true, pending: 0 });
-  }
-
-  function stop() {
-    stopped = true;
-    stopTimers();
   }
 
   async function shutdown() {
@@ -1670,11 +1672,12 @@ function createNotesDesktop({
     identityChecked = false;
     needsLogin = true;
     user = null;
+    dayQueue = null;
     records.clear();
-    assets.clear();
     assetRecords.clear();
     assetOpIds.clear();
     historyDays.clear();
+    kbSent.clear();
     composing.clear();
     viewDate = today;
     persistError = '';
@@ -1688,7 +1691,7 @@ function createNotesDesktop({
     if (refreshToday({ respectComposing: true })) {
       broadcast();
       scheduleAll(0);
-    } else if (dailyPlanning && user && !needsLogin) {
+    } else if (user && !needsLogin) {
       const owner = user.id;
       void loadRemote(today).then(() => { if (user?.id === owner && !stopped) broadcast(); });
     }
@@ -1702,12 +1705,11 @@ function createNotesDesktop({
     return () => listeners.delete(listener);
   }
 
-  /** 既有窗口启动时就跑一次身份与当日读取，避免等下一次显示才恢复队列。 */
+  /** 启动、唤醒和开窗共用同一条恢复路径，先校验账号，再恢复本机队列。 */
   async function start() {
     const ok = await ensureUser();
     if (ok) {
-      if (dailyPlanning) await loadPlanningDay(today);
-      else await loadRemote(today);
+      await loadToday(today);
       if (viewDate !== today) await loadRemote(viewDate);
       void loadHistory();
     }
@@ -1724,8 +1726,6 @@ function createNotesDesktop({
   return {
     subscribe,
     start,
-    show,
-    stop,
     shutdown,
     flush,
     add,
@@ -1733,9 +1733,6 @@ function createNotesDesktop({
     place,
     setDeleted,
     resolveConflict,
-    ensureUser,
-    retryAll,
-    detachUser,
     clearIdentity,
     switchDate,
     readReview,
@@ -1750,7 +1747,6 @@ function createNotesDesktop({
     placeHistory,
     kbMemo,
     kb,
-    refreshToday,
     holdDay,
     snapshot,
     getNote: getRecordView,
@@ -1760,11 +1756,7 @@ function createNotesDesktop({
     readAssetDataUrl,
     saveAssetPatch,
     _internals: {
-      assetDebug: () => ({ records: [...assetRecords.values()].map(r=>({id:r.assetId,uploaded:r.uploaded})), timers: [...assetTimers.keys()], online: true }),
       records,
-      today: () => today,
-      viewDate: () => viewDate,
-      composing,
       /** 测试用：把队列跑到没有待提交差异为止。 */
       settle: async (rounds = 20) => {
         for (let i = 0; i < rounds; i++) {
@@ -1775,7 +1767,8 @@ function createNotesDesktop({
           assetTimers.clear();
           const dirty = [...records.entries()].filter(([, r]) => r.op || (isDirty(r) && !r.conflict));
           const dirtyAssets = [...assetRecords.values()].filter(r => assetDirty(r) && !r.conflict);
-          if (!dirty.length && !dirtyAssets.length) return true;
+          if (!dirty.length && !dirtyAssets.length && !dayQueue?.entries?.size) return true;
+          await flushDayMeta();
           for (const [id] of dirty) await pump(id);
           for (const record of dirtyAssets) await pumpAsset(record.assetId);
         }
@@ -1790,13 +1783,10 @@ module.exports = {
   createNotesDesktop,
   LocalNoteStore,
   cleanPlacement,
-  cleanBody,
   dayKeyInZone,
   hostKeyOf,
-  samePlacement,
   COLORS,
   DRINK_COLORS,
   WATER_COLOR,
   BODY_MAX,
-  FORMAT_VERSION,
 };

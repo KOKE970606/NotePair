@@ -276,6 +276,28 @@ test('标签：改名记下旧名当别名，改成别的标签的写法就并�
   assert.equal(h.kb.tagPage('u-kb', UNTAGGED)!.items.length, 5);
 });
 
+test('同标签 121 条仍只理最近 120 条，提示词、覆盖数和重理条件一致', async (t) => {
+  const h = await fresh(t);
+  for (let i = 0; i < 121; i++) h.create(`n-${i}`, YESTERDAY, `【记录${i}】`, { starNote: `record${i}` });
+  await h.kb.run('u-kb', TODAY, false);
+  const tag = h.kb.overview('u-kb', TODAY).tags[0].id;
+  const page = () => h.kb.tagPage('u-kb', tag)!;
+  const items = page().items;
+  assert.equal(items.length, 121);
+  h.bear.prompts.length = 0;
+  await h.kb.summarize('u-kb', tag);
+  assert.equal(h.bear.prompts.length, 1);
+  const [prompt] = h.bear.prompts;
+  for (const item of items.slice(0, 120)) assert.ok(prompt.includes(item.text));
+  assert.ok(!prompt.includes(items[120].text));
+  assert.equal(page().summary!.sourceCount, 120);
+  h.kb.editItem('u-kb', items[120].id, '改了范围以外的一条');
+  assert.equal(page().summary!.fresh, true);
+  h.kb.editItem('u-kb', items[119].id, '改了范围以内的最后一条');
+  assert.equal(page().summary!.fresh, false);
+  assert.equal(page().summary!.sourceCount, null);
+});
+
 test('汇总：熊理一页，记下用了哪些条目；条目变了标成要重理；没配不理；模拟档不走网络', async (t) => {
   const h = await fresh(t);
   h.create('n1', YESTERDAY, '一\n二', { star: { 0: 'sum001', 1: 'sum002' } });

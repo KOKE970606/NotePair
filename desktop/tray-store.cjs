@@ -5,31 +5,24 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { writeTextSync } = require('./atomic-file.cjs');
+const { COLORS, THEME_ICONS } = require('./tray-box-physics.cjs');
 
-/** 跟样子稿里的玻璃色、主题大图同一套名字。 */
-const TRAY_COLORS = [
-  'butter', 'mint', 'sky', 'apricot', 'lilac',
-  'obsidian', 'midnight', 'rose', 'crimson', 'frost',
-];
-const TRAY_ICONS = ['game', 'work', 'draw', 'web', 'code', 'music', 'galaxy', 'ai', 'blackhole'];
-const TRAY_ICON_NAMES = {
-  game: '游戏',
-  work: '办公',
-  draw: '画图',
-  web: '网页',
-  code: '代码',
-  music: '音乐',
-  galaxy: '日常',
-  ai: '灵感',
-  blackhole: '杂物',
-};
+const TRAY_COLORS = COLORS.map(({ id }) => id);
+const TRAY_ICONS = THEME_ICONS.map(({ id }) => id);
+const TRAY_ICON_NAMES = Object.fromEntries(THEME_ICONS.map(({ id, name }) => [id, name]));
 
 const FINGERPRINT = /^[a-z0-9-]{8,64}$/;
 const DEFAULT_ICON = 'work';
 const DEFAULT_COLOR = 'butter';
 
 function readJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  try {
+    // 坏字节若被静默换成替代字符，图标路径也会随下一次保存被改写。
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(file)));
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  }
 }
 
 function readMachineGuid() {
@@ -122,38 +115,34 @@ function sanitizeItem(raw) {
   };
 }
 
-function repairBox(raw, seenIds) {
-  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null;
-  if (seenIds.has(raw.id)) return null;
-  const icon = pickIcon(raw.icon, DEFAULT_ICON);
-  const color = pickColor(raw.color, DEFAULT_COLOR);
-  const title = sanitizeTitle(raw.title) || defaultTitle(icon);
-  const items = [];
+/** 整份校验，避免下次保存时把没能读出的盒子或图标永久抹掉。 */
+function loadBoxes(file, fingerprint) {
+  const raw = readJson(file);
+  if (raw === undefined) return [];
+  if (!raw || raw.fingerprint !== fingerprint || !Array.isArray(raw.boxes)) {
+    throw new Error('收纳盒配置或本机指纹不符');
+  }
+  const seenIds = new Set();
   const seenKeys = new Set();
-  if (Array.isArray(raw.items)) {
-    for (const entry of raw.items) {
+  for (const box of raw.boxes) {
+    if (!box || typeof box.id !== 'string' || !box.id.trim() || seenIds.has(box.id)
+      || !sanitizeTitle(box.title) || !TRAY_ICONS.includes(box.icon) || !TRAY_COLORS.includes(box.color)
+      || !Number.isFinite(box.x) || !Number.isFinite(box.y)
+      || !Number.isInteger(box.cols) || box.cols < 2 || !Number.isInteger(box.rows) || box.rows < 2
+      || !Array.isArray(box.items) || box.cols * box.rows < box.items.length) {
+      throw new Error('收纳盒记录无效或重复');
+    }
+    seenIds.add(box.id);
+    for (const entry of box.items) {
       const cleaned = sanitizeItem(entry);
-      if (!cleaned.ok || seenKeys.has(cleaned.item.key)) continue;
-      seenKeys.add(cleaned.item.key);
-      items.push(cleaned.item);
+      if (!cleaned.ok || entry.key !== cleaned.item.key || seenKeys.has(entry.key)
+        || typeof entry.name !== 'string' || typeof entry.isVirtual !== 'boolean') {
+        throw new Error('收纳盒图标记录无效或重复');
+      }
+      seenKeys.add(entry.key);
     }
   }
-  const size = planCapacity(
-    { cols: raw.cols, rows: raw.rows },
-    {},
-    items.length,
-  );
-  return {
-    id: raw.id,
-    title,
-    icon,
-    color,
-    x: typeof raw.x === 'number' && Number.isFinite(raw.x) ? raw.x : 80,
-    y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? raw.y : 80,
-    cols: size.cols,
-    rows: size.rows,
-    items,
-  };
+  return raw.boxes;
 }
 
 /**
@@ -170,6 +159,11 @@ function resolveDeviceFingerprint(userDataDir, opts) {
   const keycount = readJson(path.join(userDataDir, 'keycount.json'));
   const device = keycount && typeof keycount.device === 'string' ? keycount.device : '';
   let fingerprint = FINGERPRINT.test(device) ? device : '';
+  if (saved !== undefined) {
+    // 沿用已有计数器标识时也不覆盖损坏的指纹文件。
+    if (fingerprint) return fingerprint;
+    throw new Error('收纳盒本机指纹无效');
+  }
   if (!fingerprint) {
     const machineId = options.machineId || readMachineGuid();
     const material = `${machineId}\n${os.hostname()}`;
@@ -183,38 +177,41 @@ function resolveDeviceFingerprint(userDataDir, opts) {
 
 function createTrayStore(opts) {
   const userDataDir = opts.userDataDir;
-  const fingerprint = opts.fingerprint && FINGERPRINT.test(opts.fingerprint)
-    ? opts.fingerprint
-    : resolveDeviceFingerprint(userDataDir, opts);
-  const file = path.join(userDataDir, 'desktop-tray', `${fingerprint}.json`);
-
-  function load() {
-    const raw = readJson(file);
-    const boxes = [];
-    const seenIds = new Set();
-    if (raw && Array.isArray(raw.boxes)) {
-      for (const entry of raw.boxes) {
-        const box = repairBox(entry, seenIds);
-        if (!box) continue;
-        seenIds.add(box.id);
-        boxes.push(box);
-      }
-    }
-    const seenKeys = new Set();
-    for (const box of boxes) {
-      box.items = box.items.filter((item) => {
-        if (seenKeys.has(item.key)) return false;
-        seenKeys.add(item.key);
-        return true;
-      });
-    }
-    return boxes;
+  const onError = opts.onError || ((error) => console.error('收纳盒配置读写失败', error.code || error.name));
+  let fingerprint = null;
+  let file = null;
+  let boxes = [];
+  let loadFailed = false;
+  try {
+    fingerprint = opts.fingerprint && FINGERPRINT.test(opts.fingerprint)
+      ? opts.fingerprint
+      : resolveDeviceFingerprint(userDataDir, opts);
+    file = path.join(userDataDir, 'desktop-tray', `${fingerprint}.json`);
+    boxes = loadBoxes(file, fingerprint);
+  } catch (error) {
+    // 配置读取失败时暂停收纳，保留原桌面和原件，其他窗口照常启动。
+    loadFailed = true;
+    onError(error);
   }
 
-  const boxes = load();
+  function storageFailure(extra) {
+    return { ok: false, reason: 'storage', ...extra };
+  }
 
-  function save() {
-    writeTextSync(file, JSON.stringify({ fingerprint, boxes }));
+  function save(next) {
+    if (loadFailed) return false;
+    try {
+      writeTextSync(file, JSON.stringify({ fingerprint, boxes: next }));
+      boxes = next;
+      return true;
+    } catch (error) {
+      onError(error);
+      return false;
+    }
+  }
+
+  function replaceBox(next) {
+    return save(boxes.map((box) => box.id === next.id ? next : box));
   }
 
   function find(id) {
@@ -253,68 +250,72 @@ function createTrayStore(opts) {
       rows: size.rows,
       items: [],
     };
-    boxes.push(box);
-    save();
+    if (!save([...boxes, box])) return storageFailure();
     return { ok: true, box: clone(box) };
   }
 
   function updateBox(id, patch) {
-    const box = find(id);
-    if (!box) return { ok: false, reason: 'missing' };
+    if (loadFailed) return storageFailure();
+    const current = find(id);
+    if (!current) return { ok: false, reason: 'missing' };
     const next = patch || {};
-    let title = box.title;
+    const box = { ...current };
     if (Object.prototype.hasOwnProperty.call(next, 'title')) {
       const cleaned = sanitizeTitle(next.title);
       if (!cleaned) return { ok: false, reason: 'title' };
-      title = cleaned;
+      box.title = cleaned;
     }
     const size = planCapacity(box, next, box.items.length);
     if (size.ok === false) return { ok: false, reason: 'capacity', minSlots: size.minSlots };
-    box.title = title;
     if (Object.prototype.hasOwnProperty.call(next, 'icon')) box.icon = pickIcon(next.icon, box.icon);
     if (Object.prototype.hasOwnProperty.call(next, 'color')) box.color = pickColor(next.color, box.color);
     if (typeof next.x === 'number' && Number.isFinite(next.x)) box.x = next.x;
     if (typeof next.y === 'number' && Number.isFinite(next.y)) box.y = next.y;
     box.cols = size.cols;
     box.rows = size.rows;
-    save();
+    if (!replaceBox(box)) return storageFailure();
     return { ok: true, box: clone(box) };
   }
 
   function putItem(boxId, raw, slotIdx) {
-    const box = find(boxId);
-    if (!box) return { ok: false, reason: 'missing' };
+    if (loadFailed) return storageFailure();
+    const target = boxes.findIndex((box) => box.id === boxId);
+    if (target < 0) return { ok: false, reason: 'missing' };
     const cleaned = sanitizeItem(raw);
     if (!cleaned.ok) return { ok: false, reason: cleaned.reason };
     const item = cleaned.item;
-    for (const other of boxes) other.items = other.items.filter((entry) => entry.key !== item.key);
-    const dest = find(boxId);
+    const next = boxes.map((box) => ({ ...box, items: box.items.filter((entry) => entry.key !== item.key) }));
+    const dest = next[target];
     let index = dest.items.length;
     if (slotIdx != null && Number.isInteger(slotIdx)) index = Math.max(0, Math.min(dest.items.length, slotIdx));
     dest.items.splice(index, 0, item);
     while (dest.items.length > dest.cols * dest.rows) dest.rows += 1;
-    save();
+    if (!save(next)) return storageFailure();
     return { ok: true, box: clone(dest) };
   }
 
   function removeItem(boxId, itemKey) {
+    if (loadFailed) return storageFailure({ removed: null, box: null });
     const box = find(boxId);
     if (!box) return { removed: null, box: null };
     const index = box.items.findIndex((item) => item.key === itemKey);
     if (index < 0) return { removed: null, box: clone(box) };
     const removed = box.items[index];
-    box.items.splice(index, 1);
-    save();
-    return { removed: clone(removed), box: clone(box) };
+    const next = { ...box, items: box.items.slice() };
+    next.items.splice(index, 1);
+    if (!replaceBox(next)) return storageFailure({ removed: null, box: clone(box) });
+    return { removed: clone(removed), box: clone(next) };
   }
 
   function dissolveBox(boxId) {
-    const index = boxes.findIndex((box) => box.id === boxId);
-    if (index < 0) return { ok: false, releasedItems: [], remainingCount: boxes.length };
-    const releasedItems = boxes[index].items.map(clone);
-    boxes.splice(index, 1);
-    save();
-    return { ok: true, releasedItems, remainingCount: boxes.length };
+    const unchanged = { releasedItems: [], remainingCount: boxes.length };
+    if (loadFailed) return storageFailure(unchanged);
+    const current = find(boxId);
+    if (!current) return { ok: false, ...unchanged };
+    if (!save(boxes.filter((box) => box.id !== boxId))) {
+      return storageFailure(unchanged);
+    }
+    return { ok: true, releasedItems: current.items.map(clone), remainingCount: boxes.length };
   }
 
   /** 已经被任意盒子收走的图标不再铺回桌面。同一把钥匙只留第一次出现的那条。 */

@@ -53,8 +53,6 @@ contextBridge.exposeInMainWorld('doubearTown', {
   openOriginal: data => ipcRenderer.invoke('town:open-original', data),
   reuseHistory: data => ipcRenderer.invoke('town:reuse-history', data),
   composition: data => ipcRenderer.send('town:composition', data),
-  // 登录或断线恢复后重新校验会话并补传；与正式存储的 retry 语义一致。
-  retry: () => ipcRenderer.send('town:retry'),
   feel: () => ipcRenderer.invoke('town:feel'),
   // 图片经主进程上传，成功后拿回正式引用与原图数据；页面不接触主机地址。
   uploadImage: data => ipcRenderer.invoke('town:upload-image', data),

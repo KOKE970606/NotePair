@@ -1057,7 +1057,10 @@
       boxPhysMap.delete(box.id);
       crestPhysMap.delete(box.id);
       const res = await api.dissolveBox(box.id);
-      if (res && res.ok && res.state) applyFullState(res.state);
+      if (res?.state) {
+        if (!res.ok) boxEl.classList.remove('is-bubble-pop');
+        applyFullState(res.state);
+      }
       updatePassAt(0, 0);
     }, calmQuery.matches ? 40 : 540);
   }
@@ -1073,6 +1076,17 @@
     boxes = Array.isArray(data.boxes) ? data.boxes : [];
     looseItems = Array.isArray(data.loose) ? data.loose : [];
     syncDom();
+    if (data.notice) {
+      stage.querySelector('.storage-slip')?.remove();
+      const slip = document.createElement('div');
+      slip.className = 'storage-slip';
+      slip.setAttribute('role', 'alert');
+      slip.textContent = data.notice;
+      slip.style.left = `${workArea.x - origin.x + workArea.width / 2}px`;
+      slip.style.top = `${workArea.y - origin.y + 32}px`;
+      stage.appendChild(slip);
+      window.setTimeout(() => slip.remove(), 6000);
+    }
     if ((!opts || !opts.suppressAnim) && data.spawn && data.spawn.token && data.spawn.token !== lastSpawnToken) {
       lastSpawnToken = data.spawn.token;
       const boxEl = domBoxMap.get(data.spawn.id);
@@ -1112,9 +1126,9 @@
       updatePassAt(0, 0);
       return;
     }
-    if (e.key === 'Delete' && selectedItem && !editingBoxId && !selectedItem.isVirtual) {
+    if (e.key === 'Delete' && !e.repeat && selectedItem && !editingBoxId && !selectedItem.isVirtual) {
       const activeTag = document.activeElement && document.activeElement.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
       const target = selectedItem;
       const targetEl = target.boxId
         ? domItemMap.get(target.key)
@@ -1128,7 +1142,7 @@
           spawnPopRing(cx, cy);
           spawnDropSparks(cx, cy);
         }
-        clearSelection();
+        if (selectedItem === target) clearSelection();
         applyFullState(res.state, { suppressAnim: true });
         if (target.boxId) playBoxAnim(domBoxMap.get(target.boxId), 'is-catching');
       }
@@ -1142,6 +1156,9 @@
   });
   api.onState((data) => applyFullState(data));
   api.getState().then((res) => {
-    if (res && res.ok) applyFullState(res);
+    if (res && res.ok) {
+      applyFullState(res);
+      api.stageReady();
+    }
   });
 })();

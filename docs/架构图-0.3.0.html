@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>手账熊程序地图</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -110,7 +111,7 @@ footer { color: var(--soft); font-size: 13px; }
 
 <div class="wrap">
 <header>
-  <div class="eyebrow">0.3.0 · 提交 755d220 · 2026-11-24</div>
+  <div class="eyebrow">收尾开发版 · 基于 0.5.2（f32f961） · 2026-12-14</div>
   <h1>手账熊程序地图</h1>
   <p class="lead">手账熊由两个程序组成：每台电脑上的<strong>桌面程序</strong>（桌宠、小镇、桌面贴、知识库），和一台<strong>主机</strong>（存所有内容、在后台叫熊整理）。下面六张图依次讲：谁和谁说话，一张贴怎么存下来，后台在做什么，数据放在哪，怎么检核和发布，以及以后上公网要改哪几处。</p>
   <nav aria-label="目录"><ol>
@@ -188,7 +189,7 @@ footer { color: var(--soft); font-size: 13px; }
   </figure>
   <ul class="keep">
     <li>页面拿不到主机地址和登录凭据。登录用的 cookie 只在主进程里读，所以页面就算出了问题，也偷不走你的登录。</li>
-    <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的，例如桌面贴不能删贴，过去的日子只能补星。</li>
+    <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的，例如桌面贴不能删贴，过去的日子正文只读，可补星、挪位置和改天气心情。</li>
     <li>主机零依赖：只用 Node 自带的 HTTP 和 SQLite，没有第三方包。</li>
   </ul>
 </section>
@@ -236,7 +237,7 @@ footer { color: var(--soft); font-size: 13px; }
   <p class="lead">主机每 15 秒看一眼有没有活干。熊只在这里干活，一共三个 AI 调用，每个可以配不同的模型。</p>
   <figure>
     <div class="fig">
-      <svg viewBox="0 0 1000 370" role="img" aria-label="主机每 15 秒检查一次：跨日了就用 daily-summary 整理昨天、存进整理表、在小镇整理卡里看；有没寄的星就用 kb-ingest 清理打标签存进知识库，知识库窗口里能翻，一个标签两条起再用 kb-summary 汇总；知识库窗口的现在就理可以不等跨日。">
+      <svg viewBox="0 0 1000 370" role="img" aria-label="主机每 15 秒检查一次：跨日了就用 daily-summary 整理昨天、存进整理表、在小镇整理卡里看；有没寄的星就用 kb-ingest 清理打标签存进知识库，知识库窗口里能翻，一个标签一条起再用 kb-summary 汇总；知识库窗口的现在就理可以不等跨日。">
         <defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
         <circle class="r-out" cx="62" cy="165" r="44"/>
         <text class="t" x="62" y="162" text-anchor="middle">每 15 秒</text>
@@ -267,7 +268,7 @@ footer { color: var(--soft); font-size: 13px; }
 
         <line class="ln" x1="645" y1="270" x2="645" y2="298" marker-end="url(#a3)"/>
         <text class="lbl" x="654" y="290">有新条目</text>
-        <rect class="box-mark" x="560" y="300" width="170" height="56" rx="8"/><text class="t" x="645" y="324" text-anchor="middle">模型 kb-summary</text><text class="s" x="645" y="344" text-anchor="middle">一个标签两条起才汇总</text>
+        <rect class="box-mark" x="560" y="300" width="170" height="56" rx="8"/><text class="t" x="645" y="324" text-anchor="middle">模型 kb-summary</text><text class="s" x="645" y="344" text-anchor="middle">一个标签一条起才汇总</text>
         <path class="ln" d="M730 328 H855 V272" marker-end="url(#a3)"/>
         <text class="lbl" x="790" y="320" text-anchor="middle">汇总</text>
       </svg>
@@ -277,7 +278,7 @@ footer { color: var(--soft); font-size: 13px; }
   <ul class="keep">
     <li>没配模型就不调、不记账；调失败或回来的东西读不懂，原稿都留着。后台自动重试最多 5 次，间隔 1、5、15、60 分钟，第 5 次还失败就「已停」，在管理页改好模型后重新开始（每日整理的次数记在整理表的 <code>attempts</code> 列，知识库的只在内存里）。你自己点的「再理一次」「现在就理」不算次数。</li>
     <li>每次调用都在 <code>model-calls/</code> 记一行：哪个调用、哪个模型、多久、多少 token、成没成。管理页的「错误记录」「统计」就读这里。</li>
-    <li>三个调用在 <code>settings.ts</code> 的 <code>MODULES</code> 里列着，管理页照这张单子画；以后加调用只加一行。</li>
+    <li>有标签的一条也能汇总，汇总和失效判断都取最新 120 条。匹配时以 <code>summary.sourceCount</code> 标明实际覆盖数，过期时为 null。三个调用在 <code>settings.ts</code> 的 <code>MODULES</code> 里列着，管理页照这张单子画；以后加调用只加一行。</li>
   </ul>
 </section>
 
@@ -296,13 +297,14 @@ footer { color: var(--soft); font-size: 13px; }
         <dt>model-calls/</dt><dd>模型账本，一天一个文件</dd>
         <dt>events/</dt><dd>便利贴建、改、撕、还原的事件</dd>
         <dt>desktop-updates/</dt><dd>放出的安装包、清单和签名</dd>
-        <dt>backups/</dt><dd>备份：每日 14、每月 12、发布前 10、手动 10 份，各删各的</dd>
+        <dt>backups/</dt><dd>备份：每日 14、每月 12、发布前 10、手动 10 份，各删各的。自动备份遇到目录或写入异常，10 分钟后重试。</dd>
       </dl>
     </div>
     <div class="place pc">
       <h3>每台电脑 <span class="mono">%APPDATA%\doubear-desktop</span></h3>
       <dl>
-        <dt>sticky-m2/…/notes/</dt><dd>每张贴一份本机稿（还没交上的就在这）</dd>
+        <dt>sticky-m2/…/notes/</dt><dd>每张贴一份本机稿，含未解决的 conflict</dd>
+        <dt>sticky-m2/…/day-meta.json</dt><dd>按主机和账号分区，每天最后一组未确认的图章和操作编号</dd>
         <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态</dd>
         <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
         <dt>pet.json</dt><dd>小熊在哪、多大</dd>
@@ -367,7 +369,8 @@ footer { color: var(--soft); font-size: 13px; }
     <figcaption>正式主机从仓库旁边的 <code>D:\doubear-release</code> 跑，那里只放某次发布的提交，开发中的改动漏不进去。两个橙框是「停下来」的关口。</figcaption>
   </figure>
   <ul class="keep">
-    <li>检核前要先复制一份正在用的库，用的是 <code>VACUUM INTO</code>：主机开着也能复制出一份完整、一致的库。以后做备份也用这个办法。</li>
+    <li>检核前要先复制一份正在用的库，用的是 <code>VACUUM INTO</code>：主机开着也能复制出一份完整、一致的库。收纳盒遵循 Windows 桌面规则。Delete 把所选桌面文件、目录或快捷方式交给系统删除，优先回收，保留系统警告和取消。拖出、换盒和解除盒子只改收纳关系。外部文件或网址拖入时在桌面建快捷方式。检核版同样连接真实桌面。</li>
+    <li>scripts/desktop-package.ps1 按 desktop/package.json 预组装资源。本次构建独立输出，签名前检查唯一安装包、名称与产品版本。发布时在提交、停主机、放出更新前核对清单原文、名称、版本、字节数、SHA-256 和签名。</li>
     <li>回归脚本 <code>verify-town.mjs --town</code> 会自己起一个空主机、一个测试账号、一个开发版手账熊，把主要手势走一遍。它会弹窗口、抢焦点，跑之前先问你。</li>
   </ul>
 </section>
@@ -451,22 +454,29 @@ footer { color: var(--soft); font-size: 13px; }
 <!-- 8 查表 -->
 <section id="reference">
   <h2>查表</h2>
-  <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台页面按顺序加载 <code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>、<code>tray-stage-panel.js</code>、<code>tray-stage.js</code>。</p>
+  <ul class="keep">
+    <li>只有存在收纳盒、舞台首帧和本窗数据都已就绪、挂接成功并显示后才隐藏原生图标。只恢复本次藏起的图标。渲染退出、重新挂接失败、解除最后一盒、托盘恢复与退出共用恢复路径。恢复失败时可重试。读不出配置时保留原件，写盘成功才更新布局。</li>
+    <li>启动、唤醒和开窗都由 <code>notes-local.cjs</code> 的 <code>start()</code> 校验账号并恢复补传。收起前用 <code>flush()</code> 等待落盘。新的一天保留喝水一排的恢复逻辑，旧规划贴可读写，空白日不再新建规划贴。</li>
+    <li>备份目录不可读时，GET /api/admin/background 仍返回任务状态，backup.readError 说明原因，overdue 为 null。GET /api/admin/backups 返回 503，避免把读不到的备份当成零份。</li>
+    <li>GET /api/notes/day 返回 ownerId 和 deletions.notes、deletions.assets，仅含删项的编号及 rowVersion。只接受同账号同日的更高版本标记，跳过本机变动、冲突和在途稿。空响应不能证明删除。</li>
+    <li>GET 和 POST /api/notes/day-meta 可带 expectedOwnerId 核对会话。写入还可带 opId，复用 note_ops 保存回执（kind 为 day-meta，note_id 为日期）。图章按主机、账号和日期暂存，重试沿用同一编号。旧主机没有新增的账号校验及图章回执。</li>
+  </ul>
+  <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台页面按顺序加载 <code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>、<code>tray-stage-panel.js</code>、<code>tray-stage.js</code>。动画层也加载前两个脚本，与桌面舞台共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。</p>
   <div>
     <details>
       <summary>IPC 通道（窗口和主进程之间）</summary>
       <div class="tbl"><table>
         <thead><tr><th>前缀</th><th>方向</th><th>通道</th></tr></thead>
         <tbody>
-          <tr><td class="mono">pet:</td><td>桌宠 ↔ 主进程</td><td class="mono">toggle open quit menu drag-start drag-end note-start note-end selection feel keys-status update-status update-install；推 cue-color react clear-selection keys update</td></tr>
-          <tr><td class="mono">town:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image view hide exit retry open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready save-image get feel month drinks keys letters read-image diag cursor</td></tr>
+          <tr><td class="mono">pet:</td><td>桌宠 ↔ 主进程</td><td class="mono">toggle quit menu drag-start drag-end note-start note-end selection feel keys-status update-status update-install；推 cue-color react clear-selection keys update</td></tr>
+          <tr><td class="mono">town:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image view hide exit open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready save-image get feel month drinks keys letters read-image cursor</td></tr>
           <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice landing flush-request pass-reset kb-original kb-home update motion</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
           <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy close</td></tr>
           <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly tray-pull burst；回 settled flight</td></tr>
           <tr><td class="mono">workspace: update:</td><td>登录页 ↔ 主进程</td><td class="mono">workspace:hide workspace:minimize update:before update:ready</td></tr>
-          <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">spawn-tray-box drawer-pull</td></tr>
-          <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state update-box put-item remove-item move-loose dissolve-box launch-item context-menu delete-item drop-external stage-pass stage-focus；推 state blur</td></tr>
+          <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">viewport spawn-tray-box drawer-pull</td></tr>
+          <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state stage-ready update-box put-item remove-item move-loose dissolve-box launch-item context-menu delete-item drop-external stage-pass stage-focus；推 state blur</td></tr>
         </tbody>
       </table></div>
     </details>
@@ -476,7 +486,7 @@ footer { color: var(--soft); font-size: 13px; }
         <thead><tr><th>组</th><th>接口</th><th>谁用</th></tr></thead>
         <tbody>
           <tr><td>登录</td><td class="mono">GET /api/auth/status · POST /api/auth/register login logout · GET /api/version</td><td>登录页、桌面主进程、发布脚本</td></tr>
-          <tr><td>便利贴</td><td class="mono">GET /api/notes/status day history month drinks keys revision asset · POST create save placement delete restore reuse keys day-meta</td><td>本机存储、键鼠计数</td></tr>
+          <tr><td>便利贴</td><td class="mono">GET /api/notes/status day history month drinks keys revision asset day-meta · POST create save placement delete restore reuse keys day-meta</td><td>本机存储、键鼠计数</td></tr>
           <tr><td>相纸</td><td class="mono">POST /api/notes/asset/create place delete restore</td><td>本机存储</td></tr>
           <tr><td>每日整理</td><td class="mono">GET /api/notes/review · POST /api/notes/review</td><td>小镇整理卡</td></tr>
           <tr><td>知识库</td><td class="mono">GET kb/overview kb/tag · POST kb/run kb/memo kb/summary kb/item kb/item/delete kb/tag/rename kb/tag/merge kb/tag/delete</td><td>知识库窗口、整理卡的淡星</td></tr>
@@ -504,5 +514,5 @@ footer { color: var(--soft); font-size: 13px; }
   </div>
 </section>
 
-<footer>照着提交 755d220 的代码画。改了进程、窗口、通道、接口、表或配置时，这一页和 docs/程序架构-0.3.0-2026-11-24.md 一起改。</footer>
+<footer>初版基于 755d220，本轮对照 f32f961。改了进程、窗口、通道、接口、表或配置时，这一页和 docs/程序架构-0.3.0-2026-11-24.md 一起改。</footer>
 </div>

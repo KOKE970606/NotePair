@@ -1,6 +1,6 @@
 // 动画层页面：画跟手的纸（拉出）和飞回小熊的纸（回收）。坐标都是本窗口内的像素。
 const paper = document.getElementById('paper');
-const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const calmQuery = matchMedia('(prefers-reduced-motion: reduce)');
 let run = null;            // 拉出
 const flights = new Map(); // 回收：id -> 状态
 let frame = 0;
@@ -156,7 +156,7 @@ window.fx.onPullStart(data => {
     dir: 0, sx: 1, sy: 1, vsx: 0, vsy: 0, pulse: 1, vp: 0,
     lift: 0, shadow: 1, alpha: 1, last: performance.now(),
   };
-  if (reduced) Object.assign(run.feel, { maxTilt: 0, tensionStretch: 0, popKick: 0, followStiffness: 4000, followDamping: 130 });
+  if (calmQuery.matches) Object.assign(run.feel, { maxTilt: 0, tensionStretch: 0, popKick: 0, followStiffness: 4000, followDamping: 130 });
   paper.style.setProperty('--paper', data.color);
   paper.hidden = false;
   drawPull(run);
@@ -204,8 +204,8 @@ window.fx.onFly(data => {
   const f = data.feel;
   // 弧线的顶点：两点中间再往上抬一段。
   const mid = { x: (c.x + data.to.x) / 2, y: Math.min(c.y, data.to.y) - clamp(dist * f.arc, 30, 240) };
-  const duration = reduced ? 160 : clamp(f.flyMinMs + dist * f.flyMsPerPx, f.flyMinMs, f.flyMaxMs);
-  const state = { land: data.land === true, id: data.id, feel: reduced ? { ...f, liftMs: 0 } : f, node, c, mid, to: data.to, w: data.rect.width, h: data.rect.height, duration, start: performance.now(), shown: false, arrived: false };
+  const duration = calmQuery.matches ? 160 : clamp(f.flyMinMs + dist * f.flyMsPerPx, f.flyMinMs, f.flyMaxMs);
+  const state = { land: data.land === true, id: data.id, feel: calmQuery.matches ? { ...f, liftMs: 0 } : f, node, c, mid, to: data.to, w: data.rect.width, h: data.rect.height, duration, start: performance.now(), shown: false, arrived: false };
   node.style.transform = `translate(${data.rect.x}px, ${data.rect.y}px)`;
   document.body.append(node);
   flights.set(data.id, state);
@@ -213,17 +213,9 @@ window.fx.onFly(data => {
 });
 
 const trayFxLayer = document.getElementById('trayFxLayer');
-const FX_SPARKS = ['fx-spark-1.png', 'fx-spark-2.png', 'fx-spark-3.png', 'fx-spark-4.png'];
-const FX_BUBBLES = ['fx-bubble-1.png', 'fx-bubble-2.png', 'fx-bubble-3.png'];
-const FX_DROPS = ['fx-drop-1.png', 'fx-drop-2.png', 'fx-drop-3.png'];
 const KB_LENS_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="#6f5a43" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="9.8" r="6.3" fill="#e4f1f6"/><path d="M6.8 7.6q1.4-2 3.6-2.3" stroke="#fff" stroke-width="1.3"/><path d="m14.6 14.4 5.6 5.8" stroke-width="3.2"/><path d="m14.6 14.4 5.6 5.8" stroke="#f6e7cf" stroke-width="1.2"/></g><path transform="translate(10 9.8) scale(.34) translate(-12 -12.4)" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 
 let trayPullState = null;
-
-function artUrl(base, file) {
-  if (!base) return '';
-  return `${base.endsWith('/') ? base : `${base}/`}${file}`;
-}
 
 function makePullIcon(kind, iconUrl) {
   if (kind === 'kb') {
@@ -256,7 +248,7 @@ function paintTrayPull() {
   const ang = clamp(dx * 0.22, -18, 18);
   el.style.left = `${anchor.x + dx * 0.62}px`;
   el.style.top = `${anchor.y + dy * 0.62}px`;
-  el.style.transform = reduced
+  el.style.transform = calmQuery.matches
     ? 'translate(-50%, -50%)'
     : `translate(-50%, -50%) scale(${(0.86 + ratio * 0.26).toFixed(2)}, ${(0.95 - ratio * 0.1).toFixed(2)}) rotate(${ang.toFixed(1)}deg)`;
 }
@@ -309,59 +301,14 @@ window.fx.onTrayPull((data) => {
   }
 });
 
-function spawnPopRingFx(cx, cy, base) {
-  const ring = document.createElement('div');
-  ring.className = 'pop-ring';
-  ring.style.left = `${cx}px`;
-  ring.style.top = `${cy}px`;
-  trayFxLayer.appendChild(ring);
-  setTimeout(() => ring.remove(), 460);
-  if (!base) return;
-  for (let i = 0; i < 3; i++) {
-    const ang = (Math.PI * 2 * i) / 3 + Math.random() * 0.6;
-    const dist = 24 + Math.random() * 14;
-    const b = document.createElement('img');
-    b.className = 'bubble-drop';
-    b.src = artUrl(base, i === 0 ? FX_BUBBLES[0] : FX_DROPS[i % FX_DROPS.length]);
-    b.alt = '';
-    b.style.width = '16px';
-    b.style.height = '16px';
-    b.style.left = `${cx - 8}px`;
-    b.style.top = `${cy - 8}px`;
-    b.style.setProperty('--dx', `${(Math.cos(ang) * dist).toFixed(0)}px`);
-    b.style.setProperty('--dy', `${(Math.sin(ang) * dist).toFixed(0)}px`);
-    b.style.setProperty('--rot', `${((Math.random() - 0.5) * 40).toFixed(0)}deg`);
-    trayFxLayer.appendChild(b);
-    setTimeout(() => b.remove(), 580);
-  }
-}
-
-function spawnSparksFx(cx, cy, base) {
-  if (!base) return;
-  const offsets = [
-    { sx: '-26px', sy: '-24px' },
-    { sx: '28px', sy: '-20px' },
-    { sx: '-22px', sy: '24px' },
-    { sx: '26px', sy: '22px' },
-  ];
-  offsets.forEach((o, i) => {
-    const sp = document.createElement('div');
-    sp.className = 'drop-spark';
-    sp.style.left = `${cx - 10}px`;
-    sp.style.top = `${cy - 10}px`;
-    sp.style.setProperty('--sx', o.sx);
-    sp.style.setProperty('--sy', o.sy);
-    const img = document.createElement('img');
-    img.src = artUrl(base, FX_SPARKS[i % FX_SPARKS.length]);
-    img.alt = '';
-    sp.appendChild(img);
-    trayFxLayer.appendChild(sp);
-    setTimeout(() => sp.remove(), 500);
+window.fx.onBurst(data => {
+  if (!data || !trayFxLayer || calmQuery.matches) return;
+  const { FX, artHref } = window.trayBoxPhysics;
+  const { kind, x, y, artBaseUrl } = data;
+  const effects = window.trayStageFx.create({
+    stage: trayFxLayer, calmQuery, FX,
+    art: artBaseUrl ? file => artHref(artBaseUrl, file) : null,
   });
-}
-
-window.fx.onBurst((data) => {
-  if (!data || !trayFxLayer || reduced) return;
-  if (data.kind === 'pop-ring') spawnPopRingFx(data.x, data.y, data.artBaseUrl);
-  else if (data.kind === 'sparks') spawnSparksFx(data.x, data.y, data.artBaseUrl);
+  if (kind === 'pop-ring') effects.spawnPopRing(x, y);
+  else if (kind === 'sparks') effects.spawnDropSparks(x, y);
 });

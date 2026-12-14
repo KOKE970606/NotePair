@@ -15,7 +15,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
-import { BACKUP_KINDS, backupNow, backupTime, defaultBackupDir, describeBackup, listBackups, type AutoBackup, type BackupKind } from './backup.ts';
+import { BACKUP_KINDS, backupNow, backupTime, defaultBackupDir, describeBackup, backupGroups, type AutoBackup, type BackupKind } from './backup.ts';
 import type { EventLog } from './events.ts';
 import type { AdminAccess } from './net.ts';
 import type { KnowledgeBase } from './kb.ts';
@@ -242,11 +242,13 @@ export function createAdmin(opts: {
     };
   }
 
+  const backupReadError = '读不到备份目录，检查一下目录位置和读取权限。';
+
   /** 每一种备份最新一份的时间；还有最近一份成功的自动备份（每日、每月）是什么时候。 */
   function latestBackups() {
     const into = defaultBackupDir(root);
-    const latest = Object.fromEntries((Object.keys(BACKUP_KINDS) as BackupKind[]).map((kind) => {
-      const name = listBackups(into, kind)[0];
+    const latest = Object.fromEntries(backupGroups(into).map(({ kind, names }) => {
+      const name = names[0];
       return [kind, name ? { name, at: backupTime(name)?.toISOString() ?? null } : null];
     })) as Record<BackupKind, { name: string; at: string | null } | null>;
     const autos = [latest.daily, latest.monthly].map((x) => (x?.at ? new Date(x.at) : null)).filter((d): d is Date => !!d);
@@ -312,7 +314,14 @@ export function createAdmin(opts: {
       return { user: u.name, pending, due, ...kb.autoRetry(u.id) };
     });
 
-    const { latest, latestAuto } = latestBackups();
+    let inventory;
+    try {
+      inventory = latestBackups();
+    } catch (error) {
+      if (!(error as NodeJS.ErrnoException).code) throw error;
+      // 目录不可读时，仍要能看到后台其他任务和自动备份最后一次尝试。
+      inventory = null;
+    }
     const auto = opts.autoBackup;
     return {
       today,
@@ -322,9 +331,10 @@ export function createAdmin(opts: {
       backup: {
         on: auto !== null && auto !== undefined,
         lastResult: auto?.lastResult ?? null,
-        latest,
-        latestAuto: latestAuto?.toISOString() ?? null,
-        overdue: backupOverdue(latestAuto, new Date()),
+        ...(inventory ? {} : { readError: backupReadError }),
+        latest: inventory?.latest ?? {},
+        latestAuto: inventory?.latestAuto?.toISOString() ?? null,
+        overdue: inventory ? backupOverdue(inventory.latestAuto, new Date()) : null,
       },
     };
   }
@@ -334,9 +344,9 @@ export function createAdmin(opts: {
     const into = defaultBackupDir(root);
     return {
       dir: into,
-      kinds: (Object.keys(BACKUP_KINDS) as BackupKind[]).map((kind) => ({
+      kinds: backupGroups(into).map(({ kind, names }) => ({
         kind, label: BACKUP_KINDS[kind].label, keep: BACKUP_KINDS[kind].keep,
-        items: listBackups(into, kind).map((name) => describeBackup(into, name)),
+        items: names.map((name) => describeBackup(into, name)),
       })),
     };
   }
@@ -394,31 +404,22 @@ export function createAdmin(opts: {
       return;
     }
 
-    if (p === '/api/admin/gateway' && method === 'POST') {
+    if (method === 'POST' && (p === '/api/admin/gateway' || p === '/api/admin/model')) {
       try {
-        await saveGateway(root, {
-          provider: String(body?.provider ?? '') as Provider,
-          baseUrl: String(body?.baseUrl ?? ''),
-          apiKey: body?.apiKey === undefined ? undefined : String(body.apiKey),
-        });
-      } catch (e) {
-        sendJson(res, 400, { error: (e as Error).message });
-        return;
-      }
-      opts.noteReview?.().clearAutoRetry();
-      opts.kb?.().clearAutoRetry();
-      sendJson(res, 200, { ok: true, ...payload() });
-      return;
-    }
-
-    if (p === '/api/admin/model' && method === 'POST') {
-      try {
-        await saveCallModel(root, String(body?.call ?? DAILY_SUMMARY), {
-          model: body?.model === undefined ? undefined : String(body.model),
-          temperature: body?.temperature,
-          maxTokens: body?.maxTokens,
-          timeoutMs: body?.timeoutMs,
-        });
+        if (p === '/api/admin/gateway') {
+          await saveGateway(root, {
+            provider: String(body?.provider ?? '') as Provider,
+            baseUrl: String(body?.baseUrl ?? ''),
+            apiKey: body?.apiKey === undefined ? undefined : String(body.apiKey),
+          });
+        } else {
+          await saveCallModel(root, String(body?.call ?? DAILY_SUMMARY), {
+            model: body?.model === undefined ? undefined : String(body.model),
+            temperature: body?.temperature,
+            maxTokens: body?.maxTokens,
+            timeoutMs: body?.timeoutMs,
+          });
+        }
       } catch (e) {
         sendJson(res, 400, { error: (e as Error).message });
         return;
@@ -511,7 +512,12 @@ export function createAdmin(opts: {
     }
 
     if (p === '/api/admin/backups' && method === 'GET') {
-      sendJson(res, 200, backups());
+      try {
+        sendJson(res, 200, backups());
+      } catch (error) {
+        if (!(error as NodeJS.ErrnoException).code) throw error;
+        sendJson(res, 503, { error: backupReadError });
+      }
       return;
     }
 

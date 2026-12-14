@@ -29,6 +29,7 @@ const INGEST = 'kb-ingest';
 const SUMMARY = 'kb-summary';
 /** 一个标签几条起才整理：一条也理（用户 11-24）。条目只当回原文的路，一页要看的是汇总。 */
 export const MIN_SUMMARY = 1;
+const SUMMARY_LIMIT = 120;
 /** 条目标题：熊起的不超过 12 个字，程序收的时候放宽到 20；没有就用正文第一行压一压。 */
 const TITLE_SHOW = 12;
 const MAX_TITLE = 20;
@@ -587,21 +588,6 @@ export class KnowledgeBase {
     return { sent, left, unconfigured, as: tomorrow };
   }
 
-  /** 所有人的星都寄一遍，连今天的。 */
-  async runAll(today: string) {
-    const users = this.db.prepare('SELECT id FROM users').all() as Array<{ id: string }>;
-    let sent = 0;
-    let left = 0;
-    let unconfigured = false;
-    for (const { id } of users) {
-      const r = await this.run(id, today, true);
-      sent += r.sent;
-      left += r.left;
-      if (r.status === 'unconfigured') unconfigured = true;
-    }
-    return { sent, left, unconfigured };
-  }
-
   /* ---------------- 知识库窗口（第 7 步）：按标签翻、改、撕、合并、汇总 ---------------- */
 
   /** 左边一列标签（按条目多少排）、「没贴标签」几条、还有几条星没寄（「现在就理」有没有可理的）。 */
@@ -623,7 +609,7 @@ export class KnowledgeBase {
           SELECT 1 FROM kb_item_tags it JOIN kb_tags t ON t.user_id = it.user_id AND t.tag_id = it.tag_id
           WHERE it.user_id = i.user_id AND it.item_id = i.item_id) ORDER BY i.source_date DESC, i.created_at DESC`).all(user)
       : this.db.prepare(`SELECT i.* FROM kb_items i JOIN kb_item_tags it ON it.user_id = i.user_id AND it.item_id = i.item_id
-          WHERE i.user_id = ? AND it.tag_id = ? AND i.deleted = 0 ORDER BY i.source_date DESC, i.created_at DESC`).all(user, tagId)
+          WHERE i.user_id = ? AND it.tag_id = ? AND i.deleted = 0 ORDER BY i.source_date DESC, i.created_at DESC, i.rowid DESC`).all(user, tagId)
     ) as Array<Record<string, any>>;
     return rows.map((r) => ({
       id: String(r.item_id), kind: String(r.kind), text: String(r.text), title: String(r.title ?? '') || fallbackTitle(String(r.text)),
@@ -644,7 +630,9 @@ export class KnowledgeBase {
     const items = this.tagItems(user, tagId);
     const row = tagId === UNTAGGED || items.length < MIN_SUMMARY ? undefined
       : this.db.prepare('SELECT summary, item_key, updated_at FROM kb_summaries WHERE user_id = ? AND tag_id = ?').get(user, tagId) as { summary: string; item_key: string; updated_at: string } | undefined;
-    const summary = row ? { text: row.summary, updatedAt: row.updated_at, fresh: row.item_key === this.itemsKey(items) } : null;
+    const source = items.slice(0, SUMMARY_LIMIT);
+    const fresh = !!row && row.item_key === this.itemsKey(source);
+    const summary = row ? { text: row.summary, updatedAt: row.updated_at, fresh, sourceCount: fresh ? source.length : null } : null;
     return { tag, items, summary };
   }
 
@@ -665,8 +653,9 @@ export class KnowledgeBase {
     if (!page.items.length) return { status: 'empty' as const };
     if (page.items.length < MIN_SUMMARY) return { status: 'single' as const };
     if (!this.configured(SUMMARY)) return { status: 'unconfigured' as const };
-    const key = this.itemsKey(page.items);
-    const list = page.items.slice(0, 120).map((i) => `- ${i.date}：${i.text.replace(/\n+/g, '；')}`).join('\n');
+    const source = page.items.slice(0, SUMMARY_LIMIT);
+    const key = this.itemsKey(source);
+    const list = source.map((i) => `- ${i.date}：${i.text.replace(/\n+/g, '；')}`).join('\n');
     const prompt = readFileSync(SUMMARY_PROMPT, 'utf8').split('{{tag}}').join(page.tag.name).split('{{items}}').join(list);
     const content = await this.complete({
       business: SUMMARY, prompt, maxTokens: 3000,

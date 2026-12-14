@@ -1,6 +1,5 @@
 /* 统一桌面舞台：1:1 复刻原型玻璃盒、无白框桌面图标、全交互动画与不裁切手绘特效。 */
 :root {
-  --glass-blur: 15px;
   --glass-edge: .84;
   --ll-title-font: "LXGW Marker Gothic", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
   --ll-reading-font: "Yozai", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
@@ -275,7 +274,7 @@ html, body, .desktop-stage {
 .ink-button svg.ink .red { fill: none; stroke: #c2412d; }
 .ink-button svg.ink .line { fill: none; stroke: #6f5a43; }
 
-.tear-confirm-slip {
+.tear-confirm-slip, .storage-slip {
   position: absolute; right: 6px; top: 38px; z-index: 25;
   padding: 6px 11px 7px; border: 1px solid rgb(194 65 45 / .34); cursor: pointer; white-space: nowrap;
   font: 13px var(--ll-title-font); color: #c2412d;
@@ -284,6 +283,10 @@ html, body, .desktop-stage {
   box-shadow: 1px 3px 10px rgb(58 44 30 / .22);
   transform: rotate(-1.5deg);
   animation: slip-in .16s cubic-bezier(.3, 1.4, .6, 1);
+}
+.storage-slip {
+  pointer-events: none; right: auto; z-index: 200; color: #593f34;
+  transform: translateX(-50%) rotate(-1deg); animation: none;
 }
 .tear-confirm-slip:hover { background: #fff3ef; transform: rotate(-1.5deg) scale(1.04); }
 @keyframes slip-in { from { opacity: 0; transform: rotate(-1.5deg) scale(.8); } }
@@ -360,33 +363,6 @@ html, body, .desktop-stage {
 .drag-ghost .ico-fallback { width: 38px; height: 38px; border-radius: 10px; background: rgb(246 226 184 / .8); }
 .drag-ghost span { font: 12px var(--ll-reading-font); color: #241e1a; white-space: nowrap; max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
 
-.pop-ring {
-  position: fixed; z-index: 9997; width: 44px; height: 44px; border-radius: 50%;
-  border: 2.5px solid rgb(255 255 255 / .95); box-shadow: 0 0 12px rgb(255 255 255 / .65);
-  pointer-events: none; transform: translate(-50%, -50%) scale(.35);
-  animation: pop-ring-out .42s cubic-bezier(.22, 1, .36, 1) forwards;
-}
-@keyframes pop-ring-out {
-  0%   { opacity: .95; transform: translate(-50%, -50%) scale(.35); border-width: 3px; }
-  100% { opacity: 0;   transform: translate(-50%, -50%) scale(1.75); border-width: .8px; }
-}
-.bubble-drop {
-  position: fixed; z-index: 9998; pointer-events: none; object-fit: contain;
-  animation: bdrop-fly .56s cubic-bezier(.2, .85, .32, 1) forwards;
-}
-@keyframes bdrop-fly {
-  0%   { opacity: 1; transform: translate(0, 0) scale(.5) rotate(0deg); }
-  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.25) rotate(var(--rot, 24deg)); }
-}
-.drop-spark {
-  position: fixed; z-index: 9996; width: 20px; height: 20px; pointer-events: none;
-  animation: spark-pop .48s cubic-bezier(.22, 1, .36, 1) forwards;
-}
-.drop-spark img { width: 100%; height: 100%; object-fit: contain; display: block; }
-@keyframes spark-pop {
-  0%   { opacity: 1; transform: translate(0, 0) scale(.45) rotate(0deg); }
-  100% { opacity: 0; transform: translate(var(--sx), var(--sy)) scale(1.18) rotate(32deg); }
-}
 .fx-bonk {
   position: fixed; z-index: 9997; width: 32px; height: 32px; pointer-events: none;
   transform: translate(-50%, -50%) scale(.5);
@@ -478,7 +454,7 @@ html, body, .desktop-stage {
 .icon-pick-btn img { width: 50px; height: 50px; object-fit: contain; pointer-events: none; display: block; }
 
 @media (prefers-reduced-motion: reduce) {
-  .glass-box, .title-char, .box-big-ico, .tear-confirm-slip, .watercolor-drop, .fx-bonk, .bubble-drop, .drop-spark, .pop-ring, .customize-panel {
+  .glass-box, .title-char, .box-big-ico, .tear-confirm-slip, .watercolor-drop, .fx-bonk, .customize-panel {
     animation: none !important;
     transition: none !important;
   }

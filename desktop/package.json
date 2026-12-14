@@ -70,15 +70,16 @@
       "kb.js",
       "kb-lens.svg",
       "keycount.cjs",
-      "keycount/**",
+      "keycount/keycount.exe",
       "tray-store.cjs",
       "tray-helper.cjs",
-      "tray-helper/**",
+      "tray-helper/tray-helper.exe",
       "desktop-tray.cjs",
       "tray-box-physics.cjs",
       "tray-stage.html",
       "tray-stage.css",
       "tray-stage.js",
+      "tray-stage-fx.css",
       "tray-stage-fx.js",
       "tray-stage-panel.js",
       "tray-stage-preload.cjs"
@@ -103,7 +104,11 @@
       },
       {
         "from": "../assets/art/town-v1/polaroid-next",
-        "to": "assets/art/town-v1/polaroid-next"
+        "to": "assets/art/town-v1/polaroid-next",
+        "filter": [
+          "paper-base.png",
+          "flower-daisy.png"
+        ]
       },
       {
         "from": "../assets/art/desktop-tray",

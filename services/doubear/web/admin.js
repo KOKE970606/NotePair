@@ -350,6 +350,10 @@ async function loadBackground() {
   else if (!b.lastResult) line('主机这次开起来以后还没轮到自动备份（今天已经备过，或刚开）。');
   else if (b.lastResult.ok) line(`最近一次自动备份：${fmtTime(b.lastResult.at)} 备好了 ${b.lastResult.name}。`, 'st-ok');
   else line(`最近一次自动备份：${fmtTime(b.lastResult.at)} 没成功：${b.lastResult.error}。过一会儿会再试。`, 'st-bad');
+  if (b.readError) {
+    line(b.readError, 'st-bad');
+    return;
+  }
   const auto = b.latestAuto ? `最近一份成功的自动备份：${fmtTime(b.latestAuto)}（${ago(Date.now() - Date.parse(b.latestAuto))}前）` : '还没有一份成功的自动备份';
   const why = b.latestAuto ? '超过两天了' : '';
   line(b.overdue ? `${auto}${why ? `，${why}` : ''}。去「错误记录」看看是怎么回事。` : `${auto}。`, b.overdue ? 'overdue' : '');
@@ -369,7 +373,11 @@ async function loadBackups(data) {
   if (!d) {
     const r = await api('/api/admin/backups');
     if (r.status === 401) return show('login');
-    if (!r.ok) return msg($('backupsMsg'), r.data.error ?? '读不到备份', 'bad');
+    if (!r.ok) {
+      $('backupKinds').replaceChildren();
+      return msg($('backupsMsg'), r.data.error ?? '读不到备份', 'bad');
+    }
+    msg($('backupsMsg'), '');
     d = r.data;
   }
   $('backupsHint').textContent = `放在 ${d.dir}。主机每天自动备一份；发布前、双击 备份.bat 也会备。还原要先停主机，再用 scripts/restore.mjs（见 docs/备份与还原.md）。`;

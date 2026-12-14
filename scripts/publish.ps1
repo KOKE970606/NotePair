@@ -9,6 +9,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'desktop-package.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 $port = if ($env:DOUBEAR_WEB_PORT) { [int]$env:DOUBEAR_WEB_PORT } else { 6820 }
 $releaseDir = if ($env:DOUBEAR_RELEASE_DIR) { $env:DOUBEAR_RELEASE_DIR } else { Join-Path (Split-Path -Parent $repo) ((Split-Path -Leaf $repo) + '-release') }
@@ -89,6 +90,8 @@ Step "打安装包 $Version"
 if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
 try {
   & (Join-Path $PSScriptRoot 'build-desktop.ps1') -Version $Version -FeedDir $staging
+  $config = Get-Content -LiteralPath (Join-Path $repo 'desktop\app-config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  $approved = Get-DouBearStagedInstaller $staging $Version $config.publisherCert
 } catch {
   Stop-Release "打包失败：$($_.Exception.Message)"
 }
@@ -113,6 +116,11 @@ if (Test-Path (Join-Path $releaseDir '.git')) {
   if ($head.Code -eq 0) { $previous = [string]$head.Text[0] }
 }
 $previousVersion = Get-HostVersion
+try {
+  $null = Get-DouBearStagedInstaller $staging $Version $config.publisherCert $approved.Bytes
+} catch {
+  Stop-Release "切换前核验失败：$($_.Exception.Message)" "版本 $Version 已提交，安装包没放出去。主机没动。"
+}
 if ((Stop-Host) -ne 0) { Stop-Release "端口 $port 被别的程序占着，没法换主机。" "版本 $Version 已提交，安装包没放出去。主机没动。" }
 if ($previous) {
   if ((Invoke-Shown $releaseDir "git checkout -q --detach --force $tag") -ne 0) {
@@ -142,14 +150,19 @@ Write-Host "新主机已起来，版本 $Version。" -ForegroundColor Green
 
 # ---- 6. 放出安装包：主机确认没问题之后才让客户端更新 ----
 Step '放出安装包'
-New-Item -ItemType Directory -Force $feedDir | Out-Null
-$installer = Get-ChildItem $staging -Filter '*.exe' | Select-Object -First 1
-if (-not $installer) { Stop-Release '暂存处找不到安装包。' "主机已是 $Version，客户端没有更新。" }
-# 先放安装包，再放签名和清单；客户端看到新清单时，安装包一定已经在了。
-Copy-Item $installer.FullName $feedDir -Force
-$sig = Join-Path $staging 'latest.json.sig'
-if (Test-Path $sig) { Copy-Item $sig $feedDir -Force } else { Remove-Item (Join-Path $feedDir 'latest.json.sig') -Force -ErrorAction SilentlyContinue }
-Copy-Item (Join-Path $staging 'latest.json') $feedDir -Force
+try {
+  $release = Get-DouBearStagedInstaller $staging $Version $config.publisherCert $approved.Bytes
+  New-Item -ItemType Directory -Force $feedDir | Out-Null
+  $installer = $release.Installer
+  $target = Join-Path $feedDir $installer.Name
+  Copy-Item -LiteralPath $installer.FullName -Destination $target -Force
+  Assert-DouBearManifest $release.Manifest (Get-Item -LiteralPath $target) $Version
+  # 只放出刚核过签名的清单原文，最后一步才让客户端看到新版本。
+  [IO.File]::WriteAllText((Join-Path $feedDir 'latest.json.sig'), [Convert]::ToBase64String($release.Signature))
+  [IO.File]::WriteAllBytes((Join-Path $feedDir 'latest.json'), $release.Bytes)
+} catch {
+  Stop-Release "放出安装包失败：$($_.Exception.Message)" "主机已是 $Version，请核对更新目录。"
+}
 
 Write-Host ''
 Write-Host '== 发布好了 ==' -ForegroundColor Green

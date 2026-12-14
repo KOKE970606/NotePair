@@ -9,9 +9,7 @@ import { join } from 'node:path';
 
 import { createModelRuntime } from '../src/model.ts';
 import {
-  aggregateStats,
   appendModelCall,
-  failedCalls,
   modelCallPath,
   readModelCalls,
 } from '../src/ledger.ts';

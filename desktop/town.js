@@ -39,9 +39,7 @@ function fitOnBoard(item) {
   return { x: Math.max(0, Math.min(item.x, room - width)), width };
 }
 const status = document.getElementById('status');
-const deleteConfirmation = document.getElementById('deleteConfirmation');
 let reusingHistory = false;
-let confirmedAction = null;
 const dateStyle = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: 'long', day: 'numeric' });
 const weekdayStyle = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', weekday: 'long' });
 let state = null;
@@ -253,7 +251,7 @@ async function carryToToday(texts, date, block) {
   if (dialog.open) dialog.close();
   await addNote(undefined, body);
 }
-function renderMinutes({ review, structure, write, dialog, date }) {
+function renderMinutes({ review, structure, write, date }) {
   const { topics } = structure;
   const open = topics.flatMap(topic => topic.items.filter(item => item.kind === 'todo').map(item => ({ ...item, topic: topic.title })));
   if (open.length) {
@@ -390,7 +388,7 @@ async function openDailyReview(run = false) {
   }).format(new Date(review.capturedAt)) : '';
   write('p', stamp ? `${date} · 截至 ${stamp}` : date).className = 'review-date';
   // 纪要式整理（按主题分点）走新的排法；以前存下的整理仍按原来的样子显示。
-  if (structure.topics?.length) renderMinutes({ review, structure, write, dialog, date });
+  if (structure.topics?.length) renderMinutes({ review, structure, write, date });
   else {
     if (summary) write('p', summary).className = 'review-overview';
     const points = structure.points?.map(point => point.text);
@@ -628,19 +626,6 @@ function commitTorn(id, remove = true) {
 }
 function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id); }
 window.addEventListener('pagehide', commitAllTorn);
-
-function confirmDeletion(label, action) {
-  if (deleteConfirmation.open) return;
-  confirmedAction = action;
-  deleteConfirmation.returnValue = 'cancel';
-  document.getElementById('deletePrompt').textContent = label;
-  deleteConfirmation.showModal();
-}
-deleteConfirmation.addEventListener('close', () => {
-  const action = confirmedAction;
-  confirmedAction = null;
-  if (deleteConfirmation.returnValue === 'delete') action?.();
-});
 
 function announce(message) {
   status.textContent = message;

@@ -600,7 +600,7 @@ test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；
   const origAdd = store.add.bind(store);
   store.add = async seed => { addedSeeds.push(seed); return origAdd(seed); };
   store.state.viewDate = '2026-11-20';
-  store.reuseHistory = async id => ({
+  store.reuseHistory = async () => ({
     ok: true,
     show: false,
     note: { id: 'reused-1', kind: 'note', day: store.state.today, color: '#fff0ad', x: 50, y: 50, width: 300, height: 270, body: '{}' },

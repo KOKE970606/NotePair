@@ -45,8 +45,6 @@ export function drinkLine(color: string, body: string): string {
     default: return '';
   }
 }
-/** 喝水一排的事实：几瓶、多少升。 */
-export const waterLine = (body: string) => drinkLine(WATER_COLOR, body);
 
 export const NOTE_FORMAT_VERSION = 2;
 export const NOTE_BODY_MAX = 200_000;
@@ -430,6 +428,18 @@ export class NoteStore {
       .all(userId, date) as NoteRow[];
   }
 
+  /** 只给同账号的旧缓存提供删除依据，不传已删正文或相纸内容。 */
+  deletionsByDate(userId: string, date: string) {
+    return {
+      notes: this.db.prepare(
+        'SELECT note_id AS noteId, row_version AS rowVersion FROM notes WHERE user_id = ? AND work_date = ? AND deleted = 1',
+      ).all(userId, date),
+      assets: this.db.prepare(
+        'SELECT asset_id AS assetId, row_version AS rowVersion FROM note_assets WHERE user_id = ? AND work_date = ? AND deleted = 1',
+      ).all(userId, date),
+    };
+  }
+
   /** 有正文或独立图片的日子；仅有图片也必须能回看。 */
   historyDates(userId: string): Array<{ date: string; count: number }> {
     const rows = this.db
@@ -480,6 +490,17 @@ export class NoteStore {
       this.db.exec('ROLLBACK');
       throw e;
     }
+  }
+
+  /** 图章与回执同一事务：补传已成功但回包丢失时，不用旧图章盖掉另一端的新选择。 */
+  setDayMeta(userId: string, stamp: { date: string; weather: string; mood: string }, opId?: string) {
+    return this.tx(() => {
+      this.db.prepare(`INSERT INTO note_day_meta (user_id, work_date, weather, mood, updated_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, work_date) DO UPDATE SET weather = excluded.weather, mood = excluded.mood, updated_at = excluded.updated_at`)
+        .run(userId, stamp.date, stamp.weather, stamp.mood, this.now());
+      if (opId) this.saveOp(userId, opId, 'day-meta', stamp.date, stamp);
+      return stamp;
+    });
   }
 
   /**
@@ -935,7 +956,8 @@ export function createNotesApi(opts: {
         return {
           status: 200,
           body: {
-            date, today, editable: date === today,
+            date, today, editable: date === today, ownerId: userId,
+            deletions: store.deletionsByDate(userId, date),
             notes: store.listByDate(userId, date).map(noteView),
             ...(plan?.deleted === 1 ? { deletedDailyPlan: noteView(plan) } : {}),
             assets: store.listAssetsByDate(userId, date).map(noteAssetView),
@@ -1072,13 +1094,21 @@ export function createNotesApi(opts: {
       if (path === '/api/notes/day-meta' && (method === 'GET' || method === 'POST')) {
         const date = method === 'GET' ? query.get('date') ?? '' : String(body?.date ?? '');
         if (!isValidDateKey(date) || date > today) return bad('还不能记未来的日子');
+        // 只认会话。读写途中恰好换号时拒绝，兼容未附校验值的旧桌面。
+        const expected = method === 'GET' ? query.get('expectedOwnerId') ?? undefined : body.expectedOwnerId;
+        if (expected !== undefined && expected !== userId) {
+          return { status: 401, body: { error: '账号已经切换，请重新登录' } };
+        }
         if (method === 'POST') {
           const weather = String(body.weather ?? '');
           const mood = String(body.mood ?? '');
           if (!DAY_WEATHER.includes(weather) || !DAY_MOOD.includes(mood)) return bad('图章无效');
-          store.db.prepare(`INSERT INTO note_day_meta (user_id, work_date, weather, mood, updated_at) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, work_date) DO UPDATE SET weather = excluded.weather, mood = excluded.mood, updated_at = excluded.updated_at`)
-            .run(userId, date, weather, mood, new Date(clock()).toISOString());
+          if (body.opId !== undefined) {
+            if (typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
+            const done = replay(userId, body.opId);
+            if (done) return done;
+          }
+          return { status: 200, body: store.setDayMeta(userId, { date, weather, mood }, body.opId) };
         }
         const row = store.db.prepare('SELECT weather, mood FROM note_day_meta WHERE user_id = ? AND work_date = ?')
           .get(userId, date) as { weather: string; mood: string } | undefined;

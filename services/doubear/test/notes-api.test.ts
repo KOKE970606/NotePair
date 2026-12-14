@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -105,6 +105,19 @@ test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、�
     assert.match(st.data.today, /^\d{4}-\d{2}-\d{2}$/);
     const today = st.data.today;
 
+    // 老桌面仍可写图章；新桌面的账号校验值只用于拒绝已换号的补传。
+    const stamp = { date: today, weather: 'sun', mood: 'good' };
+    assert.deepEqual((await call(base, alice, 'POST', '/api/notes/day-meta', stamp)).data, stamp);
+    const upload = { ...stamp, expectedOwnerId: st.data.user.id, opId: opId('stamp') };
+    assert.equal((await call(base, bob, 'POST', '/api/notes/day-meta', upload)).status, 401);
+    assert.equal((await call(base, bob, 'GET', `/api/notes/day-meta?date=${today}&expectedOwnerId=${st.data.user.id}`)).status, 401);
+    assert.equal((await call(base, bob, 'GET', `/api/notes/day-meta?date=${today}`)).data.weather, '');
+    assert.equal((await call(base, alice, 'POST', '/api/notes/day-meta', upload)).status, 200);
+    const later = { ...stamp, weather: 'rain' };
+    await call(base, alice, 'POST', '/api/notes/day-meta', later);
+    assert.deepEqual((await call(base, alice, 'POST', '/api/notes/day-meta', upload)).data, stamp);
+    assert.deepEqual((await call(base, alice, 'GET', `/api/notes/day-meta?date=${today}`)).data, later);
+
     // ---- 创建：幂等重放只建一张 ----
     const createBody = {
       opId: opId('create-a1'),
@@ -198,8 +211,24 @@ test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、�
     const del = await call(base, alice, 'POST', '/api/notes/delete', { opId: opId('del-a1'), noteId: noteId('a1') });
     assert.equal(del.status, 200);
     assert.equal(del.data.note.deleted, true);
+    const assetId = 'asset-test-deletions';
+    const createdAsset = await call(base, alice, 'POST', '/api/notes/asset/create', {
+      assetId, opId: opId('picture'), name: 'test.gif', mime: 'image/gif', workDate: today,
+      data: Buffer.from('GIF89a-test').toString('base64'),
+    });
+    assert.equal(createdAsset.status, 200);
+    const hidden = await call(base, alice, 'POST', '/api/notes/asset/delete', { assetId, opId: opId('hide-picture') });
+    assert.equal(hidden.status, 200);
     const afterDelete = await call(base, alice, 'GET', `/api/notes/day?date=${today}`);
     assert.equal(afterDelete.data.notes.length, 0);
+    assert.equal(afterDelete.data.ownerId, st.data.user.id);
+    assert.deepEqual(afterDelete.data.deletions, {
+      notes: [{ noteId: noteId('a1'), rowVersion: del.data.note.rowVersion }],
+      assets: [{ assetId, rowVersion: hidden.data.asset.rowVersion }],
+    });
+    const none = { notes: [], assets: [] };
+    assert.deepEqual((await call(base, alice, 'GET', '/api/notes/day?date=2000-01-01')).data.deletions, none);
+    assert.deepEqual((await call(base, bob, 'GET', '/api/notes/day')).data.deletions, none);
     const late = await call(base, alice, 'POST', '/api/notes/save', {
       opId: opId('save-a1-late'),
       noteId: noteId('a1'),
@@ -218,6 +247,10 @@ test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、�
     assert.equal(restore.data.note.deleted, false);
     assert.equal(restore.data.note.body, 'A 第二版\n\n空行保留');
     assert.equal(restore.data.note.placement.x, 210);
+    const returned = await call(base, alice, 'POST', '/api/notes/asset/restore', { assetId, opId: opId('restore-picture') });
+    assert.equal(returned.status, 200);
+    assert.ok(returned.data.asset.rowVersion > hidden.data.asset.rowVersion);
+    assert.deepEqual((await call(base, alice, 'GET', '/api/notes/day')).data.deletions, none);
 
     // ---- 用户隔离 ----
     const bobDay = await call(base, bob, 'GET', `/api/notes/day?date=${today}`);

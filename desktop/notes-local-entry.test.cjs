@@ -17,7 +17,7 @@ test('只有统一小镇一种形态，托盘和桌宠菜单不再有模式切�
 });
 
 test('小镇退出账号前先完成本机落盘，登录完成后回原窗口', () => {
-  const account = MAIN.slice(MAIN.indexOf('async function openTownAccount'), MAIN.indexOf('function showDiary'));
+  const account = MAIN.slice(MAIN.indexOf('async function openTownAccount'), MAIN.indexOf('function showLoginWindow'));
   assert.match(account, /town\.flush\(\)[\s\S]*?api\/auth\/logout/);
   assert.match(account, /win\.destroy\(\);\s*town\.show\(true\)/);
 });
@@ -78,7 +78,6 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'remove',
       'reportViewport',
       'reveal',
-      'retry',
       'review',
       'reuseHistory',
       'saveImage',
@@ -145,7 +144,7 @@ test('主进程通信复用会话 cookie，不把凭据交给页面或本机稿'
   assert.match(MAIN, /fetchImpl: sessionFetch/);
   const notes = fs.readFileSync(path.join(__dirname, 'notes-local.cjs'), 'utf8');
   const store = fs.readFileSync(path.join(__dirname, 'local-note-store.cjs'), 'utf8');
-  // 本机恢复稿里只有正文与摆放，不写 cookie/token（token 只用于可见性竞态判断，与凭据无关）。
+  // 本机恢复稿里只有正文与摆放，不写 cookie/token。
   assert.ok(!/cookie/i.test(notes), '本机模块不应出现 cookie');
   assert.ok(!/cookie/i.test(store), '本机暂存不应出现 cookie');
   assert.ok(!/doubear_user|sessionToken|authToken/i.test(notes + store), '本机模块不应接触会话凭据');
@@ -177,9 +176,19 @@ test('Windows 预组装使用应用清单，小镇与动画文件齐全', () => 
     assert.ok(pkg.build.files.includes(name), `package.json 缺 ${name}`);
   }
   assert.ok(pkg.build.files.includes('note-editor/**'));
+  // 干净检出时还没有 exe，核对它的编译入口和源码。预组装再检查实际产物。
+  const generated = new Map([
+    ['keycount/keycount.exe', 'keycount/KeyCount.cs'],
+    ['tray-helper/tray-helper.exe', 'tray-helper/TrayHelper.cs'],
+  ]);
   for (const entry of pkg.build.files) {
     if (entry === 'app-config.json') continue;
-    const source = entry.endsWith('/**') ? entry.slice(0, -3) : entry;
+    if (generated.has(entry)) {
+      const script = `build-${entry.split('/')[0]}.ps1`;
+      assert.ok(fs.existsSync(path.join(__dirname, '..', 'scripts', script)));
+      assert.ok(build.includes(`& (Join-Path $PSScriptRoot '${script}') -Force`));
+    }
+    const source = generated.get(entry) ?? entry.replace(/\/\*\*$/, '');
     assert.ok(fs.existsSync(path.join(__dirname, source)), `打包源文件不存在：${source}`);
   }
   for (const old of ['notes-m2-preload.cjs', 'notes-m2.html', 'notes-m2.css', 'notes-m2.js', 'calendar-window.cjs', 'calendar-preload.cjs']) {
@@ -215,8 +224,10 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'putItem',
     'removeItem',
     'setMousePass',
+    'stageReady',
     'updateBox',
   ]);
+  assert.match(preload, /stageReady: \(\) => ipcRenderer\.send\('tray:stage-ready'\)/);
   assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(preload), '通道名必须写死');
 });
 

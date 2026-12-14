@@ -65,7 +65,7 @@ function fakeNotes(over = {}) {
   return api;
 }
 
-test('建两张贴分别写字和摆放，重开后是同一批 note_id 与内容', async (t) => {
+test('建两张贴分别写字和摆放，重开后是同一批 note_id 与内容', async () => {
   const notes = fakeNotes();
   const adapter = createStickyNotesAdapter({ notes });
   await adapter.start();

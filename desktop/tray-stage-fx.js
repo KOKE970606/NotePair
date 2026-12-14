@@ -1,4 +1,4 @@
-// 舞台上的一次性手绘特效和盒子弹一下。不跑物理循环。
+// 动画层和桌面舞台共用的手绘特效，以及盒子弹一下。不跑物理循环。
 (() => {
   const GLASS_ANIMS = ['is-drop-bounce', 'is-jelly-grow', 'is-jelly-shrink', 'is-catching', 'is-limit-bump'];
 
@@ -19,6 +19,7 @@
       ring.style.top = `${cy}px`;
       host.stage.appendChild(ring);
       window.setTimeout(() => ring.remove(), 460);
+      if (!host.art) return;
       for (let i = 0; i < 3; i += 1) {
         const ang = (Math.PI * 2 * i) / 3 + Math.random() * 0.6;
         const dist = 24 + Math.random() * 14;
@@ -39,7 +40,7 @@
     }
 
     function spawnDropSparks(cx, cy) {
-      if (host.calmQuery.matches) return;
+      if (host.calmQuery.matches || !host.art) return;
       const offsets = [
         { sx: '-26px', sy: '-24px' },
         { sx: '28px', sy: '-20px' },

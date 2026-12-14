@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('trayStageApi', {
   getState: () => ipcRenderer.invoke('tray:stage-state'),
+  stageReady: () => ipcRenderer.send('tray:stage-ready'),
   updateBox: (id, patch) => ipcRenderer.invoke('tray:update-box', { id, patch }),
   putItem: (boxId, item, slot) => ipcRenderer.invoke('tray:put-item', { boxId, item, slot }),
   removeItem: (boxId, key, pos) => ipcRenderer.invoke('tray:remove-item', { boxId, key, pos }),

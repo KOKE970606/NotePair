@@ -62,7 +62,6 @@ body.town[data-looseleaf="board"] .bar {
 .review-table th { background: #ece7dc; }
 .review-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 15px; }
 .review-tags span { font-size: 12px; }
-#openArchive { padding: 5px 8px; margin-bottom: 8px; background: var(--ll-paper-shade); border-radius: var(--ll-pen-corners); }
 #viewport::-webkit-scrollbar, .editor::-webkit-scrollbar { display: none; }
 #board { position: relative; min-width: 100%; min-height: 100%; }
 #status { position: fixed; bottom: 42px; left: 50%; transform: translateX(-50%); border-radius: 8px; padding: 7px 14px; background: #51483eea; color: white; font-size: 12px; z-index: 1000; pointer-events: none; }
@@ -140,12 +139,6 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 #photoSettings::backdrop { background: #211a1460; }
 #photoSettings form { display: flex; justify-content: flex-end; }
 #photoSettings label { display: grid; grid-template-columns: 76px 1fr; align-items: center; margin: 9px 0 0; }
-#deleteConfirmation { padding: 14px 17px; border: 1px solid var(--ll-edge); border-radius: var(--ll-pen-corners); background: var(--ll-slip); color: inherit; }
-#deleteConfirmation p { margin: 0 0 12px; }
-#deleteConfirmation form div { display: flex; justify-content: end; gap: 8px; }
-#deleteConfirmation button { padding: 5px 9px; border-radius: 5px; background: var(--ll-paper-shade); }
-#deleteConfirmation button[value=delete] { color: #813c30; }
-#deleteConfirmation::backdrop { background: #241c1430; }
 .drop-target { outline: 2px dashed #97825b; outline-offset: 4px; }
 .floating { border: 0; border-radius: 0; background: transparent; }
 .floating .bar { display: none; }
