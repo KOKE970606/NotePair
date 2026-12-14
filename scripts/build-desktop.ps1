@@ -117,9 +117,14 @@ try {
   $sharedFonts = Join-Path $sharedAssets 'fonts'
   New-Item -ItemType Directory -Force $sharedFonts | Out-Null
   Copy-Item (Join-Path $repo 'assets\looseleaf') $sharedAssets -Recurse -Force
-  $townAssets = Join-Path $sharedAssets 'art\town-v1'
+  $artAssets = Join-Path $sharedAssets 'art'
+  $townAssets = Join-Path $artAssets 'town-v1'
   New-Item -ItemType Directory -Force $townAssets | Out-Null
   Copy-Item (Join-Path $repo 'assets\art\town-v1\polaroid-next') $townAssets -Recurse -Force
+  Copy-Item (Join-Path $repo 'assets\art\desktop-tray') $artAssets -Recurse -Force
+  if (-not (Test-Path (Join-Path $artAssets 'desktop-tray\tray-work.png'))) {
+    throw '打包缺少桌面收纳盒美术资源 assets\art\desktop-tray'
+  }
   foreach ($name in @('font-face.css', 'LXGWWenKaiLite-Regular.ttf', 'OFL-LXGW-WenKai-Lite.txt', 'LXGWMarkerGothic-Regular.ttf', 'OFL-LXGW-Marker-Gothic.txt', 'Yozai-Regular.ttf', 'OFL-Yozai.txt')) {
     Copy-Item (Join-Path $repo "assets\fonts\$name") $sharedFonts -Force
   }

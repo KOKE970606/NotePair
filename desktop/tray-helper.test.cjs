@@ -175,6 +175,7 @@ test('小助手源码只走约定的接口，打包清单带上新文件', () =>
   const build = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-desktop.ps1'), 'utf8');
   assert.match(build, /build-tray-helper\.ps1'\) -Force/);
   assert.match(build, /tray-helper\\tray-helper\.exe/);
+  assert.match(build, /assets\\art\\desktop-tray/);
 });
 
 function pngAlphaStats(buf) {
