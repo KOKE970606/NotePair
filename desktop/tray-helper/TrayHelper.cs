@@ -1,0 +1,1497 @@
+// 手账熊的桌面收纳盒小助手。
+//
+// 只做这些事：读桌面图标、抽出带透明通道的图标、临时藏起或放回系统桌面图标、
+// 把窗口挂到桌面那一层、用系统自己的方式打开和弹出右键菜单。
+// 不写注册表，不搬、不删桌面上的文件。藏过图标的话，退出、标准输入关掉、进程结束时都要放回来。
+//
+// 图标和坐标走 IShellWindows → IFolderView。高清图走 SHGetImageList，不用 IShellItemImageFactory。
+// 也不去读 explorer 的内存。x64 下 STRRET 必须是 272 字节。
+//
+// 用 Windows 自带的编译器编：scripts\build-tray-helper.ps1。
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+
+static class TrayHelper
+{
+    const int SWC_DESKTOP = 8;
+    const int SWFO_NEEDDISPATCH = 1;
+    const uint SVGIO_ALLVIEW = 2;
+    const uint SHGFI_PIDL = 0x8;
+    const uint SHGFI_SYSICONINDEX = 0x4000;
+    const int SHIL_EXTRALARGE = 2;
+    const int SHIL_JUMBO = 4;
+    const int ILD_TRANSPARENT = 1;
+    const int SW_HIDE = 0;
+    const int SW_SHOW = 5;
+    const int GWLP_HWNDPARENT = -8;
+    const int GWL_EXSTYLE = -20;
+    const int WS_EX_APPWINDOW = 0x00040000;
+    const int WS_EX_TOOLWINDOW = 0x00000080;
+    const uint SWP_NOSIZE = 0x0001;
+    const uint SWP_NOMOVE = 0x0002;
+    const uint SWP_NOACTIVATE = 0x0010;
+    const uint SWP_FRAMECHANGED = 0x0020;
+    const uint CMF_EXPLORE = 0x4;
+    const uint TPM_RETURNCMD = 0x0100;
+    const uint TPM_RIGHTBUTTON = 0x0002;
+    const uint CMIC_MASK_UNICODE = 0x00004000;
+    const uint CMIC_MASK_PTINVOKE = 0x20000000;
+    const uint WM_APP = 0x8000;
+    const uint WM_STDIN_EOF = 0x8001;
+    const int WS_POPUP = unchecked((int)0x80000000);
+    const int WS_EX_LAYERED = 0x00080000;
+    const uint LWA_ALPHA = 2;
+    const uint SEE_MASK_IDLIST = 0x00000004;
+
+    static readonly IntPtr HWND_TOP = IntPtr.Zero;
+    static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
+    static readonly object gate = new object();
+    static readonly Queue<string> inbox = new Queue<string>();
+    static readonly Dictionary<long, AttachState> attached = new Dictionary<long, AttachState>();
+    static StreamWriter stdout;
+    static uint mainThread;
+    static IntPtr menuHwnd;
+    static bool hidDesktop;
+    static int drainDepth;
+    static IImageList jumboList;
+    static IImageList extraList;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct POINT { public int x, y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam, lParam;
+        public uint time;
+        public int x, y;
+    }
+
+    // x64 上 uType 后面要对齐到 8，整个结构是 272。写成 264 会踩坏栈。
+    [StructLayout(LayoutKind.Explicit, Size = 272)]
+    struct STRRET
+    {
+        [FieldOffset(0)] public uint uType;
+        [FieldOffset(8)] public IntPtr pOleStr;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHFILEINFO
+    {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ICONINFO
+    {
+        public bool fIcon;
+        public uint xHotspot;
+        public uint yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BITMAP
+    {
+        public int bmType;
+        public int bmWidth;
+        public int bmHeight;
+        public int bmWidthBytes;
+        public ushort bmPlanes;
+        public ushort bmBitsPixel;
+        public IntPtr bmBits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BITMAPINFO
+    {
+        public BITMAPINFOHEADER bmiHeader;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHELLEXECUTEINFO
+    {
+        public int cbSize;
+        public uint fMask;
+        public IntPtr hwnd;
+        public string lpVerb;
+        public string lpFile;
+        public string lpParameters;
+        public string lpDirectory;
+        public int nShow;
+        public IntPtr hInstApp;
+        public IntPtr lpIDList;
+        public string lpClass;
+        public IntPtr hkeyClass;
+        public uint dwHotKey;
+        public IntPtr hIcon;
+        public IntPtr hProcess;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct CMINVOKECOMMANDINFOEX
+    {
+        public int cbSize;
+        public uint fMask;
+        public IntPtr hwnd;
+        public IntPtr lpVerb;
+        public IntPtr lpParameters;
+        public IntPtr lpDirectory;
+        public int nShow;
+        public uint dwHotKey;
+        public IntPtr hIcon;
+        public IntPtr lpTitle;
+        public IntPtr lpVerbW;
+        public IntPtr lpParametersW;
+        public IntPtr lpDirectoryW;
+        public IntPtr lpTitleW;
+        public int ptX;
+        public int ptY;
+    }
+
+    class AttachState
+    {
+        public IntPtr prevParent;
+        public IntPtr prevOwner;
+        public int prevExStyle;
+        public string mode;
+    }
+
+    class DeskItem
+    {
+        public string key, name, parse, icon;
+        public int x, y;
+        public bool virt;
+    }
+
+    [ComImport, Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"), ClassInterface(ClassInterfaceType.None)]
+    class ShellWindows { }
+
+    [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    interface IShellWindows
+    {
+        int Count { get; }
+        [return: MarshalAs(UnmanagedType.IDispatch)]
+        object Item([In, Optional] object index);
+        [return: MarshalAs(UnmanagedType.IUnknown)]
+        object _NewEnum();
+        void Register([In, MarshalAs(UnmanagedType.IDispatch)] object pid, int hwnd, int swClass, out int cookie);
+        void RegisterPending(int threadId, [In] ref object loc, [In] ref object locRoot, int swClass, out int cookie);
+        void Revoke(int cookie);
+        void OnNavigate(int cookie, [In] ref object loc);
+        void OnActivated(int cookie, bool active);
+        [return: MarshalAs(UnmanagedType.IDispatch)]
+        object FindWindowSW([In] ref object loc, [In] ref object locRoot, int swClass, out int hwnd, int options);
+    }
+
+    [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IServiceProvider
+    {
+        [PreserveSig]
+        int QueryService(ref Guid service, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+    }
+
+    [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellBrowser
+    {
+        [PreserveSig] int GetWindow(out IntPtr hwnd);
+        [PreserveSig] int ContextSensitiveHelp(bool enter);
+        [PreserveSig] int InsertMenusSB(IntPtr menu, IntPtr widths);
+        [PreserveSig] int SetMenuSB(IntPtr menu, IntPtr ole, IntPtr active);
+        [PreserveSig] int RemoveMenusSB(IntPtr menu);
+        [PreserveSig] int SetStatusTextSB(IntPtr text);
+        [PreserveSig] int EnableModelessSB(bool enable);
+        [PreserveSig] int TranslateAcceleratorSB(IntPtr msg, ushort id);
+        [PreserveSig] int BrowseObject(IntPtr pidl, uint flags);
+        [PreserveSig] int GetViewStateStream(uint mode, IntPtr stream);
+        [PreserveSig] int GetControlWindow(uint id, out IntPtr hwnd);
+        [PreserveSig] int SendControlMsg(uint id, uint msg, IntPtr wParam, IntPtr lParam, IntPtr ret);
+        [PreserveSig] int QueryActiveShellView([MarshalAs(UnmanagedType.Interface)] out IShellView view);
+    }
+
+    [ComImport, Guid("000214E3-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellView
+    {
+        [PreserveSig] int GetWindow(out IntPtr hwnd);
+        [PreserveSig] int ContextSensitiveHelp(bool enter);
+        [PreserveSig] int TranslateAccelerator(IntPtr msg);
+        [PreserveSig] int EnableModeless(bool enable);
+        [PreserveSig] int UIActivate(uint state);
+        [PreserveSig] int Refresh();
+        [PreserveSig] int CreateViewWindow(IShellView previous, IntPtr folderSettings, IShellBrowser browser, IntPtr rect, out IntPtr hwnd);
+        [PreserveSig] int DestroyViewWindow();
+        [PreserveSig] int GetCurrentInfo(IntPtr folderSettings);
+        [PreserveSig] int AddPropertySheetPages(uint reserved, IntPtr callback, IntPtr param);
+        [PreserveSig] int SaveViewState();
+        [PreserveSig] int SelectItem(IntPtr pidl, uint flags);
+        [PreserveSig] int GetItemObject(uint item, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+    }
+
+    [ComImport, Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFolderView
+    {
+        [PreserveSig] int GetCurrentViewMode(out uint mode);
+        [PreserveSig] int SetCurrentViewMode(uint mode);
+        [PreserveSig] int GetFolder(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+        [PreserveSig] int Item(int index, out IntPtr pidl);
+        [PreserveSig] int ItemCount(uint flags, out int count);
+        [PreserveSig] int Items(uint flags, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+        [PreserveSig] int GetSelectionMarkedItem(out int index);
+        [PreserveSig] int GetFocusedItem(out int index);
+        [PreserveSig] int GetItemPosition(IntPtr pidl, out POINT pt);
+        [PreserveSig] int GetSpacing(ref POINT pt);
+        [PreserveSig] int GetDefaultSpacing(ref POINT pt);
+        [PreserveSig] int GetAutoArrange();
+        [PreserveSig] int SelectItem(int index, uint flags);
+        [PreserveSig] int SelectAndPositionItems(uint count, IntPtr pidls, IntPtr points, uint flags);
+    }
+
+    [ComImport, Guid("000214E6-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellFolder
+    {
+        [PreserveSig] int ParseDisplayName(IntPtr hwnd, IntPtr bind, [MarshalAs(UnmanagedType.LPWStr)] string name, out uint eaten, out IntPtr pidl, ref uint attrs);
+        [PreserveSig] int EnumObjects(IntPtr hwnd, uint flags, out IntPtr penum);
+        [PreserveSig] int BindToObject(IntPtr pidl, IntPtr bind, ref Guid iid, out IntPtr ppv);
+        [PreserveSig] int BindToStorage(IntPtr pidl, IntPtr bind, ref Guid iid, out IntPtr ppv);
+        [PreserveSig] int CompareIDs(IntPtr param, IntPtr a, IntPtr b);
+        [PreserveSig] int CreateViewObject(IntPtr hwnd, ref Guid iid, out IntPtr ppv);
+        [PreserveSig] int GetAttributesOf(uint count, IntPtr pidls, ref uint attrs);
+        [PreserveSig] int GetUIObjectOf(IntPtr hwnd, uint count, ref IntPtr pidl, ref Guid iid, IntPtr reserved, out IntPtr ppv);
+        [PreserveSig] int GetDisplayNameOf(IntPtr pidl, uint flags, ref STRRET name);
+        [PreserveSig] int SetNameOf(IntPtr hwnd, IntPtr pidl, [MarshalAs(UnmanagedType.LPWStr)] string name, uint flags, out IntPtr outPidl);
+    }
+
+    [ComImport, Guid("000214E4-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IContextMenu
+    {
+        [PreserveSig] int QueryContextMenu(IntPtr menu, uint index, uint first, uint last, uint flags);
+        [PreserveSig] int InvokeCommand(ref CMINVOKECOMMANDINFOEX info);
+        [PreserveSig] int GetCommandString(IntPtr cmd, uint type, IntPtr reserved, IntPtr name, uint max);
+    }
+
+    [ComImport, Guid("46EB5926-582E-4017-9FDF-E8998DAA0950"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IImageList
+    {
+        [PreserveSig] int Add(IntPtr image, IntPtr mask, ref int index);
+        [PreserveSig] int ReplaceIcon(int index, IntPtr icon, ref int slot);
+        [PreserveSig] int SetOverlayImage(int image, int overlay);
+        [PreserveSig] int Replace(int index, IntPtr image, IntPtr mask);
+        [PreserveSig] int AddMasked(IntPtr image, int mask, ref int index);
+        [PreserveSig] int Draw(IntPtr paramsPtr);
+        [PreserveSig] int Remove(int index);
+        [PreserveSig] int GetIcon(int index, int flags, out IntPtr icon);
+    }
+
+    delegate bool EnumProc(IntPtr hwnd, IntPtr param);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")]
+    static extern IntPtr FindWindow(string cls, string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowExW")]
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr param);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetClassNameW")]
+    static extern int GetClassName(IntPtr hwnd, StringBuilder name, int max);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)] static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint attachTo, bool fAttach);
+    [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr CreatePopupMenu();
+    [DllImport("user32.dll")] static extern bool DestroyMenu(IntPtr menu);
+    [DllImport("user32.dll")] static extern int TrackPopupMenuEx(IntPtr menu, uint flags, int x, int y, IntPtr hwnd, IntPtr paramsPtr);
+    [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool PeekMessage(out MSG msg, IntPtr hwnd, uint min, uint max, uint remove);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG msg);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG msg);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern void PostQuitMessage(int code);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr icon, out ICONINFO info);
+    [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr hdc, IntPtr bmp, uint start, uint lines, byte[] bits, ref BITMAPINFO info, uint usage);
+    [DllImport("gdi32.dll")] static extern int GetObject(IntPtr obj, int size, out BITMAP bmp);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")] static extern void SetLastError(uint error);
+    [DllImport("shell32.dll")] static extern int SHGetFolderLocation(IntPtr hwnd, int csidl, IntPtr token, uint reserved, out IntPtr pidl);
+    [DllImport("shell32.dll")] static extern IntPtr ILCombine(IntPtr abs, IntPtr rel);
+    [DllImport("shell32.dll")] static extern void ILFree(IntPtr pidl);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string name, IntPtr bind, out IntPtr pidl, uint attrsIn, out uint attrsOut);
+    [DllImport("shell32.dll")] static extern int SHBindToParent(IntPtr pidl, ref Guid iid, out IntPtr folder, out IntPtr child);
+    [DllImport("shell32.dll", EntryPoint = "SHGetFileInfoW", CharSet = CharSet.Unicode)]
+    static extern IntPtr SHGetFileInfoPidl(IntPtr pidl, uint attrs, ref SHFILEINFO info, uint cb, uint flags);
+    [DllImport("shell32.dll", EntryPoint = "SHGetFileInfoW", CharSet = CharSet.Unicode)]
+    static extern IntPtr SHGetFileInfoPath(string path, uint attrs, ref SHFILEINFO info, uint cb, uint flags);
+    [DllImport("shell32.dll")] static extern int SHGetImageList(int list, ref Guid iid, out IImageList ppv);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO info);
+    [DllImport("shlwapi.dll", EntryPoint = "StrRetToBufW", CharSet = CharSet.Unicode)]
+    static extern int StrRetToBuf(ref STRRET str, IntPtr pidl, StringBuilder buf, uint chars);
+
+    [STAThread]
+    static int Main()
+    {
+        stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+        stdout.AutoFlush = true;
+        AppDomain.CurrentDomain.ProcessExit += delegate { RestoreDesktopIcons(); };
+        AppDomain.CurrentDomain.UnhandledException += delegate { RestoreDesktopIcons(); };
+        try { SetProcessDPIAware(); } catch { }
+        mainThread = GetCurrentThreadId();
+        MSG warm;
+        PeekMessage(out warm, IntPtr.Zero, 0, 0, 0);
+        menuHwnd = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_LAYERED, "Static", "DouBearTrayHelper", WS_POPUP, -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
+        if (menuHwnd != IntPtr.Zero) SetLayeredWindowAttributes(menuHwnd, 0, 0, LWA_ALPHA);
+        var reader = new Thread(ReadStdin);
+        reader.IsBackground = true;
+        reader.Start();
+        WriteRaw("{\"type\":\"ready\"}");
+        MSG msg;
+        while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+        {
+            if (msg.message == WM_APP) Drain();
+            else if (msg.message == WM_STDIN_EOF)
+            {
+                Cleanup();
+                PostQuitMessage(0);
+            }
+            else
+            {
+                TranslateMessage(ref msg);
+                DispatchMessage(ref msg);
+            }
+        }
+        Cleanup();
+        if (menuHwnd != IntPtr.Zero) DestroyWindow(menuHwnd);
+        return 0;
+    }
+
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+    static void ReadStdin()
+    {
+        try
+        {
+            var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+            string line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                lock (inbox) inbox.Enqueue(line);
+                PostThreadMessage(mainThread, WM_APP, IntPtr.Zero, IntPtr.Zero);
+            }
+        }
+        catch { }
+        PostThreadMessage(mainThread, WM_STDIN_EOF, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    static void Drain()
+    {
+        if (drainDepth > 0) return;
+        drainDepth++;
+        try
+        {
+            while (true)
+            {
+                string line;
+                lock (inbox)
+                {
+                    if (inbox.Count == 0) break;
+                    line = inbox.Dequeue();
+                }
+                Handle(line);
+            }
+        }
+        finally { drainDepth--; }
+    }
+
+    static void Cleanup()
+    {
+        RestoreDesktopIcons();
+        DetachAll();
+    }
+
+    static void RestoreDesktopIcons()
+    {
+        lock (gate)
+        {
+            if (!hidDesktop) return;
+            IntPtr host;
+            IntPtr list;
+            FindDesktop(out host, out list);
+            if (list == IntPtr.Zero) return;
+            ShowWindow(list, SW_SHOW);
+            hidDesktop = false;
+        }
+    }
+
+    static void FindDesktop(out IntPtr host, out IntPtr list)
+    {
+        host = IntPtr.Zero;
+        list = IntPtr.Zero;
+        IntPtr defView = IntPtr.Zero;
+        IntPtr progman = FindWindow("Progman", null);
+        if (progman != IntPtr.Zero)
+        {
+            defView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+            if (defView != IntPtr.Zero) host = progman;
+        }
+        if (defView == IntPtr.Zero)
+        {
+            IntPtr foundHost = IntPtr.Zero;
+            IntPtr foundDef = IntPtr.Zero;
+            EnumWindows(delegate(IntPtr hwnd, IntPtr param)
+            {
+                var name = new StringBuilder(256);
+                if (GetClassName(hwnd, name, name.Capacity) == 0) return true;
+                if (name.ToString() != "WorkerW") return true;
+                IntPtr child = FindWindowEx(hwnd, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (child == IntPtr.Zero) return true;
+                foundHost = hwnd;
+                foundDef = child;
+                return false;
+            }, IntPtr.Zero);
+            host = foundHost;
+            defView = foundDef;
+        }
+        if (defView == IntPtr.Zero) return;
+        list = FindWindowEx(defView, IntPtr.Zero, "SysListView32", "FolderView");
+        if (list == IntPtr.Zero) list = FindWindowEx(defView, IntPtr.Zero, "SysListView32", null);
+    }
+
+    static void Handle(string line)
+    {
+        JVal root = JVal.Parse(line);
+        if (root == null || root.kind != JVal.KObj) return;
+        int id = root.Int("id", 0);
+        try { Dispatch(id, root.Str("cmd"), root); }
+        catch (Exception ex)
+        {
+            Log(ex.ToString());
+            ReplyFail(id, "exception");
+        }
+    }
+
+    static void Dispatch(int id, string cmd, JVal root)
+    {
+        if (cmd == "ping") { ReplyOk(id, null); return; }
+        if (cmd == "quit")
+        {
+            Cleanup();
+            ReplyOk(id, null);
+            PostQuitMessage(0);
+            return;
+        }
+        if (cmd == "list")
+        {
+            List<DeskItem> items = ListItems(root.Str("cacheDir"));
+            ReplyOk(id, ItemsJson(items, true));
+            return;
+        }
+        if (cmd == "setDesktopVisible")
+        {
+            SetDesktopVisible(id, root.Bool("visible"));
+            return;
+        }
+        if (cmd == "attachDesktopLayer")
+        {
+            Attach(HwndOf(root, "hwnd"), id);
+            return;
+        }
+        if (cmd == "detachDesktopLayer")
+        {
+            Detach(HwndOf(root, "hwnd"), id, true);
+            return;
+        }
+        if (cmd == "launch")
+        {
+            Launch(id, root.Str("parsePath"));
+            return;
+        }
+        if (cmd == "contextMenu")
+        {
+            ContextMenu(id, root.Str("parsePath"), root.Int("x", 0), root.Int("y", 0));
+            return;
+        }
+        if (cmd == "resolvePaths")
+        {
+            List<DeskItem> items = ResolvePaths(root.Strings("paths"), root.Str("cacheDir"));
+            ReplyOk(id, ItemsJson(items, false));
+            return;
+        }
+        ReplyFail(id, "unknown");
+    }
+
+    static void SetDesktopVisible(int id, bool visible)
+    {
+        IntPtr host;
+        IntPtr list;
+        FindDesktop(out host, out list);
+        bool found = list != IntPtr.Zero;
+        if (found)
+        {
+            ShowWindow(list, visible ? SW_SHOW : SW_HIDE);
+            lock (gate) hidDesktop = !visible;
+        }
+        ReplyOk(id, "\"found\":" + (found ? "true" : "false") + ",\"visible\":" + (found && visible ? "true" : "false"));
+    }
+
+    static void Attach(IntPtr hwnd, int id)
+    {
+        if (hwnd == IntPtr.Zero) { ReplyFail(id, "bad hwnd"); return; }
+        IntPtr host;
+        IntPtr list;
+        FindDesktop(out host, out list);
+        if (host == IntPtr.Zero) { ReplyFail(id, "desktop host not found"); return; }
+        long key = hwnd.ToInt64();
+        lock (gate)
+        {
+            if (attached.ContainsKey(key)) Detach(hwnd, id, false);
+        }
+        var state = new AttachState();
+        state.prevExStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+        SetLastError(0);
+        IntPtr prev = SetParent(hwnd, host);
+        int err = Marshal.GetLastWin32Error();
+        if (prev != IntPtr.Zero || err == 0)
+        {
+            state.mode = "setparent";
+            state.prevParent = prev;
+            // Progman 里 SHELLDLL_DefView 铺满整屏。HWND_BOTTOM 会把窗口压到它后面，看不见也点不到。
+            // HWND_TOP 只在这个宿主里面浮到最前，仍然低于所有普通应用窗口。
+            SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            lock (gate) attached[key] = state;
+            ReplyOk(id, "\"mode\":\"setparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
+            return;
+        }
+        state.prevOwner = GetWindowLongPtr(hwnd, GWLP_HWNDPARENT);
+        SetWindowLongPtr(hwnd, GWLP_HWNDPARENT, host);
+        int cleared = (state.prevExStyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+        SetWindowLong(hwnd, GWL_EXSTYLE, cleared);
+        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        state.mode = "hwndparent";
+        lock (gate) attached[key] = state;
+        ReplyOk(id, "\"mode\":\"hwndparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
+    }
+
+    static void Detach(IntPtr hwnd, int id, bool reply)
+    {
+        long key = hwnd.ToInt64();
+        AttachState state;
+        lock (gate)
+        {
+            if (!attached.TryGetValue(key, out state))
+            {
+                if (reply) ReplyFail(id, "not attached");
+                return;
+            }
+            attached.Remove(key);
+        }
+        try
+        {
+            if (state.mode == "setparent") SetParent(hwnd, state.prevParent);
+            else
+            {
+                SetWindowLongPtr(hwnd, GWLP_HWNDPARENT, state.prevOwner);
+                SetWindowLong(hwnd, GWL_EXSTYLE, state.prevExStyle);
+            }
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+        }
+        catch (Exception ex) { Log(ex.Message); }
+        if (reply) ReplyOk(id, null);
+    }
+
+    static void DetachAll()
+    {
+        List<long> keys;
+        lock (gate) keys = new List<long>(attached.Keys);
+        for (int i = 0; i < keys.Count; i++) Detach(new IntPtr(keys[i]), 0, false);
+    }
+
+    static void Launch(int id, string parsePath)
+    {
+        if (string.IsNullOrEmpty(parsePath)) { ReplyFail(id, "bad path"); return; }
+        IntPtr pidl = IntPtr.Zero;
+        try
+        {
+            var info = new SHELLEXECUTEINFO();
+            info.cbSize = Marshal.SizeOf(typeof(SHELLEXECUTEINFO));
+            // null 走系统默认动词，和资源管理器双击一样。写死 open 会让一部分 UWP 和特殊快捷方式失败。
+            info.lpVerb = null;
+            info.nShow = 1;
+            info.hwnd = menuHwnd;
+            if (IsVirtual(parsePath))
+            {
+                // ::{CLSID} 塞进 lpFile 会被当成找不到的文件。要交给 Shell 的是 PIDL。
+                uint attrs;
+                int hr = SHParseDisplayName(parsePath, IntPtr.Zero, out pidl, 0, out attrs);
+                if (hr < 0 || pidl == IntPtr.Zero) { ReplyFail(id, "parse"); return; }
+                info.fMask = SEE_MASK_IDLIST;
+                info.lpIDList = pidl;
+            }
+            else info.lpFile = parsePath;
+            if (!ShellExecuteEx(ref info))
+            {
+                ReplyFail(id, "shell " + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
+                return;
+            }
+            ReplyOk(id, null);
+        }
+        finally
+        {
+            if (pidl != IntPtr.Zero) ILFree(pidl);
+        }
+    }
+
+    static void ContextMenu(int id, string parsePath, int x, int y)
+    {
+        if (menuHwnd == IntPtr.Zero) { ReplyFail(id, "no menu window"); return; }
+        if (string.IsNullOrEmpty(parsePath)) { ReplyFail(id, "bad path"); return; }
+        IntPtr pidl;
+        uint attrs;
+        int hr = SHParseDisplayName(parsePath, IntPtr.Zero, out pidl, 0, out attrs);
+        if (hr < 0 || pidl == IntPtr.Zero) { ReplyFail(id, "parse"); return; }
+        IntPtr folderPtr = IntPtr.Zero;
+        IntPtr child = IntPtr.Zero;
+        IntPtr menuPtr = IntPtr.Zero;
+        IntPtr popup = IntPtr.Zero;
+        IContextMenu menu = null;
+        try
+        {
+            Guid iidFolder = new Guid("000214E6-0000-0000-C000-000000000046");
+            hr = SHBindToParent(pidl, ref iidFolder, out folderPtr, out child);
+            if (hr < 0 || folderPtr == IntPtr.Zero || child == IntPtr.Zero) { ReplyFail(id, "bind"); return; }
+            var folder = (IShellFolder)Marshal.GetTypedObjectForIUnknown(folderPtr, typeof(IShellFolder));
+            Marshal.Release(folderPtr);
+            folderPtr = IntPtr.Zero;
+            Guid iidMenu = new Guid("000214E4-0000-0000-C000-000000000046");
+            hr = folder.GetUIObjectOf(menuHwnd, 1, ref child, ref iidMenu, IntPtr.Zero, out menuPtr);
+            if (hr < 0 || menuPtr == IntPtr.Zero) { ReplyFail(id, "menu"); return; }
+            menu = (IContextMenu)Marshal.GetTypedObjectForIUnknown(menuPtr, typeof(IContextMenu));
+            Marshal.Release(menuPtr);
+            menuPtr = IntPtr.Zero;
+            popup = CreatePopupMenu();
+            if (popup == IntPtr.Zero) { ReplyFail(id, "popup"); return; }
+            // 只要系统自己的菜单，不往里面加条目。
+            hr = menu.QueryContextMenu(popup, 0, 1, 0x7FFF, CMF_EXPLORE);
+            if (hr < 0) { ReplyFail(id, "query"); return; }
+            ShowWindow(menuHwnd, SW_SHOW);
+            IntPtr fg = GetForegroundWindow();
+            uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, IntPtr.Zero) : 0;
+            bool attachedFg = fgThread != 0 && fgThread != mainThread && AttachThreadInput(mainThread, fgThread, true);
+            SetForegroundWindow(menuHwnd);
+            if (attachedFg) AttachThreadInput(mainThread, fgThread, false);
+            int cmd = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, menuHwnd, IntPtr.Zero);
+            // 不补这一下，点菜单外面有时关不掉，快捷键也不灵。
+            PostMessage(menuHwnd, 0, IntPtr.Zero, IntPtr.Zero);
+            bool invoked = cmd > 0;
+            if (invoked)
+            {
+                var info = new CMINVOKECOMMANDINFOEX();
+                info.cbSize = Marshal.SizeOf(typeof(CMINVOKECOMMANDINFOEX));
+                info.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
+                info.hwnd = menuHwnd;
+                info.lpVerb = new IntPtr(cmd - 1);
+                info.lpVerbW = info.lpVerb;
+                info.nShow = 1;
+                info.ptX = x;
+                info.ptY = y;
+                hr = menu.InvokeCommand(ref info);
+                if (hr < 0)
+                {
+                    ReplyFail(id, "invoke");
+                    return;
+                }
+            }
+            ReplyOk(id, "\"invoked\":" + (invoked ? "true" : "false"));
+        }
+        finally
+        {
+            ShowWindow(menuHwnd, SW_HIDE);
+            if (popup != IntPtr.Zero) DestroyMenu(popup);
+            if (menu != null) { try { Marshal.ReleaseComObject(menu); } catch { } }
+            if (menuPtr != IntPtr.Zero) Marshal.Release(menuPtr);
+            if (folderPtr != IntPtr.Zero) Marshal.Release(folderPtr);
+            if (pidl != IntPtr.Zero) ILFree(pidl);
+        }
+    }
+
+    static IFolderView DesktopView()
+    {
+        IShellWindows windows = (IShellWindows)new ShellWindows();
+        int hwnd;
+        object disp = null;
+        try
+        {
+            object loc = 0;
+            object root = null;
+            disp = windows.FindWindowSW(ref loc, ref root, SWC_DESKTOP, out hwnd, SWFO_NEEDDISPATCH);
+        }
+        catch (Exception ex) { Log("find desktop: " + ex.Message); }
+        if (disp == null)
+        {
+            try
+            {
+                object loc = 0;
+                object root = 0;
+                disp = windows.FindWindowSW(ref loc, ref root, SWC_DESKTOP, out hwnd, SWFO_NEEDDISPATCH);
+            }
+            catch (Exception ex) { Log("find desktop retry: " + ex.Message); }
+        }
+        if (disp == null) return null;
+        var service = disp as IServiceProvider;
+        if (service == null) { Log("no service provider"); return null; }
+        Guid sid = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
+        Guid iidBrowser = new Guid("000214E2-0000-0000-C000-000000000046");
+        object browserObj;
+        int hr = service.QueryService(ref sid, ref iidBrowser, out browserObj);
+        if (hr < 0 || browserObj == null) { Log("query service " + hr.ToString("X", CultureInfo.InvariantCulture)); return null; }
+        var browser = browserObj as IShellBrowser;
+        if (browser == null) return null;
+        IShellView view;
+        hr = browser.QueryActiveShellView(out view);
+        if (hr < 0 || view == null) { Log("active view " + hr.ToString("X", CultureInfo.InvariantCulture)); return null; }
+        var folderView = view as IFolderView;
+        if (folderView == null) Log("view is not folder view");
+        return folderView;
+    }
+
+    static List<DeskItem> ListItems(string cacheDir)
+    {
+        var items = new List<DeskItem>();
+        try
+        {
+            IFolderView view = DesktopView();
+            if (view == null)
+            {
+                Log("no folder view");
+                return items;
+            }
+            Guid iidFolder = new Guid("000214E6-0000-0000-C000-000000000046");
+            object folderObj;
+            int hr = view.GetFolder(ref iidFolder, out folderObj);
+            var folder = folderObj as IShellFolder;
+            if (hr < 0 || folder == null)
+            {
+                Log("get folder " + hr.ToString("X", CultureInfo.InvariantCulture));
+                return items;
+            }
+            int count;
+            hr = view.ItemCount(SVGIO_ALLVIEW, out count);
+            if (hr < 0 || count <= 0)
+            {
+                Log("item count " + hr.ToString("X", CultureInfo.InvariantCulture) + " " + count.ToString(CultureInfo.InvariantCulture));
+                return items;
+            }
+            if (count > 2000) count = 2000;
+            string dir = PrepareCache(cacheDir);
+            IntPtr desktop = IntPtr.Zero;
+            if (SHGetFolderLocation(IntPtr.Zero, 0, IntPtr.Zero, 0, out desktop) < 0) desktop = IntPtr.Zero;
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr child = IntPtr.Zero;
+                    IntPtr abs = IntPtr.Zero;
+                    try
+                    {
+                        if (view.Item(i, out child) < 0 || child == IntPtr.Zero) continue;
+                        POINT pt;
+                        int x = 0, y = 0;
+                        if (view.GetItemPosition(child, out pt) >= 0) { x = pt.x; y = pt.y; }
+                        string name = NameOf(folder, child, 0);
+                        string parse = NameOf(folder, child, 0x8000);
+                        if (string.IsNullOrEmpty(parse)) parse = name;
+                        if (string.IsNullOrEmpty(name)) name = parse;
+                        if (string.IsNullOrEmpty(parse)) parse = "item:" + i.ToString(CultureInfo.InvariantCulture);
+                        if (desktop != IntPtr.Zero) abs = ILCombine(desktop, child);
+                        IntPtr iconPidl = abs != IntPtr.Zero ? abs : child;
+                        var item = new DeskItem();
+                        item.key = KeyOf(parse);
+                        item.name = name;
+                        item.parse = parse;
+                        item.x = x;
+                        item.y = y;
+                        item.virt = IsVirtual(parse);
+                        item.icon = CacheIcon(iconPidl, item.key, dir, parse);
+                        items.Add(item);
+                    }
+                    catch (Exception ex) { Log(ex.Message); }
+                    finally
+                    {
+                        if (abs != IntPtr.Zero) ILFree(abs);
+                        if (child != IntPtr.Zero) ILFree(child);
+                    }
+                }
+            }
+            finally
+            {
+                if (desktop != IntPtr.Zero) ILFree(desktop);
+            }
+        }
+        catch (Exception ex) { Log(ex.ToString()); }
+        return items;
+    }
+
+    static List<DeskItem> ResolvePaths(List<string> paths, string cacheDir)
+    {
+        var items = new List<DeskItem>();
+        if (paths == null) return items;
+        string dir = PrepareCache(cacheDir);
+        for (int i = 0; i < paths.Count; i++)
+        {
+            string parse = paths[i];
+            if (string.IsNullOrEmpty(parse)) continue;
+            IntPtr pidl = IntPtr.Zero;
+            try
+            {
+                uint attrs;
+                string name = "";
+                if (SHParseDisplayName(parse, IntPtr.Zero, out pidl, 0, out attrs) >= 0 && pidl != IntPtr.Zero)
+                {
+                    IntPtr folderPtr;
+                    IntPtr child;
+                    Guid iidFolder = new Guid("000214E6-0000-0000-C000-000000000046");
+                    if (SHBindToParent(pidl, ref iidFolder, out folderPtr, out child) >= 0 && folderPtr != IntPtr.Zero)
+                    {
+                        var folder = (IShellFolder)Marshal.GetTypedObjectForIUnknown(folderPtr, typeof(IShellFolder));
+                        Marshal.Release(folderPtr);
+                        name = NameOf(folder, child, 1);
+                    }
+                }
+                if (string.IsNullOrEmpty(name)) name = FriendlyName(parse);
+                var item = new DeskItem();
+                item.key = KeyOf(parse);
+                item.name = name;
+                item.parse = parse;
+                item.virt = false;
+                item.icon = pidl != IntPtr.Zero ? CacheIcon(pidl, item.key, dir, parse) : "";
+                items.Add(item);
+            }
+            catch (Exception ex) { Log(ex.Message); }
+            finally
+            {
+                if (pidl != IntPtr.Zero) ILFree(pidl);
+            }
+        }
+        return items;
+    }
+
+    static string NameOf(IShellFolder folder, IntPtr pidl, uint flags)
+    {
+        var str = new STRRET();
+        if (folder.GetDisplayNameOf(pidl, flags, ref str) < 0) return "";
+        var buf = new StringBuilder(1024);
+        if (StrRetToBuf(ref str, pidl, buf, (uint)buf.Capacity) < 0) return "";
+        return buf.ToString();
+    }
+
+    static string FriendlyName(string parse)
+    {
+        try
+        {
+            string name = Path.GetFileNameWithoutExtension(parse);
+            if (!string.IsNullOrEmpty(name)) return name;
+        }
+        catch { }
+        return parse;
+    }
+
+    static bool IsVirtual(string parse)
+    {
+        if (string.IsNullOrEmpty(parse)) return true;
+        if (parse.StartsWith("::", StringComparison.Ordinal)) return true;
+        if (parse.IndexOf("::{", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        return false;
+    }
+
+    static bool IsDiskPath(string parse)
+    {
+        if (string.IsNullOrEmpty(parse) || parse.Length < 3) return false;
+        if (parse.StartsWith("::", StringComparison.Ordinal)) return false;
+        if (parse[1] != ':') return false;
+        char disk = parse[0];
+        return (disk >= 'a' && disk <= 'z') || (disk >= 'A' && disk <= 'Z');
+    }
+
+    static string KeyOf(string parse)
+    {
+        string norm = parse == null ? "" : parse.Trim().Replace('/', '\\').ToLowerInvariant();
+        using (SHA1 sha = SHA1.Create())
+        {
+            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(norm));
+            var sb = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+            return sb.ToString();
+        }
+    }
+
+    static string PrepareCache(string cacheDir)
+    {
+        if (string.IsNullOrEmpty(cacheDir)) return null;
+        try
+        {
+            Directory.CreateDirectory(cacheDir);
+            return cacheDir;
+        }
+        catch (Exception ex)
+        {
+            Log(ex.Message);
+            return null;
+        }
+    }
+
+    static bool IconFresh(string png, string parse)
+    {
+        if (string.IsNullOrEmpty(png) || !File.Exists(png)) return false;
+        try
+        {
+            if (IsDiskPath(parse) && File.Exists(parse))
+                return File.GetLastWriteTimeUtc(png) >= File.GetLastWriteTimeUtc(parse);
+        }
+        catch { return false; }
+        return true;
+    }
+
+    static string CacheIcon(IntPtr pidl, string key, string cacheDir, string parse)
+    {
+        if (string.IsNullOrEmpty(cacheDir) || string.IsNullOrEmpty(key)) return "";
+        string png = Path.Combine(cacheDir, key + "-v2.png");
+        if (IconFresh(png, parse)) return png;
+        int iconIndex = IconIndex(pidl, parse);
+        if (iconIndex < 0) return "";
+        byte[] pixels;
+        int w, h;
+        bool tiny;
+        if (!ReadIcon(iconIndex, SHIL_JUMBO, out pixels, out w, out h, out tiny) || tiny)
+        {
+            if (!ReadIcon(iconIndex, SHIL_EXTRALARGE, out pixels, out w, out h, out tiny)) return "";
+        }
+        if (!WritePng(pixels, w, h, png)) return "";
+        return png;
+    }
+
+    static int IconIndex(IntPtr pidl, string parse)
+    {
+        var info = new SHFILEINFO();
+        uint cb = (uint)Marshal.SizeOf(typeof(SHFILEINFO));
+        IntPtr got = IntPtr.Zero;
+        if (pidl != IntPtr.Zero) got = SHGetFileInfoPidl(pidl, 0, ref info, cb, SHGFI_PIDL | SHGFI_SYSICONINDEX);
+        if (got == IntPtr.Zero && IsDiskPath(parse))
+        {
+            info = new SHFILEINFO();
+            got = SHGetFileInfoPath(parse, 0, ref info, cb, SHGFI_SYSICONINDEX);
+        }
+        if (got == IntPtr.Zero) return -1;
+        return info.iIcon;
+    }
+
+    static IImageList ImageList(int which)
+    {
+        if (which == SHIL_JUMBO && jumboList != null) return jumboList;
+        if (which == SHIL_EXTRALARGE && extraList != null) return extraList;
+        Guid iid = new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
+        IImageList list;
+        int hr = SHGetImageList(which, ref iid, out list);
+        if (hr < 0 || list == null) return null;
+        if (which == SHIL_JUMBO) jumboList = list;
+        else extraList = list;
+        return list;
+    }
+
+    static bool ReadIcon(int index, int which, out byte[] pixels, out int w, out int h, out bool tiny)
+    {
+        pixels = null;
+        w = 0;
+        h = 0;
+        tiny = false;
+        IImageList list = ImageList(which);
+        if (list == null) return false;
+        IntPtr icon;
+        if (list.GetIcon(index, ILD_TRANSPARENT, out icon) < 0 || icon == IntPtr.Zero) return false;
+        try
+        {
+            ICONINFO info;
+            if (!GetIconInfo(icon, out info)) return false;
+            try
+            {
+                if (info.hbmColor == IntPtr.Zero) return false;
+                pixels = ReadBitmap(info.hbmColor, out w, out h);
+                if (pixels == null) return false;
+                if (!HasAlpha(pixels) && info.hbmMask != IntPtr.Zero) ApplyMask(pixels, w, h, info.hbmMask);
+                tiny = IsTinyCorner(pixels, w, h) || IsPaddedTilePlate(pixels, w, h);
+                return true;
+            }
+            finally
+            {
+                if (info.hbmColor != IntPtr.Zero) DeleteObject(info.hbmColor);
+                if (info.hbmMask != IntPtr.Zero) DeleteObject(info.hbmMask);
+            }
+        }
+        finally { DestroyIcon(icon); }
+    }
+
+    static byte[] ReadBitmap(IntPtr bmp, out int w, out int h)
+    {
+        w = 0;
+        h = 0;
+        BITMAP bm;
+        if (GetObject(bmp, Marshal.SizeOf(typeof(BITMAP)), out bm) == 0) return null;
+        w = bm.bmWidth;
+        h = Math.Abs(bm.bmHeight);
+        if (w <= 0 || h <= 0 || w > 1024 || h > 1024) return null;
+        var info = new BITMAPINFO();
+        info.bmiHeader.biSize = 40;
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = 0;
+        byte[] bits = new byte[w * h * 4];
+        IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
+        try
+        {
+            if (GetDIBits(dc, bmp, 0, (uint)h, bits, ref info, 0) == 0) return null;
+            return bits;
+        }
+        finally { DeleteDC(dc); }
+    }
+
+    static bool HasAlpha(byte[] pixels)
+    {
+        for (int i = 3; i < pixels.Length; i += 4) if (pixels[i] != 0) return true;
+        return false;
+    }
+
+    static void ApplyMask(byte[] pixels, int w, int h, IntPtr mask)
+    {
+        byte[] bits = ReadBitmap(mask, out w, out h);
+        if (bits == null || bits.Length < pixels.Length) return;
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            if (bits[i] == 0 && bits[i + 1] == 0 && bits[i + 2] == 0) pixels[i + 3] = 255;
+        }
+    }
+
+    static bool IsTinyCorner(byte[] pixels, int w, int h)
+    {
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                if (pixels[(y * w + x) * 4 + 3] < 16) continue;
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+            }
+        }
+        if (maxX < 0) return true;
+        return (maxX - minX + 1) <= 52 && (maxY - minY + 1) <= 52;
+    }
+
+    static bool IsPaddedTilePlate(byte[] pixels, int w, int h)
+    {
+        if (w < 128 || h < 128 || pixels == null || pixels.Length < w * h * 4) return false;
+        int[] cx = new int[] { 1, w - 2, 1, w - 2 };
+        int[] cy = new int[] { 1, 1, h - 2, h - 2 };
+        int idx0 = (cy[0] * w + cx[0]) * 4;
+        byte bgB = pixels[idx0];
+        byte bgG = pixels[idx0 + 1];
+        byte bgR = pixels[idx0 + 2];
+        byte bgA = pixels[idx0 + 3];
+        if (bgA < 240) return false;
+        for (int k = 1; k < 4; k++)
+        {
+            int idx = (cy[k] * w + cx[k]) * 4;
+            if (pixels[idx + 3] < 240) return false;
+            int diffCorner = Math.Abs(pixels[idx] - bgB) + Math.Abs(pixels[idx + 1] - bgG) + Math.Abs(pixels[idx + 2] - bgR);
+            if (diffCorner > 24) return false;
+        }
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int idx = (y * w + x) * 4;
+                int diff = Math.Abs(pixels[idx] - bgB)
+                    + Math.Abs(pixels[idx + 1] - bgG)
+                    + Math.Abs(pixels[idx + 2] - bgR)
+                    + Math.Abs(pixels[idx + 3] - bgA);
+                if (diff <= 32) continue;
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+            }
+        }
+        if (maxX < 0) return true;
+        int spanW = maxX - minX + 1;
+        int spanH = maxY - minY + 1;
+        return spanW <= (w * 55) / 100 && spanH <= (h * 55) / 100;
+    }
+
+    static bool WritePng(byte[] pixels, int w, int h, string png)
+    {
+        string tmp = png + ".writing";
+        try
+        {
+            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            {
+                var rect = new Rectangle(0, 0, w, h);
+                BitmapData data = bmp.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    int row = w * 4;
+                    for (int y = 0; y < h; y++)
+                        Marshal.Copy(pixels, y * row, new IntPtr(data.Scan0.ToInt64() + y * data.Stride), row);
+                }
+                finally { bmp.UnlockBits(data); }
+                bmp.Save(tmp, ImageFormat.Png);
+            }
+            if (File.Exists(png)) File.Delete(png);
+            File.Move(tmp, png);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log(ex.Message);
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            return false;
+        }
+    }
+
+    static IntPtr HwndOf(JVal root, string key)
+    {
+        string text = root.Str(key);
+        if (string.IsNullOrEmpty(text)) return IntPtr.Zero;
+        long value;
+        if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return new IntPtr(value);
+        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            && long.TryParse(text.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value))
+            return new IntPtr(value);
+        return IntPtr.Zero;
+    }
+
+    static string ItemsJson(List<DeskItem> items, bool withPos)
+    {
+        var sb = new StringBuilder();
+        sb.Append("\"items\":[");
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (i > 0) sb.Append(',');
+            DeskItem item = items[i];
+            sb.Append("{\"key\":").Append(Js(item.key));
+            sb.Append(",\"name\":").Append(Js(item.name));
+            sb.Append(",\"parsePath\":").Append(Js(item.parse));
+            if (withPos)
+            {
+                sb.Append(",\"x\":").Append(item.x.ToString(CultureInfo.InvariantCulture));
+                sb.Append(",\"y\":").Append(item.y.ToString(CultureInfo.InvariantCulture));
+            }
+            sb.Append(",\"isVirtual\":").Append(item.virt ? "true" : "false");
+            sb.Append(",\"iconPath\":").Append(Js(item.icon ?? ""));
+            sb.Append('}');
+        }
+        sb.Append(']');
+        return sb.ToString();
+    }
+
+    static void ReplyOk(int id, string extra)
+    {
+        string head = "{\"id\":" + id.ToString(CultureInfo.InvariantCulture) + ",\"ok\":true";
+        if (string.IsNullOrEmpty(extra)) WriteRaw(head + "}");
+        else WriteRaw(head + "," + extra + "}");
+    }
+
+    static void ReplyFail(int id, string error)
+    {
+        WriteRaw("{\"id\":" + id.ToString(CultureInfo.InvariantCulture) + ",\"ok\":false,\"error\":" + Js(error) + "}");
+    }
+
+    static void WriteRaw(string line)
+    {
+        lock (stdout)
+        {
+            stdout.WriteLine(line);
+            stdout.Flush();
+        }
+    }
+
+    static void Log(string text)
+    {
+        try { Console.Error.WriteLine(text); } catch { }
+    }
+
+    static string Js(string text)
+    {
+        if (text == null) return "null";
+        var sb = new StringBuilder(text.Length + 2);
+        sb.Append('"');
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '\\') sb.Append("\\\\");
+            else if (c == '"') sb.Append("\\\"");
+            else if (c == '\n') sb.Append("\\n");
+            else if (c == '\r') sb.Append("\\r");
+            else if (c == '\t') sb.Append("\\t");
+            else if (c < 32) sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+            else sb.Append(c);
+        }
+        sb.Append('"');
+        return sb.ToString();
+    }
+
+    class JVal
+    {
+        public const int KNull = 0, KBool = 1, KNum = 2, KStr = 3, KArr = 4, KObj = 5;
+        public int kind;
+        public bool b;
+        public string s;
+        public List<JVal> arr;
+        public Dictionary<string, JVal> obj;
+
+        public JVal Get(string key)
+        {
+            JVal value;
+            if (obj != null && obj.TryGetValue(key, out value)) return value;
+            return null;
+        }
+
+        public string Str(string key)
+        {
+            JVal value = Get(key);
+            if (value == null) return null;
+            if (value.kind == KStr || value.kind == KNum) return value.s;
+            return null;
+        }
+
+        public bool Bool(string key)
+        {
+            JVal value = Get(key);
+            if (value == null) return false;
+            if (value.kind == KBool) return value.b;
+            return value.kind == KStr && value.s == "true";
+        }
+
+        public int Int(string key, int fallback)
+        {
+            JVal value = Get(key);
+            if (value == null || (value.kind != KNum && value.kind != KStr)) return fallback;
+            int number;
+            if (int.TryParse(value.s, NumberStyles.Integer, CultureInfo.InvariantCulture, out number)) return number;
+            double real;
+            if (double.TryParse(value.s, NumberStyles.Float, CultureInfo.InvariantCulture, out real)) return (int)real;
+            return fallback;
+        }
+
+        public List<string> Strings(string key)
+        {
+            var list = new List<string>();
+            JVal value = Get(key);
+            if (value == null || value.kind != KArr || value.arr == null) return list;
+            for (int i = 0; i < value.arr.Count; i++)
+                if (value.arr[i].kind == KStr && value.arr[i].s != null) list.Add(value.arr[i].s);
+            return list;
+        }
+
+        public static JVal Parse(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            try
+            {
+                var parser = new Parser(text.Trim());
+                JVal value = parser.Read();
+                parser.Skip();
+                if (parser.i != parser.text.Length) return null;
+                return value;
+            }
+            catch { return null; }
+        }
+
+        class Parser
+        {
+            public string text;
+            public int i;
+            public Parser(string text) { this.text = text; }
+            public void Skip()
+            {
+                while (i < text.Length)
+                {
+                    char c = text[i];
+                    if (c != ' ' && c != '\t' && c != '\r' && c != '\n') break;
+                    i++;
+                }
+            }
+            public JVal Read()
+            {
+                Skip();
+                if (i >= text.Length) throw new InvalidOperationException("end");
+                char c = text[i];
+                if (c == '{') return ReadObject();
+                if (c == '[') return ReadArray();
+                if (c == '"') return ReadString();
+                if (c == 't' || c == 'f') return ReadBool();
+                if (c == 'n') return ReadNull();
+                if (c == '-' || (c >= '0' && c <= '9')) return ReadNumber();
+                throw new InvalidOperationException("bad");
+            }
+            JVal ReadObject()
+            {
+                i++;
+                var value = new JVal();
+                value.kind = KObj;
+                value.obj = new Dictionary<string, JVal>();
+                Skip();
+                if (i < text.Length && text[i] == '}') { i++; return value; }
+                while (true)
+                {
+                    Skip();
+                    JVal key = ReadString();
+                    Skip();
+                    if (i >= text.Length || text[i] != ':') throw new InvalidOperationException("colon");
+                    i++;
+                    value.obj[key.s] = Read();
+                    Skip();
+                    if (i >= text.Length) throw new InvalidOperationException("end");
+                    if (text[i] == ',') { i++; continue; }
+                    if (text[i] == '}') { i++; break; }
+                    throw new InvalidOperationException("object");
+                }
+                return value;
+            }
+            JVal ReadArray()
+            {
+                i++;
+                var value = new JVal();
+                value.kind = KArr;
+                value.arr = new List<JVal>();
+                Skip();
+                if (i < text.Length && text[i] == ']') { i++; return value; }
+                while (true)
+                {
+                    value.arr.Add(Read());
+                    Skip();
+                    if (i >= text.Length) throw new InvalidOperationException("end");
+                    if (text[i] == ',') { i++; continue; }
+                    if (text[i] == ']') { i++; break; }
+                    throw new InvalidOperationException("array");
+                }
+                return value;
+            }
+            JVal ReadString()
+            {
+                if (text[i] != '"') throw new InvalidOperationException("string");
+                i++;
+                var sb = new StringBuilder();
+                while (i < text.Length)
+                {
+                    char c = text[i++];
+                    if (c == '"')
+                    {
+                        var value = new JVal();
+                        value.kind = KStr;
+                        value.s = sb.ToString();
+                        return value;
+                    }
+                    if (c != '\\') { sb.Append(c); continue; }
+                    if (i >= text.Length) break;
+                    char e = text[i++];
+                    if (e == '"' || e == '\\' || e == '/') sb.Append(e);
+                    else if (e == 'b') sb.Append('\b');
+                    else if (e == 'f') sb.Append('\f');
+                    else if (e == 'n') sb.Append('\n');
+                    else if (e == 'r') sb.Append('\r');
+                    else if (e == 't') sb.Append('\t');
+                    else if (e == 'u')
+                    {
+                        if (i + 4 > text.Length) break;
+                        int code;
+                        if (!int.TryParse(text.Substring(i, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                            throw new InvalidOperationException("hex");
+                        sb.Append((char)code);
+                        i += 4;
+                    }
+                    else throw new InvalidOperationException("escape");
+                }
+                throw new InvalidOperationException("string");
+            }
+            JVal ReadBool()
+            {
+                var value = new JVal();
+                value.kind = KBool;
+                if (text.Substring(i).StartsWith("true", StringComparison.Ordinal)) { value.b = true; i += 4; return value; }
+                if (text.Substring(i).StartsWith("false", StringComparison.Ordinal)) { value.b = false; i += 5; return value; }
+                throw new InvalidOperationException("bool");
+            }
+            JVal ReadNull()
+            {
+                if (!text.Substring(i).StartsWith("null", StringComparison.Ordinal)) throw new InvalidOperationException("null");
+                i += 4;
+                var value = new JVal();
+                value.kind = KNull;
+                return value;
+            }
+            JVal ReadNumber()
+            {
+                int start = i;
+                if (text[i] == '-') i++;
+                if (i >= text.Length || text[i] < '0' || text[i] > '9') throw new InvalidOperationException("number");
+                while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
+                if (i < text.Length && text[i] == '.')
+                {
+                    i++;
+                    while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
+                }
+                var value = new JVal();
+                value.kind = KNum;
+                value.s = text.Substring(start, i - start);
+                return value;
+            }
+        }
+    }
+}

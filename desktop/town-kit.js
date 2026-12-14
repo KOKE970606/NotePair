@@ -19,7 +19,7 @@ function syncKit(next) {
 }
 // 抽出的手感和从小熊手里拉纸一致：先绷紧（纸还小、被拉长，文具被扯歪），拖过一段「啵」地脱手，再展开。
 let kitFeel = { popDistance: 72, tensionFollow: 0.38, tensionStretch: 0.55, lean: 7, stretch: 0.07, popMs: 520 };
-function kitSource(button, { ghostClass, paper, drop }) {
+function kitSource(button, { ghostClass, paper, drop, release }) {
   let pull = null;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const end = (event, cancelled) => {
@@ -31,6 +31,11 @@ function kitSource(button, { ghostClass, paper, drop }) {
     // 没扯到「啵」就松手：算没拿，文具弹回去。只点了一下没拖的，俏皮地提醒要拖出来。
     if (!current.popped) { if (current.ghost) bounce(0); else nudge(); return; }
     if (cancelled) return;
+    // 收纳盒可以松手在小镇窗口外面：用屏幕坐标交给主进程，不要求指针还在窗口里。
+    if (release) {
+      release({ screenX: event.screenX, screenY: event.screenY, clientX: event.clientX, clientY: event.clientY });
+      return;
+    }
     const inside = event.clientX >= 0 && event.clientY >= 0 && event.clientX < innerWidth && event.clientY < innerHeight;
     if (inside) drop({ clientX: event.clientX, clientY: event.clientY });
   };
@@ -66,7 +71,7 @@ function kitSource(button, { ghostClass, paper, drop }) {
     if (event.button !== 0) return;
     event.preventDefault(); event.stopPropagation();
     const box = button.getBoundingClientRect();
-    pull = { pointer: event.pointerId, x: event.clientX, y: event.clientY, cx: box.left + box.width / 2, cy: box.top + box.height / 2, ghost: null, popped: false, last: event.clientX };
+    pull = { pointer: event.pointerId, x: event.clientX, y: event.clientY, cx: box.left + box.width / 2, cy: box.top + box.height / 2, ghost: null, popped: false, last: event.clientX, screenX: event.screenX, screenY: event.screenY, clientX: event.clientX, clientY: event.clientY };
     button.setPointerCapture(event.pointerId);
     api.feel?.().then(next => {
       if (next?.pull && next?.bear) kitFeel = { ...next.pull, lean: next.bear.lean, stretch: next.bear.stretch, popMs: next.bear.popMs };
@@ -74,6 +79,10 @@ function kitSource(button, { ghostClass, paper, drop }) {
   });
   button.addEventListener('pointermove', event => {
     if (!pull || event.pointerId !== pull.pointer) return;
+    pull.screenX = event.screenX;
+    pull.screenY = event.screenY;
+    pull.clientX = event.clientX;
+    pull.clientY = event.clientY;
     const dx = event.clientX - pull.x, dy = event.clientY - pull.y;
     const dist = Math.hypot(dx, dy);
     if (!pull.ghost) {
@@ -111,12 +120,115 @@ function kitSource(button, { ghostClass, paper, drop }) {
   });
   button.addEventListener('pointerup', event => end(event, false));
   button.addEventListener('pointercancel', event => end(event, true));
+  if (release) {
+    // 指针被系统收走时（拖出窗口后有的环境不再给 pointerup），用最后一次屏幕坐标松手。
+    button.addEventListener('lostpointercapture', event => {
+      if (!pull || event.pointerId !== pull.pointer) return;
+      end({ pointerId: pull.pointer, screenX: pull.screenX, screenY: pull.screenY, clientX: pull.clientX, clientY: pull.clientY }, false);
+    });
+  }
   // 键盘：回车直接拿一个，放在默认位置。
   button.addEventListener('keydown', event => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     const rect = viewport.getBoundingClientRect();
+    if (release) {
+      release({ screenX: window.screenX + rect.left + 80, screenY: window.screenY + rect.top + 70, clientX: rect.left + 80, clientY: rect.top + 70 });
+      return;
+    }
     drop({ clientX: rect.left + 80, clientY: rect.top + 70 });
+  });
+}
+
+/** 从抽屉往全电脑桌面拉出窗口或收纳盒：跨出小镇窗口也能一直跟手预览，松手在哪就落在哪。 */
+function desktopPullSource(button, { kind, fallback }) {
+  if (!button) return;
+  let pull = null;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const nudge = () => {
+    document.querySelector('.kit-hint')?.remove();
+    const box = button.getBoundingClientRect();
+    const hint = document.createElement('div');
+    hint.className = 'kit-hint';
+    hint.textContent = '按住我，拖出来～';
+    document.body.append(hint);
+    hint.style.left = `${Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, box.left + box.width / 2 - hint.offsetWidth / 2))}px`;
+    hint.style.top = `${box.top > 44 ? box.top - 36 : box.bottom + 8}px`;
+    setTimeout(() => hint.remove(), 1750);
+    if (calm) return;
+    button.animate([
+      { transform: 'none' }, { transform: 'rotate(-12deg) scale(1.1)', offset: 0.2 }, { transform: 'rotate(10deg) scale(1.1)', offset: 0.45 },
+      { transform: 'rotate(-6deg)', offset: 0.7 }, { transform: 'none' },
+    ], { duration: 520, easing: 'ease-out' });
+  };
+  const finish = (event, cancelled) => {
+    if (!pull || (event && event.pointerId !== pull.pointer)) return;
+    const current = pull;
+    pull = null;
+    try { button.releasePointerCapture(current.pointer); } catch { /* 已释放 */ }
+    button.style.transform = '';
+    toolShelf?.classList.remove('is-pulling-out');
+    if (current.popped) setShelf(false);
+    if (!current.started) {
+      if (current.startedApi) api.drawerPull?.({ phase: 'cancel', kind });
+      if (!cancelled) nudge();
+      return;
+    }
+    if (cancelled || !current.popped) {
+      if (!calm && current.started) {
+        button.classList.remove('is-snapped');
+        void button.offsetWidth;
+        button.classList.add('is-snapped');
+      }
+      api.drawerPull?.({ phase: 'cancel', kind });
+      return;
+    }
+    api.drawerPull?.({ phase: 'end', kind });
+  };
+  button.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault(); event.stopPropagation();
+    const rect = button.getBoundingClientRect();
+    const anchor = {
+      x: Math.round(window.screenX + rect.left + rect.width / 2),
+      y: Math.round(window.screenY + rect.top + rect.height / 2),
+    };
+    pull = { pointer: event.pointerId, x: event.clientX, y: event.clientY, started: false, startedApi: false, popped: false };
+    button.setPointerCapture(event.pointerId);
+    if (api.drawerPull) {
+      pull.startedApi = true;
+      void api.drawerPull({ phase: 'start', kind, anchor });
+    }
+  });
+  button.addEventListener('pointermove', event => {
+    if (!pull || event.pointerId !== pull.pointer) return;
+    const dx = event.clientX - pull.x;
+    const dy = event.clientY - pull.y;
+    const dist = Math.hypot(dx, dy);
+    if (!pull.started && dist >= 8) pull.started = true;
+    if (!pull.popped && dist >= 64) {
+      pull.popped = true;
+      button.style.transform = '';
+      if (!calm) {
+        button.classList.remove('is-snapped');
+        void button.offsetWidth;
+        button.classList.add('is-snapped');
+      }
+      // 仅淡出且禁用命中，不设为 display:none，确保 pointerup 在桌面任意屏幕都能传回来。
+      toolShelf?.classList.add('is-pulling-out');
+    } else if (!pull.popped && pull.started && !calm) {
+      button.style.transform = `translate(${(dx * 0.08).toFixed(1)}px, ${(dy * 0.08).toFixed(1)}px) rotate(${Math.max(-14, Math.min(14, dx * 0.06)).toFixed(1)}deg)`;
+    }
+  });
+  button.addEventListener('pointerup', event => finish(event, false));
+  button.addEventListener('pointercancel', event => finish(event, true));
+  button.addEventListener('lostpointercapture', event => finish(event, false));
+  button.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    const rect = viewport.getBoundingClientRect();
+    setShelf(false);
+    fallback?.({ screenX: window.screenX + rect.left + 80, screenY: window.screenY + rect.top + 70, clientX: rect.left + 80, clientY: rect.top + 70 });
   });
 }
 /* ---- 小工具抽屉：点拉手滑出一排，从里面把工具拖出来；点别处、按 Esc 收回 ---- */
@@ -157,6 +269,13 @@ async function addDrink(color, at) {
     return;
   }
   await addNote({ ...boardPointAt(at), color, width: DRINKS[color].width, height: 180 });
+}
+const shelfTrayBox = document.getElementById('shelfTrayBox');
+if (drawer && shelfTrayBox) {
+  desktopPullSource(shelfTrayBox, {
+    kind: 'tray-box',
+    fallback: ({ screenX, screenY }) => api.spawnTrayBox?.({ screenX, screenY }),
+  });
 }
 const boardPointAt = ({ clientX, clientY }) => {
   const rect = board.getBoundingClientRect();

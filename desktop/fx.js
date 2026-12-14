@@ -172,6 +172,19 @@ window.fx.onShift(({ dx, dy }) => {
   for (const flight of flights.values()) {
     for (const point of [flight.c, flight.mid, flight.to]) { point.x += dx; point.y += dy; }
   }
+  if (trayPullState) {
+    trayPullState.anchor.x += dx;
+    trayPullState.anchor.y += dy;
+    trayPullState.cursor.x += dx;
+    trayPullState.cursor.y += dy;
+    paintTrayPull();
+  }
+  if (itemGhostEl) {
+    itemGhostPos.x += dx;
+    itemGhostPos.y += dy;
+    itemGhostEl.style.left = `${itemGhostPos.x}px`;
+    itemGhostEl.style.top = `${itemGhostPos.y}px`;
+  }
 });
 window.fx.onPullRelease(rect => {
   if (!run) { window.fx.settled(); return; }
@@ -203,4 +216,216 @@ window.fx.onFly(data => {
   document.body.append(node);
   flights.set(data.id, state);
   wake();
+});
+
+const trayFxLayer = document.getElementById('trayFxLayer');
+const FX_SPARKS = ['fx-spark-1.png', 'fx-spark-2.png', 'fx-spark-3.png', 'fx-spark-4.png'];
+const FX_BUBBLES = ['fx-bubble-1.png', 'fx-bubble-2.png', 'fx-bubble-3.png'];
+const FX_DROPS = ['fx-drop-1.png', 'fx-drop-2.png', 'fx-drop-3.png'];
+const KB_LENS_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="#6f5a43" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="9.8" r="6.3" fill="#e4f1f6"/><path d="M6.8 7.6q1.4-2 3.6-2.3" stroke="#fff" stroke-width="1.3"/><path d="m14.6 14.4 5.6 5.8" stroke-width="3.2"/><path d="m14.6 14.4 5.6 5.8" stroke="#f6e7cf" stroke-width="1.2"/></g><path transform="translate(10 9.8) scale(.34) translate(-12 -12.4)" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+
+let trayPullState = null;
+let itemGhostEl = null;
+let itemGhostPos = { x: 0, y: 0 };
+
+function artUrl(base, file) {
+  if (!base) return '';
+  return `${base.endsWith('/') ? base : `${base}/`}${file}`;
+}
+
+function makePullIcon(kind, iconUrl) {
+  if (kind === 'kb') {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = KB_LENS_SVG;
+    return wrap.firstElementChild;
+  }
+  if (iconUrl) {
+    const img = document.createElement('img');
+    img.src = iconUrl;
+    img.alt = '';
+    return img;
+  }
+  return null;
+}
+
+function paintTrayPull() {
+  if (!trayPullState || !trayPullState.el) return;
+  const { el, phase, anchor, cursor, popDistance } = trayPullState;
+  if (phase === 'pop') {
+    el.style.left = `${cursor.x}px`;
+    el.style.top = `${cursor.y}px`;
+    el.style.transform = '';
+    return;
+  }
+  const dx = cursor.x - anchor.x;
+  const dy = cursor.y - anchor.y;
+  const dist = Math.hypot(dx, dy);
+  const ratio = clamp(dist / (popDistance || 64), 0, 1);
+  const ang = clamp(dx * 0.22, -18, 18);
+  el.style.left = `${anchor.x + dx * 0.62}px`;
+  el.style.top = `${anchor.y + dy * 0.62}px`;
+  el.style.transform = reduced
+    ? 'translate(-50%, -50%)'
+    : `translate(-50%, -50%) scale(${(0.86 + ratio * 0.26).toFixed(2)}, ${(0.95 - ratio * 0.1).toFixed(2)}) rotate(${ang.toFixed(1)}deg)`;
+}
+
+window.fx.onTrayPull((data) => {
+  if (!data || !trayFxLayer) return;
+  if (data.phase === 'tension') {
+    if (trayPullState?.el) trayPullState.el.remove();
+    const el = document.createElement('div');
+    el.className = `pull-sticky-ghost${data.kind === 'kb' ? ' is-kb' : ''}`;
+    const ico = makePullIcon(data.kind, data.iconUrl);
+    if (ico) el.appendChild(ico);
+    const txt = document.createElement('span');
+    txt.textContent = '拉出来…';
+    el.appendChild(txt);
+    trayFxLayer.appendChild(el);
+    trayPullState = { ...data, el, phase: 'tension' };
+    paintTrayPull();
+    return;
+  }
+  if (!trayPullState) return;
+  if (data.phase === 'pop') {
+    if (trayPullState.el) trayPullState.el.remove();
+    const el = document.createElement('div');
+    el.className = `pull-glass-ghost${trayPullState.kind === 'kb' ? ' is-kb' : ''}`;
+    if (trayPullState.kind !== 'kb' && trayPullState.colorRgb) {
+      el.style.backgroundColor = `rgba(${trayPullState.colorRgb}, .36)`;
+      el.style.backgroundImage = `linear-gradient(158deg, rgb(255 255 255 / .68) 0%, rgba(${trayPullState.colorRgb}, .56) 52%, rgb(255 255 255 / .42) 100%)`;
+    }
+    const ico = makePullIcon(trayPullState.kind, trayPullState.iconUrl);
+    if (ico) el.appendChild(ico);
+    const txt = document.createElement('span');
+    txt.textContent = trayPullState.kind === 'kb' ? '松手打开知识库' : `松手展开「${trayPullState.label || '收纳盒'}」`;
+    el.appendChild(txt);
+    trayFxLayer.appendChild(el);
+    trayPullState.el = el;
+    trayPullState.phase = 'pop';
+    trayPullState.cursor = data.cursor || trayPullState.cursor;
+    paintTrayPull();
+    return;
+  }
+  if (data.phase === 'move') {
+    if (data.cursor) trayPullState.cursor = data.cursor;
+    paintTrayPull();
+    return;
+  }
+  if (data.phase === 'end') {
+    if (trayPullState.el) trayPullState.el.remove();
+    trayPullState = null;
+  }
+});
+
+window.fx.onItemGhost((data) => {
+  if (!data || !trayFxLayer) return;
+  if (!data.active) {
+    if (itemGhostEl) { itemGhostEl.remove(); itemGhostEl = null; }
+    return;
+  }
+  if (!itemGhostEl) {
+    itemGhostEl = document.createElement('div');
+    itemGhostEl.className = 'drag-ghost';
+    if (data.iconUrl) {
+      const img = document.createElement('img');
+      img.src = data.iconUrl;
+      img.alt = '';
+      itemGhostEl.appendChild(img);
+    } else {
+      const blank = document.createElement('div');
+      blank.className = 'fallback';
+      itemGhostEl.appendChild(blank);
+    }
+    const label = document.createElement('span');
+    label.textContent = data.name || '';
+    itemGhostEl.appendChild(label);
+    trayFxLayer.appendChild(itemGhostEl);
+  }
+  if (data.cursor) {
+    itemGhostPos = { ...data.cursor };
+    itemGhostEl.style.left = `${data.cursor.x}px`;
+    itemGhostEl.style.top = `${data.cursor.y}px`;
+  }
+});
+
+function spawnPopRingFx(cx, cy, base) {
+  const ring = document.createElement('div');
+  ring.className = 'pop-ring';
+  ring.style.left = `${cx}px`;
+  ring.style.top = `${cy}px`;
+  trayFxLayer.appendChild(ring);
+  setTimeout(() => ring.remove(), 460);
+  if (!base) return;
+  for (let i = 0; i < 3; i++) {
+    const ang = (Math.PI * 2 * i) / 3 + Math.random() * 0.6;
+    const dist = 24 + Math.random() * 14;
+    const b = document.createElement('img');
+    b.className = 'bubble-drop';
+    b.src = artUrl(base, i === 0 ? FX_BUBBLES[0] : FX_DROPS[i % FX_DROPS.length]);
+    b.alt = '';
+    b.style.width = '16px';
+    b.style.height = '16px';
+    b.style.left = `${cx - 8}px`;
+    b.style.top = `${cy - 8}px`;
+    b.style.setProperty('--dx', `${(Math.cos(ang) * dist).toFixed(0)}px`);
+    b.style.setProperty('--dy', `${(Math.sin(ang) * dist).toFixed(0)}px`);
+    b.style.setProperty('--rot', `${((Math.random() - 0.5) * 40).toFixed(0)}deg`);
+    trayFxLayer.appendChild(b);
+    setTimeout(() => b.remove(), 580);
+  }
+}
+
+function spawnSparksFx(cx, cy, base) {
+  if (!base) return;
+  const offsets = [
+    { sx: '-26px', sy: '-24px' },
+    { sx: '28px', sy: '-20px' },
+    { sx: '-22px', sy: '24px' },
+    { sx: '26px', sy: '22px' },
+  ];
+  offsets.forEach((o, i) => {
+    const sp = document.createElement('div');
+    sp.className = 'drop-spark';
+    sp.style.left = `${cx - 10}px`;
+    sp.style.top = `${cy - 10}px`;
+    sp.style.setProperty('--sx', o.sx);
+    sp.style.setProperty('--sy', o.sy);
+    const img = document.createElement('img');
+    img.src = artUrl(base, FX_SPARKS[i % FX_SPARKS.length]);
+    img.alt = '';
+    sp.appendChild(img);
+    trayFxLayer.appendChild(sp);
+    setTimeout(() => sp.remove(), 500);
+  });
+}
+
+function spawnBubblePopFx(cx, cy, base, bw, bh) {
+  spawnPopRingFx(cx, cy, base);
+  if (!base) return;
+  for (let k = 0; k < 12; k++) {
+    const ang = (Math.PI * 2 * k) / 12 + (Math.random() - 0.5) * 0.25;
+    const dist = 56 + Math.random() * 62;
+    const sz = k % 2 === 0 ? (18 + Math.random() * 10) : (14 + Math.random() * 8);
+    const imgName = k % 2 === 0 ? FX_BUBBLES[k % FX_BUBBLES.length] : FX_DROPS[k % FX_DROPS.length];
+    const b = document.createElement('img');
+    b.className = 'bubble-drop';
+    b.src = artUrl(base, imgName);
+    b.alt = '';
+    b.style.width = `${sz}px`;
+    b.style.height = `${sz}px`;
+    b.style.left = `${cx + Math.cos(ang) * (bw * 0.36) - sz / 2}px`;
+    b.style.top = `${cy + Math.sin(ang) * (bh * 0.32) - sz / 2}px`;
+    b.style.setProperty('--dx', `${(Math.cos(ang) * dist).toFixed(0)}px`);
+    b.style.setProperty('--dy', `${(Math.sin(ang) * dist).toFixed(0)}px`);
+    b.style.setProperty('--rot', `${((Math.random() - 0.5) * 60).toFixed(0)}deg`);
+    trayFxLayer.appendChild(b);
+    setTimeout(() => b.remove(), 600);
+  }
+}
+
+window.fx.onBurst((data) => {
+  if (!data || !trayFxLayer || reduced) return;
+  if (data.kind === 'pop-ring') spawnPopRingFx(data.x, data.y, data.artBaseUrl);
+  else if (data.kind === 'sparks') spawnSparksFx(data.x, data.y, data.artBaseUrl);
+  else if (data.kind === 'bubble-pop') spawnBubblePopFx(data.x, data.y, data.artBaseUrl, data.boxWidth || 250, data.boxHeight || 204);
 });

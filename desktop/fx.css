@@ -1,4 +1,8 @@
-html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; pointer-events: none; user-select: none; }
+html, body {
+  margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; pointer-events: none; user-select: none;
+  --ll-title-font: "LXGW Marker Gothic", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
+  --ll-reading-font: "Yozai", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
+}
 .paper, .flyer {
   position: absolute; left: 0; top: 0; will-change: transform;
   background-color: var(--paper, #fff0ad);
@@ -16,3 +20,84 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
   opacity: var(--small, 1);
 }
 .flyer { border-radius: 4px; background-size: 100% 100%; background-repeat: no-repeat; }
+
+#trayFxLayer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.pull-sticky-ghost {
+  position: fixed; z-index: 9999; pointer-events: none;
+  width: 96px; height: 82px; padding: 8px; box-sizing: border-box;
+  border-radius: 7px 9px 10px 6px;
+  background: #f9e696 url('../assets/looseleaf/paper-grain.svg');
+  border: 1.3px solid rgb(111 90 67 / .3);
+  box-shadow: 0 10px 24px rgb(42 30 16 / .22);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  transform-origin: center center;
+  font: 12px var(--ll-title-font); color: #6b4c14;
+}
+.pull-sticky-ghost.is-kb { background-color: #fbf8f1; color: #5b4834; }
+.pull-sticky-ghost img, .pull-sticky-ghost svg { width: 38px; height: 38px; object-fit: contain; display: block; }
+.pull-glass-ghost {
+  position: fixed; z-index: 9999; pointer-events: none;
+  width: 176px; height: 124px; box-sizing: border-box; padding: 10px;
+  border-radius: 22px;
+  background-color: rgba(253, 242, 200, .92);
+  background-image: linear-gradient(158deg, rgb(255 255 255 / .46) 0%, rgb(255 255 255 / .10) 52%, rgb(255 255 255 / .24) 100%);
+  border: 1.5px solid rgb(255 255 255 / .86);
+  box-shadow: 0 16px 34px rgb(42 30 16 / .22), inset 0 1.5px 0 rgb(255 255 255 / .78);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  transform: translate(-50%, -50%) scale(1);
+  animation: glass-pop-in .24s cubic-bezier(.34, 1.56, .64, 1);
+  font: 14px var(--ll-title-font); color: #6e4515; text-align: center;
+}
+.pull-glass-ghost.is-kb {
+  border-radius: 14px;
+  background: #fbf8f1 url('../assets/looseleaf/paper-grain.svg');
+  border: 1.5px solid rgb(111 90 67 / .34);
+  color: #4a3a28;
+}
+.pull-glass-ghost img, .pull-glass-ghost svg { width: 48px; height: 48px; object-fit: contain; display: block; }
+@keyframes glass-pop-in {
+  0%   { transform: translate(-50%, -50%) scale(.58); opacity: .7; }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+}
+.drag-ghost {
+  position: fixed; z-index: 9999; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 10px;
+  border-radius: 12px;
+  background: rgb(255 253 246 / .92);
+  box-shadow: 0 12px 28px rgb(34 26 16 / .24);
+  border: 1.3px solid rgb(255 255 255 / .9);
+  transform: translate(-50%, -50%) scale(1.08) rotate(-3deg);
+}
+.drag-ghost img { width: 40px; height: 40px; object-fit: contain; display: block; filter: drop-shadow(0 3px 6px rgb(34 26 16 / .18)); }
+.drag-ghost .fallback { width: 40px; height: 40px; border-radius: 10px; background: rgb(246 226 184 / .75); }
+.drag-ghost span { font: 11.5px var(--ll-reading-font); color: #241e1a; white-space: nowrap; max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
+.pop-ring {
+  position: fixed; z-index: 9997; width: 44px; height: 44px; border-radius: 50%;
+  border: 2.5px solid rgb(255 255 255 / .95); box-shadow: 0 0 12px rgb(255 255 255 / .65);
+  pointer-events: none; transform: translate(-50%, -50%) scale(.35);
+  animation: pop-ring-out .42s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+@keyframes pop-ring-out {
+  0%   { opacity: .95; transform: translate(-50%, -50%) scale(.35); border-width: 3px; }
+  100% { opacity: 0;   transform: translate(-50%, -50%) scale(1.75); border-width: .8px; }
+}
+.bubble-drop {
+  position: fixed; z-index: 9998; pointer-events: none; object-fit: contain;
+  animation: bdrop-fly .56s cubic-bezier(.2, .85, .32, 1) forwards;
+}
+@keyframes bdrop-fly {
+  0%   { opacity: 1; transform: translate(0, 0) scale(.5) rotate(0deg); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.25) rotate(var(--rot, 24deg)); }
+}
+.drop-spark {
+  position: fixed; z-index: 9996; width: 20px; height: 20px; pointer-events: none;
+  animation: spark-pop .48s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+.drop-spark img { width: 100%; height: 100%; object-fit: contain; display: block; }
+@keyframes spark-pop {
+  0%   { opacity: 1; transform: translate(0, 0) scale(.45) rotate(0deg); }
+  100% { opacity: 0; transform: translate(var(--sx), var(--sy)) scale(1.18) rotate(32deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pull-glass-ghost, .pop-ring, .bubble-drop, .drop-spark { animation: none !important; }
+}

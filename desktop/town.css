@@ -279,8 +279,13 @@ aside[hidden] { display: none; }
 .shelf-tool--sheet svg { width: 40px; height: 36px; }
 .shelf-tool--lens { width: 40px; }
 .shelf-tool--lens svg { width: 32px; height: 32px; }
+.shelf-tool--tray { width: 36px; }
+.shelf-tool--tray svg { width: 28px; height: 26px; }
+.tool-shelf.is-pulling-out { opacity: .22; pointer-events: none; transition: opacity .16s ease; }
+.shelf-tool.is-snapped { animation: shelf-snap .34s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes shelf-snap { 0% { transform: scale(.88) rotate(-8deg); } 55% { transform: scale(1.12) rotate(5deg); } 100% { transform: none; } }
 @keyframes shelf-out { from { opacity: 0; transform: translateY(-6px) scaleY(.7); } }
-@media (prefers-reduced-motion: reduce) { #drawerPull { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #drawerPull, .shelf-tool.is-snapped { transition: none; animation: none; } }
 
 /* ---- 饮品一排：喝水、咖啡、牛奶、奶茶 ---- */
 /* 按内容多宽就多宽（max-content）：不能用 auto，auto 会被所在窗口的宽度压住——桌面窄条一开始按原纸开得窄，

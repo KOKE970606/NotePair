@@ -13,6 +13,9 @@ const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 const { createNotesDesktop } = require('./notes-local.cjs');
 const { createLetterReads } = require('./letter-reads.cjs');
 const { createKeyCount } = require('./keycount.cjs');
+const { createTrayStore } = require('./tray-store.cjs');
+const { createTrayHelper } = require('./tray-helper.cjs');
+const { createDesktopTray } = require('./desktop-tray.cjs');
 const { writeTextSync } = require('./atomic-file.cjs');
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
@@ -86,6 +89,7 @@ let tray = null;
 let quitting = false;
 let updater = null;
 let keyCount = null;
+let desktopTray = null;
 let petDrag = null;
 let petExpanded = false;
 let town = null;
@@ -285,6 +289,9 @@ function createTray() {
       { label: '打开手账熊', click: () => showWork(true) },
       { label: '收起手账', click: () => showWork(false) },
       { type: 'separator' },
+      { label: '新建桌面收纳盒', click: () => { if (desktopTray) void desktopTray.spawnAtDefault(); } },
+      { label: '恢复桌面图标', click: () => { if (desktopTray) void desktopTray.restoreNativeDesktop(); } },
+      { type: 'separator' },
       { label: '退出手账熊', click: () => quitApp() },
     ]),
   );
@@ -454,10 +461,32 @@ function startPetFling({ vx, vy }) {
 let quitSettled = false;
 let quitPending = false;
 
+/** 拼出所有显示器工作区的大外框，副屏上的桌面图标和收纳盒都能落进去。 */
+function desktopWorkArea() {
+  const displays = typeof screen.getAllDisplays === 'function' ? screen.getAllDisplays() : [];
+  if (!displays.length) return screen.getPrimaryDisplay().workArea;
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const display of displays) {
+    const area = display && display.workArea;
+    if (!area) continue;
+    left = Math.min(left, area.x);
+    top = Math.min(top, area.y);
+    right = Math.max(right, area.x + area.width);
+    bottom = Math.max(bottom, area.y + area.height);
+  }
+  if (!Number.isFinite(left)) return screen.getPrimaryDisplay().workArea;
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
 /** 退出前把所有待存状态收干净；本机写没完成就等它完成，等过了才真正退出。 */
 async function shutdownAll() {
   if (town && !(await town.flush()).ok) return false;
   if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
+  // 先把原生桌面图标放回来，再停小助手并继续退出收尾。
+  if (desktopTray) await desktopTray.stop();
   // 键盘和鼠标的次数：关掉小助手、存盘、再交一次主机（最多等 3 秒）。
   await keyCount?.stop();
   // 下好了但没点开的新版：都保存完了，退出时顺手装上，下次打开就是新版。
@@ -522,6 +551,26 @@ app.whenReady().then(async () => {
     dialog,
     downloads: app.getPath('downloads'),
   });
+  desktopTray = createDesktopTray({
+    trayStore: createTrayStore({ userDataDir: app.getPath('userData') }),
+    trayHelper: createTrayHelper({
+      exe: path.join(__dirname, 'tray-helper', 'tray-helper.exe'),
+      cacheDir: path.join(app.getPath('userData'), 'desktop-tray', 'icon-cache'),
+    }),
+    BrowserWindow,
+    ipcMain,
+    screen,
+    fxLayer,
+    getTownWin: () => (town && town.getBoard()) || null,
+    canOpenKb: () => town?.canOpenKb?.() === true,
+    onOpenKb: (point) => town?.openKb?.(point),
+    assetsDir: app.isPackaged
+      ? path.join(process.resourcesPath, 'assets', 'art', 'desktop-tray')
+      : path.join(__dirname, '..', 'assets', 'art', 'desktop-tray'),
+    workArea: () => screen.getPrimaryDisplay().workArea,
+    desktopArea: desktopWorkArea,
+  });
+  void desktopTray.start().catch((error) => console.error('桌面收纳盒没接上', error.message));
   createPet();
   createTray();
   void notesDesktop.start();

@@ -1,0 +1,248 @@
+// 桌面收纳盒的 Win32 小助手：按行收发 JSON。退出时让对方把藏过的桌面图标放回来。
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const childProcess = require('node:child_process');
+
+/** 普通指令等这么久。右键菜单要等人点，单独放宽。启动也只等这么久。 */
+const REQUEST_TIMEOUT_MS = 5000;
+const CONTEXT_MENU_TIMEOUT_MS = 120_000;
+const START_TIMEOUT_MS = 5000;
+const QUIT_TIMEOUT_MS = 3000;
+
+function hwndText(hwnd) {
+  if (Buffer.isBuffer(hwnd)) {
+    if (hwnd.length >= 8) return hwnd.readBigUInt64LE(0).toString();
+    if (hwnd.length >= 4) return String(hwnd.readUInt32LE(0));
+  }
+  return String(hwnd);
+}
+
+function createTrayHelper(opts) {
+  const options = opts || {};
+  const exe = options.exe || path.join(__dirname, 'tray-helper', 'tray-helper.exe');
+  const cacheDir = options.cacheDir || path.join(os.tmpdir(), 'doubear-tray-icons');
+  const spawn = options.spawn || childProcess.spawn;
+  const timers = options.timers || { setTimeout, clearTimeout };
+
+  let child = null;
+  let buffer = '';
+  let nextId = 1;
+  let ready = false;
+  let stopped = true;
+  let starting = null;
+  let readyWait = null;
+  let startTimer = null;
+  const pending = new Map();
+
+  function clearStartTimer() {
+    if (!startTimer) return;
+    const timer = startTimer;
+    startTimer = null;
+    timers.clearTimeout(timer);
+  }
+
+  function rejectAll(error) {
+    for (const entry of pending.values()) {
+      timers.clearTimeout(entry.timer);
+      entry.reject(error);
+    }
+    pending.clear();
+  }
+
+  function onLine(line) {
+    let text = line.replace(/\r$/, '').trim();
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    if (!text) return;
+    let msg;
+    try { msg = JSON.parse(text); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'ready') {
+      ready = true;
+      clearStartTimer();
+      if (readyWait) {
+        const wait = readyWait;
+        readyWait = null;
+        wait.resolve();
+      }
+    }
+    if (msg.id == null || !pending.has(msg.id)) return;
+    const entry = pending.get(msg.id);
+    pending.delete(msg.id);
+    timers.clearTimeout(entry.timer);
+    entry.resolve(msg);
+  }
+
+  function onData(chunk) {
+    buffer += chunk;
+    let at;
+    while ((at = buffer.indexOf('\n')) >= 0) {
+      onLine(buffer.slice(0, at));
+      buffer = buffer.slice(at + 1);
+    }
+  }
+
+  function bind(proc) {
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', onData);
+    proc.on('error', () => {});
+    proc.on('exit', () => {
+      if (child !== proc) return;
+      child = null;
+      ready = false;
+      buffer = '';
+      clearStartTimer();
+      const wait = readyWait;
+      readyWait = null;
+      rejectAll(new Error('helper exited'));
+      if (wait) wait.reject(new Error('helper exited'));
+    });
+  }
+
+  function start() {
+    if (child && ready) return Promise.resolve();
+    if (starting) return starting;
+    stopped = false;
+    if (!exe || !fs.existsSync(exe)) return Promise.reject(new Error('tray helper missing'));
+    starting = new Promise((resolve, reject) => {
+      let proc;
+      try {
+        proc = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      child = proc;
+      ready = false;
+      buffer = '';
+      readyWait = { resolve, reject };
+      bind(proc);
+      startTimer = timers.setTimeout(() => {
+        startTimer = null;
+        if (ready || child !== proc) return;
+        const wait = readyWait;
+        readyWait = null;
+        try { proc.kill(); } catch { /* 已经走了 */ }
+        if (wait) wait.reject(new Error('timeout'));
+      }, START_TIMEOUT_MS);
+    }).finally(() => { starting = null; });
+    return starting;
+  }
+
+  function request(cmd, params, timeout) {
+    if (!child || !child.stdin) return Promise.reject(new Error('helper exited'));
+    const id = nextId;
+    nextId += 1;
+    const body = JSON.stringify(Object.assign({ id, cmd }, params || {}));
+    return new Promise((resolve, reject) => {
+      const timer = timers.setTimeout(() => {
+        if (!pending.has(id)) return;
+        pending.delete(id);
+        reject(new Error('timeout'));
+      }, timeout);
+      pending.set(id, { resolve, reject, timer });
+      try {
+        child.stdin.write(`${body}\n`);
+      } catch (error) {
+        pending.delete(id);
+        timers.clearTimeout(timer);
+        reject(error);
+      }
+    });
+  }
+
+  async function ensure() {
+    if (stopped) throw new Error('stopped');
+    if (!child || !ready) await start();
+  }
+
+  async function rpc(cmd, params, timeout) {
+    await ensure();
+    return request(cmd, params, timeout);
+  }
+
+  async function stop() {
+    stopped = true;
+    const mine = child;
+    if (!mine) {
+      ready = false;
+      rejectAll(new Error('helper exited'));
+      return;
+    }
+    const exited = new Promise((resolve) => {
+      if (mine.exitCode != null) resolve();
+      else mine.once('exit', () => resolve());
+    });
+    try { await request('quit', {}, QUIT_TIMEOUT_MS); } catch { /* 已经退出，或没在时限内回答 */ }
+    await Promise.race([
+      exited,
+      new Promise((resolve) => { timers.setTimeout(resolve, QUIT_TIMEOUT_MS); }),
+    ]);
+    if (child === mine) {
+      try { mine.kill(); } catch { /* 已经走了 */ }
+      child = null;
+      ready = false;
+      rejectAll(new Error('helper exited'));
+    }
+  }
+
+  async function listDesktopItems() {
+    const msg = await rpc('list', { cacheDir }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) throw new Error(msg.error || 'list failed');
+    return msg.items || [];
+  }
+
+  async function setDesktopVisible(visible) {
+    const msg = await rpc('setDesktopVisible', { visible: !!visible }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) throw new Error(msg.error || 'setDesktopVisible failed');
+    return { found: !!msg.found, visible: !!msg.visible };
+  }
+
+  async function attachDesktopLayer(hwnd) {
+    const msg = await rpc('attachDesktopLayer', { hwnd: hwndText(hwnd) }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) throw new Error(msg.error || 'attach failed');
+    return { mode: msg.mode, hostHwnd: msg.hostHwnd };
+  }
+
+  async function detachDesktopLayer(hwnd) {
+    const msg = await rpc('detachDesktopLayer', { hwnd: hwndText(hwnd) }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) throw new Error(msg.error || 'detach failed');
+    return { ok: true };
+  }
+
+  async function launchItem(parsePath) {
+    const msg = await rpc('launch', { parsePath }, REQUEST_TIMEOUT_MS);
+    return { ok: !!msg.ok, error: msg.error };
+  }
+
+  async function openContextMenu(parsePath, x, y) {
+    const msg = await rpc('contextMenu', { parsePath, x, y }, CONTEXT_MENU_TIMEOUT_MS);
+    if (!msg.ok) throw new Error(msg.error || 'contextMenu failed');
+    return { invoked: !!msg.invoked };
+  }
+
+  async function resolvePaths(paths) {
+    const msg = await rpc('resolvePaths', { paths: paths || [], cacheDir }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) throw new Error(msg.error || 'resolvePaths failed');
+    return msg.items || [];
+  }
+
+  return {
+    start,
+    stop,
+    listDesktopItems,
+    setDesktopVisible,
+    attachDesktopLayer,
+    detachDesktopLayer,
+    launchItem,
+    openContextMenu,
+    resolvePaths,
+  };
+}
+
+module.exports = {
+  createTrayHelper,
+  REQUEST_TIMEOUT_MS,
+  CONTEXT_MENU_TIMEOUT_MS,
+  START_TIMEOUT_MS,
+};

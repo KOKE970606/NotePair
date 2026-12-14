@@ -138,7 +138,7 @@ footer { color: var(--soft); font-size: 13px; }
         </defs>
         <rect class="r-pc" x="10" y="20" width="440" height="440" rx="14"/>
         <text class="rt" x="28" y="46">每台电脑 · 手账熊桌面程序（Electron）</text>
-        <text class="s" x="28" y="72">窗口：只负责画画面、接住手势</text>
+        <text class="s" x="28" y="72">窗口：画画面。有收纳盒时再挂一扇全屏桌面舞台</text>
         <rect class="box" x="28" y="84" width="128" height="46" rx="8"/><text class="t" x="92" y="112" text-anchor="middle">桌宠</text>
         <rect class="box" x="164" y="84" width="128" height="46" rx="8"/><text class="t" x="228" y="112" text-anchor="middle">小镇</text>
         <rect class="box" x="300" y="84" width="128" height="46" rx="8"/><text class="t" x="364" y="112" text-anchor="middle">桌面贴 × 几张</text>
@@ -151,13 +151,13 @@ footer { color: var(--soft); font-size: 13px; }
         <text class="t" x="44" y="276">主进程</text>
         <text class="s" x="44" y="300">守门：哪扇窗、今天还是过去的日子、能不能改</text>
         <text class="s" x="44" y="322">存储：先把本机稿刷到磁盘，再排队交给主机</text>
-        <text class="s" x="44" y="344">另外：查更新、键鼠计数、纸张动画</text>
+        <text class="s" x="44" y="344">另外：查更新、键鼠计数、纸张动画、桌面收纳盒</text>
         <line class="ln" x1="123" y1="358" x2="123" y2="388" marker-end="url(#a1)"/>
         <text class="lbl" x="132" y="378">刷盘</text>
         <line class="ln" x1="333" y1="358" x2="333" y2="388" marker-end="url(#a1)"/>
         <text class="lbl" x="342" y="378">子进程</text>
         <rect class="box" x="28" y="390" width="190" height="56" rx="8"/><text class="t" x="123" y="414" text-anchor="middle">本机稿</text><text class="s" x="123" y="434" text-anchor="middle">断网也能写，回来再补交</text>
-        <rect class="box" x="238" y="390" width="190" height="56" rx="8"/><text class="t" x="333" y="414" text-anchor="middle">keycount.exe</text><text class="s" x="333" y="434" text-anchor="middle">只数次数，不记哪个键</text>
+        <rect class="box" x="238" y="390" width="190" height="56" rx="8"/><text class="t" x="333" y="412" text-anchor="middle">keycount / tray-helper</text><text class="s" x="333" y="432" text-anchor="middle">计数，以及桌面图标层</text>
 
         <path class="ln-mark" d="M428 300 H500 V132 H576" marker-end="url(#a1m)"/>
         <text class="lbl-mark" x="494" y="206" text-anchor="end">HTTP</text>
@@ -307,6 +307,8 @@ footer { color: var(--soft); font-size: 13px; }
         <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
         <dt>pet.json</dt><dd>小熊在哪、多大</dd>
         <dt>keycount.json</dt><dd>还没交给主机的键鼠次数</dd>
+        <dt>tray-device.json</dt><dd>这台电脑的指纹</dd>
+        <dt>desktop-tray/&lt;指纹&gt;.json</dt><dd>这台电脑上的收纳盒，不进主机</dd>
         <dt>letters-read.json</dt><dd>哪些来信读过</dd>
         <dt>update-state.json</dt><dd>下好的新版</dd>
       </dl>
@@ -461,8 +463,10 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice landing flush-request pass-reset kb-original kb-home update motion</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
           <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy close</td></tr>
-          <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly；回 settled flight</td></tr>
+          <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly tray-pull item-ghost burst；回 settled flight</td></tr>
           <tr><td class="mono">workspace: update:</td><td>登录页 ↔ 主进程</td><td class="mono">workspace:hide workspace:minimize update:before update:ready</td></tr>
+          <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">spawn-tray-box drawer-pull</td></tr>
+          <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state update-box put-item remove-item move-loose dissolve-box launch-item context-menu drop-external stage-pass stage-focus；推 state blur</td></tr>
         </tbody>
       </table></div>
     </details>

@@ -1,0 +1,2182 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0.5 桌面主题收纳盒 v3 · 丝滑物理与全操作反馈示意</title>
+<link rel="stylesheet" href="../../assets/looseleaf/theme.css">
+<style>
+  * { box-sizing: border-box; }
+  body[data-looseleaf="board"].samples {
+    margin: 0;
+    padding: 20px 28px 68px;
+    background: var(--ll-paper) url("../../assets/looseleaf/paper-grain.svg");
+    color: var(--ll-ink);
+    user-select: none;
+  }
+
+  h1 {
+    margin: 0 0 6px;
+    font: 400 25px var(--ll-title-font, var(--ll-ui-font));
+    letter-spacing: .04em;
+  }
+  .lead {
+    margin: 0 0 14px;
+    font: 14px/1.7 var(--ll-reading-font);
+    color: var(--ll-pencil-text);
+    max-width: 1060px;
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 18px;
+    padding: 11px 15px;
+    margin-bottom: 14px;
+    max-width: 1220px;
+    background: #fffdf6;
+    border: 1px solid rgb(111 90 67 / .18);
+    border-radius: 14px;
+    box-shadow: 0 4px 12px rgb(58 44 30 / .07);
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ctrl-label { font: 13px var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-pencil-text); margin-right: 2px; }
+  .pill {
+    border: 1.2px solid rgb(111 90 67 / .26);
+    background: #fbf8f1;
+    color: var(--ll-ink-soft);
+    padding: 5px 11px;
+    border-radius: 999px;
+    font: 12.5px var(--ll-reading-font);
+    cursor: pointer;
+    transition: transform .15s cubic-bezier(.34,1.56,.64,1), background .15s, border-color .15s;
+  }
+  .pill:hover { transform: translateY(-1px); background: #fff; }
+  .pill.is-active {
+    background: #f7e38a;
+    border-color: #6f5a43;
+    color: var(--ll-ink);
+    font-family: var(--ll-title-font, var(--ll-ui-font));
+  }
+  .pill.is-action { background: #d8ecc0; border-color: rgb(88 122 58 / .45); color: #2c4a1f; }
+  .pill.is-fun    { background: #fce0ba; border-color: rgb(184 114 48 / .48); color: #703910; }
+
+  /* ============ 模拟 Windows 桌面舞台 ============ */
+  .desktop-stage {
+    position: relative;
+    width: 100%;
+    max-width: 1220px;
+    height: 660px;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1.5px solid rgb(111 90 67 / .24);
+    box-shadow: 0 18px 46px rgb(48 36 24 / .2);
+    transition: background .35s ease;
+    /* 锁定「温润通透」玻璃默认参数 */
+    --glass-blur: 15px;
+    --glass-edge: .58;
+  }
+
+  .desktop-stage[data-wall="cream"] {
+    background:
+      radial-gradient(circle at 20% 25%, rgb(255 247 218 / .95), transparent 50%),
+      radial-gradient(circle at 76% 74%, rgb(202 232 218 / .9), transparent 54%),
+      linear-gradient(135deg, #f3ecdd 0%, #dcebe3 54%, #e9ddd0 100%);
+  }
+  .desktop-stage[data-wall="forest"] {
+    background:
+      radial-gradient(circle at 26% 24%, rgb(78 134 112 / .58), transparent 46%),
+      radial-gradient(circle at 78% 28%, rgb(76 118 168 / .46), transparent 52%),
+      linear-gradient(145deg, #172724 0%, #223b36 48%, #1b2535 100%);
+  }
+  .desktop-stage[data-wall="sunset"] {
+    background:
+      radial-gradient(circle at 72% 24%, rgb(255 196 130 / .64), transparent 46%),
+      radial-gradient(circle at 24% 72%, rgb(174 114 96 / .52), transparent 52%),
+      linear-gradient(135deg, #4b3833 0%, #835849 52%, #bc8260 100%);
+  }
+
+  .stage-badge {
+    position: absolute;
+    left: 226px;
+    bottom: 52px;
+    z-index: 2;
+    padding: 6px 13px;
+    border-radius: 999px;
+    font: 12.5px var(--ll-reading-font);
+    background: rgb(255 253 246 / .76);
+    color: var(--ll-ink-soft);
+    border: 1px solid rgb(111 90 67 / .18);
+    backdrop-filter: blur(8px);
+    pointer-events: none;
+  }
+  /* 左下角小工具抽屉托盘（拖出收纳盒的三拍便利贴手感入口） */
+  .drawer-dock {
+    position: absolute;
+    left: 16px;
+    bottom: 48px;
+    z-index: 9;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 13px 7px 10px;
+    border-radius: 13px;
+    background: #ebdcc1 url("../../assets/looseleaf/paper-grain.svg");
+    border: 1.5px solid rgb(111 90 67 / .34);
+    box-shadow: 0 6px 18px rgb(42 30 16 / .2);
+    cursor: grab;
+    transform-origin: center center;
+    transition: transform .22s cubic-bezier(.34,1.56,.64,1), box-shadow .18s;
+  }
+  .drawer-dock:hover {
+    transform: translateY(-2px) rotate(-1deg);
+    box-shadow: 0 9px 22px rgb(42 30 16 / .25);
+  }
+  .drawer-dock:active { cursor: grabbing; }
+  .drawer-dock.is-snapped { animation: dock-snap .34s cubic-bezier(.34,1.56,.64,1); }
+  @keyframes dock-snap {
+    0%   { transform: scale(.92) rotate(-4deg); }
+    55%  { transform: scale(1.06) rotate(2deg); }
+    100% { transform: scale(1) rotate(0deg); }
+  }
+  .drawer-dock svg.ink {
+    width: 24px; height: 24px; flex: none;
+    fill: #fbf8f1; stroke: #6f5a43; stroke-width: 1.45;
+    stroke-linecap: round; stroke-linejoin: round;
+  }
+  .drawer-dock-txt { display: flex; flex-direction: column; line-height: 1.25; }
+  .drawer-dock-txt strong { font: 400 13px var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink); }
+  .drawer-dock-txt span   { font: 11px var(--ll-reading-font); color: var(--ll-pencil-text); }
+
+  /* 抽屉拉出三拍预览：拍1 绷紧便利贴 -> 拍2 啵变成玻璃盒预览 */
+  .pull-sticky-ghost {
+    position: fixed;
+    z-index: 9999;
+    pointer-events: none;
+    width: 96px;
+    height: 82px;
+    padding: 8px;
+    border-radius: 7px 9px 10px 6px;
+    background: #f9e696 url("../../assets/looseleaf/paper-grain.svg");
+    border: 1.3px solid rgb(111 90 67 / .3);
+    box-shadow: 0 10px 24px rgb(42 30 16 / .22);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    transform-origin: center center;
+    font: 12px var(--ll-title-font, var(--ll-ui-font));
+    color: #6b4c14;
+  }
+  .pull-glass-ghost {
+    position: fixed;
+    z-index: 9999;
+    pointer-events: none;
+    width: 176px;
+    height: 124px;
+    border-radius: 22px;
+    background: rgb(252 224 128 / .34);
+    backdrop-filter: blur(12px);
+    border: 1.5px solid rgb(255 255 255 / .72);
+    box-shadow: 0 16px 34px rgb(42 30 16 / .2);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    transform: translate(-50%, -50%) scale(1);
+    animation: glass-pop-in .24s cubic-bezier(.34,1.56,.64,1);
+    font: 14px var(--ll-title-font, var(--ll-ui-font));
+    color: #824d14;
+  }
+  @keyframes glass-pop-in {
+    0%   { transform: translate(-50%, -50%) scale(.58); opacity: .7; }
+    100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  }
+  .desktop-stage.is-dark .stage-badge {
+    background: rgb(22 30 28 / .62);
+    color: #f4efe4;
+    border-color: rgb(255 255 255 / .22);
+  }
+
+  /* 桌面散落原生图标 */
+  .desk-icons-layer { position: absolute; inset: 0 0 40px 0; z-index: 3; pointer-events: none; }
+  .desk-icon {
+    position: absolute; width: 76px; padding: 7px 4px 6px; border-radius: 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    cursor: grab; pointer-events: auto;
+    transition: transform .16s cubic-bezier(.34,1.56,.64,1), background .14s;
+  }
+  .desk-icon:hover { background: rgb(255 255 255 / .26); transform: translateY(-2px); }
+  .desktop-stage.is-dark .desk-icon:hover { background: rgb(255 255 255 / .14); }
+  .desk-icon .ico-badge {
+    width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center;
+    box-shadow: 0 3px 9px rgb(0 0 0 / .16); border: 1.5px solid rgb(255 255 255 / .62);
+  }
+  .desk-icon .ico-label {
+    font: 12px/1.25 "Microsoft YaHei", sans-serif; text-align: center; max-width: 72px;
+    overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    color: #241e1a; text-shadow: 0 1px 2px rgb(255 255 255 / .8);
+  }
+  .desktop-stage.is-dark .desk-icon .ico-label { color: #f8f5ef; text-shadow: 0 1px 3px rgb(0 0 0 / .8); }
+
+  /* ============ 温润高通透彩色玻璃收纳盒 ============ */
+  .boxes-layer { position: absolute; inset: 0 0 40px 0; z-index: 5; pointer-events: none; }
+
+  .glass-box {
+    position: absolute;
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    border-radius: 24px;
+    --title-ink: #824d14;
+    background-color: rgba(252, 224, 128, .32);
+    background-image: linear-gradient(158deg, rgb(255 255 255 / .30) 0%, rgb(255 255 255 / .04) 52%, rgb(255 255 255 / .14) 100%);
+    backdrop-filter: blur(var(--glass-blur)) saturate(1.22);
+    border: 1.5px solid rgb(255 255 255 / var(--glass-edge));
+    box-shadow:
+      0 10px 28px rgb(34 28 20 / .11),
+      inset 0 1.5px 0 rgb(255 255 255 / .66),
+      inset 0 -1px 0 rgb(255 255 255 / .22);
+    transform-origin: center center;
+    transition:
+      width .26s cubic-bezier(.34, 1.56, .64, 1),
+      height .26s cubic-bezier(.34, 1.56, .64, 1),
+      background-color .72s ease .12s,
+      box-shadow .22s ease,
+      border-color .22s ease,
+      transform .2s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  .glass-box.is-resizing {
+    box-shadow: 0 16px 36px rgb(34 28 20 / .18), 0 0 0 2px rgb(255 255 255 / .82);
+  }
+  .glass-box.is-drop-target {
+    border-color: rgb(255 255 255 / .96);
+    box-shadow: 0 0 0 3px rgba(var(--glass-rgb), .52), 0 14px 34px rgb(34 28 20 / .16);
+    transform: scale(1.024);
+  }
+  .glass-box.is-pull-hint {
+    /* 把盒内图标拖到快出盒边时，盒子轻缩呼应「松手即回桌面」 */
+    transform: scale(.982);
+    border-color: rgb(255 255 255 / .36);
+  }
+  .glass-box.is-grabbed {
+    transform: scale(.955);
+    box-shadow:
+      0 20px 44px rgb(34 28 20 / .22),
+      0 0 0 1.5px rgb(255 255 255 / .78),
+      inset 0 1.5px 0 rgb(255 255 255 / .72);
+  }
+  .glass-box.is-drop-bounce {
+    animation: box-drop-bounce .34s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  @keyframes box-drop-bounce {
+    0%   { transform: scale(.955); }
+    48%  { transform: scale(1.045, 1.035); }
+    78%  { transform: scale(.99, 1.005); }
+    100% { transform: scale(1); }
+  }
+  .glass-box.is-jelly-grow   { animation: jelly-grow .32s cubic-bezier(.34, 1.56, .64, 1); }
+  .glass-box.is-jelly-shrink { animation: jelly-shrink .3s cubic-bezier(.34, 1.56,.64, 1); }
+  .glass-box.is-catching     { animation: box-catch .34s cubic-bezier(.34, 1.56, .64, 1); }
+  .glass-box.is-limit-bump   { animation: limit-bump .24s cubic-bezier(.34, 1.56, .64, 1); }
+  @keyframes jelly-grow   { 0% { transform: scale(.94); } 52% { transform: scale(1.045, 1.03); } 100% { transform: scale(1); } }
+  @keyframes jelly-shrink { 0% { transform: scale(1.05, 1.04); } 55% { transform: scale(.965, .975); } 100% { transform: scale(1); } }
+  @keyframes box-catch    { 0% { transform: scale(1.025, .972); } 48% { transform: scale(.988, 1.018); } 100% { transform: scale(1); } }
+  @keyframes limit-bump   { 0% { transform: scale(1); } 40% { transform: scale(.975, 1.025); } 100% { transform: scale(1); } }
+
+  /* 解除盒子：先像气泡鼓胀变大，再「啵」破开 */
+  .glass-box.is-bubble-pop {
+    animation: bubble-pop .45s cubic-bezier(.32, 0, .55, 1) forwards;
+    pointer-events: none;
+  }
+  @keyframes bubble-pop {
+    0%   { transform: scale(1); opacity: 1; }
+    45%  { transform: scale(1.12); opacity: .95; box-shadow: 0 0 0 5px rgb(255 255 255 / .82); }
+    84%  { transform: scale(1.24); opacity: .22; }
+    100% { transform: scale(1.30); opacity: 0; }
+  }
+
+  /* 五种温馨玻璃色（用真实 background-color 支持 100% 跨浏览器顺滑过渡）+ 手绘暖彩字色 */
+  .glass-box[data-color="butter"]  { background-color: rgba(252, 224, 128, .32); --title-ink: #8a5112; }
+  .glass-box[data-color="mint"]    { background-color: rgba(180, 232, 180, .32); --title-ink: #27683e; }
+  .glass-box[data-color="sky"]     { background-color: rgba(170, 216, 250, .32); --title-ink: #1f5a92; }
+  .glass-box[data-color="apricot"] { background-color: rgba(252, 200, 148, .32); --title-ink: #9c471a; }
+  .glass-box[data-color="lilac"]   { background-color: rgba(212, 192, 248, .32); --title-ink: #5f3a9c; }
+
+  /* 方案 1A · 换玻璃色水彩柔和漫开层 */
+  .box-color-sweep {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .watercolor-drop {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    transform: translate(-50%, -50%) scale(.06);
+    animation: watercolor-spread .8s cubic-bezier(.22, 1, .36, 1) forwards;
+  }
+  @keyframes watercolor-spread {
+    0%   { opacity: .92; transform: translate(-50%, -50%) scale(.06); }
+    60%  { opacity: .68; transform: translate(-50%, -50%) scale(.82); }
+    100% { opacity: 0;   transform: translate(-50%, -50%) scale(1.18); }
+  }
+
+  /* 一体化上沿：更大 52px 彩色手绘 ICON + 独立物理标题字 */
+  .box-top-bar {
+    position: relative;
+    height: 36px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 0 10px 0 14px;
+    cursor: grab;
+    z-index: 4;
+  }
+  .box-top-bar:active { cursor: grabbing; }
+  .box-crest {
+    position: relative;
+    top: -18px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .box-big-ico {
+    width: 52px;
+    height: 52px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    will-change: transform;
+    filter: drop-shadow(0 4px 8px rgb(42 30 16 / .2));
+  }
+  .box-big-ico img {
+    width: 52px;
+    height: 52px;
+    object-fit: contain;
+    pointer-events: none;
+    display: block;
+  }
+  .box-big-ico.is-punching {
+    animation: icon-punch .52s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  @keyframes icon-punch {
+    0%   { transform: translateY(-22px) scale(1.9) rotate(-220deg); opacity: .25; }
+    52%  { transform: translateY(3px) scale(1.24, .76) rotate(8deg); opacity: 1; }
+    78%  { transform: translateY(-3px) scale(.95, 1.06) rotate(-3deg); }
+    100% { transform: translateY(0) scale(1, 1) rotate(0deg); }
+  }
+
+  .box-title-wrap {
+    position: relative;
+    top: 4px;
+    display: inline-flex;
+    align-items: baseline;
+  }
+  .title-char {
+    display: inline-block;
+    font: 400 21px/1 var(--ll-title-font, var(--ll-ui-font));
+    color: var(--title-ink);
+    letter-spacing: .03em;
+    will-change: transform;
+    transition: color .45s ease;
+    text-shadow:
+      -1.5px -1.5px 0 rgb(255 253 246 / .94),
+       1.5px -1.5px 0 rgb(255 253 246 / .94),
+      -1.5px  1.5px 0 rgb(255 253 246 / .94),
+       1.5px  1.5px 0 rgb(255 253 246 / .94),
+       0 3px 7px rgb(255 255 255 / .55);
+  }
+  .title-char.is-entering {
+    animation: char-enter .34s cubic-bezier(.34, 1.56, .64, 1) backwards;
+  }
+  @keyframes char-enter {
+    0%   { opacity: 0; transform: translateY(-12px) scale(1.35) rotate(-14deg); }
+    100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+  }
+  .title-exit-ghost {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: inline-flex;
+    pointer-events: none;
+  }
+  .title-exit-char {
+    display: inline-block;
+    font: 400 21px/1 var(--ll-title-font, var(--ll-ui-font));
+    color: var(--title-ink);
+    text-shadow:
+      -1.5px -1.5px 0 rgb(255 253 246 / .94),
+       1.5px -1.5px 0 rgb(255 253 246 / .94),
+      -1.5px  1.5px 0 rgb(255 253 246 / .94),
+       1.5px  1.5px 0 rgb(255 253 246 / .94);
+    animation: char-exit .24s ease forwards;
+  }
+  @keyframes char-exit {
+    0%   { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+    100% { opacity: 0; transform: translateY(-12px) scale(.3) rotate(18deg); }
+  }
+
+  /* 严格复用全项目统一的 hand-drawn SVG 样式（desktop/town.js） */
+  .box-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity .16s ease;
+  }
+  .glass-box:hover .box-actions,
+  .glass-box.is-editing .box-actions,
+  .glass-box.is-armed-tear .box-actions {
+    opacity: 1;
+  }
+  .ink-button {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    transition: transform .18s cubic-bezier(.34,1.56,.64,1);
+  }
+  .ink-button:hover { transform: translateY(-1px) rotate(-7deg) scale(1.1); }
+  .ink-button:active { transform: scale(.92); }
+  .ink-button svg.ink {
+    width: 21px; height: 21px; overflow: visible;
+    fill: #fbf8f1; stroke: #6f5a43; stroke-width: 1.4;
+    stroke-linecap: round; stroke-linejoin: round;
+  }
+  .ink-button svg.ink .dot { fill: #6f5a43; stroke: none; }
+  .ink-button svg.ink .red { fill: none; stroke: #c2412d; }
+  .ink-button svg.ink .line { fill: none; stroke: #6f5a43; }
+
+  /* 解除二次确认微歪手账小签（不弹软件对话框） */
+  .tear-confirm-slip {
+    position: absolute;
+    right: 6px;
+    top: 34px;
+    z-index: 25;
+    padding: 6px 11px 7px;
+    border: 0;
+    cursor: pointer;
+    white-space: nowrap;
+    font: 12.5px var(--ll-title-font, var(--ll-ui-font));
+    color: #c2412d;
+    background: #fbf8f1 url("../../assets/looseleaf/paper-grain.svg");
+    border-radius: 5px 7px 6px 8px;
+    box-shadow: 1px 3px 10px rgb(58 44 30 / .22);
+    border: 1px solid rgb(194 65 45 / .34);
+    transform: rotate(-1.5deg);
+    animation: slip-in .16s cubic-bezier(.3, 1.4, .6, 1);
+  }
+  .tear-confirm-slip:hover {
+    background: #fff3ef;
+    transform: rotate(-1.5deg) scale(1.04);
+  }
+
+  .grid-badge {
+    position: absolute; right: 24px; bottom: 6px;
+    padding: 2px 8px; border-radius: 999px;
+    background: rgb(255 253 245 / .9); border: 1px solid rgb(111 90 67 / .28);
+    font: 12px var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink);
+    opacity: 0; transform: scale(.86); transition: opacity .16s, transform .16s; pointer-events: none;
+  }
+  .grid-badge.is-warn {
+    color: #c2412d;
+    border-color: rgb(194 65 45 / .45);
+    background: #fff5f2;
+  }
+  .glass-box.is-resizing .grid-badge { opacity: 1; transform: scale(1); }
+
+  /* 缩放角（严格复用 town.js ICONS.resize） */
+  .box-resize {
+    position: absolute; right: 3px; bottom: 3px; width: 20px; height: 20px;
+    cursor: nwse-resize; opacity: .45; display: grid; place-items: center;
+    transition: opacity .16s; z-index: 4;
+  }
+  .glass-box:hover .box-resize,
+  .glass-box.is-resizing .box-resize { opacity: .95; }
+  .box-resize svg.ink {
+    width: 16px; height: 16px; fill: none; stroke: #6f5a43; stroke-width: 1.6; stroke-linecap: round;
+  }
+  .desktop-stage.is-dark .box-resize svg.ink { stroke: rgb(255 255 255 / .8); }
+
+  /* 盒内物理区（60fps rAF） */
+  .box-physics-area { position: relative; flex: 1; min-height: 0; overflow: hidden; z-index: 2; }
+  .box-empty-tip {
+    position: absolute; inset: 10px 14px 16px; display: grid; place-items: center;
+    border: 1.5px dashed rgb(255 255 255 / .62); border-radius: 14px;
+    font: 12.5px var(--ll-reading-font); color: var(--title-ink); opacity: .78; pointer-events: none;
+  }
+  .desktop-stage.is-dark .box-empty-tip { color: #fffdf6; }
+
+  .phys-item {
+    position: absolute; left: 0; top: 0; width: 70px; height: 72px; padding: 5px 2px;
+    border-radius: 11px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+    cursor: grab; will-change: transform; transition: background .14s;
+  }
+  .phys-item:hover { background: rgb(255 255 255 / .34); }
+  .phys-item .ico-badge {
+    width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
+    box-shadow: 0 3px 7px rgb(34 26 16 / .18); border: 1.4px solid rgb(255 255 255 / .78);
+  }
+  .phys-item .ico-label {
+    font: 11.5px/1.2 var(--ll-reading-font); color: #26201a; text-align: center;
+    max-width: 66px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
+    -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    text-shadow: 0 1px 2px rgb(255 255 255 / .74);
+  }
+  .desktop-stage.is-dark .phys-item .ico-label { color: #fffdf8; text-shadow: 0 1px 3px rgb(0 0 0 / .78); }
+
+  .slot-preview-ring {
+    position: absolute; width: 58px; height: 62px; border-radius: 12px;
+    border: 1.8px dashed rgb(255 255 255 / .92); background: rgb(255 255 255 / .22);
+    pointer-events: none; transform: translate(6px, 4px); transition: left .14s ease, top .14s ease;
+  }
+
+  .drag-ghost {
+    position: fixed; z-index: 9999; pointer-events: none; display: flex; flex-direction: column;
+    align-items: center; gap: 4px; padding: 6px 8px; border-radius: 12px;
+    background: rgb(255 253 246 / .88); backdrop-filter: blur(8px);
+    box-shadow: 0 12px 28px rgb(34 26 16 / .24); border: 1.3px solid rgb(255 255 255 / .85);
+    transform: translate(-50%, -50%) scale(1.08) rotate(-3deg);
+  }
+  .drag-ghost .ico-badge { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; }
+  .drag-ghost .ico-label { font: 11.5px var(--ll-reading-font); color: #241e1a; white-space: nowrap; }
+
+  .pop-ring {
+    position: fixed; z-index: 9997; width: 44px; height: 44px; border-radius: 50%;
+    border: 2.5px solid rgb(255 255 255 / .95); box-shadow: 0 0 12px rgb(255 255 255 / .65);
+    pointer-events: none; transform: translate(-50%, -50%) scale(.35);
+    animation: pop-ring-out .42s cubic-bezier(.22, 1, .36, 1) forwards;
+  }
+  @keyframes pop-ring-out {
+    0%   { opacity: .95; transform: translate(-50%, -50%) scale(.35); border-width: 3px; }
+    100% { opacity: 0;   transform: translate(-50%, -50%) scale(1.75); border-width: .8px; }
+  }
+  .bubble-drop {
+    position: fixed; z-index: 9998; pointer-events: none;
+    object-fit: contain;
+    animation: bdrop-fly .56s cubic-bezier(.2, .85, .32, 1) forwards;
+  }
+  @keyframes bdrop-fly {
+    0%   { opacity: 1; transform: translate(0, 0) scale(.5) rotate(0deg); }
+    100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.25) rotate(var(--rot, 24deg)); }
+  }
+  .drop-spark {
+    position: fixed; z-index: 9996; width: 20px; height: 20px; pointer-events: none;
+    animation: spark-pop .48s cubic-bezier(.22, 1, .36, 1) forwards;
+  }
+  .drop-spark img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  @keyframes spark-pop {
+    0%   { opacity: 1; transform: translate(0, 0) scale(.45) rotate(0deg); }
+    100% { opacity: 0; transform: translate(var(--sx), var(--sy)) scale(1.18) rotate(32deg); }
+  }
+  .fx-bonk {
+    position: fixed; z-index: 9997; width: 32px; height: 32px; pointer-events: none;
+    transform: translate(-50%, -50%) scale(.5);
+    animation: bonk-pop .24s cubic-bezier(.34, 1.56, .64, 1) forwards;
+  }
+  .fx-bonk img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  @keyframes bonk-pop {
+    0%   { opacity: 0; transform: translate(-50%, -50%) scale(.4) rotate(-14deg); }
+    45%  { opacity: 1; transform: translate(-50%, -50%) scale(1.18) rotate(8deg); }
+    100% { opacity: 0; transform: translate(-50%, -50%) scale(.92) rotate(14deg); }
+  }
+  .pull-sticky-ghost img { width: 38px; height: 38px; object-fit: contain; display: block; }
+  .pull-glass-ghost img  { width: 48px; height: 48px; object-fit: contain; display: block; }
+  .fly-back {
+    position: fixed; z-index: 9998; pointer-events: none; display: flex; flex-direction: column;
+    align-items: center; gap: 4px;
+    transition: left .44s cubic-bezier(.22, 1, .36, 1), top .44s cubic-bezier(.22, 1, .36, 1);
+  }
+  .fly-back .ico-badge { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; box-shadow: 0 4px 12px rgb(34 26 16 / .2); }
+  .fly-back .ico-label { font: 11.5px var(--ll-reading-font); color: #241e1a; }
+
+  /* ============ 智能四周吸附极简美化面板（零多余字，俏皮锚角出入） ============ */
+  .customize-panel {
+    position: absolute;
+    z-index: 30;
+    width: 248px;
+    padding: 11px;
+    border-radius: 18px;
+    background: rgb(255 253 247 / .95) url("../../assets/looseleaf/paper-grain.svg");
+    backdrop-filter: blur(16px);
+    border: 1.4px solid rgb(111 90 67 / .22);
+    box-shadow: 0 16px 36px rgb(38 28 18 / .22);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    animation: panel-pop-in .28s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  .customize-panel.is-closing {
+    pointer-events: none;
+    animation: panel-pop-out .21s cubic-bezier(.4, 0, .7, 1) forwards;
+  }
+  @keyframes panel-pop-in {
+    0%   { opacity: 0; transform: scale(.38) rotate(-4deg); }
+    68%  { opacity: 1; transform: scale(1.03) rotate(1.1deg); }
+    100% { opacity: 1; transform: scale(1) rotate(0deg); }
+  }
+  @keyframes panel-pop-out {
+    0%   { opacity: 1; transform: scale(1) rotate(0deg); }
+    30%  { opacity: 1; transform: scale(1.04) rotate(1.5deg); }
+    100% { opacity: 0; transform: scale(.32) rotate(-5deg); }
+  }
+  /* 指向当前盒子的手账小尖角 */
+  .customize-panel::after {
+    content: "";
+    position: absolute;
+    width: 12px; height: 12px;
+    background: #fffdf7;
+    border: 1.4px solid rgb(111 90 67 / .22);
+    transform: rotate(45deg);
+  }
+  .customize-panel[data-side="left"]::after   { right: -7px; top: var(--arrow-off, 48px); border-left: 0; border-bottom: 0; }
+  .customize-panel[data-side="right"]::after  { left: -7px;  top: var(--arrow-off, 48px); border-right: 0; border-top: 0; }
+  .customize-panel[data-side="bottom"]::after { top: -7px;   left: var(--arrow-off, 80px); border-right: 0; border-bottom: 0; }
+  .customize-panel[data-side="top"]::after    { bottom: -7px;left: var(--arrow-off, 80px); border-left: 0; border-top: 0; }
+
+  /* 三个纯视觉功能色块（无需标题文字） */
+  .panel-zone {
+    padding: 8px 9px;
+    border-radius: 12px;
+    background: rgb(247 241 230 / .68);
+    border: 1px solid rgb(111 90 67 / .12);
+  }
+  .panel-zone.zone-color { background: rgb(241 247 238 / .72); }
+  .panel-zone.zone-icon  { background: rgb(242 246 252 / .76); }
+
+  .slip-input {
+    width: 100%; padding: 6px 10px;
+    border: 1.2px solid rgb(111 90 67 / .24); border-radius: 9px;
+    background: #fff; font: 15px var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink);
+  }
+  .slip-input::placeholder { color: #b0a699; font-size: 13px; }
+
+  .color-row { display: flex; justify-content: space-between; align-items: center; padding: 1px 2px; }
+  .color-dot {
+    width: 28px; height: 28px; border-radius: 50%;
+    border: 1.6px solid rgb(111 90 67 / .26); cursor: pointer;
+    transition: transform .16s cubic-bezier(.34,1.56,.64,1);
+  }
+  .color-dot:hover { transform: scale(1.16); }
+  .color-dot.is-picked { border: 2.2px solid #2a2420; box-shadow: 0 0 0 2px #fff; transform: scale(1.08); }
+
+  .icon-pick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .icon-pick-btn {
+    display: grid; place-items: center;
+    height: 52px; border: 1.2px solid transparent; border-radius: 11px;
+    background: rgb(255 255 255 / .76); cursor: pointer;
+    transition: transform .16s cubic-bezier(.34,1.56,.64,1), background .15s;
+  }
+  .icon-pick-btn:hover { background: #fff; border-color: rgb(111 90 67 / .28); transform: translateY(-1px) scale(1.04); }
+  .icon-pick-btn.is-picked { background: #f7e38a; border-color: #6f5a43; }
+  .icon-pick-btn img { width: 42px; height: 42px; object-fit: contain; pointer-events: none; display: block; }
+
+  /* 模拟 Windows 原生右键菜单 */
+  .win-ctx-menu {
+    position: fixed; z-index: 10000; width: 208px; padding: 6px 4px;
+    border-radius: 9px; background: #fcfcfc;
+    border: 1px solid rgb(0 0 0 / .14); box-shadow: 0 12px 30px rgb(0 0 0 / .22);
+    font: 12.5px/1.4 "Microsoft YaHei", sans-serif; color: #1e1e1e;
+  }
+  .win-ctx-head { padding: 3px 10px 5px; font-size: 11px; color: #767676; border-bottom: 1px solid #ececec; margin-bottom: 4px; }
+  .win-ctx-item { padding: 5px 10px; border-radius: 5px; display: flex; justify-content: space-between; cursor: pointer; }
+  .win-ctx-item:hover { background: #eef3fb; }
+  .win-ctx-sep { height: 1px; background: #ececec; margin: 4px 8px; }
+
+  .stage-bear {
+    position: absolute; right: 24px; bottom: 52px; z-index: 4;
+    width: 64px; pointer-events: none; filter: drop-shadow(0 5px 10px rgb(34 26 16 / .22));
+  }
+  .stage-taskbar {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 40px; z-index: 10;
+    display: flex; align-items: center; justify-content: space-between; padding: 0 18px;
+    background: rgb(250 248 242 / .82); backdrop-filter: blur(12px);
+    border-top: 1px solid rgb(111 90 67 / .16);
+    font: 12px "Microsoft YaHei", sans-serif; color: #3d352e;
+  }
+  .desktop-stage.is-dark .stage-taskbar {
+    background: rgb(22 28 28 / .78); color: #eae4da; border-top-color: rgb(255 255 255 / .12);
+  }
+
+  .guide-section { margin-top: 26px; max-width: 1220px; }
+  h2.section-tag {
+    display: inline-block; margin: 0 0 12px; padding: 5px 20px 5px 12px;
+    font: 400 17px var(--ll-title-font, var(--ll-ui-font));
+    --tape: #9db9dc; color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
+    background: var(--tape-stripes), color-mix(in srgb, var(--tape) 86%, transparent);
+    clip-path: var(--tape-ends); transform: rotate(-.6deg);
+  }
+  .guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 13px; }
+  .guide-card {
+    background: #fffdf6; border: 1.2px solid rgb(111 90 67 / .18);
+    border-radius: 14px; padding: 13px 15px; box-shadow: 0 4px 12px rgb(58 44 30 / .06);
+  }
+  .guide-card h3 { margin: 0 0 5px; font: 400 15.5px var(--ll-title-font, var(--ll-ui-font)); }
+  .guide-card p  { margin: 0; font: 12.8px/1.62 var(--ll-reading-font); color: var(--ll-pencil-text); }
+</style>
+</head>
+<body data-looseleaf="board" class="samples">
+  <h1>0.5 桌面主题收纳盒 v3 · 全反馈物理与贴靠美化</h1>
+  <p class="lead">
+    <strong>照你的建议升级：</strong>① 更通透的玻璃 + 52px 大 ICON + 手绘暖彩字色；② 按钮全用项目统一的 <code>town.js</code> 手画图标，点撕口先出轻确认再气泡破开；③ 盒内图标改连续径向力场（如丝般顺滑拨一拨）；④ 上沿大 ICON 与每个标题字独立响应划过波浪、拖甩时一维左右互撞再弹回；⑤ 点「⋯」美化面板自动吸附盒子四周不遮挡（左→右→下→上），换名逐字销毁落入、换色波纹过渡、换图 PUNCH 砸稳！
+  </p>
+
+  <div class="toolbar">
+    <div class="ctrl-group" id="wallControls">
+      <span class="ctrl-label">桌面壁纸</span>
+      <button class="pill is-active" data-wall="cream">浅色晴空奶油</button>
+      <button class="pill" data-wall="forest">深色森林夜景</button>
+      <button class="pill" data-wall="sunset">暖色木纹夕阳</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">已锁定：温润通透玻璃</span>
+    </div>
+    <div class="ctrl-group" style="margin-left:auto">
+      <button class="pill is-fun" id="btnShakeDemo">甩一下「工作日常」试 2D+1D 碰撞</button>
+      <button class="pill is-action" id="btnSpawnBox">+ 拖出新盒</button>
+      <button class="pill" id="btnReset">重置演示</button>
+    </div>
+  </div>
+
+  <div class="desktop-stage" id="stage" data-wall="cream">
+    <div class="desk-icons-layer" id="deskIcons"></div>
+    <div class="boxes-layer" id="boxesLayer"></div>
+    <div class="drawer-dock" id="drawerDock" title="按住往桌面上拖，体验「绷紧 → 啵 → 展开」三拍便利贴拉出手感">
+      <svg class="ink" viewBox="0 0 24 24">
+        <path d="M4.2 9.5L6.3 6.2h11.4l2.1 3.3v9.1c0 .8-.6 1.4-1.4 1.4H5.6c-.8 0-1.4-.6-1.4-1.4z"/>
+        <path d="M4.4 9.6h15.2" fill="none"/>
+        <path d="M9.6 13.6h4.8" fill="none" stroke="#c2412d"/>
+      </svg>
+      <div class="drawer-dock-txt">
+        <strong>抽屉 · 主题收纳盒</strong>
+        <span>按住往桌面上拖</span>
+      </div>
+    </div>
+    <img class="stage-bear" src="../../assets/looseleaf/doodle/stamp-bear.png" alt="小熊">
+    <div class="stage-badge" id="stageHint">
+      试试：按住左下角抽屉往桌上拖（三拍便利贴拉出） · 划过盒内与上沿图标文字 · 点「⋯」不遮挡美化 · 点撕口二次确认！
+    </div>
+    <div class="stage-taskbar">
+      <span>桌面图标同层级 · 允许同名盒 · 全项目统一手画图标 · 右键原生菜单</span>
+      <span id="statusText">当前桌面收纳盒：3 个 · 盒外散落图标：4 个</span>
+    </div>
+  </div>
+
+  <section class="guide-section">
+    <h2 class="section-tag">v3 新增对齐手感和全操作反馈（逐项验证）</h2>
+    <div class="guide-grid">
+      <div class="guide-card">
+        <h3>1. 大 ICON + 手绘字色 + 允许同名</h3>
+        <p>上沿图标放大到 52px，搭配手绘暖彩字色与浅描边，且不同盒子完全允许起相同名字。</p>
+      </div>
+      <div class="guide-card">
+        <h3>2. 全项目统一图标 + 解除二次确认</h3>
+        <p>右上角直接用 <code>town.js</code> 的「⋯」和「撕掉」、右下角用「缩放」。点撕口先在旁侧冒「再点一下啵开」，再点才气泡破开。</p>
+      </div>
+      <div class="guide-card">
+        <h3>3. 丝滑「拨一拨」+ 标题一维失控</h3>
+        <p>盒内图标改连续径向推力场，扫过丝滑如水；上沿大 ICON 与标题每个字各自响应划过波浪，甩盒时沿一维左右互撞再弹回。</p>
+      </div>
+      <div class="guide-card">
+        <h3>4. 极简无字吸附面板 + 拖盒自动收回</h3>
+        <p>点「⋯」按左→右→下→上俏皮甩出，拖或拉盒子本体时自动俏皮缩回；面板无多余说明字，纯大图标格一眼选定。</p>
+      </div>
+      <div class="guide-card">
+        <h3>5. 水彩漫开换色 + 换名 + 换图 PUNCH</h3>
+        <p><strong>改名</strong>：旧字逐字飞散、新字落稳；<strong>换色</strong>：从贴靠侧 0.8s 水彩漫开并同步渐换字色；<strong>换图标</strong>：旋转落下 PUNCH 震跳标题字！</p>
+      </div>
+      <div class="guide-card">
+        <h3>6. 抽屉三拍拉出（便利贴趣味）</h3>
+        <p>按住左下角抽屉往桌上拖：先<strong>绷紧</strong>拉出弹性小便利贴，过阈值<strong>「啵」</strong>挣脱弹出玻璃盒预览，松手果冻<strong>展开</strong> + 大 ICON PUNCH 落稳！</p>
+      </div>
+    </div>
+  </section>
+
+<script>
+(() => {
+  /* 格位常量（strict M × N 整数格磁吸） */
+  const CELL_W = 74;
+  const CELL_H = 78;
+  const PAD_X = 14;
+  const TOP_BAR_H = 36;
+  const PAD_BOT = 12;
+
+  function boxWidth(cols) { return PAD_X * 2 + cols * CELL_W; }
+  function boxHeight(rows) { return TOP_BAR_H + rows * CELL_H + PAD_BOT; }
+
+  /* 严格复用 desktop/town.js 的 ICONS */
+  const PROJECT_ICONS = {
+    more: '<circle class="dot" cx="5" cy="12.4" r="1.75"/><circle class="dot" cx="11.4" cy="11.6" r="1.6"/><circle class="dot" cx="17.8" cy="12.2" r="1.85"/>',
+    tear: '<path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/>',
+    resize: '<path class="line" d="M20 9.5 9.6 19.8M20.2 15.4 15.4 20.2"/>'
+  };
+
+  /* 9 枚已切片接入的极简手绘主题大 ICON（assets/art/desktop-tray/） */
+  const ART_DIR = "../../assets/art/desktop-tray/";
+  const THEME_ICONS = [
+    { id: "game",      name: "游戏", file: "tray-game.png" },
+    { id: "work",      name: "办公", file: "tray-work.png" },
+    { id: "draw",      name: "画图", file: "tray-draw.png" },
+    { id: "web",       name: "网页", file: "tray-web.png" },
+    { id: "code",      name: "代码", file: "tray-code.png" },
+    { id: "music",     name: "音乐", file: "tray-music.png" },
+    { id: "galaxy",    name: "日常", file: "tray-galaxy.png" },
+    { id: "ai",        name: "灵感", file: "tray-ai.png" },
+    { id: "blackhole", name: "杂物", file: "tray-blackhole.png" }
+  ];
+  const FX_SPARKS  = ["fx-spark-1.png", "fx-spark-2.png", "fx-spark-3.png", "fx-spark-4.png"];
+  const FX_BUBBLES = ["fx-bubble-1.png", "fx-bubble-2.png", "fx-bubble-3.png"];
+  const FX_DROPS   = ["fx-drop-1.png", "fx-drop-2.png", "fx-drop-3.png"];
+  const FX_BONKS   = ["fx-bonk-1.png", "fx-bonk-2.png", "fx-bonk-3.png"];
+
+  const BOX_COLORS = [
+    { id: "butter",  label: "奶油黄", hex: "#fce080", rgb: "252, 224, 128" },
+    { id: "mint",    label: "薄荷绿", hex: "#b4e8b4", rgb: "180, 232, 180" },
+    { id: "sky",     label: "晴空蓝", hex: "#aad8fa", rgb: "170, 216, 250" },
+    { id: "apricot", label: "暖杏橘", hex: "#fcc894", rgb: "252, 200, 148" },
+    { id: "lilac",   label: "丁香紫", hex: "#d4c0f8", rgb: "212, 192, 248" }
+  ];
+
+  const INITIAL_ITEMS = [
+    { id: "i1",  name: "Figma",      color: "#eef1f6", glyph: "F",  glyphColor: "#d94f3d", boxId: "b1", order: 0, x: 30, y: 26 },
+    { id: "i2",  name: "会议纪要",    color: "#f9ecd3", glyph: "文", glyphColor: "#b87424", boxId: "b1", order: 1, x: 30, y: 118 },
+    { id: "i3",  name: "项目资料夹",  color: "#f5df9c", glyph: "夹", glyphColor: "#9a6b16", boxId: "b1", order: 2, x: 30, y: 210 },
+    { id: "i4",  name: "VS Code",    color: "#e2effb", glyph: "</>",glyphColor: "#2674b8", boxId: "b1", order: 3, x: 120, y: 26 },
+    { id: "i5",  name: "表格汇总",    color: "#e2f3e6", glyph: "表", glyphColor: "#2b7a4b", boxId: "b1", order: 4, x: 120, y: 118 },
+    { id: "i6",  name: "Excalidraw", color: "#ebe6fb", glyph: "画", glyphColor: "#6348b5", boxId: "b2", order: 0, x: 120, y: 210 },
+    { id: "i7",  name: "参考图库",    color: "#e6f5ea", glyph: "图", glyphColor: "#398553", boxId: "b2", order: 1, x: 30, y: 302 },
+    { id: "i8",  name: "颜色吸管",    color: "#fce9e6", glyph: "笔", glyphColor: "#c24c3a", boxId: "b2", order: 2, x: 30, y: 394 },
+    { id: "i9",  name: "Steam",      color: "#e3eaf5", glyph: "游", glyphColor: "#334d7a", boxId: "b3", order: 0, x: 120, y: 302 },
+    { id: "i10", name: "黑神话",      color: "#f2e7d8", glyph: "猴", glyphColor: "#784c20", boxId: "b3", order: 1, x: 120, y: 394 },
+    { id: "i11", name: "网易云音乐",  color: "#fbe6e5", glyph: "♪",  glyphColor: "#cc3d37", boxId: null, order: 0, x: 32, y: 32 },
+    { id: "i12", name: "回收站",      color: "#eef1f4", glyph: "箱", glyphColor: "#5e6a75", boxId: null, order: 0, x: 32, y: 124 },
+    { id: "i13", name: "待整理截图",  color: "#f5df9c", glyph: "夹", glyphColor: "#9a6b16", boxId: null, order: 0, x: 32, y: 216 },
+    { id: "i14", name: "小红书网页",  color: "#fde8eb", glyph: "网", glyphColor: "#d6455d", boxId: null, order: 0, x: 32, y: 308 }
+  ];
+
+  const INITIAL_BOXES = [
+    { id: "b1", title: "工作日常", icon: "work", color: "butter", x: 170, y: 52, cols: 3, rows: 2 },
+    { id: "b2", title: "画图灵感", icon: "draw", color: "mint",   x: 454, y: 64, cols: 3, rows: 2 },
+    { id: "b3", title: "摸鱼游戏", icon: "game", color: "sky",    x: 738, y: 78, cols: 2, rows: 2 }
+  ];
+
+  let items = [];
+  let boxes = [];
+  let physMap = new Map();
+  let boxPhysMap = new Map();
+  let crestPhysMap = new Map(); // boxId -> { ico: {...}, chars: [{...}], lastHoverAt: Map }
+  let domBoxMap = new Map();
+  let domItemMap = new Map();
+  let dragPreview = null;
+  let editingBoxId = null;
+  let editPanelSide = "left";
+  let armedTearBoxId = null;
+  let armedTimer = null;
+  let lastBonkAt = 0;
+  let seq = 20;
+
+  const stage = document.getElementById("stage");
+  const deskLayer = document.getElementById("deskIcons");
+  const boxesLayer = document.getElementById("boxesLayer");
+  const statusText = document.getElementById("statusText");
+  const stageHint = document.getElementById("stageHint");
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[m]));
+  }
+  function bigIconHtml(id) {
+    const f = THEME_ICONS.find(t => t.id === id) || THEME_ICONS[0];
+    return `<img src="${ART_DIR + f.file}" alt="${esc(f.name)}" draggable="false">`;
+  }
+  function projIconSvg(name) {
+    return `<svg class="ink" viewBox="0 0 24 24">${PROJECT_ICONS[name]}</svg>`;
+  }
+
+  function boxItemsSorted(boxId) {
+    return items.filter(it => it.boxId === boxId).sort((a, b) => a.order - b.order);
+  }
+  function normalizeOrders(boxId) {
+    boxItemsSorted(boxId).forEach((it, idx) => { it.order = idx; });
+  }
+  function slotCoords(box, slotIdx) {
+    const col = slotIdx % box.cols;
+    const row = Math.floor(slotIdx / box.cols);
+    return { tx: PAD_X + col * CELL_W + 2, ty: 8 + row * CELL_H };
+  }
+  function ensurePhys(it, tx, ty) {
+    if (!physMap.has(it.id)) {
+      physMap.set(it.id, { x: tx, y: ty, vx: 0, vy: 0, rot: 0, vrot: 0, sx: 1, sy: 1 });
+    }
+    return physMap.get(it.id);
+  }
+  function makeCrestNodes(title) {
+    return {
+      ico: { x: 0, vx: 0, y: 0, vy: 0, rot: 0, vrot: 0, sx: 1, sy: 1 },
+      chars: Array.from(title).map(() => ({ x: 0, vx: 0, y: 0, vy: 0, rot: 0, vrot: 0, sx: 1, sy: 1 })),
+      cooldown: new Map()
+    };
+  }
+
+  function cloneInit() {
+    items = INITIAL_ITEMS.map(x => ({ ...x }));
+    boxes = INITIAL_BOXES.map(x => ({ ...x }));
+    physMap.clear();
+    boxPhysMap.clear();
+    crestPhysMap.clear();
+    boxes.forEach(b => {
+      boxPhysMap.set(b.id, { chaos: 0, dragging: false });
+      crestPhysMap.set(b.id, makeCrestNodes(b.title));
+      boxItemsSorted(b.id).forEach((it, idx) => {
+        const p = slotCoords(b, idx);
+        physMap.set(it.id, { x: p.tx, y: p.ty, vx: 0, vy: 0, rot: 0, vrot: 0, sx: 1, sy: 1 });
+      });
+    });
+    dragPreview = null;
+    editingBoxId = null;
+    clearArmedTear();
+    seq = 20;
+  }
+
+  function clearArmedTear() {
+    armedTearBoxId = null;
+    if (armedTimer) { clearTimeout(armedTimer); armedTimer = null; }
+    document.querySelectorAll(".tear-confirm-slip").forEach(n => n.remove());
+    document.querySelectorAll(".glass-box.is-armed-tear").forEach(n => n.classList.remove("is-armed-tear"));
+  }
+
+  function findFreeDeskSpot(preferX, preferY) {
+    const maxW = stage.clientWidth - 96;
+    const maxH = stage.clientHeight - 130;
+    if (preferX != null && preferY != null) {
+      return { x: Math.max(18, Math.min(maxW, Math.round(preferX))), y: Math.max(18, Math.min(maxH, Math.round(preferY))) };
+    }
+    const deskOnes = items.filter(i => !i.boxId);
+    for (let col = 0; col < 11; col++) {
+      for (let row = 0; row < 5; row++) {
+        const cx = 32 + col * 90;
+        const cy = 32 + row * 90;
+        const hitBox = boxes.some(b => cx + 62 > b.x && cx < b.x + boxWidth(b.cols) && cy + 72 > b.y && cy < b.y + boxHeight(b.rows));
+        const hitIcon = deskOnes.some(i => Math.abs(i.x - cx) < 54 && Math.abs(i.y - cy) < 54);
+        if (!hitBox && !hitIcon) return { x: cx, y: cy };
+      }
+    }
+    return { x: 140 + (deskOnes.length % 5) * 86, y: 340 };
+  }
+
+  function renderTitleChars(wrap, box, animateEnter = false) {
+    wrap.innerHTML = "";
+    Array.from(box.title).forEach((ch, idx) => {
+      const sp = document.createElement("span");
+      sp.className = "title-char" + (animateEnter ? " is-entering" : "");
+      if (animateEnter) {
+        sp.style.animationDelay = (idx * 38) + "ms";
+        sp.addEventListener("animationend", () => {
+          sp.classList.remove("is-entering");
+          sp.style.animationDelay = "";
+        }, { once: true });
+      }
+      sp.textContent = ch === " " ? "\u00A0" : ch;
+      sp.dataset.charIdx = String(idx);
+      wrap.appendChild(sp);
+    });
+  }
+
+  function renderDom() {
+    closePopups();
+    domBoxMap.clear();
+    domItemMap.clear();
+
+    deskLayer.innerHTML = "";
+    items.filter(it => !it.boxId).forEach(it => {
+      const el = document.createElement("div");
+      el.className = "desk-icon";
+      el.style.left = it.x + "px";
+      el.style.top  = it.y + "px";
+      el.innerHTML = `
+        <div class="ico-badge" style="background:${it.color};color:${it.glyphColor};font:700 14px 'Microsoft YaHei',sans-serif">${esc(it.glyph)}</div>
+        <div class="ico-label">${esc(it.name)}</div>
+      `;
+      bindItemDrag(el, it);
+      bindNativeCtx(el, it);
+      deskLayer.appendChild(el);
+    });
+
+    boxesLayer.innerHTML = "";
+    boxes.forEach(box => {
+      if (!boxPhysMap.has(box.id)) boxPhysMap.set(box.id, { chaos: 0, dragging: false });
+      if (!crestPhysMap.has(box.id)) crestPhysMap.set(box.id, makeCrestNodes(box.title));
+      const bItems = boxItemsSorted(box.id);
+
+      const el = document.createElement("div");
+      el.className = "glass-box" + (editingBoxId === box.id ? " is-editing" : "");
+      el.dataset.boxId = box.id;
+      el.dataset.color = box.color;
+      el.style.left   = box.x + "px";
+      el.style.top    = box.y + "px";
+      el.style.width  = boxWidth(box.cols) + "px";
+      el.style.height = boxHeight(box.rows) + "px";
+
+      el.innerHTML = `
+        <div class="box-color-sweep"></div>
+        <div class="box-top-bar" title="轻拖跟着走，猛甩看图标与标题字一起碰撞弹回！">
+          <div class="box-crest">
+            <span class="box-big-ico">${bigIconHtml(box.icon)}</span>
+            <span class="box-title-wrap"></span>
+          </div>
+          <div class="box-actions">
+            <button class="ink-button js-edit" title="美化主题名、柔和玻璃色与主题大图标">${projIconSvg("more")}</button>
+            <button class="ink-button js-tear" title="解除盒子（二次确认后气泡破开，图标全回桌面）">${projIconSvg("tear")}</button>
+          </div>
+        </div>
+        <div class="box-physics-area"></div>
+        <div class="grid-badge">${box.cols} × ${box.rows}</div>
+        <div class="box-resize" title="按图标 M×N 整数格磁吸拉伸">${projIconSvg("resize")}</div>
+      `;
+
+      renderTitleChars(el.querySelector(".box-title-wrap"), box, false);
+
+      const area = el.querySelector(".box-physics-area");
+      bindContinuousAreaSwipe(area, box);
+
+      if (!bItems.length) {
+        const tip = document.createElement("div");
+        tip.className = "box-empty-tip";
+        tip.textContent = "把桌面图标拖进来";
+        area.appendChild(tip);
+      } else {
+        bItems.forEach((it, idx) => {
+          const p = slotCoords(box, idx);
+          ensurePhys(it, p.tx, p.ty);
+          const cell = document.createElement("div");
+          cell.className = "phys-item";
+          cell.dataset.itemId = it.id;
+          cell.innerHTML = `
+            <div class="ico-badge" style="background:${it.color};color:${it.glyphColor};font:700 13px 'Microsoft YaHei',sans-serif">${esc(it.glyph)}</div>
+            <div class="ico-label">${esc(it.name)}</div>
+          `;
+          bindItemDrag(cell, it);
+          bindNativeCtx(cell, it);
+          area.appendChild(cell);
+          domItemMap.set(it.id, cell);
+        });
+      }
+
+      const topBar = el.querySelector(".box-top-bar");
+      bindCrestHoverWave(topBar, el, box);
+      bindBoxMove(topBar, el, box);
+      bindBoxResize(el.querySelector(".box-resize"), el, box);
+
+      el.querySelector(".js-edit").addEventListener("click", (e) => {
+        e.stopPropagation();
+        clearArmedTear();
+        openCustomizePanel(box, el);
+      });
+      el.querySelector(".js-tear").addEventListener("click", (e) => {
+        e.stopPropagation();
+        handleTearClick(box, el);
+      });
+
+      boxesLayer.appendChild(el);
+      domBoxMap.set(box.id, el);
+    });
+
+    const deskCount = items.filter(i => !i.boxId).length;
+    statusText.textContent = `当前桌面收纳盒：${boxes.length} 个 · 盒外散落图标：${deskCount} 个`;
+  }
+
+  /* ============ 60fps 统一物理循环（盒内 2D + 上沿 1D 左右） ============ */
+  function stepPhysics() {
+    boxes.forEach(box => {
+      const boxEl = domBoxMap.get(box.id);
+      if (!boxEl) return;
+      const bp = boxPhysMap.get(box.id) || { chaos: 0, dragging: false };
+
+      if (!bp.dragging) bp.chaos *= 0.90;
+      else bp.chaos *= 0.96;
+
+      /* --- A. 盒内图标 2D 弹簧 + 弹性互撞 --- */
+      const area = boxEl.querySelector(".box-physics-area");
+      const maxX = Math.max(16, area.clientWidth - 72);
+      const maxY = Math.max(12, area.clientHeight - 74);
+      const list = boxItemsSorted(box.id);
+      const activeList = list.filter(it => !(dragPreview && dragPreview.itemId === it.id));
+
+      let ring = area.querySelector(".slot-preview-ring");
+      if (dragPreview && dragPreview.boxId === box.id && dragPreview.slotIdx < box.cols * box.rows) {
+        if (!ring) {
+          ring = document.createElement("div");
+          ring.className = "slot-preview-ring";
+          area.appendChild(ring);
+        }
+        const sp = slotCoords(box, dragPreview.slotIdx);
+        ring.style.left = sp.tx + "px";
+        ring.style.top  = sp.ty + "px";
+      } else if (ring) {
+        ring.remove();
+      }
+
+      const targets = new Map();
+      let slotCounter = 0;
+      activeList.forEach(it => {
+        if (dragPreview && dragPreview.boxId === box.id && slotCounter === dragPreview.slotIdx) slotCounter += 1;
+        targets.set(it.id, slotCoords(box, slotCounter));
+        slotCounter += 1;
+      });
+
+      const springK = bp.chaos > 0.35 ? 0.018 : 0.17;
+      const damp    = bp.chaos > 0.35 ? 0.93  : 0.78;
+
+      activeList.forEach(it => {
+        const p = physMap.get(it.id);
+        const tgt = targets.get(it.id);
+        if (!p || !tgt) return;
+
+        p.vx += (tgt.tx - p.x) * springK;
+        p.vy += (tgt.ty - p.y) * springK;
+        p.vx *= damp;
+        p.vy *= damp;
+        p.x += p.vx;
+        p.y += p.vy;
+
+        if (p.x < 4)    { p.x = 4;    p.vx = Math.abs(p.vx) * 0.72; p.vrot += p.vy * 0.18; }
+        if (p.x > maxX) { p.x = maxX; p.vx = -Math.abs(p.vx) * 0.72; p.vrot -= p.vy * 0.18; }
+        if (p.y < 2)    { p.y = 2;    p.vy = Math.abs(p.vy) * 0.72; }
+        if (p.y > maxY) { p.y = maxY; p.vy = -Math.abs(p.vy) * 0.72; }
+
+        const targetRot = Math.max(-28, Math.min(28, p.vx * 1.15));
+        p.vrot = (p.vrot + (targetRot - p.rot) * 0.22) * 0.75;
+        p.rot += p.vrot;
+        p.sx += (1 - p.sx) * 0.18;
+        p.sy += (1 - p.sy) * 0.18;
+      });
+
+      const minD = 54;
+      for (let i = 0; i < activeList.length; i++) {
+        const pi = physMap.get(activeList[i].id);
+        if (!pi) continue;
+        for (let j = i + 1; j < activeList.length; j++) {
+          const pj = physMap.get(activeList[j].id);
+          if (!pj) continue;
+          const dx = pj.x - pi.x, dy = pj.y - pi.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 0.01 && d < minD && (bp.chaos > 0.25 || Math.hypot(pi.vx - pj.vx, pi.vy - pj.vy) > 1.8)) {
+            const nx = dx / d, ny = dy / d;
+            const overlap = (minD - d) * 0.52;
+            pi.x -= nx * overlap; pi.y -= ny * overlap;
+            pj.x += nx * overlap; pj.y += ny * overlap;
+            const sepVel = (pj.vx - pi.vx) * nx + (pj.vy - pi.vy) * ny;
+            if (sepVel < 0) {
+              const imp = -(1 + 0.82) * sepVel * 0.5;
+              pi.vx -= imp * nx; pi.vy -= imp * ny;
+              pj.vx += imp * nx; pj.vy += imp * ny;
+              pi.vrot -= imp * 0.55; pj.vrot += imp * 0.55;
+              pi.sx = 0.9; pi.sy = 1.12; pj.sx = 1.12; pj.sy = 0.9;
+              const nowT = performance.now();
+              if (Math.abs(sepVel) > 4.2 && nowT - lastBonkAt > 110) {
+                lastBonkAt = nowT;
+                const aRect = area.getBoundingClientRect();
+                spawnBonk(aRect.left + (pi.x + pj.x) * 0.5 + 35, aRect.top + (pi.y + pj.y) * 0.5 + 36);
+              }
+            }
+          }
+        }
+      }
+
+      activeList.forEach(it => {
+        const el = domItemMap.get(it.id);
+        const p = physMap.get(it.id);
+        if (el && p) {
+          el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) rotate(${p.rot.toFixed(1)}deg) scale(${p.sx.toFixed(3)}, ${p.sy.toFixed(3)})`;
+        }
+      });
+
+      /* --- B. 上沿大 ICON + 标题逐字 1D 左右物理（仅 X 维受力失控互撞 + 独立波浪） --- */
+      const cp = crestPhysMap.get(box.id);
+      if (!cp) return;
+      const icoEl = boxEl.querySelector(".box-big-ico");
+      const charEls = Array.from(boxEl.querySelectorAll(".box-title-wrap .title-char"));
+      const nodes = [cp.ico, ...cp.chars];
+
+      const kX = bp.chaos > 0.35 ? 0.022 : 0.20;
+      const dX = bp.chaos > 0.35 ? 0.92  : 0.74;
+      const limitLeft = -16;
+      const limitRight = Math.max(40, boxWidth(box.cols) - 120);
+
+      nodes.forEach((n, idx) => {
+        n.vx = (n.vx + (0 - n.x) * kX) * dX;
+        n.x += n.vx;
+        // 一维左右边界碰撞
+        const minAllow = limitLeft - idx * 14;
+        const maxAllow = limitRight - idx * 14;
+        if (n.x < minAllow) { n.x = minAllow; n.vx = Math.abs(n.vx) * 0.72; }
+        if (n.x > maxAllow) { n.x = maxAllow; n.vx = -Math.abs(n.vx) * 0.72; }
+
+        // 垂直波浪弹跳与旋转（主要来自划过或切换 PUNCH）
+        n.vy = (n.vy + (0 - n.y) * 0.24) * 0.72;
+        n.y += n.vy;
+        const targetRot = Math.max(-24, Math.min(24, n.vx * 1.45));
+        n.vrot = (n.vrot + (targetRot - n.rot) * 0.22) * 0.76;
+        n.rot += n.vrot;
+        n.sx += (1 - n.sx) * 0.22;
+        n.sy += (1 - n.sy) * 0.22;
+      });
+
+      // 1D 相邻字与大 ICON 左右弹性互撞（仅在失控甩动时）
+      if (bp.chaos > 0.28) {
+        const basePos = [0];
+        for (let k = 0; k < cp.chars.length; k++) basePos.push(58 + k * 21);
+        for (let i = 0; i < nodes.length - 1; i++) {
+          const pA = basePos[i] + nodes[i].x;
+          const pB = basePos[i + 1] + nodes[i + 1].x;
+          const minGap = i === 0 ? 48 : 19;
+          if (pB - pA < minGap) {
+            const push = (minGap - (pB - pA)) * 0.5;
+            nodes[i].x -= push;
+            nodes[i + 1].x += push;
+            const avgV = (nodes[i].vx + nodes[i + 1].vx) * 0.5;
+            const rel = nodes[i].vx - nodes[i + 1].vx;
+            if (rel > 0) {
+              nodes[i].vx = avgV - rel * 0.42;
+              nodes[i + 1].vx = avgV + rel * 0.42;
+            }
+          }
+        }
+      }
+
+      if (icoEl && !icoEl.classList.contains("is-punching")) {
+        const n = cp.ico;
+        icoEl.style.transform = `translate3d(${n.x.toFixed(1)}px, ${n.y.toFixed(1)}px, 0) rotate(${n.rot.toFixed(1)}deg) scale(${n.sx.toFixed(3)}, ${n.sy.toFixed(3)})`;
+      }
+      charEls.forEach((cEl, i) => {
+        const n = cp.chars[i];
+        if (!n || cEl.classList.contains("is-entering")) return;
+        cEl.style.transform = `translate3d(${n.x.toFixed(1)}px, ${n.y.toFixed(1)}px, 0) rotate(${n.rot.toFixed(1)}deg) scale(${n.sx.toFixed(3)}, ${n.sy.toFixed(3)})`;
+      });
+    });
+
+    requestAnimationFrame(stepPhysics);
+  }
+
+  /* ============ 盒内连续径向力场「拨一拨」（极度丝滑，无离散卡顿） ============ */
+  function bindContinuousAreaSwipe(area, box) {
+    let last = null;
+    area.addEventListener("pointermove", (e) => {
+      if (dragPreview) { last = null; return; }
+      const now = performance.now();
+      if (!last) { last = { x: e.clientX, y: e.clientY, t: now }; return; }
+      const dt = Math.max(8, now - last.t);
+      const dx = e.clientX - last.x;
+      const dy = e.clientY - last.y;
+      const spd = Math.hypot(dx, dy) / dt;
+      last = { x: e.clientX, y: e.clientY, t: now };
+
+      if (spd < 0.24) return; // 慢速精准点击/瞄准绝不扰动
+      const rect = area.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const radius = 92;
+
+      boxItemsSorted(box.id).forEach(it => {
+        const p = physMap.get(it.id);
+        if (!p) return;
+        const cx = p.x + 35, cy = p.y + 36;
+        const dist = Math.hypot(cx - mx, cy - my);
+        if (dist < radius) {
+          const w = Math.pow(1 - dist / radius, 1.45);
+          const cap = Math.min(2.4, spd * 1.15);
+          p.vx += (dx / Math.max(1, Math.hypot(dx, dy))) * cap * w * 1.6;
+          p.vy += (dy / Math.max(1, Math.hypot(dx, dy))) * cap * w * 1.15;
+          p.vrot += (dx > 0 ? 1 : -1) * w * cap * 1.6;
+          p.sx = 1 + 0.09 * w;
+          p.sy = 1 - 0.08 * w;
+        }
+      });
+    });
+    area.addEventListener("pointerleave", () => { last = null; });
+  }
+
+  /* ============ 上沿大 ICON 与每个标题字独立划过琴键波浪 ============ */
+  function bindCrestHoverWave(topBar, boxEl, box) {
+    let prev = null;
+    topBar.addEventListener("pointermove", (e) => {
+      const bp = boxPhysMap.get(box.id);
+      if (bp && bp.dragging) return;
+      const now = performance.now();
+      const vx = prev ? (e.clientX - prev.x) / Math.max(8, now - prev.t) : 0;
+      prev = { x: e.clientX, t: now };
+
+      const cp = crestPhysMap.get(box.id);
+      if (!cp) return;
+      const icoEl = boxEl.querySelector(".box-big-ico");
+      const targets = [{ key: "ico", el: icoEl, node: cp.ico }];
+      boxEl.querySelectorAll(".box-title-wrap .title-char").forEach((cEl, i) => {
+        if (cp.chars[i]) targets.push({ key: "c" + i, el: cEl, node: cp.chars[i] });
+      });
+
+      targets.forEach(t => {
+        if (!t.el) return;
+        const r = t.el.getBoundingClientRect();
+        if (e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 6) {
+          const lastAt = cp.cooldown.get(t.key) || 0;
+          if (now - lastAt > 190) {
+            cp.cooldown.set(t.key, now);
+            t.node.vy = -5.6;
+            t.node.vx += Math.max(-4, Math.min(4, vx * 3.5));
+            t.node.vrot += (vx >= 0 ? 1 : -1) * 7.5;
+            t.node.sx = 1.14; t.node.sy = 0.86;
+          }
+        }
+      });
+    });
+    topBar.addEventListener("pointerleave", () => { prev = null; });
+  }
+
+  /* ============ 拖拽图标（入盒挤开、调序、拖出边界轻缩提示 + 原地「啵」） ============ */
+  function bindItemDrag(el, item) {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      const startX = e.clientX, startY = e.clientY;
+      const origRect = el.getBoundingClientRect();
+      let moved = false, ghost = null;
+
+      const onMove = (ev) => {
+        if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+        if (!moved) {
+          moved = true;
+          ghost = document.createElement("div");
+          ghost.className = "drag-ghost";
+          ghost.innerHTML = `
+            <div class="ico-badge" style="background:${item.color};color:${item.glyphColor};font:700 13px 'Microsoft YaHei',sans-serif">${esc(item.glyph)}</div>
+            <div class="ico-label">${esc(item.name)}</div>
+          `;
+          document.body.appendChild(ghost);
+          el.style.opacity = "0";
+          el.style.pointerEvents = "none";
+        }
+        ghost.style.left = ev.clientX + "px";
+        ghost.style.top  = ev.clientY + "px";
+
+        const hit = hitTestBoxAndSlot(ev.clientX, ev.clientY, item);
+        domBoxMap.forEach((bEl, bId) => {
+          bEl.classList.toggle("is-drop-target", hit && hit.box.id === bId);
+          bEl.classList.toggle("is-pull-hint", item.boxId === bId && !hit);
+        });
+        dragPreview = hit ? { boxId: hit.box.id, itemId: item.id, slotIdx: hit.slotIdx } : { boxId: null, itemId: item.id, slotIdx: -1 };
+      };
+
+      const onUp = (ev) => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        if (ghost) ghost.remove();
+        domBoxMap.forEach(bEl => { bEl.classList.remove("is-drop-target", "is-pull-hint"); });
+
+        if (!moved) {
+          // 单击反馈：启动光环 + 轻弹
+          const cx = origRect.left + origRect.width / 2;
+          const cy = origRect.top + origRect.height / 2;
+          spawnPopRing(cx, cy);
+          const p = physMap.get(item.id);
+          if (p) { p.sx = 1.18; p.sy = 0.84; p.vy = -2.4; }
+          stageHint.textContent = `轻弹打开「${item.name}」（走系统默认打开）。`;
+          return;
+        }
+
+        const hit = hitTestBoxAndSlot(ev.clientX, ev.clientY, item);
+        const stageRect = stage.getBoundingClientRect();
+        const prevBoxId = item.boxId;
+        dragPreview = null;
+
+        if (hit) {
+          const targetBox = hit.box;
+          const others = boxItemsSorted(targetBox.id).filter(x => x.id !== item.id);
+          others.splice(hit.slotIdx, 0, item);
+          item.boxId = targetBox.id;
+          others.forEach((x, i) => { x.order = i; });
+
+          // 满盒拖入自动扩容，确保格数永远 >= 实际图标数
+          let expanded = false;
+          const maxRows = Math.max(targetBox.rows, Math.floor((stage.clientHeight - targetBox.y - 48 - TOP_BAR_H - PAD_BOT) / CELL_H));
+          while (others.length > targetBox.cols * targetBox.rows) {
+            expanded = true;
+            if (targetBox.rows < maxRows) targetBox.rows += 1;
+            else targetBox.cols += 1;
+          }
+          if (expanded) {
+            targetBox.x = Math.max(8, Math.min(stage.clientWidth - boxWidth(targetBox.cols) - 8, targetBox.x));
+          }
+
+          const bArea = domBoxMap.get(targetBox.id).querySelector(".box-physics-area").getBoundingClientRect();
+          physMap.set(item.id, {
+            x: ev.clientX - bArea.left - 35,
+            y: ev.clientY - bArea.top - 36,
+            vx: 0, vy: 0, rot: -10, vrot: 0, sx: 1.24, sy: .8
+          });
+          spawnDropSparks(ev.clientX, ev.clientY);
+          renderDom();
+          const bEl = domBoxMap.get(targetBox.id);
+          bEl.classList.remove("is-catching", "is-jelly-grow"); void bEl.offsetWidth;
+          bEl.classList.add(expanded ? "is-jelly-grow" : "is-catching");
+          stageHint.textContent = expanded
+            ? `盒子已自动扩为 ${targetBox.cols}×${targetBox.rows} 格，软垫接住「${item.name}」！`
+            : (prevBoxId === targetBox.id
+              ? `已在「${targetBox.title}」内挤开调整「${item.name}」。`
+              : `已把「${item.name}」欢快放进「${targetBox.title}」。`);
+        } else {
+          if (prevBoxId) {
+            spawnPopRing(origRect.left + origRect.width / 2, origRect.top + origRect.height / 2);
+            spawnDropSparks(origRect.left + origRect.width / 2, origRect.top + origRect.height / 2);
+          }
+          const pos = findFreeDeskSpot(ev.clientX - stageRect.left - 36, ev.clientY - stageRect.top - 36);
+          item.boxId = null;
+          item.x = pos.x;
+          item.y = pos.y;
+          if (prevBoxId) normalizeOrders(prevBoxId);
+          renderDom();
+          stageHint.textContent = prevBoxId
+            ? `已从盒子原地「啵」地拔出「${item.name}」放回桌面，其余图标自动补位。`
+            : `已移动桌面图标「${item.name}」。`;
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  }
+
+  function hitTestBoxAndSlot(clientX, clientY, draggingItem) {
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const box = boxes[i];
+      const bEl = domBoxMap.get(box.id);
+      if (!bEl) continue;
+      const r = bEl.getBoundingClientRect();
+      if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+        const area = bEl.querySelector(".box-physics-area").getBoundingClientRect();
+        const relX = Math.max(0, clientX - area.left - PAD_X);
+        const relY = Math.max(0, clientY - area.top - 6);
+        const col = Math.max(0, Math.min(box.cols - 1, Math.floor(relX / CELL_W)));
+        const row = Math.max(0, Math.floor(relY / CELL_H));
+        const count = boxItemsSorted(box.id).filter(x => x.id !== draggingItem.id).length;
+        return { box, slotIdx: Math.max(0, Math.min(count, row * box.cols + col)) };
+      }
+    }
+    return null;
+  }
+
+  /* ============ M × N 整数格磁吸缩放（不允许格数小于盒内实际图标数） ============ */
+  function bindBoxResize(handle, boxEl, box) {
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      closePopups(true);
+      const startX = e.clientX, startY = e.clientY;
+      const startW = boxWidth(box.cols), startH = boxHeight(box.rows);
+      const badge = boxEl.querySelector(".grid-badge");
+      const itemCount = boxItemsSorted(box.id).length;
+      let lastBumpAt = 0;
+      badge.textContent = `${box.cols} × ${box.rows}`;
+      badge.classList.remove("is-warn");
+      boxEl.classList.add("is-resizing");
+
+      const onMove = (ev) => {
+        const rawW = startW + (ev.clientX - startX);
+        const rawH = startH + (ev.clientY - startY);
+        const maxCols = Math.max(2, Math.floor((stage.clientWidth - box.x - 16 - PAD_X * 2) / CELL_W));
+        const maxRows = Math.max(2, Math.floor((stage.clientHeight - box.y - 48 - TOP_BAR_H - PAD_BOT) / CELL_H));
+        let nextCols = Math.max(2, Math.min(maxCols, Math.round((rawW - PAD_X * 2) / CELL_W)));
+        let nextRows = Math.max(2, Math.min(maxRows, Math.round((rawH - TOP_BAR_H - PAD_BOT) / CELL_H)));
+
+        // 容量校验：不允许 M×N < 当前盒内实际图标数
+        if (nextCols * nextRows < itemCount) {
+          // 拖窄时高度够则自动换行（如 5 个图标从 3×2 变成 2×3）；拖矮时宽度够则自动扩列
+          if (nextCols < box.cols) {
+            const needRows = Math.ceil(itemCount / nextCols);
+            if (needRows <= maxRows) nextRows = Math.max(2, needRows);
+          } else if (nextRows < box.rows) {
+            const needCols = Math.ceil(itemCount / nextRows);
+            if (needCols <= maxCols) nextCols = Math.max(2, needCols);
+          }
+        }
+
+        if (nextCols * nextRows < itemCount) {
+          badge.textContent = `至少需 ${itemCount} 格`;
+          badge.classList.add("is-warn");
+          const now = performance.now();
+          if (now - lastBumpAt > 260) {
+            lastBumpAt = now;
+            boxEl.classList.remove("is-limit-bump");
+            void boxEl.offsetWidth;
+            boxEl.classList.add("is-limit-bump");
+            boxEl.addEventListener("animationend", () => boxEl.classList.remove("is-limit-bump"), { once: true });
+          }
+          stageHint.textContent = `里面有 ${itemCount} 个图标，格子数不能比 ${itemCount} 格更小哦～`;
+          return;
+        }
+
+        badge.classList.remove("is-warn");
+        if (nextCols !== box.cols || nextRows !== box.rows) {
+          const grew = nextCols * nextRows >= box.cols * box.rows;
+          box.cols = nextCols; box.rows = nextRows;
+          boxEl.style.width  = boxWidth(box.cols) + "px";
+          boxEl.style.height = boxHeight(box.rows) + "px";
+          badge.textContent = `${box.cols} × ${box.rows}`;
+          boxEl.classList.remove("is-jelly-grow", "is-jelly-shrink");
+          void boxEl.offsetWidth;
+          boxEl.classList.add(grew ? "is-jelly-grow" : "is-jelly-shrink");
+          boxEl.addEventListener("animationend", () => boxEl.classList.remove("is-jelly-grow", "is-jelly-shrink"), { once: true });
+          stageHint.textContent = `磁吸到位：${box.cols} × ${box.rows} 格（已装 ${itemCount} 个图标）。`;
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        badge.classList.remove("is-warn");
+        badge.textContent = `${box.cols} × ${box.rows}`;
+        boxEl.classList.remove("is-resizing");
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  }
+
+  /* ============ 拖动盒子：同时向盒内 2D + 上沿 1D 注入惯性冲量 ============ */
+  function injectBoxImpulse(boxId, dvx, dvy) {
+    const bp = boxPhysMap.get(boxId);
+    if (!bp) return;
+    const mag = Math.hypot(dvx, dvy);
+    if (mag > 8) bp.chaos = Math.min(2.6, bp.chaos + (mag - 7.5) * 0.058);
+
+    // 盒内 2D 图标冲量
+    boxItemsSorted(boxId).forEach((it, idx) => {
+      const p = physMap.get(it.id);
+      if (!p) return;
+      const jitter = (idx % 2 === 0 ? 1 : -1) * Math.min(4, mag * 0.14);
+      p.vx -= dvx * 0.58 + jitter * 0.25;
+      p.vy -= dvy * 0.58 - jitter * 0.25;
+      if (mag > 14) p.vrot += (idx % 2 === 0 ? 1 : -1) * mag * 0.28;
+    });
+
+    // 上沿 1D 大 ICON 与标题逐字左右惯性冲量
+    const cp = crestPhysMap.get(boxId);
+    if (cp) {
+      cp.ico.vx -= dvx * 0.45;
+      cp.chars.forEach((c, i) => {
+        c.vx -= dvx * (0.52 + (i % 3) * 0.08);
+        if (mag > 14) c.vrot += (i % 2 === 0 ? 1 : -1) * mag * 0.16;
+      });
+    }
+  }
+
+  function bindBoxMove(handle, boxEl, box) {
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest("button") || e.target.closest(".tear-confirm-slip")) return;
+      e.stopPropagation();
+      closePopups(true);
+      const startX = e.clientX, startY = e.clientY;
+      const origX = box.x, origY = box.y;
+      let prevX = box.x, prevY = box.y, prevVx = 0, prevVy = 0;
+      const bp = boxPhysMap.get(box.id);
+      bp.dragging = true;
+      boxEl.classList.remove("is-jelly-grow", "is-jelly-shrink", "is-catching", "is-drop-bounce");
+      boxEl.classList.add("is-grabbed");
+
+      const onMove = (ev) => {
+        const nx = Math.max(8, Math.min(stage.clientWidth - boxWidth(box.cols) - 8, origX + (ev.clientX - startX)));
+        const ny = Math.max(24, Math.min(stage.clientHeight - boxHeight(box.rows) - 46, origY + (ev.clientY - startY)));
+        const vx = nx - prevX, vy = ny - prevY;
+        const dvx = vx - prevVx, dvy = vy - prevVy;
+        prevX = nx; prevY = ny; prevVx = vx; prevVy = vy;
+
+        box.x = nx; box.y = ny;
+        boxEl.style.left = nx + "px";
+        boxEl.style.top  = ny + "px";
+        injectBoxImpulse(box.id, vx * 0.55 + dvx * 0.9, vy * 0.55 + dvy * 0.9);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        bp.dragging = false;
+        boxEl.classList.remove("is-grabbed");
+        void boxEl.offsetWidth;
+        boxEl.classList.add("is-drop-bounce");
+        boxEl.addEventListener("animationend", () => boxEl.classList.remove("is-drop-bounce"), { once: true });
+        if (bp.chaos > 0.6) stageHint.textContent = "松手啦！盒子 Q 弹落稳，盒内图标和上沿标题字也欢快弹回～";
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  }
+
+  document.getElementById("btnShakeDemo").addEventListener("click", () => {
+    const box = boxes[0];
+    const boxEl = box && domBoxMap.get(box.id);
+    if (!box || !boxEl) return;
+    const bp = boxPhysMap.get(box.id);
+    bp.dragging = true;
+    const baseX = box.x, baseY = box.y;
+    let frame = 0;
+    const timer = setInterval(() => {
+      frame += 1;
+      const ox = Math.sin(frame * 0.72) * 46;
+      const oy = Math.cos(frame * 1.1) * 14;
+      const prevX = box.x, prevY = box.y;
+      box.x = Math.max(10, Math.min(stage.clientWidth - boxWidth(box.cols) - 10, baseX + ox));
+      box.y = Math.max(24, Math.min(stage.clientHeight - boxHeight(box.rows) - 48, baseY + oy));
+      boxEl.style.left = box.x + "px";
+      boxEl.style.top  = box.y + "px";
+      injectBoxImpulse(box.id, (box.x - prevX) * 1.15, (box.y - prevY) * 1.15);
+      if (frame >= 26) {
+        clearInterval(timer);
+        box.x = baseX; box.y = baseY;
+        boxEl.style.left = baseX + "px";
+        boxEl.style.top  = baseY + "px";
+        bp.dragging = false;
+        stageHint.textContent = "看！不仅是盒内图标，上沿大 ICON 和每个标题字也会左右碰撞散开再欢快归位。";
+      }
+    }, 18);
+  });
+
+  /* ============ 解除盒子二次轻确认 + 气泡破开 ============ */
+  function handleTearClick(box, boxEl) {
+    if (armedTearBoxId === box.id) {
+      clearArmedTear();
+      dissolveBox(box, boxEl);
+      return;
+    }
+    clearArmedTear();
+    armedTearBoxId = box.id;
+    boxEl.classList.add("is-armed-tear");
+
+    const slip = document.createElement("button");
+    slip.type = "button";
+    slip.className = "tear-confirm-slip";
+    slip.textContent = "再点一下啵开 ✕";
+    slip.addEventListener("pointerdown", e => e.stopPropagation());
+    slip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      clearArmedTear();
+      dissolveBox(box, boxEl);
+    });
+    boxEl.appendChild(slip);
+    stageHint.textContent = `想解除「${box.title}」吗？再点一下确认签就气泡啵开，图标全回桌面（不删原文件）。`;
+    armedTimer = setTimeout(clearArmedTear, 3500);
+  }
+
+  function dissolveBox(box, boxEl) {
+    const inside = boxItemsSorted(box.id);
+    const boxRect = boxEl.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    boxEl.classList.add("is-bubble-pop");
+
+    setTimeout(() => {
+      const cx = boxRect.left + boxRect.width / 2;
+      const cy = boxRect.top  + boxRect.height / 2;
+      spawnPopRing(cx, cy);
+      for (let k = 0; k < 12; k++) {
+        const ang = (Math.PI * 2 * k) / 12 + (Math.random() - 0.5) * 0.25;
+        const dist = 56 + Math.random() * 62;
+        const sz = k % 2 === 0 ? (18 + Math.random() * 10) : (14 + Math.random() * 8);
+        const imgName = k % 2 === 0 ? FX_BUBBLES[k % FX_BUBBLES.length] : FX_DROPS[k % FX_DROPS.length];
+        const b = document.createElement("img");
+        b.className = "bubble-drop";
+        b.src = ART_DIR + imgName;
+        b.alt = "";
+        b.style.width = sz + "px"; b.style.height = sz + "px";
+        b.style.left = (cx + Math.cos(ang) * (boxRect.width * 0.36) - sz / 2) + "px";
+        b.style.top  = (cy + Math.sin(ang) * (boxRect.height * 0.32) - sz / 2) + "px";
+        b.style.setProperty("--dx", (Math.cos(ang) * dist).toFixed(0) + "px");
+        b.style.setProperty("--dy", (Math.sin(ang) * dist).toFixed(0) + "px");
+        b.style.setProperty("--rot", ((Math.random() - 0.5) * 60).toFixed(0) + "deg");
+        document.body.appendChild(b);
+        setTimeout(() => b.remove(), 600);
+      }
+    }, 180);
+
+    const flyers = [];
+    inside.forEach((it, idx) => {
+      const cellEl = domItemMap.get(it.id);
+      const fromR = cellEl ? cellEl.getBoundingClientRect() : boxRect;
+      const saved = boxes;
+      boxes = boxes.filter(b => b.id !== box.id);
+      const spot = findFreeDeskSpot();
+      boxes = saved;
+      it.boxId = null; it.x = spot.x; it.y = spot.y;
+
+      const fly = document.createElement("div");
+      fly.className = "fly-back";
+      fly.style.left = fromR.left + "px";
+      fly.style.top  = fromR.top  + "px";
+      fly.innerHTML = `
+        <div class="ico-badge" style="background:${it.color};color:${it.glyphColor};font:700 13px 'Microsoft YaHei',sans-serif">${esc(it.glyph)}</div>
+        <div class="ico-label">${esc(it.name)}</div>
+      `;
+      document.body.appendChild(fly);
+      flyers.push({ fly, toX: stageRect.left + spot.x + 18, toY: stageRect.top + spot.y + 8, delay: 130 + idx * 28 });
+    });
+
+    requestAnimationFrame(() => {
+      flyers.forEach(f => setTimeout(() => { f.fly.style.left = f.toX + "px"; f.fly.style.top = f.toY + "px"; }, f.delay));
+    });
+
+    setTimeout(() => {
+      flyers.forEach(f => f.fly.remove());
+      boxes = boxes.filter(b => b.id !== box.id);
+      boxPhysMap.delete(box.id);
+      crestPhysMap.delete(box.id);
+      renderDom();
+      stageHint.textContent = `「${box.title}」气泡啵地破开解除，${inside.length} 个图标已回到桌面！`;
+    }, 560);
+  }
+
+  /* ============ 智能四周吸附极简美化面板（俏皮出入 + 水彩漫开换色） ============ */
+  function openCustomizePanel(box, boxEl) {
+    if (editingBoxId === box.id) {
+      closePopups(true);
+      return;
+    }
+    closePopups(true);
+    editingBoxId = box.id;
+    boxEl.classList.add("is-editing");
+
+    const panelW = 248;
+    const panelH = 322;
+    const gap = 14;
+    const sw = stage.clientWidth;
+    const sh = stage.clientHeight - 44;
+    const bw = boxWidth(box.cols);
+    const bh = boxHeight(box.rows);
+
+    let side = "left", px = 12, py = 16, arrowOff = 48, origin = "right 48px";
+    if (box.x - gap - panelW >= 10) {
+      side = "left";
+      px = box.x - gap - panelW;
+      py = Math.max(12, Math.min(sh - panelH - 10, box.y - 6));
+      arrowOff = Math.max(20, Math.min(panelH - 36, (box.y + 22) - py));
+      origin = `calc(100% + 6px) ${arrowOff}px`;
+    } else if (box.x + bw + gap + panelW <= sw - 10) {
+      side = "right";
+      px = box.x + bw + gap;
+      py = Math.max(12, Math.min(sh - panelH - 10, box.y - 6));
+      arrowOff = Math.max(20, Math.min(panelH - 36, (box.y + 22) - py));
+      origin = `-6px ${arrowOff}px`;
+    } else if (box.y + bh + gap + panelH <= sh - 6) {
+      side = "bottom";
+      px = Math.max(10, Math.min(sw - panelW - 10, box.x + bw / 2 - panelW / 2));
+      py = box.y + bh + gap;
+      arrowOff = Math.max(24, Math.min(panelW - 36, box.x + bw / 2 - px));
+      origin = `${arrowOff}px -6px`;
+    } else {
+      side = "top";
+      px = Math.max(10, Math.min(sw - panelW - 10, box.x + bw / 2 - panelW / 2));
+      py = Math.max(10, box.y - gap - panelH);
+      arrowOff = Math.max(24, Math.min(panelW - 36, box.x + bw / 2 - px));
+      origin = `${arrowOff}px calc(100% + 6px)`;
+    }
+    editPanelSide = side;
+
+    const panel = document.createElement("div");
+    panel.className = "customize-panel";
+    panel.dataset.side = side;
+    panel.style.left = px + "px";
+    panel.style.top  = py + "px";
+    panel.style.transformOrigin = origin;
+    panel.style.setProperty("--arrow-off", arrowOff + "px");
+
+    panel.innerHTML = `
+      <div class="panel-zone zone-name">
+        <input class="slip-input" type="text" maxlength="10" placeholder="给小盒起个名…" value="${esc(box.title)}">
+      </div>
+
+      <div class="panel-zone zone-color">
+        <div class="color-row">
+          ${BOX_COLORS.map(c => `<button class="color-dot ${box.color === c.id ? "is-picked" : ""}" data-c="${c.id}" style="background:${c.hex}" title="${c.label}"></button>`).join("")}
+        </div>
+      </div>
+
+      <div class="panel-zone zone-icon">
+        <div class="icon-pick-grid">
+          ${THEME_ICONS.map(ic => `
+            <button class="icon-pick-btn ${box.icon === ic.id ? "is-picked" : ""}" data-ic="${ic.id}" title="${ic.name}">
+              ${bigIconHtml(ic.id)}
+            </button>
+          `).join("")}
+        </div>
+      </div>
+    `;
+
+    panel.addEventListener("pointerdown", e => e.stopPropagation());
+
+    /* 换标题：停顿/回车即时触发旧字逐字飞散销毁 → 新字依次落稳 */
+    const inputEl = panel.querySelector(".slip-input");
+    let typeTimer = null;
+    function applyNewTitle(val) {
+      const next = (val || "").trim() || "收纳盒";
+      if (next === box.title) return;
+      const wrap = boxEl.querySelector(".box-title-wrap");
+      const oldChars = Array.from(box.title);
+      box.title = next;
+      crestPhysMap.set(box.id, {
+        ...crestPhysMap.get(box.id),
+        chars: Array.from(next).map(() => ({ x: 0, vx: 0, y: 0, vy: 0, rot: 0, vrot: 0, sx: 1, sy: 1 }))
+      });
+
+      const ghost = document.createElement("span");
+      ghost.className = "title-exit-ghost";
+      oldChars.forEach((ch, idx) => {
+        const sp = document.createElement("span");
+        sp.className = "title-exit-char";
+        sp.style.animationDelay = (idx * 32) + "ms";
+        sp.textContent = ch === " " ? "\u00A0" : ch;
+        ghost.appendChild(sp);
+      });
+      wrap.innerHTML = "";
+      wrap.appendChild(ghost);
+
+      const enterWait = Math.min(180, oldChars.length * 32 + 70);
+      setTimeout(() => {
+        if (!wrap.isConnected) return;
+        renderTitleChars(wrap, box, true);
+        const r = wrap.getBoundingClientRect();
+        spawnDropSparks(r.right + 4, r.top + 8);
+      }, enterWait);
+      stageHint.textContent = `旧字逐字飞散，新标题「${next}」依次落稳！`;
+    }
+
+    inputEl.addEventListener("input", () => {
+      clearTimeout(typeTimer);
+      typeTimer = setTimeout(() => applyNewTitle(inputEl.value), 360);
+    });
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { clearTimeout(typeTimer); applyNewTitle(inputEl.value); }
+    });
+
+    /* 换玻璃色（方案 1A）：从贴靠侧水彩柔和漫开 0.8s + 底色与字色无缝接力 */
+    panel.querySelectorAll(".color-dot").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const colObj = BOX_COLORS.find(c => c.id === btn.dataset.c);
+        if (!colObj || box.color === colObj.id) return;
+        box.color = colObj.id;
+        boxEl.dataset.color = box.color;
+        panel.querySelectorAll(".color-dot").forEach(d => d.classList.toggle("is-picked", d === btn));
+
+        const sweepWrap = boxEl.querySelector(".box-color-sweep");
+        const bwNow = boxWidth(box.cols), bhNow = boxHeight(box.rows);
+        const dropSize = Math.hypot(bwNow, bhNow) * 2.15;
+        const posBySide = {
+          left:   { x: "8%",  y: "50%" },
+          right:  { x: "92%", y: "50%" },
+          bottom: { x: "50%", y: "92%" },
+          top:    { x: "50%", y: "8%"  }
+        }[editPanelSide] || { x: "12%", y: "50%" };
+
+        const drop = document.createElement("div");
+        drop.className = "watercolor-drop";
+        drop.style.width  = dropSize + "px";
+        drop.style.height = dropSize + "px";
+        drop.style.left = posBySide.x;
+        drop.style.top  = posBySide.y;
+        drop.style.background = `radial-gradient(circle, rgba(${colObj.rgb}, .48) 0%, rgba(${colObj.rgb}, .34) 48%, rgba(${colObj.rgb}, .12) 74%, transparent 100%)`;
+        sweepWrap.appendChild(drop);
+        setTimeout(() => drop.remove(), 840);
+        stageHint.textContent = `水彩漫开换色（${colObj.label}）：从贴靠侧柔缓漫满全盒，底色同步渐融。`;
+      });
+    });
+
+    /* 换大 ICON：放大旋转落下 PUNCH + 震起旁边标题字 */
+    panel.querySelectorAll(".icon-pick-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        box.icon = btn.dataset.ic;
+        const icoEl = boxEl.querySelector(".box-big-ico");
+        icoEl.innerHTML = bigIconHtml(box.icon);
+        icoEl.classList.remove("is-punching");
+        void icoEl.offsetWidth;
+        icoEl.classList.add("is-punching");
+        icoEl.addEventListener("animationend", () => icoEl.classList.remove("is-punching"), { once: true });
+        panel.querySelectorAll(".icon-pick-btn").forEach(b => b.classList.toggle("is-picked", b === btn));
+
+        setTimeout(() => {
+          const ir = icoEl.getBoundingClientRect();
+          spawnDropSparks(ir.left + ir.width / 2, ir.top + ir.height / 2);
+          const cp = crestPhysMap.get(box.id);
+          if (cp) {
+            cp.chars.forEach((c, idx) => {
+              setTimeout(() => {
+                c.vy = -6.2 + idx * 0.35;
+                c.vrot = 6;
+                c.sx = 1.16; c.sy = 0.84;
+              }, idx * 36);
+            });
+          }
+        }, 220);
+        stageHint.textContent = `新主题 ICON 旋转落下 PUNCH 砸稳！旁边标题字也跟着震跳了一下。`;
+      });
+    });
+
+    stage.appendChild(panel);
+  }
+
+  /* ============ 视觉手绘特效（真图切片：泡泡/水滴/星尘/漫画碰撞云） ============ */
+  function spawnPopRing(cx, cy) {
+    const ring = document.createElement("div");
+    ring.className = "pop-ring";
+    ring.style.left = cx + "px"; ring.style.top = cy + "px";
+    document.body.appendChild(ring);
+    setTimeout(() => ring.remove(), 460);
+
+    for (let i = 0; i < 3; i++) {
+      const ang = (Math.PI * 2 * i) / 3 + Math.random() * 0.6;
+      const dist = 24 + Math.random() * 14;
+      const b = document.createElement("img");
+      b.className = "bubble-drop";
+      b.src = ART_DIR + (i === 0 ? FX_BUBBLES[0] : FX_DROPS[i % FX_DROPS.length]);
+      b.alt = "";
+      b.style.width = "16px"; b.style.height = "16px";
+      b.style.left = (cx - 8) + "px"; b.style.top = (cy - 8) + "px";
+      b.style.setProperty("--dx", (Math.cos(ang) * dist).toFixed(0) + "px");
+      b.style.setProperty("--dy", (Math.sin(ang) * dist).toFixed(0) + "px");
+      b.style.setProperty("--rot", ((Math.random() - 0.5) * 40).toFixed(0) + "deg");
+      document.body.appendChild(b);
+      setTimeout(() => b.remove(), 580);
+    }
+  }
+
+  function spawnDropSparks(cx, cy) {
+    const offsets = [
+      { sx: "-26px", sy: "-24px" },
+      { sx: "28px",  sy: "-20px" },
+      { sx: "-22px", sy: "24px"  },
+      { sx: "26px",  sy: "22px"  }
+    ];
+    offsets.forEach((o, i) => {
+      const sp = document.createElement("div");
+      sp.className = "drop-spark";
+      sp.style.left = (cx - 10) + "px"; sp.style.top = (cy - 10) + "px";
+      sp.style.setProperty("--sx", o.sx); sp.style.setProperty("--sy", o.sy);
+      sp.innerHTML = `<img src="${ART_DIR + FX_SPARKS[i % FX_SPARKS.length]}" alt="">`;
+      document.body.appendChild(sp);
+      setTimeout(() => sp.remove(), 500);
+    });
+  }
+
+  function spawnBonk(cx, cy) {
+    const el = document.createElement("div");
+    el.className = "fx-bonk";
+    el.style.left = cx + "px";
+    el.style.top  = cy + "px";
+    const file = FX_BONKS[Math.floor(Math.random() * FX_BONKS.length)];
+    el.innerHTML = `<img src="${ART_DIR + file}" alt="">`;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 250);
+  }
+
+  function bindNativeCtx(el, item) {
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      closePopups();
+      const menu = document.createElement("div");
+      menu.className = "win-ctx-menu";
+      menu.style.left = Math.min(window.innerWidth - 220, e.clientX) + "px";
+      menu.style.top  = Math.min(window.innerHeight - 230, e.clientY) + "px";
+      menu.innerHTML = `
+        <div class="win-ctx-head">Windows 原生菜单 · ${esc(item.name)}</div>
+        <div class="win-ctx-item"><span>打开(O)</span><span>Enter</span></div>
+        <div class="win-ctx-item"><span>以管理员身份运行</span></div>
+        <div class="win-ctx-item"><span>打开文件所在的位置</span></div>
+        <div class="win-ctx-sep"></div>
+        <div class="win-ctx-item"><span>重命名(M)</span><span>F2</span></div>
+        <div class="win-ctx-item" data-act="del"><span>删除(D)（系统原生删除）</span><span>Del</span></div>
+        <div class="win-ctx-item"><span>属性(R)</span><span>Alt+Enter</span></div>
+      `;
+      menu.addEventListener("pointerdown", ev => ev.stopPropagation());
+      menu.querySelector('[data-act="del"]').addEventListener("click", () => {
+        menu.remove();
+        stageHint.textContent = "走 Windows 原生删除；如果只是移出收纳盒，拖回桌面空白处就「啵」一下放回去。";
+      });
+      menu.querySelectorAll(".win-ctx-item:not([data-act])").forEach(row => {
+        row.addEventListener("click", () => {
+          menu.remove();
+          stageHint.textContent = `调用 Windows 原生功能：${row.firstElementChild.textContent}（手账熊不做额外自造菜单）。`;
+        });
+      });
+      document.body.appendChild(menu);
+    });
+  }
+
+  function closePopups(animatePanel = false) {
+    document.querySelectorAll(".win-ctx-menu").forEach(n => n.remove());
+    document.querySelectorAll(".customize-panel:not(.is-closing)").forEach(p => {
+      if (animatePanel) {
+        p.classList.add("is-closing");
+        setTimeout(() => p.remove(), 220);
+      } else {
+        p.remove();
+      }
+    });
+    document.querySelectorAll(".glass-box.is-editing").forEach(b => b.classList.remove("is-editing"));
+    editingBoxId = null;
+    clearArmedTear();
+  }
+  stage.addEventListener("pointerdown", () => closePopups(true));
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest(".win-ctx-menu") && !e.target.closest(".customize-panel") && !e.target.closest(".tear-confirm-slip")) {
+      closePopups(true);
+    }
+  });
+
+  document.getElementById("wallControls").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-wall]");
+    if (!btn) return;
+    const w = btn.dataset.wall;
+    stage.dataset.wall = w;
+    stage.classList.toggle("is-dark", w === "forest" || w === "sunset");
+    document.querySelectorAll("#wallControls .pill").forEach(p => p.classList.toggle("is-active", p === btn));
+  });
+
+  document.getElementById("btnSpawnBox").addEventListener("click", () => {
+    spawnBoxAt(240 + (boxes.length % 4) * 34, 260 + (boxes.length % 3) * 24, true);
+  });
+
+  function spawnBoxAt(rawX, rawY, fromCenter = false) {
+    seq += 1;
+    const pickColor = BOX_COLORS[seq % BOX_COLORS.length].id;
+    const pickIcon = THEME_ICONS[seq % THEME_ICONS.length];
+    const w = boxWidth(3), h = boxHeight(2);
+    const x = Math.max(10, Math.min(stage.clientWidth - w - 10, fromCenter ? rawX : rawX - w / 2));
+    const y = Math.max(26, Math.min(stage.clientHeight - h - 48, fromCenter ? rawY : rawY - h / 2));
+    const newBox = {
+      id: "b" + seq,
+      title: pickIcon.name + "盒子",
+      icon: pickIcon.id,
+      color: pickColor,
+      x, y, cols: 3, rows: 2
+    };
+    boxes.push(newBox);
+    renderDom();
+    const boxEl = domBoxMap.get(newBox.id);
+    if (boxEl) {
+      boxEl.classList.add("is-jelly-grow");
+      const icoEl = boxEl.querySelector(".box-big-ico");
+      if (icoEl) {
+        icoEl.classList.add("is-punching");
+        icoEl.addEventListener("animationend", () => icoEl.classList.remove("is-punching"), { once: true });
+      }
+      renderTitleChars(boxEl.querySelector(".box-title-wrap"), newBox, true);
+      const r = boxEl.getBoundingClientRect();
+      spawnDropSparks(r.left + 44, r.top + 8);
+    }
+    stageHint.textContent = `展开落稳！新收纳盒「${pickIcon.name}盒子」已到位（允许同名）。`;
+  }
+
+  /* ============ 左下角抽屉三拍拖出（绷紧 -> 啵 -> 展开） ============ */
+  const drawerDock = document.getElementById("drawerDock");
+  drawerDock.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    closePopups();
+    const startX = e.clientX, startY = e.clientY;
+    const dockRect = drawerDock.getBoundingClientRect();
+    const anchorX = dockRect.left + dockRect.width / 2;
+    const anchorY = dockRect.top + dockRect.height / 2;
+    const threshold = 64;
+    let phase = 0; // 0=准备 1=绷紧便利贴 2=啵变玻璃盒
+    let ghost = null;
+    const previewColor = BOX_COLORS[(seq + 1) % BOX_COLORS.length];
+    const previewIcon = THEME_ICONS[(seq + 1) % THEME_ICONS.length];
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const dist = Math.hypot(dx, dy);
+      if (phase === 0 && dist < 8) return;
+
+      if (phase === 0) {
+        phase = 1;
+        ghost = document.createElement("div");
+        ghost.className = "pull-sticky-ghost";
+        ghost.innerHTML = `${bigIconHtml(previewIcon.id)}<span>拉出来…</span>`;
+        document.body.appendChild(ghost);
+      }
+
+      if (phase === 1) {
+        if (dist >= threshold) {
+          // 拍2：「啵」一下挣脱阻尼，变成玻璃盒预览！
+          phase = 2;
+          drawerDock.style.transform = "";
+          drawerDock.classList.remove("is-snapped");
+          void drawerDock.offsetWidth;
+          drawerDock.classList.add("is-snapped");
+          spawnPopRing(ev.clientX, ev.clientY);
+          spawnDropSparks(ev.clientX, ev.clientY);
+          if (ghost) ghost.remove();
+          ghost = document.createElement("div");
+          ghost.className = "pull-glass-ghost";
+          ghost.style.background = `color-mix(in srgb, ${previewColor.hex} 34%, transparent)`;
+          ghost.innerHTML = `${bigIconHtml(previewIcon.id)}<span>松手展开「${previewIcon.name}盒子」</span>`;
+          document.body.appendChild(ghost);
+          stageHint.textContent = "拍2「啵」挣脱了！拖到想放的桌面位置松手展开～";
+        } else {
+          // 拍1：阻尼绷紧，便利贴往拖拽方向被拉长、抽屉本体跟着微微歪斜
+          const ratio = dist / threshold;
+          const pullX = anchorX + dx * 0.62;
+          const pullY = anchorY + dy * 0.62;
+          const ang = Math.max(-18, Math.min(18, dx * 0.22));
+          ghost.style.left = pullX + "px";
+          ghost.style.top  = pullY + "px";
+          ghost.style.transform = `translate(-50%, -50%) scale(${(0.86 + ratio * 0.26).toFixed(2)}, ${(0.95 - ratio * 0.1).toFixed(2)}) rotate(${ang.toFixed(1)}deg)`;
+          drawerDock.style.transform = `translate(${(dx * 0.08).toFixed(1)}px, ${(dy * 0.08).toFixed(1)}px) rotate(${(dx * 0.04).toFixed(1)}deg)`;
+          stageHint.textContent = "拍1「绷紧」：再往外拉一点就「啵」地弹出来…";
+        }
+      }
+
+      if (phase === 2 && ghost) {
+        ghost.style.left = ev.clientX + "px";
+        ghost.style.top  = ev.clientY + "px";
+      }
+    };
+
+    const onUp = (ev) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      drawerDock.style.transform = "";
+      if (ghost) ghost.remove();
+
+      if (phase === 2) {
+        const sr = stage.getBoundingClientRect();
+        spawnBoxAt(ev.clientX - sr.left, ev.clientY - sr.top, false);
+      } else if (phase === 1) {
+        drawerDock.classList.remove("is-snapped");
+        void drawerDock.offsetWidth;
+        drawerDock.classList.add("is-snapped");
+        stageHint.textContent = "没拉过阈值，便利贴「咻」地缩回抽屉里啦。";
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+
+  document.getElementById("btnReset").addEventListener("click", () => {
+    cloneInit();
+    renderDom();
+    stageHint.textContent = "已重置演示！";
+  });
+
+  cloneInit();
+  renderDom();
+  requestAnimationFrame(stepPhysics);
+})();
+</script>
+</body>
+</html>

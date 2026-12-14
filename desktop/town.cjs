@@ -823,7 +823,15 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   });
 
   // isFront：小镇或知识库拿着焦点（更新器据此多等一会儿再自动装）。
-  return { show, stop, shutdown, beginPetDrag, finishDrag, isVisible: () => !!board?.isVisible() && !closing, isFront: frontFocused, getBoard: () => board, flush };
+  return {
+    show, stop, shutdown, beginPetDrag, finishDrag,
+    isVisible: () => !!board?.isVisible() && !closing,
+    isFront: frontFocused,
+    getBoard: () => board,
+    openKb,
+    canOpenKb: () => !!snapshot().accountEditable,
+    flush,
+  };
 }
 
 module.exports = { createTown, fitPosition, originalFileName, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };

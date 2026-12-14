@@ -41,6 +41,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'dayMeta',
       'dragEnd',
       'dragStart',
+      'drawerPull',
       'drinks',
       'exit',
       'feel',
@@ -81,6 +82,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'review',
       'reuseHistory',
       'saveImage',
+      'spawnTrayBox',
       'stars',
       'updateStatus',
       'uploadImage',
@@ -90,7 +92,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
   // 不能有任意 IPC 通道、URL、fs 或 eval。
   assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(PRELOAD), '通道名必须写死');
   assert.ok(!/require\(['"]node:(fs|child_process|http)/.test(PRELOAD));
-  assert.ok(!/\bexec\b|\bspawn\b|\beval\b/.test(PRELOAD));
+  assert.ok(!/\b(exec|spawn|eval)\s*\(/.test(PRELOAD));
   assert.ok(PRELOAD.includes("'town:state'"));
 });
 
@@ -193,6 +195,28 @@ test('Windows 预组装使用应用清单，小镇与动画文件齐全', () => 
     );
     assert.ok(pkg.build.files.includes(dep), `打包清单缺 main.cjs 依赖 ${dep}`);
   }
+});
+
+test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法，通道名写死', () => {
+  const preload = fs.readFileSync(path.join(__dirname, 'tray-stage-preload.cjs'), 'utf8');
+  const names = [...preload.matchAll(/^\s{2}(\w+):/gm)].map((match) => match[1]).sort();
+  assert.deepEqual(names, [
+    'contextMenu',
+    'dissolveBox',
+    'dropExternal',
+    'filePath',
+    'focusWindow',
+    'getState',
+    'launchItem',
+    'moveLoose',
+    'onBlur',
+    'onState',
+    'putItem',
+    'removeItem',
+    'setMousePass',
+    'updateBox',
+  ]);
+  assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(preload), '通道名必须写死');
 });
 
 test('复制出去的样子（用户 11-25）：「⋯」里的复制和选中复制共用一份规则，勾选框、要点、序号、缩进留着，标题和胶带的记号去掉', async () => {

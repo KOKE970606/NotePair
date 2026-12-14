@@ -36,6 +36,8 @@ if ($busy) {
 
 # 键盘和鼠标计数小助手：源码改过才重编。
 & (Join-Path $PSScriptRoot 'build-keycount.ps1')
+# 桌面收纳盒小助手：源码改过才重编。
+& (Join-Path $PSScriptRoot 'build-tray-helper.ps1')
 
 Write-Host '== 复制一份最新的数据' -ForegroundColor Cyan
 & $node (Join-Path $PSScriptRoot 'check-copy.mjs') $source $checkRoot

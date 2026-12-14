@@ -86,6 +86,8 @@ try {
   }
   # 键盘和鼠标计数小助手：每次打包都重编一遍，随安装包一起装。
   & (Join-Path $PSScriptRoot 'build-keycount.ps1') -Force
+  # 桌面收纳盒小助手：每次打包都重编一遍，随安装包一起装。
+  & (Join-Path $PSScriptRoot 'build-tray-helper.ps1') -Force
   New-Item -ItemType Directory -Force $stage | Out-Null
   cmd /c "robocopy `"$electronDist`" `"$stage`" /MIR /NFL /NDL /NJH /NJS /NP" | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "复制 Electron 运行时失败（robocopy $LASTEXITCODE）" }
@@ -166,6 +168,9 @@ try {
     $keycount = Join-Path $appDir 'keycount\keycount.exe'
     $sig = Set-AuthenticodeSignature -FilePath $keycount -Certificate $cert -HashAlgorithm SHA256
     if (-not $sig.SignerCertificate) { throw "签名失败：$keycount" }
+    $trayHelper = Join-Path $appDir 'tray-helper\tray-helper.exe'
+    $sig = Set-AuthenticodeSignature -FilePath $trayHelper -Certificate $cert -HashAlgorithm SHA256
+    if (-not $sig.SignerCertificate) { throw "签名失败：$trayHelper" }
   }
 
   Write-Host '打 NSIS 安装包…'

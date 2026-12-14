@@ -1,0 +1,301 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const { EventEmitter } = require('node:events');
+const { spawn } = require('node:child_process');
+const { createTrayHelper, REQUEST_TIMEOUT_MS, CONTEXT_MENU_TIMEOUT_MS, START_TIMEOUT_MS } = require('./tray-helper.cjs');
+
+function scripted() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-tray-helper-'));
+  const exe = path.join(dir, 'tray-helper.exe');
+  fs.writeFileSync(exe, '');
+  const children = [];
+  const scheduled = [];
+  const spawnMock = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stdout.setEncoding = () => {};
+    child.stdin = {
+      write(chunk) {
+        child.written += chunk;
+        child.emit('stdin', chunk);
+      },
+      end() { child.ended = true; },
+    };
+    child.kill = () => {
+      child.killed = true;
+      if (!child.emittedExit) {
+        child.emittedExit = true;
+        child.emit('exit', 1);
+      }
+    };
+    child.written = '';
+    children.push(child);
+    return child;
+  };
+  const timers = {
+    setTimeout(fn, ms) {
+      const handle = { fn, ms, cleared: false };
+      scheduled.push(handle);
+      return handle;
+    },
+    clearTimeout(handle) { if (handle) handle.cleared = true; },
+  };
+  const helper = createTrayHelper({
+    exe,
+    cacheDir: path.join(dir, 'cache'),
+    spawn: spawnMock,
+    timers,
+  });
+  return { dir, helper, children, scheduled };
+}
+
+async function untilReady(ctx) {
+  const pending = ctx.helper.start();
+  ctx.children.at(-1).stdout.emit('data', '{"type":"ready"}\n');
+  await pending;
+}
+
+async function rejects(promise, pattern) {
+  try {
+    await promise;
+  } catch (error) {
+    assert.match(error.message, pattern);
+    return;
+  }
+  assert.fail('应当失败');
+}
+
+test('行协议按换行拆开，右键菜单不按普通超时掐掉', async () => {
+  const ctx = scripted();
+  const starting = ctx.helper.start();
+  ctx.children[0].stdout.emit('data', '{"type":"rea');
+  ctx.children[0].stdout.emit('data', 'dy"}\n');
+  await starting;
+
+  const menu = ctx.helper.openContextMenu('C:\\游戏\\a.lnk', 12, 34);
+  const list = ctx.helper.listDesktopItems();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(REQUEST_TIMEOUT_MS, 5000);
+  assert.equal(CONTEXT_MENU_TIMEOUT_MS, 120000);
+  assert.ok(ctx.scheduled.some((timer) => timer.ms === 120000 && !timer.cleared));
+  assert.ok(ctx.scheduled.some((timer) => timer.ms === 5000 && !timer.cleared));
+  const requests = ctx.children[0].written.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(requests[0].cmd, 'contextMenu');
+  assert.equal(requests[0].parsePath, 'C:\\游戏\\a.lnk');
+  assert.equal(requests[0].x, 12);
+  assert.equal(requests[1].cmd, 'list');
+  assert.equal(requests[1].cacheDir, path.join(ctx.dir, 'cache'));
+
+  for (const timer of ctx.scheduled) {
+    if (!timer.cleared && timer.ms === 5000) timer.fn();
+  }
+  await rejects(list, /timeout/);
+  let menuSettled = false;
+  menu.then(() => { menuSettled = true; }, () => { menuSettled = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(menuSettled, false, '右键菜单还在等用户点，不能被 5 秒超时掐掉');
+
+  const menuId = requests[0].id;
+  ctx.children[0].stdout.emit('data', `{"id":${menuId},"ok":true,"invo`);
+  ctx.children[0].stdout.emit('data', 'ked":true}\n');
+  assert.deepEqual(await menu, { invoked: true });
+});
+
+test('小助手意外退出会拒绝还在等的请求，重新拉起后还能用；stop 会发 quit', async () => {
+  const ctx = scripted();
+  await untilReady(ctx);
+  const hanging = ctx.helper.launchItem('C:\\a.exe');
+  ctx.children[0].emit('exit', 1);
+  await rejects(hanging, /helper exited/);
+
+  const again = ctx.helper.start();
+  ctx.children[1].stdout.emit('data', '{"type":"ready"}\n');
+  await again;
+  const launch = ctx.helper.launchItem('C:\\b.exe');
+  await new Promise((resolve) => setImmediate(resolve));
+  const sent = JSON.parse(ctx.children[1].written.trim());
+  assert.equal(sent.cmd, 'launch');
+  assert.equal(sent.parsePath, 'C:\\b.exe');
+  ctx.children[1].stdout.emit('data', `${JSON.stringify({ id: sent.id, ok: false, error: 'shell 2' })}\n`);
+  assert.deepEqual(await launch, { ok: false, error: 'shell 2' });
+
+  ctx.children[1].on('stdin', (chunk) => {
+    const msg = JSON.parse(String(chunk).trim());
+    if (msg.cmd !== 'quit') return;
+    setImmediate(() => {
+      ctx.children[1].stdout.emit('data', `${JSON.stringify({ id: msg.id, ok: true })}\n`);
+      ctx.children[1].emit('exit', 0);
+    });
+  });
+  await ctx.helper.stop();
+  assert.match(ctx.children[1].written, /"cmd":"quit"/);
+});
+
+test('小助手迟迟不报就绪，就在 5 秒后关掉', async () => {
+  const ctx = scripted();
+  const starting = ctx.helper.start();
+  assert.equal(START_TIMEOUT_MS, 5000);
+  const timer = ctx.scheduled.find((item) => item.ms === START_TIMEOUT_MS && !item.cleared);
+  assert.ok(timer);
+  timer.fn();
+  await rejects(starting, /timeout/);
+  assert.equal(ctx.children[0].killed, true);
+});
+
+test('小助手源码只走约定的接口，打包清单带上新文件', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'tray-helper', 'TrayHelper.cs'), 'utf8');
+  const code = source.replace(/\/\/.*$/gm, '');
+  assert.match(source, /Size = 272/);
+  assert.match(source, /SHIL_JUMBO = 4/);
+  assert.match(source, /SHIL_EXTRALARGE = 2/);
+  assert.match(source, /IsPaddedTilePlate/);
+  assert.match(source, /-v2\.png/);
+  assert.match(source, /IContextMenu/);
+  assert.match(source, /hidDesktop/);
+  assert.match(code, /ShowWindow\(list, visible \? SW_SHOW : SW_HIDE\)/);
+  assert.match(code, /SEE_MASK_IDLIST = 0x00000004/);
+  assert.match(code, /info\.lpVerb = null/);
+  assert.match(code, /SetWindowPos\(hwnd, HWND_TOP,/);
+  assert.match(code, /SetWindowPos\(hwnd, HWND_BOTTOM,/);
+  assert.match(code, /PostMessage\(menuHwnd, 0, IntPtr\.Zero, IntPtr\.Zero\)/);
+  assert.doesNotMatch(code, /WS_EX_NOACTIVATE/);
+  assert.doesNotMatch(code, /VirtualAllocEx|IShellItemImageFactory|RegSetValue|Microsoft\.Win32\.Registry/);
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  for (const name of ['tray-store.cjs', 'tray-helper.cjs', 'tray-helper/**']) {
+    assert.ok(pkg.build.files.includes(name), name);
+  }
+  assert.ok(pkg.build.extraResources.some((entry) => entry.from === '../assets/art/desktop-tray' && entry.to === 'assets/art/desktop-tray'));
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'art', 'desktop-tray', 'tray-work.png')));
+  const check = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'check.ps1'), 'utf8');
+  assert.match(check, /build-tray-helper\.ps1/);
+  const build = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-desktop.ps1'), 'utf8');
+  assert.match(build, /build-tray-helper\.ps1'\) -Force/);
+  assert.match(build, /tray-helper\\tray-helper\.exe/);
+});
+
+function pngAlphaStats(buf) {
+  assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let colorType = -1;
+  let interlace = 1;
+  const idat = [];
+  while (offset + 12 <= buf.length) {
+    const length = buf.readUInt32BE(offset);
+    const type = buf.toString('ascii', offset + 4, offset + 8);
+    const data = buf.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      colorType = data[9];
+      interlace = data[12];
+    } else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    offset += 12 + length;
+  }
+  assert.equal(colorType, 6, 'PNG 要带透明通道');
+  assert.equal(interlace, 0);
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const bpp = 4;
+  const stride = width * bpp;
+  let cursor = 0;
+  let prev = Buffer.alloc(stride);
+  let transparent = 0;
+  let opaque = 0;
+  const paeth = (left, up, upLeft) => {
+    const estimate = left + up - upLeft;
+    const pa = Math.abs(estimate - left);
+    const pb = Math.abs(estimate - up);
+    const pc = Math.abs(estimate - upLeft);
+    if (pa <= pb && pa <= pc) return left;
+    if (pb <= pc) return up;
+    return upLeft;
+  };
+  for (let y = 0; y < height; y += 1) {
+    const filter = raw[cursor];
+    cursor += 1;
+    const scan = Buffer.alloc(stride);
+    for (let i = 0; i < stride; i += 1) {
+      const value = raw[cursor + i];
+      const left = i >= bpp ? scan[i - bpp] : 0;
+      const up = prev[i];
+      const upLeft = i >= bpp ? prev[i - bpp] : 0;
+      if (filter === 1) scan[i] = (value + left) & 255;
+      else if (filter === 2) scan[i] = (value + up) & 255;
+      else if (filter === 3) scan[i] = (value + Math.floor((left + up) / 2)) & 255;
+      else if (filter === 4) scan[i] = (value + paeth(left, up, upLeft)) & 255;
+      else scan[i] = value;
+    }
+    cursor += stride;
+    for (let x = 0; x < width; x += 1) {
+      if (scan[x * 4 + 3] === 0) transparent += 1;
+      else opaque += 1;
+    }
+    prev = scan;
+  }
+  return { transparent, opaque, width, height };
+}
+
+const helperExe = path.join(__dirname, 'tray-helper', 'tray-helper.exe');
+
+test('实机只读列出桌面图标', {
+  skip: process.platform !== 'win32' || !fs.existsSync(helperExe),
+  timeout: 180000,
+}, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-tray-smoke-'));
+  let stderr = '';
+  let written = '';
+  const helper = createTrayHelper({
+    exe: helperExe,
+    cacheDir: dir,
+    spawn(exe, args, opts) {
+      const child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => { stderr += chunk; });
+      const write = child.stdin.write.bind(child.stdin);
+      child.stdin.write = (chunk, encoding, callback) => {
+        written += chunk;
+        return write(chunk, encoding, callback);
+      };
+      return child;
+    },
+  });
+  try {
+    await helper.start();
+    const items = await helper.listDesktopItems();
+    assert.ok(items.length > 0, `桌面条目应多于 0。\n${stderr}`);
+    assert.equal(typeof items[0].key, 'string');
+    assert.equal(typeof items[0].name, 'string');
+    assert.equal(typeof items[0].parsePath, 'string');
+    let stats = null;
+    for (const item of items) {
+      if (!item.iconPath || !fs.existsSync(item.iconPath)) continue;
+      const one = pngAlphaStats(fs.readFileSync(item.iconPath));
+      if (one.transparent > 0 && one.opaque > 0) {
+        stats = one;
+        break;
+      }
+    }
+    assert.ok(stats, `至少一张图标 PNG 要同时有透明像素和不透明像素。\n${stderr}`);
+    const claude = items.find((entry) => entry.name === 'Claude' && entry.iconPath && fs.existsSync(entry.iconPath));
+    if (claude) {
+      const cStats = pngAlphaStats(fs.readFileSync(claude.iconPath));
+      assert.equal(cStats.width, 48, '带蓝底磁贴板的 Claude 应自动回退到 48px 原生桌面图');
+    }
+    const gimpOrChrome = items.find((entry) => /Google Chrome|WPS Office|Steam/i.test(entry.name) && entry.iconPath && fs.existsSync(entry.iconPath));
+    if (gimpOrChrome) {
+      const hiStats = pngAlphaStats(fs.readFileSync(gimpOrChrome.iconPath));
+      assert.ok(hiStats.width >= 48);
+    }
+  } finally {
+    await helper.stop();
+  }
+  assert.doesNotMatch(written, /setDesktopVisible/);
+  assert.doesNotMatch(written, /contextMenu/);
+  assert.match(written, /"cmd":"quit"/);
+});
