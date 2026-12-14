@@ -15,6 +15,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -50,6 +51,11 @@ static class TrayHelper
     const int WS_EX_LAYERED = 0x00080000;
     const uint LWA_ALPHA = 2;
     const uint SEE_MASK_IDLIST = 0x00000004;
+    const uint FO_DELETE = 0x0003;
+    const ushort FOF_SILENT = 0x0004;
+    const ushort FOF_NOCONFIRMATION = 0x0010;
+    const ushort FOF_ALLOWUNDO = 0x0040;
+    const ushort FOF_NOERRORUI = 0x0400;
 
     static readonly IntPtr HWND_TOP = IntPtr.Zero;
     static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
@@ -66,6 +72,22 @@ static class TrayHelper
 
     [StructLayout(LayoutKind.Sequential)]
     struct POINT { public int x, y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHFILEOPSTRUCT
+    {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public IntPtr pFrom;
+        public IntPtr pTo;
+        public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public IntPtr lpszProgressTitle;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct MSG
@@ -313,6 +335,32 @@ static class TrayHelper
         [PreserveSig] int GetIcon(int index, int flags, out IntPtr icon);
     }
 
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    class CShellLink { }
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellLinkW
+    {
+        [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, int fFlags);
+        [PreserveSig] int GetIDList(out IntPtr ppidl);
+        [PreserveSig] int SetIDList(IntPtr pidl);
+        [PreserveSig] int GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+        [PreserveSig] int SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        [PreserveSig] int GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+        [PreserveSig] int SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        [PreserveSig] int GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+        [PreserveSig] int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        [PreserveSig] int GetHotkey(out short pwHotkey);
+        [PreserveSig] int SetHotkey(short wHotkey);
+        [PreserveSig] int GetShowCmd(out int piShowCmd);
+        [PreserveSig] int SetShowCmd(int iShowCmd);
+        [PreserveSig] int GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+        [PreserveSig] int SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        [PreserveSig] int SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, int dwReserved);
+        [PreserveSig] int Resolve(IntPtr hwnd, int fFlags);
+        [PreserveSig] int SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+    }
+
     delegate bool EnumProc(IntPtr hwnd, IntPtr param);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")]
@@ -329,6 +377,7 @@ static class TrayHelper
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)] static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
     [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
     [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
@@ -369,6 +418,7 @@ static class TrayHelper
     static extern IntPtr SHGetFileInfoPath(string path, uint attrs, ref SHFILEINFO info, uint cb, uint flags);
     [DllImport("shell32.dll")] static extern int SHGetImageList(int list, ref Guid iid, out IImageList ppv);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO info);
+    [DllImport("shell32.dll", EntryPoint = "SHFileOperationW", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
     [DllImport("shlwapi.dll", EntryPoint = "StrRetToBufW", CharSet = CharSet.Unicode)]
     static extern int StrRetToBuf(ref STRRET str, IntPtr pidl, StringBuilder buf, uint chars);
 
@@ -537,12 +587,22 @@ static class TrayHelper
         }
         if (cmd == "attachDesktopLayer")
         {
-            Attach(HwndOf(root, "hwnd"), id);
+            Attach(HwndOf(root, "hwnd"), id, root.Int("x", 0), root.Int("y", 0), root.Int("width", 0), root.Int("height", 0));
             return;
         }
         if (cmd == "detachDesktopLayer")
         {
             Detach(HwndOf(root, "hwnd"), id, true);
+            return;
+        }
+        if (cmd == "recycleItem")
+        {
+            RecycleItem(id, root.Str("parsePath"));
+            return;
+        }
+        if (cmd == "createShortcut")
+        {
+            CreateShortcut(id, root.Str("targetPath"), root.Str("desktopDir"));
             return;
         }
         if (cmd == "launch")
@@ -578,7 +638,7 @@ static class TrayHelper
         ReplyOk(id, "\"found\":" + (found ? "true" : "false") + ",\"visible\":" + (found && visible ? "true" : "false"));
     }
 
-    static void Attach(IntPtr hwnd, int id)
+    static void Attach(IntPtr hwnd, int id, int x, int y, int width, int height)
     {
         if (hwnd == IntPtr.Zero) { ReplyFail(id, "bad hwnd"); return; }
         IntPtr host;
@@ -599,9 +659,24 @@ static class TrayHelper
         {
             state.mode = "setparent";
             state.prevParent = prev;
-            // Progman 里 SHELLDLL_DefView 铺满整屏。HWND_BOTTOM 会把窗口压到它后面，看不见也点不到。
-            // HWND_TOP 只在这个宿主里面浮到最前，仍然低于所有普通应用窗口。
-            SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            // Progman/WorkerW 铺满全部显示器。先按虚拟桌面相对宿主坐标展开宽高，绕开顶层窗单屏尺寸上限；
+            // HWND_TOP 只在这个宿主里面浮到 SHELLDLL_DefView 之上，仍然低于所有普通应用窗口。
+            if (width > 0 && height > 0)
+            {
+                int cx = x;
+                int cy = y;
+                RECT hostRect;
+                if (GetWindowRect(host, out hostRect))
+                {
+                    cx = x - hostRect.Left;
+                    cy = y - hostRect.Top;
+                }
+                SetWindowPos(hwnd, HWND_TOP, cx, cy, width, height, SWP_NOACTIVATE);
+            }
+            else
+            {
+                SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            }
             lock (gate) attached[key] = state;
             ReplyOk(id, "\"mode\":\"setparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
             return;
@@ -682,6 +757,100 @@ static class TrayHelper
         finally
         {
             if (pidl != IntPtr.Zero) ILFree(pidl);
+        }
+    }
+
+    static void RecycleItem(int id, string parsePath)
+    {
+        if (string.IsNullOrEmpty(parsePath) || IsVirtual(parsePath) || !IsDiskPath(parsePath))
+        {
+            ReplyFail(id, "bad path");
+            return;
+        }
+        if (!File.Exists(parsePath) && !Directory.Exists(parsePath))
+        {
+            ReplyFail(id, "missing");
+            return;
+        }
+        IntPtr fromPtr = IntPtr.Zero;
+        try
+        {
+            fromPtr = Marshal.StringToHGlobalUni(parsePath + "\0\0");
+            var op = new SHFILEOPSTRUCT();
+            op.hwnd = menuHwnd;
+            op.wFunc = FO_DELETE;
+            op.pFrom = fromPtr;
+            op.pTo = IntPtr.Zero;
+            op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+            int res = SHFileOperation(ref op);
+            if (res != 0 || op.fAnyOperationsAborted)
+            {
+                ReplyFail(id, "recycle " + res.ToString(CultureInfo.InvariantCulture));
+                return;
+            }
+            ReplyOk(id, null);
+        }
+        finally
+        {
+            if (fromPtr != IntPtr.Zero) Marshal.FreeHGlobal(fromPtr);
+        }
+    }
+
+    static string SanitizeShortcutName(string raw)
+    {
+        string text = raw ?? "";
+        foreach (char c in Path.GetInvalidFileNameChars()) text = text.Replace(c, '_');
+        text = text.Trim().TrimEnd('.');
+        return string.IsNullOrEmpty(text) ? "快捷方式" : text;
+    }
+
+    static void CreateShortcut(int id, string targetPath, string desktopDir)
+    {
+        if (string.IsNullOrEmpty(targetPath) || string.IsNullOrEmpty(desktopDir) || !Directory.Exists(desktopDir))
+        {
+            ReplyFail(id, "bad arg");
+            return;
+        }
+        bool isDir = Directory.Exists(targetPath);
+        if (!isDir && !File.Exists(targetPath))
+        {
+            ReplyFail(id, "missing target");
+            return;
+        }
+        string trimmed = targetPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string baseName;
+        if (trimmed.Length == 2 && trimmed[1] == ':')
+        {
+            baseName = "本地磁盘 (" + trimmed[0] + ")";
+        }
+        else
+        {
+            baseName = isDir ? Path.GetFileName(trimmed) : Path.GetFileNameWithoutExtension(trimmed);
+            if (string.IsNullOrEmpty(baseName)) baseName = Path.GetFileName(trimmed);
+        }
+        baseName = SanitizeShortcutName(baseName);
+        string shortcutPath = Path.Combine(desktopDir, baseName + ".lnk");
+        int n = 2;
+        while (File.Exists(shortcutPath) || Directory.Exists(shortcutPath))
+        {
+            shortcutPath = Path.Combine(desktopDir, baseName + " (" + n.ToString(CultureInfo.InvariantCulture) + ").lnk");
+            n++;
+        }
+        IShellLinkW link = null;
+        try
+        {
+            link = (IShellLinkW)new CShellLink();
+            int hr = link.SetPath(targetPath);
+            if (hr < 0) { ReplyFail(id, "setpath"); return; }
+            string workDir = isDir ? targetPath : Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(workDir)) link.SetWorkingDirectory(workDir);
+            var file = (IPersistFile)link;
+            file.Save(shortcutPath, true);
+            ReplyOk(id, "\"shortcutPath\":" + Js(shortcutPath));
+        }
+        finally
+        {
+            if (link != null) { try { Marshal.ReleaseComObject(link); } catch { } }
         }
     }
 

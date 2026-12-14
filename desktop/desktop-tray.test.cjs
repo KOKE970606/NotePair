@@ -93,13 +93,23 @@ function harness(preset, extra) {
     async stop() { calls.push('stop'); },
     async setDesktopVisible(visible) { calls.push(visible ? 'show' : 'hide'); return { found: true, visible }; },
     async listDesktopItems() { calls.push('list'); return items.map((item) => ({ ...item })); },
-    async attachDesktopLayer() { calls.push('attach'); return { mode: 'setparent' }; },
+    async attachDesktopLayer(_hwnd, bounds) { calls.push(bounds ? `attach:${bounds.x},${bounds.y},${bounds.width}x${bounds.height}` : 'attach'); return { mode: 'setparent' }; },
     async detachDesktopLayer() { calls.push('detach'); return { ok: true }; },
     async launchItem(parsePath) { calls.push(`launch:${parsePath}`); return { ok: true }; },
     async openContextMenu(parsePath, x, y) { calls.push(`menu:${x},${y}`); return { invoked: false }; },
     async resolvePaths(paths) {
       calls.push('resolve');
-      return paths.map((file) => ({ key: 'k3', name: '外来', parsePath: file, isVirtual: false, iconPath: '' }));
+      return paths.map((file, idx) => ({ key: `k_ext_${idx}`, name: path.basename(file, path.extname(file)), parsePath: file, isVirtual: false, iconPath: '' }));
+    },
+    async createShortcut(targetPath, desktopDir) {
+      calls.push(`shortcut:${targetPath}->${desktopDir}`);
+      const name = path.basename(targetPath, path.extname(targetPath)) || path.basename(targetPath);
+      const shortcutPath = path.join(desktopDir, `${name}.lnk`);
+      return { ok: true, shortcutPath };
+    },
+    async recycleItem(parsePath) {
+      calls.push(`recycle:${parsePath}`);
+      return { ok: true };
     },
   };
   const ipc = fakeIpc();
@@ -148,7 +158,7 @@ test('已有盒子只开一扇全屏透明桌面舞台窗，默认不抢焦点�
   assert.deepEqual(started, { active: true });
   assert.equal(h.calls.filter((call) => call === 'hide').length, 1);
   assert.equal(h.windows.created.length, 1);
-  assert.equal(h.calls.filter((call) => call === 'attach').length, 1);
+  assert.equal(h.calls.filter((call) => call === 'attach' || call.startsWith('attach:')).length, 1);
   const stage = h.windows.created[0];
   assert.ok(stage.loaded.file.endsWith('tray-stage.html'));
   assert.equal(stage.options.transparent, true);
@@ -191,15 +201,75 @@ test('跨盒移动、盒内调序、放回桌面并记忆本次散落位置', as
   assert.equal(h.calls.filter((c) => c === 'list').length, listCallsBefore, '拖入拖出直接内存更新，不重扫 COM');
 });
 
-test('外部文件拖进盒子会先解析再放进去', async () => {
-  const h = harness([{ box: { x: 10, y: 10, title: '甲盒' } }]);
+test('外部文件夹或网页拖进盒子会先在桌面建快捷方式再放进去，已在桌面不重复创建', async () => {
+  const desk = tempDir();
+  const h = harness([{ box: { x: 10, y: 10, title: '甲盒' } }], { watchDesktop: [desk] });
+  try {
+    await h.tray.start();
+    const stage = h.windows.created[0];
+    const onDesktop = path.join(desk, '已在桌面.lnk');
+    const saved = await h.ipc.handleMap.get('tray:drop-external')(ev(stage), {
+      boxId: h.ids[0],
+      paths: ['D:\\MusicGame', onDesktop],
+      urls: ['https://example.com/tool'],
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.added, 3);
+    assert.equal(h.calls.some((c) => c === `shortcut:D:\\MusicGame->${desk}`), true, '非桌面目录文件夹应创建桌面 .lnk');
+    assert.equal(h.calls.some((c) => c.startsWith(`shortcut:${onDesktop}`)), false, '已经在桌面的不重复建 .lnk');
+    assert.equal(saved.state.boxes[0].items[0].parsePath, path.join(desk, 'MusicGame.lnk'));
+    assert.equal(saved.state.boxes[0].items[1].parsePath, onDesktop);
+    assert.ok(saved.state.boxes[0].items[2].parsePath.endsWith('.url'));
+    assert.equal(fs.existsSync(saved.state.boxes[0].items[2].parsePath), true);
+    assert.equal(h.calls.includes('resolve'), true);
+  } finally {
+    await h.tray.stop();
+  }
+});
+
+test('Delete 删除只走回收站并只限桌面目录，绝不碰原文件或虚拟项', async () => {
+  const desk = tempDir();
+  const shortcut = path.join(desk, 'MusicGame.lnk');
+  fs.writeFileSync(shortcut, '');
+  const h = harness([
+    { box: { x: 10, y: 10, title: '甲盒' }, items: [{ key: 'k_lnk', parsePath: shortcut, name: 'MusicGame', isVirtual: false }] },
+  ], { watchDesktop: [desk] });
+  try {
+    await h.tray.start();
+    const stage = h.windows.created[0];
+    const del = h.ipc.handleMap.get('tray:delete-item');
+
+    assert.equal((await del(ev(stage), { parsePath: 'D:\\MusicGame\\important.txt', key: 'x' })).reason, 'not-desktop');
+    assert.equal((await del(ev(stage), { parsePath: '::{645FF040-5081-101B-9F08-00AA002F954E}', key: 'k_bin' })).reason, 'virtual');
+    assert.equal(h.calls.some((c) => c.startsWith('recycle:')), false);
+
+    const ok = await del(ev(stage), { parsePath: shortcut, key: 'k_lnk', boxId: h.ids[0] });
+    assert.equal(ok.ok, true);
+    assert.equal(h.calls.includes(`recycle:${shortcut}`), true);
+    assert.equal(h.store.getBox(h.ids[0]).items.length, 0);
+  } finally {
+    await h.tray.stop();
+  }
+});
+
+test('双屏开启大窗标志、传入双屏物理边界并附带多屏工作区', async () => {
+  const h = harness([{ box: { x: 2000, y: 20, title: '副屏盒' } }], {
+    screen: {
+      screenToDipPoint: (pt) => pt,
+      dipToScreenPoint: (pt) => pt,
+      getAllDisplays: () => [
+        { workArea: { x: 0, y: 0, width: 1920, height: 1040 } },
+        { workArea: { x: 1920, y: 0, width: 1920, height: 1040 } },
+      ],
+    },
+    desktopArea: () => ({ x: 0, y: 0, width: 3840, height: 1040 }),
+  });
   await h.tray.start();
   const stage = h.windows.created[0];
-  const saved = await h.ipc.handleMap.get('tray:drop-external')(ev(stage), { boxId: h.ids[0], paths: ['C:\\Users\\a\\笔记.txt'], urls: [] });
-  assert.equal(saved.ok, true);
-  assert.equal(saved.added, 1);
-  assert.equal(saved.state.boxes[0].items[0].parsePath, 'C:\\Users\\a\\笔记.txt');
-  assert.equal(h.calls.includes('resolve'), true);
+  assert.equal(stage.options.enableLargerThanScreen, true);
+  assert.equal(h.calls.includes('attach:0,0,3840x1040'), true);
+  const pushed = stage.sent.find((r) => r.channel === 'tray:state');
+  assert.equal(pushed.payload.workAreas.length, 2);
 });
 
 test('解除到最后一个盒子才恢复原生桌面并关闭舞台窗', async () => {
@@ -648,6 +718,9 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
     boxes: [{ id: 'b1', title: '办公盒子', icon: 'work', color: 'butter', x: 50, y: 50, cols: 3, rows: 2, items: [dragItem('k0', '原有')] }],
     loose: [desktopItem('k1', '记事本', 420, 120), desktopItem('k2', '回收站', 420, 240)],
   };
+  const launchCalls = [];
+  const deleteCalls = [];
+  const focusCalls = [];
   const winObj = {
     trayBoxPhysics: physics,
     trayStageApi: {
@@ -670,11 +743,20 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
         curState = { ...curState, boxes: curState.boxes.filter((b) => b.id !== id) };
         return { ok: true, state: curState };
       },
-      launchItem: () => Promise.resolve({ ok: true }),
+      launchItem: (parsePath) => { launchCalls.push(parsePath); return Promise.resolve({ ok: true }); },
       contextMenu: () => Promise.resolve({ ok: true }),
+      deleteItem: async (parsePath, key, boxId) => {
+        deleteCalls.push({ parsePath, key, boxId });
+        curState = {
+          ...curState,
+          boxes: curState.boxes.map((b) => (b.id === boxId ? { ...b, items: b.items.filter((i) => i.key !== key) } : b)),
+          loose: curState.loose.filter((i) => i.key !== key),
+        };
+        return { ok: true, state: curState };
+      },
       dropExternal: () => Promise.resolve({ ok: true }),
       setMousePass() {},
-      focusWindow() {},
+      focusWindow: (f) => focusCalls.push(f),
       filePath: () => '',
       onState: (fn) => { onStateCb = fn; },
       onBlur() {},
@@ -695,6 +777,7 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
     },
   };
   const docObj = {
+    activeElement: null,
     getElementById: (id) => ({ stage: stageEl, deskIcons, boxesLayer }[id] || null),
     createElement: (tag) => makeStageEl(tag),
     elementFromPoint: () => null,
@@ -767,6 +850,51 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   for (const fn of [...(winListeners.get('pointermove') || [])]) fn({ pointerId: 9, clientX: 80, clientY: 180 });
   assert.ok(rafCalls > dragBase, '拖动图标应重新唤醒物理循环');
   for (const fn of [...(winListeners.get('pointercancel') || [])]) fn({ pointerId: 9, clientX: 80, clientY: 180 });
+
+  // 点击盒顶未移动时不捕获指针，确保双击大图标与盒名稳稳唤出美化面板
+  const topBar = stageEl.querySelector('.box-top-bar');
+  let capturedOnClick = 0;
+  topBar.setPointerCapture = () => { capturedOnClick += 1; };
+  topBar.emit('pointerdown', { button: 0, pointerId: 11, clientX: 80, clientY: 65, target: stageEl.querySelector('.box-crest'), stopPropagation() {} });
+  for (const fn of [...(winListeners.get('pointerup') || [])]) fn({ pointerId: 11, clientX: 80, clientY: 65 });
+  assert.equal(capturedOnClick, 0, '未拖出阈值前不抢 setPointerCapture，免得吞掉 dblclick');
+
+  const crestEl = stageEl.querySelector('.box-crest');
+  crestEl.emit('dblclick', { stopPropagation() {} });
+  const panel = stageEl.querySelector('.customize-panel');
+  assert.ok(panel, '双击大图标与盒名应唤出修改弹窗');
+  const roseDot = panel.querySelectorAll('.color-dot').find((d) => d.dataset.c === 'rose');
+  assert.ok(roseDot, '面板应包含第二排活泼粉红颜色豆');
+  const darkDot = panel.querySelectorAll('.color-dot').find((d) => d.dataset.c === 'obsidian');
+  assert.ok(darkDot, '面板应包含第二排极客曜黑颜色豆');
+  darkDot.emit('click', {});
+  assert.equal(stageEl.querySelector('.glass-box').dataset.tone, 'dark');
+  for (const fn of [...(winListeners.get('keydown') || [])]) fn({ key: 'Escape' });
+
+  // 盒内图标：单击仅选中不启动，双击启动；选中后按 Delete 走 deleteItem 并播啵开特效
+  const boxCell = stageEl.querySelectorAll('.phys-item').find((n) => n.dataset.key === 'k1');
+  boxCell.emit('pointerdown', { button: 0, pointerId: 12, clientX: 180, clientY: 160, stopPropagation() {} });
+  for (const fn of [...(winListeners.get('pointerup') || [])]) fn({ pointerId: 12, clientX: 180, clientY: 160 });
+  assert.equal(launchCalls.length, 0, '盒内单击只选中不直接启动');
+  assert.equal(boxCell.classList.contains('is-selected'), true);
+  assert.equal(focusCalls.at(-1), true);
+  const fxClasses = [];
+  const rawAppend = stageEl.appendChild;
+  stageEl.appendChild = (node) => {
+    if (node && node.className) fxClasses.push(node.className);
+    return rawAppend(node);
+  };
+  for (const fn of [...(winListeners.get('keydown') || [])]) fn({ key: 'Delete' });
+  await new Promise((r) => setImmediate(r));
+  stageEl.appendChild = rawAppend;
+  assert.equal(deleteCalls.length, 1);
+  assert.equal(deleteCalls[0].key, 'k1');
+  assert.ok(fxClasses.some((cls) => cls.includes('pop-ring')), '删除后应播放啵环特效');
+  assert.ok(fxClasses.filter((cls) => cls.includes('drop-spark')).length >= 4, '删除后应播放星芒特效');
+
+  const k0Cell = stageEl.querySelectorAll('.phys-item').find((n) => n.dataset.key === 'k0');
+  k0Cell.emit('dblclick', { preventDefault() {}, stopPropagation() {} });
+  assert.equal(launchCalls.length, 1, '盒内双击才启动');
 
   // 解除盒子时不产生任何 .fly-back 乱飞图标
   const tearBtn = stageEl.querySelector('.js-tear');

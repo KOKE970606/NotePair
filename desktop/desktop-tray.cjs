@@ -73,6 +73,24 @@ function createDesktopTray(opts) {
     return { x: Math.round(x), y: Math.round(y) };
   }
 
+  function physicalDesktopBounds() {
+    const rect = desktopRect();
+    const tl = toScreenPoint(rect.x, rect.y);
+    const br = toScreenPoint(rect.x + rect.width, rect.y + rect.height);
+    return {
+      x: tl.x,
+      y: tl.y,
+      width: Math.max(1, br.x - tl.x),
+      height: Math.max(1, br.y - tl.y),
+    };
+  }
+
+  function allWorkAreas() {
+    const displays = opts.screen && typeof opts.screen.getAllDisplays === 'function' ? opts.screen.getAllDisplays() : [];
+    if (displays.length) return displays.map((d) => d.workArea).filter(Boolean);
+    return [areaRect()];
+  }
+
   function artBase() {
     if (!assetsDir) return '';
     return pathToFileURL(assetsDir).href;
@@ -138,6 +156,7 @@ function createDesktopTray(opts) {
       loose,
       origin: { x: rect.x, y: rect.y },
       workArea: areaRect(),
+      workAreas: allWorkAreas(),
       artBaseUrl: artBase(),
       spawn: lastSpawn,
     };
@@ -185,6 +204,7 @@ function createDesktopTray(opts) {
       resizable: false,
       movable: false,
       focusable: false,
+      enableLargerThanScreen: true,
       show: false,
       title: '手账熊 · 桌面收纳盒',
       webPreferences: prefs('tray-stage-preload.cjs'),
@@ -207,7 +227,7 @@ function createDesktopTray(opts) {
       await refreshLoose();
       if (!stageWin || stageWin.isDestroyed()) {
         stageWin = openStage();
-        await trayHelper.attachDesktopLayer(stageWin.getNativeWindowHandle());
+        await trayHelper.attachDesktopLayer(stageWin.getNativeWindowHandle(), physicalDesktopBounds());
         sendStageState();
       }
       await trayHelper.setDesktopVisible(false);
@@ -265,6 +285,10 @@ function createDesktopTray(opts) {
     return result;
   }
 
+  function normalizeDir(dir) {
+    return path.resolve(String(dir || '')).replace(/[\\/]+$/, '').toLowerCase();
+  }
+
   function desktopWatchList() {
     if (Object.prototype.hasOwnProperty.call(opts, 'watchDesktop')) {
       return Array.isArray(opts.watchDesktop) ? opts.watchDesktop.filter((dir) => typeof dir === 'string' && dir) : [];
@@ -274,9 +298,43 @@ function createDesktopTray(opts) {
       try { found.push(opts.app.getPath('desktop')); } catch (error) { /* 拿不到系统桌面目录就跳过 */ }
     }
     try { found.push(path.join(os.homedir(), 'Desktop')); } catch (error) { /* 静默 */ }
+    const pub = process.env.PUBLIC ? path.join(process.env.PUBLIC, 'Desktop') : '';
+    if (pub && fs.existsSync(pub)) found.push(pub);
     const uniq = [];
-    for (const dir of found) if (dir && !uniq.includes(dir)) uniq.push(dir);
+    for (const dir of found) if (dir && !uniq.some((u) => normalizeDir(u) === normalizeDir(dir))) uniq.push(dir);
     return uniq;
+  }
+
+  function primaryDesktopDir() {
+    const list = desktopWatchList();
+    for (const dir of list) {
+      if (dir && fs.existsSync(dir)) return dir;
+    }
+    return list[0] || '';
+  }
+
+  function isInDesktopDir(filePath) {
+    if (typeof filePath !== 'string' || !filePath) return false;
+    const parent = normalizeDir(path.dirname(filePath));
+    return desktopWatchList().some((dir) => normalizeDir(dir) === parent);
+  }
+
+  function createUrlShortcut(url, desktopDir) {
+    if (!desktopDir || !fs.existsSync(desktopDir)) return '';
+    let host = '网页快捷方式';
+    try {
+      const parsed = new URL(url);
+      host = parsed.hostname.replace(/^www\./i, '') || '网页快捷方式';
+    } catch {}
+    const base = host.replace(/[<>:"/\\|?*]/g, '_').trim() || '网页快捷方式';
+    let target = path.join(desktopDir, `${base}.url`);
+    let n = 2;
+    while (fs.existsSync(target)) {
+      target = path.join(desktopDir, `${base} (${n}).url`);
+      n += 1;
+    }
+    fs.writeFileSync(target, `[InternetShortcut]\r\nURL=${url}\r\n`, 'utf8');
+    return target;
   }
 
   function scheduleDesktopRefresh() {
@@ -297,6 +355,9 @@ function createDesktopTray(opts) {
       if (!stageWin || stageWin.isDestroyed()) return;
       const rect = desktopRect();
       stageWin.setBounds(rect);
+      if (typeof trayHelper.attachDesktopLayer === 'function') {
+        void trayHelper.attachDesktopLayer(stageWin.getNativeWindowHandle(), physicalDesktopBounds()).catch(() => {});
+      }
       sendStageState();
     }, 400);
   }
@@ -398,7 +459,8 @@ function createDesktopTray(opts) {
         return { ok: true };
       }
       spawnSeq += 1;
-      const pickColor = physics.COLORS[spawnSeq % physics.COLORS.length];
+      const warmColors = physics.COLORS.slice(0, 5);
+      const pickColor = warmColors[spawnSeq % warmColors.length];
       const pickIcon = physics.THEME_ICONS[spawnSeq % physics.THEME_ICONS.length];
       drawerPull = { kind: 'tray-box', icon: pickIcon.id, color: pickColor.id };
       fxLayer?.trayPullStart({
@@ -511,16 +573,57 @@ function createDesktopTray(opts) {
         return { ok: false, reason: error.message };
       }
     });
+    ipcMain.handle('tray:delete-item', async (event, payload) => {
+      if (!isStage(event) || !payload || typeof payload.parsePath !== 'string' || !payload.parsePath) return { ok: false, reason: 'window' };
+      const parsePath = payload.parsePath;
+      if (parsePath.startsWith('::') || parsePath.includes('::{')) return { ok: false, reason: 'virtual' };
+      // 严禁碰桌面目录以外的任何原文件/原文件夹：只删桌面里的图标或新建的 .lnk / .url。
+      if (!isInDesktopDir(parsePath)) return { ok: false, reason: 'not-desktop' };
+      if (typeof trayHelper.recycleItem !== 'function') return { ok: false, reason: 'unsupported' };
+      const recycled = await trayHelper.recycleItem(parsePath);
+      if (!recycled || !recycled.ok) return { ok: false, reason: (recycled && recycled.error) || 'recycle' };
+      const key = typeof payload.key === 'string' ? payload.key : '';
+      if (key) {
+        if (typeof payload.boxId === 'string' && payload.boxId) {
+          trayStore.removeItem(payload.boxId, key);
+        } else {
+          for (const box of trayStore.listBoxes()) {
+            if (box.items.some((entry) => entry.key === key)) trayStore.removeItem(box.id, key);
+          }
+        }
+        positions.delete(key);
+      }
+      await refreshLoose();
+      return { ok: true, state: stagePayload() };
+    });
     ipcMain.handle('tray:drop-external', async (event, payload) => {
       if (!isStage(event) || !payload || typeof payload.boxId !== 'string') return { ok: false, reason: 'window' };
       if (!trayStore.getBox(payload.boxId)) return { ok: false, reason: 'missing' };
-      const paths = [];
-      for (const list of [payload.paths, payload.urls]) {
-        if (!Array.isArray(list)) continue;
-        for (const value of list) if (typeof value === 'string' && value) paths.push(value);
+      const rawPaths = Array.isArray(payload.paths) ? payload.paths.filter((v) => typeof v === 'string' && v) : [];
+      const rawUrls = Array.isArray(payload.urls) ? payload.urls.filter((v) => typeof v === 'string' && /^https?:\/\//i.test(v)) : [];
+      if (!rawPaths.length && !rawUrls.length) return { ok: false, reason: 'empty' };
+      const desktopDir = primaryDesktopDir();
+      const targets = [];
+      for (const filePath of rawPaths) {
+        if (isInDesktopDir(filePath)) {
+          targets.push(filePath);
+          continue;
+        }
+        if (desktopDir && typeof trayHelper.createShortcut === 'function') {
+          const created = await trayHelper.createShortcut(filePath, desktopDir);
+          if (created && created.ok && created.shortcutPath) {
+            targets.push(created.shortcutPath);
+          }
+        }
       }
-      if (!paths.length) return { ok: false, reason: 'empty' };
-      const resolved = await trayHelper.resolvePaths(paths);
+      for (const url of rawUrls) {
+        try {
+          const createdUrl = createUrlShortcut(url, desktopDir);
+          if (createdUrl) targets.push(createdUrl);
+        } catch (error) { /* 创建网页快捷方式失败时跳过 */ }
+      }
+      if (!targets.length) return { ok: false, reason: 'shortcut' };
+      const resolved = await trayHelper.resolvePaths(targets);
       let added = 0;
       for (const item of resolved) {
         remember(item);

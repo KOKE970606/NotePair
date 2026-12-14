@@ -7,7 +7,10 @@ const { execFileSync } = require('node:child_process');
 const { writeTextSync } = require('./atomic-file.cjs');
 
 /** 跟样子稿里的玻璃色、主题大图同一套名字。 */
-const TRAY_COLORS = ['butter', 'mint', 'sky', 'apricot', 'lilac'];
+const TRAY_COLORS = [
+  'butter', 'mint', 'sky', 'apricot', 'lilac',
+  'obsidian', 'midnight', 'rose', 'crimson', 'frost',
+];
 const TRAY_ICONS = ['game', 'work', 'draw', 'web', 'code', 'music', 'galaxy', 'ai', 'blackhole'];
 const TRAY_ICON_NAMES = {
   game: '游戏',

@@ -64,6 +64,9 @@ test('同名可以并存；不认识的颜色和图标落到白名单；盒子�
   assert.equal(fallback.box.title, '办公盒子');
   assert.ok(TRAY_ICONS.includes(fallback.box.icon));
   assert.ok(TRAY_COLORS.includes(fallback.box.color));
+  assert.equal(store.createBox({ title: '极客盒', icon: 'code', color: 'obsidian' }).box.color, 'obsidian');
+  assert.equal(store.createBox({ title: '极简盒', icon: 'work', color: 'frost' }).box.color, 'frost');
+  assert.equal(TRAY_COLORS.length, 10);
   assert.equal(store.updateBox(fallback.box.id, { title: '这是一个超过十字的标题' }).reason, 'title');
   assert.equal(store.getBox(fallback.box.id).title, '办公盒子');
 

@@ -2,7 +2,7 @@
 (() => {
   const api = window.trayStageApi;
   const physics = window.trayBoxPhysics;
-  const { GLASS, COLORS, THEME_ICONS, FX, MARKS, glassSize, artHref, slotCoords, snapSize, pickPanelSide, createCrest, createItem, stepWorld, swipeAt, crestWave, injectImpulse } = physics;
+  const { GLASS, COLORS, THEME_ICONS, FX, MARKS, colorTone, glassSize, artHref, slotCoords, snapSize, pickPanelSide, createCrest, createItem, stepWorld, swipeAt, crestWave, injectImpulse } = physics;
 
   const calmQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   const stage = document.getElementById('stage');
@@ -11,6 +11,7 @@
 
   let origin = { x: 0, y: 0 };
   let workArea = { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
+  let workAreas = [];
   let artBase = '';
   let boxes = [];
   let looseItems = [];
@@ -24,6 +25,7 @@
 
   let dragPreview = null;
   let editingBoxId = null;
+  let selectedItem = null;
   let armedTearBoxId = null;
   let armedTimer = 0;
   let activeDrag = false;
@@ -74,6 +76,48 @@
     stage.querySelectorAll('.glass-box.is-armed-tear').forEach((n) => n.classList.remove('is-armed-tear'));
   }
 
+  function clearSelection(releaseFocus = true) {
+    if (!selectedItem) {
+      stage.querySelectorAll('.desk-icon.is-selected, .phys-item.is-selected').forEach((n) => n.classList.remove('is-selected'));
+      return;
+    }
+    selectedItem = null;
+    stage.querySelectorAll('.desk-icon.is-selected, .phys-item.is-selected').forEach((n) => n.classList.remove('is-selected'));
+    if (releaseFocus && !editingBoxId) api.focusWindow(false);
+  }
+
+  function selectItem(item, boxId, el) {
+    stage.querySelectorAll('.desk-icon.is-selected, .phys-item.is-selected').forEach((n) => n.classList.remove('is-selected'));
+    el.classList.add('is-selected');
+    selectedItem = {
+      key: item.key,
+      parsePath: item.parsePath,
+      boxId: boxId || null,
+      isVirtual: item.isVirtual === true,
+    };
+    api.focusWindow(true);
+  }
+
+  function workAreaFor(box) {
+    if (!workAreas.length || !box) return workArea;
+    const size = glassSize(box);
+    const cx = box.x + size.width / 2;
+    const cy = box.y + size.height / 2;
+    let best = workAreas[0];
+    let bestDist = Infinity;
+    for (const wa of workAreas) {
+      if (cx >= wa.x && cx <= wa.x + wa.width && cy >= wa.y && cy <= wa.y + wa.height) return wa;
+      const clampX = Math.max(wa.x, Math.min(wa.x + wa.width, cx));
+      const clampY = Math.max(wa.y, Math.min(wa.y + wa.height, cy));
+      const d = Math.hypot(cx - clampX, cy - clampY);
+      if (d < bestDist) {
+        bestDist = d;
+        best = wa;
+      }
+    }
+    return best;
+  }
+
   function closePopups(animatePanel = false) {
     let hadPanel = false;
     stage.querySelectorAll('.customize-panel:not(.is-closing)').forEach((p) => {
@@ -86,7 +130,7 @@
       }
     });
     stage.querySelectorAll('.glass-box.is-editing').forEach((b) => b.classList.remove('is-editing'));
-    if (editingBoxId || hadPanel) api.focusWindow(false);
+    if ((editingBoxId || hadPanel) && !selectedItem) api.focusWindow(false);
     editingBoxId = null;
     clearArmedTear();
   }
@@ -111,6 +155,7 @@
     editingBoxId: () => editingBoxId,
     setEditingBoxId: (id) => { editingBoxId = id; },
     workArea: () => workArea,
+    workAreaFor,
     origin: () => origin,
     wakePhysics: () => wakePhysics(),
   });
@@ -225,6 +270,19 @@
     }
 
     bindItemDrag(cell, it.key);
+    cell.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const cur = findBoxItem(cell.dataset.boxId, it.key);
+      if (!cur) return;
+      const r = cell.getBoundingClientRect();
+      spawnPopRing(r.left + r.width / 2, r.top + r.height / 2);
+      const p = physMap.get(cur.key);
+      if (p && !calmQuery.matches) { p.sx = 1.18; p.sy = 0.84; p.vy = -2.4; wakePhysics(); }
+      cell.classList.add('is-pressed');
+      window.setTimeout(() => cell.classList.remove('is-pressed'), 300);
+      api.launchItem(cur.parsePath);
+    });
     cell.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -241,6 +299,7 @@
     el.className = 'glass-box';
     el.dataset.boxId = box.id;
     el.dataset.color = box.color;
+    el.dataset.tone = colorTone(box.color);
     el.style.left = `${box.x - origin.x}px`;
     el.style.top = `${box.y - origin.y}px`;
     el.style.width = `${size.width}px`;
@@ -251,7 +310,7 @@
     const topBar = document.createElement('div');
     topBar.className = 'box-top-bar';
     topBar.innerHTML = `
-      <div class="box-crest">
+      <div class="box-crest" title="双击修改名称、颜色与主题图标">
         <span class="box-big-ico">${bigIconImg(box.icon)}</span>
         <span class="box-title-wrap"></span>
       </div>
@@ -281,9 +340,21 @@
     bindBoxResize(resizeHandle, el, box.id);
     bindExternalDrop(el, box.id);
 
+    const crestEl = topBar.querySelector('.box-crest');
+    if (crestEl) {
+      crestEl.addEventListener('dblclick', (e) => {
+        if (e.target && e.target.closest && e.target.closest('button')) return;
+        e.stopPropagation();
+        clearArmedTear();
+        clearSelection(false);
+        const latest = findBox(box.id);
+        if (latest) openCustomizePanel(latest, el, { focusInput: true });
+      });
+    }
     topBar.querySelector('.js-edit').addEventListener('click', (e) => {
       e.stopPropagation();
       clearArmedTear();
+      clearSelection(false);
       const latest = findBox(box.id);
       if (latest) openCustomizePanel(latest, el);
     });
@@ -368,6 +439,7 @@
         boxesLayer.appendChild(rec.el);
       } else {
         rec.el.dataset.color = box.color;
+        rec.el.dataset.tone = colorTone(box.color);
         const bp = boxPhysMap.get(box.id);
         if (!bp || !bp.dragging) {
           rec.el.style.left = `${box.x - origin.x}px`;
@@ -593,16 +665,17 @@
       const startY = e.clientY;
       const origRect = el.getBoundingClientRect();
       let moved = false;
+      let captured = false;
       let ghost = null;
       activeDrag = true;
       setPass(false);
-      try { el.setPointerCapture(pointerId); } catch {}
 
       const onMove = (ev) => {
         if (ev.pointerId !== pointerId) return;
         if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
         if (!moved) {
           moved = true;
+          try { el.setPointerCapture(pointerId); captured = true; } catch {}
           ghost = document.createElement('div');
           ghost.className = 'drag-ghost';
           if (item.iconUrl) {
@@ -639,7 +712,7 @@
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onCancel);
-        try { el.releasePointerCapture(pointerId); } catch {}
+        if (captured) { try { el.releasePointerCapture(pointerId); } catch {} }
         activeDrag = false;
         if (ghost) ghost.remove();
         domBoxMap.forEach((bEl) => bEl.classList.remove('is-drop-target', 'is-pull-hint'));
@@ -647,17 +720,7 @@
 
         if (!moved) {
           el.style.opacity = '';
-          if (!cancelled && sourceBoxId) {
-            spawnPopRing(origRect.left + origRect.width / 2, origRect.top + origRect.height / 2);
-            const p = physMap.get(item.key);
-            if (p && !calmQuery.matches) { p.sx = 1.18; p.sy = 0.84; p.vy = -2.4; wakePhysics(); }
-            el.classList.add('is-pressed');
-            window.setTimeout(() => el.classList.remove('is-pressed'), 300);
-            api.launchItem(item.parsePath);
-          } else if (!cancelled && !sourceBoxId) {
-            stage.querySelectorAll('.desk-icon.is-selected').forEach((n) => n.classList.remove('is-selected'));
-            el.classList.add('is-selected');
-          }
+          if (!cancelled) selectItem(item, sourceBoxId, el);
           updatePassAt(ev.clientX, ev.clientY);
           return;
         }
@@ -736,9 +799,10 @@
       boxEl.classList.add('is-resizing');
       try { handle.setPointerCapture(pointerId); } catch {}
 
+      const curArea = workAreaFor(box);
       const limits = {
-        maxCols: Math.max(2, Math.floor((workArea.x + workArea.width - box.x - 16 - GLASS.padX * 2) / GLASS.cellW)),
-        maxRows: Math.max(2, Math.floor((workArea.y + workArea.height - box.y - 48 - GLASS.topBar - GLASS.padBot) / GLASS.cellH)),
+        maxCols: Math.max(2, Math.floor((curArea.x + curArea.width - box.x - 16 - GLASS.padX * 2) / GLASS.cellW)),
+        maxRows: Math.max(2, Math.floor((curArea.y + curArea.height - box.y - 48 - GLASS.topBar - GLASS.padBot) / GLASS.cellH)),
       };
 
       const onMove = (ev) => {
@@ -800,21 +864,27 @@
       const startY = e.clientY;
       const origX = box.x;
       const origY = box.y;
+      let moved = false;
+      let captured = false;
       let prevX = origX;
       let prevY = origY;
       let prevVx = 0;
       let prevVy = 0;
       const bp = boxPhysMap.get(box.id);
       const size = glassSize(box);
-      bp.dragging = true;
       activeDrag = true;
       setPass(false);
-      boxEl.classList.remove(...GLASS_ANIMS);
-      boxEl.classList.add('is-grabbed');
-      try { handle.setPointerCapture(pointerId); } catch {}
 
       const onMove = (ev) => {
         if (ev.pointerId !== pointerId) return;
+        if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+        if (!moved) {
+          moved = true;
+          try { handle.setPointerCapture(pointerId); captured = true; } catch {}
+          bp.dragging = true;
+          boxEl.classList.remove(...GLASS_ANIMS);
+          boxEl.classList.add('is-grabbed');
+        }
         const nx = Math.max(origin.x + 8, Math.min(origin.x + stage.clientWidth - size.width - 8, origX + (ev.clientX - startX)));
         const ny = Math.max(origin.y + 24, Math.min(origin.y + stage.clientHeight - size.height - 16, origY + (ev.clientY - startY)));
         const vx = nx - prevX;
@@ -844,18 +914,59 @@
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onEnd);
         window.removeEventListener('pointercancel', onEnd);
-        try { handle.releasePointerCapture(pointerId); } catch {}
+        if (captured) { try { handle.releasePointerCapture(pointerId); } catch {} }
         bp.dragging = false;
         activeDrag = false;
         boxEl.classList.remove('is-grabbed');
-        playBoxAnim(boxEl, 'is-drop-bounce');
-        void api.updateBox(box.id, { x: Math.round(box.x), y: Math.round(box.y) });
+        if (moved) {
+          playBoxAnim(boxEl, 'is-drop-bounce');
+          void api.updateBox(box.id, { x: Math.round(box.x), y: Math.round(box.y) });
+        }
         updatePassAt(ev.clientX, ev.clientY);
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onEnd);
       window.addEventListener('pointercancel', onEnd);
     });
+  }
+
+  function extractDroppedTargets(dt) {
+    const paths = [];
+    const urls = [];
+    const pushPath = (p) => { if (p && !paths.includes(p)) paths.push(p); };
+    const pushUrl = (u) => { if (u && !urls.includes(u)) urls.push(u); };
+    if (dt && dt.files) {
+      for (const file of dt.files) {
+        const found = api.filePath(file);
+        if (found) pushPath(found);
+      }
+    }
+    const consumeLine = (raw) => {
+      const s = (raw || '').trim();
+      if (!s || s[0] === '#') return;
+      if (/^file:\/\//i.test(s)) {
+        try {
+          const parsed = new URL(s);
+          let pathname = decodeURIComponent(parsed.pathname || '');
+          if (/^\/[a-zA-Z]:/.test(pathname)) pathname = pathname.slice(1);
+          if (parsed.host) pathname = `\\\\${parsed.host}${pathname}`;
+          pathname = pathname.replace(/\//g, '\\');
+          if (pathname) pushPath(pathname);
+        } catch {}
+        return;
+      }
+      if (/^https?:\/\//i.test(s)) pushUrl(s);
+      else if (/^(?:[a-zA-Z]:[\\/]|\\\\)/.test(s)) pushPath(s);
+    };
+    if (dt && typeof dt.getData === 'function') {
+      const uri = dt.getData('text/uri-list');
+      if (uri) uri.split(/\r?\n/).forEach(consumeLine);
+      if (!paths.length && !urls.length) {
+        const plain = dt.getData('text/plain');
+        if (plain) plain.split(/\r?\n/).forEach(consumeLine);
+      }
+    }
+    return { paths, urls };
   }
 
   function bindExternalDrop(boxEl, boxId) {
@@ -869,15 +980,7 @@
       boxEl.classList.remove('is-drop-target');
       const box = findBox(boxId);
       if (!box) return;
-      const paths = [];
-      if (e.dataTransfer && e.dataTransfer.files) {
-        for (const file of e.dataTransfer.files) {
-          const found = api.filePath(file);
-          if (found) paths.push(found);
-        }
-      }
-      const uri = e.dataTransfer ? e.dataTransfer.getData('text/uri-list') : '';
-      const urls = uri ? uri.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && s[0] !== '#') : [];
+      const { paths, urls } = extractDroppedTargets(e.dataTransfer);
       if (!paths.length && !urls.length) return;
       spawnDropSparks(e.clientX, e.clientY);
       const res = await api.dropExternal(box.id, { paths, urls });
@@ -964,6 +1067,8 @@
     if (!data) return;
     if (data.origin) origin = data.origin;
     if (data.workArea) workArea = data.workArea;
+    if (Array.isArray(data.workAreas) && data.workAreas.length) workAreas = data.workAreas;
+    else if (data.workArea) workAreas = [data.workArea];
     if (data.artBaseUrl) artBase = data.artBaseUrl;
     boxes = Array.isArray(data.boxes) ? data.boxes : [];
     looseItems = Array.isArray(data.loose) ? data.loose : [];
@@ -991,20 +1096,48 @@
   window.addEventListener('mouseleave', () => {
     if (!activeDrag && !editingBoxId && !armedTearBoxId) setPass(true);
   });
+  window.addEventListener('dragenter', (e) => {
+    if (e.target && e.target.closest && e.target.closest('.glass-box')) setPass(false);
+  });
   document.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.customize-panel, .tear-confirm-slip, .js-edit, .js-tear')) return;
+    if (e.target.closest('.desk-icon, .phys-item, .customize-panel, .tear-confirm-slip, .js-edit, .js-tear')) return;
     closePopups(true);
+    clearSelection();
     updatePassAt(e.clientX, e.clientY);
   });
-  window.addEventListener('keydown', (e) => {
+  window.addEventListener('keydown', async (e) => {
     if (e.key === 'Escape') {
       closePopups(true);
+      clearSelection();
       updatePassAt(0, 0);
+      return;
+    }
+    if (e.key === 'Delete' && selectedItem && !editingBoxId && !selectedItem.isVirtual) {
+      const activeTag = document.activeElement && document.activeElement.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      const target = selectedItem;
+      const targetEl = target.boxId
+        ? domItemMap.get(target.key)
+        : (domDeskMap.get(target.key)?.el || null);
+      const rect = targetEl ? targetEl.getBoundingClientRect() : null;
+      const res = await api.deleteItem(target.parsePath, target.key, target.boxId);
+      if (res && res.ok && res.state) {
+        if (rect && !calmQuery.matches) {
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          spawnPopRing(cx, cy);
+          spawnDropSparks(cx, cy);
+        }
+        clearSelection();
+        applyFullState(res.state, { suppressAnim: true });
+        if (target.boxId) playBoxAnim(domBoxMap.get(target.boxId), 'is-catching');
+      }
     }
   });
 
   api.onBlur(() => {
     closePopups(true);
+    clearSelection();
     updatePassAt(0, 0);
   });
   api.onState((data) => applyFullState(data));

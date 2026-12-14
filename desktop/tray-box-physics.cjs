@@ -7,15 +7,25 @@
   const GLASS = { cellW: 84, cellH: 88, padX: 16, topBar: 40, padBot: 14 };
   // 单窗舞台模式下盒体直接画在全屏透明舞台里，盒外不再留白框。
   const FRAME = { top: 0, side: 0, bottom: 0 };
-  const PANEL = { width: 256, height: 332, gap: 14 };
+  const PANEL = { width: 256, height: 374, gap: 14 };
 
   const COLORS = [
-    { id: 'butter', name: '奶油黄', hex: '#fce080', rgb: '252, 224, 128', ink: '#7d470d' },
-    { id: 'mint', name: '薄荷绿', hex: '#b4e8b4', rgb: '180, 232, 180', ink: '#1f5a34' },
-    { id: 'sky', name: '晴空蓝', hex: '#aad8fa', rgb: '170, 216, 250', ink: '#194d80' },
-    { id: 'apricot', name: '暖杏橘', hex: '#fcc894', rgb: '252, 200, 148', ink: '#8c3d14' },
-    { id: 'lilac', name: '丁香紫', hex: '#d4c0f8', rgb: '212, 192, 248', ink: '#502f8a' },
+    { id: 'butter', name: '奶油黄', hex: '#fce080', rgb: '252, 224, 128', ink: '#7d470d', tone: 'light' },
+    { id: 'mint', name: '薄荷绿', hex: '#b4e8b4', rgb: '180, 232, 180', ink: '#1f5a34', tone: 'light' },
+    { id: 'sky', name: '晴空蓝', hex: '#aad8fa', rgb: '170, 216, 250', ink: '#194d80', tone: 'light' },
+    { id: 'apricot', name: '暖杏橘', hex: '#fcc894', rgb: '252, 200, 148', ink: '#8c3d14', tone: 'light' },
+    { id: 'lilac', name: '丁香紫', hex: '#d4c0f8', rgb: '212, 192, 248', ink: '#502f8a', tone: 'light' },
+    { id: 'obsidian', name: '极客曜黑', hex: '#232833', rgb: '35, 40, 51', ink: '#f3f6fb', tone: 'dark' },
+    { id: 'midnight', name: '深海靛蓝', hex: '#243c6a', rgb: '36, 60, 106', ink: '#eaf4ff', tone: 'dark' },
+    { id: 'rose', name: '活泼粉红', hex: '#ff7eb6', rgb: '255, 126, 182', ink: '#b81d5b', tone: 'light' },
+    { id: 'crimson', name: '复古绯红', hex: '#7c2537', rgb: '124, 37, 55', ink: '#ffd6de', tone: 'dark' },
+    { id: 'frost', name: '极简冰白', hex: '#f4f7fb', rgb: '244, 247, 251', ink: '#252b36', tone: 'light' },
   ];
+
+  function colorTone(id) {
+    const found = COLORS.find((c) => c.id === id);
+    return found ? found.tone : 'light';
+  }
 
   const THEME_ICONS = [
     { id: 'game', name: '游戏', file: 'tray-game.png' },
@@ -434,6 +444,7 @@
     FRAME,
     PANEL,
     COLORS,
+    colorTone,
     THEME_ICONS,
     FX,
     MARKS,

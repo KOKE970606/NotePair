@@ -7,12 +7,24 @@ const { boxSize } = require('./desktop-tray.cjs');
 
 const ART_DIR = path.join(__dirname, '..', 'assets', 'art', 'desktop-tray');
 
-test('格子尺寸与 58px 大图标校准同步，面板左右上下贴靠', () => {
+test('格子尺寸与 72px 大图标及两排十色、深色自适应校准同步', () => {
   const glass = physics.glassSize({ cols: 3, rows: 2 });
   const win = physics.windowSize({ cols: 3, rows: 2 });
   assert.equal(glass.width, 16 * 2 + 84 * 3);
   assert.equal(glass.height, 40 + 88 * 2 + 14);
   assert.deepEqual(boxSize({ cols: 3, rows: 2 }), win);
+  assert.equal(physics.COLORS.length, 10);
+  assert.equal(physics.colorTone('obsidian'), 'dark');
+  assert.equal(physics.colorTone('rose'), 'light');
+  assert.equal(physics.COLORS.find((c) => c.id === 'obsidian').ink, '#f3f6fb');
+  assert.equal(physics.COLORS.some((c) => c.id === 'emerald'), false);
+  assert.equal(physics.colorTone('butter'), 'light');
+  assert.equal(physics.colorTone('frost'), 'light');
+  assert.equal(physics.PANEL.height, 374);
+  const stageCss = fs.readFileSync(path.join(__dirname, 'tray-stage.css'), 'utf8');
+  assert.match(stageCss, /\.box-big-ico\s*\{[^}]*width:\s*72px;\s*height:\s*72px/);
+  assert.match(stageCss, /\[data-tone="dark"\]/);
+  assert.match(stageCss, /\[data-color="rose"\]/);
   const space = { x: 0, y: 0, width: 1400, height: 900 };
   assert.equal(physics.pickPanelSide({ x: 500, y: 200, width: 284, height: 230 }, space).side, 'left');
   assert.equal(physics.pickPanelSide({ x: 20, y: 200, width: 284, height: 230 }, space).side, 'right');
@@ -144,7 +156,9 @@ test('桌面舞台预加载只暴露固定通道，打包清单带着舞台与�
   const stageJs = fs.readFileSync(path.join(__dirname, 'tray-stage.js'), 'utf8');
   const stageCss = fs.readFileSync(path.join(__dirname, 'tray-stage.css'), 'utf8');
   assert.match(stageJs, /api\.contextMenu/);
+  assert.match(stageJs, /api\.deleteItem/);
   assert.match(stageJs, /e\.key === 'Escape'/);
+  assert.match(stageJs, /e\.key === 'Delete'/);
   assert.doesNotMatch(stageCss, /ico-badge/);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
   for (const file of ['tray-box-physics.cjs', 'tray-stage.html', 'tray-stage.css', 'tray-stage.js', 'tray-stage-fx.js', 'tray-stage-panel.js', 'tray-stage-preload.cjs']) {

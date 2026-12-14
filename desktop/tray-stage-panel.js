@@ -3,8 +3,9 @@
   function create(host) {
     let titleTimer = 0;
 
-    function openCustomizePanel(box, boxEl) {
+    function openCustomizePanel(box, boxEl, panelOpts) {
       if (host.editingBoxId() === box.id) {
+        if (panelOpts && panelOpts.focusInput) return;
         host.closePopups(true);
         return;
       }
@@ -15,9 +16,10 @@
       host.api.focusWindow(true);
 
       const size = host.glassSize(box);
+      const area = typeof host.workAreaFor === 'function' ? host.workAreaFor(box) : host.workArea();
       const place = host.pickPanelSide(
         { x: box.x, y: box.y, width: size.width, height: size.height },
-        host.workArea(),
+        area,
       );
       const editPanelSide = place.side;
 
@@ -53,9 +55,14 @@
         btn.addEventListener('click', () => {
           if (box.color === c.id) return;
           box.color = c.id;
+          const tone = c.tone || 'light';
           const rec = host.boxDataMap.get(box.id);
-          if (rec) rec.el.dataset.color = c.id;
+          if (rec) {
+            rec.el.dataset.color = c.id;
+            rec.el.dataset.tone = tone;
+          }
           boxEl.dataset.color = c.id;
+          boxEl.dataset.tone = tone;
           colorRow.querySelectorAll('.color-dot').forEach((d) => d.classList.toggle('is-picked', d === btn));
           void host.api.updateBox(box.id, { color: c.id });
           if (host.calmQuery.matches) return;
@@ -180,6 +187,10 @@
       });
 
       host.stage.appendChild(panel);
+      if (panelOpts && panelOpts.focusInput) {
+        if (typeof inputEl.focus === 'function') inputEl.focus();
+        if (typeof inputEl.select === 'function') inputEl.select();
+      }
     }
 
     return { openCustomizePanel };

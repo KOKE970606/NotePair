@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('trayStageApi', {
   dissolveBox: (id) => ipcRenderer.invoke('tray:dissolve-box', { id }),
   launchItem: (parsePath) => ipcRenderer.invoke('tray:launch-item', { parsePath }),
   contextMenu: (parsePath, x, y) => ipcRenderer.invoke('tray:context-menu', { parsePath, x, y }),
+  deleteItem: (parsePath, key, boxId) => ipcRenderer.invoke('tray:delete-item', { parsePath, key, boxId }),
   dropExternal: (boxId, payload) => ipcRenderer.invoke('tray:drop-external', { boxId, ...payload }),
   setMousePass: (ignore) => ipcRenderer.send('tray:stage-pass', ignore === true),
   focusWindow: (focusable) => ipcRenderer.send('tray:stage-focus', focusable === true),

@@ -154,6 +154,9 @@ test('小助手源码只走约定的接口，打包清单带上新文件', () =>
   assert.match(source, /SHIL_EXTRALARGE = 2/);
   assert.match(source, /IsPaddedTilePlate/);
   assert.match(source, /-v2\.png/);
+  assert.match(source, /SHFileOperation/);
+  assert.match(source, /FOF_ALLOWUNDO/);
+  assert.match(source, /IShellLinkW/);
   assert.match(source, /IContextMenu/);
   assert.match(source, /hidDesktop/);
   assert.match(code, /ShowWindow\(list, visible \? SW_SHOW : SW_HIDE\)/);
@@ -283,6 +286,19 @@ test('实机只读列出桌面图标', {
       }
     }
     assert.ok(stats, `至少一张图标 PNG 要同时有透明像素和不透明像素。\n${stderr}`);
+    const tmpTargetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-shortcut-target-'));
+    const tmpDeskDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-shortcut-desk-'));
+    const madeShortcut = await helper.createShortcut(tmpTargetDir, tmpDeskDir);
+    assert.equal(madeShortcut.ok, true);
+    assert.ok(fs.existsSync(madeShortcut.shortcutPath));
+    assert.ok(madeShortcut.shortcutPath.endsWith('.lnk'));
+    const resolvedMade = await helper.resolvePaths([madeShortcut.shortcutPath]);
+    assert.equal(resolvedMade.length, 1);
+    assert.equal(resolvedMade[0].parsePath, madeShortcut.shortcutPath);
+    const badRecycle = await helper.recycleItem('::{645FF040-5081-101B-9F08-00AA002F954E}');
+    assert.equal(badRecycle.ok, false);
+    fs.rmSync(tmpTargetDir, { recursive: true, force: true });
+    fs.rmSync(tmpDeskDir, { recursive: true, force: true });
     const claude = items.find((entry) => entry.name === 'Claude' && entry.iconPath && fs.existsSync(entry.iconPath));
     if (claude) {
       const cStats = pngAlphaStats(fs.readFileSync(claude.iconPath));
@@ -299,4 +315,23 @@ test('实机只读列出桌面图标', {
   assert.doesNotMatch(written, /setDesktopVisible/);
   assert.doesNotMatch(written, /contextMenu/);
   assert.match(written, /"cmd":"quit"/);
+});
+
+test('协议支持传双屏物理区域挂接与安全移入回收站参数', async () => {
+  const ctx = scripted();
+  await untilReady(ctx);
+  const attach = ctx.helper.attachDesktopLayer(Buffer.alloc(8, 2), { x: -1920, y: 0, width: 3840, height: 1040 });
+  const recycle = ctx.helper.recycleItem('C:\\Users\\a\\Desktop\\Demo.lnk');
+  await new Promise((resolve) => setImmediate(resolve));
+  const lines = ctx.children[0].written.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(lines[0].cmd, 'attachDesktopLayer');
+  assert.equal(lines[0].x, -1920);
+  assert.equal(lines[0].width, 3840);
+  assert.equal(lines[0].height, 1040);
+  assert.equal(lines[1].cmd, 'recycleItem');
+  assert.equal(lines[1].parsePath, 'C:\\Users\\a\\Desktop\\Demo.lnk');
+  ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[0].id, ok: true, mode: 'setparent' })}\n`);
+  ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[1].id, ok: true })}\n`);
+  assert.equal((await attach).mode, 'setparent');
+  assert.equal((await recycle).ok, true);
 });

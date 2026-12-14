@@ -202,6 +202,7 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
   const names = [...preload.matchAll(/^\s{2}(\w+):/gm)].map((match) => match[1]).sort();
   assert.deepEqual(names, [
     'contextMenu',
+    'deleteItem',
     'dissolveBox',
     'dropExternal',
     'filePath',

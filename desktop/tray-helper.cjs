@@ -213,8 +213,15 @@ function createTrayHelper(opts) {
     return { found: !!msg.found, visible: !!msg.visible };
   }
 
-  async function attachDesktopLayer(hwnd) {
-    const msg = await rpc('attachDesktopLayer', { hwnd: hwndText(hwnd) }, REQUEST_TIMEOUT_MS);
+  async function attachDesktopLayer(hwnd, bounds) {
+    const params = { hwnd: hwndText(hwnd) };
+    if (bounds && Number.isFinite(bounds.width) && Number.isFinite(bounds.height)) {
+      params.x = Math.round(bounds.x || 0);
+      params.y = Math.round(bounds.y || 0);
+      params.width = Math.round(bounds.width);
+      params.height = Math.round(bounds.height);
+    }
+    const msg = await rpc('attachDesktopLayer', params, REQUEST_TIMEOUT_MS);
     if (!msg.ok) throw new Error(msg.error || 'attach failed');
     return { mode: msg.mode, hostHwnd: msg.hostHwnd };
   }
@@ -242,6 +249,17 @@ function createTrayHelper(opts) {
     return msg.items || [];
   }
 
+  async function recycleItem(parsePath) {
+    const msg = await rpc('recycleItem', { parsePath }, REQUEST_TIMEOUT_MS);
+    return { ok: !!msg.ok, error: msg.error };
+  }
+
+  async function createShortcut(targetPath, desktopDir) {
+    const msg = await rpc('createShortcut', { targetPath, desktopDir }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) return { ok: false, error: msg.error };
+    return { ok: true, shortcutPath: msg.shortcutPath };
+  }
+
   return {
     start,
     stop,
@@ -252,6 +270,8 @@ function createTrayHelper(opts) {
     launchItem,
     openContextMenu,
     resolvePaths,
+    recycleItem,
+    createShortcut,
   };
 }
 
