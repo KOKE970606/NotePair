@@ -417,12 +417,38 @@ test('双屏开启大窗标志、传入双屏物理边界并附带多屏工作�
     },
     desktopArea: () => ({ x: 0, y: 0, width: 3840, height: 1040 }),
   });
+  // 模拟 Windows 把初建的透明窗口限制在主屏。只检查构造参数会漏掉这个问题。
+  const proto = h.windows.FakeBrowserWindow.prototype;
+  const load = proto.loadFile;
+  proto.loadFile = function (...args) {
+    this.bounds.width = 1920;
+    load.apply(this, args);
+  };
   await h.tray.start();
   const stage = h.windows.created[0];
   assert.equal(stage.options.enableLargerThanScreen, true);
+  assert.equal(stage.getBounds().width, 3840, '初建被截短时也要让实际窗口覆盖两屏');
   assert.equal(h.calls.includes('attach:0,0,3840x1040'), true);
   const pushed = stage.sent.find((r) => r.channel === 'tray:state');
   assert.equal(pushed.payload.workAreas.length, 2);
+});
+
+test('双屏舞台显示后若仍只有一屏宽，不隐藏系统图标，保留副屏盒子位置', async () => {
+  const h = harness([{ box: { x: 2130, y: 80, title: '副屏' } }], {
+    workArea: () => ({ x: 0, y: 0, width: 1920, height: 1040 }),
+    desktopArea: () => ({ x: 0, y: 0, width: 3840, height: 1040 }),
+    screen: { getAllDisplays: () => [0, 1920].map(x => ({ workArea: { x, y: 0, width: 1920, height: 1040 } })) },
+  });
+  // 即使挂接报告成功，也要检查显示后实际能画到哪里。
+  const proto = h.windows.FakeBrowserWindow.prototype;
+  proto.getBounds = function () {
+    return this.shown ? { ...this.bounds, width: 1920 } : { ...this.bounds };
+  };
+  await assert.rejects(h.tray.start(), /桌面舞台.*1920.*3840/);
+  assert.equal(h.calls.includes('hide'), false);
+  assert.equal(h.windows.created[0].destroyed, true);
+  assert.equal(h.store.getBox(h.ids[0]).x, 2130);
+  await h.tray.stop();
 });
 
 test('解除到最后一个盒子才恢复原生桌面并关闭舞台窗', async () => {
@@ -1013,6 +1039,28 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   topBar.emit('pointerdown', { button: 0, pointerId: 11, clientX: 80, clientY: 65, target: stageEl.querySelector('.box-crest'), stopPropagation() {} });
   for (const fn of [...(winListeners.get('pointerup') || [])]) fn({ pointerId: 11, clientX: 80, clientY: 65 });
   assert.equal(capturedOnClick, 0, '未拖出阈值前不抢 setPointerCapture，免得吞掉 dblclick');
+
+  // 整盒来回跨过屏幕接缝，检查页面和交给存储的坐标。左副屏的坐标允许为负。
+  const moves = [];
+  const updateBox = winObj.trayStageApi.updateBox;
+  winObj.trayStageApi.updateBox = (id, patch) => { moves.push([id, patch.x, patch.y]); return updateBox(id, patch); };
+  const dragBox = (from, to) => {
+    topBar.emit('pointerdown', { button: 0, pointerId: 15, clientX: from, clientY: 65, target: topBar, stopPropagation() {} });
+    for (const name of ['pointermove', 'pointerup']) {
+      for (const fn of [...winListeners.get(name)]) fn({ pointerId: 15, clientX: to, clientY: 65 });
+    }
+    assert.equal(stageEl.querySelector('.glass-box').style.left, (to - 30) + 'px');
+  };
+  stageEl.clientWidth = 3840;
+  dragBox(80, 2000);
+  dragBox(2000, 80);
+  onStateCb({ ...curState, origin: { x: -1920, y: 0 } });
+  dragBox(2000, 80);
+  dragBox(80, 2000);
+  assert.deepEqual(moves, [['b1', 1970, 50], ['b1', 50, 50], ['b1', -1870, 50], ['b1', 50, 50]]);
+  winObj.trayStageApi.updateBox = updateBox;
+  stageEl.clientWidth = 1200;
+  onStateCb(curState);
 
   const crestEl = stageEl.querySelector('.box-crest');
   crestEl.emit('dblclick', { stopPropagation() {} });

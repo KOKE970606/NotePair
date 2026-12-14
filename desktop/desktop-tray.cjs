@@ -79,8 +79,7 @@ function createDesktopTray(opts) {
     return { x: Math.round(x), y: Math.round(y) };
   }
 
-  function physicalDesktopBounds() {
-    const rect = desktopRect();
+  function physicalDesktopBounds(rect) {
     const tl = toScreenPoint(rect.x, rect.y);
     const br = toScreenPoint(rect.x + rect.width, rect.y + rect.height);
     return {
@@ -247,6 +246,25 @@ function createDesktopTray(opts) {
     return win;
   }
 
+  async function attachStage(win, turn, initial) {
+    const rect = desktopRect();
+    // Windows 初建透明窗时可能只给一屏，固定尺寸又会锁住这个宽度。
+    // 先让 Electron 按所有屏的工作区更新窗口尺寸约束，再交给小助手挂到桌面。
+    win.setBounds(rect);
+    await trayHelper.attachDesktopLayer(win.getNativeWindowHandle(), physicalDesktopBounds(rect));
+    if (turn !== generation || win.isDestroyed()) return false;
+    if (initial) win.show();
+    if (turn !== generation || win.isDestroyed()) return false;
+    if (win.isVisible?.() === false) throw new Error('桌面舞台未显示');
+    // 挂接成功不代表实际画布足够宽。缺了一屏时不能再隐藏系统图标。
+    const actual = win.getBounds();
+    if (actual.width + 1 < rect.width || actual.height + 1 < rect.height) {
+      throw new Error(`桌面舞台只有 ${actual.width}×${actual.height}，需要 ${rect.width}×${rect.height}`);
+    }
+    sendStageState();
+    return true;
+  }
+
   // 系统图标只能串行切换。恢复先取消尚在加载的舞台，再等正在执行的系统调用收尾。
   function queueLayer(task) {
     const result = layerQueue.then(task);
@@ -287,11 +305,7 @@ function createDesktopTray(opts) {
         if (turn !== generation) return false;
         const win = stageWin = openStage();
         if (!await loadStage(win) || turn !== generation) return false;
-        await trayHelper.attachDesktopLayer(win.getNativeWindowHandle(), physicalDesktopBounds());
-        if (turn !== generation) return false;
-        sendStageState();
-        win.show();
-        if (turn !== generation || win.isDestroyed() || win.isVisible?.() === false) throw new Error('桌面舞台未显示');
+        if (!await attachStage(win, turn, true)) return false;
         const pending = restoreDue;
         restoreDue = true;
         const result = await trayHelper.setDesktopVisible(false);
@@ -425,9 +439,7 @@ function createDesktopTray(opts) {
       const turn = generation;
       void queueLayer(async () => {
         if (turn !== generation || !liveSync || !win || win.isDestroyed()) return;
-        win.setBounds(desktopRect());
-        await trayHelper.attachDesktopLayer(win.getNativeWindowHandle(), physicalDesktopBounds());
-        if (turn === generation) sendStageState();
+        await attachStage(win, turn, false);
       }).catch((error) => {
         console.error('桌面显示区域更新失败', error.message);
         if (turn === generation) void restoreNativeDesktop();
