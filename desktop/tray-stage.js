@@ -24,15 +24,13 @@
 
   let dragPreview = null;
   let editingBoxId = null;
-  let editPanelSide = 'left';
   let armedTearBoxId = null;
   let armedTimer = 0;
   let activeDrag = false;
   let dissolvingIds = new Set();
   let passing = true;
   let lastSpawnToken = 0;
-  let lastCaughtToken = 0;
-  let titleTimer = 0;
+  let rafId = 0;
 
   function art(file) {
     return artHref(artBase, file);
@@ -44,6 +42,14 @@
     const found = THEME_ICONS.find((t) => t.id === id) || THEME_ICONS[1];
     return `<img src="${art(found.file)}" alt="" draggable="false">`;
   }
+
+  const stageFx = window.trayStageFx.create({
+    get stage() { return stage; },
+    calmQuery,
+    art,
+    FX,
+  });
+  const { GLASS_ANIMS, playBoxAnim, spawnPopRing, spawnDropSparks, spawnBonk } = stageFx;
 
   function setPass(ignore) {
     const next = ignore === true;
@@ -59,15 +65,6 @@
     }
     const hit = document.elementFromPoint(clientX, clientY);
     setPass(!(hit && hit.closest('.glass-box, .desk-icon, .customize-panel, .tear-confirm-slip')));
-  }
-
-  const GLASS_ANIMS = ['is-drop-bounce', 'is-jelly-grow', 'is-jelly-shrink', 'is-catching', 'is-limit-bump'];
-  function playBoxAnim(boxEl, cls) {
-    if (!boxEl || calmQuery.matches) return;
-    boxEl.classList.remove(...GLASS_ANIMS);
-    void boxEl.offsetWidth;
-    boxEl.classList.add(cls);
-    boxEl.addEventListener('animationend', () => boxEl.classList.remove(cls), { once: true });
   }
 
   function clearArmedTear() {
@@ -93,6 +90,30 @@
     editingBoxId = null;
     clearArmedTear();
   }
+
+  const { openCustomizePanel } = window.trayStagePanel.create({
+    stage,
+    api,
+    calmQuery,
+    physics,
+    COLORS,
+    THEME_ICONS,
+    boxDataMap,
+    crestPhysMap,
+    glassSize,
+    pickPanelSide,
+    bigIconImg,
+    art,
+    closePopups,
+    setPass,
+    renderTitleChars,
+    spawnDropSparks,
+    editingBoxId: () => editingBoxId,
+    setEditingBoxId: (id) => { editingBoxId = id; },
+    workArea: () => workArea,
+    origin: () => origin,
+    wakePhysics: () => wakePhysics(),
+  });
 
   function renderTitleChars(wrap, box, animateEnter = false) {
     wrap.textContent = '';
@@ -414,9 +435,14 @@
     });
   }
 
-  /* ============ 60fps 统一物理循环 ============ */
+  /* ============ 60fps 统一物理循环：有运动才醒，静止就停 ============ */
+  function wakePhysics() {
+    if (rafId === 0) rafId = window.requestAnimationFrame(stepPhysics);
+  }
+
   function stepPhysics(now) {
     const calm = calmQuery.matches;
+    let keep = dragPreview !== null;
     boxes.forEach((box) => {
       if (dissolvingIds.has(box.id)) return;
       const boxEl = domBoxMap.get(box.id);
@@ -460,6 +486,7 @@
       const result = stepWorld(world, box, now);
       bp.chaos = world.chaos;
       bp.lastBonkAt = world.lastBonkAt;
+      if (result.active) keep = true;
 
       for (const it of box.items) {
         if (it.key === heldInBox) continue;
@@ -488,7 +515,8 @@
         });
       }
     });
-    window.requestAnimationFrame(stepPhysics);
+    if (keep) rafId = window.requestAnimationFrame(stepPhysics);
+    else rafId = 0;
   }
 
   function bindContinuousAreaSwipe(area, boxId) {
@@ -506,6 +534,7 @@
       const rect = area.getBoundingClientRect();
       const bodies = box.items.map((it) => physMap.get(it.key)).filter(Boolean);
       swipeAt(bodies, e.clientX - rect.left, e.clientY - rect.top, dx, dy, dt);
+      wakePhysics();
     });
     area.addEventListener('pointerleave', () => { last = null; });
   }
@@ -526,7 +555,7 @@
         if (!t.el) return;
         const r = t.el.getBoundingClientRect();
         if (e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 6) {
-          crestWave(cp, t.key, vx, now);
+          if (crestWave(cp, t.key, vx, now)) wakePhysics();
         }
       });
     });
@@ -602,6 +631,7 @@
         dragPreview = hit
           ? { boxId: hit.box.id, sourceBoxId, itemKey: item.key, slotIdx: hit.slotIdx }
           : { boxId: null, sourceBoxId, itemKey: item.key, slotIdx: -1 };
+        wakePhysics();
       };
 
       const finish = async (ev, cancelled) => {
@@ -620,7 +650,7 @@
           if (!cancelled && sourceBoxId) {
             spawnPopRing(origRect.left + origRect.width / 2, origRect.top + origRect.height / 2);
             const p = physMap.get(item.key);
-            if (p && !calmQuery.matches) { p.sx = 1.18; p.sy = 0.84; p.vy = -2.4; }
+            if (p && !calmQuery.matches) { p.sx = 1.18; p.sy = 0.84; p.vy = -2.4; wakePhysics(); }
             el.classList.add('is-pressed');
             window.setTimeout(() => el.classList.remove('is-pressed'), 300);
             api.launchItem(item.parsePath);
@@ -713,6 +743,7 @@
 
       const onMove = (ev) => {
         if (ev.pointerId !== pointerId) return;
+        wakePhysics();
         const raw = { width: startSize.width + (ev.clientX - startX), height: startSize.height + (ev.clientY - startY) };
         const snapped = snapSize({ cols: box.cols, rows: box.rows }, raw, limits, itemCount);
         if (!snapped.ok) {
@@ -804,6 +835,7 @@
           };
           injectImpulse(fakeWorld, vx * 0.55 + dvx * 0.9, vy * 0.55 + dvy * 0.9);
           bp.chaos = fakeWorld.chaos;
+          wakePhysics();
         }
       };
 
@@ -927,246 +959,6 @@
     }, calmQuery.matches ? 40 : 540);
   }
 
-  /* ============ 智能四周吸附美化面板（与玻璃共享同一舞台，点任意空白自然缩回） ============ */
-  function openCustomizePanel(box, boxEl) {
-    if (editingBoxId === box.id) {
-      closePopups(true);
-      return;
-    }
-    closePopups(false);
-    editingBoxId = box.id;
-    boxEl.classList.add('is-editing');
-    setPass(false);
-    api.focusWindow(true);
-
-    const size = glassSize(box);
-    const place = pickPanelSide({ x: box.x, y: box.y, width: size.width, height: size.height }, workArea);
-    editPanelSide = place.side;
-
-    const panel = document.createElement('div');
-    panel.className = 'customize-panel';
-    panel.dataset.side = place.side;
-    panel.style.left = `${place.x - origin.x}px`;
-    panel.style.top = `${place.y - origin.y}px`;
-    panel.style.transformOrigin = place.origin;
-    panel.style.setProperty('--arrow-off', `${place.arrowOff}px`);
-
-    const nameZone = document.createElement('div');
-    nameZone.className = 'panel-zone zone-name';
-    const inputEl = document.createElement('input');
-    inputEl.className = 'slip-input';
-    inputEl.type = 'text';
-    inputEl.maxLength = 10;
-    inputEl.placeholder = '给小盒起个名…';
-    inputEl.value = box.title;
-    nameZone.appendChild(inputEl);
-
-    const colorZone = document.createElement('div');
-    colorZone.className = 'panel-zone zone-color';
-    const colorRow = document.createElement('div');
-    colorRow.className = 'color-row';
-    COLORS.forEach((c) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `color-dot${box.color === c.id ? ' is-picked' : ''}`;
-      btn.dataset.c = c.id;
-      btn.style.background = c.hex;
-      btn.title = c.name;
-      btn.addEventListener('click', () => {
-        if (box.color === c.id) return;
-        box.color = c.id;
-        const rec = boxDataMap.get(box.id);
-        if (rec) rec.el.dataset.color = c.id;
-        boxEl.dataset.color = c.id;
-        colorRow.querySelectorAll('.color-dot').forEach((d) => d.classList.toggle('is-picked', d === btn));
-        void api.updateBox(box.id, { color: c.id });
-        if (calmQuery.matches) return;
-        const sweepWrap = boxEl.querySelector('.box-color-sweep');
-        const dropSize = Math.hypot(size.width, size.height) * 2.15;
-        const posMap = { left: ['8%', '50%'], right: ['92%', '50%'], bottom: ['50%', '92%'], top: ['50%', '8%'] };
-        const [ox, oy] = posMap[editPanelSide] || posMap.left;
-        const drop = document.createElement('div');
-        drop.className = 'watercolor-drop';
-        drop.style.width = `${dropSize}px`;
-        drop.style.height = `${dropSize}px`;
-        drop.style.left = ox;
-        drop.style.top = oy;
-        drop.style.background = `radial-gradient(circle, rgba(${c.rgb}, .48) 0%, rgba(${c.rgb}, .34) 48%, rgba(${c.rgb}, .12) 74%, transparent 100%)`;
-        sweepWrap.appendChild(drop);
-        window.setTimeout(() => drop.remove(), 840);
-      });
-      colorRow.appendChild(btn);
-    });
-    colorZone.appendChild(colorRow);
-
-    const iconZone = document.createElement('div');
-    iconZone.className = 'panel-zone zone-icon';
-    const iconGrid = document.createElement('div');
-    iconGrid.className = 'icon-pick-grid';
-    THEME_ICONS.forEach((ic) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `icon-pick-btn${box.icon === ic.id ? ' is-picked' : ''}`;
-      btn.dataset.ic = ic.id;
-      btn.title = ic.name;
-      btn.innerHTML = bigIconImg(ic.id);
-      btn.addEventListener('click', () => {
-        if (box.icon === ic.id) return;
-        box.icon = ic.id;
-        const rec = boxDataMap.get(box.id);
-        if (rec) rec.icon = ic.id;
-        const icoEl = boxEl.querySelector('.box-big-ico');
-        icoEl.innerHTML = bigIconImg(ic.id);
-        iconGrid.querySelectorAll('.icon-pick-btn').forEach((b) => b.classList.toggle('is-picked', b === btn));
-        void api.updateBox(box.id, { icon: ic.id });
-        if (calmQuery.matches) return;
-        icoEl.classList.remove('is-punching');
-        void icoEl.offsetWidth;
-        icoEl.classList.add('is-punching');
-        icoEl.addEventListener('animationend', () => icoEl.classList.remove('is-punching'), { once: true });
-        window.setTimeout(() => {
-          if (!icoEl.isConnected) return;
-          const ir = icoEl.getBoundingClientRect();
-          spawnDropSparks(ir.left + ir.width / 2, ir.top + ir.height / 2);
-          const cp = crestPhysMap.get(box.id);
-          if (cp) {
-            cp.chars.forEach((ch, idx) => {
-              window.setTimeout(() => {
-                ch.vy = -6.2 + idx * 0.35;
-                ch.vrot = 6;
-                ch.sx = 1.16;
-                ch.sy = 0.84;
-              }, idx * 36);
-            });
-          }
-        }, 220);
-      });
-      iconGrid.appendChild(btn);
-    });
-    iconZone.appendChild(iconGrid);
-
-    panel.append(nameZone, colorZone, iconZone);
-    panel.addEventListener('pointerdown', (e) => e.stopPropagation());
-
-    function applyNewTitle(val) {
-      const next = (val || '').trim() || '收纳盒';
-      if (next === box.title) return;
-      const wrap = boxEl.querySelector('.box-title-wrap');
-      const oldChars = Array.from(box.title);
-      box.title = next;
-      const rec = boxDataMap.get(box.id);
-      if (rec) rec.title = next;
-      const cp = crestPhysMap.get(box.id);
-      if (cp) cp.chars = Array.from(next).map(() => physics.blankNode());
-      void api.updateBox(box.id, { title: next });
-      if (calmQuery.matches) {
-        renderTitleChars(wrap, box, false);
-        return;
-      }
-      const ghost = document.createElement('span');
-      ghost.className = 'title-exit-ghost';
-      oldChars.forEach((ch, idx) => {
-        const sp = document.createElement('span');
-        sp.className = 'title-exit-char';
-        sp.style.animationDelay = `${idx * 32}ms`;
-        sp.textContent = ch === ' ' ? '\u00a0' : ch;
-        ghost.appendChild(sp);
-      });
-      wrap.textContent = '';
-      wrap.appendChild(ghost);
-      window.clearTimeout(titleTimer);
-      const enterWait = Math.min(180, oldChars.length * 32 + 70);
-      titleTimer = window.setTimeout(() => {
-        if (!wrap.isConnected) return;
-        renderTitleChars(wrap, box, true);
-        const r = wrap.getBoundingClientRect();
-        spawnDropSparks(r.right + 4, r.top + 8);
-      }, enterWait);
-    }
-
-    let typeTimer = 0;
-    inputEl.addEventListener('input', () => {
-      window.clearTimeout(typeTimer);
-      typeTimer = window.setTimeout(() => applyNewTitle(inputEl.value), 360);
-    });
-    inputEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        window.clearTimeout(typeTimer);
-        applyNewTitle(inputEl.value);
-      } else if (e.key === 'Escape') {
-        closePopups(true);
-      }
-    });
-
-    stage.appendChild(panel);
-  }
-
-  /* ============ 手绘特效（无窗口裁切，直接在全屏舞台画） ============ */
-  function spawnPopRing(cx, cy) {
-    if (calmQuery.matches) return;
-    const ring = document.createElement('div');
-    ring.className = 'pop-ring';
-    ring.style.left = `${cx}px`;
-    ring.style.top = `${cy}px`;
-    stage.appendChild(ring);
-    window.setTimeout(() => ring.remove(), 460);
-    for (let i = 0; i < 3; i += 1) {
-      const ang = (Math.PI * 2 * i) / 3 + Math.random() * 0.6;
-      const dist = 24 + Math.random() * 14;
-      const b = document.createElement('img');
-      b.className = 'bubble-drop';
-      b.src = art(i === 0 ? FX.bubble[0] : FX.drop[i % FX.drop.length]);
-      b.alt = '';
-      b.style.width = '16px';
-      b.style.height = '16px';
-      b.style.left = `${cx - 8}px`;
-      b.style.top = `${cy - 8}px`;
-      b.style.setProperty('--dx', `${(Math.cos(ang) * dist).toFixed(0)}px`);
-      b.style.setProperty('--dy', `${(Math.sin(ang) * dist).toFixed(0)}px`);
-      b.style.setProperty('--rot', `${((Math.random() - 0.5) * 40).toFixed(0)}deg`);
-      stage.appendChild(b);
-      window.setTimeout(() => b.remove(), 580);
-    }
-  }
-
-  function spawnDropSparks(cx, cy) {
-    if (calmQuery.matches) return;
-    const offsets = [
-      { sx: '-26px', sy: '-24px' },
-      { sx: '28px', sy: '-20px' },
-      { sx: '-22px', sy: '24px' },
-      { sx: '26px', sy: '22px' },
-    ];
-    offsets.forEach((o, i) => {
-      const sp = document.createElement('div');
-      sp.className = 'drop-spark';
-      sp.style.left = `${cx - 10}px`;
-      sp.style.top = `${cy - 10}px`;
-      sp.style.setProperty('--sx', o.sx);
-      sp.style.setProperty('--sy', o.sy);
-      const img = document.createElement('img');
-      img.src = art(FX.spark[i % FX.spark.length]);
-      img.alt = '';
-      sp.appendChild(img);
-      stage.appendChild(sp);
-      window.setTimeout(() => sp.remove(), 500);
-    });
-  }
-
-  function spawnBonk(cx, cy) {
-    const el = document.createElement('div');
-    el.className = 'fx-bonk';
-    el.style.left = `${cx}px`;
-    el.style.top = `${cy}px`;
-    const file = FX.bonk[Math.floor(Math.random() * FX.bonk.length)];
-    const img = document.createElement('img');
-    img.src = art(file);
-    img.alt = '';
-    el.appendChild(img);
-    stage.appendChild(el);
-    window.setTimeout(() => el.remove(), 250);
-  }
-
   /* ============ 统一状态同步与全屏命中管理 ============ */
   function applyFullState(data, opts) {
     if (!data) return;
@@ -1192,9 +984,7 @@
         spawnDropSparks(r.left + 48, r.top + 10);
       }
     }
-    if (data.caught && data.caught.token && data.caught.token !== lastCaughtToken) {
-      lastCaughtToken = data.caught.token;
-    }
+    wakePhysics();
   }
 
   window.addEventListener('mousemove', (e) => updatePassAt(e.clientX, e.clientY));
@@ -1221,5 +1011,4 @@
   api.getState().then((res) => {
     if (res && res.ok) applyFullState(res);
   });
-  window.requestAnimationFrame(stepPhysics);
 })();

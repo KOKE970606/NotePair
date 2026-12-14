@@ -213,7 +213,7 @@
         crest.ico = blankNode();
         crest.chars = crest.chars.map(() => blankNode());
       }
-      return { bonks };
+      return { bonks: [], active: false };
     }
 
     world.chaos *= world.dragging ? 0.96 : 0.90;
@@ -283,8 +283,8 @@
     }
 
     const crest = world.crest;
-    if (!crest) return { bonks };
-    const nodes = [crest.ico].concat(crest.chars);
+    const nodes = crest ? [crest.ico].concat(crest.chars) : [];
+    if (crest) {
     const kX = world.chaos > 0.35 ? 0.022 : 0.20;
     const dX = world.chaos > 0.35 ? 0.92 : 0.74;
     const limitLeft = -16;
@@ -324,7 +324,58 @@
         }
       }
     }
-    return { bonks };
+    }
+    const alive = worldBusy(world, targets);
+    if (!alive) {
+      for (const item of active) {
+        const tgt = targets.get(item.key);
+        if (!tgt) continue;
+        item.x = tgt.x;
+        item.y = tgt.y;
+        item.vx = 0;
+        item.vy = 0;
+        item.rot = 0;
+        item.vrot = 0;
+        item.sx = 1;
+        item.sy = 1;
+      }
+      for (const node of nodes) {
+        node.x = 0;
+        node.y = 0;
+        node.vx = 0;
+        node.vy = 0;
+        node.rot = 0;
+        node.vrot = 0;
+        node.sx = 1;
+        node.sy = 1;
+      }
+    }
+    return { bonks, active: alive };
+  }
+
+  function nodeHot(node, tx, ty) {
+    if (Math.abs(tx - node.x) > 0.15 || Math.abs(ty - node.y) > 0.15) return true;
+    if (Math.abs(node.vx) > 0.05 || Math.abs(node.vy) > 0.05) return true;
+    if (Math.abs(node.rot) > 0.05 || Math.abs(node.vrot) > 0.05) return true;
+    if (Math.abs(node.sx - 1) > 0.002 || Math.abs(node.sy - 1) > 0.002) return true;
+    return false;
+  }
+
+  function worldBusy(world, targets) {
+    if (world.chaos > 0.004) return true;
+    for (const item of world.items) {
+      if (item.key === world.heldKey) continue;
+      const tgt = targets.get(item.key);
+      if (!tgt) continue;
+      if (nodeHot(item, tgt.x, tgt.y)) return true;
+    }
+    const crest = world.crest;
+    if (!crest) return false;
+    if (nodeHot(crest.ico, 0, 0)) return true;
+    for (const node of crest.chars) {
+      if (nodeHot(node, 0, 0)) return true;
+    }
+    return false;
   }
 
   function swipeAt(items, mx, my, dx, dy, dt) {

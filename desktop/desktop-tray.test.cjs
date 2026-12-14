@@ -113,6 +113,7 @@ function harness(preset, extra) {
     getTownWin: () => town,
     assetsDir: path.join(__dirname, '..', 'assets', 'art', 'desktop-tray'),
     workArea: () => WORK,
+    watchDesktop: [],
     ...(extra || {}),
   });
   return { dir, store, calls, helper, ipc, windows, town, tray, ids: made, items };
@@ -120,6 +121,12 @@ function harness(preset, extra) {
 
 function dragItem(key, name) {
   return { key, parsePath: `C:\\Desktop\\${name}.lnk`, name, isVirtual: false };
+}
+
+function loadStage(ctx) {
+  for (const name of ['tray-stage-fx.js', 'tray-stage-panel.js', 'tray-stage.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, name), 'utf8'), ctx);
+  }
 }
 
 test('没有盒子时不藏桌面，也不开舞台窗口', async () => {
@@ -457,8 +464,7 @@ test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点�
     },
   };
   const ctx = vm.createContext({ window: winObj, document: docObj, Math, performance, Number, Array, Object, Map, Set, Promise, String });
-  const code = fs.readFileSync(path.join(__dirname, 'tray-stage.js'), 'utf8');
-  vm.runInContext(code, ctx);
+  loadStage(ctx);
   onStateCb({
     origin: { x: 0, y: 0 },
     workArea: WORK,
@@ -474,6 +480,17 @@ test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点�
   assert.ok(stageEl.querySelector('.customize-panel'), '点编辑打开美化面板');
   assert.equal(passCalls.at(-1), false, '面板开着时接住点击空白');
   assert.equal(focusCalls.at(-1), true);
+  const input = stageEl.querySelector('.slip-input');
+  input.value = '新名字';
+  input.emit('input', {});
+  const titleWrap = stageEl.querySelector('.box-title-wrap');
+  assert.equal(titleWrap.children.map((node) => node.textContent).join(''), '新名字');
+  const mint = stageEl.querySelectorAll('.color-dot').find((dot) => dot.dataset.c === 'mint');
+  mint.emit('click', {});
+  assert.equal(stageEl.querySelector('.glass-box').dataset.color, 'mint');
+  const game = stageEl.querySelectorAll('.icon-pick-btn').find((btn) => btn.dataset.ic === 'game');
+  game.emit('click', {});
+  assert.equal(game.classList.contains('is-picked'), true);
   // 点击桌面空白处，面板关掉且恢复穿透。
   for (const fn of docListeners.get('pointerdown') || []) fn({ target: stageEl, clientX: 500, clientY: 500 });
   assert.equal(focusCalls.at(-1), false);
@@ -492,7 +509,7 @@ test('抽屉第 3 排并排、托盘和单窗舞台打包清单齐全', () => {
   assert.match(preload, /exposeInMainWorld\('trayStageApi'/);
   assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(preload), '通道名必须写死');
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
-  for (const name of ['desktop-tray.cjs', 'tray-box-physics.cjs', 'tray-stage.html', 'tray-stage.css', 'tray-stage.js', 'tray-stage-preload.cjs']) {
+  for (const name of ['desktop-tray.cjs', 'tray-box-physics.cjs', 'tray-stage.html', 'tray-stage.css', 'tray-stage.js', 'tray-stage-fx.js', 'tray-stage-panel.js', 'tray-stage-preload.cjs']) {
     assert.ok(pkg.build.files.includes(name), name);
     assert.ok(fs.existsSync(path.join(__dirname, name)));
   }
@@ -500,6 +517,7 @@ test('抽屉第 3 排并排、托盘和单窗舞台打包清单齐全', () => {
 
 test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节点且解除不乱飞', async () => {
   let rafFn = null;
+  let rafCalls = 0;
   let onStateCb = null;
   function makeStageEl(tag) {
     const classes = new Set();
@@ -662,7 +680,7 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
       onBlur() {},
     },
     matchMedia: () => ({ matches: false }),
-    requestAnimationFrame: (fn) => { rafFn = fn; },
+    requestAnimationFrame: (fn) => { rafFn = fn; rafCalls += 1; return rafCalls; },
     setTimeout: (fn) => { fn(); return 1; },
     clearTimeout() {},
     addEventListener: (t, fn) => {
@@ -683,7 +701,7 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
     addEventListener() {},
   };
   const ctx = vm.createContext({ window: winObj, document: docObj, Math, performance, Number, Array, Object, Map, Set, Promise, String });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'tray-stage.js'), 'utf8'), ctx);
+  loadStage(ctx);
   onStateCb(curState);
 
   const deskK1 = deskIcons.children.find((n) => n.dataset.key === 'k1');
@@ -708,10 +726,133 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   assert.ok(Math.abs(Number(m[2]) - slot1.y) < 12, `k1 Y 应收敛到第 2 格(${slot1.y})，实际 ${m[2]}`);
   assert.ok(Math.abs(Number(m[3])) < 4, `旋转应回正，实际 ${m[3]}deg`);
 
+  let idleAt = rafCalls;
+  let guard = 0;
+  while (guard < 400) {
+    const before = rafCalls;
+    rafFn((guard + 80) * 16);
+    guard += 1;
+    if (rafCalls === before) {
+      idleAt = before;
+      break;
+    }
+  }
+  assert.ok(guard < 400, '静止后应停止申请下一帧');
+  assert.equal(rafCalls, idleAt);
+  const area = stageEl.querySelector('.box-physics-area');
+  area.emit('pointermove', { clientX: 80, clientY: 140 });
+  area.emit('pointermove', { clientX: 160, clientY: 140 });
+  assert.ok(rafCalls > idleAt, '划过盒子应重新唤醒物理循环');
+  guard = 0;
+  while (guard < 400) {
+    const before = rafCalls;
+    rafFn((guard + 500) * 16);
+    guard += 1;
+    if (rafCalls === before) break;
+  }
+  assert.ok(guard < 400, '划过之后应再次静止');
+  const stateCalls = rafCalls;
+  onStateCb(curState);
+  assert.ok(rafCalls > stateCalls, '状态更新应重新唤醒物理循环');
+  guard = 0;
+  while (guard < 400) {
+    const before = rafCalls;
+    rafFn((guard + 900) * 16);
+    guard += 1;
+    if (rafCalls === before) break;
+  }
+  const dragBase = rafCalls;
+  const deskK2 = deskIcons.children.find((node) => node.dataset.key === 'k2');
+  deskK2.emit('pointerdown', { button: 0, pointerId: 9, clientX: 40, clientY: 140, stopPropagation() {} });
+  for (const fn of [...(winListeners.get('pointermove') || [])]) fn({ pointerId: 9, clientX: 80, clientY: 180 });
+  assert.ok(rafCalls > dragBase, '拖动图标应重新唤醒物理循环');
+  for (const fn of [...(winListeners.get('pointercancel') || [])]) fn({ pointerId: 9, clientX: 80, clientY: 180 });
+
   // 解除盒子时不产生任何 .fly-back 乱飞图标
   const tearBtn = stageEl.querySelector('.js-tear');
   tearBtn.emit('click', { stopPropagation() {} });
   tearBtn.emit('click', { stopPropagation() {} });
   await new Promise((r) => setImmediate(r));
   assert.equal(stageEl.querySelectorAll('.fly-back').length, 0, '解除盒子不再让图标乱飞');
+});
+
+test('桌面目录变更和屏幕变化会刷新舞台，收起后监听都卸掉', async () => {
+  const desk = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-desk-watch-'));
+  const area = { x: 0, y: 0, width: 1000, height: 700 };
+  const listeners = new Map();
+  const screen = {
+    on(name, fn) {
+      if (!listeners.has(name)) listeners.set(name, []);
+      listeners.get(name).push(fn);
+    },
+    removeListener(name, fn) {
+      const list = listeners.get(name) || [];
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    emit(name) {
+      for (const fn of [...(listeners.get(name) || [])]) fn();
+    },
+    count(name) { return (listeners.get(name) || []).length; },
+  };
+  const h = harness([{ box: { x: 10, y: 10, title: '甲盒' } }], {
+    watchDesktop: [desk, path.join(os.tmpdir(), 'doubear-missing-desk-never')],
+    screen,
+    workArea: () => area,
+    desktopArea: () => area,
+  });
+  try {
+    const started = await h.tray.start();
+    assert.deepEqual(started, { active: true });
+    assert.equal(screen.count('display-metrics-changed'), 1);
+    assert.equal(screen.count('display-added'), 1);
+    assert.equal(screen.count('display-removed'), 1);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const listed = h.calls.filter((call) => call === 'list').length;
+    const stage = h.windows.created[0];
+    const sent = stage.sent.length;
+    fs.writeFileSync(path.join(desk, 'note.txt'), 'hi');
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.ok(h.calls.filter((call) => call === 'list').length > listed, '桌面目录变更应重新列出图标');
+    assert.ok(stage.sent.length > sent, '桌面目录变更应再推一次舞台状态');
+    area.width = 1440;
+    area.height = 900;
+    screen.emit('display-metrics-changed');
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(stage.bounds.width, 1440);
+    assert.equal(stage.bounds.height, 900);
+    await h.tray.restoreNativeDesktop();
+    assert.equal(screen.count('display-metrics-changed'), 0);
+    assert.equal(screen.count('display-added'), 0);
+    assert.equal(screen.count('display-removed'), 0);
+    const after = h.calls.filter((call) => call === 'list').length;
+    fs.writeFileSync(path.join(desk, 'later.txt'), 'x');
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(h.calls.filter((call) => call === 'list').length, after, '收起后不再盯着桌面目录');
+  } finally {
+    await h.tray.restoreNativeDesktop();
+    await h.tray.stop();
+  }
+});
+
+test('浮卡通道已撤，旧图标缓存只删非 v2', () => {
+  for (const name of ['fx-layer.cjs', 'fx-preload.cjs', 'fx.js']) {
+    const text = fs.readFileSync(path.join(__dirname, name), 'utf8');
+    assert.equal(text.includes('itemGhost'), false, name);
+    assert.equal(text.includes('fx:item-ghost'), false, name);
+    assert.equal(text.includes('spawnBubblePopFx'), false, name);
+  }
+  const { sweepLegacyIconCache } = require('./tray-helper.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-icon-cache-'));
+  fs.writeFileSync(path.join(dir, 'old.png'), 'a');
+  fs.writeFileSync(path.join(dir, 'keep-v2.png'), 'b');
+  fs.writeFileSync(path.join(dir, 'note.txt'), 'c');
+  fs.mkdirSync(path.join(dir, 'sub'));
+  fs.writeFileSync(path.join(dir, 'sub', 'nested.png'), 'd');
+  sweepLegacyIconCache(dir);
+  assert.equal(fs.existsSync(path.join(dir, 'old.png')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'keep-v2.png')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'note.txt')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'sub', 'nested.png')), true);
+  sweepLegacyIconCache(path.join(dir, 'missing'));
 });

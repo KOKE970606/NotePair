@@ -179,12 +179,6 @@ window.fx.onShift(({ dx, dy }) => {
     trayPullState.cursor.y += dy;
     paintTrayPull();
   }
-  if (itemGhostEl) {
-    itemGhostPos.x += dx;
-    itemGhostPos.y += dy;
-    itemGhostEl.style.left = `${itemGhostPos.x}px`;
-    itemGhostEl.style.top = `${itemGhostPos.y}px`;
-  }
 });
 window.fx.onPullRelease(rect => {
   if (!run) { window.fx.settled(); return; }
@@ -225,8 +219,6 @@ const FX_DROPS = ['fx-drop-1.png', 'fx-drop-2.png', 'fx-drop-3.png'];
 const KB_LENS_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="#6f5a43" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="9.8" r="6.3" fill="#e4f1f6"/><path d="M6.8 7.6q1.4-2 3.6-2.3" stroke="#fff" stroke-width="1.3"/><path d="m14.6 14.4 5.6 5.8" stroke-width="3.2"/><path d="m14.6 14.4 5.6 5.8" stroke="#f6e7cf" stroke-width="1.2"/></g><path transform="translate(10 9.8) scale(.34) translate(-12 -12.4)" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 
 let trayPullState = null;
-let itemGhostEl = null;
-let itemGhostPos = { x: 0, y: 0 };
 
 function artUrl(base, file) {
   if (!base) return '';
@@ -317,37 +309,6 @@ window.fx.onTrayPull((data) => {
   }
 });
 
-window.fx.onItemGhost((data) => {
-  if (!data || !trayFxLayer) return;
-  if (!data.active) {
-    if (itemGhostEl) { itemGhostEl.remove(); itemGhostEl = null; }
-    return;
-  }
-  if (!itemGhostEl) {
-    itemGhostEl = document.createElement('div');
-    itemGhostEl.className = 'drag-ghost';
-    if (data.iconUrl) {
-      const img = document.createElement('img');
-      img.src = data.iconUrl;
-      img.alt = '';
-      itemGhostEl.appendChild(img);
-    } else {
-      const blank = document.createElement('div');
-      blank.className = 'fallback';
-      itemGhostEl.appendChild(blank);
-    }
-    const label = document.createElement('span');
-    label.textContent = data.name || '';
-    itemGhostEl.appendChild(label);
-    trayFxLayer.appendChild(itemGhostEl);
-  }
-  if (data.cursor) {
-    itemGhostPos = { ...data.cursor };
-    itemGhostEl.style.left = `${data.cursor.x}px`;
-    itemGhostEl.style.top = `${data.cursor.y}px`;
-  }
-});
-
 function spawnPopRingFx(cx, cy, base) {
   const ring = document.createElement('div');
   ring.className = 'pop-ring';
@@ -399,33 +360,8 @@ function spawnSparksFx(cx, cy, base) {
   });
 }
 
-function spawnBubblePopFx(cx, cy, base, bw, bh) {
-  spawnPopRingFx(cx, cy, base);
-  if (!base) return;
-  for (let k = 0; k < 12; k++) {
-    const ang = (Math.PI * 2 * k) / 12 + (Math.random() - 0.5) * 0.25;
-    const dist = 56 + Math.random() * 62;
-    const sz = k % 2 === 0 ? (18 + Math.random() * 10) : (14 + Math.random() * 8);
-    const imgName = k % 2 === 0 ? FX_BUBBLES[k % FX_BUBBLES.length] : FX_DROPS[k % FX_DROPS.length];
-    const b = document.createElement('img');
-    b.className = 'bubble-drop';
-    b.src = artUrl(base, imgName);
-    b.alt = '';
-    b.style.width = `${sz}px`;
-    b.style.height = `${sz}px`;
-    b.style.left = `${cx + Math.cos(ang) * (bw * 0.36) - sz / 2}px`;
-    b.style.top = `${cy + Math.sin(ang) * (bh * 0.32) - sz / 2}px`;
-    b.style.setProperty('--dx', `${(Math.cos(ang) * dist).toFixed(0)}px`);
-    b.style.setProperty('--dy', `${(Math.sin(ang) * dist).toFixed(0)}px`);
-    b.style.setProperty('--rot', `${((Math.random() - 0.5) * 60).toFixed(0)}deg`);
-    trayFxLayer.appendChild(b);
-    setTimeout(() => b.remove(), 600);
-  }
-}
-
 window.fx.onBurst((data) => {
   if (!data || !trayFxLayer || reduced) return;
   if (data.kind === 'pop-ring') spawnPopRingFx(data.x, data.y, data.artBaseUrl);
   else if (data.kind === 'sparks') spawnSparksFx(data.x, data.y, data.artBaseUrl);
-  else if (data.kind === 'bubble-pop') spawnBubblePopFx(data.x, data.y, data.artBaseUrl, data.boxWidth || 250, data.boxHeight || 204);
 });

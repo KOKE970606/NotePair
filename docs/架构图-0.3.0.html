@@ -451,7 +451,7 @@ footer { color: var(--soft); font-size: 13px; }
 <!-- 8 查表 -->
 <section id="reference">
   <h2>查表</h2>
-  <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。</p>
+  <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台页面按顺序加载 <code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>、<code>tray-stage-panel.js</code>、<code>tray-stage.js</code>。</p>
   <div>
     <details>
       <summary>IPC 通道（窗口和主进程之间）</summary>
@@ -463,7 +463,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice landing flush-request pass-reset kb-original kb-home update motion</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
           <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy close</td></tr>
-          <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly tray-pull item-ghost burst；回 settled flight</td></tr>
+          <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly tray-pull burst；回 settled flight</td></tr>
           <tr><td class="mono">workspace: update:</td><td>登录页 ↔ 主进程</td><td class="mono">workspace:hide workspace:minimize update:before update:ready</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">spawn-tray-box drawer-pull</td></tr>
           <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state update-box put-item remove-item move-loose dissolve-box launch-item context-menu drop-external stage-pass stage-focus；推 state blur</td></tr>

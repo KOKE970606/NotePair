@@ -147,8 +147,41 @@ test('桌面舞台预加载只暴露固定通道，打包清单带着舞台与�
   assert.match(stageJs, /e\.key === 'Escape'/);
   assert.doesNotMatch(stageCss, /ico-badge/);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
-  for (const file of ['tray-box-physics.cjs', 'tray-stage.html', 'tray-stage.css', 'tray-stage.js', 'tray-stage-preload.cjs']) {
+  for (const file of ['tray-box-physics.cjs', 'tray-stage.html', 'tray-stage.css', 'tray-stage.js', 'tray-stage-fx.js', 'tray-stage-panel.js', 'tray-stage-preload.cjs']) {
     assert.ok(pkg.build.files.includes(file), file);
     assert.ok(fs.existsSync(path.join(__dirname, file)), file);
   }
+});
+
+test('未归位时物理保持醒着，收敛或减少动效后休眠', () => {
+  const slot = physics.slotCoords(0, 3);
+  const world = {
+    chaos: 0,
+    dragging: false,
+    calm: false,
+    items: [physics.createItem('a', 0, 3)],
+    order: ['a'],
+    heldKey: null,
+    previewSlot: null,
+    area: { width: 280, height: 180 },
+    crest: physics.createCrest('办公'),
+    lastBonkAt: 0,
+  };
+  world.items[0].x = slot.x + 30;
+  const box = { cols: 3, rows: 2 };
+  const first = physics.stepWorld(world, box, 0);
+  assert.equal(first.active, true);
+  let last = first;
+  for (let i = 1; i < 400 && last.active; i += 1) last = physics.stepWorld(world, box, i * 16);
+  assert.equal(last.active, false);
+  assert.equal(world.items[0].x, slot.x);
+  assert.equal(world.items[0].vx, 0);
+  world.calm = true;
+  world.items[0].x = slot.x + 40;
+  world.items[0].vx = 3;
+  const calm = physics.stepWorld(world, box, 9000);
+  assert.equal(calm.active, false);
+  assert.deepEqual(calm.bonks, []);
+  assert.equal(world.items[0].x, slot.x);
+  assert.equal(world.items[0].vx, 0);
 });

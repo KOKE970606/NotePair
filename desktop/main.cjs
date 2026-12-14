@@ -552,6 +552,8 @@ app.whenReady().then(async () => {
     downloads: app.getPath('downloads'),
   });
   desktopTray = createDesktopTray({
+    app,
+    cacheDir: path.join(app.getPath('userData'), 'desktop-tray', 'icon-cache'),
     trayStore: createTrayStore({ userDataDir: app.getPath('userData') }),
     trayHelper: createTrayHelper({
       exe: path.join(__dirname, 'tray-helper', 'tray-helper.exe'),

@@ -70,7 +70,6 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   let trayPoll = null;
   let pull = null; // { settle: resolve | null, cursor }
   let trayPull = null;
-  let itemGhost = null;
   const burstPoints = new Map(); // id -> { point, timer }
   let burstSerial = 0;
   const flights = new Map(); // id -> { points, shown, arrived, timer }
@@ -109,7 +108,6 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     const points = [
       ...(pull ? [pull.cursor] : []),
       ...(trayPull ? [trayPull.anchor, trayPull.cursor] : []),
-      ...(itemGhost ? [itemGhost.cursor] : []),
       ...[...burstPoints.values()].map(b => b.point),
       ...[...flights.values()].flatMap(flight => flight.points),
     ];
@@ -131,15 +129,15 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   const local = point => ({ x: point.x - bounds.x, y: point.y - bounds.y });
   function stopPoll() { clearInterval(poll); poll = null; }
   function stopTrayPoll() {
-    if (trayPull || itemGhost) return;
+    if (trayPull) return;
     clearInterval(trayPoll);
     trayPoll = null;
   }
   function settleIdle(delay = 120) {
     clearTimeout(hideTimer);
-    if (pull || trayPull || itemGhost || burstPoints.size || flights.size) return;
+    if (pull || trayPull || burstPoints.size || flights.size) return;
     hideTimer = setTimeout(() => {
-      if (!pull && !trayPull && !itemGhost && !burstPoints.size && !flights.size && win && !win.isDestroyed()) { win.hide(); bounds = null; }
+      if (!pull && !trayPull && !burstPoints.size && !flights.size && win && !win.isDestroyed()) { win.hide(); bounds = null; }
     }, delay);
   }
   function wake() {
@@ -245,7 +243,6 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     trayPoll = setInterval(() => {
       const cursor = screen.getCursorScreenPoint();
       if (trayPull) trayPull.cursor = cursor;
-      if (itemGhost) itemGhost.cursor = cursor;
       cover();
       if (trayPull) {
         const dist = Math.hypot(cursor.x - trayPull.anchor.x, cursor.y - trayPull.anchor.y);
@@ -274,9 +271,6 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
         } else if (trayPull.shown) {
           send('fx:tray-pull', { phase: 'move', cursor: local(cursor) });
         }
-      }
-      if (itemGhost) {
-        send('fx:item-ghost', { active: true, cursor: local(cursor) });
       }
     }, 8);
   }
@@ -308,24 +302,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     settleIdle(400);
   }
 
-  /** 跨窗口拖图标：全屏动画层画跟手倾斜浮卡。 */
-  function itemGhostStart({ iconUrl = '', name = '' }) {
-    const cursor = screen.getCursorScreenPoint();
-    itemGhost = { cursor, iconUrl, name };
-    wake();
-    send('fx:item-ghost', { active: true, cursor: local(cursor), iconUrl, name });
-    ensureTrayPoll();
-  }
-
-  function itemGhostEnd() {
-    if (!itemGhost) return;
-    itemGhost = null;
-    stopTrayPoll();
-    send('fx:item-ghost', { active: false });
-    settleIdle();
-  }
-
-  /** 全屏手绘特效（啵环、四星芒、解除泡泡）。不被任何盒子边缘裁切。 */
+  /** 全屏手绘特效（啵环、四星芒）。不被任何盒子边缘裁切。 */
   function burst({ kind, x, y, artBaseUrl = '', boxWidth = 250, boxHeight = 204 }) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const id = ++burstSerial;
@@ -343,7 +320,6 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   function destroy() {
     stopPoll();
     trayPull = null;
-    itemGhost = null;
     clearInterval(trayPoll);
     trayPoll = null;
     for (const item of burstPoints.values()) clearTimeout(item.timer);
@@ -368,8 +344,6 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     trayPullStart,
     trayPullEnd,
     trayPullCancel,
-    itemGhostStart,
-    itemGhostEnd,
     burst,
     fly,
     destroy,

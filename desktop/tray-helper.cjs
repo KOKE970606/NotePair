@@ -18,6 +18,20 @@ function hwndText(hwnd) {
   return String(hwnd);
 }
 
+function sweepLegacyIconCache(cacheDir) {
+  try {
+    if (!cacheDir || !fs.existsSync(cacheDir)) return;
+    for (const name of fs.readdirSync(cacheDir)) {
+      if (!name.endsWith('.png') || name.endsWith('-v2.png')) continue;
+      const full = path.join(cacheDir, name);
+      try {
+        if (!fs.statSync(full).isFile()) continue;
+        fs.unlinkSync(full);
+      } catch (error) { /* 清不掉就留着，不影响启动 */ }
+    }
+  } catch (error) { /* 目录读不了就跳过 */ }
+}
+
 function createTrayHelper(opts) {
   const options = opts || {};
   const exe = options.exe || path.join(__dirname, 'tray-helper', 'tray-helper.exe');
@@ -100,6 +114,7 @@ function createTrayHelper(opts) {
   }
 
   function start() {
+    sweepLegacyIconCache(cacheDir);
     if (child && ready) return Promise.resolve();
     if (starting) return starting;
     stopped = false;
@@ -242,6 +257,7 @@ function createTrayHelper(opts) {
 
 module.exports = {
   createTrayHelper,
+  sweepLegacyIconCache,
   REQUEST_TIMEOUT_MS,
   CONTEXT_MENU_TIMEOUT_MS,
   START_TIMEOUT_MS,

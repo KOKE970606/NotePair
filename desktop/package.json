@@ -79,6 +79,8 @@
       "tray-stage.html",
       "tray-stage.css",
       "tray-stage.js",
+      "tray-stage-fx.js",
+      "tray-stage-panel.js",
       "tray-stage-preload.cjs"
     ],
     "extraResources": [

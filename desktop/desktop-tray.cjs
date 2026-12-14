@@ -1,7 +1,10 @@
 // 桌面收纳盒编排：没有盒子时不碰原生桌面；有盒子才藏起图标层、打开单扇统一桌面舞台窗。
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const physics = require('./tray-box-physics.cjs');
+const { sweepLegacyIconCache } = require('./tray-helper.cjs');
 
 function boxSize(box) {
   return physics.windowSize(box);
@@ -38,6 +41,11 @@ function createDesktopTray(opts) {
   let hidDesktop = false;
   let booted = false;
   let wired = false;
+  let liveSync = false;
+  let desktopTimer = null;
+  let displayTimer = null;
+  const desktopWatchers = [];
+  const screenHandlers = [];
 
   function areaRect() {
     if (typeof workArea === 'function') return workArea();
@@ -204,6 +212,7 @@ function createDesktopTray(opts) {
       }
       await trayHelper.setDesktopVisible(false);
       hidDesktop = true;
+      ensureLiveSync();
     } catch (error) {
       await restoreNativeDesktop();
       throw error;
@@ -256,7 +265,84 @@ function createDesktopTray(opts) {
     return result;
   }
 
+  function desktopWatchList() {
+    if (Object.prototype.hasOwnProperty.call(opts, 'watchDesktop')) {
+      return Array.isArray(opts.watchDesktop) ? opts.watchDesktop.filter((dir) => typeof dir === 'string' && dir) : [];
+    }
+    const found = [];
+    if (opts.app && typeof opts.app.getPath === 'function') {
+      try { found.push(opts.app.getPath('desktop')); } catch (error) { /* 拿不到系统桌面目录就跳过 */ }
+    }
+    try { found.push(path.join(os.homedir(), 'Desktop')); } catch (error) { /* 静默 */ }
+    const uniq = [];
+    for (const dir of found) if (dir && !uniq.includes(dir)) uniq.push(dir);
+    return uniq;
+  }
+
+  function scheduleDesktopRefresh() {
+    if (desktopTimer) clearTimeout(desktopTimer);
+    desktopTimer = setTimeout(() => {
+      desktopTimer = null;
+      if (!stageWin || stageWin.isDestroyed()) return;
+      refreshLoose().then(() => sendStageState()).catch((error) => {
+        console.error('桌面目录刷新没完成', error.message);
+      });
+    }, 400);
+  }
+
+  function scheduleDisplayRefresh() {
+    if (displayTimer) clearTimeout(displayTimer);
+    displayTimer = setTimeout(() => {
+      displayTimer = null;
+      if (!stageWin || stageWin.isDestroyed()) return;
+      const rect = desktopRect();
+      stageWin.setBounds(rect);
+      sendStageState();
+    }, 400);
+  }
+
+  function ensureLiveSync() {
+    if (liveSync) return;
+    liveSync = true;
+    for (const dir of desktopWatchList()) {
+      try {
+        if (!fs.existsSync(dir)) continue;
+        const watcher = fs.watch(dir, () => scheduleDesktopRefresh());
+        watcher.on('error', () => {});
+        desktopWatchers.push(watcher);
+      } catch (error) { /* 没权限或目录不在，不挡舞台 */ }
+    }
+    const screen = opts.screen;
+    if (screen && typeof screen.on === 'function') {
+      const onChange = () => scheduleDisplayRefresh();
+      for (const name of ['display-metrics-changed', 'display-added', 'display-removed']) {
+        screen.on(name, onChange);
+        screenHandlers.push([name, onChange]);
+      }
+    }
+  }
+
+  function releaseLiveSync() {
+    liveSync = false;
+    if (desktopTimer) { clearTimeout(desktopTimer); desktopTimer = null; }
+    if (displayTimer) { clearTimeout(displayTimer); displayTimer = null; }
+    while (desktopWatchers.length) {
+      const watcher = desktopWatchers.pop();
+      try { watcher.close(); } catch (error) { /* 静默 */ }
+    }
+    const screen = opts.screen;
+    while (screenHandlers.length) {
+      const pair = screenHandlers.pop();
+      if (screen && typeof screen.removeListener === 'function') {
+        try { screen.removeListener(pair[0], pair[1]); } catch (error) { /* 静默 */ }
+      } else if (screen && typeof screen.off === 'function') {
+        try { screen.off(pair[0], pair[1]); } catch (error) { /* 静默 */ }
+      }
+    }
+  }
+
   async function restoreNativeDesktop() {
+    releaseLiveSync();
     if (hidDesktop) {
       try { await trayHelper.setDesktopVisible(true); } catch (error) {
         console.error('恢复桌面图标失败', error.message);
@@ -275,6 +361,7 @@ function createDesktopTray(opts) {
   }
 
   async function stop() {
+    releaseLiveSync();
     if (drawerPull) {
       drawerPull = null;
       fxLayer?.trayPullCancel();
@@ -457,6 +544,7 @@ function createDesktopTray(opts) {
 
   async function start() {
     wire();
+    if (opts.cacheDir) sweepLegacyIconCache(opts.cacheDir);
     if (booted) return { active: hidDesktop };
     booted = true;
     const list = trayStore.listBoxes();
