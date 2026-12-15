@@ -57,6 +57,9 @@ function createDesktopTray(opts) {
   let stageFocusable = false;
   let lastEnsureAt = 0;
   let stageIgnoreMouse = true;
+  let passSeq = 0;
+  let passChecking = false;
+  let passBlockedUntil = 0;
   const coverCheckMs = Number.isFinite(opts.coverCheckMs) ? Math.max(0, opts.coverCheckMs) : 300;
   const wakeDelayMs = Number.isFinite(opts.wakeDelayMs) ? Math.max(0, opts.wakeDelayMs) : 500;
   const desktopWatchers = [];
@@ -244,6 +247,9 @@ function createDesktopTray(opts) {
     });
     guard(win);
     stopCoverCheck();
+    ++passSeq;
+    passChecking = false;
+    passBlockedUntil = 0;
     stageFocusable = false;
     stageIgnoreMouse = true;
     win.setIgnoreMouseEvents(true, { forward: true });
@@ -484,6 +490,8 @@ function createDesktopTray(opts) {
   }
 
   function rearmStagePass() {
+    ++passSeq;
+    passBlockedUntil = 0;
     setStageIgnoreMouse(false, false);
     setStageIgnoreMouse(true, true);
   }
@@ -546,6 +554,9 @@ function createDesktopTray(opts) {
     if (displayTimer) { clearTimeout(displayTimer); displayTimer = null; }
     if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
     stopCoverCheck();
+    ++passSeq;
+    passChecking = false;
+    passBlockedUntil = 0;
     stageFocusable = false;
     lastEnsureAt = 0;
     while (desktopWatchers.length) {
@@ -821,7 +832,41 @@ function createDesktopTray(opts) {
     });
     ipcMain.on('tray:stage-pass', (event, ignore) => {
       if (!isStage(event) || !stageWin || stageWin.isDestroyed()) return;
-      setStageIgnoreMouse(ignore === true, false);
+      if (ignore === true) {
+        ++passSeq;
+        passBlockedUntil = 0;
+        setStageIgnoreMouse(true, false);
+        return;
+      }
+      if (!stageIgnoreMouse) return;
+      if (typeof trayHelper.isCursorOnStage !== 'function') {
+        setStageIgnoreMouse(false, false);
+        return;
+      }
+      if (passChecking) return;
+      if (Date.now() < passBlockedUntil) {
+        stageWin.webContents.send('tray:pass-sync', true);
+        return;
+      }
+      const seq = ++passSeq;
+      const win = stageWin;
+      passChecking = true;
+      void trayHelper.isCursorOnStage(win.getNativeWindowHandle()).then((res) => {
+        if (seq !== passSeq || !liveSync || win !== stageWin || win.isDestroyed()) return;
+        if (!res || res.onDesktop !== false) {
+          passBlockedUntil = 0;
+          setStageIgnoreMouse(false, false);
+        } else {
+          passBlockedUntil = Date.now() + 150;
+          win.webContents.send('tray:pass-sync', true);
+        }
+      }).catch(() => {
+        if (seq === passSeq && liveSync && win === stageWin && !win.isDestroyed()) {
+          setStageIgnoreMouse(false, false);
+        }
+      }).finally(() => {
+        passChecking = false;
+      });
     });
     ipcMain.on('tray:stage-focus', (event, focusable) => {
       if (!isStage(event) || !stageWin || stageWin.isDestroyed()) return;

@@ -691,18 +691,33 @@ static class TrayHelper
             + ",\"zRestored\":" + (zRestored ? "true" : "false"));
     }
 
+    static bool IsDesktopHwnd(IntPtr hit)
+    {
+        if (hit == IntPtr.Zero) return false;
+        IntPtr host;
+        IntPtr list;
+        FindDesktop(out host, out list);
+        if (host != IntPtr.Zero && (hit == host || IsChild(host, hit))) return true;
+        var cls = new StringBuilder(128);
+        if (GetClassName(hit, cls, cls.Capacity) == 0) return false;
+        string name = cls.ToString();
+        return name == "Progman" || name == "WorkerW" || name == "SHELLDLL_DefView" || name == "SysListView32";
+    }
+
     static void IsCursorOnStage(IntPtr hwnd, int id)
     {
         if (hwnd == IntPtr.Zero) { ReplyFail(id, "bad hwnd"); return; }
         POINT pt;
         if (!GetCursorPos(out pt))
         {
-            ReplyOk(id, "\"onStage\":false");
+            ReplyOk(id, "\"onStage\":false,\"onDesktop\":false");
             return;
         }
         IntPtr hit = WindowFromPoint(pt);
         bool onStage = hit != IntPtr.Zero && (hit == hwnd || IsChild(hwnd, hit));
-        ReplyOk(id, "\"onStage\":" + (onStage ? "true" : "false"));
+        bool onDesktop = onStage || IsDesktopHwnd(hit);
+        ReplyOk(id, "\"onStage\":" + (onStage ? "true" : "false")
+            + ",\"onDesktop\":" + (onDesktop ? "true" : "false"));
     }
 
     static void Attach(IntPtr hwnd, int id, int x, int y, int width, int height)

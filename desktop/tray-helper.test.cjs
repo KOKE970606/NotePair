@@ -342,11 +342,11 @@ test('协议支持传双屏物理区域挂接、输入子窗自愈、光标检�
   assert.equal(lines[3].parsePath, 'C:\\Users\\a\\Desktop\\Demo.lnk');
   ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[0].id, ok: true, mode: 'setparent' })}\n`);
   ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[1].id, ok: true, legacyRestored: true, zRestored: false })}\n`);
-  ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[2].id, ok: true, onStage: true })}\n`);
+  ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[2].id, ok: true, onStage: true, onDesktop: false })}\n`);
   ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[3].id, ok: true })}\n`);
   assert.equal((await attach).mode, 'setparent');
   assert.deepEqual(await ensure, { legacyRestored: true, zRestored: false });
-  assert.deepEqual(await onStage, { onStage: true });
+  assert.deepEqual(await onStage, { onStage: true, onDesktop: false });
   assert.equal((await recycle).ok, true);
 });
 
@@ -354,7 +354,9 @@ test('TrayHelper 用 GetAncestor 复用同宿主 Attach、确保输入子窗可�
   const cs = fs.readFileSync(path.join(__dirname, 'tray-helper', 'TrayHelper.cs'), 'utf8');
   assert.match(cs, /static extern IntPtr GetAncestor\(IntPtr hwnd, uint flags\);/);
   assert.match(cs, /static extern IntPtr WindowFromPoint\(POINT pt\);/);
+  assert.match(cs, /static bool IsDesktopHwnd\(IntPtr hit\)/);
   assert.match(cs, /static void IsCursorOnStage\(/);
+  assert.match(cs, /\\"onDesktop\\":/);
   assert.match(cs, /static bool EnsureLegacyChildVisible\(IntPtr hwnd\)/);
   assert.match(cs, /FindWindowEx\(hwnd, IntPtr\.Zero, "Chrome_RenderWidgetHostHWND", null\)/);
   assert.match(cs, /ShowWindow\(legacy, SW_SHOWNOACTIVATE\)/);

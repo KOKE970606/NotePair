@@ -105,7 +105,7 @@ function harness(preset, extra) {
     async attachDesktopLayer(_hwnd, bounds) { calls.push(bounds ? `attach:${bounds.x},${bounds.y},${bounds.width}x${bounds.height}` : 'attach'); return { mode: 'setparent' }; },
     async detachDesktopLayer() { calls.push('detach'); return { ok: true }; },
     async ensureStageVisible() { calls.push('ensure'); return { legacyRestored: false, zRestored: false }; },
-    async isCursorOnStage() { calls.push('onStage'); return { onStage: true }; },
+    async isCursorOnStage() { calls.push('onStage'); return { onStage: true, onDesktop: true }; },
     async launchItem(parsePath) { calls.push(`launch:${parsePath}`); return { ok: true }; },
     async openContextMenu(_parsePath, x, y) { calls.push(`menu:${x},${y}`); return { invoked: false }; },
     async resolvePaths(paths) {
@@ -1351,8 +1351,9 @@ test('recoverAfterWake 无盒子时不碰桌面；有盒子时重对齐舞台、
   }
 });
 
-test('穿透态零轮询；交互态被其他窗口遮挡时自动切回分层穿透，并去重焦点切换', async () => {
-  let onStage = true;
+test('穿透态零轮询且拦截前景遮挡下的摘分层请求；交互态被遮挡时自动切回分层穿透', async () => {
+  let onStage = false;
+  let onDesktop = false;
   let stageProbeCount = 0;
   const h = harness([{ box: { x: 200, y: 200, cols: 3, rows: 2 } }], {
     coverCheckMs: 12,
@@ -1360,7 +1361,7 @@ test('穿透态零轮询；交互态被其他窗口遮挡时自动切回分层�
   });
   h.helper.isCursorOnStage = async () => {
     stageProbeCount += 1;
-    return { onStage };
+    return { onStage, onDesktop };
   };
   try {
     await h.tray.start();
@@ -1374,17 +1375,32 @@ test('穿透态零轮询；交互态被其他窗口遮挡时自动切回分层�
     assert.equal(stageProbeCount, 0, '穿透分层态不应轮询 isCursorOnStage');
     assert.equal(win.ignore, true);
 
-    // 2. 切入交互态（非分层）后，鼠标留在舞台上时保持交互态；不反复调用 ensureStageVisible
-    h.calls.length = 0;
+    // 2. 前景应用遮挡盒子（onDesktop=false）时，即使 { forward: true } 穿透发来 stage-pass(false) 也拒绝摘除分层态
+    win.ignoreLog.length = 0;
+    win.sent.length = 0;
     h.ipc.onMap.get('tray:stage-pass')(stageEv, false);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(win.ignore, true, '被前景窗口遮挡时绝不能切到非分层态，否则引发壁纸闪烁');
+    assert.equal(win.ignoreLog.some((e) => e.ignore === false), false);
+    assert.ok(win.sent.some((m) => m.channel === 'tray:pass-sync' && m.payload === true));
+
+    // 3. 鼠标真的回到桌面盒区（onDesktop=true）后，复位冷却并发 stage-pass(false) 才放行切入交互态
+    h.ipc.onMap.get('tray:stage-pass')(stageEv, true);
+    onStage = true;
+    onDesktop = true;
+    h.calls.length = 0;
+    stageProbeCount = 0;
+    h.ipc.onMap.get('tray:stage-pass')(stageEv, false);
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(win.ignore, false);
     assert.equal(h.calls.includes('ensure'), false, '普通悬停切入交互态不应触发 SWP_FRAMECHANGED 级联调用');
     await new Promise((resolve) => setTimeout(resolve, 35));
     assert.ok(stageProbeCount >= 1);
     assert.equal(win.ignore, false);
 
-    // 3. 切到别的窗口遮挡了舞台（onStage = false），自动切回分层穿透态并停掉轮询
+    // 4. 切到别的窗口遮挡了舞台（onStage=false, onDesktop=false），自动切回分层穿透态并停掉轮询
     onStage = false;
+    onDesktop = false;
     win.sent.length = 0;
     await new Promise((resolve) => setTimeout(resolve, 35));
     assert.equal(win.ignore, true, '被遮挡时应自动切回 WS_EX_LAYERED 穿透态，避免壁纸黑底');
@@ -1393,7 +1409,7 @@ test('穿透态零轮询；交互态被其他窗口遮挡时自动切回分层�
     await new Promise((resolve) => setTimeout(resolve, 35));
     assert.equal(stageProbeCount, countAfterRevert, '回到穿透态后应立即停止轮询');
 
-    // 4. 重复 tray:stage-focus(false) 不应反复调 setFocusable 与 ensureStageVisible；状态变化才调用
+    // 5. 重复 tray:stage-focus(false) 不应反复调 setFocusable 与 ensureStageVisible；状态变化才调用
     h.calls.length = 0;
     win.focusLog.length = 0;
     h.ipc.onMap.get('tray:stage-focus')(stageEv, false);

@@ -241,7 +241,10 @@ function createTrayHelper(opts) {
   async function isCursorOnStage(hwnd) {
     const msg = await rpc('isCursorOnStage', { hwnd: hwndText(hwnd) }, REQUEST_TIMEOUT_MS);
     if (!msg.ok) throw new Error(msg.error || 'isCursorOnStage failed');
-    return { onStage: !!msg.onStage };
+    return {
+      onStage: !!msg.onStage,
+      onDesktop: msg.onDesktop != null ? !!msg.onDesktop : !!msg.onStage,
+    };
   }
 
   async function launchItem(parsePath) {
