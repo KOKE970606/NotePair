@@ -321,10 +321,11 @@ test('实机只读列出桌面图标', {
   assert.match(written, /"cmd":"quit"/);
 });
 
-test('协议支持传双屏物理区域挂接与安全移入回收站参数', async () => {
+test('协议支持传双屏物理区域挂接、输入子窗自愈与安全移入回收站参数', async () => {
   const ctx = scripted();
   await untilReady(ctx);
   const attach = ctx.helper.attachDesktopLayer(Buffer.alloc(8, 2), { x: -1920, y: 0, width: 3840, height: 1040 });
+  const ensure = ctx.helper.ensureStageVisible(Buffer.alloc(8, 2));
   const recycle = ctx.helper.recycleItem('C:\\Users\\a\\Desktop\\Demo.lnk');
   await new Promise((resolve) => setImmediate(resolve));
   const lines = ctx.children[0].written.trim().split('\n').map((line) => JSON.parse(line));
@@ -332,10 +333,27 @@ test('协议支持传双屏物理区域挂接与安全移入回收站参数', as
   assert.equal(lines[0].x, -1920);
   assert.equal(lines[0].width, 3840);
   assert.equal(lines[0].height, 1040);
-  assert.equal(lines[1].cmd, 'recycleItem');
-  assert.equal(lines[1].parsePath, 'C:\\Users\\a\\Desktop\\Demo.lnk');
+  assert.equal(lines[1].cmd, 'ensureStageVisible');
+  assert.ok(lines[1].hwnd);
+  assert.equal(lines[2].cmd, 'recycleItem');
+  assert.equal(lines[2].parsePath, 'C:\\Users\\a\\Desktop\\Demo.lnk');
   ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[0].id, ok: true, mode: 'setparent' })}\n`);
-  ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[1].id, ok: true })}\n`);
+  ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[1].id, ok: true, legacyRestored: true, zRestored: false })}\n`);
+  ctx.children[0].stdout.emit('data', `${JSON.stringify({ id: lines[2].id, ok: true })}\n`);
   assert.equal((await attach).mode, 'setparent');
+  assert.deepEqual(await ensure, { legacyRestored: true, zRestored: false });
   assert.equal((await recycle).ok, true);
+});
+
+test('TrayHelper 用 GetAncestor 复用同宿主 Attach 并确保输入子窗可见', () => {
+  const cs = fs.readFileSync(path.join(__dirname, 'tray-helper', 'TrayHelper.cs'), 'utf8');
+  assert.match(cs, /static extern IntPtr GetAncestor\(IntPtr hwnd, uint flags\);/);
+  assert.match(cs, /static bool EnsureLegacyChildVisible\(IntPtr hwnd\)/);
+  assert.match(cs, /FindWindowEx\(hwnd, IntPtr\.Zero, "Chrome_RenderWidgetHostHWND", null\)/);
+  assert.match(cs, /ShowWindow\(legacy, SW_SHOWNOACTIVATE\)/);
+  const attachBody = cs.slice(cs.indexOf('static void Attach('), cs.indexOf('static void Detach('));
+  assert.match(attachBody, /existing != null && existing\.mode == "setparent" && GetAncestor\(hwnd, GA_PARENT\) == host/);
+  assert.match(attachBody, /\\"reused\\":true/);
+  assert.match(attachBody, /EnsureLegacyChildVisible\(hwnd\)/);
+  assert.ok(attachBody.indexOf('GetAncestor(hwnd, GA_PARENT) == host') < attachBody.indexOf('Detach(hwnd, id, false)'));
 });

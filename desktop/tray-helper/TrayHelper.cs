@@ -32,7 +32,10 @@ static class TrayHelper
     const int SHIL_JUMBO = 4;
     const int ILD_TRANSPARENT = 1;
     const int SW_HIDE = 0;
+    const int SW_SHOWNOACTIVATE = 4;
     const int SW_SHOW = 5;
+    const uint GA_PARENT = 1;
+    const uint GW_CHILD = 5;
     const int GWLP_HWNDPARENT = -8;
     const int GWL_EXSTYLE = -20;
     const int GWL_STYLE = -16;
@@ -373,6 +376,8 @@ static class TrayHelper
     static extern int GetClassName(IntPtr hwnd, StringBuilder name, int max);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
@@ -596,6 +601,11 @@ static class TrayHelper
             Detach(HwndOf(root, "hwnd"), id, true);
             return;
         }
+        if (cmd == "ensureStageVisible")
+        {
+            EnsureStageVisible(HwndOf(root, "hwnd"), id);
+            return;
+        }
         if (cmd == "recycleItem")
         {
             RecycleItem(id, root.Str("parsePath"));
@@ -647,6 +657,32 @@ static class TrayHelper
             + ",\"wasVisible\":" + (wasVisible ? "true" : "false"));
     }
 
+    static bool EnsureLegacyChildVisible(IntPtr hwnd)
+    {
+        IntPtr legacy = FindWindowEx(hwnd, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null);
+        if (legacy == IntPtr.Zero) return false;
+        if ((GetWindowLong(legacy, GWL_STYLE) & WS_VISIBLE) != 0) return false;
+        ShowWindow(legacy, SW_SHOWNOACTIVATE);
+        return true;
+    }
+
+    static void EnsureStageVisible(IntPtr hwnd, int id)
+    {
+        if (hwnd == IntPtr.Zero) { ReplyFail(id, "bad hwnd"); return; }
+        bool legacyRestored = EnsureLegacyChildVisible(hwnd);
+        bool zRestored = false;
+        IntPtr host;
+        IntPtr list;
+        FindDesktop(out host, out list);
+        if (host != IntPtr.Zero && GetAncestor(hwnd, GA_PARENT) == host && GetWindow(host, GW_CHILD) != hwnd)
+        {
+            SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            zRestored = true;
+        }
+        ReplyOk(id, "\"legacyRestored\":" + (legacyRestored ? "true" : "false")
+            + ",\"zRestored\":" + (zRestored ? "true" : "false"));
+    }
+
     static void Attach(IntPtr hwnd, int id, int x, int y, int width, int height)
     {
         if (hwnd == IntPtr.Zero) { ReplyFail(id, "bad hwnd"); return; }
@@ -655,6 +691,35 @@ static class TrayHelper
         FindDesktop(out host, out list);
         if (host == IntPtr.Zero) { ReplyFail(id, "desktop host not found"); return; }
         long key = hwnd.ToInt64();
+        AttachState existing = null;
+        lock (gate)
+        {
+            attached.TryGetValue(key, out existing);
+        }
+        // 已在当前桌面宿主下就只刷新相对位置和 Z 序，避免反复 Detach + SetParent 弄丢透明窗的鼠标穿透转发。
+        // 无 WS_CHILD 位的挂接窗口需要用 GetAncestor(GA_PARENT) 查真实宿主。
+        if (existing != null && existing.mode == "setparent" && GetAncestor(hwnd, GA_PARENT) == host)
+        {
+            if (width > 0 && height > 0)
+            {
+                int cx = x;
+                int cy = y;
+                RECT hostRect;
+                if (GetWindowRect(host, out hostRect))
+                {
+                    cx = x - hostRect.Left;
+                    cy = y - hostRect.Top;
+                }
+                SetWindowPos(hwnd, HWND_TOP, cx, cy, width, height, SWP_NOACTIVATE);
+            }
+            else
+            {
+                SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            }
+            EnsureLegacyChildVisible(hwnd);
+            ReplyOk(id, "\"mode\":\"setparent\",\"reused\":true,\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
+            return;
+        }
         lock (gate)
         {
             if (attached.ContainsKey(key)) Detach(hwnd, id, false);
@@ -686,6 +751,7 @@ static class TrayHelper
             {
                 SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
             }
+            EnsureLegacyChildVisible(hwnd);
             lock (gate) attached[key] = state;
             ReplyOk(id, "\"mode\":\"setparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
             return;

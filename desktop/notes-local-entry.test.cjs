@@ -221,6 +221,7 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'launchItem',
     'moveLoose',
     'onBlur',
+    'onPassSync',
     'onState',
     'putItem',
     'removeItem',
@@ -231,6 +232,12 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
   assert.match(preload, /getFeel: \(\) => ipcRenderer\.invoke\('tray:feel'\)/);
   assert.match(preload, /stageReady: \(\) => ipcRenderer\.send\('tray:stage-ready'\)/);
   assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(preload), '通道名必须写死');
+});
+
+test('桌面入口禁用原生遮挡检测并接通休眠/解锁恢复', () => {
+  assert.match(MAIN, /appendSwitch\('disable-features',\s*'CalculateNativeWinOcclusion'\)/);
+  assert.match(MAIN, /powerMonitor\.on\('resume',\s*onPowerWake\)/);
+  assert.match(MAIN, /powerMonitor\.on\('unlock-screen',\s*onPowerWake\)/);
 });
 
 test('复制出去的样子（用户 11-25）：「⋯」里的复制和选中复制共用一份规则，勾选框、要点、序号、缩进留着，标题和胶带的记号去掉', async () => {

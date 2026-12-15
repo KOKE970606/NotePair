@@ -18,6 +18,11 @@ const { createTrayHelper } = require('./tray-helper.cjs');
 const { createDesktopTray } = require('./desktop-tray.cjs');
 const { writeTextSync } = require('./atomic-file.cjs');
 
+// 桌面舞台挂在 Progman/WorkerW 下，不属于顶层窗口；关闭原生遮挡检测，避免 Chromium 把 Chrome_RenderWidgetHostHWND 永久隐藏导致点击与拖拽失效。
+if (app && app.commandLine && typeof app.commandLine.appendSwitch === 'function') {
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+}
+
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
 // 本地验证使用独立目录与实例锁，避免碰正在使用的安装版。
 if (!app.isPackaged && process.env.DOUBEAR_TEST_USER_DATA) {
@@ -573,7 +578,13 @@ app.whenReady().then(async () => {
   createPet();
   createTray();
   void notesDesktop.start();
-  powerMonitor.on('resume', () => { if (!quitting && !townAccountPending) void notesDesktop.start(); });
+  const onPowerWake = () => {
+    if (quitting) return;
+    if (!townAccountPending) void notesDesktop.start();
+    desktopTray?.recoverAfterWake?.();
+  };
+  powerMonitor.on('resume', onPowerWake);
+  powerMonitor.on('unlock-screen', onPowerWake);
 
   // 键盘和鼠标计数：只数次数；小熊下面一个数字，每按一下轻轻一颤，停够 8 秒再打字点一下头。
   if (!process.argv.includes('--town-test')) {

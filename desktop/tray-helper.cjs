@@ -232,6 +232,12 @@ function createTrayHelper(opts) {
     return { ok: true };
   }
 
+  async function ensureStageVisible(hwnd) {
+    const msg = await rpc('ensureStageVisible', { hwnd: hwndText(hwnd) }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) throw new Error(msg.error || 'ensureStageVisible failed');
+    return { legacyRestored: !!msg.legacyRestored, zRestored: !!msg.zRestored };
+  }
+
   async function launchItem(parsePath) {
     const msg = await rpc('launch', { parsePath }, REQUEST_TIMEOUT_MS);
     return { ok: !!msg.ok, error: msg.error };
@@ -267,6 +273,7 @@ function createTrayHelper(opts) {
     setDesktopVisible,
     attachDesktopLayer,
     detachDesktopLayer,
+    ensureStageVisible,
     launchItem,
     openContextMenu,
     resolvePaths,

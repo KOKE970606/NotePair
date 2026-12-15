@@ -19,4 +19,5 @@ contextBridge.exposeInMainWorld('trayStageApi', {
   filePath: (file) => webUtils.getPathForFile(file),
   onState: (fn) => ipcRenderer.on('tray:state', (_event, data) => fn(data)),
   onBlur: (fn) => ipcRenderer.on('tray:blur', () => fn()),
+  onPassSync: (fn) => ipcRenderer.on('tray:pass-sync', (_event, ignore) => fn(ignore === true)),
 });

@@ -51,6 +51,13 @@ function createDesktopTray(opts) {
   let liveSync = false;
   let desktopTimer = null;
   let displayTimer = null;
+  let wakeTimer = null;
+  let cursorTimer = null;
+  let lastCursor = null;
+  let lastEnsureAt = 0;
+  let stageIgnoreMouse = true;
+  const cursorPollMs = Number.isFinite(opts.cursorPollMs) ? Math.max(0, opts.cursorPollMs) : 120;
+  const wakeDelayMs = Number.isFinite(opts.wakeDelayMs) ? Math.max(0, opts.wakeDelayMs) : 500;
   const desktopWatchers = [];
   const screenHandlers = [];
 
@@ -225,6 +232,9 @@ function createDesktopTray(opts) {
       skipTaskbar: true,
       resizable: false,
       movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
       focusable: false,
       enableLargerThanScreen: true,
       show: false,
@@ -232,6 +242,7 @@ function createDesktopTray(opts) {
       webPreferences: prefs('tray-stage-preload.cjs'),
     });
     guard(win);
+    stageIgnoreMouse = true;
     win.setIgnoreMouseEvents(true, { forward: true });
     win.on('blur', () => {
       if (!win.isDestroyed()) win.webContents.send('tray:blur');
@@ -421,6 +432,65 @@ function createDesktopTray(opts) {
     return target;
   }
 
+  function ensureStageInteractive(force = false) {
+    if (!liveSync || !stageWin || stageWin.isDestroyed()) return;
+    if (typeof trayHelper.ensureStageVisible !== 'function') return;
+    const now = Date.now();
+    if (!force && now - lastEnsureAt < 500) return;
+    lastEnsureAt = now;
+    void trayHelper.ensureStageVisible(stageWin.getNativeWindowHandle()).catch(() => {});
+  }
+
+  function setStageIgnoreMouse(ignore, syncRenderer = false) {
+    const next = ignore === true;
+    stageIgnoreMouse = next;
+    if (!stageWin || stageWin.isDestroyed()) return;
+    if (next) stageWin.setIgnoreMouseEvents(true, { forward: true });
+    else {
+      stageWin.setIgnoreMouseEvents(false);
+      ensureStageInteractive(false);
+    }
+    if (syncRenderer) stageWin.webContents.send('tray:pass-sync', next);
+  }
+
+  function hitStageTarget(x, y) {
+    for (const box of trayStore.listBoxes()) {
+      const size = physics.glassSize(box);
+      // 上方留出 48px 覆盖探出盒顶的 72px 大图标与标题，左右和下沿略放宽 4px 防边缘抖动。
+      if (x >= box.x - 4 && x <= box.x + size.width + 4 && y >= box.y - 48 && y <= box.y + size.height + 4) {
+        return true;
+      }
+    }
+    for (const item of loose) {
+      if (x >= item.x - 2 && x <= item.x + 80 && y >= item.y - 2 && y <= item.y + 92) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // 主进程光标命中兜底：若 Electron 的 { forward: true } 转发在睡眠/锁屏后静默失效，光标一进目标区就立刻切回实体窗。
+  function checkCursorPass(force = false) {
+    if (!liveSync || !stageWin || stageWin.isDestroyed()) return;
+    const getPt = opts.screen && opts.screen.getCursorScreenPoint;
+    if (typeof getPt !== 'function') return;
+    let pt;
+    try { pt = getPt.call(opts.screen); } catch (error) { return; }
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
+    if (!force && lastCursor && lastCursor.x === pt.x && lastCursor.y === pt.y) return;
+    lastCursor = { x: pt.x, y: pt.y };
+    if (stageIgnoreMouse && hitStageTarget(pt.x, pt.y)) {
+      setStageIgnoreMouse(false, true);
+    }
+  }
+
+  function rearmStagePass() {
+    lastCursor = null;
+    setStageIgnoreMouse(false, false);
+    setStageIgnoreMouse(true, true);
+    checkCursorPass(true);
+  }
+
   function scheduleDesktopRefresh() {
     if (desktopTimer) clearTimeout(desktopTimer);
     desktopTimer = setTimeout(() => {
@@ -441,6 +511,9 @@ function createDesktopTray(opts) {
       void queueLayer(async () => {
         if (turn !== generation || !liveSync || !win || win.isDestroyed()) return;
         await attachStage(win, turn, false);
+        if (turn === generation && liveSync && win === stageWin && !win.isDestroyed()) {
+          rearmStagePass();
+        }
       }).catch((error) => {
         console.error('桌面显示区域更新失败', error.message);
         if (turn === generation) void restoreNativeDesktop();
@@ -466,6 +539,10 @@ function createDesktopTray(opts) {
         screen.on(name, onChange);
         screenHandlers.push([name, onChange]);
       }
+      if (cursorPollMs > 0 && typeof screen.getCursorScreenPoint === 'function') {
+        cursorTimer = setInterval(() => checkCursorPass(false), cursorPollMs);
+        cursorTimer.unref?.();
+      }
     }
   }
 
@@ -473,6 +550,10 @@ function createDesktopTray(opts) {
     liveSync = false;
     if (desktopTimer) { clearTimeout(desktopTimer); desktopTimer = null; }
     if (displayTimer) { clearTimeout(displayTimer); displayTimer = null; }
+    if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
+    if (cursorTimer) { clearInterval(cursorTimer); cursorTimer = null; }
+    lastCursor = null;
+    lastEnsureAt = 0;
     while (desktopWatchers.length) {
       const watcher = desktopWatchers.pop();
       try { watcher.close(); } catch (error) { /* 静默 */ }
@@ -746,12 +827,13 @@ function createDesktopTray(opts) {
     });
     ipcMain.on('tray:stage-pass', (event, ignore) => {
       if (!isStage(event) || !stageWin || stageWin.isDestroyed()) return;
-      stageWin.setIgnoreMouseEvents(ignore === true, { forward: true });
+      setStageIgnoreMouse(ignore === true, false);
     });
     ipcMain.on('tray:stage-focus', (event, focusable) => {
       if (!isStage(event) || !stageWin || stageWin.isDestroyed()) return;
       if (typeof stageWin.setFocusable === 'function') stageWin.setFocusable(focusable === true);
       if (focusable === true && typeof stageWin.focus === 'function') stageWin.focus();
+      ensureStageInteractive(true);
     });
   }
 
@@ -763,6 +845,31 @@ function createDesktopTray(opts) {
     return { active: await bringUpLayer() };
   }
 
+  function recoverAfterWake() {
+    if (stopping || !liveSync || !stageWin || stageWin.isDestroyed()) return;
+    if (wakeTimer) clearTimeout(wakeTimer);
+    wakeTimer = setTimeout(() => {
+      wakeTimer = null;
+      const win = stageWin;
+      const turn = generation;
+      if (stopping || !liveSync || !win || win.isDestroyed()) return;
+      void queueLayer(async () => {
+        if (turn !== generation || stopping || !liveSync || win !== stageWin || win.isDestroyed()) return;
+        await attachStage(win, turn, false);
+        if (turn !== generation || stopping || !liveSync || win !== stageWin || win.isDestroyed()) return;
+        const hidden = await trayHelper.setDesktopVisible(false);
+        if (!hidden.found || hidden.visible) throw new Error('唤醒后桌面图标层状态异常');
+        if (turn !== generation || stopping || !liveSync || win !== stageWin || win.isDestroyed()) return;
+        win.webContents.send('tray:blur');
+        rearmStagePass();
+      }).catch((error) => {
+        console.error('唤醒后桌面舞台恢复失败', error.message);
+        if (turn === generation) void restoreNativeDesktop();
+      });
+    }, wakeDelayMs);
+    wakeTimer.unref?.();
+  }
+
   return {
     start,
     stop,
@@ -770,6 +877,7 @@ function createDesktopTray(opts) {
     spawnAtDefault,
     restoreNativeDesktop,
     dissolve,
+    recoverAfterWake,
   };
 }
 

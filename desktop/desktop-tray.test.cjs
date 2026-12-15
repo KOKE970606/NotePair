@@ -40,6 +40,7 @@ function installWindows(ipc) {
       this.focusable = options.focusable !== false;
       this.bounds = { x: options.x || 0, y: options.y || 0, width: options.width, height: options.height };
       this.sent = [];
+      this.ignoreLog = [];
       this.webContents = Object.assign(new EventEmitter(), {
         mainFrame: {},
         send: (channel, payload) => { this.sent.push({ channel, payload }); },
@@ -59,7 +60,10 @@ function installWindows(ipc) {
     getBounds() { return { ...this.bounds }; }
     setPosition(x, y) { this.bounds.x = x; this.bounds.y = y; }
     setBounds(next) { Object.assign(this.bounds, next); }
-    setIgnoreMouseEvents(ignore) { this.ignore = ignore; }
+    setIgnoreMouseEvents(ignore, opts) {
+      this.ignore = ignore;
+      this.ignoreLog.push({ ignore, forward: Boolean(opts && opts.forward) });
+    }
     setFocusable(flag) { this.focusable = flag; }
     focus() { this.focused = true; }
   }
@@ -96,6 +100,7 @@ function harness(preset, extra) {
     async listDesktopItems() { calls.push('list'); return items.map((item) => ({ ...item })); },
     async attachDesktopLayer(_hwnd, bounds) { calls.push(bounds ? `attach:${bounds.x},${bounds.y},${bounds.width}x${bounds.height}` : 'attach'); return { mode: 'setparent' }; },
     async detachDesktopLayer() { calls.push('detach'); return { ok: true }; },
+    async ensureStageVisible() { calls.push('ensure'); return { legacyRestored: false, zRestored: false }; },
     async launchItem(parsePath) { calls.push(`launch:${parsePath}`); return { ok: true }; },
     async openContextMenu(_parsePath, x, y) { calls.push(`menu:${x},${y}`); return { invoked: false }; },
     async resolvePaths(paths) {
@@ -1301,4 +1306,104 @@ test('浮卡通道已撤，旧图标缓存只删非 v2', () => {
   assert.equal(fs.existsSync(path.join(dir, 'note.txt')), true);
   assert.equal(fs.existsSync(path.join(dir, 'sub', 'nested.png')), true);
   sweepLegacyIconCache(path.join(dir, 'missing'));
+});
+
+test('recoverAfterWake 无盒子时不碰桌面；有盒子时重对齐舞台、复核隐藏并重挂穿透', async () => {
+  const empty = harness([], { wakeDelayMs: 5, cursorPollMs: 0 });
+  try {
+    await empty.tray.start();
+    empty.tray.recoverAfterWake();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.deepEqual(empty.calls, []);
+  } finally {
+    await empty.tray.stop();
+  }
+
+  let cursor = { x: 900, y: 700 };
+  const screen = new EventEmitter();
+  screen.getPrimaryDisplay = () => ({ workArea: WORK });
+  screen.getCursorScreenPoint = () => cursor;
+  const h = harness([{ box: { x: 100, y: 100, cols: 3, rows: 2 } }], {
+    screen,
+    wakeDelayMs: 5,
+    cursorPollMs: 0,
+  });
+  try {
+    await h.tray.start();
+    const win = h.windows.created[0];
+    win.ignoreLog.length = 0;
+    win.sent.length = 0;
+    h.calls.length = 0;
+
+    h.tray.recoverAfterWake();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    assert.ok(h.calls.some((c) => c.startsWith('attach:')), '唤醒后应重对齐桌面舞台');
+    assert.ok(h.calls.includes('hide'), '唤醒后应复核隐藏原生图标层');
+    assert.ok(win.sent.some((m) => m.channel === 'tray:blur'), '唤醒后应通知渲染层清理残留拖拽');
+    assert.deepEqual(win.ignoreLog.slice(0, 2), [
+      { ignore: false, forward: false },
+      { ignore: true, forward: true },
+    ], '唤醒后应重激活鼠标穿透转发钩子');
+    assert.ok(win.sent.some((m) => m.channel === 'tray:pass-sync' && m.payload === true));
+  } finally {
+    await h.tray.stop();
+  }
+});
+
+test('主进程光标命中兜底：转发失效时移入盒体、盒顶大图标区或散落图标会退出穿透态', async () => {
+  let cursor = { x: 900, y: 700 };
+  const screen = new EventEmitter();
+  screen.getPrimaryDisplay = () => ({ workArea: WORK });
+  screen.getCursorScreenPoint = () => cursor;
+  const h = harness([{ box: { x: 200, y: 200, cols: 3, rows: 2 } }], {
+    screen,
+    cursorPollMs: 10,
+    wakeDelayMs: 5,
+  });
+  try {
+    await h.tray.start();
+    const win = h.windows.created[0];
+    const stageEv = ev(win);
+
+    // 停在空白处，一直保持穿透态
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(win.ignore, true);
+
+    // 1. 光标移动到探出盒顶的 72px 大图标区（y = box.y - 30），模拟 { forward: true } 不再发 mousemove
+    cursor = { x: 240, y: 170 };
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(win.ignore, false, '移入盒顶大图标区应由主进程兜底解除穿透');
+    assert.ok(win.sent.some((m) => m.channel === 'tray:pass-sync' && m.payload === false));
+
+    // 模拟渲染层切回空白后恢复穿透态，再测试盒内主体命中
+    win.sent.length = 0;
+    cursor = { x: 900, y: 700 };
+    h.ipc.onMap.get('tray:stage-pass')(stageEv, true);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(win.ignore, true);
+
+    cursor = { x: 260, y: 260 };
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(win.ignore, false, '移入盒体内部应解除穿透');
+
+    // 再切回空白，测试散落图标命中（k1 在 20,20）
+    cursor = { x: 900, y: 700 };
+    h.ipc.onMap.get('tray:stage-pass')(stageEv, true);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(win.ignore, true);
+
+    cursor = { x: 45, y: 50 };
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(win.ignore, false, '移入散落桌面图标应解除穿透');
+    assert.equal(win.options.minimizable, false, '桌面舞台禁用最小化以避免系统误收');
+    assert.ok(h.calls.includes('ensure'), '切入交互态应调用 ensureStageVisible 复核输入子窗可见');
+
+    // 切换焦点也应主动复核输入子窗可见与 Z 序
+    h.calls.length = 0;
+    h.ipc.onMap.get('tray:stage-focus')(stageEv, true);
+    assert.ok(h.calls.includes('ensure'));
+  } finally {
+    await h.tray.stop();
+  }
 });

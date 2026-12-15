@@ -1145,9 +1145,20 @@
   });
 
   api.onBlur(() => {
+    activeDrag = false;
+    boxPhysMap.forEach((bp) => { bp.dragging = false; });
     closePopups(true);
     clearSelection();
     updatePassAt(0, 0);
+  });
+  api.onPassSync?.((ignore) => {
+    const next = ignore === true;
+    if (next && (activeDrag || editingBoxId || armedTearBoxId)) {
+      passing = false;
+      api.setMousePass(false);
+      return;
+    }
+    passing = next;
   });
   api.onState((data) => applyFullState(data));
   api.getState().then((res) => {
