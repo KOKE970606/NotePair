@@ -1,28 +1,50 @@
-/* 知识库窗口（0.4.6 方案乙：小熊剪贴夹 · 卡片本）：浅牛皮纸硬夹板外框里夹着米色纸页，
-   左边分攒起来的主题（彩色胶带）和零散一笔（小纸签），右边熊的汇总用漫黑主点+小黄圆标与蓝点次点拉开扫读层次。 */
+/* 和照片墙共用暖白点阵纸、纸胶带和蓝墨印章。 */
+:root {
+  /* CSS 变量里的相对路径跟着使用处解析，知识库样式在 desktop 目录。 */
+  --kb-grain: url("../assets/looseleaf/paper-grain.svg");
+  --kb-band: url("../assets/looseleaf/note-fiber.svg"), var(--ll-band-stripes);
+}
 html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; }
-body { padding: 10px; box-sizing: border-box; font-family: var(--ll-reading-font); color: var(--ll-ink); }
+body { padding: 10px; box-sizing: border-box; color: var(--ll-ink); }
 .kb-cover {
-  height: 100%; padding: 9px; box-sizing: border-box; border-radius: 13px;
-  background: #dcc7a4 url("../assets/looseleaf/paper-grain.svg");
-  box-shadow: 0 8px 22px rgb(84 70 50 / .24), inset 0 1px 0 rgb(255 255 255 / .42);
+  height: 100%; border-radius: 12px; overflow: hidden;
+  background: var(--kb-grain), var(--ll-album-dots), var(--ll-album);
+  box-shadow: 0 4px 14px #523a2138, inset 0 0 0 1px #7655352b;
 }
 .kb-paper {
-  position: relative; height: 100%; display: flex; flex-direction: column; border-radius: 8px; overflow: hidden;
-  background: var(--ll-paper) url("../assets/looseleaf/paper-grain.svg");
-  box-shadow: 0 2px 6px rgb(84 70 50 / .16);
+  --gutter: clamp(22px, 4vw, 54px);
+  position: relative; display: flex; flex-direction: column; height: 100%;
+  font: 16px/1.6 var(--ll-reading-font); color: #493e31;
 }
+/* 和照片墙相同的题头。中间的收录戳按整张纸居中，不随右侧待理条数偏移。 */
 .kb-bar {
-  height: 48px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 18px;
-  background: rgb(246 239 224 / .55); border-bottom: 1px solid rgb(111 90 67 / .12);
+  flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; gap: 12px; padding: 13px var(--gutter) 7px;
   cursor: grab; touch-action: none; user-select: none;
 }
-.kb-bar h1 {
-  margin: 0 auto 0 0; display: flex; align-items: center; gap: 8px;
-  font: 400 19px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .04em; color: var(--ll-ink);
-}
-.kb-lens { width: 24px; height: 24px; background: url("kb-lens.svg") center / contain no-repeat; flex: none; }
 .kb-bar.is-grabbing { cursor: grabbing; }
+.kb-brand, .kb-actions { display: flex; align-items: center; gap: clamp(12px, 2vw, 28px); }
+.kb-actions { grid-column: 3; justify-content: flex-end; }
+.kb-bar:has(.kb-page-stamp:not([hidden])) .kb-brand::after,
+.kb-bar:has(.kb-page-stamp:not([hidden])) .kb-actions::before {
+  content: ""; flex: 1; height: 2px;
+  background: repeating-linear-gradient(90deg, #a88c645e 0 6px, transparent 6px 11px) left / 100% 1.4px no-repeat;
+}
+.kb-bar h1 {
+  display: flex; align-items: center; position: relative; isolation: isolate; gap: 9px;
+  margin: 0; white-space: nowrap; color: #493d30; -webkit-text-stroke: .19px;
+  font: 400 clamp(23px, 3.2vw, 30px)/1 var(--ll-title-font); letter-spacing: .045em;
+}
+.kb-bar h1::after, .kb-page-head h2::after {
+  content: ""; position: absolute; z-index: -1; right: -4px; bottom: 1px; height: .54em;
+  background: #f3ce6c9c; mask: url("../assets/looseleaf/crayon-fill.svg") center / 100% 100%;
+  transform: rotate(-3deg);
+}
+.kb-bar h1::after { width: 3.45em; }
+.kb-lens { flex: none; width: 1.46em; height: 1.46em; background: url("kb-lens.svg") center / contain no-repeat; }
+.kb-page-stamp { padding-right: .72em; font-size: clamp(60px, 8.4vw, 78px); transform: rotate(-3.5deg); }
+.kb-page-stamp :is(small, i) { left: 0; width: 100%; }
+.kb-page-stamp .is-long { font-size: .18em; }
 .ink-button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
 .ink { width: 21px; height: 21px; overflow: visible; fill: #fbf8f1; stroke: #6f5a43; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
 .ink .line, .ink .red { fill: none; }
@@ -32,117 +54,136 @@ body { padding: 10px; box-sizing: border-box; font-family: var(--ll-reading-font
 .ink-button:hover .ink { transform: translateY(-1px) rotate(-8deg) scale(1.12); }
 .ink-button:active .ink { transform: scale(.92); }
 /* 收回小熊头：和桌面贴、小镇同一枚软陶熊贴纸（用户 11-26）。 */
-.kb-close { width: 32px; height: 32px; }
+.kb-close { flex: none; width: 36px; height: 36px; }
 .kb-close img {
-  width: 24px; height: 24px; object-fit: contain; pointer-events: none;
+  width: 34px; height: 34px; object-fit: contain; pointer-events: none;
   filter: drop-shadow(0 1px 2px rgb(84 70 50 / .24));
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
 }
 .kb-close:hover img { transform: translateY(-1px) rotate(-6deg) scale(1.1); }
 .kb-close:active img { transform: scale(.92); }
 
-/* 「现在就理」：一段胶带，和整理卡「帮我理一理」一样；没东西可理就不出现。 */
-.kb-now, .kb-tape {
-  --tape: var(--ll-tape-3); display: inline-flex; align-items: center; gap: 5px;
-  padding: 4px 15px 4px 10px; border: 0; border-radius: 0; cursor: pointer; white-space: nowrap;
-  font: 14px/1.3 var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .03em;
-  color: color-mix(in srgb, var(--tape) 24%, var(--ll-ink));
-  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 94%, transparent); clip-path: var(--tape-ends);
-  transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
+.kb-now {
+  border: 0; padding: 4px 2px; background: none; color: #66513e; white-space: nowrap;
+  font: 16px/1.45 var(--ll-title-font); cursor: pointer; transition: transform .16s ease;
 }
-.kb-now { --tape: var(--ll-tape-1); transform: rotate(-1.5deg); }
-.kb-now:hover:not(:disabled) { transform: translateY(-2px) rotate(-3deg); }
+.kb-now b {
+  display: inline-grid; place-items: center; position: relative; min-width: 1.65em; height: 1.65em;
+  border: 1.5px solid #c16841; border-radius: 53% 47% 48% 52% / 53% 45% 55% 47%; color: #814329;
+  font-weight: 400; transform: rotate(-7deg);
+}
+.kb-now b::before {
+  content: ""; position: absolute; inset: 0 -2px 0 1px; border: 1px solid #ce744a86;
+  transform: rotate(14deg); border-radius: 57% 43% 49% 51%;
+}
 .kb-now:disabled { cursor: default; opacity: .75; }
+.kb-paper [hidden] { display: none; }
+.kb-body { display: flex; flex: 1; min-height: 0; width: min(100%, 1210px); align-self: center; }
 
-.kb-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 214px 1fr; }
+.kb-tape {
+  --tape: var(--ll-tape-3); display: inline-flex; align-items: center; gap: 6px;
+  min-width: 0; padding: 4.5px 13px; border: 0; cursor: pointer; touch-action: none;
+  background: var(--kb-band), color-mix(in srgb, var(--tape) 61%, transparent);
+  clip-path: var(--ll-torn); color: #493e31;
+  font: 15px/1.4 var(--ll-title-font); text-align: left; letter-spacing: .02em;
+  transform: rotate(var(--turn, -1.5deg)); transition: transform .16s cubic-bezier(.3,1.45,.6,1);
+}
+.kb-now:hover:not(:disabled), .kb-tape:hover { transform: translateY(-2px) rotate(-2deg); }
 
-/* 左边一列标签：攒起来的主题（2+条）用彩色胶带，零散一笔（1条）用轻盈小纸签。 */
+/* 胶带沿左侧贴成一列。左右两边各翻各的，长名字自然换行。 */
 .kb-tags {
+  box-sizing: border-box; flex: 0 0 clamp(167px, 27%, 270px);
   display: flex; flex-direction: column; align-items: flex-start; gap: 7px;
-  padding: 12px 10px 14px 14px; overflow: auto; scrollbar-width: none;
-  border-right: 1.4px dashed rgb(111 90 67 / .18);
+  overflow: hidden auto; padding: 17px 4px 24px var(--gutter);
+  scrollbar-width: none; overscroll-behavior: contain;
 }
-.kb-tags::-webkit-scrollbar { display: none; }
-.kb-tags-cap { margin: 2px 0 2px 4px; font: 11.5px var(--ll-reading-font); color: var(--ll-pencil-mark); letter-spacing: .04em; }
+.kb-tags:empty { display: none; }
 .kb-tags-sep {
-  align-self: stretch; margin: 8px 4px 2px; padding-top: 8px;
-  border-top: 1.2px dashed rgb(111 90 67 / .22);
-  font: 11.5px var(--ll-reading-font); color: var(--ll-pencil-mark);
+  display: flex; align-items: center; gap: 9px; align-self: stretch; margin: 8px 16px 2px 3px;
+  color: #796e60; font: 13px var(--ll-reading-font); letter-spacing: .04em;
 }
-.kb-tagrow { position: relative; display: flex; align-items: center; gap: 2px; max-width: 100%; }
-.kb-tape { max-width: 162px; touch-action: none; }
+.kb-tags-sep::after { content: ""; flex: 1; border-top: 1px dashed #997b544a; }
+.kb-tagrow { flex: none; display: flex; align-items: center; gap: 3px; max-width: 100%; }
 .kb-tagrow:not(.is-untagged) .kb-tape { cursor: grab; }
 .kb-tagrow:not(.is-untagged) .kb-tape:active { cursor: grabbing; }
 body:has(.kb-tagrow.is-dragging) * { cursor: grabbing !important; }
-.kb-tape span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kb-tape small { font: 11.5px var(--ll-reading-font); opacity: .75; flex: none; }
-.kb-tagrow:nth-of-type(4n+2) .kb-tape { --tape: var(--ll-tape-2); }
-.kb-tagrow:nth-of-type(4n+3) .kb-tape { --tape: var(--ll-tape-5); }
-.kb-tagrow:nth-of-type(4n) .kb-tape { --tape: var(--ll-tape-4); }
-.kb-tagrow.is-untagged .kb-tape { --tape: #e3dccd; }
-.kb-tape:hover { transform: translateY(-1px) rotate(-2deg); }
-.kb-tagrow.is-on .kb-tape { transform: translateX(8px) rotate(-1.5deg); filter: saturate(1.25); }
-
-/* 只有 1 条的零散标签：手写小纸签样式，轻一点不与核心大胶带抢眼；保留合并与改名操作。 */
+.kb-tape span { white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
+.kb-tape small { flex: none; font: 12px/1 var(--ll-reading-font); color: #685741; }
+.kb-tagrow:nth-of-type(5n+2) .kb-tape { --tape: var(--ll-tape-2); --turn: 1.4deg; }
+.kb-tagrow:nth-of-type(5n+3) .kb-tape { --tape: var(--ll-tape-4); }
+.kb-tagrow:nth-of-type(5n+4) .kb-tape { --tape: var(--ll-tape-1); --turn: 1.6deg; }
+.kb-tagrow:nth-of-type(5n+5) .kb-tape { --tape: var(--ll-tape-5); }
+.kb-tagrow.is-single .kb-tape, .kb-tagrow.is-untagged .kb-tape {
+  --tape: #eadfcd; color: #6b5a46; font: 13.5px/1.45 var(--ll-reading-font);
+}
 .kb-tagrow.is-single .kb-tape {
-  padding: 2px 10px 2px 8px; border: 1px solid rgb(111 90 67 / .18); border-radius: 4px 6px 4px 5px;
-  background: #fffdf6; clip-path: none;
-  font: 13px/1.45 var(--ll-reading-font); letter-spacing: 0; color: var(--ll-pencil-text);
+  clip-path: none; background: var(--kb-grain), #fffdf6; padding: 3px 10px;
+  border-radius: 2px 5px 3px 4px; box-shadow: 0 1px 3px #80654128;
 }
-.kb-tagrow.is-single .kb-tape:hover { background: #fff4c8; color: var(--ll-ink); transform: translateX(3px); }
-.kb-tagrow.is-single.is-on .kb-tape { background: #fff0ad; border-color: #6f5a43; color: var(--ll-ink); transform: translateX(6px); filter: none; }
-
-.kb-tagrow.is-target .kb-tape { transform: scale(1.08) rotate(2deg); filter: saturate(1.4) brightness(1.03); }
+.kb-tagrow.is-on .kb-tape { background: var(--kb-band), var(--tape); color: var(--ll-ink); }
+.kb-tagrow.is-on .kb-tape span {
+  text-decoration: underline 2px #99481f9e; text-underline-offset: 3px; text-decoration-skip-ink: none;
+}
+.kb-tagrow.is-target .kb-tape { transform: scale(1.07) rotate(3deg); filter: saturate(1.4); }
 .kb-tagrow.is-dragging { opacity: .35; }
-.kb-tagrow .kb-tear { width: 24px; height: 24px; opacity: 0; transition: opacity .15s; flex: none; }
-.kb-tagrow.is-on .kb-tear { opacity: .85; margin-left: 8px; }
+.kb-tagrow .kb-tear { flex: none; width: 21px; height: 24px; visibility: hidden; }
+.kb-tagrow.is-on .kb-tear { visibility: visible; opacity: .7; }
+.kb-tagrow .kb-tear:hover { opacity: 1; }
 .kb-tagrow .kb-tear .ink { width: 17px; height: 17px; }
-.kb-rename { width: 150px; padding: 3px 8px; border: 0; border-bottom: 1.4px dashed rgb(84 70 50 / .45); background: #fffdf6; font: 14px var(--ll-reading-font); color: var(--ll-ink); outline: none; }
-.kb-ghost { position: fixed; z-index: 50; pointer-events: none; transform: rotate(-4deg); box-shadow: 0 6px 14px rgb(84 70 50 / .25); }
+.kb-rename { width: 100%; box-sizing: border-box; min-width: 0; padding: 5px 8px; border: 0; border-bottom: 1px dashed #88775c; background: #fffdf6; font: 15px var(--ll-reading-font); }
+.kb-tagrow .kb-rename + .kb-tear { display: none; }
+.kb-ghost { position: fixed; max-width: 205px; z-index: 50; pointer-events: none; transform: rotate(-4deg); filter: drop-shadow(1px 5px 4px #54463233); }
+.kb-tags > .kb-pile { flex: none; }
 
-/* 右边一页 */
-.kb-page { position: relative; overflow: auto; scrollbar-width: none; padding: 16px 26px 26px 24px; }
-.kb-page::-webkit-scrollbar { display: none; }
-.kb-page-doodle {
-  position: absolute; right: 22px; top: 10px; width: 44px; height: 44px;
-  object-fit: contain; opacity: .88; transform: rotate(8deg); pointer-events: none;
+/* 主题名直接写在汇总纸上，翻页时左边的纸签留在原位。 */
+.kb-page {
+  flex: 1; min-width: 0; overflow: auto; scrollbar-width: none;
+  padding: 18px var(--gutter) 36px clamp(12px, 1.8vw, 32px);
 }
-.kb-page-head { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding-right: 52px; }
-.kb-page-head h2 { margin: 0; font: 400 24px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .03em; color: var(--ll-ink); }
-.kb-page-stamp {
-  padding: 1px 8px; border: 1.2px dashed rgb(111 90 67 / .38); border-radius: 10px;
-  font: 12px var(--ll-reading-font); color: var(--ll-pencil-text); transform: rotate(-2deg); flex: none;
+.kb-page > :not(.kb-pile) { max-width: 850px; margin-inline: auto; box-sizing: border-box; }
+.kb-page-head { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
+.kb-page-doodle { flex: none; width: 35px; height: 35px; object-fit: contain; transform: rotate(-7deg); }
+.kb-page-head h2 {
+  position: relative; isolation: isolate; margin: 0 auto 0 0; font: 400 23px/1.4 var(--ll-title-font);
+  letter-spacing: .025em; overflow-wrap: anywhere; text-wrap: balance;
 }
-
-/* 熊理的汇总：这一页的焦点。一张暖黄纸纤维便签，主点用漫黑体 + 手画小黄圆标 + 虚线分隔，次点用悠哉体 + 蓝圆点。 */
+.kb-page-head h2::after { left: -3px; height: .4em; opacity: .77; }
 .kb-summary {
-  position: relative; margin: 0 0 20px; padding: 14px 20px 18px; border-radius: 5px 6px 8px 4px;
-  background: url("../assets/looseleaf/note-fiber.svg") 0 0 / 240px, #fff2b8; background-blend-mode: multiply;
-  box-shadow: 0 3px 10px rgb(84 70 50 / .11);
+  position: relative; padding: 23px clamp(16px, 3vw, 30px); margin-bottom: 22px;
+  background: var(--kb-grain), #fffdf5; border-radius: var(--ll-pen-corners);
+  box-shadow: 0 1px 2px #51371921, 0 4px 10px #51371912;
 }
-.kb-summary header {
-  display: flex; align-items: center; gap: 4px; margin-bottom: 10px;
-  font: 12.5px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .05em; color: var(--ll-pencil-text);
+.kb-summary::before {
+  content: ""; position: absolute; top: -10px; left: 50%; width: 87px; height: 22px;
+  background: var(--kb-band), #9bcdb6b8; clip-path: var(--ll-torn);
+  transform: translateX(-50%) rotate(-4deg); pointer-events: none;
 }
-.kb-summary header span { margin-right: auto; }
-.kb-summary .ink-button { width: 26px; height: 26px; opacity: .45; transition: opacity .15s; }
-.kb-summary:hover .ink-button, .kb-summary .ink-button:focus-visible { opacity: 1; }
-.kb-summary .ink { width: 19px; height: 19px; }
+@media (max-width: 650px) {
+  .kb-bar { gap: 6px; }
+  .kb-actions, .kb-brand { gap: 9px; }
+  .kb-now, .kb-tagrow .kb-tape { font-size: 14px; }
+  .kb-page-head { gap: 5px; }
+  .kb-page-head h2 { font-size: 20px; }
+  .kb-page-doodle { width: 29px; height: 29px; }
+}
+.kb-summary .ink-button { flex: none; width: 26px; height: 26px; opacity: .6; transition: opacity .15s; }
+.kb-summary .ink-button:hover, .kb-summary .ink-button:focus-visible { opacity: 1; }
+.kb-summary .ink { width: 21px; height: 21px; }
 
-.kb-points { margin: 0; padding: 0; list-style: none; user-select: text; display: flex; flex-direction: column; gap: 11px; }
+.kb-points { margin: 0; padding: 0; list-style: none; user-select: text; display: flex; flex-direction: column; gap: 13px; overflow-wrap: anywhere; }
 .kb-points > li {
-  position: relative; padding: 0 0 9px 20px;
+  position: relative; padding: 0 0 13px 24px;
   border-bottom: 1px dashed rgb(111 90 67 / .14);
-  font: 400 16.5px/1.65 var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink);
+  font: 400 18px/1.55 var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink);
 }
 .kb-points > li:last-child { padding-bottom: 0; border-bottom: 0; }
 .kb-points > li::before {
-  content: ""; position: absolute; left: 1px; top: 7px; width: 11px; height: 11px; border-radius: 50%;
+  content: ""; position: absolute; left: 1px; top: 7px; width: 11px; height: 11px; border-radius: 52% 45% 57% 46%;
   background: #f6cf5a; border: 1.3px solid #6f5a43;
 }
 /* 次点：挂在主点下面，悠哉体 + 蓝色小圆点；不折叠，一眼分得出主次。 */
-.kb-sub { margin: 3px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
-.kb-points .kb-sub li { position: relative; padding-left: 15px; font: 400 14.5px/1.7 var(--ll-reading-font); color: var(--ll-pencil-text); }
+.kb-sub { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.kb-points .kb-sub li { position: relative; padding-left: 15px; font: 400 16px/1.75 var(--ll-reading-font); color: var(--ll-pencil-text); }
 .kb-points .kb-sub li::before {
   content: ""; position: absolute; left: 3px; top: 10px; width: 5.5px; height: 5.5px; border-radius: 50%;
   background: #6f9ed1;
@@ -153,8 +194,8 @@ body:has(.kb-tagrow.is-dragging) * { cursor: grabbing !important; }
 .kb-summary.is-empty .kb-note { margin: 0; font-size: 15px; }
 
 /* 条目：回原文的路，一条一行标题（用户 11-24）。有汇总时退后一层、只露标题；没有汇总时标题下面露出正文。 */
-.kb-from { margin: 0 0 4px; font: 12.5px var(--ll-reading-font); letter-spacing: .04em; color: var(--ll-pencil-mark); }
-.kb-items { list-style: none; margin: 0; padding: 0; }
+.kb-from { margin-block: 0 4px; font: 12.5px var(--ll-reading-font); letter-spacing: .04em; color: var(--ll-pencil-mark); }
+.kb-items { list-style: none; padding: 0; }
 .kb-item { position: relative; display: grid; grid-template-columns: 48px 1fr auto auto; gap: 6px; align-items: start; padding: 8px 2px; border-bottom: 1.2px dashed rgb(84 70 50 / .2); }
 .kb-item time { padding-top: 3px; font: 12px var(--ll-reading-font); color: var(--ll-pencil-text); }
 .kb-item .kb-main { min-width: 0; }

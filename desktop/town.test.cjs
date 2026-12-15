@@ -21,6 +21,7 @@ function fakeStore({ today = '2026-11-09', addResult } = {}) {
     async start() {},
     async add(seed) {
       if (addResult !== undefined) return addResult;
+      if (store.state.viewDate !== store.state.today && seed.toToday !== true) return null;
       const item = { id: `note-${String(++serial).padStart(4, '0')}`, kind: seed.kind || 'note', day: store.state.today, color: seed.color || COLORS[0], x: seed.x ?? 40, y: seed.y ?? 40, width: seed.width ?? 300, height: seed.height ?? 270, body: seed.body || '' };
       store.items.push(item);
       return item;
@@ -267,6 +268,30 @@ test('拉贴：假纸先跟手，真实浮窗画好并落稳后才在同一位�
   assert.equal(h.windows.length, 3);
 });
 
+test('小镇留在昨天时，从熊身上抽贴仍然新建在今天，历史画板保持原样', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const board = h.windows[0];
+  h.store.view('2026-11-08');
+  const float = await pullNote(h);
+  assert.notEqual(float, board);
+  assert.ok(float.visible && h.get(float).editable);
+  assert.equal(h.get(float).items[0].day, h.store.state.today);
+  assert.equal(h.get(board).viewDate, '2026-11-08');
+  assert.equal(h.get(board).editable, false);
+  assert.deepEqual(h.get(board).items, []);
+});
+
+test('拉贴时未恢复可写账号，收回预览，不创建记录或浮窗', async t => {
+  const h = setup(t);
+  h.store.publish({ accountEditable: false, editable: false });
+  h.controller.beginPetDrag();
+  await tickLater();
+  assert.deepEqual(h.fx.calls.at(-1), ['cancel']);
+  assert.equal(h.store.items.length, 0);
+  assert.equal(h.windows.length, 0);
+});
+
 test('拉贴：记录没建成则假纸收回，不留浮窗', async t => {
   const h = setup(t, { store: fakeStore({ addResult: null }) });
   h.controller.beginPetDrag({ color: COLORS[0] });
@@ -475,7 +500,7 @@ test('知识库顶栏只听本窗主框架，保留抓点跨屏移动，双击�
   }
 });
 
-test('小熊头收回知识库（12-01）：小镇开着飞回放大镜、那里弹一下；小镇收着飞回小熊、小熊被压一下；假纸画出后才关', async t => {
+test('小熊头收回知识库（12-01）：小镇开着飞回知识库图标、那里弹一下；小镇收着飞回小熊、小熊被压一下；假纸画出后才关', async t => {
   const fx = fakeFx();
   const flights = []; const waits = [];
   fx.fly = data => { let shown, arrived; flights.push(data); waits.push({ shown: () => shown(), arrived: () => arrived() }); return { shown: new Promise(r => { shown = r; }), arrived: new Promise(r => { arrived = r; }) }; };
@@ -492,7 +517,7 @@ test('小熊头收回知识库（12-01）：小镇开着飞回放大镜、那里
   h.ipc.emit('kb:close', h.event(kbWin));
   await tickLater();
   assert.equal(flights.length, 1);
-  assert.deepEqual(flights[0].to, { x: board.bounds.x + 40, y: board.bounds.y + 96 }, '飞回小镇里放大镜的位置');
+  assert.deepEqual(flights[0].to, { x: board.bounds.x + 40, y: board.bounds.y + 96 }, '飞回小镇里知识库图标的位置');
   assert.equal(flights[0].land, undefined, '钻进去，不是落在画板上');
   assert.equal(kbWin.isDestroyed(), false, '假纸画出前真实窗口还在');
   h.ipc.emit('kb:close', h.event(kbWin));
@@ -501,7 +526,7 @@ test('小熊头收回知识库（12-01）：小镇开着飞回放大镜、那里
   waits[0].shown(); await tickLater();
   assert.equal(kbWin.isDestroyed(), true);
   waits[0].arrived(); await tickLater();
-  assert.equal(board.webContents.sent.filter(([channel]) => channel === 'town:kb-home').length, 1, '放大镜接住，弹一下');
+  assert.equal(board.webContents.sent.filter(([channel]) => channel === 'town:kb-home').length, 1, '知识库图标接住，弹一下');
   assert.equal(reactions.length, 0);
   // 小镇收着：飞回小熊。
   h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });

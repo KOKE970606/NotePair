@@ -87,7 +87,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   const store = backend;
   let board = null;
   let boardViewport = null;
-  // 知识库窗口（0.3 主线）：从抽屉里拖出放大镜打开；普通窗口，不置顶，能和小镇、桌面贴同时开着；小熊头收回。
+  // 知识库窗口（0.3 主线）：从抽屉里拖出知识库图标打开；普通窗口，不置顶，能和小镇、桌面贴同时开着；小熊头收回。
   let kbWin = null;
   const floats = new Map();
   let drag = null;
@@ -528,10 +528,12 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     state.timeout = setTimeout(() => { if (pull === state && !state.rect) releasePull(state); }, 60_000);
     void (async () => {
       subscribeTo(store);
-      // 桌宠可以在主窗口从未打开时直接拉贴。
-      if (!store.snapshot().editable) await store.start();
+      // 小镇可能还没打开，也可能正看历史。拉桌面贴只需当前账号能写，始终记在今天。
+      if (!store.snapshot().accountEditable) await store.start();
       if (pull !== state) return;
-      const item = await add({ color: paper, ...PULL_SIZE });
+      const current = store.snapshot();
+      if (!current.accountEditable) { failPull(state); return; }
+      const item = await add({ color: paper, ...PULL_SIZE, toToday: current.viewDate !== current.today });
       if (pull !== state) return;
       if (!item) { failPull(state); return; }
       state.item = item;
@@ -557,7 +559,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     stop();
     if (board && !board.isDestroyed()) board.destroy();
   }
-  /** 打开知识库窗口：已经开着就拿到前面来；新开的落在放大镜松手的地方附近，整个留在屏幕里。 */
+  /** 打开知识库窗口：已经开着就拿到前面来；新开的落在知识库图标松手的地方附近，整个留在屏幕里。 */
   function openKb(at) {
     if (kbWin && !kbWin.isDestroyed()) { kbWin.show(); kbWin.focus(); return; }
     const point = at ?? screen.getCursorScreenPoint();
@@ -578,7 +580,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     kbWin.on('closed', () => { kbWin = null; });
   }
   const fromKb = event => !!kbWin && !kbWin.isDestroyed() && event.sender === kbWin.webContents && event.senderFrame === event.sender.mainFrame;
-  // 小镇抽屉里拖出放大镜：页面给的是小镇窗口里的位置，换成屏幕上的。
+  // 小镇抽屉里拖出知识库图标：页面给的是小镇窗口里的位置，换成屏幕上的。
   ipcMain.on('town:open-kb', (event, at) => {
     if (!board || ownWindow(event) !== board || !snapshot().accountEditable) return;
     const b = board.getContentBounds();
@@ -618,7 +620,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   ipcMain.on('kb:close', event => { if (fromKb(event)) closeKb(); });
   /**
    * 小熊头收回知识库（用户 12-01：原来一下就没了，没意思）：整张拍成一张纸飞回去，和桌面贴收回同一套动画。
-   * 小镇开着：钻回小镇里放大镜所在的地方（抽屉开着是放大镜，关着是日期下面的小抽屉），那里弹一下；
+   * 小镇开着：飞回知识库图标或收起的小抽屉，落点弹一下。
    * 小镇收着：飞回小熊，小熊被压一下。没有动画层、窗口没露出来时直接关。
    */
   function closeKb() {
@@ -637,7 +639,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       });
     });
   }
-  /** 知识库飞回哪里：小镇露着就回小镇（放大镜的位置，没报上来就回画板上沿中间），否则回小熊。 */
+  /** 知识库飞回哪里：小镇露着就回小镇（知识库图标的位置，没报上来就回画板上沿中间），否则回小熊。 */
   function kbHome() {
     if (board && !board.isDestroyed() && board.isVisible() && !board.isMinimized?.()) {
       const b = board.getContentBounds();
@@ -791,7 +793,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   ipcMain.on('town:viewport', (event, v) => {
     if (board && ownWindow(event) === board && v &&
         ['x', 'y', 'width', 'height', 'scrollLeft', 'scrollTop'].every(key => Number.isFinite(v[key]))) {
-      // kbHome：放大镜（或收着的小抽屉）在小镇窗口里的中心，知识库收回时飞回这里；没有或不对就不要。
+      // kbHome：知识库图标（或收着的小抽屉）在小镇窗口里的中心，知识库收回时飞回这里；没有或不对就不要。
       const home = v.kbHome && Number.isFinite(v.kbHome.x) && Number.isFinite(v.kbHome.y) ? { x: v.kbHome.x, y: v.kbHome.y } : null;
       boardViewport = { ...v, kbHome: home };
     }

@@ -83,6 +83,27 @@ test('取信：登录后读主机的 /api/letters，没登录或主机拒绝时�
   }
 });
 
+test('信封保留完整编号和标题，拆信后日戳按信上的日期显示，未填日期不盖戳', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'letter.js'), 'utf8');
+  const element = tag => ({
+    tag, children: [], style: { setProperty() {} }, classList: { add() {} },
+    setAttribute(name, value) { this[name] = value; },
+    append(...nodes) { this.children.push(...nodes); },
+    get childElementCount() { return this.children.length; },
+  });
+  const window = {};
+  new Function('window', 'document', source)(window, { createElement: element, createElementNS: (_, tag) => element(tag) });
+  const { envelope, paper } = window.LetterPaper;
+  const letter = { ...SENT, title: '桌上多了玻璃收纳盒' };
+  const label = envelope(letter).children.find(el => el.className === 'letter-tape');
+  assert.equal(label.textContent, '0.2.0 · 桌上多了玻璃收纳盒');
+  const date = data => paper(data).children.find(el => el.tag === 'header').children.find(el => el.tag === 'time');
+  const stamp = date(letter);
+  assert.equal(stamp.dateTime, letter.date);
+  assert.deepEqual(stamp.children.map(el => el.textContent), ['2026', '11.18', '寄出']);
+  assert.equal(date({ ...DRAFT, date: '' }), undefined);
+});
+
 test('来信接线：只有小镇窗口能取信记读过；页面先载信纸再载一摞；手感有 letter 一组', () => {
   const core = fs.readFileSync(path.join(__dirname, 'town.cjs'), 'utf8');
   for (const channel of ['town:letters', 'town:letter-read']) {

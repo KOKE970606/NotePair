@@ -19,7 +19,12 @@
   }
 
   const majorOf = letter => letter.major || String(letter.number || '').split('.').slice(0, 2).join('.');
-  const dateText = date => (/^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date.replace(/-/g, '.') : '');
+  // 信封盖版本，信纸盖寄出日期。与知识库共用一枚蓝墨戳。
+  function imprint(tag, top, middle, bottom) {
+    const mark = el(tag, 'll-imprint ' + (tag === 'time' ? 'letter-date' : 'letter-postmark'));
+    mark.append(el('small', '', top), el('b', '', middle), el('i', '', bottom));
+    return mark;
+  }
 
   /** 一个信封：大版本的颜色、邮戳写大版本号、一段胶带写编号和标题；没读过的在封口上有一枚封蜡。 */
   function envelope(letter, opts = {}) {
@@ -40,8 +45,7 @@
     folds.append(path);
     const flap = el('i', 'letter-flap');
     const seal = el('i', 'letter-seal');
-    const mark = el('span', 'letter-postmark');
-    mark.append(el('b', '', major || '·'), el('small', '', '手账熊'));
+    const mark = imprint('span', '来信', major || '·', '手账熊');
     const label = [letter.number, letter.title].filter(Boolean).join(' · ');
     node.append(folds, flap, seal, mark, el('span', 'letter-tape', label || '还没写标题'));
     if (letter.draft) node.append(el('span', 'letter-draft', '草稿'));
@@ -57,10 +61,11 @@
     node.style.setProperty('--env-tape', tape);
     const head = el('header', 'letter-head');
     head.append(el('span', 'letter-series', [major, letter.series].filter(Boolean).join(' · ')));
-    const date = dateText(letter.date);
-    if (date) {
-      const time = el('time', 'letter-date', date);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(letter.date || '')) {
+      const [year, month, day] = letter.date.split('-');
+      const time = imprint('time', year, month + '.' + day, '寄出');
       time.dateTime = letter.date;
+      time.setAttribute('aria-label', letter.date);
       head.append(time);
     }
     node.append(head, el('h2', 'letter-title', letter.title || ''));

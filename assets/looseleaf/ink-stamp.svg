@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 86" fill="none" stroke="#446780" stroke-linejoin="round" stroke-linecap="round">
+  <!-- 双圈、星与三道蓝墨波纹。中间留给真实的日期、版本或条数。 -->
+  <g stroke-width="1.7">
+    <path d="M105 3C81 2 65 19 65 42Q64 67 88 79C111 90 145 75 145 43Q145 14 117 5L105 3Z"/>
+    <path stroke-width="1.1" d="M103 7C82 7 69 24 69 43S85 78 105 79Q137 78 141 47C143 23 126 8 106 7M142 37Q137 9 109 7"/>
+    <path stroke-width="1.35" d="M72 31q32-1 66 0M73 55Q106 56 138 55"/>
+    <path id="wave" d="M2 36q10-7 22-1t21 0 20 0M2 44q10-7 22-1t21 0 20 0M2 52q10-7 22-1t21 0 20 0"/>
+    <use href="#wave" transform="translate(210 0) scale(-1 1)"/>
+  </g>
+  <g fill="#446780" stroke="none">
+    <path id="star" d="m82 17 1.2 3.5 3.4.5-2.8 2 1 3-3-1.8-2.9 1.8 1-3-2.7-2 3.4-.5Z"/>
+    <use href="#star" x="46"/>
+  </g>
+</svg>

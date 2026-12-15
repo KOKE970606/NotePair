@@ -10,14 +10,14 @@ contextBridge.exposeInMainWorld('doubearTown', {
   stars: data => ipcRenderer.send('town:stars', data),
   // 整理卡「想记住」那一条点了淡星：寄进知识库。
   kbMemo: data => ipcRenderer.invoke('town:kb-memo', data),
-  // 知识库：抽屉里拖出放大镜打开窗口；知识库里点「原文」，小镇翻到那一天、选中原件。
+  // 知识库：抽屉里拖出知识库图标打开窗口；知识库里点「原文」，小镇翻到那一天、选中原件。
   openKb: at => ipcRenderer.send('town:open-kb', at),
   // 抽屉里拉出收纳盒或知识库：由全屏透明动画层接管，整个电脑桌面都能预览并放置。
   drawerPull: payload => ipcRenderer.invoke('town:drawer-pull', payload),
   // 抽屉里把收纳盒拖过阈值再松手：即使松在小镇窗口外面，也在那个屏幕位置生成一盒。盒子不进画板。
   spawnTrayBox: point => ipcRenderer.invoke('town:spawn-tray-box', point),
   onKbOriginal: fn => ipcRenderer.on('town:kb-original', (_event, target) => fn(target)),
-  // 知识库收回、钻回小镇时：放大镜（或小抽屉）弹一下。
+  // 知识库收回、钻回小镇时：知识库图标（或小抽屉）弹一下。
   onKbHome: fn => ipcRenderer.on('town:kb-home', () => fn()),
   passThrough: value => ipcRenderer.send('town:pass-through', value === true),
   // 桌面贴亮着时问一下鼠标还在不在纸上（窗口里的坐标）。

@@ -59,13 +59,13 @@ let scrollFrame = 0;
 let saveMessageTimer;
 const nodes = new Map();
 if (floatId) document.body.classList.add('floating');
-/** 把画板位置再报一次给主进程（抽屉开关、换天时放大镜挪了位置）。小镇窗口里才有。 */
+/** 把画板位置再报一次给主进程（抽屉开关、换天时知识库图标挪了位置）。小镇窗口里才有。 */
 let reportBoard = () => {};
-/** 知识库收回时飞回哪里：抽屉开着是放大镜，收着是日期下面的小抽屉；都看不见就不报。 */
+/** 知识库收回时飞回哪里：抽屉开着是知识库图标，收着是日期下面的小抽屉；都看不见就不报。 */
 function kbHomeTarget() {
-  const lens = document.getElementById('shelfKb');
+  const kbIcon = document.getElementById('shelfKb');
   const pull = document.getElementById('drawerPull');
-  for (const el of [lens, pull]) {
+  for (const el of [kbIcon, pull]) {
     if (!el || el.closest('[hidden]')) continue;
     const r = el.getBoundingClientRect();
     if (r.width && r.height) return el;
@@ -76,7 +76,7 @@ function kbHomeSpot() {
   const r = kbHomeTarget()?.getBoundingClientRect();
   return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null;
 }
-/** 知识库钻回来了：放大镜（或小抽屉）弹一下，像被塞进去了。 */
+/** 知识库钻回来了：知识库图标（或小抽屉）弹一下，像被塞进去了。 */
 function catchKb() {
   const el = kbHomeTarget();
   if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -1463,9 +1463,9 @@ function render(next) {
     if (next.viewDate === next.today) carriedCount = 0;
   }
   paintSent(next.kbSent);
-  // 知识库的放大镜：登录了才有。
-  const lens = document.getElementById('shelfKb');
-  if (lens) lens.hidden = !next.accountEditable;
+  // 知识库图标：登录了才有。
+  const kbIcon = document.getElementById('shelfKb');
+  if (kbIcon) kbIcon.hidden = !next.accountEditable;
   document.body.classList.toggle('is-history', isHistory());
   const visible = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
   const live = new Set(visible.map(item => item.id));

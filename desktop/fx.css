@@ -34,7 +34,7 @@ html, body {
   font: 12px var(--ll-title-font); color: #6b4c14;
 }
 .pull-sticky-ghost.is-kb { background-color: #fbf8f1; color: #5b4834; }
-.pull-sticky-ghost img, .pull-sticky-ghost svg { width: 38px; height: 38px; object-fit: contain; display: block; }
+.pull-sticky-ghost img { width: 38px; height: 38px; object-fit: contain; display: block; }
 .pull-glass-ghost {
   position: fixed; z-index: 9999; pointer-events: none;
   width: 176px; height: 124px; box-sizing: border-box; padding: 10px;

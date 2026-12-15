@@ -146,7 +146,7 @@ test('预组装只带小助手程序和相纸运行图，保留信纸、字体�
   for (const license of ['OFL-LXGW-WenKai-Lite.txt', 'OFL-LXGW-Marker-Gothic.txt', 'OFL-Yozai.txt']) {
     assert.ok(fonts.includes(license));
   }
-  for (const item of ['app/kb.js', 'app/kb-lens.svg', 'assets/art/desktop-tray/tray-work.png']) {
+  for (const item of ['app/kb.js', 'app/kb-lens.svg', 'assets/looseleaf/ink-stamp.svg', 'assets/art/desktop-tray/tray-work.png']) {
     assert.ok(fs.statSync(path.join(resources, item)).size > 0);
   }
   for (const { from, to, filter } of build.extraResources) {

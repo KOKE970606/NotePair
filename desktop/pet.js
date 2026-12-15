@@ -13,7 +13,7 @@ let noteDown = null;
 // 单击后先等一下再冒小纸（用户 11-27：第一下就冒出来的小纸正好盖在肚子上，双击的第二下常点到纸上，
 // 窗口没开没关，手一抖还被当成拽便利贴）。等的这段里又按下去，就是双击，小纸不出来。
 const SELECT_WAIT_MS = 320;
-// 第一下松手后这么久之内按到小纸上，也算双击的第二下，不拽便利贴（Windows 默认双击间隔 500ms）。
+// 小纸刚探出来时也可以抓。双击间隔内多留一点手抖余量，按移动距离区分两种手势。
 const DOUBLE_MS = 500;
 let selectTimer = 0;
 let lastTapAt = 0;
@@ -808,19 +808,19 @@ window.addEventListener('keydown', event => {
 window.addEventListener('blur', () => { cancelPendingSelect(); if (!down && !noteDown) setSelected(false); });
 
 newNote.addEventListener('pointerdown', event => {
-  if (event.button !== 0) return;
+  if (event.button !== 0 || noteDown) return;
   event.preventDefault(); event.stopPropagation();
-  // 双击慢了一点、小纸已经冒出来时，第二下落在纸上：不拽，交给双击。
-  if (performance.now() - lastTapAt < DOUBLE_MS) return;
-  noteDown = { x: event.screenX, y: event.screenY, started: false, popped: false };
+  const threshold = performance.now() - lastTapAt < DOUBLE_MS ? 8 : 5;
+  noteDown = { id: event.pointerId, x: event.screenX, y: event.screenY, threshold, started: false, popped: false };
   newNote.setPointerCapture(event.pointerId);
 });
 newNote.addEventListener('pointermove', event => {
-  if (!noteDown) return;
+  if (!noteDown || noteDown.id !== event.pointerId) return;
   const dx = event.screenX - noteDown.x, dy = event.screenY - noteDown.y;
   const dist = Math.hypot(dx, dy);
   if (!noteDown.started) {
-    if (dist < 5) return;
+    if (dist < noteDown.threshold) return;
+    moved = true; // 这次已经在拉贴，松手后补发的 dblclick 也不能再开关小镇。
     noteDown.started = true; pullStart();
   }
   if (noteDown.popped) return;
@@ -828,8 +828,8 @@ newNote.addEventListener('pointermove', event => {
   if (dist >= limit) { noteDown.popped = true; bearPop(dx); }
   else bearTug(dx, dy, dist / limit);
 });
-function finishNote() {
-  if (!noteDown) return;
+function finishNote(event) {
+  if (!noteDown || noteDown.id !== event.pointerId) return;
   const { started, popped } = noteDown; noteDown = null;
   if (started) {
     // 没扯到「啵」就松手：身体直接弹回。

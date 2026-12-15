@@ -1290,3 +1290,25 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
   #drinkSheet .heap-pile svg, #drinkSheet .year-bar, #drinkSheet .bar-count { animation: none; }
   #drinkSheet .heap-pile .finger-glint { animation: none; opacity: .9; scale: .8; }
 }
+
+/* 照片墙方案一的纸胶带和日戳。来信只露左侧波纹，知识库两侧都露出来。 */
+:root {
+  --ll-album: #f8f5eb;
+  --ll-album-dots: radial-gradient(#a48d6828 .78px, transparent 1.25px) 3px 3px / 19px 19px;
+  --ll-torn: polygon(0 0,100% .8%,98% 13%,100% 24%,97.5% 37%,100% 49%,98% 62%,100% 73%,97.7% 85%,99% 100%,0 100%,2% 86%,0 74%,2.5% 62%,0 51%,2% 40%,0 24%,2% 12%);
+  --ll-band-stripes: repeating-linear-gradient(118deg, #ffffff28 0 6px, transparent 6px 16px);
+}
+.ll-imprint {
+  position: relative; flex: none; display: grid; place-items: center;
+  width: 1em; height: 1em; padding-left: .72em; box-sizing: content-box;
+  background: url("./ink-stamp.svg") left center / auto 100% no-repeat;
+  font: 60px/1 var(--ll-title-font); color: #446780;
+  transform: rotate(-7deg); white-space: nowrap; pointer-events: none;
+}
+.ll-imprint b { font-size: .237em; font-weight: 400; letter-spacing: .015em; }
+.ll-imprint small, .ll-imprint i {
+  position: absolute; left: 42%; width: 58%; text-align: center;
+  font: .16em/1 var(--ll-title-font);
+}
+.ll-imprint small { top: 18%; }
+.ll-imprint i { bottom: 17%; }

@@ -285,14 +285,14 @@ aside[hidden] { display: none; }
 .shelf-row:not(:has(> :not([hidden]))) { display: none; }
 .shelf-tool[hidden] { display: none; }
 .shelf-tool { width: 30px; height: 40px; padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; display: grid; place-items: center; }
-.shelf-tool svg { width: 22px; height: 35px; overflow: visible; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
-.shelf-tool:hover svg { transform: translateY(-1px) rotate(-8deg) scale(1.1); }
-.shelf-tool:active svg { transform: scale(.92); }
+.shelf-tool :is(svg, img) { width: 22px; height: 35px; overflow: visible; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+.shelf-tool:hover :is(svg, img) { transform: translateY(-1px) rotate(-8deg) scale(1.1); }
+.shelf-tool:active :is(svg, img) { transform: scale(.92); }
 /* 统计纸：一样东西 + 一张小方格图，比杯子宽一些。 */
 .shelf-tool--sheet { width: 44px; }
 .shelf-tool--sheet svg { width: 40px; height: 36px; }
 .shelf-tool--lens { width: 40px; }
-.shelf-tool--lens svg { width: 32px; height: 32px; }
+.shelf-tool--lens img { width: 34px; height: 34px; pointer-events: none; }
 .shelf-tool--tray { width: 36px; }
 .shelf-tool--tray svg { width: 28px; height: 26px; }
 .tool-shelf.is-pulling-out { opacity: .22; pointer-events: none; transition: opacity .16s ease; }
@@ -372,7 +372,7 @@ button.bottle { cursor: pointer; }
 .copy-sheet { position: fixed; z-index: 1300; pointer-events: none; border-radius: 4px; background: var(--paper); box-shadow: 0 4px 10px #3a2c1e26; }
 @media (prefers-reduced-motion: reduce) {
   .tool-shelf { animation: none; }
-  .shelf-tool svg, .bottle, .sip { transition: none; }
+  .shelf-tool :is(svg, img), .bottle, .sip { transition: none; }
   .bottle .b-water, .bottle .b-extra { transition: none; }
   .bottle.just-filled .b-water, .bottle.just-filled, .drink-pile i.is-new, .drink-time { animation: none; }
   .floating.drink-float .note { transition: none; }

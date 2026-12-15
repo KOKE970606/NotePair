@@ -29,6 +29,7 @@ const $ = id => document.getElementById(id);
 const tagsEl = $('kbTags');
 const pageEl = $('kbPage');
 const nowEl = $('kbNow');
+const countEl = $('kbCount');
 let overview = { tags: [], untagged: 0, pending: 0 };
 let current = null;
 let page = null;
@@ -70,14 +71,20 @@ async function call(method, path, body) {
 
 async function refresh() {
   const r = await call('GET', '/api/notes/kb/overview');
-  if (r.status !== 200) { renderNow(); pageEl.replaceChildren(empty(r.status === 401 ? '先登录手账熊，再来翻知识库。' : '暂时连不上主机，过一会儿再打开看看。')); return; }
+  if (r.status !== 200) { renderNow(); showEmptyPage(r.status === 401 ? '先登录手账熊，再来翻知识库。' : '暂时连不上主机，过一会儿再打开看看。'); return; }
   overview = r.data;
   renderNow();
   const ids = [...overview.tags.map(t => t.id), ...(overview.untagged ? [UNTAGGED] : [])];
   if (!ids.includes(current)) current = ids[0] ?? null;
   renderTags();
   if (current) await openTag(current);
-  else { page = null; pageEl.replaceChildren(empty('还没有寄进来的。随手写的时候，给想留下的地方打一颗星，跨日以后熊会把它理好寄来。')); }
+  else { showEmptyPage('还没有寄进来的。随手写的时候，给想留下的地方打一颗星，跨日以后熊会把它理好寄来。'); }
+}
+
+function showEmptyPage(text) {
+  page = null;
+  countEl.parentElement.hidden = true;
+  pageEl.replaceChildren(empty(text));
 }
 
 function empty(text) {
@@ -93,7 +100,11 @@ function empty(text) {
 function renderNow() {
   const n = overview.pending || 0;
   nowEl.hidden = n <= 0;
-  if (!nowEl.disabled) nowEl.textContent = `现在就理 · ${n}`;
+  if (!nowEl.disabled) {
+    const number = document.createElement('b');
+    number.textContent = String(n);
+    nowEl.replaceChildren('现在就理 · ', number);
+  }
   nowEl.title = `还有 ${n} 处打了星的没寄进来，点一下马上理`;
 }
 nowEl.addEventListener('click', async () => {
@@ -114,15 +125,13 @@ function renderTags() {
   const multi = overview.tags.filter(tag => tag.count > 1);
   const single = overview.tags.filter(tag => tag.count <= 1);
   const nodes = [];
-  const cap = (cls, text) => {
-    const span = document.createElement('span');
-    span.className = cls;
-    span.textContent = text;
-    return span;
-  };
-  if (multi.length && single.length) nodes.push(cap('kb-tags-cap', '攒起来的主题'));
   for (const tag of multi) nodes.push(tagRow(tag.id, tag.name, tag.count));
-  if (multi.length && single.length) nodes.push(cap('kb-tags-sep', '零散一笔（1 条）'));
+  if (multi.length && single.length) {
+    const sep = document.createElement('span');
+    sep.className = 'kb-tags-sep';
+    sep.textContent = '零散一笔';
+    nodes.push(sep);
+  }
   for (const tag of single) nodes.push(tagRow(tag.id, tag.name, tag.count));
   if (overview.untagged) nodes.push(tagRow(UNTAGGED, '没贴标签', overview.untagged));
   tagsEl.replaceChildren(...nodes);
@@ -139,7 +148,8 @@ function tagRow(id, name, count) {
   const tape = document.createElement('button');
   tape.type = 'button';
   tape.className = 'kb-tape';
-  tape.title = id === UNTAGGED ? '标签都撕掉了的条目' : '点开看这一页；双击改名；拖到另一个标签上合并';
+  tape.title = id === UNTAGGED ? '标签都撕掉了的条目' : `${name} · 双击改名，拖到另一张上合并`;
+  tape.setAttribute('aria-pressed', String(id === current));
   const label = document.createElement('span');
   label.textContent = name;
   tape.append(label);
@@ -152,6 +162,7 @@ function tagRow(id, name, count) {
   if (id !== UNTAGGED) {
     tape.addEventListener('dblclick', () => rename(row, id, name));
     dragToMerge(tape, row, id);
+    tape.addEventListener('click', event => { if (!event.detail) void select(id); });
     row.append(iconButton('tear', '撕掉这个标签（条目留着）', () => tearTag(row, id, name), 'kb-tear'));
   } else tape.addEventListener('click', () => select(id));
   return row;
@@ -160,7 +171,11 @@ function tagRow(id, name, count) {
 async function select(id) {
   if (current === id) return;
   current = id;
-  for (const row of tagsEl.querySelectorAll('.kb-tagrow')) row.classList.toggle('is-on', row.dataset.id === id);
+  for (const row of tagsEl.querySelectorAll('.kb-tagrow')) {
+    const on = row.dataset.id === id;
+    row.classList.toggle('is-on', on);
+    row.querySelector('.kb-tape')?.setAttribute('aria-pressed', String(on));
+  }
   await openTag(id);
 }
 
@@ -292,12 +307,12 @@ function tearTag(row, id, name) {
   });
 }
 
-/* ---------------- 右边一页 ---------------- */
+/* ---------------- 当前这页 ---------------- */
 
 async function openTag(id) {
   const r = await call('GET', `/api/notes/kb/tag?id=${encodeURIComponent(id)}`);
   if (current !== id) return;
-  if (r.status !== 200) { page = null; pageEl.replaceChildren(empty('这一页已经不在了。')); return; }
+  if (r.status !== 200) { showEmptyPage('这一页已经不在了。'); return; }
   page = r.data;
   renderPage();
   // 有新条目：先显示旧的汇总，熊在后台重理，理好了换上。
@@ -311,6 +326,8 @@ const itemsSig = items => items.map(i => `${i.id}:${i.text}`).join('\n');
 function renderPage() {
   if (!page) return;
   const parts = [];
+  const head = document.createElement('header');
+  head.className = 'kb-page-head';
   if (page.items.length) {
     const doodle = document.createElement('img');
     doodle.className = 'kb-page-doodle';
@@ -318,23 +335,17 @@ function renderPage() {
     doodle.alt = '';
     doodle.setAttribute('aria-hidden', 'true');
     doodle.draggable = false;
-    parts.push(doodle);
+    head.append(doodle);
   }
-  const head = document.createElement('div');
-  head.className = 'kb-page-head';
   const title = document.createElement('h2');
   title.textContent = page.tag.name;
   head.append(title);
-  if (page.items.length) {
-    const stamp = document.createElement('span');
-    stamp.className = 'kb-page-stamp';
-    stamp.textContent = `${page.items.length} 条`;
-    head.append(stamp);
-  }
-  parts.push(head);
+  countEl.parentElement.hidden = !page.items.length;
+  countEl.classList.toggle('is-long', page.items.length >= 1000);
+  countEl.textContent = `${page.items.length} 条`;
   const sums = page.tag.id !== UNTAGGED && page.items.length >= MIN_SUMMARY;
   const hasSummary = sums && !!page.summary?.text;
-  if (sums) parts.push(summarySheet());
+  parts.push(sums ? summarySheet(head) : head);
   if (!page.items.length) parts.push(empty('这一页还空着。'));
   else {
     // 有汇总时条目退后一层：小一号、铅笔色，一条只有一行标题。没有汇总时标题下面露出正文。
@@ -353,11 +364,12 @@ function renderPage() {
   const switched = lastRenderedTag !== page.tag.id;
   lastRenderedTag = page.tag.id;
   pageEl.replaceChildren(...parts);
+  if (switched) pageEl.scrollTop = 0;
   if (switched && !calm) pageEl.animate([{ opacity: .45, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 190, easing: 'ease-out' });
 }
 
 /** 熊理的汇总：这一页的焦点。一点一行；两个工具收淡，鼠标停上去才明显。 */
-function summarySheet() {
+function summarySheet(head) {
   const id = page.tag.id;
   const busy = summarizing.has(id);
   const sheet = document.createElement('section');
@@ -365,10 +377,8 @@ function summarySheet() {
   sheet.classList.toggle('is-busy', busy);
   const text = page.summary?.text || '';
   sheet.classList.toggle('is-empty', !text);
-  const head = document.createElement('header');
-  const label = document.createElement('span');
-  label.textContent = '熊理的';
-  head.append(label,
+  sheet.setAttribute('aria-label', '熊理的');
+  head.append(
     iconButton('redo', '再理一次', () => void summarize(id, true)),
     ...(text ? [iconButton('copy', '复制汇总', () => copySummary(sheet))] : []));
   sheet.append(head);

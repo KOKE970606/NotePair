@@ -897,10 +897,9 @@ if (kit) {
       drop: at => { setShelf(false); void openDrinkSheet(at, 'keys'); },
     });
   }
-  // 第三排：放大镜（知识库）和收纳盒并排；拖出窗口即覆盖全电脑桌面预览并放置。
+  // 第三排：知识库图标和收纳盒并排；拖出窗口即覆盖全电脑桌面预览并放置。
   const shelfKb = document.getElementById('shelfKb');
   if (drawer && shelfKb) {
-    shelfKb.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="#6f5a43" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="9.8" r="6.3" fill="#e4f1f6"/><path d="M6.8 7.6q1.4-2 3.6-2.3" stroke="#fff" stroke-width="1.3"/><path d="m14.6 14.4 5.6 5.8" stroke-width="3.2"/><path d="m14.6 14.4 5.6 5.8" stroke="#f6e7cf" stroke-width="1.2"/></g><path transform="translate(10 9.8) scale(.34) translate(-12 -12.4)" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.8" stroke-linejoin="round"/></svg>';
     desktopPullSource(shelfKb, {
       kind: 'kb',
       fallback: at => api.openKb?.({ x: at.clientX, y: at.clientY }),

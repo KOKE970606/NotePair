@@ -769,12 +769,12 @@ async function verifyTown(app, board) {
   await verifyWaterAndCopy(app, board);
   await verifyKb(app, board);
   await selectPet(app, true);
-  // 小纸出现时仍可能处在双击判定期。等第二下能真的开始拖，再按纸片中心。
+  // 小纸一露出来就抓，不额外等双击间隔结束。
   await waitFor('拉贴小纸可操作', () => app.pet.eval(`(() => {
     const paper = document.getElementById('newNote');
-    if (document.getElementById('noteCue').hidden || performance.now() - lastTapAt < DOUBLE_MS) return false;
+    if (document.getElementById('noteCue').hidden) return false;
     const rect = paper.getBoundingClientRect();
-    return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === paper;
+    return rect.height > 0 && document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === paper;
   })()`));
   const releaseCue = await dragPet(app, app.pet, '#newNote');
   await releaseCue();
@@ -1329,7 +1329,7 @@ async function verifyWaterAndCopy(app, board) {
 }
 
 /**
- * 知识库一段（0.3 主线）：今天的贴里给一行打星 → 抽屉第三排拖出放大镜，知识库窗口只开一扇 →
+ * 知识库一段（0.3 主线）：今天的贴里给一行打星 → 抽屉第三排拖出知识库图标，知识库窗口只开一扇 →
  * 「现在就理」（模拟模型）→ 左边有标签、右边有那一条 → 点「原文」小镇翻回那天、选中原件 → 那颗星盖上邮戳 → 小熊头收回。
  */
 async function verifyKb(app, board) {
@@ -1361,26 +1361,26 @@ async function verifyKb(app, board) {
   assert.ok(!(await noteState(board)).kbSent.includes(starred.key), '还没寄，星上没有邮戳');
   console.log('PASS 格式纸条里给一行打星，星的编号存进主机');
 
-  // 抽屉第三排：按住放大镜真的拖出来，松手处开知识库窗口。
+  // 抽屉第三排：按住知识库图标真的拖出来，松手处开知识库窗口。
   const kbTarget = ({ url }) => url.endsWith('/kb.html');
   assert.equal((await targets(app.port)).filter(kbTarget).length, 0, '开始时没有知识库窗口');
   await board.eval("document.getElementById('drawerPull').click()");
-  await waitFor('抽屉里有放大镜', () => board.eval(`(() => { const lens = document.getElementById('shelfKb');
-    return !document.getElementById('toolShelf').hidden && !lens.hidden && lens.getClientRects().length > 0; })()`));
-  const lens = await board.eval(`(() => { const r = document.getElementById('shelfKb').getBoundingClientRect();
+  await waitFor('抽屉里有知识库图标', () => board.eval(`(() => { const kbIcon = document.getElementById('shelfKb');
+    return !document.getElementById('toolShelf').hidden && !kbIcon.hidden && kbIcon.getClientRects().length > 0; })()`));
+  const kbIcon = await board.eval(`(() => { const r = document.getElementById('shelfKb').getBoundingClientRect();
     return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-  await board.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...lens, button: 'left', buttons: 1, clickCount: 1 });
+  await board.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...kbIcon, button: 'left', buttons: 1, clickCount: 1 });
   for (const step of [10, 40, 80, 120, 160]) {
-    await board.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: lens.x + step, y: lens.y + step, button: 'left', buttons: 1 });
+    await board.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: kbIcon.x + step, y: kbIcon.y + step, button: 'left', buttons: 1 });
   }
-  await board.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: lens.x + 160, y: lens.y + 160, button: 'left', clickCount: 1 });
-  const kb = await target(app.port, '拖出放大镜打开知识库窗口', kbTarget);
+  await board.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: kbIcon.x + 160, y: kbIcon.y + 160, button: 'left', clickCount: 1 });
+  const kb = await target(app.port, '拖出知识库图标打开知识库窗口', kbTarget);
   await waitFor('知识库窗口就绪', () => kb.eval("document.readyState === 'complete' && !!window.doubearKb"));
   // 再从同一条通道开一次：还是那一扇。
   await board.eval('window.doubearTown.openKb({ x: 100, y: 120 })');
   await sleep(500);
   assert.equal((await targets(app.port)).filter(kbTarget).length, 1, '知识库窗口只开一扇');
-  console.log('PASS 抽屉第三排拖出放大镜打开知识库，再开还是同一扇');
+  console.log('PASS 从抽屉第三排拖出知识库，再开还是同一扇');
 
   // 「现在就理」：有一处没寄才出现；点了以后左边长出标签，右边是那一条。
   await waitFor('「现在就理 · 1」出现', () => kb.eval(`(() => { const now = document.getElementById('kbNow');

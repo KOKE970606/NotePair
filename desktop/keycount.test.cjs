@@ -286,20 +286,30 @@ test('统计纸大形象与往月翻页（12-04）：本月 10 万合大钻石�
   assert.match(css, /@keyframes big-fall/);
 });
 
-test('知识库方案乙（12-04）：浅牛皮纸剪贴夹、软陶熊头贴纸收回、多条与单条分组、漫黑主点小黄标', () => {
+test('知识库在暖白纸左侧竖排主题和零散小签，页眉盖条数戳，右页保留分层要点', () => {
   const html = fs.readFileSync(path.join(__dirname, 'kb.html'), 'utf8');
   assert.match(html, /class="kb-cover"/);
   const js = fs.readFileSync(path.join(__dirname, 'kb.js'), 'utf8');
   assert.match(js, /stamp-bear\.png/);
-  assert.match(js, /攒起来的主题/);
-  assert.match(js, /零散一笔（1 条）/);
+  assert.doesNotMatch(js, /攒起来的主题/);
+  assert.match(js, /零散一笔/);
   assert.match(js, /row\.classList\.toggle\('is-single'/);
   assert.match(js, /kb-page-doodle/);
   const css = fs.readFileSync(path.join(__dirname, 'kb.css'), 'utf8');
-  assert.match(css, /\.kb-cover \{[^}]*background: #dcc7a4/);
+  assert.match(css, /\.kb-cover \{[^}]*var\(--ll-album-dots\)/);
+  assert.match(css, /\.kb-tags \{[^}]*flex-direction: column;[^}]*overflow: hidden auto;/);
+  assert.match(css, /\.kb-page \{[^}]*overflow: auto;/);
+  assert.match(html, /ll-imprint kb-page-stamp/);
   assert.match(css, /\.kb-tagrow\.is-single \.kb-tape/);
   assert.match(css, /\.kb-points > li::before \{[^}]*background: #f6cf5a;/);
   assert.match(css, /\.kb-points \.kb-sub li::before \{[^}]*background: #6f9ed1;/);
+});
+
+test('知识库在抽屉、拖动预览和顶栏共用一枚图标', () => {
+  const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
+  assert.match(read('town.html'), /id="shelfKb"[^>]*><img src="kb-lens\.svg"[^>]*draggable="false"/);
+  assert.match(read('fx.js'), /kind === 'kb'.*'kb-lens\.svg'/);
+  assert.match(read('kb.css'), /\.kb-lens \{[^}]*url\("kb-lens\.svg"\)/);
 });
 
 test('小熊醒目出场（12-05）：手画纸洞钻出 + 极速2圈3D转 + 重力变速砸地 + 灰尘震动星芒 PUNCH 定格', () => {

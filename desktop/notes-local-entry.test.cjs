@@ -1,4 +1,4 @@
-// 桌面入口的静态接线检查。真实窗口行为由 scripts/verify-town.mjs --town 验证。
+// 桌面入口的接线与手势检查。真实窗口行为由 scripts/verify-town.mjs --town 验证。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -134,8 +134,62 @@ test('新版下好了：点开包裹马上装；离开一会儿自己装（11-27
 test('桌宠拉贴走正式记录，颜色与小纸预告一致', () => {
   assert.ok(MAIN.includes('town?.beginPetDrag({ from, color: nextNoteColor })'));
   const core = fs.readFileSync(path.join(__dirname, 'town.cjs'), 'utf8');
-  assert.match(core, /function beginPull[\s\S]{0,1600}const item = await add\(\{ color: paper, \.\.\.PULL_SIZE \}\)/);
+  assert.match(core, /function beginPull[\s\S]*?const item = await add\(\{ color: paper, \.\.\.PULL_SIZE\b/);
   assert.ok(!core.includes('sticky-m1.json') && !core.includes('persist()'), '样例存储已移除');
+});
+
+// 执行真实桌宠脚本，用虚拟时钟在纸刚露出、仍处于双击间隔时按住。
+function grabCue() {
+  const events = [];
+  const timers = new Map();
+  let now = 1000;
+  const element = () => ({
+    classList: { toggle() {}, add() {}, remove() {} }, style: { removeProperty() {} },
+    addEventListener(type, fn) { this[type] = fn; },
+    setPointerCapture() {}, getAttribute() {}, querySelector: () => element(),
+    getBoundingClientRect: () => ({ left: 35, top: 50, width: 18, height: 12 }),
+    offsetWidth: 18, offsetHeight: 12,
+  });
+  const nodes = {};
+  const document = { ...element(), body: element(), getElementById: id => nodes[id] ??= element() };
+  const window = { ...element(), screenX: 100, screenY: 50, doubear: {
+    select() {}, onClearSelection() {}, onCueColor() {},
+    noteStart: () => events.push('start'), noteEnd: () => events.push('end'), toggle: () => events.push('toggle'),
+  } };
+  require('node:vm').runInNewContext(PET, {
+    document, window, performance: { now: () => now }, matchMedia: () => ({ matches: true }),
+    Image: class { decode() { return Promise.resolve(); } },
+    setTimeout(fn, ms) { timers.set(ms, fn); return ms; }, clearTimeout(ms) { timers.delete(ms); },
+    getComputedStyle: () => ({ getPropertyValue: () => '-4' }),
+  });
+  const pointer = { button: 0, pointerId: 1, screenX: 145, screenY: 105, preventDefault() {}, stopPropagation() {} };
+  nodes.pet.pointerdown(pointer);
+  window.pointerup(pointer);
+  now += 360;
+  timers.get(320)();
+  assert.equal(nodes.noteCue.hidden, false);
+  nodes.newNote.pointerdown(pointer);
+  return { events, paper: nodes.newNote, pointer, double: () => document.dblclick({ ...pointer, target: nodes.newNote }) };
+}
+
+test('口袋小纸刚出现就能拉出，松手和丢失捕获只结算一次，随后双击事件不打开小镇', () => {
+  const { events, paper, pointer, double } = grabCue();
+  const moved = { ...pointer, screenX: 170 };
+  paper.pointermove(moved);
+  assert.deepEqual(events, ['start']);
+  paper.pointerup(moved);
+  paper.lostpointercapture(moved);
+  double();
+  assert.deepEqual(events, ['start', 'end']);
+});
+
+test('双击第二下落在口袋小纸上，轻微抖动只打开小镇', () => {
+  const { events, paper, pointer, double } = grabCue();
+  const jitter = { ...pointer, screenX: 148 };
+  paper.pointermove(jitter);
+  paper.pointerup(jitter);
+  double();
+  assert.deepEqual(events, ['toggle']);
 });
 
 test('主进程通信复用会话 cookie，不把凭据交给页面或本机稿', () => {
