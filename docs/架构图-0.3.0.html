@@ -461,7 +461,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>GET /api/notes/day 返回 ownerId 和 deletions.notes、deletions.assets，仅含删项的编号及 rowVersion。只接受同账号同日的更高版本标记，跳过本机变动、冲突和在途稿。空响应不能证明删除。</li>
     <li>GET 和 POST /api/notes/day-meta 可带 expectedOwnerId 核对会话。写入还可带 opId，复用 note_ops 保存回执（kind 为 day-meta，note_id 为日期）。图章按主机、账号和日期暂存，重试沿用同一编号。旧主机没有新增的账号校验及图章回执。</li>
   </ul>
-  <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台页面按顺序加载 <code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>、<code>tray-stage-panel.js</code>、<code>tray-stage.js</code>。动画层也加载前两个脚本，与桌面舞台共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。</p>
+  <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台页面按顺序加载 <code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>、<code>tray-stage-panel.js</code>、<code>tray-stage.js</code>。动画层也加载前两个脚本，与桌面舞台共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。桌面舞台保持分层，通过 <code>tray:stage-shape</code> 将盒子和图标的位置交给 Windows。悬停不改窗口，拖动或弹出面板时临时接住空白，结束后恢复。</p>
   <div>
     <details>
       <summary>IPC 通道（窗口和主进程之间）</summary>
@@ -476,7 +476,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly tray-pull burst；回 settled flight</td></tr>
           <tr><td class="mono">workspace: update:</td><td>登录页 ↔ 主进程</td><td class="mono">workspace:hide workspace:minimize update:before update:ready</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">viewport spawn-tray-box drawer-pull</td></tr>
-          <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state stage-ready feel update-box put-item remove-item move-loose dissolve-box launch-item context-menu delete-item drop-external stage-pass stage-focus；推 state blur pass-sync</td></tr>
+          <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state stage-ready feel update-box put-item remove-item move-loose dissolve-box launch-item context-menu delete-item drop-external stage-shape stage-focus。推送 state blur</td></tr>
         </tbody>
       </table></div>
     </details>

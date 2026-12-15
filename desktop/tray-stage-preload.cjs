@@ -1,4 +1,4 @@
-// 统一桌面舞台窗口预加载。单扇全屏透明窗口，零遮挡、零多窗撕裂，通道名写死。
+// 收纳盒和散落图标共用桌面舞台，仅向本窗提供固定通道。
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('trayStageApi', {
@@ -14,10 +14,9 @@ contextBridge.exposeInMainWorld('trayStageApi', {
   contextMenu: (parsePath, x, y) => ipcRenderer.invoke('tray:context-menu', { parsePath, x, y }),
   deleteItem: (parsePath, key, boxId) => ipcRenderer.invoke('tray:delete-item', { parsePath, key, boxId }),
   dropExternal: (boxId, payload) => ipcRenderer.invoke('tray:drop-external', { boxId, ...payload }),
-  setMousePass: (ignore) => ipcRenderer.send('tray:stage-pass', ignore === true),
+  setStageShape: (rects) => ipcRenderer.send('tray:stage-shape', rects),
   focusWindow: (focusable) => ipcRenderer.send('tray:stage-focus', focusable === true),
   filePath: (file) => webUtils.getPathForFile(file),
   onState: (fn) => ipcRenderer.on('tray:state', (_event, data) => fn(data)),
   onBlur: (fn) => ipcRenderer.on('tray:blur', () => fn()),
-  onPassSync: (fn) => ipcRenderer.on('tray:pass-sync', (_event, ignore) => fn(ignore === true)),
 });

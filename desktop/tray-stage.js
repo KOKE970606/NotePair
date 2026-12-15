@@ -30,7 +30,7 @@
   let armedTimer = 0;
   let activeDrag = false;
   let dissolvingIds = new Set();
-  let passing = true;
+  let cancelPointer = null;
   let lastSpawnToken = 0;
   let rafId = 0;
 
@@ -54,20 +54,63 @@
   });
   const { GLASS_ANIMS, playBoxAnim, spawnPopRing, spawnDropSparks, spawnBonk } = stageFx;
 
-  function setPass(ignore) {
-    const next = ignore === true;
-    if (next === passing) return;
-    passing = next;
-    api.setMousePass(next);
-  }
-
-  function updatePassAt(clientX, clientY) {
+  // 用布局坐标划定原生窗口区域。悬停、碰撞、图标摇晃都不重设窗口。
+  function syncStageShape() {
     if (activeDrag || editingBoxId || armedTearBoxId) {
-      setPass(false);
+      api.setStageShape(null);
       return;
     }
-    const hit = document.elementFromPoint(clientX, clientY);
-    setPass(!(hit && hit.closest('.glass-box, .desk-icon, .customize-panel, .tear-confirm-slip')));
+    const rects = boxes.map((box) => {
+      const el = domBoxMap.get(box.id);
+      const size = glassSize(box);
+      // 盒顶图标伸出约 41 像素。用布局位置，排除回弹变形和拖动途中刷新的旧坐标。
+      return {
+        x: (el?.offsetLeft ?? box.x - origin.x) - 16,
+        y: (el?.offsetTop ?? box.y - origin.y) - 46,
+        width: (el?.offsetWidth || size.width) + 32,
+        height: (el?.offsetHeight || size.height) + 72,
+      };
+    });
+    for (const it of looseItems) {
+      const el = domDeskMap.get(it.key)?.el;
+      if (el) rects.push({ x: it.x - origin.x, y: it.y - origin.y - 3,
+        width: el.offsetWidth || 78, height: (el.offsetHeight || 88) + 3 });
+    }
+    const slip = stage.querySelector('.storage-slip');
+    if (slip) {
+      const { left, top, width, height } = slip.getBoundingClientRect();
+      if (width && height) rects.push({ x: left, y: top, width, height });
+    }
+    api.setStageShape(rects);
+  }
+
+  // 按下就捕获指针，快速划出原区域也能收到移动和松手。失焦或系统取消时共用收尾。
+  function trackPointer(e, onMove, onEnd) {
+    const { pointerId, target } = e;
+    cancelPointer?.();
+    const finish = (ev) => {
+      if (ev.pointerId !== pointerId || cancelPointer !== cancel) return;
+      cancelPointer = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      target.removeEventListener('lostpointercapture', finish);
+      try { target.releasePointerCapture(pointerId); } catch {}
+      const wasDragging = activeDrag;
+      activeDrag = false;
+      try {
+        onEnd(ev, ev.type !== 'pointerup');
+      } finally {
+        if (wasDragging) syncStageShape();
+      }
+    };
+    const cancel = () => finish({ pointerId, type: 'pointercancel' });
+    cancelPointer = cancel;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    target.addEventListener('lostpointercapture', finish);
+    try { target.setPointerCapture(pointerId); } catch {}
   }
 
   function clearArmedTear() {
@@ -132,8 +175,10 @@
     });
     stage.querySelectorAll('.glass-box.is-editing').forEach((b) => b.classList.remove('is-editing'));
     if ((editingBoxId || hadPanel) && !selectedItem) api.focusWindow(false);
+    const restoreShape = editingBoxId || armedTearBoxId;
     editingBoxId = null;
     clearArmedTear();
+    if (restoreShape) syncStageShape();
   }
 
   const { openCustomizePanel } = window.trayStagePanel.create({
@@ -150,7 +195,7 @@
     bigIconImg,
     art,
     closePopups,
-    setPass,
+    syncStageShape,
     renderTitleChars,
     spawnDropSparks,
     editingBoxId: () => editingBoxId,
@@ -660,17 +705,15 @@
       const startY = e.clientY;
       const origRect = el.getBoundingClientRect();
       let moved = false;
-      let captured = false;
       let ghost = null;
-      activeDrag = true;
-      setPass(false);
 
       const onMove = (ev) => {
         if (ev.pointerId !== pointerId) return;
         if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
         if (!moved) {
           moved = true;
-          try { el.setPointerCapture(pointerId); captured = true; } catch {}
+          activeDrag = true;
+          syncStageShape();
           ghost = document.createElement('div');
           ghost.className = 'drag-ghost';
           if (item.iconUrl) {
@@ -703,12 +746,6 @@
       };
 
       const finish = async (ev, cancelled) => {
-        if (ev.pointerId !== pointerId) return;
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onCancel);
-        if (captured) { try { el.releasePointerCapture(pointerId); } catch {} }
-        activeDrag = false;
         if (ghost) ghost.remove();
         domBoxMap.forEach((bEl) => bEl.classList.remove('is-drop-target', 'is-pull-hint'));
         dragPreview = null;
@@ -716,12 +753,10 @@
         if (!moved) {
           el.style.opacity = '';
           if (!cancelled) selectItem(item, sourceBoxId, el);
-          updatePassAt(ev.clientX, ev.clientY);
           return;
         }
         if (cancelled) {
           el.style.opacity = '';
-          updatePassAt(ev.clientX, ev.clientY);
           return;
         }
 
@@ -761,14 +796,9 @@
             api.moveLoose(item.key, pos.x, pos.y);
           }
         }
-        updatePassAt(ev.clientX, ev.clientY);
       };
 
-      const onUp = (ev) => void finish(ev, false);
-      const onCancel = (ev) => void finish(ev, true);
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onCancel);
+      trackPointer(e, onMove, finish);
     });
   }
 
@@ -787,12 +817,9 @@
       const badge = boxEl.querySelector('.grid-badge');
       const itemCount = box.items.length;
       let lastBumpAt = 0;
-      activeDrag = true;
-      setPass(false);
       badge.textContent = `${box.cols} × ${box.rows}`;
       badge.classList.remove('is-warn');
       boxEl.classList.add('is-resizing');
-      try { handle.setPointerCapture(pointerId); } catch {}
 
       const curArea = workAreaFor(box);
       const limits = {
@@ -828,21 +855,14 @@
         }
       };
 
-      const onEnd = (ev) => {
-        if (ev.pointerId !== pointerId) return;
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onEnd);
-        window.removeEventListener('pointercancel', onEnd);
-        try { handle.releasePointerCapture(pointerId); } catch {}
-        activeDrag = false;
+      const onEnd = () => {
         badge.classList.remove('is-warn');
         badge.textContent = `${box.cols} × ${box.rows}`;
         boxEl.classList.remove('is-resizing');
-        updatePassAt(ev.clientX, ev.clientY);
       };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onEnd);
-      window.addEventListener('pointercancel', onEnd);
+      trackPointer(e, onMove, onEnd);
+      activeDrag = true;
+      syncStageShape();
     });
   }
 
@@ -860,22 +880,20 @@
       const origX = box.x;
       const origY = box.y;
       let moved = false;
-      let captured = false;
       let prevX = origX;
       let prevY = origY;
       let prevVx = 0;
       let prevVy = 0;
       const bp = boxPhysMap.get(box.id);
       const size = glassSize(box);
-      activeDrag = true;
-      setPass(false);
 
       const onMove = (ev) => {
         if (ev.pointerId !== pointerId) return;
         if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
         if (!moved) {
           moved = true;
-          try { handle.setPointerCapture(pointerId); captured = true; } catch {}
+          activeDrag = true;
+          syncStageShape();
           bp.dragging = true;
           boxEl.classList.remove(...GLASS_ANIMS);
           boxEl.classList.add('is-grabbed');
@@ -904,24 +922,15 @@
         }
       };
 
-      const onEnd = (ev) => {
-        if (ev.pointerId !== pointerId) return;
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onEnd);
-        window.removeEventListener('pointercancel', onEnd);
-        if (captured) { try { handle.releasePointerCapture(pointerId); } catch {} }
+      const onEnd = () => {
         bp.dragging = false;
-        activeDrag = false;
         boxEl.classList.remove('is-grabbed');
         if (moved) {
           playBoxAnim(boxEl, 'is-drop-bounce');
           void api.updateBox(box.id, { x: Math.round(box.x), y: Math.round(box.y) });
         }
-        updatePassAt(ev.clientX, ev.clientY);
       };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onEnd);
-      window.addEventListener('pointercancel', onEnd);
+      trackPointer(e, onMove, onEnd);
     });
   }
 
@@ -996,7 +1005,7 @@
     closePopups(true);
     armedTearBoxId = box.id;
     boxEl.classList.add('is-armed-tear');
-    setPass(false);
+    syncStageShape();
     const slip = document.createElement('button');
     slip.type = 'button';
     slip.className = 'tear-confirm-slip';
@@ -1010,7 +1019,7 @@
     boxEl.appendChild(slip);
     armedTimer = window.setTimeout(() => {
       clearArmedTear();
-      updatePassAt(0, 0);
+      syncStageShape();
     }, 3500);
   }
 
@@ -1056,7 +1065,7 @@
         if (!res.ok) boxEl.classList.remove('is-bubble-pop');
         applyFullState(res.state);
       }
-      updatePassAt(0, 0);
+      syncStageShape();
     }, calmQuery.matches ? 40 : 540);
   }
 
@@ -1080,7 +1089,7 @@
       slip.style.left = `${workArea.x - origin.x + workArea.width / 2}px`;
       slip.style.top = `${workArea.y - origin.y + 32}px`;
       stage.appendChild(slip);
-      window.setTimeout(() => slip.remove(), 6000);
+      window.setTimeout(() => { slip.remove(); syncStageShape(); }, 6000);
     }
     if ((!opts || !opts.suppressAnim) && data.spawn && data.spawn.token && data.spawn.token !== lastSpawnToken) {
       lastSpawnToken = data.spawn.token;
@@ -1098,27 +1107,20 @@
         spawnDropSparks(r.left + 48, r.top + 10);
       }
     }
+    syncStageShape();
     wakePhysics();
   }
 
-  window.addEventListener('mousemove', (e) => updatePassAt(e.clientX, e.clientY));
-  window.addEventListener('mouseleave', () => {
-    if (!activeDrag && !editingBoxId && !armedTearBoxId) setPass(true);
-  });
-  window.addEventListener('dragenter', (e) => {
-    if (e.target && e.target.closest && e.target.closest('.glass-box')) setPass(false);
-  });
   document.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.desk-icon, .phys-item, .customize-panel, .tear-confirm-slip, .js-edit, .js-tear')) return;
     closePopups(true);
     clearSelection();
-    updatePassAt(e.clientX, e.clientY);
   });
   window.addEventListener('keydown', async (e) => {
     if (e.key === 'Escape') {
+      cancelPointer?.();
       closePopups(true);
       clearSelection();
-      updatePassAt(0, 0);
       return;
     }
     if (e.key === 'Delete' && !e.repeat && selectedItem && !editingBoxId && !selectedItem.isVirtual) {
@@ -1145,20 +1147,9 @@
   });
 
   api.onBlur(() => {
-    activeDrag = false;
-    boxPhysMap.forEach((bp) => { bp.dragging = false; });
+    cancelPointer?.();
     closePopups(true);
     clearSelection();
-    updatePassAt(0, 0);
-  });
-  api.onPassSync?.((ignore) => {
-    const next = ignore === true;
-    if (next && (activeDrag || editingBoxId || armedTearBoxId)) {
-      passing = false;
-      api.setMousePass(false);
-      return;
-    }
-    passing = next;
   });
   api.onState((data) => applyFullState(data));
   api.getState().then((res) => {

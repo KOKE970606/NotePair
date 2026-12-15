@@ -378,9 +378,6 @@ static class TrayHelper
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
-    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT pt);
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT pt);
-    [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
@@ -609,11 +606,6 @@ static class TrayHelper
             EnsureStageVisible(HwndOf(root, "hwnd"), id);
             return;
         }
-        if (cmd == "isCursorOnStage")
-        {
-            IsCursorOnStage(HwndOf(root, "hwnd"), id);
-            return;
-        }
         if (cmd == "recycleItem")
         {
             RecycleItem(id, root.Str("parsePath"));
@@ -691,35 +683,6 @@ static class TrayHelper
             + ",\"zRestored\":" + (zRestored ? "true" : "false"));
     }
 
-    static bool IsDesktopHwnd(IntPtr hit)
-    {
-        if (hit == IntPtr.Zero) return false;
-        IntPtr host;
-        IntPtr list;
-        FindDesktop(out host, out list);
-        if (host != IntPtr.Zero && (hit == host || IsChild(host, hit))) return true;
-        var cls = new StringBuilder(128);
-        if (GetClassName(hit, cls, cls.Capacity) == 0) return false;
-        string name = cls.ToString();
-        return name == "Progman" || name == "WorkerW" || name == "SHELLDLL_DefView" || name == "SysListView32";
-    }
-
-    static void IsCursorOnStage(IntPtr hwnd, int id)
-    {
-        if (hwnd == IntPtr.Zero) { ReplyFail(id, "bad hwnd"); return; }
-        POINT pt;
-        if (!GetCursorPos(out pt))
-        {
-            ReplyOk(id, "\"onStage\":false,\"onDesktop\":false");
-            return;
-        }
-        IntPtr hit = WindowFromPoint(pt);
-        bool onStage = hit != IntPtr.Zero && (hit == hwnd || IsChild(hwnd, hit));
-        bool onDesktop = onStage || IsDesktopHwnd(hit);
-        ReplyOk(id, "\"onStage\":" + (onStage ? "true" : "false")
-            + ",\"onDesktop\":" + (onDesktop ? "true" : "false"));
-    }
-
     static void Attach(IntPtr hwnd, int id, int x, int y, int width, int height)
     {
         if (hwnd == IntPtr.Zero) { ReplyFail(id, "bad hwnd"); return; }
@@ -733,7 +696,7 @@ static class TrayHelper
         {
             attached.TryGetValue(key, out existing);
         }
-        // 已在当前桌面宿主下就只刷新相对位置和 Z 序，避免反复 Detach + SetParent 弄丢透明窗的鼠标穿透转发。
+        // 已在当前桌面宿主下就只刷新相对位置和 Z 序，避免反复拆挂透明窗干扰输入和桌面合成。
         // 无 WS_CHILD 位的挂接窗口需要用 GetAncestor(GA_PARENT) 查真实宿主。
         if (existing != null && existing.mode == "setparent" && GetAncestor(hwnd, GA_PARENT) == host)
         {

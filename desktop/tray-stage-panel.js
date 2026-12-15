@@ -12,7 +12,7 @@
       host.closePopups(false);
       host.setEditingBoxId(box.id);
       boxEl.classList.add('is-editing');
-      host.setPass(false);
+      host.syncStageShape();
       host.api.focusWindow(true);
 
       const size = host.glassSize(box);

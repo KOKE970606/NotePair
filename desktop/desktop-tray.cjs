@@ -52,15 +52,9 @@ function createDesktopTray(opts) {
   let desktopTimer = null;
   let displayTimer = null;
   let wakeTimer = null;
-  let coverTimer = null;
-  let coverChecking = false;
   let stageFocusable = false;
-  let lastEnsureAt = 0;
-  let stageIgnoreMouse = true;
-  let passSeq = 0;
-  let passChecking = false;
-  let passBlockedUntil = 0;
-  const coverCheckMs = Number.isFinite(opts.coverCheckMs) ? Math.max(0, opts.coverCheckMs) : 300;
+  let stageShape;
+  let appliedShape = '';
   const wakeDelayMs = Number.isFinite(opts.wakeDelayMs) ? Math.max(0, opts.wakeDelayMs) : 500;
   const desktopWatchers = [];
   const screenHandlers = [];
@@ -246,13 +240,11 @@ function createDesktopTray(opts) {
       webPreferences: prefs('tray-stage-preload.cjs'),
     });
     guard(win);
-    stopCoverCheck();
-    ++passSeq;
-    passChecking = false;
-    passBlockedUntil = 0;
     stageFocusable = false;
-    stageIgnoreMouse = true;
-    win.setIgnoreMouseEvents(true, { forward: true });
+    stageShape = undefined;
+    appliedShape = '';
+    // 不透明度设为比全不透明低一档，让 Windows 保持分层，避免鼠标进出时切换桌面合成方式。
+    win.setOpacity(254 / 255);
     win.on('blur', () => {
       if (!win.isDestroyed()) win.webContents.send('tray:blur');
     });
@@ -274,6 +266,8 @@ function createDesktopTray(opts) {
     win.setBounds(rect);
     await trayHelper.attachDesktopLayer(win.getNativeWindowHandle(), physicalDesktopBounds(rect));
     if (turn !== generation || win.isDestroyed()) return false;
+    if (initial && !stageShape?.length) throw new Error('桌面舞台缺少输入区域');
+    applyStageShape(win, true);
     if (initial) win.show();
     if (turn !== generation || win.isDestroyed()) return false;
     if (win.isVisible?.() === false) throw new Error('桌面舞台未显示');
@@ -441,59 +435,25 @@ function createDesktopTray(opts) {
     return target;
   }
 
-  function ensureStageInteractive(force = false) {
-    if (!liveSync || !stageWin || stageWin.isDestroyed()) return;
-    if (typeof trayHelper.ensureStageVisible !== 'function') return;
-    const now = Date.now();
-    if (!force && now - lastEnsureAt < 500) return;
-    lastEnsureAt = now;
-    void trayHelper.ensureStageVisible(stageWin.getNativeWindowHandle()).catch(() => {});
-  }
-
-  function stopCoverCheck() {
-    if (coverTimer) { clearInterval(coverTimer); coverTimer = null; }
-    coverChecking = false;
-  }
-
-  // 仅在交互态（非分层）下检查鼠标是否已被其他应用窗口挡住，避免非分层舞台常驻触发壁纸黑底与重绘卡顿。
-  function startCoverCheck() {
-    if (coverTimer || !liveSync || stageIgnoreMouse || coverCheckMs <= 0) return;
-    if (typeof trayHelper.isCursorOnStage !== 'function') return;
-    coverTimer = setInterval(async () => {
-      const win = stageWin;
-      if (coverChecking || !liveSync || stageIgnoreMouse || !win || win.isDestroyed()) return;
-      coverChecking = true;
-      try {
-        const res = await trayHelper.isCursorOnStage(win.getNativeWindowHandle());
-        if (res && res.onStage === false && liveSync && !stageIgnoreMouse && win === stageWin && !win.isDestroyed()) {
-          setStageIgnoreMouse(true, true);
-        }
-      } catch (error) { /* 静默 */ } finally {
-        coverChecking = false;
+  function applyStageShape(win, force = false) {
+    // Electron 的空数组表示整窗。只有主动拖动或打开面板时才允许接住空白处。
+    const regions = [];
+    if (stageShape !== null) {
+      const { width, height } = win.getBounds();
+      for (const r of stageShape) {
+        const x = Math.max(0, Math.floor(r.x));
+        const y = Math.max(0, Math.floor(r.y));
+        const right = Math.min(width, Math.ceil(r.x + r.width));
+        const bottom = Math.min(height, Math.ceil(r.y + r.height));
+        if (right > x && bottom > y) regions.push({ x, y, width: right - x, height: bottom - y });
       }
-    }, coverCheckMs);
-    coverTimer.unref?.();
-  }
-
-  function setStageIgnoreMouse(ignore, syncRenderer = false) {
-    const next = ignore === true;
-    stageIgnoreMouse = next;
-    if (!stageWin || stageWin.isDestroyed()) return;
-    if (next) {
-      stopCoverCheck();
-      stageWin.setIgnoreMouseEvents(true, { forward: true });
-    } else {
-      stageWin.setIgnoreMouseEvents(false);
-      startCoverCheck();
+      if (!regions.length) regions.push({ x: -1, y: -1, width: 1, height: 1 });
     }
-    if (syncRenderer) stageWin.webContents.send('tray:pass-sync', next);
-  }
-
-  function rearmStagePass() {
-    ++passSeq;
-    passBlockedUntil = 0;
-    setStageIgnoreMouse(false, false);
-    setStageIgnoreMouse(true, true);
+    const key = JSON.stringify(regions);
+    if (force || key !== appliedShape) {
+      win.setShape(regions);
+      appliedShape = key;
+    }
   }
 
   function scheduleDesktopRefresh() {
@@ -516,9 +476,6 @@ function createDesktopTray(opts) {
       void queueLayer(async () => {
         if (turn !== generation || !liveSync || !win || win.isDestroyed()) return;
         await attachStage(win, turn, false);
-        if (turn === generation && liveSync && win === stageWin && !win.isDestroyed()) {
-          rearmStagePass();
-        }
       }).catch((error) => {
         console.error('桌面显示区域更新失败', error.message);
         if (turn === generation) void restoreNativeDesktop();
@@ -545,7 +502,6 @@ function createDesktopTray(opts) {
         screenHandlers.push([name, onChange]);
       }
     }
-    if (!stageIgnoreMouse) startCoverCheck();
   }
 
   function releaseLiveSync() {
@@ -553,12 +509,7 @@ function createDesktopTray(opts) {
     if (desktopTimer) { clearTimeout(desktopTimer); desktopTimer = null; }
     if (displayTimer) { clearTimeout(displayTimer); displayTimer = null; }
     if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
-    stopCoverCheck();
-    ++passSeq;
-    passChecking = false;
-    passBlockedUntil = 0;
     stageFocusable = false;
-    lastEnsureAt = 0;
     while (desktopWatchers.length) {
       const watcher = desktopWatchers.pop();
       try { watcher.close(); } catch (error) { /* 静默 */ }
@@ -830,43 +781,18 @@ function createDesktopTray(opts) {
       await refreshLoose();
       return { ok: true, added, state: stagePayload() };
     });
-    ipcMain.on('tray:stage-pass', (event, ignore) => {
+    ipcMain.on('tray:stage-shape', (event, rects) => {
       if (!isStage(event) || !stageWin || stageWin.isDestroyed()) return;
-      if (ignore === true) {
-        ++passSeq;
-        passBlockedUntil = 0;
-        setStageIgnoreMouse(true, false);
-        return;
+      if (rects !== null && (!Array.isArray(rects) || !rects.every((r) =>
+        r && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0))) return;
+      stageShape = rects;
+      if (!appliedShape) return;
+      try {
+        applyStageShape(stageWin);
+      } catch (error) {
+        console.error('桌面输入区域更新失败', error.message);
+        void restoreNativeDesktop();
       }
-      if (!stageIgnoreMouse) return;
-      if (typeof trayHelper.isCursorOnStage !== 'function') {
-        setStageIgnoreMouse(false, false);
-        return;
-      }
-      if (passChecking) return;
-      if (Date.now() < passBlockedUntil) {
-        stageWin.webContents.send('tray:pass-sync', true);
-        return;
-      }
-      const seq = ++passSeq;
-      const win = stageWin;
-      passChecking = true;
-      void trayHelper.isCursorOnStage(win.getNativeWindowHandle()).then((res) => {
-        if (seq !== passSeq || !liveSync || win !== stageWin || win.isDestroyed()) return;
-        if (!res || res.onDesktop !== false) {
-          passBlockedUntil = 0;
-          setStageIgnoreMouse(false, false);
-        } else {
-          passBlockedUntil = Date.now() + 150;
-          win.webContents.send('tray:pass-sync', true);
-        }
-      }).catch(() => {
-        if (seq === passSeq && liveSync && win === stageWin && !win.isDestroyed()) {
-          setStageIgnoreMouse(false, false);
-        }
-      }).finally(() => {
-        passChecking = false;
-      });
     });
     ipcMain.on('tray:stage-focus', (event, focusable) => {
       if (!isStage(event) || !stageWin || stageWin.isDestroyed()) return;
@@ -874,7 +800,9 @@ function createDesktopTray(opts) {
       if (next !== stageFocusable) {
         stageFocusable = next;
         if (typeof stageWin.setFocusable === 'function') stageWin.setFocusable(next);
-        ensureStageInteractive(true);
+        if (liveSync && typeof trayHelper.ensureStageVisible === 'function') {
+          void trayHelper.ensureStageVisible(stageWin.getNativeWindowHandle()).catch(() => {});
+        }
       }
       if (next && typeof stageWin.focus === 'function') stageWin.focus();
     });
@@ -904,7 +832,6 @@ function createDesktopTray(opts) {
         if (!hidden.found || hidden.visible) throw new Error('唤醒后桌面图标层状态异常');
         if (turn !== generation || stopping || !liveSync || win !== stageWin || win.isDestroyed()) return;
         win.webContents.send('tray:blur');
-        rearmStagePass();
       }).catch((error) => {
         console.error('唤醒后桌面舞台恢复失败', error.message);
         if (turn === generation) void restoreNativeDesktop();

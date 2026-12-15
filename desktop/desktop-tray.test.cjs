@@ -40,7 +40,7 @@ function installWindows(ipc) {
       this.focusable = options.focusable !== false;
       this.bounds = { x: options.x || 0, y: options.y || 0, width: options.width, height: options.height };
       this.sent = [];
-      this.ignoreLog = [];
+      this.shapeLog = [];
       this.focusLog = [];
       this.webContents = Object.assign(new EventEmitter(), {
         mainFrame: {},
@@ -53,6 +53,7 @@ function installWindows(ipc) {
     loadFile(file, options) {
       this.loaded = { file, options };
       this.emit('ready-to-show');
+      ipc.onMap.get('tray:stage-shape')(ev(this), [{ x: 10, y: 10, width: 200, height: 150 }]);
       ipc.onMap.get('tray:stage-ready')(ev(this));
     }
     show() { this.shown = true; }
@@ -61,10 +62,8 @@ function installWindows(ipc) {
     getBounds() { return { ...this.bounds }; }
     setPosition(x, y) { this.bounds.x = x; this.bounds.y = y; }
     setBounds(next) { Object.assign(this.bounds, next); }
-    setIgnoreMouseEvents(ignore, opts) {
-      this.ignore = ignore;
-      this.ignoreLog.push({ ignore, forward: Boolean(opts && opts.forward) });
-    }
+    setOpacity(value) { this.opacity = value; }
+    setShape(rects) { this.shapeLog.push(rects); }
     setFocusable(flag) {
       this.focusable = flag;
       this.focusLog.push(flag);
@@ -105,7 +104,6 @@ function harness(preset, extra) {
     async attachDesktopLayer(_hwnd, bounds) { calls.push(bounds ? `attach:${bounds.x},${bounds.y},${bounds.width}x${bounds.height}` : 'attach'); return { mode: 'setparent' }; },
     async detachDesktopLayer() { calls.push('detach'); return { ok: true }; },
     async ensureStageVisible() { calls.push('ensure'); return { legacyRestored: false, zRestored: false }; },
-    async isCursorOnStage() { calls.push('onStage'); return { onStage: true, onDesktop: true }; },
     async launchItem(parsePath) { calls.push(`launch:${parsePath}`); return { ok: true }; },
     async openContextMenu(_parsePath, x, y) { calls.push(`menu:${x},${y}`); return { invoked: false }; },
     async resolvePaths(paths) {
@@ -177,7 +175,8 @@ test('已有盒子只开一扇全屏透明桌面舞台窗，默认不抢焦点�
   assert.equal(stage.options.focusable, false);
   assert.equal(stage.options.webPreferences.sandbox, true);
   assert.equal(stage.options.webPreferences.contextIsolation, true);
-  assert.equal(stage.ignore, true);
+  assert.equal(stage.opacity, 254 / 255);
+  assert.equal(stage.shapeLog[0].length, 1);
   const pushed = stage.sent.find((row) => row.channel === 'tray:state');
   assert.equal(pushed.payload.boxes.length, 2);
   assert.deepEqual(pushed.payload.loose.map((item) => item.key), ['k2']);
@@ -298,6 +297,29 @@ test('盒内文件和文件夹、散落网址和公共桌面遵循系统删除�
   }
   assert.deepEqual(h.calls.filter((c) => c.startsWith('recycle:')), entries.map((e) => 'recycle:' + e.parsePath));
   assert.equal(h.store.getBox(h.ids[0]).items.length, 0);
+});
+
+test('舞台没报出有效输入区域时保留原生图标，运行中设置失败也能退回桌面', async () => {
+  const h = harness([{}]);
+  const ready = h.windows.FakeBrowserWindow.prototype.loadFile;
+  try {
+    h.windows.FakeBrowserWindow.prototype.loadFile = function () {
+      this.emit('ready-to-show');
+      h.ipc.onMap.get('tray:stage-ready')(ev(this));
+    };
+    await assert.rejects(h.tray.start(), /缺少输入区域/);
+    assert.ok(!h.calls.includes('hide'));
+    h.windows.FakeBrowserWindow.prototype.loadFile = ready;
+    assert.ok((await h.tray.start()).active);
+    const win = h.windows.created.at(-1);
+    win.setShape = () => { throw new Error('模拟原生区域设置失败'); };
+    h.ipc.onMap.get('tray:stage-shape')(ev(win), null);
+    await new Promise(setImmediate);
+    assert.ok(h.calls.includes('show'));
+    assert.ok(win.destroyed);
+  } finally {
+    await h.tray.stop();
+  }
 });
 
 test('等舞台首帧和本窗状态就绪后才隐藏，恢复能取消加载，迟到信号无效', async () => {
@@ -561,7 +583,7 @@ test('抽屉第 3 排与全桌面拉出可跨屏落地收纳盒或知识库', as
 });
 
 test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点击空白桌面关闭并恢复穿透', async () => {
-  const passCalls = [];
+  const shapeCalls = [];
   const focusCalls = [];
   let onStateCb = null;
   function makeEl(tag) {
@@ -703,7 +725,7 @@ test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点�
       launchItem: () => Promise.resolve({ ok: true }),
       contextMenu: () => Promise.resolve({ ok: true }),
       dropExternal: () => Promise.resolve({ ok: true }),
-      setMousePass: (ignore) => passCalls.push(ignore),
+      setStageShape: (rects) => shapeCalls.push(rects),
       focusWindow: (f) => focusCalls.push(f),
       filePath: () => '',
       onState: (fn) => { onStateCb = fn; },
@@ -742,7 +764,7 @@ test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点�
   const editBtn = stageEl.querySelector('.js-edit');
   editBtn.emit('click', { stopPropagation() {} });
   assert.ok(stageEl.querySelector('.customize-panel'), '点编辑打开美化面板');
-  assert.equal(passCalls.at(-1), false, '面板开着时接住点击空白');
+  assert.equal(shapeCalls.at(-1), null, '面板开着时接住点击空白');
   assert.equal(focusCalls.at(-1), true);
   const input = stageEl.querySelector('.slip-input');
   input.value = '新名字';
@@ -758,7 +780,8 @@ test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点�
   // 点击桌面空白处，面板关掉且恢复穿透。
   for (const fn of docListeners.get('pointerdown') || []) fn({ target: stageEl, clientX: 500, clientY: 500 });
   assert.equal(focusCalls.at(-1), false);
-  assert.equal(passCalls.at(-1), true);
+  assert.equal(shapeCalls.at(-1).length, 2, '面板关闭后只留下盒子和散落图标');
+  assert.deepEqual(shapeCalls[0], shapeCalls.at(-1));
 });
 
 test('抽屉第 3 排并排、托盘和单窗舞台打包清单齐全', () => {
@@ -861,8 +884,11 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
         if (!listeners.has(type)) listeners.set(type, []);
         listeners.get(type).push(fn);
       },
+      removeEventListener: (type, fn) => {
+        listeners.set(type, (listeners.get(type) || []).filter((f) => f !== fn));
+      },
       emit: (type, evObj) => {
-        for (const fn of listeners.get(type) || []) fn(evObj);
+        for (const fn of listeners.get(type) || []) fn({ type, target: el, ...evObj });
       },
     };
     Object.defineProperty(el, 'className', {
@@ -913,6 +939,8 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
     loose: [desktopItem('k1', '记事本', 420, 120), desktopItem('k2', '回收站', 420, 240)],
   };
   const launchCalls = [];
+  const shapes = [];
+  let blur;
   const deleteCalls = [];
   const focusCalls = [];
   const winObj = {
@@ -950,11 +978,11 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
         return { ok: true, state: curState };
       },
       dropExternal: () => Promise.resolve({ ok: true }),
-      setMousePass() {},
+      setStageShape(rects) { shapes.push(rects); },
       focusWindow: (f) => focusCalls.push(f),
       filePath: () => '',
       onState: (fn) => { onStateCb = fn; },
-      onBlur() {},
+      onBlur(fn) { blur = fn; },
     },
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame: (fn) => { rafFn = fn; rafCalls += 1; return rafCalls; },
@@ -987,7 +1015,7 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   // 从桌面把 k1 拖进 b1，并松手在盒内
   deskK1.emit('pointerdown', { button: 0, pointerId: 1, clientX: 450, clientY: 140, stopPropagation() {} });
   for (const fn of [...(winListeners.get('pointermove') || [])]) fn({ pointerId: 1, clientX: 200, clientY: 160 });
-  for (const fn of [...(winListeners.get('pointerup') || [])]) fn({ pointerId: 1, clientX: 200, clientY: 160 });
+  for (const fn of [...(winListeners.get('pointerup') || [])]) fn({ type: 'pointerup', pointerId: 1, clientX: 200, clientY: 160 });
   await new Promise((r) => setImmediate(r));
 
   const deskK2After = deskIcons.children.find((n) => n.dataset.key === 'k2');
@@ -1044,15 +1072,26 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   deskK2.emit('pointerdown', { button: 0, pointerId: 9, clientX: 40, clientY: 140, stopPropagation() {} });
   for (const fn of [...(winListeners.get('pointermove') || [])]) fn({ pointerId: 9, clientX: 80, clientY: 180 });
   assert.ok(rafCalls > dragBase, '拖动图标应重新唤醒物理循环');
-  for (const fn of [...(winListeners.get('pointercancel') || [])]) fn({ pointerId: 9, clientX: 80, clientY: 180 });
+  for (const fn of [...(winListeners.get('pointercancel') || [])]) fn({ type: 'pointercancel', pointerId: 9, clientX: 80, clientY: 180 });
 
-  // 点击盒顶未移动时不捕获指针，确保双击大图标与盒名稳稳唤出美化面板
+  assert.ok(shapes.at(-1).length, '取消拖动后立即恢复空白穿透');
+  deskK2.emit('pointerdown', { button: 0, pointerId: 10, clientX: 40, clientY: 140, stopPropagation() {} });
+  for (const fn of [...winListeners.get('pointermove')]) fn({ pointerId: 10, clientX: 80, clientY: 180 });
+  assert.equal(shapes.at(-1), null);
+  blur();
+  assert.ok(shapes.at(-1).length, '失焦清理拖动与指针监听');
+  assert.equal(winListeners.get('pointerup').length, 0);
+  assert.equal(stageEl.querySelector('.drag-ghost'), null);
+
+  // 捕获仍归按下时的目标，父级拖动条不会抢走双击。
   const topBar = stageEl.querySelector('.box-top-bar');
+  const beforeClick = shapes.length;
   let capturedOnClick = 0;
   topBar.setPointerCapture = () => { capturedOnClick += 1; };
   topBar.emit('pointerdown', { button: 0, pointerId: 11, clientX: 80, clientY: 65, target: stageEl.querySelector('.box-crest'), stopPropagation() {} });
-  for (const fn of [...(winListeners.get('pointerup') || [])]) fn({ pointerId: 11, clientX: 80, clientY: 65 });
-  assert.equal(capturedOnClick, 0, '未拖出阈值前不抢 setPointerCapture，免得吞掉 dblclick');
+  for (const fn of [...(winListeners.get('pointerup') || [])]) fn({ type: 'pointerup', pointerId: 11, clientX: 80, clientY: 65 });
+  assert.equal(capturedOnClick, 0, '盒顶不接管子元素的双击');
+  assert.equal(shapes.length, beforeClick, '单击不扩大或重设舞台区域');
 
   // 整盒来回跨过屏幕接缝，检查页面和交给存储的坐标。左副屏的坐标允许为负。
   const moves = [];
@@ -1061,7 +1100,7 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   const dragBox = (from, to) => {
     topBar.emit('pointerdown', { button: 0, pointerId: 15, clientX: from, clientY: 65, target: topBar, stopPropagation() {} });
     for (const name of ['pointermove', 'pointerup']) {
-      for (const fn of [...winListeners.get(name)]) fn({ pointerId: 15, clientX: to, clientY: 65 });
+      for (const fn of [...winListeners.get(name)]) fn({ type: name, pointerId: 15, clientX: to, clientY: 65 });
     }
     assert.equal(stageEl.querySelector('.glass-box').style.left, (to - 30) + 'px');
   };
@@ -1091,7 +1130,7 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   // 盒内图标：单击仅选中不启动，双击启动；选中后按 Delete 走 deleteItem 并播啵开特效
   const boxCell = stageEl.querySelectorAll('.phys-item').find((n) => n.dataset.key === 'k1');
   boxCell.emit('pointerdown', { button: 0, pointerId: 12, clientX: 180, clientY: 160, stopPropagation() {} });
-  for (const fn of [...(winListeners.get('pointerup') || [])]) fn({ pointerId: 12, clientX: 180, clientY: 160 });
+  for (const fn of [...(winListeners.get('pointerup') || [])]) fn({ type: 'pointerup', pointerId: 12, clientX: 180, clientY: 160 });
   assert.equal(launchCalls.length, 0, '盒内单击只选中不直接启动');
   assert.equal(boxCell.classList.contains('is-selected'), true);
   assert.equal(focusCalls.at(-1), true);
@@ -1313,8 +1352,8 @@ test('浮卡通道已撤，旧图标缓存只删非 v2', () => {
   sweepLegacyIconCache(path.join(dir, 'missing'));
 });
 
-test('recoverAfterWake 无盒子时不碰桌面；有盒子时重对齐舞台、复核隐藏并重挂穿透', async () => {
-  const empty = harness([], { wakeDelayMs: 5, coverCheckMs: 0 });
+test('recoverAfterWake 无盒子时不碰桌面；有盒子时重对齐舞台、复核隐藏并恢复输入区域', async () => {
+  const empty = harness([], { wakeDelayMs: 5 });
   try {
     await empty.tray.start();
     empty.tray.recoverAfterWake();
@@ -1326,12 +1365,12 @@ test('recoverAfterWake 无盒子时不碰桌面；有盒子时重对齐舞台、
 
   const h = harness([{ box: { x: 100, y: 100, cols: 3, rows: 2 } }], {
     wakeDelayMs: 5,
-    coverCheckMs: 0,
   });
   try {
     await h.tray.start();
     const win = h.windows.created[0];
-    win.ignoreLog.length = 0;
+    const original = win.shapeLog.at(-1);
+    win.shapeLog.length = 0;
     win.sent.length = 0;
     h.calls.length = 0;
 
@@ -1341,75 +1380,34 @@ test('recoverAfterWake 无盒子时不碰桌面；有盒子时重对齐舞台、
     assert.ok(h.calls.some((c) => c.startsWith('attach:')), '唤醒后应重对齐桌面舞台');
     assert.ok(h.calls.includes('hide'), '唤醒后应复核隐藏原生图标层');
     assert.ok(win.sent.some((m) => m.channel === 'tray:blur'), '唤醒后应通知渲染层清理残留拖拽');
-    assert.deepEqual(win.ignoreLog.slice(0, 2), [
-      { ignore: false, forward: false },
-      { ignore: true, forward: true },
-    ], '唤醒后应重激活鼠标穿透转发钩子');
-    assert.ok(win.sent.some((m) => m.channel === 'tray:pass-sync' && m.payload === true));
+    assert.deepEqual(win.shapeLog, [original]);
   } finally {
     await h.tray.stop();
   }
 });
 
-test('穿透态零轮询且拦截前景遮挡下的摘分层请求；交互态被遮挡时自动切回分层穿透', async () => {
-  let onStage = false;
-  let onDesktop = false;
-  let stageProbeCount = 0;
-  const h = harness([{ box: { x: 200, y: 200, cols: 3, rows: 2 } }], {
-    coverCheckMs: 12,
-    wakeDelayMs: 5,
-  });
-  h.helper.isCursorOnStage = async () => {
-    stageProbeCount += 1;
-    return { onStage, onDesktop };
-  };
+test('桌面区域只接受本窗布局，重复状态不重绘，空列表不占整屏，拖完恢复原区域', async () => {
+  const h = harness([{ box: { x: 200, y: 200, cols: 3, rows: 2 } }]);
   try {
     await h.tray.start();
     const win = h.windows.created[0];
     const stageEv = ev(win);
+    const shape = h.ipc.onMap.get('tray:stage-shape');
+    const rects = [{ x: -4, y: 12, width: 104, height: 50 }];
+    shape(ev(h.town), null);
+    shape(stageEv, [{ x: 1, y: NaN, width: 4, height: 3 }]);
+    assert.equal(win.shapeLog.length, 1);
+    shape(stageEv, rects);
+    shape(stageEv, rects);
+    assert.equal(win.shapeLog.length, 2);
+    assert.deepEqual(win.shapeLog.at(-1), [{ x: 0, y: 12, width: 100, height: 50 }]);
+    shape(stageEv, []);
+    assert.ok(win.shapeLog.at(-1).length);
+    shape(stageEv, null);
+    assert.deepEqual(win.shapeLog.at(-1), []);
+    shape(stageEv, rects);
+    assert.deepEqual(win.shapeLog.at(-1), win.shapeLog[1]);
 
-    // 1. 处于穿透态时零轮询，也不会自己退到非分层态
-    assert.equal(win.ignore, true);
-    assert.equal(win.options.minimizable, false, '桌面舞台禁用最小化以避免系统误收');
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    assert.equal(stageProbeCount, 0, '穿透分层态不应轮询 isCursorOnStage');
-    assert.equal(win.ignore, true);
-
-    // 2. 前景应用遮挡盒子（onDesktop=false）时，即使 { forward: true } 穿透发来 stage-pass(false) 也拒绝摘除分层态
-    win.ignoreLog.length = 0;
-    win.sent.length = 0;
-    h.ipc.onMap.get('tray:stage-pass')(stageEv, false);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(win.ignore, true, '被前景窗口遮挡时绝不能切到非分层态，否则引发壁纸闪烁');
-    assert.equal(win.ignoreLog.some((e) => e.ignore === false), false);
-    assert.ok(win.sent.some((m) => m.channel === 'tray:pass-sync' && m.payload === true));
-
-    // 3. 鼠标真的回到桌面盒区（onDesktop=true）后，复位冷却并发 stage-pass(false) 才放行切入交互态
-    h.ipc.onMap.get('tray:stage-pass')(stageEv, true);
-    onStage = true;
-    onDesktop = true;
-    h.calls.length = 0;
-    stageProbeCount = 0;
-    h.ipc.onMap.get('tray:stage-pass')(stageEv, false);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(win.ignore, false);
-    assert.equal(h.calls.includes('ensure'), false, '普通悬停切入交互态不应触发 SWP_FRAMECHANGED 级联调用');
-    await new Promise((resolve) => setTimeout(resolve, 35));
-    assert.ok(stageProbeCount >= 1);
-    assert.equal(win.ignore, false);
-
-    // 4. 切到别的窗口遮挡了舞台（onStage=false, onDesktop=false），自动切回分层穿透态并停掉轮询
-    onStage = false;
-    onDesktop = false;
-    win.sent.length = 0;
-    await new Promise((resolve) => setTimeout(resolve, 35));
-    assert.equal(win.ignore, true, '被遮挡时应自动切回 WS_EX_LAYERED 穿透态，避免壁纸黑底');
-    assert.ok(win.sent.some((m) => m.channel === 'tray:pass-sync' && m.payload === true));
-    const countAfterRevert = stageProbeCount;
-    await new Promise((resolve) => setTimeout(resolve, 35));
-    assert.equal(stageProbeCount, countAfterRevert, '回到穿透态后应立即停止轮询');
-
-    // 5. 重复 tray:stage-focus(false) 不应反复调 setFocusable 与 ensureStageVisible；状态变化才调用
     h.calls.length = 0;
     win.focusLog.length = 0;
     h.ipc.onMap.get('tray:stage-focus')(stageEv, false);

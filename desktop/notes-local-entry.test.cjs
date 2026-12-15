@@ -221,11 +221,10 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'launchItem',
     'moveLoose',
     'onBlur',
-    'onPassSync',
     'onState',
     'putItem',
     'removeItem',
-    'setMousePass',
+    'setStageShape',
     'stageReady',
     'updateBox',
   ]);
