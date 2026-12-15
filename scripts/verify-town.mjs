@@ -759,6 +759,7 @@ async function verifyTown(app, board) {
     return !state.detached.includes(note.id) && state.items.some(row => row.id === note.id && row.body.includes('从桌面写回同一个小镇'));
   });
   console.log('PASS 空白双击建贴、同 ID 拖出、看历史时浮窗可写并立即回收');
+  await verifyPaperBlocks(app, board);
   const photoId = await verifyTownPhoto(app, board, note.id);
   await verifyFloatingNoImage(app, board, note.id);
   await verifyTownBoard(app, board, note.id);
@@ -865,14 +866,18 @@ async function verifyTownPhoto(app, board, noteId) {
     await pointer('mousePressed', coords);
     await pointer('mouseReleased', coords);
   };
-  // 从历史翻回今天时，画板还在平移。等翻页结束并确认中心点命中控件，避免把旋转拖成移动。
-  const controlPoint = (query, label) => waitFor(label, () => board.eval(`(() => {
+  // 翻页后画板和新相纸可能还在滚动。确认连续两帧的中心都能命中同一控件。
+  const controlPoint = (query, label) => waitFor(label, () => board.eval(`(async () => {
     const control = document.querySelector(${expr(query)});
     if (!control || control.readOnly || !document.hasFocus()) return null;
     if (document.getElementById('board').getAnimations().some(a => a.playState === 'running')) return null;
     const rect = control.getBoundingClientRect();
     const x = Math.round(rect.left + rect.width / 2), y = Math.round(rect.top + rect.height / 2);
-    return rect.width && rect.height && control.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+    if (!rect.width || !rect.height || !control.contains(document.elementFromPoint(x, y))) return null;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const next = control.getBoundingClientRect();
+    return document.hasFocus() && Math.round(next.left + next.width / 2) === x && Math.round(next.top + next.height / 2) === y
+      && control.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
   })()`));
   const caption = selector + ' .polaroid__caption';
   const rotateButton = selector + ' .photo-rotate';
@@ -1422,6 +1427,51 @@ async function pressKey(page, key, code = key, vk = 0, modifiers = 0) {
   for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers });
 }
 
+// 同一张贴混排正文、表格和流程。用真实输入事件和隔离主机回读，粘贴不触碰系统剪贴板。
+async function verifyPaperBlocks(app, board) {
+  await app.main.eval('globalThis.seg1.focusBoard()');
+  const note = await board.eval('window.doubearTown.add({x:60,y:40})');
+  const selector = noteSelector(note.id);
+  const values = css => board.eval(`[...document.querySelectorAll(${expr(selector + ' ' + css)})].map(f => f.value)`);
+  await typeNote(board, note.id, '日记里的表格');
+  await pressEnter(board);
+  await typeKeys(board, '/bg');
+  await pressEnter(board);
+  await board.send('Input.insertText', { text: '事项' });
+  await pressKey(board, 'Tab', 'Tab', 9);
+  await board.send('Input.insertText', { text: '进度' });
+  await pressEnter(board);
+  await board.send('Input.insertText', { text: '已完成' });
+  assert.deepEqual(await values('.paper-table textarea'), ['事项', '进度', '', '', '已完成', '', '', '', '']);
+  await pressKey(board, 'Escape', 'Escape', 27);
+  await typeKeys(board, '/flow');
+  await pressEnter(board);
+  await board.send('Input.insertText', { text: '审核' });
+  await pressKey(board, 'Tab', 'Tab', 9);
+  await board.send('Input.insertText', { text: '通过' });
+  await pressEnter(board);
+  await board.send('Input.insertText', { text: '修改' });
+  assert.deepEqual(await values('.paper-node textarea'), ['审核', '通过', '修改']);
+  await pressKey(board, 'Escape', 'Escape', 27);
+  await board.eval(`(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', '起点|条件|终点\\n---|---|---\\n出门|下雨|带伞\\n接着写字');
+    document.querySelector(${expr(selector + ' .editor')}).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  })()`);
+  assert.deepEqual(await values('.paper-condition'), ['', '', '下雨']);
+  await lineAction(board, selector, 4, 'star');
+  await waitFor('主机收到图表和原文正确行号上的星', async () => {
+    const day = await app.main.eval("globalThis.seg1.request('/api/notes/day')");
+    const row = day?.notes?.find(item => item.noteId === note.id);
+    if (row?.formatVersion !== 2) return false;
+    const { text, marks } = JSON.parse(row.body);
+    return text.includes('已完成') && text.includes('通过') && text.includes('下雨')
+      && marks.star?.[text.split('\n').indexOf('接着写字')];
+  });
+  await board.eval(`window.doubearTown.remove(${expr(note.id)})`);
+  console.log('PASS 贴内表格和流程图，切格、同级分支、粘贴、星标行号与隔离主机保存');
+}
+
 /** 格式纸条：行首「/」摊开、按字筛、回车套上；行首写法；勾选项的要点手动收起、记住、「⋯」里只看清单；右键同一张纸条。 */
 async function verifyFormatSlip(app, board) {
   await app.main.eval('globalThis.seg1.focusBoard()');
@@ -1445,7 +1495,7 @@ async function verifyFormatSlip(app, board) {
   await typeKeys(board, '/');
   const opened = await slip();
   assert.equal(opened.mode, 'slash');
-  assert.deepEqual(opened.items, ['勾选*', '序号', '要点', '设为标题', '贴一条胶带', '请熊搬进知识库'], '行首纸条：没有画重点，第一项先挑着，最后是请熊搬进知识库（打星，0.3；改名 11-25）');
+  assert.deepEqual(opened.items, ['勾选*', '序号', '要点', '设为标题', '贴一条胶带', '插入表格', '插入流程图', '请熊搬进知识库'], '行首纸条：没有画重点，第一项先挑着，最后是请熊搬进知识库（打星，0.3；改名 11-25）');
   await shot(board, 'format-1-slash.png');
   await typeKeys(board, 'gx');
   assert.deepEqual((await slip()).items, ['勾选*'], '「/gx」只剩勾选');
@@ -1517,7 +1567,7 @@ async function verifyFormatSlip(app, board) {
   const context = await slip();
   assert.equal(context.mode, 'context');
   // 没完成的方框行多一项「急急急」（11-25）。
-  assert.deepEqual(context.items, ['去掉勾选', '急急急', '序号', '要点', '设为标题', '画重点', '取消重点', '贴一条胶带', '请熊搬进知识库']);
+  assert.deepEqual(context.items, ['请熊搬进知识库', '去掉勾选', '急急急', '序号', '要点', '设为标题', '画重点', '取消重点', '贴一条胶带', '插入表格', '插入流程图']);
   await shot(board, 'format-3-context.png');
   await pressKey(board, 'Escape', 'Escape', 27);
   await board.eval("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");

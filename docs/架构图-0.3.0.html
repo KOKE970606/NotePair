@@ -456,6 +456,7 @@ footer { color: var(--soft); font-size: 13px; }
   <h2>查表</h2>
   <ul class="keep">
     <li>收纳盒共用一扇透明窗口。首次启动和显示器变化时，先在 Electron 中设置全部屏幕的工作区外接矩形，再按物理像素挂接。显示后核对实际尺寸，若仍被截成一屏，放弃接管或恢复原生图标，保留原布局。首帧、数据和窗口范围都确认就绪后才隐藏原生图标。只恢复本次藏起的图标。渲染退出、重新挂接失败、解除最后一盒、托盘恢复与退出共用恢复路径。恢复失败时可重试。读不出配置时保留原件，写盘成功才更新布局。</li>
+    <li>小镇和桌面贴共用 <code>note-editor/blocks.js</code> 和 <code>block-view.js</code>。表格和流程图保存在 v2 正文的文本中，行标记按原文行号计算。<code>blocks.css</code> 也为每日整理的对比和步骤排版。</li>
     <li>启动、唤醒和开窗都由 <code>notes-local.cjs</code> 的 <code>start()</code> 校验账号并恢复补传。收起前用 <code>flush()</code> 等待落盘。新的一天保留喝水一排的恢复逻辑，旧规划贴可读写，空白日不再新建规划贴。</li>
     <li>备份目录不可读时，GET /api/admin/background 仍返回任务状态，backup.readError 说明原因，overdue 为 null。GET /api/admin/backups 返回 503，避免把读不到的备份当成零份。</li>
     <li>GET /api/notes/day 返回 ownerId 和 deletions.notes、deletions.assets，仅含删项的编号及 rowVersion。只接受同账号同日的更高版本标记，跳过本机变动、冲突和在途稿。空响应不能证明删除。</li>

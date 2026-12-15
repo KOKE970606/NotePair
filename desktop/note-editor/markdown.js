@@ -10,11 +10,13 @@
 //   - [ ] / - [x]     → ☐ / ☑
 //   **加粗**          → 画重点
 //   > 引用            → 普通行
-//   表格              → 每行一条要点，第一格是要点，其余各格是下面的子要点「表头：内容」
+//   表格              → 原地保留表格，起点和终点列组成流程
 //   --- 分隔线、空行  → 不要（胶带和要点自己会留空）
 //   要点下面缩进的接续行 → 接在那条要点后面
 //   ``` 代码块        → 原样逐行放进来，块里的不换
 // 看不出是 Markdown 的纯文字：一行还是一行，空行留着，只认纸页自己的记号（❖ 〓 ☐ • 1. 等，交给 parseLine）。
+
+import { blockText, readBlock, readTable, sheetRows, flowFromRows } from './blocks.js';
 
 const INDENT = '　　';
 const HEAD = '❖'; // ❖
@@ -29,7 +31,6 @@ const TASK = /^\[([ xX])\][ \t]+(.*)$/;
 const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
 const FENCE = /^ {0,3}(```|~~~)/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-const TABLE_ROW = /^[ \t]*\|.*\|[ \t]*$/;
 const TABLE_SEP = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/;
 const BOLD = /\*\*(?=\S)(.+?)\*\*/g;
 
@@ -62,13 +63,6 @@ function widthOf(lead) {
   return w;
 }
 
-function cellsOf(row) {
-  const cells = row.trim().split('|').map((c) => c.trim());
-  if (cells[0] === '') cells.shift();
-  if (cells.length && cells[cells.length - 1] === '') cells.pop();
-  return cells;
-}
-
 /**
  * Markdown 换成纸页的行。返回 [{ line, hl }]：line 是正文里的一行（含行首记号），
  * hl 是这一行字（去掉行首记号后）里画重点的范围 [[起, 止]]。
@@ -91,36 +85,20 @@ export function fromMarkdown(text) {
   for (let i = 0; i < src.length; i++) {
     const raw = src[i].replace(/\s+$/, '');
 
+    if (!inFence) {
+      const match = readBlock(src, i) ?? readTable(src, i);
+      if (match) {
+        out.push({ block: match.block });
+        i = match.end - 1;
+        stack = [];
+        lastWasItem = false;
+        continue;
+      }
+    }
     if (FENCE.test(raw)) { inFence = !inFence; stack = []; lastWasItem = false; continue; }
     if (inFence) { push('', raw); continue; }
     if (!raw.trim()) { lastWasItem = false; continue; }
     if (RULE.test(raw)) { stack = []; lastWasItem = false; continue; }
-
-    // 表格：连着的几行一起处理
-    if (TABLE_ROW.test(raw)) {
-      const rows = [];
-      while (i < src.length && TABLE_ROW.test(src[i])) rows.push(src[i++]);
-      i -= 1;
-      let header = [];
-      if (rows.length > 1 && TABLE_SEP.test(rows[1])) { header = cellsOf(rows[0]).map((c) => inline(c).text); rows.splice(0, 2); }
-      for (const row of rows) {
-        if (TABLE_SEP.test(row)) continue;
-        const cells = cellsOf(row);
-        const first = cells.findIndex((c) => c);
-        if (first < 0) continue;
-        const lead = inline(cells[first]);
-        push(`${UL[0]} `, lead.text, lead.hl);
-        cells.forEach((cell, j) => {
-          if (j === first || !cell) return;
-          const label = header[j] ? `${header[j]}：` : '';
-          const r = inline(cell);
-          push(`${INDENT}${UL[1]} `, label + r.text, r.hl.map(([s, e]) => [s + label.length, e + label.length]));
-        });
-      }
-      stack = [];
-      lastWasItem = false;
-      continue;
-    }
 
     const h = HEADING.exec(raw);
     if (h) {
@@ -162,12 +140,18 @@ export function fromMarkdown(text) {
     plain(q ? q[1].replace(/^(?:>[ \t]?)+/, '') : raw);
   }
 
-  return out.map(({ prefix, body, hl }) => ({ line: prefix + body, hl }));
+  return out.map(({ prefix, body, hl, block }) => block
+    ? { block, line: blockText(block), hl: [] } : { line: prefix + body, hl });
 }
 
 /** 粘贴的入口：像 Markdown 就换，不像就一行还是一行（空行留着）。 */
 export function pasteLines(text) {
   const clean = String(text ?? '').replace(/\r\n?/g, '\n');
+  const rows = sheetRows(clean);
+  if (rows && (rows.length > 1 || !clean.startsWith('\t'))) {
+    const block = flowFromRows(rows) ?? { kind: 'table', rows };
+    return [{ block, line: blockText(block), hl: [] }];
+  }
   if (looksLikeMarkdown(clean)) return fromMarkdown(clean);
   return clean.split('\n').map((line) => ({ line, hl: [] }));
 }

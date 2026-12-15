@@ -5,6 +5,11 @@ const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：颜色取自这组胶带色的便利贴记录，画成固定大小的一条彩色胶带，用来给一片区域写个标签。
 const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9', '#f3e6cf', '#f7d5dc', '#d3e4f1'];
 const isTape = item => !!item && TAPE_COLORS.includes(item.color);
+// 数据仍沿用现有八种颜色，胶带卷、拖动预览、色板和纸面统一使用主题显示色。
+function paperTint(color) {
+  const index = TAPE_COLORS.indexOf(color);
+  return index < 0 ? color : `var(--ll-tape-${index + 1}, ${color})`;
+}
 // 饮品：每一种是一条便利贴记录，靠各自专门的颜色认出来；正文只存每杯的时间（一行一个「HH:MM」），纸上只画杯子。
 const WATER_COLOR = '#cfe8f4';
 const COFFEE_COLOR = '#e6d3bf';
@@ -110,6 +115,8 @@ function reviewTable(write, parent, { columns, rows }) {
   const scroller = write('div', '', parent);
   scroller.className = 'review-table';
   const table = write('table', '', scroller);
+  table.className = 'paper-table';
+  table.style.minWidth = columns.length * 70 + 'px';
   const header = write('tr', '', write('thead', '', table));
   for (const column of columns) write('th', column, header).scope = 'col';
   const body = write('tbody', '', table);
@@ -117,6 +124,12 @@ function reviewTable(write, parent, { columns, rows }) {
     const row = write('tr', '', body);
     for (const value of values) write('td', value, row);
   }
+}
+function reviewFlow(write, parent, steps) {
+  const chain = write('ol', '', parent);
+  chain.className = 'review-chain';
+  chain.setAttribute('aria-label', '先后');
+  for (const step of steps) write('span', step, write('li', '', chain));
 }
 // 主题里各条的先后：定下来的在前，做完的放最后。
 const MINUTES_ORDER = { decision: 0, memo: 1, fact: 2, done: 3 };
@@ -279,12 +292,7 @@ function renderMinutes({ review, structure, write, date }) {
       titles.add(topic.title);
       write('span', topic.title, write('h4', '', section));
     }
-    if (topic.flow) {
-      const chain = write('ol', '', section);
-      chain.className = 'review-chain';
-      chain.setAttribute('aria-label', '先后');
-      for (const step of topic.flow) write('span', step, write('li', '', chain));
-    }
+    if (topic.flow) reviewFlow(write, section, topic.flow);
     if (items.length) {
       const list = write('ul', '', section);
       for (const item of items) {
@@ -426,25 +434,14 @@ async function openDailyReview(run = false) {
     if (structure.flows?.length) {
       for (const flow of structure.flows) {
         write('h4', flow.title, more);
-        const steps = write('ol', '', more);
-        steps.className = 'review-flow';
-        for (const step of flow.steps) write('li', step, steps);
+        reviewFlow(write, more, flow.steps);
       }
     } else if (structure.flow) {
       write('p', structure.flow, more);
     }
     for (const comparison of structure.comparisons ?? []) {
       write('h4', comparison.title, more);
-      const scroller = write('div', '', more);
-      scroller.className = 'review-table';
-      const table = write('table', '', scroller);
-      const header = write('tr', '', write('thead', '', table));
-      for (const column of comparison.columns) write('th', column, header).scope = 'col';
-      const body = write('tbody', '', table);
-      for (const values of comparison.rows) {
-        const row = write('tr', '', body);
-        for (const value of values) write('td', value, row);
-      }
+      reviewTable(write, more, comparison);
     }
     const labels = (structure.tags ?? []).filter(Boolean);
     if (labels.length) {
@@ -574,7 +571,7 @@ function tearAway(id) {
   pile.type = 'button'; pile.className = 'tear-pile'; pile.setAttribute('aria-label', item.kind === 'photo' ? '撤销删除相纸' : '撤销删除便利贴');
   pile.style.left = `${node.offsetLeft + line[Math.floor(steps / 2)][0] - 34}px`;
   pile.style.top = `${node.offsetTop + h - 46}px`;
-  pile.style.setProperty('--paper', item.kind === 'photo' ? '#fffdf7' : item.color);
+  pile.style.setProperty('--paper', item.kind === 'photo' ? '#fffdf7' : paperTint(item.color));
   for (let i = 0; i < tearFeel.scraps; i++) {
     const scrap = document.createElement('i');
     const size = 7 + Math.random() * 8;
@@ -657,7 +654,7 @@ function focusEditor(id) {
 }
 /** 贴里一个字、一个记号都没有：只有空的第一行（加末尾那行空白）。 */
 function isBlankDraft(editor) {
-  if (editor.textContent.trim()) return false;
+  if (editor.textContent.trim() || editor.querySelector('[data-block]')) return false;
   const lines = editor.querySelectorAll('p[data-line]:not([data-line="tail"])');
   if (lines.length > 1) return false;
   const p = lines[0];
@@ -826,7 +823,7 @@ function copyNote(id) {
   const sheet = document.createElement('div');
   sheet.className = 'copy-sheet';
   Object.assign(sheet.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
-  sheet.style.setProperty('--paper', entry.node.dataset.paper || '#fff0ad');
+  sheet.style.setProperty('--paper', paperTint(entry.node.dataset.paper || '#fff0ad'));
   document.body.append(sheet);
   sheet.animate([
     { opacity: .7, transform: 'none' },
@@ -844,8 +841,8 @@ function toolsFor(item) {
       const row = document.createElement('div'); row.className = 'swatches';
       const tape = isTape(item);
       for (const [index, color] of (tape ? TAPE_COLORS : COLORS).entries()) {
-        const dot = document.createElement('button'); dot.type = 'button'; dot.className = 'swatch'; dot.style.setProperty('--swatch', color); dot.dataset.color = color;
-        dot.title = (tape ? ['橘', '绿', '黄', '蓝', '紫'] : ['浅黄', '浅粉', '浅绿', '浅紫', '浅蓝'])[index]; dot.setAttribute('aria-label', `改为${dot.title}`);
+        const dot = document.createElement('button'); dot.type = 'button'; dot.className = 'swatch'; dot.style.setProperty('--swatch', paperTint(color)); dot.dataset.color = color;
+        dot.title = (tape ? ['蜜橘', '薄荷绿', '明黄', '晴蓝', '葡萄紫', '小熊', '爪印', '数字七'] : ['浅黄', '浅粉', '浅绿', '浅紫', '浅蓝'])[index]; dot.setAttribute('aria-label', `改为${dot.title}`);
         dot.setAttribute('aria-pressed', String((state?.items.find(row => row.id === item.id)?.color ?? item.color) === color));
         dot.onclick = event => { event.stopPropagation(); api.patch({ id: item.id, color }); closeMenus(); };
         row.append(dot);
@@ -947,7 +944,7 @@ function ensureLineMenu() {
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', '格式');
   // 一条文具样本：每项前面画出套上之后真正的样子，字只是旁边的小注。
-  menu.innerHTML = ['check:勾选', 'pri:急急急', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:画重点', 'unhl:取消重点', 'tape:贴一条胶带', 'tapecolor:换个胶带色', 'star:请熊搬进知识库']
+  menu.innerHTML = ['check:勾选', 'pri:急急急', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:画重点', 'unhl:取消重点', 'tape:贴一条胶带', 'tapecolor:换个胶带色', 'table:插入表格', 'flow:插入流程图', 'star:请熊搬进知识库']
     .map((pair) => { const [act, text] = pair.split(':'); return `<button type="button" data-act="${act}" role="menuitem"><i class="slip-sample" aria-hidden="true"></i><span class="slip-label">${text}</span></button>`; })
     .join('');
   document.body.append(menu);
@@ -1471,7 +1468,7 @@ function render(next) {
       node = createNode(item); nodes.set(item.id, node); board.append(node);
       if (item.kind === 'photo' && freshPhotos.delete(item.id)) { const fresh = node; requestAnimationFrame(() => { if (fresh.isConnected) playFresh(fresh); }); }
     }
-    node.style.setProperty('--paper', item.color);
+    node.style.setProperty('--paper', paperTint(item.color));
     node.classList.toggle('is-tape', isTape(item));
     node.dataset.paper = item.color;
     const detached = next.detached.includes(item.id) && !floatId;

@@ -1,0 +1,161 @@
+/* 表格和流程沿用纸面的墨色。仅内容比纸面宽时让这一段横向滚动。 */
+.note .draft p[data-block] { margin: 7px 0; cursor: default; }
+.paper-scroll {
+  display: block;
+  max-width: 100%;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #73593848 transparent;
+}
+.paper-field {
+  display: block;
+  box-sizing: border-box;
+  field-sizing: content;
+  margin: 0;
+  min-height: 1.65em;
+  min-width: 0;
+  width: 100%;
+  color: inherit;
+  background: none;
+  font: inherit;
+  line-height: 1.5;
+  overflow: hidden;
+  resize: none;
+  border: 0;
+  padding: 3px 5px;
+  border-radius: 6px 8px 6px 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.paper-field::placeholder { color: currentColor; opacity: .36; }
+body[data-looseleaf] .paper-field:focus { outline: none; }
+.paper-field:read-only { cursor: text; }
+.paper-table, [data-looseleaf] .review-table .paper-table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  border-collapse: collapse;
+  text-align: left;
+  font: inherit;
+  font-size: .94em;
+}
+.paper-table :is(th, td), [data-looseleaf] .review-table .paper-table :is(th, td) {
+  border: none;
+  border-bottom: 1px dashed rgb(96 73 41 / .32);
+  vertical-align: middle;
+  padding: 4px 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: inherit;
+  min-width: 0;
+  font: inherit;
+}
+.paper-table th, [data-looseleaf] .review-table .paper-table th {
+  font-family: var(--ll-title-font);
+  font-weight: 500;
+  color: #70472f;
+  background: linear-gradient(178deg, transparent 51%, #ffad425c 52% 81%, transparent 82%) left center / calc(100% - 6px) 100% no-repeat;
+}
+[data-looseleaf] .review-table .paper-table :is(td, th) { padding: 8px; }
+.paper-table .paper-field:not(:read-only):hover { background: #fff7e833; }
+.paper-table .paper-field:not(:read-only):focus {
+  background: #fffcf299;
+  box-shadow: inset 0 0 0 1.4px #a371405c;
+}
+
+/* 小节点像一片手撕纸。行列用自然高度排布，连线按排好的端点画。 */
+.paper-flow, .paper-level {
+  display: flex;
+  position: relative;
+  justify-content: center;
+  align-items: center;
+  gap: 26px;
+}
+.paper-flow {
+  flex-direction: column;
+  gap: 38px;
+  min-width: 100%;
+  width: max-content;
+  box-sizing: border-box;
+  padding: 12px 19px 14px;
+  isolation: isolate;
+  font-size: .92em;
+}
+.paper-flow[data-direction="LR"] { flex-direction: row; gap: 64px; }
+.paper-flow[data-direction="LR"] .paper-level { flex-direction: column; }
+.paper-flow.has-loop { padding: 38px; }
+.paper-edges {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  fill: none; stroke: #82654de0; stroke-width: 1.65;
+  stroke-linejoin: round; stroke-linecap: round;
+  pointer-events: none;
+}
+.paper-node, [data-looseleaf="board"] .review-chain li span {
+  --chip: color-mix(in srgb, var(--ll-tape-3) 76%, #fff9e1);
+  display: block;
+  position: relative;
+  border-radius: 13px 9px 14px 10px / 10px 14px 9px 13px;
+  color: #553f32;
+  background-color: var(--chip);
+  background-image: var(--ll-paper-grain);
+  box-shadow: 1px 2px 0 #59422d23, inset 0 0 0 1.3px #60442c65;
+  font: 400 1em/1.5 var(--ll-title-font);
+}
+.paper-node { width: 108px; }
+.paper-node[data-tint="1"], [data-looseleaf="board"] .review-chain li:nth-child(4n+2) span { --chip: color-mix(in srgb, var(--ll-tape-4) 62%, #f7ffff); }
+.paper-node[data-tint="2"], [data-looseleaf="board"] .review-chain li:nth-child(4n+3) span { --chip: color-mix(in srgb, var(--ll-tape-2) 68%, #ffffef); }
+.paper-node[data-tint="3"], [data-looseleaf="board"] .review-chain li:nth-child(4n+4) span { --chip: color-mix(in srgb, var(--ll-tape-5) 68%, #fff7fb); }
+.paper-node .paper-field { padding: 8px; text-align: center; }
+.paper-node:focus-within { box-shadow: 0 0 0 2px #895e3ca8, 1px 3px 0 #67422629; }
+.paper-branch {
+  position: absolute;
+  right: -11px; top: calc(50% - 10px);
+  width: 20px; height: 20px;
+  border: 1px solid #876e54; border-radius: 52% 46% 50% 48%;
+  background: #fff9e8; color: #82583a;
+  cursor: pointer; padding: 0; font: 17px/17px sans-serif;
+  visibility: hidden;
+}
+.draft[contenteditable="true"] .paper-node:is(:hover, :focus-within) .paper-branch { visibility: visible; }
+.paper-condition {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: auto; min-width: 26px; max-width: 72px;
+  font-size: 12px; padding: 1px 4px;
+  text-align: center; color: #795035;
+  background: #fff7df;
+}
+.paper-condition:placeholder-shown:not(:focus) { opacity: 0; }
+.paper-condition:placeholder-shown:not(:read-only):hover { opacity: .9; }
+.paper-condition:focus { z-index: 1; box-shadow: 0 0 0 1px #81543980; }
+[data-looseleaf="board"] .review-chain { gap: 10px 0; margin: 8px 0 14px; }
+[data-looseleaf="board"] .review-chain li { display: flex; align-items: center; max-width: 100%; }
+[data-looseleaf="board"] .review-chain li span { padding: 6px 12px; overflow-wrap: anywhere; }
+[data-looseleaf="board"] .review-chain li:not(:last-child)::after { margin: 0 9px; color: #83593c; font-size: 19px; }
+
+body[data-looseleaf] .line-menu { max-height: calc(100vh - 12px); overflow-y: auto; scrollbar-width: thin; }
+.line-menu button[data-block-act] { padding: 6px 13px; }
+.line-menu button[data-block-act]:hover { background: #f5c6804a; }
+.line-menu [data-act="table"] .slip-sample::before {
+  content: ""; position: absolute; inset: 1px 3px;
+  background: linear-gradient(#ffac2785 0 30%, transparent 31%);
+  border-block: 1.5px dashed #82644d;
+  transform: rotate(-4deg);
+}
+.line-menu [data-act="table"] .slip-sample::after {
+  content: ""; position: absolute; inset: 8px 3px auto;
+  border-bottom: 1.5px dashed #82644d; transform: rotate(-4deg);
+}
+.line-menu [data-act="flow"] .slip-sample::before {
+  content: ""; position: absolute; inset: 1px auto auto 2px;
+  width: 9px; height: 7px; border-radius: 3px;
+  background: var(--ll-tape-3); border: 1.3px solid #805e3e;
+  box-shadow: 12px 8px 0 -1px var(--ll-tape-4), 12px 8px 0 #805e3e;
+}
+.line-menu [data-act="flow"] .slip-sample::after {
+  content: ""; position: absolute; top: 10px; left: 6px;
+  width: 6px; height: 3px; border: solid #805e3e; border-width: 0 0 1.5px 1.5px;
+}

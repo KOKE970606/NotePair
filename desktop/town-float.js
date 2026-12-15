@@ -27,7 +27,12 @@ function fillStrip(note) {
   const line = document.createElement('div'); line.className = 'draft fold-line';
   const first = stripLine(note);
   if (first) {
-    const copy = first.cloneNode(true);
+    const copy = first.cloneNode(!first.dataset.block);
+    if (first.dataset.block) {
+      copy.removeAttribute('data-block');
+      const words = [...first.querySelectorAll('textarea:not(.paper-condition)')].map(f => f.value).filter(Boolean);
+      copy.textContent = words.slice(0, 4).join(first.dataset.block === 'flow' ? ' → ' : '　') || (first.dataset.block === 'flow' ? '流程图' : '表格');
+    }
     copy.removeAttribute('contenteditable');
     copy.style.paddingLeft = '';
     line.append(copy);

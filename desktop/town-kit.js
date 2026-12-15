@@ -15,7 +15,7 @@ function syncKit(next) {
   document.getElementById('kitPad').hidden = !writable;
   document.getElementById('kitTape').hidden = !writable;
   document.getElementById('kitPad').style.setProperty('--kit-paper', kitPaper);
-  document.getElementById('kitTape').style.setProperty('--kit-tape', kitTape);
+  document.getElementById('kitTape').style.setProperty('--kit-tape', paperTint(kitTape));
 }
 // 抽出的手感和从小熊手里拉纸一致：先绷紧（纸还小、被拉长，文具被扯歪），拖过一段「啵」地脱手，再展开。
 let kitFeel = { popDistance: 72, tensionFollow: 0.38, tensionStretch: 0.55, lean: 7, stretch: 0.07, popMs: 520 };
@@ -89,7 +89,7 @@ function kitSource(button, { ghostClass, paper, drop, release }) {
       if (dist < 6) return;
       const ghost = document.createElement('div');
       ghost.className = `kit-ghost ${ghostClass}`;
-      ghost.style.setProperty('--paper', paper());
+      ghost.style.setProperty('--paper', paperTint(paper()));
       document.body.append(ghost);
       pull.ghost = ghost;
     }

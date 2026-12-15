@@ -15,6 +15,7 @@ import { parseBody, serializeBody } from './note-body.js';
 export function createNoteEditor({ draft, menu, initialBody, initialVersion, editable, save, onStatus, relayoutGaps, canStar, saveStars }) {
   let images = [];
   let applying = false;
+  let wasEditable = editable();
   let composing = false;
   const undo = [];
   const redo = [];
@@ -68,7 +69,7 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     const out = {};
     [...draft.querySelectorAll('p[data-line]:not([data-line="tail"])')].forEach((p, i) => {
       const star = p.querySelector(':scope > .marker--star');
-      if (star) out[i] = star.dataset.key || (star.dataset.key = Math.random().toString(36).slice(2, 10).padEnd(6, '0'));
+      if (star) out[Number(p.dataset.line) || i] = star.dataset.key || (star.dataset.key = Math.random().toString(36).slice(2, 10).padEnd(6, '0'));
     });
     return out;
   }
@@ -110,11 +111,18 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     save(body);
   }
 
+  function restoreEdit(body) {
+    const field = document.activeElement;
+    const index = [...draft.querySelectorAll('textarea')].indexOf(field);
+    apply(body);
+    if (index >= 0) (draft.querySelectorAll('textarea')[index] || draft).focus({ preventScroll: true });
+  }
+
   function undoOnce() {
     if (!editable() || composing || !undo.length) return false;
     redo.push(currentBody);
     const prev = undo.pop();
-    apply(prev);
+    restoreEdit(prev);
     lastEditAt = -Infinity;
     send(prev);
     return true;
@@ -124,7 +132,7 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
     if (!editable() || composing || !redo.length) return false;
     undo.push(currentBody);
     const next = redo.pop();
-    apply(next);
+    restoreEdit(next);
     lastEditAt = -Infinity;
     send(next);
     return true;
@@ -138,6 +146,10 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
   return {
     /** 外部状态变化时同步；正在输入且是自己刚提交的正文时不重建 DOM。 */
     sync(body, formatVersion = 1) {
+      if (wasEditable !== editable()) {
+        wasEditable = editable();
+        for (const field of draft.querySelectorAll('[data-block] textarea')) field.readOnly = !wasEditable;
+      }
       if (body === currentBody && formatVersion === currentVersion) { awaitingEcho = false; return; }
       if (composing || awaitingEcho || draft.contains(document.activeElement)) return;
       apply(body, formatVersion);

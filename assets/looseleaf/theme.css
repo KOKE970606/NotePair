@@ -133,7 +133,7 @@ body[data-looseleaf] .line-menu button.is-active .slip-label {
 }
 .line-menu [data-act="unhl"] .slip-sample { opacity: .5; }
 .line-menu :is([data-act="tape"], [data-act="tapecolor"]) .slip-sample {
-  background: repeating-linear-gradient(118deg, rgb(255 255 255 / .3) 0 4px, transparent 4px 9px), color-mix(in srgb, #f2a98f 88%, transparent);
+  background: repeating-linear-gradient(118deg, rgb(255 255 255 / .3) 0 4px, transparent 4px 9px), color-mix(in srgb, var(--ll-tape-1) 88%, transparent);
   height: 11px;
   margin: 3px 0 4px;
   clip-path: polygon(0 0, 100% 0, calc(100% - 3px) 25%, 100% 50%, calc(100% - 3px) 75%, 100% 100%, 0 100%);
@@ -142,7 +142,7 @@ body[data-looseleaf] .line-menu button.is-active .slip-label {
 .line-menu [data-act="tapecolor"] .slip-sample {
   background:
     repeating-linear-gradient(118deg, rgb(255 255 255 / .3) 0 4px, transparent 4px 9px),
-    linear-gradient(90deg, #9cc5a1 0 33%, #f3cf6b 33% 66%, #9db9dc 66%);
+    linear-gradient(90deg, var(--ll-tape-2) 0 33%, var(--ll-tape-3) 33% 66%, var(--ll-tape-4) 66%);
 }
 /* 这一行已经有了：样本上一笔红色划掉，字写「去掉…」。 */
 .line-menu button.is-on .slip-sample::after,
@@ -432,9 +432,10 @@ body[data-looseleaf="admin"] {
   z-index: -1;
   inset: .16em 0 .06em;
   background-color: var(--crayon);
-  opacity: .8;
-  -webkit-mask: url("./crayon-fill.svg") center / 100% 100% no-repeat;
-  mask: url("./crayon-fill.svg") center / 100% 100% no-repeat;
+  /* 笔画中央多叠一层浅色，边缘仍然露出纸纹。 */
+  opacity: .95;
+  mask: url("./crayon-fill.svg") center / 100% 100% no-repeat,
+    radial-gradient(ellipse 58% 54%, #0008 47%, transparent 91%);
 }
 [data-looseleaf="board"] .note .draft p[data-head="1"]:nth-of-type(4n+1) { --crayon: var(--ll-grass); }
 [data-looseleaf="board"] .note .draft p[data-head="1"]:nth-of-type(4n+2) { --crayon: var(--ll-sky); }
@@ -444,7 +445,7 @@ body[data-looseleaf="admin"] {
 /* 胶带：贴里的一条分隔带，也是画板上的分区标签。同一套样子。 */
 [data-looseleaf="board"] {
   --tape-ends: polygon(0 0, 100% 0, calc(100% - 5px) 18%, 100% 36%, calc(100% - 4px) 55%, 100% 74%, calc(100% - 5px) 100%, 0 100%, 5px 82%, 0 64%, 4px 45%, 0 26%);
-  --tape-stripes: repeating-linear-gradient(118deg, rgb(255 255 255 / .26) 0 7px, transparent 7px 17px);
+  --tape-stripes: repeating-linear-gradient(118deg, rgb(255 255 255 / .23) 0 6px, transparent 6px 16px);
 }
 [data-looseleaf="board"] .note .draft p[data-tape="1"] {
   /* 从纸的左边贴出来，长度跟着字走再多出一截，右端是撕口；不横贯整张贴。 */
@@ -457,18 +458,18 @@ body[data-looseleaf="admin"] {
   font-family: var(--ll-title-font);
   font-size: 18px;
   letter-spacing: .05em;
-  --tape: #f2a98f;
+  --tape: var(--ll-tape-1);
   /* 胶带上的字：漫黑 + 胶带色的深一档，略描粗（用户 11-26：原来的字太不显眼、和胶带不搭）。 */
-  color: color-mix(in srgb, var(--tape) 30%, #241c16);
+  color: color-mix(in srgb, var(--tape) 19%, #241c16);
   -webkit-text-stroke: .3px currentColor;
-  background: var(--tape-stripes), var(--ll-paper-grain), color-mix(in srgb, var(--tape) 86%, transparent);
+  background: var(--tape-stripes), var(--ll-paper-grain), color-mix(in srgb, var(--tape) 94%, transparent);
   clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 20%, 100% 40%, calc(100% - 5px) 60%, 100% 80%, calc(100% - 7px) 100%, 0 100%);
   transform: rotate(-.9deg);
   transform-origin: left center;
 }
-[data-looseleaf="board"] .note .draft p[data-tape="1"]:nth-of-type(3n) { --tape: #9cc5a1; transform: rotate(.7deg); }
-[data-looseleaf="board"] .note .draft p[data-tape="1"]:nth-of-type(3n+1) { --tape: #9db9dc; transform: rotate(-.4deg); }
-[data-looseleaf="board"] .note .draft p[data-tape="1"]:nth-of-type(4n+2) { --tape: #f3cf6b; }
+[data-looseleaf="board"] .note .draft p[data-tape="1"]:nth-of-type(3n) { --tape: var(--ll-tape-2); transform: rotate(.7deg); }
+[data-looseleaf="board"] .note .draft p[data-tape="1"]:nth-of-type(3n+1) { --tape: var(--ll-tape-4); transform: rotate(-.4deg); }
+[data-looseleaf="board"] .note .draft p[data-tape="1"]:nth-of-type(4n+2) { --tape: var(--ll-tape-3); }
 
 [data-looseleaf="board"] .note.is-tape {
   width: 240px !important;
@@ -497,7 +498,7 @@ body[data-looseleaf="admin"] {
   font: 20px/46px var(--ll-title-font);
   letter-spacing: .05em;
   white-space: nowrap;
-  color: color-mix(in srgb, var(--paper) 30%, #241c16);
+  color: color-mix(in srgb, var(--paper) 19%, #241c16);
   -webkit-text-stroke: .3px currentColor;
   min-height: 0;
   cursor: text;
@@ -625,7 +626,7 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
 [data-looseleaf="board"] #dailyReview::before {
   content: "";
   position: absolute; left: calc(50% - 58px); top: -13px; width: 116px; height: 26px;
-  background: var(--tape-stripes), color-mix(in srgb, #f2a98f 86%, transparent);
+  background: var(--tape-stripes), color-mix(in srgb, var(--ll-tape-1) 86%, transparent);
   clip-path: var(--tape-ends);
   transform: rotate(-2deg);
 }
@@ -654,19 +655,19 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
 [data-looseleaf="board"] #townDate i { font-style: normal; }
 [data-looseleaf="board"] #townDate .day-month { font: 15px/1 var(--ll-ui-font); color: var(--ll-ink-soft); padding-left: 3px; }
 [data-looseleaf="board"] #townDate .day-week {
-  --tape: #f2a98f;
+  --tape: var(--ll-tape-1);
   font: 14px/1 var(--ll-ui-font); letter-spacing: .08em; padding: 5px 13px 5px 9px;
-  color: color-mix(in srgb, var(--tape) 40%, var(--ll-ink));
-  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  color: color-mix(in srgb, var(--tape) 21%, var(--ll-ink));
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 93%, transparent);
   clip-path: var(--tape-ends);
   transform: rotate(-2deg);
 }
-[data-looseleaf="board"] #townDate .day-week[data-day="1"] { --tape: #9db9dc; }
-[data-looseleaf="board"] #townDate .day-week[data-day="2"] { --tape: #9cc5a1; }
-[data-looseleaf="board"] #townDate .day-week[data-day="3"] { --tape: #f3cf6b; }
-[data-looseleaf="board"] #townDate .day-week[data-day="4"] { --tape: #d7a6c9; }
-[data-looseleaf="board"] #townDate .day-week[data-day="6"] { --tape: #9cc5a1; }
-[data-looseleaf="board"] #townDate .day-week[data-day="0"] { --tape: #f3cf6b; }
+[data-looseleaf="board"] #townDate .day-week[data-day="1"] { --tape: var(--ll-tape-4); }
+[data-looseleaf="board"] #townDate .day-week[data-day="2"] { --tape: var(--ll-tape-2); }
+[data-looseleaf="board"] #townDate .day-week[data-day="3"] { --tape: var(--ll-tape-3); }
+[data-looseleaf="board"] #townDate .day-week[data-day="4"] { --tape: var(--ll-tape-5); }
+[data-looseleaf="board"] #townDate .day-week[data-day="6"] { --tape: var(--ll-tape-2); }
+[data-looseleaf="board"] #townDate .day-week[data-day="0"] { --tape: var(--ll-tape-3); }
 [data-looseleaf="board"] .stamp {
   width: 34px; height: 34px; padding: 0; background: none; cursor: pointer;
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
@@ -733,15 +734,15 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
 }
 [data-looseleaf="board"] .photo-card-face span.polaroid__tape {
   aspect-ratio: 3.3;
-  --tape: #9cc5a1;
-  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  --tape: var(--ll-tape-2);
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 93%, transparent);
   clip-path: var(--tape-ends);
 }
-[data-looseleaf="board"] .photo-card-face span.polaroid__tape--terracotta { --tape: #f2a98f; }
-/* 11-26：和贴内胶带同一套颜色（note-kinds.cjs 的 TAPE_COLORS）。 */
-[data-looseleaf="board"] .photo-card-face span.polaroid__tape--yellow { --tape: #f3cf6b; }
-[data-looseleaf="board"] .photo-card-face span.polaroid__tape--blue { --tape: #9db9dc; }
-[data-looseleaf="board"] .photo-card-face span.polaroid__tape--pink { --tape: #d7a6c9; }
+[data-looseleaf="board"] .photo-card-face span.polaroid__tape--terracotta { --tape: var(--ll-tape-1); }
+/* 相纸和贴内胶带用同一套显示色。 */
+[data-looseleaf="board"] .photo-card-face span.polaroid__tape--yellow { --tape: var(--ll-tape-3); }
+[data-looseleaf="board"] .photo-card-face span.polaroid__tape--blue { --tape: var(--ll-tape-4); }
+[data-looseleaf="board"] .photo-card-face span.polaroid__tape--pink { --tape: var(--ll-tape-5); }
 
 /* 咔：相片中心一闪。 */
 .shutter-flash {
@@ -786,7 +787,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 #monthBook[data-season="summer"] { --season: #f3cf6b; }
 #monthBook[data-season="winter"] { --season: #9db9dc; }
 /* 冬天封面是蓝的，顶上的蓝胶带换成黄的，不糊在一起。 */
-#monthBook[data-season="winter"]::before { background: var(--tape-stripes), color-mix(in srgb, #f3cf6b 86%, transparent); }
+#monthBook[data-season="winter"]::before { background: var(--tape-stripes), color-mix(in srgb, var(--ll-tape-3) 86%, transparent); }
 /* 左边一排线圈：翻页绕着它转。 */
 #monthBook::after {
   content: ""; position: absolute; left: 9px; top: 28px; bottom: 28px; width: 16px; z-index: 6; pointer-events: none;
@@ -806,7 +807,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 #monthBook .book-sheet { position: absolute; margin: 0; pointer-events: none; box-shadow: 6px 4px 14px rgb(var(--ll-shade) / .28); }
 #monthBook::before {
   content: ""; position: absolute; left: calc(50% - 60px); top: -13px; width: 120px; height: 26px;
-  background: var(--tape-stripes), color-mix(in srgb, #9db9dc 86%, transparent);
+  background: var(--tape-stripes), color-mix(in srgb, var(--ll-tape-4) 86%, transparent);
   clip-path: var(--tape-ends); transform: rotate(1.5deg);
 }
 #monthBook header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
@@ -819,7 +820,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 #monthBook .book-title b { font: 400 50px/.9 var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink-you); transform: rotate(-3deg); }
 #monthBook .book-title b small { margin-left: 3px; font-size: .5em; }
 #monthBook .book-title .book-year {
-  --tape: #9db9dc; padding: 3px 14px 3px 10px; font: 15px/1.2 var(--ll-title-font, var(--ll-ui-font)); font-style: normal; letter-spacing: .06em;
+  --tape: var(--ll-tape-4); padding: 3px 14px 3px 10px; font: 15px/1.2 var(--ll-title-font, var(--ll-ui-font)); font-style: normal; letter-spacing: .06em;
   color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink)); background: var(--tape-stripes), color-mix(in srgb, var(--tape) 82%, transparent);
   clip-path: var(--tape-ends); transform: rotate(3deg) translateY(4px);
 }
@@ -858,7 +859,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
   content: ""; position: absolute; left: -7px; top: -7px; width: 35px; height: 32px;
   border: 1.6px solid var(--ll-green); border-radius: 55% 45% 52% 48% / 48% 55% 45% 52%; transform: rotate(-8deg);
 }
-.book-day.is-viewing { background: var(--tape-stripes), color-mix(in srgb, #f2a98f 46%, transparent); }
+.book-day.is-viewing { background: var(--tape-stripes), color-mix(in srgb, var(--ll-tape-1) 46%, transparent); }
 .book-stamps { position: absolute; z-index: 1; right: 5px; top: 5px; display: flex; gap: 2px; }
 .book-stamps i { display: block; width: 24px; height: 24px; }
 .book-stamps svg { display: block; width: 100%; height: 100%; }
@@ -939,7 +940,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 }
 [data-looseleaf="board"] .review-overview::after {
   content: ""; position: absolute; z-index: -1; left: 0; bottom: 0; width: min(180px, 60%); height: 10px;
-  background-color: var(--ll-tangerine); opacity: .6;
+  background-color: var(--ll-tangerine); opacity: .84;
   -webkit-mask: url("./crayon-fill.svg") center / 100% 300% no-repeat; mask: url("./crayon-fill.svg") center / 100% 300% no-repeat;
 }
 /* 线头：几张小便签并排。 */
@@ -961,14 +962,14 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 [data-looseleaf="board"] .review-topics section,
 [data-looseleaf="board"] .review-topics section:nth-child(even) { padding: 4px 2px; background: none; border-radius: 0; }
 [data-looseleaf="board"] #dailyReview .review-topics h4 {
-  --tape: #9db9dc; width: fit-content; margin: 0 0 6px -4px; padding: 4px 16px 4px 10px;
+  --tape: var(--ll-tape-4); width: fit-content; margin: 0 0 6px -4px; padding: 4px 16px 4px 10px;
   font: 400 15px var(--ll-title-font); letter-spacing: .05em;
-  color: color-mix(in srgb, var(--tape) 30%, #241c16); -webkit-text-stroke: .3px currentColor;
-  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  color: color-mix(in srgb, var(--tape) 19%, #241c16); -webkit-text-stroke: .3px currentColor;
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 93%, transparent);
   clip-path: var(--tape-ends); transform: rotate(-1.2deg);
 }
-[data-looseleaf="board"] #dailyReview .review-topics section:nth-child(3n+2) h4 { --tape: #9cc5a1; transform: rotate(.8deg); }
-[data-looseleaf="board"] #dailyReview .review-topics section:nth-child(3n) h4 { --tape: #f2a98f; }
+[data-looseleaf="board"] #dailyReview .review-topics section:nth-child(3n+2) h4 { --tape: var(--ll-tape-2); transform: rotate(.8deg); }
+[data-looseleaf="board"] #dailyReview .review-topics section:nth-child(3n) h4 { --tape: var(--ll-tape-1); }
 [data-looseleaf="board"] .review-topics section p { line-height: 1.7; }
 /* 步骤和对比：有才出现，默认收着。 */
 [data-looseleaf="board"] .review-more { margin: 4px 0 12px; }
@@ -981,14 +982,14 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 [data-looseleaf="board"] .review-table th { background: none; font: 400 14px var(--ll-ui-font); color: var(--ll-ink-soft); }
 /* 主题词：一枚枚小胶带，只是字，点了不做什么。 */
 [data-looseleaf="board"] #dailyReview .review-tags span {
-  --tape: #f3cf6b; padding: 4px 13px 4px 9px; border-radius: 0; font: 13px var(--ll-title-font); letter-spacing: .04em;
-  color: color-mix(in srgb, var(--tape) 30%, #241c16);
-  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  --tape: var(--ll-tape-3); padding: 4px 13px 4px 9px; border-radius: 0; font: 13px var(--ll-title-font); letter-spacing: .04em;
+  color: color-mix(in srgb, var(--tape) 19%, #241c16);
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 93%, transparent);
   clip-path: var(--tape-ends);
 }
-[data-looseleaf="board"] #dailyReview .review-tags span:nth-child(4n+2) { --tape: #9cc5a1; }
-[data-looseleaf="board"] #dailyReview .review-tags span:nth-child(4n+3) { --tape: #d7a6c9; }
-[data-looseleaf="board"] #dailyReview .review-tags span:nth-child(4n) { --tape: #9db9dc; }
+[data-looseleaf="board"] #dailyReview .review-tags span:nth-child(4n+2) { --tape: var(--ll-tape-2); }
+[data-looseleaf="board"] #dailyReview .review-tags span:nth-child(4n+3) { --tape: var(--ll-tape-5); }
+[data-looseleaf="board"] #dailyReview .review-tags span:nth-child(4n) { --tape: var(--ll-tape-4); }
 
 /* ---- 纪要式整理：上面一张「还挂着的」，下面单栏按主题分点；每条很短，只出现一次 ---- */
 [data-looseleaf="board"] .review-open {
@@ -1016,14 +1017,14 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 [data-looseleaf="board"] .review-minutes section { margin: 0 0 20px; }
 [data-looseleaf="board"] #dailyReview .review-minutes h4 { margin: 0 0 7px -4px; font: inherit; }
 [data-looseleaf="board"] #dailyReview .review-minutes h4 span {
-  --tape: #9db9dc; display: inline-block; padding: 4px 16px 4px 10px; border: 0; border-radius: 0;
+  --tape: var(--ll-tape-4); display: inline-block; padding: 4px 16px 4px 10px; border: 0; border-radius: 0;
   font: 400 15px var(--ll-title-font); letter-spacing: .05em;
-  color: color-mix(in srgb, var(--tape) 30%, #241c16); -webkit-text-stroke: .3px currentColor;
-  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  color: color-mix(in srgb, var(--tape) 19%, #241c16); -webkit-text-stroke: .3px currentColor;
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 93%, transparent);
   clip-path: var(--tape-ends); transform: rotate(-1.2deg);
 }
-[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n+2) h4 span { --tape: #9cc5a1; transform: rotate(.8deg); }
-[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n) h4 span { --tape: #f2a98f; }
+[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n+2) h4 span { --tape: var(--ll-tape-2); transform: rotate(.8deg); }
+[data-looseleaf="board"] #dailyReview .review-minutes section:nth-child(3n) h4 span { --tape: var(--ll-tape-1); }
 /* 先后：一串虚线小框，中间是红色手写箭头。 */
 [data-looseleaf="board"] .review-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 0; margin: 2px 0 8px; padding: 0; list-style: none; }
 [data-looseleaf="board"] .review-minutes .review-chain li { display: flex; align-items: center; margin: 0; padding: 0; }
@@ -1041,14 +1042,14 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 [data-looseleaf="board"] .note[data-paper="#dfead6"] .draft p[data-head="1"]:nth-of-type(4n+1) { --crayon: var(--ll-grape); }
 [data-looseleaf="board"] .note[data-paper="#dcecf4"] .draft p[data-head="1"]:nth-of-type(4n+2) { --crayon: var(--ll-tangerine); }
 [data-looseleaf="board"] .note[data-paper="#f8dce1"] .draft p[data-head="1"]:nth-of-type(4n+3) { --crayon: var(--ll-teal); }
-[data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"] { --crayon: var(--ll-tomato); }
+[data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"]:nth-of-type(4n) { --crayon: #ff8060; }
 [data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"]:nth-of-type(4n+1) { --crayon: var(--ll-grass); }
 [data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"]:nth-of-type(4n+2) { --crayon: var(--ll-sky); }
 /* 贴内胶带：用户自己挑的颜色优先于自动轮换。 */
-[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="1"] { --tape: #f2a98f; }
-[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="2"] { --tape: #9cc5a1; }
-[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="3"] { --tape: #f3cf6b; }
-[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="4"] { --tape: #9db9dc; }
+[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="1"] { --tape: var(--ll-tape-1); }
+[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="2"] { --tape: var(--ll-tape-2); }
+[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="3"] { --tape: var(--ll-tape-3); }
+[data-looseleaf="board"] .note .draft p[data-tape="1"][data-tape-tint="4"] { --tape: var(--ll-tape-4); }
 .line-menu button[hidden] { display: none; }
 
 /* ---- 纸卡弹窗：不露滚动条，关闭是一个手画的叉 ---- */
@@ -1074,9 +1075,9 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 [data-looseleaf="board"] #dailyReview .review-wait { margin: 16px 0 14px; font: 15.5px/1.7 var(--ll-ui-font); color: var(--ll-pencil-text); }
 /* 「帮我理一理」：一段可以点的胶带。 */
 [data-looseleaf="board"] #dailyReview .review-ask {
-  --tape: #f3cf6b; padding: 6px 22px 6px 14px; border: 0; border-radius: 0; cursor: pointer;
+  --tape: var(--ll-tape-3); padding: 6px 22px 6px 14px; border: 0; border-radius: 0; cursor: pointer;
   font: 15px var(--ll-ui-font); letter-spacing: .06em; color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
-  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 84%, transparent);
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 93%, transparent);
   clip-path: var(--tape-ends); transform: rotate(-1.5deg); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
 }
 [data-looseleaf="board"] #dailyReview .review-ask:hover { transform: translateY(-2px) rotate(-3deg); }
@@ -1090,7 +1091,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 /* ---- 原图框：「洗一张出来」，和「帮我理一理」同一种胶带，斜贴在照片右下角 ---- */
 [data-looseleaf="board"] #originalPhoto .develop { position: relative; z-index: 1; display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; align-items: center; gap: 6px 10px; margin: -16px 6px 0 0; }
 [data-looseleaf="board"] #originalPhoto .develop-tape {
-  --tape: #f3cf6b; display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; padding: 7px 20px 7px 15px; white-space: nowrap; border: 0; border-radius: 0; cursor: pointer;
+  --tape: var(--ll-tape-3); display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; padding: 7px 20px 7px 15px; white-space: nowrap; border: 0; border-radius: 0; cursor: pointer;
   font: 16px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .06em; color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
   background: var(--tape-stripes), color-mix(in srgb, var(--tape) 88%, transparent);
   clip-path: var(--tape-ends); transform: rotate(-3deg); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
@@ -1109,7 +1110,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 .kit-hint {
   position: fixed; z-index: 130; pointer-events: none; white-space: nowrap;
   padding: 5px 14px 5px 10px; font: 14px var(--ll-ui-font); letter-spacing: .06em; color: var(--ll-ink);
-  background: var(--tape-stripes), color-mix(in srgb, #f3cf6b 88%, transparent);
+  background: var(--tape-stripes), color-mix(in srgb, var(--ll-tape-3) 88%, transparent);
   clip-path: var(--tape-ends);
   animation: kit-hint 1.7s ease-out forwards;
 }

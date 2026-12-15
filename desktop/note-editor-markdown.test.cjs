@@ -56,21 +56,56 @@ test('序号底下缩进的接续行接在那一条后面；1) 也算序号；�
   assert.deepEqual(out[6 - 1].hl, [[0, 3]], '三级及更深的标题整行画重点');
 });
 
-test('表格：每行一条要点，其余各格是子要点「表头：内容」', async () => {
+test('表格保留行列、空格、空单元格与转义符，前后可混排正文', async () => {
   const { pasteLines } = await load();
-  const out = pasteLines([
-    '| 层 | 管什么 | 来自你的哪几条 |',
-    '|---|---|---|',
-    '| ① 大类模板 | 身体骨架：**部位类型** | I03、I04 |',
-    '| ② 器官 |  | I06 |',
-  ].join('\n'));
-  assert.deepEqual(out, [
-    { line: '• ① 大类模板', hl: [] },
-    { line: `${I}○ 管什么：身体骨架：部位类型`, hl: [[9, 13]] },
-    { line: `${I}○ 来自你的哪几条：I03、I04`, hl: [] },
-    { line: '• ② 器官', hl: [] },
-    { line: `${I}○ 来自你的哪几条：I06`, hl: [] },
-  ]);
+  const { readBlock, blockText } = await import('./note-editor/blocks.js');
+  const rows = [['层', '管什么', '来源'], ['①', '部位|类型', 'I04'], ['②', '', '换行\n和反斜线\\']];
+  const out = pasteLines('开头\n| 层 | 管什么 | 来源 |\n|:---|:---:|---:|\n| ① | 部位\\|类型 | I04 |\n| ② | | 换行<br>和反斜线\\\\ |\n结尾');
+  assert.equal(out.length, 3);
+  assert.deepEqual(out[1].block.rows, rows);
+  rows.push(['   边界  ', '\t', '<br> &lt; &#32;']);
+  const body = blockText({ kind: 'table', rows });
+  assert.deepEqual(readBlock(body.split('\n'), 0).block.rows, rows);
+  assert.equal(pasteLines('甲|乙\n---|---\n1|2')[0].block.rows[1][1], '2');
+  assert.equal(pasteLines('```txt\n|a|b|\n|---|---|\n```').some(x => x.block), false);
+});
+
+test('宽表按补齐后的格数限制大小，超出时不截断导入', async () => {
+  const { readTable } = await import('./note-editor/blocks.js');
+  const lines = ['标题|'.repeat(100), '---|'.repeat(100), ...Array(19).fill('|内容|')];
+  assert.equal(readTable(lines).block.rows.at(-1).length, 100);
+  assert.equal(readTable([...lines, '|末行|']), null);
+});
+
+test('表格软件复制的制表符与格内换行可以直接粘贴', async () => {
+  const { pasteLines } = await load();
+  const [item] = pasteLines('时间\t内容\r\n周四\t"上午\n下午"\r\n');
+  assert.deepEqual(item.block.rows, [['时间', '内容'], ['周四', '上午\n下午']]);
+  assert.equal(pasteLines('\t- 要点')[0].block, undefined);
+});
+
+test('起点条件终点识别分支，普通表格保持表格，循环布局可收敛', async () => {
+  const { pasteLines } = await load();
+  const { readBlock, flowLevels, blockText } = await import('./note-editor/blocks.js');
+  const input = '|起点|条件|终点|\n|--|--|--|\n|审核|是|通过|\n|审核|否|修改|\n|修改||审核|';
+  const [item] = pasteLines(input);
+  assert.deepEqual(item.block.nodes, ['审核', '通过', '修改']);
+  assert.equal(item.block.edges[1].label, '否');
+  assert.deepEqual(flowLevels(item.block), [0, 1, 1]);
+  item.block.nodes.push('中文";<img>\n[]&|');
+  item.block.edges[0].label = '是|否';
+  assert.deepEqual(readBlock(blockText(item.block).split('\n'), 0).block, item.block);
+  assert.equal(pasteLines(input.replace('条件', '时间'))[0].block.kind, 'table');
+});
+
+test('Mermaid 常用箭头、方向、串联与条件可导入，未支持的指令保留为文字', async () => {
+  const { pasteLines } = await load();
+  const text = '```mermaid\nflowchart LR\nA[准备] --> B{确认} -->|是| C(提交)\nB -- 否 --> D[修改]\n```';
+  const flow = pasteLines(text)[0].block;
+  assert.equal(flow.direction, 'LR');
+  assert.deepEqual(flow.nodes, ['准备', '确认', '提交', '修改']);
+  assert.deepEqual(flow.edges.map(e => e.label), ['', '是', '否']);
+  assert.equal(pasteLines(text.replace('A[准备]', 'click A "url"'))[0].block, undefined);
 });
 
 test('代码块里的原样放进来，块里的「- 」不换', async () => {

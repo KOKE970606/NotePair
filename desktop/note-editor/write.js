@@ -2,6 +2,8 @@
 // 勾选和标题写成正文前缀（☐ / ☑ / ❖），马克笔范围按行存进文档属性。
 import { lineText, afterGhosts, copyableText } from './shared.js';
 import { pasteLines } from './markdown.js';
+import { newBlock, readBlock } from './blocks.js';
+import { blockSource, mountBlock } from './block-view.js';
 
 const CHECK_OFF = '\u2610'; // ☐
 const CHECK_ON = '\u2611'; // ☑
@@ -19,6 +21,77 @@ export function createWrite(app, signal) {
   const { draft, menu } = app.els;
   /** 行首「/」摊开的纸条：{ p } 是敲「/」的那一行；没开是 null。 */
   let slash = null;
+  let menuLine = null;
+  const allowBlocks = () => !draft.closest('.is-tape');
+  const editable = () => app.state.phase() === 'working';
+
+  function adjacent(p, before = false) {
+    let line = before ? p.previousElementSibling : p.nextElementSibling;
+    if (!line || line.dataset.block) {
+      line = buildLine('', 0);
+      if (before) p.before(line);
+      else p.after(line);
+    }
+    return line;
+  }
+
+  function goToText(line) {
+    draft.focus({ preventScroll: true });
+    caretAfterMarks(line);
+    revealLine(line);
+    app.state.schedule();
+  }
+
+  function blockMenu(e, choices) {
+    if (!editable()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (rightClosed) { rightClosed = false; return; }
+    hideMenu();
+    menuOwners.set(menu, draft);
+    menu.dataset.mode = 'block';
+    menu.hidden = false;
+    menu.querySelectorAll('[data-act]').forEach(b => { b.hidden = true; });
+    for (const [label, action] of choices.filter(Boolean)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.blockAct = '';
+      button.textContent = label;
+      button.onclick = () => { hideMenu(); if (editable()) action(); };
+      menu.append(button);
+    }
+    placeMenu(e.clientX, e.clientY);
+  }
+
+  function buildBlock(block, line) {
+    const p = document.createElement('p');
+    p.dataset.line = String(line);
+    const focus = mountBlock(p, block, {
+      editable, menu: blockMenu, status: app.setStatus, revealLine,
+      boundary: () => app.state.boundary(), save: () => app.state.schedule(),
+      layout: () => app.photos.relayoutGaps(),
+      before: () => goToText(adjacent(p, true)),
+      exit: (_, remove) => {
+        app.state.boundary();
+        const next = adjacent(p);
+        if (remove) p.remove();
+        goToText(next);
+        app.state.boundary();
+      },
+    });
+    return { p, focus };
+  }
+
+  function insertBlock(p, kind) {
+    if (!allowBlocks() || !editable()) return;
+    app.state.boundary();
+    const block = buildBlock(newBlock(kind), p.dataset.line === 'tail' ? 0 : p.dataset.line);
+    if (isBlankLine(p)) p.replaceWith(block.p);
+    else p.after(block.p);
+    adjacent(block.p);
+    app.state.boundary();
+    block.focus();
+  }
   /**
    * 星都带一个短编号：一行的星编号在行里的 .marker--star 上（跟着行走），整张的星编号在 noteStar。
    * 编号认的是「这一颗星」：改了字星还是那颗，寄过不再寄；取消再打上是新的一颗，会再寄一份（用户 11-20）。
@@ -229,14 +302,20 @@ export function createWrite(app, signal) {
     noteStar = typeof marks?.starNote === 'string' ? marks.starNote : marks?.starNote === true ? starKey() : '';
     draft.textContent = '';
 
-    lines.forEach((raw, i) => {
-      draft.append(buildLine(raw, i, {
+    for (let i = 0; i < lines.length; i++) {
+      const match = allowBlocks() && readBlock(lines, i);
+      if (match) {
+        draft.append(buildBlock(match.block, i).p);
+        i = match.end - 1;
+        continue;
+      }
+      draft.append(buildLine(lines[i], i, {
         ranges: hlByLine[i],
         fold: folds.has(i),
         urgent: urgent.has(i),
         star: stars.get(i),
       }));
-    });
+    }
 
     // 末尾留一行空白，方便在最后一行下面直接双击写
     const tail = document.createElement('p');
@@ -250,7 +329,7 @@ export function createWrite(app, signal) {
 
   /* ---------------- 序列化 ---------------- */
 
-  function serialize() {
+  function serialize(copy = false) {
     refreshFolds();
     const paras = [...draft.querySelectorAll('p[data-line]')];
     const lines = [];
@@ -258,13 +337,19 @@ export function createWrite(app, signal) {
     const fold = [];
     const pri = [];
     const star = {};
-    paras.forEach((p, i) => {
+    paras.forEach((p, index) => {
+      const i = lines.length;
+      const block = blockSource(p, copy);
+      if (block != null) {
+        lines.push(...block.split('\n'));
+        return;
+      }
       let text = lineText(p);
       // 末行哨兵：完全空且没有标记就跳过（除非它是唯一一行）
       const hasCheck = p.dataset.check !== undefined;
       const hasHead = p.dataset.head === '1';
       const hasTape = p.dataset.tape === '1';
-      if (!text && !hasCheck && !hasHead && !hasTape && i === paras.length - 1) return;
+      if (!text && !hasCheck && !hasHead && !hasTape && index === paras.length - 1) return;
 
       // 高亮范围：按文本节点数格子
       const ranges = [];
@@ -339,6 +424,7 @@ export function createWrite(app, signal) {
     const paras = [...draft.querySelectorAll('p[data-line]')].filter((p) => range.intersectsNode(p));
     if (!paras.length) return;
     const lines = paras.map((p) => {
+      if (p.dataset.block) return blockSource(p, true);
       let fromStart = true;
       if (p.contains(range.startContainer)) {
         const before = document.createRange();
@@ -359,7 +445,7 @@ export function createWrite(app, signal) {
     const range = sel.getRangeAt(0);
     let p = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentNode;
     while (p && p !== draft && p.nodeName !== 'P') p = p.parentNode;
-    return p && p !== draft ? p : null;
+    return p && p !== draft && !p.dataset.block ? p : null;
   }
 
   function checkMarkerOf(p) {
@@ -499,6 +585,10 @@ export function createWrite(app, signal) {
     app.state.schedule();
     app.photos.relayoutGaps();
     // 回车是自己接管的，浏览器不会替我们跟着光标滚；新的一行落在看不见的地方时，把它滚进来。
+    revealLine(np);
+  });
+
+  function revealLine(np) {
     // 只滚这张贴自己的内容区；scrollIntoView 会连外层一起滚，桌面贴的上沿和按钮就被推出窗口、再也滚不回来。
     const scroller = np.closest('.note-scroll');
     if (scroller) {
@@ -506,7 +596,7 @@ export function createWrite(app, signal) {
       if (line.bottom > box.bottom) scroller.scrollTop += line.bottom - box.bottom;
       else if (line.top < box.top) scroller.scrollTop -= box.top - line.top;
     } else np.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  });
+  }
 
   // Tab / Shift+Tab：只改这一行的缩进层，一层 2em（两个汉字宽），靠左内边距画。
   draft.addEventListener('keydown', (e) => {
@@ -554,7 +644,8 @@ export function createWrite(app, signal) {
     app.state.boundary?.(); // 粘之前的样子记成一步，Ctrl+Z 能退回来
     if (!sel.isCollapsed) live.deleteContents();
 
-    const items = pasteLines(raw.replace(/\u00a0/g, ' '));
+    const items = allowBlocks() ? pasteLines(raw.replace(/\u00a0/g, ' ')) : [{ line: raw.replace(/[\r\n]+/g, ' '), hl: [] }];
+    const makeLine = item => item.block ? buildBlock(item.block, 0).p : buildLine(item.line, 0, { ranges: item.hl });
     if (!items.length) {
       app.state.schedule();
       return;
@@ -572,24 +663,29 @@ export function createWrite(app, signal) {
     let lastP = p;
     let rest = items;
     const first = parseLine(items[0].line);
-    if (first.check === null && !first.head && !first.tape && !first.indent && !first.mark) {
+    if (!items[0].block && first.check === null && !first.head && !first.tape && !first.indent && !first.mark) {
       appendBody(p, first.text, items[0].hl);
       rest = items.slice(1);
     } else if (isBlankLine(p)) {
-      const np = buildLine(items[0].line, 0, { ranges: items[0].hl });
+      const np = makeLine(items[0]);
       p.replaceWith(np);
       anchor = np;
       lastP = np;
       rest = items.slice(1);
     }
     for (const item of rest) {
-      const np = buildLine(item.line, 0, { ranges: item.hl });
+      const np = makeLine(item);
       anchor.after(np);
       anchor = np;
       lastP = np;
     }
 
     // 光标停在粘进来的最后一个字后面，原来光标后的字接在它后面
+    if (lastP.dataset.block) {
+      const afterBlock = buildLine('', 0);
+      lastP.after(afterBlock);
+      lastP = afterBlock;
+    }
     const caret = document.createRange();
     caret.selectNodeContents(lastP);
     caret.collapse(false);
@@ -716,7 +812,7 @@ export function createWrite(app, signal) {
     if (!working && !app.state.starOnly?.()) return;
     // 末尾那行空白（tail）还空着时不摊纸条；在里面打了字，它就是一行正经的字，照常能右键。
     const p = e.target.closest('p[data-line]');
-    if (!p || (p.dataset.line === 'tail' && !lineText(p).trim())) return;
+    if (!p || p.dataset.block || (p.dataset.line === 'tail' && !lineText(p).trim())) return;
     e.preventDefault();
     openMenuAt(p, e.clientX, e.clientY, working ? 'context' : 'star');
   });
@@ -736,6 +832,7 @@ export function createWrite(app, signal) {
     menu.dataset.mode = mode;
     menu.querySelectorAll('.slip-miss').forEach((b) => b.classList.remove('slip-miss'));
     menu.dataset.line = p.dataset.line;
+    menuLine = p;
     const hasCheck = p.dataset.check !== undefined;
     setItem('check', hasCheck ? '去掉勾选' : '勾选', hasCheck);
     setItem('ol', p.dataset.mark === 'ol' ? '去掉序号' : '序号', p.dataset.mark === 'ol');
@@ -747,6 +844,11 @@ export function createWrite(app, signal) {
     setItem('unhl', '取消重点', false);
     const starred = !!p.querySelector(':scope > .marker--star');
     setItem('star', starred ? '不用搬了' : '请熊搬进知识库', starred);
+    // 右键先露出知识库，行首「/」仍默认选中勾选。两种入口共用这张纸条。
+    const star = menu.querySelector('[data-act="star"]');
+    if (mode === 'slash') menu.append(star);
+    else menu.prepend(star);
+    menu.scrollTop = 0;
     const urgent = p.dataset.pri === '1';
     setItem('pri', urgent ? '不急' : '急急急', urgent);
     // 急急急只给还没完成的方框行（完成的设不了；用户 11-25）。
@@ -754,7 +856,7 @@ export function createWrite(app, signal) {
     for (const btn of menu.querySelectorAll('button[data-act]')) {
       const act = btn.dataset.act;
       // 行首没有选中的字，马克笔留在右键里；胶带色只给胶带行；过去的日子只给打星。
-      btn.hidden = (act === 'tapecolor' && p.dataset.tape !== '1') || (mode === 'slash' && (act === 'hl' || act === 'unhl'))
+      btn.hidden = (!allowBlocks() && (act === 'table' || act === 'flow')) || (act === 'tapecolor' && p.dataset.tape !== '1') || (mode === 'slash' && (act === 'hl' || act === 'unhl'))
         || (act === 'pri' && !canUrge) || (mode === 'star' && act !== 'star');
     }
     if (mode === 'slash') filterSlash('');
@@ -774,6 +876,8 @@ export function createWrite(app, signal) {
   function hideMenu() {
     if (menuOwners.get(menu) !== draft) return;
     menu.hidden = true;
+    menuLine = null;
+    menu.querySelectorAll('[data-block-act]').forEach(b => b.remove());
     delete menu.dataset.mode;
     menuOwners.delete(menu);
     slash = null;
@@ -793,7 +897,7 @@ export function createWrite(app, signal) {
     if (menuOwners.get(menu) !== draft) return;
     const btn = e.target.closest('button[data-act]');
     if (!btn) return;
-    const p = draft.querySelector(`p[data-line="${menu.dataset.line}"]`);
+    const p = menuLine;
     if (!p) return;
     // 过去的日子：只改星，走只记星的那条路。
     if (menu.dataset.mode === 'star') {
@@ -814,6 +918,7 @@ export function createWrite(app, signal) {
 
   /** 给一行套上（或去掉）一种格式。右键、「/」、行首写法都走这里。 */
   function applyAct(p, act) {
+    if (act === 'table' || act === 'flow') return insertBlock(p, act);
     // 打星：行首外面一颗星；再点一次取消。不动这一行别的格式。
     if (act === 'star') {
       const marks = p.querySelectorAll(':scope > .marker--star');
@@ -942,6 +1047,8 @@ export function createWrite(app, signal) {
     ul: ['要点', 'yd', 'ul', 'list'],
     head: ['标题', 'bt', 'title', 'head'],
     tape: ['胶带', 'jd', 'tape'],
+    table: ['表格', 'bg', 'table'],
+    flow: ['流程图', 'lct', 'flow'],
     pri: ['急急急', '急', '不急', 'jjj', 'ji', 'urgent'],
     tapecolor: ['胶带色', 'jds', 'color'],
     // 「打星」是术语，一眼看不出做什么（用户 11-25）：界面上叫「请熊搬进知识库」，老叫法也认得。
@@ -1035,7 +1142,7 @@ export function createWrite(app, signal) {
     }
     hideMenu();
     applyAct(p, act);
-    caretAfterMarks(p);
+    if (act !== 'table' && act !== 'flow') caretAfterMarks(p);
     refreshFolds();
     app.state.boundary?.(); // 套格式单独记一步，接着打的字是下一步
     app.state.schedule();
@@ -1136,6 +1243,7 @@ export function createWrite(app, signal) {
   });
   // 中文输入法打出来的「【】」走的是输入法提交；等这一轮提交收尾（编辑器记完这一笔）再看要不要变方框。
   draft.addEventListener('compositionend', (e) => {
+    if (e.target.closest('[data-block]')) return;
     if (slash) { updateSlash(); return; }
     if (!/[\]】]/.test(e.data ?? '')) return;
     setTimeout(() => {
@@ -1372,5 +1480,5 @@ export function createWrite(app, signal) {
   const noteStarred = () => noteStar;
   function setNoteStar(on) { noteStar = on ? (noteStar || starKey()) : ''; }
 
-  return { renderDraft, serialize, hideMenu, foldInfo, setAllFolds, noteStarred, setNoteStar, copyText: () => copyableText(serialize().text) };
+  return { renderDraft, serialize, hideMenu, foldInfo, setAllFolds, noteStarred, setNoteStar, copyText: () => copyableText(serialize(true).text) };
 }

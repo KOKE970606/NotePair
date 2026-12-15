@@ -43,14 +43,14 @@ body { padding: 10px; box-sizing: border-box; font-family: var(--ll-reading-font
 
 /* 「现在就理」：一段胶带，和整理卡「帮我理一理」一样；没东西可理就不出现。 */
 .kb-now, .kb-tape {
-  --tape: #f3cf6b; display: inline-flex; align-items: center; gap: 5px;
+  --tape: var(--ll-tape-3); display: inline-flex; align-items: center; gap: 5px;
   padding: 4px 15px 4px 10px; border: 0; border-radius: 0; cursor: pointer; white-space: nowrap;
   font: 14px/1.3 var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .03em;
   color: color-mix(in srgb, var(--tape) 24%, var(--ll-ink));
-  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 86%, transparent); clip-path: var(--tape-ends);
+  background: var(--tape-stripes), color-mix(in srgb, var(--tape) 94%, transparent); clip-path: var(--tape-ends);
   transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
 }
-.kb-now { --tape: #f2a98f; transform: rotate(-1.5deg); }
+.kb-now { --tape: var(--ll-tape-1); transform: rotate(-1.5deg); }
 .kb-now:hover:not(:disabled) { transform: translateY(-2px) rotate(-3deg); }
 .kb-now:disabled { cursor: default; opacity: .75; }
 
@@ -73,9 +73,9 @@ body { padding: 10px; box-sizing: border-box; font-family: var(--ll-reading-font
 .kb-tape { max-width: 162px; touch-action: none; }
 .kb-tape span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-tape small { font: 11.5px var(--ll-reading-font); opacity: .75; flex: none; }
-.kb-tagrow:nth-of-type(4n+2) .kb-tape { --tape: #9cc5a1; }
-.kb-tagrow:nth-of-type(4n+3) .kb-tape { --tape: #d7a6c9; }
-.kb-tagrow:nth-of-type(4n) .kb-tape { --tape: #9db9dc; }
+.kb-tagrow:nth-of-type(4n+2) .kb-tape { --tape: var(--ll-tape-2); }
+.kb-tagrow:nth-of-type(4n+3) .kb-tape { --tape: var(--ll-tape-5); }
+.kb-tagrow:nth-of-type(4n) .kb-tape { --tape: var(--ll-tape-4); }
 .kb-tagrow.is-untagged .kb-tape { --tape: #e3dccd; }
 .kb-tape:hover { transform: translateY(-1px) rotate(-2deg); }
 .kb-tagrow.is-on .kb-tape { transform: translateX(8px) rotate(-1.5deg); filter: saturate(1.25); }
