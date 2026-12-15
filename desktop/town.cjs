@@ -27,6 +27,49 @@ function fitPosition(point, size, area) {
   };
 }
 
+function fitBoardBounds(saved, screen) {
+  const primary = screen.getPrimaryDisplay().workArea;
+  const hasValid = saved
+    && Number.isFinite(saved.x) && Number.isFinite(saved.y)
+    && Number.isFinite(saved.width) && Number.isFinite(saved.height)
+    && saved.width >= 200 && saved.height >= 200;
+  if (!hasValid) {
+    return {
+      width: Math.min(848, primary.width),
+      height: Math.min(920, primary.height),
+      minWidth: Math.min(748, primary.width),
+      minHeight: Math.min(460, primary.height),
+    };
+  }
+  const rect = {
+    x: Math.round(saved.x),
+    y: Math.round(saved.y),
+    width: Math.round(saved.width),
+    height: Math.round(saved.height),
+  };
+  const displays = typeof screen.getAllDisplays === 'function' ? screen.getAllDisplays() : [];
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  let hit = displays.find((d) => {
+    const a = d && d.workArea;
+    return a && cx >= a.x && cx <= a.x + a.width && cy >= a.y && cy <= a.y + a.height;
+  });
+  if (!hit) {
+    hit = displays.find((d) => {
+      const a = d && d.workArea;
+      return a && rect.x < a.x + a.width && rect.x + rect.width > a.x && rect.y < a.y + a.height && rect.y + rect.height > a.y;
+    });
+  }
+  const area = hit?.workArea || screen.getDisplayMatching?.(rect)?.workArea || primary;
+  const minWidth = Math.min(748, area.width);
+  const minHeight = Math.min(460, area.height);
+  const width = Math.round(Math.max(minWidth, Math.min(area.width, rect.width)));
+  const height = Math.round(Math.max(minHeight, Math.min(area.height, rect.height)));
+  const x = Math.round(Math.max(area.x, Math.min(area.x + area.width - width, rect.x)));
+  const y = Math.round(Math.max(area.y, Math.min(area.y + area.height - height, rect.y)));
+  return { x, y, width, height, minWidth, minHeight };
+}
+
 /**
  * 「洗一张出来」存下的原图叫什么：用当初放进来时的名字；粘贴进来的没有名字（浏览器给的是 image.png），
  * 就叫「手账熊-那天日期」。扩展名跟着图的真实格式；去掉 Windows 文件名里不许有的字。
@@ -38,7 +81,7 @@ function originalFileName(name, day, mime) {
   return `${stem || `手账熊-${day || '相纸'}`}.${ext}`;
 }
 
-function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = fs.writeFile }) {
+function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = fs.writeFile, readBounds = null, saveBounds = null }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
@@ -57,6 +100,28 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   // 正式后端自己会推状态；接到窗口的同一套广播上，页面才看得到建贴与保存结果。
   let subscribedStore = null;
   let unsubscribe = null;
+  let boundsTimer = null;
+
+  function clearBoundsTimer() {
+    if (boundsTimer) { clearTimeout(boundsTimer); boundsTimer = null; }
+  }
+  function persistBoardBounds() {
+    clearBoundsTimer();
+    if (!saveBounds || !board || board.isDestroyed()) return;
+    if (board.isMinimized?.()) return;
+    const b = typeof board.getNormalBounds === 'function' ? board.getNormalBounds() : board.getBounds();
+    if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y) || b.width < 200 || b.height < 200) return;
+    saveBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+  }
+  function scheduleSaveBounds() {
+    if (!saveBounds) return;
+    clearBoundsTimer();
+    boundsTimer = setTimeout(() => {
+      boundsTimer = null;
+      persistBoardBounds();
+    }, 250);
+    boundsTimer.unref?.();
+  }
 
   function subscribeTo(target) {
     if (subscribedStore === target) return;
@@ -160,18 +225,22 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     if (visible) subscribeTo(store);
     if (!board || board.isDestroyed()) {
       if (!visible) return;
-      const area = screen.getPrimaryDisplay().workArea;
+      const initBounds = fitBoardBounds(typeof readBounds === 'function' ? readBounds() : null, screen);
       // 宽度含画板左右各 64 的空白（--town-side），原来能看到的画板不变少。
-      board = new BrowserWindow({ ...options(), width: Math.min(848, area.width), height: Math.min(920, area.height), minWidth: Math.min(748, area.width), minHeight: Math.min(460, area.height), title: '手账熊' });
+      board = new BrowserWindow({ ...options(), ...initBounds, title: '手账熊' });
       attachGuards(board);
       watchFront(board);
+      board.on('move', scheduleSaveBounds);
+      board.on('resize', scheduleSaveBounds);
+      board.on('moved', persistBoardBounds);
+      board.on('resized', persistBoardBounds);
       board.loadFile(path.join(__dirname, 'town.html'), { query: { town: '1' } });
       board.once('ready-to-show', () => { if (board && !board.isDestroyed()) { board.show(); playOpen(); } });
       board.on('close', event => {
         event.preventDefault();
         show(false);
       });
-      board.on('closed', () => { board = null; boardViewport = null; closing = null; });
+      board.on('closed', () => { clearBoundsTimer(); board = null; boardViewport = null; closing = null; });
       board.webContents.on('did-finish-load', () => { void refreshFormal(); });
     } else if (visible) {
       const away = cancelClosing() || !board.isVisible();
@@ -180,6 +249,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       void refreshFormal();
     } else {
       if (closing || !board.isVisible()) return Promise.resolve({ ok: true });
+      persistBoardBounds();
       const win = board;
       return flush([win]).then((result) => {
         if (win.isDestroyed()) return result;
@@ -483,6 +553,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     if (board && !board.isDestroyed()) board.hide();
   }
   function shutdown() {
+    persistBoardBounds();
     stop();
     if (board && !board.isDestroyed()) board.destroy();
   }
@@ -829,4 +900,4 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   };
 }
 
-module.exports = { createTown, fitPosition, originalFileName, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };
+module.exports = { createTown, fitPosition, fitBoardBounds, originalFileName, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };

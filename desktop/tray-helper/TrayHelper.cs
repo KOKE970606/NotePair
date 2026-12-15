@@ -378,6 +378,9 @@ static class TrayHelper
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT pt);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT pt);
+    [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
@@ -606,6 +609,11 @@ static class TrayHelper
             EnsureStageVisible(HwndOf(root, "hwnd"), id);
             return;
         }
+        if (cmd == "isCursorOnStage")
+        {
+            IsCursorOnStage(HwndOf(root, "hwnd"), id);
+            return;
+        }
         if (cmd == "recycleItem")
         {
             RecycleItem(id, root.Str("parsePath"));
@@ -681,6 +689,20 @@ static class TrayHelper
         }
         ReplyOk(id, "\"legacyRestored\":" + (legacyRestored ? "true" : "false")
             + ",\"zRestored\":" + (zRestored ? "true" : "false"));
+    }
+
+    static void IsCursorOnStage(IntPtr hwnd, int id)
+    {
+        if (hwnd == IntPtr.Zero) { ReplyFail(id, "bad hwnd"); return; }
+        POINT pt;
+        if (!GetCursorPos(out pt))
+        {
+            ReplyOk(id, "\"onStage\":false");
+            return;
+        }
+        IntPtr hit = WindowFromPoint(pt);
+        bool onStage = hit != IntPtr.Zero && (hit == hwnd || IsChild(hwnd, hit));
+        ReplyOk(id, "\"onStage\":" + (onStage ? "true" : "false"));
     }
 
     static void Attach(IntPtr hwnd, int id, int x, int y, int width, int height)

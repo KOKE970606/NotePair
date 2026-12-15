@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTown, fitPosition, originalFileName, COLORS, WATER_COLOR } = require('./town.cjs');
+const { createTown, fitPosition, fitBoardBounds, originalFileName, COLORS, WATER_COLOR } = require('./town.cjs');
 
 /** 内存里的正式记录：只实现窗口层会调用的那几样。 */
 function fakeStore({ today = '2026-11-09', addResult } = {}) {
@@ -627,4 +627,101 @@ test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；
   assert.match(themeCss, /\.carry-float/);
   assert.match(themeCss, /\.carry-stamp/);
   assert.match(themeCss, /#backToToday \.carry-badge/);
+});
+
+test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉副屏安全回主屏；知识库仍按拖出落点', () => {
+  const primary = { x: 0, y: 0, width: 1920, height: 1040 };
+  const second = { x: 1920, y: 0, width: 1920, height: 1040 };
+  let displays = [{ workArea: primary }, { workArea: second }];
+  const savedOnSecond = { x: 2240, y: 90, width: 920, height: 780 };
+  const dualScreen = {
+    getPrimaryDisplay: () => ({ workArea: primary }),
+    getAllDisplays: () => displays,
+    getDisplayMatching: (r) => (r.x >= 1920 ? { workArea: second } : { workArea: primary }),
+  };
+  assert.deepEqual(
+    fitBoardBounds(savedOnSecond, dualScreen),
+    { x: 2240, y: 90, width: 920, height: 780, minWidth: 748, minHeight: 460 },
+  );
+
+  // 拔掉副屏后安全收回到主屏工作区内
+  displays = [{ workArea: primary }];
+  const singleScreen = {
+    getPrimaryDisplay: () => ({ workArea: primary }),
+    getAllDisplays: () => displays,
+    getDisplayMatching: () => ({ workArea: primary }),
+  };
+  assert.deepEqual(
+    fitBoardBounds(savedOnSecond, singleScreen),
+    { x: 1000, y: 90, width: 920, height: 780, minWidth: 748, minHeight: 460 },
+  );
+
+  let stored = { x: 2200, y: 120, width: 880, height: 760 };
+  let cursor = { x: 300, y: 260 };
+  const windows = [];
+  class Window extends EventEmitter {
+    constructor(options) {
+      super();
+      this.options = options;
+      this.bounds = { x: options.x ?? 200, y: options.y ?? 100, width: options.width, height: options.height };
+      this.visible = false;
+      this.webContents = new EventEmitter();
+      this.webContents.mainFrame = {};
+      this.webContents.send = () => {};
+      this.webContents.setWindowOpenHandler = () => {};
+      windows.push(this);
+    }
+    loadFile() {}
+    isDestroyed() { return !!this.destroyed; }
+    isMinimized() { return false; }
+    show() { this.visible = true; }
+    hide() { this.visible = false; }
+    focus() {}
+    isVisible() { return this.visible; }
+    isFocused() { return false; }
+    getBounds() { return this.bounds; }
+    getNormalBounds() { return this.bounds; }
+    getContentBounds() { return this.bounds; }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+  }
+  const ipc = new EventEmitter();
+  ipc.handle = () => {};
+  const controller = createTown({
+    BrowserWindow: Window,
+    ipcMain: ipc,
+    screen: {
+      getPrimaryDisplay: () => ({ workArea: primary }),
+      getAllDisplays: () => [{ workArea: primary }, { workArea: second }],
+      getDisplayNearestPoint: () => ({ workArea: primary }),
+      getDisplayMatching: () => ({ workArea: second }),
+      getCursorScreenPoint: () => cursor,
+    },
+    onExit: () => {},
+    backend: fakeStore(),
+    fx: fakeFx(),
+    readBounds: () => stored,
+    saveBounds: (next) => { stored = next; },
+  });
+
+  controller.show(true);
+  const board = windows[0];
+  assert.equal(board.options.x, 2200);
+  assert.equal(board.options.y, 120);
+  assert.equal(board.options.width, 880);
+  assert.equal(board.options.height, 760);
+
+  // 拖动或改大小后触发 moved / resized 立即持久化
+  board.bounds = { x: 2450, y: 150, width: 960, height: 820 };
+  board.emit('moved');
+  assert.deepEqual(stored, { x: 2450, y: 150, width: 960, height: 820 });
+
+  // 知识库窗口仍按拖出落点开，不写也不读小镇窗口记忆
+  cursor = { x: 600, y: 400 };
+  controller.openKb(cursor);
+  const kb = windows[1];
+  assert.equal(kb.options.x, 520);
+  assert.equal(kb.options.y, 360);
+  assert.deepEqual(stored, { x: 2450, y: 150, width: 960, height: 820 });
+
+  controller.shutdown();
 });

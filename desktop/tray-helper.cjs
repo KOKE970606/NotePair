@@ -238,6 +238,12 @@ function createTrayHelper(opts) {
     return { legacyRestored: !!msg.legacyRestored, zRestored: !!msg.zRestored };
   }
 
+  async function isCursorOnStage(hwnd) {
+    const msg = await rpc('isCursorOnStage', { hwnd: hwndText(hwnd) }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) throw new Error(msg.error || 'isCursorOnStage failed');
+    return { onStage: !!msg.onStage };
+  }
+
   async function launchItem(parsePath) {
     const msg = await rpc('launch', { parsePath }, REQUEST_TIMEOUT_MS);
     return { ok: !!msg.ok, error: msg.error };
@@ -274,6 +280,7 @@ function createTrayHelper(opts) {
     attachDesktopLayer,
     detachDesktopLayer,
     ensureStageVisible,
+    isCursorOnStage,
     launchItem,
     openContextMenu,
     resolvePaths,

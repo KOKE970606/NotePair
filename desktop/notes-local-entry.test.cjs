@@ -240,6 +240,13 @@ test('桌面入口禁用原生遮挡检测并接通休眠/解锁恢复', () => {
   assert.match(MAIN, /powerMonitor\.on\('unlock-screen',\s*onPowerWake\)/);
 });
 
+test('桌面小熊支持多屏原位恢复，并在 pet.json 合并保存小镇窗口位置与大小', () => {
+  assert.match(MAIN, /function workAreaForSavedRect\(/);
+  assert.match(MAIN, /getAllDisplays/);
+  assert.match(MAIN, /const prev = readJson\(petStateFile\(\), \{\}\);[\s\S]*next\.x = bounds\.x;/);
+  assert.match(MAIN, /readBounds:\s*readTownBounds,\s*saveBounds:\s*saveTownBounds/);
+});
+
 test('复制出去的样子（用户 11-25）：「⋯」里的复制和选中复制共用一份规则，勾选框、要点、序号、缩进留着，标题和胶带的记号去掉', async () => {
   const { copyableText } = await import(require('node:url').pathToFileURL(path.join(__dirname, 'note-editor', 'shared.js')).href);
   assert.equal(

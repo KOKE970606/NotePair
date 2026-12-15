@@ -112,16 +112,30 @@ if (!gotLock) {
   app.on('second-instance', () => showWork(true));
 }
 
+function workAreaForSavedRect(rect) {
+  const displays = typeof screen.getAllDisplays === 'function' ? screen.getAllDisplays() : [];
+  const hit = displays.find((d) => {
+    const a = d && d.workArea;
+    return a && rect.x < a.x + a.width && rect.x + rect.width > a.x && rect.y < a.y + a.height && rect.y + rect.height > a.y;
+  });
+  if (hit && hit.workArea) return hit.workArea;
+  return screen.getDisplayMatching?.(rect)?.workArea || screen.getPrimaryDisplay().workArea;
+}
+
 function petStartPosition(saved = readJson(petStateFile(), {})) {
-  const area = screen.getPrimaryDisplay().workArea;
+  const primary = screen.getPrimaryDisplay().workArea;
+  const h = petHeight(petPx);
   let x = Number(saved.x);
   let y = Number(saved.y);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) {
-    x = area.x + area.width - petPx - 24;
-    y = area.y + area.height - petHeight(petPx) - 24;
+  let area = primary;
+  if (Number.isFinite(x) && Number.isFinite(y)) {
+    area = workAreaForSavedRect({ x: Math.round(x), y: Math.round(y), width: petPx, height: h });
+  } else {
+    x = primary.x + primary.width - petPx - 24;
+    y = primary.y + primary.height - h - 24;
   }
   x = Math.min(Math.max(x, area.x), area.x + area.width - petPx);
-  y = Math.min(Math.max(y, area.y), area.y + area.height - petHeight(petPx));
+  y = Math.min(Math.max(y, area.y), area.y + area.height - h);
   return { x: Math.round(x), y: Math.round(y) };
 }
 
@@ -135,7 +149,30 @@ function bearBounds() {
 function savePetPosition() {
   if (!petWin || petWin.isDestroyed()) return;
   const bounds = petWin.getBounds();
-  writeJson(petStateFile(), { x: bounds.x, y: bounds.y, size: petScale });
+  const prev = readJson(petStateFile(), {});
+  const next = prev && typeof prev === 'object' ? { ...prev } : {};
+  next.x = bounds.x;
+  next.y = bounds.y;
+  next.size = petScale;
+  writeJson(petStateFile(), next);
+}
+
+function readTownBounds() {
+  const saved = readJson(petStateFile(), {});
+  return saved && typeof saved.town === 'object' ? saved.town : null;
+}
+
+function saveTownBounds(bounds) {
+  if (!bounds || typeof bounds !== 'object') return;
+  const prev = readJson(petStateFile(), {});
+  const next = prev && typeof prev === 'object' ? { ...prev } : {};
+  next.town = {
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.round(bounds.width),
+    height: Math.round(bounds.height),
+  };
+  writeJson(petStateFile(), next);
 }
 
 function createPet() {
@@ -552,6 +589,8 @@ app.whenReady().then(async () => {
     clipboard,
     dialog,
     downloads: app.getPath('downloads'),
+    readBounds: readTownBounds,
+    saveBounds: saveTownBounds,
   });
   desktopTray = createDesktopTray({
     app,

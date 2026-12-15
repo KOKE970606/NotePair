@@ -41,6 +41,7 @@ function installWindows(ipc) {
       this.bounds = { x: options.x || 0, y: options.y || 0, width: options.width, height: options.height };
       this.sent = [];
       this.ignoreLog = [];
+      this.focusLog = [];
       this.webContents = Object.assign(new EventEmitter(), {
         mainFrame: {},
         send: (channel, payload) => { this.sent.push({ channel, payload }); },
@@ -64,7 +65,10 @@ function installWindows(ipc) {
       this.ignore = ignore;
       this.ignoreLog.push({ ignore, forward: Boolean(opts && opts.forward) });
     }
-    setFocusable(flag) { this.focusable = flag; }
+    setFocusable(flag) {
+      this.focusable = flag;
+      this.focusLog.push(flag);
+    }
     focus() { this.focused = true; }
   }
   return { FakeBrowserWindow, created };
@@ -101,6 +105,7 @@ function harness(preset, extra) {
     async attachDesktopLayer(_hwnd, bounds) { calls.push(bounds ? `attach:${bounds.x},${bounds.y},${bounds.width}x${bounds.height}` : 'attach'); return { mode: 'setparent' }; },
     async detachDesktopLayer() { calls.push('detach'); return { ok: true }; },
     async ensureStageVisible() { calls.push('ensure'); return { legacyRestored: false, zRestored: false }; },
+    async isCursorOnStage() { calls.push('onStage'); return { onStage: true }; },
     async launchItem(parsePath) { calls.push(`launch:${parsePath}`); return { ok: true }; },
     async openContextMenu(_parsePath, x, y) { calls.push(`menu:${x},${y}`); return { invoked: false }; },
     async resolvePaths(paths) {
@@ -1309,7 +1314,7 @@ test('浮卡通道已撤，旧图标缓存只删非 v2', () => {
 });
 
 test('recoverAfterWake 无盒子时不碰桌面；有盒子时重对齐舞台、复核隐藏并重挂穿透', async () => {
-  const empty = harness([], { wakeDelayMs: 5, cursorPollMs: 0 });
+  const empty = harness([], { wakeDelayMs: 5, coverCheckMs: 0 });
   try {
     await empty.tray.start();
     empty.tray.recoverAfterWake();
@@ -1319,14 +1324,9 @@ test('recoverAfterWake 无盒子时不碰桌面；有盒子时重对齐舞台、
     await empty.tray.stop();
   }
 
-  let cursor = { x: 900, y: 700 };
-  const screen = new EventEmitter();
-  screen.getPrimaryDisplay = () => ({ workArea: WORK });
-  screen.getCursorScreenPoint = () => cursor;
   const h = harness([{ box: { x: 100, y: 100, cols: 3, rows: 2 } }], {
-    screen,
     wakeDelayMs: 5,
-    cursorPollMs: 0,
+    coverCheckMs: 0,
   });
   try {
     await h.tray.start();
@@ -1351,58 +1351,60 @@ test('recoverAfterWake 无盒子时不碰桌面；有盒子时重对齐舞台、
   }
 });
 
-test('主进程光标命中兜底：转发失效时移入盒体、盒顶大图标区或散落图标会退出穿透态', async () => {
-  let cursor = { x: 900, y: 700 };
-  const screen = new EventEmitter();
-  screen.getPrimaryDisplay = () => ({ workArea: WORK });
-  screen.getCursorScreenPoint = () => cursor;
+test('穿透态零轮询；交互态被其他窗口遮挡时自动切回分层穿透，并去重焦点切换', async () => {
+  let onStage = true;
+  let stageProbeCount = 0;
   const h = harness([{ box: { x: 200, y: 200, cols: 3, rows: 2 } }], {
-    screen,
-    cursorPollMs: 10,
+    coverCheckMs: 12,
     wakeDelayMs: 5,
   });
+  h.helper.isCursorOnStage = async () => {
+    stageProbeCount += 1;
+    return { onStage };
+  };
   try {
     await h.tray.start();
     const win = h.windows.created[0];
     const stageEv = ev(win);
 
-    // 停在空白处，一直保持穿透态
-    await new Promise((resolve) => setTimeout(resolve, 35));
+    // 1. 处于穿透态时零轮询，也不会自己退到非分层态
     assert.equal(win.ignore, true);
-
-    // 1. 光标移动到探出盒顶的 72px 大图标区（y = box.y - 30），模拟 { forward: true } 不再发 mousemove
-    cursor = { x: 240, y: 170 };
-    await new Promise((resolve) => setTimeout(resolve, 35));
-    assert.equal(win.ignore, false, '移入盒顶大图标区应由主进程兜底解除穿透');
-    assert.ok(win.sent.some((m) => m.channel === 'tray:pass-sync' && m.payload === false));
-
-    // 模拟渲染层切回空白后恢复穿透态，再测试盒内主体命中
-    win.sent.length = 0;
-    cursor = { x: 900, y: 700 };
-    h.ipc.onMap.get('tray:stage-pass')(stageEv, true);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.equal(win.ignore, true);
-
-    cursor = { x: 260, y: 260 };
-    await new Promise((resolve) => setTimeout(resolve, 35));
-    assert.equal(win.ignore, false, '移入盒体内部应解除穿透');
-
-    // 再切回空白，测试散落图标命中（k1 在 20,20）
-    cursor = { x: 900, y: 700 };
-    h.ipc.onMap.get('tray:stage-pass')(stageEv, true);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.equal(win.ignore, true);
-
-    cursor = { x: 45, y: 50 };
-    await new Promise((resolve) => setTimeout(resolve, 35));
-    assert.equal(win.ignore, false, '移入散落桌面图标应解除穿透');
     assert.equal(win.options.minimizable, false, '桌面舞台禁用最小化以避免系统误收');
-    assert.ok(h.calls.includes('ensure'), '切入交互态应调用 ensureStageVisible 复核输入子窗可见');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(stageProbeCount, 0, '穿透分层态不应轮询 isCursorOnStage');
+    assert.equal(win.ignore, true);
 
-    // 切换焦点也应主动复核输入子窗可见与 Z 序
+    // 2. 切入交互态（非分层）后，鼠标留在舞台上时保持交互态；不反复调用 ensureStageVisible
     h.calls.length = 0;
+    h.ipc.onMap.get('tray:stage-pass')(stageEv, false);
+    assert.equal(win.ignore, false);
+    assert.equal(h.calls.includes('ensure'), false, '普通悬停切入交互态不应触发 SWP_FRAMECHANGED 级联调用');
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.ok(stageProbeCount >= 1);
+    assert.equal(win.ignore, false);
+
+    // 3. 切到别的窗口遮挡了舞台（onStage = false），自动切回分层穿透态并停掉轮询
+    onStage = false;
+    win.sent.length = 0;
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(win.ignore, true, '被遮挡时应自动切回 WS_EX_LAYERED 穿透态，避免壁纸黑底');
+    assert.ok(win.sent.some((m) => m.channel === 'tray:pass-sync' && m.payload === true));
+    const countAfterRevert = stageProbeCount;
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(stageProbeCount, countAfterRevert, '回到穿透态后应立即停止轮询');
+
+    // 4. 重复 tray:stage-focus(false) 不应反复调 setFocusable 与 ensureStageVisible；状态变化才调用
+    h.calls.length = 0;
+    win.focusLog.length = 0;
+    h.ipc.onMap.get('tray:stage-focus')(stageEv, false);
+    h.ipc.onMap.get('tray:stage-focus')(stageEv, false);
+    assert.deepEqual(win.focusLog, []);
+    assert.equal(h.calls.includes('ensure'), false);
+
     h.ipc.onMap.get('tray:stage-focus')(stageEv, true);
-    assert.ok(h.calls.includes('ensure'));
+    h.ipc.onMap.get('tray:stage-focus')(stageEv, true);
+    assert.deepEqual(win.focusLog, [true]);
+    assert.equal(h.calls.filter((c) => c === 'ensure').length, 1);
   } finally {
     await h.tray.stop();
   }
