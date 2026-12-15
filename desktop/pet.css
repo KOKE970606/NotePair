@@ -16,7 +16,7 @@ body {
   cursor: pointer;
 }
 
-/* 小熊的形变（扯歪、回弹、压扁、放大）做在静止图上；偶尔的逐帧动作（伸懒腰）画在 .bear-frames。 */
+/* 小熊的形变（扯歪、回弹、压扁、放大）做在静止图上。 */
 .pet {
   position: absolute;
   right: 0;
@@ -39,7 +39,7 @@ body {
   transition: transform 90ms ease-out, opacity 90ms ease-out;
 }
 /* 启动出场中：先藏起静止熊、脚下影子和计数牌，防止播出场前硬闪一下。 */
-body.is-arriving .pet img:not(.bear-frames) { opacity: 0; animation: none; }
+body.is-arriving .pet img { opacity: 0; animation: none; }
 body.is-arriving .pet::before { opacity: var(--shadow-op, 0); transition: none; }
 body.is-arriving .key-count { opacity: 0; }
 /* 出场纸洞：落在熊脚底，撑开、钻出、收起。 */
@@ -62,13 +62,10 @@ body.is-arriving .key-count { opacity: 0; }
 }
 /* 待机呼吸：静止图从脚底慢慢鼓一点再落回。只动 scale，和形变用的 transform 分开叠，互不打架；
    快慢、幅度在 feel.json 的 bear.breathMs、breathAmp（幅度 0 就不呼吸）。 */
-.pet img:not(.bear-frames) { animation: bear-breath var(--breath-ms, 3800ms) ease-in-out infinite; }
+.pet img { animation: bear-breath var(--breath-ms, 3800ms) ease-in-out infinite; }
 @keyframes bear-breath { 50% { scale: calc(1 + var(--breath-amp, .03) * .3) calc(1 + var(--breath-amp, .03)); } }
 /* 转到背面时，口袋在另一边，小纸先收起来。 */
 body.is-turned .note-cue { visibility: hidden; }
-/* 逐帧动作叠在静止图上，大小、位置和静止图一模一样（帧是按静止图校准过的 512 方图）。 */
-.pet .bear-frames { position: absolute; inset: 0; }
-.pet .bear-frames[hidden] { display: none; }
 
 /* 漫画符号：只表达熊自己的状态（发呆、犯困、被拎着有点慌、落地），不表达对人的情绪——不用生气、黑线（用户 11-26 定）。
    画法同手画小图标：深棕描边 #6f5a43、圆头圆角、线条略歪；汗滴是水瓶那种浅蓝。位置按 assets/pet.png 量（头顶约 10vw、头右侧约 72vw、脚底约 90vw）。

@@ -473,7 +473,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">town:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image view hide exit open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready save-image get feel month drinks keys letters read-image cursor</td></tr>
           <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice landing flush-request pass-reset kb-original kb-home update motion</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
-          <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy close</td></tr>
+          <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy drag toggle-maximize close</td></tr>
           <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly tray-pull burst；回 settled flight</td></tr>
           <tr><td class="mono">workspace: update:</td><td>登录页 ↔ 主进程</td><td class="mono">workspace:hide workspace:minimize update:before update:ready</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">viewport spawn-tray-box drawer-pull</td></tr>
@@ -488,7 +488,7 @@ footer { color: var(--soft); font-size: 13px; }
         <tbody>
           <tr><td>登录</td><td class="mono">GET /api/auth/status · POST /api/auth/register login logout · GET /api/version</td><td>登录页、桌面主进程、发布脚本</td></tr>
           <tr><td>便利贴</td><td class="mono">GET /api/notes/status day history month drinks keys revision asset day-meta · POST create save placement delete restore reuse keys day-meta</td><td>本机存储、键鼠计数</td></tr>
-          <tr><td>相纸</td><td class="mono">POST /api/notes/asset/create place delete restore</td><td>本机存储</td></tr>
+          <tr><td>相纸</td><td class="mono">POST /api/notes/asset/create place delete restore</td><td>多行备注沿用 labelText 和正文上限。place 带 multilineCaption，额外行高不写入记录。</td></tr>
           <tr><td>每日整理</td><td class="mono">GET /api/notes/review · POST /api/notes/review</td><td>小镇整理卡</td></tr>
           <tr><td>知识库</td><td class="mono">GET kb/overview kb/tag · POST kb/run kb/memo kb/summary kb/item kb/item/delete kb/tag/rename kb/tag/merge kb/tag/delete</td><td>知识库窗口、整理卡的淡星</td></tr>
           <tr><td>来信</td><td class="mono">GET /api/letters</td><td>小镇信封</td></tr>

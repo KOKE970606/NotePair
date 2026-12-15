@@ -585,7 +585,23 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     const ok = at && Number.isFinite(at.x) && Number.isFinite(at.y);
     openKb(ok ? { x: b.x + at.x, y: b.y + at.y } : null);
   });
-  // 知识库窗口只认这几条：问主机（/api/notes/kb/ 一组）、回原文、复制汇总、收回。
+  // 知识库窗口只认这几条：问主机（/api/notes/kb/ 一组）、回原文、复制汇总、顶栏拖动与双击、收回。
+  ipcMain.on('kb:drag', (event, x, y) => {
+    if (!fromKb(event) || kbWin.flyingHome || !Number.isFinite(x) || x < 0 || x > 1
+        || !Number.isFinite(y) || y < 0 || y > 80) return;
+    // 用实际鼠标位置跨屏，横向按抓点比例保持最大化还原后仍抓在原处。
+    const cursor = screen.getCursorScreenPoint();
+    const area = screen.getDisplayNearestPoint(cursor).workArea;
+    if (kbWin.isMaximized()) kbWin.unmaximize();
+    const { width } = kbWin.getBounds();
+    const top = Math.max(area.y - 10, Math.min(cursor.y - y, area.y + area.height - 60));
+    kbWin.setPosition(Math.round(cursor.x - width * x), Math.round(top));
+  });
+  ipcMain.on('kb:toggle-maximize', event => {
+    if (!fromKb(event) || kbWin.flyingHome) return;
+    if (kbWin.isMaximized()) kbWin.unmaximize();
+    else kbWin.maximize();
+  });
   ipcMain.handle('kb:call', async (event, req) => {
     if (!fromKb(event) || !req || typeof req.path !== 'string' || typeof req.method !== 'string') return { status: 400, data: {} };
     return await store.kb?.(req.method, req.path, req.body) ?? { status: 0, data: {} };

@@ -36,7 +36,7 @@ window.doubear?.onCueColor(color => { if (/^#[0-9a-f]{6}$/i.test(color)) newNote
 let bearMotion = null;
 let bearKind = '';
 function bearPlay(frames, duration, kind = '') {
-  stopIdle(); endEgg();
+  endEgg();
   endFace(); endTurn(); endArrive();
   bearMotion?.cancel();
   bear.style.transform = '';
@@ -54,7 +54,6 @@ function bearTug(dx, dy, t) {
   const dist = Math.hypot(dx, dy) || 1;
   const { lean, stretch } = feel.bear;
   const ux = dx / dist, uy = dy / dist;
-  stopIdle();
   endFace(); endTurn(); endArrive();
   bearMotion?.cancel();
   bear.style.transform = `rotate(${lean * t * ux}deg) scale(${1 + stretch * t * Math.abs(ux)}, ${1 + stretch * t * (uy < 0 ? -uy : uy * -0.5)})`;
@@ -88,7 +87,7 @@ const keyCount = document.getElementById('keyCount');
 const keyNum = document.getElementById('keyNum');
 let tickSide = 1;
 function bearTick() {
-  if (bearBusy() || idleRun) return; // 逐帧在播或正淡回：这一下不颤，免得把淡回打断成硬切
+  if (bearBusy()) return;
   tickSide = -tickSide;
   // 幅度在 feel.json 的 bear.tickTilt（歪几度）、tickSquash（压扁多少）；用户 11-25 要再大一点更可爱。
   const { tickTilt = 1.6, tickSquash = 0.028 } = feel.bear;
@@ -99,7 +98,7 @@ function bearTick() {
   ], 180, 'tick');
 }
 function bearNod() {
-  if (bearBusy() || idleRun) return;
+  if (bearBusy()) return;
   bearPlay([
     { transform: 'none' },
     { transform: 'rotate(-2.5deg) scale(1.02, .94)', offset: 0.3 },
@@ -170,7 +169,7 @@ function endTurn() {
 async function bearArrive() {
   if (reduced) { endArrive(); return; }
   if (down || noteDown) return;
-  stopIdle(); endFace(); endTurn(); endEgg(); endArrive();
+  endFace(); endTurn(); endEgg(); endArrive();
   bearMotion?.cancel(); bear.style.transform = '';
   clearMarks();
   const a = { cancelled: false, raf: 0, portalAnim: null, timer: 0 };
@@ -334,7 +333,7 @@ async function bearArrive() {
 async function bearTurn() {
   if (reduced || !(await loadBack())) return;
   if (down || noteDown) return;
-  stopIdle(); endFace(); endTurn(); endArrive(); endEgg(); bearMotion?.cancel(); bear.style.transform = '';
+  endFace(); endTurn(); endArrive(); endEgg(); bearMotion?.cancel(); bear.style.transform = '';
   clearMarks();
   const t = { cancelled: false };
   turn = t;
@@ -415,7 +414,7 @@ function clearMarks(...names) {
 
 /* ---- 偶尔的表情：没人碰、也没在用电脑时，隔一阵换一下脸（闭眼眨一下、低头瞄口袋、瞟旁边、打个小哈欠），停一会儿换回 ----
    图是局部改过的静止图（只有脸不同，见《设计记录》10.2），所以直接换图，不淡入淡出——眨眼、转眼珠本来就是一下子的事；
-   呼吸、形变照常叠在上面。一按键、一碰熊、一拖、一转身、伸懒腰，立刻换回正脸。 */
+   呼吸、形变照常叠在上面。一按键、一碰熊、一拖、一转身，立刻换回正脸。 */
 const FACES = {
   blink: 'assets/bear/face/blink.png',
   pocket: 'assets/bear/face/look-pocket.png',
@@ -449,8 +448,8 @@ function pickFace() {
 /** 一段换脸：[[图, 停多久], …] 依次换，最后回正脸。force：检核菜单点的，不看时机。 */
 async function playFace(name, force = false) {
   if (reduced || !(await loadFaces())) return;
-  if (!force && (face || turn || idleRun || lean || !idleOk())) return;
-  if (turn || idleRun || lean) return; // 检核时也不和转身、伸懒腰、拖动抢
+  if (!force && (face || turn || lean || !idleOk())) return;
+  if (turn || lean) return; // 检核时也不和转身、拖动抢
   endFace();
   const { blinkMs = 160, lookMs = 1800, yawnMs = 1500 } = idleFeel;
   const steps = {
@@ -493,7 +492,7 @@ function leanStart(event) {
   if (reduced) return;
   if (lean) cancelAnimationFrame(lean.raf); // 甩出去还在滑，又被抓住
   endEgg();
-  stopIdle(); endFace(); endTurn(); endArrive(); bearMotion?.cancel();
+  endFace(); endTurn(); endArrive(); bearMotion?.cancel();
   clearMarks();
   const now = performance.now();
   lean = { x: event.screenX, y: event.screenY, at: now, vx: 0, vy: 0, angle: 0, av: 0, sy: 0, sv: 0, wx: 0, wxv: 0, wy: 0, wyv: 0, pvx: 0, pvy: 0, last: now, raf: 0, turns: [], dir: 0, dizzy: false, fling: false, panic: false, wx0: 0, wy0: 0 };
@@ -652,113 +651,18 @@ function leanEnd() {
   ], landMs, 'land');
 }
 
-/* ---- 没人碰时偶尔伸个懒腰：逐帧画在静止图上面一层，进出分两步换层（见 fadeTo 上面的说明） ----
-   帧由 scripts/bear-frames.py 按静止图校准过（同大小、脚底对齐、同色），见《柒豆熊IP-设计记录》第 8、9 节。
-   「没人碰」只算熊本身：碰熊、拉纸、接纸才从头等；用电脑（键盘、鼠标）不重新计时，只要求开始那一刻
-   已经停手 quietMs（不在打字中间冒出来）；播的时候一按键、一点鼠标就淡回。 */
-const frameLayer = document.getElementById('bearFrames');
-const STRETCH = Array.from({ length: 16 }, (_, i) => `assets/bear/stretch/f${String(i + 1).padStart(2, '0')}.png`);
-let idleFeel = { firstMs: 60000, minMs: 240000, maxMs: 480000, quietMs: 8000, frameMs: 125, fadeMs: 120, faceMinMs: 45000, faceMaxMs: 150000, blinkMs: 160, lookMs: 1800, yawnMs: 1500 };
-let lastInputAt = 0; // 最近一次按键或点鼠标（键盘计数送来的）
-let idleTimer = 0;
-let idleRun = null; // 正在播或正在淡回：{ timer, fades, ending }
-let stretchLoaded = null;
-
-/* 换层不能两层对半交叉淡化：两张都是透明底的熊，中间两层都半透明，叠起来只有约 75% 不透明，
-   会透出桌面，熊暗一下（用户 11-25 看出的「开始、结束闪一下」）。所以逐帧层始终在上面，分两步换：
-   进——逐帧层先淡进来盖住静止图，再撤掉底下的静止图；出——先把静止图在底下摆回来，再淡走逐帧层。 */
-function fadeTo(el, to, ms) {
-  const from = Number(getComputedStyle(el).opacity);
-  return el.animate([{ opacity: from }, { opacity: to }], { duration: Math.max(1, ms * Math.abs(to - from)), easing: 'linear', fill: 'forwards' });
-}
-/** 依次做几段淡化（[元素, 目标不透明度]），做完调 done；run 被换掉就不再往下走。 */
-function fadeSteps(run, steps, done) {
-  const next = () => {
-    if (idleRun !== run) return;
-    const s = steps.shift();
-    if (!s) { done?.(); return; }
-    const a = fadeTo(s[0], s[1], idleFeel.fadeMs);
-    run.fades.push(a);
-    a.onfinish = next;
-  };
-  next();
-}
-/** 半路停下的淡化：把当前的不透明度留住，再撤掉动画，下一段从这里接着淡。 */
-function freezeFades(run) {
-  for (const a of run.fades) { try { a.commitStyles(); } catch { /* 元素已藏起 */ } a.cancel(); }
-  run.fades = [];
-}
-/** 停下逐帧。soft：从当前帧淡回静止图（已经在淡回就让它淡完）；否则立刻换回（马上要做形变时）。 */
-function stopIdle(soft = false) {
-  const run = idleRun;
-  if (!run) return;
-  if (soft && run.ending) return;
-  clearTimeout(run.timer);
-  freezeFades(run);
-  if (soft) {
-    const end = { timer: 0, fades: [], ending: true, force: run.force };
-    idleRun = end;
-    fadeSteps(end, [[bear, 1], [frameLayer, 0]], () => stopIdle());
-    return;
-  }
-  idleRun = null;
-  frameLayer.hidden = true;
-  frameLayer.style.opacity = '';
-  bear.style.opacity = '';
-}
+// 键盘或鼠标刚用过时，先不换表情。
+let idleFeel = { quietMs: 8000 };
+let lastInputAt = 0;
 function idleOk() {
   return !reduced && !document.hidden && !selected && !down && !noteDown && !bearBusy()
     && !pet.classList.contains('is-expecting') && parcel.dataset.phase !== 'installing'
     && Date.now() - lastInputAt >= idleFeel.quietMs;
 }
-/** force：检核菜单里点的，不看时机（「减少动画」仍然不播）。 */
-async function playStretch(force = false) {
-  stretchLoaded ??= Promise.all(STRETCH.map(src => { const img = new Image(); img.src = src; return img.decode(); }));
-  try { await stretchLoaded; } catch { stretchLoaded = null; return; } // 帧读不出来就不播，静止图照常
-  if (reduced) return;
-  if (force) { stopIdle(); endFace(); endTurn(); clearTimeout(idleTimer); bearMotion?.cancel(); bear.style.transform = ''; }
-  else if (idleRun || !idleOk()) { scheduleIdle(3000); return; }
-  const run = { timer: 0, fades: [], ending: false, force };
-  idleRun = run;
-  let i = 0;
-  endFace();
-  frameLayer.src = STRETCH[0];
-  frameLayer.style.opacity = '0';
-  frameLayer.hidden = false;
-  fadeSteps(run, [[frameLayer, 1], [bear, 0]]);
-  const step = () => {
-    if (idleRun !== run) return;
-    i += 1;
-    if (i < STRETCH.length) { frameLayer.src = STRETCH[i]; run.timer = setTimeout(step, idleFeel.frameMs); return; }
-    stopIdle(true);
-    scheduleIdle();
-  };
-  // 第 1 帧停到两步换层都做完再往下走，免得静止图还没撤完、底下露出它的边。
-  run.timer = setTimeout(step, Math.max(idleFeel.frameMs, idleFeel.fadeMs * 2));
-}
-function scheduleIdle(ms) {
-  clearTimeout(idleTimer);
-  if (reduced) return;
-  const { minMs, maxMs } = idleFeel;
-  idleTimer = setTimeout(async () => {
-    // 手感参数每次重新取：改 feel.json 保存后，下一次就按新的来。
-    const next = await window.doubear?.feel?.().catch(() => null);
-    if (next?.idle) idleFeel = next.idle;
-    if (idleRun) return;
-    if (!idleOk()) { scheduleIdle(3000); return; } // 正在打字、正被碰着：过一会儿再看
-    playStretch();
-  }, ms ?? minMs + Math.random() * Math.max(0, maxMs - minMs));
-}
-/** 碰熊、拉纸、接纸：懒腰停下（淡回），从头再等。 */
-function idleReset() {
-  stopIdle(true);
-  scheduleIdle(idleFeel.firstMs);
-}
 
 function showKeys(press) {
   if (!press || typeof press !== 'object') return;
-  // 用电脑不重新计时；正在伸懒腰时一按就淡回。
-  if (press.motion) { lastInputAt = Date.now(); if (idleRun && !idleRun.ending && !idleRun.force) stopIdle(true); } // 检核菜单点的那一下鼠标也会被数进来，不让它打断
+  if (press.motion) lastInputAt = Date.now();
   keyCount.hidden = press.running !== true;
   // 如实写全，三位一空（69 423），一眼认得出。
   if (press.running === true && Number.isFinite(press.total)) keyNum.textContent = String(Math.max(0, Math.floor(press.total))).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
@@ -781,9 +685,7 @@ window.doubear?.keysStatus?.().then(showKeys, () => {});
 
 window.doubear?.onReact?.((kind, value) => {
   if (kind === 'arrive') { clearTimeout(arriveFallback); void bearArrive(); return; }
-  if (kind === 'stretch') { playStretch(true); return; } // 检核菜单「播一遍」
   if (kind === 'face') { playFace(CHECK_FACES[checkFace++ % CHECK_FACES.length], true); return; } // 检核菜单「换个表情」：依次轮一遍
-  idleReset();
   if (kind === 'fling') { leanFling(value); return; } // 甩出去：撞边、停下
   if (kind === 'gulp') { pet.classList.remove('is-expecting'); bearGulp(); }
   else if (kind === 'board') { if (value === 'open') bearTurn(); else bearGulp(); } // 小镇窗口从熊这里长出来 / 收回熊这里
@@ -850,7 +752,6 @@ function pullEnd() {
 }
 
 pet.addEventListener('pointerdown', event => {
-  idleReset();
   if (event.button !== 0) return;
   // 等着冒小纸时又按下去：这是双击的第二下，不选中、不冒纸。
   const second = !!selectTimer;
@@ -907,7 +808,6 @@ window.addEventListener('keydown', event => {
 window.addEventListener('blur', () => { cancelPendingSelect(); if (!down && !noteDown) setSelected(false); });
 
 newNote.addEventListener('pointerdown', event => {
-  idleReset();
   if (event.button !== 0) return;
   event.preventDefault(); event.stopPropagation();
   // 双击慢了一点、小纸已经冒出来时，第二下落在纸上：不拽，交给双击。
@@ -946,14 +846,14 @@ newNote.addEventListener('keydown', event => {
   }
 });
 
-// 开机后先等 firstMs 再第一次伸懒腰；手感参数从 feel.json 取。
+// 读取待机呼吸和表情的手感参数。
 window.doubear?.feel?.().then(next => {
   if (next?.idle) idleFeel = next.idle;
   if (next?.pull && next?.bear) feel = next;
   // 待机呼吸的快慢、幅度交给 CSS（pet.css 的 bear-breath）；幅度 0 就是不呼吸。
   if (Number.isFinite(next?.bear?.breathMs)) document.body.style.setProperty('--breath-ms', `${next.bear.breathMs}ms`);
   if (Number.isFinite(next?.bear?.breathAmp)) document.body.style.setProperty('--breath-amp', String(next.bear.breathAmp));
-}, () => {}).finally(() => { scheduleIdle(idleFeel.firstMs); scheduleFace(); });
+}, () => {}).finally(() => scheduleFace());
 // 背面图、表情图启动时就读好：第一次双击、第一次换脸不用等图。
 loadBack(); loadImage(PEEK); loadFaces();
 // 兜底：若主进程未发 arrive（或非标准页面环境），最多等 650ms 就自动出场/显出熊，绝不让熊一直隐身。

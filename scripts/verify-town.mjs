@@ -31,6 +31,7 @@ const town = true;
 const native = process.argv.includes('--native') || experience;
 const name = 'seg1-test';
 const password = 'seg1-local-password';
+const PHOTO_CAPTION = '午后随手拍，绕了点远路去公园看花。\n回来时雨刚停，叶子上还挂着一颗颗小水珠。';
 const children = [];
 const connections = new Set();
 const require = createRequire(import.meta.url);
@@ -831,7 +832,7 @@ async function verifyTown(app, board) {
   const restored = await target(restarted.port, '重开后的小镇', boardTarget);
   await waitFor('重开后滚动落点仍在，相纸还在画板上', async () => {
     const current = await noteState(restored);
-    return current?.editable && !current.detached.length && current.items.some(row => row.id === photoId && row.kind === 'photo')
+    return current?.editable && !current.detached.length && current.items.some(row => row.id === photoId && row.kind === 'photo' && row.placement.labelText === PHOTO_CAPTION)
       && current.items.some(row => row.id === note.id && row.y > note.y + 80 && !row.body.includes(photoId))
       && await restored.eval(`document.querySelector(${expr(noteSelector(photoId) + ' img')})?.naturalWidth > 0`);
   });
@@ -883,9 +884,17 @@ async function verifyTownPhoto(app, board, noteId) {
   const rotateButton = selector + ' .photo-rotate';
   await click(await controlPoint(caption, '相纸备注能接收鼠标'));
   await waitFor('点击后焦点在相纸备注', () => board.eval(`document.activeElement === document.querySelector(${expr(caption)})`));
-  await board.send('Input.insertText', { text: '午后随手拍' });
+  const photoHeight = () => board.eval(`document.querySelector(${expr(selector + ' .photo-image')}).offsetHeight`);
+  const initialHeight = await photoHeight();
+  const text = PHOTO_CAPTION;
+  await board.send('Input.insertText', { text });
   await waitFor('Electron 鼠标命中相纸备注并存储', async () =>
-    (await noteState(board)).items.find(row => row.id === photo.id)?.placement.labelText === '午后随手拍');
+    (await noteState(board)).items.find(row => row.id === photo.id)?.placement.labelText === text);
+  assert.ok(await board.eval(`document.querySelector(${expr(caption)}).clientHeight > 30`), '长备注在照片下自动换行');
+  assert.equal(await photoHeight(), initialHeight, '加长备注不挤压照片');
+  await board.eval(`document.querySelector(${expr(selector + ' .photo-card-face')}).dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))`);
+  await waitFor('原图显示完整备注', () => board.eval(`document.querySelector('#originalPhoto[open] .original-caption')?.textContent === ${expr(text)}`));
+  await board.eval("document.querySelector('#originalPhoto').close()");
   await click(await controlPoint(rotateButton, '可以点击旋转按钮'));
   await waitFor('点击旋转后角度增加', async () =>
     (await noteState(board)).items.find(row => row.id === photo.id)?.placement.rot === 15);
@@ -925,7 +934,7 @@ async function verifyTownPhoto(app, board, noteId) {
   });
   await waitFor('主机上相纸仍归画板，贴正文没有图', async () => {
     const current = await app.main.eval("globalThis.seg1.request('/api/notes/day')");
-    return current?.assets.some(row => row.assetId === photo.id && row.noteId == null && row.x === overNote.x)
+    return current?.assets.some(row => row.assetId === photo.id && row.noteId == null && row.x === overNote.x && row.labelText === text)
       && !current.notes.find(row => row.noteId === noteId).body.includes(photo.id);
   });
   const before = (await noteState(board)).items.filter(row => row.kind === 'photo').length;
@@ -1376,6 +1385,8 @@ async function verifyKb(app, board) {
   // 「现在就理」：有一处没寄才出现；点了以后左边长出标签，右边是那一条。
   await waitFor('「现在就理 · 1」出现', () => kb.eval(`(() => { const now = document.getElementById('kbNow');
     return !now.hidden && now.textContent.trim() === '现在就理 · 1'; })()`));
+  assert.deepEqual(await kb.eval(`['.kb-bar', '.kb-lens', '#kbNow', '#kbClose'].map(s => getComputedStyle(document.querySelector(s)).cursor)`),
+    ['grab', 'grab', 'pointer', 'pointer'], '知识库顶栏可抓，两个按钮仍是点击手势');
   await kb.eval("document.getElementById('kbNow').click()");
   const page = await waitFor('理好了：左边有标签，右边有那一条', () => kb.eval(`(() => {
     const tags = [...document.querySelectorAll('#kbTags .kb-tagrow:not(.is-untagged) .kb-tape')].map(t => t.firstChild.textContent);
@@ -1386,6 +1397,8 @@ async function verifyKb(app, board) {
   assert.equal(page.items.length, 1);
   assert.ok(page.items[0].includes('番茄钟要配休息') && !page.items[0].includes('今天读了一章'), `只寄打了星的那一行：${JSON.stringify(page)}`);
   assert.equal(page.now, false, '都寄了，「现在就理」藏起来');
+  assert.deepEqual(await kb.eval(`['.kb-tagrow:not(.is-untagged) .kb-tape', '.kb-item .kb-text'].map(s => getComputedStyle(document.querySelector(s)).cursor)`),
+    ['grab', 'text'], '可合并的标签显示抓手，正文保持文字光标');
   console.log('PASS 「现在就理」用模拟模型寄进知识库：左边「读书」，右边那一条，按钮藏起');
 
   // 「原文」：小镇先翻到昨天，点了以后翻回那天、选中原件。

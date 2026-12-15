@@ -445,6 +445,36 @@ test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知�
   assert.equal(h.windows.at(-1), again);
 });
 
+test('知识库顶栏只听本窗主框架，保留抓点跨屏移动，双击还原', t => {
+  const h = setup(t);
+  h.controller.show();
+  h.controller.openKb();
+  const win = h.windows.at(-1);
+  let maximized = false;
+  win.maximize = () => { maximized = true; };
+  win.unmaximize = () => { maximized = false; };
+  win.isMaximized = () => maximized;
+  const own = h.event(win);
+  for (const other of [h.event(h.windows[0]), { ...own, senderFrame: {} }]) {
+    h.ipc.emit('kb:drag', other, .5, 40);
+    h.ipc.emit('kb:toggle-maximize', other);
+    assert.equal(maximized, false);
+  }
+  h.ipc.emit('kb:drag', own, NaN, 40);
+  h.ipc.emit('kb:drag', own, .5, 200);
+  assert.equal(win.bounds.x, 200);
+  h.ipc.emit('kb:toggle-maximize', own);
+  assert.equal(maximized, true);
+  h.ipc.emit('kb:toggle-maximize', own);
+  assert.equal(maximized, false);
+  for (const x of [-920, -10, 940]) {
+    h.cursor({ x, y: 160 });
+    h.ipc.emit('kb:drag', own, .5, 40);
+    assert.equal(win.bounds.x, x - win.bounds.width / 2);
+    assert.equal(win.bounds.y, 120);
+  }
+});
+
 test('小熊头收回知识库（12-01）：小镇开着飞回放大镜、那里弹一下；小镇收着飞回小熊、小熊被压一下；假纸画出后才关', async t => {
   const fx = fakeFx();
   const flights = []; const waits = [];

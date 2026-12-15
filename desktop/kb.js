@@ -476,6 +476,33 @@ function itemRow(item) {
 
 /* ---------------- 窗口 ---------------- */
 
+// 系统标题栏会接管鼠标，页面画不出抓手。这里只接管顶栏空白和标题，按钮照常点击。
+const bar = document.querySelector('.kb-bar');
+let grip = null;
+bar.addEventListener('pointerdown', event => {
+  if (grip || event.button !== 0 || !event.isPrimary || event.target.closest('button')) return;
+  bar.setPointerCapture(event.pointerId);
+  grip = { id: event.pointerId, x: event.clientX / innerWidth, y: event.clientY };
+  bar.classList.add('is-grabbing');
+});
+bar.addEventListener('pointermove', event => {
+  if (grip?.id !== event.pointerId) return;
+  if (!(event.buttons & 1)) return releaseBar();
+  kb.drag(grip.x, grip.y);
+});
+function releaseBar(event) {
+  if (!grip || (event?.pointerId != null && event.pointerId !== grip.id)) return;
+  const { id } = grip;
+  grip = null;
+  bar.classList.remove('is-grabbing');
+  if (bar.hasPointerCapture(id)) bar.releasePointerCapture(id);
+}
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) bar.addEventListener(type, releaseBar);
+addEventListener('blur', releaseBar);
+bar.addEventListener('dblclick', event => {
+  if (!event.target.closest('button')) kb.toggleMaximize();
+});
+
 $('kbClose').innerHTML = '<img src="../assets/looseleaf/doodle/stamp-bear.png" alt="" draggable="false">';
 $('kbClose').addEventListener('click', () => kb.close());
 // 窗口拿到焦点时刷新一次（别处寄来了新的、小镇里打了星）；手上正忙着就不刷。

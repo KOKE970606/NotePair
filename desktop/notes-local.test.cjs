@@ -1333,13 +1333,14 @@ test('独立相纸摆放写入失败会保留现场并拦住退出，写入恢�
   const h = setup(t);
   await h.controller.start();
   const assetId = 'asset-layout-r2-01';
+  const caption = '午后散步时在公园遇见了一只小猫。\n'.repeat(12);
   await h.controller.uploadImage({ assetId, mime: 'image/png', data: pngData() });
   await h.controller._internals.settle();
   const store = h.controller.localStore;
   const write = store.writeAssetRecord.bind(store);
   store.writeAssetRecord = async () => { throw new Error('disk full'); };
   try {
-    assert.equal((await h.controller.saveAssetPatch(assetId, { x: 221, rot: 45, labelText: '纸上记' })).ok, false);
+    assert.equal((await h.controller.saveAssetPatch(assetId, { x: 221, rot: 45, labelText: caption })).ok, false);
     const draft = h.controller.snapshot().assets.find(row => row.assetId === assetId);
     assert.equal(draft.placement.x, 221);
     assert.equal(draft.status, 'unsaved');
@@ -1350,7 +1351,7 @@ test('独立相纸摆放写入失败会保留现场并拦住退出，写入恢�
   assert.equal((await h.controller.flush()).ok, true);
   await h.controller._internals.settle();
   const placement = h.server.assets.get(`alice:${assetId}`).placement;
-  assert.deepEqual([placement.x, placement.rot, placement.labelText], [221, 45, '纸上记']);
+  assert.deepEqual([placement.x, placement.rot, placement.labelText], [221, 45, caption]);
 });
 
 test('没登录时提示「请先登录」，登录成功后提示清掉，不留到登录以后', async (t) => {

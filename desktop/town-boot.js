@@ -23,7 +23,7 @@ board.addEventListener('drop', event => {
   stageImages('board', () => addIndependentPhoto(files, point));
 });
 document.addEventListener('paste', event => {
-  if (!town || !state?.editable || event.target.closest('.editor, input, dialog')) return;
+  if (!town || !state?.editable || event.target.closest('.editor, input, textarea, dialog')) return;
   const files = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
   if (!files.length) return;
   event.preventDefault();

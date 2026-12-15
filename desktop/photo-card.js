@@ -1,10 +1,5 @@
 // 相纸的内容与装饰各自独立；九宫格底纸由 CSS 延展，照片始终完整等比显示。
 const ART = '../assets/art/town-v1/polaroid-next/';
-const segmenter = new Intl.Segmenter('zh', { granularity: 'grapheme' });
-
-export function captionText(value) {
-  return Array.from(segmenter.segment(value.replace(/[\r\n]+/g, ' ')), (x) => x.segment).slice(0, 8).join('');
-}
 
 export function cardBox(img, available, naturalAspect = 4 / 3) {
   const base = Math.min(280, Math.max(190, available * 0.48));
@@ -40,28 +35,43 @@ export function makeCardContent(rot, img, assetUrl, onLabel, onCommit) {
 
   const footer = document.createElement('span');
   footer.className = 'polaroid__footer';
-  for (const [key, name, label] of [['labelDate', 'date', '照片日期'], ['labelText', 'caption', '照片标注，最多八字']]) {
-    const input = document.createElement('input');
+  for (const [key, name, label] of [['labelDate', 'date', '照片日期'], ['labelText', 'caption', '照片备注']]) {
+    const isCaption = name === 'caption';
+    const input = document.createElement(isCaption ? 'textarea' : 'input');
     input.className = `polaroid__${name}`;
     input.setAttribute('aria-label', label);
     input.value = img[key] ?? '';
-    if (name === 'caption') input.placeholder = '备注';
+    if (isCaption) {
+      input.placeholder = '备注';
+      input.rows = 1;
+      // 备注与正文共用技术上限，不再按短标题截字。
+      input.maxLength = 200_000;
+    }
     input.spellcheck = false;
     input.autocomplete = 'off';
-    if (name === 'date') input.maxLength = 10;
+    if (!isCaption) input.maxLength = 10;
     let composing = false;
     const changed = () => {
-      if (composing) return;
-      if (name === 'caption') input.value = captionText(input.value);
+      if (composing || input.readOnly) return;
+      if (isCaption) {
+        const next = input.value.replace(/</g, '＜').replace(/>/g, '＞');
+        if (next !== input.value) {
+          const caret = input.selectionStart;
+          input.value = next;
+          input.setSelectionRange(caret, caret);
+        }
+      }
       onLabel({ [key]: input.value });
     };
     input.addEventListener('compositionstart', () => { composing = true; });
     input.addEventListener('compositionend', () => { composing = false; changed(); });
     input.addEventListener('input', changed);
     input.addEventListener('pointerdown', (e) => e.stopPropagation());
-    input.addEventListener('blur', () => { changed(); onCommit(); });
+    input.addEventListener('blur', onCommit);
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); input.blur(); }
+      if (e.key === 'Enter' && !e.isComposing && (!isCaption || e.ctrlKey || e.metaKey)) {
+        e.preventDefault(); input.blur();
+      }
     });
     footer.append(input);
   }

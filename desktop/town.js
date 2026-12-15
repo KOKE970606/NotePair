@@ -1090,10 +1090,10 @@ function createNode(item) {
     face.className = 'photo-card-face';
     node.append(face);
     face.addEventListener('pointerdown', event => {
-      if (!event.target.closest('input,button')) beginGesture(event, item.id, 'move', face);
+      if (!event.target.closest('input,textarea,button')) beginGesture(event, item.id, 'move', face);
     });
     node.addEventListener('dblclick', event => {
-      if (!event.target.closest('input,button')) void showOriginal(item.id);
+      if (!event.target.closest('input,textarea,button')) void showOriginal(item.id);
     });
   }
   node.append(grip, toolsFor(item));
@@ -1170,13 +1170,18 @@ function createNode(item) {
 
 let originalId = null;
 async function showOriginal(id) {
-  const src = state.items.find(item => item.id === id)?.src || await api.readImage(id);
+  const item = state.items.find(row => row.id === id);
+  const src = item?.src || await api.readImage(id);
   if (!src) { announce('原图暂时无法打开'); return; }
   const dialog = document.getElementById('originalPhoto');
   dialog.querySelector('img').src = src;
+  const caption = dialog.querySelector('.original-caption');
+  caption.textContent = nodes.get(id)?.querySelector('.polaroid__caption')?.value ?? item?.placement?.labelText ?? '';
+  caption.hidden = !caption.textContent.trim();
   dialog.querySelector('.develop-slip').hidden = true;
   originalId = id;
   if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
 }
 /** 「洗一张出来」：存原图到电脑。存好、取消都不说话；没存上才出一张小纸条。 */
 async function developOriginal() {
@@ -1230,7 +1235,10 @@ function renderPhoto(item, node) {
       const input = face.querySelector(`.polaroid__${name}`);
       if (input) {
         input.readOnly = !state.editable || isHistory();
-        if (input !== document.activeElement) input.value = value;
+        if (input !== document.activeElement && input.value !== value) {
+          input.value = value ?? '';
+          input.scrollTop = 0;
+        }
       }
     }
     return;
@@ -1246,7 +1254,7 @@ function renderPhoto(item, node) {
     if (!latest.src) image.removeAttribute('src');
     image.classList.add('photo-image');
     image.alt = '独立相纸';
-    for (const input of face.querySelectorAll('input')) {
+    for (const input of face.querySelectorAll('input, textarea')) {
       input.addEventListener('focus', () => { if (state?.editable && !isHistory()) select(item.id); });
       input.addEventListener('compositionstart', () => {
         composingPhotoInputs.add(input);
@@ -1260,6 +1268,10 @@ function renderPhoto(item, node) {
     renderPhoto(latest, node);
   }).catch(() => announce('相纸样式未能加载'));
 }
+// 相纸按备注自动长高。拖动缩放角只改基础高度，不把新增的行高再存一遍。
+function heightProperty(item) {
+  return item.kind === 'photo' ? '--photo-height' : 'height';
+}
 function beginGesture(event, id, kind, handle) {
   if (event.button !== 0 || isHistory() || state.detached.includes(id) && !floatId) return;
   if (pendingImages.has(id)) { announce('图片正在保存，请稍等'); return; }
@@ -1267,12 +1279,12 @@ function beginGesture(event, id, kind, handle) {
   const item = state.items.find(item => item.id === id);
   const rect = nodes.get(id).getBoundingClientRect();
   const centerX = rect.x + rect.width / 2;
-  const centerY = rect.y + rect.height / 2;
+  const centerY = rect.y + (item.kind === 'photo' ? item.height : rect.height) / 2;
   gesture = {
     id, kind, startX: event.screenX, startY: event.screenY, original: { ...item, ...fitOnBoard(item) },
     x: event.clientX - rect.x, y: event.clientY - rect.y, centerX, centerY,
     angle: Math.atan2(event.clientY - centerY, event.clientX - centerX),
-    scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight,
+    scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight, visibleHeight: rect.height,
     started: false, handle, pointerId: event.pointerId,
   };
   handle.setPointerCapture(event.pointerId);
@@ -1296,7 +1308,10 @@ document.addEventListener('pointermove', event => {
     // 小镇里往右拉不超过画板右沿。
     const room = town && !floatId ? boardWidth() - node.offsetLeft : Infinity;
     if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : 220, Math.min(photo ? 2000 : 760, room, gesture.original.width + dx))}px`;
-    if (gesture.kind !== 'resize-x') node.style.height = `${Math.max(photo ? 80 : 180, Math.min(photo ? 2000 : 940, gesture.original.height + dy))}px`;
+    if (gesture.kind !== 'resize-x') {
+      const height = Math.max(photo ? 80 : 180, Math.min(photo ? 2000 : 940, gesture.original.height + dy));
+      node.style.setProperty(heightProperty(gesture.original), `${height}px`);
+    }
   } else if (!floatId && !state.detached.includes(gesture.id)) {
     const previousY = gesture.point?.y ?? event.clientY - dy;
     if (event.clientY !== previousY) gesture.movingDown = event.clientY > previousY;
@@ -1322,7 +1337,7 @@ function scrollWhileDragging() {
   const { x, y } = gesture.point;
   const rect = viewport.getBoundingClientRect();
   if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return;
-  const gripBottom = y - gesture.y + Math.min(gesture.original.height, rect.height * 0.65);
+  const gripBottom = y - gesture.y + Math.min(gesture.visibleHeight, rect.height * 0.65);
   const cardNearBottom = gesture.movingDown && y >= rect.top + rect.height * 0.5
     ? gripBottom - rect.bottom + 16 : 0;
   const downwardPressure = Math.max(y - rect.bottom + 56, cardNearBottom);
@@ -1353,7 +1368,7 @@ function endGesture(event) {
     else if (current.kind.startsWith('resize')) {
       const patch = { id: current.id };
       if (current.kind !== 'resize-y') patch.width = parseFloat(node.style.width);
-      if (current.kind !== 'resize-x') patch.height = parseFloat(node.style.height);
+      if (current.kind !== 'resize-x') patch.height = parseFloat(node.style.getPropertyValue(heightProperty(current.original)));
       api.patch(patch);
     }
     else {
@@ -1476,7 +1491,8 @@ function render(next) {
     node.classList.toggle('is-selected', item.id === selected && !detached);
     if (gesture?.id !== item.id || detached) {
       const fit = fitOnBoard(item);
-      node.style.left = `${fit.x}px`; node.style.top = `${item.y}px`; node.style.width = `${fit.width}px`; node.style.height = `${item.height}px`;
+      node.style.left = `${fit.x}px`; node.style.top = `${item.y}px`; node.style.width = `${fit.width}px`;
+      node.style.setProperty(heightProperty(item), `${item.height}px`);
     }
     if (isDrink(item)) { renderDrink(item, node); continue; }
     if (item.kind === 'note') {
@@ -1498,7 +1514,10 @@ function render(next) {
   if (!floatId) {
     // 画板不往右撑：东西都收在画板宽里（fitOnBoard），右边留白才空得出来。
     const width = boardWidth();
-    const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0, ...visible.map(item => item.y + item.height + 55));
+    const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0, ...visible.map(item => {
+      const h = item.kind === 'photo' ? nodes.get(item.id).offsetHeight : item.height;
+      return item.y + h + 55;
+    }));
     board.style.width = `${width}px`; board.style.height = `${height}px`;
     const date = document.getElementById('townDate');
     date.dateTime = next.viewDate;

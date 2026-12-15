@@ -3,7 +3,7 @@
   "version": "0.5.11",
   "private": true,
   "description": "手账熊桌面程序：先起桌宠，双击打开工作区窗口",
-  "forceUpdateBelow": "",
+  "forceUpdateBelow": "0.5.12",
   "main": "main.cjs",
   "author": "DouBear",
   "scripts": {

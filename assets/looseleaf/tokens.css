@@ -43,23 +43,23 @@
   --ll-check-no: #b23a28;
 
   --ll-tomato: #e8483a;
-  --ll-tangerine: #ffac27;
+  --ll-tangerine: #f1a547;
   --ll-lemon: #fbd63a;
-  --ll-grass: #78db43;
-  --ll-teal: #28d4b7;
-  --ll-sky: #39bcff;
-  --ll-grape: #b595ff;
-  --ll-bubblegum: #ff7cb9;
+  --ll-grass: #72c56a;
+  --ll-teal: #4ebda8;
+  --ll-sky: #60abe3;
+  --ll-grape: #a38ade;
+  --ll-bubblegum: #ec84ae;
 
   /* 胶带按 TAPE_COLORS 原有顺序显色。编号只管外观，原稿里的颜色仍用于辨认记录。 */
-  --ll-tape-1: #ff9660; /* 蜜橘 */
-  --ll-tape-2: #65e5a2; /* 薄荷 */
-  --ll-tape-3: #ffda39; /* 明黄 */
-  --ll-tape-4: #64caff; /* 晴蓝 */
-  --ll-tape-5: #cb9aff; /* 葡萄 */
-  --ll-tape-6: #ffe7a5; /* 熊 */
-  --ll-tape-7: #ffc4d6; /* 爪印 */
-  --ll-tape-8: #b9e7ff; /* 7 */
+  --ll-tape-1: #f49e77; /* 蜜橘 */
+  --ll-tape-2: #84cfa7; /* 薄荷 */
+  --ll-tape-3: #f2cb62; /* 蜂蜜黄 */
+  --ll-tape-4: #83bbe5; /* 晴蓝 */
+  --ll-tape-5: #c29cde; /* 葡萄 */
+  --ll-tape-6: #f6dfaf; /* 熊 */
+  --ll-tape-7: #f4c5d0; /* 爪印 */
+  --ll-tape-8: #bfdbef; /* 7 */
 
   --ll-tape: rgb(246 244 236 / 0.5);
   --ll-tape-edge: rgb(140 135 120 / 0.35);

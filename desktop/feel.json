@@ -91,12 +91,7 @@
     "flipMs": 300
   },
   "idle": {
-    "firstMs": 60000,
-    "minMs": 240000,
-    "maxMs": 480000,
     "quietMs": 8000,
-    "frameMs": 125,
-    "fadeMs": 120,
     "faceMinMs": 45000,
     "faceMaxMs": 150000,
     "blinkMs": 160,

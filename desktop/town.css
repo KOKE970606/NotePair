@@ -97,7 +97,7 @@ body.town[data-looseleaf="board"] .bar {
 .photo .photo-image { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .photo .grip { height: 100%; }
 .photo .grip::after { display: none; }
-.formal-photo { padding: 0; background: transparent; box-shadow: none; }
+.formal-photo { padding: 0; min-height: var(--photo-height); background: transparent; box-shadow: none; }
 body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow: none; }
 .formal-photo .grip { z-index: 1; }
 .formal-photo .resize { z-index: 3; }
@@ -106,21 +106,33 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .photo-rotate { position: absolute; display: none; left: 5px; top: 5px; z-index: 3; width: 24px; height: 24px; padding: 0; border-radius: 50%; touch-action: none; cursor: grab; background: var(--ll-slip, #fffdf6); }
 .formal-photo.is-selected .photo-rotate { display: block; }
 .is-history .formal-photo .photo-rotate { display: none; }
-.photo-card-face { position: relative; z-index: 2; display: grid; width: 100%; height: 100%; box-sizing: border-box; touch-action: none; }
-.photo-card-face.has-frame { padding: 13px 14px 10px; grid-template-rows: minmax(0, 1fr) auto; }
+.photo-card-face { position: relative; z-index: 2; display: grid; width: 100%; height: var(--photo-height); box-sizing: border-box; touch-action: none; }
+/* 记录的是含一行备注的基础高度。纸边 23 + 间距 5 + 日期 24 + 首行 26 = 78。
+   备注多出来的行只往下长，不挤照片，也不改变旋转支点。 */
+.photo-card-face.has-frame {
+  padding: 13px 14px 10px; height: auto;
+  grid-template: max(24px, calc(var(--photo-height) - 78px)) auto / minmax(0, 1fr);
+  transform-origin: 50% calc(var(--photo-height) / 2);
+}
 .photo-card-face .polaroid__paper {
   position: absolute; inset: 0; border: 16px solid transparent;
   border-image: url('../assets/art/town-v1/polaroid-next/paper-base.png') 96 fill / 16px / 0 stretch;
   pointer-events: none;
 }
 .photo-card-face .photo-image { position: relative; min-height: 0; }
-.photo-card-face .polaroid__footer { position: relative; z-index: 2; display: grid; padding-top: 5px; pointer-events: auto; }
+.photo-card-face .polaroid__footer { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr); padding-top: 5px; pointer-events: auto; }
 .photo-card-face :is(.polaroid__date,.polaroid__caption) {
   width: 100%; min-width: 0; padding: 3px 2px; border: 0; background: transparent;
   color: var(--ll-ink-soft, #6b543d); font: 14px var(--ll-ui-font, sans-serif);
 }
-.formal-photo.is-selected .photo-card-face input { border-bottom: 1px solid #8a76544f; }
-.formal-photo.is-selected .photo-card-face input:focus { outline: none; border-bottom-color: #8b6c44; }
+.photo-card-face .polaroid__date { height: 24px; }
+.photo-card-face .polaroid__caption {
+  field-sizing: content; resize: none; overflow: hidden; overflow-wrap: anywhere;
+  line-height: 20px; min-height: 26px;
+}
+.photo-card-face:has(.polaroid__flower) .polaroid__caption { padding-right: min(18%, 36px); }
+.formal-photo.is-selected .polaroid__footer :is(input, textarea) { box-shadow: inset 0 -1px #8a76544f; }
+.formal-photo.is-selected .polaroid__footer :is(input, textarea):focus { outline: none; box-shadow: inset 0 -1px #8b6c44; }
 .formal-photo:not(.is-selected) .polaroid__caption:placeholder-shown { opacity: 0; }
 .photo-card-face :is(.polaroid__tape,.polaroid__flower) { position: absolute; z-index: 3; pointer-events: none; }
 .photo-card-face .polaroid__tape { width: 38%; }
@@ -134,6 +146,15 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 #originalPhoto { border: 0; padding: 12px; background: var(--ll-photo, #fffdf6); }
 #originalPhoto::backdrop { background: #211a14aa; }
 #originalPhoto img { display: block; max-width: 84vw; max-height: 78vh; object-fit: contain; }
+#originalPhoto:has(.original-caption:not([hidden])) {
+  min-width: min(520px, 84vw); scrollbar-width: thin; scrollbar-color: rgb(125 97 66 / .42) transparent;
+}
+#originalPhoto:has(.original-caption:not([hidden])) img { max-height: min(60vh, 100vh - 265px); margin: auto; }
+#originalPhoto .original-caption {
+  width: 0; min-width: 100%; margin: 8px 0 4px; padding: 0 10px;
+  font: 17px/1.65 var(--ll-reading-font); color: var(--ll-ink-soft);
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
 #originalPhoto form { display: flex; justify-content: flex-end; }
 #photoSettings { min-width: 230px; border: 1px solid var(--ll-edge, #b6a78d); padding: 12px 18px 18px; background: var(--ll-photo, #fffdf6); border-radius: var(--ll-pen-corners, 5px); }
 #photoSettings::backdrop { background: #211a1460; }

@@ -69,7 +69,8 @@ function cleanAssetPlacement(raw = {}) {
     frame: ['sage-tape', 'daisy', 'terracotta-tape', 'yellow-tape', 'blue-tape', 'pink-tape'].includes(p.frame) ? p.frame : '',
     tapeLayout: ['top-left', 'top-right', 'sides'].includes(p.tapeLayout) ? p.tapeLayout : 'top',
     tapeCount: p.tapeCount === 2 ? 2 : 1,
-    labelDate: label(p.labelDate, 40), labelText: label(p.labelText, 160),
+    labelDate: label(p.labelDate, 40),
+    labelText: cleanBody(p.labelText).replace(/\r\n?/g, '\n').replace(/</g, '＜').replace(/>/g, '＞'),
   };
 }
 
@@ -519,6 +520,7 @@ function createNotesDesktop({
       } else {
         result = await request('POST', `/api/notes/asset/${operation.kind}`, {
           assetId, noteId: null, opId: operation.opId, baseRow: operation.baseRow, placement: operation.placement, association: operation.association,
+          multilineCaption: operation.kind === 'place' ? true : undefined,
         });
       }
     } catch {

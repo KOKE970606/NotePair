@@ -331,6 +331,19 @@ test('town notes HTTP：资源鉴权、独立图片幂等摆放/软删恢复、�
     assert.equal((await call(base, alice, 'POST', '/api/notes/asset/restore', { opId: 'op-asset-restore-01', assetId: 'asset-window-01', noteId: null })).status, 200);
     assert.equal((await call(base, alice, 'GET', `/api/notes/day?date=${today}`)).data.assets[0].rowVersion, 5);
 
+    // 旧桌面挪动相纸时可能回传截短的备注，只有支持多行的桌面可以主动缩短原文。
+    const caption = '雨后的公园，叶片上还留着水珠。\n'.repeat(12);
+    const placeCaption = (baseRow: number, labelText: string, multilineCaption?: boolean) =>
+      call(base, alice, 'POST', '/api/notes/asset/place', {
+        opId: `op-photo-caption-${baseRow}`, assetId: 'asset-window-01', baseRow, multilineCaption,
+        placement: { ...placed, x: 440 + baseRow, labelText },
+      });
+    assert.equal((await placeCaption(5, caption, true)).data.asset.labelText, caption);
+    const legacyMove = await placeCaption(6, caption.replace(/\n/g, '').slice(0, 160));
+    assert.equal(legacyMove.data.asset.x, 446);
+    assert.equal(legacyMove.data.asset.labelText, caption);
+    assert.equal((await placeCaption(7, '雨后', true)).data.asset.labelText, '雨后');
+
     // 贴内资源不会混入窗口独立 assets；贴内删除/恢复沿用 note body 修订。
     assert.equal((await call(base, alice, 'POST', '/api/notes/create', {
       opId: 'op-note-v2-create1', noteId: 'note-v2-http-001', workDate: today, formatVersion: 2, body: body('贴内图片'),

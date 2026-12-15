@@ -416,11 +416,10 @@ ipcMain.on('pet:menu', event => {
     { label: '打开手账熊', click: () => showWork(true) },
     { type: 'separator' },
     { label: `大小：${petScale}% → ${nextSize(petScale)}%`, click: () => cyclePetSize() },
-    // 检核版才有：不用等，直接看一遍逐帧动作。安装版永远没有。
+    // 检核版才有：预览表情和出场。
     ...(!app.isPackaged && process.env.DOUBEAR_CHECK
       ? [
         { type: 'separator' },
-        { label: '（检核）伸个懒腰', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'stretch'); } },
         { label: '（检核）换个表情（依次轮）', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'face'); } },
         { label: '（检核）再来一遍出场', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'arrive'); } },
       ]

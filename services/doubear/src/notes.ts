@@ -238,7 +238,7 @@ export function validNoteImage(value: unknown): NoteImage | null {
   if (raw.labelText === null || raw.labelText === undefined) raw.labelText = '';
   if (typeof raw.tapeLayout !== 'string' || !TAPE_LAYOUTS.has(raw.tapeLayout)) return null;
   if (typeof raw.labelDate !== 'string' || raw.labelDate.length > 40 || /[\r\n<>]/.test(raw.labelDate)) return null;
-  if (typeof raw.labelText !== 'string' || raw.labelText.length > 160 || /[\r\n<>]/.test(raw.labelText)) return null;
+  if (typeof raw.labelText !== 'string' || raw.labelText.length > NOTE_BODY_MAX || /[<>]/.test(raw.labelText)) return null;
   return { ...out, frame: raw.frame, tapeLayout: raw.tapeLayout, labelDate: raw.labelDate, labelText: raw.labelText } as NoteImage;
 }
 
@@ -794,7 +794,7 @@ export class NoteStore {
     }
   }
 
-  saveAssetPlacement(userId: string, input: { opId: string; assetId: string; baseRow: number; image: NoteImage; association?: { noteId: string; toBoard: boolean } }):
+  saveAssetPlacement(userId: string, input: { opId: string; assetId: string; baseRow: number; image: NoteImage; multilineCaption?: boolean; association?: { noteId: string; toBoard: boolean } }):
     { ok: true; asset: NoteAssetView } | { error: 'missing' | 'deleted' | 'conflict'; asset?: NoteAssetView } {
     const row = this.getAsset(userId, input.assetId);
     if (!row) return { error: 'missing' };
@@ -804,6 +804,11 @@ export class NoteStore {
     if (row.note_id !== (association?.toBoard ? association.noteId : null)) return { error: 'missing' };
     if (row.deleted === 1) return { error: 'deleted', asset: noteAssetView(row) };
     if (input.baseRow !== row.row_version) return { error: 'conflict', asset: noteAssetView(row) };
+    // 旧桌面移动相纸时也会回传整份摆放，不能让它把长备注截短或抹掉换行。
+    const keepCaption = !input.multilineCaption && (row.label_text.length > 8 || /[\r\n]/.test(row.label_text))
+      && (input.image.labelText === row.label_text.replace(/[\r\n]/g, '').slice(0, 160)
+        || input.image.labelText.length <= 8);
+    const caption = keepCaption ? row.label_text : input.image.labelText;
     return this.tx(() => {
       const ts = this.now();
       this.db.prepare(
@@ -812,7 +817,7 @@ export class NoteStore {
          WHERE user_id = ? AND asset_id = ? AND row_version = ?`,
       ).run(association && !association.toBoard ? association.noteId : null,
         input.image.x, input.image.y, input.image.width, input.image.height, input.image.size, input.image.rot,
-        input.image.frame, input.image.tapeLayout, input.image.tapeCount, input.image.labelDate, input.image.labelText,
+        input.image.frame, input.image.tapeLayout, input.image.tapeCount, input.image.labelDate, caption,
         ts, userId, input.assetId, input.baseRow);
       const asset = noteAssetView(this.getAsset(userId, input.assetId)!);
       this.saveOp(userId, input.opId, 'asset.place', input.assetId, { ok: true, opId: input.opId, asset });
@@ -1198,7 +1203,10 @@ export function createNotesApi(opts: {
         if (association !== undefined && (!association || typeof association.noteId !== 'string' || !ID.test(association.noteId) || typeof association.toBoard !== 'boolean')) {
           return bad('图片所属便利贴无效');
         }
-        const result = store.saveAssetPlacement(userId, { opId: body.opId, assetId: body.assetId, baseRow: body.baseRow, image, association });
+        const result = store.saveAssetPlacement(userId, {
+          opId: body.opId, assetId: body.assetId, baseRow: body.baseRow, image, association,
+          multilineCaption: body.multilineCaption === true,
+        });
         if ('error' in result) {
           if (result.error === 'missing') return { status: 404, body: { error: '没有这张独立图片' } };
           if (result.error === 'deleted') return { status: 409, body: { error: '这张图片已删除', code: 'deleted', asset: result.asset } };

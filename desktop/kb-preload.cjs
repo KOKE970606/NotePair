@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld('doubearKb', {
   original: data => ipcRenderer.send('kb:original', data),
   // 复制汇总：主进程写进剪贴板。
   copy: text => ipcRenderer.send('kb:copy', text),
+  // 只传顶栏抓点，窗口位置由主进程按鼠标所在屏幕算。
+  drag: (x, y) => ipcRenderer.send('kb:drag', x, y),
+  toggleMaximize: () => ipcRenderer.send('kb:toggle-maximize'),
   // 小熊头：收回这个窗口。
   close: () => ipcRenderer.send('kb:close'),
   // 撕掉的手感（纸屑留多久）和小镇同一份。
