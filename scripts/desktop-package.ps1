@@ -72,6 +72,20 @@ function Copy-DouBearAppEntry([string]$Desktop, [string]$AppDir, [string]$Entry)
 
 function Copy-DouBearExtraResources([string]$Desktop, [string]$Resources, $Entries) {
   foreach ($entry in $Entries) {
+    # 根目录只取这四份授权文件，不能作为普通资源目录递归复制。
+    if ($entry.to -ceq 'licenses' -and $entry.from -ceq '..') {
+      $allowed = @('LICENSE', 'NOTICE', 'ARTWORK.md', 'THIRD_PARTY_NOTICES.md')
+      if ($entry.filter -isnot [array] -or $entry.filter.Count -ne $allowed.Count -or
+          @($allowed | Where-Object { $entry.filter -cnotcontains $_ }).Count) {
+        throw '根目录授权文件清单不完整或包含额外文件'
+      }
+      $target = Join-Path $Resources 'licenses'
+      New-Item -ItemType Directory -Force -Path $target | Out-Null
+      foreach ($name in $allowed) {
+        Copy-Item -LiteralPath (Join-Path $Desktop "../$name") -Destination $target -Force -ErrorAction Stop
+      }
+      continue
+    }
     if ($entry.to -notmatch '^assets(/[\w-]+)+$' -or $entry.from -cne "../$($entry.to)") {
       throw "Windows 预组装无法处理资源目录：$($entry.from)"
     }

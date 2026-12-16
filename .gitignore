@@ -1,8 +1,20 @@
 node_modules/
 .env
+.env.*
+!.env.example
+!.env.sample
 secrets.env
 data/
 *.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.pfx
+*.p12
+*.key
+*private*.pem
+*.bundle
 
 # 本机配置与机密：令牌只放在数据根，绝不进仓库
 config/
@@ -23,3 +35,8 @@ desktop/build/
 *.lnk
 desktop/keycount/*.exe
 desktop/tray-helper/*.exe
+
+# 仅保留在本地的设计参考和包含其他窗口的桌面截图
+/docs/design/archive-calendar/references/
+/docs/柒豆熊IP/参考-用户给的3D白熊.png
+/docs/visual-concepts/archive-calendar-2026-10-27/round3-desktop.png

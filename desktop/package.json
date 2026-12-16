@@ -2,6 +2,7 @@
   "name": "doubear-desktop",
   "version": "0.5.14",
   "private": true,
+  "license": "SEE LICENSE IN LICENSING.md",
   "description": "手账熊桌面程序：先起桌宠，双击打开工作区窗口",
   "forceUpdateBelow": "0.5.12",
   "main": "main.cjs",
@@ -22,6 +23,7 @@
       "buildResources": "assets"
     },
     "files": [
+      "LICENSING.md",
       "main.cjs",
       "preload.cjs",
       "workspace-preload.cjs",
@@ -92,6 +94,16 @@
       "tray-stage-preload.cjs"
     ],
     "extraResources": [
+      {
+        "from": "..",
+        "to": "licenses",
+        "filter": [
+          "LICENSE",
+          "NOTICE",
+          "ARTWORK.md",
+          "THIRD_PARTY_NOTICES.md"
+        ]
+      },
       {
         "from": "../assets/looseleaf",
         "to": "assets/looseleaf"

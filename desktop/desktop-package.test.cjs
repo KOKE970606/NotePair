@@ -140,6 +140,14 @@ test('预组装只带小助手程序和相纸运行图，保留信纸、字体�
       assert.ok(fs.statSync(path.join(resources, 'app', ref)).isFile(), file + ' → ' + ref);
     }
   }
+  const notices = ['ARTWORK.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md'];
+  assert.deepEqual(fs.readdirSync(path.join(resources, 'licenses')).sort(), notices);
+  for (const name of notices) {
+    assert.deepEqual(fs.readFileSync(path.join(resources, 'licenses', name)),
+      fs.readFileSync(path.join(__dirname, '..', name)), name);
+  }
+  assert.ok(fs.statSync(path.join(resources, 'app/LICENSING.md')).size > 0);
+  assert.ok(fs.statSync(path.join(resources, 'assets/looseleaf/LICENSE')).size > 0);
   const fonts = fs.readdirSync(path.join(resources, 'assets/fonts'));
   const fontCss = fs.readFileSync(path.join(resources, 'assets/fonts/font-face.css'), 'utf8');
   for (const [, font] of fontCss.matchAll(/url\(['"]?\.\/([^'")]+\.ttf)/g)) assert.ok(fonts.includes(font), font);
@@ -163,4 +171,17 @@ test('预组装只带小助手程序和相纸运行图，保留信纸、字体�
   const newFiles = sizes(after);
   const sum = values => values.reduce((total, value) => total + value, 0);
   t.diagnostic(`相纸与助手夹具从 ${oldFiles.length} 件减至 ${newFiles.length} 件，少 ${sum(oldFiles) - sum(newFiles)} 字节（未压缩）`);
+});
+
+test('授权清单只允许规定的四个文件，不能整目录复制或夹带配置', {
+  skip: process.platform !== 'win32',
+}, t => {
+  fixture(t, `
+    $target = Join-Path $root 'resources'
+    $entry = [pscustomobject]@{ from = '..'; to = 'licenses' }
+    Assert-Rejected { Copy-DouBearExtraResources $desktop $target @($entry) } '授权文件清单'
+    $entry | Add-Member -NotePropertyName filter -NotePropertyValue @('LICENSE','NOTICE','ARTWORK.md','desktop/local.json')
+    Assert-Rejected { Copy-DouBearExtraResources $desktop $target @($entry) } '授权文件清单'
+    if (Test-Path -LiteralPath $target) { throw '错误的授权清单不应创建目录' }
+  `);
 });
