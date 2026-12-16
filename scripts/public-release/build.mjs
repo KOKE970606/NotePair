@@ -68,7 +68,9 @@ export function snapshot(dir, commit) {
   if (commit) {
     const tar = path.join(dir, 'source.tar');
     git('archive', '--format=tar', '--output=' + tar, commit, '--', ...include);
-    run('tar.exe', ['-xf', tar, '-C', src]);
+    // Git 的 tar 路径使用 UTF-8，Windows 自带 tar 默认可能按本地代码页读取。
+    run('tar.exe', ['--options', 'hdrcharset=UTF-8', '-xf', tar, '-C', src]);
+    check(fs.existsSync(path.join(src, 'scripts/public-host/使用说明.md')), '请检查标签归档中的中文文件名。');
   } else {
     const names = git('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...include).split('\0').filter(Boolean);
     for (const file of names) {
