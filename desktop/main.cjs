@@ -167,6 +167,7 @@ function saveTownBounds(bounds) {
   const prev = readJson(petStateFile(), {});
   const next = prev && typeof prev === 'object' ? { ...prev } : {};
   next.town = {
+    layoutVersion: 2,
     x: Math.round(bounds.x),
     y: Math.round(bounds.y),
     width: Math.round(bounds.width),

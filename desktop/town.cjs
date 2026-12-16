@@ -28,20 +28,26 @@ function fitPosition(point, size, area) {
   };
 }
 
+// 宽度含画板左右各 64 的留白（--town-side），默认可摆放 1072。
+const BOARD_DEFAULT = { width: 1200, height: 760 };
+
+function boardSize(size, area) {
+  const minWidth = Math.min(748, area.width);
+  const minHeight = Math.min(460, area.height);
+  return {
+    width: Math.max(minWidth, Math.min(area.width, size.width)),
+    height: Math.max(minHeight, Math.min(area.height, size.height)),
+    minWidth, minHeight,
+  };
+}
+
 function fitBoardBounds(saved, screen) {
   const primary = screen.getPrimaryDisplay().workArea;
   const hasValid = saved
     && Number.isFinite(saved.x) && Number.isFinite(saved.y)
     && Number.isFinite(saved.width) && Number.isFinite(saved.height)
     && saved.width >= 200 && saved.height >= 200;
-  if (!hasValid) {
-    return {
-      width: Math.min(848, primary.width),
-      height: Math.min(920, primary.height),
-      minWidth: Math.min(748, primary.width),
-      minHeight: Math.min(460, primary.height),
-    };
-  }
+  if (!hasValid) return boardSize(BOARD_DEFAULT, primary);
   const rect = {
     x: Math.round(saved.x),
     y: Math.round(saved.y),
@@ -62,13 +68,11 @@ function fitBoardBounds(saved, screen) {
     });
   }
   const area = hit?.workArea || screen.getDisplayMatching?.(rect)?.workArea || primary;
-  const minWidth = Math.min(748, area.width);
-  const minHeight = Math.min(460, area.height);
-  const width = Math.round(Math.max(minWidth, Math.min(area.width, rect.width)));
-  const height = Math.round(Math.max(minHeight, Math.min(area.height, rect.height)));
-  const x = Math.round(Math.max(area.x, Math.min(area.x + area.width - width, rect.x)));
-  const y = Math.round(Math.max(area.y, Math.min(area.y + area.height - height, rect.y)));
-  return { x, y, width, height, minWidth, minHeight };
+  // 仅把旧版默认尺寸换成宽版，尽量在原屏幕上保持窗口中心。之后手动调回旧尺寸也照常记住。
+  const upgrade = saved.layoutVersion == null && rect.width === 848 && rect.height === 920;
+  const size = boardSize(upgrade ? BOARD_DEFAULT : rect, area);
+  const origin = upgrade ? { x: cx - size.width / 2, y: cy - size.height / 2 } : rect;
+  return { ...fitPosition(origin, size, area), ...size };
 }
 
 /**
@@ -229,7 +233,6 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     if (!board || board.isDestroyed()) {
       if (!visible) return;
       const initBounds = fitBoardBounds(typeof readBounds === 'function' ? readBounds() : null, screen);
-      // 宽度含画板左右各 64 的空白（--town-side），原来能看到的画板不变少。
       board = new BrowserWindow({ ...options(), ...initBounds, title: '手账熊' });
       attachGuards(board);
       watchFront(board);

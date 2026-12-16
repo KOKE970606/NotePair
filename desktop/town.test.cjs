@@ -233,9 +233,10 @@ test('拖出来的贴落在松手的地方，可以叠在别的贴上；从小�
 test('小镇画板两边留白：桌面贴松手在留白里算落在画板最边上，留白外面不算', async t => {
   const h = setup(t); h.controller.show(); const board = h.windows[0];
   board.emit('ready-to-show');
-  assert.equal(board.options.width, 848, '窗口宽度含两边各 64 的留白');
-  // 画板本身从窗口内 64 开始、宽 720（页面报的已经扣掉留白）。窗口在屏幕 (200, 100)。
-  h.ipc.emit('town:viewport', h.event(board), { x: 64, y: 112, width: 720, height: 700, side: 64, scrollLeft: 0, scrollTop: 0 });
+  assert.deepEqual([board.options.width, board.options.height], [1200, 760]);
+  // 窗口在屏幕 (200, 100)，画板宽度扣除两边各 64 的留白。
+  const boardWidth = board.options.width - 2 * 64;
+  h.ipc.emit('town:viewport', h.event(board), { x: 64, y: 112, width: boardWidth, height: 648, side: 64, scrollLeft: 0, scrollTop: 0 });
   const note = await h.add({ x: 60, y: 80 });
   const dropAt = async cursor => {
     h.ipc.emit('town:drag-start', h.event(board), { id: note.id, x: 20, y: 14 });
@@ -252,8 +253,8 @@ test('小镇画板两边留白：桌面贴松手在留白里算落在画板最�
   };
   const left = await dropAt({ x: 200 + 64 - 30, y: 100 + 112 + 200 });
   assert.deepEqual([left.x, left.y], [0, 186], '左边留白里松手：落在画板最左');
-  const right = await dropAt({ x: 200 + 64 + 720 + 30, y: 100 + 112 + 200 });
-  assert.deepEqual([right.x + right.width, right.y], [720, 186], '右边留白里松手：落在画板最右，右沿不出画板');
+  const right = await dropAt({ x: 200 + 64 + boardWidth + 30, y: 100 + 112 + 200 });
+  assert.deepEqual([right.x + right.width, right.y], [boardWidth, 186], '右边留白里松手：落在画板最右，右沿不出画板');
 });
 
 test('桌面上的饮品一排按内容开窗口：可以比原来的纸宽，豆子多冒出一层时窗口往上挪', async t => {
@@ -791,6 +792,25 @@ test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；
   assert.match(themeCss, /\.carry-float/);
   assert.match(themeCss, /\.carry-stamp/);
   assert.match(themeCss, /#backToToday \.carry-badge/);
+});
+
+test('小镇旧默认尺寸在原屏幕中心位置展开一次，允许手动调回竖版', () => {
+  const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const left = { workArea: { x: -1920, y: 0, width: 1920, height: 1040 } };
+  const screen = { getPrimaryDisplay: () => primary, getAllDisplays: () => [primary, left] };
+  const saved = { x: -1424, y: 40, width: 848, height: 920 };
+  assert.deepEqual(fitBoardBounds(saved, screen),
+    { x: -1600, y: 120, width: 1200, height: 760, minWidth: 748, minHeight: 460 });
+  assert.deepEqual(fitBoardBounds({ ...saved, layoutVersion: 2 }, screen),
+    { ...saved, minWidth: 748, minHeight: 460 });
+});
+
+test('小镇首次打开和旧默认尺寸换宽版时都不超出小屏工作区', () => {
+  const screen = { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 24, width: 1024, height: 696 } }) };
+  const size = { width: 1024, height: 696, minWidth: 748, minHeight: 460 };
+  assert.deepEqual(fitBoardBounds(null, screen), size);
+  assert.deepEqual(fitBoardBounds({ x: 500, y: 30, width: 848, height: 920 }, screen),
+    { x: 0, y: 24, ...size });
 });
 
 test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉副屏安全回主屏；知识库仍按拖出落点', () => {
