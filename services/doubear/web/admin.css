@@ -44,6 +44,7 @@ body[data-looseleaf="admin"] {
 .tape-btn.ghost { --tape: #e3d8c4; }
 .tape-btn.small { padding: 3px 15px 3px 10px; font-size: 13.5px; }
 .tape-btn[hidden] { display: none; }
+#gatewayForm label[hidden] { display: none; }
 
 /* ---- 顶上一条 ---- */
 .masthead {

@@ -80,11 +80,24 @@ document.addEventListener('keydown', (e) => {
 
 /* ---------------- 设置 ---------------- */
 
+let personal = false;
+function showPersonalFields() {
+  const compatible = $('provider').value === 'compatible';
+  for (const key of ['baseUrl', 'apiKey', 'personalModel']) $(key).parentElement.hidden = !compatible;
+  $('testBtn').hidden = !compatible;
+  $('modelsBtn').hidden = !compatible;
+}
+
 function fill(s) {
   $('provider').value = s.gateway.provider || '';
   $('baseUrl').value = s.gateway.baseUrl || '';
   $('apiKey').value = '';
   $('apiKey').placeholder = s.gateway.hasKey ? `已保存 ${s.gateway.keyMasked}，留空表示不改` : '还没填';
+  if (personal) {
+    $('personalModel').value = s.gateway.provider === 'compatible' ? s.modules[0].calls[0].model.model : '';
+    showPersonalFields();
+    return;
+  }
   renderModules(s.modules);
   const calls = s.modules.flatMap((m) => m.calls.map((c) => ({ ...c, module: m.name })));
   const missing = calls.filter((c) => !c.configured);
@@ -498,6 +511,24 @@ async function enterPanel() {
 
 async function boot() {
   const { data } = await api('/api/admin/status');
+  if (data.solo) {
+    personal = true;
+    document.querySelector('.masthead h1').textContent = '手账熊 · 我的设置';
+    document.querySelector('#page-model h2').textContent = '我的 AI';
+    document.querySelector('.toc [data-page="model"]').textContent = '我的 AI';
+    document.querySelector('#page-model .hint').textContent = '不配也能记。每日整理和知识库共用一个模型。使用云端接口时，待整理的内容会发给你选的服务商。修改模型可留空密钥，换地址请重填。';
+    $('provider').options[0].textContent = '暂不使用（保存后移除当前密钥）';
+    $('provider').addEventListener('change', showPersonalFields);
+    $('gatewayForm').querySelector('button[type="submit"]').textContent = '保存设置';
+    show('panel');
+    $('logout').hidden = true;
+    for (const tab of document.querySelectorAll('.toc button')) {
+      if (!['model', 'backups', 'stats', 'background', 'errors', 'kb'].includes(tab.dataset.page)) tab.remove();
+    }
+    go('model', false);
+    await loadSettings();
+    return;
+  }
   if (!data.passwordSet) return show('setup');
   if (!data.authed) return show('login');
   await enterPanel();
@@ -535,14 +566,15 @@ $('logout').addEventListener('click', async () => {
 
 $('gatewayForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const r = await api('/api/admin/gateway', {
+  const r = await api(personal ? '/api/admin/personal-model' : '/api/admin/gateway', {
+    ...(personal ? { model: $('personalModel').value } : {}),
     provider: $('provider').value,
     baseUrl: $('baseUrl').value,
     apiKey: $('apiKey').value,
   });
   if (!r.ok) return msg($('gatewayMsg'), r.data.error ?? '没保存上', 'bad');
   fill(r.data);
-  msg($('gatewayMsg'), '网关保存了', 'good');
+  msg($('gatewayMsg'), personal ? '设置已保存，可以回手账了。' : '网关保存了', 'good');
 });
 
 async function probe(okText) {

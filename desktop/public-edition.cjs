@@ -1,0 +1,112 @@
+// 公开安装包使用独立的目录和进程。本机服务与桌面端只在本次运行期间互认。
+const path = require('node:path');
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+const { writeTextSync } = require('./atomic-file.cjs');
+
+function hostAddress(input) {
+  try {
+    const u = new URL(String(input).trim());
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password ||
+        u.pathname !== '/' || u.search || u.hash) return null;
+    return u.origin;
+  } catch { return null; }
+}
+
+function startSolo({ runtime, base, root, onLost }) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, DOUBEAR_ROOT: root, DOUBEAR_SOLO: '1', DOUBEAR_ADMIN_ACCESS: 'local' };
+    for (const k of ['NODE_OPTIONS', 'NODE_PATH', 'DOUBEAR_MODEL_SETTINGS_ROOT', 'DOUBEAR_SERVER_URL',
+      'DOUBEAR_CHECK_TOOLS', 'DOUBEAR_TICK_MS', 'DOUBEAR_AUTO_BACKUP', 'DOUBEAR_LETTER_DRAFTS', 'DOUBEAR_TIMEZONE']) delete env[k];
+    const child = spawn(runtime, [path.join(base, 'services', 'doubear', 'src', 'server.ts')], {
+      cwd: base, windowsHide: true, env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    let up = false, stopping = false;
+    const timeout = setTimeout(() => {
+      child.kill();
+      reject(new Error('本机手账启动超时'));
+    }, 20000);
+    child.once('error', (error) => { clearTimeout(timeout); reject(error); });
+    child.once('exit', () => {
+      clearTimeout(timeout);
+      if (!up) reject(new Error('本机手账没有打开'));
+      else if (!stopping) onLost?.();
+    });
+    child.once('message', (m) => {
+      if (m?.type !== 'ready' || !Number.isInteger(m.port) || m.port < 1 || m.port > 65535 ||
+          !/^[a-f0-9]{64}$/.test(m.ticket)) return;
+      clearTimeout(timeout);
+      up = true;
+      const url = 'http://127.0.0.1:' + m.port;
+      const headers = { 'X-DouBear-Local': m.ticket };
+      resolve({
+        url,
+        fetch(target, init = {}) {
+          if (new URL(target).origin !== url || child.exitCode !== null || stopping) throw new Error('本机手账连接已断开');
+          return fetch(target, { ...init, headers: { ...init.headers, ...headers }, redirect: 'error' });
+        },
+        openSettings({ BrowserWindow, session, onSave }) {
+          const partition = session.fromPartition('personal-settings', { cache: false });
+          partition.webRequest.onCompleted(details => {
+            if (details.url === url + '/api/admin/personal-model' && details.statusCode === 200) void onSave();
+          });
+          partition.webRequest.onBeforeSendHeaders((request, next) => {
+            if (new URL(request.url).origin !== url || child.exitCode !== null || stopping) return next({ cancel: true });
+            next({ requestHeaders: { ...request.requestHeaders, ...headers } });
+          });
+          const win = new BrowserWindow({
+            title: '手账熊 · 我的设置', width: 1060, height: 760, autoHideMenuBar: true,
+            backgroundColor: '#fbf8ef', webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
+          });
+          win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+          win.webContents.on('will-navigate', e => e.preventDefault());
+          void win.loadURL(url + '/admin#model');
+          return win;
+        },
+        async stop() {
+          stopping = true;
+          if (child.exitCode !== null || child.signalCode) return;
+          await new Promise(done => {
+            const timer = setTimeout(() => child.kill(), 4500);
+            child.once('exit', () => { clearTimeout(timer); done(); });
+            if (child.connected) child.disconnect();
+          });
+        },
+      });
+    });
+  });
+}
+
+// 仅允许本地地址输入页传回选择，连接测试不发送账号和会话。
+function selectHost({ BrowserWindow, ipcMain, directory, force = false }) {
+  const file = path.join(directory, 'host.txt');
+  let saved;
+  try { saved = hostAddress(fs.readFileSync(file, 'utf8')); } catch {}
+  if (saved && !force) return Promise.resolve(saved);
+  return new Promise(resolve => {
+    const win = new BrowserWindow({
+      title: '手账熊 · 连接自己的主机', width: 520, height: 462, resizable: false, autoHideMenuBar: true,
+      backgroundColor: '#fbf8ef', webPreferences: { preload: path.join(__dirname, 'connect-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', e => e.preventDefault());
+    const fromPage = e => !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
+    ipcMain.handle('connect:save', async (e, value) => {
+      if (!fromPage(e)) return;
+      const url = hostAddress(value);
+      if (!url) return '填入完整的主机地址，不带路径、账号或密码。';
+      try {
+        const reply = await fetch(url + '/api/auth/status', { signal: AbortSignal.timeout(6000), redirect: 'error' });
+        if (!reply.ok || typeof (await reply.json()).hasUsers !== 'boolean') throw new Error();
+      } catch { return '没连上这台主机。看看地址和端口，确认主机已经启动。'; }
+      if (!fromPage(e)) return;
+      try { writeTextSync(file, url + '\n'); } catch { return '没存下地址，检查一下文件夹权限。'; }
+      resolve(url);
+      win.close();
+    });
+    win.on('closed', () => { ipcMain.removeHandler('connect:save'); resolve(null); });
+    void win.loadFile(path.join(__dirname, 'connect.html'), { query: { host: saved || 'http://127.0.0.1:16831' } });
+  });
+}
+
+module.exports = { hostAddress, startSolo, selectHost };

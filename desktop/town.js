@@ -378,6 +378,14 @@ async function openDailyReview(run = false) {
   content.replaceChildren();
   if (review?.status !== 'ready') {
     const status = !review ? 'offline' : review.status === 'running' ? 'queued' : REVIEW_WORDS[review.status] ? review.status : 'pending';
+    if (state.solo && !state.aiReady && !['offline', 'empty'].includes(status)) {
+      write('p', '纸条已经收好了。想让熊帮忙整理，先选一个模型吧。').className = 'review-wait';
+      const button = write('button', '配置 AI');
+      button.type = 'button';
+      button.className = 'review-ask';
+      button.onclick = () => { dialog.close(); api.exit(); };
+      return;
+    }
     write('p', words(status)).className = 'review-wait';
     const ask = REVIEW_ASK[status];
     if (ask && !(status === 'pending' && run)) {
@@ -1545,9 +1553,11 @@ function render(next) {
     const login = document.getElementById('exit');
     login.hidden = !next.needsLogin && !next.accountName;
     const signedIn = next.accountName && !next.needsLogin;
-    login.querySelector('.bar-text').textContent = signedIn ? '退出登录' : '登录';
-    login.setAttribute('aria-label', signedIn ? '退出登录' : '登录');
-    login.title = signedIn ? `当前账号：${next.accountName}` : '登录手账熊';
+    login.classList.toggle('personal-ai', !!next.solo);
+    const loginLabel = next.solo ? (next.aiReady ? '我的 AI' : '配置 AI') : signedIn ? '退出登录' : '登录';
+    login.querySelector('.bar-text').textContent = loginLabel;
+    login.setAttribute('aria-label', loginLabel);
+    login.title = next.solo ? (next.aiReady ? '修改 AI 设置和查看备份' : '配置 AI，也可以先随手记') : signedIn ? `当前账号：${next.accountName}` : '登录手账熊';
     const review = document.getElementById('openDailyReview');
     review.hidden = true;
     syncKit(next);

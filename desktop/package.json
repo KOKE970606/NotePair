@@ -25,6 +25,10 @@
     "files": [
       "LICENSING.md",
       "main.cjs",
+      "public-edition.cjs",
+      "connect-preload.cjs",
+      "connect.html",
+      "connect.js",
       "preload.cjs",
       "workspace-preload.cjs",
       "workspace-window.cjs",

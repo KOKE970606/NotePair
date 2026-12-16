@@ -199,12 +199,13 @@ function recordFromServer(note, ownerId) {
 function createNotesDesktop({
   root,
   serverUrl,
+  storeKey = serverUrl,
   fetchImpl,
   nativeImage,
   now = () => new Date(),
   timezone = DEFAULT_ZONE,
 }) {
-  const local = new LocalNoteStore(root, serverUrl);
+  const local = new LocalNoteStore(root, storeKey);
   /** 知识库：主机说已经寄到的星的编号（看过的日子攒起来）。 */
   const kbSent = new Set();
   // 本机记一笔：每个账号的喝水一排上次摆在哪。撕掉今天那一排就忘掉，第二天不再摆回。
@@ -285,7 +286,7 @@ function createNotesDesktop({
   const assetOpIds = new Map();
   const assetTimers = new Map();
   const assetFlights = new Map();
-  const photoCache = new PhotoCache({ root, host: hostKeyOf(serverUrl), nativeImage });
+  const photoCache = new PhotoCache({ root, host: hostKeyOf(storeKey), nativeImage });
   const photoKey = (owner, assetId) => `${owner}:${assetId}`;
   const purging = new Set();
   const purged = new Map();

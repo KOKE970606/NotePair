@@ -1,0 +1,167 @@
+// 与个人签名发布隔离。没有可以绕过试用确认的发布参数。
+import fs from 'node:fs';
+import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { build, builds, check, filesUnder, git, readJson, repo, sha, slug, snapshot, validatedTag, versionPattern } from './public-release/build.mjs';
+import { verify } from './public-release/verify.mjs';
+import { checkOrigin, newer, publish } from './public-release/github.mjs';
+
+const movie = 'DouBear-01-Day-Share.mp4';
+const movieHash = '8b2e9141d5717e50bafa5820238ca3437ba1e60e0078e3212b98ffb9839dc94a';
+const lastFile = path.join(builds, 'last-public.json');
+const sums = 'SHA256SUMS.txt';
+const downloads = ['DouBear-Solo-win-x64.exe', 'DouBear-Client-win-x64.exe', 'DouBear-Host-win-x64.zip'];
+const clean = () => !git('status', '--porcelain', '--untracked-files=normal');
+const stable = version => {
+  check(clean() && git('branch', '--show-current') === 'main', '公开发布需要干净的 main。请先处理当前改动。');
+  checkOrigin();
+  return validatedTag(version);
+};
+
+export function options(args, interactive, dirty, current) {
+  check(versionPattern.test(current), '请先检查 desktop/version.json。');
+  const [flag, version] = args;
+  check(!args.length || (flag === '--preview' && args.length <= 2 && (!version || versionPattern.test(version))),
+    '双击批处理选择稳定版，或使用 --preview [x.y.z] 只做本地演练。');
+  const preview = !!flag || dirty || !interactive;
+  const next = current.replace(/\d+$/, n => String(Number(n) + 1));
+  return { preview, version: version || (dirty ? next : current) };
+}
+
+function description(tag) {
+  const base = 'https://github.com/' + slug + '/releases/download/' + tag + '/';
+  return [
+    '## 手账熊 DouBear · ' + tag, '', '你随手记，我慢慢理。', '',
+    '**Windows x64**', '',
+    '- [单机版安装包](' + base + downloads[0] + ')。安装后就能写，AI 在小镇里按需配置。',
+    '- 自部署请下载[主机 ZIP](' + base + downloads[2] + ') 和[客户端](' + base + downloads[1] + ')。',
+    '- [看短片](' + base + movie + ') · [核对 SHA-256](' + base + sums + ')。Windows 安装包未签名。', '',
+    '升级单机版时请先退出小熊，备份 %LOCALAPPDATA%\\DouBearSolo，再用新版单机安装包覆盖原安装目录。无需卸载。两种版本的数据独立，切换类型不会自动迁移手账。', '',
+    '代码采用 Apache-2.0，柒豆熊形象与原创美术另有使用约定，见仓库 ARTWORK.md。',
+  ].join('\n');
+}
+
+function assetsAt(dir, film) {
+  const folder = path.join(dir, 'assets');
+  const names = [...downloads, ...(film ? [movie] : []), sums];
+  const files = filesUnder(folder);
+  check(files.length === names.length, '公开目录中含有清单外的文件或缺少文件。');
+  return names.map(name => {
+    const file = path.join(folder, name);
+    check(files.includes(file), '缺少 ' + name);
+    const type = name === movie ? 'video/mp4' : name === sums ? 'text/plain' :
+      name.endsWith('.zip') ? 'application/zip' : 'application/octet-stream';
+    return { file, name, type, size: fs.statSync(file).size, digest: sha(file) };
+  });
+}
+
+const checksums = items => items.map(a => a.digest + '  ' + a.name + '\n').join('');
+const sampleFiles = dir => filesUnder(dir).sort().map(f => sha(f) + '  ' + path.relative(dir, f)).join('\n');
+function sampleFor(record) {
+  check(versionPattern.test(record.version) && /^v\d+\.\d+\.\d+-[a-zA-Z0-9]{6}$/.test(record.folder), '发行记录不正确。');
+  const sample = path.join(builds, record.folder, 'sample');
+  check(readJson(path.join(sample, 'sample.json')).version === record.version && sampleFiles(sample) === record.sample,
+    '上次验证用的虚构手账已改变，请恢复原样本。');
+  return sample;
+}
+
+async function prepare(version, commit, previous) {
+  const tag = 'v' + version;
+  const marker = path.join(builds, tag + '.json');
+  const prior = previous && sampleFor(previous);
+  if (commit && fs.existsSync(marker)) {
+    const cached = readJson(marker);
+    check(cached.version === version && cached.commit === commit && cached.previous === previous?.version,
+      '同版本已有其他构建，不能覆盖。请先检查 ' + marker);
+    sampleFor(cached);
+    console.log('复用上次已检验的安装包，确保发布的文件与试用的一致。');
+    return cached;
+  }
+  const film = path.join(builds, movie);
+  const withFilm = fs.existsSync(film);
+  check(!commit || withFilm, '缺少已确认的宣传片，请放回 ' + film);
+  if (withFilm) check(sha(film) === movieHash, '宣传片与已确认的文件不一致。');
+  const dir = fs.mkdtempSync(path.join(builds, (commit ? tag : 'preview-' + version) + '-'));
+  console.log('本次输出 ' + dir);
+  const folder = path.join(dir, 'assets');
+  fs.mkdirSync(folder);
+  // 只有本次临时生成的编译副本及解包目录会随构建结束回收。
+  const temp = fs.mkdtempDisposableSync(path.join(builds, 'work-'));
+  try {
+    const src = snapshot(temp.path, commit);
+    const out = build(temp.path, src, version);
+    const trial = path.join(builds, 'trial-base');
+    const before = prior || (!commit && fs.existsSync(path.join(trial, 'sample.json')) ? trial : undefined);
+    if (!before) console.log('还没有上次发行的验证样本，本次检验同版重开。');
+    await verify(temp.path, src, out, version, before);
+    fs.cpSync(path.join(temp.path, 'sample'), path.join(dir, 'sample'), { recursive: true });
+    for (const name of downloads) {
+      fs.copyFileSync(path.join(out, name.replace('-win-', '-' + version + '-win-')), path.join(folder, name));
+    }
+  } finally {
+    for (const log of ['desktop.log', 'service.log', 'release.log']) {
+      const file = path.join(temp.path, log);
+      if (fs.existsSync(file)) fs.copyFileSync(file, path.join(dir, log));
+    }
+    temp.remove();
+  }
+  if (withFilm) fs.copyFileSync(film, path.join(folder, movie));
+  const names = [...downloads, ...(withFilm ? [movie] : [])];
+  const items = names.map(name => ({ name, digest: sha(path.join(folder, name)) }));
+  fs.writeFileSync(path.join(folder, sums), checksums(items));
+  fs.writeFileSync(path.join(dir, 'release.md'), description(tag) + '\n');
+  const record = { version, commit, folder: path.basename(dir), previous: previous?.version,
+    sample: sampleFiles(path.join(dir, 'sample')), checksums: checksums(assetsAt(dir, withFilm)) };
+  if (commit) fs.writeFileSync(marker, JSON.stringify(record, null, 2), { flag: 'wx' });
+  return record;
+}
+
+export function confirmed(input, version) {
+  return versionPattern.test(version) && input.trim() === '发布 v' + version;
+}
+
+async function main() {
+  const interactive = !!(process.stdin.isTTY && process.stdout.isTTY);
+  const choice = options(process.argv.slice(2), interactive, !clean(), readJson(path.join(repo, 'desktop/version.json')).version);
+  const rl = choice.preview ? null : createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    console.log('手账熊 · 公开版发布。沿用个人版版本号，不启动或切换正式主机。');
+    let { version } = choice;
+    if (choice.preview) console.log('本次仅在本机试做。指定了试做、存在未提交修改或没有交互窗口时，禁止上传。');
+    else {
+      const text = await rl.question('选择已打过标签的稳定版本（回车选 v' + version + '） ');
+      version = text.trim().replace(/^v/, '') || version;
+    }
+    const commit = choice.preview ? null : stable(version);
+    if (commit) console.log('本机标签 v' + version + '，提交 ' + commit);
+    fs.mkdirSync(builds, { recursive: true });
+    const previous = fs.existsSync(lastFile) ? readJson(lastFile) : undefined;
+    if (commit && previous) check(newer(version, previous.version), '版本号应高于上次公开发行的 v' + previous.version + '。');
+    const record = await prepare(version, commit, previous);
+    const dir = path.join(builds, record.folder);
+    console.log('安装包、主机包与校验值见 ' + path.join(dir, 'assets') + '\n发布说明见 ' + path.join(dir, 'release.md'));
+    if (!commit) return console.log('本地演练完成。未提交、推送、创建标签或发布。');
+    const tag = 'v' + version;
+    console.log('确认后将按需快进 ' + slug + ' 的 main 到所选提交，公开该提交和之前的历史。');
+    console.log('为 ' + tag + ' 发布单机版、客户端、主机包、短片、校验值，并将它设为最新版。');
+    console.log('现在可先退出试用，重开时选同版本会沿用这批文件。');
+    const answer = await rl.question('试用通过并同意公开，请输入「发布 ' + tag + '」。直接回车退出。 ');
+    if (!confirmed(answer, version)) return console.log('已保留本地候选包，没有对外发布。');
+    check(stable(version) === commit, '标签发生变化，停止发布。');
+    sampleFor(record);
+    const assets = assetsAt(dir, true);
+    check(checksums(assets) === record.checksums && assets.find(a => a.name === movie).digest === movieHash, '试用后文件发生变化，停止发布。');
+    const body = description(tag);
+    check(fs.readFileSync(path.join(dir, 'release.md'), 'utf8') === body + '\n', '发布说明已被改动，停止发布。');
+    const url = await publish({ tag, commit, assets, body, previous: previous?.version });
+    console.log('已发布 ' + url);
+    const tmp = path.join(dir, 'last-public.json');
+    fs.writeFileSync(tmp, JSON.stringify(record, null, 2));
+    fs.renameSync(tmp, lastFile);
+  } finally { rl?.close(); }
+}
+
+if (import.meta.main) main().catch(err => {
+  console.error('流程停止。' + err.message);
+  process.exitCode = 1;
+});

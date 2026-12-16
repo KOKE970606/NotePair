@@ -121,6 +121,30 @@ async function writeSettings(root: string, s: Settings): Promise<void> {
   await writeTextAtomic(settingsPath(root), `${JSON.stringify(s, null, 2)}\n`);
 }
 
+/** 单机版一个表单管三处整理，整份验证通过后只写一次。 */
+export async function savePersonalModel(root: string, input: Record<string, unknown>) {
+  const s = loadSettings(root);
+  const baseUrl = String(input.baseUrl ?? '').trim().replace(/\/+$/, '');
+  const provider = input.provider;
+  let model = String(input.model ?? '').trim();
+  if (provider === 'compatible') {
+    let url: URL;
+    try { url = new URL(baseUrl); } catch { throw new Error('填入模型接口的完整地址'); }
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw new Error('接口地址只填网址，密钥单独填在下面');
+    }
+    const apiKey = String(input.apiKey ?? '').trim() || (baseUrl === s.gateway.baseUrl ? s.gateway.apiKey : '');
+    if (!apiKey) throw new Error('为这个接口填入密钥');
+    if (!model) throw new Error('再填一下模型名称');
+    s.gateway = { provider, baseUrl, apiKey };
+  } else if (provider === 'mock' || provider === '') {
+    s.gateway = { provider, baseUrl: '', apiKey: '' };
+    model = provider ? 'mock' : '';
+  } else throw new Error('选一下整理方式');
+  for (const id of CALL_IDS) s.businesses[id].model = model;
+  await writeSettings(root, s);
+}
+
 export async function saveGateway(
   root: string,
   patch: { provider?: Provider; baseUrl?: string; apiKey?: string },

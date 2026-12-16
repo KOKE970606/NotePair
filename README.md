@@ -1,63 +1,72 @@
-# DouBear（手账熊）
+<p align="center">
+  <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4"><img alt="手账熊 DouBear · 你随手记，我慢慢理。" src="docs/showcase/doubear.jpg" width="100%"></a>
+</p>
 
-**你随手记，我慢慢理。**
+<p align="center">
+  <strong>一只住在 Windows 桌面上的小熊。</strong><br>
+  从它的口袋抽张纸，写半句话，贴一张照片。剩下的，晚点再理。
+</p>
 
-手账熊 DouBear · 柒豆熊　|　[代码 Apache-2.0](LICENSE)　|　[美术仅限非商业使用](ARTWORK.md)　|　[第三方声明](THIRD_PARTY_NOTICES.md)
+<p align="center">
+  <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Solo-win-x64.exe"><strong>下载单机版</strong></a>　·　
+  <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4">看短片 · 2 分 21 秒</a>　·　
+  <a href="#自己搭主机">自己搭主机</a>　·　
+  <a href="https://github.com/BearDouDou/doubear/releases/latest">全部下载</a>
+</p>
 
-PC 桌面宠物 + 桌面窗口的个人记录工具：随手写便利贴，AI 在后台默默整理成个人数据集，不催促、不评价。归属个人 IP 柒豆熊；英文 DouBear，中文手账熊（2026-11-26 由「豆豆熊 / 豆豆小镇」改名；程序文件名、数据目录仍叫 DouBear，不动）。
+## 今天，只改一个小地方。
 
-- 桌面端：Electron（`desktop/`）。桌宠、小镇窗口（画板、文具、月历本、整理卡）、桌面贴。
-- 主机：Node（`services/doubear/`），零依赖，直跑 TypeScript。便利贴、相纸、每日整理、知识库、来信、登录与管理页。
-- 程序地图：`docs/架构图-0.3.0.html`（浏览器打开），查表版 `docs/程序架构-0.3.0-2026-11-24.md`。
-- 开工前先读 `CLAUDE.md` 列的几份文档：美术与交互原则、产品内核、交接与进度、最新一份手感切片、闪点库。
+早上九点，我给自己写了张便利贴，只有四个字，**收拾桌面**。
 
-## 每日整理
+桌上全是画了一半的图标。我想，要是能把它们放进一只透明的盒子，还能看见里面装了什么呢？
 
-- 只在跨日时后台自动整理昨天；平时拉出整理卡只读已有的整理，「帮我理一理」「再理一次」由人自己点。
-- 整理是纪要式：按主题分点、每条很短、同一信息只出现一次；结果存在 `note_daily_reviews` / `note_review_previews`，提示词在 `services/doubear/prompts/note-review.md`。
-- 第二天的起始贴在没被动过时写入「昨天留下的」：昨天还要做的和想记住的。
-- 换库前的旧日记（`days` / `images` 表）留在库文件里不动，代码已不再读写。
+<p align="center">
+  <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4"><img width="32%" alt="从柒豆熊的口袋拉出便利贴，写下收拾桌面" src="docs/showcase/pocket.jpg"> <img width="32%" alt="在纸上画一只玻璃收纳盒" src="docs/showcase/sketch.jpg"> <img width="32%" alt="在照片墙回看每一版草图" src="docs/showcase/wall.jpg"></a>
+</p>
 
-## 桌面程序与局域网（2026-10-20）
+下班前，桌面上多了一只玻璃收纳盒。手账里，留下了它从草图变成真的那一天。
 
-- 一键启动：双击根目录 `start.bat`。缺 Node.js 会用 winget 安装；端口被手账熊自己占用时会提示输入 Y 结束旧服务再启动，别的进程只打印 PID、不碰；黑窗打印本机地址、管理页和每一条非 127.0.0.1 的 IPv4。
-- 停止服务：双击根目录 `stop.bat`，只会结束确认是手账熊的 node 服务，别的进程不动。
-- 别的电脑打不开时：右键管理员运行 `scripts\firewall.ps1`，只放行这一个 TCP 端口。
-- 桌面程序在 `desktop/`：Electron 38，启动先是桌宠；双击桌宠显示/隐藏小镇窗口；关窗只隐藏，托盘退出才结束程序；主机服务不受影响。
-- 安装包只装桌面程序，不含服务、日记库、模型密钥和管理密码。服务器地址在打包时写进程序。
-- 装完当前用户桌面和开始菜单都有「手账熊」快捷方式；设置里的「已安装的应用」能卸载。卸载只删程序和快捷方式，登录缓存和桌宠位置留在 `%APPDATA%\doubear-desktop`。
-- 桌面更新：程序启动、打开工作区、断线恢复和每 10 分钟向主机查 `desktop-updates/latest.json`；先验 `latest.json.sig`，再要求安装包的签名证书就是打包时钉进程序的那张，才下载安装。装完由安装助手启动安装目录里的手账熊，程序自己回来。桌宠不弹更新。0.1.11 及更早没有钉证书，要先手动装一次 0.1.13；换证书后也要再手动装一次。
-- 打包前检查环境：`scripts\check-build-env.ps1`；第一次打包会问服务器根地址和签名证书，写在 `desktop\local.json` 与 `desktop\.local\`（都被 Git 忽略）。
-- 本地验收包用 `pwsh -File scripts/build-desktop.ps1 -Version 0.1.24 -Acceptance` 构建。安装到独立目录后，从仓库运行 `node scripts/verify-town.mjs --installed "安装目录\DouBear.exe" --experience`，自动打开小镇并登入临时账号。验收服务跟随桌宠退出关闭。
-- **开发和正式分开**：仓库文件夹只用来开发；正式主机从旁边的 `<仓库名>-release` 文件夹跑（第一次发布时自动建好），里面只放某次发布的提交。开发中的改动不会漏进正在用的主机。
-- **检核**：双击根目录 `检核.bat`。复制一份正在用的数据（`%LOCALAPPDATA%\DouBear-check`），用开发中的代码在 16820 端口起检核主机，打开检核版手账熊（小镇右下角有红字「检核版」）。写的东西只进副本；退出手账熊，检核主机跟着停。第一次要登录一次。
-- **发布**：双击 `build_doubear_desk.bat`（小版本号自动加一，也可传版本号：`build_doubear_desk.bat 0.4.0`）或 `release_doubear_desk.bat`（问版本号，大写 Y 才开始）。两者都走 `scripts\publish.ps1`：
-  1. 还有没提交的改动就停；
-  2. 跑服务端、桌面端测试；
-  3. 打安装包，先放在暂存处；
-  4. 提交「发布 x.y.z」并打记号 `vx.y.z`（不推送）；
-  5. 停旧主机，正式文件夹切到这个版本，起新主机，确认 `/api/version` 就是这个版本；起不来自动换回上一版；
-  6. 主机确认后才把安装包放进 `desktop-updates`，客户端自己更新。
-- **备份**：主机每天自动备一份（每日留 14、每月留 12），发布第一步再备一份（留 10），想备就双击 `备份.bat`（留 10）。还原见 `docs/备份与还原.md`。
-- **管理页**：只许本机和局域网打开，别的地址回 404；设 `DOUBEAR_ADMIN_ACCESS=local` 只许本机。
-- `start.bat` 在仓库里双击也会转去正式文件夹启动；主机意外停了，黑窗口会留着显示原因。`stop.bat` 停主机时会让那个黑窗口安静关掉。
-- 版本：记在 `desktop\version.json`，随「发布」提交；主机的 `/api/version` 报的就是它。
+[▶ 一个独立开发者的手账 · 下载完整短片](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4)　｜　用手账熊，记录手账熊的诞生。
 
-## 桌宠
+## 先抽一张纸
 
-- 右键：大小在 75% → 50% → 100% 之间循环，以右下角为锚，档位和位置一起记；关闭会退掉桌宠和小镇，主机服务继续。
+- **想到就写。** 单击小熊，从口袋拉出一张贴。贴在桌面上，写完点纸上的小熊头，收回今天。
+- **照片上也能写。** 双击小熊打开手账小镇，粘贴照片，在相纸上写批注。翻开照片墙，能找到一张草图的前前后后。
+- **昨天的事，带回今天。** 从月历翻到那一天，把还想接着做的事拖出来。今天多一张新贴，原来那张还在昨天。
+- **留给以后的自己。** 在一句话上标星，让熊搬进知识库。配好模型后，跨日时小熊会整理昨天的纸条。想先看看，随时点「整理到现在」。
 
-## 目录
+## 在自己的电脑上用
 
-- desktop/     桌面程序
-- services/    主机服务（`services/doubear`）
-- assets/      共用的纸张主题、字体、相纸素材
-- scripts/     启动、检核、发布、回归脚本
-- docs/        产品、设计原则、交接与进度；`docs/_archive/` 只供查考
+**Windows x64**　[单机版安装包](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Solo-win-x64.exe)　·　[SHA-256 校验值](https://github.com/BearDouDou/doubear/releases/latest/download/SHA256SUMS.txt)
 
-## 开源和个人版本
+安装后打开「手账熊 · 单机版」，就能开始记。无需注册、另装 Node.js 或部署主机。断网也能写，手账、照片、备份和设置保存在这台电脑的 `%LOCALAPPDATA%\DouBearSolo`。
 
-欢迎做一只只属于你的熊。你可以长期维护自己的分支，按需要跟进主线，无需把改动合回来。想分享改动时，可以看看[贡献说明](CONTRIBUTING.md)。
+想让熊帮你整理，就点小镇右上角的 **「配置 AI」**。选择兼容接口，填入地址、密钥和模型名称，保存一次，每日整理和知识库共用。以后点 **「我的 AI」** 修改或关闭。也可以先选「模拟」体验原稿摘句。
+
+> 使用云端模型时，需要整理的内容会发送给你选择的服务商。希望内容一直留在电脑上，可以不配置 AI，或连接自己运行的本地模型。请妥善保管数据目录，里面有模型配置和个人记录。
+
+## 自己搭主机
+
+想从多台电脑打开同一份手账时，选择自部署版。主机和桌面端也可以放在同一台电脑上。
+
+1. 下载 [主机 ZIP](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Host-win-x64.zip)，完整解压，双击 `Start.bat`，让窗口保持打开。
+2. 在主机上打开 [管理页](http://127.0.0.1:16831/admin)，设置管理密码。由主机管理员在「模型」里配置整理服务。
+3. 安装 [自部署客户端](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Client-win-x64.exe)，打开后填自己的主机地址。同机用默认值，首次点「注册」创建手账账号。
+
+跨电脑使用时，在可信局域网里改用 `Start-LAN.bat`。管理页仍只允许主机本机访问。HTTP 未加密，主机开放注册，请勿直接暴露到公网。[查看部署说明](scripts/public-host/使用说明.md)
+
+两个版本的数据分开保存。升级时先备份，退出小熊，下载同一版本类型的新安装包覆盖安装即可。自部署的主机也要更换对应的主机包。桌面收纳盒会操作真实文件，删除前请看清选中了什么。
+
+## 做一只只属于你的熊
+
+你可以保留自己的长期分支。换一枚图标，把常用的小习惯放进抽屉，或者带着自己的想法来聊聊。
+
+[从源码运行和打包](docs/开发与打包.md)　·　[贡献说明](CONTRIBUTING.md)　·　[反馈问题](https://github.com/BearDouDou/doubear/issues)　·　[作者 @BearDouDou](https://github.com/BearDouDou)
+
+**手账熊 DouBear · 柒豆熊**　代码采用 [Apache-2.0](LICENSE)，保留适用的 [来源声明](NOTICE)。柒豆熊、品牌标识和原创美术[仅授权非商业使用](ARTWORK.md)，商用须另获书面许可。[第三方声明](THIRD_PARTY_NOTICES.md)
+
+<details>
+<summary>使用、改版和转载时，哪些地方要保留署名？</summary>
 
 | 使用场景 | 怎么做 |
 | --- | --- |
@@ -78,3 +87,5 @@ PC 桌面宠物 + 桌面窗口的个人记录工具：随手写便利贴，AI �
 含原画的非商业个人版可以使用下面的署名，并另列实际改动。
 
 > 基于「手账熊 DouBear · 柒豆熊」开发的非官方个人版。美术与角色来自原项目，仅限非商业使用。
+
+</details>

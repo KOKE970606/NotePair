@@ -123,7 +123,8 @@ test('新版下好了：点开包裹马上装；离开一会儿自己装（11-27
   const install = UPDATER.match(/async function install\(\) \{[\s\S]*?\n  \}\n/)[0];
   assert.match(install, /await askReady\(\)[\s\S]*launchInstaller\(ready\.file, true\)[\s\S]*quitForUpdate\(\)/, '点开后先保存好、小窗摆出来，再退出');
   assert.match(UPDATER, /async function installOnQuit\(\) \{[\s\S]{0,200}launchInstaller\(ready\.file, false\)/, '退出时装，装完不重新打开');
-  assert.match(MAIN, /notesDesktop\.shutdown\(\)\)\.ok\) return false;[\s\S]{0,200}await updater\?\.installOnQuit\(\);[\s\S]{0,40}quitSettled = true/, '都保存完了才顺手装');
+  const shutdown = MAIN.slice(MAIN.indexOf('async function shutdownAll()'), MAIN.indexOf("app.on('before-quit'"));
+  assert.match(shutdown, /notesDesktop\.shutdown\(\)\)\.ok\) return false;[\s\S]*await updater\?\.installOnQuit\(\);[\s\S]*await personal\?\.stop\(\);[\s\S]*quitSettled = true/, '确认本机稿保存完毕，才可安装更新、关闭单机服务和退出');
   // 只有桌宠和小镇画板能点开安装。
   assert.match(MAIN, /'pet:update-install', event => \(fromPet\(event\)/);
   assert.match(MAIN, /'town:update-install', event => \(fromBoard\(event\)/);

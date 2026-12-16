@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -35,22 +36,26 @@ const REPO = resolve(HERE, '..', '..', '..');
 const WEB = resolve(HERE, '..', 'web');
 const ASSETS = resolve(REPO, 'assets');
 
-const cfg = loadConfig(process.env.DOUBEAR_ROOT);
+// 单机版只能由桌面程序经专用进程通道拉起。口令仅在内存中，端口交给系统分配。
+const solo = process.env.DOUBEAR_SOLO === '1';
+if (solo && (!process.send || !process.env.DOUBEAR_ROOT)) throw new Error('单机版要从手账熊打开');
+const ticket = solo ? randomBytes(32).toString('hex') : '';
+const cfg = solo ? { paths: { root: process.env.DOUBEAR_ROOT! } } : loadConfig(process.env.DOUBEAR_ROOT);
 const root = cfg.paths.root || defaultRoot();
-const port = Number(process.env.DOUBEAR_WEB_PORT ?? 6820);
+const port = solo ? 0 : Number(process.env.DOUBEAR_WEB_PORT ?? 6820);
 const UPDATES = resolve(root, 'desktop-updates');
 // 桌面程序要在局域网里用：默认监听所有网卡，记录接口仍要登录
-const host = process.env.DOUBEAR_HOST || '0.0.0.0';
+const host = solo ? '127.0.0.1' : process.env.DOUBEAR_HOST || '0.0.0.0';
 
 const log = new EventLog(root);
 const db = new DouBearStore(root);
-const model = createModelRuntime({ root, settingsRoot: process.env.DOUBEAR_MODEL_SETTINGS_ROOT || undefined });
+const model = createModelRuntime({ root, settingsRoot: solo ? root : process.env.DOUBEAR_MODEL_SETTINGS_ROOT || undefined });
 const timezone = process.env.DOUBEAR_TIMEZONE || 'Asia/Singapore';
 // 来信：所有用户共用一组。检核主机（scripts/check.ps1）设 DOUBEAR_LETTER_DRAFTS=1，读接口才带上草稿；正式主机永远只给已寄出的。
 const letters = new LetterStore(db.db, { timezone });
 const letterDrafts = process.env.DOUBEAR_LETTER_DRAFTS === '1';
 // 管理页只许本机和局域网打开（DOUBEAR_ADMIN_ACCESS=local 时只许本机）。别的地址当它不存在，回 404。
-const adminScope = adminAccess(process.env.DOUBEAR_ADMIN_ACCESS);
+const adminScope = adminAccess(solo ? 'local' : process.env.DOUBEAR_ADMIN_ACCESS);
 const startedAt = Date.now();
 // 每日自动备份：今天还没备过就备一份到 <数据根>\backups\（见 backup.ts）。DOUBEAR_AUTO_BACKUP=0 关掉（测试里用）。
 const autoBackup = process.env.DOUBEAR_AUTO_BACKUP === '0' ? null : new AutoBackup(root, (message) => {
@@ -63,6 +68,7 @@ function logError(what: string, error: unknown, extra: Record<string, string> = 
 }
 // 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页多两个检核按钮。知识库一页寄一次；后台一页整理和寄送各跑一次。
 const admin = createAdmin({
+  solo,
   root, letters, kb: () => kb, noteReview: () => noteReview, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1',
   db: db.db, version: HOST_VERSION, startedAt, timezone, access: adminScope, autoBackup, log,
 });
@@ -133,14 +139,32 @@ async function readBody(req: any, maxBytes?: number): Promise<any> {
   return raw ? JSON.parse(raw) : {};
 }
 
+async function personalUser(): Promise<SessionUser> {
+  const name = '我的手账';
+  const found = db.getUserByName(name);
+  if (found) return { id: found.id, name };
+  if (db.countUsers()) throw new Error('单机目录里已有其他账号，请检查目录');
+  // 沿用现有用户表和记录归属，不设可用于网页登录的固定密码。
+  return (await register(db, name, randomBytes(32).toString('hex'))).user;
+}
+const owner = solo ? await personalUser() : null;
 function currentUser(req: any): SessionUser | null {
+  if (owner) return owner;
   return sessionUser(db, req.headers?.cookie);
 }
 
 const server = createServer(async (req, res) => {
+  if (solo && (req.headers['x-doubear-local'] !== ticket ||
+      req.headers.host !== '127.0.0.1:' + req.socket.localPort)) {
+    return json(res, 404, { error: 'not found' });
+  }
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const p = url.pathname;
   try {
+    if (solo && ((p.startsWith('/api/auth/') && p !== '/api/auth/status') ||
+        /^\/api\/admin\/(setup|login|logout|password)$/.test(p))) {
+      return json(res, 404, { error: 'not found' });
+    }
     const adminPath = p === '/admin' || p === '/admin/' || p.startsWith('/api/admin/') || p === '/web/admin.html';
     if (adminPath && !adminAllowed(req.socket.remoteAddress, adminScope)) return json(res, 404, { error: 'not found' });
     // 首页只是登录页：桌面程序没登录时打开它，登录好就回到小镇。
@@ -252,8 +276,17 @@ const server = createServer(async (req, res) => {
 /** 每日整理的后台补算：跨日时整理昨天。 */
 const TICK_MS = Number(process.env.DOUBEAR_TICK_MS ?? 15_000);
 
+if (solo) {
+  process.once('disconnect', () => {
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}
 server.listen(port, host, () => {
-  console.log(JSON.stringify({ listening: `http://${host}:${port}`, db: db.file, root, tickMs: TICK_MS }));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('未能取得主机端口');
+  if (solo) process.send!({ type: 'ready', port: address.port, ticket });
+  else console.log(JSON.stringify({ listening: `http://${host}:${address.port}`, db: db.file, root, tickMs: TICK_MS }));
   function review() {
     void noteReview.tick(notes.today).catch(error => { console.error('便利贴每日整理待重试', (error as Error).message); logError('note-review', error); });
     void kb.tick(notes.today).catch(error => { console.error('知识库寄送待重试', (error as Error).message); logError('kb', error); });

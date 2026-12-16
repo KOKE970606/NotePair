@@ -184,6 +184,7 @@ async function startElectron() {
   const [port, inspector] = await Promise.all([freePort(), freePort()]);
   const child = launch(require('../desktop/node_modules/electron'), [
     fixture, '--town-test', `--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspector}`,
+    ...(!experience ? ['--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] : []),
   ], { env: { ...process.env, DOUBEAR_SERVER_URL: base, DOUBEAR_TEST_USER_DATA: profile } });
   const [pet, main] = await Promise.all([
     target(port, '桌宠', ({ url }) => /\/pet\.html(?:\?|$)/.test(url)),
@@ -632,10 +633,12 @@ async function verifyLetters(board) {
   await shot(board, 'letters-1-stack.png');
   await board.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))");
   await waitFor('方向键往后翻一封', () => board.eval("document.querySelectorAll('#letterPile .letter-card')[1].tabIndex === 0"));
-  await sleep(700);
+  // 后台、低帧率时固定等待 700 毫秒并不能保证翻信已结束。
+  const settled = () => board.eval("Promise.all(document.querySelectorAll('#letterPile .letter-card').values().toArray().flatMap(c => c.getAnimations()).map(a => a.finished.catch(() => {}))).then(() => true)");
+  await settled();
   await board.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))");
   await waitFor('再翻回来', () => board.eval("document.querySelectorAll('#letterPile .letter-card')[0].tabIndex === 0"));
-  await sleep(700);
+  await settled();
 
   for (const [index, title] of [[0, '熊开始写信了'], [1, '熊来了']]) {
     await board.eval(`(() => {
@@ -683,7 +686,9 @@ async function verifyTown(app, board) {
     return (await noteState(board))?.editable
       && (await targets(app.port)).every(entry => !entry.url.startsWith(base));
   });
-  await waitFor('顶部只有日期栏，没有小镇图和放大镜', () => board.eval(`!document.querySelector('#townScene img') && !document.getElementById('openMemory')
+  // 抽屉里的知识库和相机使用图片按钮，不是旧版横幅。
+  await waitFor('顶部保留日期和工具抽屉，没有旧版小镇图和放大镜', () => board.eval(`!document.querySelector('#townScene img:not(#shelfKb img, #shelfPhotos img)') && !document.getElementById('openMemory')
+    && !!document.querySelector('#townDate .day-num') && !!document.querySelector('#drawer #shelfPhotos img')
     && !document.getElementById('townScene').hidden && document.getElementById('townScene').getBoundingClientRect().height <= 80`));
   // 11-26 起新账号不再自动建空白规划贴。空白页只显示页角的熊和涂鸦。
   await waitFor('空白的一天有页角熊和涂鸦', () => board.eval(`(() => {

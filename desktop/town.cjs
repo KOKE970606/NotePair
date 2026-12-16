@@ -86,7 +86,7 @@ function originalFileName(name, day, mime) {
   return `${stem || `手账熊-${day || '相纸'}`}.${ext}`;
 }
 
-function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = fs.writeFile, readBounds = null, saveBounds = null }) {
+function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo = false, hasModel = () => false, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = fs.writeFile, readBounds = null, saveBounds = null }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
@@ -151,7 +151,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
       const item = id && store.floating(id);
       return { ...formal, items: item ? [item] : [], viewDate: formal.today, detached: [...floats.keys()], editable: formal.accountEditable, error: formal.error || handoffError };
     }
-    return { ...formal, error: formal.error || handoffError, detached: [...floats.keys()] };
+    return { ...formal, solo, aiReady: solo && hasModel(), error: formal.error || handoffError, detached: [...floats.keys()] };
   }
   function broadcast() {
     for (const win of [board, ...floats.values()]) {
@@ -937,6 +937,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     isVisible: () => !!board?.isVisible() && !closing,
     isFront: frontFocused,
     getBoard: () => board,
+    refreshBoard: broadcast,
     openKb,
     openPhotos,
     canOpenKb: () => !!snapshot().accountEditable,

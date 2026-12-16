@@ -30,6 +30,7 @@ import {
   maskKey,
   saveCallModel,
   saveGateway,
+  savePersonalModel,
   type Provider,
 } from './settings.ts';
 
@@ -144,6 +145,8 @@ function lastFailure(calls: ModelCall[], business: string) {
 }
 
 export function createAdmin(opts: {
+  /** 仅由已逐请求校验进程口令的单机入口启用。 */
+  solo?: boolean;
   root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; noteReview?: () => NoteReview; today?: () => string; checkTools?: boolean;
   /** 主机的库：「主机」「后台」两页从这里数行数、看每日整理。 */
   db?: DatabaseSync;
@@ -162,7 +165,7 @@ export function createAdmin(opts: {
   const sessions = createSessions();
 
   const tokenOf = (req: Req) => readCookie(req.headers?.cookie, ADMIN_COOKIE);
-  const authed = (req: Req) => sessions.check(tokenOf(req));
+  const authed = (req: Req) => opts.solo === true || sessions.check(tokenOf(req));
 
   function requireAuth(req: Req, res: Res): boolean {
     if (authed(req)) return true;
@@ -199,7 +202,7 @@ export function createAdmin(opts: {
     if (!['compatible', 'mock'].includes(provider)) return { ok: false, error: '先选接口类型' };
     if (provider === 'mock') return { ok: true, models: ['mock'] };
     const baseUrl = String(body?.baseUrl ?? saved.gateway.baseUrl ?? '').trim();
-    const apiKey = String(body?.apiKey ?? '') || saved.gateway.apiKey;
+    const apiKey = String(body?.apiKey ?? '') || (baseUrl.replace(/\/+$/, '') === saved.gateway.baseUrl.replace(/\/+$/, '') ? saved.gateway.apiKey : '');
     if (!baseUrl) return { ok: false, error: '地址还没填' };
     if (!apiKey) return { ok: false, error: '密钥还没填' };
     try {
@@ -356,7 +359,8 @@ export function createAdmin(opts: {
     const method = req.method ?? 'GET';
 
     if (p === '/api/admin/status' && method === 'GET') {
-      sendJson(res, 200, { passwordSet: isPasswordSet(root), authed: authed(req) });
+      sendJson(res, 200, opts.solo ? { solo: true, passwordSet: true, authed: true }
+        : { passwordSet: isPasswordSet(root), authed: authed(req) });
       return;
     }
 
@@ -398,6 +402,16 @@ export function createAdmin(opts: {
 
     // 以下都要登录
     if (!requireAuth(req, res)) return;
+
+    if (opts.solo && p === '/api/admin/personal-model' && method === 'POST') {
+      try {
+        await savePersonalModel(root, body);
+        sendJson(res, 200, payload());
+      } catch (error) {
+        sendJson(res, 400, { error: (error as Error).message });
+      }
+      return;
+    }
 
     if (p === '/api/admin/settings' && method === 'GET') {
       sendJson(res, 200, payload());

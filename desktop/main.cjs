@@ -17,6 +17,7 @@ const { createTrayStore } = require('./tray-store.cjs');
 const { createTrayHelper } = require('./tray-helper.cjs');
 const { createDesktopTray } = require('./desktop-tray.cjs');
 const { writeTextSync } = require('./atomic-file.cjs');
+const { startSolo, selectHost } = require('./public-edition.cjs');
 
 // 桌面舞台挂在 Progman/WorkerW 下，不属于顶层窗口；关闭原生遮挡检测，避免 Chromium 把 Chrome_RenderWidgetHostHWND 永久隐藏导致点击与拖拽失效。
 if (app && app.commandLine && typeof app.commandLine.appendSwitch === 'function') {
@@ -75,12 +76,54 @@ function writeJson(file, value) {
 }
 
 const config = readConfig();
+const solo = app.isPackaged && config.edition === 'solo';
+const client = app.isPackaged && config.edition === 'client';
+let personal, settingsWindow, choosing = false, aiReady = false;
+let publicRoot;
+if (solo || client) {
+  // 各版本隔开会话、稿件、实例锁与数据库。窗口回归可明确指定一份临时用户目录。
+  const testDir = process.argv.find(s => s.startsWith('--user-data-dir='))?.slice('--user-data-dir='.length);
+  publicRoot = testDir ? path.resolve(testDir) : path.join(process.env.LOCALAPPDATA || app.getPath('appData'), solo ? 'DouBearSolo' : 'DouBearClient');
+  const profile = path.join(publicRoot, 'desktop');
+  fs.mkdirSync(profile, { recursive: true });
+  app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
+}
+
+async function refreshPersonalModel() {
+  if (!personal || quitting) return;
+  try {
+    const response = await personal.fetch(personal.url + '/api/admin/settings');
+    if (!response.ok) return;
+    const settings = await response.json();
+    aiReady = settings.modules.some(m => m.calls.some(c => c.id === 'daily-summary' && c.configured));
+    town?.refreshBoard();
+  } catch { /* 关闭过程中不打断保存。 */ }
+}
+
+function showPersonalSettings() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) { settingsWindow.show(); return; }
+  settingsWindow = personal?.openSettings({ BrowserWindow, session, onSave: refreshPersonalModel });
+  settingsWindow?.once('closed', () => void refreshPersonalModel());
+}
+
+async function changeHost() {
+  if (choosing || !town) return;
+  choosing = true;
+  try {
+    if (!(await town.flush()).ok) return;
+    const url = await selectHost({ BrowserWindow, ipcMain, directory: publicRoot, force: true });
+    if (url && url !== config.serverUrl) { restartRequested = true; app.quit(); }
+  } finally { choosing = false; }
+}
+let restartRequested = false;
 
 /**
  * 便利贴请求复用工作区的用户会话：cookie 只在主进程里读，页面拿不到，
  * 也不写进本机恢复稿或日志。Main 进程的全局 fetch 不带 Electron cookie 罐，所以自己拼。
  */
 async function sessionFetch(url, init = {}) {
+  if (solo) return personal.fetch(url, init);
   const cookies = await session.defaultSession.cookies.get({ url });
   const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
   const headers = { ...(init.headers || {}) };
@@ -109,7 +152,7 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWork(true));
+  app.on('second-instance', () => { if (town) showWork(true); });
 }
 
 function workAreaForSavedRect(rect) {
@@ -237,6 +280,7 @@ async function openTownLogin() {
 }
 
 async function openTownAccount() {
+  if (solo) return showPersonalSettings();
   if (townAccountPending) return;
   const account = notesDesktop.snapshot();
   if (!account.user || account.needsLogin) {
@@ -329,6 +373,8 @@ function createTray() {
     Menu.buildFromTemplate([
       { label: '打开手账熊', click: () => showWork(true) },
       { label: '收起手账', click: () => showWork(false) },
+      ...(solo ? [{ label: '我的 AI 和备份', click: showPersonalSettings }] : []),
+      ...(client ? [{ label: '更换主机', click: () => void changeHost() }] : []),
       { type: 'separator' },
       { label: '新建桌面收纳盒', click: () => {
         void desktopTray?.spawnAtDefault().catch((error) => console.error('桌面收纳盒没接上', error.message));
@@ -533,6 +579,9 @@ async function shutdownAll() {
   await keyCount?.stop();
   // 下好了但没点开的新版：都保存完了，退出时顺手装上，下次打开就是新版。
   await updater?.installOnQuit();
+  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.destroy();
+  await personal?.stop();
+  if (restartRequested) app.relaunch();
   quitSettled = true;
   town?.shutdown();
   fxLayer?.destroy();
@@ -559,6 +608,28 @@ app.on('before-quit', (event) => {
 });
 
 app.whenReady().then(async () => {
+  if (!gotLock) return;
+  try {
+    if (solo) {
+      personal = await startSolo({
+        runtime: path.join(process.resourcesPath, 'node.exe'),
+        base: process.resourcesPath,
+        root: path.join(publicRoot, 'journal'),
+        onLost: () => {
+          if (!quitting) dialog.showErrorBox('手账熊', '本机服务已停止。请退出后重新打开手账熊，本机稿会保留。');
+        },
+      });
+      config.serverUrl = personal.url;
+      await refreshPersonalModel();
+    } else if (client) {
+      config.serverUrl = await selectHost({ BrowserWindow, ipcMain, directory: publicRoot });
+      if (!config.serverUrl) { app.quit(); return; }
+    }
+  } catch {
+    dialog.showErrorBox('手账熊', '没有打开手账。请确认安装完整，数据目录可以写入。');
+    app.quit();
+    return;
+  }
   // 只连主机，绕过系统代理，局域网地址才打得开
   try {
     await session.defaultSession.setProxy({ mode: 'direct' });
@@ -570,6 +641,7 @@ app.whenReady().then(async () => {
     nativeImage,
     root: app.getPath('userData'),
     serverUrl: config.serverUrl,
+    storeKey: solo ? 'doubear-solo' : config.serverUrl,
     // 复用用户在工作区登录的 HttpOnly 会话：每次请求从 Electron cookie 罐读，
     // 页面拿不到凭据，凭据也不写进本机恢复稿或日志。
     fetchImpl: sessionFetch,
@@ -585,6 +657,8 @@ app.whenReady().then(async () => {
     },
     BrowserWindow, ipcMain, screen,
     onExit: openTownAccount,
+    solo,
+    hasModel: () => aiReady,
     backend,
     letterReads: createLetterReads(path.join(app.getPath('userData'), 'letters-read.json')),
     clipboard,
@@ -618,7 +692,10 @@ app.whenReady().then(async () => {
   void desktopTray.start().catch((error) => console.error('桌面收纳盒没接上', error.message));
   createPet();
   createTray();
-  void notesDesktop.start();
+  if (solo || client) {
+    await notesDesktop.start();
+    if (!quitting) showWork(true);
+  } else void notesDesktop.start();
   const onPowerWake = () => {
     if (quitting) return;
     if (!townAccountPending) void notesDesktop.start();
@@ -639,7 +716,7 @@ app.whenReady().then(async () => {
     keyCount.start();
   }
 
-  if (!process.argv.includes('--town-test')) updater = createUpdater({
+  if (!solo && !client && !process.argv.includes('--town-test')) updater = createUpdater({
     serverUrl: config.serverUrl,
     pinnedCert: config.publisherCert || '',
     getWorkWindow: () => workWin,

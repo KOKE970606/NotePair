@@ -111,7 +111,7 @@ footer { color: var(--soft); font-size: 13px; }
 
 <div class="wrap">
 <header>
-  <div class="eyebrow">照片墙开发版 · 基于 0.5.12 后的 f469e0b · 2026-12-16</div>
+  <div class="eyebrow">0.5.14 与公开试用版 · 2026-12-16</div>
   <h1>手账熊程序地图</h1>
   <p class="lead">手账熊由两个程序组成：每台电脑上的<strong>桌面程序</strong>（桌宠、小镇、桌面贴、知识库、照片墙），和一台<strong>主机</strong>（存所有内容、在后台叫熊整理）。下面六张图依次讲：谁和谁说话，一张贴怎么存下来，后台在做什么，数据放在哪，怎么检核和发布，以及以后上公网要改哪几处。</p>
   <nav aria-label="目录"><ol>
@@ -128,6 +128,11 @@ footer { color: var(--soft); font-size: 13px; }
 
 <!-- 1 全貌 -->
 <section id="overview">
+  <h2>公开版的两种打开方式</h2>
+  <p><strong>单机版</strong>　桌面进程通过 IPC 启动内置 Node.js，绑定 127.0.0.1 临时端口，每次启动生成新的访问口令。自动打开本机个人手账，退出保存后关闭子进程。本机稿和缓存使用固定分区，数据存入 <code>%LOCALAPPDATA%\DouBearSolo</code>。</p>
+  <p>小镇的「配置 AI / 我的 AI」打开隔离设置窗口。单机专用的 <code>POST /api/admin/personal-model</code> 一次保存每日整理和知识库设置。配置云端模型后，整理请求会发送给所选服务商。</p>
+  <p><strong>自部署版</strong>　主机 ZIP 监听本机 16831，也可主动选择可信局域网。管理页仅主机本机可用。客户端填写地址并登录。主机和客户端分别使用本机应用数据目录里的 <code>DouBearHost\journal</code> 和 <code>DouBearClient</code>。</p>
+  <p>以上两种公开包均手动更新。下图的 6820 端口及签名更新流程适用于原开发与签名部署。</p>
   <h2>全貌：两个程序，一条 HTTP 线</h2>
   <p class="lead">桌面程序里，页面只管画和接手势；真正存东西、和主机说话的是主进程。主机只有一个 Node 进程，内容都在一个 SQLite 库里。</p>
   <figure>
