@@ -9,24 +9,33 @@
 
 <p align="center">
   <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Solo-win-x64.exe"><strong>下载单机版</strong></a>　·　
-  <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4">看短片 · 2 分 21 秒</a>　·　
+  <a href="#手账熊的三支短片">看三支短片</a>　·　
   <a href="#自己搭主机">自己搭主机</a>　·　
   <a href="https://github.com/BearDouDou/doubear/releases/latest">全部下载</a>
 </p>
 
-## 今天，只改一个小地方。
+## 手账熊的三支短片
 
-早上九点，我给自己写了张便利贴，只有四个字，**收拾桌面**。
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4"><img src="docs/showcase/day.jpg" alt="从画稿里捧起一只玻璃收纳盒"><br><strong>一个独立开发者的一天</strong></a><br>
+      01　·　2:29
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-02-Home-Share.mp4"><img src="docs/showcase/home.jpg" alt="柒豆熊从寄到家的纸箱里探出头"><br><strong>把手账熊带回家</strong></a><br>
+      02　·　1:24
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-03-Yours-Share.mp4"><img src="docs/showcase/yours.jpg" alt="个人改编示意，蓝发女孩抱着一条大肥鱼"><br><strong>做一只只属于你的熊</strong></a><br>
+      03　·　2:00
+    </td>
+  </tr>
+</table>
 
-桌上全是画了一半的图标。我想，要是能把它们放进一只透明的盒子，还能看见里面装了什么呢？
+点封面下载 MP4。第一支看创作，第二支跟着装，第三支动手改。
 
-<p align="center">
-  <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4"><img width="32%" alt="从柒豆熊的口袋拉出便利贴，写下收拾桌面" src="docs/showcase/pocket.jpg"> <img width="32%" alt="在纸上画一只玻璃收纳盒" src="docs/showcase/sketch.jpg"> <img width="32%" alt="在照片墙回看每一版草图" src="docs/showcase/wall.jpg"></a>
-</p>
-
-下班前，桌面上多了一只玻璃收纳盒。手账里，留下了它从草图变成真的那一天。
-
-[▶ 一个独立开发者的手账 · 下载完整短片](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4)　｜　用手账熊，记录手账熊的诞生。
+**用手账熊，记录手账熊的诞生。** 早上九点，我写下「收拾桌面」。下班前，桌面上多了一只玻璃收纳盒，手账里留下了它从草图变成真的那一天。
 
 ## 先抽一张纸
 

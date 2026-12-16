@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { options, confirmed } from '../release-public.mjs';
-import { checkPath, inspectText, remote, sha, slug } from './build.mjs';
+import os from 'node:os';
+import { options, confirmed, films, checkFilms, verifyFilms, description, assetsAt, finishPackage } from '../release-public.mjs';
+import { checkPath, inspectText, remote, repo, sha, slug } from './build.mjs';
 import { publish, newer, syncSource } from './github.mjs';
 
 test('未提交、非交互和显式演练没有发布通道', () => {
@@ -17,6 +18,49 @@ test('未提交、非交互和显式演练没有发布通道', () => {
   }
   for (const input of ['', 'Y', '发布', '发布 v0.5.14']) assert.equal(confirmed(input, current), false);
   assert.equal(confirmed('发布 v0.5.15', current), true);
+});
+
+test('首页封面与发布说明各自链接到三支对应短片，说明固定到所发版本', () => {
+  const readme = fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
+  const text = description('v0.5.17');
+  assert.equal(films.length, 3);
+  assert.equal(new Set(films.map(f => f.name)).size, 3);
+  for (const film of films) {
+    assert.match(film.digest, /^[0-9a-f]{64}$/);
+    assert.ok(readme.includes('/releases/latest/download/' + film.name + '"><img'));
+    assert.ok(readme.includes(film.title) && readme.includes(film.duration));
+    assert.ok(text.includes('[' + film.title + '](https://github.com/' + slug + '/releases/download/v0.5.17/' + film.name + ') · ' + film.duration));
+  }
+  assert.ok(!text.includes('v0.5.16'));
+  assert.doesNotMatch(description('v0.5.17', false), /\.mp4/);
+});
+
+test('缺片、片子更换和多余附件都不能进入公开版，空素材环境仍可试包', () => {
+  const temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'doubear-films-'));
+  try {
+    const dir = temp.path, folder = path.join(dir, 'assets');
+    assert.equal(checkFilms(folder, true), false);
+    assert.throws(() => checkFilms(folder), /缺少/);
+    fs.mkdirSync(folder);
+    for (const name of ['DouBear-Solo-win-x64.exe','DouBear-Client-win-x64.exe','DouBear-Host-win-x64.zip']) {
+      fs.writeFileSync(path.join(folder, name), name);
+    }
+    finishPackage(dir, 'v0.5.17', false);
+    assert.equal(assetsAt(dir, false).length, 4);
+    assert.throws(() => assetsAt(dir), /缺少文件/);
+    for (const film of films) fs.writeFileSync(path.join(folder, film.name), '替身');
+    const all = assetsAt(dir);
+    assert.equal(all.length, 7);
+    assert.equal(all.filter(a => a.type === 'video/mp4').length, 3);
+    assert.throws(() => checkFilms(folder), /不一致/);
+    assert.throws(() => verifyFilms(all), /发生变化/);
+    verifyFilms(films);
+    for (const film of films) assert.throws(() => verifyFilms(films.filter(f => f !== film)), /缺失/);
+    fs.writeFileSync(path.join(folder, 'extra.txt'), '清单外文件');
+    assert.throws(() => assetsAt(dir), /清单外/);
+  } finally {
+    temp.remove();
+  }
 });
 
 test('版本用数字比较，拒绝路径和缺段版本号', () => {
