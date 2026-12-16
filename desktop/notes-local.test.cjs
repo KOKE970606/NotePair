@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf, WATER_COLOR } = require('./notes-local.cjs');
+const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 
 /**
  * 受控的主机替身：模拟幂等、版本冲突、删除、断线与 401。
@@ -228,6 +229,7 @@ function setup(t, over = {}) {
     root,
     serverUrl: 'http://127.0.0.1:6820',
     fetchImpl: server.fetch,
+    nativeImage: over.nativeImage,
     now: () => new Date(clock),
     timezone: 'Asia/Singapore',
   });
@@ -1222,6 +1224,195 @@ test('退出流程：flush 等到本机写完成才返回，本机写失败时 o
 
 const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
 const pngData = () => PNG_BYTES.toString('base64');
+
+async function wallSetup(t, { upload = true } = {}) {
+  const server = fakeServer();
+  const fetch = server.fetch;
+  const assetId = 'asset-wall-0001';
+  const item = { assetId, rowVersion: 1, workDate: server.today, mime: 'image/png' };
+  const marker = { assetId, rowVersion: 2, workDate: server.today, purged: true };
+  const calls = [];
+  server.fetch = async (url, init = {}) => {
+    const { pathname, searchParams } = new URL(url);
+    if (server.gone && pathname === '/api/notes/asset/place') return { status: 410, json: async () => marker };
+    if (!pathname.startsWith('/api/notes/photos') && pathname !== '/api/notes/asset') return fetch(url, init);
+    const body = init.body ? JSON.parse(init.body) : Object.fromEntries(searchParams);
+    calls.push({ path: pathname, body });
+    const reply = (data, status = 200) => ({ status, json: async () => data });
+    const ownerId = 'u-' + server.current;
+    if (body.expectedOwnerId !== ownerId) return reply({}, 401);
+    if (pathname === '/api/notes/photos') return reply({ ownerId, items: [{ ...item }] });
+    if (pathname === '/api/notes/photos/tag') return reply({ ok: true, assetId, tags: [body.tag] });
+    if (pathname === '/api/notes/photos/purge') return reply(await (server.purge?.() || { ok: true, ...marker }));
+    return { status: 200, headers: { get: () => item.mime }, arrayBuffer: async () => server.image?.() || PNG_BYTES };
+  };
+  const nativeImage = { createFromBuffer: () => ({
+    isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }), toPNG: () => PNG_BYTES,
+  }) };
+  const h = setup(t, { server, nativeImage });
+  const adapter = createStickyNotesAdapter({ notes: h.controller });
+  assert.equal(adapter.photoOwner(), null);
+  await adapter.start();
+  if (upload) {
+    await h.controller.uploadImage({ assetId, mime: item.mime, data: pngData() });
+    assert.equal(await h.controller._internals.settle(), true);
+  }
+  return { ...h, adapter, assetId, marker, calls };
+}
+
+test('照片墙只可读本次账号列出的图，标签与翻页只转发允许的字段，换号丢弃迟到的原图', async t => {
+  const { adapter, server, assetId, calls } = await wallSetup(t, { upload: false });
+  assert.equal(adapter.photoOwner(), 'u-alice');
+  assert.equal(await adapter.photoImage(assetId, true), '');
+  assert.equal((await adapter.photoWall('unknown')).status, 400);
+  assert.equal((await adapter.photoWall('list', { tag: '线稿 & 色彩', cursor: 'a+b', limit: 60, url: '忽略' })).status, 200);
+  assert.deepEqual(calls[0].body, { expectedOwnerId: 'u-alice', tag: '线稿 & 色彩', cursor: 'a+b', limit: '60' });
+  assert.equal((await adapter.photoWall('tag', { assetId, tag: '日常', action: 'add', expectedOwnerId: 'u-bob' })).status, 200);
+  assert.deepEqual(calls[1].body, { expectedOwnerId: 'u-alice', assetId, tag: '日常', action: 'add' });
+  const sent = Promise.withResolvers(), done = Promise.withResolvers();
+  server.image = () => { sent.resolve(); return done.promise; };
+  const pending = adapter.photoImage(assetId, true);
+  await sent.promise;
+  server.current = 'bob';
+  await adapter.start();
+  done.resolve(PNG_BYTES);
+  assert.equal(await pending, '');
+  assert.equal(adapter.photoOwner(), 'u-bob');
+  assert.equal(await adapter.photoImage(assetId, true), '');
+  server.current = 'alice';
+  assert.equal((await adapter.photoWall('list')).status, 401);
+  assert.equal(adapter.photoOwner(), null);
+});
+
+test('照片墙永久删除清理画板、原图和缩图，迟到的日数据、撤销和离线重开都不复活', async t => {
+  const { root, controller, server, adapter, assetId } = await wallSetup(t);
+  await adapter.photoWall('list');
+  const src = 'data:image/png;base64,' + pngData();
+  assert.equal(await adapter.assetUrl(assetId), src);
+  assert.equal(await adapter.photoImage(assetId), src);
+  assert.equal(await adapter.photoImage(assetId, true), src);
+  const cache = path.join(root, 'photo-cache');
+  assert.equal(fs.readdirSync(cache).length, 1);
+  const day = server.day(server.today);
+  const stale = Promise.withResolvers();
+  server.day = () => stale.promise;
+  const loading = controller.switchDate(server.today);
+  const received = Promise.withResolvers(), finish = Promise.withResolvers();
+  server.purge = () => { received.resolve(); return finish.promise; };
+  const deleting = adapter.photoWall('purge', { assetId, baseRow: 1 });
+  await received.promise;
+  assert.equal((await controller.saveAssetPatch(assetId, { x: 400 })).ok, false);
+  finish.resolve({ ok: true, assetId, purged: true, workDate: server.today, rowVersion: 2 });
+  assert.equal((await deleting).status, 200);
+  stale.resolve(day);
+  await loading;
+  assert.deepEqual(adapter.snapshot().items, []);
+  assert.equal(await adapter.assetUrl(assetId), '');
+  assert.equal(await adapter.photoImage(assetId), '');
+  assert.equal(await controller.localStore.readAssetBytes('u-alice', assetId), null);
+  assert.deepEqual(await controller.localStore.listAssetRecords('u-alice'), []);
+  assert.deepEqual(fs.readdirSync(cache), []);
+  assert.equal((await controller.saveAssetPatch(assetId, { deleted: false })).ok, false);
+  assert.equal((await controller.uploadImage({ assetId, mime: 'image/png', data: pngData() })).ok, false);
+  await controller.shutdown();
+  server.online = false;
+  const again = setup(t, { server, root }).controller;
+  await again.start();
+  assert.deepEqual(again.snapshot().assets, []);
+});
+
+test('远端永久删除只采信同日、同账号、更高版本的明确标记，普通撕掉仍留原图', async t => {
+  const { controller, server, assetId, marker } = await wallSetup(t);
+  const update = async (change, ownerId = 'u-alice') => {
+    server.day = date => ({ date, ownerId, notes: [], assets: [], deletions: { notes: [], assets: [change] } });
+    await controller.switchDate(server.today);
+  };
+  await update(marker, 'u-bob');
+  await update({ ...marker, rowVersion: 1 });
+  await update({ ...marker, workDate: '2026-11-08' });
+  assert.equal(controller.snapshot().assets.length, 1);
+  await update({ ...marker, purged: false });
+  assert.equal(controller.snapshot().assets.length, 0);
+  assert.deepEqual(await controller.localStore.readAssetBytes('u-alice', assetId), PNG_BYTES);
+  await update({ ...marker, rowVersion: 3 });
+  assert.equal(await controller.localStore.readAssetBytes('u-alice', assetId), null);
+  assert.deepEqual(await controller.localStore.listAssetRecords('u-alice'), []);
+});
+
+test('等待删除回执时换号只清原账号，新账号同名相纸不受影响', async t => {
+  const { controller, server, adapter, assetId, marker } = await wallSetup(t);
+  await adapter.photoWall('list');
+  const received = Promise.withResolvers(), finish = Promise.withResolvers();
+  server.purge = () => { received.resolve(); return finish.promise; };
+  const deleting = adapter.photoWall('purge', { assetId, baseRow: 1 });
+  await received.promise;
+  server.current = 'bob';
+  await adapter.start();
+  assert.equal((await controller.uploadImage({ assetId, mime: 'image/png', data: pngData() })).ok, true);
+  assert.equal(await controller._internals.settle(), true);
+  finish.resolve({ ok: true, ...marker });
+  assert.equal((await deleting).status, 401);
+  assert.equal(await controller.localStore.readAssetBytes('u-alice', assetId), null);
+  assert.deepEqual(await controller.localStore.readAssetBytes('u-bob', assetId), PNG_BYTES);
+  assert.equal(adapter.snapshot().items[0].id, assetId);
+});
+
+test('未上传的本机修改拒绝永久删除，别处已删时隔离原稿，重开不再补传', async t => {
+  const { root, controller, server, adapter, assetId, marker, calls } = await wallSetup(t);
+  await adapter.photoWall('list');
+  await controller.saveAssetPatch(assetId, { labelText: '本机还没传' });
+  assert.equal((await adapter.photoWall('purge', { assetId, baseRow: 1 })).status, 409);
+  assert.equal(calls.filter(call => call.path === '/api/notes/photos/purge').length, 0);
+  server.day = date => ({ date, ownerId: 'u-alice', notes: [], assets: [], deletions: { notes: [], assets: [marker] } });
+  await controller.switchDate(server.today);
+  assert.equal(controller.snapshot().assets.length, 0);
+  assert.deepEqual(await controller.localStore.readAssetBytes('u-alice', assetId), PNG_BYTES);
+  const [draft] = await controller.localStore.listAssetRecords('u-alice');
+  assert.equal(draft.placement.labelText, '本机还没传');
+  assert.equal(draft.purged, true);
+  await controller.shutdown();
+  const again = setup(t, { root, server }).controller;
+  await again.start();
+  assert.equal(await again._internals.settle(), true);
+  assert.deepEqual(again.snapshot().assets, []);
+  assert.equal(server.calls.filter(call => call.path === '/api/notes/asset/place').length, 0);
+});
+
+test('旧摆放补传收到主机 410 时保留未传稿并停止重试', async t => {
+  const { controller, server, assetId } = await wallSetup(t);
+  server.gone = true;
+  await controller.saveAssetPatch(assetId, { x: 321 });
+  assert.equal(await controller._internals.settle(), true);
+  assert.deepEqual(controller.snapshot().assets, []);
+  const [draft] = await controller.localStore.listAssetRecords('u-alice');
+  assert.equal(draft.purged, true);
+  assert.equal(draft.placement.x, 321);
+});
+
+test('原图被占用时留下清理标记，离线重开继续清理，不带回画板', async t => {
+  const { adapter, root, server, controller, assetId } = await wallSetup(t);
+  const file = path.join(controller.localStore.assetDir('u-alice'), assetId);
+  await adapter.photoWall('list');
+  const unlink = fs.promises.unlink;
+  const busy = t.mock.method(fs.promises, 'unlink', async target => {
+    if (target === file) throw Object.assign(new Error('文件被占用'), { code: 'EBUSY' });
+    return unlink(target);
+  });
+  try {
+    assert.equal((await adapter.photoWall('purge', { assetId, baseRow: 1 })).status, 200);
+    assert.deepEqual(controller.snapshot().assets, []);
+    assert.equal(fs.existsSync(file), true);
+    const [retry] = await controller.localStore.listAssetRecords('u-alice');
+    assert.deepEqual(retry, { v: 1, ownerId: 'u-alice', assetId, purged: true });
+  } finally { busy.mock.restore(); }
+  await controller.shutdown();
+  server.online = false;
+  const next = setup(t, { root, server }).controller;
+  await next.start();
+  assert.deepEqual(next.snapshot().assets, []);
+  assert.equal(fs.existsSync(file), false);
+  assert.deepEqual(await next.localStore.listAssetRecords('u-alice'), []);
+});
 
 test('2B 图片先落本机：断线也能收下并显示，主机没有记录', async (t) => {
   const h = setup(t);

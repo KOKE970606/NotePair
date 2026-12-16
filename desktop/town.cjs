@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { readFeel } = require('./fx-layer.cjs');
+const { createPhotoWall } = require('./photo-window.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
 
 // 纸色、胶带色、饮品色：见 note-kinds.cjs。
@@ -85,6 +86,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
+  const photoWall = createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal });
   let board = null;
   let boardViewport = null;
   // 知识库窗口（0.3 主线）：从抽屉里拖出知识库图标打开；普通窗口，不置顶，能和小镇、桌面贴同时开着；小熊头收回。
@@ -129,6 +131,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     subscribedStore = target;
     let previousDay = target?.snapshot().today;
     unsubscribe = target?.subscribe(state => {
+      photoWall.sync(state);
       if (state.today !== previousDay) {
         previousDay = state.today;
         for (const win of [...floats.values()]) if (!win.isDestroyed()) win.destroy();
@@ -322,7 +325,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
    * 桌面贴回到置顶。不挪、不折、不藏，只换上下。失焦后等一拍再看，免得从小镇点到知识库时贴闪一下。
    */
   function frontFocused() {
-    return [board, kbWin].some(w => w && !w.isDestroyed() && w.isVisible() && w.isFocused?.());
+    return [board, kbWin, photoWall.window()].some(w => w && !w.isDestroyed() && w.isVisible() && w.isFocused?.());
   }
   function layerFloats() {
     const front = frontFocused();
@@ -545,6 +548,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     if (!pull) beginPull(hint);
   }
   function stop() {
+    photoWall.close();
     if (kbWin && !kbWin.isDestroyed()) kbWin.destroy();
     if (pull) failPull(pull);
     subscribeTo(null);
@@ -580,25 +584,34 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     kbWin.on('closed', () => { kbWin = null; });
   }
   const fromKb = event => !!kbWin && !kbWin.isDestroyed() && event.sender === kbWin.webContents && event.senderFrame === event.sender.mainFrame;
-  // 小镇抽屉里拖出知识库图标：页面给的是小镇窗口里的位置，换成屏幕上的。
-  ipcMain.on('town:open-kb', (event, at) => {
-    if (!board || ownWindow(event) !== board || !snapshot().accountEditable) return;
-    const b = board.getContentBounds();
-    const ok = at && Number.isFinite(at.x) && Number.isFinite(at.y);
-    openKb(ok ? { x: b.x + at.x, y: b.y + at.y } : null);
-  });
+  function openPhotos(at) {
+    if (store.photoOwner?.()) photoWall.open(at);
+    else if (board && !board.isDestroyed()) board.webContents.send('town:notice', '连上主机并登录后，再拉出照片墙。');
+  }
+  // 抽屉拖出窗口时，把页面位置换成屏幕位置。
+  for (const [channel, open] of [['town:open-kb', openKb], ['town:open-photos', openPhotos]]) {
+    ipcMain.on(channel, (event, at) => {
+      if (!board || ownWindow(event) !== board || !snapshot().accountEditable) return;
+      const b = board.getContentBounds();
+      const ok = at && Number.isFinite(at.x) && Number.isFinite(at.y);
+      open(ok ? { x: b.x + at.x, y: b.y + at.y } : null);
+    });
+  }
   // 知识库窗口只认这几条：问主机（/api/notes/kb/ 一组）、回原文、复制汇总、顶栏拖动与双击、收回。
   ipcMain.on('kb:drag', (event, x, y) => {
-    if (!fromKb(event) || kbWin.flyingHome || !Number.isFinite(x) || x < 0 || x > 1
+    if (fromKb(event) && !kbWin.flyingHome) dragWindow(kbWin, x, y);
+  });
+  function dragWindow(win, x, y) {
+    if (!Number.isFinite(x) || x < 0 || x > 1
         || !Number.isFinite(y) || y < 0 || y > 80) return;
     // 用实际鼠标位置跨屏，横向按抓点比例保持最大化还原后仍抓在原处。
     const cursor = screen.getCursorScreenPoint();
     const area = screen.getDisplayNearestPoint(cursor).workArea;
-    if (kbWin.isMaximized()) kbWin.unmaximize();
-    const { width } = kbWin.getBounds();
+    if (win.isMaximized()) win.unmaximize();
+    const { width } = win.getBounds();
     const top = Math.max(area.y - 10, Math.min(cursor.y - y, area.y + area.height - 60));
-    kbWin.setPosition(Math.round(cursor.x - width * x), Math.round(top));
-  });
+    win.setPosition(Math.round(cursor.x - width * x), Math.round(top));
+  }
   ipcMain.on('kb:toggle-maximize', event => {
     if (!fromKb(event) || kbWin.flyingHome) return;
     if (kbWin.isMaximized()) kbWin.unmaximize();
@@ -890,20 +903,29 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
   // 原图框里的「洗一张出来」：系统另存为，存的是原文件的字节，不压缩、不转格式。
   // 默认放「下载」，存过一次后记住那个文件夹（只记在这次运行里，不加存储）。取消返回 canceled。
   let developDir = '';
+  async function saveOriginal(win, item, read, valid) {
+    if (!dialog || !valid()) return { ok: false };
+    try {
+      const url = await read();
+      const head = /^data:(image\/(?:png|jpeg|webp|gif));base64,/.exec(url || '');
+      if (!head || url.length === head[0].length || !valid()) return { ok: false };
+      const name = originalFileName(item.name, item.day, head[1]);
+      const choice = await dialog.showSaveDialog(win, { title: '洗一张出来', defaultPath: path.join(developDir || downloads || '', name) });
+      if (choice.canceled || !choice.filePath) return { ok: true, canceled: true };
+      if (!valid()) return { ok: false };
+      await writeFile(choice.filePath, Buffer.from(url.slice(head[0].length), 'base64'));
+      developDir = path.dirname(choice.filePath);
+      return { ok: true };
+    } catch { return { ok: false }; }
+  }
   ipcMain.handle('town:save-image', async (event, id) => {
     const win = ownWindow(event);
-    if (win !== board || !dialog) return { ok: false };
+    if (!win || win !== board) return { ok: false };
     const item = snapshot().items.find(row => row.kind === 'photo' && row.id === String(id || ''));
     if (!item) return { ok: false };
-    const url = await store.assetUrl(item.id);
-    const head = /^data:([^;,]+)?(;base64)?,/.exec(url || '');
-    if (!head?.[2]) return { ok: false };
-    const name = originalFileName(item.name, item.day, head[1]);
-    const choice = await dialog.showSaveDialog(win, { title: '洗一张出来', defaultPath: path.join(developDir || downloads || '', name) });
-    if (choice.canceled || !choice.filePath) return { ok: true, canceled: true };
-    try { await writeFile(choice.filePath, Buffer.from(url.slice(head[0].length), 'base64')); } catch { return { ok: false }; }
-    developDir = path.dirname(choice.filePath);
-    return { ok: true };
+    const owner = store.photoOwner?.();
+    return saveOriginal(win, item, () => store.assetUrl(item.id),
+      () => win === board && !win.isDestroyed() && store.photoOwner?.() === owner);
   });
 
   // isFront：小镇或知识库拿着焦点（更新器据此多等一会儿再自动装）。
@@ -913,6 +935,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, pet =
     isFront: frontFocused,
     getBoard: () => board,
     openKb,
+    openPhotos,
     canOpenKb: () => !!snapshot().accountEditable,
     flush,
   };

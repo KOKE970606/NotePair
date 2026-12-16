@@ -671,6 +671,18 @@ function watchBlank(editor) {
  * 描边与填充由 CSS 的 .ink 统一给，这里只画形状；红色只用在动作提示上（箭头、撕口）。
  */
 const ICONS = {
+  trayBasket: `<g stroke="#584632" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none" transform="translate(0 1) scale(.5) rotate(4 24 22)">
+    <path d="m3.5 21 5-7.3q1-1.5 3-1.4l25 .1q2 0 2.7 1.4l5.5 7.6-6 12-30-.6Z" fill="#cb7857"/>
+    <path d="M11 25 5 9.5 6.5 3l5.9 4L18 23" fill="#ffcf67"/>
+    <path d="M5.2 9.6 12 7M7.3 14.5l6.7-2.7" fill="none" stroke-width="1.5"/>
+    <path d="m28.6 21 5.1-16.5 9.1 2.7-5 17Z" fill="#95cbbf"/>
+    <path stroke-width="1.6" d="m33 9 3.7 1.2m-5 3.4 2 .7"/>
+    <path fill="#fff9e9" d="m13.5 25 .3-13.6 11-2.3 5.6 2.8 1.4 13"/>
+    <path d="m19 16 6-1" fill="none" stroke-width="1.5"/>
+    <path d="m5 22 38 .3-3 15q-.3 2.6-3 2.7l-26-.4q-2.5 0-3-2.4Z" fill="#f19870"/>
+    <path d="M3 19.6q20 .7 41 .2l-.3 5q-20-.3-40.2 0Z" fill="#ffcb8f"/>
+    <path d="m15 30 .7 4.1M24 30l.1 4.5M33 30l-.8 4.4" stroke-width="2.6"/>
+  </g>`,
   bear: '<circle cx="6.4" cy="6.6" r="3.1"/><circle cx="17.6" cy="6.6" r="3.1"/><circle cx="12" cy="13.2" r="8.1"/><ellipse class="muzzle" cx="12" cy="15.6" rx="3.3" ry="2.6"/><circle class="dot" cx="8.9" cy="12" r=".95"/><circle class="dot" cx="15.1" cy="12" r=".95"/><ellipse class="dot" cx="12" cy="14.7" rx="1.1" ry=".8"/>',
   more: '<circle class="dot" cx="5" cy="12.4" r="1.75"/><circle class="dot" cx="11.4" cy="11.6" r="1.6"/><circle class="dot" cx="17.8" cy="12.2" r="1.85"/>',
   fold: '<path d="M3.6 4 19.4 3.5 19.9 12.2 3.8 12.8Z"/><path class="shade" d="M3.8 12.8 19.9 12.2 19.2 19 4.5 19.5Z" stroke-dasharray="2 1.6"/><path class="red" d="M11.6 15.6V9.2M9 11.6l2.6-2.7 2.6 2.7"/>',
@@ -1463,9 +1475,10 @@ function render(next) {
     if (next.viewDate === next.today) carriedCount = 0;
   }
   paintSent(next.kbSent);
-  // 知识库图标：登录了才有。
-  const kbIcon = document.getElementById('shelfKb');
-  if (kbIcon) kbIcon.hidden = !next.accountEditable;
+  for (const id of ['shelfKb', 'shelfPhotos']) {
+    const icon = document.getElementById(id);
+    if (icon) icon.hidden = !next.accountEditable;
+  }
   document.body.classList.toggle('is-history', isHistory());
   const visible = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
   const live = new Set(visible.map(item => item.id));

@@ -111,9 +111,9 @@ footer { color: var(--soft); font-size: 13px; }
 
 <div class="wrap">
 <header>
-  <div class="eyebrow">双屏修复开发版 · 基于 0.5.3（0690805） · 2026-12-14</div>
+  <div class="eyebrow">照片墙开发版 · 基于 0.5.12 后的 f469e0b · 2026-12-16</div>
   <h1>手账熊程序地图</h1>
-  <p class="lead">手账熊由两个程序组成：每台电脑上的<strong>桌面程序</strong>（桌宠、小镇、桌面贴、知识库），和一台<strong>主机</strong>（存所有内容、在后台叫熊整理）。下面六张图依次讲：谁和谁说话，一张贴怎么存下来，后台在做什么，数据放在哪，怎么检核和发布，以及以后上公网要改哪几处。</p>
+  <p class="lead">手账熊由两个程序组成：每台电脑上的<strong>桌面程序</strong>（桌宠、小镇、桌面贴、知识库、照片墙），和一台<strong>主机</strong>（存所有内容、在后台叫熊整理）。下面六张图依次讲：谁和谁说话，一张贴怎么存下来，后台在做什么，数据放在哪，怎么检核和发布，以及以后上公网要改哪几处。</p>
   <nav aria-label="目录"><ol>
     <li><a href="#overview">全貌</a></li>
     <li><a href="#save">一张贴怎么存下来</a></li>
@@ -143,7 +143,7 @@ footer { color: var(--soft); font-size: 13px; }
         <rect class="box" x="28" y="84" width="128" height="46" rx="8"/><text class="t" x="92" y="112" text-anchor="middle">桌宠</text>
         <rect class="box" x="164" y="84" width="128" height="46" rx="8"/><text class="t" x="228" y="112" text-anchor="middle">小镇</text>
         <rect class="box" x="300" y="84" width="128" height="46" rx="8"/><text class="t" x="364" y="112" text-anchor="middle">桌面贴 × 几张</text>
-        <rect class="box" x="28" y="140" width="128" height="46" rx="8"/><text class="t" x="92" y="168" text-anchor="middle">知识库</text>
+        <rect class="box" x="28" y="140" width="128" height="46" rx="8"/><text class="t" x="92" y="168" text-anchor="middle">知识库 · 照片墙</text>
         <rect class="box" x="164" y="140" width="128" height="46" rx="8"/><text class="t" x="228" y="168" text-anchor="middle">动画层（透明）</text>
         <rect class="box" x="300" y="140" width="128" height="46" rx="8"/><text class="t" x="364" y="164" text-anchor="middle">登录页</text><text class="s" x="364" y="180" text-anchor="middle">只在登录时出现</text>
         <line class="ln" x1="228" y1="192" x2="228" y2="246" marker-end="url(#a1)"/>
@@ -189,6 +189,7 @@ footer { color: var(--soft); font-size: 13px; }
   </figure>
   <ul class="keep">
     <li>页面拿不到主机地址和登录凭据。登录用的 cookie 只在主进程里读，所以页面就算出了问题，也偷不走你的登录。</li>
+    <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。永久删除前由原生对话框确认。</li>
     <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的，例如桌面贴不能删贴，过去的日子正文只读，可补星、挪位置和改天气心情。</li>
     <li>主机零依赖：只用 Node 自带的 HTTP 和 SQLite，没有第三方包。</li>
   </ul>
@@ -298,6 +299,7 @@ footer { color: var(--soft); font-size: 13px; }
         <dt>events/</dt><dd>便利贴建、改、撕、还原的事件</dd>
         <dt>desktop-updates/</dt><dd>放出的安装包、清单和签名</dd>
         <dt>backups/</dt><dd>备份：每日 14、每月 12、发布前 10、手动 10 份，各删各的。自动备份遇到目录或写入异常，10 分钟后重试。</dd>
+        <dt>.相纸校验.json</dt><dd>每份新备份用 SHA-256 记录相纸，备份之间通过硬链接复用相同图片，无法链接就复制。还原前校验，恢复的文件独立可写。待核对的删除会暂停备份。</dd>
       </dl>
     </div>
     <div class="place pc">
@@ -306,6 +308,7 @@ footer { color: var(--soft); font-size: 13px; }
         <dt>sticky-m2/…/notes/</dt><dd>每张贴一份本机稿，含未解决的 conflict</dd>
         <dt>sticky-m2/…/day-meta.json</dt><dd>按主机和账号分区，每天最后一组未确认的图章和操作编号</dd>
         <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态</dd>
+        <dt>photo-cache/</dt><dd>按主机、账号和图片编号缓存缩略图，长边 480 像素，总上限 128 MiB。原图按需读取。</dd>
         <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
         <dt>pet.json</dt><dd>小熊在哪（含多屏）、多大，以及小镇窗口位置大小</dd>
         <dt>keycount.json</dt><dd>还没交给主机的键鼠次数</dd>
@@ -474,9 +477,10 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice landing flush-request pass-reset kb-original kb-home update motion</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
           <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy drag toggle-maximize close</td></tr>
+          <tr><td class="mono">photos:</td><td>照片墙 ↔ 主进程</td><td class="mono">list image save-image tag purge drag toggle-maximize close · changed</td></tr>
           <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly tray-pull burst；回 settled flight</td></tr>
           <tr><td class="mono">workspace: update:</td><td>登录页 ↔ 主进程</td><td class="mono">workspace:hide workspace:minimize update:before update:ready</td></tr>
-          <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">viewport spawn-tray-box drawer-pull</td></tr>
+          <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">viewport spawn-tray-box drawer-pull open-kb open-photos</td></tr>
           <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state stage-ready feel update-box put-item remove-item move-loose dissolve-box launch-item context-menu delete-item drop-external stage-shape stage-focus。推送 state blur</td></tr>
         </tbody>
       </table></div>
@@ -489,6 +493,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td>登录</td><td class="mono">GET /api/auth/status · POST /api/auth/register login logout · GET /api/version</td><td>登录页、桌面主进程、发布脚本</td></tr>
           <tr><td>便利贴</td><td class="mono">GET /api/notes/status day history month drinks keys revision asset day-meta · POST create save placement delete restore reuse keys day-meta</td><td>本机存储、键鼠计数</td></tr>
           <tr><td>相纸</td><td class="mono">POST /api/notes/asset/create place delete restore</td><td>多行备注沿用 labelText 和正文上限。place 带 multilineCaption，额外行高不写入记录。</td></tr>
+          <tr><td>照片墙</td><td class="mono">GET /api/notes/photos · GET /api/notes/asset · POST /api/notes/photos/tag · POST /api/notes/photos/purge</td><td>历史与新增共用相纸，按时间翻页，标签筛选。永久删除核对账号、行版和引用。画板撕掉仍可恢复。</td></tr>
           <tr><td>每日整理</td><td class="mono">GET /api/notes/review · POST /api/notes/review</td><td>小镇整理卡</td></tr>
           <tr><td>知识库</td><td class="mono">GET kb/overview kb/tag · POST kb/run kb/memo kb/summary kb/item kb/item/delete kb/tag/rename kb/tag/merge kb/tag/delete</td><td>知识库窗口、整理卡的淡星</td></tr>
           <tr><td>来信</td><td class="mono">GET /api/letters</td><td>小镇信封</td></tr>
@@ -504,7 +509,8 @@ footer { color: var(--soft); font-size: 13px; }
         <tbody>
           <tr><td class="mono">store.ts</td><td class="mono">users · user_sessions</td><td>账号；每个账号一个登录会话（令牌只存散列）</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">notes · note_revisions · note_ops</td><td>便利贴正文和摆放；每次改字一版；重复提交的回执</td></tr>
-          <tr><td class="mono">store.ts</td><td class="mono">note_assets</td><td>相纸记录（原图在 data/note-assets/）</td></tr>
+          <tr><td class="mono">store.ts</td><td class="mono">note_assets</td><td>原图在 data/note-assets/。purged 为 2 时待核对，1 为已永久删除。中断重启只核对文件，避免再次删除。</td></tr>
+          <tr><td class="mono">store.ts</td><td class="mono">note_photo_tags</td><td>账号内一图多签，主机按工作日、创建时间和图片编号倒序翻页。</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_daily_reviews · note_review_previews</td><td>跨日后的每日整理（含自动重试次数 attempts）；「今天到现在」</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_day_meta · note_reuses · note_key_counts</td><td>天气心情；带到今天；按机、日、小时的键鼠次数</td></tr>
           <tr><td class="mono">kb.ts</td><td class="mono">kb_items · kb_tags · kb_item_tags · kb_aliases · kb_summaries · kb_sends · kb_memos</td><td>知识库条目（正文给汇总用；<span class="mono">title</span> 是窗口里露的大致标题，0.3.1 加，老库起来时补列）、标签和写法合并、熊的汇总、哪些星寄过、整理卡里想记住的</td></tr>

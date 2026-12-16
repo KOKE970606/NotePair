@@ -123,9 +123,17 @@ CREATE TABLE IF NOT EXISTS note_assets (
   label_date TEXT NOT NULL DEFAULT '',
   label_text TEXT NOT NULL DEFAULT '',
   deleted INTEGER NOT NULL DEFAULT 0,
+  purged INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, asset_id)
+);
+-- 照片墙直接使用相纸记录，每张图片可以贴多枚签。
+CREATE TABLE IF NOT EXISTS note_photo_tags (
+  user_id TEXT NOT NULL,
+  asset_id TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (user_id, asset_id, tag)
 );
 -- 键盘和鼠标：只记每小时按了几下，永远不记按的是哪个键。按账号、本机、日期、小时一行。
 CREATE TABLE IF NOT EXISTS note_key_counts (
@@ -165,6 +173,14 @@ export class DouBearStore {
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_notes_user_date ON notes(user_id, work_date, deleted)');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_note_revisions_user_note ON note_revisions(user_id, note_id, rev)');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_note_assets_user_date ON note_assets(user_id, work_date, note_id, deleted)');
+    // 老相纸保留原来的软删除语义。只有从照片墙确认永久删除才留下不可恢复的标记。
+    const assetCols = this.db.prepare('PRAGMA table_info(note_assets)').all() as Array<{ name: string }>;
+    if (!assetCols.some((col) => col.name === 'purged')) {
+      this.db.exec('ALTER TABLE note_assets ADD COLUMN purged INTEGER NOT NULL DEFAULT 0');
+    }
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_photo_wall ON note_assets(user_id, work_date DESC, created_at DESC, asset_id DESC)
+      WHERE note_id IS NULL AND deleted = 0`);
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_photo_tag ON note_photo_tags(user_id, tag, asset_id)');
     // 每日整理的自动重试次数。旧库没有这一列：补上，已有的行默认 0。
     const reviewCols = this.db.prepare('PRAGMA table_info(note_daily_reviews)').all() as Array<{ name: string }>;
     if (!reviewCols.some((col) => col.name === 'attempts')) {

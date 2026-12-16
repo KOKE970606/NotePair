@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { AutoBackup, BACKUP_KINDS, backupNow, listBackups } from '../src/backup.ts';
 import { DouBearStore } from '../src/store.ts';
+import { NoteStore } from '../src/notes.ts';
+import { listPhotos, purgePhoto, tagPhoto } from '../src/photo-wall.ts';
 
 const REPO = resolve(import.meta.dirname, '..', '..', '..');
 const run = (script: string, ...args: string[]) => spawnSync(process.execPath, [join(REPO, 'scripts', script), ...args], { cwd: REPO, encoding: 'utf8' });
@@ -33,6 +35,165 @@ async function tempRoot() {
   db.close();
   return root;
 }
+
+const photoFile = (dir: string, name = 'wall-photo') => join(dir, 'data', 'note-assets', 'u1', name + '.png');
+const inode = (file: string) => statSync(file, { bigint: true }).ino;
+const day = (n: number) => new Date(2026, 10, n, 8, 0, 0);
+function addPhoto(root: string) {
+  const db = new DouBearStore(root);
+  try {
+    db.db.prepare(`INSERT INTO note_assets (user_id, asset_id, work_date, name, mime, ext, byte_size, created_at, updated_at)
+      VALUES ('u1', 'wall-photo', '2026-11-01', '原图', 'image/png', 'png', 3, 'now', 'now')`).run();
+    mkdirSync(join(root, 'data', 'note-assets', 'u1'), { recursive: true });
+    writeFileSync(photoFile(root), 'abc');
+  } finally { db.close(); }
+}
+
+test('相纸删除若还没完成，备份不会接受这份中间状态', async () => {
+  const root = await tempRoot();
+  try {
+    addPhoto(root);
+    const db = new DouBearStore(root);
+    try { db.db.exec('UPDATE note_assets SET deleted=1, purged=2'); }
+    finally { db.close(); }
+    assert.throws(() => backupNow(root, { kind: 'daily', now: day(1) }), /有相纸正在删除/);
+    assert.equal(listBackups(join(root, 'backups'), 'daily').length, 0);
+    assert.equal(readFileSync(photoFile(root), 'utf8'), 'abc');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('同内容跨名称、跨备份种类复用，和可改写的线上原图分开；同名同长度换图后另存', async () => {
+  const root = await tempRoot();
+  try {
+    addPhoto(root);
+    const first = backupNow(root, { kind: 'daily', now: day(1) }).path;
+    assert.notEqual(inode(photoFile(first)), inode(photoFile(root)));
+    writeFileSync(photoFile(root, 'another-id'), 'abc');
+    const second = backupNow(root, { kind: 'manual', now: day(2) }).path;
+    assert.equal(inode(photoFile(second)), inode(photoFile(first)));
+    assert.equal(inode(photoFile(second, 'another-id')), inode(photoFile(first)));
+    assert.equal(readFileSync(photoFile(first), 'utf8'), 'abc');
+    writeFileSync(photoFile(root), 'xyz');
+    const third = backupNow(root, { kind: 'release', now: day(3) }).path;
+    assert.notEqual(inode(photoFile(third)), inode(photoFile(first)));
+    assert.equal(readFileSync(photoFile(third), 'utf8'), 'xyz');
+    assert.equal(readFileSync(photoFile(first), 'utf8'), 'abc');
+    assert.equal(inode(photoFile(third, 'another-id')), inode(photoFile(first)));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('照片墙永久删除且首份备份淘汰后，从另一份恢复独立原图、批注和多个标签', async () => {
+  const root = await tempRoot();
+  try {
+    addPhoto(root);
+    const before = new DouBearStore(root);
+    try {
+      const notes = new NoteStore(before.db, before.noteAssetsDir);
+      before.db.prepare('UPDATE note_assets SET label_text = ?').run('第三张\n云层的颜色');
+      const item = notes.getAsset('u1', 'wall-photo')!;
+      for (const name of ['配色', '插画']) assert.equal(tagPhoto(notes, item, name, 'add').status, 200);
+    } finally { before.close(); }
+    const first = backupNow(root, { kind: 'manual', now: day(1) }).path;
+    const second = backupNow(root, { kind: 'manual', now: day(2) }).path;
+    const shared = inode(photoFile(first));
+    const db = new DouBearStore(root);
+    try {
+      const notes = new NoteStore(db.db, db.noteAssetsDir);
+      const item = notes.getAsset('u1', 'wall-photo')!;
+      assert.equal(purgePhoto(notes, item, item.row_version).status, 200);
+      assert.equal(db.db.prepare('SELECT count(*) AS n FROM note_photo_tags').get()?.n, 0);
+      assert.ok(!existsSync(photoFile(root)));
+    } finally { db.close(); }
+    for (let n = 3; n <= BACKUP_KINDS.manual.keep + 1; n++) {
+      const backup = backupNow(root, { kind: 'manual', now: day(n) });
+      assert.ok(!existsSync(photoFile(backup.path)), '删除后的新备份不再带走原图');
+    }
+    assert.ok(!existsSync(first));
+    assert.equal(inode(photoFile(second)), shared);
+    const result = run('restore.mjs', second, '--root', root, '--port', String(await freePort()), '--yes');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(photoFile(root), 'utf8'), 'abc');
+    assert.notEqual(inode(photoFile(root)), shared);
+    const restored = new DouBearStore(root);
+    try {
+      const notes = new NoteStore(restored.db, restored.noteAssetsDir);
+      const wall = listPhotos(notes, 'u1', '2026-12-15', new URLSearchParams({ tag: '配色' })).body as any;
+      assert.equal(wall.items.length, 1);
+      assert.deepEqual(wall.items[0].tags, ['插画', '配色']);
+      assert.equal(wall.items[0].labelText, '第三张\n云层的颜色');
+    } finally { restored.close(); }
+    assert.ok(!existsSync(join(root, '.相纸校验.json')));
+    writeFileSync(photoFile(root), 'xyz');
+    assert.equal(readFileSync(photoFile(second), 'utf8'), 'abc');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('不支持硬链接时回到完整复制，旧备份无清单仍能独立还原', async (t) => {
+  const root = await tempRoot();
+  try {
+    addPhoto(root);
+    const first = backupNow(root, { kind: 'monthly', now: day(1) }).path;
+    const link = t.mock.method(fs, 'linkSync', () => { throw new Error('不支持硬链接'); });
+    const second = backupNow(root, { kind: 'daily', now: day(2) }).path;
+    assert.equal(link.mock.callCount(), 1);
+    assert.notEqual(inode(photoFile(first)), inode(photoFile(second)));
+    assert.equal(readFileSync(photoFile(second), 'utf8'), 'abc');
+    await rm(join(first, '.相纸校验.json'));
+    await rm(photoFile(root));
+    const result = run('restore.mjs', first, '--root', root, '--port', String(await freePort()), '--yes');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(photoFile(root), 'utf8'), 'abc');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('自选备份位置只在本位置内复用，并排除正在写入的目的地', async () => {
+  const root = await tempRoot();
+  try {
+    addPhoto(root);
+    const local = backupNow(root, { kind: 'daily', now: day(1) }).path;
+    const to = join(root, '独立存放', '副本');
+    const first = backupNow(root, { kind: 'manual', now: day(1), to }).path;
+    const second = backupNow(root, { kind: 'manual', now: day(2), to }).path;
+    assert.notEqual(inode(photoFile(first)), inode(photoFile(local)));
+    assert.equal(inode(photoFile(first)), inode(photoFile(second)));
+    assert.ok(!existsSync(join(second, '独立存放', '副本')));
+    const result = run('restore.mjs', second, '--root', root, '--port', String(await freePort()), '--yes');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /位于将被替换的文件夹/);
+    assert.ok(existsSync(photoFile(root)));
+    assert.throws(() => backupNow(root, { kind: 'manual', to: join(root, 'data', 'note-assets') }), /不能放进/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('快照缺图或大小不符时不留半份，备份中原图同长度损坏时拒绝还原并且下一份不复用', async () => {
+  const root = await tempRoot();
+  try {
+    addPhoto(root);
+    const first = backupNow(root, { kind: 'daily', now: day(1) }).path;
+    writeFileSync(photoFile(first), 'bad');
+    const result = run('restore.mjs', first, '--root', root, '--port', String(await freePort()), '--yes');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /相纸校验失败/);
+    assert.equal(readFileSync(photoFile(root), 'utf8'), 'abc');
+    const second = backupNow(root, { kind: 'daily', now: day(2) }).path;
+    assert.equal(readFileSync(photoFile(second), 'utf8'), 'abc');
+    writeFileSync(photoFile(root), 'ab');
+    assert.throws(() => backupNow(root, { kind: 'daily', now: day(3) }), /相纸缺失或大小不符/);
+    await rm(photoFile(root));
+    assert.throws(() => backupNow(root, { kind: 'daily', now: day(3) }), /相纸缺失或大小不符/);
+    assert.equal(readdirSync(join(root, 'backups')).length, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('手动备份：库一致地拷一份并查过，相纸和配置都带走，不带安装包和思源旧东西；还原先演示、加 --yes 才换，原来的挪开不删', async () => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-backup-'));

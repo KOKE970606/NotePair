@@ -163,10 +163,13 @@ test('跨盒移走、同盒调序、移出不碰文件、解除后散落列表�
   assert.equal(again.listBoxes().length, 1);
 });
 
-test('十色九图的标识、顺序和默认名称与界面相同，重开保留自定义名称', (t) => {
+test('十色十二图的标识、顺序和默认名称与界面相同，重开保留图标与自定义名称', (t) => {
   const { COLORS, THEME_ICONS } = require('./tray-box-physics.cjs');
   const colors = ['butter', 'mint', 'sky', 'apricot', 'lilac', 'obsidian', 'midnight', 'rose', 'crimson', 'frost'];
-  const names = { game: '游戏', work: '办公', draw: '画图', web: '网页', code: '代码', music: '音乐', galaxy: '日常', ai: '灵感', blackhole: '杂物' };
+  const names = {
+    game: '游戏', work: '办公', draw: '画图', web: '网页', code: '代码', music: '音乐',
+    galaxy: '日常', ai: '灵感', blackhole: '杂物', finance: '财经', education: '教育', fitness: '运动',
+  };
   assert.deepEqual(TRAY_COLORS, colors);
   assert.deepEqual(TRAY_COLORS, COLORS.map((entry) => entry.id));
   assert.deepEqual(TRAY_ICONS, Object.keys(names));
@@ -175,10 +178,11 @@ test('十色九图的标识、顺序和默认名称与界面相同，重开保�
   const opts = { userDataDir: tempDir(t), fingerprint: 'finger-colors' };
   const store = createTrayStore(opts);
   for (const [index, { id, name }] of THEME_ICONS.entries()) {
-    const { box } = store.createBox({ icon: id, color: colors[index] });
+    const color = colors[index % colors.length];
+    const { box } = store.createBox({ icon: id, color });
     assert.equal(box.icon, id);
     assert.equal(box.title, name + '盒子');
-    assert.equal(box.color, colors[index]);
+    assert.equal(box.color, color);
   }
   const { box } = store.createBox({ color: colors.at(-1) });
   const title = '一二三四五六七八九熊';

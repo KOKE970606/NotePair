@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 // 纸色、胶带色、饮品色、编号和星的格式、正文上限：见 note-kinds.cjs。
 const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
 const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs');
+const { PhotoCache } = require('./photo-cache.cjs');
 
 const dailyPlanId = date => `daily-plan-${date}`;
 // 用过喝水一排的人，新的一天在老位置摆回一排；编号按日期定死，两台电脑不会各摆一排。
@@ -75,6 +76,7 @@ function cleanAssetPlacement(raw = {}) {
 }
 
 function assetDirty(record) {
+  if (record.purged) return false;
   return !record.uploaded || !!record.change || record.noteId !== record.syncedNoteId || (record.noteId == null && (
     record.deleted !== record.syncedDeleted || JSON.stringify(record.placement) !== JSON.stringify(record.syncedPlacement)
   ));
@@ -198,6 +200,7 @@ function createNotesDesktop({
   root,
   serverUrl,
   fetchImpl,
+  nativeImage,
   now = () => new Date(),
   timezone = DEFAULT_ZONE,
 }) {
@@ -282,6 +285,12 @@ function createNotesDesktop({
   const assetOpIds = new Map();
   const assetTimers = new Map();
   const assetFlights = new Map();
+  const photoCache = new PhotoCache({ root, host: hostKeyOf(serverUrl), nativeImage });
+  const photoKey = (owner, assetId) => `${owner}:${assetId}`;
+  const purging = new Set();
+  const purged = new Map();
+  let photoSession = null;
+  let photoHistoryTimer;
   const listeners = new Set();
 
   const zoneToday = () => dayKeyInZone(now(), timezone);
@@ -399,6 +408,9 @@ function createNotesDesktop({
     if (!user || needsLogin) return { ok: false, error: '请先登录同一账号后保存图片' };
     const assetId = String(input.assetId || '');
     if (!NOTE_ID.test(assetId)) return { ok: false, error: '图片标识无效' };
+    if (purged.has(photoKey(user.id, assetId)) || purging.has(photoKey(user.id, assetId))) {
+      return { ok: false, error: '这张相纸已移除' };
+    }
     const mime = String(input.mime || '');
     const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[mime];
     if (!ext) return { ok: false, error: '只支持 PNG、JPEG、WebP 或 GIF' };
@@ -492,7 +504,7 @@ function createNotesDesktop({
       scheduleAsset(assetId, 4000);
       return;
     }
-    const current = () => user?.id === record.ownerId && assetRecords.get(assetId) === record;
+    const current = () => user?.id === record.ownerId && assetRecords.get(assetId) === record && !record.purged;
     if (!current() || stopped) return;
     const creating = !record.uploaded;
     let operation = record.change;
@@ -514,24 +526,29 @@ function createNotesDesktop({
         const bytes = await local.readAssetBytes(record.ownerId, assetId);
         if (!bytes || !current() || stopped) return;
         result = await request('POST', '/api/notes/asset/create', {
+          expectedOwnerId: record.ownerId,
           opId: record.opId, assetId, noteId: record.createNoteId, workDate: record.workDate,
           name: record.name, mime: record.mime, data: bytes.toString('base64'), placement: record.createPlacement,
         });
       } else {
         result = await request('POST', `/api/notes/asset/${operation.kind}`, {
+          expectedOwnerId: record.ownerId,
           assetId, noteId: null, opId: operation.opId, baseRow: operation.baseRow, placement: operation.placement, association: operation.association,
           multilineCaption: operation.kind === 'place' ? true : undefined,
         });
       }
     } catch {
-      if (user?.id !== record.ownerId || assetRecords.get(assetId) !== record) return;
+      if (!current()) return;
       identityChecked = false;
       lastError = '图片已暂存在本机，连上主机后自动上传';
       broadcast();
       scheduleAsset(assetId, 4000);
       return;
     }
-    if (user?.id !== record.ownerId || assetRecords.get(assetId) !== record) return;
+    if (!current()) return;
+    if (result.status === 410 && result.data?.assetId === assetId && result.data?.workDate === record.workDate) {
+      if (await purgeLocal(record.ownerId, record.workDate, result.data)) return;
+    }
     if (result.status === 401) {
       detachUser('登录已失效，图片留在本机');
       return;
@@ -578,17 +595,21 @@ function createNotesDesktop({
 
   /** 正式资源只经主进程取回，页面拿不到主机地址与凭据。 */
   async function readAsset(assetId) {
-    if (!user || !NOTE_ID.test(String(assetId))) return null;
+    if (!user || typeof assetId !== 'string' || !NOTE_ID.test(assetId)) return null;
     const ownerId = user.id;
-    const mime = assetRecords.get(assetId)?.mime || 'image/png';
+    const session = photoSession;
+    const current = () => user?.id === ownerId && session === photoSession && !purged.has(photoKey(ownerId, assetId));
+    if (!current()) return null;
+    const mime = assetRecords.get(assetId)?.mime || photoSession?.listed.get(assetId) || 'image/png';
     const localBytes = await local.readAssetBytes(ownerId, assetId).catch(() => null);
-    if (user?.id !== ownerId) return null;
+    if (!current()) return null;
     if (localBytes) return { mime, data: localBytes };
     try {
-      const res = await call(`${base}/api/notes/asset?id=${encodeURIComponent(assetId)}`);
+      const res = await call(`${base}/api/notes/asset?id=${encodeURIComponent(assetId)}&expectedOwnerId=${encodeURIComponent(ownerId)}`);
+      if (res.status === 401 && current()) detachUser('登录已失效，内容只在本机；重新登录同一账号后补传');
       if (res.status === 200) {
         const data = Buffer.from(await res.arrayBuffer());
-        if (user?.id !== ownerId) return null;
+        if (!current()) return null;
         return {
           mime: res.headers.get('content-type') || 'image/png',
           data,
@@ -607,12 +628,155 @@ function createNotesDesktop({
     return `data:${file.mime};base64,${Buffer.from(file.data).toString('base64')}`;
   }
 
+  function photoOwner() {
+    return !stopped && !needsLogin && user && user.id === photoSession?.owner ? user.id : null;
+  }
+
+  /** 墙上仅能读取这个登录会话列出的图，预览原图不驻留在缩图缓存。 */
+  async function photoImage(assetId, full = false) {
+    const owner = photoOwner();
+    const session = photoSession;
+    const active = () => owner && session === photoSession && owner === photoOwner() &&
+      session.listed.has(assetId) && !purged.has(photoKey(owner, assetId));
+    if (!active()) return '';
+    const read = async () => {
+      const file = await readAsset(assetId);
+      if (!file || !active() || !/^image\/(png|jpeg|gif|webp)$/i.test(file.mime)) return null;
+      return file;
+    };
+    if (full === true) {
+      const file = await read();
+      return file && active() ? `data:${file.mime};base64,${file.data.toString('base64')}` : '';
+    }
+    const url = await photoCache.get(owner, assetId, read, active);
+    return active() ? url : '';
+  }
+
+  function cleanupPhoto(owner, assetId, clear) {
+    const key = photoKey(owner, assetId);
+    const cleanup = Promise.allSettled([clear(), photoCache.remove(owner, assetId)]).then(results => {
+      if (results.some(result => result.status === 'rejected') && user?.id === owner) {
+        lastError = '主机已移除相纸，本机暂存未能清理干净';
+        broadcast();
+      }
+      purged.set(key, true);
+      return true;
+    });
+    purged.set(key, cleanup);
+    return track(cleanup);
+  }
+
+  // 永久删除以主机的同账号、同日、较新行号为准。普通撕掉走原先的可撤销分支。
+  async function purgeLocal(owner, date, marker, previous) {
+    const { assetId, rowVersion } = marker;
+    if (marker.purged !== true || !DATE.test(date) || (marker.workDate != null && marker.workDate !== date) ||
+        typeof assetId !== 'string' || !NOTE_ID.test(assetId) ||
+        !Number.isSafeInteger(rowVersion) || rowVersion < 1) return false;
+    const key = photoKey(owner, assetId);
+    const mine = user?.id === owner;
+    const record = (mine && assetRecords.get(assetId)) || previous;
+    if (record && (record.ownerId !== owner || record.workDate !== date || rowVersion <= record.rowVersion)) return false;
+    if (purged.has(key)) return purged.get(key);
+    purged.set(key, true);
+    const keepDraft = record && (assetDirty(record) || record.persistFailed || record.conflict);
+    if (mine) {
+      const listed = photoSession?.listed.delete(assetId);
+      if (date !== today) {
+        clearTimeout(photoHistoryTimer);
+        photoHistoryTimer = setTimeout(() => void loadHistory(), 400);
+        photoHistoryTimer.unref?.();
+      }
+      clearTimeout(assetTimers.get(assetId));
+      assetTimers.delete(assetId);
+      assetOpIds.delete(assetId);
+      if (keepDraft) {
+        // 另一台机器已彻底删除。保住本地未传的稿，但不再展示、上传或用旧回执复活。
+        record.purged = record.conflict = true;
+        lastError = '相纸已在别处彻底删除，本机未同步的修改仍保留在暂存目录';
+      } else {
+        assetRecords.delete(assetId);
+      }
+      if (record || listed) broadcast();
+    }
+    const clear = async () => {
+      if (keepDraft) {
+        if (mine) await persistAsset(record);
+        return;
+      }
+      // 等待先前的落盘结束，防止目录清完后迟到的改名又写回旧文件。
+      await record?.pendingWrite?.catch(() => {});
+      await local.removeAsset(owner, assetId);
+    };
+    return cleanupPhoto(owner, assetId, clear);
+  }
+
+  async function photoWall(action, input = {}) {
+    const owner = photoOwner();
+    const session = photoSession;
+    const error = (status, message) => ({ status, data: { error: message } });
+    if (!owner) return error(401, '请先登录');
+    if (!input || typeof input !== 'object') return error(400, '照片墙请求无效');
+    const { assetId, baseRow, tag } = input;
+    let route = '/api/notes/photos';
+    let body, record, lock;
+    if (action === 'list') {
+      const query = new URLSearchParams({ expectedOwnerId: owner });
+      for (const name of ['tag', 'cursor', 'limit']) {
+        if (input[name] != null && input[name] !== '') query.set(name, String(input[name]));
+      }
+      route += '?' + query;
+    } else {
+      if (!['tag', 'purge'].includes(action) || !session.listed.has(assetId)) return error(400, '请重新打开照片墙');
+      if (action === 'tag') {
+        if (typeof tag !== 'string' || !['add', 'remove'].includes(input.action)) return error(400, '标签操作无效');
+        body = { expectedOwnerId: owner, assetId, tag, action: input.action };
+      } else {
+        if (!Number.isSafeInteger(baseRow) || baseRow < 1) return error(400, '相纸版本无效');
+        record = assetRecords.get(assetId);
+        const key = photoKey(owner, assetId);
+        if (purging.has(key) || (record && (record.persistFailed || record.conflict || assetDirty(record) || assetFlights.has(record)))) {
+          return error(409, '这张相纸有修改还没有同步，请稍后再试');
+        }
+        lock = key;
+        purging.add(lock);
+        body = { expectedOwnerId: owner, assetId, baseRow };
+      }
+      route += '/' + action;
+    }
+    try {
+      const { status, data } = await request(body ? 'POST' : 'GET', route, body);
+      // 已确认的清理仍落回原账号，即使等待时用户已切换到另一账号。
+      if (body && status === 410 && data?.assetId === assetId && session === photoSession) {
+        await purgeLocal(owner, data.workDate, data, record);
+      }
+      if (lock && status === 200 && !(data?.ok === true && data.assetId === assetId && data.rowVersion > baseRow &&
+          await purgeLocal(owner, data.workDate, data, record))) return error(502, '删除回执不完整，请刷新照片墙');
+      if (photoSession !== session || photoOwner() !== owner) return error(401, '登录账号已变化');
+      if (status === 401 || (status === 200 && action === 'list' && data?.ownerId !== owner)) {
+        detachUser('请重新登录后打开照片墙');
+        return error(401, '请重新登录后打开照片墙');
+      }
+      if (status === 200 && action === 'list') {
+        if (!Array.isArray(data.items)) return error(502, '照片墙暂时不可读');
+        data.items = data.items.filter(item => typeof item?.assetId === 'string' && NOTE_ID.test(item.assetId) &&
+          !purged.has(photoKey(owner, item.assetId)));
+        for (const item of data.items) session.listed.set(item.assetId, item.mime);
+      }
+      return { status, data: data || {} };
+    } catch {
+      return error(0, '暂时连不上主机，过一会儿再试');
+    } finally {
+      if (lock) purging.delete(lock);
+    }
+  }
+
   /**
    * 独立相纸摆放：只推进该资源的行版本，不动正文与其他贴。
    * 本地先记意图，服务端用 baseRow 做乐观锁；失败保留现有摆放并提示。
    */
   async function saveAssetPatch(assetId, patch = {}, association) {
     if (!user || needsLogin || (!association && viewDate !== today)) return { ok: false, error: '这张相纸当前只读' };
+    if (purging.has(photoKey(user.id, assetId)) || purged.has(photoKey(user.id, assetId))) return { ok: false, error: '这张相纸已移除' };
     const record = assetRecords.get(assetId);
     if (!record || record.ownerId !== user.id || record.workDate !== today ||
         (record.noteId !== null && (!association || record.noteId !== association.noteId))) {
@@ -638,7 +802,7 @@ function createNotesDesktop({
   function visibleAssets() {
     const out = [];
     for (const record of assetRecords.values()) {
-      if (record.workDate !== viewDate || record.deleted) continue;
+      if (record.workDate !== viewDate || record.deleted || record.purged) continue;
       out.push({
         assetId: record.assetId,
         noteId: record.noteId,
@@ -662,7 +826,7 @@ function createNotesDesktop({
     );
     const localDays = [...records.values()].filter(r => !r.desired.deleted).map(r => r.workDate);
     for (const asset of assetRecords.values()) {
-      if (asset.noteId == null && !asset.deleted) localDays.push(asset.workDate);
+      if (asset.noteId == null && !asset.deleted && !asset.purged) localDays.push(asset.workDate);
     }
     const history = [...new Set([...historyDays.keys(), ...localDays])]
       .filter((d) => d < today)
@@ -725,6 +889,7 @@ function createNotesDesktop({
       return false;
     }
     identityChecked = true;
+    photoSession ??= { owner, listed: new Map() };
     timezone = validTimeZone(status.data.timezone, timezone);
     if (DATE.test(String(status.data.today))) {
       refreshToday({ respectComposing: true, next: status.data.today });
@@ -749,6 +914,7 @@ function createNotesDesktop({
 
   function stopTimers() {
     clearTimeout(dayRetry);
+    clearTimeout(photoHistoryTimer);
     remoteReads.clear();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
@@ -1002,6 +1168,7 @@ function createNotesDesktop({
       const servedToday = DATE.test(String(status.data.today)) ? status.data.today : zoneToday();
       if (!user || user.id !== next.id) {
         // 换账号：只换分区，旧账号的本机稿留在原目录，不显示也不发送。
+        photoSession = null;
         user = { id: next.id, name: next.name };
         today = servedToday;
         records.clear();
@@ -1019,6 +1186,7 @@ function createNotesDesktop({
         if (!dayQueue?.entries) await loadDayQueue(next.id);
         refreshToday({ respectComposing: true, next: servedToday });
       }
+      if (!photoSession && user?.id === next.id && !needsLogin) photoSession = { owner: next.id, listed: new Map() };
       if (viewDate > today) viewDate = today;
       track(local.rememberIdentity(user, timezone).catch(() => {}));
       broadcast();
@@ -1074,6 +1242,13 @@ function createNotesDesktop({
     for (const raw of await local.listAssetRecords(owner)) {
       if (user?.id !== owner) return;
       if (!raw || !NOTE_ID.test(String(raw.assetId)) || raw.ownerId !== owner) continue;
+      const key = photoKey(owner, raw.assetId);
+      if (raw.purged === true) {
+        if (raw.conflict) purged.set(key, true);
+        else await cleanupPhoto(owner, raw.assetId, () => local.removeAsset(owner, raw.assetId));
+        continue;
+      }
+      if (purged.has(key)) continue;
       const record = {
         assetId: raw.assetId,
         opId: String(raw.opId || crypto.randomUUID()),
@@ -1140,6 +1315,7 @@ function createNotesDesktop({
       const attached = Array.isArray(res.data.attachedAssets) ? res.data.attachedAssets : [];
       for (const asset of [...res.data.assets, ...attached]) {
         if (typeof asset?.assetId !== 'string' || !NOTE_ID.test(asset.assetId) || (asset.workDate && asset.workDate !== date) || asset.deleted) continue;
+        if (purged.has(photoKey(owner, asset.assetId))) continue;
         const existing = assetRecords.get(asset.assetId);
         if (existing && !newer(existing, asset.rowVersion)) continue;
         const placement = cleanAssetPlacement(asset.placement);
@@ -1165,7 +1341,7 @@ function createNotesDesktop({
       records.set(record.noteId, record);
       void persist(record);
     }
-    // 空列表不是删除证据。旧主机无标记时照旧保留；只同步删除状态，保留正文和原图。
+    // 空列表不是删除证据。旧主机无标记时照旧保留；仅明确的永久删除标记会清理原图。
     const deleted = res.data.deletions;
     if (res.data.ownerId !== owner || !Array.isArray(deleted?.notes) || !Array.isArray(deleted.assets)) return;
     for (const marker of deleted.notes) {
@@ -1175,13 +1351,19 @@ function createNotesDesktop({
       record.synced.deleted = record.desired.deleted = true;
       void persist(record);
     }
+    const cleanups = [];
     for (const marker of deleted.assets) {
+      if (marker?.purged === true) {
+        cleanups.push(purgeLocal(owner, date, marker));
+        continue;
+      }
       const record = assetRecords.get(marker?.assetId);
       if (!record || !newer(record, marker.rowVersion)) continue;
       record.rowVersion = marker.rowVersion;
       record.syncedDeleted = record.deleted = true;
       void persistAsset(record).catch(() => {});
     }
+    if (cleanups.length) await Promise.all(cleanups);
   }
 
   async function loadHistory() {
@@ -1663,6 +1845,7 @@ function createNotesDesktop({
    */
   function detachUser(message) {
     stopTimers();
+    photoSession = null;
     identityChecked = false;
     needsLogin = true;
     if (message) lastError = message;
@@ -1671,6 +1854,7 @@ function createNotesDesktop({
 
   function clearIdentity() {
     stopTimers();
+    photoSession = null;
     identityChecked = false;
     needsLogin = true;
     user = null;
@@ -1756,6 +1940,9 @@ function createNotesDesktop({
     uploadImage,
     readAsset,
     readAssetDataUrl,
+    photoOwner,
+    photoWall,
+    photoImage,
     saveAssetPatch,
     _internals: {
       records,

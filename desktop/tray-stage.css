@@ -380,8 +380,6 @@ html, body, .desktop-stage {
 .customize-panel {
   position: absolute;
   z-index: 30;
-  width: 256px;
-  height: 374px;
   padding: 11px;
   border-radius: 18px;
   pointer-events: auto;
@@ -427,7 +425,7 @@ html, body, .desktop-stage {
   border: 1px solid rgb(111 90 67 / .12);
 }
 .panel-zone.zone-color { background: rgb(241 247 238 / .72); }
-.panel-zone.zone-icon  { background: rgb(242 246 252 / .76); flex: 1; }
+.panel-zone.zone-icon { background: rgb(242 246 252 / .76); flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 
 .slip-input {
   width: 100%; padding: 6px 10px;

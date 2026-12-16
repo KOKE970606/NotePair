@@ -20,7 +20,7 @@ test('格子尺寸与 72px 大图标及两排十色、深色自适应校准同�
   assert.equal(physics.COLORS.some((c) => c.id === 'emerald'), false);
   assert.equal(physics.colorTone('butter'), 'light');
   assert.equal(physics.colorTone('frost'), 'light');
-  assert.equal(physics.PANEL.height, 374);
+  assert.equal(physics.PANEL.height, 448);
   const stageCss = fs.readFileSync(path.join(__dirname, 'tray-stage.css'), 'utf8');
   assert.match(stageCss, /\.box-big-ico\s*\{[^}]*width:\s*72px;\s*height:\s*72px/);
   assert.match(stageCss, /\[data-tone="dark"\]/);
@@ -32,9 +32,34 @@ test('格子尺寸与 72px 大图标及两排十色、深色自适应校准同�
   assert.equal(physics.pickPanelSide({ x: 20, y: 400, width: 1200, height: 420 }, space).side, 'top');
 });
 
-test('22 张手绘素材在开发目录里，地址用主进程给的基址拼', () => {
+test('四排面板在副屏底部向上收齐，高度不足时缩到工作区内', () => {
+  for (const height of [1040, 440]) {
+    const area = { x: -1920, y: 120, width: 1920, height };
+    const box = { x: -370, y: area.y + height - 245, width: 284, height: 230 };
+    const panel = physics.pickPanelSide(box, area);
+    assert.equal(panel.side, 'left');
+    assert.ok(panel.x >= area.x && panel.y >= area.y);
+    assert.ok(panel.y + panel.height <= area.y + height - 44);
+    assert.equal(panel.height < physics.PANEL.height, height === 440);
+  }
+});
+
+test('十二枚主题图标共用十张原稿，最后三枚按左中右取图，拖动与盒顶共用地址', () => {
+  const base = 'file:///D:/doubear/assets/art/desktop-tray';
+  const icons = physics.THEME_ICONS;
+  assert.equal(icons.length, 12);
+  assert.deepEqual(icons.slice(-3).map(icon => physics.iconHref(base, icon)),
+    ['left', 'center', 'right'].map(cell => base + '/tray-topics.png#tray-' + cell));
+  assert.equal(physics.iconHref(base, icons[1]), base + '/tray-work.png');
+  assert.equal(physics.iconHref('', icons.at(-1)), '');
+  const sheet = fs.readFileSync(path.join(ART_DIR, 'tray-topics.png'));
+  assert.equal(sheet.readUInt32BE(16), sheet.readUInt32BE(20) * 3);
+  assert.equal(sheet[25], 6, '透明底 RGBA');
+});
+
+test('23 张手绘素材在开发目录里，地址用主进程给的基址拼', () => {
   const names = physics.artFiles();
-  assert.equal(names.length, 22);
+  assert.equal(names.length, 23);
   const onDisk = fs.readdirSync(ART_DIR).filter((name) => name.endsWith('.png')).sort();
   assert.deepEqual(onDisk, names.slice().sort());
   const href = physics.artHref('file:///D:/doubear/assets/art/desktop-tray', 'tray-work.png');

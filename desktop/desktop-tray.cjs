@@ -24,7 +24,7 @@ function createDesktopTray(opts) {
   const ipcMain = opts.ipcMain;
   const fxLayer = opts.fxLayer || null;
   const canOpenKb = opts.canOpenKb || (() => false);
-  const onOpenKb = opts.onOpenKb || null;
+  const openWindow = { kb: opts.onOpenKb, photos: opts.onOpenPhotos };
   const getTownWin = opts.getTownWin || (() => null);
   const assetsDir = opts.assetsDir || '';
   const workArea = opts.workArea;
@@ -575,13 +575,13 @@ function createDesktopTray(opts) {
 
   async function handleDrawerPull(event, payload) {
     if (!isTown(event) || !payload || typeof payload.phase !== 'string') return { ok: false, reason: 'window' };
-    const kind = payload.kind === 'kb' ? 'kb' : 'tray-box';
+    const kind = ['kb', 'photos'].includes(payload.kind) ? payload.kind : 'tray-box';
     if (payload.phase === 'start') {
       if (!payload.anchor || !Number.isFinite(payload.anchor.x) || !Number.isFinite(payload.anchor.y)) return { ok: false, reason: 'point' };
-      if (kind === 'kb' && !canOpenKb()) return { ok: false, reason: 'auth' };
-      if (kind === 'kb') {
-        drawerPull = { kind: 'kb' };
-        fxLayer?.trayPullStart({ kind: 'kb', anchor: payload.anchor, artBaseUrl: artBase(), popDistance: 64 });
+      if (kind !== 'tray-box') {
+        if (!canOpenKb()) return { ok: false, reason: 'auth' };
+        drawerPull = { kind };
+        fxLayer?.trayPullStart({ kind, anchor: payload.anchor, artBaseUrl: artBase(), popDistance: 64 });
         return { ok: true };
       }
       spawnSeq += 1;
@@ -592,7 +592,7 @@ function createDesktopTray(opts) {
       fxLayer?.trayPullStart({
         kind: 'tray-box',
         anchor: payload.anchor,
-        iconUrl: physics.artHref(artBase(), pickIcon.file),
+        iconUrl: physics.iconHref(artBase(), pickIcon),
         label: `${pickIcon.name}盒子`,
         colorHex: pickColor.hex,
         colorRgb: pickColor.rgb,
@@ -611,8 +611,8 @@ function createDesktopTray(opts) {
       drawerPull = null;
       const res = fxLayer?.trayPullEnd() || { popped: false, screenX: 0, screenY: 0 };
       if (!current || !res.popped) return { ok: true, popped: false };
-      if (current.kind === 'kb') {
-        if (canOpenKb() && onOpenKb) onOpenKb({ x: res.screenX, y: res.screenY });
+      if (current.kind !== 'tray-box') {
+        if (canOpenKb()) openWindow[current.kind]?.({ x: res.screenX, y: res.screenY });
         return { ok: true, popped: true };
       }
       const created = await spawnBox({

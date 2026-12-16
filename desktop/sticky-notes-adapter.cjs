@@ -25,6 +25,10 @@ function createStickyNotesAdapter({ notes }) {
       assetSrc.clear();
       assetLoads.clear();
     }
+    // 只留当前画板的原图。翻页、撕掉或彻底删除后，迟到的读取也不得重新挂回来。
+    const live = new Set((state.assets || []).map(asset => asset.assetId));
+    for (const id of assetSrc.keys()) if (!live.has(id)) assetSrc.delete(id);
+    for (const id of assetLoads.keys()) if (!live.has(id)) assetLoads.delete(id);
     latest = state;
   }
 
@@ -80,6 +84,8 @@ function createStickyNotesAdapter({ notes }) {
         y: asset.placement.y,
         width: asset.placement.width,
         height: asset.placement.height,
+        rowVersion: asset.rowVersion,
+        dirty: asset.status !== 'saved',
         placement: asset.placement,
         src: assetSrc.get(asset.assetId) || '',
         formal: true,
@@ -232,7 +238,7 @@ function createStickyNotesAdapter({ notes }) {
     if (assetLoads.has(assetId)) return assetLoads.get(assetId);
     const epoch = assetOwnerEpoch;
     const pending = Promise.resolve(notes.readAssetDataUrl?.(assetId)).then(url => {
-      if (!url || epoch !== assetOwnerEpoch) return '';
+      if (!url || epoch !== assetOwnerEpoch || assetLoads.get(assetId) !== pending) return '';
       assetSrc.set(assetId, url);
       return url;
     }).catch(() => '').finally(() => {
@@ -283,6 +289,9 @@ function createStickyNotesAdapter({ notes }) {
     placePhoto,
     uploadImage,
     assetUrl,
+    photoOwner: () => notes.photoOwner(),
+    photoWall: (action, data) => notes.photoWall(action, data),
+    photoImage: (assetId, full = false) => notes.photoImage(assetId, full),
     remove,
     holdDay: (key, active) => notes.holdDay?.(key, active),
     readReview: (date, run) => notes.readReview(date, run),

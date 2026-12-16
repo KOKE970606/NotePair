@@ -1,5 +1,5 @@
 /**
- * 备份主机数据。库用 VACUUM INTO 拷一份（主机开着也行，拷出来的是一致的一整份），拷完自己查一遍；其余文件照原样复制。
+ * 备份主机数据。库用 VACUUM INTO 拷一份（主机开着也行），相纸只在备份间按内容复用，其他文件照原样复制。
  * 主机每天自动备一份（AutoBackup），发布前、手动双击 备份.bat 也走这里（scripts/backup.mjs）。
  *
  * 四种备份各自有上限，各删各的旧份，互不挤占：
@@ -7,8 +7,9 @@
  * 文件夹名：<日期_时间>_<种类>[-说明]，例如 2026-11-25_000312_每日、2026-11-25_101500_发布前-0.3.1。
  * 只认这种名字的文件夹，别的（还原前-…、自己放进去的）一律不碰。
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import fs, { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 export type BackupKind = 'daily' | 'monthly' | 'release' | 'manual';
@@ -29,16 +30,20 @@ const LIVE_DB = /^doubear\.sqlite(-wal|-shm|-journal)?$/i;
  * 递归复制。不用 fs.cpSync：Node 24 在 Windows 上，目标路径里有中文时它会把文件夹名写成乱码，
  * 中文多了还会让进程直接崩掉。
  */
-export function copyTree(from: string, to: string, skip: (entry: string, dir: string) => boolean = () => false): void {
+export function copyTree(
+  from: string, to: string,
+  skip: (entry: string, dir: string) => boolean = () => false,
+  copy: (src: string, dest: string) => void = copyFileSync,
+): void {
   if (statSync(from).isDirectory()) {
     mkdirSync(to, { recursive: true });
     for (const entry of readdirSync(from)) {
       if (skip(entry, from)) continue;
-      copyTree(join(from, entry), join(to, entry), skip);
+      copyTree(join(from, entry), join(to, entry), skip, copy);
     }
     return;
   }
-  copyFileSync(from, to);
+  copy(from, to);
 }
 
 function measure(dir: string): { files: number; bytes: number } {
@@ -94,6 +99,132 @@ export function defaultBackupDir(root: string): string {
   return join(root, 'backups');
 }
 
+/** 包括目录本身。Windows 路径可能只有盘符或目录名大小写不同。 */
+export function containsPath(dir: string, target: string): boolean {
+  const path = relative(dir, target);
+  return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep);
+}
+
+// 每份备份都有完整的相纸目录。校验清单只放在备份根，不进主机数据或还原后的目录。
+const PHOTO_INDEX = '.相纸校验.json';
+const PHOTO_PATH = /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/;
+type Photo = { path: string; sha256: string; source: string; stored: string };
+const photosDir = (base: string) => join(base, 'data', 'note-assets');
+const hashPhoto = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+function photoIndex(backup: string): Photo[] | null {
+  const file = join(backup, PHOTO_INDEX);
+  if (!existsSync(file)) return null;
+  const photos = JSON.parse(readFileSync(file, 'utf8'));
+  if (!Array.isArray(photos) || photos.some((p) => !p || typeof p.path !== 'string' || !PHOTO_PATH.test(p.path)
+      || typeof p.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(p.sha256))) throw new Error('相纸校验清单损坏');
+  return photos;
+}
+
+// 以已拷出的库为准。备份期间若原图被删除，不能把少图的快照当成成功。
+function requiredPhotos(db: DatabaseSync): Map<string, number> {
+  const required = new Map<string, number>();
+  const columns = new Set(db.prepare('PRAGMA table_info(note_assets)').all().map((row) => row.name));
+  if (columns.size === 0) return required; // 还没有相纸的早期库。
+  if (columns.has('purged') && db.prepare('SELECT 1 FROM note_assets WHERE purged = 2 LIMIT 1').get()) {
+    throw new Error('有相纸正在删除，请待主机完成核对后重试备份');
+  }
+  const active = columns.has('deleted') ? ' WHERE deleted = 0' : '';
+  for (const row of db.prepare('SELECT user_id, asset_id, ext, byte_size FROM note_assets' + active).iterate()) {
+    const path = `${row.user_id}/${row.asset_id}.${row.ext}`;
+    if (!PHOTO_PATH.test(path)) throw new Error('相纸路径异常');
+    required.set(path, Number(row.byte_size));
+  }
+  return required;
+}
+
+function checkRequired(backup: string, required: Map<string, number>, photos: Photo[] | null): void {
+  const indexed = photos && new Set(photos.map((photo) => photo.path));
+  for (const [path, size] of required) {
+    const file = lstatSync(join(photosDir(backup), path), { throwIfNoEntry: false });
+    if (!file?.isFile() || file.size !== size || (indexed && !indexed.has(path))) {
+      throw new Error('相纸缺失或大小不符，请检查原图后重试：' + path);
+    }
+  }
+}
+
+/** 在挪动现有数据之前逐张验算。旧备份没有清单，仍查库中相纸是否齐全。 */
+export function verifyBackupPhotos(backup: string, db: DatabaseSync): void {
+  const photos = photoIndex(backup);
+  checkRequired(backup, requiredPhotos(db), photos);
+  for (const { path, sha256 } of photos ?? []) {
+    const file = join(photosDir(backup), path);
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || hashPhoto(file) !== sha256) {
+      throw new Error('相纸校验失败：' + path);
+    }
+  }
+}
+
+function photoStat(file: string) {
+  const info = lstatSync(file, { bigint: true });
+  if (!info.isFile()) throw new Error('相纸必须是普通文件：' + file);
+  const id = [info.dev, info.ino].join(':');
+  const stamp = [id, info.size, info.mtimeNs].join(':');
+  return { id, stamp, source: stamp + ':' + info.ctimeNs };
+}
+
+function backupPhotos(root: string, work: string, into: string, required: Map<string, number>): number {
+  const source = photosDir(root);
+  const photos: Photo[] = [];
+  let reused = 0;
+  const byPath = new Map<string, Photo>();
+  const byHash = new Map<string, { file: string; stored: string }>();
+  const previous = backupGroups(into).flatMap(({ names }) => names).sort();
+  // 通常最近一份就有全部原图。遇到新内容再向前找，最多读各份的清单一次。
+  function loadPrevious() {
+    while (previous.length) {
+      const backup = join(into, previous.pop()!);
+      let index: Photo[] | null;
+      try { index = photoIndex(backup); } catch { continue; } // 清单不可用时不从这份复用。
+      if (!index) continue;
+      for (const photo of index) {
+        if (!byPath.has(photo.path)) byPath.set(photo.path, photo);
+        if (!byHash.has(photo.sha256)) byHash.set(photo.sha256, { file: join(photosDir(backup), photo.path), stored: photo.stored });
+      }
+      break;
+    }
+  }
+  loadPrevious();
+  function savePhoto(from: string, to: string) {
+    const path = relative(source, from).split(sep).join('/');
+    if (!PHOTO_PATH.test(path)) return copyFileSync(from, to);
+    const live = photoStat(from);
+    const last = byPath.get(path);
+    // 相纸一经保存不再改写。文件标识、大小、写入和变更时间都未变时，复用上次的摘要。
+    const sha256 = last && last.source === live.source ? last.sha256 : hashPhoto(from);
+    while (!byHash.has(sha256) && previous.length) loadPrevious();
+    const match = byHash.get(sha256);
+    let linked = false;
+    if (match) {
+      try {
+        const old = photoStat(match.file);
+        // 创建硬链接会改变 ctime，所以备份端只比对标识、大小和写入时间。
+        if (old.id !== live.id && (old.stamp === match.stored || hashPhoto(match.file) === sha256)) {
+          fs.linkSync(match.file, to);
+          linked = true;
+          reused++;
+        }
+      } catch { /* 文件系统不支持硬链接、旧份已淘汰等情况都重新复制。 */ }
+    }
+    if (!linked) {
+      copyFileSync(from, to, constants.COPYFILE_EXCL);
+      if (hashPhoto(to) !== sha256) throw new Error('相纸复制校验失败：' + path);
+    }
+    const stored = photoStat(to).stamp;
+    photos.push({ path, sha256, source: live.source, stored });
+    byHash.set(sha256, { file: to, stored });
+  }
+  if (existsSync(source)) copyTree(source, photosDir(work), (name) => name.startsWith('.') && name.endsWith('.tmp'), savePhoto);
+  checkRequired(work, required, photos);
+  writeFileSync(join(work, PHOTO_INDEX), JSON.stringify(photos), 'utf8');
+  return reused;
+}
+
 /** 文件夹名里的「日期_时间」（本机时间）换成时刻；认不出就是 null。 */
 export function backupTime(name: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})_/.exec(name);
@@ -132,18 +263,20 @@ export function backupNow(rootIn: string, opts: { kind: BackupKind; note?: strin
   const liveDb = join(root, 'data', 'doubear.sqlite');
   if (!existsSync(liveDb)) throw new Error(`没找到主机库：${liveDb}`);
   const into = resolve(opts.to || defaultBackupDir(root));
-  if (into === root || into.startsWith(join(root, 'data')) || into.startsWith(join(root, 'config'))) throw new Error('备份不能放进 data 或 config 里面');
+  if (!relative(root, into) || containsPath(join(root, 'data'), into) || containsPath(join(root, 'config'), into)) throw new Error('备份不能放进 data 或 config 里面');
+  // 自定义目的地也要排除，避免复制正在写入的目录。
+  const skipTarget = (name: string, dir: string) => relative(join(dir, name), into) === '';
   const note = opts.note ? String(opts.note).replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40) : '';
   const now = opts.now ?? new Date();
   const name = `${stamp(now)}_${kind.label}${note ? `-${note}` : ''}`;
   const final = join(into, name);
   if (existsSync(final)) throw new Error(`已经有这个备份了：${final}`);
-  const work = join(into, `.正在备份-${name}`);
-  rmSync(work, { recursive: true, force: true });
-  mkdirSync(join(work, 'data'), { recursive: true });
+  mkdirSync(into, { recursive: true });
+  const work = mkdtempSync(join(into, `.正在备份-${name}-`));
 
   try {
     // 1. 库：只读打开、整库拷出，拷完自己查一遍。坏的备份不算备份。
+    mkdirSync(join(work, 'data'));
     const copyDb = join(work, 'data', 'doubear.sqlite');
     const live = new DatabaseSync(liveDb, { readOnly: true });
     try {
@@ -154,24 +287,27 @@ export function backupNow(rootIn: string, opts: { kind: BackupKind; note?: strin
     let integrity = '';
     let users = 0;
     let notes = 0;
+    let required: Map<string, number>;
     try {
       integrity = String((check.prepare('PRAGMA integrity_check').get() as any)?.integrity_check ?? '');
       users = Number((check.prepare('SELECT COUNT(*) AS c FROM users').get() as any)?.c ?? 0);
       notes = Number((check.prepare('SELECT COUNT(*) AS c FROM notes WHERE deleted = 0').get() as any)?.c ?? 0);
+      required = requiredPhotos(check);
     } finally { check.close(); }
     if (integrity !== 'ok') throw new Error(`拷出来的库检查没过：${integrity}`);
 
-    // 2. 其余文件照原样复制。
+    // 2. 相纸按内容去重，其余文件照原样复制。
+    const reused = backupPhotos(root, work, into, required);
     for (const entry of readdirSync(root, { withFileTypes: true })) {
-      if (SKIP_TOP.has(entry.name.toLowerCase()) || entry.name.startsWith('.')) continue;
+      if (SKIP_TOP.has(entry.name.toLowerCase()) || entry.name.startsWith('.') || skipTarget(entry.name, root)) continue;
       const from = join(root, entry.name);
-      if (entry.name === 'data' && entry.isDirectory()) {
+      if (!relative(join(root, 'data'), from) && entry.isDirectory()) {
         for (const inner of readdirSync(from)) {
-          if (!LIVE_DB.test(inner)) copyTree(join(from, inner), join(work, 'data', inner));
+          if (relative(photosDir(root), join(from, inner)) && !LIVE_DB.test(inner)) copyTree(join(from, inner), join(work, 'data', inner));
         }
         continue;
       }
-      copyTree(from, join(work, entry.name));
+      copyTree(from, join(work, entry.name), skipTarget);
     }
 
     const size = measure(work);
@@ -181,6 +317,7 @@ export function backupNow(rootIn: string, opts: { kind: BackupKind; note?: strin
       `数据根：${root}`,
       `库检查：通过（${users} 个账号，${notes} 张没撕掉的便利贴）`,
       `文件：${size.files} 个，共 ${mb(size.bytes)}`,
+      `相纸：复用 ${reused} 张。上方大小按整份计算，备份间可能共享原图，请勿直接编辑备份。`,
       `这一种最多留 ${kind.keep} 份，多了自动删最旧的。`,
       '',
       '这里有模型密钥和管理密码散列，和数据一样保管好，不要发给别人。',

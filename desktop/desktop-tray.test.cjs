@@ -553,10 +553,10 @@ test('只认小镇窗口与舞台主框架；多屏和高 DPI 坐标正确换算
   assert.deepEqual(menuCalls, [{ parsePath: 'C:\\a.lnk', x: 300, y: 150 }]);
 });
 
-test('抽屉第 3 排与全桌面拉出可跨屏落地收纳盒或知识库', async () => {
+test('抽屉第 3 排与全桌面拉出可跨屏落地收纳盒、知识库或照片墙', async () => {
   const fxCalls = [];
   let kbAllowed = true;
-  const kbOpened = [];
+  const kbOpened = [], photosOpened = [];
   const h = harness([], {
     fxLayer: {
       trayPullStart: (data) => fxCalls.push(['pullStart', data]),
@@ -566,6 +566,7 @@ test('抽屉第 3 排与全桌面拉出可跨屏落地收纳盒或知识库', as
     },
     canOpenKb: () => kbAllowed,
     onOpenKb: (pt) => kbOpened.push(pt),
+    onOpenPhotos: (pt) => photosOpened.push(pt),
   });
   await h.tray.start();
   const pull = h.ipc.handleMap.get('town:drawer-pull');
@@ -578,7 +579,17 @@ test('抽屉第 3 排与全桌面拉出可跨屏落地收纳盒或知识库', as
   await pull(ev(h.town), { phase: 'start', kind: 'kb', anchor: { x: 100, y: 100 } });
   await pull(ev(h.town), { phase: 'end', kind: 'kb' });
   assert.deepEqual(kbOpened, [{ x: 900, y: 420 }]);
+  const photos = { phase: 'start', kind: 'photos', anchor: { x: 70, y: 120 } };
+  await pull(ev(h.town), photos);
+  assert.equal(fxCalls.at(-1)[1].kind, 'photos');
+  await pull(ev(h.town), { phase: 'end', kind: 'photos' });
+  assert.deepEqual(photosOpened, [{ x: 900, y: 420 }]);
+  assert.equal(h.store.listBoxes().length, 1);
+  await pull(ev(h.town), photos);
   kbAllowed = false;
+  await pull(ev(h.town), { phase: 'end', kind: 'photos' });
+  assert.equal(photosOpened.length, 1);
+  assert.equal((await pull(ev(h.town), photos)).ok, false);
   assert.equal((await pull(ev(h.town), { phase: 'start', kind: 'kb', anchor: { x: 100, y: 100 } })).ok, false);
 });
 
@@ -754,7 +765,7 @@ test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点�
   onStateCb({
     origin: { x: 0, y: 0 },
     workArea: WORK,
-    artBaseUrl: '',
+    artBaseUrl: 'file:///D:/doubear/assets/art/desktop-tray/',
     boxes: [{ id: 'b1', title: '办公盒子', icon: 'work', color: 'butter', x: 50, y: 50, cols: 3, rows: 2, items: [] }],
     loose: [desktopItem('k1', '记事本', 20, 20)],
   });
@@ -774,8 +785,19 @@ test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点�
   const mint = stageEl.querySelectorAll('.color-dot').find((dot) => dot.dataset.c === 'mint');
   mint.emit('click', {});
   assert.equal(stageEl.querySelector('.glass-box').dataset.color, 'mint');
-  const game = stageEl.querySelectorAll('.icon-pick-btn').find((btn) => btn.dataset.ic === 'game');
+  const picks = stageEl.querySelectorAll('.icon-pick-btn');
+  assert.equal(picks.length, 12);
+  assert.equal(stageEl.querySelector('.customize-panel').style.height, '448px');
+  for (const [id, cell] of [['finance', 'left'], ['education', 'center'], ['fitness', 'right']]) {
+    const pick = picks.find(btn => btn.dataset.ic === id);
+    pick.emit('click', {});
+    assert.equal(pick.classList.contains('is-picked'), true);
+    assert.ok(pick.innerHTML.includes('tray-topics.png#tray-' + cell));
+    assert.equal(stageEl.querySelector('.box-big-ico').innerHTML, pick.innerHTML);
+  }
+  const game = picks.find((btn) => btn.dataset.ic === 'game');
   game.emit('click', {});
+  assert.ok(stageEl.querySelector('.box-big-ico').innerHTML.includes('tray-game.png'));
   assert.equal(game.classList.contains('is-picked'), true);
   // 点击桌面空白处，面板关掉且恢复穿透。
   for (const fn of docListeners.get('pointerdown') || []) fn({ target: stageEl, clientX: 500, clientY: 500 });
@@ -790,6 +812,7 @@ test('抽屉第 3 排并排、托盘和单窗舞台打包清单齐全', () => {
   assert.equal(rows.length, 4, '收纳盒与知识库并到第 3 排');
   const trayRow = rows[3].slice(0, rows[3].indexOf('</div>'));
   assert.match(trayRow, /id="shelfKb"/);
+  assert.match(trayRow, /id="shelfPhotos"[^>]*><img src="photo-camera\.svg"/);
   assert.match(trayRow, /id="shelfTrayBox"/);
   assert.doesNotMatch(trayRow, /id="shelfTrayBox"[^>]*\shidden/);
   const preload = fs.readFileSync(path.join(__dirname, 'tray-stage-preload.cjs'), 'utf8');

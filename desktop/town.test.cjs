@@ -102,6 +102,70 @@ async function pullNote(h, at = { x: 900, y: 400 }) {
   return float;
 }
 
+test('照片墙独立于小镇，只允许当前账号、主框架和本页图片，通过原生确认才按读到的行版删除', async t => {
+  const store = fakeStore();
+  const calls = [], dialogs = [];
+  let owner = 'me', response = 0;
+  store.photoOwner = () => owner;
+  store.photoWall = async (action, data) => {
+    calls.push([action, data]);
+    if (action === 'list') return { status: 200, data: { ownerId: owner, items: [{ assetId: 'photo-01', rowVersion: 9 }] } };
+    if (action === 'purge') return { status: 200, data: { purged: true } };
+    return { status: 200, data: { ok: true } };
+  };
+  store.photoImage = async (id, full) => id + (full ? '-full' : '-small');
+  const dialog = { async showMessageBox(win, options) { dialogs.push([win, options]); return { response }; } };
+  const h = setup(t, { store, extra: { dialog } });
+  h.controller.show();
+  const board = h.windows[0];
+  h.ipc.emit('town:open-photos', h.event(board), { x: 35, y: 70 });
+  h.controller.openPhotos();
+  assert.equal(h.windows.length, 2);
+  const win = h.windows[1];
+  const from = h.event(win), call = (name, ...args) => h.handlers.get('photos:' + name)(from, ...args);
+  assert.match(win.loaded.file, /photo-wall\.html$/);
+  assert.equal(win.options.parent, undefined);
+  assert.equal(win.options.webPreferences.sandbox, true);
+  win.emit('ready-to-show');
+  board.hide();
+  assert.ok(win.isVisible());
+  win.focused = true;
+  assert.ok(h.controller.isFront());
+  win.isMaximized = () => false;
+  h.cursor({ x: 900, y: 430 });
+  h.ipc.emit('photos:drag', from, .5, 30);
+  assert.equal(win.bounds.x, 900 - win.bounds.width / 2);
+  assert.equal(win.bounds.y, 400);
+  for (const foreign of [h.event(board), { ...from, senderFrame: {} }]) {
+    assert.equal((await h.handlers.get('photos:list')(foreign, {})).status, 403);
+  }
+  assert.equal(await call('image', 'photo-01'), '');
+  assert.equal((await call('list', { limit: 999 })).status, 200);
+  assert.equal(calls[0][1].limit, 60);
+  assert.equal(await call('image', 'photo-01', true), 'photo-01-full');
+  assert.equal((await call('tag', 'photo-01', '配色', 'add')).status, 200);
+  assert.equal((await call('tag', 'photo-01', '配色', 'purge')).status, 403);
+  for (const ids of [[], ['陌生图片'], ['photo-01', 'photo-01']]) assert.equal((await call('purge', ids)).status, 403);
+  assert.equal(dialogs.length, 0);
+  assert.ok((await call('purge', ['photo-01'])).data.canceled);
+  assert.equal(dialogs[0][0], win);
+  assert.equal(dialogs[0][1].cancelId, dialogs[0][1].defaultId);
+  assert.equal(calls.length, 2);
+  response = 1;
+  const first = call('purge', ['photo-01']);
+  assert.equal((await call('purge', ['photo-01'])).status, 403);
+  assert.deepEqual((await first).data.removed, ['photo-01']);
+  assert.deepEqual(calls.at(-1), ['purge', { assetId: 'photo-01', baseRow: 9 }]);
+  assert.equal(await call('image', 'photo-01'), '');
+  await call('list', {});
+  const changing = call('purge', ['photo-01']);
+  owner = 'other';
+  store.publish({});
+  assert.equal((await changing).status, 403);
+  assert.ok(win.isDestroyed());
+  assert.equal(calls.filter(([name]) => name === 'purge').length, 1);
+});
+
 test('切到新的一天时收回桌面贴，画板保留历史日期', async t => {
   const h = setup(t);
   h.controller.show();
@@ -617,6 +681,51 @@ test('洗出来的原图叫什么（11-27）：用当初的名字、扩展名跟
   assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), '手账熊-2026-11-27.png');
   assert.equal(originalFileName('', '2026-11-20', 'image/gif'), '手账熊-2026-11-20.gif');
   assert.equal(originalFileName('a/b:c?.png', '2026-11-27', 'image/png'), 'abc.png', '去掉文件名里不许有的字');
+});
+
+test('照片墙另存历史原图，只接收本页编号，取消、换号和重入都不写文件', async t => {
+  const store = fakeStore(), writes = [], reads = [], prompts = [];
+  const bytes = Buffer.from([0, 255, 64, 11, 239]);
+  let owner = 'me', cancel = false;
+  store.photoOwner = () => owner;
+  store.photoImage = async (id, full) => {
+    reads.push([id, full]);
+    return 'data:image/webp;base64,' + bytes.toString('base64');
+  };
+  store.photoWall = async () => ({ status: 200, data: { ownerId: owner, items: [
+    { assetId: 'photo-01', rowVersion: 1, workDate: '2024-04-03', name: 'image.png' },
+  ] } });
+  const dest = path.join('D:', '相册', '收藏.webp');
+  const dialog = { async showSaveDialog(win, options) {
+    prompts.push({ win, options });
+    return { canceled: cancel, filePath: dest };
+  } };
+  const h = setup(t, { store, extra: { dialog, downloads: '下载', writeFile: async (file, data) => writes.push([file, data]) } });
+  h.controller.show();
+  h.controller.openPhotos();
+  const [board, wall] = h.windows;
+  const from = h.event(wall);
+  const save = (event = from, id = 'photo-01') => h.handlers.get('photos:save-image')(event, id);
+  assert.equal((await save()).ok, false);
+  await h.handlers.get('photos:list')(from, {});
+  assert.equal((await save(from, 'photo-02')).ok, false);
+  assert.equal((await save(h.event(board))).ok, false);
+  assert.equal((await save({ ...from, senderFrame: {} })).ok, false);
+  assert.equal(reads.length, 0);
+  const first = save();
+  assert.equal((await save()).ok, false);
+  assert.equal((await first).ok, true);
+  assert.equal(prompts[0].win, wall);
+  assert.equal(prompts[0].options.defaultPath, path.join('下载', '手账熊-2024-04-03.webp'));
+  assert.deepEqual(reads, [['photo-01', true]]);
+  assert.deepEqual(writes, [[dest, bytes]]);
+  cancel = true;
+  assert.equal((await save()).canceled, true);
+  assert.equal(prompts[1].options.defaultPath, path.join('D:', '相册', '手账熊-2024-04-03.webp'));
+  cancel = false;
+  dialog.showSaveDialog = async () => { owner = 'other'; return { filePath: dest }; };
+  assert.equal((await save()).ok, false);
+  assert.equal(writes.length, 1);
 });
 
 test('洗一张出来（11-27）：小镇窗口里弹另存为，写原图字节；取消不写；默认在下载，之后记住上次的文件夹', async t => {

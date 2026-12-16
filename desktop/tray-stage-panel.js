@@ -26,6 +26,8 @@
       const panel = document.createElement('div');
       panel.className = 'customize-panel';
       panel.dataset.side = place.side;
+      panel.style.width = place.width + 'px';
+      panel.style.height = place.height + 'px';
       panel.style.left = `${place.x - host.origin().x}px`;
       panel.style.top = `${place.y - host.origin().y}px`;
       panel.style.transformOrigin = place.origin;

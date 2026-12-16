@@ -7,7 +7,8 @@
   const GLASS = { cellW: 84, cellH: 88, padX: 16, topBar: 40, padBot: 14 };
   // 单窗舞台模式下盒体直接画在全屏透明舞台里，盒外不再留白框。
   const FRAME = { top: 0, side: 0, bottom: 0 };
-  const PANEL = { width: 256, height: 374, gap: 14 };
+  // 两排色豆与四排图标。舞台直接采用贴靠算法给出的尺寸。
+  const PANEL = { width: 256, height: 448, gap: 14 };
 
   const COLORS = [
     { id: 'butter', name: '奶油黄', hex: '#fce080', rgb: '252, 224, 128', ink: '#7d470d', tone: 'light' },
@@ -37,6 +38,9 @@
     { id: 'galaxy', name: '日常', file: 'tray-galaxy.png' },
     { id: 'ai', name: '灵感', file: 'tray-ai.png' },
     { id: 'blackhole', name: '杂物', file: 'tray-blackhole.png' },
+    { id: 'finance', name: '财经', file: 'tray-topics.png', cell: 'left' },
+    { id: 'education', name: '教育', file: 'tray-topics.png', cell: 'center' },
+    { id: 'fitness', name: '运动', file: 'tray-topics.png', cell: 'right' },
   ];
 
   const FX = {
@@ -53,7 +57,7 @@
   };
 
   function artFiles() {
-    return THEME_ICONS.map((icon) => icon.file).concat(FX.spark, FX.bubble, FX.drop, FX.bonk);
+    return [...new Set(THEME_ICONS.map(icon => icon.file)), ...FX.spark, ...FX.bubble, ...FX.drop, ...FX.bonk];
   }
 
   function glassSize(box) {
@@ -75,6 +79,12 @@
     if (typeof base !== 'string' || !base || typeof file !== 'string' || !file) return '';
     const root = base.endsWith('/') ? base : `${base}/`;
     return new URL(file, root).href;
+  }
+
+  // 图集只打包一份。片段标明显示哪一格，盒顶、面板和拖动预览都使用同一地址。
+  function iconHref(base, icon) {
+    const url = artHref(base, icon.file);
+    return url && icon.cell ? url + '#tray-' + icon.cell : url;
   }
 
   function slotCoords(index, cols) {
@@ -123,10 +133,10 @@
   // 玻璃在屏幕上的矩形，空间是工作区。顺序：左、右、下、上。
   function pickPanelSide(glass, space) {
     const panelW = PANEL.width;
-    const panelH = PANEL.height;
     const gap = PANEL.gap;
     const sw = space.width;
     const sh = space.height - 44;
+    const panelH = Math.min(PANEL.height, Math.max(0, sh - 22));
     const boxX = glass.x - space.x;
     const boxY = glass.y - space.y;
     const bw = glass.width;
@@ -454,6 +464,7 @@
     glassSize,
     windowSize,
     artHref,
+    iconHref,
     slotCoords,
     hitSlot,
     snapSize,

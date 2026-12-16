@@ -76,7 +76,12 @@ export function makeCardContent(rot, img, assetUrl, onLabel, onCommit) {
     footer.append(input);
   }
   rot.append(footer);
+  decoratePhoto(rot, img);
+  return pic;
+}
 
+export function decoratePhoto(rot, img) {
+  if (!img.frame) return;
   if (img.frame === 'daisy') {
     decoration('flower-daisy.png', 'polaroid__flower');
   } else {
@@ -86,8 +91,6 @@ export function makeCardContent(rot, img, assetUrl, onLabel, onCommit) {
     tape(color, `polaroid__tape polaroid__tape--${layout}`);
     if (img.tapeCount === 2) tape(color, `polaroid__tape polaroid__tape--second${layout === 'sides' ? '-right' : ''}`);
   }
-  return pic;
-
   // 固定相纸的胶带与贴内、画板上的胶带是同一套画法，不再用位图。
   function tape(color, className) {
     const el = document.createElement('span');

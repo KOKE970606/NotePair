@@ -1,3 +1,11 @@
+/* 图集横排三格。用方形窗口看其中一格，留白与其余九枚一致。 */
+:is(.box-big-ico, .icon-pick-btn, .pull-sticky-ghost, .pull-glass-ghost) img[src*="#tray-"] {
+  object-fit: cover;
+  scale: .8;
+}
+img[src$="#tray-left"] { object-position: left center; }
+img[src$="#tray-right"] { object-position: right center; }
+
 /* 动画层和桌面舞台共用的气泡圈、水滴和星芒。 */
 .pop-ring {
   position: fixed; z-index: 9997; width: 44px; height: 44px; border-radius: 50%;

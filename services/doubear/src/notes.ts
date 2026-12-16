@@ -1,12 +1,13 @@
 // 正式文字便利贴：用户隔离的记录、正文修订、行版本、软删除与操作幂等。换库前的旧日记表留在库里，这里不读写。
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { constants, renameSync } from 'node:fs';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { EventLog } from './events.ts';
 import type { KnowledgeBase } from './kb.ts';
+import { listPhotos, photoGone, purgePhoto, recoverPhotoPurges, tagPhoto } from './photo-wall.ts';
 import type { SessionUser } from './users.ts';
 
 /** 与 M1 样例同一套纯色纸，便于手感一致。 */
@@ -129,7 +130,7 @@ export type NoteAssetRow = {
   name: string; mime: string; ext: string; byte_size: number; row_version: number;
   x: number; y: number; width: number; height: number; size: number; rot: number;
   frame: string; tape_layout: string; tape_count: number; label_date: string; label_text: string;
-  deleted: number; created_at: string; updated_at: string;
+  deleted: number; purged: number; created_at: string; updated_at: string;
 };
 
 export type NoteAssetView = {
@@ -356,6 +357,7 @@ export class NoteStore {
   constructor(db: DatabaseSync, assetsRoot?: string) {
     this.db = db;
     this.assetsRoot = assetsRoot ?? null;
+    recoverPhotoPurges(this);
     this.moveInlineImagesToBoard();
   }
 
@@ -378,7 +380,7 @@ export class NoteStore {
     const place = this.db.prepare(
       `UPDATE note_assets SET note_id = NULL, x = ?, y = ?, width = ?, height = ?, size = ?, rot = ?, frame = ?,
          tape_layout = ?, tape_count = ?, label_date = ?, label_text = ?, row_version = row_version + 1, updated_at = ?
-       WHERE user_id = ? AND asset_id = ? AND work_date = ? AND (note_id IS NULL OR note_id = ?)`,
+       WHERE user_id = ? AND asset_id = ? AND work_date = ? AND purged = 0 AND (note_id IS NULL OR note_id = ?)`,
     );
     const ts = this.now();
     this.tx(() => {
@@ -435,8 +437,8 @@ export class NoteStore {
         'SELECT note_id AS noteId, row_version AS rowVersion FROM notes WHERE user_id = ? AND work_date = ? AND deleted = 1',
       ).all(userId, date),
       assets: this.db.prepare(
-        'SELECT asset_id AS assetId, row_version AS rowVersion FROM note_assets WHERE user_id = ? AND work_date = ? AND deleted = 1',
-      ).all(userId, date),
+        'SELECT asset_id AS assetId, row_version AS rowVersion, purged FROM note_assets WHERE user_id = ? AND work_date = ? AND deleted = 1 AND purged <> 2',
+      ).all(userId, date).map(({ purged, ...marker }) => purged ? { ...marker, purged: true } : marker),
     };
   }
 
@@ -480,7 +482,7 @@ export class NoteStore {
       .run(userId, opId, kind, noteId, JSON.stringify(response), this.now());
   }
 
-  private tx<T>(fn: () => T): T {
+  tx<T>(fn: () => T): T {
     this.db.exec('BEGIN');
     try {
       const out = fn();
@@ -730,6 +732,11 @@ export class NoteStore {
     return (this.db.prepare('SELECT * FROM note_assets WHERE user_id = ? AND asset_id = ?').get(userId, assetId) as NoteAssetRow | undefined) ?? null;
   }
 
+  assetPath(row: Pick<NoteAssetRow, 'user_id' | 'asset_id' | 'ext' | 'mime'>): string | null {
+    if (!this.assetsRoot || !USER_ID.test(row.user_id) || !ID.test(row.asset_id) || IMAGE_MIMES[row.mime]?.ext !== row.ext) return null;
+    return join(this.assetsRoot, row.user_id, `${row.asset_id}.${row.ext}`);
+  }
+
   listAssetsByDate(userId: string, date: string, attached = false): NoteAssetRow[] {
     return this.db.prepare(
       `SELECT * FROM note_assets WHERE user_id = ? AND work_date = ? AND note_id IS ${attached ? 'NOT ' : ''}NULL AND deleted = 0
@@ -741,23 +748,25 @@ export class NoteStore {
     opId: string; assetId: string; noteId: string | null; workDate: string;
     name: string; mime: string; ext: string; data: Buffer; image: NoteImage;
   }): Promise<{ created: boolean; asset: NoteAssetView }> {
-    if (!this.assetsRoot || !USER_ID.test(userId) || !ID.test(input.assetId)) throw new Error('图片资源路径不可用');
+    const target = this.assetPath({ user_id: userId, asset_id: input.assetId, ext: input.ext, mime: input.mime });
+    if (!target || !this.assetsRoot) throw new Error('图片资源路径不可用');
     const existing = this.getAsset(userId, input.assetId);
     if (existing) return { created: false, asset: noteAssetView(existing) };
     const dir = join(this.assetsRoot, userId);
-    const target = join(dir, `${input.assetId}.${input.ext}`);
     const temp = join(dir, `.${input.assetId}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`);
     try {
       await mkdir(dir, { recursive: true });
       await writeFile(temp, input.data, { flag: 'wx' });
-      await rename(temp, target);
     } catch (error) {
       await rm(temp, { force: true }).catch(() => undefined);
       throw new Error(`图片文件保存失败：${(error as Error).message}`);
     }
-    let committed = false;
+    let installed = false;
     try {
       return this.tx(() => {
+        // 写临时文件期间可能已有同标识的重试先落库、甚至永久删除，不能再覆盖原图或墓碑。
+        const concurrent = this.getAsset(userId, input.assetId);
+        if (concurrent) return { created: false, asset: noteAssetView(concurrent) };
         const ts = this.now();
         this.db.prepare(
           `INSERT INTO note_assets (user_id, asset_id, note_id, work_date, name, mime, ext, byte_size,
@@ -769,27 +778,30 @@ export class NoteStore {
           input.image.frame, input.image.tapeLayout, input.image.tapeCount, input.image.labelDate, input.image.labelText, ts, ts);
         const asset = noteAssetView(this.getAsset(userId, input.assetId)!);
         this.saveOp(userId, input.opId, 'asset.create', input.noteId ?? input.assetId, { ok: true, opId: input.opId, created: true, asset });
-        committed = true;
+        renameSync(temp, target);
+        installed = true;
         return { created: true, asset };
       });
     } catch (error) {
-      // COMMIT 后的响应读取异常不能删除已经确认保存的文件。
-      if (!committed) {
-        const raced = this.getAsset(userId, input.assetId);
-        if (!raced) await rm(target, { force: true }).catch(() => undefined);
-      }
+      if (installed && !this.getAsset(userId, input.assetId)) await rm(target, { force: true }).catch(() => undefined);
       throw new Error(`图片资源保存失败：${(error as Error).message}`);
+    } finally {
+      if (!installed) await rm(temp, { force: true }).catch(() => undefined);
     }
   }
 
   async readAsset(userId: string, assetId: string): Promise<{ data: Buffer; mime: string } | null> {
     if (!this.assetsRoot || !USER_ID.test(userId) || !ID.test(assetId)) return null;
     const row = this.getAsset(userId, assetId);
-    if (!row) return null;
+    if (!row || row.purged) return null;
+    const path = this.assetPath(row);
+    if (!path) return null;
     try {
-      const data = await readFile(join(this.assetsRoot, userId, `${assetId}.${row.ext}`));
+      const data = await readFile(path);
+      if (this.getAsset(userId, assetId)?.purged) return null;
       return { data, mime: row.mime };
     } catch (error) {
+      if (this.getAsset(userId, assetId)?.purged) return null;
       throw new Error(`图片文件读取失败：${(error as Error).message}`);
     }
   }
@@ -797,7 +809,7 @@ export class NoteStore {
   saveAssetPlacement(userId: string, input: { opId: string; assetId: string; baseRow: number; image: NoteImage; multilineCaption?: boolean; association?: { noteId: string; toBoard: boolean } }):
     { ok: true; asset: NoteAssetView } | { error: 'missing' | 'deleted' | 'conflict'; asset?: NoteAssetView } {
     const row = this.getAsset(userId, input.assetId);
-    if (!row) return { error: 'missing' };
+    if (!row || row.purged) return { error: 'missing' };
     const association = input.association;
     const note = association ? this.get(userId, association.noteId) : null;
     if (association && (!note || note.deleted || note.work_date !== row.work_date)) return { error: 'missing' };
@@ -828,7 +840,7 @@ export class NoteStore {
   setAssetDeleted(userId: string, input: { opId: string; assetId: string; deleted: boolean }):
     { ok: true; asset: NoteAssetView } | { error: 'missing' } {
     const row = this.getAsset(userId, input.assetId);
-    if (!row || row.note_id !== null) return { error: 'missing' };
+    if (!row || row.purged || row.note_id !== null) return { error: 'missing' };
     return this.tx(() => {
       const ts = this.now();
       this.db.prepare('UPDATE note_assets SET deleted = ?, row_version = row_version + 1, updated_at = ? WHERE user_id = ? AND asset_id = ?')
@@ -905,7 +917,12 @@ export function createNotesApi(opts: {
   }
 
   function replay(userId: string, opId: string): ApiResult | null {
-    const stored = store.getOp(userId, opId);
+    const stored = store.getOp(userId, opId) as { purged?: boolean; asset?: { assetId: string } } | null;
+    if (stored?.purged) return { status: 410, body: stored };
+    if (stored?.asset?.assetId) {
+      const row = store.getAsset(userId, stored.asset.assetId);
+      if (row?.purged) return photoGone(row);
+    }
     return stored ? { status: 200, body: stored } : null;
   }
 
@@ -939,6 +956,24 @@ export function createNotesApi(opts: {
       const body = input.body ?? {};
       const userId = user.id;
       const today = dayKeyInZone(clock(), timezone);
+
+      if (path.startsWith('/api/notes/photos') || path.startsWith('/api/notes/asset')) {
+        const expected = method === 'GET' ? query.get('expectedOwnerId') ?? undefined : body.expectedOwnerId;
+        if (expected !== undefined && expected !== userId) return { status: 401, body: { error: '账号已经切换，请重新登录' } };
+        if (method === 'GET' && path === '/api/notes/photos') return listPhotos(store, userId, today, query);
+        if (method === 'POST') {
+          if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
+          const row = store.getAsset(userId, body.assetId);
+          if (row?.purged) return photoGone(row);
+          if (path === '/api/notes/photos/tag' || path === '/api/notes/photos/purge') {
+            if (!row || row.deleted || row.note_id !== null || row.work_date > today) {
+              return { status: 404, body: { error: '没有这张独立图片' } };
+            }
+            if (path === '/api/notes/photos/tag') return tagPhoto(store, row, body.tag, body.action);
+            return purgePhoto(store, row, body.baseRow);
+          }
+        }
+      }
 
       if (path === '/api/notes/status' && method === 'GET') {
         return {
@@ -1149,14 +1184,17 @@ export function createNotesApi(opts: {
         if (!ID.test(assetId)) return bad('图片资源标识无效');
         try {
           const found = await store.readAsset(userId, assetId);
-          if (!found) return { status: 404, body: { error: '没有这张图片' } };
+          if (!found) {
+            const row = store.getAsset(userId, assetId);
+            if (row?.purged === 2) return photoGone(row);
+            return { status: 404, body: { error: '没有这张图片' } };
+          }
           return { status: 200, body: null, file: found };
         } catch (error) { return ioError(error); }
       }
 
       if (path === '/api/notes/asset/create' && method === 'POST') {
         if (!body || typeof body !== 'object' || typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
-        if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
         if (body.noteId !== undefined && body.noteId !== null && (typeof body.noteId !== 'string' || !ID.test(body.noteId))) return bad('便利贴标识无效');
         const done = replay(userId, body.opId);
         if (done) return done;
@@ -1186,6 +1224,10 @@ export function createNotesApi(opts: {
             opId: body.opId, assetId: body.assetId, noteId, workDate: body.workDate,
             name: body.name, ...decoded, image,
           });
+          if (result.asset.deleted) {
+            const row = store.getAsset(userId, body.assetId);
+            if (row?.purged) return photoGone(row);
+          }
           return { status: 200, body: { ok: true, opId: body.opId, created: result.created, asset: result.asset } };
         } catch (error) { return ioError(error); }
       }
@@ -1193,7 +1235,6 @@ export function createNotesApi(opts: {
       if (path === '/api/notes/asset/place' && method === 'POST') {
         if (!body || typeof body !== 'object' || typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
         if (body.noteId !== undefined && body.noteId !== null) return bad('独立图片的 noteId 必须为 null');
-        if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
         const done = replay(userId, body.opId);
         if (done) return done;
         if (!Number.isInteger(body.baseRow) || body.baseRow < 1) return bad('基准行版本无效');
@@ -1218,7 +1259,6 @@ export function createNotesApi(opts: {
       if ((path === '/api/notes/asset/delete' || path === '/api/notes/asset/restore') && method === 'POST') {
         if (!body || typeof body !== 'object' || typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
         if (body.noteId !== undefined && body.noteId !== null) return bad('独立图片的 noteId 必须为 null');
-        if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
         const done = replay(userId, body.opId);
         if (done) return done;
         const deleted = path.endsWith('/delete');

@@ -3,6 +3,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { writeDurable } = require('./atomic-file.cjs');
+const { NOTE_ID } = require('./note-kinds.cjs');
 
 const USER_ID = /^[A-Za-z0-9_-]{1,120}$/;
 
@@ -195,6 +196,7 @@ class LocalNoteStore {
       syncedDeleted: record.syncedDeleted,
       change: record.change,
       conflict: record.conflict,
+      purged: record.purged || undefined,
       uploaded: record.uploaded === true,
       deleted: record.deleted === true,
     })}\n`);
@@ -213,8 +215,18 @@ class LocalNoteStore {
   }
 
   async removeAsset(userId, assetId) {
-    for (const file of [path.join(this.assetDir(userId), assetId), path.join(this.assetDir(userId), 'meta', `${assetId}.json`)]) {
-      try { await fsp.unlink(file); } catch { /* 已经不在了 */ }
+    if (typeof assetId !== 'string' || !NOTE_ID.test(assetId)) throw new Error('图片标识无效');
+    const dir = this.assetDir(userId);
+    const meta = path.join(dir, 'meta', `${assetId}.json`);
+    try {
+      for (const file of [meta, path.join(dir, assetId)]) {
+        try { await fsp.unlink(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
+    } catch (error) {
+      // Windows 上原图可能仍被占用。只留下清理标记，下次启动重试，不作为草稿读回。
+      await fsp.mkdir(path.dirname(meta), { recursive: true });
+      await writeDurable(meta, JSON.stringify({ v: 1, ownerId: userId, assetId, purged: true }));
+      throw error;
     }
   }
 }

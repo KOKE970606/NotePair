@@ -42,7 +42,7 @@
   }
   function bigIconImg(id) {
     const found = THEME_ICONS.find((t) => t.id === id) || THEME_ICONS[1];
-    return `<img src="${art(found.file)}" alt="" draggable="false">`;
+    return `<img src="${physics.iconHref(artBase, found)}" alt="" draggable="false">`;
   }
 
   const stageFx = window.trayStageFx.create({

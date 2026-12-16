@@ -274,6 +274,7 @@ async function addDrink(color, at) {
 }
 const shelfTrayBox = document.getElementById('shelfTrayBox');
 if (drawer && shelfTrayBox) {
+  shelfTrayBox.innerHTML = icon('trayBasket');
   desktopPullSource(shelfTrayBox, {
     kind: 'tray-box',
     fallback: ({ screenX, screenY }) => api.spawnTrayBox?.({ screenX, screenY }),

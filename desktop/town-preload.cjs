@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('doubearTown', {
   kbMemo: data => ipcRenderer.invoke('town:kb-memo', data),
   // 知识库：抽屉里拖出知识库图标打开窗口；知识库里点「原文」，小镇翻到那一天、选中原件。
   openKb: at => ipcRenderer.send('town:open-kb', at),
+  openPhotos: at => ipcRenderer.send('town:open-photos', at),
   // 抽屉里拉出收纳盒或知识库：由全屏透明动画层接管，整个电脑桌面都能预览并放置。
   drawerPull: payload => ipcRenderer.invoke('town:drawer-pull', payload),
   // 抽屉里把收纳盒拖过阈值再松手：即使松在小镇窗口外面，也在那个屏幕位置生成一盒。盒子不进画板。

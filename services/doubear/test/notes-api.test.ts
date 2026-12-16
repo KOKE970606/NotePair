@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -328,6 +328,125 @@ test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、�
   } finally {
     child.kill();
     await new Promise((r) => child.once('exit', r));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('照片墙 HTTP：历史、标签筛选、权限、永久删除及旧客户端重放', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-photo-http-'));
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, ['src/server.ts'], {
+    cwd: SERVICE, stdio: 'ignore', windowsHide: true,
+    env: { ...process.env, DOUBEAR_ROOT: root, DOUBEAR_MODEL_SETTINGS_ROOT: root, DOUBEAR_WEB_PORT: String(port),
+      DOUBEAR_HOST: '127.0.0.1', DOUBEAR_TICK_MS: '600000', DOUBEAR_AUTO_BACKUP: '0' },
+  });
+  try {
+    await waitReady(base);
+    const alice = await register(base, 'wall-alice');
+    const bob = await register(base, 'wall-bob');
+    const get = (path: string) => call(base, alice, 'GET', '/api/notes/' + path);
+    const post = (path: string, input: unknown) => call(base, alice, 'POST', '/api/notes/' + path, input);
+    const { today, user: { id: ownerId } } = (await get('status')).data;
+    const assetId = 'photo-wall-history';
+    const workDate = '2006-05-04';
+    const bytes = Buffer.from('GIF89a-test');
+    const original = {
+      assetId, workDate, opId: opId('history'), data: bytes.toString('base64'), name: '参考.gif', mime: 'image/gif',
+      labelText: '色彩参考\n这里要保留换行', labelDate: '5.4', width: 160, height: 405, frame: 'sage-tape',
+      tapeCount: 2, tapeLayout: 'sides', rot: 2, size: 98,
+    };
+    const current = { ...original, assetId: 'photo-wall-today', workDate: today, opId: opId('today') };
+    assert.equal((await post('asset/create', original)).status, 200);
+    assert.equal((await post('asset/create', current)).status, 200);
+    const path = join(root, 'data', 'note-assets', ownerId, assetId + '.gif');
+    const first = (await get('photos?limit=1')).data;
+    assert.equal(first.ownerId, ownerId);
+    assert.equal(first.count, 2);
+    assert.equal(first.bytes, 2 * bytes.length);
+    assert.equal(first.items.length, 1);
+    assert.equal(first.items[0].assetId, current.assetId);
+    assert.ok(first.nextCursor);
+    const last = (await get('photos?cursor=' + first.nextCursor)).data;
+    assert.equal(last.nextCursor, null);
+    assert.equal(last.items.length, 1);
+    assert.deepEqual(last.items[0], {
+      assetId, workDate, createdAt: last.items[0].createdAt, labelText: original.labelText, labelDate: '5.4',
+      frame: 'sage-tape', tapeCount: 2, tapeLayout: 'sides', width: 160, height: 405, size: 98, rot: 2,
+      name: original.name, mime: original.mime, bytes: bytes.length, rowVersion: 1, tags: [],
+    });
+    const tag = { assetId, tag: ' 构图 ', action: 'add' };
+    const purge = { assetId, baseRow: 1, expectedOwnerId: ownerId };
+    assert.equal((await call(base, null, 'GET', '/api/notes/photos')).status, 401);
+    assert.equal((await call(base, bob, 'GET', '/api/notes/photos')).data.count, 0);
+    assert.equal((await call(base, bob, 'POST', '/api/notes/photos/tag', tag)).status, 404);
+    assert.equal((await call(base, bob, 'POST', '/api/notes/photos/purge', { assetId, baseRow: 1 })).status, 404);
+    assert.equal((await get('photos?expectedOwnerId=someone-else')).status, 401);
+    assert.equal((await get('asset?id=' + assetId + '&expectedOwnerId=someone-else')).status, 401);
+    assert.equal((await post('photos/tag', { ...tag, expectedOwnerId: 'someone-else' })).status, 401);
+    assert.equal((await post('photos/purge', { ...purge, expectedOwnerId: 'someone-else' })).status, 401);
+    assert.equal((await post('photos/purge', { ...purge, assetId: '../other' })).status, 400);
+    assert.equal((await post('photos/purge', { assetId })).status, 400);
+    assert.equal((await post('photos/purge', { ...purge, baseRow: 2 })).status, 409);
+    assert.deepEqual(await readFile(path), bytes);
+
+    for (const bad of ['', '　', '多'.repeat(25), 'a\nb', 42]) {
+      assert.equal((await post('photos/tag', { ...tag, tag: bad })).status, 400);
+    }
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual((await post('photos/tag', tag)).data, { ok: true, assetId, tags: ['构图'] });
+    }
+    assert.deepEqual((await post('photos/tag', { ...tag, tag: '配色' })).data.tags, ['构图', '配色']);
+    assert.equal((await post('photos/tag', { ...tag, assetId: current.assetId })).status, 200);
+    const filtered = (await get('photos?tag=配色')).data;
+    assert.equal(filtered.total, 1);
+    assert.equal(filtered.count, 2);
+    assert.equal(filtered.bytes, 2 * bytes.length);
+    assert.deepEqual(filtered.tags, [{ name: '构图', count: 2 }, { name: '配色', count: 1 }]);
+    assert.deepEqual(filtered.items[0].tags, ['构图', '配色']);
+    assert.equal(filtered.items[0].rowVersion, 1);
+    assert.equal((await get('photos?tag=未知')).data.total, 0);
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual((await post('photos/tag', { ...tag, action: 'remove' })).data.tags, ['配色']);
+    }
+
+    const hide = { assetId, opId: opId('hide') };
+    const restore = { assetId, opId: opId('restore') };
+    assert.equal((await post('asset/delete', hide)).status, 200);
+    assert.equal((await get('photos')).data.count, 1);
+    assert.equal((await post('photos/purge', { ...purge, baseRow: 2 })).status, 404);
+    assert.equal((await post('asset/restore', restore)).status, 200);
+    assert.equal((await get('photos?tag=配色')).data.total, 1);
+    assert.equal((await post('photos/purge', purge)).status, 409);
+    const marker = { assetId, workDate, rowVersion: 4, purged: true };
+    assert.deepEqual((await post('photos/purge', { ...purge, baseRow: 3 })).data, { ok: true, ...marker });
+    await assert.rejects(readFile(path), { code: 'ENOENT' });
+    assert.equal((await get('asset?id=' + assetId)).status, 404);
+    const history = (await get('day?date=' + workDate)).data;
+    assert.deepEqual(history.assets, []);
+    assert.deepEqual(history.deletions.assets, [{ assetId, rowVersion: 4, purged: true }]);
+    assert.deepEqual((await get('photos')).data.tags, [{ name: '构图', count: 1 }]);
+    assert.equal((await get('photos')).data.bytes, bytes.length);
+    for (const [route, payload] of [
+      ['asset/create', original], ['asset/create', { ...original, opId: opId('recreate') }],
+      ['asset/restore', restore], ['asset/restore', { ...restore, opId: opId('again') }],
+      ['asset/place', { ...original, opId: opId('place'), baseRow: 4 }],
+      ['asset/delete', hide], ['photos/tag', tag],
+      ['asset/create', { ...current, opId: original.opId }],
+    ] as const) {
+      const retry = await post(route, payload);
+      assert.equal(retry.status, 410);
+      assert.equal(retry.data.assetId, assetId);
+      assert.equal(retry.data.purged, true);
+      assert.equal(retry.data.rowVersion, 4);
+    }
+    await assert.rejects(readFile(path), { code: 'ENOENT' });
+    assert.equal((await get('asset?id=' + current.assetId)).status, 200);
+  } finally {
+    if (child.exitCode === null) {
+      child.kill();
+      await new Promise((r) => child.once('exit', r));
+    }
     await rm(root, { recursive: true, force: true });
   }
 });

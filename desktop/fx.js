@@ -218,6 +218,7 @@ let trayPullState = null;
 
 function makePullIcon(kind, iconUrl) {
   if (kind === 'kb') iconUrl = 'kb-lens.svg';
+  if (kind === 'photos') iconUrl = 'photo-camera.svg';
   if (iconUrl) {
     const img = document.createElement('img');
     img.src = iconUrl;
@@ -253,7 +254,7 @@ window.fx.onTrayPull((data) => {
   if (data.phase === 'tension') {
     if (trayPullState?.el) trayPullState.el.remove();
     const el = document.createElement('div');
-    el.className = `pull-sticky-ghost${data.kind === 'kb' ? ' is-kb' : ''}`;
+    el.className = `pull-sticky-ghost${data.kind !== 'tray-box' ? ' is-kb' : ''}`;
     const ico = makePullIcon(data.kind, data.iconUrl);
     if (ico) el.appendChild(ico);
     const txt = document.createElement('span');
@@ -268,15 +269,15 @@ window.fx.onTrayPull((data) => {
   if (data.phase === 'pop') {
     if (trayPullState.el) trayPullState.el.remove();
     const el = document.createElement('div');
-    el.className = `pull-glass-ghost${trayPullState.kind === 'kb' ? ' is-kb' : ''}`;
-    if (trayPullState.kind !== 'kb' && trayPullState.colorRgb) {
+    el.className = `pull-glass-ghost${trayPullState.kind !== 'tray-box' ? ' is-kb' : ''}`;
+    if (trayPullState.kind === 'tray-box' && trayPullState.colorRgb) {
       el.style.backgroundColor = `rgba(${trayPullState.colorRgb}, .36)`;
       el.style.backgroundImage = `linear-gradient(158deg, rgb(255 255 255 / .68) 0%, rgba(${trayPullState.colorRgb}, .56) 52%, rgb(255 255 255 / .42) 100%)`;
     }
     const ico = makePullIcon(trayPullState.kind, trayPullState.iconUrl);
     if (ico) el.appendChild(ico);
     const txt = document.createElement('span');
-    txt.textContent = trayPullState.kind === 'kb' ? '松手打开知识库' : `松手展开「${trayPullState.label || '收纳盒'}」`;
+    txt.textContent = trayPullState.kind === 'photos' ? '松手打开照片墙' : trayPullState.kind === 'kb' ? '松手打开知识库' : `松手展开「${trayPullState.label || '收纳盒'}」`;
     el.appendChild(txt);
     trayFxLayer.appendChild(el);
     trayPullState.el = el;

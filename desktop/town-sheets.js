@@ -905,6 +905,13 @@ if (kit) {
       fallback: at => api.openKb?.({ x: at.clientX, y: at.clientY }),
     });
   }
+  const shelfPhotos = document.getElementById('shelfPhotos');
+  if (drawer && shelfPhotos) {
+    desktopPullSource(shelfPhotos, {
+      kind: 'photos',
+      fallback: at => api.openPhotos?.({ x: at.clientX, y: at.clientY }),
+    });
+  }
   kitSource(document.getElementById('kitCalendar'), {
     ghostClass: 'kit-ghost--book', paper: () => '#fbf8f1',
     drop: at => void openBook(at),

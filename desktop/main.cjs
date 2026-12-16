@@ -566,6 +566,7 @@ app.whenReady().then(async () => {
   }
   // 正式存储不开窗口，由小镇窗口呈现。
   notesDesktop = createNotesDesktop({
+    nativeImage,
     root: app.getPath('userData'),
     serverUrl: config.serverUrl,
     // 复用用户在工作区登录的 HttpOnly 会话：每次请求从 Electron cookie 罐读，
@@ -606,6 +607,7 @@ app.whenReady().then(async () => {
     getTownWin: () => (town && town.getBoard()) || null,
     canOpenKb: () => town?.canOpenKb?.() === true,
     onOpenKb: (point) => town?.openKb?.(point),
+    onOpenPhotos: (point) => town?.openPhotos?.(point),
     assetsDir: app.isPackaged
       ? path.join(process.resourcesPath, 'assets', 'art', 'desktop-tray')
       : path.join(__dirname, '..', 'assets', 'art', 'desktop-tray'),

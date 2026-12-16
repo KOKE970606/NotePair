@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { copyTree } from '../services/doubear/src/backup.ts';
+import { containsPath, copyTree, verifyBackupPhotos } from '../services/doubear/src/backup.ts';
 import { defaultRoot, loadConfig } from '../services/doubear/src/config.ts';
 
 function fail(text) {
@@ -32,17 +32,23 @@ const backup = resolve(rest[0]);
 const backupDb = join(backup, 'data', 'doubear.sqlite');
 if (!existsSync(backupDb)) fail(`这不是一份手账熊备份（没有 data\\doubear.sqlite）：${backup}`);
 const root = resolve(opts.root || loadConfig(process.env.DOUBEAR_ROOT || defaultRoot()).paths.root);
-if (backup.startsWith(join(root, 'data')) || backup === root) fail('备份文件夹不能在要还原的 data 里面。');
+if (containsPath(join(root, 'data'), backup) || backup === root) fail('备份文件夹不能在要还原的 data 里面。');
 
 // 备份本身先查一遍。
 const check = new DatabaseSync(backupDb, { readOnly: true });
 let integrity = '';
 let users = 0;
+let photoError = '';
 try {
   integrity = String(check.prepare('PRAGMA integrity_check').get()?.integrity_check ?? '');
   users = Number(check.prepare('SELECT COUNT(*) AS c FROM users').get()?.c ?? 0);
+  if (integrity === 'ok') {
+    try { verifyBackupPhotos(backup, check); }
+    catch (error) { photoError = error.message; }
+  }
 } finally { check.close(); }
 if (integrity !== 'ok') fail(`这份备份的库检查没过，不还原：${integrity}`);
+if (photoError) fail(`这份备份的相纸检查没过，不还原：${photoError}`);
 
 // 主机还开着就不动：开着的主机会接着往旧库里写，或者把新放进去的库锁住。端口上有东西在听就算开着。
 const port = Number(opts.port || process.env.DOUBEAR_WEB_PORT || 6820);
@@ -59,6 +65,10 @@ const pad = (n) => String(n).padStart(2, '0');
 const d = new Date();
 const aside = join(root, 'backups', `还原前-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`);
 const items = readdirSync(backup, { withFileTypes: true }).filter((e) => e.name !== '说明.txt' && !e.name.startsWith('.'));
+// 自选备份位置可能嵌在将被整体挪走的目录里，先拦住，避免还原到一半找不到备份。
+for (const item of items) {
+  if (containsPath(join(root, item.name), backup)) fail('备份位于将被替换的文件夹里，请先复制整份到数据根以外再还原。');
+}
 
 console.log(`备份：${backup}（库检查通过，${users} 个账号）`);
 console.log(`数据根：${root}`);

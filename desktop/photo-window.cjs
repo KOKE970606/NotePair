@@ -1,0 +1,138 @@
+'use strict';
+const path = require('node:path');
+
+// 照片墙只共享登录账号，不跟随小镇收回或切换日期。窗口一次只拿到一页的原图权限。
+function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal }) {
+  let current = null;
+  const refused = { status: 403, data: {} };
+  const alive = session => session && session === current && !session.win.isDestroyed() && store.photoOwner() === session.owner;
+  function caller(event) {
+    if (alive(current) && event.sender === current.win.webContents && event.senderFrame === event.sender.mainFrame) return current;
+    return null;
+  }
+  function close() {
+    const session = current;
+    current = null;
+    if (session && !session.win.isDestroyed()) session.win.destroy();
+  }
+  function sync(state) {
+    if (!current) return;
+    if (!alive(current) || !state.accountEditable) { close(); return; }
+    // 不随每一次挪贴重读整墙。日期变化、相纸增减、批注和上传落盘才通知。
+    const key = JSON.stringify([state.viewDate, state.today, state.items.filter(i => i.kind === 'photo')
+      .map(i => [i.id, i.rowVersion, i.dirty])]);
+    if (current.key !== key) {
+      current.key = key;
+      current.win.webContents.send('photos:changed');
+    }
+  }
+  function open(at) {
+    if (current && !alive(current)) close();
+    const owner = store.photoOwner?.();
+    if (!owner || !store.snapshot().accountEditable) return;
+    if (current) {
+      if (current.win.isMinimized?.()) current.win.restore();
+      current.win.show();
+      current.win.focus();
+      return;
+    }
+    const point = at ?? screen.getCursorScreenPoint();
+    const area = screen.getDisplayNearestPoint(point).workArea;
+    const width = Math.min(1300, area.width), height = Math.min(880, area.height);
+    const base = options();
+    const win = new BrowserWindow({
+      ...base, width, height, title: '手账熊 · 照片墙',
+      x: Math.round(Math.max(area.x, Math.min(area.x + area.width - width, point.x - 80))),
+      y: Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 44))),
+      minWidth: Math.min(640, area.width), minHeight: Math.min(440, area.height),
+      webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'photo-preload.cjs') },
+    });
+    const session = current = { win, owner, page: new Map(), request: 0, deleting: false };
+    attachGuards(win);
+    watchFront(win);
+    win.on('closed', () => { if (current === session) current = null; });
+    win.once('ready-to-show', () => {
+      if (alive(session)) { win.show(); win.focus(); }
+      else if (!win.isDestroyed()) win.destroy();
+    });
+    win.loadFile(path.join(__dirname, 'photo-wall.html'));
+  }
+
+  ipcMain.on('photos:close', event => { if (caller(event) && !current.deleting) close(); });
+  ipcMain.on('photos:drag', (event, x, y) => { if (caller(event)) dragWindow(current.win, x, y); });
+  ipcMain.on('photos:toggle-maximize', event => {
+    const win = caller(event)?.win;
+    if (win) win.isMaximized() ? win.unmaximize() : win.maximize();
+  });
+  ipcMain.handle('photos:list', async (event, options) => {
+    const session = caller(event);
+    if (!session || session.deleting) return refused;
+    const request = ++session.request;
+    const { cursor, tag } = options || {};
+    const result = await store.photoWall('list', { cursor, tag, limit: 60 });
+    if (!alive(session) || request !== session.request) return refused;
+    if (result.status === 200) {
+      if (result.data.ownerId !== session.owner || !Array.isArray(result.data.items)) return refused;
+      session.page = new Map(result.data.items.map(({ assetId, name, workDate, rowVersion }) =>
+        [assetId, { name, day: workDate, rowVersion }]));
+    }
+    return result;
+  });
+  ipcMain.handle('photos:image', async (event, id, full) => {
+    const session = caller(event);
+    if (!session?.page.has(id)) return '';
+    const src = await store.photoImage(id, full === true);
+    return alive(session) && session.page.has(id) ? src : '';
+  });
+  // 页面只传编号。文件名来自当前页，原图由主进程读取，落点由系统另存为决定。
+  ipcMain.handle('photos:save-image', async (event, id) => {
+    const session = caller(event);
+    const item = session?.page.get(id);
+    if (!item || session.deleting || session.saving) return { ok: false };
+    session.saving = true;
+    try {
+      return await saveOriginal(session.win, item, () => store.photoImage(id, true),
+        () => alive(session) && session.page.get(id) === item);
+    } finally { session.saving = false; }
+  });
+  ipcMain.handle('photos:tag', async (event, assetId, tag, action) => {
+    const session = caller(event);
+    if (!session?.page.has(assetId) || session.deleting || typeof tag !== 'string' || !['add', 'remove'].includes(action)) return refused;
+    const result = await store.photoWall('tag', { assetId, tag, action });
+    return alive(session) ? result : refused;
+  });
+  ipcMain.handle('photos:purge', async (event, ids) => {
+    const session = caller(event);
+    if (!session || !dialog || session.deleting || session.saving || !Array.isArray(ids) || !ids.length || ids.length > 60 ||
+        new Set(ids).size !== ids.length || !ids.every(id => session.page.has(id))) return refused;
+    const selection = ids.map(assetId => ({ assetId, baseRow: session.page.get(assetId).rowVersion }));
+    session.deleting = true;
+    ++session.request;
+    try {
+      const answer = await dialog.showMessageBox(session.win, {
+        type: 'warning', title: '撕掉相纸', buttons: ['取消', '永久删除'], defaultId: 0, cancelId: 0,
+        message: '永久删除选中的 ' + ids.length + ' 张照片？',
+        detail: '会同时移除照片墙、手账（包括历史日期）里的这些相纸、标签和主机原图，不能撤销。已有备份按原周期保留。只想去掉标签，请取消后选「摘下」。',
+      });
+      if (!alive(session)) return refused;
+      if (answer.response !== 1) return { status: 200, data: { canceled: true } };
+      const removed = [];
+      let status = 200;
+      for (const row of selection) {
+        if (!alive(session)) return refused;
+        const result = await store.photoWall('purge', row).catch(() => ({ status: 0 }));
+        if (result.status === 200 && result.data?.purged) {
+          removed.push(row.assetId);
+          session.page.delete(row.assetId);
+        } else {
+          status = result.status || 503;
+          if (status !== 409) break;
+        }
+      }
+      return { status, data: { removed } };
+    } finally { session.deleting = false; }
+  });
+  return { open, close, sync, window: () => current?.win };
+}
+
+module.exports = { createPhotoWall };

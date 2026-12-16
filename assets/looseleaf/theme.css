@@ -732,6 +732,15 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
   font-family: var(--ll-ui-font);
   color: var(--ll-ink-soft);
 }
+.photo-card-face :is(.polaroid__tape,.polaroid__flower) { position: absolute; z-index: 3; pointer-events: none; }
+.photo-card-face .polaroid__tape { width: 38%; }
+.photo-card-face .polaroid__tape--top { left: 31%; top: -9px; transform: rotate(-7deg); }
+.photo-card-face .polaroid__tape--top-left { left: -3%; top: 6px; transform: rotate(-25deg); }
+.photo-card-face .polaroid__tape--top-right { right: -3%; top: 6px; transform: rotate(25deg); }
+.photo-card-face .polaroid__tape--sides { left: -10%; top: 35%; transform: rotate(-40deg); }
+.photo-card-face .polaroid__tape--second { left: -8%; bottom: 28%; transform: rotate(-36deg); }
+.photo-card-face .polaroid__tape--second-right { right: -10%; left: auto; top: 28%; bottom: auto; transform: rotate(40deg); }
+.photo-card-face .polaroid__flower { width: 17%; max-width: 36px; right: 3%; bottom: 3%; }
 [data-looseleaf="board"] .photo-card-face span.polaroid__tape {
   aspect-ratio: 3.3;
   --tape: var(--ll-tape-2);
@@ -1089,22 +1098,22 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 @media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] #dailyReview .review-ask { transition: none; } }
 
 /* ---- 原图框：「洗一张出来」，和「帮我理一理」同一种胶带，斜贴在照片右下角 ---- */
-[data-looseleaf="board"] #originalPhoto .develop { position: relative; z-index: 1; display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; align-items: center; gap: 6px 10px; margin: -16px 6px 0 0; }
-[data-looseleaf="board"] #originalPhoto .develop-tape {
+[data-looseleaf="board"] :is(#originalPhoto, #detail) .develop { position: relative; z-index: 1; display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; align-items: center; gap: 6px 10px; margin: -16px 6px 0 0; }
+[data-looseleaf="board"] :is(#originalPhoto, #detail) .develop-tape {
   --tape: var(--ll-tape-3); display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; padding: 7px 20px 7px 15px; white-space: nowrap; border: 0; border-radius: 0; cursor: pointer;
   font: 16px var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .06em; color: color-mix(in srgb, var(--tape) 26%, var(--ll-ink));
   background: var(--tape-stripes), color-mix(in srgb, var(--tape) 88%, transparent);
   clip-path: var(--tape-ends); transform: rotate(-3deg); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
 }
-[data-looseleaf="board"] #originalPhoto .develop-tape svg { width: 13px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-[data-looseleaf="board"] #originalPhoto .develop-tape:hover { transform: translateY(-2px) rotate(-5deg); }
-[data-looseleaf="board"] #originalPhoto .develop-tape:hover svg { transform: translateY(2px); }
-[data-looseleaf="board"] #originalPhoto .develop-slip {
+[data-looseleaf="board"] :is(#originalPhoto, #detail) .develop-tape svg { width: 13px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+[data-looseleaf="board"] :is(#originalPhoto, #detail) .develop-tape:hover { transform: translateY(-2px) rotate(-5deg); }
+[data-looseleaf="board"] :is(#originalPhoto, #detail) .develop-tape:hover svg { transform: translateY(2px); }
+[data-looseleaf="board"] :is(#originalPhoto, #detail) .develop-slip {
   margin: 0; padding: 4px 12px; font: 13.5px var(--ll-ui-font); color: var(--ll-ink-soft); white-space: nowrap;
   background: var(--ll-paper-shade); border-radius: 2px 3px 4px 2px; box-shadow: var(--ll-note-rest-shadow); transform: rotate(1deg);
 }
-[data-looseleaf="board"] #originalPhoto .develop-slip[hidden] { display: none; }
-@media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] #originalPhoto .develop-tape { transition: none; } }
+[data-looseleaf="board"] :is(#originalPhoto, #detail) .develop-slip[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { [data-looseleaf="board"] :is(#originalPhoto, #detail) .develop-tape { transition: none; } }
 
 /* ---- 文具：只点没拖时，俏皮地提醒要拖出来 ---- */
 .kit-hint {
