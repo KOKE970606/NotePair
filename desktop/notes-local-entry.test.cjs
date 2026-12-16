@@ -267,6 +267,7 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
   const names = [...preload.matchAll(/^\s{2}(\w+):/gm)].map((match) => match[1]).sort();
   assert.deepEqual(names, [
     'contextMenu',
+    'copyItems',
     'deleteItem',
     'dissolveBox',
     'dropExternal',
@@ -278,6 +279,7 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'moveLoose',
     'onBlur',
     'onState',
+    'pasteItems',
     'putItem',
     'removeItem',
     'setStageShape',
@@ -285,6 +287,8 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'updateBox',
   ]);
   assert.match(preload, /getFeel: \(\) => ipcRenderer\.invoke\('tray:feel'\)/);
+  assert.match(preload, /copyItems: \(keys\) => ipcRenderer\.invoke\('tray:copy-items', \{ keys \}\)/);
+  assert.match(preload, /pasteItems: \(boxId\) => ipcRenderer\.invoke\('tray:paste-items', \{ boxId \}\)/);
   assert.match(preload, /stageReady: \(\) => ipcRenderer\.send\('tray:stage-ready'\)/);
   assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(preload), '通道名必须写死');
 });

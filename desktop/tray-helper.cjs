@@ -260,6 +260,17 @@ function createTrayHelper(opts) {
     return { ok: !!msg.ok, error: msg.error };
   }
 
+  async function copyFiles(paths) {
+    const msg = await rpc('copyFiles', { paths }, REQUEST_TIMEOUT_MS);
+    return { ok: !!msg.ok, error: msg.error };
+  }
+
+  async function clipboardFiles() {
+    const msg = await rpc('clipboardFiles', {}, REQUEST_TIMEOUT_MS);
+    if (!msg.ok || !Array.isArray(msg.paths)) throw new Error('读取文件剪贴板失败');
+    return msg.paths;
+  }
+
   async function createShortcut(targetPath, desktopDir) {
     const msg = await rpc('createShortcut', { targetPath, desktopDir }, REQUEST_TIMEOUT_MS);
     if (!msg.ok) return { ok: false, error: msg.error };
@@ -277,6 +288,8 @@ function createTrayHelper(opts) {
     launchItem,
     openContextMenu,
     resolvePaths,
+    copyFiles,
+    clipboardFiles,
     recycleItem,
     createShortcut,
   };

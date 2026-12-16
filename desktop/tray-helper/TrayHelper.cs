@@ -2,7 +2,7 @@
 //
 // 只做这些事：读桌面图标、抽出带透明通道的图标、临时藏起或放回系统桌面图标、
 // 把窗口挂到桌面那一层、用系统自己的方式打开和弹出右键菜单。
-// 收纳本身不搬文件。用户明确删除时交给系统，外拖时可在桌面建快捷方式。
+// 收纳本身不搬文件。复制和粘贴时才与 Windows 交换文件列表，外拖可建快捷方式。
 // 不写注册表。退出或标准输入关掉时，只恢复本次藏过的图标。
 //
 // 图标和坐标走 IShellWindows → IFolderView。高清图走 SHGetImageList，不用 IShellItemImageFactory。
@@ -11,6 +11,8 @@
 // 用 Windows 自带的编译器编：scripts\build-tray-helper.ps1。
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using Clipboard = System.Windows.Forms.Clipboard;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -604,6 +606,28 @@ static class TrayHelper
         if (cmd == "ensureStageVisible")
         {
             EnsureStageVisible(HwndOf(root, "hwnd"), id);
+            return;
+        }
+        if (cmd == "copyFiles")
+        {
+            // 主线程为 STA。系统文件列表保留 .lnk 自身，资源管理器可直接粘贴。
+            StringCollection files = new StringCollection();
+            foreach (string file in root.Strings("paths"))
+            {
+                if (!File.Exists(file) && !Directory.Exists(file)) { ReplyFail(id, "missing"); return; }
+                files.Add(file);
+            }
+            if (files.Count == 0) { ReplyFail(id, "empty"); return; }
+            Clipboard.SetFileDropList(files);
+            ReplyOk(id, null);
+            return;
+        }
+        if (cmd == "clipboardFiles")
+        {
+            // 仅读文件列表。剪贴板里即使是剪切项目，盒内也只创建副本。
+            var names = new List<string>();
+            foreach (string file in Clipboard.GetFileDropList()) names.Add(Js(file));
+            ReplyOk(id, "\"paths\":[" + string.Join(",", names.ToArray()) + "]");
             return;
         }
         if (cmd == "recycleItem")

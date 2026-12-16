@@ -32,6 +32,11 @@ function description(tag) {
   const base = 'https://github.com/' + slug + '/releases/download/' + tag + '/';
   return [
     '## 手账熊 DouBear · ' + tag, '', '你随手记，我慢慢理。', '',
+    ...(tag === 'v0.5.16' ? [
+      '**收纳盒可以一次复制多项了**', '',
+      '从盒内空白处拖框选择，按住 Ctrl 点选可加选或取消，Ctrl+A 选中整盒。按 Ctrl+C 后，可以到资源管理器粘贴，也可以点目标盒空白处按 Ctrl+V。', '',
+      '粘贴会在桌面创建独立副本，同名自动改名，保留原件。外部文件直接拖入仍是建立快捷方式。', '',
+    ] : []),
     '**Windows x64**', '',
     '- [单机版安装包](' + base + downloads[0] + ')。安装后就能写，AI 在小镇里按需配置。',
     '- 自部署请下载[主机 ZIP](' + base + downloads[2] + ') 和[客户端](' + base + downloads[1] + ')。',

@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('trayStageApi', {
   launchItem: (parsePath) => ipcRenderer.invoke('tray:launch-item', { parsePath }),
   contextMenu: (parsePath, x, y) => ipcRenderer.invoke('tray:context-menu', { parsePath, x, y }),
   deleteItem: (parsePath, key, boxId) => ipcRenderer.invoke('tray:delete-item', { parsePath, key, boxId }),
+  copyItems: (keys) => ipcRenderer.invoke('tray:copy-items', { keys }),
+  pasteItems: (boxId) => ipcRenderer.invoke('tray:paste-items', { boxId }),
   dropExternal: (boxId, payload) => ipcRenderer.invoke('tray:drop-external', { boxId, ...payload }),
   setStageShape: (rects) => ipcRenderer.send('tray:stage-shape', rects),
   focusWindow: (focusable) => ipcRenderer.send('tray:stage-focus', focusable === true),

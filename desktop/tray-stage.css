@@ -311,6 +311,12 @@ html, body, .desktop-stage {
 
 /* 盒内物理区 */
 .box-physics-area { position: relative; flex: 1; min-height: 0; overflow: hidden; z-index: 2; }
+.glass-box.is-current { outline: 1.5px solid rgb(82 152 214 / .73); outline-offset: -2px; }
+.tray-marquee {
+  position: absolute; pointer-events: none; z-index: 5;
+  border: 1px solid rgb(30 121 214 / .9); border-radius: 3px;
+  background: rgb(47 142 229 / .17);
+}
 .box-empty-tip {
   position: absolute; inset: 12px 16px 18px; display: grid; place-items: center;
   border: 1.6px dashed rgb(111 90 67 / .28); border-radius: 16px;

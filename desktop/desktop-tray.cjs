@@ -6,6 +6,7 @@ const { pathToFileURL } = require('node:url');
 const physics = require('./tray-box-physics.cjs');
 const { readFeel } = require('./fx-layer.cjs');
 const { sweepLegacyIconCache } = require('./tray-helper.cjs');
+const { pasteFiles } = require('./tray-copy.cjs');
 
 function boxSize(box) {
   return physics.windowSize(box);
@@ -47,6 +48,7 @@ function createDesktopTray(opts) {
   let signalReady = null;
   let cancelLoading = null;
   let deleting = false;
+  let pasting = false;
   let wired = false;
   let liveSync = false;
   let desktopTimer = null;
@@ -703,6 +705,60 @@ function createDesktopTray(opts) {
         return { ok: true, invoked: !!result.invoked };
       } catch (error) {
         return { ok: false, reason: error.message };
+      }
+    });
+    // 舞台只给项目键。路径取自当前列表，不能让网页指定任意文件或粘贴目录。
+    ipcMain.handle('tray:copy-items', async (event, payload) => {
+      if (!isStage(event)) return { ok: false, reason: 'window' };
+      if (!Array.isArray(payload?.keys) || !payload.keys.length) return { ok: false, reason: 'selection' };
+      const selected = new Set(payload.keys);
+      const available = new Map([...loose, ...trayStore.listBoxes().flatMap(box => box.items)].map(it => [it.key, it]));
+      const paths = [];
+      for (const key of selected) {
+        const item = available.get(key);
+        if (!item || item.isVirtual || !isInDesktopDir(item.parsePath)
+            || /[\0*?]/.test(item.parsePath) || path.resolve(item.parsePath) !== item.parsePath) {
+          return { ok: false, reason: 'selection' };
+        }
+        paths.push(item.parsePath);
+      }
+      try {
+        const result = await trayHelper.copyFiles(paths);
+        return { ok: result.ok, reason: result.error };
+      } catch {
+        return { ok: false, reason: 'clipboard' };
+      }
+    });
+    ipcMain.handle('tray:paste-items', async (event, payload) => {
+      if (!isStage(event)) return { ok: false, reason: 'window' };
+      const boxId = payload?.boxId;
+      if (typeof boxId !== 'string' || !trayStore.getBox(boxId)) return { ok: false, reason: 'missing' };
+      if (pasting) return { ok: false, reason: 'busy' };
+      pasting = true;
+      let reason = 'clipboard';
+      try {
+        const paths = await trayHelper.clipboardFiles();
+        if (!paths.length) return { ok: false, reason: 'empty' };
+        const desktopDir = primaryDesktopDir();
+        if (!desktopDir || !isStage(event) || !trayStore.getBox(boxId)) return { ok: false, reason: 'missing' };
+        reason = 'copy';
+        const { copied, failed } = await pasteFiles(paths, desktopDir);
+        if (!copied.length) return { ok: false, reason };
+        reason = 'unfiled';
+        const items = await trayHelper.resolvePaths(copied);
+        if (!items.length || !isStage(event)) return { ok: false, reason };
+        const before = trayStore.getBox(boxId);
+        if (!before) return { ok: false, reason };
+        const saved = trayStore.putItems(boxId, items);
+        if (!saved.ok) return { ok: false, reason };
+        for (const item of items) remember(item);
+        rebuildLoose();
+        return { ok: true, keys: items.map(item => item.key), expanded: saved.box.rows > before.rows,
+          failed: failed + copied.length - items.length, state: stagePayload() };
+      } catch {
+        return { ok: false, reason };
+      } finally {
+        pasting = false;
       }
     });
     ipcMain.handle('tray:delete-item', async (event, payload) => {

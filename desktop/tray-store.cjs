@@ -278,17 +278,26 @@ function createTrayStore(opts) {
   }
 
   function putItem(boxId, raw, slotIdx) {
+    return putItems(boxId, [raw], slotIdx);
+  }
+
+  // 一次粘贴只写一次布局，按剪贴板顺序一起入盒。
+  function putItems(boxId, entries, slotIdx) {
     if (loadFailed) return storageFailure();
     const target = boxes.findIndex((box) => box.id === boxId);
     if (target < 0) return { ok: false, reason: 'missing' };
-    const cleaned = sanitizeItem(raw);
-    if (!cleaned.ok) return { ok: false, reason: cleaned.reason };
-    const item = cleaned.item;
-    const next = boxes.map((box) => ({ ...box, items: box.items.filter((entry) => entry.key !== item.key) }));
+    if (!Array.isArray(entries) || !entries.length) return { ok: false, reason: 'item' };
+    const incoming = new Map();
+    for (const entry of entries) {
+      const cleaned = sanitizeItem(entry);
+      if (!cleaned.ok) return { ok: false, reason: cleaned.reason };
+      incoming.set(cleaned.item.key, cleaned.item);
+    }
+    const next = boxes.map((box) => ({ ...box, items: box.items.filter((entry) => !incoming.has(entry.key)) }));
     const dest = next[target];
     let index = dest.items.length;
     if (slotIdx != null && Number.isInteger(slotIdx)) index = Math.max(0, Math.min(dest.items.length, slotIdx));
-    dest.items.splice(index, 0, item);
+    dest.items = dest.items.slice(0, index).concat([...incoming.values()], dest.items.slice(index));
     while (dest.items.length > dest.cols * dest.rows) dest.rows += 1;
     if (!save(next)) return storageFailure();
     return { ok: true, box: clone(dest) };
@@ -342,6 +351,7 @@ function createTrayStore(opts) {
     createBox,
     updateBox,
     putItem,
+    putItems,
     removeItem,
     dissolveBox,
     looseDesktopItems,

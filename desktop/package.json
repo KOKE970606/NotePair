@@ -85,6 +85,7 @@
       "keycount.cjs",
       "keycount/keycount.exe",
       "tray-store.cjs",
+      "tray-copy.cjs",
       "tray-helper.cjs",
       "tray-helper/tray-helper.exe",
       "desktop-tray.cjs",

@@ -25,7 +25,9 @@
 
   let dragPreview = null;
   let editingBoxId = null;
-  let selectedItem = null;
+  let selectedKeys = new Set();
+  let currentBoxId = null;
+  let pasting = false;
   let armedTearBoxId = null;
   let armedTimer = 0;
   let activeDrag = false;
@@ -120,26 +122,88 @@
     stage.querySelectorAll('.glass-box.is-armed-tear').forEach((n) => n.classList.remove('is-armed-tear'));
   }
 
-  function clearSelection(releaseFocus = true) {
-    if (!selectedItem) {
-      stage.querySelectorAll('.desk-icon.is-selected, .phys-item.is-selected').forEach((n) => n.classList.remove('is-selected'));
-      return;
-    }
-    selectedItem = null;
-    stage.querySelectorAll('.desk-icon.is-selected, .phys-item.is-selected').forEach((n) => n.classList.remove('is-selected'));
-    if (releaseFocus && !editingBoxId) api.focusWindow(false);
+  function iconFor(key) {
+    return domItemMap.get(key) || domDeskMap.get(key)?.el;
   }
 
-  function selectItem(item, boxId, el) {
-    stage.querySelectorAll('.desk-icon.is-selected, .phys-item.is-selected').forEach((n) => n.classList.remove('is-selected'));
-    el.classList.add('is-selected');
-    selectedItem = {
-      key: item.key,
-      parsePath: item.parsePath,
-      boxId: boxId || null,
-      isVirtual: item.isVirtual === true,
-    };
-    api.focusWindow(true);
+  // 选中项按稳定的项目键标记。空盒也可以接住 Ctrl+V，焦点和选择分开记。
+  function setSelection(keys, boxId, focus = true) {
+    for (const key of selectedKeys) {
+      if (!keys.has(key)) iconFor(key)?.classList.remove('is-selected');
+    }
+    for (const key of keys) {
+      if (!iconFor(key)) keys.delete(key);
+      else iconFor(key).classList.add('is-selected');
+    }
+    const hadFocus = !!currentBoxId || selectedKeys.size > 0;
+    if (currentBoxId !== boxId) domBoxMap.get(currentBoxId)?.classList.remove('is-current');
+    currentBoxId = domBoxMap.has(boxId) ? boxId : null;
+    domBoxMap.get(currentBoxId)?.classList.add('is-current');
+    selectedKeys = keys;
+    if (!focus || editingBoxId) return;
+    if (currentBoxId || selectedKeys.size) api.focusWindow(true);
+    else if (hadFocus) api.focusWindow(false);
+  }
+
+  function clearSelection(releaseFocus = true) {
+    setSelection(new Set(), null, releaseFocus);
+  }
+
+  function selectItem(key, boxId, toggle) {
+    const keys = toggle ? new Set(selectedKeys) : new Set();
+    if (!keys.delete(key)) keys.add(key);
+    setSelection(keys, boxId);
+  }
+
+  function bindMarquee(area, boxId) {
+    area.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target !== area) return;
+      e.stopPropagation();
+      closePopups(true);
+      const previous = selectedKeys;
+      const previousBox = currentBoxId;
+      const base = e.ctrlKey ? previous : new Set();
+      setSelection(new Set(base), boxId);
+      const bounds = area.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      // 按下时取一次图标位置，框选时不让划拨物理推走图标。
+      const icons = findBox(boxId).items.map(({ key }) => [key, iconFor(key)?.getBoundingClientRect()]);
+      let frame;
+      const move = (ev) => {
+        if (ev.pointerId !== e.pointerId) return;
+        const x = Math.min(bounds.right, Math.max(bounds.left, ev.clientX));
+        const y = Math.min(bounds.bottom, Math.max(bounds.top, ev.clientY));
+        if (!frame) {
+          if (Math.hypot(x - startX, y - startY) < 4) return;
+          activeDrag = true;
+          syncStageShape();
+          frame = document.createElement('div');
+          frame.className = 'tray-marquee';
+          area.appendChild(frame);
+        }
+        const left = Math.min(startX, x);
+        const top = Math.min(startY, y);
+        const right = Math.max(startX, x);
+        const bottom = Math.max(startY, y);
+        frame.style.left = (left - bounds.left) + 'px';
+        frame.style.top = (top - bounds.top) + 'px';
+        frame.style.width = (right - left) + 'px';
+        frame.style.height = (bottom - top) + 'px';
+        const keys = new Set(base);
+        for (const [key, r] of icons) {
+          if (r && r.right > left && r.left < right && r.bottom > top && r.top < bottom) {
+            if (!keys.delete(key)) keys.add(key);
+          }
+        }
+        setSelection(keys, boxId, false);
+      };
+      trackPointer(e, move, (ev, cancelled) => {
+        if (cancelled) setSelection(previous, previousBox, false);
+        else if (frame) move(ev);
+        frame?.remove();
+      });
+    });
   }
 
   function workAreaFor(box) {
@@ -174,7 +238,7 @@
       }
     });
     stage.querySelectorAll('.glass-box.is-editing').forEach((b) => b.classList.remove('is-editing'));
-    if ((editingBoxId || hadPanel) && !selectedItem) api.focusWindow(false);
+    if ((editingBoxId || hadPanel) && !selectedKeys.size && !currentBoxId) api.focusWindow(false);
     const restoreShape = editingBoxId || armedTearBoxId;
     editingBoxId = null;
     clearArmedTear();
@@ -284,6 +348,7 @@
     el.addEventListener('dblclick', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (e.ctrlKey) return;
       const rec = domDeskMap.get(it.key);
       if (rec && rec.item) api.launchItem(rec.item.parsePath);
     });
@@ -319,6 +384,7 @@
     cell.addEventListener('dblclick', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (e.ctrlKey) return;
       const cur = findBoxItem(cell.dataset.boxId, it.key);
       if (!cur) return;
       const r = cell.getBoundingClientRect();
@@ -380,6 +446,7 @@
     const bigIcoEl = topBar.querySelector('.box-big-ico');
     renderTitleChars(titleWrap, box, false);
 
+    bindMarquee(area, box.id);
     bindContinuousAreaSwipe(area, box.id);
     bindCrestHoverWave(topBar, el, box.id);
     bindBoxMove(topBar, el, box.id);
@@ -634,7 +701,7 @@
   function bindContinuousAreaSwipe(area, boxId) {
     let last = null;
     area.addEventListener('pointermove', (e) => {
-      if (dragPreview || calmQuery.matches) { last = null; return; }
+      if (e.buttons || dragPreview || calmQuery.matches) { last = null; return; }
       const box = findBox(boxId);
       if (!box) return;
       const now = performance.now();
@@ -716,6 +783,8 @@
           syncStageShape();
           ghost = document.createElement('div');
           ghost.className = 'drag-ghost';
+          // 先保留焦点，切成不可聚焦会让 Windows 在拖到一半时发来失焦。
+          if (currentBoxId || selectedKeys.size) setSelection(new Set([itemKey]), sourceBoxId, false);
           if (item.iconUrl) {
             const img = document.createElement('img');
             img.src = item.iconUrl;
@@ -752,7 +821,7 @@
 
         if (!moved) {
           el.style.opacity = '';
-          if (!cancelled) selectItem(item, sourceBoxId, el);
+          if (!cancelled) selectItem(itemKey, sourceBoxId, e.ctrlKey);
           return;
         }
         if (cancelled) {
@@ -774,6 +843,7 @@
           const saved = await api.putItem(targetBox.id, item, hit.slotIdx);
           if (saved && saved.ok && saved.state) {
             applyFullState(saved.state, { suppressAnim: true });
+            if (selectedKeys.has(itemKey)) setSelection(new Set([itemKey]), targetBox.id, false);
             const bEl = domBoxMap.get(targetBox.id);
             playBoxAnim(bEl, saved.expanded ? 'is-jelly-grow' : 'is-catching');
           } else {
@@ -785,7 +855,10 @@
             spawnPopRing(origRect.left + origRect.width / 2, origRect.top + origRect.height / 2);
             spawnDropSparks(origRect.left + origRect.width / 2, origRect.top + origRect.height / 2);
             const res = await api.removeItem(sourceBoxId, item.key, pos);
-            if (res && res.ok && res.state) applyFullState(res.state, { suppressAnim: true });
+            if (res && res.ok && res.state) {
+              applyFullState(res.state, { suppressAnim: true });
+              if (selectedKeys.has(itemKey)) setSelection(new Set([itemKey]), null, false);
+            }
             else el.style.opacity = '';
           } else {
             el.style.opacity = '';
@@ -922,9 +995,10 @@
         }
       };
 
-      const onEnd = () => {
+      const onEnd = (_ev, cancelled) => {
         bp.dragging = false;
         boxEl.classList.remove('is-grabbed');
+        if (!moved && !cancelled) setSelection(new Set(), boxId);
         if (moved) {
           playBoxAnim(boxEl, 'is-drop-bounce');
           void api.updateBox(box.id, { x: Math.round(box.x), y: Math.round(box.y) });
@@ -1070,6 +1144,19 @@
   }
 
   /* ============ 统一状态同步与全屏命中管理 ============ */
+  function showNotice(message) {
+    stage.querySelector('.storage-slip')?.remove();
+    const slip = document.createElement('div');
+    slip.className = 'storage-slip';
+    slip.setAttribute('role', 'alert');
+    slip.textContent = message;
+    slip.style.left = (workArea.x - origin.x + workArea.width / 2) + 'px';
+    slip.style.top = (workArea.y - origin.y + 32) + 'px';
+    stage.appendChild(slip);
+    syncStageShape();
+    window.setTimeout(() => { slip.remove(); syncStageShape(); }, 6000);
+  }
+
   function applyFullState(data, opts) {
     if (!data) return;
     if (data.origin) origin = data.origin;
@@ -1080,17 +1167,12 @@
     boxes = Array.isArray(data.boxes) ? data.boxes : [];
     looseItems = Array.isArray(data.loose) ? data.loose : [];
     syncDom();
-    if (data.notice) {
-      stage.querySelector('.storage-slip')?.remove();
-      const slip = document.createElement('div');
-      slip.className = 'storage-slip';
-      slip.setAttribute('role', 'alert');
-      slip.textContent = data.notice;
-      slip.style.left = `${workArea.x - origin.x + workArea.width / 2}px`;
-      slip.style.top = `${workArea.y - origin.y + 32}px`;
-      stage.appendChild(slip);
-      window.setTimeout(() => { slip.remove(); syncStageShape(); }, 6000);
+    if (currentBoxId || selectedKeys.size) {
+      // 文件监视器也会推送原位刷新，别把它误判为用户另选了目标盒。
+      setSelection(selectedKeys, currentBoxId, false);
+      if (!currentBoxId && !selectedKeys.size && !editingBoxId) api.focusWindow(false);
     }
+    if (data.notice) showNotice(data.notice);
     if ((!opts || !opts.suppressAnim) && data.spawn && data.spawn.token && data.spawn.token !== lastSpawnToken) {
       lastSpawnToken = data.spawn.token;
       const boxEl = domBoxMap.get(data.spawn.id);
@@ -1111,6 +1193,36 @@
     wakePhysics();
   }
 
+  async function pasteInBox(boxId) {
+    if (pasting) return;
+    pasting = true;
+    const atStart = selectedKeys;
+    try {
+      const result = await api.pasteItems(boxId);
+      if (!result?.ok) {
+        const notes = {
+          empty: '请先复制文件、文件夹或快捷方式。',
+          busy: '上一次粘贴还没完成。',
+          missing: '请再点一下要粘贴的收纳盒。',
+          clipboard: '没能读到剪贴板，请再试一次。',
+          unfiled: '副本已在桌面上，没能放进盒子。',
+        };
+        showNotice(notes[result?.reason] || '没有复制完成，请检查桌面和磁盘空间。');
+        return;
+      }
+      const keepFocus = currentBoxId === boxId && selectedKeys === atStart;
+      applyFullState(result.state, { suppressAnim: true });
+      if (keepFocus) setSelection(new Set(result.keys), boxId, false);
+      const el = domBoxMap.get(boxId);
+      if (el) playBoxAnim(el, result.expanded ? 'is-jelly-grow' : 'is-catching');
+      if (result.failed) showNotice(result.failed + ' 项未能完整收进盒子，请检查桌面。');
+    } catch {
+      showNotice('粘贴未完成，请检查桌面。');
+    } finally {
+      pasting = false;
+    }
+  }
+
   document.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.desk-icon, .phys-item, .customize-panel, .tear-confirm-slip, .js-edit, .js-tear')) return;
     closePopups(true);
@@ -1123,15 +1235,40 @@
       clearSelection();
       return;
     }
-    if (e.key === 'Delete' && !e.repeat && selectedItem && !editingBoxId && !selectedItem.isVirtual) {
-      const activeTag = document.activeElement && document.activeElement.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
-      const target = selectedItem;
-      const targetEl = target.boxId
-        ? domItemMap.get(target.key)
-        : (domDeskMap.get(target.key)?.el || null);
+    const active = document.activeElement;
+    if (editingBoxId || cancelPointer || e.isComposing || e.defaultPrevented ||
+        active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA' || active?.isContentEditable) return;
+    if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+      const key = e.key.toLowerCase();
+      if (key === 'a' && (currentBoxId || selectedKeys.size)) {
+        e.preventDefault();
+        const items = currentBoxId ? findBox(currentBoxId)?.items : looseItems;
+        if (items && !e.repeat) setSelection(new Set(items.map(it => it.key)), currentBoxId);
+      } else if (key === 'c' && selectedKeys.size) {
+        e.preventDefault();
+        if (e.repeat) return;
+        const result = await api.copyItems([...selectedKeys]).catch(() => null);
+        if (!result?.ok) showNotice(result?.reason === 'selection'
+          ? '只可复制桌面文件、文件夹和快捷方式，请取消选择系统图标。'
+          : '复制失败，剪贴板可能仍有旧内容，请重新复制。');
+      } else if (key === 'v' && currentBoxId) {
+        e.preventDefault();
+        if (!e.repeat) await pasteInBox(currentBoxId);
+      }
+      return;
+    }
+    if (e.key === 'Delete' && !e.repeat && selectedKeys.size) {
+      if (selectedKeys.size > 1) {
+        showNotice('请单独选中要删除的项目。');
+        return;
+      }
+      const [key] = selectedKeys;
+      const targetEl = iconFor(key);
+      const boxId = targetEl?.dataset.boxId || null;
+      const target = boxId ? findBoxItem(boxId, key) : domDeskMap.get(key)?.item;
+      if (!target || target.isVirtual) return;
       const rect = targetEl ? targetEl.getBoundingClientRect() : null;
-      const res = await api.deleteItem(target.parsePath, target.key, target.boxId);
+      const res = await api.deleteItem(target.parsePath, key, boxId);
       if (res && res.ok && res.state) {
         if (rect && !calmQuery.matches) {
           const cx = rect.left + rect.width / 2;
@@ -1139,9 +1276,9 @@
           spawnPopRing(cx, cy);
           spawnDropSparks(cx, cy);
         }
-        if (selectedItem === target) clearSelection();
+        if (selectedKeys.has(key)) clearSelection();
         applyFullState(res.state, { suppressAnim: true });
-        if (target.boxId) playBoxAnim(domBoxMap.get(target.boxId), 'is-catching');
+        if (boxId) playBoxAnim(domBoxMap.get(boxId), 'is-catching');
       }
     }
   });

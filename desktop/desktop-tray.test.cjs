@@ -237,6 +237,62 @@ test('外部文件夹或网页拖进盒子会先在桌面建快捷方式再放�
   }
 });
 
+test('舞台复制按键查真实路径，粘贴独立文件、文件夹和快捷方式，同名不覆盖', async () => {
+  const dir = tempDir();
+  const desk = path.join(dir, '桌面');
+  fs.mkdirSync(desk);
+  const first = path.join(desk, '今日.txt');
+  const second = path.join(desk, '手账.lnk');
+  const folder = path.join(dir, '照片');
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, '图.txt'), '图');
+  fs.writeFileSync(first, '原文');
+  fs.writeFileSync(second, '快捷方式替身');
+  fs.writeFileSync(path.join(desk, '今日 - 副本.txt'), '上次复制');
+  const h = harness([{ items: [
+    { key: 'a', parsePath: first }, { key: 'b', parsePath: second },
+    { key: 'virtual', parsePath: '::{test}', isVirtual: true }, { key: 'outside', parsePath: folder },
+  ] }, {}], { watchDesktop: [desk] });
+  let clipboard = [];
+  h.helper.copyFiles = async (files) => { clipboard = files; return { ok: true }; };
+  h.helper.clipboardFiles = async () => clipboard;
+  try {
+    await h.tray.start();
+    const stage = h.windows.created[0];
+    const copy = h.ipc.handleMap.get('tray:copy-items');
+    const paste = h.ipc.handleMap.get('tray:paste-items');
+    const target = { boxId: h.ids[1], paths: [first] };
+    assert.equal((await copy(ev(h.town), { keys: ['a'] })).ok, false);
+    assert.equal((await paste(ev(h.town), target)).ok, false);
+    assert.equal((await paste(ev(stage), target)).reason, 'empty');
+    for (const key of ['outside', 'virtual', 'stale']) {
+      assert.equal((await copy(ev(stage), { keys: ['a', key] })).ok, false);
+    }
+    assert.deepEqual(clipboard, []);
+    assert.ok((await copy(ev(stage), { keys: ['a', 'b', 'a'], paths: [folder] })).ok);
+    assert.deepEqual(clipboard, [first, second]);
+    clipboard.push(folder, path.join(desk, '没找到.txt'), dir);
+    const pending = paste(ev(stage), target);
+    assert.equal((await paste(ev(stage), target)).reason, 'busy');
+    const result = await pending;
+    assert.equal(result.ok, true);
+    assert.equal(result.failed, 2);
+    assert.equal(h.store.getBox(h.ids[0]).items.length, 4);
+    const out = h.store.getBox(h.ids[1]).items.map(it => it.parsePath);
+    assert.deepEqual(out, ['今日 - 副本 (2).txt', '手账 - 副本.lnk', '照片'].map(name => path.join(desk, name)));
+    assert.equal(fs.readFileSync(out[1], 'utf8'), '快捷方式替身');
+    assert.equal(fs.readFileSync(path.join(out[2], '图.txt'), 'utf8'), '图');
+    assert.equal(fs.readFileSync(out[0], 'utf8'), '原文');
+    fs.writeFileSync(out[0], '新文');
+    assert.equal(fs.readFileSync(first, 'utf8'), '原文');
+    assert.equal(fs.readFileSync(path.join(desk, '今日 - 副本.txt'), 'utf8'), '上次复制');
+    assert.equal(h.calls.some(v => v.startsWith('shortcut:')), false);
+    assert.equal((await paste(ev(stage), { boxId: '已解除' })).reason, 'missing');
+  } finally {
+    await h.tray.stop();
+  }
+});
+
 test('Delete 走系统删除桌面快捷方式，不碰目标文件、虚拟项或目录以外的项目', async () => {
   const desk = tempDir();
   const shortcut = path.join(desk, 'MusicGame.lnk');
@@ -1149,6 +1205,55 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   darkDot.emit('click', {});
   assert.equal(stageEl.querySelector('.glass-box').dataset.tone, 'dark');
   for (const fn of [...(winListeners.get('keydown') || [])]) fn({ key: 'Escape' });
+
+  // 从盒内空白处反向框选，Ctrl 既能补选也能减选。窗口失焦后不能继续往旧盒粘贴。
+  const cells = stageEl.querySelectorAll('.phys-item');
+  const selected = () => cells.filter(el => el.classList.contains('is-selected')).map(el => el.dataset.key).sort();
+  const act = (name, x, y) => {
+    for (const fn of [...(winListeners.get(name) || [])]) fn({ type: name, pointerId: 16, clientX: x, clientY: y });
+  };
+  const down = (el, ctrlKey = false) => el.emit('pointerdown', {
+    button: 0, pointerId: 16, clientX: 311, clientY: 206, ctrlKey, stopPropagation() {},
+  });
+  const combo = async (key, repeat = false) => {
+    for (const fn of winListeners.get('keydown')) await fn({ key, ctrlKey: true, repeat, preventDefault() {} });
+  };
+  const copied = [], pasted = [];
+  winObj.trayStageApi.copyItems = async keys => { copied.push(Array.from(keys).sort()); return { ok: true }; };
+  winObj.trayStageApi.pasteItems = async id => { pasted.push(id); return { ok: true, keys: ['k0'], state: curState }; };
+  down(area);
+  act('pointermove', 53, 92);
+  assert.ok(area.querySelector('.tray-marquee'));
+  act('pointerup', 53, 92);
+  assert.equal(area.querySelector('.tray-marquee'), null);
+  assert.deepEqual(selected(), ['k0', 'k1']);
+  down(k1Cell, true);
+  act('pointerup', 311, 206);
+  assert.deepEqual(selected(), ['k0']);
+  down(k1Cell, true);
+  act('pointerup', 311, 206);
+  onStateCb(curState);
+  await combo('c');
+  assert.deepEqual(copied, [['k0', 'k1']]);
+  down(area);
+  act('pointerup', 311, 206);
+  assert.deepEqual(selected(), []);
+  await combo('a');
+  assert.deepEqual(selected(), ['k0', 'k1']);
+  docObj.activeElement = { tagName: 'INPUT' };
+  await combo('v');
+  docObj.activeElement = null;
+  await combo('v', true);
+  await combo('v');
+  assert.deepEqual(selected(), ['k0']);
+  down(area, true);
+  act('pointermove', 53, 92);
+  act('pointercancel', 53, 92);
+  assert.deepEqual(selected(), ['k0']);
+  blur();
+  await combo('v');
+  assert.deepEqual(pasted, ['b1']);
+  assert.deepEqual(selected(), []);
 
   // 盒内图标：单击仅选中不启动，双击启动；选中后按 Delete 走 deleteItem 并播啵开特效
   const boxCell = stageEl.querySelectorAll('.phys-item').find((n) => n.dataset.key === 'k1');

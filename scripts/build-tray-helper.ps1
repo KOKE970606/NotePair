@@ -13,6 +13,6 @@ if (-not $Force -and (Test-Path $exe) -and (Get-Item $exe).LastWriteTimeUtc -ge 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 if (-not (Test-Path $csc)) { throw '没找到 Windows 自带的 .NET 编译器（csc.exe），编不了桌面收纳盒小助手。' }
-$out = & $csc /nologo /optimize+ /target:exe /platform:x64 /r:System.Drawing.dll "/out:$exe" $source 2>&1
+$out = & $csc /nologo /optimize+ /target:exe /platform:x64 /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$exe" $source 2>&1
 if ($LASTEXITCODE -ne 0) { $out | Out-Host; throw '桌面收纳盒小助手编译失败。' }
 Write-Host '桌面收纳盒小助手已编好：desktop\tray-helper\tray-helper.exe'

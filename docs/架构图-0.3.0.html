@@ -377,7 +377,9 @@ footer { color: var(--soft); font-size: 13px; }
     <figcaption>正式主机从仓库旁边的 <code>D:\doubear-release</code> 跑，那里只放某次发布的提交，开发中的改动漏不进去。两个橙框是「停下来」的关口。</figcaption>
   </figure>
   <ul class="keep">
-    <li>检核前要先复制一份正在用的库，用的是 <code>VACUUM INTO</code>：主机开着也能复制出一份完整、一致的库。收纳盒遵循 Windows 桌面规则。Delete 把所选桌面文件、目录或快捷方式交给系统删除，优先回收，保留系统警告和取消。拖出、换盒和解除盒子只改收纳关系。外部文件或网址拖入时在桌面建快捷方式。检核版同样连接真实桌面。</li>
+    <li>检核前要先复制一份正在用的库，用的是 <code>VACUUM INTO</code>。主机开着也能复制出一份完整、一致的库。检核版收纳盒仍连接真实桌面。</li>
+    <li>盒内拖框、Ctrl 加减选、Ctrl+A 全选。Ctrl+C 通过 <code>tray:copy-items</code> 交给主进程核对，由桌面小助手写入 Windows 文件剪贴板。点目标盒再按 Ctrl+V，<code>tray:paste-items</code> 只接收盒号。小助手取文件列表，<code>tray-copy.cjs</code> 在桌面创建独立副本，同名不覆盖，成功项一起收进目标盒。</li>
+    <li>Delete 只把单选项目交给系统删除，优先回收，保留系统警告和取消。拖出、换盒和解除盒子只改收纳关系。外部文件或网址拖入时在桌面建快捷方式。</li>
     <li>scripts/desktop-package.ps1 按 desktop/package.json 预组装资源。本次构建独立输出，签名前检查唯一安装包、名称与产品版本。发布时在提交、停主机、放出更新前核对清单原文、名称、版本、字节数、SHA-256 和签名。</li>
     <li>桌面包的 resources/licenses/ 只收录仓库根目录的 LICENSE、NOTICE、ARTWORK.md 和 THIRD_PARTY_NOTICES.md。字体与 Looseleaf 许可随对应资源保留。</li>
     <li>回归脚本 <code>verify-town.mjs --town</code> 会自己起一个空主机、一个测试账号、一个开发版手账熊，把主要手势走一遍。它会弹窗口、抢焦点，跑之前先问你。</li>

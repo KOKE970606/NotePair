@@ -321,6 +321,23 @@ test('实机只读列出桌面图标', {
   assert.match(written, /"cmd":"quit"/);
 });
 
+test('文件列表剪贴板往返保留中文与多项路径，读取不接受网页给的路径', async () => {
+  const ctx = scripted();
+  await untilReady(ctx);
+  const files = ['C:\\Desktop\\画稿 1.png', 'C:\\Desktop\\手账.lnk'];
+  const write = ctx.helper.copyFiles(files);
+  const read = ctx.helper.clipboardFiles();
+  await new Promise(resolve => setImmediate(resolve));
+  const child = ctx.children[0];
+  const [a, b] = child.written.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(a, { id: a.id, cmd: 'copyFiles', paths: files });
+  assert.deepEqual(b, { id: b.id, cmd: 'clipboardFiles' });
+  child.stdout.emit('data', JSON.stringify({ id: a.id, ok: true }) + '\n');
+  child.stdout.emit('data', JSON.stringify({ id: b.id, ok: true, paths: files }) + '\n');
+  assert.ok((await write).ok);
+  assert.deepEqual(await read, files);
+});
+
 test('协议支持传双屏物理区域挂接、输入子窗自愈与安全移入回收站参数', async () => {
   const ctx = scripted();
   await untilReady(ctx);
