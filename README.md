@@ -1,36 +1,35 @@
-<p align="center">
-  <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4"><img alt="手账熊 DouBear · 你随手记，我慢慢理。" src="docs/showcase/doubear.jpg" width="100%"></a>
-</p>
+[![手账熊 DouBear · 你随手记，我慢慢理。](docs/showcase/doubear.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4)
 
-<p align="center">
-  <strong>一只住在 Windows 桌面上的小熊。</strong><br>
-  从它的口袋抽张纸，写半句话，贴一张照片。剩下的，晚点再理。
-</p>
+**一只住在 Windows 桌面上的小熊。** 从它的口袋抽张纸，写半句话，贴一张照片。剩下的，晚点再理。
 
-<p align="center">
-  <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Solo-win-x64.exe"><strong>下载单机版</strong></a>　·　
-  <a href="#和-ai-对话也是在写手账">用 AI 记一笔</a>　·　
-  <a href="#手账熊的三支短片">看三支短片</a>　·　
-  <a href="#自己搭主机">自己搭主机</a>　·　
-  <a href="https://github.com/BearDouDou/doubear/releases/latest">全部下载</a>
-</p>
+**[下载单机版](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Solo-win-x64.exe)**　·　[用 AI 记一笔](#和-ai-对话也是在写手账)　·　[看三支短片](#手账熊的三支短片)　·　[自己搭主机](#自己搭主机)　·　[全部下载](https://github.com/BearDouDou/doubear/releases/latest)
 
 ## 和 AI 对话，也是在写手账
 
-**0.6.0 新增本机 CLI。** 和 Codex 聊到一个好点子，顺口说「把刚才那个没选的方案也留着，写上我为什么没选它」。聊完打开手账，今天的画板上就多了一张能接着改的贴。
+和 AI 聊了半天，终于想好怎么布置书房。关掉对话前，顺口说一句。
 
-| 对智能体说 | 打开手账会看到什么 |
-| --- | --- |
-| 「喝了一杯水和一杯奶，帮我记一下。」 | 水和牛奶各加一杯。 |
-| 「把刚才争论的两个方案画成流程图，留下最后拍板的那句话。」 | 一张带流程图的贴，关键句画了重点。 |
-| 「翻翻前三天的清单，去掉做完的和今天已有的，剩下的给我一张待办。」 | 一张能逐项勾选的新贴，原来的日记留在原处。 |
-| 「把近 30 天的进展画成图，贴在今天的复盘旁边。」 | 能绘图的智能体生成进度图，手账熊把图和复盘放在一起。 |
+> 把刚才的方案记进今天的日记。靠窗那版也留着，旁边写一句「下午三点，屏幕反光」。
 
-**第一次用**，打开手账熊，把安装目录里的 `resources/app/cli/guide.md` 交给能在本机读文件、运行命令的智能体。可以直接说「先读这份白皮书。以后我说『熊 CLI』，就用我正在运行的手账熊。只处理我指定的内容。」
+过了几个月，你装上了遮光帘。哪怕换了个 AI，也可以接着问。
 
-智能体理解你的话，手账熊选纸色、算宽高、找空位。全程不用接管鼠标，也不用为随手记在熊里再配一个模型。多个版本同时打开时，指定要用哪一个。
+> 翻翻我的手账，当初为什么没把书桌放在窗边？现在有了遮光帘，那个方案还能用吗？
 
-单机版自带运行环境。想亲手试一条，可以在安装目录打开 PowerShell，运行下面这行。
+**你随手写的日记，和不同 AI 帮你留下的内容，慢慢就成了一份能随时提问的个人资料库。** 从 0.6.0 起，能在本机运行命令的 AI 可以通过手账熊 CLI 写下想法，也能按你的要求翻日记、查知识库和统计，找出当时的原话和日期，陪你重新想一遍。
+
+**还可以这样用**
+
+- **早上，把待办钉在桌面上。**「看看前几天的记录，把答应了别人、还没办完的事列成清单。」你划掉两项，调一下顺序，把贴拖到桌面，做完一件勾一件。
+- **找灵感时，留住喜欢的那一点。**「把刚生成的海报和刚才找到的参考图贴在一起。第一张我喜欢配色，第二张我喜欢留白。」两张图各带一句批注，下次做封面还能接着聊。
+- **聊完方案，留下转折。**「把这次读书会的安排写成一张贴。下雨就改室内，那两个备选地点也画进流程图里。」
+- **晚上，换个角度看今天。**「翻翻今天的日记，我在哪几件事上改了主意？把当时的原话放在旁边。」让 AI 把发现写成一张新贴，也可以让会画图的 AI 画出想法变化的过程，贴回今天。
+
+**排版也可以交给它们。** AI 照着[手账熊白皮书](desktop/cli/guide.md)挑出值得画重点的那句话。信息用要点，行动用勾选，顺序用序号，逻辑用流程图，数据用表格。小熊选纸色、算宽高、找空位，写好的贴你还能接着改。
+
+**第一次用**，打开手账熊，把安装目录里的 `resources/app/cli/guide.md` 交给你信任、能在本机读文件和运行命令的 AI，例如 Codex。直接告诉它「先读这份白皮书。以后我说『熊 CLI』，就用我正在运行的手账熊。只处理我指定的内容。」
+
+不用接管鼠标，也不用在熊里另配模型。多个版本同时打开时，指定要用哪一个。AI 读到的手账内容会进入它的对话上下文。
+
+**想亲手试一条 CLI 命令？** 单机版自带运行环境。在安装目录打开 PowerShell，运行下面这行。
 
 ```powershell
 .\resources\node.exe .\resources\app\cli\doubear.cjs jot '那条画错的鱼，也值得留。'
@@ -38,26 +37,14 @@
 
 [白皮书与排版示例](desktop/cli/guide.md) · [命令参考](desktop/cli/reference.md) · [自部署客户端用法](desktop/cli/guide.md#随手记)
 
-同一 Windows 账号下能读取手账熊资料目录的程序可以使用 CLI。请只交给信任的智能体。让它回看日记时，读到的内容会进入该智能体的上下文。
+同一 Windows 账号下能读取手账熊资料目录的程序可以使用 CLI。
 
 ## 手账熊的三支短片
 
-<table>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4"><img src="docs/showcase/day.jpg" alt="从画稿里捧起一只玻璃收纳盒"><br><strong>一个独立开发者的一天</strong></a><br>
-      01　·　2:29
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-02-Home-Share.mp4"><img src="docs/showcase/home.jpg" alt="柒豆熊从寄到家的纸箱里探出头"><br><strong>把手账熊带回家</strong></a><br>
-      02　·　1:24
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-03-Yours-Share.mp4"><img src="docs/showcase/yours.jpg" alt="个人改编示意，蓝发女孩抱着一条大肥鱼"><br><strong>做一只只属于你的熊</strong></a><br>
-      03　·　2:00
-    </td>
-  </tr>
-</table>
+| [一个独立开发者的一天](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4) | [把手账熊带回家](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-02-Home-Share.mp4) | [做一只只属于你的熊](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
+| :---: | :---: | :---: |
+| [![从画稿里捧起一只玻璃收纳盒](docs/showcase/day.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4) | [![柒豆熊从寄到家的纸箱里探出头](docs/showcase/home.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-02-Home-Share.mp4) | [![个人改编示意，蓝发女孩抱着一条大肥鱼](docs/showcase/yours.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
+| 01 · 2:29 | 02 · 1:24 | 03 · 2:00 |
 
 点封面下载 MP4。第一支看创作，第二支跟着装，第三支动手改。
 
@@ -100,8 +87,7 @@
 
 **手账熊 DouBear · 柒豆熊**　代码采用 [Apache-2.0](LICENSE)，保留适用的 [来源声明](NOTICE)。柒豆熊、品牌标识和原创美术[仅授权非商业使用](ARTWORK.md)，商用须另获书面许可。[第三方声明](THIRD_PARTY_NOTICES.md)
 
-<details>
-<summary>使用、改版和转载时，哪些地方要保留署名？</summary>
+## 使用、改版和转载时，哪些地方要保留署名？
 
 | 使用场景 | 怎么做 |
 | --- | --- |
@@ -122,5 +108,3 @@
 含原画的非商业个人版可以使用下面的署名，并另列实际改动。
 
 > 基于「手账熊 DouBear · 柒豆熊」开发的非官方个人版。美术与角色来自原项目，仅限非商业使用。
-
-</details>

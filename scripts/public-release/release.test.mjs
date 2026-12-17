@@ -20,11 +20,17 @@ test('未提交、非交互和显式演练没有发布通道', () => {
   assert.equal(confirmed('发布 v0.5.15', current), true);
 });
 
-test('0.6.0 介绍 CLI 玩法，文档链接固定到发行标签，单机示例使用随包运行环境', () => {
+test('0.6.0 首页和发行说明介绍如何用 CLI 留下图文、回查手账和接着思考', () => {
   const text = description('v0.6.0', false);
   for (const doc of ['guide', 'reference']) assert.ok(text.includes('/blob/v0.6.0/desktop/cli/' + doc + '.md'));
-  for (const key of ['CLI', '水和牛奶', '清单', '进展画成图', '相纸']) assert.ok(text.includes(key));
   const readme = fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
+  const intro = readme.split('## 和 AI 对话，也是在写手账')[1].split('## 手账熊的三支短片')[0];
+  for (const copy of [intro, text]) {
+    for (const key of ['CLI', '个人资料库', '日记', '知识库', '参考图', '白皮书', '清单', '桌面', '新贴']) {
+      assert.ok(copy.includes(key), '缺少介绍：' + key);
+    }
+  }
+  assert.ok(text.includes('相纸'));
   assert.ok(readme.includes(String.raw`.\resources\node.exe .\resources\app\cli\doubear.cjs jot`));
   assert.ok(!description('v0.5.16').includes('/blob/v0.6.0/'));
 });
@@ -34,10 +40,19 @@ test('首页封面与发布说明各自链接到三支对应短片，说明固�
   const text = description('v0.5.17');
   assert.equal(films.length, 3);
   assert.equal(new Set(films.map(f => f.name)).size, 3);
+  // 有些 Markdown 预览会把内嵌 HTML 当作正文。封面、短片和折叠内容统一使用 Markdown。
+  assert.doesNotMatch(readme, /<\/?(?:p|a|img|table|details|summary|strong|br)\b/i);
+  const latest = 'https://github.com/' + slug + '/releases/latest/download/';
+  const covers = ['doubear', 'day', 'home', 'yours'];
+  for (const [i, name] of covers.entries()) {
+    const image = 'docs/showcase/' + name + '.jpg';
+    const film = films[i === 0 ? 0 : i - 1];
+    assert.ok(fs.existsSync(path.join(repo, image)));
+    assert.ok(readme.includes('](' + image + ')](' + latest + film.name + ')'));
+  }
   for (const film of films) {
     assert.match(film.digest, /^[0-9a-f]{64}$/);
-    assert.ok(readme.includes('/releases/latest/download/' + film.name + '"><img'));
-    assert.ok(readme.includes(film.title) && readme.includes(film.duration));
+    assert.ok(readme.includes('[' + film.title + '](' + latest + film.name + ')') && readme.includes(film.duration));
     assert.ok(text.includes('[' + film.title + '](https://github.com/' + slug + '/releases/download/v0.5.17/' + film.name + ') · ' + film.duration));
   }
   assert.ok(!text.includes('v0.5.16'));
