@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { EventEmitter } = require('node:events');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { createTrayHelper, REQUEST_TIMEOUT_MS, CONTEXT_MENU_TIMEOUT_MS, START_TIMEOUT_MS } = require('./tray-helper.cjs');
 
 function scripted() {
@@ -250,6 +250,26 @@ function pngAlphaStats(buf) {
 }
 
 const helperExe = path.join(__dirname, 'tray-helper', 'tray-helper.exe');
+
+test('收纳盒仍在桌面时自动恢复被隐藏的输入子窗，保留其他窗口和解除后的状态', {
+  skip: process.platform !== 'win32',
+}, (t) => {
+  const compiler = ['Framework64', 'Framework']
+    .map(name => path.join(process.env.WINDIR, 'Microsoft.NET', name, 'v4.0.30319', 'csc.exe'))
+    .find(file => fs.existsSync(file));
+  if (!compiler) return t.skip('本机没有 .NET Framework 编译器');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-tray-input-'));
+  const exe = path.join(dir, 'StageInputTest.exe');
+  const options = { windowsHide: true, timeout: 30000 };
+  try {
+    execFileSync(compiler, ['/nologo', '/platform:x64', '/main:StageInputTest', '/r:System.Drawing.dll',
+      '/r:System.Windows.Forms.dll', '/out:' + exe, path.join(__dirname, 'tray-helper', 'TrayHelper.cs'),
+      path.join(__dirname, 'tray-helper', 'StageInputWatch.test.cs')], options);
+    execFileSync(exe, [], options);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
 
 test('实机只读列出桌面图标', {
   skip: process.platform !== 'win32' || !fs.existsSync(helperExe),

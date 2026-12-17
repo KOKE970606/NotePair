@@ -214,6 +214,7 @@ static class TrayHelper
         public IntPtr prevOwner;
         public int prevExStyle;
         public string mode;
+        public StageInputWatch input;
     }
 
     class DeskItem
@@ -368,6 +369,7 @@ static class TrayHelper
     }
 
     delegate bool EnumProc(IntPtr hwnd, IntPtr param);
+    delegate void WinEventProc(IntPtr hook, uint kind, IntPtr hwnd, int objectId, int childId, uint thread, uint time);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")]
     static extern IntPtr FindWindow(string cls, string name);
@@ -377,6 +379,10 @@ static class TrayHelper
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetClassNameW")]
     static extern int GetClassName(IntPtr hwnd, StringBuilder name, int max);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEventProc callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
@@ -392,6 +398,7 @@ static class TrayHelper
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint attachTo, bool fAttach);
     [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
     [DllImport("user32.dll")] static extern IntPtr CreatePopupMenu();
@@ -681,11 +688,57 @@ static class TrayHelper
             + ",\"wasVisible\":" + (wasVisible ? "true" : "false"));
     }
 
-    static bool EnsureLegacyChildVisible(IntPtr hwnd)
+    // 舞台还可见时，Chromium 也可能单独藏掉输入子窗。此时点击到不了页面，
+    // 不能等页面发来焦点请求才修复。只订阅舞台所在线程的窗口显隐，沿用小助手消息循环。
+    internal sealed class StageInputWatch : IDisposable
+    {
+        const uint EVENT_OBJECT_SHOW = 0x8002, EVENT_OBJECT_HIDE = 0x8003;
+        readonly IntPtr stage;
+        readonly WinEventProc callback;
+        IntPtr hook;
+
+        internal StageInputWatch(IntPtr hwnd)
+        {
+            stage = hwnd;
+            callback = OnVisibility;
+            uint pid;
+            uint thread = GetWindowThreadProcessId(hwnd, out pid);
+            // 进程和线程为零会扩大到整个桌面，句柄失效时不能订阅。
+            if (pid == 0 || thread == 0) return;
+            hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, IntPtr.Zero, callback, pid, thread, 0);
+            if (hook == IntPtr.Zero) Log("收纳盒输入子窗显隐通知不可用");
+        }
+
+        void OnVisibility(IntPtr source, uint kind, IntPtr hwnd, int objectId, int childId, uint thread, uint time)
+        {
+            if (source != hook || hook == IntPtr.Zero || hwnd == IntPtr.Zero || objectId != 0 || childId != 0) return;
+            // 父窗重新显示，或它自己的输入子窗被隐藏。忽略工具窗、其他舞台和已销毁的旧子窗。
+            bool shown = kind == EVENT_OBJECT_SHOW && hwnd == stage;
+            bool hidden = kind == EVENT_OBJECT_HIDE && GetAncestor(hwnd, GA_PARENT) == stage;
+            if ((!shown && !hidden) || !IsWindowVisible(stage)) return;
+            IntPtr input = HiddenInput(stage);
+            if (input == IntPtr.Zero || (hidden && input != hwnd)) return;
+            ShowWindowAsync(input, SW_SHOWNOACTIVATE);
+        }
+
+        public void Dispose()
+        {
+            IntPtr previous = hook;
+            hook = IntPtr.Zero;
+            if (previous != IntPtr.Zero) UnhookWinEvent(previous);
+        }
+    }
+
+    static IntPtr HiddenInput(IntPtr hwnd)
     {
         IntPtr legacy = FindWindowEx(hwnd, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null);
+        return legacy != IntPtr.Zero && (GetWindowLong(legacy, GWL_STYLE) & WS_VISIBLE) == 0 ? legacy : IntPtr.Zero;
+    }
+
+    static bool EnsureLegacyChildVisible(IntPtr hwnd)
+    {
+        IntPtr legacy = HiddenInput(hwnd);
         if (legacy == IntPtr.Zero) return false;
-        if ((GetWindowLong(legacy, GWL_STYLE) & WS_VISIBLE) != 0) return false;
         ShowWindow(legacy, SW_SHOWNOACTIVATE);
         return true;
     }
@@ -775,8 +828,9 @@ static class TrayHelper
             {
                 SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
             }
-            EnsureLegacyChildVisible(hwnd);
+            state.input = new StageInputWatch(hwnd);
             lock (gate) attached[key] = state;
+            EnsureLegacyChildVisible(hwnd);
             ReplyOk(id, "\"mode\":\"setparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
             return;
         }
@@ -786,7 +840,9 @@ static class TrayHelper
         SetWindowLong(hwnd, GWL_EXSTYLE, cleared);
         SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         state.mode = "hwndparent";
+        state.input = new StageInputWatch(hwnd);
         lock (gate) attached[key] = state;
+        EnsureLegacyChildVisible(hwnd);
         ReplyOk(id, "\"mode\":\"hwndparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
     }
 
@@ -803,6 +859,7 @@ static class TrayHelper
             }
             attached.Remove(key);
         }
+        if (state.input != null) state.input.Dispose();
         try
         {
             if (state.mode == "setparent") SetParent(hwnd, state.prevParent);
