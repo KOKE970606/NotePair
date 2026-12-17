@@ -1,4 +1,5 @@
 // 和手动粘贴共用转换器。一个图表占一段，却可能占正文很多行，重点和星按原文行号存。
+import { randomBytes } from 'node:crypto';
 import { pasteLines } from './note-editor/markdown.js';
 import { readBlock, flowLevels } from './note-editor/blocks.js';
 import { parseBody, serializeBody } from './note-body.js';
@@ -6,6 +7,17 @@ import kinds from './note-kinds.cjs';
 
 export function unpack(note) {
   return parseBody(note.body, note.formatVersion);
+}
+
+// 整贴星是知识库去重的凭据。重复加星沿用原编号，不重新解析 Markdown，也不碰行星。
+export function setPaperStar(note, on) {
+  const { text, marks, images } = unpack(note);
+  if (!!marks.starNote === on) return note.body;
+  if (on) marks.starNote = randomBytes(8).toString('hex');
+  else delete marks.starNote;
+  const body = serializeBody(text, marks, images);
+  if (text.length > 100000 || body.length > kinds.BODY_MAX) throw Error('文字或格式太多，请分几张贴');
+  return body;
 }
 
 export function writePaper(text, previous, mode = 'replace') {

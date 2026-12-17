@@ -290,6 +290,57 @@ test('命令行只碰登录账号，翻历史时仍写今天，正在编辑或�
   assert.equal(server.count(), 0);
 });
 
+test('熊 CLI 整贴加星、扣星：真实命令行走临时管道，重复操作不换编号，不盖旧版本', async t => {
+  const { openPen } = require('./pen.cjs');
+  const { root, controller: notes, server } = setup(t);
+  await notes.start();
+  let idle = true;
+  const pen = await openPen(root, { notes, available: () => true, town: {
+    paperWidth: () => 990, paperViewport: () => null, footprint: p => p, canEditPaper: () => idle,
+  } });
+  const run = require('node:util').promisify(require('node:child_process').execFile);
+  async function cli(...args) {
+    const { stdout } = await run(process.execPath, [path.join(__dirname, 'cli', 'doubear.cjs'),
+      '--profile', root, ...args], { windowsHide: true });
+    return JSON.parse(stdout);
+  }
+  try {
+    const { id } = await cli('jot', '# 雨衣', '- **留个开口**');
+    const read = async () => (await cli('note', 'read', '--id', id)).note;
+    const set = (action, version, ...args) => cli('note', action, '--id', id, '--version', version, ...args);
+    const before = await read();
+    idle = false;
+    await assert.rejects(set('star', before.version), /正在编辑/);
+    idle = true;
+    await assert.rejects(set('star', before.version, '--date', '2026-11-08'), /不接受/);
+    await assert.rejects(set('star', before.version, '--text', '不能改正文'), /不接受/);
+    const added = await set('star', before.version);
+    assert.ok(added.ok && added.starred && added.changed);
+    await assert.rejects(set('unstar', before.version), /version/);
+    const starred = await read();
+    assert.equal(starred.starred, true);
+    const key = starred.marks.starNote;
+    assert.match(key, /^[a-z0-9]{4,16}$/);
+    const again = await set('star', added.version);
+    assert.equal(again.changed, false);
+    assert.equal(again.version, added.version);
+    await notes._internals.settle();
+    assert.equal(JSON.parse(server.note(id).body).marks.starNote, key);
+    const removed = await set('unstar', added.version);
+    assert.ok(removed.ok && !removed.starred && removed.changed);
+    assert.equal((await set('unstar', removed.version)).changed, false);
+    await notes._internals.settle();
+    assert.equal(JSON.parse(server.note(id).body).marks.starNote, undefined);
+    const after = await read();
+    assert.equal(after.starred, false);
+    assert.equal(after.version, before.version);
+    assert.deepEqual(after.marks, before.marks);
+    assert.equal(after.text, before.text);
+  } finally {
+    pen.close();
+  }
+});
+
 test('饮品命令一次追加水和咖啡，沿用原位置、当天时间与统计纸的纯文本格式', async t => {
   const { createPen } = require('./pen.cjs');
   const { DRINK_COLORS } = require('./note-kinds.cjs');

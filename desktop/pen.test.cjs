@@ -7,7 +7,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { listen, send } = require('./cli/transport.cjs');
 const { imageInfo } = require('./pen.cjs');
-const { writePaper, position, bounds, photoSize, paperSize, paperLocation } = require('./pen-paper.mjs');
+const { writePaper, setPaperStar, position, bounds, photoSize, paperSize, paperLocation } = require('./pen-paper.mjs');
 
 test('沿用粘贴转换器，贴内表格和流程图后面的重点行号、追加的星都能保存', () => {
   const example = readFileSync(path.join(__dirname, 'cli', 'example.md'), 'utf8');
@@ -27,6 +27,19 @@ test('沿用粘贴转换器，贴内表格和流程图后面的重点行号、�
   assert.equal(JSON.parse(writePaper('新标题\n' + raw.text, prev)).marks.starNote, 'abc456');
   assert.throws(() => writePaper('哈'.repeat(100001)), /太多/);
   assert.throws(() => writePaper(' '));
+});
+
+test('整贴星不重排正文、不改行星、折叠、急急急、重点或图片，旧纯文本照原样保留', () => {
+  const paper = { version: 2, text: '☐一行\n•另一行', marks: {
+    v: 1, hl: { 0: [[0, 1]] }, star: { 1: 'old123' }, fold: [1], pri: [0],
+  }, images: [{ assetId: 'sample' }] };
+  const note = { formatVersion: 2, body: JSON.stringify(paper) };
+  const body = setPaperStar(note, true);
+  assert.equal(setPaperStar({ ...note, body }, true), body);
+  assert.deepEqual(JSON.parse(setPaperStar({ ...note, body }, false)), paper);
+  const old = { formatVersion: 1, body: '# 字面量 **不转格式**' };
+  assert.equal(setPaperStar(old, false), old.body);
+  assert.equal(JSON.parse(setPaperStar(old, true)).text, old.body);
 });
 
 test('短句、宽表、超长文、窄窗口和横竖相纸各按各的比例摆放', () => {

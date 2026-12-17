@@ -43,6 +43,23 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 - 修改已有内容先用 `note read --id 编号` 读原贴，再带 `--id` 和 `--version`。有冲突先停手。`note append` 另起一行补写，`note update` 替换整篇或只调整摆放。只改今天小镇里的普通贴。保留原意、星标和清单状态。
 - `photo add --file 路径` 放独立相纸。按[白皮书](guide.md#格式速查)，默认由调用的智能体拟一句批注，用 `--caption` 随图写入。用户给了文字就照用，指定留白时省略此参数。手账熊不另调模型。支持 8 MB 以内的 PNG、JPEG、GIF、WebP。宽高可指定 80 到 2000，宽度不超过画板。
 
+## 整张便利贴加星、扣星
+
+只改今天的普通贴。已有贴用它的编号，不要重建。以下在检核版新建一张示例贴，先加星，再扣星。
+
+```powershell
+$p = node $pen --check jot '雨衣口袋往下挪一点。' | ConvertFrom-Json
+$r = node $pen --check note read --id $p.id | ConvertFrom-Json
+node $pen --check note star --id $p.id --version $r.note.version
+$r = node $pen --check note read --id $p.id | ConvertFrom-Json
+node $pen --check note unstar --id $p.id --version $r.note.version
+node $pen --check note read --id $p.id
+```
+
+- 回执 `starred` 是整贴星的最终状态，`changed` 表示本次是否改动。重复加星不换编号，重复扣星也不反转。版本过期先重读核对，不直接重试。
+- 读回时看 `note.starred`，为 `true` 表示整贴已加星，编号在 `note.marks.starNote`。单行星 `note.marks.star` 独立保留。扣星不删原贴，也不撤回已整理的知识。
+- `local` 表示本机已存。加星不等于已入库；同步后由知识库跨日整理，也可在知识库点「现在就理」。
+
 ## 按需查阅
 
 - `status` 核对当前账号、日期、画板宽度和纸色。单机版直接使用本机手账，其他版本要先登录。日常随手记无需预先调用。

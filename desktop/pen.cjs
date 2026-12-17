@@ -11,6 +11,8 @@ const commands = new Map([
   ['note create', ['text', 'color', 'near', ...layout]],
   ['note update', ['id', 'version', 'text', 'color', ...layout]],
   ['note append', ['id', 'version', 'text']],
+  ['note star', ['id', 'version']],
+  ['note unstar', ['id', 'version']],
   ['drink', ['items']],
   ['photo add', ['name', 'data', 'caption', 'near', ...layout]],
   ['journal day', ['date']],
@@ -81,7 +83,7 @@ function photoInput(input, nativeImage) {
 function createPen({ notes, town, nativeImage, available, now = () => new Date() }) {
   return async input => {
     validate(input);
-    const { unpack, writePaper, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
+    const { unpack, writePaper, setPaperStar, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
     const { command, id } = input;
     const account = notes.snapshot();
     const check = () => {
@@ -113,7 +115,7 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
     const note = page.notes.find(n => n.noteId === id);
     function describe(n, full) {
       const { text, marks } = unpack(n);
-      return { id: n.noteId, version: version(n), status: n.status || 'saved', ...n.placement,
+      return { id: n.noteId, version: version(n), status: n.status || 'saved', starred: !!marks.starNote, ...n.placement,
         ...(full ? { text, marks } : { preview: text.slice(0, 90) }) };
     }
     if (command === 'note read') {
@@ -179,8 +181,24 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       if (!await town.canEditPaper(id)) throw Error('这张贴正在编辑或留在桌面，请先完成编辑并放回小镇');
       check();
       const current = notes.getNote(id);
-      if (!current || current.status === 'conflict' || version(current) !== input.version || version(note) !== input.version)
+      if (!current || current.status === 'conflict' || current.status === 'unsaved' ||
+          version(current) !== input.version || version(note) !== input.version)
         throw Error('请先用 note read 读取最新的贴，再用返回的 version 修改');
+    }
+    if (command === 'note star' || command === 'note unstar') {
+      const starred = command === 'note star';
+      const body = setPaperStar(note, starred);
+      const changed = body !== note.body;
+      if (changed) {
+        notes.edit(id, body, 2);
+        const result = await notes.flush();
+        check();
+        if (result.unsaved.includes(id)) throw Error('本机暂存失败，请查看画板');
+      }
+      const saved = notes.getNote(id);
+      if (!saved || saved.body !== body || saved.status === 'unsaved' || saved.status === 'conflict')
+        throw Error('未能确认星标，请用 note read 核对原贴');
+      return { date, id, version: version(saved), status: saved.status, starred, changed };
     }
     const rewriting = input.text !== undefined || create || append;
     if (!rewriting && !layout.some(k => input[k] !== undefined) && !input.color) throw Error('请给出要修改的文字或摆放');
