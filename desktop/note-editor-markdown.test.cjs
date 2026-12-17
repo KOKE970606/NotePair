@@ -119,6 +119,23 @@ test('流程从节点四边延伸，右下左保存为两行，重开仍有箭�
   assert.deepEqual(block.cells, [[0, 1], [2, 1], [2, 2], [0, 2], [0, 0], [1, 1]]);
 });
 
+test('流程节点按文字估宽，窄贴让长节点让宽，短节点不拉宽', async () => {
+  const { flowWidthPlan } = await import('./note-editor/blocks.js');
+  const nodes = ['短', '这句话正好要写十个字', '这句话很长需要自然换行', '重试'];
+  const edges = [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 2, to: 3 }];
+  const block = { nodes, edges, direction: 'TD', cells: [[0, 0], [1, 0], [1, 1], [0, 1]] };
+  const wide = flowWidthPlan(block, 16, 420, 38);
+  assert.deepEqual(wide.widths, [84, 180, 180, 84]);
+  const narrow = flowWidthPlan(block, 16, 265, 38);
+  assert.deepEqual(narrow.widths, [84, 101, 101, 84]);
+  assert.equal(narrow.span, 265);
+  for (const direction of ['TD', 'LR']) {
+    const auto = flowWidthPlan({ nodes, edges, direction }, 16, 400, 38);
+    assert.ok(auto.widths[0] <= 84);
+    assert.ok(auto.widths.slice(1, 3).every(w => w <= 180));
+  }
+});
+
 test('未指定方向的自动流程仍只保存 TD/LR，不写坐标', async () => {
   const { pasteLines } = await load();
   const { addFlowNode, blockText } = await import('./note-editor/blocks.js');

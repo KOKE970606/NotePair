@@ -1,5 +1,5 @@
 // 纸上表格与流程。表格、节点都用原生文本框，正文的回车、缩进和选区不接管格内输入。
-import { addFlowNode, blockText, canGrow, flowFromRows, flowLevels, readTable, sheetRows } from './blocks.js';
+import { addFlowNode, blockText, canGrow, flowFromRows, flowLevels, flowWidthPlan, readTable, sheetRows } from './blocks.js';
 
 const models = new WeakMap();
 export function blockSource(p, copy = false) {
@@ -235,6 +235,7 @@ export function mountBlock(p, block, host) {
         return Math.min(id, nodes.length - 1);
       });
     };
+    let sizeNodes;
     const boxes = nodes.map((value, id) => {
       const prev = edges.find(e => e.to === id)?.from;
       const box = make('span', 'paper-node', cells ? canvas : bands[levels[id]]);
@@ -244,7 +245,7 @@ export function mountBlock(p, block, host) {
         box.style.gridRow = y + 1;
         box.dataset.tint = String((x + y) % 4);
       } else box.dataset.tint = String((levels[id] + box.parentElement.children.length - 1) % 4);
-      const el = field(box, value, '流程节点' + (id + 1), v => { nodes[id] = v; });
+      const el = field(box, value, '流程节点' + (id + 1), v => { nodes[id] = v; sizeNodes(); });
       fields.push(el);
       el.placeholder = id ? '下一步' : '从这里开始';
       el.title = 'Tab 延伸，回车分支，Shift+Tab 回到上级';
@@ -300,7 +301,26 @@ export function mountBlock(p, block, host) {
       });
       return label;
     });
-    disconnect = connect(canvas, block, boxes, labels);
+    // 用节点实际字体的全角字宽度，贴纸缩放和编辑不改变这个测量口径。
+    const measure = document.createElement('canvas').getContext('2d');
+    sizeNodes = () => {
+      const font = getComputedStyle(fields[0]);
+      measure.font = [font.fontWeight, font.fontSize, font.fontFamily].join(' ');
+      const ideograph = measure.measureText('水').width;
+      const style = getComputedStyle(canvas);
+      const inset = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const plan = flowWidthPlan(block, ideograph, viewport.clientWidth, inset);
+      boxes.forEach((box, i) => {
+        const width = plan.widths[i] + 'px';
+        if (box.style.width !== width) box.style.width = width;
+      });
+    };
+    sizeNodes();
+    const resize = new ResizeObserver(sizeNodes);
+    resize.observe(viewport);
+    const connected = connect(canvas, block, boxes, labels);
+    disconnect = () => { resize.disconnect(); connected(); };
+    document.fonts.ready.then(() => { if (canvas.isConnected) sizeNodes(); });
   }
   function paint() {
     disconnect?.();

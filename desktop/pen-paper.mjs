@@ -1,7 +1,7 @@
 // 和手动粘贴共用转换器。一个图表占一段，却可能占正文很多行，重点和星按原文行号存。
 import { randomBytes } from 'node:crypto';
 import { pasteLines } from './note-editor/markdown.js';
-import { readBlock, flowLevels } from './note-editor/blocks.js';
+import { readBlock, flowLevels, flowWidthPlan } from './note-editor/blocks.js';
 import { parseBody, serializeBody } from './note-body.js';
 import kinds from './note-kinds.cjs';
 
@@ -84,26 +84,27 @@ function measure(line, block) {
     };
   }
   if (block?.kind === 'flow') {
-    if (block.cells) {
-      const rows = Array.from({ length: Math.max(...block.cells.map(c => c[1])) + 1 }, () => 0);
-      block.cells.forEach(([, y], i) => { rows[y] = Math.max(rows[y], 18 + 24 * wrap(block.nodes[i], 5)); });
-      return {
-        width: 56 + 150 * (Math.max(...block.cells.map(c => c[0])) + 1),
-        height: () => 44 + rows.reduce((sum, h) => sum + h + 42, -42),
-      };
-    }
     const levels = flowLevels(block);
-    const groups = [];
-    block.nodes.forEach((name, i) => (groups[levels[i]] ??= []).push(18 + 24 * wrap(name, 5)));
-    const horizontal = block.direction === 'LR';
-    const loop = block.edges.some(e => levels[e.to] <= levels[e.from]);
-    const extra = loop ? 52 : 0;
-    const span = horizontal ? groups.length * 172 - 64 : Math.max(...groups.map(g => g.length * 134 - 26));
+    const { cells } = block;
+    const horizontal = !cells && block.direction === 'LR';
+    const loop = block.edges.some(e => cells ? e.to === e.from : levels[e.to] <= levels[e.from]);
+    const inset = loop ? 76 : 38;
+    const ideograph = 16;
     return {
-      width: 98 + span + extra,
-      height: () => 44 + extra + (horizontal
-        ? Math.max(...groups.map(g => g.reduce((n, v) => n + v + 26, -26)))
-        : groups.reduce((n, g) => n + Math.max(...g) + 38, -38)),
+      width: 44 + flowWidthPlan(block, ideograph, Infinity, inset).span,
+      height: w => {
+        const { widths } = flowWidthPlan(block, ideograph, w - 44, inset);
+        const groups = [];
+        block.nodes.forEach((name, i) => {
+          const group = cells ? cells[i][1] : levels[i];
+          const columns = Math.max(1, Math.floor((widths[i] - 16) / ideograph));
+          (groups[group] ??= []).push(18 + 24 * wrap(name, columns));
+        });
+        if (horizontal) return 44 + (loop ? 52 : 0) +
+          Math.max(...groups.map(g => g.reduce((n, v) => n + v + 26, -26)));
+        const gap = cells ? 42 : 38;
+        return 44 + (loop ? 52 : 0) + groups.reduce((n, g) => n + Math.max(...g) + gap, -gap);
+      },
     };
   }
   const heading = line.startsWith('❖'), tape = line.startsWith('〓');

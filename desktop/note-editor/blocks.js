@@ -235,6 +235,47 @@ export function addFlowNode(block, from, side) {
   return id;
 }
 
+// 以全角字为单位估宽，保留换行，ASCII 大约占半格。10 是单行目标，不是正文长度上限。
+export function flowTextUnits(value) {
+  return Math.max(0, ...value.split('\n').map(line =>
+    [...line].reduce((n, ch) => n + (/^[\x00-\xff]$/.test(ch) ? .55 : 1), 0)));
+}
+
+// 只压缩超过当下可分空间的节点，短节点省下的宽度让给长节点。
+export function fitFlowWidths(widths, space, floor) {
+  if (widths.reduce((total, w) => total + w, 0) <= space) return widths;
+  const order = widths.map((_, i) => i).sort((a, b) => widths[a] - widths[b]);
+  let rest = space;
+  const result = widths.slice();
+  for (let k = 0; k < order.length; k++) {
+    const i = order[k];
+    result[i] = Math.min(widths[i], Math.max(floor, Math.floor(rest / (order.length - k))));
+    rest -= result[i];
+  }
+  return result;
+}
+
+export function flowWidthPlan(block, ideograph, viewportWidth, inset) {
+  const levels = flowLevels(block);
+  const cells = block.cells;
+  const rowGroups = cells || block.direction === 'LR' ? [[]] : Array.from({ length: Math.max(...levels) + 1 }, () => []);
+  block.nodes.forEach((_, i) => {
+    if (cells || block.direction === 'LR') (rowGroups[0][cells ? cells[i][0] : levels[i]] ??= []).push(i);
+    else rowGroups[levels[i]].push([i]);
+  });
+  const preferred = block.nodes.map((text, i) => Math.ceil(16 + ideograph * (.2 + Math.min(10, Math.max(4, flowTextUnits(text || (i ? '下一步' : '从这里开始')))))));
+  const gap = cells ? 42 : block.direction === 'LR' ? 64 : 26;
+  const result = preferred.slice();
+  let span = 0;
+  for (const group of rowGroups) {
+    const wants = Array.from(group, ids => ids ? Math.max(...ids.map(i => preferred[i])) : 0);
+    const fitted = fitFlowWidths(wants, viewportWidth - inset - gap * (wants.length - 1), 48);
+    span = Math.max(span, inset + gap * (wants.length - 1) + fitted.reduce((sum, w) => sum + w, 0));
+    group.forEach((ids, col) => ids.forEach(i => { result[i] = Math.min(preferred[i], fitted[col]); }));
+  }
+  return { widths: result, span };
+}
+
 export function canGrow(block, height, width) {
   return block.kind === 'table' ? height * width <= MAX_CELLS : block.nodes.length < MAX_NODES && block.edges.length < MAX_NODES * 2;
 }

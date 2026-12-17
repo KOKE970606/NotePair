@@ -85,7 +85,7 @@ body[data-looseleaf] .paper-field:focus { outline: none; }
 }
 .paper-flow[data-direction="LR"] { flex-direction: row; gap: 64px; }
 .paper-flow[data-direction="LR"] .paper-level { flex-direction: column; }
-.paper-flow[data-layout="grid"] { display: grid; grid-auto-columns: 108px; gap: 42px; }
+.paper-flow[data-layout="grid"] { display: grid; grid-auto-columns: max-content; justify-items: center; gap: 42px; }
 .paper-flow.has-loop { padding: 38px; }
 .paper-edges {
   position: absolute; inset: 0;
