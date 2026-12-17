@@ -1,6 +1,7 @@
 // 隔离服务、账号和 Electron 资料。--installed <exe> 启动安装版，--experience 自由体验。
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { access, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -681,6 +682,51 @@ async function shot(page, name) {
   console.log(`截图 ${file}`);
 }
 
+// 经真正的命令行、窗口、本机队列和隔离主机走一遍。只指定本轮临时资料，绝不猜正式版。
+async function verifyPen(app, board) {
+  const pen = async (...args) => {
+    const { stdout } = await promisify(execFile)(process.execPath,
+      [join(repo, 'desktop/cli/doubear.cjs'), '--profile', profile, ...args], { windowsHide: true, timeout: 15000 });
+    const reply = JSON.parse(stdout);
+    assert.equal(reply.ok, true);
+    return reply;
+  };
+  const status = await pen('status');
+  assert.equal(status.account, name);
+  const paper = await pen('note', 'create', '--file', join(repo, 'desktop/cli/example.md'), '--color', '#dcecf4');
+  const photo = await pen('photo', 'add', '--file', join(repo, 'desktop/assets/pet.png'), '--near', paper.id, '--caption', '试一试，贴在旁边');
+  const sel = noteSelector(paper.id);
+  await waitFor('外部写入的正文和独立相纸出现', () => board.eval(`(() => {
+    const n = document.querySelector(${expr(sel)});
+    return n?.querySelector('p[data-head]') && n.querySelector('p[data-tape]') && n.querySelector('mark.hl')
+      && n.querySelector('.paper-table') && n.querySelector('.paper-flow')
+      && document.querySelector(${expr(noteSelector(photo.id) + ' img')})?.naturalWidth > 0;
+  })()`));
+  assert.ok(photo.x >= paper.x + paper.width || photo.y >= paper.y + paper.height);
+  await waitFor('小镇打开动效结束并加载字体', () => board.eval(
+    "document.body.style.opacity !== '0' && document.fonts.status === 'loaded' && !document.body.getAnimations().length"));
+  const [kb, stats] = await Promise.all([pen('kb', 'list'), pen('stats')]);
+  assert.ok(Array.isArray(kb.knowledge.tags));
+  assert.ok(stats.drinks && stats.keys);
+  await shot(board, 'pen-sample.png');
+  const draft = expr(sel + ' .editor');
+  await board.eval(`document.querySelector(${draft}).focus()`);
+  const append = () => pen('note', 'append', '--id', paper.id, '--version', paper.version, '--text', '- [x] 口袋留好了');
+  await assert.rejects(append(), /正在编辑/);
+  await board.eval(`document.querySelector(${draft}).blur()`);
+  await append();
+  const read = await pen('note', 'read', '--id', paper.id);
+  assert.ok(read.note.text.endsWith('☑ 口袋留好了'));
+  await waitFor('改写后主机有同一张贴和相纸', async () => {
+    const day = await app.main.eval("globalThis.seg1.request('/api/notes/day')");
+    return day?.notes.some(row => row.noteId === paper.id && row.body.includes('口袋留好了'))
+      && day.assets.some(row => row.assetId === photo.id && row.placement.labelText === '试一试，贴在旁边');
+  });
+  await board.eval(`window.doubearTown.remove(${expr(paper.id)}); window.doubearTown.remove(${expr(photo.id)})`);
+  await waitFor('隔离画板恢复空白', async () => !(await noteState(board)).items.length);
+  console.log('PASS 智能体命令行生成可编辑图表和独立相纸，避开正在编辑的贴，追加后主机可回读');
+}
+
 async function verifyTown(app, board) {
   await waitFor('登录后回到同一个小镇窗口', async () => {
     return (await noteState(board))?.editable
@@ -698,6 +744,7 @@ async function verifyTown(app, board) {
   })()`));
   assert.ok(!(await noteState(board)).items.some(row => row.id.startsWith('daily-plan-')), '新账号不自动建规划贴');
   console.log('PASS 新账号没有空白规划贴，页角有熊和涂鸦');
+  await verifyPen(app, board);
   await app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))");
   const labels = await waitFor('桌宠仅一个工作入口', () => app.main.eval('globalThis.seg1.menuLabels()'));
   assert.ok(labels.includes('打开手账熊'));

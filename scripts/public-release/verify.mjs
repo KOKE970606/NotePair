@@ -124,6 +124,15 @@ export async function verify(dir, src, out, version, previous) {
         pkg.productName === product && pkg.version === version && fs.existsSync(path.join(base, product + '.exe')), '安装身份或版本号变了。');
       const setup = readJson(path.join(res, 'app/app-config.json'));
       check(setup.edition === edition.toLowerCase() && setup.serverUrl === 'http://127.0.0.1:16831' && Object.keys(setup).length === 2, '公开包带有额外的主机配置。');
+      if (fs.existsSync(path.join(src, 'desktop/cli/doubear.cjs'))) {
+        const app = path.join(res, 'app');
+        for (const name of ['pen.cjs', 'pen-paper.mjs', 'cli/transport.cjs', 'cli/doubear.cjs', 'cli/guide.md', 'cli/reference.md', 'cli/example.md']) {
+          check(sha(path.join(app, name)) === sha(path.join(src, 'desktop', name)), '安装包中的 CLI 文件与源码不一致：' + name);
+        }
+        const runtime = solo ? path.join(res, 'node.exe') : process.execPath;
+        const guide = run(runtime, [path.join(app, 'cli/doubear.cjs'), 'guide']);
+        check(guide === fs.readFileSync(path.join(app, 'cli/guide.md'), 'utf8').trimEnd(), '安装包 CLI 未正确输出白皮书。');
+      }
       for (const n of ['LICENSE','LICENSES.chromium.html']) check(fs.existsSync(path.join(base, n)), '缺少 Electron 许可。');
     }
     if (host || solo) {

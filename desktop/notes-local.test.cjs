@@ -248,6 +248,104 @@ function setup(t, over = {}) {
   };
 }
 
+test('命令行只碰登录账号，翻历史时仍写今天，正在编辑或版本变了不盖掉原稿', async t => {
+  const { createPen } = require('./pen.cjs');
+  const { controller: notes, server } = setup(t);
+  let idle = true;
+  const call = createPen({ notes, available: () => true, town: {
+    paperWidth: () => 990, paperViewport: () => ({ top: 480, height: 640 }), footprint: p => p, canEditPaper: () => idle,
+  } });
+  const create = text => call({ command: 'note create', text });
+  await assert.rejects(create('未登录'));
+  await notes.start();
+  const first = await create('# 一号');
+  assert.equal(first.location, '当前画面左侧');
+  assert.equal(first.y, 504);
+  await notes.switchDate('2026-11-08');
+  const next = await create('二号');
+  assert.equal(next.location, '今天画板左侧');
+  assert.ok(next.y + next.height <= first.y);
+  assert.notEqual(next.color, first.color);
+  assert.equal(notes.snapshot().viewDate, '2026-11-08');
+  const read = await call({ command: 'note read', id: first.id });
+  assert.equal(read.note.text, '❖一号');
+  const edit = { command: 'note update', id: first.id, version: first.version, text: '改过的**正文**', x: 45, y: 68 };
+  idle = false;
+  await assert.rejects(call(edit), /正在编辑/);
+  idle = true;
+  const changed = await call(edit);
+  assert.equal(changed.x, 45);
+  assert.equal(changed.y, 68);
+  await assert.rejects(call(edit), /version/);
+  await assert.rejects(call({ ...edit, date: '2026-11-08' }), /不接受/);
+  await assert.rejects(call({ command: 'photo add', name: '非图片.png', data: 'YWFh' }), /只支持/);
+  await assert.rejects(call({ command: 'note delete', id: next.id }), /不认识/);
+  await notes._internals.settle();
+  const rows = await call({ command: 'note list', query: '改过' });
+  assert.equal(rows.notes.length, 1);
+  assert.equal(rows.notes[0].version, changed.version);
+  assert.equal(JSON.parse(server.note(first.id).body).text, '改过的正文');
+  server.current = 'bob';
+  await assert.rejects(create('禁止跨号'), /登录/);
+  assert.equal(server.count(), 0);
+});
+
+test('饮品命令一次追加水和咖啡，沿用原位置、当天时间与统计纸的纯文本格式', async t => {
+  const { createPen } = require('./pen.cjs');
+  const { DRINK_COLORS } = require('./note-kinds.cjs');
+  const { controller: notes, server } = setup(t);
+  const call = createPen({ notes, available: () => true, now: () => new Date('2026-11-09T02:00:00Z'),
+    town: { paperWidth: () => 1020, paperViewport: () => null, footprint: p => p } });
+  const drink = (...items) => call({ command: 'drink', items });
+  await assert.rejects(drink('coffee'), /登录/);
+  await notes.start();
+  const water = await notes.add({ color: WATER_COLOR, x: 16, y: 11, width: 380, height: 180, body: '09:00\n09:00' });
+  await notes.switchDate('2026-11-08');
+  const result = await drink('water', 'coffee');
+  assert.equal(result.date, '2026-11-09');
+  assert.equal(result.time, '10:00');
+  assert.deepEqual(result.drinks, { water: { added: 1, total: 3 }, coffee: { added: 1, total: 1 } });
+  assert.equal(notes.snapshot().viewDate, '2026-11-08');
+  const page = await notes.penDay();
+  assert.equal(page.notes.length, 2);
+  const coffee = page.notes.find(n => n.placement.color === DRINK_COLORS[1]);
+  assert.deepEqual(notes.getNote(water.noteId).placement, water.placement);
+  assert.ok(coffee.placement.x >= 16 + 440);
+  await notes._internals.settle();
+  assert.equal(server.note(water.noteId).body, '09:00\n09:00\n10:00');
+  assert.equal(server.note(coffee.noteId).body, '10:00');
+  assert.equal(server.note(coffee.noteId).formatVersion, 1);
+  const more = await drink('coffee', 'coffee', 'tea', 'milk');
+  assert.deepEqual(more.drinks.coffee, { added: 2, total: 3 });
+  assert.equal((await notes.penDay()).notes.length, 4);
+  await notes._internals.settle();
+  assert.equal(server.note(coffee.noteId).body, '10:00\n10:00\n10:00');
+  assert.deepEqual(notes.getNote(coffee.noteId).placement, coffee.placement);
+});
+
+test('饮品命令先核对整批，错名、历史、原记录异常和账号变化都不多记', async t => {
+  const { createPen } = require('./pen.cjs');
+  const { DRINK_COLORS } = require('./note-kinds.cjs');
+  const { controller: notes, server } = setup(t);
+  const call = createPen({ notes, available: () => true,
+    town: { paperWidth: () => 990, paperViewport: () => null, footprint: p => p } });
+  await notes.start();
+  for (const items of [undefined, 'coffee', [], ['water', 'cola'], ['toString']]) {
+    await assert.rejects(call({ command: 'drink', items }), /饮品名/);
+  }
+  const both = { command: 'drink', items: ['water', 'coffee'] };
+  await assert.rejects(call({ ...both, date: '2026-11-08' }), /不接受/);
+  await assert.rejects(call({ ...both, text: '08:32' }), /不接受/);
+  const old = await notes.add({ color: DRINK_COLORS[1], body: '保留原文' });
+  await assert.rejects(call(both), /格式异常/);
+  assert.equal((await notes.penDay()).notes.length, 1);
+  assert.equal(notes.getNote(old.noteId).body, '保留原文');
+  await notes._internals.settle();
+  server.current = 'bob';
+  await assert.rejects(call(both), /登录/);
+  assert.equal(server.count(), 0);
+});
+
 test('三贴各自保存、互不串内容；新建后即可写', async (t) => {
   const h = setup(t);
   await h.controller.start();
@@ -965,6 +1063,39 @@ test('过去的日子挪位置（用户 11-25）：只收 x、y，存进主机�
   assert.deepEqual([after.placement.width, after.placement.color, after.body], [before.placement.width, before.placement.color, before.body], '大小、颜色、字都不动');
   assert.equal(h.controller.placeHistory(note.noteId, { width: 500 }).ok, false, '没有 x、y 的不收');
   assert.equal(h.controller.placeHistory('no-such-note', { x: 1, y: 1 }).ok, false);
+});
+
+test('昨天的相纸可以离线挪位置，重开补交后原日期、尺寸、胶带和多行批注不变', async t => {
+  const { controller, server, root } = setup(t);
+  const adapter = createStickyNotesAdapter({ notes: controller });
+  const assetId = 'past-photo-01', date = '2026-11-08';
+  const placement = { x: 50, y: 40, width: 260, height: 270, size: 100, rot: -15, frame: 'sage-tape',
+    tapeLayout: 'top-right', tapeCount: 2, labelDate: date, labelText: '雨后\n路边的小花' };
+  server.assets.set('alice:' + assetId, { assetId, user: 'alice', workDate: date, noteId: null, rowVersion: 1, deleted: false, placement });
+  await adapter.start();
+  await adapter.view(date);
+  assert.equal(adapter.snapshot().editable, false);
+  assert.equal(adapter.patch(assetId, { rot: 90 }).ok, false);
+  assert.equal((await controller.saveAssetPatch(assetId, { deleted: true, labelText: '' })).ok, false);
+  server.online = false;
+  const moved = await adapter.moveHistory(assetId, { x: 234, y: 321, rot: 90, width: 1000, labelText: '', deleted: true }, 'photo');
+  assert.equal(moved.ok, true);
+  const expected = { ...placement, x: 234, y: 321 };
+  assert.deepEqual(adapter.snapshot().items[0].placement, expected);
+  await adapter.view('2026-11-07');
+  assert.equal((await adapter.moveHistory(assetId, { x: 1 }, 'photo')).ok, false);
+  await controller.shutdown();
+  server.online = true;
+  const next = setup(t, { server, root }).controller;
+  await next.start();
+  assert.ok(await next._internals.settle());
+  const stored = server.assets.get('alice:' + assetId);
+  assert.deepEqual(stored.placement, expected);
+  assert.equal(stored.workDate, date);
+  assert.equal(stored.rowVersion, 2);
+  assert.equal(stored.deleted, false);
+  await next.switchDate(date);
+  assert.deepEqual(next.snapshot().assets[0].placement, expected);
 });
 
 test('统计纸藏起来的饮品：每个账号记在本机，重开还在；不认识的饮品不收，清空就忘掉', async (t) => {

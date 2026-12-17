@@ -51,7 +51,14 @@ api.onKbOriginal?.(async target => {
   await openOriginal({ date: target.date, noteId: target.noteId || undefined });
   if (!target.noteId && state?.viewDate === target.date) void openDailyReview();
 });
-api.onFlushRequest(token => {
+api.onFlushRequest((token, editingId) => {
+  // 外部改贴只问这一张是否空闲，不触发收起窗口时的收尾动作。
+  if (editingId) {
+    const entry = formalEditors.get(editingId);
+    const busy = gesture || (entry && (entry.editor.contains(document.activeElement) || !entry.instance.flush()));
+    api.flushReady(token, !busy);
+    return;
+  }
   commitAllTorn();
   const ready = !pendingImages.size && ![...composingPhotoInputs].some(input => input.isConnected)
     && [...formalEditors.values()].every(({ instance }) => instance.flush());

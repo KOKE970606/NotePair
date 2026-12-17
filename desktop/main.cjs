@@ -11,6 +11,7 @@ const { createTown, COLORS: NOTE_COLORS } = require('./town.cjs');
 const { createFxLayer, readFeel } = require('./fx-layer.cjs');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 const { createNotesDesktop } = require('./notes-local.cjs');
+const { openPen } = require('./pen.cjs');
 const { createLetterReads } = require('./letter-reads.cjs');
 const { createKeyCount } = require('./keycount.cjs');
 const { createTrayStore } = require('./tray-store.cjs');
@@ -144,6 +145,7 @@ let fxLayer = null;
 // 桌宠旁的小纸先亮出下一张贴的颜色，拉出来的就是这一张。
 let nextNoteColor = NOTE_COLORS[0];
 let notesDesktop = null;
+let pen = null;
 let townLogin = false;
 let townAccountPending = false;
 const petStateFile = () => path.join(app.getPath('userData'), 'pet.json');
@@ -289,6 +291,7 @@ async function openTownAccount() {
   }
   townAccountPending = true;
   try {
+    await pen?.settle();
     if (!(await town.flush()).ok) return;
     town.stop();
     await notesDesktop.localStore.forgetIdentity();
@@ -571,8 +574,10 @@ function desktopWorkArea() {
 
 /** 退出前把所有待存状态收干净；本机写没完成就等它完成，等过了才真正退出。 */
 async function shutdownAll() {
+  await pen?.settle();
   if (town && !(await town.flush()).ok) return false;
   if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
+  pen?.close();
   // 先把原生桌面图标放回来，再停小助手并继续退出收尾。
   if (desktopTray) await desktopTray.stop();
   // 键盘和鼠标的次数：关掉小助手、存盘、再交一次主机（最多等 3 秒）。
@@ -692,10 +697,18 @@ app.whenReady().then(async () => {
   void desktopTray.start().catch((error) => console.error('桌面收纳盒没接上', error.message));
   createPet();
   createTray();
-  if (solo || client) {
-    await notesDesktop.start();
-    if (!quitting) showWork(true);
-  } else void notesDesktop.start();
+  void notesDesktop.start().then(async () => {
+    if (quitting) return;
+    if (solo || client) showWork(true);
+    try {
+      pen = await openPen(app.getPath('userData'), {
+        notes: notesDesktop, town, nativeImage, available: () => !quitting && !townAccountPending && !townLogin,
+      });
+      if (quitting) pen.close();
+    } catch (error) {
+      console.error('命令行暂时不可用', error.message);
+    }
+  });
   const onPowerWake = () => {
     if (quitting) return;
     if (!townAccountPending) void notesDesktop.start();

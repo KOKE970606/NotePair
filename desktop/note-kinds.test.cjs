@@ -42,7 +42,8 @@ function assertSame(file, pairs) {
 }
 
 test('note-kinds.cjs：几样固定值齐全，颜色互不重复', () => {
-  assert.deepEqual(Object.keys(kinds).sort(), ['BODY_MAX', 'COLORS', 'DRINK_COLORS', 'NOTE_ID', 'STAR_KEY', 'TAPE_COLORS', 'WATER_COLOR']);
+  assert.deepEqual(Object.keys(kinds).sort(), ['BODY_MAX', 'COLORS', 'DRINK_COLORS', 'DRINK_KEYS', 'NOTE_ID', 'STAR_KEY', 'TAPE_COLORS', 'WATER_COLOR']);
+  assert.deepEqual(kinds.DRINK_KEYS, ['water', 'coffee', 'milk', 'tea']);
   assert.equal(kinds.DRINK_COLORS[0], kinds.WATER_COLOR, '饮品第一种是喝水');
   const all = [...kinds.COLORS, ...kinds.TAPE_COLORS, ...kinds.DRINK_COLORS];
   assert.equal(new Set(all).size, all.length, '纸色、胶带色、饮品色互不重复：记录靠颜色认种类');

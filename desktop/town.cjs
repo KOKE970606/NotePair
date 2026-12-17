@@ -167,7 +167,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (event.senderFrame !== event.sender.mainFrame) return null;
     return [board, ...floats.values()].find(win => win && !win.isDestroyed() && event.sender === win.webContents) || null;
   }
-  function rendererReadyToClose(win) {
+  function rendererReadyToClose(win, editingId) {
     if (!win || win.isDestroyed() || !readyRenderers.has(win)) return Promise.resolve(true);
     return new Promise(resolve => {
       const token = crypto.randomUUID();
@@ -178,7 +178,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       };
       const timer = setTimeout(() => finish(false), 1500);
       flushRequests.set(token, { win, finish });
-      win.webContents.send('town:flush-request', token);
+      win.webContents.send('town:flush-request', token, editingId);
     });
   }
   async function flush(windows = [board, ...floats.values()]) {
@@ -682,13 +682,13 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   });
   ipcMain.on('town:patch', (event, patch) => {
     const win = ownWindow(event);
-    // 过去的日子（只在小镇窗口）：只能挪位置（用户 11-25，贴和饮品一排都行），字、颜色、大小照旧只读。
+    // 过去的日子只收当前画板上贴、饮品和相纸的坐标。类型取自画板，不信任窗口传来的类型。
     if (win && win === board && patch) {
       const state = snapshot(win);
       if (state.viewDate !== state.today) {
-        const item = state.items.find(row => row.id === patch.id && row.kind === 'note');
-        if (!item || !state.accountEditable) return;
-        store.moveHistory?.(item.id, { x: patch.x, y: patch.y });
+        const item = state.items.find(row => row.id === patch.id);
+        if (!state.accountEditable || !item || !['note', 'photo'].includes(item.kind)) return;
+        store.moveHistory?.(item.id, { x: patch.x, y: patch.y }, item.kind);
         return;
       }
     }
@@ -937,6 +937,12 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     isVisible: () => !!board?.isVisible() && !closing,
     isFront: frontFocused,
     getBoard: () => board,
+    paperWidth: () => Math.floor(boardViewport?.width || fitBoardBounds(readBounds?.(), screen).width - 128),
+    // 用小镇已有的滚动位置，不唤起窗口，也不主动翻页。
+    paperViewport: () => boardViewport && board?.isVisible() && !closing
+      ? { top: Math.ceil(boardViewport.scrollTop), height: Math.floor(boardViewport.height) } : null,
+    footprint,
+    canEditPaper: id => !floats.has(id) && !composing.has(id) && !drag && rendererReadyToClose(board, id),
     refreshBoard: broadcast,
     openKb,
     openPhotos,

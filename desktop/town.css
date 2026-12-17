@@ -240,6 +240,9 @@ aside[hidden] { display: none; }
 .is-history .note .resize { display: none; }
 .is-history .note .grip { cursor: default; }
 .town.is-history .note:not(.photo) .grip { cursor: copy; }
+.town.is-history .photo :is(.grip, .photo-card-face) { cursor: grab; }
+.town.is-history .photo.is-dragging { z-index: 21; }
+.town.is-history .photo.is-dragging :is(.grip, .photo-card-face) { cursor: grabbing; }
 .is-history .editor { cursor: default; }
 @media(max-width:700px) { .bar { padding: 0 12px; } nav { gap: 1px; } nav button { padding: 8px; } }
 

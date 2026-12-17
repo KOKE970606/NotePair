@@ -4,7 +4,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 // 纸色、胶带色、饮品色、编号和星的格式、正文上限：见 note-kinds.cjs。
-const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
+const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, DRINK_KEYS, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
 const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs');
 const { PhotoCache } = require('./photo-cache.cjs');
 
@@ -13,8 +13,6 @@ const dailyPlanId = date => `daily-plan-${date}`;
 const dailyWaterId = date => `water-${date}`;
 // 只用于识别旧版尚未补传的空白规划贴，避免它覆盖另一台设备已写的正文。
 const DAILY_PLAN_BODY = '';
-/** 统计纸上的四种饮品。 */
-const SHEET_DRINKS = ['water', 'coffee', 'milk', 'tea'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const LIMITS = { x: [0, 20_000], y: [0, 20_000], width: [220, 760], height: [180, 940], z: [0, 100_000] };
 const DEFAULT_ZONE = 'Asia/Singapore';
@@ -239,14 +237,14 @@ function createNotesDesktop({
     if (!owner || !USER_ID.test(owner)) return [];
     const tools = await readTools();
     if (next != null) {
-      const list = Array.isArray(next) ? [...new Set(next.filter(key => SHEET_DRINKS.includes(key)))] : [];
+      const list = Array.isArray(next) ? [...new Set(next.filter(key => DRINK_KEYS.includes(key)))] : [];
       const mine = { ...(tools[owner] || {}) };
       if (list.length) mine.hiddenDrinks = list; else delete mine.hiddenDrinks;
       tools[owner] = mine;
       await writeTools(tools);
     }
     const saved = tools[owner]?.hiddenDrinks;
-    return Array.isArray(saved) ? saved.filter(key => SHEET_DRINKS.includes(key)) : [];
+    return Array.isArray(saved) ? saved.filter(key => DRINK_KEYS.includes(key)) : [];
   }
   async function ensureWater(date, owner) {
     const home = (await readTools())[owner]?.water;
@@ -776,16 +774,28 @@ function createNotesDesktop({
    * 本地先记意图，服务端用 baseRow 做乐观锁；失败保留现有摆放并提示。
    */
   async function saveAssetPatch(assetId, patch = {}, association) {
-    if (!user || needsLogin || (!association && viewDate !== today)) return { ok: false, error: '这张相纸当前只读' };
+    if (!user || needsLogin || stopped) return { ok: false, error: '这张相纸当前只读' };
     if (purging.has(photoKey(user.id, assetId)) || purged.has(photoKey(user.id, assetId))) return { ok: false, error: '这张相纸已移除' };
     const record = assetRecords.get(assetId);
-    if (!record || record.ownerId !== user.id || record.workDate !== today ||
+    if (!record || record.ownerId !== user.id || record.workDate !== (association ? today : viewDate) ||
         (record.noteId !== null && (!association || record.noteId !== association.noteId))) {
       return { ok: false, error: '没有这张独立图片' };
     }
+    let base = record.placement;
+    if (record.workDate !== today) {
+      // 历史只挪眼前的相纸。即使传入整份摆放，也不能改批注、样式或删除状态。
+      if (record.workDate > today || record.deleted || record.purged || record.syncedDeleted)
+        return { ok: false, error: '这张相纸当前只读' };
+      const point = {};
+      for (const key of ['x', 'y']) if (Number.isFinite(patch?.[key])) point[key] = patch[key];
+      if (!Object.keys(point).length) return { ok: false, error: '过去的相纸只能挪位置' };
+      patch = point;
+      // 另一台电脑改过相纸时，再拖一次沿用主机的新批注和样式。
+      if (record.conflict) base = record.syncedPlacement;
+    }
     const previous = { noteId: record.noteId, placement: record.placement, deleted: record.deleted };
     if (association) record.noteId = association.toBoard ? null : association.noteId;
-    record.placement = cleanAssetPlacement({ ...record.placement, ...patch });
+    record.placement = cleanAssetPlacement({ ...base, ...patch });
     if (typeof patch.deleted === 'boolean') record.deleted = patch.deleted;
     record.conflict = false;
     broadcast();
@@ -800,10 +810,10 @@ function createNotesDesktop({
   }
 
   /** 主机相纸与离线稿共用一份本机记录，避免旧摆放在删除后重新出现。 */
-  function visibleAssets() {
+  function visibleAssets(date = viewDate) {
     const out = [];
     for (const record of assetRecords.values()) {
-      if (record.workDate !== viewDate || record.deleted || record.purged) continue;
+      if (record.workDate !== date || record.deleted || record.purged) continue;
       out.push({
         assetId: record.assetId,
         noteId: record.noteId,
@@ -1604,6 +1614,23 @@ function createNotesDesktop({
     return record && !record.desired.deleted ? view(record) : null;
   }
 
+  // 给本机命令行取一页，不替用户翻页。今天包含仍在补交的本机稿，历史直接读主机。
+  async function penDay(date) {
+    if (!user || needsLogin || stopped || !(await verifyIdentity())) throw Error('请确认桌面端已登录且能连接主机');
+    const owner = user.id;
+    if (date === undefined) date = today;
+    if (!DATE.test(date) || date > today) throw Error('请给出今天或过去的日期');
+    if (date !== today) {
+      const result = await request('GET', '/api/notes/day?date=' + date);
+      if (needsLogin || stopped || user?.id !== owner || result.status !== 200 ||
+          result.data?.ownerId !== owner || result.data.date !== date) throw Error('没有读到这一天，请核对日期和账号');
+      return { date, notes: result.data.notes, assets: result.data.assets };
+    }
+    if (today !== zoneToday()) throw Error('正在换日，稍后再试');
+    const live = [...records.values()].filter(r => r.ownerId === owner && r.workDate === date && !r.desired.deleted);
+    return { date, notes: live.map(view), assets: visibleAssets(date) };
+  }
+
   // 空白日不再生成规划贴，只恢复用户曾经放过的喝水一排。
   async function loadToday(date) {
     const owner = user?.id;
@@ -1937,6 +1964,7 @@ function createNotesDesktop({
     holdDay,
     snapshot,
     getNote: getRecordView,
+    penDay,
     localStore: local,
     uploadImage,
     readAsset,

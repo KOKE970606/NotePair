@@ -1,0 +1,184 @@
+// 和手动粘贴共用转换器。一个图表占一段，却可能占正文很多行，重点和星按原文行号存。
+import { pasteLines } from './note-editor/markdown.js';
+import { readBlock, flowLevels } from './note-editor/blocks.js';
+import { parseBody, serializeBody } from './note-body.js';
+import kinds from './note-kinds.cjs';
+
+export function unpack(note) {
+  return parseBody(note.body, note.formatVersion);
+}
+
+export function writePaper(text, previous, mode = 'replace') {
+  if (typeof text !== 'string' || !text.trim()) throw Error('请给我想记下的文字');
+  if (text.length > kinds.BODY_MAX) throw Error('文字太长，请分几张贴');
+  const old = previous && unpack(previous);
+  const append = mode === 'append' && old?.text;
+  const marks = append ? structuredClone(old.marks) : { v: 1, hl: {} };
+  const lines = append ? old.text.split('\n') : [];
+  const rows = pasteLines(text);
+  if (!rows.length) throw Error('没有可写入的内容');
+  for (const { line, hl } of rows) {
+    if (hl.length > 1000) throw Error('同一行的重点太多');
+    if (hl.length) marks.hl[lines.length] = hl;
+    for (const part of line.split('\n')) lines.push(part);
+  }
+  if (old && !append) {
+    if (old.marks.starNote) marks.starNote = old.marks.starNote;
+    // 改写时只迁移能准确找到的行标记。拿不准时保留原件，避免星贴错行。
+    const before = old.text.split('\n');
+    const positions = new Map();
+    lines.forEach((line, i) => positions.set(line, positions.has(line) ? -1 : i));
+    function match(i) {
+      const next = before[i] === lines[i] ? +i : positions.get(before[i]);
+      if (!(next >= 0)) throw Error('改写会丢失星标、折叠或急急急，请保留对应原行，或另建一张');
+      return next;
+    }
+    for (const key of ['fold', 'pri']) if (old.marks[key]) marks[key] = old.marks[key].map(match);
+    if (old.marks.star) {
+      marks.star = {};
+      for (const [i, star] of Object.entries(old.marks.star)) {
+        const target = match(i);
+        if (marks.star[target]) throw Error('两颗星不能合到同一行');
+        marks.star[target] = star;
+      }
+    }
+  }
+  const result = lines.join('\n');
+  const body = serializeBody(result, marks, old?.images || []);
+  if (result.length > 100000 || body.length > kinds.BODY_MAX || Object.keys(marks.hl).length > 5000)
+    throw Error('文字或格式太多，请分几张贴');
+  return body;
+}
+
+// 按现有纸面的字号、两侧留白和表格等宽列估算。长文保留贴内滚动，不缩小字。
+const clamp = (n, min, max) => Math.min(max, Math.max(min, Math.ceil(n)));
+const length = s => (s.length + s.replace(/[\x00-\x7f]/g, '').length) / 2;
+const wrap = (s, cols) => s.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(length(l) / cols)), 0);
+
+function measure(line, block) {
+  if (block?.kind === 'table') {
+    const cols = block.rows[0].length;
+    // 等宽列给短句留整行。特别长的格子在列内折行，避免一格文字把小表拉满画板。
+    let cellWidth = 154;
+    for (const row of block.rows) for (const cell of row) {
+      for (const line of cell.split('\n')) cellWidth = Math.max(cellWidth, 18 + Math.ceil(length(line)) * 16);
+    }
+    return {
+      width: cols * Math.min(cellWidth, 354) + 52,
+      height: w => 16 + block.rows.reduce((sum, row) => {
+        const units = Math.max(1, Math.floor(((w - 48) / cols - 18) / 16));
+        return sum + 14 + 26 * Math.max(...row.map(cell => wrap(cell, units)));
+      }, 0),
+    };
+  }
+  if (block?.kind === 'flow') {
+    const levels = flowLevels(block);
+    const groups = [];
+    block.nodes.forEach((name, i) => (groups[levels[i]] ??= []).push(18 + 24 * wrap(name, 5)));
+    const horizontal = block.direction === 'LR';
+    const loop = block.edges.some(e => levels[e.to] <= levels[e.from]);
+    const extra = loop ? 52 : 0;
+    const span = horizontal ? groups.length * 172 - 64 : Math.max(...groups.map(g => g.length * 134 - 26));
+    return {
+      width: 98 + span + extra,
+      height: () => 44 + extra + (horizontal
+        ? Math.max(...groups.map(g => g.reduce((n, v) => n + v + 26, -26)))
+        : groups.reduce((n, g) => n + Math.max(...g) + 38, -38)),
+    };
+  }
+  const heading = line.startsWith('❖'), tape = line.startsWith('〓');
+  const font = heading ? 22 : tape ? 19 : 17;
+  const inset = heading ? 78 : tape ? 88 : 54;
+  const units = length(line);
+  return {
+    width: Math.min(552, inset + units * font),
+    height: w => (tape ? 29 : 0) + (heading ? 41 : tape ? 33 : 30) *
+      Math.max(1, Math.ceil(units * font / Math.max(1, w - inset))),
+  };
+}
+
+export function paperSize(text, room, width, height) {
+  const lines = text.split('\n');
+  let preferred = 298;
+  const parts = [];
+  for (let i = 0; i < lines.length; i++) {
+    const parsed = readBlock(lines, i);
+    const part = measure(lines[i], parsed?.block);
+    parts.push(part);
+    preferred = Math.max(preferred, part.width);
+    if (parsed) i = parsed.end - 1;
+  }
+  const w = width ?? clamp(preferred, 220, Math.min(760, Math.max(220, room - 32)));
+  return { width: w, height: height ?? clamp(parts.reduce((n, part) => n + part.height(w), 70), 180, 940) };
+}
+
+export function photoSize({ width, height }, room, w, h) {
+  const ratio = width / height;
+  const span = w ?? clamp((h ? h - 78 : 330) * ratio + 28, 196, Math.min(416, Math.max(196, room - 32)));
+  return { width: span, height: h ?? clamp((span - 28) / ratio + 78, 140, 720) };
+}
+
+export function bounds(p, room) {
+  const width = Math.min(p.width, room);
+  const caption = p.labelText ? (wrap(p.labelText, Math.max(1, Math.floor((width - 36) / 14))) - 1) * 20 : 0;
+  const angle = (p.rot || 0) * Math.PI / 180, scale = (p.size || 100) / 100;
+  const c = Math.abs(Math.cos(angle)) * scale, s = Math.abs(Math.sin(angle)) * scale;
+  const dx = Math.max(0, Math.ceil((width * c + (p.height + 2 * caption) * s - width) / 2));
+  const dy = Math.max(0, Math.ceil((width * s + (p.height + 2 * caption) * c - p.height) / 2));
+  return { x: Math.min(p.x, room - width) - dx, y: p.y - dy, width: width + 2 * dx, height: p.height + Math.max(2 * dy, caption + dy) };
+}
+
+// 先试指定的相邻纸张。其余优先用眼前的空位，宽贴独占一排时居中。只有手填坐标允许叠放。
+export function position(size, occupied, room, options = {}, near, viewport) {
+  const { width, height } = size;
+  const right = room - width;
+  if (right < 0) throw Error('这张纸比当前画板宽，请调小宽度');
+  if (options.x !== undefined || options.y !== undefined) {
+    if (!Number.isInteger(options.x) || !Number.isInteger(options.y) || options.x < 0 || options.x > right || options.y < 0 || options.y > 20000)
+      throw Error('请同时给出画板内的整数 x、y 坐标');
+    return { x: options.x, y: options.y };
+  }
+  const gap = 22;
+  function fits(x, y) {
+    return x >= 0 && x <= right && y >= 0 && y <= 20000 && occupied.every(p =>
+      x + width + gap <= p.x || x >= p.x + p.width + gap || y + height + gap <= p.y || y >= p.y + p.height + gap);
+  }
+  if (near) {
+    const left = Math.min(near.x, right);
+    for (const [x, y] of [[near.x + near.width + gap, near.y], [near.x - gap - width, near.y],
+      [left, near.y + near.height + gap], [left, near.y - height - gap]]) {
+      if (fits(x, y)) return { x, y };
+    }
+  }
+  const start = Math.min(16, right);
+  const ys = new Set([24, ...occupied.map(p => p.y + p.height + gap)]);
+  const top = !near && viewport ? viewport.top : 0;
+  if (top > 0) ys.add(top + 24);
+  // 正在翻看长画板时先从眼前往下找，末尾放满了再回用上方的空位。
+  const rank = y => near ? Math.abs(y - near.y) : y >= top ? y : 20001 + top - y;
+  const rows = [...ys].sort((a, b) => rank(a) - rank(b));
+  const sorted = [...occupied].sort((a, b) => a.x - b.x);
+  for (const y of rows) {
+    if (y < 0 || y > 20000) continue;
+    let x = start;
+    for (const p of sorted) {
+      if (p.x >= x + width + gap) break;
+      if (p.y + p.height + gap > y && p.y < y + height + gap) x = Math.max(x, p.x + p.width + gap);
+    }
+    if (x <= right) {
+      if (!near && x === start && width >= room * .6 && fits(Math.floor(right / 2), y)) x = Math.floor(right / 2);
+      return { x, y };
+    }
+  }
+  throw Error('今天的画板放不下了，请缩小纸张或指定位置');
+}
+
+// 只用本次落笔已有的几何信息。没开小镇或正在看历史时，不猜用户能否看到这张纸。
+export function paperLocation(p, room, viewport) {
+  const mid = (p.x + p.width / 2) / room;
+  const side = mid < .36 ? '左侧' : mid > .64 ? '右侧' : '中间';
+  if (!viewport) return '今天画板' + side;
+  if (p.y < viewport.top) return '向上翻，' + side;
+  if (p.y + Math.min(90, p.height) > viewport.top + viewport.height) return '向下翻，' + side;
+  return '当前画面' + side;
+}

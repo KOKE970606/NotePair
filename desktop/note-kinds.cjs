@@ -12,6 +12,7 @@ const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9', '#f3
 // 喝水、咖啡、牛奶、奶茶依次排；只有喝水每天自动摆回老位置。
 const WATER_COLOR = '#cfe8f4';
 const DRINK_COLORS = [WATER_COLOR, '#e6d3bf', '#f4efe4', '#ecd9bd'];
+const DRINK_KEYS = ['water', 'coffee', 'milk', 'tea'];
 /** 便利贴和图片的编号。 */
 const NOTE_ID = /^[A-Za-z0-9_-]{8,80}$/;
 /** 星的编号。 */
@@ -19,4 +20,4 @@ const STAR_KEY = /^[a-z0-9]{4,16}$/;
 /** 正文上限（字）。 */
 const BODY_MAX = 200_000;
 
-module.exports = { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, NOTE_ID, STAR_KEY, BODY_MAX };
+module.exports = { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, DRINK_KEYS, NOTE_ID, STAR_KEY, BODY_MAX };

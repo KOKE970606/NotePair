@@ -1,0 +1,136 @@
+// 只和这个桌面实例说话。Windows 命名管道不占 TCP 端口，资料目录里的临时口令与登录凭据无关。
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const path = require('node:path');
+
+const sessionFile = root => path.join(root, 'pen-session.json');
+const socketPath = (root, id) => process.platform === 'win32'
+  ? '\\\\.\\pipe\\doubear-' + id : path.join(root, 'pen-' + id + '.sock');
+const MAX = 12 * 1024 * 1024;
+
+async function packet(stream) {
+  const chunks = [];
+  let size = 0;
+  for await (const part of stream) {
+    size += part.length;
+    if (size > MAX) throw Error('一次内容太多，请分开读写');
+    chunks.push(part);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+async function listen(root, handle) {
+  const id = crypto.randomBytes(16).toString('hex');
+  const key = crypto.randomBytes(32).toString('hex');
+  const file = sessionFile(root);
+  let queue = Promise.resolve();
+  let closed = false;
+  const server = http.createServer({ requestTimeout: 15000, headersTimeout: 5000 }, async (req, res) => {
+    res.setHeader('Connection', 'close');
+    if (closed || req.method !== 'POST' || req.url !== '/pen' || req.headers.authorization !== 'Bearer ' + key) {
+      res.writeHead(404).end();
+      return;
+    }
+    try {
+      const input = await packet(req);
+      // 几个智能体同时落笔也按序找空位。某次失败不能堵住下一次。
+      const work = queue.then(() => {
+        if (closed || res.destroyed) throw Error('手账熊已断开');
+        return handle(input);
+      });
+      queue = work.catch(() => {});
+      const output = JSON.stringify({ ok: true, ...await work });
+      if (Buffer.byteLength(output) > MAX) throw Error('结果太长，请缩小读取范围');
+      res.end(output);
+    } catch (e) {
+      res.end(JSON.stringify({ ok: false, error: e instanceof SyntaxError ? '请检查请求格式' : e.message }));
+    }
+  });
+  server.maxConnections = 12;
+  server.setTimeout(30000);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath(root, id), resolve);
+  });
+  try {
+    fs.writeFileSync(file, JSON.stringify({ id, key }), { mode: 0o600 });
+  } catch (e) {
+    server.close();
+    throw e;
+  }
+  return {
+    settle: () => queue,
+    close() {
+      closed = true;
+      server.close();
+      try {
+        if (JSON.parse(fs.readFileSync(file, 'utf8')).id === id) fs.unlinkSync(file);
+      } catch { /* 管道已关，旧口令随实例失效。 */ }
+    },
+  };
+}
+
+function readSession(root) {
+  let session;
+  try { session = JSON.parse(fs.readFileSync(sessionFile(root), 'utf8')); } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw Error('无法读取手账熊会话，请确认目标版本或重新打开桌面端');
+  }
+  if (!/^[a-f0-9]{32}$/.test(session?.id) || !/^[a-f0-9]{64}$/.test(session?.key)) throw Error('手账熊会话无效，请重开对应版本');
+  return { socketPath: socketPath(root, session.id), key: session.key };
+}
+
+// 仅有多份会话文件时排除异常退出留下的旧管道。探测不发口令、请求或正文。
+function reachable(session) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(session.socketPath);
+    socket.once('connect', () => { socket.destroy(); resolve(true); });
+    socket.once('error', error => {
+      if (['ENOENT', 'ECONNREFUSED'].includes(error.code)) resolve(false);
+      else reject(Error('无法确认正在运行的版本，请指定 --target 或 --check'));
+    });
+    socket.setTimeout(1500, () => socket.destroy(Error('连接超时')));
+  });
+}
+
+async function sendToRunning(profiles, input) {
+  const candidates = profiles.flatMap(({ root, target }) => {
+    const session = root && readSession(root);
+    return session ? [{ target, session }] : [];
+  });
+  const live = candidates.length > 1
+    ? (await Promise.all(candidates.map(async c => await reachable(c.session) ? c : null))).filter(Boolean)
+    : candidates;
+  if (!live.length) throw Error('没有找到正在运行的手账熊，请先打开支持 CLI 的桌面端');
+  if (live.length > 1) throw Error('多个版本正在运行，请选一个目标：' +
+    live.map(c => c.target === 'check' ? '--check' : '--target ' + c.target).join('、'));
+  // 锁定选中的这次会话。即使桌面重开也不换目标、不重发。
+  return exchange(live[0].session, input);
+}
+
+async function send(root, input) {
+  const session = readSession(root);
+  if (!session) throw Error('没有找到指定版本的手账熊，请先打开对应桌面端并登录');
+  return exchange(session, input);
+}
+
+async function exchange(session, input) {
+  const body = JSON.stringify(input);
+  if (Buffer.byteLength(body) > MAX) throw Error('输入过长，请分开写入');
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      socketPath: session.socketPath, method: 'POST', path: '/pen', agent: false,
+      headers: { Authorization: 'Bearer ' + session.key, 'Content-Length': Buffer.byteLength(body) },
+    }, res => {
+      if (res.statusCode !== 200) { res.resume(); reject(Error('桌面端已更换，请重新连接')); return; }
+      packet(res).then(resolve, reject);
+    });
+    req.on('error', () => reject(Error('未收到桌面端回执，请检查目标版本和今天的画板后再试')));
+    req.setTimeout(25000, () => req.destroy());
+    req.end(body);
+  });
+}
+
+module.exports = { listen, send, sendToRunning };

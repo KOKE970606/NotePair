@@ -69,6 +69,6 @@ contextBridge.exposeInMainWorld('doubearTown', {
   updateStatus: () => ipcRenderer.invoke('town:update-status'),
   onUpdate: fn => ipcRenderer.on('town:update', (_event, status) => fn(status)),
   installUpdate: () => ipcRenderer.invoke('town:update-install'),
-  onFlushRequest: fn => ipcRenderer.on('town:flush-request', (_event, token) => fn(token)),
+  onFlushRequest: fn => ipcRenderer.on('town:flush-request', (_event, token, id) => fn(token, id)),
   flushReady: (token, ready) => ipcRenderer.send('town:flush-ready', token, ready),
 });

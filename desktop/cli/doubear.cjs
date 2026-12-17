@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// 使用现有桌面会话。文件只在调用端读取，不把路径交给桌面程序。
+const fs = require('node:fs');
+const path = require('node:path');
+const { parseArgs } = require('node:util');
+const { send, sendToRunning } = require('./transport.cjs');
+
+function profile(options) {
+  const { APPDATA, LOCALAPPDATA, DOUBEAR_CHECK_HOME } = process.env;
+  if (options.profile !== undefined) {
+    if (!options.profile.trim()) throw Error('请给出资料目录');
+    return path.resolve(options.profile);
+  }
+  switch (options.check ? 'check' : options.target) {
+    case 'check': return (DOUBEAR_CHECK_HOME || LOCALAPPDATA) && path.join(DOUBEAR_CHECK_HOME || path.join(LOCALAPPDATA, 'DouBear-check'), 'profile');
+    case 'personal': return APPDATA && path.join(APPDATA, 'doubear-desktop');
+    case 'solo': return LOCALAPPDATA && path.join(LOCALAPPDATA, 'DouBearSolo', 'desktop');
+    case 'client': return LOCALAPPDATA && path.join(LOCALAPPDATA, 'DouBearClient', 'desktop');
+    default: throw Error('不认识这个目标，请运行 guide');
+  }
+}
+
+const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'height', 'x', 'y', 'color',
+  'version', 'near', 'caption', 'year', 'query'];
+async function main(args) {
+  // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项。
+  args = [...args];
+  for (let i = 0; i < args.length - 1; i++) {
+    if (args[i] === '--') break;
+    if (['--text', '--caption'].includes(args[i]) && /^-(?:\s|--)/.test(args[i + 1])) {
+      args.splice(i, 2, args[i] + '=' + args[i + 1]);
+    }
+  }
+  // jot 的每行都可能是「- 要点」。解析时遮住行首短横，取正文时用原参数，不改字和缩进。
+  const { values, tokens } = parseArgs({
+    args: args.map(s => /^-\s/.test(s) ? ' ' + s : s),
+    allowPositionals: true, tokens: true,
+    options: {
+      ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])),
+      check: { type: 'boolean' }, stdin: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    },
+  });
+  const positionals = tokens.filter(t => t.kind === 'positional').map(t => args[t.index]);
+  // 随手记只缩短调用，仍是一张普通贴。逐行传参，中文多行不用写临时文件或经过管道转码。
+  const jot = positionals[0] === 'jot';
+  const drink = positionals[0] === 'drink';
+  const command = jot ? 'note create' : drink ? 'drink' : positionals.join(' ');
+  if (!command || values.help || command === 'guide' || command === 'reference') {
+    process.stdout.write(fs.readFileSync(path.join(__dirname, command === 'reference' ? 'reference.md' : 'guide.md'), 'utf8'));
+    return;
+  }
+  if (tokens.filter(t => t.kind === 'option' && ['profile', 'target', 'check'].includes(t.name)).length > 1)
+    throw Error('只能选一个目标，请运行 guide');
+  const { target, profile: dir, check, file, stdin, ...options } = values;
+  const explicit = check || target !== undefined || dir !== undefined;
+  const root = explicit ? profile(values) : null;
+  if (explicit && !root) throw Error('没有找到指定版本的资料目录');
+  if (drink) {
+    if (file !== undefined || stdin || Object.keys(options).length) throw Error('drink 只接受饮品名，例如 drink water coffee');
+    options.items = positionals.slice(1);
+  }
+  if (jot && positionals.length > 1) {
+    if (options.text !== undefined) throw Error('文字输入方式只能选一种');
+    options.text = positionals.slice(1).join('\n');
+  }
+  for (const key of ['x', 'y', 'width', 'height']) {
+    if (options[key] === undefined) continue;
+    if (!/^\d{1,5}$/.test(options[key])) throw Error(key + ' 应为非负整数');
+    options[key] = Number(options[key]);
+  }
+  if (command === 'photo add') {
+    if (!file || stdin) throw Error('请用 --file 指定相纸原图');
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw Error('请使用 8 MB 以内的图片文件');
+    options.name = path.basename(file);
+    options.data = fs.readFileSync(file).toString('base64');
+  } else if (file !== undefined || stdin) {
+    if ((file !== undefined && stdin) || options.text !== undefined) throw Error('文字输入方式只能选一种');
+    if (stdin && process.stdin.isTTY) throw Error('请通过管道传入 UTF-8 文字');
+    if (file && fs.statSync(file).size > 800000) throw Error('文件太大，请分开写入');
+    options.text = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(stdin ? 0 : file));
+  }
+  const input = { command, ...options };
+  const result = explicit ? await send(root, input) : await sendToRunning(
+    ['personal', 'solo', 'client', 'check'].map(target => ({ target, root: profile({ target }) })), input);
+  if (!result.ok) throw Error(result.error);
+  // 只给随手记回一张小回执，避免模型再读一遍自己刚写的内容。
+  const { ok, id, status, location } = result;
+  process.stdout.write(JSON.stringify(jot ? { ok, id, status, location } : result) + '\n');
+}
+
+if (require.main === module) main(process.argv.slice(2)).catch(error => {
+  process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + '\n');
+  process.exitCode = 1;
+});

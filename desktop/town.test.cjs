@@ -333,6 +333,30 @@ test('拉贴：假纸先跟手，真实浮窗画好并落稳后才在同一位�
   assert.equal(h.windows.length, 3);
 });
 
+test('历史画板只把当前页的相纸坐标交给存储，类型按画板认', t => {
+  const h = setup(t);
+  h.controller.show();
+  const board = h.event(h.windows[0]);
+  const moves = [];
+  h.store.moveHistory = (...args) => moves.push(args);
+  h.store.items.push({ id: 'yesterday-photo', day: '2026-11-08', kind: 'photo' },
+    { id: 'today-photo', day: h.store.state.today, kind: 'photo' },
+    { id: 'yesterday-note', day: '2026-11-08', kind: 'note' });
+  h.store.view('2026-11-08');
+  const patch = { id: 'yesterday-photo', kind: 'note', x: 140, y: 220, labelText: '改字', rot: 15, width: 900, deleted: true };
+  h.ipc.emit('town:patch', board, patch);
+  h.ipc.emit('town:patch', board, { ...patch, id: 'yesterday-note', kind: 'photo' });
+  h.ipc.emit('town:patch', board, { ...patch, id: 'today-photo' });
+  h.ipc.emit('town:patch', { ...board, senderFrame: {} }, patch);
+  h.store.publish({ accountEditable: false });
+  h.ipc.emit('town:patch', board, patch);
+  assert.deepEqual(moves, [
+    ['yesterday-photo', { x: 140, y: 220 }, 'photo'],
+    ['yesterday-note', { x: 140, y: 220 }, 'note'],
+  ]);
+  assert.deepEqual(h.store.patches, []);
+});
+
 test('小镇留在昨天时，从熊身上抽贴仍然新建在今天，历史画板保持原样', async t => {
   const h = setup(t);
   h.controller.show();

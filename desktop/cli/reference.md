@@ -1,0 +1,52 @@
+# 手账熊 CLI 用法
+
+智能体操作手账熊只用 CLI，核对结果也一样。缺命令时说明未完成的部分，不用 Computer Use 代办。随手记见[白皮书](guide.md)。
+
+**默认连接正在运行的版本。** 单机版可在安装目录运行 `.\resources\node.exe .\resources\app\cli\doubear.cjs drink water milk`。同时运行多个版本时，用 `--target solo`、`--target client`、`--target personal` 或 `--check` 指定其中一个。没有明确目标时不写入。指定目标无法连接时不会改连别的版本。
+
+以下是开发检核示例，在仓库根目录运行，`--check` 只操作检核副本。
+
+```powershell
+$pen = 'desktop/cli/doubear.cjs'
+node $pen --check jot '今天想给小熊换件雨衣。'
+node $pen --check jot '# 雨衣' '口袋被挡住了，**留个开口**。' '- [ ] 明天试试'
+node $pen --check jot --file desktop/cli/example.md
+```
+
+## 记饮品
+
+```powershell
+node $pen --check drink water coffee
+```
+
+- 每个参数记一杯。水 `water`（每次按 200 ml 计）、咖啡 `coffee`、牛奶 `milk`、奶茶 `tea`。两杯咖啡用 `drink coffee coffee`。只记今天，时间由桌面端按手账时区填写。已有的饮品栏原地追加，缺的自动摆好。
+- 智能体按[白皮书](guide.md#随手记)理解口语和错别字，只向 CLI 传上面四种英文参数。「水和奶」用 `drink water milk`。不支持的项目单独告知用户，不传给 CLI。传入未知参数会使整批被拒绝。
+- 回执里的 `time` 是本次时间，`drinks` 按饮品名给出本次新增 `added` 和今日累计 `total`。`local` 表示已存本机，统计纸在同步后更新。没有明确回执时，用 `note list` 找今天的饮品栏，必要时用 `note read` 核对时间。不要重发整批，也不要用普通贴替代计数。
+
+## 写一张
+
+- `jot` 把各段参数按行拼成一张普通贴。也可选 `--text`、`--file` 或 `--stdin`，只用一种。特殊参数开头的原文可放在 `jot --` 后。文件和管道用 UTF-8，Windows PowerShell 5.1 中文多行适合逐行传参或用文件。
+- [图表怎么选](guide.md#图表怎么选)和[雨衣示例](example.md)展示了如何用分支图讲方案、用表格查尺寸。流程只接受简单节点、有向箭头和条件，不执行图中的指令。表格内的竖线写成 `\|`。表头恰好是起点、终点却想保留表格时，用三个反引号加 `table` 围住整张 Markdown 表。
+- 只在用户指定摆法时加参数。新贴和相纸可用 `--near 编号` 靠近一张纸，或 `--x 30 --y 40` 指定左上角，指定坐标允许叠放。普通贴可给 `--width 460 --height 350`，宽 220 到 760，高 180 到 940。长文在贴内滚动。改正文时会重新估算。
+- 要指定纸色时用 `--color '#f8dce1'`。可选浅黄 `#fff0ad`、粉 `#f8dce1`、绿 `#dfead6`、紫 `#e4dff3`、蓝 `#dcecf4`。纸色和贴内胶带色各自独立。贴内胶带用 `##`，CLI 不单独新建画板胶带。
+- `jot` 返回成功标记、编号、保存状态和位置提示。需要版本、坐标、尺寸、预览等完整回执时用 `note create --text '正文'`。标准输出是 JSON。失败时错误 JSON 在标准错误，退出码为 1。回执不明时先按关键词查贴，避免重复写入。
+
+## 接着写，或贴一张图
+
+```powershell
+$p = node $pen --check jot '# 今天，只改一个地方' | ConvertFrom-Json
+$r = node $pen --check note read --id $p.id | ConvertFrom-Json
+node $pen --check note append --id $p.id --version $r.note.version --text '结果从一张纸，改到了整部片子。'
+node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption '试一试，贴在旁边'
+```
+
+- 修改已有内容先用 `note read --id 编号` 读原贴，再带 `--id` 和 `--version`。有冲突先停手。`note append` 另起一行补写，`note update` 替换整篇或只调整摆放。只改今天小镇里的普通贴。保留原意、星标和清单状态。
+- `photo add --file 路径` 放独立相纸。按[白皮书](guide.md#格式速查)，默认由调用的智能体拟一句批注，用 `--caption` 随图写入。用户给了文字就照用，指定留白时省略此参数。手账熊不另调模型。支持 8 MB 以内的 PNG、JPEG、GIF、WebP。宽高可指定 80 到 2000，宽度不超过画板。
+
+## 按需查阅
+
+- `status` 核对当前账号、日期、画板宽度和纸色。单机版直接使用本机手账，其他版本要先登录。日常随手记无需预先调用。
+- `note list` 看编号、位置和摘要，可加 `--query 关键词`。读单张用 `note read --id 编号`，读当天全文和相纸信息用 `journal day`。三者均可加 `--date YYYY-MM-DD` 读历史，不切换用户画板。
+- `kb list` 看知识库标签，`kb read --id 标签编号` 看条目、汇总和出处。`stats --year 2026` 看已有的饮品和键鼠计数。分析时交代依据和范围，分清原话、事实与推测。
+
+同一 Windows 用户下能读取该桌面资料目录的程序都能调用。与手写一样，若启用了云端整理模型，相关内容可能随每日整理发给它。

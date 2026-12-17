@@ -494,7 +494,7 @@ async function reuseHistory(id, floating = false) {
   finally { reusingHistory = false; }
 }
 
-/** reuse：拖出窗口算不算「带到今天」（饮品一排不算，拖出去就回原位）。 */
+/** reuse：拖出窗口算不算「带到今天」。相纸和饮品一排只在原来那天挪动，拖出去就回原位。 */
 function beginHistoryDrag(event, id, grip, reuse = true) {
   if (event.button !== 0) return;
   const pointer = event.pointerId;
@@ -1090,9 +1090,7 @@ function createNode(item) {
     // 整条都能拖：按住任何地方拖一小段就是挪位置（拖出窗口到桌面）；没拖开的才算点。
     face.addEventListener('pointerdown', event => {
       drinkPress = { id: item.id, x: event.clientX, y: event.clientY, sx: event.screenX, sy: event.screenY, target: event.target.closest?.('.bottle, .sip') || null };
-      // 过去的日子：只能挪位置，不能喝、不能拖出副本（用户 11-25）。
-      if (town && isHistory()) beginHistoryDrag(event, item.id, face, false);
-      else beginGesture(event, item.id, 'move', face);
+      beginGesture(event, item.id, 'move', face);
     });
     face.addEventListener('click', event => onDrinkClick(item.id, event));
   } else if (item.kind === 'note') {
@@ -1106,6 +1104,8 @@ function createNode(item) {
     void mountFormalEditor(node, item, editor);
   } else {
     node.classList.add('formal-photo');
+    grip.title = '拖动相纸';
+    grip.setAttribute('aria-label', '移动相纸');
     const face = document.createElement('div');
     face.className = 'photo-card-face';
     node.append(face);
@@ -1179,12 +1179,7 @@ function createNode(item) {
     if (!isHistory() || (town && item.formal && item.kind === 'note')) select(item.id);
     event.stopPropagation();
   });
-  grip.addEventListener('pointerdown', event => {
-    // 过去某天的饮品一排：能挪位置，不能拖出副本（拖出窗口就回原位）。
-    if (isDrink(item) && isHistory()) { if (town) beginHistoryDrag(event, item.id, grip, false); return; }
-    if (town && item.formal && item.kind === 'note' && isHistory()) beginHistoryDrag(event, item.id, grip);
-    else beginGesture(event, item.id, 'move', grip);
-  });
+  grip.addEventListener('pointerdown', event => beginGesture(event, item.id, 'move', grip));
   return node;
 }
 
@@ -1293,10 +1288,17 @@ function heightProperty(item) {
   return item.kind === 'photo' ? '--photo-height' : 'height';
 }
 function beginGesture(event, id, kind, handle) {
-  if (event.button !== 0 || isHistory() || state.detached.includes(id) && !floatId) return;
+  if (event.button !== 0 || state.detached.includes(id) && !floatId) return;
+  const item = state.items.find(item => item.id === id);
+  if (!item) return;
+  if (isHistory()) {
+    if (town && item.formal && kind === 'move') {
+      beginHistoryDrag(event, id, handle, item.kind === 'note' && !isDrink(item));
+    }
+    return;
+  }
   if (pendingImages.has(id)) { announce('图片正在保存，请稍等'); return; }
   event.preventDefault(); event.stopPropagation(); select(id);
-  const item = state.items.find(item => item.id === id);
   const rect = nodes.get(id).getBoundingClientRect();
   const centerX = rect.x + rect.width / 2;
   const centerY = rect.y + (item.kind === 'photo' ? item.height : rect.height) / 2;
@@ -1510,7 +1512,8 @@ function render(next) {
     const detached = next.detached.includes(item.id) && !floatId;
     node.classList.toggle('is-detached', detached);
     node.classList.toggle('is-selected', item.id === selected && !detached);
-    if (gesture?.id !== item.id || detached) {
+    // 历史拖动期间也可能收到原图加载或同步回执，松手前别把纸拉回旧坐标。
+    if ((gesture?.id !== item.id && !node.classList.contains('is-dragging')) || detached) {
       const fit = fitOnBoard(item);
       node.style.left = `${fit.x}px`; node.style.top = `${item.y}px`; node.style.width = `${fit.width}px`;
       node.style.setProperty(heightProperty(item), `${item.height}px`);

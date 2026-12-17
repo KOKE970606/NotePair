@@ -20,6 +20,15 @@ test('未提交、非交互和显式演练没有发布通道', () => {
   assert.equal(confirmed('发布 v0.5.15', current), true);
 });
 
+test('0.6.0 介绍 CLI 玩法，文档链接固定到发行标签，单机示例使用随包运行环境', () => {
+  const text = description('v0.6.0', false);
+  for (const doc of ['guide', 'reference']) assert.ok(text.includes('/blob/v0.6.0/desktop/cli/' + doc + '.md'));
+  for (const key of ['CLI', '水和牛奶', '清单', '进展画成图', '相纸']) assert.ok(text.includes(key));
+  const readme = fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
+  assert.ok(readme.includes(String.raw`.\resources\node.exe .\resources\app\cli\doubear.cjs jot`));
+  assert.ok(!description('v0.5.16').includes('/blob/v0.6.0/'));
+});
+
 test('首页封面与发布说明各自链接到三支对应短片，说明固定到所发版本', () => {
   const readme = fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
   const text = description('v0.5.17');

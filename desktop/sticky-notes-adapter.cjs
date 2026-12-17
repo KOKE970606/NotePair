@@ -309,8 +309,9 @@ function createStickyNotesAdapter({ notes }) {
       return notes.editStars?.(id, body, 2) ?? { ok: false };
     },
     // 过去的日子挪位置：只认 x、y，存储层再查一遍是不是过去的日子。
-    moveHistory: (id, place) => {
+    moveHistory: (id, place, kind) => {
       if (!NOTE_ID.test(String(id)) || !latest.user || latest.needsLogin || latest.viewDate === latest.today) return { ok: false };
+      if (kind === 'photo') return notes.saveAssetPatch(id, place);
       return notes.placeHistory?.(id, place) ?? { ok: false };
     },
     keyYear: year => notes.keyYear?.(year) ?? null,

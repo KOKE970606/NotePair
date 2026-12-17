@@ -25,6 +25,9 @@
     "files": [
       "LICENSING.md",
       "main.cjs",
+      "cli/**",
+      "pen.cjs",
+      "pen-paper.mjs",
       "public-edition.cjs",
       "connect-preload.cjs",
       "connect.html",
