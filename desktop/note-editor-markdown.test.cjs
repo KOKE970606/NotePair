@@ -98,6 +98,36 @@ test('起点条件终点识别分支，普通表格保持表格，循环布局�
   assert.equal(pasteLines(input.replace('条件', '时间'))[0].block.kind, 'table');
 });
 
+test('流程从节点四边延伸，右下左保存为两行，重开仍有箭头和条件', async () => {
+  const { pasteLines } = await load();
+  const { addFlowNode, blockText, readBlock } = await import('./note-editor/blocks.js');
+  const block = pasteLines('```mermaid\nflowchart TD\nA[准备]\n```')[0].block;
+  assert.equal(block.cells, undefined);
+  assert.equal(addFlowNode(block, 0, 'right'), 1);
+  assert.equal(addFlowNode(block, 1, 'down'), 2);
+  assert.equal(addFlowNode(block, 2, 'left'), 3);
+  block.nodes.splice(1, 3, '验收', '调整', '复验');
+  block.edges[2].label = '改完';
+  assert.deepEqual(block.cells, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  assert.deepEqual(block.edges.map(e => [e.from, e.to]), [[0, 1], [1, 2], [2, 3]]);
+  const saved = blockText(block);
+  assert.deepEqual(readBlock(saved.split('\n'), 0).block, block);
+  assert.deepEqual(pasteLines(saved)[0].block, block);
+  assert.equal(addFlowNode(block, 0, 'up'), 4);
+  assert.deepEqual(block.cells, [[0, 1], [1, 1], [1, 2], [0, 2], [0, 0]]);
+  assert.equal(addFlowNode(block, 0, 'right'), 5);
+  assert.deepEqual(block.cells, [[0, 1], [2, 1], [2, 2], [0, 2], [0, 0], [1, 1]]);
+});
+
+test('未指定方向的自动流程仍只保存 TD/LR，不写坐标', async () => {
+  const { pasteLines } = await load();
+  const { addFlowNode, blockText } = await import('./note-editor/blocks.js');
+  const block = pasteLines('```mermaid\nflowchart LR\nA[准备] --> B[试用]\n```')[0].block;
+  addFlowNode(block, 1);
+  assert.equal(block.cells, undefined);
+  assert.doesNotMatch(blockText(block), /doubear-grid/);
+});
+
 test('Mermaid 常用箭头、方向、串联与条件可导入，未支持的指令保留为文字', async () => {
   const { pasteLines } = await load();
   const text = '```mermaid\nflowchart LR\nA[准备] --> B{确认} -->|是| C(提交)\nB -- 否 --> D[修改]\n```';

@@ -85,6 +85,7 @@ body[data-looseleaf] .paper-field:focus { outline: none; }
 }
 .paper-flow[data-direction="LR"] { flex-direction: row; gap: 64px; }
 .paper-flow[data-direction="LR"] .paper-level { flex-direction: column; }
+.paper-flow[data-layout="grid"] { display: grid; grid-auto-columns: 108px; gap: 42px; }
 .paper-flow.has-loop { padding: 38px; }
 .paper-edges {
   position: absolute; inset: 0;
@@ -112,14 +113,19 @@ body[data-looseleaf] .paper-field:focus { outline: none; }
 .paper-node:focus-within { box-shadow: 0 0 0 2px #895e3ca8, 1px 3px 0 #67422629; }
 .paper-branch {
   position: absolute;
-  right: -11px; top: calc(50% - 10px);
+  z-index: 1;
   width: 20px; height: 20px;
   border: 1px solid #876e54; border-radius: 52% 46% 50% 48%;
   background: #fff9e8; color: #82583a;
   cursor: pointer; padding: 0; font: 17px/17px sans-serif;
   visibility: hidden;
 }
-.draft[contenteditable="true"] .paper-node:is(:hover, :focus-within) .paper-branch { visibility: visible; }
+.paper-branch[data-side="up"] { left: calc(50% - 10px); top: -10px; }
+.paper-branch[data-side="right"] { right: -10px; top: calc(50% - 10px); }
+.paper-branch[data-side="down"] { left: calc(50% - 10px); bottom: -10px; }
+.paper-branch[data-side="left"] { left: -10px; top: calc(50% - 10px); }
+.draft[contenteditable="true"] .paper-node:focus-within .paper-branch,
+.draft[contenteditable="true"] .paper-flow:not(:focus-within) .paper-node:hover .paper-branch { visibility: visible; }
 .paper-condition {
   position: absolute;
   transform: translate(-50%, -50%);

@@ -1,5 +1,5 @@
 // 纸上表格与流程。表格、节点都用原生文本框，正文的回车、缩进和选区不接管格内输入。
-import { blockText, canGrow, flowFromRows, flowLevels, readTable, sheetRows } from './blocks.js';
+import { addFlowNode, blockText, canGrow, flowFromRows, flowLevels, readTable, sheetRows } from './blocks.js';
 
 const models = new WeakMap();
 export function blockSource(p, copy = false) {
@@ -39,14 +39,41 @@ function connect(canvas, block, boxes, labels) {
   function draw() {
     if (!canvas.isConnected) return;
     const coords = boxes.map(b => {
-      const x = b.offsetLeft + b.parentElement.offsetLeft;
-      const y = b.offsetTop + b.parentElement.offsetTop;
+      const x = b.offsetLeft + (block.cells ? 0 : b.parentElement.offsetLeft);
+      const y = b.offsetTop + (block.cells ? 0 : b.parentElement.offsetTop);
       return { x, y, w: b.offsetWidth, h: b.offsetHeight };
     });
     block.edges.forEach(({ from, to }, i) => {
       const a = coords[from], b = coords[to];
       let x, y, line;
-      if (horizontal) {
+      if (block.cells) {
+        const [ax, ay] = block.cells[from], [bx, by] = block.cells[to];
+        if (from === to) {
+          const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = a.x + a.w / 2, y2 = a.y - 4;
+          x = x1 + 19; y = y2 - 12;
+          line = ['M', x1, y1, 'H', x, 'V', y, 'H', x2, 'V', y2, 'm -4 -5 l 4 5 4 -5'].join(' ');
+        } else {
+          // 同行/同列的线连对应两侧。原有跨行分支继续用原来的主轴。
+          const alongX = ax !== bx && (ay === by || horizontal);
+          const dx = alongX ? Math.sign(bx - ax) : 0, dy = alongX ? 0 : Math.sign(by - ay);
+          const x1 = a.x + a.w * (1 + dx) / 2 + 2 * dx, y1 = a.y + a.h * (1 + dy) / 2 + 2 * dy;
+          const x2 = b.x + b.w * (1 - dx) / 2 - 5 * dx, y2 = b.y + b.h * (1 - dy) / 2 - 5 * dy;
+          x = (x1 + x2) / 2; y = (y1 + y2) / 2;
+          const between = (v, a, b) => v > Math.min(a, b) && v < Math.max(a, b);
+          const blocked = alongX
+            ? ay === by && block.cells.some(([cx, cy]) => cy === ay && between(cx, ax, bx))
+            : ax === bx && block.cells.some(([cx, cy]) => cx === ax && between(cy, ay, by));
+          if (blocked && alongX) {
+            y = Math.min(...coords.filter((_, j) => block.cells[j][1] === ay).map(c => c.y)) - 9;
+            line = ['M', x1, y1, 'h', dx * 9, 'V', y, 'H', x2 - dx * 9, 'V', y2, 'H', x2].join(' ');
+          } else if (blocked) {
+            x = Math.min(a.x, b.x) - 12;
+            line = ['M', x1, y1, 'v', dy * 9, 'H', x, 'V', y2 - dy * 9, 'H', x2, 'V', y2].join(' ');
+          } else line = (alongX ? ['M', x1, y1, 'C', x, y1, x, y2, x2, y2] : ['M', x1, y1, 'C', x1, y, x2, y, x2, y2]).join(' ');
+          line += ' m ' + (-5 * dx + 4 * dy) + ' ' + (-5 * dy - 4 * dx) + ' l ' + (5 * dx - 4 * dy) + ' ' +
+            (5 * dy + 4 * dx) + ' ' + (-5 * dx - 4 * dy) + ' ' + (-5 * dy + 4 * dx);
+        }
+      } else if (horizontal) {
         const x1 = a.x + a.w + 2, y1 = a.y + a.h / 2, x2 = b.x - 5, y2 = b.y + b.h / 2;
         x = (x1 + x2) / 2; y = (y1 + y2) / 2;
         if (x2 <= x1) {
@@ -185,19 +212,23 @@ export function mountBlock(p, block, host) {
     const levels = flowLevels(block);
     const canvas = make('span', 'paper-flow', viewport);
     canvas.dataset.direction = direction;
-    if (edges.some(e => levels[e.to] <= levels[e.from])) canvas.classList.add('has-loop');
-    const bands = Array.from({ length: Math.max(...levels) + 1 }, () => make('span', 'paper-level', canvas));
-    const add = from => {
-      if (allowed()) change(() => {
-        const id = nodes.push('') - 1;
-        edges.push({ from, to: id, label: '' });
-        return id;
-      });
+    const { cells } = block;
+    if (cells) canvas.dataset.layout = 'grid';
+    if (edges.some(e => cells ? e.to === e.from : levels[e.to] <= levels[e.from])) canvas.classList.add('has-loop');
+    const bands = cells ? [] : Array.from({ length: Math.max(...levels) + 1 }, () => make('span', 'paper-level', canvas));
+    const add = (from, side) => {
+      if (allowed()) change(() => addFlowNode(block, from, side));
     };
     const remove = id => {
       if (nodes.length === 1) return leave(true);
       change(() => {
         nodes.splice(id, 1);
+        if (cells) {
+          cells.splice(id, 1);
+          // 删行/列最后一个节点后，不留空白格拦路。
+          const axes = [0, 1].map(axis => [...new Set(cells.map(c => c[axis]))].sort((a, b) => a - b));
+          block.cells = cells.map(([x, y]) => [axes[0].indexOf(x), axes[1].indexOf(y)]);
+        }
         block.edges = edges.filter(e => e.from !== id && e.to !== id).map(e => ({
           ...e, from: e.from > id ? e.from - 1 : e.from, to: e.to > id ? e.to - 1 : e.to,
         }));
@@ -206,23 +237,33 @@ export function mountBlock(p, block, host) {
     };
     const boxes = nodes.map((value, id) => {
       const prev = edges.find(e => e.to === id)?.from;
-      const box = make('span', 'paper-node', bands[levels[id]]);
-      box.dataset.tint = String((levels[id] + box.parentElement.children.length - 1) % 4);
+      const box = make('span', 'paper-node', cells ? canvas : bands[levels[id]]);
+      if (cells) {
+        const [x, y] = cells[id];
+        box.style.gridColumn = x + 1;
+        box.style.gridRow = y + 1;
+        box.dataset.tint = String((x + y) % 4);
+      } else box.dataset.tint = String((levels[id] + box.parentElement.children.length - 1) % 4);
       const el = field(box, value, '流程节点' + (id + 1), v => { nodes[id] = v; });
       fields.push(el);
       el.placeholder = id ? '下一步' : '从这里开始';
       el.title = 'Tab 延伸，回车分支，Shift+Tab 回到上级';
-      const button = make('button', 'paper-branch', box);
-      button.type = 'button';
-      button.tabIndex = -1;
-      button.title = '接下一步';
-      button.textContent = '+';
-      button.addEventListener('click', () => add(id));
+      for (const [side, name] of Object.entries({ up: '上', right: '右', down: '下', left: '左' })) {
+        const button = make('button', 'paper-branch', box);
+        button.type = 'button';
+        button.tabIndex = -1;
+        button.dataset.side = side;
+        button.title = '向' + name + '接下一步';
+        button.setAttribute('aria-label', button.title);
+        button.textContent = '+';
+        button.addEventListener('click', () => add(id, side));
+      }
       box.addEventListener('contextmenu', e => host.menu(e, [
         ['接下一步', () => add(id)],
         ['添加分支', () => add(prev ?? id)],
-        [direction === 'TD' ? '横向排列' : '纵向排列', () => change(() => {
-          block.direction = direction === 'TD' ? 'LR' : 'TD';
+        [cells ? '恢复自动排列' : direction === 'TD' ? '横向排列' : '纵向排列', () => change(() => {
+          if (cells) delete block.cells;
+          else block.direction = direction === 'TD' ? 'LR' : 'TD';
           return id;
         })],
         nodes.length > 1 && ['移除节点', () => remove(id)],

@@ -84,6 +84,14 @@ function measure(line, block) {
     };
   }
   if (block?.kind === 'flow') {
+    if (block.cells) {
+      const rows = Array.from({ length: Math.max(...block.cells.map(c => c[1])) + 1 }, () => 0);
+      block.cells.forEach(([, y], i) => { rows[y] = Math.max(rows[y], 18 + 24 * wrap(block.nodes[i], 5)); });
+      return {
+        width: 56 + 150 * (Math.max(...block.cells.map(c => c[0])) + 1),
+        height: () => 44 + rows.reduce((sum, h) => sum + h + 42, -42),
+      };
+    }
     const levels = flowLevels(block);
     const groups = [];
     block.nodes.forEach((name, i) => (groups[levels[i]] ??= []).push(18 + 24 * wrap(name, 5)));

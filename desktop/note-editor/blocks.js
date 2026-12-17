@@ -103,10 +103,16 @@ function decode(text) {
 export function readFlow(lines) {
   const heading = lines[0]?.trim().match(/^(?:flowchart|graph)\s+(TD|TB|LR)\s*;?$/i);
   if (!heading) return null;
-  const nodes = [], edges = [], ids = new Map();
+  const nodes = [], edges = [], ids = new Map(), savedCells = new Map();
   const direction = heading[1].toUpperCase() === 'LR' ? 'LR' : 'TD';
   for (const line of lines.slice(1)) {
     let rest = line.trim().replace(/;$/, '');
+    const cell = rest.match(/^%% doubear-grid (N\d{1,3}) (\d{1,3}) (\d{1,3})$/);
+    if (cell) {
+      if (savedCells.has(cell[1]) || savedCells.size >= MAX_NODES) return null;
+      savedCells.set(cell[1], [+cell[2], +cell[3]]);
+      continue;
+    }
     let previous = null, label = '';
     while (rest) {
       const m = rest.match(/^([\p{L}\p{N}_-]+?)(?=\s|[({[]|-->|$)/u);
@@ -135,7 +141,14 @@ export function readFlow(lines) {
       previous = current;
     }
   }
-  return nodes.length ? { kind: 'flow', nodes, edges, direction } : null;
+  if (!nodes.length) return null;
+  const block = { kind: 'flow', nodes, edges, direction };
+  if (savedCells.size) {
+    const cells = [...ids.keys()].map(id => savedCells.get(id));
+    if (cells.length !== savedCells.size || cells.some(c => !c || c.some(n => n >= MAX_NODES)) || new Set(cells.map(String)).size !== cells.length) return null;
+    block.cells = cells;
+  }
+  return block;
 }
 
 export function blockText(block, clipboard = false) {
@@ -145,7 +158,8 @@ export function blockText(block, clipboard = false) {
   }
   const nodes = block.nodes.map((name, i) => 'N' + i + '["' + encode(name) + '"]');
   const edges = block.edges.map(e => 'N' + e.from + ' -->' + (e.label ? '|' + encode(e.label) + '|' : '') + ' N' + e.to);
-  return [fence + 'mermaid', 'flowchart ' + block.direction, ...nodes, ...edges, fence].join('\n');
+  const cells = (block.cells || []).map(([x, y], i) => '%% doubear-grid N' + i + ' ' + x + ' ' + y);
+  return [fence + 'mermaid', 'flowchart ' + block.direction, ...nodes, ...edges, ...cells, fence].join('\n');
 }
 
 export function readBlock(lines, at) {
@@ -182,6 +196,43 @@ export function flowLevels({ nodes, edges }) {
     }
   }
   return levels;
+}
+
+// 第一次点方向时，将原有自动分层转成格位。平时不写格位，旧的 TD/LR 图保持原样。
+export function flowCells(block) {
+  if (block.cells) return block.cells;
+  const used = new Map();
+  return flowLevels(block).map(level => {
+    const along = used.get(level) || 0;
+    used.set(level, along + 1);
+    return block.direction === 'LR' ? [level, along] : [along, level];
+  });
+}
+
+export const flowSteps = { up: [0, -1], right: [1, 0], down: [0, 1], left: [-1, 0] };
+
+export function addFlowNode(block, from, side) {
+  if (side || block.cells) {
+    const [dx, dy] = flowSteps[side || (block.direction === 'LR' ? 'right' : 'down')];
+    const cells = flowCells(block).map(c => c.slice());
+    const [x, y] = cells[from];
+    const next = [x + dx, y + dy];
+    if (cells.some(([cx, cy]) => cx === next[0] && cy === next[1])) {
+      // 目标被占时腾出整列/行，不重叠，也不挪开锚点。
+      const axis = dx ? 0 : 1;
+      const step = dx || dy;
+      for (const c of cells) if ((c[axis] - next[axis]) * step >= 0) c[axis] += step;
+    }
+    cells.push(next);
+    for (let axis = 0; axis < 2; axis++) {
+      const min = Math.min(...cells.map(c => c[axis]));
+      for (const c of cells) c[axis] -= min;
+    }
+    block.cells = cells;
+  }
+  const id = block.nodes.push('') - 1;
+  block.edges.push({ from, to: id, label: '' });
+  return id;
 }
 
 export function canGrow(block, height, width) {
