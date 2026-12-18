@@ -1,8 +1,42 @@
-[![手账熊 DouBear · 你随手记，我慢慢理。](docs/showcase/doubear.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4)
+[![手账熊 DouBear · 你随手记，我慢慢理。](docs/showcase/doubear.jpg)](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-01-Day-Share.mp4)
 
-**一只住在 Windows 桌面上的小熊。** 从它的口袋抽张纸，写半句话，贴一张照片。剩下的，晚点再理。
+# 以手账为入口的 AI 个人知识管理工具
 
-**[下载单机版](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Solo-win-x64.exe)**　·　[用 AI 记一笔](#和-ai-对话也是在写手账)　·　[随手写一张](#从小熊口袋里抽一张便利贴)　·　[看三支短片](#手账熊的三支短片)　·　[自己搭主机](#自己搭主机)　·　[全部下载](https://github.com/BearDouDou/doubear/releases/latest)
+用 **AI手账熊** 写日记，从桌宠小熊的口袋抽张便利贴就行。写两句话，贴一张照片，选中想留下的那几行，让 AI 整理进个人知识库。以后读到一条结论，还能翻回写下它的那一天。
+
+**DouBear AI** is a Windows journal for personal knowledge management. Keep a diary with sticky notes and photos. AI organizes the passages you choose by topic and links each one back to your original notes.
+
+**[下载 Windows 单机版](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-Solo-win-x64.exe)**　·　[看知识库](#从手账到个人知识库)　·　[看短片](#手账熊的三支短片)
+
+装好就能写，断网也能记。AI 整理按需开启。[安装说明](#在自己的电脑上用) · [自己搭主机](#自己搭主机) · [全部下载](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest)
+
+## 从小熊口袋里抽一张便利贴
+
+**早上，给桌面留一张便签。** 单击小熊，写下「周六，去海边！」。坐早班车、拍灯塔、给外婆寄明信片，做完一件勾一件。回家再抽一张，记下路上的意外收获。
+
+> 为了拍灯塔走了三公里，结果相册里全是猫。
+
+![海边桌面上的 AI 桌宠、出游清单和橘猫日记，左侧收纳盒里放着照片和常用工具](docs/showcase/seaside-desktop.jpg)
+
+灯塔和橘猫的照片拖进桌面收纳盒。喝了水，点一下水瓶，也算记了一笔。
+
+**晚上，把今天收进手账。** 点便签上的熊头，纸就回到今天那一页。双击小熊打开手账小镇，把灯塔和橘猫的照片贴在旁边。车票、冰淇淋和明信片花了多少钱，用一张表就记清了。
+
+![6 月 20 日的图文手账，左边是桌面收回的两张便签，中间是选片流程和照片，右边是花销与半日小结](docs/showcase/seaside-journal.jpg)
+
+想再看看那只猫，去照片墙翻相纸。忘了明信片寄没寄，从月历翻回那天，把清单拖到今天接着用。
+
+## 从手账到个人知识库
+
+**下次去老码头，早班车坐哪边能看到海？**
+
+答案就在上次的紫色便签里。选中想留的内容，点「请熊搬进知识库」。配好 AI 后，小熊会在第二天按主题整理。想马上看结果，也可以打开知识库，点「现在就理」。
+
+![知识库的老码头一页，汇总了早班车座位、半日花销和照片用途，下方列出三条原始笔记](docs/showcase/seaside-knowledge.jpg)
+
+翻到「老码头」，第一条就写着 **早班车坐左边**。想核对那 42 元花在哪儿？鼠标移到「半日游花了多少？」上，点「回到原文」，就能看到当时的账单。
+
+*以上三张界面图使用同一组示例笔记，知识库汇总为演示内容。*
 
 ## 和 AI 对话，也是在写手账
 
@@ -14,40 +48,18 @@
 
 > 翻翻我的手账，当初为什么没把书桌放在窗边？现在有了遮光帘，那个方案还能用吗？
 
-**你随手写的日记，和不同 AI 帮你留下的内容，慢慢就成了一份能随时提问的个人资料库。** 从 0.6.0 起，能在本机运行命令的 AI 可以通过手账熊 CLI 写下想法，也能按你的要求翻日记、查知识库和统计，找出当时的原话和日期，陪你重新想一遍。
+**日记和不同 AI 帮你留下的笔记，慢慢组成一份能随时提问的个人资料库。** 支持在本机运行命令的 AI 可以通过手账熊 CLI 查日记、翻知识库、找出原话和日期，再把新想法写成一张新贴。
 
-**还可以这样用**
+- **接着做。**「把前几天答应了别人、还没做完的事列成清单。」把贴拖到桌面，做完一件勾一件。
+- **接着想。**「把海报和参考图贴在一起。一张我喜欢配色，一张我喜欢留白。」下次做封面，图和理由都在。
 
-- **早上，把待办钉在桌面上。**「看看前几天的记录，把答应了别人、还没办完的事列成清单。」你划掉两项，调一下顺序，把贴拖到桌面，做完一件勾一件。
-- **找灵感时，留住喜欢的那一点。**「把刚生成的海报和刚才找到的参考图贴在一起。第一张我喜欢配色，第二张我喜欢留白。」两张图各带一句批注，下次做封面还能接着聊。
-- **聊完方案，留下转折。**「把这次读书会的安排写成一张贴。下雨就改室内，那两个备选地点也画进流程图里。」
-- **晚上，换个角度看今天。**「翻翻今天的日记，我在哪几件事上改了主意？把当时的原话放在旁边。」让 AI 把发现写成一张新贴，也可以让会画图的 AI 画出想法变化的过程，贴回今天。
-
-**排版也可以交给它们。** AI 照着[手账熊白皮书](desktop/cli/guide.md)挑出值得画重点的那句话。信息用要点，行动用勾选，顺序用序号，逻辑用流程图，数据用表格。小熊选纸色、算宽高、找空位，写好的贴你还能接着改。[让 AI 连上手账熊](#让-ai-连上手账熊)
-
-## 从小熊口袋里抽一张便利贴
-
-**在桌面上，想起什么就写什么。** 单击小熊，抽张纸，写下「周六，去海边！」。要做的事列成清单，做完一件勾一件。路上遇到一只橘猫，也值得单独写一张。
-
-![海边壁纸上，小熊守着周六的待办、碎碎念和饮水记录，左边的收纳盒放着照片和常用工具](docs/showcase/seaside-desktop.jpg)
-
-把照片、文件和常用工具拖进桌面收纳盒，随手就能找到。喝了水，点一下水瓶。写完了，点贴上的小熊头，这张纸就回到今天的手账。
-
-**双击小熊，看看今天留下了什么。** 随手拍的照片、刚存的参考图，复制后直接粘贴进手账小镇。挪一挪相纸，写句批注，和当天的便利贴摆在一起。
-
-![同一天的手账小镇里，灯塔和橘猫的相纸旁摆着待办清单、选片流程图、花销表格、碎碎念、小结和饮品记录](docs/showcase/seaside-journal.jpg)
-
-灯塔印成明信片寄给外婆，橘猫留在自己的手账里。选片的思路画成流程图，车票和冰淇淋的钱放进表格。至于今天最喜欢的那十分钟，画条波浪线就够了。
-
-- **照片墙**　想找那只猫，翻翻收进手账的相纸，照片和当时的批注都在。
-- **月历**　明信片还没寄？翻回那天，把清单拖出来接着做，原件留在那一天。
-- **知识库**　选中想留的话，点「请熊搬进知识库」。配好整理模型后，可以等小熊跨日整理，也可以点「整理到现在」。
+AI 可以照着[手账熊白皮书](desktop/cli/guide.md)排版。重点画线，选择画成流程图，花销放进表格。[让 AI 连上手账熊](#让-ai-连上手账熊)
 
 ## 手账熊的三支短片
 
-| [一个独立开发者的一天](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4) | [把手账熊带回家](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-02-Home-Share.mp4) | [做一只只属于你的熊](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
+| [一个独立开发者的一天](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-01-Day-Share.mp4) | [把手账熊带回家](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-02-Home-Share.mp4) | [做一只只属于你的熊](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
 | :---: | :---: | :---: |
-| [![从画稿里捧起一只玻璃收纳盒](docs/showcase/day.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4) | [![柒豆熊从寄到家的纸箱里探出头](docs/showcase/home.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-02-Home-Share.mp4) | [![个人改编示意，蓝发女孩抱着一条大肥鱼](docs/showcase/yours.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
+| [![从画稿里捧起一只玻璃收纳盒](docs/showcase/day.jpg)](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-01-Day-Share.mp4) | [![柒豆熊从寄到家的纸箱里探出头](docs/showcase/home.jpg)](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-02-Home-Share.mp4) | [![个人改编示意，蓝发女孩抱着一条大肥鱼](docs/showcase/yours.jpg)](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
 | 01 · 2:29 | 02 · 1:24 | 03 · 2:00 |
 
 点封面下载 MP4。第一支看创作，第二支跟着装，第三支动手改。
@@ -56,9 +68,9 @@
 
 ## 在自己的电脑上用
 
-**Windows x64**　[单机版安装包](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Solo-win-x64.exe)　·　[SHA-256 校验值](https://github.com/BearDouDou/doubear/releases/latest/download/SHA256SUMS.txt)
+**Windows x64**　[单机版安装包](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-Solo-win-x64.exe)　·　[SHA-256 校验值](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/SHA256SUMS.txt)
 
-安装后打开「手账熊 · 单机版」，就能开始记。无需注册、另装 Node.js 或部署主机。断网也能写，手账、照片、备份和设置保存在这台电脑的 `%LOCALAPPDATA%\DouBearSolo`。
+安装后打开「手账熊 · 单机版」，就能开始记。无需注册、另装 Node.js 或部署主机。断网也能写。手账、照片、备份和设置等个人数据保存在这台电脑的 `%LOCALAPPDATA%\DouBearSolo`。
 
 想让熊帮你整理，就点小镇右上角的 **「配置 AI」**。选择兼容接口，填入地址、密钥和模型名称，保存一次，每日整理和知识库共用。以后点 **「我的 AI」** 修改或关闭。也可以先选「模拟」体验原稿摘句。
 
@@ -84,9 +96,9 @@
 
 想从多台电脑打开同一份手账时，选择自部署版。主机和桌面端也可以放在同一台电脑上。
 
-1. 下载 [主机 ZIP](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Host-win-x64.zip)，完整解压，双击 `Start.bat`，让窗口保持打开。
+1. 下载 [主机 ZIP](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-Host-win-x64.zip)，完整解压，双击 `Start.bat`，让窗口保持打开。
 2. 在主机上打开 [管理页](http://127.0.0.1:16831/admin)，设置管理密码。由主机管理员在「模型」里配置整理服务。
-3. 安装 [自部署客户端](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Client-win-x64.exe)，打开后填自己的主机地址。同机用默认值，首次点「注册」创建手账账号。
+3. 安装 [自部署客户端](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-Client-win-x64.exe)，打开后填自己的主机地址。同机用默认值，首次点「注册」创建手账账号。
 
 跨电脑使用时，在可信局域网里改用 `Start-LAN.bat`。管理页仍只允许主机本机访问。HTTP 未加密，主机开放注册，请勿直接暴露到公网。[查看部署说明](scripts/public-host/使用说明.md)
 
@@ -96,7 +108,7 @@
 
 你可以保留自己的长期分支。换一枚图标，把常用的小习惯放进抽屉，或者带着自己的想法来聊聊。
 
-[从源码运行和打包](docs/开发与打包.md)　·　[贡献说明](CONTRIBUTING.md)　·　[反馈问题](https://github.com/BearDouDou/doubear/issues)　·　[作者 @BearDouDou](https://github.com/BearDouDou)
+[从源码运行和打包](docs/开发与打包.md)　·　[贡献说明](CONTRIBUTING.md)　·　[反馈问题](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/issues)　·　[作者 @BearDouDou](https://github.com/BearDouDou)
 
 **手账熊 DouBear · 柒豆熊**　代码采用 [Apache-2.0](LICENSE)，保留适用的 [来源声明](NOTICE)。柒豆熊、品牌标识和原创美术[仅授权非商业使用](ARTWORK.md)，商用须另获书面许可。[第三方声明](THIRD_PARTY_NOTICES.md)
 
