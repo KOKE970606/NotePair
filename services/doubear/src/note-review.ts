@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Summary, Summarizer } from './model.ts';
-import { NoteStore, drinkLine, isDrinkColor, noteView, parseNoteBody } from './notes.ts';
+import { NoteStore, drinkLine, isDrinkColor, isSketchColor, noteView, parseNoteBody } from './notes.ts';
 import { RETRY_MAX, retryNextAt } from './retry.ts';
 
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
@@ -68,6 +68,8 @@ export class NoteReview {
         if (line) notes.push({ noteId: row.note_id, revision: row.content_rev, text: line });
         continue;
       }
+      // 草图纸第一版暂不进每日整理。
+      if (isSketchColor(row.color)) continue;
       const text = noteView(row).plainText.trim();
       const automatic = row.note_id === planId(date) &&
         (row.content_rev === 1 && UNTOUCHED_STARTERS.includes(text) || row.content_rev === 2 && row.body === filledBody);
@@ -136,7 +138,7 @@ export class NoteReview {
       const date = daysBefore(today, days);
       const rows = this.notes.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
       for (const row of rows) {
-        if (row.note_id === planId(date) || isDrinkColor(row.color)) continue;
+        if (row.note_id === planId(date) || isDrinkColor(row.color) || isSketchColor(row.color)) continue;
         const line = noteView(row).plainText.split('\n').map(text => text.replace(/\s+/g, ' ').trim()).find(text => text.length >= 4 && text.length <= 40);
         if (line) return `${label}，你写过：「${line}」`;
       }

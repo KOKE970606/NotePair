@@ -3,6 +3,8 @@
   --space: clamp(27px, 4.1vw, 72px);
   --grain: url("../assets/looseleaf/paper-grain.svg"); --fiber: url("../assets/looseleaf/note-fiber.svg");
   --wax: url("../assets/looseleaf/crayon-fill.svg"); --paper: var(--grain), var(--ll-album-dots), var(--ll-album);
+  --cur-pinch-open: url("./assets/cursor-pinch-open.png") 4 11, grab;
+  --cur-pinch-closed: url("./assets/cursor-pinch-closed.png") 6 13, grabbing;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -15,8 +17,8 @@ button:hover:not(:disabled) { color: var(--accent); }
 img { -webkit-user-drag: none; }
 .icon { width: 22px; height: 22px; flex: none; pointer-events: none; }
 #wall { height: 100vh; display: grid; grid-template-rows: auto 1fr auto; background: var(--paper); border-radius: 16px; overflow: hidden; }
-.wall-bar { display: flex; align-items: center; gap: clamp(14px, 2vw, 42px); padding: 12px var(--space) 0; min-width: 0; cursor: grab; touch-action: none; }
-.wall-bar.moving { cursor: grabbing; }
+.wall-bar { display: flex; align-items: center; gap: clamp(14px, 2vw, 42px); padding: 12px var(--space) 0; min-width: 0; cursor: var(--cur-pinch-open, grab); touch-action: none; }
+.wall-bar.moving { cursor: var(--cur-pinch-closed, grabbing); }
 h1 { display: flex; flex: none; align-items: center; font: clamp(20px,2vw,30px)/1.28 var(--head); gap: 9px; letter-spacing: .045em; position: relative; z-index: 1; margin: 0; }
 h1::after { content: ""; position: absolute; right: -4px; bottom: 1px; height: .54em; z-index: -1; transform: rotate(-3deg); background: #f3ce6c9c; width: 3.45em; mask: var(--wax) center/100% 100%; }
 .camera { width: 1.63em; }
@@ -51,7 +53,7 @@ h1::after { content: ""; position: absolute; right: -4px; bottom: 1px; height: .
 .rule .ll-imprint img { position: absolute; width: .32em; left: calc(50% - .16em); bottom: .02em; }
 section:nth-child(even) .ll-imprint { transform: rotate(2.8deg); }
 .masonry { position: relative; margin-bottom: 34px; }
-.card { position: absolute; display: block; padding: 9px 10px 10px; text-align: left; border-radius: 6px; cursor: grab; filter: drop-shadow(1px 3px 4px #55331e2c); touch-action: none; }
+.card { position: absolute; display: block; padding: 9px 10px 10px; text-align: left; border-radius: 6px; cursor: var(--cur-pinch-open, grab); filter: drop-shadow(1px 3px 4px #55331e2c); touch-action: none; }
 .card:hover { color: inherit !important; filter: drop-shadow(2px 4px 5px #55331e44); z-index: 2; }
 .card[aria-pressed=true] { outline: 2px dashed #9f6944; outline-offset: 5px; }
 .card[aria-pressed=true]::after { content: "✓"; display: grid; place-items: center; position: absolute; top: -9px; right: -9px; z-index: 4; width: 24px; height: 24px; color: #543922; border-radius: 55% 42% 54% 48%; transform: rotate(-6deg); background: #ffda74; font: bold 16px/1 sans-serif; }

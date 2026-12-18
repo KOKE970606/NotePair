@@ -4,7 +4,7 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSING.md",
   "description": "手账熊桌面程序：先起桌宠，双击打开工作区窗口",
-  "forceUpdateBelow": "0.5.12",
+  "forceUpdateBelow": "0.6.4",
   "main": "main.cjs",
   "author": "DouBear",
   "scripts": {
@@ -28,6 +28,7 @@
       "cli/**",
       "pen.cjs",
       "pen-paper.mjs",
+      "pen-sketch.cjs",
       "public-edition.cjs",
       "connect-preload.cjs",
       "connect.html",
@@ -61,7 +62,10 @@
       "town-kit.js",
       "town-sheets.js",
       "town-float.js",
+      "town-sketch.css",
+      "town-sketch.js",
       "town-boot.js",
+      "vendor/**",
       "note-body.js",
       "note-editor.js",
       "note-editor/**",
@@ -126,7 +130,9 @@
           "LXGWMarkerGothic-Regular.ttf",
           "OFL-LXGW-Marker-Gothic.txt",
           "Yozai-Regular.ttf",
-          "OFL-Yozai.txt"
+          "OFL-Yozai.txt",
+          "Excalifont-Regular.woff2",
+          "Xiaolai-Regular.woff2"
         ]
       },
       {

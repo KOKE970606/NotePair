@@ -17,6 +17,9 @@ const MILK_COLOR = '#f4efe4';
 const TEA_COLOR = '#ecd9bd';
 const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR];
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
+const SKETCH_COLOR = '#ffffff';
+const SKETCH_SIZE = { width: 640, height: 420 };
+const isSketch = item => !!item && item.color === SKETCH_COLOR;
 /** 星的编号。 */
 const STAR_KEY = /^[a-z0-9]{4,16}$/;
 // 喝水：一瓶 200ml，一排 10 瓶是一天的 2L；超过 2.5L（第 13 瓶起）新长的瓶子小一点、淡一点。
@@ -546,6 +549,7 @@ function tearAway(id) {
   const node = nodes.get(id);
   const item = state?.items.find(row => row.id === id);
   if (!node || !item || torn.has(id) || !state?.editable) return;
+  sketchEditors.get(id)?.flush?.();
   api.feel?.().then(next => { if (next?.tear) tearFeel = next.tear; }, () => {});
   if (selected === id) select(null);
   const w = node.offsetWidth, h = node.offsetHeight;
@@ -643,6 +647,7 @@ function select(id) {
   for (const [key, node] of nodes) node.classList.toggle('is-selected', key === id);
 }
 function focusEditor(id) {
+  if (nodes.get(id)?.classList.contains('is-sketch')) { select(id); return; }
   pendingFocus = id;
   const editor = nodes.get(id)?.querySelector('.editor');
   if (!editor || editor.contentEditable !== 'true') return;
@@ -799,6 +804,11 @@ function menuEntries(item) {
     if (!floatId && !isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
     return entries;
   }
+  if (isSketch(item)) {
+    if (!floatId && !isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
+    else if (!floatId && isHistory() && state?.accountEditable) entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
+    return entries;
+  }
   const tape = isTape(item);
   if (isHistory()) {
     if (item.kind === 'note' && !tape) {
@@ -856,8 +866,8 @@ function toolsFor(item) {
   const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
   const fill = () => {
     menu.replaceChildren();
-    // 胶带只能换胶带色，便利贴只能换纸色；看过去的一天不能改。
-    if (item.kind === 'note' && !isHistory() && !isDrink(item)) {
+    // 胶带只能换胶带色，便利贴只能换纸色；草图纸与过去的一天不放纸色盘。
+    if (item.kind === 'note' && !isHistory() && !isDrink(item) && !isSketch(item)) {
       const row = document.createElement('div'); row.className = 'swatches';
       const tape = isTape(item);
       for (const [index, color] of (tape ? TAPE_COLORS : COLORS).entries()) {
@@ -878,7 +888,15 @@ function toolsFor(item) {
   };
   fill();
   const node = () => tools.closest('.note');
-  if (menu.childElementCount) {
+  const onlyEntry = menu.childElementCount === 1 ? menu.firstElementChild : null;
+  if (onlyEntry && onlyEntry.classList.contains('menu-item')) {
+    // 全局规则：「⋯」下面只剩 1 项就直接亮出来，不再收进更多菜单。
+    menu.replaceChildren();
+    onlyEntry.className = `ink-button direct-tool ${onlyEntry.classList.contains('tear') ? 'tear' : ''}`.trim();
+    onlyEntry.removeAttribute('role');
+    onlyEntry.querySelector('span')?.remove();
+    tools.append(onlyEntry);
+  } else if (menu.childElementCount) {
     const more = iconButton('more', '更多', () => {
       fill();
       const open = !node()?.classList.contains('menu-open');
@@ -1093,6 +1111,10 @@ function createNode(item) {
       beginGesture(event, item.id, 'move', face);
     });
     face.addEventListener('click', event => onDrinkClick(item.id, event));
+  } else if (isSketch(item)) {
+    node.classList.add('is-sketch');
+    grip.setAttribute('aria-label', '移动草图纸');
+    mountSketchEditor(node, item);
   } else if (item.kind === 'note') {
     // 正式贴：正文按旧 write.js 的行结构渲染。贴里不放图。
     const editor = document.createElement('div'); editor.className = 'draft editor'; editor.contentEditable = 'false'; editor.spellcheck = false;
@@ -1327,11 +1349,12 @@ document.addEventListener('pointermove', event => {
     node.querySelector('.photo-card-face').style.transform = `rotate(${gesture.rotation}deg) scale(${gesture.original.placement.size / 100})`;
   } else if (gesture.kind.startsWith('resize')) {
     const photo = gesture.original.kind === 'photo' && gesture.original.formal;
+    const sketch = isSketch(gesture.original);
     // 小镇里往右拉不超过画板右沿。
     const room = town && !floatId ? boardWidth() - node.offsetLeft : Infinity;
-    if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : 220, Math.min(photo ? 2000 : 760, room, gesture.original.width + dx))}px`;
+    if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : sketch ? 460 : 220, Math.min(photo ? 2000 : sketch ? 1080 : 760, room, gesture.original.width + dx))}px`;
     if (gesture.kind !== 'resize-x') {
-      const height = Math.max(photo ? 80 : 180, Math.min(photo ? 2000 : 940, gesture.original.height + dy));
+      const height = Math.max(photo ? 80 : sketch ? 280 : 180, Math.min(photo ? 2000 : 940, gesture.original.height + dy));
       node.style.setProperty(heightProperty(gesture.original), `${height}px`);
     }
   } else if (!floatId && !state.detached.includes(gesture.id)) {
@@ -1497,6 +1520,8 @@ function render(next) {
     commitTorn(id, false);
     formalEditors.get(id)?.instance.dispose();
     formalEditors.delete(id);
+    sketchEditors.get(id)?.dispose();
+    sketchEditors.delete(id);
     node.remove();
     nodes.delete(id);
   }
@@ -1508,6 +1533,7 @@ function render(next) {
     }
     node.style.setProperty('--paper', paperTint(item.color));
     node.classList.toggle('is-tape', isTape(item));
+    node.classList.toggle('is-sketch', isSketch(item));
     node.dataset.paper = item.color;
     const detached = next.detached.includes(item.id) && !floatId;
     node.classList.toggle('is-detached', detached);
@@ -1519,6 +1545,11 @@ function render(next) {
       node.style.setProperty(heightProperty(item), `${item.height}px`);
     }
     if (isDrink(item)) { renderDrink(item, node); continue; }
+    if (isSketch(item)) {
+      syncSketchEntry(item, node);
+      if (isHistory()) markCarried(node, item.id);
+      continue;
+    }
     if (item.kind === 'note') {
       const starred = starNoteOf(item);
       if (starred && !node.classList.contains('is-starred') && node.dataset.starSeen) {
@@ -1576,7 +1607,10 @@ function render(next) {
   }
   syncBlankDay(next, visible);
   // 桌面上的喝水一排：平时半透明，鼠标在纸上才清楚（和折起的便利贴一样）。
-  if (floatId) document.body.classList.toggle('drink-float', isDrink(visible[0]));
+  if (floatId) {
+    document.body.classList.toggle('drink-float', isDrink(visible[0]));
+    document.body.classList.toggle('sketch-float', isSketch(visible[0]));
+  }
   if (next.error) status.textContent = town && next.needsLogin ? '请先登录' : next.error;
   else if (previousError && status.textContent === previousError) status.textContent = '';
 }

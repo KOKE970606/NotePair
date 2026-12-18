@@ -4,6 +4,8 @@
   --ll-title-font: "LXGW Marker Gothic", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
   --ll-reading-font: "Yozai", "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
   --ll-ink: #3d342c;
+  --cur-pinch-open: url("./assets/cursor-pinch-open.png") 4 11, grab;
+  --cur-pinch-closed: url("./assets/cursor-pinch-closed.png") 6 13, grabbing;
 }
 
 * { box-sizing: border-box; }
@@ -31,7 +33,7 @@ html, body, .desktop-stage {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  cursor: grab;
+  cursor: var(--cur-pinch-open, grab);
   pointer-events: auto;
   transition: transform .16s cubic-bezier(.34, 1.56, .64, 1), background-color .14s;
 }
@@ -194,10 +196,10 @@ html, body, .desktop-stage {
   display: flex;
   align-items: center;
   padding: 0 12px 0 16px;
-  cursor: grab;
+  cursor: var(--cur-pinch-open, grab);
   z-index: 4;
 }
-.box-top-bar:active { cursor: grabbing; }
+.box-top-bar:active { cursor: var(--cur-pinch-closed, grabbing); }
 .box-crest { position: relative; top: -26px; display: inline-flex; align-items: center; gap: 8px; }
 .box-big-ico {
   width: 72px;
@@ -326,7 +328,7 @@ html, body, .desktop-stage {
 .phys-item {
   position: absolute; left: 0; top: 0; width: 78px; height: 82px; padding: 5px 2px;
   border-radius: 12px; display: flex; flex-direction: column; align-items: center; gap: 5px;
-  cursor: grab; will-change: transform; transition: background-color .14s;
+  cursor: var(--cur-pinch-open, grab); will-change: transform; transition: background-color .14s;
 }
 .phys-item:hover { background: rgb(255 255 255 / .42); }
 .phys-item.is-selected { background: rgba(0, 120, 215, .28); box-shadow: inset 0 0 0 1.4px rgba(0, 120, 215, .58); }

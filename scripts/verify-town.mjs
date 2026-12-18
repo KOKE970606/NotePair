@@ -1437,8 +1437,10 @@ async function verifyKb(app, board) {
   // 「现在就理」：有一处没寄才出现；点了以后左边长出标签，右边是那一条。
   await waitFor('「现在就理 · 1」出现', () => kb.eval(`(() => { const now = document.getElementById('kbNow');
     return !now.hidden && now.textContent.trim() === '现在就理 · 1'; })()`));
-  assert.deepEqual(await kb.eval(`['.kb-bar', '.kb-lens', '#kbNow', '#kbClose'].map(s => getComputedStyle(document.querySelector(s)).cursor)`),
-    ['grab', 'grab', 'pointer', 'pointer'], '知识库顶栏可抓，两个按钮仍是点击手势');
+  const kbCursors = await kb.eval(`['.kb-bar', '.kb-lens', '#kbNow', '#kbClose'].map(s => getComputedStyle(document.querySelector(s)).cursor)`);
+  assert.match(kbCursors[0], /cursor-pinch-open\.png|grab/);
+  assert.match(kbCursors[1], /cursor-pinch-open\.png|grab/);
+  assert.deepEqual(kbCursors.slice(2), ['pointer', 'pointer'], '知识库顶栏可抓，两个按钮仍是点击手势');
   await kb.eval("document.getElementById('kbNow').click()");
   const page = await waitFor('理好了：左边有标签，右边有那一条', () => kb.eval(`(() => {
     const tags = [...document.querySelectorAll('#kbTags .kb-tagrow:not(.is-untagged) .kb-tape')].map(t => t.firstChild.textContent);
@@ -1449,8 +1451,9 @@ async function verifyKb(app, board) {
   assert.equal(page.items.length, 1);
   assert.ok(page.items[0].includes('番茄钟要配休息') && !page.items[0].includes('今天读了一章'), `只寄打了星的那一行：${JSON.stringify(page)}`);
   assert.equal(page.now, false, '都寄了，「现在就理」藏起来');
-  assert.deepEqual(await kb.eval(`['.kb-tagrow:not(.is-untagged) .kb-tape', '.kb-item .kb-text'].map(s => getComputedStyle(document.querySelector(s)).cursor)`),
-    ['grab', 'text'], '可合并的标签显示抓手，正文保持文字光标');
+  const tagCursors = await kb.eval(`['.kb-tagrow:not(.is-untagged) .kb-tape', '.kb-item .kb-text'].map(s => getComputedStyle(document.querySelector(s)).cursor)`);
+  assert.match(tagCursors[0], /cursor-pinch-open\.png|grab/);
+  assert.equal(tagCursors[1], 'text', '可合并的标签显示抓手，正文保持文字光标');
   console.log('PASS 「现在就理」用模拟模型寄进知识库：左边「读书」，右边那一条，按钮藏起');
 
   // 「原文」：小镇先翻到昨天，点了以后翻回那天、选中原件。

@@ -42,11 +42,11 @@ function assertSame(file, pairs) {
 }
 
 test('note-kinds.cjs：几样固定值齐全，颜色互不重复', () => {
-  assert.deepEqual(Object.keys(kinds).sort(), ['BODY_MAX', 'COLORS', 'DRINK_COLORS', 'DRINK_KEYS', 'NOTE_ID', 'STAR_KEY', 'TAPE_COLORS', 'WATER_COLOR']);
+  assert.deepEqual(Object.keys(kinds).sort(), ['BODY_MAX', 'COLORS', 'DRINK_COLORS', 'DRINK_KEYS', 'NOTE_ID', 'SKETCH_COLOR', 'STAR_KEY', 'TAPE_COLORS', 'WATER_COLOR']);
   assert.deepEqual(kinds.DRINK_KEYS, ['water', 'coffee', 'milk', 'tea']);
   assert.equal(kinds.DRINK_COLORS[0], kinds.WATER_COLOR, '饮品第一种是喝水');
-  const all = [...kinds.COLORS, ...kinds.TAPE_COLORS, ...kinds.DRINK_COLORS];
-  assert.equal(new Set(all).size, all.length, '纸色、胶带色、饮品色互不重复：记录靠颜色认种类');
+  const all = [...kinds.COLORS, ...kinds.TAPE_COLORS, ...kinds.DRINK_COLORS, kinds.SKETCH_COLOR];
+  assert.equal(new Set(all).size, all.length, '纸色、胶带色、饮品色、草图纸色互不重复：记录靠颜色认种类');
 });
 
 test('桌面主进程三份都从 note-kinds.cjs 取，不再自己写', () => {
@@ -58,7 +58,7 @@ test('桌面主进程三份都从 note-kinds.cjs 取，不再自己写', () => {
   const notes = require('./notes-local.cjs');
   const prototype = require('./town.cjs');
   for (const key of ['COLORS', 'DRINK_COLORS', 'WATER_COLOR', 'BODY_MAX']) assert.equal(notes[key], kinds[key], `notes-local.cjs 导出的 ${key}`);
-  for (const key of ['COLORS', 'TAPE_COLORS', 'DRINK_COLORS', 'WATER_COLOR']) assert.equal(prototype[key], kinds[key], `town.cjs 导出的 ${key}`);
+  for (const key of ['COLORS', 'TAPE_COLORS', 'DRINK_COLORS', 'WATER_COLOR', 'SKETCH_COLOR']) assert.equal(prototype[key], kinds[key], `town.cjs 导出的 ${key}`);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
   assert.ok(pkg.build.files.includes('note-kinds.cjs'), '打包清单缺 note-kinds.cjs');
 });
@@ -73,6 +73,7 @@ test('页面 town.js 那一份和 note-kinds.cjs 一样', () => {
     ['MILK_COLOR', null],
     ['TEA_COLOR', null],
     ['DRINK_COLORS', 'DRINK_COLORS'],
+    ['SKETCH_COLOR', 'SKETCH_COLOR'],
     ['STAR_KEY', 'STAR_KEY'],
   ]);
   assert.deepEqual([values.COFFEE_COLOR, values.MILK_COLOR, values.TEA_COLOR], kinds.DRINK_COLORS.slice(1), '咖啡、牛奶、奶茶依次排');
@@ -89,6 +90,7 @@ test('主机 notes.ts 那一份和 note-kinds.cjs 一样', () => {
     ['MILK_COLOR', null],
     ['TEA_COLOR', null],
     ['DRINK_COLORS', 'DRINK_COLORS'],
+    ['SKETCH_COLOR', 'SKETCH_COLOR'],
     ['ID', 'NOTE_ID'],
     ['STAR_KEY', 'STAR_KEY'],
     ['NOTE_BODY_MAX', 'BODY_MAX'],

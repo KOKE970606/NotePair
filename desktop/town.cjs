@@ -7,13 +7,14 @@ const { createPhotoWall } = require('./photo-window.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
 
 // 纸色、胶带色、饮品色：见 note-kinds.cjs。
-const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS } = require('./note-kinds.cjs');
+const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR } = require('./note-kinds.cjs');
 
 // 画板胶带画成固定大小的一条，只属于小镇窗口，不能拖到桌面。
 const TAPE_SIZE = { width: 240, height: 46 };
 const isTape = item => !!item && TAPE_COLORS.includes(item.color);
 // 饮品纸上只画杯子，可以拖到桌面。
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
+const isSketch = item => !!item && item.color === SKETCH_COLOR;
 const DRINK_SIZE = { width: 380, height: 96 };
 /** 摆放时占的大小：胶带、饮品按画出来的那一条算，不按记录里的默认纸张大小。 */
 const footprint = item => (isTape(item) ? TAPE_SIZE : isDrink(item) ? DRINK_SIZE : item);
@@ -282,8 +283,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   }
   function add(data = {}) {
     const current = store.snapshot();
-    const width = numeric(data.width, 300, 220, 760);
-    const height = numeric(data.height, 270, 180, 940);
+    const sketch = isSketch(data);
+    const width = numeric(data.width, sketch ? 640 : 300, sketch ? 460 : 220, sketch ? 1080 : 760);
+    const height = numeric(data.height, sketch ? 420 : 270, sketch ? 280 : 180, 940);
     const x = numeric(data.x, 40, 0, 20_000);
     let y = numeric(data.y, 40, 0, 20_000);
     // 从文具角、抽屉拖出来的（带着松手的落点）落在哪就在哪，可以和别的贴叠在一起；胶带也一样。
@@ -306,7 +308,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     const area = screen.getDisplayNearestPoint(point).workArea;
     const size = { width: Math.min(Math.round(current.width), area.width), height: Math.min(Math.round(current.height), area.height) };
     const at = fitPosition(point, size, area);
-    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: '手账熊 · 桌面便利贴' });
+    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: isSketch(current) ? '手账熊 · 草图纸' : '手账熊 · 桌面便利贴' });
     floats.set(id, win);
     attachGuards(win);
     win.loadFile(path.join(__dirname, 'town.html'), { query: { note: id } });
@@ -700,8 +702,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       : win === board ? ['body', 'x', 'y', 'width', 'height', 'color'] : ['body', 'color'];
     const next = {};
     for (const key of allow) if (Object.hasOwn(patch, key)) next[key] = patch[key];
-    // 颜色只认那几种纸色和胶带色；不认识的值直接不改，不要被清洗成默认黄。
-    if (Object.hasOwn(next, 'color') && !COLORS.includes(next.color) && !TAPE_COLORS.includes(next.color) && !DRINK_COLORS.includes(next.color)) delete next.color;
+    // 颜色只认那几种纸色、胶带色、饮品色与草图纸色；不认识的值直接不改，不要被清洗成默认黄。
+    if (Object.hasOwn(next, 'color') && !COLORS.includes(next.color) && !TAPE_COLORS.includes(next.color) && !DRINK_COLORS.includes(next.color) && next.color !== SKETCH_COLOR) delete next.color;
     if (!Object.keys(next).length) return;
     store.patch(item.id, next, win !== board);
   });
@@ -716,7 +718,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (win !== board || !data || typeof data.body !== 'string') return;
     const state = snapshot(win);
     const item = state.items.find(row => row.id === data.id && row.kind === 'note');
-    if (!item || !state.accountEditable || item.formatVersion === 1 && DRINK_COLORS.includes(item.color)) return;
+    if (!item || !state.accountEditable || (item.formatVersion === 1 && (DRINK_COLORS.includes(item.color) || isSketch(item)))) return;
     store.stars?.(item.id, data.body);
   });
   // 一键复制：页面把整张贴的纯文本交过来，主进程写进系统剪贴板。
@@ -768,7 +770,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     const paper = paperRect(win);
     if (data.folded === true) {
       win.folded = true;
-      if (isDrink(itemOf(data.id))) {
+      const item = itemOf(data.id);
+      if (isDrink(item)) {
         // 饮品一排：按内容开多大（不受原来那张纸的宽度限制，咖啡喝多了也放得下「喝」和小熊头）；
         // 豆子往上多冒出一层时，窗口往上挪同样多，纸本身不动。
         const lift = numeric(data.lift, 0, -400, 400);
@@ -776,18 +779,25 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
         setPaperSize(win, { width: numeric(data.width, 220, 60, 1600), height: numeric(data.height, 34, 24, 600) });
         return;
       }
+      if (isSketch(item)) {
+        // 草图纸折起成小矩形缩略卡，明显区别于便利贴细长窄条。
+        setPaperSize(win, { width: numeric(data.width, 232, 160, 420), height: numeric(data.height, 164, 110, 320) });
+        return;
+      }
       // 折成一条：宽不超过原来的纸，高只够一行；左上角不动。
       setPaperSize(win, { width: Math.min(paper.width, numeric(data.width, 220, 120, 400)), height: numeric(data.height, 34, 24, 80) });
     } else if (win.folded) {
       win.folded = false;
       const item = itemOf(data.id);
-      setPaperSize(win, { width: item?.width ?? 300, height: item?.height ?? 270 });
+      const sketch = isSketch(item);
+      setPaperSize(win, { width: item?.width ?? (sketch ? 640 : 300), height: item?.height ?? (sketch ? 420 : 270) });
     }
   });
   ipcMain.on('town:float-size', (event, data) => {
     const win = ownFloat(event, data?.id);
     if (!win || win.folded) return;
-    const size = { width: numeric(data.width, 300, 220, 760), height: numeric(data.height, 270, 180, 940) };
+    const sketch = isSketch(itemOf(data.id));
+    const size = { width: numeric(data.width, sketch ? 640 : 300, sketch ? 460 : 220, sketch ? 1080 : 760), height: numeric(data.height, sketch ? 420 : 270, sketch ? 280 : 180, 940) };
     setPaperSize(win, size);
     if (data.done === true) { solid(win); store.patch(data.id, size, true); }
   });
@@ -951,4 +961,4 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   };
 }
 
-module.exports = { createTown, fitPosition, fitBoardBounds, originalFileName, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, FLOAT_PAD };
+module.exports = { createTown, fitPosition, fitBoardBounds, originalFileName, COLORS, TAPE_COLORS, DRINK_COLORS, WATER_COLOR, SKETCH_COLOR, FLOAT_PAD };

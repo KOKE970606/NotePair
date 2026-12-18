@@ -1,9 +1,14 @@
 // 智能体和人共用桌面会话、本机暂存和补交队列。只收下列动作，不开放任意主机请求。
 const crypto = require('node:crypto');
-const { COLORS, BODY_MAX, DRINK_KEYS, DRINK_COLORS, WATER_COLOR } = require('./note-kinds.cjs');
+const { COLORS, TAPE_COLORS, BODY_MAX, DRINK_KEYS, DRINK_COLORS, WATER_COLOR, SKETCH_COLOR } = require('./note-kinds.cjs');
+const {
+  SKETCH_FILLS, SKETCH_INKS, SKETCH_TEXT_COLORS, SKETCH_MIN_W, SKETCH_MAX_W, SKETCH_MIN_H, SKETCH_MAX_H,
+  nearestColor, parseSketch, summarizeSketch, sketchSearchText, buildSketch, applySketchPatch,
+} = require('./pen-sketch.cjs');
 const { listen } = require('./cli/transport.cjs');
 
 const layout = ['width', 'height', 'x', 'y'];
+const intFields = [...layout, 'rot', 'tapeCount'];
 const commands = new Map([
   ['status', []],
   ['note list', ['date', 'query']],
@@ -13,13 +18,63 @@ const commands = new Map([
   ['note append', ['id', 'version', 'text']],
   ['note star', ['id', 'version']],
   ['note unstar', ['id', 'version']],
-  ['drink', ['items']],
+  ['sketch list', ['date', 'query']],
+  ['sketch read', ['date', 'id']],
+  ['sketch create', ['title', 'data', 'layout', 'near', ...layout]],
+  ['sketch update', ['id', 'version', 'title', 'data', 'layout', ...layout]],
+  ['sketch patch', ['id', 'version', 'data']],
+  ['tape create', ['text', 'color', 'near', 'x', 'y']],
+  ['tape update', ['id', 'version', 'text', 'color', 'x', 'y']],
   ['photo add', ['name', 'data', 'caption', 'near', ...layout]],
+  ['photo update', ['id', 'caption', 'frame', 'tapeLayout', 'tapeCount', 'rot', ...layout]],
+  ['day read', ['date']],
+  ['day set', ['date', 'weather', 'mood']],
+  ['drink', ['items']],
   ['journal day', ['date']],
   ['kb list', []],
   ['kb read', ['id']],
   ['stats', ['year']],
 ]);
+
+const TAPE_ALIASES = {
+  '蜜橘': '#f2a98f', '橘': '#f2a98f', '橙': '#f2a98f', orange: '#f2a98f',
+  '薄荷绿': '#9cc5a1', '薄荷': '#9cc5a1', '绿': '#9cc5a1', green: '#9cc5a1',
+  '明黄': '#f3cf6b', '黄': '#f3cf6b', yellow: '#f3cf6b',
+  '晴蓝': '#9db9dc', '蓝': '#9db9dc', blue: '#9db9dc',
+  '葡萄紫': '#d7a6c9', '紫': '#d7a6c9', purple: '#d7a6c9',
+  '小熊': '#f3e6cf', bear: '#f3e6cf',
+  '爪印': '#f7d5dc', paw: '#f7d5dc',
+  '数字七': '#d3e4f1', '7': '#d3e4f1', seven: '#d3e4f1',
+};
+
+const WEATHER_ALIASES = {
+  '': '', '无': '', none: '', clear: '',
+  '晴': 'sun', '晴天': 'sun', sun: 'sun', sunny: 'sun',
+  '多云': 'cloud', '阴': 'cloud', cloud: 'cloud', cloudy: 'cloud',
+  '雨': 'rain', '下雨': 'rain', rain: 'rain', rainy: 'rain',
+  '雪': 'snow', '下雪': 'snow', snow: 'snow', snowy: 'snow',
+  '风': 'wind', '大风': 'wind', wind: 'wind', windy: 'wind',
+};
+
+const MOOD_ALIASES = {
+  '': '', '无': '', none: '', clear: '',
+  '很开心': 'great', '开心': 'great', '超棒': 'great', great: 'great', happy: 'great',
+  '不错': 'good', '好': 'good', good: 'good',
+  '一般': 'okay', '还行': 'okay', '平静': 'okay', okay: 'okay', ok: 'okay',
+  '有点低落': 'low', '低落': 'low', '难过': 'low', low: 'low', sad: 'low',
+  '很糟': 'bad', '糟': 'bad', '崩溃': 'bad', bad: 'bad',
+};
+
+const PHOTO_FRAMES = ['sage-tape', 'terracotta-tape', 'yellow-tape', 'blue-tape', 'pink-tape', 'daisy'];
+const FRAME_ALIASES = {
+  '': '', '无': '', '无边框': '', none: '',
+  '绿胶带': 'sage-tape', sage: 'sage-tape', 'sage-tape': 'sage-tape',
+  '橙胶带': 'terracotta-tape', terracotta: 'terracotta-tape', 'terracotta-tape': 'terracotta-tape',
+  '黄胶带': 'yellow-tape', yellow: 'yellow-tape', 'yellow-tape': 'yellow-tape',
+  '蓝胶带': 'blue-tape', blue: 'blue-tape', 'blue-tape': 'blue-tape',
+  '粉胶带': 'pink-tape', pink: 'pink-tape', 'pink-tape': 'pink-tape',
+  '雏菊': 'daisy', daisy: 'daisy',
+};
 
 function validate(input) {
   const fields = commands.get(input?.command);
@@ -30,14 +85,28 @@ function validate(input) {
     if (key === 'command') continue;
     if (!fields.includes(key)) throw Error('这个动作不接受参数 ' + key);
     if (key === 'items') continue;
-    if (layout.includes(key) ? !Number.isSafeInteger(value) : typeof value !== 'string') throw Error('参数格式有误 ' + key);
+    if (intFields.includes(key) ? !Number.isSafeInteger(value) : typeof value !== 'string') throw Error('参数格式有误 ' + key);
   }
-  const photo = input.command === 'photo add';
-  for (const [field, min, max] of [['width', 220, 760], ['height', 180, 940]]) {
-    if (input[field] !== undefined && (input[field] < (photo ? 80 : min) || input[field] > (photo ? 2000 : max)))
-      throw Error(field + ' 超出范围，请查看 guide');
+  const photo = input.command === 'photo add' || input.command === 'photo update';
+  const sketch = input.command.startsWith('sketch ');
+  if (!sketch && !photo) {
+    for (const [field, min, max] of [['width', 220, 760], ['height', 180, 940]]) {
+      if (input[field] !== undefined && (input[field] < min || input[field] > max))
+        throw Error(field + ' 超出范围，请查看 guide');
+    }
+  } else if (photo) {
+    for (const field of ['width', 'height']) {
+      if (input[field] !== undefined && (input[field] < 80 || input[field] > 2000))
+        throw Error(field + ' 超出范围，请查看 guide');
+    }
+  } else if (sketch) {
+    for (const field of ['width', 'height']) {
+      if (input[field] !== undefined && input[field] <= 0) throw Error(field + ' 应为正整数');
+    }
   }
-  if (input.color !== undefined && !COLORS.includes(input.color)) throw Error('请使用手账熊的五种纸色');
+  if (input.layout !== undefined && !['auto', 'none'].includes(input.layout)) throw Error('layout 仅支持 auto 或 none');
+  if ((input.command === 'note create' || input.command === 'note update') &&
+      input.color !== undefined && !COLORS.includes(input.color)) throw Error('请使用手账熊的五种纸色');
   if (input.near !== undefined && (input.x !== undefined || input.y !== undefined)) throw Error('就近摆放与指定坐标只能选一个');
 }
 
@@ -80,6 +149,23 @@ function photoInput(input, nativeImage) {
   return { mime, dimensions: { width, height } };
 }
 
+function parseJsonObject(raw, fallbackEmpty = false) {
+  if (raw === undefined) {
+    if (fallbackEmpty) return {};
+    throw Error('请提供 JSON 格式的草图纸内容');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw Error('请提供合法的 JSON 格式草图纸内容');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw Error('草图纸 JSON 顶层必须是对象');
+  }
+  return parsed;
+}
+
 function createPen({ notes, town, nativeImage, available, now = () => new Date() }) {
   return async input => {
     validate(input);
@@ -96,7 +182,16 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
     check();
     const { date } = page;
     const room = Math.max(220, Math.min(20000, town.paperWidth()));
-    if (command === 'status') return { today: date, account: account.user.name, width: room, colors: COLORS };
+    if (command === 'status') {
+      return {
+        today: date,
+        account: account.user.name,
+        width: room,
+        colors: COLORS,
+        tapeColors: TAPE_COLORS,
+        sketchColors: { fills: SKETCH_FILLS, inks: SKETCH_INKS, text: SKETCH_TEXT_COLORS },
+      };
+    }
     if (command === 'kb list' || command === 'kb read') {
       if (command === 'kb read' && !/^[\w-]{1,80}$/.test(id || '')) throw Error('请提供标签编号');
       const result = await notes.kb('GET', '/api/notes/kb/' + (command === 'kb list' ? 'overview' : 'tag?id=' + id));
@@ -112,23 +207,91 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       if (!drinks || !keys) throw Error('没有读到统计纸');
       return { year, drinks, keys };
     }
+    if (command === 'day read') {
+      const meta = await notes.dayMeta?.(date);
+      check();
+      return { date, weather: meta?.weather || '', mood: meta?.mood || '' };
+    }
+    if (command === 'day set') {
+      if (input.weather === undefined && input.mood === undefined) throw Error('请指定 weather 或 mood');
+      const prev = (await notes.dayMeta?.(date)) || {};
+      check();
+      let weather = prev.weather || '';
+      let mood = prev.mood || '';
+      if (input.weather !== undefined) {
+        const key = String(input.weather).trim().toLowerCase();
+        const mapped = WEATHER_ALIASES[String(input.weather).trim()] ?? WEATHER_ALIASES[key];
+        if (mapped === undefined) throw Error('weather 可选：晴(sun)、多云(cloud)、雨(rain)、雪(snow)、风(wind) 或 "" 清除');
+        weather = mapped;
+      }
+      if (input.mood !== undefined) {
+        const key = String(input.mood).trim().toLowerCase();
+        const mapped = MOOD_ALIASES[String(input.mood).trim()] ?? MOOD_ALIASES[key];
+        if (mapped === undefined) throw Error('mood 可选：很开心(great)、不错(good)、一般(okay)、有点低落(low)、很糟(bad) 或 "" 清除');
+        mood = mapped;
+      }
+      const saved = await notes.dayMeta?.(date, { weather, mood, accountName: account.user.name });
+      check();
+      if (!saved) throw Error('图章没有写进本机，请核对登录状态');
+      return { date, weather: saved.weather || '', mood: saved.mood || '', status: saved.pending ? 'local' : 'saved' };
+    }
+
     const note = page.notes.find(n => n.noteId === id);
     function describe(n, full) {
+      if (n.placement.color === SKETCH_COLOR) {
+        const s = parseSketch(n.body);
+        return {
+          id: n.noteId, kind: 'sketch', version: version(n), status: n.status || 'saved', starred: false,
+          title: s.title, ...n.placement,
+          ...(full ? { text: summarizeSketch(n.body), sketch: s, marks: { v: 1, hl: {} } } : { preview: summarizeSketch(n.body) }),
+        };
+      }
       const { text, marks } = unpack(n);
-      return { id: n.noteId, version: version(n), status: n.status || 'saved', starred: !!marks.starNote, ...n.placement,
-        ...(full ? { text, marks } : { preview: text.slice(0, 90) }) };
+      const kind = TAPE_COLORS.includes(n.placement.color) ? 'tape' : undefined;
+      return {
+        id: n.noteId, ...(kind ? { kind } : {}), version: version(n), status: n.status || 'saved',
+        starred: !!marks.starNote, ...n.placement, ...(full ? { text, marks } : { preview: text.slice(0, 90) }),
+      };
     }
+
     if (command === 'note read') {
       if (!note) throw Error('这一天没有找到这张贴');
       return { date, note: describe(note, true) };
     }
+    if (command === 'sketch read') {
+      if (!note || note.placement.color !== SKETCH_COLOR) throw Error('这一天没有找到这张草图纸');
+      return {
+        date,
+        sketch: {
+          id: note.noteId, version: version(note), status: note.status || 'saved',
+          ...note.placement, ...parseSketch(note.body),
+        },
+      };
+    }
+    if (command === 'sketch list') {
+      const query = input.query?.toLowerCase();
+      const sketches = page.notes
+        .filter(n => n.placement.color === SKETCH_COLOR && (!query || sketchSearchText(n.body).toLowerCase().includes(query)))
+        .map(n => {
+          const s = parseSketch(n.body);
+          return {
+            id: n.noteId, version: version(n), status: n.status || 'saved', title: s.title,
+            ...n.placement, counts: { shapes: s.shapes.length, edges: s.edges.length, strokes: s.strokes.length },
+          };
+        });
+      return { date, sketches };
+    }
     if (command === 'journal day' || command === 'note list') {
       const query = input.query?.toLowerCase();
       const match = value => !query || value.toLowerCase().includes(query);
-      return { date,
-        notes: page.notes.filter(n => match(unpack(n).text)).map(n => describe(n, command === 'journal day')),
+      return {
+        date,
+        notes: page.notes
+          .filter(n => match(n.placement.color === SKETCH_COLOR ? sketchSearchText(n.body) : unpack(n).text))
+          .map(n => describe(n, command === 'journal day')),
         photos: page.assets.filter(a => match(a.name + '\n' + a.placement.labelText))
-          .map(a => ({ id: a.assetId, name: a.name, ...a.placement, status: a.status || 'saved' })) };
+          .map(a => ({ id: a.assetId, name: a.name, ...a.placement, status: a.status || 'saved' })),
+      };
     }
 
     const viewport = account.viewDate === date ? town.paperViewport() : null;
@@ -156,8 +319,10 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       };
       return recordDrinks(notes, page, input.items, time, place, check);
     }
+
     const near = areas.get(input.near);
     if (input.near !== undefined && !near) throw Error('今天的画板找不到指定的相邻纸张');
+
     if (command === 'photo add') {
       const { mime, dimensions } = photoInput(input, nativeImage);
       const size = photoSize(dimensions, room, input.width, input.height);
@@ -172,12 +337,259 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       check();
       return { date, id: assetId, ...size, ...point, status: 'local', location: paperLocation({ ...point, ...size }, room, viewport) };
     }
+
+    if (command === 'photo update') {
+      const asset = page.assets.find(a => a.assetId === id && a.noteId === null);
+      if (!asset) throw Error('今天没有找到这张独立相纸');
+      if (asset.status === 'conflict' || asset.status === 'unsaved') throw Error('请先在手账熊里处理这张相纸的保存问题');
+      const warnings = [];
+      const patch = {};
+      if (input.caption !== undefined) patch.labelText = input.caption;
+      if (input.frame !== undefined) {
+        const trimmed = input.frame.trim();
+        const mapped = FRAME_ALIASES[trimmed] ?? FRAME_ALIASES[trimmed.toLowerCase()];
+        if (mapped === undefined) {
+          patch.frame = asset.placement.frame || '';
+          warnings.push(`相纸边框 ${trimmed} 不支持（可选 ${PHOTO_FRAMES.join(' / ')} / none），已保留原边框`);
+        } else {
+          patch.frame = mapped;
+        }
+      }
+      if (input.tapeLayout !== undefined) {
+        if (['top', 'top-left', 'top-right', 'sides'].includes(input.tapeLayout)) {
+          patch.tapeLayout = input.tapeLayout;
+        } else {
+          patch.tapeLayout = 'top';
+          warnings.push(`胶带位置 ${input.tapeLayout} 不支持，已改为 top`);
+        }
+      }
+      if (input.tapeCount !== undefined) {
+        if (input.tapeCount === 1 || input.tapeCount === 2) {
+          patch.tapeCount = input.tapeCount;
+        } else {
+          patch.tapeCount = input.tapeCount >= 2 ? 2 : 1;
+          warnings.push(`胶带条数 ${input.tapeCount} 已调整为 ${patch.tapeCount}`);
+        }
+      }
+      if (input.rot !== undefined) {
+        const rot = Math.max(-180, Math.min(180, input.rot));
+        if (rot !== input.rot) warnings.push(`旋转角度 ${input.rot} 已调整为 ${rot}`);
+        patch.rot = rot;
+      }
+      const nextWidth = input.width !== undefined ? Math.min(Math.max(80, input.width), Math.max(80, room)) : asset.placement.width;
+      if (input.width !== undefined) {
+        if (nextWidth !== input.width) warnings.push(`相纸宽度 ${input.width} 超出画板宽度 ${room}，已调整为 ${nextWidth}`);
+        patch.width = nextWidth;
+      }
+      if (input.height !== undefined) patch.height = input.height;
+      if (input.x !== undefined || input.y !== undefined) {
+        const maxX = Math.max(0, room - nextWidth);
+        const rawX = input.x !== undefined ? input.x : asset.placement.x;
+        const rawY = input.y !== undefined ? input.y : asset.placement.y;
+        const cx = Math.max(0, Math.min(maxX, rawX));
+        const cy = Math.max(0, Math.min(20000, rawY));
+        if (cx !== rawX || cy !== rawY) warnings.push(`相纸坐标 (${rawX}, ${rawY}) 超出画板，已调整为 (${cx}, ${cy})`);
+        patch.x = cx;
+        patch.y = cy;
+      }
+      if (!Object.keys(patch).length) throw Error('请给出要修改的相纸内容或摆放');
+      const res = await notes.saveAssetPatch(id, patch, 'today');
+      check();
+      if (!res?.ok) throw Error(res?.error || '相纸修改未能保存');
+      const updated = (await notes.penDay(date)).assets.find(a => a.assetId === id) || asset;
+      return {
+        date,
+        photo: { id: updated.assetId, name: updated.name, ...updated.placement, status: updated.status || 'saved' },
+        ...(warnings.length ? { warnings } : {}),
+      };
+    }
+
+    const ensureEditableRecord = (kindLabel) => {
+      if (note.status === 'conflict' || note.status === 'unsaved') throw Error(`请先在手账熊里处理这张${kindLabel}的保存问题`);
+    };
+
+    if (command === 'sketch create' || command === 'sketch update' || command === 'sketch patch') {
+      const create = command === 'sketch create';
+      const patchMode = command === 'sketch patch';
+      if (!create) {
+        if (!note || note.placement.color !== SKETCH_COLOR) throw Error('只能修改今天的草图纸');
+        ensureEditableRecord('草图纸');
+        if (!await town.canEditPaper(id)) throw Error('这张草图纸正在编辑或留在桌面，请先完成编辑并放回小镇');
+        check();
+        const current = notes.getNote(id);
+        if (!current || current.status === 'conflict' || current.status === 'unsaved' ||
+            version(current) !== input.version || version(note) !== input.version)
+          throw Error('请先用 sketch read 读取最新的草图纸，再用返回的 version 修改');
+      }
+      if (patchMode) {
+        if (input.data === undefined) throw Error('请提供 JSON 格式的增量修改内容');
+        const patchSpec = parseJsonObject(input.data, false);
+        const { body, sheet, warnings } = applySketchPatch(note.body, patchSpec);
+        if (body !== note.body) {
+          notes.edit(id, body, 1);
+          const result = await notes.flush();
+          if (result.unsaved.includes(id)) throw Error('本机暂存失败，请查看画板');
+        }
+        check();
+        const saved = notes.getNote(id);
+        if (!saved || saved.status === 'unsaved' || saved.status === 'conflict') throw Error('未能确认保存，请查看画板再试');
+        return {
+          date,
+          id,
+          version: version(saved),
+          status: saved.status || 'local',
+          title: sheet.title,
+          ...saved.placement,
+          counts: { shapes: sheet.shapes.length, edges: sheet.edges.length, strokes: sheet.strokes.length },
+          location: paperLocation(saved.placement, room, viewport),
+          ...(warnings.length ? { warnings } : {}),
+        };
+      }
+
+      const old = note?.placement;
+      let built;
+      if (!create && input.data === undefined && input.layout === undefined) {
+        if (input.title === undefined && !layout.some(k => input[k] !== undefined)) {
+          throw Error('请给出要修改的草图纸标题、内容或摆放');
+        }
+        const prevSheet = parseSketch(note.body);
+        const warnings = [];
+        if (input.title !== undefined) prevSheet.title = input.title.trim().slice(0, 24) || '草图纸';
+        const maxW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, room));
+        const w = input.width !== undefined ? Math.max(SKETCH_MIN_W, Math.min(maxW, input.width)) : old.width;
+        const h = input.height !== undefined ? Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, input.height)) : old.height;
+        if (input.width !== undefined && w !== input.width) warnings.push(`草图纸宽度 ${input.width} 超出范围，已调整为 ${w}`);
+        if (input.height !== undefined && h !== input.height) warnings.push(`草图纸高度 ${input.height} 超出范围，已调整为 ${h}`);
+        built = { body: JSON.stringify(prevSheet), sheet: prevSheet, width: w, height: h, warnings };
+      } else {
+        const rawSpec = parseJsonObject(input.data, true);
+        built = buildSketch(rawSpec, {
+          title: input.title,
+          layout: input.layout,
+          width: input.width ?? (!create ? old.width : undefined),
+          height: input.height ?? (!create ? old.height : undefined),
+          room,
+          previous: create ? undefined : note.body,
+        });
+      }
+      const warnings = [...built.warnings];
+      const maxSketchW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, room));
+      const size = {
+        width: Math.max(SKETCH_MIN_W, Math.min(maxSketchW, built.width)),
+        height: Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, built.height)),
+      };
+      if (room < SKETCH_MIN_W) throw Error(`当前画板太窄（${room}px），草图纸至少需要 ${SKETCH_MIN_W}px`);
+      if (note) areas.delete(id);
+      const others = [...areas.values()];
+      const explicit = input.x !== undefined || input.y !== undefined;
+      let point;
+      if (!create && !explicit) {
+        point = { x: old.x, y: old.y };
+        const grows = size.width > old.width || size.height > old.height;
+        if (grows && (old.x + size.width > room || others.some(p => old.x < p.x + p.width && old.y < p.y + p.height &&
+            old.x + size.width > p.x && old.y + size.height > p.y))) point = position(size, others, room, {}, null, viewport);
+      } else {
+        const posOpt = { ...input };
+        if (posOpt.x !== undefined && posOpt.x > room - size.width) {
+          warnings.push(`草图纸 x=${posOpt.x} 超出画板，已调整为 ${Math.max(0, room - size.width)}`);
+          posOpt.x = Math.max(0, room - size.width);
+        }
+        point = position(size, others, room, posOpt, near, viewport);
+      }
+      const placement = { ...size, ...point, color: SKETCH_COLOR };
+      let saved;
+      if (create) {
+        saved = await notes.add({ ...placement, body: built.body, formatVersion: 1, toToday: true });
+      } else {
+        if (built.body !== note.body) notes.edit(id, built.body, 1);
+        if (Object.entries(placement).some(([k, v]) => old[k] !== v)) notes.place(id, placement);
+        const result = await notes.flush();
+        if (result.unsaved.includes(id)) throw Error('本机暂存失败，请查看画板');
+        saved = notes.getNote(id);
+      }
+      check();
+      if (!saved || saved.status === 'unsaved' || saved.status === 'conflict') throw Error('未能确认保存，请查看画板再试');
+      return {
+        date,
+        id: saved.noteId,
+        version: version(saved),
+        status: saved.status || 'local',
+        title: built.sheet.title,
+        ...saved.placement,
+        counts: { shapes: built.sheet.shapes.length, edges: built.sheet.edges.length, strokes: built.sheet.strokes.length },
+        location: paperLocation(saved.placement, room, viewport),
+        ...(warnings.length ? { warnings } : {}),
+      };
+    }
+
+    if (command === 'tape create' || command === 'tape update') {
+      const create = command === 'tape create';
+      if (!create) {
+        if (!note || !TAPE_COLORS.includes(note.placement.color)) throw Error('只能修改今天的画板胶带');
+        ensureEditableRecord('胶带');
+        if (!await town.canEditPaper(id)) throw Error('这条胶带正在编辑，请先完成编辑');
+        check();
+        const current = notes.getNote(id);
+        if (!current || current.status === 'conflict' || current.status === 'unsaved' ||
+            version(current) !== input.version || version(note) !== input.version)
+          throw Error('请先用 note read 读取最新胶带，再用返回的 version 修改');
+      }
+      if (!create && input.text === undefined && input.color === undefined && input.x === undefined && input.y === undefined) {
+        throw Error('请给出要修改的胶带文字、颜色或坐标');
+      }
+      const warnings = [];
+      const body = input.text !== undefined ? writePaper(input.text, note, 'replace') : note.body;
+      const defaultColor = create ? tapeColor(page.notes) : note.placement.color;
+      const color = input.color !== undefined
+        ? nearestColor(input.color, TAPE_COLORS, defaultColor, TAPE_ALIASES, warnings, '胶带颜色')
+        : defaultColor;
+      const storedSize = { width: 240, height: 180 };
+      if (note) areas.delete(id);
+      const others = [...areas.values()];
+      const box = occupied({ ...storedSize, color, x: 0, y: 0 });
+      const explicit = input.x !== undefined || input.y !== undefined;
+      let point;
+      if (!create && !explicit) {
+        point = { x: note.placement.x, y: note.placement.y };
+      } else {
+        const posOpt = {
+          x: input.x !== undefined ? input.x : note?.placement.x,
+          y: input.y !== undefined ? input.y : note?.placement.y,
+        };
+        if (input.x === undefined && input.y === undefined) delete posOpt.x, delete posOpt.y;
+        if (posOpt.x !== undefined && posOpt.x > room - box.width) {
+          warnings.push(`胶带 x=${posOpt.x} 超出画板，已调整为 ${Math.max(0, room - box.width)}`);
+          posOpt.x = Math.max(0, room - box.width);
+        }
+        point = position(box, others, room, posOpt, near, viewport);
+      }
+      const placement = { ...storedSize, ...point, color };
+      let saved;
+      if (create) {
+        saved = await notes.add({ ...placement, body, formatVersion: 2, toToday: true });
+      } else {
+        if (body !== note.body) notes.edit(id, body, 2);
+        if (Object.entries(placement).some(([k, v]) => note.placement[k] !== v)) notes.place(id, placement);
+        const result = await notes.flush();
+        if (result.unsaved.includes(id)) throw Error('本机暂存失败，请查看画板');
+        saved = notes.getNote(id);
+      }
+      check();
+      if (!saved || saved.status === 'unsaved' || saved.status === 'conflict') throw Error('未能确认保存，请查看画板再试');
+      return {
+        date,
+        ...describe(saved, false),
+        location: paperLocation(occupied(saved.placement), room, viewport),
+        ...(warnings.length ? { warnings } : {}),
+      };
+    }
+
     const create = command === 'note create';
     const append = command === 'note append';
     if (!create) {
       if (!note || !COLORS.includes(note.placement.color))
         throw Error('只能修改今天的普通便利贴');
-      if (note.status === 'conflict' || note.status === 'unsaved') throw Error('请先在手账熊里处理这张贴的保存问题');
+      ensureEditableRecord('贴');
       if (!await town.canEditPaper(id)) throw Error('这张贴正在编辑或留在桌面，请先完成编辑并放回小镇');
       check();
       const current = notes.getNote(id);
@@ -271,11 +683,14 @@ async function recordDrinks(notes, page, items, time, place, check) {
   return { date: page.date, time, drinks, status: saved.every(n => n.status === 'saved') ? 'saved' : 'local' };
 }
 
-function paperColor(notes) {
-  const counts = COLORS.map(c => notes.filter(n => n.placement.color === c).length);
+function leastUsed(notes, palette) {
+  const counts = palette.map(c => notes.filter(n => n.placement.color === c).length);
   const least = Math.min(...counts);
-  const choices = COLORS.filter((_, i) => counts[i] === least);
+  const choices = palette.filter((_, i) => counts[i] === least);
   return choices[crypto.randomInt(choices.length)];
 }
+
+const paperColor = notes => leastUsed(notes, COLORS);
+const tapeColor = notes => leastUsed(notes, TAPE_COLORS);
 
 module.exports = { createPen, imageInfo, openPen: (root, options) => listen(root, createPen(options)) };

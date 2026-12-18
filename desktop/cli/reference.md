@@ -28,7 +28,7 @@ node $pen --check drink water coffee
 - `jot` 把各段参数按行拼成一张普通贴。也可选 `--text`、`--file` 或 `--stdin`，只用一种。特殊参数开头的原文可放在 `jot --` 后。文件和管道用 UTF-8，Windows PowerShell 5.1 中文多行适合逐行传参或用文件。
 - [图表怎么选](guide.md#图表怎么选)和[雨衣示例](example.md)展示了如何用分支图讲方案、用表格查尺寸。流程使用简单节点、有向箭头、条件；指定节点格位的写法见[流程图怎么写、怎么摆](guide.md#流程图怎么写怎么摆)。不执行图中的指令。表格内的竖线写成 `\|`。表头恰好是起点、终点却想保留表格时，用三个反引号加 `table` 围住整张 Markdown 表。
 - 只在用户指定摆法时加参数。新贴和相纸可用 `--near 编号` 靠近一张纸，或 `--x 30 --y 40` 指定左上角，指定坐标允许叠放。普通贴可给 `--width 460 --height 350`，宽 220 到 760，高 180 到 940。长文在贴内滚动。改正文时会重新估算。
-- 要指定纸色时用 `--color '#f8dce1'`。可选浅黄 `#fff0ad`、粉 `#f8dce1`、绿 `#dfead6`、紫 `#e4dff3`、蓝 `#dcecf4`。纸色和贴内胶带色各自独立。贴内胶带用 `##`，CLI 不单独新建画板胶带。
+- 要指定纸色时用 `--color '#f8dce1'`。可选浅黄 `#fff0ad`、粉 `#f8dce1`、绿 `#dfead6`、紫 `#e4dff3`、蓝 `#dcecf4`。纸色和贴内胶带色各自独立。贴内胶带用 `##`；画板独立胶带见下文「画板胶带」。
 - `jot` 返回成功标记、编号、保存状态和位置提示。需要版本、坐标、尺寸、预览等完整回执时用 `note create --text '正文'`。标准输出是 JSON。失败时错误 JSON 在标准错误，退出码为 1。回执不明时先按关键词查贴，避免重复写入。
 
 ## 接着写，或贴一张图
@@ -42,6 +42,43 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 
 - 修改已有内容先用 `note read --id 编号` 读原贴，再带 `--id` 和 `--version`。有冲突先停手。`note append` 另起一行补写，`note update` 替换整篇或只调整摆放。只改今天小镇里的普通贴。保留原意、星标和清单状态。
 - `photo add --file 路径` 放独立相纸。按[白皮书](guide.md#格式速查)，默认由调用的智能体拟一句批注，用 `--caption` 随图写入。用户给了文字就照用，指定留白时省略此参数。手账熊不另调模型。支持 8 MB 以内的 PNG、JPEG、GIF、WebP。宽高可指定 80 到 2000，宽度不超过画板。
+
+## 草图纸（F27 自由画板）
+
+草图纸按天独立保存（素白 `#ffffff`），支持全部 4 种图形（`rect` / `ellipse` / `dashed` / `text`）、自然微弯箭头（`edges`）与 3 支自由画笔（`pen-fine` / `pen-marker` / `pen-crayon`）。排版规范与四套范式见[白皮书](guide.md#草图纸怎么画才好看排版美化约束与范式)。
+
+```powershell
+node $pen --check sketch create --title '片头构思' --file flow.json
+node $pen --check sketch list
+node $pen --check sketch read --id <编号>
+node $pen --check sketch patch --id <编号> --version <版本号> --json '{"addShapes":[{"kind":"rect","fill":"#dfead6","text":"结尾收束"}],"addEdges":[{"fromId":"b","toId":"s4"}]}'
+```
+
+- `sketch list [--date YYYY-MM-DD] [--query 关键词]`：列出某天草图纸的标题、位置尺寸与元素计数，不吐笔迹点阵。
+- `sketch read --id <编号> [--date YYYY-MM-DD]`：读回完整 `title`、`shapes`、`edges`、`strokes` 与最新 `version`。
+- `sketch create [--title 标题] (--json STR | --file UTF8路径 | --stdin) [--layout auto|none] [--near 编号] [--x N --y N] [--width N --height N]`：允许不传内容先建空白草图纸。默认尺寸 `640×420`，允许范围 `460–1080 × 280–940`。
+- `sketch update --id <编号> --version <版本号> [--title ...] [--json|--file|--stdin] [--layout auto|none] [--width N --height N --x N --y N]`：仅改今天小镇里的草图纸；只传 `--title` 或位置尺寸时完整保留原有图形与笔迹。
+- `sketch patch --id <编号> --version <版本号> (--json|--file|--stdin)`：增量修改，JSON 顶层可包含 `title`、`addShapes`、`updateShapes`、`removeShapes`（会自动删除关联箭头）、`addEdges`、`updateEdges`、`removeEdges`、`addStrokes`、`removeStrokes`、`clearStrokes`；未提及的原图形和用户手画笔迹保留不动。
+- **官方色板与自动纠偏**：
+  - 填充色 `fill`：`""`（无）、`#fff0ad`（鹅黄）、`#dfead6`（嫩绿）、`#dcecf4`（晴蓝）、`#e4dff3`（丁香）、`#fce2c4`（杏橘）。自由文字 `text` 强制无填充。
+  - 线条与画笔色 `stroke` / `color`：`#3d3228`（深棕墨）、`#6f5a43`（柔棕）、`#c2412d`（朱砂红）、`#2c4f9e`（晴蓝）、`#3b7a4b`（草绿）、`#df6b3c`（暖橘）、`#e9b935`（蜂蜜黄）。
+  - 文字色 `textColor` / `labelColor`：`#2a2420`（深棕墨）、`#4a423b`（柔棕）、`#c2412d`（朱砂红）、`#2c4f9e`（晴蓝）、`#3b7a4b`（草绿）、`#df6b3c`（暖橘）、`#b88414`（暖金）。
+  - 传入非官方颜色（含 `#f2a7b5`）或越界参数时，CLI 自动映射到最相近的官方色/安全范围内，并在回执 `warnings` 数组写明调整结果。
+- 笔迹点自动按 `2.5px` 稀疏化并保留 1 位小数；单张 JSON 上限 `190,000` 字。不提供 `sketch delete`。
+
+## 画板胶带、天气心情图章与修改相纸
+
+```powershell
+node $pen --check tape create --text '选题灵感区' --color '晴蓝'
+node $pen --check tape update --id <编号> --version <版本号> --text '待剪片段' --color '#9cc5a1'
+node $pen --check day read
+node $pen --check day set --weather sun --mood great
+node $pen --check photo update --id <相纸编号> --caption '补一句批注' --frame daisy --tape-layout top-left --tape-count 2 --rot -4
+```
+
+- **画板胶带**：`tape create --text 标题 [--color 颜色] [--near 编号 | --x N --y N]`、`tape update --id 编号 --version 版本 [--text ...] [--color ...] [--x N --y N]`。支持 8 种胶带色（蜜橘 `#f2a98f`、薄荷绿 `#9cc5a1`、明黄 `#f3cf6b`、晴蓝 `#9db9dc`、葡萄紫 `#d7a6c9`、小熊 `#f3e6cf`、爪印 `#f7d5dc`、数字七 `#d3e4f1`），其余颜色自动纠偏。
+- **天气与心情图章**：`day read [--date YYYY-MM-DD]` 与 `day set [--date YYYY-MM-DD] [--weather ...] [--mood ...]`（支持今天及历史日期；只传其一则保留另一项，传 `""` 清除）。天气可选 `晴(sun)` / `多云(cloud)` / `雨(rain)` / `雪(snow)` / `风(wind)`；心情可选 `很开心(great)` / `不错(good)` / `一般(okay)` / `有点低落(low)` / `很糟(bad)`。
+- **修改相纸**：`photo update --id <相纸编号> [--caption ...] [--frame ...] [--tape-layout top|top-left|top-right|sides] [--tape-count 1|2] [--rot -180..180] [--width N --height N --x N --y N]`。仅修改今天的独立相纸（即便界面正停在历史日期也可改）；边框可选 `none`、`sage-tape`、`terracotta-tape`、`yellow-tape`、`blue-tape`、`pink-tape`、`daisy`。不提供删除命令。
 
 ## 整张便利贴加星、扣星
 

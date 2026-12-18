@@ -578,12 +578,12 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
 }
 #kit[hidden], #kit [hidden] { display: none; }
 #kit button {
-  position: relative; padding: 0; background: none; cursor: grab; touch-action: none;
+  position: relative; padding: 0; background: none; cursor: var(--cur-pinch-open, grab); touch-action: none;
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
   filter: drop-shadow(0 2px 2px rgb(var(--ll-shade) / .22));
 }
 #kit button:hover { transform: translateY(-3px) rotate(-3deg); }
-#kit button:active { cursor: grabbing; }
+#kit button:active { cursor: var(--cur-pinch-closed, grabbing); }
 #kit button:focus-visible { outline: 1.5px dashed var(--ll-pencil); outline-offset: 4px; }
 #kitPad { width: 40px; height: 40px; }
 #kitPad i {

@@ -25,6 +25,8 @@ export const MILK_COLOR = '#f4efe4';
 export const TEA_COLOR = '#ecd9bd';
 export const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR] as const;
 export const isDrinkColor = (color: unknown) => (DRINK_COLORS as readonly string[]).includes(String(color));
+export const SKETCH_COLOR = '#ffffff';
+export const isSketchColor = (color: unknown) => String(color) === SKETCH_COLOR;
 /** 每种饮品在统计里的名字。 */
 export const DRINK_KEYS: Record<string, 'water' | 'coffee' | 'milk' | 'tea'> = {
   [WATER_COLOR]: 'water', [COFFEE_COLOR]: 'coffee', [MILK_COLOR]: 'milk', [TEA_COLOR]: 'tea',
@@ -66,6 +68,10 @@ const LIMITS = {
   width: [220, 760],
   height: [180, 940],
   z: [0, 100_000],
+} as const;
+const SKETCH_LIMITS = {
+  width: [460, 1080],
+  height: [280, 940],
 } as const;
 
 const ID = /^[A-Za-z0-9_-]{8,80}$/;
@@ -180,19 +186,33 @@ const clampInt = (value: unknown, [min, max]: readonly [number, number], fallbac
 };
 
 function placementOf(row: Partial<NoteRow>): NoteView['placement'] {
+  const sketch = isSketchColor(row.color);
+  const color = NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number])
+    || (TAPE_COLORS as readonly string[]).includes(String(row.color))
+    || isDrinkColor(row.color)
+    || sketch
+    ? String(row.color)
+    : NOTE_COLORS[0];
   return {
     x: clampInt(row.x, LIMITS.x, 60),
     y: clampInt(row.y, LIMITS.y, 60),
-    width: clampInt(row.width, LIMITS.width, 300),
-    height: clampInt(row.height, LIMITS.height, 270),
-    color: NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number]) || (TAPE_COLORS as readonly string[]).includes(String(row.color)) || isDrinkColor(row.color) ? String(row.color) : NOTE_COLORS[0],
+    width: clampInt(row.width, sketch ? SKETCH_LIMITS.width : LIMITS.width, sketch ? 640 : 300),
+    height: clampInt(row.height, sketch ? SKETCH_LIMITS.height : LIMITS.height, sketch ? 420 : 270),
+    color,
     z: clampInt(row.z, LIMITS.z, 0),
   };
 }
 
 export function noteView(row: NoteRow): NoteView {
   let plainText = row.body;
-  if (row.format_version === 2) {
+  if (isSketchColor(row.color)) {
+    try {
+      const parsed = JSON.parse(row.body);
+      plainText = typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : '草图纸';
+    } catch {
+      plainText = '草图纸';
+    }
+  } else if (row.format_version === 2) {
     const decoded = parseNoteBody(row.body, row.format_version);
     if (decoded) plainText = JSON.parse(decoded.body).text;
   }
@@ -685,12 +705,12 @@ export class NoteStore {
   /** 摆放：只动坐标/尺寸/颜色/层叠，不制造正文修订。 */
   savePlacement(
     userId: string,
-    input: { opId: string; noteId: string; baseRow: number; placement: NoteView['placement'] },
+    input: { opId: string; noteId: string; baseRow: number; placement: Partial<NoteView['placement']> },
   ): { ok: true; note: NoteView } | { error: 'missing' | 'deleted' | 'conflict'; note?: NoteView } {
     const row = this.get(userId, input.noteId);
     if (!row) return { error: 'missing' };
     if (row.deleted === 1) return { error: 'deleted', note: noteView(row) };
-    const place = placementOf(input.placement);
+    const place = placementOf({ ...input.placement, color: input.placement.color ?? row.color });
     if (input.baseRow !== row.row_version) return { error: 'conflict', note: noteView(row) };
     const ts = this.now();
     return this.tx(() => {
@@ -1027,7 +1047,9 @@ export function createNotesApi(opts: {
           if ((TAPE_COLORS as readonly string[]).includes(row.color) || isDrinkColor(row.color)) continue;
           const entry = day(row.work_date);
           entry.notes += 1;
-          if (entry.colors.length < 5) entry.colors.push(NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number]) ? row.color : NOTE_COLORS[0]);
+          if (entry.colors.length < 5) {
+            entry.colors.push(isSketchColor(row.color) ? SKETCH_COLOR : NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number]) ? row.color : NOTE_COLORS[0]);
+          }
         }
         const photos = store.db.prepare(`SELECT work_date, COUNT(*) AS n FROM note_assets
           WHERE user_id = ? AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ? GROUP BY work_date`)
@@ -1350,7 +1372,7 @@ export function createNotesApi(opts: {
           opId: body.opId,
           noteId: body.noteId,
           baseRow,
-          placement: placementOf(p as Partial<NoteRow>),
+          placement: p as Partial<NoteView['placement']>,
         });
         if ('error' in result) {
           if (result.error === 'missing') return { status: 404, body: { error: '没有这张便利贴' } };

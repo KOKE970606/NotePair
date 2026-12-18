@@ -198,7 +198,7 @@ footer { color: var(--soft); font-size: 13px; }
   <ul class="keep">
     <li>页面拿不到主机地址和登录凭据。登录用的 cookie 只在主进程里读，所以页面就算出了问题，也偷不走你的登录。</li>
     <li><a href="../desktop/cli/guide.md">本机智能体</a>用 Node 24 运行 <code>cli/doubear.cjs</code>，通过随机 Windows 命名管道向桌面主进程发 <code>POST /pen</code>，不另开 TCP 端口。当前桌面资料目录的 <code>pen-session.json</code> 保存实例编号和独立口令，正常退出清除。能读取它的程序可以调用这些动作。</li>
-    <li>智能体操作手账与核对结果只用 CLI。默认连接唯一运行的版本。多份会话文件只探测管道连通性，多个版本同时运行时要指定目标，不改连。<code>pen.cjs</code> 通过主机核对登录账号，按顺序读写当天的普通贴（含整贴加星、扣星）、添加独立相纸、记录饮品。历史、知识库和统计只读。先存本机再补交，主机接口和表不变。</li>
+    <li>智能体操作手账与核对结果只用 CLI。默认连接唯一运行的版本。多份会话文件只探测管道连通性，多个版本同时运行时要指定目标，不改连。<code>pen.cjs</code> 通过主机核对登录账号，按顺序读写当天的普通贴（含整贴加星、扣星）、<strong>草图纸</strong>（<code>sketch list/read/create/update/patch</code>，由 <code>pen-sketch.cjs</code> 做色板纠偏与自动排版）、画板胶带（<code>tape create/update</code>）、独立相纸（<code>photo add/update</code>）、天气与心情图章（<code>day read/set</code>）、记录饮品；暂不开放 CLI 删除。历史（除图章补选）、知识库和统计只读。先存本机再补交，主机接口和表不变。</li>
     <li><code>drink water coffee</code> 一次记入两种饮品。沿用今天各自的饮品栏，缺的自动摆放。每杯追加一行手账时区的时间，回执给出各自新增和累计杯数。</li>
     <li>随手记 <code>jot</code> 只发一次 <code>note create</code>。桌面端选纸色，<code>pen-paper.mjs</code> 沿用粘贴排版和 v2 正文，按内容与画板已有的可见范围估算宽高、避开旧贴。命令行只回成功标记、编号、保存状态与位置提示，无需截图或控制窗口。详见<a href="../desktop/cli/reference.md">命令参考</a>。</li>
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。永久删除前由原生对话框确认。</li>
@@ -473,12 +473,13 @@ footer { color: var(--soft); font-size: 13px; }
 <section id="reference">
   <h2>查表</h2>
   <ul class="keep">
-    <li>收纳盒共用一扇透明窗口。小助手监听这扇窗口所在线程的显隐事件。收纳盒可见而输入子窗被隐藏时，自动恢复子窗，不抢焦点。解除挂接时停止监听。首次启动和显示器变化时，先在 Electron 中设置全部屏幕的工作区外接矩形，再按物理像素挂接。显示后核对实际尺寸，若仍被截成一屏，放弃接管或恢复原生图标，保留原布局。首帧、数据和窗口范围都确认就绪后才隐藏原生图标。只恢复本次藏起的图标。渲染退出、重新挂接失败、解除最后一盒、托盘恢复与退出共用恢复路径。恢复失败时可重试。读不出配置时保留原件，写盘成功才更新布局。</li>
+    <li>收纳盒共用一扇透明窗口。小助手监听舞台所在线程的显隐通知，并在原消息循环里每秒复核一次可见舞台。只恢复同进程的直属输入子窗。若同一宿主的桌面视图挡住舞台，仅把舞台放回该视图前面，不激活、不轮询鼠标。复用挂接时沿用监听，解绑时停止监听和定时复核。小助手用现有管道上报 stage-input。主进程将输入异常、恢复和页面响应状态记到本机 desktop-tray/input.log，最多 64 行，仅含时间和固定状态。首次启动和显示器变化时，先在 Electron 中设置全部屏幕的工作区外接矩形，再按物理像素挂接。显示后核对实际尺寸，若仍被截成一屏，放弃接管或恢复原生图标，保留原布局。首帧、数据和窗口范围都确认就绪后才隐藏原生图标。只恢复本次藏起的图标。渲染退出、重新挂接失败、解除最后一盒、托盘恢复与退出共用恢复路径。恢复失败时可重试。读不出配置时保留原件，写盘成功才更新布局。</li>
     <li>小镇和桌面贴共用 <code>note-editor/blocks.js</code> 和 <code>block-view.js</code>。表格和流程图保存在 v2 正文的文本中，行标记按原文行号计算。<code>blocks.css</code> 也为每日整理的对比和步骤排版。</li>
     <li>启动、唤醒和开窗都由 <code>notes-local.cjs</code> 的 <code>start()</code> 校验账号并恢复补传。收起前用 <code>flush()</code> 等待落盘。新的一天保留喝水一排的恢复逻辑，旧规划贴可读写，空白日不再新建规划贴。</li>
     <li>备份目录不可读时，GET /api/admin/background 仍返回任务状态，backup.readError 说明原因，overdue 为 null。GET /api/admin/backups 返回 503，避免把读不到的备份当成零份。</li>
     <li>GET /api/notes/day 返回 ownerId 和 deletions.notes、deletions.assets，仅含删项的编号及 rowVersion。只接受同账号同日的更高版本标记，跳过本机变动、冲突和在途稿。空响应不能证明删除。</li>
     <li>GET 和 POST /api/notes/day-meta 可带 expectedOwnerId 核对会话。写入还可带 opId，复用 note_ops 保存回执（kind 为 day-meta，note_id 为日期）。图章按主机、账号和日期暂存，重试沿用同一编号。旧主机没有新增的账号校验及图章回执。</li>
+    <li>草图纸（F27）不新开进程、窗口、IPC 通道或数据库表：复用 <code>notes</code> 表与 <code>/api/notes/*</code>，按 <code>SKETCH_COLOR = '#ffffff'</code> 与 <code>format_version = 1</code> 识别，正文存流程图形与自由手画笔迹 JSON；桌面端由 <code>town-sketch.js</code> + <code>town-sketch.css</code>（含 <code>desktop/vendor/rough.js</code>、<code>perfect-freehand.js</code> 与 <code>Excalifont</code> / <code>Xiaolai</code> woff2 字体）多实例驱动，浮窗折起为 232×164 缩略卡，第一版暂不进每日整理与知识库。</li>
   </ul>
   <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台页面按顺序加载 <code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>、<code>tray-stage-panel.js</code>、<code>tray-stage.js</code>。动画层也加载前两个脚本，与桌面舞台共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。桌面舞台保持分层，通过 <code>tray:stage-shape</code> 将盒子和图标的位置交给 Windows。悬停不改窗口，拖动或弹出面板时临时接住空白，结束后恢复。</p>
   <div>

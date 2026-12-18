@@ -19,6 +19,13 @@
 | 霞鹜文楷轻便版 | [LXGW WenKai Lite](https://github.com/lxgw/LxgwWenKai-Lite) | [OFL-LXGW-WenKai-Lite.txt](assets/fonts/OFL-LXGW-WenKai-Lite.txt) |
 | 霞鹜漫黑 | [LXGW Marker Gothic](https://github.com/lxgw/LxgwMarkerGothic) | [OFL-LXGW-Marker-Gothic.txt](assets/fonts/OFL-LXGW-Marker-Gothic.txt) |
 | 悠哉字体 | [Yozai](https://github.com/lxgw/yozai-font) | [OFL-Yozai.txt](assets/fonts/OFL-Yozai.txt) |
+| Excalifont | [Excalidraw Excalifont](https://github.com/excalidraw/excalidraw) | SIL OFL 1.1（`assets/fonts/Excalifont-Regular.woff2`） |
+| 小赖字体（Xiaolai） | [Xiaolai Font v3.126](https://github.com/lxgw/kose-font) | SIL OFL 1.1（`assets/fonts/Xiaolai-Regular.woff2`） |
+
+## 草图纸手绘组件
+
+- **rough.js (`roughjs@4.6.6`)**：Copyright (c) Preet Shihn，采用 MIT 许可，见 [rough.LICENSE](desktop/vendor/rough.LICENSE)。
+- **perfect-freehand (`perfect-freehand@1.2.3`)**：Copyright (c) Steve Ruiz，采用 MIT 许可，见 [perfect-freehand.LICENSE](desktop/vendor/perfect-freehand.LICENSE)。
 
 设计试样目录也保留了[文楷轻便版的许可](docs/visual-concepts/diary-town-v2/font-trial/OFL-LXGW-WenKai-Lite.txt)。
 

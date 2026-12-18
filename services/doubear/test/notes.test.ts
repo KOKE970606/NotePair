@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { DouBearStore } from '../src/store.ts';
-import { NoteStore, dayKeyInZone, isValidDateKey, noteView } from '../src/notes.ts';
+import { NoteStore, SKETCH_COLOR, dayKeyInZone, isValidDateKey, noteView } from '../src/notes.ts';
 
 async function fresh() {
   const root = await mkdtemp(join(tmpdir(), 'doubear-notes-'));
@@ -228,4 +228,36 @@ test('日界：按 IANA 时区取自然日，非法日期明确拒绝', () => {
   assert.equal(view.placement.height, 940);
   assert.equal(view.placement.color, '#fff0ad');
   assert.equal('src' in view, false);
+});
+
+test('草图纸：v1 正文、最大 1080×940 摆放、省略颜色改尺寸不回退并取标题为 plainText', async () => {
+  const { root, db, notes } = await fresh();
+  try {
+    const sketchBody = JSON.stringify({ kind: 'sketch', v: 1, title: '选题拆解', shapes: [], edges: [], strokes: [] });
+    const created = notes.create('u1', base({
+      noteId: 'sketch-0001',
+      body: sketchBody,
+      formatVersion: 1,
+      placement: { x: 40, y: 50, width: 1080, height: 940, color: SKETCH_COLOR, z: 1 },
+    }));
+    assert.equal('created' in created && created.created, true);
+    if (!('created' in created)) return;
+    assert.equal(created.note.plainText, '选题拆解');
+    assert.equal(created.note.placement.width, 1080);
+    assert.equal(created.note.placement.color, SKETCH_COLOR);
+
+    const moved = notes.savePlacement('u1', {
+      opId: 'op-place-sketch-1',
+      noteId: 'sketch-0001',
+      baseRow: 1,
+      placement: { x: 100, y: 120, width: 1020, height: 600, z: 2 },
+    });
+    assert.equal('ok' in moved && moved.ok, true);
+    if (!('ok' in moved)) return;
+    assert.equal(moved.note.placement.color, SKETCH_COLOR);
+    assert.equal(moved.note.placement.width, 1020);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

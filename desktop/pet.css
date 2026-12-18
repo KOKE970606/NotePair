@@ -1,3 +1,7 @@
+:root {
+  --cur-pinch-open: url('./assets/cursor-pinch-open.png') 4 11, grab;
+  --cur-pinch-closed: url('./assets/cursor-pinch-closed.png') 6 13, grabbing;
+}
 html,
 body {
   width: 100%;
@@ -208,7 +212,7 @@ body.is-turned .note-cue { visibility: hidden; }
 .pet.is-expecting { transform: scale(1.07); }
 
 /* 拖着小熊走时是攥紧的手，松手换回点一下的手指（用户 11-27）。 */
-body.is-moving, body.is-moving * { cursor: grabbing !important; }
+body.is-moving, body.is-moving * { cursor: var(--cur-pinch-closed, grabbing) !important; }
 
 /* 小纸从熊肚子上的粉口袋里探出来，下沿插在袋口里；画在桌宠窗口内，不另开窗口。
    位置按 assets/pet.png 量的：口袋横向居中在 49.6%，袋口在 62.5vw；纸顶不碰下巴（约 50vw）。换图要重量。 */
@@ -221,7 +225,7 @@ body[data-looseleaf="pet"] .note-cue__paper {
   --cue-tilt: -4;
   position: relative; width: 100%; height: 100%; background-color: var(--cue-paper, #ffe995);
   border-radius: 2px 22% 2px 2px; box-shadow: 0 2px 4px rgba(84, 70, 50, .22);
-  transform: rotate(-4deg); transform-origin: 50% 100%; cursor: grab; touch-action: none;
+  transform: rotate(-4deg); transform-origin: 50% 100%; cursor: var(--cur-pinch-open, grab); touch-action: none;
   animation: cue-pop .28s cubic-bezier(.34, 1.56, .64, 1);
 }
 /* 小纸本身很小，命中区放宽，不用精确捏住。 */

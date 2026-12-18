@@ -1,0 +1,1887 @@
+// F27 草图纸多实例渲染与交互引擎（无打包器、经典脚本，复用 rough.js 与 perfect-freehand）。
+/* global rough, PerfectFreehand, api, select, announce, isHistory, state, floatId, SKETCH_COLOR */
+
+const sketchEditors = new Map();
+
+function parseSketchBody(raw) {
+  const empty = { kind: 'sketch', v: 1, title: '草图纸', shapes: [], edges: [], strokes: [] };
+  if (typeof raw !== 'string' || !raw.trim()) return empty;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return empty;
+    return {
+      kind: 'sketch',
+      v: 1,
+      title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim().slice(0, 24) : '草图纸',
+      shapes: Array.isArray(parsed.shapes) ? parsed.shapes : [],
+      edges: Array.isArray(parsed.edges) ? parsed.edges : [],
+      strokes: Array.isArray(parsed.strokes) ? parsed.strokes : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function mountSketchEditor(node, item) {
+  if (!node || !item || sketchEditors.has(item.id)) return;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const SKETCH_SAVE_MAX = 190_000;
+  const MAX_UNDO = 60;
+  const safe = String(item.id).replace(/[^A-Za-z0-9_-]/g, '');
+  const texId = `crayonTex-${safe}`;
+  const miniTexId = `crayonTexMini-${safe}`;
+  const thumbTexId = `crayonTexThumb-${safe}`;
+
+  const PEN_PRESETS = {
+    'pen-fine':   { size: 4.6,  thinning: 0.45, smoothing: 0.55, streamline: 0.52, layer: 'front' },
+    'pen-marker': { size: 10.5, thinning: 0.16, smoothing: 0.50, streamline: 0.55, layer: 'front' },
+    'pen-crayon': { size: 22,   thinning: 0.06, smoothing: 0.36, streamline: 0.42, layer: 'back' },
+  };
+  const SIZE_TIERS = {
+    text:   { sm: 15, md: 21, lg: 30 },
+    shape:  { sm: 13, md: 18, lg: 26 },
+    dashed: { sm: 12, md: 16, lg: 22 },
+    edge:   { sm: 12, md: 16, lg: 22 },
+  };
+  const DEFAULT_SHAPE_FILL = { rect: '#fff0ad', ellipse: '#dcecf4', dashed: '', text: '' };
+  const SPAWN_LABELS = { rect: '圆角框', ellipse: '圆 / 椭圆', dashed: '虚线分组框' };
+
+  const root = document.createElement('div');
+  root.className = 'sketch-root';
+  root.innerHTML = `
+    <div class="sketch-stage">
+      <svg class="sketch-svg" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <filter id="${texId}" x="-12%" y="-12%" width="124%" height="124%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" seed="5" result="noise"/>
+            <feDisplacementMap in="SourceGraphic" in2="noise" scale="2.8" xChannelSelector="R" yChannelSelector="G"/>
+          </filter>
+        </defs>
+        <g class="sketch-viewport">
+          <g class="sketch-layer-dashed"></g>
+          <g class="sketch-layer-back"></g>
+          <g class="sketch-layer-shapes"></g>
+          <g class="sketch-layer-edges"></g>
+          <g class="sketch-layer-front"></g>
+          <g class="sketch-layer-ui"></g>
+        </g>
+      </svg>
+      <div class="sketch-measure" aria-hidden="true"></div>
+    </div>
+
+    <div class="sketch-title-corner">
+      <img src="assets/sketch-icon.png" alt="" draggable="false">
+      <button type="button" class="sketch-title-btn" title="点一下改标题">草图纸</button>
+      <input type="text" class="sketch-title-input" hidden maxlength="24" aria-label="修改草图纸标题">
+    </div>
+
+    <div class="sketch-text-card" hidden>
+      <svg class="hand-frame" aria-hidden="true"></svg>
+      <textarea class="sketch-card-textarea" rows="2" spellcheck="false"></textarea>
+      <svg class="card-hsep" aria-hidden="true" viewBox="0 0 220 6" preserveAspectRatio="none"><path d="M2 3.1 Q 56 1.7, 112 3.4 T 218 2.8" fill="none" stroke="#8e7b63" stroke-width="1.15" stroke-linecap="round" opacity="0.34" vector-effect="non-scaling-stroke"/></svg>
+      <div class="card-style-bar">
+        <button type="button" class="size-btn" data-size="sm" title="小字">A</button>
+        <button type="button" class="size-btn" data-size="md" title="中字">A</button>
+        <button type="button" class="size-btn" data-size="lg" title="大字">A</button>
+        <span class="card-sep"></span>
+        <button type="button" class="card-color-dot" data-color="#2a2420" title="深墨"></button>
+        <button type="button" class="card-color-dot" data-color="#c2412d" title="朱砂红"></button>
+        <button type="button" class="card-color-dot" data-color="#2c4f9e" title="晴蓝"></button>
+        <button type="button" class="card-color-dot" data-color="#3b7a4b" title="草绿"></button>
+        <button type="button" class="card-color-dot" data-color="#df6b3c" title="暖橘"></button>
+        <button type="button" class="card-color-dot" data-color="#b88414" title="暖金"></button>
+      </div>
+    </div>
+
+    <div class="sketch-ctx-pop" hidden role="toolbar" aria-label="填充色与撕掉">
+      <svg class="hand-frame" aria-hidden="true"></svg>
+      <button type="button" class="fill-dot is-none" data-fill="" title="无填充"></button>
+      <button type="button" class="fill-dot" data-fill="#fff0ad" title="鹅黄"></button>
+      <button type="button" class="fill-dot" data-fill="#dfead6" title="嫩绿"></button>
+      <button type="button" class="fill-dot" data-fill="#dcecf4" title="晴蓝"></button>
+      <button type="button" class="fill-dot" data-fill="#e4dff3" title="丁香"></button>
+      <button type="button" class="fill-dot" data-fill="#fce2c4" title="杏橘"></button>
+      <span class="ctx-sep" data-role="fill-sep"></span>
+      <button type="button" class="ctx-del" title="撕掉 (Delete)" aria-label="撕掉">
+        <svg viewBox="0 0 24 24"><path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/></svg>
+      </button>
+    </div>
+
+    <div class="sketch-rclick-slip" hidden>
+      <svg class="hand-frame" aria-hidden="true"></svg>
+      <button type="button" class="menu-item">
+        <svg viewBox="0 0 24 24"><path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/></svg>
+        <span>撕掉</span>
+      </button>
+    </div>
+
+    <div class="sketch-dock" role="toolbar" aria-label="画纸文具">
+      <svg class="hand-frame" aria-hidden="true"></svg>
+      <button type="button" class="tool-item" data-tool="rect" data-spawn="rect" title="圆角框：点一下或拖到纸上">
+        <svg class="tool-icon" viewBox="0 0 28 28"><path d="M4.5 9.2c0-1.9 1.4-3.2 3.3-3.3l12.4-.2c1.9 0 3.3 1.4 3.3 3.3v9.6c0 1.9-1.4 3.3-3.3 3.3H7.8c-1.9 0-3.3-1.4-3.3-3.3Z" fill="#fff0ad" stroke="#6f5a43" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        <svg class="tool-stroke" viewBox="0 0 32 12" aria-hidden="true"><path d="M4.8 6.4 Q 16 4.8, 27.2 6.3" fill="none" stroke="#6f5a43" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/></svg>
+      </button>
+      <button type="button" class="tool-item" data-tool="ellipse" data-spawn="ellipse" title="圆 / 椭圆：点一下或拖到纸上">
+        <svg class="tool-icon" viewBox="0 0 28 28"><ellipse cx="14" cy="14" rx="10" ry="7.4" fill="#dcecf4" stroke="#6f5a43" stroke-width="1.5"/></svg>
+        <svg class="tool-stroke" viewBox="0 0 32 12" aria-hidden="true"><path d="M4.8 6.1 Q 16 7.4, 27.2 5.9" fill="none" stroke="#6f5a43" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/></svg>
+      </button>
+      <button type="button" class="tool-item" data-tool="dashed" data-spawn="dashed" title="虚线分组框：圈一组步骤用">
+        <svg class="tool-icon" viewBox="0 0 28 28" fill="none" stroke="#6f5a43" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.7 9.6c-.1-2.1.8-3.1 2.9-3.3"/>
+          <path d="M10.4 6.1c1.7.1 3.3-.2 4.8.1"/>
+          <path d="M18.1 6.2c2.8-.1 4.8.4 5.2 2.2"/>
+          <path d="M23.4 11.4c.2 1.6-.1 3.1.1 4.6"/>
+          <path d="M23.3 18.8c-.2 2.1-1.2 3-3.5 3"/>
+          <path d="M16.9 21.7c-1.6.2-3.2-.1-4.8.1"/>
+          <path d="M9.2 21.8c-2.6.1-4.2-.6-4.5-2.6"/>
+          <path d="M4.5 16.4c.2-1.4-.1-2.7.1-4"/>
+        </svg>
+        <svg class="tool-stroke" viewBox="0 0 32 12" aria-hidden="true" fill="none" stroke="#6f5a43" stroke-width="1.6" stroke-linecap="round" opacity="0.65">
+          <path d="M4.8 6.4 Q 8.0 5.4, 11.2 6.3"/>
+          <path d="M14.6 5.9 Q 17.0 6.7, 19.6 5.8"/>
+          <path d="M23.0 6.2 Q 25.4 5.5, 27.2 6.3"/>
+        </svg>
+      </button>
+
+      <span class="desk-sep"></span>
+
+      <button type="button" class="tool-item" data-tool="pen-fine" title="细墨笔（再点一下或按 Esc 放下）">
+        <svg class="tool-icon" viewBox="0 0 28 28">
+          <g transform="rotate(24 14 14)">
+            <path d="M11.6 3.6c0-1 .9-1.6 2.4-1.6s2.4.6 2.4 1.6v14.2l-2.4 6.6-2.4-6.6Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/>
+            <path d="M11.6 7.5h4.8" stroke="#6f5a43" stroke-width="1.3"/>
+            <path class="pen-dye" d="M12.3 17.8h3.4L14 23.6Z" fill="#3d3228"/>
+          </g>
+        </svg>
+        <svg class="tool-stroke" viewBox="0 0 32 12" aria-hidden="true">
+          <path d="M2.5 7.2 Q 9.5 3.2, 16.0 6.8 T 29.5 5.2" fill="none" style="stroke: var(--pen-accent, #3d3228)" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+
+      <button type="button" class="tool-item" data-tool="pen-marker" title="粗马克笔（再点一下或按 Esc 放下）">
+        <svg class="tool-icon" viewBox="0 0 28 28">
+          <g transform="rotate(22 14 14)">
+            <rect x="10.2" y="2.8" width="7.6" height="13.8" rx="2.1" fill="#f6e7cf" stroke="#6f5a43" stroke-width="1.45"/>
+            <path class="pen-dye" d="M10.2 12.2h7.6v3.2h-7.6Z" fill="#3d3228" opacity=".88"/>
+            <path d="M11.4 16.6h5.2l-.6 3.4h-4Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.35" stroke-linejoin="round"/>
+            <path class="pen-dye" d="M12.1 20h3.8l-3.4 4.2-.6-.9Z" fill="#3d3228" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/>
+          </g>
+        </svg>
+        <svg class="tool-stroke" viewBox="0 0 32 12" aria-hidden="true">
+          <path d="M3.2 6.4 Q 16.0 4.4, 28.8 6.6" fill="none" style="stroke: var(--pen-accent, #3d3228)" stroke-width="4.2" stroke-linecap="round"/>
+        </svg>
+      </button>
+
+      <button type="button" class="tool-item" data-tool="pen-crayon" title="颗粒粗蜡笔（再点一下或按 Esc 放下）">
+        <svg class="tool-icon" viewBox="0 0 28 28">
+          <g transform="rotate(20 14 14)">
+            <path class="pen-dye" d="M9.6 6.2c0-1.6 1.5-2.6 4.4-2.6s4.4 1 4.4 2.6v12.8l-1.9 4.8h-5l-1.9-4.8Z" fill="#e9b935" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/>
+            <rect x="9.6" y="8.2" width="8.8" height="8" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.3"/>
+            <path d="M11.4 10.7h5.2M11.4 13.7h5.2" stroke="#6f5a43" stroke-width="1.25" stroke-linecap="round"/>
+          </g>
+        </svg>
+        <svg class="tool-stroke" viewBox="0 0 32 12" aria-hidden="true">
+          <defs>
+            <filter id="${miniTexId}" filterUnits="userSpaceOnUse" x="-4" y="-6" width="40" height="24">
+              <feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" seed="7" result="noise"/>
+              <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.0" xChannelSelector="R" yChannelSelector="G"/>
+            </filter>
+          </defs>
+          <path d="M4.2 6.4 Q 16.0 4.3, 27.8 6.5" fill="none" style="stroke: var(--pen-accent, #e9b935)" stroke-width="7.2" stroke-linecap="round" filter="url(#${miniTexId})"/>
+          <g fill="#fffdf9" opacity="0.72">
+            <ellipse cx="8.6" cy="5.2" rx="1.1" ry="0.55" transform="rotate(-12 8.6 5.2)"/>
+            <circle cx="13.4" cy="7.4" r="0.65"/>
+            <ellipse cx="17.8" cy="4.9" rx="1.25" ry="0.5" transform="rotate(8 17.8 4.9)"/>
+            <circle cx="21.9" cy="7.1" r="0.7"/>
+            <ellipse cx="25.2" cy="5.4" rx="0.95" ry="0.45" transform="rotate(-10 25.2 5.4)"/>
+          </g>
+        </svg>
+      </button>
+
+      <button type="button" class="tool-item" data-tool="eraser" title="橡皮：擦手画笔迹，也能直接划掉箭头">
+        <svg class="tool-icon" viewBox="0 0 28 28">
+          <g transform="rotate(-22 14 14)">
+            <rect x="5.4" y="8.8" width="17.2" height="10.4" rx="2.6" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.45"/>
+            <path d="M5.4 11.4c0-1.4 1.2-2.6 2.6-2.6h4.8v10.4H8c-1.4 0-2.6-1.2-2.6-2.6Z" fill="#f3cf6b" stroke="#6f5a43" stroke-width="1.35"/>
+            <path d="M14.6 11.8h5.2" stroke="#c2412d" stroke-width="1.4" stroke-linecap="round"/>
+          </g>
+        </svg>
+        <svg class="tool-stroke" viewBox="0 0 32 12" aria-hidden="true" fill="none" stroke="#c2412d" stroke-width="2" stroke-linecap="round" opacity="0.86">
+          <path d="M2.6 6.4 Q 5.6 5.2, 8.4 6.2"/>
+          <path d="M11.6 6.0 Q 14.2 7.0, 16.2 5.8"/>
+          <path d="M19.4 6.1 Q 22.4 5.0, 25.0 6.4"/>
+          <path d="M27.8 6.0 L 29.4 5.6"/>
+        </svg>
+      </button>
+
+      <span class="desk-sep"></span>
+
+      <div class="ink-dots" role="group" aria-label="画笔与线条颜色">
+        <button type="button" class="ink-dot is-active" data-color="#3d3228" title="深棕墨"></button>
+        <button type="button" class="ink-dot" data-color="#c2412d" title="朱砂红"></button>
+        <button type="button" class="ink-dot" data-color="#2c4f9e" title="晴蓝"></button>
+        <button type="button" class="ink-dot" data-color="#3b7a4b" title="草绿"></button>
+        <button type="button" class="ink-dot" data-color="#df6b3c" title="暖橘"></button>
+        <button type="button" class="ink-dot" data-color="#e9b935" title="蜂蜜黄"></button>
+      </div>
+    </div>
+  `;
+  node.append(root);
+
+  const stage = root.querySelector('.sketch-stage');
+  const svg = root.querySelector('.sketch-svg');
+  const layerDashed = root.querySelector('.sketch-layer-dashed');
+  const layerBack = root.querySelector('.sketch-layer-back');
+  const layerShapes = root.querySelector('.sketch-layer-shapes');
+  const layerEdges = root.querySelector('.sketch-layer-edges');
+  const layerFront = root.querySelector('.sketch-layer-front');
+  const layerUi = root.querySelector('.sketch-layer-ui');
+  const textMeasure = root.querySelector('.sketch-measure');
+
+  const titleBtn = root.querySelector('.sketch-title-btn');
+  const titleInput = root.querySelector('.sketch-title-input');
+  const ctxPop = root.querySelector('.sketch-ctx-pop');
+  const rclickSlip = root.querySelector('.sketch-rclick-slip');
+  const textEditorCard = root.querySelector('.sketch-text-card');
+  const cardTextarea = root.querySelector('.sketch-card-textarea');
+  const dockEl = root.querySelector('.sketch-dock');
+
+  const rc = typeof rough !== 'undefined' ? rough.svg(svg) : null;
+
+  let sheet = parseSketchBody(item.body);
+  let lastSavedBody = item.body || JSON.stringify(sheet);
+  let dirty = false;
+  let saveTimer = 0;
+
+  let currentTool = 'select';
+  let lastPenTool = 'pen-fine';
+  let currentColor = '#3d3228';
+  let selection = null;
+  let editTarget = null;
+  let editDraft = null;
+  let editAnchor = null;
+  let rclickTarget = null;
+  let interaction = null;
+  const undoStack = [];
+  const redoStack = [];
+  let uidSeq = 1;
+
+  const isEditable = () => !isHistory() && (floatId ? !!state?.accountEditable : !!state?.editable);
+  const uid = (p) => `${p}_${Date.now().toString(36)}_${(uidSeq++).toString(36)}`;
+  const randSeed = () => Math.floor(Math.random() * 2147483640) + 1;
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const defaultFontSize = (kind) => (SIZE_TIERS[kind] || SIZE_TIERS.shape).md;
+  const setPinching = (on) => document.body.classList.toggle('is-pinching', !!on);
+
+  function svgEl(tag, attrs, textContent) {
+    const el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    }
+    if (textContent !== undefined) el.textContent = textContent;
+    return el;
+  }
+
+  function svgCursor(inner, hx, hy, fallback) {
+    const raw = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">${inner}</svg>`;
+    return `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(raw)}") ${hx} ${hy}, ${fallback}`;
+  }
+
+  function buildToolCursor(tool, color) {
+    const c = color || '#3d3228';
+    if (tool === 'pen-fine') {
+      return svgCursor(`
+        <g transform="rotate(34 15 17)">
+          <path d="M12.6 4.2c0-1 .9-1.6 2.4-1.6s2.4.6 2.4 1.6v14.8l-2.4 7.2-2.4-7.2Z" fill="#fbf8f1" stroke="#504436" stroke-width="1.55" stroke-linejoin="round"/>
+          <path d="M12.6 8.2h4.8" stroke="#504436" stroke-width="1.35"/>
+          <path d="M13.3 19h3.4L15 25.4Z" fill="${c}"/>
+        </g>`, 4, 28, 'crosshair');
+    }
+    if (tool === 'pen-marker') {
+      return svgCursor(`
+        <g transform="rotate(34 15 17)">
+          <rect x="11" y="3.2" width="8" height="14.2" rx="2.2" fill="#f6e7cf" stroke="#504436" stroke-width="1.55"/>
+          <path d="M11 12.8h8v3.3h-8Z" fill="${c}" opacity=".9"/>
+          <path d="M12.3 17.4h5.4l-.6 3.5h-4.2Z" fill="#fbf8f1" stroke="#504436" stroke-width="1.4" stroke-linejoin="round"/>
+          <path d="M13 20.9h4l-3.6 4.4-.7-1Z" fill="${c}" stroke="#504436" stroke-width="1.25" stroke-linejoin="round"/>
+        </g>`, 4, 28, 'crosshair');
+    }
+    if (tool === 'pen-crayon') {
+      return svgCursor(`
+        <g transform="rotate(32 15 17)">
+          <path d="M10.4 6.5c0-1.6 1.6-2.6 4.6-2.6s4.6 1 4.6 2.6v13l-2 5h-5.2l-2-5Z" fill="${c}" stroke="#504436" stroke-width="1.55" stroke-linejoin="round"/>
+          <rect x="10.4" y="8.8" width="9.2" height="8" fill="#fbf8f1" stroke="#504436" stroke-width="1.35"/>
+          <path d="M12.2 11.4h5.6M12.2 14.3h5.6" stroke="#504436" stroke-width="1.3" stroke-linecap="round"/>
+        </g>`, 5, 27, 'crosshair');
+    }
+    if (tool === 'eraser') {
+      return svgCursor(`
+        <g transform="rotate(-18 15 17)">
+          <rect x="5.5" y="10" width="18.2" height="11" rx="2.8" fill="#fbf8f1" stroke="#504436" stroke-width="1.55"/>
+          <path d="M5.5 12.6c0-1.4 1.2-2.6 2.6-2.6h5.2v11H8.1c-1.4 0-2.6-1.2-2.6-2.6Z" fill="#f3cf6b" stroke="#504436" stroke-width="1.4"/>
+          <path d="M15.4 13h5.4" stroke="#c2412d" stroke-width="1.45" stroke-linecap="round"/>
+        </g>`, 6, 25, 'cell');
+    }
+    if (['rect', 'ellipse', 'dashed'].includes(tool)) {
+      return svgCursor(`
+        <path d="M16 6.2c-.3 5.8.3 13.6 0 19.6M6.4 16.2c6.2-.4 13.2.4 19.2-.2" fill="none" stroke="#504436" stroke-width="1.8" stroke-linecap="round"/>
+      `, 16, 16, 'crosshair');
+    }
+    return '';
+  }
+
+  function compactPoints(pts) {
+    return pts.map(([x, y, p]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.round((p ?? 0.5) * 100) / 100]);
+  }
+
+  function serializeSheet() {
+    return JSON.stringify({
+      kind: 'sketch',
+      v: 1,
+      title: sheet.title || '草图纸',
+      shapes: sheet.shapes,
+      edges: sheet.edges,
+      strokes: sheet.strokes.map(st => ({ ...st, points: compactPoints(st.points) })),
+    });
+  }
+
+  function pushHistory() {
+    undoStack.push(clone(sheet));
+    if (undoStack.length > MAX_UNDO) undoStack.shift();
+    redoStack.length = 0;
+  }
+
+  function flushSave() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    if (!dirty || !isEditable()) return true;
+    const json = serializeSheet();
+    if (json.length > SKETCH_SAVE_MAX) {
+      announce?.('这张草图纸笔迹太多啦，先擦掉一点或再抽一张');
+      return false;
+    }
+    dirty = false;
+    if (json !== lastSavedBody) {
+      lastSavedBody = json;
+      api.patch({ id: item.id, body: json });
+    }
+    return true;
+  }
+
+  function saveSheet() {
+    const json = serializeSheet();
+    if (json.length > SKETCH_SAVE_MAX) {
+      if (undoStack.length) sheet = undoStack.pop();
+      announce?.('这张草图纸笔迹太多啦，先擦掉一点或再抽一张');
+      return false;
+    }
+    dirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { flushSave(); }, 420);
+    return true;
+  }
+
+  function syncTitleDom() {
+    const title = sheet.title || '草图纸';
+    if (titleBtn.textContent !== title) titleBtn.textContent = title;
+  }
+
+  function clientToWorld(clientX, clientY) {
+    const rect = svg.getBoundingClientRect();
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
+  function getSvgPathFromStroke(stroke) {
+    if (!stroke.length) return '';
+    const d = stroke.reduce(
+      (acc, [x0, y0], i, arr) => {
+        const [x1, y1] = arr[(i + 1) % arr.length];
+        acc.push(x0.toFixed(1), y0.toFixed(1), ((x0 + x1) / 2).toFixed(1), ((y0 + y1) / 2).toFixed(1));
+        return acc;
+      },
+      ['M', stroke[0][0].toFixed(1), stroke[0][1].toFixed(1), 'Q']
+    );
+    d.push('Z');
+    return d.join(' ');
+  }
+
+  function makeRoundedRectPath(x, y, w, h, r) {
+    const rad = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+    return `M ${x + rad} ${y} H ${x + w - rad} Q ${x + w} ${y} ${x + w} ${y + rad} V ${y + h - rad} Q ${x + w} ${y + h} ${x + w - rad} ${y + h} H ${x + rad} Q ${x} ${y + h} ${x} ${y + h - rad} V ${y + rad} Q ${x} ${y} ${x + rad} ${y} Z`;
+  }
+
+  function mulberry32(seed) {
+    let a = (seed >>> 0) || 1;
+    return () => {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function sampleRoundedRectPoints(x, y, w, h, r, step) {
+    const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+    const pts = [];
+    const pushLine = (x1, y1, x2, y2) => {
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      const n = Math.max(1, Math.round(len / step));
+      for (let i = 0; i < n; i++) {
+        const t = i / n;
+        pts.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]);
+      }
+    };
+    const pushArc = (cx, cy, a0, a1) => {
+      if (rad < 1) return;
+      const len = rad * Math.abs(a1 - a0);
+      const n = Math.max(2, Math.round(len / step));
+      for (let i = 0; i < n; i++) {
+        const a = a0 + (a1 - a0) * (i / n);
+        pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+      }
+    };
+    pushLine(x + rad, y, x + w - rad, y);
+    pushArc(x + w - rad, y + rad, -Math.PI / 2, 0);
+    pushLine(x + w, y + rad, x + w, y + h - rad);
+    pushArc(x + w - rad, y + h - rad, 0, Math.PI / 2);
+    pushLine(x + w - rad, y + h, x + rad, y + h);
+    pushArc(x + rad, y + h - rad, Math.PI / 2, Math.PI);
+    pushLine(x, y + h - rad, x, y + rad);
+    pushArc(x + rad, y + rad, Math.PI, Math.PI * 1.5);
+    return pts;
+  }
+
+  function appendHandDashedRect(parent, x, y, w, h, r, opts) {
+    const rand = mulberry32(opts.seed || 1);
+    const step = 2;
+    const pts = sampleRoundedRectPoints(x, y, w, h, r, step);
+    if (pts.length < 4) return;
+    const dashMin = opts.dashMin || 9;
+    const dashMax = opts.dashMax || 18;
+    const gapMin = opts.gapMin || 6;
+    const gapMax = opts.gapMax || 11;
+    const baseW = opts.strokeWidth || 1.7;
+    const color = opts.stroke || '#6f5a43';
+
+    let i = 0;
+    while (i < pts.length) {
+      const dashPts = Math.max(3, Math.round((dashMin + rand() * (dashMax - dashMin)) / step));
+      const gapPts = Math.max(2, Math.round((gapMin + rand() * (gapMax - gapMin)) / step));
+      const endIdx = Math.min(pts.length - 1, i + dashPts);
+      if (endIdx - i >= 2) {
+        const p0 = pts[i];
+        const p1 = pts[endIdx];
+        const pm = pts[Math.floor((i + endIdx) / 2)];
+        const dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len, ny = dx / len;
+        const sx = p0[0] + (rand() - 0.5) * 1.2;
+        const sy = p0[1] + (rand() - 0.5) * 1.2;
+        const ex = p1[0] + (rand() - 0.5) * 1.2;
+        const ey = p1[1] + (rand() - 0.5) * 1.2;
+        const bend = (rand() - 0.5) * 2.6;
+        const mx = pm[0] + nx * bend;
+        const my = pm[1] + ny * bend;
+        const sw = (baseW * (0.86 + rand() * 0.26)).toFixed(2);
+        parent.appendChild(svgEl('path', {
+          d: `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`,
+          fill: 'none',
+          stroke: color,
+          'stroke-width': sw,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        }));
+      }
+      i = endIdx + gapPts;
+    }
+  }
+
+  function paintHandFrame(el, seed) {
+    const frame = el.querySelector('.hand-frame');
+    if (!frame) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    if (!w || !h) return;
+    frame.setAttribute('viewBox', `-3 -3 ${w + 6} ${h + 6}`);
+    frame.innerHTML = '';
+    appendHandDashedRect(frame, 0.5, 0.5, w - 1, h - 1, 9, {
+      seed,
+      stroke: '#6f5a43',
+      strokeWidth: 1.45,
+      dashMin: 10,
+      dashMax: 20,
+      gapMin: 4,
+      gapMax: 7,
+    });
+  }
+
+  function paintSolidHandFrame(el, seed, radius) {
+    if (!el || typeof rough === 'undefined') return;
+    const frame = el.querySelector('.hand-frame');
+    if (!frame) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    if (!w || !h) return;
+    frame.setAttribute('viewBox', `-3 -3 ${w + 6} ${h + 6}`);
+    frame.innerHTML = '';
+    const r = Math.max(4, Math.min(radius || 20, (h - 1) / 2, (w - 1) / 2));
+    const x = 0.5, y = 0.5, rw = w - 1, rh = h - 1;
+    const d = [
+      `M ${x + r} ${y}`,
+      `L ${x + rw - r} ${y}`,
+      `A ${r} ${r} 0 0 1 ${x + rw} ${y + r}`,
+      `L ${x + rw} ${y + rh - r}`,
+      `A ${r} ${r} 0 0 1 ${x + rw - r} ${y + rh}`,
+      `L ${x + r} ${y + rh}`,
+      `A ${r} ${r} 0 0 1 ${x} ${y + rh - r}`,
+      `L ${x} ${y + r}`,
+      `A ${r} ${r} 0 0 1 ${x + r} ${y} Z`,
+    ].join(' ');
+    const g = rough.svg(frame).path(d, {
+      disableMultiStroke: true,
+      roughness: 1.2,
+      bowing: 0.95,
+      stroke: '#6f5a43',
+      strokeWidth: 1.55,
+      fill: 'none',
+      seed: seed || 9419,
+    });
+    g.querySelectorAll('path').forEach(p => {
+      p.setAttribute('stroke-linecap', 'round');
+      p.setAttribute('stroke-linejoin', 'round');
+    });
+    frame.appendChild(g);
+  }
+
+  function decorateHandSwatches() {
+    if (typeof rough === 'undefined') return;
+    const lightFills = new Set(['#fff0ad', '#dfead6', '#dcecf4', '#e4dff3', '#fce2c4']);
+    const swatches = root.querySelectorAll('.ink-dot, .card-color-dot, .fill-dot');
+    swatches.forEach((btn, idx) => {
+      btn.innerHTML = '';
+      const s = svgEl('svg', { class: 'swatch-svg', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+      const rcDot = rough.svg(s);
+      const seed = 7100 + idx * 97;
+      const isNone = btn.classList.contains('is-none');
+      const color = btn.dataset.color || btn.dataset.fill || '#ffffff';
+
+      if (isNone) {
+        const blob = rcDot.circle(12, 12, 12.6, {
+          fill: '#ffffff', fillStyle: 'solid',
+          stroke: 'rgb(111 90 67 / .48)', strokeWidth: 0.95,
+          roughness: 1.05, disableMultiStroke: true, seed,
+        });
+        const slash = rcDot.line(7.8, 16.2, 16.2, 7.8, {
+          stroke: '#c2412d', strokeWidth: 1.55, roughness: 0.9, disableMultiStroke: true, seed: seed + 7,
+        });
+        slash.querySelectorAll('path').forEach(p => p.setAttribute('stroke-linecap', 'round'));
+        s.appendChild(blob);
+        s.appendChild(slash);
+      } else {
+        const isLight = lightFills.has(color.toLowerCase());
+        const blob = rcDot.circle(12, 12, 12.8, {
+          fill: color, fillStyle: 'solid',
+          stroke: isLight ? 'rgb(111 90 67 / .42)' : 'rgb(80 68 54 / .22)',
+          strokeWidth: 0.9, roughness: 1.05, disableMultiStroke: true, seed,
+        });
+        s.appendChild(blob);
+      }
+
+      const ringWrap = svgEl('g', { class: 'swatch-ring' });
+      const ring = rcDot.circle(12, 12, 19.6, {
+        fill: 'none', stroke: '#504436', strokeWidth: 1.55,
+        roughness: 1.45, bowing: 1.1, disableMultiStroke: true, seed: seed + 19,
+      });
+      ring.querySelectorAll('path').forEach(p => {
+        p.setAttribute('stroke-linecap', 'round');
+        p.setAttribute('stroke-linejoin', 'round');
+      });
+      ringWrap.appendChild(ring);
+      s.appendChild(ringWrap);
+      btn.appendChild(s);
+    });
+  }
+
+  function decorateHandSeps() {
+    const seps = root.querySelectorAll('.desk-sep, .card-sep, .ctx-sep');
+    seps.forEach((sep, idx) => {
+      sep.innerHTML = '';
+      const isDock = sep.classList.contains('desk-sep');
+      const h = isDock ? 18 : 16;
+      const midY = h / 2;
+      const cx = (idx % 2 === 0) ? 2.1 : 3.9;
+      const dx = (idx % 2 === 0) ? 3.2 : 2.8;
+      const s = svgEl('svg', { viewBox: `0 0 6 ${h}`, width: 6, height: h, 'aria-hidden': 'true' });
+      s.style.display = 'block';
+      s.style.overflow = 'visible';
+      s.appendChild(svgEl('path', {
+        d: `M ${dx} 1.2 Q ${cx} ${midY}, ${6 - dx} ${h - 1.2}`,
+        fill: 'none', stroke: '#8e7b63', 'stroke-width': 1.25, 'stroke-linecap': 'round', opacity: 0.46,
+      }));
+      sep.appendChild(s);
+    });
+  }
+
+  function edgeAnchorOnShape(shape, targetX, targetY) {
+    const cx = shape.x + shape.w / 2;
+    const cy = shape.y + shape.h / 2;
+    const dx = targetX - cx, dy = targetY - cy;
+    if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return { x: cx, y: cy };
+    if (shape.kind === 'ellipse') {
+      const rx = Math.max(10, shape.w / 2 + 4);
+      const ry = Math.max(10, shape.h / 2 + 4);
+      const scale = 1 / Math.hypot(dx / rx, dy / ry);
+      return { x: cx + dx * scale, y: cy + dy * scale };
+    }
+    const hw = Math.max(10, shape.w / 2 + 4);
+    const hh = Math.max(10, shape.h / 2 + 4);
+    const tx = Math.abs(dx) > 0.001 ? hw / Math.abs(dx) : Infinity;
+    const ty = Math.abs(dy) > 0.001 ? hh / Math.abs(dy) : Infinity;
+    const t = Math.min(tx, ty);
+    return { x: cx + dx * t, y: cy + dy * t };
+  }
+
+  function defaultCurveOffset(p0, p2, seed) {
+    const dx = p2.x - p0.x, dy = p2.y - p0.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 24) return { bx: 0, by: 0 };
+    const mag = Math.min(34, Math.max(14, len * 0.16));
+    const sign = ((seed || 1) % 2 === 0) ? 1 : -1;
+    return { bx: Math.round((-dy / len) * mag * sign), by: Math.round((dx / len) * mag * sign) };
+  }
+
+  function resolveEdgeGeometry(edge) {
+    const fromShape = edge.fromId ? sheet.shapes.find(s => s.id === edge.fromId) : null;
+    const toShape = edge.toId ? sheet.shapes.find(s => s.id === edge.toId) : null;
+    const fallbackStart = edge.fromPos || { x: 100, y: 100 };
+    const fallbackEnd = edge.toPos || { x: 240, y: 100 };
+    const targetCenter = toShape ? { x: toShape.x + toShape.w / 2, y: toShape.y + toShape.h / 2 } : fallbackEnd;
+    const sourceCenter = fromShape ? { x: fromShape.x + fromShape.w / 2, y: fromShape.y + fromShape.h / 2 } : fallbackStart;
+    const p0 = fromShape ? edgeAnchorOnShape(fromShape, targetCenter.x, targetCenter.y) : fallbackStart;
+    const p2 = toShape ? edgeAnchorOnShape(toShape, sourceCenter.x, sourceCenter.y) : fallbackEnd;
+    const cx = (p0.x + p2.x) / 2 + (edge.bendX || 0);
+    const cy = (p0.y + p2.y) / 2 + (edge.bendY || 0);
+    const midX = 0.25 * p0.x + 0.5 * cx + 0.25 * p2.x;
+    const midY = 0.25 * p0.y + 0.5 * cy + 0.25 * p2.y;
+    const dx = p2.x - p0.x, dy = p2.y - p0.y, len = Math.hypot(dx, dy) || 1;
+    let nx = -dy / len, ny = dx / len;
+    const dot = nx * (edge.bendX || 0) + ny * (edge.bendY || 0);
+    if (dot < 0) { nx = -nx; ny = -ny; }
+    const handleOffset = edge.label ? 24 : 0;
+    return { p0, p2, cx, cy, midX, midY, handleX: midX + nx * handleOffset, handleY: midY + ny * handleOffset };
+  }
+
+  function shapeContains(s, wx, wy) {
+    if (s.kind === 'ellipse') {
+      const rx = Math.max(10, s.w / 2 + 4);
+      const ry = Math.max(10, s.h / 2 + 4);
+      const nx = (wx - (s.x + s.w / 2)) / rx;
+      const ny = (wy - (s.y + s.h / 2)) / ry;
+      return nx * nx + ny * ny <= 1;
+    }
+    if (s.kind === 'dashed') {
+      const inOuter = wx >= s.x - 10 && wx <= s.x + s.w + 10 && wy >= s.y - 10 && wy <= s.y + s.h + 10;
+      if (!inOuter) return false;
+      return (wy <= s.y + 36) || (wx <= s.x + 12) || (wx >= s.x + s.w - 12) || (wy >= s.y + s.h - 12);
+    }
+    return wx >= s.x - 4 && wx <= s.x + s.w + 4 && wy >= s.y - 4 && wy <= s.y + s.h + 4;
+  }
+
+  function shapeAt(wx, wy) {
+    for (let i = sheet.shapes.length - 1; i >= 0; i--) {
+      const s = sheet.shapes[i];
+      if (s.kind === 'dashed') continue;
+      if (shapeContains(s, wx, wy)) return s;
+    }
+    return null;
+  }
+
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy;
+    if (len2 === 0) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function strokeHits(stroke, wx, wy, radius) {
+    const pts = stroke.points || [];
+    for (let i = 0; i < pts.length; i++) {
+      if (Math.hypot(pts[i][0] - wx, pts[i][1] - wy) <= radius) return true;
+      if (i > 0 && distToSegment(wx, wy, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]) <= radius) return true;
+    }
+    return false;
+  }
+
+  function edgeHits(edge, wx, wy, radius) {
+    const { p0, p2, cx, cy, midX, midY } = resolveEdgeGeometry(edge);
+    if (edge.label && Math.abs(wx - midX) <= Math.max(24, edge.label.length * 9) && Math.abs(wy - midY) <= 15) return true;
+    let prevX = p0.x, prevY = p0.y;
+    const steps = 24;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps, mt = 1 - t;
+      const x = mt * mt * p0.x + 2 * mt * t * cx + t * t * p2.x;
+      const y = mt * mt * p0.y + 2 * mt * t * cy + t * t * p2.y;
+      if (distToSegment(wx, wy, prevX, prevY, x, y) <= radius) return true;
+      prevX = x; prevY = y;
+    }
+    return false;
+  }
+
+  function hitTestWorld(wx, wy) {
+    for (let i = sheet.edges.length - 1; i >= 0; i--) {
+      if (edgeHits(sheet.edges[i], wx, wy, 15)) return { type: 'edge', id: sheet.edges[i].id };
+    }
+    for (let i = sheet.shapes.length - 1; i >= 0; i--) {
+      const s = sheet.shapes[i];
+      if (s.kind !== 'dashed' && shapeContains(s, wx, wy)) return { type: 'shape', id: s.id };
+    }
+    for (let i = sheet.shapes.length - 1; i >= 0; i--) {
+      const s = sheet.shapes[i];
+      if (s.kind === 'dashed' && shapeContains(s, wx, wy)) return { type: 'shape', id: s.id };
+    }
+    return null;
+  }
+
+  function measureNoteSize(text, fontSize) {
+    const fs = fontSize || 21;
+    const lines = String(text || '').split('\n');
+    let maxW = fs * 2.6;
+    textMeasure.style.fontSize = `${fs}px`;
+    textMeasure.style.lineHeight = '1.38';
+    for (const line of lines) {
+      textMeasure.textContent = line || ' ';
+      maxW = Math.max(maxW, textMeasure.offsetWidth);
+    }
+    const lineH = Math.round(fs * 1.38);
+    return {
+      w: Math.max(Math.round(fs * 3.8), Math.ceil(maxW + 14)),
+      h: Math.max(Math.round(fs * 1.6), Math.ceil(lines.length * lineH + 10)),
+    };
+  }
+
+  function renderShapeText(group, shape) {
+    if (!shape.text) return;
+    const isEditingThis = !textEditorCard.hidden && editTarget?.type === 'shape' && editTarget.id === shape.id;
+    const fs = shape.fontSize || defaultFontSize(shape.kind);
+    const lines = shape.text.split('\n');
+    const isNote = shape.kind === 'text';
+    const lineH = Math.round(fs * (isNote ? 1.38 : 1.34));
+    const tx = isNote ? shape.x + 4 : shape.x + shape.w / 2;
+    const startY = isNote
+      ? shape.y + Math.round(fs * 0.98)
+      : shape.kind === 'dashed'
+        ? shape.y + Math.round(fs * 1.6)
+        : shape.y + shape.h / 2 - ((lines.length - 1) * lineH) / 2 + Math.round(fs * 0.34);
+
+    const textEl = svgEl('text', {
+      x: tx, y: startY,
+      style: `font-size:${fs}px;fill:${shape.textColor || (isNote ? shape.stroke : '#2a2420')}`,
+      class: 'shape-text' + (isNote ? ' is-note' : '') + (isEditingThis ? ' is-editing' : ''),
+    });
+    lines.forEach((line, idx) => {
+      textEl.appendChild(svgEl('tspan', { x: tx, dy: idx === 0 ? 0 : lineH }, line || ' '));
+    });
+    group.appendChild(textEl);
+  }
+
+  function render() {
+    layerDashed.innerHTML = '';
+    layerBack.innerHTML = '';
+    layerEdges.innerHTML = '';
+    layerShapes.innerHTML = '';
+    layerFront.innerHTML = '';
+    layerUi.innerHTML = '';
+
+    if (typeof PerfectFreehand !== 'undefined') {
+      for (const st of sheet.strokes) {
+        const preset = PEN_PRESETS[st.preset] || PEN_PRESETS['pen-fine'];
+        const outline = PerfectFreehand.getStroke(st.points, {
+          size: preset.size, thinning: preset.thinning, smoothing: preset.smoothing,
+          streamline: preset.streamline, simulatePressure: true, last: true,
+        });
+        const d = getSvgPathFromStroke(outline);
+        if (!d) continue;
+        const attrs = { d, fill: st.color || '#3d3228', class: 'stroke-path', 'data-stroke-id': st.id };
+        if (st.preset === 'pen-crayon') attrs.filter = `url(#${texId})`;
+        (preset.layer === 'back' ? layerBack : layerFront).appendChild(svgEl('path', attrs));
+      }
+    }
+
+    if (rc) {
+      for (const s of sheet.shapes) {
+        const g = svgEl('g', { class: 'shape-group', 'data-shape-id': s.id });
+        if (s.kind === 'rect') {
+          const shapeNode = rc.path(makeRoundedRectPath(s.x, s.y, s.w, s.h, 12), {
+            seed: s.seed || 1, roughness: 1.25, bowing: 1.05,
+            stroke: s.stroke || '#3d3228', strokeWidth: 1.85,
+            fill: s.fill || 'none', fillStyle: 'solid',
+          });
+          g.appendChild(svgEl('rect', { x: s.x, y: s.y, width: s.w, height: s.h, rx: 12, fill: 'transparent' }));
+          g.appendChild(shapeNode);
+          renderShapeText(g, s);
+          layerShapes.appendChild(g);
+        } else if (s.kind === 'ellipse') {
+          const shapeNode = rc.ellipse(s.x + s.w / 2, s.y + s.h / 2, s.w, s.h, {
+            seed: s.seed || 1, roughness: 1.25, bowing: 1.0,
+            stroke: s.stroke || '#3d3228', strokeWidth: 1.85,
+            fill: s.fill || 'none', fillStyle: 'solid',
+          });
+          g.appendChild(svgEl('ellipse', { cx: s.x + s.w / 2, cy: s.y + s.h / 2, rx: s.w / 2, ry: s.h / 2, fill: 'transparent' }));
+          g.appendChild(shapeNode);
+          renderShapeText(g, s);
+          layerShapes.appendChild(g);
+        } else if (s.kind === 'dashed') {
+          const visual = svgEl('g', { style: 'pointer-events:none' });
+          appendHandDashedRect(visual, s.x, s.y, s.w, s.h, 14, {
+            seed: s.seed || 1, stroke: s.stroke || '#6f5a43', strokeWidth: 1.75,
+            dashMin: 10, dashMax: 19, gapMin: 7, gapMax: 12,
+          });
+          g.appendChild(visual);
+          g.appendChild(svgEl('rect', {
+            x: s.x, y: s.y, width: s.w, height: s.h, rx: 14,
+            fill: 'none', stroke: 'transparent', 'stroke-width': 20, style: 'pointer-events:stroke',
+          }));
+          g.appendChild(svgEl('rect', {
+            x: s.x, y: s.y, width: s.w, height: 36, rx: 8,
+            fill: 'transparent', style: 'pointer-events:all',
+          }));
+          renderShapeText(g, s);
+          layerDashed.appendChild(g);
+        } else if (s.kind === 'text') {
+          g.appendChild(svgEl('rect', { x: s.x, y: s.y, width: s.w, height: s.h, rx: 6, fill: 'transparent', stroke: 'none' }));
+          renderShapeText(g, s);
+          layerShapes.appendChild(g);
+        }
+      }
+
+      for (const edge of sheet.edges) {
+        const geom = resolveEdgeGeometry(edge);
+        const g = svgEl('g', { class: 'edge-group', 'data-edge-id': edge.id });
+        const pathD = `M ${geom.p0.x.toFixed(1)} ${geom.p0.y.toFixed(1)} Q ${geom.cx.toFixed(1)} ${geom.cy.toFixed(1)} ${geom.p2.x.toFixed(1)} ${geom.p2.y.toFixed(1)}`;
+        g.appendChild(svgEl('path', { d: pathD, class: 'edge-hit' }));
+        g.appendChild(svgEl('path', { d: pathD, class: 'edge-hover-glow' }));
+        g.appendChild(rc.path(pathD, {
+          seed: edge.seed || 77, roughness: 1.15, stroke: edge.color || '#3d3228', strokeWidth: 1.85,
+        }));
+
+        const angle = Math.atan2(geom.p2.y - geom.cy, geom.p2.x - geom.cx);
+        const headLen = 11.5;
+        const a1 = angle - Math.PI / 6.2, a2 = angle + Math.PI / 6.2;
+        const h1x = geom.p2.x - headLen * Math.cos(a1), h1y = geom.p2.y - headLen * Math.sin(a1);
+        const h2x = geom.p2.x - headLen * Math.cos(a2), h2y = geom.p2.y - headLen * Math.sin(a2);
+        g.appendChild(rc.linearPath([[h1x, h1y], [geom.p2.x, geom.p2.y], [h2x, h2y]], {
+          seed: (edge.seed || 77) + 3, roughness: 0.9, stroke: edge.color || '#3d3228', strokeWidth: 1.9,
+        }));
+
+        if (edge.label) {
+          const isEditingEdge = !textEditorCard.hidden && editTarget?.type === 'edge' && editTarget.id === edge.id;
+          const lfs = edge.labelSize || 15;
+          const tw = Math.max(36, edge.label.length * (lfs * 0.95) + 14);
+          const th = Math.round(lfs * 1.45);
+          g.appendChild(svgEl('rect', {
+            x: geom.midX - tw / 2, y: geom.midY - th / 2, width: tw, height: th,
+            class: 'edge-label-bg' + (isEditingEdge ? ' is-editing' : ''),
+          }));
+          g.appendChild(svgEl('text', {
+            x: geom.midX, y: geom.midY,
+            style: `font-size:${lfs}px;fill:${edge.labelColor || '#4a423b'}`,
+            class: 'edge-label-text' + (isEditingEdge ? ' is-editing' : ''),
+          }, edge.label));
+        }
+        layerEdges.appendChild(g);
+      }
+    }
+
+    renderSelectionOverlay();
+  }
+
+  function renderSelectionOverlay() {
+    layerUi.innerHTML = '';
+    ctxPop.hidden = true;
+    if (!selection || !textEditorCard.hidden || !isEditable() || !rc) return;
+
+    if (selection.type === 'shape') {
+      const s = sheet.shapes.find(item => item.id === selection.id);
+      if (!s) { selection = null; return; }
+      const baseSeed = (s.seed || 100) + 500;
+      const box = svgEl('g', { style: 'pointer-events:none' });
+      appendHandDashedRect(box, s.x - 5, s.y - 5, s.w + 10, s.h + 10, 8, {
+        seed: baseSeed, stroke: '#7a6855', strokeWidth: 1.4,
+        dashMin: 7, dashMax: 13, gapMin: 5, gapMax: 9,
+      });
+      layerUi.appendChild(box);
+
+      const corners = [
+        ['nw', s.x - 5, s.y - 5], ['ne', s.x + s.w + 5, s.y - 5],
+        ['sw', s.x - 5, s.y + s.h + 5], ['se', s.x + s.w + 5, s.y + s.h + 5],
+      ];
+      corners.forEach(([dir, hx, hy], i) => {
+        const dot = rc.rectangle(hx - 4.5, hy - 4.5, 9, 9, {
+          seed: baseSeed + 10 + i, roughness: 1.2,
+          stroke: '#5b8fc4', strokeWidth: 1.5, fill: '#fffdf7', fillStyle: 'solid',
+        });
+        dot.setAttribute('pointer-events', 'none');
+        layerUi.appendChild(dot);
+        layerUi.appendChild(svgEl('rect', { x: hx - 8, y: hy - 8, width: 16, height: 16, class: 'ui-hit-handle', 'data-resize': dir }));
+      });
+
+      if (s.kind !== 'text') {
+        const ports = [
+          ['n', s.x + s.w / 2, s.y - 15], ['s', s.x + s.w / 2, s.y + s.h + 15],
+          ['w', s.x - 15, s.y + s.h / 2], ['e', s.x + s.w + 15, s.y + s.h / 2],
+        ];
+        ports.forEach(([side, px, py], i) => {
+          const ring = rc.circle(px, py, 11, {
+            seed: baseSeed + 30 + i, roughness: 1.25,
+            stroke: '#c2412d', strokeWidth: 1.5, fill: '#fff8e2', fillStyle: 'solid',
+          });
+          ring.setAttribute('pointer-events', 'none');
+          layerUi.appendChild(ring);
+          layerUi.appendChild(svgEl('circle', { cx: px, cy: py, r: 9, class: 'ui-hit-port', 'data-port': side }));
+        });
+      }
+      const showFills = s.kind === 'rect' || s.kind === 'ellipse';
+      positionCtxPop(s.x + s.w / 2, s.y - 16, s.fill || '', showFills);
+    } else if (selection.type === 'edge') {
+      const edge = sheet.edges.find(item => item.id === selection.id);
+      if (!edge) { selection = null; return; }
+      const geom = resolveEdgeGeometry(edge);
+      const baseSeed = (edge.seed || 77) + 900;
+
+      const guide = rc.line(geom.midX, geom.midY, geom.handleX, geom.handleY, {
+        seed: baseSeed, roughness: 1.1, disableMultiStroke: true, stroke: '#5b8fc4', strokeWidth: 1.15,
+      });
+      guide.setAttribute('pointer-events', 'none');
+      layerUi.appendChild(guide);
+
+      const handle = rc.circle(geom.handleX, geom.handleY, 13, {
+        seed: baseSeed + 5, roughness: 1.2, stroke: '#5b8fc4', strokeWidth: 1.6, fill: '#fff8e2', fillStyle: 'solid',
+      });
+      handle.setAttribute('pointer-events', 'none');
+      layerUi.appendChild(handle);
+      layerUi.appendChild(svgEl('circle', { cx: geom.handleX, cy: geom.handleY, r: 10, class: 'ui-hit-bend', 'data-bend': edge.id }));
+
+      positionCtxPop(geom.midX, Math.min(geom.midY, geom.handleY) - 18, '', false);
+    }
+  }
+
+  function positionCtxPop(wx, wy, currentFill, showFills) {
+    ctxPop.querySelectorAll('.fill-dot, [data-role="fill-sep"]').forEach(el => { el.hidden = !showFills; });
+    if (showFills) {
+      ctxPop.querySelectorAll('.fill-dot').forEach(btn => {
+        btn.classList.toggle('is-active', (btn.dataset.fill || '') === currentFill);
+      });
+    }
+    ctxPop.hidden = false;
+    const popW = ctxPop.offsetWidth || 160;
+    const left = Math.max(10, Math.min((stage.clientWidth || 640) - popW - 10, wx - popW / 2));
+    const top = Math.max(40, wy - 40);
+    ctxPop.style.left = `${left}px`;
+    ctxPop.style.top = `${top}px`;
+    paintHandFrame(ctxPop, 9101);
+  }
+
+  function sizeTierMapFor(kind) {
+    return kind === 'text' ? SIZE_TIERS.text : kind === 'dashed' ? SIZE_TIERS.dashed : kind === 'edge' ? SIZE_TIERS.edge : SIZE_TIERS.shape;
+  }
+
+  function syncTextCardPreview() {
+    if (!editDraft) return;
+    const previewSize = Math.round(editDraft.fontSize * 1.15);
+    cardTextarea.style.fontSize = `${previewSize}px`;
+    cardTextarea.style.color = editDraft.color;
+    const map = sizeTierMapFor(editDraft.kind);
+    let activeTier = 'md', bestDiff = Infinity;
+    for (const [k, v] of Object.entries(map)) {
+      const d = Math.abs(editDraft.fontSize - v);
+      if (d < bestDiff) { bestDiff = d; activeTier = k; }
+    }
+    textEditorCard.querySelectorAll('.size-btn').forEach(b => b.classList.toggle('is-active', b.dataset.size === activeTier));
+    textEditorCard.querySelectorAll('.card-color-dot').forEach(b => b.classList.toggle('is-active', b.dataset.color === editDraft.color));
+  }
+
+  function positionTextCard(anchorX, anchorY, anchorTop) {
+    const cw = textEditorCard.offsetWidth || 268;
+    const ch = textEditorCard.offsetHeight || 122;
+    const sw = stage.clientWidth || 640;
+    const sh = stage.clientHeight || 420;
+    const left = Math.max(12, Math.min(sw - cw - 12, anchorX - cw / 2));
+    let top = anchorY;
+    if (top + ch > sh - 58) top = (anchorTop ?? anchorY) - ch - 10;
+    top = Math.max(40, Math.min(Math.max(40, sh - ch - 12), top));
+    textEditorCard.style.left = `${Math.round(left)}px`;
+    textEditorCard.style.top = `${Math.round(top)}px`;
+  }
+
+  function openTextCard(type, id) {
+    if (!isEditable()) return;
+    let anchorX = 200, anchorY = 200, anchorTop = 200;
+    if (type === 'shape') {
+      const s = sheet.shapes.find(item => item.id === id);
+      if (!s) return;
+      editTarget = { type: 'shape', id };
+      editDraft = {
+        kind: s.kind,
+        fontSize: s.fontSize || defaultFontSize(s.kind),
+        color: s.textColor || (s.kind === 'text' ? (s.stroke || '#3d3228') : '#2a2420'),
+        origText: s.text || '',
+      };
+      cardTextarea.value = s.text || '';
+      cardTextarea.placeholder = s.kind === 'text' ? '随手写点什么…' : s.kind === 'dashed' ? '分组标题…' : '框里写点字…';
+      anchorX = s.x + s.w / 2;
+      anchorY = s.kind === 'dashed' ? s.y + 42 : s.y + s.h + 10;
+      anchorTop = s.y;
+    } else if (type === 'edge') {
+      const edge = sheet.edges.find(item => item.id === id);
+      if (!edge) return;
+      const geom = resolveEdgeGeometry(edge);
+      editTarget = { type: 'edge', id };
+      editDraft = {
+        kind: 'edge',
+        fontSize: edge.labelSize || defaultFontSize('edge'),
+        color: edge.labelColor || '#4a423b',
+        origText: edge.label || '',
+      };
+      cardTextarea.value = edge.label || '';
+      cardTextarea.placeholder = '写一句连线说明…';
+      anchorX = geom.midX;
+      anchorY = geom.midY + 20;
+      anchorTop = geom.midY - 12;
+    } else {
+      return;
+    }
+
+    editAnchor = { anchorX, anchorY, anchorTop };
+    ctxPop.hidden = true;
+    textEditorCard.hidden = false;
+    syncTextCardPreview();
+    positionTextCard(anchorX, anchorY, anchorTop);
+
+    render();
+    paintHandFrame(textEditorCard, 9203);
+    cardTextarea.focus();
+    const len = cardTextarea.value.length;
+    cardTextarea.setSelectionRange(len, len);
+  }
+
+  function commitTextCard() {
+    if (textEditorCard.hidden || !editTarget || !editDraft) return;
+    const val = cardTextarea.value.replace(/\r/g, '').trimEnd();
+    if (editTarget.type === 'shape') {
+      const s = sheet.shapes.find(item => item.id === editTarget.id);
+      if (s) {
+        if (s.kind === 'text' && !val.trim()) {
+          pushHistory();
+          sheet.shapes = sheet.shapes.filter(item => item.id !== s.id);
+          selection = null;
+          saveSheet();
+        } else {
+          const changed = s.text !== val || s.fontSize !== editDraft.fontSize || s.textColor !== editDraft.color;
+          if (changed) pushHistory();
+          s.text = val;
+          s.fontSize = editDraft.fontSize;
+          s.textColor = editDraft.color;
+          if (s.kind === 'text') {
+            s.stroke = editDraft.color;
+            const sz = measureNoteSize(val, s.fontSize);
+            s.w = sz.w; s.h = sz.h;
+          }
+          if (changed || s.kind === 'text') saveSheet();
+        }
+      }
+    } else if (editTarget.type === 'edge') {
+      const edge = sheet.edges.find(item => item.id === editTarget.id);
+      if (edge) {
+        const clean = val.replace(/\n/g, ' ');
+        const changed = (edge.label || '') !== clean || edge.labelSize !== editDraft.fontSize || edge.labelColor !== editDraft.color;
+        if (changed) {
+          pushHistory();
+          edge.label = clean;
+          edge.labelSize = editDraft.fontSize;
+          edge.labelColor = editDraft.color;
+          saveSheet();
+        }
+      }
+    }
+    editTarget = null;
+    editDraft = null;
+    editAnchor = null;
+    textEditorCard.hidden = true;
+    render();
+  }
+
+  function cancelTextCard() {
+    if (textEditorCard.hidden) return;
+    if (editTarget?.type === 'shape') {
+      const s = sheet.shapes.find(item => item.id === editTarget.id);
+      if (s && s.kind === 'text' && !s.text) {
+        sheet.shapes = sheet.shapes.filter(item => item.id !== s.id);
+        selection = null;
+      }
+    }
+    editTarget = null;
+    editDraft = null;
+    editAnchor = null;
+    textEditorCard.hidden = true;
+    render();
+  }
+
+  function setTool(tool) {
+    currentTool = tool;
+    if (tool.startsWith('pen-')) lastPenTool = tool;
+    dockEl.querySelectorAll('.tool-item').forEach(btn => {
+      const active = btn.dataset.tool === tool;
+      btn.classList.toggle('is-active', active);
+      if (active) btn.style.setProperty('--pen-accent', tool === 'eraser' ? '#c2412d' : currentColor);
+    });
+    stage.classList.remove('mode-shape', 'mode-draw', 'mode-eraser');
+    if (['rect', 'ellipse', 'dashed'].includes(tool)) stage.classList.add('mode-shape');
+    else if (tool.startsWith('pen-')) stage.classList.add('mode-draw');
+    else if (tool === 'eraser') stage.classList.add('mode-eraser');
+    const cur = buildToolCursor(tool, currentColor);
+    if (cur) stage.style.setProperty('--cur-tool', cur);
+    else stage.style.removeProperty('--cur-tool');
+  }
+
+  function toggleTool(tool) { setTool(currentTool === tool ? 'select' : tool); }
+
+  function syncPenDyes() {
+    dockEl.querySelectorAll('.pen-dye').forEach(el => { el.setAttribute('fill', currentColor); });
+    dockEl.querySelectorAll('.tool-item[data-tool^="pen-"]').forEach(btn => {
+      btn.style.setProperty('--pen-accent', currentColor);
+    });
+    if (currentTool.startsWith('pen-')) {
+      stage.style.setProperty('--cur-tool', buildToolCursor(currentTool, currentColor));
+    }
+  }
+
+  function spawnDefaultShape(kind, wx, wy) {
+    pushHistory();
+    const isNote = kind === 'text';
+    const fs = defaultFontSize(kind);
+    const dims = kind === 'dashed' ? { w: 240, h: 168 } : isNote ? { w: 110, h: 36 } : { w: 148, h: 78 };
+    const s = {
+      id: uid('s'),
+      kind,
+      x: isNote ? Math.round(wx - 4) : Math.round(wx - dims.w / 2),
+      y: isNote ? Math.round(wy - 16) : Math.round(wy - dims.h / 2),
+      w: dims.w,
+      h: dims.h,
+      fill: DEFAULT_SHAPE_FILL[kind] || '',
+      stroke: isNote ? currentColor : '#3d3228',
+      textColor: isNote ? currentColor : '#2a2420',
+      fontSize: fs,
+      text: '',
+      seed: randSeed(),
+    };
+    sheet.shapes.push(s);
+    selection = { type: 'shape', id: s.id };
+    saveSheet();
+    setTool('select');
+    render();
+    openTextCard('shape', s.id);
+  }
+
+  function deleteItem(type, id) {
+    pushHistory();
+    if (type === 'shape') {
+      sheet.shapes = sheet.shapes.filter(s => s.id !== id);
+      sheet.edges = sheet.edges.filter(e => e.fromId !== id && e.toId !== id);
+    } else if (type === 'edge') {
+      sheet.edges = sheet.edges.filter(e => e.id !== id);
+    }
+    if (selection && selection.id === id) selection = null;
+    saveSheet();
+    render();
+  }
+
+  function eraseAt(wx, wy) {
+    const sIdx = sheet.strokes.findIndex(st => {
+      const hitRadius = Math.max(12, (PEN_PRESETS[st.preset]?.size || 8) * 0.65);
+      return strokeHits(st, wx, wy, hitRadius);
+    });
+    if (sIdx !== -1) {
+      if (!interaction.erasedAny) { pushHistory(); interaction.erasedAny = true; }
+      sheet.strokes.splice(sIdx, 1);
+      saveSheet();
+      render();
+      return;
+    }
+    const eIdx = sheet.edges.findIndex(ed => edgeHits(ed, wx, wy, 16));
+    if (eIdx !== -1) {
+      if (!interaction.erasedAny) { pushHistory(); interaction.erasedAny = true; }
+      const removed = sheet.edges.splice(eIdx, 1)[0];
+      if (selection?.type === 'edge' && selection.id === removed.id) selection = null;
+      saveSheet();
+      render();
+    }
+  }
+
+  function undo() {
+    if (!undoStack.length) return;
+    redoStack.push(clone(sheet));
+    sheet = undoStack.pop();
+    selection = null;
+    saveSheet();
+    syncTitleDom();
+    render();
+  }
+
+  function redo() {
+    if (!redoStack.length) return;
+    undoStack.push(clone(sheet));
+    sheet = redoStack.pop();
+    selection = null;
+    saveSheet();
+    syncTitleDom();
+    render();
+  }
+
+  // 选中当前草图纸：不让 board pointerdown 把选中清掉（grip 与 resize 自身会拦截）
+  root.addEventListener('pointerdown', (e) => {
+    if (isEditable()) select?.(item.id);
+    if (!e.target.closest('.grip, .resize, .tools, .recall')) e.stopPropagation();
+  });
+
+  // 标题单击改名
+  titleBtn.addEventListener('click', (e) => {
+    if (!isEditable()) return;
+    e.stopPropagation();
+    commitTextCard();
+    titleBtn.hidden = true;
+    titleInput.value = sheet.title || '草图纸';
+    titleInput.hidden = false;
+    titleInput.focus();
+    titleInput.select();
+  });
+
+  function commitTitle() {
+    if (titleInput.hidden) return;
+    const next = titleInput.value.trim() || '草图纸';
+    if (next !== sheet.title) {
+      pushHistory();
+      sheet.title = next;
+      saveSheet();
+    }
+    titleInput.hidden = true;
+    titleBtn.hidden = false;
+    syncTitleDom();
+  }
+
+  titleInput.addEventListener('blur', commitTitle);
+  titleInput.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') { e.preventDefault(); titleInput.blur(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); titleInput.value = sheet.title || '草图纸'; titleInput.blur(); }
+  });
+
+  textEditorCard.querySelector('.card-style-bar').addEventListener('mousedown', (e) => {
+    if (e.target.closest('button')) e.preventDefault();
+  });
+  textEditorCard.querySelectorAll('.size-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!editDraft) return;
+      const map = sizeTierMapFor(editDraft.kind);
+      editDraft.fontSize = map[btn.dataset.size] || defaultFontSize(editDraft.kind);
+      syncTextCardPreview();
+      if (editAnchor) positionTextCard(editAnchor.anchorX, editAnchor.anchorY, editAnchor.anchorTop);
+      paintHandFrame(textEditorCard, 9203);
+    });
+  });
+  textEditorCard.querySelectorAll('.card-color-dot').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!editDraft) return;
+      editDraft.color = btn.dataset.color;
+      syncTextCardPreview();
+    });
+  });
+  cardTextarea.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelTextCard();
+    } else if ((e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || (e.key === 'Enter' && !e.shiftKey && editDraft?.kind === 'edge')) {
+      e.preventDefault();
+      e.stopPropagation();
+      commitTextCard();
+    }
+  });
+
+  dockEl.querySelectorAll('.tool-item').forEach(btn => {
+    const tool = btn.dataset.tool;
+    const spawnKind = btn.dataset.spawn;
+    if (!spawnKind) {
+      btn.addEventListener('click', () => { if (isEditable()) toggleTool(tool); });
+      return;
+    }
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !isEditable()) return;
+      e.preventDefault();
+      const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const startX = e.clientX, startY = e.clientY;
+      let ghost = null, popped = false, lastX = startX;
+      const popDist = 38;
+      const onMove = (me) => {
+        const dx = me.clientX - startX, dy = me.clientY - startY, dist = Math.hypot(dx, dy);
+        if (!ghost && dist > 8) {
+          setPinching(true);
+          ghost = document.createElement('div');
+          ghost.className = 'sketch-drag-ghost';
+          ghost.textContent = SPAWN_LABELS[spawnKind];
+          document.body.appendChild(ghost);
+        }
+        if (!ghost) return;
+        if (!popped && dist < popDist && !calm) {
+          const t = dist / popDist, dir = Math.atan2(dy, dx);
+          ghost.style.left = `${startX + dx * 0.45}px`;
+          ghost.style.top = `${startY + dy * 0.45}px`;
+          ghost.style.transform = `translate(-50%, -50%) rotate(${dir}rad) scale(${1 + 0.35 * t}, ${1 - 0.14 * t}) rotate(${-dir}rad)`;
+          btn.style.transform = `rotate(${6 * t * (dx / (dist || 1))}deg) scale(${1 + 0.06 * t})`;
+          return;
+        }
+        if (!popped) {
+          popped = true;
+          btn.style.transform = '';
+        }
+        const tilt = Math.max(-7, Math.min(7, (me.clientX - lastX) * 0.85));
+        lastX = me.clientX;
+        ghost.style.left = `${me.clientX}px`;
+        ghost.style.top = `${me.clientY}px`;
+        ghost.style.transform = `translate(-50%, -50%) rotate(${tilt}deg)`;
+      };
+      const onUp = (ue) => {
+        setPinching(false);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        btn.style.transform = '';
+        if (ghost) {
+          ghost.remove();
+          const rect = svg.getBoundingClientRect();
+          if (ue.clientX >= rect.left && ue.clientX <= rect.right && ue.clientY >= rect.top && ue.clientY <= rect.bottom) {
+            const w = clientToWorld(ue.clientX, ue.clientY);
+            spawnDefaultShape(spawnKind, w.x, w.y);
+          }
+        } else {
+          toggleTool(tool);
+        }
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  });
+
+  dockEl.querySelectorAll('.ink-dot').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!isEditable()) return;
+      currentColor = btn.dataset.color;
+      dockEl.querySelectorAll('.ink-dot').forEach(d => d.classList.toggle('is-active', d === btn));
+      syncPenDyes();
+      if (selection?.type === 'shape') {
+        const s = sheet.shapes.find(it => it.id === selection.id);
+        if (s) {
+          pushHistory();
+          if (s.kind === 'text') s.textColor = currentColor;
+          s.stroke = currentColor;
+          saveSheet();
+          render();
+          return;
+        }
+      }
+      if (selection?.type === 'edge') {
+        const edge = sheet.edges.find(it => it.id === selection.id);
+        if (edge) {
+          pushHistory();
+          edge.color = currentColor;
+          saveSheet();
+          render();
+          return;
+        }
+      }
+      if (!currentTool.startsWith('pen-')) setTool(lastPenTool || 'pen-fine');
+    });
+  });
+
+  ctxPop.querySelectorAll('.fill-dot').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!isEditable() || !selection || selection.type !== 'shape') return;
+      const s = sheet.shapes.find(it => it.id === selection.id);
+      if (!s || (s.kind !== 'rect' && s.kind !== 'ellipse')) return;
+      pushHistory();
+      s.fill = btn.dataset.fill || '';
+      saveSheet();
+      render();
+    });
+  });
+
+  ctxPop.querySelector('.ctx-del').addEventListener('click', () => {
+    if (isEditable() && selection) deleteItem(selection.type, selection.id);
+  });
+
+  rclickSlip.querySelector('.menu-item').addEventListener('click', () => {
+    rclickSlip.hidden = true;
+    if (isEditable() && rclickTarget) deleteItem(rclickTarget.type, rclickTarget.id);
+    rclickTarget = null;
+  });
+
+  svg.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (!isEditable()) return;
+    const w = clientToWorld(e.clientX, e.clientY);
+    const hit = hitTestWorld(w.x, w.y);
+    if (!hit) { rclickSlip.hidden = true; return; }
+    rclickTarget = hit;
+    selection = { ...hit };
+    renderSelectionOverlay();
+    const rect = root.getBoundingClientRect();
+    rclickSlip.hidden = false;
+    rclickSlip.style.left = `${Math.max(8, Math.min(rect.width - 96, e.clientX - rect.left))}px`;
+    rclickSlip.style.top = `${Math.max(8, Math.min(rect.height - 46, e.clientY - rect.top))}px`;
+    paintHandFrame(rclickSlip, 9307);
+  });
+
+  svg.addEventListener('pointerdown', (e) => {
+    rclickSlip.hidden = true;
+    commitTextCard();
+    commitTitle();
+    if (!isEditable() || e.button !== 0) return;
+
+    const w = clientToWorld(e.clientX, e.clientY);
+
+    if (currentTool.startsWith('pen-') && typeof PerfectFreehand !== 'undefined') {
+      const preset = PEN_PRESETS[currentTool];
+      const attrs = { fill: currentColor, opacity: preset.layer === 'back' ? 0.72 : 1 };
+      if (currentTool === 'pen-crayon') attrs.filter = `url(#${texId})`;
+      const preview = svgEl('path', attrs);
+      layerUi.appendChild(preview);
+      interaction = { kind: 'draw', preset: currentTool, color: currentColor, points: [[w.x, w.y, e.pressure || 0.5]], preview };
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (currentTool === 'eraser') {
+      interaction = { kind: 'erase', erasedAny: false };
+      eraseAt(w.x, w.y);
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (['rect', 'ellipse', 'dashed'].includes(currentTool)) {
+      const preview = svgEl('rect', {
+        x: w.x, y: w.y, width: 1, height: 1, rx: 10,
+        fill: DEFAULT_SHAPE_FILL[currentTool] || 'none', 'fill-opacity': .65,
+        stroke: '#3d3228', 'stroke-width': 1.5, 'stroke-dasharray': '5 4',
+      });
+      layerUi.appendChild(preview);
+      interaction = { kind: 'create-shape', shapeKind: currentTool, startX: w.x, startY: w.y, preview };
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    const resizeDir = e.target.getAttribute?.('data-resize');
+    if (resizeDir && selection?.type === 'shape') {
+      const s = sheet.shapes.find(it => it.id === selection.id);
+      if (s) {
+        setPinching(true);
+        interaction = {
+          kind: 'resize', shapeId: s.id, dir: resizeDir,
+          startX: w.x, startY: w.y,
+          orig: { x: s.x, y: s.y, w: s.w, h: s.h, fontSize: s.fontSize || defaultFontSize(s.kind) },
+          snapshot: clone(sheet),
+        };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+
+    const portSide = e.target.getAttribute?.('data-port');
+    if (portSide && selection?.type === 'shape') {
+      const s = sheet.shapes.find(it => it.id === selection.id);
+      if (s) {
+        setPinching(true);
+        const preview = svgEl('line', { x1: w.x, y1: w.y, x2: w.x, y2: w.y, stroke: '#c2412d', 'stroke-width': 2, 'stroke-dasharray': '5 4' });
+        layerUi.appendChild(preview);
+        interaction = { kind: 'connect', fromId: s.id, preview };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+
+    const bendId = e.target.getAttribute?.('data-bend');
+    if (bendId) {
+      const edge = sheet.edges.find(it => it.id === bendId);
+      if (edge) {
+        setPinching(true);
+        interaction = { kind: 'bend', edgeId: bendId, startX: w.x, startY: w.y, origBX: edge.bendX || 0, origBY: edge.bendY || 0, snapshot: clone(sheet) };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+
+    const hit = hitTestWorld(w.x, w.y);
+    if (hit?.type === 'edge') {
+      selection = hit;
+      renderSelectionOverlay();
+      return;
+    }
+
+    if (hit?.type === 'shape') {
+      const s = sheet.shapes.find(it => it.id === hit.id);
+      selection = hit;
+      renderSelectionOverlay();
+      if (s) {
+        interaction = { kind: 'move-shape', shapeId: s.id, pointerId: e.pointerId, startX: w.x, startY: w.y, origX: s.x, origY: s.y, moved: false, snapshot: clone(sheet) };
+      }
+      return;
+    }
+
+    selection = null;
+    renderSelectionOverlay();
+  });
+
+  svg.addEventListener('pointermove', (e) => {
+    if (!interaction) return;
+    const w = clientToWorld(e.clientX, e.clientY);
+
+    if (interaction.kind === 'draw' && typeof PerfectFreehand !== 'undefined') {
+      const last = interaction.points[interaction.points.length - 1];
+      if (Math.hypot(w.x - last[0], w.y - last[1]) >= 2.5) {
+        interaction.points.push([w.x, w.y, e.pressure || 0.5]);
+        const outline = PerfectFreehand.getStroke(interaction.points, PEN_PRESETS[interaction.preset]);
+        interaction.preview.setAttribute('d', getSvgPathFromStroke(outline));
+      }
+    } else if (interaction.kind === 'erase') {
+      eraseAt(w.x, w.y);
+    } else if (interaction.kind === 'create-shape') {
+      interaction.preview.setAttribute('x', Math.min(interaction.startX, w.x));
+      interaction.preview.setAttribute('y', Math.min(interaction.startY, w.y));
+      interaction.preview.setAttribute('width', Math.abs(w.x - interaction.startX));
+      interaction.preview.setAttribute('height', Math.abs(w.y - interaction.startY));
+    } else if (interaction.kind === 'move-shape') {
+      const dx = w.x - interaction.startX, dy = w.y - interaction.startY;
+      if (!interaction.moved && Math.hypot(dx, dy) > 3) {
+        interaction.moved = true;
+        setPinching(true);
+        try { svg.setPointerCapture(interaction.pointerId); } catch { /* ignore */ }
+      }
+      const s = sheet.shapes.find(it => it.id === interaction.shapeId);
+      if (s && interaction.moved) {
+        s.x = Math.round(interaction.origX + dx);
+        s.y = Math.round(interaction.origY + dy);
+        render();
+      }
+    } else if (interaction.kind === 'resize') {
+      const s = sheet.shapes.find(it => it.id === interaction.shapeId);
+      if (!s) return;
+      const dx = w.x - interaction.startX, dy = w.y - interaction.startY, o = interaction.orig;
+      if (s.kind === 'text') {
+        const rawH = interaction.dir.includes('n') ? (o.h - dy) : (o.h + dy);
+        const scale = Math.max(0.5, rawH / Math.max(24, o.h));
+        const nextFs = Math.max(12, Math.min(72, Math.round(o.fontSize * scale)));
+        s.fontSize = nextFs;
+        const sz = measureNoteSize(s.text, nextFs);
+        s.x = interaction.dir.includes('w') ? Math.round(o.x + o.w - sz.w) : o.x;
+        s.y = interaction.dir.includes('n') ? Math.round(o.y + o.h - sz.h) : o.y;
+        s.w = sz.w; s.h = sz.h;
+        render();
+        return;
+      }
+      let nx = o.x, ny = o.y, nw = o.w, nh = o.h;
+      if (interaction.dir.includes('e')) nw = Math.max(60, o.w + dx);
+      if (interaction.dir.includes('s')) nh = Math.max(40, o.h + dy);
+      if (interaction.dir.includes('w')) { nw = Math.max(60, o.w - dx); nx = o.x + (o.w - nw); }
+      if (interaction.dir.includes('n')) { nh = Math.max(40, o.h - dy); ny = o.y + (o.h - nh); }
+      s.x = Math.round(nx); s.y = Math.round(ny); s.w = Math.round(nw); s.h = Math.round(nh);
+      render();
+    } else if (interaction.kind === 'connect') {
+      const from = sheet.shapes.find(it => it.id === interaction.fromId);
+      if (!from) return;
+      const p0 = edgeAnchorOnShape(from, w.x, w.y);
+      interaction.preview.setAttribute('x1', p0.x);
+      interaction.preview.setAttribute('y1', p0.y);
+      interaction.preview.setAttribute('x2', w.x);
+      interaction.preview.setAttribute('y2', w.y);
+    } else if (interaction.kind === 'bend') {
+      const edge = sheet.edges.find(it => it.id === interaction.edgeId);
+      if (!edge) return;
+      edge.bendX = Math.round(interaction.origBX + (w.x - interaction.startX) * 2);
+      edge.bendY = Math.round(interaction.origBY + (w.y - interaction.startY) * 2);
+      render();
+    }
+  });
+
+  function finishPointer(e) {
+    setPinching(false);
+    if (!interaction) return;
+    const act = interaction;
+    interaction = null;
+    try { svg.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    const w = clientToWorld(e.clientX, e.clientY);
+
+    if (act.kind === 'draw') {
+      act.preview.remove();
+      if (act.points.length >= 1) {
+        pushHistory();
+        sheet.strokes.push({ id: uid('st'), preset: act.preset, color: act.color, points: compactPoints(act.points) });
+        saveSheet();
+      }
+      render();
+    } else if (act.kind === 'create-shape') {
+      act.preview.remove();
+      const width = Math.abs(w.x - act.startX), height = Math.abs(w.y - act.startY);
+      if (width < 18 && height < 18) {
+        spawnDefaultShape(act.shapeKind, act.startX, act.startY);
+      } else {
+        pushHistory();
+        const s = {
+          id: uid('s'), kind: act.shapeKind,
+          x: Math.round(Math.min(act.startX, w.x)), y: Math.round(Math.min(act.startY, w.y)),
+          w: Math.max(68, Math.round(width)), h: Math.max(46, Math.round(height)),
+          fill: DEFAULT_SHAPE_FILL[act.shapeKind] || '', stroke: '#3d3228',
+          textColor: '#2a2420', fontSize: defaultFontSize(act.shapeKind), text: '', seed: randSeed(),
+        };
+        sheet.shapes.push(s);
+        selection = { type: 'shape', id: s.id };
+        saveSheet();
+        setTool('select');
+        render();
+        openTextCard('shape', s.id);
+      }
+    } else if (act.kind === 'move-shape') {
+      if (act.moved) {
+        undoStack.push(act.snapshot);
+        if (undoStack.length > MAX_UNDO) undoStack.shift();
+        redoStack.length = 0;
+        saveSheet();
+      }
+    } else if (act.kind === 'resize' || act.kind === 'bend') {
+      undoStack.push(act.snapshot);
+      if (undoStack.length > MAX_UNDO) undoStack.shift();
+      redoStack.length = 0;
+      saveSheet();
+    } else if (act.kind === 'connect') {
+      act.preview.remove();
+      const target = shapeAt(w.x, w.y);
+      const from = sheet.shapes.find(it => it.id === act.fromId);
+      if (from) {
+        const validTarget = target && target.id !== from.id ? target : null;
+        if (validTarget || Math.hypot(w.x - (from.x + from.w / 2), w.y - (from.y + from.h / 2)) > 48) {
+          pushHistory();
+          const newSeed = randSeed();
+          const fromCenter = { x: from.x + from.w / 2, y: from.y + from.h / 2 };
+          const toCenter = validTarget ? { x: validTarget.x + validTarget.w / 2, y: validTarget.y + validTarget.h / 2 } : { x: Math.round(w.x), y: Math.round(w.y) };
+          const p0 = edgeAnchorOnShape(from, toCenter.x, toCenter.y);
+          const p2 = validTarget ? edgeAnchorOnShape(validTarget, fromCenter.x, fromCenter.y) : toCenter;
+          const curve = defaultCurveOffset(p0, p2, newSeed);
+          const newEdge = {
+            id: uid('e'), fromId: from.id, toId: validTarget ? validTarget.id : null,
+            fromPos: fromCenter, toPos: toCenter,
+            bendX: curve.bx, bendY: curve.by,
+            color: '#3d3228', labelColor: '#4a423b', labelSize: 15, label: '', seed: newSeed,
+          };
+          sheet.edges.push(newEdge);
+          selection = { type: 'edge', id: newEdge.id };
+          saveSheet();
+        }
+      }
+      render();
+    }
+  }
+  svg.addEventListener('pointerup', finishPointer);
+  svg.addEventListener('pointercancel', finishPointer);
+
+  svg.addEventListener('dblclick', (e) => {
+    if (!isEditable() || currentTool !== 'select') return;
+    const w = clientToWorld(e.clientX, e.clientY);
+    const hit = hitTestWorld(w.x, w.y);
+    if (hit) {
+      selection = hit;
+      openTextCard(hit.type, hit.id);
+      return;
+    }
+    spawnDefaultShape('text', w.x, w.y);
+  });
+
+  const onDocPointerDown = (e) => {
+    if (!rclickSlip.hidden && !rclickSlip.contains(e.target)) rclickSlip.hidden = true;
+    if (!textEditorCard.hidden && !textEditorCard.contains(e.target) && !svg.contains(e.target)) {
+      commitTextCard();
+    }
+  };
+  document.addEventListener('pointerdown', onDocPointerDown, true);
+
+  function handleKey(e) {
+    if (e.isComposing || e.keyCode === 229 || !isEditable()) return false;
+    const active = document.activeElement;
+    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable)) return false;
+
+    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey) {
+      if (!undoStack.length) return false;
+      e.preventDefault(); e.stopPropagation();
+      undo();
+      return true;
+    }
+    if ((e.ctrlKey || e.metaKey) && (k === 'y' || (k === 'z' && e.shiftKey))) {
+      if (!redoStack.length) return false;
+      e.preventDefault(); e.stopPropagation();
+      redo();
+      return true;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selection) {
+      e.preventDefault(); e.stopPropagation();
+      deleteItem(selection.type, selection.id);
+      return true;
+    }
+    if (e.key === 'Enter' && selection) {
+      e.preventDefault(); e.stopPropagation();
+      openTextCard(selection.type, selection.id);
+      return true;
+    }
+    if (e.key === 'Escape') {
+      if (currentTool !== 'select') { setTool('select'); e.stopPropagation(); return true; }
+      if (selection) { selection = null; renderSelectionOverlay(); e.stopPropagation(); return true; }
+      if (!rclickSlip.hidden) { rclickSlip.hidden = true; e.stopPropagation(); return true; }
+    }
+    return false;
+  }
+
+  function paintDock() {
+    paintSolidHandFrame(dockEl, 9419, 20);
+    const avail = (root.clientWidth || 640) - 20;
+    const nat = dockEl.offsetWidth || 425;
+    const sc = avail > 0 && nat > avail ? Math.max(0.72, avail / nat) : 1;
+    dockEl.style.transform = sc < 1 ? `translateX(-50%) scale(${sc.toFixed(3)})` : 'translateX(-50%)';
+  }
+
+  let resizeObserver = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      paintDock();
+    });
+    resizeObserver.observe(root);
+  }
+
+  function renderThumb(strip) {
+    const bar = document.createElement('div');
+    bar.className = 'sketch-fold-bar';
+    const ico = document.createElement('img');
+    ico.src = 'assets/sketch-icon.png';
+    ico.alt = '';
+    ico.draggable = false;
+    const ttl = document.createElement('span');
+    ttl.className = 'sketch-fold-title';
+    ttl.textContent = sheet.title || '草图纸';
+    bar.append(ico, ttl);
+
+    const preview = document.createElement('div');
+    preview.className = 'sketch-fold-preview';
+    const w = node.offsetWidth || 640;
+    const h = node.offsetHeight || 420;
+    const thumbSvg = svgEl('svg', {
+      class: 'sketch-thumb-svg',
+      viewBox: `0 0 ${w} ${h}`,
+      preserveAspectRatio: 'xMidYMid meet',
+    });
+    const defs = svgEl('defs');
+    defs.innerHTML = `<filter id="${thumbTexId}" x="-12%" y="-12%" width="124%" height="124%"><feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" seed="5" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="2.8" xChannelSelector="R" yChannelSelector="G"/></filter>`;
+    thumbSvg.appendChild(defs);
+    const thumbContent = svgEl('g');
+    for (const srcLayer of [layerDashed, layerBack, layerShapes, layerEdges, layerFront]) {
+      const cloned = srcLayer.cloneNode(true);
+      cloned.removeAttribute('class');
+      if (srcLayer === layerBack) {
+        cloned.setAttribute('opacity', '0.72');
+        cloned.style.mixBlendMode = 'multiply';
+      }
+      cloned.querySelectorAll('.edge-hit, .edge-hover-glow, .is-editing').forEach(el => el.remove());
+      cloned.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+      cloned.querySelectorAll(`[filter="url(#${texId})"]`).forEach(el => el.setAttribute('filter', `url(#${thumbTexId})`));
+      thumbContent.appendChild(cloned);
+    }
+    thumbSvg.appendChild(thumbContent);
+    preview.appendChild(thumbSvg);
+    strip.classList.add('sketch-fold-card');
+    strip.replaceChildren(bar, preview);
+  }
+
+  function sync(nextItem) {
+    if (!nextItem) return;
+    if (!isEditable()) {
+      commitTextCard();
+      commitTitle();
+      if (currentTool !== 'select') setTool('select');
+      selection = null;
+      ctxPop.hidden = true;
+      rclickSlip.hidden = true;
+    }
+    if (!dirty && !interaction && textEditorCard.hidden && titleInput.hidden && nextItem.body !== lastSavedBody) {
+      sheet = parseSketchBody(nextItem.body);
+      lastSavedBody = nextItem.body || serializeSheet();
+      syncTitleDom();
+      render();
+    } else {
+      syncTitleDom();
+      renderSelectionOverlay();
+    }
+    requestAnimationFrame(() => paintDock());
+  }
+
+  const instance = {
+    id: item.id,
+    flush() {
+      commitTextCard();
+      commitTitle();
+      return flushSave();
+    },
+    isBusy() {
+      return !!interaction || !textEditorCard.hidden || !titleInput.hidden;
+    },
+    hasActiveOverlay() {
+      return !textEditorCard.hidden || !titleInput.hidden || !rclickSlip.hidden || !!selection || currentTool !== 'select';
+    },
+    handleKey,
+    onResize() {
+      requestAnimationFrame(() => paintDock());
+    },
+    renderThumb,
+    sync,
+    dispose() {
+      clearTimeout(saveTimer);
+      saveTimer = 0;
+      resizeObserver?.disconnect();
+      document.removeEventListener('pointerdown', onDocPointerDown, true);
+      setPinching(false);
+    },
+  };
+
+  decorateHandSwatches();
+  decorateHandSeps();
+  syncPenDyes();
+  syncTitleDom();
+  render();
+  requestAnimationFrame(() => paintDock());
+
+  sketchEditors.set(item.id, instance);
+}
+
+function syncSketchEntry(item, node) {
+  if (!item || !node) return;
+  if (!sketchEditors.has(item.id)) mountSketchEditor(node, item);
+  else sketchEditors.get(item.id).sync(item);
+}
+
+function fillSketchFoldCard(noteEl, item) {
+  if (!noteEl) return;
+  let strip = noteEl.querySelector('.fold-strip');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.className = 'fold-strip';
+    strip.setAttribute('aria-hidden', 'true');
+    noteEl.append(strip);
+  }
+  const editor = sketchEditors.get(item?.id);
+  if (editor?.renderThumb) editor.renderThumb(strip);
+}

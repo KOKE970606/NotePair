@@ -1,0 +1,813 @@
+/* F27 草图纸：独立素白画板、手绘文具条、手账纸条弹窗、小矩形折起缩略卡。 */
+
+:root {
+  --sketch-font: 'Excalifont', 'Xiaolai', 'Yozai', 'LXGW WenKai Lite', sans-serif;
+  --sketch-line: #6f5a43;
+  --sketch-red: #c2412d;
+}
+
+/* ============ 小镇画板与桌面浮窗上的草图纸外壳 ============ */
+[data-looseleaf="board"] .note.is-sketch {
+  background-color: #ffffff;
+  background-image: none;
+  border-radius: 14px;
+  border: 1px solid rgb(58 44 30 / .10);
+  box-shadow: 0 3px 10px rgb(58 44 30 / .08), 0 14px 32px rgb(58 44 30 / .08);
+  overflow: visible;
+}
+
+[data-looseleaf="board"] .note.is-sketch.is-selected {
+  outline: 1.5px solid rgb(111 90 67 / .42);
+  box-shadow: 0 5px 14px rgb(58 44 30 / .11), 0 18px 36px rgb(58 44 30 / .11);
+}
+
+[data-looseleaf="board"].floating .note.is-sketch {
+  box-shadow: 0 4px 14px rgb(58 44 30 / .11), 0 16px 34px rgb(58 44 30 / .10);
+}
+
+[data-looseleaf="board"] .note.is-sketch.is-detached {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+  outline: 1.5px dashed color-mix(in srgb, var(--ll-pencil) 55%, transparent);
+  outline-offset: -3px;
+}
+
+[data-looseleaf="board"] .note.is-sketch.is-detached::before {
+  display: none;
+}
+
+/* 顶部中间留拖动条，避开左上标题与右上按钮 */
+.note.is-sketch > .grip {
+  left: 164px;
+  right: 54px;
+  height: 28px;
+  z-index: 11;
+}
+
+.note.is-sketch > .tools {
+  right: 10px;
+  top: 8px;
+  z-index: 14;
+}
+
+.note.is-sketch:hover > .tools,
+.note.is-sketch.is-selected > .tools,
+.floating .note.is-sketch > .tools {
+  display: flex;
+}
+
+.is-history .note.is-sketch > .tools {
+  display: flex;
+}
+
+.note.is-sketch > .resize.ink-button {
+  right: 4px;
+  bottom: 4px;
+  z-index: 14;
+}
+
+.sketch-root {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* 固定矩形素白画布：居中只当纸，不用点阵 */
+.sketch-stage {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  background-color: #ffffff;
+  cursor: var(--cur-pinch-open, grab);
+}
+
+.sketch-stage.mode-shape,
+.sketch-stage.mode-draw,
+.sketch-stage.mode-eraser {
+  cursor: var(--cur-tool, crosshair);
+}
+
+.is-history .sketch-stage {
+  cursor: default;
+}
+
+.sketch-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-family: var(--sketch-font);
+  touch-action: none;
+}
+
+.sketch-layer-back {
+  opacity: .72;
+  mix-blend-mode: multiply;
+}
+
+/* 左上角：出图图标 + 单击改标题 */
+.sketch-title-corner {
+  position: absolute;
+  top: 10px;
+  left: 14px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 110px);
+}
+
+.sketch-title-corner > img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  flex: none;
+  pointer-events: none;
+}
+
+.sketch-title-btn {
+  position: relative;
+  padding: 1px 5px;
+  border: 0;
+  background: none;
+  font: 400 16px/1.2 var(--ll-title-font, var(--ll-ui-font, sans-serif));
+  color: var(--ll-ink, #2a2420);
+  cursor: text;
+  z-index: 1;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sketch-title-btn::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 1px;
+  height: 5px;
+  border-radius: 4px;
+  background: rgb(248 220 76 / .42);
+  transform: rotate(-.6deg);
+  z-index: -1;
+}
+
+.sketch-title-btn:hover::after {
+  background: rgb(248 220 76 / .72);
+}
+
+.is-history .sketch-title-btn {
+  cursor: default;
+}
+
+.sketch-title-input {
+  width: 156px;
+  padding: 1px 4px;
+  border: 0;
+  border-bottom: 1.5px dashed rgb(111 90 67 / .45);
+  background: transparent;
+  font: 400 16px/1.2 var(--ll-title-font, var(--ll-ui-font, sans-serif));
+  color: var(--ll-ink, #2a2420);
+  outline: none;
+}
+
+/* ============ 画布图形与箭头 ============ */
+.note.is-sketch .shape-group {
+  cursor: var(--cur-pinch-open, grab);
+}
+
+.note.is-sketch .edge-group {
+  cursor: var(--cur-pinch-open, grab);
+}
+
+.sketch-stage.mode-shape .shape-group,
+.sketch-stage.mode-shape .edge-group,
+.sketch-stage.mode-draw .shape-group,
+.sketch-stage.mode-draw .edge-group,
+.sketch-stage.mode-eraser .shape-group,
+.sketch-stage.mode-eraser .edge-group {
+  cursor: var(--cur-tool, crosshair);
+}
+
+.is-history .note.is-sketch .shape-group,
+.is-history .note.is-sketch .edge-group {
+  cursor: default;
+}
+
+.note.is-sketch .edge-group .edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 28;
+  stroke-linecap: round;
+}
+
+.note.is-sketch .edge-hover-glow {
+  fill: none;
+  stroke: var(--sketch-red);
+  stroke-width: 11;
+  stroke-linecap: round;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .1s ease;
+}
+
+.note.is-sketch .edge-group:hover .edge-hover-glow {
+  opacity: .24;
+}
+
+.note.is-sketch .stroke-path {
+  cursor: inherit;
+}
+
+.note.is-sketch .shape-text {
+  font-family: var(--sketch-font);
+  fill: var(--ll-ink, #2a2420);
+  pointer-events: none;
+  text-anchor: middle;
+}
+
+.note.is-sketch .shape-text.is-note {
+  text-anchor: start;
+}
+
+.note.is-sketch .shape-text.is-editing,
+.note.is-sketch .edge-label-bg.is-editing,
+.note.is-sketch .edge-label-text.is-editing {
+  display: none;
+}
+
+.note.is-sketch .edge-label-bg {
+  fill: #ffffff;
+  fill-opacity: .92;
+  rx: 5;
+}
+
+.note.is-sketch .edge-label-text {
+  font-family: var(--sketch-font);
+  font-size: 15px;
+  fill: var(--ll-ink-soft, #4a423b);
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.note.is-sketch .ui-hit-handle {
+  fill: transparent;
+  cursor: var(--cur-pinch-open, nwse-resize);
+}
+
+.note.is-sketch .ui-hit-port {
+  fill: transparent;
+  cursor: var(--cur-pinch-open, crosshair);
+}
+
+.note.is-sketch .ui-hit-bend {
+  fill: transparent;
+  cursor: var(--cur-pinch-open, grab);
+}
+
+.sketch-measure {
+  position: absolute;
+  left: -9999px;
+  top: -9999px;
+  visibility: hidden;
+  white-space: pre;
+  font-family: var(--sketch-font);
+  line-height: 1.38;
+  padding: 2px 4px;
+}
+
+.note.is-sketch .hand-frame {
+  position: absolute;
+  inset: -3px;
+  width: calc(100% + 6px);
+  height: calc(100% + 6px);
+  pointer-events: none;
+  overflow: visible;
+  z-index: 1;
+}
+
+/* ============ 统一「放大文字编辑小浮卡」（手账米纸条画风，点空白即确认） ============ */
+.sketch-text-card {
+  position: absolute;
+  z-index: 30;
+  width: 268px;
+  padding: 10px 12px 9px;
+  border-radius: var(--ll-pen-corners, 6px 9px 7px 10px / 8px 6px 10px 7px);
+  background: #fbf8f1 var(--ll-paper-grain);
+  box-shadow: var(--ll-paper-shadow, 1px 2px 1px #3a2c1e1a, 2px 5px 12px #3a2c1e19);
+  transform: rotate(-.7deg);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sketch-text-card[hidden] {
+  display: none;
+}
+
+.sketch-text-card > :not(.hand-frame) {
+  position: relative;
+  z-index: 2;
+}
+
+.sketch-card-textarea {
+  width: 100%;
+  min-height: 42px;
+  max-height: 150px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  font-family: var(--sketch-font);
+  font-size: 20px;
+  line-height: 1.38;
+  color: #2a2420;
+  resize: none;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.sketch-text-card .card-hsep {
+  width: 100%;
+  height: 6px;
+  display: block;
+  flex: none;
+  margin: -1px 0 0;
+  pointer-events: none;
+}
+
+.sketch-text-card .card-style-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 2px;
+  flex-wrap: nowrap;
+}
+
+.sketch-text-card .size-btn {
+  min-width: 23px;
+  height: 23px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ll-ink-soft, #4a423b);
+  font-family: var(--sketch-font);
+  line-height: 1;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+}
+
+.sketch-text-card .size-btn:hover {
+  background: rgb(111 90 67 / .08);
+}
+
+.sketch-text-card .size-btn.is-active {
+  background: #fff0ad;
+  color: var(--ll-ink, #2a2420);
+  box-shadow: inset 0 0 0 1px rgb(111 90 67 / .32);
+}
+
+.sketch-text-card .size-btn[data-size="sm"] { font-size: 13px; }
+.sketch-text-card .size-btn[data-size="md"] { font-size: 16px; }
+.sketch-text-card .size-btn[data-size="lg"] { font-size: 19px; }
+
+.sketch-text-card .card-sep {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 6px;
+  height: 16px;
+  flex: none;
+  margin: 0 1px;
+}
+
+.sketch-text-card .card-color-dot {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform .12s ease;
+}
+
+.sketch-text-card .card-color-dot:hover { transform: scale(1.1); }
+.sketch-text-card .card-color-dot.is-active { transform: scale(1.1); }
+
+/* 选中元素浮出条：只管淡色填充与撕掉 */
+.sketch-ctx-pop {
+  position: absolute;
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: var(--ll-pen-corners, 6px 9px 7px 10px / 8px 6px 10px 7px);
+  background: #fbf8f1 var(--ll-paper-grain);
+  box-shadow: var(--ll-paper-shadow, 1px 2px 1px #3a2c1e1a, 2px 5px 12px #3a2c1e19);
+  transform: rotate(.45deg);
+}
+
+.sketch-ctx-pop[hidden] {
+  display: none;
+}
+
+.sketch-ctx-pop > :not(.hand-frame) {
+  position: relative;
+  z-index: 2;
+}
+
+.sketch-ctx-pop .fill-dot {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform .12s ease;
+}
+
+.sketch-ctx-pop .fill-dot:hover { transform: scale(1.1); }
+.sketch-ctx-pop .fill-dot.is-active { transform: scale(1.08); }
+
+.sketch-ctx-pop .ctx-sep {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 6px;
+  height: 16px;
+  flex: none;
+  margin: 0 1px;
+}
+
+.sketch-ctx-pop .ctx-sep[hidden] {
+  display: none;
+}
+
+.sketch-ctx-pop .ctx-del {
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.sketch-ctx-pop .ctx-del:hover {
+  background: rgb(194 65 45 / .1);
+}
+
+.sketch-ctx-pop .ctx-del svg {
+  width: 17px;
+  height: 17px;
+  fill: #fbf8f1;
+  stroke: var(--sketch-line);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sketch-ctx-pop .ctx-del svg .red {
+  fill: none;
+  stroke: var(--sketch-red);
+}
+
+/* 右键小纸条 */
+.sketch-rclick-slip {
+  position: absolute;
+  z-index: 28;
+  padding: 4px 6px;
+  border-radius: var(--ll-pen-corners, 6px 9px 7px 10px / 8px 6px 10px 7px);
+  background: #fbf8f1 var(--ll-paper-grain);
+  box-shadow: var(--ll-paper-shadow, 1px 2px 1px #3a2c1e1a, 2px 5px 12px #3a2c1e19);
+  transform: rotate(-.8deg);
+}
+
+.sketch-rclick-slip[hidden] {
+  display: none;
+}
+
+.sketch-rclick-slip > :not(.hand-frame) {
+  position: relative;
+  z-index: 2;
+}
+
+.sketch-rclick-slip .menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sketch-red);
+  font: 14px/1.2 var(--ll-reading-font, sans-serif);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sketch-rclick-slip .menu-item:hover {
+  background: rgb(246 231 207 / .45);
+}
+
+.sketch-rclick-slip .menu-item svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: #fbf8f1;
+  stroke: var(--sketch-line);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sketch-rclick-slip .menu-item svg .red {
+  fill: none;
+  stroke: var(--sketch-red);
+}
+
+/* ============ 底部轻磨砂白文具条：手绘实线外框、纯图标、无文字 ============ */
+.sketch-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 12px 7px;
+  border-radius: 18px 21px 19px 22px / 20px 18px 22px 19px;
+  background: rgb(255 253 249 / .94);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgb(58 44 30 / .09);
+  overflow: visible;
+  transform-origin: center bottom;
+}
+
+.sketch-dock > :not(.hand-frame) {
+  position: relative;
+  z-index: 2;
+}
+
+.is-history .note.is-sketch .sketch-dock {
+  display: none;
+}
+
+.sketch-dock .desk-sep {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 6px;
+  height: 18px;
+  flex: none;
+  margin: 0 2px;
+}
+
+.sketch-dock .tool-item {
+  position: relative;
+  width: 31px;
+  height: 31px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.sketch-dock .tool-item > .tool-icon {
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / .10));
+  transition: transform .16s cubic-bezier(.34, 1.56, .64, 1), filter .16s ease;
+}
+
+.sketch-dock .tool-item:hover > .tool-icon {
+  transform: translateY(-3px) rotate(-4deg);
+  filter: drop-shadow(0 3px 4px rgb(0 0 0 / .16));
+}
+
+.sketch-dock .tool-item.is-active > .tool-icon {
+  transform: translateY(-7px) rotate(-6deg) scale(1.08);
+  filter: drop-shadow(0 6px 8px rgb(0 0 0 / .20));
+}
+
+.sketch-dock .tool-stroke {
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  transform: translateX(-50%) scaleX(0.6);
+  width: 28px;
+  height: 11px;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .14s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1);
+}
+
+.sketch-dock .tool-item.is-active > .tool-stroke {
+  opacity: 1;
+  transform: translateX(-50%) scaleX(1);
+}
+
+.sketch-dock .tool-item[data-tool="pen-crayon"].is-active > .tool-stroke {
+  opacity: .88;
+}
+
+.sketch-dock .ink-dots {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 1px;
+}
+
+.sketch-dock .ink-dot {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform .14s cubic-bezier(.34, 1.56, .64, 1);
+}
+
+.sketch-dock .ink-dot:hover { transform: translateY(-2px) scale(1.08); }
+.sketch-dock .ink-dot.is-active { transform: translateY(-2px) scale(1.1); }
+
+.note.is-sketch .swatch-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
+  pointer-events: none;
+}
+
+.note.is-sketch .swatch-ring {
+  opacity: 0;
+  transform-origin: 12px 12px;
+  transition: opacity .12s ease;
+}
+
+.sketch-dock .ink-dot.is-active .swatch-ring,
+.sketch-text-card .card-color-dot.is-active .swatch-ring,
+.sketch-ctx-pop .fill-dot.is-active .swatch-ring {
+  opacity: 1;
+}
+
+.sketch-drag-ghost {
+  position: fixed;
+  z-index: 950;
+  pointer-events: none;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1.5px solid #6f5a43;
+  box-shadow: 0 10px 22px rgb(0 0 0 / .14);
+  font: 13px/1.2 var(--sketch-font);
+  color: #2a2420;
+  transform: translate(-50%, -50%);
+}
+
+/* ============ 折起后的「小矩形画板缩略卡」（明显区分细长便利贴窄条） ============ */
+.is-folded.sketch-float .note.is-sketch {
+  opacity: .76;
+  border-radius: 12px;
+  border: 1px solid rgb(0 0 0 / .08);
+  box-shadow: 0 3px 10px rgb(0 0 0 / .10), 0 12px 26px rgb(0 0 0 / .08);
+  overflow: hidden;
+}
+
+.is-folded.sketch-float.is-near .note.is-sketch {
+  opacity: 1;
+}
+
+.is-folded.sketch-float .note.is-sketch .sketch-root,
+.is-folded.sketch-float .note.is-sketch > .resize {
+  display: none;
+}
+
+.is-folded.sketch-float .note.is-sketch > .grip {
+  left: 0;
+  right: 58px;
+  top: 0;
+  height: 100%;
+  z-index: 5;
+}
+
+.is-folded.sketch-float .note.is-sketch > .tools {
+  top: 6px;
+  right: 6px;
+  transform: none;
+  z-index: 6;
+}
+
+.is-folded.sketch-float .note.is-sketch .fold-strip.sketch-fold-card {
+  inset: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  white-space: normal;
+  -webkit-mask-image: none;
+  mask-image: none;
+  pointer-events: none;
+}
+
+.sketch-fold-bar {
+  flex: none;
+  height: 32px;
+  padding: 0 60px 0 9px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sketch-fold-bar > img {
+  width: 19px;
+  height: 19px;
+  object-fit: contain;
+  flex: none;
+}
+
+.sketch-fold-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(90deg, #000 76%, transparent);
+  mask-image: linear-gradient(90deg, #000 76%, transparent);
+  font: 400 13.5px/1.2 var(--ll-title-font, var(--ll-ui-font, sans-serif));
+  color: var(--ll-ink, #2a2420);
+}
+
+.sketch-fold-preview {
+  flex: 1;
+  min-height: 0;
+  margin: 0 8px 8px;
+  border-radius: 8px;
+  background: #fafafa;
+  border: 1px solid rgb(111 90 67 / .12);
+  overflow: hidden;
+}
+
+.sketch-thumb-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ============ 右侧文具角草图纸入口与抽出虚影 ============ */
+#kitSketch {
+  width: 40px;
+  height: 40px;
+}
+
+#kitSketch img {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.kit-ghost--sketch {
+  width: 240px;
+  height: 160px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1.5px solid #6f5a43;
+  box-shadow: 0 14px 26px rgb(58 44 30 / .16), 0 1px 3px rgb(58 44 30 / .10);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sketch-dock .tool-item > .tool-icon,
+  .sketch-dock .tool-stroke,
+  .sketch-dock .ink-dot,
+  .sketch-text-card .card-color-dot,
+  .sketch-ctx-pop .fill-dot {
+    transition: none !important;
+  }
+}

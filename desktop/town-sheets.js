@@ -920,6 +920,13 @@ if (kit) {
     ghostClass: 'kit-ghost--note', paper: () => kitPaper,
     drop: at => { const color = kitPaper; kitPaper = pick(COLORS); if (state) syncKit(state); void addNote({ ...boardPointAt(at), color }); },
   });
+  const kitSketchBtn = document.getElementById('kitSketch');
+  if (kitSketchBtn) {
+    kitSource(kitSketchBtn, {
+      ghostClass: 'kit-ghost--sketch', paper: () => SKETCH_COLOR,
+      drop: at => { void addNote({ ...boardPointAt(at), color: SKETCH_COLOR, width: SKETCH_SIZE.width, height: SKETCH_SIZE.height }); },
+    });
+  }
   kitSource(document.getElementById('kitTape'), {
     ghostClass: 'kit-ghost--tape', paper: () => kitTape,
     drop: at => { const color = kitTape; kitTape = pick(TAPE_COLORS); if (state) syncKit(state); void addNote({ ...boardPointAt(at), color }); },

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTown, fitPosition, fitBoardBounds, originalFileName, COLORS, WATER_COLOR } = require('./town.cjs');
+const { createTown, fitPosition, fitBoardBounds, originalFileName, COLORS, WATER_COLOR, SKETCH_COLOR } = require('./town.cjs');
 
 /** 内存里的正式记录：只实现窗口层会调用的那几样。 */
 function fakeStore({ today = '2026-11-09', addResult } = {}) {
@@ -932,4 +932,29 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   assert.deepEqual(stored, { x: 2450, y: 150, width: 960, height: 820 });
 
   controller.shutdown();
+});
+
+test('草图纸有独立默认尺寸、宽高上限和 232×164 折起缩略卡', async (t) => {
+  const h = setup(t);
+  h.controller.show(true);
+  const sketch = await h.add({ x: 80, y: 60, color: SKETCH_COLOR });
+  assert.equal(sketch.width, 640);
+  assert.equal(sketch.height, 420);
+
+  const regular = await h.add({ x: 100, y: 80, color: COLORS[0], width: 1080, height: 940 });
+  assert.equal(regular.width, 760);
+
+  h.ipc.emit('town:drag-start', h.event(h.windows[0]), { id: sketch.id, x: 120, y: 14 });
+  h.cursor({ x: 2500, y: 300 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const floatWin = h.windows[1];
+  assert.ok(floatWin, '草图纸拖出小镇打开浮窗');
+  floatWin.emit('ready-to-show');
+
+  h.ipc.emit('town:float-size', h.event(floatWin), { id: sketch.id, width: 1200, height: 940, done: true });
+  assert.deepEqual(h.store.patches.at(-1), { id: sketch.id, next: { width: 1080, height: 940 }, fromFloat: true });
+
+  h.ipc.emit('town:fold', h.event(floatWin), { id: sketch.id, folded: true, width: 232, height: 164 });
+  assert.deepEqual({ w: floatWin.bounds.width, h: floatWin.bounds.height }, { w: 232 + 24, h: 164 + 24 });
 });

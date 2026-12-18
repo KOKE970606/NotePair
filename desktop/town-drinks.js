@@ -154,7 +154,7 @@ async function addNote(point, body = '') {
     const count = state.items.filter(item => item.day === state.today).length;
     const seed = town && point ? {
       ...(point.color ? { color: point.color } : {}),
-      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, boardWidth() - (TAPE_COLORS.includes(point.color) ? 252 : DRINK_COLORS.includes(point.color) ? 400 : 314)))),
+      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, boardWidth() - (TAPE_COLORS.includes(point.color) ? 252 : DRINK_COLORS.includes(point.color) ? 400 : point.color === SKETCH_COLOR ? ((point.width || SKETCH_SIZE.width) + 14) : 314)))),
       y: Math.max(TAPE_COLORS.includes(point.color) ? 8 : 38, point.y),
     } : point;
     if (seed && point?.width) Object.assign(seed, { width: point.width, height: point.height });

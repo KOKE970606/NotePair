@@ -1,4 +1,9 @@
-:root { color-scheme: light; font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #51483e; }
+:root {
+  color-scheme: light; font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #51483e;
+  --cur-pinch-open: url('./assets/cursor-pinch-open.png') 4 11, grab;
+  --cur-pinch-closed: url('./assets/cursor-pinch-closed.png') 6 13, grabbing;
+}
+body.is-pinching, body.is-pinching * { cursor: var(--cur-pinch-closed, grabbing) !important; }
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
 body { border: 1px solid #dcd5c8; border-radius: 14px; background: #f5f3ed; }
@@ -78,8 +83,8 @@ body.town[data-looseleaf="board"] .bar #exit.personal-ai .bar-text {
 #status:empty { display: none; }
 .note { position: absolute; border-radius: 3px 3px 8px 3px; background: var(--paper); box-shadow: 0 5px 12px #54463216, 0 1px 2px #54463210; }
 .note.is-selected { outline: 1px solid #927e5980; box-shadow: 0 8px 22px #54463220; z-index: 20; }
-.grip { position: absolute; top: 0; left: 0; right: 0; height: 22px; cursor: grab; touch-action: none; border-radius: 3px 3px 0 0; }
-.grip:active { cursor: grabbing; }
+.grip { position: absolute; top: 0; left: 0; right: 0; height: 22px; cursor: var(--cur-pinch-open, grab); touch-action: none; border-radius: 3px 3px 0 0; }
+.grip:active { cursor: var(--cur-pinch-closed, grabbing); }
 .grip::after { content: ''; width: 24px; height: 3px; border-radius: 3px; background: #5b503326; position: absolute; top: 9px; left: calc(50% - 12px); opacity: 0; }
 .note:hover .grip::after, .note.is-selected .grip::after { opacity: 1; }
 .editor { position: absolute; inset: 24px 0 9px; padding: 0 22px 14px; overflow: auto; outline: none; font: 17px/1.8 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #453e35; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: none; cursor: text; }
@@ -113,7 +118,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .formal-photo .resize { z-index: 3; }
 .formal-photo .resize-x { top: 50%; right: -5px; bottom: auto; cursor: ew-resize; }
 .formal-photo .resize-y { left: 50%; right: auto; cursor: ns-resize; }
-.photo-rotate { position: absolute; display: none; left: 5px; top: 5px; z-index: 3; width: 24px; height: 24px; padding: 0; border-radius: 50%; touch-action: none; cursor: grab; background: var(--ll-slip, #fffdf6); }
+.photo-rotate { position: absolute; display: none; left: 5px; top: 5px; z-index: 3; width: 24px; height: 24px; padding: 0; border-radius: 50%; touch-action: none; cursor: var(--cur-pinch-open, grab); background: var(--ll-slip, #fffdf6); }
 .formal-photo.is-selected .photo-rotate { display: block; }
 .is-history .formal-photo .photo-rotate { display: none; }
 .photo-card-face { position: relative; z-index: 2; display: grid; width: 100%; height: var(--photo-height); box-sizing: border-box; touch-action: none; }
@@ -217,7 +222,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 /* 「鼠标在纸上」由页面自己判断（body.is-near），不用 :hover：鼠标快速移出窗口时 :hover 可能卡住，一直不变淡。 */
 .is-folded.is-near .note { opacity: 1; }
 .is-folded .note-scroll { visibility: hidden; }
-.is-folded .grip { height: 100%; z-index: 4; cursor: grab; }
+.is-folded .grip { height: 100%; z-index: 4; cursor: var(--cur-pinch-open, grab); }
 .is-folded .grip::after { display: none; }
 .is-folded .tools { top: 50%; transform: translateY(-50%); z-index: 6; }
 .is-folded .fold-strip { position: absolute; inset: 0 58px 0 12px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; pointer-events: none;
@@ -240,9 +245,9 @@ aside[hidden] { display: none; }
 .is-history .note .resize { display: none; }
 .is-history .note .grip { cursor: default; }
 .town.is-history .note:not(.photo) .grip { cursor: copy; }
-.town.is-history .photo :is(.grip, .photo-card-face) { cursor: grab; }
+.town.is-history .photo :is(.grip, .photo-card-face) { cursor: var(--cur-pinch-open, grab); }
 .town.is-history .photo.is-dragging { z-index: 21; }
-.town.is-history .photo.is-dragging :is(.grip, .photo-card-face) { cursor: grabbing; }
+.town.is-history .photo.is-dragging :is(.grip, .photo-card-face) { cursor: var(--cur-pinch-closed, grabbing); }
 .is-history .editor { cursor: default; }
 @media(max-width:700px) { .bar { padding: 0 12px; } nav { gap: 1px; } nav button { padding: 8px; } }
 
@@ -288,7 +293,7 @@ aside[hidden] { display: none; }
 /* 第二排两样都还没出现，就不占地方。 */
 .shelf-row:not(:has(> :not([hidden]))) { display: none; }
 .shelf-tool[hidden] { display: none; }
-.shelf-tool { width: 30px; height: 40px; padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; display: grid; place-items: center; }
+.shelf-tool { width: 30px; height: 40px; padding: 0; border: 0; background: transparent; cursor: var(--cur-pinch-open, grab); touch-action: none; display: grid; place-items: center; }
 .shelf-tool :is(svg, img) { width: 22px; height: 35px; overflow: visible; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
 .shelf-tool:hover :is(svg, img) { transform: translateY(-1px) rotate(-8deg) scale(1.1); }
 .shelf-tool:active :is(svg, img) { transform: scale(.92); }
@@ -310,8 +315,8 @@ aside[hidden] { display: none; }
 .note.is-drink > .resize, .note.is-drink > .photo-rotate { display: none !important; }
 /* 整条都能拖，不再只靠左边一道竖条。 */
 .note.is-drink .grip { display: none; }
-.drink-face { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 10px; padding: 12px 52px 10px 14px; cursor: grab; touch-action: none; }
-.drink-face:active { cursor: grabbing; }
+.drink-face { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 10px; padding: 12px 52px 10px 14px; cursor: var(--cur-pinch-open, grab); touch-action: none; }
+.drink-face:active { cursor: var(--cur-pinch-closed, grabbing); }
 .drink-rows { display: flex; flex-direction: column; gap: 6px; }
 .drink-row { display: flex; align-items: flex-end; gap: 6px; }
 /* 左边：杯旁攒起的小东西（咖啡豆、方糖）摞在上面，一句总结在下面。 */

@@ -1796,3 +1796,117 @@ test('带到今天（12-05）：历史复用与整理卡带到今天都不强切
   assert.equal(h.controller.snapshot().notes.some(n => n.noteId === reused.note.noteId), true);
   assert.equal(h.controller.snapshot().notes.some(n => n.noteId === carried.noteId), true);
 });
+
+test('熊 CLI 支持草图纸全套、画板胶带、天气心情与今天相纸修改，不开放删除且摘要不吐原始 JSON', async t => {
+  const { createPen } = require('./pen.cjs');
+  const { SKETCH_COLOR, TAPE_COLORS } = require('./note-kinds.cjs');
+  const { controller: notes, server } = setup(t);
+  let idle = true;
+  const call = createPen({
+    notes,
+    nativeImage: { createFromBuffer: () => ({ getSize: () => ({ width: 240, height: 180 }) }) },
+    available: () => true,
+    town: {
+      paperWidth: () => 1080,
+      paperViewport: () => ({ top: 0, height: 800 }),
+      footprint: p => (TAPE_COLORS.includes(p.color) ? { width: 240, height: 46 } : p),
+      canEditPaper: () => idle,
+    },
+  });
+  await notes.start();
+
+  // 1. 草图纸 create/list/read/patch/update + note list 摘要 + 版本/编辑锁拦截 + 禁止 delete
+  const created = await call({
+    command: 'sketch create',
+    title: '构思图',
+    data: JSON.stringify({
+      direction: 'LR',
+      shapes: [
+        { id: 's1', kind: 'rect', fill: '#f2a7b5', text: '痛点' },
+        { id: 's2', kind: 'ellipse', fill: '晴蓝', text: '方案' },
+      ],
+      edges: [{ fromId: 's1', toId: 's2', label: '推导' }],
+      strokes: [{ preset: 'pen-crayon', color: '#e9b935', points: [[40, 60], [120, 62]] }],
+    }),
+  });
+  assert.equal(created.title, '构思图');
+  assert.equal(created.counts.shapes, 2);
+  assert.equal(created.counts.edges, 1);
+  assert.equal(created.counts.strokes, 1);
+  assert.ok(created.warnings?.length >= 1, '非官方粉色应自动纠偏并回传 warnings');
+
+  const sketchList = await call({ command: 'sketch list', query: '痛点' });
+  assert.equal(sketchList.sketches.length, 1);
+  assert.equal(sketchList.sketches[0].id, created.id);
+
+  const noteList = await call({ command: 'note list', query: '推导' });
+  assert.equal(noteList.notes.length, 1);
+  assert.equal(noteList.notes[0].kind, 'sketch');
+  assert.match(noteList.notes[0].preview, /^草图纸「构思图」/);
+  assert.ok(!noteList.notes[0].preview.includes('"shapes"'), 'note list 摘要不吐原始 JSON');
+
+  idle = false;
+  await assert.rejects(call({ command: 'sketch patch', id: created.id, version: created.version, data: '{}' }), /正在编辑/);
+  idle = true;
+
+  const patched = await call({
+    command: 'sketch patch',
+    id: created.id,
+    version: created.version,
+    data: JSON.stringify({
+      addShapes: [{ id: 's3', kind: 'rect', fill: '嫩绿', text: '定稿' }],
+      addEdges: [{ fromId: 's2', toId: 's3' }],
+    }),
+  });
+  assert.equal(patched.counts.shapes, 3);
+  assert.equal(patched.counts.edges, 2);
+  assert.equal(patched.counts.strokes, 1, '增量改图保留原有笔迹');
+
+  await assert.rejects(call({ command: 'sketch patch', id: created.id, version: created.version, data: '{}' }), /version/);
+  await assert.rejects(call({ command: 'sketch delete', id: created.id }), /不认识/);
+
+  const renamed = await call({ command: 'sketch update', id: created.id, version: patched.version, title: '终版构思' });
+  assert.equal(renamed.title, '终版构思');
+  assert.equal(renamed.counts.shapes, 3);
+
+  const readBack = await call({ command: 'sketch read', id: created.id });
+  assert.equal(readBack.sketch.title, '终版构思');
+  assert.equal(notes.getNote(created.id).placement.color, SKETCH_COLOR);
+
+  // 2. 画板胶带 create/update + 颜色纠偏
+  const tape = await call({ command: 'tape create', text: '准备区', color: '#1122ee' });
+  assert.equal(tape.kind, 'tape');
+  assert.ok(TAPE_COLORS.includes(tape.color));
+  assert.ok(tape.warnings?.length >= 1);
+  const tapeUpdated = await call({ command: 'tape update', id: tape.id, version: tape.version, text: '已改胶带', color: '薄荷绿' });
+  assert.equal(tapeUpdated.color, '#9cc5a1');
+  assert.equal((await call({ command: 'note read', id: tape.id })).note.text, '已改胶带');
+
+  // 3. 天气心情 day set/read（单独修改不清空另一项）
+  await call({ command: 'day set', weather: '晴' });
+  const dayRes = await call({ command: 'day set', mood: '很开心' });
+  assert.equal(dayRes.weather, 'sun');
+  assert.equal(dayRes.mood, 'great');
+  const dayRead = await call({ command: 'day read' });
+  assert.deepEqual(dayRead, { date: server.today, weather: 'sun', mood: 'great' });
+
+  // 4. 独立相纸：翻到历史日期后仍能用 photo update 修改今天相纸的批注/边框/角度
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const photo = await call({ command: 'photo add', name: 'snap.png', data: png, caption: '初稿' });
+  await notes.switchDate('2026-11-08');
+  assert.equal(notes.snapshot().viewDate, '2026-11-08');
+  const photoUpdated = await call({
+    command: 'photo update',
+    id: photo.id,
+    caption: '补一句新批注',
+    frame: '雏菊',
+    tapeLayout: 'top-left',
+    tapeCount: 2,
+    rot: -12,
+  });
+  assert.equal(photoUpdated.photo.labelText, '补一句新批注');
+  assert.equal(photoUpdated.photo.frame, 'daisy');
+  assert.equal(photoUpdated.photo.tapeLayout, 'top-left');
+  assert.equal(photoUpdated.photo.tapeCount, 2);
+  assert.equal(photoUpdated.photo.rot, -12);
+});

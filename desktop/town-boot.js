@@ -30,6 +30,8 @@ document.addEventListener('paste', event => {
   stageImages('board', () => addIndependentPhoto(files, { x: viewport.scrollLeft + 40, y: viewport.scrollTop + 40 }));
 });
 document.addEventListener('keydown', event => {
+  const activeSketchId = floatId || selected;
+  if (activeSketchId && typeof sketchEditors !== 'undefined' && sketchEditors.get(activeSketchId)?.handleKey(event)) return;
   // 不在输入时，Ctrl+Z 把最近撕掉的那张拼回来。
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && torn.size
       && !event.target.closest?.('.editor, input, textarea, dialog')) {
@@ -54,6 +56,12 @@ api.onKbOriginal?.(async target => {
 api.onFlushRequest((token, editingId) => {
   // 外部改贴只问这一张是否空闲，不触发收起窗口时的收尾动作。
   if (editingId) {
+    const sketchEntry = typeof sketchEditors !== 'undefined' ? sketchEditors.get(editingId) : null;
+    if (sketchEntry) {
+      const busy = gesture || sketchEntry.isBusy() || !sketchEntry.flush();
+      api.flushReady(token, !busy);
+      return;
+    }
     const entry = formalEditors.get(editingId);
     const busy = gesture || (entry && (entry.editor.contains(document.activeElement) || !entry.instance.flush()));
     api.flushReady(token, !busy);
@@ -61,7 +69,8 @@ api.onFlushRequest((token, editingId) => {
   }
   commitAllTorn();
   const ready = !pendingImages.size && ![...composingPhotoInputs].some(input => input.isConnected)
-    && [...formalEditors.values()].every(({ instance }) => instance.flush());
+    && [...formalEditors.values()].every(({ instance }) => instance.flush())
+    && (typeof sketchEditors === 'undefined' || [...sketchEditors.values()].every(entry => entry.flush()));
   api.flushReady(token, ready);
 });
 document.getElementById('photoSettings').addEventListener('change', event => {
@@ -100,7 +109,7 @@ if (floatId && api.passThrough) {
     near(!outside);
     // 按着鼠标（正在拖动、选字）时不切换穿透，免得拖到一半失手。
     if (event.buttons) return;
-    const overTools = !!event.target.closest?.('.tools, .line-menu, dialog, .tear-pile');
+    const overTools = !!event.target.closest?.('.tools, .line-menu, dialog, .tear-pile, .sketch-text-card, .sketch-ctx-pop, .sketch-rclick-slip');
     const next = outside && !overTools;
     if (next !== through) { through = next; api.passThrough(next); }
   };

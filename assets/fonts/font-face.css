@@ -24,4 +24,21 @@
   font-display: swap;
 }
 
+/* 草图纸：Excalifont 英数手写 + 小赖字体中文手写（2026-12-18 拍板）。 */
+@font-face {
+  font-family: 'Excalifont';
+  src: url('./Excalifont-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Xiaolai';
+  src: url('./Xiaolai-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 /* Copy this @font-face into the host app's stylesheet or import this file. */

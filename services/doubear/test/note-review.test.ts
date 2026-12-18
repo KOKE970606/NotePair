@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeStructure } from '../src/card.ts';
 import { NoteReview } from '../src/note-review.ts';
-import { NoteStore } from '../src/notes.ts';
+import { NoteStore, SKETCH_COLOR } from '../src/notes.ts';
 import { DouBearStore } from '../src/store.ts';
 
 const yesterday = '2026-11-11';
@@ -324,4 +324,22 @@ test('旧库没有 attempts 列也能起来，已有的行默认 0', async (t) =
   await review.tick(todayKey);
   assert.equal(calls, 1);
   assert.equal(review.read('alice', yesterday).status, 'ready');
+});
+
+test('草图纸第一版不进每日整理也不进记忆唤起', async (t) => {
+  const { db, notes } = await fixture(t);
+  notes.setDeleted('alice', { opId: randomUUID(), noteId: rawId, deleted: true });
+  notes.create('alice', {
+    opId: randomUUID(),
+    noteId: 'sketch-yesterday-1',
+    workDate: yesterday,
+    body: JSON.stringify({ kind: 'sketch', v: 1, title: '手画流程', shapes: [], edges: [], strokes: [] }),
+    formatVersion: 1,
+    placement: { x: 60, y: 60, width: 640, height: 420, color: SKETCH_COLOR, z: 1 },
+  });
+  let calls = 0;
+  const review = new NoteReview(db, notes, async () => { calls++; return result('不该叫模型'); }, () => true);
+  await review.tick(todayKey);
+  assert.equal(calls, 0);
+  assert.equal(notes.get('alice', planId)?.body, '');
 });

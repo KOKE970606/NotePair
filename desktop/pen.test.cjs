@@ -187,3 +187,125 @@ test('命令行只开检核版时自动选择，显式目标和口令仍校验',
   await assert.rejects(send(home, { command: 'status' }), /重新连接/);
   assert.ok(existsSync(wrong));
 });
+
+test('pen-sketch：官方色板自动纠偏禁粉、LR/TD/radial 自动排版与笔迹稀疏化', () => {
+  const {
+    SKETCH_FILLS, SKETCH_INKS, SAFE, nearestColor, compactPoints, buildSketch, applySketchPatch,
+  } = require('./pen-sketch.cjs');
+
+  // 1. nearestColor：含 #f2a7b5 熊口袋粉与常见别名映射
+  const w1 = [];
+  const mappedPink = nearestColor('#f2a7b5', SKETCH_FILLS, '#fff0ad', {}, w1, '填充色');
+  assert.ok(SKETCH_FILLS.includes(mappedPink) && mappedPink !== '');
+  assert.notEqual(mappedPink.toLowerCase(), '#f2a7b5');
+  assert.equal(w1.length, 1);
+
+  const w2 = [];
+  const mappedInk = nearestColor('#f2a7b5', SKETCH_INKS, '#3d3228', {}, w2, '画笔色');
+  assert.ok(SKETCH_INKS.includes(mappedInk));
+  assert.equal(w2.length, 1);
+
+  // 2. compactPoints：按 2.5px 稀疏化并保留 1 位小数
+  const sparse = compactPoints([[10.12, 20.34, 0.555], [11.0, 20.8, 0.6], [18.49, 25.14, 0.7]]);
+  assert.equal(sparse.length, 2);
+  assert.deepEqual(sparse[0], [10.1, 20.3, 0.56]);
+  assert.deepEqual(sparse[1], [18.5, 25.1, 0.7]);
+
+  // 3. LR + 虚线分组 + 自由文字无填充 + 自然微弯箭头
+  const builtLR = buildSketch({
+    title: '视频构思',
+    direction: 'LR',
+    shapes: [
+      { id: 'g1', kind: 'dashed', text: '准备区' },
+      { id: 'a', kind: 'rect', group: 'g1', fill: '#f2a7b5', text: '痛点开场' },
+      { id: 'b', kind: 'rect', group: 'g1', fill: '晴蓝', text: '实拍对比' },
+      { id: 'c', kind: 'ellipse', fill: '嫩绿', size: 'lg', text: '剪成60秒' },
+      { id: 'n', kind: 'text', fill: '#fff0ad', text: '旁注重点' },
+    ],
+    edges: [
+      { fromId: 'a', toId: 'b', label: '切入' },
+      { fromId: 'b', toId: 'c' },
+    ],
+    strokes: [
+      { preset: 'pen-crayon', color: '#f2a7b5', points: [[20, 10], [80, 15]] },
+    ],
+  }, { room: 1080 });
+  assert.ok(builtLR.warnings.some(m => m.includes('#f2a7b5')));
+  assert.ok(builtLR.warnings.some(m => m.includes('自由文字')));
+  const { sheet } = builtLR;
+  const sa = sheet.shapes.find(s => s.id === 'a');
+  const sb = sheet.shapes.find(s => s.id === 'b');
+  const sg = sheet.shapes.find(s => s.id === 'g1');
+  const sn = sheet.shapes.find(s => s.id === 'n');
+  assert.equal(sn.fill, '');
+  assert.ok(sa.x >= SAFE.left && sa.y >= SAFE.top);
+  assert.ok(sb.x >= sa.x + sa.w, 'LR 同流向下游节点应排在右侧不重叠');
+  assert.ok(sg.x <= sa.x && sg.y <= sa.y && sg.x + sg.w >= sb.x + sb.w && sg.y + sg.h >= sb.y + sb.h, '虚线分组框包住成员');
+  assert.equal(sheet.edges.length, 2);
+  assert.ok(sheet.edges[0].bendX !== 0 || sheet.edges[0].bendY !== 0, '箭头自动配微弯弧度');
+  assert.notEqual(sheet.strokes[0].color.toLowerCase(), '#f2a7b5');
+
+  // 4. TD 与 radial 排版各节点互不重叠
+  for (const dir of ['TD', 'radial']) {
+    const out = buildSketch({
+      direction: dir,
+      shapes: [
+        { id: 'c', kind: 'ellipse', text: '核心主题' },
+        { id: 'n1', kind: 'rect', text: '分支一' },
+        { id: 'n2', kind: 'rect', text: '分支二' },
+        { id: 'n3', kind: 'rect', text: '分支三' },
+      ],
+      edges: [{ fromId: 'c', toId: 'n1' }, { fromId: 'c', toId: 'n2' }, { fromId: 'n2', toId: 'n3' }],
+    }, { room: 1080 });
+    const shapes = out.sheet.shapes;
+    for (let i = 0; i < shapes.length; i++) {
+      assert.ok(shapes[i].x >= SAFE.left && shapes[i].y >= SAFE.top);
+      for (let j = i + 1; j < shapes.length; j++) {
+        const a = shapes[i], b = shapes[j];
+        const overlap = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+        assert.equal(overlap, false, `${dir} 布局下节点不能重叠`);
+      }
+    }
+  }
+
+  // 5. 超长拒收
+  assert.throws(() => buildSketch({
+    strokes: [{ preset: 'pen-fine', points: Array.from({ length: 16000 }, (_, i) => [i * 3, 100]) }],
+  }), /太多/);
+
+  // 6. applySketchPatch 增量修改保留已有笔迹，删框同时删关联边
+  const patched = applySketchPatch(builtLR.body, {
+    title: '修改后标题',
+    addShapes: [{ id: 'd', kind: 'rect', fill: '丁香', text: '补充步骤' }],
+    removeShapes: ['a'],
+  });
+  assert.equal(patched.sheet.title, '修改后标题');
+  assert.equal(patched.sheet.strokes.length, 1, '保留原有手画笔迹');
+  assert.ok(!patched.sheet.shapes.some(s => s.id === 'a'));
+  assert.ok(!patched.sheet.edges.some(e => e.fromId === 'a' || e.toId === 'a'), '删框连带删关联箭头');
+  assert.ok(patched.sheet.shapes.some(s => s.id === 'd'));
+});
+
+test('doubear.cjs CLI 透传 sketch/tape/day/photo 参数', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'doubear-pen2-'));
+  const home = path.join(root, 'profile');
+  require('node:fs').mkdirSync(home);
+  const run = promisify(execFile);
+  const cli = (...args) => run(process.execPath, [path.join(__dirname, 'cli', 'doubear.cjs'), ...args],
+    { env: { ...process.env, APPDATA: root, LOCALAPPDATA: root, DOUBEAR_CHECK_HOME: root }, windowsHide: true });
+  const calls = [];
+  const server = await listen(home, async input => { calls.push(input); return { input }; });
+  t.after(() => { server.close(); rmSync(root, { recursive: true, force: true }); });
+
+  await cli('--check', 'sketch', 'create', '--title', '草图1', '--json', '{"shapes":[]}', '--layout', 'auto');
+  await cli('--check', 'tape', 'create', '--text', '阶段一', '--color', '晴蓝');
+  await cli('--check', 'day', 'set', '--weather', '晴', '--mood', '不错');
+  await cli('--check', 'photo', 'update', '--id', 'p1', '--rot', '-12', '--frame', 'daisy', '--tape-layout', 'top-left', '--tape-count', '2');
+
+  assert.deepEqual(calls, [
+    { command: 'sketch create', title: '草图1', data: '{"shapes":[]}', layout: 'auto' },
+    { command: 'tape create', text: '阶段一', color: '晴蓝' },
+    { command: 'day set', weather: '晴', mood: '不错' },
+    { command: 'photo update', id: 'p1', rot: -12, frame: 'daisy', tapeLayout: 'top-left', tapeCount: 2 },
+  ]);
+});

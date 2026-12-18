@@ -126,7 +126,7 @@ export async function verify(dir, src, out, version, previous) {
       check(setup.edition === edition.toLowerCase() && setup.serverUrl === 'http://127.0.0.1:16831' && Object.keys(setup).length === 2, '公开包带有额外的主机配置。');
       if (fs.existsSync(path.join(src, 'desktop/cli/doubear.cjs'))) {
         const app = path.join(res, 'app');
-        for (const name of ['pen.cjs', 'pen-paper.mjs', 'cli/transport.cjs', 'cli/doubear.cjs', 'cli/guide.md', 'cli/reference.md', 'cli/example.md']) {
+        for (const name of ['pen.cjs', 'pen-paper.mjs', 'pen-sketch.cjs', 'cli/transport.cjs', 'cli/doubear.cjs', 'cli/guide.md', 'cli/reference.md', 'cli/example.md']) {
           check(sha(path.join(app, name)) === sha(path.join(src, 'desktop', name)), '安装包中的 CLI 文件与源码不一致：' + name);
         }
         const runtime = solo ? path.join(res, 'node.exe') : process.execPath;

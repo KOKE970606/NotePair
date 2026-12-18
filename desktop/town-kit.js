@@ -13,6 +13,8 @@ function syncKit(next) {
   // 台历上的日子跟着画板正在看的那天（用户 11-30）：翻到 27 号，台历也是 27，和左上角的大日期一致。
   if (kitDay) kitDay.textContent = String(Number((next.viewDate || next.today || '').slice(8, 10)) || '');
   document.getElementById('kitPad').hidden = !writable;
+  const kitSketch = document.getElementById('kitSketch');
+  if (kitSketch) kitSketch.hidden = !writable;
   document.getElementById('kitTape').hidden = !writable;
   document.getElementById('kitPad').style.setProperty('--kit-paper', kitPaper);
   document.getElementById('kitTape').style.setProperty('--kit-tape', paperTint(kitTape));

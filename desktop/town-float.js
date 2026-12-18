@@ -11,6 +11,7 @@ let foldFeel = { ms: 220 };
 // 露哪一行（用户 11-25）：有急急急就露最上面那条急急急，没有就露最上面那条进行中，都没有才露第一行。
 // 都是他自己标的，只是挑哪一行露在外面，不加字、不加颜色、不动；勾完了、不急了，下次折起就换回去。
 const FOLDED = { width: 220, height: 34 };
+const SKETCH_FOLDED = { width: 232, height: 164 };
 /** 折起时露在外面的那一行：急急急 > 进行中 > 第一行。 */
 function stripLine(note) {
   return note.querySelector('.editor p[data-pri="1"]:is([data-check="0"], [data-check="2"])')
@@ -45,17 +46,24 @@ async function setFolded(value) {
   closeMenus();
   api.feel?.().then(next => { if (next?.fold) foldFeel = next.fold; }, () => {});
   const ms = reducedMotion ? 0 : foldFeel.ms;
+  const sketch = note.classList.contains('is-sketch');
+  const foldBox = sketch ? SKETCH_FOLDED : FOLDED;
   const box = note.getBoundingClientRect();
-  const clip = (width, height) => `inset(0 ${Math.max(0, width - FOLDED.width)}px ${Math.max(0, height - FOLDED.height)}px 0)`;
+  const clip = (width, height) => `inset(0 ${Math.max(0, width - foldBox.width)}px ${Math.max(0, height - foldBox.height)}px 0)`;
   if (value) {
     folded = true;
     document.activeElement?.blur();
     getSelection()?.removeAllRanges();
-    fillStrip(note);
-    // 纸从右下往左上折小：先在窗口里折好，再把窗口收成一条。
+    if (sketch) {
+      sketchEditors.get(floatId)?.flush?.();
+      fillSketchFoldCard(note, state?.items.find(row => row.id === floatId) || { id: floatId });
+    } else {
+      fillStrip(note);
+    }
+    // 纸从右下往左上折小：先在窗口里折好，再把窗口收成一条/一张小缩略卡。
     if (ms) await note.animate([{ clipPath: 'inset(0 0 0 0)' }, { clipPath: clip(box.width, box.height) }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' }).finished.catch(() => {});
     document.body.classList.add('is-folded');
-    api.fold({ id: floatId, folded: true, width: FOLDED.width, height: FOLDED.height });
+    api.fold({ id: floatId, folded: true, width: foldBox.width, height: foldBox.height });
   } else {
     folded = false;
     document.body.classList.remove('is-folded');
@@ -64,7 +72,8 @@ async function setFolded(value) {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const now = note.getBoundingClientRect();
     if (ms) note.animate([{ clipPath: clip(now.width, now.height) }, { clipPath: 'inset(0 0 0 0)' }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' });
-    focusEditor(floatId);
+    if (sketch) sketchEditors.get(floatId)?.onResize?.();
+    else focusEditor(floatId);
   }
 }
 if (floatId) {
@@ -78,7 +87,7 @@ if (floatId) {
     if (folded && target?.classList?.contains('note-scroll')) target.scrollTop = 0;
     // 桌面贴的外框不滚：长贴里换行、聚焦时浏览器会连外层一起滚，纸的上沿（拖动条和按钮）就被推出窗口。
     // 只有贴自己的内容区可以滚。
-    if (target && !target.classList?.contains('note-scroll') && (target.scrollTop || target.scrollLeft)) {
+    if (target && !target.classList?.contains('note-scroll') && !target.classList?.contains('sketch-card-textarea') && (target.scrollTop || target.scrollLeft)) {
       target.scrollTop = 0; target.scrollLeft = 0;
     }
   }, true);
@@ -94,8 +103,9 @@ function beginFloatResize(event, id, handle) {
 }
 document.addEventListener('pointermove', event => {
   if (!floatResize || event.pointerId !== floatResize.pointerId) return;
-  const width = Math.round(Math.max(220, Math.min(760, floatResize.width + event.screenX - floatResize.startX)));
-  const height = Math.round(Math.max(180, Math.min(940, floatResize.height + event.screenY - floatResize.startY)));
+  const sketch = document.body.classList.contains('sketch-float');
+  const width = Math.round(Math.max(sketch ? 460 : 220, Math.min(sketch ? 1080 : 760, floatResize.width + event.screenX - floatResize.startX)));
+  const height = Math.round(Math.max(sketch ? 280 : 180, Math.min(940, floatResize.height + event.screenY - floatResize.startY)));
   if (width === floatResize.lastWidth && height === floatResize.lastHeight) return;
   floatResize.lastWidth = width; floatResize.lastHeight = height;
   api.floatSize({ id: floatResize.id, width, height, done: false });

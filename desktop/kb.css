@@ -3,6 +3,8 @@
   /* CSS 变量里的相对路径跟着使用处解析，知识库样式在 desktop 目录。 */
   --kb-grain: url("../assets/looseleaf/paper-grain.svg");
   --kb-band: url("../assets/looseleaf/note-fiber.svg"), var(--ll-band-stripes);
+  --cur-pinch-open: url("./assets/cursor-pinch-open.png") 4 11, grab;
+  --cur-pinch-closed: url("./assets/cursor-pinch-closed.png") 6 13, grabbing;
 }
 html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; }
 body { padding: 10px; box-sizing: border-box; color: var(--ll-ink); }
@@ -20,9 +22,9 @@ body { padding: 10px; box-sizing: border-box; color: var(--ll-ink); }
 .kb-bar {
   flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center; gap: 12px; padding: 13px var(--gutter) 7px;
-  cursor: grab; touch-action: none; user-select: none;
+  cursor: var(--cur-pinch-open, grab); touch-action: none; user-select: none;
 }
-.kb-bar.is-grabbing { cursor: grabbing; }
+.kb-bar.is-grabbing { cursor: var(--cur-pinch-closed, grabbing); }
 .kb-brand, .kb-actions { display: flex; align-items: center; gap: clamp(12px, 2vw, 28px); }
 .kb-actions { grid-column: 3; justify-content: flex-end; }
 .kb-bar:has(.kb-page-stamp:not([hidden])) .kb-brand::after,
@@ -104,9 +106,9 @@ body { padding: 10px; box-sizing: border-box; color: var(--ll-ink); }
 }
 .kb-tags-sep::after { content: ""; flex: 1; border-top: 1px dashed #997b544a; }
 .kb-tagrow { flex: none; display: flex; align-items: center; gap: 3px; max-width: 100%; }
-.kb-tagrow:not(.is-untagged) .kb-tape { cursor: grab; }
-.kb-tagrow:not(.is-untagged) .kb-tape:active { cursor: grabbing; }
-body:has(.kb-tagrow.is-dragging) * { cursor: grabbing !important; }
+.kb-tagrow:not(.is-untagged) .kb-tape { cursor: var(--cur-pinch-open, grab); }
+.kb-tagrow:not(.is-untagged) .kb-tape:active { cursor: var(--cur-pinch-closed, grabbing); }
+body:has(.kb-tagrow.is-dragging) * { cursor: var(--cur-pinch-closed, grabbing) !important; }
 .kb-tape span { white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
 .kb-tape small { flex: none; font: 12px/1 var(--ll-reading-font); color: #685741; }
 .kb-tagrow:nth-of-type(5n+2) .kb-tape { --tape: var(--ll-tape-2); --turn: 1.4deg; }

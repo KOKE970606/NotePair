@@ -4,7 +4,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 // 纸色、胶带色、饮品色、编号和星的格式、正文上限：见 note-kinds.cjs。
-const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, DRINK_KEYS, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
+const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, DRINK_KEYS, SKETCH_COLOR, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
 const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs');
 const { PhotoCache } = require('./photo-cache.cjs');
 
@@ -15,6 +15,7 @@ const dailyWaterId = date => `water-${date}`;
 const DAILY_PLAN_BODY = '';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const LIMITS = { x: [0, 20_000], y: [0, 20_000], width: [220, 760], height: [180, 940], z: [0, 100_000] };
+const SKETCH_LIMITS = { width: [460, 1080], height: [280, 940] };
 const DEFAULT_ZONE = 'Asia/Singapore';
 // 没登录时的提示；登录成功后要清掉，不能留到登录以后。
 const LOGIN_HINT = '请先登录';
@@ -48,12 +49,14 @@ function validTimeZone(value, fallback) {
 
 function cleanPlacement(raw = {}) {
   const p = raw && typeof raw === 'object' ? raw : {};
+  const sketch = p.color === SKETCH_COLOR;
+  const color = COLORS.includes(p.color) || TAPE_COLORS.includes(p.color) || DRINK_COLORS.includes(p.color) || sketch ? p.color : COLORS[0];
   return {
     x: clampInt(p.x, LIMITS.x, 60),
     y: clampInt(p.y, LIMITS.y, 60),
-    width: clampInt(p.width, LIMITS.width, 300),
-    height: clampInt(p.height, LIMITS.height, 270),
-    color: COLORS.includes(p.color) || TAPE_COLORS.includes(p.color) || DRINK_COLORS.includes(p.color) ? p.color : COLORS[0],
+    width: clampInt(p.width, sketch ? SKETCH_LIMITS.width : LIMITS.width, sketch ? 640 : 300),
+    height: clampInt(p.height, sketch ? SKETCH_LIMITS.height : LIMITS.height, sketch ? 420 : 270),
+    color,
     z: clampInt(p.z, LIMITS.z, 0),
   };
 }
@@ -777,8 +780,10 @@ function createNotesDesktop({
     if (!user || needsLogin || stopped) return { ok: false, error: '这张相纸当前只读' };
     if (purging.has(photoKey(user.id, assetId)) || purged.has(photoKey(user.id, assetId))) return { ok: false, error: '这张相纸已移除' };
     const record = assetRecords.get(assetId);
+    const todayOnly = association === 'today';
+    const noteAssoc = association && !todayOnly ? association : null;
     if (!record || record.ownerId !== user.id || record.workDate !== (association ? today : viewDate) ||
-        (record.noteId !== null && (!association || record.noteId !== association.noteId))) {
+        (record.noteId !== null && (!noteAssoc || record.noteId !== noteAssoc.noteId))) {
       return { ok: false, error: '没有这张独立图片' };
     }
     let base = record.placement;
@@ -794,7 +799,7 @@ function createNotesDesktop({
       if (record.conflict) base = record.syncedPlacement;
     }
     const previous = { noteId: record.noteId, placement: record.placement, deleted: record.deleted };
-    if (association) record.noteId = association.toBoard ? null : association.noteId;
+    if (noteAssoc) record.noteId = noteAssoc.toBoard ? null : noteAssoc.noteId;
     record.placement = cleanAssetPlacement({ ...base, ...patch });
     if (typeof patch.deleted === 'boolean') record.deleted = patch.deleted;
     record.conflict = false;
@@ -802,7 +807,7 @@ function createNotesDesktop({
     try {
       await persistAsset(record);
     } catch {
-      if (association) { Object.assign(record, previous); broadcast(); }
+      if (noteAssoc) { Object.assign(record, previous); broadcast(); }
       return { ok: false, error: '相纸摆放未能写入本机，编辑现场已保留' };
     }
     scheduleAsset(assetId, 220);
@@ -953,7 +958,8 @@ function createNotesDesktop({
   function nextOp(record) {
     // 喝水一排的正文是纯文本时间，只能按 v1 存。0.2.2 检核时曾误按 v2 交给主机被拒，这里改回 v1 重发
     //（被拒的那一次主机没有收下，丢掉重来不会重复）。
-    if (DRINK_COLORS.includes(record.desired.placement.color) && record.desired.formatVersion !== 1 && !String(record.desired.body).trimStart().startsWith('{')) {
+    if ((DRINK_COLORS.includes(record.desired.placement.color) && record.desired.formatVersion !== 1 && !String(record.desired.body).trimStart().startsWith('{'))
+        || (record.desired.placement.color === SKETCH_COLOR && record.desired.formatVersion !== 1)) {
       record.desired.formatVersion = 1;
       if (record.op && record.op.formatVersion !== 1) record.op = null;
     }
@@ -1657,8 +1663,8 @@ function createNotesDesktop({
     const noteId = crypto.randomUUID();
     let x = seed.x ?? 56 + (count % 4) * 46;
     let y = seed.y ?? 52 + (count % 4) * 42;
-    const width = cleanPlacement({ width: seed.width }).width;
-    const height = cleanPlacement({ height: seed.height }).height;
+    const width = cleanPlacement({ width: seed.width, color: seed.color }).width;
+    const height = cleanPlacement({ height: seed.height, color: seed.color }).height;
     if (toToday && seed.x === undefined && seed.y === undefined) {
       // 从过去那天的整理卡「带到今天」时，在今天已有贴下方顺排落点，免得叠住。
       const todayNotes = [...records.values()].filter((r) => r.workDate === today && !r.desired.deleted).map((r) => r.desired.placement).sort((a, b) => a.y - b.y);

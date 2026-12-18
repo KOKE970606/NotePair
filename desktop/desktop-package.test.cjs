@@ -150,7 +150,7 @@ test('预组装只带小助手程序和相纸运行图，保留信纸、字体�
   assert.ok(fs.statSync(path.join(resources, 'assets/looseleaf/LICENSE')).size > 0);
   const fonts = fs.readdirSync(path.join(resources, 'assets/fonts'));
   const fontCss = fs.readFileSync(path.join(resources, 'assets/fonts/font-face.css'), 'utf8');
-  for (const [, font] of fontCss.matchAll(/url\(['"]?\.\/([^'")]+\.ttf)/g)) assert.ok(fonts.includes(font), font);
+  for (const [, font] of fontCss.matchAll(/url\(['"]?\.\/([^'")]+\.(?:ttf|woff2))/g)) assert.ok(fonts.includes(font), font);
   for (const license of ['OFL-LXGW-WenKai-Lite.txt', 'OFL-LXGW-Marker-Gothic.txt', 'OFL-Yozai.txt']) {
     assert.ok(fonts.includes(license));
   }

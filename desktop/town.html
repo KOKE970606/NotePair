@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
   <link rel="stylesheet" href="../assets/looseleaf/letter.css">
   <link rel="stylesheet" href="note-editor/blocks.css">
+  <link rel="stylesheet" href="town-sketch.css">
 </head>
 <body data-looseleaf="board">
   <header class="bar" id="bar">
@@ -90,6 +91,7 @@
       </svg>
     </button>
     <button type="button" id="kitPad" aria-label="抽一张便利贴"><i></i><i></i><i></i></button>
+    <button type="button" id="kitSketch" aria-label="抽一张草图纸" title="草图纸：按住拖出来画流程图或涂鸦"><img src="assets/sketch-icon.png" alt="" draggable="false"></button>
     <button type="button" id="kitTape" aria-label="抽一条胶带">
       <svg viewBox="0 0 44 40" aria-hidden="true">
         <path d="M22 30 41 29.300000 42.500000 34.200000 40.800000 36.400000 42 38.600000 23 39Z" fill="var(--kit-tape, #f2a98f)"/>
@@ -183,6 +185,9 @@
   <script src="town-kit.js"></script>
   <script src="town-sheets.js"></script>
   <script src="town-float.js"></script>
+  <script src="vendor/rough.js"></script>
+  <script src="vendor/perfect-freehand.js"></script>
+  <script src="town-sketch.js"></script>
   <script src="town-boot.js"></script>
   <script src="letter-stack.js"></script>
 </body>

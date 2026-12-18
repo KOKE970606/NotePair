@@ -21,13 +21,14 @@ function profile(options) {
 }
 
 const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'height', 'x', 'y', 'color',
-  'version', 'near', 'caption', 'year', 'query'];
+  'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'json', 'weather', 'mood',
+  'frame', 'tape-layout', 'tape-count', 'rot'];
 async function main(args) {
-  // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项。
+  // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项；负角度 --rot -12 也要原样接收。
   args = [...args];
   for (let i = 0; i < args.length - 1; i++) {
     if (args[i] === '--') break;
-    if (['--text', '--caption'].includes(args[i]) && /^-(?:\s|--)/.test(args[i + 1])) {
+    if (['--text', '--caption', '--rot'].includes(args[i]) && /^-(?:\d|\s|--)/.test(args[i + 1])) {
       args.splice(i, 2, args[i] + '=' + args[i + 1]);
     }
   }
@@ -51,12 +52,22 @@ async function main(args) {
   }
   if (tokens.filter(t => t.kind === 'option' && ['profile', 'target', 'check'].includes(t.name)).length > 1)
     throw Error('只能选一个目标，请运行 guide');
-  const { target, profile: dir, check, file, stdin, ...options } = values;
+  const { target, profile: dir, check, file, stdin, json, 'tape-layout': tapeLayout, 'tape-count': tapeCount, ...options } = values;
+  if (tapeLayout !== undefined) options.tapeLayout = tapeLayout;
+  if (tapeCount !== undefined) {
+    if (!/^\d{1,3}$/.test(tapeCount)) throw Error('tape-count 应为整数');
+    options.tapeCount = Number(tapeCount);
+  }
+  if (options.rot !== undefined) {
+    if (!/^-?\d{1,4}$/.test(options.rot)) throw Error('rot 应为整数角度');
+    options.rot = Number(options.rot);
+  }
   const explicit = check || target !== undefined || dir !== undefined;
   const root = explicit ? profile(values) : null;
   if (explicit && !root) throw Error('没有找到指定版本的资料目录');
   if (drink) {
-    if (file !== undefined || stdin || Object.keys(options).length) throw Error('drink 只接受饮品名，例如 drink water coffee');
+    if (file !== undefined || stdin || json !== undefined || Object.keys(options).length)
+      throw Error('drink 只接受饮品名，例如 drink water coffee');
     options.items = positionals.slice(1);
   }
   if (jot && positionals.length > 1) {
@@ -68,12 +79,25 @@ async function main(args) {
     if (!/^\d{1,5}$/.test(options[key])) throw Error(key + ' 应为非负整数');
     options[key] = Number(options[key]);
   }
+  const sketchWrite = ['sketch create', 'sketch update', 'sketch patch'].includes(command);
   if (command === 'photo add') {
-    if (!file || stdin) throw Error('请用 --file 指定相纸原图');
+    if (!file || stdin || json !== undefined) throw Error('请用 --file 指定相纸原图');
     const stat = fs.statSync(file);
     if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw Error('请使用 8 MB 以内的图片文件');
     options.name = path.basename(file);
     options.data = fs.readFileSync(file).toString('base64');
+  } else if (sketchWrite) {
+    const sources = [json !== undefined, file !== undefined, !!stdin].filter(Boolean).length;
+    if (sources > 1) throw Error('草图纸内容只能从 --json、--file 或 --stdin 中选一种传入');
+    if (json !== undefined) {
+      options.data = json;
+    } else if (file !== undefined || stdin) {
+      if (stdin && process.stdin.isTTY) throw Error('请通过管道传入 UTF-8 JSON');
+      if (file && fs.statSync(file).size > 800000) throw Error('文件太大，请分开写入');
+      options.data = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(stdin ? 0 : file));
+    }
+  } else if (json !== undefined) {
+    throw Error('只有 sketch create/update/patch 接受 --json');
   } else if (file !== undefined || stdin) {
     if ((file !== undefined && stdin) || options.text !== undefined) throw Error('文字输入方式只能选一种');
     if (stdin && process.stdin.isTTY) throw Error('请通过管道传入 UTF-8 文字');
