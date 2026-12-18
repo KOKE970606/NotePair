@@ -1,8 +1,14 @@
-[![手账熊 DouBear · 你随手记，我慢慢理。](docs/showcase/doubear.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4)
+# AI手账熊 · AI Journal & Diary for Windows
 
-**一只住在 Windows 桌面上的小熊。** 从它的口袋抽张纸，写半句话，贴一张照片。剩下的，晚点再理。
+[![手账熊 DouBear · 你随手记，我慢慢理。](docs/showcase/doubear.jpg)](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-01-Day-Share.mp4)
 
-**[下载单机版](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Solo-win-x64.exe)**　·　[用 AI 记一笔](#和-ai-对话也是在写手账)　·　[随手写一张](#从小熊口袋里抽一张便利贴)　·　[看三支短片](#手账熊的三支短片)　·　[自己搭主机](#自己搭主机)　·　[全部下载](https://github.com/BearDouDou/doubear/releases/latest)
+**一只住在 Windows 桌面上的小熊。** 从它的口袋抽张便利贴，写两句日记，贴一张照片。随手记录的片段，慢慢就成了你的手账。
+
+**个人知识管理也可以从一张便利贴开始。** 在笔记里给值得留下的话标颗星。配好 AI 后，小熊每天帮你整理笔记，把标星的内容收进个人知识库。几个月后翻到一条结论，还能回到那天的日记，看看自己当时怎么想。
+
+**DouBear AI** is a Windows desktop pet for journaling, note-taking and personal knowledge management. Keep a diary with sticky notes and photos, even offline. With AI enabled, your bear organizes your daily notes and builds a personal knowledge base from the passages you star.
+
+**[下载单机版](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-Solo-win-x64.exe)**　·　[用 AI 记一笔](#和-ai-对话也是在写手账)　·　[随手写一张](#从小熊口袋里抽一张便利贴)　·　[看三支短片](#手账熊的三支短片)　·　[自己搭主机](#自己搭主机)　·　[全部下载](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest)
 
 ## 和 AI 对话，也是在写手账
 
@@ -45,9 +51,9 @@
 
 ## 手账熊的三支短片
 
-| [一个独立开发者的一天](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4) | [把手账熊带回家](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-02-Home-Share.mp4) | [做一只只属于你的熊](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
+| [一个独立开发者的一天](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-01-Day-Share.mp4) | [把手账熊带回家](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-02-Home-Share.mp4) | [做一只只属于你的熊](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
 | :---: | :---: | :---: |
-| [![从画稿里捧起一只玻璃收纳盒](docs/showcase/day.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-01-Day-Share.mp4) | [![柒豆熊从寄到家的纸箱里探出头](docs/showcase/home.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-02-Home-Share.mp4) | [![个人改编示意，蓝发女孩抱着一条大肥鱼](docs/showcase/yours.jpg)](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
+| [![从画稿里捧起一只玻璃收纳盒](docs/showcase/day.jpg)](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-01-Day-Share.mp4) | [![柒豆熊从寄到家的纸箱里探出头](docs/showcase/home.jpg)](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-02-Home-Share.mp4) | [![个人改编示意，蓝发女孩抱着一条大肥鱼](docs/showcase/yours.jpg)](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-03-Yours-Share.mp4) |
 | 01 · 2:29 | 02 · 1:24 | 03 · 2:00 |
 
 点封面下载 MP4。第一支看创作，第二支跟着装，第三支动手改。
@@ -56,9 +62,9 @@
 
 ## 在自己的电脑上用
 
-**Windows x64**　[单机版安装包](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Solo-win-x64.exe)　·　[SHA-256 校验值](https://github.com/BearDouDou/doubear/releases/latest/download/SHA256SUMS.txt)
+**Windows x64**　[单机版安装包](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-Solo-win-x64.exe)　·　[SHA-256 校验值](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/SHA256SUMS.txt)
 
-安装后打开「手账熊 · 单机版」，就能开始记。无需注册、另装 Node.js 或部署主机。断网也能写，手账、照片、备份和设置保存在这台电脑的 `%LOCALAPPDATA%\DouBearSolo`。
+安装后打开「手账熊 · 单机版」，就能开始记。无需注册、另装 Node.js 或部署主机。断网也能写。手账、照片、备份和设置等个人数据保存在这台电脑的 `%LOCALAPPDATA%\DouBearSolo`。
 
 想让熊帮你整理，就点小镇右上角的 **「配置 AI」**。选择兼容接口，填入地址、密钥和模型名称，保存一次，每日整理和知识库共用。以后点 **「我的 AI」** 修改或关闭。也可以先选「模拟」体验原稿摘句。
 
@@ -84,9 +90,9 @@
 
 想从多台电脑打开同一份手账时，选择自部署版。主机和桌面端也可以放在同一台电脑上。
 
-1. 下载 [主机 ZIP](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Host-win-x64.zip)，完整解压，双击 `Start.bat`，让窗口保持打开。
+1. 下载 [主机 ZIP](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-Host-win-x64.zip)，完整解压，双击 `Start.bat`，让窗口保持打开。
 2. 在主机上打开 [管理页](http://127.0.0.1:16831/admin)，设置管理密码。由主机管理员在「模型」里配置整理服务。
-3. 安装 [自部署客户端](https://github.com/BearDouDou/doubear/releases/latest/download/DouBear-Client-win-x64.exe)，打开后填自己的主机地址。同机用默认值，首次点「注册」创建手账账号。
+3. 安装 [自部署客户端](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/releases/latest/download/DouBear-Client-win-x64.exe)，打开后填自己的主机地址。同机用默认值，首次点「注册」创建手账账号。
 
 跨电脑使用时，在可信局域网里改用 `Start-LAN.bat`。管理页仍只允许主机本机访问。HTTP 未加密，主机开放注册，请勿直接暴露到公网。[查看部署说明](scripts/public-host/使用说明.md)
 
@@ -96,7 +102,7 @@
 
 你可以保留自己的长期分支。换一枚图标，把常用的小习惯放进抽屉，或者带着自己的想法来聊聊。
 
-[从源码运行和打包](docs/开发与打包.md)　·　[贡献说明](CONTRIBUTING.md)　·　[反馈问题](https://github.com/BearDouDou/doubear/issues)　·　[作者 @BearDouDou](https://github.com/BearDouDou)
+[从源码运行和打包](docs/开发与打包.md)　·　[贡献说明](CONTRIBUTING.md)　·　[反馈问题](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/issues)　·　[作者 @BearDouDou](https://github.com/BearDouDou)
 
 **手账熊 DouBear · 柒豆熊**　代码采用 [Apache-2.0](LICENSE)，保留适用的 [来源声明](NOTICE)。柒豆熊、品牌标识和原创美术[仅授权非商业使用](ARTWORK.md)，商用须另获书面许可。[第三方声明](THIRD_PARTY_NOTICES.md)
 
