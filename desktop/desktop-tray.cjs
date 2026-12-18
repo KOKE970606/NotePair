@@ -247,6 +247,11 @@ function createDesktopTray(opts) {
     appliedShape = '';
     // 不透明度设为比全不透明低一档，让 Windows 保持分层，避免鼠标进出时切换桌面合成方式。
     win.setOpacity(254 / 255);
+    for (const event of ['unresponsive', 'responsive']) {
+      win.on(event, () => {
+        if (win === stageWin) trayHelper.recordInput?.(event);
+      });
+    }
     win.on('blur', () => {
       if (!win.isDestroyed()) win.webContents.send('tray:blur');
     });

@@ -3,12 +3,19 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const childProcess = require('node:child_process');
+const { writeTextSync } = require('./atomic-file.cjs');
 
 /** 普通指令等这么久。右键菜单要等人点，单独放宽。启动也只等这么久。 */
 const REQUEST_TIMEOUT_MS = 5000;
 const CONTEXT_MENU_TIMEOUT_MS = 120_000;
 const START_TIMEOUT_MS = 5000;
 const QUIT_TIMEOUT_MS = 3000;
+const INPUT_STATES = new Map([
+  ['hide', '显隐通知发现输入子窗隐藏'], ['hidden', '复核发现输入子窗隐藏'],
+  ['order', '桌面视图挡住舞台'], ['both', '输入子窗隐藏且桌面视图挡住舞台'],
+  ['missing', '未找到输入子窗'], ['ready', '输入子窗可见，层级正常'],
+  ['unresponsive', '舞台页面无响应'], ['responsive', '舞台页面已响应'],
+]);
 
 function hwndText(hwnd) {
   if (Buffer.isBuffer(hwnd)) {
@@ -49,6 +56,18 @@ function createTrayHelper(opts) {
   let startTimer = null;
   const pending = new Map();
 
+  // 只保存固定状态和时间。诊断失败不能影响桌面接管或指令回执。
+  function recordInput(state) {
+    const file = options.inputLog;
+    if (!file || !INPUT_STATES.has(state)) return;
+    try {
+      const prev = fs.existsSync(file) && fs.statSync(file).size <= 16384
+        ? fs.readFileSync(file, 'utf8').trimEnd().split('\n').slice(-63) : [];
+      prev.push(new Date().toISOString() + ' ' + INPUT_STATES.get(state));
+      writeTextSync(file, prev.join('\n') + '\n');
+    } catch { /* 例如目录暂时不可写 */ }
+  }
+
   function clearStartTimer() {
     if (!startTimer) return;
     const timer = startTimer;
@@ -71,6 +90,10 @@ function createTrayHelper(opts) {
     let msg;
     try { msg = JSON.parse(text); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'stage-input') {
+      recordInput(msg.state);
+      return;
+    }
     if (msg.type === 'ready') {
       ready = true;
       clearStartTimer();
@@ -285,6 +308,7 @@ function createTrayHelper(opts) {
     attachDesktopLayer,
     detachDesktopLayer,
     ensureStageVisible,
+    recordInput,
     launchItem,
     openContextMenu,
     resolvePaths,

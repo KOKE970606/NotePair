@@ -678,6 +678,7 @@ app.whenReady().then(async () => {
     trayStore: createTrayStore({ userDataDir: app.getPath('userData') }),
     trayHelper: createTrayHelper({
       exe: path.join(__dirname, 'tray-helper', 'tray-helper.exe'),
+      inputLog: path.join(app.getPath('userData'), 'desktop-tray', 'input.log'),
       cacheDir: path.join(app.getPath('userData'), 'desktop-tray', 'icon-cache'),
     }),
     BrowserWindow,

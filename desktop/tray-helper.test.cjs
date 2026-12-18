@@ -46,6 +46,7 @@ function scripted() {
   };
   const helper = createTrayHelper({
     exe,
+    inputLog: path.join(dir, 'input.log'),
     cacheDir: path.join(dir, 'cache'),
     spawn: spawnMock,
     timers,
@@ -251,7 +252,26 @@ function pngAlphaStats(buf) {
 
 const helperExe = path.join(__dirname, 'tray-helper', 'tray-helper.exe');
 
-test('收纳盒仍在桌面时自动恢复被隐藏的输入子窗，保留其他窗口和解除后的状态', {
+test('输入状态通知不占用指令回执，日志只保留最近 64 条固定状态', async (t) => {
+  const ctx = scripted();
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  await untilReady(ctx);
+  const proc = ctx.children[0];
+  const rpc = ctx.helper.ensureStageVisible('123');
+  await new Promise(resolve => setImmediate(resolve));
+  const { id } = JSON.parse(proc.written);
+  for (const state of ['私有文件名', 'order', ...Array(32).fill(['hidden', 'ready']).flat()]) {
+    proc.stdout.emit('data', JSON.stringify({ type: 'stage-input', id, state, name: '私有文件名' }) + '\n');
+  }
+  proc.stdout.emit('data', JSON.stringify({ id, ok: true, zRestored: true }) + '\n');
+  assert.equal((await rpc).zRestored, true);
+  const log = fs.readFileSync(path.join(ctx.dir, 'input.log'), 'utf8');
+  assert.equal(log.trim().split('\n').length, 64);
+  assert.match(log, /复核发现输入子窗隐藏/);
+  assert.doesNotMatch(log, /私有文件名|桌面视图挡住舞台/);
+});
+
+test('收纳盒恢复隐藏和重建的输入子窗、被桌面视图挡住的舞台，保留其他窗口和解除后的状态', {
   skip: process.platform !== 'win32',
 }, (t) => {
   const compiler = ['Framework64', 'Framework']

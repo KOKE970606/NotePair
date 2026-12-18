@@ -26,19 +26,23 @@ static class StageInputTest
     [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int index, int value);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
 
     static readonly IntPtr instance = GetModuleHandle(null);
-    static IntPtr Window(IntPtr parent, string cls)
+    static IntPtr Window(IntPtr parent, string cls, bool show = true)
     {
         bool top = parent == IntPtr.Zero;
         IntPtr h = CreateWindowEx(top ? 0x08080080 : 0, cls, "", top ? 0x80000000u : 0x40000000u,
             top ? -32000 : 0, top ? -32000 : 0, 8, 8, parent, IntPtr.Zero, instance, IntPtr.Zero);
         if (h == IntPtr.Zero || (top && !SetLayeredWindowAttributes(h, 0, 0, 2))) throw new Exception("无法创建透明替身");
-        ShowWindow(h, 4);
+        if (show) ShowWindow(h, 4);
         return h;
     }
 
-    static void Pump(IntPtr expected)
+    static void Pump(IntPtr expected, int delay = 120)
     {
         var clock = Stopwatch.StartNew();
         do
@@ -46,17 +50,20 @@ static class StageInputTest
             Application.DoEvents();
             if (expected != IntPtr.Zero && IsWindowVisible(expected)) return;
             Thread.Sleep(5);
-        } while (clock.ElapsedMilliseconds < (expected == IntPtr.Zero ? 120 : 2000));
+        } while (clock.ElapsedMilliseconds < (expected == IntPtr.Zero ? delay : 2500));
         if (expected != IntPtr.Zero) throw new Exception("输入子窗未恢复");
     }
 
     [STAThread]
     static int Main()
     {
+        Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         try
         {
             var cls = new WindowClass { name = InputClass, instance = instance, proc = GetProcAddress(GetModuleHandle("user32.dll"), "DefWindowProcW") };
             if (cls.proc == IntPtr.Zero || RegisterClass(ref cls) == 0) throw new Exception("无法注册测试子窗");
+            cls.name = "SHELLDLL_DefView";
+            if (RegisterClass(ref cls) == 0) throw new Exception("无法注册桌面视图替身");
             var stage = Window(IntPtr.Zero, "Static");
             var other = Window(IntPtr.Zero, "Static");
             var input = Window(stage, InputClass);
@@ -89,6 +96,43 @@ static class StageInputTest
             if (IsWindowVisible(input)) throw new Exception("已解绑仍恢复");
             DestroyWindow(stage);
             DestroyWindow(other);
+
+            // 全部窗口都留在透明替身下。父窗没有显隐事件，桌面视图也能单独抢到舞台前面。
+            var host = Window(IntPtr.Zero, "Static");
+            var view = Window(host, "SHELLDLL_DefView");
+            stage = Window(host, "Static");
+            input = Window(stage, InputClass);
+            var foreground = GetForegroundWindow();
+            using (new TrayHelper.StageInputWatch(stage, host))
+            {
+                Pump(IntPtr.Zero);
+                SetWindowLong(input, -16, GetWindowLong(input, -16) & ~0x10000000);
+                if (IsWindowVisible(input)) throw new Exception("没有清除可见位");
+                SetWindowPos(view, IntPtr.Zero, 0, 0, 0, 0, 0x13);
+                if (GetWindow(host, 5) != view) throw new Exception("未能模拟桌面视图盖住舞台");
+                Pump(IntPtr.Zero, 1500);
+                bool missing = !IsWindowVisible(input), behind = GetWindow(host, 5) != stage;
+                if (missing || behind) throw new Exception("无显隐通知后仍隐藏=" + missing + "，仍被桌面视图挡住=" + behind);
+                DestroyWindow(input);
+                input = Window(stage, InputClass, false);
+                Pump(input);
+                var popup = Window(host, "Static");
+                SetWindowPos(popup, IntPtr.Zero, 0, 0, 0, 0, 0x13);
+                Pump(IntPtr.Zero, 1300);
+                if (GetWindow(host, 5) != popup) throw new Exception("舞台遮挡了无关窗口");
+                if (GetForegroundWindow() == host && foreground != host) throw new Exception("修复抢走焦点");
+                ShowWindow(host, 0);
+                ShowWindow(input, 0);
+                Pump(IntPtr.Zero, 1300);
+                if ((GetWindowLong(input, -16) & 0x10000000) != 0) throw new Exception("宿主隐藏时不应干预");
+                ShowWindow(host, 4);
+                Pump(input);
+            }
+            ShowWindow(input, 0);
+            SetWindowPos(view, IntPtr.Zero, 0, 0, 0, 0, 0x13);
+            Pump(IntPtr.Zero, 1300);
+            if (IsWindowVisible(input) || GetWindow(host, 5) != view) throw new Exception("解除后仍触发修复");
+            DestroyWindow(host);
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }

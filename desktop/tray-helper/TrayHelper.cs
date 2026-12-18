@@ -688,25 +688,47 @@ static class TrayHelper
             + ",\"wasVisible\":" + (wasVisible ? "true" : "false"));
     }
 
-    // 舞台还可见时，Chromium 也可能单独藏掉输入子窗。此时点击到不了页面，
-    // 不能等页面发来焦点请求才修复。只订阅舞台所在线程的窗口显隐，沿用小助手消息循环。
+    // 只有桌面视图排到舞台前面时才把舞台插回它前面，不越过其他窗口。
+    // 只处理成功挂在宿主下面的舞台，绝不把顶层备用窗口提到普通应用上方。
+    static bool RestoreDesktopOrder(IntPtr stage, IntPtr host)
+    {
+        const uint GW_HWNDPREV = 3, SWP_ASYNCWINDOWPOS = 0x4000;
+        if (host == IntPtr.Zero || GetAncestor(stage, GA_PARENT) != host || GetWindow(host, GW_CHILD) == stage ||
+            !IsWindowVisible(stage)) return false;
+        IntPtr view = FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (view == IntPtr.Zero || !IsWindowVisible(view) ||
+            FindWindowEx(host, stage, "SHELLDLL_DefView", null) == view) return false;
+        IntPtr above = GetWindow(view, GW_HWNDPREV);
+        if (above == stage || GetAncestor(stage, GA_PARENT) != host) return false;
+        return SetWindowPos(stage, above, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+
+    // 显隐通知负责立即恢复。直接改可见位、换入隐藏的新子窗和桌面视图换层都可能没有通知。
+    // 在同一消息循环里低频核对实际状态，也能复核上一次异步请求。正常时不改窗、不查鼠标。
     internal sealed class StageInputWatch : IDisposable
     {
         const uint EVENT_OBJECT_SHOW = 0x8002, EVENT_OBJECT_HIDE = 0x8003;
-        readonly IntPtr stage;
+        readonly IntPtr stage, host;
+        readonly uint owner, ownerThread;
         readonly WinEventProc callback;
+        readonly System.Windows.Forms.Timer timer;
         IntPtr hook;
+        bool disposed;
+        string lastIssue;
 
-        internal StageInputWatch(IntPtr hwnd)
+        internal StageInputWatch(IntPtr hwnd, IntPtr desktopHost = default(IntPtr))
         {
             stage = hwnd;
+            host = desktopHost;
             callback = OnVisibility;
-            uint pid;
-            uint thread = GetWindowThreadProcessId(hwnd, out pid);
+            ownerThread = GetWindowThreadProcessId(hwnd, out owner);
             // 进程和线程为零会扩大到整个桌面，句柄失效时不能订阅。
-            if (pid == 0 || thread == 0) return;
-            hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, IntPtr.Zero, callback, pid, thread, 0);
+            if (owner == 0 || ownerThread == 0) return;
+            hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, IntPtr.Zero, callback, owner, ownerThread, 0);
             if (hook == IntPtr.Zero) Log("收纳盒输入子窗显隐通知不可用");
+            timer = new System.Windows.Forms.Timer { Interval = 1000 };
+            timer.Tick += delegate { Check(false); };
+            timer.Start();
         }
 
         void OnVisibility(IntPtr source, uint kind, IntPtr hwnd, int objectId, int childId, uint thread, uint time)
@@ -715,14 +737,33 @@ static class TrayHelper
             // 父窗重新显示，或它自己的输入子窗被隐藏。忽略工具窗、其他舞台和已销毁的旧子窗。
             bool shown = kind == EVENT_OBJECT_SHOW && hwnd == stage;
             bool hidden = kind == EVENT_OBJECT_HIDE && GetAncestor(hwnd, GA_PARENT) == stage;
-            if ((!shown && !hidden) || !IsWindowVisible(stage)) return;
-            IntPtr input = HiddenInput(stage);
-            if (input == IntPtr.Zero || (hidden && input != hwnd)) return;
-            ShowWindowAsync(input, SW_SHOWNOACTIVATE);
+            if (shown || (hidden && hwnd == HiddenInput(stage))) Check(true);
+        }
+
+        void Check(bool fromEvent)
+        {
+            uint pid;
+            if (disposed || GetWindowThreadProcessId(stage, out pid) != ownerThread || pid != owner ||
+                !IsWindowVisible(stage) || (host != IntPtr.Zero && GetAncestor(stage, GA_PARENT) != host)) return;
+            IntPtr input = FindWindowEx(stage, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null);
+            bool hidden = input != IntPtr.Zero && (GetWindowLong(input, GWL_STYLE) & WS_VISIBLE) == 0;
+            if (hidden && GetWindowThreadProcessId(input, out pid) != 0 && pid == owner)
+                ShowWindowAsync(input, SW_SHOWNOACTIVATE);
+            bool behind = RestoreDesktopOrder(stage, host);
+            string issue = hidden && behind ? "both" : behind ? "order" : hidden ? (fromEvent ? "hide" : "hidden")
+                : input == IntPtr.Zero ? "missing" : null;
+            if (issue == lastIssue) return;
+            lastIssue = issue;
+            // 退出时主进程可能已经关掉管道，不能让诊断打断解绑和原生图标恢复。
+            if (stdout == null) return;
+            try { WriteRaw("{\"type\":\"stage-input\",\"state\":" + Js(issue ?? "ready") + "}"); }
+            catch (IOException) { }
         }
 
         public void Dispose()
         {
+            disposed = true;
+            if (timer != null) timer.Dispose();
             IntPtr previous = hook;
             hook = IntPtr.Zero;
             if (previous != IntPtr.Zero) UnhookWinEvent(previous);
@@ -737,6 +778,7 @@ static class TrayHelper
 
     static bool EnsureLegacyChildVisible(IntPtr hwnd)
     {
+        if (!IsWindowVisible(hwnd)) return false;
         IntPtr legacy = HiddenInput(hwnd);
         if (legacy == IntPtr.Zero) return false;
         ShowWindow(legacy, SW_SHOWNOACTIVATE);
@@ -747,15 +789,10 @@ static class TrayHelper
     {
         if (hwnd == IntPtr.Zero) { ReplyFail(id, "bad hwnd"); return; }
         bool legacyRestored = EnsureLegacyChildVisible(hwnd);
-        bool zRestored = false;
         IntPtr host;
         IntPtr list;
         FindDesktop(out host, out list);
-        if (host != IntPtr.Zero && GetAncestor(hwnd, GA_PARENT) == host && GetWindow(host, GW_CHILD) != hwnd)
-        {
-            SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-            zRestored = true;
-        }
+        bool zRestored = RestoreDesktopOrder(hwnd, host);
         ReplyOk(id, "\"legacyRestored\":" + (legacyRestored ? "true" : "false")
             + ",\"zRestored\":" + (zRestored ? "true" : "false"));
     }
@@ -828,7 +865,7 @@ static class TrayHelper
             {
                 SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
             }
-            state.input = new StageInputWatch(hwnd);
+            state.input = new StageInputWatch(hwnd, host);
             lock (gate) attached[key] = state;
             EnsureLegacyChildVisible(hwnd);
             ReplyOk(id, "\"mode\":\"setparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
