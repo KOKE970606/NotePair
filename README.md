@@ -110,6 +110,8 @@ AI 可以照着[手账熊白皮书](desktop/cli/guide.md)排版。重点画线�
 
 [从源码运行和打包](docs/开发与打包.md)　·　[贡献说明](CONTRIBUTING.md)　·　[反馈问题](https://github.com/BearDouDou/AI-Journal-Diary-DouBear/issues)　·　[作者 @BearDouDou](https://github.com/BearDouDou)
 
+**项目联系**: [253620973+BearDouDou@users.noreply.github.com](mailto:253620973+BearDouDou@users.noreply.github.com)
+
 **手账熊 DouBear · 柒豆熊**　代码采用 [Apache-2.0](LICENSE)，保留适用的 [来源声明](NOTICE)。柒豆熊、品牌标识和原创美术[仅授权非商业使用](ARTWORK.md)，商用须另获书面许可。[第三方声明](THIRD_PARTY_NOTICES.md)
 
 ## 使用、改版和转载时，哪些地方要保留署名？
