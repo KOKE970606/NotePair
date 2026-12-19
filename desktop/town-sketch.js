@@ -1,10 +1,10 @@
-// F27 草图纸多实例渲染与交互引擎（无打包器、经典脚本，复用 rough.js 与 perfect-freehand）。
+// F27 涂鸦板多实例渲染与交互引擎（无打包器、经典脚本，复用 rough.js 与 perfect-freehand）。
 /* global rough, PerfectFreehand, api, select, announce, isHistory, state, floatId, SKETCH_COLOR */
 
 const sketchEditors = new Map();
 
 function parseSketchBody(raw) {
-  const empty = { kind: 'sketch', v: 1, title: '草图纸', shapes: [], edges: [], strokes: [] };
+  const empty = { kind: 'sketch', v: 1, title: '涂鸦板', shapes: [], edges: [], strokes: [] };
   if (typeof raw !== 'string' || !raw.trim()) return empty;
   try {
     const parsed = JSON.parse(raw);
@@ -12,7 +12,7 @@ function parseSketchBody(raw) {
     return {
       kind: 'sketch',
       v: 1,
-      title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim().slice(0, 24) : '草图纸',
+      title: typeof parsed.title === 'string' && parsed.title.trim() && parsed.title.trim() !== '草图纸' ? parsed.title.trim().slice(0, 24) : '涂鸦板',
       shapes: Array.isArray(parsed.shapes) ? parsed.shapes : [],
       edges: Array.isArray(parsed.edges) ? parsed.edges : [],
       strokes: Array.isArray(parsed.strokes) ? parsed.strokes : [],
@@ -72,8 +72,8 @@ function mountSketchEditor(node, item, preview = false) {
 
     <div class="sketch-title-corner">
       <img src="assets/sketch-icon.png" alt="" draggable="false">
-      <button type="button" class="sketch-title-btn" title="点一下改标题">草图纸</button>
-      <input type="text" class="sketch-title-input" hidden maxlength="24" aria-label="修改草图纸标题">
+      <button type="button" class="sketch-title-btn" title="点一下改标题">涂鸦板</button>
+      <input type="text" class="sketch-title-input" hidden maxlength="24" aria-label="修改涂鸦板标题">
     </div>
 
     <div class="sketch-text-card" hidden>
@@ -91,6 +91,7 @@ function mountSketchEditor(node, item, preview = false) {
         <button type="button" class="card-color-dot" data-color="#3b7a4b" title="草绿"></button>
         <button type="button" class="card-color-dot" data-color="#df6b3c" title="暖橘"></button>
         <button type="button" class="card-color-dot" data-color="#b88414" title="暖金"></button>
+        <button type="button" class="card-color-dot" data-color="#ffffff" title="白色" aria-label="白色"></button>
       </div>
     </div>
 
@@ -146,6 +147,7 @@ function mountSketchEditor(node, item, preview = false) {
 
       <span class="desk-sep"></span>
 
+      <button type="button" class="tool-item" data-tool="sticker" title="抽一张贴纸" aria-label="抽一张贴纸"></button>
       <button type="button" class="tool-item" data-tool="pen-fine" title="细墨笔（再点一下或按 Esc 放下）">
         <svg class="tool-icon" viewBox="0 0 28 28">
           <g transform="rotate(24 14 14)">
@@ -265,6 +267,7 @@ function mountSketchEditor(node, item, preview = false) {
   let interaction = null;
   let holding = false;
   let composing = false;
+  let leaveAfterEdit = false;
   const undoStack = [];
   const redoStack = [];
   let uidSeq = 1;
@@ -341,7 +344,7 @@ function mountSketchEditor(node, item, preview = false) {
     return JSON.stringify({
       kind: 'sketch',
       v: 1,
-      title: sheet.title || '草图纸',
+      title: sheet.title || '涂鸦板',
       shapes: sheet.shapes,
       edges: sheet.edges,
       strokes: sheet.strokes.map(st => ({ ...st, points: compactPoints(st.points) })),
@@ -356,7 +359,7 @@ function mountSketchEditor(node, item, preview = false) {
 
   // 复用组词保护，等最后一笔发出再让跨日或远端同步接手。
   function syncHold() {
-    const active = !!(dirty || interaction || !textEditorCard.hidden || !titleInput.hidden);
+    const active = !!(dirty || pendingImages.has(item.id) || interaction || !textEditorCard.hidden || !titleInput.hidden);
     if (active === holding) return;
     holding = active;
     api.composition({ id: item.id, active });
@@ -369,7 +372,7 @@ function mountSketchEditor(node, item, preview = false) {
     if (!dirty || !isEditable()) return true;
     const json = serializeSheet();
     if (json.length > SKETCH_SAVE_MAX) {
-      announce?.('这张草图纸笔迹太多啦，先擦掉一点或再抽一张');
+      announce?.('这张涂鸦板笔迹太多啦，先擦掉一点或再抽一张');
       return false;
     }
     dirty = false;
@@ -385,7 +388,7 @@ function mountSketchEditor(node, item, preview = false) {
     const json = serializeSheet();
     if (json.length > SKETCH_SAVE_MAX) {
       if (undoStack.length) sheet = undoStack.pop();
-      announce?.('这张草图纸笔迹太多啦，先擦掉一点或再抽一张');
+      announce?.('这张涂鸦板笔迹太多啦，先擦掉一点或再抽一张');
       return false;
     }
     dirty = true;
@@ -396,7 +399,7 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   function syncTitleDom() {
-    const title = sheet.title || '草图纸';
+    const title = sheet.title || '涂鸦板';
     if (titleBtn.textContent !== title) titleBtn.textContent = title;
   }
 
@@ -404,6 +407,329 @@ function mountSketchEditor(node, item, preview = false) {
     const rect = svg.getBoundingClientRect();
     return { x: clientX - rect.left, y: clientY - rect.top };
   }
+
+  // 原图只从受限的本地接口读取。临时地址随纸张释放，撤销和自动保存都只保存编号。
+  const pictures = new Map();
+  let disposed = false;
+  let pictureRetryAt = 0;
+  let refreshAfterPointer = false;
+  const imageType = /^data:(image\/(?:png|jpeg|gif|webp));base64,/;
+  const pictureScope = () => ({ owner: state.accountName, workDate: item.day });
+  const canPutImages = () => !disposed && !preview && isEditable() && node.isConnected &&
+    item.day === state.today && !pendingImages.has(item.id) && !interaction && !composing &&
+    !document.querySelector('dialog[open]') && (floatId ? !folded : !state.detached.includes(item.id));
+
+  function cachePicture(assetId, url) {
+    const header = imageType.exec(url);
+    if (!header || disposed) return;
+    const raw = atob(url.slice(header[0].length));
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    pictures.set(assetId, URL.createObjectURL(new Blob([bytes], { type: header[1] })));
+  }
+
+  function paintPicture(group, s) {
+    const { assetId, x, y, w: width, h: height } = s;
+    const href = pictures.get(assetId);
+    if (href) {
+      group.appendChild(svgEl('image', { x, y, width, height, href, preserveAspectRatio: 'xMidYMid meet' }));
+      return;
+    }
+    group.appendChild(svgEl('rect', { x, y, width, height, fill: '#f4f0e8' }));
+    if (href === false) {
+      group.appendChild(svgEl('text', { x: x + width / 2, y: y + height / 2, 'text-anchor': 'middle',
+        fill: '#826e5d', 'font-size': 13 }, '原图暂不可用'));
+    }
+    if (!floatId && state.detached.includes(item.id)) { pictureRetryAt = 1; return; }
+    if (preview || pictures.has(assetId) || !/^[a-zA-Z0-9_-]{8,80}$/.test(assetId)) return;
+    pictures.set(assetId, null);
+    api.readImage(assetId, item.id).then(url => cachePicture(assetId, url)).catch(() => {}).finally(() => {
+      if (disposed) return;
+      if (!pictures.get(assetId)) {
+        pictures.set(assetId, false);
+        pictureRetryAt ||= Date.now() + 5000;
+      }
+      if (interaction) { refreshAfterPointer = true; return; }
+      render();
+      const strip = node.querySelector('.sketch-fold-card');
+      if (strip) renderThumb(strip);
+    });
+  }
+
+  function imageShape(assetId, img, point, offset = 0) {
+    const x = point?.x ?? stage.scrollLeft + stage.clientWidth / 2;
+    const y = point?.y ?? stage.scrollTop + stage.clientHeight / 2;
+    const scale = Math.min(1, Math.min(240, stage.clientWidth - 40) / img.naturalWidth,
+      Math.min(200, stage.clientHeight - 130) / img.naturalHeight);
+    const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
+    return { id: uid('img'), kind: 'image', assetId, seed: randSeed(), w, h,
+      x: Math.max(12, Math.min(stage.scrollLeft + stage.clientWidth - w - 12, Math.round(x - w / 2 + offset))),
+      y: Math.max(48, Math.min(stage.scrollTop + stage.clientHeight - h - 70, Math.round(y - h / 2 + offset))) };
+  }
+
+  function stickerAt(model, point) {
+    const { version, ...sticker } = model;
+    const x = point?.x ?? stage.scrollLeft + stage.clientWidth / 2;
+    const y = point?.y ?? stage.scrollTop + stage.clientHeight / 2;
+    sticker.x = Math.max(8, Math.min(stage.scrollLeft + stage.clientWidth - sticker.w - 8, Math.round(x - sticker.w / 2)));
+    sticker.y = Math.max(32, Math.min(stage.scrollTop + stage.clientHeight - sticker.h - 68, Math.round(y - sticker.h / 2)));
+    return sticker;
+  }
+  function editSticker(id) {
+    const get = () => !disposed && sheet.shapes.find(s => s.id === id && s.kind === 'sticker');
+    const el = layerShapes.querySelector('[data-shape-id="' + CSS.escape(id) + '"]');
+    if (!el || !get()) return;
+    townStickers.open(el, get, patch => {
+      if (!isEditable() || !get() || interaction || root.inert) return;
+      if (!patch) { deleteItem('shape', id); return; }
+      pushHistory();
+      Object.assign(get(), patch);
+      saveSheet();
+      render();
+    }, item.id);
+  }
+  function addSticker(model, point) {
+    if (!canPutImages() || !instance.flush()) return;
+    select(item.id);
+    pushHistory();
+    sheet.shapes.push(stickerAt(model, point));
+    setTool('select');
+    selection = { type: 'shape', id: model.id };
+    saveSheet();
+    render();
+    if (!point) editSticker(model.id);
+  }
+
+  // 改归属与改正文一次落下。只由主进程的最新快照换纸，不能用旧撤销栈把图变成两份。
+  function transferImage(source, point, offerToken) {
+    const sticker = source.kind === 'sticker';
+    if (!canPutImages() || !instance.flush()) { announce('请等这张涂鸦板保存好再移动图片'); return; }
+    const { assetId, token } = source;
+    const original = lastSavedBody;
+    const request = { id: item.id, ...pictureScope(), assetId, original };
+    const next = JSON.parse(original);
+    const toBoard = !point;
+    if (toBoard) {
+      const ids = sticker ? new Set([source.id]) : new Set(next.shapes.filter(s => s.kind === 'image' && s.assetId === assetId).map(s => s.id));
+      next.shapes = next.shapes.filter(s => !ids.has(s.id));
+      for (const edge of next.edges) {
+        if (!ids.has(edge.fromId) && !ids.has(edge.toId)) continue;
+        const { p0, p2 } = resolveEdgeGeometry(edge);
+        if (ids.has(edge.fromId)) { edge.fromId = null; edge.fromPos = p0; }
+        if (ids.has(edge.toId)) { edge.toId = null; edge.toPos = p2; }
+      }
+      if (!sticker) request.look = freshPhotoLook();
+    }
+    root.inert = true;
+    select(item.id);
+    stageImages(item.id, async () => {
+      syncHold();
+      if (sticker) {
+        if (!toBoard) next.shapes.push(stickerAt(source, point));
+      } else if (toBoard) {
+        if (!floatId) freshPhotos.add(assetId);
+      } else {
+        const url = source.url || await api.readImage(assetId);
+        if (!imageType.test(url)) { announce('暂时无法读取这张图'); return; }
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        if (disposed || original !== lastSavedBody || request.owner !== state.accountName || !isEditable()) return;
+        request.token = token;
+        next.shapes.push(imageShape(assetId, img, point));
+      }
+      request.body = JSON.stringify(next);
+      if (request.body.length > SKETCH_SAVE_MAX) { announce('这张涂鸦板已经放满了'); return; }
+      const result = sticker ? await api.sticker({ ...pictureScope(), action: 'move', noteId: item.id, toBoard,
+        sticker: toBoard ? { ...source, version: 0 } : source, token: offerToken, original, body: request.body })
+        : toBoard ? await api.sketchImageOut(request) : await api.sketchImageIn(request);
+      if (disposed) return;
+      if (!result?.ok) {
+        announce(result?.error || (toBoard ? '请把图片放到今天的大画板上' : '图片未能移入涂鸦板'));
+        return;
+      }
+      if (toBoard && !floatId && selected === item.id) select(sticker ? null : assetId);
+      if (toBoard && !sticker) {
+        const href = pictures.get(assetId);
+        if (href) URL.revokeObjectURL(href);
+        pictures.delete(assetId);
+      }
+      if (lastSavedBody === original) {
+        const latest = await api.get();
+        const paper = latest?.items.find(it => it.id === item.id);
+        if (!disposed && latest?.accountName === request.owner && paper && lastSavedBody === original) sync(paper);
+      }
+      if (!disposed && !toBoard && lastSavedBody === request.body) {
+        selection = { type: 'shape', id: next.shapes.at(-1).id };
+        renderSelectionOverlay();
+      }
+    }, () => {
+      if (toBoard && !sticker) freshPhotos.delete(assetId);
+      root.inert = false;
+      if (!disposed) syncHold();
+    });
+  }
+
+  // Ctrl+C / Ctrl+V 走浏览器原生复制粘贴事件，让文字输入和外部图片沿用原来的通道。
+  const clipType = 'application/x-doubear-doodle';
+  let lastToken = '', copies = 0;
+  function copyPart(event) {
+    if (!selection || !canPutImages() || !event.clipboardData || !instance.flush()) return;
+    const edge = selection.type === 'edge';
+    const part = (edge ? sheet.edges : sheet.shapes).find(s => s.id === selection.id);
+    if (!part || part.tplRole === 'add') return;
+    const token = crypto.randomUUID();
+    const line = edge && resolveEdgeGeometry(part);
+    event.clipboardData.setData(clipType, token);
+    const text = edge ? part.label : part.text;
+    if (text) event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    api.doodleCopy({ token, id: item.id, partId: part.id, type: selection.type,
+      start: line?.p0, end: line?.p2, ...pictureScope() });
+  }
+
+  function pastePart(event) {
+    const token = event.clipboardData?.getData(clipType);
+    if (!token || !canPutImages() || !instance.flush()) return false;
+    event.preventDefault();
+    townStickers.close();
+    const scope = pictureScope();
+    const account = state.templateScope;
+    const current = () => !disposed && node.isConnected && isEditable() && account === state.templateScope &&
+      state.today === scope.workDate && !interaction && !composing && textEditorCard.hidden && titleInput.hidden;
+    if (lastToken !== token) { lastToken = token; copies = 0; }
+    const offset = 22 * (++copies);
+    stageImages(item.id, async () => {
+      syncHold();
+      const copy = await api.doodlePaste({ token, id: item.id, ...scope });
+      if (!current()) return;
+      if (!copy) { announce('请重新选中组件复制'); return; }
+      const { edge, part, same, url } = copy;
+      part.id = crypto.randomUUID();
+      if (part.kind === 'image') {
+        const header = imageType.exec(url);
+        if (!header) { announce('原图暂不可用'); return; }
+        const result = await api.uploadImage({ noteId: item.id, ...scope, name: '涂鸦板.' + header[1].slice(6),
+          mime: header[1], data: url.slice(header[0].length) });
+        if (!current()) return;
+        if (!result?.ok) { announce(result?.error || '图片未能复制'); return; }
+        part.assetId = result.assetId;
+        cachePicture(part.assetId, url);
+      }
+      const lane = same && part.tplRole === 'entry' && sheet.shapes.some(s => s.tplRole === 'add' && s.tplGroup === part.tplGroup);
+      // 在可视范围内错开副本。箭头保留曲线和标签，两个端点都松开。
+      const shift = (start, length, min, max) => {
+        const span = Math.max(1, max - min - length);
+        const base = same ? start : min + span / 2 - 22;
+        return min + ((base - min + offset) % span + span) % span - start;
+      };
+      const x = (start, w) => shift(start, w, stage.scrollLeft + 10, stage.scrollLeft + stage.clientWidth - 10);
+      const y = (start, h) => shift(start, h, stage.scrollTop + 44, stage.scrollTop + stage.clientHeight - 65);
+      pushHistory();
+      if (edge) {
+        const a = part.fromPos, b = part.toPos;
+        const dx = x(Math.min(a.x, b.x), Math.abs(a.x - b.x)), dy = y(Math.min(a.y, b.y), Math.abs(a.y - b.y));
+        for (const point of [a, b]) { point.x += dx; point.y += dy; }
+        sheet.edges.push(part);
+      } else {
+        if (!lane) {
+          delete part.tplGroup;
+          delete part.tplRole;
+          part.x = Math.round(part.x + x(part.x, part.w));
+          part.y = Math.round(part.y + y(part.y, part.h));
+        }
+        sheet.shapes.push(part);
+        if (lane) sheet = DoodleTemplates.reflow(sheet, stage.offsetWidth || item.width);
+      }
+      setTool('select');
+      selection = { type: edge ? 'edge' : 'shape', id: part.id };
+      saveSheet();
+      render();
+      if (lane) {
+        const row = sheet.shapes.find(s => s.id === part.id);
+        if (row) stage.scrollTop = Math.max(0, row.y + row.h - stage.clientHeight + 98, Math.min(stage.scrollTop, row.y - 48));
+      }
+    }, syncHold);
+    return true;
+  }
+
+  function putImages(files, point) {
+    if (!canPutImages() || !instance.flush()) { announce('请等这张涂鸦板保存好再放图'); return; }
+    const scope = pictureScope();
+    const current = () => !disposed && isEditable() && scope.owner === state.accountName &&
+      scope.workDate === state.today && !interaction && !composing && node.isConnected;
+    select(item.id);
+    stageImages(item.id, async () => {
+      syncHold();
+      const added = [];
+      for (const file of files) {
+        if (!current()) return;
+        if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+          announce('只支持 PNG、JPEG、WebP 或 GIF'); continue;
+        }
+        if (file?.size > 8 * 1024 * 1024) { announce('这张图超过 8 MB，没有放进去'); continue; }
+        let url;
+        try { url = 'data:' + file.type + ';base64,' + await readFileBase64(file); }
+        catch { announce('暂时无法读取这张图'); continue; }
+        const header = imageType.exec(url);
+        if (!header) { announce('暂时无法读取这张图'); continue; }
+        const img = new Image();
+        img.src = url;
+        try { await img.decode(); } catch { announce('这张图片没有读成功'); continue; }
+        if (!current()) return;
+        const result = await api.uploadImage({ noteId: item.id, ...scope, name: file?.name || '涂鸦板.' + header[1].slice(6),
+          mime: header[1], data: url.slice(header[0].length) }).catch(() => null);
+        if (!result?.ok) { announce(result?.error || '图片没有放进去'); continue; }
+        if (!current()) return;
+        cachePicture(result.assetId, url);
+        added.push(imageShape(result.assetId, img, point, added.length * 18));
+      }
+      if (!added.length || !current()) return;
+      pushHistory();
+      sheet.shapes.push(...added);
+      setTool('select');
+      if (saveSheet()) {
+        selection = { type: 'shape', id: added.at(-1).id };
+        flushSave();
+      }
+      render();
+    }, () => { if (!disposed) syncHold(); });
+  }
+
+  function outsidePaper(p) {
+    return p.x < stage.scrollLeft || p.y < stage.scrollTop || p.x >= stage.scrollLeft + stage.clientWidth || p.y >= stage.scrollTop + stage.clientHeight;
+  }
+
+  function pictureGhost(act, s, e) {
+    if (!act.ghost) {
+      if (s.kind === 'sticker') act.ghost = townStickers.ghost(s);
+      else {
+        const href = pictures.get(s.assetId);
+        if (!href) return;
+        act.ghost = document.createElement('img');
+        act.ghost.className = 'sketch-image-ghost';
+        act.ghost.src = href;
+        document.body.appendChild(act.ghost);
+      }
+      s.x = act.origX; s.y = act.origY;
+      render();
+    }
+    act.ghost.style.left = e.clientX + 'px';
+    act.ghost.style.top = e.clientY + 'px';
+  }
+
+  node.addEventListener('dragover', e => {
+    e.preventDefault(); e.stopPropagation();
+    node.classList.toggle('is-catching-image', canPutImages());
+  });
+  node.addEventListener('dragleave', e => {
+    if (!node.contains(e.relatedTarget)) node.classList.remove('is-catching-image');
+  });
+  node.addEventListener('drop', e => {
+    e.preventDefault(); e.stopPropagation();
+    node.classList.remove('is-catching-image');
+    if (e.dataTransfer.files.length && isEditable()) putImages([...e.dataTransfer.files], clientToWorld(e.clientX, e.clientY));
+  });
 
   function getSvgPathFromStroke(stroke) {
     if (!stroke.length) return '';
@@ -569,7 +895,7 @@ function mountSketchEditor(node, item, preview = false) {
 
   function decorateHandSwatches() {
     if (typeof rough === 'undefined') return;
-    const lightFills = new Set(['#fff0ad', '#dfead6', '#dcecf4', '#e4dff3', '#fce2c4']);
+    const lightFills = new Set(['#ffffff', '#fff0ad', '#dfead6', '#dcecf4', '#e4dff3', '#fce2c4']);
     const swatches = root.querySelectorAll('.ink-dot, .card-color-dot, .fill-dot');
     swatches.forEach((btn, idx) => {
       btn.innerHTML = '';
@@ -651,7 +977,7 @@ function mountSketchEditor(node, item, preview = false) {
     const hh = Math.max(10, shape.h / 2 + 4);
     const tx = Math.abs(dx) > 0.001 ? hw / Math.abs(dx) : Infinity;
     const ty = Math.abs(dy) > 0.001 ? hh / Math.abs(dy) : Infinity;
-    const t = Math.min(tx, ty);
+    const t = shape.accent === 'decision' ? 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh) : Math.min(tx, ty);
     return { x: cx + dx * t, y: cy + dy * t };
   }
 
@@ -689,6 +1015,9 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   function shapeContains(s, wx, wy) {
+    if (s.accent === 'decision') {
+      return Math.abs(wx - s.x - s.w / 2) / (s.w / 2 + 4) + Math.abs(wy - s.y - s.h / 2) / (s.h / 2 + 4) <= 1;
+    }
     if (s.kind === 'ellipse') {
       const rx = Math.max(10, s.w / 2 + 4);
       const ry = Math.max(10, s.h / 2 + 4);
@@ -714,7 +1043,10 @@ function mountSketchEditor(node, item, preview = false) {
       const dx = Math.abs(wx - s.x - rx), dy = Math.abs(wy - s.y - ry);
       if (dx > rx + best || dy > ry + best) continue;
       let distance;
-      if (s.kind === 'ellipse') {
+      if (s.accent === 'decision') {
+        if (dx / rx + dy / ry <= 1) return s;
+        distance = distToSegment(dx, dy, 0, ry, rx, 0);
+      } else if (s.kind === 'ellipse') {
         // 沿椭圆法线估算到轮廓的距离，四角空白处不吸附。
         const r = Math.hypot(dx / rx, dy / ry);
         if (r <= 1) return s;
@@ -795,28 +1127,65 @@ function mountSketchEditor(node, item, preview = false) {
     };
   }
 
+  function diamondPath({ x, y, w, h }, pad = 0) {
+    return `M${x + w / 2} ${y - pad} L${x + w + pad} ${y + h / 2} L${x + w / 2} ${y + h + pad} L${x - pad} ${y + h / 2} Z`;
+  }
+
   function renderShapeText(group, shape) {
     if (!shape.text) return;
     const isEditingThis = !textEditorCard.hidden && editTarget?.type === 'shape' && editTarget.id === shape.id;
     const fs = shape.fontSize || defaultFontSize(shape.kind);
-    const lines = shape.text.split('\n');
+    const lines = shape.tplRole ? DoodleTemplates.lines(shape) : shape.text.split('\n');
     const isNote = shape.kind === 'text';
     const lineH = Math.round(fs * (isNote ? 1.38 : 1.34));
-    const tx = isNote ? shape.x + 4 : shape.x + shape.w / 2;
+    const tx = isNote ? shape.x + 4 : shape.tplRole === 'entry' ? shape.x + 32 : shape.x + shape.w / 2;
     const startY = isNote
       ? shape.y + Math.round(fs * 0.98)
       : shape.kind === 'dashed'
         ? shape.y + Math.round(fs * 1.6)
         : shape.y + shape.h / 2 - ((lines.length - 1) * lineH) / 2 + Math.round(fs * 0.34);
 
+    // 标题和蜡笔底刷一起移动、缩放，保留文字本身的编辑能力。
+    const marker = shape.accent === 'heading' || shape.accent === 'section';
+    if (marker && !isEditingThis) {
+      const measure = document.createElement('canvas').getContext('2d');
+      measure.font = fs + 'px "LXGW Marker Gothic", Yozai, sans-serif';
+      const brush = svgEl('g', { filter: 'url(#' + texId + ')' });
+      const rand = mulberry32(shape.seed || 1);
+      lines.forEach((line, index) => {
+        const left = tx - fs * .14;
+        const right = tx + Math.min(shape.w, measure.measureText(line).width) + fs * .18;
+        const base = startY + index * lineH - fs * .08;
+        for (let i = 0; i < 10; i++) {
+          const y = base + (i - 5) * fs * .037;
+          const mid = (left + right) / 2;
+          const d = 'M' + (left + rand() * 10) + ' ' + (y + 2) + ' Q' + mid + ' ' + (y - rand() * 4) +
+            ' ' + (right - rand() * 10) + ' ' + (y - 2);
+          brush.append(svgEl('path', { d, fill: 'none', stroke: '#ffce46', 'stroke-linecap': 'round',
+            'stroke-width': fs * .08, opacity: .24 + rand() * .29 }));
+        }
+      });
+      group.append(brush);
+    }
     const textEl = svgEl('text', {
       x: tx, y: startY,
       style: `font-size:${fs}px;fill:${shape.textColor || (isNote ? shape.stroke : '#2a2420')}`,
-      class: 'shape-text' + (isNote ? ' is-note' : '') + (isEditingThis ? ' is-editing' : ''),
+      class: 'shape-text' + (marker ? ' sketch-heading' : '') + (shape.textColor === '#ffffff' ? ' white-ink' : '') + (isNote ? ' is-note' : '') + (isEditingThis ? ' is-editing' : ''),
     });
+    if (shape.tplRole === 'entry') textEl.style.textAnchor = 'start';
     lines.forEach((line, idx) => {
       textEl.appendChild(svgEl('tspan', { x: tx, dy: idx === 0 ? 0 : lineH }, line || ' '));
     });
+    // 题眼的两笔线跟着字和框一起动，不生成可误选的散落笔迹。
+    if (shape.accent === 'topic' && !isEditingThis) {
+      const y = Math.min(startY + (lines.length - 1) * lineH + 5, shape.y + shape.h - 12);
+      const half = Math.min(shape.w * .34, Math.max(...lines.map(line => [...line].length)) * fs * .49);
+      for (let i = 0; i < 2; i++) {
+        const pen = rc.line(tx - half + 3 * i, y + i * 3, tx + half - 6 * i, y + i * 3 - 2,
+          { seed: (shape.seed || 1) + i, stroke: '#9982d9', strokeWidth: 1.45, roughness: .8, disableMultiStroke: true });
+        group.appendChild(pen);
+      }
+    }
     group.appendChild(textEl);
   }
 
@@ -835,7 +1204,22 @@ function mountSketchEditor(node, item, preview = false) {
     }));
   }
 
+  function sizeTemplate() {
+    if (preview || !stage.offsetWidth || interaction) return;
+    let right = 0;
+    const include = x => { if (Number.isFinite(x)) right = Math.max(right, x); };
+    for (const s of sheet.shapes) include(s.x + s.w);
+    for (const st of sheet.strokes) for (const p of st.points) include(p[0]);
+    const height = DoodleTemplates.height(sheet);
+    const templated = sheet.shapes.some(s => s.tplRole) || right > stage.offsetWidth || height - 88 > stage.offsetHeight;
+    stage.classList.toggle('has-template', templated);
+    svg.style.minHeight = templated ? height + 'px' : '';
+    if (templated) right += 6;
+    svg.style.minWidth = right > stage.clientWidth ? right + 'px' : '';
+  }
+
   function render() {
+    sizeTemplate();
     layerDashed.innerHTML = '';
     layerBack.innerHTML = '';
     layerEdges.innerHTML = '';
@@ -859,22 +1243,57 @@ function mountSketchEditor(node, item, preview = false) {
     }
 
     if (rc) {
+      const labels = new Map(sheet.shapes.filter(s => s.tplRole === 'label').map(s => [s.tplGroup, s.text]));
+      const sequence = new Map();
       for (const s of sheet.shapes) {
         const g = svgEl('g', { class: 'shape-group', 'data-shape-id': s.id });
-        if (s.kind === 'rect') {
-          const shapeNode = rc.path(makeRoundedRectPath(s.x, s.y, s.w, s.h, 12), {
+        if (s.tplRole === 'add') {
+          const editing = !textEditorCard.hidden && editTarget?.id === s.id;
+          g.classList.add('doodle-add');
+          g.setAttribute('data-group', s.tplGroup);
+          g.append(svgEl('rect', { x: s.x, y: s.y, width: s.w, height: s.h, rx: 9,
+            fill: s.fill || '#f2e6ca', 'fill-opacity': .25, stroke: '#aa9171', 'stroke-width': 1.15, 'stroke-dasharray': '5 4' }));
+          if (!editing) g.append(svgEl('text', { x: s.x + s.w / 2, y: s.y + s.h / 2 + 5,
+            'text-anchor': 'middle', 'font-size': 14, fill: '#836d57' }, '＋ 添一件'));
+          if (!preview && isEditable()) {
+            g.setAttribute('role', 'button');
+            g.setAttribute('tabindex', '0');
+            g.setAttribute('aria-label', (labels.get(s.tplGroup) || '') + '添一件');
+            g.addEventListener('keydown', e => {
+              if (!['Enter', ' '].includes(e.key)) return;
+              e.preventDefault(); e.stopPropagation(); activateBoard(); select(item.id);
+              openTextCard('shape', s.id);
+            });
+          }
+          layerShapes.appendChild(g);
+        } else if (s.kind === 'sticker') {
+          townStickers.draw(g, s);
+          layerShapes.appendChild(g);
+        } else if (s.kind === 'image') {
+          paintPicture(g, s);
+          layerShapes.appendChild(g);
+        } else if (s.kind === 'rect') {
+          const path = s.accent === 'decision' ? diamondPath(s) : makeRoundedRectPath(s.x, s.y, s.w, s.h, 12);
+          const shapeNode = rc.path(path, {
             seed: s.seed || 1, roughness: 1.25, bowing: 1.05,
             stroke: s.stroke || '#3d3228', strokeWidth: 1.85,
             fill: s.fill || 'none', fillStyle: 'solid',
           });
-          g.appendChild(svgEl('rect', { x: s.x, y: s.y, width: s.w, height: s.h, rx: 12, fill: 'transparent' }));
+          g.appendChild(svgEl('path', { d: path, fill: 'transparent' }));
           g.appendChild(shapeNode);
+          if (s.tplRole === 'entry') {
+            const n = (sequence.get(s.tplGroup) || 0) + 1;
+            sequence.set(s.tplGroup, n);
+            g.append(svgEl('text', { x: s.x + 16, y: s.y + s.h / 2 + 4, 'font-size': 12,
+              fill: '#795b40', 'text-anchor': 'middle' }, String(n).padStart(2, '0')));
+          }
           renderShapeText(g, s);
           layerShapes.appendChild(g);
         } else if (s.kind === 'ellipse') {
+          const topic = s.accent === 'topic';
           const shapeNode = rc.ellipse(s.x + s.w / 2, s.y + s.h / 2, s.w, s.h, {
             seed: s.seed || 1, roughness: 1.25, bowing: 1.0,
-            stroke: s.stroke || '#3d3228', strokeWidth: 1.85,
+            stroke: topic ? '#cfbff4' : s.stroke || '#3d3228', strokeWidth: topic ? 4.5 : 1.85,
             fill: s.fill || 'none', fillStyle: 'solid',
           });
           g.appendChild(svgEl('ellipse', { cx: s.x + s.w / 2, cy: s.y + s.h / 2, rx: s.w / 2, ry: s.h / 2, fill: 'transparent' }));
@@ -917,7 +1336,7 @@ function mountSketchEditor(node, item, preview = false) {
           const th = Math.round(lfs * 1.45);
           g.appendChild(svgEl('rect', {
             x: geom.midX - tw / 2, y: geom.midY - th / 2, width: tw, height: th,
-            class: 'edge-label-bg' + (isEditingEdge ? ' is-editing' : ''),
+            class: 'edge-label-bg' + (edge.labelColor === '#ffffff' ? ' white-ink' : '') + (isEditingEdge ? ' is-editing' : ''),
           }));
           g.appendChild(svgEl('text', {
             x: geom.midX, y: geom.midY,
@@ -977,6 +1396,7 @@ function mountSketchEditor(node, item, preview = false) {
           layerUi.appendChild(svgEl('circle', { cx: px, cy: py, r: 9, class: 'ui-hit-port', 'data-port': side }));
         });
       }
+      if (s.kind === 'sticker') return;
       const showFills = s.kind === 'rect' || s.kind === 'ellipse';
       positionCtxPop(s.x + s.w / 2, s.y - 28, s.fill || '', showFills, s.y + s.h + 28);
     } else if (selection.type === 'edge') {
@@ -1011,8 +1431,9 @@ function mountSketchEditor(node, item, preview = false) {
     }
     ctxPop.hidden = false;
     const popW = ctxPop.offsetWidth || 160;
-    const left = Math.max(10, Math.min((stage.clientWidth || 640) - popW - 10, wx - popW / 2));
-    const above = wy - ctxPop.offsetHeight;
+    const left = Math.max(10, Math.min((stage.clientWidth || 640) - popW - 10, wx - stage.scrollLeft - popW / 2));
+    const above = wy - stage.scrollTop - ctxPop.offsetHeight;
+    below -= stage.scrollTop;
     const top = above >= 40 ? above : Math.max(40, Math.min(below, stage.clientHeight - ctxPop.offsetHeight - 10));
     ctxPop.style.left = `${left}px`;
     ctxPop.style.top = `${top}px`;
@@ -1028,6 +1449,7 @@ function mountSketchEditor(node, item, preview = false) {
     const previewSize = Math.round(editDraft.fontSize * 1.15);
     cardTextarea.style.fontSize = `${previewSize}px`;
     cardTextarea.style.color = editDraft.color;
+    cardTextarea.classList.toggle('white-ink', editDraft.color === '#ffffff');
     const map = sizeTierMapFor(editDraft.kind);
     let activeTier = 'md', bestDiff = Infinity;
     for (const [k, v] of Object.entries(map)) {
@@ -1039,6 +1461,9 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   function positionTextCard(anchorX, anchorY, anchorTop) {
+    anchorX -= stage.scrollLeft;
+    anchorY -= stage.scrollTop;
+    if (anchorTop != null) anchorTop -= stage.scrollTop;
     const cw = textEditorCard.offsetWidth || 268;
     const ch = textEditorCard.offsetHeight || 122;
     const sw = stage.clientWidth || 640;
@@ -1056,7 +1481,7 @@ function mountSketchEditor(node, item, preview = false) {
     let anchorX = 200, anchorY = 200, anchorTop = 200;
     if (type === 'shape') {
       const s = draftShape || sheet.shapes.find(item => item.id === id);
-      if (!s) return;
+      if (!s || s.kind === 'image' || s.kind === 'sticker') return;
       editTarget = { type: 'shape', id, draftShape };
       editDraft = {
         kind: s.kind,
@@ -1065,7 +1490,7 @@ function mountSketchEditor(node, item, preview = false) {
         origText: s.text || '',
       };
       cardTextarea.value = s.text || '';
-      cardTextarea.placeholder = s.kind === 'text' ? '随手写点什么…' : s.kind === 'dashed' ? '分组标题…' : '框里写点字…';
+      cardTextarea.placeholder = s.tplRole === 'add' ? '写一件事，回车放好…' : s.kind === 'text' ? '随手写点什么…' : s.kind === 'dashed' ? '分组标题…' : '框里写点字…';
       anchorX = s.x + s.w / 2;
       anchorY = s.kind === 'dashed' ? s.y + 42 : s.y + s.h + 10;
       anchorTop = s.y;
@@ -1109,6 +1534,7 @@ function mountSketchEditor(node, item, preview = false) {
     if (editTarget.type === 'shape') {
       const s = editTarget.draftShape || sheet.shapes.find(item => item.id === editTarget.id);
       if (s) {
+        if (s.tplRole === 'add' && !val.trim()) return cancelTextCard();
         if (s.kind === 'text' && !val.trim()) {
           if (!editTarget.draftShape) deleteItem('shape', s.id);
           selection = null;
@@ -1126,6 +1552,11 @@ function mountSketchEditor(node, item, preview = false) {
             s.stroke = editDraft.color;
             const sz = measureNoteSize(val, s.fontSize);
             s.w = sz.w; s.h = sz.h;
+          }
+          if (changed && s.tplRole) {
+            if (s.tplRole === 'add') s.tplRole = 'entry';
+            if (s.tplRole === 'heading' && val.trim()) { sheet.title = val.trim().slice(0, 24); syncTitleDom(); }
+            sheet = DoodleTemplates.reflow(sheet, stage.offsetWidth || item.width);
           }
           if (changed || s.kind === 'text') saveSheet();
         }
@@ -1230,7 +1661,9 @@ function mountSketchEditor(node, item, preview = false) {
   function deleteItem(type, id) {
     pushHistory();
     if (type === 'shape') {
+      const entry = sheet.shapes.find(s => s.id === id)?.tplRole === 'entry';
       sheet.shapes = sheet.shapes.filter(s => s.id !== id);
+      if (entry) sheet = DoodleTemplates.reflow(sheet, stage.offsetWidth || item.width);
       sheet.edges = sheet.edges.filter(e => e.fromId !== id && e.toId !== id);
     } else if (type === 'edge') {
       sheet.edges = sheet.edges.filter(e => e.id !== id);
@@ -1288,9 +1721,9 @@ function mountSketchEditor(node, item, preview = false) {
     return svg;
   }
 
-  // 选中当前草图纸：不让 board pointerdown 把选中清掉（grip 与 resize 自身会拦截）
+  // 选中当前涂鸦板：不让 board pointerdown 把选中清掉（grip 与 resize 自身会拦截）
   root.addEventListener('pointerdown', (e) => {
-    if (isEditable()) select?.(item.id);
+    if (!node.classList.contains('is-detached')) select?.(item.id);
     if (!e.target.closest('.grip, .resize, .tools, .recall')) e.stopPropagation();
   });
 
@@ -1300,7 +1733,7 @@ function mountSketchEditor(node, item, preview = false) {
     e.stopPropagation();
     commitTextCard();
     titleBtn.hidden = true;
-    titleInput.value = sheet.title || '草图纸';
+    titleInput.value = sheet.title || '涂鸦板';
     titleInput.hidden = false;
     syncHold();
     titleInput.focus();
@@ -1309,7 +1742,7 @@ function mountSketchEditor(node, item, preview = false) {
 
   function commitTitle() {
     if (titleInput.hidden) return;
-    const next = titleInput.value.trim() || '草图纸';
+    const next = titleInput.value.trim() || '涂鸦板';
     if (next !== sheet.title) {
       pushHistory();
       sheet.title = next;
@@ -1325,14 +1758,16 @@ function mountSketchEditor(node, item, preview = false) {
     input.addEventListener('compositionstart', () => { composing = true; });
     input.addEventListener('compositionend', () => {
       composing = false;
-      if (dirty && !saveTimer) flushSave();
+      if (leaveAfterEdit) queueMicrotask(deactivateBoard);
+      if (refreshAfterPointer) { refreshAfterPointer = false; render(); }
+    if (dirty && !saveTimer) flushSave();
     });
   }
   titleInput.addEventListener('blur', commitTitle);
   titleInput.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') { e.preventDefault(); titleInput.blur(); }
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); titleInput.value = sheet.title || '草图纸'; titleInput.blur(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); titleInput.value = sheet.title || '涂鸦板'; titleInput.blur(); }
   });
 
   textEditorCard.querySelector('.card-style-bar').addEventListener('mousedown', (e) => {
@@ -1361,7 +1796,7 @@ function mountSketchEditor(node, item, preview = false) {
       e.preventDefault();
       e.stopPropagation();
       cancelTextCard();
-    } else if ((e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || (e.key === 'Enter' && !e.shiftKey && editDraft?.kind === 'edge')) {
+    } else if ((e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || (e.key === 'Enter' && !e.shiftKey && (editDraft?.kind === 'edge' || sheet.shapes.some(s => s.id === editTarget?.id && ['add', 'entry'].includes(s.tplRole))))) {
       e.preventDefault();
       e.stopPropagation();
       commitTextCard();
@@ -1371,6 +1806,7 @@ function mountSketchEditor(node, item, preview = false) {
   dockEl.querySelectorAll('.tool-item').forEach(btn => {
     const tool = btn.dataset.tool;
     const spawnKind = btn.dataset.spawn;
+    if (tool === 'sticker') return;
     if (!spawnKind) {
       btn.addEventListener('click', () => { if (isEditable()) toggleTool(tool); });
       return;
@@ -1442,6 +1878,7 @@ function mountSketchEditor(node, item, preview = false) {
       syncPenDyes();
       if (selection?.type === 'shape') {
         const s = sheet.shapes.find(it => it.id === selection.id);
+        if (s?.kind === 'image' || s?.kind === 'sticker') return;
         if (s) {
           pushHistory();
           if (s.kind === 'text') s.textColor = currentColor;
@@ -1493,7 +1930,7 @@ function mountSketchEditor(node, item, preview = false) {
     if (!isEditable()) return;
     const w = clientToWorld(e.clientX, e.clientY);
     const hit = hitTestWorld(w.x, w.y);
-    if (!hit) { rclickSlip.hidden = true; return; }
+    if (!hit || sheet.shapes.some(s => s.id === hit.id && s.tplRole === 'add')) { rclickSlip.hidden = true; return; }
     rclickTarget = hit;
     selection = { ...hit };
     renderSelectionOverlay();
@@ -1513,7 +1950,7 @@ function mountSketchEditor(node, item, preview = false) {
   // 预览和松手按各自的指针位置重算，最后一下移动未送达也不会接错框。
   function connectionAt(act, w) {
     if (Math.hypot(w.x - act.startX, w.y - act.startY) <= 5) return null;
-    if (w.x < 0 || w.y < 0 || w.x > stage.clientWidth || w.y > stage.clientHeight) return null;
+    if (outsidePaper(w)) return null;
     if (shapeContains(act.from, w.x, w.y)) return null;
     const target = connectionTarget(act.from, w.x, w.y);
     const end = { x: Math.round(w.x), y: Math.round(w.y) };
@@ -1539,6 +1976,7 @@ function mountSketchEditor(node, item, preview = false) {
       const opts = { seed: target.seed || 1, roughness: 1.15, stroke: 'var(--sketch-red)', strokeWidth: 2 };
       const ring = kind === 'ellipse'
         ? rc.ellipse(x + w / 2, y + h / 2, w + 12, h + 12, opts)
+        : target.accent === 'decision' ? rc.path(diamondPath(target, 8), opts)
         : rc.path(makeRoundedRectPath(x - 6, y - 6, w + 12, h + 12, kind === 'text' ? 12 : 18), opts);
       ring.setAttribute('data-snap-target', target.id);
       act.preview.appendChild(ring);
@@ -1547,7 +1985,7 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   svg.addEventListener('pointerdown', (e) => {
-    if (interaction) return;
+    if (interaction || pendingImages.has(item.id)) return;
     rclickSlip.hidden = true;
     commitTextCard();
     commitTitle();
@@ -1629,6 +2067,13 @@ function mountSketchEditor(node, item, preview = false) {
 
     if (hit?.type === 'shape') {
       const s = sheet.shapes.find(it => it.id === hit.id);
+      if (s?.tplRole === 'add') {
+        if (openingPointer === e) return;
+        e.preventDefault();
+        selection = null;
+        openTextCard('shape', s.id);
+        return;
+      }
       selection = hit;
       renderSelectionOverlay();
       if (s) {
@@ -1667,15 +2112,30 @@ function mountSketchEditor(node, item, preview = false) {
       }
       const s = sheet.shapes.find(it => it.id === interaction.shapeId);
       if (s && interaction.moved) {
+        if ((s.kind === 'image' || s.kind === 'sticker') && outsidePaper(w)) {
+          pictureGhost(interaction, s, e);
+          return;
+        }
+        interaction.ghost?.remove();
+        interaction.ghost = null;
         // 纸面没有平移功能，拖出界仍须留出下一次能拿住的部分。
-        s.x = Math.max(28 - s.w, Math.min(stage.clientWidth - 28, Math.round(interaction.origX + dx)));
-        s.y = Math.max(60 - s.h, Math.min(stage.clientHeight - 60, Math.round(interaction.origY + dy)));
+        s.x = Math.max(28 - s.w, Math.min(svg.clientWidth - 28, Math.round(interaction.origX + dx)));
+        s.y = Math.max(60 - s.h, Math.min(svg.clientHeight - 60, Math.round(interaction.origY + dy)));
         render();
       }
     } else if (interaction.kind === 'resize') {
       const s = sheet.shapes.find(it => it.id === interaction.shapeId);
       if (!s) return;
       const dx = w.x - interaction.startX, dy = w.y - interaction.startY, o = interaction.orig;
+      if (s.kind === 'image' || s.kind === 'sticker') {
+        const west = interaction.dir.includes('w'), north = interaction.dir.includes('n');
+        const scale = Math.max(32 / Math.max(o.w, o.h), 1 + ((west ? -dx : dx) * o.w + (north ? -dy : dy) * o.h) / (o.w ** 2 + o.h ** 2));
+        s.w = Math.max(1, Math.round(o.w * scale)); s.h = Math.max(1, Math.round(o.h * scale));
+        s.x = west ? o.x + o.w - s.w : o.x;
+        s.y = north ? o.y + o.h - s.h : o.y;
+        render();
+        return;
+      }
       if (s.kind === 'text') {
         const rawH = interaction.dir.includes('n') ? (o.h - dy) : (o.h + dy);
         const scale = Math.max(0.5, rawH / Math.max(24, o.h));
@@ -1714,7 +2174,9 @@ function mountSketchEditor(node, item, preview = false) {
   function endPointer(release) {
     setPinching(false);
     const act = interaction;
+    act.ghost?.remove();
     interaction = null;
+    if (leaveAfterEdit) queueMicrotask(deactivateBoard);
     try { svg.releasePointerCapture(act.pointerId); } catch { /* ignore */ }
     if (!release) {
       if (act.snapshot) sheet = act.snapshot;
@@ -1722,6 +2184,7 @@ function mountSketchEditor(node, item, preview = false) {
     } else {
       commitPointer(act, release);
     }
+    if (refreshAfterPointer) { refreshAfterPointer = false; render(); }
     if (dirty && !saveTimer) flushSave();
     syncHold();
   }
@@ -1729,6 +2192,19 @@ function mountSketchEditor(node, item, preview = false) {
   function commitPointer(act, e) {
     const w = clientToWorld(e.clientX, e.clientY);
 
+    if (act.kind === 'move-shape' && !act.moved && act.snapshot.shapes.some(s => s.id === act.shapeId && s.kind === 'sticker')) {
+      editSticker(act.shapeId);
+      return;
+    }
+    if (act.kind === 'move-shape' && act.moved && outsidePaper(w)) {
+      const image = act.snapshot.shapes.find(s => s.id === act.shapeId && (s.kind === 'image' || s.kind === 'sticker'));
+      if (image) {
+        sheet = act.snapshot;
+        render();
+        transferImage(image);
+        return;
+      }
+    }
     if (act.kind === 'draw') {
       act.preview.remove();
       if (act.points.length >= 1) {
@@ -1778,8 +2254,42 @@ function mountSketchEditor(node, item, preview = false) {
   svg.addEventListener('pointercancel', finishPointer);
   svg.addEventListener('lostpointercapture', finishPointer);
 
+  function deactivateBoard() {
+    if (!node.classList.contains('doodle-active')) return;
+    if (composing || interaction) { leaveAfterEdit = true; return; }
+    leaveAfterEdit = false;
+    commitTextCard();
+    commitTitle();
+    flushSave();
+    selection = null;
+    rclickSlip.hidden = true;
+    setTool('select');
+    renderSelectionOverlay();
+    node.classList.remove('doodle-active');
+    if (selected === item.id) select(null);
+  }
+  let openingPointer = null;
+  function activateBoard(event) {
+    if (event && !node.classList.contains('doodle-active')) openingPointer = event;
+    if (node.classList.contains('is-detached')) return;
+    leaveAfterEdit = false;
+    node.classList.add('doodle-active');
+  }
+  node.addEventListener('pointerdown', activateBoard, true);
+  node.tabIndex = 0;
+  node.addEventListener('focus', () => { activateBoard(); select(item.id); });
+  stage.addEventListener('scroll', () => {
+    node.classList.toggle('doodle-scrolled', stage.scrollTop > 0);
+    rclickSlip.hidden = true;
+    if (!textEditorCard.hidden && editAnchor) positionTextCard(editAnchor.anchorX, editAnchor.anchorY, editAnchor.anchorTop);
+    if (selection) renderSelectionOverlay();
+  });
   const onWindowBlur = () => {
-    if (interaction?.kind === 'connect') endPointer(null);
+    if (interaction) endPointer(null);
+    if (document.querySelector('#sketchAssist[open]') || townStickers.choosingFile()) return;
+    townStickers.close();
+    deactivateBoard();
+    if (typeof closeMenus === 'function') closeMenus();
   };
   window.addEventListener('blur', onWindowBlur);
 
@@ -1796,6 +2306,8 @@ function mountSketchEditor(node, item, preview = false) {
   });
 
   const onDocPointerDown = (e) => {
+    if (e.target.closest('#stickerPicker, #sketchAssist')) return;
+    if (!node.contains(e.target)) { deactivateBoard(); return; }
     if (!rclickSlip.hidden && !rclickSlip.contains(e.target)) rclickSlip.hidden = true;
     if (!textEditorCard.hidden && !textEditorCard.contains(e.target) && !svg.contains(e.target)) {
       commitTextCard();
@@ -1804,7 +2316,8 @@ function mountSketchEditor(node, item, preview = false) {
   document.addEventListener('pointerdown', onDocPointerDown, true);
 
   function handleKey(e) {
-    if (interaction?.kind === 'connect' && e.key === 'Escape') {
+    if (root.inert) return true;
+    if (interaction && e.key === 'Escape') {
       e.preventDefault(); e.stopPropagation();
       endPointer(null);
       return true;
@@ -1855,6 +2368,7 @@ function mountSketchEditor(node, item, preview = false) {
   let resizeObserver = null;
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
+      sizeTemplate();
       paintDock();
     });
     resizeObserver.observe(root);
@@ -1869,13 +2383,13 @@ function mountSketchEditor(node, item, preview = false) {
     ico.draggable = false;
     const ttl = document.createElement('span');
     ttl.className = 'sketch-fold-title';
-    ttl.textContent = sheet.title || '草图纸';
+    ttl.textContent = sheet.title || '涂鸦板';
     bar.append(ico, ttl);
 
     const preview = document.createElement('div');
     preview.className = 'sketch-fold-preview';
     const w = node.offsetWidth || 640;
-    const h = node.offsetHeight || 420;
+    const h = Math.max(node.offsetHeight || 420, svg.clientHeight);
     const thumbSvg = svgEl('svg', {
       class: 'sketch-thumb-svg',
       viewBox: `0 0 ${w} ${h}`,
@@ -1905,6 +2419,12 @@ function mountSketchEditor(node, item, preview = false) {
 
   function sync(nextItem) {
     if (!nextItem || interaction) return;
+    // 抽出的纸回到画板、断网后重新同步时，再试一次未取到的原图。
+    const retry = pictureRetryAt && Date.now() >= pictureRetryAt && (floatId || !state.detached.includes(item.id));
+    if (retry) {
+      pictureRetryAt = 0;
+      for (const [id, href] of pictures) if (href === false) pictures.delete(id);
+    }
     if (!isEditable()) {
       commitTextCard();
       commitTitle();
@@ -1924,32 +2444,35 @@ function mountSketchEditor(node, item, preview = false) {
       render();
     } else {
       syncTitleDom();
-      renderSelectionOverlay();
+      if (retry) render();
+      else renderSelectionOverlay();
     }
     requestAnimationFrame(() => paintDock());
   }
 
   const instance = {
     id: item.id,
+    copyPart, pastePart, canPutImages, putImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
     assistBody: () => lastSavedBody,
     takeFrame(original, body) {
       if (!isEditable() || lastSavedBody !== original || dirty || interaction || composing ||
           sheet.shapes.length || sheet.edges.length || sheet.strokes.length) return false;
       pushHistory();
       sheet = parseSketchBody(body);
+      activateBoard();
       setTool('select');
       syncTitleDom();
       render();
       return saveSheet() && flushSave();
     },
     flush() {
-      if (interaction || composing) return false;
+      if (interaction || composing || pendingImages.has(item.id)) return false;
       commitTextCard();
       commitTitle();
       return flushSave();
     },
     isBusy() {
-      return !!interaction || !textEditorCard.hidden || !titleInput.hidden;
+      return !!interaction || pendingImages.has(item.id) || !textEditorCard.hidden || !titleInput.hidden;
     },
     hasActiveOverlay() {
       return !textEditorCard.hidden || !titleInput.hidden || !rclickSlip.hidden || !!selection || currentTool !== 'select';
@@ -1961,6 +2484,11 @@ function mountSketchEditor(node, item, preview = false) {
     renderThumb,
     sync,
     dispose() {
+      disposed = true;
+      node.removeEventListener('pointerdown', activateBoard, true);
+      interaction?.ghost?.remove();
+      for (const href of pictures.values()) if (href) URL.revokeObjectURL(href);
+      pictures.clear();
       if (holding) api.composition({ id: item.id, active: false });
       clearTimeout(saveTimer);
       saveTimer = 0;
@@ -1971,6 +2499,7 @@ function mountSketchEditor(node, item, preview = false) {
     },
   };
 
+  townStickers.bind(dockEl.querySelector('[data-tool="sticker"]'), instance);
   decorateHandSwatches();
   decorateHandSeps();
   syncPenDyes();

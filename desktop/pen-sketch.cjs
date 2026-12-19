@@ -1,5 +1,6 @@
-// 草图纸（F27）的校验、自动纠偏与自动排版引擎。与 town-sketch.js 共用同一套尺寸、色板和结构口径。
+// 涂鸦板（F27）的校验、自动纠偏与自动排版引擎。与 town-sketch.js 共用同一套尺寸、色板和结构口径。
 const crypto = require('node:crypto');
+const { validSticker, USER_ART } = require('./doodle-templates.js');
 
 const SKETCH_FILLS = ['', '#fff0ad', '#dfead6', '#dcecf4', '#e4dff3', '#fce2c4'];
 const SKETCH_INKS = ['#3d3228', '#6f5a43', '#c2412d', '#2c4f9e', '#3b7a4b', '#df6b3c', '#e9b935'];
@@ -92,14 +93,15 @@ function randSeed() {
   return crypto.randomInt(1, 2147483640);
 }
 
-function cleanTitle(raw, fallback = '草图纸') {
+function cleanTitle(raw, fallback = '涂鸦板') {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
+  if (trimmed === '草图纸') return '涂鸦板';
   return trimmed ? trimmed.slice(0, 24) : fallback;
 }
 
 function parseSketch(raw) {
-  const empty = { kind: 'sketch', v: 1, title: '草图纸', shapes: [], edges: [], strokes: [] };
+  const empty = { kind: 'sketch', v: 1, title: '涂鸦板', shapes: [], edges: [], strokes: [] };
   if (typeof raw !== 'string' || !raw.trim()) return empty;
   try {
     const parsed = JSON.parse(raw);
@@ -107,7 +109,7 @@ function parseSketch(raw) {
     return {
       kind: 'sketch',
       v: 1,
-      title: cleanTitle(parsed.title, '草图纸'),
+      title: cleanTitle(parsed.title),
       shapes: Array.isArray(parsed.shapes) ? parsed.shapes : [],
       edges: Array.isArray(parsed.edges) ? parsed.edges : [],
       strokes: Array.isArray(parsed.strokes) ? parsed.strokes : [],
@@ -119,7 +121,7 @@ function parseSketch(raw) {
 
 function summarizeSketch(raw) {
   const s = parseSketch(raw);
-  return `草图纸「${s.title}」· ${s.shapes.length} 图形 · ${s.edges.length} 箭头 · ${s.strokes.length} 笔迹`;
+  return `涂鸦板「${s.title}」· ${s.shapes.length} 图形 · ${s.edges.length} 箭头 · ${s.strokes.length} 笔迹`;
 }
 
 function sketchSearchText(raw) {
@@ -169,7 +171,7 @@ function edgeAnchorOnShape(shape, targetX, targetY) {
   const hh = Math.max(10, shape.h / 2 + 4);
   const tx = Math.abs(dx) > 0.001 ? hw / Math.abs(dx) : Infinity;
   const ty = Math.abs(dy) > 0.001 ? hh / Math.abs(dy) : Infinity;
-  const t = Math.min(tx, ty);
+  const t = shape.accent === 'decision' ? 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh) : Math.min(tx, ty);
   return { x: cx + dx * t, y: cy + dy * t };
 }
 
@@ -242,9 +244,30 @@ function nextUid(used, prefix) {
   return id;
 }
 
-function normalizeShape(raw, usedIds, warnings) {
+function isArtwork(shape) {
+  return shape.kind === 'image' || shape.kind === 'sticker';
+}
+
+function normalizeShape(raw, usedIds, warnings, original) {
   const src = raw && typeof raw === 'object' ? raw : {};
   let kind = String(src.kind || 'rect').trim();
+  // 只沿用这张纸上同一图形的素材。允许重排、移动和缩放，不给图片或贴纸补普通框的文字和色板。
+  if (original || isArtwork({ kind }) || Object.hasOwn(src, 'assetId') || Object.hasOwn(src, 'art')) {
+    if (!original || src.kind !== original.kind || src.id !== original.id || src.seed !== original.seed) {
+      throw Error('请在涂鸦板上添加或更换图片和贴纸');
+    }
+    if (src.kind === 'sticker') {
+      if (!validSticker(src) || src.art !== original.art || src.weight !== original.weight || src.rim !== original.rim) {
+        throw Error('涂鸦板上的贴纸只可调整位置和尺寸');
+      }
+    } else if (src.assetId !== original.assetId ||
+        Object.keys(src).some(key => !['kind', 'id', 'assetId', 'x', 'y', 'w', 'h', 'seed'].includes(key)) ||
+        typeof src.id !== 'string' || !src.id || src.id.length > 80 ||
+        typeof src.assetId !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(src.assetId) ||
+        ![src.x, src.y, src.w, src.h].every(Number.isFinite) || src.w <= 0 || src.h <= 0 ||
+        (src.seed !== undefined && !Number.isFinite(src.seed))) throw Error('涂鸦板上的图片只可调整位置和尺寸');
+    return { shape: { ...src }, meta: { hasX: true, hasY: true, group: null, col: null, row: null } };
+  }
   if (!SKETCH_KINDS.includes(kind)) {
     if (warnings) warnings.push(`图形类型 ${kind} 不支持，已按圆角矩形 rect 处理`);
     kind = 'rect';
@@ -286,10 +309,18 @@ function normalizeShape(raw, usedIds, warnings) {
   const rawY = Number(src.y);
   const hasX = src.x !== undefined && src.x !== null && Number.isFinite(rawX);
   const hasY = src.y !== undefined && src.y !== null && Number.isFinite(rawY);
+  // 模板中的普通框和字仍可用命令编辑，保留分区，留待涂鸦板按当前宽度重新排。
+  const grouped = typeof src.tplGroup === 'string' && /^[a-z]+-[0-9]$/.test(src.tplGroup) &&
+    ((isNote && ['heading', 'hint', 'label'].includes(src.tplRole)) ||
+      (kind === 'rect' && ['entry', 'add', 'step'].includes(src.tplRole)));
   return {
     shape: {
       id,
       kind,
+      ...(grouped ? { tplGroup: src.tplGroup, tplRole: src.tplRole } : {}),
+      ...((kind === 'ellipse' && src.accent === 'topic') || (kind === 'rect' && src.accent === 'decision') ||
+        (isNote && ['heading', 'summary', 'section'].includes(src.accent))
+        ? { accent: src.accent } : {}),
       x: hasX ? Math.round(rawX) : 0,
       y: hasY ? Math.round(rawY) : 0,
       w,
@@ -590,7 +621,7 @@ function buildSketch(rawSpec = {}, options = {}) {
   const warnings = [];
   const src = rawSpec && typeof rawSpec === 'object' ? rawSpec : {};
   const prev = options.previous ? parseSketch(options.previous) : null;
-  const title = cleanTitle(options.title ?? src.title, prev?.title || '草图纸');
+  const title = cleanTitle(options.title ?? src.title, prev?.title);
 
   // 只对本次传入的元素排版和抽点。原手绘可能贴着纸边，不能因改标题或重排框而挪动。
   const keepShapes = prev && !Array.isArray(src.shapes) && options.layout !== 'auto';
@@ -600,8 +631,19 @@ function buildSketch(rawSpec = {}, options = {}) {
   const rawEdges = Array.isArray(src.edges) ? src.edges : (prev?.edges || []);
   const rawStrokes = Array.isArray(src.strokes) ? src.strokes : [];
 
-  const usedShapeIds = new Set();
-  const shapeItems = rawShapes.map(s => normalizeShape(s, usedShapeIds, warnings));
+  // 预留原图编号，防止普通图形自动取号时占用。整图更新漏传的图片和贴纸仍保留原叠放顺序。
+  const artwork = new Map((prev?.shapes || []).filter(isArtwork).map(s => [s.id, s]));
+  const usedShapeIds = new Set(artwork.keys());
+  const shapeItems = rawShapes.map(s => {
+    const original = artwork.get(s?.id);
+    if (original) artwork.delete(original.id);
+    return normalizeShape(s, usedShapeIds, warnings, original);
+  });
+  if (!keepShapes && artwork.size) {
+    prev.shapes.forEach((s, i) => {
+      if (artwork.get(s.id) === s) shapeItems.splice(i, 0, normalizeShape(s, usedShapeIds, warnings, s));
+    });
+  }
   const layoutMode = options.layout;
   const contentNodes = shapeItems.filter(it => it.shape.kind !== 'dashed');
   const needsAuto = layoutMode === 'auto'
@@ -640,10 +682,10 @@ function buildSketch(rawSpec = {}, options = {}) {
     : Math.max(420, Math.min(SKETCH_MAX_H, box ? Math.ceil(box.h + SAFE.top + SAFE.bottom) : 420));
 
   if (warnings && Number.isFinite(Number(options.width)) && width !== Math.round(Number(options.width))) {
-    warnings.push(`草图纸宽度 ${options.width} 超出范围，已调整为 ${width}`);
+    warnings.push(`涂鸦板宽度 ${options.width} 超出范围，已调整为 ${width}`);
   }
   if (warnings && Number.isFinite(Number(options.height)) && height !== Math.round(Number(options.height))) {
-    warnings.push(`草图纸高度 ${options.height} 超出范围，已调整为 ${height}`);
+    warnings.push(`涂鸦板高度 ${options.height} 超出范围，已调整为 ${height}`);
   }
 
   if (box) {
@@ -687,7 +729,7 @@ function buildSketch(rawSpec = {}, options = {}) {
     edges, strokes: keepStrokes ? prev.strokes : strokes,
   };
   const body = JSON.stringify(sheet);
-  if (body.length > SKETCH_SAVE_MAX) throw Error('草图纸内容或笔迹太多，请精简或拆成两张');
+  if (body.length > SKETCH_SAVE_MAX) throw Error('涂鸦板内容或笔迹太多，请精简或拆成两张');
   return { body, sheet, width, height, warnings };
 }
 
@@ -710,7 +752,7 @@ function placeAddedShape(shape, shapes, group, { width = 640, height = 420 }) {
     }
     if (x + shape.w <= right) return { x, y };
   }
-  throw Error('当前草图纸放不下新增图形，请先放大纸面或另建一张');
+  throw Error('当前涂鸦板放不下新增图形，请先放大画板或另建一张');
 }
 
 function applySketchPatch(existingRaw, patchSpec = {}, placement = {}) {
@@ -740,7 +782,8 @@ function applySketchPatch(existingRaw, patchSpec = {}, placement = {}) {
       const merged = { ...sheet.shapes[idx], ...patch };
       const tempIds = new Set([...usedIds]);
       tempIds.delete(merged.id);
-      const { shape } = normalizeShape(merged, tempIds, warnings);
+      const original = sheet.shapes[idx];
+      const { shape } = normalizeShape(merged, tempIds, warnings, isArtwork(original) ? original : null);
       sheet.shapes[idx] = shape;
     }
   }
@@ -806,11 +849,14 @@ function applySketchPatch(existingRaw, patchSpec = {}, placement = {}) {
   }
 
   const body = JSON.stringify(sheet);
-  if (body.length > SKETCH_SAVE_MAX) throw Error('草图纸内容或笔迹太多，请精简或拆成两张');
+  if (body.length > SKETCH_SAVE_MAX) throw Error('涂鸦板内容或笔迹太多，请精简或拆成两张');
   return { body, sheet, warnings };
 }
 
 module.exports = {
+  validSticker,
+  USER_ART,
+  isArtwork,
   SKETCH_FILLS,
   SKETCH_INKS,
   SKETCH_TEXT_COLORS,
@@ -828,6 +874,7 @@ module.exports = {
   summarizeSketch,
   sketchSearchText,
   compactPoints,
+  edgeAnchorOnShape,
   defaultCurveOffset,
   buildSketch,
   applySketchPatch,

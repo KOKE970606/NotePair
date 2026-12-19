@@ -100,10 +100,8 @@ textarea { resize: vertical; }
 .call summary { width: fit-content; cursor: pointer; font: 14px var(--ll-ui-font); color: var(--ll-pencil-text); }
 .call details[open] summary { margin-bottom: 10px; }
 .call details .hint { margin-top: 6px; }
-#personalSketch { border-top: 1px dashed var(--dash); padding-top: 12px; }
-#personalSketch summary, .read-prompt summary { cursor: pointer; font: 15px var(--ll-ui-font); color: var(--ll-ink-soft); }
-#personalSketch summary { color: var(--ll-ink-you); }
-#personalSketch[open] summary, .read-prompt[open] summary { margin-bottom: 10px; }
+.read-prompt summary { cursor: pointer; font: 15px var(--ll-ui-font); color: var(--ll-ink-soft); }
+.read-prompt[open] summary { margin-bottom: 10px; }
 #personalPrompt, .call details label { margin-top: 10px; }
 #personalPrompt .hint, .read-prompt .hint { margin: 6px 0 10px; }
 .read-prompt { margin: 10px 0; padding: 8px 16px; }

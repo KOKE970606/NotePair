@@ -58,6 +58,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'letterRead',
       'letters',
       'month',
+      'offerPhoto',
       'openKb',
       'openPhotos',
       'openOriginal',
@@ -72,6 +73,8 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'onLanding',
       'onMotion',
       'onPassReset',
+      'onSketchPhoto',
+      'onSketchSticker',
       'patch',
       'readImage',
       'recall',
@@ -82,10 +85,14 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'review',
       'reuseHistory',
       'saveImage',
-      'sketchAssist',
-      'sketchPlace',
+      'doodleCopy',
+      'doodlePaste',
+      'doodleTemplate',
+      'sketchImageIn',
+      'sketchImageOut',
       'spawnTrayBox',
       'stars',
+      'sticker',
       'updateStatus',
       'uploadImage',
       'view',
@@ -96,16 +103,22 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
   assert.ok(!/require\(['"]node:(fs|child_process|http)/.test(PRELOAD));
   assert.ok(!/\b(exec|spawn|eval)\s*\(/.test(PRELOAD));
   assert.ok(PRELOAD.includes("'town:state'"));
-  assert.match(PRELOAD, /sketchAssist: data => ipcRenderer.invoke\('town:sketch-assist', data\)/);
-  assert.match(PRELOAD, /sketchPlace: data => ipcRenderer.invoke\('town:sketch-place', data\)/);
+  assert.ok(PRELOAD.includes("'town:doodle-template'"));
+  assert.doesNotMatch(PRELOAD, /town:sketch-(assist|place)/);
 });
 
-test('正式画板图片走独立资源接口', () => {
+test('画板相纸和草图插图都用独立资源接口，跨窗口送图走固定通道', () => {
   const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
   // 顶部不再有文字按钮、放大镜和小镇场景图；图片靠拖进、粘贴进画板。
   assert.doesNotMatch(html, /id="(addPhoto|add|history|openMemory)"|town-closed\.png/);
   assert.match(PRELOAD, /uploadImage: data => ipcRenderer.invoke\('town:upload-image', data\)/);
-  assert.match(PRELOAD, /readImage: id => ipcRenderer.invoke\('town:read-image', id\)/);
+  assert.match(PRELOAD, /readImage: \(assetId, noteId\) => ipcRenderer.invoke\('town:read-image', assetId, noteId\)/);
+  assert.match(PRELOAD, /sketchImageIn: data => ipcRenderer.invoke\('town:sketch-image-in', data\)/);
+  assert.match(PRELOAD, /sketchImageOut: data => ipcRenderer.invoke\('town:sketch-image-out', data\)/);
+  assert.match(PRELOAD, /offerPhoto: data => ipcRenderer.invoke\('town:offer-photo', data\)/);
+  assert.match(PRELOAD, /onSketchPhoto: fn => ipcRenderer.on\('town:sketch-photo', \(_event, data\) => fn\(data\)\)/);
+  assert.match(PRELOAD, /sticker: data => ipcRenderer.invoke\('town:sticker', data\)/);
+  assert.match(PRELOAD, /onSketchSticker: fn => ipcRenderer.on\('town:sketch-sticker', \(_event, data\) => fn\(data\)\)/);
   assert.match(PRELOAD, /cursor: \(\) => ipcRenderer.invoke\('town:cursor'\)/, '桌面贴问鼠标在哪（11-25）');
 });
 

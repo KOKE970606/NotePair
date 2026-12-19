@@ -214,7 +214,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 /* 桌面贴：常显（这张就是被选中的那张）；折起后只剩一条，露出第一行。 */
 .floating .note .resize { display: block; }
 .unfold { display: none; }
-.is-folded .fold, .is-folded .direct-tool, .is-folded .more, .is-folded .more-menu, .is-folded .note .resize { display: none !important; }
+.is-folded .fold, .is-folded .more, .is-folded .more-menu, .is-folded .note .resize { display: none !important; }
 .is-folded .unfold { display: grid; }
 /* 折起：一排「第一行 + 口 + 小熊头」，略透明、影子更浅，鼠标移上去才清楚；整条都能拖，不能选字。 */
 .fold-strip { display: none; }

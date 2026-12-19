@@ -113,7 +113,7 @@ test('新建草图保留主进程给的 v1 正文，空纸和带到今天的普�
   const notes = fakeNotes();
   const adapter = createStickyNotesAdapter({ notes });
   const blank = await adapter.add({ color: SKETCH_COLOR });
-  const emptySketch = { kind: 'sketch', v: 1, title: '草图纸', shapes: [], edges: [], strokes: [] };
+  const emptySketch = { kind: 'sketch', v: 1, title: '涂鸦板', shapes: [], edges: [], strokes: [] };
   assert.deepEqual(JSON.parse(blank.body), emptySketch);
   assert.equal(blank.formatVersion, 1);
   const body = JSON.stringify({ ...emptySketch, title: '计划', shapes: [{ id: 'a', text: '备料' }] });

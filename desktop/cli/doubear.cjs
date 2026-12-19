@@ -88,7 +88,7 @@ async function main(args) {
     options.data = fs.readFileSync(file).toString('base64');
   } else if (sketchWrite) {
     const sources = [json !== undefined, file !== undefined, !!stdin].filter(Boolean).length;
-    if (sources > 1) throw Error('草图纸内容只能从 --json、--file 或 --stdin 中选一种传入');
+    if (sources > 1) throw Error('涂鸦板内容只能从 --json、--file 或 --stdin 中选一种传入');
     if (json !== undefined) {
       options.data = json;
     } else if (file !== undefined || stdin) {

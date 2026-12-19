@@ -1,12 +1,14 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readModelCalls } from '../src/ledger.ts';
+import { savePersonalModel } from '../src/settings.ts';
 
 const SERVICE = resolve(import.meta.dirname, '..');
 
@@ -403,6 +405,394 @@ test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、�
     await new Promise((r) => child.once('exit', r));
     await rm(root, { recursive: true, force: true });
   }
+});
+
+async function sketchApi(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-sketch-images-'));
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, ['src/server.ts'], {
+    cwd: SERVICE, stdio: 'ignore', windowsHide: true,
+    env: { ...process.env, DOUBEAR_ROOT: root, DOUBEAR_MODEL_SETTINGS_ROOT: root, DOUBEAR_WEB_PORT: String(port),
+      DOUBEAR_HOST: '127.0.0.1', DOUBEAR_TICK_MS: '600000', DOUBEAR_AUTO_BACKUP: '0' },
+  });
+  t.after(async () => {
+    if (child.exitCode === null) {
+      child.kill();
+      await new Promise((r) => child.once('exit', r));
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await waitReady(base);
+  const alice = await register(base, 'sketch-alice');
+  const bob = await register(base, 'sketch-bob');
+  const get = (path: string) => call(base, alice, 'GET', '/api/notes/' + path);
+  const post = (path: string, input: unknown, cookie = alice) => call(base, cookie, 'POST', '/api/notes/' + path, input);
+  const { today, user: { id: expectedOwnerId }, sketchImages } = (await get('status')).data;
+  assert.equal(sketchImages, true);
+  return { base, root, alice, bob, get, post, today, expectedOwnerId };
+}
+
+const sticker = { kind: 'sticker', id: 'b', art: 'bear-pencil', x: 17.5, y: 8, w: 53, h: 41, weight: 3, rim: '#feaC39', seed: 0 };
+const stickerGif = { name: '小熊.gif', mime: 'image/gif', data: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' };
+
+test('隔离主机的整理卡返回当次涂鸦板来源，模拟接口只收到文字和关系，旧预览不混入新板', async t => {
+  const { root, get, post, today, bob } = await sketchApi(t);
+  const requests: string[] = [];
+  const model = createHttpServer(async (req, res) => {
+    let request = '';
+    req.setEncoding('utf8');
+    for await (const chunk of req) request += chunk;
+    requests.push(request);
+    const content = JSON.stringify({ topics: [{ title: '出游', items: [{ kind: 'fact', text: '公园散步' }] }] });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+  await new Promise<void>(r => model.listen(0, '127.0.0.1', r));
+  t.after(() => { model.close(); });
+  const { port } = model.address() as { port: number };
+  await savePersonalModel(root, { provider: 'compatible', model: 'local-test',
+    baseUrl: 'http://127.0.0.1:' + port + '/v1', apiKey: 'local-test' });
+  const create = (id: string, workDate: string, text: string) => post('create', {
+    opId: opId(id), noteId: noteId(id), workDate, formatVersion: 1, placement: { color: '#ffffff' },
+    body: JSON.stringify({ kind: 'sketch', v: 1, title: '出游', shapes: [
+      { id: 'private-a', kind: 'text', text, x: 12345 },
+      { id: 'private-b', kind: 'rect', text: '公园', y: 12345 },
+      { id: 'private-c', kind: 'text', tplRole: 'hint', text: '示例路线' },
+      { ...sticker, art: 'bear-pencil' },
+    ], edges: [{ fromId: 'private-a', toId: 'private-b', label: '骑车' }], strokes: [{ points: [[12345, 5]] }] }),
+  });
+  const id = noteId('private-first');
+  const first = await create('private-first', today, '花店');
+  assert.equal(first.status, 200);
+  const assetId = 'private-photo';
+  assert.equal((await post('asset/create', { ...stickerGif, noteId: id, assetId, workDate: today,
+    opId: opId('private-photo') })).status, 200);
+  const sheet = JSON.parse(first.data.note.body);
+  sheet.shapes.push({ kind: 'image', id: 'pic', assetId, x: 1, y: 2, w: 12, h: 13 });
+  assert.equal((await post('save', { opId: opId('private-save'), noteId: id, baseRev: 1, body: JSON.stringify(sheet) })).status, 200);
+  const review = await post('review', { date: today });
+  assert.equal(review.data.status, 'ready');
+  assert.deepEqual(review.data.sketchIds, [id]);
+  assert.match(requests[0], /花店 → 公园（骑车）/);
+  assert.doesNotMatch(requests[0], /private|示例路线|12345|bear-pencil|小熊\.gif|R0lGODlh|strokes|assetId|tplRole/);
+  assert.deepEqual((await post('review', { date: today })).data.sketchIds, [id]);
+  assert.equal((await post('review', { date: today }, bob)).data.status, 'empty');
+  assert.equal((await create('private-next', today, '书店')).status, 200);
+  assert.deepEqual((await get('review?date=' + today)).data.sketchIds, [id]);
+  assert.equal(requests.length, 1);
+  assert.deepEqual((await post('review', { date: today })).data.sketchIds, [id, noteId('private-next')]);
+  const date = '2015-01-01';
+  assert.equal((await create('private-past', date, '码头')).status, 200);
+  assert.deepEqual((await post('review', { date })).data.sketchIds, [noteId('private-past')]);
+  assert.deepEqual((await get('review?date=' + date)).data.sketchIds, [noteId('private-past')]);
+  assert.equal(requests.length, 3);
+});
+
+test('贴纸库按账号共用原图，画板按日期保存实例，不计入手账、相纸或照片墙', async t => {
+  const { base, alice, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
+  assert.equal((await get('status')).data.stickers, true);
+  const other = (await call(base, bob, 'GET', '/api/notes/status')).data.user.id;
+  const upload = { ...stickerGif, opId: opId('upload'), expectedOwnerId };
+  const send = (patch: object) => post('sticker/upload', { ...upload, ...patch });
+  assert.equal((await post('sticker/upload', upload, bob)).status, 401);
+  assert.equal((await send({ expectedOwnerId: undefined })).status, 401);
+  const oversized = Buffer.alloc(8 * 1024 * 1024 + 1);
+  oversized.write('GIF89a');
+  for (const patch of [{ mime: 'image/jpeg' }, { mime: 'image/svg+xml' }, { data: 'not-an-image' },
+    { data: Buffer.from('\xc7IF89a', 'latin1').toString('base64') },
+    { mime: 'constructor', data: Buffer.from('RIFF0000WEBP').toString('base64') },
+    { data: oversized.toString('base64') }, { name: ' ' }]) assert.equal((await send(patch)).status, 400);
+  const uploaded = await send({});
+  assert.equal(uploaded.status, 200);
+  assert.deepEqual(await send({}), uploaded);
+  const { art, name, mime } = uploaded.data;
+  assert.match(art, /^u-[a-f0-9-]{36}$/);
+  assert.deepEqual([name, mime], [stickerGif.name, stickerGif.mime]);
+  assert.equal((await send({ data: Buffer.from('GIF89a2').toString('base64') })).status, 400);
+  const path = 'sticker/read?art=' + art + '&expectedOwnerId=';
+  const res = await fetch(base + '/api/notes/' + path + expectedOwnerId, { headers: { Cookie: alice } });
+  assert.equal(res.headers.get('content-type'), mime);
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), Buffer.from(stickerGif.data, 'base64'));
+  assert.equal((await get(path + other)).status, 401);
+  assert.equal((await call(base, bob, 'GET', '/api/notes/' + path + other)).status, 404);
+
+  const custom = { ...sticker, art };
+  const place = { expectedOwnerId, workDate: today, id: custom.id, baseVersion: 0, sticker: custom, opId: opId('place') };
+  const put = (patch: object) => post('sticker/place', { ...place, ...patch });
+  assert.equal((await put({ workDate: '2005-05-05' })).data.code, 'day');
+  assert.equal((await put({ opId: upload.opId })).status, 400);
+  assert.equal((await post('sticker/place', { ...place, expectedOwnerId: other }, bob)).status, 400);
+  for (const patch of [{ w: 0 }, { h: -1 }, { seed: -1 }, { weight: 2 }, { rim: '#fff' }, { version: 0 },
+    { x: null }, { id: 'a' }, { art: 'unknown' }, { data: stickerGif.data }]) {
+    assert.equal((await put({ sticker: { ...custom, ...patch } })).status, 400);
+  }
+  const placed = await put({});
+  assert.deepEqual(placed.data.sticker, { ...custom, version: 1 });
+  assert.deepEqual(await put({}), placed);
+  const edited = { ...custom, x: 13, weight: 6, rim: '#ffffff' };
+  const edit = { opId: opId('edit'), sticker: edited };
+  assert.equal((await put(edit)).data.code, 'conflict');
+  const updated = await put({ ...edit, baseVersion: 1 });
+  assert.deepEqual(updated.data.sticker, { ...edited, version: 2 });
+  assert.deepEqual(await put({}), placed, '旧请求重发不回滚新位置');
+  const day = (await get('day')).data;
+  assert.deepEqual(day.stickers, [updated.data.sticker]);
+  assert.deepEqual(day.stickerLibrary, [{ art, name }]);
+  assert.deepEqual([day.assets, day.attachedAssets, day.notes], [[], [], []]);
+  const past = (await get('day?date=2005-05-05')).data;
+  const bobDay = (await call(base, bob, 'GET', '/api/notes/day')).data;
+  assert.deepEqual([past.stickers, past.stickerLibrary], [[], day.stickerLibrary]);
+  assert.deepEqual([bobDay.stickers, bobDay.stickerLibrary], [[], []]);
+  assert.equal((await get('photos')).data.count, 0);
+  assert.deepEqual((await get('month?month=' + today.slice(0, 7))).data.days, []);
+  assert.deepEqual((await get('history')).data.dates, []);
+  const remove = { sticker: null, opId: opId('remove'), baseVersion: 2 };
+  assert.equal((await put({ ...remove, baseVersion: 1 })).status, 409);
+  assert.equal((await put(remove)).data.sticker, null);
+  assert.equal((await put(remove)).status, 200);
+  assert.deepEqual((await get('day')).data.stickers, []);
+  assert.deepEqual((await get('day')).data.stickerLibrary, day.stickerLibrary);
+  for (const [id, mime, head] of [['png', 'image/png', '\x89PNG\r\n\x1a\n'], ['jpeg', 'image/jpeg', '\xff\xd8\xff'],
+    ['webp', 'image/webp', 'RIFF0000WEBP']]) {
+    const data = Buffer.from(head, 'latin1').toString('base64');
+    assert.equal((await send({ mime, data, opId: opId(id) })).status, 200);
+  }
+  assert.equal((await send({ opId: opId('limit'), data: oversized.subarray(0, -1).toString('base64') })).status, 200);
+});
+
+test('草图贴纸认自己的图案，带到今天保留同一引用，不能伪造外账号图案或把版号写入纸面', async t => {
+  const { get, post, bob, today, expectedOwnerId } = await sketchApi(t);
+  const { art } = (await post('sticker/upload', { ...stickerGif, opId: opId('upload'), expectedOwnerId })).data;
+  const custom = { ...sticker, id: 'mine', art };
+  const builtin = ['bear-pencil', 'stamp-bear', 'bird-1', 'cloud', 'sun-1', 'bear-sitting', 'tulip', 'daisy', 'smile-2', 'bird-2',
+    'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right']
+    .map(art => ({ ...sticker, id: art, art }));
+  const body = (...shapes: object[]) => JSON.stringify({ kind: 'sketch', v: 1, shapes, edges: [], strokes: [] });
+  const create = { opId: opId('sheet'), noteId: noteId('paper'), placement: { color: '#ffffff' },
+    body: body(custom, ...builtin), workDate: '2006-01-01', formatVersion: 1 };
+  assert.equal((await post('create', create, bob)).status, 400);
+  assert.equal((await post('create', { ...create, body: body(...builtin) }, bob)).status, 200);
+  assert.equal((await post('create', create)).status, 200);
+  const save = { opId: opId('save'), noteId: create.noteId, baseRev: 1, formatVersion: 1, body: create.body };
+  assert.equal((await post('save', save, bob)).status, 400);
+  for (const invalid of [body(custom, custom), body({ ...custom, version: 1 }), body({ ...custom, seed: 1.2 }),
+    body({ ...custom, art: 'u-00000000-0000-0000-0000-000000000000' }), body({ ...sticker, id: '../abc' })]) {
+    assert.equal((await post('save', { ...save, body: invalid })).status, 400);
+  }
+  const changed = body({ ...custom, w: 89, weight: 0 }, ...builtin);
+  assert.equal((await post('save', { ...save, body: changed })).data.note.contentRev, 2);
+  const copy = await post('reuse', { opId: opId('reuse'), noteId: noteId('copy'), sourceId: create.noteId, revision: 2, workDate: today });
+  assert.equal(copy.data.note.body, changed);
+  assert.deepEqual(copy.data.attachedAssets, []);
+  assert.deepEqual((await get('day')).data.stickerLibrary, [{ art, name: stickerGif.name }]);
+});
+
+test('贴纸进出草图只换坐标，保留同图案其他实例，放开自己的线，拒绝过期版号和夹带改动', async t => {
+  const { get, post, bob, today, expectedOwnerId } = await sketchApi(t);
+  const { art } = (await post('sticker/upload', { ...stickerGif, opId: opId('upload'), expectedOwnerId })).data;
+  const board = { ...sticker, art }, paper = noteId('move');
+  const common = { expectedOwnerId, workDate: today, id: board.id };
+  const place = { ...common, opId: opId('place'), sticker: board, baseVersion: 0 };
+  assert.equal((await post('sticker/place', place)).data.sticker.version, 1);
+  const other = { ...board, id: 'other', x: 200 };
+  const sheet = { kind: 'sketch', v: 1, title: '熊', edges: [], shapes: [other], strokes: [{ points: [[5, 9], [1, 2]] }] };
+  const create = { noteId: paper, workDate: today, formatVersion: 1, opId: opId('paper'),
+    body: JSON.stringify(sheet), placement: { color: '#ffffff' } };
+  assert.equal((await post('create', create)).status, 200);
+  assert.equal((await post('create', { ...create, noteId: noteId('old'), opId: opId('old'), workDate: '2006-05-04' })).status, 200);
+  assert.equal((await post('create', { ...create, noteId: noteId('color'), opId: opId('color'), placement: {} })).status, 200);
+  const shape = { ...board, x: 70.5, y: 81 };
+  const inside = { ...sheet, shapes: [other, shape] };
+  const enter = { ...common, opId: opId('in'), sticker: board, baseVersion: 1,
+    noteId: paper, baseRev: 1, toBoard: false, body: JSON.stringify(inside) };
+  const move = (patch: object) => post('sticker/move', { ...enter, ...patch });
+  assert.equal((await post('sticker/move', enter, bob)).status, 401);
+  assert.equal((await move({ noteId: noteId('old') })).data.code, 'day');
+  assert.equal((await move({ noteId: noteId('color') })).status, 404);
+  assert.equal((await move({ opId: place.opId })).status, 400);
+  assert.equal((await move({ baseRev: 2 })).status, 409);
+  assert.equal((await move({ baseVersion: 2 })).status, 409);
+  assert.equal((await move({ sticker: shape })).status, 409);
+  for (const invalid of [sheet, { ...inside, title: '改字' }, { ...inside, strokes: [] },
+    { ...inside, shapes: [shape, other] }, { ...inside, shapes: [other, { ...shape, weight: 6 }] },
+    { ...inside, shapes: [other, { ...shape, art: 'cloud' }] }, { ...inside, shapes: [other, { ...shape, version: 1 }] }]) {
+    assert.equal((await move({ body: JSON.stringify(invalid) })).status, 400);
+  }
+  const moved = await move({});
+  assert.equal(moved.status, 200);
+  assert.deepEqual(await move({}), moved);
+  assert.deepEqual([moved.data.note.contentRev, moved.data.note.body, moved.data.sticker], [2, enter.body, null]);
+  assert.deepEqual((await get('day')).data.stickers, []);
+
+  const edge = { fromId: shape.id, toId: other.id, id: 'arrow', label: '一起', bendX: 13 };
+  const linked = JSON.stringify({ ...inside, edges: [edge] });
+  assert.equal((await post('save', { opId: opId('link'), noteId: paper, baseRev: 2, body: linked })).status, 200);
+  const loose = { ...edge, fromId: null, fromPos: { x: 72, y: 85 } };
+  const outside = { ...sheet, edges: [loose] };
+  const returned = { ...board, x: 103, y: 124 };
+  const leave = { opId: opId('leave'), toBoard: true, baseVersion: 0, baseRev: 3, sticker: returned, body: JSON.stringify(outside) };
+  assert.equal((await move({ ...leave, sticker: { ...returned, w: 999 } })).status, 400);
+  for (const invalid of [{ ...outside, edges: [edge] }, { ...outside, edges: [] }, { ...outside, shapes: [] },
+    { ...outside, edges: [{ ...loose, label: '改字' }] }, { ...outside, edges: [{ ...loose, fromPos: { x: true, y: 1 } }] }]) {
+    assert.equal((await move({ ...leave, body: JSON.stringify(invalid) })).status, 400);
+  }
+  const done = await move(leave);
+  assert.equal(done.status, 200);
+  assert.deepEqual(await move(leave), done);
+  assert.deepEqual(done.data.sticker, { ...returned, version: 3 });
+  assert.deepEqual([done.data.note.contentRev, done.data.note.body], [4, leave.body]);
+  assert.equal((await post('sticker/place', { ...place, baseVersion: 1, opId: opId('stale') })).status, 409);
+  assert.deepEqual((await get('day')).data.stickers, [done.data.sticker]);
+  assert.equal((await get('revision?noteId=' + paper + '&rev=3')).data.body, linked);
+});
+
+test('草图图片 HTTP：只认同账号同张纸，带到今天只复制仍在用的原图，保留连线和旧修订', async t => {
+  const { base, alice, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
+  const sourceId = noteId('sketch-origin');
+  const workDate = '2006-05-04';
+  const sheet = { kind: 'sketch', v: 1, title: '参考', edges: [{ fromId: 'text', toId: 'pic' }],
+    strokes: [{ points: [[1, 3], [5, 7]] }] };
+  const content = (...pictures: object[]) =>
+    JSON.stringify({ ...sheet, shapes: [{ kind: 'text', id: 'text', text: '这里' }, ...pictures] });
+  const origin = { noteId: sourceId, opId: opId('paper'), workDate, formatVersion: 1, body: content(), placement: { color: '#ffffff' } };
+  const pic = { kind: 'image', id: 'pic', assetId: 'asset-sketch-a', x: 11, y: 20, w: 145, h: 67, seed: 1 };
+  const removed = { ...pic, id: 'old', assetId: 'asset-sketch-old' };
+  const create = { ...origin, expectedOwnerId };
+  assert.equal((await post('create', create, bob)).status, 401);
+  assert.equal((await post('create', { ...create, body: content(pic) })).data.code, 'image_reference');
+  assert.equal((await post('create', create)).status, 200);
+  assert.equal((await post('create', origin, bob)).status, 200);
+  const upload = (assetId: string, paper: string | null = sourceId) => post('asset/create', {
+    workDate, noteId: paper, assetId, opId: opId(assetId), expectedOwnerId, name: '参考.gif',
+    mime: 'image/gif', data: Buffer.from('GIF89a-' + assetId).toString('base64'),
+  });
+  assert.equal((await upload(pic.assetId)).data.asset.noteId, sourceId);
+  assert.equal((await upload(removed.assetId)).status, 200);
+  assert.equal((await upload('asset-board', null)).status, 200);
+  const otherId = noteId('second-paper');
+  assert.equal((await post('create', { ...create, noteId: otherId, opId: opId('second') })).status, 200);
+  const save = { noteId: sourceId, baseRev: 1, formatVersion: 1, opId: opId('save-images'), body: content(pic, removed) };
+  assert.equal((await post('save', { ...save, expectedOwnerId }, bob)).status, 401);
+  assert.equal((await post('save', save, bob)).data.code, 'image_reference');
+  assert.equal((await post('save', { ...save, noteId: otherId })).data.code, 'image_reference');
+  for (const invalid of [{ assetId: 'asset-board' }, { assetId: 'asset-missing' }, { assetId: '../asset-a' },
+    { w: 0 }, { h: '123' }, { data: 'data:image/gif;base64,R0lGODlh' }, { src: 'file:///not-allowed' }]) {
+    assert.equal((await post('save', { ...save, body: content({ ...pic, ...invalid }) })).data.code, 'image_reference');
+  }
+  assert.equal((await post('save', { ...save, expectedOwnerId })).data.note.contentRev, 2);
+  const repeated = { ...pic, id: 'pic2', x: 230 };
+  const body = content(pic, repeated);
+  assert.equal((await post('save', { ...save, baseRev: 2, opId: opId('repeat'), body })).data.note.contentRev, 3);
+  assert.equal((await get('revision?noteId=' + sourceId + '&rev=2')).data.body, save.body);
+  assert.equal((await get('asset?id=' + removed.assetId)).status, 200);
+  const move = { assetId: pic.assetId, opId: opId('detach'), baseRow: 1 };
+  const placement = (await get('day?date=' + workDate)).data.attachedAssets[0].placement;
+  assert.equal((await post('sketch-move', { ...move, expectedOwnerId, noteId: sourceId, baseRev: 3,
+    toBoard: true, body: content(), placement: { ...placement, frame: 'daisy' } })).data.code, 'day');
+  assert.equal((await post('asset/place', { ...move, placement, association: { noteId: sourceId, toBoard: true } })).status, 404);
+  assert.equal((await post('asset/delete', move)).status, 404);
+  assert.equal((await post('photos/purge', { ...move, expectedOwnerId })).status, 404);
+  assert.equal((await post('placement', { noteId: sourceId, opId: opId('recolor'), baseRow: 3,
+    placement: { color: '#fff0ad' } })).status, 400);
+  assert.equal((await get('month?month=2006-05')).data.days[0].photos, 1);
+  const reuse = { noteId: noteId('copy'), opId: opId('reuse'), sourceId, revision: 3, workDate: today, expectedOwnerId };
+  assert.equal((await post('reuse', reuse, bob)).status, 401);
+  const copied = await post('reuse', reuse);
+  assert.equal(copied.status, 200);
+  const { note, attachedAssets } = copied.data;
+  assert.equal(attachedAssets.length, 1);
+  const [asset] = attachedAssets;
+  assert.deepEqual([asset.noteId, asset.workDate, asset.frame], [reuse.noteId, today, '']);
+  assert.notEqual(asset.assetId, pic.assetId);
+  assert.deepEqual(JSON.parse(note.body), JSON.parse(content(
+    { ...pic, assetId: asset.assetId }, { ...repeated, assetId: asset.assetId })));
+  assert.deepEqual((await post('reuse', reuse)).data.attachedAssets, attachedAssets);
+  const day = (await get('day?date=' + today)).data;
+  assert.deepEqual(day.attachedAssets, attachedAssets);
+  assert.deepEqual(day.assets, []);
+  assert.equal((await get('photos')).data.count, 1);
+  const bytes = await fetch(base + asset.url, { headers: { Cookie: alice } });
+  assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), Buffer.from('GIF89a-' + pic.assetId));
+  assert.equal((await call(base, bob, 'GET', asset.url)).status, 404);
+  assert.equal((await get('revision?noteId=' + sourceId + '&rev=3')).data.body, body);
+});
+
+test('相纸与草图双向移动同一原件，保留批注、样式和标签，只松开对应的连线端点', async t => {
+  const { root, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
+  const paper = noteId('move'), assetId = 'photo-move-origin';
+  const text = { id: 'topic', kind: 'text', text: '灯塔', x: 21, y: 45 };
+  const sheet = { kind: 'sketch', v: 1, title: '旅行', shapes: [text], edges: [], strokes: [{ points: [[5, 6], [9, 10]] }] };
+  const create = { noteId: paper, workDate: today, formatVersion: 1, opId: opId('paper'),
+    body: JSON.stringify(sheet), placement: { color: '#ffffff' } };
+  assert.equal((await post('create', create)).status, 200);
+  const look = { x: 40, y: 65, width: 193, height: 226, rot: -6, size: 113, frame: 'pink-tape', tapeLayout: 'sides',
+    tapeCount: 2, labelDate: '旅途第二天', labelText: '海边\n这条很长的批注需要跟着相纸一起回来。' };
+  const data = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  assert.equal((await post('asset/create', { expectedOwnerId, assetId, opId: opId('photo'), workDate: today,
+    mime: 'image/gif', name: '灯塔.gif', data, placement: look })).status, 200);
+  assert.equal((await post('photos/tag', { expectedOwnerId, assetId, tag: '海边', action: 'add' })).status, 200);
+  const dir = join(root, 'data', 'note-assets', expectedOwnerId), file = join(dir, assetId + '.gif');
+  const original = await stat(file, { bigint: true });
+  const picture = { kind: 'image', id: 'light', assetId, x: 11, y: 33, w: 120, h: 80, seed: 5 };
+  const inside = { ...sheet, shapes: [text, picture] };
+  const enter = { expectedOwnerId, assetId, noteId: paper, opId: opId('in'), baseRow: 1, baseRev: 1,
+    toBoard: false, body: JSON.stringify(inside) };
+  const move = (patch: object) => post('sketch-move', { ...enter, ...patch });
+  assert.equal((await post('sketch-move', enter, bob)).status, 401);
+  assert.equal((await move({ expectedOwnerId: undefined })).status, 401);
+  assert.equal((await move({ baseRow: 2 })).data.code, 'conflict');
+  assert.equal((await move({ baseRev: 2 })).data.code, 'conflict');
+  assert.equal((await move({ placement: look })).status, 400);
+  assert.equal((await move({ opId: create.opId })).status, 400);
+  for (const invalid of [sheet, { ...inside, title: '顺手改题目' }, { ...inside, strokes: [] },
+    { ...inside, shapes: [picture, text] }, { ...inside, shapes: [text, { ...picture, id: text.id }] },
+    { ...inside, shapes: [text, { ...picture, assetId: 'another-photo' }] },
+    { ...inside, shapes: [text, { ...picture, src: 'file:/bad' }] }]) {
+    assert.equal((await move({ body: JSON.stringify(invalid) })).status, 400);
+  }
+  const moved = await move({});
+  assert.equal(moved.status, 200);
+  assert.deepEqual((await move({})).data, moved.data);
+  assert.deepEqual([moved.data.note.contentRev, moved.data.asset.rowVersion, moved.data.asset.noteId], [2, 2, paper]);
+  assert.deepEqual(moved.data.asset.placement, look);
+  assert.equal((await get('photos')).data.count, 0);
+  assert.deepEqual((await get('day')).data.assets, []);
+  assert.equal((await post('photos/purge', { expectedOwnerId, assetId, baseRow: 2 })).status, 404);
+
+  const edges = [
+    { id: 'a', fromId: 'topic', toId: 'light', toPos: { x: 5, y: 6 }, bendX: 2, label: '出发' },
+    { id: 'b', fromId: 'again', toId: 'topic', bendY: 11, color: '#678' },
+    { id: 'c', fromId: 'topic', toId: null, toPos: { x: 91, y: 47 } },
+  ];
+  const linked = { ...inside, shapes: [...inside.shapes, { ...picture, id: 'again', x: 222 }], edges };
+  assert.equal((await post('save', { noteId: paper, opId: opId('connect'), baseRev: 2, formatVersion: 1,
+    body: JSON.stringify(linked) })).status, 200);
+  const loose = [{ ...edges[0], toId: null, toPos: { x: 12.5, y: 50 } },
+    { ...edges[1], fromId: null, fromPos: { x: 10, y: 23 } }, edges[2]];
+  const outside = { ...sheet, edges: loose };
+  const placement = { ...look, x: 88, y: 204, width: 224, frame: 'daisy', size: 100, rot: 0, labelText: '', labelDate: today };
+  const leave = { opId: opId('out'), baseRev: 3, baseRow: 2, toBoard: true, placement, body: JSON.stringify(outside) };
+  assert.equal((await move({ ...leave, placement: undefined })).status, 400);
+  for (const invalid of [{ ...inside, edges: loose }, { ...outside, edges }, { ...outside, edges: [] },
+    { ...outside, edges: [{ ...loose[0], label: '改字' }, loose[1], loose[2]] },
+    { ...outside, edges: [loose[0], { ...loose[1], fromPos: { x: '无效', y: 31 } }, loose[2]] }]) {
+    assert.equal((await move({ ...leave, body: JSON.stringify(invalid) })).status, 400);
+  }
+  const restored = await move(leave);
+  assert.equal(restored.status, 200);
+  assert.deepEqual(await move(leave), restored);
+  assert.deepEqual(restored.data.asset.placement, { ...look, x: 88, y: 204 });
+  assert.deepEqual([restored.data.note.contentRev, restored.data.asset.rowVersion, restored.data.asset.assetId,
+    restored.data.asset.noteId], [4, 3, assetId, null]);
+  assert.equal((await get('revision?noteId=' + paper + '&rev=3')).data.body, JSON.stringify(linked));
+  assert.deepEqual((await get('day')).data.attachedAssets, []);
+  assert.deepEqual((await get('photos')).data.items.map((photo: any) => [photo.assetId, photo.tags]), [[assetId, ['海边']]]);
+  assert.deepEqual(await readdir(dir), [assetId + '.gif']);
+  assert.equal((await stat(file, { bigint: true })).ino, original.ino);
+  assert.deepEqual(await readFile(file), Buffer.from(data, 'base64'));
+  assert.equal((await post('photos/purge', { expectedOwnerId, assetId, baseRow: 3 })).status, 200);
+  assert.equal((await move(leave)).status, 410);
 });
 
 test('照片墙 HTTP：历史、标签筛选、权限、永久删除及旧客户端重放', async () => {

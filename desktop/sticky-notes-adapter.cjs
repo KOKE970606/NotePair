@@ -1,12 +1,31 @@
 // 正式记录 ↔ 小镇窗口里条目的形状。只管内容与摆放的存取，不管窗口、手势和回收。
 // 与正式存储同一套纸色（见 note-kinds.cjs）；独立相纸条目需要一个基础色。
 const { COLORS, NOTE_ID, BODY_MAX, DRINK_COLORS, SKETCH_COLOR } = require('./note-kinds.cjs');
+const { validSticker } = require('./pen-sketch.cjs');
 
-function isSketchBody(body) {
+const imageFields = new Set(['kind', 'id', 'assetId', 'x', 'y', 'w', 'h', 'seed']);
+function isSketchBody(body, belongs = () => false, library = []) {
   try {
     const data = JSON.parse(body);
-    return data?.kind === 'sketch' && data.v === 1 && typeof data.title === 'string' &&
-      Array.isArray(data.shapes) && Array.isArray(data.edges) && Array.isArray(data.strokes);
+    if (data?.kind !== 'sketch' || data.v !== 1 || typeof data.title !== 'string' ||
+        !Array.isArray(data.shapes) || !Array.isArray(data.edges) || !Array.isArray(data.strokes)) return false;
+    const ids = new Set(), stickerIds = new Set();
+    for (const s of data.shapes) {
+      // 互拖按贴纸实例编号交接，同一张纸里不能再有别的形状占用该编号。
+      if (stickerIds.has(s?.id)) return false;
+      if (s?.kind === 'sticker') {
+        if (ids.has(s.id) || !validSticker(s, library)) return false;
+        stickerIds.add(s.id);
+      }
+      ids.add(s?.id);
+      if (s?.kind === 'image' && !(
+        Object.keys(s).every(key => imageFields.has(key)) && typeof s.id === 'string' && s.id.length > 0 && s.id.length <= 80 &&
+        [s.x, s.y, s.w, s.h].every(Number.isFinite) && s.w > 0 && s.h > 0 &&
+        (s.seed === undefined || Number.isFinite(s.seed)) &&
+        typeof s.assetId === 'string' && NOTE_ID.test(s.assetId) && belongs(s.assetId)
+      )) return false;
+    }
+    return true;
   } catch { return false; }
 }
 
@@ -24,6 +43,10 @@ function createStickyNotesAdapter({ notes }) {
   /** assetId -> 已取回的原图 data URL；取不到就不显示，避免假图。 */
   const assetSrc = new Map();
   const assetLoads = new Map();
+  const photoIds = state => new Set((state.assets || [])
+    .filter(asset => asset.noteId == null && asset.workDate === state.viewDate && !asset.deleted)
+    .map(asset => asset.assetId));
+  let livePhotos = photoIds(latest);
   let assetOwnerEpoch = 0;
   let assetSyncToken = 0;
 
@@ -32,20 +55,21 @@ function createStickyNotesAdapter({ notes }) {
       assetOwnerEpoch++;
       assetSrc.clear();
       assetLoads.clear();
+      rejected.clear();
+      lastError = '';
     }
     // 只留当前画板的原图。翻页、撕掉或彻底删除后，迟到的读取也不得重新挂回来。
-    const live = new Set((state.assets || []).map(asset => asset.assetId));
-    for (const id of assetSrc.keys()) if (!live.has(id)) assetSrc.delete(id);
-    for (const id of assetLoads.keys()) if (!live.has(id)) assetLoads.delete(id);
+    livePhotos = photoIds(state);
+    for (const id of assetSrc.keys()) if (!livePhotos.has(id)) assetSrc.delete(id);
+    for (const id of assetLoads.keys()) if (!livePhotos.has(id)) assetLoads.delete(id);
     latest = state;
   }
 
   /** 补齐画板上相纸的图源，复用渲染器正在发起的读取。 */
   async function syncAssetSrc() {
     const token = ++assetSyncToken;
-    const pending = new Set((latest.assets || []).map((asset) => asset.assetId));
     let changed = false;
-    for (const assetId of pending) {
+    for (const assetId of livePhotos) {
       if (assetSrc.has(assetId)) continue;
       const url = await assetUrl(assetId);
       if (token !== assetSyncToken) return;
@@ -76,9 +100,7 @@ function createStickyNotesAdapter({ notes }) {
 
   function itemsOf(state) {
     const notes = state.notes.filter(note => note.workDate === state.viewDate).map(noteItem);
-    // 图片只在画板上，不进便利贴：画板上画归画板（noteId 为空）的相纸。
-    // 旧数据里贴内的图，主机启动时已挪到画板上那张贴的旁边。
-    // 画板独立图片作为 kind=photo 条目，复用原相纸的移动、缩放与查看。
+    // 仅画板独立图片作为相纸。草图插图由所属纸按需读取。
     const photos = (state.assets || [])
       .filter((asset) => asset.noteId == null && asset.workDate === state.viewDate && !asset.deleted)
       .map((asset) => ({
@@ -128,6 +150,8 @@ function createStickyNotesAdapter({ notes }) {
   function snapshot() {
     return {
       items: itemsOf(latest),
+      stickers: latest.stickers || [],
+      stickerLibrary: latest.stickerLibrary || [],
       detached: [],
       error: [...rejected.values()][0]?.error || latest.error || lastError,
       today: latest.today,
@@ -137,6 +161,7 @@ function createStickyNotesAdapter({ notes }) {
       storage: 'notes',
       needsLogin: latest.needsLogin,
       accountName: latest.user?.name || '',
+      templateScope: latest.templateScope || '',
       editable: latest.editable && latest.viewDate === latest.today,
       accountEditable: !!latest.user && !latest.needsLogin,
       // 知识库：已经寄到的星的编号，小镇在这些星上盖邮戳。
@@ -157,8 +182,8 @@ function createStickyNotesAdapter({ notes }) {
         publish();
         return null;
       }
-      if (sketch && seed.body && !isSketchBody(seed.body)) {
-        lastError = '草图纸内容格式不对';
+      if (sketch && seed.body && !isSketchBody(seed.body, undefined, latest.stickerLibrary)) {
+        lastError = '涂鸦板内容格式不对';
         publish();
         return null;
       }
@@ -166,7 +191,7 @@ function createStickyNotesAdapter({ notes }) {
       formatVersion = sketch ? 1 : 2;
     }
     if (sketch && !body) {
-      body = JSON.stringify({ kind: 'sketch', v: 1, title: '草图纸', shapes: [], edges: [], strokes: [] });
+      body = JSON.stringify({ kind: 'sketch', v: 1, title: '涂鸦板', shapes: [], edges: [], strokes: [] });
       formatVersion = 1;
     }
     const note = await notes.add({
@@ -209,8 +234,7 @@ function createStickyNotesAdapter({ notes }) {
   function patch(id, patch = {}, fromFloat = false) {
     if (!NOTE_ID.test(String(id))) return { ok: false, error: '便利贴标识无效' };
     // 独立相纸与贴共用 patch 入口：按条目类型分流，避免把图片写进正文。
-    const isPhoto = (latest.assets || []).some((asset) => asset.assetId === id);
-    if (isPhoto) return placePhoto(id, patch);
+    if (livePhotos.has(id)) return placePhoto(id, patch);
     if (fromFloat ? !latest.user || latest.needsLogin : !latest.editable || latest.viewDate !== latest.today) {
       lastError = '历史只读，回到今天再改';
       publish();
@@ -223,15 +247,16 @@ function createStickyNotesAdapter({ notes }) {
     // v2 结构正文：正文、格式原样交给正式存储，不再截断或转义。
     if (Object.hasOwn(patch, 'body')) {
       const body = String(patch.body ?? '');
-      if (body.length > BODY_MAX) {
-        const error = `正文超过 ${BODY_MAX} 字，请缩短后再保存`;
+      const sketch = current.placement?.color === SKETCH_COLOR;
+      if (body.length > BODY_MAX || (sketch && !isSketchBody(body, assetId => notes.hasSketchImage(id, assetId), latest.stickerLibrary))) {
+        const error = body.length > BODY_MAX ? `正文超过 ${BODY_MAX} 字，请缩短后再保存` : '涂鸦板内容或图片归属不对';
         rejected.set(id, { error });
         publish();
         return { ok: false, error };
       }
       const corrected = rejected.delete(id);
-      // 喝水一排与草图纸均按 v1 存；普通便利贴走 v2 结构正文。
-      const format = DRINK_COLORS.includes(current.placement?.color) || current.placement?.color === SKETCH_COLOR ? 1 : 2;
+      // 喝水一排与涂鸦板均按 v1 存；普通便利贴走 v2 结构正文。
+      const format = DRINK_COLORS.includes(current.placement?.color) || sketch ? 1 : 2;
       if (body !== current.body || current.formatVersion !== format) notes.edit(id, body, format);
       else if (corrected) publish();
     }
@@ -245,13 +270,36 @@ function createStickyNotesAdapter({ notes }) {
 
   /** 图片先落本机；返回回执后界面即可显示本机原图，上传在后台继续。 */
   async function uploadImage(input) {
+    const epoch = assetOwnerEpoch;
     const result = await notes.uploadImage(input);
+    if (epoch !== assetOwnerEpoch) return { ok: false, error: '登录账号已变化' };
     if (!result.ok) lastError = result.error;
     else { lastError = ''; publish(); }
     return result;
   }
 
+  async function moveSketchImage(input) {
+    if (rejected.size) return { ok: false, error: '还有未保存的内容，请先保存再移动图片' };
+    if (!input || typeof input.body !== 'string' || input.body.length > BODY_MAX ||
+        !isSketchBody(input.body, id => id === input.assetId ? input.toBoard === false : notes.hasSketchImage(input.noteId, id), latest.stickerLibrary)) {
+      return { ok: false, error: '涂鸦板内容或图片归属不对' };
+    }
+    return notes.moveSketchImage(input);
+  }
+
+  async function sticker(input) {
+    if (input?.action === 'move') {
+      if (rejected.size) return { ok: false, error: '还有未保存的内容，请先保存再移动贴纸' };
+      if (typeof input.body !== 'string' || input.body.length > BODY_MAX ||
+          !isSketchBody(input.body, id => notes.hasSketchImage(input.noteId, id), latest.stickerLibrary)) {
+        return { ok: false, error: '涂鸦板内容或图片归属不对' };
+      }
+    }
+    return notes.sticker(input);
+  }
+
   async function assetUrl(assetId) {
+    if (!livePhotos.has(assetId)) return '';
     if (assetSrc.has(assetId)) return assetSrc.get(assetId);
     if (assetLoads.has(assetId)) return assetLoads.get(assetId);
     const epoch = assetOwnerEpoch;
@@ -269,14 +317,14 @@ function createStickyNotesAdapter({ notes }) {
   /** 独立相纸移动/缩放：走正式 resource 摆放接口，与贴同一账号隔离。 */
   function placePhoto(id, patch = {}) {
     if (!latest.editable || latest.viewDate !== latest.today) return { ok: false, error: '历史只读' };
-    if (!assetSrc.has(id) && !(latest.assets || []).some((a) => a.assetId === id)) return { ok: false };
+    if (!livePhotos.has(id)) return { ok: false };
     void notes.saveAssetPatch(id, patch);
     return { ok: true };
   }
 
   function remove(id) {
     if (!NOTE_ID.test(String(id))) return;
-    if (latest.assets?.some(asset => asset.assetId === id && asset.noteId == null)) {
+    if (livePhotos.has(id)) {
       void notes.saveAssetPatch(id, { deleted: true });
       return;
     }
@@ -306,14 +354,16 @@ function createStickyNotesAdapter({ notes }) {
     patch,
     placePhoto,
     uploadImage,
+    moveSketchImage,
+    sticker,
     assetUrl,
+    sketchImageUrl: (noteId, assetId) => notes.sketchImageUrl(noteId, assetId),
     photoOwner: () => notes.photoOwner(),
     photoWall: (action, data) => notes.photoWall(action, data),
     photoImage: (assetId, full = false) => notes.photoImage(assetId, full),
     remove,
     holdDay: (key, active) => notes.holdDay?.(key, active),
     readReview: (date, run) => notes.readReview(date, run),
-    sketchAssist: input => notes.sketchAssist(input),
     letters: () => notes.letters?.() ?? null,
     dayMeta: (date, patch) => notes.dayMeta(date, patch),
     monthSummary: month => notes.monthSummary(month),

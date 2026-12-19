@@ -22,11 +22,19 @@ board.addEventListener('drop', event => {
   const point = { x: Math.max(0, event.clientX - rect.x), y: Math.max(8, event.clientY - rect.y) };
   stageImages('board', () => addIndependentPhoto(files, point));
 });
+document.addEventListener('copy', event => {
+  if (event.defaultPrevented || isHistory() || event.target.closest('.editor, input, textarea, dialog, [contenteditable=true]')) return;
+  sketchEditors.get(floatId || selected)?.copyPart(event);
+});
 document.addEventListener('paste', event => {
-  if (!town || !state?.editable || event.target.closest('.editor, input, textarea, dialog')) return;
+  if (isHistory() || event.target.closest('.editor, input, textarea, dialog')) return;
+  if (event.defaultPrevented || sketchEditors.get(floatId || selected)?.pastePart(event)) return;
   const files = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
   if (!files.length) return;
   event.preventDefault();
+  const paper = sketchEditors.get(floatId || selected);
+  if (paper) { paper.putImages(files); return; }
+  if (!town || !state?.editable || floatId) return;
   stageImages('board', () => addIndependentPhoto(files, { x: viewport.scrollLeft + 40, y: viewport.scrollTop + 40 }));
 });
 document.addEventListener('keydown', event => {
@@ -39,6 +47,10 @@ document.addEventListener('keydown', event => {
   }
   if (event.key === 'Escape') { endGesture(); select(null); document.activeElement?.blur(); }
   // 整贴删除仅在框内按钮发生；Delete/Backspace 始终留给正文编辑。
+});
+api.onSketchPhoto?.(({ id, assetId, token, url, x, y, owner, workDate }) => {
+  if (floatId !== id || owner !== state?.accountName || workDate !== state.today) return;
+  sketchEditors.get(id)?.acceptPhoto({ assetId, token, url }, { x, y });
 });
 api.onState(render);
 api.onFocus(id => focusEditor(id));
@@ -109,7 +121,7 @@ if (floatId && api.passThrough) {
     near(!outside);
     // 按着鼠标（正在拖动、选字）时不切换穿透，免得拖到一半失手。
     if (event.buttons) return;
-    const overTools = !!event.target.closest?.('.tools, .line-menu, dialog, .tear-pile, .sketch-text-card, .sketch-ctx-pop, .sketch-rclick-slip');
+    const overTools = !!event.target.closest?.('.tools, .line-menu, dialog, .tear-pile, .sketch-text-card, .sketch-ctx-pop, .sketch-rclick-slip, #stickerPicker');
     const next = outside && !overTools;
     if (next !== through) { through = next; api.passThrough(next); }
   };

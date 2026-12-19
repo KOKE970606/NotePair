@@ -44,6 +44,7 @@ async function setFolded(value) {
   const note = document.querySelector('.note');
   if (!floatId || !note || folded === value) return;
   closeMenus();
+  townStickers.close();
   api.feel?.().then(next => { if (next?.fold) foldFeel = next.fold; }, () => {});
   const ms = reducedMotion ? 0 : foldFeel.ms;
   const sketch = note.classList.contains('is-sketch');
@@ -84,7 +85,7 @@ if (floatId) {
   document.addEventListener('scroll', event => {
     const target = event.target === document ? document.scrollingElement : event.target;
     // 小浮窗里接笔预览可能高过窗口，允许滚到确认按钮。
-    if (target?.closest?.('#sketchAssist')) return;
+    if (target?.closest?.('#sketchAssist, #stickerPicker, .sketch-stage')) return;
     // 折着的时候只露第一行：内容不跟着光标滚下去。
     if (folded && target?.classList?.contains('note-scroll')) target.scrollTop = 0;
     // 桌面贴的外框不滚：长贴里换行、聚焦时浏览器会连外层一起滚，纸的上沿（拖动条和按钮）就被推出窗口。

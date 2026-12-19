@@ -267,22 +267,47 @@ async function carryToToday(texts, date, block) {
   if (dialog.open) dialog.close();
   await addNote(undefined, body);
 }
+// 涂鸦板缩略图由当前账号当天的本地原件绘制，模型只提供整理结果，不决定跳转目标。
+function reviewDoodles(review, write, date) {
+  if (!Array.isArray(review.sketchIds)) return;
+  const sources = new Set(review.sketchIds);
+  const originals = state.items.filter(item => sources.has(item.id) && isSketch(item));
+  if (!originals.length) return;
+  const pile = write('div', '');
+  pile.className = 'review-doodles';
+  for (const item of originals) {
+    const jump = write('button', '', pile);
+    jump.type = 'button';
+    jump.className = 'review-doodle';
+    const sheet = parseSketchBody(item.body);
+    const caption = sheet.title + '  ·  看涂鸦板 ↗';
+    jump.setAttribute('aria-label', caption);
+    // 只生成看得清的几张预览，其余保留直达原板的标题。
+    if (pile.childElementCount <= 4) {
+      try {
+        const svg = mountSketchEditor(document.createElement('div'), { ...item, id: 'review-' + item.id }, true);
+        svg.querySelectorAll('.doodle-add').forEach(el => el.remove());
+        svg.setAttribute('aria-hidden', 'true');
+        jump.append(svg);
+        const box = svg.querySelector('.sketch-viewport').getBBox();
+        if (box.width && box.height) svg.setAttribute('viewBox', [box.x - 6, box.y - 6, box.width + 12, box.height + 12].join(' '));
+      } catch { jump.replaceChildren(); }
+    }
+    write('span', caption, jump);
+    jump.onclick = () => {
+      if (state?.viewDate !== date) return;
+      document.getElementById('dailyReview').close();
+      if (state.detached.includes(item.id)) api.reveal(item.id);
+      else {
+        select(item.id);
+        nodes.get(item.id)?.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }
+    };
+  }
+}
 function renderMinutes({ review, structure, write, date }) {
   const { topics } = structure;
   const open = topics.flatMap(topic => topic.items.filter(item => item.kind === 'todo').map(item => ({ ...item, topic: topic.title })));
-  if (open.length) {
-    const block = write('section', '');
-    block.className = 'review-open';
-    write('h3', '还挂着的', block);
-    const list = write('ul', '', block);
-    for (const item of open) {
-      const row = write('li', item.text, list);
-      row.className = 'is-todo';
-      if (item.topic) write('small', item.topic, row);
-    }
-    carryMenu(block, open.map(item => item.text), date);
-    markCarried(block, `review:${date}`);
-  }
   const sheet = write('div', '');
   sheet.className = 'review-minutes';
   const titles = new Set();
@@ -305,6 +330,19 @@ function renderMinutes({ review, structure, write, date }) {
       }
     }
     if (topic.table) reviewTable(write, section, topic.table);
+  }
+  if (open.length) {
+    const block = write('section', '');
+    block.className = 'review-open';
+    write('h3', '还挂着的', block);
+    const list = write('ul', '', block);
+    for (const item of open) {
+      const row = write('li', item.text, list);
+      row.className = 'is-todo';
+      if (item.topic) write('small', item.topic, row);
+    }
+    carryMenu(block, open.map(item => item.text), date);
+    markCarried(block, `review:${date}`);
   }
   // 主题词里没当标题用过的，才在最后排一排小胶带。
   const rest = (structure.tags ?? []).filter(label => label && !titles.has(label));
@@ -405,7 +443,11 @@ async function openDailyReview(run = false) {
   const stamp = review.capturedAt ? new Intl.DateTimeFormat('zh-CN', {
     timeZone: state.timezone || 'Asia/Singapore', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(review.capturedAt)) : '';
-  write('p', stamp ? `${date} · 截至 ${stamp}` : date).className = 'review-date';
+  const weekday = '日一二三四五六'[new Date(date + 'T00:00:00Z').getUTCDay()];
+  write('p', date + '  ·  星期' + weekday + (stamp ? '  ·  截至 ' + stamp : '')).className = 'review-date';
+  if (summary && structure.topics?.length) write('p', summary).className = 'review-summary';
+  reviewDoodles(review, write, date);
+  content.scrollTop = 0;
   // 纪要式整理（按主题分点）走新的排法；以前存下的整理仍按原来的样子显示。
   if (structure.topics?.length) renderMinutes({ review, structure, write, date });
   else {
@@ -549,6 +591,7 @@ function tearAway(id) {
   const node = nodes.get(id);
   const item = state?.items.find(row => row.id === id);
   if (!node || !item || torn.has(id) || !state?.editable) return;
+  if (pendingImages.has(id)) { announce('图片正在保存，请稍等'); return; }
   sketchEditors.get(id)?.flush?.();
   api.feel?.().then(next => { if (next?.tear) tearFeel = next.tear; }, () => {});
   if (selected === id) select(null);
@@ -647,7 +690,7 @@ function select(id) {
   for (const [key, node] of nodes) node.classList.toggle('is-selected', key === id);
 }
 function focusEditor(id) {
-  if (nodes.get(id)?.classList.contains('is-sketch')) { select(id); return; }
+  if (nodes.get(id)?.matches('.is-sketch, .photo')) { select(id); return; }
   pendingFocus = id;
   const editor = nodes.get(id)?.querySelector('.editor');
   if (!editor || editor.contentEditable !== 'true') return;
@@ -797,6 +840,32 @@ function starEntry(item, entries) {
   }]);
 }
 /** 「⋯」里能做的事：只在点开后出现，输入时什么都不冒出来。桌面贴里没有撕掉。 */
+async function applyDoodleTemplate(item, spec) {
+  const editor = sketchEditors.get(item.id);
+  if (!editor?.flush() || editor.assistBody() !== item.body) {
+    announce('涂鸦板刚刚改过，请重新打开模板册');
+    return false;
+  }
+  const result = await api.doodleTemplate({
+    id: item.id, original: item.body, spec, today: state.today, date: state.viewDate, owner: state.accountName,
+    width: floatId ? 840 : Math.max(460, Math.min(960, boardWidth() - 52)),
+  }).catch(() => null);
+  if (!result?.ok) { announce(result?.error || '暂时铺不开，请稍后再试'); return false; }
+  if (result.inPlace) {
+    if (sketchEditors.get(item.id) !== editor || !editor.takeFrame(item.body, result.body)) {
+      announce('原板有变化，请重新打开模板册');
+      return false;
+    }
+  } else if (floatId || isHistory()) announce('新涂鸦板已放到今天的小镇');
+  else {
+    const next = await api.get();
+    if (next) render(next);
+    select(result.id);
+    nodes.get(result.id)?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }
+  return true;
+}
+
 function menuEntries(item) {
   const entries = [];
   // 喝水一排：小镇里今天的那排只能撕掉；桌面上、过去的日子里什么都没有。
@@ -806,7 +875,8 @@ function menuEntries(item) {
   }
   if (isSketch(item)) {
     if (state?.accountEditable) {
-      entries.push(['bear-pencil', '小熊接笔', () => sketchAssist.open(item.id)]);
+      entries.push(['bear-pencil', '小熊模板册', () => sketchAssist.open(item.id)]);
+      entries.push(['star', '收藏为模板', () => sketchAssist.favorite(item.id)]);
     }
     if (!floatId && !isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
     else if (!floatId && isHistory() && state?.accountEditable) entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
@@ -869,7 +939,7 @@ function toolsFor(item) {
   const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
   const fill = () => {
     menu.replaceChildren();
-    // 胶带只能换胶带色，便利贴只能换纸色；草图纸与过去的一天不放纸色盘。
+    // 胶带只能换胶带色，便利贴只能换纸色；涂鸦板与过去的一天不放纸色盘。
     if (item.kind === 'note' && !isHistory() && !isDrink(item) && !isSketch(item)) {
       const row = document.createElement('div'); row.className = 'swatches';
       const tape = isTape(item);
@@ -891,15 +961,7 @@ function toolsFor(item) {
   };
   fill();
   const node = () => tools.closest('.note');
-  const onlyEntry = menu.childElementCount === 1 ? menu.firstElementChild : null;
-  if (onlyEntry && onlyEntry.classList.contains('menu-item')) {
-    // 全局规则：「⋯」下面只剩 1 项就直接亮出来，不再收进更多菜单。
-    menu.replaceChildren();
-    onlyEntry.className = `ink-button direct-tool ${onlyEntry.classList.contains('tear') ? 'tear' : ''}`.trim();
-    onlyEntry.removeAttribute('role');
-    onlyEntry.querySelector('span')?.remove();
-    tools.append(onlyEntry);
-  } else if (menu.childElementCount) {
+  if (menu.childElementCount) {
     const more = iconButton('more', '更多', () => {
       fill();
       const open = !node()?.classList.contains('menu-open');
@@ -1013,12 +1075,13 @@ document.addEventListener('keydown', (event) => {
   else entry.instance.redo();
 }, true);
 
-function stageImages(id, job) {
+function stageImages(id, job, finished) {
   pendingImages.set(id, (pendingImages.get(id) || 0) + 1);
   void job().catch(() => announce('图片未能保存，请重试')).finally(() => {
     const remaining = pendingImages.get(id) - 1;
     if (remaining) pendingImages.set(id, remaining);
     else pendingImages.delete(id);
+    finished?.();
   });
 }
 function readFileBase64(file) {
@@ -1116,7 +1179,7 @@ function createNode(item) {
     face.addEventListener('click', event => onDrinkClick(item.id, event));
   } else if (isSketch(item)) {
     node.classList.add('is-sketch');
-    grip.setAttribute('aria-label', '移动草图纸');
+    grip.setAttribute('aria-label', '移动涂鸦板');
     mountSketchEditor(node, item);
   } else if (item.kind === 'note') {
     // 正式贴：正文按旧 write.js 的行结构渲染。贴里不放图。
@@ -1370,11 +1433,30 @@ document.addEventListener('pointermove', event => {
     if (town && !scrollFrame) scrollFrame = requestAnimationFrame(scrollWhileDragging);
   }
 });
+// 拖着相纸时跳过相纸自身，只看落点最上面一张纸，不能穿过便利贴放到背后。
+function photoTarget(id, x, y) {
+  for (const el of document.elementsFromPoint(x, y)) {
+    const paper = el.closest('.note');
+    if (!paper || paper.dataset.id === id) continue;
+    const editor = sketchEditors.get(paper.dataset.id);
+    return editor?.canPutImages() ? paper : null;
+  }
+  return null;
+}
+
 function updateDraggedItem() {
   const current = gesture;
   const node = current && nodes.get(current.id);
   if (!node || state.detached.includes(current.id)) return;
   const { dx, dy } = current.point;
+  if (current.original.kind === 'photo') {
+    const target = photoTarget(current.id, current.point.x, current.point.y);
+    if (target !== current.targetPaper) {
+      current.targetPaper?.classList.remove('is-catching-image');
+      current.targetPaper = target;
+      target?.classList.add('is-catching-image');
+    }
+  }
   // 相片和胶带只属于画板：左右都不许出界，免得被窗口边缘遮住。便利贴还要能拖出窗口放到桌面，不限右边。
   const boardOnly = current.original.kind === 'photo' || isTape(current.original);
   const maxLeft = boardOnly ? Math.max(0, board.clientWidth - node.offsetWidth) : Infinity;
@@ -1409,6 +1491,7 @@ function endGesture(event) {
   if (!gesture) return;
   if (event?.pointerId != null && event.pointerId !== gesture.pointerId) return;
   const current = gesture; gesture = null;
+  current.targetPaper?.classList.remove('is-catching-image');
   cancelAnimationFrame(scrollFrame); scrollFrame = 0;
   if (event?.type === 'pointerup' && current.kind === 'rotate' && !current.started) {
     api.patch({ id: current.id, rot: wrapRotation(current.original.placement.rot + 15) });
@@ -1422,8 +1505,23 @@ function endGesture(event) {
       api.patch(patch);
     }
     else {
-      // 相纸只在画板上：拖到贴上也只是叠在上面，不进贴。
-      if (!floatId && !state.detached.includes(current.id) && event?.type !== 'pointercancel') {
+      const photo = current.original.kind === 'photo';
+      const dropped = event?.type === 'pointerup';
+      const target = photo && dropped && photoTarget(current.id, event.clientX, event.clientY);
+      const outside = photo && dropped && (event.clientX < 0 || event.clientX >= innerWidth || event.clientY < 0 || event.clientY >= innerHeight);
+      if (photo && (target || outside || !dropped)) {
+        node.style.left = current.original.x + 'px';
+        node.style.top = current.original.y + 'px';
+        if (target) {
+          const editor = sketchEditors.get(target.dataset.id);
+          editor.acceptPhoto({ assetId: current.id }, editor.clientToWorld(event.clientX, event.clientY));
+        } else if (outside) {
+          stageImages(current.id, async () => {
+            const result = await api.offerPhoto({ assetId: current.id, owner: state.accountName, workDate: current.original.day });
+            if (!result?.ok) announce('请把图片放到展开的涂鸦板上');
+          });
+        }
+      } else if (!floatId && !state.detached.includes(current.id) && event?.type !== 'pointercancel') {
         // 在小镇里松手：右沿收回画板里，和左边停在 0 一样；拖出窗口的贴已经变成桌面贴，不走这里。
         const x = Math.max(0, Math.min(parseFloat(node.style.left), boardWidth() - node.offsetWidth));
         node.style.left = `${x}px`;
@@ -1475,7 +1573,7 @@ function doodleImg(name, cls) {
 function syncBlankDay(next, visible) {
   if (!blankDay) return;
   const empty = !!town && !floatId && !isHistory() && !next.needsLogin
-    && visible.every(item => isDrink(item) && !String(item.body ?? '').trim());
+    && !next.stickers?.length && visible.every(item => isDrink(item) && !String(item.body ?? '').trim());
   blankDay.hidden = !empty;
   if (!empty || blankShown === next.viewDate) return;
   blankShown = next.viewDate;
@@ -1513,6 +1611,7 @@ function render(next) {
     if (next.viewDate === next.today) carriedCount = 0;
   }
   paintSent(next.kbSent);
+  if (typeof townStickers !== 'undefined') townStickers.sync(next);
   for (const id of ['shelfKb', 'shelfPhotos']) {
     const icon = document.getElementById(id);
     if (icon) icon.hidden = !next.accountEditable;
@@ -1574,7 +1673,8 @@ function render(next) {
   if (!floatId) {
     // 画板不往右撑：东西都收在画板宽里（fitOnBoard），右边留白才空得出来。
     const width = boardWidth();
-    const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0, ...visible.map(item => {
+    const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0,
+      ...(next.stickers || []).map(s => s.y + s.h + 55), ...visible.map(item => {
       const h = item.kind === 'photo' ? nodes.get(item.id).offsetHeight : item.height;
       return item.y + h + 55;
     }));

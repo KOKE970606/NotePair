@@ -94,6 +94,33 @@ static class StageInputTest
             ShowWindow(input, 0);
             Pump(IntPtr.Zero);
             if (IsWindowVisible(input)) throw new Exception("已解绑仍恢复");
+            // 小助手线程卡在其他工作时，显隐通知与窗口计时器都不再分发。替身窗本身继续响应。
+            using (var ready = new ManualResetEvent(false))
+            using (var release = new ManualResetEvent(false))
+            {
+                var watcher = new Thread(delegate()
+                {
+                    using (new TrayHelper.StageInputWatch(stage))
+                    {
+                        ready.Set();
+                        release.WaitOne(10000);
+                    }
+                });
+                watcher.Start();
+                try
+                {
+                    if (!ready.WaitOne(2000)) throw new Exception("监听没有启动");
+                    Pump(input);
+                    // 模拟下载完成后桌面再排一次图标，第一次恢复附近和已稳定后分别再隐藏一次。
+                    ShowWindow(input, 0);
+                    Pump(input);
+                    Pump(IntPtr.Zero, 1150);
+                    SetWindowLong(input, -16, GetWindowLong(input, -16) & ~0x10000000);
+                    if (IsWindowVisible(input)) throw new Exception("未模拟出再次隐藏");
+                    Pump(input);
+                }
+                finally { release.Set(); watcher.Join(); }
+            }
             DestroyWindow(stage);
             DestroyWindow(other);
 

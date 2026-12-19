@@ -48,8 +48,9 @@ contextBridge.exposeInMainWorld('doubearTown', {
   keysStatus: () => ipcRenderer.invoke('town:keys-status'),
   dayMeta: (date, patch) => ipcRenderer.invoke('town:day-meta', date, patch),
   review: (date, run = false) => ipcRenderer.invoke('town:review', date, run),
-  sketchAssist: data => ipcRenderer.invoke('town:sketch-assist', data),
-  sketchPlace: data => ipcRenderer.invoke('town:sketch-place', data),
+  doodleCopy: data => ipcRenderer.send('town:doodle-copy', data),
+  doodlePaste: data => ipcRenderer.invoke('town:doodle-paste', data),
+  doodleTemplate: data => ipcRenderer.invoke('town:doodle-template', data),
   // 来信：读一摞（含本机读过的记号）；打开过一封就记成读过。
   letters: () => ipcRenderer.invoke('town:letters'),
   letterRead: key => ipcRenderer.invoke('town:letter-read', key),
@@ -59,7 +60,13 @@ contextBridge.exposeInMainWorld('doubearTown', {
   feel: () => ipcRenderer.invoke('town:feel'),
   // 图片经主进程上传，成功后拿回正式引用与原图数据；页面不接触主机地址。
   uploadImage: data => ipcRenderer.invoke('town:upload-image', data),
-  readImage: id => ipcRenderer.invoke('town:read-image', id),
+  readImage: (assetId, noteId) => ipcRenderer.invoke('town:read-image', assetId, noteId),
+  sticker: data => ipcRenderer.invoke('town:sticker', data),
+  onSketchSticker: fn => ipcRenderer.on('town:sketch-sticker', (_event, data) => fn(data)),
+  sketchImageIn: data => ipcRenderer.invoke('town:sketch-image-in', data),
+  sketchImageOut: data => ipcRenderer.invoke('town:sketch-image-out', data),
+  offerPhoto: data => ipcRenderer.invoke('town:offer-photo', data),
+  onSketchPhoto: fn => ipcRenderer.on('town:sketch-photo', (_event, data) => fn(data)),
   // 原图框里的「洗一张出来」：主进程弹另存为、写文件。
   saveImage: id => ipcRenderer.invoke('town:save-image', id),
   onState: fn => ipcRenderer.on('town:state', (_event, data) => fn(data)),

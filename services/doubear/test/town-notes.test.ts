@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { COFFEE_COLOR, decodeNoteAsset, drinkLine, MILK_COLOR, NoteStore, parseNoteBody, TEA_COLOR, validNoteImage, WATER_COLOR } from '../src/notes.ts';
+import { NoteReview } from '../src/note-review.ts';
+import { COFFEE_COLOR, decodeNoteAsset, drinkLine, MILK_COLOR, NoteStore, parseNoteBody, SKETCH_COLOR, TEA_COLOR, validNoteImage, WATER_COLOR } from '../src/notes.ts';
 import { DouBearStore } from '../src/store.ts';
 
 const SERVICE = resolve(import.meta.dirname, '..');
@@ -95,7 +96,115 @@ test('v2：完整保存两张图片和后续文字，修订原件不截断，超
   }
 });
 
-test('图片只在画板上：启动时把没撕掉的贴里的图挪到画板上那张贴的右边，正文去掉图、记一次修订；撕掉的贴不动', async () => {
+test('草图纸重开后不拆图、不送每日整理，带到今天中途跨日不留半份副本', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-sketch-reopen-'));
+  const db = new DouBearStore(root);
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  const notes = new NoteStore(db.db, db.noteAssetsDir);
+  const user = 'u-sketch', noteId = 'paper-sketch', assetId = 'picture-sketch', workDate = '2026-11-10';
+  const sheet = { kind: 'sketch', v: 1, title: '流程', shapes: [], edges: [], strokes: [] };
+  const oldBody = JSON.stringify(sheet, null, 2);
+  notes.create(user, { noteId, workDate, opId: 'op-sketch', formatVersion: 1, body: oldBody, placement: { color: SKETCH_COLOR } });
+  const copy = { sourceId: noteId, noteId: 'copy-blank', opId: 'op-copy-blank', revision: 1,
+    workDate: '2026-11-11', today: () => '2026-11-11' };
+  const blank = await notes.reuse(user, copy);
+  assert.ok('note' in blank);
+  assert.equal(blank.note.body, oldBody);
+  await notes.createAsset(user, {
+    noteId, assetId, workDate, opId: 'op-picture', name: '图.png', mime: 'image/png', ext: 'png', data: PNG,
+    image: { ...image(assetId), frame: '', labelText: '不进入每日整理' },
+  });
+  const body = JSON.stringify({ ...sheet, shapes: [{ kind: 'image', id: 'picture', assetId, x: 0, y: 0, w: 100, h: 60 }] });
+  const saved = notes.saveBody(user, { noteId, body, opId: 'op-save-picture', formatVersion: 1, baseRev: 1 });
+  assert.ok('ok' in saved);
+  const reopened = new NoteStore(db.db, db.noteAssetsDir);
+  assert.equal(reopened.get(user, noteId)?.body, body);
+  assert.equal(reopened.getAsset(user, assetId)?.note_id, noteId);
+  assert.deepEqual(reopened.listAssetsByDate(user, workDate), []);
+  const review = new NoteReview(db.db, reopened, async () => assert.fail('不调用模型'), () => true);
+  assert.equal(await review.rerun(user, workDate), 'empty');
+  const late = { ...copy, noteId: 'copy-too-late', opId: 'op-copy-late', revision: 2, today: () => '2026-11-12' };
+  assert.deepEqual(await reopened.reuse(user, late), { error: 'day' });
+  assert.deepEqual(await readdir(join(db.noteAssetsDir, user)), [assetId + '.png']);
+  assert.equal(reopened.get(user, late.noteId), null);
+  assert.equal(reopened.getOp(user, late.opId), null);
+  assert.deepEqual(reopened.listAssetsByDate(user, copy.workDate, true), []);
+});
+
+test('贴纸移动失败时画板、草图与修订一起回滚，重开数据库仍能读取原图且不送每日整理', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-sticker-rollback-'));
+  let db = new DouBearStore(root);
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  const notes = new NoteStore(db.db, db.noteAssetsDir);
+  const user = 'u-original', noteId = 'paper-stickers', workDate = '2026-11-10';
+  const sheet = { kind: 'sketch', v: 1, title: '贴纸', shapes: [], edges: [], strokes: [] };
+  notes.create(user, { noteId, workDate, opId: 'op-paper-create', formatVersion: 1,
+    body: JSON.stringify(sheet), placement: { color: SKETCH_COLOR } });
+  const file = { mime: 'image/png', data: PNG };
+  const { art } = notes.uploadSticker(user, 'op-upload', '小花.png', file)!;
+  const sticker = { kind: 'sticker', id: 'flower', art, x: 23, y: 45, w: 51, h: 52, rim: '#ffffff', weight: 0, seed: 3 } as const;
+  const place = { workDate, id: sticker.id, sticker, opId: 'op-place', baseVersion: 0 };
+  notes.changeSticker(user, workDate, place);
+  db.close();
+  db = new DouBearStore(root);
+  const reopened = new NoteStore(db.db, db.noteAssetsDir);
+  assert.deepEqual(reopened.stickers.read(user, art), file);
+  assert.deepEqual(await readdir(db.noteAssetsDir), []);
+  const input = { ...place, opId: 'op-move-sticker', baseVersion: 1, move: { noteId, baseRev: 1, toBoard: false,
+    body: JSON.stringify({ ...sheet, shapes: [{ ...sticker, x: 88, y: 21 }] }) } };
+  db.db.exec(`CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON note_ops
+    WHEN NEW.op_id = 'op-move-sticker' BEGIN SELECT RAISE(ABORT, '模拟回执失败'); END`);
+  assert.throws(() => reopened.changeSticker(user, workDate, input), /模拟回执失败/);
+  assert.equal(reopened.getOp(user, input.opId), null);
+  assert.equal(reopened.get(user, noteId)?.body, JSON.stringify(sheet));
+  assert.equal(reopened.revision(user, noteId, 2), null);
+  assert.deepEqual(reopened.stickers.get(user, workDate, sticker.id), { ...sticker, version: 1 });
+  db.db.exec('DROP TRIGGER fail_receipt');
+  const result = reopened.changeSticker(user, workDate, input);
+  assert.ok('ok' in result);
+  assert.equal(reopened.stickers.get(user, workDate, sticker.id), null);
+  assert.equal(reopened.get(user, noteId)?.body, input.move.body);
+  assert.deepEqual(reopened.changeSticker(user, '2026-11-11', input), result);
+  const review = new NoteReview(db.db, reopened, async () => assert.fail('不调用模型'), () => true);
+  assert.equal(await review.rerun(user, workDate), 'empty');
+});
+
+test('草图原生图片首次拖出套上拍立得，若回执未写入则原图、纸和修订同时留在原处', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-move-rollback-'));
+  const db = new DouBearStore(root);
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  const notes = new NoteStore(db.db, db.noteAssetsDir);
+  const user = 'u-paper', noteId = 'paper-original', assetId = 'asset-original', workDate = '2026-11-10';
+  const sheet = { kind: 'sketch', v: 1, title: '图解', shapes: [], edges: [], strokes: [] };
+  const empty = JSON.stringify(sheet);
+  notes.create(user, { noteId, workDate, opId: 'op-make-sketch', formatVersion: 1, body: empty, placement: { color: SKETCH_COLOR } });
+  await notes.createAsset(user, {
+    noteId, assetId, workDate, opId: 'op-make-image', name: '图.png', mime: 'image/png', ext: 'png', data: PNG,
+    image: { ...image(assetId), frame: '', labelDate: '', labelText: '' },
+  });
+  const body = JSON.stringify({ ...sheet, shapes: [{ id: 'photo', kind: 'image', assetId, x: 31, y: 12, w: 94, h: 80 }] });
+  notes.saveBody(user, { opId: 'op-paper-save', noteId, body, formatVersion: 1, baseRev: 1 });
+  const original = notes.getAsset(user, assetId);
+  const opId = 'op-paper-out';
+  const move = (today = workDate) => notes.moveSketchImage(user, today, { opId, noteId, assetId, baseRow: 1, baseRev: 2,
+    body: empty, toBoard: true, image: { ...image(assetId, 89), frame: 'blue-tape', labelDate: workDate } });
+  db.db.exec(`CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON note_ops
+    WHEN NEW.op_id = 'op-paper-out' BEGIN SELECT RAISE(ABORT, '模拟回执失败'); END`);
+  assert.throws(move, /模拟回执失败/);
+  assert.equal(notes.getOp(user, opId), null);
+  assert.equal(notes.get(user, noteId)?.body, body);
+  assert.equal(notes.revision(user, noteId, 3), null);
+  assert.deepEqual(notes.getAsset(user, assetId), original);
+  db.db.exec('DROP TRIGGER fail_receipt');
+  const result = move();
+  assert.ok('ok' in result);
+  assert.deepEqual(move('2026-11-11'), result, '跨日后只重取已成功的回执，不再次变更');
+  assert.deepEqual([result.asset.assetId, result.asset.noteId, result.asset.frame, result.asset.x, result.asset.labelDate,
+    result.asset.labelText], [assetId, null, 'blue-tape', 89, workDate, '']);
+  assert.deepEqual(await readdir(join(db.noteAssetsDir, user)), [assetId + '.png']);
+});
+
+test('普通便利贴启动时把没撕掉的贴里的图挪到画板上那张贴的右边，正文去掉图、记一次修订；撕掉的贴不动', async () => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-town-move-'));
   const db = new DouBearStore(root);
   try {

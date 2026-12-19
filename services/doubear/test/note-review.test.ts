@@ -326,7 +326,7 @@ test('旧库没有 attempts 列也能起来，已有的行默认 0', async (t) =
   assert.equal(review.read('alice', yesterday).status, 'ready');
 });
 
-test('草图纸第一版不进每日整理也不进记忆唤起', async (t) => {
+test('只有标题的旧草图纸和空模板不进每日整理也不进记忆唤起', async (t) => {
   const { db, notes } = await fixture(t);
   notes.setDeleted('alice', { opId: randomUUID(), noteId: rawId, deleted: true });
   notes.create('alice', {
@@ -337,9 +337,119 @@ test('草图纸第一版不进每日整理也不进记忆唤起', async (t) => {
     formatVersion: 1,
     placement: { x: 60, y: 60, width: 640, height: 420, color: SKETCH_COLOR, z: 1 },
   });
+  notes.create('alice', {
+    opId: randomUUID(), noteId: 'empty-template', workDate: yesterday, formatVersion: 1, placement: { color: SKETCH_COLOR },
+    body: JSON.stringify({ kind: 'sketch', v: 1, title: '本周计划', shapes: [
+      { kind: 'text', tplRole: 'heading', text: '本周' }, { kind: 'rect', tplRole: 'label', tplGroup: 'g', text: '星期二' },
+      { kind: 'text', tplRole: 'entry', tplGroup: 'g', text: '   ' }, { kind: 'text', tplRole: 'add', text: '添加一条' },
+      { kind: 'text', tplRole: 'hint', text: '示例是去公园' }, { kind: 'text', text: '☐' },
+    ], edges: [], strokes: [] }),
+  });
+  notes.create('alice', {
+    opId: randomUUID(), noteId: 'empty-flow-template', workDate: yesterday, formatVersion: 1, placement: { color: SKETCH_COLOR },
+    body: JSON.stringify({ kind: 'sketch', v: 1, title: '流程图',
+      shapes: ['开始', '满足条件吗？', '处理方式一', '处理方式二', '结束', '第 6 步']
+        .map((text, i) => ({ id: 'n' + i, kind: 'rect', tplGroup: 'flow-' + (i + 1), tplRole: 'step', text })),
+      edges: [{ fromId: 'n1', toId: 'n2', label: '是' }], strokes: [] }),
+  });
   let calls = 0;
   const review = new NoteReview(db, notes, async () => { calls++; return result('不该叫模型'); }, () => true);
   await review.tick(todayKey);
   assert.equal(calls, 0);
+  assert.equal(await review.rerun('alice', yesterday), 'empty');
   assert.equal(notes.get('alice', planId)?.body, '');
+});
+
+test('涂鸦板按分组和连线整理，忽略外观、素材和模板示例，视觉改动不会重理', async t => {
+  const { db, notes, edit } = await fixture(t);
+  const noteId = 'private-sketch-id';
+  const body = (x: number, label: string) => JSON.stringify({ kind: 'sketch', v: 1, title: '涂鸦板', shapes: [
+    { id: 'hd', kind: 'text', tplRole: 'heading', text: '春游' },
+    { id: 'hd1', kind: 'rect', tplRole: 'label', tplGroup: 'private-group', text: '下午' },
+    { id: 'hd2', kind: 'rect', tplRole: 'label', tplGroup: 'private-other', text: '空白栏目' },
+    { id: 'private-a', kind: 'rect', tplRole: 'entry', tplGroup: 'private-group', text: '河边', x, y: 12345, color: '#abcdef' },
+    { id: 'b', kind: 'ellipse', text: '公园' },
+    { id: 'c', kind: 'text', text: '记得带午餐', tplGroup: 'private-group' },
+    { id: 'd', kind: 'dashed', text: '游玩' },
+    { id: 'e', kind: 'text', tplRole: 'hint', text: '示例文本' },
+    { id: 'f', kind: 'text', tplRole: 'add', text: '添加一条' },
+    { id: 'g', kind: 'text', text: 'data:image/png;base64,private' },
+    { id: 'h', kind: 'sticker', art: 'bird-1', x, y: 130, w: 70, h: 58, seed: 12345, weight: 3, rim: '#abcdef' },
+  ], edges: [
+    { fromId: 'private-a', toId: 'b', label, bendX: 12345 },
+    { fromId: 'private-a', toId: 'h', label: '素材连线' },
+    { fromId: 'e', toId: 'c', label: '示例连线' },
+    { fromId: null, toId: null, label: '向北步行', fromPos: { x: 12345, y: 0 } },
+  ], strokes: [{ points: [[12345, 45678]], text: '笔迹' }] });
+  notes.create('alice', { opId: randomUUID(), noteId, workDate: yesterday, formatVersion: 1,
+    placement: { color: SKETCH_COLOR }, body: body(87, '步行') });
+  const drafts: string[] = [];
+  const review = new NoteReview(db, notes, async input => { drafts.push(JSON.stringify(input)); return result(input.draft); }, () => true);
+  await review.tick(todayKey);
+  const first = review.read('alice', yesterday);
+  assert.deepEqual(first.sketchIds, [noteId]);
+  assert.deepEqual(JSON.parse(drafts[0]).images, []);
+  assert.match(first.result!.summary, /分组「下午」\n　• 河边\n　• 记得带午餐/);
+  for (const word of ['第一版原稿', '涂鸦板「春游」', '游玩', '河边 → 公园（步行）', '向北步行']) {
+    assert.ok(drafts[0].includes(word), drafts[0]);
+  }
+  assert.doesNotMatch(drafts[0], /private|12345|45678|abcdef|bird-1|示例|笔迹|素材|添加一条|空白栏目|data:image|base64/i);
+  assert.equal(review.read('bob', yesterday).status, 'pending');
+  edit(noteId, body(101, '步行'));
+  await review.tick(todayKey);
+  assert.equal(drafts.length, 1);
+  notes.saveBody('alice', { opId: randomUUID(), noteId, baseRev: 2, body: body(101, '坐车'), formatVersion: 1 });
+  assert.equal(review.read('alice', yesterday).status, 'pending');
+  await review.tick(todayKey);
+  assert.equal(drafts.length, 2);
+  assert.match(drafts[1], /河边 → 公园（坐车）/);
+  notes.setDeleted('alice', { opId: randomUUID(), noteId, deleted: true });
+  await review.tick(todayKey);
+  assert.deepEqual(review.read('alice', yesterday).sketchIds, []);
+  assert.doesNotMatch(drafts[2], /涂鸦板|河边/);
+});
+
+test('升级只登记旧白纸当前版，后台不自动回溯，改文字或手动再理后才纳入，重启不重置', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-old-board-'));
+  let store = new DouBearStore(root);
+  t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
+  let notes = new NoteStore(store.db);
+  const body = (text: string, x = 1) => JSON.stringify({ kind: 'sketch', v: 1, shapes: [{ kind: 'text', id: 'n', text, x }] });
+  const create = (user: string, noteId: string, text: string) => notes.create(user, {
+    opId: randomUUID(), noteId, workDate: yesterday, body: text, formatVersion: 1,
+    placement: noteId === rawId ? {} : { color: SKETCH_COLOR },
+  });
+  const calls: string[] = [];
+  const makeReview = () => new NoteReview(store.db, notes, async ({ draft }) => {
+    calls.push(draft); return result(draft);
+  }, () => true);
+  create('alice', rawId, '已整理的记录');
+  await makeReview().tick(todayKey);
+  create('alice', 'alice-sketch', body('旧板甲'));
+  create('bob', 'bob-sketch', body('旧板乙'));
+  store.db.exec('ALTER TABLE notes DROP COLUMN sketch_before_review');
+  const reopen = () => {
+    store.close();
+    store = new DouBearStore(root);
+    notes = new NoteStore(store.db);
+    return makeReview();
+  };
+  const upgraded = reopen();
+  assert.equal(notes.get('alice', rawId)?.sketch_before_review, null);
+  assert.equal(notes.get('alice', 'alice-sketch')?.sketch_before_review, 1);
+  assert.equal(notes.get('alice', 'alice-sketch')?.body, body('旧板甲'));
+  notes.saveBody('bob', { opId: randomUUID(), noteId: 'bob-sketch', baseRev: 1, formatVersion: 1, body: body('旧板乙', 17) });
+  await upgraded.tick(todayKey);
+  assert.deepEqual(calls, ['已整理的记录']);
+  assert.deepEqual(upgraded.read('alice', yesterday).sketchIds, []);
+  assert.equal(await upgraded.rerun('alice', yesterday), 'ready');
+  assert.match(calls[1], /旧板甲/);
+  notes.saveBody('bob', { opId: randomUUID(), noteId: 'bob-sketch', baseRev: 2, formatVersion: 1, body: body('修改了记录', 17) });
+  const restarted = reopen();
+  assert.equal(notes.get('bob', 'bob-sketch')?.sketch_before_review, 1);
+  await restarted.tick(todayKey);
+  assert.equal(calls.length, 3);
+  assert.match(calls[2], /修改了记录/);
+  assert.deepEqual(restarted.read('alice', yesterday).sketchIds, ['alice-sketch']);
+  assert.deepEqual(restarted.read('bob', yesterday).sketchIds, ['bob-sketch']);
 });

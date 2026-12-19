@@ -704,14 +704,15 @@ static class TrayHelper
     }
 
     // 显隐通知负责立即恢复。直接改可见位、换入隐藏的新子窗和桌面视图换层都可能没有通知。
-    // 在同一消息循环里低频核对实际状态，也能复核上一次异步请求。正常时不改窗、不查鼠标。
+    // 在独立线程低频核对，避免显隐通知和复核一起卡在外壳的消息循环中。正常时不改窗、不查鼠标。
     internal sealed class StageInputWatch : IDisposable
     {
         const uint EVENT_OBJECT_SHOW = 0x8002, EVENT_OBJECT_HIDE = 0x8003;
         readonly IntPtr stage, host;
         readonly uint owner, ownerThread;
         readonly WinEventProc callback;
-        readonly System.Windows.Forms.Timer timer;
+        readonly System.Threading.Timer timer;
+        readonly object checkGate = new object();
         IntPtr hook;
         bool disposed;
         string lastIssue;
@@ -726,9 +727,7 @@ static class TrayHelper
             if (owner == 0 || ownerThread == 0) return;
             hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, IntPtr.Zero, callback, owner, ownerThread, 0);
             if (hook == IntPtr.Zero) Log("收纳盒输入子窗显隐通知不可用");
-            timer = new System.Windows.Forms.Timer { Interval = 1000 };
-            timer.Tick += delegate { Check(false); };
-            timer.Start();
+            timer = new System.Threading.Timer(delegate { Check(false); }, null, 1000, 1000);
         }
 
         void OnVisibility(IntPtr source, uint kind, IntPtr hwnd, int objectId, int childId, uint thread, uint time)
@@ -741,6 +740,14 @@ static class TrayHelper
         }
 
         void Check(bool fromEvent)
+        {
+            // 显隐通知可能与定时复核同时到达。解绑后，排队中的回调也不能改窗。
+            if (!Monitor.TryEnter(checkGate)) return;
+            try { CheckLocked(fromEvent); }
+            finally { Monitor.Exit(checkGate); }
+        }
+
+        void CheckLocked(bool fromEvent)
         {
             uint pid;
             if (disposed || GetWindowThreadProcessId(stage, out pid) != ownerThread || pid != owner ||
@@ -762,7 +769,7 @@ static class TrayHelper
 
         public void Dispose()
         {
-            disposed = true;
+            lock (checkGate) disposed = true;
             if (timer != null) timer.Dispose();
             IntPtr previous = hook;
             hook = IntPtr.Zero;
@@ -780,9 +787,10 @@ static class TrayHelper
     {
         if (!IsWindowVisible(hwnd)) return false;
         IntPtr legacy = HiddenInput(hwnd);
-        if (legacy == IntPtr.Zero) return false;
-        ShowWindow(legacy, SW_SHOWNOACTIVATE);
-        return true;
+        uint parentPid, childPid;
+        if (legacy == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out parentPid) == 0 ||
+            GetWindowThreadProcessId(legacy, out childPid) == 0 || childPid != parentPid) return false;
+        return ShowWindowAsync(legacy, SW_SHOWNOACTIVATE);
     }
 
     static void EnsureStageVisible(IntPtr hwnd, int id)
@@ -793,7 +801,13 @@ static class TrayHelper
         IntPtr list;
         FindDesktop(out host, out list);
         bool zRestored = RestoreDesktopOrder(hwnd, host);
-        ReplyOk(id, "\"legacyRestored\":" + (legacyRestored ? "true" : "false")
+        IntPtr input = FindWindowEx(hwnd, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null);
+        uint parentPid, childPid;
+        bool inputVisible = input != IntPtr.Zero && IsWindowVisible(input) &&
+            GetWindowThreadProcessId(hwnd, out parentPid) != 0 && GetWindowThreadProcessId(input, out childPid) != 0 &&
+            parentPid == childPid && GetAncestor(input, GA_PARENT) == hwnd;
+        ReplyOk(id, "\"inputVisible\":" + (inputVisible ? "true" : "false")
+            + ",\"legacyRestored\":" + (legacyRestored ? "true" : "false")
             + ",\"zRestored\":" + (zRestored ? "true" : "false"));
     }
 

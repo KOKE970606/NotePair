@@ -5,10 +5,11 @@ const fs = require('node:fs/promises');
 const { readFeel } = require('./fx-layer.cjs');
 const { createPhotoWall } = require('./photo-window.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
-const { sketchOutline, frameOnPaper } = require('./sketch-assist.cjs');
+const { validSticker, USER_ART } = require('./pen-sketch.cjs');
+const DoodleTemplates = require('./doodle-templates.js');
 
 // 纸色、胶带色、饮品色：见 note-kinds.cjs。
-const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR } = require('./note-kinds.cjs');
+const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR, NOTE_ID } = require('./note-kinds.cjs');
 
 // 画板胶带画成固定大小的一条，只属于小镇窗口，不能拖到桌面。
 const TAPE_SIZE = { width: 240, height: 46 };
@@ -22,6 +23,32 @@ const footprint = item => (isTape(item) ? TAPE_SIZE : isDrink(item) ? DRINK_SIZE
 // 桌面贴窗口四周留给影子的边；纸在屏幕上的位置 = 窗口位置 + 这个边。
 const FLOAT_PAD = 12;
 const numeric = (n, fallback, min, max) => Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+const IMAGE_HEADER = /^data:(image\/(?:png|jpeg|webp|gif));base64,(?=.)/;
+
+// 先核对体积、编码和文件头，避免把不能上传的图片留在离线队列里。
+function validImageData(mime, data) {
+  const max = 8 * 1024 * 1024;
+  if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mime)
+      || typeof data !== 'string' || !data || data.length > Math.ceil(max / 3) * 4) return false;
+  const bytes = Buffer.from(data, 'base64');
+  if (bytes.length > max || bytes.toString('base64') !== data) return false;
+  const head = bytes.toString('latin1', 0, 12);
+  if (mime === 'image/png') return head.startsWith('\x89PNG\r\n\x1a\n');
+  if (mime === 'image/jpeg') return head.startsWith('\xff\xd8\xff');
+  if (mime === 'image/gif') return /^GIF8[79]a/.test(head);
+  return /^RIFF....WEBP/s.test(head);
+}
+
+function sketchPicture(item, assetId) {
+  if (!item || typeof assetId !== 'string' || !NOTE_ID.test(assetId)) return null;
+  try {
+    const sheet = JSON.parse(item.body);
+    if (sheet?.kind === 'sketch' && sheet.v === 1 && Array.isArray(sheet.shapes)) {
+      return sheet.shapes.find(s => s?.kind === 'image' && s.assetId === assetId);
+    }
+  } catch { /* 没有可读正文时不按窗口传来的编号取图。 */ }
+  return null;
+}
 
 function fitPosition(point, size, area) {
   return {
@@ -98,6 +125,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   // 知识库窗口（0.3 主线）：从抽屉里拖出知识库图标打开；普通窗口，不置顶，能和小镇、桌面贴同时开着；小熊头收回。
   let kbWin = null;
   const floats = new Map();
+  let floatOrder = 0;
   let drag = null;
   // 有动画层时，桌宠拉贴先由假纸跟手，真实浮窗在落稳后接手。
   let pull = null;
@@ -131,12 +159,14 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     boundsTimer.unref?.();
   }
 
+  let doodleClip = null;
   function subscribeTo(target) {
     if (subscribedStore === target) return;
     unsubscribe?.();
     subscribedStore = target;
     let previousDay = target?.snapshot().today;
     unsubscribe = target?.subscribe(state => {
+      if (doodleClip && (!state.accountEditable || state.templateScope !== doodleClip.scope)) doodleClip = null;
       photoWall.sync(state);
       if (state.today !== previousDay) {
         previousDay = state.today;
@@ -310,8 +340,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     const area = screen.getDisplayNearestPoint(point).workArea;
     const size = { width: Math.min(Math.round(current.width), area.width), height: Math.min(Math.round(current.height), area.height) };
     const at = fitPosition(point, size, area);
-    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: isSketch(current) ? '手账熊 · 草图纸' : '手账熊 · 桌面便利贴' });
+    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: isSketch(current) ? '手账熊 · 涂鸦板' : '手账熊 · 桌面便利贴' });
     floats.set(id, win);
+    // 多张浮窗重叠时，把图送给最后拿到焦点的那一张。
+    win.paperOrder = ++floatOrder;
+    win.on('focus', () => { win.paperOrder = ++floatOrder; });
     attachGuards(win);
     win.loadFile(path.join(__dirname, 'town.html'), { query: { note: id } });
     win.once('ready-to-show', () => {
@@ -555,6 +588,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!pull) beginPull(hint);
   }
   function stop() {
+    doodleClip = null;
     photoWall.close();
     if (kbWin && !kbWin.isDestroyed()) kbWin.destroy();
     if (pull) failPull(pull);
@@ -684,57 +718,30 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!board || ownWindow(event) !== board) return null;
     return add(data || {});
   });
-  // 每个窗口只认自己最后一次预览。确认前不建贴，不让模型决定写入对象、纸色或摆放。
-  const sketchDrafts = new WeakMap();
-  const expiredSketch = { error: '原图或日期变了，请重新打开草图再试' };
-  function sketchSource(win, id) {
+  // 只校验当前窗口有权使用的原板。模板只用本地排版函数，不调用模型。
+  ipcMain.handle('town:doodle-template', async (event, data) => {
+    const win = ownWindow(event);
+    const expired = { error: '原板或日期变了，请重新打开模板册' };
+    if (!win || !data) return expired;
     const current = snapshot(win);
-    if (!current.accountEditable || (win === board && floats.has(id)) || composing.has(id)) return null;
-    const item = current.items.find(row => row.id === id && row.kind === 'note' && isSketch(row));
-    if (!item || ['conflict', 'unsaved'].includes(item.status)) return null;
-    return { item, today: current.today, owner: current.accountName };
-  }
-  function draftValid(event, win, draft) {
-    if (ownWindow(event) !== win || sketchDrafts.get(win) !== draft) return false;
-    const now = sketchSource(win, draft.id);
-    return now && now.today === draft.today && now.owner === draft.owner && now.item.body === draft.body;
-  }
-  ipcMain.handle('town:sketch-assist', async (event, data) => {
-    const win = ownWindow(event);
-    if (!data || Object.keys(data).some(key => !['id', 'body', 'prompt'].includes(key))
-      || typeof data.prompt !== 'string' || data.prompt.length > 800) return { error: '请检查接笔请求的内容' };
-    const source = win && sketchSource(win, data.id);
-    if (!source || source.item.body !== data.body) return expiredSketch;
-    const { item, today, owner } = source;
-    const draft = { id: item.id, body: item.body, owner, today };
-    sketchDrafts.set(win, draft);
+    const source = current.items.find(row => row.id === data.id && row.kind === 'note' && isSketch(row));
+    if (!source || !current.accountEditable || current.today !== data.today || current.viewDate !== data.date ||
+        current.accountName !== data.owner || source.body !== data.original || composing.has(source.id) ||
+        (win === board && floats.has(source.id)) || ['conflict', 'unsaved'].includes(source.status)) return expired;
     try {
-      const paper = JSON.parse(item.body);
-      const result = await store.sketchAssist({ mode: 'frame', prompt: data.prompt, sketch: sketchOutline(paper) });
-      if (!result?.ok) return { error: result?.error || '没能整理出来，请稍后再试' };
-      if (!draftValid(event, win, draft)) return expiredSketch;
-      const room = boardViewport?.width || fitBoardBounds(readBounds?.(), screen).width - 128;
-      draft.frame = frameOnPaper(result.frame, room);
-      if (!draft.frame) return { error: '这张图有点挤，试试让小熊少画几个框' };
-      draft.inPlace = win === board && item.day === today && !paper.shapes.length && !paper.edges.length
-        && !paper.strokes.length && draft.frame.width <= item.width && draft.frame.height <= item.height;
-      draft.token = crypto.randomUUID();
-      return { ok: true, token: draft.token, frame: draft.frame, inPlace: draft.inPlace };
-    } catch { return { error: '没能读懂这张草图，请稍后再试' }; }
-  });
-  ipcMain.handle('town:sketch-place', async (event, data) => {
-    const win = ownWindow(event);
-    const draft = win && sketchDrafts.get(win);
-    if (!draft?.token || draft.token !== data?.token || Object.keys(data).length !== 1 || !draftValid(event, win, draft)) return expiredSketch;
-    sketchDrafts.delete(win);
-    // 空纸交给原编辑器落笔，保留一次撤销。已有内容的草图和历史纸始终保留原件。
-    if (draft.inPlace) return { ok: true, inPlace: true };
-    try {
-      const item = await add({ ...draft.frame, color: SKETCH_COLOR, toToday: true });
-      if (item) return { ok: true, id: item.id, status: item.status };
-    } catch { /* 保留预览，允许重试 */ }
-    if (!sketchDrafts.has(win)) sketchDrafts.set(win, draft);
-    return { error: '还没能放到今天，稍后再试' };
+      const paper = JSON.parse(source.body);
+      const inPlace = current.editable && current.viewDate === current.today &&
+        [paper.shapes, paper.edges, paper.strokes].every(rows => Array.isArray(rows) && !rows.length);
+      const room = numeric(data.width, 840, 460, 1080);
+      const width = inPlace ? source.width : data.spec?.kind === 'favorite' ? numeric(data.spec.width, room, 460, room) : room;
+      const body = DoodleTemplates.create({ ...data.spec, day: current.today }, width);
+      if (!body) return { error: '请重新选一个模板' };
+      if (inPlace) return { ok: true, inPlace, body };
+      const height = Math.min(860, Math.max(460, DoodleTemplates.height(body)));
+      const item = await add({ width, height, body, color: SKETCH_COLOR, toToday: true });
+      if (item) return { ok: true, id: item.id };
+    } catch { /* 保留原板和模板选择，允许重试。 */ }
+    return { error: '暂时铺不开，请稍后再试' };
   });
   ipcMain.on('town:patch', (event, patch) => {
     const win = ownWindow(event);
@@ -756,8 +763,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       : win === board ? ['body', 'x', 'y', 'width', 'height', 'color'] : ['body', 'color'];
     const next = {};
     for (const key of allow) if (Object.hasOwn(patch, key)) next[key] = patch[key];
-    // 颜色只认那几种纸色、胶带色、饮品色与草图纸色；不认识的值直接不改，不要被清洗成默认黄。
-    if (Object.hasOwn(next, 'color') && !COLORS.includes(next.color) && !TAPE_COLORS.includes(next.color) && !DRINK_COLORS.includes(next.color) && next.color !== SKETCH_COLOR) delete next.color;
+    // 颜色只认那几种纸色、胶带色、饮品色与涂鸦板色；不认识的值直接不改，不要被清洗成默认黄。
+    if (Object.hasOwn(next, 'color') && (isSketch(item) ||
+        !COLORS.includes(next.color) && !TAPE_COLORS.includes(next.color) && !DRINK_COLORS.includes(next.color))) delete next.color;
     if (!Object.keys(next).length) return;
     store.patch(item.id, next, win !== board);
   });
@@ -834,7 +842,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
         return;
       }
       if (isSketch(item)) {
-        // 草图纸折起成小矩形缩略卡，明显区别于便利贴细长窄条。
+        // 涂鸦板折起成小矩形缩略卡，明显区别于便利贴细长窄条。
         setPaperSize(win, { width: numeric(data.width, 232, 160, 420), height: numeric(data.height, 164, 110, 320) });
         return;
       }
@@ -961,16 +969,225 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     } else if (!composing.delete(data.id)) return;
     store.holdDay?.(data.id, !!data.active);
   });
-  // 图片只在画板上，不进便利贴：只收小镇窗口、今天可编辑时放到画板上的图。
-  ipcMain.handle('town:upload-image', (event, data) => {
+  function sameImageDay(state, data) {
+    return state.accountEditable && state.accountName && state.accountName === data?.owner
+      && state.editable && state.today === data.workDate && state.viewDate === state.today;
+  }
+  // 浮窗只认自己那张纸。画板可以读历史，抽走后原位的占位卡没有读写权限。
+  function imagePaper(win, id, write, state = null) {
+    if (!win || win.isDestroyed() || win.flyingHome || (win === board ? floats.has(id) : floats.get(id) !== win)) return null;
+    state ??= snapshot(win);
+    if (!state.accountEditable || (write && (win.folded || !sameImageDay(state, write)))) return null;
+    const item = state.items.find(row => row.id === id && row.kind === 'note' && row.day === state.viewDate && isSketch(row));
+    return write && item?.status === 'conflict' ? null : item;
+  }
+  // 系统剪贴板只放本次复制的随机标记和可读文字。组件快照只留在当前客户端内存。
+  ipcMain.on('town:doodle-copy', (event, data) => {
+    const win = ownWindow(event);
+    if (!win || !data || !/^[a-f0-9-]{36}$/.test(data.token)) return;
+    const current = snapshot(win);
+    const paper = imagePaper(win, data.id, data, current);
+    if (!paper || !current.templateScope) return;
+    let sheet;
+    try { sheet = JSON.parse(paper.body); } catch { return; }
+    const edge = data.type === 'edge';
+    const rows = edge ? sheet?.edges : sheet?.shapes;
+    const part = Array.isArray(rows) && rows.find(s => s?.id === data.partId);
+    if (!part || part.tplRole === 'add') return;
+    if (edge) {
+      if (![data.start, data.end].every(p => Number.isFinite(p?.x) && Number.isFinite(p?.y))) return;
+      part.fromId = part.toId = null;
+      part.fromPos = { x: data.start.x, y: data.start.y };
+      part.toPos = { x: data.end.x, y: data.end.y };
+    }
+    const image = part.kind === 'image' ? Promise.resolve(store.sketchImageUrl(paper.id, part.assetId)).catch(() => '') : null;
+    doodleClip = { token: data.token, scope: current.templateScope, source: paper.id, edge, part, image };
+  });
+  ipcMain.handle('town:doodle-paste', async (event, data) => {
+    const win = ownWindow(event);
+    const clip = doodleClip;
+    const allowed = () => win && clip && clip === doodleClip && clip.token === data?.token &&
+      ownWindow(event) === win && snapshot(win).templateScope === clip.scope && imagePaper(win, data.id, data);
+    if (!allowed()) return null;
+    const url = clip.image ? await clip.image : '';
+    if (!allowed() || (clip.image && !url)) return null;
+    return { edge: clip.edge, part: clip.part, same: clip.source === data.id, url };
+  });
+  const imageChanged = { ok: false, error: '纸张或账号已变化，请重新放图' };
+  ipcMain.handle('town:upload-image', async (event, data) => {
     const win = ownWindow(event);
     if (!win || !data) return { ok: false, error: '当前窗口无法保存图片' };
-    if (win !== board || data.noteId != null || !snapshot().editable) return { ok: false, error: '图片放在今天的手账上' };
-    return store.uploadImage({ ...data, noteId: null, workDate: snapshot().today });
+    if (data.noteId == null) {
+      const state = snapshot();
+      if (win !== board || !state.editable || (data.workDate != null && data.workDate !== state.today)) {
+        return { ok: false, error: '图片放在今天的手账上' };
+      }
+      return store.uploadImage({ ...data, noteId: null, workDate: state.today });
+    }
+    if (Object.keys(data).some(key => !['noteId', 'owner', 'workDate', 'name', 'mime', 'data'].includes(key))
+        || !imagePaper(win, data.noteId, data)) return imageChanged;
+    if (typeof data.name !== 'string' || !validImageData(data.mime, data.data)) {
+      return { ok: false, error: '请使用 8 MB 以内的 PNG、JPEG、WebP 或 GIF 图片' };
+    }
+    const assetId = crypto.randomUUID();
+    const result = await store.uploadImage({ assetId, noteId: data.noteId, workDate: data.workDate,
+      name: data.name, mime: data.mime, data: data.data, placement: { frame: '' } });
+    if (!result.ok) return result;
+    if (!imagePaper(win, data.noteId, data) || ownWindow(event) !== win) return imageChanged;
+    return { ok: true, assetId };
   });
-  ipcMain.handle('town:read-image', (event, id) => {
-    if (!ownWindow(event)) return '';
-    return store.assetUrl(String(id || ''));
+  ipcMain.handle('town:read-image', async (event, assetId, noteId) => {
+    const win = ownWindow(event);
+    if (!win || typeof assetId !== 'string') return '';
+    const { accountName, viewDate } = snapshot(win);
+    const allowed = () => {
+      if (win.isDestroyed() || ownWindow(event) !== win) return false;
+      const state = snapshot(win);
+      if (!state.accountEditable || state.accountName !== accountName || state.viewDate !== viewDate) return false;
+      if (noteId == null) return win === board && state.items.some(row => row.kind === 'photo' && row.id === assetId);
+      return !!sketchPicture(imagePaper(win, noteId, null, state), assetId);
+    };
+    if (!allowed()) return '';
+    const url = await (noteId == null ? store.assetUrl(assetId) : store.sketchImageUrl(noteId, assetId));
+    return IMAGE_HEADER.test(url) && allowed() ? url : '';
+  });
+
+  // 只在落点、原纸和图片都还有效时改归属。浮窗只能接收画板刚送到手的那一张。
+  const stickerOffers = new WeakMap();
+  ipcMain.handle('town:sticker', async (event, data) => {
+    const win = ownWindow(event);
+    if (!win || !data || typeof store.sticker !== 'function') return imageChanged;
+    const { action, owner, workDate, sticker, noteId } = data;
+    const current = () => {
+      if (win.isDestroyed() || ownWindow(event) !== win) return false;
+      const view = snapshot(win);
+      return !!owner && view.accountEditable && owner === view.accountName && workDate === view.viewDate &&
+        (action === 'read' || (!closing && !win.folded && !win.flyingHome && sameImageDay(view, data)));
+    };
+    if (!current()) return imageChanged;
+    const input = { action, owner, workDate };
+    if (action === 'read') {
+      if (typeof data.art !== 'string' || !USER_ART.test(data.art)) return imageChanged;
+      input.art = data.art;
+    } else if (action === 'upload') {
+      if (!validImageData(data.mime, data.data) || typeof data.name !== 'string') {
+        return { ok: false, error: '请选一张 8 MB 以内的 PNG、JPEG、WebP 或 GIF 图片' };
+      }
+      Object.assign(input, { mime: data.mime, name: data.name.slice(0, 120), data: data.data });
+    } else {
+      if (!sticker || !board || board.isDestroyed() || !sameImageDay(snapshot(), data)) return imageChanged;
+      const { version, ...shape } = sticker;
+      if (!Number.isSafeInteger(version) || version < 0 || !validSticker(shape)) return imageChanged;
+      const source = snapshot().stickers?.find(s => s.id === sticker.id && s.version === sticker.version);
+      if (action === 'place') {
+        if (win !== board || ((sticker.version || data.remove) && !source)) return imageChanged;
+        Object.assign(input, { sticker, remove: data.remove === true });
+      } else if (action === 'offer') {
+        if (win !== board || !source || !board.isVisible()) return imageChanged;
+        const cursor = screen.getCursorScreenPoint();
+        for (const [id, target] of [...floats].sort((a, b) => b[1].paperOrder - a[1].paperOrder)) {
+          if (target.isDestroyed() || !target.isVisible() || target.isMinimized?.()) continue;
+          const paper = paperRect(target);
+          const x = cursor.x - paper.x, y = cursor.y - paper.y;
+          if (x < 0 || y < 0 || x >= paper.width || y >= paper.height) continue;
+          if (!imagePaper(target, id, data)) break;
+          const token = crypto.randomUUID();
+          stickerOffers.set(target, { token, id: source.id, expires: Date.now() + 30000 });
+          target.webContents.send('town:sketch-sticker', { id, token, sticker: source, x, y, owner, workDate });
+          return { ok: true };
+        }
+        return { ok: false, error: '请把贴纸放到展开的涂鸦板上' };
+      } else if (action === 'move') {
+        const paper = imagePaper(win, noteId, data);
+        if (!paper || paper.body !== data.original || typeof data.body !== 'string' || data.body.length > 190000 ||
+            typeof data.toBoard !== 'boolean') return imageChanged;
+        Object.assign(input, { noteId, original: paper.body, body: data.body, toBoard: data.toBoard, sticker });
+        if (data.toBoard) {
+          const point = boardPoint(screen.getCursorScreenPoint());
+          if (!point || board.isMinimized?.()) return { ok: false, error: '请把贴纸放到今天的大画板上' };
+          input.sticker = { ...sticker, x: Math.max(0, Math.min(boardViewport.width - sticker.w, Math.round(point.x - sticker.w / 2))),
+            y: Math.max(8, Math.round(point.y - sticker.h / 2)) };
+        } else {
+          if (!source || !board.isVisible() || board.isMinimized?.()) return imageChanged;
+          if (win !== board) {
+            const offer = stickerOffers.get(win);
+            if (!offer || offer.token !== data.token || offer.id !== source.id || offer.expires < Date.now()) return imageChanged;
+            stickerOffers.delete(win);
+          }
+        }
+      } else return imageChanged;
+    }
+    const result = await store.sticker(input);
+    return current() ? result : imageChanged;
+  });
+
+  const photoOffers = new WeakMap();
+  async function movePicture(event, data, toBoard) {
+    const win = ownWindow(event);
+    if (!data || !board || board.isDestroyed() || !board.isVisible() || board.isMinimized?.() ||
+        closing || !sameImageDay(snapshot(), data) || typeof data.assetId !== 'string' || !NOTE_ID.test(data.assetId) ||
+        typeof data.body !== 'string' || data.body.length > 190000) return imageChanged;
+    const paper = imagePaper(win, data.id, data);
+    if (!paper || paper.body !== data.original) return imageChanged;
+    const move = { noteId: data.id, assetId: data.assetId, owner: data.owner, workDate: data.workDate,
+      original: paper.body, body: data.body, toBoard };
+    if (toBoard) {
+      const point = boardPoint(screen.getCursorScreenPoint());
+      if (!point || !sketchPicture(paper, data.assetId) || sketchPicture(data, data.assetId)) return { ok: false };
+      // 第一次从纸内取出时，与直接放进画板的相纸一样。已有的样式、批注在本地存储层恢复。
+      const width = 240, height = 260;
+      const x = Math.max(0, Math.min(boardViewport.width - width, Math.round(point.x - width / 2)));
+      const y = Math.max(8, Math.round(point.y - height / 2));
+      const look = data.look || {};
+      move.placement = { x, y, width, height, size: 100, rot: 0, labelDate: data.workDate,
+        frame: ['sage-tape', 'terracotta-tape', 'yellow-tape', 'blue-tape', 'pink-tape'].includes(look.frame) ? look.frame : 'sage-tape',
+        tapeLayout: ['top-left', 'top-right', 'sides'].includes(look.tapeLayout) ? look.tapeLayout : 'top',
+        tapeCount: look.tapeCount === 2 ? 2 : 1 };
+    } else {
+      if (!sketchPicture(data, data.assetId) || !snapshot().items.some(row => row.kind === 'photo' &&
+          row.id === data.assetId && row.day === data.workDate)) return imageChanged;
+      if (win !== board) {
+        const offer = photoOffers.get(win);
+        if (!offer || offer.token !== data.token || offer.assetId !== data.assetId || offer.expires < Date.now()) return imageChanged;
+        photoOffers.delete(win);
+      }
+    }
+    const target = board;
+    const result = await store.moveSketchImage(move);
+    if (result?.ok && toBoard && win !== target && target === board && !target.isDestroyed() && sameImageDay(snapshot(), data)) {
+      target.webContents.send('town:focus', data.assetId);
+    }
+    return result;
+  }
+  ipcMain.handle('town:sketch-image-in', (event, data) => movePicture(event, data, false));
+  ipcMain.handle('town:sketch-image-out', (event, data) => movePicture(event, data, true));
+
+  // 大画板向抽出的草图送原图。目标窗口和坐标都由主进程按松手位置判断。
+  ipcMain.handle('town:offer-photo', async (event, data) => {
+    const sender = board;
+    const valid = () => {
+      if (!sender || sender.isDestroyed() || sender !== board || !sender.isVisible() || sender.isMinimized?.()
+          || ownWindow(event) !== sender || closing) return false;
+      const state = snapshot();
+      return sameImageDay(state, data) && state.items.some(row => row.kind === 'photo' && row.id === data.assetId && row.day === data.workDate);
+    };
+    if (!valid()) return { ok: false };
+    const cursor = screen.getCursorScreenPoint();
+    for (const [id, win] of [...floats].sort((a, b) => b[1].paperOrder - a[1].paperOrder)) {
+      if (win.isDestroyed() || !win.isVisible() || win.isMinimized?.()) continue;
+      const paper = paperRect(win);
+      const x = cursor.x - paper.x, y = cursor.y - paper.y;
+      if (x < 0 || y < 0 || x >= paper.width || y >= paper.height) continue;
+      if (!imagePaper(win, id, data)) return { ok: false };
+      const url = await store.assetUrl(data.assetId);
+      if (!IMAGE_HEADER.test(url) || !valid() || !imagePaper(win, id, data)
+          || !win.isVisible() || win.isMinimized?.()) return { ok: false };
+      const token = crypto.randomUUID();
+      photoOffers.set(win, { token, assetId: data.assetId, expires: Date.now() + 30000 });
+      win.webContents.send('town:sketch-photo', { id, token, assetId: data.assetId, url, x, y, owner: data.owner, workDate: data.workDate });
+      return { ok: true };
+    }
+    return { ok: false };
   });
   // 原图框里的「洗一张出来」：系统另存为，存的是原文件的字节，不压缩、不转格式。
   // 默认放「下载」，存过一次后记住那个文件夹（只记在这次运行里，不加存储）。取消返回 canceled。
@@ -979,8 +1196,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!dialog || !valid()) return { ok: false };
     try {
       const url = await read();
-      const head = /^data:(image\/(?:png|jpeg|webp|gif));base64,/.exec(url || '');
-      if (!head || url.length === head[0].length || !valid()) return { ok: false };
+      const head = IMAGE_HEADER.exec(url);
+      if (!head || !valid()) return { ok: false };
       const name = originalFileName(item.name, item.day, head[1]);
       const choice = await dialog.showSaveDialog(win, { title: '洗一张出来', defaultPath: path.join(developDir || downloads || '', name) });
       if (choice.canceled || !choice.filePath) return { ok: true, canceled: true };

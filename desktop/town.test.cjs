@@ -189,119 +189,84 @@ test('接笔框架在窄画板和正常画板都留出工具栏，分支和长�
       assert.ok(paper.width <= width && paper.height <= 940);
       const { shapes, edges } = JSON.parse(paper.body);
       assert.equal(edges.length, frame.edges.length);
-      assert.equal(shapes.length, 6);
+      const nodes = shapes.filter(s => !['text', 'sticker'].includes(s.kind));
+      assert.equal(nodes.length, 6);
+      assert.equal(shapes.filter(s => s.kind === 'sticker').length, 1);
+      assert.ok(shapes.some(s => s.accent === 'heading'));
       for (const node of shapes) {
         assert.ok(node.x >= SAFE.left && node.x + node.w <= paper.width - SAFE.right);
         assert.ok(node.y >= SAFE.top && node.y + node.h <= paper.height - SAFE.bottom);
-        assert.equal(node.text.replaceAll('\n', ''), frame.nodes[0]);
+        if (nodes.includes(node)) assert.equal(node.text.replaceAll('\n', ''), frame.nodes[0]);
       }
     }
   }
 });
 
-test('草图接笔只读选中纸的文字和连线，确认后另建可编辑草图，重复确认不重建', async t => {
-  const h = setup(t);
-  h.controller.show();
-  const event = h.event(h.windows[0]);
-  const source = { kind: 'sketch', v: 1, title: '去海边', shapes: [{ id: 'a', text: '坐车', x: 4 }],
-    edges: [{ fromId: 'a', toId: null, label: '早上' }], strokes: [{ points: [[1, 2, .5]] }] };
-  const body = JSON.stringify(source);
-  const { id } = await h.add({ color: SKETCH_COLOR, body });
-  const requests = [];
-  h.store.sketchAssist = async data => {
-    requests.push(data);
-    return { ok: true, frame: { title: '半天', nodes: ['坐车', '拍灯塔', '寄明信片'],
-      edges: [{ from: 0, to: 1, label: '' }, { from: 0, to: 2, label: '' }] } };
-  };
-  const run = h.handlers.get('town:sketch-assist'), place = h.handlers.get('town:sketch-place');
-  const input = { id, body, prompt: '分两条路' };
-  assert.ok((await run({ ...event, senderFrame: {} }, input)).error);
-  assert.ok((await run(event, { ...input, body: '另一张图' })).error);
-  for (const extra of [{ mode: 'journal' }, { mode: 'frame' }, { image: 'data:image/png;base64,AA==' }, { prompt: '字'.repeat(801) }]) {
-    assert.ok((await run(event, { ...input, ...extra })).error);
-  }
-  assert.equal(requests.length, 0);
-  const result = await run(event, input);
-  assert.deepEqual(Object.keys(result).sort(), ['frame', 'inPlace', 'ok', 'token']);
-  assert.deepEqual(requests[0], { mode: 'frame', prompt: input.prompt, sketch: {
-    title: '去海边', shapes: [{ id: 'a', text: '坐车' }], edges: source.edges,
-  } });
-  assert.equal(h.store.items.length, 1);
-  assert.equal(result.inPlace, false);
-  const confirm = { token: result.token };
-  assert.ok((await place(event, { ...confirm, text: '不允许改写' })).error);
-  assert.ok((await place(event, { ...confirm, frame: {} })).error);
-  const made = await Promise.all([place(event, confirm), place(event, confirm)]);
-  assert.equal(made.filter(r => r.ok).length, 1);
-  assert.equal(h.store.items.length, 2);
-  assert.equal(h.store.items[0].body, body);
-  const copy = h.store.items[1];
-  assert.equal(copy.color, SKETCH_COLOR);
-  assert.equal(copy.body, result.frame.body);
-  const sketch = JSON.parse(copy.body);
-  assert.equal(sketch.shapes.length, 3);
-  assert.deepEqual(sketch.edges.map(e => e.toId), sketch.shapes.slice(1).map(s => s.id));
-});
-
-test('接笔遇到原图变化、切号或跨日废弃预览，历史草图重新预览后只能另放到今天', async t => {
-  const h = setup(t);
-  h.controller.show();
-  const event = h.event(h.windows[0]);
-  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '灯塔', shapes: [], edges: [], strokes: [] });
-  const item = await h.add({ color: SKETCH_COLOR, body });
-  const run = async () => {
-    const preview = await h.handlers.get('town:sketch-assist')(event, { id: item.id, body, prompt: '规划行程' });
-    assert.equal(preview.ok, true);
-    return preview;
-  };
-  const place = token => h.handlers.get('town:sketch-place')(event, { token });
-  h.store.sketchAssist = async () => ({ ok: true, frame: { title: '半天', nodes: ['灯塔', '码头'], edges: [] } });
-  const first = await run();
-  item.body = '已经改过';
-  assert.ok((await place(first.token)).error);
-  item.body = body;
-  const second = await run();
-  h.store.publish({ accountName: '另一位' });
-  assert.ok((await place(second.token)).error);
-  const third = await run();
-  h.store.publish({ today: '2026-11-10', editable: false });
-  assert.ok((await place(third.token)).error);
-  assert.equal(h.store.items.length, 1);
-  const again = await run();
-  assert.equal(again.inPlace, false);
-  assert.equal((await place(again.token)).ok, true);
-  const note = h.store.items[1];
-  assert.equal(note.day, '2026-11-10');
-  assert.equal(note.color, SKETCH_COLOR);
-  assert.equal(note.body, again.frame.body);
-  assert.equal(h.store.items[0].body, body);
-  assert.equal(h.store.state.viewDate, '2026-11-09');
-});
-
-test('接笔只在今天放得下的空纸上交给原编辑器落笔，旧凭据不能重用', async t => {
+test('模板册仅本地排版，空板原位可撤销，非空板另放，过期及越权请求不建板', async t => {
   const h = setup(t);
   h.controller.show();
   const event = h.event(h.windows[0]);
   const body = JSON.stringify({ kind: 'sketch', v: 1, title: '草图纸', shapes: [], edges: [], strokes: [] });
   const { id } = await h.add({ color: SKETCH_COLOR, body });
-  h.store.sketchAssist = async () => ({ ok: true, frame: { title: '出门', nodes: ['背包', '出发'], edges: [] } });
-  const run = () => h.handlers.get('town:sketch-assist')(event, { id, body, prompt: '列出准备步骤' });
-  const place = token => h.handlers.get('town:sketch-place')(event, { token });
-  const previous = await run();
-  const preview = await run();
-  assert.equal(previous.inPlace, true);
-  assert.equal(preview.inPlace, true);
-  assert.ok((await place(previous.token)).error);
-  assert.deepEqual(await place(preview.token), { ok: true, inPlace: true });
-  assert.ok((await place(preview.token)).error);
+  const input = { id, original: body, today: h.store.state.today, date: h.store.state.viewDate, spec: { kind: 'week' } };
+  const run = (patch = {}, sender = event) => h.handlers.get('town:doodle-template')(sender, { ...input, ...patch });
+  assert.equal(h.handlers.has('town:sketch-assist'), false);
+  assert.equal(h.handlers.has('town:sketch-place'), false);
+  const result = await run();
+  assert.equal(result.inPlace, true);
+  assert.ok(JSON.parse(result.body).shapes.some(s => s.tplRole === 'add'));
+  assert.ok((await run({ owner: '别人' })).error);
+  assert.ok((await run({ today: '2000-01-01' })).error);
+  assert.ok((await run({}, { sender: {} })).error);
+  h.store.items[0].body = result.body;
+  assert.ok((await run()).error);
   assert.equal(h.store.items.length, 1);
-  assert.equal(h.store.items[0].body, body);
+  const placed = await run({ original: result.body, spec: { kind: 'grid', labels: ['早晨', '傍晚'] } });
+  assert.equal(placed.id, h.store.items[1].id);
+  assert.equal(h.store.items[0].body, result.body);
+  assert.equal(h.store.items[1].color, SKETCH_COLOR);
+  assert.ok(h.store.items[1].body.includes('傍晚'));
+});
+
+test('涂鸦板组件复制只读原板，跨板和重复粘贴不串账号，箭头副本不再牵住原图', async t => {
+  const h = setup(t);
+  h.store.state.accountName = '小雨';
+  h.store.state.templateScope = '本机小雨';
+  h.controller.show();
+  const event = h.event(h.windows[0]);
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '涂鸦板', shapes: [
+    { id: 'a', kind: 'rect', text: '带上雨伞' }, { id: 'b', kind: 'image', assetId: 'original01' },
+  ], edges: [{ id: 'line', fromId: 'a', toId: 'b', label: '再去' }], strokes: [] });
+  const source = await h.add({ color: SKETCH_COLOR, body });
+  const target = await h.add({ color: SKETCH_COLOR, body });
+  const data = { token: '10000000-fafa-4fee-8888-111111111111', owner: '小雨', workDate: h.store.state.today };
+  const copy = (partId, props, sender = event) => h.ipc.emit('town:doodle-copy', sender, { ...data, id: source.id, partId, ...props });
+  const paste = (props, sender = event) => h.handlers.get('town:doodle-paste')(sender, { ...data, id: target.id, ...props });
+  copy('a', {}, { sender: {} });
+  assert.equal(await paste(), null);
+  copy('a', { text: '不能由窗口指定' });
+  assert.equal((await paste()).part.text, '带上雨伞');
+  assert.equal((await paste()).same, false);
+  assert.equal((await paste({ id: source.id })).same, true);
+  assert.equal(await paste({ token: '过期' }), null);
+  assert.equal(await paste({ owner: '别人' }), null);
+  assert.equal(await paste({}, { sender: {} }), null);
+  copy('line', { type: 'edge', start: { x: 30, y: 60 }, end: { x: 160, y: 60 } });
+  const { part } = await paste();
+  assert.equal(part.fromId, null);
+  assert.equal(part.toId, null);
+  assert.equal(part.label, '再去');
+  assert.equal(part.toPos.x, 160);
+  let complete;
+  h.store.sketchImageUrl = () => new Promise(resolve => { complete = resolve; });
+  copy('b');
+  const delayed = paste();
+  h.store.publish({ templateScope: '另一台主机的小雨' });
+  complete('data:image/png;base64,example');
+  assert.equal(await delayed, null);
+  assert.equal(await paste(), null);
+  assert.equal(source.body, body);
   assert.deepEqual(h.store.patches, []);
-  h.store.items[0].width = 460;
-  const small = await run();
-  assert.equal(small.inPlace, false);
-  assert.ok((await place(small.token)).ok);
-  assert.equal(h.store.items[1].body, small.frame.body);
 });
 
 test('月历翻页先等画板交出草图最后一笔并落盘，编辑未结束时留在原页', async t => {
@@ -870,7 +835,7 @@ test('小镇里点占位上的小熊头：桌面贴落回画板原位，落稳�
   assert.equal(reactions.filter(([kind]) => kind === 'gulp').length, 0, '落回画板不是钻进小熊');
 });
 
-test('图片只在画板上：只收小镇窗口放到画板的图，指名放进贴、桌面贴里放图都不收；贴内图的通道没有了', async t => {
+test('独立相纸只收小镇画板上传，不允许放进普通便利贴，也不恢复旧贴内图通道', async t => {
   const h = setup(t); h.controller.show();
   const board = h.windows[0];
   const uploads = [];
@@ -885,6 +850,224 @@ test('图片只在画板上：只收小镇窗口放到画板的图，指名放�
   assert.equal(uploads.length, 1);
   assert.equal(h.handlers.has('town:release-photo'), false);
   assert.equal(h.handlers.has('town:adopt-photo'), false);
+});
+
+async function sketchPhotos(t) {
+  const h = setup(t);
+  const owner = '小山', workDate = h.store.state.today;
+  h.store.state.accountName = owner;
+  h.controller.show();
+  const [board] = h.windows;
+  board.emit('ready-to-show');
+  const shape = { kind: 'image', id: '图', assetId: 'asset-paper-01', w: 180, h: 94, x: 24, y: 20 };
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '图解', shapes: [shape], edges: [], strokes: [] });
+  const sheet = await h.add({ color: SKETCH_COLOR, body });
+  const photo = { id: 'asset-board-01', day: workDate, kind: 'photo', x: 11, y: 22 };
+  h.store.items.push(photo);
+  const source = { id: sheet.id, assetId: shape.assetId, owner, workDate };
+  const mime = 'image/gif', data = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  const url = 'data:' + mime + ';base64,' + data;
+  const input = { noteId: sheet.id, owner, workDate, name: '小山.gif', mime, data };
+  const uploads = [], reads = [];
+  h.store.uploadImage = async image => { uploads.push(image); return { ok: true, assetId: image.assetId }; };
+  h.store.sketchImageUrl = async (id, assetId) => { reads.push([id, assetId]); return url; };
+  h.store.assetUrl = async id => { reads.push([id]); return url; };
+  const invoke = (win, name, ...args) => h.handlers.get('town:' + name)(h.event(win), ...args);
+  const detach = async () => {
+    h.ipc.emit('town:drag-start', h.event(board), { id: sheet.id, x: 48, y: 14 });
+    h.cursor({ x: 1510, y: 320 });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    h.controller.finishDrag();
+    const win = h.windows[1];
+    win.emit('ready-to-show');
+    return win;
+  };
+  return { ...h, board, sheet, photo, source, input, url, uploads, reads, invoke, detach };
+}
+
+test('贴纸只能由当前账号的窗口上传与读取，换号后不返回旧账号的图片', async t => {
+  const { board, input, url, handlers, event, store, invoke } = await sketchPhotos(t);
+  const writes = [];
+  const art = 'u-934bd9ea-7cfc-4d57-b15f-d160e98282d5';
+  store.sticker = async data => { writes.push(data); return data.action === 'read' ? { ok: true, url } : { ok: true, art }; };
+  const upload = { ...input, action: 'upload' };
+  const call = patch => invoke(board, 'sticker', { ...upload, ...patch });
+  for (const bad of [{ owner: '别人' }, { mime: 'image/svg+xml' }, { workDate: '2025-01-01' },
+    { action: 'read', art: '../文件' }, { action: 'place', sticker: { kind: 'sticker', version: 0 } }]) {
+    assert.equal((await call(bad)).ok, false);
+  }
+  assert.equal((await handlers.get('town:sticker')({ ...event(board), senderFrame: {} }, upload)).ok, false);
+  assert.equal(writes.length, 0);
+  assert.deepEqual(await call({}), { ok: true, art });
+  assert.equal(writes[0].noteId, undefined);
+  assert.deepEqual(await call({ action: 'read', art }), { ok: true, url });
+  const pending = call({ action: 'read', art });
+  store.publish({ accountName: '另一个账号' });
+  assert.equal((await pending).ok, false);
+});
+
+test('贴纸在大画板与独立草图间移动，核对落点、版本、一次性凭据和原纸', async t => {
+  const h = await sketchPhotos(t);
+  const { board, sheet, invoke, input: { owner, workDate } } = h;
+  const moves = [];
+  const shape = { kind: 'sticker', id: 'sticker-01', art: 'bear-sitting', x: 45, y: 54,
+    w: 96, h: 96, seed: 1, weight: 6, rim: '#ffffff' };
+  const sticker = { ...shape, version: 2 };
+  h.store.state.stickers = [sticker];
+  h.store.sticker = async move => { moves.push(move); return { ok: true }; };
+  const call = (win, action, patch) => invoke(win, 'sticker', { owner, workDate, sticker, action, ...patch });
+  assert.equal((await call(board, 'place', { sticker: { ...shape, version: 1 } })).ok, false);
+  h.ipc.emit('town:viewport', h.event(board), { x: 64, y: 112, width: 1072, height: 648, scrollLeft: 0, scrollTop: 115 });
+  const win = await h.detach();
+  assert.equal((await call(win, 'place', { remove: true })).ok, false);
+  const next = JSON.parse(sheet.body);
+  next.shapes.push(shape);
+  const patch = { noteId: sheet.id, original: sheet.body, body: JSON.stringify(next), toBoard: false };
+  assert.equal((await call(board, 'move', patch)).ok, false);
+  assert.equal((await call(win, 'move', patch)).ok, false);
+  h.cursor({ x: win.bounds.x + FLOAT_PAD + 37, y: win.bounds.y + FLOAT_PAD + 86 });
+  assert.ok((await call(board, 'offer')).ok);
+  const { token } = win.webContents.sent.find(row => row[0] === 'town:sketch-sticker')[1];
+  assert.equal((await call(win, 'move', { ...patch, token, original: '旧纸' })).ok, false);
+  assert.equal(moves.length, 0);
+  assert.ok((await call(win, 'move', { ...patch, token })).ok);
+  assert.equal((await call(win, 'move', { ...patch, token })).ok, false);
+  assert.equal(moves.length, 1);
+  sheet.body = patch.body;
+  h.store.state.stickers = [];
+  h.cursor({ x: 664, y: 412 });
+  const out = { ...patch, body: patch.original, original: sheet.body, toBoard: true, sticker: { ...shape, version: 0 } };
+  assert.ok((await call(win, 'move', out)).ok);
+  assert.deepEqual(moves[1].sticker, { ...shape, version: 0, x: 352, y: 267 });
+  assert.equal(h.uploads.length, 0);
+});
+
+test('草图图片只在纸所在的窗口读写，主进程生成编号，历史页只读，切号后丢弃迟到的读图结果', async t => {
+  const { board, sheet, photo, source, input, url, uploads, reads, invoke, detach, handlers, event, store, add } = await sketchPhotos(t);
+  const upload = (win, patch = {}) => invoke(win, 'upload-image', { ...input, ...patch });
+  const read = (win, id = source.assetId) => invoke(win, 'read-image', id, sheet.id);
+  const ordinary = await add({});
+  for (const patch of [{ noteId: ordinary.id }, { owner: '别人' }, { workDate: '2026-11-08' }, { assetId: photo.id },
+    { placement: { frame: 'daisy' } }, { mime: 'image/svg+xml' }, { mime: 'image/png' }, { data: '无效' },
+    { data: Buffer.from('GIF89a').toString('base64') + 'A' }, { data: 'A'.repeat(12 * 1024 * 1024) }]) {
+    assert.equal((await upload(board, patch)).ok, false);
+  }
+  assert.equal(uploads.length, 0);
+  const result = await upload(board);
+  assert.ok(result.ok && result.assetId);
+  assert.deepEqual(uploads[0], { assetId: result.assetId, noteId: sheet.id, workDate: input.workDate,
+    placement: { frame: '' }, name: input.name, mime: input.mime, data: input.data });
+  const child = { ...event(board), senderFrame: {} };
+  assert.equal((await handlers.get('town:upload-image')(child, input)).ok, false);
+  assert.equal(await handlers.get('town:read-image')(child, source.assetId, sheet.id), '');
+  assert.equal(await read(board, result.assetId), '', '已上传但还没放到纸上的图不能只凭编号读取');
+  assert.equal(await read(board, photo.id), '');
+  assert.equal(await invoke(board, 'read-image', source.assetId), '');
+  assert.equal(reads.length, 0);
+  assert.equal(await invoke(board, 'read-image', photo.id), url);
+  assert.equal(await read(board), url);
+  assert.deepEqual(reads.at(-1), [sheet.id, source.assetId]);
+  const floating = await detach();
+  assert.equal(await read(board), '');
+  assert.equal((await upload(board)).ok, false);
+  assert.equal(await invoke(floating, 'read-image', photo.id), '');
+  assert.equal(await read(floating), url);
+  store.view('2026-11-08');
+  const history = { ...sheet, id: 'old-sketch', day: store.state.viewDate };
+  store.items.push(history);
+  assert.equal(await invoke(board, 'read-image', source.assetId, history.id), url);
+  assert.equal((await upload(board, { noteId: history.id, workDate: history.day })).ok, false);
+  assert.equal((await upload(floating)).ok, true, '小镇翻到昨天也可在今天的桌面草图贴图');
+  const pending = read(floating);
+  store.publish({ accountName: '别人' });
+  assert.equal(await pending, '');
+});
+
+test('草图与画板移动同一张原图，落点使用相纸样式，不上传副本', async t => {
+  const h = await sketchPhotos(t);
+  const { board, source, sheet, photo } = h;
+  const original = sheet.body;
+  const body = JSON.stringify({ ...JSON.parse(original), shapes: [] });
+  const moves = [];
+  h.store.moveSketchImage = async move => { moves.push(move); return { ok: true }; };
+  h.ipc.emit('town:viewport', h.event(board), { x: 64, y: 112, width: 1072, height: 648, scrollLeft: 0, scrollTop: 115 });
+  const out = (win, patch = {}) => h.invoke(win, 'sketch-image-out', { ...source, original, body, ...patch });
+  const floating = await h.detach();
+  h.cursor({ x: 1800, y: 410 });
+  assert.equal((await out(floating)).ok, false);
+  h.cursor({ x: 664, y: 412 });
+  for (const patch of [{ owner: '别人' }, { assetId: photo.id }, { original: '旧图' }, { body: original }]) {
+    assert.equal((await out(floating, patch)).ok, false);
+  }
+  assert.equal((await out(board)).ok, false);
+  const look = { frame: 'yellow-tape', tapeLayout: 'top-left', tapeCount: 2 };
+  assert.ok((await out(floating, { look, width: 991, x: -1 })).ok);
+  assert.deepEqual(moves, [{ assetId: source.assetId, owner: source.owner, workDate: source.workDate,
+    noteId: sheet.id, original, body, toBoard: true, placement: {
+      x: 280, y: 185, width: 240, height: 260, size: 100, rot: 0, labelDate: source.workDate, ...look,
+    } }]);
+  h.store.view('2026-11-08');
+  assert.equal((await out(floating)).ok, false);
+  assert.equal(h.uploads.length, 0);
+  assert.deepEqual(h.store.patches, []);
+  assert.deepEqual(h.store.removed, []);
+});
+
+test('相纸移入白纸按账号、原正文和可见相纸核对，拒绝浮窗自行挑选相纸', async t => {
+  const h = await sketchPhotos(t);
+  const { board, source, sheet, photo } = h;
+  const moves = [];
+  h.store.moveSketchImage = async move => { moves.push(move); return { ok: true }; };
+  const next = JSON.parse(sheet.body);
+  next.shapes.push({ ...next.shapes[0], id: '新图', assetId: photo.id });
+  const data = { ...source, original: sheet.body, body: JSON.stringify(next), assetId: photo.id };
+  const place = (win, patch = {}) => h.invoke(win, 'sketch-image-in', { ...data, ...patch });
+  for (const patch of [{ workDate: '2025-01-01' }, { owner: '别人' }, { original: '旧图' },
+    { body: sheet.body }, { assetId: source.assetId }]) assert.equal((await place(board, patch)).ok, false);
+  assert.ok((await place(board)).ok);
+  assert.equal(moves.length, 1);
+  assert.equal(moves[0].assetId, photo.id);
+  assert.equal(moves[0].toBoard, false);
+  const floating = await h.detach();
+  assert.equal((await place(board)).ok, false);
+  assert.equal((await place(floating)).ok, false);
+  h.cursor({ x: floating.bounds.x + FLOAT_PAD + 37, y: floating.bounds.y + FLOAT_PAD + 86 });
+  assert.ok((await h.invoke(board, 'offer-photo', { ...source, assetId: photo.id })).ok);
+  const { token } = floating.webContents.sent.find(row => row[0] === 'town:sketch-photo')[1];
+  assert.equal((await place(floating, { token: '过期' })).ok, false);
+  assert.ok((await place(floating, { token })).ok);
+  assert.equal((await place(floating, { token })).ok, false);
+  assert.equal(moves.length, 2);
+  assert.equal(h.uploads.length, 0);
+});
+
+test('大画板只把当前相纸送进鼠标落到的展开草图，跳过阴影和折起状态，异步换号后不发送', async t => {
+  const h = await sketchPhotos(t);
+  const { board, sheet, photo, input, url } = h;
+  const win = await h.detach();
+  const data = { assetId: photo.id, owner: input.owner, workDate: input.workDate };
+  const offer = (patch = {}) => h.invoke(board, 'offer-photo', { ...data, ...patch });
+  const sent = () => win.webContents.sent.filter(([channel]) => channel === 'town:sketch-photo');
+  const left = win.bounds.x + FLOAT_PAD, top = win.bounds.y + FLOAT_PAD;
+  h.cursor({ x: left - 1, y: top + 40 });
+  assert.equal((await offer()).ok, false);
+  h.cursor({ x: left + 31, y: top + 89 });
+  assert.equal((await h.invoke(win, 'offer-photo', data)).ok, false);
+  assert.equal((await offer({ assetId: h.source.assetId })).ok, false);
+  assert.equal((await offer({ owner: '别人' })).ok, false);
+  assert.deepEqual(await offer(), { ok: true });
+  const token = sent()[0][1].token;
+  assert.ok(token);
+  assert.deepEqual(sent(), [['town:sketch-photo', { id: sheet.id, token, assetId: photo.id, url, x: 31, y: 89, owner: input.owner, workDate: input.workDate }]]);
+  assert.equal(h.uploads.length, 0);
+  assert.deepEqual(h.store.removed, []);
+  h.ipc.emit('town:fold', h.event(win), { id: sheet.id, folded: true });
+  assert.equal((await offer()).ok, false);
+  h.ipc.emit('town:fold', h.event(win), { id: sheet.id, folded: false });
+  const pending = offer();
+  h.store.publish({ accountName: '别人' });
+  assert.equal((await pending).ok, false);
+  assert.equal(sent().length, 1);
 });
 
 test('洗出来的原图叫什么（11-27）：用当初的名字、扩展名跟着真实格式；粘贴进来的叫「手账熊-那天」', () => {

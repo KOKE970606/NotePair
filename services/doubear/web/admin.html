@@ -107,12 +107,6 @@
                 <label>地址<input id="baseUrl" type="url" placeholder="https://api.example.com/v1" /></label>
                 <label>密钥<input id="apiKey" type="password" autocomplete="off" placeholder="留空表示不改" /></label>
                 <label id="personalModelLine" hidden>模型名称<input id="personalModel" list="modelOptions" placeholder="输入名称，或从获取的列表里选"></label>
-                <details id="personalSketch" hidden>
-                  <summary>小熊接笔 · 模型与提示词</summary>
-                  <p class="hint" id="personalSketchHint"></p>
-                  <label>接笔模型（选填）<input id="sketchModel" list="modelOptions" placeholder="留空跟随上面的模型"></label>
-                  <div id="personalPrompt"></div>
-                </details>
                 <div class="row">
                   <button type="submit" class="tape-btn">保存网关</button>
                   <button type="button" id="testBtn" class="tape-btn ghost">测试连接</button>

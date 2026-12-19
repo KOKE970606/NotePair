@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf, WATER_COLOR } = require('./notes-local.cjs');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
+const { SKETCH_COLOR } = require('./note-kinds.cjs');
 
 /**
  * 受控的主机替身：模拟幂等、版本冲突、删除、断线与 401。
@@ -31,7 +32,8 @@ function fakeServer() {
     const plan = server.notes.get(key(`daily-plan-${date}`));
     return copy({
       date, today: server.today, ownerId: `u-${server.current}`,
-      notes: notes.filter(row => !row.deleted), assets: assets.filter(row => !row.deleted),
+      notes: notes.filter(row => !row.deleted), assets: assets.filter(row => !row.deleted && row.noteId == null),
+      attachedAssets: assets.filter(row => !row.deleted && row.noteId != null),
       deletedDailyPlan: plan?.deleted ? plan : undefined,
       deletions: {
         notes: notes.filter(row => row.deleted).map(({ noteId, rowVersion }) => ({ noteId, rowVersion })),
@@ -61,7 +63,8 @@ function fakeServer() {
     };
 
     if (u.pathname === '/api/notes/status') {
-      return replied({ user: { id: `u-${server.current}`, name: server.current }, timezone: 'Asia/Singapore', today: server.today });
+      return replied({ user: { id: `u-${server.current}`, name: server.current }, timezone: 'Asia/Singapore', today: server.today,
+        sketchImages: server.sketchImages, stickers: !!server.sticker });
     }
     if (u.pathname === '/api/notes/day') {
       return replied(await server.day(u.searchParams.get('date')));
@@ -78,16 +81,41 @@ function fakeServer() {
       return replied(server.stamps.get(key(date)) || { date, weather: '', mood: '' });
     }
     if (u.pathname === '/api/notes/history') return replied({ dates: [] });
-    if (u.pathname === '/api/notes/sketch-assist' && server.assist) {
-      if (body.expectedOwnerId !== `u-${server.current}`) return respond(401, { error: '账号已经切换，重新打开这张草图试试' });
-      const { status, data } = await server.assist(body);
-      return respond(status, data);
+    if (body.expectedOwnerId && body.expectedOwnerId !== `u-${server.current}`) return respond(401, { error: '账号已经切换' });
+    if (u.pathname.startsWith('/api/notes/sticker/') && server.sticker) {
+      if (method === 'GET') return server.sticker('read', Object.fromEntries(u.searchParams));
+      const hit = replay();
+      if (hit) return hit;
+      const result = await server.sticker(u.pathname.split('/').pop(), body);
+      if (!result) return respond(409, { code: 'conflict' });
+      const ack = copy({ ok: true, opId: body.opId, ...result });
+      server.ops.set(key(body.opId), ack);
+      if (server.dropStickerAck) { server.dropStickerAck = false; throw new Error('贴纸已存，回执丢失'); }
+      return replied(ack);
     }
-
+    if (u.pathname === '/api/notes/sketch-move') {
+      const hit = replay();
+      if (hit) return hit;
+      const note = server.notes.get(key(body.noteId));
+      const image = server.assets.get(key(body.assetId));
+      if (!image || !note || note.contentRev !== body.baseRev || image.rowVersion !== body.baseRow ||
+          image.noteId !== (body.toBoard ? note.noteId : null)) return respond(409, { code: 'conflict' });
+      note.contentRev++;
+      note.rowVersion++;
+      note.body = body.body;
+      image.rowVersion++;
+      image.noteId = body.toBoard ? null : note.noteId;
+      if (body.toBoard) image.placement = body.placement;
+      const ack = copy({ ok: true, opId: body.opId, note, asset: image });
+      server.ops.set(key(body.opId), ack);
+      if (server.dropMoveAck) { server.dropMoveAck = false; throw new Error('移动已完成，回执丢失'); }
+      return replied(ack);
+    }
     // 图片资源：同一 opId 幂等回放，同一 assetId 不重复建。
     if (u.pathname === '/api/notes/asset/create') {
       const hit = replay();
       if (hit) return hit;
+      if (body.noteId && server.notes.get(key(body.noteId))?.workDate !== body.workDate) return respond(404, { error: '没有这张便利贴' });
       const existing = server.assets.get(key(body.assetId));
       if (existing) {
         const payload = { ok: true, opId: body.opId, created: false, asset: copy(existing) };
@@ -98,6 +126,8 @@ function fakeServer() {
         user: server.current,
         assetId: body.assetId,
         noteId: body.noteId ?? null,
+        mime: body.mime,
+        name: body.name,
         workDate: body.workDate,
         placement: { ...body.placement },
         rowVersion: 1,
@@ -229,10 +259,11 @@ function setup(t, over = {}) {
   // over.root 让“重开”测试复用同一本机分区；默认每次新临时目录。
   const root = over.root || fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-m2-'));
   const server = over.server || fakeServer();
+  const serverUrl = over.serverUrl || 'http://127.0.0.1:6820';
   let clock = over.clock || new Date('2026-11-09T02:00:00Z');
   const controller = createNotesDesktop({
     root,
-    serverUrl: 'http://127.0.0.1:6820',
+    serverUrl,
     fetchImpl: server.fetch,
     nativeImage: over.nativeImage,
     now: () => new Date(clock),
@@ -249,83 +280,9 @@ function setup(t, over = {}) {
     advance: (value) => {
       clock = value;
     },
-    localDir: () => path.join(root, 'sticky-m2', hostKeyOf('http://127.0.0.1:6820'), 'u-alice', 'notes'),
+    localDir: () => path.join(root, 'sticky-m2', hostKeyOf(serverUrl), 'u-alice', 'notes'),
   };
 }
-
-const assistInput = {
-  mode: 'frame', prompt: '理出步骤',
-  sketch: { title: '准备', shapes: [{ id: 'a', text: '备料' }], edges: [{ fromId: 'a', toId: null, label: '下一步' }] },
-};
-
-const assistFrame = { ok: true, frame: { title: '想法', nodes: ['备料', '下锅'], edges: [{ from: 0, to: 1, label: '然后' }] } };
-
-test('接笔只发框架所需文字和连线，拒绝其他模式和附图，预览不建贴', async t => {
-  const { controller, server } = setup(t);
-  const store = createStickyNotesAdapter({ notes: controller });
-  assert.match((await store.sketchAssist(assistInput)).error, /登录/);
-  assert.equal(server.calls.length, 0);
-  await store.start();
-  await controller._internals.settle();
-  const before = controller.snapshot().notes;
-  server.assist = () => ({ status: 200, data: assistFrame });
-  const { sketch } = assistInput;
-  const input = { ...assistInput, expectedOwnerId: 'u-bob', url: '/api/notes/save', sketch: {
-    ...sketch, strokes: ['笔迹不随文字发送'], shapes: [{ ...sketch.shapes[0], ink: '黑' }], edges: [{ ...sketch.edges[0], x: 12 }],
-  } };
-  for (const extra of [{ mode: 'journal' }, { image: 'data:image/png;base64,iVBORw0KGgo=' }, { image: null }]) {
-    assert.match((await store.sketchAssist({ ...assistInput, ...extra })).error, /格式/);
-  }
-  assert.deepEqual(await store.sketchAssist(input), assistFrame);
-  await controller._internals.settle();
-  assert.deepEqual(controller.snapshot().notes, before);
-  assert.deepEqual(server.calls.filter(call => call.path === '/api/notes/sketch-assist'), [{
-    method: 'POST', path: '/api/notes/sketch-assist', body: { ...assistInput, expectedOwnerId: 'u-alice' },
-  }]);
-  server.assist = () => ({ status: 200, data: { ok: true, text: '缺少框架' } });
-  assert.match((await store.sketchAssist(assistInput)).error, /暂时没能整理/);
-});
-
-test('整理草图遇到旧主机、断线和异常时不泄漏原始错误，不在恢复后补发', async t => {
-  const { controller, server } = setup(t);
-  await controller.start();
-  await controller._internals.settle();
-  const ask = () => controller.sketchAssist(assistInput);
-  assert.match((await ask()).error, /更新主机/);
-  server.online = false;
-  assert.match((await ask()).error, /连不上主机/);
-  server.online = true;
-  server.assist = () => ({ status: 500, data: { error: '内部堆栈' } });
-  assert.match((await ask()).error, /暂时没能整理/);
-  server.assist = () => ({ status: 503, data: { error: '还没有配置模型' } });
-  assert.deepEqual(await ask(), { error: '还没有配置模型' });
-  server.current = 'bob';
-  assert.match((await ask()).error, /账号已经切换/);
-  assert.equal(controller.snapshot().needsLogin, true);
-  assert.match((await ask()).error, /请先登录/);
-  await controller.start();
-  await controller._internals.settle();
-  assert.equal(server.calls.filter(call => call.path === '/api/notes/sketch-assist').length, 5);
-  server.current = null;
-  assert.match((await ask()).error, /重新登录/);
-  assert.equal(controller.snapshot().needsLogin, true);
-});
-
-test('接笔期间切号，迟到的框架和 401 都不影响新会话', async t => {
-  const { controller, server } = setup(t);
-  await controller.start();
-  for (const status of [200, 401]) {
-    const { promise, resolve } = Promise.withResolvers();
-    server.assist = () => promise;
-    const pending = controller.sketchAssist(assistInput);
-    if (status === 200) server.current = 'bob';
-    else controller.clearIdentity(); // 同一账号退出再登录，旧会话的 401 也不能让它再次退出。
-    await controller.start();
-    resolve({ status, data: status === 200 ? assistFrame : { error: '请先登录' } });
-    assert.deepEqual(await pending, { error: '登录账号已变化' });
-    assert.equal(controller.snapshot().needsLogin, false);
-  }
-});
 
 test('命令行只碰登录账号，翻历史时仍写今天，正在编辑或版本变了不盖掉原稿', async t => {
   const { createPen } = require('./pen.cjs');
@@ -1486,6 +1443,501 @@ test('退出流程：flush 等到本机写完成才返回，本机写失败时 o
 const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
 const pngData = () => PNG_BYTES.toString('base64');
 
+const imageShape = (assetId, id = '插图') => ({ id, kind: 'image', assetId, x: 30, y: 60, w: 96, h: 64, seed: 9 });
+const imageBody = (...shapes) => JSON.stringify({ kind: 'sketch', v: 1, title: '春游', shapes, edges: [], strokes: [] });
+const sketchUpload = (paper, assetId) => ({ assetId, noteId: paper.id, workDate: paper.day, name: '花.png', mime: 'image/png', data: pngData() });
+
+const customArt = 'u-00000000-1234-1234-1234-123456789abc';
+const stickerShape = { kind: 'sticker', id: 'leaf_1', art: 'tulip', x: 20, y: 44, w: 70, h: 80, weight: 3, rim: '#fff7DF', seed: 9 };
+const stickerDay = { owner: 'alice', workDate: '2026-11-09' };
+
+test('收藏模板的本机分区隔离主机和账号，断线重开仍能取到同一册', async t => {
+  const { controller, root, server } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  assert.equal(store.snapshot().templateScope, '');
+  await store.start();
+  const scope = store.snapshot().templateScope;
+  assert.match(scope, /^[0-9a-f]{64}$/);
+  server.current = 'bob';
+  await store.start();
+  assert.notEqual(store.snapshot().templateScope, scope);
+  server.current = null;
+  await store.start();
+  assert.equal(store.snapshot().templateScope, '');
+  server.current = 'alice';
+  await store.start();
+  assert.equal(store.snapshot().templateScope, scope);
+  await controller.shutdown();
+  server.online = false;
+  const offline = setup(t, { root, server }).controller;
+  await offline.start();
+  assert.equal(offline.snapshot().templateScope, scope);
+  await offline.shutdown();
+  server.online = true;
+  const other = setup(t, { root, server, serverUrl: 'http://second-host.test' }).controller;
+  await other.start();
+  assert.notEqual(other.snapshot().templateScope, scope);
+});
+
+test('贴纸上传只记一次，可立即入纸，画板翻历史时浮窗仍可用，断线重开只取本账号缓存', async t => {
+  const { controller, root, server, localDir } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  server.sticker = async (_, { name, mime }) => ({ art: customArt, name, mime });
+  await store.start();
+  const paper = await store.add({ color: SKETCH_COLOR });
+  const flower = { ...stickerShape, art: customArt };
+  const upload = { ...stickerDay, action: 'upload', name: '花.png', mime: 'image/png', data: pngData() };
+  const read = { ...stickerDay, action: 'read', art: customArt };
+  const pic = { ok: true, url: 'data:image/png;base64,' + pngData() };
+  assert.equal(store.patch(paper.id, { body: imageBody(flower) }).ok, false, '未入库的图案不能写进纸');
+  assert.equal(store.patch(paper.id, { body: imageBody(stickerShape) }).ok, true);
+  await store.view('2026-11-08');
+  for (const patch of [{ workDate: '2026-11-08' }, { mime: 'image/gif' }, { owner: 'bob' }, { data: '../私密' }]) {
+    assert.equal((await store.sticker({ ...upload, ...patch })).ok, false);
+  }
+  server.dropStickerAck = true;
+  assert.deepEqual(await store.sticker(upload), { ok: true, art: customArt });
+  const uploads = server.calls.filter(row => row.path.endsWith('sticker/upload'));
+  assert.equal(uploads.length, 2);
+  assert.equal(uploads[0].body.expectedOwnerId, 'u-alice');
+  assert.equal(uploads[0].body.opId, uploads[1].body.opId);
+  assert.deepEqual(store.snapshot().stickerLibrary, [{ art: customArt, name: '花.png' }]);
+  assert.deepEqual(await store.sticker({ ...read, workDate: '2026-11-08' }), pic);
+  assert.equal(store.patch(paper.id, { body: imageBody(flower) }, true).ok, true);
+  assert.equal(await controller._internals.settle(), true);
+  assert.equal(server.note(paper.id).body, imageBody(flower));
+  await controller.shutdown();
+  server.online = false;
+  const again = createStickyNotesAdapter({ notes: setup(t, { root, server }).controller });
+  await again.start();
+  assert.deepEqual(await again.sticker(read), pic);
+  const cache = path.join(path.dirname(localDir()), 'stickers');
+  assert.deepEqual(fs.readFileSync(path.join(cache, customArt)), PNG_BYTES);
+  assert.ok(!fs.readFileSync(path.join(cache, 'index.json'), 'utf8').includes(pngData()));
+  const builtin = { ...stickerShape, id: 'cloud-2', art: 'cloud' };
+  assert.equal(again.patch(paper.id, { body: imageBody(flower, stickerShape) }).ok, false, '同一纸内实例编号不能重复');
+  for (const patch of [{ version: 0 }, { weight: 5 }, { rim: '#fff' }, { data: pngData() }, { art: '未知' }]) {
+    assert.equal(again.patch(paper.id, { body: imageBody({ ...flower, ...patch }) }).ok, false);
+  }
+  assert.equal(again.patch(paper.id, { body: imageBody(flower, builtin) }).ok, true, '普通草图离线可编辑');
+  server.online = true;
+  server.current = 'bob';
+  await again.start();
+  assert.deepEqual(again.snapshot().stickerLibrary, []);
+  assert.equal((await again.sticker(read)).ok, false);
+  assert.equal((await again.sticker({ ...read, owner: 'bob' })).ok, false);
+  assert.equal(server.calls.filter(row => row.path.endsWith('sticker/read')).length, 0);
+});
+
+test('画板贴纸独立摆放与删除，入纸去掉版本，拖回沿用原编号和主机新版本，失败不留补传', async t => {
+  const { controller, server } = setup(t);
+  let version = 0;
+  server.sticker = async (action, input) => {
+    const note = action === 'move' && server.notes.get('alice:' + input.noteId);
+    if (note) { note.contentRev++; note.rowVersion++; note.body = input.body; }
+    version++;
+    return { sticker: !input.sticker || (note && !input.toBoard) ? null : { ...input.sticker, version }, note };
+  };
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const place = { ...stickerDay, action: 'place', sticker: { ...stickerShape, version: 0 } };
+  assert.equal((await store.sticker(place)).ok, true);
+  assert.deepEqual(store.snapshot().items, []);
+  assert.deepEqual(store.snapshot().stickers, [{ ...stickerShape, version: 1 }]);
+  assert.equal((await store.sticker(place)).ok, false, '旧行版不覆盖');
+  const changed = { ...stickerShape, version: 1, x: 80 };
+  assert.equal((await store.sticker({ ...place, sticker: changed })).ok, true);
+  const row = store.snapshot().stickers[0];
+  const paper = await store.add({ color: SKETCH_COLOR });
+  const input = { ...stickerDay, action: 'move', noteId: paper.id, original: paper.body, body: imageBody(stickerShape), toBoard: false, sticker: row };
+  assert.equal((await store.sticker({ ...input, sticker: { ...row, x: 42 } })).ok, false, '入纸时仍须核对原画板坐标');
+  const counts = [];
+  store.subscribe(state => counts.push(state.stickers.length + JSON.parse(state.items.find(item => item.id === paper.id).body).shapes.length));
+  server.dropStickerAck = true;
+  assert.equal((await store.sticker(input)).ok, true);
+  const moves = server.calls.filter(row => row.path.endsWith('sticker/move'));
+  assert.equal(moves.length, 2);
+  assert.deepEqual(moves[0].body, moves[1].body);
+  assert.equal(moves[0].body.baseRev, 1);
+  assert.equal(moves[0].body.baseVersion, 2);
+  assert.deepEqual(moves[0].body.sticker, { ...stickerShape, x: 80 });
+  assert.deepEqual(store.snapshot().stickers, []);
+  assert.equal(store.floating(paper.id).body, input.body);
+  const out = { ...input, original: input.body, body: input.original, toBoard: true, sticker: place.sticker };
+  assert.equal((await store.sticker({ ...out, original: input.original })).ok, false);
+  server.online = false;
+  assert.match((await store.sticker(out)).error, /连上主机/);
+  server.online = true;
+  await controller._internals.settle();
+  assert.equal(server.calls.filter(row => row.path.endsWith('sticker/move')).length, 2);
+  assert.equal((await store.sticker(out)).ok, true);
+  assert.deepEqual(store.snapshot().stickers, [{ ...stickerShape, version: 4 }]);
+  assert.equal(store.floating(paper.id).body, paper.body);
+  assert.ok(counts.length > 0 && counts.every(n => n === 1), '同一轮广播里只有一张贴纸');
+  assert.equal((await store.sticker({ ...place, sticker: store.snapshot().stickers[0], remove: true })).ok, true);
+  assert.deepEqual(store.snapshot().stickers, []);
+});
+
+test('另一台桌面从主机读入历史贴纸，切号后丢弃迟到原图，不把旧图写进新账号', async t => {
+  const { controller, server, localDir } = setup(t);
+  const day = server.day, date = '2026-11-08';
+  const row = { ...stickerShape, art: customArt, version: 9 };
+  const receive = Promise.withResolvers(), finish = Promise.withResolvers();
+  server.day = d => ({ ...day(d), stickers: d === date ? [row] : [],
+    stickerLibrary: server.current === 'alice' ? [{ art: customArt, name: '一朵花' }] : [] });
+  server.sticker = async (action, query) => {
+    receive.resolve({ action, query });
+    await finish.promise;
+    return new Response(PNG_BYTES, { headers: { 'Content-Type': 'image/png' } });
+  };
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  await store.view(date);
+  assert.deepEqual(store.snapshot().stickers, [row]);
+  assert.deepEqual(store.snapshot().items, []);
+  assert.equal((await store.sticker({ ...stickerDay, action: 'place', sticker: row, workDate: date, remove: true })).ok, false);
+  const pending = store.sticker({ ...stickerDay, workDate: date, action: 'read', art: customArt });
+  try {
+    assert.deepEqual(await receive.promise, { action: 'read', query: { expectedOwnerId: 'u-alice', art: customArt } });
+    server.current = 'bob';
+    await store.start();
+  } finally { finish.resolve(); }
+  assert.equal((await pending).ok, false);
+  assert.deepEqual(store.snapshot().stickers, []);
+  assert.deepEqual(store.snapshot().stickerLibrary, []);
+  assert.equal(fs.existsSync(path.join(localDir(), '..', '..', 'u-bob', 'stickers', customArt)), false);
+});
+
+test('草图与画板互拖只改同一原图的归属，丢回执不重复移动，保留原相纸尺寸、样式和多行批注', async t => {
+  const { server, root, controller } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const paper = await store.add({ color: SKETCH_COLOR });
+  const assetId = 'move-same-asset';
+  const first = imageShape(assetId);
+  const original = imageBody(first, imageShape(assetId, '另一处'));
+  assert.equal((await store.uploadImage(sketchUpload(paper, assetId))).ok, true);
+  assert.equal(store.patch(paper.id, { body: original }).ok, true);
+  const placement = { x: 90, y: 100, width: 240, height: 260, frame: 'yellow-tape', tapeLayout: 'sides', tapeCount: 2 };
+  const out = { noteId: paper.id, assetId, workDate: paper.day, owner: 'alice', original, body: paper.body, toBoard: true, placement };
+  const back = { noteId: paper.id, assetId, workDate: paper.day, owner: 'alice', original: paper.body, body: imageBody(first), toBoard: false };
+  const photo = () => store.snapshot().items.find(row => row.kind === 'photo');
+  const snapshots = [];
+  store.subscribe(state => {
+    const hasPhoto = state.items.some(row => row.id === assetId);
+    const onPaper = state.items.find(row => row.id === paper.id)?.body.includes(assetId);
+    snapshots.push([hasPhoto, onPaper]);
+  });
+  server.dropMoveAck = true;
+  assert.equal((await store.moveSketchImage(out)).ok, true);
+  assert.equal(photo().id, assetId);
+  assert.equal(photo().placement.frame, placement.frame);
+  assert.equal(photo().placement.labelDate, paper.day);
+  assert.equal(await store.sketchImageUrl(paper.id, assetId), '');
+  const labelText = '第一行\n第二行\n第三行';
+  const previous = { width: 320, height: 300, size: 85, rot: -12, frame: 'pink-tape', tapeLayout: 'top-left', tapeCount: 1,
+    labelText, labelDate: '秋天' };
+  assert.equal(store.patch(assetId, previous).ok, true);
+  assert.equal((await store.moveSketchImage(back)).ok, true, '先补齐刚改过的相纸批注和样式');
+  assert.equal(photo(), undefined);
+  assert.equal(await store.assetUrl(assetId), '');
+  assert.equal(await store.sketchImageUrl(paper.id, assetId), 'data:image/png;base64,' + pngData());
+  assert.equal((await store.moveSketchImage({ ...out, original: back.body })).ok, true);
+  assert.deepEqual(photo().placement, { ...previous, x: 50, y: 80 });
+  assert.equal(snapshots.every(([onBoard, onPaper]) => onBoard !== onPaper), true, '一次广播只能出现在一边');
+  const moves = server.calls.filter(c => c.path === '/api/notes/sketch-move').map(c => c.body);
+  assert.deepEqual(moves.map(m => [m.toBoard, m.baseRev, m.baseRow]), [[true, 2, 1], [true, 2, 1], [false, 3, 3], [true, 4, 4]]);
+  assert.deepEqual(moves[0], moves[1]);
+  assert.equal(Object.hasOwn(moves[2], 'placement'), false);
+  assert.equal(moves.every(m => m.expectedOwnerId === 'u-alice' && m.assetId === assetId && !Object.hasOwn(m, 'data')), true);
+  assert.equal(server.calls.filter(c => c.path === '/api/notes/asset/create').length, 1);
+  assert.equal(server.assets.size, 1);
+  assert.equal((await store.flush()).pending, 0);
+  await controller.shutdown();
+  server.online = false;
+  const offline = createStickyNotesAdapter({ notes: setup(t, { root, server }).controller });
+  await offline.start();
+  assert.equal(offline.floating(paper.id).body, paper.body);
+  assert.equal(await offline.assetUrl(assetId), 'data:image/png;base64,' + pngData());
+  assert.deepEqual(offline.snapshot().items.find(row => row.id === assetId).placement, { ...previous, x: 50, y: 80 });
+});
+
+test('移动相纸遇到错账号、日期、旧稿、断线或版本冲突，原图留在原处，不排队重发', async t => {
+  const { server, controller } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const paper = await store.add({ color: SKETCH_COLOR });
+  const assetId = 'stay-on-board-001';
+  await store.uploadImage({ ...sketchUpload(paper, assetId), noteId: null });
+  await controller._internals.settle();
+  const move = { owner: 'alice', workDate: paper.day, noteId: paper.id, assetId, original: paper.body,
+    body: imageBody(imageShape(assetId)), toBoard: false };
+  for (const patch of [{ owner: 'bob' }, { workDate: '2026-11-08' }, { original: imageBody() }, { body: paper.body }]) {
+    assert.equal((await store.moveSketchImage({ ...move, ...patch })).ok, false);
+  }
+  server.online = false;
+  assert.match((await store.moveSketchImage(move)).error, /连上主机/);
+  server.online = true;
+  assert.equal(server.calls.some(c => c.path === '/api/notes/sketch-move'), false);
+  server.assets.get('alice:' + assetId).rowVersion++;
+  assert.equal((await store.moveSketchImage(move)).ok, false);
+  assert.equal(await controller._internals.settle(), true);
+  assert.equal((await store.flush()).pending, 0);
+  assert.equal(store.floating(paper.id).body, paper.body);
+  assert.equal(await store.sketchImageUrl(paper.id, assetId), '');
+  assert.equal(await store.assetUrl(assetId), 'data:image/png;base64,' + pngData());
+  assert.equal(server.calls.filter(c => c.path === '/api/notes/sketch-move').length, 1);
+});
+
+test('等待移动回执时避免同纸重入、覆盖相纸和提前刷新，切号丢弃迟到回执', async t => {
+  const server = fakeServer();
+  const fetch = server.fetch;
+  const received = Promise.withResolvers(), finish = Promise.withResolvers();
+  server.fetch = async (url, init) => {
+    const reply = await fetch(url, init);
+    if (new URL(url).pathname === '/api/notes/sketch-move') {
+      received.resolve();
+      await finish.promise;
+    }
+    return reply;
+  };
+  const { controller } = setup(t, { server });
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const paper = await store.add({ color: SKETCH_COLOR });
+  const assetId = 'moving-still-001';
+  await store.uploadImage({ ...sketchUpload(paper, assetId), noteId: null });
+  const move = { owner: 'alice', workDate: paper.day, noteId: paper.id, assetId, original: paper.body,
+    body: imageBody(imageShape(assetId)), toBoard: false };
+  const delayed = store.moveSketchImage(move);
+  try {
+    await received.promise;
+    assert.equal((await store.moveSketchImage(move)).ok, false);
+    assert.equal((await controller.saveAssetPatch(assetId, { x: 425 })).ok, false);
+    await store.start();
+    assert.equal(store.floating(paper.id).body, paper.body);
+    assert.equal(await store.assetUrl(assetId), 'data:image/png;base64,' + pngData());
+    server.current = 'bob';
+    await store.start();
+  } finally { finish.resolve(); }
+  assert.equal((await delayed).ok, false);
+  assert.deepEqual(store.snapshot().items, []);
+  assert.equal(await store.sketchImageUrl(paper.id, assetId), '');
+  assert.equal(await controller.localStore.readAssetBytes('u-bob', assetId), null);
+  server.current = 'alice';
+  await store.start();
+  assert.equal(store.floating(paper.id).body, move.body);
+  assert.equal(await store.assetUrl(assetId), '');
+  assert.equal(await store.sketchImageUrl(paper.id, assetId), 'data:image/png;base64,' + pngData());
+  assert.equal(server.calls.filter(c => c.path === '/api/notes/sketch-move').length, 1);
+});
+
+test('草图离线建纸插图，跨日重开按建纸、传图、存完整正文的顺序补交', async t => {
+  const { server, root, controller } = setup(t);
+  await controller.start();
+  await controller.shutdown();
+  server.online = false;
+  const offline = setup(t, { server, root }).controller;
+  const store = createStickyNotesAdapter({ notes: offline });
+  await store.start();
+  const paper = await store.add({ color: SKETCH_COLOR });
+  const assetId = 'sketch-offline-001';
+  const label = { kind: 'rect', id: '框', text: '花' };
+  const body = imageBody(label, imageShape(assetId));
+  assert.equal((await store.uploadImage(sketchUpload(paper, assetId))).ok, true);
+  assert.equal(store.patch(paper.id, { body }).ok, true);
+  assert.equal((await store.flush()).ok, true);
+  const [meta] = await offline.localStore.listAssetRecords('u-alice');
+  assert.equal(meta.noteId, paper.id);
+  assert.equal(meta.uploaded, false);
+  assert.equal(JSON.stringify(await offline.localStore.list('u-alice')).includes(pngData()), false);
+  await offline.shutdown();
+
+  server.today = '2026-11-10';
+  const restored = setup(t, { server, root, clock: new Date('2026-11-10T02:00Z') }).controller;
+  const reopened = createStickyNotesAdapter({ notes: restored });
+  await reopened.start();
+  await reopened.view(paper.day);
+  assert.deepEqual(reopened.snapshot().items.map(row => row.kind), ['note']);
+  assert.equal(reopened.snapshot().items[0].body, body);
+  assert.equal(await reopened.sketchImageUrl(paper.id, assetId), 'data:image/png;base64,' + pngData());
+  assert.equal((await reopened.uploadImage(sketchUpload(paper, 'sketch-hist-002'))).ok, false);
+  server.calls.length = 0;
+  server.online = true;
+  await reopened.start();
+  assert.equal(await restored._internals.settle(), true);
+  const calls = server.calls.filter(call => call.method === 'POST');
+  assert.deepEqual(calls.map(call => call.path), ['/api/notes/create', '/api/notes/asset/create', '/api/notes/save']);
+  assert.equal(calls.every(call => call.body.expectedOwnerId === 'u-alice' && call.body.noteId === paper.id), true);
+  assert.equal(calls[0].body.body, imageBody(label));
+  assert.equal(calls[1].body.workDate, paper.day);
+  assert.equal(calls[1].body.opId, meta.opId);
+  assert.equal(calls[1].body.data, pngData());
+  assert.equal(server.note(paper.id).body, body);
+  assert.equal(server.note(paper.id).contentRev, 2);
+});
+
+test('草图离线插图后马上撕掉，先补交原图与完整正文，撤回撕纸后原图仍在', async t => {
+  const { controller, server } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const paper = await store.add({ color: SKETCH_COLOR });
+  await controller._internals.settle();
+  server.online = false;
+  const first = 'sketch-first-001', second = 'sketch-second-02';
+  for (const assetId of [first, second]) assert.equal((await store.uploadImage(sketchUpload(paper, assetId))).ok, true);
+  const body = imageBody(imageShape(first));
+  assert.equal(store.patch(paper.id, { body: imageBody(imageShape(first), imageShape(second, '另一张')) }).ok, true);
+  assert.equal(store.patch(paper.id, { body }).ok, true);
+  store.remove(paper.id);
+  await store.flush();
+  server.calls.length = 0;
+  server.online = true;
+  await store.start();
+  assert.equal(await controller._internals.settle(), true);
+  const posts = server.calls.filter(c => c.method === 'POST');
+  assert.equal(posts.at(-1).path, '/api/notes/delete');
+  assert.equal(server.note(paper.id).deleted, true);
+  assert.equal(server.note(paper.id).body, body);
+  assert.equal(await store.sketchImageUrl(paper.id, first), '');
+  controller.setDeleted(paper.id, false);
+  assert.equal(await controller._internals.settle(), true);
+  assert.equal(server.note(paper.id).deleted, false);
+  assert.equal(server.assets.size, 2);
+  assert.equal(await store.sketchImageUrl(paper.id, first), 'data:image/png;base64,' + pngData());
+});
+
+test('历史页里今天的浮窗插图，丢失回执继续补传，撤销重做不复制图片也不改相纸', async t => {
+  const server = fakeServer();
+  const fetch = server.fetch;
+  const assetId = 'sketch-float-001';
+  let lost = false;
+  server.fetch = async (url, init) => {
+    const result = await fetch(url, init);
+    if (!lost && new URL(url).pathname === '/api/notes/asset/create' && JSON.parse(init.body).assetId === assetId) {
+      lost = true;
+      throw new Error('回执丢失');
+    }
+    return result;
+  };
+  const { controller } = setup(t, { server });
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const paper = await store.add({ color: SKETCH_COLOR });
+  const other = await store.add({ color: SKETCH_COLOR });
+  const text = await store.add();
+  const photoId = 'photo-board-0101';
+  const photo = { ...sketchUpload(paper, photoId), noteId: null };
+  assert.equal((await store.uploadImage(photo)).ok, true);
+  assert.equal(await controller._internals.settle(), true);
+  assert.equal((await store.uploadImage(sketchUpload(text, assetId))).ok, false);
+  assert.equal((await store.uploadImage(sketchUpload(paper, photoId))).ok, false);
+  assert.equal((await store.uploadImage({ ...sketchUpload(paper, assetId), workDate: '2026-11-08' })).ok, false);
+  await store.view('2026-11-08');
+  assert.equal((await store.uploadImage(sketchUpload(paper, assetId))).ok, true);
+  assert.equal(await store.sketchImageUrl(other.id, assetId), '');
+  assert.equal(await store.sketchImageUrl(paper.id, photoId), '');
+  assert.equal(await store.assetUrl(assetId), '');
+  const shape = imageShape(assetId);
+  for (const invalid of [imageShape(photoId), { ...shape, src: pngData() }, { ...shape, w: 0 }]) {
+    assert.equal(store.patch(paper.id, { body: imageBody(invalid) }, true).ok, false);
+  }
+  assert.equal(store.floating(paper.id).body, paper.body);
+  const body = imageBody(shape, imageShape(assetId, '同一张图'));
+  for (const value of [body, imageBody(), body]) {
+    assert.equal(store.patch(paper.id, { body: value }, true).ok, true);
+    assert.equal(await controller._internals.settle(), true);
+    assert.equal(server.note(paper.id).body, value);
+    assert.equal(await store.sketchImageUrl(paper.id, assetId), 'data:image/png;base64,' + pngData());
+  }
+  const calls = server.calls.filter(c => c.method === 'POST' && c.body.noteId === paper.id);
+  assert.deepEqual(calls.map(c => c.path), ['/api/notes/create', '/api/notes/asset/create', '/api/notes/asset/create',
+    '/api/notes/save', '/api/notes/save', '/api/notes/save']);
+  assert.equal(calls[1].body.opId, calls[2].body.opId);
+  assert.equal(server.assets.size, 2);
+  assert.deepEqual((await controller.penDay()).assets.map(row => row.assetId), [photoId]);
+  await store.view(paper.day);
+  assert.equal(store.placePhoto(assetId, { x: 20 }).ok, false);
+  assert.deepEqual(store.snapshot().items.filter(item => item.kind === 'photo').map(item => item.id), [photoId]);
+  assert.equal(await store.assetUrl(photoId), 'data:image/png;base64,' + pngData());
+});
+
+test('换电脑按需取草图原图，切号时丢弃迟到结果，带到今天换编号且能离线重开', async t => {
+  const server = fakeServer();
+  const source = { user: 'alice', noteId: 'sketch-older-002', workDate: '2026-11-08', formatVersion: 1,
+    placement: { color: SKETCH_COLOR }, contentRev: 1, rowVersion: 1,
+    body: imageBody(imageShape('sketch-source-01'), imageShape('sketch-source-02', '第二张')) };
+  const image = { user: 'alice', assetId: 'sketch-source-01', noteId: source.noteId, workDate: source.workDate, mime: 'image/png', rowVersion: 1 };
+  const gif = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  server.notes.set('alice:' + source.noteId, source);
+  server.assets.set('alice:' + image.assetId, image);
+  server.assets.set('alice:sketch-source-02', { ...image, assetId: 'sketch-source-02', mime: 'image/gif' });
+  const requested = Promise.withResolvers(), finish = Promise.withResolvers();
+  let reads = 0;
+  const fetch = server.fetch;
+  server.fetch = async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (server.online && pathname === '/api/notes/asset') {
+      reads++;
+      requested.resolve(searchParams.get('expectedOwnerId'));
+      await finish.promise;
+      if (searchParams.get('id') === 'sketch-source-02') return {
+        status: 200, headers: { get: () => 'image/gif' }, arrayBuffer: async () => Buffer.from(gif, 'base64'),
+      };
+      return { status: 200, headers: { get: () => image.mime }, arrayBuffer: async () => PNG_BYTES };
+    }
+    if (pathname === '/api/notes/reuse') {
+      const { noteId, workDate, expectedOwnerId } = JSON.parse(init.body);
+      const asset = { ...image, assetId: 'sketch-copied-01', noteId, workDate };
+      const other = { ...asset, assetId: 'sketch-copied-02', mime: 'image/gif' };
+      const note = { ...source, noteId, workDate, body: imageBody(imageShape(asset.assetId), imageShape(other.assetId, '第二张')) };
+      server.notes.set('alice:' + noteId, note);
+      server.assets.set('alice:' + asset.assetId, asset);
+      server.assets.set('alice:' + other.assetId, other);
+      return { status: expectedOwnerId === 'u-alice' ? 200 : 401, json: async () => ({ note, attachedAssets: [other, asset] }) };
+    }
+    return fetch(url, init);
+  };
+  const { root, controller } = setup(t, { server });
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  await store.view(source.workDate);
+  assert.equal(reads, 0);
+  const delayed = store.sketchImageUrl(source.noteId, image.assetId);
+  assert.equal(await requested.promise, 'u-alice');
+  server.current = 'bob';
+  await store.start();
+  finish.resolve();
+  assert.equal(await delayed, '');
+  assert.equal(await store.sketchImageUrl(source.noteId, image.assetId), '');
+  assert.equal(await controller.localStore.readAssetBytes('u-bob', image.assetId), null);
+  server.current = 'alice';
+  await store.start();
+  await store.view(source.workDate);
+  assert.equal(await store.sketchImageUrl(source.noteId, image.assetId), 'data:image/png;base64,' + pngData());
+  assert.equal(await store.sketchImageUrl(source.noteId, 'sketch-source-02'), 'data:image/gif;base64,' + gif);
+  await store.flush();
+  assert.match((await store.reuseHistory(source.noteId)).error, /更新主机/);
+  assert.equal(server.notes.size, 1, '旧主机不应先建一张缺图副本');
+  server.sketchImages = true;
+  const { note } = await store.reuseHistory(source.noteId);
+  assert.equal(store.snapshot().viewDate, source.workDate);
+  assert.equal(store.snapshot().items[0].body, source.body);
+  assert.equal(note.body, imageBody(imageShape('sketch-copied-01'), imageShape('sketch-copied-02', '第二张')));
+  assert.equal(await store.sketchImageUrl(note.id, image.assetId), '');
+  assert.equal(await store.sketchImageUrl(source.noteId, 'sketch-copied-01'), '');
+  await controller.shutdown();
+  server.online = false;
+  const again = setup(t, { root, server }).controller;
+  const offline = createStickyNotesAdapter({ notes: again });
+  await offline.start();
+  assert.equal(offline.floating(note.id).body, note.body);
+  assert.equal(await offline.sketchImageUrl(note.id, 'sketch-copied-01'), 'data:image/png;base64,' + pngData());
+  assert.equal(await offline.sketchImageUrl(note.id, 'sketch-copied-02'), 'data:image/gif;base64,' + gif);
+  assert.equal(await offline.sketchImageUrl(source.noteId, image.assetId), 'data:image/png;base64,' + pngData());
+  assert.equal(reads, 3);
+});
+
 async function wallSetup(t, { upload = true } = {}) {
   const server = fakeServer();
   const fetch = server.fetch;
@@ -1876,7 +2328,7 @@ test('带到今天（12-05）：历史复用与整理卡带到今天都不强切
   assert.equal(h.controller.snapshot().notes.some(n => n.noteId === carried.noteId), true);
 });
 
-test('熊 CLI 支持草图纸全套、画板胶带、天气心情与今天相纸修改，不开放删除且摘要不吐原始 JSON', async t => {
+test('熊 CLI 支持涂鸦板全套、画板胶带、天气心情与今天相纸修改，不开放删除且摘要不吐原始 JSON', async t => {
   const { createPen } = require('./pen.cjs');
   const { SKETCH_COLOR, TAPE_COLORS } = require('./note-kinds.cjs');
   const { controller: notes, server } = setup(t);
@@ -1894,7 +2346,7 @@ test('熊 CLI 支持草图纸全套、画板胶带、天气心情与今天相纸
   });
   await notes.start();
 
-  // 1. 草图纸 create/list/read/patch/update + note list 摘要 + 版本/编辑锁拦截 + 禁止 delete
+  // 1. 涂鸦板 create/list/read/patch/update + note list 摘要 + 版本/编辑锁拦截 + 禁止 delete
   const created = await call({
     command: 'sketch create',
     title: '构思图',
@@ -1921,7 +2373,7 @@ test('熊 CLI 支持草图纸全套、画板胶带、天气心情与今天相纸
   const noteList = await call({ command: 'note list', query: '推导' });
   assert.equal(noteList.notes.length, 1);
   assert.equal(noteList.notes[0].kind, 'sketch');
-  assert.match(noteList.notes[0].preview, /^草图纸「构思图」/);
+  assert.match(noteList.notes[0].preview, /^涂鸦板「构思图」/);
   assert.ok(!noteList.notes[0].preview.includes('"shapes"'), 'note list 摘要不吐原始 JSON');
 
   idle = false;

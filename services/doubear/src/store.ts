@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS notes (
   body TEXT NOT NULL DEFAULT '',
   format_version INTEGER NOT NULL DEFAULT 1,
   content_rev INTEGER NOT NULL DEFAULT 1,
+  sketch_before_review INTEGER,
   row_version INTEGER NOT NULL DEFAULT 1,
   x REAL NOT NULL DEFAULT 60,
   y REAL NOT NULL DEFAULT 60,
@@ -135,6 +136,26 @@ CREATE TABLE IF NOT EXISTS note_photo_tags (
   tag TEXT NOT NULL,
   PRIMARY KEY (user_id, asset_id, tag)
 );
+-- 自定义贴纸只在账号的库里各存一份。画板与草图引用同一图案，不建相纸。
+CREATE TABLE IF NOT EXISTS sticker_library (
+  user_id TEXT NOT NULL,
+  art TEXT NOT NULL,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  image BLOB NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, art)
+);
+-- 纸内贴纸随草图正文保存。移出画板时清空 body，留下版本防止旧窗口误改重新贴回来的图。
+CREATE TABLE IF NOT EXISTS board_stickers (
+  user_id TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  sticker_id TEXT NOT NULL,
+  body TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, work_date, sticker_id)
+);
 -- 键盘和鼠标：只记每小时按了几下，永远不记按的是哪个键。按账号、本机、日期、小时一行。
 CREATE TABLE IF NOT EXISTS note_key_counts (
   user_id TEXT NOT NULL,
@@ -185,6 +206,14 @@ export class DouBearStore {
     const reviewCols = this.db.prepare('PRAGMA table_info(note_daily_reviews)').all() as Array<{ name: string }>;
     if (!reviewCols.some((col) => col.name === 'attempts')) {
       this.db.exec('ALTER TABLE note_daily_reviews ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
+    }
+    // 首次支持涂鸦板整理。只记旧板当时的正文版，避免升级后自动回溯发送历史内容。
+    const noteCols = this.db.prepare('PRAGMA table_info(notes)').all();
+    if (!noteCols.some(col => col.name === 'sketch_before_review')) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        ALTER TABLE notes ADD COLUMN sketch_before_review INTEGER;
+        UPDATE notes SET sketch_before_review = content_rev WHERE color = '#ffffff';
+        COMMIT`);
     }
   }
 

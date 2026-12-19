@@ -86,6 +86,24 @@
   cursor: var(--cur-pinch-open, grab);
 }
 
+.is-catching-image .sketch-stage {
+  outline: 2px dashed #be604c;
+  outline-offset: -5px;
+}
+.sketch-image-ghost {
+  position: fixed;
+  z-index: 9999;
+  max-width: 144px;
+  max-height: 114px;
+  border: 6px solid white;
+  border-bottom-width: 19px;
+  background: white;
+  box-shadow: 1px 3px 9px #3e2e2140;
+  pointer-events: none;
+  opacity: .86;
+  transform: translate(-50%, -50%);
+}
+
 .sketch-stage.mode-shape,
 .sketch-stage.mode-draw,
 .sketch-stage.mode-eraser {
@@ -237,6 +255,21 @@
   text-anchor: middle;
 }
 
+.note.is-sketch .shape-text.white-ink {
+  paint-order: stroke fill;
+  stroke: #654c37a6;
+  stroke-linejoin: round;
+  stroke-width: .085em;
+}
+
+.note.is-sketch .edge-label-bg.white-ink { fill: #6c5949; }
+.sketch-text-card .sketch-card-textarea.white-ink {
+  background: #6c5949;
+  caret-color: white;
+  border-radius: 5px;
+}
+.sketch-card-textarea.white-ink::placeholder { color: #eee6dd; }
+
 .note.is-sketch .shape-text.is-note {
   text-anchor: start;
 }
@@ -350,7 +383,7 @@
 .sketch-text-card .card-style-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   padding-top: 2px;
   flex-wrap: nowrap;
 }
@@ -817,4 +850,85 @@
   .sketch-ctx-pop .fill-dot {
     transition: none !important;
   }
+}
+
+/* 未激活时只看作品。折起的桌面卡片仍保留原有展开入口。 */
+body:not(.is-folded) .note.is-sketch:not(.doodle-active) > :is(.grip, .tools, .resize),
+body:not(.is-folded) .note.is-sketch:not(.doodle-active) .sketch-root > :is(.sketch-title-corner, .sketch-dock, .sketch-ctx-pop, .sketch-rclick-slip) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+[data-looseleaf="board"] .note.is-sketch.is-selected:not(.doodle-active):not(.is-detached) { outline: none; }
+.note.is-sketch.doodle-active > .tools { display: flex; }
+.sketch-stage.has-template {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #cdbda7aa transparent;
+}
+.sketch-stage.has-template .sketch-svg { touch-action: pan-y; }
+.note.is-sketch:not(.doodle-active) .sketch-stage { scrollbar-color: transparent transparent; }
+.doodle-add { cursor: pointer; }
+.doodle-add:is(:hover,:focus-visible) rect { fill-opacity: .66; stroke: #916638; }
+.is-history .doodle-add, .sketch-fold-preview .doodle-add,
+.note.is-sketch:not(.doodle-active) .doodle-add { visibility: hidden; }
+
+/* 每日整理沿用小镇的背纸、手写标题和胶带。 */
+[data-looseleaf="board"] #dailyReview {
+  width: min(748px, 93vw);
+  padding: 25px clamp(18px, 3.2vw, 38px) 26px;
+  background-color: #fbf8f0;
+}
+[data-looseleaf="board"] #dailyReview form { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; }
+[data-looseleaf="board"] #dailyReviewTitle {
+  position: relative; padding: 7px 0 0 80px; min-height: 42px; width: fit-content; max-width: calc(100% - 76px);
+}
+[data-looseleaf="board"] #dailyReviewTitle::before {
+  content: ''; position: absolute; left: 0; top: 0; width: 68px; height: 68px;
+  background: url('../assets/looseleaf/doodle/bear-pencil.png') center / contain no-repeat;
+}
+[data-looseleaf="board"] #dailyReviewTitle::after {
+  content: ''; position: absolute; inset: auto 0 2px 80px; height: 9px;
+  background: #ffdf7b; transform: rotate(-1deg); opacity: .72; mix-blend-mode: multiply;
+}
+[data-looseleaf="board"] #dailyReviewBody { max-height: calc(86vh - 106px); padding: 0 6px 6px; margin: 0 -6px; font-size: 16px; }
+[data-looseleaf="board"] #dailyReviewBody .review-date { margin: 0 0 20px 80px; font-size: 14px; letter-spacing: .04em; color: #806d58; }
+[data-looseleaf="board"] #dailyReviewBody .review-wait { margin: 35px 0 14px; }
+[data-looseleaf="board"] #dailyReviewBody .review-summary {
+  font-size: 18px; line-height: 1.85; padding: 2px 0 15px; margin-bottom: 0;
+}
+[data-looseleaf="board"] #dailyReviewBody .review-minutes section {
+  padding: 19px 3px 13px; margin: 0; border-top: 1px dashed #cfbc9f; display: flow-root;
+}
+[data-looseleaf="board"] #dailyReviewBody .review-minutes h4 span { font-size: 17px; overflow-wrap: anywhere; }
+[data-looseleaf="board"] #dailyReviewBody .review-minutes li { line-height: 1.9; }
+[data-looseleaf="board"] #dailyReviewBody .review-open { width: 100%; margin: 14px 0 6px; padding: 14px 18px; }
+[data-looseleaf="board"] #dailyReviewBody .review-open h3 { color: #815127; }
+[data-looseleaf="board"] #dailyReviewBody .review-doodles { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px 5px 20px; }
+[data-looseleaf="board"] #dailyReviewBody .review-doodle {
+  position: relative; width: min(100%, 278px); padding: 12px 10px 8px;
+  background: #fffefa; border: 1px solid #dbcbb3; border-radius: 5px; box-shadow: 1px 3px 5px #432f1f17;
+  font: 14px var(--ll-ui-font); color: #315584; transform: rotate(1deg); overflow-wrap: anywhere;
+}
+[data-looseleaf="board"] #dailyReviewBody .review-doodle::before {
+  content: ''; position: absolute; left: calc(50% - 42px); top: -9px; width: 84px; height: 18px;
+  background: var(--tape-stripes), #ffde8c; clip-path: var(--tape-ends); transform: rotate(-4deg);
+}
+[data-looseleaf="board"] #dailyReviewBody .review-doodle:hover { border-color: #9d7853; }
+.review-doodle svg { width: 100%; height: 116px; margin: 2px 0 7px; pointer-events: none; }
+.review-doodle .shape-text, .review-doodle .edge-label-text { text-anchor: middle; }
+.review-doodle .is-note { text-anchor: start; }
+@media (min-width: 720px) {
+  [data-looseleaf="board"] #dailyReviewBody .review-doodles:has(> :only-child) {
+    float: right; width: 44%; margin: 10px 0 0 14px; padding-bottom: 12px;
+  }
+  [data-looseleaf="board"] #dailyReviewBody .review-minutes section:not(:first-child),
+  [data-looseleaf="board"] #dailyReviewBody :is(.review-open,.review-tags,.review-threads) { clear: both; }
+  [data-looseleaf="board"] #dailyReviewBody .review-minutes section:last-child:not(:first-child):not(:has(table,.review-chain)) {
+    padding-right: 80px; background: url('../assets/looseleaf/doodle/flowers.png') right 16px / 60px auto no-repeat;
+  }
+}
+
+.note.is-sketch.doodle-scrolled.doodle-active .sketch-root::after {
+  content: ''; position: absolute; inset: 0 0 auto; height: 54px; z-index: 10;
+  background: linear-gradient(white 0 62%, #fffffff0 72%, transparent); pointer-events: none;
 }

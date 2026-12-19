@@ -4,10 +4,12 @@ import { constants, renameSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { isDeepStrictEqual } from 'node:util';
 
 import type { EventLog } from './events.ts';
 import type { KnowledgeBase } from './kb.ts';
 import { listPhotos, photoGone, purgePhoto, recoverPhotoPurges, tagPhoto } from './photo-wall.ts';
+import { STICKER_MAX, StickerStore, validSticker, validStickerChange, type BoardSticker, type Sticker, type StickerChange } from './stickers.ts';
 import type { SessionUser } from './users.ts';
 
 /** 与 M1 样例同一套纯色纸，便于手感一致。 */
@@ -101,6 +103,7 @@ export type NoteRow = {
   body: string;
   format_version: number;
   content_rev: number;
+  sketch_before_review?: number | null;
   row_version: number;
   x: number;
   y: number;
@@ -208,9 +211,10 @@ export function noteView(row: NoteRow): NoteView {
   if (isSketchColor(row.color)) {
     try {
       const parsed = JSON.parse(row.body);
-      plainText = typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : '草图纸';
+      const title = typeof parsed?.title === 'string' ? parsed.title.trim() : '';
+      plainText = title && title !== '草图纸' ? title : '涂鸦板';
     } catch {
-      plainText = '草图纸';
+      plainText = '涂鸦板';
     }
   } else if (row.format_version === 2) {
     const decoded = parseNoteBody(row.body, row.format_version);
@@ -329,15 +333,90 @@ export function parseNoteBody(value: unknown, formatVersion: number): { body: st
   return { body: value, images };
 }
 
+type SketchSheet = {
+  kind: string; v: number;
+  shapes: { id: string; kind: string; assetId?: string }[];
+  edges: Record<string, unknown>[];
+};
+type SketchContent = { sheet: SketchSheet | null; images: { id: string; assetId: string }[]; stickers: Sticker[] };
+type SketchMoveReceipt = { ok: true; opId: string; note: NoteView; asset: NoteAssetView };
+type StickerReceipt = { ok: true; opId: string; workDate: string; id: string; baseVersion: number; sticker: BoardSticker | null; note?: NoteView };
+
+// 只在白色涂鸦板上读图形。不要混进旧便利贴的 images，后者还会被迁到画板和送去每日整理。
+function parseSketchContent(body: string): SketchContent | null {
+  let sheet;
+  try { sheet = JSON.parse(body); } catch { return { sheet: null, images: [], stickers: [] }; }
+  const images = [];
+  const stickers: Sticker[] = [];
+  if (Array.isArray(sheet?.shapes)) {
+    const ids = new Set<string>(), stickerIds = new Set<string>();
+    for (const shape of sheet.shapes) {
+      if (stickerIds.has(shape?.id)) return null;
+      if (shape?.kind === 'sticker') {
+        if (!validSticker(shape) || ids.has(shape.id)) return null;
+        stickers.push(shape);
+        stickerIds.add(shape.id);
+      }
+      ids.add(shape?.id);
+      if (shape?.kind !== 'image') continue;
+      // 原图只放在 note_assets，正文不接收路径、网址、内嵌数据或相框。
+      if (Object.keys(shape).some(key => !['kind', 'id', 'assetId', 'x', 'y', 'w', 'h', 'seed'].includes(key))
+        || typeof shape.assetId !== 'string' || !ID.test(shape.assetId)
+        || typeof shape.id !== 'string' || !shape.id || shape.id.length > 80
+        || ![shape.x, shape.y, shape.w, shape.h].every(Number.isFinite) || shape.w <= 0 || shape.h <= 0
+        || (shape.seed !== undefined && !Number.isFinite(shape.seed))) return null;
+      images.push(shape);
+    }
+  }
+  return { sheet, images, stickers };
+}
+
+// 图片按原件、贴纸按实例移动。拖入只追加一个图形，拖出只松开对应的连线端点。
+function validSketchMove(original: SketchContent, body: string, target: string | Sticker, toBoard: boolean): boolean {
+  const before = original.sheet;
+  const after = parseSketchContent(body)?.sheet;
+  if (before?.kind !== 'sketch' || before.v !== 1 || !Array.isArray(before.shapes) || !Array.isArray(before.edges)
+      || !Array.isArray(after?.shapes) || !Array.isArray(after.edges)) return false;
+  const matches = (s: SketchSheet['shapes'][number]) => typeof target === 'string'
+    ? s?.kind === 'image' && s.assetId === target : s?.kind === 'sticker' && s.id === target.id;
+  const moving = before.shapes.filter(matches);
+  const ids = new Set(moving.map(s => s.id));
+  if (typeof target !== 'string') {
+    const shape = toBoard ? moving[0] : after.shapes.at(-1);
+    if (!validSticker(shape) || !isDeepStrictEqual(shape, { ...target, x: shape.x, y: shape.y })) return false;
+  }
+  if (!toBoard) {
+    const added = after.shapes.at(-1);
+    if (ids.size || !added || !matches(added) || before.shapes.some(s => s?.id === added.id)
+        || before.edges.some(e => e?.fromId === added.id || e?.toId === added.id)) return false;
+    before.shapes.push(added);
+  } else {
+    if (!ids.size || before.edges.length !== after.edges.length) return false;
+    before.shapes = before.shapes.filter(s => !matches(s));
+    if (before.shapes.some(s => ids.has(s?.id))) return false;
+    for (const [index, edge] of before.edges.entries()) {
+      for (const [end, pos] of [['fromId', 'fromPos'], ['toId', 'toPos']] as const) {
+        const id = edge?.[end];
+        if (typeof id !== 'string' || !ids.has(id)) continue;
+        const point = after.edges[index]?.[pos] as { x?: unknown; y?: unknown } | undefined;
+        if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+        edge[end] = null;
+        edge[pos] = { x: point.x, y: point.y };
+      }
+    }
+  }
+  return isDeepStrictEqual(before, after);
+}
+
 function imageSignatureMatches(data: Buffer, mime: string): boolean {
   if (mime === 'image/png') return data.length >= 8 && data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   if (mime === 'image/jpeg') return data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff;
-  if (mime === 'image/gif') return data.length >= 6 && ['GIF87a', 'GIF89a'].includes(data.toString('ascii', 0, 6));
-  return data.length >= 12 && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP';
+  if (mime === 'image/gif') return data.length >= 6 && ['GIF87a', 'GIF89a'].includes(data.toString('latin1', 0, 6));
+  return data.length >= 12 && data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP';
 }
 
 export function decodeNoteAsset(raw: unknown, mime: unknown): { data: Buffer; mime: string; ext: string } | null {
-  if (typeof raw !== 'string' || typeof mime !== 'string' || !IMAGE_MIMES[mime] || raw.length > NOTE_ASSET_ENCODED_MAX) return null;
+  if (typeof raw !== 'string' || typeof mime !== 'string' || !Object.hasOwn(IMAGE_MIMES, mime) || raw.length > NOTE_ASSET_ENCODED_MAX) return null;
   const dataPrefix = /^data:([^;,]+);base64,/.exec(raw);
   if (dataPrefix && dataPrefix[1] !== mime) return null;
   const encoded = (dataPrefix ? raw.slice(dataPrefix[0].length) : raw).replace(/[\r\n]/g, '');
@@ -373,16 +452,18 @@ const NOTES_WITH_SOURCE = `SELECT n.*, r.source_id, r.source_date, r.source_revi
 export class NoteStore {
   db: DatabaseSync;
   readonly assetsRoot: string | null;
+  readonly stickers: StickerStore;
 
   constructor(db: DatabaseSync, assetsRoot?: string) {
     this.db = db;
+    this.stickers = new StickerStore(db);
     this.assetsRoot = assetsRoot ?? null;
     recoverPhotoPurges(this);
     this.moveInlineImagesToBoard();
   }
 
   /**
-   * 图片只在画板上，不进便利贴（0.3 起）。启动时把没撕掉的贴正文里的图拿出来：
+   * 普通便利贴里的相纸只在画板上（0.3 起）。启动时把没撕掉的 v2 贴正文里的图拿出来：
    * 图片记录改归画板，摆到画板上这张贴的右边，从上往下排；备注、相框、大小沿用贴里那份；正文去掉 images，记一次修订。
    * 撕掉的贴不动（拼回来以后下次启动再挪）；正文里已经没有图的贴不动，重复跑没有影响。
    */
@@ -525,6 +606,84 @@ export class NoteStore {
     });
   }
 
+  uploadSticker(userId: string, opId: string, name: string, file: { mime: string; data: Buffer }) {
+    return this.tx(() => {
+      const prior = this.getOp(userId, opId) as { ok: true; opId: string; art: string; name: string; mime: string } | null;
+      if (prior) {
+        if (prior.name !== name || prior.mime !== file.mime || !this.stickers.read(userId, prior.art)?.data.equals(file.data)) return null;
+        return prior;
+      }
+      const result = { ok: true as const, opId, ...this.stickers.upload(userId, name, file, this.now()) };
+      this.saveOp(userId, opId, 'sticker.upload', result.art, result);
+      return result;
+    });
+  }
+
+  /** 画板移入纸面或移回画板时，贴纸行、纸面正文、修订和回执一起生效。 */
+  changeSticker(userId: string, today: string, input: StickerChange): StickerReceipt
+    | { error: 'operation' | 'day' | 'conflict' | 'missing' | 'invalid' } {
+    const { opId, id, workDate, baseVersion, sticker, move } = input;
+    if (!validStickerChange(input)) return { error: 'invalid' };
+    return this.tx(() => {
+      const prior = this.getOp(userId, opId) as StickerReceipt | null;
+      if (prior) {
+        const saved = move?.toBoard === false || !sticker ? null : { ...sticker, version: prior.sticker?.version };
+        if (prior.id !== id || prior.workDate !== workDate || prior.baseVersion !== baseVersion
+            || !isDeepStrictEqual(prior.sticker, saved) || prior.note?.noteId !== move?.noteId
+            || prior.note?.body !== move?.body || (move && prior.note?.contentRev !== move.baseRev + 1)) return { error: 'operation' };
+        return prior;
+      }
+      if (workDate !== today) return { error: 'day' };
+      if (sticker && !this.stickers.owns(userId, sticker.art)) return { error: 'invalid' };
+      const current = this.stickers.get(userId, workDate, id);
+      if ((current?.version ?? 0) !== baseVersion) return { error: 'conflict' };
+      const ts = this.now();
+      let note: NoteView | undefined;
+      if (move && sticker) {
+        if (!move.toBoard && !isDeepStrictEqual(current, { ...sticker, version: baseVersion })) return { error: 'conflict' };
+        const row = this.get(userId, move.noteId);
+        if (!row || row.deleted || !isSketchColor(row.color) || row.format_version !== 1) return { error: 'missing' };
+        if (row.work_date !== today) return { error: 'day' };
+        if (row.content_rev !== move.baseRev) return { error: 'conflict' };
+        const sketch = parseSketchContent(row.body);
+        if (!sketch || !this.ownsSketchContent(userId, row.note_id, today, sketch)
+            || !validSketchMove(sketch, move.body, sticker, move.toBoard)) return { error: 'invalid' };
+        note = this.writeRevision(row, move.body, 1, ts);
+      }
+      const placed = this.stickers.write(userId, input, ts);
+      const result = { ok: true as const, opId, workDate, id, baseVersion, sticker: placed, ...(note && { note }) };
+      this.saveOp(userId, opId, move ? 'sticker.move' : 'sticker.place', move?.noteId ?? id, result);
+      return result;
+    });
+  }
+
+  private ownsSketchContent(userId: string, noteId: string, workDate: string, sketch: SketchContent): boolean {
+    for (const art of new Set(sketch.stickers.map(s => s.art))) {
+      if (!this.stickers.owns(userId, art)) return false;
+    }
+    for (const id of new Set(sketch.images.map(image => image.assetId))) {
+      const asset = this.getAsset(userId, id);
+      if (!asset || asset.deleted || asset.purged || asset.note_id !== noteId || asset.work_date !== workDate) return false;
+    }
+    return true;
+  }
+
+  private validImageReferences(userId: string, color: string, workDate: string, input: {
+    noteId: string; body: string; formatVersion: number; imageAssetIds?: string[];
+  }): boolean {
+    if (isSketchColor(color)) {
+      if (input.formatVersion !== 1) return false;
+      const sketch = parseSketchContent(input.body);
+      return !!sketch && this.ownsSketchContent(userId, input.noteId, workDate, sketch);
+    }
+    // 旧便利贴仍允许引用已经挪到画板的相纸。
+    for (const id of input.imageAssetIds ?? []) {
+      const asset = this.getAsset(userId, id);
+      if (!asset || asset.deleted || asset.purged || (asset.note_id !== null && asset.note_id !== input.noteId)) return false;
+    }
+    return true;
+  }
+
   /**
    * 创建：note_id 由客户端生成，重试仍是同一张。
    * 同一 note_id 已存在时不再新建，也不覆盖已有正文。
@@ -555,10 +714,8 @@ export class NoteStore {
           const asset = this.getAsset(userId, original.asset_id);
           if (!asset || asset.deleted || asset.row_version !== original.row_version) return { error: 'images' };
         }
-      }
-      for (const assetId of input.imageAssetIds ?? []) {
-        const asset = this.getAsset(userId, assetId);
-        if (!asset || asset.deleted === 1 || (asset.note_id !== null && asset.note_id !== input.noteId)) return { error: 'images' as const };
+      } else if (!this.validImageReferences(userId, place.color, input.workDate, input)) {
+        return { error: 'images' };
       }
       this.db
         .prepare(
@@ -617,29 +774,38 @@ export class NoteStore {
     if (!source || source.deleted || source.work_date >= input.workDate || source.content_rev !== input.revision) return { error: 'source' };
     const body = parseNoteBody(source.body, source.format_version);
     if (!body) return { error: 'source' };
+    const sketch = isSketchColor(source.color) && source.format_version === 1 ? parseSketchContent(source.body) : undefined;
+    if (sketch === null || (sketch && !this.ownsSketchContent(userId, source.note_id, source.work_date, sketch))) return { error: 'images' };
     const assets: NonNullable<Parameters<NoteStore['create']>[1]['reuse']>['assets'] = [];
     const ids = new Map<string, string>();
     const files: string[] = [];
     let committed = false;
     try {
-      for (const image of body.images) {
+      for (const image of sketch?.images ?? body.images) {
         if (ids.has(image.assetId)) continue;
         const original = this.getAsset(userId, image.assetId);
-        if (!this.assetsRoot || !USER_ID.test(userId) || !original || original.deleted) return { error: 'images' };
+        if (!original || original.deleted || original.purged) return { error: 'images' };
+        if (sketch && (original.note_id !== source.note_id || original.work_date !== source.work_date)) return { error: 'images' };
         const id = randomUUID();
-        const dir = join(this.assetsRoot, userId);
-        const destination = join(dir, `${id}.${original.ext}`);
-        await copyFile(join(dir, `${original.asset_id}.${original.ext}`), destination, constants.COPYFILE_EXCL);
+        const from = this.assetPath(original);
+        const destination = this.assetPath({ ...original, asset_id: id });
+        if (!from || !destination) return { error: 'images' };
+        await copyFile(from, destination, constants.COPYFILE_EXCL);
         files.push(destination);
         ids.set(image.assetId, id);
         assets.push({ original, id });
       }
       if (input.today() !== input.workDate) return { error: 'day' };
       const y = this.listByDate(userId, input.workDate).reduce((bottom, row) => Math.max(bottom, row.y + row.height + 22), 38);
-      const copiedBody = source.format_version === 2 ? JSON.stringify({
+      let copiedBody = source.format_version === 2 ? JSON.stringify({
         ...JSON.parse(body.body),
         images: body.images.map(image => ({ ...image, assetId: ids.get(image.assetId)! })),
       }) : body.body;
+      if (sketch && sketch.images.length) {
+        // 只改引用，保留图形编号、连线、文字、笔迹。同一张图出现多次也只复制一份原件。
+        for (const image of sketch.images) image.assetId = ids.get(image.assetId)!;
+        copiedBody = JSON.stringify(sketch.sheet);
+      }
       if (!parseNoteBody(copiedBody, source.format_version)) return { error: 'images' };
       const result = this.create(userId, {
         ...input, body: copiedBody, formatVersion: source.format_version,
@@ -650,6 +816,20 @@ export class NoteStore {
     } finally {
       if (!committed) await Promise.all(files.map(file => rm(file, { force: true }).catch(() => undefined)));
     }
+  }
+
+  // 调用者在同一事务中核对旧版本、更新相关图片并写回执。
+  private writeRevision(row: NoteRow, body: string, format: number, ts: string): NoteView {
+    const rev = row.content_rev + 1;
+    const updated = this.db.prepare(
+      `UPDATE notes SET body = ?, format_version = ?, content_rev = ?, row_version = row_version + 1, updated_at = ?
+       WHERE user_id = ? AND note_id = ? AND content_rev = ?`,
+    ).run(body, format, rev, ts, row.user_id, row.note_id, row.content_rev);
+    if (updated.changes !== 1) throw new Error('正文版本已变更');
+    this.db.prepare(
+      'INSERT INTO note_revisions (user_id, note_id, rev, body, format_version, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(row.user_id, row.note_id, rev, body, format, ts);
+    return noteView(this.get(row.user_id, row.note_id)!);
   }
 
   /**
@@ -679,23 +859,8 @@ export class NoteStore {
 
     const ts = this.now();
     return this.tx(() => {
-      for (const assetId of input.imageAssetIds ?? []) {
-        const asset = this.getAsset(userId, assetId);
-        if (!asset || asset.deleted === 1 || (asset.note_id !== null && asset.note_id !== input.noteId)) return { error: 'images' as const };
-      }
-      const rev = row.content_rev + 1;
-      this.db
-        .prepare(
-          `UPDATE notes SET body = ?, format_version = ?, content_rev = ?, row_version = row_version + 1, updated_at = ?
-           WHERE user_id = ? AND note_id = ? AND content_rev = ?`,
-        )
-        .run(input.body, input.formatVersion, rev, ts, userId, input.noteId, row.content_rev);
-      this.db
-        .prepare(
-          'INSERT INTO note_revisions (user_id, note_id, rev, body, format_version, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        )
-        .run(userId, input.noteId, rev, input.body, input.formatVersion, ts);
-      const note = noteView(this.get(userId, input.noteId)!);
+      if (!this.validImageReferences(userId, row.color, row.work_date, input)) return { error: 'images' as const };
+      const note = this.writeRevision(row, input.body, input.formatVersion, ts);
       this.saveOp(userId, input.opId, 'save', input.noteId, { ok: true, opId: input.opId, changed: true, note });
       onChanged?.();
       return { ok: true as const, note, changed: true };
@@ -706,12 +871,14 @@ export class NoteStore {
   savePlacement(
     userId: string,
     input: { opId: string; noteId: string; baseRow: number; placement: Partial<NoteView['placement']> },
-  ): { ok: true; note: NoteView } | { error: 'missing' | 'deleted' | 'conflict'; note?: NoteView } {
+  ): { ok: true; note: NoteView } | { error: 'missing' | 'deleted' | 'conflict' | 'format'; note?: NoteView } {
     const row = this.get(userId, input.noteId);
     if (!row) return { error: 'missing' };
     if (row.deleted === 1) return { error: 'deleted', note: noteView(row) };
     const place = placementOf({ ...input.placement, color: input.placement.color ?? row.color });
     if (input.baseRow !== row.row_version) return { error: 'conflict', note: noteView(row) };
+    // 白色是涂鸦板的类型标记。仅改摆放不能绕开图片归属校验或把原始 JSON 送去每日整理。
+    if (isSketchColor(place.color) !== isSketchColor(row.color)) return { error: 'format' };
     const ts = this.now();
     return this.tx(() => {
       this.db
@@ -826,13 +993,71 @@ export class NoteStore {
     }
   }
 
+  private writeAssetPlacement(row: NoteAssetRow, noteId: string | null, image: NoteAssetView['placement'], ts: string): NoteAssetView {
+    const updated = this.db.prepare(
+      `UPDATE note_assets SET note_id = ?, x = ?, y = ?, width = ?, height = ?, size = ?, rot = ?, frame = ?,
+         tape_layout = ?, tape_count = ?, label_date = ?, label_text = ?, row_version = row_version + 1, updated_at = ?
+       WHERE user_id = ? AND asset_id = ? AND row_version = ? AND note_id IS ?`,
+    ).run(noteId, image.x, image.y, image.width, image.height, image.size, image.rot,
+      image.frame, image.tapeLayout, image.tapeCount, image.labelDate, image.labelText,
+      ts, row.user_id, row.asset_id, row.row_version, row.note_id);
+    if (updated.changes !== 1) throw new Error('图片归属或版本已变更');
+    return noteAssetView(this.getAsset(row.user_id, row.asset_id)!);
+  }
+
+  /** 同一张原图来回挪，只改归属和纸面摆放。任一步失败时，图片、正文、修订、回执一起回滚。 */
+  moveSketchImage(userId: string, today: string, input: {
+    opId: string; noteId: string; assetId: string; baseRev: number; baseRow: number; body: string; toBoard: boolean; image: NoteImage | null;
+  }): SketchMoveReceipt
+    | { error: 'missing' | 'day' | 'deleted' | 'images' | 'operation' }
+    | { error: 'gone'; photo: NoteAssetRow }
+    | { error: 'conflict'; note: NoteView; asset: NoteAssetView } {
+    return this.tx(() => {
+      const photo = this.getAsset(userId, input.assetId);
+      if (photo?.purged) return { error: 'gone', photo };
+      // 回执可能在跨日后才重取。只认这次移动，不能误把另一项操作的回执当作成功。
+      const prior = this.getOp(userId, input.opId) as SketchMoveReceipt | null;
+      if (prior) {
+        if (!prior.ok || prior.note?.noteId !== input.noteId || prior.asset?.assetId !== input.assetId
+            || prior.asset.noteId !== (input.toBoard ? null : input.noteId) || prior.note.body !== input.body
+            || prior.note.contentRev !== input.baseRev + 1 || prior.asset.rowVersion !== input.baseRow + 1) return { error: 'operation' };
+        return prior;
+      }
+      const row = this.get(userId, input.noteId);
+      if (!row || !photo || !isSketchColor(row.color) || row.format_version !== 1) return { error: 'missing' };
+      if (row.deleted || photo.deleted) return { error: 'deleted' };
+      if (row.work_date !== today || photo.work_date !== today) return { error: 'day' };
+      if (row.content_rev !== input.baseRev || photo.row_version !== input.baseRow
+          || photo.note_id !== (input.toBoard ? input.noteId : null)) {
+        return { error: 'conflict', note: noteView(row), asset: noteAssetView(photo) };
+      }
+      const sketch = parseSketchContent(row.body);
+      if (!sketch || !this.ownsSketchContent(userId, row.note_id, today, sketch)
+          || !validSketchMove(sketch, input.body, input.assetId, input.toBoard)) return { error: 'images' };
+      let placement = noteAssetView(photo).placement;
+      if (input.toBoard) {
+        const out = input.image;
+        if (!out?.frame) return { error: 'images' };
+        // 原为相纸的只换落点。首次从涂鸦板拖出才套用新纸边，原批注始终跟着图片。
+        placement = photo.frame ? { ...placement, x: out.x, y: out.y }
+          : { ...out, labelDate: photo.label_date || out.labelDate || today, labelText: photo.label_text };
+      }
+      const ts = this.now();
+      const asset = this.writeAssetPlacement(photo, input.toBoard ? null : row.note_id, placement, ts);
+      const note = this.writeRevision(row, input.body, 1, ts);
+      const result = { ok: true as const, opId: input.opId, note, asset };
+      this.saveOp(userId, input.opId, 'asset.sketch-move', row.note_id, result);
+      return result;
+    });
+  }
+
   saveAssetPlacement(userId: string, input: { opId: string; assetId: string; baseRow: number; image: NoteImage; multilineCaption?: boolean; association?: { noteId: string; toBoard: boolean } }):
     { ok: true; asset: NoteAssetView } | { error: 'missing' | 'deleted' | 'conflict'; asset?: NoteAssetView } {
     const row = this.getAsset(userId, input.assetId);
     if (!row || row.purged) return { error: 'missing' };
     const association = input.association;
     const note = association ? this.get(userId, association.noteId) : null;
-    if (association && (!note || note.deleted || note.work_date !== row.work_date)) return { error: 'missing' };
+    if (association && (!note || note.deleted || isSketchColor(note.color) || note.work_date !== row.work_date)) return { error: 'missing' };
     if (row.note_id !== (association?.toBoard ? association.noteId : null)) return { error: 'missing' };
     if (row.deleted === 1) return { error: 'deleted', asset: noteAssetView(row) };
     if (input.baseRow !== row.row_version) return { error: 'conflict', asset: noteAssetView(row) };
@@ -842,16 +1067,8 @@ export class NoteStore {
         || input.image.labelText.length <= 8);
     const caption = keepCaption ? row.label_text : input.image.labelText;
     return this.tx(() => {
-      const ts = this.now();
-      this.db.prepare(
-        `UPDATE note_assets SET note_id = ?, x = ?, y = ?, width = ?, height = ?, size = ?, rot = ?, frame = ?,
-           tape_layout = ?, tape_count = ?, label_date = ?, label_text = ?, row_version = row_version + 1, updated_at = ?
-         WHERE user_id = ? AND asset_id = ? AND row_version = ?`,
-      ).run(association && !association.toBoard ? association.noteId : null,
-        input.image.x, input.image.y, input.image.width, input.image.height, input.image.size, input.image.rot,
-        input.image.frame, input.image.tapeLayout, input.image.tapeCount, input.image.labelDate, caption,
-        ts, userId, input.assetId, input.baseRow);
-      const asset = noteAssetView(this.getAsset(userId, input.assetId)!);
+      const asset = this.writeAssetPlacement(row, association && !association.toBoard ? association.noteId : null,
+        { ...input.image, labelText: caption }, this.now());
       this.saveOp(userId, input.opId, 'asset.place', input.assetId, { ok: true, opId: input.opId, asset });
       return { ok: true as const, asset };
     });
@@ -929,10 +1146,12 @@ export function createNotesApi(opts: {
     return format === 1 || format === 2 ? format : null;
   }
 
-  function opGuard(body: any, allowNullNote = false): ApiResult | null {
+  function opGuard(userId: string, body: any): ApiResult | null {
     if (!body || typeof body !== 'object') return bad('请求格式不对');
+    if (body.expectedOwnerId !== undefined && body.expectedOwnerId !== userId) {
+      return { status: 401, body: { error: '账号已经切换，请重新登录' } };
+    }
     if (typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
-    if (allowNullNote && body.noteId === null) return null;
     if (typeof body.noteId !== 'string' || !ID.test(body.noteId)) return bad('便利贴标识无效');
     return null;
   }
@@ -945,6 +1164,17 @@ export function createNotesApi(opts: {
       if (row?.purged) return photoGone(row);
     }
     return stored ? { status: 200, body: stored } : null;
+  }
+
+  // 带到今天后仍停在原日期。首次成功和重试都把副本的图片资料一并交给桌面。
+  function withSketchAssets(userId: string, result: ApiResult): ApiResult {
+    const body = result.body as { note?: NoteView };
+    const note = body.note;
+    if (!note || !isSketchColor(note.placement.color)) return result;
+    const rows = store.db.prepare(`SELECT * FROM note_assets
+      WHERE user_id = ? AND work_date = ? AND note_id = ? AND deleted = 0 ORDER BY created_at, asset_id`)
+      .all(userId, note.workDate, note.noteId) as NoteAssetRow[];
+    return { ...result, body: { ...body, attachedAssets: rows.map(noteAssetView) } };
   }
 
   function conflictFor(userId: string, note: NoteView): ApiResult {
@@ -978,6 +1208,47 @@ export function createNotesApi(opts: {
       const userId = user.id;
       const today = dayKeyInZone(clock(), timezone);
 
+      if (path.startsWith('/api/notes/sticker/')) {
+        const expected = method === 'GET' ? query.get('expectedOwnerId') : body.expectedOwnerId;
+        if (expected !== userId) return { status: 401, body: { error: '账号已经切换，请重新登录' } };
+        if (method === 'GET' && path === '/api/notes/sticker/read') {
+          const file = store.stickers.read(userId, query.get('art') ?? '');
+          return file ? { status: 200, body: null, file } : { status: 404, body: { error: '没有这张贴纸' } };
+        }
+        if (method === 'POST') {
+          if (typeof body.opId !== 'string' || !OP_ID.test(body.opId)) return bad('操作标识无效');
+          if (path === '/api/notes/sticker/upload') {
+            const name = typeof body.name === 'string' ? body.name.trim() : '';
+            if (!name || name.length > 160 || /[\x00-\x1f]/.test(name)) return bad('贴纸名称无效');
+            const file = decodeNoteAsset(body.data, body.mime);
+            if (!file || file.data.length > STICKER_MAX) return bad('贴纸支持不超过 8 MB 的 PNG、JPEG、GIF、WebP 图片');
+            const result = store.uploadSticker(userId, body.opId, name, file);
+            return result ? { status: 200, body: result } : bad('操作编号已用于其他内容');
+          }
+          if (path === '/api/notes/sticker/place' || path === '/api/notes/sticker/move') {
+            if (!isValidDateKey(body.workDate)) return bad('日期格式不对');
+            const change: StickerChange = { opId: body.opId, id: body.id, workDate: body.workDate,
+              baseVersion: body.baseVersion, sticker: body.sticker };
+            if (path === '/api/notes/sticker/move') {
+              const guard = opGuard(userId, body);
+              if (guard) return guard;
+              if (typeof body.body !== 'string' || body.body.length > NOTE_BODY_MAX) return bad('涂鸦板正文无效');
+              change.move = { noteId: body.noteId, baseRev: body.baseRev, toBoard: body.toBoard, body: body.body };
+            }
+            const result = store.changeSticker(userId, today, change);
+            if ('error' in result) {
+              if (result.error === 'operation') return bad('操作编号已用于其他内容');
+              if (result.error === 'day') return { status: 409, body: { code: 'day', error: '只能在今天的手账里摆放贴纸' } };
+              if (result.error === 'conflict') return { status: 409, body: { code: 'conflict', error: '涂鸦板或贴纸已变动，请刷新后再试' } };
+              if (result.error === 'missing') return { status: 404, body: { error: '没有这张涂鸦板' } };
+              return bad('贴纸或涂鸦板内容无效');
+            }
+            return { status: 200, body: result };
+          }
+        }
+        return { status: 404, body: { error: '没有这个接口' } };
+      }
+
       if (path.startsWith('/api/notes/photos') || path.startsWith('/api/notes/asset')) {
         const expected = method === 'GET' ? query.get('expectedOwnerId') ?? undefined : body.expectedOwnerId;
         if (expected !== undefined && expected !== userId) return { status: 401, body: { error: '账号已经切换，请重新登录' } };
@@ -1005,6 +1276,8 @@ export function createNotesApi(opts: {
             today,
             serverTime: clock().toISOString(),
             formatVersion: NOTE_FORMAT_VERSION,
+            sketchImages: true,
+            stickers: true,
           },
         };
       }
@@ -1023,6 +1296,7 @@ export function createNotesApi(opts: {
             ...(plan?.deleted === 1 ? { deletedDailyPlan: noteView(plan) } : {}),
             assets: store.listAssetsByDate(userId, date).map(noteAssetView),
             attachedAssets: store.listAssetsByDate(userId, date, true).map(noteAssetView),
+            ...store.stickers.day(userId, date),
             // 知识库：这一天里已经寄到的星（编号），小镇在这些星上盖邮戳。
             kbSent: opts.kb?.sentKeys(userId, date) ?? [],
           },
@@ -1053,7 +1327,7 @@ export function createNotesApi(opts: {
           }
         }
         const photos = store.db.prepare(`SELECT work_date, COUNT(*) AS n FROM note_assets
-          WHERE user_id = ? AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ? GROUP BY work_date`)
+          WHERE user_id = ? AND note_id IS NULL AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ? GROUP BY work_date`)
           .all(userId, from, to, today) as Array<{ work_date: string; n: number }>;
         for (const row of photos) day(row.work_date).photos = Number(row.n) || 0;
         const meta = store.db.prepare(`SELECT work_date, weather, mood FROM note_day_meta
@@ -1134,13 +1408,13 @@ export function createNotesApi(opts: {
       }
 
       if (path === '/api/notes/reuse' && method === 'POST') {
-        const invalid = opGuard(body);
+        const invalid = opGuard(userId, body);
         if (invalid) return invalid;
         if (typeof body.sourceId !== 'string' || !ID.test(body.sourceId) || !Number.isSafeInteger(body.revision) || body.revision < 1) {
           return bad('原件标识无效');
         }
         const replayed = replay(userId, body.opId);
-        if (replayed) return replayed;
+        if (replayed) return withSketchAssets(userId, replayed);
         if (body.workDate !== today) return { status: 409, body: { error: '已经跨日，请重新打开原件' } };
         try {
           const result = await store.reuse(userId, { opId: body.opId, noteId: body.noteId, sourceId: body.sourceId,
@@ -1149,7 +1423,7 @@ export function createNotesApi(opts: {
             const messages = { source: '原件已变更或无法打开，请刷新后再试', images: '原件的图片无法复制', day: '已经跨日，请重新打开原件' };
             return { status: 409, body: { error: messages[result.error] } };
           }
-          return { status: 200, body: { ok: true, note: result.note } };
+          return withSketchAssets(userId, { status: 200, body: { ok: true, note: result.note } });
         } catch { return { status: 500, body: { error: '复制原件失败，请稍后重试' } }; }
       }
 
@@ -1187,7 +1461,7 @@ export function createNotesApi(opts: {
         if (r) return r;
       }
       if (path === '/api/notes/sketch-assist' && method === 'POST') {
-        if (body.expectedOwnerId !== userId) return { status: 401, body: { error: '账号已经切换，重新打开这张草图试试' } };
+        if (body.expectedOwnerId !== userId) return { status: 401, body: { error: '账号已经切换，重新打开这张涂鸦板试试' } };
         return opts.previewSketch(userId, body);
       }
       if (path === '/api/notes/review' && method === 'GET') {
@@ -1204,6 +1478,32 @@ export function createNotesApi(opts: {
         }
         const status = await opts.rerunReview?.(userId, date) ?? 'unconfigured';
         return { status: 200, body: status === 'ready' ? pastReview(date) : { status } };
+      }
+
+      if (path === '/api/notes/sketch-move' && method === 'POST') {
+        if (body.expectedOwnerId !== userId) return { status: 401, body: { error: '账号已经切换，请重新登录' } };
+        const guard = opGuard(userId, body);
+        if (guard) return guard;
+        if (typeof body.assetId !== 'string' || !ID.test(body.assetId) || typeof body.toBoard !== 'boolean'
+            || !Number.isSafeInteger(body.baseRev) || body.baseRev < 1 || !Number.isSafeInteger(body.baseRow) || body.baseRow < 1
+            || typeof body.body !== 'string' || body.body.length > NOTE_BODY_MAX) return bad('移动图片的参数无效');
+        const image = body.toBoard && body.placement && typeof body.placement === 'object' && !Array.isArray(body.placement)
+          ? validNoteImage({ ...body.placement, assetId: body.assetId }) : null;
+        if (body.toBoard ? !image?.frame : body.placement !== undefined) return bad('相纸摆放数据格式不对');
+        const result = store.moveSketchImage(userId, today, { opId: body.opId, noteId: body.noteId, assetId: body.assetId,
+          baseRev: body.baseRev, baseRow: body.baseRow, toBoard: body.toBoard, body: body.body, image });
+        if ('error' in result) {
+          if (result.error === 'gone') return photoGone(result.photo);
+          if (result.error === 'operation') return bad('操作编号已用于其他内容');
+          if (result.error === 'images') return bad('只能移动指定的图片，请先保存其他改动', 'image_reference');
+          if (result.error === 'missing') return { status: 404, body: { error: '没有这张涂鸦板或图片' } };
+          if (result.error === 'conflict') return { status: 409, body: {
+            error: '涂鸦板或图片已变动，请刷新后再试', code: 'conflict', note: result.note, asset: result.asset,
+          } };
+          return { status: 409, body: { code: result.error,
+            error: result.error === 'day' ? '只能在今天的手账里移动图片' : '涂鸦板或图片已删除' } };
+        }
+        return { status: 200, body: result };
       }
 
       if (path === '/api/notes/asset' && method === 'GET') {
@@ -1307,7 +1607,7 @@ export function createNotesApi(opts: {
       }
 
       if (path === '/api/notes/create' && method === 'POST') {
-        const guard = opGuard(body);
+        const guard = opGuard(userId, body);
         if (guard) return guard;
         const done = replay(userId, body.opId);
         if (done) return done;
@@ -1328,13 +1628,13 @@ export function createNotesApi(opts: {
           imageAssetIds: parsed.images.map((image) => image.assetId),
           placement,
         });
-        if ('error' in result) return bad('便利贴图片引用无效', 'image_reference');
+        if ('error' in result) return bad('图片或贴纸引用无效', 'image_reference');
         await opts.log.append('note.create', { user: userId, noteId: body.noteId, date: body.workDate, created: result.created });
         return { status: 200, body: { ok: true, opId: body.opId, created: result.created, note: result.note } };
       }
 
       if (path === '/api/notes/save' && method === 'POST') {
-        const guard = opGuard(body);
+        const guard = opGuard(userId, body);
         if (guard) return guard;
         const done = replay(userId, body.opId);
         if (done) return done;
@@ -1350,7 +1650,7 @@ export function createNotesApi(opts: {
         });
         if ('error' in result) {
           if (result.error === 'missing') return { status: 404, body: { error: '没有这张便利贴' } };
-          if (result.error === 'images') return bad('便利贴图片引用无效', 'image_reference');
+          if (result.error === 'images') return bad('图片或贴纸引用无效', 'image_reference');
           if (result.error === 'format') return bad('请更新客户端后再编辑这张便利贴', 'format_downgrade');
           if (result.error === 'deleted') {
             return {
@@ -1365,7 +1665,7 @@ export function createNotesApi(opts: {
       }
 
       if (path === '/api/notes/placement' && method === 'POST') {
-        const guard = opGuard(body);
+        const guard = opGuard(userId, body);
         if (guard) return guard;
         const done = replay(userId, body.opId);
         if (done) return done;
@@ -1381,6 +1681,7 @@ export function createNotesApi(opts: {
         });
         if ('error' in result) {
           if (result.error === 'missing') return { status: 404, body: { error: '没有这张便利贴' } };
+          if (result.error === 'format') return bad('涂鸦板和便利贴不能通过换色互相转换');
           if (result.error === 'deleted') return { status: 409, body: { error: '这张便利贴已删除', code: 'deleted', note: result.note } };
           return conflictFor(userId, result.note!);
         }
@@ -1388,7 +1689,7 @@ export function createNotesApi(opts: {
       }
 
       if (path === '/api/notes/delete' && method === 'POST') {
-        const guard = opGuard(body);
+        const guard = opGuard(userId, body);
         if (guard) return guard;
         const done = replay(userId, body.opId);
         if (done) return done;
@@ -1399,7 +1700,7 @@ export function createNotesApi(opts: {
       }
 
       if (path === '/api/notes/restore' && method === 'POST') {
-        const guard = opGuard(body);
+        const guard = opGuard(userId, body);
         if (guard) return guard;
         const done = replay(userId, body.opId);
         if (done) return done;

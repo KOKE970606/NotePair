@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
   <link rel="stylesheet" href="../assets/looseleaf/letter.css">
   <link rel="stylesheet" href="note-editor/blocks.css">
+  <link rel="stylesheet" href="town-stickers.css">
   <link rel="stylesheet" href="town-sketch.css">
   <link rel="stylesheet" href="town-sketch-assist.css">
 </head>
@@ -92,7 +93,8 @@
       </svg>
     </button>
     <button type="button" id="kitPad" aria-label="抽一张便利贴"><i></i><i></i><i></i></button>
-    <button type="button" id="kitSketch" aria-label="抽一张草图纸" title="草图纸：按住拖出来画流程图或涂鸦"><img src="assets/sketch-icon.png" alt="" draggable="false"></button>
+    <button type="button" id="kitSketch" aria-label="抽一张涂鸦板" title="按住拖出涂鸦板，随手写写画画"><img src="assets/sketch-icon.png" alt="" draggable="false"></button>
+    <button type="button" id="kitSticker" title="抽一张贴纸，拖到画板或涂鸦板上" aria-label="抽一张贴纸"></button>
     <button type="button" id="kitTape" aria-label="抽一条胶带">
       <svg viewBox="0 0 44 40" aria-hidden="true">
         <path d="M22 30 41 29.300000 42.500000 34.200000 40.800000 36.400000 42 38.600000 23 39Z" fill="var(--kit-tape, #f2a98f)"/>
@@ -174,15 +176,24 @@
     <label>角度<input name="rot" type="range" min="-180" max="180" step="1"></label>
   </dialog>
   <dialog id="sketchAssist" aria-labelledby="assistTitle">
-    <form method="dialog"><button aria-label="关闭草图整理">×</button></form>
-    <header><img src="../assets/looseleaf/doodle/bear-pencil.png" alt=""><h2 id="assistTitle">小熊接笔</h2></header>
-    <textarea id="assistPrompt" aria-label="给小熊的画图要求" rows="3" maxlength="800" placeholder="比如，把去海边的半天画成一条路线，留出两个可选的去处。"></textarea>
-    <div id="assistGraph" hidden></div>
+    <form method="dialog"><button aria-label="关闭小熊模板册">×</button></form>
+    <header>
+      <img src="../assets/looseleaf/doodle/bear-sitting.png" alt="" draggable="false">
+      <div><h2 id="assistTitle">小熊模板册</h2><small>挑一张，铺到涂鸦板上</small></div>
+    </header>
+    <div class="template-tabs" role="group" aria-label="模板分类">
+      <button type="button" data-page="daily" aria-pressed="true" autofocus>日常</button>
+      <button type="button" data-page="grid" aria-pressed="false">分区</button>
+      <button type="button" data-page="mine" aria-pressed="false">我的模板</button>
+    </div>
+    <div id="assistGraph">
+      <section id="templateDaily" class="template-shelf" aria-label="日常模板"></section>
+      <section id="templateGrid" class="template-shelf" aria-label="选择分区数量" hidden></section>
+      <section id="templateMine" aria-label="我的模板" hidden></section>
+      <section id="templatePreview" aria-label="模板预览" hidden></section>
+    </div>
     <p id="assistStatus" role="status" aria-live="polite"></p>
-    <footer>
-      <button id="assistBack" type="button" hidden>改改要求</button>
-      <button id="assistGo" type="button">请小熊画一版</button>
-    </footer>
+    <footer class="template-row" hidden></footer>
   </dialog>
   <dialog id="dailyReview" aria-labelledby="dailyReviewTitle">
     <form method="dialog"><button aria-label="关闭每日整理">×</button></form>
@@ -199,6 +210,8 @@
   <script src="town-float.js"></script>
   <script src="vendor/rough.js"></script>
   <script src="vendor/perfect-freehand.js"></script>
+  <script src="town-stickers.js"></script>
+  <script src="doodle-templates.js"></script>
   <script src="town-sketch.js"></script>
   <script src="town-sketch-assist.js"></script>
   <script src="town-boot.js"></script>

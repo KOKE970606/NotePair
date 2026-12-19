@@ -64,6 +64,61 @@ test('小熊接笔只传文字、连线和说明，模型不能指定额外操�
   assert.doesNotMatch(JSON.stringify(records), /用户编号|模拟密钥|画一条路|山脚|base64/);
 });
 
+test('默认提示词的六套日常示例都通过解析，只留下配对文字，不让模型塞入箭头和图案', async t => {
+  const examples = loadSketchAssistPrompt().split(/\r?\n/).filter(s => s.startsWith('{')).map(s => JSON.parse(s)).filter(s => s.layout);
+  assert.deepEqual(examples.map(s => s.layout).sort(), ['cards', 'journal', 'ledger', 'list', 'schedule', 'week']);
+  let draft: object;
+  const { assist } = await fixture(t, () => draft);
+  for (const example of examples) {
+    draft = { ...example, edges: [arrow], focus: 0, decisions: [0], art: 'arrow-left', x: 42 };
+    assert.deepEqual((await assist('甲', input)).body, { ok: true, frame: example });
+  }
+  for (draft of [
+    { ...frame, layout: 'ledger', labels: ['10元'] },
+    { ...frame, layout: 'week', labels: ['周日', {}] },
+    { ...frame, layout: 'list', nodes: ['一','二','三','四'], labels: ['甲','乙','丙','丁'] },
+    { ...frame, layout: 'journal', labels: ['早上', '随想\n'] },
+  ]) assert.equal((await assist('甲', input)).status, 502);
+});
+
+test('旧提示词仍可按明确要求去掉连线、识别时间列，保留原有流程场景', async t => {
+  const legacy = { ...frame, nodes: ['07:30 起床', '睡前准备'] };
+  const { assist } = await fixture(t, () => legacy);
+  const run = async (prompt: string) => (await assist('甲', { ...input, prompt })).body;
+  assert.deepEqual(await run('排成计划表'), { ok: true, frame: {
+    title: frame.title, layout: 'schedule', nodes: ['起床', '睡前准备'], labels: ['07:30', '睡前'], edges: [],
+  } });
+  assert.deepEqual(await run('不需要连线'), { ok: true, frame: { ...legacy, layout: 'cards', edges: [] } });
+  assert.deepEqual(await run('把计划表画成流程图'), { ok: true, frame: legacy });
+});
+
+test('标题下可有一句简短说明，旧稿不补写，不接受模型指定的贴纸或字体', async t => {
+  let summary: unknown = '  从山脚沿小路走到山顶。  ';
+  const { assist, calls } = await fixture(t, () => ({ ...frame, summary, art: 'bear-pencil', fontSize: 76 }));
+  const preview = async () => assist('甲', input);
+  assert.deepEqual((await preview()).body, { ok: true, frame: { ...frame, summary: '从山脚沿小路走到山顶。' } });
+  assert.match(calls[0].messages[0].content, /summary/);
+  for (summary of [undefined, null, '', '  ', frame.title]) assert.deepEqual((await preview()).body, { ok: true, frame });
+  for (summary of ['字'.repeat(37), '首行\n次行', { text: '附加内容' }]) assert.equal((await preview()).status, 502);
+});
+
+test('主旨和判断点只保留有效的节点序号，不能指定图形样式或改写连线', async t => {
+  const fork = { title: '洗照片', nodes: ['选照片', '有原图吗？', '洗出来', '找原图'], edges: [
+    { from: 0, to: 1, label: '' }, { from: 1, to: 2, label: '是' },
+    { from: 1, to: 3, label: '否' }, { from: 3, to: 2, label: '' },
+  ] };
+  let hints: object = { focus: 0, decisions: [1, 1, 2, 0, -2, 5, '1', null, {}], accent: 'topic', fill: 'red', x: 34 };
+  const { assist, calls } = await fixture(t, () => ({ ...fork, ...hints }));
+  const preview = async () => (await assist('甲', input)).body;
+  assert.deepEqual(await preview(), { ok: true, frame: { ...fork, focus: 0, decisions: [1] } });
+  assert.match(calls[0].messages[0].content, /decisions/);
+  assert.match(calls[0].messages[0].content, /focus/);
+  hints = { focus: 1, decisions: [1] };
+  assert.deepEqual(await preview(), { ok: true, frame: { ...fork, decisions: [1] } });
+  hints = { focus: '0', decisions: { from: 1 } };
+  assert.deepEqual(await preview(), { ok: true, frame: fork });
+});
+
 test('接笔模型与提示词在下一次请求生效，恢复默认不影响用户说明，预览始终校验结构', async t => {
   let result: unknown = frame;
   const { root, assist, calls, ledger } = await fixture(t, () => result);

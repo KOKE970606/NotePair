@@ -152,16 +152,16 @@ function photoInput(input, nativeImage) {
 function parseJsonObject(raw, fallbackEmpty = false) {
   if (raw === undefined) {
     if (fallbackEmpty) return {};
-    throw Error('请提供 JSON 格式的草图纸内容');
+    throw Error('请提供 JSON 格式的涂鸦板内容');
   }
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw Error('请提供合法的 JSON 格式草图纸内容');
+    throw Error('请提供合法的 JSON 格式涂鸦板内容');
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw Error('草图纸 JSON 顶层必须是对象');
+    throw Error('涂鸦板 JSON 顶层必须是对象');
   }
   return parsed;
 }
@@ -259,7 +259,7 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       return { date, note: describe(note, true) };
     }
     if (command === 'sketch read') {
-      if (!note || note.placement.color !== SKETCH_COLOR) throw Error('这一天没有找到这张草图纸');
+      if (!note || note.placement.color !== SKETCH_COLOR) throw Error('这一天没有找到这张涂鸦板');
       return {
         date,
         sketch: {
@@ -412,14 +412,14 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       const create = command === 'sketch create';
       const patchMode = command === 'sketch patch';
       if (!create) {
-        if (!note || note.placement.color !== SKETCH_COLOR) throw Error('只能修改今天的草图纸');
-        ensureEditableRecord('草图纸');
-        if (!await town.canEditPaper(id)) throw Error('这张草图纸正在编辑或留在桌面，请先完成编辑并放回小镇');
+        if (!note || note.placement.color !== SKETCH_COLOR) throw Error('只能修改今天的涂鸦板');
+        ensureEditableRecord('涂鸦板');
+        if (!await town.canEditPaper(id)) throw Error('这张涂鸦板正在编辑或留在桌面，请先完成编辑并放回小镇');
         check();
         const current = notes.getNote(id);
         if (!current || current.status === 'conflict' || current.status === 'unsaved' ||
             version(current) !== input.version || version(note) !== input.version)
-          throw Error('请先用 sketch read 读取最新的草图纸，再用返回的 version 修改');
+          throw Error('请先用 sketch read 读取最新的涂鸦板，再用返回的 version 修改');
       }
       if (patchMode) {
         if (input.data === undefined) throw Error('请提供 JSON 格式的增量修改内容');
@@ -450,16 +450,16 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       let built;
       if (!create && input.data === undefined && input.layout === undefined) {
         if (input.title === undefined && !layout.some(k => input[k] !== undefined)) {
-          throw Error('请给出要修改的草图纸标题、内容或摆放');
+          throw Error('请给出要修改的涂鸦板标题、内容或摆放');
         }
         const prevSheet = parseSketch(note.body);
         const warnings = [];
-        if (input.title !== undefined) prevSheet.title = input.title.trim().slice(0, 24) || '草图纸';
+        if (input.title !== undefined) prevSheet.title = input.title.trim().slice(0, 24) || '涂鸦板';
         const maxW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, room));
         const w = input.width !== undefined ? Math.max(SKETCH_MIN_W, Math.min(maxW, input.width)) : old.width;
         const h = input.height !== undefined ? Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, input.height)) : old.height;
-        if (input.width !== undefined && w !== input.width) warnings.push(`草图纸宽度 ${input.width} 超出范围，已调整为 ${w}`);
-        if (input.height !== undefined && h !== input.height) warnings.push(`草图纸高度 ${input.height} 超出范围，已调整为 ${h}`);
+        if (input.width !== undefined && w !== input.width) warnings.push(`涂鸦板宽度 ${input.width} 超出范围，已调整为 ${w}`);
+        if (input.height !== undefined && h !== input.height) warnings.push(`涂鸦板高度 ${input.height} 超出范围，已调整为 ${h}`);
         built = { body: JSON.stringify(prevSheet), sheet: prevSheet, width: w, height: h, warnings };
       } else {
         const rawSpec = parseJsonObject(input.data, true);
@@ -478,7 +478,7 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
         width: Math.max(SKETCH_MIN_W, Math.min(maxSketchW, built.width)),
         height: Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, built.height)),
       };
-      if (room < SKETCH_MIN_W) throw Error(`当前画板太窄（${room}px），草图纸至少需要 ${SKETCH_MIN_W}px`);
+      if (room < SKETCH_MIN_W) throw Error(`当前画板太窄（${room}px），涂鸦板至少需要 ${SKETCH_MIN_W}px`);
       if (note) areas.delete(id);
       const others = [...areas.values()];
       const explicit = input.x !== undefined || input.y !== undefined;
@@ -491,7 +491,7 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       } else {
         const posOpt = { ...input };
         if (posOpt.x !== undefined && posOpt.x > room - size.width) {
-          warnings.push(`草图纸 x=${posOpt.x} 超出画板，已调整为 ${Math.max(0, room - size.width)}`);
+          warnings.push(`涂鸦板 x=${posOpt.x} 超出画板，已调整为 ${Math.max(0, room - size.width)}`);
           posOpt.x = Math.max(0, room - size.width);
         }
         point = position(size, others, room, posOpt, near, viewport);

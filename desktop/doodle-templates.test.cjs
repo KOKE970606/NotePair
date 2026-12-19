@@ -1,0 +1,220 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
+const { create, reflow, height, favorite, lines } = require('./doodle-templates.js');
+const { applySketchPatch, buildSketch, validSticker, edgeAnchorOnShape, parseSketch, summarizeSketch } = require('./pen-sketch.cjs');
+
+const widths = [460, 640, 820, 1080];
+const day = '2026-06-20';
+const pick = (sheet, role) => sheet.shapes.filter(s => s.tplRole === role);
+const overlaps = (a, b) => a.x + a.w > b.x && b.x + b.w > a.x && a.y + a.h > b.y && b.y + b.h > a.y;
+
+function check(sheet, width) {
+  assert.equal(sheet.kind, 'sketch');
+  assert.equal(sheet.v, 1);
+  assert.equal(pick(sheet, 'heading')[0].accent, 'heading');
+  assert.ok(validSticker(sheet.shapes.find(s => s.kind === 'sticker'), []));
+  const bottom = height(sheet);
+  const ids = new Set();
+  for (const s of sheet.shapes) {
+    assert.ok(!ids.has(s.id));
+    ids.add(s.id);
+    assert.ok(s.x >= 28 && s.x + s.w <= width - 28);
+    assert.ok(s.y >= 48 && s.y + s.h <= bottom - 64);
+    assert.ok(s.w > 0 && s.h > 0);
+    assert.ok(!sheet.shapes.some(t => s !== t && overlaps(s, t)), s.text);
+    if (s.text) assert.ok(s.h >= lines(s).length * Math.round(s.fontSize * (s.kind === 'text' ? 1.38 : 1.34)));
+  }
+  assert.deepEqual(reflow(sheet, width), sheet);
+  assert.equal(height(JSON.stringify(sheet)), bottom);
+}
+
+function write(sheet, group, text, width) {
+  const add = pick(sheet, 'add').find(s => s.tplGroup === group);
+  assert.ok(add);
+  add.tplRole = 'entry';
+  add.text = text;
+  return reflow(sheet, width);
+}
+
+test('浏览器和 Node 展开同样的可编辑板，日常版式、分区和四象限都不自动连线', () => {
+  const window = {};
+  runInNewContext(readFileSync(require.resolve('./doodle-templates.js'), 'utf8'), { window, crypto: globalThis.crypto });
+  for (const kind of ['week', 'schedule', 'list', 'ledger', 'journal', 'cards', 'quadrant', 'grid']) {
+    for (const w of widths) {
+      const body = create({ kind, day }, w);
+      const sheet = JSON.parse(body);
+      check(sheet, w);
+      assert.deepEqual(sheet.edges, []);
+      assert.deepEqual(sheet.strokes, []);
+      assert.ok(pick(sheet, 'label').length >= 2);
+      assert.deepEqual(pick(sheet, 'label').map(s => s.tplGroup), pick(sheet, 'add').map(s => s.tplGroup));
+      assert.ok(pick(sheet, 'add').every(s => s.kind === 'rect' && s.text === ''));
+      assert.equal(pick(sheet, 'entry').length, 0);
+      assert.equal(favorite(body).kind, 'favorite');
+      assert.equal(window.DoodleTemplates.reflow(body, w), body);
+      const rendered = JSON.parse(window.DoodleTemplates.create({ kind, day }, w));
+      const view = s => s.shapes.map(({ id, seed, ...shape }) => shape);
+      assert.deepEqual(view(rendered), view(sheet));
+      assert.equal(window.DoodleTemplates.favorite(body).body, body);
+    }
+  }
+});
+
+test('周计划宽纸四列、窄纸两列，保留随手记，周日和跨年不算错起止日', () => {
+  for (const w of widths) {
+    const sheet = JSON.parse(create({ kind: 'week', day }, w));
+    const labels = pick(sheet, 'label');
+    assert.deepEqual(labels.map(s => s.text), ['周一', '周二', '周三', '周四', '周五', '周六', '周日', '随手记']);
+    assert.equal(new Set(labels.map(s => s.x)).size, w > 640 ? 4 : 2);
+    assert.equal(new Set(labels.map(s => s.y)).size, w > 640 ? 2 : 4);
+    assert.equal(pick(sheet, 'hint')[0].text, '6 月 15 日 — 6 月 21 日');
+  }
+  const sunday = JSON.parse(create({ kind: 'week', day: '2027-01-03' }, 960));
+  assert.equal(pick(sunday, 'hint')[0].text, '12 月 28 日 — 1 月 3 日');
+});
+
+test('不断添事让后排自动下移，换纸宽和删条目后收回空白，换行、表情和图形编号不丢', () => {
+  const w = 960;
+  let sheet = JSON.parse(create({ kind: 'week', day }, w));
+  const first = pick(sheet, 'add')[0];
+  const texts = Array.from({ length: 18 }, (_, i) => '第 ' + (i + 1) + ' 件事');
+  texts[2] = '路过面包店，顺手带一袋新鲜奶酪🧑🏽‍🍳\n再去公园和朋友们吃早饭。';
+  for (const text of texts) sheet = write(sheet, first.tplGroup, text, w);
+  const filled = height(sheet);
+  assert.ok(filled > 940);
+  assert.equal(pick(sheet, 'entry')[0].id, first.id);
+  assert.equal(pick(sheet, 'add').length, 8);
+  const monday = pick(sheet, 'add').find(s => s.tplGroup === first.tplGroup);
+  assert.ok(pick(sheet, 'label')[4].y > monday.y + monday.h);
+  const narrow = reflow(sheet, 460);
+  check(narrow, 460);
+  assert.deepEqual(pick(narrow, 'entry').map(s => s.text), texts);
+  const rows = lines(pick(narrow, 'entry')[2]);
+  assert.equal(rows.join(''), texts[2].replace('\n', ''));
+  assert.ok(rows.some(s => s.includes('🧑🏽‍🍳')));
+  assert.deepEqual(reflow(narrow, w), sheet);
+  const reduced = reflow({ ...sheet, shapes: sheet.shapes.filter(s => s.tplRole !== 'entry') }, w);
+  assert.ok(height(reduced) < filled);
+  check(reduced, w);
+});
+
+test('自选 2 到 9 格，长标题和分区名完整折行，用户另放的图片、笔迹、连线不随重排移动', () => {
+  for (let n = 2; n <= 9; n++) {
+    const labels = Array.from({ length: n }, (_, i) => '格'.repeat(i === 0 ? 24 : i + 1));
+    const spec = { kind: 'grid', title: '题'.repeat(24), labels };
+    for (const w of widths) {
+      const sheet = JSON.parse(create(spec, w));
+      check(sheet, w);
+      assert.deepEqual(pick(sheet, 'label').map(s => s.text), labels);
+    }
+  }
+  const sheet = JSON.parse(create({ kind: 'grid' }, 980));
+  const image = { kind: 'image', id: 'img', x: 23, y: 1200, w: 240, h: 120, assetId: 'photo_123', seed: 4 };
+  sheet.shapes.push(image);
+  sheet.strokes.push({ points: [[80, 1250, .82]] });
+  sheet.edges.push({ fromId: image.id, toId: pick(sheet, 'label')[0].id, label: '私有标注' });
+  const shrunk = reflow(sheet, 460);
+  assert.deepEqual(shrunk.shapes.at(-1), image);
+  assert.deepEqual(shrunk.strokes, sheet.strokes);
+  assert.deepEqual(shrunk.edges, sheet.edges);
+  assert.ok(height(shrunk) > 1320);
+});
+
+test('收藏整张涂鸦板，保留条目、笔迹、贴纸及连线，排除照片和相连的线', () => {
+  let sheet = JSON.parse(create({ kind: 'list', day }, 960));
+  sheet.title = '野餐准备';
+  pick(sheet, 'heading')[0].text = '野餐准备';
+  pick(sheet, 'label')[0].text = '吃的';
+  const bear = sheet.shapes.find(s => s.kind === 'sticker');
+  bear.x += 156;
+  bear.y += 32;
+  sheet = write(sheet, 'list-1', '三明治', 960);
+  assert.deepEqual(sheet.shapes.find(s => s.kind === 'sticker'), bear);
+  sheet.shapes.push({ kind: 'text', id: 'memo', x: 360, y: 570, w: 150, h: 42, text: '随手写的字' },
+    { kind: 'image', id: 'photo', assetId: 'photo_123', x: 60, y: 80, w: 130, h: 90 },
+    { ...bear, id: 'mine', art: 'u-e45ffe58-ea18-42e6-aaa3-ecac5ae4eae6', x: 670, y: 250, rim: '#FFE176' });
+  sheet.edges.push({ id: 'e1', fromId: 'mine', toId: bear.id, label: '手写标注', bendX: 3, bendY: -4 },
+    { id: 'e2', fromId: 'memo', toId: 'photo', label: '照片日期' });
+  sheet.strokes.push({ id: 'p', preset: 'pen-fine', color: '#3d3228', points: [[221, 312, .82], [241, 301, .67]] });
+  const body = JSON.stringify(sheet);
+  const spec = favorite(body, 960, 680);
+  assert.equal(spec.kind, 'favorite');
+  assert.equal(spec.title, '野餐准备');
+  assert.equal(spec.width, 960);
+  assert.equal(spec.height, 680);
+  assert.doesNotMatch(spec.body, /photo_123|照片日期/);
+  const copy = JSON.parse(create(spec, 460));
+  const again = JSON.parse(create(spec, 1080));
+  const stickers = copy.shapes.filter(s => s.kind === 'sticker');
+  assert.equal(stickers.length, 2);
+  assert.ok(stickers.every(s => !again.shapes.some(t => t.id === s.id) && !sheet.shapes.some(t => t.id === s.id)));
+  assert.deepEqual(copy.shapes.map(({ id, ...rest }) => rest),
+    sheet.shapes.filter(s => s.kind !== 'image').map(({ id, ...rest }) => rest));
+  assert.deepEqual(copy.strokes, sheet.strokes);
+  assert.deepEqual(copy.edges, [{ ...sheet.edges[0], fromId: stickers[1].id, toId: stickers[0].id }]);
+  assert.equal(JSON.stringify(sheet), body);
+});
+
+test('任意手绘板可以收藏，纯照片、空白、畸形或越界的收藏不交给渲染器', () => {
+  const sheet = { kind: 'sketch', v: 1, title: '日落', shapes: [], edges: [], strokes: [] };
+  const pen = { id: 'p', preset: 'pen-crayon', color: '#e9b935', points: [[36.5, 83, .4], [62, 138, .9]] };
+  const memo = { kind: 'text', id: 'caption', text: '手写', x: 64, y: 150, w: 180, h: 48 };
+  const art = { ...sheet, strokes: [pen] };
+  assert.deepEqual(JSON.parse(create(favorite(art), 460)), art);
+  assert.deepEqual(JSON.parse(create(favorite({ ...sheet, shapes: [memo] }), 460)).shapes, [memo]);
+  for (const bad of [sheet, { ...sheet, shapes: [{ kind: 'image', id: 'photo', assetId: 'photo_123' }] },
+    { ...sheet, shapes: [memo, memo] }, { ...sheet, shapes: [{ ...memo, x: null }] },
+    { ...sheet, shapes: [{ ...memo, text: {} }] }, { ...sheet, shapes: [{ ...memo, textColor: 'url(example)' }] },
+    { ...sheet, shapes: [{ ...memo, text: '字'.repeat(190_000) }] }, { ...sheet, kind: 'other', strokes: [pen] },
+    { ...sheet, edges: [{ id: 'e', fromId: 'gone', toPos: { x: 0, y: 0 } }] },
+    { ...sheet, shapes: [{ ...memo, kind: 'sticker', art: 'file:///foo' }] },
+    { ...sheet, strokes: [{ ...pen, points: [[2, 'x']] }] }, '坏掉的数据']) {
+    assert.equal(favorite(bad), null);
+    assert.throws(() => create({ kind: 'favorite', body: JSON.stringify(bad) }, 460), /收藏/);
+  }
+});
+
+test('流程节点和连线可分别编辑，判断分两路再汇合，收藏保留每一步', () => {
+  for (const w of widths) {
+    const sheet = JSON.parse(create({ kind: 'flow' }, w));
+    check(sheet, w);
+    const nodes = pick(sheet, 'step');
+    assert.equal(nodes[1].accent, 'decision');
+    assert.deepEqual(sheet.edges.filter(e => e.fromId === nodes[1].id).map(e => e.label), ['是', '否']);
+    assert.equal(sheet.edges.filter(e => e.toId === nodes[4].id).length, 2);
+    for (const edge of sheet.edges) {
+      const a = nodes.find(s => s.id === edge.fromId), b = nodes.find(s => s.id === edge.toId);
+      const p = edgeAnchorOnShape(a, b.x + b.w / 2, b.y + b.h / 2);
+      const q = edgeAnchorOnShape(b, a.x + a.w / 2, a.y + a.h / 2);
+      for (let i = 0; i <= 50; i++) {
+        const point = { x: p.x + (q.x - p.x) * i / 50, y: p.y + (q.y - p.y) * i / 50, w: 0, h: 0 };
+        assert.ok(!nodes.some(s => s !== a && s !== b && overlaps(point, s)));
+      }
+    }
+    nodes[2].text = '私有步骤'.repeat(12);
+    check(reflow(sheet, w), w);
+    assert.match(create(favorite(sheet), w), /私有步骤/);
+  }
+});
+
+test('命令编辑和整图重排沿用分区与角色，旧板不自动变成模板', () => {
+  const body = create({ kind: 'week', day }, 960);
+  const sheet = JSON.parse(body);
+  const first = pick(sheet, 'add')[0];
+  const changed = applySketchPatch(body, { updateShapes: [{ id: first.id, text: '散步' }] });
+  const updated = reflow(changed.sheet, 960);
+  assert.equal(pick(updated, 'entry')[0].text, '散步');
+  assert.equal(pick(updated, 'add').length, 8);
+  const auto = buildSketch({}, { previous: JSON.stringify(updated), layout: 'auto' });
+  assert.deepEqual(pick(auto.sheet, 'label').map(s => s.tplGroup), pick(sheet, 'label').map(s => s.tplGroup));
+  assert.equal(pick(auto.sheet, 'entry')[0].tplGroup, first.tplGroup);
+  const old = { kind: 'sketch', shapes: [{ kind: 'rect', id: '字', text: '两行\n字' }] };
+  assert.deepEqual(lines(old.shapes[0]), ['两行', '字']);
+  assert.equal(reflow(old, 460), old);
+  assert.equal(parseSketch('').title, '涂鸦板');
+  assert.equal(buildSketch({}).sheet.title, '涂鸦板');
+  assert.equal(parseSketch(JSON.stringify({ title: '草图纸' })).title, '涂鸦板');
+  assert.match(summarizeSketch(JSON.stringify({ title: '旧手账' })), /^涂鸦板「旧手账」/);
+});

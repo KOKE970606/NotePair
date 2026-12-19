@@ -5,13 +5,13 @@ import { NoteStore, drinkLine, isDrinkColor, isSketchColor, noteView, parseNoteB
 import { RETRY_MAX, retryNextAt } from './retry.ts';
 
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
-type Source = { notes: Array<{ noteId: string; revision: number; text: string }>; photos: Photo[] };
+type Source = { notes: Array<{ noteId: string; revision?: number; text: string; sketch?: true; includeLegacy?: true }>; photos: Photo[] };
 type ReviewRow = {
   source_key: string; source_json: string; result_json: string | null;
   claim: string | null; retry_at: number; attempts: number; filled_body: string | null;
 };
 type PreviewRow = { source_key: string; result_json: string; captured_at: string };
-type Preview = { status: 'ready'; result: Summary; capturedAt: string } |
+type Preview = { status: 'ready'; result: Summary; capturedAt: string; sketchIds: string[] } |
   { status: 'pending' | 'empty' | 'unconfigured' | 'failed' | 'stale' };
 
 const planId = (date: string) => `daily-plan-${date}`;
@@ -24,6 +24,57 @@ const REVIEW_FORMAT = 'minutes-2:';
 const RECALLS: Array<[number, string]> = [[7, '一周前的今天'], [30, '一个月前的今天'], [365, '去年的今天']];
 const daysBefore = (date: string, days: number) => new Date(Date.parse(date) - days * 86_400_000).toISOString().slice(0, 10);
 const previousDate = (date: string) => new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10);
+
+const sketchIds = (source: Source) => source.notes.filter(n => n.sketch).map(n => n.noteId);
+const flowPlaceholders = ['开始', '满足条件吗？', '处理方式一', '处理方式二', '结束'];
+const sketchWords = (value: unknown) => typeof value === 'string' && /[\p{L}\p{N}]/u.test(value)
+  && !/data:\s*image\/|;base64,|<(?:svg|img)\b/i.test(value) ? value.trim() : '';
+
+// 只读文字和显式连接。图形编号、模板组名只用于本地匹配，不发给模型，也不从坐标推断关系。
+function sketchDraft(body: string): string {
+  let sheet;
+  try { sheet = JSON.parse(body); } catch { return ''; }
+  if (sheet?.kind !== 'sketch' || sheet.v !== 1 || !Array.isArray(sheet.shapes)) return '';
+  const labels = new Map<string, string>(), nodes = new Map<string, string>();
+  const groups = new Map<string, string[]>(), headings = new Set<string>();
+  for (const shape of sheet.shapes) {
+    if (!shape || !['text', 'rect', 'ellipse', 'dashed', undefined].includes(shape.kind)) continue;
+    const role = shape.tplRole;
+    if (role === 'hint' || role === 'add') continue;
+    const text = sketchWords(shape.text);
+    if (!text) continue;
+    const group = typeof shape.tplGroup === 'string' ? shape.tplGroup : '';
+    if (role === 'heading') { headings.add(text); continue; }
+    if (role === 'label') { if (group) labels.set(group, text); continue; }
+    if (role === 'step' && /^flow-[1-9]$/.test(group)) {
+      const index = Number(group.slice(-1));
+      if (text === flowPlaceholders[index - 1] || text === '第 ' + index + ' 步') continue;
+    }
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group)!.push(text);
+    if (typeof shape.id === 'string' && shape.id) nodes.set(shape.id, text);
+  }
+  const lines: string[] = [];
+  for (const [group, items] of groups) {
+    const grouped = group && (labels.has(group) || items.length > 1);
+    if (grouped) lines.push(labels.has(group) ? '分组「' + labels.get(group) + '」' : '同组');
+    for (const text of items) lines.push((grouped ? '　' : '') + '• ' + text);
+  }
+  for (const edge of Array.isArray(sheet.edges) ? sheet.edges : []) {
+    if (!edge || edge.tplRole === 'hint' || edge.tplRole === 'add') continue;
+    const from = nodes.get(edge.fromId), to = nodes.get(edge.toId);
+    if ((edge.fromId && !from) || (edge.toId && !to)) continue;
+    const label = sketchWords(edge.label);
+    // 节点原文已单列，连线只引用开头，避免多条连线反复复制很长的正文。
+    if (from && to) lines.push(from.slice(0, 60) + ' → ' + to.slice(0, 60) + (label ? '（' + label + '）' : ''));
+    else if (label && label !== '是' && label !== '否') lines.push('连线文字「' + label + '」');
+  }
+  // 只有标题、分组名、空模板或画面，没有可整理的记录。
+  if (!lines.length) return '';
+  const title = sketchWords(sheet.title);
+  if (!headings.size && title && title !== '草图纸' && title !== '涂鸦板') headings.add(title);
+  return ['涂鸦板' + (headings.size ? '「' + [...headings].join(' / ') + '」' : ''), ...lines].join('\n');
+}
 
 export class NoteReview {
   private running = false;
@@ -51,12 +102,36 @@ export class NoteReview {
       .get(user, date) as ReviewRow | undefined;
   }
 
-  private capture(user: string, date: string): Source {
+  private capture(user: string, date: string, manual = false): Source {
     const photos = new Map<string, Photo>();
     const rows = this.notes.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
     const filledBody = this.row(user, previousDate(date))?.filled_body;
     const notes: Source['notes'] = [];
+    // 手动整理过的旧板保留在本日来源，后台不会再次把它从既有纪要中删掉。
+    const reviewed = new Set<string>();
+    if (!manual && rows.some(row => row.sketch_before_review != null)) {
+      const saved = this.row(user, date);
+      if (saved) {
+        const source = JSON.parse(saved.source_json) as Source;
+        if (Array.isArray(source?.notes)) for (const n of source.notes) if (n?.includeLegacy) reviewed.add(n.noteId);
+      }
+    }
     for (const row of rows) {
+      if (isSketchColor(row.color)) {
+        if (row.format_version !== 1) continue;
+        const before = row.sketch_before_review;
+        const includeLegacy = before != null && (manual || reviewed.has(row.note_id));
+        if (!includeLegacy && before === row.content_rev) continue;
+        const text = sketchDraft(row.body);
+        if (!text) continue;
+        if (!includeLegacy && before != null) {
+          const old = this.notes.revision(user, row.note_id, before);
+          if (!old || text === sketchDraft(old.body)) continue;
+        }
+        // 修订还包括移动、贴图、笔迹等。只按整理所需的文字和关系判断是否该重理。
+        notes.push({ noteId: row.note_id, text, sketch: true, ...(includeLegacy && { includeLegacy: true as const }) });
+        continue;
+      }
       const images = parseNoteBody(row.body, row.format_version)?.images ?? [];
       for (const image of images) {
         if (this.notes.getAsset(user, image.assetId)?.deleted !== 0) continue;
@@ -68,8 +143,6 @@ export class NoteReview {
         if (line) notes.push({ noteId: row.note_id, revision: row.content_rev, text: line });
         continue;
       }
-      // 草图纸第一版暂不进每日整理。
-      if (isSketchColor(row.color)) continue;
       const text = noteView(row).plainText.trim();
       const automatic = row.note_id === planId(date) &&
         (row.content_rev === 1 && UNTOUCHED_STARTERS.includes(text) || row.content_rev === 2 && row.body === filledBody);
@@ -88,7 +161,7 @@ export class NoteReview {
     if (!row?.result_json) return { status: row?.claim ? 'running' : 'pending' };
     if (JSON.stringify(this.capture(user, date)) !== row.source_json) return { status: 'pending' };
     const sources = JSON.parse(row.source_json) as Source;
-    return { status: 'ready', result: JSON.parse(row.result_json) as Summary, sources };
+    return { status: 'ready', result: JSON.parse(row.result_json) as Summary, sources, sketchIds: sketchIds(sources) };
   }
 
   private previewRow(user: string, date: string) {
@@ -98,7 +171,9 @@ export class NoteReview {
 
   readPreview(user: string, date: string): Preview {
     const row = this.previewRow(user, date);
-    return row ? { status: 'ready', result: JSON.parse(row.result_json) as Summary, capturedAt: row.captured_at } : { status: 'pending' };
+    if (!row) return { status: 'pending' };
+    const { sketchIds = [], ...result } = JSON.parse(row.result_json) as Summary & { sketchIds?: string[] };
+    return { status: 'ready', result, capturedAt: row.captured_at, sketchIds };
   }
 
   preview(user: string, date: string, today: () => string): Promise<Preview> {
@@ -111,7 +186,7 @@ export class NoteReview {
   }
 
   private async generatePreview(user: string, date: string, today: () => string): Promise<Preview> {
-    const source = this.capture(user, date);
+    const source = this.capture(user, date, true);
     if (!source.notes.length && !source.photos.length) return { status: 'empty' };
     // 整理的写法换了（REVIEW_FORMAT）时，今天的整理即使原稿没变也重新整理一次。
     const key = createHash('sha256').update(REVIEW_FORMAT + JSON.stringify(source)).digest('hex');
@@ -122,11 +197,12 @@ export class NoteReview {
     const result = await this.generate(source, date, user);
     if (today() !== date) return { status: 'stale' };
     if (!result) return { status: 'failed' };
+    const ids = sketchIds(source);
     this.db.prepare(`INSERT INTO note_review_previews VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key,
       result_json = excluded.result_json, captured_at = excluded.captured_at`)
-      .run(user, date, key, JSON.stringify(result), capturedAt);
-    return { status: 'ready', result, capturedAt };
+      .run(user, date, key, JSON.stringify({ ...result, sketchIds: ids }), capturedAt);
+    return { status: 'ready', result, capturedAt, sketchIds: ids };
   }
 
   /**
@@ -163,7 +239,7 @@ export class NoteReview {
   }
 
   private async generate(source: Source, date: string, user: string): Promise<Summary | null> {
-    const draft = source.notes.filter(note => note.text).map(note => this.marked(user, note.noteId, note.text)).join('\n\n');
+    const draft = source.notes.filter(note => note.text).map(note => note.sketch ? note.text : this.marked(user, note.noteId, note.text)).join('\n\n');
     const images = source.photos.map(photo => ({ date: photo.date, note: photo.note }));
     if (!draft && !images.some(image => image.note)) return { summary: '这一天留下了照片。', carry: '' };
     try { return await this.summarize({ draft, date, images }); }
@@ -184,12 +260,12 @@ export class NoteReview {
   }
 
   private async regenerate(user: string, date: string): Promise<'ready' | 'empty' | 'unconfigured' | 'failed'> {
-    const source = this.capture(user, date);
+    const source = this.capture(user, date, true);
     if (!source.notes.length && !source.photos.length) return 'empty';
     if (!this.configured()) return 'unconfigured';
     const json = JSON.stringify(source);
     const result = await this.generate(source, date, user);
-    if (!result || JSON.stringify(this.capture(user, date)) !== json) return 'failed';
+    if (!result || JSON.stringify(this.capture(user, date, true)) !== json) return 'failed';
     // 和后台整理用同一种来源指纹，后台看到结果已在、来源没变，就不会再理一遍。
     const sourceKey = createHash('sha256').update(json).digest('hex');
     this.db.prepare(`

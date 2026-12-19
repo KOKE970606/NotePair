@@ -14,6 +14,11 @@ const INPUT_STATES = new Map([
   ['hide', '显隐通知发现输入子窗隐藏'], ['hidden', '复核发现输入子窗隐藏'],
   ['order', '桌面视图挡住舞台'], ['both', '输入子窗隐藏且桌面视图挡住舞台'],
   ['missing', '未找到输入子窗'], ['ready', '输入子窗可见，层级正常'],
+  ['recovered', '主进程复核发现隐藏，已请求恢复输入子窗'],
+  ['desktop-hidden', '桌面目录刷新时发现输入子窗隐藏，已请求恢复'],
+  ['shape-hidden', '输入区域更新后发现子窗隐藏，已请求恢复'],
+  ['confirmed', '主进程复查确认输入子窗可见'],
+  ['unavailable', '小助手输入复核未完成'], ['available', '小助手输入复核恢复响应'],
   ['unresponsive', '舞台页面无响应'], ['responsive', '舞台页面已响应'],
 ]);
 
@@ -258,7 +263,9 @@ function createTrayHelper(opts) {
   async function ensureStageVisible(hwnd) {
     const msg = await rpc('ensureStageVisible', { hwnd: hwndText(hwnd) }, REQUEST_TIMEOUT_MS);
     if (!msg.ok) throw new Error(msg.error || 'ensureStageVisible failed');
-    return { legacyRestored: !!msg.legacyRestored, zRestored: !!msg.zRestored };
+    const result = { legacyRestored: !!msg.legacyRestored, zRestored: !!msg.zRestored };
+    if (typeof msg.inputVisible === 'boolean') result.inputVisible = msg.inputVisible;
+    return result;
   }
 
   async function launchItem(parsePath) {

@@ -569,6 +569,93 @@ test('解除到最后一个盒子才恢复原生桌面并关闭舞台窗', async
   assert.equal(k1.y, 20);
 });
 
+test('下载写入和改名合并刷新，目录重扫前后都能找回输入，区域变化后再隐藏仍会恢复', async t => {
+  const desk = tempDir();
+  const h = harness([{ box: {} }], { watchDesktop: [desk], inputCheckMs: 60000 });
+  let hidden = false, release, checks = 0, reads = 0;
+  const log = [];
+  t.after(async () => {
+    release?.();
+    await h.tray.stop();
+    fs.rmSync(desk, { recursive: true, force: true });
+  });
+  await h.tray.start();
+  const stage = h.windows.created[0];
+  const until = async (ok, message) => {
+    for (let i = 0; i < 140; ++i) {
+      if (ok()) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail(message);
+  };
+  h.helper.recordInput = value => log.push(value);
+  h.helper.ensureStageVisible = async () => {
+    ++checks;
+    const legacyRestored = hidden;
+    hidden = false;
+    return { legacyRestored, inputVisible: !legacyRestored };
+  };
+  h.helper.listDesktopItems = async () => {
+    reads++;
+    if (reads === 1) await new Promise(resolve => { release = resolve; });
+    if (reads === 2) hidden = true;
+    return h.items.slice();
+  };
+  const part = path.join(desk, '下载.mp4.crdownload');
+  hidden = true;
+  fs.writeFileSync(part, '单元测试替身');
+  await until(() => release, '没有开始读目录');
+  assert.equal(hidden, false, '读取图标前先修复');
+  assert.equal(log[0], 'desktop-hidden');
+  fs.appendFileSync(part, '第二段');
+  fs.renameSync(part, path.join(desk, '下载.mp4'));
+  await new Promise(resolve => setTimeout(resolve, 520));
+  assert.equal(reads, 1, '慢枚举期间不能并发重扫');
+  release();
+  await until(() => log.filter(s => s === 'confirmed').length === 2, '改名后再次隐藏未复查');
+  assert.equal(reads, 2);
+  assert.deepEqual(log, ['desktop-hidden', 'confirmed', 'desktop-hidden', 'confirmed']);
+  hidden = true;
+  const shape = h.ipc.onMap.get('tray:stage-shape');
+  const previous = checks;
+  for (let i = 0; i < 20; ++i) shape(ev(stage), [{ x: i, y: 10, width: 96, height: 96 }]);
+  await until(() => log.length === 6, '区域变化没有复查');
+  assert.equal(checks - previous, 2);
+  assert.deepEqual(log.slice(-2), ['shape-hidden', 'confirmed']);
+  shape(ev(stage), null);
+  await h.tray.restoreNativeDesktop();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(checks - previous, 2, '解绑时必须取消仍在等待的复查');
+});
+
+test('原生通知失效时主进程复核当前句柄，不堆积请求，解除后停止', async (t) => {
+  const h = harness([{ box: {} }], { inputCheckMs: 10 });
+  t.after(() => h.tray.stop());
+  const log = [];
+  const handles = [];
+  let done;
+  h.helper.recordInput = (state) => log.push(state);
+  h.helper.ensureStageVisible = (hwnd) => {
+    handles.push(hwnd);
+    return new Promise(resolve => { done = resolve; });
+  };
+  await h.tray.start();
+  const stage = h.windows.created[0];
+  stage.getNativeWindowHandle = () => 43;
+  await new Promise(resolve => setTimeout(resolve, 55));
+  assert.deepEqual(handles, [43]);
+  stage.getNativeWindowHandle = () => 51;
+  done({ legacyRestored: true });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.deepEqual(handles, [43, 51]);
+  assert.deepEqual(log, ['recovered']);
+  await h.tray.restoreNativeDesktop();
+  done({ legacyRestored: true });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.deepEqual(handles, [43, 51]);
+  assert.deepEqual(log, ['recovered']);
+});
+
 test('退出先恢复原生桌面再停下小助手；窗口焦点仅按面板需要切换', async () => {
   const h = harness([{ box: { x: 10, y: 10, title: '甲盒' } }]);
   await h.tray.start();

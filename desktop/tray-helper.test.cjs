@@ -263,8 +263,8 @@ test('输入状态通知不占用指令回执，日志只保留最近 64 条固�
   for (const state of ['私有文件名', 'order', ...Array(32).fill(['hidden', 'ready']).flat()]) {
     proc.stdout.emit('data', JSON.stringify({ type: 'stage-input', id, state, name: '私有文件名' }) + '\n');
   }
-  proc.stdout.emit('data', JSON.stringify({ id, ok: true, zRestored: true }) + '\n');
-  assert.equal((await rpc).zRestored, true);
+  proc.stdout.emit('data', JSON.stringify({ id, ok: true, zRestored: true, inputVisible: true }) + '\n');
+  assert.deepEqual(await rpc, { zRestored: true, legacyRestored: false, inputVisible: true });
   const log = fs.readFileSync(path.join(ctx.dir, 'input.log'), 'utf8');
   assert.equal(log.trim().split('\n').length, 64);
   assert.match(log, /复核发现输入子窗隐藏/);
@@ -407,7 +407,7 @@ test('TrayHelper 用 GetAncestor 复用同宿主 Attach、确保输入子窗可�
   assert.match(cs, /static extern IntPtr GetAncestor\(IntPtr hwnd, uint flags\);/);
   assert.match(cs, /static bool EnsureLegacyChildVisible\(IntPtr hwnd\)/);
   assert.match(cs, /FindWindowEx\(hwnd, IntPtr\.Zero, "Chrome_RenderWidgetHostHWND", null\)/);
-  assert.match(cs, /ShowWindow\(legacy, SW_SHOWNOACTIVATE\)/);
+  assert.match(cs, /ShowWindowAsync\(legacy, SW_SHOWNOACTIVATE\)/);
   const attachBody = cs.slice(cs.indexOf('static void Attach('), cs.indexOf('static void Detach('));
   assert.match(attachBody, /existing != null && existing\.mode == "setparent" && GetAncestor\(hwnd, GA_PARENT\) == host/);
   assert.match(attachBody, /\\"reused\\":true/);

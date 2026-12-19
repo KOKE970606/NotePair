@@ -54,6 +54,7 @@ function createDesktopTray(opts) {
   let desktopTimer = null;
   let displayTimer = null;
   let wakeTimer = null;
+  let inputWatch = null;
   let stageFocusable = false;
   let stageShape;
   let appliedShape = '';
@@ -460,18 +461,41 @@ function createDesktopTray(opts) {
     if (force || key !== appliedShape) {
       win.setShape(regions);
       appliedShape = key;
+      if (win === stageWin) inputWatch?.afterChange('shape');
     }
   }
 
-  function scheduleDesktopRefresh() {
-    if (desktopTimer) clearTimeout(desktopTimer);
-    desktopTimer = setTimeout(() => {
-      desktopTimer = null;
-      if (!stageWin || stageWin.isDestroyed()) return;
-      refreshLoose().then(() => sendStageState()).catch((error) => {
-        console.error('桌面目录刷新没完成', error.message);
-      });
-    }, 400);
+  // 下载时一次文件落地可能经历多次写入、改名和图标重排。只保留一个在途枚举和最后一次变动。
+  function watchDesktopChanges(win, input) {
+    let reading = false, changed = false;
+    const active = () => liveSync && !stopping && stageWin === win && !win.isDestroyed();
+    const schedule = () => {
+      if (!active()) return;
+      changed = true;
+      if (reading) return;
+      clearTimeout(desktopTimer);
+      desktopTimer = setTimeout(async () => {
+        desktopTimer = null;
+        if (!active()) return;
+        reading = true;
+        changed = false;
+        // 先发输入检查，再让小助手进入可能耗时的外壳枚举。列表没变也可能发生显隐切换。
+        input?.check('desktop');
+        try {
+          await refreshLoose();
+          if (active()) sendStageState();
+        } catch (error) {
+          console.error('桌面目录刷新没完成', error.message);
+        } finally {
+          reading = false;
+          if (active()) {
+            input?.afterChange('desktop');
+            if (changed) schedule();
+          }
+        }
+      }, 400);
+    };
+    return schedule;
   }
 
   function scheduleDisplayRefresh() {
@@ -490,9 +514,70 @@ function createDesktopTray(opts) {
     }, 400);
   }
 
+  // 父窗一直可见时，桌面图标重排仍可能再次隐藏输入子窗。用实际句柄确认，不把异步显示请求当成已恢复。
+  function watchStageInput(win) {
+    if (typeof trayHelper.ensureStageVisible !== 'function') return null;
+    let checking = false, failed = false, closed = false;
+    let pending = '', followUp = null, recovering = false;
+    const active = () => !closed && !stopping && liveSync && stageWin === win && !win.isDestroyed();
+    function afterChange(reason) {
+      if (!active()) return;
+      // 同一轮绘制只查一次，拖动时不会跟着每次窗口区域变化发送请求。
+      if (followUp) return;
+      followUp = setTimeout(() => {
+        followUp = null;
+        void check(reason);
+      }, 120);
+      followUp.unref?.();
+    }
+    async function check(reason) {
+      if (!active() || win.isVisible?.() === false) return;
+      if (checking) {
+        if (reason) pending = reason;
+        return;
+      }
+      checking = true;
+      try {
+        const result = await trayHelper.ensureStageVisible(win.getNativeWindowHandle());
+        if (!active()) return;
+        if (result?.legacyRestored) {
+          if (!recovering) {
+            trayHelper.recordInput?.(reason === 'desktop' ? 'desktop-hidden' : reason === 'shape' ? 'shape-hidden' : 'recovered');
+            afterChange('confirm');
+          }
+          recovering = true;
+        } else if (recovering && result?.inputVisible) {
+          trayHelper.recordInput?.('confirmed');
+          recovering = false;
+        }
+        if (result?.zRestored) trayHelper.recordInput?.('order');
+        if (failed) trayHelper.recordInput?.('available');
+        failed = false;
+      } catch {
+        if (active() && !failed) trayHelper.recordInput?.('unavailable');
+        failed = true;
+      } finally {
+        checking = false;
+        if (pending) { afterChange(pending); pending = ''; }
+      }
+    }
+    const timer = setInterval(check, opts.inputCheckMs ?? 3000);
+    timer.unref?.();
+    return {
+      check, afterChange,
+      close() {
+        closed = true;
+        clearInterval(timer);
+        clearTimeout(followUp);
+      },
+    };
+  }
+
   function ensureLiveSync() {
     if (liveSync) return;
     liveSync = true;
+    inputWatch = watchStageInput(stageWin);
+    const scheduleDesktopRefresh = watchDesktopChanges(stageWin, inputWatch);
     for (const dir of desktopWatchList()) {
       try {
         if (!fs.existsSync(dir)) continue;
@@ -513,6 +598,8 @@ function createDesktopTray(opts) {
 
   function releaseLiveSync() {
     liveSync = false;
+    inputWatch?.close();
+    inputWatch = null;
     if (desktopTimer) { clearTimeout(desktopTimer); desktopTimer = null; }
     if (displayTimer) { clearTimeout(displayTimer); displayTimer = null; }
     if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
@@ -861,9 +948,7 @@ function createDesktopTray(opts) {
       if (next !== stageFocusable) {
         stageFocusable = next;
         if (typeof stageWin.setFocusable === 'function') stageWin.setFocusable(next);
-        if (liveSync && typeof trayHelper.ensureStageVisible === 'function') {
-          void trayHelper.ensureStageVisible(stageWin.getNativeWindowHandle()).catch(() => {});
-        }
+        void inputWatch?.check('focus');
       }
       if (next && typeof stageWin.focus === 'function') stageWin.focus();
     });

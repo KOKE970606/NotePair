@@ -1,0 +1,61 @@
+/* 贴纸的白边贴合图案。工具栏的折角与放下后的贴纸共用纸色。 */
+#kitSticker, #kitSticker svg { width: 39px; height: 40px; }
+#kitSticker svg, .sketch-dock [data-tool="sticker"] svg { pointer-events: none; transform: rotate(-9deg); }
+.board-sticker, .sticker-ghost {
+  margin: 0; padding: 0; border: none; background: none;
+  touch-action: none; user-select: none; -webkit-app-region: no-drag;
+}
+.board-sticker { position: absolute; z-index: 12; cursor: var(--cur-pinch-open, grab); }
+.board-sticker:disabled { cursor: default; }
+.board-sticker.is-open, .board-sticker:hover { z-index: 23; }
+.board-sticker.on-the-move { opacity: .17; pointer-events: none; }
+.board-sticker img, .sticker-ghost { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.sticker-ghost { position: fixed; z-index: 9999; transform: translate(-50%,-50%) rotate(-4deg); opacity: .94; }
+.board-sticker.is-open::before {
+  content: ''; position: absolute; inset: -7px; border: 1px dashed #8f7754;
+  border-radius: 10px 7px 10px 9px; pointer-events: none;
+}
+.sticker-size {
+  display: none; position: absolute; right: -8px; bottom: -8px; width: 14px; height: 14px;
+  border: 1px solid #997753; border-radius: 45% 47% 54% 48%; background: #fff9e4; cursor: nwse-resize;
+}
+.board-sticker:not(:disabled):is(:hover,.is-open) .sticker-size { display: block; }
+#stickerPicker {
+  width: min(279px, calc(100vw - 12px)); position: fixed; z-index: 8000;
+  background: #fffaf0 var(--ll-paper-grain); border: 1px solid #c9b8a0;
+  border-radius: 11px 15px 12px 14px / 15px 10px 15px 11px; padding: 11px 15px 10px;
+  box-sizing: border-box; box-shadow: 0 5px 18px #63472325; max-height: calc(100vh - 12px); overflow: auto;
+  font: 16px/1.4 var(--sketch-font); color: #4d392e; -webkit-app-region: no-drag;
+}
+#stickerPicker[hidden], #stickerPicker [hidden] { display:none; }
+#stickerPicker button {
+  color: inherit; background: transparent; border: none; padding: 0; cursor: pointer;
+  display: inline-grid; place-items: center; font: inherit;
+}
+#stickerPicker button:focus-visible { outline: 2px dashed #956d49; outline-offset: 1px; }
+.sticker-tabs, .sticker-setting { display: flex; align-items: center; }
+.sticker-tabs { gap: 15px; font: 18px/1.55 'LXGW Marker Gothic', Yozai, sans-serif; }
+#stickerPicker [data-page] { padding: 0 4px; color: #82715e; }
+#stickerPicker [data-page][aria-pressed="true"] { color: #3f3026; background: linear-gradient(178deg, transparent 65%, #ffe384 65% 86%, transparent 90%); }
+.sticker-close { margin-left: auto; }
+.sticker-close img { width: 23px; }
+.sticker-grid {
+  display: grid; grid-template-columns: repeat(5,1fr); grid-auto-rows: 45px; gap: 4px 3px;
+  overflow: auto; height: 99px; margin: 9px 0 6px; align-content: start; padding: 2px 1px; scrollbar-width: thin;
+}
+#stickerPicker [data-grid="arrows"] { grid-template-columns: repeat(4, 1fr); }
+#stickerPicker [data-art] { border-radius: 9px 7px 11px 8px; }
+#stickerPicker [data-art] img { width: 35px; height: 35px; object-fit: contain; }
+#stickerPicker [data-art]:hover { background: #88725110; }
+#stickerPicker [data-art][aria-pressed="true"] { background: #ffecae; box-shadow: inset 0 0 0 1px #b8791c42; }
+#stickerPicker .sticker-add { grid-column: span 2; border: 1px dashed #af9675; border-radius: 8px 12px; }
+#stickerPicker hr { border: 0; height: 1px; margin: 0 0 4px; background: #cebfa8; }
+.sticker-setting { min-height: 34px; color: #776350; justify-content: space-between; }
+#stickerPicker [data-weight] { min-width: 53px; height: 28px; }
+#stickerPicker [data-weight][aria-pressed="true"] { color: #3c3026; background: #ede3cc; border-radius: 7px 10px; }
+#stickerPicker [data-rim] { width: 19px; height: 19px; border: 1px solid #694d362c; border-radius: 52% 46% 47% 50%; }
+#stickerPicker [data-rim][aria-pressed="true"] { outline: 1.5px solid #66513f; outline-offset: 2px; }
+#stickerPicker .sticker-tear { font-size: 14px; float: right; color: #aa452e; margin-top: 2px; }
+#stickerPicker .sticker-tear:hover { text-decoration: underline; }
+.note.is-sketch .shape-text.sketch-heading, #assistGraph .shape-text.sketch-heading { font-family: var(--ll-title-font); }
+#assistGraph .shape-text.is-note { text-anchor: start; }

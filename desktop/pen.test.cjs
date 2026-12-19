@@ -306,6 +306,88 @@ test('草图纸 JSON 更新未指定的手绘不抽点、不改压力、不平�
   assert.deepEqual(buildSketch({ strokes: [] }, options).sheet.strokes, []);
 });
 
+test('草图里的图片可重排和调整尺寸，保留原编号、附件和连线，只有明确移除才解除引用', () => {
+  const { buildSketch, applySketchPatch } = require('./pen-sketch.cjs');
+  const image = { kind: 'image', id: 'p'.repeat(80), assetId: 'photo_001', x: 64, y: 75, w: 130.5, h: 96, seed: 51 };
+  const box = { kind: 'rect', id: 'a', text: '海风', x: 280, y: 90 };
+  const original = { title: '海边', shapes: [image, box], edges: [{ fromId: image.id, toId: box.id }] };
+  const previous = JSON.stringify(original);
+  const auto = buildSketch({}, { layout: 'auto', previous });
+  const moved = auto.sheet.shapes[0];
+  assert.deepEqual(moved, { ...image, x: moved.x, y: moved.y });
+  assert.equal(auto.sheet.edges[0].fromId, image.id);
+  assert.deepEqual(buildSketch({ shapes: [box] }, { previous }).sheet.shapes[0], image);
+  assert.deepEqual(buildSketch({ shapes: [box, image] }, { previous }).sheet.shapes[1], image);
+  const changed = applySketchPatch(previous, { updateShapes: [{ id: image.id, x: 80.5, w: 160, h: 115 }] });
+  assert.deepEqual(changed.sheet.shapes[0], { ...image, x: 80.5, w: 160, h: 115 });
+  const removed = applySketchPatch(changed.body, { removeShapes: [image.id] });
+  assert.deepEqual(removed.sheet.shapes, [box]);
+  assert.deepEqual(removed.sheet.edges, []);
+});
+
+test('草图命令不能伪造、复制或换绑原图片，不能写入路径、额外字段或无效尺寸', () => {
+  const { buildSketch, applySketchPatch } = require('./pen-sketch.cjs');
+  const image = { kind: 'image', id: 'p', assetId: 'photo_001', x: 40, y: 50, w: 100, h: 80, seed: 1 };
+  const previous = JSON.stringify({ shapes: [image, { id: 'a', kind: 'rect' }] });
+  assert.throws(() => buildSketch({ shapes: [image] }), /图片/);
+  assert.throws(() => buildSketch({ shapes: [image, image] }, { previous }), /图片/);
+  assert.throws(() => applySketchPatch(previous, { addShapes: [{ ...image, id: 'b' }] }), /图片/);
+  assert.throws(() => applySketchPatch(previous, { updateShapes: [{ ...image, id: 'a' }] }), /图片/);
+  for (const patch of [{ kind: 'rect' }, { assetId: 'photo_002' }, { seed: 9 }, { url: 'file:///example' },
+    { text: '附加文字' }, { w: 0 }, { h: -1 }, { x: null }]) {
+    assert.throws(() => buildSketch({ shapes: [{ ...image, ...patch }] }, { previous }), /图片/);
+    assert.throws(() => applySketchPatch(previous, { updateShapes: [{ id: image.id, ...patch }] }), /图片/);
+  }
+  for (const bad of [{ ...image, id: 'p'.repeat(81) }, { ...image, assetId: '不合法' }]) {
+    assert.throws(() => buildSketch({}, { layout: 'auto', previous: JSON.stringify({ shapes: [bad] }) }), /图片/);
+  }
+});
+
+test('内置或自有贴纸可重排、移动、缩放和明确移除，漏传不丢贴纸或素材', () => {
+  const { buildSketch, applySketchPatch, validSticker } = require('./pen-sketch.cjs');
+  const bear = { kind: 'sticker', id: 's1', art: 'bear-pencil', x: 46, y: 64, w: 70, h: 70, weight: 6, rim: '#ffffff', seed: 0 };
+  const custom = { ...bear, id: 'a_2', art: 'u-489133a9-3cd3-4f08-8668-e4ab4a1a5c51', x: 144.5, weight: 3, rim: '#74B29F' };
+  const box = { id: 'f', kind: 'rect', text: '灯塔', x: 316, y: 136 };
+  const previous = JSON.stringify({ shapes: [bear, custom, box], edges: [{ fromId: 'a_2', toId: 'f' }] });
+  for (const dir of ['up', 'down', 'left', 'right', 'up-left', 'up-right', 'down-left', 'down-right']) {
+    assert.ok(validSticker({ ...bear, art: 'arrow-' + dir }, []));
+  }
+  assert.equal(validSticker({ ...bear, art: 'arrow-unknown' }, []), false);
+  assert.equal(validSticker(custom, []), false);
+  assert.equal(validSticker(custom, [{ art: custom.art }]), true);
+  assert.equal(validSticker({ ...custom, version: 1 }), false);
+  assert.equal(validSticker({ ...custom, version: 1 }, [{ art: custom.art }], true), true);
+  const auto = buildSketch({}, { layout: 'auto', previous });
+  for (const [i, s] of [bear, custom].entries()) {
+    const moved = auto.sheet.shapes[i];
+    assert.deepEqual(moved, { ...s, x: moved.x, y: moved.y });
+  }
+  assert.deepEqual(buildSketch({ shapes: [box] }, { previous }).sheet.shapes.slice(0, 2), [bear, custom]);
+  const changed = applySketchPatch(previous, { updateShapes: [{ id: custom.id, x: 128.5, w: 84, h: 85 }] });
+  assert.deepEqual(changed.sheet.shapes[1], { ...custom, x: 128.5, w: 84, h: 85 });
+  const removed = applySketchPatch(changed.body, { removeShapes: [custom.id] });
+  assert.deepEqual(removed.sheet.shapes, [bear, box]);
+  assert.deepEqual(removed.sheet.edges, []);
+});
+
+test('命令不能伪造贴纸、复制编号、换素材或改描边，也不能夹带其他字段', () => {
+  const { buildSketch, applySketchPatch } = require('./pen-sketch.cjs');
+  const sticker = { kind: 'sticker', id: 's1', art: 'bear-sitting', x: 42, y: 68, w: 63, h: 66, weight: 0, rim: '#ffffff', seed: 7 };
+  const previous = JSON.stringify({ shapes: [sticker, { id: 'a', kind: 'rect' }] });
+  assert.throws(() => buildSketch({ shapes: [sticker] }), /贴纸/);
+  assert.throws(() => buildSketch({ shapes: [sticker, sticker] }, { previous }), /贴纸/);
+  assert.throws(() => applySketchPatch(previous, { addShapes: [{ ...sticker, id: 'b' }] }), /贴纸/);
+  assert.throws(() => applySketchPatch(previous, { updateShapes: [{ ...sticker, id: 'a' }] }), /贴纸/);
+  for (const patch of [{ kind: 'text' }, { art: 'cloud' }, { weight: 6 }, { rim: '#ffee99' }, { seed: 8 },
+    { assetId: 'photo_001' }, { version: 1 }, { src: 'file:///example' }, { w: 0 }, { h: -1 }, { x: null }]) {
+    assert.throws(() => buildSketch({ shapes: [{ ...sticker, ...patch }] }, { previous }), /贴纸/);
+    assert.throws(() => applySketchPatch(previous, { updateShapes: [{ id: sticker.id, ...patch }] }), /贴纸/);
+  }
+  for (const bad of [{ id: 'a'.repeat(81) }, { id: 'a/b' }, { art: 'u-abc' }, { seed: -1 }, { rim: '#fff' }, { weight: 4 }]) {
+    assert.throws(() => buildSketch({}, { layout: 'auto', previous: JSON.stringify({ shapes: [{ ...sticker, ...bad }] }) }), /贴纸/);
+  }
+});
+
 test('草图纸增量补框按原纸尺寸找空位，放不下时整次拒绝写入', async () => {
   const { buildSketch, SAFE } = require('./pen-sketch.cjs');
   const { createPen } = require('./pen.cjs');
