@@ -78,7 +78,7 @@
 }
 .letter-envelope .letter-draft { left: -2%; top: 29%; transform: rotate(-11deg); font-size: calc(13px * var(--u)); }
 
-/* 摊开的信沿用暖白点阵纸，纸签写系列，落款保留原来的软陶熊。 */
+/* 摊开的信沿用暖白点阵纸，纸签写系列，落款保留手绘熊。 */
 .letter-paper {
   position: relative; box-sizing: border-box; width: 100%;
   padding: 15px clamp(20px, 6%, 34px) 21px;

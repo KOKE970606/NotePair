@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTown, fitPosition, fitBoardBounds, originalFileName, COLORS, WATER_COLOR, SKETCH_COLOR } = require('./town.cjs');
+const { createTown, fitPosition, fitBoardBounds, originalFileName, COLORS, WATER_COLOR, SKETCH_COLOR, FLOAT_PAD } = require('./town.cjs');
 
 /** 内存里的正式记录：只实现窗口层会调用的那几样。 */
 function fakeStore({ today = '2026-11-09', addResult } = {}) {
@@ -176,6 +176,193 @@ test('切到新的一天时收回桌面贴，画板保留历史日期', async t 
   assert.ok(float.isDestroyed());
   assert.deepEqual(h.get(h.windows[0]).detached, []);
   assert.deepEqual(h.get(h.windows[0]).historyDates, ['2026-11-09']);
+});
+
+test('接笔框架在窄画板和正常画板都留出工具栏，分支和长链能继续编辑', () => {
+  const { frameOnPaper } = require('./sketch-assist.cjs');
+  const { SAFE } = require('./pen-sketch.cjs');
+  for (const width of [460, 620, 1072]) {
+    for (const graph of ['分支', '长链', '独立']) {
+      const frame = { title: graph, nodes: Array(6).fill('坐在左边沿着海岸看灯塔和老码头的橘猫'),
+        edges: graph === '独立' ? [] : Array.from({ length: 5 }, (_, i) => ({ from: graph === '分支' ? 0 : i, to: i + 1, label: '下一站' })) };
+      const paper = frameOnPaper(frame, width);
+      assert.ok(paper.width <= width && paper.height <= 940);
+      const { shapes, edges } = JSON.parse(paper.body);
+      assert.equal(edges.length, frame.edges.length);
+      assert.equal(shapes.length, 6);
+      for (const node of shapes) {
+        assert.ok(node.x >= SAFE.left && node.x + node.w <= paper.width - SAFE.right);
+        assert.ok(node.y >= SAFE.top && node.y + node.h <= paper.height - SAFE.bottom);
+        assert.equal(node.text.replaceAll('\n', ''), frame.nodes[0]);
+      }
+    }
+  }
+});
+
+test('草图接笔只读选中纸的文字和连线，确认后另建可编辑草图，重复确认不重建', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const event = h.event(h.windows[0]);
+  const source = { kind: 'sketch', v: 1, title: '去海边', shapes: [{ id: 'a', text: '坐车', x: 4 }],
+    edges: [{ fromId: 'a', toId: null, label: '早上' }], strokes: [{ points: [[1, 2, .5]] }] };
+  const body = JSON.stringify(source);
+  const { id } = await h.add({ color: SKETCH_COLOR, body });
+  const requests = [];
+  h.store.sketchAssist = async data => {
+    requests.push(data);
+    return { ok: true, frame: { title: '半天', nodes: ['坐车', '拍灯塔', '寄明信片'],
+      edges: [{ from: 0, to: 1, label: '' }, { from: 0, to: 2, label: '' }] } };
+  };
+  const run = h.handlers.get('town:sketch-assist'), place = h.handlers.get('town:sketch-place');
+  const input = { id, body, prompt: '分两条路' };
+  assert.ok((await run({ ...event, senderFrame: {} }, input)).error);
+  assert.ok((await run(event, { ...input, body: '另一张图' })).error);
+  for (const extra of [{ mode: 'journal' }, { mode: 'frame' }, { image: 'data:image/png;base64,AA==' }, { prompt: '字'.repeat(801) }]) {
+    assert.ok((await run(event, { ...input, ...extra })).error);
+  }
+  assert.equal(requests.length, 0);
+  const result = await run(event, input);
+  assert.deepEqual(Object.keys(result).sort(), ['frame', 'inPlace', 'ok', 'token']);
+  assert.deepEqual(requests[0], { mode: 'frame', prompt: input.prompt, sketch: {
+    title: '去海边', shapes: [{ id: 'a', text: '坐车' }], edges: source.edges,
+  } });
+  assert.equal(h.store.items.length, 1);
+  assert.equal(result.inPlace, false);
+  const confirm = { token: result.token };
+  assert.ok((await place(event, { ...confirm, text: '不允许改写' })).error);
+  assert.ok((await place(event, { ...confirm, frame: {} })).error);
+  const made = await Promise.all([place(event, confirm), place(event, confirm)]);
+  assert.equal(made.filter(r => r.ok).length, 1);
+  assert.equal(h.store.items.length, 2);
+  assert.equal(h.store.items[0].body, body);
+  const copy = h.store.items[1];
+  assert.equal(copy.color, SKETCH_COLOR);
+  assert.equal(copy.body, result.frame.body);
+  const sketch = JSON.parse(copy.body);
+  assert.equal(sketch.shapes.length, 3);
+  assert.deepEqual(sketch.edges.map(e => e.toId), sketch.shapes.slice(1).map(s => s.id));
+});
+
+test('接笔遇到原图变化、切号或跨日废弃预览，历史草图重新预览后只能另放到今天', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const event = h.event(h.windows[0]);
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '灯塔', shapes: [], edges: [], strokes: [] });
+  const item = await h.add({ color: SKETCH_COLOR, body });
+  const run = async () => {
+    const preview = await h.handlers.get('town:sketch-assist')(event, { id: item.id, body, prompt: '规划行程' });
+    assert.equal(preview.ok, true);
+    return preview;
+  };
+  const place = token => h.handlers.get('town:sketch-place')(event, { token });
+  h.store.sketchAssist = async () => ({ ok: true, frame: { title: '半天', nodes: ['灯塔', '码头'], edges: [] } });
+  const first = await run();
+  item.body = '已经改过';
+  assert.ok((await place(first.token)).error);
+  item.body = body;
+  const second = await run();
+  h.store.publish({ accountName: '另一位' });
+  assert.ok((await place(second.token)).error);
+  const third = await run();
+  h.store.publish({ today: '2026-11-10', editable: false });
+  assert.ok((await place(third.token)).error);
+  assert.equal(h.store.items.length, 1);
+  const again = await run();
+  assert.equal(again.inPlace, false);
+  assert.equal((await place(again.token)).ok, true);
+  const note = h.store.items[1];
+  assert.equal(note.day, '2026-11-10');
+  assert.equal(note.color, SKETCH_COLOR);
+  assert.equal(note.body, again.frame.body);
+  assert.equal(h.store.items[0].body, body);
+  assert.equal(h.store.state.viewDate, '2026-11-09');
+});
+
+test('接笔只在今天放得下的空纸上交给原编辑器落笔，旧凭据不能重用', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const event = h.event(h.windows[0]);
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '草图纸', shapes: [], edges: [], strokes: [] });
+  const { id } = await h.add({ color: SKETCH_COLOR, body });
+  h.store.sketchAssist = async () => ({ ok: true, frame: { title: '出门', nodes: ['背包', '出发'], edges: [] } });
+  const run = () => h.handlers.get('town:sketch-assist')(event, { id, body, prompt: '列出准备步骤' });
+  const place = token => h.handlers.get('town:sketch-place')(event, { token });
+  const previous = await run();
+  const preview = await run();
+  assert.equal(previous.inPlace, true);
+  assert.equal(preview.inPlace, true);
+  assert.ok((await place(previous.token)).error);
+  assert.deepEqual(await place(preview.token), { ok: true, inPlace: true });
+  assert.ok((await place(preview.token)).error);
+  assert.equal(h.store.items.length, 1);
+  assert.equal(h.store.items[0].body, body);
+  assert.deepEqual(h.store.patches, []);
+  h.store.items[0].width = 460;
+  const small = await run();
+  assert.equal(small.inPlace, false);
+  assert.ok((await place(small.token)).ok);
+  assert.equal(h.store.items[1].body, small.frame.body);
+});
+
+test('月历翻页先等画板交出草图最后一笔并落盘，编辑未结束时留在原页', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const board = h.windows[0], { today } = h.get(board);
+  const sketch = await h.add({ color: SKETCH_COLOR });
+  const yesterday = '2026-11-08';
+  const turnPage = () => {
+    h.ipc.emit('town:view', h.event(board), yesterday);
+    assert.equal(h.store.state.viewDate, today);
+    const [channel, token, editingId] = board.webContents.sent.at(-1);
+    assert.equal(channel, 'town:flush-request');
+    assert.equal(editingId, undefined);
+    return token;
+  };
+  const busy = turnPage();
+  h.ipc.emit('town:flush-ready', h.event(board), busy, false);
+  await tickLater();
+  assert.equal(h.store.state.viewDate, today);
+
+  const saved = Promise.withResolvers();
+  h.store.flush = () => saved.promise;
+  const ready = turnPage();
+  const body = JSON.stringify({ kind: 'sketch', v: 1, strokes: [{ points: [[1, 2], [3, 4]] }] });
+  h.ipc.emit('town:patch', h.event(board), { id: sketch.id, body });
+  h.ipc.emit('town:flush-ready', h.event(board), ready, true);
+  await tickLater();
+  assert.equal(sketch.body, body);
+  assert.equal(h.store.state.viewDate, today);
+  saved.resolve({ ok: true });
+  await tickLater();
+  assert.equal(h.store.state.viewDate, yesterday);
+});
+
+test('退出前画板和草图浮窗都要完整保存，只有单贴编辑检查才带编号', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const board = h.windows[0];
+  h.get(board);
+  const sketch = await h.add({ color: SKETCH_COLOR });
+  const checking = h.controller.canEditPaper(sketch.id);
+  const [, checkToken, checkedId] = board.webContents.sent.at(-1);
+  h.ipc.emit('town:flush-ready', h.event(board), checkToken, true);
+  assert.equal(await checking, true);
+  assert.equal(checkedId, sketch.id);
+
+  h.ipc.emit('town:drag-start', h.event(board), { id: sketch.id, x: 100, y: 14 });
+  h.cursor({ x: 1500, y: 200 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const float = h.windows[1];
+  h.get(float);
+  const saving = h.controller.flush();
+  const requests = [board, float].map(win => {
+    const [channel, token, editingId] = win.webContents.sent.at(-1);
+    h.ipc.emit('town:flush-ready', h.event(win), token, win !== float);
+    return [channel, editingId];
+  });
+  assert.equal((await saving).ok, false, '浮窗还没存好时不能退出');
+  assert.deepEqual(requests, [['town:flush-request', undefined], ['town:flush-request', undefined]]);
 });
 
 test('桌面贴能改正文和颜色、能回收，不能挪位置或删除；框内占位不能另写', async t => {
@@ -944,12 +1131,14 @@ test('草图纸有独立默认尺寸、宽高上限和 232×164 折起缩略卡'
   const regular = await h.add({ x: 100, y: 80, color: COLORS[0], width: 1080, height: 940 });
   assert.equal(regular.width, 760);
 
-  h.ipc.emit('town:drag-start', h.event(h.windows[0]), { id: sketch.id, x: 120, y: 14 });
-  h.cursor({ x: 2500, y: 300 });
+  h.ipc.emit('town:patch', h.event(h.windows[0]), { id: sketch.id, width: 1080 });
+  h.ipc.emit('town:drag-start', h.event(h.windows[0]), { id: sketch.id, x: 900, y: 14 });
+  h.cursor({ x: 1500, y: 300 });
   await new Promise(resolve => setTimeout(resolve, 40));
   h.controller.finishDrag();
   const floatWin = h.windows[1];
   assert.ok(floatWin, '草图纸拖出小镇打开浮窗');
+  assert.equal(floatWin.bounds.x + FLOAT_PAD + 900, 1500, '宽草图从右侧拖出也跟住抓点');
   floatWin.emit('ready-to-show');
 
   h.ipc.emit('town:float-size', h.event(floatWin), { id: sketch.id, width: 1200, height: 940, done: true });

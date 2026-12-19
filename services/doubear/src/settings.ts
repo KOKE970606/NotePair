@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeTextAtomic } from './atomic-file.ts';
+import { loadSketchAssistPrompt, SKETCH_ASSIST_FILE } from './prompt.ts';
 
 export type Provider = '' | 'compatible' | 'mock';
 
@@ -16,6 +17,10 @@ export type CallModel = {
   temperature: number;
   maxTokens: number;
   timeoutMs: number;
+  /** 仅小熊接笔可覆盖系统提示词。未覆盖时随版本使用默认稿。 */
+  prompt?: string;
+  /** 单机版明确指定独立模型时记为 false，即使当下与共用模型同名。 */
+  followsPersonal?: boolean;
 };
 
 export type Settings = {
@@ -26,10 +31,13 @@ export type Settings = {
 };
 
 export const DAILY_SUMMARY = 'daily-summary' as const;
+export const SKETCH_ASSIST = 'sketch-assist' as const;
+export const SKETCH_MAX_TOKENS = 3000;
+const SKETCH_PROMPT_LIMIT = 12_000;
 
 /**
  * 业务模块 → 它下面的 AI 调用。管理页按这张清单画；以后加一个调用，只在这里加一行。
- * prompt 是 prompts/ 下的文件名：提示词随主机版本发布，管理页只看不改，要改就改代码、过测试和检核。
+ * prompt 是 prompts/ 下的默认稿文件名。除小熊接笔之外，管理页只读。
  */
 export const MODULES: ReadonlyArray<{
   id: string;
@@ -52,19 +60,25 @@ export const MODULES: ReadonlyArray<{
       { id: 'kb-summary', name: '汇总', hint: '一个标签下两条起，总结、简化、梳理成主次两层。', prompt: 'kb-summary.md' },
     ],
   },
+  {
+    id: 'sketch',
+    name: '小熊接笔',
+    hint: '从草图纸上手动发起。只发送这张纸的标题、框中文字、连线和这次的说明。',
+    calls: [{ id: SKETCH_ASSIST, name: '草图框架', hint: '先预览，确认后才放到画板上。', prompt: SKETCH_ASSIST_FILE }],
+  },
 ];
 
 export const CALL_IDS: readonly string[] = MODULES.flatMap((m) => m.calls.map((c) => c.id));
 
-function defaultCall(): CallModel {
-  return { model: '', temperature: 0.3, maxTokens: 100_000, timeoutMs: 60_000 };
+function defaultCall(id?: string): CallModel {
+  return { model: '', temperature: 0.3, maxTokens: id === SKETCH_ASSIST ? SKETCH_MAX_TOKENS : 100_000, timeoutMs: 60_000 };
 }
 
 export function defaultSettings(): Settings {
   return {
     v: 1,
     gateway: { provider: '', baseUrl: '', apiKey: '' },
-    businesses: Object.fromEntries(CALL_IDS.map((id) => [id, defaultCall()])),
+    businesses: Object.fromEntries(CALL_IDS.map((id) => [id, defaultCall(id)])),
   };
 }
 
@@ -88,6 +102,11 @@ function mergeCall(m: any, base: CallModel): CallModel {
   };
 }
 
+// 接笔只生成短框架，配置页和实际请求遵守同样的输出范围。
+function sketchTokens(value: number) {
+  return clamp(value, 2000, SKETCH_MAX_TOKENS, SKETCH_MAX_TOKENS);
+}
+
 function mergeSettings(raw: any): Settings {
   const base = defaultSettings();
   if (!raw || typeof raw !== 'object') return base;
@@ -103,6 +122,14 @@ function mergeSettings(raw: any): Settings {
     // 新加的调用第一次出现：先照抄每日整理当时的设置，一开始就能用；以后各管各的。
     const saved = raw.businesses?.[id];
     base.businesses[id] = id === DAILY_SUMMARY ? daily : saved ? mergeCall(saved, defaultCall()) : { ...daily };
+  }
+  const saved = raw.businesses?.[SKETCH_ASSIST];
+  const sketch = base.businesses[SKETCH_ASSIST];
+  sketch.maxTokens = sketchTokens(sketch.maxTokens);
+  if (saved?.followsPersonal === false) sketch.followsPersonal = false;
+  if (typeof saved?.prompt === 'string') {
+    const prompt = saved.prompt.replace(/\r\n?/g, '\n').trim();
+    if (prompt && prompt.length <= SKETCH_PROMPT_LIMIT) sketch.prompt = prompt;
   }
   return base;
 }
@@ -121,7 +148,16 @@ async function writeSettings(root: string, s: Settings): Promise<void> {
   await writeTextAtomic(settingsPath(root), `${JSON.stringify(s, null, 2)}\n`);
 }
 
-/** 单机版一个表单管三处整理，整份验证通过后只写一次。 */
+function setSketchPrompt(sketch: CallModel, value: unknown) {
+  if (value === undefined) return;
+  if (typeof value !== 'string') throw new Error('小熊接笔的提示词需要是文字');
+  const prompt = value.replace(/\r\n?/g, '\n').trim();
+  if (prompt.length > SKETCH_PROMPT_LIMIT) throw new Error(`小熊接笔的提示词最多能写 ${SKETCH_PROMPT_LIMIT} 字`);
+  if (!prompt || prompt === loadSketchAssistPrompt()) delete sketch.prompt;
+  else sketch.prompt = prompt;
+}
+
+/** 单机版一个表单管共用模型和小熊接笔，整份验证通过后只写一次。 */
 export async function savePersonalModel(root: string, input: Record<string, unknown>) {
   const s = loadSettings(root);
   const baseUrl = String(input.baseUrl ?? '').trim().replace(/\/+$/, '');
@@ -141,7 +177,18 @@ export async function savePersonalModel(root: string, input: Record<string, unkn
     s.gateway = { provider, baseUrl: '', apiKey: '' };
     model = provider ? 'mock' : '';
   } else throw new Error('选一下整理方式');
-  for (const id of CALL_IDS) s.businesses[id].model = model;
+  const sketch = s.businesses[SKETCH_ASSIST];
+  setSketchPrompt(sketch, input.sketchPrompt);
+  if (input.sketchModel !== undefined) {
+    if (typeof input.sketchModel !== 'string') throw new Error('小熊接笔的模型名称需要是文字');
+    sketch.model = input.sketchModel.trim();
+    if (sketch.model) sketch.followsPersonal = false;
+    else delete sketch.followsPersonal;
+  }
+  for (const id of CALL_IDS) {
+    if (id === SKETCH_ASSIST && sketch.followsPersonal === false) continue;
+    s.businesses[id].model = model;
+  }
   await writeSettings(root, s);
 }
 
@@ -166,10 +213,20 @@ export async function saveCallModel(root: string, callId: string, patch: Partial
   if (!CALL_IDS.includes(callId)) throw new Error('没有这个调用');
   const s = loadSettings(root);
   const cur = s.businesses[callId];
+  const sketch = s.businesses[SKETCH_ASSIST];
+  const firstDaily = callId === DAILY_SUMMARY && !cur.model && !sketch.model && sketch.followsPersonal !== false;
+  if (patch.prompt !== undefined && callId !== SKETCH_ASSIST) throw new Error('只有小熊接笔能调整提示词');
+  if (callId === SKETCH_ASSIST) {
+    setSketchPrompt(sketch, patch.prompt);
+    if (patch.model !== undefined) sketch.followsPersonal = false;
+  }
   if (patch.model !== undefined) cur.model = String(patch.model).trim();
   if (patch.temperature !== undefined) cur.temperature = clamp(patch.temperature, 0, 2, cur.temperature);
   if (patch.maxTokens !== undefined) cur.maxTokens = Math.round(clamp(patch.maxTokens, 1, 393_216, cur.maxTokens));
   if (patch.timeoutMs !== undefined) cur.timeoutMs = Math.round(clamp(patch.timeoutMs, 1000, 600_000, cur.timeoutMs));
+  // 新主机可能先保存网关，此时接笔已写入空配置。首次配好每日整理时补一次，以后两者独立。
+  if (firstDaily && cur.model) Object.assign(sketch, cur);
+  sketch.maxTokens = sketchTokens(sketch.maxTokens);
   await writeSettings(root, s);
   return s;
 }
@@ -192,6 +249,7 @@ export function isConfigured(s: Settings, callId: string = DAILY_SUMMARY): boole
 /** 页面上只给打码后的样子；永远不返回明文。 */
 export function maskKey(apiKey: string): string {
   if (!apiKey) return '';
+  if (apiKey.length <= 4) return '••••';
   const tail = apiKey.slice(-4);
   return `••••${tail}`;
 }

@@ -10,6 +10,7 @@ import { DouBearStore } from './store.ts';
 import { EventLog } from './events.ts';
 import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NoteStore } from './notes.ts';
 import { NoteReview } from './note-review.ts';
+import { createSketchAssist } from './sketch-assist.ts';
 import { KnowledgeBase } from './kb.ts';
 import { createModelRuntime } from './model.ts';
 import { createAdmin, hostErrorPayload } from './admin.ts';
@@ -84,6 +85,7 @@ const notes = createNotesApi({
   readReview: (user, date) => noteReview.read(user, date),
   readPreview: (user, date) => noteReview.readPreview(user, date),
   runPreview: (user, date, today) => noteReview.preview(user, date, today),
+  previewSketch: createSketchAssist(model),
   rerunReview: (user, date) => noteReview.rerun(user, date),
   kb,
 });
@@ -251,7 +253,8 @@ const server = createServer(async (req, res) => {
         return json(res, 200, { letters: letters.forReader({ drafts: letterDrafts }) });
       }
       if (p.startsWith('/api/notes/')) {
-        const body = req.method === 'POST' ? await readBody(req, NOTE_ASSET_ENCODED_MAX + 1_000_000) : {};
+        const limit = p === '/api/notes/sketch-assist' ? 1_000_000 : NOTE_ASSET_ENCODED_MAX + 1_000_000;
+        const body = req.method === 'POST' ? await readBody(req, limit) : {};
         const r = await notes.handle({ method: req.method ?? 'GET', path: p, query: url.searchParams, body, user });
         if (r.file) {
           res.writeHead(200, {
@@ -267,6 +270,8 @@ const server = createServer(async (req, res) => {
     return json(res, 404, { error: 'not found' });
   } catch (e) {
     const error = e as Error & { code?: string };
+    // JSON 解析报错可能夹带原文，草图预览不把它写进日志或带回页面。
+    if (p === '/api/notes/sketch-assist' && error instanceof SyntaxError) return json(res, 400, { error: '这张草图没有传完整' });
     if (error.code === 'body_too_large') return json(res, 413, { error: error.message, code: 'body_too_large' });
     logError('http', error, { path: p });
     return json(res, 500, { error: error.message });

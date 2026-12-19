@@ -22,11 +22,12 @@ function parseSketchBody(raw) {
   }
 }
 
-function mountSketchEditor(node, item) {
+function mountSketchEditor(node, item, preview = false) {
   if (!node || !item || sketchEditors.has(item.id)) return;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SKETCH_SAVE_MAX = 190_000;
   const MAX_UNDO = 60;
+  const SNAP_DISTANCE = 14;
   const safe = String(item.id).replace(/[^A-Za-z0-9_-]/g, '');
   const texId = `crayonTex-${safe}`;
   const miniTexId = `crayonTexMini-${safe}`;
@@ -59,8 +60,8 @@ function mountSketchEditor(node, item) {
         </defs>
         <g class="sketch-viewport">
           <g class="sketch-layer-dashed"></g>
-          <g class="sketch-layer-back"></g>
           <g class="sketch-layer-shapes"></g>
+          <g class="sketch-layer-back"></g>
           <g class="sketch-layer-edges"></g>
           <g class="sketch-layer-front"></g>
           <g class="sketch-layer-ui"></g>
@@ -262,6 +263,8 @@ function mountSketchEditor(node, item) {
   let editAnchor = null;
   let rclickTarget = null;
   let interaction = null;
+  let holding = false;
+  let composing = false;
   const undoStack = [];
   const redoStack = [];
   let uidSeq = 1;
@@ -345,15 +348,24 @@ function mountSketchEditor(node, item) {
     });
   }
 
-  function pushHistory() {
-    undoStack.push(clone(sheet));
+  function pushHistory(snapshot = clone(sheet)) {
+    undoStack.push(snapshot);
     if (undoStack.length > MAX_UNDO) undoStack.shift();
     redoStack.length = 0;
+  }
+
+  // 复用组词保护，等最后一笔发出再让跨日或远端同步接手。
+  function syncHold() {
+    const active = !!(dirty || interaction || !textEditorCard.hidden || !titleInput.hidden);
+    if (active === holding) return;
+    holding = active;
+    api.composition({ id: item.id, active });
   }
 
   function flushSave() {
     clearTimeout(saveTimer);
     saveTimer = 0;
+    if (interaction || composing) return false;
     if (!dirty || !isEditable()) return true;
     const json = serializeSheet();
     if (json.length > SKETCH_SAVE_MAX) {
@@ -365,6 +377,7 @@ function mountSketchEditor(node, item) {
       lastSavedBody = json;
       api.patch({ id: item.id, body: json });
     }
+    syncHold();
     return true;
   }
 
@@ -376,6 +389,7 @@ function mountSketchEditor(node, item) {
       return false;
     }
     dirty = true;
+    syncHold();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { flushSave(); }, 420);
     return true;
@@ -650,15 +664,18 @@ function mountSketchEditor(node, item) {
     return { bx: Math.round((-dy / len) * mag * sign), by: Math.round((dx / len) * mag * sign) };
   }
 
+  function edgeEndpoints(fromShape, toShape, start, end) {
+    const fromPos = fromShape ? { x: fromShape.x + fromShape.w / 2, y: fromShape.y + fromShape.h / 2 } : start;
+    const toPos = toShape ? { x: toShape.x + toShape.w / 2, y: toShape.y + toShape.h / 2 } : end;
+    const p0 = fromShape ? edgeAnchorOnShape(fromShape, toPos.x, toPos.y) : fromPos;
+    const p2 = toShape ? edgeAnchorOnShape(toShape, fromPos.x, fromPos.y) : toPos;
+    return { fromPos, toPos, p0, p2 };
+  }
+
   function resolveEdgeGeometry(edge) {
     const fromShape = edge.fromId ? sheet.shapes.find(s => s.id === edge.fromId) : null;
     const toShape = edge.toId ? sheet.shapes.find(s => s.id === edge.toId) : null;
-    const fallbackStart = edge.fromPos || { x: 100, y: 100 };
-    const fallbackEnd = edge.toPos || { x: 240, y: 100 };
-    const targetCenter = toShape ? { x: toShape.x + toShape.w / 2, y: toShape.y + toShape.h / 2 } : fallbackEnd;
-    const sourceCenter = fromShape ? { x: fromShape.x + fromShape.w / 2, y: fromShape.y + fromShape.h / 2 } : fallbackStart;
-    const p0 = fromShape ? edgeAnchorOnShape(fromShape, targetCenter.x, targetCenter.y) : fallbackStart;
-    const p2 = toShape ? edgeAnchorOnShape(toShape, sourceCenter.x, sourceCenter.y) : fallbackEnd;
+    const { p0, p2 } = edgeEndpoints(fromShape, toShape, edge.fromPos || { x: 100, y: 100 }, edge.toPos || { x: 240, y: 100 });
     const cx = (p0.x + p2.x) / 2 + (edge.bendX || 0);
     const cy = (p0.y + p2.y) / 2 + (edge.bendY || 0);
     const midX = 0.25 * p0.x + 0.5 * cx + 0.25 * p2.x;
@@ -687,13 +704,32 @@ function mountSketchEditor(node, item) {
     return wx >= s.x - 4 && wx <= s.x + s.w + 4 && wy >= s.y - 4 && wy <= s.y + s.h + 4;
   }
 
-  function shapeAt(wx, wy) {
+  // 只在牵线时放宽命中范围。框内按叠放顺序取最上层，框外取边缘最近的一个。
+  function connectionTarget(from, wx, wy) {
+    let closest = null, best = SNAP_DISTANCE + 1e-6;
     for (let i = sheet.shapes.length - 1; i >= 0; i--) {
       const s = sheet.shapes[i];
-      if (s.kind === 'dashed') continue;
-      if (shapeContains(s, wx, wy)) return s;
+      if (s === from || s.kind === 'dashed') continue;
+      const rx = s.w / 2, ry = s.h / 2;
+      const dx = Math.abs(wx - s.x - rx), dy = Math.abs(wy - s.y - ry);
+      if (dx > rx + best || dy > ry + best) continue;
+      let distance;
+      if (s.kind === 'ellipse') {
+        // 沿椭圆法线估算到轮廓的距离，四角空白处不吸附。
+        const r = Math.hypot(dx / rx, dy / ry);
+        if (r <= 1) return s;
+        distance = (r - 1) * r / Math.hypot(dx / (rx * rx), dy / (ry * ry));
+      } else {
+        const corner = s.kind === 'text' ? 6 : 12;
+        distance = Math.hypot(Math.max(0, dx - rx + corner), Math.max(0, dy - ry + corner)) - corner;
+        if (distance <= 0) return s;
+      }
+      if (distance < best) {
+        closest = s;
+        best = distance;
+      }
     }
-    return null;
+    return closest;
   }
 
   function distToSegment(px, py, x1, y1, x2, y2) {
@@ -784,6 +820,21 @@ function mountSketchEditor(node, item) {
     group.appendChild(textEl);
   }
 
+  function appendArrow(g, geom, seed, color, interactive) {
+    const { p0, p2, cx, cy } = geom;
+    const d = `M ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    if (interactive) {
+      g.appendChild(svgEl('path', { d, class: 'edge-hit' }));
+      g.appendChild(svgEl('path', { d, class: 'edge-hover-glow' }));
+    }
+    g.appendChild(rc.path(d, { seed, roughness: 1.15, stroke: color, strokeWidth: 1.85 }));
+    const angle = Math.atan2(p2.y - cy, p2.x - cx);
+    const wing = a => [p2.x - 11.5 * Math.cos(a), p2.y - 11.5 * Math.sin(a)];
+    g.appendChild(rc.linearPath([wing(angle - Math.PI / 6.2), [p2.x, p2.y], wing(angle + Math.PI / 6.2)], {
+      seed: seed + 3, roughness: 0.9, stroke: color, strokeWidth: 1.9,
+    }));
+  }
+
   function render() {
     layerDashed.innerHTML = '';
     layerBack.innerHTML = '';
@@ -857,21 +908,7 @@ function mountSketchEditor(node, item) {
       for (const edge of sheet.edges) {
         const geom = resolveEdgeGeometry(edge);
         const g = svgEl('g', { class: 'edge-group', 'data-edge-id': edge.id });
-        const pathD = `M ${geom.p0.x.toFixed(1)} ${geom.p0.y.toFixed(1)} Q ${geom.cx.toFixed(1)} ${geom.cy.toFixed(1)} ${geom.p2.x.toFixed(1)} ${geom.p2.y.toFixed(1)}`;
-        g.appendChild(svgEl('path', { d: pathD, class: 'edge-hit' }));
-        g.appendChild(svgEl('path', { d: pathD, class: 'edge-hover-glow' }));
-        g.appendChild(rc.path(pathD, {
-          seed: edge.seed || 77, roughness: 1.15, stroke: edge.color || '#3d3228', strokeWidth: 1.85,
-        }));
-
-        const angle = Math.atan2(geom.p2.y - geom.cy, geom.p2.x - geom.cx);
-        const headLen = 11.5;
-        const a1 = angle - Math.PI / 6.2, a2 = angle + Math.PI / 6.2;
-        const h1x = geom.p2.x - headLen * Math.cos(a1), h1y = geom.p2.y - headLen * Math.sin(a1);
-        const h2x = geom.p2.x - headLen * Math.cos(a2), h2y = geom.p2.y - headLen * Math.sin(a2);
-        g.appendChild(rc.linearPath([[h1x, h1y], [geom.p2.x, geom.p2.y], [h2x, h2y]], {
-          seed: (edge.seed || 77) + 3, roughness: 0.9, stroke: edge.color || '#3d3228', strokeWidth: 1.9,
-        }));
+        appendArrow(g, geom, edge.seed || 77, edge.color || '#3d3228', true);
 
         if (edge.label) {
           const isEditingEdge = !textEditorCard.hidden && editTarget?.type === 'edge' && editTarget.id === edge.id;
@@ -941,7 +978,7 @@ function mountSketchEditor(node, item) {
         });
       }
       const showFills = s.kind === 'rect' || s.kind === 'ellipse';
-      positionCtxPop(s.x + s.w / 2, s.y - 16, s.fill || '', showFills);
+      positionCtxPop(s.x + s.w / 2, s.y - 28, s.fill || '', showFills, s.y + s.h + 28);
     } else if (selection.type === 'edge') {
       const edge = sheet.edges.find(item => item.id === selection.id);
       if (!edge) { selection = null; return; }
@@ -961,11 +998,11 @@ function mountSketchEditor(node, item) {
       layerUi.appendChild(handle);
       layerUi.appendChild(svgEl('circle', { cx: geom.handleX, cy: geom.handleY, r: 10, class: 'ui-hit-bend', 'data-bend': edge.id }));
 
-      positionCtxPop(geom.midX, Math.min(geom.midY, geom.handleY) - 18, '', false);
+      positionCtxPop(geom.midX, Math.min(geom.midY, geom.handleY) - 18, '', false, Math.max(geom.midY, geom.handleY) + 18);
     }
   }
 
-  function positionCtxPop(wx, wy, currentFill, showFills) {
+  function positionCtxPop(wx, wy, currentFill, showFills, below) {
     ctxPop.querySelectorAll('.fill-dot, [data-role="fill-sep"]').forEach(el => { el.hidden = !showFills; });
     if (showFills) {
       ctxPop.querySelectorAll('.fill-dot').forEach(btn => {
@@ -975,7 +1012,8 @@ function mountSketchEditor(node, item) {
     ctxPop.hidden = false;
     const popW = ctxPop.offsetWidth || 160;
     const left = Math.max(10, Math.min((stage.clientWidth || 640) - popW - 10, wx - popW / 2));
-    const top = Math.max(40, wy - 40);
+    const above = wy - ctxPop.offsetHeight;
+    const top = above >= 40 ? above : Math.max(40, Math.min(below, stage.clientHeight - ctxPop.offsetHeight - 10));
     ctxPop.style.left = `${left}px`;
     ctxPop.style.top = `${top}px`;
     paintHandFrame(ctxPop, 9101);
@@ -1013,13 +1051,13 @@ function mountSketchEditor(node, item) {
     textEditorCard.style.top = `${Math.round(top)}px`;
   }
 
-  function openTextCard(type, id) {
+  function openTextCard(type, id, draftShape = null) {
     if (!isEditable()) return;
     let anchorX = 200, anchorY = 200, anchorTop = 200;
     if (type === 'shape') {
-      const s = sheet.shapes.find(item => item.id === id);
+      const s = draftShape || sheet.shapes.find(item => item.id === id);
       if (!s) return;
-      editTarget = { type: 'shape', id };
+      editTarget = { type: 'shape', id, draftShape };
       editDraft = {
         kind: s.kind,
         fontSize: s.fontSize || defaultFontSize(s.kind),
@@ -1054,6 +1092,7 @@ function mountSketchEditor(node, item) {
     editAnchor = { anchorX, anchorY, anchorTop };
     ctxPop.hidden = true;
     textEditorCard.hidden = false;
+    syncHold();
     syncTextCardPreview();
     positionTextCard(anchorX, anchorY, anchorTop);
 
@@ -1068,16 +1107,18 @@ function mountSketchEditor(node, item) {
     if (textEditorCard.hidden || !editTarget || !editDraft) return;
     const val = cardTextarea.value.replace(/\r/g, '').trimEnd();
     if (editTarget.type === 'shape') {
-      const s = sheet.shapes.find(item => item.id === editTarget.id);
+      const s = editTarget.draftShape || sheet.shapes.find(item => item.id === editTarget.id);
       if (s) {
         if (s.kind === 'text' && !val.trim()) {
-          pushHistory();
-          sheet.shapes = sheet.shapes.filter(item => item.id !== s.id);
+          if (!editTarget.draftShape) deleteItem('shape', s.id);
           selection = null;
-          saveSheet();
         } else {
           const changed = s.text !== val || s.fontSize !== editDraft.fontSize || s.textColor !== editDraft.color;
           if (changed) pushHistory();
+          if (editTarget.draftShape) {
+            sheet.shapes.push(s);
+            selection = { type: 'shape', id: s.id };
+          }
           s.text = val;
           s.fontSize = editDraft.fontSize;
           s.textColor = editDraft.color;
@@ -1107,27 +1148,26 @@ function mountSketchEditor(node, item) {
     editDraft = null;
     editAnchor = null;
     textEditorCard.hidden = true;
+    syncHold();
     render();
   }
 
   function cancelTextCard() {
     if (textEditorCard.hidden) return;
-    if (editTarget?.type === 'shape') {
-      const s = sheet.shapes.find(item => item.id === editTarget.id);
-      if (s && s.kind === 'text' && !s.text) {
-        sheet.shapes = sheet.shapes.filter(item => item.id !== s.id);
-        selection = null;
-      }
-    }
     editTarget = null;
     editDraft = null;
     editAnchor = null;
     textEditorCard.hidden = true;
+    syncHold();
     render();
   }
 
   function setTool(tool) {
     currentTool = tool;
+    if (tool !== 'select' && selection) {
+      selection = null;
+      renderSelectionOverlay();
+    }
     if (tool.startsWith('pen-')) lastPenTool = tool;
     dockEl.querySelectorAll('.tool-item').forEach(btn => {
       const active = btn.dataset.tool === tool;
@@ -1156,7 +1196,6 @@ function mountSketchEditor(node, item) {
   }
 
   function spawnDefaultShape(kind, wx, wy) {
-    pushHistory();
     const isNote = kind === 'text';
     const fs = defaultFontSize(kind);
     const dims = kind === 'dashed' ? { w: 240, h: 168 } : isNote ? { w: 110, h: 36 } : { w: 148, h: 78 };
@@ -1174,6 +1213,12 @@ function mountSketchEditor(node, item) {
       text: '',
       seed: randSeed(),
     };
+    // 取消空白双击时，不留下可被点中的空文字或多余的撤销记录。
+    if (isNote) {
+      openTextCard('shape', s.id, s);
+      return;
+    }
+    pushHistory();
     sheet.shapes.push(s);
     selection = { type: 'shape', id: s.id };
     saveSheet();
@@ -1201,18 +1246,16 @@ function mountSketchEditor(node, item) {
       return strokeHits(st, wx, wy, hitRadius);
     });
     if (sIdx !== -1) {
-      if (!interaction.erasedAny) { pushHistory(); interaction.erasedAny = true; }
+      interaction.snapshot ??= clone(sheet);
       sheet.strokes.splice(sIdx, 1);
-      saveSheet();
       render();
       return;
     }
     const eIdx = sheet.edges.findIndex(ed => edgeHits(ed, wx, wy, 16));
     if (eIdx !== -1) {
-      if (!interaction.erasedAny) { pushHistory(); interaction.erasedAny = true; }
+      interaction.snapshot ??= clone(sheet);
       const removed = sheet.edges.splice(eIdx, 1)[0];
       if (selection?.type === 'edge' && selection.id === removed.id) selection = null;
-      saveSheet();
       render();
     }
   }
@@ -1237,6 +1280,14 @@ function mountSketchEditor(node, item) {
     render();
   }
 
+  // 用同一套画法预览框架，预览纸不注册编辑器、窗口监听或保存任务。
+  if (preview) {
+    render();
+    svg.setAttribute('viewBox', `0 0 ${item.width} ${item.height}`);
+    svg.querySelectorAll('.edge-hit,.edge-hover-glow,.sketch-layer-ui').forEach(el => el.remove());
+    return svg;
+  }
+
   // 选中当前草图纸：不让 board pointerdown 把选中清掉（grip 与 resize 自身会拦截）
   root.addEventListener('pointerdown', (e) => {
     if (isEditable()) select?.(item.id);
@@ -1251,6 +1302,7 @@ function mountSketchEditor(node, item) {
     titleBtn.hidden = true;
     titleInput.value = sheet.title || '草图纸';
     titleInput.hidden = false;
+    syncHold();
     titleInput.focus();
     titleInput.select();
   });
@@ -1264,10 +1316,18 @@ function mountSketchEditor(node, item) {
       saveSheet();
     }
     titleInput.hidden = true;
+    syncHold();
     titleBtn.hidden = false;
     syncTitleDom();
   }
 
+  for (const input of [titleInput, cardTextarea]) {
+    input.addEventListener('compositionstart', () => { composing = true; });
+    input.addEventListener('compositionend', () => {
+      composing = false;
+      if (dirty && !saveTimer) flushSave();
+    });
+  }
   titleInput.addEventListener('blur', commitTitle);
   titleInput.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
@@ -1356,6 +1416,7 @@ function mountSketchEditor(node, item) {
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
         btn.style.transform = '';
+        if (ue.type === 'pointercancel' || !root.isConnected || !isEditable()) { ghost?.remove(); return; }
         if (ghost) {
           ghost.remove();
           const rect = svg.getBoundingClientRect();
@@ -1428,6 +1489,7 @@ function mountSketchEditor(node, item) {
 
   svg.addEventListener('contextmenu', (e) => {
     e.preventDefault();
+    if (interaction?.kind === 'connect') { endPointer(null); return; }
     if (!isEditable()) return;
     const w = clientToWorld(e.clientX, e.clientY);
     const hit = hitTestWorld(w.x, w.y);
@@ -1442,7 +1504,50 @@ function mountSketchEditor(node, item) {
     paintHandFrame(rclickSlip, 9307);
   });
 
+  function startPointer(e, action) {
+    interaction = { ...action, pointerId: e.pointerId };
+    svg.setPointerCapture(e.pointerId);
+    syncHold();
+  }
+
+  // 预览和松手按各自的指针位置重算，最后一下移动未送达也不会接错框。
+  function connectionAt(act, w) {
+    if (Math.hypot(w.x - act.startX, w.y - act.startY) <= 5) return null;
+    if (w.x < 0 || w.y < 0 || w.x > stage.clientWidth || w.y > stage.clientHeight) return null;
+    if (shapeContains(act.from, w.x, w.y)) return null;
+    const target = connectionTarget(act.from, w.x, w.y);
+    const end = { x: Math.round(w.x), y: Math.round(w.y) };
+    const { fromPos, toPos, p0, p2 } = edgeEndpoints(act.from, target, null, end);
+    if (!target && Math.hypot(p2.x - p0.x, p2.y - p0.y) <= 5) return null;
+    const curve = defaultCurveOffset(p0, p2, act.seed);
+    const edge = {
+      fromId: act.from.id, toId: target ? target.id : null, fromPos, toPos,
+      bendX: curve.bx, bendY: curve.by, seed: act.seed,
+    };
+    return { target, edge };
+  }
+
+  function previewConnection(act, point) {
+    const plan = connectionAt(act, point);
+    if (plan?.target && act.target === plan.target) return;
+    act.target = plan?.target;
+    act.preview.replaceChildren();
+    if (!plan) return;
+    const { target, edge } = plan;
+    if (target) {
+      const { x, y, w, h, kind } = target;
+      const opts = { seed: target.seed || 1, roughness: 1.15, stroke: 'var(--sketch-red)', strokeWidth: 2 };
+      const ring = kind === 'ellipse'
+        ? rc.ellipse(x + w / 2, y + h / 2, w + 12, h + 12, opts)
+        : rc.path(makeRoundedRectPath(x - 6, y - 6, w + 12, h + 12, kind === 'text' ? 12 : 18), opts);
+      ring.setAttribute('data-snap-target', target.id);
+      act.preview.appendChild(ring);
+    }
+    appendArrow(act.preview, resolveEdgeGeometry(edge), edge.seed, 'var(--sketch-red)', false);
+  }
+
   svg.addEventListener('pointerdown', (e) => {
+    if (interaction) return;
     rclickSlip.hidden = true;
     commitTextCard();
     commitTitle();
@@ -1452,19 +1557,17 @@ function mountSketchEditor(node, item) {
 
     if (currentTool.startsWith('pen-') && typeof PerfectFreehand !== 'undefined') {
       const preset = PEN_PRESETS[currentTool];
-      const attrs = { fill: currentColor, opacity: preset.layer === 'back' ? 0.72 : 1 };
+      const attrs = { fill: currentColor };
       if (currentTool === 'pen-crayon') attrs.filter = `url(#${texId})`;
       const preview = svgEl('path', attrs);
-      layerUi.appendChild(preview);
-      interaction = { kind: 'draw', preset: currentTool, color: currentColor, points: [[w.x, w.y, e.pressure || 0.5]], preview };
-      svg.setPointerCapture(e.pointerId);
+      (preset.layer === 'back' ? layerBack : layerFront).appendChild(preview);
+      startPointer(e, { kind: 'draw', preset: currentTool, color: currentColor, points: [[w.x, w.y, e.pressure || 0.5]], preview });
       return;
     }
 
     if (currentTool === 'eraser') {
-      interaction = { kind: 'erase', erasedAny: false };
+      startPointer(e, { kind: 'erase' });
       eraseAt(w.x, w.y);
-      svg.setPointerCapture(e.pointerId);
       return;
     }
 
@@ -1475,8 +1578,7 @@ function mountSketchEditor(node, item) {
         stroke: '#3d3228', 'stroke-width': 1.5, 'stroke-dasharray': '5 4',
       });
       layerUi.appendChild(preview);
-      interaction = { kind: 'create-shape', shapeKind: currentTool, startX: w.x, startY: w.y, preview };
-      svg.setPointerCapture(e.pointerId);
+      startPointer(e, { kind: 'create-shape', shapeKind: currentTool, startX: w.x, startY: w.y, preview });
       return;
     }
 
@@ -1485,13 +1587,12 @@ function mountSketchEditor(node, item) {
       const s = sheet.shapes.find(it => it.id === selection.id);
       if (s) {
         setPinching(true);
-        interaction = {
+        startPointer(e, {
           kind: 'resize', shapeId: s.id, dir: resizeDir,
           startX: w.x, startY: w.y,
           orig: { x: s.x, y: s.y, w: s.w, h: s.h, fontSize: s.fontSize || defaultFontSize(s.kind) },
           snapshot: clone(sheet),
-        };
-        svg.setPointerCapture(e.pointerId);
+        });
         return;
       }
     }
@@ -1501,10 +1602,10 @@ function mountSketchEditor(node, item) {
       const s = sheet.shapes.find(it => it.id === selection.id);
       if (s) {
         setPinching(true);
-        const preview = svgEl('line', { x1: w.x, y1: w.y, x2: w.x, y2: w.y, stroke: '#c2412d', 'stroke-width': 2, 'stroke-dasharray': '5 4' });
-        layerUi.appendChild(preview);
-        interaction = { kind: 'connect', fromId: s.id, preview };
-        svg.setPointerCapture(e.pointerId);
+        const preview = svgEl('g', { class: 'connection-preview' });
+        ctxPop.hidden = true;
+        layerUi.replaceChildren(preview);
+        startPointer(e, { kind: 'connect', from: s, startX: w.x, startY: w.y, seed: randSeed(), preview });
         return;
       }
     }
@@ -1514,8 +1615,7 @@ function mountSketchEditor(node, item) {
       const edge = sheet.edges.find(it => it.id === bendId);
       if (edge) {
         setPinching(true);
-        interaction = { kind: 'bend', edgeId: bendId, startX: w.x, startY: w.y, origBX: edge.bendX || 0, origBY: edge.bendY || 0, snapshot: clone(sheet) };
-        svg.setPointerCapture(e.pointerId);
+        startPointer(e, { kind: 'bend', edgeId: bendId, startX: w.x, startY: w.y, origBX: edge.bendX || 0, origBY: edge.bendY || 0, snapshot: clone(sheet) });
         return;
       }
     }
@@ -1532,7 +1632,7 @@ function mountSketchEditor(node, item) {
       selection = hit;
       renderSelectionOverlay();
       if (s) {
-        interaction = { kind: 'move-shape', shapeId: s.id, pointerId: e.pointerId, startX: w.x, startY: w.y, origX: s.x, origY: s.y, moved: false, snapshot: clone(sheet) };
+        startPointer(e, { kind: 'move-shape', shapeId: s.id, startX: w.x, startY: w.y, origX: s.x, origY: s.y, moved: false, snapshot: clone(sheet) });
       }
       return;
     }
@@ -1542,7 +1642,7 @@ function mountSketchEditor(node, item) {
   });
 
   svg.addEventListener('pointermove', (e) => {
-    if (!interaction) return;
+    if (interaction?.pointerId !== e.pointerId) return;
     const w = clientToWorld(e.clientX, e.clientY);
 
     if (interaction.kind === 'draw' && typeof PerfectFreehand !== 'undefined') {
@@ -1564,12 +1664,12 @@ function mountSketchEditor(node, item) {
       if (!interaction.moved && Math.hypot(dx, dy) > 3) {
         interaction.moved = true;
         setPinching(true);
-        try { svg.setPointerCapture(interaction.pointerId); } catch { /* ignore */ }
       }
       const s = sheet.shapes.find(it => it.id === interaction.shapeId);
       if (s && interaction.moved) {
-        s.x = Math.round(interaction.origX + dx);
-        s.y = Math.round(interaction.origY + dy);
+        // 纸面没有平移功能，拖出界仍须留出下一次能拿住的部分。
+        s.x = Math.max(28 - s.w, Math.min(stage.clientWidth - 28, Math.round(interaction.origX + dx)));
+        s.y = Math.max(60 - s.h, Math.min(stage.clientHeight - 60, Math.round(interaction.origY + dy)));
         render();
       }
     } else if (interaction.kind === 'resize') {
@@ -1596,13 +1696,7 @@ function mountSketchEditor(node, item) {
       s.x = Math.round(nx); s.y = Math.round(ny); s.w = Math.round(nw); s.h = Math.round(nh);
       render();
     } else if (interaction.kind === 'connect') {
-      const from = sheet.shapes.find(it => it.id === interaction.fromId);
-      if (!from) return;
-      const p0 = edgeAnchorOnShape(from, w.x, w.y);
-      interaction.preview.setAttribute('x1', p0.x);
-      interaction.preview.setAttribute('y1', p0.y);
-      interaction.preview.setAttribute('x2', w.x);
-      interaction.preview.setAttribute('y2', w.y);
+      previewConnection(interaction, w);
     } else if (interaction.kind === 'bend') {
       const edge = sheet.edges.find(it => it.id === interaction.edgeId);
       if (!edge) return;
@@ -1613,11 +1707,26 @@ function mountSketchEditor(node, item) {
   });
 
   function finishPointer(e) {
+    if (interaction?.pointerId !== e.pointerId) return;
+    endPointer(e.type === 'pointerup' ? e : null);
+  }
+
+  function endPointer(release) {
     setPinching(false);
-    if (!interaction) return;
     const act = interaction;
     interaction = null;
-    try { svg.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    try { svg.releasePointerCapture(act.pointerId); } catch { /* ignore */ }
+    if (!release) {
+      if (act.snapshot) sheet = act.snapshot;
+      render();
+    } else {
+      commitPointer(act, release);
+    }
+    if (dirty && !saveTimer) flushSave();
+    syncHold();
+  }
+
+  function commitPointer(act, e) {
     const w = clientToWorld(e.clientX, e.clientY);
 
     if (act.kind === 'draw') {
@@ -1649,48 +1758,30 @@ function mountSketchEditor(node, item) {
         render();
         openTextCard('shape', s.id);
       }
-    } else if (act.kind === 'move-shape') {
-      if (act.moved) {
-        undoStack.push(act.snapshot);
-        if (undoStack.length > MAX_UNDO) undoStack.shift();
-        redoStack.length = 0;
-        saveSheet();
-      }
-    } else if (act.kind === 'resize' || act.kind === 'bend') {
-      undoStack.push(act.snapshot);
-      if (undoStack.length > MAX_UNDO) undoStack.shift();
-      redoStack.length = 0;
+    } else if (act.snapshot && (act.kind !== 'move-shape' || act.moved)) {
+      // 擦除、挪动和变形都等松手后再记一次，系统取消手势时保留原图与重做记录。
+      pushHistory(act.snapshot);
       saveSheet();
     } else if (act.kind === 'connect') {
-      act.preview.remove();
-      const target = shapeAt(w.x, w.y);
-      const from = sheet.shapes.find(it => it.id === act.fromId);
-      if (from) {
-        const validTarget = target && target.id !== from.id ? target : null;
-        if (validTarget || Math.hypot(w.x - (from.x + from.w / 2), w.y - (from.y + from.h / 2)) > 48) {
-          pushHistory();
-          const newSeed = randSeed();
-          const fromCenter = { x: from.x + from.w / 2, y: from.y + from.h / 2 };
-          const toCenter = validTarget ? { x: validTarget.x + validTarget.w / 2, y: validTarget.y + validTarget.h / 2 } : { x: Math.round(w.x), y: Math.round(w.y) };
-          const p0 = edgeAnchorOnShape(from, toCenter.x, toCenter.y);
-          const p2 = validTarget ? edgeAnchorOnShape(validTarget, fromCenter.x, fromCenter.y) : toCenter;
-          const curve = defaultCurveOffset(p0, p2, newSeed);
-          const newEdge = {
-            id: uid('e'), fromId: from.id, toId: validTarget ? validTarget.id : null,
-            fromPos: fromCenter, toPos: toCenter,
-            bendX: curve.bx, bendY: curve.by,
-            color: '#3d3228', labelColor: '#4a423b', labelSize: 15, label: '', seed: newSeed,
-          };
-          sheet.edges.push(newEdge);
-          selection = { type: 'edge', id: newEdge.id };
-          saveSheet();
-        }
+      const plan = connectionAt(act, w);
+      if (plan) {
+        pushHistory();
+        const id = uid('e');
+        sheet.edges.push({ id, ...plan.edge, color: '#3d3228', labelColor: '#4a423b', labelSize: 15, label: '' });
+        selection = { type: 'edge', id };
+        saveSheet();
       }
       render();
     }
   }
   svg.addEventListener('pointerup', finishPointer);
   svg.addEventListener('pointercancel', finishPointer);
+  svg.addEventListener('lostpointercapture', finishPointer);
+
+  const onWindowBlur = () => {
+    if (interaction?.kind === 'connect') endPointer(null);
+  };
+  window.addEventListener('blur', onWindowBlur);
 
   svg.addEventListener('dblclick', (e) => {
     if (!isEditable() || currentTool !== 'select') return;
@@ -1713,7 +1804,12 @@ function mountSketchEditor(node, item) {
   document.addEventListener('pointerdown', onDocPointerDown, true);
 
   function handleKey(e) {
-    if (e.isComposing || e.keyCode === 229 || !isEditable()) return false;
+    if (interaction?.kind === 'connect' && e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      endPointer(null);
+      return true;
+    }
+    if (interaction || e.isComposing || e.keyCode === 229 || !isEditable()) return false;
     const active = document.activeElement;
     if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable)) return false;
 
@@ -1789,7 +1885,7 @@ function mountSketchEditor(node, item) {
     defs.innerHTML = `<filter id="${thumbTexId}" x="-12%" y="-12%" width="124%" height="124%"><feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" seed="5" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="2.8" xChannelSelector="R" yChannelSelector="G"/></filter>`;
     thumbSvg.appendChild(defs);
     const thumbContent = svgEl('g');
-    for (const srcLayer of [layerDashed, layerBack, layerShapes, layerEdges, layerFront]) {
+    for (const srcLayer of [layerDashed, layerShapes, layerBack, layerEdges, layerFront]) {
       const cloned = srcLayer.cloneNode(true);
       cloned.removeAttribute('class');
       if (srcLayer === layerBack) {
@@ -1808,7 +1904,7 @@ function mountSketchEditor(node, item) {
   }
 
   function sync(nextItem) {
-    if (!nextItem) return;
+    if (!nextItem || interaction) return;
     if (!isEditable()) {
       commitTextCard();
       commitTitle();
@@ -1818,6 +1914,10 @@ function mountSketchEditor(node, item) {
       rclickSlip.hidden = true;
     }
     if (!dirty && !interaction && textEditorCard.hidden && titleInput.hidden && nextItem.body !== lastSavedBody) {
+      // 另一端改过整张纸，旧快照不能再覆盖新内容。
+      undoStack.length = redoStack.length = 0;
+      selection = null;
+      rclickSlip.hidden = true;
       sheet = parseSketchBody(nextItem.body);
       lastSavedBody = nextItem.body || serializeSheet();
       syncTitleDom();
@@ -1831,7 +1931,19 @@ function mountSketchEditor(node, item) {
 
   const instance = {
     id: item.id,
+    assistBody: () => lastSavedBody,
+    takeFrame(original, body) {
+      if (!isEditable() || lastSavedBody !== original || dirty || interaction || composing ||
+          sheet.shapes.length || sheet.edges.length || sheet.strokes.length) return false;
+      pushHistory();
+      sheet = parseSketchBody(body);
+      setTool('select');
+      syncTitleDom();
+      render();
+      return saveSheet() && flushSave();
+    },
     flush() {
+      if (interaction || composing) return false;
       commitTextCard();
       commitTitle();
       return flushSave();
@@ -1849,9 +1961,11 @@ function mountSketchEditor(node, item) {
     renderThumb,
     sync,
     dispose() {
+      if (holding) api.composition({ id: item.id, active: false });
       clearTimeout(saveTimer);
       saveTimer = 0;
       resizeObserver?.disconnect();
+      window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('pointerdown', onDocPointerDown, true);
       setPinching(false);
     },

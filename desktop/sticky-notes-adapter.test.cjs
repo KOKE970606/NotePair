@@ -2,6 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
+const { SKETCH_COLOR, BODY_MAX } = require('./note-kinds.cjs');
 
 /** 只测适配层与队列的契约，不模拟真实窗口。 */
 function fakeNotes(over = {}) {
@@ -26,7 +27,7 @@ function fakeNotes(over = {}) {
     async add(seed = {}) {
       if (localFailed) { state.error = '本机暂存失败'; return null; }
       const n = {
-        noteId: `note-${notes.size + 1}-abcdefgh`, workDate: today, body: seed.body || '',
+        noteId: `note-${notes.size + 1}-abcdefgh`, workDate: today, body: seed.body || '', formatVersion: seed.formatVersion,
         placement: { x: seed.x ?? 60, y: seed.y ?? 60, width: seed.width ?? 300, height: seed.height ?? 270, color: seed.color ?? '#fff0ad', z: notes.size + 1 },
         deleted: false,
       };
@@ -106,6 +107,30 @@ test('喝水一排的正文按 v1 纯文本存（一行一个时间），普通�
     adapter.patch(drink.id, { body: '08:30' });
     assert.deepEqual([notes._notes.get(drink.id).body, notes._notes.get(drink.id).formatVersion], ['08:30', 1], color);
   }
+});
+
+test('新建草图保留主进程给的 v1 正文，空纸和带到今天的普通贴沿用原格式', async () => {
+  const notes = fakeNotes();
+  const adapter = createStickyNotesAdapter({ notes });
+  const blank = await adapter.add({ color: SKETCH_COLOR });
+  const emptySketch = { kind: 'sketch', v: 1, title: '草图纸', shapes: [], edges: [], strokes: [] };
+  assert.deepEqual(JSON.parse(blank.body), emptySketch);
+  assert.equal(blank.formatVersion, 1);
+  const body = JSON.stringify({ ...emptySketch, title: '计划', shapes: [{ id: 'a', text: '备料' }] });
+  for (const toToday of [true, false]) {
+    const created = await adapter.add({ color: SKETCH_COLOR, body, toToday });
+    assert.equal(created.body, body);
+    assert.equal(created.formatVersion, 1);
+  }
+  const journal = JSON.stringify({ version: 2, text: '今天备料', marks: { v: 1, hl: {} }, images: [] });
+  const paper = await adapter.add({ body: journal, toToday: true });
+  assert.equal(paper.body, journal);
+  assert.equal(paper.formatVersion, 2);
+  assert.equal((await adapter.add({ body: journal })).body, '');
+  for (const invalid of ['{', journal, '字'.repeat(BODY_MAX + 1)]) {
+    assert.equal(await adapter.add({ color: SKETCH_COLOR, body: invalid, toToday: true }), null);
+  }
+  assert.equal(notes._notes.size, 5, '不能把无效正文截断或变成空纸');
 });
 
 test('离线仍写入本机稿并能在恢复后补传，不丢第二次输入', async () => {

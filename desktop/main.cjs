@@ -26,18 +26,21 @@ if (app && app.commandLine && typeof app.commandLine.appendSwitch === 'function'
 }
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
+const soloCheck = !app.isPackaged && process.argv.includes('--solo-check');
 // 本地验证使用独立目录与实例锁，避免碰正在使用的安装版。
-if (!app.isPackaged && process.env.DOUBEAR_TEST_USER_DATA) {
+if (!app.isPackaged && !soloCheck && process.env.DOUBEAR_TEST_USER_DATA) {
   fs.mkdirSync(process.env.DOUBEAR_TEST_USER_DATA, { recursive: true });
   app.setPath('userData', process.env.DOUBEAR_TEST_USER_DATA);
 }
-// 检核版（检核.bat 打开的开发版）：小镇窗口右下角写一行红色小字，免得和正式版搞混。安装版永远不会有。
-if (!app.isPackaged && process.env.DOUBEAR_CHECK) {
+// 两个检核入口的小镇右下角都标明用途，免得和正式版搞混。
+if (!app.isPackaged && (soloCheck || process.env.DOUBEAR_CHECK)) {
   app.on('browser-window-created', (_, win) => {
     win.webContents.on('did-finish-load', () => {
       const url = win.webContents.getURL();
       if (!url.includes('town.html') || url.includes('note=')) return;
-      void win.webContents.insertCSS(`html::after { content: "检核版 · 手账用副本，收纳盒操作真实桌面"; position: fixed; right: 14px; bottom: 10px;
+      const label = soloCheck ? '单机版检核 · 空白手账，收起小镇即退出' : '检核版 · 手账用副本，收纳盒操作真实桌面';
+      void win.webContents.insertCSS(`${soloCheck ? '#shelfTrayBox { display: none !important; }' : ''}
+        html::after { content: "${label}"; position: fixed; right: 14px; bottom: 10px;
         z-index: 2147483647; pointer-events: none; font: 12px "LXGW WenKai Lite", sans-serif; color: #c2412d; opacity: .85; }`);
     });
   });
@@ -76,15 +79,22 @@ function writeJson(file, value) {
   }
 }
 
-const config = readConfig();
-const solo = app.isPackaged && config.edition === 'solo';
+const config = soloCheck ? {} : readConfig();
+const solo = soloCheck || (app.isPackaged && config.edition === 'solo');
 const client = app.isPackaged && config.edition === 'client';
 let personal, settingsWindow, choosing = false, aiReady = false;
 let publicRoot;
 if (solo || client) {
   // 各版本隔开会话、稿件、实例锁与数据库。窗口回归可明确指定一份临时用户目录。
-  const testDir = process.argv.find(s => s.startsWith('--user-data-dir='))?.slice('--user-data-dir='.length);
-  publicRoot = testDir ? path.resolve(testDir) : path.join(process.env.LOCALAPPDATA || app.getPath('appData'), solo ? 'DouBearSolo' : 'DouBearClient');
+  if (soloCheck) {
+    // 检核只用新目录，不接受外部指定的数据根，也不清理以前的检核。
+    const parent = path.resolve(__dirname, '../.tmp/solo-check');
+    fs.mkdirSync(parent, { recursive: true });
+    publicRoot = fs.mkdtempSync(path.join(parent, 'run-'));
+  } else {
+    const testDir = process.argv.find(s => s.startsWith('--user-data-dir='))?.slice('--user-data-dir='.length);
+    publicRoot = testDir ? path.resolve(testDir) : path.join(process.env.LOCALAPPDATA || app.getPath('appData'), solo ? 'DouBearSolo' : 'DouBearClient');
+  }
   const profile = path.join(publicRoot, 'desktop');
   fs.mkdirSync(profile, { recursive: true });
   app.setPath('userData', profile);
@@ -607,7 +617,10 @@ app.on('before-quit', (event) => {
       console.error('退出前保存失败', error.message);
     } finally {
       quitPending = false;
-      if (!quitSettled) quitting = false;
+      if (!quitSettled) {
+        quitting = false;
+        if (soloCheck) town?.show(true);
+      }
     }
   })();
 });
@@ -617,8 +630,8 @@ app.whenReady().then(async () => {
   try {
     if (solo) {
       personal = await startSolo({
-        runtime: path.join(process.resourcesPath, 'node.exe'),
-        base: process.resourcesPath,
+        runtime: soloCheck ? process.env.DOUBEAR_CHECK_NODE : path.join(process.resourcesPath, 'node.exe'),
+        base: soloCheck ? path.resolve(__dirname, '..') : process.resourcesPath,
         root: path.join(publicRoot, 'journal'),
         onLost: () => {
           if (!quitting) dialog.showErrorBox('手账熊', '本机服务已停止。请退出后重新打开手账熊，本机稿会保留。');
@@ -672,6 +685,26 @@ app.whenReady().then(async () => {
     readBounds: readTownBounds,
     saveBounds: saveTownBounds,
   });
+  if (soloCheck) {
+    // 只检核小镇和设置，跳过桌宠、托盘、收纳盒、键鼠计数和命令行。
+    ipcMain.handle('town:spawn-tray-box', () => ({ ok: false, reason: 'disabled' }));
+    // 抽屉原本由收纳盒接收拖动，检核时只保留打开知识库和照片墙。
+    ipcMain.handle('town:drawer-pull', (event, data) => {
+      if (!fromBoard(event) || !town.canOpenKb() || !['kb', 'photos'].includes(data?.kind)) return { ok: false };
+      if (data.phase === 'end') {
+        const open = data.kind === 'kb' ? town.openKb : town.openPhotos;
+        open(screen.getCursorScreenPoint());
+      }
+      return { ok: true };
+    });
+    await notesDesktop.start();
+    if (quitting) return;
+    town.show(true);
+    const board = town.getBoard();
+    board.once('ready-to-show', showPersonalSettings);
+    board.on('hide', () => { if (!quitting) quitApp(); });
+    return;
+  }
   desktopTray = createDesktopTray({
     app,
     cacheDir: path.join(app.getPath('userData'), 'desktop-tray', 'icon-cache'),

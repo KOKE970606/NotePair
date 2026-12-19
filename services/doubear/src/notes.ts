@@ -907,6 +907,7 @@ export function createNotesApi(opts: {
   readReview?: (user: string, date: string) => unknown;
   readPreview?: (user: string, date: string) => unknown;
   runPreview?: (user: string, date: string, today: () => string) => Promise<unknown>;
+  previewSketch: (user: string, body: unknown) => Promise<ApiResult>;
   rerunReview?: (user: string, date: string) => Promise<string>;
   kb?: KnowledgeBase;
 }) {
@@ -1184,6 +1185,10 @@ export function createNotesApi(opts: {
       if (path.startsWith('/api/notes/kb/') && opts.kb) {
         const r = await opts.kb.handle(userId, today, method, path, body, query);
         if (r) return r;
+      }
+      if (path === '/api/notes/sketch-assist' && method === 'POST') {
+        if (body.expectedOwnerId !== userId) return { status: 401, body: { error: '账号已经切换，重新打开这张草图试试' } };
+        return opts.previewSketch(userId, body);
       }
       if (path === '/api/notes/review' && method === 'GET') {
         const date = query.get('date') ?? '';

@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('doubearTown', {
   keysStatus: () => ipcRenderer.invoke('town:keys-status'),
   dayMeta: (date, patch) => ipcRenderer.invoke('town:day-meta', date, patch),
   review: (date, run = false) => ipcRenderer.invoke('town:review', date, run),
+  sketchAssist: data => ipcRenderer.invoke('town:sketch-assist', data),
+  sketchPlace: data => ipcRenderer.invoke('town:sketch-place', data),
   // 来信：读一摞（含本机读过的记号）；打开过一封就记成读过。
   letters: () => ipcRenderer.invoke('town:letters'),
   letterRead: key => ipcRenderer.invoke('town:letter-read', key),

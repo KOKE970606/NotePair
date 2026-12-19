@@ -16,7 +16,7 @@ import {
 import { isConfigured, loadSettings, maskKey, saveCallModel, saveDailySummary, saveGateway } from '../src/settings.ts';
 import { isPasswordSet, passwordPath, setPassword, verifyPassword } from '../src/auth.ts';
 import { createAdmin } from '../src/admin.ts';
-import { loadNoteReviewPrompt } from '../src/prompt.ts';
+import { loadNoteReviewPrompt, loadSketchAssistPrompt } from '../src/prompt.ts';
 
 const callOf = (data: any, id: string) => data.modules.flatMap((m: any) => m.calls).find((c: any) => c.id === id);
 
@@ -206,6 +206,7 @@ test('settings: 新加的调用第一次出现先照抄每日整理，存过以�
     }));
     let s = loadSettings(root);
     assert.deepEqual(s.businesses['kb-ingest'], s.businesses['daily-summary']);
+    assert.deepEqual(s.businesses['sketch-assist'], { ...s.businesses['daily-summary'], maxTokens: 3000 });
     assert.equal(isConfigured(s, 'kb-summary'), true);
 
     await saveCallModel(root, 'kb-summary', { model: 'cheap-1' });
@@ -214,6 +215,7 @@ test('settings: 新加的调用第一次出现先照抄每日整理，存过以�
     assert.equal(s.businesses['daily-summary'].model, 'pro-2');
     assert.equal(s.businesses['kb-ingest'].model, 'pro-1');
     assert.equal(s.businesses['kb-summary'].model, 'cheap-1');
+    assert.equal(s.businesses['sketch-assist'].model, 'pro-1');
     await assert.rejects(saveCallModel(root, 'nope', { model: 'x' }));
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -257,6 +259,7 @@ test('settings: 只填模型名不算配好；模拟要显式选', async () => {
     await saveGateway(root, { provider: 'mock' });
     assert.equal(isConfigured(loadSettings(root)), true);
     assert.equal(maskKey(KEY), `••••${KEY.slice(-4)}`);
+    assert.equal(maskKey('短密钥'), '••••');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -350,6 +353,8 @@ test('admin: 设密码、登录、设置打码、错误与统计、退出', asyn
 
       r = await call('/api/admin/settings');
       assert.equal(r.status, 401);
+      r = await call('/api/admin/model', { call: 'sketch-assist', prompt: '不能写入' }, 'POST');
+      assert.equal(r.status, 401);
 
       r = await call('/api/admin/setup', { password: PW1 }, 'POST');
       assert.equal(r.status, 200);
@@ -363,9 +368,14 @@ test('admin: 设密码、登录、设置打码、错误与统计、退出', asyn
       assert.equal(r.data.gateway.apiKey, undefined);
       assert.equal(r.data.gateway.hasKey, false);
       assert.equal(callOf(r.data, 'daily-summary').configured, false);
-      // 管理页按「业务模块 → 调用」的清单画：每日整理一个调用，星标整理两个。
+      // 管理页按「业务模块 → 调用」的清单画。
       assert.deepEqual(r.data.modules.map((m: any) => [m.name, m.calls.map((c: any) => c.id)]),
-        [['每日整理', ['daily-summary']], ['星标整理', ['kb-ingest', 'kb-summary']]]);
+        [['每日整理', ['daily-summary']], ['星标整理', ['kb-ingest', 'kb-summary']], ['小熊接笔', ['sketch-assist']]]);
+      const shipped = loadSketchAssistPrompt();
+      assert.equal(callOf(r.data, 'sketch-assist').prompt, shipped);
+      assert.equal(callOf(r.data, 'sketch-assist').defaultPrompt, shipped);
+      assert.equal(callOf(r.data, 'daily-summary').defaultPrompt, undefined);
+      assert.equal((await call('/api/admin/personal-model', { provider: 'mock' }, 'POST')).status, 404);
 
       r = await call('/api/admin/gateway', { provider: 'compatible', baseUrl: 'http://x', apiKey: KEY }, 'POST');
       assert.equal(r.status, 200);
@@ -377,6 +387,27 @@ test('admin: 设密码、登录、设置打码、错误与统计、退出', asyn
       r = await call('/api/admin/model', { model: 'chat-1' }, 'POST');
       assert.equal(callOf(r.data, 'daily-summary').configured, true);
       assert.equal(callOf(r.data, 'kb-summary').configured, false);
+      assert.equal(callOf(r.data, 'sketch-assist').model.model, 'chat-1');
+      const sketch = (body: object) => call('/api/admin/model', { call: 'sketch-assist', ...body }, 'POST');
+      r = await sketch({ model: 'sketch-1', prompt: '先给短提纲。' });
+      assert.equal(r.status, 200);
+      assert.ok(!JSON.stringify(r.data).includes(KEY));
+      assert.equal(callOf(r.data, 'sketch-assist').prompt, '先给短提纲。');
+      assert.equal(callOf(r.data, 'sketch-assist').defaultPrompt, shipped);
+      assert.equal(callOf(r.data, 'sketch-assist').model.prompt, undefined);
+      assert.equal(callOf(r.data, 'daily-summary').model.model, 'chat-1');
+      for (const prompt of [false, null, '字'.repeat(12001)]) {
+        assert.equal((await sketch({ model: '不保存', prompt })).status, 400);
+      }
+      for (const id of ['daily-summary', 'kb-ingest', 'kb-summary']) {
+        assert.equal((await call('/api/admin/model', { call: id, prompt: '不保存' }, 'POST')).status, 400);
+      }
+      r = await call('/api/admin/settings');
+      assert.equal(callOf(r.data, 'sketch-assist').model.model, 'sketch-1');
+      assert.equal(callOf(r.data, 'sketch-assist').prompt, '先给短提纲。');
+      r = await sketch({ prompt: shipped });
+      assert.equal(callOf(r.data, 'sketch-assist').prompt, shipped);
+      assert.equal(loadSettings(root).businesses['sketch-assist'].prompt, undefined);
       r = await call('/api/admin/model', { call: 'kb-summary', model: 'cheap-1', temperature: 0.5 }, 'POST');
       assert.equal(callOf(r.data, 'kb-summary').configured, true);
       assert.equal(callOf(r.data, 'kb-summary').model.model, 'cheap-1');

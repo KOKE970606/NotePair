@@ -424,7 +424,7 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       if (patchMode) {
         if (input.data === undefined) throw Error('请提供 JSON 格式的增量修改内容');
         const patchSpec = parseJsonObject(input.data, false);
-        const { body, sheet, warnings } = applySketchPatch(note.body, patchSpec);
+        const { body, sheet, warnings } = applySketchPatch(note.body, patchSpec, note.placement);
         if (body !== note.body) {
           notes.edit(id, body, 1);
           const result = await notes.flush();

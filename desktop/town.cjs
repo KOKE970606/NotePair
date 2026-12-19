@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const { readFeel } = require('./fx-layer.cjs');
 const { createPhotoWall } = require('./photo-window.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
+const { sketchOutline, frameOnPaper } = require('./sketch-assist.cjs');
 
 // 纸色、胶带色、饮品色：见 note-kinds.cjs。
 const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR } = require('./note-kinds.cjs');
@@ -183,7 +184,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     });
   }
   async function flush(windows = [board, ...floats.values()]) {
-    const ready = await Promise.all(windows.map(rendererReadyToClose));
+    // 完整保存不带贴纸编号，避免把 map 的窗口序号当作单贴编辑检查。
+    const ready = await Promise.all(windows.map(win => rendererReadyToClose(win)));
     const previousError = handoffError;
     handoffError = ready.every(Boolean) ? '' : '编辑还没结束，请完成输入后再试';
     if (previousError !== handoffError) broadcast();
@@ -682,6 +684,58 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!board || ownWindow(event) !== board) return null;
     return add(data || {});
   });
+  // 每个窗口只认自己最后一次预览。确认前不建贴，不让模型决定写入对象、纸色或摆放。
+  const sketchDrafts = new WeakMap();
+  const expiredSketch = { error: '原图或日期变了，请重新打开草图再试' };
+  function sketchSource(win, id) {
+    const current = snapshot(win);
+    if (!current.accountEditable || (win === board && floats.has(id)) || composing.has(id)) return null;
+    const item = current.items.find(row => row.id === id && row.kind === 'note' && isSketch(row));
+    if (!item || ['conflict', 'unsaved'].includes(item.status)) return null;
+    return { item, today: current.today, owner: current.accountName };
+  }
+  function draftValid(event, win, draft) {
+    if (ownWindow(event) !== win || sketchDrafts.get(win) !== draft) return false;
+    const now = sketchSource(win, draft.id);
+    return now && now.today === draft.today && now.owner === draft.owner && now.item.body === draft.body;
+  }
+  ipcMain.handle('town:sketch-assist', async (event, data) => {
+    const win = ownWindow(event);
+    if (!data || Object.keys(data).some(key => !['id', 'body', 'prompt'].includes(key))
+      || typeof data.prompt !== 'string' || data.prompt.length > 800) return { error: '请检查接笔请求的内容' };
+    const source = win && sketchSource(win, data.id);
+    if (!source || source.item.body !== data.body) return expiredSketch;
+    const { item, today, owner } = source;
+    const draft = { id: item.id, body: item.body, owner, today };
+    sketchDrafts.set(win, draft);
+    try {
+      const paper = JSON.parse(item.body);
+      const result = await store.sketchAssist({ mode: 'frame', prompt: data.prompt, sketch: sketchOutline(paper) });
+      if (!result?.ok) return { error: result?.error || '没能整理出来，请稍后再试' };
+      if (!draftValid(event, win, draft)) return expiredSketch;
+      const room = boardViewport?.width || fitBoardBounds(readBounds?.(), screen).width - 128;
+      draft.frame = frameOnPaper(result.frame, room);
+      if (!draft.frame) return { error: '这张图有点挤，试试让小熊少画几个框' };
+      draft.inPlace = win === board && item.day === today && !paper.shapes.length && !paper.edges.length
+        && !paper.strokes.length && draft.frame.width <= item.width && draft.frame.height <= item.height;
+      draft.token = crypto.randomUUID();
+      return { ok: true, token: draft.token, frame: draft.frame, inPlace: draft.inPlace };
+    } catch { return { error: '没能读懂这张草图，请稍后再试' }; }
+  });
+  ipcMain.handle('town:sketch-place', async (event, data) => {
+    const win = ownWindow(event);
+    const draft = win && sketchDrafts.get(win);
+    if (!draft?.token || draft.token !== data?.token || Object.keys(data).length !== 1 || !draftValid(event, win, draft)) return expiredSketch;
+    sketchDrafts.delete(win);
+    // 空纸交给原编辑器落笔，保留一次撤销。已有内容的草图和历史纸始终保留原件。
+    if (draft.inPlace) return { ok: true, inPlace: true };
+    try {
+      const item = await add({ ...draft.frame, color: SKETCH_COLOR, toToday: true });
+      if (item) return { ok: true, id: item.id, status: item.status };
+    } catch { /* 保留预览，允许重试 */ }
+    if (!sketchDrafts.has(win)) sketchDrafts.set(win, draft);
+    return { error: '还没能放到今天，稍后再试' };
+  });
   ipcMain.on('town:patch', (event, patch) => {
     const win = ownWindow(event);
     // 过去的日子只收当前画板上贴、饮品和相纸的坐标。类型取自画板，不信任窗口传来的类型。
@@ -812,8 +866,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   });
   ipcMain.on('town:drag-start', (event, data) => {
     const win = ownWindow(event);
-    if (!win || !data || !itemForWindow(win, data.id)) return;
-    startDrag(data.id, win, { x: numeric(data.x, 20, 0, 760), y: numeric(data.y, 14, 0, 940) });
+    const item = win && data && itemForWindow(win, data.id);
+    if (!item) return;
+    startDrag(item.id, win, { x: numeric(data.x, 20, 0, isSketch(item) ? item.width : 760), y: numeric(data.y, 14, 0, 940) });
   });
   ipcMain.on('town:drag-end', (event, dropped) => { if (ownWindow(event)) finishDrag(dropped === true); });
   ipcMain.on('town:viewport', (event, v) => {
@@ -826,9 +881,13 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   });
   ipcMain.on('town:hide', event => { if (board && ownWindow(event) === board) show(false); });
   ipcMain.on('town:exit', event => { if (board && ownWindow(event) === board) onExit(); });
-  ipcMain.on('town:view', (event, date) => {
+  ipcMain.on('town:view', async (event, date) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
-    store.view(date); broadcast();
+    // 翻页会移除当前画板的编辑器，先收下尚在延迟保存的笔迹和正在改的字。
+    const win = board;
+    if (!(await flush([win])).ok || win !== board || win.isDestroyed()) return;
+    await store.view(date);
+    broadcast();
   });
   ipcMain.handle('town:month', (event, month) => {
     if (!board || ownWindow(event) !== board) return null;

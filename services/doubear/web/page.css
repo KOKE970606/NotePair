@@ -218,7 +218,7 @@ body[data-looseleaf="town"] .auth__card::before {
   clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 18%, 100% 36%, calc(100% - 4px) 55%, 100% 74%, calc(100% - 5px) 100%, 0 100%, 5px 82%, 0 64%, 4px 45%, 0 26%);
   transform: rotate(2deg);
 }
-/* 登录纸右下角坐着一只捧着空白小纸的熊（软陶立体贴纸，用户 11-26：品牌熊多露面）。不占位置；窄屏不放。 */
+/* 登录纸右下角坐着一只捧着空白小纸的熊（手绘）。不占位置；窄屏不放。 */
 body[data-looseleaf="town"] .auth__card::after {
   content: ""; position: absolute; right: -92px; bottom: -18px; width: 116px; height: 150px; pointer-events: none;
   background: url("/assets/looseleaf/doodle/bear-sitting.png") center bottom / contain no-repeat;

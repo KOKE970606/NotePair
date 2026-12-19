@@ -286,6 +286,73 @@ test('pen-sketch：官方色板自动纠偏禁粉、LR/TD/radial 自动排版与
   assert.ok(patched.sheet.shapes.some(s => s.id === 'd'));
 });
 
+test('草图纸 JSON 更新未指定的手绘不抽点、不改压力、不平移', () => {
+  const { buildSketch } = require('./pen-sketch.cjs');
+  const original = buildSketch({
+    shapes: [{ id: 'a', text: '原图' }],
+    edges: [{ fromId: 'a', toPos: { x: 99, y: 183 } }],
+  }).sheet;
+  Object.assign(original.shapes[0], { x: 4.5, y: 20.5 });
+  original.strokes.push({
+    id: '手绘', preset: 'pen-fine', color: '#3d3228',
+    points: [[10, 10, 0.01], [12.4, 10.6, 0.1], [15, 10, 0.35]],
+  });
+  const options = { previous: JSON.stringify(original), width: 640, height: 420 };
+  const renamed = buildSketch({ title: '改名' }, options);
+  assert.deepEqual(renamed.sheet, { ...original, title: '改名' });
+  const replaced = buildSketch({ shapes: [{ id: 'a', text: '新图' }] }, options);
+  assert.deepEqual(replaced.sheet.strokes, original.strokes);
+  assert.equal(replaced.sheet.shapes[0].text, '新图');
+  assert.deepEqual(buildSketch({ strokes: [] }, options).sheet.strokes, []);
+});
+
+test('草图纸增量补框按原纸尺寸找空位，放不下时整次拒绝写入', async () => {
+  const { buildSketch, SAFE } = require('./pen-sketch.cjs');
+  const { createPen } = require('./pen.cjs');
+  const { SKETCH_COLOR } = require('./note-kinds.cjs');
+  const original = buildSketch({
+    shapes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
+    edges: [{ fromId: 'a', toId: 'b' }, { fromId: 'b', toId: 'c' }],
+  });
+  const note = {
+    noteId: 'demo', body: original.body, formatVersion: 1,
+    placement: { x: 0, y: 0, width: original.width, height: original.height, color: SKETCH_COLOR },
+  };
+  const call = createPen({
+    notes: {
+      snapshot: () => ({ user: { id: 1 }, today: '2026-12-18' }),
+      penDay: () => ({ date: '2026-12-18', notes: [note], assets: [] }),
+      getNote: () => note,
+      edit: (id, body) => { note.body = body; },
+      flush: () => ({ unsaved: [] }),
+    },
+    available: () => true,
+    town: { paperWidth: () => 1080, footprint: p => p, canEditPaper: () => true },
+  });
+  const id = note.noteId;
+  const { sketch } = await call({ command: 'sketch read', id });
+  const patch = (version, addShapes) => call({
+    command: 'sketch patch', id, version, data: JSON.stringify({ addShapes }),
+  });
+  const saved = await patch(sketch.version, [{ id: 'd', text: '收尾' }]);
+  const { shapes } = JSON.parse(note.body);
+  assert.deepEqual(shapes.slice(0, 3), original.sheet.shapes);
+  const d = shapes[3];
+  assert.ok(d.x >= SAFE.left && d.x + d.w <= sketch.width - SAFE.right);
+  assert.ok(d.y >= SAFE.top && d.y + d.h <= sketch.height - SAFE.bottom);
+  assert.ok(shapes.slice(0, 3).every(s => s.x + s.w <= d.x || d.x + d.w <= s.x ||
+    s.y + s.h <= d.y || d.y + d.h <= s.y));
+  const before = note.body;
+  await assert.rejects(patch(saved.version, [{ id: 'e' }, { id: 'f', w: 584, h: 308 }]), /放不下/);
+  assert.equal(note.body, before);
+  note.placement.width = 600;
+  const latest = await call({ command: 'sketch read', id });
+  const moved = await patch(latest.sketch.version, [{ id: 'e', x: 490, y: 50 }]);
+  assert.match(moved.warnings[0], /超出纸面/);
+  const e = JSON.parse(note.body).shapes.at(-1);
+  assert.ok(e.x + e.w <= note.placement.width - SAFE.right);
+});
+
 test('doubear.cjs CLI 透传 sketch/tape/day/photo 参数', async t => {
   const root = mkdtempSync(path.join(tmpdir(), 'doubear-pen2-'));
   const home = path.join(root, 'profile');

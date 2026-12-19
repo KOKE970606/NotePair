@@ -11,6 +11,12 @@ export function loadNoteReviewPrompt(): string {
   return readFileSync(NOTE_REVIEW_PROMPT, 'utf8');
 }
 
+export const SKETCH_ASSIST_FILE = 'sketch-assist.md';
+
+export function loadSketchAssistPrompt(): string {
+  return readFileSync(resolve(HERE, '..', 'prompts', SKETCH_ASSIST_FILE), 'utf8').replace(/\r\n?/g, '\n').trim();
+}
+
 function imagesText(images: CardImage[]): string {
   if (!images.length) return '（今天没有相纸）';
   return images

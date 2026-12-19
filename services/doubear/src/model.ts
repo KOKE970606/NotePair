@@ -76,13 +76,21 @@ function sanitizeReason(reason: unknown, apiKey: string): string {
  * business 是调用编号（见 settings.ts 的 MODULES）：用这个调用自己配的模型，账本里也按它记。
  * 模拟档不走网络，用调用方给的 mock 算出结果。
  */
-export type Completer = (input: { business: string; prompt: string; mock: () => string; maxTokens?: number }) => Promise<string | null>;
+type Completion = { business: string; prompt: string; mock: () => string; maxTokens?: number };
+export type Completer = (input: Completion) => Promise<string | null>;
+type ParsedCompletion<T> = Completion & {
+  system?: () => string;
+  finish: (content: string) => T;
+  /** 上游报错可能回显私人材料，指定后只记这句。 */
+  failureReason?: string;
+};
 
 export type ModelRuntime = {
   /** 不给编号就是每日整理。 */
   isConfigured(callId?: string): boolean;
   summarize: Summarizer;
   complete: Completer;
+  completeParsed<T>(input: ParsedCompletion<T>): Promise<T | null>;
 };
 
 export function createModelRuntime(opts: {
@@ -91,8 +99,7 @@ export function createModelRuntime(opts: {
   fetchImpl?: FetchLike;
   now?: () => Date;
 } = {}): ModelRuntime {
-  const cfg = loadConfig();
-  const root = opts.root ?? cfg.paths.root ?? defaultRoot();
+  const root = opts.root ?? loadConfig().paths.root ?? defaultRoot();
   const settingsRoot = opts.settingsRoot ?? root;
   const fetchImpl = opts.fetchImpl ?? (fetch as FetchLike);
   const now = opts.now ?? (() => new Date());
@@ -105,14 +112,11 @@ export function createModelRuntime(opts: {
    * 看配好没有由调用方先做。这里统一：模拟档或调网关、计时、拿 token、记账。
    * 失败时密钥打码。draftKept 只在传入时写入账本（每日整理有，知识库没有）。
    */
-  async function invoke<T>(input: {
+  async function invoke<T>(input: Omit<ParsedCompletion<T>, 'maxTokens' | 'prompt'> & {
     settings: ReturnType<typeof loadSettings>;
-    business: string;
     draftKept?: boolean;
     maxTokens: () => number;
     prompt: () => string;
-    mock: () => string;
-    finish: (content: string) => T;
   }): Promise<T | null> {
     const b = input.settings.businesses[input.business];
     const started = Date.now();
@@ -132,6 +136,7 @@ export function createModelRuntime(opts: {
           gateway: input.settings.gateway,
           model: b.model,
           prompt,
+          system: b.prompt || input.system?.(),
           temperature: b.temperature,
           maxTokens: input.maxTokens(),
           timeoutMs: b.timeoutMs,
@@ -160,7 +165,7 @@ export function createModelRuntime(opts: {
         promptTokens,
         completionTokens,
         ok: false,
-        reason: sanitizeReason(e, input.settings.gateway.apiKey) || '调用失败',
+        reason: input.failureReason || sanitizeReason(e, input.settings.gateway.apiKey) || '调用失败',
       });
       return null;
     }
@@ -186,19 +191,19 @@ export function createModelRuntime(opts: {
     });
   };
 
-  const complete: Completer = async ({ business, prompt, mock, maxTokens }) => {
+  async function completeParsed<T>(input: ParsedCompletion<T>): Promise<T | null> {
+    const { business, prompt, maxTokens } = input;
     const settings = loadSettings(settingsRoot);
     if (!isConfigured(settings, business)) return null;
     const b = settings.businesses[business];
     return invoke({
       settings,
-      business,
+      ...input,
       maxTokens: () => Math.max(2000, Math.min(b.maxTokens, maxTokens ?? b.maxTokens)),
       prompt: () => prompt,
-      mock,
-      finish: (content) => content,
     });
-  };
+  }
 
-  return { isConfigured: configured, summarize, complete };
+  const complete: Completer = (input) => completeParsed({ ...input, finish: (content) => content });
+  return { isConfigured: configured, summarize, complete, completeParsed };
 }

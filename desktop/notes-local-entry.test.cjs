@@ -82,6 +82,8 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'review',
       'reuseHistory',
       'saveImage',
+      'sketchAssist',
+      'sketchPlace',
       'spawnTrayBox',
       'stars',
       'updateStatus',
@@ -94,6 +96,8 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
   assert.ok(!/require\(['"]node:(fs|child_process|http)/.test(PRELOAD));
   assert.ok(!/\b(exec|spawn|eval)\s*\(/.test(PRELOAD));
   assert.ok(PRELOAD.includes("'town:state'"));
+  assert.match(PRELOAD, /sketchAssist: data => ipcRenderer.invoke\('town:sketch-assist', data\)/);
+  assert.match(PRELOAD, /sketchPlace: data => ipcRenderer.invoke\('town:sketch-place', data\)/);
 });
 
 test('正式画板图片走独立资源接口', () => {

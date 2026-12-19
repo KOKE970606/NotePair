@@ -78,6 +78,11 @@ function fakeServer() {
       return replied(server.stamps.get(key(date)) || { date, weather: '', mood: '' });
     }
     if (u.pathname === '/api/notes/history') return replied({ dates: [] });
+    if (u.pathname === '/api/notes/sketch-assist' && server.assist) {
+      if (body.expectedOwnerId !== `u-${server.current}`) return respond(401, { error: '账号已经切换，重新打开这张草图试试' });
+      const { status, data } = await server.assist(body);
+      return respond(status, data);
+    }
 
     // 图片资源：同一 opId 幂等回放，同一 assetId 不重复建。
     if (u.pathname === '/api/notes/asset/create') {
@@ -247,6 +252,80 @@ function setup(t, over = {}) {
     localDir: () => path.join(root, 'sticky-m2', hostKeyOf('http://127.0.0.1:6820'), 'u-alice', 'notes'),
   };
 }
+
+const assistInput = {
+  mode: 'frame', prompt: '理出步骤',
+  sketch: { title: '准备', shapes: [{ id: 'a', text: '备料' }], edges: [{ fromId: 'a', toId: null, label: '下一步' }] },
+};
+
+const assistFrame = { ok: true, frame: { title: '想法', nodes: ['备料', '下锅'], edges: [{ from: 0, to: 1, label: '然后' }] } };
+
+test('接笔只发框架所需文字和连线，拒绝其他模式和附图，预览不建贴', async t => {
+  const { controller, server } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  assert.match((await store.sketchAssist(assistInput)).error, /登录/);
+  assert.equal(server.calls.length, 0);
+  await store.start();
+  await controller._internals.settle();
+  const before = controller.snapshot().notes;
+  server.assist = () => ({ status: 200, data: assistFrame });
+  const { sketch } = assistInput;
+  const input = { ...assistInput, expectedOwnerId: 'u-bob', url: '/api/notes/save', sketch: {
+    ...sketch, strokes: ['笔迹不随文字发送'], shapes: [{ ...sketch.shapes[0], ink: '黑' }], edges: [{ ...sketch.edges[0], x: 12 }],
+  } };
+  for (const extra of [{ mode: 'journal' }, { image: 'data:image/png;base64,iVBORw0KGgo=' }, { image: null }]) {
+    assert.match((await store.sketchAssist({ ...assistInput, ...extra })).error, /格式/);
+  }
+  assert.deepEqual(await store.sketchAssist(input), assistFrame);
+  await controller._internals.settle();
+  assert.deepEqual(controller.snapshot().notes, before);
+  assert.deepEqual(server.calls.filter(call => call.path === '/api/notes/sketch-assist'), [{
+    method: 'POST', path: '/api/notes/sketch-assist', body: { ...assistInput, expectedOwnerId: 'u-alice' },
+  }]);
+  server.assist = () => ({ status: 200, data: { ok: true, text: '缺少框架' } });
+  assert.match((await store.sketchAssist(assistInput)).error, /暂时没能整理/);
+});
+
+test('整理草图遇到旧主机、断线和异常时不泄漏原始错误，不在恢复后补发', async t => {
+  const { controller, server } = setup(t);
+  await controller.start();
+  await controller._internals.settle();
+  const ask = () => controller.sketchAssist(assistInput);
+  assert.match((await ask()).error, /更新主机/);
+  server.online = false;
+  assert.match((await ask()).error, /连不上主机/);
+  server.online = true;
+  server.assist = () => ({ status: 500, data: { error: '内部堆栈' } });
+  assert.match((await ask()).error, /暂时没能整理/);
+  server.assist = () => ({ status: 503, data: { error: '还没有配置模型' } });
+  assert.deepEqual(await ask(), { error: '还没有配置模型' });
+  server.current = 'bob';
+  assert.match((await ask()).error, /账号已经切换/);
+  assert.equal(controller.snapshot().needsLogin, true);
+  assert.match((await ask()).error, /请先登录/);
+  await controller.start();
+  await controller._internals.settle();
+  assert.equal(server.calls.filter(call => call.path === '/api/notes/sketch-assist').length, 5);
+  server.current = null;
+  assert.match((await ask()).error, /重新登录/);
+  assert.equal(controller.snapshot().needsLogin, true);
+});
+
+test('接笔期间切号，迟到的框架和 401 都不影响新会话', async t => {
+  const { controller, server } = setup(t);
+  await controller.start();
+  for (const status of [200, 401]) {
+    const { promise, resolve } = Promise.withResolvers();
+    server.assist = () => promise;
+    const pending = controller.sketchAssist(assistInput);
+    if (status === 200) server.current = 'bob';
+    else controller.clearIdentity(); // 同一账号退出再登录，旧会话的 401 也不能让它再次退出。
+    await controller.start();
+    resolve({ status, data: status === 200 ? assistFrame : { error: '请先登录' } });
+    assert.deepEqual(await pending, { error: '登录账号已变化' });
+    assert.equal(controller.snapshot().needsLogin, false);
+  }
+});
 
 test('命令行只碰登录账号，翻历史时仍写今天，正在编辑或版本变了不盖掉原稿', async t => {
   const { createPen } = require('./pen.cjs');

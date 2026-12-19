@@ -130,7 +130,8 @@ footer { color: var(--soft); font-size: 13px; }
 <section id="overview">
   <h2>公开版的两种打开方式</h2>
   <p><strong>单机版</strong>　桌面进程通过 IPC 启动内置 Node.js，绑定 127.0.0.1 临时端口，每次启动生成新的访问口令。自动打开本机个人手账，退出保存后关闭子进程。本机稿和缓存使用固定分区，数据存入 <code>%LOCALAPPDATA%\DouBearSolo</code>。</p>
-  <p>小镇的「配置 AI / 我的 AI」打开隔离设置窗口。单机专用的 <code>POST /api/admin/personal-model</code> 一次保存每日整理和知识库设置。配置云端模型后，整理请求会发送给所选服务商。</p>
+  <p>小镇的「配置 AI / 我的 AI」打开隔离设置窗口。单机专用的 <code>POST /api/admin/personal-model</code> 一次保存接口、共用模型、接笔模型与接笔提示词。接笔模型留空时跟随共用模型。云端整理请求发送给所选服务商。</p>
+  <p>开发检核用 <code>检核单机版.bat</code> → <code>check-solo.mjs</code> → <code>main.cjs --solo-check</code>。仅开发环境启用，每次在 <code>.tmp/solo-check/</code> 下开新目录，直接打开小镇和设置，不启用收纳盒。收起小镇时退出。</p>
   <p><strong>自部署版</strong>　主机 ZIP 监听本机 16831，也可主动选择可信局域网。管理页仅主机本机可用。客户端填写地址并登录。主机和客户端分别使用本机应用数据目录里的 <code>DouBearHost\journal</code> 和 <code>DouBearClient</code>。</p>
   <p>以上两种公开包均手动更新。下图的 6820 端口及签名更新流程适用于原开发与签名部署。</p>
   <h2>全貌：桌面程序、主机与本机命令行</h2>
@@ -187,7 +188,7 @@ footer { color: var(--soft); font-size: 13px; }
 
         <line class="ln" x1="842" y1="132" x2="888" y2="132" marker-end="url(#a1)"/>
         <text class="lbl" x="865" y="124" text-anchor="middle">叫熊</text>
-        <rect class="r-out" x="890" y="100" width="100" height="64" rx="8"/><text class="t" x="940" y="128" text-anchor="middle">模型网关</text><text class="s" x="940" y="150" text-anchor="middle">三个 AI 调用</text>
+        <rect class="r-out" x="890" y="100" width="100" height="64" rx="8"/><text class="t" x="940" y="128" text-anchor="middle">模型网关</text><text class="s" x="940" y="150" text-anchor="middle">四组模型设置</text>
         <line class="ln" x1="890" y1="258" x2="844" y2="170" marker-end="url(#a1)"/>
         <text class="lbl" x="902" y="210">管理密码</text>
         <rect class="r-out" x="890" y="228" width="100" height="64" rx="8"/><text class="t" x="940" y="256" text-anchor="middle">管理页</text><text class="s" x="940" y="278" text-anchor="middle">浏览器打开</text>
@@ -247,7 +248,7 @@ footer { color: var(--soft); font-size: 13px; }
 <!-- 3 后台 -->
 <section id="background">
   <h2>后台在做什么：每日整理和寄星</h2>
-  <p class="lead">主机每 15 秒看一眼有没有活干。熊只在这里干活，一共三个 AI 调用，每个可以配不同的模型。</p>
+  <p class="lead">主机每 15 秒检查一次后台任务。小熊接笔由用户手动发起，单独配置模型与提示词，按 sketch-assist 统计。</p>
   <figure>
     <div class="fig">
       <svg viewBox="0 0 1000 370" role="img" aria-label="主机每 15 秒检查一次：跨日了就用 daily-summary 整理昨天、存进整理表、在小镇整理卡里看；有没寄的星就用 kb-ingest 清理打标签存进知识库，知识库窗口里能翻，一个标签一条起再用 kb-summary 汇总；知识库窗口的现在就理可以不等跨日。">
@@ -291,7 +292,8 @@ footer { color: var(--soft); font-size: 13px; }
   <ul class="keep">
     <li>没配模型就不调、不记账；调失败或回来的东西读不懂，原稿都留着。后台自动重试最多 5 次，间隔 1、5、15、60 分钟，第 5 次还失败就「已停」，在管理页改好模型后重新开始（每日整理的次数记在整理表的 <code>attempts</code> 列，知识库的只在内存里）。你自己点的「再理一次」「现在就理」不算次数。</li>
     <li>每次调用都在 <code>model-calls/</code> 记一行：哪个调用、哪个模型、多久、多少 token、成没成。管理页的「错误记录」「统计」就读这里。</li>
-    <li>有标签的一条也能汇总，汇总和失效判断都取最新 120 条。匹配时以 <code>summary.sourceCount</code> 标明实际覆盖数，过期时为 null。三个调用在 <code>settings.ts</code> 的 <code>MODULES</code> 里列着，管理页照这张单子画；以后加调用只加一行。</li>
+    <li>有标签的一条也能汇总，汇总和失效判断都取最新 120 条。匹配时以 <code>summary.sourceCount</code> 标明实际覆盖数，过期时为 null。四组设置在 <code>settings.ts</code> 的 <code>MODULES</code> 里列出。</li>
+    <li>小熊接笔由 <code>town-sketch-assist.js</code> → <code>town:sketch-assist</code> → <code>POST /api/notes/sketch-assist</code> → <code>sketch-assist.ts</code> → <code>sketch-assist</code>。只发这张纸的文字、连线和要求，不传笔迹或截图。默认提示词为 <code>prompts/sketch-assist.md</code>，管理页可调整或恢复。主机只返回框架，失败不自动重发。确认时 <code>town:sketch-place</code> 复核原图、账号、日期与预览凭据，在当日空纸上接笔或另建可编辑草图。</li>
   </ul>
 </section>
 
@@ -305,7 +307,7 @@ footer { color: var(--soft); font-size: 13px; }
       <dl>
         <dt>data/doubear.sqlite</dt><dd>账号、会话、便利贴和修订、相纸记录、整理、知识库、来信、键鼠次数</dd>
         <dt>data/note-assets/</dt><dd>相纸原图</dd>
-        <dt>config/models.json</dt><dd>模型网关（含密钥）、每个调用的模型</dd>
+        <dt>config/models.json</dt><dd>模型网关（含密钥）、各调用的模型和接笔提示词覆盖</dd>
         <dt>config/password.json</dt><dd>管理密码的盐和散列</dd>
         <dt>model-calls/</dt><dd>模型账本，一天一个文件</dd>
         <dt>events/</dt><dd>便利贴建、改、撕、还原的事件</dd>
@@ -479,7 +481,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>备份目录不可读时，GET /api/admin/background 仍返回任务状态，backup.readError 说明原因，overdue 为 null。GET /api/admin/backups 返回 503，避免把读不到的备份当成零份。</li>
     <li>GET /api/notes/day 返回 ownerId 和 deletions.notes、deletions.assets，仅含删项的编号及 rowVersion。只接受同账号同日的更高版本标记，跳过本机变动、冲突和在途稿。空响应不能证明删除。</li>
     <li>GET 和 POST /api/notes/day-meta 可带 expectedOwnerId 核对会话。写入还可带 opId，复用 note_ops 保存回执（kind 为 day-meta，note_id 为日期）。图章按主机、账号和日期暂存，重试沿用同一编号。旧主机没有新增的账号校验及图章回执。</li>
-    <li>草图纸（F27）不新开进程、窗口、IPC 通道或数据库表：复用 <code>notes</code> 表与 <code>/api/notes/*</code>，按 <code>SKETCH_COLOR = '#ffffff'</code> 与 <code>format_version = 1</code> 识别，正文存流程图形与自由手画笔迹 JSON；桌面端由 <code>town-sketch.js</code> + <code>town-sketch.css</code>（含 <code>desktop/vendor/rough.js</code>、<code>perfect-freehand.js</code> 与 <code>Excalifont</code> / <code>Xiaolai</code> woff2 字体）多实例驱动，浮窗折起为 232×164 缩略卡，第一版暂不进每日整理与知识库。</li>
+    <li>草图纸（F27）复用 <code>notes</code> 表与 <code>/api/notes/*</code>，按 <code>SKETCH_COLOR = '#ffffff'</code> 与 <code>format_version = 1</code> 识别，正文存流程图形与自由手画笔迹 JSON。桌面端由 <code>town-sketch.js</code> + <code>town-sketch.css</code>（含 <code>desktop/vendor/rough.js</code>、<code>perfect-freehand.js</code> 与 <code>Excalifont</code> / <code>Xiaolai</code> woff2 字体）多实例驱动，浮窗折起为 232×164 缩略卡，第一版暂不进每日整理与知识库。落笔、改字与延迟保存期间复用 <code>town:composition</code> 保护当页。拖出或折起前先发出正文，月历翻页前等画板写入本机，退出前连同浮窗一起检查。</li>
   </ul>
   <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台页面按顺序加载 <code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>、<code>tray-stage-panel.js</code>、<code>tray-stage.js</code>。动画层也加载前两个脚本，与桌面舞台共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。桌面舞台保持分层，通过 <code>tray:stage-shape</code> 将盒子和图标的位置交给 Windows。悬停不改窗口，拖动或弹出面板时临时接住空白，结束后恢复。</p>
   <div>

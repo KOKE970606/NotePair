@@ -185,8 +185,8 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .ink .gold { fill: #f6cf5a; }
 .ink .tape { fill: #9cc5a1; stroke-width: 1; }
 .recycle .ink { fill: #f6e7cf; }
-/* 软陶熊头贴纸：比墨线图标略大一点才看得清脸，带一点点影子像贴上去的。 */
-.ink.ink-sticker { width: 23px; height: 23px; object-fit: contain; filter: drop-shadow(0 1px 1px rgb(58 44 30 / .18)); }
+/* 手绘熊头和接笔图标略大一点，缩小后也能看清。 */
+.ink.ink-sticker { width: 23px; height: 23px; object-fit: contain; }
 .ink-button:hover .ink { transform: translateY(-1px) rotate(-8deg) scale(1.12); }
 .ink-button:active .ink { transform: scale(.92); }
 .ink-button:focus-visible { outline: 1.5px dashed #9b8c70; outline-offset: 1px; border-radius: 4px; }
@@ -214,7 +214,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 /* 桌面贴：常显（这张就是被选中的那张）；折起后只剩一条，露出第一行。 */
 .floating .note .resize { display: block; }
 .unfold { display: none; }
-.is-folded .fold, .is-folded .more, .is-folded .more-menu, .is-folded .note .resize { display: none !important; }
+.is-folded .fold, .is-folded .direct-tool, .is-folded .more, .is-folded .more-menu, .is-folded .note .resize { display: none !important; }
 .is-folded .unfold { display: grid; }
 /* 折起：一排「第一行 + 口 + 小熊头」，略透明、影子更浅，鼠标移上去才清楚；整条都能拖，不能选字。 */
 .fold-strip { display: none; }
@@ -385,10 +385,10 @@ button.bottle { cursor: pointer; }
   .floating.drink-float .note { transition: none; }
 }
 
-/* ---- 空的一天（用户 11-26）：页角坐着一只捧着空白小纸的熊（软陶立体贴纸）+ 几个涂鸦 + 一行很淡的铅笔字。不挡点击、不占写字的地方。 ---- */
+/* ---- 空的一天（用户 11-26）：页角坐着一只捧着空白小纸的熊（手绘）+ 几个涂鸦 + 一行很淡的铅笔字。不挡点击、不占写字的地方。 ---- */
 .blank-day { position: fixed; right: 26px; bottom: 22px; width: 250px; height: 200px; pointer-events: none; z-index: 1; animation: blank-in .9s ease-out both; }
 .blank-day[hidden] { display: none; }
-.blank-bear { position: absolute; right: 8px; bottom: 26px; width: 116px; height: auto; rotate: 3deg; filter: drop-shadow(0 2px 3px rgb(58 44 30 / .18)); }
+.blank-bear { position: absolute; right: 8px; bottom: 26px; width: 116px; height: auto; rotate: 3deg; }
 .blank-doodles .doodle { position: absolute; width: 38px; height: 38px; object-fit: contain; }
 .blank-doodles .is-smile { left: 34px; top: 62px; rotate: -8deg; }
 .blank-doodles .is-sky { left: 70px; top: 4px; width: 44px; height: 44px; rotate: 6deg; }

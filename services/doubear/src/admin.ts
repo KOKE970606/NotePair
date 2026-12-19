@@ -21,9 +21,11 @@ import type { AdminAccess } from './net.ts';
 import type { KnowledgeBase } from './kb.ts';
 import type { NoteReview } from './note-review.ts';
 import { RETRY_MAX } from './retry.ts';
+import { loadSketchAssistPrompt, SKETCH_ASSIST_FILE } from './prompt.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
 import {
   DAILY_SUMMARY,
+  SKETCH_ASSIST,
   MODULES,
   isConfigured,
   loadSettings,
@@ -36,7 +38,9 @@ import {
 
 const PROMPTS = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', 'prompts');
 function promptText(file: string): string {
-  try { return readFileSync(resolve(PROMPTS, file), 'utf8'); } catch { return '（找不到这份提示词）'; }
+  try {
+    return file === SKETCH_ASSIST_FILE ? loadSketchAssistPrompt() : readFileSync(resolve(PROMPTS, file), 'utf8');
+  } catch { return '（找不到这份提示词）'; }
 }
 
 type Req = { method?: string; headers?: Record<string, any> };
@@ -185,12 +189,16 @@ export function createAdmin(opts: {
       // 按业务模块 → 调用的清单给；管理页照着画，不认具体业务。
       modules: MODULES.map((m) => ({
         id: m.id, name: m.name, hint: m.hint,
-        calls: m.calls.map((c) => ({
-          id: c.id, name: c.name, hint: c.hint,
-          model: { ...s.businesses[c.id] },
-          prompt: promptText(c.prompt),
-          configured: isConfigured(s, c.id),
-        })),
+        calls: m.calls.map((c) => {
+          const { prompt, followsPersonal, ...model } = s.businesses[c.id];
+          const defaultPrompt = promptText(c.prompt);
+          return {
+            id: c.id, name: c.name, hint: c.hint, model,
+            prompt: prompt || defaultPrompt,
+            ...(c.id === SKETCH_ASSIST ? { defaultPrompt, followsPersonal: opts.solo === true && followsPersonal !== false } : {}),
+            configured: isConfigured(s, c.id),
+          };
+        }),
       })),
     };
   }
@@ -419,6 +427,7 @@ export function createAdmin(opts: {
     }
 
     if (method === 'POST' && (p === '/api/admin/gateway' || p === '/api/admin/model')) {
+      const call = body?.call ?? DAILY_SUMMARY;
       try {
         if (p === '/api/admin/gateway') {
           await saveGateway(root, {
@@ -427,19 +436,22 @@ export function createAdmin(opts: {
             apiKey: body?.apiKey === undefined ? undefined : String(body.apiKey),
           });
         } else {
-          await saveCallModel(root, String(body?.call ?? DAILY_SUMMARY), {
+          await saveCallModel(root, call, {
             model: body?.model === undefined ? undefined : String(body.model),
             temperature: body?.temperature,
             maxTokens: body?.maxTokens,
             timeoutMs: body?.timeoutMs,
+            prompt: body?.prompt,
           });
         }
       } catch (e) {
         sendJson(res, 400, { error: (e as Error).message });
         return;
       }
-      opts.noteReview?.().clearAutoRetry();
-      opts.kb?.().clearAutoRetry();
+      if (p === '/api/admin/gateway' || call !== SKETCH_ASSIST) {
+        opts.noteReview?.().clearAutoRetry();
+        opts.kb?.().clearAutoRetry();
+      }
       sendJson(res, 200, { ok: true, ...payload() });
       return;
     }

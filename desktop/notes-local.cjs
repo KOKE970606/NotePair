@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, DRINK_KEYS, SKETCH_COLOR, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
 const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs');
 const { PhotoCache } = require('./photo-cache.cjs');
+const { sketchOutline } = require('./sketch-assist.cjs');
 
 const dailyPlanId = date => `daily-plan-${date}`;
 // 用过喝水一排的人，新的一天在老位置摆回一排；编号按日期定死，两台电脑不会各摆一排。
@@ -291,6 +292,7 @@ function createNotesDesktop({
   const photoKey = (owner, assetId) => `${owner}:${assetId}`;
   const purging = new Set();
   const purged = new Map();
+  // 主机确认身份后建立，退出或切号就作废。照片墙和草图请求都用它识别迟到的回执。
   let photoSession = null;
   let photoHistoryTimer;
   const listeners = new Set();
@@ -1556,6 +1558,39 @@ function createNotesDesktop({
     } catch { return { ok: false, error: '暂时连不上主机，过一会儿再点' }; }
   }
 
+  /** 只取本次预览，不写入本机稿，也不进断线补传队列。 */
+  async function sketchAssist(input) {
+    if (stopped || needsLogin || !user) return { error: LOGIN_HINT };
+    const session = photoSession;
+    const expectedOwnerId = user.id;
+    if (!session || session.owner !== expectedOwnerId) return { error: '请先连上主机，确认登录账号' };
+    const { mode, prompt, sketch } = input || {};
+    if (mode !== 'frame' || Object.hasOwn(input, 'image') || typeof prompt !== 'string' || typeof sketch?.title !== 'string'
+      || !Array.isArray(sketch.shapes) || !sketch.shapes.every(shape => typeof shape?.id === 'string' && typeof shape.text === 'string')
+      || !Array.isArray(sketch.edges) || !sketch.edges.every(edge => typeof edge?.label === 'string'
+        && (edge.fromId === null || typeof edge.fromId === 'string') && (edge.toId === null || typeof edge.toId === 'string'))) {
+      return { error: '草图请求格式不对' };
+    }
+    const body = { expectedOwnerId, mode, prompt, sketch: sketchOutline(sketch) };
+    const result = await request('POST', '/api/notes/sketch-assist', body).catch(() => null);
+    if (stopped || needsLogin || user?.id !== expectedOwnerId || session !== photoSession) return { error: '登录账号已变化' };
+    if (!result) return { error: '暂时连不上主机，过一会儿再试' };
+    const { status, data } = result;
+    if (status === 401) {
+      const error = '登录已失效，请重新登录';
+      detachUser(error);
+      return { error: !data?.needLogin && typeof data?.error === 'string' && data.error.trim() ? data.error : error };
+    }
+    if (status === 404) return { error: '主机还不支持整理草图，请先更新主机' };
+    // 主机最外层的 500 会带上内部异常，只透传草图接口约定的提示。
+    if ([200, 400, 413, 429, 502, 503].includes(status) && typeof data?.error === 'string' && data.error.trim()) {
+      return { error: data.error };
+    }
+    if (status === 200 && data?.ok === true && typeof data.frame?.title === 'string'
+      && Array.isArray(data.frame.nodes) && Array.isArray(data.frame.edges)) return { ok: true, frame: data.frame };
+    return { error: '暂时没能整理这张草图，过一会儿再试' };
+  }
+
   async function readReview(date, run = false) {
     const owner = user?.id;
     // 只有他自己点了才整理：今天整理到现在，过去的日子再理一次。
@@ -1956,6 +1991,7 @@ function createNotesDesktop({
     clearIdentity,
     switchDate,
     readReview,
+    sketchAssist,
     letters,
     dayMeta,
     monthSummary,

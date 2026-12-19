@@ -592,9 +592,13 @@ function buildSketch(rawSpec = {}, options = {}) {
   const prev = options.previous ? parseSketch(options.previous) : null;
   const title = cleanTitle(options.title ?? src.title, prev?.title || '草图纸');
 
-  const rawShapes = Array.isArray(src.shapes) ? src.shapes : (prev?.shapes || []);
+  // 只对本次传入的元素排版和抽点。原手绘可能贴着纸边，不能因改标题或重排框而挪动。
+  const keepShapes = prev && !Array.isArray(src.shapes) && options.layout !== 'auto';
+  const keepEdges = keepShapes && !Array.isArray(src.edges);
+  const keepStrokes = prev && !Array.isArray(src.strokes);
+  const rawShapes = Array.isArray(src.shapes) ? src.shapes : (options.layout === 'auto' && prev ? prev.shapes : []);
   const rawEdges = Array.isArray(src.edges) ? src.edges : (prev?.edges || []);
-  const rawStrokes = Array.isArray(src.strokes) ? src.strokes : (prev?.strokes || []);
+  const rawStrokes = Array.isArray(src.strokes) ? src.strokes : [];
 
   const usedShapeIds = new Set();
   const shapeItems = rawShapes.map(s => normalizeShape(s, usedShapeIds, warnings));
@@ -608,7 +612,7 @@ function buildSketch(rawSpec = {}, options = {}) {
   }
 
   const shapes = shapeItems.map(it => it.shape);
-  const shapeMap = new Map(shapes.map(s => [s.id, s]));
+  const shapeMap = new Map((keepShapes ? prev.shapes : shapes).map(s => [s.id, s]));
 
   const usedStrokeIds = new Set();
   const strokes = rawStrokes.map(st => normalizeStroke(st, usedStrokeIds, warnings)).filter(Boolean);
@@ -666,7 +670,7 @@ function buildSketch(rawSpec = {}, options = {}) {
 
   // 在最终位置确定后再规范化箭头，确保 bendX/bendY 与 pos 精确对齐；自由端点同步应用整体平移。
   const usedEdgeIds = new Set();
-  const edges = rawEdges.map(rawEdge => {
+  const edges = keepEdges ? prev.edges : rawEdges.map(rawEdge => {
     let e = rawEdge;
     if (e && typeof e === 'object' && (totalDx || totalDy) && (e.fromPos || e.toPos)) {
       e = {
@@ -678,13 +682,38 @@ function buildSketch(rawSpec = {}, options = {}) {
     return normalizeEdge(e, usedEdgeIds, shapeMap, warnings);
   }).filter(Boolean);
 
-  const sheet = { kind: 'sketch', v: 1, title, shapes, edges, strokes };
+  const sheet = {
+    kind: 'sketch', v: 1, title, shapes: keepShapes ? prev.shapes : shapes,
+    edges, strokes: keepStrokes ? prev.strokes : strokes,
+  };
   const body = JSON.stringify(sheet);
   if (body.length > SKETCH_SAVE_MAX) throw Error('草图纸内容或笔迹太多，请精简或拆成两张');
   return { body, sheet, width, height, warnings };
 }
 
-function applySketchPatch(existingRaw, patchSpec = {}) {
+function placeAddedShape(shape, shapes, group, { width = 640, height = 420 }) {
+  // 先接在右侧，接不下再沿已有框的下边找空位，给分组标题和边线留白。
+  const left = SAFE.left + (group ? 22 : 0);
+  const top = SAFE.top + (group ? 44 : 0);
+  const right = width - SAFE.right - (group ? 22 : 0);
+  const bottom = height - SAFE.bottom - (group ? 22 : 0);
+  if (shape.x >= left && shape.y >= top && shape.x + shape.w <= right && shape.y + shape.h <= bottom) return;
+  const nodes = shapes.filter(s => s.kind !== 'dashed').sort((a, b) => a.x - b.x);
+  const nextX = nodes.reduce((x, s) => Math.max(x, Math.ceil(s.x + s.w + 32)), left);
+  if (nextX + shape.w <= right && top + shape.h <= bottom) return { x: nextX, y: top };
+  const rows = new Set([top, ...nodes.map(s => Math.ceil(s.y + s.h + 16))]);
+  for (const y of [...rows].sort((a, b) => a - b)) {
+    if (y < top || y + shape.h > bottom) continue;
+    let x = left;
+    for (const s of nodes) {
+      if (boxesOverlap({ x, y, w: shape.w, h: shape.h }, s)) x = Math.ceil(s.x + s.w + 16);
+    }
+    if (x + shape.w <= right) return { x, y };
+  }
+  throw Error('当前草图纸放不下新增图形，请先放大纸面或另建一张');
+}
+
+function applySketchPatch(existingRaw, patchSpec = {}, placement = {}) {
   const warnings = [];
   const current = parseSketch(existingRaw);
   const src = patchSpec && typeof patchSpec === 'object' ? patchSpec : {};
@@ -719,28 +748,20 @@ function applySketchPatch(existingRaw, patchSpec = {}) {
     const usedIds = new Set(sheet.shapes.map(s => s.id));
     for (const rawAdd of src.addShapes) {
       const { shape, meta } = normalizeShape(rawAdd, usedIds, warnings);
-      if (!meta.hasX || !meta.hasY) {
-        const rightMost = sheet.shapes.filter(s => s.kind !== 'dashed').reduce((m, s) => Math.max(m, s.x + s.w), SAFE.left - 32);
-        const topMost = sheet.shapes.filter(s => s.kind !== 'dashed').reduce((m, s) => Math.min(m, s.y), SAFE.top);
-        shape.x = rightMost + 32;
-        shape.y = topMost;
-        if (shape.x + shape.w > SKETCH_MAX_W - SAFE.right) {
-          const bottomMost = sheet.shapes.reduce((m, s) => Math.max(m, s.y + s.h), SAFE.top - 24);
-          shape.x = SAFE.left;
-          shape.y = bottomMost + 24;
-        }
+      const grp = meta.group && sheet.shapes.find(s => s.id === meta.group && s.kind === 'dashed');
+      const point = placeAddedShape(shape, sheet.shapes, grp, placement);
+      if (point) {
+        if (meta.hasX && meta.hasY) warnings.push(`新增图形 ${shape.id} 超出纸面安全区，已另找空位`);
+        Object.assign(shape, point);
       }
       sheet.shapes.push(shape);
-      if (meta.group) {
-        const grp = sheet.shapes.find(s => s.id === meta.group && s.kind === 'dashed');
-        if (grp) {
-          const right = Math.max(grp.x + grp.w, shape.x + shape.w + 22);
-          const bottom = Math.max(grp.y + grp.h, shape.y + shape.h + 22);
-          grp.x = Math.min(grp.x, shape.x - 22);
-          grp.y = Math.min(grp.y, shape.y - 44);
-          grp.w = right - grp.x;
-          grp.h = bottom - grp.y;
-        }
+      if (grp) {
+        const right = Math.max(grp.x + grp.w, shape.x + shape.w + 22);
+        const bottom = Math.max(grp.y + grp.h, shape.y + shape.h + 22);
+        grp.x = Math.min(grp.x, shape.x - 22);
+        grp.y = Math.min(grp.y, shape.y - 44);
+        grp.w = right - grp.x;
+        grp.h = bottom - grp.y;
       }
     }
   }

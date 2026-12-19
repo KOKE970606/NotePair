@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { readModelCalls } from '../src/ledger.ts';
 
 const SERVICE = resolve(import.meta.dirname, '..');
 
@@ -63,6 +65,77 @@ async function call(base: string, cookie: string | null, method: string, path: s
 
 const noteId = (suffix: string) => `note-test-${suffix}`;
 const opId = (suffix: string) => `op-test-${suffix}`;
+
+test('草图预览只认当前账号。隔离主机使用模拟档，不修改原图、不新建手账', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-sketch-http-'));
+  const port = await freePort();
+  const base = 'http://127.0.0.1:' + port;
+  const child = spawn(process.execPath, ['src/server.ts'], {
+    cwd: SERVICE, stdio: 'ignore', windowsHide: true,
+    env: {
+      ...process.env, DOUBEAR_ROOT: root, DOUBEAR_MODEL_SETTINGS_ROOT: root, DOUBEAR_WEB_PORT: String(port),
+      DOUBEAR_HOST: '127.0.0.1', DOUBEAR_AUTO_BACKUP: '0', DOUBEAR_TICK_MS: '600000',
+    },
+  });
+  try {
+    await waitReady(base);
+    const alice = await register(base, 'alice');
+    const bob = await register(base, 'bob');
+    const { today, user } = (await call(base, alice, 'GET', '/api/notes/status')).data;
+    const sketch = {
+      title: '赏花', shapes: [{ id: 'a', text: '河边' }, { id: 'b', text: '公园' }],
+      edges: [{ fromId: 'a', toId: 'b', label: '走路' }],
+    };
+    const body = JSON.stringify({ kind: 'sketch', v: 1, ...sketch, strokes: [{ points: [[5, 6], [7, 8]] }] });
+    const created = await call(base, alice, 'POST', '/api/notes/create', {
+      opId: opId('make-sketch'), noteId: noteId('paper'), workDate: today, formatVersion: 1,
+      body, placement: { color: '#ffffff', width: 640, height: 420 },
+    });
+    assert.equal(created.data.note.body, body);
+    const day = () => call(base, alice, 'GET', '/api/notes/day?date=' + today);
+    const before = await day();
+    const path = '/api/notes/sketch-assist';
+    const input = { expectedOwnerId: user.id, mode: 'frame', prompt: '', sketch };
+    const preview = (cookie: string | null, patch: object = {}) => call(base, cookie, 'POST', path, { ...input, ...patch });
+    assert.equal((await preview(null)).status, 401);
+    assert.equal((await preview(bob)).status, 401);
+    assert.equal((await preview(alice, { expectedOwnerId: undefined })).status, 401);
+    assert.equal((await preview(alice)).status, 503);
+    assert.equal((await call(base, alice, 'GET', path)).status, 404);
+    const invalid = await fetch(base + path, { method: 'POST', headers: { Cookie: alice }, body: '{"secret":' });
+    assert.equal(invalid.status, 400);
+    assert.doesNotMatch(await invalid.text(), /secret/);
+    assert.equal((await preview(alice, { prompt: 'a'.repeat(1_000_000) })).status, 413);
+    assert.deepEqual(await readModelCalls(root), []);
+    const model = { call: 'sketch-assist', model: 'mock', prompt: '仅管理页可见的接笔提示词' };
+    assert.equal((await call(base, alice, 'POST', '/api/admin/model', model)).status, 401);
+    const setup = await fetch(base + '/api/admin/setup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: randomBytes(12).toString('hex') }),
+    });
+    assert.equal(setup.status, 200);
+    const admin = setup.headers.get('set-cookie')!.split(';')[0];
+    assert.equal((await call(base, admin, 'POST', '/api/admin/gateway', { provider: 'mock' })).status, 200);
+    assert.equal((await call(base, admin, 'POST', '/api/admin/model', model)).status, 200);
+    assert.equal((await preview(alice, { mode: 'journal' })).status, 400);
+    assert.equal((await preview(alice, { image: 'data:image/png;base64,AAAA' })).status, 400);
+    assert.deepEqual(await readModelCalls(root), []);
+    assert.deepEqual(await preview(alice), {
+      status: 200, data: { ok: true, frame: { title: '赏花', nodes: ['河边', '公园'], edges: [{ from: 0, to: 1, label: '走路' }] } },
+    });
+    assert.deepEqual(await day(), before);
+    assert.deepEqual((await readModelCalls(root)).map(c => [c.business, c.model, c.ok]), [
+      ['sketch-assist', 'mock', true],
+    ]);
+    const stats = await call(base, admin, 'GET', '/api/admin/stats');
+    assert.deepEqual(stats.data.items.map((s: any) => [s.business, s.count, s.ok]), [['sketch-assist', 1, 1]]);
+    assert.doesNotMatch(JSON.stringify(stats.data), /仅管理页可见|赏花/);
+  } finally {
+    child.kill();
+    await new Promise(r => child.once('exit', r));
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('便利贴接口：幂等创建/保存、版本冲突、删除不复活、用户隔离', async () => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-notes-http-'));

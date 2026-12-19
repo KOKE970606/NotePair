@@ -696,7 +696,6 @@ const ICONS = {
     <path d="M3 19.6q20 .7 41 .2l-.3 5q-20-.3-40.2 0Z" fill="#ffcb8f"/>
     <path d="m15 30 .7 4.1M24 30l.1 4.5M33 30l-.8 4.4" stroke-width="2.6"/>
   </g>`,
-  bear: '<circle cx="6.4" cy="6.6" r="3.1"/><circle cx="17.6" cy="6.6" r="3.1"/><circle cx="12" cy="13.2" r="8.1"/><ellipse class="muzzle" cx="12" cy="15.6" rx="3.3" ry="2.6"/><circle class="dot" cx="8.9" cy="12" r=".95"/><circle class="dot" cx="15.1" cy="12" r=".95"/><ellipse class="dot" cx="12" cy="14.7" rx="1.1" ry=".8"/>',
   more: '<circle class="dot" cx="5" cy="12.4" r="1.75"/><circle class="dot" cx="11.4" cy="11.6" r="1.6"/><circle class="dot" cx="17.8" cy="12.2" r="1.85"/>',
   fold: '<path d="M3.6 4 19.4 3.5 19.9 12.2 3.8 12.8Z"/><path class="shade" d="M3.8 12.8 19.9 12.2 19.2 19 4.5 19.5Z" stroke-dasharray="2 1.6"/><path class="red" d="M11.6 15.6V9.2M9 11.6l2.6-2.7 2.6 2.7"/>',
   unfold: '<path d="M4.5 5 18.8 4.4 19.4 18.6 4 19.2Z"/>',
@@ -717,9 +716,10 @@ const ICONS = {
   // 再理一次：一张纸，外面绕一道红色手写箭头。
   redo: '<path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z"/><path class="line" d="M6.8 8.4h4.8M7 11.2h3.8"/><path class="red" d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19"/><path class="red" d="M17.2 10.9 19.4 9.4 20.8 11.8"/>',
 };
-// 小熊头（收回、拉回来）用软陶熊头贴纸（和桌宠、图标同一只，用户 11-26）；别的小图标仍是手画墨线。
+// 窗口里用手绘熊头收回，抱铅笔的熊只用于接笔。
 const BEAR_HEAD = '../assets/looseleaf/doodle/stamp-bear.png';
 function icon(name) {
+  if (name === 'bear-pencil') return '<img class="ink ink-sticker" src="../assets/looseleaf/doodle/bear-pencil.png" alt="" draggable="false" aria-hidden="true">';
   if (name === 'bear') return `<img class="ink ink-sticker" src="${BEAR_HEAD}" alt="" draggable="false" aria-hidden="true">`;
   return `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 }
@@ -805,6 +805,9 @@ function menuEntries(item) {
     return entries;
   }
   if (isSketch(item)) {
+    if (state?.accountEditable) {
+      entries.push(['bear-pencil', '小熊接笔', () => sketchAssist.open(item.id)]);
+    }
     if (!floatId && !isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
     else if (!floatId && isHistory() && state?.accountEditable) entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
     return entries;
@@ -1320,6 +1323,8 @@ function beginGesture(event, id, kind, handle) {
     return;
   }
   if (pendingImages.has(id)) { announce('图片正在保存，请稍等'); return; }
+  // 拖出后主进程只接收浮窗的正文，交接前先发出画板上最后一笔。
+  if (isSketch(item) && !sketchEditors.get(id)?.flush()) return;
   event.preventDefault(); event.stopPropagation(); select(id);
   const rect = nodes.get(id).getBoundingClientRect();
   const centerX = rect.x + rect.width / 2;
@@ -1443,7 +1448,7 @@ document.addEventListener('pointerup', endGesture);
 document.addEventListener('pointercancel', endGesture);
 document.addEventListener('lostpointercapture', endGesture);
 
-/* ---- 空的一天（用户 11-26）：不再每天自动摆一张空的规划贴；今天完全空白时，页角坐着一只捧着空白小纸的熊（软陶立体贴纸），
+/* ---- 空的一天：今天完全空白时，页角坐着一只捧着空白小纸的手绘熊，
    旁边随机几个涂鸦（笑脸 / 太阳 / 花朵 / 小鸟），加一行很淡的铅笔字。放上任何东西（喝水一排喝过一杯也算）就收起。
    涂鸦是 GPT 画的手账涂鸦（《柒豆熊IP-设计记录》第 14 节），放在 assets/looseleaf/doodle/（窗口、知识库、来信、登录页都从这一处拿）；哪张还没有就不画那张。
    同一天里组合不变（按日期取随机数），换一天换一组。 */
@@ -1606,6 +1611,7 @@ function render(next) {
     }
   }
   syncBlankDay(next, visible);
+  sketchAssist.sync();
   // 桌面上的喝水一排：平时半透明，鼠标在纸上才清楚（和折起的便利贴一样）。
   if (floatId) {
     document.body.classList.toggle('drink-float', isDrink(visible[0]));

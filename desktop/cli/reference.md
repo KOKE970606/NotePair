@@ -51,7 +51,7 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 node $pen --check sketch create --title '片头构思' --file flow.json
 node $pen --check sketch list
 node $pen --check sketch read --id <编号>
-node $pen --check sketch patch --id <编号> --version <版本号> --json '{"addShapes":[{"kind":"rect","fill":"#dfead6","text":"结尾收束"}],"addEdges":[{"fromId":"b","toId":"s4"}]}'
+node $pen --check sketch patch --id <编号> --version <版本号> --json '{"addShapes":[{"id":"ending","kind":"rect","fill":"#dfead6","text":"结尾收束"}],"addEdges":[{"fromId":"b","toId":"ending"}]}'
 ```
 
 - `sketch list [--date YYYY-MM-DD] [--query 关键词]`：列出某天草图纸的标题、位置尺寸与元素计数，不吐笔迹点阵。
@@ -64,7 +64,8 @@ node $pen --check sketch patch --id <编号> --version <版本号> --json '{"add
   - 线条与画笔色 `stroke` / `color`：`#3d3228`（深棕墨）、`#6f5a43`（柔棕）、`#c2412d`（朱砂红）、`#2c4f9e`（晴蓝）、`#3b7a4b`（草绿）、`#df6b3c`（暖橘）、`#e9b935`（蜂蜜黄）。
   - 文字色 `textColor` / `labelColor`：`#2a2420`（深棕墨）、`#4a423b`（柔棕）、`#c2412d`（朱砂红）、`#2c4f9e`（晴蓝）、`#3b7a4b`（草绿）、`#df6b3c`（暖橘）、`#b88414`（暖金）。
   - 传入非官方颜色（含 `#f2a7b5`）或越界参数时，CLI 自动映射到最相近的官方色/安全范围内，并在回执 `warnings` 数组写明调整结果。
-- 笔迹点自动按 `2.5px` 稀疏化并保留 1 位小数；单张 JSON 上限 `190,000` 字。不提供 `sketch delete`。
+- 同一次补框和连线时，给新框指定唯一的 `id`，箭头直接引用该编号。补框缺少坐标或超出安全区时，先在当前纸面找空位。放不下就整次取消，可先放大纸面再重试。
+- 只对新传入的笔迹按 `2.5px` 抽点，坐标保留 1 位小数。JSON 更新省略 `strokes` 时保留原笔迹，传入空数组则清空。单张 JSON 上限 `190,000` 字。不提供 `sketch delete`。
 
 ## 画板胶带、天气心情图章与修改相纸
 

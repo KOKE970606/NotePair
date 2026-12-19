@@ -2,6 +2,14 @@
 // 与正式存储同一套纸色（见 note-kinds.cjs）；独立相纸条目需要一个基础色。
 const { COLORS, NOTE_ID, BODY_MAX, DRINK_COLORS, SKETCH_COLOR } = require('./note-kinds.cjs');
 
+function isSketchBody(body) {
+  try {
+    const data = JSON.parse(body);
+    return data?.kind === 'sketch' && data.v === 1 && typeof data.title === 'string' &&
+      Array.isArray(data.shapes) && Array.isArray(data.edges) && Array.isArray(data.strokes);
+  } catch { return false; }
+}
+
 /**
  * 把正式记录映射成窗口里的条目：
  * { id, kind, day, color, x, y, width, height, body, formatVersion, status }
@@ -140,18 +148,24 @@ function createStickyNotesAdapter({ notes }) {
     // 图片不走这里：放到画板上的图走 uploadImage。
     if (seed.kind === 'photo') throw new Error('图片走 uploadImage，不建便利贴');
     const toToday = seed.toToday === true;
+    const sketch = seed.color === SKETCH_COLOR;
     let body = '';
     let formatVersion;
-    if (toToday && typeof seed.body === 'string') {
+    if ((toToday || sketch) && typeof seed.body === 'string') {
       if (seed.body.length > BODY_MAX) {
         lastError = `正文超过 ${BODY_MAX} 字，请缩短后再保存`;
         publish();
         return null;
       }
+      if (sketch && seed.body && !isSketchBody(seed.body)) {
+        lastError = '草图纸内容格式不对';
+        publish();
+        return null;
+      }
       body = seed.body;
-      formatVersion = 2;
+      formatVersion = sketch ? 1 : 2;
     }
-    if (seed.color === SKETCH_COLOR && !body) {
+    if (sketch && !body) {
       body = JSON.stringify({ kind: 'sketch', v: 1, title: '草图纸', shapes: [], edges: [], strokes: [] });
       formatVersion = 1;
     }
@@ -299,6 +313,7 @@ function createStickyNotesAdapter({ notes }) {
     remove,
     holdDay: (key, active) => notes.holdDay?.(key, active),
     readReview: (date, run) => notes.readReview(date, run),
+    sketchAssist: input => notes.sketchAssist(input),
     letters: () => notes.letters?.() ?? null,
     dayMeta: (date, patch) => notes.dayMeta(date, patch),
     monthSummary: month => notes.monthSummary(month),

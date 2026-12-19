@@ -81,24 +81,52 @@ document.addEventListener('keydown', (e) => {
 /* ---------------- 设置 ---------------- */
 
 let personal = false;
+const SKETCH = 'sketch-assist';
 function showPersonalFields() {
   const compatible = $('provider').value === 'compatible';
-  for (const key of ['baseUrl', 'apiKey', 'personalModel']) $(key).parentElement.hidden = !compatible;
+  for (const key of ['baseUrl', 'apiKey', 'personalModel', 'sketchModel']) {
+    $(key).parentElement.hidden = !compatible;
+    $(key).disabled = !compatible;
+  }
+  $('personalSketchHint').textContent = compatible
+    ? '默认跟随上面的模型。也可以在同一接口下单独指定接笔模型，清空后恢复跟随。'
+    : $('provider').value === 'mock'
+      ? '模拟会用你写的短句排出框架，不联网。切换到兼容接口后才会用到提示词。'
+      : '可以先调整提示词。选择兼容接口后就能指定接笔模型。';
   $('testBtn').hidden = !compatible;
   $('modelsBtn').hidden = !compatible;
 }
 
-function fill(s) {
-  $('provider').value = s.gateway.provider || '';
-  $('baseUrl').value = s.gateway.baseUrl || '';
-  $('apiKey').value = '';
-  $('apiKey').placeholder = s.gateway.hasKey ? `已保存 ${s.gateway.keyMasked}，留空表示不改` : '还没填';
+function fill(s, savedCall) {
+  if (!savedCall || savedCall === 'gateway') {
+    $('provider').value = s.gateway.provider || '';
+    $('baseUrl').value = s.gateway.baseUrl || '';
+    $('apiKey').value = '';
+    $('apiKey').placeholder = s.gateway.hasKey ? `已保存 ${s.gateway.keyMasked}，留空表示不改` : '还没填';
+  }
   if (personal) {
-    $('personalModel').value = s.gateway.provider === 'compatible' ? s.modules[0].calls[0].model.model : '';
+    const calls = s.modules.flatMap(m => m.calls);
+    const sketch = calls.find(c => c.id === SKETCH);
+    $('personalModel').value = s.gateway.provider === 'compatible' ? calls.find(c => c.id === 'daily-summary').model.model : '';
+    $('personalSketch').hidden = !sketch;
+    if (sketch) {
+      $('sketchModel').value = sketch.followsPersonal ? '' : sketch.model.model;
+      $('personalPrompt').replaceChildren();
+      appendPrompt($('personalPrompt'), sketch);
+    }
+    $('modules').replaceChildren(...calls.filter(c => c.id !== SKETCH).map(c => {
+      const details = document.createElement('details');
+      details.className = 'read-prompt';
+      const title = document.createElement('summary');
+      title.textContent = c.name + '提示词';
+      details.append(title);
+      appendPrompt(details, c);
+      return details;
+    }));
     showPersonalFields();
     return;
   }
-  renderModules(s.modules);
+  renderModules(s.modules, savedCall);
   const calls = s.modules.flatMap((m) => m.calls.map((c) => ({ ...c, module: m.name })));
   const missing = calls.filter((c) => !c.configured);
   const badge = $('badge');
@@ -109,7 +137,7 @@ function fill(s) {
 
 /* ---------------- 业务模块：一个模块一张纸，每个调用一组设置 ----------------
    第一层只有模型；温度、最大输出、超时、提示词收在「更多设置」里。
-   提示词随主机版本发布，只看不改：要改就改代码、过测试和检核。 */
+   小熊接笔可自定提示词，其余提示词随主机版本发布。 */
 
 const TAPES = ['green', 'blue', ''];
 function field(label, input) {
@@ -122,9 +150,47 @@ function numberInput(value, min, max, step) {
   Object.assign(i, { type: 'number', min, max, step, value });
   return i;
 }
-function renderModules(modules) {
+function appendPrompt(container, c) {
+  const editable = c.id === SKETCH && typeof c.defaultPrompt === 'string';
+  const prompt = document.createElement('textarea');
+  Object.assign(prompt, { rows: 10, spellcheck: false, readOnly: !editable, value: c.prompt });
+  prompt.setAttribute('aria-label', (editable ? '小熊接笔' : c.name) + '提示词');
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  container.append(field('提示词', prompt), hint);
+  if (editable) {
+    prompt.maxLength = 12000;
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.className = 'tape-btn ghost';
+    reset.textContent = '恢复默认提示词';
+    const update = () => {
+      const custom = prompt.value.trim() && prompt.value.trim() !== c.defaultPrompt.trim();
+      hint.textContent = (custom ? '自定义提示词' : '默认提示词') + '。请保留 JSON 格式和字数限制。保存后下次接笔生效。';
+      reset.disabled = prompt.value === c.defaultPrompt;
+    };
+    prompt.addEventListener('input', update);
+    reset.onclick = () => {
+      prompt.value = c.defaultPrompt;
+      prompt.dispatchEvent(new Event('input', { bubbles: true }));
+      prompt.focus();
+    };
+    container.append(reset);
+    update();
+  } else {
+    hint.textContent = '提示词随主机版本发布，这里只看不改。';
+  }
+  return prompt;
+}
+function renderModules(modules, savedCall) {
   const box = $('modules');
   const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.dataset.call));
+  // 保存网关或另一组模型时，保留正在改写的提示词和参数。
+  const drafts = new Map();
+  if (savedCall) {
+    for (const form of box.querySelectorAll('form[data-dirty]')) drafts.set(form.querySelector('details').dataset.call, form);
+  }
+  drafts.delete(savedCall);
   box.replaceChildren(...modules.map((m, i) => {
     const sheet = document.createElement('div');
     sheet.className = 'sheet module';
@@ -134,7 +200,7 @@ function renderModules(modules) {
     const hint = document.createElement('p');
     hint.className = 'hint';
     hint.textContent = m.hint;
-    sheet.append(title, hint, ...m.calls.map((c) => callForm(c, open.has(c.id))));
+    sheet.append(title, hint, ...m.calls.map((c) => drafts.get(c.id) || callForm(c, open.has(c.id))));
     return sheet;
   }));
 }
@@ -155,23 +221,19 @@ function callForm(c, opened) {
   Object.assign(model, { value: c.model.model || '', placeholder: '手填，或从模型列表里选' });
   model.setAttribute('list', 'modelOptions');
   const temperature = numberInput(c.model.temperature, 0, 2, 0.1);
-  const maxTokens = numberInput(c.model.maxTokens, 1, 393216, 1);
+  const sketch = c.id === SKETCH;
+  const maxTokens = sketch ? numberInput(c.model.maxTokens, 2000, 3000, 1) : numberInput(c.model.maxTokens, 1, 393216, 1);
   const timeoutMs = numberInput(c.model.timeoutMs, 1000, 600000, 1000);
   const more = document.createElement('details');
   more.dataset.call = c.id;
   more.open = opened;
   const sum = document.createElement('summary');
-  sum.textContent = '更多设置';
+  sum.textContent = sketch ? '提示词与更多设置' : '更多设置';
   const grid = document.createElement('div');
   grid.className = 'grid3';
   grid.append(field('温度', temperature), field('最大输出', maxTokens), field('超时（毫秒）', timeoutMs));
-  const prompt = document.createElement('textarea');
-  Object.assign(prompt, { rows: 10, spellcheck: false, readOnly: true, value: c.prompt });
-  prompt.setAttribute('aria-label', `${c.name}提示词`);
-  const promptHint = document.createElement('p');
-  promptHint.className = 'hint';
-  promptHint.textContent = '提示词随主机版本发布，这里只看不改。';
-  more.append(sum, grid, field('提示词', prompt), promptHint);
+  more.append(sum, grid);
+  const prompt = appendPrompt(more, c);
   const save = document.createElement('button');
   save.type = 'submit';
   save.className = 'tape-btn';
@@ -182,10 +244,15 @@ function callForm(c, opened) {
   row.className = 'row';
   row.append(save, note);
   form.append(head, hint, field('模型', model), more, row);
+  form.addEventListener('input', () => {
+    form.dataset.dirty = 'true';
+    msg(note, '尚未保存');
+  });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const r = await api('/api/admin/model', {
       call: c.id,
+      ...(!prompt.readOnly ? { prompt: prompt.value } : {}),
       model: model.value,
       temperature: Number(temperature.value),
       maxTokens: Number(maxTokens.value),
@@ -193,7 +260,7 @@ function callForm(c, opened) {
     });
     if (r.status === 401) return show('login');
     if (!r.ok) return msg(note, r.data.error ?? '没保存上', 'bad');
-    fill(r.data);
+    fill(r.data, c.id);
     const fresh = $('modules').querySelector(`details[data-call="${c.id}"]`)?.closest('form')?.querySelector('.msg');
     if (fresh) msg(fresh, '保存了', 'good');
   });
@@ -516,8 +583,9 @@ async function boot() {
     document.querySelector('.masthead h1').textContent = '手账熊 · 我的设置';
     document.querySelector('#page-model h2').textContent = '我的 AI';
     document.querySelector('.toc [data-page="model"]').textContent = '我的 AI';
-    document.querySelector('#page-model .hint').textContent = '不配也能记。每日整理和知识库共用一个模型。使用云端接口时，待整理的内容会发给你选的服务商。修改模型可留空密钥，换地址请重填。';
+    document.querySelector('#page-model .hint').textContent = '不配也能记。每日整理和知识库共用一个模型，小熊接笔可以单独选。使用云端接口时，待整理的内容会发给你选的服务商。修改模型可留空密钥，换地址请重填。';
     $('provider').options[0].textContent = '暂不使用（保存后移除当前密钥）';
+    $('provider').querySelector('[value="mock"]').textContent = '模拟（离线试用，保存后移除当前密钥）';
     $('provider').addEventListener('change', showPersonalFields);
     $('gatewayForm').querySelector('button[type="submit"]').textContent = '保存设置';
     show('panel');
@@ -566,14 +634,17 @@ $('logout').addEventListener('click', async () => {
 
 $('gatewayForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const prompt = $('personalPrompt').querySelector('textarea');
   const r = await api(personal ? '/api/admin/personal-model' : '/api/admin/gateway', {
     ...(personal ? { model: $('personalModel').value } : {}),
+    ...(personal && !$('sketchModel').disabled ? { sketchModel: $('sketchModel').value } : {}),
+    ...(personal && prompt && !prompt.readOnly ? { sketchPrompt: prompt.value } : {}),
     provider: $('provider').value,
     baseUrl: $('baseUrl').value,
     apiKey: $('apiKey').value,
   });
   if (!r.ok) return msg($('gatewayMsg'), r.data.error ?? '没保存上', 'bad');
-  fill(r.data);
+  fill(r.data, 'gateway');
   msg($('gatewayMsg'), personal ? '设置已保存，可以回手账了。' : '网关保存了', 'good');
 });
 

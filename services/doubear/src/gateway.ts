@@ -11,11 +11,13 @@ async function request(
   url: string,
   init: RequestInit,
   timeoutMs: number,
-): Promise<Response> {
+): Promise<{ res: Response; text: string }> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, signal: ctrl.signal });
+    const res = await fetchImpl(url, { ...init, signal: ctrl.signal });
+    // 读完正文才算结束，避免只拿到响应头就一直占着预览名额。
+    return { res, text: await res.text() };
   } catch (e) {
     if ((e as { name?: string })?.name === 'AbortError') throw new Error(`请求超时（${timeoutMs} ms）`);
     throw e;
@@ -33,13 +35,12 @@ export async function listModels(g: Gateway, fetchImpl: FetchLike, timeoutMs = 1
   if (g.provider === 'mock') return ['mock'];
   if (g.provider !== 'compatible') throw new Error('先选接口类型');
   if (!g.baseUrl.trim()) throw new Error('地址还没填');
-  const res = await request(
+  const { res, text } = await request(
     fetchImpl,
     endpoint(g.baseUrl, '/models'),
     { method: 'GET', headers: { Authorization: `Bearer ${g.apiKey}` } },
     timeoutMs,
   );
-  const text = await res.text();
   if (!res.ok) throw new Error(`获取模型列表失败：HTTP ${res.status}${text ? ` ${snippet(text)}` : ''}`);
   let json: any;
   try {
@@ -60,6 +61,7 @@ export async function chatComplete(args: {
   gateway: Gateway;
   model: string;
   prompt: string;
+  system?: string;
   temperature: number;
   maxTokens: number;
   timeoutMs: number;
@@ -70,7 +72,7 @@ export async function chatComplete(args: {
   if (g.provider === 'mock') throw new Error('模拟接口不走网络');
   if (g.provider !== 'compatible') throw new Error('还没选接口类型');
   if (!g.baseUrl.trim()) throw new Error('地址还没填');
-  const res = await request(
+  const { res, text } = await request(
     args.fetchImpl,
     endpoint(g.baseUrl, '/chat/completions'),
     {
@@ -78,7 +80,10 @@ export async function chatComplete(args: {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${g.apiKey}` },
       body: JSON.stringify({
         model: args.model,
-        messages: [{ role: 'user', content: args.prompt }],
+        messages: [
+          ...(args.system ? [{ role: 'system', content: args.system }] : []),
+          { role: 'user', content: args.prompt },
+        ],
         temperature: args.temperature,
         max_tokens: args.maxTokens,
         stream: false,
@@ -87,7 +92,6 @@ export async function chatComplete(args: {
     },
     args.timeoutMs,
   );
-  const text = await res.text();
   if (!res.ok) throw new Error(`接口返回 HTTP ${res.status}${text ? `：${snippet(text)}` : ''}`);
   let json: any;
   try {

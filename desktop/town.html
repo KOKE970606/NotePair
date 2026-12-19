@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="../assets/looseleaf/letter.css">
   <link rel="stylesheet" href="note-editor/blocks.css">
   <link rel="stylesheet" href="town-sketch.css">
+  <link rel="stylesheet" href="town-sketch-assist.css">
 </head>
 <body data-looseleaf="board">
   <header class="bar" id="bar">
@@ -172,6 +173,17 @@
     <label>胶带条数<select name="tapeCount"><option value="1">单条</option><option value="2">双条</option></select></label>
     <label>角度<input name="rot" type="range" min="-180" max="180" step="1"></label>
   </dialog>
+  <dialog id="sketchAssist" aria-labelledby="assistTitle">
+    <form method="dialog"><button aria-label="关闭草图整理">×</button></form>
+    <header><img src="../assets/looseleaf/doodle/bear-pencil.png" alt=""><h2 id="assistTitle">小熊接笔</h2></header>
+    <textarea id="assistPrompt" aria-label="给小熊的画图要求" rows="3" maxlength="800" placeholder="比如，把去海边的半天画成一条路线，留出两个可选的去处。"></textarea>
+    <div id="assistGraph" hidden></div>
+    <p id="assistStatus" role="status" aria-live="polite"></p>
+    <footer>
+      <button id="assistBack" type="button" hidden>改改要求</button>
+      <button id="assistGo" type="button">请小熊画一版</button>
+    </footer>
+  </dialog>
   <dialog id="dailyReview" aria-labelledby="dailyReviewTitle">
     <form method="dialog"><button aria-label="关闭每日整理">×</button></form>
     <h2 id="dailyReviewTitle">每日整理</h2>
@@ -188,6 +200,7 @@
   <script src="vendor/rough.js"></script>
   <script src="vendor/perfect-freehand.js"></script>
   <script src="town-sketch.js"></script>
+  <script src="town-sketch-assist.js"></script>
   <script src="town-boot.js"></script>
   <script src="letter-stack.js"></script>
 </body>

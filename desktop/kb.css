@@ -55,7 +55,7 @@ body { padding: 10px; box-sizing: border-box; color: var(--ll-ink); }
 .ink .shade { fill: #f6e7cf; }
 .ink-button:hover .ink { transform: translateY(-1px) rotate(-8deg) scale(1.12); }
 .ink-button:active .ink { transform: scale(.92); }
-/* 收回小熊头：和桌面贴、小镇同一枚软陶熊贴纸（用户 11-26）。 */
+/* 收回小熊头：和桌面贴、小镇同一枚手绘熊头。 */
 .kb-close { flex: none; width: 36px; height: 36px; }
 .kb-close img {
   width: 34px; height: 34px; object-fit: contain; pointer-events: none;
@@ -218,7 +218,7 @@ body:has(.kb-tagrow.is-dragging) * { cursor: var(--cur-pinch-closed, grabbing) !
 .kb-items.is-quiet .ink-button { width: 24px; height: 24px; }
 .kb-items.is-quiet .ink { width: 16px; height: 16px; }
 .kb-empty { margin: 40px 10px; font-size: 15px; line-height: 1.9; color: var(--ll-pencil-text); }
-/* 空着的时候上面坐着一只捧着空白小纸的熊（软陶立体贴纸，用户 11-26）。 */
+/* 空着的时候上面坐着一只捧着空白小纸的熊（手绘）。 */
 .kb-empty::before { content: ""; display: block; width: 110px; height: 124px; margin-bottom: 8px;
   background: url("../assets/looseleaf/doodle/bear-sitting.png") left bottom / contain no-repeat; }
 

@@ -14,7 +14,7 @@ import { KnowledgeBase } from '../src/kb.ts';
 import { appendModelCall } from '../src/ledger.ts';
 import { NoteReview } from '../src/note-review.ts';
 import { NoteStore } from '../src/notes.ts';
-import { saveGateway } from '../src/settings.ts';
+import { loadSettings, saveGateway } from '../src/settings.ts';
 import { DouBearStore } from '../src/store.ts';
 
 const PW = `pw-${randomBytes(6).toString('hex')}`;
@@ -82,6 +82,56 @@ async function setup() {
   });
   return { root, store, admin };
 }
+
+test('单机保存共用模型、接笔模型和提示词，省略保留、留白恢复，验证失败不写入', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-personal-sketch-'));
+  const server = await adminServer(createAdmin({ root, solo: true }));
+  const common = { provider: 'compatible', baseUrl: 'https://test.invalid/v1', model: '共用' };
+  const configure = (extra: object) => server.call('/api/admin/personal-model', { ...common, ...extra });
+  const calls = (data: any) => data.modules.flatMap((m: any) => m.calls);
+  const sketch = (data: any) => calls(data).find((c: any) => c.id === 'sketch-assist');
+  try {
+    let r = await configure({ apiKey: SECRET });
+    assert.equal(r.status, 200);
+    assert.ok(!JSON.stringify(r.data).includes(SECRET));
+    assert.ok(calls(r.data).every((c: any) => c.model.model === '共用' && c.configured));
+    assert.equal(sketch(r.data).followsPersonal, true);
+    const shipped = sketch(r.data).defaultPrompt;
+    const custom = '第一行\n第二行';
+    // 独立指定时恰好同名，换共用模型也不能跟着换。
+    r = await configure({ sketchModel: '共用', sketchPrompt: ' 第一行\r\n第二行 ' });
+    assert.equal(sketch(r.data).followsPersonal, false);
+    r = await configure({ model: '共用二' });
+    assert.equal(sketch(r.data).model.model, '共用');
+    assert.equal(sketch(r.data).prompt, custom);
+    assert.ok(calls(r.data).filter((c: any) => c.id !== 'sketch-assist').every((c: any) => c.model.model === '共用二'));
+    const saved = loadSettings(root);
+    for (const patch of [
+      { sketchPrompt: '字'.repeat(12001) }, { sketchModel: {} },
+      { baseUrl: 'https://other.invalid/v1', sketchModel: '另一台', sketchPrompt: '不保存' },
+    ]) {
+      assert.equal((await configure(patch)).status, 400);
+      assert.deepEqual(loadSettings(root), saved);
+    }
+    for (const provider of ['mock', '']) {
+      r = await server.call('/api/admin/personal-model', { provider });
+      assert.equal(sketch(r.data).model.model, '共用');
+      assert.equal(sketch(r.data).prompt, custom);
+      assert.equal(sketch(r.data).configured, provider === 'mock');
+      assert.equal(r.data.gateway.hasKey, false);
+    }
+    r = await configure({ apiKey: SECRET, model: '共用三', sketchModel: ' ', sketchPrompt: '' });
+    assert.equal(sketch(r.data).followsPersonal, true);
+    assert.equal(sketch(r.data).model.model, '共用三');
+    assert.equal(sketch(r.data).prompt, shipped);
+    r = await configure({ model: '共用四' });
+    assert.equal(sketch(r.data).model.model, '共用四');
+    assert.ok(!JSON.stringify(r.data).includes(SECRET));
+  } finally {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('admin 主机/后台/备份/错误：没登录一律 401', async () => {
   const { root, store, admin } = await setup();
@@ -322,9 +372,11 @@ test('检核按钮受 5 次上限；后台能看到次数、下次时间和已�
     assert.equal(stopped.data.kb.users[0].attempts, 5);
     assert.equal(stopped.data.kb.users[0].nextAt, null);
 
+    const sketch = await on.call('/api/admin/model', { call: 'sketch-assist', prompt: '分两步' });
+    assert.equal(sketch.status, 200);
     await on.call('/api/admin/background/simulate', {});
-    assert.equal(reviewCalls, 5, '第 6 次每日整理不调');
-    assert.equal(kbCalls, 5, '第 6 次知识库不调');
+    assert.equal(reviewCalls, 5, '调整接笔提示词不重启每日整理');
+    assert.equal(kbCalls, 5, '调整接笔提示词不重启知识库');
 
     const saved = await on.call('/api/admin/model', { call: 'daily-summary', model: '没有这个模型' });
     assert.equal(saved.status, 200, JSON.stringify(saved.data));
