@@ -176,12 +176,13 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     });
   }
 
+  const kbAllowed = () => !solo || hasModel();
   function snapshot(win) {
     const formal = store.snapshot();
     if (win && win !== board && store.floating) {
       const id = [...floats].find(([, candidate]) => candidate === win)?.[0];
       const item = id && store.floating(id);
-      return { ...formal, items: item ? [item] : [], viewDate: formal.today, detached: [...floats.keys()], editable: formal.accountEditable, error: formal.error || handoffError };
+      return { ...formal, items: item ? [item] : [], viewDate: formal.today, detached: [...floats.keys()], editable: formal.accountEditable, solo, aiReady: solo && hasModel(), error: formal.error || handoffError };
     }
     return { ...formal, solo, aiReady: solo && hasModel(), error: formal.error || handoffError, detached: [...floats.keys()] };
   }
@@ -189,8 +190,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     for (const win of [board, ...floats.values()]) {
       if (win && !win.isDestroyed()) win.webContents.send('town:state', snapshot(win));
     }
-    // 退出登录了：知识库窗口跟着收起，不留别人的东西。
-    if (kbWin && !kbWin.isDestroyed() && !snapshot().accountEditable) kbWin.close();
+    // 退出登录或单机版清空 AI 后：知识库窗口跟着收起，不留无效入口。
+    if (kbWin && !kbWin.isDestroyed() && (!snapshot().accountEditable || !kbAllowed())) kbWin.close();
   }
   function itemOf(id) {
     return snapshot().items.find(row => row.id === id) || store.floating?.(id) || null;
@@ -606,6 +607,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   }
   /** 打开知识库窗口：已经开着就拿到前面来；新开的落在知识库图标松手的地方附近，整个留在屏幕里。 */
   function openKb(at) {
+    if (!kbAllowed()) return;
     if (kbWin && !kbWin.isDestroyed()) { kbWin.show(); kbWin.focus(); return; }
     const point = at ?? screen.getCursorScreenPoint();
     const area = screen.getDisplayNearestPoint(point).workArea;

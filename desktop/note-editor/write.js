@@ -857,7 +857,8 @@ export function createWrite(app, signal) {
       const act = btn.dataset.act;
       // 行首没有选中的字，马克笔留在右键里；胶带色只给胶带行；过去的日子只给打星。
       btn.hidden = (!allowBlocks() && (act === 'table' || act === 'flow')) || (act === 'tapecolor' && p.dataset.tape !== '1') || (mode === 'slash' && (act === 'hl' || act === 'unhl'))
-        || (act === 'pri' && !canUrge) || (mode === 'star' && act !== 'star');
+        || (act === 'pri' && !canUrge) || (mode === 'star' && act !== 'star')
+        || (act === 'star' && app.state.allowStar && !app.state.allowStar());
     }
     if (mode === 'slash') filterSlash('');
     else menu.querySelectorAll('.is-active').forEach((b) => b.classList.remove('is-active'));

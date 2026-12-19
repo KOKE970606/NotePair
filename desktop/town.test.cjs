@@ -1330,3 +1330,47 @@ test('草图纸有独立默认尺寸、宽高上限和 232×164 折起缩略卡'
   h.ipc.emit('town:fold', h.event(floatWin), { id: sketch.id, folded: true, width: 232, height: 164 });
   assert.deepEqual({ w: floatWin.bounds.width, h: floatWin.bounds.height }, { w: 232 + 24, h: 164 + 24 });
 });
+
+test('单机版未配 AI 时拦截知识库并同步浮窗状态；清空 AI 自动关闭知识库；当天不展示总结卡且隐藏打星入口', async (t) => {
+  let ready = false;
+  const h = setup(t, { extra: { solo: true, hasModel: () => ready } });
+  h.controller.show(true);
+  const board = h.windows[0];
+  const note = await h.add({ x: 80, y: 60, color: COLORS[0] });
+  const floatWin = await pullNote(h);
+
+  const boardStateOff = await h.get(board);
+  const floatStateOff = await h.get(floatWin);
+  assert.equal(boardStateOff.solo, true);
+  assert.equal(boardStateOff.aiReady, false);
+  assert.equal(floatStateOff.solo, true);
+  assert.equal(floatStateOff.aiReady, false);
+
+  h.controller.openKb();
+  h.ipc.emit('town:open-kb', h.event(board), { x: 40, y: 40 });
+  assert.equal(h.windows.length, 2, '单机未配 AI 时不开知识库窗口');
+
+  ready = true;
+  h.controller.refreshBoard();
+  assert.equal((await h.get(board)).aiReady, true);
+  assert.equal((await h.get(floatWin)).aiReady, true);
+  h.controller.openKb();
+  assert.equal(h.windows.length, 3, '单机配好 AI 后可以打开知识库');
+  const kbWin = h.windows[2];
+
+  ready = false;
+  h.controller.refreshBoard();
+  assert.ok(kbWin.isDestroyed(), '单机清空 AI 后自动关闭已打开的知识库窗口');
+
+  const kitJs = fs.readFileSync(path.join(__dirname, 'town-kit.js'), 'utf8');
+  const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const editorJs = fs.readFileSync(path.join(__dirname, 'note-editor.js'), 'utf8');
+  const writeJs = fs.readFileSync(path.join(__dirname, 'note-editor', 'write.js'), 'utf8');
+  assert.match(kitJs, /kitBox\.hidden\s*=\s*!isHistory\(\)\s*\|\|/, '今天和单机未配 AI 都隐藏整理盒子');
+  assert.match(townJs, /if \(!date \|\| !isHistory\(\) \|\| !kbVisible\(\)\) return;/, '当天或单机未配 AI 禁止打开总结卡');
+  assert.match(townJs, /shelfKb\.hidden\s*=\s*!next\.accountEditable\s*\|\|\s*!kbVisible\(next\)/, '单机未配 AI 隐藏知识库图标');
+  assert.match(townJs, /function starEntry\(item, entries\)\s*\{\s*if \(!kbVisible\(\)\) return;/, '单机未配 AI 隐藏「⋯」里的搬进知识库');
+  assert.match(townJs, /allowStar:\s*\(\)\s*=>\s*kbVisible\(\)/, '便签编辑器同步控制打星菜单');
+  assert.match(editorJs, /allowStar:\s*\(\)\s*=>\s*\(allowStar \? !!allowStar\(\) : true\)/, '编辑器暴露 allowStar');
+  assert.match(writeJs, /act === 'star' && app\.state\.allowStar && !app\.state\.allowStar\(\)/, '右键和斜杠菜单同步隐藏打星');
+});

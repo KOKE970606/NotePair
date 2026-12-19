@@ -12,7 +12,7 @@ import { parseBody, serializeBody } from './note-body.js';
  * @param {() => boolean} [opts.canStar] 字不能改的时候（过去的日子）还能不能打星
  * @param {(body: string) => void} [opts.saveStars] 只改了星的正文（过去的日子用这一条路记）
  */
-export function createNoteEditor({ draft, menu, initialBody, initialVersion, editable, save, onStatus, relayoutGaps, canStar, saveStars }) {
+export function createNoteEditor({ draft, menu, initialBody, initialVersion, editable, save, onStatus, relayoutGaps, canStar, allowStar, saveStars }) {
   let images = [];
   let applying = false;
   let wasEditable = editable();
@@ -34,6 +34,7 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
       boundary: () => { commit(); lastEditAt = -Infinity; },
       // 过去的日子：字不能改，只能打星 / 取消星。
       starOnly: () => !editable() && !!canStar?.(),
+      allowStar: () => (allowStar ? !!allowStar() : true),
       starsChanged: () => commitStars(),
     },
     photos: { relayoutGaps },

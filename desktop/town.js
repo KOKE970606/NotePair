@@ -379,7 +379,7 @@ const REVIEW_ASK = { pending: ['帮我理一理', true], failed: ['再试一次'
  */
 async function openDailyReview(run = false) {
   const date = state?.viewDate;
-  if (!date) return;
+  if (!date || !isHistory() || !kbVisible()) return;
   const request = ++reviewRequest;
   const past = isHistory() ? 1 : 0;
   const words = key => REVIEW_WORDS[key][past];
@@ -685,6 +685,7 @@ function announce(message) {
   saveMessageTimer = setTimeout(() => { if (!state?.error) status.textContent = ''; }, 3200);
 }
 function isHistory() { return state && state.viewDate !== state.today && !floatId; }
+const kbVisible = (next = state) => !(next?.solo && !next?.aiReady);
 function select(id) {
   selected = id;
   for (const [key, node] of nodes) node.classList.toggle('is-selected', key === id);
@@ -831,6 +832,7 @@ function starNoteOf(item) {
 }
 /** 「⋯」里的「打星 / 取消星」：整张的星。今天、桌面贴、过去的日子（补星）都有。 */
 function starEntry(item, entries) {
+  if (!kbVisible()) return;
   const instance = formalEditors.get(item.id)?.instance;
   if (!instance) return;
   const on = instance.starNote;
@@ -1004,7 +1006,8 @@ async function mountFormalEditor(node, item, editor) {
     editable: () => editor.contentEditable === 'true',
     save: (body) => api.patch({ id: item.id, body }),
     // 过去的日子（月历本翻到的旧日子）：字不能改，只能补星；只记星，走另一条路。
-    canStar: () => !floatId && isHistory() && !!state?.accountEditable && !isDrink(item) && !isTape(item),
+    canStar: () => !floatId && isHistory() && !!state?.accountEditable && kbVisible() && !isDrink(item) && !isTape(item),
+    allowStar: () => kbVisible(),
     saveStars: (body) => api.stars({ id: item.id, body }),
     onStatus: (text) => announce(text),
     // 贴里不放图，文字不用给图让位。
@@ -1612,10 +1615,10 @@ function render(next) {
   }
   paintSent(next.kbSent);
   if (typeof townStickers !== 'undefined') townStickers.sync(next);
-  for (const id of ['shelfKb', 'shelfPhotos']) {
-    const icon = document.getElementById(id);
-    if (icon) icon.hidden = !next.accountEditable;
-  }
+  const shelfKb = document.getElementById('shelfKb');
+  if (shelfKb) shelfKb.hidden = !next.accountEditable || !kbVisible(next);
+  const shelfPhotos = document.getElementById('shelfPhotos');
+  if (shelfPhotos) shelfPhotos.hidden = !next.accountEditable;
   document.body.classList.toggle('is-history', isHistory());
   const visible = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
   const live = new Set(visible.map(item => item.id));
@@ -1704,8 +1707,8 @@ function render(next) {
     if (typeof syncLetters === 'function') syncLetters(next);
     review.textContent = isHistory() ? '每日整理' : '整理到现在';
     syncBackToToday(next);
-    if (state.viewDate !== document.getElementById('dailyReview').dataset.date) {
-      const dialog = document.getElementById('dailyReview');
+    const dialog = document.getElementById('dailyReview');
+    if (state.viewDate !== dialog.dataset.date || !isHistory() || !kbVisible(next)) {
       if (dialog.open) dialog.close();
       dialog.dataset.date = state.viewDate;
     }

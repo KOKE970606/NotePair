@@ -16,6 +16,8 @@ function syncKit(next) {
   const kitSketch = document.getElementById('kitSketch');
   if (kitSketch) kitSketch.hidden = !writable;
   document.getElementById('kitTape').hidden = !writable;
+  const kitBox = document.getElementById('kitBox');
+  if (kitBox) kitBox.hidden = !isHistory() || (typeof kbVisible === 'function' ? !kbVisible(next) : (!!next.solo && !next.aiReady));
   document.getElementById('kitPad').style.setProperty('--kit-paper', kitPaper);
   document.getElementById('kitTape').style.setProperty('--kit-tape', paperTint(kitTape));
 }
