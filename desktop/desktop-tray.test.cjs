@@ -148,6 +148,121 @@ function loadStage(ctx) {
   }
 }
 
+test('熊 CLI 经独立管道盘点、预览、确认，首次建盒到最后解散只改变归属', async t => {
+  const h = harness();
+  await h.tray.start();
+  const { openPen } = require('./pen.cjs');
+  const pipe = await openPen(h.dir, {
+    desktopTray: h.tray, available: () => true,
+    notes: { snapshot: () => ({ user: { id: '小熊' }, today: '2026-12-20' }), penDay: async () => ({}) },
+  });
+  t.after(async () => { pipe.close(); await h.tray.stop(); });
+  const run = require('node:util').promisify(require('node:child_process').execFile);
+  const cli = async (...args) => {
+    const { stdout } = await run(process.execPath,
+      [path.join(__dirname, 'cli', 'doubear.cjs'), '--profile', h.dir, 'tray', ...args], { windowsHide: true });
+    return JSON.parse(stdout);
+  };
+  const first = await cli('list');
+  assert.equal(first.loose.length, 2);
+  assert.equal(first.loose[0].type, 'shortcut');
+  assert.equal(first.boxes.length, 0);
+  assert.doesNotMatch(JSON.stringify(first), /Desktop|parsePath|iconPath|fingerprint/);
+  const preview = await cli('plan', '--version', first.version, '--json', JSON.stringify({
+    create: [{ ref: '@memo', title: '写作', icon: 'work', color: 'sky' }],
+    move: [{ keys: ['k1'], to: '@memo' }],
+  }));
+  assert.equal(preview.preview, true);
+  assert.deepEqual(h.store.listBoxes(), []);
+  assert.deepEqual(h.calls, ['list', 'list']);
+  assert.equal(h.windows.created.length, 0);
+  const result = await cli('apply', '--id', preview.id);
+  assert.equal(result.refreshed, true);
+  assert.deepEqual(result.changes, preview.changes);
+  assert.equal(h.windows.created.length, 1);
+  assert.equal(h.calls.includes('hide'), true);
+  const after = await cli('list');
+  assert.equal(after.boxes[0].items[0].key, 'k1');
+  assert.equal(after.loose.length, 1);
+  assert.equal(after.boxes[0].id, preview.created[0].id);
+  await assert.rejects(cli('apply', '--id', preview.id), /已执行/);
+  const last = await cli('plan', '--version', after.version, '--json', JSON.stringify({ dissolve: [after.boxes[0].id] }));
+  assert.equal(last.changes[0].to, null);
+  assert.equal((await cli('apply', '--id', last.id)).boxCount, 0);
+  assert.ok(h.calls.includes('show'));
+  assert.equal((await cli('list')).loose.length, 2);
+  assert.equal(h.calls.some(v => /recycle|launch|shortcut/.test(v)), false);
+});
+
+test('熊 CLI 一次跨盒、移出、新建、解散，刷新同一舞台，重开归属唯一', async t => {
+  const h = harness([{ box: { title: '原盒', x: 10, y: 44 }, items: [dragItem('k1', '记事本'), dragItem('k2', '回收站')] },
+    { box: { title: '办公', x: 410, y: 50 } }]);
+  await h.tray.start();
+  t.after(() => h.tray.stop());
+  const call = (command, args = {}) => h.tray.organize({ command: 'tray ' + command, ...args }, '小熊', () => {});
+  h.items.push(desktopItem('k3', '记事本', 20, 50));
+  const before = await call('list');
+  const p = await call('plan', { version: before.version, data: JSON.stringify({
+    create: [{ ref: '@a', title: '开发' }], dissolve: [h.ids[0]],
+    move: [{ keys: ['k1'], to: h.ids[1] }, { keys: ['k2'], to: null }, { keys: ['k3'], to: '@a' }],
+  }) });
+  assert.equal(p.changes.length, 3);
+  assert.equal((await call('apply', { id: p.id })).refreshed, true);
+  assert.equal(h.windows.created.length, 1);
+  const saved = createTrayStore({ userDataDir: h.dir, fingerprint: 'desktop-tray-test' }).listBoxes();
+  assert.deepEqual(saved.map(b => [b.title, ...b.items.map(e => e.key)]), [['办公', 'k1'], ['开发', 'k3']]);
+  assert.equal(saved[0].x, 410);
+  assert.deepEqual((await call('list')).loose.map(i => i.key), ['k2']);
+  const stage = h.windows.created[0].sent.filter(s => s.channel === 'tray:state').at(-1);
+  assert.deepEqual(stage.payload.loose.map(i => i.key), ['k2']);
+});
+
+test('熊 CLI 拒绝路径、删除、重复、旧计划、跨账号及清单变化，失败时不落一半', async t => {
+  const h = harness([{ box: { title: '甲' } }]);
+  t.after(() => h.tray.stop());
+  const before = fs.readFileSync(h.store.file);
+  const call = (op, args = {}, who = 1) => h.tray.organize({ command: 'tray ' + op, ...args }, who, () => {});
+  const { version } = await call('list');
+  const good = { keys: ['k1'], to: h.ids[0] };
+  const plan = data => call('plan', { version, data: JSON.stringify(data) });
+  for (const bad of [
+    { delete: ['k2'] }, { move: [good, good] }, { move: [good, { ...good, keys: ['missing'] }] },
+    { move: [{ ...good, parsePath: 'D:/other' }] }, { move: [good], dissolve: h.ids },
+    { create: [{ ref: '@x', title: '甲' }] }, { move: [{ keys: ['k2'] }] },
+  ]) await assert.rejects(plan(bad));
+  const p = await plan({ move: [good] });
+  await assert.rejects(call('apply', { id: p.id }, 2), /方案/);
+  h.items.push(desktopItem('k3', '新下载', 41, 57));
+  await assert.rejects(call('apply', { id: p.id }), /变化/);
+  await assert.rejects(plan({ move: [good] }), /变化/);
+  assert.deepEqual(fs.readFileSync(h.store.file), before);
+  assert.equal(h.windows.created.length, 0);
+});
+
+test('盘点只给文件类型，保留离线项，新建避开散落图标，用户改动使旧方案过期', async t => {
+  const h = harness([{ box: { x: 500, y: 40 }, items: [dragItem('old', '早前下载')] }]);
+  t.after(() => h.tray.stop());
+  const call = (command, data) => h.tray.organize({ command: 'tray ' + command, ...data }, '小熊', () => {});
+  h.items.push({ ...desktopItem('dir', '资料', 50, 170), parsePath: h.dir });
+  h.items.push({ ...desktopItem('file', '说明', 50, 270), parsePath: h.store.file });
+  const { version, loose, boxes } = await call('list');
+  if (process.platform === 'win32') {
+    assert.equal(loose[2].type, 'folder');
+    assert.equal(loose[3].type, 'file');
+    assert.equal(loose[3].ext, '.json');
+  }
+  assert.equal(boxes[0].items[0].missing, true);
+  const data = JSON.stringify({ create: [{ ref: '@new', title: '归档' }] });
+  const plan = await call('plan', { version, data });
+  h.store.updateBox(h.ids[0], { title: '刚改过' });
+  await assert.rejects(call('apply', { id: plan.id }), /变化/);
+  const second = await call('plan', { version: (await call('list')).version, data });
+  await call('apply', { id: second.id });
+  const created = h.store.listBoxes()[1];
+  assert.ok(created.x >= 128 || created.y >= 362);
+  assert.equal(h.store.listBoxes()[0].title, '刚改过');
+});
+
 test('没有盒子时不藏桌面，也不开舞台窗口', async () => {
   const h = harness();
   const started = await h.tray.start();

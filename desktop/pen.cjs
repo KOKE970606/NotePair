@@ -12,6 +12,9 @@ const intFields = [...layout, 'rot', 'tapeCount', 'sections'];
 const boolFields = ['autoCarry', 'skipReview'];
 const commands = new Map([
   ['status', []],
+  ['tray list', []],
+  ['tray plan', ['version', 'data']],
+  ['tray apply', ['id']],
   ['note list', ['date', 'query']],
   ['note read', ['date', 'id']],
   ['note create', ['text', 'color', 'near', ...layout, ...boolFields]],
@@ -174,7 +177,7 @@ function parseJsonObject(raw, fallbackEmpty = false) {
   return parsed;
 }
 
-function createPen({ notes, town, nativeImage, available, now = () => new Date() }) {
+function createPen({ notes, town, desktopTray, nativeImage, available, now = () => new Date() }) {
   return async input => {
     validate(input);
     const { unpack, writePaper, setPaperStar, setPaperFlags, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
@@ -188,6 +191,10 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
     check();
     const page = await notes.penDay(input.date);
     check();
+    if (command.startsWith('tray ')) {
+      if (!desktopTray?.organize) throw Error('这个版本没有启用桌面收纳盒');
+      return desktopTray.organize(input, account.user.id, check);
+    }
     const { date } = page;
     const room = Math.max(220, Math.min(20000, town.paperWidth()));
     if (command === 'status') {

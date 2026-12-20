@@ -7,6 +7,7 @@ const physics = require('./tray-box-physics.cjs');
 const { readFeel } = require('./fx-layer.cjs');
 const { sweepLegacyIconCache } = require('./tray-helper.cjs');
 const { pasteFiles } = require('./tray-copy.cjs');
+const { trayPlanner } = require('./pen-tray.cjs');
 
 function boxSize(box) {
   return physics.windowSize(box);
@@ -954,6 +955,28 @@ function createDesktopTray(opts) {
     });
   }
 
+  const organize = trayPlanner({
+    store: trayStore,
+    areas: allWorkAreas,
+    point: item => positions.get(item.key) || fromScreenPoint(item.x, item.y),
+    async enumerate() {
+      const turn = generation;
+      if (stopping || deleting || pasting || drawerPull) throw Error('桌面正忙');
+      const items = await trayHelper.listDesktopItems();
+      if (turn !== generation || stopping || deleting || pasting || drawerPull) throw Error('桌面正忙');
+      return items;
+    },
+    async updateStage(items, changes, count) {
+      if (!count) return restoreNativeDesktop();
+      ++refreshSeq;
+      allDesktopItems = items;
+      for (const item of items) remember(item);
+      for (const { key } of changes) positions.delete(key);
+      rebuildLoose();
+      return bringUpLayer();
+    },
+  });
+
   async function start() {
     wire();
     if (opts.cacheDir) sweepLegacyIconCache(opts.cacheDir);
@@ -991,6 +1014,7 @@ function createDesktopTray(opts) {
     stop,
     spawnBox,
     spawnAtDefault,
+    organize,
     restoreNativeDesktop,
     dissolve,
     recoverAfterWake,

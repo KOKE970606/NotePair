@@ -29,6 +29,7 @@
       "pen.cjs",
       "pen-paper.mjs",
       "pen-sketch.cjs",
+      "pen-tray.cjs",
       "doodle-templates.js",
       "doodle-cards.js",
       "doodle-snap.js",

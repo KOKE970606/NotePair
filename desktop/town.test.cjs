@@ -360,7 +360,24 @@ test('退出前画板和草图浮窗都要完整保存，只有单贴编辑检�
   assert.deepEqual(requests, [['town:flush-request', undefined], ['town:flush-request', undefined]]);
 });
 
-test('桌面贴能改正文和颜色、能回收，不能挪位置或删除；框内占位不能另写', async t => {
+test('小镇看历史时仍可撕今天的浮窗，保存途中关闭不等已销毁的窗口回执', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const win = await pullNote(h);
+  h.store.view('2026-11-08');
+  const { items, editable } = h.get(win);
+  assert.equal(editable, true);
+  assert.equal(h.store.snapshot().editable, false);
+  const saving = h.controller.flush();
+  assert.equal(win.webContents.sent.at(-1)[0], 'town:flush-request');
+  h.ipc.emit('town:remove', h.event(win), items[0].id);
+  assert.deepEqual(h.store.removed, [items[0].id]);
+  assert.equal(win.isDestroyed(), true);
+  assert.equal((await saving).ok, true);
+  assert.equal(h.store.snapshot().viewDate, '2026-11-08');
+});
+
+test('桌面贴能改正文、换色、回收和撕掉自己；不能挪位置、删别贴或从框内删占位；饮品浮窗不可撕', async t => {
   const h = setup(t); h.controller.show();
   const floating = await pullNote(h);
   const board = h.windows[0];
@@ -369,15 +386,51 @@ test('桌面贴能改正文和颜色、能回收，不能挪位置或删除；�
   assert.deepEqual(h.store.patches.at(-1), { id: noteId, next: { body: '桌面输入', color: COLORS[4] }, fromFloat: true });
   // 不认识的颜色不改，也不会被清洗成默认黄。
   h.ipc.emit('town:patch', h.event(floating), { id: noteId, color: '#bad' });
-  h.ipc.emit('town:remove', h.event(floating), noteId);
+  // 浮窗不能删别的贴；小镇画板也不能直接删已拖出的占位贴。
+  h.ipc.emit('town:remove', h.event(floating), 'other-note-id');
   h.ipc.emit('town:remove', h.event(board), noteId);
   h.ipc.emit('town:patch', h.event(board), { id: noteId, body: '不能覆盖' });
   assert.deepEqual(h.store.removed, []);
   assert.equal(h.store.patches.length, 1);
+  // 正常收回
   h.ipc.emit('town:recycle', h.event(floating), noteId);
   await tickLater();
   assert.equal(floating.isDestroyed(), true); assert.equal(h.get(board).detached.length, 0);
   assert.ok(h.store.items.some(row => row.body === '桌面输入'));
+
+  // 普通便利贴浮窗可撕掉自己
+  const tearNote = await h.add({ x: 80, y: 80, color: COLORS[0] });
+  h.ipc.emit('town:drag-start', h.event(board), { id: tearNote.id, x: 20, y: 14 });
+  h.cursor({ x: 1500, y: 260 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const noteFloat = h.windows.at(-1);
+  h.ipc.emit('town:remove', h.event(noteFloat), tearNote.id);
+  assert.deepEqual(h.store.removed, [tearNote.id]);
+  assert.equal(noteFloat.isDestroyed(), true);
+  assert.deepEqual(h.get(board).detached, []);
+
+  // 涂鸦板浮窗可撕掉自己
+  const tearSketch = await h.add({ x: 120, y: 120, color: SKETCH_COLOR });
+  h.ipc.emit('town:drag-start', h.event(board), { id: tearSketch.id, x: 40, y: 14 });
+  h.cursor({ x: 1520, y: 320 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const sketchFloat = h.windows.at(-1);
+  h.ipc.emit('town:remove', h.event(sketchFloat), tearSketch.id);
+  assert.deepEqual(h.store.removed, [tearNote.id, tearSketch.id]);
+  assert.equal(sketchFloat.isDestroyed(), true);
+
+  // 饮品一排浮窗仍不可撕
+  const drink = await h.add({ x: 60, y: 220, color: WATER_COLOR, width: 380, height: 180 });
+  h.ipc.emit('town:drag-start', h.event(board), { id: drink.id, x: 20, y: 14 });
+  h.cursor({ x: 1540, y: 380 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const drinkFloat = h.windows.at(-1);
+  h.ipc.emit('town:remove', h.event(drinkFloat), drink.id);
+  assert.deepEqual(h.store.removed, [tearNote.id, tearSketch.id]);
+  assert.equal(drinkFloat.isDestroyed(), false);
 });
 
 test('一键复制只认自己的窗口；喝水一排的颜色改得上，不认识的颜色不改', async t => {
@@ -1440,4 +1493,24 @@ test('便利贴与涂鸦板纸面标记：菜单仅今天/浮窗显示，单机�
   assert.match(editorJs, /setSkipReview\(on\)/, '便签编辑器暴露 setSkipReview');
   assert.match(writeJs, /if \(autoCarry\) marks\.autoCarry = true;/, '序列化保留 autoCarry');
   assert.match(writeJs, /if \(skipReview\) marks\.skipReview = true;/, '序列化保留 skipReview');
+});
+
+test('桌面浮窗撕掉接线：普通贴与涂鸦板可撕，饮品一排不可撕，纸屑期仅纸屑堆接收鼠标且白纸屑有轮廓', () => {
+  const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const townCss = fs.readFileSync(path.join(__dirname, 'town.css'), 'utf8');
+  const bootJs = fs.readFileSync(path.join(__dirname, 'town-boot.js'), 'utf8');
+
+  assert.match(townJs, /templateSave:\s*'<path/, '注册 templateSave 收藏模板图标');
+  assert.match(townJs, /entries\.push\(\['templateSave', '收藏为模板'/, '收藏为模板不再复用黄星');
+  assert.match(townCss, /\.note \{[^}]*isolation: isolate;/, '每张纸独立层叠上下文防止贴纸穿透');
+  assert.match(townCss, /\.note\.menu-open \{ z-index: 35; \}/, '展开菜单时抬高当前纸张层级');
+  assert.match(townJs, /if \(isDrink\(item\)\)\s*\{\s*if \(!floatId && !isHistory\(\)\) entries\.push\(\['tear'/, '饮品浮窗不显示撕掉');
+  assert.match(townJs, /if \(!isHistory\(\)\) entries\.push\(\['tear', '撕掉', \(\) => tearAway\(item\.id\), 'tear'\]\);/, '涂鸦板浮窗显示撕掉');
+  assert.match(townJs, /if \(!floatId \|\| \(item\.kind === 'note' && !tape\)\) entries\.push\(\['tear', '撕掉', \(\) => tearAway\(item\.id\), 'tear'\]\);/, '普通便利贴浮窗显示撕掉');
+  assert.match(townJs, /is-sketch-pile/, '涂鸦板纸屑加辨识类');
+  const undoPile = bootJs.indexOf('mendTorn(floatId)');
+  assert.ok(undoPile >= 0 && undoPile < bootJs.indexOf('?.handleKey(event)'), '浮窗优先撤销整张撕掉，再考虑涂鸦笔迹');
+  assert.match(townJs, /window\.syncFloatPass\?\.\(true\)/, '撕开时立刻切换浮窗穿透');
+  assert.match(townCss, /\.tear-pile\.is-sketch-pile i \{/, '白纸屑带暖棕轮廓阴影');
+  assert.match(bootJs, /if \(torn\.size\)\s*\{[\s\S]*?\.tear-pile/, '纸屑撤销期仅纸屑堆接收点击');
 });

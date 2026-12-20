@@ -122,9 +122,13 @@ function loadBoxes(file, fingerprint) {
   if (!raw || raw.fingerprint !== fingerprint || !Array.isArray(raw.boxes)) {
     throw new Error('收纳盒配置或本机指纹不符');
   }
+  return checkedBoxes(raw.boxes);
+}
+
+function checkedBoxes(boxes) {
   const seenIds = new Set();
   const seenKeys = new Set();
-  for (const box of raw.boxes) {
+  for (const box of boxes) {
     if (!box || typeof box.id !== 'string' || !box.id.trim() || seenIds.has(box.id)
       || !sanitizeTitle(box.title) || !TRAY_ICONS.includes(box.icon) || !TRAY_COLORS.includes(box.color)
       || !Number.isFinite(box.x) || !Number.isFinite(box.y)
@@ -142,7 +146,7 @@ function loadBoxes(file, fingerprint) {
       seenKeys.add(entry.key);
     }
   }
-  return raw.boxes;
+  return boxes;
 }
 
 /**
@@ -220,6 +224,11 @@ function createTrayStore(opts) {
 
   function listBoxes() {
     return boxes.map(clone);
+  }
+
+  // 批量整理在副本上完成。整份通过与启动时相同的校验后，只写一次。
+  function saveArrangement(next) {
+    if (loadFailed || !save(checkedBoxes(clone(next)))) throw Error('收纳配置无法保存，未调整盒子');
   }
 
   function getBox(id) {
@@ -347,6 +356,8 @@ function createTrayStore(opts) {
     fingerprint,
     file,
     listBoxes,
+    saveArrangement,
+    readable: !loadFailed,
     getBox,
     createBox,
     updateBox,

@@ -4,7 +4,33 @@
 
 **默认连接正在运行的版本。** 单机版可在安装目录运行 `.\resources\node.exe .\resources\app\cli\doubear.cjs drink water milk`。同时运行多个版本时，用 `--target solo`、`--target client`、`--target personal` 或 `--check` 指定其中一个。没有明确目标时不写入。指定目标无法连接时不会改连别的版本。
 
-以下是开发检核示例，在仓库根目录运行，`--check` 只操作检核副本。
+以下开发检核示例在仓库根目录运行。`--check` 的手账使用副本，**收纳盒仍连接真实 Windows 桌面**，配置属于对应客户端。
+
+## 桌面收纳盒
+
+命令沿用现有登录会话。手账熊只提供桌面清单和收纳动作。分类、解释和征得用户确认由调用方负责，参见[白皮书](guide.md#让自己的-ai-整理桌面)。
+
+1. `node desktop/cli/doubear.cjs tray list` 只读。返回清单版本 `version`、未收纳的 `loose`、已有 `boxes` 及各盒的 `items`，还有可用的 `icons` 和 `colors`。盒子用 `id`，项目用 `key`。类型为 file、folder、shortcut、system 或 unknown。扩展名见 `ext`。同名项目看编号，`missing: true` 是本次未找到的旧记录。
+2. `node desktop/cli/doubear.cjs tray plan --version <清单版本> --file <方案.json>` 只预览。支持改用 `--stdin` 或 `--json`，内容为 UTF-8 JSON。只传需要的操作。示例中的编号均为占位，须用清单中的实际值替换。
+
+```json
+{
+  "create": [{"ref":"@video","title":"视频创作","icon":"draw","color":"sky"}],
+  "move": [
+    {"keys":["未收纳项目编号","已在其他盒的项目编号"],"to":"已有盒子编号"},
+    {"keys":["剪映编号","OBS编号","素材文件夹编号"],"to":"@video"},
+    {"keys":["需要移出盒子的项目编号"],"to":null}
+  ],
+  "dissolve": ["需解散的旧盒编号"]
+}
+```
+
+新盒 `ref` 用 @ 加 1 到 32 个英文字母、数字、下划线或短横线，名字 1 到 10 个字，图标与颜色可省略。多个项目能一起移入或换盒。每个项目只指定一次去向。解散仅解除收纳关系，已指定新归处的项目保留新归处。其余回到桌面，原件不移动。不要传文件路径。
+
+3. 预览会给出 `created`、`changes` 和 `dissolved`。其中 `from` 与 `to` 是盒子编号，`null` 表示盒外。用新盒和已有盒的名字向用户解释。**确认清单后**，用 `node desktop/cli/doubear.cjs tray apply --id <预览返回的id>` 执行。只接受本次客户端当前账号最近一份预览，10 分钟有效，只用一次。一次修改整体保存。清单变化要重新盘点、预览和确认。
+4. 再运行 `tray list` 核对。`applied: true` 说明已保存，`refreshed: false` 时检查桌面显示。遇到超时或回执丢失先核对，勿重复执行。仅看效果可停在第二步。
+
+## 手账示例
 
 ```powershell
 $pen = 'desktop/cli/doubear.cjs'

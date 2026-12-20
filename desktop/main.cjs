@@ -736,7 +736,7 @@ app.whenReady().then(async () => {
     if (solo || client) showWork(true);
     try {
       pen = await openPen(app.getPath('userData'), {
-        notes: notesDesktop, town, nativeImage, available: () => !quitting && !townAccountPending && !townLogin,
+        notes: notesDesktop, town, desktopTray, nativeImage, available: () => !quitting && !townAccountPending && !townLogin,
       });
       if (quitting) pen.close();
     } catch (error) {

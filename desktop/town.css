@@ -81,8 +81,9 @@ body.town[data-looseleaf="board"] .bar #exit.personal-ai .bar-text {
 #board { position: relative; min-width: 100%; min-height: 100%; }
 #status { position: fixed; bottom: 42px; left: 50%; transform: translateX(-50%); border-radius: 8px; padding: 7px 14px; background: #51483eea; color: white; font-size: 12px; z-index: 1000; pointer-events: none; }
 #status:empty { display: none; }
-.note { position: absolute; border-radius: 3px 3px 8px 3px; background: var(--paper); box-shadow: 0 5px 12px #54463216, 0 1px 2px #54463210; }
+.note { position: absolute; border-radius: 3px 3px 8px 3px; background: var(--paper); box-shadow: 0 5px 12px #54463216, 0 1px 2px #54463210; isolation: isolate; }
 .note.is-selected { outline: 1px solid #927e5980; box-shadow: 0 8px 22px #54463220; z-index: 20; }
+.note.menu-open { z-index: 35; }
 .grip { position: absolute; top: 0; left: 0; right: 0; height: 22px; cursor: var(--cur-pinch-open, grab); touch-action: none; border-radius: 3px 3px 0 0; }
 .grip:active { cursor: var(--cur-pinch-closed, grabbing); }
 .grip::after { content: ''; width: 24px; height: 3px; border-radius: 3px; background: #5b503326; position: absolute; top: 9px; left: calc(50% - 12px); opacity: 0; }
@@ -241,6 +242,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .tear-half { pointer-events: none; z-index: 40; will-change: transform, opacity; }
 .tear-pile { position: absolute; width: 68px; height: 46px; padding: 0; background: transparent; z-index: 41; cursor: pointer; transition: opacity .22s ease, transform .22s ease; }
 .tear-pile i { position: absolute; background: var(--paper, #fff0ad); filter: drop-shadow(0 1px 1px #54463230); }
+.tear-pile.is-sketch-pile i { box-shadow: inset 0 0 0 1px rgb(111 90 67 / .26); filter: drop-shadow(0 1px 2px #54463252); }
 .tear-pile:hover { transform: translateY(-2px) rotate(-3deg); }
 .tear-pile:focus-visible { outline: 1px dashed #927e59; outline-offset: 2px; }
 .tear-pile.is-leaving { opacity: 0; pointer-events: none; }

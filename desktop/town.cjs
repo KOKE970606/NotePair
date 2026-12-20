@@ -428,12 +428,12 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (drag?.id === id) finishDrag();
     // 先确认本机稿可靠；失败时浮窗保持打开，不销毁唯一编辑现场。
     return flush([win]).then(async (result) => {
-      if (!win.isDestroyed()) {
+      if (!win.isDestroyed() && itemOf(id)) {
         if (result.ok && placement && snapshot().editable) {
           const saved = store.patch(id, placement);
           if (saved.ok) result = await store.flush();
         }
-        if (!win.isDestroyed()) {
+        if (!win.isDestroyed() && itemOf(id)) {
           if (result.ok) closeFloat(win, id, fly === true ? 'pet' : fly);
           else { win.show(); broadcast(); }
         }
@@ -802,8 +802,25 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     clipboard?.writeText(text);
   });
   ipcMain.on('town:remove', (event, id) => {
-    if (!board || ownWindow(event) !== board || !itemForWindow(board, id)) return;
-    store.remove(id); broadcast();
+    const win = ownWindow(event);
+    if (!win || typeof id !== 'string') return;
+    if (board && win === board) {
+      if (!itemForWindow(board, id)) return;
+      store.remove(id); broadcast();
+      return;
+    }
+    // 桌面浮窗只允许撕掉自己那张普通便利贴或涂鸦板，饮品一排在桌面上仍不可撕。
+    const floatWin = ownFloat(event, id);
+    // 浮窗始终属于今天，小镇另一边翻到历史页不改变它的权限。
+    const item = floatWin && itemForWindow(floatWin, id);
+    if (!item || item.kind !== 'note' || isDrink(item) || isTape(item)) return;
+    store.remove(id);
+    // 收回或退出发出的保存请求可能触发本次撕掉。窗口销毁后不能再等它回执。
+    for (const request of flushRequests.values()) {
+      if (request.win === floatWin) request.finish(true);
+    }
+    if (!floatWin.isDestroyed()) floatWin.destroy();
+    broadcast();
   });
   // 桌面贴四周留给影子的透明边不该挡住下面的窗口：光标在这圈上时让鼠标穿过去。
   ipcMain.on('town:pass-through', (event, value) => {

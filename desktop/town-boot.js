@@ -38,6 +38,11 @@ document.addEventListener('paste', event => {
   stageImages('board', () => addIndependentPhoto(files, { x: viewport.scrollLeft + 40, y: viewport.scrollTop + 40 }));
 });
 document.addEventListener('keydown', event => {
+  // 浮窗只放这一张纸。撕开后先拼回整张，不能把 Ctrl+Z 送给纸下的涂鸦板撤销笔迹。
+  if (floatId && torn.has(floatId) && (event.ctrlKey || event.metaKey) && !event.shiftKey
+      && event.key.toLowerCase() === 'z') {
+    event.preventDefault(); mendTorn(floatId); return;
+  }
   const activeSketchId = floatId || selected;
   if (activeSketchId && typeof sketchEditors !== 'undefined' && sketchEditors.get(activeSketchId)?.handleKey(event)) return;
   // 不在输入时，Ctrl+Z 把最近撕掉的那张拼回来。
@@ -101,10 +106,15 @@ if (floatId && api.passThrough) {
   // 亮着的时候隔 0.3 秒问主进程一次鼠标在哪，不在纸上就变回半透明。不亮的时候不问。
   let watch = 0;
   const offPaper = (x, y, target) => {
+    const inside = box => !!box && x >= box.left && x < box.right && y >= box.top && y < box.bottom;
+    // 撕开留纸屑的 6 秒里，只有纸屑堆接收点击，其余透明区域透传到底下桌面。
+    if (torn.size) {
+      const pile = document.querySelector('.tear-pile')?.getBoundingClientRect();
+      return !(target?.closest?.('.tear-pile') || inside(pile));
+    }
     const paper = document.querySelector('.note')?.getBoundingClientRect();
     // 饮品一排的「喝」压住右边框伸出纸外，那一截也算在纸上，免得点下去穿透到桌面。
     const sip = document.querySelector('.sip')?.getBoundingClientRect();
-    const inside = box => !!box && x >= box.left && x < box.right && y >= box.top && y < box.bottom;
     return !inside(paper) && !(target ? target.closest?.('.sip') : inside(sip));
   };
   const near = value => {
@@ -121,17 +131,21 @@ if (floatId && api.passThrough) {
     near(!outside);
     // 按着鼠标（正在拖动、选字）时不切换穿透，免得拖到一半失手。
     if (event.buttons) return;
-    const overTools = !!event.target.closest?.('.tools, .line-menu, dialog, .tear-pile, .sketch-text-card, .sketch-ctx-pop, .sketch-rclick-slip, #stickerPicker');
+    const overTools = !torn.size && !!event.target.closest?.('.tools, .line-menu, dialog, .sketch-text-card, .sketch-ctx-pop, .sketch-rclick-slip, #stickerPicker');
     const next = outside && !overTools;
     if (next !== through) { through = next; api.passThrough(next); }
   };
+  window.syncFloatPass = next => {
+    through = !!next;
+    api.passThrough(through);
+  };
   window.addEventListener('mousemove', sync);
-  window.addEventListener('mouseleave', () => { near(false); if (through) { through = false; api.passThrough(false); } });
+  window.addEventListener('mouseleave', () => { near(false); if (!torn.size && through) { through = false; api.passThrough(false); } });
   document.addEventListener('mouseleave', () => near(false));
   // 主进程在拖动、缩放前后把开关关掉了，这边的记录也跟着归零，下一次移动再按光标位置重新判断。
   api.onPassReset?.(() => { through = false; });
   // 窗口重新拿到焦点时一律先关掉，别让开关停在旧状态。
-  window.addEventListener('focus', () => { if (through) { through = false; api.passThrough(false); } });
+  window.addEventListener('focus', () => { if (!torn.size && through) { through = false; api.passThrough(false); } });
 }
 // 小镇窗口进出（主进程发 town:motion，只画板窗口有）：打开时从小熊这里长出来，收起时缩回小熊。
 // 收起后整张保持全透明：下次窗口一摆上屏幕，先露出来的那一帧是透明的，不会闪出上次的旧画面、再卡一下换新。

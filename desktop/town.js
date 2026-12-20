@@ -623,9 +623,17 @@ function tearAway(id) {
   node.classList.add('is-torn');
   // 纸屑沿撕裂线掉下来，落成一小堆；这一堆就是撤销入口。
   const pile = document.createElement('button');
-  pile.type = 'button'; pile.className = 'tear-pile'; pile.setAttribute('aria-label', item.kind === 'photo' ? '撤销删除相纸' : '撤销删除便利贴');
-  pile.style.left = `${node.offsetLeft + line[Math.floor(steps / 2)][0] - 34}px`;
-  pile.style.top = `${node.offsetTop + h - 46}px`;
+  pile.type = 'button';
+  pile.className = `tear-pile${isSketch(item) ? ' is-sketch-pile' : ''}`;
+  pile.setAttribute('aria-label', item.kind === 'photo' ? '撤销删除相纸' : isSketch(item) ? '撤销删除涂鸦板' : '撤销删除便利贴');
+  let pileLeft = node.offsetLeft + line[Math.floor(steps / 2)][0] - 34;
+  let pileTop = node.offsetTop + h - 46;
+  if (floatId) {
+    pileLeft = Math.max(node.offsetLeft, Math.min(Math.max(node.offsetLeft, node.offsetLeft + w - 68), pileLeft));
+    pileTop = Math.max(node.offsetTop, Math.min(Math.max(node.offsetTop, node.offsetTop + h - 46), pileTop));
+  }
+  pile.style.left = `${pileLeft}px`;
+  pile.style.top = `${pileTop}px`;
   pile.style.setProperty('--paper', item.kind === 'photo' ? '#fffdf7' : paperTint(item.color));
   for (let i = 0; i < tearFeel.scraps; i++) {
     const scrap = document.createElement('i');
@@ -643,13 +651,15 @@ function tearAway(id) {
   pile.onclick = () => mendTorn(id);
   pile.addEventListener('pointerdown', event => event.stopPropagation());
   board.append(pile);
+  // 浮窗撕开后立刻把纸屑堆以外的透明区域穿透回桌面。
+  window.syncFloatPass?.(true);
   const entry = { node, halves, motions, pile, kind: item.kind, formal: !!item.formal, timer: setTimeout(() => commitTorn(id), tearFeel.undoMs) };
   torn.set(id, entry);
 }
 /** 撤销：纸屑飞回去，两半拼合。 */
 function mendTorn(id) {
   const entry = torn.get(id);
-  if (!entry || entry.mending) return;
+  if (!entry || entry.mending || entry.leaving) return;
   entry.mending = true;
   clearTimeout(entry.timer);
   for (const motion of entry.motions) motion.reverse();
@@ -660,23 +670,36 @@ function mendTorn(id) {
     for (const half of entry.halves) half.remove();
     entry.pile.remove();
     entry.node.classList.remove('is-torn');
+    if (!torn.size) window.syncFloatPass?.(false);
   };
   Promise.allSettled(entry.motions.map(motion => motion.finished)).then(done);
   setTimeout(done, tearFeel.ms + 400);
 }
 /** 撤销时间过了，或者窗口要收起、换日期：真正删除。 */
-function commitTorn(id, remove = true) {
+function commitTorn(id, remove = true, immediate = false) {
   const entry = torn.get(id);
   if (!entry) return;
   clearTimeout(entry.timer);
+  // 淡出期间仍由 torn 跟踪。若此时收回或退出，立即完成，避免计时器随浮窗一起消失。
+  if (floatId && remove && !entry.mending && !immediate && !still) {
+    entry.leaving = true;
+    entry.pile.classList.add('is-leaving');
+    entry.timer = setTimeout(() => commitTorn(id, true, true), 220);
+    return;
+  }
   torn.delete(id);
   for (const half of entry.halves) half.remove();
   entry.pile.classList.add('is-leaving');
+  if (!remove || entry.mending) {
+    setTimeout(() => entry.pile.remove(), 260);
+    entry.node.classList.remove('is-torn');
+    if (!torn.size) window.syncFloatPass?.(false);
+    return;
+  }
   setTimeout(() => entry.pile.remove(), 260);
-  if (!remove || entry.mending) { entry.node.classList.remove('is-torn'); return; }
   api.remove(id);
 }
-function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id); }
+function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id, true, true); }
 window.addEventListener('pagehide', commitAllTorn);
 
 function announce(message) {
@@ -769,6 +792,8 @@ const ICONS = {
   // 不加入整理（B1）：牛皮纸整理盒 + 盒面红 ✕；恢复加入整理时去掉红 ✕，回到干净盒子，避免双重否定。
   skipReview: '<path d="M7.2 7.2 8 3 16 2.6 16.8 7"/><path class="line" d="M9.6 4.9h4.8" stroke-width="1"/><path class="kraft" d="M4.6 10.6 19.4 10.3 18.8 20.2 5.2 20.5Z"/><path class="kraft-lid" d="M3.2 7.2 20.8 6.8 21.1 10.6 3.5 11Z"/><rect x="9.6" y="13.4" width="4.8" height="2.6" rx=".5" stroke-width="1"/><path class="paper-stroke" d="M8.6 11.8 15.4 18.6M15.4 11.8 8.6 18.6" stroke-width="3.6"/><path class="red" d="M8.6 11.8 15.4 18.6M15.4 11.8 8.6 18.6" stroke-width="2.1"/>',
   unskipReview: '<path d="M7.2 7.2 8 3 16 2.6 16.8 7"/><path class="line" d="M9.6 4.9h4.8" stroke-width="1"/><path class="kraft" d="M4.6 10.6 19.4 10.3 18.8 20.2 5.2 20.5Z"/><path class="kraft-lid" d="M3.2 7.2 20.8 6.8 21.1 10.6 3.5 11Z"/><rect x="9.6" y="13.4" width="4.8" height="2.6" rx=".5" stroke-width="1"/>',
+  // 收藏为模板：一张分区小卡片，右上角贴一枚薄荷绿小书签，与黄星（知识库）区分开。
+  templateSave: '<path d="M4.2 5 19.4 4.6 19.8 19.6 4.6 20Z"/><path class="shade" d="M6.8 7.8 12.2 7.6 12.4 13.6 7 13.8Z" stroke-width="1.1"/><path class="shade" d="M6.8 15.6 16.8 15.4 16.9 17.6 6.9 17.8Z" stroke-width="1"/><path class="tape" d="M14.2 2.4 18.2 2.3 18.3 9.2 16.3 7.8 14.3 9.2Z"/>',
 };
 // 窗口里用手绘熊头收回，抱铅笔的熊只用于接笔。
 const BEAR_HEAD = '../assets/looseleaf/doodle/stamp-bear.png';
@@ -971,10 +996,10 @@ function menuEntries(item) {
   if (isSketch(item)) {
     if (state?.accountEditable) {
       if (isHistory()) entries.push(['bear-pencil', '小熊模板册', () => sketchAssist.open(item.id)]);
-      entries.push(['star', '收藏为模板', () => sketchAssist.favorite(item.id)]);
+      entries.push(['templateSave', '收藏为模板', () => sketchAssist.favorite(item.id)]);
     }
     flagEntries(item, entries);
-    if (!floatId && !isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
+    if (!isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
     else if (!floatId && isHistory() && state?.accountEditable) entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
     return entries;
   }
@@ -999,7 +1024,7 @@ function menuEntries(item) {
     entries.push(['original', '看原图', () => showOriginal(item.id)]);
     entries.push(['frame', '相纸样式', () => showPhotoSettings(item.id)]);
   }
-  if (!floatId) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
+  if (!floatId || (item.kind === 'note' && !tape)) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
   return entries;
 }
 /** 这张贴里有勾选项带着要点时，「⋯」里多一项：一次收起所有要点，只看清单；都收着时是「全部摊开」。 */
