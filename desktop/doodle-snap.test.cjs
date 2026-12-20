@@ -2,11 +2,38 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
-const { snap } = require('./doodle-snap.js');
+const { snap, resize } = require('./doodle-snap.js');
 
 const box = (id, x, y, w = 40, h = 30, kind = 'rect') => ({ id, x, y, w, h, kind });
 const swap = s => ({ ...s, x: s.y, y: s.x, w: s.h, h: s.w });
 const gaps = result => result.guides.filter(g => g.gap);
+
+test('拖四角靠近同宽、同高会吸附，固定对角不漂移，Alt 取消吸附', () => {
+  const moving = box('m', 110, 140, 100, 70);
+  const others = [moving, box('a', 250, 250, 120, 80)];
+  for (const dir of ['se', 'ne', 'nw', 'sw']) {
+    const west = dir.includes('w'), north = dir.includes('n');
+    const args = [moving, moving, dir, west ? -16 : 16, north ? -13 : 13, others];
+    const result = resize(...args);
+    assert.deepEqual([result.x, result.y, result.w, result.h], [west ? 90 : 110, north ? 130 : 140, 120, 80]);
+    assert.equal(gaps(result).length, 4);
+    const free = resize(...args, 0);
+    assert.deepEqual([free.w, free.h, free.guides], [116, 83, []]);
+  }
+});
+
+test('缩放对齐移动边，不吸附自身和不相干的分组，图片和贴纸保留比例', () => {
+  const moving = box('m', 110, 140, 100, 70);
+  const others = [moving, box('a', 166, 174, 75, 61), box('g', 0, 0, 240, 234, 'dashed')];
+  const result = resize(moving, moving, 'se', 30, 24, others);
+  assert.deepEqual([result.w, result.h], [131, 95]);
+  assert.equal(result.guides.length, 2);
+  for (const kind of ['image', 'sticker']) {
+    const pic = box('pic', 200, 170, 100, 50, kind);
+    const out = resize(pic, pic, 'nw', -17, -9, [box('b', 360, 100, 120, 83)]);
+    assert.deepEqual([out.x, out.y, out.w, out.h], [180, 160, 120, 60]);
+  }
+});
 
 test('两轴分别靠近同边，辅助线按最终位置计算，浏览器与 Node 一致', () => {
   const moving = Object.freeze(box('m', 103, 82, 31, 20, 'sticker'));

@@ -197,7 +197,8 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
         width: room,
         colors: COLORS,
         tapeColors: TAPE_COLORS,
-        sketchColors: { fills: SKETCH_FILLS, inks: SKETCH_INKS, text: SKETCH_TEXT_COLORS },
+        sketchColors: { fills: SKETCH_FILLS, inks: SKETCH_INKS, text: SKETCH_TEXT_COLORS,
+          ribbons: require('./doodle-templates.js').palette.ribbons },
       };
     }
     if (command === 'kb list' || command === 'kb read') {
@@ -495,6 +496,7 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
           title: input.title,
           template: input.template,
           sections: input.sections,
+          visibleHeight: viewport?.height,
           day: date,
           layout: input.layout,
           width: input.width ?? (!create ? old.width : undefined),

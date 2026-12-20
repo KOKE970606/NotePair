@@ -100,6 +100,85 @@
     return { x: moving.x + x.delta, y: moving.y + y.delta, guides };
   }
 
-  if (typeof window !== 'undefined') window.DoodleSnap = { snap };
-  if (typeof module === 'object' && module.exports) module.exports = { snap };
+  // 缩放固定对角，只吸附正在拖的边。图片和贴纸使用同一个缩放比例。
+  function resize(s, orig, dir, dx, dy, others, threshold = 5, measure) {
+    const west = dir.includes('w'), north = dir.includes('n');
+    const ax = orig.x + (west ? orig.w : 0), ay = orig.y + (north ? orig.h : 0);
+    const dw = west ? -dx : dx, dh = north ? -dy : dy;
+    const picture = s.kind === 'image' || s.kind === 'sticker';
+    const text = s.kind === 'text';
+    const minW = Math.min(60, orig.w), minH = Math.min(40, orig.h);
+    const result = { guides: [] };
+    function size(w, h) {
+      result.w = w; result.h = h;
+      result.x = west ? ax - w : ax;
+      result.y = north ? ay - h : ay;
+    }
+    function scaleBy(k) {
+      if (text) {
+        result.fontSize = Math.max(12, Math.min(72, Math.round(orig.fontSize * k)));
+        const dims = measure(s.text, result.fontSize);
+        size(dims.w, dims.h);
+      } else {
+        const scale = Math.max(32 / Math.max(orig.w, orig.h), k);
+        size(Math.max(1, Math.round(orig.w * scale)), Math.max(1, Math.round(orig.h * scale)));
+      }
+    }
+    if (picture) scaleBy(1 + (dw * orig.w + dh * orig.h) / (orig.w ** 2 + orig.h ** 2));
+    else if (text) scaleBy(Math.max(.5, 1 + dh / orig.h));
+    else size(Math.max(minW, Math.round(orig.w + dw)), Math.max(minH, Math.round(orig.h + dh)));
+    if (!(threshold > 0)) return result;
+    const peers = others.filter(ref => ref.id !== s.id && ref.tplRole !== 'add' && ref.w > 0 && ref.h > 0 &&
+      (ref.kind === 'dashed') === (s.kind === 'dashed') &&
+      Math.max(result.x - ref.x - ref.w, ref.x - result.x - result.w,
+        result.y - ref.y - ref.h, ref.y - result.y - result.h) <= reach);
+    function best(horizontal) {
+      const axis = horizontal ? 'x' : 'y', dim = horizontal ? 'w' : 'h';
+      const fixed = horizontal ? ax : ay, reverse = horizontal ? west : north;
+      let hit;
+      for (const ref of peers) {
+        const edge = ref[axis] + (reverse ? 0 : ref[dim]);
+        const len = (edge - fixed) * (reverse ? -1 : 1);
+        for (const target of [len, ref[dim]]) {
+          const delta = Math.abs(target - result[dim]);
+          if (delta > threshold || target <= 0 || (!picture && !text && target < (horizontal ? minW : minH))) continue;
+          const equal = target !== len;
+          if (!hit || delta < hit.delta || (delta === hit.delta && hit.equal && !equal))
+            hit = { ref, dim, target, delta, reverse, equal };
+        }
+      }
+      return hit;
+    }
+    const x = best(true), y = best(false);
+    if (picture || text) {
+      const hit = !x || (y && y.delta < x.delta) ? y : x;
+      if (hit && hit.delta) {
+        const before = { ...result };
+        scaleBy(text ? result.fontSize * hit.target / result[hit.dim] / orig.fontSize : hit.target / orig[hit.dim]);
+        if (Math.abs(before.w - result.w) > threshold || Math.abs(before.h - result.h) > threshold ||
+            Math.abs(result[hit.dim] - hit.target) >= hit.delta) Object.assign(result, before);
+      }
+    } else size(x?.target ?? result.w, y?.target ?? result.h);
+    for (const hit of [x, y]) {
+      if (!hit || Math.abs(result[hit.dim] - hit.target) > .01) continue;
+      const horizontal = hit === x;
+      const line = (a, b, c, d, gap = false) => result.guides.push(horizontal
+        ? { x1:a, y1:b, x2:c, y2:d, gap } : { x1:b, y1:a, x2:d, y2:c, gap });
+      const axis = horizontal ? 'x' : 'y', cross = horizontal ? 'y' : 'x', span = horizontal ? 'h' : 'w';
+      const ref = hit.ref;
+      if (hit.equal) {
+        for (const box of [result, ref]) {
+          const at = box[cross] + box[span] + 5;
+          line(box[axis], at, box[axis] + box[hit.dim], at, true);
+        }
+      } else {
+        const at = result[axis] + (hit.reverse ? 0 : result[hit.dim]);
+        line(at, Math.min(result[cross], ref[cross]), at, Math.max(result[cross] + result[span], ref[cross] + ref[span]));
+      }
+    }
+    return result;
+  }
+
+  if (typeof window !== 'undefined') window.DoodleSnap = { snap, resize };
+  if (typeof module === 'object' && module.exports) module.exports = { snap, resize };
 })();

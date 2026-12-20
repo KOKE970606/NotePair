@@ -336,13 +336,14 @@
     if (!['text', 'rect', 'ellipse', 'dashed'].includes(s.kind) || !pos(s) ||
         !number(s.w) || !number(s.h) || s.w <= 0 || s.h <= 0 || !optional(s.text, 'string') ||
         ![s.stroke, s.fill, s.textColor].every(color) || !sized(s.fontSize) || !seeded(s.seed) ||
-        !optional(s.accent, 'string') || !optional(s.sampleText, 'string') || !optional(s.highlight, 'boolean')) return false;
+        !optional(s.accent, 'string') || !optional(s.sampleText, 'string') || !optional(s.highlight, 'boolean') ||
+        (s.highlightColor !== undefined && !palette.ribbons.includes(s.highlightColor))) return false;
     if (s.tplRole !== undefined || s.tplGroup !== undefined) {
       if (typeof s.tplGroup !== 'string' || !/^[a-z]+-[0-9]$/.test(s.tplGroup) ||
           !['heading', 'hint', 'label', 'entry', 'add', 'step'].includes(s.tplRole) || !s.fontSize) return false;
     }
     return fields(s, ['id', 'kind', 'x', 'y', 'w', 'h', 'fill', 'stroke', 'textColor', 'fontSize', 'text',
-      'seed', 'accent', 'tplGroup', 'tplRole', 'sampleText', 'highlight']);
+      'seed', 'accent', 'tplGroup', 'tplRole', 'sampleText', 'highlight', 'highlightColor']);
   }
 
   function validEdge(e, ids) {
@@ -410,12 +411,13 @@
   }
 
   const palette = {
+    ribbons: ['#ffce46', '#a4ce91', '#94c8e8', '#c6afe5', '#f5b28b'],
     text: ['#3d3228', '#884a36', '#35546a', '#395f4d', '#5d5069', '#b88414', '#ffffff'],
     ink: ['#3d3228', '#a46950', '#658095', '#63836c', '#81708d', '#e9b935'],
     fill: ['', '#fffefa', '#fff0ad', '#dfead6', '#dcecf4', '#e4dff3', '#fce2c4'],
   };
   const frameInk = (kind, fill) => kind === 'dashed' ? '#998571' : fill === '#fffefa' ? '#756452' : '#554534';
-  const highlighted = s => s.highlight ?? (s.accent === 'heading' || s.accent === 'section');
+  const highlighted = s => s.highlight ?? (s.highlightColor != null || s.accent === 'heading' || s.accent === 'section');
   const canSplit = s => s.kind === 'rect' && !s.tplRole && s.accent !== 'decision';
   function columns(s, text = s.text) {
     if (!canSplit(s) || !text || /[\r\n]/.test(text)) return null;
@@ -435,7 +437,38 @@
     else field.setRangeText('\t', field.selectionEnd, field.selectionEnd, 'end');
   }
 
-  const api = { create, reflow, height, favorite, lines, palette, frameInk, highlighted, canSplit, columns, splitAtCaret };
+  // 只在抽新纸、铺新模板时适配可见区域。之后改变窗口不会重写手账。
+  function paperSize(width, height, room, visible) {
+    const maxW = Math.max(460, Math.floor(room || Infinity));
+    const maxH = Math.max(280, Math.floor((visible || Infinity) - 40));
+    const scale = Math.min(1, maxW / width, maxH / height);
+    return { width: Math.max(460, Math.round(width * scale)), height: Math.max(280, Math.round(height * scale)) };
+  }
+
+  function fitPaper(paper, room, visible) {
+    const { width, height } = paperSize(paper.width, paper.height, room, visible);
+    if (width === paper.width && height === paper.height) return paper;
+    const sheet = JSON.parse(paper.body);
+    // 小屏也给标题和文具条留出空间。各组件、笔迹和连线做同一次等比变换。
+    const scale = Math.min(width / paper.width, height / paper.height, (height - 100) / Math.max(1, paper.height - 100));
+    const dx = (width - paper.width * scale) / 2;
+    const dy = (height - paper.height * scale) * .4;
+    const px = n => Math.round(n * 100) / 100;
+    const x = n => px(n * scale + dx), y = n => px(n * scale + dy);
+    for (const s of sheet.shapes) {
+      s.x = x(s.x); s.y = y(s.y);
+      s.w = px(s.w * scale); s.h = px(s.h * scale);
+      if (s.kind !== 'image' && s.kind !== 'sticker')
+        s.fontSize = px((s.fontSize || (s.kind === 'text' ? 21 : s.kind === 'dashed' ? 16 : 18)) * scale);
+    }
+    for (const e of sheet.edges) {
+      for (const p of [e.fromPos, e.toPos]) if (p) { p.x = x(p.x); p.y = y(p.y); }
+      for (const key of ['bendX', 'bendY', 'labelSize']) if (e[key]) e[key] = px(e[key] * scale);
+    }
+    for (const st of sheet.strokes) for (const p of st.points) { p[0] = x(p[0]); p[1] = y(p[1]); }
+    return { width, height, body: JSON.stringify(sheet) };
+  }
+  const api = { create, reflow, height, favorite, lines, palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, fitPaper };
   if (typeof window !== 'undefined') window.DoodleTemplates = api;
   if (typeof module === 'object' && module.exports) module.exports = { ...api, validSticker, USER_ART };
 })();

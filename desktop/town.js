@@ -950,8 +950,8 @@ async function applyDoodleTemplate(item, spec) {
       announce('原板有变化，请重新打开模板册');
       return false;
     }
-    if (!floatId && (item.width < result.width || item.height < result.height)) {
-      api.patch({ id: item.id, width: Math.max(item.width, result.width), height: Math.max(item.height, result.height) });
+    if (!floatId && (item.width !== result.width || item.height !== result.height)) {
+      api.patch({ id: item.id, width: result.width, height: result.height, x: Math.max(0, Math.min(item.x, boardWidth() - result.width)) });
     }
   } else if (floatId || isHistory()) announce('新涂鸦板已放到今天的小镇');
   else {

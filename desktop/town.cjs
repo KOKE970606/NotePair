@@ -99,7 +99,8 @@ function fitBoardBounds(saved, screen) {
   }
   const area = hit?.workArea || screen.getDisplayMatching?.(rect)?.workArea || primary;
   // 仅把旧版默认尺寸换成宽版，尽量在原屏幕上保持窗口中心。之后手动调回旧尺寸也照常记住。
-  const upgrade = saved.layoutVersion == null && rect.width === 848 && rect.height === 920;
+  const upgrade = (saved.layoutVersion == null && rect.width === 848 && rect.height === 920) ||
+    ((saved.layoutVersion ?? 0) < 3 && rect.width === 1200 && rect.height === 760);
   const size = boardSize(upgrade ? BOARD_DEFAULT : rect, area);
   const origin = upgrade ? { x: cx - size.width / 2, y: cy - size.height / 2 } : rect;
   return { ...fitPosition(origin, size, area), ...size };
@@ -318,8 +319,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   function add(data = {}) {
     const current = store.snapshot();
     const sketch = isSketch(data);
-    const width = numeric(data.width, sketch ? 640 : 300, sketch ? 460 : 220, sketch ? 1080 : 760);
-    const height = numeric(data.height, sketch ? 420 : 270, sketch ? 280 : 180, 940);
+    const blank = sketch && DoodleTemplates.paperSize(672, 716, boardViewport?.width, boardViewport?.height);
+    const width = numeric(data.width, sketch ? blank.width : 300, sketch ? 460 : 220, sketch ? 1080 : 760);
+    const height = numeric(data.height, sketch ? blank.height : 270, sketch ? 280 : 180, 940);
     const x = numeric(data.x, 40, 0, 20_000);
     let y = numeric(data.y, 40, 0, 20_000);
     // 从文具角、抽屉拖出来的（带着松手的落点）落在哪就在哪，可以和别的贴叠在一起；胶带也一样。
@@ -745,8 +747,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       if (!body) return { error: '请重新选一个模板' };
       const height = card?.height ?? (favorite ? numeric(data.spec.height, 716, 280, 940)
         : Math.min(860, Math.max(460, DoodleTemplates.height(body))));
-      if (inPlace) return { ok: true, inPlace, body, width, height };
-      const item = await add({ width, height, body, color: SKETCH_COLOR, toToday: true });
+      const fitted = card || favorite
+        ? DoodleTemplates.fitPaper({ width, height, body }, boardViewport?.width, boardViewport?.height)
+        : { width, height, body };
+      if (inPlace) return { ok: true, inPlace, ...fitted };
+      const item = await add({ ...fitted, color: SKETCH_COLOR, toToday: true });
       if (item) return { ok: true, id: item.id };
     } catch { /* 保留原板和模板选择，允许重试。 */ }
     return { error: '暂时铺不开，请稍后再试' };

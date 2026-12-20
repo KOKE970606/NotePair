@@ -8,6 +8,23 @@ const { applySketchPatch, buildSketch, validSticker, edgeAnchorOnShape, parseSke
 const widths = [460, 640, 820, 1080];
 const day = '2026-06-20';
 
+test('空板与模板使用同一可见范围，原尺寸不重排，小窗口纸和内容都留在一屏内', () => {
+  const { paperSize, fitPaper } = require('./doodle-templates.js');
+  const { catalog, makeCard } = require('./doodle-cards.js');
+  for (const { kind } of catalog) {
+    const card = makeCard({ kind, day });
+    assert.equal(fitPaper(card, 1072, 762), card);
+    for (const [room, visible] of [[1072, 642], [620, 342], [560, 712]]) {
+      const out = fitPaper(card, room, visible);
+      assert.deepEqual({ width: out.width, height: out.height }, paperSize(672, 716, room, visible));
+      assert.ok(out.width <= room && out.height <= visible - 40);
+      const sheet = JSON.parse(out.body);
+      assert.ok(sheet.shapes.every(s => s.x >= 0 && s.y >= 0 && s.x + s.w <= out.width && s.y + s.h <= out.height), kind);
+      assert.ok(favorite(out.body, out.width, out.height), kind);
+    }
+  }
+});
+
 test('普通框单行 Tab 分栏，右栏可留空，旧组和多行文字保留原来的排版', () => {
   const { columns, splitAtCaret } = require('./doodle-templates.js');
   const s = { kind: 'rect', text: '任务\t小满' };

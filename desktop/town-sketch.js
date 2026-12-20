@@ -87,21 +87,19 @@ function mountSketchEditor(node, item, preview = false) {
         <button type="button" class="size-btn" data-size="sm" title="小字">A</button>
         <button type="button" class="size-btn" data-size="md" title="中字">A</button>
         <button type="button" class="size-btn" data-size="lg" title="大字">A</button>
-        <button type="button" class="card-highlight" title="蜡笔高亮" aria-label="蜡笔高亮" aria-pressed="false">字</button>
         <span class="card-sep"></span>
         ${DoodleTemplates.palette.text.map((color, i) => `<button type="button" class="card-color-dot" data-color="${color}" title="${['深棕墨','陶棕','灰蓝','苔绿','灰紫','暖金','白色'][i]}"></button>`).join('')}
+      </div>
+      <div class="ribbon-bar" role="group" aria-label="文字色带">
+        <svg viewBox="0 0 32 22" aria-hidden="true"><path d="m5 14 22-2m-21 5 21-3" stroke="#f3cc66" stroke-width="4" stroke-linecap="round"/><path d="m11 16 6-11 4 11m-8-4h7" fill="none" stroke="#564630" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <span class="card-sep"></span>
+        ${['', ...DoodleTemplates.palette.ribbons].map((color, i) => `<button type="button" class="ribbon-dot${color ? '' : ' is-none'}" data-ribbon="${color}" title="${['无色带','鹅黄','嫩绿','晴蓝','丁香','杏橘'][i]}"></button>`).join('')}
       </div>
     </div>
 
     <div class="sketch-ctx-pop" hidden role="toolbar" aria-label="形状、填充色与撕掉">
       <svg class="hand-frame" aria-hidden="true"></svg>
-      <label class="shape-switch" title="更换形状">
-        <span aria-hidden="true"></span>
-        <select aria-label="更换形状">
-          <option value="rect">圆角框</option><option value="ellipse">椭圆</option>
-          <option value="decision">菱形</option><option value="dashed">虚线框</option>
-        </select>
-      </label>
+      <div class="shape-switch" role="group" aria-label="更换形状"></div>
       ${DoodleTemplates.palette.fill.map((color, i) => `<button type="button" class="fill-dot${color ? '' : ' is-none'}" data-fill="${color}" title="${['无填充','纸白','鹅黄','嫩绿','晴蓝','丁香','杏橘'][i]}"></button>`).join('')}
       <span class="ctx-sep" data-role="fill-sep"></span>
       <button type="button" class="ctx-del" title="撕掉 (Delete)" aria-label="撕掉">
@@ -244,12 +242,21 @@ function mountSketchEditor(node, item, preview = false) {
   const rclickSlip = root.querySelector('.sketch-rclick-slip');
   const textEditorCard = root.querySelector('.sketch-text-card');
   const cardTextarea = root.querySelector('.sketch-card-textarea');
-  const highlighter = textEditorCard.querySelector('.card-highlight');
-  const shapeSwitch = ctxPop.querySelector('.shape-switch');
-  const shapeSelect = shapeSwitch.querySelector('select');
   const dockEl = root.querySelector('.sketch-dock');
-
   const rc = typeof rough !== 'undefined' ? rough.svg(svg) : null;
+  const ribbonBar = textEditorCard.querySelector('.ribbon-bar');
+  const shapeSwitch = ctxPop.querySelector('.shape-switch');
+  for (const kind of ['rect', 'ellipse', 'decision', 'dashed']) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.frame = kind;
+    button.title = kind === 'decision' ? '菱形' : SPAWN_LABELS[kind];
+    button.setAttribute('aria-label', button.title);
+    if (kind === 'decision') {
+      button.innerHTML = '<svg class="tool-icon" viewBox="0 0 28 28"><path d="M3 14Q9 9 14 5L25 14 14 23Q8 18 3 14Z" fill="#e4dff3" stroke="#6f5a43" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+    } else button.append(dockEl.querySelector('[data-spawn="' + kind + '"] .tool-icon').cloneNode(true));
+    shapeSwitch.append(button);
+  }
 
   let sheet = parseSketchBody(item.body);
   let lastSavedBody = item.body || JSON.stringify(sheet);
@@ -898,14 +905,14 @@ function mountSketchEditor(node, item, preview = false) {
   function decorateHandSwatches() {
     if (typeof rough === 'undefined') return;
     const lightFills = new Set(['#ffffff', ...DoodleTemplates.palette.fill]);
-    const swatches = root.querySelectorAll('.ink-dot, .card-color-dot, .fill-dot');
+    const swatches = root.querySelectorAll('.ink-dot, .card-color-dot, .fill-dot, .ribbon-dot');
     swatches.forEach((btn, idx) => {
       btn.innerHTML = '';
       const s = svgEl('svg', { class: 'swatch-svg', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
       const rcDot = rough.svg(s);
       const seed = 7100 + idx * 97;
       const isNone = btn.classList.contains('is-none');
-      const color = btn.dataset.color || btn.dataset.fill || '#ffffff';
+      const color = btn.dataset.color || btn.dataset.ribbon || btn.dataset.fill || '#ffffff';
 
       if (isNone) {
         const blob = rcDot.circle(12, 12, 12.6, {
@@ -1180,14 +1187,14 @@ function mountSketchEditor(node, item, preview = false) {
         const mid = (left + right) / 2;
         const d = 'M' + (left + rand() * 10) + ' ' + (y + 2) + ' Q' + mid + ' ' + (y - rand() * 4) +
           ' ' + (right - rand() * 10) + ' ' + (y - 2);
-        brush.append(svgEl('path', { d, fill: 'none', stroke: '#ffce46', 'stroke-linecap': 'round',
+        brush.append(svgEl('path', { d, fill: 'none', stroke: DoodleTemplates.palette.ribbons.includes(shape.highlightColor) ? shape.highlightColor : DoodleTemplates.palette.ribbons[0], 'stroke-linecap': 'round',
           'stroke-width': fs * .08, opacity: .24 + rand() * .29 }));
       }
     }
     if (columns) {
       // 两边共用一条基线。金额、时间等短值优先按原宽排，长文只收窄自己的栏。
-      const pad = Math.min(15, shape.w * .1);
-      const available = Math.max(1, shape.w - pad * 2 - Math.min(14, shape.w * .1));
+      const pad = Math.min(15, shape.w * .1, fs * .75);
+      const available = Math.max(1, shape.w - pad * 2 - Math.min(14, shape.w * .1, fs * .7));
       const right = Math.min(inkMeasure.measureText(columns[1]).width, available * .55);
       const left = Math.min(inkMeasure.measureText(columns[0]).width, available - right);
       write(columns[0], shape.x + pad, startY, 'start', available - right);
@@ -1210,18 +1217,18 @@ function mountSketchEditor(node, item, preview = false) {
     group.appendChild(textEl);
   }
 
-  function appendArrow(g, geom, seed, color, interactive) {
+  function appendArrow(g, geom, seed, color, interactive, scale = 1) {
     const { p0, p2, cx, cy } = geom;
     const d = `M ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
     if (interactive) {
       g.appendChild(svgEl('path', { d, class: 'edge-hit' }));
       g.appendChild(svgEl('path', { d, class: 'edge-hover-glow' }));
     }
-    g.appendChild(rc.path(d, { seed, roughness: 1.15, stroke: color, strokeWidth: 1.85 }));
+    g.appendChild(rc.path(d, { seed, roughness: 1.15 * scale, stroke: color, strokeWidth: 1.85 * scale }));
     const angle = Math.atan2(p2.y - cy, p2.x - cx);
-    const wing = a => [p2.x - 11.5 * Math.cos(a), p2.y - 11.5 * Math.sin(a)];
+    const wing = a => [p2.x - 11.5 * scale * Math.cos(a), p2.y - 11.5 * scale * Math.sin(a)];
     g.appendChild(rc.linearPath([wing(angle - Math.PI / 6.2), [p2.x, p2.y], wing(angle + Math.PI / 6.2)], {
-      seed: seed + 3, roughness: 0.9, stroke: color, strokeWidth: 1.9,
+      seed: seed + 3, roughness: 0.9 * scale, stroke: color, strokeWidth: 1.9 * scale,
     }));
   }
 
@@ -1268,6 +1275,8 @@ function mountSketchEditor(node, item, preview = false) {
       const sequence = new Map();
       for (const s of sheet.shapes) {
         const g = svgEl('g', { class: 'shape-group', 'data-shape-id': s.id });
+        // 细小的框减轻线重，留足内部写字的空间。
+        const fine = Math.min(1, Math.max(.46, s.h / (s.kind === 'dashed' ? 80 : 40)));
         if (s.tplRole === 'add') {
           const editing = !textEditorCard.hidden && editTarget?.id === s.id;
           g.classList.add('doodle-add');
@@ -1294,10 +1303,10 @@ function mountSketchEditor(node, item, preview = false) {
           paintPicture(g, s);
           layerShapes.appendChild(g);
         } else if (s.kind === 'rect') {
-          const path = s.accent === 'decision' ? diamondPath(s) : makeRoundedRectPath(s.x, s.y, s.w, s.h, 12);
+          const path = s.accent === 'decision' ? diamondPath(s) : makeRoundedRectPath(s.x, s.y, s.w, s.h, 12 * fine);
           const shapeNode = rc.path(path, {
-            seed: s.seed || 1, roughness: 1.25, bowing: 1.05,
-            stroke: s.stroke || '#3d3228', strokeWidth: 1.85,
+            seed: s.seed || 1, roughness: 1.25 * fine, bowing: 1.05,
+            stroke: s.stroke || '#3d3228', strokeWidth: 1.85 * fine,
             fill: s.fill || 'none', fillStyle: 'solid',
           });
           g.appendChild(svgEl('path', { d: path, fill: 'transparent' }));
@@ -1313,8 +1322,8 @@ function mountSketchEditor(node, item, preview = false) {
         } else if (s.kind === 'ellipse') {
           const topic = s.accent === 'topic';
           const shapeNode = rc.ellipse(s.x + s.w / 2, s.y + s.h / 2, s.w, s.h, {
-            seed: s.seed || 1, roughness: 1.25, bowing: 1.0,
-            stroke: topic ? '#cfbff4' : s.stroke || '#3d3228', strokeWidth: topic ? 4.5 : 1.85,
+            seed: s.seed || 1, roughness: 1.25 * fine, bowing: 1.0,
+            stroke: topic ? '#cfbff4' : s.stroke || '#3d3228', strokeWidth: topic ? 4.5 : 1.85 * fine,
             fill: s.fill || 'none', fillStyle: 'solid',
           });
           g.appendChild(svgEl('ellipse', { cx: s.x + s.w / 2, cy: s.y + s.h / 2, rx: s.w / 2, ry: s.h / 2, fill: 'transparent' }));
@@ -1323,9 +1332,9 @@ function mountSketchEditor(node, item, preview = false) {
           layerShapes.appendChild(g);
         } else if (s.kind === 'dashed') {
           const visual = svgEl('g', { style: 'pointer-events:none' });
-          appendHandDashedRect(visual, s.x, s.y, s.w, s.h, 14, {
-            seed: s.seed || 1, stroke: s.stroke || '#6f5a43', strokeWidth: 1.75,
-            dashMin: 10, dashMax: 19, gapMin: 7, gapMax: 12,
+          appendHandDashedRect(visual, s.x, s.y, s.w, s.h, 14 * fine, {
+            seed: s.seed || 1, stroke: s.stroke || '#6f5a43', strokeWidth: 1.75 * fine,
+            dashMin: 10 * fine, dashMax: 19 * fine, gapMin: 7 * fine, gapMax: 12 * fine,
           });
           g.appendChild(visual);
           g.appendChild(svgEl('rect', {
@@ -1348,12 +1357,13 @@ function mountSketchEditor(node, item, preview = false) {
       for (const edge of sheet.edges) {
         const geom = resolveEdgeGeometry(edge);
         const g = svgEl('g', { class: 'edge-group', 'data-edge-id': edge.id });
-        appendArrow(g, geom, edge.seed || 77, edge.color || '#3d3228', true);
+        const fine = Math.min(1, Math.max(.46, Math.hypot(geom.p2.x - geom.p0.x, geom.p2.y - geom.p0.y) / 32));
+        appendArrow(g, geom, edge.seed || 77, edge.color || '#3d3228', true, fine);
 
         if (edge.label) {
           const isEditingEdge = !textEditorCard.hidden && editTarget?.type === 'edge' && editTarget.id === edge.id;
           const lfs = edge.labelSize || 15;
-          const tw = Math.max(36, edge.label.length * (lfs * 0.95) + 14);
+          const tw = Math.max(36 * fine, edge.label.length * (lfs * 0.95) + 14 * fine);
           const th = Math.round(lfs * 1.45);
           g.appendChild(svgEl('rect', {
             x: geom.midX - tw / 2, y: geom.midY - th / 2, width: tw, height: th,
@@ -1446,8 +1456,8 @@ function mountSketchEditor(node, item, preview = false) {
   function positionCtxPop(wx, wy, currentFill, showFills, below, shape) {
     shapeSwitch.hidden = !shape || shape.tplRole || !['rect', 'ellipse', 'dashed'].includes(shape.kind);
     if (!shapeSwitch.hidden) {
-      shapeSelect.value = shape.accent === 'decision' ? 'decision' : shape.kind;
-      shapeSwitch.querySelector('span').textContent = { rect: '▢', ellipse: '○', decision: '◇', dashed: '⬚' }[shapeSelect.value] + ' ˅';
+      const current = shape.accent === 'decision' ? 'decision' : shape.kind;
+      for (const button of shapeSwitch.children) button.setAttribute('aria-pressed', String(current === button.dataset.frame));
     }
     ctxPop.querySelectorAll('.fill-dot, [data-role="fill-sep"]').forEach(el => { el.hidden = !showFills; });
     if (showFills) {
@@ -1475,8 +1485,12 @@ function mountSketchEditor(node, item, preview = false) {
     const previewSize = Math.round(editDraft.fontSize * 1.15);
     cardTextarea.style.fontSize = `${previewSize}px`;
     cardTextarea.style.color = editDraft.color;
-    highlighter.hidden = editDraft.kind === 'edge';
-    highlighter.setAttribute('aria-pressed', String(!!editDraft.highlight));
+    ribbonBar.hidden = editDraft.kind === 'edge';
+    for (const btn of ribbonBar.querySelectorAll('[data-ribbon]')) {
+      const current = editDraft.highlight ? editDraft.highlightColor : '';
+      btn.classList.toggle('is-active', btn.dataset.ribbon === current);
+      btn.setAttribute('aria-pressed', String(btn.dataset.ribbon === current));
+    }
     textEditorCard.querySelector('.column-tip').hidden = !DoodleTemplates.canSplit(editDraft);
     cardTextarea.classList.toggle('white-ink', editDraft.color === '#ffffff');
     const map = sizeTierMapFor(editDraft.kind);
@@ -1515,6 +1529,7 @@ function mountSketchEditor(node, item, preview = false) {
       editDraft = {
         kind: s.kind, accent: s.accent, tplRole: s.tplRole,
         highlight: DoodleTemplates.highlighted(s),
+        highlightColor: s.highlightColor || DoodleTemplates.palette.ribbons[0],
         fontSize: s.fontSize || defaultFontSize(s.kind),
         color: s.textColor || (s.kind === 'text' && s.stroke) || '#3d3228',
         origText: s.text || '',
@@ -1570,7 +1585,8 @@ function mountSketchEditor(node, item, preview = false) {
           if (!editTarget.draftShape) deleteItem('shape', s.id);
           selection = null;
         } else {
-          const brushChanged = DoodleTemplates.highlighted(s) !== editDraft.highlight;
+          const colorChanged = editDraft.highlight && (s.highlightColor || DoodleTemplates.palette.ribbons[0]) !== editDraft.highlightColor;
+          const brushChanged = colorChanged || DoodleTemplates.highlighted(s) !== editDraft.highlight;
           const changed = brushChanged || s.text !== val || s.fontSize !== editDraft.fontSize || s.textColor !== editDraft.color;
           if (changed) pushHistory();
           if (editTarget.draftShape) {
@@ -1585,6 +1601,7 @@ function mountSketchEditor(node, item, preview = false) {
           s.fontSize = editDraft.fontSize;
           s.textColor = editDraft.color;
           if (brushChanged) s.highlight = editDraft.highlight;
+          if (colorChanged) s.highlightColor = editDraft.highlightColor;
           if (s.kind === 'text') {
             s.stroke = editDraft.color;
             const sz = measureNoteSize(val, s.fontSize);
@@ -1829,9 +1846,12 @@ function mountSketchEditor(node, item, preview = false) {
       syncTextCardPreview();
     });
   });
-  highlighter.addEventListener('click', () => {
-    if (!editDraft || editDraft.kind === 'edge') return;
-    editDraft.highlight = !editDraft.highlight;
+  ribbonBar.addEventListener('mousedown', e => e.preventDefault());
+  ribbonBar.addEventListener('click', e => {
+    const button = e.target.closest('[data-ribbon]');
+    if (!button || !editDraft || editDraft.kind === 'edge') return;
+    editDraft.highlight = !!button.dataset.ribbon;
+    if (editDraft.highlight) editDraft.highlightColor = button.dataset.ribbon;
     syncTextCardPreview();
   });
   cardTextarea.addEventListener('keydown', (e) => {
@@ -1954,16 +1974,18 @@ function mountSketchEditor(node, item, preview = false) {
     s.kind = kind;
     s.fill = fill;
   }
-  shapeSelect.addEventListener('change', () => {
+  shapeSwitch.addEventListener('click', e => {
+    const btn = e.target.closest('[data-frame]');
+    if (!btn || btn.getAttribute('aria-pressed') === 'true') return;
     if (!isEditable() || selection?.type !== 'shape') return;
     const s = sheet.shapes.find(it => it.id === selection.id);
     if (!s || s.tplRole || !['rect', 'ellipse', 'dashed'].includes(s.kind)) return;
     pushHistory();
-    const next = shapeSelect.value;
+    const next = btn.dataset.frame;
     restyleFrame(s, next === 'decision' ? 'rect' : next, s.fill);
     if (next === 'decision') s.accent = 'decision';
     else if (['decision', 'topic'].includes(s.accent)) delete s.accent;
-    shapeSelect.blur();
+    btn.blur();
     saveSheet();
     render();
   });
@@ -2161,9 +2183,20 @@ function mountSketchEditor(node, item, preview = false) {
     s.x = clampX(snap.x);
     s.y = clampY(snap.y);
     render();
-    if (!snap.guides.length || s.x !== snap.x || s.y !== snap.y) return;
+    if (s.x === snap.x && s.y === snap.y) drawGuides(snap.guides);
+  }
+
+  function resizeShape(s, act, free) {
+    const { guides, ...size } = DoodleSnap.resize(s, act.orig, act.dir, act.dx, act.dy, sheet.shapes, free ? 0 : 5, measureNoteSize);
+    Object.assign(s, size);
+    render();
+    drawGuides(guides);
+  }
+
+  function drawGuides(guides) {
+    if (!guides.length) return;
     const lines = svgEl('g', { class: 'alignment-guides', 'pointer-events': 'none', stroke: '#658095', 'stroke-width': 1.2 });
-    for (const { x1, y1, x2, y2, gap } of snap.guides) {
+    for (const { x1, y1, x2, y2, gap } of guides) {
       lines.append(svgEl('line', { x1, y1, x2, y2, 'stroke-dasharray': gap ? 'none' : '4 3' }));
       if (gap) {
         const dx = x1 === x2 ? 3 : 0, dy = y1 === y2 ? 3 : 0;
@@ -2176,9 +2209,12 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   function toggleSnap(e) {
-    if (e.key !== 'Alt' || e.repeat || interaction?.kind !== 'move-shape' || !interaction.moved || interaction.ghost) return;
+    if (e.key !== 'Alt' || e.repeat || !interaction || interaction.ghost) return;
     const s = sheet.shapes.find(it => it.id === interaction.shapeId);
-    if (s) dragShape(s, interaction.rawX, interaction.rawY, e.altKey);
+    if (!s) return;
+    if (interaction.kind === 'resize' && interaction.dx != null) resizeShape(s, interaction, e.altKey);
+    else if (interaction.kind === 'move-shape' && interaction.moved)
+      dragShape(s, interaction.rawX, interaction.rawY, e.altKey);
   }
   window.addEventListener('keydown', toggleSnap);
   window.addEventListener('keyup', toggleSnap);
@@ -2222,35 +2258,9 @@ function mountSketchEditor(node, item, preview = false) {
     } else if (interaction.kind === 'resize') {
       const s = sheet.shapes.find(it => it.id === interaction.shapeId);
       if (!s) return;
-      const dx = w.x - interaction.startX, dy = w.y - interaction.startY, o = interaction.orig;
-      if (s.kind === 'image' || s.kind === 'sticker') {
-        const west = interaction.dir.includes('w'), north = interaction.dir.includes('n');
-        const scale = Math.max(32 / Math.max(o.w, o.h), 1 + ((west ? -dx : dx) * o.w + (north ? -dy : dy) * o.h) / (o.w ** 2 + o.h ** 2));
-        s.w = Math.max(1, Math.round(o.w * scale)); s.h = Math.max(1, Math.round(o.h * scale));
-        s.x = west ? o.x + o.w - s.w : o.x;
-        s.y = north ? o.y + o.h - s.h : o.y;
-        render();
-        return;
-      }
-      if (s.kind === 'text') {
-        const rawH = interaction.dir.includes('n') ? (o.h - dy) : (o.h + dy);
-        const scale = Math.max(0.5, rawH / Math.max(24, o.h));
-        const nextFs = Math.max(12, Math.min(72, Math.round(o.fontSize * scale)));
-        s.fontSize = nextFs;
-        const sz = measureNoteSize(s.text, nextFs);
-        s.x = interaction.dir.includes('w') ? Math.round(o.x + o.w - sz.w) : o.x;
-        s.y = interaction.dir.includes('n') ? Math.round(o.y + o.h - sz.h) : o.y;
-        s.w = sz.w; s.h = sz.h;
-        render();
-        return;
-      }
-      let nx = o.x, ny = o.y, nw = o.w, nh = o.h;
-      if (interaction.dir.includes('e')) nw = Math.max(60, o.w + dx);
-      if (interaction.dir.includes('s')) nh = Math.max(40, o.h + dy);
-      if (interaction.dir.includes('w')) { nw = Math.max(60, o.w - dx); nx = o.x + (o.w - nw); }
-      if (interaction.dir.includes('n')) { nh = Math.max(40, o.h - dy); ny = o.y + (o.h - nh); }
-      s.x = Math.round(nx); s.y = Math.round(ny); s.w = Math.round(nw); s.h = Math.round(nh);
-      render();
+      interaction.dx = w.x - interaction.startX;
+      interaction.dy = w.y - interaction.startY;
+      resizeShape(s, interaction, e.altKey);
     } else if (interaction.kind === 'connect') {
       previewConnection(interaction, w);
     } else if (interaction.kind === 'bend') {

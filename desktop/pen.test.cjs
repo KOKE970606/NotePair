@@ -536,14 +536,15 @@ test('pen 读写便利贴与涂鸦板的 autoCarry / skipReview 标记且改写�
   assert.equal(store.find(r => r.noteId === sk.id).placement.color, SKETCH_COLOR);
 });
 
-test('熊 CLI 按手账当天铺周计划，窄画板只收窄外框，改字保留纸色、坐标、贴纸、原笔迹和开关', async () => {
+test('熊 CLI 按手账当天铺周计划，窄画板等比适配，改字保留纸色、坐标、贴纸、原笔迹和开关', async () => {
   const { pen, store } = memoryPen(560, '2026-12-31');
   const created = await pen({
     command: 'sketch create', template: 'week', sections: 2, title: '逛市集',
     data: JSON.stringify({ edits: { job0a: '借雨棚' } }), autoCarry: true, skipReview: true,
   });
   assert.equal(created.width, 560);
-  assert.match(created.warnings[0], /滚动/);
+  assert.match(created.warnings[0], /等比/);
+  assert.equal(created.height, 597);
   const { id } = created;
   const { sketch } = await pen({ command: 'sketch read', id });
   const find = key => sketch.shapes.find(s => s.id === key);
@@ -762,6 +763,32 @@ test('熊 CLI 账本和编辑卡共用单个 Tab 分栏，允许一侧留空，�
   assert.ok(highlighted(entry));
   assert.deepEqual(columns(entry), ['车票', '']);
   assert.deepEqual(read.shapes.find(s => s.id === 'balance'), find('balance'));
+});
+
+test('熊 CLI 与收藏共用五种文字色带，开关保留已选颜色，旧标题默认黄色', async () => {
+  const { pen } = memoryPen();
+  const { favorite, highlighted, palette } = require('./doodle-templates.js');
+  const { sketchColors } = await pen({ command: 'status' });
+  assert.deepEqual(sketchColors.ribbons, palette.ribbons);
+  assert.equal(sketchColors.ribbons.length, 5);
+  const { id } = await pen({ command: 'sketch create', template: 'ledger' });
+  let { sketch } = await pen({ command: 'sketch read', id });
+  const title = () => sketch.shapes.find(s => s.id === 'main');
+  assert.ok(highlighted(title()));
+  const change = async patch => {
+    await pen({ command: 'sketch patch', id, version: sketch.version, data: JSON.stringify({ updateShapes: [{id: 'main', ...patch}] }) });
+    ({ sketch } = await pen({command: 'sketch read', id}));
+  };
+  for (const color of palette.ribbons) {
+    await change({highlightColor: color});
+    assert.ok(highlighted(title()));
+    assert.equal(title().highlightColor, color);
+    assert.ok(favorite(sketch, sketch.width, sketch.height));
+    await change({highlight: false});
+    assert.equal(highlighted(title()), false);
+    assert.equal(title().highlightColor, color);
+  }
+  await assert.rejects(change({ highlightColor: '#001122' }), /highlightColor/);
 });
 
 test('熊 CLI 返回新旧色板，模板字、边框、箭头和笔迹原色均可写入', async () => {

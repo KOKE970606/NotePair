@@ -315,7 +315,8 @@ aside[hidden] { display: none; }
 /* ---- 饮品一排：喝水、咖啡、牛奶、奶茶 ---- */
 /* 按内容多宽就多宽（max-content）：不能用 auto，auto 会被所在窗口的宽度压住——桌面窄条一开始按原纸开得窄，
    杯子就被挤在里面、量出来也只有那么宽，窗口永远开不大，「喝」和小熊头被裁掉。 */
-.note.is-drink { width: max-content !important; height: max-content !important; }
+.note.is-drink { width: max-content !important; height: max-content !important; isolation: isolate; }
+.note.is-sketch { isolation: isolate; }
 .note.is-drink > .resize, .note.is-drink > .photo-rotate { display: none !important; }
 /* 整条都能拖，不再只靠左边一道竖条。 */
 .note.is-drink .grip { display: none; }

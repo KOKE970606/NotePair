@@ -293,7 +293,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>没配模型就不调、不记账；调失败或回来的东西读不懂，原稿都留着。后台自动重试最多 5 次，间隔 1、5、15、60 分钟，第 5 次还失败就「已停」，在管理页改好模型后重新开始（每日整理的次数记在整理表的 <code>attempts</code> 列，知识库的只在内存里）。你自己点的「再理一次」「现在就理」不算次数。</li>
     <li>每次调用都在 <code>model-calls/</code> 记一行：哪个调用、哪个模型、多久、多少 token、成没成。管理页的「错误记录」「统计」就读这里。</li>
     <li>有标签的一条也能汇总，汇总和失效判断都取最新 120 条。匹配时以 <code>summary.sourceCount</code> 标明实际覆盖数，过期时为 null。四组设置在 <code>settings.ts</code> 的 <code>MODULES</code> 里列出。</li>
-    <li>涂鸦板底栏「模板」与熊 CLI 共用 <code>doodle-cards.js</code> 的九种卡片（1–4 区）。<code>town:doodle-template</code> 核对窗口、账号、日期与原件。当天空板原位铺开，已有内容时另建。<code>doodle-templates.js</code> 校验收藏、兼容旧分组，并与 CLI 共用色板和单行 Tab 分栏。<code>doodle-snap.js</code> 计算拖动对齐与等距，辅助线仅留在交互层。CLI 可用 <code>sketch patch</code> 指定 <code>align</code>。图形保留原编号切换框形，<code>highlight</code> 控制文字底刷。每日整理按 sampleText、sampleLabel 过滤未改写的样例。从「⋯」收藏当前板，不带照片及其关联线。按 templateScope 分主机和账号存于客户端 localStorage。组件复制通过 doodle-copy / doodle-paste 传递临时快照，粘贴时复核目标板权限。</li>
+    <li>涂鸦板底栏「模板」与熊 CLI 共用 <code>doodle-cards.js</code> 的九种卡片。五种可选布局，CLI 保留 1–4 区。新板与模板按可见宽高适配。<code>town:doodle-template</code> 核对窗口、账号、日期与原件。当天空板原位铺开，已有内容时另建。<code>doodle-templates.js</code> 校验收藏、兼容旧分组，并与 CLI 共用色板和单行 Tab 分栏。<code>doodle-snap.js</code> 计算移动对齐、等距与拉角等宽等高，辅助线仅留在交互层。CLI 可用 <code>sketch patch</code> 指定 <code>align</code>。图形保留原编号切换框形，<code>highlight</code> 和 <code>highlightColor</code> 控制文字底刷与色带颜色。每日整理按 sampleText、sampleLabel 过滤未改写的样例。从「⋯」收藏当前板，不带照片及其关联线。按 templateScope 分主机和账号存于客户端 localStorage。组件复制通过 doodle-copy / doodle-paste 传递临时快照，粘贴时复核目标板权限。</li>
     <li>每日整理由 <code>note-review.ts</code> 提取涂鸦板文字和关系，<code>notes.sketch_before_review</code> 保留升级时的旧板版本，避免自动补发。整理接口返回 <code>sketchIds</code>，缩略图在本机绘制并可回到原板。旧客户端仍可访问原接笔接口。</li>
   </ul>
 </section>
@@ -326,7 +326,7 @@ footer { color: var(--soft); font-size: 13px; }
         <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态</dd>
         <dt>photo-cache/</dt><dd>按主机、账号和图片编号缓存缩略图，长边 480 像素，总上限 128 MiB。原图按需读取。</dd>
         <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
-        <dt>pet.json</dt><dd>小熊在哪（含多屏）、多大，以及小镇窗口位置、大小和布局版本。旧默认尺寸只切换一次到宽版（1200 × 880）。</dd>
+        <dt>pet.json</dt><dd>小熊在哪（含多屏）、多大，以及小镇窗口位置、大小和布局版本。旧默认 848 × 920 或 1200 × 760 只升级一次至 1200 × 880，保存时写入布局版本 3。</dd>
         <dt>keycount.json</dt><dd>还没交给主机的键鼠次数</dd>
         <dt>tray-device.json</dt><dd>这台电脑的指纹</dd>
         <dt>desktop-tray/&lt;指纹&gt;.json</dt><dd>这台电脑上的收纳盒，不进主机</dd>

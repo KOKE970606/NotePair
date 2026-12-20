@@ -51,7 +51,7 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 
 `sketch create --template 名称 [--sections 1|2|3|4] [--title 标题] [--json JSON | --file UTF8路径 | --stdin] [--near 编号 | --x N --y N]`
 
-省略分区数时沿用[各模板默认值](guide.md#小熊模板册)。模板按手账当天生成，周计划从周一到周日。纸面尺寸 `672×716`，画板较窄时只收窄外框，可在板内滚动。不要同时传 `--width`、`--height` 或 `--layout`。
+省略 `--sections` 时采用[默认布局](guide.md#小熊模板册)。小镇里四象限、思维导图、分类清单、随手记账和流程图提供布局缩略图。为兼容已有脚本，九套内置模板仍接受 `--sections 1` 到 `4`。周计划从周一到周日。以 `672×716` 为基准，按可用宽度和小镇可见高度等比适配内容，返回实际宽高。不要同时传 `--width`、`--height` 或 `--layout`。
 
 九种模板都可改标题 `main`、开头一句 `intro` 和页尾 `memo`。框里的字尽量写短，保留原版留白。下表列出各版常用的组件编号。
 
@@ -92,7 +92,7 @@ node $pen --check sketch patch --id <编号> --version <版本号> --json '{"add
 
 - `sketch list [--date YYYY-MM-DD] [--query 关键词]` 列出某天涂鸦板的标题、位置尺寸与元素计数，省略笔迹点阵。
 - `sketch read --id <编号> [--date YYYY-MM-DD]`：读回完整 `title`、`shapes`、`edges`、`strokes` 与最新 `version`。
-- `sketch create [--title 标题] [--json STR | --file UTF8路径 | --stdin] [--layout auto|none] [--near 编号 | --x N --y N] [--width N --height N]` 可不传内容先建空白涂鸦板。默认尺寸 `640×420`，允许范围 `460–1080 × 280–940`。
+- `sketch create [--title 标题] [--json STR | --file UTF8路径 | --stdin] [--layout auto|none] [--near 编号 | --x N --y N] [--width N --height N]` 可不传内容先建空白涂鸦板。无内容且未指定尺寸时按 `672×716` 适配，允许范围 `460–1080 × 280–940`。
 - `sketch update --id <编号> --version <版本号> [--title ...] [--json|--file|--stdin] [--layout auto|none] [--width N --height N --x N --y N]` 仅改今天小镇里的涂鸦板。只传 `--title` 或位置尺寸时完整保留原有图形与笔迹。
 - `sketch patch --id <编号> --version <版本号> [--json|--file|--stdin]` 增量修改。JSON 顶层可包含 `title`、`addShapes`、`updateShapes`、`removeShapes`（会自动删除关联箭头）、`align`、`addEdges`、`updateEdges`、`removeEdges`、`addStrokes`、`removeStrokes`、`clearStrokes`。只切换整板标记时可以省略 JSON。
 - 同一次补框和连线时，给新框指定唯一的 `id`，箭头直接引用该编号。补框缺少坐标或超出安全区时，先在当前纸面找空位。放不下就整次取消，可先放大纸面再重试。
@@ -115,6 +115,8 @@ node $pen --check sketch patch --id <编号> --version <版本号> --json '{"add
 - 普通 `rect` 单行文字用一个 Tab 分隔，可留空一侧。JSON 写 `"车费\t20 元"`，解析后中间是一个制表符。随手记账可用 `{"edits":{"entry7":"车费\t20 元"}}`，结余不会自动变化。
 - `updateShapes` 里的 `kind` 可选圆角框 `rect`、椭圆 `ellipse` 或虚线框 `dashed`。菱形用 `{"id":"a","kind":"rect","accent":"decision"}`，恢复圆角框用 `{"id":"a","kind":"rect","accent":null}`。无需拆掉连线。
 - 自由文字和图形可传 `"highlight":true` 或 `false`，不用于图片或贴纸。修改时省略此字段保留原设置。旧板没有设置时，`accent` 为 `heading` 或 `section` 的字仍有高亮。
+- `highlightColor` 单独指定时开启色带，和 `highlight:false` 同传会记住颜色并关闭。鹅黄 `#ffce46`、嫩绿 `#a4ce91`、晴蓝 `#94c8e8`、丁香 `#c6afe5`、杏橘 `#f5b28b`，可用 `status` 查询 `sketchColors.ribbons`。传入其他值会报错。色带和 `textColor` 字色独立。
+- 桌面拖角缩放时自动对齐相近边或尺寸，按住 Alt 临时跳过。CLI 精确改尺寸用 `updateShapes` 的 `w`、`h`，无需模拟吸附。
 
 ### 涂鸦板色板
 

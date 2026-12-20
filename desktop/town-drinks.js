@@ -158,6 +158,12 @@ async function addNote(point, body = '') {
       y: Math.max(TAPE_COLORS.includes(point.color) ? 8 : 38, point.y),
     } : point;
     if (seed && point?.width) Object.assign(seed, { width: point.width, height: point.height });
+    if (town && seed?.color === SKETCH_COLOR) {
+      Object.assign(seed, DoodleTemplates.paperSize(seed.width || SKETCH_SIZE.width, seed.height || SKETCH_SIZE.height,
+        boardWidth(), viewport.clientHeight));
+      seed.x = Math.max(0, Math.min(point.x, boardWidth() - seed.width));
+      seed.y = Math.max(viewport.scrollTop + 20, Math.min(point.y, viewport.scrollTop + viewport.clientHeight - seed.height - 20));
+    }
     const item = await api.add(seed || { x: viewport.scrollLeft + 55 + count % 4 * 36, y: viewport.scrollTop + 48 + count % 4 * 30 });
     if (!item) return;
     // 带着字建的贴（整理卡「带到今天」）：先写进去再画出来、再聚焦，编辑器一出来就是这些字。

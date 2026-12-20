@@ -1,6 +1,6 @@
 // 涂鸦板（F27）的校验、自动纠偏与自动排版引擎。与 town-sketch.js 共用同一套尺寸、色板和结构口径。
 const crypto = require('node:crypto');
-const { validSticker, USER_ART, palette, columns, frameInk } = require('./doodle-templates.js');
+const { validSticker, USER_ART, palette, columns, frameInk, paperSize, fitPaper } = require('./doodle-templates.js');
 const { makeCard } = require('./doodle-cards.js');
 
 // 和桌面共用色板，兼容旧墨色及模板的三种描边。自由文字的描边也会使用字色。
@@ -280,6 +280,9 @@ function normalizeShape(raw, usedIds, warnings, original, patch) {
     kind = 'rect';
   }
   if (src.highlight !== undefined && typeof src.highlight !== 'boolean') throw Error('highlight 只能用 true 或 false');
+  const ribbon = src.highlightColor?.toLowerCase?.();
+  if (src.highlightColor !== undefined && !palette.ribbons.includes(ribbon))
+    throw Error('highlightColor 请使用 status 返回的 sketchColors.ribbons 色值');
   // 改文字、颜色或外形时，原稿的半像素、窄框、旧墨色都保持原样。
   const keep = key => patch && !Object.hasOwn(patch, key) && Object.hasOwn(src, key);
   let id = patch ? patch.id : typeof src.id === 'string' && src.id.trim() ? src.id.trim().slice(0, 48) : '';
@@ -333,6 +336,7 @@ function normalizeShape(raw, usedIds, warnings, original, patch) {
         (isNote && ['heading', 'summary', 'section'].includes(src.accent))
         ? { accent: src.accent } : {}),
       ...(src.highlight !== undefined ? { highlight: src.highlight } : {}),
+      ...(ribbon ? { highlightColor: ribbon } : {}),
       x: hasX ? rawX : 0,
       y: hasY ? rawY : 0,
       w: keep('w') ? src.w : w,
@@ -646,25 +650,26 @@ function serializeSketch(sheet, previous) {
   return body;
 }
 
-// 模板册已经排好版。保留纸内的半像素、手绘笔触和贴纸，窄画板只收窄外框。
+// 与小镇共用铺纸尺寸和等比适配，已保存的手账不随窗口变化。
 function buildCard(src, options) {
   if (Object.keys(src).some(key => !['edits', 'autoCarry', 'skipReview'].includes(key)))
     throw Error('模板用 edits 按编号改字，不能同时传入自由排版内容');
   const { edits = {} } = src;
   if (!edits || typeof edits !== 'object' || Array.isArray(edits)) throw Error('edits 应为编号和文字组成的对象');
   if (options.title !== undefined && Object.hasOwn(edits, 'main')) throw Error('标题只用 --title 或 edits.main 其中一种');
-  const card = makeCard({
+  const original = makeCard({
     kind: options.template, day: options.day, n: options.sections,
     edits: options.title === undefined ? edits : { ...edits, main: options.title },
   });
+  const card = fitPaper(original, options.room, options.visibleHeight);
   const sheet = JSON.parse(card.body);
   for (const key of ['autoCarry', 'skipReview']) {
     if ((options[key] ?? src[key]) === true) sheet[key] = true;
   }
   const body = serializeSketch(sheet);
   const warnings = [];
-  if (options.room < card.width) warnings.push(`画板宽度只有 ${options.room}px，模板保持原位，可在板内滚动查看`);
-  return { body, sheet, width: Math.min(card.width, options.room ?? card.width), height: card.height, warnings };
+  if (card !== original) warnings.push(`模板已等比适配到 ${card.width}×${card.height} 的涂鸦板`);
+  return { body, sheet, width: card.width, height: card.height, warnings };
 }
 
 function buildSketch(rawSpec = {}, options = {}) {
@@ -729,11 +734,14 @@ function buildSketch(rawSpec = {}, options = {}) {
   const maxW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, Number(options.room) || SKETCH_MAX_W));
   let width = Number.isFinite(Number(options.width))
     ? Math.max(SKETCH_MIN_W, Math.min(maxW, Math.round(Number(options.width))))
-    : Math.max(640, Math.min(maxW, box ? Math.ceil(box.w + SAFE.left + SAFE.right) : 640));
+    : Math.min(maxW, Math.max(640, box ? Math.ceil(box.w + SAFE.left + SAFE.right) : 640));
   let height = Number.isFinite(Number(options.height))
     ? Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, Math.round(Number(options.height))))
     : Math.max(420, Math.min(SKETCH_MAX_H, box ? Math.ceil(box.h + SAFE.top + SAFE.bottom) : 420));
 
+  if (!prev && !shapes.length && !strokes.length && !rawEdges.length && options.width == null && options.height == null) {
+    ({ width, height } = paperSize(672, 716, maxW, options.visibleHeight));
+  }
   if (warnings && Number.isFinite(Number(options.width)) && width !== Math.round(Number(options.width))) {
     warnings.push(`涂鸦板宽度 ${options.width} 超出范围，已调整为 ${width}`);
   }
@@ -887,6 +895,7 @@ function applySketchPatch(existingRaw, patchSpec = {}, placement = {}, options =
       if (idx === -1) { warnings.push(`未找到要修改的图形 ${patch.id}`); continue; }
       const original = sheet.shapes[idx];
       const merged = { ...original, ...patch };
+      if (patch.highlightColor !== undefined && patch.highlight === undefined) merged.highlight = true;
       const tempIds = new Set([...usedIds]);
       tempIds.delete(merged.id);
       const { shape } = normalizeShape(merged, tempIds, warnings, isArtwork(original) ? original : null, patch);

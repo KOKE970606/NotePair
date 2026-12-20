@@ -1227,6 +1227,11 @@ test('小镇旧默认尺寸在原屏幕中心位置展开一次，允许手动�
     { x: -1600, y: 60, width: 1200, height: 880, minWidth: 748, minHeight: 460 });
   assert.deepEqual(fitBoardBounds({ ...saved, layoutVersion: 2 }, screen),
     { ...saved, minWidth: 748, minHeight: 460 });
+  const wide = { x: -1500, y: 90, width: 1200, height: 760 };
+  assert.deepEqual(fitBoardBounds({ ...wide, layoutVersion: 2 }, screen),
+    { ...wide, y: 30, height: 880, minWidth: 748, minHeight: 460 });
+  assert.equal(fitBoardBounds({ ...wide, layoutVersion: 3 }, screen).height, 760);
+  assert.equal(fitBoardBounds({ ...wide, width: 1201, layoutVersion: 2 }, screen).height, 760);
 });
 
 test('小镇首次打开和旧默认尺寸换宽版时都不超出小屏工作区', () => {
@@ -1338,8 +1343,8 @@ test('草图纸有独立默认尺寸、宽高上限和 232×164 折起缩略卡'
   const h = setup(t);
   h.controller.show(true);
   const sketch = await h.add({ x: 80, y: 60, color: SKETCH_COLOR });
-  assert.equal(sketch.width, 640);
-  assert.equal(sketch.height, 420);
+  assert.equal(sketch.width, 672);
+  assert.equal(sketch.height, 716);
 
   const regular = await h.add({ x: 100, y: 80, color: COLORS[0], width: 1080, height: 940 });
   assert.equal(regular.width, 760);

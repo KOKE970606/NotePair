@@ -3,14 +3,14 @@
   const templates = typeof module === 'object' && module.exports ? require('./doodle-templates.js') : window.DoodleTemplates;
   const catalog = [
     { kind: 'week', label: '周计划', title: '我的摆摊周', n: 3 },
-    { kind: 'quadrant', label: '四象限', title: '摆摊前，先做什么？', n: 4 },
-    { kind: 'map', label: '思维导图', title: '小摊卖什么？', n: 4 },
+    { kind: 'quadrant', layouts: [1, 2, 3, 4], label: '四象限', title: '摆摊前，先做什么？', n: 4 },
+    { kind: 'map', layouts: [1, 2, 3, 4], label: '思维导图', title: '小摊卖什么？', n: 4 },
     { kind: 'schedule', label: '日程表', title: '出摊这一天', n: 4 },
-    { kind: 'list', label: '分类清单', title: '野餐篮里装什么？', n: 3 },
-    { kind: 'ledger', label: '随手记账', title: '摆摊小账本', n: 2 },
+    { kind: 'list', layouts: [1, 2, 3, 4], label: '分类清单', title: '野餐篮里装什么？', n: 3 },
+    { kind: 'ledger', layouts: [1, 2, 3, 4], label: '随手记账', title: '摆摊小账本', n: 2 },
     { kind: 'journal', label: '日记回顾', title: '雨里的小花摊', n: 3 },
     { kind: 'cards', label: '灵感卡片', title: '把春天装进信封', n: 4 },
-    { kind: 'flow', label: '流程图', title: '下雨还去野餐吗？', n: 3 },
+    { kind: 'flow', layouts: [1, 2, 3, 4], label: '流程图', title: '下雨还去野餐吗？', n: 3 },
   ];
   const W = 672,
     H = 716;

@@ -5,7 +5,6 @@ const sketchAssist = (() => {
   const tabs = dialog.querySelectorAll('[data-page]');
   const graph = find('#assistGraph'),
     deck = find('#templateDeck'),
-    index = find('#templateIndex'),
     counts = find('#templateCounts');
   const footer = find('footer'),
     status = find('#assistStatus'),
@@ -150,7 +149,7 @@ const sketchAssist = (() => {
     page('mine');
   }
 
-  // 模板册只绘制中心及左右相邻的纸，翻到时再创建其余画面。
+  // 保留不同布局各自的分类标题，普通事项跨布局共用。
   function specFor(row) {
     if (row.kind === 'favorite') return row;
     const edits = {};
@@ -161,8 +160,7 @@ const sketchAssist = (() => {
     }
     return { kind: 'card', template: row.kind, n: row.n, edits };
   }
-  function draw(slot, row) {
-    slot.replaceChildren();
+  function draw(slot, row, animate = false) {
     try {
       const spec = specFor(row);
       const snapshot = row.kind === 'favorite';
@@ -171,7 +169,15 @@ const sketchAssist = (() => {
         : DoodleCards.makeCard({ ...spec, kind: row.kind, day: active.today });
       // 旧收藏可能包含超过外窗高度的长板。
       if (snapshot) paper.height = Math.max(paper.height, DoodleTemplates.height(paper.body) - 88);
-      const svg = mountSketchEditor(document.createElement('div'), { ...paper, id: 'template-' + ++serial }, true);
+      slot.previewId ??= 'template-' + ++serial;
+      const svg = mountSketchEditor(document.createElement('div'), { ...paper, id: slot.previewId }, true);
+      const existing = slot.querySelector('.template-paper');
+      if (existing && animate && !calm.matches) {
+        updateLayout(existing, svg);
+        slot.preview = paper;
+        return;
+      }
+      slot.replaceChildren();
       const page = element(slot, 'div', '', 'note is-sketch template-paper');
       page.style.aspectRatio = paper.width + '/' + paper.height;
       page.style.width = Math.min(100, (100 * 716 * paper.width) / (672 * paper.height)) + '%';
@@ -179,76 +185,150 @@ const sketchAssist = (() => {
       slot.preview = paper;
     } catch {
       slot.preview = null;
+      slot.replaceChildren();
       element(slot, 'p', '这张模板暂时打不开', 'template-error');
     }
   }
+  // 仅让发生变化的图形叠化，标题、相同笔迹和没有移动的贴纸留在纸上。
+  function updateLayout(page, next) {
+    const svg = page.querySelector('svg');
+    for (const old of svg.querySelectorAll('[data-fading]')) old.remove();
+    for (const layer of svg.querySelector('.sketch-viewport').children) {
+      const incoming = next.querySelector('.' + layer.classList[0]);
+      if (!incoming) continue;
+      const old = new Set(layer.children);
+      for (const el of [...incoming.children]) {
+        const prev = [...old].find(item => item.isEqualNode(el) ||
+          (el.firstElementChild?.localName === 'image' && el.firstElementChild.isEqualNode(item.firstElementChild)));
+        if (prev) {
+          old.delete(prev);
+          layer.append(prev);
+          continue;
+        }
+        layer.append(el);
+        el.animate([{opacity:0}, {opacity:1}], {duration:210, easing:'ease-out'});
+      }
+      for (const el of old) {
+        el.dataset.fading = '';
+        el.setAttribute('aria-hidden', 'true');
+        el.removeAttribute('data-shape-id');
+        el.removeAttribute('data-edge-id');
+        el.animate([{opacity:1}, {opacity:0}], {duration:160, easing:'ease-in'}).onfinish = () => el.remove();
+      }
+    }
+  }
+
   function turn(next) {
-    if (!active || active.busy || !active.rows.length) return;
+    const job = active;
+    if (!job || job.busy || !job.rows.length) return;
     finishEdit();
     status.textContent = '';
-    active.i = (next + active.rows.length) % active.rows.length;
-    arrange();
+    cancelAnimationFrame(job.frame);
+    const size = job.rows.length;
+    const target = size < 6 ? Math.max(0, Math.min(size - 1, next)) : next;
+    const from = job.offset + target - job.i;
+    job.i = (target + size) % size;
+    controls(job);
+    if (calm.matches || Math.abs(from) < .002) return arrange();
+    const start = performance.now();
+    function frame(now) {
+      if (active !== job) return;
+      const t = Math.min(1, Math.max(0, now - start) / 330);
+      arrange(from * (1 - t) ** 3);
+      if (t < 1) job.frame = requestAnimationFrame(frame);
+    }
+    frame(start);
   }
+
+  // 用同一条连续位置曲线处理跟手和松手。两侧各留一张缓冲，用淡出替代直接卸载。
   function arrange(delta = 0) {
     const job = active;
     if (!job?.rows.length) return;
+    job.offset = delta;
     const size = job.rows.length;
-    const w = Math.min(542, graph.clientWidth * 0.72, ((graph.clientHeight - 16) * 672) / 716);
-    const gap = Math.min(w * 0.73, graph.clientWidth * 0.31);
+    const w = Math.min(574, graph.clientWidth * .72, (graph.clientHeight - 18) * 672 / 716);
+    const gap = Math.min(w * .73, graph.clientWidth * .31);
     graph.style.setProperty('--card-w', w + 'px');
-    graph.style.setProperty('--card-h', (w * 716) / 672 + 'px');
-    const row = job.rows[job.i];
+    graph.style.setProperty('--card-h', w * 716 / 672 + 'px');
     job.slots.forEach((slot, i) => {
-      let k = i - job.i;
-      if (k > size / 2) k -= size;
-      if (k < -size / 2) k += size;
-      slot.hidden = Math.abs(k) > 2;
+      let v = i - job.i + delta;
+      if (size >= 6) v -= Math.round(v / size) * size;
+      const d = Math.abs(v);
+      slot.hidden = d > 3;
       if (slot.hidden) {
-        delete slot.dataset.side;
-        if (slot.hasChildNodes()) {
+        if (d > 4 && job.tab === 'mine' && slot.preview) {
           slot.replaceChildren();
           slot.preview = null;
         }
         return;
       }
       if (!slot.hasChildNodes()) draw(slot, job.rows[i]);
-      const v = k + delta,
-        d = Math.abs(v),
-        s = Math.sign(v),
-        r = Math.min(1, d);
-      const x = s * (gap * r + Math.max(0, d - 1) * w * 0.4);
-      const a = s * (48 * r + Math.max(0, d - 1) * 9);
-      const z = -w * (r * 0.48 + Math.max(0, d - 1) * 0.4);
-      slot.style.transition = delta || Number(slot.dataset.side) * k < 0 ? 'none' : '';
-      const scale = 1 - r * 0.09 - Math.max(0, d - 1) * 0.08;
+      const s = Math.sign(v), r = Math.min(1, d), far = Math.max(0, d - 1);
+      const x = s * (gap * r + far * w * .4);
+      const a = s * (48 * r + far * 9);
+      const z = -w * (r * .48 + far * .4);
+      const scale = 1 - r * .09 - far * .08;
       slot.style.transform = `translate3d(${x}px,${r * 8}px,${z}px) rotateY(${-a}deg) rotateZ(${s * r * 1.6}deg) scale(${scale})`;
-      slot.style.zIndex = String(100 - Math.floor(d * 25));
-      slot.dataset.side = k;
-      slot.setAttribute('aria-hidden', String(k !== 0));
+      slot.style.zIndex = String(100 - Math.round(d * 25));
+      slot.style.opacity = String(Math.min(1, 3 - d));
+      slot.style.pointerEvents = d >= 2.85 ? 'none' : '';
+      slot.style.setProperty('--ink-opacity', String(1 - r * .24 - far * .33));
     });
-    if (delta) return;
     go.disabled = !job.slots[job.i].preview;
+  }
+
+  function controls(job) {
+    job.slots.forEach((slot, i) => {
+      slot.dataset.side = i - job.i;
+      slot.setAttribute('aria-hidden', String(i !== job.i));
+    });
+    for (const arrow of arrows) {
+      const next = job.i + Number(arrow.dataset.step);
+      arrow.disabled = job.rows.length < 6 && (next < 0 || next >= job.rows.length);
+    }
     go.textContent = (job.blank ? '铺到这张板上' : '铺到新板上') + ' ↘';
     drop.textContent = '移除';
     job.confirm = null;
-    for (const b of counts.querySelectorAll('button'))
-      b.setAttribute('aria-pressed', String(Number(b.textContent) === row.n));
-    [...index.children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === job.i)));
-    const chosen = index.children[job.i];
-    index.scrollLeft = chosen.offsetLeft - index.clientWidth / 2 + chosen.offsetWidth / 2;
+    const row = job.rows[job.i];
+    if (!row.layouts && counts.contains(document.activeElement)) go.focus({ preventScroll: true });
+    counts.hidden = !row.layouts;
+    if (row.layouts) for (const btn of counts.querySelectorAll('button')) {
+      const n = Number(btn.dataset.n);
+      btn.hidden = !row.layouts.includes(n);
+      btn.setAttribute('aria-pressed', String(n === row.n));
+      const [name, path] = layoutIcon(row.kind, n);
+      btn.title = name;
+      btn.setAttribute('aria-label', name);
+      if (btn.firstChild?.firstChild?.getAttribute('d') !== path)
+        btn.innerHTML = `<svg viewBox="0 0 32 26" aria-hidden="true"><path d="${path}" /></svg>`;
+    }
+  }
+
+  function layoutIcon(kind, n) {
+    if (kind === 'map') {
+      const arms = ['M16 13 6 5', 'M16 13 26 5', 'M16 13 16 22', 'M16 13 6 21  M16 13 26 21'];
+      return [n + ' 条分支', 'M14 13a2 2 0 1 0 4 0a2 2 0 1 0-4 0 ' +
+        (n === 4 ? [arms[0], arms[1], arms[3]] : arms.slice(0, n)).join(' ')];
+    }
+    const outline = 'M3 4Q16 3 29 4L28.5 22Q14 23 3 22Z ';
+    if (kind === 'list' || kind === 'flow')
+      return [n + ' 栏', outline + ['', 'M16 4V22', 'M16 4V22M22 4V22', 'M10 4V22M16 4V22M22 4V22'][n - 1]];
+    const third = kind === 'ledger' ? 'M16 4V22M16 13H29' : 'M16 4V13M3 13H29';
+    return [['整页', '左右两栏', '三块', '四格'][n - 1],
+      outline + ['', 'M16 4V22', third, 'M16 4V22M3 13H29'][n - 1]];
   }
   function page(name) {
     finishEdit();
     const job = active,
       mine = name === 'mine';
     job.tab = name;
-    job.i = 0;
+    cancelAnimationFrame(job.frame);
+    job.i = job.offset = 0;
     job.drag = null;
     job.confirm = null;
     for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.page === name));
     status.textContent = '';
     deck.replaceChildren();
-    index.replaceChildren();
     if (mine) job.mine = readBook(job)?.map((original) => ({ ...original, original }));
     job.rows = mine ? job.mine || [] : job.daily;
     const empty = !job.rows.length;
@@ -256,7 +336,6 @@ const sketchAssist = (() => {
     counts.hidden = mine;
     drop.hidden = !mine;
     for (const arrow of arrows) arrow.hidden = job.rows.length < 2;
-    index.hidden = empty;
     if (empty) {
       const emptyCard = element(deck, 'div', '', 'template-empty');
       const img = element(emptyCard, 'img');
@@ -267,8 +346,7 @@ const sketchAssist = (() => {
     job.slots = job.rows.map((row, i) => {
       const slot = element(deck, 'div', '', 'template-slot');
       const name = mine ? row.title : row.label;
-      const tab = button(index, name, () => turn(i));
-      tab.title = name;
+      slot.setAttribute('aria-label', name);
       slot.addEventListener('click', (ev) => {
         if (active !== job || job.busy || performance.now() < job.ignoreClick || ev.target.closest('textarea')) return;
         if (job.i !== i) turn(i);
@@ -276,6 +354,7 @@ const sketchAssist = (() => {
       });
       return slot;
     });
+    controls(job);
     arrange();
   }
 
@@ -286,7 +365,7 @@ const sketchAssist = (() => {
   function rewrite(event, slot, row) {
     if (!slot.preview) return;
     const page = slot.querySelector('.template-paper');
-    const text = [...page.querySelectorAll('text')].reverse().find((el) => {
+    const text = [...page.querySelectorAll('text')].filter(el => !el.closest('[data-fading]')).reverse().find((el) => {
       const r = el.getBoundingClientRect();
       return (
         event.clientX >= r.left - 4 &&
@@ -441,25 +520,18 @@ const sketchAssist = (() => {
   }
   for (const tab of tabs) tab.onclick = () => page(tab.dataset.page);
   for (const arrow of arrows) arrow.onclick = () => turn(active.i + Number(arrow.dataset.step));
-  for (let n = 1; n <= 4; n++)
-    button(counts, String(n), () => {
+  for (let n = 1; n <= 4; n++) {
+    const control = button(counts, '', () => {
       finishEdit();
-      const job = active,
-        row = job.rows[job.i];
-      if (job.busy || row.n === n) return;
+      const job = active, row = job.rows[job.i];
+      if (job.busy || !row.layouts?.includes(n) || row.n === n) return;
       row.n = n;
-      const slot = job.slots[job.i];
-      draw(slot, row);
-      arrange();
-      if (!calm.matches)
-        slot.firstChild.animate(
-          [
-            { opacity: 0.3, transform: 'translateY(5px)' },
-            { opacity: 1, transform: 'none' },
-          ],
-          { duration: 200 },
-        );
+      draw(job.slots[job.i], row, true);
+      controls(job);
+      arrange(job.offset);
     });
+    control.dataset.n = n;
+  }
   deck.addEventListener('pointerdown', (ev) => {
     if (!active || active.busy || ev.button !== 0 || ev.target.closest('textarea') || !active.rows.length) return;
     finishEdit();
@@ -471,9 +543,13 @@ const sketchAssist = (() => {
     if (!d || d.id !== ev.pointerId || !(ev.buttons & 1)) return;
     const dx = ev.clientX - d.x;
     if (!d.moved && Math.hypot(dx, ev.clientY - d.y) < 7) return;
-    if (!d.moved) deck.setPointerCapture(ev.pointerId);
+    if (!d.moved) {
+      cancelAnimationFrame(active.frame);
+      d.from = active.offset;
+      deck.setPointerCapture(ev.pointerId);
+    }
     d.moved = true;
-    if (active.rows.length > 1) arrange(Math.max(-1, Math.min(1, dx / Math.min(350, graph.clientWidth * 0.45))));
+    if (active.rows.length > 1) arrange(Math.max(-1, Math.min(1, d.from + dx / Math.min(350, graph.clientWidth * 0.45))));
   });
   function release(ev) {
     const d = active?.drag;
@@ -512,16 +588,16 @@ const sketchAssist = (() => {
     }
   });
   new ResizeObserver(() => {
-    if (dialog.open) arrange();
+    if (dialog.open) arrange(active?.offset);
   }).observe(graph);
   dialog.addEventListener('cancel', (event) => {
     if (active?.busy) event.preventDefault();
   });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
+    cancelAnimationFrame(active?.frame);
     active = null;
     deck.replaceChildren();
-    index.replaceChildren();
     status.textContent = '';
   });
   window.addEventListener('storage', (event) => {
