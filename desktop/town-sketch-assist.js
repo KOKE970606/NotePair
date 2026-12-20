@@ -5,7 +5,8 @@ const sketchAssist = (() => {
   const tabs = dialog.querySelectorAll('[data-page]');
   const graph = find('#assistGraph'),
     deck = find('#templateDeck'),
-    counts = find('#templateCounts');
+    counts = find('#templateCounts'),
+    mineCount = find('.template-mine-count');
   const footer = find('footer'),
     status = find('#assistStatus'),
     go = find('.template-go'),
@@ -105,6 +106,121 @@ const sketchAssist = (() => {
     }
   }
 
+  function syncMineCount(job, rows = undefined) {
+    if (!mineCount) return;
+    const list = Array.isArray(rows) ? rows : readBook(job);
+    if (!list) { mineCount.hidden = true; return; }
+    mineCount.textContent = String(list.length);
+    mineCount.hidden = false;
+  }
+
+  function celebrateFavorite(id, spec) {
+    const node = nodes.get(id);
+    const targetBtn = node?.querySelector('.sketch-dock .sketch-templates');
+    const nodeRect = node?.getBoundingClientRect?.();
+    const targetRect = targetBtn?.getBoundingClientRect?.();
+    const hasTarget = !!targetRect && targetRect.width > 0 && targetRect.height > 0;
+
+    const showPlusOne = () => {
+      const anchor = hasTarget ? targetBtn.getBoundingClientRect() : node?.getBoundingClientRect?.();
+      if (!anchor || !anchor.width) return;
+      const badge = document.createElement('span');
+      badge.className = 'template-plus-one';
+      badge.setAttribute('aria-hidden', 'true');
+      badge.textContent = '+1';
+      const left = hasTarget ? anchor.left + anchor.width / 2 : anchor.right - 34;
+      const top = hasTarget ? anchor.top - 6 : anchor.top + 18;
+      badge.style.left = `${Math.round(left)}px`;
+      badge.style.top = `${Math.round(Math.max(12, top))}px`;
+      document.body.append(badge);
+      if (calm.matches) {
+        setTimeout(() => badge.remove(), 850);
+        return;
+      }
+      const anim = badge.animate([
+        { opacity: 0, transform: 'translate(-50%, 6px) scale(.62) rotate(-8deg)' },
+        { opacity: 1, transform: 'translate(-50%, -10px) scale(1.12) rotate(3deg)', offset: 0.28 },
+        { opacity: 1, transform: 'translate(-50%, -16px) scale(1) rotate(0deg)', offset: 0.65 },
+        { opacity: 0, transform: 'translate(-50%, -26px) scale(.94) rotate(0deg)' },
+      ], { duration: 920, easing: 'cubic-bezier(.26, 1.28, .48, 1)', fill: 'forwards' });
+      const clean = () => badge.remove();
+      anim.finished.then(clean, clean);
+      setTimeout(clean, 1100);
+    };
+
+    const catchTemplate = () => {
+      if (hasTarget && !calm.matches && targetBtn.isConnected) {
+        targetBtn.animate([
+          { transform: 'scale(1)' },
+          { transform: 'scale(1.18, .88) rotate(-3deg)', offset: 0.34 },
+          { transform: 'scale(.95, 1.06) rotate(1.5deg)', offset: 0.72 },
+          { transform: 'scale(1)' },
+        ], { duration: 380, easing: 'cubic-bezier(.3, 1.4, .5, 1)' });
+      }
+      showPlusOne();
+    };
+
+    if (calm.matches || !nodeRect || !nodeRect.width || !nodeRect.height) {
+      catchTemplate();
+      return;
+    }
+
+    const ratio = spec.width && spec.height ? spec.height / spec.width : 0.72;
+    const w = 148;
+    const h = Math.max(96, Math.min(168, Math.round(w * ratio)));
+    const startX = nodeRect.left + (nodeRect.width - w) / 2;
+    const startY = nodeRect.top + Math.max(18, (nodeRect.height - h) * 0.42);
+
+    const flyer = document.createElement('div');
+    flyer.className = 'template-fly-card';
+    flyer.setAttribute('aria-hidden', 'true');
+    Object.assign(flyer.style, {
+      left: `${Math.round(startX)}px`,
+      top: `${Math.round(startY)}px`,
+      width: `${w}px`,
+    });
+    const frame = element(flyer, 'div', '', 'template-fly-frame');
+    frame.style.height = `${h}px`;
+    try {
+      const thumbSvg = mountSketchEditor(
+        document.createElement('div'),
+        { ...spec, id: 'fav-fly-' + ++serial, body: DoodleTemplates.create(spec, spec.width) },
+        true,
+      );
+      if (thumbSvg) frame.append(thumbSvg);
+    } catch {
+      /* 极个别异常快照仍保留白相纸卡片完成飞行反馈 */
+    }
+    element(flyer, 'div', spec.title || '涂鸦板', 'template-fly-caption');
+    document.body.append(flyer);
+
+    const cardH = h + 24;
+    const dx = hasTarget
+      ? targetRect.left + targetRect.width / 2 - (startX + w / 2)
+      : Math.min(84, nodeRect.width * 0.16);
+    const dy = hasTarget
+      ? targetRect.top + targetRect.height / 2 - (startY + cardH / 2)
+      : -56;
+    const arcX = dx * 0.44;
+    const arcY = hasTarget ? Math.min(-26, dy * 0.32 - 36) : dy * 0.6;
+
+    const flight = flyer.animate([
+      { opacity: 0, transform: 'translate(0, 8px) rotate(-1deg) scale(.84)' },
+      { opacity: 1, transform: 'translate(0, -4px) rotate(-4deg) scale(1.03)', offset: 0.18 },
+      { opacity: 0.96, transform: `translate(${Math.round(arcX)}px, ${Math.round(arcY)}px) rotate(-10deg) scale(.56)`, offset: 0.62 },
+      { opacity: 0.12, transform: `translate(${Math.round(dx)}px, ${Math.round(dy)}px) rotate(-16deg) scale(.14)` },
+    ], { duration: 560, easing: 'cubic-bezier(.28, .82, .42, 1)', fill: 'forwards' });
+    let finished = false;
+    const land = () => {
+      if (finished) return;
+      finished = true;
+      flyer.remove();
+      catchTemplate();
+    };
+    flight.finished.then(land, land);
+    setTimeout(land, 720);
+  }
+
   function favorite(id) {
     const job = source(id);
     if (!job) return;
@@ -130,8 +246,14 @@ const sketchAssist = (() => {
       announce(unwritable);
       return;
     }
-    const message = exists ? '这张板已在「我的模板」里' : '已收藏到本机的「我的模板」';
-    announce(hasPhotos ? message + '，不含照片和与照片相连的线。' : message);
+    if (exists) {
+      announce('这张板已在「我的模板」里');
+      return;
+    }
+    const nextRows = [spec, ...rows];
+    if (active && sameAccount(active)) syncMineCount(active, nextRows);
+    celebrateFavorite(id, spec);
+    if (hasPhotos) announce('已收藏为模板，不含照片和与照片相连的线。');
   }
 
   function remove(spec) {
@@ -330,6 +452,7 @@ const sketchAssist = (() => {
     status.textContent = '';
     deck.replaceChildren();
     if (mine) job.mine = readBook(job)?.map((original) => ({ ...original, original }));
+    syncMineCount(job, mine ? job.mine || null : undefined);
     job.rows = mine ? job.mine || [] : job.daily;
     const empty = !job.rows.length;
     footer.hidden = empty;
@@ -511,6 +634,7 @@ const sketchAssist = (() => {
     job.ignoreClick = 0;
     close.disabled = dialog.inert = false;
     dialog.showModal();
+    syncMineCount(job);
     page('daily');
   }
   function sync() {
@@ -601,7 +725,9 @@ const sketchAssist = (() => {
     status.textContent = '';
   });
   window.addEventListener('storage', (event) => {
-    if (active?.tab === 'mine' && dialog.open && !active.busy && event.key === key(active)) page('mine');
+    if (!active || !dialog.open || active.busy || event.key !== key(active)) return;
+    if (active.tab === 'mine') page('mine');
+    else syncMineCount(active);
   });
   return { open, sync, favorite };
 })();

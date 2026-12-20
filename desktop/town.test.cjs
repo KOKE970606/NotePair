@@ -1514,3 +1514,22 @@ test('桌面浮窗撕掉接线：普通贴与涂鸦板可撕，饮品一排不�
   assert.match(townCss, /\.tear-pile\.is-sketch-pile i \{/, '白纸屑带暖棕轮廓阴影');
   assert.match(bootJs, /if \(torn\.size\)\s*\{[\s\S]*?\.tear-pile/, '纸屑撤销期仅纸屑堆接收点击');
 });
+
+test('收藏模板：拍立得飞卡进模板按钮并播缩放 +1 自动清理，我的模板页签常驻数量', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
+  const assistJs = fs.readFileSync(path.join(__dirname, 'town-sketch-assist.js'), 'utf8');
+  const assistCss = fs.readFileSync(path.join(__dirname, 'town-sketch-assist.css'), 'utf8');
+
+  assert.match(html, /data-page="mine"[^>]*>我的模板<span class="template-mine-count" hidden><\/span><\/button>/, '我的模板页签带常驻数字容器');
+  assert.match(assistJs, /function syncMineCount\(/, '统一同步我的模板数量');
+  assert.match(assistJs, /function celebrateFavorite\(/, '收藏成功播放拍立得飞入与 +1');
+  assert.match(assistJs, /template-fly-card/, '创建飞入小照片卡片');
+  assert.match(assistJs, /template-plus-one/, '创建美观 +1 纸丸');
+  assert.match(assistJs, /flyer\.remove\(\)/, '飞入完成后自动清理照片节点');
+  assert.match(assistJs, /badge\.remove\(\)/, '+1 结束后自动清理节点');
+  assert.match(assistJs, /calm\.matches/, '尊重系统减少动画');
+  assert.match(assistCss, /\.template-mine-count \{/, '定义我的模板数量徽标样式');
+  assert.match(assistCss, /\.template-fly-card \{/, '定义拍立得飞卡样式');
+  assert.match(assistCss, /\.template-plus-one \{/, '定义 +1 纸丸样式');
+  assert.doesNotMatch(assistCss, /#f2a7b5/i, '非熊处不使用熊口袋粉');
+});
