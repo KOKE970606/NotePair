@@ -86,10 +86,6 @@ try {
     if (-not $resolvedStage.StartsWith($desktop + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '构建目录不在桌面项目内' }
     Remove-Item -LiteralPath $resolvedStage -Recurse -Force
   }
-  # 键盘和鼠标计数小助手：每次打包都重编一遍，随安装包一起装。
-  & (Join-Path $PSScriptRoot 'build-keycount.ps1') -Force
-  # 桌面收纳盒小助手：每次打包都重编一遍，随安装包一起装。
-  & (Join-Path $PSScriptRoot 'build-tray-helper.ps1') -Force
   New-Item -ItemType Directory -Force $stage | Out-Null
   cmd /c "robocopy `"$electronDist`" `"$stage`" /MIR /NFL /NDL /NJH /NJS /NP" | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "复制 Electron 运行时失败（robocopy $LASTEXITCODE）" }
@@ -99,6 +95,17 @@ try {
   New-Item -ItemType Directory -Force $appDir | Out-Null
   # 直接复用 electron-builder 的应用清单。app-config.json 按本次构建生成。
   foreach ($entry in $pkg.build.files) {
+    # 检核版可能正在使用开发目录里的程序。发布时直接在本次安装包内重编，不覆盖开发副本。
+    if ($entry -eq 'keycount/keycount.exe') {
+      $outDir = New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'keycount')
+      & (Join-Path $PSScriptRoot 'build-keycount.ps1') -Force -OutputDir $outDir.FullName
+      continue
+    }
+    if ($entry -eq 'tray-helper/tray-helper.exe') {
+      $outDir = New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'tray-helper')
+      & (Join-Path $PSScriptRoot 'build-tray-helper.ps1') -Force -OutputDir $outDir.FullName
+      continue
+    }
     Copy-DouBearAppEntry $desktop $appDir $entry
   }
   $keycount = Join-Path $appDir 'keycount\keycount.exe'
