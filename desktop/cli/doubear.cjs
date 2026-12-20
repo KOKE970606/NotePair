@@ -21,7 +21,7 @@ function profile(options) {
 }
 
 const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'height', 'x', 'y', 'color',
-  'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'json', 'weather', 'mood',
+  'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'template', 'sections', 'json', 'weather', 'mood',
   'frame', 'tape-layout', 'tape-count', 'rot'];
 async function main(args) {
   // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项；负角度 --rot -12 也要原样接收。
@@ -38,6 +38,10 @@ async function main(args) {
     allowPositionals: true, tokens: true,
     options: {
       ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])),
+      'auto-carry': { type: 'boolean' },
+      'no-auto-carry': { type: 'boolean' },
+      'skip-review': { type: 'boolean' },
+      'no-skip-review': { type: 'boolean' },
       check: { type: 'boolean' }, stdin: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
@@ -52,7 +56,17 @@ async function main(args) {
   }
   if (tokens.filter(t => t.kind === 'option' && ['profile', 'target', 'check'].includes(t.name)).length > 1)
     throw Error('只能选一个目标，请运行 guide');
-  const { target, profile: dir, check, file, stdin, json, 'tape-layout': tapeLayout, 'tape-count': tapeCount, ...options } = values;
+  const {
+    target, profile: dir, check, file, stdin, json,
+    'tape-layout': tapeLayout, 'tape-count': tapeCount,
+    'auto-carry': autoCarryOn, 'no-auto-carry': autoCarryOff,
+    'skip-review': skipReviewOn, 'no-skip-review': skipReviewOff,
+    ...options
+  } = values;
+  if (autoCarryOn && autoCarryOff) throw Error('不能同时传 --auto-carry 和 --no-auto-carry');
+  if (skipReviewOn && skipReviewOff) throw Error('不能同时传 --skip-review 和 --no-skip-review');
+  if (autoCarryOn || autoCarryOff) options.autoCarry = !!autoCarryOn;
+  if (skipReviewOn || skipReviewOff) options.skipReview = !!skipReviewOn;
   if (tapeLayout !== undefined) options.tapeLayout = tapeLayout;
   if (tapeCount !== undefined) {
     if (!/^\d{1,3}$/.test(tapeCount)) throw Error('tape-count 应为整数');
@@ -61,6 +75,10 @@ async function main(args) {
   if (options.rot !== undefined) {
     if (!/^-?\d{1,4}$/.test(options.rot)) throw Error('rot 应为整数角度');
     options.rot = Number(options.rot);
+  }
+  if (options.sections !== undefined) {
+    if (!/^[1-4]$/.test(options.sections)) throw Error('--sections 应为 1 到 4 的整数');
+    options.sections = Number(options.sections);
   }
   const explicit = check || target !== undefined || dir !== undefined;
   const root = explicit ? profile(values) : null;

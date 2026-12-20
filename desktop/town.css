@@ -183,6 +183,10 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .ink .red { stroke: #c2412d; }
 .ink .shade { fill: #f6e7cf; }
 .ink .gold { fill: #f6cf5a; }
+.ink .sky { fill: #8cc4e4; }
+.ink .kraft { fill: #dcc8a3; }
+.ink .kraft-lid { fill: #e6d5b3; }
+.ink .paper-stroke { fill: none; stroke: #fffdf6; }
 .ink .tape { fill: #9cc5a1; stroke-width: 1; }
 .recycle .ink { fill: #f6e7cf; }
 /* 手绘熊头和接笔图标略大一点，缩小后也能看清。 */

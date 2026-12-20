@@ -43,9 +43,45 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 - 修改已有内容先用 `note read --id 编号` 读原贴，再带 `--id` 和 `--version`。有冲突先停手。`note append` 另起一行补写，`note update` 替换整篇或只调整摆放。只改今天小镇里的普通贴。保留原意、星标和清单状态。
 - `photo add --file 路径` 放独立相纸。按[白皮书](guide.md#格式速查)，默认由调用的智能体拟一句批注，用 `--caption` 随图写入。用户给了文字就照用，指定留白时省略此参数。手账熊不另调模型。支持 8 MB 以内的 PNG、JPEG、GIF、WebP。宽高可指定 80 到 2000，宽度不超过画板。
 
-## 草图纸（F27 自由画板）
+## 涂鸦板
 
-草图纸按天独立保存（素白 `#ffffff`），支持全部 4 种图形（`rect` / `ellipse` / `dashed` / `text`）、自然微弯箭头（`edges`）与 3 支自由画笔（`pen-fine` / `pen-marker` / `pen-crayon`）。排版规范与四套范式见[白皮书](guide.md#草图纸怎么画才好看排版美化约束与范式)。
+涂鸦板按天保存。可以用小熊模板册，也可以自由排版。选版式、配色、留白见[白皮书](guide.md#涂鸦板怎么画才好看排版美化约束与范式)。
+
+### 小熊模板册
+
+`sketch create --template 名称 [--sections 1|2|3|4] [--title 标题] [--json JSON | --file UTF8路径 | --stdin] [--near 编号 | --x N --y N]`
+
+省略分区数时沿用[各模板默认值](guide.md#小熊模板册)。模板按手账当天生成，周计划从周一到周日。纸面尺寸 `672×716`，画板较窄时只收窄外框，可在板内滚动。不要同时传 `--width`、`--height` 或 `--layout`。
+
+九种模板都可改标题 `main`、开头一句 `intro` 和页尾 `memo`。框里的字尽量写短，保留原版留白。下表列出各版常用的组件编号。
+
+| 模板 | `--template` | `edits` 可改的文字 |
+| --- | --- | --- |
+| 周计划 | `week` | 周一 `job0a`、`job0b`，依次到周日 `job6a`、`job6b`，目标 `goal` |
+| 四象限 | `quadrant` | 首组名 `group0`，事项 `task0` 至 `task7` |
+| 思维导图 | `map` | 中心 `hub`，首个分支 `cat0`，小框 `leaf0` 至 `leaf7` |
+| 日程表 | `schedule` | 首个时段 `stage0` 和两件事 `todo0a`、`todo0b` |
+| 分类清单 | `list` | 首组名 `group0`，前三项 `pack00`、`pack01`、`pack02` |
+| 随手记账 | `ledger` | 各笔 `entry0` 至 `entry7` 和结余 `balance` 都是文字，需分别填写 |
+| 日记回顾 | `journal` | 首段小标题 `moment0`、正文 `story0` |
+| 灵感卡片 | `cards` | 首个主题 `sense0` 和两个点子 `idea0a`、`idea0b` |
+| 流程图 | `flow` | 起点 `look`、判断 `rain`、分支 `porch` 和 `tree`、连线文字 `toporch` 和 `totree`、合流 `eat` |
+
+在检核副本铺一张周计划样稿，改标题和周一第一项，再读回并补改周一第二项。以下内联 JSON 示例用 PowerShell 7.3 及以上。Windows PowerShell 5.1 可把单引号内的 JSON 存成 UTF-8 文件，改用 `--file 文件名`。
+
+```powershell
+$p = node $pen --check sketch create --template week --sections 3 --title '摆摊周' --json '{"edits":{"job0a":"借雨棚"}}' | ConvertFrom-Json
+$r = node $pen --check sketch read --id $p.id | ConvertFrom-Json
+$r.sketch.shapes | Where-Object { $_.sampleText } | Select-Object id, text, sampleText
+node $pen --check sketch patch --id $p.id --version $r.sketch.version --json '{"updateShapes":[{"id":"job0b","text":"带水壶"}]}'
+```
+
+- `--template` 和 `--sections` 只用于创建。新建时可省略 JSON 直接铺样稿，或传 `{"edits":{"组件编号":"新文字"}}`。标题用 `--title` 或 `edits.main`，只选一种。模板自带贴纸、图形、笔迹和连线，不混传自由排版数组。
+- `sketch read` 返回图形的 `id` 和 `text`、连线的 `id` 和 `label`。带 `sampleText` 或 `sampleLabel` 的组件保存着样稿原文，未改的示例仍会显示。按当前内容与样稿原文的差异识别填写处。已有板改字用 `updateShapes`，改连线文字用 `updateEdges`。只传编号和新文字，保留其余内容和布局。版本过期时先重新读板。
+
+### 自由排版与通用命令
+
+自由排版可用四种图形（`rect` / `ellipse` / `dashed` / `text`）、自然微弯箭头（`edges`）与三支画笔（`pen-fine` / `pen-marker` / `pen-crayon`）。箭头贴纸属于 `shapes`，不表示组件之间的连接。
 
 ```powershell
 node $pen --check sketch create --title '片头构思' --file flow.json
@@ -54,18 +90,41 @@ node $pen --check sketch read --id <编号>
 node $pen --check sketch patch --id <编号> --version <版本号> --json '{"addShapes":[{"id":"ending","kind":"rect","fill":"#dfead6","text":"结尾收束"}],"addEdges":[{"fromId":"b","toId":"ending"}]}'
 ```
 
-- `sketch list [--date YYYY-MM-DD] [--query 关键词]`：列出某天草图纸的标题、位置尺寸与元素计数，不吐笔迹点阵。
+- `sketch list [--date YYYY-MM-DD] [--query 关键词]` 列出某天涂鸦板的标题、位置尺寸与元素计数，省略笔迹点阵。
 - `sketch read --id <编号> [--date YYYY-MM-DD]`：读回完整 `title`、`shapes`、`edges`、`strokes` 与最新 `version`。
-- `sketch create [--title 标题] (--json STR | --file UTF8路径 | --stdin) [--layout auto|none] [--near 编号] [--x N --y N] [--width N --height N]`：允许不传内容先建空白草图纸。默认尺寸 `640×420`，允许范围 `460–1080 × 280–940`。
-- `sketch update --id <编号> --version <版本号> [--title ...] [--json|--file|--stdin] [--layout auto|none] [--width N --height N --x N --y N]`：仅改今天小镇里的草图纸；只传 `--title` 或位置尺寸时完整保留原有图形与笔迹。
-- `sketch patch --id <编号> --version <版本号> (--json|--file|--stdin)`：增量修改，JSON 顶层可包含 `title`、`addShapes`、`updateShapes`、`removeShapes`（会自动删除关联箭头）、`addEdges`、`updateEdges`、`removeEdges`、`addStrokes`、`removeStrokes`、`clearStrokes`；未提及的原图形和用户手画笔迹保留不动。
-- **官方色板与自动纠偏**：
-  - 填充色 `fill`：`""`（无）、`#fff0ad`（鹅黄）、`#dfead6`（嫩绿）、`#dcecf4`（晴蓝）、`#e4dff3`（丁香）、`#fce2c4`（杏橘）。自由文字 `text` 强制无填充。
-  - 线条与画笔色 `stroke` / `color`：`#3d3228`（深棕墨）、`#6f5a43`（柔棕）、`#c2412d`（朱砂红）、`#2c4f9e`（晴蓝）、`#3b7a4b`（草绿）、`#df6b3c`（暖橘）、`#e9b935`（蜂蜜黄）。
-  - 文字色 `textColor` / `labelColor`：`#2a2420`（深棕墨）、`#4a423b`（柔棕）、`#c2412d`（朱砂红）、`#2c4f9e`（晴蓝）、`#3b7a4b`（草绿）、`#df6b3c`（暖橘）、`#b88414`（暖金）。
-  - 传入非官方颜色（含 `#f2a7b5`）或越界参数时，CLI 自动映射到最相近的官方色/安全范围内，并在回执 `warnings` 数组写明调整结果。
+- `sketch create [--title 标题] [--json STR | --file UTF8路径 | --stdin] [--layout auto|none] [--near 编号 | --x N --y N] [--width N --height N]` 可不传内容先建空白涂鸦板。默认尺寸 `640×420`，允许范围 `460–1080 × 280–940`。
+- `sketch update --id <编号> --version <版本号> [--title ...] [--json|--file|--stdin] [--layout auto|none] [--width N --height N --x N --y N]` 仅改今天小镇里的涂鸦板。只传 `--title` 或位置尺寸时完整保留原有图形与笔迹。
+- `sketch patch --id <编号> --version <版本号> [--json|--file|--stdin]` 增量修改。JSON 顶层可包含 `title`、`addShapes`、`updateShapes`、`removeShapes`（会自动删除关联箭头）、`align`、`addEdges`、`updateEdges`、`removeEdges`、`addStrokes`、`removeStrokes`、`clearStrokes`。只切换整板标记时可以省略 JSON。
 - 同一次补框和连线时，给新框指定唯一的 `id`，箭头直接引用该编号。补框缺少坐标或超出安全区时，先在当前纸面找空位。放不下就整次取消，可先放大纸面再重试。
 - 只对新传入的笔迹按 `2.5px` 抽点，坐标保留 1 位小数。JSON 更新省略 `strokes` 时保留原笔迹，传入空数组则清空。单张 JSON 上限 `190,000` 字。不提供 `sketch delete`。
+
+### 局部对齐和等距分布
+
+只在 `sketch patch` 顶层传一个 `align` 对象。例如 `{"align":{"ids":["a","b","c"],"mode":"spaceX"}}`。用 `sketch read` 返回的 `shapes` 编号，包括已有图片和贴纸。先处理同一次补丁的图形增删和修改，再对齐。只移动选定组件，连线按编号跟随，其他组件和笔迹原地保留。
+
+| `mode` | 参照位置 |
+| --- | --- |
+| `left`、`right`、`top`、`bottom` | 选中整组的左、右、上、下边缘 |
+| `centerX`、`centerY` | 各组件中心对齐到整组外框的竖直中线、水平中线 |
+| `spaceX`、`spaceY` | 按当前横向或纵向位置排序，固定首尾，均分相邻组件之间的空隙 |
+
+对齐至少选两个组件，等距至少三个。编号重复、找不到组件或首尾之间放不下时整次取消。拖动时的自动吸附不作用于 CLI 坐标。
+
+### 分栏、外形和高亮
+
+- 普通 `rect` 单行文字用一个 Tab 分隔，可留空一侧。JSON 写 `"车费\t20 元"`，解析后中间是一个制表符。随手记账可用 `{"edits":{"entry7":"车费\t20 元"}}`，结余不会自动变化。
+- `updateShapes` 里的 `kind` 可选圆角框 `rect`、椭圆 `ellipse` 或虚线框 `dashed`。菱形用 `{"id":"a","kind":"rect","accent":"decision"}`，恢复圆角框用 `{"id":"a","kind":"rect","accent":null}`。无需拆掉连线。
+- 自由文字和图形可传 `"highlight":true` 或 `false`，不用于图片或贴纸。修改时省略此字段保留原设置。旧板没有设置时，`accent` 为 `heading` 或 `section` 的字仍有高亮。
+
+### 涂鸦板色板
+
+用 `status` 的 `sketchColors` 查看当前版本支持的全部色值。下列颜色可直接使用，旧墨色继续兼容。其他颜色会映射到最接近的可用颜色，回执 `warnings` 会列出调整。
+
+| 字段 | 常用色值 |
+| --- | --- |
+| 填充 `fill` | 无填充 `""`、纸白 `#fffefa`、鹅黄 `#fff0ad`、嫩绿 `#dfead6`、晴蓝 `#dcecf4`、丁香 `#e4dff3`、杏橘 `#fce2c4`。自由文字无填充 |
+| 文字 `textColor`、连线文字 `labelColor` | 深棕 `#3d3228`、陶棕 `#884a36`、灰蓝 `#35546a`、苔绿 `#395f4d`、灰紫 `#5d5069`、暖金 `#b88414`、白色 `#ffffff` |
+| 线条 `stroke`、连线和画笔 `color` | `#3d3228`、`#a46950`、`#658095`、`#63836c`、`#81708d`、`#e9b935`。模板边框另有 `#756452`、`#554534`、`#998571` |
 
 ## 画板胶带、天气心情图章与修改相纸
 
@@ -97,6 +156,15 @@ node $pen --check note read --id $p.id
 - 回执 `starred` 是整贴星的最终状态，`changed` 表示本次是否改动。重复加星不换编号，重复扣星也不反转。版本过期先重读核对，不直接重试。
 - 读回时看 `note.starred`，为 `true` 表示整贴已加星，编号在 `note.marks.starNote`。单行星 `note.marks.star` 独立保留。扣星不删原贴，也不撤回已整理的知识。
 - `local` 表示本机已存。加星不等于已入库；同步后由知识库跨日整理，也可在知识库点「现在就理」。
+
+## 自动带到明天 / 不加入整理
+
+普通便利贴与涂鸦板均支持这两个可选标记（与「加星进知识库」互不影响）：
+
+- `--auto-carry` / `--no-auto-carry`：开启后每天打开手账时幂等复制到当天并尽量保留原位（仅当与今天已有纸张重叠时向下顺移），新副本保留该标记形成持续接力；取消标记或撕掉当天副本即停止接力，不会从旧日子复活。
+- `--skip-review` / `--no-skip-review`：开启后该贴（含贴内图片）或涂鸦板不进入每日整理与记忆唤起，但仍可正常加星进入知识库。
+- 支持命令：`note create`、`note update`（可仅改标记）、`sketch create`、`sketch update`（可仅改标记）、`sketch patch`（可仅改标记，不必传 `--json`）。
+- 读回时，`note list/read`、`sketch list/read` 与 `journal day` 均返回布尔字段 `autoCarry` 和 `skipReview`；改写正文或用 `sketch patch` 修改内容时，未指定的既有标记自动保留。
 
 ## 按需查阅
 

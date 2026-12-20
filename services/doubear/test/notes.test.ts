@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { DouBearStore } from '../src/store.ts';
-import { NoteStore, SKETCH_COLOR, dayKeyInZone, isValidDateKey, noteView } from '../src/notes.ts';
+import { NoteStore, SKETCH_COLOR, dayKeyInZone, isValidDateKey, noteFlags, noteView, parseNoteBody } from '../src/notes.ts';
 
 async function fresh() {
   const root = await mkdtemp(join(tmpdir(), 'doubear-notes-'));
@@ -256,6 +256,136 @@ test('草图纸：v1 正文、最大 1080×940 摆放、省略颜色改尺寸不
     if (!('ok' in moved)) return;
     assert.equal(moved.note.placement.color, SKETCH_COLOR);
     assert.equal(moved.note.placement.width, 1020);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力、原位/避障、跳日、并发幂等与手动剥离', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-flags-'));
+  const assetsRoot = join(root, 'assets');
+  const db = new DouBearStore(root);
+  const notes = new NoteStore(db.db, assetsRoot);
+  try {
+    // 校验 marks 白名单
+    const okBody = JSON.stringify({ version: 2, text: '待办', marks: { v: 1, hl: {}, autoCarry: true, skipReview: true }, images: [] });
+    assert.ok(parseNoteBody(okBody, 2));
+    assert.equal(parseNoteBody(JSON.stringify({ version: 2, text: '待办', marks: { v: 1, hl: {}, autoCarry: false }, images: [] }), 2), null);
+    assert.equal(parseNoteBody(JSON.stringify({ version: 2, text: '待办', marks: { v: 1, hl: {}, skipReview: 'yes' }, images: [] }), 2), null);
+    assert.equal(parseNoteBody(JSON.stringify({ version: 2, text: '待办', marks: { v: 1, hl: {}, unknownFlag: true }, images: [] }), 2), null);
+
+    // Day 1 建一张带图普通贴（autoCarry + skipReview）与一张带图涂鸦板（autoCarry）
+    const noteId1 = 'note-carry-d1-0001';
+    const noteImgId = 'asset-note-img-01';
+    const sketchId1 = 'sketch-carry-d1-01';
+    const sketchImgId = 'asset-skch-img-01';
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+    const imgPlace = { assetId: noteImgId, x: 10, y: 10, width: 100, height: 80, size: 100, rot: 0, frame: '', tapeLayout: 'top', tapeCount: 1, labelDate: '', labelText: '' };
+    notes.create('u1', base({
+      opId: 'op-d1-n1', noteId: noteId1, workDate: '2026-12-01', formatVersion: 2,
+      body: JSON.stringify({ version: 2, text: '每天看一眼', marks: { v: 1, hl: {}, autoCarry: true, skipReview: true }, images: [imgPlace] }),
+      placement: { x: 120, y: 90, width: 280, height: 220, color: '#fff0ad', z: 3 },
+    }));
+    await notes.createAsset('u1', {
+      opId: 'op-d1-a1', assetId: noteImgId, noteId: noteId1, workDate: '2026-12-01',
+      name: 'a.png', mime: 'image/png', ext: 'png', data: png, image: imgPlace,
+    });
+
+    const skImgPlace = { assetId: sketchImgId, x: 20, y: 20, width: 120, height: 90, size: 100, rot: 0, frame: '', tapeLayout: 'top', tapeCount: 1, labelDate: '', labelText: '' };
+    const sketchBody = JSON.stringify({
+      kind: 'sketch', v: 1, title: '常驻白板', autoCarry: true,
+      shapes: [{ kind: 'image', id: 'im1', assetId: sketchImgId, x: 20, y: 20, w: 120, h: 90, seed: 1 }],
+      edges: [], strokes: [],
+    });
+    notes.create('u1', base({
+      opId: 'op-d1-s1', noteId: sketchId1, workDate: '2026-12-01', formatVersion: 1,
+      body: JSON.stringify({ kind: 'sketch', v: 1, title: '常驻白板', autoCarry: true, shapes: [], edges: [], strokes: [] }),
+      placement: { x: 460, y: 90, width: 520, height: 320, color: SKETCH_COLOR, z: 2 },
+    }));
+    await notes.createAsset('u1', {
+      opId: 'op-d1-a2', assetId: sketchImgId, noteId: sketchId1, workDate: '2026-12-01',
+      name: 'b.png', mime: 'image/png', ext: 'png', data: png, image: skImgPlace,
+    });
+    const skSaved = notes.saveBody('u1', { opId: 'op-d1-s1-img', noteId: sketchId1, baseRev: 1, formatVersion: 1, body: sketchBody });
+    assert.ok('ok' in skSaved && skSaved.ok);
+
+    // 正文包含 autoCarry 字样但未打标记的贴不应被带走
+    notes.create('u1', base({
+      opId: 'op-d1-plain', noteId: 'note-plain-word-01', workDate: '2026-12-01', formatVersion: 1,
+      body: '这里写了 autoCarry 但不是标记',
+      placement: { x: 10, y: 10, width: 240, height: 180, color: '#dfead6', z: 1 },
+    }));
+
+    // Day 2 已有占位贴挡住 (120, 90)，验证避障顺移与并发幂等
+    notes.create('u1', base({
+      opId: 'op-d2-block', noteId: 'note-d2-blocker-1', workDate: '2026-12-02', formatVersion: 1,
+      body: '挡路贴',
+      placement: { x: 100, y: 80, width: 240, height: 180, color: '#dcecf4', z: 1 },
+    }));
+    await Promise.all([notes.ensureAutoCarried('u1', '2026-12-02'), notes.ensureAutoCarried('u1', '2026-12-02')]);
+    const day2 = notes.listByDate('u1', '2026-12-02');
+    assert.equal(day2.length, 3, '挡路贴 + 1张普通贴 + 1张涂鸦板');
+    const n2 = day2.find(r => r.source_id === noteId1)!;
+    const s2 = day2.find(r => r.source_id === sketchId1)!;
+    assert.ok(n2 && n2.note_id.startsWith('ac-'));
+    assert.equal(n2.x, 120, '保留原 x');
+    assert.equal(n2.y, 80 + 180 + 22, '重叠时沿原 x 下移');
+    assert.deepEqual(noteFlags(n2), { autoCarry: true, skipReview: true });
+    assert.notEqual(parseNoteBody(n2.body, 2)!.images[0].assetId, noteImgId, '复制出新图片编号');
+    assert.equal(s2.x, 460);
+    assert.equal(s2.y, 90, '不重叠保持原位');
+    assert.deepEqual(noteFlags(s2), { autoCarry: true, skipReview: false });
+    const s2Parsed = JSON.parse(s2.body);
+    assert.notEqual(s2Parsed.shapes[0].assetId, sketchImgId, '涂鸦板图片也生成新编号');
+
+    // Day 2 取消普通贴的 autoCarry，并删除涂鸦板副本 → Day 3 不应再带入或复活
+    const n2Parsed = JSON.parse(n2.body);
+    delete n2Parsed.marks.autoCarry;
+    notes.saveBody('u1', { opId: 'op-d2-unflag', noteId: n2.note_id, baseRev: n2.content_rev, formatVersion: 2, body: JSON.stringify(n2Parsed) });
+    notes.setDeleted('u1', { opId: 'op-d2-del-s2', noteId: s2.note_id, deleted: true });
+    await notes.ensureAutoCarried('u1', '2026-12-03');
+    assert.equal(notes.listByDate('u1', '2026-12-03').length, 0);
+
+    // 跳过空白日接力：Day 3 新建带 autoCarry 贴，跳过 Day 4/5，Day 6 打开时带到 Day 6，Day 4/5 仍为空
+    notes.create('u1', base({
+      opId: 'op-d3-new', noteId: 'note-carry-d3-0001', workDate: '2026-12-03', formatVersion: 2,
+      body: JSON.stringify({ version: 2, text: '跨空白日', marks: { v: 1, hl: {}, autoCarry: true, skipReview: true }, images: [] }),
+      placement: { x: 88, y: 77, width: 260, height: 200, color: '#e4dff3', z: 1 },
+    }));
+    await notes.ensureAutoCarried('u1', '2026-12-06');
+    assert.equal(notes.listByDate('u1', '2026-12-04').length, 0);
+    assert.equal(notes.listByDate('u1', '2026-12-05').length, 0);
+    const day6 = notes.listByDate('u1', '2026-12-06');
+    assert.equal(day6.length, 1);
+    assert.equal(day6[0].x, 88);
+    assert.equal(day6[0].y, 77);
+    assert.deepEqual(noteFlags(day6[0]), { autoCarry: true, skipReview: true });
+
+    // 手动「带到今天」剥离 autoCarry 但保留 skipReview
+    const manual = await notes.reuse('u1', {
+      opId: 'op-manual-reuse-1', noteId: 'note-manual-d7-01', sourceId: day6[0].note_id,
+      revision: day6[0].content_rev, workDate: '2026-12-07', today: () => '2026-12-07',
+    });
+    assert.ok('created' in manual && manual.created);
+    const manualRow = notes.get('u1', 'note-manual-d7-01')!;
+    assert.deepEqual(noteFlags(manualRow), { autoCarry: false, skipReview: true });
+    assert.equal(manualRow.x, 40);
+
+    // 手动「带到今天」无图涂鸦板也应剥离 autoCarry
+    const skNoImg = 'sketch-noimg-d6-01';
+    notes.create('u1', base({
+      opId: 'op-sk-noimg-d6', noteId: skNoImg, workDate: '2026-12-06', formatVersion: 1,
+      body: JSON.stringify({ kind: 'sketch', v: 1, title: '无图白板', autoCarry: true, skipReview: true, shapes: [], edges: [], strokes: [] }),
+      placement: { x: 200, y: 120, width: 480, height: 300, color: SKETCH_COLOR, z: 1 },
+    }));
+    const skManual = await notes.reuse('u1', {
+      opId: 'op-manual-sk-reuse', noteId: 'sketch-manual-d7-1', sourceId: skNoImg,
+      revision: 1, workDate: '2026-12-07', today: () => '2026-12-07',
+    });
+    assert.ok('created' in skManual && skManual.created);
+    assert.deepEqual(noteFlags(notes.get('u1', 'sketch-manual-d7-1')!), { autoCarry: false, skipReview: true });
   } finally {
     db.close();
     await rm(root, { recursive: true, force: true });

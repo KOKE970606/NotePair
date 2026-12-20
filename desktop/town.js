@@ -18,7 +18,7 @@ const TEA_COLOR = '#ecd9bd';
 const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR];
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 const SKETCH_COLOR = '#ffffff';
-const SKETCH_SIZE = { width: 640, height: 420 };
+const SKETCH_SIZE = { width: 672, height: 716 };
 const isSketch = item => !!item && item.color === SKETCH_COLOR;
 /** 星的编号。 */
 const STAR_KEY = /^[a-z0-9]{4,16}$/;
@@ -691,7 +691,11 @@ function select(id) {
   for (const [key, node] of nodes) node.classList.toggle('is-selected', key === id);
 }
 function focusEditor(id) {
-  if (nodes.get(id)?.matches('.is-sketch, .photo')) { select(id); return; }
+  if (nodes.get(id)?.matches('.is-sketch, .photo')) {
+    select(id);
+    if (nodes.get(id).matches('.is-sketch')) nodes.get(id).focus({ preventScroll: true });
+    return;
+  }
   pendingFocus = id;
   const editor = nodes.get(id)?.querySelector('.editor');
   if (!editor || editor.contentEditable !== 'true') return;
@@ -759,6 +763,12 @@ const ICONS = {
   untuck: '<path d="M4.4 3.8 19.6 3.4 20 20 4.8 20.4Z"/><path class="line" d="M7 6.8h9M7 9.4h6.2M7 12h8M7 14.6h5"/><path class="red" d="M17.2 14.2V18.4M15 16.4l2.2 2.2 2.2-2.2"/>',
   // 再理一次：一张纸，外面绕一道红色手写箭头。
   redo: '<path d="M4.4 4.8 14.2 4.2 14.8 16.4 4.8 16.9Z"/><path class="line" d="M6.8 8.4h4.8M7 11.2h3.8"/><path class="red" d="M19.4 9.6C21.2 14.6 18 20 12.2 20.3 10.4 20.4 8.8 19.9 7.6 19"/><path class="red" d="M17.2 10.9 19.4 9.4 20.8 11.8"/>',
+  // 自动带到明天（A1）：晴蓝小图钉；取消态与 unstar 一致，统一划一道红斜线。
+  autoCarry: '<g transform="rotate(24 12 12)"><path d="M12 14.6 12 21.4" stroke-width="1.7"/><path class="sky" d="M8.6 5.2c0-1.6 1.5-2.6 3.4-2.6s3.4 1 3.4 2.6l.5 4.2c1.7.8 2.8 2.3 2.8 3.9 0 1-.8 1.5-1.9 1.5H7.2c-1.1 0-1.9-.5-1.9-1.5 0-1.6 1.1-3.1 2.8-3.9Z"/><path d="M9.8 5.2c.4-.8 1.3-1.2 2.2-1.2" fill="none" stroke="#eef8ff" stroke-width="1.2"/></g>',
+  unautoCarry: '<g transform="rotate(24 12 12)"><path d="M12 14.6 12 21.4" stroke-width="1.7"/><path class="sky" d="M8.6 5.2c0-1.6 1.5-2.6 3.4-2.6s3.4 1 3.4 2.6l.5 4.2c1.7.8 2.8 2.3 2.8 3.9 0 1-.8 1.5-1.9 1.5H7.2c-1.1 0-1.9-.5-1.9-1.5 0-1.6 1.1-3.1 2.8-3.9Z"/><path d="M9.8 5.2c.4-.8 1.3-1.2 2.2-1.2" fill="none" stroke="#eef8ff" stroke-width="1.2"/></g><path class="red" d="M4.2 19.6 19.8 4.6"/>',
+  // 不加入整理（B1）：牛皮纸整理盒 + 盒面红 ✕；恢复加入整理时去掉红 ✕，回到干净盒子，避免双重否定。
+  skipReview: '<path d="M7.2 7.2 8 3 16 2.6 16.8 7"/><path class="line" d="M9.6 4.9h4.8" stroke-width="1"/><path class="kraft" d="M4.6 10.6 19.4 10.3 18.8 20.2 5.2 20.5Z"/><path class="kraft-lid" d="M3.2 7.2 20.8 6.8 21.1 10.6 3.5 11Z"/><rect x="9.6" y="13.4" width="4.8" height="2.6" rx=".5" stroke-width="1"/><path class="paper-stroke" d="M8.6 11.8 15.4 18.6M15.4 11.8 8.6 18.6" stroke-width="3.6"/><path class="red" d="M8.6 11.8 15.4 18.6M15.4 11.8 8.6 18.6" stroke-width="2.1"/>',
+  unskipReview: '<path d="M7.2 7.2 8 3 16 2.6 16.8 7"/><path class="line" d="M9.6 4.9h4.8" stroke-width="1"/><path class="kraft" d="M4.6 10.6 19.4 10.3 18.8 20.2 5.2 20.5Z"/><path class="kraft-lid" d="M3.2 7.2 20.8 6.8 21.1 10.6 3.5 11Z"/><rect x="9.6" y="13.4" width="4.8" height="2.6" rx=".5" stroke-width="1"/>',
 };
 // 窗口里用手绘熊头收回，抱铅笔的熊只用于接笔。
 const BEAR_HEAD = '../assets/looseleaf/doodle/stamp-bear.png';
@@ -830,6 +840,88 @@ function starNoteOf(item) {
   if (item?.kind !== 'note' || item.formatVersion !== 2 || typeof item.body !== 'string') return false;
   try { const key = JSON.parse(item.body)?.marks?.starNote; return typeof key === 'string' && key.length > 0; } catch { return false; }
 }
+/** 这张便利贴或涂鸦板开了哪些纸面标记。 */
+function noteFlagsOf(item) {
+  if (!item || typeof item.body !== 'string') return { autoCarry: false, skipReview: false };
+  if (isDrink(item) || isTape(item)) return { autoCarry: false, skipReview: false };
+  try {
+    const parsed = JSON.parse(item.body);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { autoCarry: false, skipReview: false };
+    if (isSketch(item)) {
+      return { autoCarry: parsed.autoCarry === true, skipReview: parsed.skipReview === true };
+    }
+    if (item.kind === 'note' && item.formatVersion === 2 && parsed.marks && typeof parsed.marks === 'object') {
+      return { autoCarry: parsed.marks.autoCarry === true, skipReview: parsed.marks.skipReview === true };
+    }
+  } catch { /* 非法 JSON 当作无标记 */ }
+  return { autoCarry: false, skipReview: false };
+}
+/** 单独让某一枚贴纸播一次 Q 弹落纸动效，不影响同一排已经贴上的其他贴纸。 */
+function popSticker(node, selector) {
+  const el = node?.querySelector(selector);
+  if (!el) return;
+  el.classList.remove('is-fresh');
+  void el.offsetWidth;
+  el.classList.add('is-fresh');
+  setTimeout(() => el.classList.remove('is-fresh'), 500);
+}
+/** 统一同步左上角贴纸排（星 → 自动带到明天 → 不加入整理），涂鸦板顺带更新 count 供标题避让。 */
+function syncNoteStickers(node, item) {
+  if (!node || !item || isDrink(item) || isTape(item)) return;
+  const starred = !isSketch(item) && starNoteOf(item);
+  const { autoCarry, skipReview } = noteFlagsOf(item);
+  const seen = !!node.dataset.stickersSeen;
+  if (seen && starred && !node.classList.contains('is-starred')) popSticker(node, '.note-star');
+  if (seen && autoCarry && !node.classList.contains('is-auto-carry')) popSticker(node, '.note-carry');
+  if (seen && skipReview && !node.classList.contains('is-skip-review')) popSticker(node, '.note-skip');
+  node.classList.toggle('is-starred', starred);
+  node.classList.toggle('is-auto-carry', autoCarry);
+  node.classList.toggle('is-skip-review', skipReview);
+  node.dataset.stickerCount = String((starred ? 1 : 0) + (autoCarry ? 1 : 0) + (skipReview ? 1 : 0));
+  node.dataset.stickersSeen = '1';
+  if (!isSketch(item)) {
+    const noteKey = starNoteKeyOf(item);
+    if (noteKey) node.dataset.starNote = noteKey; else delete node.dataset.starNote;
+  } else {
+    delete node.dataset.starNote;
+  }
+}
+/** 「⋯」里的纸面标记开关：仅今天和桌面浮窗可改；样式与「请熊搬进知识库 / 不用搬了」完全一致。 */
+function flagEntries(item, entries) {
+  if (isHistory()) return;
+  const instance = isSketch(item) ? sketchEditors.get(item.id) : formalEditors.get(item.id)?.instance;
+  if (!instance) return;
+  const carrying = !!instance.autoCarry;
+  entries.push([
+    carrying ? 'unautoCarry' : 'autoCarry',
+    carrying ? '不用带到明天' : '自动带到明天',
+    () => {
+      if (!instance.setAutoCarry(!carrying)) { announce('现在还改不了'); return; }
+      const next = state?.items.find(row => row.id === item.id);
+      const node = nodes.get(item.id);
+      if (node && next) {
+        const body = isSketch(item) ? instance.assistBody() : instance.body;
+        syncNoteStickers(node, { ...next, body });
+      }
+    },
+  ]);
+  if (kbVisible()) {
+    const skipping = !!instance.skipReview;
+    entries.push([
+      skipping ? 'unskipReview' : 'skipReview',
+      skipping ? '恢复加入整理' : '不加入整理',
+      () => {
+        if (!instance.setSkipReview(!skipping)) { announce('现在还改不了'); return; }
+        const next = state?.items.find(row => row.id === item.id);
+        const node = nodes.get(item.id);
+        if (node && next) {
+          const body = isSketch(item) ? instance.assistBody() : instance.body;
+          syncNoteStickers(node, { ...next, body });
+        }
+      },
+    ]);
+  }
+}
 /** 「⋯」里的「打星 / 取消星」：整张的星。今天、桌面贴、过去的日子（补星）都有。 */
 function starEntry(item, entries) {
   if (!kbVisible()) return;
@@ -858,14 +950,15 @@ async function applyDoodleTemplate(item, spec) {
       announce('原板有变化，请重新打开模板册');
       return false;
     }
+    if (!floatId && (item.width < result.width || item.height < result.height)) {
+      api.patch({ id: item.id, width: Math.max(item.width, result.width), height: Math.max(item.height, result.height) });
+    }
   } else if (floatId || isHistory()) announce('新涂鸦板已放到今天的小镇');
   else {
     const next = await api.get();
     if (next) render(next);
-    select(result.id);
-    nodes.get(result.id)?.scrollIntoView({ block: 'center', inline: 'nearest' });
   }
-  return true;
+  return { id: result.inPlace ? item.id : result.id, inPlace: result.inPlace };
 }
 
 function menuEntries(item) {
@@ -877,9 +970,10 @@ function menuEntries(item) {
   }
   if (isSketch(item)) {
     if (state?.accountEditable) {
-      entries.push(['bear-pencil', '小熊模板册', () => sketchAssist.open(item.id)]);
+      if (isHistory()) entries.push(['bear-pencil', '小熊模板册', () => sketchAssist.open(item.id)]);
       entries.push(['star', '收藏为模板', () => sketchAssist.favorite(item.id)]);
     }
+    flagEntries(item, entries);
     if (!floatId && !isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
     else if (!floatId && isHistory() && state?.accountEditable) entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
     return entries;
@@ -898,6 +992,7 @@ function menuEntries(item) {
   if (item.kind === 'note' && !tape) {
     foldEntry(item, entries);
     starEntry(item, entries);
+    flagEntries(item, entries);
     entries.push(['copy', '复制', () => copyNote(item.id)]);
   }
   if (item.kind === 'photo') {
@@ -1190,8 +1285,7 @@ function createNode(item) {
     editor.setAttribute('role', 'textbox'); editor.setAttribute('aria-multiline', 'true'); editor.setAttribute('aria-label', '便利贴内容');
     const scroll = document.createElement('div'); scroll.className = 'note-scroll';
     scroll.append(editor);
-    const sticker = document.createElement('span'); sticker.className = 'note-star'; sticker.setAttribute('aria-hidden', 'true');
-    node.append(scroll, sticker);
+    node.append(scroll);
     void mountFormalEditor(node, item, editor);
   } else {
     node.classList.add('formal-photo');
@@ -1206,6 +1300,13 @@ function createNode(item) {
     node.addEventListener('dblclick', event => {
       if (!event.target.closest('input,textarea,button')) void showOriginal(item.id);
     });
+  }
+  if (item.kind === 'note' && !isDrink(item) && !isTape(item)) {
+    const stickers = document.createElement('div');
+    stickers.className = 'note-stickers';
+    stickers.setAttribute('aria-hidden', 'true');
+    stickers.innerHTML = '<span class="note-sticker note-star"></span><span class="note-sticker note-carry"></span><span class="note-sticker note-skip"></span>';
+    node.append(stickers);
   }
   node.append(grip, toolsFor(item));
   if (town && item.kind === 'note' && isHistory() && !isDrink(item)) {
@@ -1654,19 +1755,12 @@ function render(next) {
     if (isDrink(item)) { renderDrink(item, node); continue; }
     if (isSketch(item)) {
       syncSketchEntry(item, node);
+      syncNoteStickers(node, item);
       if (isHistory()) markCarried(node, item.id);
       continue;
     }
     if (item.kind === 'note') {
-      const starred = starNoteOf(item);
-      if (starred && !node.classList.contains('is-starred') && node.dataset.starSeen) {
-        node.classList.add('star-fresh');
-        setTimeout(() => node.classList.remove('star-fresh'), 500);
-      }
-      node.classList.toggle('is-starred', starred);
-      node.dataset.starSeen = '1';
-      const noteKey = starNoteKeyOf(item);
-      if (noteKey) node.dataset.starNote = noteKey; else delete node.dataset.starNote;
+      syncNoteStickers(node, item);
       syncFormalEntry(item);
       if (isHistory()) markCarried(node, item.id);
     }

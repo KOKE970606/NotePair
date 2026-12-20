@@ -97,6 +97,8 @@ export function createWrite(app, signal) {
    * 编号认的是「这一颗星」：改了字星还是那颗，寄过不再寄；取消再打上是新的一颗，会再寄一份（用户 11-20）。
    */
   let noteStar = '';
+  let autoCarry = false;
+  let skipReview = false;
 
   /* ---------------- 星的编号 ---------------- */
 
@@ -300,6 +302,8 @@ export function createWrite(app, signal) {
     const urgent = new Set(Array.isArray(marks?.pri) ? marks.pri : []);
     const stars = starMap(marks?.star);
     noteStar = typeof marks?.starNote === 'string' ? marks.starNote : marks?.starNote === true ? starKey() : '';
+    autoCarry = marks?.autoCarry === true;
+    skipReview = marks?.skipReview === true;
     draft.textContent = '';
 
     for (let i = 0; i < lines.length; i++) {
@@ -384,6 +388,8 @@ export function createWrite(app, signal) {
     if (pri.length) marks.pri = pri;
     if (Object.keys(star).length) marks.star = star;
     if (noteStar) marks.starNote = noteStar;
+    if (autoCarry) marks.autoCarry = true;
+    if (skipReview) marks.skipReview = true;
     return { text: lines.join('\n'), marks };
   }
 
@@ -1480,6 +1486,14 @@ export function createWrite(app, signal) {
   /** 整张星：读、改。改完由外面决定怎么记（今天照常记一步；过去的日子只记星）。 */
   const noteStarred = () => noteStar;
   function setNoteStar(on) { noteStar = on ? (noteStar || starKey()) : ''; }
+  const noteAutoCarry = () => autoCarry;
+  function setNoteAutoCarry(on) { autoCarry = !!on; }
+  const noteSkipReview = () => skipReview;
+  function setNoteSkipReview(on) { skipReview = !!on; }
 
-  return { renderDraft, serialize, hideMenu, foldInfo, setAllFolds, noteStarred, setNoteStar, copyText: () => copyableText(serialize(true).text) };
+  return {
+    renderDraft, serialize, hideMenu, foldInfo, setAllFolds, noteStarred, setNoteStar,
+    noteAutoCarry, setNoteAutoCarry, noteSkipReview, setNoteSkipReview,
+    copyText: () => copyableText(serialize(true).text),
+  };
 }

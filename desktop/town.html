@@ -178,22 +178,26 @@
   <dialog id="sketchAssist" aria-labelledby="assistTitle">
     <form method="dialog"><button aria-label="关闭小熊模板册">×</button></form>
     <header>
-      <img src="../assets/looseleaf/doodle/bear-sitting.png" alt="" draggable="false">
-      <div><h2 id="assistTitle">小熊模板册</h2><small>挑一张，铺到涂鸦板上</small></div>
+      <img src="../assets/looseleaf/doodle/bear-pencil.png" alt="" draggable="false">
+      <h2 id="assistTitle">小熊模板册</h2>
+      <nav aria-label="模板分类">
+        <button type="button" data-page="daily" aria-pressed="true" autofocus>日常</button>
+        <button type="button" data-page="mine" aria-pressed="false">我的模板</button>
+      </nav>
     </header>
-    <div class="template-tabs" role="group" aria-label="模板分类">
-      <button type="button" data-page="daily" aria-pressed="true" autofocus>日常</button>
-      <button type="button" data-page="grid" aria-pressed="false">分区</button>
-      <button type="button" data-page="mine" aria-pressed="false">我的模板</button>
+    <div id="assistGraph" role="region" aria-roledescription="轮播" aria-label="模板预览">
+      <div id="templateDeck"></div>
+      <button class="turn" aria-label="上一张" data-step="-1">‹</button>
+      <button class="turn" aria-label="下一张" data-step="1">›</button>
     </div>
-    <div id="assistGraph">
-      <section id="templateDaily" class="template-shelf" aria-label="日常模板"></section>
-      <section id="templateGrid" class="template-shelf" aria-label="选择分区数量" hidden></section>
-      <section id="templateMine" aria-label="我的模板" hidden></section>
-      <section id="templatePreview" aria-label="模板预览" hidden></section>
-    </div>
+    <nav id="templateIndex" aria-label="选择模板"></nav>
     <p id="assistStatus" role="status" aria-live="polite"></p>
-    <footer class="template-row" hidden></footer>
+    <footer>
+      <small>左右滑动挑选 · 点文字改写</small>
+      <div id="templateCounts" role="group" aria-label="分区数量"><span>分区</span></div>
+      <button class="template-remove">移除</button>
+      <button class="template-go">铺到新板上 ↘</button>
+    </footer>
   </dialog>
   <dialog id="dailyReview" aria-labelledby="dailyReviewTitle">
     <form method="dialog"><button aria-label="关闭每日整理">×</button></form>
@@ -212,6 +216,8 @@
   <script src="vendor/perfect-freehand.js"></script>
   <script src="town-stickers.js"></script>
   <script src="doodle-templates.js"></script>
+  <script src="doodle-cards.js"></script>
+  <script src="doodle-snap.js"></script>
   <script src="town-sketch.js"></script>
   <script src="town-sketch-assist.js"></script>
   <script src="town-boot.js"></script>

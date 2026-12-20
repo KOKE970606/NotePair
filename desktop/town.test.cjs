@@ -228,6 +228,36 @@ test('模板册仅本地排版，空板原位可撤销，非空板另放，过�
   assert.ok(h.store.items[1].body.includes('傍晚'));
 });
 
+test('小熊卡片原位改字与新板使用同一排版，拒绝非法分区和过期请求', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '涂鸦板', shapes: [], edges: [], strokes: [] });
+  const source = await h.add({ color: SKETCH_COLOR, body });
+  const create = (spec, original = body) => h.handlers.get('town:doodle-template')(h.event(h.windows[0]), {
+    id: source.id, today: h.store.state.today, date: h.store.state.viewDate, original, spec,
+  });
+  const spec = { kind: 'card', template: 'week', n: 3, edits: { job0a: '去看牙' } };
+  for (const invalid of [{ ...spec, n: 9 }, { ...spec, template: 'grid' }, { ...spec, edits: { bad: 'x' } }]) {
+    assert.ok((await create(invalid)).error);
+  }
+  const applied = await create(spec);
+  assert.deepEqual([applied.inPlace, applied.width, applied.height], [true, 672, 716]);
+  const first = JSON.parse(applied.body);
+  assert.equal(first.shapes.find(s => s.id === 'job0a').text, '去看牙');
+  assert.equal(first.shapes.filter(s => s.kind === 'dashed').length, 3);
+  assert.ok(!first.shapes.some(s => s.tplRole));
+  h.store.items[0].body = applied.body;
+  assert.ok((await create(spec)).error);
+  const placed = await create(spec, applied.body);
+  const second = JSON.parse(h.store.items.find(item => item.id === placed.id).body);
+  for (const [i, shape] of first.shapes.entries()) {
+    if (shape.kind !== 'sticker') continue;
+    assert.notEqual(second.shapes[i].id, shape.id);
+    second.shapes[i].id = shape.id;
+  }
+  assert.deepEqual(second, first);
+});
+
 test('涂鸦板组件复制只读原板，跨板和重复粘贴不串账号，箭头副本不再牵住原图', async t => {
   const h = setup(t);
   h.store.state.accountName = '小雨';
@@ -385,7 +415,7 @@ test('拖出来的贴落在松手的地方，可以叠在别的贴上；从小�
 test('小镇画板两边留白：桌面贴松手在留白里算落在画板最边上，留白外面不算', async t => {
   const h = setup(t); h.controller.show(); const board = h.windows[0];
   board.emit('ready-to-show');
-  assert.deepEqual([board.options.width, board.options.height], [1200, 760]);
+  assert.deepEqual([board.options.width, board.options.height], [1200, 880]);
   // 窗口在屏幕 (200, 100)，画板宽度扣除两边各 64 的留白。
   const boardWidth = board.options.width - 2 * 64;
   h.ipc.emit('town:viewport', h.event(board), { x: 64, y: 112, width: boardWidth, height: 648, side: 64, scrollLeft: 0, scrollTop: 0 });
@@ -1194,7 +1224,7 @@ test('小镇旧默认尺寸在原屏幕中心位置展开一次，允许手动�
   const screen = { getPrimaryDisplay: () => primary, getAllDisplays: () => [primary, left] };
   const saved = { x: -1424, y: 40, width: 848, height: 920 };
   assert.deepEqual(fitBoardBounds(saved, screen),
-    { x: -1600, y: 120, width: 1200, height: 760, minWidth: 748, minHeight: 460 });
+    { x: -1600, y: 60, width: 1200, height: 880, minWidth: 748, minHeight: 460 });
   assert.deepEqual(fitBoardBounds({ ...saved, layoutVersion: 2 }, screen),
     { ...saved, minWidth: 748, minHeight: 460 });
 });
@@ -1373,4 +1403,36 @@ test('单机版未配 AI 时拦截知识库并同步浮窗状态；清空 AI 自
   assert.match(townJs, /allowStar:\s*\(\)\s*=>\s*kbVisible\(\)/, '便签编辑器同步控制打星菜单');
   assert.match(editorJs, /allowStar:\s*\(\)\s*=>\s*\(allowStar \? !!allowStar\(\) : true\)/, '编辑器暴露 allowStar');
   assert.match(writeJs, /act === 'star' && app\.state\.allowStar && !app\.state\.allowStar\(\)/, '右键和斜杠菜单同步隐藏打星');
+});
+
+test('便利贴与涂鸦板纸面标记：菜单仅今天/浮窗显示，单机未配 AI 隐藏不加入整理，左上角贴纸排统一动效且涂鸦板避让标题', () => {
+  const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const sketchJs = fs.readFileSync(path.join(__dirname, 'town-sketch.js'), 'utf8');
+  const sketchCss = fs.readFileSync(path.join(__dirname, 'town-sketch.css'), 'utf8');
+  const editorJs = fs.readFileSync(path.join(__dirname, 'note-editor.js'), 'utf8');
+  const writeJs = fs.readFileSync(path.join(__dirname, 'note-editor', 'write.js'), 'utf8');
+  const townCss = fs.readFileSync(path.join(__dirname, 'town.css'), 'utf8');
+  const themeCss = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'theme.css'), 'utf8');
+
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'carry-sticker.svg')), '存在 A1 晴蓝小图钉贴纸');
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'skip-review-sticker.svg')), '存在 B1 整理盒✕贴纸');
+  assert.match(townJs, /function flagEntries\(item, entries\)\s*\{\s*if \(isHistory\(\)\) return;/, '历史页不显示标记开关');
+  assert.match(townJs, /if \(kbVisible\(\)\)\s*\{\s*const skipping = !!instance\.skipReview;/, '单机未配 AI 隐藏不加入整理');
+  assert.match(townJs, /autoCarry:\s*'<g/, '注册 A1 autoCarry 图标');
+  assert.match(townJs, /unautoCarry:\s*'<g/, '注册 unautoCarry 红斜线取消图标');
+  assert.match(townJs, /skipReview:\s*'<path/, '注册 B1 skipReview 整理盒✕图标');
+  assert.match(townJs, /unskipReview:\s*'<path/, '注册 unskipReview 干净整理盒图标');
+  assert.match(townJs, /carrying \? '不用带到明天' : '自动带到明天'/, '菜单文案改为自动带到明天 / 不用带到明天');
+  assert.doesNotMatch(townJs, /自动带到今天/, '不再出现歧义文案自动带到今天');
+  assert.match(townJs, /syncNoteStickers\(node, item\);/, '渲染时同步左上角贴纸排');
+  assert.doesNotMatch(townCss, /menu-item\.is-active/, '菜单取消态去掉底色和 ✓');
+  assert.match(themeCss, /\.note\.is-detached > \.note-stickers,\s*\n\[data-looseleaf="board"\]\.is-folded \.note > \.note-stickers \{ display: none; \}/, '抽离与折叠时隐藏贴纸排');
+  assert.match(themeCss, /\.note \.note-sticker\.is-fresh \{ animation: star-stick/, '三枚贴纸复用 star-stick 落纸动效');
+  assert.match(sketchCss, /\.note\.is-sketch\[data-sticker-count="3"\] \.sketch-title-corner \{ left: 90px; \}/, '涂鸦板按贴纸数量避让标题');
+  assert.match(sketchJs, /setAutoCarry\(on\)/, '涂鸦板暴露 setAutoCarry');
+  assert.match(sketchJs, /setSkipReview\(on\)/, '涂鸦板暴露 setSkipReview');
+  assert.match(editorJs, /setAutoCarry\(on\)/, '便签编辑器暴露 setAutoCarry');
+  assert.match(editorJs, /setSkipReview\(on\)/, '便签编辑器暴露 setSkipReview');
+  assert.match(writeJs, /if \(autoCarry\) marks\.autoCarry = true;/, '序列化保留 autoCarry');
+  assert.match(writeJs, /if \(skipReview\) marks\.skipReview = true;/, '序列化保留 skipReview');
 });

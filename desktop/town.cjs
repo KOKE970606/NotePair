@@ -7,6 +7,7 @@ const { createPhotoWall } = require('./photo-window.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
 const DoodleTemplates = require('./doodle-templates.js');
+const DoodleCards = require('./doodle-cards.js');
 
 // 纸色、胶带色、饮品色：见 note-kinds.cjs。
 const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR, NOTE_ID } = require('./note-kinds.cjs');
@@ -58,7 +59,7 @@ function fitPosition(point, size, area) {
 }
 
 // 宽度含画板左右各 64 的留白（--town-side），默认可摆放 1072。
-const BOARD_DEFAULT = { width: 1200, height: 760 };
+const BOARD_DEFAULT = { width: 1200, height: 880 };
 
 function boardSize(size, area) {
   const minWidth = Math.min(748, area.width);
@@ -735,11 +736,16 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const inPlace = current.editable && current.viewDate === current.today &&
         [paper.shapes, paper.edges, paper.strokes].every(rows => Array.isArray(rows) && !rows.length);
       const room = numeric(data.width, 840, 460, 1080);
-      const width = inPlace ? source.width : data.spec?.kind === 'favorite' ? numeric(data.spec.width, room, 460, room) : room;
-      const body = DoodleTemplates.create({ ...data.spec, day: current.today }, width);
+      const card = data.spec?.kind === 'card' ? DoodleCards.makeCard({
+        kind: data.spec.template, n: data.spec.n, edits: data.spec.edits, day: current.today,
+      }) : null;
+      const favorite = data.spec?.kind === 'favorite';
+      const width = card?.width ?? (favorite ? numeric(data.spec.width, room, 460, 1080) : inPlace ? source.width : room);
+      const body = card?.body ?? DoodleTemplates.create({ ...data.spec, day: current.today }, width);
       if (!body) return { error: '请重新选一个模板' };
-      if (inPlace) return { ok: true, inPlace, body };
-      const height = Math.min(860, Math.max(460, DoodleTemplates.height(body)));
+      const height = card?.height ?? (favorite ? numeric(data.spec.height, 716, 280, 940)
+        : Math.min(860, Math.max(460, DoodleTemplates.height(body))));
+      if (inPlace) return { ok: true, inPlace, body, width, height };
       const item = await add({ width, height, body, color: SKETCH_COLOR, toToday: true });
       if (item) return { ok: true, id: item.id };
     } catch { /* 保留原板和模板选择，允许重试。 */ }

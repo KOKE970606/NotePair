@@ -360,6 +360,27 @@ test('只有标题的旧草图纸和空模板不进每日整理也不进记忆�
   assert.equal(notes.get('alice', planId)?.body, '');
 });
 
+test('卡片只改标题不算记录，改过的事项参与整理，保留的场景示例不入稿', async t => {
+  const { db, notes, edit } = await fixture(t);
+  const noteId = 'card-example';
+  const card = (work: string) => JSON.stringify({ kind: 'sketch', v: 1, title: '我的摆摊周', shapes: [
+    { kind: 'text', id: 'main', text: '自己的安排', sampleText: '我的摆摊周' },
+    { kind: 'rect', id: 'a', text: work, sampleText: '交摊位定金' },
+    { kind: 'rect', id: 'b', text: '印明信片', sampleText: '印明信片' },
+  ], edges: [{ fromId: 'a', toId: 'b', label: '样例指向', sampleLabel: '样例指向' }], strokes: [] });
+  notes.create('alice', { opId: randomUUID(), noteId, workDate: yesterday, formatVersion: 1,
+    placement: { color: SKETCH_COLOR }, body: card('交摊位定金') });
+  const drafts: string[] = [];
+  const review = new NoteReview(db, notes, async input => { drafts.push(input.draft); return result(input.draft); }, () => true);
+  await review.tick(todayKey);
+  assert.deepEqual(review.read('alice', yesterday).sketchIds, []);
+  edit(noteId, card('带小狗去洗澡'));
+  await review.tick(todayKey);
+  assert.deepEqual(review.read('alice', yesterday).sketchIds, [noteId]);
+  assert.match(drafts.at(-1)!, /带小狗去洗澡/);
+  assert.doesNotMatch(drafts.join(''), /摆摊周|交摊位定金|印明信片|样例指向/);
+});
+
 test('涂鸦板按分组和连线整理，忽略外观、素材和模板示例，视觉改动不会重理', async t => {
   const { db, notes, edit } = await fixture(t);
   const noteId = 'private-sketch-id';
@@ -452,4 +473,57 @@ test('升级只登记旧白纸当前版，后台不自动回溯，改文字或�
   assert.match(calls[2], /修改了记录/);
   assert.deepEqual(restarted.read('alice', yesterday).sketchIds, ['alice-sketch']);
   assert.deepEqual(restarted.read('bob', yesterday).sketchIds, ['bob-sketch']);
+});
+
+test('skipReview 排除普通贴（含贴内图）与涂鸦板于每日整理和记忆唤起之外，但不影响整贴星知识库扫描', async t => {
+  const { db, notes } = await fixture(t);
+  notes.setDeleted('alice', { opId: randomUUID(), noteId: rawId, deleted: true });
+  // 贴内图（挂在 skipReview 贴上）也不应出现在 review source.photos
+  const imgPlace = { assetId: 'asset-skip-img-01', x: 0, y: 0, width: 100, height: 80, size: 100, rot: 0, frame: '', tapeLayout: 'top', tapeCount: 1, labelDate: '', labelText: '' };
+  notes.create('alice', {
+    opId: randomUUID(), noteId: 'note-skip-with-star', workDate: yesterday, formatVersion: 2, placement: {},
+    body: JSON.stringify({
+      version: 2,
+      text: '私密灵感但想搬进知识库',
+      marks: { v: 1, hl: {}, skipReview: true, starNote: 'abcd1234' },
+      images: [imgPlace],
+    }),
+  });
+  db.prepare(`INSERT INTO note_assets (user_id, asset_id, note_id, work_date, name, mime, ext, byte_size, row_version, x, y, width, height, size, rot, frame, tape_layout, tape_count, label_date, label_text, deleted, created_at, updated_at)
+    VALUES ('alice', 'asset-skip-img-01', 'note-skip-with-star', ?, 'skip.png', 'image/png', 'png', 10, 1, 0, 0, 100, 80, 100, 0, '', 'top', 1, '', '', 0, '2026-11-11T00:00:00Z', '2026-11-11T00:00:00Z')`).run(yesterday);
+
+  // 涂鸦板同样标 skipReview
+  notes.create('alice', {
+    opId: randomUUID(), noteId: 'sketch-skip-0001', workDate: yesterday, formatVersion: 1, placement: { color: SKETCH_COLOR },
+    body: JSON.stringify({ kind: 'sketch', v: 1, title: '不整理的图', skipReview: true, shapes: [{ id: 'a', kind: 'rect', text: '不要整理我' }], edges: [], strokes: [] }),
+  });
+
+  // 记忆唤起（7 天前）同样跳过 skipReview 贴
+  const weekAgo = '2026-11-05';
+  notes.create('alice', {
+    opId: randomUUID(), noteId: 'note-skip-week-ago', workDate: weekAgo, formatVersion: 2, placement: {},
+    body: JSON.stringify({ version: 2, text: '一周前的私密句子', marks: { v: 1, hl: {}, skipReview: true }, images: [] }),
+  });
+
+  const drafts: string[] = [];
+  const review = new NoteReview(db, notes, async input => { drafts.push(JSON.stringify(input)); return result('ok'); }, () => true);
+  await review.tick(todayKey);
+  assert.equal(drafts.length, 0, '只有 skipReview 记录时每日整理应直接视为 empty');
+  assert.equal(await review.rerun('alice', yesterday), 'empty');
+
+  // 加入一条普通贴触发整理，确保记忆唤起也不引用一周前的 skipReview 贴
+  notes.create('alice', {
+    opId: randomUUID(), noteId: 'note-normal-0001', workDate: yesterday, formatVersion: 2, placement: {},
+    body: JSON.stringify({ version: 2, text: '今天正常记录的一句话', marks: { v: 1, hl: {} }, images: [] }),
+  });
+  await review.tick(todayKey);
+  assert.equal(drafts.length, 1);
+  assert.doesNotMatch(drafts[0], /私密灵感|不要整理我|asset-skip-img-01|一周前的私密句子/);
+  assert.match(drafts[0], /今天正常记录的一句话/);
+
+  // 整贴星与 skipReview 不互斥：知识库仍能读到 marks.starNote
+  const starredRow = notes.get('alice', 'note-skip-with-star')!;
+  const parsedStar = JSON.parse(starredRow.body);
+  assert.equal(parsedStar.marks.skipReview, true);
+  assert.equal(parsedStar.marks.starNote, 'abcd1234');
 });

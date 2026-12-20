@@ -334,7 +334,7 @@ test('草图命令不能伪造、复制或换绑原图片，不能写入路径�
   assert.throws(() => applySketchPatch(previous, { addShapes: [{ ...image, id: 'b' }] }), /图片/);
   assert.throws(() => applySketchPatch(previous, { updateShapes: [{ ...image, id: 'a' }] }), /图片/);
   for (const patch of [{ kind: 'rect' }, { assetId: 'photo_002' }, { seed: 9 }, { url: 'file:///example' },
-    { text: '附加文字' }, { w: 0 }, { h: -1 }, { x: null }]) {
+    { text: '附加文字' }, { highlight: true }, { w: 0 }, { h: -1 }, { x: null }]) {
     assert.throws(() => buildSketch({ shapes: [{ ...image, ...patch }] }, { previous }), /图片/);
     assert.throws(() => applySketchPatch(previous, { updateShapes: [{ id: image.id, ...patch }] }), /图片/);
   }
@@ -379,7 +379,7 @@ test('命令不能伪造贴纸、复制编号、换素材或改描边，也不�
   assert.throws(() => applySketchPatch(previous, { addShapes: [{ ...sticker, id: 'b' }] }), /贴纸/);
   assert.throws(() => applySketchPatch(previous, { updateShapes: [{ ...sticker, id: 'a' }] }), /贴纸/);
   for (const patch of [{ kind: 'text' }, { art: 'cloud' }, { weight: 6 }, { rim: '#ffee99' }, { seed: 8 },
-    { assetId: 'photo_001' }, { version: 1 }, { src: 'file:///example' }, { w: 0 }, { h: -1 }, { x: null }]) {
+    { assetId: 'photo_001' }, { highlight: false }, { version: 1 }, { src: 'file:///example' }, { w: 0 }, { h: -1 }, { x: null }]) {
     assert.throws(() => buildSketch({ shapes: [{ ...sticker, ...patch }] }, { previous }), /贴纸/);
     assert.throws(() => applySketchPatch(previous, { updateShapes: [{ id: sticker.id, ...patch }] }), /贴纸/);
   }
@@ -457,4 +457,328 @@ test('doubear.cjs CLI 透传 sketch/tape/day/photo 参数', async t => {
     { command: 'day set', weather: '晴', mood: '不错' },
     { command: 'photo update', id: 'p1', rot: -12, frame: 'daisy', tapeLayout: 'top-left', tapeCount: 2 },
   ]);
+
+  await cli('--check', 'note', 'create', '--text', '带标记', '--auto-carry', '--skip-review');
+  await cli('--check', 'note', 'update', '--id', 'n1', '--version', 'v1', '--no-auto-carry');
+  await cli('--check', 'sketch', 'patch', '--id', 's1', '--version', 'v1', '--auto-carry', '--no-skip-review');
+  assert.deepEqual(calls.slice(4), [
+    { command: 'note create', text: '带标记', autoCarry: true, skipReview: true },
+    { command: 'note update', id: 'n1', version: 'v1', autoCarry: false },
+    { command: 'sketch patch', id: 's1', version: 'v1', autoCarry: true, skipReview: false },
+  ]);
+  await assert.rejects(cli('--check', 'note', 'create', '--text', '冲突', '--auto-carry', '--no-auto-carry'));
+
+  const data = JSON.stringify({ edits: { job0a: '借雨棚' } });
+  await cli('--check', 'sketch', 'create', '--template', 'week', '--sections', '3', '--json', data, '--auto-carry');
+  assert.deepEqual(calls.at(-1), { command: 'sketch create', template: 'week', sections: 3, data, autoCarry: true });
+  await assert.rejects(cli('--check', 'sketch', 'create', '--template', 'week', '--sections', '2.5'), /sections/);
+});
+
+function memoryPen(width = 1080, today = '2026-12-19') {
+  const { createPen } = require('./pen.cjs');
+  const store = [];
+  let seq = 1;
+  const pen = createPen({
+    notes: {
+      snapshot: () => ({ user: { id: 1 }, today }),
+      penDay: () => ({ date: today, notes: store, assets: [] }),
+      getNote: id => store.find(n => n.noteId === id),
+      add: async ({ body, formatVersion, ...placement }) => {
+        const row = { noteId: `n-${seq++}`, body, formatVersion, placement, status: 'saved' };
+        store.push(row);
+        return row;
+      },
+      edit: (id, body, formatVersion) => {
+        const row = store.find(n => n.noteId === id);
+        row.body = body;
+        row.formatVersion = formatVersion;
+      },
+      place: (id, placement) => {
+        const row = store.find(n => n.noteId === id);
+        row.placement = { ...row.placement, ...placement };
+      },
+      flush: async () => ({ unsaved: [] }),
+    },
+    available: () => true,
+    town: { paperWidth: () => width, footprint: p => p, canEditPaper: async () => true },
+  });
+  return { pen, store };
+}
+
+test('pen 读写便利贴与涂鸦板的 autoCarry / skipReview 标记且改写不丢失', async () => {
+  const { COLORS, SKETCH_COLOR } = require('./note-kinds.cjs');
+  const { pen, store } = memoryPen();
+
+  // 普通便利贴：创建带双标记 → 改文字保留双标记 → 仅关闭 autoCarry
+  const created = await pen({ command: 'note create', text: '每天都要做的事', color: COLORS[0], autoCarry: true, skipReview: true });
+  assert.equal(created.autoCarry, true);
+  assert.equal(created.skipReview, true);
+  const rewritten = await pen({ command: 'note update', id: created.id, version: created.version, text: '每天都要做的新事' });
+  assert.equal(rewritten.autoCarry, true);
+  assert.equal(rewritten.skipReview, true);
+  const toggled = await pen({ command: 'note update', id: created.id, version: rewritten.version, autoCarry: false });
+  assert.equal(toggled.autoCarry, false);
+  assert.equal(toggled.skipReview, true);
+
+  // 涂鸦板：创建带 autoCarry → 仅 patch skipReview（不传 data）→ list/read 均回传
+  const sk = await pen({ command: 'sketch create', title: '每日看板', autoCarry: true });
+  assert.equal(sk.autoCarry, true);
+  assert.equal(sk.skipReview, false);
+  const skPatched = await pen({ command: 'sketch patch', id: sk.id, version: sk.version, skipReview: true });
+  assert.equal(skPatched.autoCarry, true);
+  assert.equal(skPatched.skipReview, true);
+  const skList = await pen({ command: 'sketch list' });
+  assert.equal(skList.sketches[0].autoCarry, true);
+  assert.equal(skList.sketches[0].skipReview, true);
+  const skRead = await pen({ command: 'sketch read', id: sk.id });
+  assert.equal(skRead.sketch.autoCarry, true);
+  assert.equal(skRead.sketch.skipReview, true);
+  assert.equal(store.find(r => r.noteId === sk.id).placement.color, SKETCH_COLOR);
+});
+
+test('熊 CLI 按手账当天铺周计划，窄画板只收窄外框，改字保留纸色、坐标、贴纸、原笔迹和开关', async () => {
+  const { pen, store } = memoryPen(560, '2026-12-31');
+  const created = await pen({
+    command: 'sketch create', template: 'week', sections: 2, title: '逛市集',
+    data: JSON.stringify({ edits: { job0a: '借雨棚' } }), autoCarry: true, skipReview: true,
+  });
+  assert.equal(created.width, 560);
+  assert.match(created.warnings[0], /滚动/);
+  const { id } = created;
+  const { sketch } = await pen({ command: 'sketch read', id });
+  const find = key => sketch.shapes.find(s => s.id === key);
+  assert.equal(find('main').text, '逛市集');
+  assert.equal(sketch.title, '逛市集');
+  assert.equal(find('range').text, '12月28日 — 1月3日');
+  assert.equal(find('job0a').text, '借雨棚');
+  assert.equal(find('job0a').sampleText, '确认摊位');
+  assert.equal(sketch.shapes.filter(s => s.kind === 'dashed').length, 2);
+  assert.equal(sketch.edges.length, 0);
+  assert.ok(sketch.strokes.length && sketch.shapes.some(s => s.kind === 'sticker'));
+  assert.equal((await pen({ command: 'sketch list', query: '借雨棚' })).sketches[0].id, id);
+  const updateShapes = [{ id: 'day0', text: '星期一' }, { id: 'job0b', text: '带水壶' }];
+  const changed = await pen({ command: 'sketch patch', id, version: sketch.version, data: JSON.stringify({ updateShapes }) });
+  assert.equal(changed.warnings, undefined);
+  for (const patch of updateShapes) find(patch.id).text = patch.text;
+  const saved = JSON.parse(store[0].body);
+  assert.deepEqual(saved.shapes, sketch.shapes);
+  assert.deepEqual(saved.strokes, sketch.strokes);
+  assert.ok(saved.autoCarry && saved.skipReview);
+  await assert.rejects(pen({ command: 'sketch patch', id, version: sketch.version, skipReview: false }), /version/);
+  await pen({ command: 'sketch update', id, version: changed.version, skipReview: false });
+  delete saved.skipReview;
+  assert.deepEqual(JSON.parse(store[0].body), saved);
+});
+
+test('熊 CLI 拒绝无效模板、分区和样例改字，不能混用自动排版或嵌入贴纸', async () => {
+  const { pen, store } = memoryPen();
+  const create = values => pen({ command: 'sketch create', template: 'week', ...values });
+  for (const options of [
+    { template: 'unknown' }, { sections: 0 }, { sections: 5 }, { sections: 1.5 },
+    { width: 480 }, { height: 400 }, { layout: 'auto' }, { data: '{"edits":[]}' },
+    { data: '{"edits":{"unknown":"值"}}' }, { data: '{"edits":{"job0a":1}}' },
+    { data: '{"shapes":[{"kind":"sticker","art":"bear-pencil"}]}' },
+    { title: '一', data: '{"edits":{"main":"二"}}' },
+  ]) await assert.rejects(create(options));
+  await assert.rejects(pen({ command: 'sketch create', sections: 2 }), /template/);
+  await assert.rejects(pen({ command: 'sketch create', data: '{"edits":{}}' }), /template/);
+  await assert.rejects(pen({ command: 'sketch update', template: 'week' }), /template/);
+  assert.equal(store.length, 0);
+});
+
+test('熊 CLI 修改旧分组模板的框内文字时仍保留所有分组与手绘元素', async () => {
+  const { pen, store } = memoryPen();
+  const { id } = await pen({ command: 'sketch create' });
+  store[0].body = require('./doodle-templates.js').create({ kind: 'week', day: '2026-12-19' }, 640);
+  const expected = JSON.parse(store[0].body);
+  const label = expected.shapes.find(s => s.tplRole === 'label');
+  const { sketch } = await pen({ command: 'sketch read', id });
+  label.text = '星期一';
+  await pen({ command: 'sketch patch', id, version: sketch.version,
+    data: JSON.stringify({ updateShapes: [{ id: label.id, text: label.text }] }) });
+  assert.deepEqual(JSON.parse(store[0].body), expected);
+});
+
+test('熊 CLI 创建的模板与模板册预览一致，逐个核对默认布局和一到四区', async () => {
+  const { catalog, makeCard } = require('./doodle-cards.js');
+  const day = '2026-12-19';
+  const content = body => {
+    const sheet = JSON.parse(body);
+    // 每张贴纸有独立编号，画面由图案、位置和种子决定。
+    for (const shape of sheet.shapes) if (shape.kind === 'sticker') delete shape.id;
+    return sheet;
+  };
+  for (const { kind, n } of catalog) {
+    for (const options of [{}, ...[1, 2, 3, 4].map(sections => ({ sections }))]) {
+      const { pen, store } = memoryPen(1080, day);
+      const preview = makeCard({ kind, day, n: options.sections ?? n });
+      const created = await pen({ command: 'sketch create', template: kind, ...options });
+      assert.deepEqual([created.width, created.height], [672, 716]);
+      assert.deepEqual(content(store[0].body), content(preview.body), kind);
+    }
+  }
+});
+
+test('熊 CLI 改导图小框和连线的字，保留真实端点与弯曲方向', async () => {
+  const { pen, store } = memoryPen();
+  const { id } = await pen({ command: 'sketch create', template: 'map', sections: 4,
+    data: JSON.stringify({ edits: { hub: '小花铺', cat0: '纸品' } }) });
+  const { sketch } = await pen({ command: 'sketch read', id });
+  const link = sketch.edges.find(e => e.fromId === 'cat0' && e.toId === 'leaf0');
+  const updateShapes = [{ id: 'leaf0', text: '新书签' }];
+  const updateEdges = [{ id: link.id, label: '先试' }];
+  await pen({ command: 'sketch patch', id, version: sketch.version, data: JSON.stringify({ updateShapes, updateEdges }) });
+  const saved = JSON.parse(store[0].body);
+  sketch.shapes.find(s => s.id === 'leaf0').text = '新书签';
+  link.label = '先试';
+  assert.deepEqual(saved.shapes, sketch.shapes);
+  assert.deepEqual(saved.edges, sketch.edges);
+  assert.deepEqual(saved.strokes, sketch.strokes);
+});
+
+test('熊 CLI 用连线编号改流程图分支条件，调整样式后也能分清样例原文', async () => {
+  const { pen, store } = memoryPen();
+  const { id, version } = await pen({ command: 'sketch create', template: 'flow',
+    data: JSON.stringify({ edits: { rain: '下雪吗？', toporch: '雪天' } }) });
+  const before = JSON.parse(store[0].body);
+  const condition = before.edges.find(e => e.id === 'toporch');
+  assert.equal(condition.label, '雪天');
+  assert.equal(condition.sampleLabel, '是');
+  const patch = {
+    updateShapes: [{ id: 'rain', textColor: '蓝' }],
+    updateEdges: [{ id: 'toporch', color: '红' }, { id: 'totree', label: '晴天' }],
+  };
+  await pen({ command: 'sketch patch', id, version, data: JSON.stringify(patch) });
+  const after = JSON.parse(store[0].body);
+  const decision = after.shapes.find(s => s.id === 'rain');
+  assert.equal(decision.sampleText, '下雨吗？');
+  assert.equal(decision.text, '下雪吗？');
+  assert.equal(decision.accent, 'decision');
+  assert.equal(after.edges.find(e => e.id === 'toporch').sampleLabel, '是');
+  assert.deepEqual(after.edges.find(e => e.id === 'totree'), { ...before.edges.find(e => e.id === 'totree'), label: '晴天' });
+});
+
+test('熊 CLI 局部对齐以选区外框为准，等距固定首尾，图层、连线、未选组件和笔迹不动', async () => {
+  const items = [
+    { id: 'a', kind: 'rect', x: 45.5, y: 72, w: 120, h: 44, text: '左边', highlight: true },
+    { id: 'b', kind: 'text', x: 199, y: 104, w: 79, h: 60, text: '中间' },
+    { id: 'c', kind: 'sticker', x: 404, y: 330, w: 100, h: 80, art: 'daisy', weight: 0, rim: '#ffffff', seed: 3 },
+    { id: 'd', kind: 'image', x: 0, y: 0, w: 160, h: 115, assetId: 'original-photo' },
+  ];
+  const modes = {
+    left: ['x', 45.5, 45.5, 45.5], right: ['x', 384, 425, 404],
+    top: ['y', 72, 72, 72], bottom: ['y', 366, 350, 330],
+    centerX: ['x', 214.75, 235.25, 224.75], centerY: ['y', 219, 211, 201],
+    spaceX: ['x', 45.5, 245.25, 404], spaceY: ['y', 72, 193, 330],
+  };
+  for (const [mode, [axis, ...positions]] of Object.entries(modes)) {
+    const { pen, store } = memoryPen();
+    const { id } = await pen({ command: 'sketch create', autoCarry: true, skipReview: true });
+    const before = JSON.parse(store[0].body);
+    before.shapes = items;
+    before.edges = [{ id: 'e', fromId: 'b', toId: 'a', bendX: 4, bendY: -7 }];
+    before.strokes = [{ id: 'p', preset: 'pen-fine', points: [[34, 45, .5], [38, 45, .6]] }];
+    store[0].body = JSON.stringify(before);
+    const { sketch } = await pen({ command: 'sketch read', id });
+    const data = JSON.stringify({ align: { ids: ['c', 'a', 'b'], mode } });
+    await pen({ command: 'sketch patch', id, version: sketch.version, data });
+    const expected = structuredClone(before);
+    positions.forEach((position, i) => { expected.shapes[i][axis] = position; });
+    assert.deepEqual(JSON.parse(store[0].body), expected, mode);
+  }
+});
+
+test('熊 CLI 局部对齐和增改框一起生效，编号错误、重复或净空不足时整次取消', async () => {
+  const { pen, store } = memoryPen();
+  const { id, version } = await pen({ command: 'sketch create', data: JSON.stringify({
+    shapes: ['a', 'b', 'c'].map((id, i) => ({ id, x: 40 + 50 * i, y: 50 + i * 66, w: 100, h: 44 })),
+  }) });
+  const before = store[0].body;
+  const patch = spec => pen({ command: 'sketch patch', id, version, data: JSON.stringify(spec) });
+  for (const align of [null, { mode: 'unknown', ids: ['a', 'b'] }, { mode: 'top', ids: ['a', 'z'] },
+    { mode: 'right', ids: ['b', 'b'] }, { mode: 'centerX', ids: ['b'] }, { mode: 'spaceY', ids: ['a', 'b'] },
+    { mode: 'spaceX', ids: ['a', 'b', 'c'] }]) {
+    await assert.rejects(patch({ updateShapes: [{ id: 'a', text: '不能写入' }], align }), /align|放不下/);
+    assert.equal(store[0].body, before);
+  }
+  await patch({ addShapes: [{ id: 'd', x: 350, y: 221.5 }], updateShapes: [{ id: 'c', x: 91.5, y: 135 }],
+    align: { mode: 'left', ids: ['c', 'd'] } });
+  const shapes = JSON.parse(store[0].body).shapes;
+  assert.deepEqual(shapes.slice(2).map(s => [s.x, s.y]), [[91.5, 135], [91.5, 221.5]]);
+});
+
+test('熊 CLI 保留单行 Tab 和旧标题默认高亮，切换形状和高亮不改坐标、尺寸、文字及连线', () => {
+  const { buildSketch, applySketchPatch } = require('./pen-sketch.cjs');
+  const original = buildSketch({
+    shapes: [{ id: 'h', kind: 'text', accent: 'heading', text: '开销' },
+      { id: 'r', kind: 'rect', text: '车费\t20 元', fill: '纸白', textColor: '灰蓝', highlight: true }],
+    edges: [{ fromId: 'h', toId: 'r' }],
+  });
+  const [heading, rect] = original.sheet.shapes;
+  assert.ok(!Object.hasOwn(heading, 'highlight'));
+  assert.equal(rect.text, '车费\t20 元');
+  assert.equal(rect.fill, '#fffefa');
+  assert.equal(rect.textColor, '#35546a');
+  assert.equal(rect.highlight, true);
+  Object.assign(rect, { x: 123.5, y: 80.25, h: 39 });
+  let body = JSON.stringify(original.sheet);
+  for (const change of [{ kind: 'ellipse' }, { kind: 'rect', accent: 'decision' }, { accent: null },
+    { kind: 'dashed' }, { kind: 'rect', text: '材料费\t', highlight: false }]) {
+    const patch = { updateShapes: [{ id: 'h', highlight: false }, { id: 'r', ...change }] };
+    const saved = applySketchPatch(body, patch);
+    body = saved.body;
+    const [title, item] = JSON.parse(body).shapes;
+    assert.deepEqual(title, { ...heading, highlight: false });
+    assert.equal(item.kind, change.kind ?? 'rect');
+    assert.equal(item.accent, change.accent ?? undefined);
+    assert.equal(item.highlight, change.highlight ?? true);
+    assert.equal(item.fill, rect.fill);
+    assert.equal(item.text, change.text ?? rect.text);
+    assert.deepEqual([item.x, item.y, item.w, item.h], [123.5, 80.25, rect.w, 39]);
+    assert.deepEqual(JSON.parse(body).edges, JSON.parse(original.body).edges);
+    assert.deepEqual(saved.warnings, []);
+  }
+  assert.throws(() => buildSketch({ shapes: [{ highlight: 'false' }] }), /highlight/);
+  assert.throws(() => applySketchPatch(body, { updateShapes: [{ id: 'r', highlight: 1 }] }), /highlight/);
+});
+
+test('熊 CLI 账本和编辑卡共用单个 Tab 分栏，允许一侧留空，不重算结余', async () => {
+  const { columns, highlighted } = require('./doodle-templates.js');
+  const { pen } = memoryPen();
+  const { id } = await pen({ command: 'sketch create', template: 'ledger',
+    data: JSON.stringify({ edits: { entry7: '车费\t20 元', entry6: '\t10 元', entry5: '摊位费\t' } }) });
+  const { sketch } = await pen({ command: 'sketch read', id });
+  const find = key => sketch.shapes.find(s => s.id === key);
+  assert.ok(highlighted(find('main')));
+  assert.deepEqual(columns(find('entry7')), ['车费', '20 元']);
+  assert.deepEqual(columns(find('entry6')), ['', '10 元']);
+  assert.deepEqual(columns(find('entry5')), ['摊位费', '']);
+  assert.equal(find('balance').text, find('balance').sampleText);
+  const updateShapes = [{ id: 'main', highlight: false }, { id: 'entry7', text: '车票\t', highlight: true }];
+  await pen({ command: 'sketch patch', id, version: sketch.version, data: JSON.stringify({ updateShapes }) });
+  const { sketch: read } = await pen({ command: 'sketch read', id });
+  const entry = read.shapes.find(s => s.id === 'entry7');
+  assert.ok(!highlighted(read.shapes.find(s => s.id === 'main')));
+  assert.ok(highlighted(entry));
+  assert.deepEqual(columns(entry), ['车票', '']);
+  assert.deepEqual(read.shapes.find(s => s.id === 'balance'), find('balance'));
+});
+
+test('熊 CLI 返回新旧色板，模板字、边框、箭头和笔迹原色均可写入', async () => {
+  const { pen } = memoryPen();
+  const { sketchColors: { fills, text, inks } } = await pen({ command: 'status' });
+  const { catalog, makeCard } = require('./doodle-cards.js');
+  assert.ok(fills.includes('#fffefa'));
+  for (const color of ['#2a2420', '#4a423b', '#3d3228', '#884a36', '#35546a', '#395f4d', '#5d5069', '#b88414', '#ffffff'])
+    assert.ok(text.includes(color), color);
+  for (const { kind } of catalog) {
+    const sheet = JSON.parse(makeCard({ kind, day: '2026-12-19' }).body);
+    for (const s of sheet.shapes.filter(s => s.kind !== 'sticker')) {
+      assert.ok(fills.includes(s.fill), s.fill);
+      assert.ok(text.includes(s.textColor), s.textColor);
+      assert.ok(inks.includes(s.stroke), s.stroke);
+    }
+    for (const item of [...sheet.edges, ...sheet.strokes]) assert.ok(inks.includes(item.color), item.color);
+    for (const e of sheet.edges) if (e.labelColor) assert.ok(text.includes(e.labelColor), e.labelColor);
+  }
 });

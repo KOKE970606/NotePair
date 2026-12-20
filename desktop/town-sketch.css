@@ -127,7 +127,7 @@
   mix-blend-mode: multiply;
 }
 
-/* 左上角：出图图标 + 单击改标题 */
+/* 左上角：出图图标 + 单击改标题（有贴纸时自动右移，绝不压标题） */
 .sketch-title-corner {
   position: absolute;
   top: 10px;
@@ -137,6 +137,22 @@
   align-items: center;
   gap: 7px;
   max-width: calc(100% - 110px);
+  transition: left .16s ease;
+}
+
+.note.is-sketch[data-sticker-count="1"] .sketch-title-corner { left: 26px; }
+.note.is-sketch[data-sticker-count="2"] .sketch-title-corner { left: 58px; }
+.note.is-sketch[data-sticker-count="3"] .sketch-title-corner { left: 90px; }
+.note.is-sketch[data-sticker-count="1"] > .grip { left: 176px; }
+.note.is-sketch[data-sticker-count="2"] > .grip { left: 208px; }
+.note.is-sketch[data-sticker-count="3"] > .grip { left: 240px; }
+
+.floating .note.is-sketch[data-sticker-count="1"] .sketch-title-corner { left: 24px; }
+.floating .note.is-sketch[data-sticker-count="2"] .sketch-title-corner { left: 50px; }
+.floating .note.is-sketch[data-sticker-count="3"] .sketch-title-corner { left: 76px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sketch-title-corner { transition: none; }
 }
 
 .sketch-title-corner > img {
@@ -335,7 +351,7 @@
 .sketch-text-card {
   position: absolute;
   z-index: 30;
-  width: 268px;
+  width: min(306px, calc(100% - 20px));
   padding: 10px 12px 9px;
   border-radius: var(--ll-pen-corners, 6px 9px 7px 10px / 8px 6px 10px 7px);
   background: #fbf8f1 var(--ll-paper-grain);
@@ -385,7 +401,29 @@
   align-items: center;
   gap: 2px;
   padding-top: 2px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+}
+
+.sketch-text-card .column-tip {
+  color: #816d57;
+  font-size: 12px;
+}
+.sketch-card-textarea, .template-write { tab-size: 4; }
+.sketch-text-card .card-highlight {
+  width: 26px;
+  height: 23px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  font: 16px var(--sketch-font);
+  cursor: pointer;
+  color: #63503e;
+  background: linear-gradient(transparent 62%, #f6d577 62% 80%, transparent 80%);
+}
+.sketch-text-card .card-highlight[aria-pressed="true"] {
+  color: #3d3228;
+  background: #ffe594;
+  box-shadow: inset 0 0 0 1px #bc8c46;
 }
 
 .sketch-text-card .size-btn {
@@ -465,6 +503,21 @@
 .sketch-ctx-pop > :not(.hand-frame) {
   position: relative;
   z-index: 2;
+}
+
+.shape-switch {
+  color: #63503e;
+  font: 18px/22px sans-serif;
+  white-space: nowrap;
+}
+.shape-switch:focus-within { outline: 1px dashed #897560; }
+.shape-switch select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .sketch-ctx-pop .fill-dot {

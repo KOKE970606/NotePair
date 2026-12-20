@@ -1,5 +1,5 @@
 // 正式文字便利贴：用户隔离的记录、正文修订、行版本、软删除与操作幂等。换库前的旧日记表留在库里，这里不读写。
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants, renameSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -270,10 +270,32 @@ export function validNoteImage(value: unknown): NoteImage | null {
 /** 星的编号：几位小写字母和数字。 */
 export const STAR_KEY = /^[a-z0-9]{4,16}$/;
 
+/** 便利贴（v2 marks）与涂鸦板（v1 顶层）共用的两个纸面标记：自动带到今天、不加入每日整理。 */
+export function noteFlags(row: Pick<NoteRow, 'color' | 'body' | 'format_version'>): { autoCarry: boolean; skipReview: boolean } {
+  if (isDrinkColor(row.color) || (TAPE_COLORS as readonly string[]).includes(row.color)) {
+    return { autoCarry: false, skipReview: false };
+  }
+  try {
+    const parsed = JSON.parse(row.body) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { autoCarry: false, skipReview: false };
+    if (isSketchColor(row.color)) {
+      if (row.format_version !== 1) return { autoCarry: false, skipReview: false };
+      return { autoCarry: parsed.autoCarry === true, skipReview: parsed.skipReview === true };
+    }
+    if (row.format_version === 2 && parsed.marks && typeof parsed.marks === 'object' && !Array.isArray(parsed.marks)) {
+      const marks = parsed.marks as Record<string, unknown>;
+      return { autoCarry: marks.autoCarry === true, skipReview: marks.skipReview === true };
+    }
+  } catch { /* 非法 JSON 按无标记处理 */ }
+  return { autoCarry: false, skipReview: false };
+}
+
 function validMarks(value: unknown, text: string): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const marks = value as Record<string, unknown>;
-  if (Object.keys(marks).some((k) => !['v', 'hl', 'fold', 'pri', 'star', 'starNote'].includes(k)) || marks.v !== 1) return false;
+  if (Object.keys(marks).some((k) => !['v', 'hl', 'fold', 'pri', 'star', 'starNote', 'autoCarry', 'skipReview'].includes(k)) || marks.v !== 1) return false;
+  if (marks.autoCarry !== undefined && marks.autoCarry !== true) return false;
+  if (marks.skipReview !== undefined && marks.skipReview !== true) return false;
   if (!marks.hl || typeof marks.hl !== 'object' || Array.isArray(marks.hl)) return false;
   const hl = marks.hl as Record<string, unknown>;
   const lines = text.split('\n');
@@ -508,6 +530,8 @@ export class NoteStore {
       }
     });
   }
+
+  private autoCarryLocks = new Map<string, Promise<void>>();
 
   private now(): string {
     return new Date().toISOString();
@@ -765,7 +789,7 @@ export class NoteStore {
   }
 
   async reuse(userId: string, input: {
-    opId: string; noteId: string; sourceId: string; revision: number; workDate: string; today: () => string;
+    opId: string; noteId: string; sourceId: string; revision: number; workDate: string; today: () => string; autoCarry?: boolean;
   }): Promise<{ created: boolean; note: NoteView } | { error: 'images' | 'source' | 'day' }> {
     const existing = this.get(userId, input.noteId);
     if (existing) return existing.source_id === input.sourceId && existing.source_revision === input.revision
@@ -796,25 +820,96 @@ export class NoteStore {
         assets.push({ original, id });
       }
       if (input.today() !== input.workDate) return { error: 'day' };
-      const y = this.listByDate(userId, input.workDate).reduce((bottom, row) => Math.max(bottom, row.y + row.height + 22), 38);
-      let copiedBody = source.format_version === 2 ? JSON.stringify({
-        ...JSON.parse(body.body),
-        images: body.images.map(image => ({ ...image, assetId: ids.get(image.assetId)! })),
-      }) : body.body;
-      if (sketch && sketch.images.length) {
-        // 只改引用，保留图形编号、连线、文字、笔迹。同一张图出现多次也只复制一份原件。
-        for (const image of sketch.images) image.assetId = ids.get(image.assetId)!;
-        copiedBody = JSON.stringify(sketch.sheet);
+      const existingToday = this.listByDate(userId, input.workDate);
+      const sourcePlace = placementOf(source);
+      let placement: NoteView['placement'];
+      if (input.autoCarry) {
+        // 自动带到今天：尽量留原位，只与今天已有纸张相交时沿原 x 向下顺移。
+        let y = sourcePlace.y;
+        const { x, width, height } = sourcePlace;
+        while (y < 20_000) {
+          const overlaps = existingToday.filter(r => x < r.x + r.width && x + width > r.x && y < r.y + r.height && y + height > r.y);
+          if (!overlaps.length) break;
+          const nextY = Math.min(20_000, Math.max(...overlaps.map(r => r.y + r.height + 22)));
+          if (nextY <= y) break;
+          y = nextY;
+        }
+        placement = { ...sourcePlace, y };
+      } else {
+        const y = existingToday.reduce((bottom, row) => Math.max(bottom, row.y + row.height + 22), 38);
+        placement = { ...sourcePlace, x: 40, y, z: 0 };
+      }
+      let copiedBody = body.body;
+      if (source.format_version === 2) {
+        const parsed = JSON.parse(body.body) as { marks?: Record<string, unknown>; [key: string]: unknown };
+        // 手动「带到今天」不继承自动接力，但保留「不加入整理」；自动带入则保留 autoCarry 形成持续接力。
+        const marks = parsed.marks && typeof parsed.marks === 'object' && !Array.isArray(parsed.marks) ? { ...parsed.marks } : parsed.marks;
+        if (!input.autoCarry && marks && 'autoCarry' in marks) delete marks.autoCarry;
+        copiedBody = JSON.stringify({
+          ...parsed,
+          ...(marks ? { marks } : {}),
+          images: body.images.map(image => ({ ...image, assetId: ids.get(image.assetId)! })),
+        });
+      } else if (sketch && sketch.sheet) {
+        const stripped = !input.autoCarry && 'autoCarry' in sketch.sheet;
+        if (stripped) delete (sketch.sheet as Record<string, unknown>).autoCarry;
+        if (sketch.images.length || stripped) {
+          // 只改引用，保留图形编号、连线、文字、笔迹。同一张图出现多次也只复制一份原件。
+          for (const image of sketch.images) image.assetId = ids.get(image.assetId)!;
+          copiedBody = JSON.stringify(sketch.sheet);
+        }
       }
       if (!parseNoteBody(copiedBody, source.format_version)) return { error: 'images' };
       const result = this.create(userId, {
         ...input, body: copiedBody, formatVersion: source.format_version,
-        placement: { ...placementOf(source), x: 40, y, z: 0 }, reuse: { source, assets },
+        placement, reuse: { source, assets },
       });
       committed = 'created' in result && result.created;
       return result;
     } finally {
       if (!committed) await Promise.all(files.map(file => rm(file, { force: true }).catch(() => undefined)));
+    }
+  }
+
+  /**
+   * 幂等自动带入：将之前日期中仍开着 autoCarry 且尚未往后接力过的便利贴与涂鸦板复制到今天。
+   * 通过 note_reuses 判断是否已接力：一旦往后带过一次，即使当天副本被取消标记或撕掉，也不会再从旧日子复活。
+   */
+  async ensureAutoCarried(userId: string, today: string): Promise<void> {
+    const key = `${userId}:${today}`;
+    const inflight = this.autoCarryLocks.get(key);
+    if (inflight) return inflight;
+    const job = this.runAutoCarry(userId, today).finally(() => {
+      if (this.autoCarryLocks.get(key) === job) this.autoCarryLocks.delete(key);
+    });
+    this.autoCarryLocks.set(key, job);
+    return job;
+  }
+
+  private async runAutoCarry(userId: string, today: string): Promise<void> {
+    const candidates = this.db.prepare(
+      `SELECT * FROM notes
+       WHERE user_id = ? AND work_date < ? AND deleted = 0
+         AND instr(body, 'autoCarry') > 0
+         AND NOT EXISTS (
+           SELECT 1 FROM note_reuses r
+           WHERE r.user_id = notes.user_id AND r.source_id = notes.note_id
+         )
+       ORDER BY work_date ASC, z ASC, created_at ASC, note_id ASC`,
+    ).all(userId, today) as NoteRow[];
+    for (const source of candidates) {
+      if (!noteFlags(source).autoCarry) continue;
+      const hash = createHash('sha256').update(`${source.note_id}:${today}`).digest('hex').slice(0, 24);
+      const noteId = `ac-${hash}`;
+      const opId = `op-${noteId}`;
+      try {
+        await this.reuse(userId, {
+          opId, noteId, sourceId: source.note_id, revision: source.content_rev,
+          workDate: today, today: () => today, autoCarry: true,
+        });
+      } catch {
+        // 单条原件异常（如文件丢失）不影响其它贴与当天打开。
+      }
     }
   }
 
@@ -1286,6 +1381,7 @@ export function createNotesApi(opts: {
         const date = query.get('date') ?? today;
         if (!isValidDateKey(date)) return bad('日期格式不对');
         if (date > today) return bad('还不能看未来的日子');
+        if (date === today) await store.ensureAutoCarried(userId, today);
         const plan = date === today ? store.get(userId, dailyPlanId(date)) : null;
         return {
           status: 200,

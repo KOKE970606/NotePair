@@ -202,7 +202,7 @@
     return y + h + (h ? 24 : 0);
   }
 
-  function columns(kind, count, width) {
+  function laneColumns(kind, count, width) {
     if (kind === 'journal' || count <= 1) return 1;
     if (count === 2 || count === 4 || width < 600) return 2;
     if (count === 7 || count === 8) return width >= 760 ? 4 : 2;
@@ -210,7 +210,7 @@
   }
 
   function sections(sheet, kind, lanes, width, pad, y) {
-    const cols = columns(kind, lanes.length, width);
+    const cols = laneColumns(kind, lanes.length, width);
     const gap = width < 600 ? 16 : width < 860 ? 20 : 26;
     const w = Math.floor((width - 2 * pad - (cols - 1) * gap) / cols);
     for (let start = 0; start < lanes.length; start += cols) {
@@ -336,13 +336,13 @@
     if (!['text', 'rect', 'ellipse', 'dashed'].includes(s.kind) || !pos(s) ||
         !number(s.w) || !number(s.h) || s.w <= 0 || s.h <= 0 || !optional(s.text, 'string') ||
         ![s.stroke, s.fill, s.textColor].every(color) || !sized(s.fontSize) || !seeded(s.seed) ||
-        !optional(s.accent, 'string')) return false;
+        !optional(s.accent, 'string') || !optional(s.sampleText, 'string') || !optional(s.highlight, 'boolean')) return false;
     if (s.tplRole !== undefined || s.tplGroup !== undefined) {
       if (typeof s.tplGroup !== 'string' || !/^[a-z]+-[0-9]$/.test(s.tplGroup) ||
           !['heading', 'hint', 'label', 'entry', 'add', 'step'].includes(s.tplRole) || !s.fontSize) return false;
     }
     return fields(s, ['id', 'kind', 'x', 'y', 'w', 'h', 'fill', 'stroke', 'textColor', 'fontSize', 'text',
-      'seed', 'accent', 'tplGroup', 'tplRole']);
+      'seed', 'accent', 'tplGroup', 'tplRole', 'sampleText', 'highlight']);
   }
 
   function validEdge(e, ids) {
@@ -350,8 +350,8 @@
       (key == null || key === '' ? !!point : ids.has(key));
     return e && validId(e.id) && endpoint(e.fromId, e.fromPos) && endpoint(e.toId, e.toPos) &&
       [e.bendX, e.bendY].every(n => n === undefined || number(n)) && optional(e.label, 'string') &&
-      color(e.color) && color(e.labelColor) && sized(e.labelSize) && seeded(e.seed) &&
-      fields(e, ['id', 'fromId', 'toId', 'fromPos', 'toPos', 'bendX', 'bendY', 'label', 'color', 'labelColor', 'labelSize', 'seed']);
+      color(e.color) && color(e.labelColor) && sized(e.labelSize) && seeded(e.seed) && optional(e.sampleLabel, 'string') &&
+      fields(e, ['id', 'fromId', 'toId', 'fromPos', 'toPos', 'bendX', 'bendY', 'label', 'color', 'labelColor', 'labelSize', 'seed', 'sampleLabel']);
   }
 
   function validStroke(s) {
@@ -409,7 +409,33 @@
     return body;
   }
 
-  const api = { create, reflow, height, favorite, lines };
+  const palette = {
+    text: ['#3d3228', '#884a36', '#35546a', '#395f4d', '#5d5069', '#b88414', '#ffffff'],
+    ink: ['#3d3228', '#a46950', '#658095', '#63836c', '#81708d', '#e9b935'],
+    fill: ['', '#fffefa', '#fff0ad', '#dfead6', '#dcecf4', '#e4dff3', '#fce2c4'],
+  };
+  const frameInk = (kind, fill) => kind === 'dashed' ? '#998571' : fill === '#fffefa' ? '#756452' : '#554534';
+  const highlighted = s => s.highlight ?? (s.accent === 'heading' || s.accent === 'section');
+  const canSplit = s => s.kind === 'rect' && !s.tplRole && s.accent !== 'decision';
+  function columns(s, text = s.text) {
+    if (!canSplit(s) || !text || /[\r\n]/.test(text)) return null;
+    const parts = text.split('\t');
+    return parts.length === 2 ? parts.map(part => part.trim()) : null;
+  }
+
+  // 只接管一次 Tab。已有分栏时可跳到右栏，再按一次正常移焦。
+  function splitAtCaret(event, field, shape) {
+    if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+        event.isComposing || event.keyCode === 229 || !canSplit(shape) || field.value.includes('\n')) return;
+    const i = field.value.indexOf('\t');
+    if (i >= 0 && field.selectionStart > i) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (i >= 0) field.setSelectionRange(i + 1, i + 1);
+    else field.setRangeText('\t', field.selectionEnd, field.selectionEnd, 'end');
+  }
+
+  const api = { create, reflow, height, favorite, lines, palette, frameInk, highlighted, canSplit, columns, splitAtCaret };
   if (typeof window !== 'undefined') window.DoodleTemplates = api;
   if (typeof module === 'object' && module.exports) module.exports = { ...api, validSticker, USER_ART };
 })();

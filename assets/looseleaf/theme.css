@@ -192,17 +192,31 @@ body[data-looseleaf] .line-menu button.is-active .slip-label {
   background: url("./star-line.svg") center / contain no-repeat;
 }
 [data-looseleaf="board"] .note .draft p[data-head="1"] > .marker--star { top: .55em; }
-/* 整张的星：左上角一枚白边星星贴纸，一半压出纸外。放左边：和一行的星同一边，从左往右读；也不挤右上角的「⋯」（用户 11-23）。 */
-[data-looseleaf="board"] .note .note-star {
-  position: absolute; left: -16px; top: -17px; z-index: 6; width: 36px; height: 36px; display: none; pointer-events: none;
-  background: url("./star-sticker.svg") center / contain no-repeat; transform: rotate(-12deg);
+/* 左上角贴纸排（星 → 自动带到明天 → 不加入整理）：同款白边模切贴纸，一半压出纸外，从左往右轻叠排布。 */
+[data-looseleaf="board"] .note > .note-stickers {
+  position: absolute; left: -16px; top: -17px; z-index: 15; display: flex; align-items: center; pointer-events: none;
+}
+[data-looseleaf="board"] .note .note-sticker {
+  width: 36px; height: 36px; display: none; flex: none; pointer-events: none;
+  background: center / contain no-repeat;
   filter: drop-shadow(0 2px 2px rgb(84 70 50 / .22));
 }
+[data-looseleaf="board"] .note .note-star { background-image: url("./star-sticker.svg"); transform: rotate(-12deg); }
+[data-looseleaf="board"] .note .note-carry { background-image: url("./carry-sticker.svg"); transform: rotate(6deg); }
+[data-looseleaf="board"] .note .note-skip { background-image: url("./skip-review-sticker.svg"); transform: rotate(-5deg); }
 [data-looseleaf="board"] .note.is-starred .note-star { display: block; }
+[data-looseleaf="board"] .note.is-auto-carry .note-carry { display: block; }
+[data-looseleaf="board"] .note.is-skip-review .note-skip { display: block; }
+[data-looseleaf="board"] .note.is-starred .note-carry,
+[data-looseleaf="board"] .note.is-starred .note-skip,
+[data-looseleaf="board"] .note.is-auto-carry .note-skip { margin-left: -4px; }
+[data-looseleaf="board"] .note.is-detached > .note-stickers,
+[data-looseleaf="board"].is-folded .note > .note-stickers { display: none; }
 /* 桌面贴窗口四周只留了一圈影子的空，贴纸往里收一点，不被窗口裁掉。 */
-[data-looseleaf="board"].floating .note .note-star { left: -11px; top: -11px; width: 30px; height: 30px; }
+[data-looseleaf="board"].floating .note > .note-stickers { left: -11px; top: -11px; }
+[data-looseleaf="board"].floating .note .note-sticker { width: 30px; height: 30px; }
 @media (prefers-reduced-motion: no-preference) {
-  [data-looseleaf="board"] .note.is-starred.star-fresh .note-star { animation: star-stick .42s cubic-bezier(.3, 1.4, .5, 1); }
+  [data-looseleaf="board"] .note .note-sticker.is-fresh { animation: star-stick .42s cubic-bezier(.3, 1.4, .5, 1); }
   [data-looseleaf="board"] .note .draft .marker--star.is-fresh { animation: star-stick .36s cubic-bezier(.3, 1.4, .5, 1); }
 }
 /* 纪要里「想记住」那一条后面的星：没点是淡的；点了排上队是实心的；寄到了盖邮戳。 */

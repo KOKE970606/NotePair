@@ -191,6 +191,26 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
       commitStars();
       return true;
     },
+    /** 自动带到今天：仅可编辑状态（今天或浮窗）可切换。 */
+    get autoCarry() { return !!write.noteAutoCarry(); },
+    setAutoCarry(on) {
+      if (!editable() || composing || !!write.noteAutoCarry() === !!on) return false;
+      write.setNoteAutoCarry(on);
+      lastEditAt = -Infinity;
+      commit();
+      lastEditAt = -Infinity;
+      return true;
+    },
+    /** 不加入每日整理：仅可编辑状态（今天或浮窗）可切换，与进入知识库不互斥。 */
+    get skipReview() { return !!write.noteSkipReview(); },
+    setSkipReview(on) {
+      if (!editable() || composing || !!write.noteSkipReview() === !!on) return false;
+      write.setNoteSkipReview(on);
+      lastEditAt = -Infinity;
+      commit();
+      lastEditAt = -Infinity;
+      return true;
+    },
     /** 勾选项的要点：有几行能收、几行收着。 */
     folds: () => write.foldInfo(),
     /** 整张一起收起（true）或摊开（false）；看过去的一天只改眼前的样子，不记。 */

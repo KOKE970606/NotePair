@@ -293,7 +293,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>没配模型就不调、不记账；调失败或回来的东西读不懂，原稿都留着。后台自动重试最多 5 次，间隔 1、5、15、60 分钟，第 5 次还失败就「已停」，在管理页改好模型后重新开始（每日整理的次数记在整理表的 <code>attempts</code> 列，知识库的只在内存里）。你自己点的「再理一次」「现在就理」不算次数。</li>
     <li>每次调用都在 <code>model-calls/</code> 记一行：哪个调用、哪个模型、多久、多少 token、成没成。管理页的「错误记录」「统计」就读这里。</li>
     <li>有标签的一条也能汇总，汇总和失效判断都取最新 120 条。匹配时以 <code>summary.sourceCount</code> 标明实际覆盖数，过期时为 null。四组设置在 <code>settings.ts</code> 的 <code>MODULES</code> 里列出。</li>
-    <li>小熊模板册用 <code>doodle-templates.js</code> 本地排版，<code>town:doodle-template</code> 核对窗口、账号、日期与原件。日常模板用普通图形的 tplGroup 和 tplRole 分组，支持 2–9 格分区。空板可撤销，非空另开。有内容的板从「⋯」收藏快照，普通照片和关联线不入册。收藏按 templateScope 分主机和账号存于客户端 localStorage。组件复制通过 doodle-copy / doodle-paste 传递本次客户端的临时快照，粘贴时复核目标板权限。</li>
+    <li>涂鸦板底栏「模板」与熊 CLI 共用 <code>doodle-cards.js</code> 的九种卡片（1–4 区）。<code>town:doodle-template</code> 核对窗口、账号、日期与原件。当天空板原位铺开，已有内容时另建。<code>doodle-templates.js</code> 校验收藏、兼容旧分组，并与 CLI 共用色板和单行 Tab 分栏。<code>doodle-snap.js</code> 计算拖动对齐与等距，辅助线仅留在交互层。CLI 可用 <code>sketch patch</code> 指定 <code>align</code>。图形保留原编号切换框形，<code>highlight</code> 控制文字底刷。每日整理按 sampleText、sampleLabel 过滤未改写的样例。从「⋯」收藏当前板，不带照片及其关联线。按 templateScope 分主机和账号存于客户端 localStorage。组件复制通过 doodle-copy / doodle-paste 传递临时快照，粘贴时复核目标板权限。</li>
     <li>每日整理由 <code>note-review.ts</code> 提取涂鸦板文字和关系，<code>notes.sketch_before_review</code> 保留升级时的旧板版本，避免自动补发。整理接口返回 <code>sketchIds</code>，缩略图在本机绘制并可回到原板。旧客户端仍可访问原接笔接口。</li>
   </ul>
 </section>
@@ -326,7 +326,7 @@ footer { color: var(--soft); font-size: 13px; }
         <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态</dd>
         <dt>photo-cache/</dt><dd>按主机、账号和图片编号缓存缩略图，长边 480 像素，总上限 128 MiB。原图按需读取。</dd>
         <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
-        <dt>pet.json</dt><dd>小熊在哪（含多屏）、多大，以及小镇窗口位置、大小和布局版本。旧默认尺寸只切换一次到宽版（1200 × 760）。</dd>
+        <dt>pet.json</dt><dd>小熊在哪（含多屏）、多大，以及小镇窗口位置、大小和布局版本。旧默认尺寸只切换一次到宽版（1200 × 880）。</dd>
         <dt>keycount.json</dt><dd>还没交给主机的键鼠次数</dd>
         <dt>tray-device.json</dt><dd>这台电脑的指纹</dd>
         <dt>desktop-tray/&lt;指纹&gt;.json</dt><dd>这台电脑上的收纳盒，不进主机</dd>
@@ -486,6 +486,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>贴纸库（F33）通过 <code>town:sticker</code> 接入 <code>/api/notes/sticker/</code> 的 read、upload、place 和 move。<code>status.stickers</code> 标明主机支持。八向箭头使用本地矢量图案。个人原图存入 <code>sticker_library</code>，每日摆放存入 <code>board_stickers</code>，草图在 shapes 中引用图案。浮窗经 <code>town:sketch-sticker</code> 接收一次性凭据。移动时在同一事务里更新两处，只留一张，不计入相纸、便利贴或每日整理。上传、画板摆放和跨纸移动需要连接新版主机。</li>
     <li>白色涂鸦板用 <code>shapes</code> 引用同账号、日期与纸张的 <code>note_assets</code>。大画板与白纸互拖经 <code>sketch-image-in</code> 和 <code>sketch-image-out</code> 移动同一张图，白纸内无框，回画板恢复相纸。抽出的纸经 <code>offer-photo</code> 和 <code>sketch-photo</code> 接收一次性凭据。主机在 <code>POST /api/notes/sketch-move</code> 同一事务里更新图片归属与正文。主机通过 <code>status.sketchImages</code> 声明带图复制能力，复用时返回 <code>attachedAssets</code> 并更换引用。图片和相连的线不进入接笔请求，模型可标注主旨与判断节点，桌面按纸宽绘制。</li>
     <li>涂鸦板（F27）复用 <code>notes</code> 表与 <code>/api/notes/*</code>，按 <code>SKETCH_COLOR = '#ffffff'</code> 与 <code>format_version = 1</code> 识别，正文存流程图形与自由手画笔迹 JSON。桌面端由 <code>town-sketch.js</code> + <code>town-sketch.css</code>（含 <code>desktop/vendor/rough.js</code>、<code>perfect-freehand.js</code> 与 <code>Excalifont</code> / <code>Xiaolai</code> woff2 字体）多实例驱动，浮窗折起为 232×164 缩略卡，文字和关系进入每日整理，不自动进知识库。落笔、改字与延迟保存期间复用 <code>town:composition</code> 保护当页。拖出或折起前先发出正文，月历翻页前等画板写入本机，退出前连同浮窗一起检查。</li>
+    <li>便利贴（v2 <code>marks.autoCarry</code> / <code>marks.skipReview</code>）与涂鸦板（v1 顶层 <code>autoCarry</code> / <code>skipReview</code>）支持「自动带到明天」与「不加入整理」，零新表新通道。<code>GET /api/notes/day</code> 打开今天时幂等执行 <code>ensureAutoCarried</code>，借 <code>note_reuses</code> 持续接力并按原位摆放（重叠下移），删除或取消即终止；手动 reuse 剥离 <code>autoCarry</code> 保留 <code>skipReview</code>。<code>note-review.ts</code> 跳过 <code>skipReview</code>（含贴内图与记忆唤起），与知识库入库互不互斥；桌面浮窗与今天可开关，未配 AI 单机版隐藏「不加入整理」，历史页只读展示贴纸；熊 CLI 支持 <code>--auto-carry</code> / <code>--no-auto-carry</code> 与 <code>--skip-review</code> / <code>--no-skip-review</code>。</li>
   </ul>
   <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台页面按顺序加载 <code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>、<code>tray-stage-panel.js</code>、<code>tray-stage.js</code>。动画层也加载前两个脚本，与桌面舞台共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。桌面舞台保持分层，通过 <code>tray:stage-shape</code> 将盒子和图标的位置交给 Windows。悬停不改窗口，拖动或弹出面板时临时接住空白，结束后恢复。</p>
   <div>

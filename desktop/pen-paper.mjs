@@ -20,6 +20,23 @@ export function setPaperStar(note, on) {
   return body;
 }
 
+export function setPaperFlags(note, flags = {}) {
+  const { text, marks, images } = unpack(note);
+  let changed = false;
+  for (const key of ['autoCarry', 'skipReview']) {
+    if (typeof flags[key] !== 'boolean') continue;
+    const next = flags[key];
+    if (!!marks[key] === next) continue;
+    if (next) marks[key] = true;
+    else delete marks[key];
+    changed = true;
+  }
+  if (!changed) return note.body;
+  const body = serializeBody(text, marks, images);
+  if (text.length > 100000 || body.length > kinds.BODY_MAX) throw Error('文字或格式太多，请分几张贴');
+  return body;
+}
+
 export function writePaper(text, previous, mode = 'replace') {
   if (typeof text !== 'string' || !text.trim()) throw Error('请给我想记下的文字');
   if (text.length > kinds.BODY_MAX) throw Error('文字太长，请分几张贴');
@@ -36,6 +53,8 @@ export function writePaper(text, previous, mode = 'replace') {
   }
   if (old && !append) {
     if (old.marks.starNote) marks.starNote = old.marks.starNote;
+    if (old.marks.autoCarry) marks.autoCarry = true;
+    if (old.marks.skipReview) marks.skipReview = true;
     // 改写时只迁移能准确找到的行标记。拿不准时保留原件，避免星贴错行。
     const before = old.text.split('\n');
     const positions = new Map();

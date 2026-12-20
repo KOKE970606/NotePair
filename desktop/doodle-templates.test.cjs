@@ -7,6 +7,64 @@ const { applySketchPatch, buildSketch, validSticker, edgeAnchorOnShape, parseSke
 
 const widths = [460, 640, 820, 1080];
 const day = '2026-06-20';
+
+test('普通框单行 Tab 分栏，右栏可留空，旧组和多行文字保留原来的排版', () => {
+  const { columns, splitAtCaret } = require('./doodle-templates.js');
+  const s = { kind: 'rect', text: '任务\t小满' };
+  assert.deepEqual(columns(s), ['任务', '小满']);
+  for (const props of [{ kind: 'ellipse' }, { accent: 'decision' }, { tplRole: 'entry' },
+    { text: '多\t个\t值' }, { text: '上\t下\n两行' }, { text: '两处　空格' }]) {
+    assert.equal(columns({ ...s, ...props }), null);
+  }
+  let handled = 0;
+  const tab = { key: 'Tab', preventDefault() { handled++; }, stopPropagation() {} };
+  const field = {
+    value: '车票', selectionStart: 2, selectionEnd: 2,
+    setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
+    setRangeText(text, a, b) {
+      this.value = this.value.slice(0, a) + text + this.value.slice(b);
+      this.setSelectionRange(a + text.length, a + text.length);
+    },
+  };
+  for (const props of [{ shiftKey: true }, { isComposing: true }, { keyCode: 229 }, { ctrlKey: true }])
+    splitAtCaret({ ...tab, ...props }, field, s);
+  assert.equal(handled, 0);
+  splitAtCaret(tab, field, s);
+  assert.deepEqual(columns(s, field.value), ['车票', '']);
+  field.setSelectionRange(0, 0);
+  splitAtCaret(tab, field, s);
+  assert.equal(field.selectionStart, 3);
+  splitAtCaret(tab, field, s);
+  assert.equal(handled, 2);
+});
+
+test('模板账本与收藏保留分栏、高亮开关，九套模板的色彩都能从文具里取到', () => {
+  const { palette, frameInk, columns, highlighted } = require('./doodle-templates.js');
+  const { catalog, makeCard } = require('./doodle-cards.js');
+  for (const { kind } of catalog) {
+    const sheet = JSON.parse(makeCard({ kind, day }).body);
+    for (const s of sheet.shapes.filter(s => s.kind !== 'sticker')) {
+      assert.ok(palette.text.includes(s.textColor));
+      assert.ok(palette.fill.includes(s.fill));
+      if (s.kind !== 'text') assert.equal(s.stroke, frameInk(s.kind, s.fill));
+    }
+    for (const part of [...sheet.edges, ...sheet.strokes]) assert.ok(palette.ink.includes(part.color));
+  }
+  const { body, width, height: h } = makeCard({ kind: 'ledger', edits: { entry0: '压花书签\t8 元' } });
+  const sheet = JSON.parse(body);
+  const heading = sheet.shapes.find(s => s.id === 'main');
+  assert.equal(highlighted(heading), true);
+  heading.highlight = false;
+  const copy = JSON.parse(create(favorite(sheet, width, h), width));
+  assert.equal(highlighted(copy.shapes.find(s => s.id === 'main')), false);
+  assert.equal(highlighted(copy.shapes.find(s => s.id === 'balance')), true);
+  assert.deepEqual(columns(copy.shapes.find(s => s.id === 'entry0')), ['压花书签', '8 元']);
+  heading.highlight = 'false';
+  assert.ok(!favorite(sheet, width, h));
+  for (const edits of [{ main: '甲\t乙' }, { entry0: '甲\t乙\t丙' }])
+    assert.throws(() => makeCard({ kind: 'ledger', edits }), /简短/);
+});
+
 const pick = (sheet, role) => sheet.shapes.filter(s => s.tplRole === role);
 const overlaps = (a, b) => a.x + a.w > b.x && b.x + b.w > a.x && a.y + a.h > b.y && b.y + b.h > a.y;
 

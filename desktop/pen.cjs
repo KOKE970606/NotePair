@@ -8,21 +8,22 @@ const {
 const { listen } = require('./cli/transport.cjs');
 
 const layout = ['width', 'height', 'x', 'y'];
-const intFields = [...layout, 'rot', 'tapeCount'];
+const intFields = [...layout, 'rot', 'tapeCount', 'sections'];
+const boolFields = ['autoCarry', 'skipReview'];
 const commands = new Map([
   ['status', []],
   ['note list', ['date', 'query']],
   ['note read', ['date', 'id']],
-  ['note create', ['text', 'color', 'near', ...layout]],
-  ['note update', ['id', 'version', 'text', 'color', ...layout]],
+  ['note create', ['text', 'color', 'near', ...layout, ...boolFields]],
+  ['note update', ['id', 'version', 'text', 'color', ...layout, ...boolFields]],
   ['note append', ['id', 'version', 'text']],
   ['note star', ['id', 'version']],
   ['note unstar', ['id', 'version']],
   ['sketch list', ['date', 'query']],
   ['sketch read', ['date', 'id']],
-  ['sketch create', ['title', 'data', 'layout', 'near', ...layout]],
-  ['sketch update', ['id', 'version', 'title', 'data', 'layout', ...layout]],
-  ['sketch patch', ['id', 'version', 'data']],
+  ['sketch create', ['title', 'data', 'layout', 'template', 'sections', 'near', ...layout, ...boolFields]],
+  ['sketch update', ['id', 'version', 'title', 'data', 'layout', ...layout, ...boolFields]],
+  ['sketch patch', ['id', 'version', 'data', ...boolFields]],
   ['tape create', ['text', 'color', 'near', 'x', 'y']],
   ['tape update', ['id', 'version', 'text', 'color', 'x', 'y']],
   ['photo add', ['name', 'data', 'caption', 'near', ...layout]],
@@ -85,6 +86,10 @@ function validate(input) {
     if (key === 'command') continue;
     if (!fields.includes(key)) throw Error('这个动作不接受参数 ' + key);
     if (key === 'items') continue;
+    if (boolFields.includes(key)) {
+      if (typeof value !== 'boolean') throw Error('参数格式有误 ' + key);
+      continue;
+    }
     if (intFields.includes(key) ? !Number.isSafeInteger(value) : typeof value !== 'string') throw Error('参数格式有误 ' + key);
   }
   const photo = input.command === 'photo add' || input.command === 'photo update';
@@ -100,6 +105,9 @@ function validate(input) {
         throw Error(field + ' 超出范围，请查看 guide');
     }
   } else if (sketch) {
+    if (input.sections !== undefined && input.template === undefined) throw Error('--sections 需要和 --template 一起用');
+    if (input.template !== undefined && [input.width, input.height, input.layout].some(v => v !== undefined))
+      throw Error('小熊模板册自带尺寸和排版，请去掉 --width、--height 和 --layout');
     for (const field of ['width', 'height']) {
       if (input[field] !== undefined && input[field] <= 0) throw Error(field + ' 应为正整数');
     }
@@ -169,7 +177,7 @@ function parseJsonObject(raw, fallbackEmpty = false) {
 function createPen({ notes, town, nativeImage, available, now = () => new Date() }) {
   return async input => {
     validate(input);
-    const { unpack, writePaper, setPaperStar, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
+    const { unpack, writePaper, setPaperStar, setPaperFlags, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
     const { command, id } = input;
     const account = notes.snapshot();
     const check = () => {
@@ -242,6 +250,7 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
         const s = parseSketch(n.body);
         return {
           id: n.noteId, kind: 'sketch', version: version(n), status: n.status || 'saved', starred: false,
+          autoCarry: !!s.autoCarry, skipReview: !!s.skipReview,
           title: s.title, ...n.placement,
           ...(full ? { text: summarizeSketch(n.body), sketch: s, marks: { v: 1, hl: {} } } : { preview: summarizeSketch(n.body) }),
         };
@@ -250,7 +259,8 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
       const kind = TAPE_COLORS.includes(n.placement.color) ? 'tape' : undefined;
       return {
         id: n.noteId, ...(kind ? { kind } : {}), version: version(n), status: n.status || 'saved',
-        starred: !!marks.starNote, ...n.placement, ...(full ? { text, marks } : { preview: text.slice(0, 90) }),
+        starred: !!marks.starNote, autoCarry: !!marks.autoCarry, skipReview: !!marks.skipReview,
+        ...n.placement, ...(full ? { text, marks } : { preview: text.slice(0, 90) }),
       };
     }
 
@@ -260,11 +270,13 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
     }
     if (command === 'sketch read') {
       if (!note || note.placement.color !== SKETCH_COLOR) throw Error('这一天没有找到这张涂鸦板');
+      const s = parseSketch(note.body);
       return {
         date,
         sketch: {
           id: note.noteId, version: version(note), status: note.status || 'saved',
-          ...note.placement, ...parseSketch(note.body),
+          autoCarry: !!s.autoCarry, skipReview: !!s.skipReview,
+          ...note.placement, ...s,
         },
       };
     }
@@ -276,6 +288,7 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
           const s = parseSketch(n.body);
           return {
             id: n.noteId, version: version(n), status: n.status || 'saved', title: s.title,
+            autoCarry: !!s.autoCarry, skipReview: !!s.skipReview,
             ...n.placement, counts: { shapes: s.shapes.length, edges: s.edges.length, strokes: s.strokes.length },
           };
         });
@@ -422,9 +435,13 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
           throw Error('请先用 sketch read 读取最新的涂鸦板，再用返回的 version 修改');
       }
       if (patchMode) {
-        if (input.data === undefined) throw Error('请提供 JSON 格式的增量修改内容');
-        const patchSpec = parseJsonObject(input.data, false);
-        const { body, sheet, warnings } = applySketchPatch(note.body, patchSpec, note.placement);
+        const hasFlag = input.autoCarry !== undefined || input.skipReview !== undefined;
+        if (input.data === undefined && !hasFlag) throw Error('请提供 JSON 格式的增量修改内容或标记参数');
+        const patchSpec = parseJsonObject(input.data, hasFlag);
+        const { body, sheet, warnings } = applySketchPatch(note.body, patchSpec, note.placement, {
+          autoCarry: input.autoCarry,
+          skipReview: input.skipReview,
+        });
         if (body !== note.body) {
           notes.edit(id, body, 1);
           const result = await notes.flush();
@@ -439,6 +456,8 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
           version: version(saved),
           status: saved.status || 'local',
           title: sheet.title,
+          autoCarry: !!sheet.autoCarry,
+          skipReview: !!sheet.skipReview,
           ...saved.placement,
           counts: { shapes: sheet.shapes.length, edges: sheet.edges.length, strokes: sheet.strokes.length },
           location: paperLocation(saved.placement, room, viewport),
@@ -448,13 +467,22 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
 
       const old = note?.placement;
       let built;
+      const hasSketchFlag = input.autoCarry !== undefined || input.skipReview !== undefined;
       if (!create && input.data === undefined && input.layout === undefined) {
-        if (input.title === undefined && !layout.some(k => input[k] !== undefined)) {
-          throw Error('请给出要修改的涂鸦板标题、内容或摆放');
+        if (input.title === undefined && !hasSketchFlag && !layout.some(k => input[k] !== undefined)) {
+          throw Error('请给出要修改的涂鸦板标题、内容、标记或摆放');
         }
         const prevSheet = parseSketch(note.body);
         const warnings = [];
         if (input.title !== undefined) prevSheet.title = input.title.trim().slice(0, 24) || '涂鸦板';
+        if (typeof input.autoCarry === 'boolean') {
+          if (input.autoCarry) prevSheet.autoCarry = true;
+          else delete prevSheet.autoCarry;
+        }
+        if (typeof input.skipReview === 'boolean') {
+          if (input.skipReview) prevSheet.skipReview = true;
+          else delete prevSheet.skipReview;
+        }
         const maxW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, room));
         const w = input.width !== undefined ? Math.max(SKETCH_MIN_W, Math.min(maxW, input.width)) : old.width;
         const h = input.height !== undefined ? Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, input.height)) : old.height;
@@ -465,11 +493,16 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
         const rawSpec = parseJsonObject(input.data, true);
         built = buildSketch(rawSpec, {
           title: input.title,
+          template: input.template,
+          sections: input.sections,
+          day: date,
           layout: input.layout,
           width: input.width ?? (!create ? old.width : undefined),
           height: input.height ?? (!create ? old.height : undefined),
           room,
           previous: create ? undefined : note.body,
+          autoCarry: input.autoCarry,
+          skipReview: input.skipReview,
         });
       }
       const warnings = [...built.warnings];
@@ -515,6 +548,8 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
         version: version(saved),
         status: saved.status || 'local',
         title: built.sheet.title,
+        autoCarry: !!built.sheet.autoCarry,
+        skipReview: !!built.sheet.skipReview,
         ...saved.placement,
         counts: { shapes: built.sheet.shapes.length, edges: built.sheet.edges.length, strokes: built.sheet.strokes.length },
         location: paperLocation(saved.placement, room, viewport),
@@ -612,12 +647,18 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
         throw Error('未能确认星标，请用 note read 核对原贴');
       return { date, id, version: version(saved), status: saved.status, starred, changed };
     }
+    const hasFlags = input.autoCarry !== undefined || input.skipReview !== undefined;
     const rewriting = input.text !== undefined || create || append;
-    if (!rewriting && !layout.some(k => input[k] !== undefined) && !input.color) throw Error('请给出要修改的文字或摆放');
-    const body = rewriting ? writePaper(input.text, note, append ? 'append' : 'replace') : note.body;
+    if (!rewriting && !hasFlags && !layout.some(k => input[k] !== undefined) && !input.color) throw Error('请给出要修改的文字、标记或摆放');
+    let body = rewriting ? writePaper(input.text, note, append ? 'append' : 'replace') : note.body;
+    const bodyFormat = rewriting ? 2 : note.formatVersion;
+    if (hasFlags) {
+      body = setPaperFlags({ body, formatVersion: bodyFormat }, { autoCarry: input.autoCarry, skipReview: input.skipReview });
+    }
+    const nextFormat = hasFlags ? 2 : bodyFormat;
     const old = note?.placement;
     const size = rewriting || input.width !== undefined
-      ? paperSize(unpack({ body, formatVersion: rewriting ? 2 : note.formatVersion }).text, room, input.width, input.height)
+      ? paperSize(unpack({ body, formatVersion: nextFormat }).text, room, input.width, input.height)
       : { width: old.width, height: input.height ?? old.height };
     if (note) areas.delete(id);
     const others = [...areas.values()];
@@ -635,7 +676,7 @@ function createPen({ notes, town, nativeImage, available, now = () => new Date()
     if (create) {
       saved = await notes.add({ ...placement, body, formatVersion: 2, toToday: true });
     } else {
-      if (rewriting) notes.edit(id, body, 2);
+      if (rewriting || body !== note.body) notes.edit(id, body, nextFormat);
       if (Object.entries(placement).some(([k, v]) => old[k] !== v)) notes.place(id, placement);
       const result = await notes.flush();
       if (result.unsaved.includes(id)) throw Error('本机暂存失败，请查看画板');

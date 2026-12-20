@@ -1,0 +1,888 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>手账熊 · 纸面标记贴纸样子页（0.6）</title>
+  <style>
+    :root {
+      --desk: #f4efe4;
+      --paper: #fffdf6;
+      --ink: #4a423b;
+      --ink-soft: #7b6c5c;
+      --line: #6f5a43;
+      --red: #c2412d;
+      --note-green: #dfead6;
+      --note-yellow: #fff0ad;
+      --edge: rgba(84, 70, 50, 0.14);
+      --ui-font: "Yozai", "LXGW WenKai Lite", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --title-font: "LXGW Marker Gothic", "LXGW WenKai Lite", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 24px 64px;
+      background-color: var(--desk);
+      background-image: radial-gradient(rgba(111, 90, 67, 0.12) 1px, transparent 1px);
+      background-size: 20px 20px;
+      color: var(--ink);
+      font: 15px/1.6 var(--ui-font);
+    }
+
+    main {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: grid;
+      gap: 28px;
+    }
+
+    header h1 {
+      margin: 0 0 6px;
+      font: 600 24px/1.3 var(--title-font);
+      color: #3d3228;
+    }
+
+    header p {
+      margin: 0;
+      color: var(--ink-soft);
+      font-size: 14px;
+    }
+
+    .card {
+      background: var(--paper);
+      border: 1px solid var(--edge);
+      border-radius: 10px;
+      padding: 20px 22px 22px;
+      box-shadow: 0 4px 14px rgba(84, 70, 50, 0.08);
+    }
+
+    .card h2 {
+      margin: 0 0 4px;
+      font: 600 17px/1.3 var(--title-font);
+      color: #3d3228;
+    }
+
+    .card .sub {
+      margin: 0 0 16px;
+      font-size: 13px;
+      color: var(--ink-soft);
+    }
+
+    /* ============ 区域一：候选贴纸大样 ============ */
+    .group-label {
+      margin: 14px 0 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--line);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .group-label::after {
+      content: "";
+      flex: 1;
+      border-bottom: 1px dashed rgba(111, 90, 67, 0.25);
+    }
+
+    .candidate-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .cand {
+      appearance: none;
+      text-align: left;
+      font: inherit;
+      color: inherit;
+      background: #faf6ec;
+      border: 1.5px solid rgba(111, 90, 67, 0.16);
+      border-radius: 8px;
+      padding: 14px 14px 12px;
+      cursor: pointer;
+      transition: transform .16s cubic-bezier(.34, 1.56, .64, 1), border-color .16s ease, box-shadow .16s ease;
+    }
+
+    .cand:hover {
+      transform: translateY(-2px);
+      border-color: rgba(111, 90, 67, 0.42);
+    }
+
+    .cand.is-selected {
+      background: #fffdf6;
+      border-color: var(--line);
+      box-shadow: 0 4px 12px rgba(84, 70, 50, 0.12);
+    }
+
+    .cand.is-ref {
+      cursor: default;
+      background: #fdf9ef;
+      border-style: dashed;
+    }
+
+    .cand.is-ref:hover {
+      transform: none;
+    }
+
+    .cand-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      color: #3d3228;
+    }
+
+    .cand-head small {
+      font-weight: 400;
+      font-size: 12px;
+      color: var(--ink-soft);
+    }
+
+    .size-strip {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-around;
+      padding: 10px 8px 6px;
+      background: #e9e2d2;
+      background-image: linear-gradient(45deg, rgba(255,255,255,.28) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.28) 75%),
+                        linear-gradient(45deg, rgba(255,255,255,.28) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.28) 75%);
+      background-size: 12px 12px;
+      background-position: 0 0, 6px 6px;
+      border-radius: 6px;
+      margin-bottom: 8px;
+    }
+
+    .size-cell {
+      display: grid;
+      justify-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--ink-soft);
+    }
+
+    .sticker-svg {
+      display: block;
+      overflow: visible;
+      filter: drop-shadow(0 2px 2px rgba(84, 70, 50, 0.22));
+    }
+
+    .cand-desc {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-soft);
+      line-height: 1.45;
+    }
+
+    /* ============ 区域二：真实纸面与动效 ============ */
+    .stage-grid {
+      display: grid;
+      grid-template-columns: minmax(260px, 340px) minmax(300px, 1fr);
+      gap: 28px;
+      align-items: start;
+      padding: 26px 20px 18px;
+      background: #ede6d6;
+      background-image: radial-gradient(rgba(111, 90, 67, 0.14) 1px, transparent 1px);
+      background-size: 18px 18px;
+      border-radius: 8px;
+    }
+
+    @media (max-width: 780px) {
+      .stage-grid { grid-template-columns: 1fr; }
+    }
+
+    .paper-wrap {
+      display: grid;
+      gap: 8px;
+      justify-items: start;
+    }
+
+    .paper-tag {
+      font-size: 12px;
+      color: var(--ink-soft);
+      padding-left: 2px;
+    }
+
+    .demo-note {
+      position: relative;
+      width: 280px;
+      height: 196px;
+      background-color: var(--note-green);
+      background-image:
+        repeating-linear-gradient(0deg, rgba(111,90,67,0.03) 0, rgba(111,90,67,0.03) 1px, transparent 1px, transparent 5px),
+        repeating-linear-gradient(90deg, rgba(255,255,255,0.16) 0, rgba(255,255,255,0.16) 2px, transparent 2px, transparent 9px);
+      border-radius: 3px 4px 6px 2px / 3px 2px 5px 4px;
+      box-shadow: 0 5px 16px rgba(84, 70, 50, 0.16), 0 1px 2px rgba(84, 70, 50, 0.12);
+      padding: 34px 20px 18px;
+      font-size: 16px;
+      line-height: 1.7;
+      color: #3d352d;
+      overflow: visible;
+    }
+
+    .demo-sketch {
+      position: relative;
+      width: 100%;
+      max-width: 480px;
+      height: 224px;
+      background-color: #ffffff;
+      border-radius: 14px;
+      border: 1px solid rgba(58, 44, 30, 0.10);
+      box-shadow: 0 3px 10px rgba(58, 44, 30, 0.08), 0 14px 32px rgba(58, 44, 30, 0.08);
+      padding: 14px 16px;
+      overflow: visible;
+    }
+
+    .sketch-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font: 400 16px/1.2 var(--title-font);
+      color: #2a2420;
+      margin-left: 0;
+      transition: margin-left .18s ease;
+      position: relative;
+    }
+
+    .sketch-title::after {
+      content: "";
+      position: absolute;
+      left: 24px;
+      right: 0;
+      bottom: 0;
+      height: 5px;
+      border-radius: 4px;
+      background: rgba(248, 220, 76, 0.45);
+      transform: rotate(-.6deg);
+      z-index: 0;
+    }
+
+    .sketch-title span {
+      position: relative;
+      z-index: 1;
+    }
+
+    .sketch-title .dot-icon {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      border: 1.5px solid var(--line);
+      background: #fff0ad;
+      display: inline-grid;
+      place-items: center;
+      font-size: 11px;
+      color: var(--line);
+      flex: none;
+    }
+
+    .sketch-body-mock {
+      margin-top: 26px;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      justify-content: center;
+      opacity: .9;
+    }
+
+    .mock-box {
+      padding: 12px 18px;
+      border: 1.8px solid #3d3228;
+      border-radius: 9px 11px 8px 10px;
+      background: #fff0ad;
+      font-size: 14px;
+      color: #2a2420;
+    }
+
+    .mock-box.blue { background: #dcecf4; border-radius: 999px; }
+
+    /* 左上角统一贴纸排：顺序固定 整贴星 → 自动带到明天 → 不加入整理 */
+    .note-stickers {
+      position: absolute;
+      left: -16px;
+      top: -17px;
+      z-index: 6;
+      display: flex;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .note-sticker {
+      width: 36px;
+      height: 36px;
+      display: none;
+      flex: none;
+      filter: drop-shadow(0 2px 2px rgba(84, 70, 50, 0.22));
+      transition: width .16s ease, height .16s ease;
+    }
+
+    .note-sticker + .note-sticker {
+      margin-left: -4px;
+    }
+
+    .note-sticker.is-on {
+      display: block;
+    }
+
+    .note-sticker[data-kind="star"] { transform: rotate(-12deg); }
+    .note-sticker[data-kind="carry"] { transform: rotate(6deg); }
+    .note-sticker[data-kind="skip"] { transform: rotate(-5deg); }
+
+    .note-sticker svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    /* 涂鸦板压边有标题时，标题自动让开一点，防止盖住字 */
+    .demo-sketch[data-sticker-count="1"] .sketch-title { margin-left: 18px; }
+    .demo-sketch[data-sticker-count="2"] .sketch-title { margin-left: 50px; }
+    .demo-sketch[data-sticker-count="3"] .sketch-title { margin-left: 82px; }
+
+    /* 模拟桌面浮窗模式：贴纸缩小到 30px 略往里收，不被窗口裁边 */
+    .stage-grid.is-float .note-stickers {
+      left: -11px;
+      top: -11px;
+    }
+    .stage-grid.is-float .note-sticker {
+      width: 30px;
+      height: 30px;
+    }
+    .stage-grid.is-float .demo-sketch[data-sticker-count="1"] .sketch-title { margin-left: 16px; }
+    .stage-grid.is-float .demo-sketch[data-sticker-count="2"] .sketch-title { margin-left: 42px; }
+    .stage-grid.is-float .demo-sketch[data-sticker-count="3"] .sketch-title { margin-left: 68px; }
+
+    /* 复用 theme.css 的贴纸落纸动效 */
+    @keyframes star-stick {
+      0% { opacity: 0; scale: 1.6; rotate: -20deg; }
+      60% { opacity: 1; }
+      100% { scale: 1; rotate: 0deg; }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .note-sticker.is-fresh {
+        animation: star-stick .42s cubic-bezier(.3, 1.4, .5, 1);
+      }
+    }
+
+    .controls {
+      margin-top: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .toggle-btn {
+      appearance: none;
+      font: 14px/1 var(--ui-font);
+      color: var(--ink);
+      background: #faf6ec;
+      border: 1.5px solid rgba(111, 90, 67, 0.28);
+      border-radius: 6px;
+      padding: 8px 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .toggle-btn.is-active {
+      background: #fff4c6;
+      border-color: var(--line);
+      font-weight: 600;
+    }
+
+    .float-switch {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      color: var(--ink-soft);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    /* ============ 区域三：⋯ 菜单两态对比 ============ */
+    .menus-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 20px;
+      padding: 18px 20px;
+      background: #ede6d6;
+      border-radius: 8px;
+    }
+
+    .menu-col {
+      display: grid;
+      gap: 8px;
+      justify-items: start;
+    }
+
+    .menu-col .label {
+      font-size: 12.5px;
+      color: var(--ink-soft);
+    }
+
+    /* 100% 还原 town.css .more-menu 样式：无底色高亮、无加粗、无 ✓ */
+    .more-menu-mock {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 2px;
+      min-width: 176px;
+      padding: 8px 8px 6px;
+      background: var(--paper);
+      border-radius: 5px;
+      box-shadow: 0 6px 18px rgba(74, 61, 42, 0.18), 0 1px 2px rgba(74, 61, 42, 0.14);
+      transform: rotate(-.6deg);
+    }
+
+    .menu-item-mock {
+      height: 28px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 8px 0 3px;
+      border-radius: 4px;
+      font: 15px/1 var(--ui-font);
+      color: var(--ink);
+      white-space: nowrap;
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .menu-item-mock:hover {
+      background: rgba(142, 122, 90, 0.08);
+    }
+
+    .menu-item-mock svg {
+      width: 19px;
+      height: 19px;
+      flex: none;
+      overflow: visible;
+    }
+
+    .menu-divider {
+      margin: 3px 2px;
+      border-top: 1px dashed rgba(182, 167, 141, 0.5);
+    }
+
+    .menu-item-mock.tear span {
+      color: #8f3b2e;
+    }
+
+    .pick-summary {
+      margin-top: 12px;
+      padding: 10px 14px;
+      background: #faf6ec;
+      border-left: 3px solid var(--line);
+      border-radius: 0 6px 6px 0;
+      font-size: 13.5px;
+      color: #3d3228;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>纸面标记贴纸 · 样子页（0.6）</h1>
+      <p>与现有「整贴星」同一套白边模切描边（<code>#fffdf6</code>）、深棕细线（<code>#6f5a43</code>）、微歪角和 Q 弹落纸动效，左上角按固定顺序排成一排。</p>
+    </header>
+
+    <!-- 区域一：候选大样 -->
+    <section class="card">
+      <h2>1. 候选贴纸大样对比</h2>
+      <p class="sub">点击下面任意候选，下方的便利贴、涂鸦板和「⋯」菜单会实时跟着切换。同时检查 72px（放大细节）、36px（纸角实际尺寸）和 19px（菜单图标）。</p>
+
+      <div class="group-label">基准参考（现有）</div>
+      <div class="candidate-row">
+        <div class="cand is-ref">
+          <div class="cand-head"><span>整贴星 · 搬进知识库</span><small>暖鹅黄 #f6cf5a</small></div>
+          <div class="size-strip" data-preview="star"></div>
+          <p class="cand-desc">现役 <code>star-sticker.svg</code>。两枚新贴纸都对齐它的白边厚度、描边粗细和投影感觉。</p>
+        </div>
+      </div>
+
+      <div class="group-label">「自动带到明天」候选（点选切换）</div>
+      <div class="candidate-row" id="carryGroup">
+        <button type="button" class="cand is-selected" data-carry="pin">
+          <div class="cand-head"><span>A1 · 晴蓝小图钉</span><small>晴蓝 #8cc4e4</small></div>
+          <div class="size-strip" data-preview="carry-pin"></div>
+          <p class="cand-desc">把纸钉在每天画板上。轮廓最利落，缩到 19px 菜单也一眼认出；取消态划红斜线清晰无歧义。</p>
+        </button>
+        <button type="button" class="cand" data-carry="calendar">
+          <div class="cand-head"><span>A2 · 薄荷绿双环日历页</span><small>薄荷绿 #9cc5a1</small></div>
+          <div class="size-strip" data-preview="carry-calendar"></div>
+          <p class="cand-desc">双环撕页日历，直白对应「每天带到今天」。色彩与黄星、牛皮纸盒区分开。</p>
+        </button>
+        <button type="button" class="cand" data-carry="loop">
+          <div class="cand-head"><span>A3 · 晴蓝胖胖双弧箭</span><small>晴蓝 #8cc4e4</small></div>
+          <div class="size-strip" data-preview="carry-loop"></div>
+          <p class="cand-desc">重画成饱满的白边贴纸循环箭（告别原来细散线条），语义最贴「持续接力」。</p>
+        </button>
+      </div>
+
+      <div class="group-label">「不加入整理」候选（基于现有 #kitBox 牛皮纸小整理盒）</div>
+      <div class="candidate-row" id="skipGroup">
+        <button type="button" class="cand is-selected" data-skip="box-x">
+          <div class="cand-head"><span>B1 · 整理盒 + 盒面手绘红 ✕</span><small>牛皮纸 #dcc8a3</small></div>
+          <div class="size-strip" data-preview="skip-box-x"></div>
+          <p class="cand-desc">盒子正面直接一笔手绘朱砂红大 ✕，轮廓紧凑、和小镇左下角整理盒一脉相承。</p>
+        </button>
+        <button type="button" class="cand" data-skip="box-badge">
+          <div class="cand-head"><span>B2 · 整理盒 + 右下红底白 ✕ 小章</span><small>牛皮纸 #dcc8a3</small></div>
+          <div class="size-strip" data-preview="skip-box-badge"></div>
+          <p class="cand-desc">保留完整的整理盒造型，右下角叠一枚朱砂红圆章内嵌奶白 ✕，盒身更干净。</p>
+        </button>
+      </div>
+    </section>
+
+    <!-- 区域二：真实纸面与动效 -->
+    <section class="card">
+      <h2>2. 左上角排布与贴上动效</h2>
+      <p class="sub">顺序固定：<strong>整贴星 → 自动带到明天 → 不加入整理</strong>。点击下方按钮开关，每次新贴上会播和星一样的 Q 弹 <code>star-stick</code> 落纸动效，已贴上的不重播。</p>
+
+      <div class="stage-grid" id="stageGrid">
+        <div class="paper-wrap">
+          <div class="paper-tag">普通便利贴（嫩绿 #dfead6）</div>
+          <div class="demo-note">
+            <div class="note-stickers" data-board="note">
+              <span class="note-sticker is-on" data-kind="star"></span>
+              <span class="note-sticker is-on" data-kind="carry"></span>
+              <span class="note-sticker is-on" data-kind="skip"></span>
+            </div>
+            <div>进行一次轻量复盘，</div>
+            <div>把今天想留下的想法贴在角上。</div>
+          </div>
+        </div>
+
+        <div class="paper-wrap">
+          <div class="paper-tag">涂鸦板（素白 #ffffff · 标题随贴纸数轻让位）</div>
+          <div class="demo-sketch" id="demoSketch" data-sticker-count="3">
+            <div class="note-stickers" data-board="sketch">
+              <span class="note-sticker is-on" data-kind="star"></span>
+              <span class="note-sticker is-on" data-kind="carry"></span>
+              <span class="note-sticker is-on" data-kind="skip"></span>
+            </div>
+            <div class="sketch-title">
+              <span class="dot-icon">画</span>
+              <span>涂鸦板</span>
+            </div>
+            <div class="sketch-body-mock">
+              <div class="mock-box">日常痛点</div>
+              <span style="color:#6f5a43;font-size:20px;">→</span>
+              <div class="mock-box blue">画一张草图</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button type="button" class="toggle-btn is-active" data-toggle="star">整贴星（搬进知识库）</button>
+        <button type="button" class="toggle-btn is-active" data-toggle="carry">自动带到明天</button>
+        <button type="button" class="toggle-btn is-active" data-toggle="skip">不加入整理</button>
+        <button type="button" class="toggle-btn" id="replayBtn">再播一遍三枚落纸</button>
+        <label class="float-switch">
+          <input type="checkbox" id="floatToggle">
+          模拟桌面浮窗（30px 内收）
+        </label>
+      </div>
+    </section>
+
+    <!-- 区域三：⋯ 菜单两态对比 -->
+    <section class="card">
+      <h2>3. 「⋯」菜单两态对比（与「不用搬了」完全一致）</h2>
+      <p class="sub">去掉底色高亮、加粗与右侧 <code>✓</code>。星与「自动带到明天」在取消态统一划红斜线；「不加入整理」取消时<strong>去掉 ✕ 恢复干净整理盒</strong>，表示「放回整理盒」，避免双重否定。</p>
+
+      <div class="menus-grid">
+        <div class="menu-col">
+          <div class="label">未开启时（点一下贴上）</div>
+          <div class="more-menu-mock" id="menuOff">
+            <button type="button" class="menu-item-mock" data-menu="star-on"><span class="mi-icon"></span><span>请熊搬进知识库</span></button>
+            <button type="button" class="menu-item-mock" data-menu="carry-on"><span class="mi-icon"></span><span>自动带到明天</span></button>
+            <button type="button" class="menu-item-mock" data-menu="skip-on"><span class="mi-icon"></span><span>不加入整理</span></button>
+            <div class="menu-divider"></div>
+            <button type="button" class="menu-item-mock tear" type="button"><span class="mi-icon" data-static="tear"></span><span>撕掉</span></button>
+          </div>
+        </div>
+
+        <div class="menu-col">
+          <div class="label">已开启时（再点一下取消）</div>
+          <div class="more-menu-mock" id="menuOn">
+            <button type="button" class="menu-item-mock" data-menu="star-off"><span class="mi-icon"></span><span>不用搬了</span></button>
+            <button type="button" class="menu-item-mock" data-menu="carry-off"><span class="mi-icon"></span><span>不用带到明天</span></button>
+            <button type="button" class="menu-item-mock" data-menu="skip-off"><span class="mi-icon"></span><span>恢复加入整理</span></button>
+            <div class="menu-divider"></div>
+            <button type="button" class="menu-item-mock tear" type="button"><span class="mi-icon" data-static="tear"></span><span>撕掉</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pick-summary" id="pickSummary"></div>
+    </section>
+  </main>
+
+  <script>
+    const STICKER_VIEW = '-3 -3 30 30';
+
+    // 基准黄星：沿用 assets/looseleaf/star-sticker.svg
+    const STAR_CORE = `
+      <defs><path id="stShape" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/></defs>
+      <use href="#stShape" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.4" stroke-linejoin="round"/>
+      <use href="#stShape" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M9.6 9.8 12 6.2" fill="none" stroke="#fff6d8" stroke-width="1.1" stroke-linecap="round" opacity=".9"/>
+    `;
+
+    // 菜单用黄星（无厚白边，与 town.js ICONS.star/unstar 对齐）
+    const STAR_MENU = `<path d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z" fill="#f6cf5a" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round"/>`;
+    const SLASH = `<path d="M3.6 20.2 20.4 3.8" fill="none" stroke="#c2412d" stroke-width="2" stroke-linecap="round"/>`;
+    const TEAR_ICON = `<path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6" fill="none" stroke="#c2412d" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+
+    // 「自动带到明天」三款候选
+    const CARRY_DESIGNS = {
+      pin: {
+        name: 'A1 · 晴蓝小图钉',
+        sticker: `
+          <g transform="rotate(24 12 12)">
+            <path d="M12 14.6 12 21.8" stroke="#fffdf6" stroke-width="5.2" stroke-linecap="round"/>
+            <path d="M8.6 5.2c0-1.6 1.5-2.6 3.4-2.6s3.4 1 3.4 2.6l.5 4.2c1.7.8 2.8 2.3 2.8 3.9 0 1-.8 1.5-1.9 1.5H7.2c-1.1 0-1.9-.5-1.9-1.5 0-1.6 1.1-3.1 2.8-3.9Z" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.4" stroke-linejoin="round"/>
+            <path d="M12 14.6 12 21.4" stroke="#6f5a43" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M8.6 5.2c0-1.6 1.5-2.6 3.4-2.6s3.4 1 3.4 2.6l.5 4.2c1.7.8 2.8 2.3 2.8 3.9 0 1-.8 1.5-1.9 1.5H7.2c-1.1 0-1.9-.5-1.9-1.5 0-1.6 1.1-3.1 2.8-3.9Z" fill="#8cc4e4" stroke="#6f5a43" stroke-width="1.25" stroke-linejoin="round"/>
+            <path d="M8.4 9.5h7.2" fill="none" stroke="#6f5a43" stroke-width="1" stroke-linecap="round" opacity=".55"/>
+            <path d="M9.8 5.2c.4-.8 1.3-1.2 2.2-1.2" fill="none" stroke="#eef8ff" stroke-width="1.3" stroke-linecap="round"/>
+            <path d="M7.6 12.6c.5-.8 1.2-1.3 2-1.6" fill="none" stroke="#eef8ff" stroke-width="1.2" stroke-linecap="round" opacity=".9"/>
+          </g>
+        `,
+        menu: `
+          <g transform="rotate(24 12 12)">
+            <path d="M12 14.6 12 21.4" stroke="#6f5a43" stroke-width="1.7" stroke-linecap="round"/>
+            <path d="M8.6 5.2c0-1.6 1.5-2.6 3.4-2.6s3.4 1 3.4 2.6l.5 4.2c1.7.8 2.8 2.3 2.8 3.9 0 1-.8 1.5-1.9 1.5H7.2c-1.1 0-1.9-.5-1.9-1.5 0-1.6 1.1-3.1 2.8-3.9Z" fill="#8cc4e4" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round"/>
+            <path d="M9.8 5.2c.4-.8 1.3-1.2 2.2-1.2" fill="none" stroke="#eef8ff" stroke-width="1.2" stroke-linecap="round"/>
+          </g>
+        `,
+      },
+      calendar: {
+        name: 'A2 · 薄荷绿双环日历页',
+        sticker: `
+          <g>
+            <rect x="3.8" y="5.4" width="16.4" height="15.2" rx="3" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.4" stroke-linejoin="round"/>
+            <path d="M8.2 3.2v3.6M15.8 3.2v3.6" stroke="#fffdf6" stroke-width="5.2" stroke-linecap="round"/>
+            <rect x="3.8" y="5.4" width="16.4" height="15.2" rx="3" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.25" stroke-linejoin="round"/>
+            <path d="M3.8 8.4a3 3 0 0 1 3-3h10.4a3 3 0 0 1 3 3v2H3.8Z" fill="#9cc5a1" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/>
+            <path d="M8.2 3.4v3.4M15.8 3.4v3.4" stroke="#6f5a43" stroke-width="1.7" stroke-linecap="round"/>
+            <path d="M8 14.4h4.4M8 17.2h7.6" fill="none" stroke="#6f5a43" stroke-width="1.15" stroke-linecap="round" opacity=".55"/>
+            <path d="M16.2 20.6l4-4v1a3 3 0 0 1-3 3Z" fill="#dfead6" stroke="#6f5a43" stroke-width="1.1" stroke-linejoin="round"/>
+          </g>
+        `,
+        menu: `
+          <g>
+            <rect x="3.8" y="5.4" width="16.4" height="15.2" rx="3" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.4" stroke-linejoin="round"/>
+            <path d="M3.8 8.4a3 3 0 0 1 3-3h10.4a3 3 0 0 1 3 3v2H3.8Z" fill="#9cc5a1" stroke="#6f5a43" stroke-width="1.25" stroke-linejoin="round"/>
+            <path d="M8.2 3.4v3.4M15.8 3.4v3.4" stroke="#6f5a43" stroke-width="1.6" stroke-linecap="round"/>
+            <path d="M8 15h8" fill="none" stroke="#6f5a43" stroke-width="1.2" stroke-linecap="round" opacity=".6"/>
+          </g>
+        `,
+      },
+      loop: {
+        name: 'A3 · 晴蓝胖胖双弧箭',
+        sticker: `
+          <g>
+            <path d="M5.2 12.2a7 7 0 0 1 11.7-5.2l1.6-1.8 1.2 6.2-6.2-.5 1.4-1.6A4.2 4.2 0 0 0 8 12.2Z" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.2" stroke-linejoin="round"/>
+            <path d="M18.8 11.8a7 7 0 0 1-11.7 5.2l-1.6 1.8-1.2-6.2 6.2.5-1.4 1.6a4.2 4.2 0 0 0 6.9-2.9Z" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.2" stroke-linejoin="round"/>
+            <path d="M5.2 12.2a7 7 0 0 1 11.7-5.2l1.6-1.8 1.2 6.2-6.2-.5 1.4-1.6A4.2 4.2 0 0 0 8 12.2Z" fill="#8cc4e4" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/>
+            <path d="M18.8 11.8a7 7 0 0 1-11.7 5.2l-1.6 1.8-1.2-6.2 6.2.5-1.4 1.6a4.2 4.2 0 0 0 6.9-2.9Z" fill="#8cc4e4" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/>
+          </g>
+        `,
+        menu: `
+          <g>
+            <path d="M5.2 12.2a7 7 0 0 1 11.7-5.2l1.6-1.8 1.2 6.2-6.2-.5 1.4-1.6A4.2 4.2 0 0 0 8 12.2Z" fill="#8cc4e4" stroke="#6f5a43" stroke-width="1.25" stroke-linejoin="round"/>
+            <path d="M18.8 11.8a7 7 0 0 1-11.7 5.2l-1.6 1.8-1.2-6.2 6.2.5-1.4 1.6a4.2 4.2 0 0 0 6.9-2.9Z" fill="#8cc4e4" stroke="#6f5a43" stroke-width="1.25" stroke-linejoin="round"/>
+          </g>
+        `,
+      },
+    };
+
+    // 整理盒基础造型：复用 town.html #kitBox 轮廓（牛皮纸盒 + 顶露白纸页）
+    const BOX_BASE_OUTLINE = `
+      <path d="M7.2 7.2 8 3 16 2.6 16.8 7" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.4" stroke-linejoin="round"/>
+      <path d="M3.2 7.2 20.8 6.8 21.1 10.6 19.6 10.8 19 20.4 5 20.7 4.4 10.8 2.9 10.6Z" fill="#fffdf6" stroke="#fffdf6" stroke-width="4.4" stroke-linejoin="round"/>
+    `;
+    const BOX_BASE_ART = `
+      <path d="M7.2 7.2 8 3 16 2.6 16.8 7" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M9.6 4.9h4.8" stroke="#8e887f" stroke-width="1" stroke-linecap="round"/>
+      <path d="M4.6 10.6 19.4 10.3 18.8 20.2 5.2 20.5Z" fill="#dcc8a3" stroke="#6f5a43" stroke-width="1.25" stroke-linejoin="round"/>
+      <path d="M3.2 7.2 20.8 6.8 21.1 10.6 3.5 11Z" fill="#e6d5b3" stroke="#6f5a43" stroke-width="1.25" stroke-linejoin="round"/>
+    `;
+    const BOX_CLEAN_MENU = `
+      <g>
+        <path d="M7.2 7.2 8 3 16 2.6 16.8 7" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.25" stroke-linejoin="round"/>
+        <path d="M9.6 4.9h4.8" stroke="#8e887f" stroke-width="1" stroke-linecap="round"/>
+        <path d="M4.6 10.6 19.4 10.3 18.8 20.2 5.2 20.5Z" fill="#dcc8a3" stroke="#6f5a43" stroke-width="1.35" stroke-linejoin="round"/>
+        <path d="M3.2 7.2 20.8 6.8 21.1 10.6 3.5 11Z" fill="#e6d5b3" stroke="#6f5a43" stroke-width="1.35" stroke-linejoin="round"/>
+        <rect x="9.6" y="13.4" width="4.8" height="2.6" rx=".5" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1"/>
+      </g>
+    `;
+
+    // 「不加入整理」两款候选
+    const SKIP_DESIGNS = {
+      'box-x': {
+        name: 'B1 · 整理盒 + 盒面手绘红 ✕',
+        sticker: `
+          <g>
+            ${BOX_BASE_OUTLINE}
+            ${BOX_BASE_ART}
+            <rect x="9.4" y="13.2" width="5.2" height="2.7" rx=".5" fill="#fbf8f1" stroke="#6f5a43" stroke-width=".95" opacity=".7"/>
+            <path d="M8.6 11.8c2.2 2.4 4.5 4.8 6.9 6.8M15.4 11.6c-2.2 2.5-4.4 4.9-6.8 7" fill="none" stroke="#fffdf6" stroke-width="4" stroke-linecap="round"/>
+            <path d="M8.6 11.8c2.2 2.4 4.5 4.8 6.9 6.8M15.4 11.6c-2.2 2.5-4.4 4.9-6.8 7" fill="none" stroke="#c2412d" stroke-width="2.1" stroke-linecap="round"/>
+          </g>
+        `,
+        menu: `
+          <g>
+            ${BOX_CLEAN_MENU}
+            <path d="M8.6 11.8 15.4 18.6M15.4 11.8 8.6 18.6" fill="none" stroke="#fffdf6" stroke-width="3.6" stroke-linecap="round"/>
+            <path d="M8.6 11.8 15.4 18.6M15.4 11.8 8.6 18.6" fill="none" stroke="#c2412d" stroke-width="2.1" stroke-linecap="round"/>
+          </g>
+        `,
+      },
+      'box-badge': {
+        name: 'B2 · 整理盒 + 右下红底白 ✕ 小章',
+        sticker: `
+          <g>
+            ${BOX_BASE_OUTLINE}
+            <circle cx="17.8" cy="17.6" r="5" fill="#fffdf6" stroke="#fffdf6" stroke-width="3.8"/>
+            ${BOX_BASE_ART}
+            <rect x="8.6" y="13.2" width="4.8" height="2.6" rx=".5" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1"/>
+            <circle cx="17.8" cy="17.6" r="4.8" fill="#c2412d" stroke="#6f5a43" stroke-width="1.15"/>
+            <path d="M15.9 15.7l3.8 3.8M19.7 15.7l-3.8 3.8" fill="none" stroke="#fffdf6" stroke-width="1.7" stroke-linecap="round"/>
+          </g>
+        `,
+        menu: `
+          <g>
+            ${BOX_CLEAN_MENU}
+            <circle cx="17.8" cy="17.6" r="4.8" fill="#c2412d" stroke="#fffdf6" stroke-width="1.2"/>
+            <path d="M15.9 15.7l3.8 3.8M19.7 15.7l-3.8 3.8" fill="none" stroke="#fffdf6" stroke-width="1.7" stroke-linecap="round"/>
+          </g>
+        `,
+      },
+    };
+
+    const state = {
+      carry: 'pin',
+      skip: 'box-x',
+      on: { star: true, carry: true, skip: true },
+    };
+
+    const makeSvg = (inner, viewBox, size, cls = 'sticker-svg') =>
+      `<svg class="${cls}" viewBox="${viewBox}" width="${size}" height="${size}" aria-hidden="true">${inner}</svg>`;
+
+    function renderSizeStrips() {
+      const specs = {
+        star: { sticker: STAR_CORE, menu: STAR_MENU },
+        'carry-pin': CARRY_DESIGNS.pin,
+        'carry-calendar': CARRY_DESIGNS.calendar,
+        'carry-loop': CARRY_DESIGNS.loop,
+        'skip-box-x': SKIP_DESIGNS['box-x'],
+        'skip-box-badge': SKIP_DESIGNS['box-badge'],
+      };
+      for (const el of document.querySelectorAll('[data-preview]')) {
+        const s = specs[el.dataset.preview];
+        el.innerHTML = `
+          <div class="size-cell">${makeSvg(s.sticker, STICKER_VIEW, 64)}<span>放大 64px</span></div>
+          <div class="size-cell">${makeSvg(s.sticker, STICKER_VIEW, 36)}<span>纸角 36px</span></div>
+          <div class="size-cell">${makeSvg(s.menu, '0 0 24 24', 19, '')}<span>菜单 19px</span></div>
+        `;
+      }
+    }
+
+    function renderLiveStickers(freshKind = null) {
+      const count = Object.values(state.on).filter(Boolean).length;
+      document.getElementById('demoSketch').dataset.stickerCount = String(count);
+
+      for (const slot of document.querySelectorAll('.note-sticker')) {
+        const kind = slot.dataset.kind;
+        const inner = kind === 'star' ? STAR_CORE : kind === 'carry' ? CARRY_DESIGNS[state.carry].sticker : SKIP_DESIGNS[state.skip].sticker;
+        slot.innerHTML = makeSvg(inner, STICKER_VIEW, 36, '');
+        slot.classList.toggle('is-on', state.on[kind]);
+        if (freshKind === kind && state.on[kind]) {
+          slot.classList.remove('is-fresh');
+          void slot.offsetWidth;
+          slot.classList.add('is-fresh');
+        }
+      }
+
+      // 菜单两态
+      const c = CARRY_DESIGNS[state.carry];
+      const s = SKIP_DESIGNS[state.skip];
+      const setIcon = (sel, body) => {
+        const host = document.querySelector(sel);
+        if (host) host.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+      };
+      setIcon('[data-menu="star-on"] .mi-icon', STAR_MENU);
+      setIcon('[data-menu="star-off"] .mi-icon', STAR_MENU + SLASH);
+      setIcon('[data-menu="carry-on"] .mi-icon', c.menu);
+      setIcon('[data-menu="carry-off"] .mi-icon', c.menu + SLASH);
+      setIcon('[data-menu="skip-on"] .mi-icon', s.menu);
+      setIcon('[data-menu="skip-off"] .mi-icon', BOX_CLEAN_MENU);
+      for (const el of document.querySelectorAll('[data-static="tear"]')) {
+        el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${TEAR_ICON}</svg>`;
+      }
+
+      document.getElementById('pickSummary').innerHTML =
+        `当前预览组合：<strong>${c.name}</strong>（自动带到明天）＋ <strong>${s.name}</strong>（不加入整理）。告诉我选 <code>A1/A2/A3</code> 和 <code>B1/B2</code>，我就立刻落到正式代码里。`;
+    }
+
+    function bindSelection(containerId, key) {
+      const container = document.getElementById(containerId);
+      container.addEventListener('click', e => {
+        const btn = e.target.closest('.cand');
+        if (!btn) return;
+        state[key] = btn.dataset[key];
+        for (const c of container.querySelectorAll('.cand')) c.classList.toggle('is-selected', c === btn);
+        renderLiveStickers(key);
+      });
+    }
+
+    bindSelection('carryGroup', 'carry');
+    bindSelection('skipGroup', 'skip');
+
+    for (const btn of document.querySelectorAll('[data-toggle]')) {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.toggle;
+        state.on[kind] = !state.on[kind];
+        btn.classList.toggle('is-active', state.on[kind]);
+        renderLiveStickers(state.on[kind] ? kind : null);
+      });
+    }
+
+    document.getElementById('replayBtn').addEventListener('click', () => {
+      state.on = { star: true, carry: true, skip: true };
+      for (const btn of document.querySelectorAll('[data-toggle]')) btn.classList.add('is-active');
+      renderLiveStickers();
+      const order = ['star', 'carry', 'skip'];
+      order.forEach((kind, idx) => {
+        setTimeout(() => {
+          for (const slot of document.querySelectorAll(`.note-sticker[data-kind="${kind}"]`)) {
+            slot.classList.remove('is-fresh');
+            void slot.offsetWidth;
+            slot.classList.add('is-fresh');
+          }
+        }, idx * 140);
+      });
+    });
+
+    document.getElementById('floatToggle').addEventListener('change', e => {
+      document.getElementById('stageGrid').classList.toggle('is-float', e.target.checked);
+    });
+
+    renderSizeStrips();
+    renderLiveStickers();
+  </script>
+</body>
+</html>

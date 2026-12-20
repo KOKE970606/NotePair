@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Summary, Summarizer } from './model.ts';
-import { NoteStore, drinkLine, isDrinkColor, isSketchColor, noteView, parseNoteBody } from './notes.ts';
+import { NoteStore, drinkLine, isDrinkColor, isSketchColor, noteFlags, noteView, parseNoteBody } from './notes.ts';
 import { RETRY_MAX, retryNextAt } from './retry.ts';
 
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
@@ -40,11 +40,11 @@ function sketchDraft(body: string): string {
   for (const shape of sheet.shapes) {
     if (!shape || !['text', 'rect', 'ellipse', 'dashed', undefined].includes(shape.kind)) continue;
     const role = shape.tplRole;
-    if (role === 'hint' || role === 'add') continue;
+    if (role === 'hint' || role === 'add' || shape.text === shape.sampleText) continue;
     const text = sketchWords(shape.text);
     if (!text) continue;
     const group = typeof shape.tplGroup === 'string' ? shape.tplGroup : '';
-    if (role === 'heading') { headings.add(text); continue; }
+    if (role === 'heading' || (shape.id === 'main' && typeof shape.sampleText === 'string')) { headings.add(text); continue; }
     if (role === 'label') { if (group) labels.set(group, text); continue; }
     if (role === 'step' && /^flow-[1-9]$/.test(group)) {
       const index = Number(group.slice(-1));
@@ -64,14 +64,15 @@ function sketchDraft(body: string): string {
     if (!edge || edge.tplRole === 'hint' || edge.tplRole === 'add') continue;
     const from = nodes.get(edge.fromId), to = nodes.get(edge.toId);
     if ((edge.fromId && !from) || (edge.toId && !to)) continue;
-    const label = sketchWords(edge.label);
+    const label = edge.label === edge.sampleLabel ? '' : sketchWords(edge.label);
     // 节点原文已单列，连线只引用开头，避免多条连线反复复制很长的正文。
     if (from && to) lines.push(from.slice(0, 60) + ' → ' + to.slice(0, 60) + (label ? '（' + label + '）' : ''));
     else if (label && label !== '是' && label !== '否') lines.push('连线文字「' + label + '」');
   }
   // 只有标题、分组名、空模板或画面，没有可整理的记录。
   if (!lines.length) return '';
-  const title = sketchWords(sheet.title);
+  const title = sheet.shapes.some((s: { id?: string; sampleText?: string }) => s?.id === 'main' && s.sampleText === sheet.title)
+    ? '' : sketchWords(sheet.title);
   if (!headings.size && title && title !== '草图纸' && title !== '涂鸦板') headings.add(title);
   return ['涂鸦板' + (headings.size ? '「' + [...headings].join(' / ') + '」' : ''), ...lines].join('\n');
 }
@@ -117,6 +118,7 @@ export class NoteReview {
       }
     }
     for (const row of rows) {
+      if (noteFlags(row).skipReview) continue;
       if (isSketchColor(row.color)) {
         if (row.format_version !== 1) continue;
         const before = row.sketch_before_review;
@@ -214,7 +216,7 @@ export class NoteReview {
       const date = daysBefore(today, days);
       const rows = this.notes.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
       for (const row of rows) {
-        if (row.note_id === planId(date) || isDrinkColor(row.color) || isSketchColor(row.color)) continue;
+        if (row.note_id === planId(date) || isDrinkColor(row.color) || isSketchColor(row.color) || noteFlags(row).skipReview) continue;
         const line = noteView(row).plainText.split('\n').map(text => text.replace(/\s+/g, ' ').trim()).find(text => text.length >= 4 && text.length <= 40);
         if (line) return `${label}，你写过：「${line}」`;
       }
