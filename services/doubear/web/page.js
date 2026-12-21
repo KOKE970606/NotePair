@@ -1,4 +1,5 @@
 const auth = document.getElementById('auth');
+const title = document.getElementById('authTitle');
 const hint = document.getElementById('authHint');
 const form = document.getElementById('authForm');
 const name = document.getElementById('authName');
@@ -11,22 +12,32 @@ const register = document.getElementById('authRegisterTab');
 const word = name => NotePair.t('auth.' + name);
 let authMode = 'login';
 let hintKey = 'hint', accountName = '', exit;
+let notice = null;
+function setNotice(key, error) {
+  notice = key ? () => NotePair.authError(error, key) : null;
+  message.textContent = notice ? notice() : '';
+}
 function refreshWords() {
-  hint.textContent = NotePair.t('auth.' + hintKey, { name: accountName });
+  title.textContent = NotePair.locale === 'zh-CN' ? word('app') : exit ? '' : word(authMode);
+  const hintId = authMode === 'register' ? 'first' : hintKey;
+  hint.textContent = NotePair.t('auth.' + hintId, { name: accountName });
   submit.textContent = word(authMode === 'register' ? 'create' : 'login');
   if (exit) exit.textContent = word('logout');
+  if (notice) message.textContent = notice();
 }
 NotePair.onChange(refreshWords);
-refreshWords();
 
 function setAuthMode(mode) {
   authMode = mode;
   login.classList.toggle('is-on', mode === 'login');
   register.classList.toggle('is-on', mode === 'register');
+  login.setAttribute('aria-pressed', String(mode === 'login'));
+  register.setAttribute('aria-pressed', String(mode === 'register'));
+  setNotice();
   refreshWords();
   password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
-  message.textContent = '';
 }
+setAuthMode('login');
 
 async function request(path, body) {
   const response = await fetch('/api/auth/' + path, body ? {
@@ -43,17 +54,17 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   const username = name.value.trim();
   if (!username) {
-    message.textContent = word('empty');
+    setNotice('empty');
     return;
   }
   submit.disabled = true;
-  message.textContent = '';
+  setNotice();
   try {
     const result = await request(authMode, { name: username, password: password.value });
     if (result.ok) location.reload();
-    else message.textContent = NotePair.authError(result.data.error, 'loginFailed');
+    else setNotice('loginFailed', result.data.error);
   } catch {
-    message.textContent = word('offline');
+    setNotice('offline');
   } finally {
     submit.disabled = false;
   }
@@ -66,7 +77,8 @@ async function signOut(button) {
     location.reload();
   } catch {
     button.disabled = false;
-    hint.textContent = word('offline');
+    hintKey = 'offline';
+    refreshWords();
   }
 }
 
@@ -89,7 +101,7 @@ async function boot() {
       hintKey = 'first';
     }
   } catch {
-    message.textContent = word('offline');
+    setNotice('offline');
   } finally {
     document.body.dataset.state = state;
     refreshWords();

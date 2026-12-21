@@ -55,7 +55,7 @@ function startSolo({ runtime, base, root, onLost }) {
             next({ requestHeaders: { ...request.requestHeaders, ...headers } });
           });
           const win = new BrowserWindow({
-            title: '手账熊 · 我的设置', width: 1060, height: 760, autoHideMenuBar: true,
+            title: '诺陪 · 我的设置', width: 1060, height: 760, autoHideMenuBar: true,
             backgroundColor: '#fbf8ef', webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
           });
           win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -85,7 +85,7 @@ function selectHost({ BrowserWindow, ipcMain, directory, force = false }) {
   if (saved && !force) return Promise.resolve(saved);
   return new Promise(resolve => {
     const win = new BrowserWindow({
-      title: '手账熊 · 连接自己的主机', width: 520, height: 462, resizable: false, autoHideMenuBar: true,
+      title: '诺陪 · 连接自己的主机', width: 520, height: 462, resizable: false, autoHideMenuBar: true,
       backgroundColor: '#fbf8ef', webPreferences: { preload: path.join(__dirname, 'connect-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

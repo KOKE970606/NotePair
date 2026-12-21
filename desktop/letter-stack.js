@@ -23,8 +23,7 @@
   let cur = 0; // 最前面那封在 letters 里的位置；往后翻就是把它塞到最底下
   let opened = null; // { card, letter, paper }
   let busy = false;
-  let signedIn = false;
-  let loading = null;
+  let session = null;
 
   const unread = letter => !letter.draft && !read.has(letter.key);
   const loadFeel = () => api.feel?.().then(next => { if (next?.letter) feel = next.letter; }, () => {});
@@ -32,41 +31,79 @@
   const wait = time => new Promise(resolve => setTimeout(resolve, time));
   const finish = animation => animation?.finished.catch(() => {});
 
+  function nameCard(card) {
+    const envelope = card.firstChild;
+    const label = envelope.getAttribute('aria-label');
+    card.setAttribute('aria-label', NotePair.t(envelope.classList.contains('is-unread') ? 'letter.openUnread' : 'letter.open', { label }));
+  }
+  // 共享信纸先更新信封名称。这里不重排、不取信，也不碰正在裂开的封蜡。
+  NotePair.onChange(() => cards.forEach(nameCard));
   function syncSeal() {
-    button.classList.toggle('has-unread', letters.some(unread));
-    button.setAttribute('aria-label', letters.some(unread) ? '来信（有没读过的）' : '来信');
+    const hasUnread = !!session && session.inbox.some(unread);
+    button.classList.toggle('has-unread', hasUnread);
+    const id = hasUnread ? 'letter.unreadMail' : 'board.mail';
+    // 首次取信也可能早于 DOMContentLoaded，静态绑定和当前名称要一致。
+    button.dataset.msg = 'board.mail:title ' + id + ':aria-label';
+    button.setAttribute('aria-label', NotePair.t(id));
+    if (stack.hidden) return;
+    cards.forEach((card, index) => {
+      // 已读回执到达时可能已重新摊开信堆。正在拆的那封仍等动画揭蜡。
+      if (card === opened?.card || unread(letters[index])) return;
+      card.firstChild.classList.remove('is-unread');
+      nameCard(card);
+    });
+  }
+
+  // 翻动、拖动、拆信期间仍按手中这摞的序号操作，放稳才换新信。
+  function applyInbox() {
+    if (!session || busy || opened || drag || stack.dataset.closing) return;
+    const next = session.inbox;
+    if (letters === next) return;
+    const changed = letters.length !== next.length || letters.some((letter, i) =>
+      letter.key !== next[i].key || letter.title !== next[i].title);
+    const key = letters[cur]?.key;
+    letters = next;
+    if (stack.hidden) return;
+    if (changed) {
+      const focused = cards.includes(document.activeElement) || document.activeElement === stack;
+      cur = Math.max(0, letters.findIndex(letter => letter.key === key));
+      build();
+      if (focused) (cards[cur] || stack).focus({ preventScroll: true });
+    }
   }
 
   /** 从主机取一摞；取不到就留着上一次的。 */
   function refresh() {
-    if (!signedIn) return Promise.resolve();
-    loading ??= Promise.resolve(api.letters?.())
+    const current = session;
+    if (!current) return Promise.resolve();
+    current.loading ??= Promise.resolve(api.letters?.())
       .then(box => {
-        if (!box || !signedIn) return;
-        const before = letters.map(letter => letter.key).join('|');
-        letters = Array.isArray(box.letters) ? box.letters : [];
-        read = new Set(box.read || []);
+        if (!box || current !== session) return;
+        current.inbox = Array.isArray(box.letters) ? box.letters : [];
+        // 先发出的取信可能晚于已读回执。只合并本次在架的 key，重寄另算。
+        const seen = new Set(box.read || []);
+        read = new Set(current.inbox.filter(letter => read.has(letter.key) || seen.has(letter.key)).map(letter => letter.key));
         syncSeal();
-        if (!stack.hidden && !opened && !busy && before !== letters.map(letter => letter.key).join('|')) build();
+        applyInbox();
       }, () => {})
-      .finally(() => { loading = null; });
-    return loading;
+      .finally(() => { current.loading = null; });
+    return current.loading;
   }
 
   /** 小镇窗口每次刷新状态时调用：登录了才有小信封。 */
   window.syncLetters = next => {
-    const now = !!next?.accountName && !next.needsLogin;
-    button.hidden = !now;
-    if (now === signedIn) return;
-    signedIn = now;
-    if (now) void refresh();
-    else {
-      letters = []; read = new Set();
-      closeAll(true);
-      syncSeal();
-    }
+    const owner = next?.accountName && !next.needsLogin ? next.accountName : '';
+    button.hidden = !owner;
+    if (session && session.owner === owner && session.scope === next.templateScope) return;
+    if (!session && !owner) return;
+    session = owner ? { owner, scope: next.templateScope, inbox: [] } : null;
+    letters = []; read.clear(); cards = []; drag = null; wheelAt = 0;
+    pile.textContent = '';
+    resetStack();
+    syncSeal();
+    if (session) void refresh();
   };
-  addEventListener('focus', () => { if (signedIn) void refresh(); });
+  addEventListener('focus', refresh);
 
   /* ---- 一摞：每封略歪，最新的在最前；后面几封露出边 ---- */
   const TILTS = [-2.2, 1.7, -0.9, 2.5, -1.5, 0.8];
@@ -105,7 +142,7 @@
       card.setAttribute('role', 'button');
       card.dataset.index = String(index);
       card.append(window.LetterPaper.envelope(letter, { unread: unread(letter) }));
-      card.setAttribute('aria-label', `拆开 ${card.firstChild.getAttribute('aria-label')}`);
+      nameCard(card);
       pile.append(card);
       return card;
     });
@@ -115,6 +152,7 @@
 
   /** 往后翻：最前面那封朝一边抽出去，塞到最底下；往前翻：最底下那封从另一边抽回来放到最前。 */
   async function flip(step) {
+    const current = session;
     const n = letters.length;
     if (n < 2 || busy || opened) return;
     busy = true;
@@ -136,13 +174,16 @@
         { transform: to.transform, zIndex: to.z, opacity: to.opacity },
       ], { duration: time * 1.4, easing: 'cubic-bezier(.35, .1, .3, 1)' }));
     }
+    if (current !== session) return;
     place(moving, index, false);
     busy = false;
+    if (cards.includes(document.activeElement)) cards[cur].focus({ preventScroll: true });
+    applyInbox();
   }
 
   /* ---- 打开、收起这一摞：从小信封里抽出来，收回小信封 ---- */
   function openStack() {
-    if (!signedIn || !stack.hidden) return;
+    if (!session || !stack.hidden) return;
     void loadFeel();
     cur = 0;
     build();
@@ -156,29 +197,30 @@
     void refresh();
   }
   async function closeStack() {
+    const current = session;
     if (stack.hidden || stack.dataset.closing) return;
     if (opened) {
       if (busy) return; // 还在拆，等它展开再收
       await foldBack();
+      if (current !== session) return;
     }
     stack.dataset.closing = '1';
     const home = button.getBoundingClientRect();
     const box = pile.getBoundingClientRect();
     pile.style.transformOrigin = `${Math.round(home.left + home.width / 2 - box.left)}px ${Math.round(home.top + home.height / 2 - box.top)}px`;
     if (!calm) await finish(pile.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.06) rotate(8deg)', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(.5, 0, .8, .4)' }));
+    if (current !== session) return;
     stack.hidden = true; veil.hidden = true;
     button.setAttribute('aria-expanded', 'false');
     delete stack.dataset.closing;
+    applyInbox();
   }
-  function closeAll(now) {
-    if (now) {
-      for (const node of layer.children) node.getAnimations?.().forEach(animation => animation.cancel());
-      layer.textContent = ''; layer.hidden = true; delete layer.dataset.state; opened = null; busy = false;
-      stack.hidden = true; veil.hidden = true; delete stack.dataset.closing;
-      button.setAttribute('aria-expanded', 'false');
-      return;
-    }
-    void closeStack();
+  function resetStack() {
+    pile.getAnimations().forEach(animation => animation.cancel());
+    for (const node of layer.children) node.getAnimations().forEach(animation => animation.cancel());
+    layer.textContent = ''; layer.hidden = true; delete layer.dataset.state; opened = null; busy = false;
+    stack.hidden = true; veil.hidden = true; delete stack.dataset.closing;
+    button.setAttribute('aria-expanded', 'false');
   }
 
   /* ---- 拆开一封：飞到前面、封口绷紧、啵地打开、信纸滑出展开 ---- */
@@ -201,6 +243,7 @@
   }
 
   async function open(index) {
+    const current = session;
     if (busy || opened || !letters[index]) return;
     if (index !== cur) {
       // 点的是后面那几封：先把它抽到最前面。
@@ -208,10 +251,12 @@
       cur = index;
       layout(true);
       await wait(ms(feel.flipMs));
+      if (current !== session) return;
       busy = false;
     }
     busy = true;
     await loadFeel();
+    if (current !== session) return;
     const letter = letters[index];
     const card = cards[index];
     const envelope = card.firstChild;
@@ -228,8 +273,8 @@
     // 打开过的信算读过；草稿不记。
     if (!letter.draft) {
       void Promise.resolve(api.letterRead?.(letter.key)).then(box => {
-        if (box?.read) read = new Set(box.read);
-        else read.add(letter.key);
+        if (current !== session) return;
+        for (const key of box?.read ?? [letter.key]) read.add(key);
         syncSeal();
       }, () => {});
     }
@@ -240,6 +285,7 @@
       paper.style.visibility = '';
       layer.dataset.state = 'open';
       envelope.classList.remove('is-unread');
+      nameCard(card);
       envelope.classList.add('is-open');
       card.style.visibility = 'hidden';
       paper.focus({ preventScroll: true });
@@ -259,6 +305,7 @@
       { transform: lifted, offset: fly / Math.max(1, fly + tenseMs) },
       { transform: tense },
     ], { duration: fly + tenseMs, easing: 'cubic-bezier(.3, .9, .4, 1)', fill: 'forwards' }));
+    if (current !== session) return;
     // 二拍：啵——封蜡裂开，封口翻上去，信封弹一下。
     const pop = ms(feel.popMs);
     const sealGone = envelope.classList.contains('is-unread')
@@ -271,7 +318,9 @@
       { transform: lifted },
     ], { duration: pop, easing: 'ease-out', fill: 'forwards' });
     await Promise.all([finish(flapOpen), finish(kick), finish(sealGone)]);
+    if (current !== session) return;
     envelope.classList.remove('is-unread');
+    nameCard(card);
     sealGone?.cancel();
     envelope.classList.add('is-open');
     flapOpen.cancel();
@@ -285,12 +334,14 @@
       { transform: start.transform, clipPath: start.clipPath },
       { transform: out.transform, clipPath: out.clipPath },
     ], { duration: ms(feel.slideMs), easing: 'cubic-bezier(.25, .8, .35, 1)', fill: 'forwards' }));
+    if (current !== session) return;
     const unfold = ms(feel.unfoldMs);
     card.animate([{ transform: lifted, opacity: 1 }, { transform: 'translate(-50%, -50%) translateY(14%) scale(1.02)', opacity: 0 }], { duration: unfold * 0.8, easing: 'ease-in', fill: 'forwards' });
     await finish(paper.animate([
       { transform: out.transform, clipPath: out.clipPath },
       { transform: 'none', clipPath: 'inset(0 0 0 0)' },
     ], { duration: unfold, easing: 'cubic-bezier(.3, 1.15, .55, 1)', fill: 'forwards' }));
+    if (current !== session) return;
     paper.getAnimations().forEach(animation => animation.cancel());
     paper.focus({ preventScroll: true });
     layer.dataset.state = 'open';
@@ -299,6 +350,7 @@
 
   /** 看完点一下：信纸折回信封，封口合上，塞回那一摞。 */
   async function foldBack() {
+    const current = session;
     if (!opened || busy) return;
     const { card, paper, index } = opened;
     busy = true;
@@ -324,8 +376,10 @@
         { transform: out.transform, clipPath: out.clipPath, offset: 0.6 },
         { transform: end.transform, clipPath: end.clipPath },
       ], { duration: time, easing: 'cubic-bezier(.5, 0, .4, 1)', fill: 'forwards' }));
+      if (current !== session) return;
       envelope.classList.remove('is-open');
       await finish(flap.animate([{ transform: 'rotateX(180deg)' }, { transform: 'rotateX(0deg)' }], { duration: time * 0.5, easing: 'cubic-bezier(.4, 0, .4, 1.3)' }));
+      if (current !== session) return;
     }
     layer.textContent = ''; layer.hidden = true; delete layer.dataset.state;
     envelope.classList.remove('is-open');
@@ -335,6 +389,7 @@
     place(card, index, true);
     busy = false;
     card.focus?.({ preventScroll: true });
+    applyInbox();
   }
 
   /* ---- 手势：点信封、点空白、滚轮、拖动、方向键 ---- */
@@ -365,9 +420,9 @@
     const current = drag; drag = null;
     try { current.card.releasePointerCapture(current.pointer); } catch { /* 已释放 */ }
     const dx = event.clientX - current.x;
-    if (!current.moved) { if (!cancelled) void open(Number(current.card.dataset.index)); return; }
-    if (Math.abs(dx) > 48 && !cancelled) void flip(dx > 0 ? 1 : -1);
-    else layout(true);
+    if (!current.moved && !cancelled) { void open(Number(current.card.dataset.index)); return; }
+    if (Math.abs(dx) > 48 && !cancelled && cards.length > 1) void flip(dx > 0 ? 1 : -1);
+    else { layout(true); applyInbox(); }
   };
   pile.addEventListener('pointerup', event => endDrag(event, false));
   pile.addEventListener('pointercancel', event => endDrag(event, true));

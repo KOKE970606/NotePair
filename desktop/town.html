@@ -161,7 +161,7 @@
   </section>
   <!-- 来信：点小信封出现一摞，点一封拆开看，点一下塞回去。来信不能撕。 -->
   <div id="letterVeil" hidden></div>
-  <section id="letterStack" hidden aria-label="来信" data-msg="board.mail:aria-label">
+  <section id="letterStack" hidden tabindex="-1" aria-label="来信" data-msg="board.mail:aria-label">
     <div id="letterPile"></div>
     <p id="letterEmpty" hidden data-msg="board.emptyMail">熊还没写信。</p>
   </section>
@@ -242,8 +242,9 @@
     <h2 id="dailyReviewTitle">每日整理</h2>
     <div id="dailyReviewBody" aria-live="polite"></div>
   </dialog>
-  <script src="../assets/looseleaf/letter.js"></script>
   <script src="../assets/looseleaf/language.js"></script>
+  <script src="../assets/looseleaf/letter-words.js"></script>
+  <script src="../assets/looseleaf/letter.js"></script>
   <script src="board-words.js"></script>
   <script src="photo-words.js"></script>
   <script src="doodle-words.js"></script>

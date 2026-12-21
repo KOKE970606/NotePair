@@ -1,20 +1,46 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; script-src 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'none'">
 <title data-msg="auth.connectTitle">诺陪 · 连接自己的主机</title>
+<link rel="stylesheet" href="../assets/looseleaf/brand.css">
 <style>
-@font-face{font-family:paper;src:url('../assets/fonts/LXGWWenKaiLite-Regular.woff2')}
-body{margin:0;background:#fbf8ef url('../assets/looseleaf/note-fiber.svg');color:#553d2b;font:17px/1.5 paper,'Microsoft YaHei',sans-serif}
-main{margin:32px 42px}img{float:right;width:76px;margin-top:-5px}h1{font-size:26px;font-weight:500;margin:0 0 15px}
-p{max-width:350px;margin:6px 0 22px}input,button{font:inherit;color:inherit;border:0;border-radius:5px}label{font-size:15px}
-input{width:100%;box-sizing:border-box;padding:10px 14px;background:#fff;box-shadow:inset 0 -2px #c9b998}
-button{float:right;cursor:pointer;background:#ffe092;padding:8px 26px}button:disabled{opacity:.6}
-#message{color:#95442c;min-height:47px;font-size:15px;margin:9px 0 0}
-</style><script src="../assets/looseleaf/language.js"></script>
-    <script src="../assets/looseleaf/auth-words.js"></script>
-  </head><body>
-<main><img src="assets/pet.png" alt=""><h1 data-msg="auth.where">你的手账放在哪儿？</h1>
+@font-face { font-family: "LXGW WenKai Lite"; src: url("../assets/fonts/LXGWWenKaiLite-Regular.woff2") }
+body {
+  margin: 0;
+  background: #fbf8ef url("../assets/looseleaf/paper-grain.svg");
+  color: #473c33;
+  font: 17px/1.5 "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
+}
+.brand-band { min-height: 72px; padding: 0 clamp(18px, 8vw, 42px); border-radius: 0; }
+.brand-band:lang(en) .brand-zh, .brand-band:lang(zh) .brand-en { display: none; }
+main { margin: 18px clamp(18px, 8vw, 42px); }
+h1 { font-size: 24px; line-height: 1.35; font-weight: 500; margin: 0 0 6px; }
+p { margin: 0 0 16px; font-size: 16px; }
+input, button { font: inherit; color: inherit; border: 0; }
+label { font-size: 15px; }
+input {
+  width: 100%; box-sizing: border-box; padding: 8px 2px 6px;
+  border-bottom: 1.5px dashed #a99a88; background: transparent; font-size: 17px;
+}
+input:focus { outline: none; border-bottom-color: #2c4f9e; }
+button {
+  display: block; margin: 0 auto; cursor: pointer; padding: 9px 30px;
+  background: #fdf0b8 url("../assets/looseleaf/note-fiber.svg") center / 240px;
+  border-radius: 2px 3px 9px 2px; transform: rotate(-1.5deg); box-shadow: 0 3px 6px #3a2c1e35;
+}
+button:disabled { opacity: .6; }
+#message { color: #95442c; min-height: 45px; font-size: 15px; margin: 8px 0 4px; }
+</style>
+<script src="../assets/looseleaf/language.js"></script>
+<script src="../assets/looseleaf/auth-words.js"></script>
+</head><body>
+<header class="brand-band" data-msg="auth.app:aria-label">
+  <span class="brand-mark" aria-hidden="true"><span>Notep<b>AI</b>r</span></span>
+  <span class="brand-zh" data-msg="auth.app">诺陪</span>
+  <span class="brand-en" data-msg="auth.connect">连接手账</span>
+</header>
+<main><h1 data-msg="auth.where">你的手账放在哪儿？</h1>
 <p data-msg="auth.hostHint">先打开自己的主机，把窗口里的地址抄到这里。同一台电脑用下面的地址就好。</p>
 <form><label><span data-msg="auth.address">主机地址</span><input type="url" placeholder="http://127.0.0.1:16831" autocomplete="off" spellcheck="false" autofocus required></label>
 <div id="message" role="status"></div><button data-msg="auth.connect">连接手账</button></form></main>

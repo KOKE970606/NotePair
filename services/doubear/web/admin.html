@@ -3,14 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>手账熊 · 管理</title>
+    <title>诺陪 · 管理中心</title>
     <link rel="stylesheet" href="/assets/looseleaf/theme.css" />
     <link rel="stylesheet" href="/assets/looseleaf/letter.css" />
-    <link rel="stylesheet" href="/web/admin.css?v=4" />
+    <link rel="stylesheet" href="/assets/looseleaf/brand.css" />
+    <link rel="stylesheet" href="/web/admin.css?v=5" />
   </head>
-  <body data-looseleaf="admin">
-    <header class="masthead">
-      <h1 class="tape-title">手账熊 · 管理</h1>
+  <body data-looseleaf="admin" data-view="loading">
+    <div class="admin-book">
+    <header class="masthead brand-band">
+      <span class="brand-mark" role="img" aria-label="诺陪"><span>Notep<b>AI</b>r</span></span>
+      <h1 id="adminTitle">管理中心</h1>
       <div class="masthead__right">
         <span id="badge" class="badge" hidden></span>
         <button id="logout" type="button" class="tape-btn ghost small" hidden>退出</button>
@@ -18,21 +21,24 @@
     </header>
 
     <main>
+      <section id="unavailable" class="sheet narrow" hidden>
+        <p class="hint" role="alert">暂时连不上主机，请检查主机是否正在运行。</p>
+        <button id="retryAdmin" type="button" class="tape-btn">重新连接</button>
+      </section>
       <section id="setup" class="sheet narrow" hidden>
         <h2 class="tape-title">先设一个管理密码</h2>
         <p class="hint">只存本机数据根里的盐和哈希，仓库里没有明文。设好后用它登录。</p>
         <form id="setupForm">
           <label>密码（至少 4 位）<input id="setupPw" type="password" autocomplete="new-password" minlength="4" required /></label>
           <label>再输一次<input id="setupPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
-          <div class="row"><button type="submit" class="tape-btn">设好并进入</button><span class="msg" id="setupMsg"></span></div>
+          <div class="row"><button type="submit" class="tape-btn">设好并进入</button><span class="msg" id="setupMsg" role="status"></span></div>
         </form>
       </section>
 
       <section id="login" class="sheet narrow" hidden>
-        <h2 class="tape-title">登录</h2>
         <form id="loginForm">
           <label>管理密码<input id="loginPw" type="password" autocomplete="current-password" required /></label>
-          <div class="row"><button type="submit" class="tape-btn">进去</button><span class="msg" id="loginMsg"></span></div>
+          <div class="row"><button type="submit" class="tape-btn">登录</button><span class="msg" id="loginMsg" role="status"></span></div>
         </form>
       </section>
 
@@ -220,8 +226,11 @@
         </div>
       </div>
     </main>
+    </div>
 
+    <script src="/assets/looseleaf/language.js"></script>
+    <script src="/assets/looseleaf/letter-words.js"></script>
     <script src="/assets/looseleaf/letter.js"></script>
-    <script type="module" src="/web/admin.js?v=5"></script>
+    <script type="module" src="/web/admin.js?v=6"></script>
   </body>
 </html>

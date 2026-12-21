@@ -439,7 +439,7 @@ function showLoginWindow(show) {
 }
 
 function createTray() {
-  // 托盘用 APP 图标（米色方纸 + 熊 + 粉口袋）：直接给 .ico 路径，Windows 按屏幕缩放挑 16、24、32 哪一档。
+  // 托盘共用应用图标。Windows 按屏幕缩放挑 16、24、32 像素的环抱白熊简化稿。
   const icon = path.join(__dirname, 'assets', 'icon.ico');
   tray = new Tray(fs.existsSync(icon) ? icon : nativeImage.createEmpty());
   refreshTray();

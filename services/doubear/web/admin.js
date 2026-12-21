@@ -26,10 +26,14 @@ function fmtTime(ts) {
 }
 
 function show(which) {
+  document.body.dataset.view = which;
+  const title = personal ? '我的设置' : which === 'login' ? '管理登录' : '管理中心';
+  $('adminTitle').textContent = title;
+  document.title = '诺陪 · ' + title;
   $('setup').hidden = which !== 'setup';
   $('login').hidden = which !== 'login';
   $('panel').hidden = which !== 'panel';
-  $('logout').hidden = which !== 'panel';
+  $('logout').hidden = personal || which !== 'panel';
   if (which !== 'panel') $('badge').hidden = true;
 }
 
@@ -542,10 +546,10 @@ async function enterPanel() {
 }
 
 async function boot() {
-  const { data } = await api('/api/admin/status');
+  const { ok, data } = await api('/api/admin/status');
+  if (!ok || !(data.solo || typeof data.passwordSet === 'boolean')) throw Error('status');
   if (data.solo) {
     personal = true;
-    document.querySelector('.masthead h1').textContent = '手账熊 · 我的设置';
     document.querySelector('#page-model h2').textContent = '我的 AI';
     document.querySelector('.toc [data-page="model"]').textContent = '我的 AI';
     document.querySelector('#page-model .hint').textContent = '不配也能记。每日整理和知识库共用一个模型，涂鸦板的模板册无需模型。使用云端接口时，待整理的内容会发给你选的服务商。修改模型可留空密钥，换地址请重填。';
@@ -554,7 +558,6 @@ async function boot() {
     $('provider').addEventListener('change', showPersonalFields);
     $('gatewayForm').querySelector('button[type="submit"]').textContent = '保存设置';
     show('panel');
-    $('logout').hidden = true;
     for (const tab of document.querySelectorAll('.toc button')) {
       if (!['model', 'backups', 'stats', 'background', 'errors', 'kb'].includes(tab.dataset.page)) tab.remove();
     }
@@ -918,4 +921,13 @@ $('lNew').addEventListener('click', () => void pick(null));
 
 writeForm(null);
 letterBox.saved = formKey();
-boot().catch((e) => msg($('loginMsg'), `载入失败：${e.message}`, 'bad'));
+$('retryAdmin').addEventListener('click', () => location.reload());
+boot().catch(() => {
+  if (document.body.dataset.view === 'loading') {
+    document.body.dataset.view = 'unavailable';
+    $('unavailable').hidden = false;
+  } else {
+    const active = document.querySelector('.page:not([hidden]) .msg');
+    if (active) msg(active, '暂时读不到数据，请稍后刷新。', 'bad');
+  }
+});

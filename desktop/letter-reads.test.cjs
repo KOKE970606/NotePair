@@ -91,7 +91,9 @@ test('信封保留完整编号和标题，拆信后日戳按信上的日期显�
     append(...nodes) { this.children.push(...nodes); },
     get childElementCount() { return this.children.length; },
   });
-  const window = {};
+  const window = { NotePair: require('../assets/looseleaf/language.js').create('zh-CN') };
+  const words = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'letter-words.js'), 'utf8');
+  new Function('NotePair', words)(window.NotePair);
   new Function('window', 'document', source)(window, { createElement: element, createElementNS: (_, tag) => element(tag) });
   const { envelope, paper } = window.LetterPaper;
   const letter = { ...SENT, title: '桌上多了玻璃收纳盒' };

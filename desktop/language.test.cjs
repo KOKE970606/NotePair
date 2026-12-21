@@ -7,7 +7,7 @@ const { create, resolve } = require('../assets/looseleaf/language.js');
 const { languageMenu } = require('./language-menu.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
 const packs = ['board-words.js', 'photo-words.js', 'doodle-words.js', 'tray-words.js', 'kb-words.js',
-  '../assets/looseleaf/auth-words.js', 'handbook/words.js'];
+  '../assets/looseleaf/auth-words.js', '../assets/looseleaf/letter-words.js', 'handbook/words.js'];
 
 test('界面按设备选择。系统语言可回退，手动选择优先，参数调换顺序不解释原文', () => {
   assert.equal(resolve('system', 'zh-Hans-CN'), 'zh-CN');
@@ -800,7 +800,8 @@ test('语言包内存负例能识别缺列、空白、同组覆盖、参数漂�
 
 // 按每个文案组的实际消费者检索字面编号。拼接编号从本机枚举及模板生成器取值。
 const consumers = {
-  board: 'town.html town.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js',
+  board: 'town.html town.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js letter-stack.js',
+  letter: '../assets/looseleaf/letter.js letter-stack.js',
   review: 'town-review.js town.html town.js',
   action: 'town.html town.js town-sketch.js town-float.js town-boot.js',
   slip: 'note-editor/write.js town.js town.html town-float.js',
@@ -882,6 +883,28 @@ function unused(groups) {
   }
   return missing.sort();
 }
+
+test('来信两端的脚本与词包逐条对应，缺译、缺参数、漏绑或写死中文都报错', () => {
+  const file = '../assets/looseleaf/letter-words.js';
+  const ui = create('en');
+  const { letter } = collect(file, read(file), ui);
+  const ids = new Set();
+  for (const script of consumers.letter.split(' ')) {
+    const code = read(script);
+    checkVisible(script, code);
+    assert.throws(() => checkVisible(script, code + "\nnode.textContent = '寄出';"), /新增文案/);
+    for (const [, key] of code.matchAll(/['"]letter\.(\w+)['"]/g)) ids.add(key);
+  }
+  assert.deepEqual([...ids].sort(), Object.keys(letter).sort());
+  for (const [key, pair] of Object.entries(letter)) {
+    const id = 'letter.' + key;
+    for (const [, param] of pair[0].matchAll(/\{(\w+)\}/g))
+      assert.throws(() => ui.t(id), { message: '文案缺少参数 ' + id + '.' + param });
+  }
+  for (const row of ["['{label}', '']", "['{label}', '{name}']"])
+    assert.throws(() => collect(file, "NotePair.add('letter', { open: " + row + " });", create('en')), /letter\.open/);
+  assert.deepEqual(unused({ letter: { ...letter, unboundLetter: ['漏绑', 'Unbound'] } }), ['letter.unboundLetter']);
+});
 
 test('现有语言包逐组反查使用处，新增未绑定词条必须报告', () => {
   const groups = {}, ui = create('zh-CN');

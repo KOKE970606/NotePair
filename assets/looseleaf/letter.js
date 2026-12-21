@@ -1,6 +1,18 @@
 // 来信的信封和信纸：桌面端小镇窗口和管理页的实时预览共用这一份，样子只写一处（配 letter.css）。
 // 普通脚本，挂在 window.LetterPaper 上；只用 textContent 填字，不拼 HTML。
 (function (global) {
+  const { t, onChange } = global.NotePair;
+  // 管理页每次输入都换预览。只刷新还在页面上的信，不为旧节点留下监听。
+  const updates = new WeakMap();
+  function localize(node, update) {
+    updates.set(node, update);
+    update();
+    return node;
+  }
+  onChange(() => {
+    for (const node of document.querySelectorAll('.letter-envelope, .letter-paper')) updates.get(node)();
+  });
+
   // 大版本的信封颜色：0.1 黄、0.2 绿，往后按便利贴纸色轮换；胶带取同一色系深一点的那支。
   const PAPERS = ['#fff0ad', '#dfead6', '#dcecf4', '#f8dce1', '#e4dff3'];
   const TAPES = ['#f3cf6b', '#9cc5a1', '#9db9dc', '#f2a98f', '#d7a6c9'];
@@ -20,9 +32,9 @@
 
   const majorOf = letter => letter.major || String(letter.number || '').split('.').slice(0, 2).join('.');
   // 信封盖版本，信纸盖寄出日期。与知识库共用一枚蓝墨戳。
-  function imprint(tag, top, middle, bottom) {
+  function imprint(tag, top, middle) {
     const mark = el(tag, 'll-imprint ' + (tag === 'time' ? 'letter-date' : 'letter-postmark'));
-    mark.append(el('small', '', top), el('b', '', middle), el('i', '', bottom));
+    mark.append(el('small', '', top), el('b', '', middle), el('i'));
     return mark;
   }
 
@@ -45,12 +57,21 @@
     folds.append(path);
     const flap = el('i', 'letter-flap');
     const seal = el('i', 'letter-seal');
-    const mark = imprint('span', '来信', major || '·', '手账熊');
-    const label = [letter.number, letter.title].filter(Boolean).join(' · ');
-    node.append(folds, flap, seal, mark, el('span', 'letter-tape', label || '还没写标题'));
-    if (letter.draft) node.append(el('span', 'letter-draft', '草稿'));
-    node.setAttribute('aria-label', `${letter.draft ? '草稿 ' : ''}${label}`);
-    return node;
+    const mark = imprint('span', '', major || '·');
+    if (major.length > 5) mark.classList.add('long-version');
+    const tapeLabel = el('span', 'letter-tape');
+    node.append(folds, flap, seal, mark, tapeLabel);
+    const draft = letter.draft && el('span', 'letter-draft');
+    if (draft) node.append(draft);
+    const { number, title } = letter;
+    return localize(node, () => {
+      mark.children[0].textContent = t('letter.postmark');
+      mark.children[2].textContent = t('letter.sender');
+      if (draft) draft.textContent = t('letter.draft');
+      const label = [number, title || t('letter.untitled')].filter(Boolean).join(' · ');
+      if (tapeLabel.textContent !== label) tapeLabel.textContent = label;
+      node.setAttribute('aria-label', draft ? t('letter.draftLabel', { label }) : label);
+    });
   }
 
   /** 一张信纸：系列标签、日期、标题、开头、几条变化、署名。 */
@@ -61,21 +82,32 @@
     node.style.setProperty('--env-tape', tape);
     const head = el('header', 'letter-head');
     head.append(el('span', 'letter-series', [major, letter.series].filter(Boolean).join(' · ')));
+    let time;
     if (/^\d{4}-\d{2}-\d{2}$/.test(letter.date || '')) {
       const [year, month, day] = letter.date.split('-');
-      const time = imprint('time', year, month + '.' + day, '寄出');
+      time = imprint('time', year, month + '.' + day);
       time.dateTime = letter.date;
-      time.setAttribute('aria-label', letter.date);
       head.append(time);
     }
-    node.append(head, el('h2', 'letter-title', letter.title || ''));
+    const title = el('h2', 'letter-title', letter.title || '');
+    node.append(head, title);
     if (letter.opening) node.append(el('p', 'letter-opening', letter.opening));
     const list = el('ul', 'letter-changes');
     for (const row of letter.changes || []) list.append(el('li', '', row));
     if (list.childElementCount) node.append(list);
-    node.append(el('p', 'letter-sign', '—— 手账熊'));
-    if (letter.draft) node.append(el('span', 'letter-draft', '草稿'));
-    return node;
+    const sign = el('p', 'letter-sign');
+    node.append(sign);
+    const draft = letter.draft && el('span', 'letter-draft');
+    if (draft) node.append(draft);
+    return localize(node, () => {
+      if (time) {
+        time.children[2].textContent = t('letter.sent');
+        time.setAttribute('aria-label', t('letter.sentDate', { date: time.dateTime }));
+      }
+      if (!letter.title) title.textContent = t('letter.untitled');
+      sign.textContent = t('letter.signature');
+      if (draft) draft.textContent = t('letter.draft');
+    });
   }
 
   global.LetterPaper = { envelope, paper, tint };

@@ -1,6 +1,8 @@
 /* 管理页：和整理卡同一种纸。纸纹、手写字、胶带标题、虚线输入框，按钮是一段段可以点的小胶带。
    字体、纸纹、颜色都来自 /assets/looseleaf/theme.css；信纸、信封来自 letter.css（和桌面端同一套）。 */
 body[data-looseleaf="admin"] {
+  --ll-paper-grain: url("/assets/looseleaf/paper-grain.svg");
+  --page-inset: clamp(12px, 3vw, 36px);
   --tape-ends: polygon(0 0, 100% 0, calc(100% - 5px) 18%, 100% 36%, calc(100% - 4px) 55%, 100% 74%, calc(100% - 5px) 100%, 0 100%, 5px 82%, 0 64%, 4px 45%, 0 26%);
   --tape-stripes: repeating-linear-gradient(118deg, rgb(255 255 255 / .26) 0 7px, transparent 7px 17px);
   --dash: rgb(var(--ll-shade) / .42);
@@ -46,21 +48,28 @@ body[data-looseleaf="admin"] {
 .tape-btn[hidden] { display: none; }
 #gatewayForm label[hidden] { display: none; }
 
-/* ---- 顶上一条 ---- */
-.masthead {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 18px clamp(16px, 4vw, 40px) 4px;
+/* 设密和登录时标题贴在纸上，进门后同一条标题与胶带目录对齐。 */
+[data-view="loading"] .admin-book { visibility: hidden; }
+.masthead h1 { font: inherit; margin: 0; }
+[data-view="panel"] .masthead {
+  min-height: 68px; border-radius: 0; padding: 6px max(var(--page-inset), (100% - 1180px) / 2);
+  justify-content: flex-start; flex-wrap: wrap; gap: 8px 18px;
 }
-.masthead h1.tape-title { margin: 0; font-size: 22px; --tape: #f2a98f; }
-.masthead__right { display: flex; align-items: center; gap: 12px; }
+[data-view="panel"] .masthead h1 {
+  border-left: 1px solid #fffaf05c; padding-left: 18px; font-size: 19px;
+}
+.masthead__right { display: flex; align-items: center; gap: 12px; margin-left: auto; min-width: 0; }
+.masthead__right:not(:has(> :not([hidden]))) { display: none; }
+.masthead__right button { flex: none; }
 .badge {
-  padding: 2px 10px; font: 13.5px var(--ll-ui-font); color: var(--ll-ink-soft);
+  white-space: normal; overflow-wrap: anywhere; letter-spacing: normal;
+  padding: 4px 10px; font: 13.5px var(--ll-ui-font); color: var(--ll-ink-soft);
   background: var(--ll-paper-grain), var(--ll-slip); border-radius: 2px 3px 4px 2px; box-shadow: var(--ll-note-rest-shadow); transform: rotate(1.2deg);
 }
 .badge.on { color: var(--ll-check-ink); }
 .badge.on::before { content: "✓ "; color: var(--ll-red); }
 
-main { padding: 18px clamp(12px, 3vw, 36px) 64px; }
+main { padding: 22px var(--page-inset) 38px; }
 
 /* ---- 一张张纸 ---- */
 .sheet {
@@ -68,7 +77,35 @@ main { padding: 18px clamp(12px, 3vw, 36px) 64px; }
   background: var(--ll-paper-grain), var(--ll-slip);
   border-radius: var(--ll-pen-corners); box-shadow: var(--ll-paper-shadow);
 }
-.sheet.narrow { max-width: 460px; margin-inline: auto; }
+body:is([data-view="login"], [data-view="setup"], [data-view="unavailable"]) {
+  display: flex; padding: 42px 16px; min-height: 100dvh;
+}
+:is([data-view="login"], [data-view="setup"], [data-view="unavailable"]) .admin-book {
+  position: relative; width: min(380px, 100%); margin: auto;
+  transform: rotate(-.6deg); box-shadow: 0 18px 40px #3a2c1e30, var(--ll-note-rest-shadow);
+}
+[data-view="setup"] .admin-book { width: min(440px, 100%); }
+:is([data-view="login"], [data-view="setup"], [data-view="unavailable"]) .admin-book::before {
+  content: ""; position: absolute; left: calc(50% - 56px); top: -13px;
+  width: 112px; height: 26px; background: var(--tape-stripes), #efad95ef;
+  clip-path: var(--tape-ends); transform: rotate(2deg); pointer-events: none;
+}
+:is([data-view="login"], [data-view="setup"], [data-view="unavailable"]) main { padding: 0; }
+#unavailable { text-align: center; }
+.sheet.narrow { margin: 0; padding: 28px clamp(20px, 6vw, 32px) 30px; border-radius: 0 0 6px 3px; box-shadow: none; }
+.narrow form, .narrow label { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.narrow label { font: 16px "LXGW WenKai Lite", serif; }
+.narrow .row { flex-direction: column; margin-top: 14px; }
+body[data-looseleaf="admin"] .narrow input[type="password"] {
+  min-width: 0; padding: 6px 3px; border: 0; border-bottom: 1.5px dashed var(--dash);
+  border-radius: 0; background: transparent;
+}
+body[data-looseleaf="admin"] .narrow input[type="password"]:focus { border-color: var(--ll-ink-you); }
+.narrow .tape-btn {
+  padding: 10px 32px; clip-path: none; color: var(--ll-ink); letter-spacing: .1em;
+  background: #fdf0b8 url("/assets/looseleaf/note-fiber.svg") center / cover;
+  font-size: 17px; border-radius: 2px 3px 9px 2px; box-shadow: 0 3px 6px #3a2c1e35;
+}
 .page > .sheet:nth-child(2n) { transform: rotate(.25deg); }
 .page > .sheet:nth-child(2n+1) { transform: rotate(-.2deg); }
 .hint { margin: 0 0 14px; font: 14px/1.55 var(--ll-ui-font); color: var(--ll-pencil-text); }
@@ -228,6 +265,8 @@ th { font: 400 14px var(--ll-ui-font); color: var(--ll-ink-soft); white-space: n
   .letter-preview { position: static; max-width: 480px; }
 }
 @media (max-width: 720px) {
+  [data-view="panel"] .masthead { gap: 8px 12px; padding-block: 10px; }
+  [data-view="panel"] .masthead h1 { padding-left: 12px; font-size: 17px; }
   #panel { grid-template-columns: 1fr; }
   .toc { position: static; flex-direction: row; flex-wrap: wrap; }
   .toc button { width: auto; }

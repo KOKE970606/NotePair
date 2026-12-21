@@ -59,12 +59,14 @@
     radial-gradient(ellipse 8% 10% at 71% 42%,#ffcb9a 85%,transparent);
 }
 .letter-envelope.is-unread .letter-seal { display: block; }
-.letter-postmark {
-  position: absolute; top: 4%; right: 4%; font-size: calc(55px * var(--u));
+/* 管理页信架给普通说明设了字号，信封内仍须跟随信封缩放。 */
+.letter-envelope .letter-postmark {
+  position: absolute; top: 4%; right: 4%; font: calc(55px * var(--u))/1 var(--ll-title-font);
   transform: rotate(-12deg); opacity: .91;
 }
 .letter-postmark b { font-size: .255em; }
-.letter-tape {
+.letter-postmark.long-version b { font-size: .19em; }
+.letter-envelope .letter-tape {
   position: absolute; inset: auto 5% 10%; width: fit-content; max-width: 90%;
   margin: auto; box-sizing: border-box; padding: calc(5px * var(--u)) calc(12px * var(--u));
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -136,6 +138,9 @@
 /* 拆开的那张：盖在最上面，点一下塞回去。 */
 #letterSheet { position: fixed; inset: 0; z-index: 170; cursor: pointer; }
 #letterSheet .letter-sheet { position: fixed; outline: none; max-height: calc(100vh - 64px); overflow-y: auto; scrollbar-width: none; }
+/* 可滚动的信纸会裁去纸外部分，给草稿签和日戳各留一行。 */
+.letter-sheet:has(.letter-draft) { padding-top: 30px; }
+.letter-sheet .letter-draft { top: 4px; }
 @media (max-width: 420px) { .letter-card .letter-envelope { --u: .86; } }
 @media (prefers-reduced-motion: reduce) {
   .letter-card, .letter-card .letter-envelope { transition: none; }
