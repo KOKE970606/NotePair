@@ -844,6 +844,41 @@ test('小镇、知识库在前面时桌面贴让一让（11-26）：拿着焦点
   assert.equal(h.controller.isFront(), false);
 });
 
+test('使用手册只从面板打开，收起面板仍可翻看，单独关闭重开，退出时销毁', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const board = h.windows[0];
+  const open = () => h.ipc.emit('town:open-handbook', h.event(board));
+  board.emit('ready-to-show');
+  h.ipc.emit('town:open-handbook', { ...h.event(board), senderFrame: {} });
+  assert.equal(h.windows.length, 1);
+  open();
+  const guide = h.windows.at(-1);
+  assert.match(guide.loaded.file, /handbook[\\/]index\.html$/);
+  assert.match(guide.options.webPreferences.preload, /handbook[\\/]preload\.cjs$/);
+  assert.equal(guide.options.webPreferences.sandbox, true);
+  assert.equal(guide.options.webPreferences.nodeIntegration, false);
+  assert.equal(guide.options.parent, undefined);
+  guide.emit('ready-to-show');
+  guide.hide();
+  open();
+  assert.equal(h.windows.length, 2);
+  assert.ok(guide.isVisible());
+  h.ipc.emit('handbook:close', h.event(board));
+  h.ipc.emit('handbook:close', { ...h.event(guide), senderFrame: {} });
+  await h.controller.show(false);
+  assert.equal(board.isVisible(), false);
+  assert.ok(guide.isVisible() && !guide.isDestroyed());
+  h.ipc.emit('handbook:close', h.event(guide));
+  assert.ok(guide.isDestroyed() && !board.isDestroyed());
+  h.controller.show();
+  open();
+  const reopened = h.windows.at(-1);
+  assert.notEqual(reopened, guide);
+  h.controller.shutdown();
+  assert.ok(reopened.isDestroyed());
+});
+
 test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知识库那一组；原文翻回小镇；小熊头收回；退出登录跟着收', async t => {
   const h = setup(t); h.controller.show();
   const board = h.windows[0];

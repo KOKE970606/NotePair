@@ -7,6 +7,7 @@ NotePair.add('board', {
   controls: ["窗口操作","Window controls"],
   update: ["新版","Update"],
   mail: ["来信","Letters"],
+  handbook: ["使用手册","User guide"],
   login: ["登录","Sign in"],
   logout: ["退出登录","Sign out"],
   signIn: ["登录诺陪","Sign in to NotePair"],

@@ -205,6 +205,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li><code>drink water coffee</code> 一次记入两种饮品。沿用今天各自的饮品栏，缺的自动摆放。每杯追加一行手账时区的时间，回执给出各自新增和累计杯数。</li>
     <li>随手记 <code>jot</code> 只发一次 <code>note create</code>。桌面端选纸色，<code>pen-paper.mjs</code> 沿用粘贴排版和 v2 正文，按内容与画板已有的可见范围估算宽高、避开旧贴。命令行只回成功标记、编号、保存状态与位置提示，无需截图或控制窗口。详见<a href="../desktop/cli/reference.md">命令参考</a>。</li>
     <li>抽屉里的相机拉出独立照片墙（<code>photo-window.cjs</code>）；书本拉出独立知识库窗口（<code>kb-window.cjs</code>，与之对称）。收起小镇后仍可翻看，换号时收回。图片魔数、8 MB 上限与 GIF/WebP 尺寸解析收敛至 <code>image-format.cjs</code> 供小镇、正式存储与熊 CLI 共用；每日整理卡弹窗与呈现拆至 <code>town-review.js</code>。</li>
+    <li>信封左边的使用手册经 <code>town:open-handbook</code> 打开独立窗口（<code>handbook-window.cjs</code>）。收起面板不影响演示，重复打开聚焦原窗。<code>handbook/preload.cjs</code> 只同步语言和请求关闭本窗（<code>handbook:close</code>）。演示用本地样例，不调用 CLI 或模型。</li>
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。永久删除前由原生对话框确认。</li>
     <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的。例如桌面贴不能删贴。过去的日子正文和相纸批注只读，可补星、改天气心情。小镇通过 <code>town:patch</code> 挪动原日期内的贴、饮品和相纸，只收坐标，相纸仍走原来的摆放队列。</li>
     <li>主机零依赖：只用 Node 自带的 HTTP 和 SQLite，没有第三方包。</li>

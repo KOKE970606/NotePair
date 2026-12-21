@@ -63,6 +63,8 @@
       "town.cjs",
       "image-format.cjs",
       "kb-window.cjs",
+      "handbook-window.cjs",
+      "handbook/**",
       "town-preload.cjs",
       "town.html",
       "town.css",

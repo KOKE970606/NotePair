@@ -6,6 +6,7 @@ const { readFeel } = require('./fx-layer.cjs');
 const { createPhotoWall } = require('./photo-window.cjs');
 const { defaultPhotoText } = require('./photo-words.js');
 const { createKbWindow } = require('./kb-window.cjs');
+const { createHandbookWindow } = require('./handbook-window.cjs');
 const { IMAGE_EXT, validBase64Image } = require('./image-format.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
@@ -117,6 +118,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
   const photoWall = createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText });
+  const handbook = createHandbookWindow({ BrowserWindow, ipcMain, screen, options, attachGuards, watchFront });
   let board = null;
   let boardViewport = null;
   let boardDirty = false;
@@ -457,7 +459,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
    * 桌面贴回到置顶。不挪、不折、不藏，只换上下。失焦后等一拍再看，免得从小镇点到知识库时贴闪一下。
    */
   function frontFocused() {
-    return [board, kbWindow.window(), photoWall.window()].some(w => w && !w.isDestroyed() && w.isVisible() && w.isFocused?.());
+    return [board, kbWindow.window(), photoWall.window(), handbook.window()].some(w => w && !w.isDestroyed() && w.isVisible() && w.isFocused?.());
   }
   function layerFloats() {
     const front = frontFocused();
@@ -683,6 +685,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     doodleClip = null;
     photoWall.close();
     kbWindow.destroy();
+    handbook.destroy();
     if (pull) failPull(pull);
     subscribeTo(null);
     finishDrag();
@@ -697,6 +700,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (board && !board.isDestroyed()) board.destroy();
   }
   const openKb = kbWindow.open;
+  ipcMain.on('town:open-handbook', event => {
+    if (board && ownWindow(event) === board) handbook.open();
+  });
   function openPhotos(at) {
     if (store.photoOwner?.()) {
       photoWall.open(at);

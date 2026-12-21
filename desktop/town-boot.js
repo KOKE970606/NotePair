@@ -8,6 +8,7 @@ document.addEventListener('keydown', event => {
   document.activeElement?.blur(); select(null);
 }, true);
 
+if (!floatId) document.getElementById('openHandbook')?.addEventListener('click', () => api.openHandbook());
 board.addEventListener('pointerdown', () => select(null));
 board.addEventListener('dblclick', event => {
   if (!town || event.target !== board || !state?.editable) return;

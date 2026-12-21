@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'"
+    />
+    <title data-msg="guide.title">NotePair</title>
+    <link rel="stylesheet" href="guide.css" />
+  </head>
+  <body>
+    <div class="titlebar">
+      <button id="closeGuide" data-msg="guide.close:title guide.close:aria-label">
+        <img src="../../assets/looseleaf/doodle/stamp-bear.png" draggable="false" alt="" />
+      </button>
+    </div>
+    <div id="db-story" data-msg="guide.title:aria-label">
+      <div id="db-home">
+        <div id="db-shelf"></div>
+      </div>
+      <section id="db-stage" hidden>
+        <header>
+          <button data-go="back"></button>
+          <h2></h2>
+          <button data-go="pause"></button>
+        </header>
+        <div class="db-scene">
+          <div class="db-preview" role="img" data-msg="guide.preview:aria-label">
+            <div id="db-window"></div>
+            <div id="db-detail"></div>
+          </div>
+          <div class="db-right">
+            <div class="db-brand"></div>
+            <div id="db-lines" aria-live="polite"></div>
+            <div class="db-typing"></div>
+          </div>
+        </div>
+        <div class="db-track"><div></div></div>
+        <footer>
+          <button data-go="again"></button><button id="db-next" data-go="next"></button
+          ><span class="db-rate">1×</span><button hidden data-go="pair"></button>
+        </footer>
+      </section>
+    </div>
+    <script src="../../assets/looseleaf/language.js"></script>
+    <script src="words.js"></script>
+    <script src="guide.js"></script>
+  </body>
+</html>
