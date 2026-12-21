@@ -16,3 +16,9 @@ contextBridge.exposeInMainWorld('doubearKb', {
   // 撕掉的手感（纸屑留多久）和小镇同一份。
   feel: () => ipcRenderer.invoke('town:feel'),
 });
+
+// 仅转发语言代码，不暴露主进程事件和设置写权限。
+contextBridge.exposeInMainWorld('notePairLocale', {
+  initial: ipcRenderer.sendSync('language:get'),
+  onChange: update => { ipcRenderer.on('language:changed', (_, locale) => update(locale)); },
+});

@@ -84,6 +84,22 @@ test('草图预览只认当前账号。隔离主机使用模拟档，不修改�
     const alice = await register(base, 'alice');
     const bob = await register(base, 'bob');
     const { today, user } = (await call(base, alice, 'GET', '/api/notes/status')).data;
+    const pref = '/api/notes/interface-language';
+    const setLanguage = (cookie: string, language: string) => call(base, cookie, 'POST', pref, { expectedOwnerId: user.id, language });
+    assert.equal((await call(base, null, 'GET', pref)).status, 401);
+    assert.equal((await setLanguage(bob, 'en')).status, 401);
+    assert.equal((await setLanguage(alice, 'fr')).status, 400);
+    assert.deepEqual((await setLanguage(alice, 'en')).data, { ownerId: user.id, language: 'en' });
+    assert.equal((await call(base, alice, 'GET', pref)).data.language, 'en');
+    assert.equal((await call(base, bob, 'GET', pref)).data.language, 'zh-CN');
+    assert.equal((await setLanguage(alice, 'auto')).status, 400);
+    const requestReview = (cookie: string, interfaceLanguage: string) => call(base, cookie, 'POST', '/api/notes/review',
+      { expectedOwnerId: user.id, date: today, interfaceLanguage });
+    assert.equal((await requestReview(bob, 'zh-CN')).status, 401);
+    assert.equal((await requestReview(alice, 'system')).status, 400);
+    assert.equal((await call(base, alice, 'GET', pref)).data.language, 'en');
+    assert.equal((await requestReview(alice, 'zh-CN')).status, 200);
+    assert.equal((await call(base, alice, 'GET', pref)).data.language, 'zh-CN');
     const sketch = {
       title: '赏花', shapes: [{ id: 'a', text: '河边' }, { id: 'b', text: '公园' }],
       edges: [{ fromId: 'a', toId: 'b', label: '走路' }],

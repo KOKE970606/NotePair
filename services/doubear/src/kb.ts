@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Completer } from './model.ts';
 import { RETRY_MAX, retryNextAt } from './retry.ts';
 import { isValidDateKey, SKETCH_COLOR, STAR_KEY, type ApiResult, type NoteRow, type NoteStore } from './notes.ts';
+import { languageRule, reviewLanguage } from './review-language.ts';
 import { sketchDraft } from './note-review.ts';
 
 /*
@@ -178,7 +179,10 @@ export function tagForm(name: string): string {
 }
 
 function cleanTag(name: unknown): string {
-  return typeof name === 'string' ? name.normalize('NFKC').replace(/[\s#＃]+/g, ' ').trim().slice(0, 12) : '';
+  if (typeof name !== 'string') return '';
+  const clean = name.normalize('NFKC').replace(/[\s#＃]+/g, ' ').trim();
+  // 英文标签常含多个单词，过长时拒绝，不能裁成另一个已存在的标签。
+  return clean.length <= 48 ? clean : '';
 }
 
 /** 一张便签的字：v2 取 text，v1 就是正文。 */
@@ -504,7 +508,9 @@ export class KnowledgeBase {
       const expected = pack.reduce((n, b) => n + b.snippets.length, 0);
       let covered = 0;
       try {
-        const content = await this.complete({ business: INGEST, prompt: this.prompt(user, pack), mock: () => mockItems(pack), maxTokens: 8000 });
+        const language = reviewLanguage(this.db, user);
+        const content = await this.complete({ business: INGEST, prompt: languageRule(language, 'ingest') + this.prompt(user, pack), mock: () => mockItems(pack), maxTokens: 8000 });
+        if (language !== reviewLanguage(this.db, user)) break;
         const items = content ? this.parse(content, pack.flatMap((b) => b.snippets)) : [];
         for (const batch of pack) {
           // 寄的时候原件又被改了：这张贴这次先不收，下次按新的寄。
@@ -684,7 +690,7 @@ export class KnowledgeBase {
   private summarizing = new Map<string, Promise<unknown>>();
   /** 理一个标签的汇总：有新条目时打开就理（先显示旧的），也能手动「再理一次」。没配、失败就留着旧的。 */
   summarize(user: string, tagId: string) {
-    const id = `${user}:${tagId}`;
+    const id = `${user}:${tagId}:${reviewLanguage(this.db, user)}`;
     const pending = this.summarizing.get(id);
     if (pending) return pending;
     const run = this.writeSummary(user, tagId).finally(() => this.summarizing.delete(id));
@@ -701,7 +707,8 @@ export class KnowledgeBase {
     const source = page.items.slice(0, SUMMARY_LIMIT);
     const key = this.itemsKey(source);
     const list = source.map((i) => `- ${i.date}：${i.text.replace(/\n+/g, '；')}`).join('\n');
-    const prompt = readFileSync(SUMMARY_PROMPT, 'utf8').split('{{tag}}').join(page.tag.name).split('{{items}}').join(list);
+    const language = reviewLanguage(this.db, user);
+    const prompt = languageRule(language, 'summary') + readFileSync(SUMMARY_PROMPT, 'utf8').split('{{tag}}').join(page.tag.name).split('{{items}}').join(list);
     const content = await this.complete({
       business: SUMMARY, prompt, maxTokens: 3000,
       mock: () => JSON.stringify({ points: page.items.slice(0, 5).map((i) => {
@@ -710,7 +717,7 @@ export class KnowledgeBase {
       }) }),
     });
     const text = summaryText(content);
-    if (!text) return { status: 'failed' as const };
+    if (!text || language !== reviewLanguage(this.db, user)) return { status: 'failed' as const };
     // 理的时候条目又变了：先存着，下次打开看到「要重理」再理。
     this.db.prepare(`INSERT INTO kb_summaries (user_id, tag_id, summary, item_key, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (user_id, tag_id) DO UPDATE SET summary = excluded.summary, item_key = excluded.item_key, updated_at = excluded.updated_at`)

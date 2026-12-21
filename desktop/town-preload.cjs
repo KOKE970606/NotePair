@@ -81,3 +81,9 @@ contextBridge.exposeInMainWorld('doubearTown', {
   onFlushRequest: fn => ipcRenderer.on('town:flush-request', (_event, token, id) => fn(token, id)),
   flushReady: (token, ready) => ipcRenderer.send('town:flush-ready', token, ready),
 });
+
+// 仅转发语言代码，不暴露主进程事件和设置写权限。
+contextBridge.exposeInMainWorld('notePairLocale', {
+  initial: ipcRenderer.sendSync('language:get'),
+  onChange: update => { ipcRenderer.on('language:changed', (_, locale) => update(locale)); },
+});

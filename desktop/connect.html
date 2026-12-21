@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; script-src 'self'; form-action 'none'">
-<title>手账熊 · 连接自己的主机</title>
+<title data-msg="auth.connectTitle">诺陪 · 连接自己的主机</title>
 <style>
 @font-face{font-family:paper;src:url('../assets/fonts/LXGWWenKaiLite-Regular.woff2')}
 body{margin:0;background:#fbf8ef url('../assets/looseleaf/note-fiber.svg');color:#553d2b;font:17px/1.5 paper,'Microsoft YaHei',sans-serif}
@@ -11,9 +11,11 @@ p{max-width:350px;margin:6px 0 22px}input,button{font:inherit;color:inherit;bord
 input{width:100%;box-sizing:border-box;padding:10px 14px;background:#fff;box-shadow:inset 0 -2px #c9b998}
 button{float:right;cursor:pointer;background:#ffe092;padding:8px 26px}button:disabled{opacity:.6}
 #message{color:#95442c;min-height:47px;font-size:15px;margin:9px 0 0}
-</style></head><body>
-<main><img src="assets/pet.png" alt=""><h1>你的手账放在哪儿？</h1>
-<p>先打开自己的主机，把窗口里的地址抄到这里。同一台电脑用下面的地址就好。</p>
-<form><label>主机地址<input type="url" placeholder="http://127.0.0.1:16831" autocomplete="off" spellcheck="false" autofocus required></label>
-<div id="message" role="status"></div><button>连接手账</button></form></main>
+</style><script src="../assets/looseleaf/language.js"></script>
+    <script src="../assets/looseleaf/auth-words.js"></script>
+  </head><body>
+<main><img src="assets/pet.png" alt=""><h1 data-msg="auth.where">你的手账放在哪儿？</h1>
+<p data-msg="auth.hostHint">先打开自己的主机，把窗口里的地址抄到这里。同一台电脑用下面的地址就好。</p>
+<form><label><span data-msg="auth.address">主机地址</span><input type="url" placeholder="http://127.0.0.1:16831" autocomplete="off" spellcheck="false" autofocus required></label>
+<div id="message" role="status"></div><button data-msg="auth.connect">连接手账</button></form></main>
 <script src="connect.js"></script></body></html>

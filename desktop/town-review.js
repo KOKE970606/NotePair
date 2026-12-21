@@ -18,7 +18,7 @@ function reviewTable(write, parent, { columns, rows }) {
 function reviewFlow(write, parent, steps) {
   const chain = write('ol', '', parent);
   chain.className = 'review-chain';
-  chain.setAttribute('aria-label', '先后');
+  chain.setAttribute('aria-label', reviewWord('order'));
   for (const step of steps) write('span', step, write('li', '', chain));
 }
 
@@ -33,11 +33,13 @@ function carryMenu(block, texts, date) {
   if (!texts.length || !state?.accountEditable) return;
   const tools = document.createElement('div'); tools.className = 'tools';
   const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
-  const entry = iconButton('reuse', '带到今天', () => { closeMenus(); void carryToToday(texts, date, block); }, 'menu-item');
+  const entry = iconButton('reuse', reviewWord('carry'), () => { closeMenus(); void carryToToday(texts, date, block); }, 'menu-item');
   entry.setAttribute('role', 'menuitem');
-  entry.insertAdjacentHTML('beforeend', '<span>带到今天</span>');
+  const caption = document.createElement('span');
+  caption.textContent = reviewWord('carry');
+  entry.append(caption);
   menu.append(entry);
-  const more = iconButton('more', '更多', () => {
+  const more = iconButton('more', reviewWord('more'), () => {
     const open = !block.classList.contains('menu-open');
     closeMenus();
     block.classList.toggle('menu-open', open);
@@ -50,12 +52,13 @@ function carryMenu(block, texts, date) {
 async function carryToToday(texts, date, block) {
   if (!state) return;
   const dialog = document.getElementById('dailyReview');
-  const text = [`❖ ${date === state.today ? '今天' : `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`}还挂着的`, ...texts.map(line => `☐ ${line}`)].join('\n');
+  const day = date === state.today ? reviewWord('today') : dayLabel(new Date(date + 'T00:00:00Z'));
+  const text = [reviewWord('carryTitle', { day }), ...texts.map(line => `☐ ${line}`)].join('\n');
   const body = JSON.stringify({ version: 2, text, marks: { v: 1, hl: {} }, images: [] });
   if (state.viewDate !== state.today) {
     // 留在当前过去这一天，不关整理卡、不强切回今天（用户 12-05）。
     const created = await api.add({ body, toToday: true }).catch(() => null);
-    if (!created) { announce('没能带到今天，请再试一次'); return; }
+    if (!created) { announce(reviewWord('carryError')); return; }
     celebrateCarry(block, { color: '#fff0ad', key: `review:${date}`, container: dialog.open ? dialog : null, fly: true });
     return;
   }
@@ -76,7 +79,7 @@ function reviewDoodles(review, write, date) {
     jump.type = 'button';
     jump.className = 'review-doodle';
     const sheet = parseSketchBody(item.body);
-    const caption = sheet.title + '  ·  看涂鸦板 ↗';
+    const caption = reviewWord('view', { title: sheet.title });
     jump.setAttribute('aria-label', caption);
     // 只生成看得清的几张预览，其余保留直达原板的标题。
     if (pile.childElementCount <= 4) {
@@ -131,7 +134,7 @@ function renderMinutes({ review, structure, write, date }) {
   if (open.length) {
     const block = write('section', '');
     block.className = 'review-open';
-    write('h3', '还挂着的', block);
+    write('h3', reviewWord('open'), block);
     const list = write('ul', '', block);
     for (const item of open) {
       const row = write('li', item.text, list);
@@ -155,24 +158,14 @@ let reviewRerun = null;
 
 /**
  * 整理卡上的话：轻一点、像身边的人随口说一句；不催、不夸、不评价。
- * 第一项是今天的说法，第二项是过去某天的说法；只有一种说法的两处一样。
+ * 历史页用 Past 变体，其余状态共用同一条。
  */
-const REVIEW_WORDS = {
-  reading: ['翻一下今天的整理…', '翻一下这一天的整理…'],
-  running: ['正在把今天写下的翻一遍，稍等一下…', '正在把这一天的纸再翻一遍，稍等一下…'],
-  pending: ['今天的纸还没理过。', '这一天的纸还没理过。'],
-  queued: ['这一天正在后台慢慢理，过一会儿再来看看。', '这一天正在后台慢慢理，过一会儿再来看看。'],
-  empty: ['今天还空着，没有要理的。', '这一天是空白的，没有要理的。'],
-  unconfigured: ['主机还没接上模型，暂时理不了。', '主机还没接上模型，暂时理不了。'],
-  failed: ['这次没理出来，过一会儿再试试。', '这次没理出来，过一会儿再试试。'],
-  unsynced: ['还有几张纸没传到主机，等它们到了再理。', '还有几张纸没传到主机，等它们到了再理。'],
-  stale: ['已经到第二天了，回到今日再理。', '已经到第二天了，回到今日再理。'],
-  offline: ['暂时连不上主机，原稿照常能看。', '暂时连不上主机，原稿照常能看。'],
-  kept: ['这次没理出来，原来那份还在。', '这次没理出来，原来那份还在。'],
-};
+const reviewWord = (key, params) => NotePair.t('review.' + key, params);
+const REVIEW_WORDS = ["reading","running","pending","queued","empty","unconfigured","failed","unsynced","stale","offline","kept"];
+const PAST_WORDS = ["reading","running","pending","empty"];
 
 // 没整理时卡上那段胶带写什么、点了做什么；没写的状态不给胶带。
-const REVIEW_ASK = { pending: ['帮我理一理', true], failed: ['再试一次', true], unsynced: ['再试一次', true], offline: ['再试一次', true], queued: ['再看一眼', false] };
+const REVIEW_ASK = { pending: ['ask', true], failed: ['retry', true], unsynced: ['retry', true], offline: ['retry', true], queued: ['check', false] };
 
 /**
  * 整理卡：拉出来只读已有的整理，不自动整理；只有跨日时后台会自己理一次，其余都由他自己点。
@@ -183,14 +176,16 @@ async function openDailyReview(run = false) {
   if (!date || !isHistory() || !kbVisible()) return;
   const request = ++reviewRequest;
   const past = isHistory() ? 1 : 0;
-  const words = key => REVIEW_WORDS[key][past];
+  const words = key => reviewWord(past && PAST_WORDS.includes(key) ? key + 'Past' : key);
   const action = document.getElementById('openDailyReview');
   const dialog = document.getElementById('dailyReview');
   const content = document.getElementById('dailyReviewBody');
   if (!reviewRerun) {
-    reviewRerun = iconButton('redo', '再理一次', () => void openDailyReview(true), 'review-rerun');
+    reviewRerun = iconButton('redo', reviewWord('redo'), () => void openDailyReview(true), 'review-rerun');
     dialog.querySelector('form').prepend(reviewRerun);
   }
+  reviewRerun.title = reviewWord('redo');
+  reviewRerun.setAttribute('aria-label', reviewRerun.title);
   const write = (tag, value, parent = content) => {
     const element = document.createElement(tag);
     element.textContent = value;
@@ -199,7 +194,7 @@ async function openDailyReview(run = false) {
   };
   // 标题里写明是哪一天，免得把过去某天的整理当成今天的。
   document.getElementById('dailyReviewTitle').textContent = past
-    ? `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日这一天` : '今天到现在';
+    ? reviewWord('day', { date: dayLabel(new Date(date + 'T00:00:00Z')) }) : reviewWord('soFar');
   content.replaceChildren();
   write('p', words(run ? 'running' : 'reading')).className = 'review-wait';
   reviewRerun.hidden = true;
@@ -211,7 +206,7 @@ async function openDailyReview(run = false) {
     // 没理出来：原来那份还在就照旧摆着，上面夹一张小纸条说一声。
     const old = await api.review(date, false).catch(() => null);
     if (old?.status === 'ready') {
-      kept = review && review.status !== 'failed' ? REVIEW_WORDS[review.status]?.[past] ?? words('kept') : words('kept');
+      kept = review && review.status !== 'failed' && REVIEW_WORDS.includes(review.status) ? words(review.status) : words('kept');
       review = old;
     }
   }
@@ -219,10 +214,10 @@ async function openDailyReview(run = false) {
   if (request !== reviewRequest || !dialog.open || state?.viewDate !== date) return;
   content.replaceChildren();
   if (review?.status !== 'ready') {
-    const status = !review ? 'offline' : review.status === 'running' ? 'queued' : REVIEW_WORDS[review.status] ? review.status : 'pending';
+    const status = !review ? 'offline' : review.status === 'running' ? 'queued' : REVIEW_WORDS.includes(review.status) ? review.status : 'pending';
     if (state.solo && !state.aiReady && !['offline', 'empty'].includes(status)) {
-      write('p', '纸条已经收好了。想让熊帮忙整理，先选一个模型吧。').className = 'review-wait';
-      const button = write('button', '配置 AI');
+      write('p', reviewWord('setup')).className = 'review-wait';
+      const button = write('button', boardWord('configure'));
       button.type = 'button';
       button.className = 'review-ask';
       button.onclick = () => { dialog.close(); api.exit(); };
@@ -231,7 +226,7 @@ async function openDailyReview(run = false) {
     write('p', words(status)).className = 'review-wait';
     const ask = REVIEW_ASK[status];
     if (ask && !(status === 'pending' && run)) {
-      const button = write('button', ask[0]);
+      const button = write('button', reviewWord(ask[0]));
       button.type = 'button';
       button.className = 'review-ask';
       button.onclick = () => void openDailyReview(ask[1]);
@@ -241,11 +236,11 @@ async function openDailyReview(run = false) {
   reviewRerun.hidden = false;
   if (kept) write('p', kept).className = 'review-slip';
   const { summary, structure = {} } = review.result;
-  const stamp = review.capturedAt ? new Intl.DateTimeFormat('zh-CN', {
+  const stamp = review.capturedAt ? new Intl.DateTimeFormat(NotePair.locale, {
     timeZone: state.timezone || 'Asia/Singapore', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(review.capturedAt)) : '';
-  const weekday = '日一二三四五六'[new Date(date + 'T00:00:00Z').getUTCDay()];
-  write('p', date + '  ·  星期' + weekday + (stamp ? '  ·  截至 ' + stamp : '')).className = 'review-date';
+  const weekday = dayFormat(new Date(date + 'T00:00:00Z'), { weekday: 'long' });
+  write('p', [date, weekday, ...(stamp ? [reviewWord('through', { time: stamp })] : [])].join('  ·  ')).className = 'review-date';
   if (summary && structure.topics?.length) write('p', summary).className = 'review-summary';
   reviewDoodles(review, write, date);
   content.scrollTop = 0;
@@ -265,11 +260,11 @@ async function openDailyReview(run = false) {
       const list = write('ul', '', section);
       for (const text of values) write('li', text, list);
     };
-    listInto('还挂着的', structure.todos, 'review-todos');
+    listInto(reviewWord('open'), structure.todos, 'review-todos');
     const todos = threads.querySelector('.review-todos');
     if (todos) carryMenu(todos, structure.todos, date);
-    listInto('定下来的', points, 'review-decisions');
-    listInto('想记住的', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
+    listInto(reviewWord('decisions'), points, 'review-decisions');
+    listInto(reviewWord('remember'), structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
     for (const row of threads.querySelectorAll('.review-memories li')) memoStar(row, date, row.textContent, review.kbMemos?.[row.textContent]);
     if (!threads.childElementCount) threads.remove();
     const topics = structure.sections ?? [];
@@ -284,7 +279,7 @@ async function openDailyReview(run = false) {
     }
     const hasMore = structure.flows?.length || structure.flow || structure.comparisons?.length;
     const more = hasMore ? write('details', '') : null;
-    if (more) { more.className = 'review-more'; write('summary', '步骤和对比', more); }
+    if (more) { more.className = 'review-more'; write('summary', reviewWord('details'), more); }
     if (structure.flows?.length) {
       for (const flow of structure.flows) {
         write('h4', flow.title, more);

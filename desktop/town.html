@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
-  <title>手账熊</title>
+  <title data-msg="board.board">诺陪 · 面板</title>
   <link rel="stylesheet" href="town.css">
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
   <link rel="stylesheet" href="../assets/looseleaf/letter.css">
@@ -21,15 +21,15 @@
       <button type="button" class="stamp" id="dayWeather" aria-label="今天的天气" aria-haspopup="true"></button>
       <button type="button" class="stamp" id="dayMood" aria-label="今天的心情" aria-haspopup="true"></button>
     </div>
-    <nav aria-label="窗口操作">
+    <nav aria-label="窗口操作" data-msg="board.controls:aria-label">
       <!-- 右上角一排：信封、门、「—」。最常点的「—」在最角上，和系统窗口收起的位置一样。 -->
       <!-- 来信：一个手画小信封；有没读过的信时封口上一枚小红封蜡。不写数字、不弹提示。 -->
       <!-- 新版的包裹：下载时淡淡的、底下一道铅笔进度线；下好了点开才换上。没有新版时不在。 -->
-      <button id="updateParcel" type="button" hidden><span class="bar-text">新版</span>
+      <button id="updateParcel" type="button" hidden><span class="bar-text" data-msg="board.update">新版</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M4 11.5 22.5 11 23 25.5 4.3 26Z" fill="#dcbd8e"/><path d="M4 11.5 9 6.8 27 6.4 22.5 11Z" fill="#ead2a8"/><path d="M22.5 11 27 6.4 27.3 20.8 23 25.5Z" fill="#c9a06c"/><path d="M4 11.5 22.5 11 23 25.5 4.3 26ZM4 11.5 9 6.8 27 6.4 22.5 11M27 6.4 27.3 20.8 23 25.5" fill="none" stroke="#4a423b" stroke-width="1.3" stroke-linejoin="round"/><path d="M13.3 11.3 13.6 25.8M13.3 11.3 18 6.6M4.2 18.6 22.8 18.3 27.1 13.6" fill="none" stroke="#a0703f" stroke-width="1.3" stroke-linecap="round"/><path d="M15.6 9C13 6.4 11.2 8.6 15.6 9 18.6 6 20.4 8.4 15.6 9Z" fill="none" stroke="#a0703f" stroke-width="1.2" stroke-linejoin="round"/></svg>
         <span class="parcel-line"><b></b></span>
       </button>
-      <button id="letters" type="button" title="来信" aria-label="来信" hidden><span class="bar-text">来信</span>
+      <button id="letters" type="button" title="来信" aria-label="来信" hidden data-msg="board.mail:title board.mail:aria-label"><span class="bar-text" data-msg="board.mail">来信</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true">
           <g stroke="#584832" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" transform="rotate(-5 15 14)">
             <path fill="#fff8e2" d="M3 6.7 26 6.2Q28 6.3 27.5 9L27 22q0 1-1.7 1L4 23Q2 23 2.2 21L2 8Z"/>
@@ -44,47 +44,47 @@
       <button id="exit" title="登录"><span class="bar-text">登录</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M8.200000 4.600000 19.600000 3.800000 20.200000 24 7.600000 24.600000Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><circle cx="16.600000" cy="14.600000" r="1.200000" fill="#4a423b"/><path d="M22.500000 14.200000h5M25.500000 11.600000 28 14.200000 25.500000 16.800000" fill="none" stroke="#c2412d" stroke-width="1.500000" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
-      <button id="hide" title="收起窗口，桌面贴继续保留" aria-label="收起窗口"><span class="bar-text">—</span>
+      <button id="hide" title="收起窗口，桌面贴继续保留" aria-label="收起窗口" data-msg="board.hide:title board.minimize:aria-label"><span class="bar-text">—</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M6.500000 15.200000C11 14.200000 18 15.800000 23.800000 14.300000" fill="none" stroke="#4a423b" stroke-width="2.200000" stroke-linecap="round"/></svg>
       </button>
     </nav>
   </header>
-  <section id="townScene" hidden aria-label="小工具">
+  <section id="townScene" hidden aria-label="小工具" data-msg="board.tools:aria-label">
     <!-- 二级小工具：日期下面左边一个手画抽屉，点开托出一排可以拖出来的小工具，工具多了往下长；右边是常驻文具。不点就看不见。 -->
     <div class="drawer" id="drawer" hidden>
-      <button id="drawerPull" type="button" title="小工具" aria-label="小工具" aria-expanded="false" aria-controls="toolShelf">
+      <button id="drawerPull" type="button" title="小工具" aria-label="小工具" aria-expanded="false" aria-controls="toolShelf" data-msg="board.tools:title board.tools:aria-label">
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M3.4 7.6 26.8 7 27.4 22.6 3.8 23.2Z" fill="#f6e7cf" stroke="#4a423b" stroke-width="1.4" stroke-linejoin="round"/><path d="M10.4 14.6C12.8 13.6 17.8 13.8 20.4 14.8" fill="none" stroke="#4a423b" stroke-width="2.2" stroke-linecap="round"/></svg>
       </button>
-      <div class="tool-shelf" id="toolShelf" role="group" aria-label="小工具" hidden>
+      <div class="tool-shelf" id="toolShelf" role="group" aria-label="小工具" hidden data-msg="board.tools:aria-label">
         <!-- 第一排是喝的：杯子由页面按同一套画法画进去。 -->
         <div class="shelf-row">
-          <button type="button" class="shelf-tool" id="shelfWater" data-drink="#cfe8f4" title="喝水：按住拖出来一排水瓶" aria-label="拖出喝水一排"></button>
-          <button type="button" class="shelf-tool" id="shelfCoffee" data-drink="#e6d3bf" title="咖啡：按住拖出来一排咖啡杯" aria-label="拖出咖啡一排"></button>
-          <button type="button" class="shelf-tool" id="shelfMilk" data-drink="#f4efe4" title="牛奶：按住拖出来一排牛奶" aria-label="拖出牛奶一排"></button>
-          <button type="button" class="shelf-tool" id="shelfTea" data-drink="#ecd9bd" title="奶茶：按住拖出来一排奶茶" aria-label="拖出奶茶一排"></button>
+          <button type="button" class="shelf-tool" id="shelfWater" data-drink="#cfe8f4" title="喝水：按住拖出来一排水瓶" aria-label="拖出喝水一排" data-msg="board.water:title board.waterLabel:aria-label"></button>
+          <button type="button" class="shelf-tool" id="shelfCoffee" data-drink="#e6d3bf" title="咖啡：按住拖出来一排咖啡杯" aria-label="拖出咖啡一排" data-msg="board.coffee:title board.coffeeLabel:aria-label"></button>
+          <button type="button" class="shelf-tool" id="shelfMilk" data-drink="#f4efe4" title="牛奶：按住拖出来一排牛奶" aria-label="拖出牛奶一排" data-msg="board.milk:title board.milkLabel:aria-label"></button>
+          <button type="button" class="shelf-tool" id="shelfTea" data-drink="#ecd9bd" title="奶茶：按住拖出来一排奶茶" aria-label="拖出奶茶一排" data-msg="board.tea:title board.teaLabel:aria-label"></button>
         </div>
         <!-- 第二排是统计纸，各自单独拖出来：水瓶 + 统计图是饮品，手指 + 统计图是键鼠。有过记录才出现。 -->
         <div class="shelf-row">
-          <button type="button" class="shelf-tool shelf-tool--sheet" id="shelfStats" title="饮品统计：按住拖出来一张方格纸" aria-label="拖出饮品统计" hidden></button>
-          <button type="button" class="shelf-tool shelf-tool--sheet" id="shelfKeys" title="键盘和鼠标：按住拖出来一张方格纸" aria-label="拖出键鼠统计" hidden></button>
+          <button type="button" class="shelf-tool shelf-tool--sheet" id="shelfStats" title="饮品统计：按住拖出来一张方格纸" aria-label="拖出饮品统计" hidden data-msg="board.drink:title board.drinkLabel:aria-label"></button>
+          <button type="button" class="shelf-tool shelf-tool--sheet" id="shelfKeys" title="键盘和鼠标：按住拖出来一张方格纸" aria-label="拖出键鼠统计" hidden data-msg="board.keys:title board.keysLabel:aria-label"></button>
         </div>
         <!-- 第三排：知识库图标与主题收纳盒并排；拖出窗口即覆盖全电脑桌面预览并放置。 -->
         <div class="shelf-row">
-          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfKb" title="知识库：按住拖出来，打了星的都在这里" aria-label="拖出知识库" hidden><img src="kb-lens.svg" alt="" draggable="false"></button>
-          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfPhotos" title="照片墙：按住小相机拖出来，翻看历年的相纸" aria-label="拖出照片墙" hidden><img src="photo-camera.svg" alt="" draggable="false"></button>
-          <button type="button" class="shelf-tool shelf-tool--tray" id="shelfTrayBox" title="桌面收纳盒：按住拖到桌面上" aria-label="拖出桌面收纳盒"></button>
+          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfKb" title="知识库：按住拖出来，打了星的都在这里" aria-label="拖出知识库" hidden data-msg="board.kb:title board.kbLabel:aria-label"><img src="kb-lens.svg" alt="" draggable="false"></button>
+          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfPhotos" title="照片墙：按住小相机拖出来，翻看历年的相纸" aria-label="拖出照片墙" hidden data-msg="board.photos:title board.photosLabel:aria-label"><img src="photo-camera.svg" alt="" draggable="false"></button>
+          <button type="button" class="shelf-tool shelf-tool--tray" id="shelfTrayBox" title="桌面收纳盒：按住拖到桌面上" aria-label="拖出桌面收纳盒" data-msg="board.box:title board.boxLabel:aria-label"></button>
         </div>
       </div>
     </div>
     <div id="stampPicker" role="menu" hidden></div>
     <div id="townDayActions">
-      <button id="openDailyReview" type="button" hidden>每日整理</button>
-      <button id="backToToday" type="button" hidden>回到今日</button>
+      <button id="openDailyReview" type="button" hidden data-msg="board.review">每日整理</button>
+      <button id="backToToday" type="button" hidden data-msg="board.today">回到今日</button>
     </div>
   </section>
-  <main id="viewport"><div id="board" aria-label="便利贴摆放区"></div></main>
-  <aside id="kit" hidden aria-label="文具">
-    <button type="button" id="kitCalendar" aria-label="抽出月历">
+  <main id="viewport"><div id="board" aria-label="便利贴摆放区" data-msg="board.area:aria-label"></div></main>
+  <aside id="kit" hidden aria-label="文具" data-msg="board.kit:aria-label">
+    <button type="button" id="kitCalendar" aria-label="抽出月历" data-msg="board.calendar:aria-label">
       <svg viewBox="0 0 44 40" aria-hidden="true">
         <path d="M5.5 9.5 38.6 8.8 39.4 36 4.8 36.8Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.2" stroke-linejoin="round"/>
         <path d="M5.5 9.5 38.6 8.8 38.9 16.4 5.3 17.2Z" fill="#e8483a" stroke="#4a423b" stroke-width="1.2" stroke-linejoin="round"/>
@@ -92,10 +92,10 @@
         <text class="kit-day" x="22" y="32" text-anchor="middle"></text>
       </svg>
     </button>
-    <button type="button" id="kitPad" aria-label="抽一张便利贴"><i></i><i></i><i></i></button>
-    <button type="button" id="kitSketch" aria-label="抽一张涂鸦板" title="按住拖出涂鸦板，随手写写画画"><img src="assets/sketch-icon.png" alt="" draggable="false"></button>
-    <button type="button" id="kitSticker" title="抽一张贴纸，拖到画板或涂鸦板上" aria-label="抽一张贴纸"></button>
-    <button type="button" id="kitTape" aria-label="抽一条胶带">
+    <button type="button" id="kitPad" aria-label="抽一张便利贴" data-msg="board.sticky:aria-label"><i></i><i></i><i></i></button>
+    <button type="button" id="kitSketch" aria-label="抽一张涂鸦板" title="按住拖出涂鸦板，随手写写画画" data-msg="board.sketch:aria-label board.sketchHint:title"><img src="assets/sketch-icon.png" alt="" draggable="false"></button>
+    <button type="button" id="kitSticker" title="抽一张贴纸，拖到画板或涂鸦板上" aria-label="抽一张贴纸" data-msg="board.sticker:title board.stickerLabel:aria-label"></button>
+    <button type="button" id="kitTape" aria-label="抽一条胶带" data-msg="board.tape:aria-label">
       <svg viewBox="0 0 44 40" aria-hidden="true">
         <path d="M22 30 41 29.300000 42.500000 34.200000 40.800000 36.400000 42 38.600000 23 39Z" fill="var(--kit-tape, #f2a98f)"/>
         <ellipse cx="17" cy="21" rx="15.500000" ry="16" fill="var(--kit-tape, #f2a98f)"/>
@@ -104,7 +104,7 @@
         <ellipse cx="17" cy="21" rx="6.800000" ry="7.200000" fill="#f8f5ee" stroke="#4a423b" stroke-width="1.100000"/>
       </svg>
     </button>
-    <button type="button" id="kitBox" aria-label="抽出整理">
+    <button type="button" id="kitBox" aria-label="抽出整理" data-msg="board.digest:aria-label">
       <svg viewBox="0 0 44 40" aria-hidden="true">
         <path d="M5.500000 17.500000 38.500000 16.800000 37 37.200000 7.200000 37.800000Z" fill="#dcc8a3" stroke="#4a423b" stroke-width="1.200000" stroke-linejoin="round"/>
         <path d="M3 10.500000 40.800000 9.600000 41.500000 17 3.600000 18Z" fill="#e6d5b3" stroke="#4a423b" stroke-width="1.200000" stroke-linejoin="round"/>
@@ -115,44 +115,44 @@
     </button>
   </aside>
   <div id="bookVeil" hidden></div>
-  <section id="monthBook" hidden aria-label="月历">
+  <section id="monthBook" hidden aria-label="月历" data-msg="board.book:aria-label">
     <div class="book-page" id="bookPage">
       <header>
-        <button type="button" id="bookPrev" aria-label="上个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.2C9.8 6.4 7.8 8.2 6.2 10.2 8 12.2 10 14 12.8 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" id="bookPrev" aria-label="上个月" data-msg="board.previous:aria-label"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.2C9.8 6.4 7.8 8.2 6.2 10.2 8 12.2 10 14 12.8 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <!-- 月份只说一遍（用户 11-30：两个 11 别扭）：漫黑大字「11月」，年份写在旁边一小段蓝胶带上。 -->
         <div class="book-title"><b><span id="bookMonth"></span><small>月</small></b><i id="bookYear" class="book-year"></i></div>
-        <button type="button" id="bookNext" aria-label="下个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.4 4.2C10.2 6.4 12.2 8.2 13.8 10.2 12 12.2 10 14 7.200000 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" id="bookNext" aria-label="下个月" data-msg="board.next:aria-label"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.4 4.2C10.2 6.4 12.2 8.2 13.8 10.2 12 12.2 10 14 7.200000 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </header>
       <div class="book-week" aria-hidden="true"><i>一</i><i>二</i><i>三</i><i>四</i><i>五</i><i>六</i><i>日</i></div>
       <div class="book-grid" id="bookGrid"></div>
     </div>
-    <nav class="book-tabs" id="bookTabs" aria-label="月份"></nav>
+    <nav class="book-tabs" id="bookTabs" aria-label="月份" data-msg="board.months:aria-label"></nav>
     <!-- 封面四季印花：月份标签下面淡淡的三个小印花，跟着封面换季（用户 11-30）。 -->
     <div class="book-prints" aria-hidden="true"></div>
   </section>
   <!-- 统计纸：从抽屉第二排拖出来的一张方格纸。饮品那张四种放在一起比；键鼠那张今天、本月各是一堆手指加一个数。上面翻今天 / 本月 / 今年；今年可以往前翻往年。点纸外面或按 Esc 放回去。 -->
   <div id="drinkVeil" hidden></div>
-  <section id="drinkSheet" hidden aria-label="饮品统计">
-    <nav class="sheet-range" aria-label="范围">
+  <section id="drinkSheet" hidden aria-label="饮品统计" data-msg="sheets.drinks:aria-label">
+    <nav class="sheet-range" aria-label="范围" data-msg="sheets.range:aria-label">
       <!-- 三张彩色索引贴，字前一个手画墨线小图（用户 11-30）：今天一个小太阳，本月一页小月历，今年一圈年轮。 -->
-      <button type="button" data-range="day"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10.2 6.6c2 .1 3.3 1.6 3.2 3.5-.1 2-1.6 3.3-3.5 3.2-1.9-.1-3.2-1.6-3.1-3.5.1-1.9 1.6-3.3 3.4-3.2Z"/><path d="M10 1.8v2.3M10.1 16v2.2M1.9 10h2.3M16 10.1h2.1M4.2 4.3l1.6 1.5M14.3 14.3l1.5 1.5M4.3 15.8l1.5-1.6M14.2 5.8l1.6-1.5"/></svg><span>今天</span></button>
-      <button type="button" data-range="month"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.4 5.2 16.6 5l.2 11.8-13.3.2Z"/><path d="M3.5 8.8h13.2M7 2.8v3.6M13.1 2.7v3.6"/><path d="M7.4 12.2h.1M10.1 12.2h.1M12.8 12.2h.1M7.4 14.6h.1" stroke-width="2.2"/></svg><span>本月</span></button>
-      <button type="button" data-range="year"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10.3 2.4c4.3.1 7.4 3.4 7.3 7.6-.1 4.3-3.5 7.6-7.7 7.5C5.6 17.4 2.4 14 2.5 9.9 2.6 5.7 6 2.3 10.3 2.4Z"/><path d="M10.1 5.6c2.5 0 4.4 2 4.3 4.5 0 2.4-2 4.3-4.5 4.2-2.4 0-4.3-2-4.2-4.4.1-2.4 2-4.3 4.4-4.3Z"/><path d="M10 8.7c.8 0 1.4.6 1.4 1.4 0 .8-.7 1.3-1.4 1.3-.8 0-1.3-.6-1.3-1.4 0-.7.6-1.3 1.3-1.3Z"/></svg><span>今年</span></button>
+      <button type="button" data-range="day"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10.2 6.6c2 .1 3.3 1.6 3.2 3.5-.1 2-1.6 3.3-3.5 3.2-1.9-.1-3.2-1.6-3.1-3.5.1-1.9 1.6-3.3 3.4-3.2Z"/><path d="M10 1.8v2.3M10.1 16v2.2M1.9 10h2.3M16 10.1h2.1M4.2 4.3l1.6 1.5M14.3 14.3l1.5 1.5M4.3 15.8l1.5-1.6M14.2 5.8l1.6-1.5"/></svg><span data-msg="sheets.day">今天</span></button>
+      <button type="button" data-range="month"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.4 5.2 16.6 5l.2 11.8-13.3.2Z"/><path d="M3.5 8.8h13.2M7 2.8v3.6M13.1 2.7v3.6"/><path d="M7.4 12.2h.1M10.1 12.2h.1M12.8 12.2h.1M7.4 14.6h.1" stroke-width="2.2"/></svg><span data-msg="sheets.month">本月</span></button>
+      <button type="button" data-range="year"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10.3 2.4c4.3.1 7.4 3.4 7.3 7.6-.1 4.3-3.5 7.6-7.7 7.5C5.6 17.4 2.4 14 2.5 9.9 2.6 5.7 6 2.3 10.3 2.4Z"/><path d="M10.1 5.6c2.5 0 4.4 2 4.3 4.5 0 2.4-2 4.3-4.5 4.2-2.4 0-4.3-2-4.2-4.4.1-2.4 2-4.3 4.4-4.3Z"/><path d="M10 8.7c.8 0 1.4.6 1.4 1.4 0 .8-.7 1.3-1.4 1.3-.8 0-1.3-.6-1.3-1.4 0-.7.6-1.3 1.3-1.3Z"/></svg><span data-msg="sheets.year">今年</span></button>
     </nav>
     <div class="sheet-paper">
       <header class="sheet-head">
-        <button type="button" id="sheetPrev" aria-label="往年" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.2C9.8 6.4 7.8 8.2 6.2 10.2 8 12.2 10 14 12.8 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" id="sheetPrev" aria-label="往年" hidden data-msg="sheets.prevYear:aria-label"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.2C9.8 6.4 7.8 8.2 6.2 10.2 8 12.2 10 14 12.8 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <p class="sheet-sum" id="sheetSum" aria-live="polite"></p>
-        <button type="button" id="sheetNext" aria-label="下一年" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.4 4.2C10.2 6.4 12.2 8.2 13.8 10.2 12 12.2 10 14 7.2 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" id="sheetNext" aria-label="下一年" hidden data-msg="sheets.nextYear:aria-label"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.4 4.2C10.2 6.4 12.2 8.2 13.8 10.2 12 12.2 10 14 7.2 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </header>
       <div class="sheet-chart" id="sheetChart"></div>
     </div>
   </section>
   <!-- 来信：点小信封出现一摞，点一封拆开看，点一下塞回去。来信不能撕。 -->
   <div id="letterVeil" hidden></div>
-  <section id="letterStack" hidden aria-label="来信">
+  <section id="letterStack" hidden aria-label="来信" data-msg="board.mail:aria-label">
     <div id="letterPile"></div>
-    <p id="letterEmpty" hidden>熊还没写信。</p>
+    <p id="letterEmpty" hidden data-msg="board.emptyMail">熊还没写信。</p>
   </section>
   <div id="letterSheet" hidden></div>
   <!-- 空的一天（用户 11-26）：今天完全空白时，页角趴着一只熊，旁边几个随手画的涂鸦和一行很淡的铅笔字；放上任何东西就收起。不挡点击。 -->
@@ -198,11 +198,13 @@
     </footer>
   </dialog>
   <dialog id="dailyReview" aria-labelledby="dailyReviewTitle">
-    <form method="dialog"><button aria-label="关闭每日整理">×</button></form>
+    <form method="dialog"><button aria-label="关闭每日整理" data-msg="board.closeReview:aria-label">×</button></form>
     <h2 id="dailyReviewTitle">每日整理</h2>
     <div id="dailyReviewBody" aria-live="polite"></div>
   </dialog>
   <script src="../assets/looseleaf/letter.js"></script>
+  <script src="../assets/looseleaf/language.js"></script>
+  <script src="board-words.js"></script>
   <script src="town.js"></script>
   <script src="town-review.js"></script>
   <script src="town-drinks.js"></script>

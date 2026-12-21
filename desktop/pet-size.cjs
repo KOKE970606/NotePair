@@ -1,34 +1,5 @@
-// 桌宠大小：三档循环，右下角锚定；纯函数，方便单独验。
-const SIZES = [75, 50, 100];
-const BASE = 180;
-
-function normalizeSize(value) {
-  const n = Number(value);
-  return SIZES.includes(n) ? n : 75;
-}
-
-function nextSize(value) {
-  const i = SIZES.indexOf(normalizeSize(value));
-  return SIZES[(i + 1) % SIZES.length];
-}
-
-function sizePx(percent) {
-  return Math.round((BASE * normalizeSize(percent)) / 100);
-}
-
-function clamp(n, min, max) {
-  return Math.min(Math.max(n, min), max);
-}
-
-/** 以右下角为锚缩放；夹在工作区内，不跳到屏幕另一头。 */
-function anchoredPosition(pos, oldPx, newPx, area) {
-  const right = pos.x + oldPx;
-  const bottom = pos.y + oldPx;
-  return {
-    x: Math.round(clamp(right - newPx, area.x, area.x + area.width - newPx)),
-    y: Math.round(clamp(bottom - newPx, area.y, area.y + area.height - newPx)),
-  };
-}
+// 固定使用原 180 像素熊的 50%，不读取旧版大小档位。
+const petPx = 90;
 
 /** 小熊脚下留一条放计数牌：熊本身是 px×px 的正方形，窗口再往下高出这么多；牌子还会往上借熊图底下那一成空白。 */
 function footPx(px) {
@@ -40,4 +11,4 @@ function petHeight(px) {
   return px + footPx(px);
 }
 
-module.exports = { SIZES, BASE, normalizeSize, nextSize, sizePx, anchoredPosition, footPx, petHeight };
+module.exports = { petPx, footPx, petHeight };

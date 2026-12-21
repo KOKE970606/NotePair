@@ -1,6 +1,7 @@
 import { defaultRoot, loadConfig } from './config.ts';
 import { chatComplete, type FetchLike } from './gateway.ts';
 import { appendModelCall } from './ledger.ts';
+import { languageRule, type ReviewLanguage } from './review-language.ts';
 import { loadNoteReviewPrompt, renderPrompt } from './prompt.ts';
 import { DAILY_SUMMARY, isConfigured, loadSettings } from './settings.ts';
 import {
@@ -14,7 +15,7 @@ import {
 export type Summary = { summary: string; carry: string; structure?: CardStructure };
 
 /** 模型薄壳：调用方只认「有没有整理出来」，不认厂商。 */
-export type Summarizer = (input: { draft: string; date: string; images?: CardImage[] }) => Promise<Summary | null>;
+export type Summarizer = (input: { draft: string; date: string; images?: CardImage[]; language?: ReviewLanguage }) => Promise<Summary | null>;
 
 /** 结构版：只收 JSON 对象；相纸一律用程序从库里读到的。 */
 export function parseCard(text: string, images: CardImage[] = []): CardStructure | null {
@@ -180,7 +181,7 @@ export function createModelRuntime(opts: {
     }
   }
 
-  const summarize: Summarizer = async ({ draft, images = [] }) => {
+  const summarize: Summarizer = async ({ draft, images = [], language = 'zh-CN' }) => {
     const settings = loadSettings(settingsRoot);
     if (!isConfigured(settings)) return null; // 没配好：不调用、不记账
     const b = settings.businesses[DAILY_SUMMARY];
@@ -190,7 +191,7 @@ export function createModelRuntime(opts: {
       draftKept: draft.trim().length > 0,
       // 推理型模型会从同一预算扣推理 token。便签纪要要留出完整 JSON 的输出空间。
       maxTokens: () => Math.max(3000, b.maxTokens),
-      prompt: () => renderPrompt(loadNoteReviewPrompt(), draft, images),
+      prompt: () => languageRule(language, 'daily') + renderPrompt(loadNoteReviewPrompt(), draft, images),
       mock: () => mockMinutes(draft),
       finish: (content) => {
         const parsed = parseCard(content, images);

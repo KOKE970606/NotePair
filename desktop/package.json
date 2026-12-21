@@ -25,6 +25,7 @@
     "files": [
       "LICENSING.md",
       "main.cjs",
+      "language-menu.cjs",
       "cli/**",
       "pen.cjs",
       "pen-board.cjs",
@@ -65,6 +66,7 @@
       "town.html",
       "town.css",
       "town.js",
+      "board-words.js",
       "town-review.js",
       "town-drinks.js",
       "town-stamps.js",
@@ -102,6 +104,7 @@
       "kb.html",
       "kb.css",
       "kb.js",
+      "kb-words.js",
       "kb-lens.svg",
       "keycount.cjs",
       "keycount/keycount.exe",

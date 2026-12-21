@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS users (
   hash TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS review_languages (
+  user_id TEXT PRIMARY KEY,
+  language TEXT NOT NULL CHECK(language IN ('zh-CN','en'))
+);
 CREATE TABLE IF NOT EXISTS user_sessions (
   user_id TEXT PRIMARY KEY,
   token_hash TEXT NOT NULL UNIQUE,

@@ -13,3 +13,9 @@ ipcRenderer.on('update:before', () => ipcRenderer.send('update:ready', true));
 window.addEventListener('DOMContentLoaded', () => {
   document.documentElement.classList.add('desktop-paper');
 });
+
+// 仅转发语言代码，不暴露主进程事件和设置写权限。
+contextBridge.exposeInMainWorld('notePairLocale', {
+  initial: ipcRenderer.sendSync('language:get'),
+  onChange: update => { ipcRenderer.on('language:changed', (_, locale) => update(locale)); },
+});

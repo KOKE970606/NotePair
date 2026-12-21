@@ -265,6 +265,7 @@ function setup(t, over = {}) {
     root,
     serverUrl,
     fetchImpl: server.fetch,
+    interfaceLanguage: over.interfaceLanguage,
     nativeImage: over.nativeImage,
     now: () => new Date(clock),
     timezone: 'Asia/Singapore',
@@ -283,6 +284,55 @@ function setup(t, over = {}) {
     localDir: () => path.join(root, 'sticky-m2', hostKeyOf(serverUrl), 'u-alice', 'notes'),
   };
 }
+
+test('启动同步界面语言，连续切换取最新值，主动整理带发起设备的语言，退出后停止同步', async t => {
+  const server = fakeServer(), original = server.fetch;
+  const changes = [];
+  const gate = Promise.withResolvers();
+  server.fetch = async (url, init) => {
+    if (url.endsWith('/interface-language')) {
+      changes.push(JSON.parse(init.body));
+      if (changes.length === 1) await gate.promise;
+      if (!server.online) throw Error('offline');
+      return { status: 200, json: async () => ({}) };
+    }
+    return original(url, init);
+  };
+  let locale = 'en';
+  const { controller } = setup(t, { server, interfaceLanguage: () => locale });
+  await controller.start();
+  assert.deepEqual(changes, [{ expectedOwnerId: 'u-alice', language: 'en' }]);
+  locale = 'zh-CN';
+  const pending = controller.syncInterfaceLanguage();
+  gate.resolve();
+  await pending;
+  assert.deepEqual(changes[1], { expectedOwnerId: 'u-alice', language: 'zh-CN' });
+  await controller.readReview(server.today, true);
+  await controller.kb('POST', '/api/notes/kb/run');
+  await controller.kb('POST', '/api/notes/kb/summary', { interfaceLanguage: 'en', tagId: 'x' });
+  const actions = server.calls.filter(c => ['/api/notes/review', '/api/notes/kb/run', '/api/notes/kb/summary'].includes(c.path));
+  assert.equal(actions.length, 3);
+  for (const { body } of actions) {
+    assert.equal(body.interfaceLanguage, 'zh-CN');
+    assert.equal(body.expectedOwnerId, 'u-alice');
+  }
+  controller.clearIdentity();
+  locale = 'en';
+  await controller.syncInterfaceLanguage();
+  assert.equal(changes.length, 2);
+  server.current = 'bob';
+  await controller.start();
+  assert.deepEqual(changes.at(-1), { expectedOwnerId: 'u-bob', language: 'en' });
+  server.online = false;
+  locale = 'zh-CN';
+  await controller.syncInterfaceLanguage();
+  server.online = true;
+  await controller._internals.runDayCheck();
+  await new Promise(resolve => setImmediate(resolve));
+  await controller._internals.runDayCheck();
+  assert.deepEqual(changes.slice(3), Array(2).fill({ expectedOwnerId: 'u-bob', language: 'zh-CN' }),
+    '断线后重试一次，成功后不能每次轮询都盖过另一台电脑的设置');
+});
 
 test('命令行只碰登录账号，翻历史时仍写今天，正在编辑或版本变了不盖掉原稿', async t => {
   const { createPen } = require('./pen.cjs');
@@ -866,6 +916,7 @@ test('图章界面同日换号后重新读取，旧账号和旧选择的迟到�
   const state = { accountName: 'alice', editable: true };
   const oldRead = Promise.withResolvers(), oldWrite = Promise.withResolvers();
   const context = {
+    NotePair: require('../assets/looseleaf/language.js').create('zh-CN'),
     state, innerWidth: 1024, isHistory: () => false, announce: message => notices.push(message),
     document: {
       getElementById: id => id === 'stampPicker' ? picker : button,
@@ -876,7 +927,7 @@ test('图章界面同日换号后重新读取，旧账号和旧选择的迟到�
       return state.accountName === 'alice' ? oldRead.promise : { date, weather: 'cloud' };
     } },
   };
-  const source = fs.readFileSync(path.join(__dirname, 'town-stamps.js'), 'utf8');
+  const source = ['board-words.js', 'town-stamps.js'].map(file => fs.readFileSync(path.join(__dirname, file), 'utf8')).join('\n');
   const ui = require('node:vm').runInNewContext(source + '\n({ loadDayMeta, openStampPicker, current: () => dayMeta })', context);
   const date = '2026-11-09';
   const late = ui.loadDayMeta(date);

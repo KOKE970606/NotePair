@@ -270,6 +270,7 @@ function createNotesDesktop({
   root,
   serverUrl,
   storeKey = serverUrl,
+  interfaceLanguage,
   fetchImpl,
   nativeImage,
   now = () => new Date(),
@@ -1461,7 +1462,31 @@ function createNotesDesktop({
     photoSession.multipartAsset = status.multipartAsset === true;
   }
 
+  // 后台任务可能在电脑关机后执行。仅在登录和语言变化时同步，普通轮询不争抢其他设备的选择。
+  let languageFlight = null, languagePending = false;
+  function syncInterfaceLanguage() {
+    if (!interfaceLanguage || !user || needsLogin || stopped) return;
+    languagePending = true;
+    if (languageFlight) return languageFlight;
+    languageFlight = (async () => {
+      while (languagePending && user && !needsLogin && !stopped) {
+        languagePending = false;
+        const owner = user.id, epoch = identityEpoch, language = interfaceLanguage();
+        const result = await request('POST', '/api/notes/interface-language',
+          { expectedOwnerId: owner, language }, { timeoutMs: 6000 }).catch(() => null);
+        if (epoch !== identityEpoch || owner !== user?.id || language !== interfaceLanguage()) continue;
+        // 旧主机没有此接口。断线时借用现有轮询重试，界面切换和本机存稿不等网络。
+        if (!result || result.status >= 500) { languagePending = true; break; }
+      }
+    })().finally(() => { languageFlight = null; });
+    return languageFlight;
+  }
+
   async function request(method, urlPath, body, reqOpts = {}) {
+    if (interfaceLanguage && method === 'POST' &&
+        ['/api/notes/review', '/api/notes/kb/run', '/api/notes/kb/summary'].includes(urlPath)) {
+      body = { ...body, expectedOwnerId: user?.id, interfaceLanguage: interfaceLanguage() };
+    }
     const isReview = urlPath.startsWith('/api/notes/review');
     const isUpload = urlPath === '/api/notes/asset/create' || urlPath === '/api/notes/sticker/upload';
     const timeoutMs = Number.isFinite(reqOpts.timeoutMs)
@@ -1492,6 +1517,7 @@ function createNotesDesktop({
   }
 
   function stopTimers() {
+    languagePending = false;
     for (const waiting of uploadQueue.splice(0)) waiting.resolve(false);
     clearTimeout(dayRetry);
     clearTimeout(photoHistoryTimer);
@@ -2638,6 +2664,7 @@ function createNotesDesktop({
   // 日界：切日只换当前呈现，不删旧记录；正在组词时不打断。
   async function runDayCheck() {
     if (stopped) return;
+    if (languagePending && !languageFlight) void syncInterfaceLanguage();
     const next = zoneToday();
     if (next !== today) {
       if (composing.size || writes.size
@@ -2687,6 +2714,7 @@ function createNotesDesktop({
   async function start() {
     const ok = await ensureUser();
     if (ok) {
+      void syncInterfaceLanguage();
       await loadToday(today);
       if (viewDate !== today) await loadRemote(viewDate);
       void loadHistory();
@@ -2703,6 +2731,7 @@ function createNotesDesktop({
 
   return {
     subscribe,
+    syncInterfaceLanguage,
     start,
     shutdown,
     flush,

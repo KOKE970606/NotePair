@@ -305,11 +305,13 @@ footer { color: var(--soft); font-size: 13px; }
 <!-- 4 数据 -->
 <section id="data">
   <h2>数据放在哪</h2>
+  <p class="lead">卡 12B 开发版 · 右键小熊或托盘图标只需选择界面语言，AI 整理随之切换。主进程通过 <code>language:get</code> 和 <code>language:changed</code> 通知面板、浮贴、知识库及登录连接页。主进程用 <code>POST /api/notes/interface-language</code> 同步已解析的界面语言，主机按会话校验账号。主动整理另外携带 <code>interfaceLanguage</code>。切换不重写记录和历史。</p>
   <p class="lead">一共三处。只有主机那一处是「真的」；电脑上的是还没交上去的稿和自己的小设置；安装目录只放跟程序走的东西。</p>
   <div class="places">
     <div class="place host">
       <h3>主机数据根 <span class="mono">%USERPROFILE%\DouBear</span></h3>
       <dl>
+        <dt>review_languages</dt><dd>按账号记住最近同步的界面语言，供后台整理用。未同步过时沿用简中。</dd>
         <dt>data/doubear.sqlite</dt><dd>账号、会话、便利贴和修订、相纸记录、个人贴纸原图与每日摆放、整理、知识库、来信、键鼠次数</dd>
         <dt>data/note-assets/</dt><dd>相纸原图</dd>
         <dt>config/models.json</dt><dd>模型网关（含密钥）、各调用的模型和接笔提示词覆盖</dd>
@@ -331,7 +333,7 @@ footer { color: var(--soft); font-size: 13px; }
         <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态。画板读图最多并发 4 张，当页展示和 24 MiB 跨页内存缓存分开。</dd>
         <dt>photo-cache/</dt><dd>按主机、账号和图片编号缓存缩略图，长边 480 像素，总上限 128 MiB。原图按需读取。</dd>
         <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
-        <dt>pet.json</dt><dd>小熊在哪（含多屏）、多大，以及小镇窗口位置、大小和布局版本。旧默认 848 × 920 或 1200 × 760 只升级一次至 1200 × 880，保存时写入布局版本 3。</dd>
+        <dt>pet.json</dt><dd>设备界面语言（language，默认跟随系统）、小熊位置（含多屏，大小固定 50%），以及面板窗口位置、大小和布局版本。旧默认 848 × 920 或 1200 × 760 只升级一次至 1200 × 880，保存时写入布局版本 3。</dd>
         <dt>keycount.json</dt><dd>还没交给主机的键鼠次数</dd>
         <dt>tray-device.json</dt><dd>这台电脑的指纹</dd>
         <dt>desktop-tray/&lt;指纹&gt;.json</dt><dd>这台电脑上的收纳盒，不进主机</dd>

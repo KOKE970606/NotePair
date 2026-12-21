@@ -216,3 +216,22 @@ if (town && api.onMotion) {
 // 第一次取状态、画出来：必须放在最后加载的这个文件的最后。普通 <script> 之间会先处理别的事件，
 // 放在前面的文件里，回复可能在后面的文件加载前就到，render 用到还没加载的函数就会报错（卡 5 踩过）。
 api.get().then(next => { render(next); if (floatId) select(floatId); });
+
+// 切换语言不重载窗口，不动编辑器正文、选区或正在输入的组合文字。
+function localizeBoard() {
+  document.title = boardWord(floatId ? 'note' : 'board');
+  document.documentElement.style.setProperty('--writing-hint', JSON.stringify(boardWord('prompt')));
+  blankShown = '';
+  if (state && !document.activeElement?.isContentEditable) render(state);
+  else if (state) document.activeElement.addEventListener('blur', () => render(state), { once: true });
+  for (const [selector, key] of [['.tools .more', 'action.options'], ['.tools .fold', 'slip.fold'], ['.tools .unfold', 'slip.expand'], ['.tools .recycle', 'slip.recall']]) {
+    for (const el of document.querySelectorAll(selector)) {
+      el.title = NotePair.t(key);
+      el.setAttribute('aria-label', el.title);
+    }
+  }
+  if (bookMonth && !book.hidden) fillBook(bookMonth);
+  if (document.getElementById('dailyReview').open && !document.getElementById('openDailyReview').disabled) void openDailyReview();
+}
+NotePair.onChange(localizeBoard);
+document.addEventListener('DOMContentLoaded', localizeBoard, { once: true });

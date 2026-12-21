@@ -826,7 +826,8 @@ export function createWrite(app, signal) {
   function setItem(act, label, on) {
     const btn = menu.querySelector(`[data-act="${act}"]`);
     if (!btn) return;
-    (btn.querySelector('.slip-label') ?? btn).textContent = label;
+    (btn.querySelector('.slip-label') ?? btn).textContent = globalThis.NotePair
+      ? globalThis.NotePair.t('slip.' + act + (on ? 'On' : '')) : label;
     btn.classList.toggle('is-on', !!on);
   }
 
@@ -846,6 +847,9 @@ export function createWrite(app, signal) {
     setItem('head', p.dataset.head === '1' ? '去掉标题' : '设为标题', p.dataset.head === '1');
     setItem('tape', p.dataset.tape === '1' ? '去掉胶带' : '贴一条胶带', p.dataset.tape === '1');
     // 高亮在纸条上叫「画重点」（用户 11-26：现在是加粗 + 波浪下划线，不再像马克笔）。
+    setItem('tapecolor', '换个胶带色', false);
+    setItem('flow', '插入流程图', false);
+    setItem('table', '插入表格', false);
     setItem('hl', '画重点', false);
     setItem('unhl', '取消重点', false);
     const starred = !!p.querySelector(':scope > .marker--star');

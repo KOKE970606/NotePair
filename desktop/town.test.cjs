@@ -443,7 +443,7 @@ test('一键复制只认自己的窗口；喝水一排的颜色改得上，不�
 
 test('桌面贴上不挂「移出窗口可放到桌面」的拖动提示，只在小镇里挂', () => {
   const page = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
-  const sets = [...page.matchAll(/^.*grip\.title = '从这里拖动，移出窗口可放到桌面'.*$/gm)].map(m => m[0]);
+  const sets = [...page.matchAll(/^.*grip\.title = actionWord\('move'\).*$/gm)].map(m => m[0]);
   assert.equal(sets.length, 1);
   assert.match(sets[0], /if \(!floatId\) grip\.title =/);
 });
@@ -1277,8 +1277,8 @@ test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；
   const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
   const reviewJs = fs.readFileSync(path.join(__dirname, 'town-review.js'), 'utf8');
   assert.match(townJs, /function celebrateCarry\(/);
-  assert.match(townJs, /熊叼去今天啦～/);
-  assert.match(townJs, /已带去今天/);
+  assert.match(townJs, /floatText\.textContent = actionWord\('done'\)/);
+  assert.match(townJs, /stamp\.textContent = actionWord\('carried'\)/);
   assert.match(reviewJs, /container: dialog\.open \? dialog : null/);
   const themeCss = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'theme.css'), 'utf8');
   assert.match(themeCss, /\.carry-flyer/);
@@ -1497,7 +1497,7 @@ test('便利贴与涂鸦板纸面标记：菜单仅今天/浮窗显示，单机�
   assert.match(townJs, /unautoCarry:\s*'<g/, '注册 unautoCarry 红斜线取消图标');
   assert.match(townJs, /skipReview:\s*'<path/, '注册 B1 skipReview 整理盒✕图标');
   assert.match(townJs, /unskipReview:\s*'<path/, '注册 unskipReview 干净整理盒图标');
-  assert.match(townJs, /carrying \? '不用带到明天' : '自动带到明天'/, '菜单文案改为自动带到明天 / 不用带到明天');
+  assert.match(townJs, /carrying \? actionWord\('stop'\) : actionWord\('carry'\)/, '菜单文案改为自动带到明天 / 不用带到明天');
   assert.doesNotMatch(townJs, /自动带到今天/, '不再出现歧义文案自动带到今天');
   assert.match(townJs, /syncNoteStickers\(node, item\);/, '渲染时同步左上角贴纸排');
   assert.doesNotMatch(townCss, /menu-item\.is-active/, '菜单取消态去掉底色和 ✓');
@@ -1518,12 +1518,12 @@ test('桌面浮窗撕掉接线：普通贴与涂鸦板可撕，饮品一排不�
   const bootJs = fs.readFileSync(path.join(__dirname, 'town-boot.js'), 'utf8');
 
   assert.match(townJs, /templateSave:\s*'<path/, '注册 templateSave 收藏模板图标');
-  assert.match(townJs, /entries\.push\(\['templateSave', '收藏为模板'/, '收藏为模板不再复用黄星');
+  assert.match(townJs, /entries\.push\(\['templateSave', actionWord\('favorite'\)/, '收藏为模板不再复用黄星');
   assert.match(townCss, /\.note \{[^}]*isolation: isolate;/, '每张纸独立层叠上下文防止贴纸穿透');
   assert.match(townCss, /\.note\.menu-open \{ z-index: 35; \}/, '展开菜单时抬高当前纸张层级');
   assert.match(townJs, /if \(isDrink\(item\)\)\s*\{\s*if \(!floatId && !isHistory\(\)\) entries\.push\(\['tear'/, '饮品浮窗不显示撕掉');
-  assert.match(townJs, /if \(!isHistory\(\)\) entries\.push\(\['tear', '撕掉', \(\) => tearAway\(item\.id\), 'tear'\]\);/, '涂鸦板浮窗显示撕掉');
-  assert.match(townJs, /if \(!floatId \|\| \(item\.kind === 'note' && !tape\)\) entries\.push\(\['tear', '撕掉', \(\) => tearAway\(item\.id\), 'tear'\]\);/, '普通便利贴浮窗显示撕掉');
+  assert.match(townJs, /if \(!isHistory\(\)\) entries\.push\(\['tear', actionWord\('tear'\), \(\) => tearAway\(item\.id\), 'tear'\]\);/, '涂鸦板浮窗显示撕掉');
+  assert.match(townJs, /if \(!floatId \|\| \(item\.kind === 'note' && !tape\)\) entries\.push\(\['tear', actionWord\('tear'\), \(\) => tearAway\(item\.id\), 'tear'\]\);/, '普通便利贴浮窗显示撕掉');
   assert.match(townJs, /is-sketch-pile/, '涂鸦板纸屑加辨识类');
   const undoPile = bootJs.indexOf('mendTorn(floatId)');
   assert.ok(undoPile >= 0 && undoPile < bootJs.indexOf('?.handleKey(event)'), '浮窗优先撤销整张撕掉，再考虑涂鸦笔迹');

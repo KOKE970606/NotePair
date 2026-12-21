@@ -37,7 +37,11 @@ function mostColor(colors) {
 function fillBook(month) {
   bookMonth = month;
   const year = Number(month.slice(0, 4)), mm = Number(month.slice(5, 7));
-  document.getElementById('bookMonth').textContent = String(mm);
+  document.getElementById('bookMonth').textContent = NotePair.locale === 'en' ? dayFormat(new Date(month + '-01T00:00:00Z'), { month: 'short' }) : String(mm);
+  document.querySelector('.book-title small').hidden = NotePair.locale === 'en';
+  document.querySelectorAll('.book-week i').forEach((el, i) => {
+    el.textContent = dayFormat(new Date(Date.UTC(2024, 0, 1 + i)), { weekday: 'narrow' });
+  });
   document.getElementById('bookYear').textContent = String(year);
   // 封面跟着翻到的季节换色（用户 11-30），和右边的月份标签同一套：春绿、夏黄、秋橙、冬蓝。
   book.dataset.season = seasonOf(mm);
@@ -59,14 +63,14 @@ function fillBook(month) {
     if (date === state?.viewDate) cell.classList.add('is-viewing');
     if (date > today) cell.classList.add('is-future');
     const number = document.createElement('b'); number.textContent = String(dayNumber); cell.append(number);
-    const label = [`${mm}月${dayNumber}日`];
+    const label = [dayLabel(new Date(date + 'T00:00:00Z'))];
     if (info && (info.weather || info.mood)) {
       const stamps = document.createElement('span'); stamps.className = 'book-stamps';
       for (const kind of ['weather', 'mood']) {
         const chosen = STAMPS[kind][info[kind]];
         if (!chosen) continue;
         const mark = document.createElement('i'); mark.innerHTML = stampSvg(chosen[1]); stamps.append(mark);
-        label.push(chosen[0]);
+        label.push(NotePair.t('stamp.' + info[kind]));
       }
       cell.append(stamps);
     }
@@ -78,9 +82,9 @@ function fillBook(month) {
       for (const color of info.colors) { const dot = document.createElement('i'); dot.style.background = color; dots.append(dot); }
       if (info.photos) { const photo = document.createElement('i'); photo.className = 'is-photo'; dots.append(photo); }
       cell.append(dots);
-      label.push(`${info.notes} 张便利贴${info.photos ? `，${info.photos} 张相片` : ''}`);
+      label.push(boardWord('counts', info));
     }
-    cell.setAttribute('aria-label', label.join('，'));
+    cell.setAttribute('aria-label', label.join(NotePair.locale === 'en' ? ', ' : '，'));
     cell.onclick = () => goDay(date, cell, info);
     bookGrid.append(cell);
   }
@@ -91,10 +95,11 @@ function fillBook(month) {
   for (let m = 1; m <= 12; m++) {
     const key = monthKey(year, m);
     const tab = document.createElement('button');
-    tab.type = 'button'; tab.textContent = String(m); tab.setAttribute('aria-label', `${m}月`);
+    tab.type = 'button'; tab.textContent = String(m); const monthName = dayFormat(new Date(Date.UTC(year, m - 1)), { month: 'long' });
+    tab.setAttribute('aria-label', monthName);
     tab.disabled = key > today.slice(0, 7);
     if (m === mm) tab.setAttribute('aria-current', 'true');
-    if (key === today.slice(0, 7)) { tab.classList.add('is-now'); tab.setAttribute('aria-label', `${m}月，本月`); }
+    if (key === today.slice(0, 7)) { tab.classList.add('is-now'); tab.setAttribute('aria-label', boardWord('monthNow', { month: monthName })); }
     tab.onclick = () => { if (key !== bookMonth) void showMonth(key); };
     tabs.append(tab);
   }

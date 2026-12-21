@@ -1,0 +1,565 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { create, resolve } = require('../assets/looseleaf/language.js');
+const { languageMenu } = require('./language-menu.cjs');
+const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
+
+test('界面按设备选择。系统语言可回退，手动选择优先，参数调换顺序不解释原文', () => {
+  assert.equal(resolve('system', 'zh-Hans-CN'), 'zh-CN');
+  assert.equal(resolve('system', 'en-US'), 'en');
+  assert.equal(resolve('system', 'de'), 'en');
+  assert.equal(resolve('zh-CN', 'en-US'), 'zh-CN');
+  const ui = create('en');
+  ui.add('sample', { entry: ['{name}：{day}', '{day} · {name}'] });
+  assert.equal(ui.t('sample.entry', { name: '原文 {day}', day: 'Tue' }), 'Tue · 原文 {day}');
+  assert.throws(() => ui.t('sample.entry', {}), /缺少参数/);
+  ui.validate();
+  ui.add('wrong', { blank: ['保留', ''] });
+  assert.equal(ui.t('wrong.blank'), '保留');
+  assert.throws(() => ui.validate(), /wrong.blank/);
+  const bad = create('zh-CN');
+  bad.add('params', { item: ['{name}', '{other}'] });
+  assert.throws(() => bad.validate(), /params.item/);
+});
+
+test('面板、登录、知识库译文无空项，参数相同，页面声明的编号都有译文', () => {
+  const ui = create('zh-CN');
+  for (const file of ['board-words.js', 'kb-words.js', '../assets/looseleaf/auth-words.js']) {
+    vm.runInNewContext(read(file), { NotePair: ui });
+  }
+  ui.validate();
+  const words = ['move', 'carry', 'stop', 'tear', 'favorite', 'carried', 'done'];
+  assert.deepEqual(words.map(key => ui.t('action.' + key)), ['从这里拖动，移出窗口可放到桌面', '自动带到明天', '不用带到明天', '撕掉', '收藏为模板', '已带去今天', '熊叼去今天啦～']);
+  for (const locale of ['en', 'zh-CN']) {
+    ui.set(locale);
+    for (const file of ['town.html', 'kb.html', 'connect.html', '../services/doubear/web/index.html']) {
+      const html = read(file);
+      assert.doesNotMatch(html, /data-msg="[^"]+"[^>]*data-msg=/);
+      for (const [, list] of html.matchAll(/data-msg="([^"]+)"/g)) {
+        for (const part of list.split(' ')) assert.ok(ui.t(part.split(':')[0]).trim());
+      }
+    }
+  }
+  ui.set('en');
+  assert.equal(ui.t('board.board'), 'NotePair · Board');
+  assert.equal(ui.authError('名字或密码不对', 'loginFailed'), 'Incorrect name or password.');
+  assert.equal(ui.t('review.day', { date: 'Dec 1' }), 'Daily digest · Dec 1');
+  for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js']) {
+    const code = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    assert.doesNotMatch(code, /[\u4e00-\u9fff]/, file + ' 的新增文案应放入语言包');
+  }
+});
+
+test('小熊与托盘只提供一个语言菜单，系统与手动选项都同步实际界面语言', () => {
+  let saved, current;
+  const menu = languageMenu({
+    system: 'zh-CN', initial: 'system',
+    save: mode => { saved = mode; }, notify: locale => { current = locale; },
+    dialog: { showErrorBox() { assert.fail('不应出错'); } },
+  });
+  menu.validate();
+  assert.equal(menu.entries().length, 1);
+  assert.deepEqual(menu.entries()[0].submenu.map(item => item.label), ['跟随系统', '简体中文', 'English']);
+  menu.entries()[0].submenu.at(-1).click();
+  assert.deepEqual([saved, current, menu.text('open')], ['en', 'en', 'Open Board']);
+  menu.entries()[0].submenu[0].click();
+  assert.deepEqual([saved, current, menu.locale], ['system', 'zh-CN', 'zh-CN']);
+  assert.doesNotMatch(read('main.cjs'), /AI summary language|AI 整理语言|cyclePetSize/);
+});
+
+function fakeAttrNode(tag, attrs = {}) {
+  const classes = new Set();
+  const children = [];
+  const listeners = new Map();
+  const dataset = {};
+  const styleProps = new Map();
+  const node = {
+    tagName: tag.toUpperCase(),
+    dataset,
+    hidden: false,
+    disabled: false,
+    title: '',
+    textContent: '',
+    _innerHTML: '',
+    children,
+    classList: {
+      add(...names) { for (const n of names) if (n) classes.add(n); },
+      remove(...names) { for (const n of names) classes.delete(n); },
+      toggle(name, force) {
+        const next = force === undefined ? !classes.has(name) : !!force;
+        if (next) classes.add(name); else classes.delete(name);
+        return next;
+      },
+      contains(name) { return classes.has(name); },
+    },
+    style: {
+      setProperty(k, v) { styleProps.set(k, v); },
+      getPropertyValue(k) { return styleProps.get(k) || ''; },
+    },
+    attrs: { ...attrs },
+    setAttribute(name, value) {
+      const s = String(value);
+      node.attrs[name] = s;
+      if (name === 'title') node.title = s;
+      if (name.startsWith('data-')) {
+        const camel = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        dataset[camel] = s;
+      }
+    },
+    getAttribute(name) { return Object.hasOwn(node.attrs, name) ? node.attrs[name] : null; },
+    getBoundingClientRect() { return { left: 0, top: 0, right: 760, bottom: 420, width: 760, height: 420 }; },
+    closest(selector) {
+      if (selector === '[data-range]' && node.dataset.range) return node;
+      return null;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatch(type, event = {}) {
+      for (const fn of listeners.get(type) || []) fn({ target: node, ...event });
+    },
+    append(...nodes) { children.push(...nodes); },
+    querySelector(selector) { return node.querySelectorAll(selector)[0] || null; },
+    querySelectorAll(selector) {
+      if (selector === '.grip') return node._grip ? [node._grip] : [];
+      if (selector === '.drink-face') return node._face ? [node._face] : [];
+      if (selector === '.drink-sum') return node._sum ? [node._sum] : [];
+      if (selector === '.sip') return node._sip ? [node._sip] : [];
+      if (selector === 'button.bottle.is-full') return node._bottles || [];
+      if (selector === '[data-range]') return node._rangeButtons || [];
+      if (selector === 'button.year-toggle') return node._yearToggles || [];
+      if (selector === '.sheet-paper') return node._paper ? [node._paper] : [];
+      return [];
+    },
+    get innerHTML() { return node._innerHTML; },
+    set innerHTML(html) {
+      node._innerHTML = String(html);
+      node._sum = null;
+      node._sip = null;
+      node._bottles = [];
+      const sumMatch = node._innerHTML.match(/<span class="drink-sum">([^<]*)<\/span>/);
+      if (sumMatch) {
+        node._sum = fakeAttrNode('span');
+        node._sum.textContent = sumMatch[1];
+      }
+      const sipMatch = node._innerHTML.match(/<button type="button" class="sip" title="([^"]*)" aria-label="([^"]*)">/);
+      if (sipMatch) {
+        node._sip = fakeAttrNode('button', { title: sipMatch[1], 'aria-label': sipMatch[2] });
+      }
+      for (const m of node._innerHTML.matchAll(/<button type="button" class="([^"]*)" data-time="([^"]*)" aria-label="([^"]*)">/g)) {
+        const btn = fakeAttrNode('button', { 'data-time': m[2], 'aria-label': m[3] });
+        btn.dataset.time = m[2];
+        node._bottles.push(btn);
+      }
+    },
+  };
+  return node;
+}
+
+function loadDrinksAndSheetsContext({ locale = 'zh-CN', floatId = null, today = '2026-01-05', items = [], drinksByYear = {}, keysByYear = {}, keysLocal = 0, hiddenList = [] } = {}) {
+  const ui = create(locale);
+  vm.runInNewContext(read('board-words.js'), { NotePair: ui });
+  const patches = [];
+  const hiddenCalls = [];
+  const drinkFetches = [];
+  const keyFetches = [];
+  const rafCalls = [];
+  const foldCalls = [];
+  const rangeButtons = ['day', 'month', 'year'].map(range => {
+    const svg = fakeAttrNode('svg');
+    const span = fakeAttrNode('span');
+    span.dataset.msg = 'sheets.' + range;
+    span.textContent = ui.t('sheets.' + range);
+    const btn = fakeAttrNode('button', { 'data-range': range, 'aria-pressed': String(range === 'day') });
+    btn.dataset.range = range;
+    btn.children.push(svg, span);
+    btn._svg = svg;
+    btn._span = span;
+    return btn;
+  });
+  const drinkSheet = fakeAttrNode('section', { 'aria-label': ui.t('sheets.drinks') });
+  drinkSheet.dataset.msg = 'sheets.drinks:aria-label';
+  drinkSheet.hidden = true;
+  drinkSheet._rangeButtons = rangeButtons;
+  drinkSheet._paper = fakeAttrNode('div');
+  const sheetRangeNav = fakeAttrNode('nav', { 'aria-label': ui.t('sheets.range') });
+  sheetRangeNav.dataset.msg = 'sheets.range:aria-label';
+  const sheetPrev = fakeAttrNode('button', { 'aria-label': ui.t('sheets.prevYear') });
+  sheetPrev.dataset.msg = 'sheets.prevYear:aria-label';
+  const sheetNext = fakeAttrNode('button', { 'aria-label': ui.t('sheets.nextYear') });
+  sheetNext.dataset.msg = 'sheets.nextYear:aria-label';
+  const sheetSum = fakeAttrNode('p');
+  const sheetChart = fakeAttrNode('div');
+  const drinkVeil = fakeAttrNode('div');
+  drinkVeil.hidden = true;
+  const shelfStats = fakeAttrNode('button');
+  shelfStats.hidden = true;
+  const shelfKeys = fakeAttrNode('button');
+  shelfKeys.hidden = true;
+  const elements = { drinkSheet, drinkVeil, shelfStats, shelfKeys, sheetChart, sheetSum, sheetPrev, sheetNext };
+  const staticNodes = [drinkSheet, sheetRangeNav, sheetPrev, sheetNext, ...rangeButtons.map(b => b._span)];
+  const applyStatic = () => {
+    for (const node of staticNodes) {
+      for (const part of node.dataset.msg.split(' ')) {
+        const [id, attr] = part.split(':');
+        if (attr) node.setAttribute(attr, ui.t(id));
+        else node.textContent = ui.t(id);
+      }
+    }
+  };
+  ui.onChange(applyStatic);
+  const state = {
+    today,
+    viewDate: today,
+    editable: true,
+    items,
+    detached: [],
+  };
+  const ctx = {
+    NotePair: ui,
+    Intl,
+    Math,
+    Date,
+    String,
+    Number,
+    Array,
+    Object,
+    Map,
+    Set,
+    Promise,
+    JSON,
+    RegExp,
+    WATER_COLOR: '#cfe8f4',
+    COFFEE_COLOR: '#e6d3bf',
+    MILK_COLOR: '#f4efe4',
+    TEA_COLOR: '#ecd9bd',
+    DRINK_COLORS: ['#cfe8f4', '#e6d3bf', '#f4efe4', '#ecd9bd'],
+    WATER: { cupMl: 200, goal: 10, softFrom: 12 },
+    COFFEE_MG: 100,
+    TEA_SUGAR_G: 30,
+    SUGAR_CUBE_G: 4,
+    TAPE_COLORS: [],
+    SKETCH_COLOR: '#ffffff',
+    SKETCH_SIZE: { width: 672, height: 716 },
+    floatId,
+    noMotion: true,
+    kit: null,
+    drawer: null,
+    state,
+    isDrink: item => !!item && ['#cfe8f4', '#e6d3bf', '#f4efe4', '#ecd9bd'].includes(item.color),
+    isHistory: () => state.viewDate !== state.today,
+    actionWord: (key, params) => ui.t('action.' + key, params),
+    dayFormat: (day, options) => new Intl.DateTimeFormat(ui.locale, { timeZone: 'UTC', ...options }).format(day),
+    dayLabel: day => new Intl.DateTimeFormat(ui.locale, { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(day),
+    matchMedia: () => ({ matches: true }),
+    requestAnimationFrame: fn => { rafCalls.push(fn); return rafCalls.length; },
+    setTimeout: () => 0,
+    performance: { now: () => 0 },
+    document: {
+      getElementById: id => elements[id] || null,
+      addEventListener() {},
+      createElement: tag => fakeAttrNode(tag),
+      body: { insertAdjacentHTML() {} },
+    },
+    api: {
+      patch: payload => patches.push(payload),
+      fold: payload => foldCalls.push(payload),
+      drinks: async year => {
+        drinkFetches.push(year);
+        return drinksByYear[year] || { days: [], years: Object.keys(drinksByYear).sort() };
+      },
+      keys: async year => {
+        keyFetches.push(year);
+        return keysByYear[year] || { days: [], years: Object.keys(keysByYear).sort() };
+      },
+      keysStatus: async () => ({ total: keysLocal }),
+      hiddenDrinks: async next => {
+        hiddenCalls.push(next);
+        if (Array.isArray(next)) { hiddenList = [...next]; return hiddenList; }
+        return [...hiddenList];
+      },
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(read('town-drinks.js'), ctx);
+  vm.runInContext(read('town-sheets.js'), ctx);
+  const helpers = vm.runInContext('({ drinkOf, drinkName, drinkWord, renderDrink, drinkStat, openDrinkSheet, fillDrinkSheet, shiftSheetMonth, toggleDrink })', ctx);
+  Object.assign(ctx, helpers);
+  return {
+    ui, ctx, state, elements, rangeButtons, patches, hiddenCalls, drinkFetches, keyFetches, rafCalls, foldCalls,
+    makeDrinkNode(item) {
+      const node = fakeAttrNode('section');
+      const grip = fakeAttrNode('div');
+      const face = fakeAttrNode('div');
+      const drink = ctx.drinkOf(item);
+      const name = ctx.drinkName(drink);
+      grip.setAttribute('aria-label', ctx.drinkWord('move', { name }));
+      if (!floatId) grip.title = ctx.actionWord('move');
+      face.setAttribute('role', 'group');
+      face.setAttribute('aria-label', name);
+      node._grip = grip;
+      node._face = face;
+      return node;
+    },
+  };
+}
+
+test('饮品条双语：四种饮品 0/1/2/多杯单复数、换算与咖啡豆/方糖数量保持不变', () => {
+  const env = loadDrinksAndSheetsContext({ locale: 'zh-CN' });
+  const cases = [
+    ['water', '#cfe8f4', 0, [], null, null],
+    ['water', '#cfe8f4', 1, ['08:00'], ['1 瓶', '0.2L'], ['1 bottle', '0.2L']],
+    ['water', '#cfe8f4', 2, ['08:00', '09:00'], ['2 瓶', '0.4L'], ['2 bottles', '0.4L']],
+    ['water', '#cfe8f4', 5, ['08:00', '09:00', '10:00', '11:00', '12:00'], ['5 瓶', '1L'], ['5 bottles', '1L']],
+    ['water', '#cfe8f4', 20, Array.from({ length: 20 }, (_, i) => `08:${String(i).padStart(2, '0')}`), ['20 瓶', '4L'], ['20 bottles', '4L']],
+    ['coffee', '#e6d3bf', 1, ['09:00'], ['1 杯', '约 100mg 咖啡因'], ['1 cup', '≈ 100 mg caffeine']],
+    ['coffee', '#e6d3bf', 2, ['09:00', '14:00'], ['2 杯', '约 200mg 咖啡因'], ['2 cups', '≈ 200 mg caffeine']],
+    ['coffee', '#e6d3bf', 10, Array.from({ length: 10 }, () => '09:00'), ['10 杯', '约 1g 咖啡因'], ['10 cups', '≈ 1 g caffeine']],
+    ['coffee', '#e6d3bf', 12, Array.from({ length: 12 }, () => '09:00'), ['12 杯', '约 1.2g 咖啡因'], ['12 cups', '≈ 1.2 g caffeine']],
+    ['milk', '#f4efe4', 1, ['08:30'], ['1 杯', ''], ['1 cup', '']],
+    ['milk', '#f4efe4', 2, ['08:30', '21:00'], ['2 杯', ''], ['2 cups', '']],
+    ['tea', '#ecd9bd', 1, ['15:00'], ['1 杯', '约 30g 糖'], ['1 cup', '≈ 30 g sugar']],
+    ['tea', '#ecd9bd', 34, Array.from({ length: 34 }, () => '15:00'), ['34 杯', '约 1kg 糖'], ['34 cups', '≈ 1 kg sugar']],
+    ['tea', '#ecd9bd', 40, Array.from({ length: 40 }, () => '15:00'), ['40 杯', '约 1.2kg 糖'], ['40 cups', '≈ 1.2 kg sugar']],
+  ];
+  for (const [key, color, n, times, zhStat, enStat] of cases) {
+    const item = { id: `${key}-${n}`, color, day: env.state.today, body: times.join('\n') };
+    const node = env.makeDrinkNode(item);
+    env.ui.set('zh-CN');
+    env.ctx.renderDrink(item, node);
+    if (n === 0) {
+      assert.equal(node._face._sum, null, `${key} 0 杯不显示总结/引导`);
+      assert.equal((node._face.innerHTML.match(/drink-pile/g) || []).length, 0);
+      continue;
+    }
+    const drink = env.ctx.drinkOf(item);
+    assert.deepEqual([...env.ctx.drinkStat(drink, n)], zhStat, `${key} ${n} 中文统计`);
+    const zhPileCount = (node._face.innerHTML.match(/<i(?: class="[^"]*")?><\/i>/g) || []).length;
+    env.ui.set('en');
+    env.ctx.renderDrink(item, node);
+    assert.deepEqual([...env.ctx.drinkStat(drink, n)], enStat, `${key} ${n} 英文统计`);
+    const enPileCount = (node._face.innerHTML.match(/<i(?: class="[^"]*")?><\/i>/g) || []).length;
+    assert.equal(enPileCount, zhPileCount, `${key} ${n} 豆子/方糖数量不变`);
+    if (key === 'coffee') assert.equal(node._face._sum.textContent, `≈ ${n * 100} mg`);
+    if (key === 'tea') assert.equal(node._face._sum.textContent, `≈ ${n * 30} g sugar`);
+    if (key === 'milk') assert.equal(node._face._sum.textContent, `${n} ${n === 1 ? 'cup' : 'cups'}`);
+    if (key === 'water') assert.equal(node._face._sum.textContent, `${(n * 0.2).toFixed(1).replace(/\.0$/, '')}L`);
+  }
+});
+
+test('饮品条往返切换：不重写 DOM/不重放动画/不触发写入，历史与占位仍不可喝', () => {
+  const item = { id: 'coffee-1', color: '#e6d3bf', day: '2026-01-05', body: '09:15\n14:20' };
+  const env = loadDrinksAndSheetsContext({ locale: 'zh-CN', items: [item] });
+  const node = env.makeDrinkNode(item);
+  env.ctx.renderDrink(item, node);
+  const sipRef = node._face._sip;
+  const bottleRef = node._face._bottles[0];
+  const initialHtml = node._face.innerHTML;
+  assert.equal(node._face._sum.textContent, '约 200mg');
+  assert.equal(bottleRef.getAttribute('aria-label'), '第 1 杯，09:15');
+  assert.equal(node._grip.getAttribute('aria-label'), '移动咖啡一排');
+
+  env.ui.set('en');
+  env.ctx.renderDrink(item, node);
+  assert.equal(node._face._sip, sipRef, '保留喝按钮节点与键盘焦点');
+  assert.equal(node._face._bottles[0], bottleRef, '保留已喝杯子按钮节点与键盘焦点');
+  assert.equal(node._face.innerHTML, initialHtml, '不重写 innerHTML、不重放新杯或豆子动画');
+  assert.equal(node._face._sum.textContent, '≈ 200 mg');
+  assert.equal(node._face._sip.getAttribute('aria-label'), 'Log a cup of coffee');
+  assert.equal(node._face._sip.title, 'Log a cup of coffee');
+  assert.equal(node._face._bottles[0].dataset.time, '09:15');
+  assert.equal(node._face._bottles[0].getAttribute('aria-label'), 'Cup 1, 09:15');
+  assert.equal(node._face._bottles[1].getAttribute('aria-label'), 'Cup 2, 14:20');
+  assert.equal(node._grip.getAttribute('aria-label'), 'Move Coffee row');
+  assert.equal(node._face.getAttribute('aria-label'), 'Coffee');
+
+  env.ui.set('zh-CN');
+  env.ctx.renderDrink(item, node);
+  assert.equal(node._face._sum.textContent, '约 200mg');
+  assert.equal(node._face._bottles[0].getAttribute('aria-label'), '第 1 杯，09:15');
+  assert.equal(node._face._sip.getAttribute('aria-label'), '喝一杯咖啡');
+  assert.equal(node._grip.getAttribute('aria-label'), '移动咖啡一排');
+  assert.equal(item.body, '09:15\n14:20');
+  assert.equal(env.patches.length, 0);
+
+  // 桌面浮条切换语言后重新测宽
+  const floatEnv = loadDrinksAndSheetsContext({ locale: 'zh-CN', floatId: item.id, items: [item] });
+  const floatNode = floatEnv.makeDrinkNode(item);
+  floatEnv.ctx.renderDrink(item, floatNode);
+  const rafBefore = floatEnv.rafCalls.length;
+  floatEnv.ui.set('en');
+  floatEnv.ctx.renderDrink(item, floatNode);
+  assert.equal(floatEnv.rafCalls.length, rafBefore + 1);
+  assert.equal(floatNode._grip.title, '', '桌面浮条不挂小镇拖出提示');
+
+  // 历史日期和桌面占位状态仍不可喝，切换语言仍更新文案
+  const histEnv = loadDrinksAndSheetsContext({ locale: 'zh-CN', items: [item] });
+  histEnv.state.viewDate = '2026-01-04';
+  const histNode = histEnv.makeDrinkNode(item);
+  histEnv.ctx.renderDrink(item, histNode);
+  assert.equal(histNode.classList.contains('is-closed'), true);
+  assert.equal(histNode._face._sip, null);
+  histEnv.ui.set('en');
+  histEnv.ctx.renderDrink(item, histNode);
+  assert.equal(histNode._face._sum.textContent, '≈ 200 mg');
+  assert.equal(histNode._face._bottles[0].getAttribute('aria-label'), 'Cup 1, 09:15');
+
+  const detachedEnv = loadDrinksAndSheetsContext({ locale: 'zh-CN', items: [item] });
+  detachedEnv.state.detached = [item.id];
+  const detachedNode = detachedEnv.makeDrinkNode(item);
+  detachedEnv.ctx.renderDrink(item, detachedNode);
+  assert.equal(detachedNode.classList.contains('is-closed'), true);
+  assert.equal(detachedNode._face._sip, null);
+});
+
+test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐藏恢复与切换保持状态', async () => {
+  const drinksByYear = {
+    '2026': {
+      years: ['2025', '2026'],
+      days: [{ date: '2026-01-02', water: 20, coffee: 10, milk: 10, tea: 10 }],
+    },
+    '2025': {
+      years: ['2025', '2026'],
+      days: [{ date: '2025-12-20', water: 2, coffee: 1, milk: 0, tea: 0 }],
+    },
+  };
+  const keysByYear = {
+    '2026': {
+      years: ['2025', '2026'],
+      days: [{ date: '2026-01-02', keys: 120000, clicks: 5000 }],
+    },
+    '2025': {
+      years: ['2025', '2026'],
+      days: [{ date: '2025-12-20', keys: 800, clicks: 200 }],
+    },
+  };
+  const env = loadDrinksAndSheetsContext({
+    locale: 'zh-CN',
+    today: '2026-01-05',
+    items: [{ id: 'w1', color: '#cfe8f4', day: '2026-01-05', body: '09:00' }],
+    drinksByYear,
+    keysByYear,
+    keysLocal: 1500,
+    hiddenList: ['milk'],
+  });
+  const { drinkSheet, sheetPrev, sheetNext, sheetSum, sheetChart } = env.elements;
+
+  // 打开饮品统计纸（日）
+  await env.ctx.openDrinkSheet({ clientX: 0, clientY: 0 }, 'drinks');
+  assert.equal(drinkSheet.getAttribute('aria-label'), '饮品统计');
+  assert.equal(sheetSum.textContent, '1月5日');
+  assert.match(sheetChart.innerHTML, /1 瓶/);
+  assert.equal(env.rangeButtons[0]._svg.tagName, 'SVG');
+
+  // 切本月 -> 跨年翻到 2025-12 -> 切语言为英文，确认留在 2025-12、不重拉缓存
+  drinkSheet.dispatch('click', { target: env.rangeButtons[1] });
+  assert.match(sheetChart.innerHTML, /jugWater/, '本月满 20 瓶使用大桶装水');
+  assert.match(sheetChart.innerHTML, /jugCoffee/, '本月满 10 杯使用大咖啡壶');
+  assert.match(sheetChart.innerHTML, /jugMilk/, '本月满 10 杯使用大鲜奶桶');
+  assert.match(sheetChart.innerHTML, /jugTea/, '本月满 10 杯使用分享桶奶茶');
+  await env.ctx.shiftSheetMonth(-1);
+  assert.equal(sheetSum.textContent, '2025年12月');
+  assert.equal(sheetPrev.disabled, true);
+  assert.equal(sheetNext.disabled, false);
+  const fetchesBefore = env.drinkFetches.length;
+
+  env.ui.set('en');
+  assert.equal(drinkSheet.getAttribute('aria-label'), 'Drink stats');
+  assert.deepEqual(env.rangeButtons.map(b => b._span.textContent), ['Today', 'Month', 'Year']);
+  assert.equal(env.rangeButtons[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(sheetSum.textContent, 'Dec 2025');
+  assert.equal(sheetPrev.getAttribute('aria-label'), 'Previous month');
+  assert.equal(sheetNext.getAttribute('aria-label'), 'Next month');
+  assert.equal(sheetPrev.disabled, true);
+  assert.equal(sheetNext.disabled, false);
+  assert.match(sheetChart.innerHTML, /2 bottles/);
+  assert.match(sheetChart.innerHTML, /1 cup/);
+  assert.match(sheetChart.innerHTML, /≈ 100 mg caffeine/);
+  assert.doesNotMatch(sheetChart.innerHTML, /[\u4e00-\u9fff]/);
+  assert.equal(env.drinkFetches.length, fetchesBefore, '切换语言不清缓存、不重拉数据');
+
+  // 饮品年度：验证隐藏态（milk 已隐藏）、恢复与零残留异语
+  drinkSheet.dispatch('click', { target: env.rangeButtons[2] });
+  assert.equal(sheetSum.textContent, '2026');
+  assert.match(sheetChart.innerHTML, /aria-label="Show Milk"/);
+  assert.match(sheetChart.innerHTML, /aria-label="Hide Water"/);
+  assert.match(sheetChart.innerHTML, /<small>Total<\/small>/);
+  assert.match(sheetChart.innerHTML, /aria-label="January, Water, 21 bottles"/);
+  assert.equal(sheetPrev.getAttribute('aria-label'), 'Previous year');
+  assert.equal(sheetNext.getAttribute('aria-label'), 'Next year');
+  assert.doesNotMatch(sheetChart.innerHTML, /[\u4e00-\u9fff]/);
+
+  // 恢复 milk -> 切回简中
+  env.ctx.toggleDrink('milk');
+  assert.match(sheetChart.innerHTML, /aria-label="Hide Milk"/);
+  env.ui.set('zh-CN');
+  assert.match(sheetChart.innerHTML, /aria-label="先把牛奶藏起来"/);
+  assert.match(sheetChart.innerHTML, /<small>全年<\/small>/);
+  assert.match(sheetChart.innerHTML, /aria-label="1月 喝水 21 瓶"/);
+
+  // 键鼠统计纸：日/月（含钻石手指）/年与切换保持 kind
+  drinkSheet.hidden = true;
+  await env.ctx.openDrinkSheet({ clientX: 0, clientY: 0 }, 'keys');
+  env.ui.set('en');
+  assert.equal(drinkSheet.getAttribute('aria-label'), 'Keyboard and mouse stats', '动态 kind 覆盖静态 data-msg');
+  assert.equal(sheetSum.textContent, 'Jan 5');
+  assert.match(sheetChart.innerHTML, /1 500/);
+  drinkSheet.dispatch('click', { target: env.rangeButtons[1] });
+  assert.match(sheetChart.innerHTML, /keyFingerDiamond/, '本月满 10 万使用大钻石手指');
+  assert.match(sheetChart.innerHTML, /126 500/);
+  drinkSheet.dispatch('click', { target: env.rangeButtons[2] });
+  assert.match(sheetChart.innerHTML, /aria-label="Keyboard and mouse"/);
+  assert.match(sheetChart.innerHTML, /<small>Total<\/small>/);
+  assert.match(sheetChart.innerHTML, /aria-label="January, 126 500"/);
+  assert.doesNotMatch(sheetChart.innerHTML, /[\u4e00-\u9fff]/);
+
+  // 空态：日/月/年
+  const emptyEnv = loadDrinksAndSheetsContext({ locale: 'en', today: '2026-01-05', items: [], drinksByYear: { '2026': { days: [], years: [] } } });
+  await emptyEnv.ctx.openDrinkSheet({ clientX: 0, clientY: 0 }, 'drinks');
+  assert.match(emptyEnv.elements.sheetChart.innerHTML, /No records today/);
+  emptyEnv.elements.drinkSheet.dispatch('click', { target: emptyEnv.rangeButtons[1] });
+  assert.match(emptyEnv.elements.sheetChart.innerHTML, /No records this month/);
+  emptyEnv.elements.drinkSheet.dispatch('click', { target: emptyEnv.rangeButtons[2] });
+  assert.match(emptyEnv.elements.sheetChart.innerHTML, /No records in 2026/);
+  emptyEnv.ui.set('zh-CN');
+  assert.match(emptyEnv.elements.sheetChart.innerHTML, /2026年还没有记录/);
+});
+
+test('统计纸切语言时保留当前按钮、浮出的数字与图形，正常翻页仍可重绘', () => {
+  const { ctx } = loadDrinksAndSheetsContext();
+  const bubble = { textContent: '2 瓶' };
+  function bar(count, label) {
+    const item = fakeAttrNode('button', { class: 'year-bar', 'aria-label': label });
+    item.setAttribute('data-count', count);
+    item.hasAttribute = name => Object.hasOwn(item.attrs, name);
+    item.matches = () => false;
+    item.querySelector = () => bubble;
+    return item;
+  }
+  const focused = bar('2 瓶', '1月 喝水 2 瓶');
+  const next = bar('2 bottles', 'January, Water, 2 bottles');
+  const chart = { querySelectorAll: () => [focused] };
+  ctx.document.createElement = () => ({ querySelectorAll: () => [next] });
+  assert.equal(ctx.translateSheetChart(chart, '<button></button>'), true);
+  assert.equal(focused.getAttribute('aria-label'), 'January, Water, 2 bottles');
+  assert.equal(focused.dataset.count, '2 bottles');
+  assert.equal(bubble.textContent, '2 bottles');
+  ctx.document.createElement = () => ({ querySelectorAll: () => [] });
+  assert.equal(ctx.translateSheetChart(chart, ''), false);
+});
+
+test('矮窗口的杯子命中框随统计纸缩放，换回正常高度后恢复', () => {
+  const { ctx } = loadDrinksAndSheetsContext();
+  const cup = { style: { left: '20px', bottom: '40px', width: '25px', height: '50px' } };
+  const pile = { left: 10, bottom: 300 };
+  const coords = scale => {
+    const { left, top, right, bottom } = ctx.strumRect(cup, pile, scale);
+    return [left, top, right, bottom];
+  };
+  assert.deepEqual(coords(.8), [26, 228, 46, 268]);
+  assert.deepEqual(coords(1), [30, 210, 55, 260]);
+});

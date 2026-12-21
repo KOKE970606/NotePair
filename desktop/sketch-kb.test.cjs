@@ -29,7 +29,7 @@ function mount(floating = false) {
     composition() {}, patch: data => patches.push(data.body), stars: data => stars.push(data.body),
     openOriginal: async ({ date }) => ({ ...view, viewDate: date }), reveal: id => revealed.push(id),
   };
-  const source = ['town.js', 'town-sketch.js'].map(file => readFileSync(require.resolve('./' + file), 'utf8')).join('\n');
+  const source = ['board-words.js', 'town.js', 'town-sketch.js'].map(file => readFileSync(require.resolve('./' + file), 'utf8')).join('\n');
   const ui = runInNewContext(source + `
     state = view;
     nodes.set(item.id, node);
@@ -39,6 +39,7 @@ function mount(floating = false) {
        stickers: () => syncNoteStickers(node, item), paintSent, sentStyle, openOriginal });
   `, {
     document: { ...element(), createElement: element, getElementById: element, head: element(), body: element() },
+    NotePair: require('../assets/looseleaf/language.js').create('zh-CN'),
     window: { ...element(), doubearTown: api }, ResizeObserver: class { observe() {} disconnect() {} },
     location: { search: floating ? '?note=' + item.id : '', href: 'file:///town.html' }, URLSearchParams, URL,
     crypto: globalThis.crypto, matchMedia: () => ({ matches: true }), requestAnimationFrame() {},

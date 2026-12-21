@@ -5,7 +5,7 @@ const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage,
 const fs = require('node:fs');
 const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
-const { normalizeSize, nextSize, sizePx, anchoredPosition, footPx, petHeight } = require('./pet-size.cjs');
+const { petPx, footPx, petHeight } = require('./pet-size.cjs');
 const { workspaceOptions, registerWorkspaceControls, workspaceErrorPage } = require('./workspace-window.cjs');
 const { createTown, COLORS: NOTE_COLORS } = require('./town.cjs');
 const { createFxLayer, readFeel } = require('./fx-layer.cjs');
@@ -45,8 +45,7 @@ if (!app.isPackaged && (soloCheck || process.env.DOUBEAR_CHECK)) {
     });
   });
 }
-let petScale = 75;
-let petPx = sizePx(petScale);
+
 
 function readConfig() {
   const envUrl = typeof process.env.DOUBEAR_SERVER_URL === 'string' && /^https?:\/\//.test(process.env.DOUBEAR_SERVER_URL)
@@ -158,6 +157,24 @@ let notesDesktop = null;
 let pen = null;
 let townLogin = false;
 let townAccountPending = false;
+let languages;
+ipcMain.on('language:get', event => { event.returnValue = languages.locale; });
+function setupLanguages() {
+  languages = require('./language-menu.cjs').languageMenu({
+    dialog, system: app.getSystemLocale(), initial: readJson(petStateFile(), {})?.language,
+    save(language) {
+      const state = readJson(petStateFile(), {});
+      writeTextSync(petStateFile(), JSON.stringify({ ...state, language }, null, 2) + '\n');
+    },
+    notify(locale) {
+      notesDesktop.syncInterfaceLanguage();
+      if (tray) refreshTray();
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send('language:changed', locale);
+      }
+    },
+  });
+}
 const petStateFile = () => path.join(app.getPath('userData'), 'pet.json');
 
 const gotLock = app.requestSingleInstanceLock();
@@ -253,7 +270,7 @@ function savePetPosition() {
   const next = prev && typeof prev === 'object' ? { ...prev } : {};
   next.x = bounds.x;
   next.y = bounds.y;
-  next.size = petScale;
+  delete next.size; // 忽略旧版档位，保存位置时只清掉这个旧字段。
   petDesiredPos = { x: Math.round(bounds.x), y: Math.round(bounds.y) };
   writeJson(petStateFile(), next);
 }
@@ -278,10 +295,7 @@ function saveTownBounds(bounds) {
 }
 
 function createPet() {
-  const saved = readJson(petStateFile(), {});
-  petScale = normalizeSize(saved.size);
-  petPx = sizePx(petScale);
-  const pos = petStartPosition(saved);
+  const pos = petStartPosition();
   petWin = new BrowserWindow({
     x: pos.x,
     y: pos.y,
@@ -298,7 +312,7 @@ function createPet() {
     skipTaskbar: true,
     hasShadow: false,
     show: false,
-    title: '手账熊',
+    title: languages.text('app'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -428,23 +442,29 @@ function createTray() {
   // 托盘用 APP 图标（米色方纸 + 熊 + 粉口袋）：直接给 .ico 路径，Windows 按屏幕缩放挑 16、24、32 哪一档。
   const icon = path.join(__dirname, 'assets', 'icon.ico');
   tray = new Tray(fs.existsSync(icon) ? icon : nativeImage.createEmpty());
-  tray.setToolTip('手账熊');
+  refreshTray();
+  tray.on('double-click', () => showWork());
+}
+
+function refreshTray() {
+  tray.setToolTip(languages.text('app'));
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: '打开手账熊', click: () => showWork(true) },
-      { label: '收起手账', click: () => showWork(false) },
-      ...(solo ? [{ label: '我的 AI 和备份', click: showPersonalSettings }] : []),
-      ...(client ? [{ label: '更换主机', click: () => void changeHost() }] : []),
+      { label: languages.text('open'), click: () => showWork(true) },
+      { label: languages.text('hide'), click: () => showWork(false) },
+      ...(solo ? [{ label: languages.text('settings'), click: showPersonalSettings }] : []),
+      ...(client ? [{ label: languages.text('host'), click: () => void changeHost() }] : []),
       { type: 'separator' },
-      { label: '新建桌面收纳盒', click: () => {
+      ...languages.entries(),
+      { type: 'separator' },
+      { label: languages.text('box'), click: () => {
         void desktopTray?.spawnAtDefault().catch((error) => console.error('桌面收纳盒没接上', error.message));
       } },
-      { label: '恢复桌面图标', click: () => { if (desktopTray) void desktopTray.restoreNativeDesktop(); } },
+      { label: languages.text('restore'), click: () => { if (desktopTray) void desktopTray.restoreNativeDesktop(); } },
       { type: 'separator' },
-      { label: '退出手账熊', click: () => quitApp() },
+      { label: languages.text('quit'), click: () => quitApp() },
     ]),
   );
-  tray.on('double-click', () => showWork());
 }
 
 function fromPet(event) {
@@ -496,33 +516,13 @@ ipcMain.handle('pet:update-install', event => (fromPet(event) ? updater?.install
 ipcMain.handle('town:update-install', event => (fromBoard(event) ? updater?.install() ?? false : false));
 ipcMain.on('pet:quit', event => { if (fromPet(event)) quitApp(); });
 
-function cyclePetSize() {
-  if (!petWin || petWin.isDestroyed()) return;
-  setPetExpanded(false);
-  petWin.webContents.send('pet:clear-selection');
-  const oldPx = petPx;
-  const next = nextSize(petScale);
-  const nextPx = sizePx(next);
-  const bounds = petWin.getBounds();
-  const area = screen.getDisplayMatching(bounds).workArea;
-  // 右下角锚定：横向按熊宽，竖向按熊加脚下计数牌的高。
-  const pos = {
-    x: anchoredPosition({ x: bounds.x, y: bounds.y }, oldPx, nextPx, area).x,
-    y: anchoredPosition({ x: bounds.x, y: bounds.y }, petHeight(oldPx), petHeight(nextPx), area).y,
-  };
-  petScale = next;
-  petPx = nextPx;
-  petWin.setBounds({ x: pos.x, y: pos.y, width: nextPx, height: petHeight(nextPx) });
-  savePetPosition();
-}
-
-// 右键菜单：大小、关闭。用桌面程序自己的菜单，不用网页里的右键。
+// 右键菜单：打开面板、界面语言和退出。用桌面程序自己的菜单，不用网页里的右键。
 ipcMain.on('pet:menu', event => {
   if (!fromPet(event)) return;
   const menu = Menu.buildFromTemplate([
-    { label: '打开手账熊', click: () => showWork(true) },
+    { label: languages.text('open'), click: () => showWork(true) },
     { type: 'separator' },
-    { label: `大小：${petScale}% → ${nextSize(petScale)}%`, click: () => cyclePetSize() },
+    ...languages.entries(),
     // 检核版才有：预览表情和出场。
     ...(!app.isPackaged && process.env.DOUBEAR_CHECK
       ? [
@@ -531,7 +531,7 @@ ipcMain.on('pet:menu', event => {
         { label: '（检核）再来一遍出场', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'arrive'); } },
       ]
       : []),
-    { label: '关闭', click: () => quitApp() },
+    { label: languages.text('quit'), click: () => quitApp() },
   ]);
   menu.popup({ window: petWin });
 });
@@ -685,6 +685,7 @@ app.on('before-quit', (event) => {
 
 app.whenReady().then(async () => {
   if (!gotLock) return;
+  setupLanguages();
   try {
     if (solo) {
       personal = await startSolo({
@@ -718,6 +719,7 @@ app.whenReady().then(async () => {
     root: app.getPath('userData'),
     serverUrl: config.serverUrl,
     storeKey: solo ? 'doubear-solo' : config.serverUrl,
+    interfaceLanguage: () => languages.locale,
     // 复用用户在工作区登录的 HttpOnly 会话：每次请求从 Electron cookie 罐读，
     // 页面拿不到凭据，凭据也不写进本机恢复稿或日志。
     fetchImpl: sessionFetch,

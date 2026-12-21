@@ -89,7 +89,7 @@ body.town[data-looseleaf="board"] .bar #exit.personal-ai .bar-text {
 .grip::after { content: ''; width: 24px; height: 3px; border-radius: 3px; background: #5b503326; position: absolute; top: 9px; left: calc(50% - 12px); opacity: 0; }
 .note:hover .grip::after, .note.is-selected .grip::after { opacity: 1; }
 .editor { position: absolute; inset: 24px 0 9px; padding: 0 22px 14px; overflow: auto; outline: none; font: 17px/1.8 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #453e35; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: none; cursor: text; }
-.editor:empty::before { content: '想到什么，写在这里…'; color: #574e3860; pointer-events: none; }
+.editor:empty::before { content: var(--writing-hint, '想到什么，写在这里…'); color: #574e3860; pointer-events: none; }
 .editor img { display: block; max-width: 100%; max-height: 480px; width: auto; height: auto; border-radius: 2px; margin: 8px 0; }
 /* 选中时右上角只有一个手画的「⋯」（桌面贴另有折起和小熊头）；点开才有换色、找相关、撕掉。 */
 .tools { position: absolute; right: 4px; top: 1px; height: 24px; display: none; align-items: center; gap: 1px; padding: 0; z-index: 30; }
@@ -197,6 +197,9 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 /* 「⋯」点开的小纸条 */
 .more-menu { position: absolute; top: 26px; right: -2px; display: none; flex-direction: column; align-items: stretch; gap: 2px; min-width: 128px; padding: 8px 8px 6px; background: var(--ll-slip, #fffdf6); border-radius: var(--ll-pen-corners, 5px); box-shadow: 0 6px 18px #4a3d2a2e, 0 1px 2px #4a3d2a24; transform: rotate(-.6deg); z-index: 40; }
 .note.menu-open .more-menu { display: flex; }
+:lang(en) .more-menu { width: max-content; max-width: min(188px, 84vw); }
+:lang(en) .more-menu .menu-item { white-space: normal; height: auto; min-height: 28px; line-height: 1.15; }
+:lang(en) .more-menu .menu-item span { overflow-wrap: anywhere; }
 /* 整理卡上「还挂着的」那张小便签：右上角常驻一个「⋯」，和便利贴同一个样子。 */
 :is(.review-open, .review-todos) { position: relative; }
 :is(.review-open, .review-todos) > .tools { display: flex; top: 4px; right: 4px; }
@@ -259,11 +262,11 @@ aside[hidden] { display: none; }
 /* 正式贴：沿用旧纸页的行结构与行级标记 */
 .note .draft { position: absolute; inset: 24px 0 9px; padding: 0 22px 14px; overflow: auto; outline: none; font: 16.5px/1.75 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #453e35; overflow-wrap: anywhere; scrollbar-width: none; cursor: text; }
 .note .draft::-webkit-scrollbar { display: none; }
-.note .draft:empty::before { content: '想到什么，写在这里…'; color: #574e3860; pointer-events: none; }
+.note .draft:empty::before { content: var(--writing-hint, '想到什么，写在这里…'); color: #574e3860; pointer-events: none; }
 .note .draft p { margin: 0; min-height: 1.8em; }
 /* 整张贴一个字都没有：第一行淡淡一句水印，光标就在它前面，打第一个字就没了（用户 11-30）。水印浮着，不占字的位置。 */
 .note .draft.is-blank[contenteditable='true'] > p[data-line='0'] { position: relative; }
-.note .draft.is-blank[contenteditable='true'] > p[data-line='0']::before { content: '想到什么，写在这里…'; position: absolute; left: 0; top: 0; color: #574e3860; pointer-events: none; white-space: nowrap; }
+.note .draft.is-blank[contenteditable='true'] > p[data-line='0']::before { content: var(--writing-hint, '想到什么，写在这里…'); position: absolute; left: 0; top: 0; color: #574e3860; pointer-events: none; white-space: nowrap; }
 .note .draft p[data-head='1'] { font-size: 21px; font-weight: 400; }
 .note .draft .marker { user-select: none; }
 .note .draft .marker--check { display: inline-block; width: 1.1em; cursor: pointer; color: #7d6a4c; }
@@ -414,3 +417,10 @@ button.bottle { cursor: pointer; }
 [data-looseleaf="board"] .note.is-tape[data-paper="#f3e6cf"] { --tape-motif: url("../assets/looseleaf/doodle/tape-bear.png"); }
 [data-looseleaf="board"] .note.is-tape[data-paper="#f7d5dc"] { --tape-motif: url("../assets/looseleaf/doodle/tape-paw.png"); }
 [data-looseleaf="board"] .note.is-tape[data-paper="#d3e4f1"] { --tape-motif: url("../assets/looseleaf/doodle/tape-seven.png"); }
+
+/* 英文年度总数与月份行共用列宽，四位瓶数和单位不挤出右列。 */
+html:lang(en) #drinkSheet .sheet-year:not(.sheet-year--keys) .year-row { grid-template-columns: 26px 1fr 120px; }
+/* 统计纸连页签约 538px 高。矮窗口按可用高度等比收进窗口，保留纸面布局和翻页变换。 */
+@media (max-height: 561px) {
+  body #drinkSheet { max-height: none; zoom: .8; zoom: clamp(.8, calc((100vh - 20px) / 540px), 1); }
+}

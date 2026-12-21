@@ -48,8 +48,10 @@ function fitOnBoard(item) {
 }
 const status = document.getElementById('status');
 let reusingHistory = false;
-const dateStyle = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: 'long', day: 'numeric' });
-const weekdayStyle = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', weekday: 'long' });
+const actionWord = (key, params) => NotePair.t('action.' + key, params);
+const boardWord = (name, params) => NotePair.t('board.' + name, params);
+const dayFormat = (day, options) => new Intl.DateTimeFormat(NotePair.locale, { timeZone: 'UTC', ...options }).format(day);
+const dayLabel = day => dayFormat(day, { month: 'short', day: 'numeric' });
 let state = null;
 let selected = null;
 let pendingFocus = null;
@@ -90,7 +92,7 @@ function catchKb() {
 }
 if (town) {
   document.body.classList.add('town');
-  document.title = '手账熊';
+  document.title = boardWord('board');
   document.getElementById('townScene').hidden = false;
   document.getElementById('openDailyReview').onclick = () => void openDailyReview();
   document.getElementById('backToToday').onclick = () => { if (state) api.view(state.today); };
@@ -122,8 +124,8 @@ function syncBackToToday(next = state) {
   const button = document.getElementById('backToToday');
   if (!button) return;
   button.hidden = !next?.accountName || !isHistory();
-  if (carriedCount > 0) button.innerHTML = `回到今日<span class="carry-badge">+${carriedCount}</span>`;
-  else button.textContent = '回到今日';
+  if (carriedCount > 0) button.innerHTML = `${boardWord('today')}<span class="carry-badge">+${carriedCount}</span>`;
+  else button.textContent = boardWord('today');
 }
 
 function markCarried(el, key) {
@@ -132,7 +134,7 @@ function markCarried(el, key) {
   const stamp = document.createElement('span');
   stamp.className = 'carry-stamp';
   stamp.setAttribute('aria-hidden', 'true');
-  stamp.textContent = '已带去今天';
+  stamp.textContent = actionWord('carried');
   el.append(stamp);
 }
 
@@ -153,7 +155,7 @@ function celebrateCarry(sourceEl, { color = '#fff0ad', key = '', container = nul
   if (rect && rect.width && rect.height) {
     const floatText = document.createElement('span');
     floatText.className = 'carry-float';
-    floatText.textContent = '熊叼去今天啦～';
+    floatText.textContent = actionWord('done');
     floatText.style.left = `${Math.round(Math.min(innerWidth - 150, Math.max(16, rect.right - 128)))}px`;
     floatText.style.top = `${Math.round(Math.max(16, rect.top + 8))}px`;
     host.append(floatText);
@@ -617,7 +619,7 @@ function flagEntries(item, entries) {
   const carrying = !!instance.autoCarry;
   entries.push([
     carrying ? 'unautoCarry' : 'autoCarry',
-    carrying ? '不用带到明天' : '自动带到明天',
+    carrying ? actionWord('stop') : actionWord('carry'),
     () => {
       if (!instance.setAutoCarry(!carrying)) { announce('现在还改不了'); return; }
       const next = state?.items.find(row => row.id === item.id);
@@ -632,7 +634,7 @@ function flagEntries(item, entries) {
     const skipping = !!instance.skipReview;
     entries.push([
       skipping ? 'unskipReview' : 'skipReview',
-      skipping ? '恢复加入整理' : '不加入整理',
+      skipping ? actionWord('restore') : actionWord('skip'),
       () => {
         if (!instance.setSkipReview(!skipping)) { announce('现在还改不了'); return; }
         const next = state?.items.find(row => row.id === item.id);
@@ -651,9 +653,9 @@ function starEntry(item, entries) {
   const instance = isSketch(item) ? sketchEditors.get(item.id) : formalEditors.get(item.id)?.instance;
   if (!instance) return;
   const on = instance.starNote;
-  const remove = isSketch(item) ? (state.kbSent?.includes(on) ? '已入库，摘下星星' : '待整理，摘下星星') : '不用搬了';
+  const remove = isSketch(item) ? (state.kbSent?.includes(on) ? actionWord('sent') : actionWord('pending')) : actionWord('unstar');
   // 界面上不叫「打星」（术语，看不出做什么；用户 11-25），叫「请熊搬进知识库」。
-  entries.push([on ? 'unstar' : 'star', on ? remove : '请熊搬进知识库', () => {
+  entries.push([on ? 'unstar' : 'star', on ? remove : actionWord('star'), () => {
     if (!instance.setStarNote(!on)) announce(isHistory() && !state?.accountEditable ? '登录以后才能请熊搬' : '现在还搬不了');
   }]);
 }
@@ -677,7 +679,7 @@ async function applyDoodleTemplate(item, spec) {
     if (!floatId && (item.width !== result.width || item.height !== result.height)) {
       api.patch({ id: item.id, width: result.width, height: result.height, x: Math.max(0, Math.min(item.x, boardWidth() - result.width)) });
     }
-  } else if (floatId || isHistory()) announce('新涂鸦板已放到今天的小镇');
+  } else if (floatId || isHistory()) announce(boardWord('moved'));
   else {
     const next = await api.get();
     if (next) render(next);
@@ -689,18 +691,18 @@ function menuEntries(item) {
   const entries = [];
   // 喝水一排：小镇里今天的那排只能撕掉；桌面上、过去的日子里什么都没有。
   if (isDrink(item)) {
-    if (!floatId && !isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
+    if (!floatId && !isHistory()) entries.push(['tear', actionWord('tear'), () => tearAway(item.id), 'tear']);
     return entries;
   }
   if (isSketch(item)) {
     if (state?.accountEditable) {
-      if (isHistory()) entries.push(['bear-pencil', '小熊模板册', () => sketchAssist.open(item.id)]);
-      entries.push(['templateSave', '收藏为模板', () => sketchAssist.favorite(item.id)]);
+      if (isHistory()) entries.push(['bear-pencil', actionWord('templates'), () => sketchAssist.open(item.id)]);
+      entries.push(['templateSave', actionWord('favorite'), () => sketchAssist.favorite(item.id)]);
       starEntry(item, entries);
     }
     flagEntries(item, entries);
-    if (!isHistory()) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
-    else if (!floatId && isHistory() && state?.accountEditable) entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
+    if (!isHistory()) entries.push(['tear', actionWord('tear'), () => tearAway(item.id), 'tear']);
+    else if (!floatId && isHistory() && state?.accountEditable) entries.push(['reuse', actionWord('bring'), () => void reuseHistory(item.id)]);
     return entries;
   }
   const tape = isTape(item);
@@ -708,23 +710,23 @@ function menuEntries(item) {
     if (item.kind === 'note' && !tape) {
       foldEntry(item, entries);
       if (state?.accountEditable) starEntry(item, entries);
-      entries.push(['copy', '复制', () => copyNote(item.id)]);
-      entries.push(['reuse', '带到今天', () => void reuseHistory(item.id)]);
+      entries.push(['copy', actionWord('copy'), () => copyNote(item.id)]);
+      entries.push(['reuse', actionWord('bring'), () => void reuseHistory(item.id)]);
     }
-    if (item.kind === 'photo') entries.push(['original', '看原图', () => showOriginal(item.id)]);
+    if (item.kind === 'photo') entries.push(['original', actionWord('original'), () => showOriginal(item.id)]);
     return entries;
   }
   if (item.kind === 'note' && !tape) {
     foldEntry(item, entries);
     starEntry(item, entries);
     flagEntries(item, entries);
-    entries.push(['copy', '复制', () => copyNote(item.id)]);
+    entries.push(['copy', actionWord('copy'), () => copyNote(item.id)]);
   }
   if (item.kind === 'photo') {
-    entries.push(['original', '看原图', () => showOriginal(item.id)]);
-    entries.push(['frame', '相纸样式', () => showPhotoSettings(item.id)]);
+    entries.push(['original', actionWord('original'), () => showOriginal(item.id)]);
+    entries.push(['frame', actionWord('frame'), () => showPhotoSettings(item.id)]);
   }
-  if (!floatId || (item.kind === 'note' && !tape)) entries.push(['tear', '撕掉', () => tearAway(item.id), 'tear']);
+  if (!floatId || (item.kind === 'note' && !tape)) entries.push(['tear', actionWord('tear'), () => tearAway(item.id), 'tear']);
   return entries;
 }
 /** 这张贴里有勾选项带着要点时，「⋯」里多一项：一次收起所有要点，只看清单；都收着时是「全部摊开」。 */
@@ -734,8 +736,8 @@ function foldEntry(item, entries) {
   if (!info?.foldable) return;
   const allTucked = info.folded === info.foldable;
   entries.push(allTucked
-    ? ['untuck', '全部摊开', () => formalEditors.get(item.id)?.instance?.setAllFolds(false)]
-    : ['tuck', '只看清单', () => formalEditors.get(item.id)?.instance?.setAllFolds(true)]);
+    ? ['untuck', actionWord('unfold'), () => formalEditors.get(item.id)?.instance?.setAllFolds(false)]
+    : ['tuck', actionWord('checklist'), () => formalEditors.get(item.id)?.instance?.setAllFolds(true)]);
 }
 /** 一键复制：整张贴的纯文本，收起的要点也在；☐ ☑ • 1. 和缩进照原样，标题和胶带的记号去掉。 */
 function copyNote(id) {
@@ -767,7 +769,8 @@ function toolsFor(item) {
       const tape = isTape(item);
       for (const [index, color] of (tape ? TAPE_COLORS : COLORS).entries()) {
         const dot = document.createElement('button'); dot.type = 'button'; dot.className = 'swatch'; dot.style.setProperty('--swatch', paperTint(color)); dot.dataset.color = color;
-        dot.title = (tape ? ['蜜橘', '薄荷绿', '明黄', '晴蓝', '葡萄紫', '小熊', '爪印', '数字七'] : ['浅黄', '浅粉', '浅绿', '浅紫', '浅蓝'])[index]; dot.setAttribute('aria-label', `改为${dot.title}`);
+        dot.title = actionWord('color' + (tape ? index : index + 8));
+        dot.setAttribute('aria-label', actionWord('color', { color: dot.title }));
         dot.setAttribute('aria-pressed', String((state?.items.find(row => row.id === item.id)?.color ?? item.color) === color));
         dot.onclick = event => { event.stopPropagation(); api.patch({ id: item.id, color }); closeMenus(); };
         row.append(dot);
@@ -784,7 +787,7 @@ function toolsFor(item) {
   fill();
   const node = () => tools.closest('.note');
   if (menu.childElementCount) {
-    const more = iconButton('more', '更多', () => {
+    const more = iconButton('more', actionWord('options'), () => {
       fill();
       const open = !node()?.classList.contains('menu-open');
       closeMenus(node());
@@ -796,8 +799,8 @@ function toolsFor(item) {
   if (floatId) {
     // 桌面贴右上角：折起 / 还原、⋯、小熊头（收回）。折起后只剩还原和小熊头。
     // 喝水一排本来就是一窄条，不折。
-    if (!isDrink(item)) tools.prepend(iconButton('fold', '折起来', () => setFolded(true), 'fold'), iconButton('unfold', '展开', () => setFolded(false), 'unfold'));
-    tools.append(iconButton('bear', '收回小熊，内容继续保留', () => api.recycle(item.id), 'recycle'));
+    if (!isDrink(item)) tools.prepend(iconButton('fold', NotePair.t('slip.fold'), () => setFolded(true), 'fold'), iconButton('unfold', NotePair.t('slip.expand'), () => setFolded(false), 'unfold'));
+    tools.append(iconButton('bear', NotePair.t('slip.recall'), () => api.recycle(item.id), 'recycle'));
   }
   tools.append(menu);
   tools.addEventListener('pointerdown', event => event.stopPropagation());
@@ -868,11 +871,17 @@ function ensureLineMenu() {
   menu.className = 'line-menu';
   menu.hidden = true;
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', '格式');
+  menu.setAttribute('aria-label', NotePair.t('slip.format'));
   // 一条文具样本：每项前面画出套上之后真正的样子，字只是旁边的小注。
-  menu.innerHTML = ['check:勾选', 'pri:急急急', 'ol:序号', 'ul:要点', 'head:设为标题', 'hl:画重点', 'unhl:取消重点', 'tape:贴一条胶带', 'tapecolor:换个胶带色', 'table:插入表格', 'flow:插入流程图', 'star:请熊搬进知识库']
-    .map((pair) => { const [act, text] = pair.split(':'); return `<button type="button" data-act="${act}" role="menuitem"><i class="slip-sample" aria-hidden="true"></i><span class="slip-label">${text}</span></button>`; })
-    .join('');
+  for (const act of ['check', 'pri', 'ol', 'ul', 'head', 'hl', 'unhl', 'tape', 'tapecolor', 'table', 'flow', 'star']) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.act = act;
+    button.setAttribute('role', 'menuitem');
+    button.innerHTML = '<i class="slip-sample" aria-hidden="true"></i><span class="slip-label"></span>';
+    button.lastElementChild.textContent = NotePair.t('slip.' + act);
+    menu.append(button);
+  }
   document.body.append(menu);
   return menu;
 }
@@ -981,18 +990,19 @@ async function addIndependentPhoto(files, point) {
 
 function createNode(item) {
   const node = document.createElement('section'); node.className = `note${item.kind === 'photo' ? ' photo' : ''}`; node.dataset.id = item.id;
-  const grip = document.createElement('div'); grip.className = 'grip'; grip.setAttribute('aria-label', '移动便利贴');
+  const grip = document.createElement('div'); grip.className = 'grip'; grip.setAttribute('aria-label', NotePair.t('slip.move'));
   // 「移出窗口可放到桌面」只对小镇里的贴说得通；桌面贴（尤其折起后整条都是拖动处）不挂这句，免得鼠标一停就冒出来。
-  if (!floatId) grip.title = '从这里拖动，移出窗口可放到桌面';
+  if (!floatId) grip.title = actionWord('move');
   if (isDrink(item)) {
     // 饮品一排：左边一句总结，中间一排杯子，右边「手抱着杯子」的按钮。点按钮喝一杯，点喝过的杯子看是几点喝的。
     const drink = drinkOf(item);
     node.classList.add('is-drink', `is-${drink.key}`);
     node.style.setProperty('--drink', drink.badge);
     node.style.setProperty('--drink-paper', drink.paper);
-    grip.setAttribute('aria-label', `移动${drink.name}一排`);
+    const name = drinkName(drink);
+    grip.setAttribute('aria-label', drinkWord('move', { name }));
     const face = document.createElement('div'); face.className = 'drink-face';
-    face.setAttribute('role', 'group'); face.setAttribute('aria-label', drink.name);
+    face.setAttribute('role', 'group'); face.setAttribute('aria-label', name);
     node.append(face);
     // 整条都能拖：按住任何地方拖一小段就是挪位置（拖出窗口到桌面）；没拖开的才算点。
     face.addEventListener('pointerdown', event => {
@@ -1014,8 +1024,8 @@ function createNode(item) {
     void mountFormalEditor(node, item, editor);
   } else {
     node.classList.add('formal-photo');
-    grip.title = '拖动相纸';
-    grip.setAttribute('aria-label', '移动相纸');
+    grip.title = actionWord('dragPhoto');
+    grip.setAttribute('aria-label', NotePair.t('slip.photo'));
     const face = document.createElement('div');
     face.className = 'photo-card-face';
     node.append(face);
@@ -1051,15 +1061,15 @@ function createNode(item) {
     const handle = document.createElement('button');
     handle.type = 'button';
     handle.className = 'resize ink-button';
-    handle.title = '改变纸张大小';
-    handle.setAttribute('aria-label', '改变纸张大小');
+    handle.title = actionWord('resize');
+    handle.setAttribute('aria-label', actionWord('resize'));
     handle.innerHTML = icon('resize');
     handle.addEventListener('pointerdown', event => beginFloatResize(event, item.id, handle));
     node.append(handle);
   } else {
     const controls = item.formal && item.kind === 'photo'
       ? [['resize-x', '调整相纸宽度'], ['resize-y', '调整相纸高度'], ['resize', '调整相纸大小'], ['rotate', '旋转相纸']]
-      : [['resize', '改变纸张大小']];
+      : [['resize', actionWord('resize')]];
     for (const [kind, label] of controls) {
       const handle = document.createElement('button');
       handle.type = 'button';
@@ -1416,7 +1426,7 @@ const BLANK_DOODLES = {
   sky: ['sun-1', 'sun-2', 'cloud'],
   ground: ['daisy', 'tulip', 'flowers', 'bird-1', 'bird-2'],
 };
-const BLANK_LINES = ['新的一天，空白的一页～', '想到什么，抽一张纸记一笔就好。', '今天还是干干净净的一页。'];
+const BLANK_LINES = ['blank1', 'blank2', 'blank3'];
 const blankDay = document.getElementById('blankDay');
 let blankShown = '';
 function dayRandom(date) {
@@ -1450,7 +1460,7 @@ function syncBlankDay(next, visible) {
   bear.onerror = () => { bear.hidden = true; };
   bear.hidden = false;
   bear.src = '../assets/looseleaf/doodle/bear-sitting.png';
-  blankDay.querySelector('.blank-line').textContent = pick(BLANK_LINES);
+  blankDay.querySelector('.blank-line').textContent = boardWord(pick(BLANK_LINES));
 }
 
 function render(next) {
@@ -1540,27 +1550,28 @@ function render(next) {
     const date = document.getElementById('townDate');
     date.dateTime = next.viewDate;
     const day = new Date(next.viewDate + 'T00:00:00Z');
-    date.setAttribute('aria-label', `${dateStyle.format(day)} ${weekdayStyle.format(day)}`);
+    date.setAttribute('aria-label', dayFormat(day, { month: 'long', day: 'numeric', weekday: 'long' }));
     date.querySelector('.day-num').textContent = String(day.getUTCDate());
-    date.querySelector('.day-month').textContent = `${day.getUTCMonth() + 1}月`;
+    date.querySelector('.day-month').textContent = dayFormat(day, { month: 'short' });
     const week = date.querySelector('.day-week');
-    week.textContent = weekdayStyle.format(day);
+    week.textContent = dayFormat(day, { weekday: NotePair.locale === 'en' ? 'short' : 'long' });
     week.dataset.day = String(day.getUTCDay());
     void loadDayMeta(next.viewDate);
     const login = document.getElementById('exit');
     login.hidden = !next.needsLogin && !next.accountName;
     const signedIn = next.accountName && !next.needsLogin;
     login.classList.toggle('personal-ai', !!next.solo);
-    const loginLabel = next.solo ? (next.aiReady ? '我的 AI' : '配置 AI') : signedIn ? '退出登录' : '登录';
+    const loginLabel = boardWord(next.solo ? (next.aiReady ? 'personal' : 'configure') : signedIn ? 'logout' : 'login');
     login.querySelector('.bar-text').textContent = loginLabel;
     login.setAttribute('aria-label', loginLabel);
-    login.title = next.solo ? (next.aiReady ? '修改 AI 设置和查看备份' : '配置 AI，也可以先随手记') : signedIn ? `当前账号：${next.accountName}` : '登录手账熊';
+    login.title = next.solo ? boardWord(next.aiReady ? 'model' : 'modelHint') :
+      signedIn ? boardWord('account', { name: next.accountName }) : boardWord('signIn');
     const review = document.getElementById('openDailyReview');
     review.hidden = true;
     syncKit(next);
     syncDrawer(next);
     if (typeof syncLetters === 'function') syncLetters(next);
-    review.textContent = isHistory() ? '每日整理' : '整理到现在';
+    review.textContent = boardWord(isHistory() ? 'review' : 'soFar');
     syncBackToToday(next);
     const dialog = document.getElementById('dailyReview');
     if (state.viewDate !== dialog.dataset.date || !isHistory() || !kbVisible(next)) {
@@ -1593,7 +1604,7 @@ if (updateParcel && !floatId && api.onUpdate) {
     updateParcel.hidden = false;
     if (updateParcel.dataset.phase !== phase) updateParcel.dataset.phase = phase;
     updateParcel.style.setProperty('--p', String(Math.max(0, Math.min(1, Number(status.progress) || 0))));
-    const label = phase === 'ready' ? `新版 ${status.version}，点开换上` : `新版 ${status.version || ''} 正在下载`;
+    const label = NotePair.t(phase === 'ready' ? 'slip.ready' : 'slip.downloading', { version: status.version || '' });
     updateParcel.setAttribute('aria-label', label);
     updateParcel.title = phase === 'ready' ? status.version : '';
   };

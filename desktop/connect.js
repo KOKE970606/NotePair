@@ -5,8 +5,11 @@ document.querySelector('form').addEventListener('submit', async event => {
   const note = document.querySelector('#message');
   const button = document.querySelector('button');
   button.disabled = true;
-  note.textContent = '去找找这台主机…';
-  try { note.textContent = (await window.bearHost.connect(field.value)) || ''; }
-  catch { note.textContent = '没连上，再试一次。'; }
+  note.textContent = NotePair.t('auth.connecting');
+  try {
+    const error = await window.bearHost.connect(field.value);
+    note.textContent = error ? NotePair.authError(error, 'failed') : '';
+  }
+  catch { note.textContent = NotePair.t('auth.failed'); }
   finally { button.disabled = false; }
 });

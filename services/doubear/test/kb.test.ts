@@ -1,3 +1,4 @@
+import { saveReviewLanguage } from '../src/review-language.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -627,4 +628,23 @@ test('R4：模型/账本抛错仍计入退避与 5 次封顶，坏用户不阻�
   }
   assert.equal(calls, 5, '失败 5 次必须封顶');
   assert.equal(h.kb.autoRetry('u-kb').stopped, true);
+});
+
+test('知识库跟随同步的界面语言，英文长标签不截断，切换不重寄或重算旧汇总', async t => {
+  const h = await fresh(t, fakeBear(() => ['Project Management']));
+  h.create('n-language', YESTERDAY, '原文不改', { starNote: 'whole1' });
+  saveReviewLanguage(h.db.db, 'u-kb', 'en');
+  assert.equal((await h.kb.run('u-kb', TODAY, false)).sent, 1);
+  assert.deepEqual(h.tags(), ['Project Management']);
+  assert.match(h.bear.prompts[0], /使用英文输出[\s\S]*原文不改/);
+  const id = h.kb.overview('u-kb', TODAY).tags[0].id;
+  await h.kb.summarize('u-kb', id);
+  assert.match(h.bear.prompts[1], /使用英文输出/);
+  saveReviewLanguage(h.db.db, 'u-kb', 'zh-CN');
+  assert.equal(h.kb.tagPage('u-kb', id)?.summary?.fresh, true);
+  assert.equal(h.kb.overview('u-kb', TODAY).pending, 0);
+  assert.equal(h.bear.prompts.length, 2);
+  assert.equal(h.kb.renameTag('u-kb', id, 'Project Management Notes').ok, true);
+  assert.equal(h.kb.renameTag('u-kb', id, 'x'.repeat(49)).ok, false);
+  assert.deepEqual(h.tags(), ['Project Management Notes']);
 });

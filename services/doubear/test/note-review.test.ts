@@ -1,3 +1,4 @@
+import { languageRule, saveReviewLanguage } from '../src/review-language.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -673,4 +674,64 @@ test('P1返工：整理期间写入其他日期/其他用户及外部连接写�
   await review.tick(todayKey);
   assert.equal(seen.length, countBeforeExt + 1, '外部数据库连接写入必须打破 cleanTick 并触发整理');
   assert.equal(seen.some((s) => s.date === d4 && s.draft.includes('外部连接写入')), true);
+});
+
+test('切换界面语言保留原文与历史，只在主动重理时换语言，迟到的结果不覆盖', async t => {
+  const { db, notes } = await fixture(t);
+  const requests: string[] = [];
+  const gate = Promise.withResolvers<void>();
+  const review = new NoteReview(db, notes, async ({ draft, language }) => {
+    requests.push(language + '/' + draft);
+    if (requests.length === 3) await gate.promise;
+    return result(language === 'en' ? 'Original' : '原稿');
+  }, () => true);
+  await review.tick(todayKey);
+  const original = review.read('alice', yesterday);
+  assert.equal(original.status, 'ready');
+  saveReviewLanguage(db, 'alice', 'en');
+  await review.tick(todayKey);
+  assert.deepEqual(review.read('alice', yesterday), original);
+  assert.deepEqual(requests, ['zh-CN/第一版原稿']);
+  assert.equal(await review.rerun('alice', yesterday), 'ready');
+  assert.equal(review.read('alice', yesterday).result?.summary, 'Original');
+  saveReviewLanguage(db, 'alice', 'zh-CN');
+  const pending = review.rerun('alice', yesterday);
+  saveReviewLanguage(db, 'alice', 'en');
+  gate.resolve();
+  assert.equal(await pending, 'failed');
+  assert.equal(review.read('alice', yesterday).result?.summary, 'Original');
+  assert.equal(notes.get('alice', rawId)?.body, '第一版原稿');
+});
+
+test('当日预览只读不重算，主动请求按语言复用，混写及指定语言规则覆盖全部整理入口', async t => {
+  const { db, notes } = await fixture(t);
+  notes.create('alice', { opId: randomUUID(), noteId: 'today-language', workDate: today, body: '週末は公園へ', formatVersion: 1, placement: {} });
+  const calls: string[] = [];
+  const review = new NoteReview(db, notes, async ({ language, draft }) => {
+    calls.push(language + '/' + draft);
+    return result(draft);
+  }, () => true);
+  const saved = await review.preview('alice', today, todayKey);
+  saveReviewLanguage(db, 'alice', 'en');
+  assert.deepEqual(review.readPreview('alice', today), saved);
+  await review.preview('alice', today, todayKey);
+  await review.preview('alice', today, todayKey);
+  assert.deepEqual(calls, ['zh-CN/週末は公園へ', 'en/週末は公園へ']);
+  for (const type of ['daily', 'ingest', 'summary'] as const) {
+    assert.match(languageRule('en', type), /使用英文输出/);
+    assert.match(languageRule('zh-CN', type), /简体中文输出/);
+  }
+});
+
+test('指定英文只在首次填规划贴时写英文引导，回忆保留原句', async t => {
+  const { db, notes } = await fixture(t);
+  notes.create('alice', { opId: randomUUID(), noteId: 'last-week', workDate: '2026-11-05', body: '一起去公园', formatVersion: 1, placement: {} });
+  saveReviewLanguage(db, 'alice', 'en');
+  const review = new NoteReview(db, notes, async () => result('Bring a kite'), () => true);
+  await review.tick(todayKey);
+  const body = 'From yesterday:\nBring a kite\n\nA week ago, you wrote “一起去公园”';
+  assert.equal(notes.get('alice', planId)?.body, body);
+  saveReviewLanguage(db, 'alice', 'zh-CN');
+  await review.tick(todayKey);
+  assert.equal(notes.get('alice', planId)?.body, body);
 });

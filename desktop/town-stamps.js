@@ -35,7 +35,7 @@ function drawStamps() {
     // 没选过时留一个淡淡的轮廓（今天、过去的日子都一样），点了就能补。
     button.hidden = !state?.accountName || !!state?.needsLogin || (!chosen && !canPick);
     button.disabled = !canPick;
-    button.setAttribute('aria-label', `${kind === 'weather' ? '天气' : '心情'}${chosen ? `：${chosen[0]}` : '：还没选'}`);
+    button.setAttribute('aria-label', NotePair.t('stamp.' + kind, { value: NotePair.t('stamp.' + (chosen ? value : 'none')) }));
   }
 }
 async function loadDayMeta(date) {
@@ -60,10 +60,10 @@ function openStampPicker(kind, anchor) {
   if (!stampPicker.hidden && stampPicker.dataset.kind === kind) { stampPicker.hidden = true; return; }
   stampPicker.dataset.kind = kind;
   stampPicker.innerHTML = '';
-  for (const [value, [label, inner]] of Object.entries(STAMPS[kind])) {
+  for (const [value, [, inner]] of Object.entries(STAMPS[kind])) {
     const option = document.createElement('button');
     option.type = 'button'; option.setAttribute('role', 'menuitemradio');
-    option.setAttribute('aria-label', label); option.setAttribute('aria-checked', String(dayMeta[kind] === value));
+    option.setAttribute('aria-label', NotePair.t('stamp.' + value)); option.setAttribute('aria-checked', String(dayMeta[kind] === value));
     option.innerHTML = stampSvg(inner);
     option.onclick = async () => {
       stampPicker.hidden = true;
@@ -77,7 +77,7 @@ function openStampPicker(kind, anchor) {
       if (!saved && dayMeta === chosen) {
         dayMeta = before;
         void loadDayMeta(date);
-        announce('这枚图章暂时没有记下，稍后再试');
+        announce(NotePair.t('stamp.fail'));
       }
     };
     stampPicker.append(option);

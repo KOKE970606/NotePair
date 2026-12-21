@@ -111,16 +111,38 @@ test('退出时关掉小助手、存盘；重开后本机标识和次数都在�
   assert.equal(missing.status().running, false);
 });
 
-test('计数牌在熊脚下：窗口比熊高出一条，飞回小熊和安装小纸仍对着熊本身', () => {
-  const { petHeight, footPx, sizePx } = require('./pet-size.cjs');
-  for (const size of [50, 75, 100]) {
-    const px = sizePx(size);
-    assert.equal(petHeight(px), px + footPx(px));
-    // 计数牌从熊图底下那一成空白开始（91%），一直到窗口底。
-    assert.ok(petHeight(px) - px * 0.91 >= 18, '计数牌不能太矮');
-  }
+test('旧档位不影响启动时的 50% 熊，保存位置保留语言和面板尺寸', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
-  assert.match(main, /height: petHeight\(petPx\)/);
+  const entry = main.slice(main.indexOf('function workAreaForSavedRect'), main.indexOf('function showWork('));
+  for (const size of [undefined, 50, 75, 100]) {
+    let saved = { x: 30, y: 40, size, language: 'en', town: { width: 960 } };
+    const fake = {
+      ...require('./pet-size.cjs'), path, __dirname,
+      screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 900 } }) },
+      petStateFile: () => 'test', readJson: () => saved, writeJson: (_, value) => { saved = value; },
+      languages: { text: () => 'NotePair' },
+      BrowserWindow: class extends EventEmitter {
+        constructor(options) { super(); this.bounds = options; }
+        isDestroyed() { return false; }
+        getBounds() { return this.bounds; }
+        loadFile() {}
+        setAlwaysOnTop() {}
+      },
+    };
+    const bounds = require('node:vm').runInNewContext(entry + '\nlet petWin; createPet(); savePetPosition(); petWin.getBounds()', fake);
+    assert.deepEqual([bounds.x, bounds.y, bounds.width, bounds.height, bounds.resizable], [30, 40, 90, 110, false]);
+    assert.deepEqual(JSON.parse(JSON.stringify(saved)), { x: 30, y: 40, language: 'en', town: { width: 960 } });
+  }
+});
+
+test('计数牌在熊脚下：窗口比熊高出一条，飞回小熊和安装小纸仍对着熊本身', () => {
+  const { petHeight, footPx, petPx } = require('./pet-size.cjs');
+  assert.equal(petPx, 90);
+  assert.equal(footPx(petPx), 20);
+  assert.equal(petHeight(petPx), 110);
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.doesNotMatch(main, /saved\.size|cyclePetSize|petScale|nextSize/);
+  assert.match(main, /width: petPx,\s*height: petHeight\(petPx\)/);
   assert.match(main, /bounds: bearBounds,/);
   assert.match(main, /petBounds: bearBounds,/);
   const pet = fs.readFileSync(path.join(__dirname, 'pet.js'), 'utf8');
@@ -135,7 +157,7 @@ test('键鼠统计纸：抽屉第二排单独一样；今天、本月各堆一�
   const js = fs.readFileSync(path.join(__dirname, 'town-sheets.js'), 'utf8');
   assert.match(js, /const KEYS_PER_FINGER = \{ day: 100, month: 1000 \}/);
   assert.match(js, /fingerHeapHtml\(rangeKeys\('day'\)/);
-  assert.match(js, /fingerHeapHtml\(rangeKeys\('month', month\), KEYS_PER_FINGER\.month, '[^']*', 'keyFingerGold'\)/, '本月一根一千下，是金手指');
+  assert.match(js, /fingerHeapHtml\(rangeKeys\('month', month\), KEYS_PER_FINGER\.month, sheetWord\('emptyMonth'\), 'keyFingerGold'\)/, '本月一根一千下，是金手指');
   assert.match(js, /keys \? keyYearHtml\(data, year\)/);
   const sheet = js.slice(js.indexOf('/* ---- 键鼠统计纸的数 ---- */'), js.indexOf('/** 统计纸现在是哪一种'));
   assert.doesNotMatch(sheet, /hours|hour\b|心疼/, '不按小时、不写深夜那句');
@@ -154,7 +176,7 @@ test('统计纸放大（11-30）：纸 760 宽、图表 420 高；分页是三�
   const html = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
   const nav = html.slice(html.indexOf('class="sheet-range"'), html.indexOf('</nav>', html.indexOf('class="sheet-range"')));
   for (const [range, label] of [['day', '今天'], ['month', '本月'], ['year', '今年']]) {
-    assert.match(nav, new RegExp(`data-range="${range}"><svg viewBox="0 0 20 20" aria-hidden="true">[\\s\\S]*?</svg><span>${label}</span></button>`), `${label}前面有手画小图`);
+    assert.match(nav, new RegExp(`data-range="${range}"><svg viewBox="0 0 20 20" aria-hidden="true">[\\s\\S]*?</svg><span data-msg="sheets\\.${range}">${label}</span></button>`), `${label}前面有手画小图`);
   }
   assert.doesNotMatch(nav, /<img|doodle\//, '不用软陶贴纸');
 });
@@ -201,7 +223,7 @@ test('新抽出的空贴（11-30）：光标在第一行开头，第一行淡淡
   assert.match(js, /if \(line && isBlankDraft\(editor\)\) \{\n\s*if \(!line\.firstChild \|\| !line\.textContent\) line\.replaceChildren\(document\.createElement\('br'\)\);\n\s*getSelection\(\)\?\.collapse\(line, 0\);/);
   assert.match(js, /entry\.instance = instance;\n\s*watchBlank\(editor\);/);
   const css = fs.readFileSync(path.join(__dirname, 'town.css'), 'utf8');
-  assert.match(css, /\.note \.draft\.is-blank\[contenteditable='true'\] > p\[data-line='0'\]::before \{ content: '想到什么，写在这里…'; position: absolute;/);
+  assert.match(css, /\.note \.draft\.is-blank\[contenteditable='true'\] > p\[data-line='0'\]::before \{ content: var\(--writing-hint, '想到什么，写在这里…'\); position: absolute;/);
 });
 
 test('主进程和桌宠接上计数：只给桌宠发，退出时先停计数', () => {
@@ -292,7 +314,7 @@ test('知识库在暖白纸左侧竖排主题和零散小签，页眉盖条数�
   const js = fs.readFileSync(path.join(__dirname, 'kb.js'), 'utf8');
   assert.match(js, /stamp-bear\.png/);
   assert.doesNotMatch(js, /攒起来的主题/);
-  assert.match(js, /零散一笔/);
+  assert.match(js, /kbWord\('single'\)/);
   assert.match(js, /row\.classList\.toggle\('is-single'/);
   assert.match(js, /kb-page-doodle/);
   const css = fs.readFileSync(path.join(__dirname, 'kb.css'), 'utf8');

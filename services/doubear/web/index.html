@@ -3,31 +3,33 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>手账熊</title>
+    <title data-msg="auth.app">诺陪</title>
     <link rel="preload" href="/assets/fonts/LXGWWenKaiLite-Regular.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="/web/page.css?v=47" />
+    <link rel="stylesheet" href="/web/page.css?v=48" />
     <link rel="stylesheet" href="/assets/looseleaf/theme.css" />
+  <script src="/assets/looseleaf/language.js"></script>
+    <script src="/assets/looseleaf/auth-words.js"></script>
   </head>
   <body data-looseleaf="town" data-state="loading">
     <main id="stage">
     <div id="auth" hidden>
       <div class="auth__card">
-        <h1 class="auth__title">手账熊</h1>
+        <h1 class="auth__title" data-msg="auth.app">诺陪</h1>
         <p class="auth__hint" id="authHint">登录后回到手账</p>
         <div class="auth__tabs">
-          <button type="button" id="authLoginTab" class="is-on">登录</button>
-          <button type="button" id="authRegisterTab">注册</button>
+          <button type="button" id="authLoginTab" class="is-on" data-msg="auth.login">登录</button>
+          <button type="button" id="authRegisterTab" data-msg="auth.register">注册</button>
         </div>
         <form id="authForm">
-          <label>名字<input id="authName" type="text" maxlength="24" autocomplete="username" required /></label>
-          <label>密码<input id="authPw" type="password" minlength="4" autocomplete="current-password" required /></label>
+          <label><span data-msg="auth.username">名字</span><input id="authName" type="text" maxlength="24" autocomplete="username" required /></label>
+          <label><span data-msg="auth.password">密码</span><input id="authPw" type="password" minlength="4" autocomplete="current-password" required /></label>
           <button type="submit" id="authSubmit">登录</button>
           <p class="auth__msg" id="authMsg" role="status"></p>
         </form>
       </div>
     </div>
     </main>
-    <script src="/web/desktop-shell.js?v=1" type="module"></script>
-    <script src="/web/page.js?v=47" type="module"></script>
+    <script src="/web/desktop-shell.js?v=2" type="module"></script>
+    <script src="/web/page.js?v=48" type="module"></script>
   </body>
 </html>

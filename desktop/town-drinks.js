@@ -36,17 +36,47 @@ const liters = cups => `${(cups * WATER.cupMl / 1000).toFixed(1).replace(/\.0$/,
 // 喝水有目标（一排 10 瓶）；其他的只记录、不鼓励多喝：先只有一个虚线杯，喝一杯长出下一个。
 // 颜色：paper 是这一排纸的底色（柔和、一眼分得开），badge 是「喝」那枚圆贴纸，ink 是统计纸上画它用的颜色。
 // 存储认的是记录颜色（WATER_COLOR 等），这几样只管画，以后想换随时换。
+const drinkWord = (key, params) => NotePair.t('drinks.' + key, params);
+const drinkName = drink => drinkWord(drink.key);
+const drinkCount = (drink, count) => drinkWord(drink.unit + (count === 1 ? 'One' : 'Many'), { count });
+const drinkAtLabel = (drink, index, time) => drinkWord(drink.unit + 'At', { index, time });
+const drinkSipLabel = drink => drinkWord(drink.sipKey);
 const DRINKS = {
-  [WATER_COLOR]: { key: 'water', name: '喝水', unit: '瓶', sip: '喝一瓶', width: 380, goal: WATER.goal, softFrom: WATER.softFrom, sum: n => liters(n),
+  [WATER_COLOR]: { key: 'water', unit: 'bottle', sipKey: 'sipWater', width: 380, goal: WATER.goal, softFrom: WATER.softFrom, sum: n => liters(n),
     paper: '#e1f2fb', badge: '#bce2f6', ink: '#6dbbe6' },
-  [COFFEE_COLOR]: { key: 'coffee', name: '咖啡', unit: '杯', sip: '喝一杯咖啡', width: 240, sum: n => `约 ${n * COFFEE_MG}mg`, pile: n => ['bean', n * COFFEE_MG / 50],
+  [COFFEE_COLOR]: { key: 'coffee', unit: 'cup', sipKey: 'sipCoffee', width: 240, sum: n => drinkWord('coffeeSum', { value: n * COFFEE_MG, unit: 'mg' }), pile: n => ['bean', n * COFFEE_MG / 50],
     paper: '#f6e7d6', badge: '#ebcfb0', ink: '#b07a52' },
-  [MILK_COLOR]: { key: 'milk', name: '牛奶', unit: '杯', sip: '喝一杯牛奶', width: 240, sum: n => `${n} 杯`,
+  [MILK_COLOR]: { key: 'milk', unit: 'cup', sipKey: 'sipMilk', width: 240, sum: n => drinkCount(DRINKS[MILK_COLOR], n),
     paper: '#ecf0fc', badge: '#d3ddf6', ink: '#8faee0' },
-  [TEA_COLOR]: { key: 'tea', name: '奶茶', unit: '杯', sip: '喝一杯奶茶', width: 240, sum: n => `约 ${n * TEA_SUGAR_G}g 糖`, pile: n => ['cube', Math.round(n * TEA_SUGAR_G / SUGAR_CUBE_G)],
+  [TEA_COLOR]: { key: 'tea', unit: 'cup', sipKey: 'sipTea', width: 240, sum: n => drinkWord('teaSum', { value: n * TEA_SUGAR_G, unit: 'g' }), pile: n => ['cube', Math.round(n * TEA_SUGAR_G / SUGAR_CUBE_G)],
     paper: '#fde5d6', badge: '#f8caae', ink: '#ee9b6c' },
 };
 const drinkOf = item => DRINKS[item?.color] || DRINKS[WATER_COLOR];
+/** 语言切换时就地更新饮品节点文字和读屏属性，不重放动画、不丢焦点。 */
+function localizeDrinkNode(drink, node, times) {
+  const name = drinkName(drink);
+  const grip = node.querySelector('.grip');
+  if (grip) {
+    grip.setAttribute('aria-label', drinkWord('move', { name }));
+    if (!floatId) grip.title = actionWord('move');
+  }
+  const face = node.querySelector('.drink-face');
+  if (!face) return;
+  face.setAttribute('aria-label', name);
+  const sum = face.querySelector('.drink-sum');
+  if (sum && times.length) sum.textContent = drink.sum(times.length);
+  const sip = face.querySelector('.sip');
+  if (sip) {
+    const label = drinkSipLabel(drink);
+    sip.title = label;
+    sip.setAttribute('aria-label', label);
+  }
+  const fullButtons = face.querySelectorAll('button.bottle.is-full');
+  for (let i = 0; i < fullButtons.length; i++) {
+    const button = fullButtons[i];
+    button.setAttribute('aria-label', drinkAtLabel(drink, i + 1, button.dataset.time || times[i] || ''));
+  }
+}
 /** 这一排现在能不能喝：今天的、可写的、在这扇窗口里不是半隐藏的占位。 */
 function canDrink(item) {
   if (!state?.editable || isHistory() || item.day !== state.today) return false;
@@ -56,11 +86,19 @@ function renderDrink(item, node) {
   const drink = drinkOf(item);
   const times = drinkTimes(item);
   const open = canDrink(item);
+  const locale = NotePair.locale;
   const key = `${times.join(',')}|${open}`;
-  if (node.dataset.drinkKey === key) return;
+  if (node.dataset.drinkKey === key) {
+    if (node.dataset.drinkLocale === locale) return;
+    node.dataset.drinkLocale = locale;
+    localizeDrinkNode(drink, node, times);
+    if (floatId) requestAnimationFrame(() => fitDrinkFloat(node));
+    return;
+  }
   const first = node.dataset.drinkKey === undefined;
   const before = Number(node.dataset.cups || 0);
   node.dataset.drinkKey = key;
+  node.dataset.drinkLocale = locale;
   node.dataset.cups = String(times.length);
   node.classList.toggle('is-closed', !open);
   const grown = times.length + (open ? 1 : 0);
@@ -74,7 +112,7 @@ function renderDrink(item, node) {
       const cls = ['bottle', `cup-${drink.key}`, full && 'is-full', drink.softFrom && i >= drink.softFrom && 'is-soft', fresh && 'just-filled'].filter(Boolean).join(' ');
       // 喝过的杯子点一下看时间；空杯只是个虚线位置，点了什么都不发生。
       cells.push(full
-        ? `<button type="button" class="${cls}" data-time="${times[i]}" aria-label="第 ${i + 1} ${drink.unit}，${times[i]}">${cupSvg(drink.key)}</button>`
+        ? `<button type="button" class="${cls}" data-time="${times[i]}" aria-label="${drinkAtLabel(drink, i + 1, times[i])}">${cupSvg(drink.key)}</button>`
         : `<span class="${cls}" aria-hidden="true">${cupSvg(drink.key)}</span>`);
     }
     rows.push(`<div class="drink-row">${cells.join('')}</div>`);
@@ -86,11 +124,13 @@ function renderDrink(item, node) {
   const beans = Array.from({ length: pileCount }, (_, i) => (i >= had ? `<i class="is-new" style="--k:${i - had}"></i>` : '<i></i>')).join('');
   const pile = pileCount ? `<span class="drink-pile is-${pileKind}" aria-hidden="true">${beans}</span>` : '';
   const face = node.querySelector('.drink-face');
-  const sip = open ? `<button type="button" class="sip" title="${drink.sip}" aria-label="${drink.sip}">${sipSvg(drink.key)}</button>` : '';
+  const sipLabel = drinkSipLabel(drink);
+  const sip = open ? `<button type="button" class="sip" title="${sipLabel}" aria-label="${sipLabel}">${sipSvg(drink.key)}</button>` : '';
   // 总结在最左边，杯子在中间，喝的按钮在最右边（小镇里压住右边框伸出去一截）。
   // 还没喝的时候左边整栏收掉，只剩虚线杯和抱杯子的手；不加引导字，虚线杯就是引导。
   const left = times.length ? `<span class="drink-left">${pile}<span class="drink-sum">${drink.sum(times.length)}</span></span>` : '';
   face.innerHTML = `${left}<div class="drink-rows">${rows.join('')}</div>${sip}`;
+  localizeDrinkNode(drink, node, times);
   if (floatId) requestAnimationFrame(() => fitDrinkFloat(node));
 }
 /**

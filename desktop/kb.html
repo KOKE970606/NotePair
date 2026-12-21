@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
-  <title>知识库</title>
+  <title data-msg="kb.title">知识库</title>
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
   <link rel="stylesheet" href="kb.css">
 </head>
@@ -14,21 +14,23 @@
     <div class="kb-paper">
       <header class="kb-bar">
         <div class="kb-brand">
-          <h1><span class="kb-lens" aria-hidden="true"></span>知识库</h1>
+          <h1><span class="kb-lens" aria-hidden="true"></span><span data-msg="kb.title">知识库</span></h1>
         </div>
-        <span class="ll-imprint kb-page-stamp" hidden><small>本页</small><b id="kbCount"></b><i>手账熊</i></span>
+        <span class="ll-imprint kb-page-stamp" hidden><small data-msg="kb.thisPage">本页</small><b id="kbCount"></b><i data-msg="kb.brand">诺陪</i></span>
         <div class="kb-actions">
           <button type="button" id="kbNow" class="kb-now" hidden></button>
-          <button type="button" id="kbClose" class="ink-button kb-close" title="收回" aria-label="收回知识库"></button>
+          <button type="button" id="kbClose" class="ink-button kb-close" title="收回" aria-label="收回知识库" data-msg="kb.close:title kb.closeTitle:aria-label"></button>
         </div>
       </header>
       <div class="kb-body">
-        <nav id="kbTags" class="kb-tags" aria-label="标签"></nav>
+        <nav id="kbTags" class="kb-tags" aria-label="标签" data-msg="kb.tags:aria-label"></nav>
         <main id="kbPage" class="kb-page" aria-live="polite"></main>
       </div>
       <p id="kbStatus" class="kb-status" role="status" hidden></p>
     </div>
   </div>
+  <script src="../assets/looseleaf/language.js"></script>
+  <script src="kb-words.js"></script>
   <script src="kb.js"></script>
 </body>
 </html>

@@ -287,7 +287,7 @@ try {
         return r.ok ? Buffer.from(await r.arrayBuffer()).toString('hex') : null;
       },
       click: label => {
-        const item = menu?.items.find(item => item.label === label);
+        const item = menu?.items.flatMap(item => [item, ...(item.submenu?.items || [])]).find(item => item.label === label);
         if (!item) return false;
         menu = null;
         item.click({});
@@ -702,6 +702,18 @@ async function verifyPen(app, board) {
   assert.ok(Array.isArray(kb.knowledge.tags));
   assert.ok(stats.drinks && stats.keys);
   await shot(board, 'pen-sample.png');
+  const prior = (await noteState(board)).items.map(({ id, body }) => [id, body]);
+  await openMenu(app, 'English');
+  await waitFor('切到英文，面板同步更新', () => board.eval(`document.documentElement.lang === 'en' &&
+    document.title === 'NotePair · Board' && document.querySelector('#kitPad').getAttribute('aria-label') === 'Pull out a sticky note'`));
+  await shot(board, 'board-en.png');
+  await waitFor('英文界面同步给主机整理', () => app.main.eval("globalThis.seg1.request('/api/notes/interface-language').then(r => r?.language === 'en')"));
+  await openMenu(app, '简体中文');
+  await waitFor('切回简中', () => board.eval("document.documentElement.lang === 'zh-CN' && document.title === '诺陪 · 面板'"));
+  await waitFor('简中界面同步给主机整理', () => app.main.eval("globalThis.seg1.request('/api/notes/interface-language').then(r => r?.language === 'zh-CN')"));
+  assert.deepEqual((await noteState(board)).items.map(({ id, body }) => [id, body]), prior);
+  console.log('PASS 面板中英切换、原文保持、AI 整理跟随界面');
+
   const draft = expr(sel + ' .editor');
   await board.eval(`document.querySelector(${draft}).focus()`);
   const append = () => pen('note', 'append', '--id', paper.id, '--version', paper.version, '--text', '- [x] 口袋留好了');
@@ -761,35 +773,33 @@ async function verifyTown(app, board) {
   await verifyPen(app, board);
   await app.pet.eval("document.getElementById('pet').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))");
   const labels = await waitFor('桌宠仅一个工作入口', () => app.main.eval('globalThis.seg1.menuLabels()'));
-  assert.ok(labels.includes('打开手账熊'));
+  assert.ok(labels.every(label => !/AI summary language|AI 整理语言|大小：|Size:/.test(label)));
+  assert.ok(labels.includes('打开面板') || labels.includes('Open Board'));
   assert.ok(labels.every(label => !['便利贴（正式文字版）', '便利贴体验（M1）', '日记工作区'].includes(label)));
   assert.ok(await app.pet.eval("document.body.classList.contains('town-pet') && !document.getElementById('pet').hasAttribute('title')"));
   console.log('PASS 桌宠唯一入口打开小镇，登录后回到原小镇窗口');
   await verifyLetters(board);
   const displays = await app.main.eval('globalThis.seg1.displayCount()');
-  for (const [currentScale, nextScale] of [[75, 50], [50, 100], [100, 75]]) {
-    for (let display = 0; display < displays; display++) {
-      for (const bottom of [false, true]) {
-        const { bounds: edge, area } = await app.main.eval(`globalThis.seg1.putPetAtEdge(${display},${bottom})`);
-        assert.equal(edge.width, 180 * currentScale / 100);
-        await selectPet(app, true);
-        const paper = await waitFor('屏幕边缘举起小纸', () => app.pet.eval(`(() => {
-          const cue = document.getElementById('noteCue');
-          if (cue.hidden) return null;
-          const r = document.getElementById('newNote').getBoundingClientRect();
-          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: innerWidth, height: innerHeight };
-        })()`));
-        assert.deepEqual(await app.main.eval("globalThis.seg1.bounds('pet.html')"), edge);
-        assert.ok(edge.x >= area.x && edge.y >= area.y);
-        assert.ok(paper.left >= 0 && paper.top >= 0 && paper.right <= paper.width && paper.bottom <= paper.height, '小纸完整画在桌宠窗口内');
-        await selectPet(app, false);
-        await waitFor('小纸收起', () => app.pet.eval("document.getElementById('noteCue').hidden"));
-        assert.deepEqual(await app.main.eval("globalThis.seg1.bounds('pet.html')"), edge);
-      }
+  for (let display = 0; display < displays; display++) {
+    for (const bottom of [false, true]) {
+      const { bounds: edge, area } = await app.main.eval(`globalThis.seg1.putPetAtEdge(${display},${bottom})`);
+      assert.equal(edge.width, 90);
+      await selectPet(app, true);
+      const paper = await waitFor('屏幕边缘举起小纸', () => app.pet.eval(`(() => {
+        const cue = document.getElementById('noteCue');
+        if (cue.hidden) return null;
+        const r = document.getElementById('newNote').getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: innerWidth, height: innerHeight };
+      })()`));
+      assert.deepEqual(await app.main.eval("globalThis.seg1.bounds('pet.html')"), edge);
+      assert.ok(edge.x >= area.x && edge.y >= area.y);
+      assert.ok(paper.left >= 0 && paper.top >= 0 && paper.right <= paper.width && paper.bottom <= paper.height, '小纸完整画在桌宠窗口内');
+      await selectPet(app, false);
+      await waitFor('小纸收起', () => app.pet.eval("document.getElementById('noteCue').hidden"));
+      assert.deepEqual(await app.main.eval("globalThis.seg1.bounds('pet.html')"), edge);
     }
-    await openMenu(app, `大小：${currentScale}% → ${nextScale}%`);
   }
-  console.log(`PASS 50% / 75% / 100% 在 ${displays} 块屏的左上与右下展开无字提示，收起后坐标不跳`);
+  console.log(`PASS 固定 50% 在 ${displays} 块屏的左上与右下展开无字提示，收起后坐标不跳`);
 
   assert.equal(await board.eval("document.getElementById('board').isContentEditable"), false);
   await board.eval(`(() => {
@@ -888,7 +898,7 @@ async function verifyTown(app, board) {
   });
   await waitFor('重新登录后不留「请先登录」的提示', () => board.eval("!document.getElementById('status').textContent.includes('登录')"));
   console.log('PASS 退出登录直接到登录页，重新登录恢复同一张贴，旧提示清掉');
-  await openMenu(app, '关闭');
+  await openMenu(app, '退出诺陪');
   app.main.close();
   await waitFor('统一小镇可正常退出', () => !running(app.child));
   assert.equal(app.child.exitCode, 0);
@@ -902,7 +912,7 @@ async function verifyTown(app, board) {
       && current.items.some(row => row.id === note.id && row.y > note.y + 80 && !row.body.includes(photoId))
       && await restored.eval(`document.querySelector(${expr(noteSelector(photoId) + ' .photo-image')})?.naturalWidth === 1`);
   });
-  await openMenu(restarted, '关闭');
+  await openMenu(restarted, '退出诺陪');
   restarted.main.close();
   await waitFor('重开的小镇正常退出', () => !running(restarted.child));
   assert.equal(restarted.child.exitCode, 0);

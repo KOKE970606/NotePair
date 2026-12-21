@@ -231,3 +231,24 @@ test('model 账本：complete 没配好不调用、不记账', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('每日整理实际请求携带语言指令和未翻译的原稿，返回的纪要按原结构解析', async t => {
+  const root = await tempRoot();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await configured(root);
+  for (const [language, draft, instruction, overview] of [
+    ['zh-CN', 'A day at the park.', '使用简体中文输出', '在公园的一天。'],
+    ['en', '今天写了日记。', '使用英文输出', 'I wrote in my journal today.'],
+    ['en', '週末は公園へ', '使用英文输出', 'A weekend trip to the park.'],
+  ] as const) {
+    let sent = '';
+    const model = runtime(root, async (_url, init) => {
+      sent = JSON.parse(String(init?.body)).messages.find((m: { role: string }) => m.role === 'user').content;
+      return chat(JSON.stringify({ overview, points: [overview] }));
+    });
+    const result = await model.summarize({ draft, language, date: '2026-11-24' });
+    assert.ok(sent.includes(instruction));
+    assert.ok(sent.includes(draft));
+    assert.equal(result?.summary, overview);
+  }
+});

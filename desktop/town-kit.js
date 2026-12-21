@@ -48,7 +48,7 @@ function kitSource(button, { ghostClass, paper, drop, release }) {
     const box = button.getBoundingClientRect();
     const hint = document.createElement('div');
     hint.className = 'kit-hint';
-    hint.textContent = '按住我，拖出来～';
+    hint.textContent = boardWord('drag');
     document.body.append(hint);
     hint.style.left = `${Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, box.left + box.width / 2 - hint.offsetWidth / 2))}px`;
     // 顶部抽屉里的工具上面没地方，提示放到下面。

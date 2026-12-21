@@ -8,13 +8,22 @@ const message = document.getElementById('authMsg');
 const login = document.getElementById('authLoginTab');
 const register = document.getElementById('authRegisterTab');
 
+const word = name => NotePair.t('auth.' + name);
 let authMode = 'login';
+let hintKey = 'hint', accountName = '', exit;
+function refreshWords() {
+  hint.textContent = NotePair.t('auth.' + hintKey, { name: accountName });
+  submit.textContent = word(authMode === 'register' ? 'create' : 'login');
+  if (exit) exit.textContent = word('logout');
+}
+NotePair.onChange(refreshWords);
+refreshWords();
 
 function setAuthMode(mode) {
   authMode = mode;
   login.classList.toggle('is-on', mode === 'login');
   register.classList.toggle('is-on', mode === 'register');
-  submit.textContent = mode === 'register' ? '注册并进入' : '登录';
+  refreshWords();
   password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
   message.textContent = '';
 }
@@ -34,7 +43,7 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   const username = name.value.trim();
   if (!username) {
-    message.textContent = '名字不能为空';
+    message.textContent = word('empty');
     return;
   }
   submit.disabled = true;
@@ -42,9 +51,9 @@ form.addEventListener('submit', async event => {
   try {
     const result = await request(authMode, { name: username, password: password.value });
     if (result.ok) location.reload();
-    else message.textContent = result.data.error ?? '没登录上';
+    else message.textContent = NotePair.authError(result.data.error, 'loginFailed');
   } catch {
-    message.textContent = '连不上服务';
+    message.textContent = word('offline');
   } finally {
     submit.disabled = false;
   }
@@ -57,7 +66,7 @@ async function signOut(button) {
     location.reload();
   } catch {
     button.disabled = false;
-    hint.textContent = '连不上服务';
+    hint.textContent = word('offline');
   }
 }
 
@@ -68,21 +77,22 @@ async function boot() {
     if (!result.ok) throw new Error();
     if (result.data.user) {
       state = 'logged_in';
-      hint.textContent = '已登录 ' + result.data.user.name + '，可以回到手账。';
+      accountName = result.data.user.name;
+      hintKey = 'signedIn';
       login.parentElement.hidden = true;
       form.hidden = true;
-      const exit = document.createElement('button');
+      exit = document.createElement('button');
       exit.type = 'button';
-      exit.textContent = '退出登录';
       exit.addEventListener('click', () => void signOut(exit));
       message.replaceChildren(exit);
     } else if (!result.data.hasUsers) {
-      hint.textContent = '第一次来，先给自己起个名字';
+      hintKey = 'first';
     }
   } catch {
-    message.textContent = '连不上服务';
+    message.textContent = word('offline');
   } finally {
     document.body.dataset.state = state;
+    refreshWords();
     auth.hidden = false;
   }
 }

@@ -95,13 +95,27 @@ const sheetIcon = art => `<svg viewBox="0 0 44 40" aria-hidden="true"><g transfo
   + '<g transform="rotate(5 32 26)"><path d="M21.4 14.2 41.6 13.8 42 37.4 21.6 37.8Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.3" stroke-linejoin="round"/>'
   + '<path d="M21.6 20h20.2M21.6 26h20.2M21.6 32h20.2M28.2 14v23.6M35 13.9v23.6" stroke="#9db9dc" stroke-width=".7"/>'
   + '<path d="M25 34.2V28.6M31.6 34.2V23M38.2 34.2V18" stroke="#df6b3c" stroke-width="2.4" stroke-linecap="round"/></g></svg>';
-const roundUnit = (value, small, big) => value >= 1000 ? `${(value / 1000).toFixed(1).replace(/\.0$/, '')}${big}` : `${value}${small}`;
+const sheetWord = (key, params) => NotePair.t('sheets.' + key, params);
+// 年度页每次刷新最多画 48 根条，同一种语言的月份读法只需格式化一次。
+const sheetMonths = new Map();
+function sheetMonthName(index) {
+  const locale = NotePair.locale;
+  if (!sheetMonths.has(locale)) {
+    sheetMonths.set(locale, Array.from({ length: 12 }, (_, month) =>
+      dayFormat(new Date(Date.UTC(2000, month, 1)), { month: locale === 'en' ? 'long' : 'short' })));
+  }
+  return sheetMonths.get(locale)[index];
+}
+const roundUnitParts = (value, small, big) => value >= 1000
+  ? { value: (value / 1000).toFixed(1).replace(/\.0$/, ''), unit: big }
+  : { value, unit: small };
 /** 一堆底下的两行字：几杯，和换算出来的那一样。 */
 function drinkStat(drink, n) {
-  if (drink.key === 'water') return [`${n} 瓶`, liters(n)];
-  if (drink.key === 'coffee') return [`${n} 杯`, `约 ${roundUnit(n * COFFEE_MG, 'mg', 'g')} 咖啡因`];
-  if (drink.key === 'tea') return [`${n} 杯`, `约 ${roundUnit(n * TEA_SUGAR_G, 'g', 'kg')} 糖`];
-  return [`${n} 杯`, ''];
+  const count = drinkCount(drink, n);
+  if (drink.key === 'water') return [count, liters(n)];
+  if (drink.key === 'coffee') return [count, sheetWord('caffeine', roundUnitParts(n * COFFEE_MG, 'mg', 'g'))];
+  if (drink.key === 'tea') return [count, sheetWord('sugar', roundUnitParts(n * TEA_SUGAR_G, 'g', 'kg'))];
+  return [count, ''];
 }
 /** 今天每种喝了几杯：直接看画板上今天的那几排（比主机上的新）。 */
 function todayDrinks() {
@@ -330,15 +344,15 @@ function keyYearHtml(data, year) {
   for (const [date, n] of data.days) if (date.startsWith(year) && date !== state.today) months[Number(date.slice(5, 7)) - 1] += n;
   const thisYear = year === state.today.slice(0, 4);
   if (thisYear) months[Number(state.today.slice(5, 7)) - 1] += todayKeys();
-  if (!months.some(Boolean)) return `<p class="sheet-empty">${year}年还没有记录</p>`;
+  if (!months.some(Boolean)) return `<p class="sheet-empty">${sheetWord('emptyYear', { year })}</p>`;
   const now = thisYear ? Number(state.today.slice(5, 7)) : 13;
   const most = Math.max(1, ...months);
   const sum = months.reduce((a, b) => a + b, 0);
   const bars = months.map((n, i) => (n
-    ? `<button type="button" class="year-bar${i + 1 === now ? ' is-now' : ''}" style="--h:${Math.max(0.03, n / most).toFixed(3)};--d:${i * 30}ms" data-count="${fmtKeys(n)}" aria-label="${i + 1}月 ${fmtKeys(n)}"></button>`
+    ? `<button type="button" class="year-bar${i + 1 === now ? ' is-now' : ''}" style="--h:${Math.max(0.03, n / most).toFixed(3)};--d:${i * 30}ms" data-count="${fmtKeys(n)}" aria-label="${sheetWord('keysMonthBar', { month: sheetMonthName(i), count: fmtKeys(n) })}"></button>`
     : '<span class="year-bar is-zero" aria-hidden="true"></span>')).join('');
   const labels = Array.from({ length: 12 }, (_, i) => `<span class="${i + 1 === now ? 'is-now' : ''}">${i + 1}</span>`).join('');
-  return `<div class="sheet-year sheet-year--keys"><div class="year-row" style="--ink:${KEY_INK}"><svg viewBox="0 0 25 40" aria-label="键盘和鼠标"><use href="#keyFinger"/></svg><div class="year-bars">${bars}</div><b><small>全年</small>${fmtKeys(sum)}</b></div>`
+  return `<div class="sheet-year sheet-year--keys"><div class="year-row" style="--ink:${KEY_INK}"><svg viewBox="0 0 25 40" aria-label="${sheetWord('keysItem')}"><use href="#keyFinger"/></svg><div class="year-bars">${bars}</div><b><small>${sheetWord('yearTotal')}</small>${fmtKeys(sum)}</b></div>`
     + `<div class="year-row year-months" aria-hidden="true"><i></i><div class="year-bars">${labels}</div><b></b></div></div>`;
 }
 /** 统计纸现在是哪一种：年份数据从哪里来、怎么取。 */
@@ -440,7 +454,7 @@ function bigDrinksHtml(counts, shown) {
     const pileH = p.topLayers ? baseTop + (p.topLayers - 1) * smallH * 0.88 + smallH : Math.max(bigH, baseTop, sideTop);
     const [count, extra] = drinkStat(drink, p.n);
     return `<figure class="sheet-heap" style="--ink:${drink.ink}"><div class="heap-pile" style="width:${pileW}px;height:${pileH.toFixed(1)}px">${items.join('')}</div>`
-      + `<figcaption aria-label="${drink.name}"><b>${count}</b>${extra ? `<small>${extra}</small>` : ''}</figcaption></figure>`;
+      + `<figcaption aria-label="${drinkName(drink)}"><b>${count}</b>${extra ? `<small>${extra}</small>` : ''}</figcaption></figure>`;
   }).join('')}</div>`;
 }
 /**
@@ -480,7 +494,7 @@ function heapsHtml(counts, empty, useBig = false) {
     }
     const [count, extra] = drinkStat(drink, n);
     return `<figure class="sheet-heap" style="--ink:${drink.ink}"><div class="heap-pile" style="width:${((used + 0.5) * w).toFixed(1)}px;height:${((layers * 0.9 + 0.1) * h).toFixed(1)}px">${cups.join('')}</div>`
-      + `<figcaption aria-label="${drink.name}"><b>${count}</b>${extra ? `<small>${extra}</small>` : ''}</figcaption></figure>`;
+      + `<figcaption aria-label="${drinkName(drink)}"><b>${count}</b>${extra ? `<small>${extra}</small>` : ''}</figcaption></figure>`;
   }).join('')}</div>`;
 }
 /**
@@ -515,7 +529,7 @@ function yearHtml(data, year) {
   const thisYear = year === state.today.slice(0, 4);
   if (thisYear) { const today = todayDrinks(); for (const key of DRINK_KEYS) totals[key][Number(state.today.slice(5, 7)) - 1] += today[key]; }
   const shown = DRINK_KEYS.filter(key => totals[key].some(Boolean));
-  if (!shown.length) return `<p class="sheet-empty">${year}年还没有记录</p>`;
+  if (!shown.length) return `<p class="sheet-empty">${sheetWord('emptyYear', { year })}</p>`;
   const now = thisYear ? Number(state.today.slice(5, 7)) : 13;
   // 藏起来的不算进基准；这一年只剩一种有记录时它不能藏（藏了就什么都看不到）。
   const hidden = key => hiddenDrinks?.has(key) && shown.some(other => other !== key && !hiddenDrinks.has(other));
@@ -523,29 +537,55 @@ function yearHtml(data, year) {
   const most = Math.max(1, ...open.flatMap(key => totals[key]));
   const rows = shown.map((key, row) => {
     const drink = drinkByKey(key);
+    const name = drinkName(drink);
     if (hidden(key)) {
       // 藏起来也占原来那么高：上下几行不挪位置，只是这一行空了、图标变淡。
-      return `<div class="year-row is-hidden" style="--ink:${drink.ink}"><button type="button" class="year-toggle" data-drink="${key}" aria-pressed="true" aria-label="把${drink.name}拿回来"><svg viewBox="0 0 25 40">${cupArt(key)}</svg></button><div class="year-bars" aria-hidden="true"></div><b></b></div>`;
+      return `<div class="year-row is-hidden" style="--ink:${drink.ink}"><button type="button" class="year-toggle" data-drink="${key}" aria-pressed="true" aria-label="${sheetWord('showDrink', { name })}"><svg viewBox="0 0 25 40">${cupArt(key)}</svg></button><div class="year-bars" aria-hidden="true"></div><b></b></div>`;
     }
     const icon = open.length > 1
-      ? `<button type="button" class="year-toggle" data-drink="${key}" aria-pressed="false" aria-label="先把${drink.name}藏起来"><svg viewBox="0 0 25 40">${cupArt(key)}</svg></button>`
-      : `<svg viewBox="0 0 25 40" aria-label="${drink.name}">${cupArt(key)}</svg>`;
+      ? `<button type="button" class="year-toggle" data-drink="${key}" aria-pressed="false" aria-label="${sheetWord('hideDrink', { name })}"><svg viewBox="0 0 25 40">${cupArt(key)}</svg></button>`
+      : `<svg viewBox="0 0 25 40" aria-label="${name}">${cupArt(key)}</svg>`;
     const months = totals[key];
     const sum = months.reduce((a, b) => a + b, 0);
-    const bars = months.map((n, i) => (n
-      ? `<button type="button" class="year-bar${i + 1 === now ? ' is-now' : ''}" style="--h:${Math.max(0.04, n / most).toFixed(3)};--d:${row * 60 + i * 25}ms" data-count="${drinkStat(drink, n)[0]}" aria-label="${i + 1}月 ${drink.name} ${drinkStat(drink, n)[0]}"></button>`
-      : '<span class="year-bar is-zero" aria-hidden="true"></span>')).join('');
-    return `<div class="year-row" style="--ink:${drink.ink}">${icon}<div class="year-bars">${bars}</div><b><small>全年</small>${drinkStat(drink, sum)[0]}</b></div>`;
+    const bars = months.map((n, i) => {
+      if (!n) return '<span class="year-bar is-zero" aria-hidden="true"></span>';
+      const count = drinkStat(drink, n)[0];
+      return `<button type="button" class="year-bar${i + 1 === now ? ' is-now' : ''}" style="--h:${Math.max(0.04, n / most).toFixed(3)};--d:${row * 60 + i * 25}ms" data-count="${count}" aria-label="${sheetWord('drinkMonthBar', { month: sheetMonthName(i), name, count })}"></button>`;
+    }).join('');
+    return `<div class="year-row" style="--ink:${drink.ink}">${icon}<div class="year-bars">${bars}</div><b><small>${sheetWord('yearTotal')}</small>${drinkStat(drink, sum)[0]}</b></div>`;
   });
   const labels = Array.from({ length: 12 }, (_, i) => `<span class="${i + 1 === now ? 'is-now' : ''}">${i + 1}</span>`).join('');
   return `<div class="sheet-year">${rows.join('')}<div class="year-row year-months" aria-hidden="true"><i></i><div class="year-bars">${labels}</div><b></b></div></div>`;
 }
-let sheetHtml = '';
-/** 换图：内容一样就不动，免得画板一刷新，杯子又掉一遍、统计条又长一遍。 */
+let sheetHtml = '', sheetLocale = '';
+// 同一页切语言时只换文字和可访问属性，保留统计条的键盘焦点、浮出的数和杯子堆。
+function translateSheetChart(chart, html) {
+  const selector = 'figcaption, .year-row > b, [aria-label]';
+  const current = chart.querySelectorAll(selector);
+  if (!current.length) return false;
+  const next = document.createElement('div');
+  next.innerHTML = html;
+  const translated = next.querySelectorAll(selector);
+  if (current.length !== translated.length || !Array.from(current).every((el, i) =>
+    el.tagName === translated[i].tagName && el.getAttribute('class') === translated[i].getAttribute('class'))) return false;
+  current.forEach((el, i) => {
+    const source = translated[i];
+    if (source.hasAttribute('aria-label')) el.setAttribute('aria-label', source.getAttribute('aria-label'));
+    if (source.hasAttribute('data-count')) {
+      el.dataset.count = source.dataset.count;
+      const bubble = el.querySelector('.bar-count');
+      if (bubble) bubble.textContent = source.dataset.count;
+    }
+    if (el.matches('figcaption, .year-row > b')) el.replaceChildren(...source.childNodes);
+  });
+  return true;
+}
 function setSheetChart(chart, html) {
   if (html === sheetHtml && chart.innerHTML) return;
+  // 翻页和重新打开会清空 sheetHtml，仍使用原来的整页绘制。
+  if (!sheetHtml || sheetLocale === NotePair.locale || !translateSheetChart(chart, html)) chart.innerHTML = html;
   sheetHtml = html;
-  chart.innerHTML = html;
+  sheetLocale = NotePair.locale;
 }
 /** 已知有记录的年份（升序，不含未来年）。 */
 function knownYears() {
@@ -570,43 +610,43 @@ function monthsInYear(year) {
 }
 function fillDrinkSheet() {
   if (!state || !drinkSheet) return;
+  const keys = sheetKind === 'keys';
+  drinkSheet.setAttribute('aria-label', sheetWord(keys ? 'keys' : 'drinks'));
   for (const button of drinkSheet.querySelectorAll('[data-range]')) button.setAttribute('aria-pressed', String(button.dataset.range === sheetRange));
   const chart = document.getElementById('sheetChart');
   const title = document.getElementById('sheetSum');
   const prev = document.getElementById('sheetPrev');
   const next = document.getElementById('sheetNext');
   chart.dataset.range = sheetRange;
-  const [y, m, d] = state.today.split('-').map(Number);
+  const y = Number(state.today.slice(0, 4));
   prev.hidden = next.hidden = sheetRange === 'day';
-  const keys = sheetKind === 'keys';
   if (sheetRange === 'day') {
-    title.textContent = `${m}月${d}日`;
-    setSheetChart(chart, keys ? fingerHeapHtml(rangeKeys('day'), KEYS_PER_FINGER.day, '今天还没有记录') : heapsHtml(rangeDrinks('day'), '今天还没有记录'));
+    title.textContent = dayLabel(new Date(state.today + 'T00:00:00Z'));
+    setSheetChart(chart, keys ? fingerHeapHtml(rangeKeys('day'), KEYS_PER_FINGER.day, sheetWord('emptyDay')) : heapsHtml(rangeDrinks('day'), sheetWord('emptyDay')));
     return;
   }
   if (sheetRange === 'month') {
     const curMonth = state.today.slice(0, 7);
     const month = sheetMonth || curMonth;
-    const [my, mm] = month.split('-').map(Number);
     const yearStr = month.slice(0, 4);
     const months = monthsInYear(yearStr);
     const years = knownYears();
-    prev.setAttribute('aria-label', '上个月');
-    next.setAttribute('aria-label', '下个月');
-    title.textContent = `${my}年${mm}月`;
+    prev.setAttribute('aria-label', sheetWord('prevMonth'));
+    next.setAttribute('aria-label', sheetWord('nextMonth'));
+    title.textContent = dayFormat(new Date(month + '-01T00:00:00Z'), { year: 'numeric', month: 'short' });
     prev.disabled = !months.some(item => item < month) && !years.some(item => item < yearStr);
     next.disabled = month >= curMonth;
     setSheetChart(chart, keys
-      ? fingerHeapHtml(rangeKeys('month', month), KEYS_PER_FINGER.month, '这个月还没有记录', 'keyFingerGold')
-      : heapsHtml(rangeDrinks('month', month), '这个月还没有记录', true));
+      ? fingerHeapHtml(rangeKeys('month', month), KEYS_PER_FINGER.month, sheetWord('emptyMonth'), 'keyFingerGold')
+      : heapsHtml(rangeDrinks('month', month), sheetWord('emptyMonth'), true));
     return;
   }
   const year = sheetYear || String(y);
   const data = yearCache().get(year) || { days: new Map(), years: [] };
   const years = (yearCache().get(String(y))?.years || []).filter(item => item <= String(y));
-  prev.setAttribute('aria-label', '往年');
-  next.setAttribute('aria-label', '下一年');
-  title.textContent = `${year}年`;
+  prev.setAttribute('aria-label', sheetWord('prevYear'));
+  next.setAttribute('aria-label', sheetWord('nextYear'));
+  title.textContent = dayFormat(new Date(Date.UTC(Number(year), 0, 1)), { year: 'numeric' });
   prev.disabled = !years.some(item => item < year);
   next.disabled = year >= String(y);
   setSheetChart(chart, keys ? keyYearHtml(data, year) : yearHtml(data, year));
@@ -714,13 +754,14 @@ function showBarCount(bar) {
 let strumLast = null;
 const plucked = new WeakMap();
 const strumBox = new WeakMap();
-function strumRect(el, pile) {
+function strumRect(el, pile, zoom) {
   let box = strumBox.get(el);
   if (!box) {
     box = { x: parseFloat(el.style.left) || 0, b: parseFloat(el.style.bottom) || 0, w: parseFloat(el.style.width) || 0, h: parseFloat(el.style.height) || 0, flip: (el.style.scale || '').trim().startsWith('-') };
     strumBox.set(el, box);
   }
-  return { left: pile.left + box.x, right: pile.left + box.x + box.w, top: pile.bottom - box.b - box.h, bottom: pile.bottom - box.b, h: box.h, flip: box.flip };
+  const left = pile.left + box.x * zoom, bottom = pile.bottom - box.b * zoom;
+  return { left, right: left + box.w * zoom, top: bottom - box.h * zoom, bottom, h: box.h, flip: box.flip };
 }
 /** 线段 (x0,y0)→(x1,y1) 有没有碰到这个框（Liang–Barsky）。 */
 function segmentHits(x0, y0, x1, y1, r) {
@@ -797,13 +838,15 @@ function strumSheet(event) {
   const dir = Math.abs(dx) >= Math.abs(dy) * 0.4 ? Math.sign(dx) : ((Math.round(now) & 1) ? 1 : -1);
   const power = Math.min(1, 0.25 + (length / Math.max(8, now - prev.t)) * 0.8);
   if (sheetRange === 'year') { strumYear(prev, event, dir, power, now); return; }
+  // 矮窗口里的统计纸会缩小，命中框与指针都使用屏幕上的尺寸。
+  const zoom = drinkSheet.currentCSSZoom || 1;
   for (const pile of drinkSheet.querySelectorAll('.heap-pile')) {
     const box = pile.getBoundingClientRect();
     if (Math.max(prev.x, event.clientX) < box.left - 8 || Math.min(prev.x, event.clientX) > box.right + 8
       || Math.max(prev.y, event.clientY) < box.top - 8 || Math.min(prev.y, event.clientY) > box.bottom + 8) continue;
     for (const el of pile.children) {
       if (el.tagName.toLowerCase() !== 'svg') continue;
-      const rect = strumRect(el, box);
+      const rect = strumRect(el, box, zoom);
       if (segmentHits(prev.x, prev.y, event.clientX, event.clientY, rect)) pluck(el, rect, dir, power, now);
     }
   }
@@ -811,7 +854,7 @@ function strumSheet(event) {
 async function openDrinkSheet(at, kind = 'drinks') {
   if (!state || !drinkSheet || !drinkSheet.hidden) return;
   sheetKind = kind;
-  drinkSheet.setAttribute('aria-label', kind === 'keys' ? '键盘和鼠标统计' : '饮品统计');
+  drinkSheet.setAttribute('aria-label', sheetWord(kind === 'keys' ? 'keys' : 'drinks'));
   sheetRange = 'day';
   sheetMonth = state.today.slice(0, 7);
   sheetYear = state.today.slice(0, 4);
@@ -823,7 +866,8 @@ async function openDrinkSheet(at, kind = 'drinks') {
   fillDrinkSheet();
   drinkSheet.hidden = false; drinkVeil.hidden = false;
   const box = drinkSheet.getBoundingClientRect();
-  drinkSheet.style.transformOrigin = `${Math.round(at.clientX - box.left)}px ${Math.round(at.clientY - box.top)}px`;
+  const zoom = drinkSheet.currentCSSZoom || 1;
+  drinkSheet.style.transformOrigin = `${Math.round((at.clientX - box.left) / zoom)}px ${Math.round((at.clientY - box.top) / zoom)}px`;
   if (!noMotion) drinkSheet.animate([{ transform: 'scale(.08) rotate(-9deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 340, easing: 'cubic-bezier(.3, 1.3, .6, 1)' });
   await loadSheetYear(sheetYear);
   if (!drinkSheet.hidden) fillDrinkSheet();
@@ -834,7 +878,8 @@ async function closeDrinkSheet() {
   drinkSheet.dataset.closing = '1';
   const home = document.getElementById('drawerPull').getBoundingClientRect();
   const box = drinkSheet.getBoundingClientRect();
-  drinkSheet.style.transformOrigin = `${Math.round(home.left + home.width / 2 - box.left)}px ${Math.round(home.top + home.height / 2 - box.top)}px`;
+  const zoom = drinkSheet.currentCSSZoom || 1;
+  drinkSheet.style.transformOrigin = `${Math.round((home.left + home.width / 2 - box.left) / zoom)}px ${Math.round((home.top + home.height / 2 - box.top) / zoom)}px`;
   if (!noMotion) await drinkSheet.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.06) rotate(8deg)', opacity: 0 }], { duration: 240, easing: 'cubic-bezier(.5, 0, .8, .4)' }).finished.catch(() => {});
   drinkSheet.hidden = true; drinkVeil.hidden = true;
   delete drinkSheet.dataset.closing;
@@ -867,6 +912,7 @@ if (drinkSheet) {
   document.getElementById('sheetNext').onclick = () => void (sheetRange === 'month' ? shiftSheetMonth(1) : shiftSheetYear(1));
   drinkVeil.addEventListener('pointerdown', () => void closeDrinkSheet());
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && !drinkSheet.hidden) void closeDrinkSheet(); });
+  NotePair.onChange(() => { if (!drinkSheet.hidden) fillDrinkSheet(); });
 }
 if (kit) {
   // 抽屉里的饮品：每样画成自己的杯子，按住拖出来一排。

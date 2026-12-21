@@ -10,6 +10,7 @@ import { defaultRoot, loadConfig } from './config.ts';
 import { DouBearStore } from './store.ts';
 import { EventLog } from './events.ts';
 import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NOTE_ASSET_MAX, NOTE_BODY_MAX, NoteStore } from './notes.ts';
+import { reviewLanguage, saveReviewLanguage, validLanguage } from './review-language.ts';
 import { NoteReview } from './note-review.ts';
 import { createSketchAssist } from './sketch-assist.ts';
 import { KnowledgeBase } from './kb.ts';
@@ -285,6 +286,15 @@ const server = createServer(async (req, res) => {
     if (p.startsWith('/api/')) {
       const user = currentUser(req);
       if (!user) return json(res, 401, { error: '请先登录', needLogin: true });
+      if (p === '/api/notes/interface-language' && (req.method === 'GET' || req.method === 'POST')) {
+        if (req.method === 'POST') {
+          const body = await readBody(req);
+          if (body?.expectedOwnerId !== user.id || currentUser(req)?.id !== user.id) return json(res, 401, { error: '账号已切换' });
+          if (!validLanguage(body.language)) return json(res, 400, { error: '不支持的界面语言' });
+          saveReviewLanguage(db.db, user.id, body.language);
+        }
+        return json(res, 200, { ownerId: user.id, language: reviewLanguage(db.db, user.id) });
+      }
       if (p === '/api/letters' && req.method === 'GET') {
         return json(res, 200, { letters: letters.forReader({ drafts: letterDrafts }) });
       }
@@ -294,6 +304,13 @@ const server = createServer(async (req, res) => {
         const form = req.method === 'POST' && p === '/api/notes/asset/create' && /^multipart\//i.test(type);
         const body = form ? await readAssetForm(req, type) : req.method === 'POST' ? await readBody(req, limit) : {};
         if (p === '/api/notes/asset/create' && !body) return json(res, 400, { error: '图片表单无效', code: 'invalid_asset' });
+        // 主动整理始终带发起设备此刻的语言，不依赖后台同步请求是否已经到达。
+        if (req.method === 'POST' && ['/api/notes/review', '/api/notes/kb/run', '/api/notes/kb/summary'].includes(p)
+            && body?.interfaceLanguage !== undefined) {
+          if (body.expectedOwnerId !== user.id || currentUser(req)?.id !== user.id) return json(res, 401, { error: '账号已切换' });
+          if (!validLanguage(body.interfaceLanguage)) return json(res, 400, { error: '不支持的界面语言' });
+          saveReviewLanguage(db.db, user.id, body.interfaceLanguage);
+        }
         const r = await notes.handle({ method: req.method ?? 'GET', path: p, query: url.searchParams, body, user });
         if (r.file) {
           res.writeHead(200, {

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { reviewLanguage, type ReviewLanguage } from './review-language.ts';
 import type { Summary, Summarizer } from './model.ts';
 import { NoteStore, drinkLine, isDrinkColor, isSketchColor, noteFlags, noteView, parseNoteBody } from './notes.ts';
 import { RETRY_MAX, retryNextAt } from './retry.ts';
@@ -17,11 +18,10 @@ type Preview = { status: 'ready'; result: Summary; capturedAt: string; sketchIds
 const planId = (date: string) => `daily-plan-${date}`;
 // 起始贴没被动过的样子：现在是空白；旧版本建的是「今天规划」四个字，仍按没动过对待。
 const UNTOUCHED_STARTERS = ['', '今天规划'];
-const STARTER_LEAD = '昨天留下的：';
 // 整理写法的版本：2 是纪要式（按主题分点、每条很短）。
 const REVIEW_FORMAT = 'minutes-2:';
 // 记忆唤起：从这些「正好满一段时间」的日子里找一句他自己写过的话。只引原话，不改写、不评论。
-const RECALLS: Array<[number, string]> = [[7, '一周前的今天'], [30, '一个月前的今天'], [365, '去年的今天']];
+const RECALLS: Array<[number, string, string]> = [[7, '一周前的今天', 'A week ago'], [30, '一个月前的今天', 'A month ago'], [365, '去年的今天', 'A year ago']];
 const daysBefore = (date: string, days: number) => new Date(Date.parse(date) - days * 86_400_000).toISOString().slice(0, 10);
 const previousDate = (date: string) => new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10);
 
@@ -181,7 +181,7 @@ export class NoteReview {
   }
 
   preview(user: string, date: string, today: () => string): Promise<Preview> {
-    const key = `${user}:${date}`;
+    const key = `${user}:${date}:${reviewLanguage(this.db, user)}`;
     const pending = this.previews.get(key);
     if (pending) return pending;
     const run = this.generatePreview(user, date, today).finally(() => this.previews.delete(key));
@@ -193,12 +193,15 @@ export class NoteReview {
     const source = this.capture(user, date, true);
     if (!source.notes.length && !source.photos.length) return { status: 'empty' };
     // 整理的写法换了（REVIEW_FORMAT）时，今天的整理即使原稿没变也重新整理一次。
-    const key = createHash('sha256').update(REVIEW_FORMAT + JSON.stringify(source)).digest('hex');
+    const language = reviewLanguage(this.db, user);
+    // 仅在主动请求今天的预览时区分语言。历史来源和已保存的纪要保持不变。
+    const key = createHash('sha256').update(REVIEW_FORMAT + language + ':' + JSON.stringify(source)).digest('hex');
     const existing = this.previewRow(user, date);
     if (existing?.source_key === key) return this.readPreview(user, date);
     if (!this.configured()) return { status: 'unconfigured' };
     const capturedAt = new Date(this.now()).toISOString();
-    const result = await this.generate(source, date, user);
+    const result = await this.generate(source, date, user, language);
+    if (language !== reviewLanguage(this.db, user)) return { status: 'failed' };
     if (today() !== date) return { status: 'stale' };
     if (!result) return { status: 'failed' };
     const ids = sketchIds(source);
@@ -213,14 +216,14 @@ export class NoteReview {
    * 记忆唤起：一周前、一个月前、去年的今天里，找一句他自己写过的短话，原样引用。
    * 找不到就不写；太长的、只有图片的、自动填的起始贴都不引。
    */
-  private recall(user: string, today: string): string {
-    for (const [days, label] of RECALLS) {
+  private recall(user: string, today: string, english: boolean): string {
+    for (const [days, label, englishLabel] of RECALLS) {
       const date = daysBefore(today, days);
       const rows = this.notes.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
       for (const row of rows) {
         if (row.note_id === planId(date) || isDrinkColor(row.color) || isSketchColor(row.color) || noteFlags(row).skipReview) continue;
         const line = noteView(row).plainText.split('\n').map(text => text.replace(/\s+/g, ' ').trim()).find(text => text.length >= 4 && text.length <= 40);
-        if (line) return `${label}，你写过：「${line}」`;
+        if (line) return english ? `${englishLabel}, you wrote “${line}”` : `${label}，你写过：「${line}」`;
       }
     }
     return '';
@@ -242,11 +245,11 @@ export class NoteReview {
     }).join('\n').trim();
   }
 
-  private async generate(source: Source, date: string, user: string): Promise<Summary | null> {
+  private async generate(source: Source, date: string, user: string, language: ReviewLanguage): Promise<Summary | null> {
     const draft = source.notes.filter(note => note.text).map(note => note.sketch ? note.text : this.marked(user, note.noteId, note.text)).join('\n\n');
     const images = source.photos.map(photo => ({ date: photo.date, note: photo.note }));
-    if (!draft && !images.some(image => image.note)) return { summary: '这一天留下了照片。', carry: '' };
-    try { return await this.summarize({ draft, date, images }); }
+    if (!draft && !images.some(image => image.note)) return { summary: language === 'en' ? 'Photos from this day.' : '这一天留下了照片。', carry: '' };
+    try { return await this.summarize({ draft, date, images, language }); }
     catch { return null; }
   }
 
@@ -255,7 +258,7 @@ export class NoteReview {
    * 先出新的，成功了才换掉旧的；没理出来时旧的原样留着。不回填已经写过字的起始贴。
    */
   rerun(user: string, date: string): Promise<'ready' | 'empty' | 'unconfigured' | 'failed'> {
-    const key = `rerun:${user}:${date}`;
+    const key = `rerun:${user}:${date}:${reviewLanguage(this.db, user)}`;
     const pending = this.reruns.get(key);
     if (pending) return pending;
     const run = this.regenerate(user, date).finally(() => this.reruns.delete(key));
@@ -375,8 +378,9 @@ export class NoteReview {
     if (!source.notes.length && !source.photos.length) return 'empty';
     if (!this.configured()) return 'unconfigured';
     const json = JSON.stringify(source);
-    const result = await this.generate(source, date, user);
-    if (!result || JSON.stringify(this.capture(user, date, true)) !== json) return 'failed';
+    const language = reviewLanguage(this.db, user);
+    const result = await this.generate(source, date, user, language);
+    if (!result || language !== reviewLanguage(this.db, user) || JSON.stringify(this.capture(user, date, true)) !== json) return 'failed';
     // 和后台整理用同一种来源指纹，后台看到结果已在、来源没变，就不会再理一遍。
     const sourceKey = createHash('sha256').update(json).digest('hex');
     this.db.prepare(`
@@ -495,8 +499,9 @@ export class NoteReview {
           if (!held.changes) { canCacheClean = false; continue; }
           didMutateOrAsync = true;
           taken++;
-          const result = await this.generate(source, date, user);
-          const unchanged = JSON.stringify(this.capture(user, date)) === json;
+          const language = reviewLanguage(this.db, user);
+          const result = await this.generate(source, date, user, language);
+          const unchanged = language === reviewLanguage(this.db, user) && JSON.stringify(this.capture(user, date)) === json;
           // 原稿在整理过程中变了：这次不算失败，次数归零，下一拍按新的来。
           const failed = unchanged && !result;
           const attempts = failed ? (row?.attempts ?? 0) + 1 : (unchanged ? (row?.attempts ?? 0) : 0);
@@ -565,10 +570,12 @@ export class NoteReview {
     const lines = [...new Set([...todos, ...reminders].map(text => text.replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 8);
     // 线头写成普通文字：一句轻的开头，后面每条一行；不带标题、圆点或勾选框。
     // 线头不多时，再轻轻带一句他以前同一天写过的话；两样都没有就让起始贴保持空白。
-    const recall = lines.length <= 3 ? this.recall(user, today) : '';
+    // 旧版空白规划贴只在首次写入时取当前语言，回忆仍引用原文。
+    const english = reviewLanguage(this.db, user) === 'en';
+    const recall = lines.length <= 3 ? this.recall(user, today, english) : '';
     if (!lines.length && !recall) return;
     const body = [
-      ...(lines.length ? [STARTER_LEAD, ...lines.map(text => text.slice(0, 500))] : []),
+      ...(lines.length ? [english ? 'From yesterday:' : '昨天留下的：', ...lines.map(text => text.slice(0, 500))] : []),
       ...(lines.length && recall ? [''] : []),
       ...(recall ? [recall] : []),
     ].join('\n');

@@ -15,7 +15,7 @@ test('单机检核忽略外部目录和主机，使用空白手账，打开设�
   const app = new EventEmitter();
   let ready;
   Object.assign(app, {
-    isPackaged: false,
+    isPackaged: false, getSystemLocale: () => 'zh-CN',
     setPath: (name, value) => { paths[name] = value; },
     getPath: name => paths[name],
     requestSingleInstanceLock() {
@@ -29,11 +29,12 @@ test('单机检核忽略外部目录和主机，使用空白手账，打开设�
     electron: { app, ipcMain: { on() {}, handle: (name, fn) => { handlers[name] = fn; } } },
     'node:path': path,
     'node:fs': {
-      readFileSync: () => assert.fail('不应读取已有配置'),
+      readFileSync: file => { assert.equal(file, path.join(profile, 'pet.json')); return '{}'; },
       mkdirSync: dir => assert.ok([parent, profile].includes(dir)),
       mkdtempSync: prefix => { assert.equal(prefix, path.join(parent, 'run-')); return root; },
     },
-    './pet-size.cjs': { sizePx: () => 80 },
+    './language-menu.cjs': require('./language-menu.cjs'),
+    './pet-size.cjs': require('./pet-size.cjs'),
     './workspace-window.cjs': { registerWorkspaceControls() {} },
     './public-edition.cjs': { async startSolo({ base, runtime, root: journal }) {
       assert.equal(base, path.resolve(__dirname, '..'));
