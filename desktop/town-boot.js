@@ -98,7 +98,12 @@ document.getElementById('photoSettings').addEventListener('change', event => {
 });
 document.getElementById('photoSettings').addEventListener('close', () => { photoSettingsId = null; });
 document.querySelector('#originalPhoto .develop-tape').addEventListener('click', () => void developOriginal());
-document.getElementById('originalPhoto').addEventListener('close', () => { originalId = null; });
+document.getElementById('originalPhoto').addEventListener('close', event => {
+  if (event.target.open) return;
+  originalId = null;
+  event.target.querySelector('img').removeAttribute('src');
+  event.target.querySelector('.original-caption').textContent = '';
+});
 if (floatId && api.passThrough) {
   let through = false;
   // 鼠标在不在纸上：折起的那一条平时半透明，鼠标在纸上才清楚。移出纸面、移出窗口一定变回半透明。

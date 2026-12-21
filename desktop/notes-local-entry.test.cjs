@@ -112,7 +112,7 @@ test('画板相纸和草图插图都用独立资源接口，跨窗口送图走�
   // 顶部不再有文字按钮、放大镜和小镇场景图；图片靠拖进、粘贴进画板。
   assert.doesNotMatch(html, /id="(addPhoto|add|history|openMemory)"|town-closed\.png/);
   assert.match(PRELOAD, /uploadImage: data => ipcRenderer.invoke\('town:upload-image', data\)/);
-  assert.match(PRELOAD, /readImage: \(assetId, noteId\) => ipcRenderer.invoke\('town:read-image', assetId, noteId\)/);
+  assert.match(PRELOAD, /readImage: \(assetId, noteId, srcRev\) => ipcRenderer.invoke\('town:read-image', assetId, noteId, srcRev\)/);
   assert.match(PRELOAD, /sketchImageIn: data => ipcRenderer.invoke\('town:sketch-image-in', data\)/);
   assert.match(PRELOAD, /sketchImageOut: data => ipcRenderer.invoke\('town:sketch-image-out', data\)/);
   assert.match(PRELOAD, /offerPhoto: data => ipcRenderer.invoke\('town:offer-photo', data\)/);

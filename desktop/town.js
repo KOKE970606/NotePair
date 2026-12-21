@@ -1100,10 +1100,43 @@ function createNode(item) {
   return node;
 }
 
+// 原图跟着当页的相纸节点走。换纸框、编辑备注和看原图共用一次读取，移除节点后不再保留。
+const photoSources = new WeakMap();
+function photoSource(item, node) {
+  const last = photoSources.get(node);
+  if (last && last.rev === item.srcRev) return last;
+  if (last) {
+    node.querySelector('.photo-image')?.removeAttribute('src');
+    photoSources.delete(node);
+  }
+  if (!item.srcRev) return null;
+  const entry = { rev: item.srcRev, url: '' };
+  photoSources.set(node, entry);
+  entry.pending = api.readImage(item.id, null, item.srcRev).catch(() => '').then(url => {
+    if (!node.isConnected || photoSources.get(node) !== entry) return '';
+    if (!url) {
+      // 下一次状态更新可重取。翻页、换号或移出相纸的旧回复不能盖到新图上。
+      photoSources.delete(node);
+      return '';
+    }
+    entry.url = url;
+    const image = node.querySelector('.photo-image');
+    if (image) image.src = url;
+    return url;
+  });
+  return entry;
+}
+
 let originalId = null;
 async function showOriginal(id) {
-  const item = state.items.find(row => row.id === id);
-  const src = item?.src || await api.readImage(id);
+  const node = nodes.get(id);
+  const item = state.items.find(row => row.id === id && row.kind === 'photo');
+  if (!node || !item) return;
+  const source = photoSource(item, node);
+  const { templateScope, viewDate } = state;
+  const src = source ? await source.pending : await api.readImage(id).catch(() => '');
+  if (nodes.get(id) !== node || state.templateScope !== templateScope || state.viewDate !== viewDate) return;
+  if (source && state.items.find(row => row.id === id)?.srcRev !== source.rev) return;
   if (!src) { announce('原图暂时无法打开'); return; }
   const dialog = document.getElementById('originalPhoto');
   dialog.querySelector('img').src = src;
@@ -1152,6 +1185,7 @@ function freshPhotoLook(random = Math.random) {
   return { frame, tapeLayout, tapeCount };
 }
 function renderPhoto(item, node) {
+  photoSource(item, node);
   const face = node.querySelector('.photo-card-face');
   const { frame, tapeLayout, tapeCount, rot, size } = item.placement;
   const key = JSON.stringify([frame, tapeLayout, tapeCount]);
@@ -1159,10 +1193,6 @@ function renderPhoto(item, node) {
     face.style.transform = `rotate(${rot}deg) scale(${size / 100})`;
   }
   if (face.dataset.style === key) {
-    const image = face.querySelector('.photo-image');
-    if (image && image.getAttribute('src') !== (item.src || null)) {
-      if (item.src) image.src = item.src; else image.removeAttribute('src');
-    }
     for (const [name, value] of [['date', item.placement.labelDate], ['caption', item.placement.labelText]]) {
       const input = face.querySelector(`.polaroid__${name}`);
       if (input) {
@@ -1181,9 +1211,10 @@ function renderPhoto(item, node) {
     if (!latest || !face.isConnected || face.dataset.style !== key) return;
     face.replaceChildren();
     face.classList.toggle('has-frame', !!frame);
-    const image = makeCardContent(face, latest.placement, () => latest.src || '',
+    const src = photoSources.get(node)?.url || '';
+    const image = makeCardContent(face, latest.placement, () => src,
       patch => api.patch({ id: item.id, ...patch }), () => {});
-    if (!latest.src) image.removeAttribute('src');
+    if (!src) image.removeAttribute('src');
     image.classList.add('photo-image');
     image.alt = '独立相纸';
     for (const input of face.querySelectorAll('input, textarea')) {
@@ -1423,6 +1454,10 @@ function syncBlankDay(next, visible) {
 
 function render(next) {
   if (!next) return;
+  if (originalId && (next.templateScope !== state?.templateScope || next.viewDate !== state?.viewDate ||
+      !next.items.some(row => row.kind === 'photo' && row.id === originalId))) {
+    document.getElementById('originalPhoto').close();
+  }
   const previousDay = state?.today;
   const previousDate = state?.viewDate;
   const previousError = town && state?.needsLogin && state.error ? '请先登录' : state?.error;

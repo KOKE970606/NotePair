@@ -1087,14 +1087,20 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!imagePaper(win, data.noteId, data) || ownWindow(event) !== win) return imageChanged;
     return { ok: true, assetId };
   });
-  ipcMain.handle('town:read-image', async (event, assetId, noteId) => {
+  ipcMain.handle('town:read-image', async (event, assetId, noteId, srcRev) => {
     const win = ownWindow(event);
     if (!win || typeof assetId !== 'string') return '';
-    const { accountName, viewDate } = snapshot(win);
+    // 独立相纸只给小镇主框架。适配器同步检查账号、当页归属和原图编号，无需为每张图重建整页。
+    if (srcRev !== undefined) {
+      if (win !== board || noteId != null || !Number.isSafeInteger(srcRev) || srcRev <= 0) return '';
+      const url = store.displayedPhoto(assetId, srcRev);
+      return IMAGE_HEADER.test(url) ? url : '';
+    }
+    const { accountName, viewDate, templateScope } = snapshot(win);
     const allowed = () => {
       if (win.isDestroyed() || ownWindow(event) !== win) return false;
       const state = snapshot(win);
-      if (!state.accountEditable || state.accountName !== accountName || state.viewDate !== viewDate) return false;
+      if (!state.accountEditable || state.accountName !== accountName || state.viewDate !== viewDate || state.templateScope !== templateScope) return false;
       if (noteId == null) return win === board && state.items.some(row => row.kind === 'photo' && row.id === assetId);
       return !!sketchPicture(imagePaper(win, noteId, null, state), assetId);
     };

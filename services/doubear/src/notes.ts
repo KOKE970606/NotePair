@@ -439,15 +439,20 @@ function imageSignatureMatches(data: Buffer, mime: string): boolean {
   return data.length >= 12 && data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP';
 }
 
-export function decodeNoteAsset(raw: unknown, mime: unknown): { data: Buffer; mime: string; ext: string } | null {
-  if (typeof raw !== 'string' || typeof mime !== 'string' || !Object.hasOwn(IMAGE_MIMES, mime) || raw.length > NOTE_ASSET_ENCODED_MAX) return null;
+function decodeAssetBase64(raw: unknown, mime: string): Buffer | null {
+  if (typeof raw !== 'string' || raw.length > NOTE_ASSET_ENCODED_MAX) return null;
   const dataPrefix = /^data:([^;,]+);base64,/.exec(raw);
   if (dataPrefix && dataPrefix[1] !== mime) return null;
   const encoded = (dataPrefix ? raw.slice(dataPrefix[0].length) : raw).replace(/[\r\n]/g, '');
   if (!encoded || encoded.length % 4 !== 0 || !BASE64.test(encoded) || /=/.test(encoded.slice(0, -2))) return null;
   const data = Buffer.from(encoded, 'base64');
-  if (!data.length || data.length > NOTE_ASSET_MAX || data.toString('base64') !== encoded) return null;
-  if (!imageSignatureMatches(data, mime)) return null;
+  return data.toString('base64') === encoded ? data : null;
+}
+
+export function decodeNoteAsset(raw: unknown, mime: unknown): { data: Buffer; mime: string; ext: string } | null {
+  if (typeof mime !== 'string' || !Object.hasOwn(IMAGE_MIMES, mime)) return null;
+  const data = Buffer.isBuffer(raw) ? raw : decodeAssetBase64(raw, mime);
+  if (!data?.length || data.length > NOTE_ASSET_MAX || !imageSignatureMatches(data, mime)) return null;
   return { data, ...IMAGE_MIMES[mime] };
 }
 
@@ -1383,6 +1388,7 @@ export function createNotesApi(opts: {
             serverTime: clock().toISOString(),
             formatVersion: NOTE_FORMAT_VERSION,
             sketchImages: true,
+            multipartAsset: true,
             stickers: true,
           },
         };

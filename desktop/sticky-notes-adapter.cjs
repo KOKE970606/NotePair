@@ -52,6 +52,8 @@ function createStickyNotesAdapter({
   const rejected = new Map();
   /** 当前页面展示集合：保证当页图片完整显示、不因历史预算抖动缺失；离页即迁出。 */
   const activePageSrc = new Map();
+  // 只标记本次读到的原图。改备注、移动和同步行版本不换号，淘汰后重读才换。
+  let nextSrcRev = 0;
   /** 按主机、账号隔离。日期随缓存项一起淘汰，不为翻过的每一天永久保留一份图片编号。 */
   const historyCache = new Map();
   const assetLoads = new Map();
@@ -98,23 +100,25 @@ function createStickyNotesAdapter({
     if (entry) {
       historyCache.delete(assetId);
       historyCache.set(assetId, entry);
-      if (livePhotos.has(assetId)) activePageSrc.set(assetId, entry.url);
-      return entry.url;
+      if (livePhotos.has(assetId)) activePageSrc.set(assetId, entry);
+      return entry;
     }
-    return '';
+    return null;
   }
 
   function hasCachedAsset(assetId) {
     return activePageSrc.has(assetId) || historyCache.has(assetId);
   }
 
-  function putHistoryCache(assetId, url) {
+  function storeAsset(assetId, url) {
+    const bytes = Buffer.byteLength(url, 'utf8');
+    const entry = { url, bytes, day: latest.viewDate, rev: ++nextSrcRev };
+    if (livePhotos.has(assetId)) activePageSrc.set(assetId, entry);
     const prev = historyCache.get(assetId);
     if (prev) {
       historyCache.delete(assetId);
       historyBytes -= prev.bytes;
     }
-    const bytes = Buffer.byteLength(url, 'utf8');
     if (bytes > cacheBudget) return;
     while (historyBytes + bytes > cacheBudget && historyCache.size > 0) {
       const victim = historyCache.keys().next().value;
@@ -122,13 +126,15 @@ function createStickyNotesAdapter({
       historyCache.delete(victim);
       historyBytes -= removed.bytes;
     }
-    historyCache.set(assetId, { url, bytes, day: latest.viewDate });
+    historyCache.set(assetId, entry);
     historyBytes += bytes;
   }
 
-  function storeAsset(assetId, url) {
-    if (livePhotos.has(assetId)) activePageSrc.set(assetId, url);
-    putHistoryCache(assetId, url);
+  // 窗口按快照里的编号取当页已就绪的图。旧请求不触发下载，也不能把历史缓存带回当前页。
+  function displayedPhoto(assetId, rev) {
+    if (!cacheScope || !livePhotos.has(assetId)) return '';
+    const entry = activePageSrc.get(assetId);
+    return entry && entry.day === latest.viewDate && entry.rev === rev ? entry.url : '';
   }
 
   function drainReadQueue() {
@@ -171,9 +177,9 @@ function createStickyNotesAdapter({
     if (state.viewDate === latest.viewDate) {
       for (const id of livePhotos) if (!nextLive.has(id)) evictAsset(id);
     } else {
-      // 回访时移除已从该日消失的照片。离页只释放显示引用，不重复称量或回填已淘汰的原图。
+      // 回访时移除当日消失的照片；新页出现同编号时也不能借用其他日期的图。
       for (const [id, entry] of historyCache) {
-        if (entry.day === state.viewDate && !nextLive.has(id)) evictAsset(id);
+        if ((entry.day === state.viewDate) !== nextLive.has(id)) evictAsset(id);
       }
       activePageSrc.clear();
       for (const id of assetLoads.keys()) cancelRead(id);
@@ -229,7 +235,7 @@ function createStickyNotesAdapter({
         rowVersion: asset.rowVersion,
         dirty: asset.status !== 'saved',
         placement: asset.placement,
-        src: getCachedAsset(asset.assetId),
+        srcRev: getCachedAsset(asset.assetId)?.rev || 0,
         formal: true,
       }));
     return [...notes, ...photos];
@@ -415,7 +421,7 @@ function createStickyNotesAdapter({
   async function assetUrl(assetId) {
     if (!livePhotos.has(assetId)) return '';
     const hit = getCachedAsset(assetId);
-    if (hit) return hit;
+    if (hit) return hit.url;
     if (assetLoads.has(assetId)) return assetLoads.get(assetId);
     let resolveJob;
     const pending = new Promise(resolve => { resolveJob = resolve; }).finally(() => {
@@ -471,6 +477,7 @@ function createStickyNotesAdapter({
     moveSketchImage,
     sticker,
     assetUrl,
+    displayedPhoto,
     sketchImageUrl: (noteId, assetId) => notes.sketchImageUrl(noteId, assetId),
     photoOwner: () => notes.photoOwner(),
     photoWall: async (action, data) => {

@@ -1863,7 +1863,7 @@ test('P3：LRU 相纸缓存按 (host, account) 隔离、字节预算封顶、限
   await adapter.view('2026-11-12');
   await new Promise(r => setTimeout(r, 30));
   assert.equal(reads, 6, '回访 5 图日应 0 次重复读取');
-  assert.ok(adapter.snapshot().items.every(it => it.src === payload));
+  assert.ok(adapter.snapshot().items.every(it => adapter.displayedPhoto(it.id, it.srcRev) === payload));
 
   // 永久删除立即逐出缓存
   await adapter.photoWall('purge', { assetId: 'a1' });
@@ -1891,6 +1891,65 @@ test('P3：LRU 相纸缓存按 (host, account) 隔离、字节预算封顶、限
   emitState(state);
   assert.equal(adapter.cacheStats().entries, 0);
   assert.equal(adapter.cacheStats().bytes, 0);
+});
+
+test('画板只通知原图已就绪，编辑不重传；重载仍可读，切号同编号与移出画板立即失效', async t => {
+  const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
+  const day = '2026-12-21';
+  const photo = { assetId: 'shared', workDate: day, placement: { labelText: '' }, rowVersion: 1 };
+  const state = { today: day, viewDate: day, user: { id: 'a', name: 'A' }, templateScope: 'one',
+    editable: true, notes: [], assets: [photo] };
+  let emit;
+  let reads = 0;
+  const url = 'data:image/png;base64,' + 'A'.repeat(1024 * 1024);
+  const store = createStickyNotesAdapter({ notes: {
+    snapshot: () => state,
+    subscribe: listener => { emit = listener; },
+    readAssetDataUrl: async () => { reads++; return url; },
+    flush: async () => ({ ok: true, unsaved: [] }),
+  } });
+  const h = setup(t, { store });
+  h.controller.show(true);
+  const board = h.windows[0];
+  board.emit('ready-to-show');
+  const fetch = h.handlers.get('town:read-image');
+  const read = rev => fetch(h.event(board), 'shared', null, rev);
+  emit(state);
+  await store.assetUrl('shared');
+  const first = await h.get(board);
+  const rev = first.items[0].srcRev;
+  assert.ok(rev > 0);
+  assert.ok(JSON.stringify(first).length < 3000);
+  assert.equal(await read(rev), url);
+  assert.equal(await fetch({ ...h.event(board), senderFrame: {} }, 'shared', null, rev), '');
+  for (let i = 1; i <= 10; i++) {
+    photo.placement.labelText = '改备注' + i;
+    photo.rowVersion++;
+    emit(state);
+    const next = board.webContents.sent.filter(([name]) => name === 'town:state').at(-1)[1];
+    assert.ok(JSON.stringify(next).length < 3000);
+    assert.equal(next.items[0].srcRev, rev);
+    assert.equal(next.items[0].placement.labelText, photo.placement.labelText);
+  }
+  assert.equal(await read((await h.get(board)).items[0].srcRev), url);
+  assert.equal(reads, 1);
+  emit({ ...state, templateScope: 'two' });
+  await store.assetUrl('shared');
+  const current = (await h.get(board)).items[0].srcRev;
+  assert.notEqual(current, rev);
+  assert.equal(await read(rev), '');
+  assert.equal(await read(current), url);
+  const other = { ...state, templateScope: 'two', viewDate: '2026-12-20', assets: [{ ...photo, workDate: '2026-12-20' }] };
+  emit(other);
+  assert.equal(await read(current), '');
+  await store.assetUrl('shared');
+  const history = (await h.get(board)).items[0].srcRev;
+  assert.notEqual(history, current);
+  assert.equal(await read(history), url);
+  emit({ ...other, assets: [{ ...other.assets[0], noteId: 'board' }] });
+  assert.equal(await read(history), '');
+  assert.equal(reads, 3);
+  board.destroy();
 });
 
 test('相纸读取尚未开始就切号，同编号旧任务不访问新账号，已清除的图片不入队', async () => {
@@ -1972,7 +2031,7 @@ test('P3返工：默认预算超额当前页不得丢图或抖动重读，且连
   assert.equal(reads, 5);
   const items = adapter.snapshot().items;
   assert.equal(items.length, 5);
-  assert.equal(items.every(it => it.src.startsWith(payload6k)), true, '当前页 5 张图片不得因预算不足轮流缺失');
+  assert.equal(items.every(it => adapter.displayedPhoto(it.id, it.srcRev).startsWith(payload6k)), true, '当前页 5 张图片不得因预算不足轮流缺失');
 
   // 重复广播不得触发抖动重读
   emit({ ...state });
@@ -1994,7 +2053,7 @@ test('P3返工：默认预算超额当前页不得丢图或抖动重读，且连
   assert.equal(active, 0);
   const finalItems = adapter.snapshot().items;
   assert.equal(finalItems.length, 5);
-  assert.equal(finalItems.every(it => it.src.endsWith(`#${it.id}`)), true, '最终页 5 张图必须全部正确展示');
+  assert.equal(finalItems.every(it => adapter.displayedPhoto(it.id, it.srcRev).endsWith(`#${it.id}`)), true, '最终页 5 张图必须全部正确展示');
   assert.ok(adapter.cacheStats().bytes <= budget, '切页后历史缓存仍须受预算约束');
   // 切到空页后，之前 5 张超预算的当前页图不得继续常驻内存
   state = { ...state, viewDate: '2026-11-13', assets: [] };

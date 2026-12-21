@@ -571,7 +571,7 @@ function createNotesDesktop({
     }
     if (!bytes.length) return { ok: false, error: '图片数据是空的' };
 
-    if (bytes.length > 8 * 1024 * 1024) return { ok: false, error: '图片超过 8 MB' };
+    if (bytes.length > IMAGE_MAX_BYTES) return { ok: false, error: '图片超过 8 MB' };
     const placement = cleanAssetPlacement(input.placement);
     const record = {
       assetId,
@@ -695,15 +695,27 @@ function createNotesDesktop({
     const sentCreateNoteId = creating ? (record.createNoteId ?? null) : null;
     const sentCreateOpId = creating ? record.opId : null;
     let result;
+    let binarySession;
     try {
       if (creating) {
         const bytes = await local.readAssetBytes(record.ownerId, assetId);
         if (!bytes || !current() || stopped) return;
-        result = await request('POST', '/api/notes/asset/create', {
+        const meta = {
           expectedOwnerId: record.ownerId,
           opId: sentCreateOpId, assetId, noteId: sentCreateNoteId, workDate: record.workDate,
-          name: record.name, mime: record.mime, data: bytes.toString('base64'), placement: sentCreatePlacement,
-        });
+          name: record.name, mime: record.mime, placement: sentCreatePlacement,
+        };
+        // 只在发送时选择传法。断线重开或主机换版后，仍用本机原件与同一份创建回执编号。
+        let body;
+        if (photoSession?.multipartAsset && !photoSession.binaryBlocked) {
+          binarySession = photoSession;
+          body = new FormData();
+          body.set('meta', JSON.stringify(meta));
+          body.set('file', new Blob([bytes], { type: record.mime }), 'asset');
+        } else {
+          body = { ...meta, data: bytes.toString('base64') };
+        }
+        result = await request('POST', '/api/notes/asset/create', body);
       } else {
         result = await request('POST', `/api/notes/asset/${sentOp.kind}`, {
           expectedOwnerId: record.ownerId,
@@ -780,6 +792,11 @@ function createNotesDesktop({
       lastError = errMsg;
       broadcast();
       return;
+    }
+    if (binarySession && binarySession === photoSession) {
+      // 主机可能在查状态后回退。按原队列退避并重新核对账号，只有明确拒绝媒体类型才停用本次会话的表单。
+      identityChecked = false;
+      if (result.status === 415) binarySession.binaryBlocked = true;
     }
     record._retryCount = (record._retryCount || 0) + 1;
     lastError = (result.data && result.data.error) || '图片上传失败，稍后自动重试';
@@ -1393,14 +1410,19 @@ function createNotesDesktop({
       return false;
     }
     identityChecked = true;
-    photoSession ??= { owner, listed: new Map() };
-    photoSession.sketchImages = status.data.sketchImages === true;
-    photoSession.stickers = status.data.stickers === true;
+    updatePhotoSession(owner, status.data);
     timezone = validTimeZone(status.data.timezone, timezone);
     if (DATE.test(String(status.data.today))) {
       refreshToday({ respectComposing: true, next: status.data.today });
     }
     return true;
+  }
+
+  function updatePhotoSession(owner, status) {
+    photoSession ??= { owner, listed: new Map() };
+    photoSession.sketchImages = status.sketchImages === true;
+    photoSession.stickers = status.stickers === true;
+    photoSession.multipartAsset = status.multipartAsset === true;
   }
 
   async function request(method, urlPath, body, reqOpts = {}) {
@@ -1413,10 +1435,12 @@ function createNotesDesktop({
     const timer = setTimeout(() => controller.abort(new Error('request timeout')), timeoutMs);
     timer.unref?.();
     try {
+      // 表单的分隔符与请求头必须由同一次 fetch 生成。
+      const json = body !== undefined && !(body instanceof FormData);
       const res = await call(`${base}${urlPath}`, {
         method,
-        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: json ? { 'Content-Type': 'application/json' } : {},
+        body: json ? JSON.stringify(body) : body,
         signal: controller.signal,
       });
       let data = null;
@@ -1755,11 +1779,7 @@ function createNotesDesktop({
         refreshToday({ respectComposing: true, next: servedToday });
       }
       if (epoch !== identityEpoch) return false;
-      if (!photoSession && user?.id === next.id && !needsLogin) photoSession = { owner: next.id, listed: new Map() };
-      if (photoSession && user?.id === next.id) {
-        photoSession.sketchImages = status.data.sketchImages === true;
-        photoSession.stickers = status.data.stickers === true;
-      }
+      if (user?.id === next.id && !needsLogin) updatePhotoSession(next.id, status.data);
       if (viewDate > today) viewDate = today;
       track(local.rememberIdentity(user, timezone).catch(() => {}));
       broadcast();

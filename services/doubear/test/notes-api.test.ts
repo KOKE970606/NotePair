@@ -436,6 +436,77 @@ async function sketchApi(t: TestContext) {
 const sticker = { kind: 'sticker', id: 'b', art: 'bear-pencil', x: 17.5, y: 8, w: 53, h: 41, weight: 3, rim: '#feaC39', seed: 0 };
 const stickerGif = { name: '小熊.gif', mime: 'image/gif', data: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' };
 
+test('原图上传：新旧格式共用操作编号、归属和原件，拒绝越权及不完整的表单', async t => {
+  const { base, alice, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
+  assert.equal((await get('status')).data.multipartAsset, true);
+  const bytes = Buffer.concat([Buffer.from(stickerGif.data, 'base64'), Buffer.from([255, 0, 13, 10])]);
+  const meta = { expectedOwnerId, workDate: today, assetId: 'original-gif', opId: opId('binary'),
+    name: '花市.gif', mime: stickerGif.mime, placement: { labelText: '小熊\n买花 🌷' } };
+  const form = (fields: object = meta, data = bytes, type = meta.mime) => {
+    const f = new FormData();
+    f.set('meta', JSON.stringify(fields));
+    f.set('file', new Blob([data], { type }), 'asset');
+    return f;
+  };
+  const send = (body: FormData | string, cookie = alice, headers = {}) =>
+    fetch(base + '/api/notes/asset/create', { method: 'POST', headers: { cookie, ...headers }, body });
+  assert.equal((await send(form(), '')).status, 401);
+  assert.equal((await send(form(), bob)).status, 401);
+  const upload = await send(form());
+  assert.equal(upload.status, 200);
+  const first = await upload.json();
+  assert.equal(first.asset.placement.labelText, meta.placement.labelText);
+  const json = { ...meta, data: bytes.toString('base64') };
+  assert.deepEqual((await post('asset/create', json)).data, first);
+  const download = (cookie: string) => fetch(base + '/api/notes/asset?id=' + meta.assetId, { headers: { cookie } });
+  assert.deepEqual(Buffer.from(await (await download(alice)).arrayBuffer()), bytes);
+  assert.equal((await download(bob)).status, 404);
+
+  const paper = noteId('multipart');
+  assert.equal((await post('create', { noteId: paper, workDate: today, formatVersion: 1, opId: opId('board'),
+    body: JSON.stringify({ kind: 'sketch', v: 1, title: '花市', shapes: [], edges: [], strokes: [] }),
+    placement: { color: '#ffffff' } })).status, 200);
+  const attached = { ...meta, assetId: 'sketch-gif', noteId: paper, opId: opId('attached') };
+  assert.equal((await send(form(attached))).status, 200);
+  const legacy = { ...meta, assetId: 'legacy-gif', opId: opId('old') };
+  const old = await post('asset/create', { ...legacy, data: json.data });
+  assert.equal(old.status, 200);
+  assert.deepEqual(await (await send(form(legacy))).json(), old.data);
+
+  const invalid = { ...meta, opId: opId('bad'), assetId: 'bad-file' };
+  for (const key of ['file', 'meta']) {
+    const missing = form(invalid), duplicate = form(invalid);
+    missing.delete(key);
+    duplicate.append(key, duplicate.get(key)!);
+    assert.equal((await send(missing)).status, 400);
+    assert.equal((await send(duplicate)).status, 400);
+  }
+  const extra = form(invalid), broken = form(invalid);
+  extra.append('other', 'x');
+  broken.set('meta', '{"private":');
+  for (const bad of [extra, broken, form({ ...invalid, expectedOwnerId: undefined }), form({ ...invalid, data: json.data }),
+    form(invalid, bytes, 'image/png'), form(invalid, Buffer.alloc(0)), form(invalid, Buffer.from('broken'))]) {
+    const res = await send(bad);
+    assert.equal(res.status, 400);
+    assert.doesNotMatch(await res.text(), /private/);
+  }
+  assert.equal((await send('broken', alice, { 'Content-Type': 'multipart/form-data' })).status, 400);
+  assert.equal((await send('{"private":', alice, { 'Content-Type': 'application/json' })).status, 400);
+  assert.equal((await post('asset/create', { ...invalid, data: bytes.toJSON() })).status, 400);
+  assert.equal((await send(form({ ...invalid, name: 'x'.repeat(1_300_000) }))).status, 413);
+  const huge = Buffer.alloc(12 * 1024 * 1024 + 1);
+  bytes.copy(huge);
+  assert.equal((await send(form(invalid, huge))).status, 413);
+  assert.equal((await send(form({ ...invalid, name: 'x'.repeat(1_300_000) }, huge))).status, 413);
+  const day = (await get('day?date=' + today)).data;
+  assert.equal(day.assets.length, 2);
+  assert.deepEqual(day.attachedAssets.map((a: any) => a.assetId), [attached.assetId]);
+  const edge = { ...invalid, placement: { labelText: '花'.repeat(200_000) } };
+  const allowed = await send(form(edge, huge.subarray(0, -1)));
+  assert.equal(allowed.status, 200);
+  assert.equal((await allowed.json()).asset.bytes, 12 * 1024 * 1024);
+});
+
 test('隔离主机把加星涂鸦板寄入知识库，跳过每日整理、过滤素材与样例，条目能定位原日原板', async t => {
   const { root, get, post, today, bob } = await sketchApi(t);
   const requests: string[] = [];

@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MIMEType } from 'node:util';
 
 import { defaultRoot, loadConfig } from './config.ts';
 import { DouBearStore } from './store.ts';
 import { EventLog } from './events.ts';
-import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NoteStore } from './notes.ts';
+import { createNotesApi, NOTE_ASSET_ENCODED_MAX, NOTE_ASSET_MAX, NOTE_BODY_MAX, NoteStore } from './notes.ts';
 import { NoteReview } from './note-review.ts';
 import { createSketchAssist } from './sketch-assist.ts';
 import { KnowledgeBase } from './kb.ts';
@@ -124,21 +125,55 @@ async function sendFile(res: any, base: string, rel: string) {
   }
 }
 
-async function readBody(req: any, maxBytes?: number): Promise<any> {
+function bodyTooLarge() {
+  return Object.assign(new Error('请求体过大'), { code: 'body_too_large' });
+}
+
+async function readBytes(req: AsyncIterable<Buffer>, maxBytes = Infinity): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let bytes = 0;
-  for await (const c of req) {
-    const chunk = c as Buffer;
+  for await (const chunk of req) {
     bytes += chunk.length;
-    if (maxBytes !== undefined && bytes > maxBytes) {
-      const error = new Error('请求体过大');
-      (error as Error & { code?: string }).code = 'body_too_large';
-      throw error;
-    }
-    chunks.push(chunk);
+    // 在遍历中抛错会销毁连接，客户端把 413 当成断线反复补传。超限后只排空，不再缓存。
+    if (bytes > maxBytes) chunks.length = 0;
+    else chunks.push(chunk);
   }
-  const raw = Buffer.concat(chunks).toString('utf8');
+  if (bytes > maxBytes) throw bodyTooLarge();
+  return Buffer.concat(chunks, bytes);
+}
+
+async function readBody(req: AsyncIterable<Buffer>, maxBytes?: number): Promise<any> {
+  const raw = (await readBytes(req, maxBytes)).toString('utf8');
   return raw ? JSON.parse(raw) : {};
+}
+
+// 最长备注即使每个字符都写成 JSON 的六字节转义也能上传。文件与表单另设上限。
+const ASSET_META_MAX = NOTE_BODY_MAX * 6 + 16 * 1024;
+async function readAssetForm(req: AsyncIterable<Buffer>, contentType: string) {
+  let type: MIMEType;
+  try { type = new MIMEType(contentType); } catch { return null; }
+  const separator = type.params.get('boundary');
+  if (type.essence !== 'multipart/form-data' || !separator || !/^[\x20-\x7e]{1,70}$/.test(separator)) return null;
+  const data = await readBytes(req, NOTE_ASSET_MAX + ASSET_META_MAX + 8192);
+  // 只收两个字段。解析前先限制分隔符数量，避免大量小字段膨胀成对象。
+  const boundary = Buffer.from('--' + separator);
+  let offset = 0;
+  for (let i = 0; i < 3; i++) {
+    const pos = data.indexOf(boundary, offset);
+    if (pos < 0) return null;
+    offset = pos + boundary.length;
+  }
+  if (data.indexOf(boundary, offset) !== -1) return null;
+  let fields: FormData;
+  try {
+    fields = await new Response(data, { headers: { 'Content-Type': contentType } }).formData();
+  } catch { return null; }
+  const raw = fields.get('meta'), file = fields.get('file');
+  if (typeof raw !== 'string' || !(file instanceof Blob) || [...fields.keys()].length !== 2) return null;
+  if (Buffer.byteLength(raw) > ASSET_META_MAX || file.size > NOTE_ASSET_MAX) throw bodyTooLarge();
+  const meta = JSON.parse(raw);
+  if (!meta || typeof meta.expectedOwnerId !== 'string' || Object.hasOwn(meta, 'data') || file.type !== meta.mime) return null;
+  return { ...meta, data: Buffer.from(await file.arrayBuffer()) };
 }
 
 async function personalUser(): Promise<SessionUser> {
@@ -255,7 +290,10 @@ const server = createServer(async (req, res) => {
       }
       if (p.startsWith('/api/notes/')) {
         const limit = p === '/api/notes/sketch-assist' ? 1_000_000 : NOTE_ASSET_ENCODED_MAX + 1_000_000;
-        const body = req.method === 'POST' ? await readBody(req, limit) : {};
+        const type = req.headers['content-type'] || '';
+        const form = req.method === 'POST' && p === '/api/notes/asset/create' && /^multipart\//i.test(type);
+        const body = form ? await readAssetForm(req, type) : req.method === 'POST' ? await readBody(req, limit) : {};
+        if (p === '/api/notes/asset/create' && !body) return json(res, 400, { error: '图片表单无效', code: 'invalid_asset' });
         const r = await notes.handle({ method: req.method ?? 'GET', path: p, query: url.searchParams, body, user });
         if (r.file) {
           res.writeHead(200, {
@@ -277,6 +315,7 @@ const server = createServer(async (req, res) => {
     }
     // JSON 解析报错可能夹带原文，草图预览不把它写进日志或带回页面。
     if (p === '/api/notes/sketch-assist' && error instanceof SyntaxError) return json(res, 400, { error: '这张草图没有传完整' });
+    if (p === '/api/notes/asset/create' && error instanceof SyntaxError) return json(res, 400, { error: '图片信息无效', code: 'invalid_asset' });
     if (error.code === 'body_too_large') return json(res, 413, { error: error.message, code: 'body_too_large' });
     logError('http', error, { path: p });
     return json(res, 500, { error: error.message });

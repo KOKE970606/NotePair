@@ -60,7 +60,7 @@ contextBridge.exposeInMainWorld('doubearTown', {
   feel: () => ipcRenderer.invoke('town:feel'),
   // 图片经主进程上传，成功后拿回正式引用与原图数据；页面不接触主机地址。
   uploadImage: data => ipcRenderer.invoke('town:upload-image', data),
-  readImage: (assetId, noteId) => ipcRenderer.invoke('town:read-image', assetId, noteId),
+  readImage: (assetId, noteId, srcRev) => ipcRenderer.invoke('town:read-image', assetId, noteId, srcRev),
   sticker: data => ipcRenderer.invoke('town:sticker', data),
   onSketchSticker: fn => ipcRenderer.on('town:sketch-sticker', (_event, data) => fn(data)),
   sketchImageIn: data => ipcRenderer.invoke('town:sketch-image-in', data),

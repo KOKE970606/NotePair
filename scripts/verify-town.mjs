@@ -154,9 +154,11 @@ async function typeNote(page, id, content, wholeNote = false) {
   await waitFor('输入已显示', () => page.eval(`document.querySelector(${expr(selector)}).textContent === ${expr(content)}`));
 }
 
+// 可解码的 1×1 浅蓝色 PNG，既查窗口显示，也比对从隔离主机读回的原始字节。
+const testPngHex = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63b8f2eaff7f00091003bda24342e30000000049454e44ae426082';
 async function dropTestImage(page, selector, x = 0, y = 0) {
   await page.eval(`(() => {
-    const hex = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082';
+    const hex = ${expr(testPngHex)};
     const bytes = Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16));
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File([bytes], 'smoke.png', { type: 'image/png' }));
@@ -280,6 +282,10 @@ try {
       clipboard: () => clipboard.readText(),
       request: path => session.defaultSession.fetch(${expr(base)} + path, { credentials: 'include' })
         .then(response => response.ok ? response.json() : null),
+      assetHex: async id => {
+        const r = await session.defaultSession.fetch(${expr(base)} + '/api/notes/asset?id=' + encodeURIComponent(id), { credentials: 'include' });
+        return r.ok ? Buffer.from(await r.arrayBuffer()).toString('hex') : null;
+      },
       click: label => {
         const item = menu?.items.find(item => item.label === label);
         if (!item) return false;
@@ -873,7 +879,7 @@ async function verifyTown(app, board) {
     const current = await noteState(restored);
     return current?.editable && !current.detached.length && current.items.some(row => row.id === photoId && row.kind === 'photo' && row.placement.labelText === PHOTO_CAPTION)
       && current.items.some(row => row.id === note.id && row.y > note.y + 80 && !row.body.includes(photoId))
-      && await restored.eval(`document.querySelector(${expr(noteSelector(photoId) + ' img')})?.naturalWidth > 0`);
+      && await restored.eval(`document.querySelector(${expr(noteSelector(photoId) + ' .photo-image')})?.naturalWidth === 1`);
   });
   await openMenu(restarted, '关闭');
   restarted.main.close();
@@ -889,6 +895,16 @@ async function verifyTownPhoto(app, board, noteId) {
   const photo = await waitFor('画板相纸已落盘', async () => (await noteState(board))?.items.find(row => row.kind === 'photo'));
   assert.equal(photo.placement.labelDate, (await noteState(board)).today);
   const selector = noteSelector(photo.id);
+  const picture = selector + ' .photo-image';
+  await waitFor('独立相纸原图显示', () => board.eval(`document.querySelector(${expr(picture)})?.naturalWidth === 1`));
+  const ready = (await noteState(board)).items.find(row => row.id === photo.id);
+  assert.ok(ready.srcRev > 0 && !('src' in ready), '读画板状态不应带回原图正文');
+  await board.eval(`(() => {
+    const image = document.querySelector(${expr(picture)});
+    const mutations = new MutationObserver(() => { image.dataset.replaced = 'yes'; });
+    mutations.observe(image, { attributes: true, attributeFilter: ['src'] });
+    window.photoProbe = { image, mutations };
+  })()`);
   const point = async (query, rx = 0.5, ry = 0.5) => board.eval(`(() => {
     const box = document.querySelector(${expr(query)}).getBoundingClientRect();
     return { x: Math.round(box.left + box.width * ${rx}), y: Math.round(box.top + box.height * ${ry}) };
@@ -948,6 +964,13 @@ async function verifyTownPhoto(app, board, noteId) {
   });
   assert.notEqual(rotated.placement.rot, 30, '拖动不能被当成第二次点击');
   assert.deepEqual([rotated.x, rotated.y], [photo.x, photo.y], '旋转不改变相纸位置');
+  assert.equal(rotated.srcRev, ready.srcRev, '改备注和旋转不应造成原图失效');
+  assert.ok(await board.eval(`(() => {
+    const { image, mutations } = window.photoProbe;
+    mutations.disconnect();
+    delete window.photoProbe;
+    return image === document.querySelector(${expr(picture)}) && !image.dataset.replaced && image.naturalWidth > 0;
+  })()`), '改备注、查看原图和旋转应复用同一张相纸');
 
   if (process.argv.includes('--preview')) {
     const preview = join(repo, '.tmp', 'm4-town-preview.png');
@@ -976,6 +999,7 @@ async function verifyTownPhoto(app, board, noteId) {
     return current?.assets.some(row => row.assetId === photo.id && row.noteId == null && row.x === overNote.x && row.labelText === text)
       && !current.notes.find(row => row.noteId === noteId).body.includes(photo.id);
   });
+  assert.equal(await app.main.eval(`globalThis.seg1.assetHex(${expr(photo.id)})`), testPngHex, '主机原图与拖入文件逐字节一致');
   const before = (await noteState(board)).items.filter(row => row.kind === 'photo').length;
   await dropTestImage(board, noteSelector(noteId) + ' .editor', 30, 30);
   await waitFor('文件拖到贴上落成画板相纸，贴里不放图', async () => {

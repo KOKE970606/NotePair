@@ -64,7 +64,7 @@ function fakeServer() {
 
     if (u.pathname === '/api/notes/status') {
       return replied({ user: { id: `u-${server.current}`, name: server.current }, timezone: 'Asia/Singapore', today: server.today,
-        sketchImages: server.sketchImages, stickers: !!server.sticker });
+        sketchImages: server.sketchImages, stickers: !!server.sticker, multipartAsset: server.multipartAsset });
     }
     if (u.pathname === '/api/notes/day') {
       return replied(await server.day(u.searchParams.get('date')));
@@ -2290,6 +2290,66 @@ test('2B 断线重开：新实例从本机分区恢复图片，恢复上线后�
   assert.ok(second.server.assets.size >= 1, '恢复上线后应补传到主机');
   const sent = second.server.calls.filter((c) => c.path === '/api/notes/asset/create').map((c) => c.body.opId);
   assert.ok(sent.includes(opIdBefore), '补传必须沿用本机保存的 opId');
+});
+
+test('图片按当前主机能力发送，回执丢失后主机回退仍沿用同一编号与字节', async t => {
+  const server = fakeServer();
+  server.multipartAsset = true;
+  const original = server.fetch, uploads = [];
+  server.fetch = async (url, init) => {
+    if (!url.endsWith('/api/notes/asset/create')) return original(url, init);
+    uploads.push(init.body);
+    if (!(init.body instanceof FormData)) return original(url, init);
+    const meta = JSON.parse(init.body.get('meta'));
+    const data = Buffer.from(await init.body.get('file').arrayBuffer()).toString('base64');
+    const result = await original(url, { ...init, body: JSON.stringify({ ...meta, data }) });
+    if (uploads.length === 1) {
+      server.multipartAsset = 'true';
+      throw new Error('回执丢失，重连后不再声明二进制能力');
+    }
+    return result;
+  };
+  const { controller } = setup(t, { server });
+  await controller.start();
+  const photo = { assetId: 'multipart-drop', name: '雏菊.png', mime: 'image/png', data: pngData() };
+  assert.ok((await controller.uploadImage(photo)).ok);
+  assert.ok(await controller._internals.settle());
+  assert.equal(uploads.length, 2);
+  assert.ok(uploads[0] instanceof FormData);
+  const first = JSON.parse(uploads[0].get('meta'));
+  assert.equal(first.expectedOwnerId, 'u-alice');
+  assert.equal(first.data, undefined);
+  assert.equal(uploads[0].get('file').type, photo.mime);
+  assert.deepEqual(JSON.parse(uploads[1]), { ...first, data: photo.data });
+  assert.equal(server.assets.size, 1);
+  assert.equal(controller.snapshot().assets[0].status, 'saved');
+});
+
+test('图片格式协商：主机回退或明确不支持表单时重新核对身份，拒收坏图不换格式重投', async t => {
+  for (const status of [500, 415, 400]) {
+    const server = fakeServer();
+    server.multipartAsset = true;
+    const original = server.fetch, calls = [];
+    server.fetch = async (url, init) => {
+      if (url.endsWith('/api/notes/status')) calls.push('status');
+      if (url.endsWith('/api/notes/asset/create')) {
+        calls.push(init.body instanceof FormData ? 'form' : 'json');
+        if (init.body instanceof FormData) {
+          if (status === 500) server.multipartAsset = undefined;
+          return { status, json: async () => ({ error: '模拟主机响应' }) };
+        }
+      }
+      return original(url, init);
+    };
+    const { controller } = setup(t, { server });
+    await controller.start();
+    await controller._internals.settle();
+    const image = { assetId: 'binary-test-' + status, name: '花.png', mime: 'image/png', data: pngData() };
+    assert.ok((await controller.uploadImage(image)).ok);
+    await controller._internals.settle();
+    assert.deepEqual(calls.slice(calls.indexOf('form')), status === 400 ? ['form'] : ['form', 'status', 'json']);
+    assert.equal(server.assets.size, status === 400 ? 0 : 1);
+  }
 });
 
 test('2B 幂等补传：回执丢失后重试同一 opId，不产生重复资源', async (t) => {

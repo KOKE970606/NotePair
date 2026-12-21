@@ -28,8 +28,12 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   const [ready] = await once(host, 'message', { signal: AbortSignal.timeout(10000) });
   assert.equal(ready.type, 'ready');
   const serverUrl = 'http://127.0.0.1:' + ready.port;
+  const uploads = [];
   const client = () => createNotesDesktop({ root: join(root, 'profile'), serverUrl,
-    fetchImpl: (url, init) => fetch(url, { ...init, headers: { ...init.headers, 'x-doubear-local': ready.ticket } }),
+    fetchImpl: (url, init) => {
+      if (url.endsWith('/api/notes/asset/create')) uploads.push(init);
+      return fetch(url, { ...init, headers: { ...init.headers, 'x-doubear-local': ready.ticket } });
+    },
   });
   notes = client();
   assert.ok(await notes.start());
@@ -77,6 +81,12 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   const gif = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   const photo = await call('photo add', { name: '雨伞.gif', data: gif, caption: '临时样张' });
   assert.ok(await notes._internals.settle());
+  assert.equal(uploads.length, 1);
+  assert.ok(uploads[0].body instanceof FormData);
+  assert.equal(uploads[0].headers['Content-Type'], undefined);
+  const original = await fetch(serverUrl + '/api/notes/asset?id=' + photo.id, { headers: { 'x-doubear-local': ready.ticket } });
+  assert.equal(original.status, 200);
+  assert.equal(Buffer.from(await original.arrayBuffer()).toString('base64'), gif);
   const list = async () => (await call('photo list', { date: today })).photos;
   const [row] = await list();
   assert.equal(row.id, photo.id);

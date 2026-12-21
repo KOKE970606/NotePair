@@ -483,6 +483,8 @@ footer { color: var(--soft); font-size: 13px; }
 <section id="reference">
   <h2>查表</h2>
   <ul class="keep">
+    <li>画板相纸（0.6.7 后续开发版）随 <code>town:state</code> 和 <code>town:get</code> 传元数据与临时编号 <code>srcRev</code>。小镇主窗口通过 <code>town:read-image</code> 取当页原图，主进程核对账号、日期和编号。改字、移动或换框复用已取的图，离页释放。</li>
+    <li>上传相纸或涂鸦板图片时，桌面先暂存原图。仅当当前账号的 <code>/api/notes/status</code> 返回 <code>multipartAsset: true</code> 时才分开传元数据与文件，旧主机沿用 JSON。主机接受两种格式，核对账号、文件类型、大小与归属。补传沿用 <code>assetId</code> 和 <code>opId</code>，不转码、不迁移原件。</li>
     <li>收纳盒共用一扇透明窗口。小助手监听舞台所在线程的显隐通知，用独立的线程池计时器每秒复核一次可见舞台。桌面文件变动时合并刷新请求，在刷新和输入区域更新后复核输入子窗，并在短延时后再查一次。主进程另每三秒按当前窗口句柄调用 ensureStageVisible，合并并发检查，以 inputVisible 核实恢复结果，解除接管即停止。只恢复同进程的直属输入子窗。若同一宿主的桌面视图挡住舞台，仅把舞台放回该视图前面，不激活、不轮询鼠标。复用挂接时沿用监听，解绑时停止监听和定时复核。小助手用现有管道上报 stage-input。主进程将输入异常、恢复和页面响应状态记到本机 desktop-tray/input.log，最多 64 行，仅含时间和固定状态。首次启动和显示器变化时，先在 Electron 中设置全部屏幕的工作区外接矩形，再按物理像素挂接。显示后核对实际尺寸，若仍被截成一屏，放弃接管或恢复原生图标，保留原布局。首帧、数据和窗口范围都确认就绪后才隐藏原生图标。只恢复本次藏起的图标。渲染退出、重新挂接失败、解除最后一盒、托盘恢复与退出共用恢复路径。恢复失败时可重试。读不出配置时保留原件，写盘成功才更新布局。</li>
     <li>小镇和桌面贴共用 <code>note-editor/blocks.js</code> 和 <code>block-view.js</code>。表格和流程图保存在 v2 正文的文本中，行标记按原文行号计算。<code>blocks.css</code> 也为每日整理的对比和步骤排版。</li>
     <li>启动、唤醒和开窗都由 <code>notes-local.cjs</code> 的 <code>start()</code> 校验账号并恢复补传。收起前用 <code>flush()</code> 等待落盘。新的一天保留喝水一排的恢复逻辑，旧规划贴可读写，空白日不再新建规划贴。</li>
@@ -523,7 +525,7 @@ footer { color: var(--soft); font-size: 13px; }
         <tbody>
           <tr><td>登录</td><td class="mono">GET /api/auth/status · POST /api/auth/register login logout · GET /api/version</td><td>登录页、桌面主进程、发布脚本</td></tr>
           <tr><td>便利贴</td><td class="mono">GET /api/notes/status day history month drinks keys revision asset day-meta · POST create save placement delete restore reuse keys day-meta</td><td>本机存储、键鼠计数</td></tr>
-          <tr><td>相纸</td><td class="mono">POST /api/notes/asset/create place delete restore</td><td>多行备注沿用 labelText 和正文上限。place 带 multilineCaption，额外行高不写入记录。</td></tr>
+          <tr><td>相纸与涂鸦板图片</td><td class="mono">POST /api/notes/asset/create place delete restore</td><td>仅 create 增加 multipart/form-data，含 meta 和 file。多行备注沿用 labelText 和正文上限。place 带 multilineCaption，额外行高不写入记录。</td></tr>
           <tr><td>照片墙</td><td class="mono">GET /api/notes/photos · GET /api/notes/asset · POST /api/notes/photos/tag · POST /api/notes/photos/purge · POST /api/notes/photos/purge-confirmed</td><td>历史与新增共用相纸，按时间翻页，标签筛选。永久删除核对账号、行版和引用。画板撕掉仍可恢复。</td></tr>
           <tr><td>每日整理</td><td class="mono">GET /api/notes/review · POST /api/notes/review</td><td>小镇整理卡</td></tr>
           <tr><td>知识库</td><td class="mono">GET kb/overview kb/tag · POST kb/run kb/memo kb/summary kb/item kb/item/delete kb/tag/rename kb/tag/merge kb/tag/delete</td><td>知识库窗口、整理卡的淡星</td></tr>
