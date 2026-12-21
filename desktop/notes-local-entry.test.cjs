@@ -63,6 +63,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'month',
       'offerPhoto',
       'openKb',
+      'openHandbook',
       'openPhotos',
       'openOriginal',
       'passThrough',
@@ -107,6 +108,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
   assert.ok(!/\b(exec|spawn|eval)\s*\(/.test(PRELOAD));
   assert.ok(PRELOAD.includes("'town:state'"));
   assert.ok(PRELOAD.includes("'town:doodle-template'"));
+  assert.match(PRELOAD, /openHandbook: \(\) => ipcRenderer\.send\('town:open-handbook'\),/);
   assert.doesNotMatch(PRELOAD, /town:sketch-(assist|place)/);
 });
 
