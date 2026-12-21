@@ -1,10 +1,11 @@
-// 单击小熊，它肚子上的口袋里探出一张小纸，拖小纸拉出便利贴；拖熊本体是移动；双击打开小镇。
+// 单击小熊，它侧面的口袋里探出一张小纸，拖小纸拉出便利贴；拖熊本体是移动；双击打开小镇。
 const pet = document.getElementById('pet');
-const bear = pet.querySelector('img');
+const bear = document.getElementById('bear');
 const cue = document.getElementById('noteCue');
 const newNote = document.getElementById('newNote');
 const portal = document.getElementById('bearPortal');
-const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+let reduced = motionPreference.matches;
 if (!reduced) document.body.classList.add('is-arriving');
 let down = null;
 let moved = false;
@@ -22,7 +23,11 @@ function cancelPendingSelect() { clearTimeout(selectTimer); selectTimer = 0; }
 let feel = { pull: { popDistance: 72 }, bear: { lean: 7, stretch: 0.07, popMs: 520, gulpMs: 460, gulpSquash: 0.14 } };
 
 function setSelected(value) {
+  if (value) {
+    endFace(); endTurn(); endArrive(); endEgg(); stopMotion();
+  }
   selected = value;
+  if (!turn && !face && !egg) restPose();
   pet.classList.toggle('is-selected', value);
   cue.hidden = !value;
   if (value) window.doubear?.feel?.().then(next => { if (next?.pull && next?.bear) feel = next; }, () => {});
@@ -32,21 +37,90 @@ window.doubear?.onClearSelection(() => setSelected(false));
 // 小纸预告下一张贴的颜色；拉出时把它在屏幕上的位置交给动画层。
 window.doubear?.onCueColor(color => { if (/^#[0-9a-f]{6}$/i.test(color)) newNote.style.setProperty('--cue-paper', color); });
 
-/* ---- 小熊的形变反馈：只对现有这张图做拉扯、回弹、压扁 ---- */
+// 原画的细线直接缩到实寸会小于一像素。启动时在四倍画布上向四邻各补 1 点墨，
+// 再缩成两倍缓存。动作只变换缓存，不逐帧重采整张原画，也不读取像素。
+function prepareBearArt() {
+  const stand = document.getElementById('standArt');
+  const journal = document.getElementById('journalArt');
+  if (!stand.naturalWidth || !journal.naturalWidth) return;
+  const canvas = size => {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    return c;
+  };
+  const sample = canvas(360);
+  const ink = sample.getContext('2d');
+  ink.imageSmoothingQuality = 'high';
+  ink.globalCompositeOperation = 'darken';
+  ink.beginPath();
+  ink.rect(40, 5, 280, 327);
+  ink.clip();
+  // 原画脚底中心、原高、显示高度。五种姿态都以 (45, 81) 为支点。
+  function pose(name, sheet, x, y, h, height) {
+    const k = 4 * height / h;
+    ink.clearRect(0, 0, 360, 360);
+    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ink.drawImage(sheet, 180 - x * k + dx, 324 - y * k + dy, sheet.naturalWidth * k, sheet.naturalHeight * k);
+    }
+    const layer = canvas(180);
+    layer.className = 'pose-' + name;
+    const ctx = layer.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(sample, 0, 0, 180, 180);
+    return layer;
+  }
+  bear.append(
+    pose('stand', stand, 748, 711, 598, 75),
+    pose('cue', journal, 910, 605, 565, 75),
+    pose('read', journal, 345, 1210, 484, 67),
+    pose('back', journal, 920, 1229, 575, 75),
+    pose('peek', journal, 335, 605, 570, 75),
+  );
+}
+window.addEventListener('load', prepareBearArt, { once: true });
+
+/* 侧站为常驻姿态。抽纸时纸由动画层接管，不能留下画在袋里的第二张。 */
+function restPose() {
+  bear.className = selected && !noteDown?.started ? 'bear cue' : 'bear stand';
+}
+
+// 侧站轮廓相对脚底中心向两边最多 23px，向上 76px。快速甩动和撞边会叠加倾角与拉伸。
+// 先收住横向倾角，再按剩余高度限制拉伸。这里的限制只影响形变，不改变拖动速度或计数位置。
+function sway(degrees, width = 1, height = 1) {
+  const angle = Math.max(-14, Math.min(14, degrees));
+  const sx = Math.max(.7, Math.min(1.2, width));
+  const radians = Math.abs(angle) * Math.PI / 180;
+  // 两只脚离锚点最远约 18px。倾斜时让低侧脚踩在原地，不钻到计数牌后面。
+  const lift = 18 * sx * Math.sin(radians);
+  const maxY = (78 - lift - 23 * sx * Math.sin(radians)) / (76 * Math.cos(radians));
+  const sy = Math.max(.68, Math.min(maxY, height));
+  return `translateY(${(-lift).toFixed(2)}px) rotate(${angle.toFixed(2)}deg) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+}
+
+/* ---- 小熊的形变反馈 ---- */
 let bearMotion = null;
 let bearKind = '';
-function bearPlay(frames, duration, kind = '') {
-  endEgg();
-  endFace(); endTurn(); endArrive();
+function stopMotion() {
   bearMotion?.cancel();
+  bearMotion = null;
   bear.style.transform = '';
+  pet.classList.remove('is-acting');
+}
+// 每一拍独立缓入缓出，避免整段统一减速导致第一拍几乎看不清、末尾拖住不动。
+function smoothBeats(frames) {
+  return frames.map(frame => ({ easing: 'ease-in-out', ...frame }));
+}
+function bearPlay(frames, duration, kind = '') {
+  endEgg(); endFace(); endTurn(); endArrive(); stopMotion();
   if (reduced) return;
   bearKind = kind;
-  bearMotion = bear.animate(frames, { duration, easing: 'ease-out' });
+  pet.classList.add('is-acting');
+  const motion = bearMotion = bear.animate(smoothBeats(frames), { duration });
+  motion.onfinish = () => { if (motion === bearMotion) stopMotion(); };
 }
 /** 别的形变（扯、弹、吞、点头）还在做时，键盘的轻颤让路。 */
 function bearBusy() {
-  return !!bear.style.transform || (bearMotion?.playState === 'running' && bearKind !== 'tick');
+  return !!(arriving || turn || lean || down || noteDown || selected) || !!bear.style.transform || (bearMotion?.playState === 'running' && bearKind !== 'tick');
 }
 /** 纸还卡在手里：身体朝拖动方向被扯歪、略拉长。t 为 0–1 的绷紧程度。 */
 function bearTug(dx, dy, t) {
@@ -55,8 +129,8 @@ function bearTug(dx, dy, t) {
   const { lean, stretch } = feel.bear;
   const ux = dx / dist, uy = dy / dist;
   endFace(); endTurn(); endArrive();
-  bearMotion?.cancel();
-  bear.style.transform = `rotate(${lean * t * ux}deg) scale(${1 + stretch * t * Math.abs(ux)}, ${1 + stretch * t * (uy < 0 ? -uy : uy * -0.5)})`;
+  stopMotion(); pet.classList.add('is-acting');
+  bear.style.transform = sway(lean * t * ux, 1 + stretch * t * Math.abs(ux), 1 + stretch * t * (uy < 0 ? -uy : uy * -0.5));
 }
 /** 啵：纸脱手，身体向反方向弹回，晃两下。 */
 function bearPop(dx) {
@@ -65,9 +139,9 @@ function bearPop(dx) {
   const from = bear.style.transform || 'none';
   bearPlay([
     { transform: from },
-    { transform: `rotate(${-lean * 0.7 * side}deg) scale(${1 - stretch}, ${1 + stretch * 0.8})`, offset: 0.22 },
-    { transform: `rotate(${lean * 0.35 * side}deg) scale(${1 + stretch * 0.5}, ${1 - stretch * 0.4})`, offset: 0.48 },
-    { transform: `rotate(${-lean * 0.12 * side}deg) scale(${1 - stretch * 0.2}, ${1 + stretch * 0.2})`, offset: 0.74 },
+    { transform: sway(-lean * .7 * side, 1 - stretch, 1 + stretch * .8), offset: 0.22 },
+    { transform: sway(lean * .35 * side, 1 + stretch * .5, 1 - stretch * .4), offset: .48 },
+    { transform: sway(-lean * .12 * side, 1 - stretch * .2, 1 + stretch * .2), offset: .74 },
     { transform: 'none' },
   ], popMs);
 }
@@ -77,7 +151,7 @@ function bearGulp() {
   bearPlay([
     { transform: 'none' },
     { transform: `scale(${1 + g}, ${1 - g})`, offset: 0.2 },
-    { transform: `scale(${1 - g * 0.55}, ${1 + g * 0.6})`, offset: 0.48 },
+    { transform: sway(0, 1 - g * .55, 1 + g * .6), offset: 0.48 },
     { transform: `scale(${1 + g * 0.2}, ${1 - g * 0.2})`, offset: 0.74 },
     { transform: 'none' },
   ], gulpMs);
@@ -89,11 +163,11 @@ let tickSide = 1;
 function bearTick() {
   if (bearBusy()) return;
   tickSide = -tickSide;
-  // 幅度在 feel.json 的 bear.tickTilt（歪几度）、tickSquash（压扁多少）；用户 11-25 要再大一点更可爱。
+  // 幅度在 feel.json 的 bear.tickTilt（歪几度）、tickSquash（压扁多少）。
   const { tickTilt = 1.6, tickSquash = 0.028 } = feel.bear;
   bearPlay([
     { transform: 'none' },
-    { transform: `rotate(${tickTilt * tickSide}deg) scale(${1 + tickSquash * 0.8}, ${1 - tickSquash})`, offset: 0.35 },
+    { transform: sway(tickTilt * tickSide, 1 + tickSquash * .8, 1 - tickSquash), offset: 0.35 },
     { transform: 'none' },
   ], 180, 'tick');
 }
@@ -101,283 +175,143 @@ function bearNod() {
   if (bearBusy()) return;
   bearPlay([
     { transform: 'none' },
-    { transform: 'rotate(-2.5deg) scale(1.02, .94)', offset: 0.3 },
-    { transform: 'rotate(1deg) scale(.99, 1.025)', offset: 0.62 },
+    { transform: sway(-2.5, 1.02, .94), offset: 0.3 },
+    { transform: sway(1, .99, 1.025), offset: 0.62 },
     { transform: 'none' },
   ], 420, 'nod');
 }
 
-/* ---- 小镇窗口打开时（双击、托盘）：熊按 3D 方式转到背面，扭两下屁股、回头偷瞄一眼，再转回来 ----
-   主进程开窗时发 pet:react 'board' 'open'；关窗时发 'close'，熊压扁一下把窗口「接回来」。
-   用一张背面图（assets/bear/pose/back.png，背上露出粉色 7 字尾巴）：静止图转到侧面看不见时换成背面图，再转出来；回来同理。
-   背面图还没有时不转（用户 11-25：转身要用背面图）。回头偷瞄图（back-peek.png）没有时只扭屁股。见《设计记录》10.2、11。 */
-const FRONT = bear.getAttribute('src');
-const BACK = 'assets/bear/pose/back.png';
-const PEEK = 'assets/bear/pose/back-peek.png';
-const imageReady = new Map(); // 图 → Promise<boolean>：读得出来没有
-function loadImage(src) {
-  if (!imageReady.has(src)) imageReady.set(src, new Promise(resolve => {
-    const img = new Image();
-    img.onload = () => img.decode().then(() => resolve(true), () => resolve(true));
-    img.onerror = () => resolve(false);
-    img.src = src;
-  }));
-  return imageReady.get(src);
-}
-const loadBack = () => loadImage(BACK);
-let turn = null; // 正在转：{ cancelled }
-let arriving = null; // 正在出场：{ cancelled, raf, portalAnim, timer }
-function clearArriveVars() {
-  bear.style.transformOrigin = '';
-  pet.style.removeProperty('--shadow-sx');
-  pet.style.removeProperty('--shadow-sy');
-  pet.style.removeProperty('--shadow-op');
-}
+/* ---- 出场只在 90 × 90 的熊区内运动，牌子另占底部。按试样在腾空时收身。 ---- */
+let turn = null;
+let arriving = null;
 function endArrive() {
-  if (!arriving) {
-    document.body.classList.remove('is-arriving');
-    pet.classList.remove('is-shaking');
-    clearArriveVars();
-    if (portal) portal.hidden = true;
-    return;
+  if (arriving) {
+    arriving.landing.cancel();
+    arriving.body.cancel();
+    arriving.hole.cancel();
+    arriving.shadow.cancel();
+    arriving = null;
+    clearMarks('sparkle', 'dust', 'ring');
+    keyCount.classList.remove('is-pop');
   }
-  arriving.cancelled = true;
-  if (arriving.raf) cancelAnimationFrame(arriving.raf);
-  clearTimeout(arriving.timer);
-  arriving.portalAnim?.cancel();
-  arriving = null;
-  if (bearKind === 'arrive') bearMotion?.cancel();
-  bear.style.opacity = '';
-  bear.style.clipPath = '';
-  bear.style.transform = '';
-  clearArriveVars();
-  bear.src = FRONT;
-  document.body.classList.remove('is-arriving', 'is-turned');
-  pet.classList.remove('is-shaking');
+  document.body.classList.remove('is-arriving', 'is-landing');
   if (portal) portal.hidden = true;
-  clearMarks('sparkle', 'dust', 'ring');
 }
-/** 别的形变要来、被拖走：立刻转回正面。 */
 function endTurn() {
   if (!turn) return;
-  turn.cancelled = true;
   turn = null;
-  if (bearKind === 'turn') bearMotion?.cancel();
-  bear.src = FRONT;
-  document.body.classList.remove('is-turned');
+  stopMotion();
+  restPose();
 }
-async function bearArrive() {
-  if (reduced) { endArrive(); return; }
-  if (down || noteDown) return;
-  endFace(); endTurn(); endEgg(); endArrive();
-  bearMotion?.cancel(); bear.style.transform = '';
-  clearMarks();
-  const a = { cancelled: false, raf: 0, portalAnim: null, timer: 0 };
-  arriving = a;
-  document.body.classList.add('is-arriving');
-  pet.style.setProperty('--shadow-op', '0');
-  // 预热背面图，最多等 120ms 不卡开场；没加载好就不换背面图照样转。
-  const hasBack = await Promise.race([loadBack(), new Promise(r => setTimeout(() => r(false), 120))]);
-  if (arriving !== a || a.cancelled) return;
-  const { arriveAirMs = 380, arriveSpins = 2, arriveLandMs = 350, arriveSquash = 0.34 } = feel.bear;
 
-  // 0. 脚底纸洞「啵」地猛撑开（90ms）
-  if (portal) {
-    portal.hidden = false;
-    a.portalAnim = portal.animate([
-      { transform: 'scale(.05, .08)', opacity: 0 },
-      { transform: 'scale(1.16, 1.08)', opacity: 1, offset: .6 },
-      { transform: 'scale(1)', opacity: 1 },
-    ], { duration: 90, easing: 'cubic-bezier(.34, 1.56, .64, 1)' });
-    await a.portalAnim.finished.catch(() => {});
-    if (arriving !== a || a.cancelled) return;
-  }
-
-  // 1. 单 rAF 五拍体积守恒形变 + 地面影子联动 + 极速 2 圈 3D 旋转
-  bear.style.opacity = '1';
-  bear.style.transformOrigin = '50% 58%';
-  const totalDeg = Math.max(1, Math.round(arriveSpins)) * 360;
-  let portalClosed = false;
-  await new Promise(resolve => {
-    const start = performance.now();
-    const lerp = (u, v, k) => u + (v - u) * k;
-    const tick = now => {
-      if (arriving !== a || a.cancelled) { resolve(); return; }
-      const t = Math.min(1, (now - start) / arriveAirMs);
-
-      let y = 0;
-      let sx = 1;
-      let sy = 1;
-      let tilt = 0;
-      let shScale = 0.42;
-      let shOp = 0;
-
-      if (t <= 0.12) {
-        // 第1拍：出洞压扁蓄力（长宽反差积蓄弹射势能）
-        const p = t / 0.12;
-        y = lerp(16, 12.5, p);
-        sx = lerp(0.55, 1.18, p);
-        sy = lerp(0.55, 0.72, p);
-        tilt = -3 * p;
-        shOp = 0;
-      } else if (t <= 0.44) {
-        // 第2拍：剧烈竖向拉长弹射起跳（长软陶柱 + 前倾，影子升空变小淡）
-        const p = (t - 0.12) / 0.32;
-        const easeOut = 1 - Math.pow(1 - p, 2.8);
-        y = lerp(12.5, -13, easeOut);
-        const mid = Math.sin(p * Math.PI);
-        sx = lerp(0.68, 0.94, easeOut) - mid * 0.04;
-        sy = lerp(1.32, 1.04, easeOut) + mid * 0.06;
-        tilt = -9 * (1 - p * 0.8);
-        shScale = lerp(0.82, 0.42, easeOut);
-        shOp = lerp(0.55, 0.26, easeOut);
-      } else if (t <= 0.58) {
-        // 第3拍：顶点滞空团身成圆球（横向鼓圆、俏皮偏角，影子最淡最小）
-        const p = (t - 0.44) / 0.14;
-        const bulge = Math.sin(p * Math.PI);
-        y = -13 - bulge * 0.8;
-        sx = 1 + bulge * 0.16;
-        sy = 1 - bulge * 0.15;
-        tilt = 6 * bulge;
-        shScale = 0.4;
-        shOp = 0.25;
-      } else {
-        // 第4拍：重力加速俯冲再拉长（越落越猛，影子迅速放大变黑提示撞击）
-        const q = (t - 0.58) / 0.42;
-        const fall = Math.pow(q, 2.5);
-        y = -13 * (1 - fall);
-        sx = lerp(1.04, 0.72, fall);
-        sy = lerp(0.96, 1.34, fall);
-        tilt = 5 * Math.sin(q * Math.PI * 0.8);
-        shScale = lerp(0.42, 1.28, fall);
-        shOp = lerp(0.26, 0.88, fall);
-      }
-
-      pet.style.setProperty('--shadow-sx', shScale.toFixed(2));
-      pet.style.setProperty('--shadow-sy', shScale.toFixed(2));
-      pet.style.setProperty('--shadow-op', shOp.toFixed(2));
-
-      if (t < 0.24) {
-        const clip = (1 - t / 0.24) * 24;
-        bear.style.clipPath = `inset(0 0 ${clip.toFixed(1)}% 0)`;
-      } else if (bear.style.clipPath) {
-        bear.style.clipPath = '';
-      }
-      if (!portalClosed && t >= 0.18 && portal) {
-        portalClosed = true;
-        a.portalAnim = portal.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.04, .08)', opacity: 0 }], { duration: 100, easing: 'ease-in' });
-        a.portalAnim.finished.then(() => { if (arriving === a && !a.cancelled) portal.hidden = true; }, () => {});
-      }
-
-      // 极速 3D 转圈：爆发旋转（1 - (1-t)^2.2），落前刹正回 0°
-      const spin = 1 - Math.pow(1 - t, 2.2);
-      const deg = (totalDeg * spin) % 360;
-      const isBack = hasBack && deg > 90 && deg < 270;
-      const nextSrc = isBack ? BACK : FRONT;
-      if (bear.getAttribute('src') !== nextSrc) {
-        bear.src = nextSrc;
-        document.body.classList.toggle('is-turned', isBack);
-      }
-      const ry = isBack ? deg - 180 : (deg >= 270 ? deg - 360 : deg);
-      bear.style.transform = `translateY(${y.toFixed(2)}vw) perspective(460px) rotate(${tilt.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
-
-      if (t < 1) a.raf = requestAnimationFrame(tick);
-      else { a.raf = 0; resolve(); }
-    };
-    a.raf = requestAnimationFrame(tick);
-  });
-  if (arriving !== a || a.cancelled) return;
-
-  // 2. 第5拍：砸地顿帧 + 影子横压放大 + 灰尘冲击波震动 + PUNCH 亮姿定格
-  document.body.classList.remove('is-arriving', 'is-turned');
-  bear.src = FRONT;
-  bear.style.opacity = '';
-  bear.style.clipPath = '';
-  bear.style.transformOrigin = '';
-  if (portal) portal.hidden = true;
-
-  pet.style.setProperty('--shadow-sx', '1.55');
-  pet.style.setProperty('--shadow-sy', '1.25');
-  pet.style.setProperty('--shadow-op', '0.95');
-  setTimeout(() => {
-    if (arriving === a && !a.cancelled) {
-      pet.style.removeProperty('--shadow-sx');
-      pet.style.removeProperty('--shadow-sy');
-      pet.style.removeProperty('--shadow-op');
-    }
-  }, Math.round(arriveLandMs * 0.45));
-
-  pet.classList.remove('is-shaking'); void pet.offsetWidth; pet.classList.add('is-shaking');
-  a.timer = setTimeout(() => pet.classList.remove('is-shaking'), 130);
-  if (!keyCount.hidden) {
-    keyCount.classList.remove('is-pop'); void keyCount.offsetWidth; keyCount.classList.add('is-pop');
-  }
-  showMark('ring', { ms: 340 });
-  showMark('dust', { cls: 'is-left', ms: 540 });
-  showMark('dust', { cls: 'is-right', ms: 540 });
-  showMark('sparkle', { ms: 460 });
-
-  const squashX = (1 + arriveSquash * 1.06).toFixed(3);
-  const squashY = (1 - arriveSquash).toFixed(3);
-  bearKind = 'arrive';
-  bearMotion = bear.animate([
-    { transform: `scale(${squashX}, ${squashY})` },
-    { transform: `scale(${squashX}, ${squashY})`, offset: 0.15, easing: 'cubic-bezier(.2, 1.45, .4, 1)' },
-    { transform: 'translateY(-4.5vw) rotate(-5deg) scale(.88, 1.14)', offset: 0.38, easing: 'ease-in-out' },
-    { transform: 'rotate(2.2deg) scale(1.06, .94)', offset: 0.68, easing: 'ease-in-out' },
-    { transform: 'none' },
-  ], { duration: arriveLandMs, easing: 'linear' });
-  await bearMotion.finished.catch(() => {});
-  if (arriving === a) { bear.style.transform = ''; clearArriveVars(); arriving = null; }
+// 时间按纸洞 90、空中 380、落地 350 毫秒的原节奏分段。位置以脚底 (45,81) 为锚点。
+function arrivalBeats({ arriveAirMs = 380, arriveLandMs = 350, arriveSquash = .29 }) {
+  const air = Math.max(1, arriveAirMs);
+  const airAt = ms => 90 + air * (ms - 90) / 380;
+  const after = ms => 90 + air + Math.max(1, arriveLandMs) * ms / 350;
+  const g = Math.min(.32, Math.max(0, arriveSquash));
+  // 毫秒、离地高度、横比、纵比、倾角。
+  return [
+    [0, 0, 0, 0, 0], [78, 0, 0, 0, 0],
+    [airAt(160), 0, .84, .30, -3], [airAt(202), 0, 1.01, .54, -4],
+    [airAt(263), 6, .92, .77, -3], [airAt(353), 15, .91, .81, 2],
+    [airAt(398), 13, .95, .84, 3], [after(16), 0, 1, .97, 0],
+    [after(88), 0, 1 + .6 * g, 1 - .7 * g, 0], [after(190), 1, .97, .99, -2],
+    [after(263), 0, 1.03, .972, 1], [after(350), 0, 1, 1, 0],
+  ];
 }
-async function bearTurn() {
-  if (reduced || !(await loadBack())) return;
-  if (down || noteDown) return;
-  endFace(); endTurn(); endArrive(); endEgg(); bearMotion?.cancel(); bear.style.transform = '';
-  clearMarks();
-  const t = { cancelled: false };
-  turn = t;
-  const { turnMs = 170, turnHoldMs = 900 } = feel.bear;
-  const step = (frames, ms) => {
-    bearKind = 'turn';
-    bearMotion = bear.animate(frames, { duration: ms, easing: 'linear' }); // 每段的快慢写在关键帧自己的 easing 上
-    return bearMotion.finished.then(() => !t.cancelled, () => false);
+function arrivalFrame(beats, t) {
+  const j = beats.findIndex(([ms], i) => i > 0 && t <= ms);
+  const a = beats[j - 1], b = beats[j];
+  // 同向速度取调和平均，只有折返时停下来。相邻两段共用切线，且不会冲过安全边界。
+  const dt = b[0] - a[0], p = (t - a[0]) / dt;
+  const slope = (a, b, i) => (b[i] - a[i]) / (b[0] - a[0]);
+  const tangent = (left, right) => left * right > 0 ? 2 * left * right / (left + right) : 0;
+  const mix = i => {
+    const v = slope(a, b, i);
+    const start = j > 1 ? tangent(slope(beats[j - 2], a, i), v) : 0;
+    const end = beats[j + 1] ? tangent(v, slope(b, beats[j + 1], i)) : 0;
+    return a[i] + (b[i] - a[i]) * p * p * (3 - 2 * p)
+      + dt * p * (1 - p) * ((1 - p) * start - p * end);
   };
-  // 一个姿态：绕竖轴转 ry 度，再横竖各缩放一点（压低蓄力、转的时候身子拔高、落定时压扁）。
-  const k = (ry, sx = 1, sy = 1, more = {}) => ({ transform: `perspective(700px) rotateY(${ry}deg) scale(${sx}, ${sy})`, ...more });
-  // 转过去（懒懒的）：先往反方向拧一下、身子压低蓄力，再越转越快转到侧面看不见。
-  if (!await step([k(0, 1, 1, { easing: 'ease-out' }), k(-14, 1.03, 0.96, { offset: 0.4, easing: 'cubic-bezier(.55, 0, .9, .45)' }), k(90, 0.98, 1.03)], turnMs * 1.9)) return;
-  bear.src = BACK; document.body.classList.add('is-turned');
-  // 转到背面：冲过头一点，晃一下停住（软陶的重量）。
-  if (!await step([k(-90, 0.98, 1.03, { easing: 'cubic-bezier(.2, .7, .4, 1)' }), k(9, 1.02, 0.98, { offset: 0.5, easing: 'ease-in-out' }), k(-3, 1, 1, { offset: 0.78, easing: 'ease-in-out' }), k(0)], turnMs * 2.2)) return;
-  // 背对着：先扭两下屁股。一张图没法弯腰，就绕胸口转：头几乎不动，屁股连着背上的 7 左右甩。
-  const { wiggleDeg = 6, peekMs = 900 } = feel.bear;
-  const w = (deg, more = {}) => ({ transform: `rotate(${deg}deg) scale(${1 + Math.abs(deg) * 0.004}, ${1 - Math.abs(deg) * 0.003})`, transformOrigin: '50% 38%', easing: 'ease-in-out', ...more });
-  if (!await step([w(0), w(0, { offset: 0.16 }), w(-wiggleDeg, { offset: 0.3 }), w(wiggleDeg, { offset: 0.48 }), w(-wiggleDeg * 0.8, { offset: 0.64 }), w(wiggleDeg * 0.6, { offset: 0.8 }), w(0)], turnHoldMs)) return;
-  // 再回头偷瞄一眼、坏笑一下（只换头，直接换图）；没有这张图就跳过。
-  if (await loadImage(PEEK) && !t.cancelled) {
-    bear.src = PEEK; // 回头是一下扭过来的（直接换图），配一下压扁当「猛一回头」
-    const ok = await step([
-      { transform: 'scale(1.035, .965)', easing: 'ease-out' },
-      { transform: 'rotate(-3deg) scale(1.01, .99)', offset: 0.18, easing: 'ease-in-out' },
-      { transform: 'rotate(-2deg)', offset: 0.75, easing: 'ease-in' },
-      { transform: 'none' },
-    ], peekMs);
-    if (!ok) return;
-    bear.src = BACK;
+  return { lift: mix(1), sx: mix(2), sy: mix(3), angle: mix(4) };
+}
+function bearArrive() {
+  clearTimeout(arriveFallback);
+  endArrive();
+  if (reduced || down || noteDown || lean || selected) return;
+  endFace(); endTurn(); endEgg(); stopMotion(); clearMarks();
+  cancelPendingSelect();
+  document.body.classList.add('is-arriving');
+  const beats = arrivalBeats(feel.bear);
+  const duration = beats.at(-1)[0];
+  // 每拍预采样，身体、纸洞和接触影由浏览器同帧播放，不在每帧重算样式。
+  const body = [], shadow = [];
+  function sample(ms) {
+    const { lift, sx, sy, angle } = arrivalFrame(beats, ms);
+    const offset = ms / duration;
+    body.push({ offset, transform: `translateY(${-lift}px) rotate(${angle}deg) scale(${sx}, ${sy})`,
+      opacity: Math.max(0, Math.min(1, (ms - 78) / 37)) });
+    shadow.push({ offset, transform: `scaleX(${1 - lift / 30})`,
+      opacity: Math.max(0, Math.min(1, (ms - 195) / 60)) * (1 - lift / 22) });
   }
-  // 转回来（干脆）：不蓄力，一下转到侧面。
-  if (!await step([k(0, 1, 1, { easing: 'cubic-bezier(.5, 0, .9, .5)' }), k(90, 0.98, 1.03)], turnMs * 0.85)) return;
-  bear.src = FRONT; document.body.classList.remove('is-turned');
-  // 回正：冲过头更多、来回弹两下，落定时压扁一下——「好啦，转回来了」。
-  if (!await step([
-    k(-90, 0.98, 1.03, { easing: 'cubic-bezier(.15, .8, .35, 1)' }),
-    k(16, 1.03, 0.96, { offset: 0.42, easing: 'ease-in-out' }),
-    k(-7, 0.99, 1.02, { offset: 0.66, easing: 'ease-in-out' }),
-    k(3, 1.01, 0.99, { offset: 0.85, easing: 'ease-in-out' }),
-    k(0),
-  ], turnMs * 2.8)) return;
-  turn = null;
+  sample(0);
+  for (let j = 1; j < beats.length; j++) {
+    const from = beats[j - 1][0], to = beats[j][0];
+    for (let i = 1; i < 10; i++) sample(from + (to - from) * i / 10);
+    sample(to);
+  }
+  portal.hidden = false;
+  const timing = { duration, fill: 'both' };
+  const a = arriving = {
+    // 首次绘制可能要等图形资源就绪。用同一动画时间线触发落地，避免计数牌提前弹出。
+    landing: pet.animate([], { duration: beats[7][0] }),
+    body: bear.animate(body, timing),
+    shadow: pet.animate(shadow, { ...timing, pseudoElement: '::before' }),
+    hole: portal.animate([{ transform: 'scale(0)' }, { transform: 'scale(1)', offset: .36 },
+      { transform: 'scale(1)', offset: .62 }, { transform: 'scale(0)' }], { ...timing, duration: beats[4][0] }),
+  };
+  a.landing.onfinish = () => {
+    if (arriving !== a) return;
+    document.body.classList.add('is-landing');
+    if (!keyCount.hidden) keyCount.classList.add('is-pop');
+    showMark('ring', { ms: 180 });
+    showMark('dust', { cls: 'is-left', ms: 265 });
+    showMark('dust', { cls: 'is-right', ms: 265 });
+    showMark('sparkle', { ms: 310 });
+  };
+  a.body.onfinish = () => { if (arriving === a) endArrive(); };
+}
+
+/* 开面板时用二维侧身、背身和回看换姿。每次打断都撤掉旧段，不能在稍后换回旧图。 */
+async function bearTurn() {
+  if (reduced || down || noteDown || lean) return;
+  cancelPendingSelect();
+  if (selected) setSelected(false);
+  endFace(); endTurn(); endArrive(); endEgg(); stopMotion(); clearMarks();
+  const t = turn = {};
+  pet.classList.add('is-acting');
+  const { turnMs = 170, turnHoldMs = 900, wiggleDeg = 6, peekMs = 900 } = feel.bear;
+  const k = (angle = 0, x = 1, y = 1) => ({ transform: sway(angle, x, y) });
+  const bend = k(-3, .76, .92);
+  const step = (pose, frames, ms) => {
+    bear.className = 'bear ' + pose;
+    bearKind = 'turn';
+    bearMotion = bear.animate(smoothBeats(frames), { duration: ms, fill: 'forwards' });
+    const active = bearMotion;
+    return active.finished.then(() => {
+      active.cancel();
+      return turn === t;
+    }, () => false);
+  };
+  if (!await step('stand', [k(), k(3, 1.04, .94), bend], turnMs * 1.4)) return;
+  if (!await step('back', [bend, k(3, 1.04, .97), k()], turnMs)) return;
+  const w = angle => k(Math.max(-6, Math.min(6, angle)), 1 + Math.abs(angle) * .004, 1);
+  if (!await step('back', [w(0), w(-wiggleDeg), w(wiggleDeg), w(-wiggleDeg * .8), w(wiggleDeg * .6), w(0)], turnHoldMs)) return;
+  if (peekMs > 0 && !await step('peek', [k(), { ...k(-2, 1.03, .96), offset: .18 },
+    { ...k(), offset: .48 }, { ...k(), offset: .77 }, bend], peekMs)) return;
+  if (!await step('stand', [peekMs > 0 ? bend : k(), k(3, 1.05, .96), k(-2, .99, 1.01), k()], turnMs * 1.8)) return;
+  endTurn();
 }
 
 /* ---- 漫画符号（样子在 pet.css 的 .mark）：只在少数时刻冒一下，一两秒就消失；只表达熊自己的状态 ---- */
@@ -412,63 +346,51 @@ function clearMarks(...names) {
   }
 }
 
-/* ---- 偶尔的表情：没人碰、也没在用电脑时，隔一阵换一下脸（闭眼眨一下、低头瞄口袋、瞟旁边、打个小哈欠），停一会儿换回 ----
-   图是局部改过的静止图（只有脸不同，见《设计记录》10.2），所以直接换图，不淡入淡出——眨眼、转眼珠本来就是一下子的事；
-   呼吸、形变照常叠在上面。一按键、一碰熊、一拖、一转身，立刻换回正脸。 */
-const FACES = {
-  blink: 'assets/bear/face/blink.png',
-  pocket: 'assets/bear/face/look-pocket.png',
-  side: 'assets/bear/face/look-side.png',
-  yawn: 'assets/bear/face/yawn.png',
-};
-// 眨眼最常见，打哈欠最少。
-const FACE_WEIGHTS = [['blink', 5], ['pocket', 2], ['side', 2], ['yawn', 1]];
-const CHECK_FACES = ['blink', 'pocket', 'side', 'yawn'];
+/* 保留原空闲门槛。每段安静时间先坐读一次，后续穿插短表情。 */
+const FACE_WEIGHTS = [['blink', 5], ['pocket', 2], ['side', 2], ['yawn', 1], ['read', 2]];
+const CHECK_FACES = ['read', 'blink', 'pocket', 'side', 'yawn'];
 let checkFace = 0;
-let facesLoaded = null;
 let faceTimer = 0;
-let face = null; // 正在换脸：{ timers }
-function loadFaces() {
-  facesLoaded ??= Promise.all(Object.values(FACES).map(src => { const img = new Image(); img.src = src; return img.decode(); }))
-    .then(() => true, () => { facesLoaded = null; return false; });
-  return facesLoaded;
-}
+let face = null;
+let readSinceInput = false;
 function endFace() {
   if (!face) return;
-  face.timers.forEach(clearTimeout);
+  clearTimeout(face.timer);
+  face.motion?.cancel();
   face = null;
-  bear.src = FRONT;
+  restPose();
   clearMarks('dots', 'zz');
 }
 function pickFace() {
+  if (!readSinceInput) return 'read';
   let r = Math.random() * FACE_WEIGHTS.reduce((sum, [, w]) => sum + w, 0);
   for (const [name, w] of FACE_WEIGHTS) { r -= w; if (r < 0) return name; }
   return 'blink';
 }
-/** 一段换脸：[[图, 停多久], …] 依次换，最后回正脸。force：检核菜单点的，不看时机。 */
-async function playFace(name, force = false) {
-  if (reduced || !(await loadFaces())) return;
-  if (!force && (face || turn || lean || !idleOk())) return;
-  if (turn || lean) return; // 检核时也不和转身、拖动抢
+function playFace(name, force = false) {
+  if (reduced || bearBusy() || selected || (!force && (face || !idleOk()))) return;
   endFace();
   const { blinkMs = 160, lookMs = 1800, yawnMs = 1500 } = idleFeel;
-  const steps = {
-    blink: Math.random() < 0.3 ? [[FACES.blink, blinkMs], [FRONT, blinkMs * 1.4], [FACES.blink, blinkMs]] : [[FACES.blink, blinkMs]],
-    pocket: [[FACES.pocket, lookMs]],
-    side: [[FACES.side, lookMs]],
-    yawn: [[FACES.yawn, yawnMs], [FACES.blink, blinkMs * 2]],
-  }[name] ?? [];
-  const f = { timers: [] };
-  face = f;
-  let at = 0;
-  for (const [src, ms] of steps) {
-    f.timers.push(setTimeout(() => { if (face === f) bear.src = src; }, at));
-    at += ms;
+  const duration = { blink: blinkMs, pocket: lookMs, side: lookMs, yawn: yawnMs, read: 12000 }[name];
+  face = { timer: setTimeout(endFace, duration) };
+  if (name === 'read') {
+    readSinceInput = true;
+    bear.className = 'bear read';
+  } else if (name === 'side') {
+    bear.className = 'bear peek';
+    showMark('dots', { ms: lookMs });
+  } else if (name === 'pocket') {
+    // 身体稍向前倾，看一眼袋口，只有单击才露出可抽的小纸。
+    face.motion = bear.animate([{ transform: 'none' }, { transform: sway(-6, 1.06, .9), offset: .2 },
+      { transform: sway(-6, 1.06, .9), offset: .8 }, { transform: 'none' }], { duration, easing: 'ease-in-out' });
+  } else {
+    bear.className = 'bear stand blink';
+    if (name === 'yawn') {
+      showMark('zz', { ms: yawnMs });
+      face.motion = bear.animate([{ transform: 'none' }, { transform: sway(4, .94, .99) },
+        { transform: 'none' }], { duration, easing: 'ease-in-out' });
+    }
   }
-  f.timers.push(setTimeout(() => { if (face === f) endFace(); }, at));
-  // 瞟旁边时头边冒「…」（发呆）；打哈欠时飘起 z（犯困）。眨眼、看口袋太常见或太轻，不配符号。
-  if (name === 'side') f.timers.push(setTimeout(() => { if (face === f) showMark('dots', { ms: lookMs - 250 }); }, 250));
-  if (name === 'yawn') f.timers.push(setTimeout(() => { if (face === f) showMark('zz', { ms: yawnMs + blinkMs * 2 }); }, 150));
 }
 function scheduleFace(ms) {
   clearTimeout(faceTimer);
@@ -492,7 +414,8 @@ function leanStart(event) {
   if (reduced) return;
   if (lean) cancelAnimationFrame(lean.raf); // 甩出去还在滑，又被抓住
   endEgg();
-  endFace(); endTurn(); endArrive(); bearMotion?.cancel();
+  endFace(); endTurn(); endArrive(); stopMotion();
+  pet.classList.add('is-acting');
   clearMarks();
   const now = performance.now();
   lean = { x: event.screenX, y: event.screenY, at: now, vx: 0, vy: 0, angle: 0, av: 0, sy: 0, sv: 0, wx: 0, wxv: 0, wy: 0, wyv: 0, pvx: 0, pvy: 0, last: now, raf: 0, turns: [], dir: 0, dizzy: false, fling: false, panic: false, wx0: 0, wy0: 0 };
@@ -521,7 +444,7 @@ function leanMove(event) {
 function leanStep(now) {
   const d = lean;
   if (!d) return;
-  const dt = Math.min(0.05, (now - d.last) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - d.last) / 1000));
   d.last = now;
   if (d.fling) {
     // 甩出去以后：手不在了，速度看窗口自己怎么动（主进程在挪）。
@@ -540,13 +463,18 @@ function leanStep(now) {
   const ax = clamp((d.vx - d.pvx) / step, 60), ay = clamp((d.vy - d.pvy) / step, 60);
   d.pvx = d.vx; d.pvy = d.vy;
   // 欠阻尼的弹簧：跟上去时带一点晃（阻尼小一点，荡得起来）。撞墙扁下去的 wx / wy 也是弹簧，弹回来带一点过头。
-  d.av += ((targetAngle + ax * dragSwing - d.angle) * 170 - d.av * 10) * dt; d.angle = clamp(d.angle + d.av * dt, dragMaxTilt + 8);
-  d.sv += ((targetSy - ay * dragSwing * 0.003 - d.sy) * 170 - d.sv * 10) * dt; d.sy = clamp(d.sy + d.sv * dt, 0.12);
-  d.wxv += (-d.wx * 260 - d.wxv * 11) * dt; d.wx += d.wxv * dt;
-  d.wyv += (-d.wy * 260 - d.wyv * 11) * dt; d.wy += d.wyv * dt;
+  // 遇到长帧，分小步积分，避免一帧内直接甩到极限。
+  const steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    d.av += ((targetAngle + ax * dragSwing - d.angle) * 170 - d.av * 10) * h; d.angle = clamp(d.angle + d.av * h, dragMaxTilt + 8);
+    d.sv += ((targetSy - ay * dragSwing * 0.003 - d.sy) * 170 - d.sv * 10) * h; d.sy = clamp(d.sy + d.sv * h, 0.12);
+    d.wxv += (-d.wx * 260 - d.wxv * 11) * h; d.wx += d.wxv * h;
+    d.wyv += (-d.wy * 260 - d.wyv * 11) * h; d.wy += d.wyv * h;
+  }
   const sx = 1 - d.sy * 0.5 - d.wx + d.wy * 0.6, sy = 1 + d.sy + d.wx * 0.6 - d.wy;
-  bear.style.transform = `rotate(${d.angle.toFixed(2)}deg) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
-  marks.style.transform = bear.style.transform; // 汗滴、星星跟着头走
+  bear.style.transform = sway(d.angle, sx, sy);
+  // 汗滴跟随少许，惊吓线、星星、撞墙烟留在各自的安全区内。
+  marks.style.transform = `translateX(${clamp(d.angle * .24, 4)}px)`;
   d.raf = requestAnimationFrame(leanStep);
 }
 /** 松手：快就甩出去（交给主进程滑），慢就原地落地。返回给主进程的速度（像素 / 毫秒），不甩就是 null。 */
@@ -588,7 +516,7 @@ function endEgg() {
   if (!egg) return;
   egg.timers.forEach(clearTimeout);
   egg = null;
-  if (bear.getAttribute('src') === FACES.blink && !face) bear.src = FRONT;
+  if (!face && !turn) restPose();
   clearMarks('stars', 'shock');
 }
 function leanEnd() {
@@ -603,20 +531,20 @@ function leanEnd() {
   clearMarks('sweat', 'shock');
   // 落地：两只脚边各冒一小团烟。
   showMark('puff', { cls: 'is-left' }); showMark('puff', { cls: 'is-right' });
-  const tilt = (-d.angle * 0.3).toFixed(2);
+  const tilt = -d.angle * .3;
   if (d.dizzy) {
     // 晕了：落地后脚底不动、身子左右晃悠悠，越晃越小，头上星星转着；晃完摇摇头回神。
     const s = landSquash;
     bearPlay([
       { transform: from },
-      { transform: `rotate(${tilt}deg) scale(${1 + s}, ${1 - s})`, offset: 0.08 },
-      { transform: 'rotate(-6deg) scale(1.01, .99)', offset: 0.24, easing: 'ease-in-out' },
-      { transform: 'rotate(5deg) scale(.99, 1.01)', offset: 0.42, easing: 'ease-in-out' },
-      { transform: 'rotate(-4deg)', offset: 0.58, easing: 'ease-in-out' },
-      { transform: 'rotate(3deg)', offset: 0.72, easing: 'ease-in-out' },
-      { transform: 'rotate(-2deg)', offset: 0.82 },
-      { transform: 'rotate(1.5deg)', offset: 0.88 }, // 摇摇头
-      { transform: 'rotate(-1.5deg)', offset: 0.93 },
+      { transform: sway(tilt, 1 + s, 1 - s), offset: 0.08 },
+      { transform: sway(-6, 1.01, .99), offset: 0.24, easing: 'ease-in-out' },
+      { transform: sway(5, .99, 1.01), offset: 0.42, easing: 'ease-in-out' },
+      { transform: sway(-4), offset: 0.58, easing: 'ease-in-out' },
+      { transform: sway(3), offset: 0.72, easing: 'ease-in-out' },
+      { transform: sway(-2), offset: 0.82 },
+      { transform: sway(1.5), offset: 0.88 }, // 摇摇头
+      { transform: sway(-1.5), offset: 0.93 },
       { transform: 'none' },
     ], dizzyMs, 'dizzy');
     egg = { timers: [setTimeout(() => clearMarks('stars'), dizzyMs * 0.8)] };
@@ -627,25 +555,25 @@ function leanEnd() {
     const s = landSquash * 1.8;
     bearPlay([
       { transform: from },
-      { transform: `rotate(${tilt}deg) scale(${1 + s}, ${1 - s})`, offset: 0.16 },
-      { transform: `scale(${1 - s * 0.4}, ${1 + s * 0.4})`, offset: 0.3 },
+      { transform: sway(tilt, 1 + s, 1 - s), offset: 0.16 },
+      { transform: sway(0, 1 - s * .4, 1 + s * .4), offset: 0.3 },
       { transform: 'none', offset: 0.4 },
-      { transform: 'rotate(4deg)', offset: 0.5 },
-      { transform: 'rotate(-4deg)', offset: 0.6 },
-      { transform: 'rotate(3deg)', offset: 0.7 },
-      { transform: 'rotate(-2deg)', offset: 0.8 },
+      { transform: sway(4), offset: 0.5 },
+      { transform: sway(-4), offset: 0.6 },
+      { transform: sway(3), offset: 0.7 },
+      { transform: sway(-2), offset: 0.8 },
       { transform: 'none' },
     ], landMs * 3, 'shake');
     const timers = [];
     timers.push(setTimeout(() => { showMark('sweat', { cls: 'is-off is-back-left' }); showMark('sweat', { cls: 'is-off is-back-right' }); }, landMs * 1.3));
-    timers.push(setTimeout(() => { if (egg && !turn && !face) bear.src = FACES.blink; }, landMs * 2.3)); // 呼——
+    timers.push(setTimeout(() => { if (egg && !turn && !face && !selected) bear.className = 'bear stand blink'; }, landMs * 2.3)); // 呼——
     timers.push(setTimeout(() => endEgg(), landMs * 3.4));
     egg = { timers };
     return;
   }
   bearPlay([
     { transform: from },
-    { transform: `rotate(${tilt}deg) scale(${1 + landSquash}, ${1 - landSquash})`, offset: 0.35 },
+    { transform: sway(tilt, 1 + landSquash, 1 - landSquash), offset: 0.35 },
     { transform: `scale(${1 - landSquash * 0.3}, ${1 + landSquash * 0.3})`, offset: 0.7 },
     { transform: 'none' },
   ], landMs, 'land');
@@ -662,7 +590,11 @@ function idleOk() {
 
 function showKeys(press) {
   if (!press || typeof press !== 'object') return;
-  if (press.motion) lastInputAt = Date.now();
+  if (press.motion) {
+    lastInputAt = Date.now();
+    readSinceInput = false;
+    endFace();
+  }
   keyCount.hidden = press.running !== true;
   // 如实写全，三位一空（69 423），一眼认得出。
   if (press.running === true && Number.isFinite(press.total)) keyNum.textContent = String(Math.max(0, Math.floor(press.total))).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
@@ -684,12 +616,15 @@ window.doubear?.onKeys?.(showKeys);
 window.doubear?.keysStatus?.().then(showKeys, () => {});
 
 window.doubear?.onReact?.((kind, value) => {
-  if (kind === 'arrive') { clearTimeout(arriveFallback); void bearArrive(); return; }
+  if (kind === 'arrive') { bearArrive(); return; }
   if (kind === 'face') { playFace(CHECK_FACES[checkFace++ % CHECK_FACES.length], true); return; } // 检核菜单「换个表情」：依次轮一遍
   if (kind === 'fling') { leanFling(value); return; } // 甩出去：撞边、停下
   if (kind === 'gulp') { pet.classList.remove('is-expecting'); bearGulp(); }
   else if (kind === 'board') { if (value === 'open') bearTurn(); else bearGulp(); } // 小镇窗口从熊这里长出来 / 收回熊这里
-  else if (kind === 'expect') pet.classList.toggle('is-expecting', value === true);
+  else if (kind === 'expect') {
+    if (value) { endFace(); endTurn(); endArrive(); }
+    pet.classList.toggle('is-expecting', value === true);
+  }
 });
 
 /* ---- 新版的包裹：下载进度、下好了点开才换、刚换上新版的标签 ---- */
@@ -744,7 +679,12 @@ function paperOnScreen() {
     width, height, tilt,
   };
 }
-function pullStart() { document.body.classList.add('is-pulling'); window.doubear?.noteStart(paperOnScreen()); }
+function pullStart() {
+  const rect = paperOnScreen();
+  document.body.classList.add('is-pulling');
+  bear.className = 'bear stand';
+  window.doubear?.noteStart(rect);
+}
 function pullEnd() {
   window.doubear?.noteEnd();
   document.body.classList.remove('is-pulling');
@@ -753,6 +693,8 @@ function pullEnd() {
 
 pet.addEventListener('pointerdown', event => {
   if (event.button !== 0) return;
+  endFace(); endTurn(); endArrive();
+  lastInputAt = Date.now(); readSinceInput = false;
   // 等着冒小纸时又按下去：这是双击的第二下，不选中、不冒纸。
   const second = !!selectTimer;
   cancelPendingSelect();
@@ -800,9 +742,9 @@ document.addEventListener('dblclick', event => {
 });
 pet.addEventListener('contextmenu', event => { event.preventDefault(); cancelPendingSelect(); setSelected(false); window.doubear?.menu(); });
 window.addEventListener('keydown', event => {
-  if (event.key === 'Escape') setSelected(false);
-  if (selected && event.key === 'Enter' && !event.repeat) {
-    pullStart(); pullEnd();
+  if (event.key === 'Escape') { cancelPendingSelect(); setSelected(false); }
+  if (selected && event.key === 'Enter' && !event.repeat && !event.defaultPrevented) {
+    pullStart(); pullEnd(); setSelected(false);
   }
 });
 window.addEventListener('blur', () => { cancelPendingSelect(); if (!down && !noteDown) setSelected(false); });
@@ -842,7 +784,8 @@ newNote.addEventListener('pointercancel', finishNote);
 newNote.addEventListener('lostpointercapture', finishNote);
 newNote.addEventListener('keydown', event => {
   if (event.key === 'Enter' || event.key === ' ') {
-    event.preventDefault(); pullStart(); pullEnd(); setSelected(false);
+    event.preventDefault();
+    if (selected && !event.repeat) { pullStart(); pullEnd(); setSelected(false); }
   }
 });
 
@@ -852,11 +795,19 @@ window.doubear?.feel?.().then(next => {
   if (next?.pull && next?.bear) feel = next;
   // 待机呼吸的快慢、幅度交给 CSS（pet.css 的 bear-breath）；幅度 0 就是不呼吸。
   if (Number.isFinite(next?.bear?.breathMs)) document.body.style.setProperty('--breath-ms', `${next.bear.breathMs}ms`);
-  if (Number.isFinite(next?.bear?.breathAmp)) document.body.style.setProperty('--breath-amp', String(next.bear.breathAmp));
+  if (Number.isFinite(next?.bear?.breathAmp)) document.body.style.setProperty('--breath-amp', String(Math.min(.035, Math.max(0, next.bear.breathAmp))));
 }, () => {}).finally(() => scheduleFace());
-// 背面图、表情图启动时就读好：第一次双击、第一次换脸不用等图。
-loadBack(); loadImage(PEEK); loadFaces();
+// 运行中切换系统减少动画，立即回到可操作的静止姿态。
+motionPreference.addEventListener?.('change', event => {
+  reduced = event.matches;
+  if (!reduced) { scheduleFace(); return; }
+  clearTimeout(faceTimer);
+  if (lean) { cancelAnimationFrame(lean.raf); lean = null; }
+  endFace(); endTurn(); endArrive(); endEgg(); stopMotion(); clearMarks();
+  marks.style.transform = '';
+  restPose();
+});
 // 兜底：若主进程未发 arrive（或非标准页面环境），最多等 650ms 就自动出场/显出熊，绝不让熊一直隐身。
 const arriveFallback = setTimeout(() => {
-  if (document.body.classList.contains('is-arriving') && !arriving) void bearArrive();
+  if (document.body.classList.contains('is-arriving') && !arriving) bearArrive();
 }, 650);

@@ -2,11 +2,13 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <title>手账熊</title>
+    <title>NotePair</title>
     <link rel="stylesheet" href="pet.css" />
     <link rel="stylesheet" href="../assets/looseleaf/theme.css" />
   </head>
   <body class="town-pet" data-looseleaf="pet">
+    <img hidden id="standArt" alt="" src="../assets/looseleaf/board-bear-poses.png" />
+    <img hidden id="journalArt" alt="" src="assets/bear/pose/journal.png" />
     <aside class="note-cue" id="noteCue" hidden aria-label="拿一张便利贴">
       <div class="note-cue__paper" id="newNote" role="button" tabindex="0" aria-label="拖出一张便利贴"></div>
     </aside>
@@ -15,8 +17,8 @@
       <div class="bear-portal" id="bearPortal" hidden aria-hidden="true">
         <svg viewBox="0 0 80 26"><path class="rim" d="M7 13.5C7 6.8 22 3.2 40.5 3.4 59 3.6 73 7 73 13.3 73 19.8 58 22.8 40 22.6 21 22.4 7 19.6 7 13.5Z"/><path class="hole" d="M12.5 13.6C12.5 9.2 24.5 6.8 40.2 6.8 56 6.8 67.5 9.4 67.5 13.4 67.5 17.6 55.6 19.6 40 19.6 24.5 19.6 12.5 17.4 12.5 13.6Z"/></svg>
       </div>
-      <img src="assets/pet.png" alt="手账熊" draggable="false" />
-      <!-- 漫画符号（发呆的「…」、哈欠的 z、被拎着的汗滴、落地的小烟）画在这一层，跟着熊一起斜；只露一两秒。 -->
+      <div id="bear" class="bear stand" role="img" aria-label="NotePair"></div>
+      <!-- 漫画符号（发呆的「…」、哈欠的 z、被拎着的汗滴、落地的小烟）画在这一层，只跟随少量横移；只露一两秒。 -->
       <div class="bear-marks" id="bearMarks" aria-hidden="true"></div>
     </div>
     <!-- 新版的包裹：下载时淡淡的，底下一道铅笔进度线；下好了点开才换上。刚换上新版时只挂一张小标签，3 秒后撕掉。 -->

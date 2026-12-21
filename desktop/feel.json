@@ -38,7 +38,7 @@
     "landSquash": 0.06,
     "landMs": 380,
     "breathMs": 3800,
-    "breathAmp": 0.03,
+    "breathAmp": 0.014,
     "flingMin": 0.5,
     "flingFriction": 6.5,
     "flingBounce": 0.35,
@@ -49,9 +49,8 @@
     "shakeWindowMs": 1300,
     "dizzyMs": 1800,
     "arriveAirMs": 380,
-    "arriveSpins": 2,
     "arriveLandMs": 350,
-    "arriveSquash": 0.34
+    "arriveSquash": 0.29
   },
   "tray": {
     "bonkMs": 800,

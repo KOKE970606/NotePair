@@ -502,6 +502,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>桌面浮窗的普通便利贴与涂鸦板支持经既有 <code>town:remove</code> 自删并关闭浮窗、移除画板占位（仍拒绝删他贴、小镇画板删已拖出贴以及浮窗删饮品一排）；6 秒纸屑撤销期间仅 <code>.tear-pile</code> 接收鼠标，其余透明区域透传桌面。</li>
   </ul>
   <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台和动画层依次加载 <code>language.js</code>、<code>tray-words.js</code>、<code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>。舞台再加载 <code>tray-stage-panel.js</code> 和 <code>tray-stage.js</code>，动画层再加载 <code>fx.js</code>。两页共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。桌面舞台保持分层，通过 <code>tray:stage-shape</code> 将盒子和图标的位置交给 Windows。悬停不改窗口，拖动或弹出面板时临时接住空白，结束后恢复。</p>
+  <p class="lead">桌宠保持 90 × 110 透明窗口。<code>pet.js</code> 和 <code>pet.css</code> 在渲染层切换二维白熊姿态，侧袋纸角沿用原有拉贴通道。出场读取 <code>feel.bear</code> 下的 <code>arriveAirMs</code>、<code>arriveLandMs</code> 和 <code>arriveSquash</code>，不再使用 <code>arriveSpins</code>。</p>
   <div>
     <details>
       <summary>IPC 通道（窗口和主进程之间）</summary>

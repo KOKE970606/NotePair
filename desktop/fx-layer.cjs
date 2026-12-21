@@ -11,8 +11,8 @@ const DEFAULT_FEEL = {
     liftShadow: 1, settleStiffness: 300, settleDamping: 17, settleMaxMs: 520,
     handoffMs: 70, cancelMs: 180,
   },
-  // 小熊形变。tickTilt / tickSquash：按键时轻颤歪几度、压扁多少；turnMs：小镇窗口打开时转身每转四分之一圈多久；
-  // turnHoldMs / wiggleDeg：背过去扭屁股多久、甩几度；peekMs：回头偷瞄停多久（没有偷瞄图就不停）；
+  // 小熊形变。tickTilt / tickSquash：按键时轻颤歪几度、压扁多少；turnMs：面板打开时二维转身的时长基准；
+  // turnHoldMs / wiggleDeg：背过去扭屁股多久、甩几度；peekMs：回头偷瞄停多久（0 时跳过）；
   // dragTilt / dragMaxTilt / dragStretch：拖熊时每 1px/ms 斜几度、最多斜几度（快到头慢慢顶住）、上下拖拉长压扁多少；
   // dragSwing：分量感，速度变化每 1px/ms/s 多甩几度（起步脚甩在后面、急停往前冲过头再荡回）；landSquash / landMs：松手落地压扁；
   // breathMs / breathAmp：待机呼吸一口气多长、从脚底鼓起多少（0 就不呼吸）。
@@ -22,10 +22,10 @@ const DEFAULT_FEEL = {
     lean: 7, stretch: 0.07, popMs: 520, gulpMs: 460, gulpSquash: 0.14,
     tickTilt: 1.6, tickSquash: 0.028, turnMs: 170, turnHoldMs: 900, wiggleDeg: 6, peekMs: 900,
     dragTilt: 5, dragMaxTilt: 14, dragStretch: 0.045, dragSwing: 0.6, landSquash: 0.06, landMs: 380,
-    breathMs: 3800, breathAmp: 0.03,
+    breathMs: 3800, breathAmp: 0.014,
     flingMin: 0.5, flingFriction: 6.5, flingBounce: 0.35, panicSpeed: 1.8, hardHit: 1.6,
     shakeSpeed: 0.6, shakeTurns: 3, shakeWindowMs: 1300, dizzyMs: 1800,
-    arriveAirMs: 380, arriveSpins: 2, arriveLandMs: 350, arriveSquash: 0.34,
+    arriveAirMs: 380, arriveLandMs: 350, arriveSquash: 0.29,
   },
   // 单朵碰撞图案从弹开到扩散淡出的时长，以及同盒两次起拍之间的最短间隔。
   tray: { bonkMs: 800, bonkIntervalMs: 110 },
