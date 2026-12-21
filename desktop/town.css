@@ -119,7 +119,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .formal-photo .resize { z-index: 3; }
 .formal-photo .resize-x { top: 50%; right: -5px; bottom: auto; cursor: ew-resize; }
 .formal-photo .resize-y { left: 50%; right: auto; cursor: ns-resize; }
-.photo-rotate { position: absolute; display: none; left: 5px; top: 5px; z-index: 3; width: 24px; height: 24px; padding: 0; border-radius: 50%; touch-action: none; cursor: var(--cur-pinch-open, grab); background: var(--ll-slip, #fffdf6); }
+.photo-rotate { position: absolute; display: none; left: -6px; top: -6px; z-index: 6; width: 28px; height: 28px; padding: 0; border-radius: 50%; touch-action: none; cursor: var(--cur-pinch-open, grab); background: transparent; filter: drop-shadow(0 2px 4px rgb(74 61 42 / .22)); }
 .formal-photo.is-selected .photo-rotate { display: block; }
 .is-history .formal-photo .photo-rotate { display: none; }
 .photo-card-face { position: relative; z-index: 2; display: grid; width: 100%; height: var(--photo-height); box-sizing: border-box; touch-action: none; }
@@ -149,9 +149,10 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .formal-photo.is-selected .polaroid__footer :is(input, textarea) { box-shadow: inset 0 -1px #8a76544f; }
 .formal-photo.is-selected .polaroid__footer :is(input, textarea):focus { outline: none; box-shadow: inset 0 -1px #8b6c44; }
 .formal-photo:not(.is-selected) .polaroid__caption:placeholder-shown { opacity: 0; }
-#originalPhoto { border: 0; padding: 12px; background: var(--ll-photo, #fffdf6); }
-#originalPhoto::backdrop { background: #211a14aa; }
-#originalPhoto img { display: block; max-width: 84vw; max-height: 78vh; object-fit: contain; }
+#originalPhoto { border: 0; padding: 12px; border-radius: 6px; background: var(--ll-photo, #fffdf6) var(--ll-paper-grain); box-shadow: 0 18px 46px rgb(22 16 10 / .36); transform-origin: center center; will-change: transform, opacity; }
+#originalPhoto::backdrop { background: #211a1400; transition: background-color .22s ease; }
+#originalPhoto.is-open::backdrop { background: #211a14aa; }
+#originalPhoto img { display: block; max-width: 84vw; max-height: 78vh; object-fit: contain; border-radius: 2px; }
 #originalPhoto:has(.original-caption:not([hidden])) {
   min-width: min(520px, 84vw); scrollbar-width: thin; scrollbar-color: rgb(125 97 66 / .42) transparent;
 }
@@ -161,11 +162,58 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
   font: 17px/1.65 var(--ll-reading-font); color: var(--ll-ink-soft);
   white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
 }
-#originalPhoto form { display: flex; justify-content: flex-end; }
-#photoSettings { min-width: 230px; border: 1px solid var(--ll-edge, #b6a78d); padding: 12px 18px 18px; background: var(--ll-photo, #fffdf6); border-radius: var(--ll-pen-corners, 5px); }
-#photoSettings::backdrop { background: #211a1460; }
-#photoSettings form { display: flex; justify-content: flex-end; }
-#photoSettings label { display: grid; grid-template-columns: 76px 1fr; align-items: center; margin: 9px 0 0; }
+#originalPhoto form { position: absolute; top: 16px; right: 16px; z-index: 5; margin: 0; }
+#originalPhoto form button {
+  width: 28px; height: 28px; padding: 0; border: 1px solid rgb(111 90 67 / .34); border-radius: 50%;
+  background: rgb(251 248 241 / .92); color: #5b4938; font: 18px/1 var(--ll-reading-font, sans-serif);
+  display: grid; place-items: center; cursor: pointer; box-shadow: 0 2px 6px rgb(33 26 20 / .16);
+  transition: transform .15s ease;
+}
+#originalPhoto form button:hover { transform: scale(1.08) rotate(8deg); }
+/* 手账风吸附浮盘：相纸样式（对齐涂鸦板文字浮卡） */
+.photo-style-pop {
+  position: fixed; z-index: 80; width: 278px; padding: 12px 14px 12px;
+  border-radius: 9px 11px 8px 10px / 10px 8px 11px 9px;
+  background: #fbf8f1 var(--ll-paper-grain);
+  box-shadow: 1px 2px 1px #3a2c1e1a, 2px 6px 16px #3a2c1e22;
+  transform: rotate(-.5deg); transform-origin: left top;
+  display: flex; flex-direction: column; gap: 9px;
+  opacity: 1; transition: opacity .16s ease, transform .18s cubic-bezier(.22, 1, .36, 1);
+}
+.photo-style-pop[hidden] { display: none; }
+.photo-style-pop.is-closing { opacity: 0; transform: rotate(-.5deg) scale(.94); pointer-events: none; }
+.photo-style-pop .hand-frame { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events: none; overflow: visible; z-index: 1; }
+.photo-style-pop > :not(.hand-frame) { position: relative; z-index: 2; }
+.photo-style-pop .pop-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 5px; border-bottom: 1px dashed rgb(111 90 67 / .26); }
+.photo-style-pop .pop-title { font: 15px/1.2 var(--ll-title-font, var(--ll-ui-font)); color: #4f3e30; letter-spacing: .02em; }
+.photo-style-pop .pop-close { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; border-radius: 50%; cursor: pointer; display: grid; place-items: center; color: #6f5a43; transition: transform .16s ease, background .14s ease; }
+.photo-style-pop .pop-close:hover { background: rgb(111 90 67 / .09); transform: rotate(8deg) scale(1.08); }
+.photo-style-pop .pop-close svg { width: 17px; height: 17px; }
+.photo-style-pop .pop-row { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 6px; transition: opacity .16s ease; }
+:lang(en) .photo-style-pop .pop-row { grid-template-columns: 58px minmax(0, 1fr); }
+.photo-style-pop .pop-row.is-disabled { opacity: .36; pointer-events: none; }
+.photo-style-pop .pop-label { font: 12.5px/1.15 var(--ll-reading-font, var(--ll-ui-font)); color: #7c6954; }
+.photo-style-pop .pop-dots { display: flex; align-items: center; gap: 4px; }
+.photo-style-pop .style-dot { width: 26px; height: 26px; padding: 0; border: 0; background: transparent; display: inline-grid; place-items: center; cursor: pointer; transition: transform .12s ease; }
+.photo-style-pop .style-dot:hover { transform: scale(1.12); }
+.photo-style-pop .style-dot .swatch-svg { width: 24px; height: 24px; overflow: visible; display: block; }
+.photo-style-pop .style-dot .swatch-ring { opacity: 0; transition: opacity .12s ease; }
+.photo-style-pop .style-dot.is-active .swatch-ring { opacity: 1; }
+.photo-style-pop .pop-picks { display: flex; align-items: center; gap: 5px; }
+.photo-style-pop .pick-btn {
+  flex: 1 1 0; min-width: 0; min-height: 46px; padding: 4px 2px 3px;
+  border: 1px solid transparent; border-radius: 7px 9px 6px 8px;
+  background: transparent; color: #6b5845; font: 11px/1.1 var(--ll-reading-font, var(--ll-ui-font));
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  cursor: pointer; transition: transform .12s ease, background .12s ease, border-color .12s ease;
+}
+.photo-style-pop .pick-btn:hover { background: rgb(111 90 67 / .07); transform: translateY(-1px); }
+.photo-style-pop .pick-btn.is-active { background: #fff0ad; color: #3f3026; border-color: rgb(111 90 67 / .36); box-shadow: 0 1px 3px rgb(111 90 67 / .12); }
+.photo-style-pop .pick-btn svg { width: 26px; height: 21px; overflow: visible; flex: none; }
+.photo-style-pop :is(button):focus-visible { outline: 1.5px dashed #956d49; outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  #originalPhoto::backdrop, #originalPhoto form button, .photo-style-pop, .photo-style-pop .pop-row, .photo-style-pop .pop-close, .photo-style-pop .style-dot, .photo-style-pop .swatch-ring, .photo-style-pop .pick-btn { transition: none !important; }
+}
 .drop-target { outline: 2px dashed #97825b; outline-offset: 4px; }
 .floating { border: 0; border-radius: 0; background: transparent; }
 .floating .bar { display: none; }
@@ -212,12 +260,14 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 /* 缩放角：两笔斜着的铅笔线，放在纸的右下角里面。 */
 .resize.ink-button { width: 22px; height: 22px; right: 1px; bottom: 1px; border: 0; background: transparent; border-radius: 0; cursor: nwse-resize; z-index: 6; }
 .resize.ink-button .ink { width: 18px; height: 18px; }
-.photo-rotate.ink-button { background: var(--ll-slip, #fffdf6); border-radius: 50%; }
+.photo-rotate.ink-button { background: transparent; border-radius: 50%; }
 /* 手画按钮默认是 grid；这些只在选中时出现，规则写得比 .ink-button 更具体。旋转在左上角，免得和右上角的 ⋯ 重叠。 */
 .note > .resize.ink-button, .note > .photo-rotate.ink-button { display: none; }
 .note.is-selected > .resize.ink-button, .formal-photo.is-selected > .photo-rotate.ink-button, .floating .note > .resize.ink-button { display: grid; }
 .is-history .note > .resize.ink-button, .is-history .note > .photo-rotate.ink-button, .note.is-detached > .resize.ink-button { display: none; }
-.photo-rotate.ink-button .ink { width: 17px; height: 17px; }
+.photo-rotate.ink-button .ink { width: 26px; height: 26px; }
+.photo-rotate.ink-button:hover .ink { transform: translateY(-1px) rotate(22deg) scale(1.14); }
+.photo-rotate.ink-button:active .ink { transform: scale(.92); }
 /* 桌面贴：常显（这张就是被选中的那张）；折起后只剩一条，露出第一行。 */
 .floating .note .resize { display: block; }
 .unfold { display: none; }

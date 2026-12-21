@@ -168,13 +168,42 @@
     </div>
     <p class="original-caption" hidden></p>
   </dialog>
-  <dialog id="photoSettings" aria-label="相纸设置">
-    <form method="dialog"><button aria-label="关闭相纸设置">×</button></form>
-    <label>纸边<select name="frame"><option value="">无边框</option><option value="sage-tape">绿胶带</option><option value="terracotta-tape">橙胶带</option><option value="yellow-tape">黄胶带</option><option value="blue-tape">蓝胶带</option><option value="pink-tape">粉胶带</option></select></label>
-    <label>胶带位置<select name="tapeLayout"><option value="top">上沿</option><option value="top-left">左上</option><option value="top-right">右上</option><option value="sides">侧边</option></select></label>
-    <label>胶带条数<select name="tapeCount"><option value="1">单条</option><option value="2">双条</option></select></label>
-    <label>角度<input name="rot" type="range" min="-180" max="180" step="1"></label>
-  </dialog>
+  <aside id="photoSettings" class="photo-style-pop" hidden role="dialog" aria-label="相纸设置">
+    <svg class="hand-frame" aria-hidden="true"></svg>
+    <div class="pop-head">
+      <span class="pop-title" data-msg="action.frame">相纸样式</span>
+      <button type="button" class="pop-close" aria-label="关闭相纸设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.2 6.4 17.8 17.6M17.6 6.2 6.4 17.8"/></svg>
+      </button>
+    </div>
+    <div class="pop-row" data-row="frame">
+      <span class="pop-label">纸边</span>
+      <div class="pop-dots" role="group" aria-label="纸边">
+        <button type="button" class="style-dot is-none" data-frame="" data-color="" title="无边框" aria-label="无边框"></button>
+        <button type="button" class="style-dot" data-frame="sage-tape" data-color="#84cfa7" title="绿胶带" aria-label="绿胶带"></button>
+        <button type="button" class="style-dot" data-frame="terracotta-tape" data-color="#f49e77" title="橙胶带" aria-label="橙胶带"></button>
+        <button type="button" class="style-dot" data-frame="yellow-tape" data-color="#f2cb62" title="黄胶带" aria-label="黄胶带"></button>
+        <button type="button" class="style-dot" data-frame="blue-tape" data-color="#83bbe5" title="蓝胶带" aria-label="蓝胶带"></button>
+        <button type="button" class="style-dot" data-frame="pink-tape" data-color="#c29cde" title="粉胶带" aria-label="粉胶带"></button>
+      </div>
+    </div>
+    <div class="pop-row" data-row="tapeLayout">
+      <span class="pop-label">胶带位置</span>
+      <div class="pop-picks" role="group" aria-label="胶带位置">
+        <button type="button" class="pick-btn" data-tape-layout="top"><svg viewBox="0 0 28 24" aria-hidden="true"><rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="10" y="3" width="8" height="3.6" rx=".6" transform="rotate(-7 14 4.8)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/></svg><span>上沿</span></button>
+        <button type="button" class="pick-btn" data-tape-layout="top-left"><svg viewBox="0 0 28 24" aria-hidden="true"><rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="2.5" y="5" width="8" height="3.6" rx=".6" transform="rotate(-28 6.5 6.8)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/></svg><span>左上</span></button>
+        <button type="button" class="pick-btn" data-tape-layout="top-right"><svg viewBox="0 0 28 24" aria-hidden="true"><rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="17.5" y="5" width="8" height="3.6" rx=".6" transform="rotate(28 21.5 6.8)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/></svg><span>右上</span></button>
+        <button type="button" class="pick-btn" data-tape-layout="sides"><svg viewBox="0 0 28 24" aria-hidden="true"><rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="1.5" y="10.5" width="7.5" height="3.4" rx=".6" transform="rotate(-38 5.2 12.2)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/></svg><span>侧边</span></button>
+      </div>
+    </div>
+    <div class="pop-row" data-row="tapeCount">
+      <span class="pop-label">胶带条数</span>
+      <div class="pop-picks" role="group" aria-label="胶带条数">
+        <button type="button" class="pick-btn" data-tape-count="1"><svg viewBox="0 0 28 24" aria-hidden="true"><rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="10" y="3" width="8" height="3.6" rx=".6" transform="rotate(-7 14 4.8)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/></svg><span>单条</span></button>
+        <button type="button" class="pick-btn" data-tape-count="2"><svg viewBox="0 0 28 24" aria-hidden="true"><rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="2.2" y="5" width="7.6" height="3.4" rx=".6" transform="rotate(-26 6 6.7)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/><rect x="18.2" y="14.2" width="7.6" height="3.4" rx=".6" transform="rotate(-28 22 15.9)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/></svg><span>双条</span></button>
+      </div>
+    </div>
+  </aside>
   <dialog id="sketchAssist" aria-labelledby="assistTitle">
     <form method="dialog"><button aria-label="关闭小熊模板册">×</button></form>
     <header>

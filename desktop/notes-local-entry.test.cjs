@@ -396,6 +396,27 @@ test('相纸胶带放大封顶、缩小等比，雏菊贴花已移除但旧记�
   assert.equal(appended.length, 0, '旧 daisy 记录不再渲染贴花');
 });
 
+test('相纸原图飞出/飞回保持 ⋯ 展开、手账风吸附样式浮盘去角度、旋转贴纸已更新', () => {
+  const townHtml = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
+  const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const townBoot = fs.readFileSync(path.join(__dirname, 'town-boot.js'), 'utf8');
+  const townCss = fs.readFileSync(path.join(__dirname, 'town.css'), 'utf8');
+  assert.match(townHtml, /<aside id="photoSettings" class="photo-style-pop"[^>]*hidden/);
+  assert.doesNotMatch(townHtml, /name="rot"/);
+  assert.match(townHtml, /data-frame="sage-tape"/);
+  assert.match(townHtml, /data-tape-layout="top"/);
+  assert.match(townHtml, /data-tape-count="1"/);
+  assert.match(townJs, /if \(name !== 'original'\) closeMenus\(\); run\(\);/);
+  assert.match(townJs, /function photoFlipTransform\(/);
+  assert.match(townJs, /function closeOriginal\(/);
+  assert.match(townJs, /function closePhotoSettings\(/);
+  assert.match(townJs, /rotate:.*#ffe178.*#4a97d2.*#e05832/);
+  assert.match(townBoot, /originalPhoto'\)\?\.open[\s\S]*closeOriginal\(\); return;/);
+  assert.match(townCss, /\.photo-style-pop\s*\{/);
+  assert.match(townCss, /\.photo-style-pop \.pop-row\.is-disabled\s*\{/);
+  assert.match(townCss, /#originalPhoto\.is-open::backdrop/);
+});
+
 test('复制出去的样子（用户 11-25）：「⋯」里的复制和选中复制共用一份规则，勾选框、要点、序号、缩进留着，标题和胶带的记号去掉', async () => {
   const { copyableText } = await import(require('node:url').pathToFileURL(path.join(__dirname, 'note-editor', 'shared.js')).href);
   assert.equal(

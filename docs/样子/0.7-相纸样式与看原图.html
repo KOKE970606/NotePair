@@ -1,0 +1,1339 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>样子：相纸样式浮盘与看原图飞出动效（0.7）</title>
+  <link rel="stylesheet" href="../../assets/looseleaf/tokens.css">
+  <link rel="stylesheet" href="../../assets/looseleaf/theme.css">
+  <style>
+    :root {
+      --sketch-font: var(--ll-reading-font, 'Yozai', 'LXGW WenKai Lite', sans-serif);
+      --title-font: var(--ll-title-font, 'LXGW Marker Gothic', 'Yozai', sans-serif);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ll-ink, #4a423b);
+      font: 15px/1.5 var(--sketch-font);
+      background-color: var(--ll-board, #f6f1e6);
+      background-image:
+        radial-gradient(rgb(130 112 88 / .14) 1px, transparent 1px),
+        var(--ll-paper-grain);
+      background-size: 22px 22px, auto;
+      padding-bottom: 48px;
+    }
+
+    /* 顶部调试条（仅样子页用） */
+    .demo-bar {
+      position: sticky;
+      top: 0;
+      z-index: 90;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      padding: 10px 20px;
+      background: rgb(251 248 241 / .92);
+      backdrop-filter: blur(6px);
+      border-bottom: 1px dashed rgb(111 90 67 / .32);
+    }
+    .demo-bar strong {
+      font: 16px/1 var(--title-font);
+      color: #5b4938;
+      margin-right: 4px;
+    }
+    .demo-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding-left: 10px;
+      border-left: 1px dashed rgb(111 90 67 / .25);
+    }
+    .demo-chip {
+      appearance: none;
+      border: 1px solid rgb(111 90 67 / .35);
+      background: #fffdf6;
+      color: #5a4837;
+      font: 13px/1 var(--sketch-font);
+      padding: 6px 10px;
+      border-radius: 7px 9px 6px 8px;
+      cursor: pointer;
+      transition: transform .12s ease, background .12s ease;
+    }
+    .demo-chip:hover { background: #fff6d9; transform: translateY(-1px); }
+    .demo-chip[aria-pressed="true"] {
+      background: #fff0ad;
+      border-color: #8b6c44;
+      color: #3f3026;
+      font-weight: 600;
+    }
+    .demo-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 13px;
+      color: #6b5845;
+      cursor: pointer;
+      user-select: none;
+    }
+    .demo-hint {
+      margin-left: auto;
+      font-size: 12px;
+      color: #8a7863;
+    }
+
+    /* 主舞台：模拟小镇画板 */
+    .stage {
+      position: relative;
+      max-width: 1120px;
+      min-height: 490px;
+      margin: 26px auto 20px;
+      padding: 58px 48px 54px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-start;
+      border-radius: 14px 16px 13px 15px;
+      background: rgb(255 253 247 / .52);
+      border: 1px dashed rgb(111 90 67 / .22);
+      overflow: visible;
+    }
+    .stage-label {
+      position: absolute;
+      left: 18px;
+      top: 12px;
+      font-size: 12px;
+      color: #8f7e69;
+      pointer-events: none;
+    }
+
+    /* 相纸节点：还原小镇正式相纸结构 */
+    .photo-slot {
+      position: relative;
+      width: 240px;
+      --photo-height: 300px;
+      --tape-scale: 1;
+      transition: width .22s cubic-bezier(.22, 1, .36, 1);
+      user-select: none;
+    }
+    .photo-slot.is-wide {
+      width: 520px;
+      --photo-height: 320px;
+    }
+    .photo-slot.is-selected {
+      outline: 1.5px dashed rgb(138 118 84 / .48);
+      outline-offset: 8px;
+      border-radius: 4px;
+    }
+    .photo-card-face {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      width: 100%;
+      height: var(--photo-height);
+      box-sizing: border-box;
+      touch-action: none;
+      cursor: grab;
+      transform-origin: 50% 50%;
+    }
+    .photo-card-face.has-frame {
+      padding: 13px 14px 10px;
+      height: auto;
+      grid-template: max(24px, calc(var(--photo-height) - 78px)) auto / minmax(0, 1fr);
+      transform-origin: 50% calc(var(--photo-height) / 2);
+    }
+    .photo-card-face .polaroid__paper {
+      position: absolute;
+      inset: 0;
+      border: 16px solid transparent;
+      border-image: url('../../assets/art/town-v1/polaroid-next/paper-base.webp') 96 fill / 16px / 0 stretch;
+      pointer-events: none;
+    }
+    .photo-card-face .photo-image {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      object-fit: cover;
+      border-radius: 2px;
+      pointer-events: none;
+      display: block;
+    }
+    .photo-card-face:not(.has-frame) .photo-image {
+      object-fit: contain;
+      background: #fffdf8;
+      box-shadow: 0 3px 10px rgb(74 61 42 / .14);
+    }
+    .photo-card-face .polaroid__footer {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      padding-top: 5px;
+    }
+    .photo-card-face .polaroid__date {
+      height: 24px;
+      padding: 3px 2px;
+      font: 14px var(--sketch-font);
+      color: var(--ll-ink-soft, #6b543d);
+    }
+    .photo-card-face .polaroid__caption {
+      padding: 2px 2px;
+      font: 14px/20px var(--sketch-font);
+      color: var(--ll-ink-soft, #6b543d);
+    }
+
+    /* 手画小图标基础样式（同 town.css） */
+    .ink-button {
+      width: 26px;
+      height: 24px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .ink {
+      width: 21px;
+      height: 21px;
+      overflow: visible;
+      fill: #fbf8f1;
+      stroke: #6f5a43;
+      stroke-width: 1.4;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+    }
+    .ink .dot { fill: #6f5a43; stroke: none; }
+    .ink .line, .ink .red { fill: none; }
+    .ink .red { stroke: #c2412d; }
+    .ink .shade { fill: #f6e7cf; }
+    .ink .tape { fill: #9cc5a1; stroke-width: 1; }
+    .ink-button:hover .ink { transform: translateY(-1px) rotate(-8deg) scale(1.12); }
+    .ink-button:active .ink { transform: scale(.92); }
+    .ink-button:focus-visible { outline: 1.5px dashed #9b8c70; outline-offset: 1px; border-radius: 4px; }
+
+    /* 相纸右上角 ⋯ 工具条 */
+    .tools {
+      position: absolute;
+      right: -2px;
+      top: -2px;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+    }
+    .more-menu {
+      position: absolute;
+      top: 26px;
+      right: -2px;
+      display: none;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 2px;
+      min-width: 132px;
+      padding: 8px 8px 6px;
+      background: var(--ll-slip, #fffdf6) var(--ll-paper-grain);
+      border-radius: var(--ll-pen-corners, 5px);
+      box-shadow: 0 6px 18px #4a3d2a2e, 0 1px 2px #4a3d2a24;
+      transform: rotate(-.6deg);
+      z-index: 40;
+    }
+    .photo-slot.menu-open .more-menu { display: flex; }
+    .more-menu .menu-item {
+      width: auto;
+      height: 30px;
+      display: flex;
+      justify-content: flex-start;
+      align-items: center;
+      gap: 8px;
+      padding: 0 6px 0 4px;
+      border-radius: 4px;
+      font: 15px/1 var(--sketch-font);
+      color: var(--ll-ink, #4a423b);
+      white-space: nowrap;
+    }
+    .more-menu .menu-item:hover { background: #8e7a5a14; }
+    .more-menu .menu-item .ink { width: 19px; height: 19px; flex: none; }
+    .more-menu .menu-item.tear span { color: #8f3b2e; }
+
+    /* 左上角旋转小圆钮：3 款风格 */
+    .photo-rotate {
+      position: absolute;
+      left: -4px;
+      top: -4px;
+      z-index: 25;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      display: grid;
+      place-items: center;
+      cursor: grab;
+      touch-action: none;
+    }
+    .photo-rotate:active { cursor: grabbing; }
+    .photo-rotate svg {
+      width: 26px;
+      height: 26px;
+      overflow: visible;
+      transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+    }
+    .photo-rotate:hover svg { transform: rotate(-16deg) scale(1.1); }
+    .photo-rotate:active svg { transform: scale(.92); }
+    .photo-rotate.is-a { filter: drop-shadow(0 2px 3px rgb(74 61 42 / .2)); }
+    .photo-rotate.is-b { filter: drop-shadow(0 1px 1px rgb(255 253 246 / .95)); }
+    .photo-rotate.is-c { filter: drop-shadow(0 2px 4px rgb(74 61 42 / .18)); }
+
+    /* 拖动旋转时临时露出的角度小浮标 */
+    .rot-badge {
+      position: absolute;
+      left: -12px;
+      top: -34px;
+      z-index: 35;
+      padding: 2px 7px;
+      font: 12px/1.3 var(--sketch-font);
+      color: #5b4938;
+      background: #fffdf6 var(--ll-paper-grain);
+      border: 1px dashed rgb(111 90 67 / .45);
+      border-radius: 6px 8px 5px 7px;
+      box-shadow: 0 2px 6px rgb(74 61 42 / .12);
+      pointer-events: none;
+      transform: rotate(-2deg);
+    }
+    .rot-badge[hidden] { display: none; }
+
+    /* ============ 手账风「相纸样式」吸附浮盘（对齐图 3 涂鸦板文字浮卡） ============ */
+    .photo-style-pop {
+      position: fixed;
+      z-index: 70;
+      width: 266px;
+      padding: 12px 14px 12px;
+      border-radius: 9px 11px 8px 10px / 10px 8px 11px 9px;
+      background: #fbf8f1 var(--ll-paper-grain);
+      box-shadow: 1px 2px 1px #3a2c1e1a, 2px 6px 16px #3a2c1e22;
+      transform: rotate(-.5deg);
+      transform-origin: left top;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      opacity: 1;
+      transition: opacity .16s ease, transform .18s cubic-bezier(.22, 1, .36, 1);
+    }
+    .photo-style-pop[hidden] { display: none; }
+    .photo-style-pop.is-closing {
+      opacity: 0;
+      transform: rotate(-.5deg) scale(.94);
+      pointer-events: none;
+    }
+    .photo-style-pop .hand-frame {
+      position: absolute;
+      inset: -3px;
+      width: calc(100% + 6px);
+      height: calc(100% + 6px);
+      pointer-events: none;
+      overflow: visible;
+      z-index: 1;
+    }
+    .photo-style-pop > :not(.hand-frame) {
+      position: relative;
+      z-index: 2;
+    }
+    .pop-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 5px;
+      border-bottom: 1px dashed rgb(111 90 67 / .26);
+    }
+    .pop-title {
+      font: 15px/1.2 var(--title-font);
+      color: #4f3e30;
+      letter-spacing: .02em;
+    }
+    .pop-close {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      border-radius: 50%;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      color: #6f5a43;
+      transition: transform .16s ease, background .14s ease;
+    }
+    .pop-close:hover { background: rgb(111 90 67 / .09); transform: rotate(8deg) scale(1.08); }
+    .pop-close svg { width: 17px; height: 17px; }
+
+    .pop-row {
+      display: grid;
+      grid-template-columns: 40px minmax(0, 1fr);
+      align-items: center;
+      gap: 6px;
+      transition: opacity .16s ease;
+    }
+    .pop-row.is-disabled {
+      opacity: .36;
+      pointer-events: none;
+    }
+    .pop-label {
+      font: 13px/1 var(--sketch-font);
+      color: #7c6954;
+    }
+    .pop-dots {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .style-dot {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      display: inline-grid;
+      place-items: center;
+      cursor: pointer;
+      transition: transform .12s ease;
+    }
+    .style-dot:hover { transform: scale(1.12); }
+    .style-dot .swatch-svg {
+      width: 24px;
+      height: 24px;
+      overflow: visible;
+      display: block;
+    }
+    .style-dot .swatch-ring {
+      opacity: 0;
+      transition: opacity .12s ease;
+    }
+    .style-dot.is-active .swatch-ring { opacity: 1; }
+    .style-dot:focus-visible { outline: 1.5px dashed #956d49; outline-offset: 1px; border-radius: 50%; }
+
+    .pop-picks {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+    .pick-btn {
+      flex: 1 1 0;
+      min-width: 0;
+      height: 46px;
+      padding: 4px 3px 3px;
+      border: 1px solid transparent;
+      border-radius: 7px 9px 6px 8px;
+      background: transparent;
+      color: #6b5845;
+      font: 11px/1 var(--sketch-font);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      transition: transform .12s ease, background .12s ease, border-color .12s ease;
+    }
+    .pick-btn:hover { background: rgb(111 90 67 / .07); transform: translateY(-1px); }
+    .pick-btn.is-active {
+      background: #fff0ad;
+      color: #3f3026;
+      border-color: rgb(111 90 67 / .36);
+      box-shadow: 0 1px 3px rgb(111 90 67 / .12);
+    }
+    .pick-btn svg { width: 28px; height: 22px; overflow: visible; flex: none; }
+    .pick-btn:focus-visible { outline: 1.5px dashed #956d49; outline-offset: 1px; }
+
+    /* ============ 看原图 FLIP 飞出 / 飞回浮层 ============ */
+    .orig-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+    }
+    .orig-overlay[hidden] { display: none; }
+    .orig-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgb(33 26 20 / .66);
+      opacity: 0;
+      transition: opacity .24s ease;
+    }
+    .orig-overlay.is-open .orig-backdrop { opacity: 1; }
+    .orig-card {
+      position: relative;
+      z-index: 2;
+      max-width: min(86vw, 880px);
+      max-height: 86vh;
+      padding: 12px 12px 14px;
+      background: var(--ll-photo, #fffdf6) var(--ll-paper-grain);
+      border-radius: 6px;
+      box-shadow: 0 18px 46px rgb(22 16 10 / .38);
+      transform-origin: center center;
+      will-change: transform, opacity;
+    }
+    .orig-card img {
+      display: block;
+      max-width: min(82vw, 856px);
+      max-height: 66vh;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 2px;
+    }
+    .orig-close {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      z-index: 5;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 1px solid rgb(111 90 67 / .32);
+      background: rgb(251 248 241 / .92);
+      color: #5b4938;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgb(33 26 20 / .16);
+      transition: transform .15s ease;
+    }
+    .orig-close:hover { transform: scale(1.08) rotate(8deg); }
+    .orig-caption {
+      margin: 8px 4px 0;
+      padding: 0 6px;
+      font: 16px/1.6 var(--sketch-font);
+      color: var(--ll-ink-soft, #6b543d);
+    }
+    .orig-develop {
+      position: absolute;
+      right: 18px;
+      bottom: 52px;
+      z-index: 4;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+    }
+    .orig-develop-tape {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 14px;
+      border: 0;
+      cursor: pointer;
+      font: 14px/1 var(--title-font);
+      color: #5f4722;
+      background:
+        repeating-linear-gradient(118deg, rgb(255 255 255 / .2) 0 4px, transparent 4px 9px),
+        color-mix(in srgb, var(--ll-tape-3, #f2cb62) 94%, transparent);
+      clip-path: polygon(0 4%, 4% 0, 96% 0, 100% 6%, 98% 95%, 94% 100%, 5% 100%, 1% 94%);
+      transform: rotate(-3.5deg);
+      box-shadow: 0 2px 6px rgb(40 30 16 / .22);
+    }
+    .orig-develop-tape:hover { transform: rotate(-2deg) translateY(-1px); }
+    .orig-develop-slip {
+      margin: 0;
+      padding: 4px 8px;
+      font-size: 12px;
+      color: #5e4c3a;
+      background: #fffdf6;
+      border: 1px dashed rgb(111 90 67 / .4);
+      border-radius: 5px;
+    }
+    .orig-develop-slip[hidden] { display: none; }
+
+    /* 下方对照区：旋转小圆钮 3 款候选 */
+    .compare {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 18px 22px 22px;
+      border-radius: 12px 14px 11px 13px;
+      background: rgb(251 248 241 / .84) var(--ll-paper-grain);
+      border: 1px dashed rgb(111 90 67 / .32);
+    }
+    .compare h2 {
+      margin: 0 0 6px;
+      font: 17px/1.3 var(--title-font);
+      color: #4f3e30;
+    }
+    .compare > p {
+      margin: 0 0 14px;
+      font-size: 13px;
+      color: #7d6a56;
+    }
+    .variants {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .variant-card {
+      padding: 14px 14px 12px;
+      border-radius: 9px 11px 8px 10px;
+      background: #fffdf7;
+      border: 1px solid rgb(111 90 67 / .22);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      cursor: pointer;
+      text-align: left;
+      transition: transform .14s ease, border-color .14s ease, background .14s ease;
+    }
+    .variant-card:hover { transform: translateY(-2px); border-color: rgb(111 90 67 / .48); }
+    .variant-card[aria-pressed="true"] {
+      background: #fff6d1;
+      border: 1.5px solid #8b6c44;
+      box-shadow: 0 3px 10px rgb(111 90 67 / .12);
+    }
+    .variant-preview {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: repeating-linear-gradient(45deg, #f3ede0 0 8px, #ede5d4 8px 16px);
+    }
+    .scale-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: #7e6c57;
+    }
+    .scale-1x svg { width: 26px; height: 26px; overflow: visible; }
+    .scale-25x svg { width: 65px; height: 65px; overflow: visible; }
+    .variant-title {
+      font: 15px/1.2 var(--title-font);
+      color: #4b3a2c;
+    }
+    .variant-desc {
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: #75624f;
+    }
+
+    @media (max-width: 780px) {
+      .variants { grid-template-columns: 1fr; }
+      .stage { padding: 54px 20px 44px; min-height: 440px; }
+      .photo-slot.is-wide { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .photo-slot, .photo-style-pop, .orig-backdrop, .ink, .photo-rotate svg {
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body data-looseleaf="board">
+  <header class="demo-bar">
+    <strong>样子预览 · 0.7 相纸样式与看原图</strong>
+    <span class="demo-group">
+      <button type="button" class="demo-chip" id="btnNarrow" aria-pressed="true">标准 240px</button>
+      <button type="button" class="demo-chip" id="btnWide" aria-pressed="false">宽图 520px</button>
+    </span>
+    <span class="demo-group">
+      <button type="button" class="demo-chip" id="btnOpenPop">展开相纸样式浮盘</button>
+      <button type="button" class="demo-chip" id="btnResetRot">还原角度 0°</button>
+    </span>
+    <span class="demo-group">
+      <label class="demo-check"><input type="checkbox" id="chkReduce"> 模拟系统「减少动画」</label>
+    </span>
+    <span class="demo-hint">点 ⋯ → 看原图（关原图后 ⋯ 不收起）｜点 ⋯ → 相纸样式｜双击照片看原图</span>
+  </header>
+
+  <main class="stage" id="stage">
+    <span class="stage-label">小镇画板示意 · 点击画板空白处收起 ⋯ 和浮盘</span>
+
+    <div class="photo-slot is-selected" id="photoSlot">
+      <div class="rot-badge" id="rotBadge" hidden>0°</div>
+
+      <!-- 左上角手画旋转小圆钮 -->
+      <button type="button" class="photo-rotate is-a" id="rotHandle" title="按住旋转相纸" aria-label="按住旋转相纸"></button>
+
+      <!-- 相纸主体 -->
+      <div class="photo-card-face has-frame" id="photoFace">
+        <span class="polaroid__paper" aria-hidden="true"></span>
+        <img class="photo-image" id="photoImg" alt="演示相纸" draggable="false">
+        <span class="polaroid__footer">
+          <span class="polaroid__date">12.21</span>
+          <span class="polaroid__caption">午后窗边的风和小茶杯</span>
+        </span>
+      </div>
+
+      <!-- 右上角 ⋯ 与菜单 -->
+      <div class="tools" id="tools">
+        <button type="button" class="ink-button more" id="moreBtn" aria-haspopup="menu" aria-label="更多操作" title="更多操作">
+          <svg class="ink" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="dot" cx="5" cy="12.4" r="1.75"/>
+            <circle class="dot" cx="11.4" cy="11.6" r="1.6"/>
+            <circle class="dot" cx="17.8" cy="12.2" r="1.85"/>
+          </svg>
+        </button>
+        <div class="more-menu" id="moreMenu" role="menu">
+          <button type="button" class="ink-button menu-item" id="actOriginal" role="menuitem">
+            <svg class="ink" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3.8 5.2 20 4.6 20.4 19 4.2 19.6Z"/>
+              <path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.8 18.6 17"/>
+              <circle class="dot" cx="15.6" cy="8.6" r="1.4"/>
+            </svg>
+            <span>看原图</span>
+          </button>
+          <button type="button" class="ink-button menu-item" id="actFrame" role="menuitem">
+            <svg class="ink" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5.4 3.6 18.6 3.4 19 20.4 5 20.6Z"/>
+              <path class="shade" d="M7.6 5.8 16.4 5.6 16.6 15.2 7.6 15.4Z"/>
+              <path class="tape" d="M9.2 2.4 15 2.2 15 4.8 9.2 5Z"/>
+            </svg>
+            <span>相纸样式</span>
+          </button>
+          <button type="button" class="ink-button menu-item tear" id="actTear" role="menuitem">
+            <svg class="ink" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/>
+              <path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/>
+              <path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/>
+            </svg>
+            <span>撕掉</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- 手账风吸附浮盘：相纸样式（去掉角度滑条） -->
+  <aside class="photo-style-pop" id="stylePop" hidden role="dialog" aria-label="相纸样式">
+    <svg class="hand-frame" aria-hidden="true"></svg>
+    <div class="pop-head">
+      <span class="pop-title">相纸样式</span>
+      <button type="button" class="pop-close" id="popClose" aria-label="关闭相纸样式" title="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M6.2 6.4 17.8 17.6M17.6 6.2 6.4 17.8"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="pop-row" id="rowFrame">
+      <span class="pop-label">纸边</span>
+      <div class="pop-dots" id="frameDots"></div>
+    </div>
+
+    <div class="pop-row" id="rowLayout">
+      <span class="pop-label">位置</span>
+      <div class="pop-picks" id="layoutPicks"></div>
+    </div>
+
+    <div class="pop-row" id="rowCount">
+      <span class="pop-label">条数</span>
+      <div class="pop-picks" id="countPicks"></div>
+    </div>
+  </aside>
+
+  <!-- 看原图 FLIP 飞出 / 飞回浮层 -->
+  <div class="orig-overlay" id="origOverlay" hidden aria-modal="true" role="dialog" aria-label="查看原图">
+    <div class="orig-backdrop" id="origBackdrop"></div>
+    <div class="orig-card" id="origCard">
+      <button type="button" class="orig-close" id="origClose" aria-label="关闭原图" title="关闭">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+          <path d="M6.2 6.4 17.8 17.6M17.6 6.2 6.4 17.8"/>
+        </svg>
+      </button>
+      <img id="origImg" alt="相纸原图">
+      <div class="orig-develop">
+        <p class="orig-develop-slip" id="origSlip" hidden>样子页演示：正式版会弹系统另存为</p>
+        <button type="button" class="orig-develop-tape" id="origDevelop">洗一张出来 ↓</button>
+      </div>
+      <p class="orig-caption">午后窗边的风和小茶杯</p>
+    </div>
+  </div>
+
+  <!-- 左上角旋转小圆钮 3 款候选放大对照 -->
+  <section class="compare" aria-label="旋转小圆钮方案对照">
+    <h2>左上角「手绘旋转小圆钮」3 款候选（点击切换试用）</h2>
+    <p>左为 1× 实际尺寸（26px），右为 2.5× 放大检视。点选任意一张卡片，立即换到上方相纸左上角拖着试试手感。</p>
+    <div class="variants" id="rotVariants"></div>
+  </section>
+
+  <script src="../../desktop/vendor/rough.js"></script>
+  <script>
+    // 1. 内置手账风演示插画（无需外部图片，离线即看）
+    const PHOTO_SVG_NARROW = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 440">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#c9e2f5"/>
+            <stop offset="68%" stop-color="#f8efe0"/>
+            <stop offset="100%" stop-color="#f3dfc2"/>
+          </linearGradient>
+        </defs>
+        <rect width="400" height="440" fill="url(#sky)"/>
+        <circle cx="305" cy="96" r="42" fill="#ffe48f" opacity=".92"/>
+        <path d="M-10 290 Q95 232 210 282 T420 268 L420 440 L-10 440Z" fill="#a8c9a1"/>
+        <path d="M-10 330 Q140 278 270 336 T420 318 L420 440 L-10 440Z" fill="#8bb487"/>
+        <rect x="0" y="346" width="400" height="94" fill="#d9c2a3"/>
+        <path d="M0 346 H400" stroke="#9e8262" stroke-width="3" opacity=".4"/>
+        <!-- 小茶杯 -->
+        <path d="M160 284 h76 v48 a24 24 0 0 1 -24 24 h-28 a24 24 0 0 1 -24 -24 z" fill="#fffaf0" stroke="#6f5a43" stroke-width="3.5" stroke-linejoin="round"/>
+        <path d="M236 296 c20 -2 22 30 0 28" fill="none" stroke="#6f5a43" stroke-width="3.5" stroke-linecap="round"/>
+        <path d="M180 268 c-8 -16 8 -26 0 -40 M205 266 c-8 -18 8 -28 0 -44" fill="none" stroke="#fffdf7" stroke-width="5" stroke-linecap="round" opacity=".85"/>
+        <!-- 小熊剪影 -->
+        <circle cx="118" cy="242" r="14" fill="#f7ead6" stroke="#6f5a43" stroke-width="3"/>
+        <circle cx="152" cy="238" r="14" fill="#f7ead6" stroke="#6f5a43" stroke-width="3"/>
+        <ellipse cx="136" cy="272" rx="34" ry="30" fill="#fff8ec" stroke="#6f5a43" stroke-width="3"/>
+        <circle cx="126" cy="270" r="3.5" fill="#4a3c30"/>
+        <circle cx="147" cy="268" r="3.5" fill="#4a3c30"/>
+        <ellipse cx="137" cy="278" rx="6" ry="4" fill="#f2a7b5"/>
+        <!-- 窗边小花 -->
+        <path d="M312 346 Q304 294 316 254" fill="none" stroke="#5d8a5b" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="316" cy="248" r="16" fill="#fff9ea" stroke="#6f5a43" stroke-width="2.5"/>
+        <circle cx="316" cy="248" r="7" fill="#f5c95e"/>
+        <path d="M300 302 Q278 292 276 278 Q296 278 308 296" fill="#89b57d" stroke="#5d8a5b" stroke-width="2"/>
+      </svg>
+    `);
+
+    const PHOTO_SVG_WIDE = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420">
+        <defs>
+          <linearGradient id="ws" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#c4dff3"/>
+            <stop offset="55%" stop-color="#f8eedc"/>
+            <stop offset="100%" stop-color="#f4d4be"/>
+          </linearGradient>
+        </defs>
+        <rect width="800" height="420" fill="url(#ws)"/>
+        <circle cx="650" cy="108" r="52" fill="#ffe286" opacity=".9"/>
+        <path d="M110 112 Q132 82 162 100 Q190 76 222 102 Q248 98 250 120 Q180 130 110 124Z" fill="#fffdf6" opacity=".9"/>
+        <path d="M430 92 Q450 68 480 84 Q504 62 532 86 Q550 88 552 104 Q490 112 430 106Z" fill="#fffdf6" opacity=".82"/>
+        <path d="M-20 300 Q150 220 340 286 T820 264 L820 420 L-20 420Z" fill="#9bc096"/>
+        <path d="M-20 338 Q220 278 460 334 T820 314 L820 420 L-20 420Z" fill="#7da77a"/>
+        <!-- 三张小立绘剪影（类似三视图，直观检验宽图胶带是否遮挡头部） -->
+        <g stroke="#6f5a43" stroke-width="3" stroke-linejoin="round" fill="#fff8ec">
+          <g transform="translate(150, 96)">
+            <circle cx="0" cy="0" r="32"/><circle cx="-24" cy="-24" r="11"/><circle cx="24" cy="-24" r="11"/>
+            <path d="M-38 42 Q0 28 38 42 L48 166 Q0 182 -48 166 Z"/>
+            <rect x="-22" y="88" width="44" height="34" rx="14" fill="#f2a7b5"/>
+            <circle cx="-11" cy="-2" r="3.5" fill="#4a3c30"/><circle cx="11" cy="-2" r="3.5" fill="#4a3c30"/>
+          </g>
+          <g transform="translate(400, 96)">
+            <circle cx="0" cy="0" r="32"/><circle cx="-22" cy="-24" r="11"/><circle cx="20" cy="-25" r="11"/>
+            <path d="M-32 42 Q0 28 34 42 L42 166 Q0 180 -40 166 Z"/>
+            <circle cx="14" cy="-2" r="3.5" fill="#4a3c30"/>
+          </g>
+          <g transform="translate(650, 96)">
+            <circle cx="0" cy="0" r="32"/><circle cx="-24" cy="-24" r="11"/><circle cx="24" cy="-24" r="11"/>
+            <path d="M-38 42 Q0 28 38 42 L48 166 Q0 182 -48 166 Z"/>
+            <text x="0" y="108" text-anchor="middle" font-size="42" font-family="sans-serif" font-weight="bold" fill="#f2a7b5" stroke="none">7</text>
+          </g>
+        </g>
+      </svg>
+    `);
+
+    // 2. 旋转小圆钮 3 款候选
+    const ROT_VARIANTS = {
+      a: {
+        title: '甲款 · 圆贴纸 + 红箭头（推荐）',
+        desc: '暖白手账小圆贴纸底，手画略歪深棕细圈 + 深棕弧线 + 小红笔触箭头，与全站 .ink / .red 动作提示色完全统一。',
+        cls: 'is-a',
+        svg: `<svg viewBox="0 0 28 28" aria-hidden="true">
+          <path d="M14.2 2.4C20.9 2.1 25.8 7 25.6 13.8 25.4 20.6 20.6 25.9 13.8 25.6 7.1 25.4 2.2 20.4 2.4 13.9 2.7 7.1 7.6 2.7 14.2 2.4Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/>
+          <path d="M19.8 14.8a6.2 6.2 0 1 1 -2.4 -5.8" fill="none" stroke="#6f5a43" stroke-width="1.65" stroke-linecap="round"/>
+          <path d="M14.8 6.4 18.2 8.9 15.3 11.4" fill="none" stroke="#c2412d" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>`,
+      },
+      b: {
+        title: '乙款 · 轻盈无底双弧',
+        desc: '去掉圆贴纸底板，只有两笔轻巧铅笔回旋箭头，最不抢画面，像随手标在相纸角旁的小记号。',
+        cls: 'is-b',
+        svg: `<svg viewBox="0 0 28 28" aria-hidden="true">
+          <path d="M8.2 10.6A7.6 7.6 0 0 1 20.6 9.8" fill="none" stroke="#6f5a43" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M17.8 6.8 21.1 10.1 17.3 11.6" fill="none" stroke="#c2412d" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M19.8 17.4A7.6 7.6 0 0 1 7.4 18.2" fill="none" stroke="#6f5a43" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M10.2 21.2 6.9 17.9 10.7 16.4" fill="none" stroke="#6f5a43" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>`,
+      },
+      c: {
+        title: '丙款 · 不规则小圆章 + 动感线',
+        desc: '浅米纸片小圆章配粗铅笔单向弯箭头和两笔甩动短线，手账感更活泼俏皮。',
+        cls: 'is-c',
+        svg: `<svg viewBox="0 0 28 28" aria-hidden="true">
+          <path d="M13.6 2.8C20.2 2.2 25.4 6.6 25.2 13.5 25 20.2 21.1 25.2 14.3 25.3 7.6 25.5 2.6 21 2.7 14.2 2.9 7.6 7.4 3.3 13.6 2.8Z" fill="#f7eedb" stroke="#6f5a43" stroke-width="1.5" stroke-dasharray="22 2.5 8 1.5"/>
+          <path d="M18.6 15.8A5.6 5.6 0 1 1 16.6 9.5" fill="none" stroke="#5b4938" stroke-width="2" stroke-linecap="round"/>
+          <path d="M14.2 7.2 17.5 9.6 14.4 11.7" fill="none" stroke="#5b4938" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M21.2 6.8l2.1-1.3M22.2 9.8l2.3-.2" fill="none" stroke="#c2412d" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>`,
+      },
+    };
+
+    const FRAMES = [
+      { value: '', label: '无边框', color: '' },
+      { value: 'sage-tape', label: '绿胶带', color: '#84cfa7', key: 'sage' },
+      { value: 'terracotta-tape', label: '橙胶带', color: '#f49e77', key: 'terracotta' },
+      { value: 'yellow-tape', label: '黄胶带', color: '#f2cb62', key: 'yellow' },
+      { value: 'blue-tape', label: '蓝胶带', color: '#83bbe5', key: 'blue' },
+      { value: 'pink-tape', label: '粉胶带', color: '#c29cde', key: 'pink' },
+    ];
+    const LAYOUTS = [
+      { value: 'top', label: '上沿', svg: '<rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="10" y="3" width="8" height="3.6" rx=".6" transform="rotate(-7 14 4.8)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/>' },
+      { value: 'top-left', label: '左上', svg: '<rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="2.5" y="5" width="8" height="3.6" rx=".6" transform="rotate(-28 6.5 6.8)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/>' },
+      { value: 'top-right', label: '右上', svg: '<rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="17.5" y="5" width="8" height="3.6" rx=".6" transform="rotate(28 21.5 6.8)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/>' },
+      { value: 'sides', label: '侧边', svg: '<rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="1.5" y="10.5" width="7.5" height="3.4" rx=".6" transform="rotate(-38 5.2 12.2)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/>' },
+    ];
+    const COUNTS = [
+      { value: 1, label: '单条', svg: '<rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="10" y="3" width="8" height="3.6" rx=".6" transform="rotate(-7 14 4.8)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/>' },
+      { value: 2, label: '双条', svg: '<rect x="5" y="5" width="18" height="15" rx="2" fill="#fffdf6" stroke="#6f5a43" stroke-width="1.3"/><rect x="2.2" y="5" width="7.6" height="3.4" rx=".6" transform="rotate(-26 6 6.7)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/><rect x="18.2" y="14.2" width="7.6" height="3.4" rx=".6" transform="rotate(-28 22 15.9)" fill="#f2cb62" stroke="#6f5a43" stroke-width=".9"/>' },
+    ];
+
+    // 状态
+    const state = {
+      frame: 'yellow-tape',
+      tapeLayout: 'top-left',
+      tapeCount: 1,
+      rot: -3,
+      wide: false,
+      reduceMotion: false,
+      rotVariant: 'a',
+    };
+
+    const $ = id => document.getElementById(id);
+    const stage = $('stage');
+    const slot = $('photoSlot');
+    const face = $('photoFace');
+    const photoImg = $('photoImg');
+    const rotHandle = $('rotHandle');
+    const rotBadge = $('rotBadge');
+    const stylePop = $('stylePop');
+    const origOverlay = $('origOverlay');
+    const origCard = $('origCard');
+    const origImg = $('origImg');
+    const origSlip = $('origSlip');
+
+    const shouldReduce = () => state.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // 3. rough.js 手绘虚线外框（同 town-sketch.js 做法）
+    function seeded(seed) {
+      let s = (seed >>> 0) || 1;
+      return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+    }
+    function paintHandFrame(el, seed = 4219) {
+      const frame = el.querySelector('.hand-frame');
+      if (!frame) return;
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (!w || !h) return;
+      frame.setAttribute('viewBox', `-3 -3 ${w + 6} ${h + 6}`);
+      frame.innerHTML = '';
+      const ns = 'http://www.w3.org/2000/svg';
+      const rnd = seeded(seed);
+      const r = 9;
+      const segs = [];
+      const addLine = (x1, y1, x2, y2) => {
+        const dx = x2 - x1, dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len <= 0) return;
+        const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+        let t = 0;
+        while (t < len) {
+          const dLen = 10 + rnd() * 10;
+          const end = Math.min(len, t + dLen);
+          const j1 = (rnd() - .5) * 1.4, j2 = (rnd() - .5) * 1.4, jm = (rnd() - .5) * 1.7;
+          const mx = x1 + ux * ((t + end) / 2) + nx * jm;
+          const my = y1 + uy * ((t + end) / 2) + ny * jm;
+          segs.push(`M ${(x1 + ux * t + nx * j1).toFixed(1)} ${(y1 + uy * t + ny * j1).toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${(x1 + ux * end + nx * j2).toFixed(1)} ${(y1 + uy * end + ny * j2).toFixed(1)}`);
+          t = end + 4 + rnd() * 3;
+        }
+      };
+      addLine(r, 0.5, w - r, 0.5);
+      addLine(w - 0.5, r, w - 0.5, h - r);
+      addLine(w - r, h - 0.5, r, h - 0.5);
+      addLine(0.5, h - r, 0.5, r);
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', segs.join(' '));
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', '#6f5a43');
+      path.setAttribute('stroke-width', '1.45');
+      path.setAttribute('stroke-linecap', 'round');
+      frame.appendChild(path);
+    }
+
+    function makeSwatchSvg(color, seed, isNone) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const s = document.createElementNS(ns, 'svg');
+      s.setAttribute('class', 'swatch-svg');
+      s.setAttribute('viewBox', '0 0 24 24');
+      s.setAttribute('aria-hidden', 'true');
+      if (typeof rough !== 'undefined') {
+        const rc = rough.svg(s);
+        if (isNone) {
+          s.appendChild(rc.circle(12, 12, 13.5, {
+            fill: '#ffffff', fillStyle: 'solid', stroke: 'rgb(111 90 67 / .48)',
+            strokeWidth: 1, roughness: 1.05, disableMultiStroke: true, seed,
+          }));
+          const slash = rc.line(7.6, 16.4, 16.4, 7.6, {
+            stroke: '#c2412d', strokeWidth: 1.6, roughness: .9, disableMultiStroke: true, seed: seed + 7,
+          });
+          slash.querySelectorAll('path').forEach(p => p.setAttribute('stroke-linecap', 'round'));
+          s.appendChild(slash);
+        } else {
+          s.appendChild(rc.circle(12, 12, 14, {
+            fill: color, fillStyle: 'solid', stroke: 'rgb(80 68 54 / .28)',
+            strokeWidth: 1, roughness: 1.1, disableMultiStroke: true, seed,
+          }));
+        }
+        const ringWrap = document.createElementNS(ns, 'g');
+        ringWrap.setAttribute('class', 'swatch-ring');
+        ringWrap.appendChild(rc.circle(12, 12, 20.5, {
+          fill: 'none', stroke: '#504436', strokeWidth: 1.6,
+          roughness: 1.45, bowing: 1.1, disableMultiStroke: true, seed: seed + 19,
+        }));
+        s.appendChild(ringWrap);
+      } else {
+        // 兜底 SVG
+        s.innerHTML = isNone
+          ? `<circle cx="12" cy="12" r="7" fill="#fff" stroke="#6f5a43"/><path d="M7.5 16.5 16.5 7.5" stroke="#c2412d" stroke-width="1.6" stroke-linecap="round"/><circle class="swatch-ring" cx="12" cy="12" r="10" fill="none" stroke="#504436" stroke-width="1.5"/>`
+          : `<circle cx="12" cy="12" r="7.5" fill="${color}" stroke="#50443640"/><circle class="swatch-ring" cx="12" cy="12" r="10" fill="none" stroke="#504436" stroke-width="1.5"/>`;
+      }
+      return s;
+    }
+
+    // 4. 渲染浮盘控件
+    function buildPopControls() {
+      const dots = $('frameDots');
+      dots.replaceChildren();
+      FRAMES.forEach((f, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'style-dot';
+        b.dataset.frame = f.value;
+        b.title = f.label;
+        b.setAttribute('aria-label', f.label);
+        b.append(makeSwatchSvg(f.color, 7100 + i * 97, !f.value));
+        b.onclick = () => { state.frame = f.value; renderPhoto(); renderPopState(); };
+        dots.append(b);
+      });
+
+      const layouts = $('layoutPicks');
+      layouts.replaceChildren();
+      LAYOUTS.forEach(l => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pick-btn';
+        b.dataset.layout = l.value;
+        b.innerHTML = `<svg viewBox="0 0 28 24" aria-hidden="true">${l.svg}</svg><span>${l.label}</span>`;
+        b.onclick = () => { if (!state.frame) return; state.tapeLayout = l.value; renderPhoto(); renderPopState(); };
+        layouts.append(b);
+      });
+
+      const counts = $('countPicks');
+      counts.replaceChildren();
+      COUNTS.forEach(c => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pick-btn';
+        b.dataset.count = String(c.value);
+        b.innerHTML = `<svg viewBox="0 0 28 24" aria-hidden="true">${c.svg}</svg><span>${c.label}</span>`;
+        b.onclick = () => { if (!state.frame) return; state.tapeCount = c.value; renderPhoto(); renderPopState(); };
+        counts.append(b);
+      });
+    }
+
+    function renderPopState() {
+      $('frameDots').querySelectorAll('.style-dot').forEach(b => {
+        const active = b.dataset.frame === state.frame;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      const noFrame = !state.frame;
+      $('rowLayout').classList.toggle('is-disabled', noFrame);
+      $('rowCount').classList.toggle('is-disabled', noFrame);
+      $('layoutPicks').querySelectorAll('.pick-btn').forEach(b => {
+        const active = b.dataset.layout === state.tapeLayout;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      $('countPicks').querySelectorAll('.pick-btn').forEach(b => {
+        const active = Number(b.dataset.count) === state.tapeCount;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+    }
+
+    function renderPhoto() {
+      slot.classList.toggle('is-wide', state.wide);
+      const src = state.wide ? PHOTO_SVG_WIDE : PHOTO_SVG_NARROW;
+      photoImg.src = src;
+      origImg.src = src;
+      face.classList.toggle('has-frame', !!state.frame);
+      face.style.transform = `rotate(${state.rot}deg)`;
+
+      // 清理旧纸边和胶带，重绘
+      face.querySelectorAll('.polaroid__paper, .polaroid__tape, .polaroid__footer').forEach(el => el.remove());
+      if (state.frame) {
+        const paper = document.createElement('span');
+        paper.className = 'polaroid__paper';
+        paper.setAttribute('aria-hidden', 'true');
+        face.prepend(paper);
+
+        const footer = document.createElement('span');
+        footer.className = 'polaroid__footer';
+        footer.innerHTML = `<span class="polaroid__date">12.21</span><span class="polaroid__caption">${state.wide ? '三视图宽图 · 胶带封顶不遮头' : '午后窗边的风和小茶杯'}</span>`;
+        face.append(footer);
+
+        const color = /^(terracotta|yellow|blue|pink)-tape$/.exec(state.frame)?.[1] ?? 'sage';
+        const t1 = document.createElement('span');
+        t1.className = `polaroid__tape polaroid__tape--${state.tapeLayout} polaroid__tape--${color}`;
+        t1.setAttribute('aria-hidden', 'true');
+        face.append(t1);
+        if (state.tapeCount === 2) {
+          const t2 = document.createElement('span');
+          t2.className = `polaroid__tape polaroid__tape--second${state.tapeLayout === 'sides' ? '-right' : ''} polaroid__tape--${color}`;
+          t2.setAttribute('aria-hidden', 'true');
+          face.append(t2);
+        }
+      }
+
+      if (!stylePop.hidden) requestAnimationFrame(positionPop);
+    }
+
+    // 5. 浮盘吸附定位（优先贴在相纸右侧，不够则贴左侧或下方，夹在视口内）
+    function positionPop() {
+      if (stylePop.hidden) return;
+      const r = slot.getBoundingClientRect();
+      const pw = stylePop.offsetWidth || 266;
+      const ph = stylePop.offsetHeight || 200;
+      const gap = 18;
+      let left = r.right + gap;
+      let top = r.top + 8;
+      if (left + pw > window.innerWidth - 12) {
+        if (r.left - gap - pw >= 12) left = r.left - gap - pw;
+        else {
+          left = Math.min(window.innerWidth - pw - 12, Math.max(12, r.left));
+          top = r.bottom + gap;
+        }
+      }
+      top = Math.min(window.innerHeight - ph - 12, Math.max(60, top));
+      stylePop.style.left = `${Math.round(left)}px`;
+      stylePop.style.top = `${Math.round(top)}px`;
+    }
+
+    let popCloseTimer = 0;
+    function openPop() {
+      clearTimeout(popCloseTimer);
+      slot.classList.remove('menu-open'); // 打开样式浮盘时收起 ⋯ 菜单，避免重叠
+      renderPopState();
+      stylePop.classList.remove('is-closing');
+      stylePop.hidden = false;
+      requestAnimationFrame(() => {
+        positionPop();
+        paintHandFrame(stylePop, 4219);
+      });
+    }
+    function closePop() {
+      if (stylePop.hidden) return;
+      if (shouldReduce()) { stylePop.hidden = true; stylePop.classList.remove('is-closing'); return; }
+      stylePop.classList.add('is-closing');
+      clearTimeout(popCloseTimer);
+      popCloseTimer = setTimeout(() => { stylePop.hidden = true; stylePop.classList.remove('is-closing'); }, 170);
+    }
+
+    // 6. 看原图 FLIP 飞出 / 飞回动画
+    let origAnim = null;
+    let origBusy = false;
+    function flipFrom(sourceRect, targetRect, rot) {
+      const dx = (sourceRect.left + sourceRect.width / 2) - (targetRect.left + targetRect.width / 2);
+      const dy = (sourceRect.top + sourceRect.height / 2) - (targetRect.top + targetRect.height / 2);
+      const sx = Math.max(0.15, sourceRect.width / Math.max(1, targetRect.width));
+      const sy = Math.max(0.15, sourceRect.height / Math.max(1, targetRect.height));
+      const s = Math.min(sx, sy);
+      return `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${s.toFixed(3)}) rotate(${rot.toFixed(1)}deg)`;
+    }
+    function openOriginal() {
+      if (origBusy || !origOverlay.hidden) return;
+      origSlip.hidden = true;
+      origAnim?.cancel();
+      // 注意：严格按用户选定的 B 方案，不主动收起 ⋯ 菜单（slot.classList.contains('menu-open') 保持不变）。
+      origOverlay.hidden = false;
+      if (shouldReduce()) {
+        origOverlay.classList.add('is-open');
+        origCard.style.transform = '';
+        origCard.style.opacity = '';
+        return;
+      }
+      const srcRect = photoImg.getBoundingClientRect();
+      const dstRect = origCard.getBoundingClientRect();
+      const startTransform = flipFrom(srcRect, dstRect, state.rot);
+      origOverlay.classList.remove('is-open');
+      void origOverlay.offsetWidth;
+      origOverlay.classList.add('is-open');
+      origAnim = origCard.animate([
+        { transform: startTransform, opacity: 0.6 },
+        { transform: 'none', opacity: 1 },
+      ], { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    }
+    function closeOriginal() {
+      if (origBusy || origOverlay.hidden) return;
+      origAnim?.cancel();
+      if (shouldReduce()) {
+        origOverlay.classList.remove('is-open');
+        origOverlay.hidden = true;
+        return;
+      }
+      origBusy = true;
+      const srcRect = photoImg.getBoundingClientRect();
+      const dstRect = origCard.getBoundingClientRect();
+      const endTransform = flipFrom(srcRect, dstRect, state.rot);
+      origOverlay.classList.remove('is-open');
+      origAnim = origCard.animate([
+        { transform: 'none', opacity: 1 },
+        { transform: endTransform, opacity: 0.15 },
+      ], { duration: 250, easing: 'cubic-bezier(.4, 0, .7, 1)' });
+      origAnim.finished.catch(() => {}).finally(() => {
+        origBusy = false;
+        origOverlay.hidden = true;
+        origCard.style.transform = '';
+        origCard.style.opacity = '';
+      });
+    }
+
+    // 7. 渲染旋转钮候选区
+    function applyRotVariant(key) {
+      state.rotVariant = key;
+      const v = ROT_VARIANTS[key];
+      rotHandle.className = `photo-rotate ${v.cls}`;
+      rotHandle.innerHTML = v.svg;
+      $('rotVariants').querySelectorAll('.variant-card').forEach(c => {
+        c.setAttribute('aria-pressed', String(c.dataset.key === key));
+      });
+    }
+    function buildRotVariants() {
+      const wrap = $('rotVariants');
+      wrap.replaceChildren();
+      for (const [key, v] of Object.entries(ROT_VARIANTS)) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'variant-card';
+        card.dataset.key = key;
+        card.innerHTML = `
+          <div class="variant-preview">
+            <span class="scale-box scale-1x">${v.svg}<span>1× 实际</span></span>
+            <span class="scale-box scale-25x">${v.svg}<span>2.5× 放大</span></span>
+          </div>
+          <span class="variant-title">${v.title}</span>
+          <span class="variant-desc">${v.desc}</span>
+        `;
+        card.onclick = () => applyRotVariant(key);
+        wrap.append(card);
+      }
+      applyRotVariant(state.rotVariant);
+    }
+
+    // 8. 拖动旋转手柄
+    let rotDrag = null;
+    rotHandle.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const r = slot.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      rotDrag = {
+        cx, cy,
+        startAngle: Math.atan2(e.clientY - cy, e.clientX - cx),
+        startRot: state.rot,
+        pointerId: e.pointerId,
+      };
+      rotHandle.setPointerCapture(e.pointerId);
+      rotBadge.textContent = `${Math.round(state.rot)}°`;
+      rotBadge.hidden = false;
+    });
+    window.addEventListener('pointermove', e => {
+      if (!rotDrag || e.pointerId !== rotDrag.pointerId) return;
+      const a = Math.atan2(e.clientY - rotDrag.cy, e.clientX - rotDrag.cx);
+      let deg = rotDrag.startRot + (a - rotDrag.startAngle) * 180 / Math.PI;
+      deg = ((deg + 180) % 360 + 360) % 360 - 180;
+      state.rot = Math.round(deg);
+      face.style.transform = `rotate(${state.rot}deg)`;
+      rotBadge.textContent = `${state.rot}°`;
+    });
+    const endRotDrag = () => {
+      if (!rotDrag) return;
+      rotDrag = null;
+      rotBadge.hidden = true;
+    };
+    window.addEventListener('pointerup', endRotDrag);
+    window.addEventListener('pointercancel', endRotDrag);
+
+    // 9. 事件接线
+    $('moreBtn').onclick = e => {
+      e.stopPropagation();
+      slot.classList.toggle('menu-open');
+    };
+    $('actOriginal').onclick = e => {
+      e.stopPropagation();
+      // B 方案：保持 ⋯ 展开状态，不关闭 menu-open
+      openOriginal();
+    };
+    $('actFrame').onclick = e => {
+      e.stopPropagation();
+      openPop();
+    };
+    $('actTear').onclick = e => {
+      e.stopPropagation();
+      slot.classList.remove('menu-open');
+      slot.animate([{ opacity: 1, transform: 'none' }, { opacity: .45, transform: 'translateY(8px) rotate(3deg)' }, { opacity: 1, transform: 'none' }], { duration: 360 });
+    };
+    face.addEventListener('dblclick', () => openOriginal());
+    $('popClose').onclick = closePop;
+    $('origClose').onclick = closeOriginal;
+    $('origBackdrop').onclick = closeOriginal;
+    $('origDevelop').onclick = () => { origSlip.hidden = !origSlip.hidden; };
+
+    stage.addEventListener('pointerdown', e => {
+      if (e.target.closest('#photoSlot, #stylePop')) return;
+      slot.classList.remove('menu-open');
+      closePop();
+    });
+    document.addEventListener('pointerdown', e => {
+      if (stylePop.hidden) return;
+      if (e.target.closest('#stylePop, #moreBtn, #actFrame, .demo-bar')) return;
+      if (!e.target.closest('#stage')) closePop();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (!origOverlay.hidden) { closeOriginal(); return; }
+      if (!stylePop.hidden) { closePop(); return; }
+      slot.classList.remove('menu-open');
+    });
+
+    $('btnNarrow').onclick = () => {
+      state.wide = false;
+      $('btnNarrow').setAttribute('aria-pressed', 'true');
+      $('btnWide').setAttribute('aria-pressed', 'false');
+      renderPhoto();
+      setTimeout(positionPop, 240);
+    };
+    $('btnWide').onclick = () => {
+      state.wide = true;
+      $('btnNarrow').setAttribute('aria-pressed', 'false');
+      $('btnWide').setAttribute('aria-pressed', 'true');
+      renderPhoto();
+      setTimeout(positionPop, 240);
+    };
+    $('btnOpenPop').onclick = openPop;
+    $('btnResetRot').onclick = () => { state.rot = 0; face.style.transform = 'rotate(0deg)'; };
+    $('chkReduce').onchange = e => { state.reduceMotion = e.target.checked; };
+    window.addEventListener('resize', positionPop);
+
+    buildPopControls();
+    buildRotVariants();
+    renderPhoto();
+    // 默认先展开浮盘，打开页面就能一眼检视。
+    openPop();
+  </script>
+</body>
+</html>

@@ -415,6 +415,7 @@ function announce(message) {
 function isHistory() { return state && state.viewDate !== state.today && !floatId; }
 const kbVisible = (next = state) => !(next?.solo && !next?.aiReady);
 function select(id) {
+  if (photoSettingsId && id !== photoSettingsId) closePhotoSettings();
   selected = id;
   for (const [key, node] of nodes) node.classList.toggle('is-selected', key === id);
 }
@@ -480,7 +481,8 @@ const ICONS = {
   tear: '<path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/>',
   original: '<path d="M3.8 5.2 20 4.6 20.4 19 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.8 18.6 17"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
   frame: '<path d="M5.4 3.6 18.6 3.4 19 20.4 5 20.6Z"/><path class="shade" d="M7.6 5.8 16.4 5.6 16.6 15.2 7.6 15.4Z"/><path class="tape" d="M9.2 2.4 15 2.2 15 4.8 9.2 5Z"/>',
-  rotate: '<path class="line" d="M18.6 13.4A7 7 0 1 1 15.8 6.6"/><path class="red" d="M13.4 4.4 16.4 6.4 14.4 9.4"/>',
+  // 旋转贴纸：略歪的蜂蜜黄圆贴纸底 + 晴蓝粗弯弧 + 亮橘红箭头与两笔俏皮动感线（不用熊的粉色）。
+  rotate: '<path d="M12.3 2.1C18.5 1.8 22.7 5.8 22.4 12.1 22.2 18.2 18 22.4 11.7 22.1 5.6 21.8 1.5 17.8 1.8 11.7 2 5.9 6.3 2.3 12.3 2.1Z" fill="#ffe178" stroke="#6f5a43" stroke-width="1.35" stroke-linejoin="round"/><path d="M17.3 12.8a5.4 5.4 0 1 1 -2.2 -5.2" fill="none" stroke="#4a97d2" stroke-width="2.35" stroke-linecap="round"/><path d="M12.6 5 16.4 7.7 13.1 10.4Z" fill="#e05832" stroke="#6f5a43" stroke-width=".95" stroke-linejoin="round"/><path d="M18.9 5.5l1.9-1.2M19.8 8.2l2.1-.2" fill="none" stroke="#e05832" stroke-width="1.45" stroke-linecap="round"/>',
   // 复制：后面一张浅色的纸，前面一张带字的，像复写纸揭下来一张。
   star: '<path class="gold" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/>',
   unstar: '<path class="gold" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/><path class="red" d="M4.2 19.6 19.8 4.6"/>',
@@ -778,7 +780,7 @@ function toolsFor(item) {
       menu.append(row);
     }
     for (const [name, label, run, extra] of menuEntries(item)) {
-      const entry = iconButton(name, label, () => { closeMenus(); run(); }, `menu-item ${extra || ''}`);
+      const entry = iconButton(name, label, () => { if (name !== 'original') closeMenus(); run(); }, `menu-item ${extra || ''}`);
       entry.setAttribute('role', 'menuitem');
       entry.insertAdjacentHTML('beforeend', `<span>${label}</span>`);
       menu.append(entry);
@@ -1138,6 +1140,52 @@ function photoSource(item, node) {
 }
 
 let originalId = null;
+let originalAnim = null;
+let originalClosing = false;
+function photoReducedMotion() {
+  return matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function photoFlipTransform(sourceEl, targetEl, rot = 0) {
+  const sRect = sourceEl.getBoundingClientRect();
+  const tRect = targetEl.getBoundingClientRect();
+  if (!sRect.width || !sRect.height || !tRect.width || !tRect.height) return '';
+  const dx = (sRect.left + sRect.width / 2) - (tRect.left + tRect.width / 2);
+  const dy = (sRect.top + sRect.height / 2) - (tRect.top + tRect.height / 2);
+  const scale = Math.max(0.08, Math.min(sRect.width / tRect.width, sRect.height / tRect.height));
+  return `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${scale.toFixed(3)}) rotate(${(Number(rot) || 0).toFixed(1)}deg)`;
+}
+function closeOriginal(immediate = false) {
+  const dialog = document.getElementById('originalPhoto');
+  if (!dialog?.open || originalClosing) return;
+  originalAnim?.cancel();
+  originalAnim = null;
+  const node = originalId ? nodes.get(originalId) : null;
+  const sourceImg = node?.querySelector('.photo-image');
+  const item = originalId ? state?.items.find(row => row.id === originalId) : null;
+  const rot = Number(item?.placement?.rot) || 0;
+  if (immediate || photoReducedMotion() || !sourceImg?.isConnected) {
+    dialog.classList.remove('is-open');
+    dialog.close();
+    return;
+  }
+  const endTransform = photoFlipTransform(sourceImg, dialog, rot);
+  if (!endTransform) {
+    dialog.classList.remove('is-open');
+    dialog.close();
+    return;
+  }
+  originalClosing = true;
+  dialog.classList.remove('is-open');
+  originalAnim = dialog.animate([
+    { transform: 'none', opacity: 1 },
+    { transform: endTransform, opacity: 0.15 },
+  ], { duration: 230, easing: 'cubic-bezier(.4, 0, .7, 1)' });
+  originalAnim.finished.catch(() => {}).finally(() => {
+    originalAnim = null;
+    originalClosing = false;
+    if (dialog.open) dialog.close();
+  });
+}
 async function showOriginal(id) {
   const node = nodes.get(id);
   const item = state.items.find(row => row.id === id && row.kind === 'photo');
@@ -1149,14 +1197,37 @@ async function showOriginal(id) {
   if (source && state.items.find(row => row.id === id)?.srcRev !== source.rev) return;
   if (!src) { announce('原图暂时无法打开'); return; }
   const dialog = document.getElementById('originalPhoto');
-  dialog.querySelector('img').src = src;
-  const caption = dialog.querySelector('.original-caption');
-  caption.textContent = nodes.get(id)?.querySelector('.polaroid__caption')?.value ?? item?.placement?.labelText ?? '';
-  caption.hidden = !caption.textContent.trim();
+  const img = dialog.querySelector('img');
+  img.src = src;
+  await img.decode?.().catch(() => {});
+  if (nodes.get(id) !== node || state.templateScope !== templateScope || state.viewDate !== viewDate) return;
+  const caption = nodes.get(id)?.querySelector('.polaroid__caption')?.value ?? item?.placement?.labelText ?? '';
+  const captionEl = dialog.querySelector('.original-caption');
+  captionEl.textContent = caption;
+  captionEl.hidden = !caption.trim();
   dialog.querySelector('.develop-slip').hidden = true;
+  originalAnim?.cancel();
+  originalAnim = null;
+  originalClosing = false;
   originalId = id;
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
+  const sourceImg = node.querySelector('.photo-image');
+  if (photoReducedMotion() || !sourceImg?.isConnected) {
+    dialog.classList.add('is-open');
+    return;
+  }
+  const startTransform = photoFlipTransform(sourceImg, dialog, item.placement?.rot);
+  dialog.classList.remove('is-open');
+  void dialog.offsetWidth;
+  dialog.classList.add('is-open');
+  if (startTransform) {
+    originalAnim = dialog.animate([
+      { transform: startTransform, opacity: 0.6 },
+      { transform: 'none', opacity: 1 },
+    ], { duration: 300, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    originalAnim.finished.catch(() => {}).finally(() => { originalAnim = null; });
+  }
 }
 /** 「洗一张出来」：存原图到电脑。存好、取消都不说话；没存上才出一张小纸条。 */
 async function developOriginal() {
@@ -1167,15 +1238,160 @@ async function developOriginal() {
   if (!result?.ok) slip.hidden = false;
 }
 
-function showPhotoSettings(id) {
-  const item = state?.items.find(row => row.id === id);
-  if (!item?.placement || !state.editable || isHistory()) return;
-  const dialog = document.getElementById('photoSettings');
-  photoSettingsId = id;
-  for (const control of dialog.querySelectorAll('select, input')) {
-    control.value = String(item.placement[control.name]);
+let photoPopInited = false;
+let photoPopCloseTimer = 0;
+function paintPhotoPopFrame(pop) {
+  const frame = pop?.querySelector('.hand-frame');
+  if (!frame) return;
+  const w = pop.offsetWidth;
+  const h = pop.offsetHeight;
+  if (!w || !h) return;
+  frame.setAttribute('viewBox', `-3 -3 ${w + 6} ${h + 6}`);
+  frame.innerHTML = '';
+  const ns = 'http://www.w3.org/2000/svg';
+  let seed = 4219;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const r = 9;
+  const segs = [];
+  const addLine = (x1, y1, x2, y2) => {
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    if (len <= 0) return;
+    const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+    let t = 0;
+    while (t < len) {
+      const end = Math.min(len, t + 10 + rnd() * 10);
+      const j1 = (rnd() - .5) * 1.4, j2 = (rnd() - .5) * 1.4, jm = (rnd() - .5) * 1.7;
+      segs.push(`M ${(x1 + ux * t + nx * j1).toFixed(1)} ${(y1 + uy * t + ny * j1).toFixed(1)} Q ${(x1 + ux * ((t + end) / 2) + nx * jm).toFixed(1)} ${(y1 + uy * ((t + end) / 2) + ny * jm).toFixed(1)} ${(x1 + ux * end + nx * j2).toFixed(1)} ${(y1 + uy * end + ny * j2).toFixed(1)}`);
+      t = end + 4 + rnd() * 3;
+    }
+  };
+  addLine(r, 0.5, w - r, 0.5);
+  addLine(w - 0.5, r, w - 0.5, h - r);
+  addLine(w - r, h - 0.5, r, h - 0.5);
+  addLine(0.5, h - r, 0.5, r);
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', segs.join(' '));
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', '#6f5a43');
+  path.setAttribute('stroke-width', '1.45');
+  path.setAttribute('stroke-linecap', 'round');
+  frame.appendChild(path);
+}
+function initPhotoSettingsPop() {
+  if (photoPopInited) return;
+  const pop = document.getElementById('photoSettings');
+  if (!pop) return;
+  photoPopInited = true;
+  const ns = 'http://www.w3.org/2000/svg';
+  pop.querySelectorAll('.style-dot').forEach((btn, idx) => {
+    const s = document.createElementNS(ns, 'svg');
+    s.setAttribute('class', 'swatch-svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    s.setAttribute('aria-hidden', 'true');
+    const isNone = !btn.dataset.frame;
+    const color = btn.dataset.color || '#ffffff';
+    const seed = 7100 + idx * 97;
+    if (typeof rough !== 'undefined') {
+      const rc = rough.svg(s);
+      if (isNone) {
+        s.appendChild(rc.circle(12, 12, 13.5, { fill: '#ffffff', fillStyle: 'solid', stroke: 'rgb(111 90 67 / .48)', strokeWidth: 1, roughness: 1.05, disableMultiStroke: true, seed }));
+        const slash = rc.line(7.6, 16.4, 16.4, 7.6, { stroke: '#c2412d', strokeWidth: 1.6, roughness: .9, disableMultiStroke: true, seed: seed + 7 });
+        slash.querySelectorAll('path').forEach(p => p.setAttribute('stroke-linecap', 'round'));
+        s.appendChild(slash);
+      } else {
+        s.appendChild(rc.circle(12, 12, 14, { fill: color, fillStyle: 'solid', stroke: 'rgb(80 68 54 / .28)', strokeWidth: 1, roughness: 1.1, disableMultiStroke: true, seed }));
+      }
+      const ringWrap = document.createElementNS(ns, 'g');
+      ringWrap.setAttribute('class', 'swatch-ring');
+      ringWrap.appendChild(rc.circle(12, 12, 20.5, { fill: 'none', stroke: '#504436', strokeWidth: 1.6, roughness: 1.45, bowing: 1.1, disableMultiStroke: true, seed: seed + 19 }));
+      s.appendChild(ringWrap);
+    } else {
+      s.innerHTML = isNone
+        ? '<circle cx="12" cy="12" r="7" fill="#fff" stroke="#6f5a43"/><path d="M7.5 16.5 16.5 7.5" stroke="#c2412d" stroke-width="1.6" stroke-linecap="round"/><circle class="swatch-ring" cx="12" cy="12" r="10" fill="none" stroke="#504436" stroke-width="1.5"/>'
+        : `<circle cx="12" cy="12" r="7.5" fill="${color}" stroke="#50443640"/><circle class="swatch-ring" cx="12" cy="12" r="10" fill="none" stroke="#504436" stroke-width="1.5"/>`;
+    }
+    btn.replaceChildren(s);
+  });
+}
+function syncPhotoSettings() {
+  const pop = document.getElementById('photoSettings');
+  const item = photoSettingsId ? state?.items.find(row => row.id === photoSettingsId && row.kind === 'photo') : null;
+  if (!pop || !item?.placement) return;
+  const { frame = '', tapeLayout = 'top', tapeCount = 1 } = item.placement;
+  const noFrame = !frame;
+  pop.querySelectorAll('.style-dot').forEach(btn => {
+    const active = btn.dataset.frame === frame;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  for (const name of ['tapeLayout', 'tapeCount']) {
+    const row = pop.querySelector(`[data-row="${name}"]`);
+    row?.classList.toggle('is-disabled', noFrame);
+    row?.querySelectorAll('button').forEach(btn => { btn.disabled = noFrame; });
   }
-  if (!dialog.open) dialog.showModal();
+  pop.querySelectorAll('[data-tape-layout]').forEach(btn => {
+    const active = btn.dataset.tapeLayout === tapeLayout;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  pop.querySelectorAll('[data-tape-count]').forEach(btn => {
+    const active = Number(btn.dataset.tapeCount) === Number(tapeCount);
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+function positionPhotoSettings() {
+  const pop = document.getElementById('photoSettings');
+  const node = photoSettingsId ? nodes.get(photoSettingsId) : null;
+  if (!pop || pop.hidden || !node?.isConnected) return;
+  const r = node.getBoundingClientRect();
+  const pw = pop.offsetWidth || 278;
+  const ph = pop.offsetHeight || 210;
+  const gap = 16;
+  let left = r.right + gap;
+  let top = r.top + 8;
+  if (left + pw > window.innerWidth - 12) {
+    if (r.left - gap - pw >= 12) left = r.left - gap - pw;
+    else {
+      left = Math.min(window.innerWidth - pw - 12, Math.max(12, r.left));
+      top = r.bottom + gap;
+    }
+  }
+  top = Math.min(window.innerHeight - ph - 12, Math.max(12, top));
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+function closePhotoSettings(immediate = false) {
+  const pop = document.getElementById('photoSettings');
+  photoSettingsId = null;
+  if (!pop || pop.hidden) return;
+  clearTimeout(photoPopCloseTimer);
+  if (immediate || photoReducedMotion()) {
+    pop.classList.remove('is-closing');
+    pop.hidden = true;
+    return;
+  }
+  pop.classList.add('is-closing');
+  photoPopCloseTimer = setTimeout(() => {
+    pop.hidden = true;
+    pop.classList.remove('is-closing');
+  }, 170);
+}
+function showPhotoSettings(id) {
+  const item = state?.items.find(row => row.id === id && row.kind === 'photo');
+  if (!item?.placement || !state.editable || isHistory()) return;
+  const pop = document.getElementById('photoSettings');
+  if (!pop) return;
+  initPhotoSettingsPop();
+  clearTimeout(photoPopCloseTimer);
+  photoSettingsId = id;
+  pop.classList.remove('is-closing');
+  pop.hidden = false;
+  syncPhotoSettings();
+  requestAnimationFrame(() => {
+    positionPhotoSettings();
+    paintPhotoPopFrame(pop);
+  });
 }
 
 function wrapRotation(value) {
@@ -1257,6 +1473,7 @@ function beginGesture(event, id, kind, handle) {
     return;
   }
   if (pendingImages.has(id)) { announce('图片正在保存，请稍等'); return; }
+  if (photoSettingsId) closePhotoSettings();
   // 拖出后主进程只接收浮窗的正文，交接前先发出画板上最后一笔。
   if (isSketch(item) && !sketchEditors.get(id)?.flush()) return;
   event.preventDefault(); event.stopPropagation(); select(id);
@@ -1467,7 +1684,7 @@ function render(next) {
   if (!next) return;
   if (originalId && (next.templateScope !== state?.templateScope || next.viewDate !== state?.viewDate ||
       !next.items.some(row => row.kind === 'photo' && row.id === originalId))) {
-    document.getElementById('originalPhoto').close();
+    closeOriginal(true);
   }
   const previousDay = state?.today;
   const previousDate = state?.viewDate;
@@ -1580,6 +1797,11 @@ function render(next) {
     }
   }
   syncBlankDay(next, visible);
+  if (photoSettingsId) {
+    const alive = next.editable && !isHistory() && next.items.some(row => row.kind === 'photo' && row.id === photoSettingsId);
+    if (alive) { syncPhotoSettings(); requestAnimationFrame(positionPhotoSettings); }
+    else closePhotoSettings(true);
+  }
   sketchAssist.sync();
   // 桌面上的喝水一排：平时半透明，鼠标在纸上才清楚（和折起的便利贴一样）。
   if (floatId) {

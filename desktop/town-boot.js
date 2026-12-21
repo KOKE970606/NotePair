@@ -50,7 +50,11 @@ document.addEventListener('keydown', event => {
       && !event.target.closest?.('.editor, input, textarea, dialog')) {
     event.preventDefault(); mendTorn([...torn.keys()].at(-1)); return;
   }
-  if (event.key === 'Escape') { endGesture(); select(null); document.activeElement?.blur(); }
+  if (event.key === 'Escape') {
+    if (document.getElementById('originalPhoto')?.open) { event.preventDefault(); closeOriginal(); return; }
+    if (!document.getElementById('photoSettings')?.hidden) { event.preventDefault(); closePhotoSettings(); return; }
+    endGesture(); select(null); document.activeElement?.blur();
+  }
   // 整贴删除仅在框内按钮发生；Delete/Backspace 始终留给正文编辑。
 });
 api.onSketchPhoto?.(({ id, assetId, token, url, x, y, owner, workDate }) => {
@@ -90,20 +94,53 @@ api.onFlushRequest((token, editingId) => {
     && (typeof sketchEditors === 'undefined' || [...sketchEditors.values()].every(entry => entry.flush()));
   api.flushReady(token, ready);
 });
-document.getElementById('photoSettings').addEventListener('change', event => {
-  const control = event.target;
-  if (!photoSettingsId || !state?.editable || !['frame', 'tapeLayout', 'tapeCount', 'rot'].includes(control.name)) return;
-  const value = ['tapeCount', 'rot'].includes(control.name) ? Number(control.value) : control.value;
-  api.patch({ id: photoSettingsId, [control.name]: value });
-});
-document.getElementById('photoSettings').addEventListener('close', () => { photoSettingsId = null; });
+{
+  const photoPop = document.getElementById('photoSettings');
+  photoPop.querySelector('.pop-close').addEventListener('click', () => closePhotoSettings());
+  photoPop.addEventListener('click', event => {
+    if (!photoSettingsId || !state?.editable) return;
+    const dot = event.target.closest('[data-frame]');
+    if (dot) { api.patch({ id: photoSettingsId, frame: dot.dataset.frame }); return; }
+    const layout = event.target.closest('[data-tape-layout]');
+    if (layout && !layout.disabled) { api.patch({ id: photoSettingsId, tapeLayout: layout.dataset.tapeLayout }); return; }
+    const count = event.target.closest('[data-tape-count]');
+    if (count && !count.disabled) { api.patch({ id: photoSettingsId, tapeCount: Number(count.dataset.tapeCount) }); }
+  });
+  document.addEventListener('pointerdown', event => {
+    if (photoPop.hidden) return;
+    if (event.target.closest?.('#photoSettings, .more-menu, .more')) return;
+    closePhotoSettings();
+  });
+  viewport.addEventListener('scroll', () => { if (!photoPop.hidden) positionPhotoSettings(); }, { passive: true });
+  window.addEventListener('resize', () => { if (!photoPop.hidden) positionPhotoSettings(); });
+}
 document.querySelector('#originalPhoto .develop-tape').addEventListener('click', () => void developOriginal());
-document.getElementById('originalPhoto').addEventListener('close', event => {
-  if (event.target.open) return;
-  originalId = null;
-  event.target.querySelector('img').removeAttribute('src');
-  event.target.querySelector('.original-caption').textContent = '';
-});
+{
+  const origDialog = document.getElementById('originalPhoto');
+  origDialog.querySelector('form button')?.addEventListener('click', event => {
+    event.preventDefault();
+    closeOriginal();
+  });
+  origDialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeOriginal();
+  });
+  origDialog.addEventListener('click', event => {
+    if (event.target !== origDialog) return;
+    const r = origDialog.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) closeOriginal();
+  });
+  origDialog.addEventListener('close', event => {
+    if (event.target.open) return;
+    originalAnim?.cancel();
+    originalAnim = null;
+    originalClosing = false;
+    originalId = null;
+    event.target.classList.remove('is-open');
+    event.target.querySelector('img').removeAttribute('src');
+    event.target.querySelector('.original-caption').textContent = '';
+  });
+}
 if (floatId && api.passThrough) {
   let through = false;
   // 鼠标在不在纸上：折起的那一条平时半透明，鼠标在纸上才清楚。移出纸面、移出窗口一定变回半透明。
@@ -136,7 +173,7 @@ if (floatId && api.passThrough) {
     near(!outside);
     // 按着鼠标（正在拖动、选字）时不切换穿透，免得拖到一半失手。
     if (event.buttons) return;
-    const overTools = !torn.size && !!event.target.closest?.('.tools, .line-menu, dialog, .sketch-text-card, .sketch-ctx-pop, .sketch-rclick-slip, #stickerPicker');
+    const overTools = !torn.size && !!event.target.closest?.('.tools, .line-menu, dialog, #photoSettings, .sketch-text-card, .sketch-ctx-pop, .sketch-rclick-slip, #stickerPicker');
     const next = outside && !overTools;
     if (next !== through) { through = next; api.passThrough(next); }
   };
