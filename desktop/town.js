@@ -712,20 +712,29 @@ function starEntry(item, entries) {
   }]);
 }
 /** 「⋯」里的动作只在点开后出现。桌面贴展开后也能撕掉。 */
+const DOODLE_TEMPLATE_ERRORS = {
+  '原板或日期变了，请重新打开模板册': 'expired',
+  '请重新选一个模板': 'reselect',
+  '暂时铺不开，请稍后再试': 'applyUnavailable',
+};
 async function applyDoodleTemplate(item, spec) {
   const editor = sketchEditors.get(item.id);
   if (!editor?.flush() || editor.assistBody() !== item.body) {
-    announce('涂鸦板刚刚改过，请重新打开模板册');
+    announce(NotePair.t('doodle.changedApply'));
     return false;
   }
   const result = await api.doodleTemplate({
     id: item.id, original: item.body, spec, today: state.today, date: state.viewDate, owner: state.accountName,
     width: floatId ? 840 : Math.max(460, Math.min(960, boardWidth() - 52)),
   }).catch(() => null);
-  if (!result?.ok) { announce(result?.error || '暂时铺不开，请稍后再试'); return false; }
+  if (!result?.ok) {
+    const key = result?.error && DOODLE_TEMPLATE_ERRORS[result.error];
+    announce(NotePair.t('doodle.' + (key || 'applyUnavailable')));
+    return false;
+  }
   if (result.inPlace) {
     if (sketchEditors.get(item.id) !== editor || !editor.takeFrame(item.body, result.body)) {
-      announce('原板有变化，请重新打开模板册');
+      announce(NotePair.t('doodle.changedSource'));
       return false;
     }
     if (!floatId && (item.width !== result.width || item.height !== result.height)) {

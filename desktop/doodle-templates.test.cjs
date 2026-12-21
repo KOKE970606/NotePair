@@ -334,3 +334,123 @@ test('命令编辑和整图重排沿用分区与角色，旧板不自动变成�
   assert.equal(parseSketch(JSON.stringify({ title: '草图纸' })).title, '涂鸦板');
   assert.match(summarizeSketch(JSON.stringify({ title: '旧手账' })), /^涂鸦板「旧手账」/);
 });
+
+test('小熊模板双语与 Node/浏览器同源，修复周计划跨月日期错误并保护 sampleText/sampleLabel', () => {
+  const { catalogFor, makeCard } = require('./doodle-cards.js');
+  const { fitPaper, columns } = require('./doodle-templates.js');
+  const wordsSrc = readFileSync(require.resolve('./doodle-words.js'), 'utf8');
+  const templatesSrc = readFileSync(require.resolve('./doodle-templates.js'), 'utf8');
+  const cardsSrc = readFileSync(require.resolve('./doodle-cards.js'), 'utf8');
+  const sandbox = { window: {}, globalThis: null, crypto: globalThis.crypto, Intl };
+  sandbox.globalThis = sandbox;
+  runInNewContext(wordsSrc, sandbox);
+  runInNewContext(templatesSrc, sandbox);
+  runInNewContext(cardsSrc, sandbox);
+
+  // 周计划跨月回归
+  const ranges = [
+    ['2026-01-01', '12月29日 — 1月4日', 'Dec 29 – Jan 4'],
+    ['2024-03-01', '2月26日 — 3月3日', 'Feb 26 – Mar 3'],
+    ['2026-12-21', '12月21日 — 12月27日', 'Dec 21 – Dec 27'],
+  ];
+  for (const [d, zhRange, enRange] of ranges) {
+    const zh = JSON.parse(makeCard({ kind: 'week', day: d }).body);
+    const en = JSON.parse(makeCard({ kind: 'week', day: d, locale: 'en' }).body);
+    assert.equal(zh.shapes.find(s => s.id === 'range').text, zhRange);
+    assert.equal(en.shapes.find(s => s.id === 'range').text, enRange);
+  }
+  for (const badDay of ['2026-02-30', '2026-13-01', 'not-a-date', '']) {
+    assert.throws(() => makeCard({ kind: 'week', day: badDay, locale: 'en' }), /日期/);
+  }
+  for (const badLocale of ['fr', '', null, 'zh']) {
+    assert.throws(() => makeCard({ kind: 'week', day, locale: badLocale }), /语言/);
+    assert.throws(() => catalogFor(badLocale), /语言/);
+  }
+
+  // 九套模板 × 1-4 布局，中英文 Node/浏览器一致 + 标题 <= 24 字符 + fitPaper 稳定
+  const stripStickers = sheet => {
+    let idx = 0;
+    return {
+      ...sheet,
+      shapes: sheet.shapes.map(s => (s.kind === 'sticker' ? { ...s, id: 'stk-' + idx++ } : s)),
+    };
+  };
+  for (const locale of ['zh-CN', 'en']) {
+    const list = catalogFor(locale);
+    assert.equal(list.length, 9);
+    for (const entry of list) {
+      assert.ok([...entry.title].length <= 24, locale + ' ' + entry.kind + ' title > 24');
+      for (const n of [undefined, 1, 2, 3, 4]) {
+        const nodePaper = makeCard({ kind: entry.kind, n, day, locale });
+        const browserPaper = sandbox.window.DoodleCards.makeCard({ kind: entry.kind, n, day, locale });
+        assert.deepEqual(stripStickers(JSON.parse(browserPaper.body)), stripStickers(JSON.parse(nodePaper.body)));
+        const parsed = JSON.parse(nodePaper.body);
+        const main = parsed.shapes.find(s => s.id === 'main');
+        assert.equal(parsed.title, main.sampleText);
+        assert.ok(parsed.shapes.filter(s => s.text).every(s => s.text === s.sampleText));
+        assert.ok(parsed.edges.filter(e => e.label).every(e => e.label === e.sampleLabel));
+        assert.match(summarizeSketch(nodePaper.body), new RegExp('^涂鸦板「' + main.sampleText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '」'));
+        const fitted = fitPaper(nodePaper, 460, 720);
+        assert.ok(fitted.width <= 460);
+      }
+    }
+  }
+
+  // 英文改写、sampleText/sampleLabel 判等、账本 Tab 分栏、显式空串、改回原词
+  const enWeekEdited = makeCard({ kind: 'week', n: 3, day: '2026-12-21', locale: 'en', edits: { job0a: '去看牙', memo: '' } });
+  const weekSheet = JSON.parse(enWeekEdited.body);
+  assert.equal(weekSheet.shapes.find(s => s.id === 'job0a').text, '去看牙');
+  assert.equal(weekSheet.shapes.find(s => s.id === 'job0a').sampleText, 'Book spot');
+  assert.equal(weekSheet.shapes.find(s => s.id === 'memo').text, '');
+  assert.equal(weekSheet.shapes.find(s => s.id === 'memo').sampleText, 'Bring QR code!');
+  assert.deepEqual(
+    weekSheet.shapes.filter(s => s.sampleText !== undefined && s.text !== s.sampleText).map(s => s.id),
+    ['job0a', 'memo'],
+  );
+
+  // 英文账本两列与算术
+  const enLedger = JSON.parse(makeCard({ kind: 'ledger', locale: 'en' }).body);
+  assert.deepEqual(columns(enLedger.shapes.find(s => s.id === 'entry0')), ['Daisy cards', '$60']);
+  assert.equal(enLedger.shapes.find(s => s.id === 'balance').text, 'Left $90');
+  const income = [0, 1, 2, 3].reduce((acc, i) => acc + Number(columns(enLedger.shapes.find(s => s.id === 'entry' + i))[1].slice(1)), 0);
+  const expense = [4, 5, 6, 7].reduce((acc, i) => acc + Number(columns(enLedger.shapes.find(s => s.id === 'entry' + i))[1].slice(1)), 0);
+  assert.equal(income - expense, 90);
+
+  // 流程图 Yes/No 与改写端点
+  const enFlow = JSON.parse(makeCard({
+    kind: 'flow', locale: 'en',
+    edits: { rain: 'Sunny?', toporch: 'Maybe', porch: 'Stay inside' },
+  }).body);
+  assert.equal(enFlow.edges.find(e => e.id === 'toporch').label, 'Maybe');
+  assert.equal(enFlow.edges.find(e => e.id === 'toporch').sampleLabel, 'Yes');
+  assert.equal(enFlow.edges.find(e => e.id === 'totree').label, 'No');
+  assert.equal(enFlow.edges.find(e => e.id === 'totree').sampleLabel, 'No');
+  assert.deepEqual(
+    enFlow.edges.filter(e => e.sampleLabel !== undefined && e.label !== e.sampleLabel).map(e => e.id),
+    ['toporch'],
+  );
+  assert.throws(() => makeCard({ kind: 'flow', locale: 'en', edits: { main: 'x'.repeat(501) } }), /简短/);
+
+  // 改写 main 同步 sheet.title 及 24 字符上限截断、账本 Tab 改写、改回原词恢复判等
+  const longMain = 'A Very Long English Heading For Testing';
+  const renamed = JSON.parse(makeCard({ kind: 'week', day, locale: 'en', edits: { main: longMain } }).body);
+  assert.equal(renamed.shapes.find(s => s.id === 'main').text, longMain);
+  assert.equal(renamed.shapes.find(s => s.id === 'main').sampleText, 'Stall Week');
+  assert.equal(renamed.title, longMain.slice(0, 24));
+
+  const reverted = JSON.parse(makeCard({ kind: 'week', day, locale: 'en', edits: { job0a: 'Book spot' } }).body);
+  assert.equal(reverted.shapes.find(s => s.id === 'job0a').text, reverted.shapes.find(s => s.id === 'job0a').sampleText);
+
+  const customLedger = JSON.parse(makeCard({ kind: 'ledger', locale: 'en', edits: { entry0: 'Custom\t$99' } }).body);
+  assert.deepEqual(columns(customLedger.shapes.find(s => s.id === 'entry0')), ['Custom', '$99']);
+  assert.equal(customLedger.shapes.find(s => s.id === 'entry0').sampleText, 'Daisy cards\t$60');
+
+  // 旧中文板、已有英文板、无 sampleText 旧板均保持原文不动
+  const oldZh = JSON.stringify(JSON.parse(makeCard({ kind: 'week', day: '2026-12-21', locale: 'zh-CN' }).body));
+  assert.equal(JSON.parse(oldZh).shapes.find(s => s.id === 'job0a').text, '确认摊位');
+  const existingEn = JSON.stringify(JSON.parse(makeCard({ kind: 'week', day: '2026-12-21', locale: 'en' }).body));
+  assert.equal(JSON.parse(existingEn).shapes.find(s => s.id === 'job0a').text, 'Book spot');
+  const oldNoSample = JSON.stringify({ kind: 'sketch', v: 1, title: 'Market Week', shapes: [{ id: 'a', kind: 'rect', text: 'Book spot' }], edges: [], strokes: [] });
+  assert.equal(JSON.parse(oldNoSample).shapes[0].sampleText, undefined);
+  assert.match(summarizeSketch(oldNoSample), /^涂鸦板「Market Week」/);
+});

@@ -171,7 +171,7 @@ function parseJsonObject(raw, fallbackEmpty = false) {
   return parsed;
 }
 
-function createPen({ notes, town, desktopTray, nativeImage, available, now = () => new Date() }) {
+function createPen({ notes, town, desktopTray, nativeImage, available, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town });
   const stickers = createStickerCommands({ notes, town, version });
   return async input => {
@@ -537,6 +537,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
         built = buildSketch(rawSpec, {
           title: input.title,
           template: input.template,
+          locale: input.template === undefined ? undefined : interfaceLanguage(),
           sections: input.sections,
           visibleHeight: viewport?.height,
           day: date,

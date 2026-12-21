@@ -2,6 +2,21 @@
 /* global rough, PerfectFreehand, api, select, announce, isHistory, state, floatId, SKETCH_COLOR, STAR_KEY, kbVisible */
 
 const sketchEditors = new Map();
+const sketchTemplateButtons = new Set();
+function sketchTemplateDockLabel() {
+  return NotePair.t('doodle.dockLabel');
+}
+function syncSketchTemplateButton(btn) {
+  if (!btn) return;
+  btn.setAttribute('aria-label', NotePair.t('action.templates'));
+  const label = btn.querySelector('.sketch-templates-label');
+  if (label) label.textContent = sketchTemplateDockLabel();
+}
+if (typeof NotePair !== 'undefined' && NotePair.onChange) {
+  NotePair.onChange(() => {
+    for (const btn of sketchTemplateButtons) syncSketchTemplateButton(btn);
+  });
+}
 
 function parseSketchBody(raw) {
   const empty = { kind: 'sketch', v: 1, title: '涂鸦板', shapes: [], edges: [], strokes: [] };
@@ -222,7 +237,7 @@ function mountSketchEditor(node, item, preview = false) {
         ${DoodleTemplates.palette.ink.map((color, i) => `<button type="button" class="ink-dot${i ? '' : ' is-active'}" data-color="${color}" title="${['深棕墨','陶红','雾蓝','松绿','浅紫','蜂蜜黄'][i]}"></button>`).join('')}
       </div>
       <span class="desk-sep" aria-hidden="true"></span>
-      <button type="button" class="sketch-templates" aria-label="小熊模板册"><img src="../assets/looseleaf/doodle/bear-pencil.png" alt="" draggable="false">模板</button>
+      <button type="button" class="sketch-templates" aria-label="${NotePair.t('action.templates')}"><img src="../assets/looseleaf/doodle/bear-pencil.png" alt="" draggable="false"><span class="sketch-templates-label">${sketchTemplateDockLabel()}</span></button>
     </div>
   `;
   node.append(root);
@@ -1875,7 +1890,10 @@ function mountSketchEditor(node, item, preview = false) {
     }
   });
 
-  dockEl.querySelector('.sketch-templates').onclick = () => sketchAssist.open(item.id);
+  const templateBtn = dockEl.querySelector('.sketch-templates');
+  sketchTemplateButtons.add(templateBtn);
+  syncSketchTemplateButton(templateBtn);
+  templateBtn.onclick = () => sketchAssist.open(item.id);
   dockEl.querySelectorAll('.tool-item').forEach(btn => {
     const tool = btn.dataset.tool;
     const spawnKind = btn.dataset.spawn;
@@ -2711,6 +2729,7 @@ function mountSketchEditor(node, item, preview = false) {
       resizeObserver?.disconnect();
       window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('pointerdown', onDocPointerDown, true);
+      sketchTemplateButtons.delete(templateBtn);
       setPinching(false);
     },
   };

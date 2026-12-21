@@ -36,6 +36,7 @@
       "pen-tray.cjs",
       "doodle-templates.js",
       "doodle-cards.js",
+      "doodle-words.js",
       "doodle-snap.js",
       "public-edition.cjs",
       "connect-preload.cjs",

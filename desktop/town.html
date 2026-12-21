@@ -205,25 +205,25 @@
     </div>
   </aside>
   <dialog id="sketchAssist" aria-labelledby="assistTitle">
-    <form method="dialog"><button data-dialog-close aria-label="关闭小熊模板册">×</button></form>
+    <form method="dialog"><button data-dialog-close aria-label="关闭小熊模板册" data-msg="doodle.close:aria-label">×</button></form>
     <header>
       <img src="../assets/looseleaf/doodle/bear-pencil.png" alt="" draggable="false">
-      <h2 id="assistTitle">小熊模板册</h2>
-      <nav aria-label="模板分类">
-        <button type="button" data-page="daily" aria-pressed="true" autofocus>日常</button>
-        <button type="button" data-page="mine" aria-pressed="false">我的模板<span class="template-mine-count" hidden></span></button>
+      <h2 id="assistTitle" data-msg="doodle.title">小熊模板册</h2>
+      <nav aria-label="模板分类" data-msg="doodle.tabsLabel:aria-label">
+        <button type="button" data-page="daily" aria-pressed="true" autofocus data-msg="doodle.tabDaily">日常</button>
+        <button type="button" data-page="mine" aria-pressed="false"><span data-msg="doodle.tabMine">我的模板</span><span class="template-mine-count" hidden></span></button>
       </nav>
     </header>
-    <div id="assistGraph" role="region" aria-roledescription="轮播" aria-label="模板预览">
+    <div id="assistGraph" role="region" aria-roledescription="轮播" aria-label="模板预览" data-msg="doodle.carouselRole:aria-roledescription doodle.previewLabel:aria-label">
       <div id="templateDeck"></div>
-      <button class="turn" aria-label="上一张" data-step="-1">‹</button>
-      <button class="turn" aria-label="下一张" data-step="1">›</button>
+      <button class="turn" aria-label="上一张" data-step="-1" data-msg="doodle.prev:aria-label">‹</button>
+      <button class="turn" aria-label="下一张" data-step="1" data-msg="doodle.next:aria-label">›</button>
     </div>
     <p id="assistStatus" role="status" aria-live="polite"></p>
     <footer>
-      <div id="templateCounts" role="group" aria-label="选择布局"><span>布局</span></div>
-      <button class="template-remove">移除</button>
-      <button class="template-go">铺到新板上 ↘</button>
+      <div id="templateCounts" role="group" aria-label="选择布局" data-msg="doodle.layoutGroup:aria-label"><span data-msg="doodle.layoutLabel">布局</span></div>
+      <button class="template-remove" data-msg="doodle.remove">移除</button>
+      <button class="template-go" data-msg="doodle.applyNew">铺到新板上 ↘</button>
     </footer>
   </dialog>
   <dialog id="dailyReview" aria-labelledby="dailyReviewTitle">
@@ -235,6 +235,7 @@
   <script src="../assets/looseleaf/language.js"></script>
   <script src="board-words.js"></script>
   <script src="photo-words.js"></script>
+  <script src="doodle-words.js"></script>
   <script src="town.js"></script>
   <script src="town-review.js"></script>
   <script src="town-drinks.js"></script>

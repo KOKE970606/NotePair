@@ -756,9 +756,12 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const inPlace = current.editable && current.viewDate === current.today &&
         [paper.shapes, paper.edges, paper.strokes].every(rows => Array.isArray(rows) && !rows.length);
       const room = numeric(data.width, 840, 460, 1080);
-      const card = data.spec?.kind === 'card' ? DoodleCards.makeCard({
-        kind: data.spec.template, n: data.spec.n, edits: data.spec.edits, day: current.today,
-      }) : null;
+      let card = null;
+      if (data.spec?.kind === 'card') {
+        const { template, n, edits, locale = 'zh-CN' } = data.spec;
+        if (locale !== 'zh-CN' && locale !== 'en') return { error: '请重新选一个模板' };
+        card = DoodleCards.makeCard({ kind: template, n, edits, day: current.today, locale });
+      }
       const favorite = data.spec?.kind === 'favorite';
       const width = card?.width ?? (favorite ? numeric(data.spec.width, room, 460, 1080) : inPlace ? source.width : room);
       const body = card?.body ?? DoodleTemplates.create({ ...data.spec, day: current.today }, width);

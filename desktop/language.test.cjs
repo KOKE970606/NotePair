@@ -25,14 +25,15 @@ test('界面按设备选择。系统语言可回退，手动选择优先，参�
   assert.throws(() => bad.validate(), /params.item/);
 });
 
-test('面板、登录、知识库、照片译文无空项，参数相同，页面声明的编号都有译文', () => {
+test('面板、登录、知识库、照片、模板译文无空项，参数相同，页面声明的编号都有译文', () => {
   const ui = create('zh-CN');
-  for (const file of ['board-words.js', 'photo-words.js', 'kb-words.js', '../assets/looseleaf/auth-words.js']) {
+  for (const file of ['board-words.js', 'photo-words.js', 'doodle-words.js', 'kb-words.js', '../assets/looseleaf/auth-words.js']) {
     vm.runInNewContext(read(file), { NotePair: ui });
   }
   ui.validate();
   const pkg = JSON.parse(read('package.json'));
   assert.ok(pkg.build.files.includes('photo-words.js'), 'build.files 应包含 photo-words.js');
+  assert.ok(pkg.build.files.includes('doodle-words.js'), 'build.files 应包含 doodle-words.js');
   const words = ['move', 'carry', 'stop', 'tear', 'favorite', 'carried', 'done'];
   assert.deepEqual(words.map(key => ui.t('action.' + key)), ['从这里拖动，移出窗口可放到桌面', '自动带到明天', '不用带到明天', '撕掉', '收藏为模板', '已带去今天', '熊叼去今天啦～']);
   for (const locale of ['en', 'zh-CN']) {
@@ -49,10 +50,23 @@ test('面板、登录、知识库、照片译文无空项，参数相同，页�
   assert.equal(ui.t('board.board'), 'NotePair · Board');
   assert.equal(ui.authError('名字或密码不对', 'loginFailed'), 'Incorrect name or password.');
   assert.equal(ui.t('review.day', { date: 'Dec 1' }), 'Daily digest · Dec 1');
+  assert.equal(ui.t('doodle.title'), 'Bear’s templates');
   for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'photo-card.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js']) {
     const code = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
     assert.doesNotMatch(code, /[\u4e00-\u9fff]/, file + ' 的新增文案应放入语言包');
   }
+  const assistCode = read('town-sketch-assist.js')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '')
+    .replace(/=== '涂鸦板'|\|\| '涂鸦板'/g, '');
+  assert.doesNotMatch(assistCode, /[\u4e00-\u9fff]/, 'town-sketch-assist.js 的可见文案应放入语言包');
+  const cardsCode = read('doodle-cards.js')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '')
+    .replace(/throw Error\([^)]*\);?/g, '')
+    .replace(/: '涂鸦板'/g, '')
+    .replace(/'月'|'日'/g, '');
+  assert.doesNotMatch(cardsCode, /[\u4e00-\u9fff]/, 'doodle-cards.js 的模板文案应放入语言包');
   const wallCode = read('photo-wall.js')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '')

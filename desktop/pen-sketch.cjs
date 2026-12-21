@@ -668,7 +668,7 @@ function buildCard(src, options) {
   if (!edits || typeof edits !== 'object' || Array.isArray(edits)) throw Error('edits 应为编号和文字组成的对象');
   if (options.title !== undefined && Object.hasOwn(edits, 'main')) throw Error('标题只用 --title 或 edits.main 其中一种');
   const original = makeCard({
-    kind: options.template, day: options.day, n: options.sections,
+    kind: options.template, day: options.day, n: options.sections, locale: options.locale,
     edits: options.title === undefined ? edits : { ...edits, main: options.title },
   });
   const card = fitPaper(original, options.room, options.visibleHeight);

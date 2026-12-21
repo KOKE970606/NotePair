@@ -567,11 +567,12 @@ test('doubear.cjs CLI 透传 sketch/tape/day/photo 参数', async t => {
   await assert.rejects(cli('--check', 'note', 'task', '--urgent', '--no-urgent'), /不能同时/);
 });
 
-function memoryPen(width = 1080, today = '2026-12-19') {
+function memoryPen(width = 1080, today = '2026-12-19', interfaceLanguage) {
   const { createPen } = require('./pen.cjs');
   const store = [];
   let seq = 1;
   const pen = createPen({
+    interfaceLanguage,
     notes: {
       snapshot: () => ({ user: { id: 1 }, today }),
       penDay: () => ({ date: today, notes: store, assets: [] }),
@@ -719,6 +720,31 @@ test('熊 CLI 按手账当天铺周计划，窄画板等比适配，改字保留
   assert.deepEqual(JSON.parse(store[0].body), saved);
 });
 
+test('熊 CLI 新板跟随运行设备的语言，切换后的改字和整板更新仍继承原板示例', async () => {
+  let locale = 'en';
+  const { pen, store } = memoryPen(1080, '2026-01-01', () => locale);
+  const week = await pen({ command: 'sketch create', template: 'week', data: JSON.stringify({ edits: { job0a: '去看牙' } }) });
+  const get = id => JSON.parse(store.find(row => row.noteId === id).body);
+  const find = (sheet, id) => sheet.shapes.find(s => s.id === id);
+  const first = get(week.id);
+  assert.equal(find(first, 'range').text, 'Dec 29 – Jan 4');
+  assert.equal(find(first, 'job0a').text, '去看牙');
+  assert.equal(find(first, 'job0a').sampleText, 'Book spot');
+  assert.equal(Object.hasOwn(first, 'locale'), false);
+  const flow = await pen({ command: 'sketch create', template: 'flow' });
+  locale = 'zh-CN';
+  const other = await pen({ command: 'sketch create', template: 'week' });
+  assert.equal(find(get(other.id), 'job0a').sampleText, '确认摊位');
+  assert.deepEqual(get(week.id), first);
+  const changed = await pen({ command: 'sketch patch', id: flow.id, version: flow.version,
+    data: JSON.stringify({ updateShapes: [{ id: 'rain', text: '下雪吗？' }], updateEdges: [{ id: 'toporch', label: '雪天' }] }) });
+  const patched = get(flow.id);
+  assert.equal(find(patched, 'rain').sampleText, 'Raining?');
+  assert.equal(patched.edges.find(e => e.id === 'toporch').sampleLabel, 'Yes');
+  await pen({ command: 'sketch update', id: flow.id, version: changed.version, skipReview: true });
+  assert.deepEqual(get(flow.id), { ...patched, skipReview: true });
+});
+
 test('熊 CLI 拒绝无效模板、分区和样例改字，不能混用自动排版或嵌入贴纸', async () => {
   const { pen, store } = memoryPen();
   const create = values => pen({ command: 'sketch create', template: 'week', ...values });
@@ -757,10 +783,10 @@ test('熊 CLI 创建的模板与模板册预览一致，逐个核对默认布局
     for (const shape of sheet.shapes) if (shape.kind === 'sticker') delete shape.id;
     return sheet;
   };
-  for (const { kind, n } of catalog) {
+  for (const locale of ['zh-CN', 'en']) for (const { kind, n } of catalog) {
     for (const options of [{}, ...[1, 2, 3, 4].map(sections => ({ sections }))]) {
-      const { pen, store } = memoryPen(1080, day);
-      const preview = makeCard({ kind, day, n: options.sections ?? n });
+      const { pen, store } = memoryPen(1080, day, () => locale);
+      const preview = makeCard({ kind, day, n: options.sections ?? n, locale });
       const created = await pen({ command: 'sketch create', template: kind, ...options });
       assert.deepEqual([created.width, created.height], [672, 716]);
       assert.deepEqual(content(store[0].body), content(preview.body), kind);

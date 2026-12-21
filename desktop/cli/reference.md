@@ -130,6 +130,10 @@ node $pen --check note task --id $p.id --version $r.note.version --line $r.note.
 
 `sketch create --template 名称 [--sections 1|2|3|4] [--title 标题] [--json JSON | --file UTF8路径 | --stdin] [--near 编号 | --x N --y N]`
 
+**开发版语言规则**　`sketch create --template` 使用目标桌面端当前的界面语言，无需传语言参数。`edits` 的组件编号不变。用 `sketch read` 核对原板的 `text` 与 `sampleText`、`label` 与 `sampleLabel`。改字时只传目标内容，示例基准由原板继承。流程图要把一条关系纳入整理，请使用有实际内容的两端节点。只改连线、两端仍为示例时，这条关系不会进入整理。
+
+**Language in the development build**　`sketch create --template` follows the target desktop app’s current language. No language flag is needed. Component IDs in `edits` stay the same. Use `sketch read` to compare `text` with `sampleText` and `label` with `sampleLabel` on the original board. Submit only the edits. The original samples are preserved. For a flowchart connection to appear in the digest, both endpoints need actual entries. Changing only the arrow label leaves a connection between sample nodes out of the digest.
+
 省略 `--sections` 时采用[默认布局](guide.md#小熊模板册)。小镇里四象限、思维导图、分类清单、随手记账和流程图提供布局缩略图。为兼容已有脚本，九套内置模板仍接受 `--sections 1` 到 `4`。周计划从周一到周日。以 `672×716` 为基准，按可用宽度和小镇可见高度等比适配内容，返回实际宽高。不要同时传 `--width`、`--height` 或 `--layout`。
 
 九种模板都可改标题 `main`、开头一句 `intro` 和页尾 `memo`。框里的字尽量写短，保留原版留白。下表列出各版常用的组件编号。

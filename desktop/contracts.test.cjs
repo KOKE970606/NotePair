@@ -130,3 +130,23 @@ test('契约：desktop/package.json build.files 含新运行模块且严禁混�
   const leaked = files.filter(name => /\.test\./i.test(name) || /contracts\.test/i.test(name) || /__fixtures__|fixture/i.test(name));
   assert.deepEqual(leaked, [], `build.files 不得包含测试文件：${leaked.join(', ')}`);
 });
+
+test('九套中英模板的默认和一至四区在主机均是空稿，改字后保留原文与明确关系', async () => {
+  const { sketchDraft } = await import('../services/doubear/src/note-review.ts');
+  const { catalog, makeCard } = require('./doodle-cards.js');
+  const day = '2026-01-01';
+  for (const { kind } of catalog) {
+    for (const locale of ['zh-CN', 'en']) for (const n of [undefined, 1, 2, 3, 4]) {
+      assert.equal(sketchDraft(makeCard({ kind, locale, day, n }).body), '', [kind, locale, n].join('/'));
+    }
+  }
+  const draft = (kind, edits) => sketchDraft(makeCard({ kind, day, locale: 'en', edits }).body);
+  assert.equal(draft('week', { main: '我的安排' }), '');
+  assert.equal(draft('week', { job0a: '去看牙' }), '涂鸦板\n• 去看牙');
+  assert.equal(draft('week', { job0a: '确认摊位' }), '涂鸦板\n• 确认摊位', '不能按另一语种的示例过滤用户文字');
+  assert.equal(draft('week', { job0a: 'Book spot' }), '');
+  assert.equal(draft('flow', { toporch: '带伞' }), '', '不能用未改的示例端点推断用户关系');
+  const endpoints = { rain: '下雪吗？', porch: '在家看书' };
+  assert.equal(draft('flow', endpoints), '涂鸦板\n• 下雪吗？\n• 在家看书\n下雪吗？ → 在家看书');
+  assert.equal(draft('flow', { ...endpoints, toporch: '雪天' }), '涂鸦板\n• 下雪吗？\n• 在家看书\n下雪吗？ → 在家看书（雪天）');
+});

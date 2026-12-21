@@ -282,6 +282,45 @@ test('小熊卡片原位改字与新板使用同一排版，拒绝非法分区�
   assert.deepEqual(second, first);
 });
 
+test('town:doodle-template 透传合法语言、缺省回退简中、拒绝非法语言且不写入', async t => {
+  const h = setup(t);
+  const DoodleCards = require('./doodle-cards.js');
+  h.controller.show();
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '涂鸦板', shapes: [], edges: [], strokes: [] });
+  const source = await h.add({ color: SKETCH_COLOR, body });
+  const send = (spec, original = body) => h.handlers.get('town:doodle-template')(h.event(h.windows[0]), {
+    id: source.id, today: h.store.state.today, date: h.store.state.viewDate, original, spec,
+  });
+  const strip = raw => {
+    const s = JSON.parse(raw);
+    return { ...s, shapes: s.shapes.map(p => (p.kind === 'sticker' ? { ...p, id: 'stk' } : p)) };
+  };
+  for (const bad of ['fr', '', null, 123]) {
+    const res = await send({ kind: 'card', template: 'week', n: 3, edits: {}, locale: bad });
+    assert.ok(res.error);
+  }
+  assert.equal(h.store.items.length, 1);
+
+  const zh = await send({ kind: 'card', template: 'week', n: 3, edits: {} });
+  assert.equal(zh.inPlace, true);
+  assert.deepEqual(strip(zh.body), strip(DoodleCards.makeCard({ kind: 'week', n: 3, day: h.store.state.today }).body));
+
+  const en = await send({ kind: 'card', template: 'week', n: 3, edits: { job0a: 'Dentist' }, locale: 'en' });
+  assert.equal(en.inPlace, true);
+  assert.deepEqual(
+    strip(en.body),
+    strip(DoodleCards.makeCard({ kind: 'week', n: 3, day: h.store.state.today, edits: { job0a: 'Dentist' }, locale: 'en' }).body),
+  );
+  h.store.items[0].body = en.body;
+  const placed = await send({ kind: 'card', template: 'ledger', n: 2, edits: {}, locale: 'en' }, en.body);
+  assert.equal(placed.ok, true);
+  assert.equal(placed.inPlace, undefined);
+  assert.deepEqual(
+    strip(h.store.items.find(item => item.id === placed.id).body),
+    strip(DoodleCards.makeCard({ kind: 'ledger', n: 2, day: h.store.state.today, locale: 'en' }).body),
+  );
+});
+
 test('涂鸦板组件复制只读原板，跨板和重复粘贴不串账号，箭头副本不再牵住原图', async t => {
   const h = setup(t);
   h.store.state.accountName = '小雨';
@@ -1574,7 +1613,7 @@ test('收藏模板：拍立得飞卡进模板按钮并播缩放 +1 自动清理�
   const assistJs = fs.readFileSync(path.join(__dirname, 'town-sketch-assist.js'), 'utf8');
   const assistCss = fs.readFileSync(path.join(__dirname, 'town-sketch-assist.css'), 'utf8');
 
-  assert.match(html, /data-page="mine"[^>]*>我的模板<span class="template-mine-count" hidden><\/span><\/button>/, '我的模板页签带常驻数字容器');
+  assert.match(html, /data-page="mine"[^>]*><span data-msg="doodle\.tabMine">我的模板<\/span><span class="template-mine-count" hidden><\/span><\/button>/, '我的模板页签带常驻数字容器');
   assert.match(assistJs, /function syncMineCount\(/, '统一同步我的模板数量');
   assert.match(assistJs, /function celebrateFavorite\(/, '收藏成功播放拍立得飞入与 +1');
   assert.match(assistJs, /template-fly-card/, '创建飞入小照片卡片');

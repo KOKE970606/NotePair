@@ -14,11 +14,20 @@ const sketchAssist = (() => {
   const close = find('form button'),
     arrows = dialog.querySelectorAll('[data-step]');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  const changed = '涂鸦板有了变化，请重新打开模板册';
-  const unreadable = '暂时读不到这台电脑的收藏，请检查存储权限。';
-  const unwritable = '没能保存这次改动，请检查本机空间和写入权限。';
+  const doodleWord = (key, params) => NotePair.t('doodle.' + key, params);
   let active,
+    statusState = null,
     serial = 0;
+
+  function setStatus(key, params) {
+    statusState = { key, params };
+    status.textContent = doodleWord(key, params);
+  }
+
+  function clearStatus() {
+    statusState = null;
+    status.textContent = '';
+  }
 
   function element(parent, tag, text = '', className = '') {
     const node = document.createElement(tag);
@@ -40,7 +49,7 @@ const sketchAssist = (() => {
     const item = state?.items?.find((row) => row.id === id);
     if (dialog.open || !editor || !item || !state.accountEditable) return null;
     if (!editor.flush()) {
-      announce('请先写完这一笔');
+      announce(doodleWord('finishStroke'));
       return null;
     }
     const body = editor.assistBody();
@@ -191,7 +200,7 @@ const sketchAssist = (() => {
     } catch {
       /* 极个别异常快照仍保留白相纸卡片完成飞行反馈 */
     }
-    element(flyer, 'div', spec.title || '涂鸦板', 'template-fly-caption');
+    element(flyer, 'div', !spec.title || spec.title === '涂鸦板' ? doodleWord('untitled') : spec.title, 'template-fly-caption');
     document.body.append(flyer);
 
     const cardH = h + 24;
@@ -230,42 +239,42 @@ const sketchAssist = (() => {
     const spec = DoodleTemplates.favorite(body, width, height);
     if (!spec) {
       if (hasPhotos && !sheet.strokes.length && sheet.shapes.every((s) => s?.kind === 'image')) {
-        announce('只有照片的涂鸦板暂时不能收藏');
+        announce(doodleWord('favoritePhotoOnly'));
       } else if (!sheet.shapes.length && !sheet.edges.length && !sheet.strokes.length) {
-        announce('先在板上写点什么，再收藏为模板');
-      } else announce('暂时没能收藏这张涂鸦板');
+        announce(doodleWord('favoriteEmpty'));
+      } else announce(doodleWord('favoriteFailed'));
       return;
     }
     const rows = readBook(job);
     if (!rows) {
-      announce(unreadable);
+      announce(doodleWord('unreadable'));
       return;
     }
     const exists = rows.some((row) => row.body === spec.body && row.width === spec.width && row.height === spec.height);
     if (!exists && !writeBook(job, [spec, ...rows])) {
-      announce(unwritable);
+      announce(doodleWord('unwritable'));
       return;
     }
     if (exists) {
-      announce('这张板已在「我的模板」里');
+      announce(doodleWord('favoriteExists'));
       return;
     }
     const nextRows = [spec, ...rows];
     if (active && sameAccount(active)) syncMineCount(active, nextRows);
     celebrateFavorite(id, spec);
-    if (hasPhotos) announce('已收藏为模板，不含照片和与照片相连的线。');
+    if (hasPhotos) announce(doodleWord('favoriteNoPhotos'));
   }
 
   function remove(spec) {
     // 浮窗和大画板可能同时开着，各次移除先重读，不能按旧序号删除。
     const rows = readBook(active);
     if (!rows) {
-      status.textContent = unreadable;
+      setStatus('unreadable');
       return;
     }
     const kept = rows.filter((row) => row.body !== spec.body || row.width !== spec.width || row.height !== spec.height);
     if (kept.length < rows.length && !writeBook(active, kept)) {
-      status.textContent = unwritable;
+      setStatus('unwritable');
       return;
     }
     page('mine');
@@ -280,7 +289,7 @@ const sketchAssist = (() => {
         if (value.has(row.n)) edits[id] = value.get(row.n);
       } else edits[id] = value;
     }
-    return { kind: 'card', template: row.kind, n: row.n, edits };
+    return { kind: 'card', template: row.kind, n: row.n, edits, locale: NotePair.locale };
   }
   function draw(slot, row, animate = false) {
     try {
@@ -308,7 +317,7 @@ const sketchAssist = (() => {
     } catch {
       slot.preview = null;
       slot.replaceChildren();
-      element(slot, 'p', '这张模板暂时打不开', 'template-error');
+      element(slot, 'p', doodleWord('cardError'), 'template-error');
     }
   }
   // 仅让发生变化的图形叠化，标题、相同笔迹和没有移动的贴纸留在纸上；按编号建桶 O(N) 匹配，兼容缺失与重复编号。
@@ -374,11 +383,12 @@ const sketchAssist = (() => {
     const job = active;
     if (!job || job.busy || !job.rows.length) return;
     finishEdit();
-    status.textContent = '';
+    clearStatus();
     cancelAnimationFrame(job.frame);
     const size = job.rows.length;
     const target = size < 6 ? Math.max(0, Math.min(size - 1, next)) : next;
     const from = job.offset + target - job.i;
+    if (job.i !== next) job.confirm = null;
     job.i = (target + size) % size;
     controls(job);
     if (calm.matches || Math.abs(from) < .002) return arrange();
@@ -438,10 +448,13 @@ const sketchAssist = (() => {
       const next = job.i + Number(arrow.dataset.step);
       arrow.disabled = job.rows.length < 6 && (next < 0 || next >= job.rows.length);
     }
-    go.textContent = (job.blank ? '铺到这张板上' : '铺到新板上') + ' ↘';
-    drop.textContent = '移除';
-    job.confirm = null;
+    go.textContent = doodleWord(job.blank ? 'applyBlank' : 'applyNew');
+    drop.textContent = doodleWord(job.confirm === job.rows[job.i] ? 'confirmRemove' : 'remove');
     const row = job.rows[job.i];
+    if (!row) {
+      counts.hidden = true;
+      return;
+    }
     if (!row.layouts && counts.contains(document.activeElement)) go.focus({ preventScroll: true });
     counts.hidden = !row.layouts;
     if (row.layouts) for (const btn of counts.querySelectorAll('button')) {
@@ -459,14 +472,17 @@ const sketchAssist = (() => {
   function layoutIcon(kind, n) {
     if (kind === 'map') {
       const arms = ['M16 13 6 5', 'M16 13 26 5', 'M16 13 16 22', 'M16 13 6 21  M16 13 26 21'];
-      return [n + ' 条分支', 'M14 13a2 2 0 1 0 4 0a2 2 0 1 0-4 0 ' +
+      const label = n === 1 ? doodleWord('layoutBranchOne') : doodleWord('layoutBranches', { n });
+      return [label, 'M14 13a2 2 0 1 0 4 0a2 2 0 1 0-4 0 ' +
         (n === 4 ? [arms[0], arms[1], arms[3]] : arms.slice(0, n)).join(' ')];
     }
     const outline = 'M3 4Q16 3 29 4L28.5 22Q14 23 3 22Z ';
-    if (kind === 'list' || kind === 'flow')
-      return [n + ' 栏', outline + ['', 'M16 4V22', 'M16 4V22M22 4V22', 'M10 4V22M16 4V22M22 4V22'][n - 1]];
+    if (kind === 'list' || kind === 'flow') {
+      const label = n === 1 ? doodleWord('layoutColOne') : doodleWord('layoutCols', { n });
+      return [label, outline + ['', 'M16 4V22', 'M16 4V22M22 4V22', 'M10 4V22M16 4V22M22 4V22'][n - 1]];
+    }
     const third = kind === 'ledger' ? 'M16 4V22M16 13H29' : 'M16 4V13M3 13H29';
-    return [['整页', '左右两栏', '三块', '四格'][n - 1],
+    return [doodleWord('layoutGrid' + n),
       outline + ['', 'M16 4V22', third, 'M16 4V22M3 13H29'][n - 1]];
   }
   function page(name) {
@@ -479,7 +495,7 @@ const sketchAssist = (() => {
     job.drag = null;
     job.confirm = null;
     for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.page === name));
-    status.textContent = '';
+    clearStatus();
     deck.replaceChildren();
     if (mine) job.mine = readBook(job)?.map((original) => ({ ...original, original }));
     syncMineCount(job, mine ? job.mine || null : undefined);
@@ -494,7 +510,7 @@ const sketchAssist = (() => {
       const img = element(emptyCard, 'img');
       img.src = '../assets/looseleaf/doodle/stamp-bear.png';
       img.alt = '';
-      element(emptyCard, 'p', job.mine ? '打开涂鸦板的「⋯」，选择「收藏为模板」' : unreadable);
+      element(emptyCard, 'p', doodleWord(job.mine ? 'emptyMine' : 'unreadable'));
     }
     job.slots = job.rows.map((row, i) => {
       const slot = element(deck, 'div', '', 'template-slot');
@@ -542,7 +558,7 @@ const sketchAssist = (() => {
       scale = rect.width / slot.preview.width;
     const width = Math.min(rect.width - 8, Math.max(126, r.width + 36, (s.w || 0) * scale + 16));
     const box = element(page, 'textarea', '', 'template-write');
-    box.ariaLabel = '改写文字';
+    box.ariaLabel = doodleWord('editLabel');
     box.value = orig;
     box.spellcheck = false;
     Object.assign(box.style, {
@@ -565,8 +581,18 @@ const sketchAssist = (() => {
     box.onblur = () => {
       const cells = DoodleTemplates.columns(s, box.value);
       const value = cells ? cells.join('\t') : box.value.trim();
+      const deferred = slot.dataset.pendingLocaleRedraw === '1';
+      delete slot.dataset.pendingLocaleRedraw;
       box.remove();
-      if (!active || !dialog.open || cancel || value === orig) return;
+      if (!active || !dialog.open) return;
+      const shouldRedraw = deferred && active.tab === 'daily';
+      if (cancel || value === orig) {
+        if (shouldRedraw) {
+          draw(slot, row);
+          go.disabled = !active.slots[active.i]?.preview;
+        }
+        return;
+      }
       const ctx = document.createElement('canvas').getContext('2d');
       ctx.font = fs + 'px Excalifont,Xiaolai,Yozai,sans-serif';
       const max = edge ? 55 : s.kind === 'rect' ? s.w - 10 : s.kind === 'ellipse' ? s.w * 0.84 : s.w - 3;
@@ -577,10 +603,14 @@ const sketchAssist = (() => {
         (cells ? ctx.measureText(cells.join('')).width > s.w - 44 :
           value.split('\n').some((line) => ctx.measureText(line).width > max))
       ) {
-        status.textContent = '字有些多，已保留原文。铺到板上可继续调整。';
+        setStatus('tooLong');
+        if (shouldRedraw) {
+          draw(slot, row);
+          go.disabled = !active.slots[active.i]?.preview;
+        }
         return;
       }
-      status.textContent = '';
+      clearStatus();
       if (row.kind === 'favorite') {
         s[key] = value;
         if (s.id === 'main' || s.tplRole === 'heading') sheet.title = value || '涂鸦板';
@@ -619,27 +649,27 @@ const sketchAssist = (() => {
         ],
         { duration: 540, easing: 'ease-out' },
       );
-    announce(result.inPlace ? '已铺到这张板上' : '新涂鸦板已铺好，原板还在');
+    announce(doodleWord(result.inPlace ? 'appliedInPlace' : 'appliedNew'));
   }
   go.onclick = async () => {
     finishEdit();
     const job = active;
     if (!job || job.busy || go.disabled) return;
     if (!current(job)) {
-      status.textContent = changed;
+      setStatus('changed');
       return;
     }
     job.busy = close.disabled = dialog.inert = true;
-    status.textContent = '';
+    clearStatus();
     try {
       const result = await applyDoodleTemplate(job.item, specFor(job.rows[job.i]));
       if (active !== job || !dialog.open) return;
       if (result) {
         dialog.close();
         if ((!floatId && !isHistory()) || result.inPlace) reveal(result);
-      } else status.textContent = '没能铺好这张模板，请再试一次';
+      } else setStatus('applyFailed');
     } catch {
-      if (active === job) status.textContent = '没能铺好这张模板，请再试一次';
+      if (active === job) setStatus('applyFailed');
     } finally {
       if (active === job) job.busy = close.disabled = dialog.inert = false;
     }
@@ -649,8 +679,8 @@ const sketchAssist = (() => {
     if (active.confirm === row) remove(row.original);
     else {
       active.confirm = row;
-      drop.textContent = '确认移除';
-      status.textContent = '只从模板册中移除，已经铺好的板会保留。';
+      drop.textContent = doodleWord('confirmRemove');
+      setStatus('removeHint');
     }
   };
   function open(id) {
@@ -660,17 +690,58 @@ const sketchAssist = (() => {
     const sheet = parseSketchBody(job.item.body);
     job.blank =
       state.editable && job.day === job.today && !sheet.shapes.length && !sheet.edges.length && !sheet.strokes.length;
-    job.daily = DoodleCards.catalog.map((row) => ({ ...row, edits: {} }));
+    job.daily = DoodleCards.catalogFor(NotePair.locale).map((row) => ({ ...row, edits: {} }));
     job.ignoreClick = 0;
     close.disabled = dialog.inert = false;
     dialog.showModal();
     syncMineCount(job);
     page('daily');
   }
+  function refreshLocale() {
+    if (!active || !dialog.open) return;
+    const job = active;
+    const nextMeta = new Map(DoodleCards.catalogFor(NotePair.locale).map((row) => [row.kind, row]));
+    for (const row of job.daily) {
+      const meta = nextMeta.get(row.kind);
+      if (!meta) continue;
+      row.label = meta.label;
+      row.title = meta.title;
+    }
+    if (job.tab === 'daily') {
+      job.slots.forEach((slot, i) => {
+        const row = job.rows[i];
+        slot.setAttribute('aria-label', row.label);
+        const edit = slot.querySelector('.template-write');
+        if (edit) {
+          edit.ariaLabel = doodleWord('editLabel');
+          slot.dataset.pendingLocaleRedraw = '1';
+          return;
+        }
+        delete slot.dataset.pendingLocaleRedraw;
+        if (!slot.hasChildNodes()) return;
+        if (slot.hidden) {
+          slot.replaceChildren();
+          slot.preview = null;
+          return;
+        }
+        draw(slot, row);
+      });
+    } else if (!job.rows.length) {
+      const emptyText = deck.querySelector('.template-empty p');
+      if (emptyText) emptyText.textContent = doodleWord(job.mine ? 'emptyMine' : 'unreadable');
+    } else {
+      const edit = deck.querySelector('.template-write');
+      if (edit) edit.ariaLabel = doodleWord('editLabel');
+    }
+    controls(job);
+    if (job.slots[job.i]) go.disabled = !job.slots[job.i].preview;
+    if (statusState) status.textContent = doodleWord(statusState.key, statusState.params);
+  }
+  if (typeof NotePair !== 'undefined' && NotePair.onChange) NotePair.onChange(refreshLocale);
   function sync() {
     if (!active || !dialog.open) return;
     if (!sameAccount(active) || state.today !== active.today || state.viewDate !== active.day) dialog.close();
-    else if (!active.busy && !current(active)) status.textContent = changed;
+    else if (!active.busy && !current(active)) setStatus('changed');
   }
   for (const tab of tabs) tab.onclick = () => page(tab.dataset.page);
   for (const arrow of arrows) arrow.onclick = () => turn(active.i + Number(arrow.dataset.step));
@@ -752,7 +823,7 @@ const sketchAssist = (() => {
     cancelAnimationFrame(active?.frame);
     active = null;
     deck.replaceChildren();
-    status.textContent = '';
+    clearStatus();
   });
   window.addEventListener('storage', (event) => {
     if (!active || !dialog.open || active.busy || event.key !== key(active)) return;

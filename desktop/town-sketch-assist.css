@@ -97,6 +97,10 @@
   box-shadow: 0 3px 8px rgb(84 70 50 / .22);
 }
 @media(max-width:540px), (max-height:480px) {
+  #sketchAssist header { gap: 8px; padding: 6px 3.5% 0; }
+  #assistTitle { font-size: clamp(16px, 3.6vw, 22px); white-space: nowrap; }
+  #sketchAssist header nav { margin-right: 51px; gap: 10px; }
+  #sketchAssist header button { font-size: 14px; white-space: nowrap; }
   #sketchAssist footer { gap: 9px; padding: 4px 0 8px; }
   #templateCounts { gap: 3px; padding: 4px 9px; }
   #templateCounts button { width: 26px; height: 26px; }

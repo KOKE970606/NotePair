@@ -29,7 +29,7 @@ function mount(floating = false) {
     composition() {}, patch: data => patches.push(data.body), stars: data => stars.push(data.body),
     openOriginal: async ({ date }) => ({ ...view, viewDate: date }), reveal: id => revealed.push(id),
   };
-  const source = ['board-words.js', 'town.js', 'town-sketch.js'].map(file => readFileSync(require.resolve('./' + file), 'utf8')).join('\n');
+  const source = ['board-words.js', 'doodle-words.js', 'town.js', 'town-sketch.js'].map(file => readFileSync(require.resolve('./' + file), 'utf8')).join('\n');
   const ui = runInNewContext(source + `
     state = view;
     nodes.set(item.id, node);

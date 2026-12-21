@@ -163,6 +163,10 @@ N0["选一张试稿"] --> N1["找人试玩"] --> N2["记下卡点"] --> N3["只�
 | 收支、当天的片段、并列的点子 | 随手记账 `ledger` 2 区、日记回顾 `journal` 3 区、灵感卡片 `cards` 4 区 |
 | 从主题往外想、顺着条件往下走 | 思维导图 `map` 4 区、流程图 `flow` 3 区 |
 
+**模板语言（开发版）**　新建模板跟随正在运行的桌面端界面语言。英文界面里也可以把周一的 `job0a` 写成「去看牙」。切回中文后，已铺好的板和收藏保留原文。每日整理跳过未改的示例。不要代用户翻译或补写内容。
+
+**Template language (development build)**　New templates follow the language of the running desktop app. On an English weekly plan, you can put “去看牙” in Monday’s `job0a`. Switching to Chinese leaves existing boards and saved templates unchanged. The daily digest skips unchanged examples. Keep the user’s wording and do not invent entries.
+
 **样稿里有演示文字。** 只有用户想要样稿时才原样铺开。替用户写自己的事，用 `edits` 按编号换成用户给的短句，多余示例可传空字符串。未改的样例仍在纸上，别把它们当成用户的经历或待办。需要完全自由的内容时，按下文用 `shapes` 和 `edges` 自己排。
 
 例如用户要一张摆摊周计划样稿，只把星期一两件事改成「借雨棚」「带水壶」。在仓库根目录用 PowerShell 7.3 或更新版本运行，默认连接正在运行的版本。
