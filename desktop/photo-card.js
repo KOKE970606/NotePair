@@ -1,6 +1,4 @@
 // 相纸的内容与装饰各自独立；九宫格底纸由 CSS 延展，照片始终完整等比显示。
-const ART = '../assets/art/town-v1/polaroid-next/';
-
 export function cardBox(img, available, naturalAspect = 4 / 3) {
   const base = Math.min(280, Math.max(190, available * 0.48));
   // 初次放入：照片最大 248×390，按原图比例收进纸卡；原文件不压缩。
@@ -81,30 +79,18 @@ export function makeCardContent(rot, img, assetUrl, onLabel, onCommit) {
 }
 
 export function decoratePhoto(rot, img) {
-  if (!img.frame) return;
-  if (img.frame === 'daisy') {
-    decoration('flower-daisy.webp', 'polaroid__flower');
-  } else {
-    // 「颜色-tape」就是那种颜色的胶带；认不出的按绿的画。
-    const color = /^(terracotta|yellow|blue|pink)-tape$/.exec(img.frame || '')?.[1] ?? 'sage';
-    const layout = img.tapeLayout || (color === 'terracotta' ? 'top-right' : 'top');
-    tape(color, `polaroid__tape polaroid__tape--${layout}`);
-    if (img.tapeCount === 2) tape(color, `polaroid__tape polaroid__tape--second${layout === 'sides' ? '-right' : ''}`);
-  }
+  if (!img.frame || img.frame === 'daisy') return;
+  // 旧记录里的 daisy 不再画雏菊贴花，保留干净相纸边框。
+  // 「颜色-tape」就是那种颜色的胶带；认不出的按绿的画。
+  const color = /^(terracotta|yellow|blue|pink)-tape$/.exec(img.frame || '')?.[1] ?? 'sage';
+  const layout = img.tapeLayout || (color === 'terracotta' ? 'top-right' : 'top');
+  tape(color, `polaroid__tape polaroid__tape--${layout}`);
+  if (img.tapeCount === 2) tape(color, `polaroid__tape polaroid__tape--second${layout === 'sides' ? '-right' : ''}`);
   // 固定相纸的胶带与贴内、画板上的胶带是同一套画法，不再用位图。
   function tape(color, className) {
     const el = document.createElement('span');
     el.className = `${className} polaroid__tape--${color}`;
     el.setAttribute('aria-hidden', 'true');
-    rot.append(el);
-  }
-
-  function decoration(file, className) {
-    const el = document.createElement('img');
-    el.className = className;
-    el.src = ART + file;
-    el.alt = '';
-    el.draggable = false;
     rot.append(el);
   }
 }

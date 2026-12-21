@@ -146,7 +146,6 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
   field-sizing: content; resize: none; overflow: hidden; overflow-wrap: anywhere;
   line-height: 20px; min-height: 26px;
 }
-.photo-card-face:has(.polaroid__flower) .polaroid__caption { padding-right: min(18%, 36px); }
 .formal-photo.is-selected .polaroid__footer :is(input, textarea) { box-shadow: inset 0 -1px #8a76544f; }
 .formal-photo.is-selected .polaroid__footer :is(input, textarea):focus { outline: none; box-shadow: inset 0 -1px #8b6c44; }
 .formal-photo:not(.is-selected) .polaroid__caption:placeholder-shown { opacity: 0; }

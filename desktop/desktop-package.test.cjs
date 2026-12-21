@@ -114,7 +114,7 @@ test('网页预载、连接页和手账共用包内 WOFF2 字库，保留许可�
   }
 });
 
-test('相纸清单覆盖九宫格底纸、雏菊和各色胶带实际请求的图片', async t => {
+test('相纸清单覆盖九宫格底纸和各色胶带实际请求的图片（已停用雏菊贴花）', async t => {
   const { makeCardContent } = await import('./photo-card.js');
   const artwork = build.extraResources.find(entry => entry.to === 'assets/art/town-v1/polaroid-next');
   const css = ['town.css', 'photo-wall.css'].map(name => {
@@ -123,7 +123,7 @@ test('相纸清单覆盖九宫格底纸、雏菊和各色胶带实际请求的�
     return text;
   }).join('\n');
   const { imageInfo } = require('./image-format.cjs');
-  for (const [name, width, height] of [['paper-base', 1122, 1402], ['flower-daisy', 320, 273]]) {
+  for (const [name, width, height] of [['paper-base', 1122, 1402]]) {
     const file = path.join(__dirname, artwork.from, name);
     assert.ok(fs.existsSync(file + '.png'));
     assert.deepEqual(imageInfo(fs.readFileSync(file + '.webp')), { mime: 'image/webp', width, height });
@@ -140,6 +140,7 @@ test('相纸清单覆盖九宫格底纸、雏菊和各色胶带实际请求的�
     makeCardContent(face, { frame, tapeLayout: 'sides', tapeCount: 2 }, () => 'photo');
   }
   assert.deepEqual([...images].sort(), artwork.filter.map(name => `${artwork.from}/${name}`).sort());
+  assert.ok(![...images].some(src => src.includes('flower-daisy')));
 });
 
 test('预组装只带小助手程序和相纸运行图，保留信纸、字体许可、收纳盒与知识库资源', {
@@ -165,7 +166,7 @@ test('预组装只带小助手程序和相纸运行图，保留信纸、字体�
   const before = path.join(root, 'before');
   const photo = 'assets/art/town-v1/polaroid-next';
   const after = [path.join(resources, photo), ...['keycount', 'tray-helper'].map(h => path.join(resources, 'app', h))];
-  assert.deepEqual(fs.readdirSync(after[0]).sort(), ['flower-daisy.webp', 'paper-base.webp']);
+  assert.deepEqual(fs.readdirSync(after[0]).sort(), ['paper-base.webp']);
   assert.deepEqual(fs.readdirSync(path.join(resources, 'assets/art/desktop-tray')).sort(),
     require('./tray-box-physics.cjs').artFiles().sort());
   for (const dir of after.slice(1)) assert.deepEqual(fs.readdirSync(dir), [path.basename(dir) + '.exe']);

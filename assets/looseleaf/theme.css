@@ -746,15 +746,14 @@ body.town[data-looseleaf="board"] .bar #updateParcel.is-nope { animation: parcel
   font-family: var(--ll-ui-font);
   color: var(--ll-ink-soft);
 }
-.photo-card-face :is(.polaroid__tape,.polaroid__flower) { position: absolute; z-index: 3; pointer-events: none; }
-.photo-card-face .polaroid__tape { width: 38%; }
-.photo-card-face .polaroid__tape--top { left: 31%; top: -9px; transform: rotate(-7deg); }
-.photo-card-face .polaroid__tape--top-left { left: -3%; top: 6px; transform: rotate(-25deg); }
-.photo-card-face .polaroid__tape--top-right { right: -3%; top: 6px; transform: rotate(25deg); }
-.photo-card-face .polaroid__tape--sides { left: -10%; top: 35%; transform: rotate(-40deg); }
-.photo-card-face .polaroid__tape--second { left: -8%; bottom: 28%; transform: rotate(-36deg); }
-.photo-card-face .polaroid__tape--second-right { right: -10%; left: auto; top: 28%; bottom: auto; transform: rotate(40deg); }
-.photo-card-face .polaroid__flower { width: 17%; max-width: 36px; right: 3%; bottom: 3%; }
+.photo-card-face .polaroid__tape { position: absolute; z-index: 3; pointer-events: none; width: 38%; max-width: 92px; }
+/* 放大相纸时胶带封顶在默认观感（约 92px 宽），缩小时仍按 38% 等比跟着缩；旧记录/CLI 的 size > 100 由 --tape-scale 抵消。 */
+.photo-card-face .polaroid__tape--top { left: 50%; top: -9px; transform: translateX(-50%) rotate(-7deg) scale(var(--tape-scale, 1)); }
+.photo-card-face .polaroid__tape--top-left { left: max(-12px, -3%); top: 6px; transform: rotate(-25deg) scale(var(--tape-scale, 1)); }
+.photo-card-face .polaroid__tape--top-right { right: max(-12px, -3%); top: 6px; transform: rotate(25deg) scale(var(--tape-scale, 1)); }
+.photo-card-face .polaroid__tape--sides { left: max(-24px, -10%); top: 35%; transform: rotate(-40deg) scale(var(--tape-scale, 1)); }
+.photo-card-face .polaroid__tape--second { left: max(-20px, -8%); bottom: 28%; transform: rotate(-36deg) scale(var(--tape-scale, 1)); }
+.photo-card-face .polaroid__tape--second-right { right: max(-24px, -10%); left: auto; top: 28%; bottom: auto; transform: rotate(40deg) scale(var(--tape-scale, 1)); }
 [data-looseleaf="board"] .photo-card-face span.polaroid__tape {
   aspect-ratio: 3.3;
   --tape: var(--ll-tape-2);

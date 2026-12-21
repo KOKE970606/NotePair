@@ -1191,6 +1191,7 @@ function renderPhoto(item, node) {
   const key = JSON.stringify([frame, tapeLayout, tapeCount]);
   if (gesture?.id !== item.id || gesture.kind !== 'rotate') {
     face.style.transform = `rotate(${rot}deg) scale(${size / 100})`;
+    face.style.setProperty('--tape-scale', size > 100 ? String(100 / size) : '1');
   }
   if (face.dataset.style === key) {
     for (const [name, value] of [['date', item.placement.labelDate], ['caption', item.placement.labelText]]) {

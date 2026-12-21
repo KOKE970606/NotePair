@@ -169,12 +169,57 @@ if (!gotLock) {
 
 function workAreaForSavedRect(rect) {
   const displays = typeof screen.getAllDisplays === 'function' ? screen.getAllDisplays() : [];
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  const centerHit = displays.find((d) => {
+    const a = d && d.workArea;
+    return a && cx >= a.x && cx <= a.x + a.width && cy >= a.y && cy <= a.y + a.height;
+  });
+  if (centerHit && centerHit.workArea) return centerHit.workArea;
   const hit = displays.find((d) => {
     const a = d && d.workArea;
     return a && rect.x < a.x + a.width && rect.x + rect.width > a.x && rect.y < a.y + a.height && rect.y + rect.height > a.y;
   });
   if (hit && hit.workArea) return hit.workArea;
   return screen.getDisplayMatching?.(rect)?.workArea || screen.getPrimaryDisplay().workArea;
+}
+
+let petDesiredPos = null; // 用户主动拖动 / 甩停后的期望位置；熄屏、休眠、插拔显示器后据此归位，不被系统被动位移覆盖。
+let petRestoreTimers = [];
+
+function clampPetToArea(x, y, area) {
+  const h = petHeight(petPx);
+  return {
+    x: Math.round(Math.min(Math.max(x, area.x), area.x + area.width - petPx)),
+    y: Math.round(Math.min(Math.max(y, area.y), area.y + area.height - h)),
+  };
+}
+
+function clearPetRestoreTimers() {
+  for (const timer of petRestoreTimers) clearTimeout(timer);
+  petRestoreTimers = [];
+}
+
+function restorePetPosition() {
+  if (!petWin || petWin.isDestroyed() || petDrag || petFling || !petDesiredPos) return;
+  const h = petHeight(petPx);
+  const area = workAreaForSavedRect({ x: petDesiredPos.x, y: petDesiredPos.y, width: petPx, height: h });
+  const target = clampPetToArea(petDesiredPos.x, petDesiredPos.y, area);
+  const [cx, cy] = petWin.getPosition();
+  if (cx !== target.x || cy !== target.y) petWin.setPosition(target.x, target.y);
+}
+
+function scheduleRestorePetPosition() {
+  clearPetRestoreTimers();
+  restorePetPosition();
+  for (const delay of [400, 1500]) {
+    const timer = setTimeout(() => {
+      petRestoreTimers = petRestoreTimers.filter((t) => t !== timer);
+      if (!quitting) restorePetPosition();
+    }, delay);
+    timer.unref?.();
+    petRestoreTimers.push(timer);
+  }
 }
 
 function petStartPosition(saved = readJson(petStateFile(), {})) {
@@ -184,14 +229,14 @@ function petStartPosition(saved = readJson(petStateFile(), {})) {
   let y = Number(saved.y);
   let area = primary;
   if (Number.isFinite(x) && Number.isFinite(y)) {
-    area = workAreaForSavedRect({ x: Math.round(x), y: Math.round(y), width: petPx, height: h });
+    petDesiredPos = { x: Math.round(x), y: Math.round(y) };
+    area = workAreaForSavedRect({ x: petDesiredPos.x, y: petDesiredPos.y, width: petPx, height: h });
   } else {
+    petDesiredPos = null;
     x = primary.x + primary.width - petPx - 24;
     y = primary.y + primary.height - h - 24;
   }
-  x = Math.min(Math.max(x, area.x), area.x + area.width - petPx);
-  y = Math.min(Math.max(y, area.y), area.y + area.height - h);
-  return { x: Math.round(x), y: Math.round(y) };
+  return clampPetToArea(x, y, area);
 }
 
 /** 熊本身的屏幕矩形（不含脚下计数牌那条）：纸飞回小熊、安装小纸都对着熊。 */
@@ -209,6 +254,7 @@ function savePetPosition() {
   next.x = bounds.x;
   next.y = bounds.y;
   next.size = petScale;
+  petDesiredPos = { x: Math.round(bounds.x), y: Math.round(bounds.y) };
   writeJson(petStateFile(), next);
 }
 
@@ -263,6 +309,7 @@ function createPet() {
   petWin.loadFile(path.join(__dirname, 'pet.html'));
   petWin.once('ready-to-show', () => {
     petWin.show();
+    restorePetPosition();
     petWin.webContents.send('pet:react', 'arrive');
   });
   petWin.on('closed', () => {
@@ -492,6 +539,7 @@ ipcMain.on('pet:menu', event => {
 // 桌宠拖动：主进程按屏幕光标移动窗口；松手后把位置存进 userData。
 ipcMain.on('pet:drag-start', event => {
   if (!fromPet(event)) return;
+  clearPetRestoreTimers();
   stopPetFling(false);
   const cursor = screen.getCursorScreenPoint();
   const [x, y] = petWin.getPosition();
@@ -600,9 +648,17 @@ async function shutdownAll() {
   try { await personal?.stop(); } catch (error) { logCleanup('单机服务', error); }
   try { if (restartRequested) app.relaunch(); } catch (error) { logCleanup('重启请求', error); }
   quitSettled = true;
+  clearPetRestoreTimers();
   try { await town?.shutdown(); } catch (error) { logCleanup('小镇窗口', error); }
   try { fxLayer?.destroy(); } catch (error) { logCleanup('动画层', error); }
-  try { savePetPosition(); } catch (error) { logCleanup('桌宠位置', error); }
+  // 只在用户正在拖动或甩动时落盘当前位置，避免熄屏 / 拔屏 / 自动更新重启把系统被动位移写回 pet.json。
+  if (petDrag) {
+    clearInterval(petDrag.timer);
+    petDrag = null;
+    try { savePetPosition(); } catch (error) { logCleanup('桌宠位置', error); }
+  } else if (petFling) {
+    try { stopPetFling(false); } catch (error) { logCleanup('桌宠位置', error); }
+  }
   return true;
 }
 
@@ -749,9 +805,17 @@ app.whenReady().then(async () => {
     if (quitting) return;
     if (!townAccountPending) void notesDesktop.start();
     desktopTray?.recoverAfterWake?.();
+    scheduleRestorePetPosition();
+  };
+  const onDisplayChange = () => {
+    if (quitting) return;
+    scheduleRestorePetPosition();
   };
   powerMonitor.on('resume', onPowerWake);
   powerMonitor.on('unlock-screen', onPowerWake);
+  for (const name of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    screen.on?.(name, onDisplayChange);
+  }
 
   // 键盘和鼠标计数：只数次数；小熊下面一个数字，每按一下轻轻一颤，停够 8 秒再打字点一下头。
   if (!process.argv.includes('--town-test')) {

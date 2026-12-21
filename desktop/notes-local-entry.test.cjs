@@ -321,6 +321,76 @@ test('桌面小熊支持多屏原位恢复，并在 pet.json 合并保存小镇�
   assert.match(MAIN, /getAllDisplays/);
   assert.match(MAIN, /const prev = readJson\(petStateFile\(\), \{\}\);[\s\S]*next\.x = bounds\.x;/);
   assert.match(MAIN, /readBounds:\s*readTownBounds,\s*saveBounds:\s*saveTownBounds/);
+  for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    assert.ok(MAIN.includes(`'${ev}'`), `应监听 ${ev}`);
+  }
+  assert.match(MAIN, /onPowerWake[\s\S]*scheduleRestorePetPosition\(\)/);
+  assert.match(MAIN, /shutdownAll\(\)[\s\S]*if \(petDrag\)[\s\S]*savePetPosition\(\)/);
+});
+
+test('桌面小熊在拔屏、熄屏漂移后按期望位置归位，不覆盖已存坐标', () => {
+  const vm = require('node:vm');
+  const { EventEmitter } = require('node:events');
+  const petSize = require('./pet-size.cjs');
+  const px = petSize.petPx ?? petSize.sizePx(50);
+  const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const secondary = { workArea: { x: 1920, y: 0, width: 1920, height: 1040 } };
+  let displays = [primary, secondary];
+  let saved = { x: 2200, y: 300, size: 50 };
+  let writes = 0;
+  let pos = [2200, 300];
+  const entry = MAIN.slice(MAIN.indexOf('function workAreaForSavedRect'), MAIN.indexOf('function showWork('));
+  const fake = {
+    ...petSize,
+    ...(typeof petSize.petPx !== 'number' ? { petScale: 50, petPx: px } : {}),
+    path, __dirname,
+    screen: {
+      getAllDisplays: () => displays,
+      getPrimaryDisplay: () => primary,
+      getDisplayMatching: () => primary,
+    },
+    petStateFile: () => 'pet.json',
+    readJson: () => saved,
+    writeJson: (_, value) => { writes += 1; saved = value; },
+    languages: { text: () => 'NotePair' },
+    BrowserWindow: class extends EventEmitter {
+      constructor(options) { super(); pos = [options.x, options.y]; }
+      isDestroyed() { return false; }
+      getPosition() { return [...pos]; }
+      setPosition(x, y) { pos = [x, y]; }
+      getBounds() { return { x: pos[0], y: pos[1], width: px, height: petSize.petHeight(px) }; }
+      loadFile() {}
+      setAlwaysOnTop() {}
+    },
+  };
+  const ctx = vm.createContext(fake);
+  vm.runInContext(entry + '\nlet petWin = null, petDrag = null, petFling = null, quitting = false; createPet();', ctx);
+  assert.deepEqual(pos, [2200, 300]);
+  // 模拟 Windows 熄屏/拔副屏后把窗口挤回主屏默认角。
+  displays = [primary];
+  pos = [1806, 906];
+  vm.runInContext('restorePetPosition();', ctx);
+  assert.deepEqual(pos, [1830, 300], '副屏断开时临时钳在主屏内且保留 y');
+  assert.equal(writes, 0, '被动归位不得覆盖 pet.json');
+  assert.deepEqual(saved, { x: 2200, y: 300, size: 50 });
+  // 副屏恢复后按原期望坐标归位。
+  displays = [primary, secondary];
+  vm.runInContext('restorePetPosition();', ctx);
+  assert.deepEqual(pos, [2200, 300]);
+  assert.equal(writes, 0);
+});
+
+test('相纸胶带放大封顶、缩小等比，雏菊贴花已移除但旧记录可兼容', async () => {
+  const theme = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'theme.css'), 'utf8');
+  assert.match(theme, /\.photo-card-face \.polaroid__tape\s*\{[^}]*width:\s*38%;[^}]*max-width:\s*92px;/);
+  assert.match(theme, /\.photo-card-face \.polaroid__tape--top\s*\{[^}]*left:\s*50%;[^}]*translateX\(-50%\)/);
+  assert.doesNotMatch(theme, /polaroid__flower/);
+  const townHtml = fs.readFileSync(path.join(__dirname, 'town.html'), 'utf8');
+  assert.doesNotMatch(townHtml, /value="daisy"/);
+  const { decoratePhoto } = await import(require('node:url').pathToFileURL(path.join(__dirname, 'photo-card.js')).href);
+  const appended = [];
+  decoratePhoto({ append: (el) => appended.push(el) }, { frame: 'daisy' });
+  assert.equal(appended.length, 0, '旧 daisy 记录不再渲染贴花');
 });
 
 test('复制出去的样子（用户 11-25）：「⋯」里的复制和选中复制共用一份规则，勾选框、要点、序号、缩进留着，标题和胶带的记号去掉', async () => {

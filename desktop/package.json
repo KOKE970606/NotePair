@@ -153,8 +153,7 @@
         "from": "../assets/art/town-v1/polaroid-next",
         "to": "assets/art/town-v1/polaroid-next",
         "filter": [
-          "paper-base.webp",
-          "flower-daisy.webp"
+          "paper-base.webp"
         ]
       },
       {
