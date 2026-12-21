@@ -41,8 +41,8 @@
       </div>
     </footer>
     <aside id="tools" hidden>
+      <svg class="hand-frame" aria-hidden="true"></svg>
       <span id="chosen"></span>
-      <button id="view"><span data-msg="photoWall.viewOriginal">看原图</span></button>
       <button id="label"><span>贴标签</span></button>
       <button id="untag"><span data-msg="photoWall.untag">摘下</span></button>
       <button id="trash"><span data-msg="photoWall.deletePhotos">撕掉</span></button>
@@ -51,7 +51,8 @@
     <div id="rubber" hidden></div><div id="dragCount" hidden></div>
     <div id="notice" role="status" hidden></div>
   </div>
-  <dialog id="editor" aria-labelledby="tagTitle">
+  <aside id="editor" class="tag-pop" hidden role="dialog" aria-labelledby="tagTitle">
+    <svg class="hand-frame" aria-hidden="true"></svg>
     <form id="tagForm">
       <h2 id="tagTitle"></h2>
       <button type="button" class="dismiss" aria-label="取消" data-msg="photoWall.cancel:aria-label"></button>
@@ -61,7 +62,7 @@
       </div>
       <p id="tip"></p><button type="submit" class="save">贴好了</button>
     </form>
-  </dialog>
+  </aside>
   <dialog id="detail">
     <button class="dismiss" aria-label="收回原图" data-msg="photoWall.closeDetail:aria-label"></button>
     <button id="earlier" aria-label="上一张" data-msg="photoWall.earlierPhoto:aria-label"></button>

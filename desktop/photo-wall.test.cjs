@@ -468,3 +468,100 @@ test('照片墙双语：原图 alt 状态、错误映射、贴签失败与删除
     assert.doesNotMatch(errEnv.nodes.hint.textContent, /[\u4e00-\u9fff]/);
   }
 });
+
+test('照片墙单选不显批量条、多选切 is-multi 并收起更多菜单', async () => {
+  const photos = [
+    { assetId: 'p1', workDate: '2026-12-20', tags: ['配色'], rowVersion: 1 },
+    { assetId: 'p2', workDate: '2026-12-20', tags: [], rowVersion: 1 },
+  ];
+  const { nodes, cards, picked } = setup(photos);
+  await tick();
+  const c1 = cards.get('p1');
+  const c2 = cards.get('p2');
+
+  // 单选 1 张：不进 is-multi，不显底部 #tools
+  c1.onclick({});
+  assert.equal(picked.size, 1);
+  assert.equal(c1.getAttribute('aria-pressed'), 'true');
+  assert.equal(nodes.wall.classList.contains('is-multi'), false);
+  assert.equal(nodes.tools.hidden, true);
+
+  // 打开单卡「⋯」菜单后，多选第 2 张会自动收起「⋯」并露出 #tools
+  c1._moreBtn.onclick({ stopPropagation() {} });
+  assert.equal(c1.classList.contains('menu-open'), true);
+  c2.onclick({});
+  assert.equal(picked.size, 2);
+  assert.equal(nodes.wall.classList.contains('is-multi'), true);
+  assert.equal(nodes.tools.hidden, false);
+  assert.equal(c1.classList.contains('menu-open'), false);
+  assert.equal(c1._moreBtn.getAttribute('aria-expanded'), 'false');
+});
+
+test('照片墙卡片迷你标签点击筛选不改变勾选，⋯ 看原图收回后保留展开（方案 B）', async () => {
+  const photos = [
+    { assetId: 'p1', workDate: '2026-12-20', tags: ['配色', '插画', '角色', '海边'], rowVersion: 1 },
+    { assetId: 'p2', workDate: '2026-12-20', tags: [], rowVersion: 1 },
+  ];
+  const { nodes, cards, picked, ui } = setup(photos);
+  await tick();
+  const c1 = cards.get('p1');
+
+  // 最多显示 3 个标签 + 1 个 +N 溢出角标
+  assert.equal(c1._tagsBox.children.length, 4);
+  assert.equal(c1._tagsBox.children[0].textContent, '配色');
+  assert.equal(c1._tagsBox.children[3].textContent, '+1');
+
+  // 从「⋯」打开原图并收回，「⋯」菜单保持展开
+  c1._moreBtn.onclick({ stopPropagation() {} });
+  assert.equal(c1.classList.contains('menu-open'), true);
+  c1._menuItems.view.onclick({ stopPropagation() {} });
+  await tick();
+  assert.equal(nodes.detail.open, true);
+  nodes.detail.close();
+  nodes.detail.onclose?.();
+  assert.equal(nodes.detail.open, false);
+  assert.equal(c1.classList.contains('menu-open'), true);
+
+  // 点击迷你标签筛选，不选中卡片
+  c1._tagsBox.children[0].onclick({ stopPropagation() {} });
+  await tick();
+  assert.equal(picked.size, 0);
+  assert.deepEqual([...cards.keys()], ['p1']);
+
+  // 实时切语言刷新卡片菜单和迷你标签提示，零新增 API 错误
+  ui.set('en');
+  assert.equal(cards.get('p1')._menuItems.view.lastChild.textContent, 'View original');
+  assert.equal(cards.get('p1')._menuItems.untag.hidden, false);
+  assert.equal(cards.get('p1')._moreBtn.title, 'More actions');
+});
+
+test('照片墙单卡 ⋯ → 贴标签以非模态浮盘打开并就地更新卡片迷你标签', async () => {
+  const photos = [
+    { assetId: 'p1', workDate: '2026-12-20', tags: [], rowVersion: 1 },
+    { assetId: 'p2', workDate: '2026-12-20', tags: ['配色'], rowVersion: 1 },
+  ];
+  const { nodes, cards, picked } = setup(photos);
+  await tick();
+  const c1 = cards.get('p1');
+  assert.equal(c1._tagsBox.hidden, true);
+  assert.equal(nodes.editor.hidden, true);
+
+  // 未勾选状态直接从「⋯」点「贴标签」
+  c1._moreBtn.onclick({ stopPropagation() {} });
+  c1._menuItems.tag.onclick({ stopPropagation() {} });
+  assert.equal(c1.classList.contains('menu-open'), false);
+  assert.equal(nodes.editor.hidden, false);
+  assert.equal(nodes.editor.open, true);
+  assert.equal(nodes.tagTitle.textContent, '给 1 张相纸贴签');
+  assert.equal(picked.size, 0);
+
+  // 选上「配色」并提交（rowVersion 不变），卡片迷你标签就地显现
+  nodes.choices.children[0].onclick();
+  nodes.tagForm.onsubmit({ preventDefault() {} });
+  await tick();
+  assert.equal(nodes.editor.hidden, true);
+  assert.equal(nodes.editor.open, false);
+  assert.deepEqual(photos[0].tags, ['配色']);
+  assert.equal(c1._tagsBox.hidden, false);
+  assert.equal(c1._tagsBox.children[0].textContent, '配色');
+});

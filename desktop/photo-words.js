@@ -92,6 +92,7 @@
       chosenPending: ["「{tag}」· {count}", "“{tag}” · {count}"],
       viewOriginal: ["看原图", "View original"],
       addTags: ["贴标签", "Add tags"],
+      moreOptions: ["更多操作", "More actions"],
       applyTag: ["贴上", "Apply"],
       untag: ["摘下", "Remove tag"],
       untagTitle: ["只摘下「{tag}」", "Remove “{tag}” only"],

@@ -53,11 +53,41 @@ h1::after { content: ""; position: absolute; left: calc(1.63em + 9px); right: -4
 .rule .ll-imprint img { position: absolute; width: .32em; left: calc(50% - .16em); bottom: .02em; }
 section:nth-child(even) .ll-imprint { transform: rotate(2.8deg); }
 .masonry { position: relative; margin-bottom: 34px; }
-.card { position: absolute; display: block; padding: 9px 10px 10px; text-align: left; border-radius: 6px; cursor: var(--cur-pinch-open, grab); filter: drop-shadow(1px 3px 4px #55331e2c); touch-action: none; }
+.card { position: absolute; display: block; padding: 9px 10px 10px; text-align: left; border-radius: 6px; cursor: var(--cur-pinch-open, grab); filter: drop-shadow(1px 3px 4px #55331e2c); touch-action: none; outline: none; }
 .card:hover { color: inherit !important; filter: drop-shadow(2px 4px 5px #55331e44); z-index: 2; }
-.card[aria-pressed=true] { outline: 2px dashed #9f6944; outline-offset: 5px; }
-.card[aria-pressed=true]::after { content: "✓"; display: grid; place-items: center; position: absolute; top: -9px; right: -9px; z-index: 4; width: 24px; height: 24px; color: #543922; border-radius: 55% 42% 54% 48%; transform: rotate(-6deg); background: #ffda74; font: bold 16px/1 sans-serif; }
-.card > * { pointer-events: none; }
+.card:focus-visible { outline: 2px dashed #ab724f; outline-offset: 4px; }
+.card.menu-open { z-index: 25; }
+.card[aria-pressed=true] { outline: 1.5px dashed rgba(159, 105, 68, .55); outline-offset: 4px; }
+#wall.is-multi .card[aria-pressed=true] { outline: 2px dashed #9f6944; outline-offset: 5px; }
+#wall.is-multi .card[aria-pressed=true]::after { content: "✓"; display: grid; place-items: center; position: absolute; top: -9px; left: -9px; right: auto; z-index: 4; width: 24px; height: 24px; color: #543922; border: 1.5px solid #6f5a43; border-radius: 55% 42% 54% 48%; transform: rotate(-6deg); background: #ffda74; box-shadow: 0 2px 4px rgba(84, 57, 34, .2); font: bold 15px/1 sans-serif; pointer-events: none; }
+#wall.is-multi .card-tools { display: none !important; }
+.card > :not(.card-tools):not(.card-tags) { pointer-events: none; }
+/* 卡片右上角手绘「⋯」与展开菜单，对齐主面板 */
+.card-tools { position: absolute; top: 8px; right: 8px; z-index: 6; opacity: 0; pointer-events: none; }
+.card:hover .card-tools, .card:focus-within .card-tools, .card[aria-pressed=true] .card-tools, .card.menu-open .card-tools { opacity: 1; pointer-events: auto; }
+.more-btn { width: 28px; height: 24px; border-radius: 7px 9px 6px 8px; background: rgba(255, 253, 246, .92); border: 1px solid rgba(111, 90, 67, .22); box-shadow: 0 2px 6px rgba(74, 61, 42, .16); color: #6f5a43; }
+.more-btn:hover { background: #fffdf6; color: #493d30; transform: translateY(-1px) rotate(-4deg); }
+.more-menu { position: absolute; top: 28px; right: -2px; display: none; flex-direction: column; align-items: stretch; gap: 2px; min-width: 124px; padding: 8px 8px 6px; background: var(--grain), #fffdf6; border: 1px solid rgba(111, 90, 67, .16); border-radius: 7px 9px 6px 8px; box-shadow: 0 6px 18px #4a3d2a2e, 0 1px 2px #4a3d2a24; transform: rotate(-.6deg); z-index: 40; }
+.card.menu-open .more-menu { display: flex; }
+:lang(en) .more-menu { width: max-content; max-width: min(192px, 84vw); }
+.menu-item { width: auto; min-height: 29px; display: flex; justify-content: flex-start; align-items: center; gap: 8px; padding: 3px 6px 3px 4px; border-radius: 4px; font: 14.5px/1.15 var(--ll-reading-font); color: var(--ink); white-space: nowrap; }
+.menu-item:hover { background: #8e7a5a14; color: var(--ink); }
+.menu-item.tear, .menu-item.tear:hover { color: #8f3b2e; }
+.menu-item .ink { width: 19px; height: 19px; flex: none; }
+:lang(en) .menu-item { white-space: normal; line-height: 1.15; }
+:lang(en) .menu-item span { overflow-wrap: anywhere; }
+/* 手绘小图标，笔画与主面板保持一致 */
+.ink { width: 20px; height: 20px; overflow: visible; fill: #fbf8f1; stroke: #6f5a43; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.ink .dot { fill: #6f5a43; stroke: none; }
+.ink .gold { fill: #f3cd6d; }
+.ink .sky { fill: #8cc4e4; }
+.ink .line { fill: none; }
+.ink .red { fill: none; stroke: #c2412d; }
+/* 卡片底部迷你胶带标签 */
+.card-tags { position: relative; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; z-index: 2; }
+.mini-tag { position: relative; display: inline-flex; align-items: center; max-width: 100%; padding: 1px 8px 2px; font: 11.5px/1.35 var(--head); color: var(--ink); background: var(--fiber), var(--ll-band-stripes), var(--c, #f3cd6d); clip-path: var(--ll-torn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.mini-tag:hover { color: var(--ink); transform: translateY(-1px) rotate(-1.5deg); }
+.mini-tag.is-more { background: #ebe4d5; color: #7e715f; cursor: default; pointer-events: none; clip-path: none; border-radius: 5px; font-family: var(--ll-reading-font); }
 .paper { position: absolute; inset: 0; border: 16px solid transparent; border-image: url('../assets/art/town-v1/polaroid-next/paper-base.webp') 96 fill / 16px / 0 stretch; }
 .picture { position: relative; display: block; width: 100%; background: #e9dfcd; }
 .picture img { display: block; width: 100%; height: auto; }
@@ -75,9 +105,13 @@ footer { padding: 3px var(--space) 6px; color: var(--quiet); display: grid; grid
 .end button { font: 19px/1 var(--head); width: 26px; height: 26px; }
 #help { border-radius: 50%; border: 1px solid; font-size: 15px; padding-left: 6px; }
 :lang(en) #help { padding-left: 0; }
-#tools, #notice, #dragCount, dialog { background: var(--grain), #fffdf4; border: 1px solid #92734b29; border-radius: 9px; color: var(--ink); box-shadow: 0 7px 28px #52351b33, 0 2px 5px #613d251a; }
+#notice, #dragCount, dialog { background: var(--grain), #fffdf4; border: 1px solid #92734b29; border-radius: 9px; color: var(--ink); box-shadow: 0 7px 28px #52351b33, 0 2px 5px #613d251a; }
+#tools, #editor.tag-pop { background: var(--grain), #fbf8f1; border: 0; border-radius: 9px 11px 8px 10px / 10px 8px 11px 9px; color: var(--ink); box-shadow: 1px 2px 1px #3a2c1e1a, 2px 6px 16px #3a2c1e22; }
+.hand-frame { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events: none; overflow: visible; z-index: 1; }
+:is(#tools, #editor.tag-pop) > :not(.hand-frame) { position: relative; z-index: 2; }
 #tools, #notice { position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); bottom: 44px; white-space: nowrap; }
-#tools { display: flex; align-items: center; padding: 11px 15px; gap: 19px; font-size: 15px; width: max-content; max-width: calc(100vw - 24px); }
+#tools { display: flex; align-items: center; padding: 10px 16px; gap: 16px; font-size: 15px; width: max-content; max-width: calc(100vw - 24px); transform: translateX(-50%) rotate(-.35deg); }
+#tools.is-closing, #editor.tag-pop.is-closing { opacity: 0; pointer-events: none; }
 #tools button { gap: 5px; }
 #tools .icon { width: 18px; height: 18px; }
 #chosen { color: #817058; max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
@@ -91,16 +125,25 @@ dialog::backdrop { background: #312c244c; }
 dialog h2 { font: 21px/1.5 var(--head); margin: 0 0 12px; }
 dialog p { color: #6e5e49; line-height: 1.7; }
 .dismiss { position: absolute; top: 14px; right: 14px; z-index: 1; }
-#editor { width: 415px; }
+#editor.tag-pop { position: fixed; z-index: 60; width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: visible; padding: 18px 20px 16px; transform: rotate(-.5deg); transform-origin: left top; }
+#editor.tag-pop h2 { font: 18px/1.35 var(--head); margin: 0 28px 10px 0; }
+#editor.tag-pop .dismiss { top: 12px; right: 12px; width: 26px; height: 26px; border-radius: 50%; }
+#editor.tag-pop .dismiss:hover { background: rgb(111 90 67 / .09); }
+#tagForm::after { content: ""; display: table; clear: both; }
 #choices { display: flex; flex-wrap: wrap; gap: 9px; padding: 7px 0; max-height: 39vh; overflow: auto; }
 #choices button, .save { padding: 5px 14px; gap: 4px; background: var(--ll-band-stripes), var(--c, #f1cc74); clip-path: var(--ll-torn); max-width: 100%; overflow-wrap: anywhere; }
 #choices .icon { width: 16px; height: 16px; }
 #choices [aria-pressed=false] { background: #ebe4d5; color: #7e715f; }
 .write { display: flex; align-items: center; gap: 7px; margin-top: 15px; padding: 5px 2px; border-bottom: 1px dashed #b29b79; }
 #newName { flex: 1; outline: none; min-width: 0; }
-#tip { font-size: 14px; margin: 10px 0; }
+#tip { font-size: 13px; margin: 10px 0; color: #6e5e49; line-height: 1.5; }
 .save { float: right; font-family: var(--head); }
-#detail { background: var(--grain), #fffdf4; overflow: hidden; max-width: 96vw; max-height: 95vh; padding: 18px 50px; }
+#detail { background: var(--grain), #fffdf4; overflow: hidden; max-width: 96vw; max-height: 95vh; padding: 18px 50px; transform-origin: center center; }
+#detail::backdrop { background: rgba(49, 44, 36, 0); transition: background .22s ease; }
+#detail.is-open::backdrop { background: #312c2459; }
+.photo-flyer { position: fixed; z-index: 90; pointer-events: none; border-radius: 4px; padding: 3px; background: #fffdf6; box-shadow: 0 4px 14px #4a3d2a40; overflow: hidden; }
+.photo-flyer img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 2px; }
+.tag-plus { position: absolute; top: -10px; right: -4px; padding: 1px 6px; border-radius: 99px; background: #ffda74; border: 1.5px solid #6f5a43; color: #493d30; font: 700 12px/1.2 var(--head); pointer-events: none; z-index: 5; }
 #detail figure { margin: 0; max-height: calc(95vh - 38px); overflow: auto; }
 #original { display: block; max-width: 100%; max-height: 75vh; margin: auto; cursor: zoom-in; }
 #original.zoom { max-width: none; max-height: none; cursor: zoom-out; }
@@ -118,8 +161,12 @@ figcaption time, figcaption small { display: block; color: #86755e; font-size: 1
   #space { font-size: 12px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .tag, .bear img { transition: transform .16s ease-out; }
-  .tag::before { transition: opacity .16s; }
-  dialog[open] { animation: unfold .18s ease-out; }
+  .tag, .bear img, .more-btn, .mini-tag { transition: transform .16s ease-out; }
+  .tag::before, .card-tools { transition: opacity .14s ease; }
+  #guide[open] { animation: unfold .18s ease-out; }
   @keyframes unfold { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-tools, .mini-tag, #detail::backdrop, .tag, .tag::before, .bear img, .more-btn { transition: none !important; }
+  #guide[open] { animation: none !important; }
 }

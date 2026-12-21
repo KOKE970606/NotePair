@@ -25,6 +25,47 @@ const brush={
  prev:'<path d="m16 4-9 8 9 8"/>',next:'<path d="m8 4 9 8-9 8"/>'
 };
 const icon=id=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" class="icon" aria-hidden="true">'+brush[id]+'</svg>';
+// 与主面板一致的手绘 .ink 小图标，用于卡片右上角「⋯」及其展开菜单。
+const inkArt = {
+  more: '<circle class="dot" cx="5" cy="12.4" r="1.75"/><circle class="dot" cx="11.4" cy="11.6" r="1.6"/><circle class="dot" cx="17.8" cy="12.2" r="1.85"/>',
+  original: '<path d="M3.8 5.2 20 4.6 20.4 19 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.8 18.6 17"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
+  tag: '<path class="gold" d="M3.2 4.6 3.6 12l8.4 8.4 8.4-8.4-8.4-8.4Z"/><circle cx="8.2" cy="8.4" r="1.5" fill="#fff9e9"/>',
+  untag: '<path d="M3.4 5 19.8 4.6 20.2 19.2 3.8 19.6Z"/><path class="line" d="M7.2 12.2h9.6"/>',
+  tear: '<path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/>',
+};
+const inkIcon = id => '<svg viewBox="0 0 24 24" class="ink" aria-hidden="true">' + inkArt[id] + '</svg>';
+const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+function paintHandFrame(box, seed = 7) {
+  const svg = box?.querySelector?.('.hand-frame');
+  if (!svg || typeof document.createElementNS !== 'function') return;
+  const w = Math.round(box.offsetWidth || 0), h = Math.round(box.offsetHeight || 0);
+  if (!w || !h) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  svg.setAttribute('viewBox', `0 0 ${w + 6} ${h + 6}`);
+  svg.replaceChildren?.();
+  let s = seed >>> 0;
+  const rng = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const j = (v = 1.4) => (rng() - 0.5) * v;
+  const edge = (x1, y1, x2, y2) => {
+    const mx = (x1 + x2) / 2 + j(1.8), my = (y1 + y2) / 2 + j(1.8);
+    return `Q${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+  };
+  const d = `M${(3 + j(1)).toFixed(1)} ${(4 + j(1)).toFixed(1)} `
+    + edge(3, 4, w + 2.5, 3.5 + j(1)) + ' '
+    + edge(w + 2.5, 3.5, w + 2.8 + j(1), h + 2.5) + ' '
+    + edge(w + 2.8, h + 2.5, 3.5 + j(1), h + 2.8) + ' '
+    + edge(3.5, h + 2.8, 3, 4) + ' Z';
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', d);
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', '#6f5a43');
+  path.setAttribute('stroke-width', '1.45');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  path.setAttribute('stroke-dasharray', '9 4 14 4.5 7 3.5');
+  path.setAttribute('opacity', '0.82');
+  svg.appendChild(path);
+}
 const colors=['#f3cd6d','#8dcbb1','#a5ccee','#efa281','#c6b3e4','#a4cfcc'];
 const line='<svg class="ruleLine" viewBox="0 0 430 12" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M2 7Q44 5 85 7T168 6Q214 5 259 7T347 6T428 7" stroke-linecap="round" stroke-dasharray="5 6 4 6 4 7" stroke-width="1.45"/></svg>';
 function el(type, className, text) {
@@ -35,24 +76,46 @@ function el(type, className, text) {
 }
 // 内嵌图形都是上面的固定笔画，标签、日期和批注始终按纯文字放进来。
 for (const [id, name] of Object.entries({ newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'prev',
-  later: 'next', view: 'zoom', label: 'tag', untag: 'minus', trash: 'tear', clear: 'close' })) {
+  later: 'next', label: 'tag', untag: 'minus', trash: 'tear', clear: 'close' })) {
   $(id).insertAdjacentHTML('afterbegin', icon(name));
 }
+editor.hidden = true;
+editor.open = false;
+{
+  const editorDismiss = editor.querySelector('.dismiss');
+  if (editorDismiss) {
+    editorDismiss.innerHTML = icon('close');
+    editorDismiss.onclick = () => closeEditor();
+  }
+}
 for (const dialog of document.querySelectorAll('dialog')) {
+  if (dialog === editor) continue;
   const dismiss = dialog.querySelector('.dismiss');
   dismiss.innerHTML = icon('close');
-  dismiss.onclick = () => dialog.close();
+  const shut = dialog === detail ? () => closeOriginal() : () => dialog.close();
+  dismiss.onclick = shut;
   dialog.addEventListener('click', e => {
     const r = dialog.getBoundingClientRect();
-    if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) dialog.close();
+    if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) shut();
   });
+  if (dialog === detail) {
+    dialog.addEventListener('cancel', e => { e.preventDefault(); closeOriginal(); });
+  }
 }
 
 let page, tag = '', unit = 'day', cursors = [''], busy = false, loading = false, refreshDue = false;
-let anchor, preview, pendingTag = '', drag, noticeTimer, refreshTimer;
+let anchor, preview, previewSourceId = '', detailClosing = false, pendingTag = '', drag, noticeTimer, refreshTimer;
 let hintKey = 'loading', activeNotice = null, editorState = null;
+let knownTags = null, pendingPopTags = null;
 const picked = new Set();
 const cards = new Map(), ratios = new Map();
+function closeCardMenus(exceptCard = null) {
+  for (const card of cards.values()) {
+    if (card === exceptCard || !card.classList.contains('menu-open')) continue;
+    card.classList.remove('menu-open');
+    card._moreBtn?.setAttribute('aria-expanded', 'false');
+  }
+}
 function notice(render) {
   clearTimeout(noticeTimer);
   activeNotice = typeof render === 'function' ? render : () => String(render);
@@ -80,22 +143,45 @@ function localizeTag(btn, count) {
 }
 function drawTags() {
   const left = rail.scrollLeft;
+  const fresh = [];
+  if (knownTags) {
+    for (const item of page.tags) if (!knownTags.has(item.name)) fresh.push(item.name);
+  }
+  knownTags = new Set(page.tags.map(t => t.name));
   rail.replaceChildren();
+  const created = new Map();
   for (const [i, item] of [{ name: '', count: page.count }, ...page.tags].entries()) {
     const btn = el('button', 'tag'), name = item.name;
     const style = tagStyle(name);
+    const rot = [-2, 1.8, -1, 2, -1.4][i % 5] + 'deg';
     btn.dataset.tag = name;
     btn.style.setProperty('--c', style.color);
-    btn.style.setProperty('--r', [-2, 1.8, -1, 2, -1.4][i % 5] + 'deg');
+    btn.style.setProperty('--r', rot);
     btn.innerHTML = icon(style.art);
     btn.append(el('span', '', name));
     localizeTag(btn, item.count);
     btn.setAttribute('aria-pressed', String(name === tag));
     btn.onclick = () => navigate(name, ['']);
     rail.append(btn);
+    if (name) created.set(name, { btn, rot });
   }
   rail.scrollLeft = left;
-  rail.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (fresh.length) {
+    for (const name of fresh) {
+      const hit = created.get(name);
+      if (!hit) continue;
+      hit.btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!reducedMotion() && typeof hit.btn.animate === 'function') {
+        hit.btn.animate([
+          { opacity: 0, transform: 'translateY(-10px) scale(.72) rotate(-7deg)' },
+          { opacity: 1, transform: `translateY(1px) scale(1.06) rotate(${hit.rot})`, offset: .68 },
+          { opacity: 1, transform: `rotate(${hit.rot})` },
+        ], { duration: 360, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+      }
+    }
+  } else {
+    rail.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 }
 rail.onwheel = e => {
   if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); rail.scrollLeft += e.deltaY; }
@@ -189,9 +275,74 @@ const nearby = new IntersectionObserver(entries => {
   pump();
 }, { root: scroll, rootMargin: '640px 0px' });
 
+function renderCardTags(container, item, popNames = null) {
+  if (!container) return;
+  container.replaceChildren();
+  const list = item.tags || [];
+  if (!list.length) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+  for (const name of list.slice(0, 3)) {
+    const chip = el('button', 'mini-tag', name);
+    chip.type = 'button';
+    chip.dataset.tag = name;
+    chip.style.setProperty('--c', tagStyle(name).color);
+    chip.title = wallWord('tagFilter', { name });
+    chip.setAttribute('aria-label', wallWord('tagFilter', { name }));
+    chip.onclick = e => {
+      e?.stopPropagation?.();
+      closeCardMenus();
+      void navigate(name, ['']);
+    };
+    container.append(chip);
+    if (popNames?.has(name) && !reducedMotion() && typeof chip.animate === 'function') {
+      chip.animate([
+        { opacity: 0, transform: 'scale(.72) translateY(4px)' },
+        { opacity: 1, transform: 'scale(1.06)', offset: .65 },
+        { opacity: 1, transform: 'none' },
+      ], { duration: 280, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    }
+  }
+  if (list.length > 3) {
+    const more = el('span', 'mini-tag is-more', '+' + (list.length - 3));
+    more.title = list.slice(3).join(' · ');
+    container.append(more);
+  }
+}
+function localizeCardMenu(card) {
+  const moreBtn = card._moreBtn;
+  if (moreBtn) {
+    const label = wallWord('moreOptions');
+    moreBtn.title = label;
+    moreBtn.setAttribute('aria-label', label);
+  }
+  const items = card._menuItems;
+  if (!items) return;
+  items.view.lastChild.textContent = wallWord('viewOriginal');
+  items.tag.lastChild.textContent = wallWord('addTags');
+  items.untag.lastChild.textContent = wallWord('untag');
+  items.untag.hidden = !tag;
+  items.untag.title = wallWord('untagTitle', { tag });
+  items.trash.lastChild.textContent = wallWord('deletePhotos');
+}
+function makeCardMenuItem(act, iconId, className, onClick) {
+  const btn = el('button', className || 'menu-item');
+  btn.type = 'button';
+  btn.dataset.act = act;
+  btn.setAttribute('role', 'menuitem');
+  btn.innerHTML = inkIcon(iconId);
+  btn.append(el('span', '', ''));
+  btn.onclick = onClick;
+  return btn;
+}
 function makeCard(item, index) {
-  const card = el('button', 'card photo-card-face');
+  const card = el('div', 'card photo-card-face');
+  card.tabIndex = 0;
   card.dataset.id = item.assetId;
+  card._item = item;
+  card._index = index;
   card.title = item.tags.length ? item.tags.join(' · ') : wallWord('cardHint');
   const picture = el('span', 'picture'), pic = el('img');
   pic.dataset.id = item.assetId;
@@ -211,12 +362,60 @@ function makeCard(item, index) {
     reflow();
   };
   picture.append(pic);
-  card.append(el('span', 'paper'), picture, el('span', 'date', item.labelDate || item.workDate));
+  const tools = el('div', 'card-tools');
+  const moreBtn = el('button', 'more-btn');
+  moreBtn.type = 'button';
+  moreBtn.setAttribute('aria-haspopup', 'menu');
+  moreBtn.setAttribute('aria-expanded', 'false');
+  moreBtn.innerHTML = inkIcon('more');
+  const menu = el('div', 'more-menu');
+  menu.setAttribute('role', 'menu');
+  const viewItem = makeCardMenuItem('view', 'original', 'menu-item', e => {
+    e?.stopPropagation?.();
+    // 方案 B：从「⋯」看原图，收回原图后仍保持菜单展开。
+    void showOriginal(index, card);
+  });
+  const tagItem = makeCardMenuItem('tag', 'tag', 'menu-item', e => {
+    e?.stopPropagation?.();
+    closeCardMenus();
+    editTags(false, card, [item.assetId]);
+  });
+  const untagItem = makeCardMenuItem('untag', 'untag', 'menu-item', e => {
+    e?.stopPropagation?.();
+    closeCardMenus();
+    void applyTags(new Map([[tag, false]]), [item.assetId]);
+  });
+  const trashItem = makeCardMenuItem('trash', 'tear', 'menu-item tear', e => {
+    e?.stopPropagation?.();
+    closeCardMenus();
+    void removePhotos([item.assetId]);
+  });
+  menu.append(viewItem, tagItem, untagItem, trashItem);
+  moreBtn.onclick = e => {
+    e?.stopPropagation?.();
+    if (busy || loading || picked.size >= 2) return;
+    const open = !card.classList.contains('menu-open');
+    closeCardMenus(open ? card : null);
+    card.classList.toggle('menu-open', open);
+    moreBtn.setAttribute('aria-expanded', String(open));
+  };
+  tools.append(moreBtn, menu);
+  const tagsBox = el('div', 'card-tags');
+  card._tagsBox = tagsBox;
+  card._moreBtn = moreBtn;
+  card._menu = menu;
+  card._menuItems = { view: viewItem, tag: tagItem, untag: untagItem, trash: trashItem };
+  localizeCardMenu(card);
+  renderCardTags(tagsBox, item);
+  card.append(el('span', 'paper'), tools, picture, el('span', 'date', item.labelDate || item.workDate));
   if (item.labelText) card.append(el('span', 'caption', item.labelText.slice(0, 400)));
+  card.append(tagsBox);
   decoratePhoto(card, item);
   card.onclick = e => {
-    if (busy || loading || e.detail > 1 || swallowClick) return;
-    if (e.shiftKey && anchor != null) {
+    if (busy || loading || e?.detail > 1 || swallowClick) return;
+    if (e?.target?.closest?.('.card-tools, .mini-tag')) return;
+    closeCardMenus();
+    if (e?.shiftKey && anchor != null) {
       for (const row of page.items.slice(Math.min(anchor, index), Math.max(anchor, index) + 1)) picked.add(row.assetId);
     } else {
       if (picked.has(item.assetId)) picked.delete(item.assetId);
@@ -225,18 +424,42 @@ function makeCard(item, index) {
     }
     updateSelection();
   };
-  card.ondblclick = () => { if (!busy && !loading) showOriginal(index); };
+  card.ondblclick = e => {
+    if (e?.target?.closest?.('.card-tools, .mini-tag')) return;
+    if (!busy && !loading) void showOriginal(index, card);
+  };
   card.oncontextmenu = e => {
     e.preventDefault();
     if (busy || loading) return;
+    closeCardMenus();
     if (!picked.has(item.assetId)) { picked.clear(); picked.add(item.assetId); anchor = index; updateSelection(); }
-    editTags();
+    editTags(false, card);
   };
   cards.set(item.assetId, card);
   nearby.observe(pic);
   return card;
 }
-function draw() {
+function animateWallEntrance() {
+  if (reducedMotion()) return;
+  for (const ink of dates.querySelectorAll('time.ll-imprint')) {
+    if (typeof ink.animate !== 'function') continue;
+    ink.animate([
+      { opacity: 0, transform: 'scale(1.12) rotate(-6deg)' },
+      { opacity: 1, transform: 'none' },
+    ], { duration: 260, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+  }
+  let idx = 0;
+  for (const card of cards.values()) {
+    if (typeof card.animate !== 'function') break;
+    const tilt = idx % 2 === 0 ? -1.4 : 1.4;
+    card.animate([
+      { opacity: 0, transform: `translateY(14px) scale(.96) rotate(${tilt}deg)` },
+      { opacity: 1, transform: 'none' },
+    ], { duration: 300, delay: Math.min(idx * 24, 220), easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' });
+    idx++;
+  }
+}
+function draw(animate = false) {
   nearby.disconnect();
   waiting.clear();
   cards.clear();
@@ -257,6 +480,7 @@ function draw() {
   for (const id of picked) if (!cards.has(id)) picked.delete(id);
   updateSelection();
   layout();
+  if (animate) animateWallEntrance();
 }
 function size(bytes) {
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GB';
@@ -280,7 +504,7 @@ function listErrorKey(status) {
   if (status === 401 || status === 403) return 'signInAgain';
   return 'connectFailed';
 }
-function canRefresh() { return !busy && !drag && !loading && !document.querySelector('dialog[open]'); }
+function canRefresh() { return !busy && !drag && !loading && !editor.open && !document.querySelector('dialog[open]'); }
 async function navigate(name, stack, keep = false) {
   if (!canRefresh()) return;
   loading = true;
@@ -302,6 +526,7 @@ async function navigate(name, stack, keep = false) {
       keep = false;
     }
     // 只改签时相纸不用重排，也不用重新取图。版号覆盖批注和相纸样式的变动。
+    const hadPage = !!page;
     const changed = !keep || !page || page.items.length !== data.items.length || dates.querySelector('.missing') ||
       data.items.some((item, i) => item.assetId !== page.items[i].assetId || item.rowVersion !== page.items[i].rowVersion);
     const y = keep ? scroll.scrollTop : 0;
@@ -313,12 +538,22 @@ async function navigate(name, stack, keep = false) {
     tag = name;
     cursors = stack;
     page = data;
+    const pop = pendingPopTags;
+    pendingPopTags = null;
     drawTags();
     updateFooter();
-    if (changed) { anchor = null; draw(); scroll.scrollTop = y; }
+    if (changed) { anchor = null; draw(!keep && hadPage); scroll.scrollTop = y; }
     else {
-      for (const item of page.items) cards.get(item.assetId).title = item.tags.join(' · ') || wallWord('cardHint');
+      for (const item of page.items) {
+        const card = cards.get(item.assetId);
+        if (!card) continue;
+        card._item = item;
+        card.title = item.tags.join(' · ') || wallWord('cardHint');
+        localizeCardMenu(card);
+        renderCardTags(card._tagsBox, item, pop?.ids.has(item.assetId) ? pop.tags : null);
+      }
       updateSelection();
+      reflow();
     }
   } catch (err) {
     const key = err?.key || 'connectFailed';
@@ -344,37 +579,41 @@ $('next').onclick = () => navigate(tag, [...cursors, page.nextCursor]);
 for (const button of document.querySelectorAll('[data-unit]')) button.onclick = () => {
   if (unit === button.dataset.unit || !page || busy || loading) return;
   unit = button.dataset.unit;
-  draw();
+  draw(true);
   scroll.scrollTop = 0;
 };
 
 // 整理只作用于眼前这一页，翻页或切换收藏时解除选择。
+// 选中 1 张只显轻框与右上角「⋯」，选中 2 张及以上才切到多选批量模式。
 function updateSelection() {
+  const multi = picked.size >= 2;
+  $('wall').classList.toggle('is-multi', multi);
+  if (multi) closeCardMenus();
   for (const [id, card] of cards) card.setAttribute('aria-pressed', String(picked.has(id)));
-  $('tools').hidden = !picked.size && !pendingTag;
+  const showTools = multi || !!pendingTag;
+  $('tools').hidden = !showTools;
   const countText = wallCount('photoCount', picked.size);
   $('chosen').textContent = pendingTag ? wallWord('chosenPending', { tag: pendingTag, count: countText }) : countText;
-  $('view').hidden = picked.size !== 1;
   $('untag').hidden = !tag || !picked.size;
   $('untag').title = wallWord('untagTitle', { tag });
   $('trash').hidden = !picked.size;
   $('label').lastChild.textContent = wallWord(pendingTag ? 'applyTag' : 'addTags');
   for (const btn of $('tools').querySelectorAll('button')) btn.disabled = busy;
+  if (showTools) requestAnimationFrame(() => paintHandFrame($('tools'), 7));
 }
 function clearSelection() {
   picked.clear(); anchor = null; pendingTag = ''; updateSelection();
 }
 $('clear').onclick = clearSelection;
 $('help').onclick = () => $('guide').showModal();
-$('view').onclick = () => showOriginal(page.items.findIndex(item => picked.has(item.assetId)));
 $('label').onclick = () => {
   if (pendingTag && picked.size) void applyTags(new Map([[pendingTag, true]]));
   else if (pendingTag) notice(() => wallWord('pickBeforeApply'));
-  else editTags();
+  else editTags(false, $('tools'));
 };
-$('newTag').onclick = () => editTags(true);
+$('newTag').onclick = () => editTags(true, $('newTag'));
 $('untag').onclick = () => applyTags(new Map([[tag, false]]));
-$('trash').onclick = removePhotos;
+$('trash').onclick = () => removePhotos();
 
 const originalChoices = new Map(), choices = new Map();
 function syncEditorText() {
@@ -397,12 +636,54 @@ function renderChoices() {
     $('choices').append(btn);
   }
 }
-function editTags(focus = false) {
+function placeEditor(anchorEl) {
+  if (typeof editor.getBoundingClientRect !== 'function') return;
+  const target = anchorEl || (!$('tools').hidden ? $('tools') : $('newTag'));
+  const rect = target?.getBoundingClientRect?.();
+  if (!rect) return;
+  const w = editor.offsetWidth || 340, h = editor.offsetHeight || 220;
+  let left = (innerWidth - w) / 2, top = (innerHeight - h) / 2;
+  if (target?.classList?.contains?.('card')) {
+    left = rect.right + 12;
+    if (left + w > innerWidth - 12) left = rect.left - w - 12;
+    top = rect.top;
+  } else if (target === $('newTag')) {
+    left = rect.left - w / 2 + rect.width / 2;
+    top = rect.bottom + 8;
+  } else {
+    left = rect.left + rect.width / 2 - w / 2;
+    top = rect.top - h - 12;
+  }
+  left = Math.max(12, Math.min(innerWidth - w - 12, left));
+  top = Math.max(12, Math.min(innerHeight - h - 12, top));
+  editor.style.left = Math.round(left) + 'px';
+  editor.style.top = Math.round(top) + 'px';
+}
+function closeEditor(immediate = false) {
+  if (!editor.open && editor.hidden) return;
+  editor.open = false;
+  editorState = null;
+  if (immediate || reducedMotion() || typeof editor.animate !== 'function') {
+    editor.hidden = true;
+    editor.classList.remove('is-closing');
+  } else {
+    editor.classList.add('is-closing');
+    const anim = editor.animate([
+      { opacity: 1, transform: 'rotate(-.5deg) scale(1)' },
+      { opacity: 0, transform: 'rotate(-.5deg) scale(.95)' },
+    ], { duration: 120, easing: 'ease-in' });
+    const done = () => { if (!editor.open) { editor.hidden = true; editor.classList.remove('is-closing'); } };
+    anim?.finished?.then?.(done, done) || done();
+  }
+  if (refreshDue) scheduleRefresh();
+}
+function editTags(focus = false, anchorEl = null, targetIds = null) {
   if (busy || loading || !page) return;
   if (!page.count) { notice(() => wallWord('needPhotoFirst')); return; }
   hideNotice();
-  const rows = page.items.filter(x => picked.has(x.assetId));
-  editorState = { count: rows.length, invalid: false };
+  const ids = targetIds ?? [...picked];
+  const rows = page.items.filter(x => ids.includes(x.assetId));
+  editorState = { count: rows.length, invalid: false, ids: rows.map(r => r.assetId), anchorEl };
   syncEditorText();
   $('newName').value = '';
   $('addName').hidden = !rows.length;
@@ -417,7 +698,20 @@ function editTags(focus = false) {
     }
   }
   renderChoices();
-  editor.showModal();
+  editor.classList.remove('is-closing');
+  editor.hidden = false;
+  editor.open = true;
+  placeEditor(anchorEl);
+  requestAnimationFrame(() => {
+    placeEditor(anchorEl);
+    paintHandFrame(editor, 13);
+  });
+  if (!reducedMotion() && typeof editor.animate === 'function') {
+    editor.animate([
+      { opacity: 0, transform: 'rotate(-.5deg) scale(.94) translateY(4px)' },
+      { opacity: 1, transform: 'rotate(-.5deg) scale(1)' },
+    ], { duration: 160, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+  }
   if (focus || !rows.length) $('newName').focus();
 }
 function addChoice() {
@@ -434,25 +728,108 @@ function addChoice() {
   $('choices').scrollTop = $('choices').scrollHeight;
   input.value = '';
   input.focus();
+  requestAnimationFrame(() => paintHandFrame(editor, 13));
   return true;
 }
 $('addName').onclick = addChoice;
 $('tagForm').onsubmit = e => {
   e.preventDefault();
-  if ((!picked.size || $('newName').value.trim()) && !addChoice()) return;
-  editor.close();
+  const targetIds = editorState?.ids ?? [...picked];
+  if ((!targetIds.length || $('newName').value.trim()) && !addChoice()) return;
+  closeEditor(true);
   pendingTag = '';
-  if (!picked.size) {
+  if (!targetIds.length) {
     pendingTag = choices.keys().next().value;
     updateSelection();
     return;
   }
   const changes = new Map([...choices].filter(([name, value]) => value !== originalChoices.get(name)));
-  if (changes.size) void applyTags(changes);
+  if (changes.size) void applyTags(changes, targetIds);
 };
-async function applyTags(changes) {
-  if (busy || loading || !picked.size) return;
-  const items = page.items.filter(row => picked.has(row.assetId));
+function captureCardSnapshots(items, tagName) {
+  const shots = [];
+  for (const item of items) {
+    if (shots.length >= 3) break;
+    if (item.tags.includes(tagName)) continue;
+    const card = cards.get(item.assetId);
+    const img = card?.querySelector?.('.picture img');
+    const rect = img?.getBoundingClientRect?.() || card?.getBoundingClientRect?.();
+    if (!rect || !rect.width || !rect.height) continue;
+    shots.push({ id: item.assetId, rect, src: img?.getAttribute?.('src') || '' });
+  }
+  return shots;
+}
+function flyPhotosToTag(shots, tagName, count) {
+  if (!tagName || reducedMotion() || typeof document.body?.append !== 'function') return;
+  const target = [...rail.children].find(btn => btn.dataset?.tag === tagName);
+  if (!target) return;
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const dst = target.getBoundingClientRect?.();
+  if (!dst || !dst.width) return;
+  const bounceTarget = () => {
+    if (typeof target.animate === 'function') {
+      const rot = target.style?.getPropertyValue?.('--r') || '0deg';
+      target.animate([
+        { transform: `rotate(${rot}) scale(1)` },
+        { transform: 'rotate(-4deg) scale(1.12)', offset: .4 },
+        { transform: `rotate(${rot}) scale(.97)`, offset: .75 },
+        { transform: `rotate(${rot}) scale(1)` },
+      ], { duration: 320, easing: 'ease-out' });
+    }
+    const badge = el('span', 'tag-plus', '+' + Math.max(1, count));
+    target.append(badge);
+    if (typeof badge.animate === 'function') {
+      const anim = badge.animate([
+        { opacity: 0, transform: 'translateY(6px) scale(.7)' },
+        { opacity: 1, transform: 'translateY(-4px) scale(1.05)', offset: .3 },
+        { opacity: 1, transform: 'translateY(-8px) scale(1)', offset: .7 },
+        { opacity: 0, transform: 'translateY(-16px) scale(.9)' },
+      ], { duration: 650, easing: 'ease-out', fill: 'forwards' });
+      anim?.finished?.then?.(() => badge.remove(), () => badge.remove()) || setTimeout(() => badge.remove(), 650);
+    } else {
+      setTimeout(() => badge.remove(), 650);
+    }
+  };
+  if (!shots.length) { bounceTarget(); return; }
+  let landed = false;
+  shots.forEach((shot, i) => {
+    const flyer = el('div', 'photo-flyer');
+    const fw = Math.min(72, Math.max(44, shot.rect.width * 0.42));
+    const fh = Math.min(72, Math.max(44, shot.rect.height * 0.42));
+    Object.assign(flyer.style, { left: shot.rect.left + 'px', top: shot.rect.top + 'px', width: fw + 'px', height: fh + 'px' });
+    if (shot.src) {
+      const img = el('img');
+      img.src = shot.src;
+      img.alt = '';
+      flyer.append(img);
+    }
+    document.body.append(flyer);
+    const dx = dst.left + dst.width / 2 - (shot.rect.left + fw / 2);
+    const dy = dst.top + dst.height / 2 - (shot.rect.top + fh / 2);
+    if (typeof flyer.animate !== 'function') {
+      flyer.remove();
+      if (!landed) { landed = true; bounceTarget(); }
+      return;
+    }
+    const anim = flyer.animate([
+      { opacity: 1, transform: 'translate(0, 0) scale(1) rotate(-2deg)' },
+      { opacity: .96, transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 38}px) scale(.62) rotate(${i % 2 ? 12 : -12}deg)`, offset: .55 },
+      { opacity: .15, transform: `translate(${dx}px, ${dy}px) scale(.18) rotate(${i % 2 ? 22 : -22}deg)` },
+    ], { duration: 420, delay: i * 55, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'forwards' });
+    const done = () => {
+      flyer.remove();
+      if (!landed) { landed = true; bounceTarget(); }
+    };
+    anim?.finished?.then?.(done, done) || done();
+  });
+}
+async function applyTags(changes, targetIds = null) {
+  const ids = targetIds ?? [...picked];
+  if (busy || loading || !ids.length) return;
+  const idSet = new Set(ids);
+  const items = page.items.filter(row => idSet.has(row.assetId));
+  const addedTags = [...changes.entries()].filter(([, add]) => add).map(([name]) => name);
+  const shots = addedTags.length ? captureCardSnapshots(items, addedTags[0]) : [];
   busy = true;
   updateSelection();
   let failed = 0;
@@ -467,22 +844,30 @@ async function applyTags(changes) {
     }
     if (!failed) {
       clearSelection();
-      const adding = [...changes.values()].some(Boolean);
+      if (addedTags.length) pendingPopTags = { ids: idSet, tags: new Set(addedTags) };
+      const adding = addedTags.length > 0;
       notice(() => wallWord(adding ? 'tagsAdded' : 'tagsRemoved'));
     } else notice(() => wallCount('tagsPartialFailed', failed));
-  } finally { busy = false; updateSelection(); await reload(); }
+  } finally {
+    busy = false;
+    updateSelection();
+    await reload();
+    if (!failed && addedTags.length) flyPhotosToTag(shots, addedTags[0], items.length);
+  }
 }
-async function removePhotos() {
-  if (busy || loading || !picked.size) return;
+async function removePhotos(targetIds = null) {
+  const ids = targetIds ?? [...picked];
+  if (busy || loading || !ids.length) return;
   busy = true;
   updateSelection();
   try {
-    const result = await api.purge([...picked]).catch(() => null);
+    const result = await api.purge(ids).catch(() => null);
     if (result?.data?.canceled) return;
     const removed = result?.data?.removed || [];
     for (const id of removed) { picked.delete(id); cards.get(id)?.remove(); }
-    if (picked.size) {
-      const kept = picked.size;
+    const remaining = ids.filter(id => !removed.includes(id));
+    if (remaining.length) {
+      const kept = remaining.length;
       const conflict = result?.status === 409;
       if (removed.length) {
         notice(() => wallWord(conflict ? 'deletePartialConflict' : 'deletePartialFailed', { removed: removed.length, kept }));
@@ -508,9 +893,42 @@ function syncPreviewAlt() {
     : 'photoWall.loadingOriginal';
   $('original').alt = ui.t(key);
 }
-async function showOriginal(index) {
+function flipTransform(from, to) {
+  if (!from || !to || !from.width || !from.height || !to.width || !to.height) return null;
+  const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+  const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+  const scale = Math.max(0.08, Math.min(from.width / to.width, from.height / to.height));
+  return `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${scale.toFixed(3)})`;
+}
+function closeOriginal(immediate = false) {
+  if (!detail.open || detailClosing) return;
+  detail.classList.remove('is-open');
+  if (immediate || reducedMotion() || typeof detail.animate !== 'function') {
+    detail.close();
+    return;
+  }
+  const sourceCard = cards.get(previewSourceId);
+  const from = detail.getBoundingClientRect?.();
+  const to = sourceCard?.querySelector?.('.picture img')?.getBoundingClientRect?.() || sourceCard?.getBoundingClientRect?.();
+  const t = flipTransform(to, from);
+  detailClosing = true;
+  const anim = detail.animate([
+    { opacity: 1, transform: 'none' },
+    { opacity: t ? .35 : 0, transform: t || 'scale(.94)' },
+  ], { duration: 220, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' });
+  const done = () => {
+    detailClosing = false;
+    anim?.cancel?.();
+    if (detail.open) detail.close();
+  };
+  anim?.finished?.then?.(done, done) || done();
+}
+async function showOriginal(index, sourceCard = null) {
   const item = page?.items[index];
   if (!item || busy || loading) return;
+  const wasOpen = detail.open;
+  detailClosing = false;
+  previewSourceId = item.assetId;
   const turn = preview = { index, id: item.assetId, status: 'loading' };
   $('saveOriginal').disabled = true;
   $('saveError').hidden = true;
@@ -522,7 +940,25 @@ async function showOriginal(index) {
   if (item.tags.length) caption.append(el('small', '', item.tags.join(' · ')));
   $('earlier').disabled = index === 0;
   $('later').disabled = index === page.items.length - 1;
-  if (!detail.open) detail.showModal();
+  if (!wasOpen) {
+    detail.showModal();
+    if (!reducedMotion() && typeof detail.animate === 'function') {
+      requestAnimationFrame(() => {
+        if (!detail.open || detailClosing) return;
+        detail.classList.add('is-open');
+        const card = sourceCard || cards.get(item.assetId);
+        const from = card?.querySelector?.('.picture img')?.getBoundingClientRect?.() || card?.getBoundingClientRect?.();
+        const to = detail.getBoundingClientRect?.();
+        const t = flipTransform(from, to);
+        detail.animate([
+          { opacity: t ? .35 : 0, transform: t || 'scale(.92)' },
+          { opacity: 1, transform: 'none' },
+        ], { duration: 280, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+      });
+    } else {
+      detail.classList.add('is-open');
+    }
+  }
   detail.querySelector('figure').scrollTo(0, 0);
   const src = await api.image(item.assetId, true).catch(() => '');
   if (turn !== preview || !detail.open) return;
@@ -552,7 +988,14 @@ $('saveOriginal').onclick = async () => {
   $('saveOriginal').disabled = false;
   $('saveError').hidden = !!result?.ok;
 };
-detail.onclose = () => { preview = null; $('original').removeAttribute('src'); detail.querySelector('figcaption').replaceChildren(); };
+// 不关闭卡片的「⋯」菜单（方案 B）。
+detail.onclose = () => {
+  detailClosing = false;
+  detail.classList.remove('is-open');
+  preview = null;
+  $('original').removeAttribute('src');
+  detail.querySelector('figcaption').replaceChildren();
+};
 $('earlier').onclick = () => showOriginal(preview.index - 1);
 $('later').onclick = () => showOriginal(preview.index + 1);
 $('original').onclick = () => $('original').classList.toggle('zoom');
@@ -560,7 +1003,7 @@ $('original').onclick = () => $('original').classList.toggle('zoom');
 // 空白处框选，照片上起拖可以直接扔到某张胶带签。
 let swallowClick = false;
 scroll.onpointerdown = e => {
-  if (e.button || busy || loading || !page || e.target.closest('#empty') || e.clientX >= scroll.clientWidth) return;
+  if (e.button || busy || loading || !page || e.target.closest('#empty, .card-tools, .mini-tag') || e.clientX >= scroll.clientWidth) return;
   swallowClick = false;
   const card = e.target.closest('.card');
   drag = { pointer: e.pointerId, card, x: e.clientX, y: e.clientY, before: new Set(picked), additive: e.ctrlKey || e.metaKey || e.shiftKey };
@@ -571,6 +1014,7 @@ scroll.onpointermove = e => {
   if (!drag.active) {
     if (Math.hypot(x - drag.x, y - drag.y) < 6) return;
     drag.active = swallowClick = true;
+    closeCardMenus();
     scroll.setPointerCapture(e.pointerId);
     if (drag.card && !picked.has(drag.card.dataset.id)) { picked.clear(); picked.add(drag.card.dataset.id); updateSelection(); }
   }
@@ -602,24 +1046,44 @@ function endDrag(e, cancel) {
     last.target?.classList.remove('target');
     $('rubber').hidden = $('dragCount').hidden = true;
     if (!cancel && last.target?.dataset.tag) void applyTags(new Map([[last.target.dataset.tag, true]]));
-    else if (!cancel && last.target?.id === 'newTag') editTags(true);
+    else if (!cancel && last.target?.id === 'newTag') editTags(true, $('newTag'));
     setTimeout(() => { swallowClick = false; }, 0);
-  } else if (!last.card && !cancel && !last.additive) clearSelection();
+  } else if (!last.card && !cancel && !last.additive) {
+    closeCardMenus();
+    clearSelection();
+  }
   if (refreshDue) scheduleRefresh();
 }
 window.addEventListener('pointerup', e => endDrag(e, false));
 window.addEventListener('pointercancel', e => endDrag(e, true));
 window.addEventListener('blur', e => endDrag(e, true));
+window.addEventListener('pointerdown', e => {
+  const target = e.target;
+  if (editor.open && !target?.closest?.('#editor, #newTag, #label, .more-menu')) closeEditor();
+  if (!target?.closest?.('.card.menu-open .card-tools')) closeCardMenus();
+});
+window.addEventListener('resize', () => {
+  if (editor.open) { placeEditor(editorState?.anchorEl); paintHandFrame(editor, 13); }
+  if (!$('tools').hidden) paintHandFrame($('tools'), 7);
+});
 window.addEventListener('keydown', e => {
   if (e.isComposing || busy || loading || drag) return;
   if (detail.open) {
     if (e.key === 'ArrowLeft') $('earlier').click();
-    if (e.key === 'ArrowRight') $('later').click();
+    else if (e.key === 'ArrowRight') $('later').click();
+    else if (e.key === 'Escape') { e.preventDefault(); closeOriginal(); }
+    return;
+  }
+  if (editor.open) {
+    if (e.key === 'Escape') { e.preventDefault(); closeEditor(); }
     return;
   }
   if (document.querySelector('dialog[open]')) return;
-  if (e.key === 'Escape') clearSelection();
-  else if (e.key === 'Delete' && !e.repeat) void removePhotos();
+  if (e.key === 'Escape') {
+    const anyMenuOpen = [...cards.values()].some(card => card.classList.contains('menu-open'));
+    if (anyMenuOpen) closeCardMenus();
+    else clearSelection();
+  } else if (e.key === 'Delete' && !e.repeat) void removePhotos();
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
     e.preventDefault();
     for (const id of cards.keys()) picked.add(id);
@@ -657,7 +1121,10 @@ function localizeWall() {
     }
     for (const item of page.items) {
       const card = cards.get(item.assetId);
-      if (card) card.title = item.tags.length ? item.tags.join(' · ') : wallWord('cardHint');
+      if (!card) continue;
+      card.title = item.tags.length ? item.tags.join(' · ') : wallWord('cardHint');
+      localizeCardMenu(card);
+      renderCardTags(card._tagsBox, item);
     }
     for (const box of dates.querySelectorAll('.picture.missing')) {
       box.textContent = wallWord('missingOriginal');
