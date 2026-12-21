@@ -683,3 +683,42 @@ test('矮窗口的杯子命中框随统计纸缩放，换回正常高度后恢�
   assert.deepEqual(coords(.8), [26, 228, 46, 268]);
   assert.deepEqual(coords(1), [30, 210, 55, 260]);
 });
+
+test('涂鸦与贴纸只保留兼容字段、上传文件名与实际错误输入，动态编号有双语译文', () => {
+  const ui = create('zh-CN');
+  const { groups, register } = require('./doodle-words.js');
+  register(ui);
+  ui.validate();
+  const inputs = ['town.cjs', 'notes-local.cjs', 'sticky-notes-adapter.cjs'].map(read).join('\n');
+  for (const [file, group, getter] of [
+    ['town-sketch.js', 'sketchTools', 'sketchWord'], ['town-stickers.js', 'stickers', 'stickerWord'],
+  ]) {
+    let code = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    // 只放行主进程或本机适配器中确实存在的输入字符串，映射目标仍须有译文。
+    code = code.replace(/^\s*'([^'\n]*[\u4e00-\u9fff][^'\n]*)': '(\w+)',\s*$/gm, (_, message, key) => {
+      assert.ok(inputs.includes("'" + message + "'"), message);
+      assert.ok(groups[group][key], key);
+      return '';
+    });
+    if (group === 'sketchTools') {
+      code = code
+        .replace(/title === '涂鸦板' \|\| title === '草图纸'/g, '') // 旧默认标题，只用于识别
+        .replace(/title: '涂鸦板'|parsed.title.trim\(\) !== '草图纸'|slice\(0, 24\) : '涂鸦板'/g, '') // 解析空板
+        .replace(/sheet.title \|\| '涂鸦板'|sheet.title = '涂鸦板'|raw \|\| '涂鸦板'/g, '') // 序列化、删除示例与清空标题
+        .replace(/'涂鸦板\.' \+ header\[1\]\.slice\(6\)/g, ''); // 图片上传默认文件名
+    }
+    assert.doesNotMatch(code, /[\u4e00-\u9fff]/, file);
+    for (const [, key] of code.matchAll(new RegExp(getter + "\\('([\\w]+)'\\)", 'g'))) assert.ok(groups[group][key], key);
+    for (const locale of ['zh-CN', 'en']) {
+      ui.set(locale);
+      for (const key of Object.keys(groups[group])) {
+        const value = ui.t(group + '.' + key, { group: 'Friday' });
+        if (locale === 'en') assert.doesNotMatch(value, /[\u4e00-\u9fff]/, key);
+      }
+    }
+  }
+  for (const [prefix, count] of Object.entries({ ink: 6, textColor: 7, fill: 7, ribbon: 6, rim: 7 })) {
+    const group = prefix === 'rim' ? 'stickers' : 'sketchTools';
+    for (let i = 0; i < count; i++) assert.ok(ui.t(group + '.' + prefix + i));
+  }
+});

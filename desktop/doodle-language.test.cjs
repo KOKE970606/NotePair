@@ -545,17 +545,18 @@ test('town-sketch.js .sketch-templates 按钮随语言刷新且 dispose 后退�
   vm.runInNewContext(read('board-words.js'), { NotePair: ui });
   vm.runInNewContext(read('doodle-words.js'), { NotePair: ui });
   const sketchJs = read('town-sketch.js');
-  const start = sketchJs.indexOf('const sketchTemplateButtons = new Set();');
+  const start = sketchJs.indexOf('const sketchLocaleRefreshers = new Set();');
   const end = sketchJs.indexOf('\nfunction parseSketchBody', start);
   assert.ok(start > 0 && end > start);
-  const ctx = { NotePair: ui, DoodleWords: { locales: ['zh-CN', 'en'] } };
-  const api = vm.runInNewContext(sketchJs.slice(start, end) + '\n({ sketchTemplateButtons, syncSketchTemplateButton, sketchTemplateDockLabel });', ctx);
+  const ctx = { NotePair: ui };
+  const api = vm.runInNewContext(sketchJs.slice(start, end) + '\n({ sketchLocaleRefreshers, syncSketchTemplateButton, sketchTemplateDockLabel });', ctx);
   const btn = makeNode('button', { class: 'sketch-templates' });
   const img = makeNode('img', { src: '../assets/looseleaf/doodle/bear-pencil.png' });
   const label = makeNode('span', { class: 'sketch-templates-label' });
   btn.append(img, label);
-  api.sketchTemplateButtons.add(btn);
-  api.syncSketchTemplateButton(btn);
+  const refresh = () => api.syncSketchTemplateButton(btn);
+  api.sketchLocaleRefreshers.add(refresh);
+  refresh();
   assert.equal(btn.getAttribute('aria-label'), '小熊模板册');
   assert.equal(label.textContent, '模板');
   assert.equal(btn.children[0], img);
@@ -564,7 +565,7 @@ test('town-sketch.js .sketch-templates 按钮随语言刷新且 dispose 后退�
   assert.equal(label.textContent, 'Templates');
   assert.equal(btn.children[0], img);
   // 模拟 dispose 删除后不再更新
-  api.sketchTemplateButtons.delete(btn);
+  api.sketchLocaleRefreshers.delete(refresh);
   ui.set('zh-CN');
   assert.equal(btn.getAttribute('aria-label'), 'Bear’s templates');
   assert.equal(label.textContent, 'Templates');

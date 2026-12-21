@@ -96,6 +96,10 @@ if (typeof NotePair !== 'undefined' && NotePair.onChange) {
     for (const pile of document.querySelectorAll('.tear-pile[data-photo-undo="1"]')) {
       pile.setAttribute('aria-label', photoWord('undoTear'));
     }
+    for (const pile of document.querySelectorAll('.tear-pile[data-sketch-undo="1"]')) {
+      pile.setAttribute('aria-label', NotePair.t('sketchTools.undoTear'));
+    }
+    for (const grip of document.querySelectorAll('.note.is-sketch > .grip')) localizeSketchGrip(grip);
   });
 }
 const dayFormat = (day, options) => new Intl.DateTimeFormat(NotePair.locale, { timeZone: 'UTC', ...options }).format(day);
@@ -380,7 +384,8 @@ function tearAway(id) {
   pile.type = 'button';
   pile.className = `tear-pile${isSketch(item) ? ' is-sketch-pile' : ''}`;
   if (item.kind === 'photo') pile.dataset.photoUndo = '1';
-  pile.setAttribute('aria-label', item.kind === 'photo' ? photoWord('undoTear') : isSketch(item) ? '撤销删除涂鸦板' : '撤销删除便利贴');
+  else if (isSketch(item)) pile.dataset.sketchUndo = '1';
+  pile.setAttribute('aria-label', item.kind === 'photo' ? photoWord('undoTear') : isSketch(item) ? NotePair.t('sketchTools.undoTear') : '撤销删除便利贴');
   let pileLeft = node.offsetLeft + line[Math.floor(steps / 2)][0] - 34;
   let pileTop = node.offsetTop + h - 46;
   if (floatId) {
@@ -1049,6 +1054,12 @@ async function addIndependentPhoto(files, point) {
   }
 }
 
+function localizeSketchGrip(grip) {
+  const history = isHistory();
+  if (!floatId) grip.title = history ? NotePair.t('sketchTools.copyHistory') : actionWord('move');
+  grip.setAttribute('aria-label', NotePair.t(history ? 'sketchTools.copyHistoryLabel' : 'sketchTools.moveSketch'));
+}
+
 function createNode(item) {
   const node = document.createElement('section'); node.className = `note${item.kind === 'photo' ? ' photo' : ''}`; node.dataset.id = item.id;
   const grip = document.createElement('div'); grip.className = 'grip'; grip.setAttribute('aria-label', NotePair.t('slip.move'));
@@ -1073,7 +1084,7 @@ function createNode(item) {
     face.addEventListener('click', event => onDrinkClick(item.id, event));
   } else if (isSketch(item)) {
     node.classList.add('is-sketch');
-    grip.setAttribute('aria-label', '移动涂鸦板');
+    localizeSketchGrip(grip);
     mountSketchEditor(node, item);
   } else if (item.kind === 'note') {
     // 正式贴：正文按旧 write.js 的行结构渲染。贴里不放图。
@@ -1106,8 +1117,10 @@ function createNode(item) {
   }
   node.append(grip, toolsFor(item));
   if (town && item.kind === 'note' && isHistory() && !isDrink(item)) {
-    grip.title = '拖出窗口，在桌面新建一张副本';
-    grip.setAttribute('aria-label', '拖出原件，在桌面新建一张副本');
+    if (!isSketch(item)) {
+      grip.title = '拖出窗口，在桌面新建一张副本';
+      grip.setAttribute('aria-label', '拖出原件，在桌面新建一张副本');
+    }
     grip.tabIndex = 0;
     grip.onfocus = () => select(item.id);
   }

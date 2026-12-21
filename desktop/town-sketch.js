@@ -2,7 +2,26 @@
 /* global rough, PerfectFreehand, api, select, announce, isHistory, state, floatId, SKETCH_COLOR, STAR_KEY, kbVisible */
 
 const sketchEditors = new Map();
-const sketchTemplateButtons = new Set();
+const sketchLocaleRefreshers = new Set();
+const sketchWord = (key, params) => NotePair.t('sketchTools.' + key, params);
+const sketchDefaultTitle = title => !title || title === '涂鸦板' || title === '草图纸';
+const sketchDisplayTitle = title => sketchDefaultTitle(title) ? NotePair.t('doodle.untitled') : title;
+const SKETCH_ERRORS = {
+  '纸张或账号已变化，请重新放图': 'errImageChanged',
+  '当前窗口无法保存图片': 'errWindowSave',
+  '图片放在今天的手账上': 'errTodayOnly',
+  '请使用 8 MB 以内的 PNG、JPEG、WebP 或 GIF 图片': 'errImageInvalid',
+  '只支持 PNG、JPEG、WebP 或 GIF': 'unsupportedFormat',
+  '图片超过 8 MB': 'tooLarge',
+  '请先登录同一账号后保存图片': 'errSignIn',
+  '本机暂存失败，图片没有收下；原文件仍在原处': 'errStageFailed',
+  '还有未保存的内容，请先保存再移动图片': 'waitSaveBeforeMove',
+  '纸张或图片还没同步好，请稍后再试': 'waitSaveBeforeMove',
+  '请在今天的涂鸦板上插入图片': 'errTodayOnly',
+  '图片数据读不出来': 'readImageFailed',
+  '图片数据是空的': 'readImageFailed',
+};
+const sketchError = (message, fallbackKey) => sketchWord(Object.hasOwn(SKETCH_ERRORS, message) ? SKETCH_ERRORS[message] : fallbackKey);
 function sketchTemplateDockLabel() {
   return NotePair.t('doodle.dockLabel');
 }
@@ -12,11 +31,9 @@ function syncSketchTemplateButton(btn) {
   const label = btn.querySelector('.sketch-templates-label');
   if (label) label.textContent = sketchTemplateDockLabel();
 }
-if (typeof NotePair !== 'undefined' && NotePair.onChange) {
-  NotePair.onChange(() => {
-    for (const btn of sketchTemplateButtons) syncSketchTemplateButton(btn);
-  });
-}
+NotePair.onChange(() => {
+  for (const update of sketchLocaleRefreshers) update();
+});
 
 function parseSketchBody(raw) {
   const empty = { kind: 'sketch', v: 1, title: '涂鸦板', shapes: [], edges: [], strokes: [] };
@@ -63,7 +80,9 @@ function mountSketchEditor(node, item, preview = false) {
     edge:   { sm: 12, md: 16, lg: 22 },
   };
   const DEFAULT_SHAPE_FILL = { rect: '#fff0ad', ellipse: '#dcecf4', dashed: '', text: '' };
-  const SPAWN_LABELS = { rect: '圆角框', ellipse: '圆 / 椭圆', dashed: '虚线分组框' };
+  const spawnLabel = kind => sketchWord(kind === 'rect' ? 'shapeRect' : kind === 'ellipse' ? 'shapeEllipse' : kind === 'dashed' ? 'shapeDashed' : 'shapeDecision');
+  const textPlaceholder = s => s.tplRole === 'add' ? sketchWord('placeholderAdd') : s.kind === 'text' ? sketchWord('placeholderText') : s.kind === 'dashed' ? sketchWord('placeholderDashed') : sketchWord('placeholderShape');
+  const addItemAria = groupLabel => groupLabel ? sketchWord('addItemToGroup', { group: groupLabel }) : sketchWord('addItemLabel');
 
   const root = document.createElement('div');
   root.className = 'sketch-root';
@@ -90,35 +109,35 @@ function mountSketchEditor(node, item, preview = false) {
 
     <div class="sketch-title-corner">
       <img src="assets/sketch-icon.png" alt="" draggable="false">
-      <button type="button" class="sketch-title-btn" title="点一下改标题">涂鸦板</button>
-      <input type="text" class="sketch-title-input" hidden maxlength="24" aria-label="修改涂鸦板标题">
+      <button type="button" class="sketch-title-btn"></button>
+      <input type="text" class="sketch-title-input" hidden maxlength="24">
     </div>
 
     <div class="sketch-text-card" hidden>
       <svg class="hand-frame" aria-hidden="true"></svg>
       <textarea class="sketch-card-textarea" rows="2" spellcheck="false"></textarea>
-      <small class="column-tip" hidden>按 Tab 分成左右两栏</small>
+      <small class="column-tip" hidden></small>
       <svg class="card-hsep" aria-hidden="true" viewBox="0 0 220 6" preserveAspectRatio="none"><path d="M2 3.1 Q 56 1.7, 112 3.4 T 218 2.8" fill="none" stroke="#8e7b63" stroke-width="1.15" stroke-linecap="round" opacity="0.34" vector-effect="non-scaling-stroke"/></svg>
       <div class="card-style-bar">
-        <button type="button" class="size-btn" data-size="sm" title="小字">A</button>
-        <button type="button" class="size-btn" data-size="md" title="中字">A</button>
-        <button type="button" class="size-btn" data-size="lg" title="大字">A</button>
+        <button type="button" class="size-btn" data-size="sm">A</button>
+        <button type="button" class="size-btn" data-size="md">A</button>
+        <button type="button" class="size-btn" data-size="lg">A</button>
         <span class="card-sep"></span>
-        ${DoodleTemplates.palette.text.map((color, i) => `<button type="button" class="card-color-dot" data-color="${color}" title="${['深棕墨','陶棕','灰蓝','苔绿','灰紫','暖金','白色'][i]}"></button>`).join('')}
+        ${DoodleTemplates.palette.text.map(color => `<button type="button" class="card-color-dot" data-color="${color}"></button>`).join('')}
       </div>
-      <div class="ribbon-bar" role="group" aria-label="文字色带">
+      <div class="ribbon-bar" role="group">
         <svg viewBox="0 0 32 22" aria-hidden="true"><path d="m5 14 22-2m-21 5 21-3" stroke="#f3cc66" stroke-width="4" stroke-linecap="round"/><path d="m11 16 6-11 4 11m-8-4h7" fill="none" stroke="#564630" stroke-width="1.6" stroke-linecap="round"/></svg>
         <span class="card-sep"></span>
-        ${['', ...DoodleTemplates.palette.ribbons].map((color, i) => `<button type="button" class="ribbon-dot${color ? '' : ' is-none'}" data-ribbon="${color}" title="${['无色带','鹅黄','嫩绿','晴蓝','丁香','杏橘'][i]}"></button>`).join('')}
+        ${['', ...DoodleTemplates.palette.ribbons].map(color => `<button type="button" class="ribbon-dot${color ? '' : ' is-none'}" data-ribbon="${color}"></button>`).join('')}
       </div>
     </div>
 
-    <div class="sketch-ctx-pop" hidden role="toolbar" aria-label="形状、填充色与撕掉">
+    <div class="sketch-ctx-pop" hidden role="toolbar">
       <svg class="hand-frame" aria-hidden="true"></svg>
-      <div class="shape-switch" role="group" aria-label="更换形状"></div>
-      ${DoodleTemplates.palette.fill.map((color, i) => `<button type="button" class="fill-dot${color ? '' : ' is-none'}" data-fill="${color}" title="${['无填充','纸白','鹅黄','嫩绿','晴蓝','丁香','杏橘'][i]}"></button>`).join('')}
+      <div class="shape-switch" role="group"></div>
+      ${DoodleTemplates.palette.fill.map(color => `<button type="button" class="fill-dot${color ? '' : ' is-none'}" data-fill="${color}"></button>`).join('')}
       <span class="ctx-sep" data-role="fill-sep"></span>
-      <button type="button" class="ctx-del" title="撕掉 (Delete)" aria-label="撕掉">
+      <button type="button" class="ctx-del">
         <svg viewBox="0 0 24 24"><path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/></svg>
       </button>
     </div>
@@ -127,21 +146,21 @@ function mountSketchEditor(node, item, preview = false) {
       <svg class="hand-frame" aria-hidden="true"></svg>
       <button type="button" class="menu-item">
         <svg viewBox="0 0 24 24"><path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/></svg>
-        <span>撕掉</span>
+        <span class="rclick-tear-label"></span>
       </button>
     </div>
 
-    <div class="sketch-dock" role="toolbar" aria-label="画纸文具">
+    <div class="sketch-dock" role="toolbar">
       <svg class="hand-frame" aria-hidden="true"></svg>
-      <button type="button" class="tool-item" data-tool="rect" data-spawn="rect" title="圆角框：点一下或拖到纸上">
+      <button type="button" class="tool-item" data-tool="rect" data-spawn="rect">
         <svg class="tool-icon" viewBox="0 0 28 28"><path d="M4.5 9.2c0-1.9 1.4-3.2 3.3-3.3l12.4-.2c1.9 0 3.3 1.4 3.3 3.3v9.6c0 1.9-1.4 3.3-3.3 3.3H7.8c-1.9 0-3.3-1.4-3.3-3.3Z" fill="#fff0ad" stroke="#6f5a43" stroke-width="1.5" stroke-linejoin="round"/></svg>
         <svg class="tool-stroke" viewBox="0 0 32 12" aria-hidden="true"><path d="M4.8 6.4 Q 16 4.8, 27.2 6.3" fill="none" stroke="#6f5a43" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/></svg>
       </button>
-      <button type="button" class="tool-item" data-tool="ellipse" data-spawn="ellipse" title="圆 / 椭圆：点一下或拖到纸上">
+      <button type="button" class="tool-item" data-tool="ellipse" data-spawn="ellipse">
         <svg class="tool-icon" viewBox="0 0 28 28"><ellipse cx="14" cy="14" rx="10" ry="7.4" fill="#dcecf4" stroke="#6f5a43" stroke-width="1.5"/></svg>
         <svg class="tool-stroke" viewBox="0 0 32 12" aria-hidden="true"><path d="M4.8 6.1 Q 16 7.4, 27.2 5.9" fill="none" stroke="#6f5a43" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/></svg>
       </button>
-      <button type="button" class="tool-item" data-tool="dashed" data-spawn="dashed" title="虚线分组框：圈一组步骤用">
+      <button type="button" class="tool-item" data-tool="dashed" data-spawn="dashed">
         <svg class="tool-icon" viewBox="0 0 28 28" fill="none" stroke="#6f5a43" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4.7 9.6c-.1-2.1.8-3.1 2.9-3.3"/>
           <path d="M10.4 6.1c1.7.1 3.3-.2 4.8.1"/>
@@ -161,8 +180,8 @@ function mountSketchEditor(node, item, preview = false) {
 
       <span class="desk-sep"></span>
 
-      <button type="button" class="tool-item" data-tool="sticker" title="抽一张贴纸" aria-label="抽一张贴纸"></button>
-      <button type="button" class="tool-item" data-tool="pen-fine" title="细墨笔（再点一下或按 Esc 放下）">
+      <button type="button" class="tool-item" data-tool="sticker"></button>
+      <button type="button" class="tool-item" data-tool="pen-fine">
         <svg class="tool-icon" viewBox="0 0 28 28">
           <g transform="rotate(24 14 14)">
             <path d="M11.6 3.6c0-1 .9-1.6 2.4-1.6s2.4.6 2.4 1.6v14.2l-2.4 6.6-2.4-6.6Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/>
@@ -175,7 +194,7 @@ function mountSketchEditor(node, item, preview = false) {
         </svg>
       </button>
 
-      <button type="button" class="tool-item" data-tool="pen-marker" title="粗马克笔（再点一下或按 Esc 放下）">
+      <button type="button" class="tool-item" data-tool="pen-marker">
         <svg class="tool-icon" viewBox="0 0 28 28">
           <g transform="rotate(22 14 14)">
             <rect x="10.2" y="2.8" width="7.6" height="13.8" rx="2.1" fill="#f6e7cf" stroke="#6f5a43" stroke-width="1.45"/>
@@ -189,7 +208,7 @@ function mountSketchEditor(node, item, preview = false) {
         </svg>
       </button>
 
-      <button type="button" class="tool-item" data-tool="pen-crayon" title="颗粒粗蜡笔（再点一下或按 Esc 放下）">
+      <button type="button" class="tool-item" data-tool="pen-crayon">
         <svg class="tool-icon" viewBox="0 0 28 28">
           <g transform="rotate(20 14 14)">
             <path class="pen-dye" d="M9.6 6.2c0-1.6 1.5-2.6 4.4-2.6s4.4 1 4.4 2.6v12.8l-1.9 4.8h-5l-1.9-4.8Z" fill="#e9b935" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/>
@@ -215,7 +234,7 @@ function mountSketchEditor(node, item, preview = false) {
         </svg>
       </button>
 
-      <button type="button" class="tool-item" data-tool="eraser" title="橡皮：擦手画笔迹，也能直接划掉箭头">
+      <button type="button" class="tool-item" data-tool="eraser">
         <svg class="tool-icon" viewBox="0 0 28 28">
           <g transform="rotate(-22 14 14)">
             <rect x="5.4" y="8.8" width="17.2" height="10.4" rx="2.6" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.45"/>
@@ -233,8 +252,8 @@ function mountSketchEditor(node, item, preview = false) {
 
       <span class="desk-sep"></span>
 
-      <div class="ink-dots" role="group" aria-label="画笔与线条颜色">
-        ${DoodleTemplates.palette.ink.map((color, i) => `<button type="button" class="ink-dot${i ? '' : ' is-active'}" data-color="${color}" title="${['深棕墨','陶红','雾蓝','松绿','浅紫','蜂蜜黄'][i]}"></button>`).join('')}
+      <div class="ink-dots" role="group">
+        ${DoodleTemplates.palette.ink.map((color, i) => `<button type="button" class="ink-dot${i ? '' : ' is-active'}" data-color="${color}"></button>`).join('')}
       </div>
       <span class="desk-sep" aria-hidden="true"></span>
       <button type="button" class="sketch-templates" aria-label="${NotePair.t('action.templates')}"><img src="../assets/looseleaf/doodle/bear-pencil.png" alt="" draggable="false"><span class="sketch-templates-label">${sketchTemplateDockLabel()}</span></button>
@@ -266,8 +285,6 @@ function mountSketchEditor(node, item, preview = false) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.frame = kind;
-    button.title = kind === 'decision' ? '菱形' : SPAWN_LABELS[kind];
-    button.setAttribute('aria-label', button.title);
     if (kind === 'decision') {
       button.innerHTML = '<svg class="tool-icon" viewBox="0 0 28 28"><path d="M3 14Q9 9 14 5L25 14 14 23Q8 18 3 14Z" fill="#e4dff3" stroke="#6f5a43" stroke-width="1.5" stroke-linejoin="round"/></svg>';
     } else button.append(dockEl.querySelector('[data-spawn="' + kind + '"] .tool-icon').cloneNode(true));
@@ -275,7 +292,13 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   let sheet = parseSketchBody(item.body);
+  let lastSnapshot = item;
+  let localizedSnapshot = null;
   let lastSavedBody = item.body || JSON.stringify(sheet);
+  // revision 是主机版本。同一版本可能依次广播本机的几次修改，IPC 每次都生成新对象。
+  let seenRevision = item.revision;
+  const superseded = [];
+  let echoIndex = 0;
   let dirty = false;
   let saveTimer = 0;
 
@@ -291,6 +314,8 @@ function mountSketchEditor(node, item, preview = false) {
   let holding = false;
   let composing = false;
   let leaveAfterEdit = false;
+  let titleCancelled = false;
+  let shapeDrag = null;
   const undoStack = [];
   const redoStack = [];
   let uidSeq = 1;
@@ -398,11 +423,17 @@ function mountSketchEditor(node, item, preview = false) {
     if (!dirty || !isEditable()) return true;
     const json = preparedBody ?? serializeSheet();
     if (json.length > SKETCH_SAVE_MAX) {
-      announce?.('这张涂鸦板笔迹太多啦，先擦掉一点或再抽一张');
+      announce?.(sketchWord('tooManyStrokes'));
       return false;
     }
     dirty = false;
     if (json !== lastSavedBody) {
+      // 只保留这轮尚未收齐回执的旧正文。正常情况下一次本机广播即清空。
+      superseded.push(lastSavedBody);
+      if (superseded.length > MAX_UNDO) {
+        superseded.shift();
+        echoIndex = Math.max(0, echoIndex - 1);
+      }
       lastSavedBody = json;
       api.patch({ id: item.id, body: json });
     }
@@ -414,7 +445,7 @@ function mountSketchEditor(node, item, preview = false) {
     const json = serializeSheet();
     if (json.length > SKETCH_SAVE_MAX) {
       if (undoStack.length) sheet = undoStack.pop();
-      announce?.('这张涂鸦板笔迹太多啦，先擦掉一点或再抽一张');
+      announce?.(sketchWord('tooManyStrokes'));
       return false;
     }
     dirty = true;
@@ -425,8 +456,10 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   function syncTitleDom() {
-    const title = sheet.title || '涂鸦板';
+    const title = sketchDisplayTitle(sheet.title);
     if (titleBtn.textContent !== title) titleBtn.textContent = title;
+    const foldTitle = node.querySelector('.sketch-fold-title');
+    if (foldTitle && foldTitle.textContent !== title) foldTitle.textContent = title;
   }
 
   function clientToWorld(clientX, clientY) {
@@ -463,8 +496,8 @@ function mountSketchEditor(node, item, preview = false) {
     }
     group.appendChild(svgEl('rect', { x, y, width, height, fill: '#f4f0e8' }));
     if (href === false) {
-      group.appendChild(svgEl('text', { x: x + width / 2, y: y + height / 2, 'text-anchor': 'middle',
-        fill: '#826e5d', 'font-size': 13 }, '原图暂不可用'));
+      group.appendChild(svgEl('text', { class: 'sketch-img-unavailable', x: x + width / 2, y: y + height / 2, 'text-anchor': 'middle',
+        fill: '#826e5d', 'font-size': 13 }, sketchWord('imageUnavailable')));
     }
     if (!floatId && state.detached.includes(item.id)) { pictureRetryAt = 1; return; }
     if (preview || pictures.has(assetId) || !/^[a-zA-Z0-9_-]{8,80}$/.test(assetId)) return;
@@ -529,7 +562,7 @@ function mountSketchEditor(node, item, preview = false) {
   // 改归属与改正文一次落下。只由主进程的最新快照换纸，不能用旧撤销栈把图变成两份。
   function transferImage(source, point, offerToken) {
     const sticker = source.kind === 'sticker';
-    if (!canPutImages() || !instance.flush()) { announce('请等这张涂鸦板保存好再移动图片'); return; }
+    if (!canPutImages() || !instance.flush()) { announce(sticker ? NotePair.t('stickers.waitSave') : sketchWord('waitSaveBeforeMove')); return; }
     const { assetId, token } = source;
     const original = lastSavedBody;
     const request = { id: item.id, ...pictureScope(), assetId, original };
@@ -556,7 +589,7 @@ function mountSketchEditor(node, item, preview = false) {
         if (!floatId) freshPhotos.add(assetId);
       } else {
         const url = source.url || await api.readImage(assetId);
-        if (!imageType.test(url)) { announce('暂时无法读取这张图'); return; }
+        if (!imageType.test(url)) { announce(sketchWord('cannotReadImage')); return; }
         const img = new Image();
         img.src = url;
         await img.decode();
@@ -565,13 +598,14 @@ function mountSketchEditor(node, item, preview = false) {
         next.shapes.push(imageShape(assetId, img, point));
       }
       request.body = JSON.stringify(next);
-      if (request.body.length > SKETCH_SAVE_MAX) { announce('这张涂鸦板已经放满了'); return; }
+      if (request.body.length > SKETCH_SAVE_MAX) { announce(sketchWord('boardFull')); return; }
       const result = sticker ? await api.sticker({ ...pictureScope(), action: 'move', noteId: item.id, toBoard,
-        sticker: toBoard ? { ...source, version: 0 } : source, token: offerToken, original, body: request.body })
+        sticker: toBoard ? { ...source, version: 0 } : source, token: offerToken, original, body: request.body }).catch(() => null)
         : toBoard ? await api.sketchImageOut(request) : await api.sketchImageIn(request);
       if (disposed) return;
       if (!result?.ok) {
-        announce(result?.error || (toBoard ? '请把图片放到今天的大画板上' : '图片未能移入涂鸦板'));
+        announce(sticker ? townStickers.stickerError(result?.error, 'moveFailed')
+          : sketchError(result?.error, toBoard ? 'moveToBoardHint' : 'moveToSketchFailed'));
         return;
       }
       if (toBoard && !floatId && selected === item.id) select(sticker ? null : assetId);
@@ -629,16 +663,16 @@ function mountSketchEditor(node, item, preview = false) {
       syncHold();
       const copy = await api.doodlePaste({ token, id: item.id, ...scope });
       if (!current()) return;
-      if (!copy) { announce('请重新选中组件复制'); return; }
+      if (!copy) { announce(sketchWord('copyReselect')); return; }
       const { edge, part, same, url } = copy;
       part.id = crypto.randomUUID();
       if (part.kind === 'image') {
         const header = imageType.exec(url);
-        if (!header) { announce('原图暂不可用'); return; }
+        if (!header) { announce(sketchWord('imageUnavailable')); return; }
         const result = await api.uploadImage({ noteId: item.id, ...scope, name: '涂鸦板.' + header[1].slice(6),
           mime: header[1], data: url.slice(header[0].length) });
         if (!current()) return;
-        if (!result?.ok) { announce(result?.error || '图片未能复制'); return; }
+        if (!result?.ok) { announce(sketchError(result?.error, 'copyImageFailed')); return; }
         part.assetId = result.assetId;
         cachePicture(part.assetId, url);
       }
@@ -680,7 +714,7 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   function putImages(files, point) {
-    if (!canPutImages() || !instance.flush()) { announce('请等这张涂鸦板保存好再放图'); return; }
+    if (!canPutImages() || !instance.flush()) { announce(sketchWord('waitSaveBeforeAdd')); return; }
     const scope = pictureScope();
     const current = () => !disposed && isEditable() && scope.owner === state.accountName &&
       scope.workDate === state.today && !interaction && !composing && node.isConnected;
@@ -691,21 +725,21 @@ function mountSketchEditor(node, item, preview = false) {
       for (const file of files) {
         if (!current()) return;
         if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
-          announce('只支持 PNG、JPEG、WebP 或 GIF'); continue;
+          announce(sketchWord('unsupportedFormat')); continue;
         }
-        if (file?.size > 8 * 1024 * 1024) { announce('这张图超过 8 MB，没有放进去'); continue; }
+        if (file?.size > 8 * 1024 * 1024) { announce(sketchWord('tooLarge')); continue; }
         let url;
         try { url = 'data:' + file.type + ';base64,' + await readFileBase64(file); }
-        catch { announce('暂时无法读取这张图'); continue; }
+        catch { announce(sketchWord('cannotReadImage')); continue; }
         const header = imageType.exec(url);
-        if (!header) { announce('暂时无法读取这张图'); continue; }
+        if (!header) { announce(sketchWord('cannotReadImage')); continue; }
         const img = new Image();
         img.src = url;
-        try { await img.decode(); } catch { announce('这张图片没有读成功'); continue; }
+        try { await img.decode(); } catch { announce(sketchWord('readImageFailed')); continue; }
         if (!current()) return;
         const result = await api.uploadImage({ noteId: item.id, ...scope, name: file?.name || '涂鸦板.' + header[1].slice(6),
           mime: header[1], data: url.slice(header[0].length) }).catch(() => null);
-        if (!result?.ok) { announce(result?.error || '图片没有放进去'); continue; }
+        if (!result?.ok) { announce(sketchError(result?.error, 'uploadFailed')); continue; }
         if (!current()) return;
         cachePicture(result.assetId, url);
         added.push(imageShape(result.assetId, img, point, added.length * 18));
@@ -1304,12 +1338,14 @@ function mountSketchEditor(node, item, preview = false) {
           g.setAttribute('data-group', s.tplGroup);
           g.append(svgEl('rect', { x: s.x, y: s.y, width: s.w, height: s.h, rx: 9,
             fill: s.fill || '#f2e6ca', 'fill-opacity': .25, stroke: '#aa9171', 'stroke-width': 1.15, 'stroke-dasharray': '5 4' }));
-          if (!editing) g.append(svgEl('text', { x: s.x + s.w / 2, y: s.y + s.h / 2 + 5,
-            'text-anchor': 'middle', 'font-size': 14, fill: '#836d57' }, '＋ 添一件'));
+          if (!editing) g.append(svgEl('text', { class: 'doodle-add-text', x: s.x + s.w / 2, y: s.y + s.h / 2 + 5,
+            'text-anchor': 'middle', 'font-size': 14, fill: '#836d57' }, sketchWord('addItem')));
           if (!preview && isEditable()) {
+            const groupLabel = labels.get(s.tplGroup) || '';
+            g.setAttribute('data-group-label', groupLabel);
             g.setAttribute('role', 'button');
             g.setAttribute('tabindex', '0');
-            g.setAttribute('aria-label', (labels.get(s.tplGroup) || '') + '添一件');
+            g.setAttribute('aria-label', addItemAria(groupLabel));
             g.addEventListener('keydown', e => {
               if (!['Enter', ' '].includes(e.key)) return;
               e.preventDefault(); e.stopPropagation(); activateBoard(); select(item.id);
@@ -1557,7 +1593,7 @@ function mountSketchEditor(node, item, preview = false) {
         origText: s.text || '',
       };
       cardTextarea.value = s.text || '';
-      cardTextarea.placeholder = s.tplRole === 'add' ? '写一件事，回车放好…' : s.kind === 'text' ? '随手写点什么…' : s.kind === 'dashed' ? '分组标题…' : '框里写点字…';
+      cardTextarea.placeholder = textPlaceholder(s);
       anchorX = s.x + s.w / 2;
       anchorY = s.kind === 'dashed' ? s.y + 42 : s.y + s.h + 10;
       anchorTop = s.y;
@@ -1573,7 +1609,7 @@ function mountSketchEditor(node, item, preview = false) {
         origText: edge.label || '',
       };
       cardTextarea.value = edge.label || '';
-      cardTextarea.placeholder = '写一句连线说明…';
+      cardTextarea.placeholder = sketchWord('placeholderEdge');
       anchorX = geom.midX;
       anchorY = geom.midY + 20;
       anchorTop = geom.midY - 12;
@@ -1810,8 +1846,9 @@ function mountSketchEditor(node, item, preview = false) {
     if (!isEditable()) return;
     e.stopPropagation();
     commitTextCard();
+    titleCancelled = false;
     titleBtn.hidden = true;
-    titleInput.value = sheet.title || '涂鸦板';
+    titleInput.value = sketchDefaultTitle(sheet.title) ? '' : sheet.title;
     titleInput.hidden = false;
     syncHold();
     titleInput.focus();
@@ -1820,11 +1857,17 @@ function mountSketchEditor(node, item, preview = false) {
 
   function commitTitle() {
     if (titleInput.hidden) return;
-    const next = titleInput.value.trim() || '涂鸦板';
-    if (next !== sheet.title) {
-      pushHistory();
-      sheet.title = next;
-      saveSheet();
+    const cancelled = titleCancelled;
+    titleCancelled = false;
+    if (!cancelled) {
+      const raw = titleInput.value.trim();
+      const next = raw || '涂鸦板';
+      const unchanged = (sketchDefaultTitle(sheet.title) && !raw) || next === sheet.title;
+      if (!unchanged) {
+        pushHistory();
+        sheet.title = next;
+        saveSheet();
+      }
     }
     titleInput.hidden = true;
     syncHold();
@@ -1845,7 +1888,7 @@ function mountSketchEditor(node, item, preview = false) {
   titleInput.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') { e.preventDefault(); titleInput.blur(); }
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); titleInput.value = sheet.title || '涂鸦板'; titleInput.blur(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); titleCancelled = true; titleInput.blur(); }
   });
 
   textEditorCard.querySelector('.card-style-bar').addEventListener('mousedown', (e) => {
@@ -1891,9 +1934,62 @@ function mountSketchEditor(node, item, preview = false) {
   });
 
   const templateBtn = dockEl.querySelector('.sketch-templates');
-  sketchTemplateButtons.add(templateBtn);
-  syncSketchTemplateButton(templateBtn);
   templateBtn.onclick = () => sketchAssist.open(item.id);
+
+  // 首次挂载和切语言共用这一处。只改文字叶节点与属性，保留手绘图标、输入框和焦点。
+  function labelButton(btn, label) {
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+  function refreshControls() {
+    titleBtn.title = sketchWord('renameTitle');
+    titleInput.setAttribute('aria-label', sketchWord('renameTitleLabel'));
+    titleInput.placeholder = NotePair.t('doodle.untitled');
+    syncTitleDom();
+    textEditorCard.querySelector('.column-tip').textContent = sketchWord('columnTip');
+    const sizeMap = { sm: 'sizeSm', md: 'sizeMd', lg: 'sizeLg' };
+    textEditorCard.querySelectorAll('.size-btn').forEach(btn => labelButton(btn, sketchWord(sizeMap[btn.dataset.size])));
+    textEditorCard.querySelectorAll('.card-color-dot').forEach((btn, i) => labelButton(btn, sketchWord('textColor' + i)));
+    ribbonBar.setAttribute('aria-label', sketchWord('ribbonGroup'));
+    ribbonBar.querySelectorAll('.ribbon-dot').forEach((btn, i) => labelButton(btn, sketchWord('ribbon' + i)));
+    ctxPop.setAttribute('aria-label', sketchWord('ctxToolbar'));
+    shapeSwitch.setAttribute('aria-label', sketchWord('shapeSwitch'));
+    shapeSwitch.querySelectorAll('button').forEach(btn => labelButton(btn, spawnLabel(btn.dataset.frame)));
+    ctxPop.querySelectorAll('.fill-dot').forEach((btn, i) => labelButton(btn, sketchWord('fill' + i)));
+    const ctxDel = ctxPop.querySelector('.ctx-del');
+    ctxDel.title = sketchWord('tearShortcut');
+    ctxDel.setAttribute('aria-label', NotePair.t('action.tear'));
+    rclickSlip.querySelector('.rclick-tear-label').textContent = NotePair.t('action.tear');
+    dockEl.setAttribute('aria-label', sketchWord('dockLabel'));
+    const toolMap = {
+      rect: 'toolRect', ellipse: 'toolEllipse', dashed: 'toolDashed', sticker: 'toolSticker',
+      'pen-fine': 'toolPenFine', 'pen-marker': 'toolPenMarker', 'pen-crayon': 'toolPenCrayon', eraser: 'toolEraser',
+    };
+    dockEl.querySelectorAll('.tool-item').forEach(btn => labelButton(btn, sketchWord(toolMap[btn.dataset.tool])));
+    dockEl.querySelector('.ink-dots').setAttribute('aria-label', sketchWord('inkGroup'));
+    dockEl.querySelectorAll('.ink-dot').forEach((btn, i) => labelButton(btn, sketchWord('ink' + i)));
+    syncSketchTemplateButton(templateBtn);
+  }
+  function refreshLocale() {
+    // town-boot 重新绘制同一份状态时，不重试读图或重建选区。
+    localizedSnapshot = lastSnapshot;
+    refreshControls();
+    if (!textEditorCard.hidden && editDraft) {
+      cardTextarea.placeholder = editDraft.kind === 'edge' ? sketchWord('placeholderEdge') : textPlaceholder(editDraft);
+    }
+    if (shapeDrag?.ghost) shapeDrag.ghost.textContent = spawnLabel(shapeDrag.kind);
+    // 折起缩略卡有独立的 SVG 副本，也只刷新文字。
+    node.querySelectorAll('.doodle-add').forEach(g => {
+      const t = g.querySelector('.doodle-add-text');
+      if (t) t.textContent = sketchWord('addItem');
+      if (g.hasAttribute('role')) g.setAttribute('aria-label', addItemAria(g.getAttribute('data-group-label') || ''));
+    });
+    node.querySelectorAll('.sketch-img-unavailable').forEach(t => {
+      t.textContent = sketchWord('imageUnavailable');
+    });
+    if (!rclickSlip.hidden) positionSlip(parseFloat(rclickSlip.style.left), parseFloat(rclickSlip.style.top));
+    if (dockEl.offsetWidth > 0) paintDock();
+  }
   dockEl.querySelectorAll('.tool-item').forEach(btn => {
     const tool = btn.dataset.tool;
     const spawnKind = btn.dataset.spawn;
@@ -1915,7 +2011,8 @@ function mountSketchEditor(node, item, preview = false) {
           setPinching(true);
           ghost = document.createElement('div');
           ghost.className = 'sketch-drag-ghost';
-          ghost.textContent = SPAWN_LABELS[spawnKind];
+          ghost.textContent = spawnLabel(spawnKind);
+          shapeDrag.ghost = ghost;
           document.body.appendChild(ghost);
         }
         if (!ghost) return;
@@ -1943,9 +2040,10 @@ function mountSketchEditor(node, item, preview = false) {
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
         btn.style.transform = '';
-        if (ue.type === 'pointercancel' || !root.isConnected || !isEditable()) { ghost?.remove(); return; }
+        shapeDrag = null;
+        ghost?.remove();
+        if (ue.type === 'pointercancel' || !root.isConnected || !isEditable()) return;
         if (ghost) {
-          ghost.remove();
           const rect = svg.getBoundingClientRect();
           if (ue.clientX >= rect.left && ue.clientX <= rect.right && ue.clientY >= rect.top && ue.clientY <= rect.bottom) {
             const w = clientToWorld(ue.clientX, ue.clientY);
@@ -1955,6 +2053,8 @@ function mountSketchEditor(node, item, preview = false) {
           toggleTool(tool);
         }
       };
+      shapeDrag?.cancel();
+      shapeDrag = { kind: spawnKind, cancel: () => onUp({ type: 'pointercancel' }) };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
@@ -2037,6 +2137,14 @@ function mountSketchEditor(node, item, preview = false) {
     rclickTarget = null;
   });
 
+  function positionSlip(x, y) {
+    // 英文撕口较宽，按小纸条实际尺寸收进纸边。
+    rclickSlip.style.width = 'max-content';
+    rclickSlip.style.left = Math.max(8, Math.min(root.clientWidth - rclickSlip.offsetWidth - 8, x)) + 'px';
+    rclickSlip.style.top = Math.max(8, Math.min(root.clientHeight - rclickSlip.offsetHeight - 8, y)) + 'px';
+    paintHandFrame(rclickSlip, 9307);
+  }
+
   svg.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     if (interaction?.kind === 'connect') { endPointer(null); return; }
@@ -2049,9 +2157,7 @@ function mountSketchEditor(node, item, preview = false) {
     renderSelectionOverlay();
     const rect = root.getBoundingClientRect();
     rclickSlip.hidden = false;
-    rclickSlip.style.left = `${Math.max(8, Math.min(rect.width - 96, e.clientX - rect.left))}px`;
-    rclickSlip.style.top = `${Math.max(8, Math.min(rect.height - 46, e.clientY - rect.top))}px`;
-    paintHandFrame(rclickSlip, 9307);
+    positionSlip(e.clientX - rect.left, e.clientY - rect.top);
   });
 
   function startPointer(e, action) {
@@ -2561,7 +2667,7 @@ function mountSketchEditor(node, item, preview = false) {
     ico.draggable = false;
     const ttl = document.createElement('span');
     ttl.className = 'sketch-fold-title';
-    ttl.textContent = sheet.title || '涂鸦板';
+    ttl.textContent = sketchDisplayTitle(sheet.title);
     bar.append(ico, ttl);
 
     const preview = document.createElement('div');
@@ -2595,8 +2701,33 @@ function mountSketchEditor(node, item, preview = false) {
     strip.replaceChildren(bar, preview);
   }
 
+  function staleBody({ body, revision }) {
+    if (revision < seenRevision) return true;
+    const newer = revision > seenRevision;
+    if (revision != null) seenRevision = revision;
+    if (!newer && superseded.length) {
+      // A → B → C → 撤销回 B。第一次收到 B 及其重复广播时，仍要挡住随后的 C。
+      const index = superseded.indexOf(body, echoIndex);
+      if (index >= 0) {
+        echoIndex = index;
+        return true;
+      }
+      if (body !== lastSavedBody && superseded.includes(body)) return true;
+    }
+    // 最终稿已到，或确有新版本、外部换稿。以后允许用户再改回相同的正文。
+    superseded.length = 0;
+    echoIndex = 0;
+    return false;
+  }
+
   function sync(nextItem) {
-    if (!nextItem || interaction) return;
+    if (!nextItem) return;
+    lastSnapshot = nextItem;
+    const repaint = nextItem === localizedSnapshot;
+    localizedSnapshot = null;
+    if (repaint) return;
+    const stale = staleBody(nextItem);
+    if (interaction) return;
     // 抽出的纸回到画板、断网后重新同步时，再试一次未取到的原图。
     const retry = pictureRetryAt && Date.now() >= pictureRetryAt && (floatId || !state.detached.includes(item.id));
     if (retry) {
@@ -2611,7 +2742,7 @@ function mountSketchEditor(node, item, preview = false) {
       ctxPop.hidden = true;
       rclickSlip.hidden = true;
     }
-    if (!dirty && !interaction && textEditorCard.hidden && titleInput.hidden && nextItem.body !== lastSavedBody) {
+    if (!stale && !dirty && textEditorCard.hidden && titleInput.hidden && nextItem.body !== lastSavedBody) {
       // 另一端改过整张纸，旧快照不能再覆盖新内容。
       undoStack.length = redoStack.length = 0;
       selection = null;
@@ -2729,7 +2860,8 @@ function mountSketchEditor(node, item, preview = false) {
       resizeObserver?.disconnect();
       window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('pointerdown', onDocPointerDown, true);
-      sketchTemplateButtons.delete(templateBtn);
+      sketchLocaleRefreshers.delete(refreshLocale);
+      shapeDrag?.cancel();
       setPinching(false);
     },
   };
@@ -2738,8 +2870,9 @@ function mountSketchEditor(node, item, preview = false) {
   decorateHandSwatches();
   decorateHandSeps();
   syncPenDyes();
-  syncTitleDom();
+  refreshControls();
   render();
+  sketchLocaleRefreshers.add(refreshLocale);
   requestAnimationFrame(() => paintDock());
 
   sketchEditors.set(item.id, instance);

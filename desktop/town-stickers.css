@@ -35,7 +35,9 @@
 #stickerPicker button:focus-visible { outline: 2px dashed #956d49; outline-offset: 1px; }
 .sticker-tabs, .sticker-setting { display: flex; align-items: center; }
 .sticker-tabs { gap: 15px; font: 18px/1.55 'LXGW Marker Gothic', Yozai, sans-serif; }
-#stickerPicker [data-page] { padding: 0 4px; color: #82715e; }
+#stickerPicker [data-page] { padding: 0 4px; color: #82715e; white-space: nowrap; }
+:lang(en) #stickerPicker .sticker-tabs { gap: 8px; font-size: 14.5px; }
+:lang(en) #stickerPicker [data-page] { padding: 0 2px; }
 #stickerPicker [data-page][aria-pressed="true"] { color: #3f3026; background: linear-gradient(178deg, transparent 65%, #ffe384 65% 86%, transparent 90%); }
 .sticker-close { margin-left: auto; }
 .sticker-close img { width: 23px; }

@@ -1,17 +1,35 @@
 // 贴纸与相纸分开。画板和草图纸共用图案、沿透明轮廓的描边和选择面板。
 const townStickers = (() => {
-  const library = new Map([
-    ['bear-pencil', '抱笔熊'], ['stamp-bear', '小熊头'], ['bird-1', '蓝鸟'], ['cloud', '彩虹'], ['sun-1', '小太阳'],
-    ['bear-sitting', '捧纸熊'], ['tulip', '郁金香'], ['daisy', '小雏菊'], ['smile-2', '笑脸'], ['bird-2', '衔叶小鸟'],
-  ]);
+  const stickerWord = (key, params) => NotePair.t('stickers.' + key, params);
+  const artKey = art => 'art_' + art.replace(/-/g, '_');
+  const library = [
+    'bear-pencil', 'stamp-bear', 'bird-1', 'cloud', 'sun-1',
+    'bear-sitting', 'tulip', 'daisy', 'smile-2', 'bird-2',
+  ];
+  const librarySet = new Set(library);
   const arrows = new Map([
-    ['arrow-left', ['向左', 180, '#ffb3a1']], ['arrow-up', ['向上', -90, '#a5d9bd']],
-    ['arrow-right', ['向右', 0, '#ffda70']], ['arrow-down', ['向下', 90, '#aacfed']],
-    ['arrow-up-left', ['左上', -135, '#cdbbeb']], ['arrow-up-right', ['右上', -45, '#ffbd82']],
-    ['arrow-down-left', ['左下', 135, '#a7dadd']], ['arrow-down-right', ['右下', 45, '#f6b3c3']],
+    ['arrow-left', [180, '#ffb3a1']], ['arrow-up', [-90, '#a5d9bd']],
+    ['arrow-right', [0, '#ffda70']], ['arrow-down', [90, '#aacfed']],
+    ['arrow-up-left', [-135, '#cdbbeb']], ['arrow-up-right', [-45, '#ffbd82']],
+    ['arrow-down-left', [135, '#a7dadd']], ['arrow-down-right', [45, '#f6b3c3']],
   ]);
+  const STICKER_ERRORS = {
+    '纸张或账号已变化，请重新放图': 'errChanged',
+    '请选一张 8 MB 以内的 PNG、JPEG、WebP 或 GIF 图片': 'invalidImage',
+    '贴纸或纸张已变化，请刷新后再试': 'stale',
+    '请先连上主机，再试一次': 'offline',
+    '请先更新主机，再使用贴纸': 'updateHost',
+    '登录已失效，请重新登录': 'signIn',
+    '历史只读': 'history',
+    '贴纸名称无效': 'invalidName',
+    '还有未保存的内容，请先保存再移动贴纸': 'waitSave',
+    '纸张或图片还没同步好，请稍后再试': 'waitSave',
+    '请把贴纸放到展开的涂鸦板上': 'dropOnSketch',
+    '请把贴纸放到今天的大画板上': 'dropOnBoard',
+  };
+  const stickerError = (message, fallbackKey) => stickerWord(Object.hasOwn(STICKER_ERRORS, message) ? STICKER_ERRORS[message] : fallbackKey);
   // 所有方向共用同一支手绘箭头。空白处透明，沿用贴纸自己的轮廓色。
-  function arrowUrl([, angle, fill]) {
+  function arrowUrl([angle, fill]) {
     const body = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
       <g transform="rotate(${angle} 48 48)" stroke="#694935" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
         <path fill="${fill}" d="M12 37Q30 35 52 37L51 23Q51 18 56 21Q74 32 88 45Q92 48 88 51Q72 63 55 75Q50 78 51 70L52 59Q32 61 11 59Q6 59 6 54L7 42Q7 37 12 37Z"/>
@@ -20,8 +38,7 @@ const townStickers = (() => {
       </g></svg>`;
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(body);
   }
-  const colors = [['白色', '#ffffff'], ['鹅黄', '#ffe197'], ['杏橘', '#ffbe91'], ['薄荷', '#a9dbbe'],
-    ['晴蓝', '#afd7f0'], ['丁香', '#d1bff2'], ['暖褐', '#8b664d']];
+  const colors = ['#ffffff', '#ffe197', '#ffbe91', '#a9dbbe', '#afd7f0', '#d1bff2', '#8b664d'];
   const icon = `<svg class="tool-icon" viewBox="0 0 42 42" fill="none" aria-hidden="true">
     <path d="M9 8 Q21 1 32 9 Q40 15 37 26 L25 37 Q9 39 5 26 Q1 15 9 8Z" stroke="#75593e" fill="#fffdf6" stroke-width="1.5"/>
     <image x="9" y="8" width="24" height="24" href="../assets/looseleaf/doodle/smile-1.png"/>
@@ -36,7 +53,7 @@ const townStickers = (() => {
   const bound = (v, min, max) => Math.max(min, Math.min(max, Math.round(v)));
   let account, day, active, drag, epoch = 0;
   function random() {
-    const art = [...library.keys()][Math.floor(Math.random() * library.size)];
+    const art = library[Math.floor(Math.random() * library.length)];
     return { kind: 'sticker', id: crypto.randomUUID(), art, weight: 6, rim: '#ffffff',
       seed: Math.floor(Math.random() * 2147483646) + 1, w: 96, h: 96, x: 0, y: 0 };
   }
@@ -70,7 +87,7 @@ const townStickers = (() => {
       else el.setAttribute('href', url);
     };
     if (arrows.has(art)) return apply(arrowUrl(arrows.get(art)));
-    if (library.has(art)) return apply('../assets/looseleaf/doodle/' + art + '.png');
+    if (librarySet.has(art)) return apply('../assets/looseleaf/doodle/' + art + '.png');
     if (!/^u-[a-f0-9-]{36}$/i.test(art)) return;
     const run = epoch;
     if (!originals.has(art)) {
@@ -87,9 +104,16 @@ const townStickers = (() => {
       if (url) apply(url);
       else {
         originals.delete(art);
-        if (el instanceof HTMLImageElement) el.alt = '暂不可用';
-        else if (el.parentNode) el.parentNode.prepend(svg('rect', { x: el.getAttribute('x'), y: el.getAttribute('y'),
-          width: el.getAttribute('width'), height: el.getAttribute('height'), rx: 12, fill: '#eee8de' }));
+        if (el instanceof HTMLImageElement) {
+          el.dataset.stickerUnavailable = '1';
+          el.alt = stickerWord('unavailable');
+        }
+        else if (el.parentNode) {
+          el.setAttribute('data-sticker-unavailable', '1');
+          el.setAttribute('aria-label', stickerWord('unavailable'));
+          el.parentNode.prepend(svg('rect', { x: el.getAttribute('x'), y: el.getAttribute('y'),
+            width: el.getAttribute('width'), height: el.getAttribute('height'), rx: 12, fill: '#eee8de' }));
+        }
       }
     });
   }
@@ -111,18 +135,17 @@ const townStickers = (() => {
   const panel = document.createElement('aside');
   panel.hidden = true;
   panel.id = 'stickerPicker';
-  panel.setAttribute('aria-label', '更换贴纸');
   panel.innerHTML = `<div class="sticker-tabs">
-    <button data-page="builtin">内置</button><button data-page="arrows">箭头</button><button data-page="mine">我的贴纸</button>
-    <button class="sticker-close" aria-label="收起"><img src="../assets/looseleaf/hand-close.svg" alt=""></button></div>
+    <button data-page="builtin"></button><button data-page="arrows"></button><button data-page="mine"></button>
+    <button class="sticker-close"><img src="../assets/looseleaf/hand-close.svg" alt=""></button></div>
     <div class="sticker-grid" data-grid="builtin"></div>
     <div class="sticker-grid" data-grid="arrows" hidden></div>
-    <div class="sticker-grid" data-grid="mine" hidden><button class="sticker-add" title="添加图片">＋ 添加图片</button></div>
+    <div class="sticker-grid" data-grid="mine" hidden><button class="sticker-add"></button></div>
     <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple>
-    <hr><div class="sticker-setting"><span>描边</span>
-    <button data-weight="0">无</button><button data-weight="3">○ 细</button><button data-weight="6">● 粗</button></div>
-    <div class="sticker-setting sticker-colors"><span>边色</span></div>
-    <button class="sticker-tear">撕掉</button>`;
+    <hr><div class="sticker-setting"><span class="sticker-outline-label"></span>
+    <button data-weight="0"></button><button data-weight="3"></button><button data-weight="6"></button></div>
+    <div class="sticker-setting sticker-colors"><span class="sticker-colors-label"></span></div>
+    <button class="sticker-tear"></button>`;
   document.body.append(panel);
   const find = selector => panel.querySelector(selector);
   let choosingFile = false;
@@ -137,7 +160,7 @@ const townStickers = (() => {
     const model = active.get();
     if (!model) { close(); return; }
     for (const button of panel.querySelectorAll('[data-art],[data-weight],[data-rim]')) {
-      const [key] = Object.keys(button.dataset);
+      const key = Object.hasOwn(button.dataset, 'art') ? 'art' : Object.hasOwn(button.dataset, 'weight') ? 'weight' : 'rim';
       button.setAttribute('aria-pressed', String(String(model[key]) === button.dataset[key]));
     }
   }
@@ -150,7 +173,7 @@ const townStickers = (() => {
     if (!session || !editable() || !session.get() || session.busy) return;
     session.busy = true;
     try { await session.apply(patch); }
-    catch { announce('贴纸未能保存，请稍后再试'); }
+    catch { announce(stickerWord('saveFailed')); }
     finally { session.busy = false; refresh(); }
   }
   function tile(grid, art, name) {
@@ -184,16 +207,55 @@ const townStickers = (() => {
     mine.querySelectorAll('[data-art]').forEach(el => el.remove());
     for (const { art, name } of entries) tile(mine, art, name);
   }
-  for (const [art, name] of library) tile(find('[data-grid=builtin]'), art, name);
-  for (const [art, [name]] of arrows) tile(find('[data-grid=arrows]'), art, name);
-  for (const [name, rim] of colors) {
+  for (const art of library) tile(find('[data-grid=builtin]'), art, stickerWord(artKey(art)));
+  for (const art of arrows.keys()) tile(find('[data-grid=arrows]'), art, stickerWord(artKey(art)));
+  colors.forEach((rim, i) => {
+    const name = stickerWord('rim' + i);
     const btn = document.createElement('button');
     btn.title = name;
     btn.setAttribute('aria-label', name);
     btn.dataset.rim = rim;
     btn.style.backgroundColor = rim;
     find('.sticker-colors').append(btn);
+  });
+  function clampPanel() {
+    if (!active || panel.hidden) return;
+    const w = panel.offsetWidth || 0, h = panel.offsetHeight || 0;
+    const left = parseFloat(panel.style.left), top = parseFloat(panel.style.top);
+    if (w && Number.isFinite(left)) panel.style.left = bound(left, 6, Math.max(6, innerWidth - w - 6)) + 'px';
+    if (h && Number.isFinite(top)) panel.style.top = bound(top, 6, Math.max(6, innerHeight - h - 6)) + 'px';
   }
+  function refreshLocale() {
+    panel.setAttribute('aria-label', stickerWord('changeTitle'));
+    const tabMap = { builtin: 'tabBuiltin', arrows: 'tabArrows', mine: 'tabMine' };
+    for (const el of panel.querySelectorAll('[data-page]')) el.textContent = stickerWord(tabMap[el.dataset.page]);
+    find('.sticker-close').setAttribute('aria-label', stickerWord('close'));
+    const addBtn = find('.sticker-add');
+    addBtn.title = stickerWord('addTitle');
+    addBtn.textContent = stickerWord('addButton');
+    find('.sticker-outline-label').textContent = stickerWord('outline');
+    const weightMap = { 0: 'weightNone', 3: 'weightThin', 6: 'weightThick' };
+    for (const el of panel.querySelectorAll('[data-weight]')) el.textContent = stickerWord(weightMap[el.dataset.weight]);
+    find('.sticker-colors-label').textContent = stickerWord('outlineColor');
+    find('.sticker-tear').textContent = stickerWord('remove');
+    for (const btn of panel.querySelectorAll('[data-grid=builtin] [data-art], [data-grid=arrows] [data-art]')) {
+      const name = stickerWord(artKey(btn.dataset.art));
+      btn.title = name;
+      btn.setAttribute('aria-label', name);
+    }
+    const colorBtns = panel.querySelectorAll('[data-rim]');
+    colorBtns.forEach((btn, i) => {
+      const name = stickerWord('rim' + i);
+      btn.title = name;
+      btn.setAttribute('aria-label', name);
+    });
+    for (const piece of pieces.values()) piece.el.setAttribute('aria-label', stickerWord('changeTitle'));
+    for (const img of document.querySelectorAll('img[data-sticker-unavailable="1"]')) img.alt = stickerWord('unavailable');
+    for (const image of document.querySelectorAll('image[data-sticker-unavailable="1"]')) image.setAttribute('aria-label', stickerWord('unavailable'));
+    clampPanel();
+  }
+  refreshLocale();
+  NotePair.onChange(refreshLocale);
   function open(el, get, apply, paperId) {
     close();
     const model = get();
@@ -201,7 +263,7 @@ const townStickers = (() => {
     active = { el, get, apply, paperId };
     el.classList.add('is-open');
     refreshLibrary();
-    tab(arrows.has(model.art) ? 'arrows' : library.has(model.art) ? 'builtin' : 'mine');
+    tab(arrows.has(model.art) ? 'arrows' : librarySet.has(model.art) ? 'builtin' : 'mine');
     refresh();
     panel.hidden = false;
     const r = el.getBoundingClientRect(), w = panel.offsetWidth, h = panel.offsetHeight;
@@ -242,18 +304,20 @@ const townStickers = (() => {
       for (const file of files) {
         if (active !== session || !editable()) break;
         if (!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type) || file.size > 8 * 1024 * 1024) {
-          announce('请选择 8 MB 以内的 PNG、JPEG、WebP 或 GIF 图片'); continue;
+          announce(stickerWord('invalidImage')); continue;
         }
         const img = new Image();
         img.src = URL.createObjectURL(file);
         try { await img.decode(); }
-        catch { announce('这张图片没有读成功'); continue; }
+        catch { announce(stickerWord('readFailed')); continue; }
         finally { URL.revokeObjectURL(img.src); }
-        const bytes = await readFileBase64(file);
+        let bytes;
+        try { bytes = await readFileBase64(file); }
+        catch { announce(stickerWord('readFailed')); continue; }
         if (active !== session || !editable()) return;
-        const result = await api.sticker({ ...data, action: 'upload', name: file.name, mime: file.type, data: bytes });
+        const result = await api.sticker({ ...data, action: 'upload', name: file.name, mime: file.type, data: bytes }).catch(() => null);
         if (active !== session) return;
-        if (!result?.ok) { announce(result?.error || '贴纸没有存好'); continue; }
+        if (!result?.ok) { announce(stickerError(result?.error, 'uploadFailed')); continue; }
         if (!state.stickerLibrary?.some(s => s.art === result.art)) {
           const latest = await api.get();
           if (latest && active === session) render(latest);
@@ -378,14 +442,14 @@ const townStickers = (() => {
     if (piece) piece.busy = true;
     const request = api.sticker({ action, sticker, remove, ...scope() }).then(async result => {
       if (run !== epoch) return false;
-      if (!result?.ok) { announce(result?.error || '贴纸没有放好'); return false; }
+      if (!result?.ok) { announce(stickerError(result?.error, action === 'offer' ? 'dropOnSketch' : piece ? 'saveFailed' : 'placeFailed')); return false; }
       if (action === 'place' && pieces.get(sticker.id)?.model?.version === piece?.model?.version &&
           (!piece || piece.model.version === sticker.version)) {
         const next = await api.get();
         if (run === epoch && next) render(next);
       }
       return true;
-    }).catch(() => { announce('暂时无法移动贴纸'); return false; }).finally(() => {
+    }).catch(() => { announce(stickerWord(action === 'offer' ? 'moveFailed' : piece ? 'saveFailed' : 'placeFailed')); return false; }).finally(() => {
       if (piece) piece.busy = false;
     });
     stageImages('sticker', () => request);
@@ -407,7 +471,7 @@ const townStickers = (() => {
     el.type = 'button';
     el.className = 'board-sticker';
     el.dataset.stickerId = model.id;
-    el.setAttribute('aria-label', '更换贴纸');
+    el.setAttribute('aria-label', stickerWord('changeTitle'));
     const piece = { model, el };
     el.addEventListener('pointerdown', e => start(e, el, piece, null, e.target.matches('.sticker-size')));
     el.addEventListener('click', e => { if (!e.detail && editable()) openBoard(piece); });
@@ -469,5 +533,5 @@ const townStickers = (() => {
     btn.addEventListener('pointerdown', e => start(e, btn, null, editor));
     btn.addEventListener('click', e => { if (!e.detail && editable()) editor.addSticker(random()); });
   }
-  return { open, close, sync, draw, ghost, bind, choosingFile: () => choosingFile };
+  return { open, close, sync, draw, ghost, bind, stickerError, choosingFile: () => choosingFile };
 })();

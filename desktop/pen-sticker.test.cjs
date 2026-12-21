@@ -49,13 +49,135 @@ function desk() {
 }
 
 test('贴纸清单和小镇面板逐项一致，图案和八个方向都沿用原生贴纸', async () => {
+  const vm = require('node:vm');
+  const { create } = require('../assets/looseleaf/language.js');
   const { call, page } = desk();
   const { library } = await call('list');
-  const source = readFileSync(path.join(__dirname, 'town-stickers.js'), 'utf8');
-  const panel = [...source.slice(0, source.indexOf('function arrowUrl')).matchAll(/\['([\w-]+)',\s*\[?'([^']+)'/g)]
-    .map(([, art, name]) => ({ art, name }));
-  assert.equal(panel.filter(row => row.art.startsWith('arrow-')).length, 8);
-  assert.deepEqual(library, [...panel, ...page.stickerLibrary]);
+
+  // 用真实 language.js + doodle-words.js + town-stickers.js 渲染面板按钮并提取实际显示清单
+  function fakeEl(tag = 'div') {
+    const children = [];
+    const attrs = {};
+    const dataset = {};
+    const el = {
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      disabled: false,
+      title: '',
+      alt: '',
+      textContent: '',
+      style: { setProperty() {}, backgroundColor: '' },
+      className: '',
+      dataset,
+      children,
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      setAttribute(k, v) {
+        attrs[k] = String(v);
+        if (k === 'title') el.title = String(v);
+        if (k.startsWith('data-')) dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v);
+      },
+      getAttribute: k => (Object.hasOwn(attrs, k) ? attrs[k] : null),
+      append(...els) { for (const c of els) if (c && typeof c === 'object') { c.parentNode = el; children.push(c); } },
+      replaceChildren(...els) { children.length = 0; el.append(...els); },
+      addEventListener() {},
+      remove() {},
+      set innerHTML(html) {
+        children.length = 0;
+        const pageBtns = [...String(html).matchAll(/data-page="(\w+)"/g)].map(([, p]) => {
+          const b = fakeEl('button'); b.dataset.page = p; return b;
+        });
+        const gridEls = [...String(html).matchAll(/data-grid="(\w+)"/g)].map(([, g]) => {
+          const d = fakeEl('div'); d.dataset.grid = g; return d;
+        });
+        const weightBtns = [...String(html).matchAll(/data-weight="(\d+)"/g)].map(([, w]) => {
+          const b = fakeEl('button'); b.dataset.weight = w; return b;
+        });
+        el._refs = {
+          '[data-page]': pageBtns,
+          '[data-grid]': gridEls,
+          '[data-grid=builtin]': gridEls.find(d => d.dataset.grid === 'builtin'),
+          '[data-grid=arrows]': gridEls.find(d => d.dataset.grid === 'arrows'),
+          '[data-grid=mine]': gridEls.find(d => d.dataset.grid === 'mine'),
+          '.sticker-close': fakeEl('button'),
+          '.sticker-add': fakeEl('button'),
+          '.sticker-outline-label': fakeEl('span'),
+          '[data-weight]': weightBtns,
+          '.sticker-colors': fakeEl('div'),
+          '.sticker-colors-label': fakeEl('span'),
+          '.sticker-tear': fakeEl('button'),
+          'input': fakeEl('input'),
+        };
+      },
+      querySelector(sel) { return el._refs?.[sel] || null; },
+      querySelectorAll(sel) {
+        if (el._refs?.[sel] && Array.isArray(el._refs[sel])) return el._refs[sel];
+        if (sel === '[data-grid=builtin] [data-art], [data-grid=arrows] [data-art]') {
+          return [...el._refs['[data-grid=builtin]'].children, ...el._refs['[data-grid=arrows]'].children];
+        }
+        if (sel === '[data-rim]') return el._refs['.sticker-colors'].children;
+        return [];
+      },
+      getBoundingClientRect: () => ({ left: 0, right: 40, top: 0, bottom: 40 }),
+    };
+    return el;
+  }
+  const ui = create('zh-CN');
+  const ctx = {
+    NotePair: ui,
+    document: {
+      body: fakeEl('body'),
+      createElement: t => fakeEl(t),
+      createElementNS: (_ns, t) => fakeEl(t),
+      getElementById: id => (id === 'kitSticker' ? fakeEl('button') : null),
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    window: { addEventListener() {} },
+    addEventListener() {},
+    Image: class { constructor() { return fakeEl('img'); } },
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    HTMLImageElement: class {},
+    api: { sticker: async () => ({ ok: false }), onSketchSticker() {} },
+    viewport: fakeEl('div'),
+    board: fakeEl('div'),
+    state: { editable: true, accountName: '甲', viewDate: date, stickerLibrary: page.stickerLibrary },
+    sketchEditors: new Map(),
+    floatId: null,
+    isHistory: () => false,
+    select() {},
+    announce() {},
+    stageImages: (_k, fn) => fn(),
+    readFileBase64: async () => '',
+    boardWidth: () => 800,
+    innerWidth: 1280, innerHeight: 800,
+    crypto: globalThis.crypto,
+    Uint8Array, Blob, URL, atob,
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(readFileSync(path.join(__dirname, 'doodle-words.js'), 'utf8'), ctx);
+  const stickers = vm.runInNewContext(readFileSync(path.join(__dirname, 'town-stickers.js'), 'utf8') + '\ntownStickers', ctx);
+  stickers.open(fakeEl('button'), () => ({ art, weight: 3, rim: '#ffffff' }), () => assert.fail('翻译不得修改贴纸'));
+  const refs = ctx.document.body.children.at(-1)._refs;
+  const panelZh = [...refs['[data-grid=builtin]'].children, ...refs['[data-grid=arrows]'].children]
+    .map(btn => ({ art: btn.dataset.art, name: btn.getAttribute('aria-label') }));
+  const mine = () => refs['[data-grid=mine]'].children.map(btn => ({ art: btn.dataset.art, name: btn.title }));
+  assert.equal(refs['[data-grid=builtin]'].children.length, 10);
+  assert.equal(panelZh.filter(row => row.art.startsWith('arrow-')).length, 8);
+  assert.deepEqual(mine(), page.stickerLibrary);
+  assert.deepEqual(library, [...panelZh, ...mine()]);
+
+  // 英文界面：顺序和编号不变，英文名非空，用户图库原名保留
+  ui.set('en');
+  const panelEn = [...refs['[data-grid=builtin]'].children, ...refs['[data-grid=arrows]'].children]
+    .map(btn => ({ art: btn.dataset.art, name: btn.getAttribute('aria-label') }));
+  assert.deepEqual(panelEn.map(r => r.art), panelZh.map(r => r.art));
+  assert.ok(panelEn.every(r => r.name && !/[\u4e00-\u9fff]/.test(r.name)));
+  assert.deepEqual(panelEn.slice(-8).map(row => row.name), [
+    'Left arrow', 'Up arrow', 'Right arrow', 'Down arrow', 'Up-left arrow', 'Up-right arrow', 'Down-left arrow', 'Down-right arrow',
+  ]);
+  assert.deepEqual(mine(), [{ art, name: '花' }]);
+
   for (const row of library) {
     const { sticker } = await call('add', { art: row.art });
     assert.equal(sticker.art, row.art);
