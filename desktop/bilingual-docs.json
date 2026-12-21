@@ -1,0 +1,48 @@
+{
+  "guide": [
+    ["诺陪白皮书 · 和 AI 对话，本身就应该是一种记录方式","NotePair white paper · A conversation with AI can be a journal entry","352c8109fec9b88a","5af4ce3e5ff34109"],
+    ["让自己的 AI 整理桌面","Organize the desktop with your own AI","6ff90d1bbf31b4f7","c71350c1d642d08a"],
+    ["随手记","Quick entries","b9859ecf61f503b1","4093ff3a58b38b10"],
+    ["图片和贴纸","Pictures and stickers","cf16088e3305dfc6","43f8e308c1c853b2"],
+    ["一张贴怎么写才好看","Make a sticky note easy to read","4a0711ae20a0e086","7d51fc5ebe412390"],
+    ["哪一句值得画重点","What to highlight","0ee1baf833f38b3a","4e991d9294bfe335"],
+    ["图表怎么选","Choose a diagram or table","7f67ad89bc180c17","f02f079f4a4c4c15"],
+    ["流程图怎么写、怎么摆","Write and lay out a flowchart","19ca1a246a197362","49322297292bfccd"],
+    ["涂鸦板怎么画才好看（排版美化约束与范式）","Sketchboard layout and design","7a90fcaff6385e1a","a9278fa484853d5e"],
+    ["小熊模板册","Bear’s templates","77a35a695818f825","aee39bd021a00a35"],
+    ["框里的两栏和纸上的对齐","Two columns and alignment","44bfc6ab57608af5","9b6980f0f0ebcf32"],
+    ["自由排版的美化约束","Freeform layout guidelines","bb2e4c8d273137be","380e9a6814d9451d"],
+    ["四套自由排版范式（可直接照抄改字）","Four freeform patterns to adapt","a6fad4504576b830","e346a611053c0251"],
+    ["格式速查","Formatting at a glance","5a3b229d77b7c6d9","bc97efabb5beff01"],
+    ["一篇日记的写法","A diary entry","016cfd2b10c84cad","5ee410278a70fc96"]
+  ],
+  "reference": [
+    ["诺陪 CLI 用法","NotePair CLI command reference","d6de0a939d7fe153","ea3616b5949d54d9"],
+    ["桌面收纳盒","Desktop boxes","35aa5641251731a6","58360c20ec976f70"],
+    ["手账示例","Journal examples","fcf8dc552e0ab81a","b4025c48f8e32bc6"],
+    ["记饮品","Log drinks","a0358557364883bf","39478ba7b61ad589"],
+    ["写一张","Write a note","dcbbaa4b2ca22b9f","8fa3171e0496ed34"],
+    ["接着写，或贴一张图","Append text or add a photo","7c6dfabe5dd44c6a","d7de9e0404311661"],
+    ["图片与贴纸的操作范围","What you can do with pictures and stickers","d253a8e333b5061c","1915d8f1b7c195b3"],
+    ["相纸和照片墙","Photo cards and Photo Wall","ff23298b0d181b78","cf9a12d6c5ff932a"],
+    ["原生贴纸和箭头","Native stickers and arrows","02df2a7b9e878625","b4b91667eee4c37c"],
+    ["逐项待办与桌面贴","Individual tasks and desktop notes","480c5e9cfd286194","36e68c97d1098e80"],
+    ["多张纸一起排版","Arrange several sheets","a04cd4600afd0bb9","34e6cf8e11577640"],
+    ["涂鸦板","Sketchboards","498ae008e050f592","83d1f8ca505783fa"],
+    ["小熊模板册","Bear’s templates","895bbdc108737ab3","372f0a4d3e7e2cf5"],
+    ["自由排版与通用命令","Freeform layout and general commands","1a82a554b5d0b663","e854c431d275b93f"],
+    ["局部对齐和等距分布","Align and distribute selected items","9c53afad14cdd85c","24c1b8b9a078ab54"],
+    ["分栏、外形和高亮","Columns, shapes and highlights","7bd6e413a9ba2a49","d37440dea855f4db"],
+    ["涂鸦板色板","Sketchboard palette","9e155c6aa74fdfdc","279d89da76485033"],
+    ["画板胶带、天气心情图章与修改相纸","Board tape, weather and mood stamps, and photo edits","6db4d80515e76dfe","7fcb753903f549ad"],
+    ["整张便利贴加星、扣星","Star or unstar a whole note","e6f54d5f7dd90bd1","d2e07fb675590a33"],
+    ["涂鸦板加星与出处","Sketchboard stars and sources","e3fe6d0a71936bb0","935ad7c2840b294a"],
+    ["自动带到明天 / 不加入整理","Carry forward or skip the daily digest","9ef55e8627f3b90f","260921788ae5d8ba"],
+    ["按需查阅","Look things up as needed","fd9f40b9bf210068","96abc3eb3feeffd6"]
+  ],
+  "example": [
+    ["小熊的雨衣，先留一只口袋","A raincoat for Bear with room for one pocket","c51cd6066396c676","e140487dfd0231d4"],
+    ["这段先留着","A detail to keep","ab2216293155a4bd","b31c66787339cf9c"],
+    ["下一版的尺寸草稿","Measurements for the next draft","026532c45c195368","dd415f8d4d5ae818"]
+  ]
+}

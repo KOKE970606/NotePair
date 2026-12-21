@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
-const { send, sendToRunning } = require('./transport.cjs');
 
 function profile(options) {
   const { APPDATA, LOCALAPPDATA, DOUBEAR_CHECK_HOME } = process.env;
@@ -39,6 +38,7 @@ async function main(args) {
     allowPositionals: true, tokens: true,
     options: {
       ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])),
+      lang: { type: 'string' },
       'auto-carry': { type: 'boolean' },
       'no-auto-carry': { type: 'boolean' },
       'skip-review': { type: 'boolean' },
@@ -52,10 +52,23 @@ async function main(args) {
   const jot = positionals[0] === 'jot';
   const drink = positionals[0] === 'drink';
   const command = jot ? 'note create' : drink ? 'drink' : positionals.join(' ');
-  if (!command || values.help || command === 'guide' || command === 'reference') {
-    process.stdout.write(fs.readFileSync(path.join(__dirname, command === 'reference' ? 'reference.md' : 'guide.md'), 'utf8'));
+  const document = command === 'guide' || command === 'reference';
+  // 语言选项只选择随包文档。先校验，再处理帮助、文件输入和业务会话。
+  if (values.lang !== undefined) {
+    if (!document) throw Error('--lang 仅用于 guide 或 reference');
+    if (tokens.filter(t => t.kind === 'option' && t.name === 'lang').length !== 1)
+      throw Error('--lang 只能指定一次');
+    if (!['en', 'zh-CN'].includes(values.lang)) throw Error('--lang 仅支持 en 或 zh-CN');
+  }
+  if (!command || values.help || document) {
+    const english = values.lang === 'en';
+    const fileName = command === 'reference'
+      ? (english ? 'reference.en.md' : 'reference.md')
+      : (english ? 'guide.en.md' : 'guide.md');
+    process.stdout.write(fs.readFileSync(path.join(__dirname, fileName), 'utf8'));
     return;
   }
+  const { send, sendToRunning } = require('./transport.cjs');
   if (tokens.filter(t => t.kind === 'option' && ['profile', 'target', 'check'].includes(t.name)).length > 1)
     throw Error('只能选一个目标，请运行 guide');
   const {
