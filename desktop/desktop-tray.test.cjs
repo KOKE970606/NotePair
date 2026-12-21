@@ -133,6 +133,7 @@ function harness(preset, extra) {
     assetsDir: path.join(__dirname, '..', 'assets', 'art', 'desktop-tray'),
     workArea: () => WORK,
     watchDesktop: [],
+    rescueDesktopIcons: async () => { calls.push('rescue'); return true; },
     ...(extra || {}),
   });
   return { dir, store, calls, helper, ipc, windows, town, tray, ids: made, items };
@@ -143,7 +144,8 @@ function dragItem(key, name) {
 }
 
 function loadStage(ctx) {
-  for (const name of ['tray-stage-fx.js', 'tray-stage-panel.js', 'tray-stage.js']) {
+  ctx.NotePair = require('../assets/looseleaf/language.js').create('zh-CN');
+  for (const name of ['tray-words.js', 'tray-stage-fx.js', 'tray-stage-panel.js', 'tray-stage.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, name), 'utf8'), ctx);
   }
 }
@@ -811,6 +813,83 @@ test('只认小镇窗口与舞台主框架；多屏和高 DPI 坐标正确换算
   assert.deepEqual(menuCalls, [{ parsePath: 'C:\\a.lnk', x: 300, y: 150 }]);
 });
 
+test('新建按本机语言取名，十二个预览跨语言松手仍与落地相同，旧名不改写', async t => {
+  let locale = 'en', preview;
+  const h = harness(['办公盒子', '收纳盒', 'Box'].map(title => ({ box: { title } })), {
+    interfaceLanguage: () => locale,
+    fxLayer: {
+      trayPullStart(data) { preview = data; },
+      trayPullEnd: () => ({ popped: true, screenX: 480, screenY: 350 }),
+      burst() {},
+    },
+  });
+  t.after(() => h.tray.stop());
+  await h.tray.start();
+  assert.equal(h.windows.created[0].options.title, 'NotePair · Desktop boxes');
+  assert.equal((await h.tray.spawnAtDefault()).box.title, 'Work Box');
+  const pull = h.ipc.handleMap.get('town:drawer-pull');
+  const { groups } = require('./tray-words.js');
+  for (const language of ['en', 'zh-CN']) {
+    locale = language;
+    const seen = new Set();
+    for (let i = 0; i < physics.THEME_ICONS.length; i++) {
+      await pull(ev(h.town), { phase: 'start', kind: 'tray-box', anchor: { x: 50, y: 50 } });
+      locale = language === 'en' ? 'zh-CN' : 'en';
+      const { box } = await pull(ev(h.town), { phase: 'end', kind: 'tray-box' });
+      seen.add(box.icon);
+      const icon = physics.THEME_ICONS.find(item => item.id === box.icon);
+      assert.equal(preview.label, language === 'en' ? groups.trayDefault[icon.id][1] : icon.name + '盒子');
+      assert.equal(box.title, preview.label);
+      assert.equal(h.store.getBox(box.id).title, preview.label);
+      locale = language;
+    }
+    assert.equal(seen.size, 12);
+  }
+  assert.equal((await h.tray.spawnAtDefault()).box.title, '办公盒子');
+  locale = 'en';
+  for (const title of ['办公盒子', '收纳盒', 'Box']) {
+    const created = await h.tray.spawnBox({ title, icon: 'game', screenX: 250, screenY: 260 });
+    assert.equal(created.box.title, title);
+  }
+  assert.deepEqual(h.ids.map(id => h.store.getBox(id).title), ['办公盒子', '收纳盒', 'Box']);
+  assert.equal(h.windows.created.length, 1);
+});
+
+test('舞台通知按回执时语言区分写盘、已删未保存、已建快捷方式与恢复图标未完成', async t => {
+  const desk = tempDir();
+  let locale = 'zh-CN';
+  const item = { key: 'k1', name: '办公盒子', parsePath: path.join(desk, '办公盒子.lnk') };
+  const h = harness([{ items: [item] }], { watchDesktop: [desk], interfaceLanguage: () => locale });
+  t.after(async () => {
+    await h.tray.stop();
+    fs.rmSync(desk, { recursive: true, force: true });
+  });
+  h.helper.listDesktopItems = async () => [item];
+  await h.tray.start();
+  const win = h.windows.created[0];
+  assert.equal(win.options.title, '诺陪 · 桌面收纳盒');
+  const last = () => win.sent.at(-1).payload.notice;
+  const invoke = (name, payload) => h.ipc.handleMap.get('tray:' + name)(ev(win), payload);
+  const id = h.ids[0];
+  h.store.updateBox = h.store.removeItem = h.store.putItems = () => ({ ok: false, reason: 'storage' });
+  await invoke('update-box', { id, patch: { title: '新标题' } });
+  assert.match(last(), /没能记下/);
+  h.helper.recycleItem = async () => { locale = 'en'; return { ok: true }; };
+  const result = await invoke('delete-item', { ...item, boxId: id });
+  assert.equal(result.recycled, true);
+  assert.match(last(), /Item deleted.*wasn’t saved/);
+  await invoke('drop-external', { boxId: id, paths: ['Q:\\mock\\example.txt'] });
+  assert.match(last(), /shortcuts created.*wasn’t saved/);
+  await invoke('update-box', { id, patch: { title: 'Box' } });
+  assert.match(last(), /Couldn’t save the box change/);
+  const original = h.helper.setDesktopVisible;
+  h.helper.setDesktopVisible = async () => ({ found: false, visible: false });
+  await invoke('dissolve-box', { id });
+  assert.match(last(), /restore desktop icons.*system tray/);
+  assert.equal(win.destroyed, false);
+  h.helper.setDesktopVisible = original;
+});
+
 test('抽屉第 3 排与全桌面拉出可跨屏落地收纳盒、知识库或照片墙', async () => {
   const fxCalls = [];
   let kbAllowed = true;
@@ -1095,6 +1174,7 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
       tagName: tag.toUpperCase(),
       style: { setProperty() {} },
       dataset: {},
+      setAttribute(k, v) { this[k] = v; },
       children,
       clientWidth: 1200,
       clientHeight: 800,
@@ -1568,11 +1648,15 @@ test('动画层共用收纳盒特效，缺素材只画圈，系统减少动画�
   };
   const events = {};
   const fx = new Proxy({}, { get: (_, key) => fn => { events[key] = fn; } });
-  const ctx = vm.createContext({ document, window: { fx, setTimeout() {} }, URL, matchMedia: () => calm });
+  document.addEventListener = () => {};
+  const ctx = vm.createContext({ document, fx, setTimeout() {}, navigator: { language: 'zh-CN' }, URL, matchMedia: () => calm });
+  ctx.window = ctx;
   const html = fs.readFileSync(path.join(__dirname, 'fx.html'), 'utf8');
   const { build } = require('./package.json');
   for (const [, name] of html.matchAll(/<script src="([^"]+)"/g)) {
-    assert.ok(build.files.includes(name), name);
+    if (name === '../assets/looseleaf/language.js') {
+      assert.ok(build.extraResources.some(rule => rule.from === '../assets/looseleaf' && rule.to === 'assets/looseleaf'));
+    } else assert.ok(build.files.includes(name), name);
     vm.runInContext(fs.readFileSync(path.join(__dirname, name), 'utf8'), ctx);
   }
   const burst = (kind, artBaseUrl) => events.onBurst({ kind, x: 15, y: 28, artBaseUrl });

@@ -39,7 +39,7 @@
       inputEl.className = 'slip-input';
       inputEl.type = 'text';
       inputEl.maxLength = 10;
-      inputEl.placeholder = '给小盒起个名…';
+      host.bindWord(inputEl, 'tray.name', 'placeholder', 'aria-label');
       inputEl.value = box.title;
       nameZone.appendChild(inputEl);
 
@@ -53,7 +53,7 @@
         btn.className = `color-dot${box.color === c.id ? ' is-picked' : ''}`;
         btn.dataset.c = c.id;
         btn.style.background = c.hex;
-        btn.title = c.name;
+        host.bindWord(btn, 'trayColor.' + c.id, 'title', 'aria-label');
         btn.addEventListener('click', () => {
           if (box.color === c.id) return;
           box.color = c.id;
@@ -95,7 +95,7 @@
         btn.type = 'button';
         btn.className = `icon-pick-btn${box.icon === ic.id ? ' is-picked' : ''}`;
         btn.dataset.ic = ic.id;
-        btn.title = ic.name;
+        host.bindWord(btn, 'trayIcon.' + ic.id, 'title', 'aria-label');
         btn.innerHTML = host.bigIconImg(ic.id);
         btn.addEventListener('click', () => {
           if (box.icon === ic.id) return;
@@ -138,7 +138,7 @@
       panel.addEventListener('pointerdown', (e) => e.stopPropagation());
 
       function applyNewTitle(val) {
-        const next = (val || '').trim() || '收纳盒';
+        const next = (val || '').trim() || NotePair.t('tray.blank');
         if (next === box.title) return;
         const wrap = boxEl.querySelector('.box-title-wrap');
         const oldChars = Array.from(box.title);
@@ -175,11 +175,24 @@
       }
 
       let typeTimer = 0;
-      inputEl.addEventListener('input', () => {
+      let composing = false;
+      function scheduleTitle() {
         window.clearTimeout(typeTimer);
         typeTimer = window.setTimeout(() => applyNewTitle(inputEl.value), 360);
+      }
+      inputEl.addEventListener('compositionstart', () => {
+        composing = true;
+        window.clearTimeout(typeTimer);
+      });
+      inputEl.addEventListener('compositionend', () => {
+        composing = false;
+        scheduleTitle();
+      });
+      inputEl.addEventListener('input', (e) => {
+        if (!composing && !e.isComposing) scheduleTitle();
       });
       inputEl.addEventListener('keydown', (e) => {
+        if (composing || e.isComposing) return;
         if (e.key === 'Enter') {
           window.clearTimeout(typeTimer);
           applyNewTitle(inputEl.value);

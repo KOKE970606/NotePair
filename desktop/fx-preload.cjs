@@ -1,4 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
+contextBridge.exposeInMainWorld('notePairLocale', {
+  initial: ipcRenderer.sendSync('language:get'),
+  onChange(update) { ipcRenderer.on('language:changed', (_, locale) => update(locale)); },
+});
 const on = channel => fn => ipcRenderer.on(channel, (_event, data) => fn(data));
 contextBridge.exposeInMainWorld('fx', {
   onPullStart: on('fx:pull-start'),

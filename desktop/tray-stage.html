@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' file:; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
-  <title>手账熊 · 桌面舞台</title>
+  <title data-msg="tray.stage"></title>
   <link rel="stylesheet" href="../assets/fonts/font-face.css">
   <link rel="stylesheet" href="tray-stage-fx.css">
   <link rel="stylesheet" href="tray-stage.css">
@@ -13,6 +13,8 @@
     <div class="desk-icons-layer" id="deskIcons"></div>
     <div class="boxes-layer" id="boxesLayer"></div>
   </div>
+  <script src="../assets/looseleaf/language.js"></script>
+  <script src="tray-words.js"></script>
   <script src="tray-box-physics.cjs"></script>
   <script src="tray-stage-fx.js"></script>
   <script src="tray-stage-panel.js"></script>

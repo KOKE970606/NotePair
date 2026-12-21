@@ -191,6 +191,7 @@ html, body, .desktop-stage {
 /* 一体化上沿：72px 大 ICON + 24px 霞鹜漫黑标题 */
 .box-top-bar {
   position: relative;
+  container-type: inline-size;
   height: 40px;
   flex: none;
   display: flex;
@@ -200,7 +201,7 @@ html, body, .desktop-stage {
   z-index: 4;
 }
 .box-top-bar:active { cursor: var(--cur-pinch-closed, grabbing); }
-.box-crest { position: relative; top: -26px; display: inline-flex; align-items: center; gap: 8px; }
+.box-crest { position: relative; top: -26px; display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .box-big-ico {
   width: 72px;
   height: 72px;
@@ -257,7 +258,21 @@ html, body, .desktop-stage {
 }
 
 /* 操作按钮与缩放角（复用 town.js 手画线稿） */
-.box-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .16s ease; }
+.box-actions { margin-left: auto; flex: none; display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .16s ease; }
+/* 小盒长标题可用按钮上方的空间。保留逐字形变和右侧两个完整的点击区。 */
+@container (width < 410px) {
+  .box-title-wrap:has(:nth-child(9)) { top: -8px; }
+}
+@container (width < 330px) {
+  .box-title-wrap { flex: none; max-width: calc(100cqi - 76px); flex-wrap: wrap; }
+  .box-title-wrap:has(:nth-child(5)) { top: -8px; }
+  .title-exit-ghost { width: calc(100cqi - 76px); flex-wrap: wrap; }
+  .box-title-wrap:has(:nth-child(8)) :is(.title-char, .title-exit-char) { font-size: 17px; }
+}
+@container (width < 245px) {
+  .box-title-wrap { top: -8px; }
+  .box-title-wrap :is(.title-char, .title-exit-char) { font-size: 17px; }
+}
 .glass-box:hover .box-actions,
 .glass-box.is-editing .box-actions,
 .glass-box.is-armed-tear .box-actions { opacity: 1; }
@@ -288,6 +303,7 @@ html, body, .desktop-stage {
 }
 .storage-slip {
   pointer-events: none; right: auto; z-index: 200; color: #593f34;
+  width: max-content; max-width: calc(var(--work-width) - 32px); white-space: normal;
   transform: translateX(-50%) rotate(-1deg); animation: none;
 }
 .tear-confirm-slip:hover { background: #fff3ef; transform: rotate(-1.5deg) scale(1.04); }

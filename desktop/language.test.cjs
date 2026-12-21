@@ -27,18 +27,19 @@ test('界面按设备选择。系统语言可回退，手动选择优先，参�
 
 test('面板、登录、知识库、照片、模板译文无空项，参数相同，页面声明的编号都有译文', () => {
   const ui = create('zh-CN');
-  for (const file of ['board-words.js', 'photo-words.js', 'doodle-words.js', 'kb-words.js', '../assets/looseleaf/auth-words.js']) {
-    vm.runInNewContext(read(file), { NotePair: ui });
+  for (const file of ['board-words.js', 'photo-words.js', 'doodle-words.js', 'tray-words.js', 'kb-words.js', '../assets/looseleaf/auth-words.js']) {
+    vm.runInNewContext(read(file), { NotePair: ui, window: {} });
   }
   ui.validate();
   const pkg = JSON.parse(read('package.json'));
   assert.ok(pkg.build.files.includes('photo-words.js'), 'build.files 应包含 photo-words.js');
   assert.ok(pkg.build.files.includes('doodle-words.js'), 'build.files 应包含 doodle-words.js');
+  assert.ok(pkg.build.files.includes('tray-words.js'), 'build.files 应包含 tray-words.js');
   const words = ['move', 'carry', 'stop', 'tear', 'favorite', 'carried', 'done'];
   assert.deepEqual(words.map(key => ui.t('action.' + key)), ['从这里拖动，移出窗口可放到桌面', '自动带到明天', '不用带到明天', '撕掉', '收藏为模板', '已带去今天', '熊叼去今天啦～']);
   for (const locale of ['en', 'zh-CN']) {
     ui.set(locale);
-    for (const file of ['town.html', 'photo-wall.html', 'kb.html', 'connect.html', '../services/doubear/web/index.html']) {
+    for (const file of ['town.html', 'photo-wall.html', 'tray-stage.html', 'fx.html', 'kb.html', 'connect.html', '../services/doubear/web/index.html']) {
       const html = read(file);
       assert.doesNotMatch(html, /data-msg="[^"]+"[^>]*data-msg=/);
       for (const [, list] of html.matchAll(/data-msg="([^"]+)"/g)) {
@@ -51,7 +52,7 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
   assert.equal(ui.authError('名字或密码不对', 'loginFailed'), 'Incorrect name or password.');
   assert.equal(ui.t('review.day', { date: 'Dec 1' }), 'Daily digest · Dec 1');
   assert.equal(ui.t('doodle.title'), 'Bear’s templates');
-  for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'photo-card.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js']) {
+  for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'photo-card.js', 'tray-stage.html', 'tray-stage.js', 'tray-stage-panel.js', 'fx.html', 'fx.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js']) {
     const code = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
     assert.doesNotMatch(code, /[\u4e00-\u9fff]/, file + ' 的新增文案应放入语言包');
   }

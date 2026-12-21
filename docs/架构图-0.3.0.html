@@ -306,7 +306,7 @@ footer { color: var(--soft); font-size: 13px; }
 <!-- 4 数据 -->
 <section id="data">
   <h2>数据放在哪</h2>
-  <p class="lead">卡 12B、12C-02、12C-03 开发版 · 右键小熊或托盘图标只需选择界面语言，AI 整理随之切换。主进程通过 <code>language:get</code> 和 <code>language:changed</code> 通知面板、浮贴、知识库、照片墙及登录连接页。照片墙和面板共用照片语言包，主进程打开另存为和删除确认时读取当前语言。模板册预览、铺板和熊 CLI 共用本机双语示例，已铺的板和收藏保留原文。主进程用 <code>POST /api/notes/interface-language</code> 同步已解析的界面语言，主机按会话校验账号。主动整理另外携带 <code>interfaceLanguage</code>。切换不重写记录和历史。</p>
+  <p class="lead">卡 12B 至 12C-05 开发版 · 右键小熊或托盘图标只需选择界面语言，AI 整理随之切换。主进程通过 <code>language:get</code> 和 <code>language:changed</code> 通知面板、浮贴、知识库、照片墙、桌面舞台、动画层及登录连接页。桌面舞台和动画层通过只读 <code>notePairLocale</code> 接收语言。主进程与两页共用词典。松手时保留拉出时的盒名，切换不翻译已存标题和桌面项目名。照片墙和面板共用照片语言包，主进程打开另存为和删除确认时读取当前语言。模板册预览、铺板和熊 CLI 共用本机双语示例，已铺的板和收藏保留原文。主进程用 <code>POST /api/notes/interface-language</code> 同步已解析的界面语言，主机按会话校验账号。主动整理另外携带 <code>interfaceLanguage</code>。切换不重写记录和历史。</p>
   <p class="lead">一共三处。只有主机那一处是「真的」；电脑上的是还没交上去的稿和自己的小设置；安装目录只放跟程序走的东西。</p>
   <div class="places">
     <div class="place host">
@@ -501,7 +501,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>便利贴（v2 <code>marks.autoCarry</code> / <code>marks.skipReview</code>）与涂鸦板（v1 顶层 <code>autoCarry</code> / <code>skipReview</code>）支持「自动带到明天」与「不加入整理」，零新表新通道。<code>GET /api/notes/day</code> 打开今天时幂等执行 <code>ensureAutoCarried</code>，借 <code>note_reuses</code> 持续接力并按原位摆放（重叠下移），删除或取消即终止；手动 reuse 剥离 <code>autoCarry</code> 保留 <code>skipReview</code>。<code>note-review.ts</code> 跳过 <code>skipReview</code>（含贴内图与记忆唤起），与知识库入库互不互斥；桌面浮窗与今天可开关，未配 AI 单机版隐藏「不加入整理」，历史页只读展示贴纸；熊 CLI 支持 <code>--auto-carry</code> / <code>--no-auto-carry</code> 与 <code>--skip-review</code> / <code>--no-skip-review</code>。</li>
     <li>桌面浮窗的普通便利贴与涂鸦板支持经既有 <code>town:remove</code> 自删并关闭浮窗、移除画板占位（仍拒绝删他贴、小镇画板删已拖出贴以及浮窗删饮品一排）；6 秒纸屑撤销期间仅 <code>.tear-pile</code> 接收鼠标，其余透明区域透传桌面。</li>
   </ul>
-  <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台页面按顺序加载 <code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>、<code>tray-stage-panel.js</code>、<code>tray-stage.js</code>。动画层也加载前两个脚本，与桌面舞台共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。桌面舞台保持分层，通过 <code>tray:stage-shape</code> 将盒子和图标的位置交给 Windows。悬停不改窗口，拖动或弹出面板时临时接住空白，结束后恢复。</p>
+  <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台和动画层依次加载 <code>language.js</code>、<code>tray-words.js</code>、<code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>。舞台再加载 <code>tray-stage-panel.js</code> 和 <code>tray-stage.js</code>，动画层再加载 <code>fx.js</code>。两页共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。桌面舞台保持分层，通过 <code>tray:stage-shape</code> 将盒子和图标的位置交给 Windows。悬停不改窗口，拖动或弹出面板时临时接住空白，结束后恢复。</p>
   <div>
     <details>
       <summary>IPC 通道（窗口和主进程之间）</summary>

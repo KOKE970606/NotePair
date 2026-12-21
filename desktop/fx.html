@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob:; font-src 'self' file:; style-src 'self' 'unsafe-inline'" />
-    <title>手账熊 · 动画层</title>
+    <title data-msg="drawerPull.title"></title>
     <link rel="stylesheet" href="../assets/fonts/font-face.css" />
     <link rel="stylesheet" href="tray-stage-fx.css" />
     <link rel="stylesheet" href="fx.css" />
@@ -11,6 +11,8 @@
   <body>
     <div class="paper" id="paper" hidden><i class="paper__fold"></i></div>
     <div id="trayFxLayer"></div>
+    <script src="../assets/looseleaf/language.js"></script>
+    <script src="tray-words.js"></script>
     <script src="tray-box-physics.cjs"></script>
     <script src="tray-stage-fx.js"></script>
     <script src="fx.js"></script>

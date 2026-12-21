@@ -4,6 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const physics = require('./tray-box-physics.cjs');
+const { create } = require('../assets/looseleaf/language.js');
+const trayWords = require('./tray-words.js');
 const { readFeel } = require('./fx-layer.cjs');
 const { sweepLegacyIconCache, restoreDesktopOnce } = require('./tray-helper.cjs');
 const { pasteFiles } = require('./tray-copy.cjs');
@@ -31,6 +33,16 @@ function createDesktopTray(opts) {
   const assetsDir = opts.assetsDir || '';
   const workArea = opts.workArea;
   const desktopArea = opts.desktopArea;
+  const interfaceLanguage = opts.interfaceLanguage || (() => 'zh-CN');
+  const ui = create(interfaceLanguage());
+  trayWords.register(ui);
+  function text(id) {
+    ui.set(interfaceLanguage());
+    return ui.t(id);
+  }
+  function defaultName(icon) {
+    return text('trayDefault.' + (physics.THEME_ICONS.some(item => item.id === icon) ? icon : 'work'));
+  }
 
   const known = new Map();
   const positions = new Map();
@@ -193,8 +205,8 @@ function createDesktopTray(opts) {
 
   // 布局编辑有即时预览。没能落盘就回推上一版，避免用户看到未保存的改动。
   function rejectedChange(result) {
-    const notice = result.recycled ? '桌面项目已删除，盒子没能记下这次变化，先检查磁盘空间。'
-      : result.reason === 'storage' ? '盒子没能记下这次变化，检查磁盘空间后再试。' : undefined;
+    const notice = result.recycled ? text('trayNotice.recycled')
+      : result.reason === 'storage' ? text('trayNotice.storage') : undefined;
     sendStageState(notice);
     return result;
   }
@@ -249,7 +261,7 @@ function createDesktopTray(opts) {
       focusable: false,
       enableLargerThanScreen: true,
       show: false,
-      title: '手账熊 · 桌面收纳盒',
+      title: text('tray.window'),
       webPreferences: prefs('tray-stage-preload.cjs'),
     });
     guard(win);
@@ -369,7 +381,8 @@ function createDesktopTray(opts) {
     if (stopping) return { ok: false, reason: 'stopping' };
     const probe = boxSize({ cols: 3, rows: 2 });
     const at = placeAt(point.screenX, point.screenY, probe);
-    const created = trayStore.createBox({ x: at.x, y: at.y, icon: point.icon, color: point.color, title: point.title });
+    const title = typeof point.title === 'string' && point.title.trim() ? point.title : defaultName(point.icon);
+    const created = trayStore.createBox({ x: at.x, y: at.y, icon: point.icon, color: point.color, title });
     if (!created.ok) return rejectedChange(created);
     const hadLayer = liveSync;
     if (point.justSpawned !== false) lastSpawn = { id: created.box.id, token: ++fxToken };
@@ -408,7 +421,7 @@ function createDesktopTray(opts) {
       const restored = await restoreNativeDesktop();
       if (!restored && stageWin && !stageWin.isDestroyed()) {
         rebuildLoose();
-        sendStageState('桌面图标暂时没能恢复，可稍后在托盘再试。');
+        sendStageState(text('trayNotice.restore'));
       }
     } else {
       rebuildLoose();
@@ -731,12 +744,13 @@ function createDesktopTray(opts) {
       const warmColors = physics.COLORS.slice(0, 5);
       const pickColor = warmColors[spawnSeq % warmColors.length];
       const pickIcon = physics.THEME_ICONS[spawnSeq % physics.THEME_ICONS.length];
-      drawerPull = { kind: 'tray-box', icon: pickIcon.id, color: pickColor.id };
+      // 拖到一半切语言，松手仍按眼前的预览落名。
+      drawerPull = { kind: 'tray-box', icon: pickIcon.id, color: pickColor.id, title: defaultName(pickIcon.id) };
       fxLayer?.trayPullStart({
         kind: 'tray-box',
         anchor: payload.anchor,
         iconUrl: physics.iconHref(artBase(), pickIcon),
-        label: `${pickIcon.name}盒子`,
+        label: drawerPull.title,
         colorHex: pickColor.hex,
         colorRgb: pickColor.rgb,
         artBaseUrl: artBase(),
@@ -763,6 +777,7 @@ function createDesktopTray(opts) {
         screenY: res.screenY,
         icon: current.icon,
         color: current.color,
+        title: current.title,
         justSpawned: true,
       });
       return created.ok ? { ok: true, popped: true, box: created.box } : created;
@@ -1008,7 +1023,7 @@ function createDesktopTray(opts) {
         if (!saved.ok) {
           rebuildLoose();
           const notice = createdShortcuts.length
-            ? '快捷方式已在桌面创建，盒子关系没能记下，请检查磁盘空间。'
+            ? text('trayNotice.shortcut')
             : undefined;
           if (notice) {
             sendStageState(notice);

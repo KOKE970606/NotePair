@@ -37,6 +37,36 @@
   let lastStateSeq = 0;
   let rafId = 0;
 
+  // 动态创建时先填一次，之后由公共语言引擎原位更新。只标记固定文案，不碰输入值和项目名称。
+  function bindWord(el, id, ...attrs) {
+    const value = NotePair.t(id);
+    if (!attrs.length) el.textContent = value;
+    for (const attr of attrs) el.setAttribute(attr, value);
+    const bindings = attrs.length ? attrs.map(attr => id + ':' + attr) : [id];
+    el.dataset.msg = [el.dataset.msg, ...bindings].filter(Boolean).join(' ');
+  }
+
+  function gridSize(badge, box) {
+    badge.classList.remove('is-warn');
+    badge.textContent = NotePair.t('tray.grid', box);
+  }
+  function minSlots(badge, count) {
+    badge.dataset.minimum = String(count);
+    badge.textContent = NotePair.t(count === 1 ? 'tray.minOne' : 'tray.minMany', { count });
+    badge.classList.add('is-warn');
+  }
+  NotePair.onChange(() => {
+    for (const { badge } of boxDataMap.values()) {
+      if (badge.classList.contains('is-warn')) minSlots(badge, Number(badge.dataset.minimum));
+    }
+    const slip = stage.querySelector('.storage-slip');
+    if (slip) {
+      slip.textContent = NotePair.t(slip.dataset.notice, { count: slip.dataset.count });
+      // 纸签宽度会变，只更新穿透区域。全窗捕获时，沿用原有的收尾同步。
+      if (!activeDrag && !editingBoxId && !armedTearBoxId) syncStageShape();
+    }
+  });
+
   function art(file) {
     return artHref(artBase, file);
   }
@@ -266,6 +296,7 @@
   }
 
   const { openCustomizePanel } = window.trayStagePanel.create({
+    bindWord,
     stage,
     api,
     calmQuery,
@@ -442,23 +473,26 @@
     const topBar = document.createElement('div');
     topBar.className = 'box-top-bar';
     topBar.innerHTML = `
-      <div class="box-crest" title="双击修改名称、颜色与主题图标">
+      <div class="box-crest">
         <span class="box-big-ico">${bigIconImg(box.icon)}</span>
         <span class="box-title-wrap"></span>
       </div>
       <div class="box-actions">
-        <button type="button" class="ink-button js-edit" title="美化主题名、柔和玻璃色与主题大图标">${projIconSvg('more')}</button>
-        <button type="button" class="ink-button js-tear" title="解除盒子">${projIconSvg('tear')}</button>
+        <button type="button" class="ink-button js-edit">${projIconSvg('more')}</button>
+        <button type="button" class="ink-button js-tear">${projIconSvg('tear')}</button>
       </div>
     `;
     const area = document.createElement('div');
     area.className = 'box-physics-area';
     const badge = document.createElement('div');
     badge.className = 'grid-badge';
-    badge.textContent = `${box.cols} × ${box.rows}`;
+    gridSize(badge, box);
     const resizeHandle = document.createElement('div');
     resizeHandle.className = 'box-resize';
-    resizeHandle.title = '按图标整数格拉伸';
+    bindWord(resizeHandle, 'tray.resize', 'title', 'aria-label');
+    bindWord(topBar.querySelector('.box-crest'), 'tray.crest', 'title');
+    bindWord(topBar.querySelector('.js-edit'), 'tray.edit', 'title', 'aria-label');
+    bindWord(topBar.querySelector('.js-tear'), 'tray.tear', 'title', 'aria-label');
     resizeHandle.innerHTML = projIconSvg('resize');
 
     el.append(sweepWrap, topBar, area, badge, resizeHandle);
@@ -582,7 +616,7 @@
           const size = glassSize(box);
           rec.el.style.width = `${size.width}px`;
           rec.el.style.height = `${size.height}px`;
-          rec.badge.textContent = `${box.cols} × ${box.rows}`;
+          gridSize(rec.badge, box);
         }
         if (rec.icon !== box.icon) {
           rec.icon = box.icon;
@@ -603,7 +637,7 @@
         if (!existingTip) {
           const tip = document.createElement('div');
           tip.className = 'box-empty-tip';
-          tip.textContent = '把桌面图标拖进来';
+          bindWord(tip, 'tray.empty');
           rec.area.appendChild(tip);
         }
       } else {
@@ -869,11 +903,12 @@
               playBoxAnim(bEl, saved.expanded ? 'is-jelly-grow' : 'is-catching');
             } else {
               el.style.opacity = '';
+              if (saved?.reason !== 'storage') showNotice('tray.put');
               syncStageShape();
             }
           } catch {
             el.style.opacity = '';
-            showNotice('放进盒子时出了点问题，请再试一次。');
+            showNotice('tray.put');
             syncStageShape();
           }
         } else {
@@ -888,11 +923,12 @@
                 if (selectedKeys.has(itemKey)) setSelection(new Set([itemKey]), null, false);
               } else {
                 el.style.opacity = '';
+                if (res?.reason !== 'storage') showNotice('tray.remove');
                 syncStageShape();
               }
             } catch {
               el.style.opacity = '';
-              showNotice('移出盒子时出了点问题，请再试一次。');
+              showNotice('tray.remove');
               syncStageShape();
             }
           } else {
@@ -925,8 +961,7 @@
       const badge = boxEl.querySelector('.grid-badge');
       const itemCount = box.items.length;
       let lastBumpAt = 0;
-      badge.textContent = `${box.cols} × ${box.rows}`;
-      badge.classList.remove('is-warn');
+      gridSize(badge, box);
       boxEl.classList.add('is-resizing');
 
       const curArea = workAreaFor(box);
@@ -941,8 +976,7 @@
         const raw = { width: startSize.width + (ev.clientX - startX), height: startSize.height + (ev.clientY - startY) };
         const snapped = snapSize({ cols: box.cols, rows: box.rows }, raw, limits, itemCount);
         if (!snapped.ok) {
-          badge.textContent = `至少需 ${snapped.minSlots} 格`;
-          badge.classList.add('is-warn');
+          minSlots(badge, snapped.minSlots);
           const now = performance.now();
           if (now - lastBumpAt > 260) {
             lastBumpAt = now;
@@ -950,22 +984,21 @@
           }
           return;
         }
-        badge.classList.remove('is-warn');
+        if (badge.classList.contains('is-warn')) gridSize(badge, box);
         if (snapped.cols !== box.cols || snapped.rows !== box.rows) {
           box.cols = snapped.cols;
           box.rows = snapped.rows;
           const nextSize = glassSize(box);
           boxEl.style.width = `${nextSize.width}px`;
           boxEl.style.height = `${nextSize.height}px`;
-          badge.textContent = `${box.cols} × ${box.rows}`;
+          gridSize(badge, box);
           playBoxAnim(boxEl, snapped.grew ? 'is-jelly-grow' : 'is-jelly-shrink');
           void api.updateBox(box.id, { cols: box.cols, rows: box.rows });
         }
       };
 
       const onEnd = () => {
-        badge.classList.remove('is-warn');
-        badge.textContent = `${box.cols} × ${box.rows}`;
+        gridSize(badge, box);
         boxEl.classList.remove('is-resizing');
       };
       trackPointer(e, onMove, onEnd);
@@ -1101,9 +1134,11 @@
         if (res && res.ok && res.state) {
           applyFullState(res.state, { suppressAnim: true });
           playBoxAnim(domBoxMap.get(box.id), 'is-catching');
+        } else if (res?.reason !== 'storage' && !(res?.createdShortcuts?.length && res.added === 0)) {
+          showNotice('tray.drop');
         }
       } catch {
-        showNotice('拖入项目时出了点问题，请核对桌面后再试。');
+        showNotice('tray.drop');
       }
     });
   }
@@ -1122,7 +1157,8 @@
     const slip = document.createElement('button');
     slip.type = 'button';
     slip.className = 'tear-confirm-slip';
-    slip.textContent = '再点一下啵开 ✕';
+    bindWord(slip, 'tray.confirm');
+    bindWord(slip, 'tray.confirmLabel', 'aria-label');
     slip.addEventListener('pointerdown', (e) => e.stopPropagation());
     slip.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1181,9 +1217,10 @@
         } else if (!res?.ok) {
           boxEl.classList.remove('is-bubble-pop');
         }
+        if (!res?.ok && res?.reason !== 'storage') showNotice('tray.dissolve');
       } catch {
         boxEl.classList.remove('is-bubble-pop');
-        showNotice('解除盒子时出了点问题，请再试一次。');
+        showNotice('tray.dissolve');
       } finally {
         syncStageShape();
       }
@@ -1191,13 +1228,16 @@
   }
 
   /* ============ 统一状态同步与全屏命中管理 ============ */
-  function showNotice(message) {
+  function showNotice(id, count) {
     stage.querySelector('.storage-slip')?.remove();
     const slip = document.createElement('div');
     slip.className = 'storage-slip';
     slip.setAttribute('role', 'alert');
-    slip.textContent = message;
+    slip.dataset.notice = id;
+    if (count !== undefined) slip.dataset.count = String(count);
+    slip.textContent = NotePair.t(id, { count });
     slip.style.left = (workArea.x - origin.x + workArea.width / 2) + 'px';
+    slip.style.setProperty('--work-width', workArea.width + 'px');
     slip.style.top = (workArea.y - origin.y + 32) + 'px';
     stage.appendChild(slip);
     syncStageShape();
@@ -1223,7 +1263,7 @@
       setSelection(selectedKeys, currentBoxId, false);
       if (!currentBoxId && !selectedKeys.size && !editingBoxId) api.focusWindow(false);
     }
-    if (data.notice) showNotice(data.notice);
+    if (data.notice) showNotice(window.trayNoticeId(data.notice));
     if ((!opts || !opts.suppressAnim) && data.spawn && data.spawn.token && data.spawn.token !== lastSpawnToken) {
       lastSpawnToken = data.spawn.token;
       const boxEl = domBoxMap.get(data.spawn.id);
@@ -1252,13 +1292,14 @@
       const result = await api.pasteItems(boxId);
       if (!result?.ok) {
         const notes = {
-          empty: '请先复制文件、文件夹或快捷方式。',
-          busy: '上一次粘贴还没完成。',
-          missing: '请再点一下要粘贴的收纳盒。',
-          clipboard: '没能读到剪贴板，请再试一次。',
-          unfiled: '副本已在桌面上，没能放进盒子。',
+          empty: 'tray.pasteEmpty',
+          busy: 'tray.pasteBusy',
+          missing: 'tray.pasteMissing',
+          clipboard: 'tray.pasteClipboard',
+          unfiled: 'tray.pasteUnfiled',
+          copy: 'tray.pasteCopy',
         };
-        showNotice(notes[result?.reason] || '没有复制完成，请检查桌面和磁盘空间。');
+        showNotice(Object.hasOwn(notes, result?.reason) ? notes[result.reason] : 'tray.paste');
         return;
       }
       const keepFocus = currentBoxId === boxId && selectedKeys === atStart;
@@ -1266,9 +1307,9 @@
       if (keepFocus) setSelection(new Set(result.keys), boxId, false);
       const el = domBoxMap.get(boxId);
       if (el) playBoxAnim(el, result.expanded ? 'is-jelly-grow' : 'is-catching');
-      if (result.failed) showNotice(result.failed + ' 项未能完整收进盒子，请检查桌面。');
+      if (result.failed) showNotice(result.failed === 1 ? 'tray.pasteOne' : 'tray.pasteMany', result.failed);
     } catch {
-      showNotice('粘贴未完成，请检查桌面。');
+      showNotice('tray.paste');
     } finally {
       pasting = false;
     }
@@ -1299,9 +1340,7 @@
         e.preventDefault();
         if (e.repeat) return;
         const result = await api.copyItems([...selectedKeys]).catch(() => null);
-        if (!result?.ok) showNotice(result?.reason === 'selection'
-          ? '只可复制桌面文件、文件夹和快捷方式，请取消选择系统图标。'
-          : '复制失败，剪贴板可能仍有旧内容，请重新复制。');
+        if (!result?.ok) showNotice(result?.reason === 'selection' ? 'tray.selection' : 'tray.copy');
       } else if (key === 'v' && currentBoxId) {
         e.preventDefault();
         if (!e.repeat) await pasteInBox(currentBoxId);
@@ -1310,7 +1349,7 @@
     }
     if (e.key === 'Delete' && !e.repeat && selectedKeys.size) {
       if (selectedKeys.size > 1) {
-        showNotice('请单独选中要删除的项目。');
+        showNotice('tray.deleteOne');
         return;
       }
       const [key] = selectedKeys;
@@ -1319,7 +1358,7 @@
       const target = boxId ? findBoxItem(boxId, key) : domDeskMap.get(key)?.item;
       if (!target || target.isVirtual) return;
       const rect = targetEl ? targetEl.getBoundingClientRect() : null;
-      const res = await api.deleteItem(target.parsePath, key, boxId);
+      const res = await api.deleteItem(target.parsePath, key, boxId).catch(() => null);
       if (res && res.ok && res.state) {
         if (rect && !calmQuery.matches) {
           const cx = rect.left + rect.width / 2;
@@ -1330,6 +1369,10 @@
         if (selectedKeys.has(key)) clearSelection();
         applyFullState(res.state, { suppressAnim: true });
         if (boxId) playBoxAnim(domBoxMap.get(boxId), 'is-catching');
+      } else if (!res?.ok && !res?.recycled) {
+        // 已删除但收纳关系未保存时，主进程另发专用通知。未知结果不能断言文件还在。
+        const untouched = ['virtual', 'not-desktop', 'selection', 'unsupported', 'busy', 'recycle 0'];
+        showNotice(untouched.includes(res?.reason) ? 'tray.notDeleted' : 'tray.checkDelete');
       }
     }
   });

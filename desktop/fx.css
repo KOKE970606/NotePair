@@ -55,6 +55,7 @@ html, body {
   color: #4a3a28;
 }
 .pull-glass-ghost img, .pull-glass-ghost svg { width: 48px; height: 48px; object-fit: contain; display: block; }
+.pull-glass-ghost span { text-wrap: balance; }
 @keyframes glass-pop-in {
   0%   { transform: translate(-50%, -50%) scale(.58); opacity: .7; }
   100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }

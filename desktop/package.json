@@ -118,6 +118,7 @@
       "tray-helper/tray-helper.exe",
       "desktop-tray.cjs",
       "tray-box-physics.cjs",
+      "tray-words.js",
       "tray-stage.html",
       "tray-stage.css",
       "tray-stage.js",

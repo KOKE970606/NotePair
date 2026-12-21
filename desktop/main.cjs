@@ -768,6 +768,7 @@ app.whenReady().then(async () => {
   }
   desktopTray = createDesktopTray({
     app,
+    interfaceLanguage: () => languages.locale,
     cacheDir: path.join(app.getPath('userData'), 'desktop-tray', 'icon-cache'),
     trayStore: createTrayStore({ userDataDir: app.getPath('userData') }),
     trayHelper: createTrayHelper({

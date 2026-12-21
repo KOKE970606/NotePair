@@ -216,6 +216,17 @@ const trayFxLayer = document.getElementById('trayFxLayer');
 
 let trayPullState = null;
 
+// 拉出时已定下盒名，切换语言只更新周围的操作提示。
+function refreshPullText() {
+  if (!trayPullState) return;
+  const { phase, kind, label, txt } = trayPullState;
+  if (phase === 'tension') txt.textContent = NotePair.t('drawerPull.tension');
+  else if (kind === 'photos') txt.textContent = NotePair.t('drawerPull.photos');
+  else if (kind === 'kb') txt.textContent = NotePair.t('drawerPull.kb');
+  else txt.textContent = NotePair.t('drawerPull.box', { name: label || NotePair.t('tray.blank') });
+}
+NotePair.onChange(refreshPullText);
+
 function makePullIcon(kind, iconUrl) {
   if (kind === 'kb') iconUrl = 'kb-lens.svg';
   if (kind === 'photos') iconUrl = 'photo-camera.svg';
@@ -258,10 +269,10 @@ window.fx.onTrayPull((data) => {
     const ico = makePullIcon(data.kind, data.iconUrl);
     if (ico) el.appendChild(ico);
     const txt = document.createElement('span');
-    txt.textContent = '拉出来…';
     el.appendChild(txt);
     trayFxLayer.appendChild(el);
-    trayPullState = { ...data, el, phase: 'tension' };
+    trayPullState = { ...data, el, txt, phase: 'tension' };
+    refreshPullText();
     paintTrayPull();
     return;
   }
@@ -277,11 +288,12 @@ window.fx.onTrayPull((data) => {
     const ico = makePullIcon(trayPullState.kind, trayPullState.iconUrl);
     if (ico) el.appendChild(ico);
     const txt = document.createElement('span');
-    txt.textContent = trayPullState.kind === 'photos' ? '松手打开照片墙' : trayPullState.kind === 'kb' ? '松手打开知识库' : `松手展开「${trayPullState.label || '收纳盒'}」`;
     el.appendChild(txt);
     trayFxLayer.appendChild(el);
     trayPullState.el = el;
+    trayPullState.txt = txt;
     trayPullState.phase = 'pop';
+    refreshPullText();
     trayPullState.cursor = data.cursor || trayPullState.cursor;
     paintTrayPull();
     return;

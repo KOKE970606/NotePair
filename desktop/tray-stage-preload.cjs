@@ -1,6 +1,12 @@
 // 收纳盒和散落图标共用桌面舞台，仅向本窗提供固定通道。
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+const initial = ipcRenderer.sendSync('language:get');
+function onChange(update) {
+  ipcRenderer.on('language:changed', (_, locale) => update(locale));
+}
+contextBridge.exposeInMainWorld('notePairLocale', { initial, onChange });
+
 contextBridge.exposeInMainWorld('trayStageApi', {
   getState: () => ipcRenderer.invoke('tray:stage-state'),
   getFeel: () => ipcRenderer.invoke('tray:feel'),
