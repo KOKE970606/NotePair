@@ -38,9 +38,9 @@
     { id: 'galaxy', name: '日常', file: 'tray-galaxy.png' },
     { id: 'ai', name: '灵感', file: 'tray-ai.png' },
     { id: 'blackhole', name: '杂物', file: 'tray-blackhole.png' },
-    { id: 'finance', name: '财经', file: 'tray-topics.png', cell: 'left' },
-    { id: 'education', name: '教育', file: 'tray-topics.png', cell: 'center' },
-    { id: 'fitness', name: '运动', file: 'tray-topics.png', cell: 'right' },
+    { id: 'finance', name: '财经', file: 'tray-topics.webp', cell: 'left' },
+    { id: 'education', name: '教育', file: 'tray-topics.webp', cell: 'center' },
+    { id: 'fitness', name: '运动', file: 'tray-topics.webp', cell: 'right' },
   ];
 
   const FX = {

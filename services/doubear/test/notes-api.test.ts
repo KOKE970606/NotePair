@@ -436,6 +436,59 @@ async function sketchApi(t: TestContext) {
 const sticker = { kind: 'sticker', id: 'b', art: 'bear-pencil', x: 17.5, y: 8, w: 53, h: 41, weight: 3, rim: '#feaC39', seed: 0 };
 const stickerGif = { name: '小熊.gif', mime: 'image/gif', data: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' };
 
+test('隔离主机把加星涂鸦板寄入知识库，跳过每日整理、过滤素材与样例，条目能定位原日原板', async t => {
+  const { root, get, post, today, bob } = await sketchApi(t);
+  const requests: string[] = [];
+  const model = createHttpServer(async (req, res) => {
+    let request = '';
+    req.setEncoding('utf8');
+    for await (const chunk of req) request += chunk;
+    requests.push(request);
+    const content = JSON.stringify({ items: [{ key: 'boardabc', parts: [
+      { from: 1, to: 1, title: '骑车去公园', text: '从花店骑车到公园', tag: '出游' },
+    ] }] });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+  await new Promise<void>(r => model.listen(0, '127.0.0.1', r));
+  t.after(() => { model.close(); });
+  const { port } = model.address() as { port: number };
+  await savePersonalModel(root, { provider: 'compatible', model: 'local-test',
+    baseUrl: 'http://127.0.0.1:' + port + '/v1', apiKey: 'local-test' });
+  const id = noteId('private-kb'), assetId = 'private-photo';
+  const blank = { kind: 'sketch', v: 1, title: '出游', skipReview: true, shapes: [], edges: [], strokes: [] };
+  assert.equal((await post('create', { noteId: id, workDate: today, formatVersion: 1,
+    opId: opId('make-kb'), placement: { color: '#ffffff' }, body: JSON.stringify(blank) })).status, 200);
+  assert.equal((await post('asset/create', { ...stickerGif, noteId: id, assetId, workDate: today,
+    opId: opId('photo-kb') })).status, 200);
+  const body = JSON.stringify({ ...blank, starNote: 'boardabc', shapes: [
+    { id: 'private-a', kind: 'rect', text: '花店' }, { id: 'private-b', kind: 'text', text: '公园' },
+    { id: 'sample', kind: 'text', text: '忘掉样例', sampleText: '忘掉样例' },
+    { id: 'pic', kind: 'image', assetId, x: 7, y: 7, w: 18, h: 33 }, sticker,
+  ], edges: [
+    { fromId: 'private-a', toId: 'private-b', label: '骑车' },
+    { fromId: 'private-a', toId: 'pic', label: '图片说明' },
+    { fromId: 'private-b', toId: sticker.id, label: '贴纸说明' },
+    { fromId: 'private-a', toId: 'private-b', label: '示例关系', sampleLabel: '示例关系' },
+  ], strokes: [{ points: [[12345, 6]] }] });
+  assert.equal((await post('save', { opId: opId('save-kb'), noteId: id, baseRev: 1, body })).status, 200);
+  assert.equal((await post('review', { date: today })).data.status, 'empty');
+  assert.equal((await post('kb/run', {}, bob)).data.status, 'empty');
+  assert.equal((await get('kb/overview')).data.pending, 1);
+  assert.equal((await post('kb/run', {})).data.sent, 1);
+  assert.equal((await post('kb/run', {})).data.status, 'empty');
+  assert.equal(requests.length, 1);
+  assert.match(requests[0], /花店 → 公园（骑车）/);
+  assert.doesNotMatch(requests[0], /private|示例关系|忘掉样例|12345|bear-pencil|图片说明|贴纸说明|小熊\.gif|R0lGODlh|strokes|assetId/);
+  const overview = (await get('kb/overview')).data;
+  assert.equal(overview.pending, 0);
+  const [source] = (await get('kb/tag?id=' + overview.tags[0].id)).data.items;
+  assert.deepEqual([source.kind, source.date, source.noteId], ['sketch', today, id]);
+  const day = (await get('day?date=' + source.date)).data;
+  assert.deepEqual(day.kbSent, ['boardabc']);
+  assert.equal(day.notes.find((n: any) => n.noteId === source.noteId).body, body);
+});
+
 test('隔离主机的整理卡返回当次涂鸦板来源，模拟接口只收到文字和关系，旧预览不混入新板', async t => {
   const { root, get, post, today, bob } = await sketchApi(t);
   const requests: string[] = [];
@@ -868,10 +921,28 @@ test('照片墙 HTTP：历史、标签筛选、权限、永久删除及旧客户
     assert.deepEqual(filtered.tags, [{ name: '构图', count: 2 }, { name: '配色', count: 1 }]);
     assert.deepEqual(filtered.items[0].tags, ['构图', '配色']);
     assert.equal(filtered.items[0].rowVersion, 1);
+    // CLI 预览只返回指定相纸。单独改标签不推进行版，过期预览仍须拒绝。
+    const inspect = () => get('photos?metadata=1&date=' + workDate + '&assetId=' + assetId);
+    const before = (await inspect()).data;
+    assert.match(before.inspection, /^[a-f0-9]{64}$/);
+    assert.equal(before.date, workDate);
+    assert.deepEqual(before.items.map((item: any) => item.assetId), [assetId]);
+    assert.equal((await get('photos?date=' + today + '&assetId=' + assetId)).status, 404);
+    assert.equal((await get('photos?date=2006-02-31')).status, 400);
+    const byDate = (await get('photos?date=' + workDate + '&tag=配色')).data;
+    assert.deepEqual(byDate.items, before.items);
+    assert.equal(byDate.inspection, undefined);
+    const confirm = { ...purge, workDate, inspection: before.inspection };
+    assert.equal((await post('photos/purge-confirmed', purge)).status, 400);
+    assert.equal((await post('photos/purge-confirmed', { ...confirm, expectedOwnerId: undefined })).status, 400);
+    assert.equal((await post('photos/purge-confirmed', { ...confirm, workDate: today })).status, 400);
+    assert.equal((await post('photos/purge-confirmed', { ...confirm, expectedOwnerId: 'other' })).status, 401);
     assert.equal((await get('photos?tag=未知')).data.total, 0);
     for (let i = 0; i < 2; i++) {
       assert.deepEqual((await post('photos/tag', { ...tag, action: 'remove' })).data.tags, ['配色']);
     }
+    assert.equal((await post('photos/purge-confirmed', confirm)).status, 409);
+    assert.deepEqual(await readFile(path), bytes);
 
     const hide = { assetId, opId: opId('hide') };
     const restore = { assetId, opId: opId('restore') };
@@ -882,7 +953,9 @@ test('照片墙 HTTP：历史、标签筛选、权限、永久删除及旧客户
     assert.equal((await get('photos?tag=配色')).data.total, 1);
     assert.equal((await post('photos/purge', purge)).status, 409);
     const marker = { assetId, workDate, rowVersion: 4, purged: true };
-    assert.deepEqual((await post('photos/purge', { ...purge, baseRow: 3 })).data, { ok: true, ...marker });
+    const inspection = (await inspect()).data.inspection;
+    assert.equal((await post('photos/purge-confirmed', { ...confirm, inspection })).status, 409);
+    assert.deepEqual((await post('photos/purge-confirmed', { ...confirm, inspection, baseRow: 3 })).data, { ok: true, ...marker });
     await assert.rejects(readFile(path), { code: 'ENOENT' });
     assert.equal((await get('asset?id=' + assetId)).status, 404);
     const history = (await get('day?date=' + workDate)).data;

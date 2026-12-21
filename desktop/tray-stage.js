@@ -34,6 +34,7 @@
   let dissolvingIds = new Set();
   let cancelPointer = null;
   let lastSpawnToken = 0;
+  let lastStateSeq = 0;
   let rafId = 0;
 
   function art(file) {
@@ -56,9 +57,13 @@
   });
   const { GLASS_ANIMS, playBoxAnim, spawnPopRing, spawnDropSparks, spawnBonk } = stageFx;
 
-  // 用布局坐标划定原生窗口区域。悬停、碰撞、图标摇晃都不重设窗口。
-  function syncStageShape() {
-    if (activeDrag || editingBoxId || armedTearBoxId) {
+  // 用布局坐标划定原生窗口区域。悬停、碰撞、图标摇晃都不重设窗口；频繁变动合并到同一帧读取布局。
+  let shapeRaf = 0;
+  let shapeWasFull = false;
+  function syncStageShapeNow() {
+    const full = !!(activeDrag || editingBoxId || armedTearBoxId);
+    shapeWasFull = full;
+    if (full) {
       api.setStageShape(null);
       return;
     }
@@ -84,6 +89,21 @@
       if (width && height) rects.push({ x: left, y: top, width, height });
     }
     api.setStageShape(rects);
+  }
+  function syncStageShape(immediate = false) {
+    if (immediate || activeDrag || editingBoxId || armedTearBoxId || shapeWasFull || typeof window.requestAnimationFrame !== 'function') {
+      if (shapeRaf && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(shapeRaf);
+        shapeRaf = 0;
+      }
+      syncStageShapeNow();
+      return;
+    }
+    if (shapeRaf) return;
+    shapeRaf = window.requestAnimationFrame(() => {
+      shapeRaf = 0;
+      syncStageShapeNow();
+    });
   }
 
   // 按下就捕获指针，快速划出原区域也能收到移动和松手。失焦或系统取消时共用收尾。
@@ -840,26 +860,41 @@
             vx: 0, vy: 0, rot: -10, vrot: 0, sx: 1.24, sy: 0.8,
           });
           spawnDropSparks(ev.clientX, ev.clientY);
-          const saved = await api.putItem(targetBox.id, item, hit.slotIdx);
-          if (saved && saved.ok && saved.state) {
-            applyFullState(saved.state, { suppressAnim: true });
-            if (selectedKeys.has(itemKey)) setSelection(new Set([itemKey]), targetBox.id, false);
-            const bEl = domBoxMap.get(targetBox.id);
-            playBoxAnim(bEl, saved.expanded ? 'is-jelly-grow' : 'is-catching');
-          } else {
+          try {
+            const saved = await api.putItem(targetBox.id, item, hit.slotIdx);
+            if (saved && saved.ok && saved.state) {
+              applyFullState(saved.state, { suppressAnim: true });
+              if (selectedKeys.has(itemKey)) setSelection(new Set([itemKey]), targetBox.id, false);
+              const bEl = domBoxMap.get(targetBox.id);
+              playBoxAnim(bEl, saved.expanded ? 'is-jelly-grow' : 'is-catching');
+            } else {
+              el.style.opacity = '';
+              syncStageShape();
+            }
+          } catch {
             el.style.opacity = '';
+            showNotice('放进盒子时出了点问题，请再试一次。');
+            syncStageShape();
           }
         } else {
           const pos = { x: Math.round(origin.x + ev.clientX - 39), y: Math.round(origin.y + ev.clientY - 38) };
           if (sourceBoxId) {
             spawnPopRing(origRect.left + origRect.width / 2, origRect.top + origRect.height / 2);
             spawnDropSparks(origRect.left + origRect.width / 2, origRect.top + origRect.height / 2);
-            const res = await api.removeItem(sourceBoxId, item.key, pos);
-            if (res && res.ok && res.state) {
-              applyFullState(res.state, { suppressAnim: true });
-              if (selectedKeys.has(itemKey)) setSelection(new Set([itemKey]), null, false);
+            try {
+              const res = await api.removeItem(sourceBoxId, item.key, pos);
+              if (res && res.ok && res.state) {
+                applyFullState(res.state, { suppressAnim: true });
+                if (selectedKeys.has(itemKey)) setSelection(new Set([itemKey]), null, false);
+              } else {
+                el.style.opacity = '';
+                syncStageShape();
+              }
+            } catch {
+              el.style.opacity = '';
+              showNotice('移出盒子时出了点问题，请再试一次。');
+              syncStageShape();
             }
-            else el.style.opacity = '';
           } else {
             el.style.opacity = '';
             item.x = pos.x;
@@ -1061,10 +1096,14 @@
       const { paths, urls } = extractDroppedTargets(e.dataTransfer);
       if (!paths.length && !urls.length) return;
       spawnDropSparks(e.clientX, e.clientY);
-      const res = await api.dropExternal(box.id, { paths, urls });
-      if (res && res.ok && res.state) {
-        applyFullState(res.state, { suppressAnim: true });
-        playBoxAnim(domBoxMap.get(box.id), 'is-catching');
+      try {
+        const res = await api.dropExternal(box.id, { paths, urls });
+        if (res && res.ok && res.state) {
+          applyFullState(res.state, { suppressAnim: true });
+          playBoxAnim(domBoxMap.get(box.id), 'is-catching');
+        }
+      } catch {
+        showNotice('拖入项目时出了点问题，请核对桌面后再试。');
       }
     });
   }
@@ -1134,12 +1173,20 @@
       dissolvingIds.delete(box.id);
       boxPhysMap.delete(box.id);
       crestPhysMap.delete(box.id);
-      const res = await api.dissolveBox(box.id);
-      if (res?.state) {
-        if (!res.ok) boxEl.classList.remove('is-bubble-pop');
-        applyFullState(res.state);
+      try {
+        const res = await api.dissolveBox(box.id);
+        if (res?.state) {
+          if (!res.ok) boxEl.classList.remove('is-bubble-pop');
+          applyFullState(res.state);
+        } else if (!res?.ok) {
+          boxEl.classList.remove('is-bubble-pop');
+        }
+      } catch {
+        boxEl.classList.remove('is-bubble-pop');
+        showNotice('解除盒子时出了点问题，请再试一次。');
+      } finally {
+        syncStageShape();
       }
-      syncStageShape();
     }, calmQuery.matches ? 40 : 540);
   }
 
@@ -1159,6 +1206,10 @@
 
   function applyFullState(data, opts) {
     if (!data) return;
+    if (Number.isFinite(data.stateSeq)) {
+      if (data.stateSeq < lastStateSeq) return;
+      lastStateSeq = data.stateSeq;
+    }
     if (data.origin) origin = data.origin;
     if (data.workArea) workArea = data.workArea;
     if (Array.isArray(data.workAreas) && data.workAreas.length) workAreas = data.workAreas;
@@ -1189,7 +1240,7 @@
         spawnDropSparks(r.left + 48, r.top + 10);
       }
     }
-    syncStageShape();
+    syncStageShape(true);
     wakePhysics();
   }
 

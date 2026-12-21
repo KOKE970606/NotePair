@@ -472,6 +472,20 @@ test('doubear.cjs CLI 透传 sketch/tape/day/photo 参数', async t => {
   await cli('--check', 'sketch', 'create', '--template', 'week', '--sections', '3', '--json', data, '--auto-carry');
   assert.deepEqual(calls.at(-1), { command: 'sketch create', template: 'week', sections: 3, data, autoCarry: true });
   await assert.rejects(cli('--check', 'sketch', 'create', '--template', 'week', '--sections', '2.5'), /sections/);
+  await cli('--check', 'note', 'task', '--id', 'n', '--version', 'v1', '--line', '3', '--state', 'doing', '--no-urgent');
+  await cli('--check', 'sticker', 'add', '--art', 'arrow-right', '--size', '64', '--key', 'a-b');
+  await cli('--check', 'board', 'arrange', '--json', '{"items":[]}');
+  await cli('--check', 'photo', 'plan', '--id', 'p', '--date', '2026-12-21', '--version', '2');
+  await cli('--check', 'note', 'float', '--id', 'n', '--version', 'v1', '--side', 'left');
+  assert.deepEqual(calls.slice(-5), [
+    { command: 'note task', id: 'n', version: 'v1', line: 3, state: 'doing', urgent: false },
+    { command: 'sticker add', art: 'arrow-right', size: 64, key: 'a-b' },
+    { command: 'board arrange', data: '{"items":[]}' },
+    { command: 'photo plan', id: 'p', date: '2026-12-21', version: '2' },
+    { command: 'note float', id: 'n', version: 'v1', side: 'left' },
+  ]);
+  await assert.rejects(cli('--check', 'note', 'task', '--line', '0'), /行号/);
+  await assert.rejects(cli('--check', 'note', 'task', '--urgent', '--no-urgent'), /不能同时/);
 });
 
 function memoryPen(width = 1080, today = '2026-12-19') {
@@ -504,6 +518,61 @@ function memoryPen(width = 1080, today = '2026-12-19') {
   });
   return { pen, store };
 }
+
+test('逐项待办按原文行号和版本修改，完成清本行加急，重复文字、其他标记与图片保留', async () => {
+  const { pen, store } = memoryPen();
+  const { id } = await pen({ command: 'note create', text: '# 出门\n- [ ] 带伞\n- [ ] 带伞' });
+  const paper = JSON.parse(store[0].body);
+  paper.text = '❖出门\n☐ 带伞\n　　☐ 带伞';
+  Object.assign(paper.marks, { fold: [2], pri: [1], hl: { 2: [[0, 2]] }, star: { 2: 'abc123' },
+    starNote: 'abc456', autoCarry: true, skipReview: true });
+  paper.images = [{ assetId: 'photo_001' }];
+  store[0].body = JSON.stringify(paper);
+  const read = async () => (await pen({ command: 'note read', id })).note;
+  const before = await read();
+  assert.deepEqual(before.tasks.map(t => t.line), [2, 3]);
+  const edit = (version, args) => pen({ command: 'note task', id, version, line: 3, ...args });
+  await assert.rejects(edit(before.version, { line: 1, urgent: true }), /行号/);
+  await assert.rejects(edit(before.version, { state: 'unknown' }), /状态/);
+  const doing = await edit(before.version, { state: 'doing', urgent: true });
+  assert.equal(doing.task.urgent, true);
+  assert.deepEqual((await read()).marks.pri, [1, 2]);
+  await assert.rejects(edit(before.version, { state: 'done' }), /最新/);
+  const normal = await edit(doing.version, { urgent: false });
+  assert.deepEqual(normal.task, { line: 3, state: 'doing', text: '带伞', urgent: false });
+  const again = await edit(normal.version, { urgent: true });
+  const done = await edit(again.version, { state: 'done' });
+  assert.equal(done.task.urgent, false);
+  assert.equal((await edit(done.version, { state: 'done' })).changed, false);
+  await assert.rejects(edit(done.version, { urgent: true }), /不能加急/);
+  assert.deepEqual(JSON.parse(store[0].body), { ...paper, text: '❖出门\n☐ 带伞\n　　☑ 带伞' });
+});
+
+test('涂鸦板整板星可核对、重复加星不换键、局部修改保留星、扣星保留原板', async () => {
+  const { pen, store } = memoryPen();
+  const n = await pen({ command: 'sketch create', title: '同一个雨天', skipReview: true,
+    data: JSON.stringify({ shapes: [{ id: 'a', kind: 'rect', text: '下雨' }] }) });
+  const id = n.id;
+  const star = await pen({ command: 'sketch star', id, version: n.version });
+  assert.equal(star.kbState, 'pending');
+  assert.equal((await pen({ command: 'note read', id })).note.starred, true);
+  const key = JSON.parse(store[0].body).starNote;
+  assert.match(key, /^[a-z0-9]{16}$/);
+  assert.equal((await pen({ command: 'sketch star', id, version: star.version })).changed, false);
+  await assert.rejects(pen({ command: 'sketch unstar', id, version: n.version }), /最新/);
+  const patch = await pen({ command: 'sketch patch', id, version: star.version,
+    data: JSON.stringify({ updateShapes: [{ id: 'a', text: '出太阳' }] }) });
+  const now = (await pen({ command: 'sketch read', id })).sketch;
+  assert.equal(now.starNote, key);
+  assert.equal(now.skipReview, true);
+  assert.equal((await pen({ command: 'sketch list' })).sketches[0].starred, true);
+  const off = await pen({ command: 'sketch unstar', id, version: patch.version });
+  assert.equal(off.kbState, 'none');
+  const body = JSON.parse(store[0].body);
+  assert.equal(body.starNote, undefined);
+  assert.equal(body.shapes[0].text, '出太阳');
+  assert.equal(body.skipReview, true);
+});
 
 test('pen 读写便利贴与涂鸦板的 autoCarry / skipReview 标记且改写不丢失', async () => {
   const { COLORS, SKETCH_COLOR } = require('./note-kinds.cjs');

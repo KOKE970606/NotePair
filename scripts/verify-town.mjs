@@ -1123,7 +1123,7 @@ async function verifyDesktopNote(app, board) {
   assert.deepEqual(await floatTools(), ['.fold', '.more', '.recycle', '.resize']);
   await floating.eval("document.querySelector('.more').click()");
   const floatMenu = await floating.eval("[...document.querySelectorAll('.more-menu .menu-item span')].map(s => s.textContent)");
-  assert.ok(!floatMenu.includes('撕掉'), '桌面贴的 ⋯ 里没有撕掉');
+  assert.equal(floatMenu.filter(label => label === '撕掉').length, 1, '展开的桌面便利贴应有一个撕掉入口');
   await floating.eval("document.querySelectorAll('.swatch')[1].click()");
   await waitFor('桌面贴也能换色', async () => (await noteState(board)).items.find(row => row.id === note.id)?.color === '#f8dce1');
 

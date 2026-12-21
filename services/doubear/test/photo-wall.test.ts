@@ -73,11 +73,23 @@ test('照片墙：他处引用、文件替换、异常后缀与文件缺失均�
     const body = JSON.stringify({ version: 2, text: '旧贴', images: [image] });
     const noteId = 'note-000001';
     store.create(userId, { noteId, workDate, body, formatVersion: 2, imageAssetIds: [assetId], placement: {}, opId: 'op-note-001' });
+    const inspect = () => listPhotos(store, userId, '2026-01-01', new URLSearchParams({ date: workDate, assetId }));
+    assert.equal(inspect().status, 409);
     assert.equal(purgePhoto(store, row(), 1).status, 409);
     assert.deepEqual(await readFile(path), data);
     db.db.prepare('UPDATE notes SET deleted = 1 WHERE note_id = ?').run(noteId);
     assert.equal(purgePhoto(store, row(), 1).status, 409);
+    db.db.prepare("UPDATE notes SET body = ?, color = '#ffffff', format_version = 1 WHERE note_id = ?")
+      .run(JSON.stringify({ shapes: [{ kind: 'image', assetId }] }), noteId);
+    assert.equal(inspect().status, 409);
+    assert.equal(purgePhoto(store, row(), 1).status, 409);
     db.db.prepare('UPDATE notes SET body = ? WHERE note_id = ?').run('{"images":[]}', noteId);
+    const inspection = (inspect().body as any).inspection;
+    assert.match(inspection, /^[a-f0-9]{64}$/);
+    await rm(path);
+    await writeFile(path, Buffer.alloc(data.length));
+    assert.equal(purgePhoto(store, row(), 1, inspection).status, 409);
+    await writeFile(path, data);
     db.db.prepare("UPDATE note_assets SET ext = '../bad'").run();
     assert.equal(purgePhoto(store, row(), 1).status, 400);
     assert.deepEqual(await readFile(path), data);

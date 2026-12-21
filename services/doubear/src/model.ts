@@ -112,6 +112,15 @@ export function createModelRuntime(opts: {
    * 看配好没有由调用方先做。这里统一：模拟档或调网关、计时、拿 token、记账。
    * 失败时密钥打码。draftKept 只在传入时写入账本（每日整理有，知识库没有）。
    */
+  async function safeAppendModelCall(entry: Parameters<typeof appendModelCall>[1]): Promise<void> {
+    try {
+      await appendModelCall(root, entry);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code || (error as Error)?.name || 'error';
+      console.error('模型调用账本写入失败', code);
+    }
+  }
+
   async function invoke<T>(input: Omit<ParsedCompletion<T>, 'maxTokens' | 'prompt'> & {
     settings: ReturnType<typeof loadSettings>;
     draftKept?: boolean;
@@ -148,7 +157,7 @@ export function createModelRuntime(opts: {
         completionTokens = r.completionTokens;
       }
       const value = input.finish(content);
-      await appendModelCall(root, {
+      await safeAppendModelCall({
         ...base,
         ts: now().toISOString(),
         durationMs: Date.now() - started,
@@ -158,7 +167,7 @@ export function createModelRuntime(opts: {
       });
       return value;
     } catch (e) {
-      await appendModelCall(root, {
+      await safeAppendModelCall({
         ...base,
         ts: now().toISOString(),
         durationMs: Date.now() - started,

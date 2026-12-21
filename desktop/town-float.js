@@ -7,6 +7,8 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape') clos
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let folded = false;
 let foldFeel = { ms: 220 };
+let foldSeq = 0;
+let foldAnim = null;
 // 折起后的那一条：一排「一行 + 口 + 小熊头」，存在感低，整条都能拖，不能选字。
 // 露哪一行（用户 11-25）：有急急急就露最上面那条急急急，没有就露最上面那条进行中，都没有才露第一行。
 // 都是他自己标的，只是挑哪一行露在外面，不加字、不加颜色、不动；勾完了、不急了，下次折起就换回去。
@@ -53,6 +55,8 @@ async function setFolded(value) {
   const clip = (width, height) => `inset(0 ${Math.max(0, width - foldBox.width)}px ${Math.max(0, height - foldBox.height)}px 0)`;
   if (value) {
     if (sketch && !sketchEditors.get(floatId)?.flush()) return;
+    const seq = ++foldSeq;
+    foldAnim?.cancel(); foldAnim = null;
     folded = true;
     document.activeElement?.blur();
     getSelection()?.removeAllRanges();
@@ -62,17 +66,26 @@ async function setFolded(value) {
       fillStrip(note);
     }
     // 纸从右下往左上折小：先在窗口里折好，再把窗口收成一条/一张小缩略卡。
-    if (ms) await note.animate([{ clipPath: 'inset(0 0 0 0)' }, { clipPath: clip(box.width, box.height) }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' }).finished.catch(() => {});
+    if (ms) {
+      const anim = note.animate([{ clipPath: 'inset(0 0 0 0)' }, { clipPath: clip(box.width, box.height) }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+      foldAnim = anim;
+      await anim.finished.catch(() => {});
+      if (foldAnim === anim) foldAnim = null;
+    }
+    if (seq !== foldSeq || (typeof torn !== 'undefined' && torn.size)) return;
     document.body.classList.add('is-folded');
     api.fold({ id: floatId, folded: true, width: foldBox.width, height: foldBox.height });
   } else {
+    const seq = ++foldSeq;
+    foldAnim?.cancel(); foldAnim = null;
     folded = false;
     document.body.classList.remove('is-folded');
     // 先把窗口放回原来的大小，再把纸展开。
     api.fold({ id: floatId, folded: false });
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (seq !== foldSeq) return;
     const now = note.getBoundingClientRect();
-    if (ms) note.animate([{ clipPath: clip(now.width, now.height) }, { clipPath: 'inset(0 0 0 0)' }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+    if (ms) foldAnim = note.animate([{ clipPath: clip(now.width, now.height) }, { clipPath: 'inset(0 0 0 0)' }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' });
     if (sketch) sketchEditors.get(floatId)?.onResize?.();
     else focusEditor(floatId);
   }
@@ -121,4 +134,6 @@ function endFloatResize(event) {
 }
 document.addEventListener('pointerup', endFloatResize);
 document.addEventListener('pointercancel', endFloatResize);
+document.addEventListener('lostpointercapture', endFloatResize);
+window.addEventListener('blur', endFloatResize);
 

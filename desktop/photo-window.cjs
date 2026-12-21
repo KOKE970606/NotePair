@@ -3,7 +3,7 @@ const path = require('node:path');
 
 // 照片墙只共享登录账号，不跟随小镇收回或切换日期。窗口一次只拿到一页的原图权限。
 function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal }) {
-  let current = null;
+  let current = null, confirming = false;
   const refused = { status: 403, data: {} };
   const alive = session => session && session === current && !session.win.isDestroyed() && store.photoOwner() === session.owner;
   function caller(event) {
@@ -88,7 +88,7 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, option
   ipcMain.handle('photos:save-image', async (event, id) => {
     const session = caller(event);
     const item = session?.page.get(id);
-    if (!item || session.deleting || session.saving) return { ok: false };
+    if (!item || session.deleting || session.saving || confirming) return { ok: false };
     session.saving = true;
     try {
       return await saveOriginal(session.win, item, () => store.photoImage(id, true),
@@ -103,7 +103,7 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, option
   });
   ipcMain.handle('photos:purge', async (event, ids) => {
     const session = caller(event);
-    if (!session || !dialog || session.deleting || session.saving || !Array.isArray(ids) || !ids.length || ids.length > 60 ||
+    if (!session || !dialog || session.deleting || session.saving || confirming || !Array.isArray(ids) || !ids.length || ids.length > 60 ||
         new Set(ids).size !== ids.length || !ids.every(id => session.page.has(id))) return refused;
     const selection = ids.map(assetId => ({ assetId, baseRow: session.page.get(assetId).rowVersion }));
     session.deleting = true;
@@ -132,7 +132,38 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, option
       return { status, data: { removed } };
     } finally { session.deleting = false; }
   });
-  return { open, close, sync, window: () => current?.win };
+  // CLI 预览不代替本人的原生确认。不开墙也能确认，不向页面开放新的删除入口。
+  async function confirmPurge({ owner, accountName, photo, impact }, reread) {
+    const session = current;
+    const active = () => store.photoOwner() === owner && (!session || alive(session));
+    if (!dialog || !active() || confirming || session?.deleting || session?.saving) {
+      throw Error('照片墙暂时无法确认删除，请稍后重新预览');
+    }
+    confirming = true;
+    try {
+      const clean = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 160);
+      const signal = AbortSignal.timeout(20_000);
+      const options = {
+        type: 'warning', title: '手账熊 · 撕掉相纸', buttons: ['取消', '永久删除'], defaultId: 0, cancelId: 0,
+        message: '永久删除这张照片？',
+        detail: [clean(accountName) + ' · ' + photo.date, clean(photo.name), '编号 ' + photo.id, '', impact].join('\n'),
+        signal,
+      };
+      const answer = await (session ? dialog.showMessageBox(session.win, options) : dialog.showMessageBox(options));
+      if (signal.aborted || answer.response !== 1 || !active()) return { canceled: true };
+      const inspection = await reread();
+      if (!active() || !inspection) throw Error('无法核对相纸，请重新预览');
+      const result = await store.photoWall('purge', {
+        assetId: photo.id, workDate: photo.date, baseRow: photo.rowVersion, inspection,
+      });
+      if (result.status === 200 && alive(current)) {
+        current.page.delete(photo.id);
+        current.win.webContents.send('photos:changed');
+      }
+      return result;
+    } finally { confirming = false; }
+  }
+  return { open, close, sync, confirmPurge, window: () => current?.win };
 }
 
 module.exports = { createPhotoWall };

@@ -8,6 +8,21 @@ const { applySketchPatch, buildSketch, validSticker, edgeAnchorOnShape, parseSke
 const widths = [460, 640, 820, 1080];
 const day = '2026-06-20';
 
+test('同板改图与排版保留原星，新建、收藏和套用副本都不带出原星', () => {
+  const starNote = 'starboard01';
+  const original = JSON.stringify({ ...JSON.parse(create({ kind: 'week', day }, 640)), starNote });
+  const updated = buildSketch({ title: '新的标题', starNote: 'otherkey' }, { previous: original });
+  const patched = applySketchPatch(updated.body, { title: '又改一次', starNote: false });
+  for (const body of [original, updated.body, patched.body, reflow(patched.body, 720)]) {
+    assert.equal(parseSketch(body).starNote, starNote);
+  }
+  const saved = favorite(patched.body, 640, 720);
+  assert.equal(JSON.parse(saved.body).starNote, undefined);
+  assert.equal(JSON.parse(create({ ...saved, body: original }, 640)).starNote, undefined);
+  assert.equal(buildSketch({ starNote }).sheet.starNote, undefined);
+  assert.equal(parseSketch('{"starNote":true}').starNote, undefined);
+});
+
 test('空板与模板使用同一可见范围，原尺寸不重排，小窗口纸和内容都留在一屏内', () => {
   const { paperSize, fitPaper } = require('./doodle-templates.js');
   const { catalog, makeCard } = require('./doodle-cards.js');

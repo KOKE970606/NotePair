@@ -27,6 +27,9 @@
       "main.cjs",
       "cli/**",
       "pen.cjs",
+      "pen-board.cjs",
+      "pen-photo.cjs",
+      "pen-sticker.cjs",
       "pen-paper.mjs",
       "pen-sketch.cjs",
       "pen-tray.cjs",
@@ -56,10 +59,13 @@
       "fx.js",
       "feel.json",
       "town.cjs",
+      "image-format.cjs",
+      "kb-window.cjs",
       "town-preload.cjs",
       "town.html",
       "town.css",
       "town.js",
+      "town-review.js",
       "town-drinks.js",
       "town-stamps.js",
       "town-calendar.js",
@@ -133,11 +139,11 @@
         "to": "assets/fonts",
         "filter": [
           "font-face.css",
-          "LXGWWenKaiLite-Regular.ttf",
+          "LXGWWenKaiLite-Regular.woff2",
           "OFL-LXGW-WenKai-Lite.txt",
-          "LXGWMarkerGothic-Regular.ttf",
+          "LXGWMarkerGothic-Regular.woff2",
           "OFL-LXGW-Marker-Gothic.txt",
-          "Yozai-Regular.ttf",
+          "Yozai-Regular.woff2",
           "OFL-Yozai.txt",
           "Excalifont-Regular.woff2",
           "Xiaolai-Regular.woff2"
@@ -147,13 +153,38 @@
         "from": "../assets/art/town-v1/polaroid-next",
         "to": "assets/art/town-v1/polaroid-next",
         "filter": [
-          "paper-base.png",
-          "flower-daisy.png"
+          "paper-base.webp",
+          "flower-daisy.webp"
         ]
       },
       {
         "from": "../assets/art/desktop-tray",
-        "to": "assets/art/desktop-tray"
+        "to": "assets/art/desktop-tray",
+        "filter": [
+          "fx-bonk-1.png",
+          "fx-bonk-2.png",
+          "fx-bonk-3.png",
+          "fx-bubble-1.png",
+          "fx-bubble-2.png",
+          "fx-bubble-3.png",
+          "fx-drop-1.png",
+          "fx-drop-2.png",
+          "fx-drop-3.png",
+          "fx-spark-1.png",
+          "fx-spark-2.png",
+          "fx-spark-3.png",
+          "fx-spark-4.png",
+          "tray-ai.png",
+          "tray-blackhole.png",
+          "tray-code.png",
+          "tray-draw.png",
+          "tray-galaxy.png",
+          "tray-game.png",
+          "tray-music.png",
+          "tray-topics.webp",
+          "tray-web.png",
+          "tray-work.png"
+        ]
       }
     ],
     "win": {

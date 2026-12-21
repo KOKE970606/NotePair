@@ -311,26 +311,56 @@ const sketchAssist = (() => {
       element(slot, 'p', '这张模板暂时打不开', 'template-error');
     }
   }
-  // 仅让发生变化的图形叠化，标题、相同笔迹和没有移动的贴纸留在纸上。
+  // 仅让发生变化的图形叠化，标题、相同笔迹和没有移动的贴纸留在纸上；按编号建桶 O(N) 匹配，兼容缺失与重复编号。
+  function layoutKey(el) {
+    const s = el.getAttribute?.('data-shape-id');
+    if (s) return 'shape:' + s;
+    const e = el.getAttribute?.('data-edge-id');
+    if (e) return 'edge:' + e;
+    const st = el.getAttribute?.('data-stroke-id');
+    if (st) return 'stroke:' + st;
+    if (el.firstElementChild?.localName === 'image') {
+      return 'img:' + (el.firstElementChild.getAttribute?.('href') || '');
+    }
+    return '';
+  }
   function updateLayout(page, next) {
     const svg = page.querySelector('svg');
     for (const old of svg.querySelectorAll('[data-fading]')) old.remove();
     for (const layer of svg.querySelector('.sketch-viewport').children) {
       const incoming = next.querySelector('.' + layer.classList[0]);
       if (!incoming) continue;
-      const old = new Set(layer.children);
+      const buckets = new Map();
+      const remaining = new Set();
+      for (const item of [...layer.children]) {
+        remaining.add(item);
+        const k = layoutKey(item);
+        let list = buckets.get(k);
+        if (!list) { list = []; buckets.set(k, list); }
+        list.push(item);
+      }
+      const takeMatch = (el, k) => {
+        const list = buckets.get(k);
+        if (!list?.length) return null;
+        const isImg = el.firstElementChild?.localName === 'image';
+        const idx = list.findIndex(item => item.isEqualNode(el) ||
+          (isImg && el.firstElementChild.isEqualNode(item.firstElementChild)));
+        if (idx === -1) return null;
+        const [picked] = list.splice(idx, 1);
+        remaining.delete(picked);
+        return picked;
+      };
       for (const el of [...incoming.children]) {
-        const prev = [...old].find(item => item.isEqualNode(el) ||
-          (el.firstElementChild?.localName === 'image' && el.firstElementChild.isEqualNode(item.firstElementChild)));
+        const k = layoutKey(el);
+        const prev = takeMatch(el, k) || (k ? takeMatch(el, '') : null);
         if (prev) {
-          old.delete(prev);
           layer.append(prev);
           continue;
         }
         layer.append(el);
         el.animate([{opacity:0}, {opacity:1}], {duration:210, easing:'ease-out'});
       }
-      for (const el of old) {
+      for (const el of remaining) {
         el.dataset.fading = '';
         el.setAttribute('aria-hidden', 'true');
         el.removeAttribute('data-shape-id');
@@ -384,7 +414,7 @@ const sketchAssist = (() => {
         }
         return;
       }
-      if (!slot.hasChildNodes()) draw(slot, job.rows[i]);
+      if (!slot.hasChildNodes() && (Math.abs(delta) <= 0.001 || d <= 1.5)) draw(slot, job.rows[i]);
       const s = Math.sign(v), r = Math.min(1, d), far = Math.max(0, d - 1);
       const x = s * (gap * r + far * w * .4);
       const a = s * (48 * r + far * 9);

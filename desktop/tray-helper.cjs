@@ -15,6 +15,7 @@ const INPUT_STATES = new Map([
   ['order', '桌面视图挡住舞台'], ['both', '输入子窗隐藏且桌面视图挡住舞台'],
   ['missing', '未找到输入子窗'], ['ready', '输入子窗可见，层级正常'],
   ['recovered', '主进程复核发现隐藏，已请求恢复输入子窗'],
+  ['host-mismatch', '桌面宿主已变化，重新挂接舞台'],
   ['desktop-hidden', '桌面目录刷新时发现输入子窗隐藏，已请求恢复'],
   ['shape-hidden', '输入区域更新后发现子窗隐藏，已请求恢复'],
   ['confirmed', '主进程复查确认输入子窗可见'],
@@ -60,6 +61,13 @@ function createTrayHelper(opts) {
   let readyWait = null;
   let startTimer = null;
   const pending = new Map();
+  const exitListeners = new Set();
+
+  function onExit(listener) {
+    if (typeof listener !== 'function') return () => {};
+    exitListeners.add(listener);
+    return () => exitListeners.delete(listener);
+  }
 
   // 只保存固定状态和时间。诊断失败不能影响桌面接管或指令回执。
   function recordInput(state) {
@@ -128,8 +136,9 @@ function createTrayHelper(opts) {
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', onData);
     proc.on('error', () => {});
-    proc.on('exit', () => {
+    proc.on('exit', (code) => {
       if (child !== proc) return;
+      const unexpected = !stopped;
       child = null;
       ready = false;
       buffer = '';
@@ -138,6 +147,11 @@ function createTrayHelper(opts) {
       readyWait = null;
       rejectAll(new Error('helper exited'));
       if (wait) wait.reject(new Error('helper exited'));
+      if (unexpected) {
+        for (const listener of [...exitListeners]) {
+          try { listener({ code }); } catch { /* 订阅方自行处理恢复异常 */ }
+        }
+      }
     });
   }
 
@@ -265,6 +279,8 @@ function createTrayHelper(opts) {
     if (!msg.ok) throw new Error(msg.error || 'ensureStageVisible failed');
     const result = { legacyRestored: !!msg.legacyRestored, zRestored: !!msg.zRestored };
     if (typeof msg.inputVisible === 'boolean') result.inputVisible = msg.inputVisible;
+    if (typeof msg.hostMismatch === 'boolean') result.hostMismatch = msg.hostMismatch;
+    if (typeof msg.desktopVisible === 'boolean') result.desktopVisible = msg.desktopVisible;
     return result;
   }
 
@@ -310,6 +326,7 @@ function createTrayHelper(opts) {
   return {
     start,
     stop,
+    onExit,
     listDesktopItems,
     setDesktopVisible,
     attachDesktopLayer,
@@ -326,8 +343,30 @@ function createTrayHelper(opts) {
   };
 }
 
+/** 独立、有上限的单次补救：绝不把恢复 RPC 交回已停止的实例。 */
+async function restoreDesktopOnce(opts) {
+  const options = opts || {};
+  const exe = options.exe || path.join(__dirname, 'tray-helper', 'tray-helper.exe');
+  if (!exe || !fs.existsSync(exe)) return false;
+  const helper = createTrayHelper({
+    exe,
+    spawn: options.spawn,
+    timers: options.timers,
+  });
+  try {
+    await helper.start();
+    const res = await helper.setDesktopVisible(true);
+    return !!(res.found && res.visible);
+  } catch {
+    return false;
+  } finally {
+    try { await helper.stop(); } catch { /* 补救实例退出失败不抛出 */ }
+  }
+}
+
 module.exports = {
   createTrayHelper,
+  restoreDesktopOnce,
   sweepLegacyIconCache,
   REQUEST_TIMEOUT_MS,
   CONTEXT_MENU_TIMEOUT_MS,

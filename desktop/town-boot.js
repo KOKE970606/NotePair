@@ -154,7 +154,7 @@ if (town && api.onMotion) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   let motionFeel = { openMs: 300, closeMs: 190, fromScale: 0.42 };
   api.feel?.().then(next => { if (next?.window) motionFeel = next.window; }, () => {});
-  let cardMotion = null, openTimer = 0, rescue = 0;
+  let cardMotion = null, openTimer = 0, rescue = 0, motionSeq = 0;
   const settle = visible => {
     cardMotion?.cancel(); cardMotion = null;
     card.style.opacity = visible ? '' : '0';
@@ -175,6 +175,7 @@ if (town && api.onMotion) {
     run.finished.then(() => { if (cardMotion === run) after(); }, () => {});
   };
   api.onMotion(({ kind, origin, delay = 0 } = {}) => {
+    const seq = ++motionSeq;
     clearTimeout(openTimer); clearTimeout(rescue);
     const { openMs, closeMs, fromScale: s } = motionFeel;
     if (kind === 'close') {
@@ -189,12 +190,15 @@ if (town && api.onMotion) {
     if (calm.matches) { settle(true); return; }
     settle(false);
     // 等小熊转身那一下，再等两帧确定这一屏已经画好，才开始长出来。
-    openTimer = setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => play([
+    openTimer = setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (seq !== motionSeq) return;
+      play([
       { opacity: 0, transform: `scale(${s}) rotate(-2deg)`, easing: 'ease-out' },
       { opacity: 1, transform: `scale(${s + (1 - s) * 0.45}) rotate(-1deg)`, offset: 0.2, easing: 'cubic-bezier(.2, .75, .35, 1)' },
       { opacity: 1, transform: 'scale(1.012) rotate(.2deg)', offset: 0.72, easing: 'ease-in-out' },
       { opacity: 1, transform: 'none' },
-    ], openMs, origin, () => settle(true)))), delay);
+      ], openMs, origin, () => settle(true));
+    })), delay);
   });
   // 兜底：窗口露出来了却一直没等到「打开」，就直接显示，绝不留一个看不见的窗口。
   const watch = () => {

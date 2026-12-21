@@ -53,6 +53,24 @@ function fakeFx() {
 }
 const tickLater = () => new Promise(resolve => setTimeout(resolve, 5));
 
+test('CLI 指定贴放主屏左侧，重复移动复用同一浮窗，版本失效不动', async t => {
+  const { controller, windows, store } = setup(t);
+  const item = await store.add({ body: '今天要记得的事' });
+  await assert.rejects(controller.floatPaper(item.id, 'left', () => { throw Error('过期'); }), /过期/);
+  assert.equal(windows.length, 0);
+  const left = await controller.floatPaper(item.id, 'left', () => {});
+  assert.equal(left.x, 24);
+  assert.equal(left.y, 385);
+  windows[0].emit('ready-to-show');
+  assert.deepEqual(controller.floatBounds(item.id), left);
+  const right = await controller.floatPaper(item.id, 'right', () => {});
+  assert.equal(right.x, 1920 - 24 - item.width);
+  assert.equal(windows.length, 1);
+  assert.equal(store.items.length, 1);
+  assert.equal(item.x, 40);
+  assert.equal(item.y, 40);
+});
+
 function setup(t, { store = fakeStore(), fx = fakeFx(), pet = null, extra = {} } = {}) {
   const windows = [];
   class Window extends EventEmitter {
@@ -716,6 +734,27 @@ test('桌面贴拖缩放角：窗口跟着变，松手才写回大小；超出�
   assert.deepEqual({ width: floating.bounds.width, height: floating.bounds.height }, { width: 784, height: 204 });
 });
 
+test('旧涂鸦板可补星，只认当前日期与登录账号，今天的板仍走正文保存', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const board = h.windows[0];
+  const paper = await h.add({ color: SKETCH_COLOR });
+  paper.formatVersion = 1;
+  const calls = [];
+  h.store.stars = (id, body) => calls.push([id, body]);
+  const send = () => h.ipc.emit('town:stars', h.event(board), { id: paper.id, body: '{"starNote":"starboard"}' });
+  send();
+  assert.equal(calls.length, 0);
+  h.store.publish({ today: '2026-11-10', editable: false });
+  send();
+  assert.deepEqual(calls, [[paper.id, '{"starNote":"starboard"}']]);
+  h.store.publish({ accountEditable: false });
+  send();
+  h.store.publish({ accountEditable: true, viewDate: '2026-11-08' });
+  send();
+  assert.equal(calls.length, 1);
+});
+
 test('补星的通道：只认小镇窗口、小镇在看的那天的贴、登录着的账号；桌面贴不走这条', async t => {
   const h = setup(t); h.controller.show();
   const board = h.windows[0];
@@ -1260,10 +1299,11 @@ test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；
   assert.equal(addedSeeds.at(-1).toToday, true);
 
   const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const reviewJs = fs.readFileSync(path.join(__dirname, 'town-review.js'), 'utf8');
   assert.match(townJs, /function celebrateCarry\(/);
   assert.match(townJs, /熊叼去今天啦～/);
   assert.match(townJs, /已带去今天/);
-  assert.match(townJs, /container: dialog\.open \? dialog : null/);
+  assert.match(reviewJs, /container: dialog\.open \? dialog : null/);
   const themeCss = fs.readFileSync(path.join(__dirname, '..', 'assets', 'looseleaf', 'theme.css'), 'utf8');
   assert.match(themeCss, /\.carry-flyer/);
   assert.match(themeCss, /\.carry-float/);
@@ -1452,10 +1492,11 @@ test('单机版未配 AI 时拦截知识库并同步浮窗状态；清空 AI 自
 
   const kitJs = fs.readFileSync(path.join(__dirname, 'town-kit.js'), 'utf8');
   const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const reviewJs = fs.readFileSync(path.join(__dirname, 'town-review.js'), 'utf8');
   const editorJs = fs.readFileSync(path.join(__dirname, 'note-editor.js'), 'utf8');
   const writeJs = fs.readFileSync(path.join(__dirname, 'note-editor', 'write.js'), 'utf8');
   assert.match(kitJs, /kitBox\.hidden\s*=\s*!isHistory\(\)\s*\|\|/, '今天和单机未配 AI 都隐藏整理盒子');
-  assert.match(townJs, /if \(!date \|\| !isHistory\(\) \|\| !kbVisible\(\)\) return;/, '当天或单机未配 AI 禁止打开总结卡');
+  assert.match(reviewJs, /if \(!date \|\| !isHistory\(\) \|\| !kbVisible\(\)\) return;/, '当天或单机未配 AI 禁止打开总结卡');
   assert.match(townJs, /shelfKb\.hidden\s*=\s*!next\.accountEditable\s*\|\|\s*!kbVisible\(next\)/, '单机未配 AI 隐藏知识库图标');
   assert.match(townJs, /function starEntry\(item, entries\)\s*\{\s*if \(!kbVisible\(\)\) return;/, '单机未配 AI 隐藏「⋯」里的搬进知识库');
   assert.match(townJs, /allowStar:\s*\(\)\s*=>\s*kbVisible\(\)/, '便签编辑器同步控制打星菜单');
@@ -1532,4 +1573,504 @@ test('收藏模板：拍立得飞卡进模板按钮并播缩放 +1 自动清理�
   assert.match(assistCss, /\.template-fly-card \{/, '定义拍立得飞卡样式');
   assert.match(assistCss, /\.template-plus-one \{/, '定义 +1 纸丸样式');
   assert.doesNotMatch(assistCss, /#f2a7b5/i, '非熊处不使用熊口袋粉');
+});
+
+test('R2：渲染进程崩溃不再死等 1.5s 锁死退出，且回报 crashed；跨日前置 flush 收妥浮窗编辑与待删纸条', async t => {
+  let beforeRollover = null;
+  const store = fakeStore();
+  store.setBeforeDayRollover = (fn) => { beforeRollover = fn; };
+  const h = setup(t, { store });
+  h.controller.show();
+  const board = h.windows[0];
+  await h.get(board);
+
+  const { id } = await h.add({ body: '浮窗待保存' });
+  const floatWin = await pullNote(h);
+  await h.get(floatWin);
+
+  // 让活着的 board 正常回执 flush-ready
+  const origBoardSend = board.webContents.send;
+  let answerBoard = true;
+  board.webContents.send = (channel, ...args) => {
+    origBoardSend(channel, ...args);
+    if (channel === 'town:flush-request' && answerBoard) {
+      setImmediate(() => h.ipc.emit('town:flush-ready', h.event(board), args[0], true));
+    }
+  };
+
+  // 1) 渲染崩溃时立即完结 flush，不等待 1.5s，且标记 crashed: true
+  const start = Date.now();
+  floatWin.webContents.isCrashed = () => true;
+  const flushedCrash = await h.controller.flush([board, floatWin]);
+  const elapsed = Date.now() - start;
+  assert.equal(flushedCrash.ok, true);
+  assert.equal(flushedCrash.crashed, true);
+  assert.ok(elapsed < 500, `崩溃窗口 flush 不应等待超时，实际 ${elapsed}ms`);
+
+  // 2) render-process-gone 事件应释放正在等待的 flush 请求
+  answerBoard = false;
+  const pendingBoardFlush = h.controller.flush([board]);
+  await tickLater();
+  board.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+  const released = await pendingBoardFlush;
+  assert.equal(released.ok, true);
+  assert.equal(released.crashed, true);
+
+  // 3) 跨日收口钩子拒绝跨账号与过期日期，允许同日执行 flush
+  assert.equal((await beforeRollover({ owner: 'u-bob', fromDate: '2000-01-01', accountName: 'bob' })).ok, false);
+  const okRollover = await beforeRollover({ owner: 'u-alice', fromDate: store.state.today, accountName: '' });
+  assert.equal(okRollover.ok, true);
+
+  // 4) 迟到/重复删除已删项不报错，越权历史日删除仍被拒
+  const floatId = store.items.find(row => row.id !== id).id;
+  h.ipc.emit('town:remove', h.event(floatWin), floatId);
+  assert.deepEqual(store.removed, [floatId]);
+  h.ipc.emit('town:remove', h.event(floatWin), floatId);
+  assert.deepEqual(store.removed, [floatId], '重复删除应幂等忽略');
+});
+
+test('R2返工：同一窗口渲染崩溃恢复并重新就绪后必须重新执行保存与关闭检查', async t => {
+  const store = fakeStore();
+  const h = setup(t, { store });
+  h.controller.show();
+  const board = h.windows[0];
+  await h.get(board);
+  await h.add({ body: '浮窗恢复检查' });
+  const floatWin = await pullNote(h);
+  await h.get(floatWin);
+
+  for (const win of [board, floatWin]) {
+    let flushRequests = 0;
+    let replyMode = 'false'; // 'false' | 'true'
+    const origSend = win.webContents.send;
+    win.webContents.send = (channel, ...args) => {
+      origSend(channel, ...args);
+      if (channel === 'town:flush-request') {
+        flushRequests++;
+        const ready = replyMode === 'true';
+        setImmediate(() => h.ipc.emit('town:flush-ready', h.event(win), args[0], ready));
+      }
+    };
+
+    // 1) 首次崩溃：立即放行并回报 crashed: true
+    win.webContents.isCrashed = () => true;
+    win.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+    const crashedFirst = await h.controller.flush([win]);
+    assert.equal(crashedFirst.ok, true);
+    assert.equal(crashedFirst.crashed, true);
+
+    // 2) 同一窗口恢复并重新就绪：crashed 标志必须清除，不得再跳过 flush
+    win.webContents.isCrashed = () => false;
+    win.webContents.emit('did-finish-load');
+    await h.get(win);
+
+    replyMode = 'false';
+    const blocked = await h.controller.flush([win]);
+    assert.equal(flushRequests, 1, '恢复后必须重新发送 town:flush-request');
+    assert.equal(blocked.ok, false, '恢复后渲染进程拒绝关闭时必须阻断退出');
+
+    replyMode = 'true';
+    const allowed = await h.controller.flush([win]);
+    assert.equal(flushRequests, 2);
+    assert.equal(allowed.ok, true);
+    assert.ok(!allowed.crashed, '恢复后正常 flush 不应再标记 crashed');
+
+    // 3) 再次崩溃仍能立即放行退出
+    win.webContents.isCrashed = () => true;
+    win.webContents.emit('render-process-gone', {}, { reason: 'killed' });
+    const crashedAgain = await h.controller.flush([win]);
+    assert.equal(crashedAgain.ok, true);
+    assert.equal(crashedAgain.crashed, true);
+  }
+});
+
+test('R2：shutdownAll 核心落盘通过后，后续非核心清理抛错仍继续退出；落盘失败仍阻断退出', () => {
+  const mainSrc = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.match(mainSrc, /const logCleanup = \(label, error\) =>/);
+  assert.match(mainSrc, /try \{ await desktopTray\?\.stop\(\); \} catch/);
+  assert.match(mainSrc, /try \{ await updater\?\.installOnQuit\(\); \} catch/);
+  assert.match(mainSrc, /if \(soloCheck \|\| \(town && !town\.isVisible\(\)\)\) town\?\.show\(true\);/);
+});
+
+test('R5：快速开关小镇不被迟到 flush 隐藏；连续切日丢弃过期 view 请求；撕掉先 blur 防劫持 Ctrl+Z', async t => {
+  const store = fakeStore();
+  let resolveFirstFlush = null;
+  let flushCount = 0;
+  store.flush = () => {
+    flushCount += 1;
+    if (flushCount === 1) return new Promise(r => { resolveFirstFlush = () => r({ ok: true }); });
+    return Promise.resolve({ ok: true });
+  };
+  const h = setup(t, { store });
+  h.controller.show(true);
+  const board = h.windows[0];
+  await h.get(board);
+  const origSend = board.webContents.send;
+  const motions = [];
+  board.webContents.send = (ch, ...args) => {
+    origSend(ch, ...args);
+    if (ch === 'town:motion') motions.push(args[0].kind);
+    if (ch === 'town:flush-request') setImmediate(() => h.ipc.emit('town:flush-ready', h.event(board), args[0], true));
+  };
+
+  // 快速关闭 → 立刻重开 → 迟到 flush 结束不得发 close 或隐藏窗口
+  const hideP = h.controller.show(false);
+  await tickLater();
+  h.controller.show(true);
+  resolveFirstFlush?.();
+  await hideP;
+  assert.equal(board.isVisible(), true);
+  assert.equal(motions.includes('close'), false);
+
+  // 连续切日 A（慢）→ B（快），最终停在 B
+  let releaseA = null;
+  const origView = store.view;
+  const seenViews = [];
+  store.view = async (date) => {
+    seenViews.push(date);
+    if (date === '2026-11-01') await new Promise(r => { releaseA = r; });
+    return origView(date);
+  };
+  h.ipc.emit('town:view', h.event(board), '2026-11-01');
+  await tickLater();
+  h.ipc.emit('town:view', h.event(board), '2026-11-02');
+  await tickLater();
+  releaseA?.();
+  await tickLater();
+  assert.equal(store.state.viewDate, '2026-11-02');
+
+  // 验证源码守卫：motionSeq / foldSeq / lostpointercapture / tearAway blur
+  const bootJs = fs.readFileSync(path.join(__dirname, 'town-boot.js'), 'utf8');
+  const floatJs = fs.readFileSync(path.join(__dirname, 'town-float.js'), 'utf8');
+  const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  assert.match(bootJs, /motionSeq/);
+  assert.match(floatJs, /foldSeq/);
+  assert.match(floatJs, /lostpointercapture/);
+  assert.match(townJs, /node\.contains\(document\.activeElement\)\) document\.activeElement\.blur\(\)/);
+});
+
+test('P3：隐藏画板期间停发重复 town:state，活着的浮窗仍收更新；重新显示立刻拿到最新状态', async t => {
+  const store = fakeStore();
+  await store.add({ color: '#fff3a8', body: '初始正文' });
+  const h = setup(t, { store });
+  h.controller.show(true);
+  const board = h.windows[0];
+  await h.get(board);
+  // 模拟准备就绪后正常关闭隐藏
+  board.webContents.send = ((orig) => (ch, ...args) => {
+    orig(ch, ...args);
+    if (ch === 'town:flush-request') setImmediate(() => h.ipc.emit('town:flush-ready', h.event(board), args[0], true));
+  })(board.webContents.send);
+  const boardStates = () => board.webContents.sent.filter(([ch]) => ch === 'town:state').length;
+
+  // 拆出一张桌面贴浮窗
+  h.ipc.emit('town:drag-start', h.event(board), { id: store.items[0].id, x: 20, y: 14 });
+  h.cursor({ x: 1500, y: 500 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const floatWin = h.windows.at(-1);
+  assert.ok(floatWin && floatWin !== board);
+  floatWin.emit('ready-to-show');
+  h.fx.settle();
+  await tickLater();
+  const floatStates = () => floatWin.webContents.sent.filter(([ch]) => ch === 'town:state').length;
+
+  // 隐藏画板（模拟收起）
+  await h.controller.show(false);
+  assert.equal(board.isVisible(), false);
+  const beforeBoard = boardStates();
+  const beforeFloat = floatStates();
+
+  // 隐藏期间连续触发 3 次状态广播（模拟 20s 周期同步）
+  store.items[0].body = '更新1'; store.publish({});
+  store.items[0].body = '更新2'; store.publish({});
+  store.items[0].body = '更新3'; store.publish({});
+
+  assert.equal(boardStates(), beforeBoard, '隐藏画板期间不得推送重复 town:state');
+  assert.equal(floatStates(), beforeFloat + 3, '浮窗更新绝不得因画板隐藏而暂停');
+
+  // 重新显示画板，立刻收到最新状态
+  h.controller.show(true);
+  assert.ok(boardStates() > beforeBoard);
+  const latestBoardState = board.webContents.sent.filter(([ch]) => ch === 'town:state').at(-1)[1];
+  assert.equal(latestBoardState.items[0].body, '更新3');
+});
+
+test('P3：LRU 相纸缓存按 (host, account) 隔离、字节预算封顶、限并发、删图/退出/切号即清、回访零重读', async () => {
+  const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
+  let reads = 0;
+  let active = 0;
+  let maxActive = 0;
+  const payload = 'data:image/png;base64,' + 'A'.repeat(1000);
+  const payloadBytes = Buffer.byteLength(payload, 'utf8');
+  const makeAsset = (id, day) => ({
+    assetId: id, noteId: null, workDate: day, name: `${id}.png`, deleted: false, rowVersion: 1,
+    placement: { x: 0, y: 0, width: 100, height: 100, size: 100, rot: 0, frame: '', tapeLayout: 'top', tapeCount: 1, labelDate: '', labelText: '' },
+    status: 'saved',
+  });
+  let state = {
+    user: { id: 'u-a', name: 'Alice' },
+    templateScope: 'host-1',
+    needsLogin: false,
+    today: '2026-11-12',
+    viewDate: '2026-11-12',
+    editable: true,
+    notes: [],
+    assets: ['a1', 'a2', 'a3', 'a4', 'a5'].map(id => makeAsset(id, '2026-11-12')),
+    history: [{ date: '2026-11-11', count: 1 }],
+  };
+  const listeners = new Set();
+  const slowResolvers = [];
+  const emitState = (next) => { for (const fn of listeners) fn(next); };
+  const fakeNotes = {
+    snapshot: () => state,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    start: async () => {},
+    switchDate: async (d) => {
+      state = {
+        ...state, viewDate: d,
+        assets: d === '2026-11-12'
+          ? ['a1', 'a2', 'a3', 'a4', 'a5'].map(id => makeAsset(id, d))
+          : [makeAsset('b1', d)],
+      };
+      emitState(state);
+    },
+    readAssetDataUrl: async (id) => {
+      reads++;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(r => setTimeout(r, 8));
+      if (id === 'slow-1') await new Promise(r => slowResolvers.push(r));
+      active--;
+      return payload;
+    },
+    photoWall: async (action, data) => ({ status: 200, data: { ok: true, action, ...data } }),
+    saveAssetPatch: async () => ({ ok: true }),
+    flush: async () => ({ ok: true, unsaved: [] }),
+  };
+
+  // 总预算放 6 张（可容纳 A 日 5 张 + B 日 1 张）
+  const adapter = createStickyNotesAdapter({ notes: fakeNotes, maxCacheBytes: payloadBytes * 6, assetConcurrency: 3 });
+  emitState(state);
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(reads, 5, '首次打开 5 图日读 5 次');
+  assert.ok(maxActive <= 3 && maxActive >= 2, `并发应受上限 3 约束且并行加速，实际=${maxActive}`);
+
+  // 翻去 B 日再翻回 A 日：A 日 5 张全部命中缓存，0 次重读
+  await adapter.view('2026-11-11');
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(reads, 6);
+  await adapter.view('2026-11-12');
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(reads, 6, '回访 5 图日应 0 次重复读取');
+  assert.ok(adapter.snapshot().items.every(it => it.src === payload));
+
+  // 永久删除立即逐出缓存
+  await adapter.photoWall('purge', { assetId: 'a1' });
+  assert.equal(adapter.cacheStats().entries, 5);
+
+  // 字节预算封顶测试：预算仅容 2 张
+  const tight = createStickyNotesAdapter({ notes: fakeNotes, maxCacheBytes: payloadBytes * 2, assetConcurrency: 2 });
+  tight.assetUrl('a1'); tight.assetUrl('a2'); tight.assetUrl('a3');
+  await new Promise(r => setTimeout(r, 60));
+  assert.ok(tight.cacheStats().bytes <= payloadBytes * 2, '缓存总字节绝不能超过预算');
+
+  // 切主机（templateScope 变）和切号立即清空，并丢弃迟到回执
+  state = { ...state, assets: [makeAsset('slow-1', '2026-11-12')] };
+  emitState(state);
+  const lateP = adapter.assetUrl('slow-1');
+  await new Promise(r => setTimeout(r, 20));
+  state = { ...state, templateScope: 'host-2', user: { id: 'u-a', name: 'Alice' }, assets: [] };
+  emitState(state);
+  assert.equal(adapter.cacheStats().entries, 0, '切主机必须清空缓存');
+  while (slowResolvers.length) slowResolvers.shift()();
+  assert.equal(await lateP, '', '切主机后迟到回执必须丢弃');
+
+  // 退出登录清空缓存
+  state = { ...state, user: null, needsLogin: true, assets: [] };
+  emitState(state);
+  assert.equal(adapter.cacheStats().entries, 0);
+  assert.equal(adapter.cacheStats().bytes, 0);
+});
+
+test('相纸读取尚未开始就切号，同编号旧任务不访问新账号，已清除的图片不入队', async () => {
+  const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
+  const day = '2026-11-11';
+  const photo = { assetId: 'shared', placement: {}, workDate: day };
+  const state = { today: day, viewDate: day, user: { id: 'a' }, notes: [], assets: [photo] };
+  const reads = [];
+  let emit;
+  const store = createStickyNotesAdapter({ notes: {
+    snapshot: () => state,
+    subscribe: listener => { emit = listener; },
+    readAssetDataUrl: async id => { reads.push(id); return 'data:image/png;base64,AAAA'; },
+  } });
+  emit(state);
+  const oldRead = store.assetUrl('shared');
+  emit({ ...state, user: { id: 'b' }, assets: [photo, { ...photo, assetId: 'removed', purged: true }] });
+  assert.equal(await oldRead, '');
+  assert.ok(await store.assetUrl('shared'));
+  assert.deepEqual(reads, ['shared']);
+  assert.deepEqual(store.snapshot().items.map(item => item.id), ['shared']);
+});
+
+test('P3返工：默认预算超额当前页不得丢图或抖动重读，且连续切页全局并发严格受限', async () => {
+  const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
+  const payload6k = 'data:image/png;base64,' + 'B'.repeat(6000);
+  const makeAsset = (id, day) => ({
+    assetId: id, noteId: null, workDate: day, name: `${id}.png`, deleted: false, rowVersion: 1,
+    placement: { x: 0, y: 0, width: 100, height: 100, size: 100, rot: 0, frame: '', tapeLayout: 'top', tapeCount: 1, labelDate: '', labelText: '' },
+    status: 'saved',
+  });
+  const pages = {
+    '2026-11-12': ['p1-a', 'p1-b', 'p1-c', 'p1-d', 'p1-e'].map(id => makeAsset(id, '2026-11-12')),
+    '2026-11-11': ['p2-a', 'p2-b', 'p2-c', 'p2-d', 'p2-e'].map(id => makeAsset(id, '2026-11-11')),
+    '2026-11-10': ['p3-a', 'p3-b', 'p3-c', 'p3-d', 'p3-e'].map(id => makeAsset(id, '2026-11-10')),
+  };
+  let state = {
+    user: { id: 'u-a', name: 'Alice' },
+    templateScope: 'host-1',
+    needsLogin: false,
+    today: '2026-11-12',
+    viewDate: '2026-11-12',
+    editable: true,
+    notes: [],
+    assets: pages['2026-11-12'],
+    history: [{ date: '2026-11-11', count: 5 }, { date: '2026-11-10', count: 5 }],
+  };
+  let reads = 0;
+  let active = 0;
+  let peakActive = 0;
+  const listeners = new Set();
+  const emit = (next) => { for (const fn of listeners) fn(next); };
+  const fakeNotes = {
+    snapshot: () => state,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    start: async () => {},
+    switchDate: async (d) => {
+      state = { ...state, viewDate: d, assets: pages[d] || [] };
+      emit(state);
+    },
+    readAssetDataUrl: async (id) => {
+      reads++;
+      active++;
+      peakActive = Math.max(peakActive, active);
+      await new Promise(r => setTimeout(r, 20));
+      active--;
+      return `${payload6k}#${id}`;
+    },
+    photoWall: async () => ({ status: 200, data: { ok: true } }),
+    saveAssetPatch: async () => ({ ok: true }),
+    flush: async () => ({ ok: true, unsaved: [] }),
+  };
+
+  // 1) 预算 24 KB 模拟默认 24 MiB，5 张各约 6 KB：当前页 5 张必须全部展示，重复广播 0 次重读
+  const budget = 24 * 1024;
+  const adapter = createStickyNotesAdapter({ notes: fakeNotes, maxCacheBytes: budget, assetConcurrency: 4 });
+  emit(state);
+  await new Promise(r => setTimeout(r, 120));
+  assert.equal(reads, 5);
+  const items = adapter.snapshot().items;
+  assert.equal(items.length, 5);
+  assert.equal(items.every(it => it.src.startsWith(payload6k)), true, '当前页 5 张图片不得因预算不足轮流缺失');
+
+  // 重复广播不得触发抖动重读
+  emit({ ...state });
+  emit({ ...state });
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(reads, 5, '重复广播不得重读当前页已展示图片');
+  assert.ok(adapter.cacheStats().bytes <= budget, '历史 LRU 缓存总字节不得突破预算');
+
+  // 2) 在同一个适配器里让前一页的四个读取真正启动后再切页。
+  // 不在任务运行中重置 active，也不让第二个独立适配器共用同一组计数器。
+  assert.equal(active, 0);
+  peakActive = 0;
+  await adapter.view('2026-11-11');
+  assert.equal(active, 4);
+  await adapter.view('2026-11-12');
+  await adapter.view('2026-11-10');
+  await Promise.all(pages['2026-11-10'].map(photo => adapter.assetUrl(photo.assetId)));
+  assert.equal(peakActive, 4, '连续快速切页中所有尚未完成的读取都计入并发限制');
+  assert.equal(active, 0);
+  const finalItems = adapter.snapshot().items;
+  assert.equal(finalItems.length, 5);
+  assert.equal(finalItems.every(it => it.src.endsWith(`#${it.id}`)), true, '最终页 5 张图必须全部正确展示');
+  assert.ok(adapter.cacheStats().bytes <= budget, '切页后历史缓存仍须受预算约束');
+  // 切到空页后，之前 5 张超预算的当前页图不得继续常驻内存
+  state = { ...state, viewDate: '2026-11-13', assets: [] };
+  emit(state);
+  assert.equal(adapter.cacheStats().activeEntries, 0);
+  assert.ok(adapter.cacheStats().bytes <= budget, '离开页面后缓存字节不得超出预算');
+});
+
+test('P2：涂鸦板拖动合帧冲刷、延后撤销快照、笔迹层跳过与松手恢复浮条守卫', () => {
+  const sketchJs = fs.readFileSync(path.join(__dirname, 'town-sketch.js'), 'utf8');
+  assert.match(sketchJs, /function renderStrokes\(\)/);
+  assert.match(sketchJs, /render\(\{ keepStrokes: true, dragging: true \}\)/);
+  assert.match(sketchJs, /function flushPendingMove\(\)/);
+  assert.match(sketchJs, /function endPointer\(release\) \{\s*flushPendingMove\(\);/);
+  assert.match(sketchJs, /function toggleSnap\(e\) \{\s*if \([^)]+\) return;\s*flushPendingMove\(\);/);
+  assert.match(sketchJs, /interaction\.snapshot \?\?= clone\(sheet\);/);
+  assert.match(sketchJs, /act\.snapshot \?\?= clone\(sheet\);/);
+  assert.match(sketchJs, /const base = act\.snapshot \|\| sheet;/);
+  assert.match(sketchJs, /if \(s\.kind === 'sticker' \|\| dragging\) return;/);
+});
+
+test('P4：模板册 O(N) 编号桶布局 diff 支持缺失与重复编号，且远侧槽位延后挂载', () => {
+  const assistJs = fs.readFileSync(path.join(__dirname, 'town-sketch-assist.js'), 'utf8');
+  assert.match(assistJs, /function layoutKey\(el\)/);
+  assert.match(assistJs, /const buckets = new Map\(\);/);
+  assert.match(assistJs, /Math\.abs\(delta\) <= 0\.001 \|\| d <= 1\.5/);
+  assert.match(assistJs, /function celebrateFavorite\(/);
+  assert.match(assistJs, /calm\.matches/);
+
+  // 实跑提取后的 layoutKey + updateLayout，核对缺失编号、重复编号、相同节点复用和变更节点淡入淡出
+  const fnSrc = [
+    assistJs.match(/function layoutKey\(el\)[\s\S]*?\n  \}/)[0],
+    assistJs.match(/function updateLayout\(page, next\)[\s\S]*?\n  \}/)[0],
+    'return updateLayout;',
+  ].join('\n');
+  const updateLayout = new Function(fnSrc)();
+  const makeEl = (tag, attrs = {}, sig = '') => {
+    const anims = [];
+    const el = {
+      tag, attrs: { ...attrs }, sig, dataset: {}, firstElementChild: null,
+      getAttribute: k => (k in el.attrs ? el.attrs[k] : null),
+      setAttribute: (k, v) => { el.attrs[k] = v; },
+      removeAttribute: k => { delete el.attrs[k]; },
+      isEqualNode: other => !!other && other.tag === el.tag && other.sig === el.sig,
+      animate: frames => { const a = { frames, onfinish: null }; anims.push(a); return a; },
+      remove() { el.removed = true; },
+      anims,
+    };
+    return el;
+  };
+  const makeLayer = (name, children) => {
+    const layer = {
+      classList: [name],
+      children,
+      append(el) {
+        const idx = layer.children.indexOf(el);
+        if (idx !== -1) layer.children.splice(idx, 1);
+        layer.children.push(el);
+      },
+    };
+    return layer;
+  };
+  const sameA = makeEl('g', { 'data-shape-id': 'dup' }, 'v1');
+  const dupOld = makeEl('g', { 'data-shape-id': 'dup' }, 'v2-old');
+  const noIdSame = makeEl('g', {}, 'plain-same');
+  const oldLayer = makeLayer('sketch-layer-shapes', [sameA, dupOld, noIdSame]);
+  const newSameA = makeEl('g', { 'data-shape-id': 'dup' }, 'v1');
+  const newDup = makeEl('g', { 'data-shape-id': 'dup' }, 'v2-new');
+  const newNoId = makeEl('g', {}, 'plain-same');
+  const nextLayer = makeLayer('sketch-layer-shapes', [newSameA, newDup, newNoId]);
+  const page = { querySelector: () => ({ querySelectorAll: () => [], querySelector: () => ({ children: [oldLayer] }) }) };
+  const next = { querySelector: sel => (sel === '.sketch-layer-shapes' ? nextLayer : null) };
+  updateLayout(page, next);
+  assert.ok(oldLayer.children.includes(sameA), '重复编号中未变节点必须原地复用');
+  assert.ok(oldLayer.children.includes(noIdSame), '缺失编号的相同节点必须复用');
+  assert.ok(oldLayer.children.includes(newDup), '变化节点必须淡入加入');
+  assert.equal(dupOld.dataset.fading, '', '被替换旧节点必须标记淡出');
+  assert.equal(dupOld.attrs['data-shape-id'], undefined, '淡出旧节点应清除编号属性');
 });

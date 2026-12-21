@@ -75,3 +75,36 @@ test('auth: 密码文件仍是两格缩进加换行，不含明文', async () =>
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('R3: writeTextAtomic 同毫秒 5 并发独占写无冲突，rename 失败清理临时文件', async () => {
+  const root = await tempRoot();
+  try {
+    const file = join(root, 'concurrent.json');
+    await Promise.all(Array.from({ length: 5 }, (_, i) => writeTextAtomic(file, JSON.stringify({ i }))));
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    assert.ok(parsed.i >= 0 && parsed.i < 5);
+    assert.deepEqual(await tmpNames(root), []);
+
+    const { mkdir } = await import('node:fs/promises');
+    const dirTarget = join(root, 'is-dir');
+    await mkdir(dirTarget);
+    await assert.rejects(writeTextAtomic(dirTarget, 'bad'));
+    assert.deepEqual(await tmpNames(root), []);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
+  }
+});
+
+test('R4: settings.json 损坏时拒绝静默覆写并保留原件', async () => {
+  const root = await tempRoot();
+  try {
+    const file = settingsPath(root);
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(join(root, 'config'), { recursive: true });
+    await writeFile(file, '{broken-json', 'utf8');
+    await assert.rejects(saveGateway(root, { provider: 'mock' }), /已损坏|保留原件/);
+    assert.equal(await readFile(file, 'utf8'), '{broken-json');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

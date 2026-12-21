@@ -527,3 +527,150 @@ test('skipReview 排除普通贴（含贴内图）与涂鸦板于每日整理和
   assert.equal(parsedStar.marks.skipReview, true);
   assert.equal(parsedStar.marks.starNote, 'abcd1234');
 });
+
+test('R4：单条损坏的整理记录不阻断其余用户与日期', async (t) => {
+  const { db, notes } = await fixture(t);
+  notes.create('bob', { opId: randomUUID(), noteId: 'bob-good-0001', workDate: yesterday, body: '正常的记录', formatVersion: 1, placement: {} });
+  // 插入一条损坏 result_json 的旧记录（alice）
+  db.prepare('INSERT INTO note_daily_reviews (user_id, work_date, source_key, source_json, result_json) VALUES (?, ?, ?, ?, ?)')
+    .run('alice', yesterday, 'fake-key', '{corrupt', '{corrupt');
+  const seen: string[] = [];
+  const review = new NoteReview(db, notes, async ({ draft }) => { seen.push(draft); return result('ok'); }, () => true);
+  await review.tick(todayKey);
+  assert.ok(seen.some((s) => s.includes('正常的记录')), '坏记录不应阻断 bob 的正常整理');
+});
+
+test('P1：低版本历史贴修改必检出（打破 MAX(row_version)+COUNT 盲区）且覆盖删贴/恢复/相纸/涂鸦/退避/冷启动', async (t) => {
+  const { db, notes } = await fixture(t);
+  const lowId = 'note-low-ver-0001';
+  const highId = 'note-high-ver-0002';
+  notes.create('alice', { opId: randomUUID(), noteId: lowId, workDate: yesterday, body: '低版本原稿', formatVersion: 1, placement: {} });
+  notes.create('alice', { opId: randomUUID(), noteId: highId, workDate: yesterday, body: '高版本原稿', formatVersion: 1, placement: {} });
+  // 将高版本贴推进到 row_version = 5，远高于低版本贴
+  for (let i = 1; i <= 4; i++) {
+    notes.savePlacement('alice', { opId: randomUUID(), noteId: highId, baseRow: i, placement: { x: 10 + i } });
+  }
+  assert.equal(notes.get('alice', highId)?.row_version, 5);
+  assert.equal(notes.get('alice', lowId)?.row_version, 1);
+
+  let clock = Date.parse('2026-11-12T10:00:00Z');
+  let failMode = false;
+  const calls: string[] = [];
+  const review = new NoteReview(
+    db, notes,
+    async ({ draft }) => {
+      calls.push(draft);
+      if (failMode) return null;
+      return result(`整理:${draft.slice(0, 40)}`);
+    },
+    () => true,
+    () => clock,
+  );
+
+  // 首拍整理完成
+  await review.tick(todayKey);
+  assert.equal(calls.length, 1);
+  // 无变化连跑两拍：不重复调用模型
+  await review.tick(todayKey);
+  await review.tick(todayKey);
+  assert.equal(calls.length, 1);
+
+  // CTO 反例：仅改低版本贴正文（row_version 1 -> 2，MAX 仍为 5 且 COUNT 不变）
+  const savedLow = notes.saveBody('alice', { opId: randomUUID(), noteId: lowId, baseRev: 1, formatVersion: 1, body: '低版本已修改' });
+  assert.equal('ok' in savedLow && savedLow.ok, true);
+  assert.equal(notes.get('alice', lowId)?.row_version, 2);
+  await review.tick(todayKey);
+  assert.equal(calls.length, 2, '低版本历史贴被修改必须触发重算');
+  assert.match(calls[1], /低版本已修改/);
+
+  // 软删与恢复
+  notes.setDeleted('alice', { opId: randomUUID(), noteId: lowId, deleted: true });
+  await review.tick(todayKey);
+  assert.equal(calls.length, 3);
+  assert.doesNotMatch(calls[2], /低版本已修改/);
+  notes.setDeleted('alice', { opId: randomUUID(), noteId: lowId, deleted: false });
+  await review.tick(todayKey);
+  assert.equal(calls.length, 4);
+  assert.match(calls[3], /低版本已修改/);
+
+  // 独立相纸批注变更
+  db.prepare(`INSERT INTO note_assets (user_id, asset_id, note_id, work_date, name, mime, ext, byte_size, row_version, x, y, width, height, size, rot, frame, tape_layout, tape_count, label_date, label_text, deleted, created_at, updated_at)
+    VALUES ('alice', 'p1-photo-0001', NULL, ?, 'a.png', 'image/png', 'png', 10, 1, 0, 0, 100, 80, 100, 0, '', 'top', 1, '2026-11-11', '初版批注', 0, '2026-11-11T00:00:00Z', '2026-11-11T00:00:00Z')`).run(yesterday);
+  await review.tick(todayKey);
+  assert.equal(calls.length, 5);
+  db.prepare(`UPDATE note_assets SET label_text = '改后批注更长一些', row_version = row_version + 1, updated_at = '2026-11-11T01:00:00Z' WHERE asset_id = 'p1-photo-0001'`).run();
+  await review.tick(todayKey);
+  assert.equal(calls.length, 6);
+
+  // 失败退避与 clearAutoRetry
+  failMode = true;
+  notes.saveBody('alice', { opId: randomUUID(), noteId: lowId, baseRev: 2, formatVersion: 1, body: '触发失败退避' });
+  await review.tick(todayKey);
+  assert.equal(calls.length, 7);
+  await review.tick(todayKey);
+  assert.equal(calls.length, 7, '退避期内应跳过');
+  review.clearAutoRetry();
+  failMode = false;
+  await review.tick(todayKey);
+  assert.equal(calls.length, 8, 'clearAutoRetry 后必须立刻重试');
+
+  // 冷启动新建实例：稳态不重复调用
+  const cold = new NoteReview(db, notes, async ({ draft }) => { calls.push(draft); return result('cold'); }, () => true, () => clock);
+  await cold.tick(todayKey);
+  assert.equal(calls.length, 8, '冷启动读到库内已完成的 source_key 不得重复调用');
+});
+
+test('P1返工：整理期间写入其他日期/其他用户及外部连接写入均不得被 cleanTick 吞掉', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-review-rework-'));
+  const store = new DouBearStore(root);
+  const extDb = new DatabaseSync(join(root, 'data', 'doubear.sqlite'));
+  t.after(async () => { extDb.close(); store.close(); await rm(root, { recursive: true, force: true }); });
+  const db = store.db;
+  const notes = new NoteStore(db);
+
+  const d1 = '2026-11-11';
+  const d2 = '2026-11-10';
+  const d3 = '2026-11-09';
+  const d4 = '2026-11-08';
+  notes.create('alice', { opId: randomUUID(), noteId: 'p1r-d1-note', workDate: d1, body: '第一天记录', formatVersion: 1, placement: {} });
+
+  const seen: Array<{ user: string; date: string; draft: string }> = [];
+  let inFlightHook: (() => void) | null = null;
+  const review = new NoteReview(db, notes, async ({ draft, date }) => {
+    seen.push({ user: draft.includes('bob') ? 'bob' : 'alice', date, draft });
+    if (inFlightHook) {
+      const fn = inFlightHook;
+      inFlightHook = null;
+      fn();
+    }
+    return result(`总结:${date}`);
+  }, () => true);
+
+  // 1) 整理 d1 过程中写入另一历史日 d2
+  inFlightHook = () => {
+    notes.create('alice', { opId: randomUUID(), noteId: 'p1r-d2-note', workDate: d2, body: '生成期间新增的其他日期', formatVersion: 1, placement: {} });
+  };
+  await review.tick(todayKey);
+  assert.equal(seen.length, 1);
+  // 连续 4 轮普通 tick（无 ignoreWait）必须在第一轮就捕获 d2
+  await review.tick(todayKey);
+  assert.equal(seen.some((s) => s.date === d2 && s.draft.includes('生成期间新增的其他日期')), true, '生成期间新增的其他历史日必须被下一轮普通 tick 捕获');
+
+  // 2) 整理 d3（alice）过程中写入另一用户 bob 的历史记录
+  notes.create('alice', { opId: randomUUID(), noteId: 'p1r-d3-alice', workDate: d3, body: 'alice第三天', formatVersion: 1, placement: {} });
+  inFlightHook = () => {
+    notes.create('bob', { opId: randomUUID(), noteId: 'p1r-d3-bob', workDate: d3, body: 'bob生成期间新增', formatVersion: 1, placement: {} });
+  };
+  await review.tick(todayKey);
+  await review.tick(todayKey);
+  assert.equal(seen.some((s) => s.draft.includes('bob生成期间新增')), true, '生成期间跨用户写入必须被下一轮普通 tick 捕获');
+
+  // 3) 稳态缓存 cleanTick 后，通过另一个 SQLite 连接写入 d4
+  await review.tick(todayKey);
+  const countBeforeExt = seen.length;
+  extDb.prepare(`INSERT INTO notes (user_id, note_id, work_date, body, format_version, content_rev, row_version, x, y, width, height, color, z, deleted, created_at, updated_at)
+    VALUES ('alice', 'p1r-d4-ext', ?, '外部连接写入', 1, 1, 1, 0, 0, 300, 270, 'yellow', 0, 0, '2026-11-08T10:00:00Z', '2026-11-08T10:00:00Z')`).run(d4);
+  await review.tick(todayKey);
+  assert.equal(seen.length, countBeforeExt + 1, '外部数据库连接写入必须打破 cleanTick 并触发整理');
+  assert.equal(seen.some((s) => s.date === d4 && s.draft.includes('外部连接写入')), true);
+});

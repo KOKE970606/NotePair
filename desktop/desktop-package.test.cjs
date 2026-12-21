@@ -91,10 +91,43 @@ test('NSIS 只认本次唯一产物，分开核对正式包和验收包，拒绝
   `);
 });
 
+test('网页预载、连接页和手账共用包内 WOFF2 字库，保留许可和仓库原稿', () => {
+  const fonts = build.extraResources.find(e => e.to === 'assets/fonts').filter;
+  const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
+  const css = read('assets/fonts/font-face.css');
+  const entry = read('services/doubear/web/index.html');
+  const page = read('services/doubear/web/page.css');
+  const connect = read('desktop/connect.html');
+  assert.doesNotMatch([css, entry, page, connect, ...fonts].join('\n'), /\.ttf|font\/ttf|truetype/i);
+  assert.match(entry, /LXGWWenKaiLite-Regular\.woff2" as="font" type="font\/woff2" crossorigin/);
+  for (const text of [page, connect]) assert.match(text, /LXGWWenKaiLite-Regular\.woff2/);
+  for (const name of ['LXGWWenKaiLite', 'LXGWMarkerGothic', 'Yozai']) {
+    const font = name + '-Regular.woff2';
+    assert.ok(fonts.includes(font) && css.includes(font), font);
+    assert.ok(fs.existsSync(path.join(__dirname, '../assets/fonts', name + '-Regular.ttf')));
+    const data = fs.readFileSync(path.join(__dirname, '../assets/fonts', font));
+    assert.equal(data.toString('ascii', 0, 4), 'wOF2');
+    assert.equal(data.readUInt32BE(8), data.length);
+  }
+  for (const license of ['OFL-LXGW-WenKai-Lite.txt', 'OFL-LXGW-Marker-Gothic.txt', 'OFL-Yozai.txt']) {
+    assert.ok(fonts.includes(license) && read('assets/fonts/' + license).length > 0);
+  }
+});
+
 test('相纸清单覆盖九宫格底纸、雏菊和各色胶带实际请求的图片', async t => {
   const { makeCardContent } = await import('./photo-card.js');
   const artwork = build.extraResources.find(entry => entry.to === 'assets/art/town-v1/polaroid-next');
-  const css = fs.readFileSync(path.join(__dirname, 'town.css'), 'utf8');
+  const css = ['town.css', 'photo-wall.css'].map(name => {
+    const text = fs.readFileSync(path.join(__dirname, name), 'utf8');
+    assert.match(text, /paper-base\.webp['"]\) 96 fill \/ 16px/);
+    return text;
+  }).join('\n');
+  const { imageInfo } = require('./image-format.cjs');
+  for (const [name, width, height] of [['paper-base', 1122, 1402], ['flower-daisy', 320, 273]]) {
+    const file = path.join(__dirname, artwork.from, name);
+    assert.ok(fs.existsSync(file + '.png'));
+    assert.deepEqual(imageInfo(fs.readFileSync(file + '.webp')), { mime: 'image/webp', width, height });
+  }
   const images = new Set([...css.matchAll(/url\(['"]?(\.\.\/assets\/art\/town-v1\/polaroid-next\/[^'")]+)['"]?\)/g)].map(match => match[1]));
   const previous = global.document;
   t.after(() => {
@@ -132,7 +165,9 @@ test('预组装只带小助手程序和相纸运行图，保留信纸、字体�
   const before = path.join(root, 'before');
   const photo = 'assets/art/town-v1/polaroid-next';
   const after = [path.join(resources, photo), ...['keycount', 'tray-helper'].map(h => path.join(resources, 'app', h))];
-  assert.deepEqual(fs.readdirSync(after[0]).sort(), ['flower-daisy.png', 'paper-base.png']);
+  assert.deepEqual(fs.readdirSync(after[0]).sort(), ['flower-daisy.webp', 'paper-base.webp']);
+  assert.deepEqual(fs.readdirSync(path.join(resources, 'assets/art/desktop-tray')).sort(),
+    require('./tray-box-physics.cjs').artFiles().sort());
   for (const dir of after.slice(1)) assert.deepEqual(fs.readdirSync(dir), [path.basename(dir) + '.exe']);
   for (const file of ['fx.html', 'tray-stage.html']) {
     const html = fs.readFileSync(path.join(resources, 'app', file), 'utf8');
@@ -156,7 +191,7 @@ test('预组装只带小助手程序和相纸运行图，保留信纸、字体�
   }
   for (const item of ['app/photo-camera.svg', 'app/photo-window.cjs', 'app/photo-preload.cjs', 'app/photo-cache.cjs',
     'app/photo-wall.html', 'app/photo-wall.css', 'app/photo-wall.js', 'app/kb.js', 'app/kb-lens.svg',
-    'assets/looseleaf/ink-stamp.svg', 'assets/art/desktop-tray/tray-work.png', 'assets/art/desktop-tray/tray-topics.png']) {
+    'assets/looseleaf/ink-stamp.svg', 'assets/art/desktop-tray/tray-work.png', 'assets/art/desktop-tray/tray-topics.webp']) {
     assert.ok(fs.statSync(path.join(resources, item)).size > 0);
   }
   for (const { from, to, filter } of build.extraResources) {

@@ -33,7 +33,7 @@ test('writeDurable: 写成功、覆盖、没有遗留临时文件', async () => 
     assert.deepEqual(fs.readFileSync(file), bytes);
     assert.deepEqual(tmpNames(dir), []);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
   }
 });
 
@@ -43,7 +43,7 @@ test('writeDurable: 目录不存在就抛', async () => {
     await assert.rejects(writeDurable(path.join(dir, 'missing', 'a.json'), 'x'));
     assert.deepEqual(fs.readdirSync(dir), []);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
   }
 });
 
@@ -57,7 +57,7 @@ test('writeTextSync: 写成功、覆盖、会建目录、没有遗留临时文�
     assert.equal(fs.readFileSync(file, 'utf8'), '第二份\n');
     assert.deepEqual(tmpNames(dir), []);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
   }
 });
 
@@ -69,7 +69,7 @@ test('writeTextSync: 目录建不出来就抛', () => {
     assert.throws(() => writeTextSync(path.join(blocked, 'a.json'), '{}'));
     assert.equal(fs.readFileSync(blocked, 'utf8'), 'x');
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
   }
 });
 
@@ -109,7 +109,7 @@ test('LocalNoteStore: 贴、原图、原图记录的字节不变', async () => {
     assert.equal(fs.readFileSync(path.join(store.assetDir('user-1'), 'meta', 'pic-1.json'), 'utf8'), metaText);
     assert.deepEqual(tmpNames(dir), []);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
   }
 });
 
@@ -123,7 +123,7 @@ test('来信读过记号仍是紧凑 JSON', () => {
     assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify({ read: [key] }));
     assert.deepEqual(tmpNames(dir), []);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
   }
 });
 
@@ -157,7 +157,7 @@ test('键鼠次数仍是紧凑 JSON，写成功才算存过', async () => {
     assert.deepEqual(state.days['2026-11-24']['8'], [2, 3]);
     assert.deepEqual(tmpNames(dir), []);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
   }
 });
 
@@ -176,6 +176,26 @@ test('桌宠位置和更新状态仍是两格缩进加换行', () => {
     assert.equal(fs.readFileSync(file, 'utf8'), pretty);
     assert.equal(fs.readFileSync(file, 'utf8'), '{\n  "x": 12,\n  "y": 34,\n  "size": "75%"\n}\n');
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
+  }
+});
+
+test('R3: writeDurable / writeTextSync 同毫秒并发独占写无冲突，失败后清理临时文件不残留', async () => {
+  const dir = tempDir();
+  try {
+    const target = path.join(dir, 'concurrent.json');
+    await Promise.all(Array.from({ length: 5 }, (_, i) => writeDurable(target, JSON.stringify({ i }))));
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assert.ok(parsed.i >= 0 && parsed.i < 5);
+    assert.deepEqual(tmpNames(dir), []);
+
+    // 目标已是目录时 rename 失败，应抛原错并清理本次创建的临时文件
+    const dirTarget = path.join(dir, 'as-dir');
+    fs.mkdirSync(dirTarget);
+    await assert.rejects(writeDurable(dirTarget, 'bad'));
+    assert.throws(() => writeTextSync(dirTarget, 'bad'));
+    assert.deepEqual(tmpNames(dir), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
   }
 });

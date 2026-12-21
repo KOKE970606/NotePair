@@ -517,7 +517,7 @@ async function loadStats() {
   );
 }
 
-const KB_KIND = { line: '一行', note: '整张', memo: '想记住' };
+const KB_KIND = { line: '一行', note: '整张', sketch: '涂鸦板', memo: '想记住' };
 async function loadKb() {
   const r = await api('/api/admin/kb');
   if (r.status === 401) return show('login');

@@ -58,7 +58,7 @@ section:nth-child(even) .ll-imprint { transform: rotate(2.8deg); }
 .card[aria-pressed=true] { outline: 2px dashed #9f6944; outline-offset: 5px; }
 .card[aria-pressed=true]::after { content: "✓"; display: grid; place-items: center; position: absolute; top: -9px; right: -9px; z-index: 4; width: 24px; height: 24px; color: #543922; border-radius: 55% 42% 54% 48%; transform: rotate(-6deg); background: #ffda74; font: bold 16px/1 sans-serif; }
 .card > * { pointer-events: none; }
-.paper { position: absolute; inset: 0; border: 16px solid transparent; border-image: url('../assets/art/town-v1/polaroid-next/paper-base.png') 96 fill / 16px / 0 stretch; }
+.paper { position: absolute; inset: 0; border: 16px solid transparent; border-image: url('../assets/art/town-v1/polaroid-next/paper-base.webp') 96 fill / 16px / 0 stretch; }
 .picture { position: relative; display: block; width: 100%; background: #e9dfcd; }
 .picture img { display: block; width: 100%; height: auto; }
 .picture.missing { display: grid; place-items: center; aspect-ratio: 1; font-size: 14px; color: var(--quiet); }

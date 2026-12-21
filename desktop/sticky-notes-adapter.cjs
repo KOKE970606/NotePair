@@ -1,6 +1,6 @@
 // 正式记录 ↔ 小镇窗口里条目的形状。只管内容与摆放的存取，不管窗口、手势和回收。
 // 与正式存储同一套纸色（见 note-kinds.cjs）；独立相纸条目需要一个基础色。
-const { COLORS, NOTE_ID, BODY_MAX, DRINK_COLORS, SKETCH_COLOR } = require('./note-kinds.cjs');
+const { COLORS, NOTE_ID, BODY_MAX, DRINK_COLORS, SKETCH_COLOR, STAR_KEY } = require('./note-kinds.cjs');
 const { validSticker } = require('./pen-sketch.cjs');
 
 const imageFields = new Set(['kind', 'id', 'assetId', 'x', 'y', 'w', 'h', 'seed']);
@@ -9,6 +9,7 @@ function isSketchBody(body, belongs = () => false, library = []) {
     const data = JSON.parse(body);
     if (data?.kind !== 'sketch' || data.v !== 1 || typeof data.title !== 'string' ||
         !Array.isArray(data.shapes) || !Array.isArray(data.edges) || !Array.isArray(data.strokes)) return false;
+    if (data.starNote !== undefined && (typeof data.starNote !== 'string' || !STAR_KEY.test(data.starNote))) return false;
     const ids = new Set(), stickerIds = new Set();
     for (const s of data.shapes) {
       // 互拖按贴纸实例编号交接，同一张纸里不能再有别的形状占用该编号。
@@ -29,53 +30,165 @@ function isSketchBody(body, belongs = () => false, library = []) {
   } catch { return false; }
 }
 
+const DEFAULT_ASSET_CACHE_BYTES = 24 * 1024 * 1024;
+const DEFAULT_ASSET_CONCURRENCY = 4;
+
 /**
  * 把正式记录映射成窗口里的条目：
  * { id, kind, day, color, x, y, width, height, body, formatVersion, status }
  */
-function createStickyNotesAdapter({ notes }) {
+function createStickyNotesAdapter({
+  notes,
+  maxCacheBytes = DEFAULT_ASSET_CACHE_BYTES,
+  assetConcurrency = DEFAULT_ASSET_CONCURRENCY,
+}) {
   if (!notes) throw new Error('缺少正式便利贴存储');
+  const cacheBudget = Number.isFinite(maxCacheBytes) && maxCacheBytes >= 0 ? Math.floor(maxCacheBytes) : DEFAULT_ASSET_CACHE_BYTES;
+  const maxParallel = Number.isFinite(assetConcurrency) && assetConcurrency >= 1 ? Math.floor(assetConcurrency) : DEFAULT_ASSET_CONCURRENCY;
   let latest = notes.snapshot();
   let lastError = '';
   const listeners = new Set();
   /** 存不下的正文（超长）：记下原因，flush 时报没存住，直到改短。 */
   const rejected = new Map();
-  /** assetId -> 已取回的原图 data URL；取不到就不显示，避免假图。 */
-  const assetSrc = new Map();
+  /** 当前页面展示集合：保证当页图片完整显示、不因历史预算抖动缺失；离页即迁出。 */
+  const activePageSrc = new Map();
+  /** 按主机、账号隔离。日期随缓存项一起淘汰，不为翻过的每一天永久保留一份图片编号。 */
+  const historyCache = new Map();
   const assetLoads = new Map();
-  const photoIds = state => new Set((state.assets || [])
-    .filter(asset => asset.noteId == null && asset.workDate === state.viewDate && !asset.deleted)
-    .map(asset => asset.assetId));
-  let livePhotos = photoIds(latest);
+  const readQueue = new Map();
+  let inFlightReads = 0;
+  let historyBytes = 0;
+  const scopeOf = state => (state?.user?.id && !state.needsLogin ? `${state.templateScope || ''}#${state.user.id}` : '');
+  const pagePhotos = state => state.needsLogin ? [] : (state.assets || []).filter(asset =>
+    asset.noteId == null && asset.workDate === state.viewDate && !asset.deleted && !asset.purged);
+  const photoIds = state => new Set(pagePhotos(state).map(asset => asset.assetId));
+  let cacheScope = scopeOf(latest);
   let assetOwnerEpoch = 0;
+  let livePhotos = photoIds(latest);
   let assetSyncToken = 0;
 
+  function cancelRead(assetId) {
+    const job = readQueue.get(assetId);
+    readQueue.delete(assetId);
+    assetLoads.delete(assetId);
+    if (job) job.resolve('');
+  }
+
+  function clearAssetCaches() {
+    for (const id of assetLoads.keys()) cancelRead(id);
+    activePageSrc.clear();
+    historyCache.clear();
+    historyBytes = 0;
+  }
+
+  function evictAsset(assetId) {
+    cancelRead(assetId);
+    activePageSrc.delete(assetId);
+    const entry = historyCache.get(assetId);
+    if (entry) {
+      historyCache.delete(assetId);
+      historyBytes -= entry.bytes;
+    }
+  }
+
+  function getCachedAsset(assetId) {
+    const active = activePageSrc.get(assetId);
+    if (active) return active;
+    const entry = historyCache.get(assetId);
+    if (entry) {
+      historyCache.delete(assetId);
+      historyCache.set(assetId, entry);
+      if (livePhotos.has(assetId)) activePageSrc.set(assetId, entry.url);
+      return entry.url;
+    }
+    return '';
+  }
+
+  function hasCachedAsset(assetId) {
+    return activePageSrc.has(assetId) || historyCache.has(assetId);
+  }
+
+  function putHistoryCache(assetId, url) {
+    const prev = historyCache.get(assetId);
+    if (prev) {
+      historyCache.delete(assetId);
+      historyBytes -= prev.bytes;
+    }
+    const bytes = Buffer.byteLength(url, 'utf8');
+    if (bytes > cacheBudget) return;
+    while (historyBytes + bytes > cacheBudget && historyCache.size > 0) {
+      const victim = historyCache.keys().next().value;
+      const removed = historyCache.get(victim);
+      historyCache.delete(victim);
+      historyBytes -= removed.bytes;
+    }
+    historyCache.set(assetId, { url, bytes, day: latest.viewDate });
+    historyBytes += bytes;
+  }
+
+  function storeAsset(assetId, url) {
+    if (livePhotos.has(assetId)) activePageSrc.set(assetId, url);
+    putHistoryCache(assetId, url);
+  }
+
+  function drainReadQueue() {
+    while (inFlightReads < maxParallel && readQueue.size) {
+      const [id, job] = readQueue.entries().next().value;
+      readQueue.delete(id);
+      // 切号、翻页、删图都会注销旧任务。即使图片编号相同，也只允许原任务读图和回填。
+      const current = () => assetLoads.get(id) === job.pending && livePhotos.has(id);
+      inFlightReads++;
+      Promise.resolve()
+        .then(() => current() ? notes.readAssetDataUrl(id) : '')
+        .then(url => {
+          if (!url || !current()) return '';
+          storeAsset(id, url);
+          return url;
+        })
+        .catch(() => '')
+        .then(result => {
+          inFlightReads--;
+          job.resolve(current() ? result : '');
+          drainReadQueue();
+        });
+    }
+  }
+
   function setLatest(state) {
-    if (state.user?.id !== latest.user?.id) {
+    const nextScope = scopeOf(state);
+    if (nextScope !== cacheScope || state.user?.id !== latest.user?.id) {
       assetOwnerEpoch++;
-      assetSrc.clear();
-      assetLoads.clear();
+      cacheScope = nextScope;
+      clearAssetCaches();
       rejected.clear();
       lastError = '';
     }
-    // 只留当前画板的原图。翻页、撕掉或彻底删除后，迟到的读取也不得重新挂回来。
-    livePhotos = photoIds(state);
-    for (const id of assetSrc.keys()) if (!livePhotos.has(id)) assetSrc.delete(id);
-    for (const id of assetLoads.keys()) if (!livePhotos.has(id)) assetLoads.delete(id);
+    const nextLive = photoIds(state);
+    // 已删/永久删条目立即逐出；曾经在当前页但现已消失的相纸也立即逐出。
+    for (const asset of state.assets || []) {
+      if (asset?.deleted || asset?.purged) evictAsset(asset.assetId);
+    }
+    if (state.viewDate === latest.viewDate) {
+      for (const id of livePhotos) if (!nextLive.has(id)) evictAsset(id);
+    } else {
+      // 回访时移除已从该日消失的照片。离页只释放显示引用，不重复称量或回填已淘汰的原图。
+      for (const [id, entry] of historyCache) {
+        if (entry.day === state.viewDate && !nextLive.has(id)) evictAsset(id);
+      }
+      activePageSrc.clear();
+      for (const id of assetLoads.keys()) cancelRead(id);
+    }
+    livePhotos = nextLive;
     latest = state;
   }
 
-  /** 补齐画板上相纸的图源，复用渲染器正在发起的读取。 */
+  /** 通过全局并发信号量补齐当前画板缺图，连续切页也不突破上限。 */
   async function syncAssetSrc() {
     const token = ++assetSyncToken;
-    let changed = false;
-    for (const assetId of livePhotos) {
-      if (assetSrc.has(assetId)) continue;
-      const url = await assetUrl(assetId);
-      if (token !== assetSyncToken) return;
-      changed ||= Boolean(url);
-    }
-    if (changed) publish();
+    const missing = [...livePhotos].filter(id => !hasCachedAsset(id));
+    if (!missing.length) return;
+    const results = await Promise.all(missing.map(assetId => assetUrl(assetId)));
+    if (token === assetSyncToken && results.some(Boolean)) publish();
   }
 
   function noteItem(note) {
@@ -101,8 +214,7 @@ function createStickyNotesAdapter({ notes }) {
   function itemsOf(state) {
     const notes = state.notes.filter(note => note.workDate === state.viewDate).map(noteItem);
     // 仅画板独立图片作为相纸。草图插图由所属纸按需读取。
-    const photos = (state.assets || [])
-      .filter((asset) => asset.noteId == null && asset.workDate === state.viewDate && !asset.deleted)
+    const photos = pagePhotos(state)
       .map((asset) => ({
         id: asset.assetId,
         kind: 'photo',
@@ -117,7 +229,7 @@ function createStickyNotesAdapter({ notes }) {
         rowVersion: asset.rowVersion,
         dirty: asset.status !== 'saved',
         placement: asset.placement,
-        src: assetSrc.get(asset.assetId) || '',
+        src: getCachedAsset(asset.assetId),
         formal: true,
       }));
     return [...notes, ...photos];
@@ -284,7 +396,9 @@ function createStickyNotesAdapter({ notes }) {
         !isSketchBody(input.body, id => id === input.assetId ? input.toBoard === false : notes.hasSketchImage(input.noteId, id), latest.stickerLibrary)) {
       return { ok: false, error: '涂鸦板内容或图片归属不对' };
     }
-    return notes.moveSketchImage(input);
+    const res = await notes.moveSketchImage(input);
+    if (res?.ok && input.toBoard === false && input.assetId) evictAsset(input.assetId);
+    return res;
   }
 
   async function sticker(input) {
@@ -300,17 +414,16 @@ function createStickyNotesAdapter({ notes }) {
 
   async function assetUrl(assetId) {
     if (!livePhotos.has(assetId)) return '';
-    if (assetSrc.has(assetId)) return assetSrc.get(assetId);
+    const hit = getCachedAsset(assetId);
+    if (hit) return hit;
     if (assetLoads.has(assetId)) return assetLoads.get(assetId);
-    const epoch = assetOwnerEpoch;
-    const pending = Promise.resolve(notes.readAssetDataUrl?.(assetId)).then(url => {
-      if (!url || epoch !== assetOwnerEpoch || assetLoads.get(assetId) !== pending) return '';
-      assetSrc.set(assetId, url);
-      return url;
-    }).catch(() => '').finally(() => {
+    let resolveJob;
+    const pending = new Promise(resolve => { resolveJob = resolve; }).finally(() => {
       if (assetLoads.get(assetId) === pending) assetLoads.delete(assetId);
     });
     assetLoads.set(assetId, pending);
+    readQueue.set(assetId, { pending, resolve: resolveJob });
+    drainReadQueue();
     return pending;
   }
 
@@ -325,6 +438,7 @@ function createStickyNotesAdapter({ notes }) {
   function remove(id) {
     if (!NOTE_ID.test(String(id))) return;
     if (livePhotos.has(id)) {
+      evictAsset(id);
       void notes.saveAssetPatch(id, { deleted: true });
       return;
     }
@@ -359,10 +473,24 @@ function createStickyNotesAdapter({ notes }) {
     assetUrl,
     sketchImageUrl: (noteId, assetId) => notes.sketchImageUrl(noteId, assetId),
     photoOwner: () => notes.photoOwner(),
-    photoWall: (action, data) => notes.photoWall(action, data),
+    photoWall: async (action, data) => {
+      const res = await notes.photoWall(action, data);
+      if (action === 'purge' && res?.status === 200) {
+        if (data?.assetId) evictAsset(data.assetId);
+        if (Array.isArray(data?.assetIds)) for (const id of data.assetIds) evictAsset(id);
+      }
+      return res;
+    },
     photoImage: (assetId, full = false) => notes.photoImage(assetId, full),
+    cacheStats: () => ({ entries: historyCache.size, bytes: historyBytes, maxBytes: cacheBudget, activeEntries: activePageSrc.size }),
     remove,
     holdDay: (key, active) => notes.holdDay?.(key, active),
+    setBeforeDayRollover: fn => notes.setBeforeDayRollover?.(async (info) => {
+      if (typeof fn !== 'function') return { ok: true };
+      const raw = notes.snapshot();
+      if (!raw.user || raw.user.id !== info.owner || raw.today !== info.fromDate) return { ok: false };
+      return fn({ ...info, accountName: raw.user.name });
+    }),
     readReview: (date, run) => notes.readReview(date, run),
     letters: () => notes.letters?.() ?? null,
     dayMeta: (date, patch) => notes.dayMeta(date, patch),
@@ -375,7 +503,9 @@ function createStickyNotesAdapter({ notes }) {
     // 过去的日子补星：只认「除了星什么都没变」的正文，存储层再查一遍。
     stars: (id, body) => {
       if (!NOTE_ID.test(String(id)) || typeof body !== 'string' || !latest.user || latest.needsLogin) return { ok: false };
-      return notes.editStars?.(id, body, 2) ?? { ok: false };
+      const note = latest.notes.find(row => row.noteId === id);
+      if (!note) return { ok: false };
+      return notes.editStars?.(id, body, note.placement.color === SKETCH_COLOR ? 1 : 2) ?? { ok: false };
     },
     // 过去的日子挪位置：只认 x、y，存储层再查一遍是不是过去的日子。
     moveHistory: (id, place, kind) => {

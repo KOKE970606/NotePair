@@ -9,6 +9,45 @@ export function unpack(note) {
   return parseBody(note.body, note.formatVersion);
 }
 
+// 行号沿用原文（对外从 1 开始），跳过图表内部。用行号和整贴版本定位，重名的事项也能分开改。
+const checks = { todo: '☐', doing: '◐', done: '☑' };
+export function paperTasks({ text, marks }) {
+  const rows = text.split('\n'), urgent = new Set(marks.pri || []), tasks = [];
+  for (let i = 0; i < rows.length; i++) {
+    const block = readBlock(rows, i);
+    if (block) { i = block.end - 1; continue; }
+    const m = /^(?:　　)*([☐◐☑])\s?(.*)$/.exec(rows[i]);
+    if (!m) continue;
+    const state = m[1] === checks.done ? 'done' : m[1] === checks.doing ? 'doing' : 'todo';
+    tasks.push({ line: i + 1, text: m[2], state, urgent: state !== 'done' && urgent.has(i) });
+  }
+  return tasks;
+}
+
+export function setPaperTask(note, { line, state, urgent }) {
+  const parsed = unpack(note), task = paperTasks(parsed).find(t => t.line === line);
+  if (!task) throw Error('请用 note read 核对待办的原文行号');
+  if (state === undefined && urgent === undefined) throw Error('请指定待办状态或加急标记');
+  if (state !== undefined && !Object.hasOwn(checks, state)) throw Error('状态可选 todo、doing 或 done');
+  task.state = state ?? task.state;
+  if (task.state === 'done' && urgent) throw Error('已完成的事项不能加急');
+  task.urgent = task.state !== 'done' && (urgent ?? task.urgent);
+  const { text, marks, images } = parsed, rows = text.split('\n'), i = line - 1;
+  // 只替换一个等宽的状态字符，保留缩进、重点范围及原始正文。与手点一致，完成后取消本行加急。
+  const next = rows[i].replace(/[☐◐☑]/, checks[task.state]);
+  if (next === rows[i] && !!marks.pri?.includes(i) === task.urgent) return { body: note.body, task };
+  rows[i] = next;
+  const pri = new Set(marks.pri || []);
+  if (task.urgent) pri.add(i);
+  else pri.delete(i);
+  if (pri.size > 5000) throw Error('这张贴的加急项已满，请先取消不再紧急的标记');
+  if (pri.size) marks.pri = [...pri].sort((a, b) => a - b);
+  else delete marks.pri;
+  const body = serializeBody(rows.join('\n'), marks, images);
+  if (text.length > 100000 || body.length > kinds.BODY_MAX) throw Error('文字或格式太多，请分几张贴');
+  return { body, task };
+}
+
 // 整贴星是知识库去重的凭据。重复加星沿用原编号，不重新解析 Markdown，也不碰行星。
 export function setPaperStar(note, on) {
   const { text, marks, images } = unpack(note);

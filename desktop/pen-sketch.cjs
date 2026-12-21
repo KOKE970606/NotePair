@@ -1,5 +1,6 @@
 // 涂鸦板（F27）的校验、自动纠偏与自动排版引擎。与 town-sketch.js 共用同一套尺寸、色板和结构口径。
 const crypto = require('node:crypto');
+const { STAR_KEY } = require('./note-kinds.cjs');
 const { validSticker, USER_ART, palette, columns, frameInk, paperSize, fitPaper } = require('./doodle-templates.js');
 const { makeCard } = require('./doodle-cards.js');
 
@@ -118,6 +119,7 @@ function parseSketch(raw) {
       shapes: Array.isArray(parsed.shapes) ? parsed.shapes : [],
       edges: Array.isArray(parsed.edges) ? parsed.edges : [],
       strokes: Array.isArray(parsed.strokes) ? parsed.strokes : [],
+      ...(typeof parsed.starNote === 'string' && STAR_KEY.test(parsed.starNote) ? { starNote: parsed.starNote } : {}),
       ...(parsed.autoCarry === true ? { autoCarry: true } : {}),
       ...(parsed.skipReview === true ? { skipReview: true } : {}),
     };
@@ -636,6 +638,8 @@ function shiftAll(shapes, edges, strokes, dx, dy) {
 }
 
 function serializeSketch(sheet, previous) {
+  // 整板更新、增量更新都只沿用原星。新建与复制不从输入认领别的板的星。
+  if (previous?.starNote) sheet.starNote = previous.starNote;
   // 样例原文只从原板继承，不能让一处改字把其余样例变成用户记录。
   if (previous) {
     for (const [list, field] of [['shapes', 'sampleText'], ['edges', 'sampleLabel']]) {

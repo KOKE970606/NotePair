@@ -304,12 +304,12 @@ async function openTownAccount() {
     await pen?.settle();
     if (!(await town.flush()).ok) return;
     town.stop();
-    await notesDesktop.localStore.forgetIdentity();
     const base = config.serverUrl.replace(/\/+$/, '');
     const response = await sessionFetch(`${base}/api/auth/logout`, { method: 'POST' });
     if (!response.ok) throw new Error('主机未能退出登录');
-    await session.defaultSession.cookies.remove(base, 'doubear_user');
     notesDesktop.clearIdentity();
+    await notesDesktop.localStore.forgetIdentity();
+    await session.defaultSession.cookies.remove(base, 'doubear_user');
     // 退出后直接是登录页，不再先显示一个空的小镇。
     await openTownLogin();
   } catch {
@@ -587,20 +587,22 @@ async function shutdownAll() {
   await pen?.settle();
   if (town && !(await town.flush()).ok) return false;
   if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
-  pen?.close();
+  // 核心数据已落盘后，逐项隔离清理失败，避免把进程留在已停止同步的僵尸态。
+  const logCleanup = (label, error) => console.error(`${label}清理失败`, error?.message || error);
+  try { await pen?.close(); } catch (error) { logCleanup('CLI 管道', error); }
   // 先把原生桌面图标放回来，再停小助手并继续退出收尾。
-  if (desktopTray) await desktopTray.stop();
+  try { await desktopTray?.stop(); } catch (error) { logCleanup('桌面收纳盒', error); }
   // 键盘和鼠标的次数：关掉小助手、存盘、再交一次主机（最多等 3 秒）。
-  await keyCount?.stop();
+  try { await keyCount?.stop(); } catch (error) { logCleanup('键鼠计数', error); }
   // 下好了但没点开的新版：都保存完了，退出时顺手装上，下次打开就是新版。
-  await updater?.installOnQuit();
-  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.destroy();
-  await personal?.stop();
-  if (restartRequested) app.relaunch();
+  try { await updater?.installOnQuit(); } catch (error) { logCleanup('更新安装', error); }
+  try { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.destroy(); } catch (error) { logCleanup('设置窗口', error); }
+  try { await personal?.stop(); } catch (error) { logCleanup('单机服务', error); }
+  try { if (restartRequested) app.relaunch(); } catch (error) { logCleanup('重启请求', error); }
   quitSettled = true;
-  town?.shutdown();
-  fxLayer?.destroy();
-  savePetPosition();
+  try { await town?.shutdown(); } catch (error) { logCleanup('小镇窗口', error); }
+  try { fxLayer?.destroy(); } catch (error) { logCleanup('动画层', error); }
+  try { savePetPosition(); } catch (error) { logCleanup('桌宠位置', error); }
   return true;
 }
 
@@ -619,7 +621,7 @@ app.on('before-quit', (event) => {
       quitPending = false;
       if (!quitSettled) {
         quitting = false;
-        if (soloCheck) town?.show(true);
+        if (soloCheck || (town && !town.isVisible())) town?.show(true);
       }
     }
   })();

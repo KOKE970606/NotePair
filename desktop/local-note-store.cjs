@@ -23,6 +23,7 @@ function serialize(record) {
     synced: record.synced,
     desired: record.desired,
     op: record.op,
+    rejected: record.rejected || undefined,
     conflict: record.conflict || undefined,
     updatedAt: record.updatedAt,
   };
@@ -30,6 +31,16 @@ function serialize(record) {
 
 /** 每张贴一个文件，先写临时文件并刷盘再改名，避免半截稿。 */
 class LocalNoteStore {
+  // 多个账号共用一个离线入口。确认、切号、登出按调用顺序写，避免旧文件晚改名覆盖新身份。
+  #identityWrites = Promise.resolve();
+
+  #queueIdentity(write) {
+    const result = this.#identityWrites.then(write);
+    // 本次错误仍交还调用者，但不能阻塞下一次登录或清理。
+    this.#identityWrites = result.catch(() => {});
+    return result;
+  }
+
   constructor(root, serverUrl) {
     // 历史目录名，存着用户的本机稿，不改。
     this.base = path.join(root, 'sticky-m2', hostKeyOf(serverUrl));
@@ -53,8 +64,8 @@ class LocalNoteStore {
       if (!name.endsWith('.json')) continue;
       try {
         out.push(JSON.parse(await fsp.readFile(path.join(dir, name), 'utf8')));
-      } catch {
-        /* 坏文件跳过，不阻塞其余贴 */
+      } catch (error) {
+        console.warn('本机草稿读取失败，保留原件并跳过', name, error?.code || error?.name);
       }
     }
     return out;
@@ -115,6 +126,7 @@ class LocalNoteStore {
 
   /** 上次由服务确认过的账号：断线重开时用来找回本机稿，不靠猜。 */
   async lastIdentity() {
+    await this.#identityWrites;
     try {
       const raw = JSON.parse(await fsp.readFile(path.join(this.base, 'last-identity.json'), 'utf8'));
       if (raw && typeof raw.id === 'string' && USER_ID.test(raw.id) && typeof raw.name === 'string') {
@@ -128,24 +140,21 @@ class LocalNoteStore {
 
   async rememberIdentity(user, timezone) {
     if (!user || !USER_ID.test(user.id)) return;
-    try {
+    const data = JSON.stringify({ id: user.id, name: user.name, timezone, at: new Date().toISOString() });
+    return this.#queueIdentity(async () => {
       await fsp.mkdir(this.base, { recursive: true });
-      await fsp.writeFile(
-        path.join(this.base, 'last-identity.json'),
-        `${JSON.stringify({ id: user.id, name: user.name, timezone, at: new Date().toISOString() })}\n`,
-        'utf8',
-      );
-    } catch {
-      /* 记不住身份不影响正文 */
-    }
+      await writeDurable(path.join(this.base, 'last-identity.json'), data + '\n');
+    });
   }
 
   async forgetIdentity() {
-    try {
-      await fsp.unlink(path.join(this.base, 'last-identity.json'));
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
+    return this.#queueIdentity(async () => {
+      try {
+        await fsp.unlink(path.join(this.base, 'last-identity.json'));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    });
   }
 
   /* ---------------- 图片：原图与待补传操作都先落本机 ---------------- */
@@ -195,6 +204,7 @@ class LocalNoteStore {
       rowVersion: record.rowVersion,
       syncedDeleted: record.syncedDeleted,
       change: record.change,
+      rejected: record.rejected || undefined,
       conflict: record.conflict,
       purged: record.purged || undefined,
       uploaded: record.uploaded === true,
@@ -209,7 +219,8 @@ class LocalNoteStore {
     const out = [];
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
-      try { out.push(JSON.parse(await fsp.readFile(path.join(dir, name), 'utf8'))); } catch { /* 坏文件跳过 */ }
+      try { out.push(JSON.parse(await fsp.readFile(path.join(dir, name), 'utf8'))); }
+      catch (error) { console.warn('本机相纸记录读取失败，保留原件并跳过', name, error?.code || error?.name); }
     }
     return out;
   }

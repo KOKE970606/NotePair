@@ -134,12 +134,28 @@ function mergeSettings(raw: any): Settings {
   return base;
 }
 
-export function loadSettings(root: string): Settings {
+function loadSettingsStrict(root: string): Settings {
   const file = settingsPath(root);
-  if (!existsSync(file)) return defaultSettings();
+  let text: string;
   try {
-    return mergeSettings(JSON.parse(readFileSync(file, 'utf8')));
+    text = readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return defaultSettings();
+    throw new Error('模型配置文件无法读取，已保留原件，请检查权限或磁盘后重试');
+  }
+  try {
+    return mergeSettings(JSON.parse(text));
   } catch {
+    throw new Error('模型配置文件已损坏，已保留原件，请修复或移开后重试');
+  }
+}
+
+export function loadSettings(root: string): Settings {
+  try {
+    return loadSettingsStrict(root);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code || (error as Error)?.name || 'error';
+    console.error('模型配置读取异常，已保留原件', code);
     return defaultSettings();
   }
 }
@@ -159,7 +175,7 @@ function setSketchPrompt(sketch: CallModel, value: unknown) {
 
 /** 单机版一个表单管共用模型和小熊接笔，整份验证通过后只写一次。 */
 export async function savePersonalModel(root: string, input: Record<string, unknown>) {
-  const s = loadSettings(root);
+  const s = loadSettingsStrict(root);
   const baseUrl = String(input.baseUrl ?? '').trim().replace(/\/+$/, '');
   const provider = input.provider;
   let model = String(input.model ?? '').trim();
@@ -196,7 +212,7 @@ export async function saveGateway(
   root: string,
   patch: { provider?: Provider; baseUrl?: string; apiKey?: string },
 ): Promise<Settings> {
-  const s = loadSettings(root);
+  const s = loadSettingsStrict(root);
   if (patch.provider !== undefined) {
     if (!['', 'compatible', 'mock'].includes(patch.provider)) throw new Error('接口类型不对');
     s.gateway.provider = patch.provider;
@@ -211,7 +227,7 @@ export async function saveGateway(
 /** 存一个调用的模型设置。 */
 export async function saveCallModel(root: string, callId: string, patch: Partial<CallModel>): Promise<Settings> {
   if (!CALL_IDS.includes(callId)) throw new Error('没有这个调用');
-  const s = loadSettings(root);
+  const s = loadSettingsStrict(root);
   const cur = s.businesses[callId];
   const sketch = s.businesses[SKETCH_ASSIST];
   const firstDaily = callId === DAILY_SUMMARY && !cur.model && !sketch.model && sketch.followsPersonal !== false;

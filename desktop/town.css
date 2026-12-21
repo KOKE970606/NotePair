@@ -132,7 +132,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 }
 .photo-card-face .polaroid__paper {
   position: absolute; inset: 0; border: 16px solid transparent;
-  border-image: url('../assets/art/town-v1/polaroid-next/paper-base.png') 96 fill / 16px / 0 stretch;
+  border-image: url('../assets/art/town-v1/polaroid-next/paper-base.webp') 96 fill / 16px / 0 stretch;
   pointer-events: none;
 }
 .photo-card-face .photo-image { position: relative; min-height: 0; }

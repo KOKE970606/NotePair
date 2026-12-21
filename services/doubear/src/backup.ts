@@ -273,6 +273,9 @@ export function backupNow(rootIn: string, opts: { kind: BackupKind; note?: strin
   if (existsSync(final)) throw new Error(`已经有这个备份了：${final}`);
   mkdirSync(into, { recursive: true });
   const work = mkdtempSync(join(into, `.正在备份-${name}-`));
+  let users = 0;
+  let notes = 0;
+  let size = { files: 0, bytes: 0 };
 
   try {
     // 1. 库：只读打开、整库拷出，拷完自己查一遍。坏的备份不算备份。
@@ -285,8 +288,6 @@ export function backupNow(rootIn: string, opts: { kind: BackupKind; note?: strin
     } finally { live.close(); }
     const check = new DatabaseSync(copyDb, { readOnly: true });
     let integrity = '';
-    let users = 0;
-    let notes = 0;
     let required: Map<string, number>;
     try {
       integrity = String((check.prepare('PRAGMA integrity_check').get() as any)?.integrity_check ?? '');
@@ -310,7 +311,7 @@ export function backupNow(rootIn: string, opts: { kind: BackupKind; note?: strin
       copyTree(from, join(work, entry.name), skipTarget);
     }
 
-    const size = measure(work);
+    size = measure(work);
     writeFileSync(join(work, '说明.txt'), [
       `手账熊数据备份（${kind.label}${note ? ` · ${note}` : ''}）`,
       `备份时间：${now.toLocaleString('zh-CN', { hour12: false })}`,
@@ -327,18 +328,23 @@ export function backupNow(rootIn: string, opts: { kind: BackupKind; note?: strin
       '',
     ].join('\r\n'), 'utf8');
     renameSync(work, final);
-
-    // 3. 只删这一种里多出来的旧份。
-    const removed: string[] = [];
-    for (const old of listBackups(into, opts.kind).slice(kind.keep)) {
-      rmSync(join(into, old), { recursive: true, force: true });
-      removed.push(old);
-    }
-    return { path: final, name, users, notes, files: size.files, bytes: size.bytes, removed };
   } catch (error) {
-    rmSync(work, { recursive: true, force: true });
+    try { rmSync(work, { recursive: true, force: true }); } catch { /* 清理失败不覆盖原始备份异常 */ }
     throw error;
   }
+
+  // 3. 只删这一种里多出来的旧份。主备份已落盘成功，旧份清理失败不推翻本次结果。
+  const removed: string[] = [];
+  for (const old of listBackups(into, opts.kind).slice(kind.keep)) {
+    try {
+      rmSync(join(into, old), { recursive: true, force: true });
+      removed.push(old);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code || (error as Error)?.name || 'error';
+      console.error('旧备份清理失败，本次新备份已保留', old, code);
+    }
+  }
+  return { path: final, name, users, notes, files: size.files, bytes: size.bytes, removed };
 }
 
 /**

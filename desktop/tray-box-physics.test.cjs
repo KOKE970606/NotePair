@@ -49,19 +49,23 @@ test('十二枚主题图标共用十张原稿，最后三枚按左中右取图�
   const icons = physics.THEME_ICONS;
   assert.equal(icons.length, 12);
   assert.deepEqual(icons.slice(-3).map(icon => physics.iconHref(base, icon)),
-    ['left', 'center', 'right'].map(cell => base + '/tray-topics.png#tray-' + cell));
+    ['left', 'center', 'right'].map(cell => base + '/tray-topics.webp#tray-' + cell));
   assert.equal(physics.iconHref(base, icons[1]), base + '/tray-work.png');
   assert.equal(physics.iconHref('', icons.at(-1)), '');
   const sheet = fs.readFileSync(path.join(ART_DIR, 'tray-topics.png'));
   assert.equal(sheet.readUInt32BE(16), sheet.readUInt32BE(20) * 3);
   assert.equal(sheet[25], 6, '透明底 RGBA');
+  const webp = fs.readFileSync(path.join(ART_DIR, 'tray-topics.webp'));
+  assert.deepEqual(require('./image-format.cjs').imageInfo(webp), { mime: 'image/webp', width: 768, height: 256 });
 });
 
-test('23 张手绘素材在开发目录里，地址用主进程给的基址拼', () => {
+test('23 张运行素材与打包清单一致，保留图集母版但不重复打包', () => {
   const names = physics.artFiles();
   assert.equal(names.length, 23);
-  const onDisk = fs.readdirSync(ART_DIR).filter((name) => name.endsWith('.png')).sort();
-  assert.deepEqual(onDisk, names.slice().sort());
+  const packed = require('./package.json').build.extraResources.find(e => e.to === 'assets/art/desktop-tray').filter;
+  assert.deepEqual(packed.slice().sort(), names.slice().sort());
+  assert.ok(!packed.includes('tray-topics.png'));
+  for (const file of names) assert.ok(fs.existsSync(path.join(ART_DIR, file)), file);
   const href = physics.artHref('file:///D:/doubear/assets/art/desktop-tray', 'tray-work.png');
   assert.ok(href.endsWith('/tray-work.png'));
   assert.equal(physics.artHref('', 'tray-work.png'), '');

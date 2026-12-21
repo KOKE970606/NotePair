@@ -53,6 +53,7 @@ static class TrayHelper
     const uint TPM_RIGHTBUTTON = 0x0002;
     const uint CMIC_MASK_UNICODE = 0x00004000;
     const uint CMIC_MASK_PTINVOKE = 0x20000000;
+    const uint WM_CANCELMODE = 0x001F;
     const uint WM_APP = 0x8000;
     const uint WM_STDIN_EOF = 0x8001;
     const int WS_POPUP = unchecked((int)0x80000000);
@@ -73,6 +74,7 @@ static class TrayHelper
     static IntPtr menuHwnd;
     static bool hidDesktop;
     static int drainDepth;
+    static volatile bool inContextMenu;
     static IImageList jumboList;
     static IImageList extraList;
 
@@ -485,10 +487,14 @@ static class TrayHelper
             while ((line = reader.ReadLine()) != null)
             {
                 lock (inbox) inbox.Enqueue(line);
+                if (inContextMenu && menuHwnd != IntPtr.Zero && line.Contains("\"cmd\":\"quit\""))
+                    PostMessage(menuHwnd, WM_CANCELMODE, IntPtr.Zero, IntPtr.Zero);
                 PostThreadMessage(mainThread, WM_APP, IntPtr.Zero, IntPtr.Zero);
             }
         }
         catch { }
+        if (inContextMenu && menuHwnd != IntPtr.Zero)
+            PostMessage(menuHwnd, WM_CANCELMODE, IntPtr.Zero, IntPtr.Zero);
         PostThreadMessage(mainThread, WM_STDIN_EOF, IntPtr.Zero, IntPtr.Zero);
     }
 
@@ -806,9 +812,13 @@ static class TrayHelper
         bool inputVisible = input != IntPtr.Zero && IsWindowVisible(input) &&
             GetWindowThreadProcessId(hwnd, out parentPid) != 0 && GetWindowThreadProcessId(input, out childPid) != 0 &&
             parentPid == childPid && GetAncestor(input, GA_PARENT) == hwnd;
+        bool hostMismatch = host != IntPtr.Zero && GetAncestor(hwnd, GA_PARENT) != host;
+        bool desktopVisible = list != IntPtr.Zero && (GetWindowLong(list, GWL_STYLE) & WS_VISIBLE) != 0;
         ReplyOk(id, "\"inputVisible\":" + (inputVisible ? "true" : "false")
             + ",\"legacyRestored\":" + (legacyRestored ? "true" : "false")
-            + ",\"zRestored\":" + (zRestored ? "true" : "false"));
+            + ",\"zRestored\":" + (zRestored ? "true" : "false")
+            + ",\"hostMismatch\":" + (hostMismatch ? "true" : "false")
+            + ",\"desktopVisible\":" + (desktopVisible ? "true" : "false"));
     }
 
     static void Attach(IntPtr hwnd, int id, int x, int y, int width, int height)
@@ -1100,7 +1110,10 @@ static class TrayHelper
             bool attachedFg = fgThread != 0 && fgThread != mainThread && AttachThreadInput(mainThread, fgThread, true);
             SetForegroundWindow(menuHwnd);
             if (attachedFg) AttachThreadInput(mainThread, fgThread, false);
-            int cmd = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, menuHwnd, IntPtr.Zero);
+            int cmd;
+            inContextMenu = true;
+            try { cmd = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, menuHwnd, IntPtr.Zero); }
+            finally { inContextMenu = false; }
             // 不补这一下，点菜单外面有时关不掉，快捷键也不灵。
             PostMessage(menuHwnd, 0, IntPtr.Zero, IntPtr.Zero);
             bool invoked = cmd > 0;

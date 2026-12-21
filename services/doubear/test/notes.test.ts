@@ -295,7 +295,7 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
 
     const skImgPlace = { assetId: sketchImgId, x: 20, y: 20, width: 120, height: 90, size: 100, rot: 0, frame: '', tapeLayout: 'top', tapeCount: 1, labelDate: '', labelText: '' };
     const sketchBody = JSON.stringify({
-      kind: 'sketch', v: 1, title: '常驻白板', autoCarry: true,
+      kind: 'sketch', v: 1, title: '常驻白板', autoCarry: true, starNote: 'origstar1',
       shapes: [{ kind: 'image', id: 'im1', assetId: sketchImgId, x: 20, y: 20, w: 120, h: 90, seed: 1 }],
       edges: [], strokes: [],
     });
@@ -338,6 +338,8 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     assert.equal(s2.y, 90, '不重叠保持原位');
     assert.deepEqual(noteFlags(s2), { autoCarry: true, skipReview: false });
     const s2Parsed = JSON.parse(s2.body);
+    assert.equal(s2Parsed.starNote, undefined, '自动接力不继承原星');
+    assert.equal(JSON.parse(notes.get('u1', sketchId1)!.body).starNote, 'origstar1');
     assert.notEqual(s2Parsed.shapes[0].assetId, sketchImgId, '涂鸦板图片也生成新编号');
 
     // Day 2 取消普通贴的 autoCarry，并删除涂鸦板副本 → Day 3 不应再带入或复活
@@ -377,7 +379,7 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     const skNoImg = 'sketch-noimg-d6-01';
     notes.create('u1', base({
       opId: 'op-sk-noimg-d6', noteId: skNoImg, workDate: '2026-12-06', formatVersion: 1,
-      body: JSON.stringify({ kind: 'sketch', v: 1, title: '无图白板', autoCarry: true, skipReview: true, shapes: [], edges: [], strokes: [] }),
+      body: JSON.stringify({ kind: 'sketch', v: 1, title: '无图白板', autoCarry: true, skipReview: true, starNote: 'origstar2', shapes: [], edges: [], strokes: [] }),
       placement: { x: 200, y: 120, width: 480, height: 300, color: SKETCH_COLOR, z: 1 },
     }));
     const skManual = await notes.reuse('u1', {
@@ -385,6 +387,8 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
       revision: 1, workDate: '2026-12-07', today: () => '2026-12-07',
     });
     assert.ok('created' in skManual && skManual.created);
+    assert.equal(JSON.parse(skManual.note.body).starNote, undefined, '手动带到今天不继承原星');
+    assert.equal(JSON.parse(notes.get('u1', skNoImg)!.body).starNote, 'origstar2');
     assert.deepEqual(noteFlags(notes.get('u1', 'sketch-manual-d7-1')!), { autoCarry: false, skipReview: true });
   } finally {
     db.close();

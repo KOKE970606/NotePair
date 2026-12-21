@@ -3,12 +3,16 @@ const crypto = require('node:crypto');
 const { COLORS, TAPE_COLORS, BODY_MAX, DRINK_KEYS, DRINK_COLORS, WATER_COLOR, SKETCH_COLOR } = require('./note-kinds.cjs');
 const {
   SKETCH_FILLS, SKETCH_INKS, SKETCH_TEXT_COLORS, SKETCH_MIN_W, SKETCH_MAX_W, SKETCH_MIN_H, SKETCH_MAX_H,
-  nearestColor, parseSketch, summarizeSketch, sketchSearchText, buildSketch, applySketchPatch,
+  SKETCH_SAVE_MAX, nearestColor, parseSketch, summarizeSketch, sketchSearchText, buildSketch, applySketchPatch,
 } = require('./pen-sketch.cjs');
 const { listen } = require('./cli/transport.cjs');
+const { IMAGE_MAX_BYTES, imageInfo } = require('./image-format.cjs');
+const { createPhotoCommands } = require('./pen-photo.cjs');
+const { createStickerCommands } = require('./pen-sticker.cjs');
+const { arrangeBoard } = require('./pen-board.cjs');
 
 const layout = ['width', 'height', 'x', 'y'];
-const intFields = [...layout, 'rot', 'tapeCount', 'sections'];
+const intFields = [...layout, 'rot', 'tapeCount', 'sections', 'line', 'size'];
 const boolFields = ['autoCarry', 'skipReview'];
 const commands = new Map([
   ['status', []],
@@ -17,6 +21,8 @@ const commands = new Map([
   ['tray apply', ['id']],
   ['note list', ['date', 'query']],
   ['note read', ['date', 'id']],
+  ['note task', ['id', 'version', 'line', 'state', 'urgent']],
+  ['note float', ['id', 'version', 'side']],
   ['note create', ['text', 'color', 'near', ...layout, ...boolFields]],
   ['note update', ['id', 'version', 'text', 'color', ...layout, ...boolFields]],
   ['note append', ['id', 'version', 'text']],
@@ -24,6 +30,8 @@ const commands = new Map([
   ['note unstar', ['id', 'version']],
   ['sketch list', ['date', 'query']],
   ['sketch read', ['date', 'id']],
+  ['sketch star', ['id', 'version']],
+  ['sketch unstar', ['id', 'version']],
   ['sketch create', ['title', 'data', 'layout', 'template', 'sections', 'near', ...layout, ...boolFields]],
   ['sketch update', ['id', 'version', 'title', 'data', 'layout', ...layout, ...boolFields]],
   ['sketch patch', ['id', 'version', 'data', ...boolFields]],
@@ -31,6 +39,15 @@ const commands = new Map([
   ['tape update', ['id', 'version', 'text', 'color', 'x', 'y']],
   ['photo add', ['name', 'data', 'caption', 'near', ...layout]],
   ['photo update', ['id', 'caption', 'frame', 'tapeLayout', 'tapeCount', 'rot', ...layout]],
+  ['photo open', []],
+  ['photo list', ['date', 'cursor', 'tag']],
+  ['photo plan', ['date', 'id', 'version']],
+  ['photo apply', ['id']],
+  ['sticker list', ['date', 'sketch']],
+  ['sticker add', ['art', 'x', 'y', 'size', 'key', 'sketch', 'version']],
+  ['sticker update', ['id', 'version', 'sketch', 'x', 'y', 'size']],
+  ['sticker remove', ['id', 'version', 'sketch']],
+  ['board arrange', ['data']],
   ['day read', ['date']],
   ['day set', ['date', 'weather', 'mood']],
   ['drink', ['items']],
@@ -89,7 +106,7 @@ function validate(input) {
     if (key === 'command') continue;
     if (!fields.includes(key)) throw Error('这个动作不接受参数 ' + key);
     if (key === 'items') continue;
-    if (boolFields.includes(key)) {
+    if (boolFields.includes(key) || key === 'urgent') {
       if (typeof value !== 'boolean') throw Error('参数格式有误 ' + key);
       continue;
     }
@@ -127,34 +144,11 @@ function version(note) {
     note.placement])).digest('hex').slice(0, 24);
 }
 
-// Electron 的 nativeImage 只解出 PNG 和 JPEG。动图读画布尺寸，原始帧仍交给小镇的 img 显示。
-function imageInfo(bytes, nativeImage) {
-  const header = bytes.toString('latin1', 0, 12);
-  if (/^GIF8[79]a/.test(header) && bytes.length >= 26 && bytes.includes(0x2c, 13) && bytes.includes(0x3b, 24)) {
-    return { mime: 'image/gif', width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) };
-  }
-  if (/^RIFF....WEBP/s.test(header) && bytes.length >= 30 && bytes.readUInt32LE(4) + 8 === bytes.length) {
-    const mime = 'image/webp';
-    const type = bytes.toString('ascii', 12, 16);
-    if (type === 'VP8X') return { mime, width: bytes.readUIntLE(24, 3) + 1, height: bytes.readUIntLE(27, 3) + 1 };
-    if (type === 'VP8L' && bytes[20] === 0x2f) {
-      const size = bytes.readUInt32LE(21);
-      return { mime, width: (size & 16383) + 1, height: ((size >>> 14) & 16383) + 1 };
-    }
-    if (type === 'VP8 ' && bytes.readUIntLE(23, 3) === 0x2a019d) {
-      return { mime, width: bytes.readUInt16LE(26) & 16383, height: bytes.readUInt16LE(28) & 16383 };
-    }
-  }
-  const mime = header.startsWith('\x89PNG\r\n\x1a\n') ? 'image/png' : header.startsWith('\xff\xd8\xff') ? 'image/jpeg' : null;
-  if (!mime) throw Error('只支持 PNG、JPEG、GIF 和 WebP 图片');
-  return { mime, ...nativeImage.createFromBuffer(bytes).getSize() };
-}
-
 function photoInput(input, nativeImage) {
   if (!input.name?.trim() || input.name.length > 158 || /[<>\\/?%]|\.\./.test(input.name)) throw Error('请简化图片文件名');
   if (!input.data || (input.caption?.length || 0) > BODY_MAX) throw Error('没有图片或批注过长');
   const bytes = Buffer.from(input.data, 'base64');
-  if (bytes.length > 8 * 1024 * 1024 || bytes.toString('base64') !== input.data) throw Error('请使用 8 MB 以内的图片');
+  if (bytes.length > IMAGE_MAX_BYTES || bytes.toString('base64') !== input.data) throw Error('请使用 8 MB 以内的图片');
   const { mime, width, height } = imageInfo(bytes, nativeImage);
   if (!width || !height) throw Error('无法读取这张图片，试试转成 PNG');
   return { mime, dimensions: { width, height } };
@@ -178,9 +172,11 @@ function parseJsonObject(raw, fallbackEmpty = false) {
 }
 
 function createPen({ notes, town, desktopTray, nativeImage, available, now = () => new Date() }) {
+  const photos = createPhotoCommands({ notes, town });
+  const stickers = createStickerCommands({ notes, town, version });
   return async input => {
     validate(input);
-    const { unpack, writePaper, setPaperStar, setPaperFlags, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
+    const { unpack, writePaper, setPaperStar, setPaperFlags, paperTasks, setPaperTask, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
     const { command, id } = input;
     const account = notes.snapshot();
     const check = () => {
@@ -189,8 +185,10 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
         throw Error('当前账号或日期不可用，请先打开手账熊并确认登录');
     };
     check();
-    const page = await notes.penDay(input.date);
+    const photoWall = ['photo open', 'photo list', 'photo plan', 'photo apply'].includes(command);
+    const page = await notes.penDay(photoWall ? undefined : input.date);
     check();
+    if (photoWall) return photos(input, { account, page, check });
     if (command.startsWith('tray ')) {
       if (!desktopTray?.organize) throw Error('这个版本没有启用桌面收纳盒');
       return desktopTray.organize(input, account.user.id, check);
@@ -253,11 +251,16 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
     }
 
     const note = page.notes.find(n => n.noteId === id);
+    const sent = new Set(page.kbSent || account.kbSent || []);
+    function starState(s) {
+      return { starred: !!s.starNote, kbState: !s.starNote ? 'none' :
+        sent.has(s.starNote) ? 'sent' : 'pending' };
+    }
     function describe(n, full) {
       if (n.placement.color === SKETCH_COLOR) {
         const s = parseSketch(n.body);
         return {
-          id: n.noteId, kind: 'sketch', version: version(n), status: n.status || 'saved', starred: false,
+          id: n.noteId, kind: 'sketch', version: version(n), status: n.status || 'saved', ...starState(s),
           autoCarry: !!s.autoCarry, skipReview: !!s.skipReview,
           title: s.title, ...n.placement,
           ...(full ? { text: summarizeSketch(n.body), sketch: s, marks: { v: 1, hl: {} } } : { preview: summarizeSketch(n.body) }),
@@ -274,7 +277,10 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
 
     if (command === 'note read') {
       if (!note) throw Error('这一天没有找到这张贴');
-      return { date, note: describe(note, true) };
+      const detail = describe(note, true);
+      if (COLORS.includes(note.placement.color)) detail.tasks = paperTasks(detail);
+      if (date === account.today && town.floatBounds) detail.desktop = town.floatBounds(id);
+      return { date, note: detail };
     }
     if (command === 'sketch read') {
       if (!note || note.placement.color !== SKETCH_COLOR) throw Error('这一天没有找到这张涂鸦板');
@@ -284,7 +290,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
         sketch: {
           id: note.noteId, version: version(note), status: note.status || 'saved',
           autoCarry: !!s.autoCarry, skipReview: !!s.skipReview,
-          ...note.placement, ...s,
+          ...note.placement, ...s, ...starState(s),
         },
       };
     }
@@ -297,7 +303,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
           return {
             id: n.noteId, version: version(n), status: n.status || 'saved', title: s.title,
             autoCarry: !!s.autoCarry, skipReview: !!s.skipReview,
-            ...n.placement, counts: { shapes: s.shapes.length, edges: s.edges.length, strokes: s.strokes.length },
+            ...n.placement, ...starState(s), counts: { shapes: s.shapes.length, edges: s.edges.length, strokes: s.strokes.length },
           };
         });
       return { date, sketches };
@@ -326,6 +332,10 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
       areas.set(n.noteId, occupied(n.placement));
     }
     for (const a of page.assets) areas.set(a.assetId, bounds(a.placement, room));
+    const board = { account, page, check, room, areas, viewport };
+    if (command.startsWith('sticker ')) return stickers(input, board);
+    if (command === 'board arrange') return arrangeBoard(input, board, { notes, town, version, stickers, position });
+    for (const s of page.stickers || []) areas.set('sticker:' + s.id, { x: s.x, y: s.y, width: s.w, height: s.h });
     if (command === 'drink') {
       const time = now().toLocaleTimeString('en-GB', { timeZone: account.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
       const space = [...areas.values()];
@@ -429,7 +439,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
       if (note.status === 'conflict' || note.status === 'unsaved') throw Error(`请先在手账熊里处理这张${kindLabel}的保存问题`);
     };
 
-    if (command === 'sketch create' || command === 'sketch update' || command === 'sketch patch') {
+    if (['sketch create', 'sketch update', 'sketch patch', 'sketch star', 'sketch unstar'].includes(command)) {
       const create = command === 'sketch create';
       const patchMode = command === 'sketch patch';
       if (!create) {
@@ -441,6 +451,30 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
         if (!current || current.status === 'conflict' || current.status === 'unsaved' ||
             version(current) !== input.version || version(note) !== input.version)
           throw Error('请先用 sketch read 读取最新的涂鸦板，再用返回的 version 修改');
+      }
+      if (command === 'sketch star' || command === 'sketch unstar') {
+        // 整板星只改原稿顶层一个键。新星由本机生成，不能通过自由排版代填别人的寄送编号。
+        const sheet = JSON.parse(note.body);
+        if (sheet?.kind !== 'sketch' || sheet.v !== 1 || !Array.isArray(sheet.shapes))
+          throw Error('涂鸦板内容异常，未修改星标');
+        const on = command === 'sketch star';
+        const changed = !!sheet.starNote !== on;
+        let body = note.body;
+        if (changed) {
+          if (on) sheet.starNote = crypto.randomBytes(8).toString('hex');
+          else delete sheet.starNote;
+          body = JSON.stringify(sheet);
+          if (body.length > SKETCH_SAVE_MAX && body.length > note.body.length)
+            throw Error('涂鸦板内容太多，未修改星标');
+          notes.edit(id, body, 1);
+          const result = await notes.flush();
+          if (result.unsaved.includes(id)) throw Error('本机暂存失败，请查看画板');
+        }
+        check();
+        const saved = notes.getNote(id);
+        if (saved?.body !== body || ['unsaved', 'conflict'].includes(saved.status))
+          throw Error('未能确认星标，请用 sketch read 核对原板');
+        return { date, id, version: version(saved), status: saved.status, ...starState(sheet), changed };
       }
       if (patchMode) {
         const hasFlag = input.autoCarry !== undefined || input.skipReview !== undefined;
@@ -464,6 +498,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
           version: version(saved),
           status: saved.status || 'local',
           title: sheet.title,
+          ...starState(sheet),
           autoCarry: !!sheet.autoCarry,
           skipReview: !!sheet.skipReview,
           ...saved.placement,
@@ -557,6 +592,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
         version: version(saved),
         status: saved.status || 'local',
         title: built.sheet.title,
+        ...starState(built.sheet),
         autoCarry: !!built.sheet.autoCarry,
         skipReview: !!built.sheet.skipReview,
         ...saved.placement,
@@ -628,6 +664,19 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
       };
     }
 
+    if (command === 'note float') {
+      if (!note || ![...COLORS, SKETCH_COLOR].includes(note.placement.color)) throw Error('只能把今天的普通贴或涂鸦板放到桌面');
+      const side = input.side ?? 'left';
+      if (!['left', 'right'].includes(side)) throw Error('桌面位置可选 left 或 right');
+      const desktop = await town.floatPaper(id, side, () => {
+        check();
+        const current = notes.getNote(id);
+        if (!current || version(current) !== input.version || version(note) !== input.version ||
+            ['conflict', 'unsaved'].includes(current.status)) throw Error('请先用 note read 读取最新的贴');
+      });
+      check();
+      return { date, id, desktop };
+    }
     const create = command === 'note create';
     const append = command === 'note append';
     if (!create) {
@@ -640,6 +689,20 @@ function createPen({ notes, town, desktopTray, nativeImage, available, now = () 
       if (!current || current.status === 'conflict' || current.status === 'unsaved' ||
           version(current) !== input.version || version(note) !== input.version)
         throw Error('请先用 note read 读取最新的贴，再用返回的 version 修改');
+    }
+    if (command === 'note task') {
+      const { body, task } = setPaperTask(note, input);
+      const changed = body !== note.body;
+      if (changed) {
+        notes.edit(id, body, 2);
+        const result = await notes.flush();
+        if (result.unsaved.includes(id)) throw Error('本机暂存失败，请查看画板');
+      }
+      check();
+      const saved = notes.getNote(id);
+      if (saved?.body !== body || ['unsaved', 'conflict'].includes(saved.status))
+        throw Error('未能确认待办状态，请用 note read 核对原贴');
+      return { date, id, version: version(saved), status: saved.status, task, changed };
     }
     if (command === 'note star' || command === 'note unstar') {
       const starred = command === 'note star';

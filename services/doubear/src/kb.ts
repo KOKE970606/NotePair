@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Completer } from './model.ts';
 import { RETRY_MAX, retryNextAt } from './retry.ts';
-import { isValidDateKey, STAR_KEY, type ApiResult, type NoteRow, type NoteStore } from './notes.ts';
+import { isValidDateKey, SKETCH_COLOR, STAR_KEY, type ApiResult, type NoteRow, type NoteStore } from './notes.ts';
+import { sketchDraft } from './note-review.ts';
 
 /*
  * 知识库（0.3 主线）：打了星的，会攒进知识库。
@@ -27,6 +28,9 @@ const INDENT = '　　';
 const MAX_TEXT = 4_000;
 const INGEST = 'kb-ingest';
 const SUMMARY = 'kb-summary';
+// 跨日扫描与手动整理共用候选条件。老版纯文本即便写有星标 JSON 也不参与。
+const STAR_SOURCE = `((format_version = 2 AND body LIKE '%"star%')
+  OR (format_version = 1 AND color = ? AND body LIKE '%"starNote"%'))`;
 /** 一个标签几条起才整理：一条也理（用户 11-24）。条目只当回原文的路，一页要看的是汇总。 */
 export const MIN_SUMMARY = 1;
 const SUMMARY_LIMIT = 120;
@@ -116,7 +120,8 @@ export function packUnits<T>(units: T[], weigh: (unit: T) => { chars: number; it
 }
 
 /** 要寄的一段。segs 是它分成的几段行（一行连同下面缩进的子项是一段），熊按段归标签；「想记住」只有一段、没有行号。 */
-type Snippet = { key: string; kind: 'note' | 'line' | 'memo'; text: string; segs: number[][] };
+type Snippet = { key: string; kind: 'note' | 'line' | 'memo' | 'sketch'; text: string; segs: number[][] };
+type RunResult = { status: 'ready' | 'unconfigured' | 'empty'; sent: number; left: number };
 type Batch = {
   user: string; date: string; noteId: string | null; rev: number;
   context: string; snippets: Snippet[];
@@ -243,6 +248,7 @@ export class KnowledgeBase {
   private configured: (callId: string) => boolean;
   private now: () => number;
   private running = false;
+  private deliveries = new Map<string, Promise<RunResult>>();
   /** 每个账号后台寄送失败了几次、下次可以再试的时刻。全部寄完就删掉。重启清零。 */
   private retry = new Map<string, { attempts: number; nextAt: number }>();
 
@@ -268,12 +274,25 @@ export class KnowledgeBase {
   private batches(user: string, today: string, includeToday: boolean): Batch[] {
     const sent = this.sent(user);
     const rows = this.db.prepare(
-      `SELECT * FROM notes WHERE user_id = ? AND deleted = 0 AND format_version = 2 AND work_date <= ? AND body LIKE '%"star%'
+      `SELECT * FROM notes WHERE user_id = ? AND deleted = 0 AND work_date <= ? AND ${STAR_SOURCE}
        ORDER BY work_date ASC, note_id ASC`,
-    ).all(user, today) as unknown as NoteRow[];
+    ).all(user, today, SKETCH_COLOR) as unknown as NoteRow[];
     const out: Batch[] = [];
     for (const row of rows) {
       if (!includeToday && row.work_date >= today) continue;
+      if (row.format_version === 1) {
+        let key;
+        try { key = JSON.parse(row.body)?.starNote; } catch { continue; }
+        if (typeof key !== 'string' || !STAR_KEY.test(key) || sent.has(key)) continue;
+        // 星与每日整理开关独立。只用可读原文，整板连关系一起寄，不发送 JSON，也不虚构行号。
+        const text = sketchDraft(row.body);
+        if (!text) continue;
+        out.push({ user, date: row.work_date, noteId: row.note_id, rev: row.content_rev, context: '',
+          snippets: [{ key, kind: 'sketch', text: ('【1】' + text).slice(0, MAX_TEXT), segs: [[]] }],
+          covers: new Map([[key, key]]) });
+        sent.add(key);
+        continue;
+      }
       const { lines, marks } = noteText(row);
       const lineStars = new Map<number, string>();
       if (marks.star && typeof marks.star === 'object' && !Array.isArray(marks.star)) {
@@ -332,7 +351,8 @@ export class KnowledgeBase {
   /** 一批里的每张贴一段：贴的全文当上下文写一次，下面是这张贴要寄的几段。 */
   private prompt(user: string, pack: Batch[]): string {
     const sources = pack.map((batch, n) => {
-      const head = batch.noteId ? `来源 ${n + 1}：${batch.date} 的一张便签` : `来源 ${n + 1}：${batch.date} 整理卡里「想记住」的几条`;
+      const paper = batch.snippets[0].kind === 'sketch' ? '涂鸦板' : '便签';
+      const head = batch.noteId ? `来源 ${n + 1}：${batch.date} 的一张${paper}` : `来源 ${n + 1}：${batch.date} 整理卡里「想记住」的几条`;
       const needsContext = batch.context && batch.snippets.some((s) => s.kind !== 'note');
       const snippets = batch.snippets.map((s) => `编号：${s.key}\n种类：${s.kind}\n段数：${s.segs.length}\n原文：\n<<<\n${s.text}\n>>>`).join('\n\n');
       return [head, ...(needsContext ? [`上下文：\n<<<\n${batch.context}\n>>>`] : []), snippets].join('\n\n');
@@ -444,6 +464,16 @@ export class KnowledgeBase {
     return saved;
   }
 
+  // 同一账号的跨日和「现在就理」串行，前一次写好寄送记录后再找剩余的星。
+  async run(user: string, today: string, includeToday: boolean, opts?: { ignoreWait?: boolean }): Promise<RunResult> {
+    const deliver = () => this.deliver(user, today, includeToday, opts);
+    const previous = this.deliveries.get(user);
+    const task = previous ? previous.then(deliver, deliver) : deliver();
+    this.deliveries.set(user, task);
+    try { return await task; }
+    finally { if (this.deliveries.get(user) === task) this.deliveries.delete(user); }
+  }
+
   /**
    * 寄一个人的星：所有没寄的合成一次交给熊，太大（PACK_LIMITS）才拆成几批，一批一次调用。
    * 某一批没回来：这一批都等下次，不丢不报错。
@@ -451,7 +481,7 @@ export class KnowledgeBase {
    * 「现在就理」（includeToday）点一下调一次，不算次数、不受上限。全部寄完，后台的次数清掉。
    * ignoreWait 只给检核：不等那一阵，次数和上限照旧。
    */
-  async run(user: string, today: string, includeToday: boolean, opts?: { ignoreWait?: boolean }): Promise<{ status: 'ready' | 'unconfigured' | 'empty'; sent: number; left: number }> {
+  private async deliver(user: string, today: string, includeToday: boolean, opts?: { ignoreWait?: boolean }): Promise<RunResult> {
     const batches = this.batches(user, today, includeToday);
     const total = batches.reduce((n, b) => n + b.snippets.length, 0);
     if (!batches.length) {
@@ -471,24 +501,29 @@ export class KnowledgeBase {
     }));
     for (const pack of packs) {
       if (!includeToday && state.attempts + failedCalls >= RETRY_MAX) break;
-      const content = await this.complete({ business: INGEST, prompt: this.prompt(user, pack), mock: () => mockItems(pack), maxTokens: 8000 });
-      const items = content ? this.parse(content, pack.flatMap((b) => b.snippets)) : [];
       const expected = pack.reduce((n, b) => n + b.snippets.length, 0);
       let covered = 0;
-      for (const batch of pack) {
-        // 寄的时候原件又被改了：这张贴这次先不收，下次按新的寄。
-        if (batch.noteId) {
-          const now = this.notes.get(user, batch.noteId);
-          if (!now || now.deleted || now.content_rev !== batch.rev) continue;
+      try {
+        const content = await this.complete({ business: INGEST, prompt: this.prompt(user, pack), mock: () => mockItems(pack), maxTokens: 8000 });
+        const items = content ? this.parse(content, pack.flatMap((b) => b.snippets)) : [];
+        for (const batch of pack) {
+          // 寄的时候原件又被改了：这张贴这次先不收，下次按新的寄。
+          if (batch.noteId) {
+            const now = this.notes.get(user, batch.noteId);
+            if (!now || now.deleted || now.content_rev !== batch.rev) continue;
+          }
+          const mine = new Set(batch.snippets.map((s) => s.key));
+          const got = items.filter((item) => mine.has(item.key));
+          if (got.length) {
+            sent += this.save(batch, got);
+            covered += got.length;
+          }
         }
-        const mine = new Set(batch.snippets.map((s) => s.key));
-        const got = items.filter((item) => mine.has(item.key));
-        if (got.length) {
-          sent += this.save(batch, got);
-          covered += got.length;
-        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code || (error as Error)?.name || 'error';
+        console.error('星标入库本批失败，计入退避', code);
       }
-      // 这一批调了模型，却没把该寄的都寄完：算一次失败。
+      // 这一批调了模型，却没把该寄的都寄完或途中抛错：算一次失败。
       if (!includeToday && covered < expected) failedCalls++;
     }
     const left = total - sent;
@@ -507,9 +542,19 @@ export class KnowledgeBase {
     this.running = true;
     try {
       const today = todayKey();
-      const users = this.db.prepare(`SELECT DISTINCT user_id FROM notes WHERE deleted = 0 AND format_version = 2 AND work_date < ? AND body LIKE '%"star%'
-        UNION SELECT DISTINCT user_id FROM kb_memos`).all(today) as Array<{ user_id: string }>;
-      for (const { user_id: user } of users) await this.run(user, today, false, opts);
+      const users = this.db.prepare(`SELECT DISTINCT user_id FROM notes WHERE deleted = 0 AND work_date < ? AND ${STAR_SOURCE}
+        UNION SELECT DISTINCT user_id FROM kb_memos`).all(today, SKETCH_COLOR) as Array<{ user_id: string }>;
+      for (const { user_id: user } of users) {
+        try {
+          await this.run(user, today, false, opts);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code || (error as Error)?.name || 'error';
+          console.error('知识库后台任务单用户异常', code);
+          const cur = this.retry.get(user) ?? { attempts: 0, nextAt: 0 };
+          const attempts = Math.min(RETRY_MAX, cur.attempts + 1);
+          this.retry.set(user, { attempts, nextAt: retryNextAt(this.now(), attempts) });
+        }
+      }
     } finally {
       this.running = false;
     }

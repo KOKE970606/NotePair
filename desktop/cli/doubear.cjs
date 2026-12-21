@@ -22,7 +22,8 @@ function profile(options) {
 
 const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'height', 'x', 'y', 'color',
   'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'template', 'sections', 'json', 'weather', 'mood',
-  'frame', 'tape-layout', 'tape-count', 'rot'];
+  'frame', 'tape-layout', 'tape-count', 'rot', 'line', 'state', 'side',
+  'cursor', 'tag', 'sketch', 'art', 'size', 'key'];
 async function main(args) {
   // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项；负角度 --rot -12 也要原样接收。
   args = [...args];
@@ -42,6 +43,7 @@ async function main(args) {
       'no-auto-carry': { type: 'boolean' },
       'skip-review': { type: 'boolean' },
       'no-skip-review': { type: 'boolean' },
+      urgent: { type: 'boolean' }, 'no-urgent': { type: 'boolean' },
       check: { type: 'boolean' }, stdin: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
@@ -61,12 +63,19 @@ async function main(args) {
     'tape-layout': tapeLayout, 'tape-count': tapeCount,
     'auto-carry': autoCarryOn, 'no-auto-carry': autoCarryOff,
     'skip-review': skipReviewOn, 'no-skip-review': skipReviewOff,
+    urgent, 'no-urgent': noUrgent,
     ...options
   } = values;
   if (autoCarryOn && autoCarryOff) throw Error('不能同时传 --auto-carry 和 --no-auto-carry');
   if (skipReviewOn && skipReviewOff) throw Error('不能同时传 --skip-review 和 --no-skip-review');
   if (autoCarryOn || autoCarryOff) options.autoCarry = !!autoCarryOn;
   if (skipReviewOn || skipReviewOff) options.skipReview = !!skipReviewOn;
+  if (urgent && noUrgent) throw Error('不能同时传 --urgent 和 --no-urgent');
+  if (urgent || noUrgent) options.urgent = !!urgent;
+  if (options.line !== undefined) {
+    if (!/^[1-9]\d{0,5}$/.test(options.line)) throw Error('请使用从 1 开始的待办行号');
+    options.line = Number(options.line);
+  }
   if (tapeLayout !== undefined) options.tapeLayout = tapeLayout;
   if (tapeCount !== undefined) {
     if (!/^\d{1,3}$/.test(tapeCount)) throw Error('tape-count 应为整数');
@@ -92,7 +101,7 @@ async function main(args) {
     if (options.text !== undefined) throw Error('文字输入方式只能选一种');
     options.text = positionals.slice(1).join('\n');
   }
-  for (const key of ['x', 'y', 'width', 'height']) {
+  for (const key of ['x', 'y', 'width', 'height', 'size']) {
     if (options[key] === undefined) continue;
     if (!/^\d{1,5}$/.test(options[key])) throw Error(key + ' 应为非负整数');
     options[key] = Number(options[key]);
@@ -104,7 +113,7 @@ async function main(args) {
     if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw Error('请使用 8 MB 以内的图片文件');
     options.name = path.basename(file);
     options.data = fs.readFileSync(file).toString('base64');
-  } else if (sketchWrite || command === 'tray plan') {
+  } else if (sketchWrite || command === 'tray plan' || command === 'board arrange') {
     const sources = [json !== undefined, file !== undefined, !!stdin].filter(Boolean).length;
     if (sources > 1) throw Error('内容只能从 --json、--file 或 --stdin 中选一种传入');
     if (json !== undefined) {
@@ -115,7 +124,7 @@ async function main(args) {
       options.data = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(stdin ? 0 : file));
     }
   } else if (json !== undefined) {
-    throw Error('只有 sketch create/update/patch 和 tray plan 接受 --json');
+    throw Error('只有 sketch create/update/patch、board arrange 和 tray plan 接受 --json');
   } else if (file !== undefined || stdin) {
     if ((file !== undefined && stdin) || options.text !== undefined) throw Error('文字输入方式只能选一种');
     if (stdin && process.stdin.isTTY) throw Error('请通过管道传入 UTF-8 文字');

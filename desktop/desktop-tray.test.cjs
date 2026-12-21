@@ -1050,7 +1050,7 @@ test('舞台渲染散落图标不用灰白按钮框，美化面板打开时点�
     const pick = picks.find(btn => btn.dataset.ic === id);
     pick.emit('click', {});
     assert.equal(pick.classList.contains('is-picked'), true);
-    assert.ok(pick.innerHTML.includes('tray-topics.png#tray-' + cell));
+    assert.ok(pick.innerHTML.includes('tray-topics.webp#tray-' + cell));
     assert.equal(stageEl.querySelector('.box-big-ico').innerHTML, pick.innerHTML);
   }
   const game = picks.find((btn) => btn.dataset.ic === 'game');
@@ -1751,5 +1751,245 @@ test('桌面区域只接受本窗布局，重复状态不重绘，空列表不�
     assert.equal(h.calls.filter((c) => c === 'ensure').length, 1);
   } finally {
     await h.tray.stop();
+  }
+});
+
+test('R1：小助手意外退出有限次重挂并封顶回退；宿主失配重挂；stop 失败仅在确由本实例隐藏图标时走独立补救', async () => {
+  // 1) 意外退出：前 2 次重挂，第 3 次超限安全回退原生桌面
+  const h = harness([{ box: { x: 100, y: 100, cols: 3, rows: 2 } }]);
+  const exitHandlers = [];
+  h.helper.onExit = (cb) => { exitHandlers.push(cb); return () => {}; };
+  // 重新创建带 onExit 的 tray
+  let nowMs = 1_000_000;
+  const { createDesktopTray } = require('./desktop-tray.cjs');
+  const tray = createDesktopTray({
+    trayStore: h.store,
+    trayHelper: h.helper,
+    BrowserWindow: h.windows.FakeBrowserWindow,
+    ipcMain: h.ipc,
+    workArea: () => ({ x: 0, y: 0, width: 1920, height: 1040 }),
+    getTownWin: () => h.town,
+    now: () => nowMs,
+    inputCheckMs: 60_000,
+    watchDesktop: [],
+  });
+  await tray.start();
+  assert.equal(exitHandlers.length, 1);
+  h.calls.length = 0;
+  exitHandlers[0]({ code: 1 });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.ok(h.calls.some((c) => c.startsWith('attach:')), '第 1 次意外退出应重挂');
+  assert.ok(h.calls.includes('hide'), '第 1 次重挂应复核隐藏原生图标');
+
+  h.calls.length = 0;
+  exitHandlers[0]({ code: 1 });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.ok(h.calls.some((c) => c.startsWith('attach:')), '第 2 次意外退出应重挂');
+
+  h.calls.length = 0;
+  exitHandlers[0]({ code: 1 });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.ok(h.calls.includes('show'), '30s 内第 3 次崩溃应超限安全退回原生桌面');
+  await tray.stop();
+
+  // 2) 宿主失配重挂
+  const hm = harness([{ box: { x: 100, y: 100, cols: 3, rows: 2 } }], { inputCheckMs: 60_000 });
+  const recorded = [];
+  hm.helper.recordInput = (s) => recorded.push(s);
+  let mismatchOnce = true;
+  const origEnsure = hm.helper.ensureStageVisible;
+  hm.helper.ensureStageVisible = async (hwnd) => {
+    const base = await origEnsure(hwnd);
+    if (mismatchOnce) {
+      mismatchOnce = false;
+      return { ...base, hostMismatch: true };
+    }
+    return base;
+  };
+  await hm.tray.start();
+  hm.calls.length = 0;
+  hm.ipc.onMap.get('tray:stage-focus')(ev(hm.windows.created[0]), true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(recorded.includes('host-mismatch'));
+  assert.ok(hm.calls.some((c) => c.startsWith('attach:')), '宿主失配应重新挂接舞台');
+  await hm.tray.stop();
+
+  // 3) 常规恢复失败且 restoreDue===true 时，stop() 调独立补救；若用户原本隐藏图标则不调
+  let rescues = 0;
+  const rescueTest = harness([{ box: { x: 100, y: 100, cols: 3, rows: 2 } }], {
+    inputCheckMs: 60_000,
+    rescueDesktopIcons: async () => { rescues += 1; return true; },
+  });
+  await rescueTest.tray.start();
+  const origVis = rescueTest.helper.setDesktopVisible;
+  rescueTest.helper.setDesktopVisible = async (visible) => {
+    if (visible) throw new Error('helper dead');
+    return origVis(visible);
+  };
+  await rescueTest.tray.stop();
+  assert.equal(rescues, 1, '本实例隐藏过图标且常规恢复失败时应走独立补救');
+
+  let userHiddenRescues = 0;
+  const userHidden = harness([{ box: { x: 100, y: 100, cols: 3, rows: 2 } }], {
+    inputCheckMs: 60_000,
+    rescueDesktopIcons: async () => { userHiddenRescues += 1; return true; },
+  });
+  userHidden.helper.setDesktopVisible = async () => ({ found: true, visible: false, wasVisible: false });
+  await userHidden.tray.start();
+  await userHidden.tray.stop();
+  assert.equal(userHiddenRescues, 0, '用户原本隐藏桌面图标时不得误调恢复补救');
+});
+
+test('R5：首盒起层失败回滚空盒；外部拖入单次 putItems 落盘并区分已建快捷方式；stageSeq 递增', async () => {
+  const desk = tempDir();
+  const h = harness([], { watchDesktop: [desk] });
+  try {
+    await h.tray.start();
+    const origAttach = h.helper.attachDesktopLayer;
+    h.helper.attachDesktopLayer = async () => { throw new Error('attach failed'); };
+    await assert.rejects(() => h.tray.spawnBox({ screenX: 200, screenY: 200, title: '临时盒' }), /attach failed/);
+    assert.equal(h.store.listBoxes().length, 0, '首盒起层失败应回滚刚创建的空盒');
+    h.helper.attachDesktopLayer = origAttach;
+
+    const created = await h.tray.spawnBox({ screenX: 200, screenY: 200, title: '正式盒' });
+    assert.equal(created.ok, true);
+    const win = h.windows.created.at(-1);
+    const drop = h.ipc.handleMap.get('tray:drop-external');
+    const origPutItems = h.store.putItems.bind(h.store);
+    h.store.putItems = () => ({ ok: false, reason: 'storage' });
+    const res = await drop(ev(win), { boxId: created.box.id, paths: ['D:\\other\\a.txt', 'D:\\other\\b.txt'] });
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'storage');
+    assert.equal(res.createdShortcuts.length, 2, '应如实报告已创建的快捷方式，不宣称文件操作回滚');
+    assert.equal(h.store.getBox(created.box.id).items.length, 0, '盒子关系落盘失败不留部分入盒');
+    h.store.putItems = origPutItems;
+
+    const okDrop = await drop(ev(win), { boxId: created.box.id, paths: ['D:\\other\\c.txt'] });
+    assert.equal(okDrop.ok, true);
+    assert.equal(okDrop.added, 1);
+    assert.ok(Number.isFinite(okDrop.state.stateSeq) && okDrop.state.stateSeq > 0);
+    await h.tray.stop();
+  } finally {
+    fs.rmSync(desk, { recursive: true, force: true });
+  }
+});
+
+test('P4：下载临时文件合并抖动后仍保证最终扫描与输入层健康检查；rAF 合帧在拖动与整屏切换时保持同步', async () => {
+  const desk = tempDir();
+  const h = harness([{ box: { title: '甲盒', x: 10, y: 10 } }], { watchDesktop: [desk] });
+  try {
+    await h.tray.start();
+    const stage = h.windows.created[0];
+    const sentBefore = stage.sent.filter((m) => m.channel === 'tray:state').length;
+    const ensureBefore = h.calls.filter((c) => c === 'ensure').length;
+    const listBefore = h.calls.filter((c) => c === 'list').length;
+
+    // 连续写临时下载文件，随后改名落地，再同名覆盖一次
+    const tmpFile = path.join(desk, 'dl.crdownload');
+    const finalFile = path.join(desk, 'dl.txt');
+    fs.writeFileSync(tmpFile, '1', 'utf8');
+    await new Promise((r) => setTimeout(r, 40));
+    fs.writeFileSync(tmpFile, '12', 'utf8');
+    await new Promise((r) => setTimeout(r, 40));
+    fs.renameSync(tmpFile, finalFile);
+    await new Promise((r) => setTimeout(r, 700));
+    fs.writeFileSync(finalFile, '123-overwrite', 'utf8');
+    await new Promise((r) => setTimeout(r, 700));
+
+    assert.ok(h.calls.filter((c) => c === 'list').length > listBefore, '临时文件改名落地与覆盖后必须完成最终扫描');
+    assert.ok(h.calls.filter((c) => c === 'ensure').length > ensureBefore, '不得跳过 inputWatch 输入层健康检查');
+    assert.ok(stage.sent.filter((m) => m.channel === 'tray:state').length > sentBefore, '落地后必须正常推送最新舞台状态');
+
+    // 验证源码具备 rAF 合帧（syncStageShape）且在拖动/编辑/整屏切回/无 rAF 时保持同步直调
+    const stageJs = fs.readFileSync(path.join(__dirname, 'tray-stage.js'), 'utf8');
+    assert.match(stageJs, /function syncStageShapeNow\(\)/);
+    assert.match(stageJs, /shapeWasFull/);
+    assert.match(stageJs, /typeof window\.requestAnimationFrame !== 'function'/);
+
+    await h.tray.stop();
+  } finally {
+    fs.rmSync(desk, { recursive: true, force: true });
+  }
+});
+
+test('R5：6 盒 43 项虚构样例 CLI 收纳回归锁（preview 零写入、调 6 项变 7 盒 43 项 37 原位、过期/变动/重放/写失败均零部分调整）', async () => {
+  const { createTrayStore } = require('./tray-store.cjs');
+  const { trayPlanner } = require('./pen-tray.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-r5-6x43-'));
+  try {
+    const store = createTrayStore({ userDataDir: dir, fingerprint: 'fp-6x43-test' });
+    const allItems = Array.from({ length: 43 }, (_, i) => ({
+      key: `k_virt_${String(i + 1).padStart(2, '0')}`,
+      name: `项目${i + 1}.lnk`,
+      parsePath: `C:\\FakeDesktop\\项目${i + 1}.lnk`,
+      isVirtual: false,
+      x: 40 + (i % 8) * 90,
+      y: 40 + Math.floor(i / 8) * 100,
+    }));
+    const boxIds = [];
+    for (let b = 0; b < 6; b += 1) {
+      const created = store.createBox({ title: `盒${b + 1}`, icon: 'work', color: 'butter', x: 40 + (b % 3) * 320, y: 40 + Math.floor(b / 3) * 320, cols: 3, rows: 3 });
+      boxIds.push(created.box.id);
+    }
+    let idx = 0;
+    for (let b = 0; b < 6; b += 1) {
+      const count = b === 5 ? 8 : 7;
+      store.putItems(boxIds[b], allItems.slice(idx, idx + count));
+      idx += count;
+    }
+    let desktopList = allItems;
+    const beforeSnapshot = JSON.stringify(store.listBoxes());
+    const organize = trayPlanner({
+      store,
+      enumerate: async () => desktopList,
+      areas: () => [{ x: 0, y: 0, width: 1920, height: 1040 }],
+      point: (i) => ({ x: i.x, y: i.y }),
+      updateStage: async () => true,
+    });
+
+    const listed = await organize({ command: 'tray list' }, 'owner-a', () => {});
+    assert.equal(listed.boxes.length, 6);
+    assert.equal(listed.boxes.reduce((s, b) => s + b.items.length, 0), 43);
+
+    const moveKeys = allItems.slice(0, 6).map((i) => i.key);
+    const planData = JSON.stringify({ create: [{ ref: '@new', title: '新盒', icon: 'code', color: 'mint' }], move: [{ keys: moveKeys, to: '@new' }] });
+    const preview = await organize({ command: 'tray plan', version: listed.version, data: planData }, 'owner-a', () => {});
+    assert.equal(preview.preview, true);
+    assert.equal(JSON.stringify(store.listBoxes()), beforeSnapshot, 'preview 不得写入');
+
+    // 清单变化拒绝 apply
+    desktopList = allItems.concat([{ key: 'k_extra', name: '新增.txt', parsePath: 'C:\\FakeDesktop\\新增.txt', isVirtual: false, x: 10, y: 10 }]);
+    await assert.rejects(() => organize({ command: 'tray apply', id: preview.id }, 'owner-a', () => {}), /变化/);
+    assert.equal(JSON.stringify(store.listBoxes()), beforeSnapshot);
+
+    // 恢复清单重新预览 + 写盘失败无部分调整
+    desktopList = allItems;
+    const p2 = await organize({ command: 'tray plan', version: listed.version, data: planData }, 'owner-a', () => {});
+    const origSave = store.saveArrangement;
+    store.saveArrangement = () => { throw new Error('disk full'); };
+    await assert.rejects(() => organize({ command: 'tray apply', id: p2.id }, 'owner-a', () => {}), /disk full/);
+    assert.equal(JSON.stringify(store.listBoxes()), beforeSnapshot, '写入失败不得产生部分调整');
+    store.saveArrangement = origSave;
+
+    // 正式执行：7 盒 43 项，6 项移动，37 项留在原盒
+    const p3 = await organize({ command: 'tray plan', version: listed.version, data: planData }, 'owner-a', () => {});
+    const applied = await organize({ command: 'tray apply', id: p3.id }, 'owner-a', () => {});
+    assert.equal(applied.applied, true);
+    assert.equal(applied.boxCount, 7);
+    assert.equal(applied.changes.length, 6);
+    const finalBoxes = store.listBoxes();
+    assert.equal(finalBoxes.length, 7);
+    assert.equal(finalBoxes.reduce((s, b) => s + b.items.length, 0), 43);
+    const movedSet = new Set(moveKeys);
+    const origOwner = new Map();
+    JSON.parse(beforeSnapshot).forEach((b) => b.items.forEach((it) => origOwner.set(it.key, b.id)));
+    let kept = 0;
+    finalBoxes.forEach((b) => b.items.forEach((it) => { if (!movedSet.has(it.key) && origOwner.get(it.key) === b.id) kept += 1; }));
+    assert.equal(kept, 37);
+
+    // 重复 apply 被拒
+    await assert.rejects(() => organize({ command: 'tray apply', id: p3.id }, 'owner-a', () => {}), /已执行|过期|不存在/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

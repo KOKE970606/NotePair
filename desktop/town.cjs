@@ -4,6 +4,8 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { readFeel } = require('./fx-layer.cjs');
 const { createPhotoWall } = require('./photo-window.cjs');
+const { createKbWindow } = require('./kb-window.cjs');
+const { IMAGE_EXT, validBase64Image } = require('./image-format.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
 const DoodleTemplates = require('./doodle-templates.js');
@@ -28,16 +30,7 @@ const IMAGE_HEADER = /^data:(image\/(?:png|jpeg|webp|gif));base64,(?=.)/;
 
 // 先核对体积、编码和文件头，避免把不能上传的图片留在离线队列里。
 function validImageData(mime, data) {
-  const max = 8 * 1024 * 1024;
-  if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mime)
-      || typeof data !== 'string' || !data || data.length > Math.ceil(max / 3) * 4) return false;
-  const bytes = Buffer.from(data, 'base64');
-  if (bytes.length > max || bytes.toString('base64') !== data) return false;
-  const head = bytes.toString('latin1', 0, 12);
-  if (mime === 'image/png') return head.startsWith('\x89PNG\r\n\x1a\n');
-  if (mime === 'image/jpeg') return head.startsWith('\xff\xd8\xff');
-  if (mime === 'image/gif') return /^GIF8[79]a/.test(head);
-  return /^RIFF....WEBP/s.test(head);
+  return validBase64Image(mime, data);
 }
 
 function sketchPicture(item, assetId) {
@@ -111,7 +104,7 @@ function fitBoardBounds(saved, screen) {
  * 就叫「手账熊-那天日期」。扩展名跟着图的真实格式；去掉 Windows 文件名里不许有的字。
  */
 function originalFileName(name, day, mime) {
-  const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[mime] || 'png';
+  const ext = IMAGE_EXT[mime] || 'png';
   const clean = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim();
   const stem = clean && clean.toLowerCase() !== 'image.png' ? clean.replace(/\.[^.]*$/, '').trim() : '';
   return `${stem || `手账熊-${day || '相纸'}`}.${ext}`;
@@ -124,8 +117,12 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   const photoWall = createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal });
   let board = null;
   let boardViewport = null;
+  let boardDirty = false;
   // 知识库窗口（0.3 主线）：从抽屉里拖出知识库图标打开；普通窗口，不置顶，能和小镇、桌面贴同时开着；小熊头收回。
-  let kbWin = null;
+  const kbWindow = createKbWindow({
+    BrowserWindow, ipcMain, screen, store, clipboard, fx, pet, options, attachGuards, watchFront, dragWindow,
+    getBoard: () => board, getBoardViewport: () => boardViewport, showBoard: show, kbAllowed: () => kbAllowed(),
+  });
   const floats = new Map();
   let floatOrder = 0;
   let drag = null;
@@ -133,8 +130,10 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   let pull = null;
   const composing = new Set();
   const readyRenderers = new WeakSet();
+  const crashedWindows = new WeakSet();
   const flushRequests = new Map();
   let handoffError = '';
+  let rolloverPending = false;
   // 正式后端自己会推状态；接到窗口的同一套广播上，页面才看得到建贴与保存结果。
   let subscribedStore = null;
   let unsubscribe = null;
@@ -162,11 +161,47 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   }
 
   let doodleClip = null;
+  function releaseWindowFlush(win, result) {
+    for (const request of [...flushRequests.values()]) {
+      if (request.win === win) request.finish(result);
+    }
+  }
+  function watchCrash(win, label) {
+    win.webContents.on('render-process-gone', (_event, details) => {
+      readyRenderers.delete(win);
+      crashedWindows.add(win);
+      console.error(`${label}渲染进程异常退出`, details?.reason || 'unknown');
+      releaseWindowFlush(win, 'crashed');
+    });
+    win.webContents.on('did-finish-load', () => {
+      if (!win.isDestroyed() && !win.webContents?.isCrashed?.()) crashedWindows.delete(win);
+    });
+    win.on('closed', () => {
+      readyRenderers.delete(win);
+      crashedWindows.delete(win);
+      releaseWindowFlush(win, 'closed');
+    });
+  }
   function subscribeTo(target) {
     if (subscribedStore === target) return;
     unsubscribe?.();
     subscribedStore = target;
     let previousDay = target?.snapshot().today;
+    target?.setBeforeDayRollover?.(async ({ owner, fromDate, accountName }) => {
+      if (subscribedStore !== target) return { ok: false };
+      const cur = target.snapshot();
+      if (!cur.accountEditable || cur.today !== fromDate) return { ok: false };
+      if (cur.user ? cur.user.id !== owner : (accountName && cur.accountName !== accountName)) return { ok: false };
+      if (rolloverPending) return { ok: false };
+      rolloverPending = true;
+      try {
+        const wins = [board, ...floats.values()].filter(w => w && !w.isDestroyed());
+        const res = await flush(wins);
+        return res.ok ? { ok: true, crashed: !!res.crashed } : { ok: false };
+      } finally {
+        rolloverPending = false;
+      }
+    });
     unsubscribe = target?.subscribe(state => {
       if (doodleClip && (!state.accountEditable || state.templateScope !== doodleClip.scope)) doodleClip = null;
       photoWall.sync(state);
@@ -188,12 +223,21 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     }
     return { ...formal, solo, aiReady: solo && hasModel(), error: formal.error || handoffError, detached: [...floats.keys()] };
   }
+  function pushBoardState() {
+    if (!board || board.isDestroyed()) return;
+    boardDirty = false;
+    board.webContents.send('town:state', snapshot(board));
+  }
   function broadcast() {
-    for (const win of [board, ...floats.values()]) {
+    if (board && !board.isDestroyed()) {
+      if (board.isVisible?.() === false) boardDirty = true;
+      else pushBoardState();
+    }
+    for (const win of floats.values()) {
       if (win && !win.isDestroyed()) win.webContents.send('town:state', snapshot(win));
     }
     // 退出登录或单机版清空 AI 后：知识库窗口跟着收起，不留无效入口。
-    if (kbWin && !kbWin.isDestroyed() && (!snapshot().accountEditable || !kbAllowed())) kbWin.close();
+    if (!snapshot().accountEditable || !kbAllowed()) kbWindow.closeIfOpen();
   }
   function itemOf(id) {
     return snapshot().items.find(row => row.id === id) || store.floating?.(id) || null;
@@ -203,7 +247,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     return [board, ...floats.values()].find(win => win && !win.isDestroyed() && event.sender === win.webContents) || null;
   }
   function rendererReadyToClose(win, editingId) {
-    if (!win || win.isDestroyed() || !readyRenderers.has(win)) return Promise.resolve(true);
+    if (!win || win.isDestroyed()) return Promise.resolve(true);
+    if (crashedWindows.has(win) || win.webContents?.isCrashed?.()) return Promise.resolve('crashed');
+    if (!readyRenderers.has(win)) return Promise.resolve(true);
     return new Promise(resolve => {
       const token = crypto.randomUUID();
       const finish = (ok) => {
@@ -213,17 +259,24 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       };
       const timer = setTimeout(() => finish(false), 1500);
       flushRequests.set(token, { win, finish });
-      win.webContents.send('town:flush-request', token, editingId);
+      try {
+        win.webContents.send('town:flush-request', token, editingId);
+      } catch {
+        finish('crashed');
+      }
     });
   }
   async function flush(windows = [board, ...floats.values()]) {
     // 完整保存不带贴纸编号，避免把 map 的窗口序号当作单贴编辑检查。
-    const ready = await Promise.all(windows.map(win => rendererReadyToClose(win)));
+    const results = await Promise.all(windows.map(win => rendererReadyToClose(win)));
+    const blocked = results.some(result => result === false);
+    const crashed = results.some(result => result === 'crashed');
     const previousError = handoffError;
-    handoffError = ready.every(Boolean) ? '' : '编辑还没结束，请完成输入后再试';
+    handoffError = blocked ? '编辑还没结束，请完成输入后再试' : '';
     if (previousError !== handoffError) broadcast();
-    if (handoffError) return { ok: false };
-    return store.flush();
+    if (blocked) return { ok: false };
+    const stored = await store.flush();
+    return crashed ? { ...stored, crashed: true } : stored;
   }
   function itemForWindow(win, id) {
     const state = snapshot(win);
@@ -245,6 +298,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   // 小镇窗口进出（页面那边在 town-motion.js）：打开时从小熊这里长出来，收起时缩回小熊。
   // 窗口先全透明地摆上屏幕，等小熊转身「往身后掏」的那一下再长出来：藏着的这一会儿正好把画面画好，不卡。
   let closing = null; // 正在缩回小熊：{ timer, done }
+  let visibilityEpoch = 0;
+  let viewSeq = 0;
   function motionOrigin() {
     const bear = pet?.bounds?.();
     if (!bear || !board || board.isDestroyed()) return null;
@@ -265,28 +320,31 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     return true;
   }
   function show(visible = true) {
+    const epoch = ++visibilityEpoch;
     if (visible) subscribeTo(store);
     if (!board || board.isDestroyed()) {
       if (!visible) return;
       const initBounds = fitBoardBounds(typeof readBounds === 'function' ? readBounds() : null, screen);
       board = new BrowserWindow({ ...options(), ...initBounds, title: '手账熊' });
       attachGuards(board);
+      watchCrash(board, '小镇');
       watchFront(board);
       board.on('move', scheduleSaveBounds);
       board.on('resize', scheduleSaveBounds);
       board.on('moved', persistBoardBounds);
       board.on('resized', persistBoardBounds);
       board.loadFile(path.join(__dirname, 'town.html'), { query: { town: '1' } });
-      board.once('ready-to-show', () => { if (board && !board.isDestroyed()) { board.show(); playOpen(); } });
+      board.once('ready-to-show', () => { if (board && !board.isDestroyed()) { board.show(); if (boardDirty) pushBoardState(); playOpen(); } });
       board.on('close', event => {
         event.preventDefault();
         show(false);
       });
-      board.on('closed', () => { clearBoundsTimer(); board = null; boardViewport = null; closing = null; });
+      board.on('closed', () => { clearBoundsTimer(); board = null; boardViewport = null; boardDirty = false; closing = null; });
       board.webContents.on('did-finish-load', () => { void refreshFormal(); });
     } else if (visible) {
       const away = cancelClosing() || !board.isVisible();
       board.show(); board.focus();
+      if (away || boardDirty) pushBoardState();
       if (away) playOpen();
       void refreshFormal();
     } else {
@@ -294,8 +352,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       persistBoardBounds();
       const win = board;
       return flush([win]).then((result) => {
-        if (win.isDestroyed()) return result;
-        if (!result.ok) { win.show(); broadcast(); return result; }
+        if (epoch !== visibilityEpoch || win.isDestroyed()) return result;
+        if (!result.ok) { win.show(); pushBoardState(); return result; }
         finishDrag();
         const origin = motionOrigin();
         const { closeMs } = readFeel().window;
@@ -303,8 +361,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
         return new Promise(resolve => {
           const timer = setTimeout(() => {
             closing = null;
-            if (!win.isDestroyed()) win.hide();
-            if (origin) pet?.react?.('board', 'close');
+            if (epoch === visibilityEpoch && !win.isDestroyed()) win.hide();
+            if (epoch === visibilityEpoch && origin) pet?.react?.('board', 'close');
             resolve(result);
           }, closeMs + 30);
           closing = { timer, done: () => resolve(result) };
@@ -337,6 +395,33 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     }
     return store.add({ ...data, x, y, width, height });
   }
+  function floatBounds(id) {
+    const win = floats.get(id);
+    if (!win || win.isDestroyed() || win.flyingHome) return null;
+    const { x, y, width, height } = win.getBounds();
+    return { x: x + FLOAT_PAD, y: y + FLOAT_PAD, width: width - 2 * FLOAT_PAD, height: height - 2 * FLOAT_PAD };
+  }
+
+  async function floatPaper(id, side, verify) {
+    const win = floats.get(id);
+    if (drag || pull || composing.has(id) || win?.flyingHome || await rendererReadyToClose(win || board, id) !== true)
+      throw Error('这张纸正在编辑或移动，请稍后再试');
+    verify();
+    const item = store.floating(id);
+    if (!item || ![...COLORS, SKETCH_COLOR].includes(item.color) || win !== floats.get(id) ||
+        win?.flyingHome || drag || pull || composing.has(id) || rolloverPending || closing)
+      throw Error('这张纸已变化，请重新核对');
+    // 以主屏工作区为准，避开任务栏。重复调用只挪已有浮窗，不修改小镇上的占位。
+    const area = screen.getPrimaryDisplay().workArea;
+    const size = floatBounds(id) || item;
+    const at = fitPosition({ x: side === 'left' ? area.x + 24 : area.x + area.width - size.width - 24,
+      y: area.y + (area.height - size.height) / 2 }, size, area);
+    const target = win || detach(item, at);
+    target.setPosition(at.x - FLOAT_PAD, at.y - FLOAT_PAD);
+    if (win) win.showInactive();
+    return floatBounds(id);
+  }
+
   function detach(item, point, held = null) {
     const id = item.id;
     if (floats.has(id)) return floats.get(id);
@@ -350,6 +435,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     win.paperOrder = ++floatOrder;
     win.on('focus', () => { win.paperOrder = ++floatOrder; });
     attachGuards(win);
+    watchCrash(win, '桌面贴');
     win.loadFile(path.join(__dirname, 'town.html'), { query: { note: id } });
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
@@ -369,7 +455,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
    * 桌面贴回到置顶。不挪、不折、不藏，只换上下。失焦后等一拍再看，免得从小镇点到知识库时贴闪一下。
    */
   function frontFocused() {
-    return [board, kbWin, photoWall.window()].some(w => w && !w.isDestroyed() && w.isVisible() && w.isFocused?.());
+    return [board, kbWindow.window(), photoWall.window()].some(w => w && !w.isDestroyed() && w.isVisible() && w.isFocused?.());
   }
   function layerFloats() {
     const front = frontFocused();
@@ -594,7 +680,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   function stop() {
     doodleClip = null;
     photoWall.close();
-    if (kbWin && !kbWin.isDestroyed()) kbWin.destroy();
+    kbWindow.destroy();
     if (pull) failPull(pull);
     subscribeTo(null);
     finishDrag();
@@ -608,31 +694,14 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     stop();
     if (board && !board.isDestroyed()) board.destroy();
   }
-  /** 打开知识库窗口：已经开着就拿到前面来；新开的落在知识库图标松手的地方附近，整个留在屏幕里。 */
-  function openKb(at) {
-    if (!kbAllowed()) return;
-    if (kbWin && !kbWin.isDestroyed()) { kbWin.show(); kbWin.focus(); return; }
-    const point = at ?? screen.getCursorScreenPoint();
-    const area = screen.getDisplayNearestPoint(point).workArea;
-    const width = Math.min(820, area.width);
-    const height = Math.min(600, area.height);
-    const x = Math.round(Math.max(area.x, Math.min(area.x + area.width - width, point.x - 80)));
-    const y = Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 40)));
-    const base = options();
-    kbWin = new BrowserWindow({
-      ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: '手账熊 · 知识库',
-      webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'kb-preload.cjs') },
-    });
-    attachGuards(kbWin);
-    watchFront(kbWin);
-    kbWin.loadFile(path.join(__dirname, 'kb.html'));
-    kbWin.once('ready-to-show', () => { if (kbWin && !kbWin.isDestroyed()) { kbWin.show(); kbWin.focus(); } });
-    kbWin.on('closed', () => { kbWin = null; });
-  }
-  const fromKb = event => !!kbWin && !kbWin.isDestroyed() && event.sender === kbWin.webContents && event.senderFrame === event.sender.mainFrame;
+  const openKb = kbWindow.open;
   function openPhotos(at) {
-    if (store.photoOwner?.()) photoWall.open(at);
-    else if (board && !board.isDestroyed()) board.webContents.send('town:notice', '连上主机并登录后，再拉出照片墙。');
+    if (store.photoOwner?.()) {
+      photoWall.open(at);
+      return !!photoWall.window();
+    }
+    if (board && !board.isDestroyed()) board.webContents.send('town:notice', '连上主机并登录后，再拉出照片墙。');
+    return false;
   }
   // 抽屉拖出窗口时，把页面位置换成屏幕位置。
   for (const [channel, open] of [['town:open-kb', openKb], ['town:open-photos', openPhotos]]) {
@@ -643,10 +712,6 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       open(ok ? { x: b.x + at.x, y: b.y + at.y } : null);
     });
   }
-  // 知识库窗口只认这几条：问主机（/api/notes/kb/ 一组）、回原文、复制汇总、顶栏拖动与双击、收回。
-  ipcMain.on('kb:drag', (event, x, y) => {
-    if (fromKb(event) && !kbWin.flyingHome) dragWindow(kbWin, x, y);
-  });
   function dragWindow(win, x, y) {
     if (!Number.isFinite(x) || x < 0 || x > 1
         || !Number.isFinite(y) || y < 0 || y > 80) return;
@@ -658,60 +723,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     const top = Math.max(area.y - 10, Math.min(cursor.y - y, area.y + area.height - 60));
     win.setPosition(Math.round(cursor.x - width * x), Math.round(top));
   }
-  ipcMain.on('kb:toggle-maximize', event => {
-    if (!fromKb(event) || kbWin.flyingHome) return;
-    if (kbWin.isMaximized()) kbWin.unmaximize();
-    else kbWin.maximize();
-  });
-  ipcMain.handle('kb:call', async (event, req) => {
-    if (!fromKb(event) || !req || typeof req.path !== 'string' || typeof req.method !== 'string') return { status: 400, data: {} };
-    return await store.kb?.(req.method, req.path, req.body) ?? { status: 0, data: {} };
-  });
-  ipcMain.on('kb:original', (event, data) => {
-    if (!fromKb(event) || !data || !/^\d{4}-\d{2}-\d{2}$/.test(String(data.date))) return;
-    const target = { date: String(data.date), noteId: typeof data.noteId === 'string' && /^[\w-]{1,80}$/.test(data.noteId) ? data.noteId : null };
-    show(true);
-    const send = () => { if (board && !board.isDestroyed()) { board.show(); board.focus(); board.webContents.send('town:kb-original', target); } };
-    if (board?.webContents.isLoading?.()) board.webContents.once('did-finish-load', send);
-    else send();
-  });
-  ipcMain.on('kb:copy', (event, text) => { if (fromKb(event) && typeof text === 'string') clipboard?.writeText(text.slice(0, 20_000)); });
-  ipcMain.on('kb:close', event => { if (fromKb(event)) closeKb(); });
-  /**
-   * 小熊头收回知识库（用户 12-01：原来一下就没了，没意思）：整张拍成一张纸飞回去，和桌面贴收回同一套动画。
-   * 小镇开着：飞回知识库图标或收起的小抽屉，落点弹一下。
-   * 小镇收着：飞回小熊，小熊被压一下。没有动画层、窗口没露出来时直接关。
-   */
-  function closeKb() {
-    const win = kbWin;
-    if (!win || win.isDestroyed() || win.flyingHome) return;
-    const target = kbHome();
-    if (!fx?.fly || !target || !win.isVisible() || win.isMinimized?.()) { win.close(); return; }
-    win.flyingHome = true;
-    const rect = win.getContentBounds();
-    void win.webContents.capturePage().then(image => image.toDataURL(), () => '').then(image => {
-      const flight = fx.fly({ rect, to: target.to, color: '#fffdf8', image });
-      void flight.shown.then(() => { if (!win.isDestroyed()) win.close(); });
-      void flight.arrived.then(() => {
-        if (!target.board) pet?.react?.('gulp');
-        else if (board && !board.isDestroyed()) board.webContents.send('town:kb-home');
-      });
-    });
-  }
-  /** 知识库飞回哪里：小镇露着就回小镇（知识库图标的位置，没报上来就回画板上沿中间），否则回小熊。 */
-  function kbHome() {
-    if (board && !board.isDestroyed() && board.isVisible() && !board.isMinimized?.()) {
-      const b = board.getContentBounds();
-      const home = boardViewport?.kbHome;
-      return { board: true, to: home ? { x: b.x + home.x, y: b.y + home.y } : { x: b.x + b.width / 2, y: b.y + 80 } };
-    }
-    const bear = pet?.bounds?.();
-    return bear ? { board: false, to: { x: bear.x + bear.width * 0.5, y: bear.y + bear.height * 0.56 } } : null;
-  }
 
   ipcMain.handle('town:get', event => {
     const win = ownWindow(event);
     if (!win) return null;
+    if (!win.webContents?.isCrashed?.()) crashedWindows.delete(win);
     readyRenderers.add(win);
     return snapshot(win);
   });
@@ -793,7 +809,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (win !== board || !data || typeof data.body !== 'string') return;
     const state = snapshot(win);
     const item = state.items.find(row => row.id === data.id && row.kind === 'note');
-    if (!item || !state.accountEditable || (item.formatVersion === 1 && (DRINK_COLORS.includes(item.color) || isSketch(item)))) return;
+    if (!item || !state.accountEditable || (item.formatVersion === 1 && DRINK_COLORS.includes(item.color))) return;
+    if (isSketch(item) && (state.viewDate === state.today || item.formatVersion !== 1 || !kbAllowed())) return;
     store.stars?.(item.id, data.body);
   });
   // 一键复制：页面把整张贴的纯文本交过来，主进程写进系统剪贴板。
@@ -923,8 +940,10 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     // 翻页会移除当前画板的编辑器，先收下尚在延迟保存的笔迹和正在改的字。
     const win = board;
-    if (!(await flush([win])).ok || win !== board || win.isDestroyed()) return;
+    const seq = ++viewSeq;
+    if (!(await flush([win])).ok || seq !== viewSeq || win !== board || win.isDestroyed()) return;
     await store.view(date);
+    if (seq !== viewSeq || win !== board || win.isDestroyed()) return;
     broadcast();
   });
   ipcMain.handle('town:month', (event, month) => {
@@ -977,8 +996,10 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   // 小镇翻到原件那一天（先把手上的存掉）。给主线知识库的「原文」用；「⋯」里的「来源」已去掉。
   ipcMain.handle('town:open-original', async (event, data) => {
     if (!board || ownWindow(event) !== board || !/^\d{4}-\d{2}-\d{2}$/.test(data?.date)) return null;
-    if (!(await flush()).ok) return null;
+    const seq = ++viewSeq;
+    if (!(await flush()).ok || seq !== viewSeq) return null;
     await store.view(data.date);
+    if (seq !== viewSeq) return null;
     return ownWindow(event) === board ? snapshot() : null;
   });
   ipcMain.handle('town:reuse-history', async (event, data) => {
@@ -1258,10 +1279,13 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     paperViewport: () => boardViewport && board?.isVisible() && !closing
       ? { top: Math.ceil(boardViewport.scrollTop), height: Math.floor(boardViewport.height) } : null,
     footprint,
-    canEditPaper: id => !floats.has(id) && !composing.has(id) && !drag && rendererReadyToClose(board, id),
+    floatBounds,
+    floatPaper,
+    canEditPaper: id => !floats.has(id) && !composing.has(id) && !drag && rendererReadyToClose(board, id).then(r => r === true),
     refreshBoard: broadcast,
     openKb,
     openPhotos,
+    confirmPhotoPurge: photoWall.confirmPurge,
     canOpenKb: () => !!snapshot().accountEditable,
     flush,
   };

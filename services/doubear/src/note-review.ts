@@ -31,7 +31,7 @@ const sketchWords = (value: unknown) => typeof value === 'string' && /[\p{L}\p{N
   && !/data:\s*image\/|;base64,|<(?:svg|img)\b/i.test(value) ? value.trim() : '';
 
 // 只读文字和显式连接。图形编号、模板组名只用于本地匹配，不发给模型，也不从坐标推断关系。
-function sketchDraft(body: string): string {
+export function sketchDraft(body: string): string {
   let sheet;
   try { sheet = JSON.parse(body); } catch { return ''; }
   if (sheet?.kind !== 'sketch' || sheet.v !== 1 || !Array.isArray(sheet.shapes)) return '';
@@ -81,6 +81,8 @@ export class NoteReview {
   private running = false;
   private previews = new Map<string, Promise<Preview>>();
   private reruns = new Map<string, Promise<'ready' | 'empty' | 'unconfigured' | 'failed'>>();
+  private verifiedDays = new Map<string, { sig: string; status: 'done' | 'empty' | 'capped' | 'waiting'; retryAt: number }>();
+  private cleanTick: { today: string; totalChanges: number; dataVersion: number; minRetryAt: number } | null = null;
   private db: DatabaseSync;
   private notes: NoteStore;
   private summarize: Summarizer;
@@ -261,6 +263,113 @@ export class NoteReview {
     return run;
   }
 
+  private dbRevision() {
+    const tc = (this.db.prepare('SELECT total_changes() AS c').get() as { c: number }).c;
+    const dv = (this.db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version;
+    return { totalChanges: Number(tc), dataVersion: Number(dv) };
+  }
+
+  private nextDate(date: string): string {
+    return new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10);
+  }
+
+  private daySigMap(today: string) {
+    // 用 SQLite GROUP_CONCAT 直接按 (user, work_date) 返回聚合指纹，避免每次 tick 分配上千个 JS 行对象。
+    const notesMeta = new Map<string, { sig: string; active: number }>();
+    const noteRows = this.db.prepare(`
+      SELECT user_id, work_date,
+        GROUP_CONCAT(
+          note_id || x'1f' || row_version || x'1f' || content_rev || x'1f' || deleted || x'1f' ||
+          color || x'1f' || format_version || x'1f' || length(body) || x'1f' || updated_at || x'1f' ||
+          COALESCE(sketch_before_review, ''), x'1e'
+          ORDER BY note_id
+        ) AS sig,
+        SUM(CASE WHEN deleted = 0 THEN 1 ELSE 0 END) AS active
+      FROM notes WHERE work_date < ? GROUP BY user_id, work_date
+    `).all(today) as Array<{ user_id: string; work_date: string; sig: string | null; active: number }>;
+    for (const r of noteRows) {
+      notesMeta.set(`${r.user_id}\0${r.work_date}`, { sig: r.sig ?? '', active: r.active });
+    }
+
+    const assetsMeta = new Map<string, { sig: string; standalone: number }>();
+    const assetRows = this.db.prepare(`
+      SELECT user_id, work_date,
+        GROUP_CONCAT(
+          asset_id || x'1f' || row_version || x'1f' || deleted || x'1f' || purged || x'1f' ||
+          COALESCE(note_id, '') || x'1f' || length(label_date) || x'1f' || length(label_text) || x'1f' || updated_at, x'1e'
+          ORDER BY asset_id
+        ) AS sig,
+        SUM(CASE WHEN note_id IS NULL AND deleted = 0 THEN 1 ELSE 0 END) AS standalone
+      FROM note_assets WHERE work_date < ? GROUP BY user_id, work_date
+    `).all(today) as Array<{ user_id: string; work_date: string; sig: string | null; standalone: number }>;
+    for (const r of assetRows) {
+      assetsMeta.set(`${r.user_id}\0${r.work_date}`, { sig: r.sig ?? '', standalone: r.standalone });
+    }
+
+    // 跨日引用的贴内图在其他日期被删或恢复时，也会影响引用日的 capture 结果。
+    const attachedSig = new Map<string, string>();
+    const attachedRows = this.db.prepare(`
+      SELECT user_id,
+        GROUP_CONCAT(asset_id || x'1f' || deleted || x'1f' || purged, x'1e' ORDER BY asset_id) AS sig
+      FROM note_assets WHERE note_id IS NOT NULL GROUP BY user_id
+    `).all() as Array<{ user_id: string; sig: string | null }>;
+    for (const r of attachedRows) attachedSig.set(r.user_id, r.sig ?? '');
+
+    const reviewsMeta = new Map<string, { sig: string; filledLen: number; hasResult: boolean }>();
+    const reviewRows = this.db.prepare(`
+      SELECT user_id, work_date,
+        source_key || x'1f' || (CASE WHEN result_json IS NOT NULL THEN 1 ELSE 0 END) || x'1f' ||
+        COALESCE(claim, '') || x'1f' || retry_at || x'1f' || attempts || x'1f' ||
+        (CASE WHEN filled_body IS NOT NULL THEN length(filled_body) ELSE -1 END) AS sig,
+        CASE WHEN result_json IS NOT NULL THEN 1 ELSE 0 END AS has_result,
+        CASE WHEN filled_body IS NOT NULL THEN length(filled_body) ELSE -1 END AS filled_len
+      FROM note_daily_reviews WHERE work_date < ?
+    `).all(today) as Array<{ user_id: string; work_date: string; sig: string; has_result: number; filled_len: number }>;
+    for (const r of reviewRows) {
+      reviewsMeta.set(`${r.user_id}\0${r.work_date}`, {
+        sig: r.sig,
+        filledLen: r.filled_len,
+        hasResult: r.has_result === 1,
+      });
+    }
+
+    const candidates = new Map<string, { user_id: string; work_date: string }>();
+    for (const [k, v] of notesMeta) if (v.active > 0) { const [u, d] = k.split('\0'); candidates.set(k, { user_id: u, work_date: d }); }
+    for (const [k, v] of assetsMeta) if (v.standalone > 0) { const [u, d] = k.split('\0'); candidates.set(k, { user_id: u, work_date: d }); }
+    for (const k of reviewsMeta.keys()) { const [u, d] = k.split('\0'); candidates.set(k, { user_id: u, work_date: d }); }
+    const dates = [...candidates.values()].sort((a, b) =>
+      a.work_date !== b.work_date ? (a.work_date > b.work_date ? -1 : 1)
+        : (a.user_id < b.user_id ? -1 : (a.user_id > b.user_id ? 1 : 0)));
+
+    const sigOf = (user: string, date: string) => {
+      const k = `${user}\0${date}`;
+      const nSig = notesMeta.get(k)?.sig ?? '';
+      const aSig = assetsMeta.get(k)?.sig ?? '';
+      const att = attachedSig.get(user) ?? '';
+      const prevFilled = reviewsMeta.get(`${user}\0${previousDate(date)}`)?.filledLen ?? -1;
+      const rSig = reviewsMeta.get(k)?.sig ?? '';
+      return `${nSig}\n${aSig}\n${att}\n${prevFilled}\n${rSig}`;
+    };
+    const refreshReviewMeta = (user: string, date: string) => {
+      const k = `${user}\0${date}`;
+      const r = this.db.prepare(`
+        SELECT source_key || x'1f' || (CASE WHEN result_json IS NOT NULL THEN 1 ELSE 0 END) || x'1f' ||
+          COALESCE(claim, '') || x'1f' || retry_at || x'1f' || attempts || x'1f' ||
+          (CASE WHEN filled_body IS NOT NULL THEN length(filled_body) ELSE -1 END) AS sig,
+          CASE WHEN result_json IS NOT NULL THEN 1 ELSE 0 END AS has_result,
+          CASE WHEN filled_body IS NOT NULL THEN length(filled_body) ELSE -1 END AS filled_len
+        FROM note_daily_reviews WHERE user_id = ? AND work_date = ?
+      `).get(user, date) as { sig: string; has_result: number; filled_len: number } | undefined;
+      if (!r) reviewsMeta.delete(k);
+      else reviewsMeta.set(k, {
+        sig: r.sig,
+        filledLen: r.filled_len,
+        hasResult: r.has_result === 1,
+      });
+    };
+    return { dates, reviewsMeta, sigOf, refreshReviewMeta };
+  }
+
   private async regenerate(user: string, date: string): Promise<'ready' | 'empty' | 'unconfigured' | 'failed'> {
     const source = this.capture(user, date, true);
     if (!source.notes.length && !source.photos.length) return 'empty';
@@ -275,6 +384,9 @@ export class NoteReview {
       ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key, source_json = excluded.source_json,
         result_json = excluded.result_json, claim = NULL, retry_at = 0
     `).run(user, date, sourceKey, json, JSON.stringify(result));
+    this.verifiedDays.delete(`${user}\0${date}`);
+    this.verifiedDays.delete(`${user}\0${this.nextDate(date)}`);
+    this.cleanTick = null;
     return 'ready';
   }
 
@@ -288,55 +400,147 @@ export class NoteReview {
     if (this.running || !this.configured()) return;
     const today = todayKey();
     const ignoreWait = opts?.ignoreWait === true;
+    // 无写入快速通道：total_changes() 覆盖本连接写入，data_version 覆盖任意外部连接写入，
+    // 叠加日界与最早退避到期时间，数学上不会漏掉任何变更或到期重试。
+    if (!ignoreWait && this.cleanTick && this.cleanTick.today === today &&
+      (this.cleanTick.minRetryAt === 0 || this.now() < this.cleanTick.minRetryAt)) {
+      const rev = this.dbRevision();
+      if (rev.totalChanges === this.cleanTick.totalChanges && rev.dataVersion === this.cleanTick.dataVersion) return;
+    }
+    const yesterday = previousDate(today);
     this.running = true;
     try {
-      const dates = this.db.prepare(`
-        SELECT user_id, work_date FROM notes WHERE work_date < ? AND deleted = 0
-        UNION SELECT user_id, work_date FROM note_assets WHERE work_date < ? AND note_id IS NULL AND deleted = 0
-        UNION SELECT user_id, work_date FROM note_daily_reviews WHERE work_date < ?
-        ORDER BY work_date DESC, user_id
-      `).all(today, today, today) as Array<{ user_id: string; work_date: string }>;
+      const startRev = this.dbRevision();
+      const { dates, reviewsMeta, sigOf, refreshReviewMeta } = this.daySigMap(today);
+      const activeKeys = new Set<string>();
       let taken = 0;
+      let canCacheClean = true;
+      let didMutateOrAsync = false;
+      let minRetryAt = 0;
       for (const { user_id: user, work_date: date } of dates) {
-        const source = this.capture(user, date);
-        const json = JSON.stringify(source);
-        const key = createHash('sha256').update(json).digest('hex');
-        let row = this.row(user, date);
-        if (row?.source_key !== key) {
-          this.db.prepare(`
-            INSERT INTO note_daily_reviews (user_id, work_date, source_key, source_json) VALUES (?, ?, ?, ?)
-            ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key,
-              source_json = excluded.source_json, result_json = NULL, claim = NULL, retry_at = 0, attempts = 0
-          `).run(user, date, key, json);
-          row = this.row(user, date);
+        const cacheKey = `${user}\0${date}`;
+        activeKeys.add(cacheKey);
+        try {
+          const sig = sigOf(user, date);
+          const cached = this.verifiedDays.get(cacheKey);
+          const reviewMeta = reviewsMeta.get(cacheKey);
+          if (cached && cached.sig === sig) {
+            const needPlanCheck = date === yesterday && (reviewMeta?.filledLen ?? -1) < 0;
+            if (cached.status === 'empty' || cached.status === 'capped') continue;
+            if (cached.status === 'done' && !needPlanCheck) continue;
+            if (cached.status === 'waiting' && !ignoreWait && cached.retryAt > this.now()) {
+              if (minRetryAt === 0 || cached.retryAt < minRetryAt) minRetryAt = cached.retryAt;
+              continue;
+            }
+          }
+          const source = this.capture(user, date);
+          const json = JSON.stringify(source);
+          const key = createHash('sha256').update(json).digest('hex');
+          let row = this.row(user, date);
+          if (row?.source_key !== key) {
+            didMutateOrAsync = true;
+            this.db.prepare(`
+              INSERT INTO note_daily_reviews (user_id, work_date, source_key, source_json) VALUES (?, ?, ?, ?)
+              ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key,
+                source_json = excluded.source_json, result_json = NULL, claim = NULL, retry_at = 0, attempts = 0
+            `).run(user, date, key, json);
+            row = this.row(user, date);
+          }
+          if (row?.result_json) {
+            let filledNow = false;
+            if (date === yesterday && todayKey() === today) {
+              const before = row.filled_body;
+              this.fillPlan(user, date, today, row);
+              filledNow = before == null && this.row(user, date)?.filled_body != null;
+            }
+            if (filledNow) {
+              didMutateOrAsync = true;
+              this.verifiedDays.delete(cacheKey);
+              this.verifiedDays.delete(`${user}\0${this.nextDate(date)}`);
+              canCacheClean = false;
+            } else {
+              refreshReviewMeta(user, date);
+              this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'done', retryAt: 0 });
+            }
+            continue;
+          }
+          const empty = !source.notes.length && !source.photos.length;
+          if (empty) {
+            refreshReviewMeta(user, date);
+            this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'empty', retryAt: 0 });
+            continue;
+          }
+          if (taken >= 4) {
+            this.verifiedDays.delete(cacheKey);
+            canCacheClean = false;
+            continue;
+          }
+          if ((row?.attempts ?? 0) >= RETRY_MAX) {
+            refreshReviewMeta(user, date);
+            this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'capped', retryAt: 0 });
+            continue;
+          }
+          if (!ignoreWait && (row?.retry_at ?? 0) > this.now()) {
+            const retryAt = row?.retry_at ?? 0;
+            if (minRetryAt === 0 || retryAt < minRetryAt) minRetryAt = retryAt;
+            refreshReviewMeta(user, date);
+            this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'waiting', retryAt });
+            continue;
+          }
+          const claim = randomUUID();
+          const held = this.db.prepare(`UPDATE note_daily_reviews SET claim = ?, retry_at = ?
+            WHERE user_id = ? AND work_date = ? AND source_key = ? AND result_json IS NULL AND attempts < ?
+              AND ${ignoreWait ? '(claim IS NULL OR retry_at <= ?)' : 'retry_at <= ?'}`)
+            .run(claim, this.now() + 15 * 60_000, user, date, key, RETRY_MAX, this.now());
+          if (!held.changes) { canCacheClean = false; continue; }
+          didMutateOrAsync = true;
+          taken++;
+          const result = await this.generate(source, date, user);
+          const unchanged = JSON.stringify(this.capture(user, date)) === json;
+          // 原稿在整理过程中变了：这次不算失败，次数归零，下一拍按新的来。
+          const failed = unchanged && !result;
+          const attempts = failed ? (row?.attempts ?? 0) + 1 : (unchanged ? (row?.attempts ?? 0) : 0);
+          const retryAt = failed ? retryNextAt(this.now(), attempts) : 0;
+          const committed = this.db.prepare(`UPDATE note_daily_reviews SET result_json = ?, claim = NULL, retry_at = ?, attempts = ?
+            WHERE user_id = ? AND work_date = ? AND source_key = ? AND claim = ?`)
+            .run(result && unchanged ? JSON.stringify(result) : null, retryAt, attempts, user, date, key, claim);
+          if (result && unchanged && committed.changes) {
+            let filledNow = false;
+            if (date === yesterday && todayKey() === today) {
+              this.fillPlan(user, date, today, this.row(user, date)!);
+              filledNow = this.row(user, date)?.filled_body != null;
+            }
+            if (filledNow) {
+              didMutateOrAsync = true;
+              this.verifiedDays.delete(cacheKey);
+              this.verifiedDays.delete(`${user}\0${this.nextDate(date)}`);
+              canCacheClean = false;
+            } else {
+              refreshReviewMeta(user, date);
+              this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'done', retryAt: 0 });
+            }
+          } else {
+            this.verifiedDays.delete(cacheKey);
+            canCacheClean = false;
+          }
+        } catch (error) {
+          this.verifiedDays.delete(cacheKey);
+          canCacheClean = false;
+          const code = (error as NodeJS.ErrnoException)?.code || (error as Error)?.name || 'error';
+          console.error('每日整理单日异常，已跳过以保护其他记录', date, code);
         }
-        if (row?.result_json) {
-          if (date === previousDate(today) && todayKey() === today) this.fillPlan(user, date, today, row);
-          continue;
+      }
+      for (const k of this.verifiedDays.keys()) if (!activeKeys.has(k)) this.verifiedDays.delete(k);
+      // 仅当本拍无写入、无异步生成、未跨日且结束版本等于扫描前版本时才缓存 cleanTick。
+      if (!ignoreWait && canCacheClean && !didMutateOrAsync && todayKey() === today) {
+        const endRev = this.dbRevision();
+        if (endRev.totalChanges === startRev.totalChanges && endRev.dataVersion === startRev.dataVersion) {
+          this.cleanTick = { today, ...endRev, minRetryAt };
+        } else {
+          this.cleanTick = null;
         }
-        const empty = !source.notes.length && !source.photos.length;
-        if (empty || taken >= 4) continue;
-        if ((row?.attempts ?? 0) >= RETRY_MAX) continue;
-        if (!ignoreWait && (row?.retry_at ?? 0) > this.now()) continue;
-        const claim = randomUUID();
-        const held = this.db.prepare(`UPDATE note_daily_reviews SET claim = ?, retry_at = ?
-          WHERE user_id = ? AND work_date = ? AND source_key = ? AND result_json IS NULL AND attempts < ?
-            AND ${ignoreWait ? '(claim IS NULL OR retry_at <= ?)' : 'retry_at <= ?'}`)
-          .run(claim, this.now() + 15 * 60_000, user, date, key, RETRY_MAX, this.now());
-        if (!held.changes) continue;
-        taken++;
-        const result = await this.generate(source, date, user);
-        const unchanged = JSON.stringify(this.capture(user, date)) === json;
-        // 原稿在整理过程中变了：这次不算失败，次数归零，下一拍按新的来。
-        const failed = unchanged && !result;
-        const attempts = failed ? (row?.attempts ?? 0) + 1 : (unchanged ? (row?.attempts ?? 0) : 0);
-        const retryAt = failed ? retryNextAt(this.now(), attempts) : 0;
-        const committed = this.db.prepare(`UPDATE note_daily_reviews SET result_json = ?, claim = NULL, retry_at = ?, attempts = ?
-          WHERE user_id = ? AND work_date = ? AND source_key = ? AND claim = ?`)
-          .run(result && unchanged ? JSON.stringify(result) : null, retryAt, attempts, user, date, key, claim);
-        if (result && unchanged && committed.changes && date === previousDate(today) && todayKey() === today) {
-          this.fillPlan(user, date, today, this.row(user, date)!);
-        }
+      } else {
+        this.cleanTick = null;
       }
     } finally {
       this.running = false;
@@ -345,6 +549,8 @@ export class NoteReview {
 
   /** 模型设置改好了：还没理好的日子次数和等待都清掉，下一拍马上可以再试。 */
   clearAutoRetry(): void {
+    this.verifiedDays.clear();
+    this.cleanTick = null;
     this.db.prepare('UPDATE note_daily_reviews SET attempts = 0, retry_at = 0 WHERE result_json IS NULL').run();
   }
 

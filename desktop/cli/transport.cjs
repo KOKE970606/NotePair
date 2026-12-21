@@ -35,6 +35,8 @@ async function listen(root, handle) {
     }
     try {
       const input = await packet(req);
+      // 删除照片会等待用户在手账熊里确认，额外留出主机核对的时间。
+      if (input?.command === 'photo apply') res.setTimeout(95000);
       // 几个智能体同时落笔也按序找空位。某次失败不能堵住下一次。
       const work = queue.then(() => {
         if (closed || res.destroyed) throw Error('手账熊已断开');
@@ -128,7 +130,7 @@ async function exchange(session, input) {
       packet(res).then(resolve, reject);
     });
     req.on('error', () => reject(Error('未收到桌面端回执，请检查目标版本和今天的画板后再试')));
-    req.setTimeout(25000, () => req.destroy());
+    req.setTimeout(input.command === 'photo apply' ? 90000 : 25000, () => req.destroy());
     req.end(body);
   });
 }

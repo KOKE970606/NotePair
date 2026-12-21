@@ -1,0 +1,103 @@
+// 从命名管道到真实单机主机。临时手账只含本用例的数据，窗口和删除确认都用替身。
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { fork } = require('node:child_process');
+const { once } = require('node:events');
+const { join } = require('node:path');
+const { tmpdir } = require('node:os');
+const { mkdtemp, rm } = require('node:fs/promises');
+const { createNotesDesktop } = require('./notes-local.cjs');
+const { createPhotoWall } = require('./photo-window.cjs');
+const { openPen } = require('./pen.cjs');
+const { send } = require('./cli/transport.cjs');
+
+test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和确认删除，重读主机没有照片副本', { timeout: 30000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-pen-workflows-'));
+  const host = fork(join(__dirname, '../services/doubear/src/server.ts'), [], {
+    cwd: root, windowsHide: true, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    env: { ...process.env, DOUBEAR_ROOT: join(root, 'service'), DOUBEAR_SOLO: '1', DOUBEAR_TICK_MS: '600000' },
+  });
+  let notes, pipe;
+  t.after(async () => {
+    pipe?.close();
+    await notes?.shutdown();
+    if (host.connected) host.disconnect();
+    if (host.exitCode === null && !host.signalCode) await once(host, 'exit');
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const [ready] = await once(host, 'message', { signal: AbortSignal.timeout(10000) });
+  assert.equal(ready.type, 'ready');
+  const serverUrl = 'http://127.0.0.1:' + ready.port;
+  const client = () => createNotesDesktop({ root: join(root, 'profile'), serverUrl,
+    fetchImpl: (url, init) => fetch(url, { ...init, headers: { ...init.headers, 'x-doubear-local': ready.ticket } }),
+  });
+  notes = client();
+  assert.ok(await notes.start());
+  const today = notes.snapshot().today;
+  let answer = 0, opened = 0, width = 1072;
+  const wall = createPhotoWall({ store: notes, ipcMain: { handle() {}, on() {} },
+    dialog: { showMessageBox: async () => ({ response: answer }) } });
+  const town = { paperWidth: () => width, paperViewport: () => null, footprint: p => p,
+    canEditPaper: async () => true, confirmPhotoPurge: wall.confirmPurge, openPhotos: () => ++opened };
+  pipe = await openPen(root, { notes, town, available: () => true });
+  const call = async (command, args) => {
+    const result = await send(root, { command, ...args });
+    if (!result.ok) throw Error(result.error);
+    return result;
+  };
+  const n = await call('note create', { text: '# 搭花摊\n- [ ] 带伞\n- [ ] 拿花瓶' });
+  const task = await call('note task', { id: n.id, version: n.version, line: 2, state: 'doing', urgent: true });
+  const sketch = title => call('sketch create', { title, width: 460, height: 310,
+    data: JSON.stringify({ shapes: [{ id: 'a', text: '下雨' }, { id: 'b', text: title }], edges: [{ fromId: 'a', toId: 'b' }] }) });
+  const a = await sketch('搭棚'), b = await sketch('改在室内');
+  const star = await call('sketch star', { id: a.id, version: a.version });
+  const bear = await call('sticker add', { art: 'bear-pencil', sketch: a.id, version: star.version,
+    x: 45, y: 66, size: 48, key: 'umbrella' });
+  assert.ok(bear.changed);
+  const arrange = items => call('board arrange', {
+    data: JSON.stringify({ items: items.map(({ id, version }) => ({ id, version })), arrow: true }),
+  });
+  await assert.rejects(arrange([n, a, b]), /重新核对/);
+  const result = await arrange([task, { id: a.id, version: bear.version }, b]);
+  assert.equal(result.arrow.art, 'arrow-right');
+  const [intro, left, right] = result.items;
+  assert.ok(intro.y + n.height <= left.y && left.x + a.width < result.arrow.x && result.arrow.x + result.arrow.w < right.x);
+  assert.equal((await arrange(result.items)).arrow.id, result.arrow.id);
+  assert.equal((await call('sticker list')).stickers.length, 1);
+  assert.equal((await call('photo list')).photos.length, 0);
+  const wallArrow = result.arrow;
+  await call('sticker remove', { id: wallArrow.id, version: wallArrow.version });
+  width = 800;
+  const vertical = await arrange(result.items);
+  assert.equal(vertical.arrow.art, 'arrow-down');
+  assert.ok(vertical.items[1].y + a.height < vertical.arrow.y && vertical.arrow.y + vertical.arrow.h < vertical.items[2].y);
+  assert.ok(await notes._internals.settle());
+  await call('photo open');
+  assert.equal(opened, 1);
+  const gif = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  const photo = await call('photo add', { name: '雨伞.gif', data: gif, caption: '临时样张' });
+  assert.ok(await notes._internals.settle());
+  const list = async () => (await call('photo list', { date: today })).photos;
+  const [row] = await list();
+  assert.equal(row.id, photo.id);
+  const plan = () => call('photo plan', { id: row.id, version: row.version, date: today });
+  const first = await plan();
+  assert.ok((await call('photo apply', { id: first.id })).canceled);
+  assert.equal((await list()).length, 1);
+  answer = 1;
+  const next = await plan();
+  assert.ok((await call('photo apply', { id: next.id })).purged);
+  assert.deepEqual(await list(), []);
+  assert.ok(await notes._internals.settle());
+  pipe.close();
+  await notes.shutdown();
+  notes = client();
+  assert.ok(await notes.start());
+  pipe = await openPen(root, { notes, town, available: () => true });
+  assert.equal((await call('note read', { id: n.id })).note.tasks[0].urgent, true);
+  const reread = (await call('sketch read', { id: a.id })).sketch;
+  assert.equal(reread.starred, true);
+  assert.equal(reread.shapes.find(s => s.kind === 'sticker').art, 'bear-pencil');
+  assert.equal((await call('sticker list')).stickers.length, 1);
+  assert.equal((await list()).length, 0);
+});

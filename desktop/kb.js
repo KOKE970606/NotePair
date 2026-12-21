@@ -474,7 +474,8 @@ function itemRow(item) {
   body.className = 'kb-gist';
   body.textContent = item.text;
   main.append(body);
-  const original = iconButton('original', item.noteId ? '回到原文' : '回到那天的整理卡', () => kb.original({ date: item.date, noteId: item.noteId }));
+  const sourceLabel = item.kind === 'sketch' ? '回到原涂鸦板' : item.noteId ? '回到原文' : '回到那天的整理卡';
+  const original = iconButton('original', sourceLabel, () => kb.original({ date: item.date, noteId: item.noteId }));
   const tear = iconButton('tear', '撕掉这一条（原件不动）', () => tearAway(row, '#fffdf6', async () => {
     const r = await call('POST', '/api/notes/kb/item/delete', { id: item.id, deleted: true });
     if (r.status !== 200) say('没撕成');

@@ -1,6 +1,6 @@
 @font-face {
   font-family: 'LXGW WenKai Lite';
-  src: url('./LXGWWenKaiLite-Regular.ttf') format('truetype');
+  src: url('./LXGWWenKaiLite-Regular.woff2') format('woff2');
   font-style: normal;
   font-weight: 400;
   font-display: swap;
@@ -9,7 +9,7 @@
 /* 手账的标题、胶带、日期：霞鹜漫黑，像圆头马克笔写的，粗一点、有趣一点（用户 11-26 选）。 */
 @font-face {
   font-family: 'LXGW Marker Gothic';
-  src: url('./LXGWMarkerGothic-Regular.ttf') format('truetype');
+  src: url('./LXGWMarkerGothic-Regular.woff2') format('woff2');
   font-style: normal;
   font-weight: 400;
   font-display: swap;
@@ -18,7 +18,7 @@
 /* 手账正文：悠哉字体，圆润的手写感（用户 11-26 选）。缺字回退到霞鹜文楷。 */
 @font-face {
   font-family: 'Yozai';
-  src: url('./Yozai-Regular.ttf') format('truetype');
+  src: url('./Yozai-Regular.woff2') format('woff2');
   font-style: normal;
   font-weight: 400;
   font-display: swap;

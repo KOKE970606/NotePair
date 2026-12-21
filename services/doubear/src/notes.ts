@@ -356,7 +356,7 @@ export function parseNoteBody(value: unknown, formatVersion: number): { body: st
 }
 
 type SketchSheet = {
-  kind: string; v: number;
+  kind: string; v: number; starNote?: string;
   shapes: { id: string; kind: string; assetId?: string }[];
   edges: Record<string, unknown>[];
 };
@@ -368,6 +368,8 @@ type StickerReceipt = { ok: true; opId: string; workDate: string; id: string; ba
 function parseSketchContent(body: string): SketchContent | null {
   let sheet;
   try { sheet = JSON.parse(body); } catch { return { sheet: null, images: [], stickers: [] }; }
+  if (sheet?.starNote !== undefined && (sheet.kind !== 'sketch' || sheet.v !== 1 ||
+      typeof sheet.starNote !== 'string' || !STAR_KEY.test(sheet.starNote))) return null;
   const images = [];
   const stickers: Sticker[] = [];
   if (Array.isArray(sheet?.shapes)) {
@@ -853,7 +855,9 @@ export class NoteStore {
       } else if (sketch && sketch.sheet) {
         const stripped = !input.autoCarry && 'autoCarry' in sketch.sheet;
         if (stripped) delete (sketch.sheet as Record<string, unknown>).autoCarry;
-        if (sketch.images.length || stripped) {
+        // 星属于原板。自动接力和手动带到今天都留下原星，副本可以单独再加星。
+        if (sketch.images.length || stripped || sketch.sheet.starNote) {
+          delete sketch.sheet.starNote;
           // 只改引用，保留图形编号、连线、文字、笔迹。同一张图出现多次也只复制一份原件。
           for (const image of sketch.images) image.assetId = ids.get(image.assetId)!;
           copiedBody = JSON.stringify(sketch.sheet);
@@ -1352,11 +1356,18 @@ export function createNotesApi(opts: {
           if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
           const row = store.getAsset(userId, body.assetId);
           if (row?.purged) return photoGone(row);
-          if (path === '/api/notes/photos/tag' || path === '/api/notes/photos/purge') {
+          const confirmed = path === '/api/notes/photos/purge-confirmed';
+          if (path === '/api/notes/photos/tag' || path === '/api/notes/photos/purge' || confirmed) {
             if (!row || row.deleted || row.note_id !== null || row.work_date > today) {
               return { status: 404, body: { error: '没有这张独立图片' } };
             }
             if (path === '/api/notes/photos/tag') return tagPhoto(store, row, body.tag, body.action);
+            // 独立路径确保旧主机不会忽略预览条件，按人工删除请求直接执行。
+            if (confirmed) {
+              if (expected !== userId || body.workDate !== row.work_date ||
+                  typeof body.inspection !== 'string' || !/^[a-f0-9]{64}$/.test(body.inspection)) return bad('请重新核对相纸并预览删除');
+              return purgePhoto(store, row, body.baseRow, body.inspection);
+            }
             return purgePhoto(store, row, body.baseRow);
           }
         }

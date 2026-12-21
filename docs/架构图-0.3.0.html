@@ -111,7 +111,7 @@ footer { color: var(--soft); font-size: 13px; }
 
 <div class="wrap">
 <header>
-  <div class="eyebrow">0.6.0 · 2026-12-17</div>
+  <div class="eyebrow">0.6.7 · 2026-12-21</div>
   <h1>手账熊程序地图</h1>
   <p class="lead">手账熊由两个程序组成：每台电脑上的<strong>桌面程序</strong>（桌宠、小镇、桌面贴、知识库、照片墙），和一台<strong>主机</strong>（存所有内容、在后台叫熊整理）。下面六张图依次讲：谁和谁说话，一张贴怎么存下来，后台在做什么，数据放在哪，怎么检核和发布，以及以后上公网要改哪几处。</p>
   <nav aria-label="目录"><ol>
@@ -200,9 +200,11 @@ footer { color: var(--soft); font-size: 13px; }
     <li>页面拿不到主机地址和登录凭据。登录用的 cookie 只在主进程里读，所以页面就算出了问题，也偷不走你的登录。</li>
     <li><a href="../desktop/cli/guide.md">本机智能体</a>用 Node 24 运行 <code>cli/doubear.cjs</code>，通过随机 Windows 命名管道向桌面主进程发 <code>POST /pen</code>，不另开 TCP 端口。当前桌面资料目录的 <code>pen-session.json</code> 保存实例编号和独立口令，正常退出清除。能读取它的程序可以调用这些动作。</li>
     <li><strong>收纳盒</strong>沿用同一条命名管道。<code>tray list</code> 只列项目编号、名称、类型、扩展名和盒子归属。调用方 AI 负责分类和征求同意。<code>tray plan</code> 把预览留在主进程内存，<code>tray apply</code> 复查账号、项目与盒子状态后一次保存本机收纳关系。无文件删除或移动，检核同样连接真实桌面。</li>
-    <li>智能体操作手账与核对结果只用 CLI。默认连接唯一运行的版本。多份会话文件只探测管道连通性，多个版本同时运行时要指定目标，不改连。<code>pen.cjs</code> 通过主机核对登录账号，按顺序读写当天的普通贴（含整贴加星、扣星）、<strong>涂鸦板</strong>（<code>sketch list/read/create/update/patch</code>，由 <code>pen-sketch.cjs</code> 做色板纠偏与自动排版）、画板胶带（<code>tape create/update</code>）、独立相纸（<code>photo add/update</code>）、天气与心情图章（<code>day read/set</code>）、记录饮品；暂不开放 CLI 删除。历史（除图章补选）、知识库和统计只读。先存本机再补交，主机接口和表不变。</li>
+    <li>智能体操作手账与核对结果只用 CLI。多份会话仅探测管道，指定目标不改连。<code>pen.cjs</code> 通过主机核对账号并串行处理。<code>note task</code> 按版本与行号改进度或加急，<code>note float</code> 复用桌面浮窗。当天的贴、涂鸦板、胶带、相纸、饮品经本机暂存补交。历史可补选天气与心情。</li>
+    <li><code>pen-board.cjs</code> 重排已有纸张，<code>pen-sticker.cjs</code> 处理小镇和板内的原生贴纸。两板之间的方向箭头不进入照片墙。<code>pen-photo.cjs</code> 可开墙和按页查元数据，不从照片墙复制原图。删除单张照片要先预览，2 分钟内单次有效，原生确认默认取消，20 秒后超时。主机复查账号、日期、版本、标签、引用与文件身份。</li>
     <li><code>drink water coffee</code> 一次记入两种饮品。沿用今天各自的饮品栏，缺的自动摆放。每杯追加一行手账时区的时间，回执给出各自新增和累计杯数。</li>
     <li>随手记 <code>jot</code> 只发一次 <code>note create</code>。桌面端选纸色，<code>pen-paper.mjs</code> 沿用粘贴排版和 v2 正文，按内容与画板已有的可见范围估算宽高、避开旧贴。命令行只回成功标记、编号、保存状态与位置提示，无需截图或控制窗口。详见<a href="../desktop/cli/reference.md">命令参考</a>。</li>
+    <li>抽屉里的相机拉出独立照片墙（<code>photo-window.cjs</code>）；书本拉出独立知识库窗口（<code>kb-window.cjs</code>，与之对称）。收起小镇后仍可翻看，换号时收回。图片魔数、8 MB 上限与 GIF/WebP 尺寸解析收敛至 <code>image-format.cjs</code> 供小镇、正式存储与熊 CLI 共用；每日整理卡弹窗与呈现拆至 <code>town-review.js</code>。</li>
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。永久删除前由原生对话框确认。</li>
     <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的。例如桌面贴不能删贴。过去的日子正文和相纸批注只读，可补星、改天气心情。小镇通过 <code>town:patch</code> 挪动原日期内的贴、饮品和相纸，只收坐标，相纸仍走原来的摆放队列。</li>
     <li>主机零依赖：只用 Node 自带的 HTTP 和 SQLite，没有第三方包。</li>
@@ -294,6 +296,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>没配模型就不调、不记账；调失败或回来的东西读不懂，原稿都留着。后台自动重试最多 5 次，间隔 1、5、15、60 分钟，第 5 次还失败就「已停」，在管理页改好模型后重新开始（每日整理的次数记在整理表的 <code>attempts</code> 列，知识库的只在内存里）。你自己点的「再理一次」「现在就理」不算次数。</li>
     <li>每次调用都在 <code>model-calls/</code> 记一行：哪个调用、哪个模型、多久、多少 token、成没成。管理页的「错误记录」「统计」就读这里。</li>
     <li>有标签的一条也能汇总，汇总和失效判断都取最新 120 条。匹配时以 <code>summary.sourceCount</code> 标明实际覆盖数，过期时为 null。四组设置在 <code>settings.ts</code> 的 <code>MODULES</code> 里列出。</li>
+    <li>涂鸦板「请熊搬进知识库」和 <code>sketch star</code> 都在 v1 原板保存 <code>starNote</code>。主机只提取填过的文字和关系，复用 <code>kb_sends</code> 寄送去重。知识库用 <code>kind=sketch</code>、日期和原编号回到原板。扣星保留已整理的条目，跨日副本不带原星。</li>
     <li>涂鸦板底栏「模板」与熊 CLI 共用 <code>doodle-cards.js</code> 的九种卡片。五种可选布局，CLI 保留 1–4 区。新板与模板按可见宽高适配。<code>town:doodle-template</code> 核对窗口、账号、日期与原件。当天空板原位铺开，已有内容时另建。<code>doodle-templates.js</code> 校验收藏、兼容旧分组，并与 CLI 共用色板和单行 Tab 分栏。<code>doodle-snap.js</code> 计算移动对齐、等距与拉角等宽等高，辅助线仅留在交互层。CLI 可用 <code>sketch patch</code> 指定 <code>align</code>。图形保留原编号切换框形，<code>highlight</code> 和 <code>highlightColor</code> 控制文字底刷与色带颜色。每日整理按 sampleText、sampleLabel 过滤未改写的样例。从「⋯」收藏当前板，不带照片及其关联线。按 templateScope 分主机和账号存于客户端 localStorage。组件复制通过 doodle-copy / doodle-paste 传递临时快照，粘贴时复核目标板权限。</li>
     <li>每日整理由 <code>note-review.ts</code> 提取涂鸦板文字和关系，<code>notes.sketch_before_review</code> 保留升级时的旧板版本，避免自动补发。整理接口返回 <code>sketchIds</code>，缩略图在本机绘制并可回到原板。旧客户端仍可访问原接笔接口。</li>
   </ul>
@@ -321,10 +324,11 @@ footer { color: var(--soft); font-size: 13px; }
     <div class="place pc">
       <h3>每台电脑 <span class="mono">%APPDATA%\doubear-desktop</span></h3>
       <dl>
-        <dt>sticky-m2/…/notes/</dt><dd>每张贴一份本机稿，含未解决的 conflict</dd>
+        <dt>sticky-m2/…/last-identity.json</dt><dd>离线重开时查找上次确认的账号。切号和清理按顺序写，登出后旧回包作废。</dd>
+        <dt>sticky-m2/…/notes/</dt><dd>每张贴一份本机稿。创建请求被明确拒收后，撕掉或撤销撕掉不会重复上传同一稿。</dd>
         <dt>sticky-m2/…/day-meta.json</dt><dd>按主机和账号分区，每天最后一组未确认的图章和操作编号</dd>
         <dt>sticky-m2/…/stickers/</dt><dd>按主机和账号缓存图案原图、贴纸库和每日摆放</dd>
-        <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态</dd>
+        <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态。画板读图最多并发 4 张，当页展示和 24 MiB 跨页内存缓存分开。</dd>
         <dt>photo-cache/</dt><dd>按主机、账号和图片编号缓存缩略图，长边 480 像素，总上限 128 MiB。原图按需读取。</dd>
         <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
         <dt>pet.json</dt><dd>小熊在哪（含多屏）、多大，以及小镇窗口位置、大小和布局版本。旧默认 848 × 920 或 1200 × 760 只升级一次至 1200 × 880，保存时写入布局版本 3。</dd>
@@ -394,6 +398,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>Delete 只把单选项目交给系统删除，优先回收，保留系统警告和取消。拖出、换盒和解除盒子只改收纳关系。外部文件或网址拖入时在桌面建快捷方式。</li>
     <li>scripts/desktop-package.ps1 按 desktop/package.json 预组装资源。本次构建独立输出，签名前检查唯一安装包、名称与产品版本。发布时在提交、停主机、放出更新前核对清单原文、名称、版本、字节数、SHA-256 和签名。</li>
     <li>桌面包的 resources/licenses/ 只收录仓库根目录的 LICENSE、NOTICE、ARTWORK.md 和 THIRD_PARTY_NOTICES.md。字体与 Looseleaf 许可随对应资源保留。</li>
+    <li>四种交付件共用三份全字形 WOFF2 和对应许可。桌面包使用 WebP 相纸底图、雏菊和三格收纳盒图集。TTF 与对应 PNG 母版留在仓库，玩家图片的上传和存储格式不变。</li>
     <li>回归脚本 <code>verify-town.mjs --town</code> 会自己起一个空主机、一个测试账号、一个开发版手账熊，把主要手势走一遍。它会弹窗口、抢焦点，跑之前先问你。</li>
   </ul>
 </section>
@@ -486,7 +491,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>GET 和 POST /api/notes/day-meta 可带 expectedOwnerId 核对会话。写入还可带 opId，复用 note_ops 保存回执（kind 为 day-meta，note_id 为日期）。图章按主机、账号和日期暂存，重试沿用同一编号。旧主机没有新增的账号校验及图章回执。</li>
     <li>贴纸库（F33）通过 <code>town:sticker</code> 接入 <code>/api/notes/sticker/</code> 的 read、upload、place 和 move。<code>status.stickers</code> 标明主机支持。八向箭头使用本地矢量图案。个人原图存入 <code>sticker_library</code>，每日摆放存入 <code>board_stickers</code>，草图在 shapes 中引用图案。浮窗经 <code>town:sketch-sticker</code> 接收一次性凭据。移动时在同一事务里更新两处，只留一张，不计入相纸、便利贴或每日整理。上传、画板摆放和跨纸移动需要连接新版主机。</li>
     <li>白色涂鸦板用 <code>shapes</code> 引用同账号、日期与纸张的 <code>note_assets</code>。大画板与白纸互拖经 <code>sketch-image-in</code> 和 <code>sketch-image-out</code> 移动同一张图，白纸内无框，回画板恢复相纸。抽出的纸经 <code>offer-photo</code> 和 <code>sketch-photo</code> 接收一次性凭据。主机在 <code>POST /api/notes/sketch-move</code> 同一事务里更新图片归属与正文。主机通过 <code>status.sketchImages</code> 声明带图复制能力，复用时返回 <code>attachedAssets</code> 并更换引用。图片和相连的线不进入接笔请求，模型可标注主旨与判断节点，桌面按纸宽绘制。</li>
-    <li>涂鸦板（F27）复用 <code>notes</code> 表与 <code>/api/notes/*</code>，按 <code>SKETCH_COLOR = '#ffffff'</code> 与 <code>format_version = 1</code> 识别，正文存流程图形与自由手画笔迹 JSON。桌面端由 <code>town-sketch.js</code> + <code>town-sketch.css</code>（含 <code>desktop/vendor/rough.js</code>、<code>perfect-freehand.js</code> 与 <code>Excalifont</code> / <code>Xiaolai</code> woff2 字体）多实例驱动，浮窗折起为 232×164 缩略卡，文字和关系进入每日整理，不自动进知识库。落笔、改字与延迟保存期间复用 <code>town:composition</code> 保护当页。拖出或折起前先发出正文，月历翻页前等画板写入本机，退出前连同浮窗一起检查。</li>
+    <li>涂鸦板（F27）复用 <code>notes</code> 表与 <code>/api/notes/*</code>，按 <code>SKETCH_COLOR = '#ffffff'</code> 与 <code>format_version = 1</code> 识别，正文存流程图形与自由手画笔迹 JSON。桌面端由 <code>town-sketch.js</code> + <code>town-sketch.css</code>（含 <code>desktop/vendor/rough.js</code>、<code>perfect-freehand.js</code> 与 <code>Excalifont</code> / <code>Xiaolai</code> woff2 字体）多实例驱动，浮窗折起为 232×164 缩略卡，文字和关系可进入每日整理，主动加星后另寄知识库。落笔、改字与延迟保存期间复用 <code>town:composition</code> 保护当页。拖出或折起前先发出正文，月历翻页前等画板写入本机，退出前连同浮窗一起检查。</li>
     <li>便利贴（v2 <code>marks.autoCarry</code> / <code>marks.skipReview</code>）与涂鸦板（v1 顶层 <code>autoCarry</code> / <code>skipReview</code>）支持「自动带到明天」与「不加入整理」，零新表新通道。<code>GET /api/notes/day</code> 打开今天时幂等执行 <code>ensureAutoCarried</code>，借 <code>note_reuses</code> 持续接力并按原位摆放（重叠下移），删除或取消即终止；手动 reuse 剥离 <code>autoCarry</code> 保留 <code>skipReview</code>。<code>note-review.ts</code> 跳过 <code>skipReview</code>（含贴内图与记忆唤起），与知识库入库互不互斥；桌面浮窗与今天可开关，未配 AI 单机版隐藏「不加入整理」，历史页只读展示贴纸；熊 CLI 支持 <code>--auto-carry</code> / <code>--no-auto-carry</code> 与 <code>--skip-review</code> / <code>--no-skip-review</code>。</li>
     <li>桌面浮窗的普通便利贴与涂鸦板支持经既有 <code>town:remove</code> 自删并关闭浮窗、移除画板占位（仍拒绝删他贴、小镇画板删已拖出贴以及浮窗删饮品一排）；6 秒纸屑撤销期间仅 <code>.tear-pile</code> 接收鼠标，其余透明区域透传桌面。</li>
   </ul>
@@ -519,7 +524,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td>登录</td><td class="mono">GET /api/auth/status · POST /api/auth/register login logout · GET /api/version</td><td>登录页、桌面主进程、发布脚本</td></tr>
           <tr><td>便利贴</td><td class="mono">GET /api/notes/status day history month drinks keys revision asset day-meta · POST create save placement delete restore reuse keys day-meta</td><td>本机存储、键鼠计数</td></tr>
           <tr><td>相纸</td><td class="mono">POST /api/notes/asset/create place delete restore</td><td>多行备注沿用 labelText 和正文上限。place 带 multilineCaption，额外行高不写入记录。</td></tr>
-          <tr><td>照片墙</td><td class="mono">GET /api/notes/photos · GET /api/notes/asset · POST /api/notes/photos/tag · POST /api/notes/photos/purge</td><td>历史与新增共用相纸，按时间翻页，标签筛选。永久删除核对账号、行版和引用。画板撕掉仍可恢复。</td></tr>
+          <tr><td>照片墙</td><td class="mono">GET /api/notes/photos · GET /api/notes/asset · POST /api/notes/photos/tag · POST /api/notes/photos/purge · POST /api/notes/photos/purge-confirmed</td><td>历史与新增共用相纸，按时间翻页，标签筛选。永久删除核对账号、行版和引用。画板撕掉仍可恢复。</td></tr>
           <tr><td>每日整理</td><td class="mono">GET /api/notes/review · POST /api/notes/review</td><td>小镇整理卡</td></tr>
           <tr><td>知识库</td><td class="mono">GET kb/overview kb/tag · POST kb/run kb/memo kb/summary kb/item kb/item/delete kb/tag/rename kb/tag/merge kb/tag/delete</td><td>知识库窗口、整理卡的淡星</td></tr>
           <tr><td>来信</td><td class="mono">GET /api/letters</td><td>小镇信封</td></tr>

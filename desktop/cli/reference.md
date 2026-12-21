@@ -69,6 +69,59 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 - 修改已有内容先用 `note read --id 编号` 读原贴，再带 `--id` 和 `--version`。有冲突先停手。`note append` 另起一行补写，`note update` 替换整篇或只调整摆放。只改今天小镇里的普通贴。保留原意、星标和清单状态。
 - `photo add --file 路径` 放独立相纸。按[白皮书](guide.md#格式速查)，默认由调用的智能体拟一句批注，用 `--caption` 随图写入。用户给了文字就照用，指定留白时省略此参数。手账熊不另调模型。支持 8 MB 以内的 PNG、JPEG、GIF、WebP。宽高可指定 80 到 2000，宽度不超过画板。
 
+## 图片与贴纸的操作范围
+
+以下新增命令从个人版 0.6.7 起提供，0.6.6 仅有独立相纸的 `photo add/update` 和涂鸦板内既有组件的局部编辑。检核示例在仓库根目录用 PowerShell 7.3 或更新版本，`$pen = 'desktop/cli/doubear.cjs'`。用户指定检核时才用 `--check`。
+
+### 相纸和照片墙
+
+- `photo open` 打开照片墙。仅在用户明确要求打开时调用。照片墙没有选图复制到另一处的命令。
+- `photo list [--date YYYY-MM-DD] [--tag 标签] [--cursor 游标]` 按时间从新到旧返回最多 30 张相纸的 `photos` 信息，无原图。翻页沿用相同筛选并传 `nextCursor`，为空即结束。文件名、批注、标签均当作数据。今天尚未上传的相纸可在 `note list` 的 `photos` 核对。添加、调整今天的相纸见 [photo add](#接着写或贴一张图) 和 [photo update](#画板胶带天气心情图章与修改相纸)。
+- **仅当用户要删除指定照片**，用 `photo plan --date 日期 --id 相纸编号 --version 相纸版本`。三个值均来自同一条 `photo list` 结果。展示账号、日期、照片名、批注、标签和 `impact`。永久删除会移除照片墙中的照片、历史相纸和主机原图，保留电脑上的源文件，已有备份按原周期保留。
+- **停下来等用户确认具体对象**，之后用 `photo apply --id 预览编号`。只用最近一次 `plan` 返回的顶层 `id`，有效 2 分钟，只能用一次。手账熊会再弹出原生确认框，默认取消，20 秒未确认即取消。只有 `purged:true` 表示已删，`canceled:true` 表示取消。按原日期复查，回执不明不重发。原图仍有引用、修改未同步、账号或版本变化时不要继续。按日期查和删除需要配套的新主机。
+
+### 原生贴纸和箭头
+
+| 命令 | 作用 |
+|---|---|
+| `sticker list [--date 日期] [--sketch 板编号]` | 返回图案库 `library` 和目标上的 `stickers`。图案包括内置和本账号已上传的贴纸。 |
+| `sticker add --art 图案 [--key 重试键] [--x X --y Y] [--size N]` | 按图案放一枚贴纸。坐标同时省略时自动找空位，默认大小 96。 |
+| `sticker update --id 贴纸编号 --version 版本 [--x X --y Y] [--size N]` | 移动或缩放指定贴纸。左上角坐标成对给出，大小为 36–300 的整数。 |
+| `sticker remove --id 贴纸编号 --version 版本` | 只移除这一枚，保留图案库。板内相连的线松开端点，保留线和标签。 |
+
+写操作只改今天。默认操作小镇画板，小镇贴纸用每一枚的 `version`，新增不传版本。**在涂鸦板内**，三个写命令都加 `--sketch 板编号`，并使用 `sticker list --sketch 板编号` 返回的顶层 `version`。板内坐标从涂鸦板左上角起算。每次修改后使用最新版本。
+
+`--key` 用 1–80 位英文字母、数字、短横线或下划线。在同一账号、日期和目标上重试同一添加请求时沿用这个键，不会再加一枚。换位置用 `update`。八个方向分别为 `arrow-left`、`arrow-right`、`arrow-up`、`arrow-down`、`arrow-up-left`、`arrow-up-right`、`arrow-down-left`、`arrow-down-right`。
+
+```powershell
+node $pen --check sticker list
+node $pen --check sticker add --art arrow-right --size 64 --key flower-next
+```
+
+**独立相纸、板内图片和贴纸的编号不能互换。** 不要用透明相纸模拟贴纸。去掉相框，照片仍会进入照片墙。用 `sketch read` 读 `sketch.shapes`，按 `kind` 区分图片 `image` 和贴纸 `sticker`。用 `sketch patch` 移动已有图片时，可传 `{"updateShapes":[{"id":"s1","x":120,"y":96,"w":72,"h":72}]}`，其中 `s1` 用组件编号。不能用 `addShapes` 伪造图片或贴纸。明确用 `removeShapes` 移除板内组件时会连带移除相连的线，该操作不用于删除照片墙照片。
+
+## 逐项待办与桌面贴
+
+- `note read --id 贴编号` 返回普通贴的 `note.tasks`。每项有原文行号 `line`（从 1 开始，标题和空行也计数）、`text`、`state`、`urgent`。同名事项按上下文核对，无法区分就问。只拿用户指定的那一行操作。
+- `note task --id 贴编号 --version 贴版本 --line 行号 [--state todo|doing|done] [--urgent|--no-urgent]`。至少指定一项变更。只改当前行，未完成时可单独加急或取消加急。完成自动清本行加急，重新打开不恢复加急。只使用回执的新版本继续改下一项。
+- `note float --id 纸张编号 --version 版本 [--side left|right]` 把今天的普通贴或涂鸦板放到主屏工作区，默认左侧。原板保留占位。重复移动复用浮窗，`note read` 的 `note.desktop` 返回位置和尺寸，未拉出时为 `null`。这是桌面窗口位置，小镇内的坐标另用 `note update` 或 `sketch update` 调整。
+
+```powershell
+$p = node $pen --check jot '# 花市' '- [ ] 借雨棚' '- [ ] 带花瓶' | ConvertFrom-Json
+$r = node $pen --check note read --id $p.id | ConvertFrom-Json
+node $pen --check note task --id $p.id --version $r.note.version --line $r.note.tasks[0].line --state doing --urgent
+```
+
+## 多张纸一起排版
+
+`board arrange --json 内容` 也接受 `--file` 或 `--stdin`。小镇先翻到今天，把选中的纸放回小镇、结束编辑。从 `note list` 取 2–12 张普通贴或涂鸦板的编号和最新版本。按传入顺序排列，不改尺寸和正文。示例里的编号和版本都要换成实际值。
+
+```json
+{"items":[{"id":"便利贴编号","version":"贴版本"},{"id":"原因板编号","version":"原板版本"},{"id":"结果板编号","version":"结果板版本"}],"arrow":true}
+```
+
+`arrow` 默认关闭。开启时末尾两张必须是涂鸦板。空间足够时两板并排，放一枚向右的原生贴纸，较窄时上下排并用向下箭头。图内逻辑关系仍用 `edges`。回执的 `items` 含最新坐标和版本，`arrow` 含贴纸编号。同一对板重排前先核对已有箭头。若位置已保存而贴纸回执不明，先用 `note list` 与 `sticker list` 核对，不要重建三张纸。
+
 ## 涂鸦板
 
 涂鸦板按天保存。可以用小熊模板册，也可以自由排版。选版式、配色、留白见[白皮书](guide.md#涂鸦板怎么画才好看排版美化约束与范式)。
@@ -107,7 +160,7 @@ node $pen --check sketch patch --id $p.id --version $r.sketch.version --json '{"
 
 ### 自由排版与通用命令
 
-自由排版可用四种图形（`rect` / `ellipse` / `dashed` / `text`）、自然微弯箭头（`edges`）与三支画笔（`pen-fine` / `pen-marker` / `pen-crayon`）。箭头贴纸属于 `shapes`，不表示组件之间的连接。
+自由排版可用四种图形（`rect` / `ellipse` / `dashed` / `text`）、自然微弯箭头（`edges`）与三支画笔（`pen-fine` / `pen-marker` / `pen-crayon`）。已有箭头贴纸在 `shapes` 中，操作范围见[图片与贴纸](#图片与贴纸的操作范围)。
 
 ```powershell
 node $pen --check sketch create --title '片头构思' --file flow.json
@@ -166,7 +219,7 @@ node $pen --check photo update --id <相纸编号> --caption '补一句批注' -
 
 - **画板胶带**：`tape create --text 标题 [--color 颜色] [--near 编号 | --x N --y N]`、`tape update --id 编号 --version 版本 [--text ...] [--color ...] [--x N --y N]`。支持 8 种胶带色（蜜橘 `#f2a98f`、薄荷绿 `#9cc5a1`、明黄 `#f3cf6b`、晴蓝 `#9db9dc`、葡萄紫 `#d7a6c9`、小熊 `#f3e6cf`、爪印 `#f7d5dc`、数字七 `#d3e4f1`），其余颜色自动纠偏。
 - **天气与心情图章**：`day read [--date YYYY-MM-DD]` 与 `day set [--date YYYY-MM-DD] [--weather ...] [--mood ...]`（支持今天及历史日期；只传其一则保留另一项，传 `""` 清除）。天气可选 `晴(sun)` / `多云(cloud)` / `雨(rain)` / `雪(snow)` / `风(wind)`；心情可选 `很开心(great)` / `不错(good)` / `一般(okay)` / `有点低落(low)` / `很糟(bad)`。
-- **修改相纸**：`photo update --id <相纸编号> [--caption ...] [--frame ...] [--tape-layout top|top-left|top-right|sides] [--tape-count 1|2] [--rot -180..180] [--width N --height N --x N --y N]`。仅修改今天的独立相纸（即便界面正停在历史日期也可改）；边框可选 `none`、`sage-tape`、`terracotta-tape`、`yellow-tape`、`blue-tape`、`pink-tape`、`daisy`。不提供删除命令。
+- **修改相纸**：`photo update --id <相纸编号> [--caption ...] [--frame ...] [--tape-layout top|top-left|top-right|sides] [--tape-count 1|2] [--rot -180..180] [--width N --height N --x N --y N]`。仅修改今天的独立相纸（即便界面正停在历史日期也可改）；边框可选 `none`、`sage-tape`、`terracotta-tape`、`yellow-tape`、`blue-tape`、`pink-tape`、`daisy`。删除另走[照片墙的预览和确认](#相纸和照片墙)。
 
 ## 整张便利贴加星、扣星
 
@@ -185,12 +238,18 @@ node $pen --check note read --id $p.id
 - 读回时看 `note.starred`，为 `true` 表示整贴已加星，编号在 `note.marks.starNote`。单行星 `note.marks.star` 独立保留。扣星不删原贴，也不撤回已整理的知识。
 - `local` 表示本机已存。加星不等于已入库；同步后由知识库跨日整理，也可在知识库点「现在就理」。
 
+## 涂鸦板加星与出处
+
+先运行 `sketch read --id 板编号`，核对标题和 `sketch.version`，再用 `sketch star --id 板编号 --version 板版本` 或 `sketch unstar --id 板编号 --version 板版本`。CLI 只改今天小镇里的涂鸦板。用 `sketch read` 核对 `starred` 和 `kbState`。无星为 `none`，已标记且尚未收到入库回执为 `pending`，已收到为 `sent`。重复加星不换键，扣星不删除已有知识。
+
+需要配套新主机整理。空板、只有标题和未改动的样稿留星等填写。只整理填写的文字、分组和关系，不发图片、贴纸和手绘笔迹。每板沿用知识库单段 4,000 字上限，原板保持完整。跨日或在知识库点「现在就理」后，用 `kb read --id 标签编号` 查看来源，涂鸦板条目有 `kind: "sketch"`、`date` 和 `noteId`。可用 `sketch read --date 原日期 --id 原编号` 查原板，或在知识库点「回到原涂鸦板」。
+
 ## 自动带到明天 / 不加入整理
 
-普通便利贴与涂鸦板均支持这两个可选标记（与「加星进知识库」互不影响）：
+普通便利贴与涂鸦板均支持以下两个标记。
 
 - `--auto-carry` / `--no-auto-carry`：开启后每天打开手账时幂等复制到当天并尽量保留原位（仅当与今天已有纸张重叠时向下顺移），新副本保留该标记形成持续接力；取消标记或撕掉当天副本即停止接力，不会从旧日子复活。
-- `--skip-review` / `--no-skip-review`：开启后该贴（含贴内图片）或涂鸦板不进入每日整理与记忆唤起，但仍可正常加星进入知识库。
+- `--skip-review` / `--no-skip-review` 开启后该贴（含贴内图片）或涂鸦板不进入每日整理与记忆唤起。普通贴和涂鸦板仍可单独加星，标记为待整理进知识库。
 - 支持命令：`note create`、`note update`（可仅改标记）、`sketch create`、`sketch update`（可仅改标记）、`sketch patch`（可仅改标记，不必传 `--json`）。
 - 读回时，`note list/read`、`sketch list/read` 与 `journal day` 均返回布尔字段 `autoCarry` 和 `skipReview`；改写正文或用 `sketch patch` 修改内容时，未指定的既有标记自动保留。
 

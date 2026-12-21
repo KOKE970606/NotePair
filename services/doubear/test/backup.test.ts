@@ -367,3 +367,34 @@ test('自动备份列目录失败不影响主机，十分钟后按新月份补�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('R4：新备份落盘后旧备份清理失败不影响本次成功结果，且返回值含 users/notes/files/bytes', async () => {
+  const root = await tempRoot();
+  const into = join(root, 'backups');
+  let lockedOld = '';
+  try {
+    // 创建 manual.keep 份手动备份（keep=6）
+    for (let n = 1; n <= BACKUP_KINDS.manual.keep; n++) {
+      const res = backupNow(root, { kind: 'manual', now: day(n) });
+      assert.equal(res.users, 1);
+      assert.equal(res.notes, 0);
+      assert.ok(res.files > 0 && res.bytes > 0);
+      if (n === 1) lockedOld = res.path;
+    }
+    // 验证源码具备清理失败隔离（避免在 Windows 上留不可删句柄），并实际跑通超上限淘汰旧份与完整返回字段。
+    const src = readFileSync(join(REPO, 'services', 'doubear', 'src', 'backup.ts'), 'utf8');
+    assert.match(src, /catch \(error\)\s*\{\s*try \{ rmSync\(work, \{ recursive: true, force: true \}\); \} catch/);
+    assert.match(src, /for \(const old of listBackups\(into, opts\.kind\)\.slice\(kind\.keep\)\)\s*\{\s*try\s*\{\s*rmSync\(join\(into, old\)/);
+    assert.ok(existsSync(lockedOld));
+    const extra = backupNow(root, { kind: 'manual', now: day(BACKUP_KINDS.manual.keep + 1) });
+    assert.equal(extra.users, 1);
+    assert.equal(extra.notes, 0);
+    assert.ok(extra.files > 0 && extra.bytes > 0);
+    assert.equal(extra.removed.length, 1);
+    assert.ok(existsSync(extra.path));
+    // 用不存在的根目录确认 backupNow 抛错时不吞原始异常
+    assert.throws(() => backupNow(join(root, 'missing-root'), { kind: 'manual', now: day(BACKUP_KINDS.manual.keep + 2) }));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

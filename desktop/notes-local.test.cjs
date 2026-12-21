@@ -895,6 +895,67 @@ test('图章界面同日换号后重新读取，旧账号和旧选择的迟到�
   assert.equal(notices.length, 0);
 });
 
+test('上个账号的身份文件慢写不能覆盖后来确认的账号，也不能在登出后复活', async t => {
+  const { controller } = setup(t);
+  const local = controller.localStore;
+  const fsp = require('node:fs/promises');
+  const rename = fsp.rename;
+  const target = path.join(local.base, 'last-identity.json');
+  let gate;
+  t.mock.method(fsp, 'rename', async (from, to) => {
+    if (to === target && gate) {
+      const held = gate;
+      gate = null;
+      held.started.resolve();
+      await held.release.promise;
+    }
+    return rename(from, to);
+  });
+  for (const logout of [false, true]) {
+    const held = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+    gate = held;
+    const first = local.rememberIdentity({ id: 'u-alice', name: 'alice' }, 'Asia/Singapore');
+    await held.started.promise;
+    const next = logout ? local.forgetIdentity() : local.rememberIdentity({ id: 'u-bob', name: 'bob' }, 'Asia/Singapore');
+    // 让较新的操作有机会先落盘，模拟旧账号文件被占用。
+    await Promise.race([next, new Promise(resolve => setTimeout(resolve, 30))]);
+    held.release.resolve();
+    await Promise.all([first, next]);
+    assert.equal((await local.lastIdentity())?.id, logout ? undefined : 'u-bob');
+  }
+});
+
+test('主动登出后，延迟到达的旧登录确认不能恢复本机账号', async t => {
+  const server = fakeServer();
+  const fetch = server.fetch;
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  let hold = false;
+  server.fetch = async (url, init) => {
+    const result = await fetch(url, init);
+    if (hold && new URL(url).pathname === '/api/notes/status') {
+      started.resolve();
+      await release.promise;
+    }
+    return result;
+  };
+  const { controller, root } = setup(t, { server });
+  await controller.start();
+  hold = true;
+  const old = controller.start();
+  await started.promise;
+  controller.clearIdentity();
+  await controller.localStore.forgetIdentity();
+  release.resolve();
+  assert.equal(await old, false);
+  await controller.shutdown();
+  assert.equal(controller.snapshot().user, null);
+  assert.equal(await controller.localStore.lastIdentity(), null);
+  server.online = false;
+  const again = setup(t, { root, server }).controller;
+  assert.equal(await again.start(), false);
+  assert.equal(again.snapshot().user, null);
+});
+
 test('主动退出账号清空当前视图，重新登录仍能读回原稿', async (t) => {
   const { controller } = setup(t);
   await controller.start();
@@ -1101,6 +1162,45 @@ test('喝水一排：用过之后，新的一天在老位置摆回空的一排�
   assert.ok(!h.controller.snapshot().notes.some(note => note.placement.color === WATER_COLOR), '撕掉以后不再摆回');
 });
 
+test('涂鸦板历史补星严格只改顶层星，打开知识库和现在就理先同步，邮戳回到原板', async t => {
+  const server = fakeServer();
+  const id = 'sketch-yesterday', date = '2026-11-08';
+  const sheet = { kind: 'sketch', v: 1, title: '旧板', autoCarry: true, skipReview: true,
+    shapes: [{ id: 's', kind: 'text', text: '旧稿' }], edges: [], strokes: [{ points: [[2.3123, 4.59555]] }] };
+  const raw = JSON.stringify(sheet);
+  const starred = JSON.stringify({ ...sheet, starNote: 'boardstar1' });
+  server.notes.set('alice:' + id, { user: 'alice', workDate: date, noteId: id, placement: { color: SKETCH_COLOR },
+    contentRev: 1, rowVersion: 1, formatVersion: 1, body: raw });
+  const day = server.day, request = server.fetch, kbSent = [];
+  server.day = d => ({ ...day(d), kbSent: d === date ? kbSent : [] });
+  server.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (!path.startsWith('/api/notes/kb/')) return request(url, options);
+    const key = JSON.parse(server.note(id).body).starNote;
+    if (path.endsWith('/run') && key) kbSent.push(key);
+    return Response.json({ pending: key ? 1 : 0, sent: kbSent.length });
+  };
+  const { controller } = setup(t, { server });
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  await store.view(date);
+  for (const patch of [{ starNote: 12345 }, { starNote: '' }, { starNote: 'invalid!' },
+      { skipReview: false }, { shapes: [] }, { edges: [{}] }, { strokes: [] }, { title: '改标题' }]) {
+    assert.equal(store.stars(id, JSON.stringify({ ...sheet, starNote: 'boardstar1', ...patch })).ok, false);
+  }
+  assert.equal(controller.editStars(id, starred, 2).ok, false);
+  assert.equal(store.stars(id, starred).ok, true);
+  assert.equal((await store.kb('GET', '/api/notes/kb/overview')).data.pending, 1);
+  assert.equal(server.note(id).body, starred);
+  assert.equal(server.calls.filter(c => c.path === '/api/notes/save').at(-1).body.formatVersion, 1);
+  assert.equal(store.stars(id, raw).ok, true);
+  assert.equal((await store.kb('POST', '/api/notes/kb/run', {})).data.sent, 0);
+  assert.equal(server.note(id).body, raw);
+  assert.equal(store.stars(id, starred).ok, true);
+  assert.equal((await store.kb('POST', '/api/notes/kb/run', {})).data.sent, 1);
+  assert.deepEqual(store.snapshot().kbSent, ['boardstar1']);
+});
+
 test('补星：只差星的正文才收（字、马克笔、收起要点、图片都不许变），收了照常存进主机', async (t) => {
   const h = setup(t);
   await h.controller.start();
@@ -1128,6 +1228,15 @@ test('补星：只差星的正文才收（字、马克笔、收起要点、图�
   h.controller.edit(old.noteId, '旧的一行', 1);
   assert.ok(await h.controller._internals.settle());
   assert.equal(h.controller.editStars(old.noteId, v2('旧的一行', { starNote: 'old123' }), 2).ok, true);
+
+  // Batch 3：补星校验不得漏掉 autoCarry / skipReview 标记。
+  const flagged = await h.controller.add({ x: 100, y: 100 });
+  const baseFlagBody = v2('有标记的一张', { autoCarry: true, skipReview: true });
+  h.controller.edit(flagged.noteId, baseFlagBody, 2);
+  assert.equal(h.controller.editStars(flagged.noteId, v2('有标记的一张', { autoCarry: false, skipReview: true, starNote: 's111' }), 2).ok, false, '改了 autoCarry 必须拒绝');
+  assert.equal(h.controller.editStars(flagged.noteId, v2('有标记的一张', { autoCarry: true, skipReview: false, starNote: 's222' }), 2).ok, false, '改了 skipReview 必须拒绝');
+  assert.equal(h.controller.editStars(flagged.noteId, v2('有标记的一张', { autoCarry: true, skipReview: true, starNote: 's333' }), 2).ok, true, '保持原标记仅补星应放行');
+  assert.equal((await h.controller.flush()).ok, true);
 });
 
 test('过去的日子挪位置（用户 11-25）：只收 x、y，存进主机；今天的贴、别的字段都不走这条路', async (t) => {
@@ -2440,4 +2549,290 @@ test('熊 CLI 支持涂鸦板全套、画板胶带、天气心情与今天相纸
   assert.equal(photoUpdated.photo.tapeLayout, 'top-left');
   assert.equal(photoUpdated.photo.tapeCount, 2);
   assert.equal(photoUpdated.photo.rot, -12);
+});
+
+test('R2：runDayCheck 跨日前置钩子失败时暂缓切日，成功后再切换 today', async (t) => {
+  const s = fakeServer();
+  let clock = new Date('2026-11-09T23:59:50+08:00');
+  s.today = '2026-11-09';
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-r2-rollover-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const ctrl = createNotesDesktop({ root, serverUrl: 'http://127.0.0.1:6899', fetchImpl: s.fetch, now: () => clock });
+  t.after(() => ctrl.shutdown());
+  await ctrl.start();
+  await ctrl.flush();
+  let calls = 0;
+  let allow = false;
+  ctrl.setBeforeDayRollover(async () => { calls += 1; return { ok: allow }; });
+  clock = new Date('2026-11-10T12:00:05+08:00');
+  s.today = '2026-11-10';
+  await ctrl._internals.runDayCheck();
+  assert.equal(calls, 1, '跨日前应先调用前置钩子');
+  assert.equal(ctrl.snapshot().today, '2026-11-09', '前置 flush 未通过时不得切日');
+  allow = true;
+  await ctrl._internals.runDayCheck();
+  assert.equal(calls, 2);
+  assert.equal(ctrl.snapshot().today, '2026-11-10', '前置 flush 通过后应正常切日');
+});
+
+test('R3：400 永久拒收停止循环并持久化防重启重放；后续或新稿立即清除 rejected 并同步；超时真 abort', async (t) => {
+  const s = fakeServer();
+  s.today = '2026-11-09';
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-r3-4xx-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let rejectBad = true;
+  const sentBodies = [];
+  const customFetch = async (url, init = {}) => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/notes/create' || pathname === '/api/notes/save') {
+      const payload = JSON.parse(init.body || '{}');
+      sentBodies.push({ pathname, body: payload.body, opId: payload.opId });
+      if (rejectBad && String(payload.body).includes('坏稿')) {
+        return { status: 400, json: async () => ({ error: '正文格式无效' }) };
+      }
+    }
+    return s.fetch(url, init);
+  };
+  const c1 = createNotesDesktop({ root, serverUrl: 'http://127.0.0.1:6899', fetchImpl: customFetch, now: () => new Date('2026-11-09T12:00:00+08:00') });
+  await c1.start();
+  const created = await c1.add({ body: '坏稿', formatVersion: 1 });
+  await c1._internals.settle();
+  const countAfterReject = sentBodies.length;
+  assert.equal(countAfterReject, 1);
+  // 再跑 settle 不应循环重发同一坏稿
+  await c1._internals.settle();
+  assert.equal(sentBodies.length, 1);
+  await c1.shutdown();
+
+  // 重启后也不得重放已知坏稿
+  const c2 = createNotesDesktop({ root, serverUrl: 'http://127.0.0.1:6899', fetchImpl: customFetch, now: () => new Date('2026-11-09T12:01:00+08:00') });
+  t.after(() => c2.shutdown());
+  await c2.start();
+  await c2._internals.settle();
+  assert.equal(sentBodies.length, 1, '重启后不得循环重放已被 400 拒收的坏稿');
+
+  // 用户改写为合法新稿后，立刻清除 rejected 并提交成功
+  rejectBad = false;
+  await c2.edit(created.noteId, '修好的正文', 1);
+  await c2._internals.settle();
+  assert.equal(sentBodies.length, 2);
+  assert.equal(sentBodies[1].body, '修好的正文');
+  assert.equal(s.notes.get(`alice:${created.noteId}`)?.body, '修好的正文');
+
+  // 验证 request 超时真正中止 AbortSignal
+  let aborted = false;
+  const cTimeout = createNotesDesktop({
+    root, serverUrl: 'http://127.0.0.1:6899',
+    timeouts: { defaultMs: 30 },
+    fetchImpl: async (url, init = {}) => {
+      if (new URL(url).pathname === '/api/notes/create') {
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => { aborted = true; reject(init.signal.reason); });
+        });
+      }
+      return s.fetch(url, init);
+    },
+    now: () => new Date('2026-11-09T12:02:00+08:00'),
+  });
+  t.after(() => cTimeout.shutdown());
+  await cTimeout.start();
+  await cTimeout.add({ body: '超时测试', formatVersion: 1 });
+  await cTimeout._internals.settle(2);
+  assert.equal(aborted, true, '请求超时应真正 abort AbortSignal');
+
+  // 校验 main.cjs 登出失败时不会提前删 last-identity.json
+  const mainSrc = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  const logoutIdx = mainSrc.indexOf('/api/auth/logout');
+  const forgetIdx = mainSrc.indexOf('forgetIdentity()');
+  assert.ok(logoutIdx > 0 && forgetIdx > logoutIdx, 'forgetIdentity 必须在登出成功响应之后执行');
+});
+
+test('创建回执未到就撕掉，便签和相纸被明确拒收后均停止重放，重开后仍可恢复改写', async t => {
+  const server = fakeServer();
+  const fetch = server.fetch;
+  const attempts = { note: [], photo: [] };
+  let offline = true;
+  server.fetch = async (url, init) => {
+    const route = new URL(url).pathname;
+    const calls = route === '/api/notes/create' ? attempts.note :
+      route === '/api/notes/asset/create' ? attempts.photo : null;
+    if (calls) {
+      const payload = JSON.parse(init.body);
+      calls.push(payload);
+      if ((payload.body ?? payload.placement.labelText) === '旧稿') {
+        return { status: offline ? 503 : 400, json: async () => ({ error: '拒收' }) };
+      }
+    }
+    return fetch(url, init);
+  };
+  const { root, controller: first } = setup(t, { server });
+  await first.start();
+  const { noteId } = await first.add({ body: '旧稿', formatVersion: 1 });
+  const assetId = 'asset-rejected-before-tear';
+  await first.uploadImage({ assetId, name: 'test.png', mime: 'image/png', data: pngData(), placement: { labelText: '旧稿' } });
+  await first._internals.settle(1);
+  // 首次暂存后可能已自动尝试补传。只计断网结束后发出的请求。
+  const originalIds = [attempts.note[0].opId, attempts.photo[0].opId];
+  attempts.note.length = attempts.photo.length = 0;
+  offline = false;
+  first.setDeleted(noteId, true);
+  await first.saveAssetPatch(assetId, { deleted: true });
+  await first._internals.settle(4);
+  await first.shutdown();
+  const { controller: again } = setup(t, { server, root });
+  await again.start();
+  await again._internals.settle(3);
+  assert.deepEqual([attempts.note.length, attempts.photo.length], [1, 1], '明确拒收后不再重发创建请求');
+  assert.deepEqual([attempts.note[0].opId, attempts.photo[0].opId], originalIds);
+  again.setDeleted(noteId, false);
+  await again.edit(noteId, '新稿', 1);
+  await again.saveAssetPatch(assetId, { deleted: false, labelText: '新稿' });
+  await again._internals.settle(4);
+  assert.equal(server.notes.get('alice:' + noteId)?.body, '新稿');
+  assert.equal(server.assets.get('alice:' + assetId)?.placement.labelText, '新稿');
+  for (const calls of Object.values(attempts)) {
+    assert.equal(calls.length, 2, '改写后直接发新版');
+    assert.notEqual(calls[1].opId, calls[0].opId);
+  }
+});
+
+test('R3返工：旧稿 503 后编辑新稿、旧 op 重试返回 400 不得误拒新稿（save / create / 重启恢复 / asset）', async (t) => {
+  const s = fakeServer();
+  s.today = '2026-11-09';
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-r3-rework-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  // 1) save：旧稿先 503，用户改新稿，旧 op 重试回 400 → 新稿不得被误拒且必须同步
+  let saveAttempts = 0;
+  const saveBodies = [];
+  const saveFetch = async (url, init = {}) => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/notes/save') {
+      const payload = JSON.parse(init.body || '{}');
+      saveBodies.push(payload.body);
+      if (payload.body === '旧坏稿') {
+        saveAttempts++;
+        if (saveAttempts === 1) return { status: 503, json: async () => ({ error: '暂时不可用' }) };
+        return { status: 400, json: async () => ({ error: '旧稿格式无效' }) };
+      }
+    }
+    return s.fetch(url, init);
+  };
+  const cSave = createNotesDesktop({ root: path.join(root, 'save'), serverUrl: 'http://127.0.0.1:6899', fetchImpl: saveFetch, now: () => new Date('2026-11-09T12:00:00+08:00') });
+  t.after(() => cSave.shutdown());
+  await cSave.start();
+  const note = await cSave.add({ body: '初始正文', formatVersion: 1 });
+  await cSave._internals.settle();
+  await cSave.edit(note.noteId, '旧坏稿', 1);
+  await cSave._internals.settle(1);
+  assert.equal(saveAttempts, 1);
+  // 503 后用户编辑出新稿，旧 op 仍在 record.op 中等待重试
+  await cSave.edit(note.noteId, '合法新稿', 1);
+  // 手动触发一次重试：发送的仍是旧 op（'旧坏稿'），服务端回 400，随后应自动补发'合法新稿'
+  await cSave._internals.settle(3);
+  assert.equal(saveAttempts, 2, '旧 op 应按原快照重试并返回 400');
+  assert.equal(s.notes.get(`alice:${note.noteId}`)?.body, '合法新稿', '新稿不得被旧 op 的 400 误拒，必须同步成功');
+  assert.equal(cSave.getNote(note.noteId)?.status, 'saved');
+
+  // 2) create + 重启恢复：旧建稿 503 落盘 → 重启 → 改新稿 → 旧 op 重试 400 → 新稿成功；未改的坏稿重启后仍保持 rejected
+  let createAttempts = 0;
+  let createBadAttempts = 0;
+  const createFetch = async (url, init = {}) => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/notes/create') {
+      const payload = JSON.parse(init.body || '{}');
+      if (payload.body === '旧坏建稿') {
+        createAttempts++;
+        if (createAttempts === 1) return { status: 503, json: async () => ({ error: '暂时不可用' }) };
+        return { status: 400, json: async () => ({ error: '旧建稿无效' }) };
+      }
+      if (payload.body === '一直坏建稿') {
+        createBadAttempts++;
+        return { status: 400, json: async () => ({ error: '一直无效' }) };
+      }
+    }
+    return s.fetch(url, init);
+  };
+  const createRoot = path.join(root, 'create');
+  const cCreate1 = createNotesDesktop({ root: createRoot, serverUrl: 'http://127.0.0.1:6899', fetchImpl: createFetch, now: () => new Date('2026-11-09T12:00:00+08:00') });
+  await cCreate1.start();
+  // 先收妥永久拒收，避免等第二张落盘时第一张已经收到 503，手动推进一轮就提前重试了。
+  const badNote = await cCreate1.add({ body: '一直坏建稿', formatVersion: 1 });
+  await cCreate1._internals.settle(1);
+  const cNote = await cCreate1.add({ body: '旧坏建稿', formatVersion: 1 });
+  await cCreate1._internals.settle(1);
+  assert.equal(createAttempts, 1);
+  assert.equal(createBadAttempts, 1);
+  await cCreate1.shutdown();
+
+  const cCreate2 = createNotesDesktop({ root: createRoot, serverUrl: 'http://127.0.0.1:6899', fetchImpl: createFetch, now: () => new Date('2026-11-09T12:01:00+08:00') });
+  t.after(() => cCreate2.shutdown());
+  await cCreate2.start();
+  await cCreate2.edit(cNote.noteId, '重启后新稿', 1);
+  await cCreate2._internals.settle(3);
+  assert.equal(createAttempts, 2, '重启后应重放落盘的旧建稿 op 并收到 400');
+  assert.equal(s.notes.get(`alice:${cNote.noteId}`)?.body, '重启后新稿', '重启后编辑的新稿不得被旧 create 400 误拒');
+  assert.equal(cCreate2.getNote(cNote.noteId)?.status, 'saved');
+  assert.equal(createBadAttempts, 1, '未修改的坏稿重启后仍应保持 rejected 不重放');
+
+  // 3) asset/place 与 asset/create：旧摆放/旧创建先 503，用户改新摆放，旧请求重试回 400 → 新摆放必须同步
+  let assetPlaceAttempts = 0;
+  let assetCreateAttempts = 0;
+  let badAssetAttempts = 0;
+  const assetFetch = async (url, init = {}) => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/notes/asset/place') {
+      const payload = JSON.parse(init.body || '{}');
+      if (payload.placement?.labelText === '旧坏批注') {
+        assetPlaceAttempts++;
+        if (assetPlaceAttempts === 1) return { status: 503, json: async () => ({ error: '暂时不可用' }) };
+        return { status: 400, json: async () => ({ error: '旧批注无效' }) };
+      }
+    }
+    if (pathname === '/api/notes/asset/create') {
+      const payload = JSON.parse(init.body || '{}');
+      if (payload.placement?.labelText === '旧坏创建') {
+        assetCreateAttempts++;
+        if (assetCreateAttempts === 1) return { status: 503, json: async () => ({ error: '暂时不可用' }) };
+        return { status: 400, json: async () => ({ error: '旧创建无效' }) };
+      }
+      if (payload.placement?.labelText === '永远坏图') {
+        badAssetAttempts++;
+        return { status: 400, json: async () => ({ error: '坏图片' }) };
+      }
+    }
+    return s.fetch(url, init);
+  };
+  const cAsset = createNotesDesktop({ root: path.join(root, 'asset'), serverUrl: 'http://127.0.0.1:6899', fetchImpl: assetFetch, now: () => new Date('2026-11-09T12:00:00+08:00') });
+  t.after(() => cAsset.shutdown());
+  await cAsset.start();
+
+  // asset/place
+  const a1 = 'asset-r3-place-0001';
+  await cAsset.uploadImage({ assetId: a1, name: 'p1.png', mime: 'image/png', data: pngData(), placement: { labelText: '初始' } });
+  await cAsset._internals.settle(3);
+  assert.equal(s.assets.has(`alice:${a1}`), true);
+  await cAsset.saveAssetPatch(a1, { labelText: '旧坏批注' });
+  await cAsset._internals.settle(1);
+  assert.equal(assetPlaceAttempts, 1);
+  await cAsset.saveAssetPatch(a1, { labelText: '新合法批注' });
+  await cAsset._internals.settle(3);
+  assert.equal(assetPlaceAttempts, 2);
+  assert.equal(s.assets.get(`alice:${a1}`)?.placement?.labelText, '新合法批注', 'asset/place 新摆放不得被旧 400 误拒');
+
+  // asset/create
+  const a2 = 'asset-r3-create-0002';
+  await cAsset.uploadImage({ assetId: a2, name: 'p2.png', mime: 'image/png', data: pngData(), placement: { labelText: '旧坏创建' } });
+  await cAsset._internals.settle(1);
+  assert.equal(assetCreateAttempts, 1);
+  await cAsset.saveAssetPatch(a2, { labelText: '新合法创建' });
+  await cAsset._internals.settle(3);
+  assert.equal(assetCreateAttempts, 2);
+  assert.equal(s.assets.get(`alice:${a2}`)?.placement?.labelText, '新合法创建', 'asset/create 新摆放不得被旧 400 误拒');
+
+  // 未修改的坏图片仍保持 rejected
+  const a3 = 'asset-r3-bad-0003';
+  await cAsset.uploadImage({ assetId: a3, name: 'bad.png', mime: 'image/png', data: pngData(), placement: { labelText: '永远坏图' } });
+  await cAsset._internals.settle(3);
+  assert.equal(badAssetAttempts, 1, '未修改的坏图片被 400 拒收后不应循环重放');
 });

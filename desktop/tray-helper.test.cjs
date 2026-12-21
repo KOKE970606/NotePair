@@ -6,7 +6,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { EventEmitter } = require('node:events');
 const { spawn, execFileSync } = require('node:child_process');
-const { createTrayHelper, REQUEST_TIMEOUT_MS, CONTEXT_MENU_TIMEOUT_MS, START_TIMEOUT_MS } = require('./tray-helper.cjs');
+const { createTrayHelper, restoreDesktopOnce, REQUEST_TIMEOUT_MS, CONTEXT_MENU_TIMEOUT_MS, START_TIMEOUT_MS } = require('./tray-helper.cjs');
 
 function scripted() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-tray-helper-'));
@@ -136,6 +136,77 @@ test('小助手意外退出会拒绝还在等的请求，重新拉起后还能�
   assert.match(ctx.children[1].written, /"cmd":"quit"/);
 });
 
+test('R1：onExit 仅报告当前运行中的意外退出，忽略旧进程晚到与主动 stop；restoreDesktopOnce 独立补救', async () => {
+  const ctx = scripted();
+  const exits = [];
+  const off = ctx.helper.onExit((info) => exits.push(info));
+  await untilReady(ctx);
+  const first = ctx.children[0];
+  first.emit('exit', 1);
+  assert.equal(exits.length, 1);
+  assert.equal(exits[0].code, 1);
+
+  await untilReady(ctx);
+  const second = ctx.children[1];
+  // 模拟旧进程晚到的 exit 事件
+  first.emit('exit', 9);
+  assert.equal(exits.length, 1);
+
+  second.on('stdin', (chunk) => {
+    const msg = JSON.parse(String(chunk).trim());
+    if (msg.cmd === 'ensureStageVisible') {
+      second.stdout.emit('data', `${JSON.stringify({ id: msg.id, ok: true, inputVisible: true, legacyRestored: false, zRestored: false, hostMismatch: true, desktopVisible: false })}\n`);
+    } else if (msg.cmd === 'quit') {
+      second.stdout.emit('data', `${JSON.stringify({ id: msg.id, ok: true })}\n`);
+      second.emit('exit', 0);
+    }
+  });
+  const checked = await ctx.helper.ensureStageVisible(123);
+  assert.equal(checked.hostMismatch, true);
+  assert.equal(checked.desktopVisible, false);
+
+  await ctx.helper.stop();
+  assert.equal(exits.length, 1, '主动 stop 不触发意外退出回调');
+  off();
+
+  // restoreDesktopOnce 使用独立一次性进程
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-tray-rescue-'));
+  const exe = path.join(dir, 'tray-helper.exe');
+  fs.writeFileSync(exe, '');
+  const rescued = [];
+  const ok = await restoreDesktopOnce({
+    exe,
+    spawn: () => {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stdout.setEncoding = () => {};
+      child.written = '';
+      child.stdin = {
+        write(chunk) {
+          child.written += chunk;
+          const msg = JSON.parse(String(chunk).trim());
+          rescued.push(msg.cmd);
+          if (msg.cmd === 'setDesktopVisible') {
+            setImmediate(() => child.stdout.emit('data', `${JSON.stringify({ id: msg.id, ok: true, found: true, visible: true })}\n`));
+          } else if (msg.cmd === 'quit') {
+            setImmediate(() => {
+              child.stdout.emit('data', `${JSON.stringify({ id: msg.id, ok: true })}\n`);
+              child.emit('exit', 0);
+            });
+          }
+        },
+        end() {},
+      };
+      child.kill = () => { child.killed = true; child.emit('exit', 1); };
+      setImmediate(() => child.stdout.emit('data', '{"type":"ready"}\n'));
+      return child;
+    },
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(ok, true);
+  assert.deepEqual(rescued, ['setDesktopVisible', 'quit']);
+});
+
 test('小助手迟迟不报就绪，就在 5 秒后关掉', async () => {
   const ctx = scripted();
   const starting = ctx.helper.start();
@@ -163,6 +234,9 @@ test('小助手源码只走约定的接口，打包清单带上新文件', () =>
   assert.match(source, /IShellLinkW/);
   assert.match(source, /IContextMenu/);
   assert.match(source, /hidDesktop/);
+  assert.match(source, /WM_CANCELMODE/);
+  assert.match(source, /hostMismatch/);
+  assert.match(source, /desktopVisible/);
   assert.match(code, /ShowWindow\(list, visible \? SW_SHOW : SW_HIDE\)/);
   assert.match(code, /SEE_MASK_IDLIST = 0x00000004/);
   assert.match(code, /info\.lpVerb = null/);

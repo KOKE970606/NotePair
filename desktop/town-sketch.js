@@ -1,5 +1,5 @@
 // F27 涂鸦板多实例渲染与交互引擎（无打包器、经典脚本，复用 rough.js 与 perfect-freehand）。
-/* global rough, PerfectFreehand, api, select, announce, isHistory, state, floatId, SKETCH_COLOR */
+/* global rough, PerfectFreehand, api, select, announce, isHistory, state, floatId, SKETCH_COLOR, STAR_KEY, kbVisible */
 
 const sketchEditors = new Map();
 
@@ -16,6 +16,7 @@ function parseSketchBody(raw) {
       shapes: Array.isArray(parsed.shapes) ? parsed.shapes : [],
       edges: Array.isArray(parsed.edges) ? parsed.edges : [],
       strokes: Array.isArray(parsed.strokes) ? parsed.strokes : [],
+      ...(typeof parsed.starNote === 'string' && STAR_KEY.test(parsed.starNote) ? { starNote: parsed.starNote } : {}),
       ...(parsed.autoCarry === true ? { autoCarry: true } : {}),
       ...(parsed.skipReview === true ? { skipReview: true } : {}),
     };
@@ -355,6 +356,7 @@ function mountSketchEditor(node, item, preview = false) {
       shapes: sheet.shapes,
       edges: sheet.edges,
       strokes: sheet.strokes.map(st => ({ ...st, points: compactPoints(st.points) })),
+      ...(sheet.starNote ? { starNote: sheet.starNote } : {}),
       ...(sheet.autoCarry === true ? { autoCarry: true } : {}),
       ...(sheet.skipReview === true ? { skipReview: true } : {}),
     });
@@ -374,12 +376,12 @@ function mountSketchEditor(node, item, preview = false) {
     api.composition({ id: item.id, active });
   }
 
-  function flushSave() {
+  function flushSave(preparedBody) {
     clearTimeout(saveTimer);
     saveTimer = 0;
     if (interaction || composing) return false;
     if (!dirty || !isEditable()) return true;
-    const json = serializeSheet();
+    const json = preparedBody ?? serializeSheet();
     if (json.length > SKETCH_SAVE_MAX) {
       announce?.('这张涂鸦板笔迹太多啦，先擦掉一点或再抽一张');
       return false;
@@ -1246,29 +1248,33 @@ function mountSketchEditor(node, item, preview = false) {
     svg.style.minWidth = right > stage.clientWidth ? right + 'px' : '';
   }
 
-  function render() {
+  function renderStrokes() {
+    layerBack.innerHTML = '';
+    layerFront.innerHTML = '';
+    if (typeof PerfectFreehand === 'undefined') return;
+    for (const st of sheet.strokes) {
+      const preset = PEN_PRESETS[st.preset] || PEN_PRESETS['pen-fine'];
+      const outline = PerfectFreehand.getStroke(st.points, {
+        size: preset.size, thinning: preset.thinning, smoothing: preset.smoothing,
+        streamline: preset.streamline, simulatePressure: true, last: true,
+      });
+      const d = getSvgPathFromStroke(outline);
+      if (!d) continue;
+      const attrs = { d, fill: st.color || '#3d3228', class: 'stroke-path', 'data-stroke-id': st.id };
+      if (st.preset === 'pen-crayon') attrs.filter = `url(#${texId})`;
+      (preset.layer === 'back' ? layerBack : layerFront).appendChild(svgEl('path', attrs));
+    }
+  }
+
+  function render(opts = {}) {
+    const keepStrokes = opts.keepStrokes === true;
+    const dragging = opts.dragging === true;
     sizeTemplate();
     layerDashed.innerHTML = '';
-    layerBack.innerHTML = '';
     layerEdges.innerHTML = '';
     layerShapes.innerHTML = '';
-    layerFront.innerHTML = '';
     layerUi.innerHTML = '';
-
-    if (typeof PerfectFreehand !== 'undefined') {
-      for (const st of sheet.strokes) {
-        const preset = PEN_PRESETS[st.preset] || PEN_PRESETS['pen-fine'];
-        const outline = PerfectFreehand.getStroke(st.points, {
-          size: preset.size, thinning: preset.thinning, smoothing: preset.smoothing,
-          streamline: preset.streamline, simulatePressure: true, last: true,
-        });
-        const d = getSvgPathFromStroke(outline);
-        if (!d) continue;
-        const attrs = { d, fill: st.color || '#3d3228', class: 'stroke-path', 'data-stroke-id': st.id };
-        if (st.preset === 'pen-crayon') attrs.filter = `url(#${texId})`;
-        (preset.layer === 'back' ? layerBack : layerFront).appendChild(svgEl('path', attrs));
-      }
-    }
+    if (!keepStrokes) renderStrokes();
 
     if (rc) {
       const labels = new Map(sheet.shapes.filter(s => s.tplRole === 'label').map(s => [s.tplGroup, s.text]));
@@ -1379,10 +1385,10 @@ function mountSketchEditor(node, item, preview = false) {
       }
     }
 
-    renderSelectionOverlay();
+    renderSelectionOverlay(dragging);
   }
 
-  function renderSelectionOverlay() {
+  function renderSelectionOverlay(dragging = false) {
     layerUi.innerHTML = '';
     ctxPop.hidden = true;
     if (!selection || !textEditorCard.hidden || !isEditable() || !rc) return;
@@ -1427,7 +1433,7 @@ function mountSketchEditor(node, item, preview = false) {
           layerUi.appendChild(svgEl('circle', { cx: px, cy: py, r: 9, class: 'ui-hit-port', 'data-port': side }));
         });
       }
-      if (s.kind === 'sticker') return;
+      if (s.kind === 'sticker' || dragging) return;
       const showFills = s.kind === 'rect' || s.kind === 'ellipse';
       positionCtxPop(s.x + s.w / 2, s.y - 28, s.fill || '', showFills, s.y + s.h + 28, s);
     } else if (selection.type === 'edge') {
@@ -1449,6 +1455,7 @@ function mountSketchEditor(node, item, preview = false) {
       layerUi.appendChild(handle);
       layerUi.appendChild(svgEl('circle', { cx: geom.handleX, cy: geom.handleY, r: 10, class: 'ui-hit-bend', 'data-bend': edge.id }));
 
+      if (dragging) return;
       positionCtxPop(geom.midX, Math.min(geom.midY, geom.handleY) - 18, '', false, Math.max(geom.midY, geom.handleY) + 18);
     }
   }
@@ -2117,7 +2124,6 @@ function mountSketchEditor(node, item, preview = false) {
           kind: 'resize', shapeId: s.id, dir: resizeDir,
           startX: w.x, startY: w.y,
           orig: { x: s.x, y: s.y, w: s.w, h: s.h, fontSize: s.fontSize || defaultFontSize(s.kind) },
-          snapshot: clone(sheet),
         });
         return;
       }
@@ -2141,7 +2147,7 @@ function mountSketchEditor(node, item, preview = false) {
       const edge = sheet.edges.find(it => it.id === bendId);
       if (edge) {
         setPinching(true);
-        startPointer(e, { kind: 'bend', edgeId: bendId, startX: w.x, startY: w.y, origBX: edge.bendX || 0, origBY: edge.bendY || 0, snapshot: clone(sheet) });
+        startPointer(e, { kind: 'bend', edgeId: bendId, startX: w.x, startY: w.y, origBX: edge.bendX || 0, origBY: edge.bendY || 0 });
         return;
       }
     }
@@ -2165,7 +2171,7 @@ function mountSketchEditor(node, item, preview = false) {
       selection = hit;
       renderSelectionOverlay();
       if (s) {
-        startPointer(e, { kind: 'move-shape', shapeId: s.id, startX: w.x, startY: w.y, origX: s.x, origY: s.y, moved: false, snapshot: clone(sheet) });
+        startPointer(e, { kind: 'move-shape', shapeId: s.id, startX: w.x, startY: w.y, origX: s.x, origY: s.y, moved: false });
       }
       return;
     }
@@ -2176,20 +2182,22 @@ function mountSketchEditor(node, item, preview = false) {
 
   // 只在交互层显示对齐线，撤销、收藏和预览里都不留痕。
   function dragShape(s, x, y, free) {
+    if (interaction) interaction.snapshot ??= clone(sheet);
     const clampX = v => Math.max(28 - s.w, Math.min(svg.clientWidth - 28, v));
     const clampY = v => Math.max(60 - s.h, Math.min(svg.clientHeight - 60, v));
     const raw = { ...s, x: clampX(Math.round(x)), y: clampY(Math.round(y)) };
     const snap = DoodleSnap.snap(raw, sheet.shapes, free ? 0 : 5);
     s.x = clampX(snap.x);
     s.y = clampY(snap.y);
-    render();
+    render({ keepStrokes: true, dragging: true });
     if (s.x === snap.x && s.y === snap.y) drawGuides(snap.guides);
   }
 
   function resizeShape(s, act, free) {
+    act.snapshot ??= clone(sheet);
     const { guides, ...size } = DoodleSnap.resize(s, act.orig, act.dir, act.dx, act.dy, sheet.shapes, free ? 0 : 5, measureNoteSize);
     Object.assign(s, size);
-    render();
+    render({ keepStrokes: true, dragging: true });
     drawGuides(guides);
   }
 
@@ -2208,8 +2216,56 @@ function mountSketchEditor(node, item, preview = false) {
     layerUi.append(lines);
   }
 
+  let moveRaf = 0;
+  let pendingMove = null;
+  let pendingDrawPreview = false;
+  function applyPendingMove() {
+    if (pendingDrawPreview && interaction?.kind === 'draw' && typeof PerfectFreehand !== 'undefined') {
+      pendingDrawPreview = false;
+      const outline = PerfectFreehand.getStroke(interaction.points, PEN_PRESETS[interaction.preset]);
+      interaction.preview.setAttribute('d', getSvgPathFromStroke(outline));
+    }
+    const job = pendingMove;
+    pendingMove = null;
+    if (!job || !interaction || interaction.pointerId !== job.pointerId) return;
+    if (interaction.kind === 'move-shape') {
+      const s = sheet.shapes.find(it => it.id === interaction.shapeId);
+      if (!s || !interaction.moved) return;
+      interaction.ghost?.remove();
+      interaction.ghost = null;
+      interaction.rawX = job.rawX;
+      interaction.rawY = job.rawY;
+      dragShape(s, job.rawX, job.rawY, job.altKey);
+    } else if (interaction.kind === 'resize') {
+      const s = sheet.shapes.find(it => it.id === interaction.shapeId);
+      if (!s) return;
+      interaction.dx = job.dx;
+      interaction.dy = job.dy;
+      resizeShape(s, interaction, job.altKey);
+    } else if (interaction.kind === 'bend') {
+      const edge = sheet.edges.find(it => it.id === interaction.edgeId);
+      if (!edge) return;
+      interaction.snapshot ??= clone(sheet);
+      edge.bendX = Math.round(interaction.origBX + job.dx * 2);
+      edge.bendY = Math.round(interaction.origBY + job.dy * 2);
+      render({ keepStrokes: true, dragging: true });
+    }
+  }
+  function scheduleMoveFrame() {
+    if (moveRaf) return;
+    moveRaf = requestAnimationFrame(() => {
+      moveRaf = 0;
+      applyPendingMove();
+    });
+  }
+  function flushPendingMove() {
+    if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = 0; }
+    applyPendingMove();
+  }
+
   function toggleSnap(e) {
     if (e.key !== 'Alt' || e.repeat || !interaction || interaction.ghost) return;
+    flushPendingMove();
     const s = sheet.shapes.find(it => it.id === interaction.shapeId);
     if (!s) return;
     if (interaction.kind === 'resize' && interaction.dx != null) resizeShape(s, interaction, e.altKey);
@@ -2225,9 +2281,10 @@ function mountSketchEditor(node, item, preview = false) {
     if (interaction.kind === 'draw' && typeof PerfectFreehand !== 'undefined') {
       const last = interaction.points[interaction.points.length - 1];
       if (Math.hypot(w.x - last[0], w.y - last[1]) >= 2.5) {
+        // 采样始终同步保留，仅对 preview 路径绘制合帧。
         interaction.points.push([w.x, w.y, e.pressure || 0.5]);
-        const outline = PerfectFreehand.getStroke(interaction.points, PEN_PRESETS[interaction.preset]);
-        interaction.preview.setAttribute('d', getSvgPathFromStroke(outline));
+        pendingDrawPreview = true;
+        scheduleMoveFrame();
       }
     } else if (interaction.kind === 'erase') {
       eraseAt(w.x, w.y);
@@ -2245,30 +2302,22 @@ function mountSketchEditor(node, item, preview = false) {
       const s = sheet.shapes.find(it => it.id === interaction.shapeId);
       if (s && interaction.moved) {
         if ((s.kind === 'image' || s.kind === 'sticker') && outsidePaper(w)) {
+          flushPendingMove();
           layerUi.querySelector('.alignment-guides')?.remove();
           pictureGhost(interaction, s, e);
           return;
         }
-        interaction.ghost?.remove();
-        interaction.ghost = null;
-        interaction.rawX = interaction.origX + dx;
-        interaction.rawY = interaction.origY + dy;
-        dragShape(s, interaction.rawX, interaction.rawY, e.altKey);
+        pendingMove = { pointerId: e.pointerId, rawX: interaction.origX + dx, rawY: interaction.origY + dy, altKey: e.altKey };
+        scheduleMoveFrame();
       }
     } else if (interaction.kind === 'resize') {
-      const s = sheet.shapes.find(it => it.id === interaction.shapeId);
-      if (!s) return;
-      interaction.dx = w.x - interaction.startX;
-      interaction.dy = w.y - interaction.startY;
-      resizeShape(s, interaction, e.altKey);
+      pendingMove = { pointerId: e.pointerId, dx: w.x - interaction.startX, dy: w.y - interaction.startY, altKey: e.altKey };
+      scheduleMoveFrame();
     } else if (interaction.kind === 'connect') {
       previewConnection(interaction, w);
     } else if (interaction.kind === 'bend') {
-      const edge = sheet.edges.find(it => it.id === interaction.edgeId);
-      if (!edge) return;
-      edge.bendX = Math.round(interaction.origBX + (w.x - interaction.startX) * 2);
-      edge.bendY = Math.round(interaction.origBY + (w.y - interaction.startY) * 2);
-      render();
+      pendingMove = { pointerId: e.pointerId, dx: w.x - interaction.startX, dy: w.y - interaction.startY, altKey: e.altKey };
+      scheduleMoveFrame();
     }
   });
 
@@ -2278,6 +2327,7 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   function endPointer(release) {
+    flushPendingMove();
     setPinching(false);
     const act = interaction;
     act.ghost?.remove();
@@ -2298,15 +2348,16 @@ function mountSketchEditor(node, item, preview = false) {
 
   function commitPointer(act, e) {
     const w = clientToWorld(e.clientX, e.clientY);
+    const base = act.snapshot || sheet;
 
-    if (act.kind === 'move-shape' && !act.moved && act.snapshot.shapes.some(s => s.id === act.shapeId && s.kind === 'sticker')) {
+    if (act.kind === 'move-shape' && !act.moved && base.shapes.some(s => s.id === act.shapeId && s.kind === 'sticker')) {
       editSticker(act.shapeId);
       return;
     }
     if (act.kind === 'move-shape' && act.moved && outsidePaper(w)) {
-      const image = act.snapshot.shapes.find(s => s.id === act.shapeId && (s.kind === 'image' || s.kind === 'sticker'));
+      const image = base.shapes.find(s => s.id === act.shapeId && (s.kind === 'image' || s.kind === 'sticker'));
       if (image) {
-        sheet = act.snapshot;
+        sheet = base;
         render();
         transferImage(image);
         return;
@@ -2343,9 +2394,10 @@ function mountSketchEditor(node, item, preview = false) {
         openTextCard('shape', s.id);
       }
     } else if (act.snapshot && (act.kind !== 'move-shape' || act.moved)) {
-      // 擦除、挪动和变形都等松手后再记一次，系统取消手势时保留原图与重做记录。
+      // 擦除、挪动和变形都等松手后再记一次，并完整恢复浮条与笔迹层。
       pushHistory(act.snapshot);
       saveSheet();
+      render();
     } else if (act.kind === 'connect') {
       const plan = connectionAt(act, w);
       if (plan) {
@@ -2562,6 +2614,34 @@ function mountSketchEditor(node, item, preview = false) {
     id: item.id,
     copyPart, pastePart, canPutImages, putImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
     assistBody: () => lastSavedBody,
+    get starNote() { return sheet.starNote || ''; },
+    setStarNote(on) {
+      if (!kbVisible() || !state?.accountEditable || interaction || composing || pendingImages.has(item.id) ||
+          !!sheet.starNote === !!on) return false;
+      const history = isHistory();
+      if (!history) {
+        if (!isEditable()) return false;
+        commitTextCard();
+        commitTitle();
+      }
+      // 只改一颗星时沿用原稿，保留旧版字段与笔迹精度。正在改字的板先合入当前编辑。
+      let original;
+      try { original = JSON.parse(dirty ? serializeSheet() : lastSavedBody); } catch { return false; }
+      if (original?.kind !== 'sketch' || original.v !== 1) return false;
+      if (on) original.starNote = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+      else delete original.starNote;
+      const body = JSON.stringify(original);
+      if (body.length > SKETCH_SAVE_MAX) return false;
+      if (history) {
+        api.stars({ id: item.id, body });
+        return true;
+      }
+      pushHistory();
+      if (on) sheet.starNote = original.starNote;
+      else delete sheet.starNote;
+      dirty = true;
+      return flushSave(body);
+    },
     get autoCarry() { return !!sheet.autoCarry; },
     setAutoCarry(on) {
       if (!isEditable() || interaction || composing || !!sheet.autoCarry === !!on) return false;
@@ -2583,8 +2663,11 @@ function mountSketchEditor(node, item, preview = false) {
           sheet.shapes.length || sheet.edges.length || sheet.strokes.length) return false;
       const keepCarry = sheet.autoCarry === true;
       const keepSkip = sheet.skipReview === true;
+      const keepStar = sheet.starNote;
       pushHistory();
       sheet = parseSketchBody(body);
+      if (keepStar) sheet.starNote = keepStar;
+      else delete sheet.starNote;
       if (keepCarry) sheet.autoCarry = true;
       if (keepSkip) sheet.skipReview = true;
       activateBoard();
@@ -2613,6 +2696,9 @@ function mountSketchEditor(node, item, preview = false) {
     sync,
     dispose() {
       disposed = true;
+      if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = 0; }
+      pendingMove = null;
+      pendingDrawPreview = false;
       window.removeEventListener('keydown', toggleSnap);
       window.removeEventListener('keyup', toggleSnap);
       node.removeEventListener('pointerdown', activateBoard, true);

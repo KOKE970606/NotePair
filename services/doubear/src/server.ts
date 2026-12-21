@@ -160,9 +160,10 @@ const server = createServer(async (req, res) => {
       req.headers.host !== '127.0.0.1:' + req.socket.localPort)) {
     return json(res, 404, { error: 'not found' });
   }
-  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  const p = url.pathname;
+  let p = '/';
   try {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    p = url.pathname;
     if (solo && ((p.startsWith('/api/auth/') && p !== '/api/auth/status') ||
         /^\/api\/admin\/(setup|login|logout|password)$/.test(p))) {
       return json(res, 404, { error: 'not found' });
@@ -270,6 +271,10 @@ const server = createServer(async (req, res) => {
     return json(res, 404, { error: 'not found' });
   } catch (e) {
     const error = e as Error & { code?: string };
+    if (res.headersSent || res.writableEnded) {
+      logError('http', error, { path: p });
+      return;
+    }
     // JSON 解析报错可能夹带原文，草图预览不把它写进日志或带回页面。
     if (p === '/api/notes/sketch-assist' && error instanceof SyntaxError) return json(res, 400, { error: '这张草图没有传完整' });
     if (error.code === 'body_too_large') return json(res, 413, { error: error.message, code: 'body_too_large' });

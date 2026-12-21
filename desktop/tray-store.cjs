@@ -160,7 +160,8 @@ function resolveDeviceFingerprint(userDataDir, opts) {
   const current = saved && typeof saved.fingerprint === 'string' ? saved.fingerprint : '';
   if (FINGERPRINT.test(current)) return current;
 
-  const keycount = readJson(path.join(userDataDir, 'keycount.json'));
+  let keycount = null;
+  try { keycount = readJson(path.join(userDataDir, 'keycount.json')); } catch { /* 计数器配置损坏不影响收纳盒 */ }
   const device = keycount && typeof keycount.device === 'string' ? keycount.device : '';
   let fingerprint = FINGERPRINT.test(device) ? device : '';
   if (saved !== undefined) {

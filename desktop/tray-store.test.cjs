@@ -233,14 +233,17 @@ test('首次写指纹失败时仍可启动，排除故障后重开才建立盒�
   const userDataDir = tempDir(t);
   const errors = [];
   const opts = { userDataDir, machineId: 'machine-a', onError: (error) => errors.push(error) };
-  const tmp = path.join(userDataDir, 'tray-device.json.tmp');
-  fs.mkdirSync(tmp);
+  const rename = fs.renameSync;
+  const failRename = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (path.basename(to) === 'tray-device.json') throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    return rename(from, to);
+  });
   const failed = createTrayStore(opts);
   assert.deepEqual(failed.listBoxes(), []);
   assert.deepEqual(failed.createBox({}), { ok: false, reason: 'storage' });
   assert.equal(errors.length, 1);
-  assert.deepEqual(fs.readdirSync(userDataDir), ['tray-device.json.tmp']);
-  fs.rmdirSync(tmp);
+  assert.deepEqual(fs.readdirSync(userDataDir), []);
+  failRename.mock.restore();
   const created = createTrayStore(opts).createBox({});
   assert.equal(created.ok, true);
   assert.deepEqual(createTrayStore(opts).listBoxes(), [created.box]);
@@ -274,8 +277,7 @@ test('新建、改名、跨盒、移出和解除写失败时均不改变内存�
   store.putItem(a, entry);
   const previous = store.listBoxes();
   const bytes = fs.readFileSync(store.file);
-  const tmp = store.file + '.tmp';
-  fs.mkdirSync(tmp);
+  const failRename = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); });
   const failure = { ok: false, reason: 'storage' };
   for (const [action, expected] of [
     [() => store.createBox({}), failure],
@@ -290,10 +292,18 @@ test('新建、改名、跨盒、移出和解除写失败时均不改变内存�
     assert.deepEqual(createTrayStore(opts).listBoxes(), previous);
   }
   assert.equal(errors.length, 5);
-  fs.rmdirSync(tmp);
+  failRename.mock.restore();
   assert.equal(store.updateBox(a, { title: '改名' }).ok, true);
   assert.equal(store.putItem(b, entry).ok, true);
   assert.deepEqual(store.getBox(a).items, []);
   assert.deepEqual(store.dissolveBox(b).releasedItems, [entry]);
   assert.deepEqual(createTrayStore(opts).listBoxes(), store.listBoxes());
+});
+
+test('R5：keycount.json 损坏不拖垮收纳盒指纹初始化', (t) => {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, 'keycount.json'), '{broken-json', 'utf8');
+  const store = createTrayStore({ userDataDir: dir, machineId: 'machine-r5' });
+  assert.equal(store.readable, true);
+  assert.equal(store.createBox({ title: '测试盒' }).ok, true);
 });

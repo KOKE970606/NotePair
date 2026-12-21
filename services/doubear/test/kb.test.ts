@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { DouBearStore } from '../src/store.ts';
-import { NoteStore } from '../src/notes.ts';
+import { NoteStore, SKETCH_COLOR } from '../src/notes.ts';
 import { KnowledgeBase, PACK_LIMITS, UNTAGGED, packUnits, summaryText, tagForm } from '../src/kb.ts';
 
 const TODAY = '2026-11-23';
@@ -56,6 +56,70 @@ async function fresh(t: test.TestContext, bear = fakeBear(), configured: (callId
   const tags = () => (db.db.prepare('SELECT name FROM kb_tags WHERE user_id = ? ORDER BY name').all('u-kb') as Array<{ name: string }>).map((r) => r.name);
   return { db, notes, kb, bear, create, save, items, tags, later: (ms: number) => { now += ms; } };
 }
+
+test('只有涂鸦板的账号也跨日寄星，同一颗星只寄一次，原板变化、扣星、重新加星按编号处理', async t => {
+  const { kb, notes, bear, items } = await fresh(t);
+  const noteId = 'sketch-old';
+  const paper = (starNote?: string, text = '坐船过河') => JSON.stringify({
+    kind: 'sketch', v: 1, title: '路线', starNote, skipReview: true,
+    shapes: [{ id: 'boat', kind: 'rect', text }], edges: [], strokes: [],
+  });
+  const start = { noteId, workDate: YESTERDAY, formatVersion: 1, placement: { color: SKETCH_COLOR } };
+  assert.ok('note' in notes.create('u-kb', { ...start, opId: 'create', body: paper('sketch01') }));
+  const save = (baseRev: number, key?: string) => {
+    const saved = notes.saveBody('u-kb', { opId: 'save-' + baseRev, noteId, baseRev, formatVersion: 1, body: paper(key, '步行过桥') });
+    assert.ok('ok' in saved);
+  };
+  assert.equal(kb.overview('u-kb', TODAY).pending, 1);
+  await Promise.all([kb.tick(() => TODAY), kb.run('u-kb', TODAY, true)]);
+  assert.equal(bear.prompts.length, 1);
+  assert.deepEqual(kb.sentKeys('u-kb', YESTERDAY), ['sketch01']);
+  assert.deepEqual(kb.sentKeys('u-other', YESTERDAY), []);
+  assert.equal(items().length, 1);
+  assert.equal(items()[0].kind, 'sketch');
+  assert.equal(items()[0].source_lines, '[]');
+  assert.equal(items()[0].source_rev, 1);
+  assert.match(String(items()[0].text), /坐船过河/);
+  save(1, 'sketch01');
+  await kb.tick(() => TODAY);
+  save(2);
+  assert.equal(kb.overview('u-kb', TODAY).pending, 0);
+  assert.equal(items().length, 1);
+  save(3, 'sketch02');
+  assert.equal((await kb.run('u-kb', TODAY, true)).sent, 1);
+  assert.equal(items().length, 2);
+  assert.match(String(items()[1].text), /步行过桥/);
+});
+
+test('空板和样稿不发给模型、不耗退避，填写后可寄，拒绝坏星键和无关纸色', async t => {
+  const { kb, notes, bear } = await fresh(t);
+  const noteId = 'sketch-blank';
+  const sheet = {
+    kind: 'sketch', v: 1, title: '样稿', starNote: 'blank001',
+    shapes: [{ id: 'main', kind: 'text', text: '样稿', sampleText: '样稿' },
+      { id: 'a', kind: 'rect', text: '未改的示例', sampleText: '未改的示例' }],
+    edges: [{ label: '样稿连线', sampleLabel: '样稿连线' }], strokes: [{ points: [[12345, 9]] }],
+  };
+  const input = { workDate: YESTERDAY, formatVersion: 1, placement: { color: SKETCH_COLOR }, body: JSON.stringify(sheet) };
+  assert.ok('note' in notes.create('u-kb', { ...input, opId: 'make', noteId }));
+  assert.ok('note' in notes.create('u-kb', { ...input, opId: 'plain', noteId: 'note-plain', placement: {},
+    body: JSON.stringify({ ...sheet, starNote: 'legacy01', shapes: [{ text: '旧贴原文' }] }) }));
+  for (const starNote of ['坏星键', true, 123456, '']) {
+    assert.ok('error' in notes.saveBody('u-kb', { opId: 'invalid-' + starNote, noteId, baseRev: 1, formatVersion: 1,
+      body: JSON.stringify({ ...sheet, starNote }) }));
+  }
+  await kb.tick(() => TODAY);
+  assert.equal((await kb.run('u-kb', TODAY, true)).status, 'empty');
+  assert.equal(kb.autoRetry('u-kb').attempts, 0);
+  assert.equal(bear.prompts.length, 0);
+  assert.deepEqual(kb.sentKeys('u-kb', YESTERDAY), []);
+  sheet.shapes[1].text = '写了自己的计划';
+  notes.saveBody('u-kb', { opId: 'fill', noteId, baseRev: 1, body: JSON.stringify(sheet), formatVersion: 1 });
+  await kb.tick(() => TODAY);
+  assert.equal(bear.prompts.length, 1);
+  assert.match(bear.prompts[0], /写了自己的计划/);
+  assert.doesNotMatch(bear.prompts[0], /样稿|未改的示例|12345|旧贴原文/);
+});
 
 test('标签写法归一：全半角、大小写、空格标点、「的」算同一个；只差一个字的不算', () => {
   assert.equal(tagForm('ＡＩ 整理'), tagForm('ai整理'));
@@ -538,4 +602,29 @@ test('全部寄完，失败次数清零；今天的星失败后，按真正的�
   assert.equal((await h.kb.run('u-kb', TODAY, false)).status, 'empty');
   assert.equal(h.kb.autoRetry('u-kb').attempts, 1, '今天的星还没寄完，按今天跑不能把次数清掉');
   assert.equal(bear.prompts.length, before + 1);
+});
+
+test('R4：模型/账本抛错仍计入退避与 5 次封顶，坏用户不阻断后续用户', async (t) => {
+  let calls = 0;
+  const throwingBear = {
+    prompts: [] as string[],
+    async complete() {
+      calls += 1;
+      throw new Error('simulated ENOSPC in ledger');
+    },
+  };
+  const h = await fresh(t, throwingBear as any);
+  h.create('n-fail', YESTERDAY, '会抛错的星', { star: { 0: 'err001' } });
+  // 连续 6 轮 tick（不推进时间）：第 1 轮调用后进入退避，后续不重复调用
+  for (let i = 0; i < 6; i += 1) await h.kb.tick(() => TODAY);
+  assert.equal(calls, 1, '单次抛错后必须计入退避，不得每轮重复扣费');
+  assert.equal(h.kb.autoRetry('u-kb').attempts, 1);
+
+  // 推进时间直达 5 次上限
+  for (let i = 0; i < 6; i += 1) {
+    h.later(61 * 60_000);
+    await h.kb.tick(() => TODAY);
+  }
+  assert.equal(calls, 5, '失败 5 次必须封顶');
+  assert.equal(h.kb.autoRetry('u-kb').stopped, true);
 });

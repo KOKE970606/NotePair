@@ -83,7 +83,7 @@ export function makeCardContent(rot, img, assetUrl, onLabel, onCommit) {
 export function decoratePhoto(rot, img) {
   if (!img.frame) return;
   if (img.frame === 'daisy') {
-    decoration('flower-daisy.png', 'polaroid__flower');
+    decoration('flower-daisy.webp', 'polaroid__flower');
   } else {
     // 「颜色-tape」就是那种颜色的胶带；认不出的按绿的画。
     const color = /^(terracotta|yellow|blue|pink)-tape$/.exec(img.frame || '')?.[1] ?? 'sage';

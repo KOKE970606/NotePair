@@ -1,7 +1,8 @@
-import { lstatSync, unlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { dirname } from 'node:path';
 
-import type { ApiResult, NoteAssetRow, NoteStore } from './notes.ts';
+import { isValidDateKey, SKETCH_COLOR, type ApiResult, type NoteAssetRow, type NoteStore } from './notes.ts';
 
 // 历史和新相纸用同一个索引。游标只定位，不决定账号或数据范围。
 const VISIBLE = 'a.user_id = ? AND a.work_date <= ? AND a.note_id IS NULL AND a.deleted = 0';
@@ -36,13 +37,10 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
   const cursor = rawCursor ? parseCursor(rawCursor) : null;
   if (rawCursor && !cursor) return invalid('翻页位置无效');
 
+  const date = query.get('date'), assetId = query.get('assetId');
+  if (date !== null && (!isValidDateKey(date) || date > today)) return invalid('相纸日期无效');
+  if (assetId !== null && (!date || !/^[\w-]{8,80}$/.test(assetId) || cursor || tag)) return invalid('请指定一天中的一张相纸');
   const { db } = store;
-  const stats = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(a.byte_size), 0) AS bytes
-    FROM note_assets a WHERE ${VISIBLE}`).get(userId, today) as { count: number; bytes: number };
-  const tags = db.prepare(`SELECT t.tag AS name, COUNT(*) AS count FROM note_photo_tags t
-    JOIN note_assets a ON a.user_id = t.user_id AND a.asset_id = t.asset_id
-    WHERE ${VISIBLE} GROUP BY t.tag ORDER BY count DESC, t.tag`).all(userId, today) as { name: string; count: number }[];
-  const total = tag ? tags.find(item => item.name === tag)?.count ?? 0 : stats.count;
 
   const rows = db.prepare(`SELECT a.asset_id AS assetId, a.work_date AS workDate, a.created_at AS createdAt,
       a.label_text AS labelText, a.label_date AS labelDate, a.frame, a.tape_layout AS tapeLayout, a.tape_count AS tapeCount,
@@ -50,15 +48,40 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
       (SELECT json_group_array(tag ORDER BY tag) FROM note_photo_tags t
        WHERE t.user_id = a.user_id AND t.asset_id = a.asset_id) AS tags
     FROM note_assets a WHERE ${VISIBLE}
+    ${date ? 'AND a.work_date = ?' : ''}
+    ${assetId ? 'AND a.asset_id = ?' : ''}
     ${tag ? 'AND a.asset_id IN (SELECT asset_id FROM note_photo_tags WHERE user_id = ? AND tag = ?)' : ''}
     ${cursor ? 'AND (a.work_date, a.created_at, a.asset_id) < (?, ?, ?)' : ''}
     ORDER BY a.work_date DESC, a.created_at DESC, a.asset_id DESC LIMIT ?`)
-    .all(userId, today, ...(tag ? [userId, tag] : []), ...(cursor ?? []), pageSize + 1);
+    .all(userId, today, ...(date ? [date] : []), ...(assetId ? [assetId] : []),
+      ...(tag ? [userId, tag] : []), ...(cursor ?? []), pageSize + 1);
   const items = rows.slice(0, pageSize).map(row => ({ ...row, tags: JSON.parse(String(row.tags)) }));
   const last = rows[pageSize - 1];
   const nextCursor = rows.length > pageSize
     ? Buffer.from(JSON.stringify([last.workDate, last.createdAt, last.assetId])).toString('base64url') : null;
-  return { status: 200, body: { ownerId: userId, items, nextCursor, total, ...stats, tags } };
+  const page = { ownerId: userId, items, nextCursor };
+  // 熊 CLI 不需要全墙统计。只有预览指定相纸时才查引用、核对原图，普通翻页不触碰文件。
+  if (assetId) {
+    const row = items.length === 1 && store.getAsset(userId, assetId);
+    if (!row) return { status: 404, body: { error: '这一天没有这张独立相纸' } };
+    if (hasReference(store, row)) return conflict('还有别的记录在用这张相纸');
+    const path = store.assetPath(row);
+    try {
+      const file = path && store.assetsRoot && inspectPhoto(store.assetsRoot, path);
+      if (file && file.isFile() && file.size === BigInt(row.byte_size)) {
+        return { status: 200, body: { ...page, date, inspection: inspectionVersion(store, row, file) } };
+      }
+    } catch { /* 保留无法核对的原图。 */ }
+    return conflict('无法核对主机原图，请刷新照片墙');
+  }
+  if (date || query.get('metadata') === '1') return { status: 200, body: { ...page, date } };
+  const stats = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(a.byte_size), 0) AS bytes
+    FROM note_assets a WHERE ${VISIBLE}`).get(userId, today) as { count: number; bytes: number };
+  const tags = db.prepare(`SELECT t.tag AS name, COUNT(*) AS count FROM note_photo_tags t
+    JOIN note_assets a ON a.user_id = t.user_id AND a.asset_id = t.asset_id
+    WHERE ${VISIBLE} GROUP BY t.tag ORDER BY count DESC, t.tag`).all(userId, today) as { name: string; count: number }[];
+  const total = tag ? tags.find(item => item.name === tag)?.count ?? 0 : stats.count;
+  return { status: 200, body: { ...page, total, ...stats, tags } };
 }
 
 export function tagPhoto(store: NoteStore, row: NoteAssetRow, value: unknown, action: unknown): ApiResult {
@@ -95,6 +118,12 @@ function hasReference(store: NoteStore, row: NoteAssetRow): boolean {
     WHERE n.user_id = ? AND n.format_version = 2 AND image.type = 'object'
       AND json_extract(image.value, '$.assetId') = ? LIMIT 1`).get(row.user_id, row.asset_id);
   if (reference) return true;
+  const sketch = store.db.prepare(`SELECT 1 FROM notes n,
+    json_each(CASE WHEN json_valid(n.body) THEN n.body ELSE '{}' END, '$.shapes') shape
+    WHERE n.user_id = ? AND n.color = ? AND shape.type = 'object'
+      AND json_extract(shape.value, '$.kind') = 'image'
+      AND json_extract(shape.value, '$.assetId') = ? LIMIT 1`).get(row.user_id, SKETCH_COLOR, row.asset_id);
+  if (sketch) return true;
   // Windows 的文件名不区分大小写，不能误删另一行共用的文件。
   return !!store.db.prepare(`SELECT 1 FROM note_assets WHERE user_id = ? COLLATE NOCASE
     AND asset_id = ? COLLATE NOCASE AND ext = ? COLLATE NOCASE
@@ -148,7 +177,15 @@ export function recoverPhotoPurges(store: NoteStore): void {
   }
 }
 
-export function purgePhoto(store: NoteStore, row: NoteAssetRow, baseRow: number): ApiResult {
+// 标签变化不推进行版，文件替换也不会改库。将两者和相纸一起绑定到预览，不传回路径或原图。
+function inspectionVersion(store: NoteStore, row: NoteAssetRow, file: BigIntStats): string {
+  const tags = store.db.prepare('SELECT tag FROM note_photo_tags WHERE user_id = ? AND asset_id = ? ORDER BY tag')
+    .all(row.user_id, row.asset_id);
+  return createHash('sha256').update(JSON.stringify([row, tags, String(file.dev), String(file.ino),
+    String(file.size), String(file.ctimeNs), String(file.mtimeNs)])).digest('hex');
+}
+
+export function purgePhoto(store: NoteStore, row: NoteAssetRow, baseRow: number, inspection?: string): ApiResult {
   if (!Number.isSafeInteger(baseRow) || baseRow < 1) return invalid('基准行版本无效');
   if (row.row_version !== baseRow) return conflict('这张相纸已被改动，请刷新后再确认');
   const path = store.assetPath(row);
@@ -161,6 +198,9 @@ export function purgePhoto(store: NoteStore, row: NoteAssetRow, baseRow: number)
     if (!before.isFile() || before.size !== BigInt(row.byte_size)) return conflict('原图已变更，请先检查图片文件');
     // 先提交可恢复标记，提交失败时原图仍在。标记生效后旧桌面不能读图或复活相纸。
     const refused = store.tx(() => {
+      if (inspection !== undefined && inspectionVersion(store, row, before) !== inspection) {
+        return conflict('相纸、标签或原图有变化，请重新预览');
+      }
       if (hasReference(store, row)) return conflict('还有别的记录在用这张相纸');
       const result = store.db.prepare(`UPDATE note_assets SET deleted = 1, purged = 2, row_version = row_version + 1
         WHERE user_id = ? AND asset_id = ? AND note_id IS NULL AND deleted = 0 AND row_version = ?`)

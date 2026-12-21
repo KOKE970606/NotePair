@@ -5,7 +5,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const physics = require('./tray-box-physics.cjs');
 const { readFeel } = require('./fx-layer.cjs');
-const { sweepLegacyIconCache } = require('./tray-helper.cjs');
+const { sweepLegacyIconCache, restoreDesktopOnce } = require('./tray-helper.cjs');
 const { pasteFiles } = require('./tray-copy.cjs');
 const { trayPlanner } = require('./pen-tray.cjs');
 
@@ -50,6 +50,8 @@ function createDesktopTray(opts) {
   let cancelLoading = null;
   let deleting = false;
   let pasting = false;
+  let dropping = false;
+  let stateSeq = 0;
   let wired = false;
   let liveSync = false;
   let desktopTimer = null;
@@ -60,8 +62,14 @@ function createDesktopTray(opts) {
   let stageShape;
   let appliedShape = '';
   const wakeDelayMs = Number.isFinite(opts.wakeDelayMs) ? Math.max(0, opts.wakeDelayMs) : 500;
+  const nowFn = typeof opts.now === 'function' ? opts.now : Date.now;
+  const rescueDesktopIcons = typeof opts.rescueDesktopIcons === 'function'
+    ? opts.rescueDesktopIcons
+    : () => restoreDesktopOnce({ exe: opts.helperExe });
   const desktopWatchers = [];
   const screenHandlers = [];
+  let unsubHelperExit = null;
+  const helperCrashTimes = [];
 
   function areaRect() {
     if (typeof workArea === 'function') return workArea();
@@ -167,6 +175,7 @@ function createDesktopTray(opts) {
   function stagePayload() {
     const rect = desktopRect();
     return {
+      stateSeq: ++stateSeq,
       boxes: presentBoxes(),
       loose,
       origin: { x: rect.x, y: rect.y },
@@ -362,8 +371,19 @@ function createDesktopTray(opts) {
     const at = placeAt(point.screenX, point.screenY, probe);
     const created = trayStore.createBox({ x: at.x, y: at.y, icon: point.icon, color: point.color, title: point.title });
     if (!created.ok) return rejectedChange(created);
+    const hadLayer = liveSync;
     if (point.justSpawned !== false) lastSpawn = { id: created.box.id, token: ++fxToken };
-    if (!await bringUpLayer()) return { ok: false, reason: 'cancelled' };
+    let ready = false;
+    try {
+      ready = await bringUpLayer();
+    } catch (error) {
+      if (!hadLayer && !liveSync) trayStore.dissolveBox(created.box.id);
+      throw error;
+    }
+    if (!ready) {
+      if (!hadLayer && !liveSync) trayStore.dissolveBox(created.box.id);
+      return { ok: false, reason: 'cancelled' };
+    }
     if (fxLayer && point.justSpawned !== false) {
       fxLayer.burst({
         kind: 'sparks',
@@ -384,8 +404,13 @@ function createDesktopTray(opts) {
   async function dissolve(id, dissolveOpts) {
     const result = trayStore.dissolveBox(id);
     if (!result.ok) return result;
-    if (result.remainingCount === 0) await restoreNativeDesktop();
-    else {
+    if (result.remainingCount === 0) {
+      const restored = await restoreNativeDesktop();
+      if (!restored && stageWin && !stageWin.isDestroyed()) {
+        rebuildLoose();
+        sendStageState('桌面图标暂时没能恢复，可稍后在托盘再试。');
+      }
+    } else {
       rebuildLoose();
       if (!dissolveOpts || !dissolveOpts.silent) sendStageState();
     }
@@ -466,14 +491,16 @@ function createDesktopTray(opts) {
     }
   }
 
-  // 下载时一次文件落地可能经历多次写入、改名和图标重排。只保留一个在途枚举和最后一次变动。
+  // 下载时一次文件落地可能经历多次写入、改名和图标重排。临时文件温和合并抖动，落地后切回常规窗口，始终保证最终扫描和输入检查。
   function watchDesktopChanges(win, input) {
     let reading = false, changed = false;
     const active = () => liveSync && !stopping && stageWin === win && !win.isDestroyed();
-    const schedule = () => {
+    const isTempFile = (name) => typeof name === 'string' && /\.(crdownload|tmp|part)$/i.test(name);
+    const schedule = (filename) => {
       if (!active()) return;
       changed = true;
       if (reading) return;
+      const delayMs = isTempFile(filename) ? 850 : 400;
       clearTimeout(desktopTimer);
       desktopTimer = setTimeout(async () => {
         desktopTimer = null;
@@ -494,7 +521,7 @@ function createDesktopTray(opts) {
             if (changed) schedule();
           }
         }
-      }, 400);
+      }, delayMs);
     };
     return schedule;
   }
@@ -551,6 +578,17 @@ function createDesktopTray(opts) {
           trayHelper.recordInput?.('confirmed');
           recovering = false;
         }
+        if (result?.hostMismatch === true) {
+          trayHelper.recordInput?.('host-mismatch');
+          const turn = generation;
+          void queueLayer(async () => {
+            if (turn !== generation || stopping || !liveSync || win !== stageWin || win.isDestroyed()) return;
+            await attachStage(win, turn, false);
+          }).catch((error) => {
+            console.error('桌面宿主变化后重挂失败', error.message);
+            if (turn === generation) void restoreNativeDesktop();
+          });
+        }
         if (result?.zRestored) trayHelper.recordInput?.('order');
         if (failed) trayHelper.recordInput?.('available');
         failed = false;
@@ -582,7 +620,7 @@ function createDesktopTray(opts) {
     for (const dir of desktopWatchList()) {
       try {
         if (!fs.existsSync(dir)) continue;
-        const watcher = fs.watch(dir, () => scheduleDesktopRefresh());
+        const watcher = fs.watch(dir, (_event, filename) => scheduleDesktopRefresh(filename));
         watcher.on('error', () => {});
         desktopWatchers.push(watcher);
       } catch (error) { /* 没权限或目录不在，不挡舞台 */ }
@@ -658,6 +696,8 @@ function createDesktopTray(opts) {
 
   async function stop() {
     stopping = true;
+    unsubHelperExit?.();
+    unsubHelperExit = null;
     if (drawerPull) {
       drawerPull = null;
       fxLayer?.trayPullCancel();
@@ -665,6 +705,14 @@ function createDesktopTray(opts) {
     await restoreNativeDesktop();
     try { await trayHelper.stop(); } catch (error) {
       console.error('桌面收纳盒小助手没停下', error.message);
+    }
+    // 只有本实例确曾隐藏过原生图标且常规恢复失败时，才启动独立有限次补救。
+    if (restoreDue) {
+      try {
+        if (await rescueDesktopIcons()) restoreDue = false;
+      } catch (error) {
+        console.error('桌面图标独立补救失败', error.message);
+      }
     }
   }
 
@@ -722,9 +770,38 @@ function createDesktopTray(opts) {
     return { ok: false, reason: 'phase' };
   }
 
+  function handleHelperExit() {
+    if (stopping || !liveSync || !stageWin || stageWin.isDestroyed()) return;
+    const now = nowFn();
+    while (helperCrashTimes.length && now - helperCrashTimes[0] > 30_000) helperCrashTimes.shift();
+    if (helperCrashTimes.length >= 2) {
+      console.error('桌面收纳盒小助手连续异常退出，退回原生桌面');
+      void restoreNativeDesktop();
+      return;
+    }
+    helperCrashTimes.push(now);
+    const win = stageWin;
+    const turn = generation;
+    void queueLayer(async () => {
+      if (turn !== generation || stopping || !liveSync || win !== stageWin || win.isDestroyed()) return;
+      await attachStage(win, turn, false);
+      if (turn !== generation || stopping || !liveSync || win !== stageWin || win.isDestroyed()) return;
+      if (restoreDue) {
+        const hidden = await trayHelper.setDesktopVisible(false);
+        if (!hidden.found || hidden.visible) throw new Error('重挂后桌面图标层状态异常');
+      }
+    }).catch((error) => {
+      console.error('小助手异常退出后重挂失败', error.message);
+      if (turn === generation) void restoreNativeDesktop();
+    });
+  }
+
   function wire() {
     if (wired) return;
     wired = true;
+    if (typeof trayHelper.onExit === 'function') {
+      unsubHelperExit = trayHelper.onExit(handleHelperExit);
+    }
     ipcMain.handle('town:drawer-pull', (event, payload) => handleDrawerPull(event, payload));
     ipcMain.handle('town:spawn-tray-box', (event, point) => {
       if (!isTown(event)) return { ok: false, reason: 'window' };
@@ -892,43 +969,58 @@ function createDesktopTray(opts) {
     ipcMain.handle('tray:drop-external', async (event, payload) => {
       if (!isStage(event) || !payload || typeof payload.boxId !== 'string') return { ok: false, reason: 'window' };
       if (!trayStore.getBox(payload.boxId)) return { ok: false, reason: 'missing' };
+      if (dropping || deleting || pasting) return { ok: false, reason: 'busy' };
       const rawPaths = Array.isArray(payload.paths) ? payload.paths.filter((v) => typeof v === 'string' && v) : [];
       const rawUrls = Array.isArray(payload.urls) ? payload.urls.filter((v) => typeof v === 'string' && /^https?:\/\//i.test(v)) : [];
       if (!rawPaths.length && !rawUrls.length) return { ok: false, reason: 'empty' };
-      const desktopDir = primaryDesktopDir();
-      const targets = [];
-      for (const filePath of rawPaths) {
-        if (isInDesktopDir(filePath)) {
-          targets.push(filePath);
-          continue;
-        }
-        if (desktopDir && typeof trayHelper.createShortcut === 'function') {
-          const created = await trayHelper.createShortcut(filePath, desktopDir);
-          if (created && created.ok && created.shortcutPath) {
-            targets.push(created.shortcutPath);
+      dropping = true;
+      try {
+        const desktopDir = primaryDesktopDir();
+        const targets = [];
+        const createdShortcuts = [];
+        for (const filePath of rawPaths) {
+          if (isInDesktopDir(filePath)) {
+            targets.push(filePath);
+            continue;
+          }
+          if (desktopDir && typeof trayHelper.createShortcut === 'function') {
+            const created = await trayHelper.createShortcut(filePath, desktopDir);
+            if (created && created.ok && created.shortcutPath) {
+              targets.push(created.shortcutPath);
+              createdShortcuts.push(created.shortcutPath);
+            }
           }
         }
-      }
-      for (const url of rawUrls) {
-        try {
-          const createdUrl = createUrlShortcut(url, desktopDir);
-          if (createdUrl) targets.push(createdUrl);
-        } catch (error) { /* 创建网页快捷方式失败时跳过 */ }
-      }
-      if (!targets.length) return { ok: false, reason: 'shortcut' };
-      const resolved = await trayHelper.resolvePaths(targets);
-      let added = 0;
-      for (const item of resolved) {
-        remember(item);
-        const saved = trayStore.putItem(payload.boxId, item);
+        for (const url of rawUrls) {
+          try {
+            const createdUrl = createUrlShortcut(url, desktopDir);
+            if (createdUrl) {
+              targets.push(createdUrl);
+              createdShortcuts.push(createdUrl);
+            }
+          } catch (error) { /* 创建网页快捷方式失败时跳过 */ }
+        }
+        if (!targets.length) return { ok: false, reason: 'shortcut', createdShortcuts };
+        const resolved = await trayHelper.resolvePaths(targets);
+        if (!resolved.length) return { ok: false, reason: 'resolve', createdShortcuts };
+        for (const item of resolved) remember(item);
+        const saved = trayStore.putItems(payload.boxId, resolved);
         if (!saved.ok) {
           rebuildLoose();
-          return rejectedChange({ ...saved, added });
+          const notice = createdShortcuts.length
+            ? '快捷方式已在桌面创建，盒子关系没能记下，请检查磁盘空间。'
+            : undefined;
+          if (notice) {
+            sendStageState(notice);
+            return { ...saved, added: 0, createdShortcuts };
+          }
+          return rejectedChange({ ...saved, added: 0, createdShortcuts });
         }
-        added += 1;
+        await refreshLoose();
+        return { ok: true, added: resolved.length, createdShortcuts, state: stagePayload() };
+      } finally {
+        dropping = false;
       }
-      await refreshLoose();
-      return { ok: true, added, state: stagePayload() };
     });
     ipcMain.on('tray:stage-shape', (event, rects) => {
       if (!isStage(event) || !stageWin || stageWin.isDestroyed()) return;
@@ -961,9 +1053,9 @@ function createDesktopTray(opts) {
     point: item => positions.get(item.key) || fromScreenPoint(item.x, item.y),
     async enumerate() {
       const turn = generation;
-      if (stopping || deleting || pasting || drawerPull) throw Error('桌面正忙');
+      if (stopping || deleting || pasting || dropping || drawerPull) throw Error('桌面正忙');
       const items = await trayHelper.listDesktopItems();
-      if (turn !== generation || stopping || deleting || pasting || drawerPull) throw Error('桌面正忙');
+      if (turn !== generation || stopping || deleting || pasting || dropping || drawerPull) throw Error('桌面正忙');
       return items;
     },
     async updateStage(items, changes, count) {
