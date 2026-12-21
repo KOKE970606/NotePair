@@ -1,6 +1,7 @@
 // 与面板共用语言选择。演示中的对话为虚构样例。
 NotePair.add('guide', {
   title: ["诺陪 · 使用手册","NotePair · User guide"],
+  book: ["使用手册","User guide"],
   close: ["收起手册","Close guide"],
   preview: ["面板演示","Board preview"],
   scene: ["{label} · 演示","{label} · Demo"],
@@ -273,7 +274,7 @@ NotePair.add('guide', {
   watchManual: ["看手动","By hand"],
   speed: ["加速播放","Speed up"],
   normal: ["恢复原速","Normal speed"],
-  back: ["回到首页","Back home"],
-  next: ["继续 · ","Next · "],
+  back: ["回目录","Contents"],
+  next: ["下一场","Next scene"],
   day: ["新的一天","A new day"],
 });

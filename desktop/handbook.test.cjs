@@ -54,17 +54,17 @@ test('随桌面端打包使用手册，所有英文演示画面都有对应中�
   for (const name of english) assert.ok(fs.existsSync(path.join(media, name)), name);
 });
 
-// 直接读取演示注册表。只允许这十一个无语言差异的形象、手势、抽屉及图标资源共用。
+// 直接读取演示注册表。共用六张角色、手势和工具图，另存五张已停用的目录角标。
 const media = path.join(__dirname, 'handbook', 'media');
 function checkScenes(script, enFiles = fs.readdirSync(path.join(media, 'en'))) {
   const lists = {};
-  for (const name of ['shared', 'localized', 'stories', 'keySteps', 'guides', 'deckPos', 'aiCards', 'howCards']) {
+  for (const name of ['shared', 'localized', 'stories', 'keySteps', 'guides', 'cards', 'aiCards', 'howCards']) {
     const decl = script.match(new RegExp('  const ' + name + ' =\\s*([^;]+);'));
     assert.ok(decl, '未找到手册声明 ' + name);
     lists[name] = vm.runInNewContext(decl[1], { msg: key => ({ key }), keySteps: lists.keySteps });
   }
-  const { shared, localized, stories, guides, aiCards, howCards, deckPos } = lists;
-  assert.equal(shared, 'bear-pencil bear-sitting stamp-bear tape-bear open closed pet pet-cue girl tray signs');
+  const { shared, localized, stories, guides, aiCards, howCards, cards } = lists;
+  assert.equal(shared, 'open closed pet pet-cue tray signs');
   assert.match(script, /assets\(localized, english \? 'media\/en\/' : 'media\/'\)/);
   const images = new Set(shared.split(' '));
   for (const name of localized.split(' ')) {
@@ -72,9 +72,12 @@ function checkScenes(script, enFiles = fs.readdirSync(path.join(media, 'en'))) {
     images.add(name);
     assert.ok(enFiles.includes(name + '.webp'), '缺少 media/en/' + name + '.webp');
   }
-  assert.deepEqual([...images].map(k => k + '.webp').sort(), fs.readdirSync(media).filter(k => k.endsWith('.webp')).sort());
+  const retired = ['bear-pencil', 'bear-sitting', 'stamp-bear', 'tape-bear', 'girl'];
+  for (const name of retired) assert.ok(!images.has(name));
+  assert.deepEqual([...images, ...retired].map(k => k + '.webp').sort(), fs.readdirSync(media).filter(k => k.endsWith('.webp')).sort());
   assert.deepEqual([...enFiles].sort(), localized.split(' ').map(k => k + '.webp').sort());
-  for (const list of [stories, guides, aiCards, howCards]) assert.equal(list.length, deckPos.length, '目录与场景不对应');
+  assert.equal(cards.length, 8);
+  for (const list of [stories, guides, aiCards, howCards]) assert.equal(list.length, cards.length, '目录与场景不对应');
   const ref = name => assert.ok(images.has(name), '未登记演示图 ' + name);
   const translated = value => assert.ok(value && value.key, '场景必须引用译文 ' + value);
   for (const [, title, first, steps] of stories) {
@@ -96,11 +99,10 @@ function checkScenes(script, enFiles = fs.readdirSync(path.join(media, 'en'))) {
     }
   }
   for (const [pic] of aiCards) ref(pic);
-  for (const [verb, detail, pic, pet] of howCards) {
+  for (const [verb, detail, pic] of howCards) {
     translated(verb);
     translated(detail);
     ref(pic);
-    ref(pet);
   }
   for (const [, name] of script.matchAll(/\b(?:image|change)\('([\w-]+)'/g)) ref(name);
   for (const [, name] of script.matchAll(/\bimages\.(\w+)/g)) ref(name);
@@ -108,6 +110,92 @@ function checkScenes(script, enFiles = fs.readdirSync(path.join(media, 'en'))) {
 
 test('两套目录、对白和手动步骤逐场核对演示图，不允许英文回退到中文图', () => {
   checkScenes(read('guide.js'));
+});
+
+test('反白页眉和整排目录用正式平面标识，关窗和演示片头不再挂旧角标', () => {
+  const html = read('index.html'), css = read('guide.css');
+  assert.match(html, /looseleaf\/brand\.css/);
+  assert.match(html, /class="brand-mark"[^>]*><span>Notep<b>AI<\/b>r/);
+  assert.match(html, /id="closeGuide"[^>]*>[\s\S]*?<svg/);
+  assert.match(css, /\.bear-rack\{display:grid;grid-template-columns:repeat\(4,/);
+  assert.match(css, /#closeGuide\{-webkit-app-region:no-drag/);
+  assert.doesNotMatch(html + css + read('guide.js'), /db-bear|stamp-bear|bear-sitting|tape-bear|bear-pencil/);
+  for (const action of ['pause', 'speed', 'again', 'next', 'back', 'pair']) {
+    assert.equal(html.split('data-go="' + action + '"').length, 2);
+  }
+});
+
+// 运行正式控制器。隔离场景绘制，记录焦点、播放时钟和导航目的地。
+function controls() {
+  const script = read('guide.js');
+  const part = (first, end) => script.slice(script.indexOf(first), script.indexOf(end, script.indexOf(first)));
+  const nodes = new Map(), root = {}, doc = {};
+  const el = key => {
+    if (!nodes.has(key)) nodes.set(key, {
+      setAttribute(k, v) { this[k] = v; },
+      classList: { toggle() {} },
+      focus() { doc.activeElement = key; },
+    });
+    return nodes.get(key);
+  };
+  const events = [];
+  const dispatch = vm.runInNewContext(`
+    let playing=true, done=false, current=0, rate=1, manual=false, frame, stamp;
+    const stories=Array(8), guides=Array(8);
+    const pause=el('pause'), speedBtn=el('speed'), next=el('next');
+    function show(n) { current=n; done=false; playing=true; events.push(['show', manual, n]); setControl(); }
+    function catalog(mode) { manual=mode; current=-1; events.push(['home', manual]); }
+    function tick() {}
+    ${part('  function setControl()', '  function show(')}
+    ${part('  function toggle()', '  function interval(')}
+    setControl();
+    action => {
+      if(action==='finish'){ done=true; playing=false; setControl(); }
+      else root.onclick({target:{closest: s => s==='button' ? (action==='scene' ? null : {dataset:{go:action}}) : true}});
+      return {current,manual,playing,rate};
+    }
+  `, { root, events, el, pen: () => '', msg: k => k, stage: { getAnimations: () => [] },
+    document: doc, performance, requestAnimationFrame: () => events.push('start'), cancelAnimationFrame() {},
+    shelf: { querySelectorAll: () => Array.from({ length: 8 }, (_, i) => el(i)), querySelector: el } });
+  return { dispatch, el, doc, events };
+}
+
+test('画面只管暂停与继续，独立倍速不会自行恢复，下一场与重播各自生效', () => {
+  const { dispatch, el, events } = controls();
+  assert.equal(dispatch('scene').playing, false);
+  assert.equal(el('pause').innerHTML, 'resume');
+  assert.equal(dispatch('speed').playing, false);
+  assert.equal(el('speed').textContent, '2×');
+  assert.equal(events.length, 0);
+  assert.equal(dispatch('scene').rate, 2);
+  assert.deepEqual(events, ['start']);
+  assert.equal(dispatch('speed').rate, 1);
+  assert.equal(dispatch('next').current, 1);
+  assert.equal(el('#scene-counter').textContent, '02 / 08');
+  assert.equal(dispatch('again').current, 1);
+  assert.equal(events.length, 3);
+});
+
+test('两组演示都停在结尾，保留桌面贴互跳，末场返回原目录并找回焦点', () => {
+  const { dispatch, el, doc } = controls();
+  dispatch('2');
+  dispatch('finish');
+  assert.equal(el('[data-go=pair]').hidden, false);
+  assert.equal(dispatch('scene').playing, false);
+  assert.equal(dispatch('pair').manual, true);
+  assert.equal(el('#scene-counter').textContent, '04 / 08');
+  dispatch('finish');
+  assert.equal(el('[data-go=pair]').hidden, false);
+  assert.equal(dispatch('pair').current, 2);
+  for (const mode of ['ai', 'manual']) {
+    dispatch(mode);
+    dispatch('7');
+    assert.equal(el('next').textContent, 'back');
+    assert.equal(dispatch('finish').playing, false);
+    assert.equal(el('speed').hidden, true);
+    assert.equal(dispatch('next').manual, mode === 'manual');
+    assert.equal(doc.activeElement, 7);
+  }
 });
 
 test('手册内存负例定位漏译、新场景、未绑定、硬编码及缺失的英文演示图', () => {

@@ -7,12 +7,15 @@
       content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'"
     />
     <title data-msg="guide.title">NotePair</title>
+    <link rel="stylesheet" href="../../assets/looseleaf/brand.css" />
     <link rel="stylesheet" href="guide.css" />
   </head>
   <body>
-    <div class="titlebar">
+    <div class="titlebar brand-band">
+      <span class="brand-mark" aria-hidden="true"><span>Notep<b>AI</b>r</span></span>
+      <span class="book-name" data-msg="guide.book"></span>
       <button id="closeGuide" data-msg="guide.close:title guide.close:aria-label">
-        <img src="../../assets/looseleaf/doodle/stamp-bear.png" draggable="false" alt="" />
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5Q12 11 19 19M19 5Q11 14 5 19"/></svg>
       </button>
     </div>
     <div id="db-story" role="main" data-msg="guide.title:aria-label">
@@ -23,7 +26,7 @@
         <header>
           <button data-go="back"></button>
           <h2 id="scene-title"></h2>
-          <button data-go="pause"></button>
+          <span id="scene-counter"></span>
         </header>
         <div class="db-scene">
           <div class="db-preview" role="img" data-msg="guide.preview:aria-label">
@@ -38,8 +41,11 @@
         </div>
         <div class="db-track"><div></div></div>
         <footer role="group" data-msg="guide.controls:aria-label">
-          <button data-go="again"></button><button id="db-next" data-go="next"></button
-          ><span class="db-rate" role="status">1×</span><button hidden data-go="pair"></button>
+          <button data-go="pause"></button>
+          <button data-go="again"></button>
+          <button data-go="speed"></button>
+          <button hidden data-go="pair"></button>
+          <button id="db-next" data-go="next"></button>
         </footer>
       </section>
     </div>

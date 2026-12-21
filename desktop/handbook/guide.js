@@ -4,7 +4,7 @@ function mount(state) {
   const english = NotePair.locale === 'en';
   const root = document.getElementById('db-story');
   const el = (s) => root.querySelector(s);
-  const shared = 'bear-pencil bear-sitting stamp-bear tape-bear open closed pet pet-cue girl tray signs';
+  const shared = 'open closed pet pet-cue tray signs';
   const localized =
     'fold cup plan focus memo pair words map meeting proposal result ai-kb ai-art days-ready paper wall days-month days-past blank format pull nopaper count month sipped sips waterpaper pre pad chosen album loadmap carry evening quadrant pmenu source more context smenu drag folded quick backnote';
   const assets = (list, dir) => list.split(' ').map((key) => [key, dir + key + '.webp']);
@@ -21,7 +21,7 @@ function mount(state) {
     composer = el('.db-typing'),
     next = el('#db-next'),
     pause = el('[data-go=pause]'),
-    speedBtn = el('.db-rate');
+    speedBtn = el('[data-go=speed]');
   const reduced = matchMedia('(prefers-reduced-motion:reduce)');
   // 时间、标题、起始画面和每轮的提问、动作、回答。
   const stories = [
@@ -187,16 +187,10 @@ function mount(state) {
     previous = '',
     activeLine = null;
   let rate = 1;
-  // 目录卡片的左上角、宽高和倾角。前四项以手册宽度的百分比为单位。
-  const deckPos = [
-    [2.2, 12.1, 22.6, 19.7, -3.6],
-    [26, 12.6, 22.7, 16.5, -3],
-    [49.9, 11.7, 19.7, 15, -3.6],
-    [70.7, 3, 27.3, 22.3, -3.8],
-    [2.4, 33.5, 26.1, 18.5, -3.3],
-    [29.9, 31, 22.7, 16.2, -3.6],
-    [53.4, 28.5, 20.8, 17.5, -2.4],
-    [75, 28.1, 22.8, 20.6, 3.6],
+  // 倾角与片头长宽比沿用原稿，目录位置交给网格。
+  const cards = [
+    [-1.7, 1.15], [-1.4, 1.38], [-1.7, 1.31], [-1.8, 1.22],
+    [-1.6, 1.41], [-1.7, 1.40], [-1.15, 1.19], [1.7, 1.15],
   ];
   function pen(path) {
     return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + path + '"/></svg>';
@@ -219,14 +213,14 @@ function mount(state) {
     ['carry', 235, '90% 51%'],
   ];
   const howCards = [
-    [msg('fromBear'), msg('slip'), 'format', 'bear-pencil', 217, '10% 31%'],
-    [msg('browseLabel'), msg('wall'), 'wall', 'stamp-bear', 150, '5% 44%'],
-    [msg('log'), msg('cups'), 'cup', 'tape-bear', 200, '0 0'],
-    [msg('pin'), msg('tasks'), 'drag', 'bear-sitting', 128, '39% 60%'],
-    [msg('sketch'), msg('useTemplate'), 'loadmap', 'bear-pencil', 155, '4% 41%'],
-    [msg('knowledge'), msg('original'), 'source', 'stamp-bear', 166, '48% 37%'],
-    [msg('keys'), msg('monthly'), 'month', 'bear-pencil', 155, '50% 79%'],
-    [msg('calendarLabel'), msg('digests'), 'days-month', 'tape-bear', 161, '36% 28%'],
+    [msg('fromBear'), msg('slip'), 'format', 217, '10% 31%'],
+    [msg('browseLabel'), msg('wall'), 'wall', 150, '5% 44%'],
+    [msg('log'), msg('cups'), 'cup', 200, '0 0'],
+    [msg('pin'), msg('tasks'), 'drag', 128, '39% 60%'],
+    [msg('sketch'), msg('useTemplate'), 'loadmap', 155, '4% 41%'],
+    [msg('knowledge'), msg('original'), 'source', 166, '48% 37%'],
+    [msg('keys'), msg('monthly'), 'month', 155, '50% 79%'],
+    [msg('calendarLabel'), msg('digests'), 'days-month', 161, '36% 28%'],
   ];
   function catalog(toManual) {
     curtain?.remove();
@@ -238,7 +232,6 @@ function mount(state) {
     manual = toManual;
     home.hidden = false;
     stage.hidden = true;
-    home.classList.add('db-other');
     shelf.innerHTML =
       '<div class="db-over"><div class="db-tabrow"><button class="cursor-interaction" data-go="ai" aria-pressed="' +
       !manual +
@@ -256,8 +249,8 @@ function mount(state) {
       msg('start') +
       '</button>';
     const rack = shelf.querySelector('.bear-rack');
-    deckPos.forEach(([x, y, w, h, r], idx) => {
-      const [verb, detail, pic, pet, z, p] = manual
+    cards.forEach(([angle, shape], idx) => {
+      const [verb, detail, pic, z, p] = manual
         ? howCards[idx]
         : [
             stories[idx][0],
@@ -272,7 +265,6 @@ function mount(state) {
               msg('tomorrow'),
             ][idx],
             aiCards[idx][0],
-            'girl',
             aiCards[idx][1],
             aiCards[idx][2],
           ];
@@ -280,30 +272,10 @@ function mount(state) {
       card.className = 'db-mini bear-card cursor-interaction';
       card.dataset.go = idx;
       card.setAttribute('aria-label', manual ? guides[idx][0] + ' · ' + verb + ' ' + detail : verb + ' ' + detail);
-      card.style.cssText =
-        '--x:' +
-        x +
-        'cqw;--y:' +
-        y +
-        'cqw;--w:' +
-        w +
-        'cqw;--h:' +
-        h +
-        'cqw;--r:' +
-        r +
-        'deg;--z:' +
-        z +
-        '%;--p:' +
-        p +
-        ';--roll:' +
-        (idx % 2 ? 8 : -8) +
-        'deg;--mark:' +
-        ['#e39b1a', '#e47761', '#4886b8', '#e6a226'][idx % 4] +
-        ';--shape:' +
-        w / h +
-        ';--size:' +
-        Math.min(1.78, (w - 1.6) / ((verb.length * 0.67 + detail.length) * (english ? 0.58 : 1) + 1.55)) +
-        'cqw';
+      card.style.setProperty('--r', angle + 'deg');
+      card.style.setProperty('--shape', shape);
+      card.style.setProperty('--z', z + '%');
+      card.style.setProperty('--p', p);
       card.style.setProperty('--pic', 'url(' + images[pic] + ')');
       card.innerHTML =
         (idx === 2 ? '<i class="drinks"><span></span><span></span></i>' : '<i></i>') +
@@ -311,16 +283,13 @@ function mount(state) {
         verb +
         '</b>' +
         detail +
-        '</strong><span class="db-bear" aria-hidden="true"></span>';
+        '</strong>';
       if (manual && idx === 0) {
         const tile = card.querySelector('i');
         tile.className = 'pocket-peek';
         tile.innerHTML =
           '<span class="pocket-pet has-slip"></span><span class="pocket-paper"></span>';
       }
-      const bear = card.querySelector('.db-bear');
-      bear.style.backgroundImage = 'url(' + images[pet] + ')';
-      bear.dataset.ink = ['✦', '♥', '♪', '!', '✧', '♥', '!', 'zZ'][idx];
       rack.append(card);
     });
   }
@@ -1058,23 +1027,17 @@ function mount(state) {
     pause.hidden = done;
     speedBtn.hidden = done;
     speedBtn.textContent = rate + '×';
-    speedBtn.setAttribute('aria-label', msg('speedLabel', { rate }));
+    const speedAction = rate === 1 ? msg('speed') : msg('normal');
+    speedBtn.title = speedAction;
+    speedBtn.setAttribute('aria-label', msg('speedLabel', { rate }) + ' · ' + speedAction);
+    speedBtn.setAttribute('aria-pressed', String(rate === 2));
     const pair = el('[data-go=pair]');
     pair.hidden = !done || current !== (manual ? 3 : 2);
     pair.textContent = manual ? msg('watchAI') : msg('watchManual');
+    const total = (manual ? guides : stories).length;
+    el('#scene-counter').textContent = String(current + 1).padStart(2, '0') + ' / ' + String(total).padStart(2, '0');
+    next.textContent = current + 1 < total ? msg('next') : msg('back');
     next.classList.toggle('done', done);
-    const list = manual ? guides : stories;
-    const upcoming = list[current + 1];
-    next.textContent = !done
-      ? rate === 1
-        ? msg('speed')
-        : msg('normal')
-      : !upcoming
-        ? msg('back')
-        : manual
-          ? msg('next') + upcoming[0]
-          : upcoming[0] + '　' + upcoming[1];
-    next.classList.toggle('quick', !done && rate > 1);
     el('.db-scene').classList.toggle('cursor-interaction', !done);
   }
   function show(i, restore) {
@@ -1101,7 +1064,6 @@ function mount(state) {
     change(first, true);
     build();
     intro();
-    setControl();
     // 按相邻两次动作间的进度还原，换语言后文案长度、阅读时长可能不同。
     if (restore) {
       const [from, to] = interval(restore.phase);
@@ -1114,6 +1076,7 @@ function mount(state) {
     restoring = false;
     setControl();
     if (playing) frame = requestAnimationFrame(tick);
+    if (!restore) pause.focus({ preventScroll: true });
   }
   function draw() {
     present();
@@ -1135,8 +1098,10 @@ function mount(state) {
       done = true;
       playing = false;
       detail.innerHTML = '';
+      const moveFocus = document.activeElement === pause || document.activeElement === speedBtn;
       rate = 1;
       setControl();
+      if (moveFocus) next.focus({ preventScroll: true });
       lines.scrollTop = lines.scrollHeight;
     }
   }
@@ -1161,27 +1126,30 @@ function mount(state) {
     }
     setControl();
   }
-  function quick() {
-    rate = rate === 1 ? 2 : 1;
-    if (!playing) toggle();
-    setControl();
+  function contents() {
+    const index = current;
+    catalog(manual);
+    shelf.querySelectorAll('.db-mini')[index].focus({ preventScroll: true });
   }
   root.onclick = (e) => {
     const action = e.target.closest('button')?.dataset.go;
-    if (action === 'ai' || action === 'manual') catalog(action === 'manual');
-    else if (action === 'back') catalog(manual);
+    if (action === 'ai' || action === 'manual') {
+      catalog(action === 'manual');
+      shelf.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+    } else if (action === 'back') contents();
     else if (action === 'again') show(current);
     else if (action === 'pair') {
       catalog(!manual);
       show(manual ? 3 : 2);
     } else if (action === 'pause') toggle();
-    else if (action === 'next') {
-      if (!done) quick();
-      else if (current + 1 < (manual ? guides : stories).length) show(current + 1);
-      else catalog(manual);
+    else if (action === 'speed' && !done) {
+      rate = rate === 1 ? 2 : 1;
+      setControl();
+    } else if (action === 'next') {
+      if (current + 1 < (manual ? guides : stories).length) show(current + 1);
+      else contents();
     } else if (action != null) show(Number(action));
-    else if (e.target.closest('.db-scene') && !done) quick();
-    else return;
+    else if (e.target.closest('.db-scene')) toggle();
   };
 
   function interval(index) {
@@ -1203,9 +1171,11 @@ let unmount = mount();
 NotePair.onChange(() => {
   // 目录随语言重建，让键盘焦点仍落在同一张卡或同一按钮上。
   const shelf = document.getElementById('db-shelf');
-  const index = [...shelf.querySelectorAll('button')].indexOf(document.activeElement);
+  const focused = document.activeElement;
+  const index = [...shelf.querySelectorAll('button')].indexOf(focused);
   unmount = mount(unmount());
   if (index >= 0) shelf.querySelectorAll('button')[index].focus({ preventScroll: true });
+  else if (focused.closest('#db-stage') && !focused.hidden) focused.focus({ preventScroll: true });
 });
 function closeGuide() {
   window.notePairGuide?.close();
@@ -1213,4 +1183,11 @@ function closeGuide() {
 document.getElementById('closeGuide').onclick = closeGuide;
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeGuide();
+  // 聚焦按钮时保留空格键原有的点击行为，避免重复触发。
+  if (e.code !== 'Space' || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || document.activeElement.closest('button')) return;
+  const stage = document.getElementById('db-stage');
+  const pause = stage.querySelector('[data-go=pause]');
+  if (stage.hidden || pause.hidden) return;
+  e.preventDefault();
+  if (!e.repeat) pause.click();
 });
