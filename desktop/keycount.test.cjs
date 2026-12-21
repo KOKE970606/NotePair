@@ -223,7 +223,7 @@ test('新抽出的空贴（11-30）：光标在第一行开头，第一行淡淡
   assert.match(js, /if \(line && isBlankDraft\(editor\)\) \{\n\s*if \(!line\.firstChild \|\| !line\.textContent\) line\.replaceChildren\(document\.createElement\('br'\)\);\n\s*getSelection\(\)\?\.collapse\(line, 0\);/);
   assert.match(js, /entry\.instance = instance;\n\s*watchBlank\(editor\);/);
   const css = fs.readFileSync(path.join(__dirname, 'town.css'), 'utf8');
-  assert.match(css, /\.note \.draft\.is-blank\[contenteditable='true'\] > p\[data-line='0'\]::before \{ content: var\(--writing-hint, '想到什么，写在这里…'\); position: absolute;/);
+  assert.match(css, /\.note \.draft\.is-blank\[contenteditable='true'\] > p\[data-line='0'\]::before \{ content: var\(--writing-hint, ''\); position: absolute;/);
 });
 
 test('主进程和桌宠接上计数：只给桌宠发，退出时先停计数', () => {

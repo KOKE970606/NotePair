@@ -15,14 +15,14 @@
         <img src="../../assets/looseleaf/doodle/stamp-bear.png" draggable="false" alt="" />
       </button>
     </div>
-    <div id="db-story" data-msg="guide.title:aria-label">
+    <div id="db-story" role="main" data-msg="guide.title:aria-label">
       <div id="db-home">
         <div id="db-shelf"></div>
       </div>
-      <section id="db-stage" hidden>
+      <section id="db-stage" aria-labelledby="scene-title" hidden>
         <header>
           <button data-go="back"></button>
-          <h2></h2>
+          <h2 id="scene-title"></h2>
           <button data-go="pause"></button>
         </header>
         <div class="db-scene">
@@ -32,14 +32,14 @@
           </div>
           <div class="db-right">
             <div class="db-brand"></div>
-            <div id="db-lines" aria-live="polite"></div>
-            <div class="db-typing"></div>
+            <div id="db-lines" role="log" aria-live="polite" data-msg="guide.captions:aria-label"></div>
+            <div class="db-typing" aria-hidden="true"></div>
           </div>
         </div>
         <div class="db-track"><div></div></div>
-        <footer>
+        <footer role="group" data-msg="guide.controls:aria-label">
           <button data-go="again"></button><button id="db-next" data-go="next"></button
-          ><span class="db-rate">1×</span><button hidden data-go="pair"></button>
+          ><span class="db-rate" role="status">1×</span><button hidden data-go="pair"></button>
         </footer>
       </section>
     </div>

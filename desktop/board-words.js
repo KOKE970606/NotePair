@@ -2,6 +2,7 @@ NotePair.add('board', {
   app: ["诺陪","NotePair"],
   board: ["诺陪 · 面板","NotePair · Board"],
   note: ["诺陪 · 桌面便利贴","NotePair · Sticky Note"],
+  pastDay: ["过去的一天","Past day"],
   weather: ["今天的天气","Weather today"],
   mood: ["今天的心情","Mood today"],
   controls: ["窗口操作","Window controls"],

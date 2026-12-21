@@ -6,6 +6,8 @@ const vm = require('node:vm');
 const { create, resolve } = require('../assets/looseleaf/language.js');
 const { languageMenu } = require('./language-menu.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
+const packs = ['board-words.js', 'photo-words.js', 'doodle-words.js', 'tray-words.js', 'kb-words.js',
+  '../assets/looseleaf/auth-words.js', 'handbook/words.js'];
 
 test('界面按设备选择。系统语言可回退，手动选择优先，参数调换顺序不解释原文', () => {
   assert.equal(resolve('system', 'zh-Hans-CN'), 'zh-CN');
@@ -27,7 +29,7 @@ test('界面按设备选择。系统语言可回退，手动选择优先，参�
 
 test('面板、登录、知识库、照片、模板译文无空项，参数相同，页面声明的编号都有译文', () => {
   const ui = create('zh-CN');
-  for (const file of ['board-words.js', 'photo-words.js', 'doodle-words.js', 'tray-words.js', 'kb-words.js', '../assets/looseleaf/auth-words.js']) {
+  for (const file of packs) {
     vm.runInNewContext(read(file), { NotePair: ui, window: {} });
   }
   ui.validate();
@@ -41,8 +43,8 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
     ui.set(locale);
     for (const file of ['town.html', 'photo-wall.html', 'tray-stage.html', 'fx.html', 'kb.html', 'connect.html', '../services/doubear/web/index.html']) {
       const html = read(file);
-      assert.doesNotMatch(html, /data-msg="[^"]+"[^>]*data-msg=/);
-      for (const [, list] of html.matchAll(/data-msg="([^"]+)"/g)) {
+      assert.doesNotMatch(html, /\bdata-msg\s*=[^>]*\bdata-msg\s*=/);
+      for (const [, , list] of html.matchAll(/\bdata-msg\s*=\s*(["'])(.*?)\1/g)) {
         for (const part of list.split(' ')) assert.ok(ui.t(part.split(':')[0]).trim());
       }
     }
@@ -52,28 +54,27 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
   assert.equal(ui.authError('名字或密码不对', 'loginFailed'), 'Incorrect name or password.');
   assert.equal(ui.t('review.day', { date: 'Dec 1' }), 'Daily digest · Dec 1');
   assert.equal(ui.t('doodle.title'), 'Bear’s templates');
-  for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'photo-card.js', 'tray-stage.html', 'tray-stage.js', 'tray-stage-panel.js', 'fx.html', 'fx.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js']) {
-    const code = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-    assert.doesNotMatch(code, /[\u4e00-\u9fff]/, file + ' 的新增文案应放入语言包');
+  for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'photo-card.js', 'tray-stage.html', 'tray-stage.js', 'tray-stage-panel.js', 'fx.html', 'fx.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js',
+    '../services/doubear/web/desktop-shell.js', 'town-calendar.js', 'handbook/guide.js', 'handbook/index.html']) {
+    checkVisible(file, read(file));
   }
   const assistCode = read('town-sketch-assist.js')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/[^\n]*/g, '')
-    .replace(/=== '涂鸦板'|\|\| '涂鸦板'/g, '');
-  assert.doesNotMatch(assistCode, /[\u4e00-\u9fff]/, 'town-sketch-assist.js 的可见文案应放入语言包');
+    .replace("spec.title === '涂鸦板'", '')
+    .replace("sheet.title = value || '涂鸦板'", '');
+  checkVisible('town-sketch-assist.js', assistCode);
+  // 仅保留原有的模板校验错误、日期算法和存储缺省名。
   const cardsCode = read('doodle-cards.js')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/[^\n]*/g, '')
-    .replace(/throw Error\([^)]*\);?/g, '')
-    .replace(/: '涂鸦板'/g, '')
-    .replace(/'月'|'日'/g, '');
-  assert.doesNotMatch(cardsCode, /[\u4e00-\u9fff]/, 'doodle-cards.js 的模板文案应放入语言包');
+    .replace(/throw Error\('(?:暂不支持该模板语言|请提供有效的手账日期|没有找到这个涂鸦板模板|分区数量为 1 到 4|模板改字需要按组件编号提供文字|请用简短的文字改写模板|模板内容不符合涂鸦板格式)'\)/g, '')
+    .replace("throw Error('模板里没有可改的文字组件 ' + id)", '')
+    .replace("heading.slice(0, 24) : '涂鸦板'", '')
+    .replace("1 + '月' + d.getUTCDate() + '日'", '');
+  checkVisible('doodle-cards.js', cardsCode);
+  // 标签图标按用户原文匹配，保留字用于输入校验。
   const wallCode = read('photo-wall.js')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/[^\n]*/g, '')
-    .replace(/function tagStyle\(name\)\s*\{[\s\S]*?\n\}/, '')
-    .replace(/name === '全部'/, '');
-  assert.doesNotMatch(wallCode, /[\u4e00-\u9fff]/, 'photo-wall.js 的新增文案应放入语言包');
+    .replace('/配色|颜色|色彩/.test(name)', '').replace('/猫|角色|宠物|动物/.test(name)', '')
+    .replace('/插画|画风|设计|绘/.test(name)', '').replace('/山|风景|场景/.test(name)', '')
+    .replace("name === '全部'", '');
+  checkVisible('photo-wall.js', wallCode);
 });
 
 test('小熊与托盘只提供一个语言菜单，系统与手动选项都同步实际界面语言', () => {
@@ -721,5 +722,237 @@ test('涂鸦与贴纸只保留兼容字段、上传文件名与实际错误输�
   for (const [prefix, count] of Object.entries({ ink: 6, textColor: 7, fill: 7, ribbon: 6, rim: 7 })) {
     const group = prefix === 'rim' ? 'stickers' : 'sketchTools';
     for (let i = 0; i < count; i++) assert.ok(ui.t(group + '.' + prefix + i));
+  }
+});
+
+// 预先枚举代码目录，只找语言包文件。构建产物、依赖和本地资料不是源文件。
+function findPacks(dir = '.') {
+  const files = [];
+  for (const entry of fs.readdirSync(path.join(__dirname, dir), { withFileTypes: true })) {
+    const file = (dir === '.' ? '' : dir + '/') + entry.name;
+    if (entry.isDirectory() && !['node_modules', 'dist', 'build', '.local', 'vendor'].includes(entry.name))
+      files.push(...findPacks(file));
+    if (entry.isFile() && /(?:^|-)words\.[cm]?js$/.test(entry.name)) files.push(file);
+  }
+  return files;
+}
+function checkPacks(files) {
+  for (const file of files) assert.ok(packs.includes(file), '新语言包尚未接入检查 ' + file);
+  assert.deepEqual(files.sort(), [...packs].sort());
+}
+
+function checkVisible(file, source) {
+  // 保留引号内的 URL 和其后的文案，只跳过注释。
+  const code = source.replace(/(['"\x60])(?:\\.|(?!\1)[^\\\n])*\1|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+    match => match.startsWith('/') ? match.replace(/[^\n]/g, ' ') : match);
+  code.split('\n').forEach((line, i) => assert.doesNotMatch(line, /\p{Script=Han}/u,
+    file + ':' + (i + 1) + ' 的新增文案应放入语言包'));
+}
+
+// JS 对象中重名行会静默覆盖。用源文件行键与实际注册的行键逐项核销，允许不同组同名。
+function collect(file, source, ui) {
+  const groups = {};
+  if (file === 'language-menu.cjs') {
+    const block = source.match(/ui\.add\('menu', \{[\s\S]*?\n  \}\);/);
+    assert.ok(block, file);
+    source = block[0];
+  }
+  const declared = [...source.matchAll(/(?:^|[,{])\s*['"]?([\w-]+)['"]?\s*:\s*\[/gm)].map(m => m[1]);
+  const NotePair = { add(group, rows) {
+    ui.add(group, rows);
+    groups[group] = rows;
+    for (const key of Object.keys(rows)) {
+      const index = declared.indexOf(key);
+      assert.ok(index >= 0, file + ' 找不到行声明 ' + group + '.' + key);
+      declared.splice(index, 1);
+    }
+  } };
+  vm.runInNewContext(source, { NotePair, ui: NotePair, window: {} }, { filename: file });
+  assert.ok(Object.keys(groups).length, file + ' 没有注册文案');
+  assert.equal(declared.length, 0, file + ' 重复或未注册的行 ' + declared.join(', '));
+  ui.validate();
+  return groups;
+}
+
+test('枚举桌面、共享资源及网页登录的语言包，校验源文件重复键和注册行', () => {
+  const files = [...findPacks(), ...findPacks('../assets/looseleaf'), ...findPacks('../services/doubear/web')];
+  checkPacks(files);
+  const ui = create('en');
+  for (const file of [...packs, 'language-menu.cjs']) collect(file, read(file), ui);
+  assert.throws(() => checkPacks([...files, 'new-words.js']), /新语言包.*new-words.js/);
+});
+
+test('语言包内存负例能识别缺列、空白、同组覆盖、参数漂移和新增中文', () => {
+  const file = 'board-words.js', source = read(file);
+  const verify = text => collect(file, text, create('zh-CN'));
+  for (const [row, error] of [
+    ["newRow: ['文字']", /board.newRow/],
+    ["newRow: ['文字','  ']", /board.newRow/],
+    ["newRow: ['{name}','{other}']", /board.newRow/],
+    ["app: ['重复','Duplicate']", /重复.*app/],
+  ]) assert.throws(() => verify(source.replace('app: [', row + ', app: [')), error);
+  assert.throws(() => verify(source + "\nNotePair.add('board', { app: ['重复','Duplicate'] });"), /重复文案 board.app/);
+  const script = read('town-review.js');
+  assert.throws(() => checkVisible('town-review.js', script + '\nel.title = "https://example.invalid/硬编码";'), /town-review.js:\d+/);
+  checkVisible('town-review.js', script);
+  verify(source);
+});
+
+// 按每个文案组的实际消费者检索字面编号。拼接编号从本机枚举及模板生成器取值。
+const consumers = {
+  board: 'town.html town.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js',
+  review: 'town-review.js town.html town.js',
+  action: 'town.html town.js town-sketch.js town-float.js town-boot.js',
+  slip: 'note-editor/write.js town.js town.html town-float.js',
+  stamp: 'town-stamps.js town-calendar.js',
+  drinks: 'town-drinks.js town-sheets.js',
+  sheets: 'town-sheets.js town.html',
+  kb: 'kb.js kb.html',
+  photo: 'photo-card.js town.js town.html town-boot.js photo-wall.js photo-wall.html',
+  photoWall: 'photo-wall.html photo-wall.js photo-window.cjs',
+  photoNative: 'photo-window.cjs town.cjs pen-photo.cjs',
+  doodle: 'town-sketch.js town-sketch-assist.js town.js town.cjs town.html',
+  stickers: 'town-stickers.js town-sketch.js town.js',
+  sketchTools: 'town-sketch.js town.js town.html',
+  drawerPull: 'fx.js fx.html',
+  tray: 'tray-stage-panel.js tray-stage.js tray-stage.html desktop-tray.cjs tray-copy.cjs',
+  menu: 'main.cjs language-menu.cjs',
+  trayNotice: 'desktop-tray.cjs',
+  auth: 'connect.html connect.js ../services/doubear/web/index.html ../services/doubear/web/page.js ../services/doubear/web/desktop-shell.js ../assets/looseleaf/auth-words.js',
+};
+
+function dynamicIds() {
+  const ids = new Set();
+  const add = (group, names) => {
+    for (const key of names) ids.add(group + '.' + key);
+  };
+  const { TRAY_COLORS, TRAY_ICONS } = require('./tray-store.cjs');
+  add('trayIcon', TRAY_ICONS);
+  add('trayColor', TRAY_COLORS);
+  add('trayDefault', TRAY_ICONS);
+  const { noticeId, groups } = require('./tray-words.js');
+  for (const row of Object.values(groups.trayNotice)) ids.add(noticeId(row[0]));
+  ids.add(noticeId(''));
+  const words = require('./doodle-words.js');
+  const window = { DoodleTemplates: require('./doodle-templates.js') };
+  vm.runInNewContext(read('doodle-cards.js'), { window, DoodleWords: {
+    locales: words.locales,
+    text(locale, id, params) {
+      ids.add(id);
+      return words.text(locale, id, params);
+    },
+  } });
+  for (const { kind } of window.DoodleCards.catalog)
+    for (const n of [1, 2, 3, 4]) window.DoodleCards.makeCard({ kind, n, day: '2026-12-21', locale: 'en' });
+  for (const [group, prefix, start, end] of [
+    ['action', 'color', 0, 12], ['doodle', 'layoutGrid', 1, 4], ['stickers', 'rim', 0, 6],
+    ['sketchTools', 'ink', 0, 5], ['sketchTools', 'textColor', 0, 6], ['sketchTools', 'ribbon', 0, 5], ['sketchTools', 'fill', 0, 6],
+  ]) {
+    for (let i = start; i <= end; i++) ids.add(group + '.' + prefix + i);
+  }
+  const stickers = read('town-stickers.js');
+  for (const [, name] of stickers.match(/const library = [\s\S]*?const arrows = new Map\([\s\S]*?\]\);/)[0].matchAll(/'([a-z][\w-]*)'/g))
+    ids.add('stickers.art_' + name.replaceAll('-', '_'));
+  add('review', JSON.parse(read('town-review.js').match(/const PAST_WORDS = (\[.*\])/)[1]).map(k => k + 'Past'));
+  add('slip', ['checkOn', 'olOn', 'ulOn', 'headOn', 'tapeOn', 'starOn', 'priOn']);
+  add('stamp', ['sun', 'cloud', 'rain', 'snow', 'wind', 'great', 'good', 'okay', 'low', 'bad']);
+  for (const suffix of ['One', 'Many']) {
+    add('drinks', ['cup' + suffix, 'bottle' + suffix]);
+    add('photoWall', ['photoCount', 'tagDialogTitle', 'tagsPartialFailed', 'deleted'].map(k => k + suffix));
+  }
+  add('drinks', ['bottleAt', 'cupAt']);
+  return ids;
+}
+
+function unused(groups) {
+  const dynamic = dynamicIds();
+  const missing = [];
+  for (const [group, rows] of Object.entries(groups)) {
+    const files = consumers[group] || '';
+    const code = files.split(' ').filter(Boolean).map(read).join('\n')
+      .replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    // 按钮图标名与 action 的旧编号重名，只认实际的调用。
+    const pattern = group === 'action' ? /\bactionWord\(\s*['"]([\w-]+)['"]/g : /['"]([\w-]+)['"]/g;
+    const literal = new Set(Array.from(code.matchAll(pattern), m => m[1]));
+    for (const key of Object.keys(rows)) {
+      const id = group + '.' + key;
+      if (dynamic.has(id) || literal.has(key) || new RegExp('\\b' + group + '\\.' + key + '\\b').test(code)) continue;
+      missing.push(id);
+    }
+  }
+  return missing.sort();
+}
+
+test('现有语言包逐组反查使用处，新增未绑定词条必须报告', () => {
+  const groups = {}, ui = create('zh-CN');
+  // 手册单独按 msg 和 data-msg 做双向精确检查。
+  for (const file of [...packs, 'language-menu.cjs']) Object.assign(groups, collect(file, read(file), ui));
+  delete groups.guide;
+  // 接手时已存在且无直接引用的旧词条，限这些具体编号。重新绑定或下线时同步移出。
+  const legacy = ['action.close', 'action.expand', 'action.fold', 'board.app', 'photo.rotationLabel'];
+  assert.deepEqual(unused(groups), legacy);
+  groups.board.newUnbound = ['未使用', 'Unused'];
+  assert.deepEqual(unused(groups), [...legacy, 'board.newUnbound'].sort());
+});
+
+// 已迁移页面里的简中首屏占位必须有对应绑定。下列具体片段由脚本按运行状态重写。
+const dynamicHtml = {
+  'town.html': [
+    'id="dayWeather" aria-label="今天的天气"', 'id="dayMood" aria-label="今天的心情"',
+    'id="exit" title="登录"><span class="bar-text">登录</span>',
+    'id="bookMonth"></span><small>月</small>',
+    'class="book-week" aria-hidden="true"><i>一</i><i>二</i><i>三</i><i>四</i><i>五</i><i>六</i><i>日</i>',
+    'id="dailyReviewTitle">每日整理',
+  ],
+  'photo-wall.html': ['id="hint">正在翻相纸…', 'id="label"><span>贴标签</span>', 'class="save">贴好了'],
+  '../services/doubear/web/index.html': ['id="authHint">登录后回到手账', 'id="authSubmit">登录'],
+  'kb.html': [], 'connect.html': [],
+};
+
+function checkPage(file, html) {
+  let source = html.replace(/<!--[\s\S]*?-->/g, '');
+  for (const part of dynamicHtml[file]) source = source.replace(part, part.replace(/\p{Script=Han}/gu, ''));
+  for (const [whole, tag, text] of source.matchAll(/<([^>]+)>([^<]*)/g)) {
+    const binding = /\bdata-msg\s*=\s*(["'])(.*?)\1/.exec(tag);
+    const slots = new Set(binding ? binding[2].split(/\s+/).map(k => k.split(':')[1] || 'text') : []);
+    const label = file + ' 缺少绑定 ' + whole.slice(0, 120);
+    if (/\p{Script=Han}/u.test(text)) assert.ok(slots.has('text'), label);
+    for (const [, attr, , value] of tag.matchAll(/([\w-]+)\s*=\s*(["'])(.*?)\2/g)) {
+      if (/\p{Script=Han}/u.test(value)) assert.ok(slots.has(attr), label);
+    }
+  }
+}
+
+test('已迁移页面的汉字正文与属性各有绑定，不能借用同一标签的其他绑定', () => {
+  for (const file of Object.keys(dynamicHtml)) checkPage(file, read(file));
+  for (const html of ['<button>漏译</button>', '<span data-msg="kb.title" title="漏译"></span>', "<span aria-label = '漏译'></span>"])
+    assert.throws(() => checkPage('kb.html', html), /kb.html 缺少绑定/);
+});
+
+// 伪元素生成的文字不经过页面的 data-msg 扫描。检查第一方样式及文案变量。
+function checkStyles(file, css) {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, part => part.replace(/[^\n]/g, ' '));
+  for (const match of source.matchAll(/(?:^|[;{])\s*(?:content|--[\w-]+)\s*:\s*([^;}]+)/gim)) {
+    const value = match[1].replace(/url\([^)]*\)/gi, '');
+    assert.doesNotMatch(value, /\p{Script=Han}/u, file + ':' + source.slice(0, match.index + match[0].length).split('\n').length + ' 样式文案应来自语言包');
+  }
+}
+
+test('历史日期、书写提示和其他样式生成的文字随语言切换', () => {
+  for (const dir of ['.', 'handbook', 'note-editor', '../assets/looseleaf']) {
+    for (const name of fs.readdirSync(path.join(__dirname, dir))) {
+      if (name.endsWith('.css')) checkStyles(dir + '/' + name, read(dir + '/' + name));
+    }
+  }
+  for (const rule of ['content:"过去的一天"', '--label: "历史"', 'content:var(--hint, "写点什么")'])
+    assert.throws(() => checkStyles('sample.css', '.date::after{' + rule + '}'), /sample.css:1/);
+  const ui = create('zh-CN');
+  vm.runInNewContext(read('board-words.js'), { NotePair: ui });
+  assert.match(read('town.html'), /class="day-month" data-msg="board.pastDay:data-history"/);
+  assert.match(read('../assets/looseleaf/theme.css'), /body\.is-history[^{]*\.day-month::after\s*\{[^}]*attr\(data-history\)/);
+  for (const [lang, past] of [['zh-CN', '过去的一天'], ['en', 'Past day']]) {
+    ui.set(lang);
+    assert.equal(ui.t('board.pastDay'), past);
+    assert.ok(ui.t('board.prompt').trim());
   }
 });

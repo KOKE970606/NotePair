@@ -4,7 +4,7 @@ function mount(state) {
   const english = NotePair.locale === 'en';
   const root = document.getElementById('db-story');
   const el = (s) => root.querySelector(s);
-  const shared = 'bear-pencil bear-sitting stamp-bear tape-bear open closed pet girl tray signs';
+  const shared = 'bear-pencil bear-sitting stamp-bear tape-bear open closed pet pet-cue girl tray signs';
   const localized =
     'fold cup plan focus memo pair words map meeting proposal result ai-kb ai-art days-ready paper wall days-month days-past blank format pull nopaper count month sipped sips waterpaper pre pad chosen album loadmap carry evening quadrant pmenu source more context smenu drag folded quick backnote';
   const assets = (list, dir) => list.split(' ').map((key) => [key, dir + key + '.webp']);
@@ -316,7 +316,7 @@ function mount(state) {
         const tile = card.querySelector('i');
         tile.className = 'pocket-peek';
         tile.innerHTML =
-          '<span class="pocket-pet"></span><span class="pocket-piece"></span><span class="pocket-paper"></span>';
+          '<span class="pocket-pet has-slip"></span><span class="pocket-paper"></span>';
       }
       const bear = card.querySelector('.db-bear');
       bear.style.backgroundImage = 'url(' + images[pet] + ')';
@@ -415,6 +415,7 @@ function mount(state) {
   }
   root.style.setProperty('--signs', 'url(' + images.signs + ')');
   root.style.setProperty('--peticon', 'url(' + images.pet + ')');
+  root.style.setProperty('--petcue', 'url(' + images['pet-cue'] + ')');
   root.style.setProperty('--quick', 'url(' + images.quick + ')');
   root.style.setProperty('--backnote', 'url(' + images.backnote + ')');
   function mark(id) {
@@ -530,8 +531,8 @@ function mount(state) {
     sourceBack: [
       msg('december'),
       [
-        [21, msg('knowledge'), msg('kbBox')],
-        [30, msg('original'), msg('returnSource')],
+        [21, msg('kbName'), msg('kbBox')],
+        [30, msg('viewSource'), msg('returnSource')],
         [5, msg('remove'), msg('removeHint')],
       ],
       msg('originalNote'),
@@ -860,14 +861,14 @@ function mount(state) {
     evening: msg('recording'),
     carry: msg('carrying'),
   };
-  function progress(label) {
+  function progress(label, byHand = false) {
     let row = lines.querySelector('.db-working');
     if (!row) {
       row = document.createElement('div');
       row.className = 'db-working';
       lines.append(row);
     }
-    row.innerHTML = label ? msg('working') + ' <small>' + label + '</small>' : msg('thinking');
+    row.innerHTML = label ? (byHand ? msg('byHandStep') : msg('working')) + ' <small>' + label + '</small>' : msg('thinking');
     lines.scrollTop = lines.scrollHeight;
   }
   let pocket = null;
@@ -892,7 +893,11 @@ function mount(state) {
     const r = (a, b) => ramp(t, a, b),
       mix = (a, b, k) => lerp(a, b, k);
     const pulse = (a, b) => (reduced.matches ? 0 : r(a, b * 0.4) - r(a + b * 0.4, b * 0.6));
-    rect(pet, 405, 63, 370, 410);
+    // 对齐正式桌宠的 90 × 110 窗口。侧袋纸角中心约 (56, 47)，演示按四倍显示。
+    const left = 410, top = 52, scale = 4;
+    const pocketX = left + 56 * scale, pocketY = top + 47 * scale;
+    rect(pet, left, top, 90 * scale, 110 * scale);
+    pet.classList.toggle('has-slip', t >= 1210 && t < 2810);
     const pull = r(2810, 1470),
       detach = r(3000, 355),
       land = r(4200, 440),
@@ -910,18 +915,18 @@ function mount(state) {
       ',' +
       (1 - press * 0.08 + tug * 0.04) +
       ')';
-    const reveal = r(1210, 345),
-      sx = mix(588.5, 233, pull),
-      sy = mix(274, 183, pull) - Math.sin(pull * Math.PI) * 44;
-    const sw = mix(63, 124, detach),
-      sh = sw * 0.706;
+    // 露纸姿已包含黄纸。开始拉动的同一帧切回侧站，由单独的纸角接手。
+    const sx = mix(pocketX, 233, pull),
+      sy = mix(pocketY, 183, pull) - Math.sin(pull * Math.PI) * 44;
+    const sw = mix(14 * scale, 124, detach),
+      sh = mix(12 * scale, 88, detach);
     rect(slip, sx - sw / 2, sy - sh / 2, sw, sh);
-    slip.style.transform = 'rotate(' + (-4 - 5 * Math.sin(Math.PI * pull)) + 'deg) scaleY(' + reveal + ')';
-    slip.style.opacity = reveal * (1 - land);
+    slip.style.transform = 'rotate(' + (-7 - 5 * Math.sin(Math.PI * pull)) + 'deg)';
+    slip.style.opacity = t < 2810 ? 0 : 1 - land;
     const w = mix(mix(sw, 369, land), 40, back),
       h = w * 0.66;
-    const lx = mix(sx - w * 0.5, 588 - w * 0.5, back),
-      ly = mix(sy - h * 0.22, 268 - h * 0.5, back) - Math.sin(Math.PI * back) * 60;
+    const lx = mix(sx - w * 0.5, pocketX - w * 0.5, back),
+      ly = mix(sy - h * 0.22, pocketY - h * 0.5, back) - Math.sin(Math.PI * back) * 60;
     rect(paper, lx, ly, w, h);
     paper.style.opacity = land * (1 - r(9080, 150));
     paper.style.rotate = -4 * (1 - land) + back * 8 + 'deg';
@@ -948,7 +953,7 @@ function mount(state) {
     hand.style.left = x / 8.1 + '%';
     hand.style.top = y / 5.94 + '%';
     hand.style.opacity = r(120, 170) - r(4300, 280) + r(7380, 220) - r(8470, 230) + r(9720, 230) - r(10820, 220);
-    const target = t < 1580 ? [588, 211] : t < 7050 ? [588, 274] : t < 9670 ? [398, 145] : [590, 211];
+    const target = t < 1580 ? [588, 211] : t < 7050 ? [pocketX, pocketY] : t < 9670 ? [398, 145] : [590, 211];
     ring.style.left = target[0] / 8.1 + '%';
     ring.style.top = target[1] / 5.94 + '%';
     ring.style.opacity =
@@ -998,7 +1003,7 @@ function mount(state) {
         const sent = t + 150 + typing,
           action = sent + 1600;
         at(sent + 140, () => progress());
-        if (current !== 6) at(action - 270, () => progress(jobs[pic] || msg('openCalendar')));
+        if (current !== 6) at(action - 270, () => progress(jobs[pic] || msg('openCalendar'), ['shut', 'days-ready', 'ai-history'].includes(pic)));
         let wait = 880;
         if (current === 6) {
           at(action - 265, () => progress(pic === 'count' ? msg('checkCount') : msg('adding')));
@@ -1006,7 +1011,7 @@ function mount(state) {
         } else if (pic === 'out') {
           dragAt = action;
           at(action, mountDesk);
-          at(action + 1040, () => progress(msg('moveEdits')));
+          at(action + 1040, () => progress(msg('moveEdits'), true));
           wait = 1920;
         } else if (pic === 'shut') {
           foldAt = action;
@@ -1014,17 +1019,17 @@ function mount(state) {
         } else if (pic === 'days-ready' || pic === 'ai-history') {
           at(action, () => change('days-month'));
           at(action + 780, () => {
-            progress(msg('locate'));
+            progress(msg('locate'), true);
             detail.innerHTML = '<div class="db-calendar"></div>';
           });
           at(action + 1870, () => {
             detail.innerHTML = '';
-            progress(msg('revisit'));
+            progress(msg('revisit'), true);
             change('days-past');
           });
           if (pic === 'days-ready')
             at(action + 3390, () => {
-              progress(msg('openDigest'));
+              progress(msg('openDigest'), true);
               change('days-ready');
             });
           wait = pic === 'days-ready' ? 4740 : 3300;
@@ -1053,6 +1058,7 @@ function mount(state) {
     pause.hidden = done;
     speedBtn.hidden = done;
     speedBtn.textContent = rate + '×';
+    speedBtn.setAttribute('aria-label', msg('speedLabel', { rate }));
     const pair = el('[data-go=pair]');
     pair.hidden = !done || current !== (manual ? 3 : 2);
     pair.textContent = manual ? msg('watchAI') : msg('watchManual');
@@ -1088,6 +1094,7 @@ function mount(state) {
     handStep = null;
     zoomAt();
     el('header h2').innerHTML = (time ? '<b>' + time + '</b>' : '') + label;
+    el('.db-preview').setAttribute('aria-label', msg('scene', { label }));
     el('.db-brand').innerHTML = manual
       ? '<strong>' + msg('manual') + '</strong>' + label
       : '<strong>Codex</strong>' + msg('day') + '<small>' + msg('demo') + '</small>';
@@ -1194,7 +1201,11 @@ function mount(state) {
 }
 let unmount = mount();
 NotePair.onChange(() => {
+  // 目录随语言重建，让键盘焦点仍落在同一张卡或同一按钮上。
+  const shelf = document.getElementById('db-shelf');
+  const index = [...shelf.querySelectorAll('button')].indexOf(document.activeElement);
   unmount = mount(unmount());
+  if (index >= 0) shelf.querySelectorAll('button')[index].focus({ preventScroll: true });
 });
 function closeGuide() {
   window.notePairGuide?.close();

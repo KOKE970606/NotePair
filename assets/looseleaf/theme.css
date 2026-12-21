@@ -1146,7 +1146,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 /* ---- 在看过去的某一天：日期数字是铅笔灰，一眼分得清不是今天 ---- */
 body.is-history[data-looseleaf="board"] #townDate .day-num { color: var(--ll-pencil); }
 body.is-history[data-looseleaf="board"] #townDate .day-month { color: var(--ll-pencil-text); }
-body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: " · 过去的一天"; font-size: 12px; color: var(--ll-pencil-mark); }
+body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: " · " attr(data-history); font-size: 12px; color: var(--ll-pencil-mark); }
 
 /* 月份标签：本月的数字上有一个手画的圈，和日格里「今天」是同一个记号。 */
 #monthBook .book-tabs button.is-now { position: relative; opacity: 1; }
