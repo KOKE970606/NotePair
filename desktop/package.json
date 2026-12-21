@@ -86,6 +86,7 @@
       "note-editor.js",
       "note-editor/**",
       "photo-card.js",
+      "photo-words.js",
       "photo-camera.svg",
       "photo-cache.cjs",
       "photo-window.cjs",

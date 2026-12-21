@@ -4,6 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { readFeel } = require('./fx-layer.cjs');
 const { createPhotoWall } = require('./photo-window.cjs');
+const { defaultPhotoText } = require('./photo-words.js');
 const { createKbWindow } = require('./kb-window.cjs');
 const { IMAGE_EXT, validBase64Image } = require('./image-format.cjs');
 const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
@@ -101,20 +102,21 @@ function fitBoardBounds(saved, screen) {
 
 /**
  * 「洗一张出来」存下的原图叫什么：用当初放进来时的名字；粘贴进来的没有名字（浏览器给的是 image.png），
- * 就叫「手账熊-那天日期」。扩展名跟着图的真实格式；去掉 Windows 文件名里不许有的字。
+ * 用当前界面的品牌名和那天的日期。扩展名跟着图的真实格式；去掉 Windows 文件名里不许有的字。
  */
-function originalFileName(name, day, mime) {
+function originalFileName(name, day, mime, photoText = defaultPhotoText) {
   const ext = IMAGE_EXT[mime] || 'png';
   const clean = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim();
   const stem = clean && clean.toLowerCase() !== 'image.png' ? clean.replace(/\.[^.]*$/, '').trim() : '';
-  return `${stem || `手账熊-${day || '相纸'}`}.${ext}`;
+  const base = stem || (day ? photoText('photoNative.suggestedName', { day }) : photoText('photoNative.undatedName'));
+  return `${base}.${ext}`;
 }
 
-function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo = false, hasModel = () => false, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = fs.writeFile, readBounds = null, saveBounds = null }) {
+function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo = false, hasModel = () => false, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = fs.writeFile, readBounds = null, saveBounds = null, photoText = defaultPhotoText }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
-  const photoWall = createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal });
+  const photoWall = createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText });
   let board = null;
   let boardViewport = null;
   let boardDirty = false;
@@ -700,7 +702,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       photoWall.open(at);
       return !!photoWall.window();
     }
-    if (board && !board.isDestroyed()) board.webContents.send('town:notice', '连上主机并登录后，再拉出照片墙。');
+    if (board && !board.isDestroyed()) board.webContents.send('town:notice', photoText('photoNative.offline'));
     return false;
   }
   // 抽屉拖出窗口时，把页面位置换成屏幕位置。
@@ -1255,8 +1257,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const url = await read();
       const head = IMAGE_HEADER.exec(url);
       if (!head || !valid()) return { ok: false };
-      const name = originalFileName(item.name, item.day, head[1]);
-      const choice = await dialog.showSaveDialog(win, { title: '洗一张出来', defaultPath: path.join(developDir || downloads || '', name) });
+      const name = originalFileName(item.name, item.day, head[1], photoText);
+      const choice = await dialog.showSaveDialog(win, { title: photoText('photo.develop'), defaultPath: path.join(developDir || downloads || '', name) });
       if (choice.canceled || !choice.filePath) return { ok: true, canceled: true };
       if (!valid()) return { ok: false };
       await writeFile(choice.filePath, Buffer.from(url.slice(head[0].length), 'base64'));

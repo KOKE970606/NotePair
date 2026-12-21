@@ -1,6 +1,10 @@
 import { decoratePhoto } from './photo-card.js';
 
 const api = window.doubearPhotos;
+const ui = window.NotePair;
+const wallWord = (key, params) => ui.t('photoWall.' + key, params);
+const wallCount = (base, count) => wallWord(count === 1 ? base + 'One' : base + 'Many', { count });
+const wallDate = (day, options) => new Intl.DateTimeFormat(ui.locale, { timeZone: 'UTC', ...options }).format(day);
 const $ = id => document.getElementById(id);
 const rail = $('tags'), scroll = $('scroll'), dates = $('dates'), editor = $('editor'), detail = $('detail');
 const brush={
@@ -46,13 +50,20 @@ for (const dialog of document.querySelectorAll('dialog')) {
 
 let page, tag = '', unit = 'day', cursors = [''], busy = false, loading = false, refreshDue = false;
 let anchor, preview, pendingTag = '', drag, noticeTimer, refreshTimer;
+let hintKey = 'loading', activeNotice = null, editorState = null;
 const picked = new Set();
 const cards = new Map(), ratios = new Map();
-function notice(text) {
+function notice(render) {
   clearTimeout(noticeTimer);
-  $('notice').textContent = text;
+  activeNotice = typeof render === 'function' ? render : () => String(render);
+  $('notice').textContent = activeNotice();
   $('notice').hidden = false;
-  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 3200);
+  noticeTimer = setTimeout(() => { activeNotice = null; $('notice').hidden = true; }, 3200);
+}
+function hideNotice() {
+  clearTimeout(noticeTimer);
+  activeNotice = null;
+  $('notice').hidden = true;
 }
 function tagStyle(name) {
   const art = /配色|颜色|色彩/.test(name) ? 'palette' : /猫|角色|宠物|动物/.test(name) ? 'cat'
@@ -61,6 +72,12 @@ function tagStyle(name) {
   const color = ({ palette: 1, cat: 2, pen: 3, hill: 4 })[art] ?? (1 + hash % 5);
   return name ? { art, color: colors[color] } : { art: 'all', color: colors[0] };
 }
+function localizeTag(btn, count) {
+  const display = btn.dataset.tag || wallWord('allPhotos');
+  if (!btn.dataset.tag) btn.lastChild.textContent = display;
+  btn.setAttribute('aria-label', btn.dataset.tag ? wallWord('tagFilter', { name: display }) : display);
+  btn.title = wallWord('tagTitle', { name: display, count: wallCount('photoCount', count) });
+}
 function drawTags() {
   const left = rail.scrollLeft;
   rail.replaceChildren();
@@ -68,11 +85,11 @@ function drawTags() {
     const btn = el('button', 'tag'), name = item.name;
     const style = tagStyle(name);
     btn.dataset.tag = name;
-    btn.title = (name || '全部') + ' · ' + item.count + ' 张';
     btn.style.setProperty('--c', style.color);
     btn.style.setProperty('--r', [-2, 1.8, -1, 2, -1.4][i % 5] + 'deg');
     btn.innerHTML = icon(style.art);
-    btn.append(el('span', '', name || '全部'));
+    btn.append(el('span', '', name));
+    localizeTag(btn, item.count);
     btn.setAttribute('aria-pressed', String(name === tag));
     btn.onclick = () => navigate(name, ['']);
     rail.append(btn);
@@ -83,20 +100,39 @@ function drawTags() {
 rail.onwheel = e => {
   if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); rail.scrollLeft += e.deltaY; }
 };
-function stamp(date, index) {
+function fillStamp(ink, date) {
   const [year, month, day] = date.split('-');
+  const en = ui.locale === 'en';
+  const utc = new Date(Date.UTC(Number(year), Number(month || 1) - 1, Number(day || 1)));
+  const top = month ? year : wallWord('stampYear');
+  const main = day
+    ? (en ? wallDate(utc, { month: 'short', day: 'numeric' }) : month + '.' + day)
+    : month
+      ? wallDate(utc, { month: 'short' })
+      : year;
+  const sub = day ? wallDate(utc, { weekday: en ? 'short' : 'long' }) : '';
+  const small = ink.querySelector('small');
+  const bold = ink.querySelector('b');
+  const italic = ink.querySelector('i');
+  if (small) small.textContent = top;
+  if (bold) bold.textContent = main;
+  if (italic) italic.textContent = sub;
+}
+function stamp(date, index) {
+  const [, , day] = date.split('-');
   const heading = el('h2', 'rule');
   heading.innerHTML = line + line;
   const ink = el('time', 'll-imprint');
   ink.dateTime = date;
-  ink.append(el('small', '', month ? year : '年'), el('b', '', day ? month + '.' + day : month ? month + '月' : year));
-  if (day) ink.append(el('i', '', '星期' + '日一二三四五六'[new Date(date + 'T12:00:00').getDay()]));
+  ink.append(el('small', '', ''), el('b', '', ''));
+  if (day) ink.append(el('i', '', ''));
   else {
     const sticker = el('img');
     sticker.alt = '';
     sticker.src = '../assets/looseleaf/doodle/' + ['sun-1', 'cloud', 'bird-1', 'tulip'][index % 4] + '.png';
     ink.append(sticker);
   }
+  fillStamp(ink, date);
   heading.firstChild.after(ink);
   return heading;
 }
@@ -156,7 +192,7 @@ const nearby = new IntersectionObserver(entries => {
 function makeCard(item, index) {
   const card = el('button', 'card photo-card-face');
   card.dataset.id = item.assetId;
-  card.title = item.tags.length ? item.tags.join(' · ') : '双击看原图，右键贴标签';
+  card.title = item.tags.length ? item.tags.join(' · ') : wallWord('cardHint');
   const picture = el('span', 'picture'), pic = el('img');
   pic.dataset.id = item.assetId;
   pic.alt = '';
@@ -171,7 +207,7 @@ function makeCard(item, index) {
     if (!pic.isConnected) return;
     nearby.unobserve(pic);
     picture.classList.add('missing');
-    picture.textContent = '原图暂时取不到';
+    picture.textContent = wallWord('missingOriginal');
     reflow();
   };
   picture.append(pic);
@@ -229,14 +265,20 @@ function size(bytes) {
 }
 function updateFooter() {
   $('space').innerHTML = icon('stack');
-  $('space').append(page.count + ' 张 · ' + size(page.bytes));
+  $('space').append(wallWord('spaceSummary', { count: wallCount('photoCount', page.count), size: size(page.bytes) }));
   $('pages').hidden = !page.nextCursor && cursors.length === 1;
   $('number').textContent = cursors.length + ' / ' + Math.ceil(page.total / 60);
   $('prev').disabled = cursors.length === 1;
   $('next').disabled = !page.nextCursor;
   $('empty').hidden = page.items.length > 0;
-  $('hint').textContent = '把喜欢的图片贴到画板上，这里会一张张收好。';
+  hintKey = 'emptyHint';
+  $('hint').textContent = wallWord(hintKey);
   $('retry').hidden = true;
+}
+function listErrorKey(status) {
+  if (status === 404) return 'hostUnsupported';
+  if (status === 401 || status === 403) return 'signInAgain';
+  return 'connectFailed';
 }
 function canRefresh() { return !busy && !drag && !loading && !document.querySelector('dialog[open]'); }
 async function navigate(name, stack, keep = false) {
@@ -247,7 +289,11 @@ async function navigate(name, stack, keep = false) {
     let data;
     for (;;) {
       const res = await api.list({ tag: name, cursor: stack.at(-1) });
-      if (res.status !== 200) throw new Error(res.status === 404 ? '主机还没有照片墙，请更新后再试。' : res.data?.error || '暂时连不上主机，请稍后再试。');
+      if (res.status !== 200) {
+        const err = new Error(wallWord(listErrorKey(res.status)));
+        err.key = listErrorKey(res.status);
+        throw err;
+      }
       data = res.data;
       if (data.items.length) break;
       if (name && !data.total) { name = ''; stack = ['']; }
@@ -271,12 +317,13 @@ async function navigate(name, stack, keep = false) {
     updateFooter();
     if (changed) { anchor = null; draw(); scroll.scrollTop = y; }
     else {
-      for (const item of page.items) cards.get(item.assetId).title = item.tags.join(' · ') || '双击看原图，右键贴标签';
+      for (const item of page.items) cards.get(item.assetId).title = item.tags.join(' · ') || wallWord('cardHint');
       updateSelection();
     }
   } catch (err) {
-    if (page) notice(err.message);
-    else { $('hint').textContent = err.message; $('retry').hidden = false; }
+    const key = err?.key || 'connectFailed';
+    if (page) notice(() => wallWord(key));
+    else { hintKey = key; $('hint').textContent = wallWord(key); $('retry').hidden = false; }
   } finally {
     loading = false;
     if (refreshDue) scheduleRefresh();
@@ -305,12 +352,13 @@ for (const button of document.querySelectorAll('[data-unit]')) button.onclick = 
 function updateSelection() {
   for (const [id, card] of cards) card.setAttribute('aria-pressed', String(picked.has(id)));
   $('tools').hidden = !picked.size && !pendingTag;
-  $('chosen').textContent = pendingTag ? '「' + pendingTag + '」· ' + picked.size + ' 张' : picked.size + ' 张';
+  const countText = wallCount('photoCount', picked.size);
+  $('chosen').textContent = pendingTag ? wallWord('chosenPending', { tag: pendingTag, count: countText }) : countText;
   $('view').hidden = picked.size !== 1;
   $('untag').hidden = !tag || !picked.size;
-  $('untag').title = '只摘下「' + tag + '」';
+  $('untag').title = wallWord('untagTitle', { tag });
   $('trash').hidden = !picked.size;
-  $('label').lastChild.textContent = pendingTag ? '贴上' : '贴标签';
+  $('label').lastChild.textContent = wallWord(pendingTag ? 'applyTag' : 'addTags');
   for (const btn of $('tools').querySelectorAll('button')) btn.disabled = busy;
 }
 function clearSelection() {
@@ -321,7 +369,7 @@ $('help').onclick = () => $('guide').showModal();
 $('view').onclick = () => showOriginal(page.items.findIndex(item => picked.has(item.assetId)));
 $('label').onclick = () => {
   if (pendingTag && picked.size) void applyTags(new Map([[pendingTag, true]]));
-  else if (pendingTag) notice('选几张想收进来的相纸，再点「贴上」。');
+  else if (pendingTag) notice(() => wallWord('pickBeforeApply'));
   else editTags();
 };
 $('newTag').onclick = () => editTags(true);
@@ -329,6 +377,13 @@ $('untag').onclick = () => applyTags(new Map([[tag, false]]));
 $('trash').onclick = removePhotos;
 
 const originalChoices = new Map(), choices = new Map();
+function syncEditorText() {
+  if (!editorState) return;
+  const { count, invalid } = editorState;
+  $('tagTitle').textContent = count ? wallCount('tagDialogTitle', count) : wallWord('newTagTitle');
+  $('tip').textContent = invalid ? wallWord('invalidTag') : wallWord(count ? 'tagDialogTip' : 'newTagTip');
+  editor.querySelector('.save').textContent = wallWord(count ? 'saveTags' : 'pickPhotos');
+}
 function renderChoices() {
   $('choices').replaceChildren();
   for (const [name, checked] of choices) {
@@ -344,12 +399,11 @@ function renderChoices() {
 }
 function editTags(focus = false) {
   if (busy || loading || !page) return;
-  if (!page.count) { notice('先贴一张喜欢的图片吧。'); return; }
-  $('notice').hidden = true;
+  if (!page.count) { notice(() => wallWord('needPhotoFirst')); return; }
+  hideNotice();
   const rows = page.items.filter(x => picked.has(x.assetId));
-  $('tagTitle').textContent = rows.length ? '给 ' + rows.length + ' 张相纸贴签' : '写一张新标签';
-  $('tip').textContent = rows.length ? '点亮就贴上，点掉就摘下。短横线表示只有部分贴过。' : '写好后，选几张相纸贴上就能看到这张签。';
-  editor.querySelector('.save').textContent = rows.length ? '贴好了' : '去选照片';
+  editorState = { count: rows.length, invalid: false };
+  syncEditorText();
   $('newName').value = '';
   $('addName').hidden = !rows.length;
   originalChoices.clear();
@@ -369,10 +423,12 @@ function editTags(focus = false) {
 function addChoice() {
   const input = $('newName'), name = input.value.trim().normalize('NFC');
   if (!name || name === '全部' || [...name].length > 24 || /[\p{Cc}\p{Cs}]/u.test(name)) {
-    $('tip').textContent = '标签写 1 到 24 个字，「全部」留给总墙。';
+    if (editorState) { editorState.invalid = true; syncEditorText(); }
+    else $('tip').textContent = wallWord('invalidTag');
     input.focus();
     return false;
   }
+  if (editorState && editorState.invalid) { editorState.invalid = false; syncEditorText(); }
   choices.set(name, true);
   renderChoices();
   $('choices').scrollTop = $('choices').scrollHeight;
@@ -412,8 +468,8 @@ async function applyTags(changes) {
     if (!failed) {
       clearSelection();
       const adding = [...changes.values()].some(Boolean);
-      notice(adding ? '标签贴好了' : '摘下了标签，照片还在总墙。');
-    } else notice(failed + ' 张没有全部贴好，请检查后重试。');
+      notice(() => wallWord(adding ? 'tagsAdded' : 'tagsRemoved'));
+    } else notice(() => wallCount('tagsPartialFailed', failed));
   } finally { busy = false; updateSelection(); await reload(); }
 }
 async function removePhotos() {
@@ -425,8 +481,17 @@ async function removePhotos() {
     if (result?.data?.canceled) return;
     const removed = result?.data?.removed || [];
     for (const id of removed) { picked.delete(id); cards.get(id)?.remove(); }
-    if (picked.size) notice(result?.status === 409 ? '有相纸改动未同步或仍被引用，已保留。' : '有照片没能确认删除，请刷新查看。');
-    else notice('已撕掉 ' + removed.length + ' 张相纸。');
+    if (picked.size) {
+      const kept = picked.size;
+      const conflict = result?.status === 409;
+      if (removed.length) {
+        notice(() => wallWord(conflict ? 'deletePartialConflict' : 'deletePartialFailed', { removed: removed.length, kept }));
+      } else {
+        notice(() => wallWord(conflict ? 'deleteConflict' : 'deleteIncomplete'));
+      }
+    } else {
+      notice(() => wallCount('deleted', removed.length));
+    }
     refreshDue = true;
   } finally {
     busy = false;
@@ -436,16 +501,23 @@ async function removePhotos() {
 }
 
 // 查看原图时才请求原始字节，翻页和收回后丢弃迟到的回复。
+function syncPreviewAlt() {
+  if (!preview) return;
+  const key = preview.status === 'loaded' ? 'photo.originalAlt'
+    : preview.status === 'failed' ? 'photoWall.missingOriginal'
+    : 'photoWall.loadingOriginal';
+  $('original').alt = ui.t(key);
+}
 async function showOriginal(index) {
   const item = page?.items[index];
   if (!item || busy || loading) return;
-  const turn = preview = { index, id: item.assetId };
+  const turn = preview = { index, id: item.assetId, status: 'loading' };
   $('saveOriginal').disabled = true;
   $('saveError').hidden = true;
   const img = $('original'), caption = detail.querySelector('figcaption');
   img.classList.remove('zoom');
   img.removeAttribute('src');
-  img.alt = '正在取原图…';
+  syncPreviewAlt();
   caption.replaceChildren(el('time', '', item.labelDate || item.workDate), item.labelText || '');
   if (item.tags.length) caption.append(el('small', '', item.tags.join(' · ')));
   $('earlier').disabled = index === 0;
@@ -454,12 +526,22 @@ async function showOriginal(index) {
   detail.querySelector('figure').scrollTo(0, 0);
   const src = await api.image(item.assetId, true).catch(() => '');
   if (turn !== preview || !detail.open) return;
-  img.alt = '原图暂时取不到';
   if (src) {
+    turn.status = 'loaded';
+    syncPreviewAlt();
     img.src = src;
     $('saveOriginal').disabled = false;
+  } else {
+    turn.status = 'failed';
+    syncPreviewAlt();
   }
 }
+$('original').onerror = () => {
+  if (!preview || !detail.open || preview.status !== 'loaded') return;
+  preview.status = 'failed';
+  syncPreviewAlt();
+  $('saveOriginal').disabled = true;
+};
 $('saveOriginal').onclick = async () => {
   const turn = preview;
   if (!turn || !detail.open || $('saveOriginal').disabled) return;
@@ -498,7 +580,7 @@ scroll.onpointermove = e => {
     drag.target = (target?.dataset.tag || target?.id === 'newTag') ? target : null;
     drag.target?.classList.add('target');
     $('dragCount').hidden = false;
-    $('dragCount').textContent = picked.size + ' 张';
+    $('dragCount').textContent = wallCount('photoCount', picked.size);
     Object.assign($('dragCount').style, { left: x + 12 + 'px', top: y + 10 + 'px' });
   } else {
     const left = Math.min(x, drag.x), top = Math.min(y, drag.y), right = Math.max(x, drag.x), bottom = Math.max(y, drag.y);
@@ -561,4 +643,34 @@ bar.onpointermove = e => {
 bar.onlostpointercapture = () => { grip = null; bar.classList.remove('moving'); };
 bar.ondblclick = e => { if (!e.target.closest('button')) api.toggleMaximize(); };
 $('close').onclick = () => api.close();
+
+// 实时切换语言：不重拉数据、不重建整墙、不丢草稿/焦点/选区/滚动/分页/预览缩放。
+function localizeWall() {
+  document.title = wallWord('windowTitle');
+  if (page) {
+    // 保留焦点、横向滚动和拖放目标，用户标签原文不动。
+    localizeTag(rail.children[0], page.count);
+    page.tags.forEach((item, i) => localizeTag(rail.children[i + 1], item.count));
+    updateFooter();
+    for (const ink of dates.querySelectorAll('time.ll-imprint')) {
+      if (ink.dateTime) fillStamp(ink, ink.dateTime);
+    }
+    for (const item of page.items) {
+      const card = cards.get(item.assetId);
+      if (card) card.title = item.tags.length ? item.tags.join(' · ') : wallWord('cardHint');
+    }
+    for (const box of dates.querySelectorAll('.picture.missing')) {
+      box.textContent = wallWord('missingOriginal');
+    }
+  } else {
+    $('hint').textContent = wallWord(hintKey);
+  }
+  updateSelection();
+  if (!$('dragCount').hidden) $('dragCount').textContent = wallCount('photoCount', picked.size);
+  if (editor.open) syncEditorText();
+  if (detail.open) syncPreviewAlt();
+  if (activeNotice && !$('notice').hidden) $('notice').textContent = activeNotice();
+}
+ui.onChange(localizeWall);
+localizeWall();
 void reload();

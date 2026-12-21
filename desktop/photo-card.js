@@ -1,4 +1,11 @@
 // 相纸的内容与装饰各自独立；九宫格底纸由 CSS 延展，照片始终完整等比显示。
+const CARD_FALLBACK = {
+  dateLabel: 'Photo date',
+  captionLabel: 'Photo caption',
+  captionPlaceholder: 'Caption',
+};
+const cardWord = key => (typeof globalThis.NotePair?.t === 'function' ? globalThis.NotePair.t('photo.' + key) : CARD_FALLBACK[key]);
+
 export function cardBox(img, available, naturalAspect = 4 / 3) {
   const base = Math.min(280, Math.max(190, available * 0.48));
   // 初次放入：照片最大 248×390，按原图比例收进纸卡；原文件不压缩。
@@ -33,14 +40,14 @@ export function makeCardContent(rot, img, assetUrl, onLabel, onCommit) {
 
   const footer = document.createElement('span');
   footer.className = 'polaroid__footer';
-  for (const [key, name, label] of [['labelDate', 'date', '照片日期'], ['labelText', 'caption', '照片备注']]) {
+  for (const [key, name, label] of [['labelDate', 'date', cardWord('dateLabel')], ['labelText', 'caption', cardWord('captionLabel')]]) {
     const isCaption = name === 'caption';
     const input = document.createElement(isCaption ? 'textarea' : 'input');
     input.className = `polaroid__${name}`;
     input.setAttribute('aria-label', label);
     input.value = img[key] ?? '';
     if (isCaption) {
-      input.placeholder = '备注';
+      input.placeholder = cardWord('captionPlaceholder');
       input.rows = 1;
       // 备注与正文共用技术上限，不再按短标题截字。
       input.maxLength = 200_000;

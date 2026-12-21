@@ -120,6 +120,36 @@ async function pullNote(h, at = { x: 900, y: 400 }) {
   return float;
 }
 
+test('照片墙随菜单切换原生标题、离线提示和删除确认，单张与多张都默认取消', async t => {
+  const language = require('./language-menu.cjs').languageMenu({ initial: 'en', save() {}, notify() {} });
+  const store = fakeStore(), prompts = [];
+  const dialog = { async showMessageBox(win, options) { prompts.push(options); return { response: 0 }; } };
+  const h = setup(t, { store, extra: { dialog, photoText: language.t } });
+  h.controller.show();
+  const board = h.windows[0];
+  assert.equal(h.controller.openPhotos(), false);
+  assert.deepEqual(board.webContents.sent.at(-1), ['town:notice', 'Connect to your host and sign in to open Photo Wall.']);
+  store.photoOwner = () => 'me';
+  store.photoWall = async action => {
+    assert.equal(action, 'list');
+    return { status: 200, data: { ownerId: 'me', items: [{ assetId: 'a' }, { assetId: 'b' }] } };
+  };
+  h.controller.openPhotos();
+  const wall = h.windows[1], from = h.event(wall);
+  assert.equal(wall.options.title, 'NotePair · Photo Wall');
+  await h.handlers.get('photos:list')(from, {});
+  const purge = h.handlers.get('photos:purge');
+  for (const ids of [['a'], ['a', 'b']]) assert.ok((await purge(from, ids)).data.canceled);
+  assert.equal(prompts[0].message, 'Permanently delete 1 selected photo?');
+  assert.equal(prompts[1].message, 'Permanently delete 2 selected photos?');
+  assert.match(prompts[1].detail, /past days.*host.*cannot be undone.*backups.*Remove tag/);
+  assert.deepEqual(prompts[1].buttons, ['Cancel', 'Delete permanently']);
+  language.entries()[0].submenu.find(item => item.label === '简体中文').click();
+  assert.ok((await purge(from, ['b'])).data.canceled);
+  assert.deepEqual(prompts[2].buttons, ['取消', '永久删除']);
+  for (const prompt of prompts) assert.equal(prompt.defaultId === 0 && prompt.cancelId === 0, true);
+});
+
 test('照片墙独立于小镇，只允许当前账号、主框架和本页图片，通过原生确认才按读到的行版删除', async t => {
   const store = fakeStore();
   const calls = [], dialogs = [];
@@ -1168,11 +1198,11 @@ test('大画板只把当前相纸送进鼠标落到的展开草图，跳过阴�
   assert.equal(sent().length, 1);
 });
 
-test('洗出来的原图叫什么（11-27）：用当初的名字、扩展名跟着真实格式；粘贴进来的叫「手账熊-那天」', () => {
+test('洗出来的原图叫什么（11-27）：用当初的名字、扩展名跟着真实格式；粘贴进来的叫「诺陪-那天」', () => {
   assert.equal(originalFileName('海边.JPG', '2026-11-27', 'image/jpeg'), '海边.jpg');
   assert.equal(originalFileName('猫猫.png', '2026-11-27', 'image/webp'), '猫猫.webp');
-  assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), '手账熊-2026-11-27.png');
-  assert.equal(originalFileName('', '2026-11-20', 'image/gif'), '手账熊-2026-11-20.gif');
+  assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), '诺陪-2026-11-27.png');
+  assert.equal(originalFileName('', '2026-11-20', 'image/gif'), '诺陪-2026-11-20.gif');
   assert.equal(originalFileName('a/b:c?.png', '2026-11-27', 'image/png'), 'abc.png', '去掉文件名里不许有的字');
 });
 
@@ -1193,7 +1223,9 @@ test('照片墙另存历史原图，只接收本页编号，取消、换号和�
     prompts.push({ win, options });
     return { canceled: cancel, filePath: dest };
   } };
-  const h = setup(t, { store, extra: { dialog, downloads: '下载', writeFile: async (file, data) => writes.push([file, data]) } });
+  const ui = require('../assets/looseleaf/language.js').create('zh-CN');
+  require('./photo-words.js').registerPhotoWords(ui);
+  const h = setup(t, { store, extra: { dialog, photoText: ui.t, downloads: '下载', writeFile: async (file, data) => writes.push([file, data]) } });
   h.controller.show();
   h.controller.openPhotos();
   const [board, wall] = h.windows;
@@ -1209,12 +1241,17 @@ test('照片墙另存历史原图，只接收本页编号，取消、换号和�
   assert.equal((await save()).ok, false);
   assert.equal((await first).ok, true);
   assert.equal(prompts[0].win, wall);
-  assert.equal(prompts[0].options.defaultPath, path.join('下载', '手账熊-2024-04-03.webp'));
+  assert.equal(prompts[0].options.title, '洗一张出来');
+  assert.equal(prompts[0].options.defaultPath, path.join('下载', '诺陪-2024-04-03.webp'));
   assert.deepEqual(reads, [['photo-01', true]]);
   assert.deepEqual(writes, [[dest, bytes]]);
   cancel = true;
+  ui.set('en');
   assert.equal((await save()).canceled, true);
-  assert.equal(prompts[1].options.defaultPath, path.join('D:', '相册', '手账熊-2024-04-03.webp'));
+  assert.equal(prompts[1].options.title, 'Save a copy');
+  assert.equal(prompts[1].options.defaultPath, path.join('D:', '相册', 'NotePair-2024-04-03.webp'));
+  assert.equal(originalFileName('猫猫.png', '', 'image/webp', ui.t), '猫猫.webp');
+  assert.equal(originalFileName('', '', 'image/png', ui.t), 'NotePair-Photo.png');
   cancel = false;
   dialog.showSaveDialog = async () => { owner = 'other'; return { filePath: dest }; };
   assert.equal((await save()).ok, false);

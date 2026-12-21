@@ -3,64 +3,229 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { create } = require('../assets/looseleaf/language.js');
 
 // 用页面真实的入口、元素编号和事件处理函数串起操作。只替代排版与 IPC，不启动窗口。
-function setup(photos) {
+function setup(photos, options = {}) {
   const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
   const html = read('photo-wall.html');
-  const painted = new Map(), calls = [];
-  const element = () => ({
-    children: [], dataset: {}, style: { setProperty() {} }, classList: { remove() {}, add() {} },
-    clientWidth: 1140, offsetHeight: 202, scrollTop: 0, lastChild: {},
-    firstChild: { after() {} }, insertAdjacentHTML() {}, setAttribute() {}, addEventListener() {}, focus() {},
-    append(...items) { this.children.push(...items); },
-    replaceChildren(...items) { this.children = items; },
-    querySelector(selector) {
-      if (selector === '.missing') return null;
-      if (!painted.has(selector)) painted.set(selector, element());
-      return painted.get(selector);
-    },
-    querySelectorAll() { return []; },
-    scrollIntoView() {}, scrollTo() {}, removeAttribute() {}, showModal() { this.open = true; }, close() { this.open = false; },
-  });
+  const calls = [];
+  const ui = create(options.locale || 'zh-CN');
+  vm.runInNewContext(read('photo-words.js'), { NotePair: ui });
+
+  const element = (tag = 'div') => {
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      dataset: {},
+      attrs: {},
+      title: '',
+      textContent: '',
+      hidden: false,
+      disabled: false,
+      open: false,
+      value: '',
+      style: { setProperty(k, v) { this[k] = v; } },
+      classList: {
+        _set: new Set(),
+        add(...names) { for (const n of names) this._set.add(n); },
+        remove(...names) { for (const n of names) this._set.delete(n); },
+        toggle(n, force) { const next = force === undefined ? !this._set.has(n) : !!force; if (next) this._set.add(n); else this._set.delete(n); return next; },
+        contains(n) { return this._set.has(n); },
+      },
+      get className() { return [...this.classList._set].join(' '); },
+      set className(val) {
+        this.classList._set = new Set(String(val || '').split(/\s+/).filter(Boolean));
+      },
+      clientWidth: 1140,
+      offsetHeight: 202,
+      scrollTop: 0,
+      scrollLeft: 0,
+      scrollHeight: 0,
+      _innerHTML: '',
+      get innerHTML() { return this._innerHTML; },
+      set innerHTML(val) {
+        this._innerHTML = String(val);
+        this.children = [];
+      },
+      get lastChild() { return this.children.at(-1) || this._lastChild || (this._lastChild = element('span')); },
+      get firstChild() { return this.children[0] || { after: el => this.children.push(el) }; },
+      insertAdjacentHTML() {},
+      setAttribute(name, value) {
+        const s = String(value);
+        this.attrs[name] = s;
+        if (name === 'title') this.title = s;
+        if (name.startsWith('data-')) {
+          this.dataset[name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = s;
+        }
+      },
+      getAttribute(name) { return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null; },
+      addEventListener() {},
+      focus() { node._focused = true; },
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = [...items]; },
+      querySelector(selector) {
+        if (selector === '.missing') return this.querySelectorAll('.missing')[0] || null;
+        if (selector === '.save') return this._save || (this._save = element('button'));
+        if (selector === '.dismiss') return this._dismiss || (this._dismiss = element('button'));
+        if (selector === 'figcaption') return this._figcaption || (this._figcaption = element('figcaption'));
+        if (selector === 'figure') return this._figure || (this._figure = element('figure'));
+        if (selector === '[aria-pressed=true]') return this.children.find(c => c.attrs?.['aria-pressed'] === 'true') || null;
+        if (['small', 'b', 'i'].includes(selector)) return this.children.find(c => c.tagName === selector.toUpperCase()) || null;
+        return null;
+      },
+      querySelectorAll(selector) {
+        if (selector === 'time.ll-imprint') {
+          const out = [];
+          const walk = n => {
+            if (n.tagName === 'TIME' && n.classList?.contains?.('ll-imprint')) out.push(n);
+            for (const c of n.children || []) walk(c);
+          };
+          walk(this);
+          return out;
+        }
+        if (selector === '.picture.missing') {
+          const out = [];
+          const walk = n => {
+            if (n.classList?.contains?.('picture') && n.classList?.contains?.('missing')) out.push(n);
+            for (const c of n.children || []) walk(c);
+          };
+          walk(this);
+          return out;
+        }
+        if (selector === '.polaroid__date' || selector === '.polaroid__caption') return [];
+        if (selector === 'button') return this.children.filter(c => c.tagName === 'BUTTON');
+        if (selector === '.masonry') {
+          const out = [];
+          const walk = n => {
+            if (n.classList?.contains?.('masonry')) out.push(n);
+            for (const c of n.children || []) walk(c);
+          };
+          walk(this);
+          return out;
+        }
+        return [];
+      },
+      scrollIntoView() {},
+      scrollTo(x, y) { this.scrollTop = y ?? 0; this.scrollLeft = x ?? 0; },
+      removeAttribute(name) { delete this.attrs[name]; if (name === 'src') delete this.src; },
+      remove() { this.removed = true; },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+    };
+    return node;
+  };
+
   const nodes = Object.fromEntries([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) => [id, element()]));
   const dialogs = [nodes.editor, nodes.detail, nodes.guide];
-  const units = ['day', 'month', 'year'].map(unit => ({ ...element(), dataset: { unit } }));
-  const document = {
-    getElementById: id => nodes[id], createElement: element, fonts: { ready: Promise.resolve() },
-    querySelector: s => s === 'dialog[open]' ? dialogs.find(el => el.open) : element(),
-    querySelectorAll: s => s === 'dialog' ? dialogs : units,
+  const units = ['day', 'month', 'year'].map(unit => {
+    const btn = element('button');
+    btn.dataset.unit = unit;
+    return btn;
+  });
+  const staticBindings = [];
+  for (const [, attrs] of html.matchAll(/<([a-z0-9-]+)([^>]*data-msg="[^"]+"[^>]*)>/gi)) {
+    const idMatch = attrs.match(/\bid="([^"]+)"/);
+    const msgMatch = attrs.match(/\bdata-msg="([^"]+)"/);
+    if (idMatch && msgMatch && nodes[idMatch[1]]) {
+      staticBindings.push([nodes[idMatch[1]], msgMatch[1]]);
+    }
+  }
+  const applyStatic = () => {
+    for (const [node, list] of staticBindings) {
+      for (const part of list.split(' ')) {
+        const [id, attr] = part.split(':');
+        if (attr) node.setAttribute(attr, ui.t(id));
+        else node.textContent = ui.t(id);
+      }
+    }
   };
+  ui.onChange(applyStatic);
+  applyStatic();
+
+  const bar = element('header');
+  const document = {
+    title: '',
+    getElementById: id => nodes[id],
+    createElement: tag => element(tag),
+    fonts: { ready: Promise.resolve() },
+    querySelector: s => s === 'dialog[open]' ? dialogs.find(el => el.open) : s === '.wall-bar' ? bar : element(),
+    querySelectorAll: s => s === 'dialog' ? dialogs : s === '[data-unit]' ? units : [],
+  };
+  const pageSize = options.pageSize || 60;
   const doubearPhotos = {
     onChanged() {},
-    async image(id, full) { calls.push(['image', id, full]); return 'data:image/png;base64,AA=='; },
-    async saveImage(id) { calls.push(['save', id]); return { ok: true, canceled: true }; },
+    async image(id, full) {
+      calls.push(['image', id, full]);
+      if (options.image) return options.image(id, full);
+      return 'data:image/png;base64,AA==';
+    },
+    async saveImage(id) {
+      calls.push(['save', id]);
+      return { ok: true, canceled: true };
+    },
     async list({ tag, cursor }) {
       calls.push(['list', tag, cursor]);
-      const all = photos.filter(item => !tag || item.tags.includes(tag));
+      if (options.list) return options.list({ tag, cursor });
+      const filtered = photos.filter(item => !tag || item.tags.includes(tag));
+      const start = cursor ? Number(cursor) : 0;
+      const slice = filtered.slice(start, start + pageSize);
+      const nextCursor = start + pageSize < filtered.length ? String(start + pageSize) : null;
       const names = [...new Set(photos.flatMap(item => item.tags))];
-      return { status: 200, data: {
-        items: structuredClone(all), total: all.length, count: photos.length, bytes: 8192,
-        nextCursor: null, tags: names.map(name => ({ name, count: photos.filter(p => p.tags.includes(name)).length })),
-      } };
+      return {
+        status: 200,
+        data: {
+          items: structuredClone(slice),
+          total: filtered.length,
+          count: photos.length,
+          bytes: options.bytes ?? 8192,
+          nextCursor,
+          tags: names.map(name => ({ name, count: photos.filter(p => p.tags.includes(name)).length })),
+        },
+      };
     },
     async tag(id, name, action) {
       calls.push([action, id, name]);
+      if (options.tag) return options.tag(id, name, action);
       const row = photos.find(item => item.assetId === id);
       if (action === 'add') row.tags.push(name);
-      else row.tags = row.tags.filter(tag => tag !== name);
+      else row.tags = row.tags.filter(t => t !== name);
       return { status: 200 };
     },
-    async purge(ids) { calls.push(['purge', ...ids]); return { status: 200, data: { canceled: true } }; },
+    async purge(ids) {
+      calls.push(['purge', ...ids]);
+      if (options.purge) return options.purge(ids);
+      return { status: 200, data: { canceled: true } };
+    },
   };
-  const observer = class { observe() {} disconnect() {} };
+  const observer = class { observe() {} disconnect() {} unobserve() {} };
   const card = read('photo-card.js').replace(/^export /gm, '');
   const page = read('photo-wall.js').replace(/^import .*$/m, '');
-  const ui = vm.runInNewContext(card + '\n' + page + '\n({ cards, picked })', {
-    document, window: { doubearPhotos, addEventListener() {} }, innerWidth: 1240,
-    IntersectionObserver: observer, ResizeObserver: observer, requestAnimationFrame() {}, setTimeout() {}, clearTimeout() {},
+  const exported = vm.runInNewContext(card + '\n' + page + '\n({ cards, picked, tagStyle, addChoice, state: () => ({ tag, unit, cursors, anchor, pendingTag, preview }) })', {
+    document,
+    window: { doubearPhotos, NotePair: ui, addEventListener() {} },
+    globalThis: { NotePair: ui },
+    Intl,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Map,
+    Set,
+    Error,
+    Promise,
+    JSON,
+    RegExp,
+    innerWidth: 1240,
+    IntersectionObserver: observer,
+    ResizeObserver: observer,
+    requestAnimationFrame() {},
+    setTimeout() {},
+    clearTimeout() {},
   });
-  return { nodes, calls, units, doubearPhotos, ...ui };
+  return { nodes, calls, units, doubearPhotos, ui, document, ...exported };
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -117,4 +282,189 @@ test('照片墙页面接入历史相纸，切换年月日、多选贴签、摘�
   await nodes.tags.children[0].onclick();
   assert.equal(cards.size, 3);
   assert.deepEqual(photos[0].tags, ['配色']);
+});
+
+test('照片墙预加载仅暴露只读 notePairLocale 桥，不传事件对象', () => {
+  const preload = fs.readFileSync(path.join(__dirname, 'photo-preload.cjs'), 'utf8');
+  assert.match(preload, /contextBridge\.exposeInMainWorld\('notePairLocale',\s*\{/);
+  assert.match(preload, /initial:\s*ipcRenderer\.sendSync\('language:get'\)/);
+  assert.match(preload, /onChange:\s*update\s*=>\s*\{\s*ipcRenderer\.on\('language:changed',\s*\(_,\s*locale\)\s*=>\s*update\(locale\)\);\s*\}/);
+  assert.match(preload, /contextBridge\.exposeInMainWorld\('doubearPhotos'/);
+});
+
+test('照片墙双语：空墙、单双张、超 60 张翻页、闰日跨年印章、保留字与分类正则', async () => {
+  // 空墙
+  const empty = setup([], { locale: 'en', bytes: 0 });
+  await tick();
+  assert.equal(empty.document.title, 'NotePair · Photo Wall');
+  assert.equal(empty.nodes.hint.textContent, 'Photos you place on your board will be collected here.');
+  assert.equal(empty.nodes.space.children[0], '0 photos · 0 KB');
+
+  // 65 张跨年与闰日照片，验证翻页、单复数、印章与 dateTime
+  const photos = [
+    { assetId: 'p-2026', workDate: '2026-01-01', tags: ['All', '配色'], rowVersion: 1, labelText: '雨后的花市' },
+    { assetId: 'p-2025', workDate: '2025-12-31', tags: ['All photos'], rowVersion: 1, labelDate: '2025/12/31' },
+    { assetId: 'p-leap', workDate: '2024-02-29', tags: ['海边超长标签测试名字一共二十'], rowVersion: 1 },
+    ...Array.from({ length: 62 }, (_, i) => ({
+      assetId: `p-${i}`,
+      workDate: '2024-02-28',
+      tags: [],
+      rowVersion: 1,
+    })),
+  ];
+  const env = setup(photos, { locale: 'en', bytes: 2 * 1024 * 1024 });
+  await tick();
+  assert.equal(env.nodes.space.children[0], '65 photos · 2.0 MB');
+  assert.equal(env.nodes.number.textContent, '1 / 2');
+  assert.equal(env.nodes.tags.children[0].children[0].textContent, 'All photos');
+  assert.equal(env.nodes.tags.children[1].children[0].textContent, 'All', '真实标签 All 可独立显示');
+  assert.equal(env.nodes.tags.children[2].children[0].textContent, '配色');
+  assert.equal(env.nodes.tags.children[3].children[0].textContent, 'All photos', '真实标签 All photos 可独立显示');
+  assert.equal(env.nodes.tags.children[0].title, 'All photos · 65 photos');
+  assert.equal(env.nodes.tags.children[1].title, 'All · 1 photo');
+
+  // 印章日期检查（闰日 + 跨年）
+  const stamps = env.nodes.dates.querySelectorAll('time.ll-imprint');
+  assert.equal(stamps[0].dateTime, '2026-01-01');
+  assert.equal(stamps[0].children[1].textContent, 'Jan 1');
+  assert.equal(stamps[0].children[2].textContent, 'Thu');
+  assert.equal(stamps[1].dateTime, '2025-12-31');
+  assert.equal(stamps[1].children[1].textContent, 'Dec 31');
+  assert.equal(stamps[2].dateTime, '2024-02-29');
+  assert.equal(stamps[2].children[1].textContent, 'Feb 29');
+  assert.equal(stamps[2].children[2].textContent, 'Thu');
+
+  // 切到年视图，再切中文，印章就地刷新且 dateTime 不变
+  env.units[2].onclick();
+  assert.equal(env.nodes.dates.querySelectorAll('time.ll-imprint')[0].children[0].textContent, 'Year');
+  const all = env.nodes.tags.children[0], real = env.nodes.tags.children[3];
+  real.focus();
+  env.ui.set('zh-CN');
+  assert.equal(env.nodes.tags.children[0], all);
+  assert.equal(env.nodes.tags.children[3], real);
+  assert.equal(real.lastChild.textContent, 'All photos');
+  assert.equal(real.title, 'All photos · 1 张');
+  assert.equal(all.lastChild.textContent, '全部');
+  assert.equal(env.nodes.dates.querySelectorAll('time.ll-imprint')[0].children[0].textContent, '年');
+  assert.equal(env.nodes.dates.querySelectorAll('time.ll-imprint')[0].dateTime, '2026');
+  assert.equal(env.nodes.space.children[0], '65 张 · 2.0 MB');
+
+  // 英文下保留字仍为「全部」，允许 All / All photos / 中文标签
+  env.ui.set('en');
+  assert.deepEqual({ ...env.tagStyle('配色') }, { art: 'palette', color: '#8dcbb1' });
+  env.nodes.newName.value = '全部';
+  assert.equal(env.addChoice(), false);
+  env.nodes.newName.value = 'All';
+  assert.equal(env.addChoice(), true);
+  env.nodes.newName.value = 'All photos';
+  assert.equal(env.addChoice(), true);
+  env.nodes.newName.value = '海边';
+  assert.equal(env.addChoice(), true);
+
+  // 翻到第 2 页，检查切换语言不重置页码、筛选、滚动、选中、草稿、预览，且零 API 调用
+  await env.nodes.next.onclick();
+  assert.equal(env.nodes.number.textContent, '2 / 2');
+  env.nodes.scroll.scrollTop = 320;
+  env.cards.get('p-57').onclick({});
+  env.nodes.label.onclick();
+  env.nodes.newName.value = '雨后的花市';
+  const callsBefore = env.calls.length;
+
+  env.ui.set('zh-CN');
+  assert.equal(env.nodes.number.textContent, '2 / 2');
+  assert.equal(env.nodes.scroll.scrollTop, 320);
+  assert.equal(env.picked.size, 1);
+  assert.equal(env.nodes.newName.value, '雨后的花市');
+  assert.equal(env.nodes.tagTitle.textContent, '给 1 张相纸贴签');
+  assert.equal(env.calls.length, callsBefore, '切换语言零 API 调用');
+
+  env.ui.set('en');
+  assert.equal(env.nodes.tagTitle.textContent, 'Tag 1 photo');
+  assert.equal(env.nodes.newName.value, '雨后的花市');
+  assert.equal(env.calls.length, callsBefore);
+});
+
+test('同名 All photos 标签与总墙分开筛选，切换语言保留筛选和标签焦点', async () => {
+  const env = setup([
+    { assetId: 'a', workDate: '2024-02-29', tags: ['All photos'], rowVersion: 1 },
+    { assetId: 'b', workDate: '2024-02-28', tags: ['All'], rowVersion: 1 },
+  ], { locale: 'en' });
+  await tick();
+  const rail = env.nodes.tags;
+  assert.equal(rail.children[0].getAttribute('aria-label'), 'All photos');
+  assert.equal(rail.children[1].getAttribute('aria-label'), 'Filter by tag “All photos”');
+  await rail.children[1].onclick();
+  assert.deepEqual([...env.cards.keys()], ['a']);
+  const selected = rail.children[1];
+  selected.focus();
+  const calls = env.calls.length;
+  env.ui.set('zh-CN');
+  assert.equal(rail.children[1], selected);
+  assert.equal(selected.getAttribute('aria-pressed'), 'true');
+  assert.equal(selected.getAttribute('aria-label'), '筛选标签「All photos」');
+  assert.equal(env.calls.length, calls);
+  await rail.children[0].onclick();
+  assert.deepEqual([...env.cards.keys()], ['a', 'b']);
+});
+
+test('照片墙双语：原图 alt 状态、错误映射、贴签失败与删除取消/冲突/部分成功', async () => {
+  const photos = [
+    { assetId: 'p1', workDate: '2026-12-20', tags: ['海边'], rowVersion: 1, labelText: '雨后的花市' },
+    { assetId: 'p2', workDate: '2026-12-20', tags: [], rowVersion: 1 },
+  ];
+  let failImage = false;
+  const env = setup(photos, {
+    locale: 'en',
+    image: async () => (failImage ? '' : 'data:image/png;base64,AA=='),
+    tag: async () => ({ status: 500 }),
+    purge: async () => ({ status: 409, data: { removed: ['p1'] } }),
+  });
+  await tick();
+
+  // 原图成功时不保留失败 alt
+  env.cards.get('p1').ondblclick();
+  await tick();
+  assert.equal(env.nodes.original.alt, 'Original photo');
+  env.ui.set('zh-CN');
+  assert.equal(env.nodes.original.alt, '相纸原图');
+
+  // 原图失败时显示失败 alt 并同步切换
+  failImage = true;
+  await env.nodes.later.onclick();
+  assert.equal(env.nodes.original.alt, '原图暂时取不到');
+  env.ui.set('en');
+  assert.equal(env.nodes.original.alt, 'Original photo unavailable');
+  assert.equal(env.nodes.saveOriginal.disabled, true);
+  env.nodes.detail.close();
+
+  // 贴签失败单数提示
+  env.cards.get('p1').onclick({});
+  env.nodes.label.onclick();
+  env.nodes.choices.children[0].onclick();
+  env.nodes.tagForm.onsubmit({ preventDefault() {} });
+  await tick();
+  assert.equal(env.nodes.notice.textContent, 'Couldn’t update all tags on 1 photo. Check and try again.');
+
+  // 删除部分成功 + 409 冲突
+  env.cards.get('p1').onclick({});
+  env.cards.get('p2').onclick({ shiftKey: true });
+  await env.nodes.trash.onclick();
+  assert.equal(env.nodes.notice.textContent, 'Permanently deleted 1; kept 1 with unsynced changes or still in use.');
+  env.ui.set('zh-CN');
+  assert.equal(env.nodes.notice.textContent, '已撕掉 1 张；另有 1 张改动未同步或仍被引用，已保留。');
+
+  // 列表错误映射不泄漏原始中文
+  for (const [status, expected] of [
+    [404, 'Photo Wall isn’t available on this host yet. Update the host and try again.'],
+    [401, 'Sign in again to view Photo Wall.'],
+    [500, 'Couldn’t reach the host. Try again later.'],
+  ]) {
+    const errEnv = setup([], {
+      locale: 'en',
+      list: async () => ({ status, data: { error: '这是主机返回的原始中文错误' } }),
+    });
+    await tick();
+    assert.equal(errEnv.nodes.hint.textContent, expected);
+    assert.doesNotMatch(errEnv.nodes.hint.textContent, /[\u4e00-\u9fff]/);
+  }
 });

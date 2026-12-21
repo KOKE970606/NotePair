@@ -728,6 +728,7 @@ app.whenReady().then(async () => {
   fxLayer = createFxLayer({ BrowserWindow, ipcMain, screen });
   fxLayer.warm();
   town = createTown({
+    photoText: languages.t,
     fx: fxLayer,
     pet: {
       bounds: bearBounds,

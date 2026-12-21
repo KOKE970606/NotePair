@@ -1,8 +1,11 @@
 'use strict';
 const path = require('node:path');
+const { defaultPhotoText } = require('./photo-words.js');
 
 // 照片墙只共享登录账号，不跟随小镇收回或切换日期。窗口一次只拿到一页的原图权限。
-function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal }) {
+function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText = defaultPhotoText }) {
+  const word = (key, params) => photoText('photoNative.' + key, params);
+  const deleteButtons = () => [word('cancel'), word('delete')];
   let current = null, confirming = false;
   const refused = { status: 403, data: {} };
   const alive = session => session && session === current && !session.win.isDestroyed() && store.photoOwner() === session.owner;
@@ -41,7 +44,7 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, option
     const width = Math.min(1300, area.width), height = Math.min(880, area.height);
     const base = options();
     const win = new BrowserWindow({
-      ...base, width, height, title: '手账熊 · 照片墙',
+      ...base, width, height, title: photoText('photoWall.windowTitle'),
       x: Math.round(Math.max(area.x, Math.min(area.x + area.width - width, point.x - 80))),
       y: Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 44))),
       minWidth: Math.min(640, area.width), minHeight: Math.min(440, area.height),
@@ -110,9 +113,9 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, option
     ++session.request;
     try {
       const answer = await dialog.showMessageBox(session.win, {
-        type: 'warning', title: '撕掉相纸', buttons: ['取消', '永久删除'], defaultId: 0, cancelId: 0,
-        message: '永久删除选中的 ' + ids.length + ' 张照片？',
-        detail: '会同时移除照片墙、手账（包括历史日期）里的这些相纸、标签和主机原图，不能撤销。已有备份按原周期保留。只想去掉标签，请取消后选「摘下」。',
+        type: 'warning', title: word('title'), buttons: deleteButtons(), defaultId: 0, cancelId: 0,
+        message: word(ids.length === 1 ? 'selectedOne' : 'selectedMany', { count: ids.length }),
+        detail: word('detail'),
       });
       if (!alive(session)) return refused;
       if (answer.response !== 1) return { status: 200, data: { canceled: true } };
@@ -133,26 +136,26 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, option
     } finally { session.deleting = false; }
   });
   // CLI 预览不代替本人的原生确认。不开墙也能确认，不向页面开放新的删除入口。
-  async function confirmPurge({ owner, accountName, photo, impact }, reread) {
+  async function confirmPurge({ owner, accountName, photo }, reread) {
     const session = current;
     const active = () => store.photoOwner() === owner && (!session || alive(session));
     if (!dialog || !active() || confirming || session?.deleting || session?.saving) {
-      throw Error('照片墙暂时无法确认删除，请稍后重新预览');
+      throw Error(word('unavailable'));
     }
     confirming = true;
     try {
       const clean = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 160);
       const signal = AbortSignal.timeout(20_000);
       const options = {
-        type: 'warning', title: '手账熊 · 撕掉相纸', buttons: ['取消', '永久删除'], defaultId: 0, cancelId: 0,
-        message: '永久删除这张照片？',
-        detail: [clean(accountName) + ' · ' + photo.date, clean(photo.name), '编号 ' + photo.id, '', impact].join('\n'),
+        type: 'warning', title: word('singleTitle'), buttons: deleteButtons(), defaultId: 0, cancelId: 0,
+        message: word('singleMessage'),
+        detail: [clean(accountName) + ' · ' + photo.date, clean(photo.name), word('photoId', { id: photo.id }), '', word('impact')].join('\n'),
         signal,
       };
       const answer = await (session ? dialog.showMessageBox(session.win, options) : dialog.showMessageBox(options));
       if (signal.aborted || answer.response !== 1 || !active()) return { canceled: true };
       const inspection = await reread();
-      if (!active() || !inspection) throw Error('无法核对相纸，请重新预览');
+      if (!active() || !inspection) throw Error(word('verifyFailed'));
       const result = await store.photoWall('purge', {
         assetId: photo.id, workDate: photo.date, baseRow: photo.rowVersion, inspection,
       });

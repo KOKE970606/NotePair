@@ -406,6 +406,9 @@ test('相纸原图飞出/飞回保持 ⋯ 展开、手账风吸附样式浮盘�
   assert.match(townHtml, /data-frame="sage-tape"/);
   assert.match(townHtml, /data-tape-layout="top"/);
   assert.match(townHtml, /data-tape-count="1"/);
+  assert.match(townHtml, /data-msg="photo\.frameLabel"/);
+  assert.match(townHtml, /data-msg="photo\.tapeLayoutLabel"/);
+  assert.match(townHtml, /data-msg="photo\.tapeCountLabel"/);
   assert.match(townJs, /if \(name !== 'original'\) closeMenus\(\); run\(\);/);
   assert.match(townJs, /function photoFlipTransform\(/);
   assert.match(townJs, /function closeOriginal\(/);

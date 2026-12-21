@@ -305,7 +305,7 @@ footer { color: var(--soft); font-size: 13px; }
 <!-- 4 数据 -->
 <section id="data">
   <h2>数据放在哪</h2>
-  <p class="lead">卡 12B 开发版 · 右键小熊或托盘图标只需选择界面语言，AI 整理随之切换。主进程通过 <code>language:get</code> 和 <code>language:changed</code> 通知面板、浮贴、知识库及登录连接页。主进程用 <code>POST /api/notes/interface-language</code> 同步已解析的界面语言，主机按会话校验账号。主动整理另外携带 <code>interfaceLanguage</code>。切换不重写记录和历史。</p>
+  <p class="lead">卡 12B、12C-02 开发版 · 右键小熊或托盘图标只需选择界面语言，AI 整理随之切换。主进程通过 <code>language:get</code> 和 <code>language:changed</code> 通知面板、浮贴、知识库、照片墙及登录连接页。照片墙和面板共用照片语言包，主进程打开另存为和删除确认时读取当前语言。主进程用 <code>POST /api/notes/interface-language</code> 同步已解析的界面语言，主机按会话校验账号。主动整理另外携带 <code>interfaceLanguage</code>。切换不重写记录和历史。</p>
   <p class="lead">一共三处。只有主机那一处是「真的」；电脑上的是还没交上去的稿和自己的小设置；安装目录只放跟程序走的东西。</p>
   <div class="places">
     <div class="place host">

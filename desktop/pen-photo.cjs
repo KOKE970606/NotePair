@@ -2,7 +2,8 @@
 const crypto = require('node:crypto');
 const { NOTE_ID } = require('./note-kinds.cjs');
 
-const impact = '会从照片墙和对应日期的手账永久移除这张相纸、批注、标签和主机原图，不能撤销。电脑上的源文件不受影响，已有备份按原周期保留。';
+// CLI 的预览保持原有文本，系统确认框按设备语言显示同一条影响说明。
+const impact = require('./photo-words.js').defaultPhotoText('photoNative.impact');
 const limit = 30;
 const validDate = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
   Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
@@ -95,7 +96,7 @@ function createPhotoCommands({ notes, town, now = Date.now }) {
       return inspection;
     }
     await reread();
-    const result = await town.confirmPhotoPurge({ owner, accountName: account.user.name, photo, impact }, reread);
+    const result = await town.confirmPhotoPurge({ owner, accountName: account.user.name, photo }, reread);
     verify();
     if (result.canceled) return { canceled: true, purged: false, id: photo.id, date: photo.date };
     const { status, data } = result;

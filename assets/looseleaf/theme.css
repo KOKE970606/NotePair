@@ -1081,13 +1081,13 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 [data-looseleaf="board"] #dailyReview::-webkit-scrollbar { display: none; }
 /* 小便签略歪，会撑出一点横向滚动；左右留白并裁掉。上下仍可滚。 */
 [data-looseleaf="board"] #dailyReviewBody { overflow-x: hidden; padding: 0 8px 6px; margin: 0 -8px; }
-[data-looseleaf="board"] dialog form[method="dialog"] > button[aria-label^="关闭"] {
-  width: 34px; height: 34px; padding: 0; font-size: 0; color: transparent; border: 0; border-radius: 50%; outline: none; box-shadow: none;
+[data-looseleaf="board"] dialog form[method="dialog"] > button[data-dialog-close] {
+  width: 34px; height: 34px; padding: 0; font-size: 0 !important; color: transparent; border: 0; border-radius: 50%; outline: none; box-shadow: none;
   background: url("./hand-close.svg") center / contain no-repeat !important;
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
 }
-[data-looseleaf="board"] dialog form[method="dialog"] > button[aria-label^="关闭"]:hover { transform: rotate(12deg) scale(1.12); }
-[data-looseleaf="board"] dialog form[method="dialog"] > button[aria-label^="关闭"]:focus-visible { outline: none; filter: drop-shadow(0 0 3px rgb(44 79 158 / .55)); }
+[data-looseleaf="board"] dialog form[method="dialog"] > button[data-dialog-close]:hover { transform: rotate(12deg) scale(1.12); }
+[data-looseleaf="board"] dialog form[method="dialog"] > button[data-dialog-close]:focus-visible { outline: none; filter: drop-shadow(0 0 3px rgb(44 79 158 / .55)); }
 /* 再理一次：关闭旁边一个手画小图标，和叉一样大。 */
 [data-looseleaf="board"] #dailyReview > form { display: flex; align-items: center; gap: 4px; }
 [data-looseleaf="board"] #dailyReview .review-rerun { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 0; background: none; }

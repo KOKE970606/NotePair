@@ -12,3 +12,9 @@ contextBridge.exposeInMainWorld('doubearPhotos', {
   close: () => ipcRenderer.send('photos:close'),
   onChanged: fn => ipcRenderer.on('photos:changed', () => fn()),
 });
+
+// 仅转发语言代码，不暴露主进程事件和设置写权限。
+contextBridge.exposeInMainWorld('notePairLocale', {
+  initial: ipcRenderer.sendSync('language:get'),
+  onChange: update => { ipcRenderer.on('language:changed', (_, locale) => update(locale)); },
+});

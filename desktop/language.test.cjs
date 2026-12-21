@@ -25,17 +25,19 @@ test('界面按设备选择。系统语言可回退，手动选择优先，参�
   assert.throws(() => bad.validate(), /params.item/);
 });
 
-test('面板、登录、知识库译文无空项，参数相同，页面声明的编号都有译文', () => {
+test('面板、登录、知识库、照片译文无空项，参数相同，页面声明的编号都有译文', () => {
   const ui = create('zh-CN');
-  for (const file of ['board-words.js', 'kb-words.js', '../assets/looseleaf/auth-words.js']) {
+  for (const file of ['board-words.js', 'photo-words.js', 'kb-words.js', '../assets/looseleaf/auth-words.js']) {
     vm.runInNewContext(read(file), { NotePair: ui });
   }
   ui.validate();
+  const pkg = JSON.parse(read('package.json'));
+  assert.ok(pkg.build.files.includes('photo-words.js'), 'build.files 应包含 photo-words.js');
   const words = ['move', 'carry', 'stop', 'tear', 'favorite', 'carried', 'done'];
   assert.deepEqual(words.map(key => ui.t('action.' + key)), ['从这里拖动，移出窗口可放到桌面', '自动带到明天', '不用带到明天', '撕掉', '收藏为模板', '已带去今天', '熊叼去今天啦～']);
   for (const locale of ['en', 'zh-CN']) {
     ui.set(locale);
-    for (const file of ['town.html', 'kb.html', 'connect.html', '../services/doubear/web/index.html']) {
+    for (const file of ['town.html', 'photo-wall.html', 'kb.html', 'connect.html', '../services/doubear/web/index.html']) {
       const html = read(file);
       assert.doesNotMatch(html, /data-msg="[^"]+"[^>]*data-msg=/);
       for (const [, list] of html.matchAll(/data-msg="([^"]+)"/g)) {
@@ -47,10 +49,16 @@ test('面板、登录、知识库译文无空项，参数相同，页面声明�
   assert.equal(ui.t('board.board'), 'NotePair · Board');
   assert.equal(ui.authError('名字或密码不对', 'loginFailed'), 'Incorrect name or password.');
   assert.equal(ui.t('review.day', { date: 'Dec 1' }), 'Daily digest · Dec 1');
-  for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js']) {
+  for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'photo-card.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js']) {
     const code = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
     assert.doesNotMatch(code, /[\u4e00-\u9fff]/, file + ' 的新增文案应放入语言包');
   }
+  const wallCode = read('photo-wall.js')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '')
+    .replace(/function tagStyle\(name\)\s*\{[\s\S]*?\n\}/, '')
+    .replace(/name === '全部'/, '');
+  assert.doesNotMatch(wallCode, /[\u4e00-\u9fff]/, 'photo-wall.js 的新增文案应放入语言包');
 });
 
 test('小熊与托盘只提供一个语言菜单，系统与手动选项都同步实际界面语言', () => {
@@ -527,6 +535,104 @@ test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐
   assert.match(emptyEnv.elements.sheetChart.innerHTML, /No records in 2026/);
   emptyEnv.ui.set('zh-CN');
   assert.match(emptyEnv.elements.sheetChart.innerHTML, /2026年还没有记录/);
+});
+
+test('面板独立相纸双语：photo-card 独立运行、切换语言不重建输入框、不丢中文草稿且不重读原图', async () => {
+  const { makeCardContent, decoratePhoto } = await import('./photo-card.js');
+  const ui = create('en');
+  vm.runInNewContext(read('board-words.js'), { NotePair: ui });
+  vm.runInNewContext(read('photo-words.js'), { NotePair: ui });
+
+  // 旧 daisy 记录不画雏菊贴花
+  const daisyKids = [];
+  decoratePhoto({ append: el => daisyKids.push(el) }, { frame: 'daisy' });
+  assert.equal(daisyKids.length, 0);
+
+  // 模拟独立相纸节点与 localizePhotoNode + renderPhoto 同样式快路径
+  const dateInput = fakeAttrNode('input');
+  const captionInput = fakeAttrNode('textarea');
+  const photoImage = fakeAttrNode('img');
+  const grip = fakeAttrNode('div');
+  const handles = {
+    '.resize.resize-x': fakeAttrNode('button'),
+    '.resize.resize-y': fakeAttrNode('button'),
+    '.resize.resize': fakeAttrNode('button'),
+    '.photo-rotate': fakeAttrNode('button'),
+  };
+  const face = fakeAttrNode('div');
+  face.dataset.style = JSON.stringify(['sage-tape', 'top', 1]);
+  const node = fakeAttrNode('section');
+  node.dataset.photoLocale = 'en';
+  const map = {
+    '.grip': grip,
+    '.photo-image': photoImage,
+    '.polaroid__date': dateInput,
+    '.polaroid__caption': captionInput,
+    ...handles,
+  };
+  node.querySelector = sel => map[sel] || null;
+  face.querySelector = sel => map[sel] || null;
+
+  // 在无全局 NotePair 的情况下也应可独立生成（回退英文）
+  const prevNotePair = globalThis.NotePair;
+  const prevDocument = globalThis.document;
+  try {
+    delete globalThis.NotePair;
+    const created = [];
+    globalThis.document = {
+      createElement: tag => {
+        const el = fakeAttrNode(tag);
+        created.push(el);
+        return el;
+      },
+    };
+    const root = fakeAttrNode('div');
+    makeCardContent(root, { frame: 'sage-tape', labelDate: '2026-12-21', labelText: '雨后的花市' }, () => 'blob://x', () => {}, () => {});
+    const createdDate = created.find(el => el.className === 'polaroid__date');
+    const createdCap = created.find(el => el.className === 'polaroid__caption');
+    assert.equal(createdDate.getAttribute('aria-label'), 'Photo date');
+    assert.equal(createdCap.getAttribute('aria-label'), 'Photo caption');
+    assert.equal(createdCap.placeholder, 'Caption');
+    assert.equal(createdCap.value, '雨后的花市');
+  } finally {
+    globalThis.NotePair = prevNotePair;
+    globalThis.document = prevDocument;
+  }
+
+  // 验证 town.js 的 localizePhotoNode 与 PHOTO_UPLOAD_ERRORS
+  const townSrc = read('town.js');
+  const snippet = townSrc.slice(
+    townSrc.indexOf('const photoWord ='),
+    townSrc.indexOf('if (typeof NotePair !== \'undefined\' && NotePair.onChange)'),
+  );
+  const helpers = vm.runInNewContext(
+    `${snippet}\n({ localizePhotoNode, photoUploadError })`,
+    { NotePair: ui, actionWord: (k, p) => ui.t('action.' + k, p) },
+  );
+
+  captionInput.value = '雨后的花市';
+  helpers.localizePhotoNode(node);
+  assert.equal(grip.title, 'Move photo');
+  assert.equal(handles['.photo-rotate'].title, 'Rotate photo');
+  assert.equal(photoImage.alt, 'Photo');
+  assert.equal(dateInput.getAttribute('aria-label'), 'Photo date');
+  assert.equal(captionInput.getAttribute('aria-label'), 'Photo caption');
+  assert.equal(captionInput.placeholder, 'Caption');
+  assert.equal(captionInput.value, '雨后的花市');
+  assert.equal(helpers.photoUploadError('图片超过 8 MB'), 'This image is over 8 MB and wasn’t added.');
+  assert.equal(helpers.photoUploadError('未知原因'), 'Couldn’t add photo. Try again later.');
+
+  // 切回简中：输入框仍为原引用，中文草稿不变，样式键不含语言
+  ui.set('zh-CN');
+  helpers.localizePhotoNode(node);
+  assert.equal(grip.title, '拖动相纸');
+  assert.equal(handles['.photo-rotate'].title, '旋转相纸');
+  assert.equal(photoImage.alt, '独立相纸');
+  assert.equal(dateInput.getAttribute('aria-label'), '照片日期');
+  assert.equal(captionInput.getAttribute('aria-label'), '照片备注');
+  assert.equal(captionInput.placeholder, '备注');
+  assert.equal(captionInput.value, '雨后的花市');
+  assert.equal(face.dataset.style, JSON.stringify(['sage-tape', 'top', 1]));
 });
 
 test('统计纸切语言时保留当前按钮、浮出的数字与图形，正常翻页仍可重绘', () => {

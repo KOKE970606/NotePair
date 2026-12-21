@@ -3,6 +3,7 @@ const { create, locales } = require('../assets/looseleaf/language.js');
 function languageMenu({ system, initial, save, notify, dialog }) {
   let choice = locales.includes(initial) ? initial : 'system';
   const ui = create(choice, system);
+  require('./photo-words.js').registerPhotoWords(ui);
   ui.add('menu', {
     app: ['诺陪', 'NotePair'],
     open: ['打开面板', 'Open Board'],
@@ -33,6 +34,6 @@ function languageMenu({ system, initial, save, notify, dialog }) {
       })) },
     ];
   }
-  return { text, entries, get locale() { return ui.locale; }, validate: ui.validate };
+  return { text, t: ui.t, entries, get locale() { return ui.locale; }, validate: ui.validate };
 }
 module.exports = { languageMenu };

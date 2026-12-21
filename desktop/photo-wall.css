@@ -20,7 +20,7 @@ img { -webkit-user-drag: none; }
 .wall-bar { display: flex; align-items: center; gap: clamp(14px, 2vw, 42px); padding: 12px var(--space) 0; min-width: 0; cursor: var(--cur-pinch-open, grab); touch-action: none; }
 .wall-bar.moving { cursor: var(--cur-pinch-closed, grabbing); }
 h1 { display: flex; flex: none; align-items: center; font: clamp(20px,2vw,30px)/1.28 var(--head); gap: 9px; letter-spacing: .045em; position: relative; z-index: 1; margin: 0; }
-h1::after { content: ""; position: absolute; right: -4px; bottom: 1px; height: .54em; z-index: -1; transform: rotate(-3deg); background: #f3ce6c9c; width: 3.45em; mask: var(--wax) center/100% 100%; }
+h1::after { content: ""; position: absolute; left: calc(1.63em + 9px); right: -4px; bottom: 1px; height: .54em; z-index: -1; transform: rotate(-3deg); background: #f3ce6c9c; mask: var(--wax) center/100% 100%; }
 .camera { width: 1.63em; }
 .bear img { width: 34px; transform: rotate(5deg); filter: drop-shadow(0 2px 2px #624d3833); }
 .bear:hover img { transform: rotate(-8deg); }
@@ -74,9 +74,10 @@ footer { padding: 3px var(--space) 6px; color: var(--quiet); display: grid; grid
 .end { justify-self: end; grid-column: 3; }
 .end button { font: 19px/1 var(--head); width: 26px; height: 26px; }
 #help { border-radius: 50%; border: 1px solid; font-size: 15px; padding-left: 6px; }
+:lang(en) #help { padding-left: 0; }
 #tools, #notice, #dragCount, dialog { background: var(--grain), #fffdf4; border: 1px solid #92734b29; border-radius: 9px; color: var(--ink); box-shadow: 0 7px 28px #52351b33, 0 2px 5px #613d251a; }
 #tools, #notice { position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); bottom: 44px; white-space: nowrap; }
-#tools { display: flex; align-items: center; padding: 11px 15px; gap: 19px; font-size: 15px; }
+#tools { display: flex; align-items: center; padding: 11px 15px; gap: 19px; font-size: 15px; width: max-content; max-width: calc(100vw - 24px); }
 #tools button { gap: 5px; }
 #tools .icon { width: 18px; height: 18px; }
 #chosen { color: #817058; max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
@@ -113,7 +114,7 @@ figcaption time, figcaption small { display: block; color: #86755e; font-size: 1
   #tags { height: 66px; }
   .tag { font-size: 15px; height: 38px; min-width: 80px; padding: 0 12px; }
   .period { gap: 1px; }
-  #tools { gap: 12px; }
+  #tools { gap: 12px; flex-wrap: wrap; justify-content: center; row-gap: 6px; }
   #space { font-size: 12px; }
 }
 @media (prefers-reduced-motion: no-preference) {

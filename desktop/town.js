@@ -50,6 +50,54 @@ const status = document.getElementById('status');
 let reusingHistory = false;
 const actionWord = (key, params) => NotePair.t('action.' + key, params);
 const boardWord = (name, params) => NotePair.t('board.' + name, params);
+const photoWord = (key, params) => NotePair.t('photo.' + key, params);
+const PHOTO_UPLOAD_ERRORS = {
+  '图片放在今天的手账上': 'addTodayOnly',
+  '请先登录同一账号后保存图片': 'addSignIn',
+  '只支持 PNG、JPEG、WebP 或 GIF': 'unsupportedFormat',
+  '图片超过 8 MB': 'tooLarge',
+  '本机暂存失败，图片没有收下；原文件仍在原处': 'addStageFailed',
+};
+const photoUploadError = message => photoWord(PHOTO_UPLOAD_ERRORS[message] || 'addFailed');
+const PHOTO_HANDLE_LABELS = {
+  'resize-x': 'resizeWidth',
+  'resize-y': 'resizeHeight',
+  resize: 'resizeSize',
+  rotate: 'rotate',
+};
+function localizePhotoNode(node) {
+  if (!node) return;
+  const grip = node.querySelector('.grip');
+  if (grip) {
+    grip.title = actionWord('dragPhoto');
+    grip.setAttribute('aria-label', NotePair.t('slip.photo'));
+  }
+  for (const [kind, key] of Object.entries(PHOTO_HANDLE_LABELS)) {
+    const handle = node.querySelector(kind === 'rotate' ? '.photo-rotate' : `.resize.${kind}`);
+    if (!handle) continue;
+    const label = photoWord(key);
+    handle.title = label;
+    handle.setAttribute('aria-label', label);
+  }
+  const image = node.querySelector('.photo-image');
+  if (image) image.alt = photoWord('cardAlt');
+  const dateInput = node.querySelector('.polaroid__date');
+  if (dateInput) dateInput.setAttribute('aria-label', photoWord('dateLabel'));
+  const captionInput = node.querySelector('.polaroid__caption');
+  if (captionInput) {
+    captionInput.setAttribute('aria-label', photoWord('captionLabel'));
+    captionInput.placeholder = photoWord('captionPlaceholder');
+  }
+  node.dataset.photoLocale = NotePair.locale;
+}
+if (typeof NotePair !== 'undefined' && NotePair.onChange) {
+  NotePair.onChange(() => {
+    for (const node of document.querySelectorAll('.formal-photo')) localizePhotoNode(node);
+    for (const pile of document.querySelectorAll('.tear-pile[data-photo-undo="1"]')) {
+      pile.setAttribute('aria-label', photoWord('undoTear'));
+    }
+  });
+}
 const dayFormat = (day, options) => new Intl.DateTimeFormat(NotePair.locale, { timeZone: 'UTC', ...options }).format(day);
 const dayLabel = day => dayFormat(day, { month: 'short', day: 'numeric' });
 let state = null;
@@ -294,7 +342,8 @@ function tearAway(id) {
   const node = nodes.get(id);
   const item = state?.items.find(row => row.id === id);
   if (!node || !item || torn.has(id) || !state?.editable) return;
-  if (pendingImages.has(id)) { announce('图片正在保存，请稍等'); return; }
+  if (pendingImages.has(id)) { announce(photoWord('savingWait')); return; }
+  if (photoSettingsId) closePhotoSettings();
   // 撕掉时先退出被撕纸的输入焦点，避免浮窗按 Ctrl+Z 被捕获期编辑器抢走。
   if (document.activeElement && node.contains(document.activeElement)) document.activeElement.blur();
   sketchEditors.get(id)?.flush?.();
@@ -330,7 +379,8 @@ function tearAway(id) {
   const pile = document.createElement('button');
   pile.type = 'button';
   pile.className = `tear-pile${isSketch(item) ? ' is-sketch-pile' : ''}`;
-  pile.setAttribute('aria-label', item.kind === 'photo' ? '撤销删除相纸' : isSketch(item) ? '撤销删除涂鸦板' : '撤销删除便利贴');
+  if (item.kind === 'photo') pile.dataset.photoUndo = '1';
+  pile.setAttribute('aria-label', item.kind === 'photo' ? photoWord('undoTear') : isSketch(item) ? '撤销删除涂鸦板' : '撤销删除便利贴');
   let pileLeft = node.offsetLeft + line[Math.floor(steps / 2)][0] - 34;
   let pileTop = node.offsetTop + h - 46;
   if (floatId) {
@@ -852,14 +902,14 @@ async function mountFormalEditor(node, item, editor) {
     if (!files.length) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!town || floatId) { announce('图片放在手账上，便利贴里不放图'); return; }
+    if (!town || floatId) { announce(photoWord('boardOnly')); return; }
     const here = state?.items.find(row => row.id === item.id) || item;
     stageImages('board', () => addIndependentPhoto(files, { x: here.x + here.width + 16, y: here.y }));
   }, true);
   editor.addEventListener('drop', (event) => {
     if (![...(event.dataTransfer?.files || [])].some(file => file.type.startsWith('image/'))) return;
     // 交给画板去放；这里只拦住浏览器把图塞进正文。
-    if (!town || floatId) { event.preventDefault(); event.stopPropagation(); announce('图片放在手账上，便利贴里不放图'); }
+    if (!town || floatId) { event.preventDefault(); event.stopPropagation(); announce(photoWord('boardOnly')); }
   });
   editor.addEventListener('dblclick', (event) => event.stopPropagation());
   syncFormalEntry(latest);
@@ -911,7 +961,7 @@ document.addEventListener('keydown', (event) => {
 
 function stageImages(id, job, finished) {
   pendingImages.set(id, (pendingImages.get(id) || 0) + 1);
-  void job().catch(() => announce('图片未能保存，请重试')).finally(() => {
+  void job().catch(() => announce(photoWord('saveFailed'))).finally(() => {
     const remaining = pendingImages.get(id) - 1;
     if (remaining) pendingImages.set(id, remaining);
     else pendingImages.delete(id);
@@ -922,7 +972,7 @@ function readFileBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-    reader.onerror = () => reject(new Error('图片没有读成功'));
+    reader.onerror = () => reject(new Error(photoWord('readFailed')));
     reader.readAsDataURL(file);
   });
 }
@@ -977,14 +1027,14 @@ function playFresh(target) {
 }
 async function addIndependentPhoto(files, point) {
   for (const file of files) {
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { announce('只支持 PNG、JPEG、WebP 或 GIF'); continue; }
-    if (file.size > 8 * 1024 * 1024) { announce('这张图超过 8 MB，没有放进去'); continue; }
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { announce(photoWord('unsupportedFormat')); continue; }
+    if (file.size > 8 * 1024 * 1024) { announce(photoWord('tooLarge')); continue; }
     let data;
     try { data = await readFileBase64(file); } catch (error) { announce(error.message); continue; }
     const assetId = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
     freshPhotos.add(assetId);
     const staged = await api.uploadImage({ assetId, noteId: null, workDate: state.today, name: file.name || 'image.png', mime: file.type, data, placement: { x: point.x, y: point.y, width: 240, height: 260, ...freshPhotoLook(), labelDate: state.today } });
-    if (!staged?.ok) { announce(`图片没有放进去：${staged?.error || '未知原因'}`); continue; }
+    if (!staged?.ok) { announce(photoUploadError(staged?.error)); continue; }
     const next = await api.get();
     if (next) render(next);
   }
@@ -1070,7 +1120,7 @@ function createNode(item) {
     node.append(handle);
   } else {
     const controls = item.formal && item.kind === 'photo'
-      ? [['resize-x', '调整相纸宽度'], ['resize-y', '调整相纸高度'], ['resize', '调整相纸大小'], ['rotate', '旋转相纸']]
+      ? Object.entries(PHOTO_HANDLE_LABELS).map(([kind, key]) => [kind, photoWord(key)])
       : [['resize', actionWord('resize')]];
     for (const [kind, label] of controls) {
       const handle = document.createElement('button');
@@ -1195,7 +1245,7 @@ async function showOriginal(id) {
   const src = source ? await source.pending : await api.readImage(id).catch(() => '');
   if (nodes.get(id) !== node || state.templateScope !== templateScope || state.viewDate !== viewDate) return;
   if (source && state.items.find(row => row.id === id)?.srcRev !== source.rev) return;
-  if (!src) { announce('原图暂时无法打开'); return; }
+  if (!src) { announce(photoWord('openFailed')); return; }
   const dialog = document.getElementById('originalPhoto');
   const img = dialog.querySelector('img');
   img.src = src;
@@ -1420,6 +1470,7 @@ function renderPhoto(item, node) {
     face.style.setProperty('--tape-scale', size > 100 ? String(100 / size) : '1');
   }
   if (face.dataset.style === key) {
+    if (node.dataset.photoLocale !== NotePair.locale) localizePhotoNode(node);
     for (const [name, value] of [['date', item.placement.labelDate], ['caption', item.placement.labelText]]) {
       const input = face.querySelector(`.polaroid__${name}`);
       if (input) {
@@ -1443,7 +1494,7 @@ function renderPhoto(item, node) {
       patch => api.patch({ id: item.id, ...patch }), () => {});
     if (!src) image.removeAttribute('src');
     image.classList.add('photo-image');
-    image.alt = '独立相纸';
+    image.alt = photoWord('cardAlt');
     for (const input of face.querySelectorAll('input, textarea')) {
       input.addEventListener('focus', () => { if (state?.editable && !isHistory()) select(item.id); });
       input.addEventListener('compositionstart', () => {
@@ -1455,8 +1506,9 @@ function renderPhoto(item, node) {
         api.composition({ id: item.id, active: false });
       });
     }
+    node.dataset.photoLocale = NotePair.locale;
     renderPhoto(latest, node);
-  }).catch(() => announce('相纸样式未能加载'));
+  }).catch(() => announce(photoWord('styleLoadFailed')));
 }
 // 相纸按备注自动长高。拖动缩放角只改基础高度，不把新增的行高再存一遍。
 function heightProperty(item) {
@@ -1472,7 +1524,7 @@ function beginGesture(event, id, kind, handle) {
     }
     return;
   }
-  if (pendingImages.has(id)) { announce('图片正在保存，请稍等'); return; }
+  if (pendingImages.has(id)) { announce(photoWord('savingWait')); return; }
   if (photoSettingsId) closePhotoSettings();
   // 拖出后主进程只接收浮窗的正文，交接前先发出画板上最后一笔。
   if (isSketch(item) && !sketchEditors.get(id)?.flush()) return;
@@ -1606,7 +1658,7 @@ function endGesture(event) {
         } else if (outside) {
           stageImages(current.id, async () => {
             const result = await api.offerPhoto({ assetId: current.id, owner: state.accountName, workDate: current.original.day });
-            if (!result?.ok) announce('请把图片放到展开的涂鸦板上');
+            if (!result?.ok) announce(photoWord('dropOnSketch'));
           });
         }
       } else if (!floatId && !state.detached.includes(current.id) && event?.type !== 'pointercancel') {

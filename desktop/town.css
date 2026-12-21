@@ -207,6 +207,8 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   cursor: pointer; transition: transform .12s ease, background .12s ease, border-color .12s ease;
 }
+/* 英文按文字长度分配位置按钮的宽度，切换语言时保持同一行高。 */
+:lang(en) .photo-style-pop [data-tape-layout] { flex: 1 1 auto; }
 .photo-style-pop .pick-btn:hover { background: rgb(111 90 67 / .07); transform: translateY(-1px); }
 .photo-style-pop .pick-btn.is-active { background: #fff0ad; color: #3f3026; border-color: rgb(111 90 67 / .36); box-shadow: 0 1px 3px rgb(111 90 67 / .12); }
 .photo-style-pop .pick-btn svg { width: 26px; height: 21px; overflow: visible; flex: none; }

@@ -17,7 +17,7 @@ const plan = photo => ({ command: 'photo plan', id: photo.id, date: photo.date, 
 const apply = preview => ({ command: 'photo apply', id: preview.id });
 
 // 只使用会话、主机和原生对话框替身。即使窗口模块误开真窗口，也会因缺少 BrowserWindow 而报错。
-function fixture() {
+function fixture(photoText) {
   const state = {
     user: { id: owner, name: '用户甲' }, today, time: Date.parse(today), opened: 0,
     page: { ownerId: owner, date, items: [structuredClone(item)], inspection },
@@ -37,7 +37,7 @@ function fixture() {
       return state.result || { status: 200, data: { assetId, workDate: date, rowVersion: 4, purged: true, ok: true } };
     },
   };
-  const wall = createPhotoWall({ ipcMain: { handle() {}, on() {} }, store: notes,
+  const wall = createPhotoWall({ photoText, ipcMain: { handle() {}, on() {} }, store: notes,
     dialog: { async showMessageBox(options) {
       state.dialogs.push(options);
       return { response: await state.answer() };
@@ -56,6 +56,25 @@ function fixture() {
   state.preview = async () => state.run(plan(await state.photo()));
   return state;
 }
+
+test('英文原生确认保留账号、日期、文件名、编号和影响，CLI 预览不随界面变化', async () => {
+  const ui = require('../assets/looseleaf/language.js').create('en');
+  require('./photo-words.js').registerPhotoWords(ui);
+  const s = fixture(ui.t);
+  s.answer = () => 0;
+  const preview = await s.preview();
+  assert.equal(preview.impact, (await fixture().preview()).impact);
+  await s.run(apply(preview));
+  const [dialog] = s.dialogs;
+  assert.equal(dialog.title, 'NotePair · Delete photo');
+  assert.equal(dialog.message, 'Permanently delete this photo?');
+  assert.equal(dialog.buttons[dialog.defaultId], 'Cancel');
+  assert.equal(dialog.defaultId, dialog.cancelId);
+  for (const text of ['用户甲', date, item.name, 'ID ' + assetId, 'caption', 'tags', 'host', 'cannot be undone', 'unaffected', 'backups']) {
+    assert.ok(dialog.detail.includes(text));
+  }
+  assert.equal(s.deletes.length, 0);
+});
 
 test('熊 CLI 照片墙只按页列元数据，原生框确认后按目标重读并只删一次', async () => {
   const s = fixture();
