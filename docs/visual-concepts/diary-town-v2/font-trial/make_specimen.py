@@ -1,8 +1,8 @@
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-root = Path(__file__).parent
-font_file = root / "LXGWWenKaiLite-Regular.ttf"
+root = Path(__file__).resolve().parent
+font_file = root.parents[3] / "assets" / "fonts" / "LXGWWenKaiLite-Regular.ttf"
 ink = (96, 76, 55)
 muted = (142, 117, 85)
 cream = (250, 247, 235)

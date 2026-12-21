@@ -2292,6 +2292,82 @@ test('2B 断线重开：新实例从本机分区恢复图片，恢复上线后�
   assert.ok(sent.includes(opIdBefore), '补传必须沿用本机保存的 opId');
 });
 
+test('原图补传限制并行数和在途字节，等待不阻塞落盘，超大图不会挤在同一批', async t => {
+  const server = fakeServer(), original = server.fetch;
+  server.multipartAsset = true;
+  let active = 0, bytes = 0, peak = 0, peakBytes = 0;
+  const gate = Promise.withResolvers();
+  const sent = [];
+  server.fetch = async (url, init) => {
+    if (!url.endsWith('/api/notes/asset/create')) return original(url, init);
+    const meta = JSON.parse(init.body.get('meta'));
+    const size = init.body.get('file').size;
+    sent.push(meta.assetId);
+    peak = Math.max(peak, ++active);
+    bytes += size;
+    peakBytes = Math.max(peakBytes, bytes);
+    await gate.promise;
+    await new Promise(resolve => setTimeout(resolve, 10));
+    active--;
+    bytes -= size;
+    return original(url, { ...init, body: JSON.stringify({ ...meta, data: pngData() }) });
+  };
+  const { controller } = setup(t, { server });
+  await controller.start();
+  const add = async (assetId, data) => {
+    const staged = await controller.uploadImage({ assetId, name: '图.png', mime: 'image/png', data });
+    assert.ok(staged.staged, staged.error);
+  };
+  const large = Buffer.alloc(7 * 1024 * 1024);
+  PNG_BYTES.copy(large);
+  try {
+    await Promise.all(Array.from({ length: 7 }, (_, i) => add('small-image-' + i, pngData())));
+    await add('large-first', large.toString('base64'));
+    await add('large-second', large.toString('base64'));
+    await add('large-third', large.toString('base64'));
+    assert.equal((await controller.flush()).ok, true);
+  } finally { gate.resolve(); }
+  assert.ok(await controller._internals.settle());
+  assert.equal(peak, 4);
+  assert.ok(peakBytes <= 16 * 1024 * 1024, String(peakBytes));
+  assert.equal(sent.length, 10);
+  assert.equal(server.assets.size, 10);
+});
+
+test('切号撤回排队的原图，不把旧图传进新账号，回到原账号仍能补传', async t => {
+  const server = fakeServer(), original = server.fetch;
+  const hold = Promise.withResolvers(), busy = Promise.withResolvers();
+  const sent = [];
+  server.fetch = async (url, init) => {
+    if (!url.endsWith('/api/notes/asset/create')) return original(url, init);
+    const { expectedOwnerId, assetId } = JSON.parse(init.body);
+    sent.push([server.current, expectedOwnerId, assetId]);
+    const result = await original(url, init);
+    if (sent.length === 4) busy.resolve();
+    await hold.promise;
+    return result;
+  };
+  const { controller } = setup(t, { server });
+  await controller.start();
+  const add = assetId => controller.uploadImage({ assetId, name: '图.png', mime: 'image/png', data: pngData() });
+  try {
+    await Promise.all([1, 2, 3, 4].map(id => add('alice-img-' + id)));
+    await busy.promise;
+    assert.ok((await add('alice-wait')).staged);
+    server.current = 'bob';
+    await controller.start();
+    assert.ok((await add('bob-image')).staged);
+  } finally { hold.resolve(); }
+  assert.ok(await controller._internals.settle());
+  assert.ok(!sent.some(([, , asset]) => asset === 'alice-wait'));
+  assert.ok(server.assets.has('bob:bob-image'));
+  server.current = 'alice';
+  await controller.start();
+  assert.ok(await controller._internals.settle());
+  assert.ok(server.assets.has('alice:alice-wait'));
+  assert.ok(sent.every(([user, owner]) => owner === 'u-' + user));
+});
+
 test('图片按当前主机能力发送，回执丢失后主机回退仍沿用同一编号与字节', async t => {
   const server = fakeServer();
   server.multipartAsset = true;

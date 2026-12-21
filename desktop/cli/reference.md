@@ -172,6 +172,7 @@ node $pen --check sketch patch --id <编号> --version <版本号> --json '{"add
 - `sketch list [--date YYYY-MM-DD] [--query 关键词]` 列出某天涂鸦板的标题、位置尺寸与元素计数，省略笔迹点阵。
 - `sketch read --id <编号> [--date YYYY-MM-DD]`：读回完整 `title`、`shapes`、`edges`、`strokes` 与最新 `version`。
 - `sketch create [--title 标题] [--json STR | --file UTF8路径 | --stdin] [--layout auto|none] [--near 编号 | --x N --y N] [--width N --height N]` 可不传内容先建空白涂鸦板。无内容且未指定尺寸时按 `672×716` 适配，允许范围 `460–1080 × 280–940`。
+- 纯自动流程省略 JSON 的 `direction` 时先横排，超宽且纵排能放下时改为纵排。按实际纸宽、高度上限与工具栏留白判断。仅适用于各框无坐标、无行列指定、无手绘且连线两端均引用图形的流程。指定 `LR`、`TD`、`radial` 或 `--layout none` 时不自动换向。自动排版仍越界会在 `warnings` 中提示，保留原文和连线。
 - `sketch update --id <编号> --version <版本号> [--title ...] [--json|--file|--stdin] [--layout auto|none] [--width N --height N --x N --y N]` 仅改今天小镇里的涂鸦板。只传 `--title` 或位置尺寸时完整保留原有图形与笔迹。
 - `sketch patch --id <编号> --version <版本号> [--json|--file|--stdin]` 增量修改。JSON 顶层可包含 `title`、`addShapes`、`updateShapes`、`removeShapes`（会自动删除关联箭头）、`align`、`addEdges`、`updateEdges`、`removeEdges`、`addStrokes`、`removeStrokes`、`clearStrokes`。只切换整板标记时可以省略 JSON。
 - 同一次补框和连线时，给新框指定唯一的 `id`，箭头直接引用该编号。补框缺少坐标或超出安全区时，先在当前纸面找空位。放不下就整次取消，可先放大纸面再重试。

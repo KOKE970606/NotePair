@@ -411,6 +411,11 @@ function createNotesDesktop({
   const assetRecords = new Map();
   const assetTimers = new Map();
   const assetFlights = new Map();
+  // 只约束原图上传。先写本机，等轮到它后再读取文件、构造请求。
+  const uploadQueue = [];
+  const uploadBudget = 2 * IMAGE_MAX_BYTES;
+  let uploadBytes = 0;
+  let uploading = 0;
   // 正在提交归属变化的涂鸦板和图片。两边一起确认之前，普通队列和刷新都不接管。
   const movingPictures = new Set();
   let stickerShelf = null;
@@ -589,6 +594,7 @@ function createNotesDesktop({
       placement,
       createPlacement: placement,
       syncedPlacement: placement,
+      _uploadBytes: bytes.length,
       uploaded: false,
       deleted: false,
       syncedDeleted: false,
@@ -647,9 +653,39 @@ function createNotesDesktop({
     }
     const pending = assetFlights.get(record);
     if (pending) return pending;
-    const task = sendAsset(record).finally(() => assetFlights.delete(record));
+    const task = (record.uploaded ? sendAsset(record) : queueOriginal(record))
+      .finally(() => assetFlights.delete(record));
     assetFlights.set(record, task);
     return task;
+  }
+
+  function admitOriginals() {
+    while (uploadQueue.length && uploading < 4) {
+      const next = uploadQueue[0];
+      if (uploadBytes + next.size > uploadBudget) return;
+      uploadQueue.shift();
+      uploading++;
+      uploadBytes += next.size;
+      next.resolve(true);
+    }
+  }
+
+  async function queueOriginal(record) {
+    // 重开时不依赖额外元数据。未知大小的待传原图按桌面上限预留。
+    const size = record._uploadBytes || IMAGE_MAX_BYTES;
+    const admitted = await new Promise(resolve => {
+      uploadQueue.push({ size, resolve });
+      admitOriginals();
+    });
+    if (!admitted) return;
+    try {
+      if (stopped || needsLogin || user?.id !== record.ownerId || assetRecords.get(record.assetId) !== record) return;
+      await sendAsset(record);
+    } finally {
+      uploading--;
+      uploadBytes -= size;
+      admitOriginals();
+    }
   }
 
   async function sendAsset(record) {
@@ -849,7 +885,7 @@ function createNotesDesktop({
   async function readAssetDataUrl(assetId) {
     const file = await readAsset(assetId);
     if (!file) return '';
-    return `data:${file.mime};base64,${Buffer.from(file.data).toString('base64')}`;
+    return `data:${file.mime};base64,${file.data.toString('base64')}`;
   }
 
   // 认纸和原图的归属，不能只凭窗口传来的 assetId 读其他纸、独立相纸或别人的图。
@@ -1456,6 +1492,7 @@ function createNotesDesktop({
   }
 
   function stopTimers() {
+    for (const waiting of uploadQueue.splice(0)) waiting.resolve(false);
     clearTimeout(dayRetry);
     clearTimeout(photoHistoryTimer);
     remoteReads.clear();

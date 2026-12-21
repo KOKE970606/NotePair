@@ -286,6 +286,85 @@ test('pen-sketch：官方色板自动纠偏禁粉、LR/TD/radial 自动排版与
   assert.ok(patched.sheet.shapes.some(s => s.id === 'd'));
 });
 
+test('熊 CLI 画分支、长链和独立框，三种纸宽都保留原文、连线和工具栏空间', () => {
+  const { buildSketch, SAFE } = require('./pen-sketch.cjs');
+  for (const room of [460, 620, 1072]) {
+    for (const graph of ['分支', '长链', '独立']) {
+      const shapes = Array.from({ length: 6 }, (_, i) => ({ id: 'node' + i,
+        text: graph === '分支' ? '去花市' : '坐在左边沿着海岸看灯塔和老码头的橘猫' }));
+      const edges = graph === '独立' ? [] : shapes.slice(1).map((shape, i) => ({
+        fromId: shapes[graph === '分支' ? 0 : i].id, toId: shape.id, label: '下一站',
+      }));
+      const out = buildSketch({ shapes, edges, direction: graph === '长链' ? 'TD' : 'LR' }, { room });
+      const sheet = JSON.parse(out.body);
+      assert.ok(out.width <= room && out.height <= 940);
+      assert.deepEqual(sheet.edges.map(({ fromId, toId, label }) => ({ fromId, toId, label })), edges);
+      assert.deepEqual(sheet.shapes.map(s => s.text), shapes.map(s => s.text));
+      for (const s of sheet.shapes) {
+        assert.ok(s.x >= SAFE.left && s.x + s.w <= out.width - SAFE.right);
+        assert.ok(s.y >= SAFE.top && s.y + s.h <= out.height - SAFE.bottom);
+        assert.ok(!sheet.shapes.some(t => t !== s && t.x < s.x + s.w && t.x + t.w > s.x &&
+          t.y < s.y + s.h && t.y + t.h > s.y));
+      }
+    }
+  }
+});
+
+test('熊 CLI 创建六步流程，默认方向按纸宽选择，重读时框、文字和连线都留在纸内', async () => {
+  const { SAFE } = require('./pen-sketch.cjs');
+  const shapes = ['挑选花材', '准备包装纸', '布置摊位', '接待第一位客人', '收款并记账', '收摊前清点库存']
+    .map((text, i) => ({ id: 'n' + i, text }));
+  const edges = shapes.slice(1).map((s, i) => ({ fromId: shapes[i].id, toId: s.id, label: '下一站' }));
+  for (const room of [460, 620, 1072]) {
+    const { pen } = memoryPen(room);
+    const result = await pen({ command: 'sketch create', data: JSON.stringify({ shapes, edges }) });
+    const { sketch } = await pen({ command: 'sketch read', id: result.id });
+    assert.ok(result.width <= room && result.height <= 940);
+    assert.deepEqual(sketch.shapes.map(s => s.text), shapes.map(s => s.text));
+    assert.deepEqual(sketch.edges.map(({ fromId, toId, label }) => ({ fromId, toId, label })), edges);
+    for (const [i, s] of sketch.shapes.entries()) {
+      assert.ok(s.x >= SAFE.left && s.x + s.w <= result.width - SAFE.right);
+      assert.ok(s.y >= SAFE.top && s.y + s.h <= result.height - SAFE.bottom);
+      if (i) assert.ok(s.y > sketch.shapes[i - 1].y + sketch.shapes[i - 1].h);
+    }
+    assert.equal(result.warnings, undefined);
+  }
+});
+
+test('流程只在默认横排放不下时换向，尊重指定方向、纸张尺寸、网格和手工坐标', () => {
+  const { buildSketch, SAFE } = require('./pen-sketch.cjs');
+  const shapes = ['挑花', '包装', '收款'].map((text, i) => ({ id: 'n' + i, text }));
+  const edges = [{ fromId: 'n0', toId: 'n1' }, { fromId: 'n1', toId: 'n2' }];
+  const make = (spec, opts) => buildSketch({ shapes, edges, ...spec }, { room: 1072, ...opts });
+  const horizontal = out => out.sheet.shapes[0].x < out.sheet.shapes[1].x;
+  assert.ok(horizontal(make()));
+  assert.ok(!horizontal(make({}, { width: 460 })));
+  const forced = make({ direction: 'LR' }, { width: 460 });
+  assert.ok(horizontal(forced));
+  assert.match(forced.warnings.join(''), /安全区/);
+  assert.ok(!horizontal(make({ direction: 'TD' })));
+  assert.ok(horizontal(make({ shapes: shapes.map((s, col) => ({ ...s, col, row: 0 })) }, { width: 460 })));
+  const fixed = shapes.map((s, i) => ({ ...s, x: 40 + 130 * i, y: 80 + 42 * i }));
+  const manual = make({ shapes: fixed }, { width: 460 });
+  assert.deepEqual(manual.sheet.shapes.map(s => [s.x, s.y]), fixed.map(s => [s.x, s.y]));
+  const small = make({}, { width: 460, height: 280 });
+  assert.ok(horizontal(small));
+  assert.match(small.warnings.join(''), /安全区/);
+  const compact = make({}, { width: 460, height: 350 });
+  assert.ok(!horizontal(compact));
+  assert.equal(compact.height, 350);
+  const last = compact.sheet.shapes.at(-1);
+  assert.ok(last.y + last.h <= compact.height - SAFE.bottom);
+  assert.deepEqual(compact.warnings, []);
+  const grouped = make({ shapes: [{ id: 'g', kind: 'dashed', text: '出摊' },
+    ...shapes.map(s => ({ ...s, group: 'g' }))] }, { width: 460 });
+  const [frame, ...nodes] = grouped.sheet.shapes;
+  assert.ok(frame.x + frame.w <= grouped.width - SAFE.right);
+  assert.ok(nodes.every(s => s.x > frame.x && s.x + s.w < frame.x + frame.w &&
+    s.y > frame.y && s.y + s.h < frame.y + frame.h));
+  assert.deepEqual(grouped.warnings, []);
+});
+
 test('草图纸 JSON 更新未指定的手绘不抽点、不改压力、不平移', () => {
   const { buildSketch } = require('./pen-sketch.cjs');
   const original = buildSketch({

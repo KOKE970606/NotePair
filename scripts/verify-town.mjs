@@ -718,6 +718,27 @@ async function verifyPen(app, board) {
   await board.eval(`window.doubearTown.remove(${expr(paper.id)}); window.doubearTown.remove(${expr(photo.id)})`);
   await waitFor('隔离画板恢复空白', async () => !(await noteState(board)).items.length);
   console.log('PASS 智能体命令行生成可编辑图表和独立相纸，避开正在编辑的贴，追加后主机可回读');
+
+  const shapes = ['挑选花材', '准备包装纸', '布置摊位', '接待第一位客人', '收款并记账', '收摊前清点库存']
+    .map((text, i) => ({ id: 'market' + i, text }));
+  const edges = shapes.slice(1).map((s, i) => ({ fromId: shapes[i].id, toId: s.id, label: '下一站' }));
+  const flow = await pen('sketch', 'create', '--width', '460', '--json', JSON.stringify({ shapes, edges }));
+  const { sketch } = await pen('sketch', 'read', '--id', flow.id);
+  assert.equal(sketch.width, 460);
+  assert.deepEqual(sketch.shapes.map(s => s.text), shapes.map(s => s.text));
+  assert.deepEqual(sketch.edges.map(({ fromId, toId, label }) => ({ fromId, toId, label })), edges);
+  await waitFor('六个框按顺序排在窄板内', () => board.eval(`(() => {
+    const svg = document.querySelector(${expr(noteSelector(flow.id) + ' .sketch-svg')});
+    if (!svg) return false;
+    const area = svg.getBoundingClientRect();
+    const boxes = [...svg.querySelectorAll('.shape-group')].map(g => g.getBoundingClientRect());
+    return boxes.length === 6 && boxes.every((b, i) => b.width > 0 && b.left >= area.left && b.right <= area.right
+      && b.top >= area.top && b.bottom <= area.bottom && (!i || b.top > boxes[i - 1].bottom));
+  })()`));
+  await shot(board, 'pen-flow-6.png');
+  await board.eval(`window.doubearTown.remove(${expr(flow.id)})`);
+  await waitFor('移除本次隔离流程图', async () => !(await noteState(board)).items.length);
+  console.log('PASS 熊 CLI 在 460 像素窄板自动纵排六步，窗口中六框完整，命令可读回五条连线');
 }
 
 async function verifyTown(app, board) {

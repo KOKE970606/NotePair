@@ -442,7 +442,7 @@ function boxesOverlap(a, b, gap = 16) {
   return !(a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y);
 }
 
-function autoLayoutShapes(shapeItems, rawEdges, direction) {
+function autoLayoutShapes(shapeItems, rawEdges, direction, availableHeight) {
   const nodes = shapeItems.filter(it => it.shape.kind !== 'dashed');
   const groups = shapeItems.filter(it => it.shape.kind === 'dashed');
   if (!nodes.length && !groups.length) return;
@@ -527,7 +527,13 @@ function autoLayoutShapes(shapeItems, rawEdges, direction) {
       }
       const sortedKeys = [...layers.keys()].sort((a, b) => a - b);
       if (dir === 'TD') {
-        const rowGap = hasEdgeLabel ? 64 : 52;
+        let rowGap = hasEdgeLabel ? 64 : 52;
+        // 仅自动换向时可稍微收紧行距，给箭头和线上的字留出空间。
+        if (availableHeight != null && sortedKeys.length > 1) {
+          const rows = sortedKeys.reduce((h, k) => h + Math.max(...layers.get(k).map(s => s.h)), 0);
+          const gap = Math.floor((availableHeight - rows) / (sortedKeys.length - 1));
+          rowGap = Math.min(rowGap, Math.max(hasEdgeLabel ? 40 : 28, gap));
+        }
         const colGap = 44;
         const maxRowW = Math.max(...sortedKeys.map(k => {
           const arr = layers.get(k);
@@ -711,11 +717,32 @@ function buildSketch(rawSpec = {}, options = {}) {
   const needsAuto = layoutMode === 'auto'
     || (layoutMode !== 'none' && (contentNodes.some(it => !it.meta.hasX || !it.meta.hasY) || shapeItems.some(it => it.shape.kind === 'dashed' && (!it.meta.hasX || !it.meta.hasY))));
 
+  const maxW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, Number(options.room) || SKETCH_MAX_W));
+  const fixedW = Number.isFinite(Number(options.width))
+    ? Math.max(SKETCH_MIN_W, Math.min(maxW, Math.round(Number(options.width)))) : null;
+  const fixedH = Number.isFinite(Number(options.height))
+    ? Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, Math.round(Number(options.height)))) : null;
+  let shapes = shapeItems.map(it => it.shape);
   if (needsAuto) {
+    // 只有纯自动流程可以换向。按真实框宽和工具栏留白判断，不用步数猜。
+    const canTurn = src.direction == null && rawEdges.length > 0
+      && rawEdges.every(e => e?.fromId && e.toId)
+      && !rawStrokes.length && !(keepStrokes && prev.strokes.length)
+      && shapeItems.every(({ meta }) => !meta.hasX && !meta.hasY && meta.col == null && meta.row == null);
+    const availableW = (fixedW ?? maxW) - SAFE.left - SAFE.right;
+    const availableH = (fixedH ?? SKETCH_MAX_H) - SAFE.top - SAFE.bottom;
+    // 横排会撑大虚线分组框，试排前保留它的原始大小。
+    const groups = canTurn && shapeItems.map(it => it.shape.kind === 'dashed' ? { ...it.shape } : null);
     autoLayoutShapes(shapeItems, rawEdges, src.direction);
+    if (canTurn && contentBounds(shapes, [])?.w > availableW) {
+      const vertical = shapeItems.map((it, i) => ({ meta: it.meta, shape: groups[i] || { ...it.shape } }));
+      autoLayoutShapes(vertical, rawEdges, 'TD', availableH);
+      const candidate = vertical.map(it => it.shape);
+      const bounds = contentBounds(candidate, []);
+      if (bounds.w <= availableW && bounds.h <= availableH) shapes = candidate;
+    }
   }
 
-  const shapes = shapeItems.map(it => it.shape);
   const shapeMap = new Map((keepShapes ? prev.shapes : shapes).map(s => [s.id, s]));
 
   const usedStrokeIds = new Set();
@@ -735,13 +762,8 @@ function buildSketch(rawSpec = {}, options = {}) {
   }
 
   const box = contentBounds(shapes, strokes);
-  const maxW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, Number(options.room) || SKETCH_MAX_W));
-  let width = Number.isFinite(Number(options.width))
-    ? Math.max(SKETCH_MIN_W, Math.min(maxW, Math.round(Number(options.width))))
-    : Math.min(maxW, Math.max(640, box ? Math.ceil(box.w + SAFE.left + SAFE.right) : 640));
-  let height = Number.isFinite(Number(options.height))
-    ? Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, Math.round(Number(options.height))))
-    : Math.max(420, Math.min(SKETCH_MAX_H, box ? Math.ceil(box.h + SAFE.top + SAFE.bottom) : 420));
+  let width = fixedW ?? Math.min(maxW, Math.max(640, box ? Math.ceil(box.w + SAFE.left + SAFE.right) : 640));
+  let height = fixedH ?? Math.max(420, Math.min(SKETCH_MAX_H, box ? Math.ceil(box.h + SAFE.top + SAFE.bottom) : 420));
 
   if (!prev && !shapes.length && !strokes.length && !rawEdges.length && options.width == null && options.height == null) {
     ({ width, height } = paperSize(672, 716, maxW, options.visibleHeight));
@@ -756,6 +778,9 @@ function buildSketch(rawSpec = {}, options = {}) {
   if (box) {
     const availW = Math.max(100, width - SAFE.left - SAFE.right);
     const availH = Math.max(100, height - SAFE.top - SAFE.bottom);
+    if (needsAuto && (box.w > availW || box.h > availH)) {
+      warnings.push('自动排版超出涂鸦板安全区，请调整纸张尺寸、方向或拆成两张');
+    }
     const targetMinX = SAFE.left + Math.max(0, Math.round((availW - box.w) / 2));
     const targetMinY = SAFE.top + Math.max(0, Math.round((availH - box.h) / 2));
     const dx = needsAuto ? targetMinX - box.minX : Math.min(0, width - SAFE.right - box.maxX);

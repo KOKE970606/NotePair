@@ -25,8 +25,8 @@
   <text x="1511" y="709" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#806a52">休息</text>
   <path d="M1055 735H1718" stroke="#d6c3a8" stroke-width="2"/>
   <text x="1055" y="780" font-family="Microsoft YaHei, sans-serif" font-size="27" font-weight="700" fill="#604f3e">手帐相框</text>
-  <image href="../../../assets/art/town-v1/frame-sage-tape.png" x="1057" y="796" width="205" height="154"/>
-  <image href="../../../assets/art/town-v1/frame-daisy.png" x="1280" y="796" width="205" height="154"/>
-  <image href="../../../assets/art/town-v1/frame-terracotta-tape.png" x="1501" y="796" width="205" height="154"/>
+  <image href="../../../assets/art/town-v1/polaroid-next/frame-sage-tape.png" x="1057" y="796" width="205" height="154"/>
+  <image href="../../../assets/art/town-v1/polaroid-next/frame-daisy.png" x="1280" y="796" width="205" height="154"/>
+  <image href="../../../assets/art/town-v1/polaroid-next/frame-terracotta-tape.png" x="1501" y="796" width="205" height="154"/>
   <text x="1061" y="992" font-family="Microsoft YaHei, sans-serif" font-size="19" fill="#8e765c">中心透明，用户照片放在相框下面</text>
 </svg>

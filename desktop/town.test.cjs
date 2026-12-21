@@ -196,30 +196,6 @@ test('切到新的一天时收回桌面贴，画板保留历史日期', async t 
   assert.deepEqual(h.get(h.windows[0]).historyDates, ['2026-11-09']);
 });
 
-test('接笔框架在窄画板和正常画板都留出工具栏，分支和长链能继续编辑', () => {
-  const { frameOnPaper } = require('./sketch-assist.cjs');
-  const { SAFE } = require('./pen-sketch.cjs');
-  for (const width of [460, 620, 1072]) {
-    for (const graph of ['分支', '长链', '独立']) {
-      const frame = { title: graph, nodes: Array(6).fill('坐在左边沿着海岸看灯塔和老码头的橘猫'),
-        edges: graph === '独立' ? [] : Array.from({ length: 5 }, (_, i) => ({ from: graph === '分支' ? 0 : i, to: i + 1, label: '下一站' })) };
-      const paper = frameOnPaper(frame, width);
-      assert.ok(paper.width <= width && paper.height <= 940);
-      const { shapes, edges } = JSON.parse(paper.body);
-      assert.equal(edges.length, frame.edges.length);
-      const nodes = shapes.filter(s => !['text', 'sticker'].includes(s.kind));
-      assert.equal(nodes.length, 6);
-      assert.equal(shapes.filter(s => s.kind === 'sticker').length, 1);
-      assert.ok(shapes.some(s => s.accent === 'heading'));
-      for (const node of shapes) {
-        assert.ok(node.x >= SAFE.left && node.x + node.w <= paper.width - SAFE.right);
-        assert.ok(node.y >= SAFE.top && node.y + node.h <= paper.height - SAFE.bottom);
-        if (nodes.includes(node)) assert.equal(node.text.replaceAll('\n', ''), frame.nodes[0]);
-      }
-    }
-  }
-});
-
 test('模板册仅本地排版，空板原位可撤销，非空板另放，过期及越权请求不建板', async t => {
   const h = setup(t);
   h.controller.show();
@@ -1891,6 +1867,34 @@ test('P3：LRU 相纸缓存按 (host, account) 隔离、字节预算封顶、限
   emitState(state);
   assert.equal(adapter.cacheStats().entries, 0);
   assert.equal(adapter.cacheStats().bytes, 0);
+});
+
+test('相纸先到先显示，慢图不拦首屏，同批合并通知且离页不再回填', async () => {
+  const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
+  const day = '2026-12-21';
+  const assets = ['first', 'second', 'slow'].map(assetId => ({ assetId, workDate: day, placement: {} }));
+  const state = { today: day, viewDate: day, user: { id: 'a' }, notes: [], assets };
+  const incoming = [], slow = Promise.withResolvers();
+  let emit;
+  const url = 'data:image/png;base64,dGVzdA==';
+  const store = createStickyNotesAdapter({ notes: {
+    snapshot: () => state,
+    subscribe: fn => { emit = fn; },
+    readAssetDataUrl: async id => id === 'slow' ? slow.promise : url,
+  } });
+  store.subscribe(s => incoming.push(s.items.filter(i => i.srcRev).map(i => i.id)));
+  emit(state);
+  await store.assetUrl('second');
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.deepEqual(incoming, [[], ['first', 'second']]);
+  assert.equal(store.cacheStats().entries, 2);
+  const late = store.assetUrl('slow');
+  emit({ ...state, viewDate: '2026-12-20', assets: [] });
+  slow.resolve(url);
+  assert.equal(await late, '');
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.deepEqual(incoming, [[], ['first', 'second'], []]);
+  assert.equal(store.cacheStats().entries, 2);
 });
 
 test('画板只通知原图已就绪，编辑不重传；重载仍可读，切号同编号与移出画板立即失效', async t => {

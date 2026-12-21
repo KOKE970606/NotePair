@@ -67,7 +67,7 @@ function createStickyNotesAdapter({
   let cacheScope = scopeOf(latest);
   let assetOwnerEpoch = 0;
   let livePhotos = photoIds(latest);
-  let assetSyncToken = 0;
+  let imageNotice = null;
 
   function cancelRead(assetId) {
     const job = readQueue.get(assetId);
@@ -149,6 +149,8 @@ function createStickyNotesAdapter({
         .then(url => {
           if (!url || !current()) return '';
           storeAsset(id, url);
+          // 不等最慢的一张。相邻读完的照片共用一次通知，期间有常规更新就一并带上。
+          imageNotice ??= setTimeout(publish, 40);
           return url;
         })
         .catch(() => '')
@@ -156,6 +158,7 @@ function createStickyNotesAdapter({
           inFlightReads--;
           job.resolve(current() ? result : '');
           drainReadQueue();
+          if (!inFlightReads && imageNotice) publish();
         });
     }
   }
@@ -186,15 +189,6 @@ function createStickyNotesAdapter({
     }
     livePhotos = nextLive;
     latest = state;
-  }
-
-  /** 通过全局并发信号量补齐当前画板缺图，连续切页也不突破上限。 */
-  async function syncAssetSrc() {
-    const token = ++assetSyncToken;
-    const missing = [...livePhotos].filter(id => !hasCachedAsset(id));
-    if (!missing.length) return;
-    const results = await Promise.all(missing.map(assetId => assetUrl(assetId)));
-    if (token === assetSyncToken && results.some(Boolean)) publish();
   }
 
   function noteItem(note) {
@@ -247,6 +241,8 @@ function createStickyNotesAdapter({
   }
 
   function publish() {
+    clearTimeout(imageNotice);
+    imageNotice = null;
     const payload = snapshot();
     for (const listener of listeners) {
       try { listener(payload); } catch { /* 呈现层异常不阻断保存 */ }
@@ -256,7 +252,7 @@ function createStickyNotesAdapter({
   notes.subscribe((state) => {
     setLatest(state);
     publish();
-    void syncAssetSrc();
+    for (const id of livePhotos) if (!hasCachedAsset(id) && !assetLoads.has(id)) void assetUrl(id);
   });
 
   async function start() {

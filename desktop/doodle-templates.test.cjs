@@ -40,6 +40,32 @@ test('空板与模板使用同一可见范围，原尺寸不重排，小窗口�
   }
 });
 
+test('熊 CLI 与模板册共用九套版式，窄板保留可编辑的标题、说明、贴纸和完整关系', () => {
+  const { catalog, makeCard } = require('./doodle-cards.js');
+  const { fitPaper } = require('./doodle-templates.js');
+  for (const { kind } of catalog) {
+    const subtitle = kind === 'week' ? 'range' : 'intro';
+    const edits = { main: '周末计划', [subtitle]: '约小满去花市' };
+    const card = makeCard({ kind, day, edits });
+    for (const room of [460, 620, 1072]) {
+      const built = buildSketch({ edits }, { template: kind, day, room, visibleHeight: 720 });
+      const expected = JSON.parse(fitPaper(card, room, 720).body);
+      const { shapes, edges } = built.sheet;
+      const geometry = s => [s.kind, s.text, s.x, s.y, s.w, s.h];
+      assert.deepEqual(shapes.map(geometry), expected.shapes.map(geometry), kind);
+      assert.equal(shapes.find(s => s.id === 'main').text, edits.main);
+      assert.equal(shapes.find(s => s.id === subtitle).text, edits[subtitle]);
+      assert.equal(new Set(shapes.map(s => s.id)).size, shapes.length);
+      assert.ok(shapes.some(s => s.kind === 'sticker' && validSticker(s, [])));
+      assert.equal(edges.length, expected.edges.length);
+      assert.equal(edges.length > 0, kind === 'map' || kind === 'flow');
+      for (const e of edges) {
+        assert.ok(shapes.some(s => s.id === e.fromId) && shapes.some(s => s.id === e.toId));
+      }
+    }
+  }
+});
+
 test('普通框单行 Tab 分栏，右栏可留空，旧组和多行文字保留原来的排版', () => {
   const { columns, splitAtCaret } = require('./doodle-templates.js');
   const s = { kind: 'rect', text: '任务\t小满' };
