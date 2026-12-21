@@ -60,8 +60,8 @@ const DRINK_BIG = {
 };
 const JUG_ARTS = {
   jugWater: '<path d="M18.4 4.4 28 4.2 28.2 9.4C35.8 10.8 40 15.2 40 21.2L39.6 46.8C39.6 50.6 36.8 52.4 32.8 52.6L13.4 52.8C9.2 52.8 6.4 50.8 6.4 46.8L6.6 21.2C6.6 15.2 10.8 10.8 18.2 9.4Z" fill="#fbf8f1"/>'
-    + '<path d="M6.5 21.8C13.6 20.6 32.8 20.6 39.9 21.8L39.6 46.8C39.6 50.6 36.8 52.4 32.8 52.6L13.4 52.8C9.2 52.8 6.4 50.8 6.4 46.8Z" fill="#9fd3ec"/>'
-    + '<path d="M17.8 4.4 28.6 4.2 28.8 8.4 17.6 8.6Z" fill="#6dbbe6" stroke="#6f5a43" stroke-width="1.3" stroke-linejoin="round"/>'
+    + '<path d="M6.5 21.8C13.6 20.6 32.8 20.6 39.9 21.8L39.6 46.8C39.6 50.6 36.8 52.4 32.8 52.6L13.4 52.8C9.2 52.8 6.4 50.8 6.4 46.8Z" fill="#a6d2e7"/>'
+    + '<path d="M17.8 4.4 28.6 4.2 28.8 8.4 17.6 8.6Z" fill="#79bade" stroke="#6f5a43" stroke-width="1.3" stroke-linejoin="round"/>'
     + '<path d="M7.6 29.8C15.8 31.2 30.6 31.2 38.8 29.8M7.6 39.4C15.8 40.8 30.6 40.8 38.8 39.4" fill="none" stroke="#6f5a43" stroke-width="1.2" stroke-linecap="round" opacity=".55"/>'
     + '<path d="M12.4 22.8V45.4" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".62"/>'
     + '<path d="M39.8 23.6C44.2 23.2 44.6 31.8 39.8 32.2" fill="none" stroke="#6f5a43" stroke-width="1.5" stroke-linecap="round"/>'
@@ -76,13 +76,13 @@ const JUG_ARTS = {
     + '<path d="M12.2 19.6 29.4 19.2 33 34.4C34.4 44.6 30.4 52 21 52.2 11.4 52.2 7.4 44.8 9 34.4Z" fill="none" stroke="#6f5a43" stroke-width="1.55" stroke-linejoin="round"/>',
   jugMilk: '<path d="M12.6 20.6C12.2 7.8 33.8 7.8 33.4 20.6" fill="none" stroke="#6f5a43" stroke-width="1.5" stroke-linecap="round"/>'
     + '<path d="M12.8 18.4 33.2 18.2 36.8 26.8 36.8 49.4C36.8 51.6 35 52.8 32.4 52.8L13.6 53C11 53 9.2 51.6 9.2 49.4L9.2 26.8Z" fill="#fffdf8"/>'
-    + '<path d="M9.3 32.8 36.7 32.4 36.7 39.6 9.3 40Z" fill="#9db9dc" opacity=".88"/><path d="M23 42.4C21.2 44.8 21.4 47.4 23.2 47.4 25 47.4 25.2 44.8 23 42.4Z" fill="#9db9dc"/>'
+    + '<path d="M9.3 32.8 36.7 32.4 36.7 39.6 9.3 40Z" fill="#a1b9d6" opacity=".88"/><path d="M23 42.4C21.2 44.8 21.4 47.4 23.2 47.4 25 47.4 25.2 44.8 23 42.4Z" fill="#a1b9d6"/>'
     + '<path d="M11.6 15.2 34.4 14.8 34.6 18.4 11.4 18.6Z" fill="#e9eff8" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/>'
     + '<path d="M9.4 26.8 36.6 26.4" fill="none" stroke="#6f5a43" stroke-width="1.35" stroke-linecap="round"/>'
     + '<path d="M12.8 18.4 33.2 18.2 36.8 26.8 36.8 49.4C36.8 51.6 35 52.8 32.4 52.8L13.6 53C11 53 9.2 51.6 9.2 49.4L9.2 26.8Z" fill="none" stroke="#6f5a43" stroke-width="1.55" stroke-linejoin="round"/>',
   jugTea: '<path d="M10.4 20.6C8.8 10.4 37.2 10.4 35.6 20.6" fill="none" stroke="#6f5a43" stroke-width="1.45" stroke-linecap="round"/>'
-    + '<path d="M27.4 15.8 32.4 3.4" fill="none" stroke="#e9a3a0" stroke-width="3.2" stroke-linecap="round"/>'
-    + '<path d="M8.8 19.6 37.2 19.2 34.8 49.6C34.6 51.8 33.2 52.8 31 52.8L15 53C12.8 53 11.4 51.8 11.2 49.6Z" fill="#d9b48c"/>'
+    + '<path d="M27.4 15.8 32.4 3.4" fill="none" stroke="#e2a6a4" stroke-width="3.2" stroke-linecap="round"/>'
+    + '<path d="M8.8 19.6 37.2 19.2 34.8 49.6C34.6 51.8 33.2 52.8 31 52.8L15 53C12.8 53 11.4 51.8 11.2 49.6Z" fill="#d5b594"/>'
     + '<path d="M9.4 20.2 36.6 19.8 36.2 25.4C29.8 26.8 16.4 26.6 9.8 25.2Z" fill="#f7ebd8" opacity=".88"/>'
     + '<g fill="#4a3426"><circle cx="15.2" cy="48.8" r="2.2"/><circle cx="20.4" cy="49.4" r="2.2"/><circle cx="25.8" cy="49" r="2.2"/><circle cx="30.8" cy="48.6" r="2.2"/>'
     + '<circle cx="17.8" cy="44.8" r="2.1"/><circle cx="23.2" cy="45.2" r="2.1"/><circle cx="28.4" cy="44.6" r="2.1"/><circle cx="20.6" cy="41.2" r="2"/></g>'
@@ -93,7 +93,7 @@ const fmtKeys = n => String(Math.max(0, Math.floor(n))).replace(/\B(?=(\d{3})+(?
 /** 抽屉第二排的图标：一样东西，旁边斜放一张画着三根条的小方格纸。 */
 const sheetIcon = art => `<svg viewBox="0 0 44 40" aria-hidden="true"><g transform="translate(1 2) scale(.88)">${art}</g>`
   + '<g transform="rotate(5 32 26)"><path d="M21.4 14.2 41.6 13.8 42 37.4 21.6 37.8Z" fill="#fbf8f1" stroke="#6f5a43" stroke-width="1.3" stroke-linejoin="round"/>'
-  + '<path d="M21.6 20h20.2M21.6 26h20.2M21.6 32h20.2M28.2 14v23.6M35 13.9v23.6" stroke="#9db9dc" stroke-width=".7"/>'
+  + '<path d="M21.6 20h20.2M21.6 26h20.2M21.6 32h20.2M28.2 14v23.6M35 13.9v23.6" stroke="#a1b9d6" stroke-width=".7"/>'
   + '<path d="M25 34.2V28.6M31.6 34.2V23M38.2 34.2V18" stroke="#df6b3c" stroke-width="2.4" stroke-linecap="round"/></g></svg>';
 const sheetWord = (key, params) => NotePair.t('sheets.' + key, params);
 // 年度页每次刷新最多画 48 根条，同一种语言的月份读法只需格式化一次。

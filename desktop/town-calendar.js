@@ -32,7 +32,7 @@ function mostColor(colors) {
   for (const color of colors || []) if (typeof color === 'string' && color) counts.set(color, (counts.get(color) || 0) + 1);
   let best = '', most = 0;
   for (const [color, n] of counts) if (n > most) { best = color; most = n; }
-  return best;
+  return paperTint(best);
 }
 function fillBook(month) {
   bookMonth = month;
@@ -79,7 +79,7 @@ function fillBook(month) {
       const wash = mostColor(info.colors);
       if (wash) { cell.classList.add('has-wash'); cell.style.setProperty('--wash', wash); }
       const dots = document.createElement('span'); dots.className = 'book-dots';
-      for (const color of info.colors) { const dot = document.createElement('i'); dot.style.background = color; dots.append(dot); }
+      for (const color of info.colors) { const dot = document.createElement('i'); dot.style.background = paperTint(color); dots.append(dot); }
       if (info.photos) { const photo = document.createElement('i'); photo.className = 'is-photo'; dots.append(photo); }
       cell.append(dots);
       label.push(boardWord('counts', info));
@@ -192,7 +192,7 @@ async function goDay(date, cell, info) {
     const sheet = document.createElement('div');
     sheet.className = 'day-lift';
     sheet.style.cssText = `left:${from.left}px;top:${from.top}px;width:${from.width}px;height:${from.height}px;`;
-    sheet.style.setProperty('--paper', info?.colors?.[0] || '#fbf8f1');
+    sheet.style.setProperty('--paper', paperTint(info?.colors?.[0] || '#fbf8f1'));
     document.body.append(sheet);
     const lift = sheet.animate([
       { transform: 'none', opacity: 1 },

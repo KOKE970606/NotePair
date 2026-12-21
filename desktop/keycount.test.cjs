@@ -323,8 +323,8 @@ test('知识库在暖白纸左侧竖排主题和零散小签，页眉盖条数�
   assert.match(css, /\.kb-page \{[^}]*overflow: auto;/);
   assert.match(html, /ll-imprint kb-page-stamp/);
   assert.match(css, /\.kb-tagrow\.is-single \.kb-tape/);
-  assert.match(css, /\.kb-points > li::before \{[^}]*background: #f6cf5a;/);
-  assert.match(css, /\.kb-points \.kb-sub li::before \{[^}]*background: #6f9ed1;/);
+  assert.match(css, /\.kb-points > li::before \{[^}]*background: #f1d072;/);
+  assert.match(css, /\.kb-points \.kb-sub li::before \{[^}]*background: #769ec9;/);
 });
 
 test('知识库在抽屉、拖动预览和顶栏共用一枚图标', () => {

@@ -38,7 +38,7 @@
 #stickerPicker [data-page] { padding: 0 4px; color: #82715e; white-space: nowrap; }
 :lang(en) #stickerPicker .sticker-tabs { gap: 8px; font-size: 14.5px; }
 :lang(en) #stickerPicker [data-page] { padding: 0 2px; }
-#stickerPicker [data-page][aria-pressed="true"] { color: #3f3026; background: linear-gradient(178deg, transparent 65%, #ffe384 65% 86%, transparent 90%); }
+#stickerPicker [data-page][aria-pressed="true"] { color: #3f3026; background: linear-gradient(178deg, transparent 65%, #fbe495 65% 86%, transparent 90%); }
 .sticker-close { margin-left: auto; }
 .sticker-close img { width: 23px; }
 .sticker-grid {
@@ -49,7 +49,7 @@
 #stickerPicker [data-art] { border-radius: 9px 7px 11px 8px; }
 #stickerPicker [data-art] img { width: 35px; height: 35px; object-fit: contain; }
 #stickerPicker [data-art]:hover { background: #88725110; }
-#stickerPicker [data-art][aria-pressed="true"] { background: #ffecae; box-shadow: inset 0 0 0 1px #b8791c42; }
+#stickerPicker [data-art][aria-pressed="true"] { background: #fcecb8; box-shadow: inset 0 0 0 1px #b8791c42; }
 #stickerPicker .sticker-add { grid-column: span 2; border: 1px dashed #af9675; border-radius: 8px 12px; }
 #stickerPicker hr { border: 0; height: 1px; margin: 0 0 4px; background: #cebfa8; }
 .sticker-setting { min-height: 34px; color: #776350; justify-content: space-between; }

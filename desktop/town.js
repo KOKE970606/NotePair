@@ -5,8 +5,10 @@ const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 画板胶带：颜色取自这组胶带色的便利贴记录，画成固定大小的一条彩色胶带，用来给一片区域写个标签。
 const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9', '#f3e6cf', '#f7d5dc', '#d3e4f1'];
 const isTape = item => !!item && TAPE_COLORS.includes(item.color);
-// 数据仍沿用现有八种颜色，胶带卷、拖动预览、色板和纸面统一使用主题显示色。
+// 只在显示时换色。记录、色板选中判定和拖出新贴仍使用原色值。
 function paperTint(color) {
+  const paper = COLORS.indexOf(color);
+  if (paper >= 0) return `var(--board-paper-${paper + 1}, ${color})`;
   const index = TAPE_COLORS.indexOf(color);
   return index < 0 ? color : `var(--ll-tape-${index + 1}, ${color})`;
 }
@@ -144,6 +146,12 @@ function catchKb() {
 }
 if (town) {
   document.body.classList.add('town');
+  // 每次打开面板只选一次。翻日、重绘和切语言都不打扰它。
+  const bear = document.querySelector('.board-bear img');
+  const writing = Math.random() < .3;
+  bear.classList.toggle('writing', writing);
+  bear.onerror = () => { bear.hidden = true; };
+  bear.src = writing ? '../assets/looseleaf/board-bear-writing.png' : '../assets/looseleaf/board-bear-poses.png';
   document.title = boardWord('board');
   document.getElementById('townScene').hidden = false;
   document.getElementById('openDailyReview').onclick = () => void openDailyReview();
@@ -239,7 +247,7 @@ function celebrateCarry(sourceEl, { color = '#fff0ad', key = '', container = nul
 
   const flyer = document.createElement('div');
   flyer.className = 'carry-flyer';
-  flyer.style.setProperty('--paper', color || '#fff0ad');
+  flyer.style.setProperty('--paper', paperTint(color || '#fff0ad'));
   const w = Math.max(88, Math.min(180, rect.width * 0.45));
   const h = Math.max(66, Math.min(130, rect.height * 0.45));
   const startX = rect.left + rect.width * 0.28;
@@ -1708,8 +1716,8 @@ document.addEventListener('pointerup', endGesture);
 document.addEventListener('pointercancel', endGesture);
 document.addEventListener('lostpointercapture', endGesture);
 
-/* ---- 空的一天：今天完全空白时，页角坐着一只捧着空白小纸的手绘熊，
-   旁边随机几个涂鸦（笑脸 / 太阳 / 花朵 / 小鸟），加一行很淡的铅笔字。放上任何东西（喝水一排喝过一杯也算）就收起。
+/* ---- 空的一天：白熊旁边随机几个涂鸦（笑脸 / 太阳 / 花朵 / 小鸟），加一行很淡的铅笔字。
+   放上任何东西（喝水一排喝过一杯也算）就收起涂鸦和字，底层的白熊保留。
    涂鸦是 GPT 画的手账涂鸦（《柒豆熊IP-设计记录》第 14 节），放在 assets/looseleaf/doodle/（窗口、知识库、来信、登录页都从这一处拿）；哪张还没有就不画那张。
    同一天里组合不变（按日期取随机数），换一天换一组。 */
 const BLANK_DOODLES = {
@@ -1747,10 +1755,6 @@ function syncBlankDay(next, visible) {
     doodleImg(pick(BLANK_DOODLES.sky), 'doodle is-sky'),
     doodleImg(pick(BLANK_DOODLES.ground), 'doodle is-ground'),
   );
-  const bear = blankDay.querySelector('.blank-bear');
-  bear.onerror = () => { bear.hidden = true; };
-  bear.hidden = false;
-  bear.src = '../assets/looseleaf/doodle/bear-sitting.png';
   blankDay.querySelector('.blank-line').textContent = boardWord(pick(BLANK_LINES));
 }
 

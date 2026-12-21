@@ -18,7 +18,7 @@ function syncKit(next) {
   document.getElementById('kitTape').hidden = !writable;
   const kitBox = document.getElementById('kitBox');
   if (kitBox) kitBox.hidden = !isHistory() || (typeof kbVisible === 'function' ? !kbVisible(next) : (!!next.solo && !next.aiReady));
-  document.getElementById('kitPad').style.setProperty('--kit-paper', kitPaper);
+  document.getElementById('kitPad').style.setProperty('--kit-paper', paperTint(kitPaper));
   document.getElementById('kitTape').style.setProperty('--kit-tape', paperTint(kitTape));
 }
 // 抽出的手感和从小熊手里拉纸一致：先绷紧（纸还小、被拉长，文具被扯歪），拖过一段「啵」地脱手，再展开。

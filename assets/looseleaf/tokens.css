@@ -42,24 +42,25 @@
   --ll-check-ink: #2f6b45;
   --ll-check-no: #b23a28;
 
+  /* 手账装饰色保持旧版 OKLCH 明度与色相，色度降至 85%。不改正文和紧急、完成等状态色。 */
   --ll-tomato: #e8483a;
-  --ll-tangerine: #f1a547;
-  --ll-lemon: #fbd63a;
-  --ll-grass: #72c56a;
-  --ll-teal: #4ebda8;
-  --ll-sky: #60abe3;
-  --ll-grape: #a38ade;
-  --ll-bubblegum: #ec84ae;
+  --ll-tangerine: #e9a95e;
+  --ll-lemon: #f6d760;
+  --ll-grass: #7dc276;
+  --ll-teal: #62baa8;
+  --ll-sky: #6caada;
+  --ll-grape: #a28dd4;
+  --ll-bubblegum: #e38bad;
 
   /* 胶带按 TAPE_COLORS 原有顺序显色。编号只管外观，原稿里的颜色仍用于辨认记录。 */
-  --ll-tape-1: #f49e77; /* 蜜橘 */
-  --ll-tape-2: #84cfa7; /* 薄荷 */
-  --ll-tape-3: #f2cb62; /* 蜂蜜黄 */
-  --ll-tape-4: #83bbe5; /* 晴蓝 */
-  --ll-tape-5: #c29cde; /* 葡萄 */
-  --ll-tape-6: #f6dfaf; /* 熊 */
-  --ll-tape-7: #f4c5d0; /* 爪印 */
-  --ll-tape-8: #bfdbef; /* 7 */
+  --ll-tape-1: #eca281; /* 蜜橘 */
+  --ll-tape-2: #8eccaa; /* 薄荷 */
+  --ll-tape-3: #edcc77; /* 蜂蜜黄 */
+  --ll-tape-4: #8bbade; /* 晴蓝 */
+  --ll-tape-5: #bf9fd7; /* 葡萄 */
+  --ll-tape-6: #f3dfb7; /* 熊 */
+  --ll-tape-7: #efc7d0; /* 爪印 */
+  --ll-tape-8: #c3daeb; /* 7 */
 
   --ll-tape: rgb(246 244 236 / 0.5);
   --ll-tape-edge: rgb(140 135 120 / 0.35);

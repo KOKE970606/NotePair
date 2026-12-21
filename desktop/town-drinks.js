@@ -7,14 +7,14 @@ const MUG_PATH = 'M3.8 17.4 19 17 18.6 34.2C18.6 36.4 17.2 37.4 15.2 37.4L7.4 37
 const CARTON_PATH = 'M4.6 16.6 8.6 9.8 8.6 6.6 16.4 6.4 16.6 9.6 20.4 16.2 20.6 37 4.4 37.2Z';
 const TEA_CUP_PATH = 'M5.2 16 19.8 15.8 18 36.8C17.9 37.4 17.4 37.6 16.8 37.6L8.2 37.8C7.6 37.8 7.1 37.4 7 36.8Z';
 const CUPS = {
-  water: { body: BOTTLE_PATH, outline: BOTTLE_PATH, liquid: '#9fd3ec', level: 40,
+  water: { body: BOTTLE_PATH, outline: BOTTLE_PATH, liquid: '#a6d2e7', level: 40,
     extra: '<path d="M7 21.5v9" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>' },
   coffee: { body: MUG_PATH, outline: `${MUG_PATH}M18.9 21.4C23 20.8 24 25.8 22.6 28.2 21.6 30 19.9 30.4 18.7 30.2`, liquid: '#8a5a3b', level: 16,
     extra: '<path d="M8.4 14.2C7 12.4 9.6 11 8.2 8.8M13.6 14C12.2 12.2 14.8 10.8 13.4 8.6" fill="none" stroke="#8e887f" stroke-width="1.2" stroke-linecap="round" opacity=".7"/>' },
   milk: { body: CARTON_PATH, outline: `${CARTON_PATH}M4.6 16.6 20.4 16.2M8.6 9.8 16.6 9.6`, liquid: '#fffdf8', level: 0,
-    extra: '<path d="M4.5 23.8 20.5 23.4 20.5 28.6 4.5 29Z" fill="#9db9dc" opacity=".85"/><path d="M12.4 31.2C11.2 32.6 11.4 34 12.6 34 13.8 34 14 32.6 12.4 31.2Z" fill="#9db9dc"/>' },
-  tea: { body: TEA_CUP_PATH, outline: `${TEA_CUP_PATH}M3.8 16.2C3.6 11.6 21.4 11.4 21.2 15.8Z`, liquid: '#d9b48c', level: 8,
-    deco: '<path d="M14.2 12.4 17.4 2.4" fill="none" stroke="#e9a3a0" stroke-width="2.2" stroke-linecap="round"/>',
+    extra: '<path d="M4.5 23.8 20.5 23.4 20.5 28.6 4.5 29Z" fill="#a1b9d6" opacity=".85"/><path d="M12.4 31.2C11.2 32.6 11.4 34 12.6 34 13.8 34 14 32.6 12.4 31.2Z" fill="#a1b9d6"/>' },
+  tea: { body: TEA_CUP_PATH, outline: `${TEA_CUP_PATH}M3.8 16.2C3.6 11.6 21.4 11.4 21.2 15.8Z`, liquid: '#d5b594', level: 8,
+    deco: '<path d="M14.2 12.4 17.4 2.4" fill="none" stroke="#e2a6a4" stroke-width="2.2" stroke-linecap="round"/>',
     extra: '<g fill="#4a3426"><circle cx="10" cy="34.2" r="1.3"/><circle cx="12.9" cy="34.6" r="1.3"/><circle cx="15.6" cy="34" r="1.3"/><circle cx="11.5" cy="31.6" r="1.3"/><circle cx="14.4" cy="31.6" r="1.3"/></g>' },
 };
 /** 一排里的一个杯子：空杯只有虚线，喝过的杯子从杯底涨满（CSS 按 --level 裁）。 */
@@ -43,13 +43,13 @@ const drinkAtLabel = (drink, index, time) => drinkWord(drink.unit + 'At', { inde
 const drinkSipLabel = drink => drinkWord(drink.sipKey);
 const DRINKS = {
   [WATER_COLOR]: { key: 'water', unit: 'bottle', sipKey: 'sipWater', width: 380, goal: WATER.goal, softFrom: WATER.softFrom, sum: n => liters(n),
-    paper: '#e1f2fb', badge: '#bce2f6', ink: '#6dbbe6' },
+    paper: '#e3f2f9', badge: '#c1e1f2', ink: '#79bade' },
   [COFFEE_COLOR]: { key: 'coffee', unit: 'cup', sipKey: 'sipCoffee', width: 240, sum: n => drinkWord('coffeeSum', { value: n * COFFEE_MG, unit: 'mg' }), pile: n => ['bean', n * COFFEE_MG / 50],
-    paper: '#f6e7d6', badge: '#ebcfb0', ink: '#b07a52' },
+    paper: '#f4e7d9', badge: '#fff8eb', ink: '#aa7c5b' },
   [MILK_COLOR]: { key: 'milk', unit: 'cup', sipKey: 'sipMilk', width: 240, sum: n => drinkCount(DRINKS[MILK_COLOR], n),
-    paper: '#ecf0fc', badge: '#d3ddf6', ink: '#8faee0' },
+    paper: '#edf0fa', badge: '#d5ddf2', ink: '#94aed8' },
   [TEA_COLOR]: { key: 'tea', unit: 'cup', sipKey: 'sipTea', width: 240, sum: n => drinkWord('teaSum', { value: n * TEA_SUGAR_G, unit: 'g' }), pile: n => ['cube', Math.round(n * TEA_SUGAR_G / SUGAR_CUBE_G)],
-    paper: '#fde5d6', badge: '#f8caae', ink: '#ee9b6c' },
+    paper: '#fae6d9', badge: '#f3ccb4', ink: '#e69f78' },
 };
 const drinkOf = item => DRINKS[item?.color] || DRINKS[WATER_COLOR];
 /** 语言切换时就地更新饮品节点文字和读屏属性，不重放动画、不丢焦点。 */

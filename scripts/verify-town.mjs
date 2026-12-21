@@ -765,7 +765,8 @@ async function verifyTown(app, board) {
   // 11-26 起新账号不再自动建空白规划贴。空白页只显示页角的熊和涂鸦。
   await waitFor('空白的一天有页角熊和涂鸦', () => board.eval(`(() => {
     const blank = document.getElementById('blankDay');
-    return !blank.hidden && blank.querySelector('.blank-bear').naturalWidth > 0
+    const bear = document.querySelector('.board-bear');
+    return !blank.hidden && bear.querySelector('img').naturalWidth > 0 && getComputedStyle(bear).pointerEvents === 'none'
       && blank.querySelectorAll('.blank-doodles img').length === 3 && !!blank.querySelector('.blank-line').textContent;
   })()`));
   assert.ok(!(await noteState(board)).items.some(row => row.id.startsWith('daily-plan-')), '新账号不自动建规划贴');
@@ -808,7 +809,8 @@ async function verifyTown(app, board) {
     board.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: rect.left + 65, clientY: rect.top + 58 }));
   })()`);
   const note = await waitFor('双击背景创建正式贴', async () => (await noteState(board))?.items.find(row => row.kind === 'note'));
-  await waitFor('有了第一张贴页角熊就收起', () => board.eval("document.getElementById('blankDay').hidden"));
+  await waitFor('有了第一张贴只收起空页涂鸦，白熊留在纸下', () => board.eval(`document.getElementById('blankDay').hidden
+    && document.querySelector('.board-bear img').getBoundingClientRect().width > 0`));
   assert.equal(note.x, 65);
   assert.equal(note.y, 58);
   await typeNote(board, note.id, '小镇同一张正式贴');

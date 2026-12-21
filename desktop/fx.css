@@ -5,7 +5,7 @@ html, body {
 }
 .paper, .flyer {
   position: absolute; left: 0; top: 0; will-change: transform;
-  background-color: var(--paper, #fff0ad);
+  background-color: oklch(from var(--paper, #fff0ad) l calc(c * .85) h);
   box-shadow:
     0 calc(2px + 12px * var(--lift, 0)) calc(5px + 22px * var(--lift, 0)) rgba(84, 70, 50, calc(.10 + .10 * var(--lift, 0))),
     0 1px 2px rgba(84, 70, 50, calc(.10 * var(--shadow, 1)));

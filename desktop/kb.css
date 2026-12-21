@@ -39,7 +39,7 @@ body { padding: 10px; box-sizing: border-box; color: var(--ll-ink); }
 }
 .kb-bar h1::after, .kb-page-head h2::after {
   content: ""; position: absolute; z-index: -1; right: -4px; bottom: 1px; height: .54em;
-  background: #f3ce6c9c; mask: url("../assets/looseleaf/crayon-fill.svg") center / 100% 100%;
+  background: #eecf7f9c; mask: url("../assets/looseleaf/crayon-fill.svg") center / 100% 100%;
   transform: rotate(-3deg);
 }
 .kb-bar h1::after { width: 3.45em; }
@@ -157,7 +157,7 @@ body:has(.kb-tagrow.is-dragging) * { cursor: var(--cur-pinch-closed, grabbing) !
 }
 .kb-summary::before {
   content: ""; position: absolute; top: -10px; left: 50%; width: 87px; height: 22px;
-  background: var(--kb-band), #9bcdb6b8; clip-path: var(--ll-torn);
+  background: var(--kb-band), #a1cbb7b8; clip-path: var(--ll-torn);
   transform: translateX(-50%) rotate(-4deg); pointer-events: none;
 }
 @media (max-width: 650px) {
@@ -181,14 +181,14 @@ body:has(.kb-tagrow.is-dragging) * { cursor: var(--cur-pinch-closed, grabbing) !
 .kb-points > li:last-child { padding-bottom: 0; border-bottom: 0; }
 .kb-points > li::before {
   content: ""; position: absolute; left: 1px; top: 7px; width: 11px; height: 11px; border-radius: 52% 45% 57% 46%;
-  background: #f6cf5a; border: 1.3px solid #6f5a43;
+  background: #f1d072; border: 1.3px solid #6f5a43;
 }
 /* 次点：挂在主点下面，悠哉体 + 蓝色小圆点；不折叠，一眼分得出主次。 */
 .kb-sub { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .kb-points .kb-sub li { position: relative; padding-left: 15px; font: 400 16px/1.75 var(--ll-reading-font); color: var(--ll-pencil-text); }
 .kb-points .kb-sub li::before {
   content: ""; position: absolute; left: 3px; top: 10px; width: 5.5px; height: 5.5px; border-radius: 50%;
-  background: #6f9ed1;
+  background: #769ec9;
 }
 .kb-summary.is-busy .kb-points { opacity: .55; }
 .kb-summary .kb-note { margin: 6px 0 0; font: 13px var(--ll-reading-font); color: var(--ll-pencil-text); }

@@ -605,9 +605,9 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
   box-shadow: 0 0 0 .6px rgb(var(--ll-shade) / .28);
   background: var(--ll-note-fiber) 0 0 / 240px, #f8dce1; background-blend-mode: multiply;
 }
-#kitPad i:nth-child(1) { transform: rotate(-9deg) translate(-2px, 1px); background-color: #dcecf4; }
-#kitPad i:nth-child(2) { transform: rotate(5deg) translate(2px, 0); background-color: #dfead6; }
-#kitPad i:nth-child(3) { background-color: var(--kit-paper, #fff0ad); }
+#kitPad i:nth-child(1) { transform: rotate(-9deg) translate(-2px, 1px); background-color: var(--board-paper-5); }
+#kitPad i:nth-child(2) { transform: rotate(5deg) translate(2px, 0); background-color: var(--board-paper-3); }
+#kitPad i:nth-child(3) { background-color: var(--kit-paper, var(--board-paper-1)); }
 #kitTape svg, #kitBox svg { display: block; width: 44px; height: 40px; }
 .kit-ghost {
   position: fixed; left: 0; top: 0; z-index: 900; pointer-events: none;
@@ -662,7 +662,7 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
   position: static; display: flex; align-items: flex-end; gap: 7px; letter-spacing: 0;
 }
 [data-looseleaf="board"] #townDate .day-num {
-  font: 400 50px/.86 var(--ll-title-font); color: var(--ll-ink-you); letter-spacing: -.02em;
+  font: 400 50px/.86 var(--ll-title-font); color: #335193; letter-spacing: -.02em;
   transform: rotate(-3deg); transform-origin: left bottom;
 }
 [data-looseleaf="board"] #townDate .day-side { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding-bottom: 2px; }
@@ -901,7 +901,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 #monthBook .book-tabs { position: absolute; z-index: 1; right: -4px; top: 34px; display: flex; flex-direction: column; gap: 3px; }
 #monthBook .book-tabs button {
   --flag: #9db9dc; width: 46px; padding: 4px 0 4px 9px; text-align: left; font: 15px/1.3 var(--ll-title-font, var(--ll-ui-font)); color: var(--ll-ink-soft);
-  background-color: color-mix(in srgb, var(--flag) 26%, #fffdf8); border-radius: 0 8px 8px 0;
+  background-color: color-mix(in srgb, var(--flag-ink) 26%, #fffdf8); border-radius: 0 8px 8px 0;
   box-shadow: 1px 1px 2px rgb(var(--ll-shade) / .2), inset 0 0 0 1px rgb(110 85 55 / .16);
   transform: rotate(-1deg); transition: transform .14s ease, background-color .14s ease;
 }
@@ -911,7 +911,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 #monthBook .book-tabs button:is(:nth-child(9), :nth-child(10), :nth-child(11)) { --flag: #f2a98f; }
 #monthBook .book-tabs button:not(:disabled):hover { transform: translateX(4px) rotate(-2deg); }
 #monthBook .book-tabs button:disabled { opacity: .35; cursor: default; }
-#monthBook .book-tabs button[aria-current="true"] { background-color: var(--flag); color: var(--ll-ink); transform: translateX(7px); }
+#monthBook .book-tabs button[aria-current="true"] { background-color: var(--flag-ink); color: var(--ll-ink); transform: translateX(7px); }
 .day-lift {
   position: fixed; z-index: 160; pointer-events: none; transform-origin: 0 0;
   background: var(--ll-note-fiber) 0 0 / 240px, var(--paper); background-blend-mode: multiply;
@@ -1064,7 +1064,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
 [data-looseleaf="board"] .note[data-paper="#dfead6"] .draft p[data-head="1"]:nth-of-type(4n+1) { --crayon: var(--ll-grape); }
 [data-looseleaf="board"] .note[data-paper="#dcecf4"] .draft p[data-head="1"]:nth-of-type(4n+2) { --crayon: var(--ll-tangerine); }
 [data-looseleaf="board"] .note[data-paper="#f8dce1"] .draft p[data-head="1"]:nth-of-type(4n+3) { --crayon: var(--ll-teal); }
-[data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"]:nth-of-type(4n) { --crayon: #ed8767; }
+[data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"]:nth-of-type(4n) { --crayon: #e48d72; }
 [data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"]:nth-of-type(4n+1) { --crayon: var(--ll-grass); }
 [data-looseleaf="board"] .note[data-paper="#fff0ad"] .draft p[data-head="1"]:nth-of-type(4n+2) { --crayon: var(--ll-sky); }
 /* 贴内胶带：用户自己挑的颜色优先于自动轮换。 */
@@ -1164,6 +1164,7 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 }
 [data-looseleaf="board"] .note.is-drink .drink-sum,
 [data-looseleaf="board"] .note.is-drink .drink-time { font-family: var(--ll-reading-font); color: var(--ll-pencil-text, #6b6660); }
+[data-looseleaf="board"] .note.is-coffee .drink-sum { color: #473022; font-weight: 700; }
 .kit-ghost--drink { width: 160px; height: 40px; border-radius: var(--ll-pen-corners); background: var(--ll-paper-grain), var(--paper, var(--ll-slip)); box-shadow: var(--ll-paper-shadow); }
 
 /* 二级抽屉打开时：底下垫一块浅牛皮纸托盘，和右边直接摆着的常驻文具分开。 */
@@ -1201,10 +1202,11 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
   display: flex; align-items: flex-start; gap: 8px;
   clip-path: inset(-12px -8px 0); /* 签尾始终裁在纸沿，翻页时也一样。 */
 }
+#monthBook .book-tabs button, #drinkSheet .sheet-range button { --flag-ink: oklch(from var(--flag) l calc(c * .85) h); }
 #drinkSheet .sheet-range button {
   --flag: #f3cf6b; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   width: 84px; height: 42px; padding: 6px 0 15px; border: 0; font: 15px/1.2 var(--ll-title-font, var(--ll-ui-font)); letter-spacing: .04em; color: var(--ll-ink-soft); cursor: pointer;
-  background-color: color-mix(in srgb, var(--flag) 34%, var(--ll-slip)); border-radius: 5px 7px 0 0; box-shadow: 1px -1px 2px rgb(var(--ll-shade) / .14);
+  background-color: color-mix(in srgb, var(--flag-ink) 34%, var(--ll-slip)); border-radius: 5px 7px 0 0; box-shadow: 1px -1px 2px rgb(var(--ll-shade) / .14);
   transform: rotate(-2deg); transform-origin: center bottom; transition: transform .18s ease;
 }
 #drinkSheet .sheet-range button[data-range="month"] { --flag: #f2a98f; transform: rotate(1.5deg); }
@@ -1212,7 +1214,7 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 #drinkSheet .sheet-range svg { width: 17px; height: 17px; flex-shrink: 0; fill: none; stroke: #6f5a43; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #drinkSheet .sheet-range button:hover { transform: translateY(-3px) rotate(-3deg); }
 #drinkSheet .sheet-range button[aria-pressed="true"] {
-  background-color: color-mix(in srgb, var(--flag) 47%, var(--ll-slip));
+  background-color: color-mix(in srgb, var(--flag-ink) 47%, var(--ll-slip));
   color: var(--ll-ink); transform: translateY(-2px) scale(1.05);
   box-shadow: 0 -1px 2px rgb(var(--ll-shade) / .14);
 }
@@ -1221,7 +1223,7 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 }
 #drinkSheet .sheet-range button[aria-pressed="true"] span::after {
   content: ''; position: absolute; inset-inline: 0; bottom: -6px; height: 7px;
-  background-color: color-mix(in srgb, var(--flag) 56%, var(--ll-ink));
+  background-color: color-mix(in srgb, var(--flag-ink) 56%, var(--ll-ink));
   mask: var(--ll-wavy-line) left center / 26px 7px repeat-x;
 }
 #drinkSheet .sheet-range button:focus-visible { outline: none; }

@@ -437,7 +437,7 @@
 }
 
 .sketch-text-card .size-btn.is-active {
-  background: #fff0ad;
+  background: #fdf0b8;
   color: var(--ll-ink, #2a2420);
   box-shadow: inset 0 0 0 1px rgb(111 90 67 / .32);
 }
@@ -927,7 +927,7 @@ body:not(.is-folded) .note.is-sketch:not(.doodle-active) .sketch-root > :is(.ske
 }
 [data-looseleaf="board"] #dailyReviewTitle::after {
   content: ''; position: absolute; inset: auto 0 2px 80px; height: 9px;
-  background: #ffdf7b; transform: rotate(-1deg); opacity: .72; mix-blend-mode: multiply;
+  background: #fbe08d; transform: rotate(-1deg); opacity: .72; mix-blend-mode: multiply;
 }
 [data-looseleaf="board"] #dailyReviewBody { max-height: calc(86vh - 106px); padding: 0 6px 6px; margin: 0 -6px; font-size: 16px; }
 [data-looseleaf="board"] #dailyReviewBody .review-date { margin: 0 0 20px 80px; font-size: 14px; letter-spacing: .04em; color: #806d58; }
@@ -950,7 +950,7 @@ body:not(.is-folded) .note.is-sketch:not(.doodle-active) .sketch-root > :is(.ske
 }
 [data-looseleaf="board"] #dailyReviewBody .review-doodle::before {
   content: ''; position: absolute; left: calc(50% - 42px); top: -9px; width: 84px; height: 18px;
-  background: var(--tape-stripes), #ffde8c; clip-path: var(--tape-ends); transform: rotate(-4deg);
+  background: var(--tape-stripes), #fbdf9b; clip-path: var(--tape-ends); transform: rotate(-4deg);
 }
 [data-looseleaf="board"] #dailyReviewBody .review-doodle:hover { border-color: #9d7853; }
 .review-doodle svg { width: 100%; height: 116px; margin: 2px 0 7px; pointer-events: none; }
