@@ -1075,9 +1075,15 @@ function createDesktopTray(opts) {
     point: item => positions.get(item.key) || fromScreenPoint(item.x, item.y),
     async enumerate() {
       const turn = generation;
-      if (stopping || deleting || pasting || dropping || drawerPull) throw Error('桌面正忙');
+      const checkAvailable = () => {
+        if (turn !== generation || stopping || deleting || pasting || dropping || drawerPull) throw Error('桌面正忙');
+      };
+      checkAvailable();
+      // 还没有盒子时，首次盘点只启动小助手，保留原生桌面。
+      await trayHelper.start();
+      checkAvailable();
       const items = await trayHelper.listDesktopItems();
-      if (turn !== generation || stopping || deleting || pasting || dropping || drawerPull) throw Error('桌面正忙');
+      checkAvailable();
       return items;
     },
     async updateStage(items, changes, count) {

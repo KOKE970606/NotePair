@@ -200,7 +200,7 @@ footer { color: var(--soft); font-size: 13px; }
   <ul class="keep">
     <li>页面拿不到主机地址和登录凭据。登录用的 cookie 只在主进程里读，所以页面就算出了问题，也偷不走你的登录。</li>
     <li><a href="../desktop/cli/guide.md">本机智能体</a>用 Node 24 运行 <code>cli/doubear.cjs</code>，通过随机 Windows 命名管道向桌面主进程发 <code>POST /pen</code>，不另开 TCP 端口。当前桌面资料目录的 <code>pen-session.json</code> 保存实例编号和独立口令，正常退出清除。能读取它的程序可以调用这些动作。</li>
-    <li><strong>收纳盒</strong>沿用同一条命名管道。<code>tray list</code> 只列项目编号、名称、类型、扩展名和盒子归属。调用方 AI 负责分类和征求同意。<code>tray plan</code> 把预览留在主进程内存，<code>tray apply</code> 复查账号、项目与盒子状态后一次保存本机收纳关系。无文件删除或移动，检核同样连接真实桌面。</li>
+    <li><strong>收纳盒</strong>沿用同一条命名管道。<code>tray list</code> 只列项目编号、名称、类型、扩展名和盒子归属。还没有收纳盒时，首次通过 CLI 盘点桌面会按需启动 <code>tray-helper.exe</code>。列出清单和预览方案都不会打开桌面舞台，也不会隐藏原生图标。调用方 AI 负责分类和征求同意。<code>tray plan</code> 把预览留在主进程内存，<code>tray apply</code> 复查账号、项目与盒子状态后一次保存本机收纳关系。无文件删除或移动，检核同样连接真实桌面。</li>
     <li>初次对接用只读 <code>status</code> 核对桌面与主机账号。可选的 <code>doubear</code>、<code>notepair</code> 是同一份本机 CLI 的 npm 入口，沿用下述会话。联系不上主机、登录失效、账号变化分别提示。旧桌面合并报错时不推断原因。</li>
     <li>智能体操作手账与核对结果只用 CLI。多份会话仅探测管道，指定目标不改连。<code>pen.cjs</code> 通过主机核对账号并串行处理。<code>note task</code> 按版本与行号改进度或加急，<code>note float</code> 复用桌面浮窗。当天的贴、涂鸦板、胶带、相纸、饮品经本机暂存补交。历史可补选天气与心情。</li>
     <li><code>pen-board.cjs</code> 重排已有纸张，<code>pen-sticker.cjs</code> 处理小镇和板内的原生贴纸。两板之间的方向箭头不进入照片墙。<code>pen-photo.cjs</code> 可开墙和按页查元数据，不从照片墙复制原图。删除单张照片要先预览，2 分钟内单次有效，原生确认默认取消，20 秒后超时。主机复查账号、日期、版本、标签、引用与文件身份。</li>
