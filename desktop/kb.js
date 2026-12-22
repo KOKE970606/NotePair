@@ -72,16 +72,55 @@ async function call(method, path, body) {
 
 /* ---------------- 整页 ---------------- */
 
+// 每次目录或正文请求只准最新的一次落纸。翻页和重试都可能先于旧响应完成。
+const kbLoading = paperLoading($('kbLoading'));
+let reading = false, request = 0, session = 0;
+function readFailure(status, notFound = false) {
+  if (status === 401 || status === 403) {
+    // 明确失去身份时丢掉旧目录和旧页，旧账号的汇总回执也不能写回同名新页。
+    session++;
+    request++;
+    endRead();
+    overview = { tags: [], untagged: 0, pending: 0 };
+    current = lastRenderedTag = null;
+    summarizing.clear();
+    failedFor.clear();
+    summaryNotes.clear();
+    nowEl.disabled = false;
+    say('');
+    renderNow();
+    renderTags();
+    showEmptyPage('login');
+  } else if (notFound) showEmptyPage('gone');
+  else if (page) say(kbWord('offline'));
+  else showEmptyPage('offline');
+}
 async function refresh() {
-  const r = await call('GET', '/api/notes/kb/overview');
-  if (r.status !== 200) { renderNow(); showEmptyPage(r.status === 401 ? 'login' : 'offline'); return; }
-  overview = r.data;
-  renderNow();
-  const ids = [...overview.tags.map(t => t.id), ...(overview.untagged ? [UNTAGGED] : [])];
-  if (!ids.includes(current)) current = ids[0] ?? null;
-  renderTags();
-  if (current) await openTag(current);
-  else { showEmptyPage('empty'); }
+  const turn = ++request;
+  reading = true;
+  if (!page && !emptyMessage) kbLoading.wait(() => kbWord('openingIndex'), current != null);
+  try {
+    const r = await call('GET', '/api/notes/kb/overview');
+    if (turn !== request) return;
+    if (r.status !== 200) return readFailure(r.status);
+    overview = r.data;
+    renderNow();
+    const ids = [...overview.tags.map(t => t.id), ...(overview.untagged ? [UNTAGGED] : [])];
+    if (!ids.includes(current)) current = ids[0] ?? null;
+    const first = !tagsEl.children.length;
+    renderTags();
+    if (current) {
+      if (first && !calm) tagsEl.animate([{ opacity: 0, transform: 'translateY(3px)' }, {}], { duration: 185, easing: 'ease-out' });
+      await openTag(current);
+    } else showEmptyPage('empty');
+  } finally {
+    if (turn === request) endRead();
+  }
+}
+
+function endRead() {
+  reading = false;
+  kbLoading.finish();
 }
 
 let emptyMessage;
@@ -90,6 +129,18 @@ function showEmptyPage(text) {
   page = null;
   stamp.hidden = true;
   pageEl.replaceChildren(stamp, empty(kbWord(text)));
+  if (text !== 'empty') {
+    const retry = document.createElement('button');
+    retry.className = 'kb-retry';
+    retry.textContent = kbWord('retryLoad');
+    retry.addEventListener('click', () => {
+      if (reading) return;
+      emptyMessage = null;
+      pageEl.replaceChildren(stamp);
+      void refresh();
+    });
+    pageEl.append(retry);
+  }
 }
 
 function empty(text) {
@@ -116,7 +167,10 @@ function renderNow() {
 nowEl.addEventListener('click', async () => {
   nowEl.disabled = true;
   nowEl.textContent = kbWord('busy');
+  const owner = session;
   const r = await call('POST', '/api/notes/kb/run', {});
+  if (owner !== session) return;
+  if (r.status === 401 || r.status === 403) return readFailure(r.status);
   nowEl.disabled = false;
   const d = r.data || {};
   if (r.status !== 200) say(d.error || kbWord('fail'));
@@ -316,9 +370,21 @@ function tearTag(row, id, name) {
 /* ---------------- 当前这页 ---------------- */
 
 async function openTag(id) {
+  const turn = ++request;
+  reading = true;
+  if (page?.tag.id !== id) {
+    page = null;
+    emptyMessage = null;
+    stamp.hidden = true;
+    pageEl.replaceChildren(stamp);
+    kbLoading.wait(() => kbWord('openingPage'), true);
+  }
   const r = await call('GET', `/api/notes/kb/tag?id=${encodeURIComponent(id)}`);
+  if (turn !== request) return;
+  endRead();
   if (current !== id) return;
-  if (r.status !== 200) { showEmptyPage('gone'); return; }
+  if (r.status !== 200) return readFailure(r.status, r.status === 404);
+  emptyMessage = null;
   page = r.data;
   renderPage();
   // 有新条目：先显示旧的汇总，熊在后台重理，理好了换上。
@@ -424,14 +490,22 @@ function summarySheet(head) {
 
 async function summarize(id, manual) {
   if (summarizing.has(id)) return;
+  const owner = session, before = page.summary?.text, signature = itemsSig(page.items);
   summarizing.add(id);
   summaryNotes.delete(id);
   if (manual) failedFor.delete(id);
   if (current === id) renderPage();
   const r = await call('POST', '/api/notes/kb/summary', { tagId: id });
+  if (owner !== session) return;
+  if (r.status === 401 || r.status === 403) return readFailure(r.status);
   summarizing.delete(id);
   const status = r.status === 200 ? r.data?.status : 'failed';
   const fresh = current === id && page?.tag.id === id;
+  if (fresh && (page.summary?.text !== before || signature !== itemsSig(page.items))) {
+    // 摘要生成期间已重读了更新的来源或摘要，保留当前页。
+    renderPage();
+    return;
+  }
   if (status === 'ready' && r.data.summary) {
     failedFor.delete(id);
     if (fresh) page.summary = r.data.summary;
@@ -528,11 +602,18 @@ bar.addEventListener('dblclick', event => {
 
 $('kbClose').addEventListener('click', () => kb.close());
 // 窗口拿到焦点时刷新一次（别处寄来了新的、小镇里打了星）；手上正忙着就不刷。
-addEventListener('focus', () => { if (!handsBusy()) void refresh(); });
+// 首次打开已经请求了目录。只有离开后再回来才需要刷新。
+let leftWindow = false;
+addEventListener('blur', () => { leftWindow = true; });
+addEventListener('focus', () => {
+  if (leftWindow && !reading && !handsBusy()) void refresh();
+  leftWindow = false;
+});
 Promise.resolve(kb.feel?.()).then(next => { if (next?.tear) tearFeel = { ...tearFeel, ...next.tear }; }, () => {});
 void refresh();
 
 NotePair.onChange(() => {
+  kbLoading.localize();
   renderNow();
   if (handsBusy() || torn.size) {
     if (page) updateCount(page.items.length);

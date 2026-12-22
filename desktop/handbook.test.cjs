@@ -106,6 +106,7 @@ function checkScenes(script, enFiles = fs.readdirSync(path.join(media, 'en'))) {
   }
   for (const [, name] of script.matchAll(/\b(?:image|change)\('([\w-]+)'/g)) ref(name);
   for (const [, name] of script.matchAll(/\bimages\.(\w+)/g)) ref(name);
+  return lists;
 }
 
 test('两套目录、对白和手动步骤逐场核对演示图，不允许英文回退到中文图', () => {
@@ -281,4 +282,49 @@ test('饮品原图只取左侧面板，目录局部和桌面贴不露右侧旧�
   }
   assert.match(css, /\.db-wall > img\{inset:0;width:100%;height:100%/);
   assert.match(read('guide.js'), /baseImage !== 'cup'/);
+});
+
+test('知识库特写同时留下 12 月 18 日日期、来源和回到原文的按钮', () => {
+  const { guides } = checkScenes(read('guide.js'));
+  const [, , steps] = guides.find(([title]) => title.key === 'sources');
+  const i = steps.findIndex(([pic]) => pic === 'source');
+  assert.ok(i >= 0);
+  const [pic, , , [x, y], type, [cx, cy, zoom]] = steps[i + 1];
+  assert.equal(pic, 'days-past');
+  assert.equal(type, 'tap');
+  // 正式知识库两种语言都以同一行的纸页图标为目标，右边紧邻撕掉按钮。
+  assert.ok(Math.abs(x - 90.57) < 1 && Math.abs(y - 68.48) < 1);
+  assert.ok(cx + (29 - cx) * zoom > 0 && cx + (x + 1 - cx) * zoom < 100);
+  assert.ok(cy + (y - cy) * zoom > 5 && cy + (y - cy) * zoom < 95);
+});
+
+test('并排播放的收尾说明独立滚动，播放结束不会跳过首行或打断阅读', () => {
+  const css = read('guide.css'), script = read('guide.js');
+  assert.match(css, /\.db-right:has\(\.db-help\)\{[^}]*contain:size/);
+  assert.match(css, /#db-lines:has\(\.db-help\)\{[^}]*overflow:auto/);
+  const lines = {
+    scrollTop: 60, scrollHeight: 420,
+    replaceChildren(child) { this.child = child; },
+    querySelector(s) { return s === '.db-help' && this.child; },
+  };
+  const body = (start, end) => script.slice(script.indexOf(start), script.indexOf(end));
+  const { explain, draw } = vm.runInNewContext(
+    body('  function explain(', '  function cue(') + body('  function draw()', '  function tick(') + '\n({explain, draw})',
+    {
+      lines, document: { createElement: () => ({}), activeElement: null }, panelInfo: { wall: ['title', [], 'end'] },
+      present() {}, moveDesk() {}, playPocket() {}, gesture() {}, setControl() {}, cancelAnimationFrame() {},
+      el: () => ({ style: {} }), detail: {}, reduced: { matches: true }, pause: {}, speedBtn: {},
+      phase: 0, events: [], activeLine: null, elapsed: 100, duration: 100, frame: 0,
+    },
+  );
+  explain('wall');
+  assert.equal(lines.scrollTop, 0);
+  draw();
+  assert.equal(lines.scrollTop, 0);
+  lines.scrollTop = 33;
+  draw();
+  assert.equal(lines.scrollTop, 33);
+  lines.replaceChildren(null);
+  draw();
+  assert.equal(lines.scrollTop, lines.scrollHeight, '普通对话仍然追到最后一句');
 });

@@ -5,13 +5,29 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob:; font-src 'self' file:; style-src 'self' 'unsafe-inline'" />
     <title data-msg="drawerPull.title"></title>
     <link rel="stylesheet" href="../assets/fonts/font-face.css" />
+    <link rel="stylesheet" href="../assets/looseleaf/brand.css" />
+    <link rel="stylesheet" href="paper-loading.css" />
     <link rel="stylesheet" href="tray-stage-fx.css" />
     <link rel="stylesheet" href="fx.css" />
   </head>
   <body>
     <div class="paper" id="paper" hidden><i class="paper__fold"></i></div>
     <div id="trayFxLayer"></div>
+    <template id="openingPaper">
+      <div class="opening-paper" aria-hidden="true">
+        <header class="brand-band brand-window">
+          <span class="brand-mark"><span class="brand-label">
+            <span>Notep<b>AI</b>r</span><span class="brand-name" data-msg="kb.bearName"></span>
+          </span></span>
+          <h1></h1>
+        </header>
+        <div class="paper-loading"></div>
+      </div>
+    </template>
     <script src="../assets/looseleaf/language.js"></script>
+    <script src="kb-words.js"></script>
+    <script src="photo-words.js"></script>
+    <script src="paper-loading.js"></script>
     <script src="tray-words.js"></script>
     <script src="tray-box-physics.cjs"></script>
     <script src="tray-stage-fx.js"></script>

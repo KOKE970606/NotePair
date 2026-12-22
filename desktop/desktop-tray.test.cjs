@@ -890,6 +890,34 @@ test('舞台通知按回执时语言区分写盘、已删未保存、已建快�
   h.helper.setDesktopVisible = original;
 });
 
+test('缺少动画层仍能拖出独立窗口，点按、取消和权限失效不打开', async t => {
+  let cursor = { x: 64, y: 52 }, allowed = true;
+  const opened = [];
+  const h = harness([], {
+    screen: { getCursorScreenPoint: () => cursor },
+    canOpenKb: () => allowed,
+    onOpenKb: p => opened.push(p),
+  });
+  t.after(() => h.tray.stop());
+  await h.tray.start();
+  const call = h.ipc.handleMap.get('town:drawer-pull');
+  const pull = phase => call(ev(h.town), { phase, kind: 'kb', anchor: { x: 60, y: 50 } });
+  await pull('start');
+  assert.equal((await pull('end')).popped, false);
+  cursor = { x: -900, y: -80 };
+  await pull('start');
+  await pull('cancel');
+  await pull('end');
+  assert.equal(opened.length, 0);
+  await pull('start');
+  await pull('end');
+  assert.deepEqual(opened, [cursor]);
+  await pull('start');
+  allowed = false;
+  await pull('end');
+  assert.equal(opened.length, 1);
+});
+
 test('抽屉第 3 排与全桌面拉出可跨屏落地收纳盒、知识库或照片墙', async () => {
   const fxCalls = [];
   let kbAllowed = true;

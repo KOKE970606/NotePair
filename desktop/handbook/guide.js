@@ -159,7 +159,7 @@ function mount(state) {
       [
         ['tray', msg('drawer'), msg('kbHint'), [6, 13], 'tap', [2, 3, 1.85]],
         ['source', msg('pullKb'), msg('dropKb'), [12.2, 26, 51, 49], 'drag', [2, 3, 1.85]],
-        ['days-past', msg('page'), msg('pageHint'), [89.5, 72], 'tap', [94, 77, 1.75]],
+        ['days-past', msg('page'), msg('pageHint'), [90.57, 68.48], 'tap', [94, 50, 1.37]],
       ],
     ],
     [msg('stats'), 'pet', keySteps],
@@ -208,17 +208,17 @@ function mount(state) {
     ['cup', 100, 'center'],
     ['meeting', 156, '8% 48%'],
     ['result', 150, '99% 3%'],
-    ['ai-kb', 174, '62% 42%'],
+    ['ai-kb', 149, '80% 28%'],
     ['month', 166, '50% 76%'],
     ['carry', 235, '90% 51%'],
   ];
   const howCards = [
     [msg('fromBear'), msg('slip'), 'format', 217, '10% 31%'],
-    [msg('browseLabel'), msg('wall'), 'wall', 150, '5% 44%'],
+    [msg('browseLabel'), msg('wall'), 'wall', 173, '9% 47%'],
     [msg('log'), msg('cups'), 'cup', 200, '0 0'],
     [msg('pin'), msg('tasks'), 'drag', 128, '39% 60%'],
     [msg('sketch'), msg('useTemplate'), 'loadmap', 155, '4% 41%'],
-    [msg('knowledge'), msg('original'), 'source', 166, '48% 37%'],
+    [msg('knowledge'), msg('original'), 'source', 140, '90% 91%'],
     [msg('keys'), msg('monthly'), 'month', 155, '50% 79%'],
     [msg('calendarLabel'), msg('digests'), 'days-month', 161, '36% 28%'],
   ];
@@ -552,6 +552,7 @@ function mount(state) {
       end +
       '</p>';
     lines.replaceChildren(node);
+    lines.scrollTop = 0;
   }
   function cue(step, when) {
     const [pic, label, description, pos, type, zoom] = step;
@@ -1107,7 +1108,8 @@ function mount(state) {
       rate = 1;
       setControl();
       if (moveFocus) next.focus({ preventScroll: true });
-      lines.scrollTop = lines.scrollHeight;
+      // 对话追到最后一句，收尾说明留在开头或读者已经滚到的位置。
+      if (!lines.querySelector('.db-help')) lines.scrollTop = lines.scrollHeight;
     }
   }
   function tick(now) {

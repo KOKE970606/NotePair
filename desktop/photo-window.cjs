@@ -1,9 +1,10 @@
 'use strict';
 const path = require('node:path');
+const { openDrawerWindow, frontDrawerWindow } = require('./fx-layer.cjs');
 const { defaultPhotoText } = require('./photo-words.js');
 
 // 照片墙只共享登录账号，不跟随小镇收回或切换日期。窗口一次只拿到一页的原图权限。
-function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText = defaultPhotoText }) {
+function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText = defaultPhotoText }) {
   const word = (key, params) => photoText('photoNative.' + key, params);
   const deleteButtons = () => [word('cancel'), word('delete')];
   const clean = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 160);
@@ -34,32 +35,28 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, option
     if (current && !alive(current)) close();
     const owner = store.photoOwner?.();
     if (!owner || !store.snapshot().accountEditable) return;
-    if (current) {
-      if (current.win.isMinimized?.()) current.win.restore();
-      current.win.show();
-      current.win.focus();
-      return;
-    }
+    if (current) return frontDrawerWindow(current.win);
     const point = at ?? screen.getCursorScreenPoint();
     const area = screen.getDisplayNearestPoint(point).workArea;
     const width = Math.min(1300, area.width), height = Math.min(880, area.height);
     const base = options();
-    const win = new BrowserWindow({
-      ...base, width, height, title: photoText('photoWall.windowTitle'),
-      x: Math.round(Math.max(area.x, Math.min(area.x + area.width - width, point.x - 80))),
-      y: Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 44))),
-      minWidth: Math.min(640, area.width), minHeight: Math.min(440, area.height),
-      webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'photo-preload.cjs') },
+    openDrawerWindow({
+      BrowserWindow, fx, kind: 'photos', point, file: path.join(__dirname, 'photo-wall.html'),
+      options: {
+        ...base, width, height, title: photoText('photoWall.windowTitle'),
+        x: Math.round(Math.max(area.x, Math.min(area.x + area.width - width, point.x - 80))),
+        y: Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 44))),
+        minWidth: Math.min(640, area.width), minHeight: Math.min(440, area.height),
+        webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'photo-preload.cjs') },
+      },
+      attach(win) {
+        const session = current = { win, owner, page: new Map(), request: 0, deleting: false };
+        win.on('closed', () => { if (current === session) current = null; });
+        attachGuards(win);
+        watchFront(win);
+      },
+      valid: win => current?.win === win && alive(current) && store.snapshot().accountEditable,
     });
-    const session = current = { win, owner, page: new Map(), request: 0, deleting: false };
-    attachGuards(win);
-    watchFront(win);
-    win.on('closed', () => { if (current === session) current = null; });
-    win.once('ready-to-show', () => {
-      if (alive(session)) { win.show(); win.focus(); }
-      else if (!win.isDestroyed()) win.destroy();
-    });
-    win.loadFile(path.join(__dirname, 'photo-wall.html'));
   }
 
   ipcMain.on('photos:close', event => { if (caller(event) && !current.deleting) close(); });

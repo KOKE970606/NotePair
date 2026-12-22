@@ -123,7 +123,8 @@ test('知识库在当前页复用条数戳，切换语言与空页恢复不混�
   const ui = create('zh-CN');
   const document = { createElement: el, getElementById: id => nodes[id], querySelector: s => s === '.kb-bar' ? bar : null };
   const context = vm.createContext({ document, window: { doubearKb: kb }, NotePair: ui,
-    matchMedia: () => ({ matches: true }), addEventListener() {} });
+    matchMedia: () => ({ matches: true }), addEventListener() {}, setTimeout, clearTimeout });
+  vm.runInContext(read('paper-loading.js'), context);
   vm.runInContext(read('kb-words.js'), context);
   vm.runInContext(read('kb.js'), context);
   await new Promise(resolve => setImmediate(resolve));

@@ -3,6 +3,7 @@ const paper = document.getElementById('paper');
 const calmQuery = matchMedia('(prefers-reduced-motion: reduce)');
 let run = null;            // 拉出
 const flights = new Map(); // 回收：id -> 状态
+const sheets = new Map(); // 拖出独立窗口：id -> 覆在真实首帧上的纸
 let frame = 0;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -172,6 +173,11 @@ window.fx.onShift(({ dx, dy }) => {
   for (const flight of flights.values()) {
     for (const point of [flight.c, flight.mid, flight.to]) { point.x += dx; point.y += dy; }
   }
+  for (const sheet of sheets.values()) {
+    sheet.x += dx; sheet.y += dy;
+    sheet.node.style.left = sheet.x + 'px';
+    sheet.node.style.top = sheet.y + 'px';
+  }
   if (trayPullState) {
     trayPullState.anchor.x += dx;
     trayPullState.anchor.y += dy;
@@ -260,8 +266,66 @@ function paintTrayPull() {
     : `translate(-50%, -50%) scale(${(0.86 + ratio * 0.26).toFixed(2)}, ${(0.95 - ratio * 0.1).toFixed(2)}) rotate(${ang.toFixed(1)}deg)`;
 }
 
+NotePair.onChange(() => {
+  for (const sheet of sheets.values()) sheet.loading.localize();
+});
+
+function unfoldSheet({ id, kind, rect, cursor, startedAt }) {
+  trayPullState?.el.remove();
+  trayPullState = null;
+  const node = document.getElementById('openingPaper').content.firstElementChild.cloneNode(true);
+  const title = node.querySelector('h1');
+  title.dataset.msg = kind === 'kb' ? 'kb.title' : 'photoWall.title';
+  for (const el of node.querySelectorAll('[data-msg]')) el.textContent = NotePair.t(el.dataset.msg);
+  node.classList.toggle('is-kb', kind === 'kb');
+  const { x, y, width, height } = rect;
+  Object.assign(node.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' });
+  trayFxLayer.append(node);
+  const root = node.querySelector('.paper-loading');
+  const loading = paperLoading(root, startedAt);
+  const sheet = { node, x, y, root, loading };
+  sheets.set(id, sheet);
+  const expanded = () => {
+    if (sheet.leaving) return;
+    // 快开时给合成回执留一拍，避免只在交接瞬间闪出有熊。慢开仍按松手时刻接续墨迹。
+    sheet.timer = setTimeout(() => {
+      loading.wait(() => NotePair.t(kind === 'kb' ? 'kb.openingIndex' : 'photoWall.loading'));
+    }, 120);
+    window.fx.flight(id, 'expanded');
+  };
+  if (calmQuery.matches) { expanded(); return; }
+  // 以松手处 176×124 的跟手预览为起点，目标矩形由主进程按工作区夹好。
+  const dx = cursor.x - x - width / 2, dy = cursor.y - y - height / 2;
+  const move = node.animate([
+    { transform: `translate(${dx}px, ${dy}px) scale(${176 / width}, ${124 / height})`, easing: 'cubic-bezier(.22,.8,.28,1)' },
+    { transform: 'scale(1.006)', offset: .83, easing: 'ease-out' },
+    { transform: 'none' },
+  ], { duration: 360 });
+  move.finished.then(expanded, () => {});
+}
+
+function handoffSheet({ id, shown }) {
+  const sheet = sheets.get(id);
+  if (!sheet) return;
+  sheet.leaving = true;
+  clearTimeout(sheet.timer);
+  const remove = () => {
+    sheet.loading.finish();
+    sheet.node.remove();
+    sheets.delete(id);
+  };
+  if (!shown || calmQuery.matches) return remove();
+  // 未出字先停表，避免交接途中突然闪字。已出字保留到淡出结束。
+  if (!sheet.root.hasChildNodes()) sheet.loading.finish();
+  // 真实窗口已 show。让合成器接一帧，再把纸面下的内容露出来。
+  const fade = sheet.node.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 24, duration: 100, fill: 'forwards' });
+  fade.finished.then(remove, remove);
+}
+
 window.fx.onTrayPull((data) => {
   if (!data || !trayFxLayer) return;
+  if (data.phase === 'unfold') return unfoldSheet(data);
+  if (data.phase === 'handoff') return handoffSheet(data);
   if (data.phase === 'tension') {
     if (trayPullState?.el) trayPullState.el.remove();
     const el = document.createElement('div');

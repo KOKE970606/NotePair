@@ -117,7 +117,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
-  const photoWall = createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText });
+  const photoWall = createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText });
   const handbook = createHandbookWindow({ BrowserWindow, ipcMain, screen, options, attachGuards, watchFront });
   let board = null;
   let boardViewport = null;
@@ -299,8 +299,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       webPreferences: { preload: path.join(__dirname, 'town-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     };
   }
-  // 小镇窗口进出（页面那边在 town-motion.js）：打开时从小熊这里长出来，收起时缩回小熊。
-  // 窗口先全透明地摆上屏幕，等小熊转身「往身后掏」的那一下再长出来：藏着的这一会儿正好把画面画好，不卡。
+  // 面板进出（页面在 town-boot.js）。新窗和小熊转身并行，首帧到了只等转身剩下的时间。
+  let opening = null;
+  let hiding = null; // 同一次收起从请求保存到实际 hide，共用一个结果。
   let closing = null; // 正在缩回小熊：{ timer, done }
   let visibilityEpoch = 0;
   let viewSeq = 0;
@@ -310,11 +311,18 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     const b = board.getContentBounds();
     return { x: Math.round(bear.x + bear.width / 2 - b.x), y: Math.round(bear.y + bear.height * 0.55 - b.y) };
   }
-  function playOpen() {
+  function turnBear() {
+    if (!pet?.bounds?.()) return null;
+    const start = performance.now();
+    pet.react?.('board', 'open');
+    return start;
+  }
+  function playOpen(start, interrupted = false) {
     if (!board || board.isDestroyed()) return;
     const origin = motionOrigin();
-    board.webContents.send('town:motion', { kind: 'open', origin, delay: origin ? readFeel().window.openDelayMs : 0 });
-    if (origin) pet?.react?.('board', 'open');
+    const delay = !interrupted && origin && start !== null
+      ? Math.max(0, readFeel().window.openDelayMs - (performance.now() - start)) : 0;
+    board.webContents.send('town:motion', { kind: 'open', origin, delay, interrupted });
   }
   function cancelClosing() {
     if (!closing) return false;
@@ -324,12 +332,18 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     return true;
   }
   function show(visible = true) {
+    // 重复收起不能作废自己的保存回执或 hide 定时器。中途重开才切断这一轮。
+    if (!visible && hiding) return hiding;
+    const resumingEdit = !!hiding && !closing;
+    hiding = null;
     const epoch = ++visibilityEpoch;
     if (visible) subscribeTo(store);
     if (!board || board.isDestroyed()) {
       if (!visible) return;
+      const start = turnBear();
       const initBounds = fitBoardBounds(typeof readBounds === 'function' ? readBounds() : null, screen);
-      board = new BrowserWindow({ ...options(), ...initBounds, title: 'NotePair' });
+      const win = board = new BrowserWindow({ ...options(), ...initBounds, title: 'NotePair' });
+      const first = opening = { start, wanted: true };
       attachGuards(board);
       watchCrash(board, '小镇');
       watchFront(board);
@@ -337,25 +351,54 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       board.on('resize', scheduleSaveBounds);
       board.on('moved', persistBoardBounds);
       board.on('resized', persistBoardBounds);
-      board.loadFile(path.join(__dirname, 'town.html'), { query: { town: '1' } });
-      board.once('ready-to-show', () => { if (board && !board.isDestroyed()) { board.show(); if (boardDirty) pushBoardState(); playOpen(); } });
+      const failed = () => {
+        if (opening === first && !win.isDestroyed()) win.destroy();
+      };
+      const timeout = setTimeout(failed, 10000);
+      timeout.unref?.();
+      win.webContents.once('render-process-gone', failed);
+      win.once('ready-to-show', () => {
+        if (opening !== first || win.isDestroyed()) return;
+        clearTimeout(timeout);
+        win.webContents.removeListener('render-process-gone', failed);
+        opening = null;
+        if (!first.wanted) return;
+        win.show();
+        if (boardDirty) pushBoardState();
+        playOpen(first.start);
+      });
       board.on('close', event => {
         event.preventDefault();
         show(false);
       });
-      board.on('closed', () => { clearBoundsTimer(); board = null; boardViewport = null; boardDirty = false; closing = null; });
-      board.webContents.on('did-finish-load', () => { void refreshFormal(); });
+      win.on('closed', () => {
+        clearTimeout(timeout);
+        if (win !== board) return;
+        clearBoundsTimer(); cancelClosing();
+        board = null; boardViewport = null; boardDirty = false; opening = null; hiding = null;
+      });
+      win.webContents.on('did-finish-load', () => {
+        if (win === board && !win.isDestroyed() && subscribedStore === store) void refreshFormal();
+      });
+      win.loadFile(path.join(__dirname, 'town.html'), { query: { town: '1' } })?.catch(failed);
+    } else if (opening) {
+      // 重复打开只更新意图；首帧前收起，迟到的 ready-to-show 不能再把窗口弹出来。
+      if (visible && !opening.wanted) opening.start = turnBear();
+      opening.wanted = visible;
+      if (!visible) return Promise.resolve({ ok: true });
     } else if (visible) {
-      const away = cancelClosing() || !board.isVisible();
+      const interrupted = cancelClosing();
+      const away = interrupted || !board.isVisible();
+      const start = away ? turnBear() : null;
       board.show(); board.focus();
-      if (away || boardDirty) pushBoardState();
-      if (away) playOpen();
-      void refreshFormal();
+      if (!resumingEdit && (away || boardDirty)) pushBoardState();
+      if (away) playOpen(start, interrupted);
+      if (!resumingEdit) void refreshFormal();
     } else {
       if (closing || !board.isVisible()) return Promise.resolve({ ok: true });
       persistBoardBounds();
       const win = board;
-      return flush([win]).then((result) => {
+      const task = flush([win]).then((result) => {
         if (epoch !== visibilityEpoch || win.isDestroyed()) return result;
         if (!result.ok) { win.show(); pushBoardState(); return result; }
         finishDrag();
@@ -371,7 +414,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
           }, closeMs + 30);
           closing = { timer, done: () => resolve(result) };
         });
-      });
+      }).finally(() => { if (hiding === task) hiding = null; });
+      hiding = task;
+      return task;
     }
   }
   async function refreshFormal() {
@@ -684,6 +729,10 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!pull) beginPull(hint);
   }
   function stop() {
+    ++visibilityEpoch;
+    hiding = null;
+    cancelClosing();
+    if (opening) opening.wanted = false;
     doodleClip = null;
     photoWall.close();
     kbWindow.destroy();
@@ -1310,7 +1359,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   // isFront：小镇或知识库拿着焦点（更新器据此多等一会儿再自动装）。
   return {
     show, stop, shutdown, beginPetDrag, finishDrag,
-    isVisible: () => !!board?.isVisible() && !closing,
+    isVisible: () => opening ? opening.wanted : !!board?.isVisible() && !hiding,
     isFront: frontFocused,
     getBoard: () => board,
     paperWidth: () => Math.floor(boardViewport?.width || fitBoardBounds(readBounds?.(), screen).width - 128),

@@ -26,6 +26,7 @@ function setup(photos, options = {}) {
       open: false,
       value: '',
       style: { setProperty(k, v) { this[k] = v; } },
+      contains(el) { return this.children.includes(el); },
       classList: {
         _set: new Set(),
         add(...names) { for (const n of names) this._set.add(n); },
@@ -203,7 +204,7 @@ function setup(photos, options = {}) {
   const observer = class { observe() {} disconnect() {} unobserve() {} };
   const card = read('photo-card.js').replace(/^export /gm, '');
   const page = read('photo-wall.js').replace(/^import .*$/m, '');
-  const exported = vm.runInNewContext(card + '\n' + page + '\n({ cards, picked, tagStyle, addChoice, state: () => ({ tag, unit, cursors, anchor, pendingTag, preview }) })', {
+  const exported = vm.runInNewContext(read('paper-loading.js') + '\n' + card + '\n' + page + '\n({ cards, picked, tagStyle, addChoice, state: () => ({ tag, unit, cursors, anchor, pendingTag, preview }) })', {
     document,
     window: { doubearPhotos, NotePair: ui, addEventListener() {} },
     globalThis: { NotePair: ui },
@@ -634,4 +635,38 @@ test('照片墙单卡 ⋯ → 贴标签以非模态浮盘打开并就地更新�
   assert.deepEqual(photos[0].tags, ['配色']);
   assert.equal(c1._tagsBox.hidden, false);
   assert.equal(c1._tagsBox.children[0].textContent, '配色');
+});
+
+test('照片墙首次等待、失败重试和单张缩图就绪互相独立，旧缩图不再显示', async () => {
+  const requests = [];
+  const { nodes, ui, cards } = setup([], { list: () => new Promise(resolve => requests.push(resolve)) });
+  assert.equal(nodes.empty.hidden, true);
+  assert.equal(nodes.wall.dataset.loaded, undefined);
+  ui.set('en');
+  assert.equal(requests.length, 1);
+  requests.shift()({ status: 503 });
+  await tick();
+  assert.equal(nodes.retry.hidden, false);
+  assert.equal(nodes.empty.hidden, false);
+  nodes.retry.onclick();
+  assert.equal(nodes.empty.hidden, true);
+  const items = ['p1', 'p2'].map(assetId => ({ assetId, workDate: '2026-12-18', rowVersion: 1, tags: [] }));
+  requests.shift()({ status: 200, data: { items, total: 2, count: 2, bytes: 100, tags: [] } });
+  await tick();
+  assert.equal(nodes.wall.dataset.loaded, 'true');
+  const image = id => cards.get(id).children.find(node => node.classList?.contains('picture')).children[0];
+  const a = image('p1'), b = image('p2');
+  Object.assign(a, { naturalWidth: 100, naturalHeight: 80, near: true, isConnected: true });
+  a.onload();
+  assert.equal(a.classList.contains('ready'), true);
+  assert.equal(b.classList.contains('ready'), false);
+  Object.assign(b, { naturalWidth: 100, naturalHeight: 80, near: true, isConnected: false });
+  b.onload();
+  assert.equal(b.classList.contains('ready'), false);
+  nodes.refresh.onclick();
+  assert.equal(image('p1'), a);
+  assert.equal(nodes.wallLoading.children.length, 0);
+  requests.shift()({ status: 503 });
+  await tick();
+  assert.equal(image('p1'), a);
 });

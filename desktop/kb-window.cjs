@@ -1,5 +1,6 @@
 // 知识库独立窗口（与 photo-window.cjs 对称）：只从小镇抽屉打开、只开一扇、只能问 /api/notes/kb/*。
 const path = require('node:path');
+const { openDrawerWindow, frontDrawerWindow } = require('./fx-layer.cjs');
 
 function createKbWindow({
   BrowserWindow,
@@ -25,7 +26,10 @@ function createKbWindow({
   /** 打开知识库窗口：已经开着就拿到前面来；新开的落在知识库图标松手的地方附近，整个留在屏幕里。 */
   function open(at) {
     if (!kbAllowed()) return;
-    if (kbWin && !kbWin.isDestroyed()) { kbWin.show(); kbWin.focus(); return; }
+    if (kbWin && !kbWin.isDestroyed()) {
+      if (!kbWin.flyingHome) return frontDrawerWindow(kbWin);
+      kbWin.destroy();
+    }
     const point = at ?? screen.getCursorScreenPoint();
     const area = screen.getDisplayNearestPoint(point).workArea;
     const width = Math.min(820, area.width);
@@ -33,15 +37,20 @@ function createKbWindow({
     const x = Math.round(Math.max(area.x, Math.min(area.x + area.width - width, point.x - 80)));
     const y = Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 40)));
     const base = options();
-    kbWin = new BrowserWindow({
-      ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: 'NotePair',
-      webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'kb-preload.cjs') },
+    openDrawerWindow({
+      BrowserWindow, fx, kind: 'kb', point, file: path.join(__dirname, 'kb.html'),
+      options: {
+        ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: 'NotePair',
+        webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'kb-preload.cjs') },
+      },
+      attach(win) {
+        kbWin = win;
+        win.on('closed', () => { if (kbWin === win) kbWin = null; });
+        attachGuards(win);
+        watchFront(win);
+      },
+      valid: win => kbWin === win && kbAllowed() && store.snapshot().accountEditable,
     });
-    attachGuards(kbWin);
-    watchFront(kbWin);
-    kbWin.loadFile(path.join(__dirname, 'kb.html'));
-    kbWin.once('ready-to-show', () => { if (kbWin && !kbWin.isDestroyed()) { kbWin.show(); kbWin.focus(); } });
-    kbWin.on('closed', () => { kbWin = null; });
   }
 
   /** 知识库飞回哪里：小镇露着就回小镇（知识库图标的位置，没报上来就回画板上沿中间），否则回小熊。 */
@@ -70,6 +79,7 @@ function createKbWindow({
     win.flyingHome = true;
     const rect = win.getContentBounds();
     void win.webContents.capturePage().then(image => image.toDataURL(), () => '').then(image => {
+      if (win.isDestroyed() || kbWin !== win) return;
       const flight = fx.fly({ rect, to: target.to, color: '#fffdf8', image });
       void flight.shown.then(() => { if (!win.isDestroyed()) win.close(); });
       void flight.arrived.then(() => {

@@ -89,7 +89,7 @@ NotePair.add('guide', {
   drawer: ["点开小抽屉","Open the drawer"],
   cameraHint: ["日期下方的小抽屉里，第三排中间是小相机。","Look below the date. The camera is in the middle of row three."],
   camera: ["拖出小相机","Drag out the camera"],
-  wallHint: ["松手打开照片墙，右上角切换日、月、年。顶部换标签，下方点「＋」继续筛选，点「×」取消条件。「找标签」能搜全部标签。","Release to open Photo Wall. Switch between D, M and Y at top right. Switch tags at the top. Below, click + to narrow results or × to clear a filter. Find tags searches all tags."],
+  wallHint: ["松手打开照片墙，右上角切换日、月、年。横滚或点箭头翻标签，下方点「＋」继续筛选，点「×」取消条件。「找标签」能搜全部标签。","Release to open Photo Wall. Switch between D, M and Y at top right. Scroll tags or use the arrows. Below, click + to narrow results or × to clear a filter. Find tags searches all tags."],
   drinkStats: ["喝水与统计","Drinks and stats"],
   paw: ["点小爪子，记一瓶水","Click the paws to log water"],
   pawHint: ["点一下多一瓶。点已经变蓝的瓶子，可以看记录时间。","Each click adds one bottle. Click a blue bottle to see when you logged it."],

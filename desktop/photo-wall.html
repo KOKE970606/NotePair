@@ -7,9 +7,11 @@
   <title data-msg="photoWall.windowTitle">NotePair · 照片墙</title>
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
   <link rel="stylesheet" href="../assets/looseleaf/brand.css">
+  <link rel="stylesheet" href="paper-loading.css">
   <link rel="stylesheet" href="photo-wall.css">
   <script src="../assets/looseleaf/language.js"></script>
   <script src="photo-words.js"></script>
+  <script src="paper-loading.js"></script>
   <script type="module" src="photo-wall.js"></script>
 </head>
 <body data-looseleaf="board" class="paper-window">
@@ -22,7 +24,16 @@
         </span>
       </span>
       <h1 data-msg="photoWall.title">照片墙</h1>
-      <nav id="tags" aria-label="照片标签" data-msg="photoWall.tagsNav:aria-label"></nav>
+      <div id="tagStrip">
+        <nav id="tags" aria-label="照片标签" data-msg="photoWall.tagsNav:aria-label"></nav>
+        <button id="tagLeft" class="tag-edge" aria-controls="tags" disabled data-msg="photoWall.scrollLeft:aria-label photoWall.scrollLeft:title">
+          <svg aria-hidden="true" viewBox="0 0 14 20"><path d="M10.8 3 Q8 5 3.8 10.4 Q6.7 12.8 10.2 17"/></svg>
+        </button>
+        <button id="tagRight" class="tag-edge" aria-controls="tags" disabled data-msg="photoWall.scrollRight:aria-label photoWall.scrollRight:title">
+          <svg aria-hidden="true" viewBox="0 0 14 20"><path d="M3.4 3 Q6.7 5.2 10.7 9.5 Q8 12.5 4.4 16.8"/></svg>
+        </button>
+        <div id="tagTrack" aria-hidden="true" hidden><span id="tagThumb"></span></div>
+      </div>
       <div class="tag-actions">
         <button id="findTags" aria-haspopup="dialog" hidden><span data-msg="photoWall.findTags">找标签</span></button>
         <button id="newTag" title="写一张新标签" aria-label="新标签" data-msg="photoWall.newTagTitle:title photoWall.newTagLabel:aria-label"></button>
@@ -46,7 +57,8 @@
     </nav>
     <main id="scroll" tabindex="0" aria-label="照片墙" data-msg="photoWall.title:aria-label">
       <div id="dates"></div>
-      <div id="empty"><img src="../assets/looseleaf/doodle/bird-1.png" alt=""><p id="hint">正在翻相纸…</p><button id="retry" hidden data-msg="photoWall.retry">再试一次</button></div>
+      <div id="wallLoading" class="paper-loading" role="status" aria-atomic="true"></div>
+      <div id="empty" hidden><img src="../assets/looseleaf/doodle/bird-1.png" alt=""><p id="hint" role="status"></p><button id="retry" hidden data-msg="photoWall.retry">再试一次</button></div>
     </main>
     <footer>
       <small id="space" title="照片墙里所有原图的大小" data-msg="photoWall.spaceTitle:title"></small>

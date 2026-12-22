@@ -108,6 +108,8 @@
       "letter-stack.js",
       "kb-preload.cjs",
       "kb.html",
+      "paper-loading.css",
+      "paper-loading.js",
       "kb.css",
       "kb.js",
       "kb-words.js",

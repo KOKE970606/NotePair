@@ -30,7 +30,7 @@ const DEFAULT_FEEL = {
   // 单朵碰撞图案从弹开到扩散淡出的时长，以及同盒两次起拍之间的最短间隔。
   tray: { bonkMs: 800, bonkIntervalMs: 110 },
   // 小镇窗口进出：从小熊这里长出来（openMs，开始时从 fromScale 那么小），收回小熊（closeMs）；
-  // openDelayMs：小熊先转身「往身后掏」，转到一半窗口才长出来（窗口这时已在屏幕上、全透明，正好先画好，不卡）。
+  // openDelayMs：从小熊开始转身起算，建窗和首帧时间已在这一拍里。
   window: { openMs: 300, closeMs: 190, openDelayMs: 220, fromScale: 0.42 },
   recycle: { liftMs: 90, flyMinMs: 340, flyMaxMs: 620, flyMsPerPx: 0.28, arc: 0.28, endScale: 0.1, spin: -16 },
   tear: { ms: 460, undoMs: 6000, scraps: 7 },
@@ -69,6 +69,8 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   let trayPoll = null;
   let pull = null; // { settle: resolve | null, cursor }
   let trayPull = null;
+  let released = null; // 同一次松手内，交给知识库/照片墙接住的预览。
+  const sheets = new Map();
   const burstPoints = new Map(); // id -> { point, timer }
   let burstSerial = 0;
   const flights = new Map(); // id -> { points, shown, arrived, timer }
@@ -95,19 +97,29 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     win.setIgnoreMouseEvents(true);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', event => event.preventDefault());
+    const layer = win;
     win.webContents.on('did-finish-load', () => {
+      if (win !== layer || layer.isDestroyed()) return;
       loaded = true;
       for (const [channel, data] of queue.splice(0)) win.webContents.send(channel, data);
     });
-    win.on('closed', () => { win = null; loaded = false; });
-    win.loadFile(path.join(__dirname, 'fx.html'));
+    win.on('closed', () => {
+      if (win !== layer) return;
+      win = null; loaded = false;
+      for (const sheet of sheets.values()) sheet.expand();
+    });
+    const failed = () => { if (!layer.isDestroyed()) layer.destroy(); };
+    win.webContents.once('render-process-gone', failed);
+    win.loadFile(path.join(__dirname, 'fx.html'))?.catch(failed);
     return win;
   }
   /** 动画层盖住当前所有动画要经过的屏；范围变了就整层搬过去，并让页面平移已有坐标。 */
   function cover() {
+    if (!win || win.isDestroyed()) return;
     const points = [
       ...(pull ? [pull.cursor] : []),
       ...(trayPull ? [trayPull.anchor, trayPull.cursor] : []),
+      ...[...sheets.values()].flatMap(sheet => sheet.points),
       ...[...burstPoints.values()].map(b => b.point),
       ...[...flights.values()].flatMap(flight => flight.points),
     ];
@@ -135,9 +147,9 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   }
   function settleIdle(delay = 120) {
     clearTimeout(hideTimer);
-    if (pull || trayPull || burstPoints.size || flights.size) return;
+    if (pull || trayPull || sheets.size || burstPoints.size || flights.size) return;
     hideTimer = setTimeout(() => {
-      if (!pull && !trayPull && !burstPoints.size && !flights.size && win && !win.isDestroyed()) { win.hide(); bounds = null; }
+      if (!pull && !trayPull && !sheets.size && !burstPoints.size && !flights.size && win && !win.isDestroyed()) { win.hide(); bounds = null; }
     }, delay);
   }
   function wake() {
@@ -232,6 +244,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   function onSettled(event) { if (own(event)) pull?.settle?.(true); }
   function onFlight(event, id, stage) {
     if (!own(event)) return;
+    if (stage === 'expanded') { sheets.get(id)?.expand(); return; }
     const flight = flights.get(id);
     if (!flight) return;
     if (stage === 'shown') flight.shown();
@@ -288,10 +301,56 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     const current = trayPull;
     trayPull = null;
     stopTrayPoll();
+    if (current && (current.kind === 'kb' || current.kind === 'photos')) {
+      // 松手可以早于最后一次 8ms 轮询。仍在主进程用屏幕 DIP 核对，不信任页面给的落点。
+      const cursor = screen.getCursorScreenPoint();
+      if (current.popped || Math.hypot(cursor.x - current.anchor.x, cursor.y - current.anchor.y) >= current.popDistance) {
+        released = current;
+        current.startedAt = Date.now();
+        // 此轮调用没有建窗（已打开、掉线、权限改变）时，照常收掉预览。
+        queueMicrotask(() => {
+          if (released !== current) return;
+          released = null;
+          send('fx:tray-pull', { phase: 'end' });
+          settleIdle();
+        });
+        return { popped: true, screenX: cursor.x, screenY: cursor.y };
+      }
+    }
     send('fx:tray-pull', { phase: 'end' });
     settleIdle(400);
     if (!current) return { popped: false, screenX: 0, screenY: 0 };
     return { popped: current.popped, screenX: current.cursor.x, screenY: current.cursor.y };
+  }
+
+  // 从落点直接接纸，先投递再创建实窗。只有同一轮真实抽屉拖出使用，CLI 打开不播放。
+  function unfold(kind, point, rect) {
+    if (released?.kind !== kind || !loaded || !win || win.isDestroyed()) return null;
+    const { startedAt } = released;
+    const id = ++flightSerial;
+    const center = { x: rect.x + Math.floor(rect.width / 2), y: rect.y + Math.floor(rect.height / 2) };
+    const sheet = { points: [point, center] };
+    const expanded = new Promise(resolve => { sheet.expand = resolve; });
+    sheets.set(id, sheet);
+    // 动画层没有回执时仍能交给实窗，绝不让实窗无限等动画。
+    const timer = setTimeout(sheet.expand, 850);
+    function finish(shown) {
+      if (!sheets.delete(id)) return;
+      clearTimeout(timer);
+      sheet.expand();
+      if (loaded && win && !win.isDestroyed()) send('fx:tray-pull', { phase: 'handoff', id, shown });
+      settleIdle(190);
+    }
+    try {
+      wake();
+      send('fx:tray-pull', { phase: 'unfold', id, kind, startedAt, cursor: local(point),
+        rect: { ...local(rect), width: rect.width, height: rect.height } });
+      released = null;
+      return { expanded, finish, startedAt };
+    } catch {
+      finish(false);
+      return null;
+    }
   }
 
   function trayPullCancel() {
@@ -320,6 +379,9 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   function destroy() {
     stopPoll();
     trayPull = null;
+    released = null;
+    for (const sheet of sheets.values()) sheet.expand();
+    sheets.clear();
     clearInterval(trayPoll);
     trayPoll = null;
     for (const item of burstPoints.values()) clearTimeout(item.timer);
@@ -343,6 +405,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     pullCancel,
     trayPullStart,
     trayPullEnd,
+    unfold,
     trayPullCancel,
     burst,
     fly,
@@ -351,4 +414,57 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   };
 }
 
-module.exports = { createFxLayer, readFeel, DEFAULT_FEEL };
+// 两扇抽屉窗都先接住松手，再并行等首帧和纸张到位。内容请求不在这里等。
+const opening = new WeakSet();
+function frontDrawerWindow(win) {
+  if (opening.has(win)) return;
+  if (win.isMinimized?.()) win.restore();
+  win.show();
+  win.focus();
+}
+function openDrawerWindow({ BrowserWindow, kind, point, fx, options, file, attach, valid }) {
+  const source = BrowserWindow.getFocusedWindow?.();
+  const sheet = fx?.unfold?.(kind, point, options);
+  let win, contents, timer, painted = false, expanded = !sheet, done = false;
+  function finish(shown) {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    if (win) opening.delete(win);
+    contents?.removeListener('render-process-gone', abort);
+    sheet?.finish(shown);
+  }
+  function abort() {
+    if (done) return;
+    finish(false);
+    if (win && !win.isDestroyed()) win.destroy();
+  }
+  function handoff() {
+    if (done || !painted || !expanded) return;
+    if (win.isDestroyed() || !valid(win)) return abort();
+    // 拖出后切到别处，迟到的首帧不能把焦点抢回去。
+    if (source && BrowserWindow.getFocusedWindow() !== source) win.showInactive();
+    else { win.show(); win.focus(); }
+    finish(true);
+  }
+  try {
+    win = new BrowserWindow(options);
+    contents = win.webContents;
+    opening.add(win);
+    win.once('closed', () => finish(false));
+    contents.once('render-process-gone', abort);
+    win.once('ready-to-show', () => { painted = true; handoff(); });
+    attach(win);
+    timer = setTimeout(abort, 10000);
+    timer.unref?.();
+    if (sheet) sheet.expanded.then(() => { expanded = true; handoff(); });
+    // 仅传本次拖出时刻，不带账户、内容或窗口权限。实窗接续假纸的着墨进度。
+    const loaded = sheet ? win.loadFile(file, { query: { paperStart: String(sheet.startedAt) } }) : win.loadFile(file);
+    loaded?.catch(abort);
+  } catch (error) {
+    abort();
+    throw error;
+  }
+}
+
+module.exports = { createFxLayer, readFeel, DEFAULT_FEEL, openDrawerWindow, frontDrawerWindow };

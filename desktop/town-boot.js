@@ -223,23 +223,39 @@ if (town && api.onMotion) {
     cardMotion = run;
     run.finished.then(() => { if (cardMotion === run) after(); }, () => {});
   };
-  api.onMotion(({ kind, origin, delay = 0 } = {}) => {
+  api.onMotion(({ kind, origin, delay = 0, interrupted = false } = {}) => {
     const seq = ++motionSeq;
     clearTimeout(openTimer); clearTimeout(rescue);
     const { openMs, closeMs, fromScale: s } = motionFeel;
+    // 反向操作从屏幕上这一帧接着走，不能先闪回全尺寸或空白。
+    const current = () => {
+      const style = getComputedStyle(card);
+      return { opacity: Number(style.opacity), transform: style.transform };
+    };
     if (kind === 'close') {
       if (calm.matches) { settle(false); return; }
+      if (!cardMotion && card.style.opacity === '0') return;
+      if (cardMotion) {
+        play([{ ...current(), easing: 'ease-in' }, { opacity: 0, transform: `scale(${s}) rotate(2deg)` }],
+          closeMs, origin, () => settle(false));
+        return;
+      }
       play([
-        { opacity: 1, transform: 'none', easing: 'cubic-bezier(.45, 0, .85, .55)' },
+        { ...current(), easing: 'cubic-bezier(.45, 0, .85, .55)' },
         { opacity: 0.85, transform: `scale(${(1 + s) / 2}) rotate(1deg)`, offset: 0.55, easing: 'cubic-bezier(.4, 0, 1, 1)' },
         { opacity: 0, transform: `scale(${s}) rotate(2deg)` },
       ], closeMs, origin, () => settle(false));
       return;
     }
     if (calm.matches) { settle(true); return; }
+    if (interrupted && cardMotion) {
+      play([{ ...current(), easing: 'ease-out' }, { opacity: 1, transform: 'none' }],
+        closeMs, origin, () => settle(true));
+      return;
+    }
     settle(false);
-    // 等小熊转身那一下，再等两帧确定这一屏已经画好，才开始长出来。
-    openTimer = setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+    // 首帧已就绪，只补小熊转身尚未走完的一拍。
+    const start = () => {
       if (seq !== motionSeq) return;
       play([
       { opacity: 0, transform: `scale(${s}) rotate(-2deg)`, easing: 'ease-out' },
@@ -247,7 +263,9 @@ if (town && api.onMotion) {
       { opacity: 1, transform: 'scale(1.012) rotate(.2deg)', offset: 0.72, easing: 'ease-in-out' },
       { opacity: 1, transform: 'none' },
       ], openMs, origin, () => settle(true));
-    })), delay);
+    };
+    if (delay > 0) openTimer = setTimeout(start, delay);
+    else start();
   });
   // 兜底：窗口露出来了却一直没等到「打开」，就直接显示，绝不留一个看不见的窗口。
   const watch = () => {

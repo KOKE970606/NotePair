@@ -231,6 +231,11 @@ button,.cursor-interaction{cursor:pointer}
 #db-story .db-guide .db-help.tight{gap:.42em}
 #db-story .db-help.tight .afterword{font-size:.96em}
 #db-story .db-guide .db-right:has(.db-help){min-height:0;height:auto;align-self:stretch}
+/* 左右并排时以画面定高度，只让过长的收尾说明在右栏内滚动。 */
+@container(min-width:721px){
+#db-story .db-guide .db-right:has(.db-help){contain:size}
+#db-story .db-guide #db-lines:has(.db-help){overflow:auto;overscroll-behavior:contain}
+}
 @container(max-width:720px){
 #db-story .db-guide .db-right:has(.db-help){height:auto;min-height:266px}
 #db-story .db-guide .db-answer.db-help{font-size:clamp(13px,2.66cqw,15px)}

@@ -1,0 +1,30 @@
+/* 共用原纸面。状态只读一整句，分字与三点只作装饰。 */
+.paper-loading {
+  position: absolute; inset: 0; pointer-events: none;
+  display: grid; place-content: center; justify-items: center; gap: 12px;
+  font: clamp(18px, 2vw, 20px)/1.55 var(--ll-reading-font); color: #59402d;
+}
+.paper-loading:empty { display: none; }
+.paper-loading::before {
+  content: ""; width: clamp(64px, 9.6vh, 76px); aspect-ratio: 1;
+  background: url("../assets/looseleaf/you-bear-recall.svg") center / contain no-repeat;
+}
+.paper-loading-message {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.paper-loading-ink { display: flex; align-items: baseline; white-space: pre; letter-spacing: 1.4px; }
+.paper-loading-ink i {
+  background: currentColor; width: 3px; height: 3px; border-radius: 50%; margin-left: 4px;
+  align-self: center; position: relative; top: .3em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .paper-loading { animation: paper-appear .22s ease-out; transition: left .43s cubic-bezier(.37,.05,.18,1); }
+  .paper-loading-ink span { animation: paper-ink .265s cubic-bezier(.22,.65,.25,1) backwards; }
+  .paper-loading-ink i { animation: paper-dot 1.65s ease-in-out infinite; opacity: 0; }
+  @keyframes paper-appear { from { opacity: 0; } }
+  @keyframes paper-ink { from { opacity: 0; transform: translateY(4px); } }
+  @keyframes paper-dot {
+    0%, 30%, 100% { opacity: .72; transform: none; }
+    15% { opacity: 1; transform: translateY(-2.5px); }
+  }
+}

@@ -7,6 +7,7 @@
   <title data-msg="kb.windowTitle">NotePair · 知识库</title>
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
   <link rel="stylesheet" href="../assets/looseleaf/brand.css">
+  <link rel="stylesheet" href="paper-loading.css">
   <link rel="stylesheet" href="kb.css">
 </head>
 <body data-looseleaf="board" class="paper-window">
@@ -33,12 +34,14 @@
         <main id="kbPage" class="kb-page" aria-live="polite">
           <span class="ll-imprint kb-page-stamp" hidden><small data-msg="kb.thisPage">本页</small><b id="kbCount"></b><i data-msg="kb.brand">NotePair</i><span id="kbCompactCount"></span></span>
         </main>
+        <div id="kbLoading" class="paper-loading" role="status" aria-atomic="true"></div>
       </div>
       <p id="kbStatus" class="kb-status" role="status" hidden></p>
     </div>
   </div>
   <script src="../assets/looseleaf/language.js"></script>
   <script src="kb-words.js"></script>
+  <script src="paper-loading.js"></script>
   <script src="kb.js"></script>
 </body>
 </html>

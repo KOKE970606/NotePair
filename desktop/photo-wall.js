@@ -107,6 +107,7 @@ for (const dialog of document.querySelectorAll('dialog')) {
 let page, tag = '', unit = 'day', cursors = [''], busy = false, loading = false, refreshDue = false;
 let filters = [], mainNames = [], within = false;
 let anchor, preview, previewSourceId = '', detailClosing = false, pendingTag = '', drag, noticeTimer, refreshTimer;
+const wallLoading = paperLoading($('wallLoading'));
 let hintKey = 'loading', activeNotice = null, editorState = null;
 let knownTags = null, pendingPopTags = null;
 const picked = new Set();
@@ -218,8 +219,11 @@ $('tagSearch').onkeydown = e => {
     $('tagResults').children[0]?.click();
   }
 };
+const currentTape = () => rail.querySelector('[aria-pressed=true]');
 function drawTags() {
   const left = rail.scrollLeft;
+  const focusedTag = rail.contains(document.activeElement) ? document.activeElement.dataset.tag : undefined;
+  const previousTag = currentTape()?.dataset.tag;
   const fresh = [];
   if (knownTags) {
     for (const item of page.tags) if (!knownTags.has(item.name)) fresh.push(item.name);
@@ -254,6 +258,14 @@ function drawTags() {
     if (name) created.set(name, { btn, rot });
   }
   rail.scrollLeft = left;
+  const changedTag = previousTag !== (filters[0] || '');
+  if (focusedTag !== undefined) {
+    const restored = [...rail.children].find(btn => btn.dataset.tag === focusedTag) || currentTape();
+    // 键盘焦点可能早已滚到屏外，后台刷新不能把已翻走的标签再拉回来。
+    const position = rail.scrollLeft;
+    restored?.focus({ preventScroll: true });
+    rail.scrollLeft = position;
+  }
   if (fresh.some(name => created.has(name))) {
     for (const name of fresh) {
       const hit = created.get(name);
@@ -267,13 +279,97 @@ function drawTags() {
         ], { duration: 360, easing: 'cubic-bezier(.22, 1, .36, 1)' });
       }
     }
-  } else if (!page.suggested) {
+  } else if (!page.suggested && changedTag) {
     (created.get(filters.at(-1))?.btn || rail.children[0]).scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
+  observeTagStrip();
 }
-rail.onwheel = e => {
-  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); rail.scrollLeft += e.deltaY; }
-};
+// 折角、纸痕只跟随原生 scrollLeft。标签与拖照片的落点仍在原来的 #tags 上。
+function bindTagStrip() {
+  const strip = $('tagStrip'), track = $('tagTrack'), thumb = $('tagThumb');
+  const left = $('tagLeft'), right = $('tagRight');
+  const range = () => rail.scrollWidth - rail.clientWidth;
+  let timer, hold;
+  function sync() {
+    const max = range(), x = rail.scrollLeft;
+    left.disabled = x < 1;
+    right.disabled = max - x < 1;
+    track.hidden = !(max > 0);
+    if (track.hidden) return;
+    const width = Math.max(32, track.clientWidth * rail.clientWidth / rail.scrollWidth);
+    thumb.style.width = width + 'px';
+    thumb.style.transform = 'translateX(' + (track.clientWidth - width) * x / max + 'px)';
+  }
+  rail.addEventListener('scroll', () => {
+    sync();
+    strip.classList.add('is-scrolling');
+    clearTimeout(timer);
+    timer = setTimeout(() => strip.classList.remove('is-scrolling'), 740);
+  });
+  for (const [button, step] of [[left, -1], [right, 1]]) {
+    button.onclick = () => rail.scrollBy({
+      left: step * rail.clientWidth * .69, behavior: reducedMotion() ? 'instant' : 'smooth',
+    });
+  }
+  strip.onwheel = e => {
+    if (e.ctrlKey || !range()) return;
+    const horizontal = Math.abs(e.deltaX) >= Math.abs(e.deltaY);
+    if (horizontal && rail.contains(e.target)) return; // 触控板保留原生惯性
+    e.preventDefault();
+    const unit = e.deltaMode === 2 ? rail.clientWidth : e.deltaMode === 1 ? 20 : 1;
+    rail.scrollLeft += (horizontal ? e.deltaX : e.deltaY) * unit;
+  };
+  // 点击仍归标签，横向拉出一小段后才把指针交给外层，松手不误选。
+  strip.onpointerdown = e => {
+    if (e.button || !e.isPrimary || !range() || e.target.closest('.tag-edge')) return;
+    const sliding = e.target === thumb;
+    hold = { id: e.pointerId, start: e.clientX, x: rail.scrollLeft, sliding };
+    if (sliding) strip.setPointerCapture(e.pointerId);
+  };
+  strip.onpointermove = e => {
+    if (hold?.id !== e.pointerId || !(e.buttons & 1)) return;
+    const delta = e.clientX - hold.start;
+    if (!strip.hasPointerCapture(e.pointerId)) {
+      if (Math.abs(delta) < 5) return;
+      strip.setPointerCapture(e.pointerId);
+    }
+    strip.classList.add('is-dragging');
+    const scale = hold.sliding ? range() / Math.max(1, track.clientWidth - thumb.offsetWidth) : -1;
+    rail.scrollLeft = hold.x + delta * scale;
+  };
+  const finish = e => {
+    if (!hold || (e.pointerId != null && hold.id !== e.pointerId)) return;
+    hold = null;
+    strip.classList.remove('is-dragging');
+  };
+  strip.onlostpointercapture = finish;
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
+  window.addEventListener('blur', finish);
+  // 左右键只移动焦点，回车仍走原筛选。查找对话框沿用自身的按键处理。
+  rail.onkeydown = e => {
+    if ($('tagFinder').open || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    const index = [...rail.children].indexOf(e.target);
+    if (index < 0) return;
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: rail.children.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    rail.children[next]?.focus();
+  };
+  rail.addEventListener('focusin', e => {
+    if (e.target.matches(':focus-visible')) e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+  // 切语言或收起二级签时文字宽度也会变，不能只看窗口大小。
+  const observer = new ResizeObserver(sync);
+  return () => {
+    observer.disconnect();
+    observer.observe(rail);
+    observer.observe(rail.children[0]);
+    if (currentTape()) observer.observe(currentTape());
+    sync();
+  };
+}
+const observeTagStrip = bindTagStrip();
 function fillStamp(ink, date) {
   const [year, month, day] = date.split('-');
   const en = ui.locale === 'en';
@@ -358,7 +454,7 @@ const nearby = new IntersectionObserver(entries => {
     const pic = entry.target;
     pic.near = entry.isIntersecting;
     if (pic.near) waiting.add(pic);
-    else { waiting.delete(pic); pic.removeAttribute('src'); }
+    else { waiting.delete(pic); pic.classList.remove('ready'); pic.removeAttribute('src'); }
   }
   pump();
 }, { root: scroll, rootMargin: '640px 0px' });
@@ -438,13 +534,14 @@ function makeCard(item, index) {
   pic.alt = '';
   pic.style.aspectRatio = ratios.get(item.assetId) || 'auto 1';
   pic.onload = () => {
-    if (!pic.isConnected || !pic.naturalWidth) return;
+    if (!pic.isConnected || !pic.near || !pic.naturalWidth) return;
+    pic.classList.add('ready');
     pic.style.aspectRatio = pic.naturalWidth + ' / ' + pic.naturalHeight;
     ratios.set(item.assetId, pic.style.aspectRatio);
     reflow();
   };
   pic.onerror = () => {
-    if (!pic.isConnected) return;
+    if (!pic.isConnected || !pic.near) return;
     nearby.unobserve(pic);
     picture.classList.add('missing');
     picture.textContent = wallWord('missingOriginal');
@@ -600,6 +697,10 @@ async function navigate(selection, stack, keep = false) {
   let next = Array.isArray(selection) ? selection : (selection ? [selection] : []);
   loading = true;
   refreshDue = false;
+  if (!page) {
+    $('empty').hidden = true;
+    wallLoading.wait(() => wallWord('loading'));
+  }
   try {
     let data;
     for (;;) {
@@ -632,6 +733,7 @@ async function navigate(selection, stack, keep = false) {
     tag = filters.length === 1 ? filters[0] : '';
     cursors = stack;
     page = data;
+    $('wall').dataset.loaded = 'true';
     const pop = pendingPopTags;
     pendingPopTags = null;
     drawTags();
@@ -652,8 +754,14 @@ async function navigate(selection, stack, keep = false) {
   } catch (err) {
     const key = err?.key || 'connectFailed';
     if (page) notice(() => wallWord(key));
-    else { hintKey = key; $('hint').textContent = wallWord(key); $('retry').hidden = false; }
+    else {
+      hintKey = key;
+      $('empty').hidden = false;
+      $('hint').textContent = wallWord(key);
+      $('retry').hidden = false;
+    }
   } finally {
+    wallLoading.finish();
     loading = false;
     if (refreshDue) scheduleRefresh();
   }
@@ -665,11 +773,17 @@ function scheduleRefresh() {
   refreshTimer = setTimeout(() => { if (refreshDue && canRefresh()) void reload(); }, 550);
 }
 api.onChanged(scheduleRefresh);
-window.addEventListener('focus', scheduleRefresh);
+// 首次聚焦与打开共用同一份列表，不为每张缩图再开一轮请求。
+let leftWindow = false;
+window.addEventListener('blur', () => { leftWindow = true; });
+window.addEventListener('focus', () => {
+  if (leftWindow && !loading) scheduleRefresh();
+  leftWindow = false;
+});
 for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close', () => { if (refreshDue) scheduleRefresh(); });
 $('refresh').onclick = $('retry').onclick = reload;
-$('prev').onclick = () => navigate(filters, cursors.slice(0, -1));
-$('next').onclick = () => navigate(filters, [...cursors, page.nextCursor]);
+$('prev').onclick = () => page && navigate(filters, cursors.slice(0, -1));
+$('next').onclick = () => page && navigate(filters, [...cursors, page.nextCursor]);
 for (const button of document.querySelectorAll('[data-unit]')) button.onclick = () => {
   if (unit === button.dataset.unit || !page || busy || loading) return;
   unit = button.dataset.unit;
@@ -1161,7 +1275,7 @@ window.addEventListener('resize', () => {
   if (!$('tools').hidden) paintHandFrame($('tools'), 7);
 });
 window.addEventListener('keydown', e => {
-  if (e.isComposing || busy || loading || drag) return;
+  if (!page || e.isComposing || busy || loading || drag) return;
   if (detail.open) {
     if (e.key === 'ArrowLeft') $('earlier').click();
     else if (e.key === 'ArrowRight') $('later').click();
@@ -1188,7 +1302,7 @@ window.addEventListener('keydown', e => {
 const bar = document.querySelector('.wall-bar');
 let grip;
 bar.onpointerdown = e => {
-  if (e.button || e.target.closest('button, #tags, .period')) return;
+  if (e.button || e.target.closest('button, #tags, #tagStrip, .period')) return;
   grip = { id: e.pointerId, x: e.clientX / innerWidth, y: e.clientY, startX: e.screenX, startY: e.screenY };
   bar.setPointerCapture(e.pointerId);
 };
@@ -1199,11 +1313,12 @@ bar.onpointermove = e => {
   api.drag(grip.x, grip.y);
 };
 bar.onlostpointercapture = () => { grip = null; bar.classList.remove('moving'); };
-bar.ondblclick = e => { if (!e.target.closest('button, #tags, .period')) api.toggleMaximize(); };
+bar.ondblclick = e => { if (!e.target.closest('button, #tags, #tagStrip, .period')) api.toggleMaximize(); };
 $('close').onclick = () => api.close();
 
 // 实时切换语言：不重拉数据、不重建整墙、不丢草稿/焦点/选区/滚动/分页/预览缩放。
 function localizeWall() {
+  wallLoading.localize();
   document.title = wallWord('windowTitle');
   if (page) {
     // 保留焦点、横向滚动和拖放目标，用户标签原文不动。

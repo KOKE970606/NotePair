@@ -55,6 +55,8 @@
       title: ["照片墙", "Photo Wall"],
       bearName: ["有熊", "YouBear"],
       tagsNav: ["照片标签", "Photo tags"],
+      scrollLeft: ["向左翻标签", "Scroll tags left"],
+      scrollRight: ["向右翻标签", "Scroll tags right"],
       allPhotos: ["全部", "All photos"],
       findTags: ["找标签", "Find tags"],
       closeFinder: ["收回标签列表", "Close tag list"],

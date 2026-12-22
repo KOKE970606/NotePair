@@ -324,6 +324,10 @@ test('知识库左侧竖排主题和零散小签，右页标题旁盖条数戳�
   assert.match(css, /\.kb-cover \{[^}]*var\(--ll-album-dots\)/);
   assert.match(css, /\.kb-tags \{[^}]*flex-direction: column;[^}]*overflow: hidden auto;/);
   assert.match(css, /\.kb-page \{[^}]*overflow: auto;/);
+  const empty = css.match(/\.kb-empty::before\s*\{([^}]+)\}/)?.[1] || '';
+  assert.match(empty, /url\("\.\/assets\/bear\/pose\/journal\.png"\)/, '空白页沿用有熊坐读姿态');
+  assert.match(empty, /pointer-events: none/, '空白页插画不接管点击');
+  assert.doesNotMatch(css, /bear-sitting\.png/, '旧熊只保留为用户贴纸');
   assert.match(html, /ll-imprint kb-page-stamp/);
   assert.match(css, /#kbCompactCount \{ display: inline;/);
   assert.match(css, /\.kb-tagrow\.is-single \.kb-tape/);

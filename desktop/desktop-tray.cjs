@@ -736,7 +736,7 @@ function createDesktopTray(opts) {
       if (!payload.anchor || !Number.isFinite(payload.anchor.x) || !Number.isFinite(payload.anchor.y)) return { ok: false, reason: 'point' };
       if (kind !== 'tray-box') {
         if (!canOpenKb()) return { ok: false, reason: 'auth' };
-        drawerPull = { kind };
+        drawerPull = { kind, anchor: payload.anchor };
         fxLayer?.trayPullStart({ kind, anchor: payload.anchor, artBaseUrl: artBase(), popDistance: 64 });
         return { ok: true };
       }
@@ -766,8 +766,15 @@ function createDesktopTray(opts) {
     if (payload.phase === 'end') {
       const current = drawerPull;
       drawerPull = null;
-      const res = fxLayer?.trayPullEnd() || { popped: false, screenX: 0, screenY: 0 };
-      if (!current || !res.popped) return { ok: true, popped: false };
+      let res = fxLayer?.trayPullEnd();
+      if (!res && current?.anchor) {
+        // 没有动画层仍用本机落点和同一阈值，不能把点按当拖出。
+        const p = opts.screen?.getCursorScreenPoint?.();
+        if (p && Math.hypot(p.x - current.anchor.x, p.y - current.anchor.y) >= 64) {
+          res = { popped: true, screenX: p.x, screenY: p.y };
+        }
+      }
+      if (!current || !res?.popped) return { ok: true, popped: false };
       if (current.kind !== 'tray-box') {
         if (canOpenKb()) openWindow[current.kind]?.({ x: res.screenX, y: res.screenY });
         return { ok: true, popped: true };

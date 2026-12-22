@@ -22,6 +22,39 @@ html, body {
 .flyer { border-radius: 4px; background-size: 100% 100%; background-repeat: no-repeat; }
 
 #trayFxLayer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+/* 动画层可能跨几块屏幕，页眉按实窗的宽度取版，不能按动画层视口取版。 */
+.opening-paper {
+  position: absolute; pointer-events: none; overflow: hidden; border-radius: 16px;
+  container-type: size; will-change: transform;
+  background: url('../assets/looseleaf/paper-grain.svg'),
+    radial-gradient(#a48d6828 .78px, transparent 1.25px) 3px 3px / 19px 19px, #f8f5eb;
+}
+.opening-paper .brand-window { height: 62px; padding: 0 22px; }
+.opening-paper:not(.is-kb) .brand-window { height: 70px; padding-inline: 20px; gap: 12px; }
+.opening-paper .brand-mark { font-size: 24px; }
+.opening-paper .brand-label { gap: 3px; }
+.opening-paper .brand-name { font-size: 14px; }
+.opening-paper .brand-name:lang(en) { font-size: 13.5px; }
+/* 对齐实窗可读区域。知识库页眉下空 7px，照片墙给底部翻页栏留 35px。 */
+.opening-paper .paper-loading { top: 69px; font-size: clamp(18px, 2cqw, 20px); }
+.opening-paper .paper-loading::before { width: clamp(64px, 9.6cqh, 76px); }
+.opening-paper:not(.is-kb) .paper-loading { top: 70px; bottom: 35px; }
+@container (max-width: 930px) {
+  .opening-paper:not(.is-kb) .brand-window { height: 56px; padding-inline: 14px; }
+  .opening-paper:not(.is-kb) .paper-loading { top: 112px; }
+}
+@container (max-width: 870px) {
+  .opening-paper .brand-window { font-size: 17px; }
+  .opening-paper.is-kb .brand-window { height: 56px; padding-inline: 17px; gap: 12px; }
+  .opening-paper.is-kb .paper-loading { top: 63px; }
+  .opening-paper .brand-mark { font-size: 21px; }
+  .opening-paper .brand-window h1 { padding-left: 12px; }
+}
+@container (max-width: 870px) or (max-height: 590px) {
+  .opening-paper .brand-label { gap: 2px; }
+  .opening-paper .brand-name { font-size: 12.5px; }
+  .opening-paper .brand-name:lang(en) { font-size: 12px; }
+}
 .pull-sticky-ghost {
   position: fixed; z-index: 9999; pointer-events: none;
   width: 96px; height: 82px; padding: 8px; box-sizing: border-box;

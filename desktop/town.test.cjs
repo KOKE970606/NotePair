@@ -955,7 +955,8 @@ test('小熊头收回知识库（12-01）：小镇开着飞回知识库图标、
   const h = setup(t, { fx, pet });
   h.controller.show();
   const board = h.windows[0];
-  board.visible = true;
+  board.emit('ready-to-show');
+  assert.deepEqual(reactions.splice(0), [['board', 'open']]);
   h.store.state.accountEditable = true;
   h.ipc.emit('town:viewport', h.event(board), { x: 0, y: 112, width: 720, height: 700, scrollLeft: 0, scrollTop: 0, kbHome: { x: 40, y: 96 } });
   h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });
@@ -1756,6 +1757,7 @@ test('R2返工：同一窗口渲染崩溃恢复并重新就绪后必须重新执
   const h = setup(t, { store });
   h.controller.show();
   const board = h.windows[0];
+  board.emit('ready-to-show');
   await h.get(board);
   await h.add({ body: '浮窗恢复检查' });
   const floatWin = await pullNote(h);
@@ -1814,6 +1816,102 @@ test('R2：shutdownAll 核心落盘通过后，后续非核心清理抛错仍继
   assert.match(mainSrc, /if \(soloCheck \|\| \(town && !town\.isVisible\(\)\)\) town\?\.show\(true\);/);
 });
 
+test('面板首开先转身再建窗，只补尚未走完的时间。重复打开、首帧前取消和收回中重开', async t => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const reactions = [];
+  const h = setup(t, { pet: { bounds: () => ({ x: 35, y: 50, width: 90, height: 110 }),
+    react: (kind, action) => reactions.push([kind, action, h.windows.length]) } });
+  h.controller.show(true);
+  const board = h.windows[0];
+  const latest = () => board.webContents.sent.filter(([name]) => name === 'town:motion').at(-1)?.[1];
+  h.controller.show(true);
+  assert.deepEqual(reactions, [['board', 'open', 0]]);
+  assert.equal(h.controller.isVisible(), true);
+  assert.equal(board.visible, false);
+  assert.equal(latest(), undefined);
+  now += 300;
+  board.emit('ready-to-show');
+  assert.equal(board.visible, true);
+  assert.equal(latest().delay, 0);
+  h.controller.show(true);
+  assert.equal(reactions.length, 1);
+  const closing = h.controller.show(false);
+  await tickLater();
+  assert.equal(latest().kind, 'close');
+  h.controller.show(true);
+  await closing;
+  assert.equal(latest().interrupted, true);
+  assert.equal(latest().delay, 0);
+  assert.equal(board.visible, true);
+  board.destroy();
+  h.controller.show(true);
+  const second = h.windows.at(-1);
+  await h.controller.show(false);
+  second.emit('ready-to-show');
+  assert.equal(second.visible, false);
+  assert.equal(h.controller.isVisible(), false);
+  h.controller.show(true);
+  assert.equal(second.visible, true);
+  assert.equal(h.windows.length, 2);
+  second.destroy();
+  h.controller.show(true);
+  const third = h.windows.at(-1);
+  now += 90;
+  third.emit('ready-to-show');
+  const duration = require('./fx-layer.cjs').readFeel().window.openDelayMs;
+  assert.equal(third.webContents.sent.find(([name]) => name === 'town:motion')[1].delay, Math.max(0, duration - 90));
+});
+
+test('未就绪面板取消、重开和退出登录的最终意图约束迟到首帧', async t => {
+  const h = setup(t);
+  h.controller.show(true);
+  const first = h.windows[0];
+  await h.controller.show(false);
+  h.controller.show(true);
+  assert.equal(h.windows.length, 1);
+  first.emit('ready-to-show');
+  assert.equal(first.isVisible(), true);
+  first.destroy();
+  h.controller.show(true);
+  const second = h.windows[1];
+  h.controller.stop();
+  second.emit('ready-to-show');
+  assert.equal(second.isVisible(), false);
+  second.destroy();
+  h.controller.show(true);
+  const third = h.windows[2];
+  third.destroy();
+  h.controller.show(true);
+  third.emit('ready-to-show');
+  assert.equal(h.windows[3].visible, false);
+});
+
+test('保存和缩回中连续收起共用一次结果，拒绝保存不隐藏，再次关窗仍实际 hide', async t => {
+  const h = setup(t);
+  h.controller.show();
+  const win = h.windows[0];
+  win.emit('ready-to-show');
+  await h.get(win);
+  const requests = () => win.webContents.sent.filter(([name]) => name === 'town:flush-request');
+  const reply = ok => h.ipc.emit('town:flush-ready', h.event(win), requests().at(-1)[1], ok);
+  const first = h.controller.show(false);
+  assert.equal(h.controller.show(false), first);
+  assert.equal(requests().length, 1);
+  assert.equal(h.controller.isVisible(), false);
+  reply(false);
+  assert.equal((await first).ok, false);
+  assert.equal(h.controller.isVisible(), true);
+  const again = h.controller.show(false);
+  reply(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(win.webContents.sent.at(-1)[1].kind, 'close');
+  assert.equal(h.controller.show(false), again);
+  assert.equal(requests().length, 2);
+  assert.equal((await again).ok, true);
+  assert.equal(win.visible, false);
+});
+
 test('R5：快速开关小镇不被迟到 flush 隐藏；连续切日丢弃过期 view 请求；撕掉先 blur 防劫持 Ctrl+Z', async t => {
   const store = fakeStore();
   let resolveFirstFlush = null;
@@ -1826,6 +1924,7 @@ test('R5：快速开关小镇不被迟到 flush 隐藏；连续切日丢弃过�
   const h = setup(t, { store });
   h.controller.show(true);
   const board = h.windows[0];
+  board.emit('ready-to-show');
   await h.get(board);
   const origSend = board.webContents.send;
   const motions = [];
@@ -1838,8 +1937,10 @@ test('R5：快速开关小镇不被迟到 flush 隐藏；连续切日丢弃过�
   // 快速关闭 → 立刻重开 → 迟到 flush 结束不得发 close 或隐藏窗口
   const hideP = h.controller.show(false);
   await tickLater();
+  assert.equal(typeof resolveFirstFlush, 'function');
+  assert.equal(h.controller.show(false), hideP);
   h.controller.show(true);
-  resolveFirstFlush?.();
+  resolveFirstFlush();
   await hideP;
   assert.equal(board.isVisible(), true);
   assert.equal(motions.includes('close'), false);
@@ -1850,15 +1951,19 @@ test('R5：快速开关小镇不被迟到 flush 隐藏；连续切日丢弃过�
   const seenViews = [];
   store.view = async (date) => {
     seenViews.push(date);
+    // 与 notes-local.switchDate 同序：先选日期，再等该日数据。迟到的回执不能再推一轮画面。
+    origView(date);
     if (date === '2026-11-01') await new Promise(r => { releaseA = r; });
-    return origView(date);
   };
   h.ipc.emit('town:view', h.event(board), '2026-11-01');
   await tickLater();
   h.ipc.emit('town:view', h.event(board), '2026-11-02');
   await tickLater();
-  releaseA?.();
+  assert.deepEqual(seenViews, ['2026-11-01', '2026-11-02']);
+  const sent = board.webContents.sent.length;
+  releaseA();
   await tickLater();
+  assert.equal(board.webContents.sent.length, sent);
   assert.equal(store.state.viewDate, '2026-11-02');
 
   // 验证源码守卫：motionSeq / foldSeq / lostpointercapture / tearAway blur
@@ -1877,6 +1982,7 @@ test('P3：隐藏画板期间停发重复 town:state，活着的浮窗仍收更�
   const h = setup(t, { store });
   h.controller.show(true);
   const board = h.windows[0];
+  board.emit('ready-to-show');
   await h.get(board);
   // 模拟准备就绪后正常关闭隐藏
   board.webContents.send = ((orig) => (ch, ...args) => {
