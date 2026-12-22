@@ -25,7 +25,7 @@ function setup(photos, options = {}) {
       disabled: false,
       open: false,
       value: '',
-      style: { setProperty(k, v) { this[k] = v; } },
+      style: { setProperty(k, v) { this[k] = v; }, getPropertyValue(k) { return this[k]; } },
       contains(el) { return this.children.includes(el); },
       classList: {
         _set: new Set(),
@@ -72,7 +72,7 @@ function setup(photos, options = {}) {
         if (selector === 'figcaption') return this._figcaption || (this._figcaption = element('figcaption'));
         if (selector === 'figure') return this._figure || (this._figure = element('figure'));
         if (selector === '[aria-pressed=true]') return this.children.find(c => c.attrs?.['aria-pressed'] === 'true') || null;
-        if (['small', 'b', 'i'].includes(selector)) return this.children.find(c => c.tagName === selector.toUpperCase()) || null;
+        if (['small', 'b', 'i', 'span'].includes(selector)) return this.children.find(c => c.tagName === selector.toUpperCase()) || null;
         return null;
       },
       querySelectorAll(selector) {
@@ -118,7 +118,8 @@ function setup(photos, options = {}) {
   };
 
   const nodes = Object.fromEntries([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) => [id, element()]));
-  const dialogs = [nodes.editor, nodes.detail, nodes.guide, nodes.tagFinder];
+  nodes.tagFinder.hidden = nodes.tagIcons.hidden = true;
+  const dialogs = [nodes.detail, nodes.guide];
   const units = ['day', 'month', 'year'].map(unit => {
     const btn = element('button');
     btn.dataset.unit = unit;
@@ -177,6 +178,7 @@ function setup(photos, options = {}) {
       return {
         status: 200,
         data: {
+          ownerId: options.owner || 'demo',
           items: structuredClone(slice),
           total: filtered.length,
           count: photos.length,
@@ -206,7 +208,7 @@ function setup(photos, options = {}) {
   const page = read('photo-wall.js').replace(/^import .*$/m, '');
   const exported = vm.runInNewContext(read('paper-loading.js') + '\n' + card + '\n' + page + '\n({ cards, picked, tagStyle, addChoice, state: () => ({ tag, unit, cursors, anchor, pendingTag, preview }) })', {
     document,
-    window: { doubearPhotos, NotePair: ui, addEventListener() {} },
+    window: { doubearPhotos, NotePair: ui, localStorage: options.storage, addEventListener() {} },
     globalThis: { NotePair: ui },
     Intl,
     Date,
@@ -233,7 +235,7 @@ function setup(photos, options = {}) {
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-test('顶栏固定并切换整组，继续筛选叠加与单独取消，跨范围搜低频签不写照片', async () => {
+test('顶栏固定，气泡切换和取消子签，找标签直达低频签，不写照片', async () => {
   const photos = [['游戏', '场景'], ['游戏'], ['场景'], ['Dawnwell'], ['游戏', '场景']].map((tags, i) =>
     ({ assetId: 'p' + i, tags, workDate: '2026-01-01', rowVersion: 1 }));
   const { nodes, cards, calls, ui } = setup(photos, { recommendations(filters) {
@@ -244,33 +246,107 @@ test('顶栏固定并切换整组，继续筛选叠加与单独取消，跨范�
   await tick();
   const rail = nodes.tags;
   assert.equal(rail.children.length, 3);
-  assert.equal(nodes.contextBar.hidden, true);
+  assert.equal(nodes.tagFinder.hidden, true);
   await rail.children[1].onclick();
   assert.equal(rail.children[2].dataset.tag, '场景');
   await rail.children[2].onclick();
   assert.deepEqual([...cards.keys()], ['p0', 'p2', 'p4']);
   await rail.children[1].onclick();
-  assert.equal(nodes.contextBar.hidden, false);
-  await nodes.extraTags.children[0].onclick();
+  assert.equal(nodes.tagFinder.hidden, false);
+  await nodes.tagResults.children[0].onclick();
   assert.deepEqual([...cards.keys()], ['p0', 'p4']);
-  assert.equal(nodes.activeTags.children.length, 2);
-  assert.equal(nodes.matchingCount.textContent, '2 张');
+  assert.equal(nodes.tagResults.children[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(nodes.tagResults.children[0].dataset.tag, '场景');
   assert.equal(rail.children.length, 3);
   assert.equal(cards.get('p0')._menuItems.untag.hidden, true);
-  await nodes.activeTags.children[0].onclick();
-  assert.deepEqual([...cards.keys()], ['p0', 'p2', 'p4']);
+  await rail.children[1].onclick();
+  assert.equal(nodes.tagFinder.hidden, true);
+  assert.equal(rail.children[1].querySelector('span').textContent, '游戏 · 场景');
+  assert.equal(rail.children[1].lastChild.textContent, 2);
+  await rail.children[1].onclick();
+  await nodes.tagResults.children[0].onclick();
+  assert.deepEqual([...cards.keys()], ['p0', 'p1', 'p4']);
   nodes.findTags.onclick();
-  assert.equal(nodes.tagResults.children.length, 1);
-  nodes.globalTags.onclick();
+  assert.equal(nodes.tagResults.children.length, 3);
+  assert.equal(nodes.searchLine.hidden, false);
   nodes.tagSearch.value = 'dAw';
   nodes.tagSearch.oninput();
   ui.set('en');
   assert.equal(nodes.tagResults.children.length, 1);
   await nodes.tagResults.children[0].onclick();
   assert.deepEqual([...cards.keys()], ['p3']);
+  assert.equal(rail.children[1].dataset.tag, 'Dawnwell');
+  assert.equal(nodes.tagFinder.hidden, true);
   await rail.children[0].onclick();
   assert.equal(cards.size, 5);
   assert.ok(calls.every(([name]) => name === 'list'));
+});
+
+test('二级签翻页、同级切换和返回本页，旧页没有的标签仍可全墙搜', async () => {
+  const photos = Array.from({ length: 11 }, (_, i) => ({
+    assetId: 'p' + i, tags: ['角色设计', '签' + i], workDate: '2026-12-01', rowVersion: 1,
+  }));
+  const { nodes, cards } = setup(photos, { recommendations(filters) {
+    return { suggested: filters.length ? [] : ['角色设计'],
+      related: filters.length === 1 ? photos.map(p => ({ name: p.tags[1], count: 1 })) : [] };
+  } });
+  await tick();
+  const main = () => nodes.tags.children[1].onclick();
+  await main();
+  assert.equal(nodes.searchLine.hidden, true);
+  assert.equal(nodes.tagPrev.disabled, true);
+  assert.equal(nodes.tagResults.children.length, 8);
+  nodes.tagNext.onclick();
+  assert.equal(nodes.tagNext.disabled, true);
+  await nodes.tagResults.children[0].onclick();
+  assert.deepEqual([...cards.keys()], ['p8']);
+  await nodes.tagResults.children[1].onclick();
+  assert.deepEqual([...cards.keys()], ['p9']);
+  await main();
+  await main();
+  assert.equal(nodes.tagResults.children[1].dataset.tag, '签9');
+  assert.equal(nodes.tagResults.children[1].getAttribute('aria-pressed'), 'true');
+  nodes.findTags.onclick();
+  nodes.tagSearch.value = '签0';
+  nodes.tagSearch.oninput();
+  await nodes.tagResults.children[0].onclick();
+  assert.deepEqual([...cards.keys()], ['p0']);
+});
+
+test('右键图标按本机账号记住，顶栏与找标签共用，自动恢复且不写照片', async () => {
+  const data = new Map();
+  const storage = { getItem: k => data.get(k), setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+  const photos = [{ assetId: 'a', tags: ['角色设计', '熊'], workDate: '2026-01-01', rowVersion: 1 }];
+  const start = (owner, store = storage) => setup(photos, { owner, storage: store,
+    recommendations: () => ({ suggested: ['角色设计', '熊'], related: [] }) });
+  const env = start('one');
+  await tick();
+  const { nodes, calls } = env;
+  const evt = { preventDefault() {} };
+  assert.equal(env.tagStyle('熊').art, 'bear');
+  assert.equal(env.tagStyle('角色设计').art, 'cat');
+  nodes.findTags.onclick();
+  nodes.tagResults.children[0].oncontextmenu(evt);
+  nodes.iconChoices.children[0].onclick();
+  assert.equal(env.tagStyle('角色设计').art, 'bear');
+  assert.equal(nodes.tags.children[1].innerHTML, nodes.tagResults.children[0].innerHTML);
+  assert.equal(nodes.tagFinder.hidden, false);
+  assert.equal(nodes.tagIcons.hidden, true);
+  assert.deepEqual(calls.map(c => c[0]), ['list']);
+  const reopened = start('one'), other = start('two');
+  await tick();
+  assert.equal(reopened.tagStyle('角色设计').art, 'bear');
+  assert.equal(other.tagStyle('角色设计').art, 'cat');
+  reopened.nodes.tags.children[1].oncontextmenu(evt);
+  reopened.nodes.iconChoices.children.at(-1).onclick();
+  assert.equal(reopened.tagStyle('角色设计').art, 'cat');
+  assert.equal(data.size, 0);
+  const failed = start('one', { getItem: () => 'bad', setItem() { throw Error(); } });
+  await tick();
+  failed.nodes.tags.children[1].oncontextmenu(evt);
+  failed.nodes.iconChoices.children[0].onclick();
+  assert.equal(failed.tagStyle('角色设计').art, 'cat');
+  assert.match(failed.nodes.notice.textContent, /没能记住/);
 });
 
 test('照片墙字标可拖动和双击，窄窗胶带条、时间按钮与手绘叉不触发拖窗', async () => {

@@ -25,7 +25,7 @@ const brush={
  leaf:'<path d="M3 21Q8 13 21 5"/><path d="M8 14Q1 7 10 3q4 5-2 11M9 15q6-5 12 0-6 7-12 0" fill="#a6c396"/>',
  prev:'<path d="m16 4-9 8 9 8"/>',next:'<path d="m8 4 9 8-9 8"/>'
 };
-const icon=id=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" class="icon" aria-hidden="true">'+brush[id]+'</svg>';
+const icon=id=>id === 'bear' ? '<img class="icon" src="../assets/looseleaf/doodle/stamp-bear.png" alt="">' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" class="icon" aria-hidden="true">'+brush[id]+'</svg>';
 // 与主面板一致的手绘 .ink 小图标，用于卡片右上角「⋯」及其展开菜单。
 const inkArt = {
   more: '<circle class="dot" cx="4.7" cy="12.3" r="2.05"/><circle class="dot" cx="12" cy="11.8" r="1.95"/><circle class="dot" cx="19.2" cy="12.2" r="2.1"/>',
@@ -36,7 +36,7 @@ const inkArt = {
 };
 const inkIcon = id => '<svg viewBox="0 0 24 24" class="ink" aria-hidden="true">' + inkArt[id] + '</svg>';
 const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-function paintHandFrame(box, seed = 7) {
+function paintHandFrame(box, seed = 7, tip = 0) {
   const svg = box?.querySelector?.('.hand-frame');
   if (!svg || typeof document.createElementNS !== 'function') return;
   const w = Math.round(box.offsetWidth || 0), h = Math.round(box.offsetHeight || 0);
@@ -52,7 +52,8 @@ function paintHandFrame(box, seed = 7) {
     return `Q${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
   };
   const d = `M${(3 + j(1)).toFixed(1)} ${(4 + j(1)).toFixed(1)} `
-    + edge(3, 4, w + 2.5, 3.5 + j(1)) + ' '
+    + (tip ? edge(3, 4, tip - 11, 4) + ` Q${tip - 4} 0 ${tip} -7 Q${tip + 4} 0 ${tip + 11} 4 `
+      + edge(tip + 11, 4, w + 2.5, 3.5) : edge(3, 4, w + 2.5, 3.5 + j(1))) + ' '
     + edge(w + 2.5, 3.5, w + 2.8 + j(1), h + 2.5) + ' '
     + edge(w + 2.8, h + 2.5, 3.5 + j(1), h + 2.8) + ' '
     + edge(3.5, h + 2.8, 3, 4) + ' Z';
@@ -76,7 +77,7 @@ function el(type, className, text) {
   return node;
 }
 // 内嵌图形都是上面的固定笔画，标签、日期和批注始终按纯文字放进来。
-for (const [id, name] of Object.entries({ findTags: 'search', newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'prev',
+for (const [id, name] of Object.entries({ findTags: 'search', searchLine: 'search', tagPrev: 'prev', tagNext: 'next', closeFinder: 'close', newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'prev',
   later: 'next', label: 'tag', untag: 'minus', trash: 'tear', clear: 'close' })) {
   $(id).insertAdjacentHTML('afterbegin', icon(name));
 }
@@ -105,7 +106,7 @@ for (const dialog of document.querySelectorAll('dialog')) {
 }
 
 let page, tag = '', unit = 'day', cursors = [''], busy = false, loading = false, refreshDue = false;
-let filters = [], mainNames = [], within = false;
+let filters = [], mainNames = [];
 let anchor, preview, previewSourceId = '', detailClosing = false, pendingTag = '', drag, noticeTimer, refreshTimer;
 const wallLoading = paperLoading($('wallLoading'));
 let hintKey = 'loading', activeNotice = null, editorState = null;
@@ -131,96 +132,225 @@ function hideNotice() {
   activeNotice = null;
   $('notice').hidden = true;
 }
+const finder = $('tagFinder'), picker = $('tagIcons'), results = $('tagResults');
+const artLabels = new Map([['bear', 'iconBear'], ['cat', 'iconCat'], ['palette', 'iconPalette'],
+  ['pen', 'iconPen'], ['hill', 'iconHill'], ['leaf', 'iconLeaf'], ['', 'iconAuto']]);
+let iconKey, savedIcons = new Map(), iconTarget;
+let bubble = '', tagPage = 0, siblings = [];
+function loadIcons(owner) {
+  const key = owner && 'photo-tag-icons:' + owner;
+  if (key === iconKey) return;
+  iconKey = key;
+  savedIcons = new Map();
+  if (!key) return;
+  try {
+    const rows = JSON.parse(window.localStorage.getItem(key) || '[]');
+    if (Array.isArray(rows)) for (const row of rows) {
+      if (Array.isArray(row) && typeof row[0] === 'string' && row[1] && artLabels.has(row[1])) savedIcons.set(row[0], row[1]);
+    }
+  } catch { /* 本机偏好不可用，仍按标签名自动匹配。 */ }
+}
 function tagStyle(name) {
-  const art = /配色|颜色|色彩/.test(name) ? 'palette' : /猫|角色|宠物|动物/.test(name) ? 'cat'
+  const art = /熊|bear/i.test(name) ? 'bear' : /配色|颜色|色彩/.test(name) ? 'palette' : /猫|角色|宠物|动物/.test(name) ? 'cat'
     : /插画|画风|设计|绘/.test(name) ? 'pen' : /山|风景|场景/.test(name) ? 'hill' : 'leaf';
   const hash = [...name].reduce((n, ch) => n + ch.codePointAt(0), 0);
   const color = ({ palette: 1, cat: 2, pen: 3, hill: 4 })[art] ?? (1 + hash % 5);
-  return name ? { art, color: colors[color] } : { art: 'all', color: colors[0] };
+  return name ? { art: savedIcons.get(name) || art, color: colors[color] } : { art: 'all', color: colors[0] };
+}
+function placeBubble(box, target) {
+  const rect = target?.getBoundingClientRect?.();
+  if (!rect) return;
+  const w = box.offsetWidth, x = rect.left + rect.width / 2;
+  const left = Math.round(Math.max(12, Math.min(innerWidth - w - 12, x - w / 2)));
+  const tip = Math.round(Math.max(20, Math.min(w - 20, x - left)));
+  const gap = box === picker && !rail.contains(target) ? 20 : 14;
+  const above = rect.bottom + gap + box.offsetHeight > innerHeight - 8;
+  box.classList.toggle('above', above);
+  box.style.left = left + 'px';
+  box.style.top = Math.round(above ? rect.top - box.offsetHeight - gap : rect.bottom + gap) + 'px';
+  box.style.setProperty('--tip', tip + 'px');
+  paintHandFrame(box, 17, tip + 3);
+}
+function closeIcons() {
+  picker.hidden = true;
+  iconTarget = null;
+}
+function chooseIcon(name, art) {
+  const next = new Map(savedIcons);
+  if (art) next.set(name, art);
+  else next.delete(name);
+  try {
+    if (!iconKey) throw Error();
+    if (next.size) window.localStorage.setItem(iconKey, JSON.stringify([...next]));
+    else window.localStorage.removeItem(iconKey);
+  } catch {
+    notice(() => wallWord('iconFailed'));
+    return;
+  }
+  savedIcons = next;
+  closeIcons();
+  drawTags();
+}
+function openIcons(btn) {
+  if (!canRefresh()) return;
+  if (rail.contains(btn)) closeBubble();
+  iconTarget = btn;
+  const name = btn.dataset.tag;
+  picker.setAttribute('aria-label', wallWord('changeIcon', { name }));
+  $('iconChoices').replaceChildren();
+  for (const [art, key] of artLabels) {
+    const choice = el('button');
+    choice.title = wallWord(key);
+    choice.setAttribute('aria-label', choice.title);
+    choice.setAttribute('aria-pressed', String((savedIcons.get(name) || '') === art));
+    if (art) choice.innerHTML = icon(art);
+    else choice.textContent = choice.title;
+    choice.onclick = () => chooseIcon(name, art);
+    $('iconChoices').append(choice);
+  }
+  picker.hidden = false;
+  placeBubble(picker, btn);
+  $('iconChoices').querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
 }
 function localizeTag(btn, count) {
-  const display = btn.dataset.tag || wallWord('allPhotos');
-  if (!btn.dataset.tag) btn.lastChild.textContent = display;
-  const action = page.suggested && tag && tag === btn.dataset.tag ? 'clearFilter' : 'tagFilter';
-  btn.setAttribute('aria-label', btn.dataset.tag ? wallWord(action, { name: display }) : display);
-  btn.title = wallWord('tagTitle', { name: display, count: wallCount('photoCount', count) });
+  const name = btn.dataset.tag, display = name || wallWord('allPhotos');
+  if (!name) btn.lastChild.textContent = display;
+  const child = btn.dataset.child;
+  const primary = name && btn === currentTape();
+  const combined = primary && filters.length > 1;
+  const action = child ? (filters.includes(name) ? 'clearFilter' : 'alsoTagged') : 'tagFilter';
+  const label = combined ? filters.join(' · ') : display;
+  if (primary && page.suggested) {
+    const folded = combined && bubble !== 'related';
+    btn.querySelector('span').textContent = folded ? label : name;
+    btn.lastChild.textContent = folded ? page.total : count;
+  }
+  btn.setAttribute('aria-label', name ? wallWord(action, { name: label }) : display);
+  btn.title = wallWord('tagTitle', { name: label, count: wallCount('photoCount', combined ? page.total : count) });
+  if (name && page.suggested) btn.title += ' · ' + wallWord('iconHint');
+}
+function tape({ name, count }, i, selected, child = false) {
+  const btn = el('button', 'tag'), style = tagStyle(name);
+  btn.dataset.tag = name;
+  btn.dataset.count = count;
+  if (child) btn.dataset.child = '1';
+  btn.style.setProperty('--c', style.color);
+  btn.style.setProperty('--r', [-2, 1.8, -1, 2, -1.4][i % 5] + 'deg');
+  btn.innerHTML = icon(style.art);
+  btn.append(el('span', '', name));
+  btn.setAttribute('aria-pressed', String(selected));
+  if (name && page.suggested) btn.append(el('small', '', count));
+  if (name) btn.oncontextmenu = e => { e.preventDefault(); openIcons(btn); };
+  localizeTag(btn, count);
+  return btn;
 }
 function toggleFilter(name) {
   if (!name || !page.suggested) return navigate(name, ['']);
   const next = filters.includes(name) ? filters.filter(t => t !== name) : [...filters, name];
   return navigate(next, ['']);
 }
-// 顶栏始终切换整组。只有当前结果下面的按钮才增减组合条件。
-function drawScope() {
-  const bar = $('contextBar');
-  bar.hidden = !page.suggested || !filters.length;
-  $('activeTags').replaceChildren();
-  $('extraTags').replaceChildren();
-  if (bar.hidden) return;
-  $('matchingCount').textContent = wallCount('photoCount', page.total);
-  for (const name of filters) {
-    const btn = el('button', '', name + ' ×');
-    btn.title = wallWord('clearFilter', { name });
-    btn.setAttribute('aria-label', btn.title);
-    btn.onclick = () => toggleFilter(name);
-    $('activeTags').append(btn);
+function currentTape() {
+  return rail.querySelector('[aria-pressed=true]');
+}
+function closeBubble() {
+  closeIcons();
+  finder.hidden = true;
+  bubble = '';
+  $('findTags').setAttribute('aria-expanded', 'false');
+  const target = currentTape();
+  if (target) {
+    target.setAttribute('aria-expanded', 'false');
+    if (filters.length > 1) localizeTag(target, Number(target.dataset.count));
   }
-  const counts = new Map(page.related.map(t => [t.name, t.count]));
-  const shown = page.suggested.filter(name => counts.get(name) > 1).slice(0, 3);
-  $('narrowHint').hidden = !counts.size;
-  $('moreTags').hidden = counts.size <= shown.length;
-  for (const name of shown) {
-    const btn = el('button', '', '＋ ' + name);
-    btn.append(el('small', '', counts.get(name)));
-    btn.title = wallWord('tagTitle', { name: wallWord('alsoTagged', { name }), count: wallCount('photoCount', counts.get(name)) });
-    btn.setAttribute('aria-label', btn.title);
-    btn.onclick = () => toggleFilter(name);
-    $('extraTags').append(btn);
+}
+function openBubble(mode) {
+  closeBubble();
+  if (mode === 'related' && !siblings.length) return;
+  bubble = mode;
+  tagPage = 0;
+  $('tagSearch').value = '';
+  if (mode === 'related' && filters.length > 1) {
+    const target = currentTape();
+    localizeTag(target, Number(target.dataset.count));
+    tagPage = Math.max(0, Math.floor(siblings.findIndex(t => t.name === filters[1]) / (tagColumns() * 2)));
   }
-  bar.scrollLeft = 0;
+  showTagResults();
+  if (mode === 'all') $('tagSearch').focus();
+}
+async function selectMain(name, fromSearch = false) {
+  if (!canRefresh()) return;
+  if (!fromSearch && name && page.suggested && name === filters[0] && siblings.length) {
+    if (bubble === 'related') closeBubble();
+    else openBubble('related');
+    return;
+  }
+  closeBubble();
+  await navigate(name, ['']);
+  if (fromSearch && name === filters[0]) currentTape()?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (name && name === filters[0]) openBubble('related');
+}
+function tagColumns() {
+  return Math.min(4, Math.max(1, Math.floor((innerWidth - 112) / 156)));
 }
 function showTagResults() {
+  if (!bubble) return;
+  const related = bubble === 'related';
+  const target = related ? currentTape() : $('findTags');
+  if (!target || (related && !siblings.length) || !page.tags.length) return closeBubble();
   const needle = $('tagSearch').value.trim().normalize('NFC').toLowerCase();
-  const results = $('tagResults');
+  const list = related ? siblings : page.tags.filter(t => t.name.toLowerCase().includes(needle));
+  const cols = tagColumns();
+  const size = cols * (related ? 2 : 4);
+  tagPage = Math.max(0, Math.min(tagPage, Math.ceil(list.length / size) - 1));
+  const start = tagPage * size;
+  $('searchLine').hidden = related;
+  $('tagPrev').hidden = $('tagNext').hidden = list.length <= size;
+  $('tagPrev').disabled = !start;
+  $('tagNext').disabled = start + size >= list.length;
+  results.style.setProperty('--cols', related ? Math.min(cols, Math.max(1, list.length)) : cols);
+  const focused = document.activeElement?.dataset?.tag;
   results.replaceChildren();
-  results.scrollTop = 0;
-  $('tagScope').hidden = !filters.length || !page.suggested;
-  $('withinTags').disabled = !page.related?.length;
-  $('withinTags').setAttribute('aria-pressed', String(within));
-  $('globalTags').setAttribute('aria-pressed', String(!within));
-  for (const { name, count } of within ? page.related : page.tags) {
-    if (!name.toLowerCase().includes(needle)) continue;
-    const btn = el('button');
-    btn.style.setProperty('--c', tagStyle(name).color);
-    btn.append(el('span', '', name), el('small', '', count));
-    btn.title = wallWord('tagTitle', { name, count: wallCount('photoCount', count) });
+  list.slice(start, start + size).forEach((item, i) => {
+    const name = item.name;
+    const active = related ? filters.slice(1).includes(name) : filters[0] === name;
+    const btn = tape(item, i, active, related);
     btn.onclick = () => {
-      $('tagFinder').close();
-      return within ? toggleFilter(name) : navigate(name, ['']);
+      if (!canRefresh()) return;
+      if (related) return navigate(active ? [filters[0]] : [filters[0], name], ['']);
+      return selectMain(name, true);
     };
     results.append(btn);
+  });
+  $('noTags').hidden = !!list.length;
+  finder.setAttribute('aria-label', related ? wallWord('relatedTags', { name: filters[0] }) : wallWord('findTags'));
+  target.setAttribute('aria-expanded', 'true');
+  finder.hidden = false;
+  placeBubble(finder, target);
+  if (focused && document.activeElement === document.body) {
+    [...results.children].find(b => b.dataset.tag === focused)?.focus({ preventScroll: true });
   }
-  $('noTags').hidden = !!results.children.length;
 }
-$('moreTags').onclick = $('findTags').onclick = () => {
+$('tagPrev').onclick = () => { tagPage--; showTagResults(); };
+$('tagNext').onclick = () => { tagPage++; showTagResults(); };
+$('closeFinder').onclick = closeBubble;
+$('findTags').onclick = () => {
   if (!canRefresh() || !page) return;
-  within = !!page.related?.length;
-  $('tagSearch').value = '';
-  showTagResults();
-  $('tagFinder').showModal();
-  $('tagSearch').focus();
+  if (bubble === 'all') closeBubble();
+  else openBubble('all');
 };
-$('globalTags').onclick = () => { within = false; showTagResults(); };
-$('withinTags').onclick = () => { within = true; showTagResults(); };
-$('tagSearch').oninput = showTagResults;
+$('tagSearch').oninput = () => { tagPage = 0; showTagResults(); };
 $('tagSearch').onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing) {
     e.preventDefault();
-    $('tagResults').children[0]?.click();
+    results.children[0]?.click();
   }
 };
-const currentTape = () => rail.querySelector('[aria-pressed=true]');
 function drawTags() {
+  loadIcons(page.ownerId);
+  closeIcons();
+  // 二级签只跟着主签换组。切换子签时保留同组的签、张数、顺序和页码。
+  if (!filters.length || !page.suggested) siblings = [];
+  else if (filters.length === 1) siblings = page.related || [];
   const left = rail.scrollLeft;
   const focusedTag = rail.contains(document.activeElement) ? document.activeElement.dataset.tag : undefined;
   const previousTag = currentTape()?.dataset.tag;
@@ -237,28 +367,20 @@ function drawTags() {
   if (page.suggested) {
     if (!filters.length) mainNames = page.suggested;
     const all = new Map(page.tags.map(item => [item.name, item]));
-    shown = mainNames.map(name => all.get(name)).filter(Boolean);
+    const names = filters.length && !mainNames.includes(filters[0]) ? [filters[0], ...mainNames] : mainNames;
+    shown = names.map(name => all.get(name)).filter(Boolean);
   }
-  drawScope();
   for (const [i, item] of [{ name: '', count: page.count }, ...shown].entries()) {
-    const btn = el('button', 'tag'), name = item.name;
-    const style = tagStyle(name);
-    const rot = [-2, 1.8, -1, 2, -1.4][i % 5] + 'deg';
-    btn.dataset.tag = name;
-    btn.dataset.count = item.count;
-    btn.style.setProperty('--c', style.color);
-    btn.style.setProperty('--r', rot);
-    btn.innerHTML = icon(style.art);
-    btn.append(el('span', '', name));
-    localizeTag(btn, item.count);
-    btn.setAttribute('aria-pressed', String(name ? name === filters[0] : !filters.length));
-    if (name && page.suggested) btn.append(el('small', '', item.count));
-    btn.onclick = () => navigate(page.suggested && name === tag ? '' : name, ['']);
+    const name = item.name, active = name === (filters[0] || '');
+    const btn = tape(item, i, active);
+    btn.onclick = () => selectMain(name);
     rail.append(btn);
-    if (name) created.set(name, { btn, rot });
+    if (active && filters.length > 1) localizeTag(btn, item.count);
+    if (name) created.set(name, { btn, rot: btn.style.getPropertyValue('--r') });
   }
   rail.scrollLeft = left;
   const changedTag = previousTag !== (filters[0] || '');
+  if (changedTag && page.suggested) currentTape()?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (focusedTag !== undefined) {
     const restored = [...rail.children].find(btn => btn.dataset.tag === focusedTag) || currentTape();
     // 键盘焦点可能早已滚到屏外，后台刷新不能把已翻走的标签再拉回来。
@@ -266,6 +388,7 @@ function drawTags() {
     restored?.focus({ preventScroll: true });
     rail.scrollLeft = position;
   }
+  showTagResults();
   if (fresh.some(name => created.has(name))) {
     for (const name of fresh) {
       const hit = created.get(name);
@@ -284,7 +407,15 @@ function drawTags() {
   }
   observeTagStrip();
 }
-// 折角、纸痕只跟随原生 scrollLeft。标签与拖照片的落点仍在原来的 #tags 上。
+rail.onscroll = () => {
+  const target = bubble === 'related' ? currentTape() : iconTarget;
+  if (!target || !rail.contains(target)) return;
+  const r = target.getBoundingClientRect(), area = rail.getBoundingClientRect();
+  if (r.right < area.left || r.left > area.right) return closeBubble();
+  if (iconTarget) closeIcons();
+  if (bubble) placeBubble(finder, target);
+};
+// 折角、纸痕只跟随原生 scrollLeft。标签、气泡与拖照片的落点仍在原来的 #tags 上。
 function bindTagStrip() {
   const strip = $('tagStrip'), track = $('tagTrack'), thumb = $('tagThumb');
   const left = $('tagLeft'), right = $('tagRight');
@@ -346,9 +477,9 @@ function bindTagStrip() {
   window.addEventListener('pointerup', finish);
   window.addEventListener('pointercancel', finish);
   window.addEventListener('blur', finish);
-  // 左右键只移动焦点，回车仍走原筛选。查找对话框沿用自身的按键处理。
+  // 左右键只移动焦点，回车仍走原筛选。气泡展开时保留它的翻页键。
   rail.onkeydown = e => {
-    if ($('tagFinder').open || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (bubble || iconTarget || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
     const index = [...rail.children].indexOf(e.target);
     if (index < 0) return;
     const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: rail.children.length - 1 }[e.key];
@@ -836,9 +967,10 @@ function renderChoices() {
   for (const [name, checked] of choices) {
     const btn = el('button');
     btn.type = 'button';
-    btn.style.setProperty('--c', tagStyle(name).color);
+    const style = tagStyle(name);
+    btn.style.setProperty('--c', style.color);
     btn.setAttribute('aria-pressed', checked === null ? 'mixed' : String(checked));
-    if (checked !== false) btn.innerHTML = icon(checked ? 'check' : 'minus');
+    btn.innerHTML = icon(style.art) + (checked === false ? '' : icon(checked ? 'check' : 'minus'));
     btn.append(name);
     btn.onclick = () => { choices.set(name, !checked); renderChoices(); };
     $('choices').append(btn);
@@ -1227,7 +1359,7 @@ scroll.onpointermove = e => {
     if (drag.card && !picked.has(drag.card.dataset.id)) { picked.clear(); picked.add(drag.card.dataset.id); updateSelection(); }
   }
   if (drag.card) {
-    const target = document.elementFromPoint(x, y)?.closest('.tag, #newTag');
+    const target = document.elementFromPoint(x, y)?.closest('#tags .tag, #newTag');
     drag.target?.classList.remove('target');
     drag.target = (target?.dataset.tag || target?.id === 'newTag') ? target : null;
     drag.target?.classList.add('target');
@@ -1267,15 +1399,37 @@ window.addEventListener('pointercancel', e => endDrag(e, true));
 window.addEventListener('blur', e => endDrag(e, true));
 window.addEventListener('pointerdown', e => {
   const target = e.target;
+  if (!target?.closest?.('#tagIcons')) {
+    closeIcons();
+    if (!target?.closest?.('#tagFinder, #tags .tag, #findTags')) closeBubble();
+  }
   if (editor.open && !target?.closest?.('#editor, #newTag, #label, .more-menu')) closeEditor();
   if (!target?.closest?.('.card.menu-open .card-tools')) closeCardMenus();
 });
 window.addEventListener('resize', () => {
+  closeIcons();
+  showTagResults();
   if (editor.open) { placeEditor(editorState?.anchorEl); paintHandFrame(editor, 13); }
   if (!$('tools').hidden) paintHandFrame($('tools'), 7);
 });
 window.addEventListener('keydown', e => {
   if (!page || e.isComposing || busy || loading || drag) return;
+  if (iconTarget || bubble) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      const target = iconTarget || (bubble === 'all' ? $('findTags') : currentTape());
+      if (iconTarget) closeIcons();
+      else closeBubble();
+      target?.focus({ preventScroll: true });
+    } else if (bubble && !iconTarget && e.target !== $('tagSearch')) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        tagPage += e.key === 'ArrowLeft' ? -1 : 1;
+        showTagResults();
+      }
+    }
+    return;
+  }
   if (detail.open) {
     if (e.key === 'ArrowLeft') $('earlier').click();
     else if (e.key === 'ArrowRight') $('later').click();
@@ -1323,8 +1477,9 @@ function localizeWall() {
   if (page) {
     // 保留焦点、横向滚动和拖放目标，用户标签原文不动。
     for (const btn of rail.children) localizeTag(btn, Number(btn.dataset.count));
-    drawScope();
-    if ($('tagFinder').open) showTagResults();
+    const editing = iconTarget;
+    showTagResults();
+    if (editing) openIcons([...results.children].find(b => b.dataset.tag === editing.dataset.tag) || editing);
     updateFooter();
     for (const ink of dates.querySelectorAll('time.ll-imprint')) {
       if (ink.dateTime) fillStamp(ink, ink.dateTime);

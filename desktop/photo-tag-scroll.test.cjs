@@ -14,7 +14,7 @@ function setup() {
   };
   const thumb = { style: {}, get offsetWidth() { return parseFloat(this.style.width); }, closest: () => null };
   const track = { clientWidth: 300 };
-  const controls = { tagFinder: { open: false }, tagStrip: strip, tagThumb: thumb, tagTrack: track, tagLeft: {}, tagRight: {} };
+  const controls = { tagStrip: strip, tagThumb: thumb, tagTrack: track, tagLeft: {}, tagRight: {} };
   const rail = {
     clientWidth: 320, scrollWidth: 960, scrollLeft: 0,
     addEventListener(type, fn) { events[type] = fn; },
@@ -24,7 +24,7 @@ function setup() {
   };
   const env = {
     rail, $: id => controls[id], currentTape: () => rail.children[0],
-    calm: false, reducedMotion: () => env.calm,
+    bubble: '', iconTarget: null, calm: false, reducedMotion: () => env.calm,
     window: { addEventListener(type, fn) { events[type] = fn; } },
     ResizeObserver: class { constructor(fn) { events.resize = fn; } observe() {} disconnect() {} },
     clearTimeout() {}, setTimeout(fn) { events.idle = fn; },
@@ -87,7 +87,7 @@ test('原生触控板横滚、纵向滚轮、短按、横拖、拖纸痕与中�
   assert.ok(!visible.has('is-dragging'));
 });
 
-test('方向键只移动焦点，找标签对话框和输入法组合不被拦截', () => {
+test('方向键只移动焦点，气泡翻页、图标选择和输入法组合不被拦截', () => {
   const { env, rail } = setup();
   const key = (key, extra) => rail.onkeydown({ target: rail.children[2], key, preventDefault() {}, ...extra });
   key('ArrowRight');
@@ -97,8 +97,10 @@ test('方向键只移动焦点，找标签对话框和输入法组合不被拦�
   key('Home');
   assert.equal(rail.focused, rail.children[0]);
   key('ArrowLeft', { isComposing: true });
-  env.$('tagFinder').open = true;
+  env.bubble = 'related';
   key('ArrowRight');
+  env.bubble = '';
+  env.iconTarget = rail.children[1];
   key('ArrowLeft');
   assert.equal(rail.focused, rail.children[0]);
 });

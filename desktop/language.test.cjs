@@ -77,6 +77,7 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
   checkVisible('doodle-cards.js', cardsCode);
   // 标签图标按用户原文匹配，保留字用于输入校验。
   const wallCode = read('photo-wall.js')
+    .replace('/熊|bear/i.test(name)', '')
     .replace('/配色|颜色|色彩/.test(name)', '').replace('/猫|角色|宠物|动物/.test(name)', '')
     .replace('/插画|画风|设计|绘/.test(name)', '').replace('/山|风景|场景/.test(name)', '')
     .replace("name === '全部'", '');
