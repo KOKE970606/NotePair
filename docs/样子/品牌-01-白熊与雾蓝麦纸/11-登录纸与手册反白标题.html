@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; font-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; connect-src 'none'">
+<title>诺陪 · 登录纸和手册的反白标题</title>
+<style>
+@font-face{font-family:paper;src:url("../../../assets/fonts/LXGWWenKaiLite-Regular.woff2")}
+*{box-sizing:border-box}
+body{--ink:#372d25;--head:#2d353c;--paper:#fbf8f1;--line:#d6d0c4;--fiber:url("../../../assets/looseleaf/note-fiber.svg");margin:0;font:14px/1.5 "Microsoft YaHei",sans-serif;color:var(--ink);background:#f8f6ee}
+button{font:inherit;color:inherit;cursor:pointer;padding:0;border:0;background:none}
+button:focus-visible{outline:2px solid #a84c37;outline-offset:3px}
+main{max-width:1170px;padding:0 42px;margin:auto}
+.bar,footer,.tools,.group,.band,.brand,.pages,.row,.tabs{display:flex;align-items:center}
+.bar,footer,.pages,.band,.row{justify-content:space-between}
+.bar{min-height:74px;gap:14px;flex-wrap:wrap;padding:14px 0}
+.bar b{letter-spacing:.14em;font-weight:600}
+.tools{gap:16px}.group{gap:3px}.group+.group{border-left:1px solid var(--line);padding-left:16px}
+.group button{font-size:13px;border-radius:24px;padding:6px 13px}
+.group button[aria-pressed=true]{background:#413831;color:white}
+.desk{display:grid;grid-template-columns:340px minmax(0,1fr);align-items:center;gap:clamp(32px,5vw,68px);padding:38px clamp(25px,4vw,50px) 44px;background:#eae6db var(--fiber);border-radius:3px}
+.sheet{position:relative;background:var(--paper) var(--fiber);box-shadow:0 14px 26px -9px #59483242,0 2px 3px #5a473621;border-radius:3px 3px 6px 2px;font:17px/1.5 paper,serif}
+.sign{width:100%;max-width:340px;justify-self:center;transform:rotate(-.65deg)}
+.sign::before{content:"";position:absolute;z-index:1;top:-13px;left:calc(50% - 56px);width:112px;height:26px;background:repeating-linear-gradient(118deg,#fff4 0 7px,transparent 7px 17px),#efad95ef;transform:rotate(2deg);clip-path:polygon(0 0,100% 0,96% 20%,100% 40%,96% 60%,100% 80%,96% 100%,0 100%,4% 80%,0 60%,4% 40%,0 20%,4% 5%)}
+.band{padding:0 26px;background:var(--head);color:#fffaf0;height:76px;border-radius:3px 3px 0 0;--accent:#ff9879}
+.plain .band{background:none;color:var(--ink);--accent:#d75130}
+.brand{font:bold 25px/1 Georgia,serif;letter-spacing:-.042em;gap:.22em;white-space:nowrap}
+.brand img{height:1.96em}.brand em{font-style:normal;color:var(--accent);letter-spacing:-.03em;padding:0 .024em}
+.band h2{font:19px/1.3 paper,serif;letter-spacing:.06em;margin:0}
+.band h2:lang(en){font-size:17px;letter-spacing:0}
+.sign .band{height:82px;padding-top:6px}
+.sign .brand{font-size:27px}
+.inside{padding:20px 32px 32px}
+.hint{text-align:center;margin:0 0 18px;color:#65564a;font-size:16px}
+.tabs{justify-content:center;gap:10px;margin-bottom:18px}
+.tabs button{padding:5px 20px;font-size:16px;background:#3a2c1e12;transform:rotate(1deg)}
+.tabs button[aria-pressed=true]{background:repeating-linear-gradient(118deg,#fff4 0 7px,transparent 7px 17px),#f2d686;transform:rotate(-1.6deg)}
+.field{font-size:15px;color:#5c5146;height:54px;margin-bottom:17px;border-bottom:1.5px dashed #a99a88}
+.submit{width:fit-content;margin:26px auto 0;padding:10px 33px;background:#fdf0b8 var(--fiber);box-shadow:0 3px 6px #3a2c1e35;transform:rotate(-1.5deg);border-radius:2px 3px 9px 2px}
+.book{min-width:0}.book .band{height:68px;padding-inline:28px}
+.book::before,.book::after{content:"";position:absolute;bottom:-4px;left:2px;right:2px;height:4px;background:#efe9db;border-bottom:1px solid #cfc5b1;border-radius:0 0 4px 3px}
+.book::after{bottom:-7px;left:5px;right:3px;background:#f8f3e8;height:2px}
+.page{padding:18px 28px 13px}
+.row{gap:12px}.row h3{font-size:24px;font-weight:normal;line-height:1.35;margin:0}
+time{font:italic 17px Georgia;color:#9d5e42}
+.scene{display:block;width:100%;aspect-ratio:2.22;object-fit:contain;background:#eeeae0;margin:14px 0 15px;border-radius:3px}
+.talk{display:grid;grid-template-columns:52px 1fr;gap:8px 12px;font-size:16px;line-height:1.55;align-items:baseline}
+.talk span{font-size:14px;text-align:center;background:#e1e9ec;transform:rotate(-1deg);line-height:1.6}
+.talk span:nth-of-type(2){background:#e3ebda;transform:rotate(1deg)}
+p{margin:0}.pages{margin-top:16px;padding-top:10px;border-top:1px solid var(--line);font:italic 15px Georgia;color:#695943}
+.pages button{width:44px;height:28px;display:grid;place-items:center}.pages button:hover{background:#f7eccf}
+.pages svg{width:29px;height:14px;stroke:currentColor;stroke-width:1.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
+footer{padding:17px 0;gap:8px;flex-wrap:wrap;font-size:12px;color:#766a60}
+@media(min-width:991px){.talk{min-height:6.7em;align-content:start}.hint:lang(en){min-height:3em}}
+@media(min-width:991px) and (max-width:1090px){.talk:lang(en){min-height:8.25em}}
+@media(max-width:990px){main{padding-inline:4vw}.desk{grid-template-columns:1fr;justify-items:center;gap:42px}.book{max-width:590px;width:100%}}
+@media(max-width:580px){.bar{justify-content:center}.tools{gap:7px}.group+.group{padding-left:7px}.group button{padding:5px 8px;font-size:12px}.desk{padding:33px 12px 29px}.sign .band,.book .band{padding-inline:16px}.sign .brand,.book .brand{font-size:clamp(18px,5.7vw,25px)}.page{padding:16px}.inside{padding:17px 22px 25px}.band h2,.band h2:lang(en){font-size:16px}.row h3{font-size:20px}.talk{grid-template-columns:41px 1fr;gap:8px;font-size:15px}.scene{aspect-ratio:1.8}.tabs button{padding-inline:14px}}
+</style>
+<main>
+<div class="bar"><b>诺陪　 /　 标题试印　02</b><div class="tools">
+<div class="group" id="modes"><button>反白标题</button><button>浅色标题</button></div>
+<div class="group" id="langs"><button>简体中文</button><button>English</button></div>
+</div></div>
+<div class="desk">
+<section class="sheet sign">
+<header class="band"><div class="brand" role="img" aria-label="NotePair"><img alt="" src="07-环抱便签参考.png"><div>Notep<em>AI</em>r</div></div><h2 id="name"></h2></header>
+<div class="inside">
+<p class="hint"></p>
+<div class="tabs" id="tabs"><button></button><button></button></div>
+<div class="field" id="user"></div><div class="field" id="password"></div>
+<div class="submit"></div></div>
+</section>
+<section class="sheet book">
+<header class="band"><div class="brand" role="img" aria-label="NotePair"><img alt="" src="07-环抱便签参考.png"><div>Notep<em>AI</em>r</div></div><h2 id="guide"></h2></header>
+<div class="page"><div class="row"><h3></h3><time></time></div>
+<img class="scene" alt="">
+<div class="talk"><span id="you"></span><p id="ask"></p><span>Codex</span><p id="reply"></p></div>
+<div class="pages"><button id="prev"><svg viewBox="0 0 30 14"><path d="M28 7Q17 8 2 7L9 2 M2 7L9 12"/></svg></button><output></output><button id="next"><svg viewBox="0 0 30 14"><path d="M2 7Q17 8 28 7L21 2 M28 7L21 12"/></svg></button></div>
+</div></section>
+</div>
+<footer><span>登录纸　 /　 340 px　　·　　手册节选　 /　 可翻页</span><span>13C　·　内部样稿，登录纸不接收账号或密码</span></footer>
+</main>
+<script>
+const scenes=[{"time":"08:30","image":"plan","title":["安排今天的待办","Plan the day"],"ask":["嘿，接上熊 CLI。照昨天的记录，把今天的安排摊开给我看看。今天晴，心情还行。","Hey, connect to NotePair via the CLI. What’s on my plate today based on yesterday’s notes? It’s sunny. Feeling okay."],"reply":["昨天留了六件。三点要对稿，我把改海报放第一行了。","Six things carried over. You’ve got a review at three, so I put the poster first."]},{"time":"12:00","image":"cup","title":["记下喝水和咖啡","Log water and coffee"],"ask":["两杯水，一杯拿铁，帮我记上。","Two glasses of water and a latte. Log those for me?"],"reply":["记好了。友情提示，你昨天说「再喝咖啡是小狗」。","Done. Friendly reminder, yesterday you said, “If I have another coffee, I’m a dog.”"]},{"time":"14:30","image":"map","title":["把会议画成流程图","Map the meeting"],"ask":["会开完了。把我们讨论的「等零点」理成思维导图，挑个清爽的模板画到涂鸦板上。","Meeting’s over. Pick a clean sketchboard template and turn our “Waiting for Midnight” chat into a mind map."],"reply":["分成画面、文字、版式和待定项了。早上的改稿贴留在右边，方便对照。","I grouped it into visuals, copy, layout and open questions. This morning’s edits are on the right for reference."]}];
+const $=s=>document.querySelector(s);
+let lang=0,reg=0,idx=0;
+function draw(){
+ const pair=(zh,en)=>lang?en:zh;
+ const write=(s,zh,en)=>$(s).textContent=pair(zh,en);
+ $('.desk').lang=pair('zh-CN','en');
+ write('#name','诺陪',reg?'Sign up':'Sign in');
+ write('#guide','使用手册','User guide');
+ write('#tabs button','登录','Sign in');write('#tabs button+button','注册','Sign up');
+ write('#user','名字','Name');write('#password','密码','Password');write('#you','你','You');
+ $('.hint').textContent=reg?pair('第一次来，先给自己起个名字','Choose a name for your journal account.'):pair('登录后回到手账','Sign in to open your journal');
+ $('.submit').textContent=reg?pair('注册并进入','Create account'):pair('登录','Sign in');
+ const s=scenes[idx];
+ $('time').textContent=s.time;$('h3').textContent=s.title[lang];
+ $('#ask').textContent=s.ask[lang];$('#reply').textContent=s.reply[lang];
+ $('.scene').alt=s.title[lang];$('.scene').src='../../../desktop/handbook/media/'+pair('','en/')+s.image+'.webp';
+ $('output').textContent='0'+(idx+1)+'　/　03';
+ $('#prev').setAttribute('aria-label',pair('上一页','Previous'));$('#next').setAttribute('aria-label',pair('下一页','Next'));
+}
+function toggle(name,action){
+ const all=Array.from(document.querySelectorAll('#'+name+' button'));
+ all.forEach((item,i)=>item.onclick=()=>{all.forEach(b=>b.setAttribute('aria-pressed',String(b===item)));action(i)});
+ all[0].click();
+}
+toggle('langs',i=>{lang=i;draw()});
+toggle('modes',i=>$('.desk').classList.toggle('plain',!!i));
+toggle('tabs',i=>{reg=i;draw()});
+$('#prev').onclick=()=>{idx=(idx+2)%3;draw()};
+$('#next').onclick=()=>{idx=(idx+1)%3;draw()};
+</script>
+</html>

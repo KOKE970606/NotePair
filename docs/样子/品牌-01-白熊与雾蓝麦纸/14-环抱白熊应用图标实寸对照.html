@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; font-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>诺陪 · 应用图标实寸对照</title>
+<style>
+@font-face {font-family:journal;src:url("../../../assets/fonts/LXGWWenKaiLite-Regular.woff2")}
+*{box-sizing:border-box}
+body{margin:0;background:#f7f5ef url("../../../assets/looseleaf/paper-grain.svg");color:#363431;font:16px/1.5 journal,serif}
+main{max-width:996px;margin:auto;padding:32px 38px 26px}
+header,h1,footer,.row,.label,.options{display:flex;align-items:center}
+header,footer{justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font:bold 28px/1 Georgia,serif;letter-spacing:-.04em;margin:0}
+h1 em{font-style:normal;color:#d75130}h1 small{margin-left:18px;font:19px journal,serif;letter-spacing:0}
+.options{gap:6px}
+button{font:14px journal,serif;color:inherit;cursor:pointer;padding:6px 13px;border:1px solid #bdb9ac;border-radius:22px;background:none}
+button[aria-pressed=true]{background:#2d353c;color:#fffaf0;border-color:transparent}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:17px;margin:23px 0 18px}
+article{background:#fffdf8;box-shadow:0 3px 9px #45362112,0 0 0 1px #51351a0d;border-radius:5px;overflow:hidden}
+.label{padding:17px 22px;gap:13px;font-size:18px}
+.label b{font:italic 22px Georgia;color:#ae5333}
+.hero{height:186px;display:grid;place-items:center;background:#ebe8e1 url("../../../assets/looseleaf/paper-grain.svg")}
+.hero.dark{background-color:#22282f}
+.row{height:76px;justify-content:space-evenly}
+.row>span{width:50px;display:grid;place-items:center}
+.legend{height:38px;color:#74675b;font:italic 14px Georgia;border-bottom:1px solid #e9e5db}
+.dark{background:#21252a;color:#fff}
+.symbol{width:var(--px);height:var(--px);display:grid;place-items:center;position:relative;border-radius:23%;flex:none}
+.symbol img,.symbol svg{width:100%;height:100%;display:block}
+.symbol img{transform:translateY(1%)}
+.a{background:#2d353c;box-shadow:inset 0 0 0 1px #ffffff20}
+.b{background:#f7e4ad;box-shadow:inset 0 0 0 1px #74451636}
+.c img{transform:translateY(1%) scale(1.12)}
+.c svg{transform:scale(1.12)}
+footer{font:14px journal,serif;color:#675b4d}
+@media(max-width:820px){main{padding:20px}#grid{gap:8px}.label{padding:12px;gap:8px}.row>span{width:24%}}
+@media(max-width:650px){#grid{grid-template-columns:1fr}.hero{height:174px}}
+</style>
+<main>
+<header><h1>Notep<em>AI</em>r<small>应用图标</small></h1>
+<div class="options"><button id="zoom" aria-pressed="false">放大至 256</button><button id="tone" aria-pressed="false">深色底</button></div></header>
+<section id="grid"></section>
+<footer><span>上方为 128 像素预览，下方按浅色和深色任务栏对照。</span><span>小尺寸简化　16 / 24 / 32 px</span></footer>
+</main>
+<script>
+const grid=document.querySelector('#grid');
+const icon=(size,kind)=>{
+  const node=document.createElement('div');
+  node.className='symbol '+kind;
+  node.style.setProperty('--px',size+'px');
+  // 小档先看弧背、长吻和一角纸。像素不足时省掉手指，保留耳尖和眼睛。
+  if(size<=32) node.innerHTML=`<svg viewBox="0 0 32 32" aria-hidden="true">
+    <path fill="#fffaf1" stroke="#522e1c" stroke-width="${size===16?1.85:1.4}" stroke-linejoin="round" d="M22 4Q25 2 25 6L28 11Q29 13 25.5 13L20 11Q17 9 14 12C9 19 16 26 23 19Q28 15 28 20C26 31 7 31 4 23C0 15 7 4 18 4Q19 0 22 4Z"/>
+    <path d="M26 9.7Q30 9 28 13L25 13Q24.5 11 26 9.7M21 7L24 8Q22 10 21 7" fill="#512913"/>
+    <path fill="#ff5835" d="M18 21L22 15L29 14L26 20L21 22Z"/>
+    ${size===16?'':'<path d="M24.7 17.4L27.7 15L27 17.4Z" fill="#fff8ee"/><path d="M20 22Q22 22 24 20T27.6 20" fill="none" stroke="#522e1c" stroke-width="1.2" stroke-linecap="round"/>'}
+  </svg>`;
+  else {
+    const img=new Image();img.src='07-环抱便签参考.png';img.alt='';node.append(img);
+  }
+  return node;
+};
+for(const [kind,label] of [['a','墨蓝灰'],['b','暖便签'],['c','透明轮廓']]){
+  const item=document.createElement('article');
+  item.innerHTML='<div class="label"><b>'+kind.toUpperCase()+'</b>'+label+'</div><div class="hero"></div>';
+  item.lastChild.append(icon(128,kind));
+  for(const style of ['legend','light','dark']){
+    const row=document.createElement('div');row.className='row '+style;
+    for(const size of [16,24,32,48]){
+      const cell=document.createElement('span');cell.append(style==='legend'?String(size):icon(size,kind));row.append(cell);
+    }
+    item.append(row);
+  }
+  grid.append(item);
+}
+for(const id of ['zoom','tone'])document.getElementById(id).onclick=function(){
+  const show=this.getAttribute('aria-pressed')!=='true';
+  this.setAttribute('aria-pressed',show);
+  if(id==='zoom')document.querySelector('footer span').textContent='上方为 '+(show?256:128)+' 像素预览，下方按浅色和深色任务栏对照。';
+  for(const frame of document.querySelectorAll('.hero')){
+    if(id==='tone')frame.classList.toggle('dark',show);
+    else {frame.replaceChildren(icon(show?256:128,frame.firstChild.classList[1]));frame.style.height=show?'294px':''}
+  }
+};
+</script>
+</html>

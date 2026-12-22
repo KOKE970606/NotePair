@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>诺陪 · 手册里的熊</title>
+<link rel="stylesheet" href="../../../assets/looseleaf/brand.css">
+<style>
+@font-face{font-family:pen;src:url(../../../assets/fonts/LXGWMarkerGothic-Regular.woff2)}
+*{box-sizing:border-box}
+body{margin:0;color:#40382e;background:#fbf7ef;font:16px/1.6 pen,"Microsoft YaHei",sans-serif}
+header.brand-band{min-height:68px;font-family:pen;justify-content:flex-start}
+main{max-width:1080px;margin:auto;padding:24px}
+h1,h2{font-weight:400;margin:0 0 8px}h1{font-size:28px}h2{font-size:22px;margin-top:24px}
+h2 span{background:linear-gradient(transparent 70%,#ffe298 70% 96%,transparent 96%)}
+p{margin:4px 0 14px;max-width:54em;color:#675c51}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,266px),1fr));gap:14px;margin-bottom:12px}
+article{padding:10px 12px 12px;background:#fffdfa;border-radius:5px;box-shadow:0 2px 7px #634a3322}
+h3{font:16px pen;margin:4px 0 9px;color:#39556a}
+em{font:13px Georgia;color:#796c61;margin-left:9px}
+.pics{display:flex;gap:6px}
+button{cursor:zoom-in;background:none;border:0;padding:0;flex:1;min-width:0;color:#61584d;font:14px pen}
+img{display:block;object-fit:contain;max-width:100%;margin:auto}
+button img{width:100%;height:125px;background:#f4efe7;margin-bottom:6px}
+button:hover{color:#9c3523}
+details{padding:14px 0}summary{cursor:pointer;margin-bottom:12px}
+dialog{border:none;background:#fffdf8;color:#2d353c;border-radius:6px;padding:16px;text-align:center;max-width:96vw}
+dialog img{max-height:78vh}dialog button{cursor:pointer;margin:10px auto 0;font-size:16px}
+dialog::backdrop{background:#272e36c9}
+</style>
+<header class="brand-band"><span class="brand-mark"><span>Notep<b>AI</b>r</span></span>手册里的熊</header>
+<main>
+<h1>五组演示图已重拍</h1>
+<p>44 对中英文画面，11 张共用素材。点缩略图查看原图，按 Esc 返回。这里只看随包演示素材，不读取真实手账。</p>
+<section id="list"></section>
+<details><summary>其余中英文演示图</summary><div id="other"></div></details>
+</main>
+<dialog><img alt=""><button>收起原图</button></dialog>
+<script>
+const dialog=document.querySelector('dialog');
+dialog.querySelector('button').onclick=()=>dialog.close();
+function group(title,note,entries,shared=false,parent='list'){
+  const wrap=document.getElementById(parent);
+  const row=document.createElement('div');
+  row.className='row';
+  if(title)wrap.insertAdjacentHTML('beforeend','<h2><span>'+title+'</span></h2><p>'+note+'</p>');
+  for(const item of entries.split(' ')){
+    const [name,label]=item.split('/');
+    const card=document.createElement('article');
+    card.innerHTML='<h3>'+(label?label+'<em>'+name+'</em>':name)+'</h3><div class="pics"></div>';
+    for(const dir of shared?['']:['','en/']){
+      const lang=shared?'共用':dir?'英文':'简中';
+      const b=document.createElement('button');
+      const img=new Image();
+      img.src='../../../desktop/handbook/media/'+dir+name+'.webp';
+      img.alt=name+' · '+lang;
+      b.append(img,lang);
+      b.onclick=()=>{
+        const large=dialog.querySelector('img');
+        large.src=img.src;large.alt=img.alt;
+        dialog.showModal();
+      };
+      card.lastElementChild.append(b);
+    }
+    row.append(card);
+  }
+  wrap.append(row);
+}
+group('① 面板背景 · 已重拍','空白面板右下角已换成坐读白熊。两张统计纸按原有层级遮住部分熊身，保留原来的示范数字和点击位置。','blank/空白面板 count/今日统计 month/本月统计');
+group('② 收纳桌面 · 已重拍','右下角是固定 50% 的侧袋白熊和计数牌。模拟桌面 43 项，5 项移入造物工坊，工作群移到彩虹桥。','proposal/收纳预览 result/收纳完成');
+group('③ 已停用 · 不再出现在目录或片头','四张旧熊角标和一张人物角标仍留原文件。手册关窗原来另用共用的 stamp-bear.png，已改为叉号。','bear-pencil/握笔 bear-sitting/坐姿 stamp-bear/熊头 tape-bear/闭眼 girl/人物',true);
+group('④ 现在的白熊 · 保留','侧袋站姿、露纸和桌面贴背景已经用新熊。','pet/站姿 pet-cue/露纸',true);
+group('', '', 'fold/桌面贴背景');
+group('⑤ 功能图标、样例贴纸和模板 · 保留','折叠条、菜单和演示工具栏的小熊头有操作含义。桌面贴工具条另有 guide.js 中的 db-smallbear 矢量图。模板、演示贴纸和这个版本的控件不随品牌替换。','folded/折叠条 quick/便签工具 drag/拖动便签 album/模板册 chosen/思维导图模板 quadrant/四象限模板 days-ready/每日整理 loadmap/铺开模板 map/示意图 meeting/会议板');
+group('', '', 'open/张手 closed/捏取 tray/抽屉 signs/操作图标',true);
+group('', '', 'cup plan focus memo pair words ai-kb ai-art paper wall days-month days-past format pull nopaper sipped sips waterpaper pre pad carry evening pmenu source more context smenu backnote',false,'other');
+</script>
+</html>

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <base href="../../../desktop/handbook/">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title data-msg="guide.title">NotePair</title>
+    <link rel="stylesheet" href="../../assets/looseleaf/brand.css" />
+    <link rel="stylesheet" href="guide.css" />
+    <style>
+      #closeGuide{display:none}
+      .titlebar button{background:none;border:0;color:#fffaf0;font:15px dbpen;padding:6px}
+      .titlebar button:hover{color:#ffb397}
+      .titlebar .proof{margin-left:auto}
+    </style>
+  </head>
+  <body>
+    <div class="titlebar brand-band">
+      <span class="brand-mark" aria-hidden="true"><span>Notep<b>AI</b>r</span></span>
+      <span class="book-name" data-msg="guide.book"></span>
+      <div class="proof"><button id="locale">English</button></div>
+      <button id="closeGuide" data-msg="guide.close:title guide.close:aria-label">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5Q12 11 19 19M19 5Q11 14 5 19"/></svg>
+      </button>
+    </div>
+    <div id="db-story" role="main" data-msg="guide.title:aria-label">
+      <div id="db-home">
+        <div id="db-shelf"></div>
+      </div>
+      <section id="db-stage" aria-labelledby="scene-title" hidden>
+        <header>
+          <button data-go="back"></button>
+          <h2 id="scene-title"></h2>
+          <span id="scene-counter"></span>
+        </header>
+        <div class="db-scene">
+          <div class="db-preview" role="img" data-msg="guide.preview:aria-label">
+            <div id="db-window"></div>
+            <div id="db-detail"></div>
+          </div>
+          <div class="db-right">
+            <div class="db-brand"></div>
+            <div id="db-lines" role="log" aria-live="polite" data-msg="guide.captions:aria-label"></div>
+            <div class="db-typing" aria-hidden="true"></div>
+          </div>
+        </div>
+        <div class="db-track"><div></div></div>
+        <footer role="group" data-msg="guide.controls:aria-label">
+          <button data-go="pause"></button>
+          <button data-go="again"></button>
+          <button data-go="speed"></button>
+          <button hidden data-go="pair"></button>
+          <button id="db-next" data-go="next"></button>
+        </footer>
+      </section>
+    </div>
+    <script>
+      // 本地样稿使用模拟语言入口。正式手册由设备菜单控制。
+      window.notePairLocale={initial:'zh-CN',onChange(){}};
+      window.notePairGuide={close(){if(!document.getElementById('db-stage').hidden)document.querySelector('[data-go=back]').click()}};
+    </script>
+    <script src="../../assets/looseleaf/language.js"></script>
+    <script src="words.js"></script>
+    <script src="guide.js"></script>
+    <script>
+      const locale=document.getElementById('locale');
+      locale.onclick=()=>NotePair.set(NotePair.locale==='en'?'zh-CN':'en');
+      NotePair.onChange(()=>{locale.textContent=NotePair.locale==='en'?'简体中文':'English'});
+    </script>
+  </body>
+</html>

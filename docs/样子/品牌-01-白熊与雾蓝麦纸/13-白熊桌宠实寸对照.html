@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self' file: about:; img-src 'self' file: data:; style-src 'self' file: 'unsafe-inline'; font-src 'self' file:; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'">
+<title>诺陪 · 白熊桌宠实寸对照</title>
+<style>
+@font-face{font-family:paper;src:url("../../../assets/fonts/LXGWWenKaiLite-Regular.woff2")}
+*{box-sizing:border-box}body{margin:0;background:#f8f6ee;color:#372d25;font:14px/1.5 "Microsoft YaHei",sans-serif;--line:#ded7c9;--soft:#755e4e;--red:#ad4d32}
+main{max-width:1072px;margin:0 auto;padding:24px 36px 14px}
+header,.brand,.line,footer,.switch,aside{display:flex;align-items:center}header,.line,footer{justify-content:space-between}
+header{background:#2d353c;color:#fffaf0;padding:0 30px;height:70px;border-radius:3px 3px 0 0}
+.brand{font:bold 26px/1 Georgia,serif;letter-spacing:-.042em;gap:.22em;white-space:nowrap}.brand img{height:1.96em}.brand em{font-style:normal;color:#ff9879;letter-spacing:-.03em;padding:0 .024em}
+h1{font:20px paper,serif;letter-spacing:.07em;margin:0}
+.line{padding:21px 0 14px;gap:8px;flex-wrap:wrap}
+strong{font-weight:600;font-size:15px}
+small,footer{font-size:12px;color:#706454}small{margin-left:14px}
+button{cursor:pointer;background:transparent;color:inherit;border:none;font:inherit}
+button:focus-visible{outline:2px solid #b4553d;outline-offset:-3px}
+.switch{gap:6px}.switch button{border:1px solid var(--line);padding:5px 13px;font-size:12px;border-radius:20px}
+.switch button[aria-pressed=true]{background:#403832;color:white;border-color:#403832}
+.scroll{overflow-x:auto}.stage{display:grid;grid-template-columns:repeat(5,minmax(110px,1fr));min-width:550px;border-radius:4px;overflow:hidden}
+.choice{display:grid;grid-template-rows:148px 148px 53px;align-items:stretch;padding:0}
+.surface{display:grid;place-items:center;background:#e4e5df}.night{background:#273447}
+iframe{display:block;pointer-events:none;border:0;background:transparent;height:110px;width:90px}
+.caption{align-self:center;justify-self:center;border-bottom:2px solid transparent;padding:7px 1px 5px;font:17px paper,serif}
+.caption i{color:#98694f;font:italic 15px Georgia;margin-right:9px}
+.choice[aria-pressed=true] .caption{border-bottom-color:#cc694e;color:#8a3824}
+.choice:hover .caption{color:#a34c2d}
+aside{border-block:1px solid var(--line);justify-content:center;gap:clamp(10px,5vw,74px);padding:16px 0}
+.loupe{position:relative;flex:0 0 auto;overflow:hidden;width:192px;height:185px}
+.art{position:absolute;display:block;max-width:none;pointer-events:none}
+.copy{flex:0 1 328px}
+h2{font:25px paper,serif;margin:0 0 9px;line-height:1.25}
+.copy p{font:17px/1.7 paper,serif;color:#574739;margin:0 0 11px}
+.detail{display:block;font-size:12px;color:#806e60}
+.sample{display:flex;gap:16px;align-items:center;border-left:1px solid var(--line);padding-left:38px}
+.sample .surface{position:relative;width:124px;height:146px;border-radius:3px}
+.sample .surface:before{content:"";position:absolute;box-sizing:border-box;inset:18px 17px;border:1px dashed #77838c70}
+.sample div{color:#776859;font:13px/2 paper,serif}
+footer{gap:8px;flex-wrap:wrap;padding:13px 0 3px}
+@media(max-width:860px){.sample{display:none}aside{gap:14px}.line{padding:14px 0}main{padding:18px}small{display:block;margin:4px 0 0}}
+@media(max-width:610px){main{padding:8px}header{padding:0 15px}.brand{font-size:20px}h1{font-size:16px}.caption{font-size:14px}.caption i{margin-right:4px}.loupe{width:158px}aside{gap:0}h2{font-size:20px}.copy p{font-size:15px}.detail{font-size:11px}.choice{grid-template-rows:132px 132px 46px}.switch{gap:3px}.switch button{padding:4px 9px}}
+.movie{display:flex;align-items:center;gap:12px;padding:2px 0 16px;flex-wrap:wrap}
+.movie button{border-radius:20px;padding:7px 14px;border:1px solid var(--line);font-size:13px}
+.movie button:first-child{background:#2d353c;color:white;min-width:85px}
+.movie button:disabled{opacity:.65;cursor:default}
+.movie output{font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums;min-width:102px}
+.movie input{accent-color:#b55b3b;flex:1 1 110px;min-width:104px;cursor:ew-resize}
+@media(max-width:610px){.movie{gap:6px}.movie input{order:4;flex-basis:100%}.movie output{margin-left:auto}}
+</style>
+<main>
+<header><div class="brand" role="img" aria-label="NotePair"><img src="07-环抱便签参考.png" alt=""><div>Notep<em>AI</em>r</div></div><h1>白熊桌宠　/　实寸</h1></header>
+<div class="line"><div><strong>浅色与深色桌面</strong><small>熊区 90 × 90　含计数牌 90 × 110　浏览器缩放 100%</small></div>
+<div class="switch" aria-label="计数牌示例"><button>隐藏计数</button><button>12 486</button><button>1 023 456</button></div></div>
+<div class="scroll"><div class="stage"></div></div>
+<div class="movie"><button id="play">重播出场</button><button id="slow">四分之一速</button><input type="range" id="clock" min="0" max="820" value="820" aria-label="手动查看出场进度，毫秒"><output id="beat" for="clock"></output></div>
+<aside aria-live="polite">
+<div class="loupe"></div>
+<div class="copy"><h2></h2><p></p><span class="detail">左侧约两倍放大　·　点选上方任一姿态查看</span></div>
+<div class="sample"><div class="surface"></div><div>实际窗口<br>90 × 110<br>固定 50%</div></div>
+</aside>
+<footer><span>诺陪　 /　 13D　第一轮二维手绘样稿</span><span>示例数字　·　未连接真实桌面</span></footer>
+</main>
+<script>
+const src=['06-白熊四姿参考.png','12-桌宠四姿与侧口袋.png'];
+// 每组坐标依次为图号、原宽、重心横坐标、头顶、脚底、显示高度。只做排版，不改图。
+const poses=[
+  ['侧站',0,1983,748,113,711,75,'沿用已选的侧面。长鼻、背弧和粉口袋都看得清，手垂在袋口前，留出抽纸的位置。'],
+  ['插袋',1,1254,335,35,605,75,'头稍微歪一点，一只爪子插在侧袋里。比直挺挺地站着更放松。'],
+  ['露纸',1,1254,910,40,605,75,'爪子抬起来，粉口袋里露出一角黄纸。可以用在单击之后，提示从这里抽便签。'],
+  ['坐读',1,1254,345,726,1210,67,'坐下来看一张便签。两只爪子捧住纸，侧面的粉口袋也完整露出来。'],
+  ['背身',1,1254,920,654,1229,75,'转到背后，侧袋在画面左边。尾巴弯成一枚小小的粉色 7，只在背身时看得见。']
+];
+const letters='ABCDE', numbers=['','12 486','1 023 456'];
+const $=s=>document.querySelector(s);
+let selected=0,counter=1;
+function artwork(i,zoom){
+ const [name,file,width,x,top,bottom,h]=poses[i], k=(h*zoom)/(bottom-top);
+ const offset=zoom===1?81:172;
+ const bounds=[[490,60,980,765],[0,0,627,627],[627,0,1254,627],[0,627,627,1254],[627,627,1254,1254]][i];
+ const [l,t,r,b]=bounds, imgH=file===0?793:1254;
+ const cut=[100*t/imgH,100*(width-r)/width,100*(imgH-b)/imgH,100*l/width].map(n=>n+'%').join(' ');
+ return '<img class="art" alt="" src="'+src[file]+'" style="position:absolute;display:block;pointer-events:none;clip-path:inset('+cut+');width:'+width*k+'px;height:auto;max-width:none;left:calc(50% - '+x*k+'px);top:'+(offset-bottom*k)+'px">';
+}
+function tile(i){
+ const f=document.createElement('iframe');f.tabIndex=-1;f.setAttribute('aria-hidden','true');f.title=poses[i][0];
+ f.srcdoc='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="../../../desktop/pet.css"><link rel="stylesheet" href="../../../assets/looseleaf/theme.css"><style>.cut{transform-origin:45px 81px;position:absolute;inset:0;overflow:hidden;clip-path:inset(0 0 7px 0)}.pet img{animation:none!important}.pet{isolation:isolate}.bear-portal,.mark{opacity:0;animation:none!important;filter:none}.bear-portal{top:71px}.mark--sparkle{top:7px;left:61px;width:18px;transform-origin:center}.mark--ring{top:72px;left:9px;width:72px;transform-origin:center}.pet:before{transition:none}</style><body data-looseleaf="pet" class="town-pet"><div class="pet"><div class="bear-portal"><svg viewBox="0 0 80 26"><path class="rim" d="M7 13.5C7 6.8 22 3.2 40.5 3.4 59 3.6 73 7 73 13.3 73 19.8 58 22.8 40 22.6 21 22.4 7 19.6 7 13.5Z"/><path class="hole" d="M12.5 13.6C12.5 9.2 24.5 6.8 40.2 6.8 56 6.8 67.5 9.4 67.5 13.4 67.5 17.6 55.6 19.6 40 19.6 24.5 19.6 12.5 17.4 12.5 13.6Z"/></svg></div><div class="cut">'+artwork(i,1)+'</div><svg class="mark mark--sparkle" viewBox="-2 -2 30 30"><path class="edge" d="M4 19 11 12M6 10 17 2M14 21 24 14"/><path class="core" d="M4 19 11 12M6 10 17 2M14 21 24 14"/><path class="star" d="M22.5 4.5Q23 7.5 26 8 23 8.5 22.5 11.5 22 8.5 19 8 22 7.5 22.5 4.5Z"/></svg><svg class="mark mark--ring" viewBox="0 0 88 26"><ellipse class="outer" cx="44" cy="13" rx="38" ry="8.5"/><ellipse class="inner" cx="44" cy="13" rx="38" ry="8.5"/></svg></div><span class="key-count"><b></b></span></body></html>';
+ f.addEventListener('load',()=>{fit(f);paint(f,at);f.contentDocument.fonts.ready.then(()=>fit(f))});
+ return f;
+}
+function fit(f){
+ const n=f.contentDocument?.querySelector('.key-count');if(!n)return;
+ n.hidden=!counter;n.firstElementChild.textContent=numbers[counter];n.style.fontSize='';
+ for(let j=0;j<12 && n.scrollWidth>n.clientWidth+1;j++)n.style.fontSize=(parseFloat(f.contentWindow.getComputedStyle(n).fontSize)*.92).toFixed(1)+'px';
+}
+function select(i){
+ selected=i;
+ document.querySelectorAll('.choice').forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+ $('.loupe').innerHTML=artwork(i,2);
+ $('h2').textContent=letters[i]+'　'+poses[i][0];$('.copy p').textContent=poses[i][7];
+ $('.sample .surface').replaceChildren(tile(i));
+}
+poses.forEach((p,i)=>{
+ const b=document.createElement('button');b.className='choice';b.onclick=()=>select(i);
+ for(const mode of ['surface','surface night']){const s=document.createElement('span');s.className=mode;s.append(tile(i));b.append(s)}
+ b.insertAdjacentHTML('beforeend','<span class="caption"><i>'+letters[i]+'</i>'+p[0]+'</span>');
+ $('.stage').append(b);
+});
+const switches=[...document.querySelectorAll('.switch button')];
+switches.forEach((b,i)=>b.onclick=()=>{counter=i;switches.forEach(k=>k.setAttribute('aria-pressed',String(b===k)));document.querySelectorAll('iframe').forEach(fit)});
+// 脚底锚点。毫秒、离地高度、横比、纵比、倾角。
+const beats=[[0,0,0,0,0],[78,0,0,0,0],[160,0,.93,.56,-3],[202,0,1.12,.48,-4],[263,6,.81,.89,-3],[353,16,.88,.785,2],[398,15,.93,.775,3],[486,0,.93,1.002,0],[534,0,1.22,.71,0],[645,1,.96,.99,-2],[733,0,1.03,.972,1],[820,0,1,1,0]];
+const reduced=matchMedia('(prefers-reduced-motion:reduce)');
+const range=$('#clock');
+let raf=0, at=820;
+const ramp=(t,a,b)=>Math.max(0,Math.min(1,(t-a)/(b-a)));
+function state(t){
+ const j=beats.findIndex((key,i)=>i&&t<=key[0]),a=beats[j-1],b=beats[j],p=ramp(t,a[0],b[0]);
+ const u=j===5?1-(1-p)**2:j===7?p*p:p*p*(3-2*p);
+ const [lift,sx,sy,tilt]=a.slice(1).map((v,i)=>v+(b[i+1]-v)*u);
+ const pop=ramp(t,0,85)*(1-ramp(t,181,289));
+ const star=ramp(t,507,586)*(1-ramp(t,655,815));
+ const pulse=ramp(t,484,665);
+ const scale=ramp(t,503,657);
+ return {lift,sx,sy,tilt,pop,star,pulse,scale};
+}
+function paint(f,t,s=state(t)){
+ const d=f.contentDocument;if(!d?.querySelector('.cut'))return;
+ const {lift,sx,sy,tilt,pop,star,pulse,scale}=s;
+ const part=(k,transform,opacity)=>Object.assign(d.querySelector(k).style,{transform,opacity});
+ part('.cut','translateY('+(-lift)+'px) rotate('+tilt+'deg) scale('+sx+','+sy+')',ramp(t,78,115));
+ part('.bear-portal','scale('+pop+')',Math.min(1,2*pop));
+ part('.mark--sparkle','scale('+star+')',Math.min(1,star*2));
+ part('.mark--ring','scale('+(.36+.7*pulse)+')',Math.sin(pulse*Math.PI));
+ part('.key-count','scale('+(.8+.2*scale)+','+(.5+.5*scale)+')',scale);
+ d.querySelector('.pet').style.setProperty('--shadow-op',ramp(t,195,255)*(1-lift/22));
+}
+function seek(t){
+ at=t;range.value=t;
+ const s=state(t);
+ document.querySelectorAll('iframe').forEach(f=>paint(f,t,s));
+ $('#beat').textContent=(t<78?'开洞':t<202?'蓄力':t<353?'跃起':t<398?'腾空':t<486?'回落':t<534?'着地':t<820?'回弹':'站稳')+'　'+Math.round(t)+' ms';
+}
+function stop(){cancelAnimationFrame(raf);raf=0;$('#play').textContent='重播出场'}
+function play(rate){
+ if(reduced.matches){stop();seek(820);return}
+ stop();const start=performance.now();$('#play').textContent='暂停';
+ function draw(now){
+  seek(Math.min(820,Math.max(0,now-start)*rate));
+  if(at<820)raf=requestAnimationFrame(draw);else stop();
+ }
+ draw(start);
+}
+$('#play').onclick=()=>{if(raf)stop();else play(1)};
+$('#slow').onclick=()=>play(.25);
+range.oninput=()=>{stop();seek(Number(range.value))};
+function syncMotion(){stop();seek(820);$('#play').disabled=$('#slow').disabled=reduced.matches;if(reduced.matches)$('#play').textContent='已减少动画'}
+reduced.addEventListener('change',syncMotion);
+document.addEventListener('visibilitychange',()=>{if(document.hidden) {stop();seek(820)}});
+select(0);switches[counter].click();syncMotion();
+</script>
+</html>

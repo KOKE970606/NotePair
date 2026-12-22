@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <base href="../../../desktop/handbook/">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title data-msg="guide.title">NotePair</title>
+    <link rel="stylesheet" href="../../assets/looseleaf/brand.css" />
+    <link rel="stylesheet" href="guide.css" />
+    <style>
+      #closeGuide{display:none}
+      .titlebar button{background:none;border:0;color:#fffaf0;font:15px dbpen;padding:6px}
+      .titlebar button:hover{color:#ffb397}
+      .titlebar .proof{margin-left:auto}
+      body:has(#db-home[hidden]) #layout{display:none}
+      @media(max-width:720px){#layout{display:none}}
+      @container(min-width:721px){
+        #db-story.loose #db-shelf{height:56.25cqw;position:relative}
+        #db-story.loose .db-over{display:block;position:absolute;left:3cqw;top:1cqw}
+        #db-story.loose .db-over h1{font-size:3.4cqw}
+        #db-story.loose .bear-rack{display:block}
+        #db-story.loose .bear-rack .bear-card{position:absolute}
+        #db-story.loose #db-shelf .db-go{position:absolute;top:92.6%;left:50%;translate:-50% -50%;margin:0}
+        #db-story.loose .bear-rack .bear-card:nth-child(1){left:2.2cqw;top:12.1cqw;width:22.6cqw;height:19.7cqw;rotate:-3.6deg}
+        #db-story.loose .bear-rack .bear-card:nth-child(2){left:26cqw;top:12.6cqw;width:22.7cqw;height:16.5cqw;rotate:-3deg}
+        #db-story.loose .bear-rack .bear-card:nth-child(3){left:49.9cqw;top:11.7cqw;width:19.7cqw;height:15cqw;rotate:-3.6deg}
+        #db-story.loose .bear-rack .bear-card:nth-child(4){left:70.7cqw;top:3cqw;width:27.3cqw;height:22.3cqw;rotate:-3.8deg}
+        #db-story.loose .bear-rack .bear-card:nth-child(5){left:2.4cqw;top:33.5cqw;width:26.1cqw;height:18.5cqw;rotate:-3.3deg}
+        #db-story.loose .bear-rack .bear-card:nth-child(6){left:29.9cqw;top:31cqw;width:22.7cqw;height:16.2cqw;rotate:-3.6deg}
+        #db-story.loose .bear-rack .bear-card:nth-child(7){left:53.4cqw;top:28.5cqw;width:20.8cqw;height:17.5cqw;rotate:-2.4deg}
+        #db-story.loose .bear-rack .bear-card:nth-child(8){left:75cqw;top:28.1cqw;width:22.8cqw;height:20.6cqw;rotate:3.6deg}
+      }
+    </style>
+  </head>
+  <body>
+    <div class="titlebar brand-band">
+      <span class="brand-mark" aria-hidden="true"><span>Notep<b>AI</b>r</span></span>
+      <span class="book-name" data-msg="guide.book"></span>
+      <div class="proof"><button id="layout">对比散排</button><button id="locale">English</button></div>
+      <button id="closeGuide" data-msg="guide.close:title guide.close:aria-label">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5Q12 11 19 19M19 5Q11 14 5 19"/></svg>
+      </button>
+    </div>
+    <div id="db-story" role="main" data-msg="guide.title:aria-label">
+      <div id="db-home">
+        <div id="db-shelf"></div>
+      </div>
+      <section id="db-stage" aria-labelledby="scene-title" hidden>
+        <header>
+          <button data-go="back"></button>
+          <h2 id="scene-title"></h2>
+          <span id="scene-counter"></span>
+        </header>
+        <div class="db-scene">
+          <div class="db-preview" role="img" data-msg="guide.preview:aria-label">
+            <div id="db-window"></div>
+            <div id="db-detail"></div>
+          </div>
+          <div class="db-right">
+            <div class="db-brand"></div>
+            <div id="db-lines" role="log" aria-live="polite" data-msg="guide.captions:aria-label"></div>
+            <div class="db-typing" aria-hidden="true"></div>
+          </div>
+        </div>
+        <div class="db-track"><div></div></div>
+        <footer role="group" data-msg="guide.controls:aria-label">
+          <button data-go="pause"></button>
+          <button data-go="again"></button>
+          <button data-go="speed"></button>
+          <button hidden data-go="pair"></button>
+          <button id="db-next" data-go="next"></button>
+        </footer>
+      </section>
+    </div>
+    <script>
+      // 本地样稿使用模拟语言入口。正式手册由设备菜单控制。
+      window.notePairLocale={initial:'zh-CN',onChange(){}};
+      window.notePairGuide={close(){if(!document.getElementById('db-stage').hidden)document.querySelector('[data-go=back]').click()}};
+    </script>
+    <script src="../../assets/looseleaf/language.js"></script>
+    <script src="words.js"></script>
+    <script src="guide.js"></script>
+    <script>
+      const locale=document.getElementById('locale');
+      locale.onclick=()=>NotePair.set(NotePair.locale==='en'?'zh-CN':'en');
+      NotePair.onChange(()=>{locale.textContent=NotePair.locale==='en'?'简体中文':'English'});
+      const layout=document.getElementById('layout'),story=document.getElementById('db-story');
+      function label(){
+        const en=NotePair.locale==='en';
+        layout.textContent=story.classList.contains('loose')?(en?'Grid layout':'对比整排'):(en?'Free layout':'对比散排');
+      }
+      layout.onclick=()=>{story.classList.toggle('loose');label()};
+      NotePair.onChange(label);
+    </script>
+  </body>
+</html>

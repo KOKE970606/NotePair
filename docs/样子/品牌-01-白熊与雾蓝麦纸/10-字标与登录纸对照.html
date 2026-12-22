@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; font-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; connect-src 'none'">
+<title>诺陪 · 字标试印 01</title>
+<style>
+@font-face{font-family:paper;src:url("../../../assets/fonts/LXGWWenKaiLite-Regular.woff2")}
+*{box-sizing:border-box}
+body{margin:0;background:#f8f6ee;color:#372d25;--line:#d9d2c4;--sub:#74675b;--ai:#d75130;font:14px/1.6 "Microsoft YaHei",sans-serif}
+main{max-width:1120px;margin:auto;padding:0 46px 20px}header,footer,.size,.action,.lang,.row{display:flex;align-items:center;justify-content:space-between}
+header{border-bottom:1px solid var(--line);height:65px;font-size:13px;letter-spacing:.15em}
+header b{font-weight:600}button{font:inherit;letter-spacing:0;border:0;color:inherit;background:transparent;cursor:pointer;padding:6px 12px}
+button[aria-pressed=true]{color:#fff;background:#433931;border-radius:24px}
+button:focus-visible{outline:2px solid #9d4826;outline-offset:2px}
+.hero{display:grid;justify-items:center;padding:20px 0 27px}.hero p{margin:2px 0 0;letter-spacing:.12em;font:20px paper,serif}
+.mark{display:flex;align-items:center;justify-content:center;gap:.22em;font:bold 30px/1 Georgia,serif;letter-spacing:-.042em;white-space:nowrap}.mark img{height:1.96em}
+.mark em{font-style:normal;color:var(--ai);letter-spacing:-.03em;padding:0 .024em}.hero .mark{font-size:clamp(36px,6.7vw,76px)}
+.cols{display:grid;grid-template-columns:1fr 1fr;border-block:1px solid var(--line)}.col{padding:17px 0 24px}.col:first-child{padding-right:40px;border-right:1px solid var(--line)}.col+ .col{padding-left:40px}
+h2{font-size:15px;font-weight:500;margin:0 0 15px}h2 i{font:italic 16px Georgia;color:#ae5939;padding-right:12px}
+.stage{background:#ebe6da url("../../../assets/looseleaf/note-fiber.svg");display:grid;place-items:center;padding:32px 14px;min-height:365px}
+.paper{width:min(340px,100%);position:relative;transform:rotate(-.6deg);border-radius:3px 4px 6px 2px;box-shadow:0 9px 23px #3a2c1e22,0 1px 3px #3a2c1e1a;background:#fbf8f1 url("../../../assets/looseleaf/note-fiber.svg");padding:24px 30px 20px;font:16px/1.5 paper,serif}
+.paper::before{content:"";position:absolute;top:-13px;left:calc(50% - 60px);width:120px;height:26px;background:repeating-linear-gradient(118deg,#fff4 0 7px,transparent 7px 17px),#efad95;transform:rotate(2deg);clip-path:polygon(0 0,100% 0,96% 20%,100% 40%,96% 60%,100% 80%,96% 100%,0 100%,4% 80%,0 60%,4% 40%,0 20%,4% 5%)}
+.paper .mark{font-size:32px}.hint{text-align:center;color:#695749;font:15px/1.5 paper,serif;margin:0 0 14px}
+.tabs{text-align:center;margin:0 0 10px}.tabs span{display:inline-block;padding:3px 15px;background:#3a2c1e10}.tabs span+span{margin-left:8px}.tabs span:first-child{background:#f4d99a;transform:rotate(-1deg)}
+.field{border-bottom:1px solid #cfbd9d;line-height:36px;color:#726556}
+.go{margin:17px auto 0;padding:5px 25px;width:fit-content;background:#e2e9dc;border-radius:4px;transform:rotate(1deg)}
+.size{min-height:83px;border-bottom:1px solid var(--line);gap:20px}.size small,.row small,footer{color:var(--sub);font-size:12px}.sz{font:italic 18px Georgia}
+.row{margin-top:17px}.row button{font-size:12px;padding:3px 10px}.test{height:88px;display:flex;align-items:center;justify-content:space-around;margin-top:12px;background:#efeae0}
+.dark .test{background:#2d353c;color:#fffaf0;--ai:#ff9879}.test .mark{font-size:27px}.test span{font:18px paper,serif}
+footer{padding-top:15px;gap:6px;flex-wrap:wrap}.n{font:italic 14px Georgia}
+@media(max-width:930px){main{padding-inline:5vw}.cols{display:block}.col:first-child{padding-right:0;border-right:0;border-bottom:1px solid var(--line)}.col+.col{padding-left:0}.col{max-width:620px;margin:auto}}
+@media(max-width:490px){header{letter-spacing:0;font-size:12px}.hero p{font-size:16px}.paper{padding-inline:16px}.paper .mark{font-size:27px}.size small{display:block}.size{gap:8px;flex-wrap:wrap;padding:12px 0}.size .mark{margin-left:auto}.test .mark{font-size:21px}button{padding-inline:8px}.tabs span{padding-inline:10px}}
+</style>
+<main>
+<header><b>诺陪　 /　 字标试印 01</b><div class="lang" id="langs"><button aria-pressed="true">简体中文</button><button aria-pressed="false">English</button></div></header>
+<section class="hero"><div class="mark"></div><p>诺陪　·　你随手记，我慢慢理。</p></section>
+<div class="cols">
+<section class="col"><h2><i>01</i>登录纸　<span class="n">340 px</span></h2>
+<div class="stage"><div class="paper"><div class="mark"></div><div class="hint" data-key="hint"></div>
+<div class="tabs"><span data-key="login"></span><span data-key="register"></span></div>
+<div class="field" data-key="username"></div><div class="field" data-key="password"></div><div class="go" data-key="login"></div></div></div></section>
+<section class="col"><h2><i>02</i>组合字标与小尺寸</h2>
+<div class="size"><div><span class="sz">34</span>　<small>登录 / 封面</small></div><div class="mark" style="font-size:34px"></div></div>
+<div class="size"><div><span class="sz">24</span>　<small>手册页眉</small></div><div class="mark" style="font-size:24px"></div></div>
+<div class="size"><div><span class="sz">16</span>　<small>只用字标</small></div><div class="mark text" style="font-size:16px"></div></div>
+<div class="row"><small>反白试印 · 深色待定</small><div class="lang" id="modes"><button aria-pressed="false">浅底</button><button aria-pressed="true">深底</button></div></div>
+<div class="test"><div class="mark"></div><span data-key="app"></span></div>
+</section></div>
+<footer><span>正文用「诺陪」或 NotePair，图形字标只给 AI 上色。</span><span>13C　/　内部样稿　·　登录纸仅作尺寸参照</span></footer>
+</main>
+<script>
+const words={app:['诺陪','NotePair'],hint:['登录后回到手账','Sign in to open your journal'],login:['登录','Sign in'],register:['注册','Sign up'],username:['名字','Name'],password:['密码','Password']};
+for(const el of document.querySelectorAll('.mark')){
+  el.setAttribute('role','img');el.setAttribute('aria-label','NotePair');
+  if(!el.classList.contains('text')){const img=new Image();img.src='07-环抱便签参考.png';img.alt='';el.append(img)}
+  el.insertAdjacentHTML('beforeend','<div>Notep<em>AI</em>r</div>');
+}
+function toggle(name,start,action){
+ const all=Array.from(document.querySelectorAll('#'+name+' button'));
+ all.forEach((item,i)=>item.onclick=()=>{all.forEach(b=>b.setAttribute('aria-pressed',String(b===item)));action(i)});
+ all[start].click();
+}
+toggle('langs',0,i=>{document.querySelector('.paper').lang=i?'en':'zh-CN';document.querySelectorAll('[data-key]').forEach(el=>el.textContent=words[el.dataset.key][i])});
+toggle('modes',1,i=>document.body.classList.toggle('dark',!!i));
+</script>
+</html>
