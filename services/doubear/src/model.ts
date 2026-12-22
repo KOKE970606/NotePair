@@ -18,7 +18,7 @@ export type Summary = { summary: string; carry: string; structure?: CardStructur
 export type Summarizer = (input: { draft: string; date: string; images?: CardImage[]; language?: ReviewLanguage }) => Promise<Summary | null>;
 
 /** 结构版：只收 JSON 对象；相纸一律用程序从库里读到的。 */
-export function parseCard(text: string, images: CardImage[] = []): CardStructure | null {
+export function parseCard(text: string, images: CardImage[] = [], language: ReviewLanguage = 'zh-CN'): CardStructure | null {
   let t = String(text ?? '').trim();
   if (!t) return null;
   t = t.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
@@ -26,7 +26,7 @@ export function parseCard(text: string, images: CardImage[] = []): CardStructure
   const end = t.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
   try {
-    return normalizeStructure(JSON.parse(t.slice(start, end + 1)), images);
+    return normalizeStructure(JSON.parse(t.slice(start, end + 1)), images, language);
   } catch {
     return null;
   }
@@ -50,7 +50,7 @@ function mockTags(draft: string): string[] {
 }
 
 /** 模拟档的纪要式整理：一段一个主题，一句一条，按字面词分 kind；不编原稿没有的事实。 */
-export function mockMinutes(draft: string): string {
+export function mockMinutes(draft: string, language: ReviewLanguage = 'zh-CN'): string {
   const paras = draft.split(/\r?\n\s*\r?\n|\r?\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const kindOf = (s: string) => /明天|继续|还没|下一步|待续/.test(s) ? 'todo'
     : /决定|结论|定下/.test(s) ? 'decision' : /别忘|记住|记得/.test(s) ? 'memo' : /已经|做完|完成|已找到/.test(s) ? 'done' : 'fact';
@@ -58,7 +58,7 @@ export function mockMinutes(draft: string): string {
     const parts = p.split(/(?<=[。！？!?；;])/).map((x) => x.replace(/[。！？!?；;]$/, '').trim()).filter(Boolean);
     const steps = parts.flatMap((x) => x.split(/[，,]/)).map((x) => x.trim()).filter((x) => /^(先|再|然后|接着|最后)/.test(x));
     return {
-      title: (parts[0] ?? '').replace(/^(今天|明天)/, '').slice(0, 6) || `第 ${i + 1} 段`,
+      title: (parts[0] ?? '').replace(/^(今天|明天)/, '').slice(0, 6) || (language === 'en' ? `Section ${i + 1}` : `第 ${i + 1} 段`),
       items: parts.map((x) => ({ kind: kindOf(x), text: x.slice(0, 28) })),
       ...(steps.length >= 2 ? { flow: steps.map((x) => x.slice(0, 12)) } : {}),
     };
@@ -192,9 +192,9 @@ export function createModelRuntime(opts: {
       // 推理型模型会从同一预算扣推理 token。便签纪要要留出完整 JSON 的输出空间。
       maxTokens: () => Math.max(3000, b.maxTokens),
       prompt: () => languageRule(language, 'daily') + renderPrompt(loadNoteReviewPrompt(), draft, images),
-      mock: () => mockMinutes(draft),
+      mock: () => mockMinutes(draft, language),
       finish: (content) => {
-        const parsed = parseCard(content, images);
+        const parsed = parseCard(content, images, language);
         if (!parsed) throw new Error('总结内容解析不出结构');
         return { summary: parsed.overview, carry: carryFromStructure(parsed), structure: parsed };
       },

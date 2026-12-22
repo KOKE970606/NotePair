@@ -48,6 +48,8 @@ function parseSketchBody(raw) {
       shapes: Array.isArray(parsed.shapes) ? parsed.shapes : [],
       edges: Array.isArray(parsed.edges) ? parsed.edges : [],
       strokes: Array.isArray(parsed.strokes) ? parsed.strokes : [],
+      ...(Number.isSafeInteger(parsed.canvasHeight) && parsed.canvasHeight > 0
+        ? { canvasHeight: Math.min(parsed.canvasHeight, DoodleTemplates.canvasMaxHeight) } : {}),
       ...(typeof parsed.starNote === 'string' && STAR_KEY.test(parsed.starNote) ? { starNote: parsed.starNote } : {}),
       ...(parsed.autoCarry === true ? { autoCarry: true } : {}),
       ...(parsed.skipReview === true ? { skipReview: true } : {}),
@@ -57,7 +59,7 @@ function parseSketchBody(raw) {
   }
 }
 
-function mountSketchEditor(node, item, preview = false) {
+function mountSketchEditor(node, item, preview = false, previewPictures = []) {
   if (!node || !item || sketchEditors.has(item.id)) return;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SKETCH_SAVE_MAX = 190_000;
@@ -401,6 +403,7 @@ function mountSketchEditor(node, item, preview = false) {
       shapes: sheet.shapes,
       edges: sheet.edges,
       strokes: sheet.strokes.map(st => ({ ...st, points: compactPoints(st.points) })),
+      ...(sheet.canvasHeight ? { canvasHeight: sheet.canvasHeight } : {}),
       ...(sheet.starNote ? { starNote: sheet.starNote } : {}),
       ...(sheet.autoCarry === true ? { autoCarry: true } : {}),
       ...(sheet.skipReview === true ? { skipReview: true } : {}),
@@ -446,7 +449,21 @@ function mountSketchEditor(node, item, preview = false) {
     return true;
   }
 
-  function saveSheet() {
+  function saveSheet(restore = false) {
+    // 仅在内容向下延伸时续纸，改标题、缩窗口或撤销不应改变纸长。回滚和内容共用一次撤销。
+    const previous = !restore && undoStack.at(-1);
+    if (previous) {
+      const visible = stage.offsetHeight || item.height;
+      const bottom = DoodleTemplates.canvasBottom(sheet);
+      if (bottom > Math.max(visible, sheet.canvasHeight || 0) - 76 && bottom > DoodleTemplates.canvasBottom(previous)) {
+        if (bottom > DoodleTemplates.canvasMaxHeight) {
+          sheet = undoStack.pop();
+          announce?.(sketchWord('boardFull'));
+          return false;
+        }
+        sheet.canvasHeight = Math.min(DoodleTemplates.canvasMaxHeight, bottom + Math.max(160, Math.round(visible / 2)));
+      }
+    }
     const json = serializeSheet();
     if (json.length > SKETCH_SAVE_MAX) {
       if (undoStack.length) sheet = undoStack.pop();
@@ -473,7 +490,7 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   // 原图只从受限的本地接口读取。临时地址随纸张释放，撤销和自动保存都只保存编号。
-  const pictures = new Map();
+  const pictures = new Map(previewPictures);
   let disposed = false;
   let pictureRetryAt = 0;
   let refreshAfterPointer = false;
@@ -1312,9 +1329,10 @@ function mountSketchEditor(node, item, preview = false) {
     const include = x => { if (Number.isFinite(x)) right = Math.max(right, x); };
     for (const s of sheet.shapes) include(s.x + s.w);
     for (const st of sheet.strokes) for (const p of st.points) include(p[0]);
-    const height = DoodleTemplates.height(sheet);
-    const templated = sheet.shapes.some(s => s.tplRole) || right > stage.offsetWidth || height - 88 > stage.offsetHeight;
+    const height = DoodleTemplates.canvasHeight(sheet, stage.offsetHeight);
+    const templated = sheet.shapes.some(s => s.tplRole) || right > stage.offsetWidth || height > stage.offsetHeight;
     stage.classList.toggle('has-template', templated);
+    stage.classList.toggle('at-canvas-limit', height === DoodleTemplates.canvasMaxHeight);
     svg.style.minHeight = templated ? height + 'px' : '';
     if (templated) right += 6;
     svg.style.minWidth = right > stage.clientWidth ? right + 'px' : '';
@@ -1535,6 +1553,7 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   function positionCtxPop(wx, wy, currentFill, showFills, below, shape) {
+    if (below < stage.scrollTop || wy > stage.scrollTop + stage.clientHeight) return;
     syncRemoveLabel(shape?.kind === 'image');
     shapeSwitch.hidden = !shape || shape.tplRole || !['rect', 'ellipse', 'dashed'].includes(shape.kind);
     if (!shapeSwitch.hidden) {
@@ -1836,7 +1855,7 @@ function mountSketchEditor(node, item, preview = false) {
     redoStack.push(clone(sheet));
     sheet = undoStack.pop();
     selection = null;
-    saveSheet();
+    saveSheet(true);
     syncTitleDom();
     render();
   }
@@ -1846,7 +1865,7 @@ function mountSketchEditor(node, item, preview = false) {
     undoStack.push(clone(sheet));
     sheet = redoStack.pop();
     selection = null;
-    saveSheet();
+    saveSheet(true);
     syncTitleDom();
     render();
   }
@@ -2076,7 +2095,7 @@ function mountSketchEditor(node, item, preview = false) {
         ghost?.remove();
         if (ue.type === 'pointercancel' || !root.isConnected || !isEditable()) return;
         if (ghost) {
-          const rect = svg.getBoundingClientRect();
+          const rect = stage.getBoundingClientRect();
           if (ue.clientX >= rect.left && ue.clientX <= rect.right && ue.clientY >= rect.top && ue.clientY <= rect.bottom) {
             const w = clientToWorld(ue.clientX, ue.clientY);
             spawnDefaultShape(spawnKind, w.x, w.y);
@@ -2351,7 +2370,7 @@ function mountSketchEditor(node, item, preview = false) {
   function dragShape(s, x, y, free) {
     if (interaction) interaction.snapshot ??= clone(sheet);
     const clampX = v => Math.max(28 - s.w, Math.min(svg.clientWidth - 28, v));
-    const clampY = v => Math.max(60 - s.h, Math.min(svg.clientHeight - 60, v));
+    const clampY = v => Math.max(60 - s.h, Math.min(svg.clientHeight - 60, DoodleTemplates.canvasMaxHeight - s.h, v));
     const raw = { ...s, x: clampX(Math.round(x)), y: clampY(Math.round(y)) };
     const snap = DoodleSnap.snap(raw, sheet.shapes, free ? 0 : 5);
     s.x = clampX(snap.x);
@@ -2441,8 +2460,41 @@ function mountSketchEditor(node, item, preview = false) {
   }
   window.addEventListener('keydown', toggleSnap);
   window.addEventListener('keyup', toggleSnap);
+
+  // 拖到可见区上下沿时让内页跟手滚动。移出纸面立即停下，保留图片、贴纸拖回画板的动作。
+  // 预留的空白仅在本次手势内生效，松手后按实际内容续纸，取消不会改正文。
+  let scrollRaf = 0;
+  function scrollWithPointer(now) {
+    scrollRaf = 0;
+    const act = interaction;
+    const e = act?.lastMove;
+    if (!e || disposed || !isEditable()) return;
+    const bounds = stage.getBoundingClientRect();
+    const y = e.clientY - bounds.top;
+    if (e.clientX < bounds.left || e.clientX >= bounds.left + stage.clientWidth || y < 0 || y >= stage.clientHeight) return;
+    const delta = Math.max(0, y - stage.clientHeight + 76) - Math.max(0, 50 - y);
+    if (!delta) { act.scrollTime = 0; return; }
+    const elapsed = act.scrollTime ? Math.min(now - act.scrollTime, 32) : 16;
+    act.scrollTime = now;
+    const before = stage.scrollTop;
+    if (delta > 0 && before + stage.clientHeight + 32 >= svg.clientHeight && svg.clientHeight < DoodleTemplates.canvasMaxHeight) {
+      stage.classList.add('has-template');
+      svg.style.minHeight = Math.min(DoodleTemplates.canvasMaxHeight, svg.clientHeight + Math.max(160, stage.clientHeight / 2)) + 'px';
+    }
+    stage.scrollTop += Math.sign(delta) * Math.max(1, Math.round(elapsed * Math.min(1, Math.abs(delta) / 56)));
+    if (stage.scrollTop === before) return;
+    movePointer(e);
+    scrollRaf = requestAnimationFrame(scrollWithPointer);
+  }
   svg.addEventListener('pointermove', (e) => {
     if (interaction?.pointerId !== e.pointerId) return;
+    movePointer(e);
+    if (interaction.kind === 'draw' || interaction.kind === 'erase' || (interaction.kind === 'move-shape' && !interaction.moved)) return;
+    interaction.lastMove = e;
+    if (!scrollRaf) scrollRaf = requestAnimationFrame(scrollWithPointer);
+  });
+
+  function movePointer(e) {
     const w = clientToWorld(e.clientX, e.clientY);
 
     if (interaction.kind === 'draw' && typeof PerfectFreehand !== 'undefined') {
@@ -2486,7 +2538,7 @@ function mountSketchEditor(node, item, preview = false) {
       pendingMove = { pointerId: e.pointerId, dx: w.x - interaction.startX, dy: w.y - interaction.startY, altKey: e.altKey };
       scheduleMoveFrame();
     }
-  });
+  }
 
   function finishPointer(e) {
     if (interaction?.pointerId !== e.pointerId) return;
@@ -2495,6 +2547,7 @@ function mountSketchEditor(node, item, preview = false) {
 
   function endPointer(release) {
     flushPendingMove();
+    if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
     setPinching(false);
     const act = interaction;
     act.ghost?.remove();
@@ -2609,7 +2662,7 @@ function mountSketchEditor(node, item, preview = false) {
     node.classList.toggle('doodle-scrolled', stage.scrollTop > 0);
     rclickSlip.hidden = true;
     if (!textEditorCard.hidden && editAnchor) positionTextCard(editAnchor.anchorX, editAnchor.anchorY, editAnchor.anchorTop);
-    if (selection) renderSelectionOverlay();
+    if (!interaction && selection) renderSelectionOverlay();
   });
   const onWindowBlur = () => {
     if (interaction) endPointer(null);
@@ -2856,8 +2909,10 @@ function mountSketchEditor(node, item, preview = false) {
       const keepCarry = sheet.autoCarry === true;
       const keepSkip = sheet.skipReview === true;
       const keepStar = sheet.starNote;
+      const keepHeight = sheet.canvasHeight;
       pushHistory();
       sheet = parseSketchBody(body);
+      if (keepHeight) sheet.canvasHeight = Math.max(keepHeight, sheet.canvasHeight || 0);
       if (keepStar) sheet.starNote = keepStar;
       else delete sheet.starNote;
       if (keepCarry) sheet.autoCarry = true;
@@ -2888,6 +2943,7 @@ function mountSketchEditor(node, item, preview = false) {
     sync,
     dispose() {
       disposed = true;
+      if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
       if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = 0; }
       pendingMove = null;
       pendingDrawPreview = false;

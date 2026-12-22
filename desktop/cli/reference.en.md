@@ -118,14 +118,20 @@ All three plans also take UTF-8 JSON via `--file` or `--stdin`. Only the latest 
 
 ### Native stickers and arrows
 
+`sticker import` and `sticker delete` require personal edition 0.6.14+ or a development build. Personal edition 0.6.13 and public release 0.6.0 lack these commands. Deleting a design requires matching host and desktop versions.
+
 | Command | Effect |
 |---|---|
 | `sticker list [--date DATE] [--sketch BOARD_ID]` | Returns the design `library` and `stickers` on the target. Designs include built-ins and uploads for this account. |
+| `sticker import --file PATH [--name NAME]` | Import one PNG, JPEG, WebP or GIF up to 8 MB. The name defaults to the filename including its extension. Optionally specify 1–120 characters. Returns `imported` and the design ID `art` without placing a sticker. |
+| `sticker delete --art DESIGN [--version PREVIEW_ID]` | Use a custom design ID from this account’s `library`. Omit the version to preview only. With a version and desktop confirmation, this permanently deletes the design and all stickers using that ID. |
 | `sticker add --art DESIGN [--key RETRY_KEY] [--x X --y Y] [--size N]` | Places one sticker. Omit both coordinates to find a free spot. Default size is 96. |
 | `sticker update --id STICKER_ID --version VERSION [--x X --y Y] [--size N]` | Moves or resizes a sticker. Supply top-left coordinates together. Size is an integer from 36–300. |
 | `sticker remove --id STICKER_ID --version VERSION` | Removes one instance. The library stays intact. Connections inside a sketchboard detach at that end and retain their lines and labels. |
 
-Writes affect only today. The Board is the default. Each Board sticker has its own `version`. Omit the version when adding one there. **Inside a sketchboard**, all three writes need `--sketch BOARD_ID` and the top-level `version` from `sticker list --sketch BOARD_ID`. Coordinates start at the sketchboard’s upper-left corner. Use the latest version after every change.
+Show the user the preview’s account `account`, design `name` and `art`, affected `dates`, Board and sketchboard counts `boardCount` and `sketchCount`, and `total`. This includes past days and recoverable sketchboards. Lines, text, the local source file and backups stay intact. Only after the user confirms, pass the latest preview’s `version`. It expires after two minutes and works once. The second confirmation in the desktop app defaults to Cancel and times out after 20 seconds. Stop on cancellation, unsynced edits or scope changes. Only `deleted: true` confirms deletion. If an import or deletion receipt is unclear, check `sticker list` before any retry.
+
+Placing, moving, resizing and removing individual stickers affect only today. The Board is the default. Each Board sticker has its own `version`. Omit the version when adding one there. **Inside a sketchboard**, all three writes need `--sketch BOARD_ID` and the top-level `version` from `sticker list --sketch BOARD_ID`. Coordinates start at the sketchboard’s upper-left corner. Use the latest version after every change.
 
 For `--key`, use 1–80 ASCII letters, digits, hyphens or underscores. Reuse the key when retrying the same addition on the same account, date and target to avoid duplicates. Move it with `update`. The eight directions are `arrow-left`, `arrow-right`, `arrow-up`, `arrow-down`, `arrow-up-left`, `arrow-up-right`, `arrow-down-left` and `arrow-down-right`.
 
@@ -134,9 +140,9 @@ node $pen --check sticker list
 node $pen --check sticker add --art arrow-right --size 64 --key flower-next
 ```
 
-### Sketchboard images (development builds)
+### Sketchboard images (personal edition 0.6.13+ and development builds)
 
-Read today’s board with `sketch read --id BOARD_ID` to get `sketch.version`. Return floating boards to the Board first. Read back after each change. If a receipt is unclear, check before retrying to avoid duplicates.
+Public release 0.6.0 does not support these two commands. Finish editing first. If the sketchboard is floating on the desktop, return it to the Board. Then run `sketch read --id BOARD_ID` to get the current `sketch.version` for today’s sketchboard. Read back after each change. If a receipt is unclear, check before retrying to avoid duplicates.
 
 - `sketch image add --id BOARD_ID --version VERSION --file LOCAL_IMAGE [--x X --y Y] [--width W] [--height H]` inserts one frameless PNG, JPEG, GIF or WebP up to 8 MB. Supply both nonnegative integer coordinates for the top-left corner on the sketchboard, or omit both to avoid existing components. Width and height bound the image while preserving its aspect ratio. Either dimension alone also works. Returns the image component `shape` and a new version. Use only local files specified by the user. The image stays out of Photo Wall.
 - `sketch image remove --id BOARD_ID --version VERSION --shape COMPONENT_ID` accepts only the component `id` of an `image` in this board’s `sketch.shapes`, identified by `kind`. Never supply an `assetId`, sticker ID or photo card ID. Check connected lines and confirm the scope first. The receipt includes `removed`, `removedEdges` and a new version. Only this component and its connected lines are removed. The source file and photos in Photo Wall remain intact.
@@ -217,13 +223,20 @@ node $pen --check sketch patch --id <ID> --version <VERSION> --json '{"addShapes
 ```
 
 - `sketch list [--date YYYY-MM-DD] [--query KEYWORD]` lists titles, positions, dimensions and element counts for that day, omitting stroke point arrays.
-- `sketch read --id <ID> [--date YYYY-MM-DD]` returns the full `title`, `shapes`, `edges`, `strokes` and latest `version`.
-- `sketch create [--title TITLE] [--json STR | --file UTF8_PATH | --stdin] [--layout auto|none] [--near ID | --x N --y N] [--width N --height N]` can create a blank sketchboard without content. Without content or dimensions, it fits from `672×716`. The allowed range is `460–1080 × 280–940`.
+- `sketch read --id <ID> [--date YYYY-MM-DD]` returns the full `title`, `shapes`, `edges`, `strokes` and latest `version`. Check `sketch.canvasHeight` for the full canvas height.
+- `sketch create [--title TITLE] [--json STR | --file UTF8_PATH | --stdin] [--layout auto|none] [--near ID | --x N --y N] [--width N --height N]` can create a blank sketchboard. Without content or dimensions, it fits from `672×716`. Width ranges from `460–1080`, limited by space on the Board. The visible height is `280–940`. For a tall canvas, `--height` accepts `280–20000`.
 - When JSON omits `direction`, a fully automatic flow starts horizontally. If it is too wide and fits vertically, the layout switches to vertical based on actual width, maximum height and toolbar clearance. This requires no coordinates or row or column assignments, no hand drawing and connections that reference shapes at both ends. Explicit `LR`, `TD`, `radial` or `--layout none` disables switching. If automatic layout still overflows, `warnings` reports it and text and edges are preserved.
 - `sketch update --id <ID> --version <VERSION> [--title ...] [--json|--file|--stdin] [--layout auto|none] [--width N --height N --x N --y N]` edits only sketchboards on today’s Board. Supplying just `--title` or position and dimensions preserves all shapes and strokes.
 - `sketch patch --id <ID> --version <VERSION> [--json|--file|--stdin]` makes incremental changes. Top-level JSON fields include `title`, `addShapes`, `updateShapes`, `removeShapes` (also removes associated arrows), `align`, `addEdges`, `updateEdges`, `removeEdges`, `addStrokes`, `removeStrokes` and `clearStrokes`. Omit JSON for whole-board flag changes alone.
-- To add a box and connection together, give the box a unique `id` and reference it directly in the arrow. For missing coordinates or a box outside the safe area, the app searches the sheet for free space. If none fits, the entire patch is canceled. Enlarge the paper before retrying.
+- To add a box and connection together, give the box a unique `id` and reference it directly in the arrow. For missing coordinates, the app searches for free space. If none fits, the entire patch is canceled. Check the canvas bounds before adjusting the layout.
 - Only incoming strokes are sampled at `2.5px` intervals. Coordinates keep one decimal place. Omitting `strokes` in a JSON update preserves existing strokes. An empty array clears them. JSON is limited to `190,000` characters per sketchboard. There is no `sketch delete`.
+
+**Tall canvases and full exports** require personal edition 0.6.14+ or a development build. Personal edition 0.6.13 and public release 0.6.0 lack these features.
+
+- `sketch.height` is the visible height on the Board. Use `sketch update --id BOARD_ID --version VERSION --height 6000` to extend the canvas downward. Existing content keeps its size and coordinates. Shortening the canvas stops if it would crop content. Check the bottom components and strokes before deciding whether to move them.
+- Dragging components near the bottom edge scrolls and extends the canvas. Positions for images, stickers and shapes start at the top left of the full canvas. To move an existing component, pass `{"updateShapes":[{"id":"panel2","x":64,"y":1200}]}` to `sketch patch`. Replace the sample ID with the actual ID from `sketch read`. The canvas extends automatically. Beyond 20000, adjust the coordinates or start a new sketchboard.
+- Use `sketch image add` to insert storyboard images. For a custom sticker, use the design ID from `sticker import`. Check `sticker list --sketch BOARD_ID`, then run `sticker add --art DESIGN --sketch BOARD_ID --version BOARD_VERSION --x 64 --y 1350`. Read back the latest version after each change.
+- `sketch export --id BOARD_ID --version VERSION --output NEW_FILE.png [--scale 1|2]` exports an entire sketchboard from today as a PNG, including the full scrollable area. Finish editing and return any floating sketchboard to the Board. Use `sketch read` to verify the sketchboard on the current account and its `sketch.version`. Stop on unsaved changes or conflicts. The default is 2×. Use `--scale 1` for the original canvas size. Only new files are created. Verify the path `output` and pixel dimensions `width` and `height` in the receipt. Read again if the version changes. Choose a new filename if the file exists.
 
 ### Align and distribute selected items
 

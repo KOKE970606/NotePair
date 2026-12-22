@@ -488,7 +488,7 @@ test('命令不能伪造贴纸、复制编号、换素材或改描边，也不�
   }
 });
 
-test('草图纸增量补框按原纸尺寸找空位，放不下时整次拒绝写入', async () => {
+test('草图纸增量补框先找空位，再向下续纸，超出宽度时整次拒绝写入', async () => {
   const { buildSketch, SAFE } = require('./pen-sketch.cjs');
   const { createPen } = require('./pen.cjs');
   const { SKETCH_COLOR } = require('./note-kinds.cjs');
@@ -524,8 +524,12 @@ test('草图纸增量补框按原纸尺寸找空位，放不下时整次拒绝�
   assert.ok(d.y >= SAFE.top && d.y + d.h <= sketch.height - SAFE.bottom);
   assert.ok(shapes.slice(0, 3).every(s => s.x + s.w <= d.x || d.x + d.w <= s.x ||
     s.y + s.h <= d.y || d.y + d.h <= s.y));
+  const tall = await patch(saved.version, [{ id: 'f', w: 584, h: 308 }]);
+  assert.ok(tall.canvasHeight > tall.height);
+  assert.equal(tall.height, sketch.height);
+  assert.deepEqual(JSON.parse(note.body).shapes.slice(0, 4), shapes);
   const before = note.body;
-  await assert.rejects(patch(saved.version, [{ id: 'e' }, { id: 'f', w: 584, h: 308 }]), /放不下/);
+  await assert.rejects(patch(tall.version, [{ id: 'e' }, { id: 'wide', w: sketch.width }]), /放不下/);
   assert.equal(note.body, before);
   note.placement.width = 600;
   const latest = await call({ command: 'sketch read', id });

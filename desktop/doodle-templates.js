@@ -302,7 +302,9 @@
     return typeof body === 'string' ? JSON.stringify(sheet) : sheet;
   }
 
-  function height(body) {
+  // 纸张在面板里的外框和里面可书写的高度分开。坐标始终按原始像素计算。
+  const canvasMaxHeight = 20_000;
+  function canvasBottom(body) {
     const sheet = read(body);
     if (!sheet) return 0;
     let bottom = 0;
@@ -318,7 +320,20 @@
     for (const stroke of sheet.strokes || []) {
       for (const point of stroke.points || []) if (Number.isFinite(point[1])) bottom = Math.max(bottom, point[1]);
     }
-    return Math.ceil(bottom) + 88;
+    return Math.ceil(bottom);
+  }
+
+  function height(body) {
+    const sheet = read(body);
+    return sheet ? canvasBottom(sheet) + 88 : 0;
+  }
+
+  function canvasHeight(body, visibleHeight) {
+    const sheet = read(body);
+    const declared = Number.isSafeInteger(sheet?.canvasHeight) ? sheet.canvasHeight : 0;
+    const visible = Number.isFinite(visibleHeight) ? Math.ceil(visibleHeight) : 0;
+    const padding = sheet?.shapes.some(s => s?.tplRole) ? 88 : 64;
+    return Math.min(canvasMaxHeight, Math.max(280, visible, declared, canvasBottom(sheet) + padding));
   }
 
   const BODY_LIMIT = 190_000;
@@ -383,7 +398,9 @@
     if (!edges.every(e => validEdge(e, ids)) || !strokes.every(validStroke) ||
         [edges, strokes].some(items => new Set(items.map(item => item.id)).size !== items.length)) return null;
     const title = short(sheet.title === '草图纸' ? '' : sheet.title, '涂鸦板');
-    const snapshot = JSON.stringify({ kind: 'sketch', v: 1, title, shapes, edges, strokes });
+    const snapshot = JSON.stringify({ kind: 'sketch', v: 1, title, shapes, edges, strokes,
+      ...(Number.isSafeInteger(sheet.canvasHeight) && sheet.canvasHeight > 0
+        ? { canvasHeight: Math.min(canvasMaxHeight, sheet.canvasHeight) } : {}) });
     if (snapshot.length > BODY_LIMIT) return null;
     return { kind: 'favorite', title, body: snapshot, width, height: boardHeight };
   }
@@ -475,7 +492,8 @@
     for (const st of sheet.strokes) for (const p of st.points) { p[0] = x(p[0]); p[1] = y(p[1]); }
     return { width, height, body: JSON.stringify(sheet) };
   }
-  const api = { create, reflow, height, favorite, copyStickerId, lines, palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, fitPaper };
+  const api = { create, reflow, height, canvasBottom, canvasHeight, canvasMaxHeight, favorite, copyStickerId, lines,
+    palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, fitPaper };
   if (typeof window !== 'undefined') window.DoodleTemplates = api;
   if (typeof module === 'object' && module.exports) module.exports = { ...api, validSticker, USER_ART };
 })();

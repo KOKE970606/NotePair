@@ -843,6 +843,77 @@ test('R4：模型/账本抛错仍计入退避与 5 次封顶，坏用户不阻�
   assert.equal(h.kb.autoRetry('u-kb').stopped, true);
 });
 
+test('知识库排队时切语：在途结果丢弃，旧「现在就理」不借另一台设备的语言发出', async t => {
+  const h = await fresh(t);
+  const user = 'u-kb';
+  h.create('n-queued', YESTERDAY, '仍要寄的原文', { starNote: 'queued01' });
+  saveReviewLanguage(h.db.db, user, 'en');
+  const active = h.kb.run(user, TODAY, false);
+  const queued = h.kb.run(user, TODAY, true);
+  assert.equal(h.bear.prompts.length, 1);
+  saveReviewLanguage(h.db.db, user, 'zh-CN');
+  for (const result of await Promise.all([active, queued])) {
+    assert.deepEqual(result, { status: 'ready', sent: 0, left: 1 });
+  }
+  assert.equal(h.bear.prompts.length, 1);
+  assert.match(h.bear.prompts[0], /使用英文输出/);
+  assert.deepEqual(h.items(), []);
+  assert.deepEqual(h.kb.sentKeys(user, YESTERDAY), []);
+  assert.equal(h.kb.autoRetry(user).attempts, 0);
+  assert.equal((await h.kb.run(user, TODAY, true)).sent, 1);
+  assert.match(h.bear.prompts[1], /使用简体中文输出[\s\S]*仍要寄的原文/);
+  assert.deepEqual(h.kb.sentKeys(user, YESTERDAY), ['queued01']);
+});
+
+test('知识库同语言排队：手动只补今天的星，跨日后台出队时读账号最新语言', async t => {
+  const h = await fresh(t);
+  const user = 'u-kb';
+  h.create('n-before', YESTERDAY, '昨天的星', { starNote: 'before01' });
+  h.create('n-today', TODAY, '今天的星', { starNote: 'today001' });
+  saveReviewLanguage(h.db.db, user, 'en');
+  const background = h.kb.run(user, TODAY, false);
+  const manual = h.kb.run(user, TODAY, true);
+  assert.equal((await background).sent, 1);
+  assert.equal((await manual).sent, 1);
+  assert.match(h.bear.prompts[1], /使用英文输出[\s\S]*今天的星/);
+  assert.doesNotMatch(h.bear.prompts[1], /昨天的星/);
+  h.create('n-next', YESTERDAY, '新加的星', { starNote: 'added001' });
+  const old = h.kb.run(user, TODAY, true);
+  const later = h.kb.run(user, TODAY, false);
+  saveReviewLanguage(h.db.db, user, 'zh-CN');
+  assert.equal((await old).left, 1);
+  assert.equal((await later).sent, 1);
+  assert.match(h.bear.prompts[3], /使用简体中文输出[\s\S]*新加的星/);
+  assert.equal(h.items().length, 3);
+});
+
+test('知识库分包：切语后旧请求抛错不扣重试次数，不续寄剩余包，已寄部分不重发', async t => {
+  const bear = fakeBear();
+  const complete = bear.complete;
+  bear.complete = async input => {
+    const out = await complete(input);
+    if (bear.prompts.length === 2) {
+      saveReviewLanguage(h.db.db, 'u-kb', 'en');
+      throw new Error('旧语言请求迟到');
+    }
+    return out;
+  };
+  const h = await fresh(t, bear);
+  const count = 2 * PACK_LIMITS.maxItems + 1;
+  for (let i = 0; i < count; i++) h.create('n-pack-' + i, YESTERDAY, '原文' + i, { starNote: 'letter' + i });
+  const first = await h.kb.run('u-kb', TODAY, false);
+  assert.equal(bear.prompts.length, 2);
+  assert.equal(first.sent, PACK_LIMITS.maxItems);
+  assert.equal(first.left, count - first.sent);
+  assert.equal(h.kb.autoRetry('u-kb').attempts, 0);
+  const second = await h.kb.run('u-kb', TODAY, false);
+  assert.equal(second.sent, first.left);
+  assert.equal(second.left, 0);
+  assert.equal(bear.prompts.length, 4);
+  for (const prompt of bear.prompts.slice(2)) assert.match(prompt, /使用英文输出/);
+  assert.equal(h.items().length, count);
+});
+
 test('知识库跟随同步的界面语言，英文长标签不截断，切换不重寄或重算旧汇总', async t => {
   const h = await fresh(t, fakeBear(() => ['Project Management']));
   h.create('n-language', YESTERDAY, '原文不改', { starNote: 'whole1' });

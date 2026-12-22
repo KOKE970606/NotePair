@@ -101,8 +101,9 @@ const townStickers = (() => {
       }).catch(() => '');
       originals.set(art, promise);
     }
-    originals.get(art).then(url => {
-      if (run !== epoch) return;
+    const original = originals.get(art);
+    original.then(url => {
+      if (run !== epoch || originals.get(art) !== original) return;
       if (url) apply(url);
       else {
         originals.delete(art);
@@ -496,6 +497,14 @@ const townStickers = (() => {
       mine.querySelectorAll('[data-art]').forEach(el => el.remove());
       for (const piece of pieces.values()) piece.el.remove();
       pieces.clear();
+    }
+    // CLI 删除图库素材后，同一账号当天也要释放已读的原图，包括尚未返回的读图请求。
+    if (originals.size && Array.isArray(next.stickerLibrary)) {
+      const available = new Set(next.stickerLibrary.map(entry => entry.art));
+      for (const [art, promise] of originals) if (!available.has(art)) {
+        originals.delete(art);
+        promise.then(url => { if (url) URL.revokeObjectURL(url); });
+      }
     }
     kit.hidden = !!floatId || !next.editable || isHistory();
     const live = new Set();

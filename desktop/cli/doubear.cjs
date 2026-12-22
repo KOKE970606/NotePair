@@ -22,7 +22,7 @@ function profile(options) {
 const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'height', 'x', 'y', 'color',
   'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'template', 'sections', 'json', 'weather', 'mood',
   'frame', 'tape-layout', 'tape-count', 'rot', 'line', 'state', 'side',
-  'cursor', 'tag', 'sketch', 'shape', 'art', 'size', 'key', 'from', 'to', 'output'];
+  'cursor', 'tag', 'sketch', 'shape', 'art', 'name', 'size', 'key', 'from', 'to', 'output', 'scale'];
 async function main(args) {
   // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项；负角度 --rot -12 也要原样接收。
   args = [...args];
@@ -80,8 +80,10 @@ async function main(args) {
     urgent, 'no-urgent': noUrgent,
     ...options
   } = values;
-  if (output !== undefined && (command !== 'photo preview' || !/\.png$/i.test(output)))
-    throw Error('--output 只用于 photo preview，请指定新的 .png 文件');
+  if (command === 'sketch export' && !output) throw Error('请用 --output 指定新的 .png 文件');
+  if (output !== undefined && (!['photo preview', 'sketch export'].includes(command) || !/\.png$/i.test(output)))
+    throw Error('--output 只用于 photo preview 或 sketch export，请指定新的 .png 文件');
+  if (command === 'sketch export' && fs.existsSync(output)) throw Error('目标文件已存在，请指定新的 .png 文件');
   if (command === 'photo duplicates' && options.cursor !== undefined) throw Error('查重会自动翻页，无需 --cursor');
   if (autoCarryOn && autoCarryOff) throw Error('不能同时传 --auto-carry 和 --no-auto-carry');
   if (skipReviewOn && skipReviewOff) throw Error('不能同时传 --skip-review 和 --no-skip-review');
@@ -118,17 +120,18 @@ async function main(args) {
     if (options.text !== undefined) throw Error('文字输入方式只能选一种');
     options.text = positionals.slice(1).join('\n');
   }
-  for (const key of ['x', 'y', 'width', 'height', 'size']) {
+  for (const key of ['x', 'y', 'width', 'height', 'size', 'scale']) {
     if (options[key] === undefined) continue;
     if (!/^\d{1,5}$/.test(options[key])) throw Error(key + ' 应为非负整数');
     options[key] = Number(options[key]);
   }
   const sketchWrite = ['sketch create', 'sketch update', 'sketch patch'].includes(command);
-  if (command === 'photo add' || command === 'sketch image add') {
+  if (options.name !== undefined && command !== 'sticker import') throw Error('--name 只用于 sticker import');
+  if (command === 'photo add' || command === 'sketch image add' || command === 'sticker import') {
     if (!file || stdin || json !== undefined) throw Error('请用 --file 指定图片文件');
     const stat = fs.statSync(file);
     if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw Error('请使用 8 MB 以内的图片文件');
-    options.name = path.basename(file);
+    options.name ??= path.basename(file);
     options.data = fs.readFileSync(file).toString('base64');
   } else if (sketchWrite || ['tray plan', 'kb plan', 'kb remove', 'board arrange', 'photo tags', 'photo organize', 'photo clean'].includes(command)) {
     const sources = [json !== undefined, file !== undefined, !!stdin].filter(Boolean).length;
@@ -162,7 +165,12 @@ async function main(args) {
       throw Error('已连接桌面端，但旧版未能核对账号。先检查主机是否运行及网络连接，再看桌面登录状态，恢复后用 status 核对');
     throw Error(result.error);
   }
-  if (output !== undefined) {
+  if (command === 'sketch export') {
+    if (!Buffer.isBuffer(result.png)) throw Error('没有收到涂鸦板长图');
+    fs.writeFileSync(output, result.png, { flag: 'wx', mode: 0o600 });
+    delete result.png;
+    result.output = path.resolve(output);
+  } else if (output !== undefined) {
     if (typeof result.thumbnail !== 'string' || !result.thumbnail.startsWith('data:image/png;base64,'))
       throw Error('没有收到缩略图');
     const png = Buffer.from(result.thumbnail.slice(22), 'base64');

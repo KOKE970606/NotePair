@@ -297,7 +297,7 @@ function mount(state) {
     tray: [8.89, 9.92, 18.39, 19.84],
     more: [30.71, 22.04, 15.86, 27],
     context: [26.77, 33.75, 17.37, 43.39],
-    smenu: [48.68, 18.88, 13.14, 18.59],
+    smenu: [48.65, 18.88, 13.17, 25.38],
     pmenu: [78.27, 42.59, 13.21, 14.14],
   };
   // 菜单按实际面板中的位置叠放。英文菜单更宽，不能沿用中文尺寸。
@@ -305,7 +305,7 @@ function mount(state) {
     Object.assign(overlays, {
       more: [27.27, 22.04, 19.39, 32.23],
       context: [27.07, 33.75, 26.06, 42.29],
-      smenu: [45.99, 18.87, 15.84, 23.55],
+      smenu: [45.94, 18.87, 15.89, 31.14],
       pmenu: [74.81, 42.59, 16.54, 14.31],
     });
   let baseImage = '';
@@ -392,8 +392,9 @@ function mount(state) {
     more: '<circle class="dot" cx="4.7" cy="12.3" r="2.05"/><circle class="dot" cx="12" cy="11.8" r="1.95"/><circle class="dot" cx="19.2" cy="12.2" r="2.1"/>',
     fold: '<path class="shade" d="M3.7 12.4 4.1 20.8 20 20.3 20.3 12" stroke-dasharray="2.1 2.3"/><path d="M3.4 4 20.1 3.4 20.3 12 3.7 12.4Z"/><path class="red" d="M12 16.8 11.8 7.3M8.4 11 11.8 7.3 15.4 10.8"/>',
     unfold: '<path d="M3.9 4.3 20 3.7 20.4 19.8 3.6 20.3Z"/>',
+    exportImage: '<path d="M10 3.4 14 3l-.2 7.2 3.7-.2-5.4 6.1-5.7-5.7 3.8-.1Z"/><path class="line" d="M3.5 15.5 4 20l16-.3.3-4.4"/>',
   };
-  const noteSymbols = { 0: 'more', 6: 'fold', 7: 'unfold' };
+  const noteSymbols = { 0: 'more', 6: 'fold', 7: 'unfold', 36: 'exportImage' };
   function mark(id) {
     if (id === 'pet') return '<i class="db-sign pet" aria-hidden="true"></i>';
     if (id === 11) return '<i class="db-sign db-recall" aria-hidden="true"></i>';
@@ -502,6 +503,7 @@ function mount(state) {
       [
         [8, msg('insertImage'), msg('insertImageHint')],
         [10, msg('favorite'), msg('favoriteHint')],
+        [36, msg('exportImage'), msg('exportHint')],
         [1, msg('save'), msg('star')],
         [2, msg('carry'), msg('sketchCarry')],
         [3, msg('skip'), msg('sketchSkip')],

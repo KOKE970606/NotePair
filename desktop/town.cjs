@@ -12,6 +12,8 @@ const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
 const DoodleTemplates = require('./doodle-templates.js');
 const DoodleCards = require('./doodle-cards.js');
+const { renderSketch } = require('./sketch-export.cjs');
+const { text: doodleText } = require('./doodle-words.js');
 
 // 纸色、胶带色、饮品色：见 note-kinds.cjs。
 const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR, NOTE_ID } = require('./note-kinds.cjs');
@@ -1370,6 +1372,46 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       () => win === board && !win.isDestroyed() && store.photoOwner?.() === owner);
   });
 
+  let exporting = false;
+  async function exportSketch(options) {
+    if (exporting) throw Error('已有涂鸦板正在导出，请稍后再试');
+    exporting = true;
+    try { return await renderSketch({ BrowserWindow, store, ...options }); }
+    finally { exporting = false; }
+  }
+  ipcMain.handle('town:export-sketch', async (event, id, body, language) => {
+    const win = ownWindow(event);
+    if (!win || !dialog || typeof id !== 'string' || typeof body !== 'string') return { ok: false };
+    const state = snapshot(win);
+    const item = imagePaper(win, id, null, state);
+    if (exporting || !item || item.body !== body || composing.has(id)) return { ok: false, busy: true };
+    const locale = language === 'en' ? 'en' : 'zh-CN';
+    const check = () => {
+      if (win.isDestroyed() || ownWindow(event) !== win) throw Error('窗口已关闭');
+      const next = snapshot(win);
+      const live = imagePaper(win, id, null, next);
+      if (next.templateScope !== state.templateScope || next.accountName !== state.accountName || !live ||
+          live.body !== body || live.width !== item.width || live.height !== item.height ||
+          ['unsaved', 'conflict'].includes(live.status) || composing.has(id)) throw Error('涂鸦板已变化');
+    };
+    try {
+      check();
+      const name = String(JSON.parse(body).title || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim().slice(0, 48);
+      const choice = await dialog.showSaveDialog(win, {
+        title: doodleText(locale, 'sketchTools.exportImage'),
+        defaultPath: path.join(developDir || downloads || '', item.day + (name ? '-' + name : '') + '.png'),
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+      });
+      if (choice.canceled || !choice.filePath) return { ok: false, canceled: true };
+      if (!/\.png$/i.test(choice.filePath)) return { ok: false };
+      const { png } = await exportSketch({ item, owner: state.accountName, scale: 2, locale, check });
+      check();
+      await writeFile(choice.filePath, png);
+      developDir = path.dirname(choice.filePath);
+      return { ok: true };
+    } catch { return { ok: false }; }
+  });
+
   // isFront：小镇或知识库拿着焦点（更新器据此多等一会儿再自动装）。
   return {
     show, stop, shutdown, beginPetDrag, finishDrag,
@@ -1389,6 +1431,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     openPhotos,
     confirmPhotoPurge: photoWall.confirmPurge,
     confirmPhotoCleanup: photoWall.confirmCleanup,
+    confirmStickerDelete: photoWall.confirmStickerDelete,
+    exportSketch,
     refreshPhotos: photoWall.refresh,
     canOpenKb: () => !!snapshot().accountEditable,
     flush,

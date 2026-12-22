@@ -218,6 +218,7 @@ button,.cursor-interaction{cursor:pointer}
 #db-story .db-sign.db-tool{background:none;mix-blend-mode:normal;fill:#fbf8f1;stroke:#583b28;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #db-story .db-tool .red{stroke:#c2412d;stroke-width:1.85;fill:none}
 #db-story .db-tool .shade{fill:#f6e7cf}
+#db-story .db-tool .line{fill:none}
 #db-story .db-tool .dot{fill:#583b28;stroke:none}
 #db-story .db-key{font:500 .81em/1.45 'Segoe UI','Microsoft YaHei',sans-serif;color:#47678b;padding:0 .36em;background:#ebf2f7;border-bottom:1px solid #b1c4cd;border-radius:4px;white-space:nowrap}
 #db-story .db-guide #db-lines:has(.db-help){gap:0;margin:.85em 0 0;overflow:visible}
@@ -258,6 +259,8 @@ button,.cursor-interaction{cursor:pointer}
 :lang(en) #db-story .pairing em{white-space:normal;max-width:8em}
 #db-story .db-help .pairing:has(.db-key){grid-template-columns:max-content auto 1fr}
 :lang(en) #db-story .db-guide .db-answer.db-help{font-size:clamp(12px,1.35cqw,16px);gap:.38em;line-height:1.3}
+/* 涂鸦板菜单有七项，英文标签常占两行。留出底部的整理范围说明。 */
+:lang(en) #db-story .db-guide .db-answer.db-help:has(.pairing:nth-of-type(7)){gap:.25em;line-height:1.225}
 :lang(en) #db-story .db-slide .db-mini.bear-card strong{font-size:1.52cqw}
 @container(max-width:520px){
   #db-story #db-stage footer{gap:2px}

@@ -214,4 +214,93 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.equal(skip.id, undefined);
   assert.equal(skip.overview.captionsSkipped, 2);
   await assert.rejects(organize(fill), /变化/);
+
+  // 两个 CLI 命令走真实文件、临时主机和本机缓存。确认框只用替身。
+  let warning;
+  town.confirmStickerDelete = createPhotoWall({ store: notes, ipcMain: { handle() {}, on() {} },
+    dialog: { async showMessageBox(options) { warning = options; return { response: answer }; } } }).confirmStickerDelete;
+  const sticker = async (...args) => JSON.parse((await run(process.execPath,
+    [join(__dirname, 'cli/doubear.cjs'), '--profile', root, 'sticker', ...args], { cwd: root, windowsHide: true })).stdout);
+  const imported = await sticker('import', '--file', file, '--name', '伞花');
+  assert.equal(imported.imported, true);
+  const { art } = imported;
+  const contains = async () => (await call('sticker list')).library.some(s => s.art === art && s.name === '伞花');
+  assert.ok(await contains());
+  assert.ok(!(await call('sticker list')).stickers.some(s => s.art === art));
+  await call('sticker add', { art, x: 10, y: 15 });
+  await call('sticker add', { art, sketch: a.id, version: (await readBoard()).version, x: 150, y: 125, size: 44 });
+  assert.ok(await notes._internals.settle());
+  await assert.rejects(call('sticker delete', { art: 'tulip' }), /自定义/);
+  const previewArt = () => sticker('delete', '--art', art);
+  const deleteArt = p => sticker('delete', '--art', art, '--version', p.version);
+  const firstArt = await previewArt();
+  assert.equal(warning, undefined);
+  assert.deepEqual([firstArt.preview, firstArt.boardCount, firstArt.sketchCount, firstArt.total], [true, 1, 1, 2]);
+  answer = 0;
+  assert.equal((await deleteArt(firstArt)).canceled, true);
+  assert.equal(warning.defaultId, 0);
+  assert.equal(warning.cancelId, 0);
+  assert.match(warning.message, /伞花.*2/);
+  assert.ok(warning.detail.includes(today));
+  assert.ok(await contains());
+  await assert.rejects(deleteArt(firstArt));
+  const changedArt = await previewArt();
+  await call('sticker add', { art, x: 140, y: 50 });
+  answer = 1;
+  await assert.rejects(deleteArt(changedArt));
+  assert.ok(await contains());
+  const confirmed = await deleteArt(await previewArt());
+  assert.equal(confirmed.deleted, true);
+  assert.equal(confirmed.removed, 3);
+  assert.equal(await contains(), false);
+  assert.ok(!(await readBoard()).shapes.some(s => s.art === art));
+  assert.ok((await readBoard()).shapes.some(s => s.art === 'bear-pencil'));
+  assert.ok(!(await call('sticker list')).stickers.some(s => s.art === art));
+  const unused = await sticker('import', '--file', file);
+  assert.equal(unused.name, '参考图.gif');
+  const unusedPlan = await sticker('delete', '--art', unused.art);
+  assert.equal(unusedPlan.total, 0);
+  assert.deepEqual(unusedPlan.dates, []);
+  const deletedUnused = await sticker('delete', '--art', unused.art, '--version', unusedPlan.version);
+  assert.equal(deletedUnused.deleted, true);
+  assert.equal(deletedUnused.removed, 0);
+  assert.match(warning.message, /未使用.*参考图/);
+  // 长板经真实主机落盘，导出用测试色块代替离屏绘制，覆盖 PNG 分段、命名管道和文件防覆盖。
+  const taller = await call('sketch update', { id: a.id, version: (await readBoard()).version, height: 20000 });
+  assert.equal(taller.canvasHeight, 20000);
+  assert.ok(taller.height <= 940);
+  assert.ok(await notes._internals.settle());
+  assert.equal((await readBoard()).canvasHeight, 20000);
+  const { encodePng } = require('./sketch-export.cjs');
+  const bands = [];
+  town.exportSketch = async ({ item, scale, check }) => {
+    check();
+    assert.equal(JSON.parse(item.body).canvasHeight, 20000);
+    assert.equal(scale, 2);
+    const png = await encodePng(8, 1029, async (top, rows) => {
+      bands.push(top);
+      return { bitmap: Buffer.alloc(36 * rows, top ? 255 : 0), stride: 36 };
+    });
+    return { png };
+  };
+  const output = join(root, '长图.png');
+  const save = async (...args) => JSON.parse((await run(process.execPath,
+    [join(__dirname, 'cli/doubear.cjs'), '--profile', root, 'sketch', 'export', '--id', a.id,
+      '--version', taller.version, '--output', output, ...args], { cwd: root, windowsHide: true })).stdout);
+  await assert.rejects(save('--scale', '3'), /倍率/);
+  await assert.rejects(call('sketch export', { id: a.id, version: 'old' }), /版本/);
+  const rendered = await save();
+  assert.deepEqual([rendered.width, rendered.height, rendered.output], [8, 1029, output]);
+  const bytes = await fs.readFile(output);
+  const chunks = [];
+  for (let i = 8; i < bytes.length; i += 12 + bytes.readUInt32BE(i)) {
+    if (bytes.toString('ascii', i + 4, i + 8) === 'IDAT') chunks.push(bytes.subarray(i + 8, i + 8 + bytes.readUInt32BE(i)));
+  }
+  const pixels = require('node:zlib').inflateSync(Buffer.concat(chunks));
+  assert.equal(pixels.length, 25 * 1029);
+  assert.deepEqual([...pixels.subarray(25 * 1024, 25 * 1024 + 5)], [1, 255, 255, 255, 0]);
+  await assert.rejects(save(), /已存在/);
+  assert.deepEqual(bands, [0, 1024]);
+  assert.equal((await fs.readFile(file)).toString('base64'), gif);
+  assert.deepEqual(await list(), saved);
 });

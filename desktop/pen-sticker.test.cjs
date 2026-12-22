@@ -48,6 +48,33 @@ function desk() {
   return { board, town, page, note, call, history, notes };
 }
 
+test('贴纸库拒绝无效图片，预览过期、账号切换或板仍在编辑时不发送删除', async t => {
+  const { call, town, board, notes } = desk();
+  await assert.rejects(call('import', { name: '坏图', data: 'YWJj' }), /只支持/);
+  await assert.rejects(call('import', { name: '   ', data: 'YWJj' }), /名称/);
+  let now = Date.now(), prompts = 0;
+  t.mock.method(Date, 'now', () => now);
+  notes.deleteStickerArt = async (id, plan) => {
+    assert.equal(id, art);
+    assert.equal(plan, undefined);
+    return { art, name: '花', dates: [date], boardCount: 0, sketchCount: 1, sketches: [{ id: sketch, day: date }] };
+  };
+  town.confirmStickerDelete = async () => { prompts++; return true; };
+  const preview = () => call('delete', { art });
+  const apply = p => call('delete', { art, version: p.version });
+  const old = await preview();
+  now += 120000;
+  await assert.rejects(apply(old), /重新/);
+  const switched = await preview();
+  board.account.user.id = 'bob';
+  await assert.rejects(apply(switched), /重新/);
+  assert.equal(prompts, 0);
+  board.account.user.id = 'alice';
+  town.canEditPaper = async () => false;
+  await assert.rejects(apply(await preview()), /正在编辑/);
+  assert.equal(prompts, 1);
+});
+
 test('贴纸清单和小镇面板逐项一致，图案和八个方向都沿用原生贴纸', async () => {
   const vm = require('node:vm');
   const { create } = require('../assets/looseleaf/language.js');

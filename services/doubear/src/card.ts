@@ -1,3 +1,5 @@
+import type { ReviewLanguage } from './review-language.ts';
+
 /** 一天一张卡的结构。相纸由程序从库里抄，模型不许改。 */
 export type CardSection = { title: string; text: string };
 export type CardPoint = { text: string; tags: string[] };
@@ -99,7 +101,7 @@ function topics(value: unknown): CardTopic[] {
   });
 }
 
-export function normalizeStructure(input: unknown, images: CardImage[]): CardStructure | null {
+export function normalizeStructure(input: unknown, images: CardImage[], language: ReviewLanguage = 'zh-CN'): CardStructure | null {
   if (!input || typeof input !== 'object') return null;
   const j = input as Record<string, unknown>;
   const overview = text(j.overview);
@@ -139,8 +141,12 @@ export function normalizeStructure(input: unknown, images: CardImage[]): CardStr
     result.memories = of('memo').map(item => item.text);
     result.sections = minutes.map(topic => ({ title: topic.title, text: topic.items.map(item => item.text).join('；') }));
     result.tags = [...new Set([...minutes.map(topic => topic.title).filter(Boolean), ...result.tags])];
-    const flows = minutes.filter(topic => topic.flow).map(topic => ({ title: topic.title || '步骤', steps: topic.flow! }));
-    const grids = minutes.filter(topic => topic.table).map(topic => ({ title: topic.title || '对比', ...topic.table! }));
+    const flows = minutes.filter(topic => topic.flow).map(topic => ({
+      title: topic.title || (language === 'en' ? 'Steps' : '步骤'), steps: topic.flow!,
+    }));
+    const grids = minutes.filter(topic => topic.table).map(topic => ({
+      title: topic.title || (language === 'en' ? 'Comparison' : '对比'), ...topic.table!,
+    }));
     if (flows.length) result.flows = flows; else delete result.flows;
     if (grids.length) result.comparisons = grids; else delete result.comparisons;
   }

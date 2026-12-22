@@ -213,7 +213,29 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
       if (removed.length) refresh();
     }
   }
-  return { open, close, sync, confirmPurge, confirmCleanup, refresh, window: () => current?.win };
+  // 与照片共用原生确认框的互斥和超时保护。只有主进程里的 CLI 能请求，页面不能代答。
+  async function confirmStickerDelete({ owner, accountName, plan }) {
+    const session = current;
+    const active = () => store.photoOwner() === owner && (!session || alive(session));
+    if (!dialog || !active() || confirming || session?.deleting || session?.saving) throw Error(word('unavailable'));
+    confirming = true;
+    try {
+      const signal = AbortSignal.timeout(20_000);
+      const dates = plan.dates.slice(0, 6).join(', ') + (plan.dates.length > 6 ? ' …' : '');
+      const count = plan.boardCount + plan.sketchCount;
+      const name = clean(plan.name);
+      const options = {
+        type: 'warning', title: word('stickerTitle'), buttons: deleteButtons(), defaultId: 0, cancelId: 0, signal,
+        message: count ? word('stickerMessage', { name, count }) : word('stickerUnused', { name }),
+        detail: [clean(accountName) + ' · ' + plan.art,
+          count ? word('stickerImpact', { board: plan.boardCount, sketch: plan.sketchCount }) : word('stickerUnusedImpact'),
+          dates && word('stickerDates', { count: plan.dates.length, dates })].filter(Boolean).join('\n'),
+      };
+      const answer = await (session ? dialog.showMessageBox(session.win, options) : dialog.showMessageBox(options));
+      return !signal.aborted && answer.response === 1 && active();
+    } finally { confirming = false; }
+  }
+  return { open, close, sync, confirmPurge, confirmCleanup, confirmStickerDelete, refresh, window: () => current?.win };
 }
 
 module.exports = { createPhotoWall };

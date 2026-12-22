@@ -363,6 +363,26 @@ type SketchSheet = {
 type SketchContent = { sheet: SketchSheet | null; images: { id: string; assetId: string }[]; stickers: Sticker[] };
 type SketchMoveReceipt = { ok: true; opId: string; note: NoteView; asset: NoteAssetView };
 type StickerReceipt = { ok: true; opId: string; workDate: string; id: string; baseVersion: number; sticker: BoardSticker | null; note?: NoteView };
+type StickerDeletion = {
+  ok: true; ownerId: string; art: string; name: string; version: string; boardCount: number; sketchCount: number;
+  dates: string[]; sketches: { id: string; day: string; rev: number; count: number }[];
+  deleted: boolean; opId: string;
+};
+
+// 只松开这枚贴纸牵住的端点，保留连线、标注和另一端。手绘连线可能没有记录原落点。
+function detachArt(sheet: SketchSheet, matches: Sticker[]) {
+  const removed = new Map(matches.map(s => [s.id, s]));
+  sheet.shapes = sheet.shapes.filter(s => !removed.has(s.id));
+  for (const edge of sheet.edges) {
+    for (const end of ['from', 'to']) {
+      const s = removed.get(edge[end + 'Id'] as string);
+      if (!s) continue;
+      edge[end + 'Id'] = null;
+      edge[end + 'Pos'] = { x: s.x + s.w / 2, y: s.y + s.h / 2 };
+    }
+  }
+  return JSON.stringify(sheet);
+}
 
 // 只在白色涂鸦板上读图形。不要混进旧便利贴的 images，后者还会被迁到画板和送去每日整理。
 function parseSketchContent(body: string): SketchContent | null {
@@ -647,6 +667,45 @@ export class NoteStore {
       const result = { ok: true as const, opId, ...this.stickers.upload(userId, name, file, this.now()) };
       this.saveOp(userId, opId, 'sticker.upload', result.art, result);
       return result;
+    });
+  }
+
+  // 预览和执行使用同一次全日期扫描。预览只带范围和版本，执行时在事务里重算，不接受外部传入的板内容。
+  deleteStickerArt(userId: string, opId: string, art: string, expected?: string) {
+    return this.tx(() => {
+      const prior = this.getOp(userId, opId) as StickerDeletion | null;
+      const receipt = (result: StickerDeletion) => ({
+        ...result, notes: result.sketches.map(s => noteView(this.get(userId, s.id)!)),
+      });
+      if (prior) return prior.deleted === true && prior.ownerId === userId && prior.art === art && prior.version === expected
+        ? receipt(prior) : null;
+      const target = this.stickers.deletionTargets(userId, art);
+      if (!target) return null;
+      const { name, placements } = target;
+      const changes: { row: NoteRow; body: string; count: number }[] = [];
+      // 撕掉后仍可拼回的板也要处理，防止恢复时引用已删除的图案。
+      for (const row of this.db.prepare(`SELECT * FROM notes WHERE user_id = ? AND color = ?
+        ORDER BY work_date, note_id`).iterate(userId, SKETCH_COLOR) as Iterable<NoteRow>) {
+        const parsed = parseSketchContent(row.body);
+        if (!parsed) return null;
+        const matches = parsed.stickers.filter(s => s.art === art);
+        if (!matches.length) continue;
+        if (!parsed.sheet || !Array.isArray(parsed.sheet.edges) || row.format_version !== 1) return null;
+        changes.push({ row, body: detachArt(parsed.sheet, matches), count: matches.length });
+      }
+      const sketches = changes.map(({ row, count }) => ({ id: row.note_id, day: row.work_date, rev: row.content_rev, count }));
+      const version = createHash('sha256').update(JSON.stringify([userId, art, name, placements, sketches,
+        changes.map(c => c.row.row_version)])).digest('hex');
+      const result: StickerDeletion = { ok: true, ownerId: userId, opId, art, name, version, sketches, boardCount: placements.length,
+        sketchCount: sketches.reduce((n, s) => n + s.count, 0), deleted: expected !== undefined,
+        dates: [...new Set([...placements, ...sketches].map(p => p.day))].sort() };
+      if (expected === undefined) return result;
+      if (expected !== version) return null;
+      const ts = this.now();
+      for (const { row, body } of changes) this.writeRevision(row, body, 1, ts);
+      this.stickers.deleteArt(userId, art, placements.length, ts);
+      this.saveOp(userId, opId, 'sticker.delete', art, result);
+      return receipt(result);
     });
   }
 
@@ -1329,6 +1388,13 @@ export function createNotesApi(opts: {
             const result = store.uploadSticker(userId, body.opId, name, file);
             return result ? { status: 200, body: result } : bad('操作编号已用于其他内容');
           }
+          if (path === '/api/notes/sticker/delete-plan' || path === '/api/notes/sticker/delete') {
+            const apply = path.endsWith('/delete');
+            if (typeof body.art !== 'string' || (apply && (typeof body.version !== 'string' || !/^[a-f0-9]{64}$/.test(body.version))))
+              return bad('请先核对自定义图案和删除范围');
+            const result = store.deleteStickerArt(userId, body.opId, body.art, apply ? body.version : undefined);
+            return result ? { status: 200, body: result } : { status: 409, body: { error: '贴纸库或引用已变化，请重新预览' } };
+          }
           if (path === '/api/notes/sticker/place' || path === '/api/notes/sticker/move') {
             if (!isValidDateKey(body.workDate)) return bad('日期格式不对');
             const change: StickerChange = { opId: body.opId, id: body.id, workDate: body.workDate,
@@ -1396,6 +1462,7 @@ export function createNotesApi(opts: {
             sketchImages: true,
             multipartAsset: true,
             stickers: true,
+            stickerDelete: true,
           },
         };
       }

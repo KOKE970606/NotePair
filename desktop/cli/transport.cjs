@@ -35,15 +35,22 @@ async function listen(root, handle) {
     }
     try {
       const input = await packet(req);
-      // 删除照片会等待用户在 NotePair 里确认，额外留出主机核对的时间。
-      if (['photo apply', 'photo duplicates', 'photo tags', 'photo organize', 'photo clean'].includes(input?.command)) res.setTimeout(95000);
+      // 删除照片或贴纸图案会等待用户在 NotePair 里确认，额外留出主机核对的时间。
+      if (['photo apply', 'photo duplicates', 'photo tags', 'photo organize', 'photo clean', 'sticker delete', 'sketch export'].includes(input?.command)) res.setTimeout(95000);
       // 几个智能体同时落笔也按序找空位。某次失败不能堵住下一次。
       const work = queue.then(() => {
         if (closed || res.destroyed) throw Error('NotePair 已断开');
         return handle(input, () => !closed && !res.destroyed && !res.socket?.destroyed);
       });
       queue = work.catch(() => {});
-      const output = JSON.stringify({ ok: true, ...await work });
+      const result = await work;
+      // 长图直接沿当前认证管道返回，文件名只留在 CLI 进程。其它命令仍受 JSON 大小限制。
+      if (input.command === 'sketch export' && Buffer.isBuffer(result?.png)) {
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': result.png.length });
+        res.end(result.png);
+        return;
+      }
+      const output = JSON.stringify({ ok: true, ...result });
       if (Buffer.byteLength(output) > MAX) throw Error('结果太长，请缩小读取范围');
       res.end(output);
     } catch (e) {
@@ -136,12 +143,30 @@ async function requestOnce(session, input) {
       headers: { Authorization: 'Bearer ' + session.key, 'Content-Length': Buffer.byteLength(body) },
     }, res => {
       if (res.statusCode !== 200) { res.resume(); reject(Error('桌面端已更换，请重新连接')); return; }
-      packet(res).then(resolve, reject);
+      if (input.command === 'sketch export' && res.headers['content-type'] === 'image/png')
+        receiveImage(res).then(resolve, reject);
+      else packet(res).then(resolve, reject);
     });
     req.on('error', () => reject(Error('未收到桌面端回执，请检查目标版本和今天的画板后再试')));
-    req.setTimeout(['photo apply', 'photo duplicates', 'photo tags', 'photo organize', 'photo clean'].includes(input.command) ? 90000 : 25000, () => req.destroy());
+    req.setTimeout(['photo apply', 'photo duplicates', 'photo tags', 'photo organize', 'photo clean', 'sticker delete', 'sketch export'].includes(input.command) ? 90000 : 25000, () => req.destroy());
     req.end(body);
   });
+}
+
+async function receiveImage(stream) {
+  const length = Number(stream.headers['content-length']);
+  if (!Number.isSafeInteger(length) || length < 45 || length > 270000000) {
+    stream.destroy();
+    throw Error('导出文件尺寸异常');
+  }
+  const png = Buffer.allocUnsafe(length);
+  let pos = 0;
+  for await (const bytes of stream) {
+    pos += bytes.copy(png, pos);
+  }
+  if (pos !== length || png.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
+      png.toString('hex', length - 12) !== '0000000049454e44ae426082') throw Error('收到的涂鸦板长图不完整');
+  return { ok: true, png, width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
 }
 
 module.exports = { listen, send, sendToRunning };

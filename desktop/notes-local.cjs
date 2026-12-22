@@ -1050,7 +1050,7 @@ function createNotesDesktop({
     const remove = move ? !toBoard : input.remove === true;
     const paper = move ? records.get(noteId) : null;
     const ready = () => {
-      if (stopped || !same() || workDate !== today || shelf.busy.has(key)) return false;
+      if (stopped || !same() || workDate !== today || shelf.busy.has(key) || shelf.deleting) return false;
       if (upload) return true;
       const source = shelf.days.get(workDate)?.find(row => row.id === key);
       if (viewDate !== today || (source?.version ?? 0) !== baseVersion) return false;
@@ -1133,6 +1133,87 @@ function createNotesDesktop({
         if (records.get(noteId) === paper && isDirty(paper)) schedule(noteId);
       }
     }));
+  }
+
+  // 仅供熊 CLI，网页的 town:sticker 不接收图库删除动作。这里的计划和回执不携带原图。
+  async function deleteStickerArt(art, plan) {
+    const shelf = stickerShelf, session = shelf?.session, owner = shelf?.owner;
+    const same = () => shelf && shelf === stickerShelf && shelf.session === session && !stopped && !needsLogin && user?.id === owner;
+    const stale = () => Error('贴纸库或引用已变化，请重新预览');
+    if (!same() || typeof art !== 'string' || !USER_ART.test(art) || !shelf.library.some(s => s.art === art)) throw stale();
+    if (!photoSession?.stickerDelete) throw Error('请更新主机后再删除贴纸库素材');
+    const affected = new Map();
+    const guard = targets => {
+      const ids = new Set(targets.map(s => s.id));
+      for (const paper of records.values()) {
+        if (paper.ownerId !== owner || paper.desired.placement.color !== SKETCH_COLOR) continue;
+        const uses = body => sketchSheet(body)?.shapes.some(s => s?.kind === 'sticker' && s.art === art);
+        if (!ids.has(paper.noteId) && !uses(paper.desired.body) && !uses(paper.synced.body)) continue;
+        if (statusOf(paper) !== 'saved' || paper.op || movingPictures.has(paper) || inFlight.has(paper) ||
+            composing.has(paper.noteId) || composing.has('sticky-drag'))
+          throw Error('有引用该图案的涂鸦板正在编辑或尚未同步，请先保存再预览');
+        affected.set(paper.noteId, paper);
+      }
+    };
+    if (shelf.busy.size) throw Error('贴纸正在保存，请稍后重试');
+    if (plan) {
+      if (plan.art !== art || plan.ownerId !== owner || plan.deleted !== false) throw stale();
+      guard(plan.sketches);
+      for (const paper of affected.values()) movingPictures.add(paper);
+      shelf.deleting = art;
+      shelf.busy.add(art);
+    }
+    try {
+      const payload = { expectedOwnerId: owner, opId: crypto.randomUUID(), art, ...(plan && { version: plan.version }) };
+      const res = await postImmediate('/api/notes/sticker/' + (plan ? 'delete' : 'delete-plan'), payload, same);
+      if (!same()) throw stale();
+      if (res?.status === 409) throw stale();
+      if (res?.status === 401) { detachUser('登录已失效，请重新登录'); throw stale(); }
+      const data = res?.data;
+      if (res?.status !== 200 || data?.ok !== true || data.opId !== payload.opId || data.ownerId !== owner ||
+          data.art !== art || !stickerArt(data) || !Array.isArray(data.sketches) || !Array.isArray(data.dates) ||
+          !data.dates.every(day => DATE.test(day)) || !Number.isSafeInteger(data.boardCount) || !Number.isSafeInteger(data.sketchCount) ||
+          !/^[a-f0-9]{64}$/.test(data.version) || data.deleted !== !!plan)
+        throw Error(plan ? '未确认图案是否已删除，请刷新贴纸库核对，不要重发' : '无法核对图案，请确认主机已更新并在线');
+      if (!plan) {
+        guard(data.sketches);
+        return data;
+      }
+      if (plan.version !== data.version || !Array.isArray(data.notes) || data.notes.length !== plan.sketches.length ||
+          !data.notes.every((note, i) => note?.noteId === plan.sketches[i].id && note.workDate === plan.sketches[i].day &&
+            note.contentRev > plan.sketches[i].rev && note.placement?.color === SKETCH_COLOR && typeof note.body === 'string'))
+        throw Error('删除回执不完整，请刷新贴纸库和涂鸦板核对');
+      shelf.revision++;
+      shelf.library = shelf.library.filter(row => row.art !== art);
+      for (const [day, rows] of shelf.days) shelf.days.set(day, rows.filter(s => s.art !== art));
+      const writes = [cacheStickers(shelf, null, null, true, [art])];
+      for (const note of data.notes) {
+        const paper = affected.get(note.noteId);
+        if (!paper || records.get(note.noteId) !== paper || paper.synced.rowVersion >= note.rowVersion) continue;
+        if (isDirty(paper)) {
+          paper.conflict = { latest: note, revisions: [], at: new Date().toISOString() };
+          writes.push(persist(paper));
+        } else {
+          const updated = recordFromServer(note, owner);
+          updated.pendingWrite = paper.pendingWrite;
+          records.set(note.noteId, updated);
+          writes.push(persist(updated));
+        }
+      }
+      await Promise.all(writes);
+      if (!same()) throw stale();
+      broadcast();
+      return { deleted: true };
+    } finally {
+      if (plan) {
+        shelf.busy.delete(art);
+        delete shelf.deleting;
+        for (const paper of affected.values()) {
+          movingPictures.delete(paper);
+          if (records.get(paper.noteId) === paper && isDirty(paper)) schedule(paper.noteId);
+        }
+      }
+    }
   }
 
   function photoOwner() {
@@ -1544,6 +1625,7 @@ function createNotesDesktop({
     photoSession ??= { owner, listed: new Map() };
     photoSession.sketchImages = status.sketchImages === true;
     photoSession.stickers = status.stickers === true;
+    photoSession.stickerDelete = status.stickerDelete === true;
     photoSession.multipartAsset = status.multipartAsset === true;
   }
 
@@ -1995,13 +2077,14 @@ function createNotesDesktop({
     if (user?.id === owner) stickerShelf = shelf;
   }
 
-  function cacheStickers(shelf, art, bytes, saveIndex = true) {
+  function cacheStickers(shelf, art, bytes, saveIndex = true, removed = []) {
     stickerWrites = track(stickerWrites.then(async () => {
       await fsp.mkdir(shelf.dir, { recursive: true });
-      if (art) await writeDurable(path.join(shelf.dir, art), bytes);
+      if (art && shelf.library.some(row => row.art === art)) await writeDurable(path.join(shelf.dir, art), bytes);
       if (saveIndex) await writeDurable(path.join(shelf.dir, 'index.json'), JSON.stringify({
         v: 1, ownerId: shelf.owner, stickerLibrary: shelf.library, days: Object.fromEntries(shelf.days),
       }));
+      for (const id of removed) if (USER_ART.test(id)) await fsp.rm(path.join(shelf.dir, id), { force: true });
     }).catch(() => {
       if (shelf === stickerShelf) lastError = '贴纸已存到主机，本机缓存暂存失败';
     }));
@@ -2105,9 +2188,12 @@ function createNotesDesktop({
     if (shelf && shelf === stickerShelf && shelf.owner === res.data.ownerId && shelf.revision === revision &&
         !shelf.busy.size && Array.isArray(stickerLibrary) && stickerLibrary.every(stickerArt) && boardStickers(stickers, stickerLibrary) &&
         (JSON.stringify(shelf.library) !== JSON.stringify(stickerLibrary) || JSON.stringify(shelf.days.get(date) || []) !== JSON.stringify(stickers))) {
+      const available = new Set(stickerLibrary.map(row => row.art));
+      const removed = shelf.library.map(row => row.art).filter(art => !available.has(art));
+      if (removed.length) for (const [day, rows] of shelf.days) shelf.days.set(day, rows.filter(row => !removed.includes(row.art)));
       shelf.library = stickerLibrary;
       shelf.days.set(date, stickers);
-      void cacheStickers(shelf);
+      void cacheStickers(shelf, null, null, true, removed);
     }
     // 知识库：这一天里已经寄到的星（编号）。小镇在这些星上盖「寄到了」的邮戳。
     if (Array.isArray(res.data.kbSent)) for (const key of res.data.kbSent) if (STAR_KEY.test(String(key))) kbSent.add(String(key));
@@ -2855,6 +2941,7 @@ function createNotesDesktop({
     sketchImageUrl,
     moveSketchImage,
     sticker,
+    deleteStickerArt,
     photoOwner,
     penPhotoFile,
     photoWall,

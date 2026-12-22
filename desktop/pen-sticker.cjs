@@ -1,7 +1,9 @@
-// 贴纸只引用现有图案。小镇单独存放，涂鸦板按整张纸的版本改动一处。
+// 图案库和贴纸实例分开管理。小镇单独存放，涂鸦板按整张纸的版本改动一处。
 const crypto = require('node:crypto');
+const { imageInfo, IMAGE_MAX_BYTES } = require('./image-format.cjs');
 const { SKETCH_COLOR } = require('./note-kinds.cjs');
-const { validSticker, USER_ART, edgeAnchorOnShape, SKETCH_SAVE_MAX, SAFE } = require('./pen-sketch.cjs');
+const { validSticker, USER_ART, edgeAnchorOnShape, SKETCH_SAVE_MAX, SAFE, SKETCH_MAX_H,
+  canvasHeight, extendCanvas } = require('./pen-sketch.cjs');
 
 const builtin = [
   ['bear-pencil', '抱笔熊'], ['stamp-bear', '小熊头'], ['bird-1', '蓝鸟'], ['cloud', '彩虹'], ['sun-1', '小太阳'],
@@ -57,21 +59,68 @@ function place(input, sticker, note, shapes, board, position) {
     if (note) occupied.push({ x: 0, y: 0, width, height: SAFE.top });
     else occupied.push(...board.areas.values());
     const point = position({ width: w, height: h }, occupied, width, {}, null, note ? null : board.viewport);
-    if (note && point.y + h > note.placement.height - SAFE.bottom)
-      throw Error('这张涂鸦板没有足够的空位，请缩小贴纸或指定坐标');
     Object.assign(sticker, point);
   }
-  if (sticker.x < 0 || sticker.x + w > width || sticker.y < 0 || sticker.y > (note ? note.placement.height - h : 20000))
+  if (sticker.x < 0 || sticker.x + w > width || sticker.y < 0 || sticker.y > (note ? SKETCH_MAX_H - h : 20000))
     throw Error('贴纸超出画板范围，请调整坐标或尺寸');
   Object.assign(sticker, { w, h });
 }
 
-function createStickerCommands({ notes, town, version }) {
+function createStickerCommands({ notes, town, version, nativeImage }) {
+  let pending;
   return async (input, board) => {
     const { position } = await import('./pen-paper.mjs');
     const { account, page, check } = board;
     const { date, stickers = [], stickerLibrary = [] } = page;
     const { command, sketch } = input;
+    check();
+    if (command === 'sticker import') {
+      const name = input.name?.trim();
+      if (!name || name.length > 120 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name)) throw Error('请用 --name 给图案取 1 到 120 个字的名称');
+      const bytes = Buffer.from(input.data || '', 'base64');
+      if (!bytes.length || bytes.length > IMAGE_MAX_BYTES || bytes.toString('base64') !== input.data)
+        throw Error('请指定 8 MB 以内的贴纸图片');
+      const { mime, width, height } = imageInfo(bytes, nativeImage);
+      if (!width || !height) throw Error('无法读取贴纸图片');
+      const result = await notes.sticker({ action: 'upload', owner: account.user.name, workDate: date, name, mime, data: input.data });
+      check();
+      if (!result?.ok || !USER_ART.test(result.art)) throw Error(result?.error || '未确认导入结果，请用 sticker list 核对');
+      return { imported: true, art: result.art, name };
+    }
+    if (command === 'sticker delete') {
+      const art = input.art, owner = account.user.id;
+      if (!USER_ART.test(art) || !stickerLibrary.some(row => row.art === art))
+        throw Error('只能删除本账号的自定义图案，请用 sticker list 查看 library 里的 art');
+      if (input.version === undefined) {
+        pending = null;
+        const plan = await notes.deleteStickerArt(art);
+        check();
+        const token = crypto.randomUUID();
+        pending = { token, owner, date, plan, expires: Date.now() + 120000 };
+        return { preview: true, version: token, account: account.user.name, art, name: plan.name, dates: plan.dates,
+          boardCount: plan.boardCount, sketchCount: plan.sketchCount, total: plan.boardCount + plan.sketchCount,
+          impact: '永久删除图案和今天及历史手账里的全部同图贴纸。保留连线、文字和电脑源文件。确认范围后再传 --version，由本人在桌面确认。' };
+      }
+      const saved = pending;
+      pending = null;
+      const expired = () => Error('请重新用 sticker delete --art 图案编号 预览并核对删除范围');
+      if (!saved || saved.owner !== owner || saved.date !== date || saved.plan.art !== art ||
+          saved.token !== input.version || Date.now() >= saved.expires) throw expired();
+      const plan = saved.plan;
+      const confirmed = await town.confirmStickerDelete({ owner, accountName: account.user.name, plan });
+      check();
+      if (!confirmed) return { canceled: true, deleted: false, art };
+      if (Date.now() >= saved.expires) throw expired();
+      for (const sketch of plan.sketches) {
+        if (sketch.day === date && !await town.canEditPaper(sketch.id))
+          throw Error('相关涂鸦板正在编辑或留在桌面，请先保存并放回小镇，再重新预览');
+      }
+      check();
+      if (Date.now() >= saved.expires) throw expired();
+      const result = await notes.deleteStickerArt(art, plan);
+      check();
+      return { deleted: result.deleted, art, name: plan.name, removed: plan.boardCount + plan.sketchCount };
+    }
     const add = command === 'sticker add', remove = command === 'sticker remove';
     const library = [...builtin.map(([art, name]) => ({ art, name })),
       ...stickerLibrary.filter(row => USER_ART.test(row.art)).map(({ art, name }) => ({ art, name }))];
@@ -86,7 +135,8 @@ function createStickerCommands({ notes, town, version }) {
     const describe = (row, rev) => ({ ...row, version: rev || token(row), ...(row.w === row.h ? { size: row.w } : {}) });
     check();
     if (command === 'sticker list') {
-      return { ...scope, ...(note ? { version: revision } : {}), library, stickers: rows.map(s => describe(s, revision)) };
+      return { ...scope, ...(note ? { version: revision, canvasHeight: canvasHeight(sheet, note.placement.height) } : {}),
+        library, stickers: rows.map(s => describe(s, revision)) };
     }
     if (date !== account.today) throw Error('只能修改今天的贴纸');
     if (input.size !== undefined && (!Number.isSafeInteger(input.size) || input.size < 36 || input.size > 300))
@@ -101,6 +151,7 @@ function createStickerCommands({ notes, town, version }) {
     const current = rows.find(s => s.id === id);
     if (!add && !current) throw Error('这里没有找到指定的贴纸，请用 sticker list 核对');
     const receipt = (row, changed, rev, status = 'saved') => ({
+      ...(note ? { canvasHeight: canvasHeight(sheet, note.placement.height) } : {}),
       ...scope, id, version: rev || (row && token(row)), sticker: row && describe(row, rev), changed, status,
     });
     if (note) {
@@ -145,6 +196,7 @@ function createStickerCommands({ notes, town, version }) {
     if (add) sheet.shapes.push(next);
     else if (remove) detach(sheet, current);
     else Object.assign(current, next);
+    if (!remove) extendCanvas(sheet, note.placement.height);
     const body = JSON.stringify(sheet);
     if (body.length > SKETCH_SAVE_MAX) throw Error('这张涂鸦板的内容太多，请精简后再试');
     notes.edit(sketch, body, 1);

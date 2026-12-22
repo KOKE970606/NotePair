@@ -903,10 +903,14 @@ body:not(.is-folded) .note.is-sketch:not(.doodle-active) .sketch-root > :is(.ske
 .note.is-sketch.doodle-active > .tools { display: flex; }
 .sketch-stage.has-template {
   overflow: auto;
+  /* 每次落笔都会重画 SVG 图层，保持卷动位置由指针和滚轮决定。 */
+  overflow-anchor: none;
   scrollbar-width: thin;
   scrollbar-color: #cdbda7aa transparent;
 }
-.sketch-stage.has-template .sketch-svg { touch-action: pan-y; }
+.sketch-stage.has-template:not(.mode-shape, .mode-draw, .mode-eraser) .sketch-svg { touch-action: pan-y; }
+/* 纸长已达上限时，最后一行也能滚到文具条上方。这段留白不在 SVG 或导出的长图里。 */
+.sketch-stage.at-canvas-limit::after { content: ''; display: block; height: 76px; }
 .note.is-sketch:not(.doodle-active) .sketch-stage { scrollbar-color: transparent transparent; }
 .doodle-add { cursor: pointer; }
 .doodle-add:is(:hover,:focus-visible) rect { fill-opacity: .66; stroke: #916638; }

@@ -131,7 +131,7 @@ test('口袋、桌面贴和说明共用有熊收回图，折起、展开和更�
   const town = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
   const icons = vm.runInNewContext('(' + town.match(/const ICONS = (\{[\s\S]*?\n\});/)[1] + ')');
   const signs = vm.runInNewContext(script.slice(script.indexOf('  const noteIcons ='), script.indexOf('  const signs =')) + '\nmark');
-  for (const [index, name] of [[0, 'more'], [6, 'fold'], [7, 'unfold']]) {
+  for (const [index, name] of [[0, 'more'], [6, 'fold'], [7, 'unfold'], [36, 'exportImage']]) {
     assert.equal(signs(index).match(/<svg[^>]*>(.*)<\/svg>/)[1], icons[name], name);
   }
   assert.match(signs(11), /db-sign db-recall/);

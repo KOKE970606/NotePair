@@ -739,6 +739,53 @@ test('贴纸库按账号共用原图，画板按日期保存实例，不计入�
   assert.equal((await send({ opId: opId('limit'), data: oversized.subarray(0, -1).toString('base64') })).status, 200);
 });
 
+test('删除自定义图案跨日复核，拒绝跨账号、内置和过期范围，保留其他图案、连线和文字', async t => {
+  const { base, get, post, today, expectedOwnerId, bob } = await sketchApi(t);
+  const other = (await call(base, bob, 'GET', '/api/notes/status')).data.user.id;
+  const upload = async (key: string) => (await post('sticker/upload', { ...stickerGif, opId: opId(key), expectedOwnerId })).data.art;
+  const art = await upload('upload'), keep = await upload('keep');
+  const sheet = { kind: 'sketch', v: 1, title: '旧画', shapes: [{ ...sticker, art }, { ...sticker, art, id: 'c' },
+    { ...sticker, art: keep, id: 'k' }], edges: [{ id: 'edge', fromId: 'b', toId: 'k', label: '保留' }], strokes: [] };
+  const old = '2006-01-01';
+  const create = { opId: opId('sheet'), noteId: noteId('paper'), placement: { color: '#ffffff' },
+    body: JSON.stringify(sheet), workDate: old, formatVersion: 1 };
+  assert.equal((await post('create', create)).status, 200);
+  const preview = () => post('sticker/delete-plan', { expectedOwnerId, opId: opId('plan'), art });
+  const stale = (await preview()).data;
+  assert.equal(stale.sketchCount, 2);
+  assert.equal(stale.deleted, false);
+  assert.equal(stale.notes, undefined);
+  const place = { expectedOwnerId, workDate: today, id: sticker.id, baseVersion: 0, sticker: { ...sticker, art }, opId: opId('place') };
+  assert.equal((await post('sticker/place', place)).status, 200);
+  const del = { expectedOwnerId, art, opId: opId('delete'), version: stale.version };
+  const remove = (patch = {}, cookie?: string) => post('sticker/delete', { ...del, ...patch }, cookie);
+  assert.equal((await remove()).status, 409);
+  assert.equal((await get('day')).data.stickers.length, 1);
+  const plan = (await preview()).data;
+  assert.deepEqual(plan.dates, [old, today]);
+  del.version = plan.version;
+  assert.equal((await remove({}, bob)).status, 401);
+  assert.equal((await remove({ expectedOwnerId: other }, bob)).status, 409);
+  assert.equal((await remove({ art: 'bear-pencil' })).status, 409);
+  assert.equal((await remove({ version: undefined })).status, 400);
+  const res = await remove();
+  assert.equal(res.data.deleted, true);
+  assert.deepEqual(await remove(), res);
+  assert.equal((await remove({ art: keep })).status, 409);
+  const day = (await get('day')).data;
+  assert.deepEqual(day.stickers, []);
+  assert.deepEqual(day.stickerLibrary.map((s: { art: string }) => s.art), [keep]);
+  const past = (await get('day?date=' + old)).data.notes[0];
+  assert.equal(past.contentRev, 2);
+  const updated = JSON.parse(past.body);
+  assert.deepEqual(updated.shapes, [sheet.shapes[2]]);
+  assert.equal(updated.edges[0].fromId, null);
+  assert.equal(updated.edges[0].toId, 'k');
+  assert.equal(updated.edges[0].label, '保留');
+  assert.equal((await get('sticker/read?art=' + art + '&expectedOwnerId=' + expectedOwnerId)).status, 404);
+  assert.equal((await post('sticker/place', { ...place, opId: opId('retry') })).status, 400);
+});
+
 test('草图贴纸认自己的图案，带到今天保留同一引用，不能伪造外账号图案或把版号写入纸面', async t => {
   const { get, post, bob, today, expectedOwnerId } = await sketchApi(t);
   const { art } = (await post('sticker/upload', { ...stickerGif, opId: opId('upload'), expectedOwnerId })).data;

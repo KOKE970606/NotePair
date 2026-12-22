@@ -118,14 +118,20 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 
 ### 原生贴纸和箭头
 
+`sticker import` 和 `sticker delete` 适用于个人版 0.6.14 起及开发版，个人版 0.6.13 和公开版 0.6.0 不支持。删除图案需要配套的主机和桌面端。
+
 | 命令 | 作用 |
 |---|---|
 | `sticker list [--date 日期] [--sketch 板编号]` | 返回图案库 `library` 和目标上的 `stickers`。图案包括内置和本账号已上传的贴纸。 |
+| `sticker import --file 图片路径 [--name 名称]` | 导入一张不超过 8 MB 的 PNG、JPEG、WebP 或 GIF。名称默认用含扩展名的文件名，可指定 1–120 个字。返回 `imported` 和图案编号 `art`，不自动摆放。 |
+| `sticker delete --art 图案编号 [--version 预览编号]` | 只接受本账号 `library` 里的自定义图案编号。省略版本只预览。带版本且本人在桌面确认后，永久删除库中图案及全部同编号贴纸。 |
 | `sticker add --art 图案 [--key 重试键] [--x X --y Y] [--size N]` | 按图案放一枚贴纸。坐标同时省略时自动找空位，默认大小 96。 |
 | `sticker update --id 贴纸编号 --version 版本 [--x X --y Y] [--size N]` | 移动或缩放指定贴纸。左上角坐标成对给出，大小为 36–300 的整数。 |
 | `sticker remove --id 贴纸编号 --version 版本` | 只移除这一枚，保留图案库。板内相连的线松开端点，保留线和标签。 |
 
-写操作只改今天。默认操作面板画板，面板贴纸用每一枚的 `version`，新增不传版本。**在涂鸦板内**，三个写命令都加 `--sketch 板编号`，并使用 `sticker list --sketch 板编号` 返回的顶层 `version`。板内坐标从涂鸦板左上角起算。每次修改后使用最新版本。
+删除前向用户展示预览里的账号 `account`、图案 `name` 和 `art`、日期 `dates`、画板和涂鸦板枚数 `boardCount`、`sketchCount` 及总数 `total`。范围包括历史日期和可恢复的涂鸦板。保留连线、文字和电脑源文件，不改备份。用户确认后才能传回最新预览的 `version`，两分钟内有效且只能用一次。桌面二次确认默认取消，20 秒超时。取消、未同步或范围变化就停止。仅 `deleted: true` 表示删除成功。导入或删除回执不明时用 `sticker list` 核对，不要盲目重试。
+
+摆放、移动、缩放和单枚移除只改今天。默认操作面板画板，面板贴纸用每一枚的 `version`，新增不传版本。**在涂鸦板内**，三个写命令都加 `--sketch 板编号`，并使用 `sticker list --sketch 板编号` 返回的顶层 `version`。板内坐标从涂鸦板左上角起算。每次修改后使用最新版本。
 
 `--key` 用 1–80 位英文字母、数字、短横线或下划线。在同一账号、日期和目标上重试同一添加请求时沿用这个键，不会再加一枚。换位置用 `update`。八个方向分别为 `arrow-left`、`arrow-right`、`arrow-up`、`arrow-down`、`arrow-up-left`、`arrow-up-right`、`arrow-down-left`、`arrow-down-right`。
 
@@ -134,9 +140,9 @@ node $pen --check sticker list
 node $pen --check sticker add --art arrow-right --size 64 --key flower-next
 ```
 
-### 涂鸦板放图与移除（开发版）
+### 涂鸦板放图与移除（个人版 0.6.13 起及开发版）
 
-先用 `sketch read --id 板编号` 取今天这张板的 `sketch.version`。桌面浮窗请先放回小镇。每次写入后重读核对，回执不明时先查板，避免重复放图。
+公开版 0.6.0 不支持这两条命令。请先完成编辑。如果涂鸦板浮在桌面上，先将它放回面板。再用 `sketch read --id 板编号` 取今天这张板的 `sketch.version`。每次写入后重读核对，回执不明时先查板，避免重复放图。
 
 - `sketch image add --id 板编号 --version 版本 --file 本地图片 [--x X --y Y] [--width W] [--height H]` 一次放一张无框图片。支持 8 MB 以内的 PNG、JPEG、GIF、WebP。坐标是板内左上角，成对给出非负整数，省略则避开已有组件。宽高是等比缩放的边界，给一边也可以。返回图片组件 `shape` 和新版本。只用用户指定的本地文件，图片不会进入照片墙。
 - `sketch image remove --id 板编号 --version 版本 --shape 组件编号` 只接受这张板 `sketch.shapes` 中 `kind` 为 `image` 的组件 `id`。不能传 `assetId`、贴纸或相纸编号。先核对相连的线并确认移除范围。回执含 `removed`、`removedEdges` 和新版本。仅移除这个组件和相连的线，保留电脑源文件和照片墙照片。
@@ -219,13 +225,20 @@ node $pen --check sketch patch --id <编号> --version <版本号> --json '{"add
 ```
 
 - `sketch list [--date YYYY-MM-DD] [--query 关键词]` 列出某天涂鸦板的标题、位置尺寸与元素计数，省略笔迹点阵。
-- `sketch read --id <编号> [--date YYYY-MM-DD]`：读回完整 `title`、`shapes`、`edges`、`strokes` 与最新 `version`。
-- `sketch create [--title 标题] [--json STR | --file UTF8路径 | --stdin] [--layout auto|none] [--near 编号 | --x N --y N] [--width N --height N]` 可不传内容先建空白涂鸦板。无内容且未指定尺寸时按 `672×716` 适配，允许范围 `460–1080 × 280–940`。
+- `sketch read --id <编号> [--date YYYY-MM-DD]` 读回完整 `title`、`shapes`、`edges`、`strokes` 与最新 `version`。长画布的实际高度见 `sketch.canvasHeight`。
+- `sketch create [--title 标题] [--json STR | --file UTF8路径 | --stdin] [--layout auto|none] [--near 编号 | --x N --y N] [--width N --height N]` 可先建空白涂鸦板。无内容且未指定尺寸时按 `672×716` 适配。宽度 `460–1080`，受面板可用宽度限制。面板内可见高度 `280–940`，长画布的 `--height` 范围为 `280–20000`。
 - 纯自动流程省略 JSON 的 `direction` 时先横排，超宽且纵排能放下时改为纵排。按实际纸宽、高度上限与工具栏留白判断。仅适用于各框无坐标、无行列指定、无手绘且连线两端均引用图形的流程。指定 `LR`、`TD`、`radial` 或 `--layout none` 时不自动换向。自动排版仍越界会在 `warnings` 中提示，保留原文和连线。
 - `sketch update --id <编号> --version <版本号> [--title ...] [--json|--file|--stdin] [--layout auto|none] [--width N --height N --x N --y N]` 仅改今天面板里的涂鸦板。只传 `--title` 或位置尺寸时完整保留原有图形与笔迹。
 - `sketch patch --id <编号> --version <版本号> [--json|--file|--stdin]` 增量修改。JSON 顶层可包含 `title`、`addShapes`、`updateShapes`、`removeShapes`（会自动删除关联箭头）、`align`、`addEdges`、`updateEdges`、`removeEdges`、`addStrokes`、`removeStrokes`、`clearStrokes`。只切换整板标记时可以省略 JSON。
-- 同一次补框和连线时，给新框指定唯一的 `id`，箭头直接引用该编号。补框缺少坐标或超出安全区时，先在当前纸面找空位。放不下就整次取消，可先放大纸面再重试。
+- 同一次补框和连线时，给新框指定唯一的 `id`，箭头直接引用该编号。补框缺少坐标时自动找空位。放不下就整次取消，核对画布边界后再调整。
 - 只对新传入的笔迹按 `2.5px` 抽点，坐标保留 1 位小数。JSON 更新省略 `strokes` 时保留原笔迹，传入空数组则清空。单张 JSON 上限 `190,000` 字。不提供 `sketch delete`。
+
+**长画布与整板导出**　适用于个人版 0.6.14 起及开发版。个人版 0.6.13 和公开版 0.6.0 不支持。
+
+- `sketch.height` 是面板内可见高度。用 `sketch update --id 板编号 --version 版本 --height 6000` 向下延长画布，原有内容大小和坐标保持不变。缩短画布会裁掉内容时，操作会停止。先核对底部组件和笔迹，再决定是否移动。
+- 靠近下沿拖动组件会滚动续纸。板内图片、贴纸和图形都用整张画布左上角为原点。用 `sketch patch` 传 `{"updateShapes":[{"id":"panel2","x":64,"y":1200}]}` 可移动已有组件。把示例编号换成 `sketch read` 返回的实际编号。超过当前高度会自动续纸，超过 20000 则需调整坐标或另起一张板。
+- 插入分镜原图用 `sketch image add`。要放自定义贴纸，用 `sticker import` 返回的图案编号，先查 `sticker list --sketch 板编号`，再用 `sticker add --art 图案编号 --sketch 板编号 --version 板版本 --x 64 --y 1350`。每次改动后重读最新版本。
+- `sketch export --id 板编号 --version 版本 --output 新文件.png [--scale 1|2]` 把今天的整张涂鸦板导出为 PNG，包含滚动区域。先完成编辑，把浮在桌面上的板放回面板，用 `sketch read` 核对当前账号下的这张板和 `sketch.version`。未保存或有冲突时先停下。默认 2 倍，`--scale 1` 按画布原尺寸导出。只新建文件，不覆盖。核对回执中的路径 `output` 和像素尺寸 `width`、`height`。版本有变就重读，路径已存在就换新文件名。
 
 ### 局部对齐和等距分布
 

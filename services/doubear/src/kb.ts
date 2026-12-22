@@ -6,7 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Completer } from './model.ts';
 import { RETRY_MAX, retryNextAt } from './retry.ts';
 import { isValidDateKey, SKETCH_COLOR, STAR_KEY, type ApiResult, type NoteRow, type NoteStore } from './notes.ts';
-import { languageRule, reviewLanguage } from './review-language.ts';
+import { languageRule, reviewLanguage, type ReviewLanguage } from './review-language.ts';
 import { sketchDraft } from './note-review.ts';
 
 /*
@@ -231,7 +231,8 @@ function segmentText(lines: string[], segs: number[][], emphasis: Set<number> = 
 }
 
 /** 模拟档：每段原文压一压当清理结果；标签取 #词，没有就取第一个字面词；连着同一个标签的由程序合成一条。 */
-function mockItems(pack: Batch[]): string {
+function mockItems(pack: Batch[], language: ReviewLanguage): string {
+  const defaultTag = language === 'en' ? 'Quick notes' : '随手记';
   return JSON.stringify({
     items: pack.flatMap((batch) => batch.snippets).map((s) => ({
       key: s.key,
@@ -241,7 +242,7 @@ function mockItems(pack: Batch[]): string {
         const text = String(all[i + 1] ?? '').split('\n').map((l) => l.replace(/^[　\s☐☑◐❖〓•○■]+/u, '').trim()).filter(Boolean).join('\n');
         const hashes = [...text.matchAll(/#([^\s#，。；、]+)/g)].map((m) => m[1]);
         const words = [...text.matchAll(/[一-龥]{2,4}/g)].map((m) => m[0]).filter((w) => !/今天|明天|一个|这个|没有|已经|可以|自己|什么/.test(w));
-        if (text) out.push({ from: n, to: n, title: [...text.split('\n')[0]].slice(0, TITLE_SHOW).join(''), text, tag: hashes[0] ?? words[0] ?? '随手记' });
+        if (text) out.push({ from: n, to: n, title: [...text.split('\n')[0]].slice(0, TITLE_SHOW).join(''), text, tag: hashes[0] ?? words[0] ?? defaultTag });
         return out;
       }, []),
     })),
@@ -478,7 +479,9 @@ export class KnowledgeBase {
 
   // 同一账号的跨日和「现在就理」串行，前一次写好寄送记录后再找剩余的星。
   async run(user: string, today: string, includeToday: boolean, opts?: { ignoreWait?: boolean }): Promise<RunResult> {
-    const deliver = () => this.deliver(user, today, includeToday, opts);
+    // 手动整理认入队时发起设备同步的语言，跨日后台等出队时再读账号最新语言。
+    const requestedLanguage = includeToday ? reviewLanguage(this.db, user) : undefined;
+    const deliver = () => this.deliver(user, today, includeToday, requestedLanguage, opts);
     const previous = this.deliveries.get(user);
     const task = previous ? previous.then(deliver, deliver) : deliver();
     this.deliveries.set(user, task);
@@ -493,7 +496,7 @@ export class KnowledgeBase {
    * 「现在就理」（includeToday）点一下调一次，不算次数、不受上限。全部寄完，后台的次数清掉。
    * ignoreWait 只给检核：不等那一阵，次数和上限照旧。
    */
-  private async deliver(user: string, today: string, includeToday: boolean, opts?: { ignoreWait?: boolean }): Promise<RunResult> {
+  private async deliver(user: string, today: string, includeToday: boolean, requestedLanguage: ReviewLanguage | undefined, opts?: { ignoreWait?: boolean }): Promise<RunResult> {
     const batches = this.batches(user, today, includeToday);
     const total = batches.reduce((n, b) => n + b.snippets.length, 0);
     if (!batches.length) {
@@ -501,6 +504,9 @@ export class KnowledgeBase {
       if (!this.batches(user, today, true).length) this.retry.delete(user);
       return { status: 'empty', sent: 0, left: 0 };
     }
+    // 同一轮的各包用同一种语言。排队时已切语的请求留待下次，不调模型、不计失败。
+    const language = reviewLanguage(this.db, user);
+    if (requestedLanguage && requestedLanguage !== language) return { status: 'ready', sent: 0, left: total };
     if (!this.configured(INGEST)) return { status: 'unconfigured', sent: 0, left: total };
     const state = this.retry.get(user) ?? { attempts: 0, nextAt: 0 };
     if (!includeToday && state.attempts >= RETRY_MAX) return { status: 'ready', sent: 0, left: total };
@@ -516,8 +522,7 @@ export class KnowledgeBase {
       const expected = pack.reduce((n, b) => n + b.snippets.length, 0);
       let covered = 0;
       try {
-        const language = reviewLanguage(this.db, user);
-        const content = await this.complete({ business: INGEST, prompt: languageRule(language, 'ingest') + this.prompt(user, pack), mock: () => mockItems(pack), maxTokens: 8000 });
+        const content = await this.complete({ business: INGEST, prompt: languageRule(language, 'ingest') + this.prompt(user, pack), mock: () => mockItems(pack, language), maxTokens: 8000 });
         if (language !== reviewLanguage(this.db, user)) break;
         const items = content ? this.parse(content, pack.flatMap((b) => b.snippets)) : [];
         for (const batch of pack) {
@@ -534,6 +539,7 @@ export class KnowledgeBase {
           }
         }
       } catch (error) {
+        if (language !== reviewLanguage(this.db, user)) break;
         const code = (error as NodeJS.ErrnoException)?.code || (error as Error)?.name || 'error';
         console.error('星标入库本批失败，计入退避', code);
       }

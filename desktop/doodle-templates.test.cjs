@@ -4,6 +4,26 @@ const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 const { create, reflow, height, favorite, lines } = require('./doodle-templates.js');
 
+test('长板保留可见区、预留纸长和实际图层的最大高度，收藏不会缩放坐标', () => {
+  const { canvasHeight, canvasBottom, canvasMaxHeight } = require('./doodle-templates.js');
+  const sheet = { kind: 'sketch', v: 1, title: '分镜', shapes: [], edges: [], strokes: [] };
+  assert.equal(canvasHeight(sheet, 680), 680);
+  sheet.canvasHeight = 13000;
+  assert.equal(canvasHeight(sheet, 680), 13000);
+  sheet.shapes.push({ id: 'box', kind: 'rect', x: 72, y: 13420, w: 240, h: 110 });
+  assert.equal(canvasHeight(sheet, 480), 13594);
+  sheet.edges.push({ id: 'e', fromId: 'box', toPos: { x: 150, y: 13800 }, bendY: 100 });
+  assert.equal(canvasBottom(sheet), 13850);
+  sheet.strokes.push({ id: 'stroke', preset: 'pen-fine', points: [[34, 14000.5, 0.5]] });
+  assert.equal(canvasHeight(JSON.stringify(sheet), 480), 14065);
+  sheet.canvasHeight = 18000;
+  const copy = JSON.parse(create(favorite(sheet, 640, 480), 640));
+  assert.deepEqual(copy, sheet);
+  sheet.canvasHeight = 30000;
+  assert.equal(canvasHeight(sheet, 480), canvasMaxHeight);
+  assert.equal(canvasMaxHeight, 20000);
+});
+
 test('有熊仅用于新模板插画，旧贴纸与收藏保留原外观，复用和改图不串图', () => {
   const { makeCard } = require('./doodle-cards.js');
   const { copyStickerId, validSticker } = require('./doodle-templates.js');

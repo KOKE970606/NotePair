@@ -796,6 +796,76 @@ test('英文冷启动、草图纸哨兵、标题输入、分栏和连线不改�
   assert.equal(editor.handleKey({ key: 'z', ctrlKey: true }), false);
 });
 
+test('长板保留原比例和纸长，滚动后按整张纸的坐标落笔，历史可滚动但不可写', () => {
+  const shapes = [{ id: 'first', kind: 'rect', x: 50, y: 60, w: 130, h: 80, text: '第一格' }];
+  const { find, editor, state, patches, ui } = mountEnglish({ canvasHeight: 15100, shapes });
+  const stage = find('.sketch-stage'), svg = find('.sketch-svg');
+  assert.equal(stage.offsetHeight, 480);
+  assert.equal(svg.style.minHeight, '15100px');
+  assert.equal(svg.hasAttribute('viewBox'), false);
+  stage.scrollTop = 13500;
+  svg.getBoundingClientRect = () => ({ left: 20, top: 20 - stage.scrollTop });
+  find('[data-tool="pen-marker"]').dispatch('click');
+  const stroke = () => {
+    const p = { button: 0, pointerId: 1, clientX: 90, clientY: 240 };
+    svg.dispatch('pointerdown', p);
+    svg.dispatch('pointerup', p);
+    assert.ok(editor.flush());
+  };
+  stroke();
+  const saved = JSON.parse(editor.assistBody());
+  assert.equal(saved.canvasHeight, 15100);
+  assert.deepEqual(saved.shapes, shapes);
+  assert.equal(saved.strokes[0].points[0][1], 13720);
+  ui.set('zh-CN');
+  assert.equal(stage.scrollTop, 13500);
+  state.viewDate = '2026-12-20';
+  stroke();
+  assert.equal(patches.length, 1);
+  assert.ok(stage.classList.contains('has-template'));
+});
+
+test('贴近底边拖动会滚动续纸，松手只记一步，撤销和取消能还原原尺寸', () => {
+  const shape = { id: 'first', kind: 'rect', x: 50, y: 60, w: 130, h: 80, text: '第一格' };
+  const { find, editor, patches, sandbox } = mountEnglish({ shapes: [shape] });
+  const stage = find('.sketch-stage'), svg = find('.sketch-svg');
+  sandbox.DoodleSnap = require('./doodle-snap.js');
+  Object.defineProperty(svg, 'clientHeight', { get: () => parseFloat(svg.style.minHeight) || 480 });
+  svg.getBoundingClientRect = () => ({ left: 20, top: 20 - stage.scrollTop });
+  const frames = new Map();
+  let seq = 0;
+  sandbox.requestAnimationFrame = callback => { frames.set(++seq, callback); return seq; };
+  sandbox.cancelAnimationFrame = id => frames.delete(id);
+  function move(end) {
+    stage.scrollTop = 0;
+    const pointer = { button: 0, pointerId: 2, clientX: 100, clientY: 120 };
+    svg.dispatch('pointerdown', pointer);
+    pointer.clientY = 483;
+    svg.dispatch('pointermove', pointer);
+    for (let n = 1; n <= 10; n++) for (const [id, callback] of [...frames]) {
+      frames.delete(id);
+      callback(n * 16);
+    }
+    assert.ok(stage.scrollTop > 0);
+    svg.dispatch(end, pointer);
+    assert.equal(frames.size, 0);
+    assert.ok(editor.flush());
+  }
+  move('pointercancel');
+  assert.equal(patches.length, 0);
+  assert.equal(svg.clientHeight, 480);
+  move('pointerup');
+  const saved = JSON.parse(editor.assistBody());
+  assert.ok(saved.shapes[0].y > 480);
+  assert.equal(saved.shapes[0].h, shape.h);
+  assert.ok(saved.canvasHeight > saved.shapes[0].y + shape.h);
+  assert.equal(svg.clientHeight, saved.canvasHeight);
+  assert.ok(editor.handleKey({ key: 'z', ctrlKey: true, preventDefault() {}, stopPropagation() {} }));
+  assert.ok(editor.flush());
+  assert.equal(svg.clientHeight, 480);
+  assert.deepEqual(JSON.parse(editor.assistBody()).shapes, [shape]);
+});
+
 test('切换保留画笔、墨色、形状预览和滚动，拖动取消不写入', () => {
   const { find, ui, dom, editor, patches, node } = mountEnglish();
   const stage = find('.sketch-stage'), pen = find('[data-tool="pen-marker"]'), ink = node.querySelectorAll('.ink-dot')[3];

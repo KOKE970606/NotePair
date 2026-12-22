@@ -1058,6 +1058,36 @@ test('独立相纸只收小镇画板上传，不允许放进普通便利贴，�
   assert.equal(h.handlers.has('town:adopt-photo'), false);
 });
 
+test('导出长图只允许当前纸面与主框架，取消另存或切换账号不写文件', async t => {
+  let dialogs = 0;
+  const h = setup(t, { extra: {
+    dialog: { showSaveDialog: async (win, options) => {
+      dialogs++;
+      assert.equal(win, board);
+      assert.equal(options.title, 'Export long image');
+      assert.match(options.defaultPath, /-分镜\.png$/);
+      if (dialogs === 1) return { canceled: true };
+      h.store.state.accountName = '乙';
+      return { filePath: 'unused.png' };
+    } },
+    writeFile: () => assert.fail('不应写入'),
+  } });
+  h.store.state.accountName = '甲';
+  h.controller.show();
+  const [board] = h.windows;
+  board.emit('ready-to-show');
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '分镜', shapes: [], edges: [], strokes: [] });
+  const sheet = await h.add({ color: SKETCH_COLOR, body });
+  const save = (event, value = body) => h.handlers.get('town:export-sketch')(event, sheet.id, value, 'en');
+  assert.equal((await save({ ...h.event(board), senderFrame: {} })).ok, false);
+  assert.equal((await save(h.event(board), '旧稿')).ok, false);
+  assert.equal(dialogs, 0);
+  assert.equal((await save(h.event(board))).canceled, true);
+  assert.equal((await save(h.event(board))).ok, false);
+  assert.equal(dialogs, 2);
+  assert.equal(h.windows.length, 1);
+});
+
 async function sketchPhotos(t) {
   const h = setup(t);
   const owner = '小山', workDate = h.store.state.today;

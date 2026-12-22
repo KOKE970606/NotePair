@@ -73,6 +73,26 @@ export class StickerStore {
     return row ? { mime: row.mime, data: Buffer.from(row.image) } : null;
   }
 
+  deletionTargets(userId: string, art: string) {
+    if (typeof art !== 'string' || !CUSTOM.test(art)) return null;
+    const entry = this.db.prepare('SELECT name FROM sticker_library WHERE user_id = ? AND art = ?')
+      .get(userId, art) as { name: string } | undefined;
+    if (!entry) return null;
+    const placements = this.db.prepare(`SELECT work_date AS day, sticker_id AS id, version FROM board_stickers
+      WHERE user_id = ? AND body IS NOT NULL AND json_extract(body, '$.art') = ?
+      ORDER BY work_date, sticker_id`).all(userId, art) as { day: string; id: string; version: number }[];
+    return { name: entry.name, placements };
+  }
+
+  // 与单枚移除一样留下行版本，防止旧窗口按旧版本修改。由调用方和涂鸦板修订一起提交。
+  deleteArt(userId: string, art: string, count: number, ts: string) {
+    const cleared = this.db.prepare(`UPDATE board_stickers SET body = NULL, version = version + 1, updated_at = ?
+      WHERE user_id = ? AND body IS NOT NULL AND json_extract(body, '$.art') = ?`).run(ts, userId, art);
+    if (!CUSTOM.test(art) || cleared.changes !== count || this.db.prepare(
+      'DELETE FROM sticker_library WHERE user_id = ? AND art = ?').run(userId, art).changes !== 1)
+      throw Error('贴纸库已变化');
+  }
+
   get(userId: string, date: string, id: string) {
     const row = this.db.prepare(`SELECT body, version FROM board_stickers
       WHERE user_id = ? AND work_date = ? AND sticker_id = ? AND body IS NOT NULL`).get(userId, date, id) as Row | undefined;

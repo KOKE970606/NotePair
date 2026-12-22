@@ -1,7 +1,8 @@
 // 涂鸦板（F27）的校验、自动纠偏与自动排版引擎。与 town-sketch.js 共用同一套尺寸、色板和结构口径。
 const crypto = require('node:crypto');
 const { STAR_KEY } = require('./note-kinds.cjs');
-const { validSticker, USER_ART, palette, columns, frameInk, paperSize, fitPaper } = require('./doodle-templates.js');
+const { validSticker, USER_ART, palette, columns, frameInk, paperSize, fitPaper,
+  canvasHeight, canvasBottom, canvasMaxHeight: SKETCH_MAX_H } = require('./doodle-templates.js');
 const { makeCard } = require('./doodle-cards.js');
 
 // 和桌面共用色板，兼容旧墨色及模板的三种描边。自由文字的描边也会使用字色。
@@ -20,7 +21,7 @@ const SKETCH_SIZE_TIERS = {
 const SKETCH_MIN_W = 460;
 const SKETCH_MAX_W = 1080;
 const SKETCH_MIN_H = 280;
-const SKETCH_MAX_H = 940;
+const SKETCH_MAX_VISIBLE_H = 940;
 const SKETCH_SAVE_MAX = 190_000;
 const SAFE = { left: 28, right: 28, top: 48, bottom: 64 };
 const DEFAULT_SHAPE_FILL = { rect: '#fff0ad', ellipse: '#dcecf4', dashed: '', text: '' };
@@ -119,6 +120,8 @@ function parseSketch(raw) {
       shapes: Array.isArray(parsed.shapes) ? parsed.shapes : [],
       edges: Array.isArray(parsed.edges) ? parsed.edges : [],
       strokes: Array.isArray(parsed.strokes) ? parsed.strokes : [],
+      ...(Number.isInteger(parsed.canvasHeight) && parsed.canvasHeight >= SKETCH_MIN_H &&
+        parsed.canvasHeight <= SKETCH_MAX_H ? { canvasHeight: parsed.canvasHeight } : {}),
       ...(typeof parsed.starNote === 'string' && STAR_KEY.test(parsed.starNote) ? { starNote: parsed.starNote } : {}),
       ...(parsed.autoCarry === true ? { autoCarry: true } : {}),
       ...(parsed.skipReview === true ? { skipReview: true } : {}),
@@ -239,7 +242,8 @@ function estimateShapeDims(kind, text, fontSize, rawW, rawH, warnings) {
   }
   if (Number.isFinite(Number(rawH))) {
     const rh = Math.round(Number(rawH));
-    h = Math.max(minH, Math.min(SKETCH_MAX_H - SAFE.top - SAFE.bottom, rh));
+    if (rh > SKETCH_MAX_H) throw Error('图形高度超过涂鸦板上限 ' + SKETCH_MAX_H);
+    h = Math.max(minH, rh);
     if (warnings && h !== rh) warnings.push(`图形高度 ${rh} 超出安全区，已调整为 ${h}`);
   }
   return { w, h };
@@ -643,6 +647,21 @@ function shiftAll(shapes, edges, strokes, dx, dy) {
   }
 }
 
+// 面板只摆可见外框。长纸在正文里记录逻辑高度，移动、删去底部组件时不自动裁掉留白。
+function extendCanvas(sheet, visibleHeight, requested, previousHeight) {
+  const bottom = canvasBottom(sheet);
+  if (bottom > SKETCH_MAX_H || requested > SKETCH_MAX_H) throw Error('涂鸦板高度不能超过 ' + SKETCH_MAX_H);
+  if (requested !== undefined) {
+    if (requested < (sheet.canvasHeight ?? previousHeight) && requested < bottom)
+      throw Error('缩短后会裁掉已有内容，请先上移底部组件或笔迹');
+    delete sheet.canvasHeight;
+    if (requested > visibleHeight) sheet.canvasHeight = requested;
+  }
+  const height = canvasHeight(sheet, visibleHeight);
+  if (height > visibleHeight) sheet.canvasHeight = height;
+  return height;
+}
+
 function serializeSketch(sheet, previous) {
   // 整板更新、增量更新都只沿用原星。新建与复制不从输入认领别的板的星。
   if (previous?.starNote) sheet.starNote = previous.starNote;
@@ -720,8 +739,7 @@ function buildSketch(rawSpec = {}, options = {}) {
   const maxW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, Number(options.room) || SKETCH_MAX_W));
   const fixedW = Number.isFinite(Number(options.width))
     ? Math.max(SKETCH_MIN_W, Math.min(maxW, Math.round(Number(options.width)))) : null;
-  const fixedH = Number.isFinite(Number(options.height))
-    ? Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, Math.round(Number(options.height)))) : null;
+  const requested = options.height == null ? undefined : Math.max(SKETCH_MIN_H, Math.round(options.height));
   let shapes = shapeItems.map(it => it.shape);
   if (needsAuto) {
     // 只有纯自动流程可以换向。按真实框宽和工具栏留白判断，不用步数猜。
@@ -730,7 +748,8 @@ function buildSketch(rawSpec = {}, options = {}) {
       && !rawStrokes.length && !(keepStrokes && prev.strokes.length)
       && shapeItems.every(({ meta }) => !meta.hasX && !meta.hasY && meta.col == null && meta.row == null);
     const availableW = (fixedW ?? maxW) - SAFE.left - SAFE.right;
-    const availableH = (fixedH ?? SKETCH_MAX_H) - SAFE.top - SAFE.bottom;
+    // 仅用户显式指定的短纸会约束自动换向，沿用的旧外框不应挡住长流程向下接续。
+    const availableH = (requested ?? SKETCH_MAX_H) - SAFE.top - SAFE.bottom;
     // 横排会撑大虚线分组框，试排前保留它的原始大小。
     const groups = canTurn && shapeItems.map(it => it.shape.kind === 'dashed' ? { ...it.shape } : null);
     autoLayoutShapes(shapeItems, rawEdges, src.direction);
@@ -763,7 +782,10 @@ function buildSketch(rawSpec = {}, options = {}) {
 
   const box = contentBounds(shapes, strokes);
   let width = fixedW ?? Math.min(maxW, Math.max(640, box ? Math.ceil(box.w + SAFE.left + SAFE.right) : 640));
-  let height = fixedH ?? Math.max(420, Math.min(SKETCH_MAX_H, box ? Math.ceil(box.h + SAFE.top + SAFE.bottom) : 420));
+  const naturalH = requested ?? options.previousHeight ?? Math.max(420, box ? Math.ceil(box.maxY + SAFE.bottom) : 420);
+  let height = naturalH > SKETCH_MAX_VISIBLE_H
+    ? options.previousHeight ?? paperSize(672, 716, maxW, options.visibleHeight).height
+    : naturalH;
 
   if (!prev && !shapes.length && !strokes.length && !rawEdges.length && options.width == null && options.height == null) {
     ({ width, height } = paperSize(672, 716, maxW, options.visibleHeight));
@@ -771,20 +793,21 @@ function buildSketch(rawSpec = {}, options = {}) {
   if (warnings && Number.isFinite(Number(options.width)) && width !== Math.round(Number(options.width))) {
     warnings.push(`涂鸦板宽度 ${options.width} 超出范围，已调整为 ${width}`);
   }
-  if (warnings && Number.isFinite(Number(options.height)) && height !== Math.round(Number(options.height))) {
-    warnings.push(`涂鸦板高度 ${options.height} 超出范围，已调整为 ${height}`);
+  if (requested !== undefined && requested !== Math.round(options.height)) {
+    warnings.push(`涂鸦板高度 ${options.height} 超出范围，已调整为 ${requested}`);
   }
 
   if (box) {
     const availW = Math.max(100, width - SAFE.left - SAFE.right);
     const availH = Math.max(100, height - SAFE.top - SAFE.bottom);
-    if (needsAuto && (box.w > availW || box.h > availH)) {
+    if (needsAuto && box.w > availW) {
       warnings.push('自动排版超出涂鸦板安全区，请调整纸张尺寸、方向或拆成两张');
     }
     const targetMinX = SAFE.left + Math.max(0, Math.round((availW - box.w) / 2));
     const targetMinY = SAFE.top + Math.max(0, Math.round((availH - box.h) / 2));
     const dx = needsAuto ? targetMinX - box.minX : Math.min(0, width - SAFE.right - box.maxX);
-    const dy = needsAuto ? targetMinY - box.minY : Math.min(0, height - SAFE.bottom - box.maxY);
+    // 手工坐标按长纸绝对位置保留。自动布局在第一屏开始，超出时往下续纸。
+    const dy = needsAuto ? targetMinY - box.minY : 0;
     if (dx || dy) {
       shiftAll(shapes, [], strokes, dx, dy);
       totalDx += dx;
@@ -826,16 +849,19 @@ function buildSketch(rawSpec = {}, options = {}) {
     ...(autoCarry ? { autoCarry: true } : {}),
     ...(skipReview ? { skipReview: true } : {}),
   };
+  if (prev?.canvasHeight) sheet.canvasHeight = prev.canvasHeight;
+  extendCanvas(sheet, height, requested, options.previousHeight);
   return { body: serializeSketch(sheet, prev), sheet, width, height, warnings };
 }
 
-function placeAddedShape(shape, shapes, group, { width = 640, height = 420 }) {
+function placeAddedShape(shape, shapes, group, { width = 640 }) {
   // 先接在右侧，接不下再沿已有框的下边找空位，给分组标题和边线留白。
   const left = SAFE.left + (group ? 22 : 0);
   const top = SAFE.top + (group ? 44 : 0);
   const right = width - SAFE.right - (group ? 22 : 0);
-  const bottom = height - SAFE.bottom - (group ? 22 : 0);
-  if (shape.x >= left && shape.y >= top && shape.x + shape.w <= right && shape.y + shape.h <= bottom) return;
+  const bottom = SKETCH_MAX_H - (group ? 22 : 0);
+  if (shape.y + shape.h > bottom) throw Error('新增图形超出涂鸦板高度上限 ' + SKETCH_MAX_H);
+  if (shape.x >= left && shape.y >= top && shape.x + shape.w <= right) return;
   const nodes = shapes.filter(s => s.kind !== 'dashed').sort((a, b) => a.x - b.x);
   const nextX = nodes.reduce((x, s) => Math.max(x, Math.ceil(s.x + s.w + 32)), left);
   if (nextX + shape.w <= right && top + shape.h <= bottom) return { x: nextX, y: top };
@@ -848,7 +874,7 @@ function placeAddedShape(shape, shapes, group, { width = 640, height = 420 }) {
     }
     if (x + shape.w <= right) return { x, y };
   }
-  throw Error('当前涂鸦板放不下新增图形，请先放大画板或另建一张');
+  throw Error('当前涂鸦板放不下新增图形，请缩小图形或另建一张');
 }
 
 // 只移动点名的组件。连线按端点编号跟随，手绘笔迹和自由端点原地保留。
@@ -999,6 +1025,8 @@ function applySketchPatch(existingRaw, patchSpec = {}, placement = {}, options =
     }
   }
 
+  if (current.canvasHeight) sheet.canvasHeight = current.canvasHeight;
+  extendCanvas(sheet, placement.height ?? 420);
   return { body: serializeSketch(sheet, current), sheet, warnings };
 }
 
@@ -1016,6 +1044,9 @@ module.exports = {
   SKETCH_MAX_W,
   SKETCH_MIN_H,
   SKETCH_MAX_H,
+  SKETCH_MAX_VISIBLE_H,
+  canvasHeight,
+  extendCanvas,
   SKETCH_SAVE_MAX,
   SAFE,
   nearestColor,

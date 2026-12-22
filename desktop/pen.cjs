@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const { COLORS, TAPE_COLORS, BODY_MAX, DRINK_KEYS, DRINK_COLORS, WATER_COLOR, SKETCH_COLOR } = require('./note-kinds.cjs');
 const {
   SKETCH_FILLS, SKETCH_INKS, SKETCH_TEXT_COLORS, SKETCH_MIN_W, SKETCH_MAX_W, SKETCH_MIN_H, SKETCH_MAX_H,
+  SKETCH_MAX_VISIBLE_H, canvasHeight, extendCanvas,
   SAFE, SKETCH_SAVE_MAX, nearestColor, parseSketch, summarizeSketch, sketchSearchText, buildSketch, applySketchPatch,
 } = require('./pen-sketch.cjs');
 const { listen } = require('./cli/transport.cjs');
@@ -12,7 +13,7 @@ const { createStickerCommands } = require('./pen-sticker.cjs');
 const { arrangeBoard } = require('./pen-board.cjs');
 
 const layout = ['width', 'height', 'x', 'y'];
-const intFields = [...layout, 'rot', 'tapeCount', 'sections', 'line', 'size'];
+const intFields = [...layout, 'rot', 'tapeCount', 'sections', 'line', 'size', 'scale'];
 const boolFields = ['autoCarry', 'skipReview'];
 const commands = new Map([
   ['status', []],
@@ -30,6 +31,7 @@ const commands = new Map([
   ['note unstar', ['id', 'version']],
   ['sketch list', ['date', 'query']],
   ['sketch read', ['date', 'id']],
+  ['sketch export', ['id', 'version', 'scale']],
   ['sketch star', ['id', 'version']],
   ['sketch unstar', ['id', 'version']],
   ['sketch create', ['title', 'data', 'layout', 'template', 'sections', 'near', ...layout, ...boolFields]],
@@ -51,6 +53,8 @@ const commands = new Map([
   ['photo plan', ['date', 'id', 'version']],
   ['photo apply', ['id']],
   ['sticker list', ['date', 'sketch']],
+  ['sticker import', ['name', 'data']],
+  ['sticker delete', ['art', 'version']],
   ['sticker add', ['art', 'x', 'y', 'size', 'key', 'sketch', 'version']],
   ['sticker update', ['id', 'version', 'sketch', 'x', 'y', 'size']],
   ['sticker remove', ['id', 'version', 'sketch']],
@@ -189,13 +193,12 @@ function prepareSketchImage(input, note, nativeImage, position) {
     const w = Math.max(1, Math.round(dimensions.width * scale)), h = Math.max(1, Math.round(dimensions.height * scale));
     const occupied = sheet.shapes.map(s => ({ x: s.x, y: s.y, width: s.w, height: s.h }));
     occupied.push({ x: 0, y: 0, width, height: SAFE.top - 22 });
-    if (w > width || h > height) throw Error('图片超出涂鸦板范围，请缩小尺寸');
+    if (w > width || h > SKETCH_MAX_H) throw Error('图片超出涂鸦板范围，请缩小尺寸');
     const { x, y } = position({ width: w, height: h }, occupied, width, input);
-    if (y + h > height - (input.y === undefined ? SAFE.bottom : 0))
-      throw Error('涂鸦板剩余空间不足，请缩小图片或指定板内坐标');
     const assetId = crypto.randomUUID();
     shape = { id: crypto.randomUUID(), kind: 'image', assetId, x, y, w, h, seed: crypto.randomInt(1, 2147483647) };
     sheet.shapes.push(shape);
+    extendCanvas(sheet, height);
     upload = { assetId, noteId: note.noteId, name: input.name, mime, data: input.data };
   }
   const body = JSON.stringify(sheet);
@@ -273,7 +276,7 @@ async function organizeKnowledge(notes, input, expectedOwnerId, check) {
 
 function createPen({ notes, town, desktopTray, nativeImage, available, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town, nativeImage });
-  const stickers = createStickerCommands({ notes, town, version });
+  const stickers = createStickerCommands({ notes, town, version, nativeImage });
   return async (input, connected = () => true) => {
     validate(input);
     const { unpack, writePaper, setPaperStar, setPaperFlags, paperTasks, setPaperTask, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
@@ -365,7 +368,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
         return {
           id: n.noteId, kind: 'sketch', version: version(n), status: n.status || 'saved', ...starState(s),
           autoCarry: !!s.autoCarry, skipReview: !!s.skipReview,
-          title: s.title, ...n.placement,
+          title: s.title, ...n.placement, canvasHeight: canvasHeight(s, n.placement.height),
           ...(full ? { text: summarizeSketch(n.body), sketch: s, marks: { v: 1, hl: {} } } : { preview: summarizeSketch(n.body) }),
         };
       }
@@ -385,6 +388,24 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
       if (date === account.today && town.floatBounds) detail.desktop = town.floatBounds(id);
       return { date, note: detail };
     }
+    if (command === 'sketch export') {
+      const scale = input.scale ?? 2;
+      if (![1, 2].includes(scale)) throw Error('导出倍率 --scale 只能是 1 或 2');
+      if (!note || note.placement.color !== SKETCH_COLOR || !input.version || version(note) !== input.version)
+        throw Error('请用 sketch read 核对今天的涂鸦板与版本');
+      if (!await town.canEditPaper(id)) throw Error('请先完成编辑并把涂鸦板放回面板');
+      const verify = () => {
+        check();
+        const live = notes.getNote(id);
+        if (!live || live.deleted || version(live) !== input.version || ['unsaved', 'conflict'].includes(live.status))
+          throw Error('涂鸦板已变化或未保存，请用 sketch read 重新核对');
+      };
+      verify();
+      const item = { id, day: date, body: note.body, width: note.placement.width, height: note.placement.height };
+      const result = await town.exportSketch({ item, owner: account.user.name, scale, check: verify, locale: interfaceLanguage() });
+      verify();
+      return result;
+    }
     if (command === 'sketch read') {
       if (!note || note.placement.color !== SKETCH_COLOR) throw Error('这一天没有找到这张涂鸦板');
       const s = parseSketch(note.body);
@@ -393,7 +414,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
         sketch: {
           id: note.noteId, version: version(note), status: note.status || 'saved',
           autoCarry: !!s.autoCarry, skipReview: !!s.skipReview,
-          ...note.placement, ...s, ...starState(s),
+          ...note.placement, ...s, ...starState(s), canvasHeight: canvasHeight(s, note.placement.height),
         },
       };
     }
@@ -406,7 +427,8 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
           return {
             id: n.noteId, version: version(n), status: n.status || 'saved', title: s.title,
             autoCarry: !!s.autoCarry, skipReview: !!s.skipReview,
-            ...n.placement, ...starState(s), counts: { shapes: s.shapes.length, edges: s.edges.length, strokes: s.strokes.length },
+            ...n.placement, ...starState(s), canvasHeight: canvasHeight(s, n.placement.height),
+            counts: { shapes: s.shapes.length, edges: s.edges.length, strokes: s.strokes.length },
           };
         });
       return { date, sketches };
@@ -571,6 +593,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
         if (result.unsaved.includes(id) || saved?.body !== body || ['unsaved', 'conflict'].includes(saved.status))
           throw Error('未能确认图片修改，请用 sketch read 核对原板');
         return { id, date, version: version(saved), status: saved.status || 'local',
+          canvasHeight: canvasHeight(body, saved.placement.height),
           ...(upload ? { shape } : { removed: shape.id, removedEdges }) };
       }
       if (command === 'sketch star' || command === 'sketch unstar') {
@@ -622,7 +645,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
           ...starState(sheet),
           autoCarry: !!sheet.autoCarry,
           skipReview: !!sheet.skipReview,
-          ...saved.placement,
+          ...saved.placement, canvasHeight: canvasHeight(sheet, saved.placement.height),
           counts: { shapes: sheet.shapes.length, edges: sheet.edges.length, strokes: sheet.strokes.length },
           location: paperLocation(saved.placement, room, viewport),
           ...(warnings.length ? { warnings } : {}),
@@ -649,10 +672,14 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
         }
         const maxW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, room));
         const w = input.width !== undefined ? Math.max(SKETCH_MIN_W, Math.min(maxW, input.width)) : old.width;
-        const h = input.height !== undefined ? Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, input.height)) : old.height;
+        const requested = input.height !== undefined ? Math.max(SKETCH_MIN_H, input.height) : undefined;
+        const h = requested <= SKETCH_MAX_VISIBLE_H ? requested : old.height;
         if (input.width !== undefined && w !== input.width) warnings.push(`涂鸦板宽度 ${input.width} 超出范围，已调整为 ${w}`);
-        if (input.height !== undefined && h !== input.height) warnings.push(`涂鸦板高度 ${input.height} 超出范围，已调整为 ${h}`);
-        built = { body: JSON.stringify(prevSheet), sheet: prevSheet, width: w, height: h, warnings };
+        if (requested !== input.height) warnings.push(`涂鸦板高度 ${input.height} 超出范围，已调整为 ${requested}`);
+        if (requested !== undefined) extendCanvas(prevSheet, h, requested, old.height);
+        const body = JSON.stringify(prevSheet);
+        if (body.length > SKETCH_SAVE_MAX && body.length > note.body.length) throw Error('涂鸦板内容太多，请精简后再试');
+        built = { body, sheet: prevSheet, width: w, height: h, warnings };
       } else {
         const rawSpec = parseJsonObject(input.data, true);
         built = buildSketch(rawSpec, {
@@ -664,7 +691,8 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
           day: date,
           layout: input.layout,
           width: input.width ?? (!create ? old.width : undefined),
-          height: input.height ?? (!create ? old.height : undefined),
+          height: input.height,
+          previousHeight: old?.height,
           room,
           previous: create ? undefined : note.body,
           autoCarry: input.autoCarry,
@@ -675,7 +703,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
       const maxSketchW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, room));
       const size = {
         width: Math.max(SKETCH_MIN_W, Math.min(maxSketchW, built.width)),
-        height: Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, built.height)),
+        height: Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_VISIBLE_H, built.height)),
       };
       if (room < SKETCH_MIN_W) throw Error(`当前画板太窄（${room}px），涂鸦板至少需要 ${SKETCH_MIN_W}px`);
       if (note) areas.delete(id);
@@ -717,7 +745,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
         ...starState(built.sheet),
         autoCarry: !!built.sheet.autoCarry,
         skipReview: !!built.sheet.skipReview,
-        ...saved.placement,
+        ...saved.placement, canvasHeight: canvasHeight(built.sheet, saved.placement.height),
         counts: { shapes: built.sheet.shapes.length, edges: built.sheet.edges.length, strokes: built.sheet.strokes.length },
         location: paperLocation(saved.placement, room, viewport),
         ...(warnings.length ? { warnings } : {}),
