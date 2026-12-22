@@ -8,7 +8,7 @@ const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
 const feel = require('./feel.json');
 
 // 在隔离页面替身里执行完整渲染脚本。定时器和动画仅在测试显式推进时运行。
-function setup() {
+function setup(updateStatus) {
   const nodes = {}, handlers = {}, events = [], timers = new Map(), raf = new Map(), motions = [];
   let now = 1000, id = 0;
   const listen = { addEventListener(type, fn) { this[type] = fn; } };
@@ -55,7 +55,7 @@ function setup() {
   const window = { ...listen, screenX: 20, screenY: 50, doubear: {
     onReact: f => handlers.react = f, onKeys: f => handlers.keys = f, onClearSelection: f => handlers.clear = f,
     onCueColor: f => handlers.color = f, feel: async () => feel, select() {},
-    onUpdate: f => handlers.update = f, installUpdate: () => events.push('install'),
+    updateStatus, onUpdate: f => handlers.update = f, installUpdate: () => events.push('install'),
     noteStart: p => events.push(p), noteEnd: () => events.push('end'),
     dragStart() {}, dragEnd: v => events.push(v),
   } };
@@ -117,10 +117,75 @@ test('有熊的更新包裹切换语言保留安装状态，失败退回后不�
   assert.equal(nodes.parcel['aria-label'], 'Installing version 1.2.3');
   handlers.update(ready);
   assert.equal(nodes.parcel['aria-label'], 'Install version 1.2.3');
+  assert.match(nodes.parcel.title, /try again/);
   assert.ok(nodes.parcel.classList.contains('is-nope'));
   run("NotePair.set('zh-CN')");
   assert.equal(nodes.parcel['aria-label'], '新版 1.2.3，点开换上');
+  assert.match(nodes.parcel['aria-description'], /再试/);
   assert.deepEqual(events, ['install']);
+});
+
+test('面板与有熊同步描述进度、安装与退回，初始回复晚到不覆盖推送，切换语言不重新安装', async () => {
+  const initial = Promise.withResolvers();
+  let reads = 0, install = 0, push;
+  const updateStatus = () => { reads++; return initial.promise; };
+  const { nodes, handlers, events, run, timer } = setup(updateStatus);
+  const board = {
+    hidden: true, dataset: {}, style: { setProperty(k, v) { this[k] = v; } },
+    setAttribute(k, v) { this[k] = v; }, addEventListener(k, f) { this[k] = f; },
+    classList: { add() {}, remove() {} },
+  };
+  const api = { onUpdate(f) { push = f; }, updateStatus, installUpdate() { install++; } };
+  const NotePair = run('NotePair');
+  const script = read('town.js').slice(read('town.js').indexOf('const updateParcel ='));
+  const page = floatId => vm.runInNewContext(script, { floatId, api, NotePair, document: { getElementById: () => board } });
+  page('sticky');
+  assert.equal(reads, 1);
+  page('');
+  const show = (phase, progress) => {
+    const status = { phase, progress, version: '2.3.4' };
+    push(status); handlers.update(status);
+  };
+  const both = (label, detail, disabled) => {
+    for (const button of [board, nodes.parcel]) {
+      assert.equal(button.hidden, false);
+      assert.equal(button['aria-label'], label);
+      assert.match(button['aria-description'], detail);
+      assert.equal(button['aria-disabled'], String(disabled));
+      assert.ok(button.title.includes(label));
+    }
+  };
+  show('downloading', 0.35);
+  NotePair.set('en');
+  initial.resolve({ phase: 'idle' });
+  await initial.promise;
+  both('Downloading version 2.3.4', /35%/, true);
+  assert.equal(board.style['--p'], '0.35');
+  board.click(); nodes.parcel.click(pointer);
+  assert.deepEqual([install, events.length], [0, 0]);
+  show('ready');
+  both('Install version 2.3.4', /^$/, false);
+  board.click();
+  assert.equal(board['aria-label'], 'Installing version 2.3.4');
+  show('installing');
+  NotePair.set('zh-CN');
+  both('正在安装新版 2.3.4', /^$/, true);
+  board.click(); nodes.parcel.click(pointer);
+  show('ready');
+  both('新版 2.3.4，点开换上', /再试/, false);
+  NotePair.set('en');
+  both('Install version 2.3.4', /try again/, false);
+  show('installing');
+  both('Installing version 2.3.4', /^$/, true);
+  show('updated');
+  assert.ok(board.hidden && nodes.parcel.hidden);
+  assert.equal(nodes.petTag['aria-label'], 'Updated to version 2.3.4');
+  NotePair.set('zh-CN');
+  assert.equal(nodes.petTag['aria-label'], '已换上新版 2.3.4');
+  assert.equal(nodes.petTag.textContent, '2.3.4');
+  timer(3000); timer(3800);
+  assert.ok(nodes.petTag.hidden);
+  assert.deepEqual([reads, install, events.length], [2, 1, 0]);
 });
 
 test('原画只在加载时补线和缩放，五种姿态切换与出场不重复绘图', () => {

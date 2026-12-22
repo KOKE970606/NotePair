@@ -1,0 +1,10 @@
+{
+  "name": "notepair-local-cli",
+  "version": "0.0.0-local",
+  "private": true,
+  "bin": {
+    "doubear": "doubear.cjs",
+    "notepair": "doubear.cjs"
+  },
+  "files": ["doubear.cjs", "transport.cjs", "*.md"]
+}

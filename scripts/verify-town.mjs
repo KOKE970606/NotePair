@@ -1481,7 +1481,7 @@ async function verifyKb(app, board) {
   // 「现在就理」：有一处没寄才出现；点了以后左边长出标签，右边是那一条。
   await waitFor('「现在就理 · 1」出现', () => kb.eval(`(() => { const now = document.getElementById('kbNow');
     return !now.hidden && now.textContent.trim() === '现在就理 · 1'; })()`));
-  const kbCursors = await kb.eval(`['.kb-bar', '.kb-lens', '#kbNow', '#kbClose'].map(s => getComputedStyle(document.querySelector(s)).cursor)`);
+  const kbCursors = await kb.eval(`['.kb-bar', '.kb-bar .brand-mark', '#kbNow', '#kbClose'].map(s => getComputedStyle(document.querySelector(s)).cursor)`);
   assert.match(kbCursors[0], /cursor-pinch-open\.png|grab/);
   assert.match(kbCursors[1], /cursor-pinch-open\.png|grab/);
   assert.deepEqual(kbCursors.slice(2), ['pointer', 'pointer'], '知识库顶栏可抓，两个按钮仍是点击手势');

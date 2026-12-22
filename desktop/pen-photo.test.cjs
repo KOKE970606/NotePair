@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdtemp, readFile, rm } = require('node:fs/promises');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { createPen } = require('./pen.cjs');
@@ -56,6 +56,112 @@ function fixture(photoText) {
   state.preview = async () => state.run(plan(await state.photo()));
   return state;
 }
+
+test('熊 CLI 日期范围须由主机复述，只看缩略图时不授予删图权', async () => {
+  const s = fixture();
+  const range = { command: 'photo list', from: date, to: today };
+  await assert.rejects(s.pen(range), /日期范围/);
+  Object.assign(s.page, { from: date, to: today, lookup: true });
+  const [photo] = (await s.pen(range)).photos;
+  assert.equal(photo.id, assetId);
+  for (const patch of [{ date }, { from: '2026-02-31' }, { to: '2026-12-22' }, { from: today, to: date }])
+    await assert.rejects(s.pen({ ...range, ...patch }), /起止日期/);
+  const wrong = { ...plan(photo), command: 'photo preview', version: '0'.repeat(24) };
+  await assert.rejects(s.pen(wrong), /有变化/);
+  assert.equal(s.reads.at(-1).lookup, 1);
+  for (const add of [[], [''], ['只'.repeat(25)], ['名称\n换行'], [45]]) {
+    const item = { id: photo.id, date, version: photo.version, add };
+    await assert.rejects(s.pen({ command: 'photo tags', data: JSON.stringify({ items: [item] }) }), /标签/);
+  }
+  assert.equal(s.deletes.length + s.dialogs.length, 0);
+});
+
+test('查重跨页分组，视觉相似不计入可释放字节，断开的会话不能续查', async () => {
+  const { createScan } = require('./pen-photo-scan.cjs');
+  const photos = [0, 1, 2, 3, 4, 5].map(i => ({ id: 'photo-' + i, date, tags: [], caption: '', bytes: 1 }));
+  const values = [1, 2, 211, 1, 3];
+  const nativeImage = { createFromBuffer: bytes => ({
+    getSize: () => ({ width: 400, height: 300 }), isEmpty: () => bytes[0] === 3,
+    resize: () => ({ toBitmap: () => Buffer.alloc(288, bytes[0]) }),
+  }) };
+  const scan = createScan({ penPhotoFile: async p => {
+    if (p === photos[5]) throw Object.assign(Error('原图不可读'), { code: 'PHOTO_UNAVAILABLE' });
+    return Buffer.from([values[photos.indexOf(p)]]);
+  } }, nativeImage);
+  const args = { owner, today, visual: true, verify() {}, list: async ({ cursor }) => cursor ?
+    { photos: photos.slice(3) } : { photos: photos.slice(0, 3), nextCursor: 'page2' } };
+  const { nextCursor: cursor } = await scan(args);
+  assert.ok(cursor);
+  await assert.rejects(scan({ ...args, cursor, owner: '换号' }), /变化/);
+  const result = await scan({ ...args, cursor });
+  assert.equal(result.scanned, 6);
+  assert.deepEqual(result.unreadable, [photos[5].id]);
+  assert.equal(result.potentialBytes, 1);
+  assert.deepEqual(result.exact[0].photos, [photos[0], photos[3]]);
+  assert.deepEqual(result.similar, [[photos[0], photos[1]]]);
+  assert.deepEqual(result.visualSkipped, [photos[4].id]);
+  await assert.rejects(scan({ ...args, cursor }), /变化/);
+});
+
+test('清理原生框用设备语言，取消不提交，中途断线精确返回已删、待核对和未尝试项', async () => {
+  const ui = require('../assets/looseleaf/language.js').create('en');
+  require('./photo-words.js').registerPhotoWords(ui);
+  const rows = [1, 2, 3].map(i => ({ photo: { id: 'photo-' + i, date, rowVersion: 2, name: '图' + i },
+    inspection, keep: { id: 'photo-0' } }));
+  const calls = [];
+  let answer = 0;
+  const wall = createPhotoWall({ photoText: ui.t, ipcMain: { on() {}, handle() {} },
+    store: { photoOwner: () => owner, photoWall: async (action, data) => {
+      calls.push(data.assetId);
+      if (calls.length === 2) throw Error('断线');
+      return { status: 200, data: { ok: true, purged: true, workDate: date, assetId: data.assetId, rowVersion: 3 } };
+    } },
+    dialog: { showMessageBox: async options => {
+      assert.equal(options.buttons[options.defaultId], 'Cancel');
+      assert.match(options.message, /duplicates.*3/);
+      assert.match(options.detail, /photo-3.*keep photo-0/);
+      return { response: answer };
+    } },
+  });
+  const applyBatch = () => wall.confirmCleanup({ owner, accountName: '甲', rows }, async () => {}, () => {});
+  assert.equal((await applyBatch()).canceled, true);
+  assert.deepEqual(calls, []);
+  answer = 1;
+  assert.deepEqual(await applyBatch(), { ok: false, error: '断线', removed: ['photo-1'], unverified: 'photo-2', notAttempted: ['photo-3'] });
+  assert.deepEqual(calls, ['photo-1', 'photo-2']);
+  calls.length = 0;
+  const stopped = await wall.confirmCleanup({ owner, accountName: '甲', rows }, async () => {}, () => {
+    if (calls.length) throw Error('调用方断开');
+  });
+  assert.deepEqual(stopped, { ok: false, error: '调用方断开', removed: ['photo-1'], unverified: null,
+    notAttempted: ['photo-2', 'photo-3'] });
+  assert.deepEqual(calls, ['photo-1']);
+});
+
+test('真实 CLI 按同一会话续查，缩略图只在调用侧新建 PNG 文件，不覆盖已有文件', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-photo-preview-'));
+  const output = join(root, '图 1.png');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const { listen } = require('./cli/transport.cjs');
+  const requests = [];
+  const pipe = await listen(root, input => {
+    requests.push(input);
+    if (input.command === 'photo preview') return { thumbnail: 'data:image/png;base64,' + png };
+    return input.cursor ? { scanned: 31 } : { nextCursor: 'next' };
+  });
+  t.after(async () => { pipe.close(); await rm(root, { recursive: true, force: true }); });
+  const run = require('node:util').promisify(require('node:child_process').execFile);
+  const cli = async (...args) => JSON.parse((await run(process.execPath,
+    [join(__dirname, 'cli/doubear.cjs'), '--profile', root, 'photo', ...args], { cwd: root, windowsHide: true })).stdout);
+  assert.equal((await cli('duplicates', '--from', date, '--to', today, '--similar')).scanned, 31);
+  assert.deepEqual(requests, [{ command: 'photo duplicates', from: date, to: today, similar: true },
+    { command: 'photo duplicates', cursor: 'next' }]);
+  const preview = () => cli('preview', '--date', date, '--id', assetId, '--version', 'a'.repeat(24), '--output', output);
+  assert.deepEqual(await preview(), { ok: true, output });
+  assert.equal(requests.at(-1).output, undefined);
+  await assert.rejects(preview(), /EEXIST/);
+  assert.equal((await readFile(output)).toString('base64'), png);
+});
 
 test('英文原生确认保留账号、日期、文件名、编号和影响，CLI 预览不随界面变化', async () => {
   const ui = require('../assets/looseleaf/language.js').create('en');

@@ -53,6 +53,7 @@
     NotePair.add('photoWall', {
       windowTitle: ["NotePair · 照片墙", "NotePair · Photo Wall"],
       title: ["照片墙", "Photo Wall"],
+      bearName: ["有熊", "YouBear"],
       tagsNav: ["照片标签", "Photo tags"],
       allPhotos: ["全部", "All photos"],
       newTagTitle: ["写一张新标签", "New tag"],
@@ -144,6 +145,9 @@
       detail: ['会同时移除照片墙、手账（包括历史日期）里的这些相纸、标签和主机原图，不能撤销。已有备份按原周期保留。只想去掉标签，请取消后选「摘下」。', 'This removes the photos and their tags from Photo Wall and your board, including past days. Originals on the host are also deleted. This cannot be undone. Existing backups follow their usual retention schedule. To remove only a tag, cancel and choose “Remove tag”.'],
       singleTitle: ['NotePair · 撕掉相纸', 'NotePair · Delete photo'],
       singleMessage: ['永久删除这张照片？', 'Permanently delete this photo?'],
+      batchMessage: ['永久删除重复照片（{count} 张）？', 'Permanently delete duplicates ({count})?'],
+      batchRow: ['删除 {date} · {name}（{id}），保留 {keep}', 'Delete {date} · {name} ({id}), keep {keep}'],
+      batchImpact: ['照片墙、历史相纸、批注、标签和主机原图会一起永久删除，不能撤销。不会合并标签或批注。电脑源文件不受影响，已有备份按原周期保留。', 'This permanently removes the selected photos, historical cards, captions, tags and host originals. This cannot be undone. Tags and captions are not merged. Source files on your computer are unaffected. Existing backups follow their usual retention schedule.'],
       photoId: ['编号 {id}', 'ID {id}'],
       impact: ['会从照片墙和对应日期的手账永久移除这张相纸、批注、标签和主机原图，不能撤销。电脑上的源文件不受影响，已有备份按原周期保留。', 'This permanently removes the photo, caption and tags from Photo Wall and the corresponding day on your board, and deletes the original on the host. This cannot be undone. The source file on your computer is unaffected. Existing backups follow their usual retention schedule.'],
       unavailable: ['照片墙暂时无法确认删除，请稍后重新预览', 'Photo Wall can’t confirm deletion right now. Preview the photo again later.'],

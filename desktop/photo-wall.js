@@ -1094,7 +1094,7 @@ window.addEventListener('keydown', e => {
 const bar = document.querySelector('.wall-bar');
 let grip;
 bar.onpointerdown = e => {
-  if (e.button || e.target.closest('button') || e.clientY > 80) return;
+  if (e.button || e.target.closest('button, #tags, .period')) return;
   grip = { id: e.pointerId, x: e.clientX / innerWidth, y: e.clientY, startX: e.screenX, startY: e.screenY };
   bar.setPointerCapture(e.pointerId);
 };
@@ -1105,7 +1105,7 @@ bar.onpointermove = e => {
   api.drag(grip.x, grip.y);
 };
 bar.onlostpointercapture = () => { grip = null; bar.classList.remove('moving'); };
-bar.ondblclick = e => { if (!e.target.closest('button')) api.toggleMaximize(); };
+bar.ondblclick = e => { if (!e.target.closest('button, #tags, .period')) api.toggleMaximize(); };
 $('close').onclick = () => api.close();
 
 // 实时切换语言：不重拉数据、不重建整墙、不丢草稿/焦点/选区/滚动/分页/预览缩放。

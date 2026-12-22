@@ -17,6 +17,8 @@ function languageMenu({ system, initial, save, notify, dialog }) {
     language: ['界面语言 / Language', 'Language / 界面语言'],
     system: ['跟随系统', 'Use system language'],
     saveError: ['未能保存界面语言。', 'Could not save the interface language.'],
+    startError: ['没能打开手账。检查一下安装是否完整，数据文件夹能否写入。', 'Couldn’t open your journal. Check that NotePair is installed correctly and you can write to the data folder.'],
+    soloStopped: ['本机服务已停止。退出后重新打开 NotePair，本机稿会保留。', 'The local service stopped. Quit and reopen NotePair. Your local drafts will be kept.'],
   });
   const text = (id, vars) => ui.t('menu.' + id, vars);
   const error = id => dialog.showErrorBox(text('app'), text(id));
@@ -35,6 +37,6 @@ function languageMenu({ system, initial, save, notify, dialog }) {
       })) },
     ];
   }
-  return { text, t: ui.t, entries, get locale() { return ui.locale; }, validate: ui.validate };
+  return { text, t: ui.t, error, entries, get locale() { return ui.locale; }, validate: ui.validate };
 }
 module.exports = { languageMenu };

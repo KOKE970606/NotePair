@@ -6,6 +6,7 @@ const { defaultPhotoText } = require('./photo-words.js');
 function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText = defaultPhotoText }) {
   const word = (key, params) => photoText('photoNative.' + key, params);
   const deleteButtons = () => [word('cancel'), word('delete')];
+  const clean = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 160);
   let current = null, confirming = false;
   const refused = { status: 403, data: {} };
   const alive = session => session && session === current && !session.win.isDestroyed() && store.photoOwner() === session.owner;
@@ -144,7 +145,6 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, option
     }
     confirming = true;
     try {
-      const clean = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 160);
       const signal = AbortSignal.timeout(20_000);
       const options = {
         type: 'warning', title: word('singleTitle'), buttons: deleteButtons(), defaultId: 0, cancelId: 0,
@@ -166,7 +166,57 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, dialog, option
       return result;
     } finally { confirming = false; }
   }
-  return { open, close, sync, confirmPurge, window: () => current?.win };
+  function refresh() {
+    if (alive(current)) current.win.webContents.send('photos:changed');
+  }
+
+  // 确认框列出实际删除项。主机逐张核对保留件，失败后不再提交后续照片。
+  async function confirmCleanup({ owner, accountName, rows }, recheck, check) {
+    const session = current;
+    const active = () => store.photoOwner() === owner && (!session || alive(session));
+    if (!dialog || !active() || confirming || session?.deleting || session?.saving) throw Error(word('unavailable'));
+    confirming = true;
+    const removed = [];
+    try {
+      check();
+      const signal = AbortSignal.timeout(20_000);
+      const options = {
+        type: 'warning', title: word('title'), buttons: deleteButtons(), defaultId: 0, cancelId: 0,
+        message: word('batchMessage', { count: rows.length }),
+        detail: [clean(accountName), word('batchImpact'), '',
+          ...rows.map(({ photo, keep }) => word('batchRow', { date: photo.date, name: clean(photo.name).slice(0, 42),
+            id: photo.id, keep: keep.id }))].join('\n'),
+        signal,
+      };
+      const answer = await (session ? dialog.showMessageBox(session.win, options) : dialog.showMessageBox(options));
+      if (signal.aborted || answer.response !== 1 || !active()) return { canceled: true, removed };
+      await recheck();
+      for (const { photo, inspection, keep } of rows) {
+        let attempted = false;
+        try {
+          check();
+          if (!active()) throw Error(word('verifyFailed'));
+          attempted = true;
+          const { status, data } = await store.photoWall('purge', {
+            assetId: photo.id, workDate: photo.date, baseRow: photo.rowVersion, inspection, keep,
+          });
+          if (status !== 200 || data?.ok !== true || data.purged !== true || data.assetId !== photo.id ||
+              data.workDate !== photo.date || data.rowVersion !== photo.rowVersion + 1)
+            throw Error(data?.error || word('verifyFailed'));
+          removed.push(photo.id);
+          if (alive(current)) current.page.delete(photo.id);
+        } catch (error) {
+          return { ok: false, error: error.message, removed, unverified: attempted ? photo.id : null,
+            notAttempted: rows.slice(removed.length + Number(attempted)).map(row => row.photo.id) };
+        }
+      }
+      return { removed, purged: true };
+    } finally {
+      confirming = false;
+      if (removed.length) refresh();
+    }
+  }
+  return { open, close, sync, confirmPurge, confirmCleanup, refresh, window: () => current?.win };
 }
 
 module.exports = { createPhotoWall };

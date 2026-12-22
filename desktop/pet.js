@@ -631,49 +631,33 @@ window.doubear?.onReact?.((kind, value) => {
 const parcel = document.getElementById('parcel');
 const petTag = document.getElementById('petTag');
 let tagShown = '';
-function labelParcel() {
-  if (parcel.hidden) return;
-  const phase = parcel.dataset.phase;
-  const id = phase === 'ready' ? 'slip.ready' : phase === 'installing' ? 'slip.installing' : 'slip.downloading';
-  parcel.setAttribute('aria-label', NotePair.t(id, { version: parcel.dataset.version || '' }));
+const showParcel = NotePair.bindParcel(parcel);
+function labelTag() {
+  if (tagShown && !petTag.hidden) petTag.setAttribute('aria-label', NotePair.t('slip.updated', { version: tagShown }));
 }
-NotePair.onChange(labelParcel);
+NotePair.onChange(labelTag);
 function showUpdate(status) {
-  const phase = status?.phase;
-  if (phase === 'updated') {
-    parcel.hidden = true;
+  showParcel(status);
+  if (status?.phase === 'updated') {
     if (!status.version || tagShown === status.version) return;
     tagShown = status.version;
     petTag.textContent = status.version;
     petTag.classList.remove('is-torn');
     petTag.hidden = false;
+    labelTag();
     setTimeout(() => petTag.classList.add('is-torn'), 3000);
     setTimeout(() => { petTag.hidden = true; petTag.classList.remove('is-torn'); }, 3800);
-    return;
   }
-  if (phase !== 'downloading' && phase !== 'ready' && phase !== 'installing') { parcel.hidden = true; return; }
-  const wasReady = parcel.dataset.phase === 'ready';
-  // 装不了（还有字没保存好）就退回包裹：摇一摇，告诉你这次没换。
-  if (phase === 'ready' && parcel.dataset.phase === 'installing') {
-    parcel.classList.remove('is-nope'); void parcel.offsetWidth; parcel.classList.add('is-nope');
-  }
-  parcel.hidden = false;
-  if (!(phase === 'ready' && wasReady)) parcel.dataset.phase = phase;
-  parcel.style.setProperty('--p', String(Math.max(0, Math.min(1, Number(status.progress) || 0))));
-  parcel.dataset.version = status.version || '';
-  labelParcel();
-  parcel.title = phase === 'ready' ? status.version : '';
 }
-window.doubear?.onUpdate?.(showUpdate);
-window.doubear?.updateStatus?.().then(showUpdate, () => {});
-parcel.addEventListener('animationend', () => parcel.classList.remove('is-nope'));
+let receivedUpdate = false;
+window.doubear?.onUpdate?.(status => { receivedUpdate = true; showUpdate(status); });
+window.doubear?.updateStatus?.().then(status => { if (!receivedUpdate) showUpdate(status); }, () => {});
 parcel.addEventListener('pointerdown', event => event.stopPropagation());
 parcel.addEventListener('click', event => {
   event.stopPropagation();
-  if (parcel.dataset.phase !== 'ready') return;
+  if (parcel.hidden || parcel.dataset.phase !== 'ready') return;
   setSelected(false);
-  parcel.dataset.phase = 'installing';
-  labelParcel();
+  showParcel({ phase: 'installing', version: parcel.dataset.version });
   bearGulp();
   window.doubear?.installUpdate?.();
 });

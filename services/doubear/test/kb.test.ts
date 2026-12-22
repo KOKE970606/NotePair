@@ -58,6 +58,93 @@ async function fresh(t: test.TestContext, bear = fakeBear(), configured: (callId
   return { db, notes, kb, bear, create, save, items, tags, later: (ms: number) => { now += ms; } };
 }
 
+test('整库重排校验完整覆盖、跨主题引用、预览过期、并发变化与事务回滚', async t => {
+  const h = await fresh(t);
+  const user = 'u-kb';
+  h.create('n1', YESTERDAY, '一', { star: { 0: 'plan001' } });
+  h.create('n2', YESTERDAY, '二', { star: { 0: 'plan002' } });
+  await h.kb.run(user, TODAY, false);
+  const oldTag = h.kb.overview(user, TODAY).tags[0].id;
+  const [a, b] = h.kb.tagPage(user, oldTag)!.items.map(i => i.id);
+  const call = async (action: string, body = {}) => (await h.kb.handle(user, TODAY,
+    action === 'overview' ? 'GET' : 'POST', '/api/notes/kb/' + action, { expectedOwnerId: user, ...body }))!;
+  const version = async () => ((await call('overview')).body as { version: string }).version;
+  const topic = { name: '设计', itemIds: [a, b], summary: '· 两件事' };
+  const topics = [topic, { name: '作品', itemIds: [a], summary: '· 第一件事' }];
+  const plan = async (rows = topics) => call('plan', { version: await version(), plan: { topics: rows } });
+  const preview = async () => {
+    const result = await plan();
+    assert.equal(result.status, 200);
+    return (result.body as { id: string }).id;
+  };
+  for (const rows of [[], [topics[1]], [topic, { ...topic, name: '设 计' }], [{ ...topic, itemIds: [a, b, a] }],
+    [{ ...topic, itemIds: [a, b, 'other'] }], [{ ...topic, summary: ' ' }], [{ ...topic, summary: '字'.repeat(4001) }]]) {
+    assert.equal((await plan(rows)).status, 400);
+  }
+  const first = await preview();
+  h.later(900001);
+  assert.equal((await call('apply', { id: first })).status, 409);
+  const stale = await preview();
+  h.kb.editItemTitle(user, b, '我改过');
+  assert.equal((await call('apply', { id: stale })).status, 409);
+  const next = await preview();
+  await h.kb.summarize(user, oldTag);
+  assert.equal((await call('apply', { id: next })).status, 409);
+  const before = await version();
+  h.db.db.exec(`CREATE TEMP TRIGGER fail_topic BEFORE INSERT ON kb_tags WHEN NEW.name = '作品'
+    BEGIN SELECT RAISE(ABORT, '写入故障'); END`);
+  await assert.rejects(call('apply', { id: await preview() }), /写入故障/);
+  assert.equal(await version(), before);
+  h.db.db.exec('DROP TRIGGER fail_topic');
+  const saved = h.items();
+  const prior = await preview(), id = await preview();
+  assert.equal((await call('apply', { id: prior })).status, 409);
+  assert.equal((await call('apply', { id })).status, 200);
+  assert.deepEqual(h.items(), saved);
+  const after = h.kb.overview(user, TODAY);
+  assert.deepEqual(after.tags.map(tag => tag.count), [2, 1]);
+  assert.equal(h.kb.tagPage(user, after.tags[0].id)?.summary?.sourceCount, 2);
+  assert.equal(h.kb.tagPage(user, after.tags[1].id)?.summary?.text, topics[1].summary);
+});
+
+test('55 条模拟知识从 32 个标签整理到 12 个主题，原件、共享来源和未贴标签的条目都能找回', async t => {
+  let n = 0;
+  const h = await fresh(t, fakeBear(() => ['题目' + n++ % 32]));
+  const user = 'u-kb';
+  for (let i = 0; i < 55; i++) h.create('note-' + i, YESTERDAY, '素材' + i, { star: { 0: 'sample' + i } });
+  await h.kb.run(user, TODAY, false);
+  const tags = h.kb.overview(user, TODAY).tags;
+  assert.equal(tags.length, 32);
+  const saved = h.items();
+  assert.equal(saved.length, 55);
+  const ids = saved.map(item => String(item.item_id));
+  h.kb.removeTag(user, tags.at(-1)!.id);
+  const before = (await h.kb.handle(user, TODAY, 'GET', '/api/notes/kb/overview', {}))!.body as { version: string; untagged: number };
+  assert.ok(before.untagged > 0);
+  const topics = Array.from({ length: 12 }, (_, i) => ({
+    name: i ? '主题 ' + i : tags[0].name,
+    itemIds: ids.filter((_, j) => j % 12 === i || j === 0 && i === 1),
+    summary: '· 概括 ' + i + '\n　· 细节',
+  }));
+  const request = (action: string, args: object) => h.kb.handle(user, TODAY, 'POST', '/api/notes/kb/' + action,
+    { expectedOwnerId: user, ...args });
+  const preview = await request('plan', { version: before.version, plan: { topics } });
+  assert.equal(preview?.status, 200);
+  assert.equal((await request('apply', { id: (preview!.body as { id: string }).id }))?.status, 200);
+  const after = h.kb.overview(user, TODAY);
+  assert.equal(after.untagged, 0);
+  assert.equal(after.tags.length, 12);
+  assert.ok(after.tags.some(tag => tag.id === tags[0].id));
+  for (const tag of after.tags) {
+    const expected = topics.find(topic => topic.name === tag.name)!;
+    const page = h.kb.tagPage(user, tag.id)!;
+    assert.deepEqual(page.items.map(item => item.id).sort(), [...expected.itemIds].sort());
+    assert.equal(page.summary?.text, expected.summary);
+    assert.equal(page.summary?.fresh, true);
+  }
+  assert.deepEqual(h.items(), saved);
+});
+
 test('只有涂鸦板的账号也跨日寄星，同一颗星只寄一次，原板变化、扣星、重新加星按编号处理', async t => {
   const { kb, notes, bear, items } = await fresh(t);
   const noteId = 'sketch-old';

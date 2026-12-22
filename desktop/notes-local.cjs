@@ -1233,6 +1233,32 @@ function createNotesDesktop({
     return '';
   }
 
+  // 只供主进程的熊 CLI 用。账号、日期和行版本交主机再验，原图不经管道或缓存。
+  async function penPhotoFile(photo, digest) {
+    const owner = photoOwner(), session = photoSession;
+    const active = () => owner && session === photoSession && owner === photoOwner() &&
+      !purged.has(photoKey(owner, photo.id)) && assetRecords.get(photo.id)?.noteId == null;
+    if (!active()) throw Error('照片墙会话已变化');
+    const query = new URLSearchParams({ expectedOwnerId: owner, id: photo.id, date: photo.date,
+      rowVersion: String(photo.rowVersion), digest: digest ? '1' : '0' });
+    const response = await call(base + '/api/notes/photos/image?' + query, { signal: AbortSignal.timeout(timeouts.defaultMs) });
+    if (response.status === 401 && active()) detachUser('登录已失效，请重新登录');
+    if (response.status === 404) throw Error('请先更新主机再查看缩略图或查重');
+    if (active() && response.status === 409) throw Object.assign(Error('相纸已变化或原图不可读'), { code: 'PHOTO_UNAVAILABLE' });
+    if (!active() || response.status !== 200) throw Error('无法核对相纸，请重新查询');
+    if (digest) {
+      const data = await response.json();
+      if (!active() || data?.ownerId !== owner || data.id !== photo.id || data.date !== photo.date ||
+          data.rowVersion !== photo.rowVersion || !/^[a-f0-9]{64}$/.test(data.digest)) throw Error('原图比对回执无效');
+      return data.digest;
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!active()) throw Error('照片墙会话已变化');
+    if (bytes.length !== photo.bytes || detectImageMime(bytes, 12 * 1024 * 1024) !== photo.mime)
+      throw Object.assign(Error('无法核对相纸原图'), { code: 'PHOTO_UNAVAILABLE' });
+    return bytes;
+  }
+
   async function photoWall(action, input = {}) {
     const owner = photoOwner();
     const session = photoSession;
@@ -1244,10 +1270,15 @@ function createNotesDesktop({
     let body, record, lock;
     if (action === 'list') {
       const query = new URLSearchParams({ expectedOwnerId: owner });
-      for (const name of ['tag', 'cursor', 'limit', 'date', 'assetId', 'metadata']) {
+      for (const name of ['tag', 'cursor', 'limit', 'date', 'assetId', 'metadata', 'from', 'to', 'lookup']) {
         if (input[name] != null && input[name] !== '') query.set(name, String(input[name]));
       }
       route += '?' + query;
+    } else if (action === 'tags') {
+      if (!Array.isArray(input.items) || input.items.some(item => !item || purged.has(photoKey(owner, item.id)) ||
+          assetRecords.get(item.id)?.noteId != null)) return error(409, '相纸已变化，请重新预览');
+      body = { expectedOwnerId: owner, items: input.items };
+      route += '/tags';
     } else {
       if (!['tag', 'purge'].includes(action) || !session.listed.has(assetId)) return error(400, '请重新打开照片墙');
       if (action === 'tag') {
@@ -1265,11 +1296,18 @@ function createNotesDesktop({
               (record && (record.workDate !== input.workDate || record.noteId != null || record.deleted ||
                 record.rowVersion > baseRow))) return error(409, '相纸已变动，请重新预览');
           Object.assign(body, { workDate: input.workDate, inspection });
+          if (input.keep) {
+            const keep = assetRecords.get(input.keep.id);
+            if (purged.has(photoKey(owner, input.keep.id)) || (keep && (keep.deleted || keep.noteId != null ||
+                keep.workDate !== input.keep.date || keep.rowVersion !== input.keep.rowVersion || assetDirty(keep))))
+              return error(409, '保留的相纸已变化，请重新预览');
+            body.keep = input.keep;
+          }
         }
         lock = key;
         purging.add(lock);
       }
-      route += action === 'purge' && inspection !== undefined ? '/purge-confirmed' : '/' + action;
+      route += body.keep ? '/purge-duplicate' : action === 'purge' && inspection !== undefined ? '/purge-confirmed' : '/' + action;
     }
     try {
       const { status, data } = await request(body ? 'POST' : 'GET', route, body);
@@ -1292,11 +1330,11 @@ function createNotesDesktop({
         if (!Array.isArray(data.items)) return error(502, '照片墙暂时不可读');
         data.items = data.items.filter(item => typeof item?.assetId === 'string' && NOTE_ID.test(item.assetId) &&
           !purged.has(photoKey(owner, item.assetId)) && assetRecords.get(item.assetId)?.noteId == null);
-        if (assetId) {
+        if (assetId && !input.lookup) {
           const blocked = photoPurgeBlock(owner, assetId);
           if (blocked) return error(409, blocked);
         }
-        if (input.metadata !== 1 || assetId) {
+        if (input.metadata !== 1 || (assetId && !input.lookup)) {
           for (const item of data.items) session.listed.set(item.assetId, item.mime);
         }
       }
@@ -1426,25 +1464,31 @@ function createNotesDesktop({
    * 返回 true 表示发送安全；false 表示这里不该再发（已自行处理状态）。
    */
   async function verifyIdentity() {
+    return (await identityProblem()) === null;
+  }
+
+  // 只报告这次核对的结果。后台补传仍按布尔值判断，CLI 能区分断线与登录失效。
+  async function identityProblem() {
     const owner = user?.id;
-    if (!owner) return false;
+    if (!owner) return '桌面端还没有登录';
     let status;
     try {
       status = await request('GET', '/api/notes/status');
     } catch {
       // 断线：不发送，等下次重试；本机稿照旧保留。
-      return false;
+      return '已连接桌面端，但联系不上主机。检查主机是否运行及网络连接，恢复后用 status 核对';
     }
-    if (user?.id !== owner || needsLogin || stopped) return false;
+    if (user?.id !== owner || needsLogin || stopped) return '桌面会话已变化，用 status 重新核对账号';
     if (status.status === 401) {
       detachUser('登录已失效，内容只在本机；重新登录同一账号后补传');
-      return false;
+      return '主机已响应，登录已失效。在桌面端重新登录同一账号后用 status 核对';
     }
-    if (status.status !== 200 || !status.data || !status.data.user) return false;
+    if (status.status !== 200 || !status.data?.user?.id)
+      return '主机已响应，但无法核对账号（HTTP ' + status.status + '）。检查主机状态后用 status 核对';
     if (status.data.user.id !== user.id) {
       // 会话已经换成别人：停掉当前队列，旧账号的本机稿留在原分区。
       detachUser('账号已经切换，这份稿留在原账号里');
-      return false;
+      return '主机登录账号已切换，在桌面端确认账号后用 status 核对';
     }
     identityChecked = true;
     updatePhotoSession(owner, status.data);
@@ -1452,7 +1496,7 @@ function createNotesDesktop({
     if (DATE.test(String(status.data.today))) {
       refreshToday({ respectComposing: true, next: status.data.today });
     }
-    return true;
+    return null;
   }
 
   function updatePhotoSession(owner, status) {
@@ -2365,7 +2409,10 @@ function createNotesDesktop({
 
   // 给本机命令行取一页，不替用户翻页。今天包含仍在补交的本机稿，历史直接读主机。
   async function penDay(date) {
-    if (!user || needsLogin || stopped || !(await verifyIdentity())) throw Error('请确认桌面端已登录且能连接主机');
+    if (stopped) throw Error('桌面端已停止，重新打开后用 status 核对');
+    if (!user || needsLogin) throw Error('在桌面端登录后用 status 核对账号');
+    const problem = await identityProblem();
+    if (problem) throw Error(problem);
     const owner = user.id;
     if (date === undefined) date = today;
     if (!DATE.test(date) || date > today) throw Error('请给出今天或过去的日期');
@@ -2768,6 +2815,7 @@ function createNotesDesktop({
     moveSketchImage,
     sticker,
     photoOwner,
+    penPhotoFile,
     photoWall,
     photoImage,
     saveAssetPatch,

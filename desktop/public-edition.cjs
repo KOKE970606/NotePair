@@ -99,7 +99,8 @@ function selectHost({ BrowserWindow, ipcMain, directory, force = false }) {
   if (saved && !force) return Promise.resolve(saved);
   return new Promise(resolve => {
     const win = new BrowserWindow({
-      title: 'NotePair · 连接自己的主机', width: 520, height: 462, resizable: false, autoHideMenuBar: true,
+      // 加载期间只显示产品名，随后由连接页的 auth.connectTitle 跟随设备语言。
+      title: 'NotePair', width: 520, height: 462, resizable: false, autoHideMenuBar: true,
       backgroundColor: '#fbf8ef', webPreferences: { preload: path.join(__dirname, 'connect-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

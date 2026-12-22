@@ -303,7 +303,14 @@ const server = createServer(async (req, res) => {
         const type = req.headers['content-type'] || '';
         const form = req.method === 'POST' && p === '/api/notes/asset/create' && /^multipart\//i.test(type);
         const body = form ? await readAssetForm(req, type) : req.method === 'POST' ? await readBody(req, limit) : {};
+        if (req.method === 'POST' && ['/api/notes/photos/tags', '/api/notes/photos/purge-duplicate'].includes(p)
+            && (body?.expectedOwnerId !== user.id || currentUser(req)?.id !== user.id))
+          return json(res, 401, { error: '账号已切换' });
         if (p === '/api/notes/asset/create' && !body) return json(res, 400, { error: '图片表单无效', code: 'invalid_asset' });
+        if (req.method === 'POST' && ['/api/notes/kb/plan', '/api/notes/kb/apply'].includes(p)
+            && (body?.expectedOwnerId !== user.id || currentUser(req)?.id !== user.id)) {
+          return json(res, 401, { error: '账号已切换' });
+        }
         // 主动整理始终带发起设备此刻的语言，不依赖后台同步请求是否已经到达。
         if (req.method === 'POST' && ['/api/notes/review', '/api/notes/kb/run', '/api/notes/kb/summary'].includes(p)
             && body?.interfaceLanguage !== undefined) {

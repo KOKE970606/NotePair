@@ -146,6 +146,27 @@ test('熊 CLI 默认只找唯一在运行的版本，忽略失效管道，多开
   assert.equal(calls.length, 5);
 });
 
+test('两个命令共用同一脚本，旧版合并报错时只提示核对，不重发或假定登录失效', async t => {
+  const { bin } = require('./cli/package.json');
+  assert.deepEqual(bin, { doubear: 'doubear.cjs', notepair: 'doubear.cjs' });
+  const root = mkdtempSync(path.join(tmpdir(), 'doubear-connect-'));
+  const calls = [];
+  const server = await listen(root, async input => {
+    calls.push(input);
+    throw Error('请确认桌面端已登录且能连接主机');
+  });
+  t.after(() => { server.close(); rmSync(root, { recursive: true, force: true }); });
+  await assert.rejects(promisify(execFile)(process.execPath,
+    [path.join(__dirname, 'cli', bin.notepair), '--profile', root, 'status'], { cwd: root, windowsHide: true }), e => {
+    assert.equal(e.code, 1);
+    const result = JSON.parse(e.stderr);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /旧版.*先检查主机.*status/);
+    return true;
+  });
+  assert.deepEqual(calls, [{ command: 'status' }]);
+});
+
 test('命令行只开检核版时自动选择，显式目标和口令仍校验', async t => {
   const root = mkdtempSync(path.join(tmpdir(), 'doubear-pen-'));
   const home = path.join(root, 'profile');
@@ -565,6 +586,36 @@ test('doubear.cjs CLI 透传 sketch/tape/day/photo 参数', async t => {
   ]);
   await assert.rejects(cli('--check', 'note', 'task', '--line', '0'), /行号/);
   await assert.rejects(cli('--check', 'note', 'task', '--urgent', '--no-urgent'), /不能同时/);
+  await cli('--check', 'kb', 'plan', '--version', 'ver', '--json', '{"topics":[]}');
+  await cli('--check', 'kb', 'apply', '--id', 'preview');
+  assert.deepEqual(calls.slice(-2), [
+    { command: 'kb plan', version: 'ver', data: '{"topics":[]}' },
+    { command: 'kb apply', id: 'preview' },
+  ]);
+});
+
+test('熊 CLI 整理知识库只提交当前账号和预览编号，回执不明不重发', async () => {
+  const id = require('node:crypto').randomUUID(), version = 'b'.repeat(64);
+  const calls = [], plan = { topics: [{ name: '笔记', itemIds: ['a'], summary: '· 一件事' }] };
+  const pen = require('./pen.cjs').createPen({
+    available: () => true, town: { paperWidth: () => 900 },
+    notes: {
+      snapshot: () => ({ user: { id: 'me' }, today: '2026-12-22' }),
+      penDay: () => ({ date: '2026-12-22' }),
+      kb(method, url, body) {
+        calls.push([method, url, body]);
+        return calls.length === 1 ? { status: 200, data: { id } } : { status: 0 };
+      },
+    },
+  });
+  await assert.rejects(pen({ command: 'kb plan', version, data: '{' }), /JSON/);
+  await assert.rejects(pen({ command: 'kb apply', id, data: '{}' }), /不接受/);
+  assert.deepEqual(await pen({ command: 'kb plan', version, data: JSON.stringify(plan) }), { knowledge: { id } });
+  await assert.rejects(pen({ command: 'kb apply', id }), /不要重发/);
+  assert.deepEqual(calls, [
+    ['POST', '/api/notes/kb/plan', { expectedOwnerId: 'me', version, plan }],
+    ['POST', '/api/notes/kb/apply', { expectedOwnerId: 'me', id }],
+  ]);
 });
 
 function memoryPen(width = 1080, today = '2026-12-19', interfaceLanguage) {

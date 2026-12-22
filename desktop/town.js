@@ -1895,25 +1895,13 @@ document.getElementById('exit').onclick = () => api.exit();
 /* ---- 顶栏的新版包裹：和小熊脚边那个同一个，点哪个都一样 ---- */
 const updateParcel = document.getElementById('updateParcel');
 if (updateParcel && !floatId && api.onUpdate) {
-  const show = status => {
-    const phase = status?.phase;
-    if (phase !== 'downloading' && phase !== 'ready' && phase !== 'installing') { updateParcel.hidden = true; return; }
-    if (phase === 'ready' && updateParcel.dataset.phase === 'installing') {
-      updateParcel.classList.remove('is-nope'); void updateParcel.offsetWidth; updateParcel.classList.add('is-nope');
-    }
-    updateParcel.hidden = false;
-    if (updateParcel.dataset.phase !== phase) updateParcel.dataset.phase = phase;
-    updateParcel.style.setProperty('--p', String(Math.max(0, Math.min(1, Number(status.progress) || 0))));
-    const label = NotePair.t(phase === 'ready' ? 'slip.ready' : 'slip.downloading', { version: status.version || '' });
-    updateParcel.setAttribute('aria-label', label);
-    updateParcel.title = phase === 'ready' ? status.version : '';
-  };
-  api.onUpdate(show);
-  api.updateStatus?.().then(show, () => {});
-  updateParcel.addEventListener('animationend', () => updateParcel.classList.remove('is-nope'));
+  const show = NotePair.bindParcel(updateParcel);
+  let receivedUpdate = false;
+  api.onUpdate(status => { receivedUpdate = true; show(status); });
+  api.updateStatus?.().then(status => { if (!receivedUpdate) show(status); }, () => {});
   updateParcel.addEventListener('click', () => {
-    if (updateParcel.dataset.phase !== 'ready') return;
-    updateParcel.dataset.phase = 'installing';
+    if (updateParcel.hidden || updateParcel.dataset.phase !== 'ready') return;
+    show({ phase: 'installing', version: updateParcel.dataset.version });
     void api.installUpdate?.();
   });
 }

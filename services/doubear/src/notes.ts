@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import type { EventLog } from './events.ts';
 import type { KnowledgeBase } from './kb.ts';
-import { listPhotos, photoGone, purgePhoto, recoverPhotoPurges, tagPhoto } from './photo-wall.ts';
+import { listPhotos, photoGone, photoImage, purgeDuplicate, purgePhoto, recoverPhotoPurges, tagPhoto, tagPhotos } from './photo-wall.ts';
 import { STICKER_MAX, StickerStore, validSticker, validStickerChange, type BoardSticker, type Sticker, type StickerChange } from './stickers.ts';
 import type { SessionUser } from './users.ts';
 
@@ -1357,11 +1357,15 @@ export function createNotesApi(opts: {
         const expected = method === 'GET' ? query.get('expectedOwnerId') ?? undefined : body.expectedOwnerId;
         if (expected !== undefined && expected !== userId) return { status: 401, body: { error: '账号已经切换，请重新登录' } };
         if (method === 'GET' && path === '/api/notes/photos') return listPhotos(store, userId, today, query);
+        if (method === 'GET' && path === '/api/notes/photos/image' && expected === userId)
+          return photoImage(store, userId, today, query);
         if (method === 'POST') {
+          if (path === '/api/notes/photos/tags' && expected === userId) return tagPhotos(store, userId, today, body.items);
           if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
           const row = store.getAsset(userId, body.assetId);
           if (row?.purged) return photoGone(row);
-          const confirmed = path === '/api/notes/photos/purge-confirmed';
+          const duplicate = path === '/api/notes/photos/purge-duplicate';
+          const confirmed = path === '/api/notes/photos/purge-confirmed' || duplicate;
           if (path === '/api/notes/photos/tag' || path === '/api/notes/photos/purge' || confirmed) {
             if (!row || row.deleted || row.note_id !== null || row.work_date > today) {
               return { status: 404, body: { error: '没有这张独立图片' } };
@@ -1371,6 +1375,7 @@ export function createNotesApi(opts: {
             if (confirmed) {
               if (expected !== userId || body.workDate !== row.work_date ||
                   typeof body.inspection !== 'string' || !/^[a-f0-9]{64}$/.test(body.inspection)) return bad('请重新核对相纸并预览删除');
+              if (duplicate) return purgeDuplicate(store, row, today, body.baseRow, body.inspection, body.keep);
               return purgePhoto(store, row, body.baseRow, body.inspection);
             }
             return purgePhoto(store, row, body.baseRow);

@@ -58,3 +58,41 @@
   .brand-band, .brand-band:lang(en) { font-size: 16px; }
   .brand-mark { font-size: clamp(18px, 6vw, 26px); }
 }
+
+/* 独立纸窗只露纸面。覆盖面板的薄荷色和纸纹，圆角外保持透明。 */
+body[data-looseleaf="board"].paper-window { background: transparent; }
+/* 知识库和照片墙的标题区沿用各自的拖窗、双击和收回动作。 */
+.brand-window {
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 0 22px;
+  min-height: 0;
+  height: 62px;
+  border-radius: 0;
+  font: 18px/1.3 var(--ll-title-font);
+  letter-spacing: 0;
+  user-select: none;
+  touch-action: none;
+  cursor: var(--cur-pinch-open, grab);
+}
+.brand-window .brand-mark { flex: none; font-size: 24px; }
+.brand-window h1 {
+  flex: none; margin: 0; padding-left: 16px; border-left: 1px solid #fffaef59;
+  font: inherit; letter-spacing: .035em; color: inherit;
+}
+.brand-window:lang(en) h1 { letter-spacing: 0; }
+.brand-window .brand-close {
+  display: grid; place-items: center; flex: none; width: 34px; height: 34px;
+  padding: 0; border: 0; background: none; color: inherit; cursor: pointer;
+}
+.brand-close svg {
+  width: 22px; height: 22px; fill: none; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round; pointer-events: none;
+}
+.brand-window .brand-close:hover:not(:disabled) { color: #ff9879; }
+.brand-window button:focus-visible { outline: 2px dashed #ffbf9b; outline-offset: 2px; }
+@media (max-width: 870px) {
+  .brand-window { height: 56px; padding-inline: 17px; gap: 12px; }
+  .brand-window .brand-mark { font-size: 21px; }
+  .brand-window h1 { padding-left: 12px; font-size: 17px; }
+}

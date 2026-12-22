@@ -179,7 +179,49 @@ NotePair.add('slip', {
   ready: ["新版 {version}，点开换上","Install version {version}"],
   installing: ["正在安装新版 {version}","Installing version {version}"],
   downloading: ["新版 {version} 正在下载","Downloading version {version}"],
+  retryUpdate: ["这次没换上新版，稍后可以再试。","The update didn’t install. You can try again later."],
+  updated: ["已换上新版 {version}","Updated to version {version}"],
 });
+
+// 面板和有熊共用一套包裹说明。切语言只改文字，不重新播放动作或查询更新。
+NotePair.bindParcel = button => {
+  let retry = false;
+  function label() {
+    const { phase, version, progress } = button.dataset;
+    if (button.hidden || !phase) return;
+    const id = phase === 'ready' ? 'slip.ready' : phase === 'installing' ? 'slip.installing' : 'slip.downloading';
+    const action = NotePair.t(id, { version });
+    const detail = retry ? NotePair.t('slip.retryUpdate') : phase === 'downloading' ? Math.floor(progress * 100) + '%' : '';
+    button.setAttribute('aria-label', action);
+    button.setAttribute('aria-description', detail);
+    button.setAttribute('aria-disabled', String(phase !== 'ready'));
+    button.title = detail ? action + ' · ' + detail : action;
+  }
+  NotePair.onChange(label);
+  button.addEventListener('animationend', () => button.classList.remove('is-nope'));
+  return status => {
+    const phase = status?.phase;
+    if (phase !== 'downloading' && phase !== 'ready' && phase !== 'installing') {
+      button.hidden = true;
+      retry = false;
+      return;
+    }
+    const previous = button.dataset.phase;
+    if (phase !== 'ready' || status.version !== button.dataset.version) retry = false;
+    else if (!button.hidden && previous === 'installing') {
+      retry = true;
+      button.classList.remove('is-nope');
+      void button.offsetWidth;
+      button.classList.add('is-nope');
+    }
+    button.hidden = false;
+    if (previous !== phase) button.dataset.phase = phase;
+    button.dataset.version = status.version || '';
+    button.dataset.progress = String(Math.max(0, Math.min(1, Number(status.progress) || 0)));
+    button.style.setProperty('--p', button.dataset.progress);
+    label();
+  };
+};
 
 NotePair.add('stamp', {
   sun: ["晴","Sunny"],

@@ -1303,6 +1303,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     openKb,
     openPhotos,
     confirmPhotoPurge: photoWall.confirmPurge,
+    confirmPhotoCleanup: photoWall.confirmCleanup,
+    refreshPhotos: photoWall.refresh,
     canOpenKb: () => !!snapshot().accountEditable,
     flush,
   };

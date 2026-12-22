@@ -78,15 +78,19 @@ AI 可以照着[手账熊白皮书](desktop/cli/guide.md)排版。重点画线�
 
 ## 让 AI 连上手账熊
 
-**第一次用**，打开手账熊，把安装目录里的 `resources/app/cli/guide.md` 交给你信任、能在本机读文件和运行命令的 AI，例如 Codex。直接告诉它「先读这份白皮书。以后我说『熊 CLI』，就用我正在运行的手账熊。只处理我指定的内容。」
+**第一次用**，打开手账熊，告诉能在这台电脑运行命令的 AI「帮我对接正在运行的手账熊 CLI。先用 status 确认能用，只检查连接，不读贴、不试写。」如果它没找到入口，把安装目录里的 `resources/app/cli/guide.md` 交给它。
 
 不用接管鼠标，也不用在熊里另配模型。多个版本同时打开时，指定要用哪一个。AI 读到的手账内容会进入它的对话上下文。
 
 **想亲手试一条 CLI 命令？** 单机版自带运行环境。在安装目录打开 PowerShell，运行下面这行。
 
 ```powershell
-.\resources\node.exe .\resources\app\cli\doubear.cjs jot '那条画错的鱼，也值得留。'
+.\resources\node.exe .\resources\app\cli\doubear.cjs status
 ```
+
+收到 `ok: true` 就连上了。桌面端正在运行时，主机也需要保持运行。自部署版和个人版可用本机 Node.js 24 运行同一份脚本。
+
+**可选的本机短命令（开发版）**　有 Node.js 24 和 npm，且 npm 全局命令目录已在 PATH 中时，可先用 `Get-Command doubear,notepair -ErrorAction SilentlyContinue` 检查重名。两个名字都空闲时，在仓库根目录运行 `npm install -g --offline --ignore-scripts --install-links .\desktop\cli`，从任意目录用 `doubear status` 或 `notepair status`。这是本地副本，更新后重跑安装命令，移除用 `npm uninstall -g notepair-local-cli`。原安装包无需改动。
 
 [白皮书与排版示例](desktop/cli/guide.md) · [命令参考](desktop/cli/reference.md) · [自部署客户端用法](desktop/cli/guide.md#随手记)
 

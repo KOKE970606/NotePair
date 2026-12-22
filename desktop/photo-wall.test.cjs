@@ -124,7 +124,7 @@ function setup(photos, options = {}) {
     return btn;
   });
   const staticBindings = [];
-  for (const [, attrs] of html.matchAll(/<([a-z0-9-]+)([^>]*data-msg="[^"]+"[^>]*)>/gi)) {
+  for (const [, attrs] of html.matchAll(/<[a-z0-9-]+([^>]*data-msg="[^"]+"[^>]*)>/gi)) {
     const idMatch = attrs.match(/\bid="([^"]+)"/);
     const msgMatch = attrs.match(/\bdata-msg="([^"]+)"/);
     if (idMatch && msgMatch && nodes[idMatch[1]]) {
@@ -229,6 +229,34 @@ function setup(photos, options = {}) {
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('照片墙字标可拖动和双击，窄窗胶带条、时间按钮与手绘叉不触发拖窗', async () => {
+  const { nodes, document, doubearPhotos, ui } = setup([]);
+  await tick();
+  const bar = document.querySelector('.wall-bar'), events = [];
+  bar.setPointerCapture = id => events.push(['capture', id]);
+  doubearPhotos.drag = (x, y) => events.push(['drag', x, y]);
+  doubearPhotos.toggleMaximize = () => events.push('maximize');
+  doubearPhotos.close = () => events.push('close');
+  function gesture(selector, y) {
+    const target = { closest: s => s.split(/,\s*/).includes(selector) };
+    bar.onpointerdown({ button: 0, pointerId: 1, screenX: 620, screenY: y, clientX: 620, clientY: y, target });
+    bar.onpointermove({ pointerId: 1, screenX: 630, screenY: y });
+    bar.onlostpointercapture();
+    bar.ondblclick({ target });
+  }
+  for (const target of ['button', '.period', '#tags']) gesture(target, 65);
+  assert.deepEqual(events, []);
+  gesture('.brand-mark', 23);
+  assert.deepEqual(events, [['capture', 1], ['drag', .5, 23], 'maximize']);
+  ui.set('en');
+  assert.equal(nodes.brandName.textContent, 'YouBear');
+  assert.equal(nodes.close.attrs['aria-label'], 'Close Photo Wall');
+  ui.set('zh-CN');
+  assert.equal(nodes.brandName.textContent, '有熊');
+  nodes.close.onclick();
+  assert.equal(events.at(-1), 'close');
+});
 
 test('照片墙翻图后只下载当前这张，取消时安静，失败才露出纸条', async () => {
   const { nodes, cards, calls, doubearPhotos } = setup(['旧图一', '旧图二'].map(assetId => ({

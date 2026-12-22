@@ -150,7 +150,7 @@ try {
       --set-file-version "$Version.0" `
       --set-product-version "$Version.0" `
       --set-version-string 'ProductName' 'DouBear' `
-      --set-version-string 'FileDescription' '手账熊' `
+      --set-version-string 'FileDescription' 'NotePair' `
       --set-version-string 'CompanyName' 'DouBear'
     if ($LASTEXITCODE -ne 0) { throw "写 exe 图标/版本失败（rcedit $LASTEXITCODE）" }
   } else {
@@ -185,12 +185,8 @@ try {
     $config.appId = "com.doubear.desktop.${qaSlug}qa"
     $config.productName = $qaProduct
     $config.win | Add-Member -NotePropertyName executableName -NotePropertyValue 'DouBear' -Force
-    $qaInclude = Join-Path $acceptanceRoot 'installer.qa.nsh'
-    Write-Utf8NoBom $qaInclude '; 验收版使用独立的安装身份和快捷方式。'
-    $config.nsis.include = $qaInclude
-    $config.nsis.shortcutName = "手账熊 $AcceptanceMilestone 验收"
-    $config.nsis.createDesktopShortcut = $true
-    $config.nsis.createStartMenuShortcut = $true
+    # 沿用双语向导和安全快捷方式，按独立身份区分验收里程碑。
+    $config.nsis.shortcutName = "NotePair $AcceptanceMilestone QA"
     $config.nsis | Add-Member -NotePropertyName runAfterFinish -NotePropertyValue $false -Force
     $config.nsis | Add-Member -NotePropertyName artifactName -NotePropertyValue "$qaProduct Setup $Version.exe" -Force
     $configFile = Join-Path $acceptanceRoot 'electron-builder.qa.json'

@@ -308,30 +308,34 @@ test('统计纸大形象与往月翻页（12-04）：本月 10 万合大钻石�
   assert.match(css, /@keyframes big-fall/);
 });
 
-test('知识库在暖白纸左侧竖排主题和零散小签，页眉盖条数戳，右页保留分层要点', () => {
+test('知识库左侧竖排主题和零散小签，右页标题旁盖条数戳，窄窗显示简短条数', () => {
   const html = fs.readFileSync(path.join(__dirname, 'kb.html'), 'utf8');
   assert.match(html, /class="kb-cover"/);
   const js = fs.readFileSync(path.join(__dirname, 'kb.js'), 'utf8');
-  assert.match(js, /stamp-bear\.png/);
+  assert.doesNotMatch(js, /stamp-bear\.png/);
+  assert.match(js, /head\.append\(title, stamp\)/);
   assert.doesNotMatch(js, /攒起来的主题/);
   assert.match(js, /kbWord\('single'\)/);
   assert.match(js, /row\.classList\.toggle\('is-single'/);
   assert.match(js, /kb-page-doodle/);
   const css = fs.readFileSync(path.join(__dirname, 'kb.css'), 'utf8');
+  assert.match(css, /\bbody \{ padding: 0;/, '知识库纸面铺满窗口，四周不露底色');
+  assert.doesNotMatch(css, /\.kb-cover \{[^}]*box-shadow/);
   assert.match(css, /\.kb-cover \{[^}]*var\(--ll-album-dots\)/);
   assert.match(css, /\.kb-tags \{[^}]*flex-direction: column;[^}]*overflow: hidden auto;/);
   assert.match(css, /\.kb-page \{[^}]*overflow: auto;/);
   assert.match(html, /ll-imprint kb-page-stamp/);
+  assert.match(css, /#kbCompactCount \{ display: inline;/);
   assert.match(css, /\.kb-tagrow\.is-single \.kb-tape/);
   assert.match(css, /\.kb-points > li::before \{[^}]*background: #f1d072;/);
   assert.match(css, /\.kb-points \.kb-sub li::before \{[^}]*background: #769ec9;/);
 });
 
-test('知识库在抽屉、拖动预览和顶栏共用一枚图标', () => {
+test('知识库的抽屉和拖动预览沿用卡片盒，独立窗口用品牌顶栏', () => {
   const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
   assert.match(read('town.html'), /id="shelfKb"[^>]*><img src="kb-lens\.svg"[^>]*draggable="false"/);
   assert.match(read('fx.js'), /kind === 'kb'.*'kb-lens\.svg'/);
-  assert.match(read('kb.css'), /\.kb-lens \{[^}]*url\("kb-lens\.svg"\)/);
+  assert.match(read('kb.html'), /class="kb-bar brand-band brand-window"/);
 });
 
 test('白熊二维出场：纸洞、变速腾空、落地收身、灰尘和星芒', () => {

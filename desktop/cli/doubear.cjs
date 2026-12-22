@@ -22,7 +22,7 @@ function profile(options) {
 const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'height', 'x', 'y', 'color',
   'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'template', 'sections', 'json', 'weather', 'mood',
   'frame', 'tape-layout', 'tape-count', 'rot', 'line', 'state', 'side',
-  'cursor', 'tag', 'sketch', 'art', 'size', 'key'];
+  'cursor', 'tag', 'sketch', 'art', 'size', 'key', 'from', 'to', 'output'];
 async function main(args) {
   // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项；负角度 --rot -12 也要原样接收。
   args = [...args];
@@ -39,6 +39,7 @@ async function main(args) {
     options: {
       ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])),
       lang: { type: 'string' },
+      similar: { type: 'boolean' },
       'auto-carry': { type: 'boolean' },
       'no-auto-carry': { type: 'boolean' },
       'skip-review': { type: 'boolean' },
@@ -72,13 +73,16 @@ async function main(args) {
   if (tokens.filter(t => t.kind === 'option' && ['profile', 'target', 'check'].includes(t.name)).length > 1)
     throw Error('只能选一个目标，请运行 guide');
   const {
-    target, profile: dir, check, file, stdin, json,
+    target, profile: dir, check, file, stdin, json, output,
     'tape-layout': tapeLayout, 'tape-count': tapeCount,
     'auto-carry': autoCarryOn, 'no-auto-carry': autoCarryOff,
     'skip-review': skipReviewOn, 'no-skip-review': skipReviewOff,
     urgent, 'no-urgent': noUrgent,
     ...options
   } = values;
+  if (output !== undefined && (command !== 'photo preview' || !/\.png$/i.test(output)))
+    throw Error('--output 只用于 photo preview，请指定新的 .png 文件');
+  if (command === 'photo duplicates' && options.cursor !== undefined) throw Error('查重会自动翻页，无需 --cursor');
   if (autoCarryOn && autoCarryOff) throw Error('不能同时传 --auto-carry 和 --no-auto-carry');
   if (skipReviewOn && skipReviewOff) throw Error('不能同时传 --skip-review 和 --no-skip-review');
   if (autoCarryOn || autoCarryOff) options.autoCarry = !!autoCarryOn;
@@ -126,7 +130,7 @@ async function main(args) {
     if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw Error('请使用 8 MB 以内的图片文件');
     options.name = path.basename(file);
     options.data = fs.readFileSync(file).toString('base64');
-  } else if (sketchWrite || command === 'tray plan' || command === 'board arrange') {
+  } else if (sketchWrite || ['tray plan', 'kb plan', 'board arrange', 'photo tags', 'photo clean'].includes(command)) {
     const sources = [json !== undefined, file !== undefined, !!stdin].filter(Boolean).length;
     if (sources > 1) throw Error('内容只能从 --json、--file 或 --stdin 中选一种传入');
     if (json !== undefined) {
@@ -137,7 +141,7 @@ async function main(args) {
       options.data = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(stdin ? 0 : file));
     }
   } else if (json !== undefined) {
-    throw Error('只有 sketch create/update/patch、board arrange 和 tray plan 接受 --json');
+    throw Error('只有 sketch create/update/patch、board arrange、kb plan、photo tags、photo clean 和 tray plan 接受 --json');
   } else if (file !== undefined || stdin) {
     if ((file !== undefined && stdin) || options.text !== undefined) throw Error('文字输入方式只能选一种');
     if (stdin && process.stdin.isTTY) throw Error('请通过管道传入 UTF-8 文字');
@@ -147,7 +151,26 @@ async function main(args) {
   const input = { command, ...options };
   const result = explicit ? await send(root, input) : await sendToRunning(
     ['personal', 'solo', 'client', 'check'].map(target => ({ target, root: profile({ target }) })), input);
-  if (!result.ok) throw Error(result.error);
+  if (!result.ok) {
+    if (command === 'photo apply' && Array.isArray(result.removed)) {
+      process.stderr.write(JSON.stringify(result) + '\n');
+      process.exitCode = 1;
+      return;
+    }
+    // 旧桌面端把断线和登录失效合并成同一条回执，不能推断用户需要重新登录。
+    if (result.error === '请确认桌面端已登录且能连接主机')
+      throw Error('已连接桌面端，但旧版未能核对账号。先检查主机是否运行及网络连接，再看桌面登录状态，恢复后用 status 核对');
+    throw Error(result.error);
+  }
+  if (output !== undefined) {
+    if (typeof result.thumbnail !== 'string' || !result.thumbnail.startsWith('data:image/png;base64,'))
+      throw Error('没有收到缩略图');
+    const png = Buffer.from(result.thumbnail.slice(22), 'base64');
+    if (png.toString('hex', 0, 8) !== '89504e470d0a1a0a') throw Error('缩略图格式不正确');
+    fs.writeFileSync(output, png, { flag: 'wx', mode: 0o600 });
+    delete result.thumbnail;
+    result.output = path.resolve(output);
+  }
   // 只给随手记回一张小回执，避免模型再读一遍自己刚写的内容。
   const { ok, id, status, location } = result;
   process.stdout.write(JSON.stringify(jot ? { ok, id, status, location } : result) + '\n');

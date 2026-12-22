@@ -811,7 +811,7 @@ const consumers = {
   letter: '../assets/looseleaf/letter.js letter-stack.js',
   review: 'town-review.js town.html town.js',
   action: 'town.html town.js town-sketch.js town-float.js town-boot.js',
-  slip: 'note-editor/write.js town.js town.html town-float.js pet.js',
+  slip: 'note-editor/write.js town.js town.html town-float.js pet.js board-words.js',
   stamp: 'town-stamps.js town-calendar.js',
   drinks: 'town-drinks.js town-sheets.js',
   sheets: 'town-sheets.js town.html',

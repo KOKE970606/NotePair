@@ -60,11 +60,11 @@ test('管理登录、单机设置和管理中心始终保留字标，仅更新�
   }
 });
 
-test('登录、管理和手册在字标下方显示本地化署名，产品名与角色名分开', () => {
+test('登录、管理、手册、知识库和照片墙在字标下方显示本地化署名，产品名与角色名分开', () => {
   const css = read(shared + 'brand.css');
   assert.match(css, /\.brand-label\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*flex-start;/);
   for (const [file, key] of [[web + 'index.html', 'auth.bearName'], [web + 'admin.html', 'admin.bearName'],
-    ['handbook/index.html', 'guide.bear']]) {
+    ['handbook/index.html', 'guide.bear'], ['kb.html', 'kb.bearName'], ['photo-wall.html', 'photoWall.bearName']]) {
     const html = read(file);
     assert.equal(html.match(/id="brandName"/g)?.length, 1, file);
     assert.match(html, /aria-describedby="brandName"/);
@@ -72,6 +72,85 @@ test('登录、管理和手册在字标下方显示本地化署名，产品名�
     assert.equal(label?.[1], key, file);
     assert.ok(!html.includes(key + ':title'), file);
   }
+});
+
+test('知识库与照片墙的窗口标题和有熊署名分开换语言，右上角用手绘叉收回', () => {
+  const ui = create('zh-CN');
+  assert.match(read(shared + 'brand.css'), /body\[data-looseleaf="board"\]\.paper-window\s*\{\s*background: transparent;/);
+  for (const [file, group, button, zh, en] of [
+    ['kb', 'kb', 'kbClose', '知识库', 'Knowledge base'],
+    ['photo-wall', 'photoWall', 'close', '照片墙', 'Photo Wall'],
+  ]) {
+    const html = read(file + '.html');
+    assert.ok(html.includes('<body data-looseleaf="board" class="paper-window">'));
+    const header = html.match(/<header class="[^"]*brand-band brand-window">([\s\S]*?)<\/header>/)[1];
+    assert.ok(html.includes('looseleaf/brand.css'));
+    assert.ok(header.includes('<h1 data-msg="' + group + '.title">'));
+    assert.ok(header.includes('id="' + button + '"'));
+    assert.match(header, /<button [^>]*class="brand-close"[^>]*:aria-label[^>]*>\s*<svg aria-hidden="true"/);
+    assert.doesNotMatch(header, /stamp-bear|photo-camera|kb-lens/);
+    vm.runInNewContext(read((file === 'kb' ? 'kb' : 'photo') + '-words.js'), { NotePair: ui });
+    for (const lang of ['zh-CN', 'en', 'zh-CN']) {
+      ui.set(lang);
+      assert.equal(ui.t(group + '.windowTitle'), 'NotePair · ' + (lang === 'en' ? en : zh));
+      assert.equal(ui.t(group + '.bearName'), lang === 'en' ? 'YouBear' : '有熊');
+    }
+  }
+});
+
+test('知识库在当前页复用条数戳，切换语言与空页恢复不混入摘要或编辑内容', async () => {
+  function el() {
+    return {
+      dataset: {}, children: [], classList: { toggle() {} },
+      setAttribute(k, v) { this[k] = v; },
+      addEventListener(k, fn) { this[k] = fn; },
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = nodes; },
+    };
+  }
+  const nodes = Object.fromEntries([...read('kb.html').matchAll(/ id="([^"]+)"/g)].map(([, id]) => [id, el()]));
+  const stamp = nodes.kbCount.parentElement = el(), bar = el(), calls = [];
+  const sample = { tag: { id: 'A', name: '用户标签' }, items: [{ id: 1, title: '原题', text: '摘录', date: '2026-12-22' }],
+    summary: { text: '原文不变', fresh: true, sourceCount: 1 } };
+  const kb = {
+    async call(method, url) {
+      calls.push([method, url]);
+      return { status: 200, data: url.endsWith('/overview') ? { tags: [{ ...sample.tag, count: 1 }] } : sample };
+    },
+    close() { calls.push('close'); },
+    copy(s) { calls.push(s); },
+  };
+  const ui = create('zh-CN');
+  const document = { createElement: el, getElementById: id => nodes[id], querySelector: s => s === '.kb-bar' ? bar : null };
+  const context = vm.createContext({ document, window: { doubearKb: kb }, NotePair: ui,
+    matchMedia: () => ({ matches: true }), addEventListener() {} });
+  vm.runInContext(read('kb-words.js'), context);
+  vm.runInContext(read('kb.js'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  const head = () => nodes.kbPage.children[0].children[0];
+  assert.ok(head().children.includes(stamp));
+  assert.equal(nodes.kbCount.textContent, '1 条');
+  ui.set('en');
+  assert.equal(nodes.kbCompactCount.textContent, '1 entry');
+  assert.equal(head().children[1].textContent, '用户标签');
+  head().children.at(-1).click({ stopPropagation() {} });
+  assert.equal(calls.length, 3);
+  assert.equal(calls.at(-1), '原文不变');
+  const editing = head();
+  document.activeElement = { classList: { contains: k => k === 'kb-text' } };
+  ui.set('zh-CN');
+  assert.equal(head(), editing);
+  assert.equal(nodes.kbCompactCount.textContent, '1 条');
+  document.activeElement = null;
+  vm.runInContext("showEmptyPage('empty')", context);
+  assert.ok(stamp.hidden);
+  sample.items.push({ ...sample.items[0], id: 2 });
+  await context.refresh();
+  ui.set('en');
+  assert.ok(!stamp.hidden && head().children.includes(stamp));
+  assert.equal(nodes.kbCompactCount.textContent, '2 entries');
+  nodes.kbClose.click();
+  assert.equal(calls.at(-1), 'close');
 });
 
 test('登录与连接共用反白字标，图形拼写和可访问名称分开，随包只需公共资源', () => {

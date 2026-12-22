@@ -1,5 +1,7 @@
 NotePair.add('kb', {
   title: ["知识库","Knowledge base"],
+  windowTitle: ["NotePair · 知识库","NotePair · Knowledge base"],
+  bearName: ["有熊","YouBear"],
   brand: ["NotePair","NotePair"],
   thisPage: ["本页","Page"],
   close: ["收回","Close"],
@@ -27,6 +29,8 @@ NotePair.add('kb', {
   gone: ["这一页已经不在了。","This page is no longer available."],
   blank: ["这一页还空着。","This page is empty."],
   count: ["{n} 条","{n}"],
+  compactOne: ["{n} 条","{n} entry"],
+  compactMany: ["{n} 条","{n} entries"],
   all: ["这一页的 {n} 条","Entries on this page: {n}"],
   source: ["从这 {n} 条理出来的","Entries summarized: {n}"],
   latest: ["从最近 {n} 条理出来的 · 共 {total} 条","Summarized the latest {n} of {total} entries"],

@@ -895,6 +895,9 @@ test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知�
   const ask = (win, req) => h.handlers.get('kb:call')(h.event(win), req);
   assert.deepEqual(await ask(kbWin, { method: 'GET', path: '/api/notes/kb/overview' }), { status: 200, data: { ok: true } });
   assert.deepEqual(await ask(board, { method: 'GET', path: '/api/notes/kb/overview' }), { status: 400, data: {} }, '小镇窗口不能借这条');
+  for (const action of ['plan', 'apply']) {
+    assert.equal((await ask(kbWin, { method: 'POST', path: '/api/notes/kb/' + action })).status, 400);
+  }
   assert.deepEqual(calls, [['GET', '/api/notes/kb/overview']]);
   h.ipc.emit('kb:original', h.event(kbWin), { date: '2026-11-22', noteId: 'note-1234' });
   h.ipc.emit('kb:original', h.event(kbWin), { date: '坏日期' });

@@ -427,6 +427,36 @@ test('熊 CLI 整贴加星、扣星：真实命令行走临时管道，重复操
   }
 });
 
+test('熊 CLI 首次对接只核对状态，断线、主机异常、登录失效各自提示，断线不试写', async t => {
+  const { controller: notes, server } = setup(t);
+  const call = require('./pen.cjs').createPen({ notes, available: () => true, town: { paperWidth: () => 1020 } });
+  const status = () => call({ command: 'status' });
+  await notes.start();
+  await notes._internals.settle();
+  server.calls.length = 0;
+  server.online = false;
+  await assert.rejects(status(), /联系不上主机.*status/);
+  await assert.rejects(call({ command: 'drink', items: ['water', 'coffee'] }), /联系不上主机/);
+  assert.equal(notes.snapshot().needsLogin, false);
+  server.online = true;
+  server.failNext = 503;
+  await assert.rejects(status(), /HTTP 503/);
+  assert.equal((await status()).account, 'alice');
+  assert.equal(notes.snapshot().notes.length, 0);
+  server.current = null;
+  await assert.rejects(status(), /登录已失效/);
+  assert.equal(notes.snapshot().needsLogin, true);
+  assert.deepEqual(server.calls.map(c => [c.method, c.path]), Array(5).fill(['GET', '/api/notes/status']));
+});
+
+test('熊 CLI 核对时主机已换号，拒绝沿用旧账号', async t => {
+  const { controller: notes, server } = setup(t);
+  await notes.start();
+  server.current = 'bob';
+  await assert.rejects(notes.penDay(), /账号已切换/);
+  assert.equal(notes.snapshot().needsLogin, true);
+});
+
 test('饮品命令一次追加水和咖啡，沿用原位置、当天时间与统计纸的纯文本格式', async t => {
   const { createPen } = require('./pen.cjs');
   const { DRINK_COLORS } = require('./note-kinds.cjs');
@@ -2716,6 +2746,8 @@ test('熊 CLI 支持涂鸦板全套、画板胶带、天气心情与今天相纸
   assert.equal(dayRes.mood, 'great');
   const dayRead = await call({ command: 'day read' });
   assert.deepEqual(dayRead, { date: server.today, weather: 'sun', mood: 'great' });
+  await call({ command: 'day set', weather: '阴', mood: '很开心' });
+  assert.deepEqual(await call({ command: 'day read' }), { date: server.today, weather: 'cloud', mood: 'great' });
 
   // 4. 独立相纸：翻到历史日期后仍能用 photo update 修改今天相纸的批注/边框/角度
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';

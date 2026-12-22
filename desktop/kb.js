@@ -31,6 +31,8 @@ const tagsEl = $('kbTags');
 const pageEl = $('kbPage');
 const nowEl = $('kbNow');
 const countEl = $('kbCount');
+const stamp = countEl.parentElement;
+const compactCount = $('kbCompactCount');
 let overview = { tags: [], untagged: 0, pending: 0 };
 let current = null;
 let page = null;
@@ -86,8 +88,8 @@ let emptyMessage;
 function showEmptyPage(text) {
   emptyMessage = text;
   page = null;
-  countEl.parentElement.hidden = true;
-  pageEl.replaceChildren(empty(kbWord(text)));
+  stamp.hidden = true;
+  pageEl.replaceChildren(stamp, empty(kbWord(text)));
 }
 
 function empty(text) {
@@ -103,7 +105,8 @@ function empty(text) {
 function renderNow() {
   const n = overview.pending || 0;
   nowEl.hidden = n <= 0;
-  if (!nowEl.disabled) {
+  if (nowEl.disabled) nowEl.textContent = kbWord('busy');
+  else {
     const number = document.createElement('b');
     number.textContent = String(n);
     nowEl.replaceChildren(kbWord('now'), number);
@@ -326,6 +329,14 @@ async function openTag(id) {
 
 const itemsSig = items => items.map(i => `${i.id}:${i.text}`).join('\n');
 
+// 条数属于当前标签。窄窗用同一枚戳里的短文字给主题和操作留位置。
+function updateCount(n) {
+  stamp.hidden = !n;
+  countEl.classList.toggle('is-long', n >= 1000);
+  countEl.textContent = kbWord('count', { n });
+  compactCount.textContent = n === 1 ? kbWord('compactOne', { n }) : kbWord('compactMany', { n });
+}
+
 function renderPage() {
   if (!page) return;
   const parts = [];
@@ -342,10 +353,8 @@ function renderPage() {
   }
   const title = document.createElement('h2');
   title.textContent = page.tag.id === UNTAGGED ? kbWord('untagged') : page.tag.name;
-  head.append(title);
-  countEl.parentElement.hidden = !page.items.length;
-  countEl.classList.toggle('is-long', page.items.length >= 1000);
-  countEl.textContent = kbWord('count', { n: page.items.length });
+  head.append(title, stamp);
+  updateCount(page.items.length);
   const sums = page.tag.id !== UNTAGGED && page.items.length >= MIN_SUMMARY;
   const hasSummary = sums && !!page.summary?.text;
   parts.push(sums ? summarySheet(head) : head);
@@ -517,7 +526,6 @@ bar.addEventListener('dblclick', event => {
   if (!event.target.closest('button')) kb.toggleMaximize();
 });
 
-$('kbClose').innerHTML = '<img src="../assets/looseleaf/doodle/stamp-bear.png" alt="" draggable="false">';
 $('kbClose').addEventListener('click', () => kb.close());
 // 窗口拿到焦点时刷新一次（别处寄来了新的、小镇里打了星）；手上正忙着就不刷。
 addEventListener('focus', () => { if (!handsBusy()) void refresh(); });
@@ -526,7 +534,10 @@ void refresh();
 
 NotePair.onChange(() => {
   renderNow();
-  if (handsBusy() || torn.size) return;
+  if (handsBusy() || torn.size) {
+    if (page) updateCount(page.items.length);
+    return;
+  }
   renderTags();
   if (page) renderPage();
   else if (emptyMessage) showEmptyPage(emptyMessage);

@@ -4,27 +4,35 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
-  <title data-msg="kb.title">知识库</title>
+  <title data-msg="kb.windowTitle">NotePair · 知识库</title>
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
+  <link rel="stylesheet" href="../assets/looseleaf/brand.css">
   <link rel="stylesheet" href="kb.css">
 </head>
-<body data-looseleaf="board">
+<body data-looseleaf="board" class="paper-window">
   <!-- 主题沿左边贴，右页先看熊理的汇总，再翻原文。 -->
   <div class="kb-cover">
     <div class="kb-paper">
-      <header class="kb-bar">
-        <div class="kb-brand">
-          <h1><span class="kb-lens" aria-hidden="true"></span><span data-msg="kb.title">知识库</span></h1>
-        </div>
-        <span class="ll-imprint kb-page-stamp" hidden><small data-msg="kb.thisPage">本页</small><b id="kbCount"></b><i data-msg="kb.brand">NotePair</i></span>
+      <header class="kb-bar brand-band brand-window">
+        <span class="brand-mark" role="img" aria-label="NotePair" aria-describedby="brandName">
+          <span class="brand-label">
+            <span>Notep<b>AI</b>r</span>
+            <span class="brand-name" id="brandName" data-msg="kb.bearName"></span>
+          </span>
+        </span>
+        <h1 data-msg="kb.title">知识库</h1>
         <div class="kb-actions">
           <button type="button" id="kbNow" class="kb-now" hidden></button>
-          <button type="button" id="kbClose" class="ink-button kb-close" title="收回" aria-label="收回知识库" data-msg="kb.close:title kb.closeTitle:aria-label"></button>
+          <button type="button" id="kbClose" class="brand-close" title="收回" aria-label="收回知识库" data-msg="kb.close:title kb.closeTitle:aria-label">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5Q12 11 19 19M19 5Q11 14 5 19"/></svg>
+          </button>
         </div>
       </header>
       <div class="kb-body">
         <nav id="kbTags" class="kb-tags" aria-label="标签" data-msg="kb.tags:aria-label"></nav>
-        <main id="kbPage" class="kb-page" aria-live="polite"></main>
+        <main id="kbPage" class="kb-page" aria-live="polite">
+          <span class="ll-imprint kb-page-stamp" hidden><small data-msg="kb.thisPage">本页</small><b id="kbCount"></b><i data-msg="kb.brand">NotePair</i><span id="kbCompactCount"></span></span>
+        </main>
       </div>
       <p id="kbStatus" class="kb-status" role="status" hidden></p>
     </div>

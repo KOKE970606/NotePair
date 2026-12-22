@@ -6,6 +6,57 @@ const os = require('node:os');
 const vm = require('node:vm');
 const { startSolo, hostAddress } = require('./public-edition.cjs');
 
+test('启动异常按设备语言显示，单机服务中断用当下语言，取消连接或正常退出不报错', async () => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  const setup = main.slice(main.indexOf('function setupLanguages()'), main.indexOf('const petStateFile'));
+  const startup = main.slice(main.indexOf('app.whenReady().then('), main.indexOf('// 只连主机，绕过系统代理'));
+  const updater = main.slice(main.indexOf('if (!solo && !client && !process.argv.includes'), main.indexOf('updater?.start();'));
+  const calls = [];
+  const ctx = vm.createContext({
+    app: { getSystemLocale: () => 'de-DE', whenReady: () => Promise.resolve(), quit: () => calls.push('quit') },
+    require, path, process: { resourcesPath: 'mock', argv: [] }, publicRoot: 'mock', gotLock: true,
+    petStateFile: () => 'mock', readJson: () => ({ language: 'zh-CN' }), writeTextSync() {},
+    dialog: { showErrorBox: (title, message) => calls.push([title, message]) },
+    notesDesktop: { syncInterfaceLanguage() {} }, tray: null, BrowserWindow: { getAllWindows: () => [] },
+    solo: true, client: false, soloCheck: false, quitting: false, config: {}, ipcMain: {},
+    startSolo: async () => { throw Error('不应显示内部信息'); }, refreshPersonalModel() {},
+    selectHost: async () => null, createUpdater: () => calls.push('updater'),
+    quitApp() {}, sendUpdateStatus() {}, bearBounds() {},
+  });
+  const run = () => vm.runInContext(setup + startup + '\n' + updater + '\n});', ctx);
+  await run();
+  assert.equal(calls[0][0], 'NotePair');
+  assert.match(calls[0][1], /^没能打开手账/);
+  assert.equal(calls.pop(), 'quit');
+  calls.length = 0;
+  ctx.readJson = () => ({});
+  ctx.startSolo = async ({ onLost }) => { ctx.lost = onLost; return { url: 'mock' }; };
+  await run();
+  ctx.lost();
+  assert.match(calls[0][1], /local service stopped.*local drafts/);
+  ctx.languages.entries()[0].submenu[1].click();
+  ctx.lost();
+  assert.match(calls[1][1], /本机服务已停止.*本机稿/);
+  ctx.quitting = true;
+  ctx.lost();
+  assert.equal(calls.length, 2);
+  calls.length = 0;
+  Object.assign(ctx, { quitting: false, solo: false, client: true });
+  await run();
+  assert.deepEqual(calls, ['quit']);
+  ctx.selectHost = async () => { throw Error('不应显示内部信息'); };
+  await run();
+  assert.match(calls[1][1], /^Couldn’t open your journal/);
+  assert.equal(calls[2], 'quit');
+  calls.length = 0;
+  ctx.selectHost = async () => 'mock';
+  await run();
+  assert.deepEqual(calls, []);
+  ctx.client = false;
+  await run();
+  assert.deepEqual(calls, ['updater']);
+});
+
 test('自部署只接受主机根地址，不把账号或查询参数带在地址里', () => {
   assert.equal(hostAddress(' http://127.0.0.1:16831/ '), 'http://127.0.0.1:16831');
   assert.equal(hostAddress('https://example.com/'), 'https://example.com');

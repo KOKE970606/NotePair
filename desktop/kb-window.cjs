@@ -99,6 +99,8 @@ function createKbWindow({
   });
   ipcMain.handle('kb:call', async (event, req) => {
     if (!fromKb(event) || !req || typeof req.path !== 'string' || typeof req.method !== 'string') return { status: 400, data: {} };
+    // 整库重排只由熊 CLI 发起，不扩展知识库窗口的写入权限。
+    if (/^\/api\/notes\/kb\/(plan|apply)(?:\?|$)/.test(req.path)) return { status: 400, data: {} };
     return await store.kb?.(req.method, req.path, req.body) ?? { status: 0, data: {} };
   });
   ipcMain.on('kb:original', (event, data) => {

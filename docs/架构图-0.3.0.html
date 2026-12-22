@@ -200,8 +200,11 @@ footer { color: var(--soft); font-size: 13px; }
     <li>页面拿不到主机地址和登录凭据。登录用的 cookie 只在主进程里读，所以页面就算出了问题，也偷不走你的登录。</li>
     <li><a href="../desktop/cli/guide.md">本机智能体</a>用 Node 24 运行 <code>cli/doubear.cjs</code>，通过随机 Windows 命名管道向桌面主进程发 <code>POST /pen</code>，不另开 TCP 端口。当前桌面资料目录的 <code>pen-session.json</code> 保存实例编号和独立口令，正常退出清除。能读取它的程序可以调用这些动作。</li>
     <li><strong>收纳盒</strong>沿用同一条命名管道。<code>tray list</code> 只列项目编号、名称、类型、扩展名和盒子归属。调用方 AI 负责分类和征求同意。<code>tray plan</code> 把预览留在主进程内存，<code>tray apply</code> 复查账号、项目与盒子状态后一次保存本机收纳关系。无文件删除或移动，检核同样连接真实桌面。</li>
+    <li>初次对接用只读 <code>status</code> 核对桌面与主机账号。可选的 <code>doubear</code>、<code>notepair</code> 是同一份本机 CLI 的 npm 入口，沿用下述会话。联系不上主机、登录失效、账号变化分别提示。旧桌面合并报错时不推断原因。</li>
     <li>智能体操作手账与核对结果只用 CLI。多份会话仅探测管道，指定目标不改连。<code>pen.cjs</code> 通过主机核对账号并串行处理。<code>note task</code> 按版本与行号改进度或加急，<code>note float</code> 复用桌面浮窗。当天的贴、涂鸦板、胶带、相纸、饮品经本机暂存补交。历史可补选天气与心情。</li>
     <li><code>pen-board.cjs</code> 重排已有纸张，<code>pen-sticker.cjs</code> 处理小镇和板内的原生贴纸。两板之间的方向箭头不进入照片墙。<code>pen-photo.cjs</code> 可开墙和按页查元数据，不从照片墙复制原图。删除单张照片要先预览，2 分钟内单次有效，原生确认默认取消，20 秒后超时。主机复查账号、日期、版本、标签、引用与文件身份。</li>
+    <li>照片整理（开发版）沿用上方本机管道。<code>GET /api/notes/photos</code> 按手账日期范围查询，<code>GET /api/notes/photos/image</code> 核对账号、日期、版本后给主进程原图或摘要。<code>pen-photo-scan.cjs</code> 负责缩略图和跨页查重，原图不交给调用方。相似照只列候选。</li>
+    <li>变动先预览。<code>POST /api/notes/photos/tags</code> 整批核对后更新原有标签表。清理重复件还要原生确认，<code>POST /api/notes/photos/purge-duplicate</code> 每张复核保留件、原图字节与引用，异常即停，已经完成的逐项报告。</li>
     <li><code>drink water coffee</code> 一次记入两种饮品。沿用今天各自的饮品栏，缺的自动摆放。每杯追加一行手账时区的时间，回执给出各自新增和累计杯数。</li>
     <li>随手记 <code>jot</code> 只发一次 <code>note create</code>。桌面端选纸色，<code>pen-paper.mjs</code> 沿用粘贴排版和 v2 正文，按内容与画板已有的可见范围估算宽高、避开旧贴。命令行只回成功标记、编号、保存状态与位置提示，无需截图或控制窗口。详见<a href="../desktop/cli/reference.md">命令参考</a>。</li>
     <li>抽屉里的相机拉出独立照片墙（<code>photo-window.cjs</code>）；书本拉出独立知识库窗口（<code>kb-window.cjs</code>，与之对称）。收起小镇后仍可翻看，换号时收回。图片魔数、8 MB 上限与 GIF/WebP 尺寸解析收敛至 <code>image-format.cjs</code> 供小镇、正式存储与熊 CLI 共用；每日整理卡弹窗与呈现拆至 <code>town-review.js</code>。</li>
@@ -402,6 +405,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>盒内拖框、Ctrl 加减选、Ctrl+A 全选。Ctrl+C 通过 <code>tray:copy-items</code> 交给主进程核对，由桌面小助手写入 Windows 文件剪贴板。点目标盒再按 Ctrl+V，<code>tray:paste-items</code> 只接收盒号。小助手取文件列表，<code>tray-copy.cjs</code> 在桌面创建独立副本，同名不覆盖，成功项一起收进目标盒。</li>
     <li>Delete 只把单选项目交给系统删除，优先回收，保留系统警告和取消。拖出、换盒和解除盒子只改收纳关系。外部文件或网址拖入时在桌面建快捷方式。</li>
     <li>scripts/desktop-package.ps1 按 desktop/package.json 预组装资源。本次构建独立输出，签名前检查唯一安装包、名称与产品版本。发布时在提交、停主机、放出更新前核对清单原文、名称、版本、字节数、SHA-256 和签名。</li>
+    <li><strong>12C-08 · Windows 安装配置（开发中）</strong>　个人版、验收包和两种公开桌面包共用 <code>installer.nsh</code>。安装、覆盖与卸载跟随 Windows 显示语言，中文用简中，其余用英文。应用另读设备偏好。验收包默认目录按里程碑分开。新钩子核对版本、安装目标、参数和应用标识后才迁移快捷方式。旧卸载器先执行，详见<a href="任务卡-12C-08-安装与更新双语适配-2026-12-22.md">升级限制</a>。个人版仍走签名更新，公开版手动更新。</li>
     <li>桌面包的 resources/licenses/ 只收录仓库根目录的 LICENSE、NOTICE、ARTWORK.md 和 THIRD_PARTY_NOTICES.md。字体与 Looseleaf 许可随对应资源保留。</li>
     <li>四种交付件共用三份全字形 WOFF2 和对应许可。桌面包使用 WebP 相纸底图、雏菊和三格收纳盒图集。TTF 与对应 PNG 母版留在仓库，玩家图片的上传和存储格式不变。</li>
     <li>回归脚本 <code>verify-town.mjs --town</code> 会自己起一个空主机、一个测试账号、一个开发版手账熊，把主要手势走一遍。它会弹窗口、抢焦点，跑之前先问你。</li>
@@ -514,7 +518,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">pet:</td><td>桌宠 ↔ 主进程</td><td class="mono">toggle quit menu drag-start drag-end note-start note-end selection feel keys-status update-status update-install；推 cue-color react clear-selection keys update</td></tr>
           <tr><td class="mono">town:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image offer-photo sketch-image-in sketch-image-out doodle-template doodle-copy doodle-paste sticker view hide exit open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready save-image get feel month drinks keys letters read-image cursor</td></tr>
           <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice sketch-photo landing flush-request pass-reset kb-original kb-home update motion</td></tr>
-          <tr><td class="mono">POST /pen</td><td>本机命令行 → 主进程</td><td>status、note list/read/create/append/update、drink、photo add、journal day、kb list/read、stats。改贴先比对正文和摆放版本，flush-request 带贴编号时只问是否在编辑，flush-ready 回答，不做退出收尾。</td></tr>
+          <tr><td class="mono">POST /pen</td><td>本机命令行 → 主进程</td><td>status、note list/read/create/append/update、drink、photo add、journal day、kb list/read/plan/apply、stats。改贴先比对正文和摆放版本，flush-request 带贴编号时只问是否在编辑，flush-ready 回答，不做退出收尾。</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
           <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy drag toggle-maximize close</td></tr>
           <tr><td class="mono">photos:</td><td>照片墙 ↔ 主进程</td><td class="mono">list image save-image tag purge drag toggle-maximize close · changed</td></tr>
@@ -537,6 +541,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td>照片墙</td><td class="mono">GET /api/notes/photos · GET /api/notes/asset · POST /api/notes/photos/tag · POST /api/notes/photos/purge · POST /api/notes/photos/purge-confirmed</td><td>历史与新增共用相纸，按时间翻页，标签筛选。永久删除核对账号、行版和引用。画板撕掉仍可恢复。</td></tr>
           <tr><td>每日整理</td><td class="mono">GET /api/notes/review · POST /api/notes/review</td><td>小镇整理卡</td></tr>
           <tr><td>知识库</td><td class="mono">GET kb/overview kb/tag · POST kb/run kb/memo kb/summary kb/item kb/item/delete kb/tag/rename kb/tag/merge kb/tag/delete</td><td>知识库窗口、整理卡的淡星</td></tr>
+          <tr><td>知识库重排</td><td class="mono">POST kb/plan kb/apply</td><td>熊 CLI 携账号与全库版本预览，主机内存保留 15 分钟。确认后按编号复核版本，事务写入标签归属和汇总，不改原件。知识库窗口不能发起。</td></tr>
           <tr><td>来信</td><td class="mono">GET /api/letters</td><td>小镇信封</td></tr>
           <tr><td>管理</td><td class="mono">/api/admin/status setup login logout settings gateway model password test models letters… background errors stats kb backups backups/run host（单机专用 personal-model，检核主机另有 kb/simulate 和 background/simulate）</td><td>管理页、单机设置按入口使用</td></tr>
           <tr><td>更新源</td><td class="mono">/desktop/latest.json latest.json.sig *.exe（不用登录）</td><td>各台电脑的更新器</td></tr>

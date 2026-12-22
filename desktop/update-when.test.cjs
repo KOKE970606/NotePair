@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { autoWaitSeconds, retryAfterMs, LAUNCH_WINDOW_MS } = require('./update-when.cjs');
 
 test('新版下好后多久没碰键盘鼠标就自己装（11-27）', () => {
@@ -26,4 +27,49 @@ test('更新器接上了自动装、强制线；新文件进了打包清单；�
   assert.equal(typeof pkg.forceUpdateBelow, 'string');
   const build = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-desktop.ps1'), 'utf8');
   assert.match(build, /\$manifest\.forceUpdateBelow = \$floor/);
+});
+
+test('签名包已就绪后的保存、重复点击、助手没启动与退出时安装（进程替身）', async () => {
+  const source = fs.readFileSync(path.join(__dirname, 'updater.cjs'), 'utf8');
+  const helper = fs.readFileSync(path.join(__dirname, 'install-update.ps1'), 'utf8');
+  assert.equal([...helper.matchAll(/Start-Process -FilePath \$Installer -ArgumentList '\/S'/g)].length, 2);
+  assert.doesNotMatch(helper, /MessageBox|DrawString|\.Text\s*=/);
+  // 只执行收到已就绪状态后的代码。无网络、文件和进程权限，记录交给助手的参数。
+  const functions = source.slice(source.indexOf('  function askReady()'), source.indexOf('  async function checkNow()'))
+    + source.slice(source.indexOf('  async function install()'), source.indexOf('  function start()'));
+  function fixture() {
+    const events = [];
+    const ctx = {
+      events, path: path.win32, __dirname: 'D:\\样例', updatesDir: 'D:\\临时目录',
+      process: { execPath: 'D:\\样例\\DouBear.exe' }, fs: { rmSync() {}, existsSync: () => true },
+      getWorkWindow: () => null, petBounds: () => null,
+      ready: { file: 'sample', manifest: { version: '1.2.3' } }, installing: false,
+      opts: { prepareForUpdate: () => true }, readyStatus: () => ({ phase: 'ready' }),
+      setStatus: state => events.push(state.phase), remember: () => events.push('remember'),
+      quitForUpdate: () => events.push('quit'),
+      spawnSync: (_, args) => { events.push(args.at(-1)); return { status: 0 }; },
+    };
+    vm.runInNewContext(functions, ctx);
+    return ctx;
+  }
+  const ctx = fixture();
+  const pending = Promise.withResolvers();
+  ctx.opts.prepareForUpdate = () => pending.promise;
+  const one = ctx.install();
+  assert.equal(await ctx.install(), false);
+  pending.resolve(false);
+  assert.equal(await one, false);
+  assert.deepEqual(ctx.events, ['installing', 'ready']);
+  ctx.opts.prepareForUpdate = () => true;
+  assert.equal(await ctx.install(), true);
+  assert.match(ctx.events[3], /-WindowStyle Hidden.*-AppExe "D:\\样例\\DouBear\.exe"/);
+  assert.deepEqual(ctx.events.slice(4), ['remember', 'quit']);
+  const failed = fixture();
+  failed.spawnSync = () => ({ status: 1 });
+  assert.equal(await failed.install(), false);
+  assert.deepEqual(failed.events, ['installing', 'ready']);
+  const quit = fixture();
+  await quit.installOnQuit();
+  assert.doesNotMatch(quit.events[0], /-AppExe/);
+  assert.equal(quit.events[1], 'remember');
 });

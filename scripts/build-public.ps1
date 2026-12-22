@@ -75,7 +75,7 @@ Compress-Archive -LiteralPath $hostDir -DestinationPath "$out\DouBear-Host-$Vers
 foreach ($edition in 'Solo','Client') {
   $solo = $edition -eq 'Solo'
   $product = "DouBear$edition"
-  $shortcut = if ($solo) { '手账熊 · 单机版' } else { '手账熊 · 自部署客户端' }
+  $shortcut = if ($solo) { 'NotePair · Standalone' } else { 'NotePair · Self-hosted Client' }
   $stage = Join-Path $stageRoot $product
   New-Item -ItemType Directory -Path $stage | Out-Null
   Get-ChildItem -LiteralPath "$modules\electron\dist" | Where-Object Name -ne 'resources' | Copy-Item -Destination $stage -Recurse
@@ -102,7 +102,12 @@ foreach ($edition in 'Solo','Client') {
     appId="com.doubear.public.$($edition.ToLowerInvariant())"; productName=$product
     artifactName=$artifact
     win=@{ executableName=$product; icon=(Join-Path $desktop 'assets\icon.ico'); signExecutable=$false }
-    nsis=@{ oneClick=$false; perMachine=$false; allowToChangeInstallationDirectory=$true; createDesktopShortcut=$true; createStartMenuShortcut=$true; shortcutName=$shortcut; deleteAppDataOnUninstall=$false; runAfterFinish=$false }
+    nsis=@{
+      oneClick=$false; perMachine=$false; allowToChangeInstallationDirectory=$true
+      installerLanguages=$pkg.build.nsis.installerLanguages; include=$pkg.build.nsis.include
+      createDesktopShortcut=$false; createStartMenuShortcut=$false; shortcutName=$shortcut
+      deleteAppDataOnUninstall=$false; runAfterFinish=$false
+    }
     extraMetadata=$metadata
     directories=@{output=$out}
   }

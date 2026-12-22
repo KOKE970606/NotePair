@@ -3,7 +3,7 @@
   "version": "0.6.9",
   "private": true,
   "license": "SEE LICENSE IN LICENSING.md",
-  "description": "手账熊桌面程序：先起桌宠，双击打开工作区窗口",
+  "description": "NotePair",
   "forceUpdateBelow": "0.6.5",
   "main": "main.cjs",
   "author": "DouBear",
@@ -30,6 +30,7 @@
       "pen.cjs",
       "pen-board.cjs",
       "pen-photo.cjs",
+      "pen-photo-scan.cjs",
       "pen-sticker.cjs",
       "pen-paper.mjs",
       "pen-sketch.cjs",
@@ -208,11 +209,12 @@
       "signExecutable": false
     },
     "nsis": {
+      "installerLanguages": ["en_US", "zh_CN"],
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": false,
-      "shortcutName": "手账熊",
+      "shortcutName": "NotePair",
       "createStartMenuShortcut": false,
       "deleteAppDataOnUninstall": false,
       "include": "installer.nsh"

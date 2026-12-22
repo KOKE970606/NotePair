@@ -39,10 +39,12 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.ok(await notes.start());
   const today = notes.snapshot().today;
   let answer = 0, opened = 0, width = 1072;
-  const wall = createPhotoWall({ store: notes, ipcMain: { handle() {}, on() {} },
+  const makeWall = () => createPhotoWall({ store: notes, ipcMain: { handle() {}, on() {} },
     dialog: { showMessageBox: async () => ({ response: answer }) } });
+  const wall = makeWall();
   const town = { paperWidth: () => width, paperViewport: () => null, footprint: p => p,
-    canEditPaper: async () => true, confirmPhotoPurge: wall.confirmPurge, openPhotos: () => ++opened };
+    canEditPaper: async () => true, confirmPhotoPurge: wall.confirmPurge, confirmPhotoCleanup: wall.confirmCleanup,
+    openPhotos: () => ++opened };
   pipe = await openPen(root, { notes, town, available: () => true });
   const call = async (command, args) => {
     const result = await send(root, { command, ...args });
@@ -103,6 +105,7 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   await notes.shutdown();
   notes = client();
   assert.ok(await notes.start());
+  town.confirmPhotoCleanup = makeWall().confirmCleanup;
   pipe = await openPen(root, { notes, town, available: () => true });
   assert.equal((await call('note read', { id: n.id })).note.tasks[0].urgent, true);
   const reread = (await call('sketch read', { id: a.id })).sketch;
@@ -110,4 +113,45 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.equal(reread.shapes.find(s => s.kind === 'sticker').art, 'bear-pencil');
   assert.equal((await call('sticker list')).stickers.length, 1);
   assert.equal((await list()).length, 0);
+
+  // 隔离样本经过真实主机、桌面存储、命名管道与 CLI。三个副本只有名称、批注不同。
+  const run = require('node:util').promisify(require('node:child_process').execFile);
+  const cli = async (...args) => JSON.parse((await run(process.execPath,
+    [join(__dirname, 'cli/doubear.cjs'), '--profile', root, 'photo', ...args], { cwd: root, windowsHide: true })).stdout);
+  for (const name of ['甲', '乙', '丙']) {
+    await call('photo add', { name: name + '.gif', data: gif, caption: name === '甲' ? '保留我的批注' : '' });
+    assert.ok(await notes._internals.settle());
+  }
+  const range = ['--from', '2000-01-01', '--to', today];
+  const all = (await cli('list', ...range)).photos;
+  assert.equal(all.length, 3);
+  const ref = ({ id, date, version }) => ({ id, date, version });
+  const edit = (items) => cli('tags', '--json', JSON.stringify({ items }));
+  const apply = plan => cli('apply', '--id', plan.id);
+  const labels = await edit(all.map(row => ({ ...ref(row), add: ['图案', '草图', '图案'] })));
+  assert.deepEqual(labels.changes[0].after, ['图案', '草图']);
+  assert.ok((await list()).every(row => !row.tags.length));
+  assert.equal((await apply(labels)).applied, true);
+  await assert.rejects(apply(labels), /预览/);
+  await assert.rejects(edit([{ ...ref(all[0]), add: ['失效'] }]), /变化/);
+  const tagged = (await cli('list', ...range, '--tag', '图案')).photos;
+  assert.equal(tagged.length, 3);
+  await apply(await edit([{ ...ref(tagged[0]), remove: ['草图'], add: ['收藏'] }]));
+  assert.deepEqual((await cli('list', '--tag', '收藏')).photos[0].tags, ['图案', '收藏']);
+  const scan = await cli('duplicates', ...range);
+  assert.equal(scan.scanned, 3);
+  assert.equal(scan.potentialBytes, Buffer.from(gif, 'base64').length * 2);
+  const [group] = scan.exact;
+  const [keep, ...others] = group.photos;
+  assert.equal(group.suggestedKeep, keep.id);
+  assert.equal(keep.name, '甲.gif');
+  const clean = () => cli('clean', '--json', JSON.stringify({ groups: [{ keep: ref(keep), remove: others.map(ref) }] }));
+  answer = 0;
+  assert.equal((await apply(await clean())).canceled, true);
+  assert.equal((await list()).length, 3);
+  answer = 1;
+  const done = await apply(await clean());
+  assert.deepEqual(done.removed, others.map(p => p.id));
+  assert.deepEqual((await list()).map(p => p.id), [keep.id]);
+  assert.equal((await cli('duplicates', '--similar')).potentialBytes, 0);
 });

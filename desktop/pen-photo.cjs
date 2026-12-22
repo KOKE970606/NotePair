@@ -1,9 +1,11 @@
 'use strict';
 const crypto = require('node:crypto');
 const { NOTE_ID } = require('./note-kinds.cjs');
+const { createScan, thumbnail } = require('./pen-photo-scan.cjs');
 
 // CLI 的预览保持原有文本，系统确认框按设备语言显示同一条影响说明。
-const impact = require('./photo-words.js').defaultPhotoText('photoNative.impact');
+const { defaultPhotoText } = require('./photo-words.js');
+const impact = defaultPhotoText('photoNative.impact');
 const limit = 30;
 const validDate = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
   Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
@@ -21,11 +23,35 @@ function describe(owner, item) {
   return { ...photo, version };
 }
 
-function createPhotoCommands({ notes, town, now = Date.now }) {
+function readPlan(data, key, max) {
+  if (typeof data !== 'string' || Buffer.byteLength(data) > 800000) throw Error('请提供照片整理方案 JSON');
+  let plan;
+  try { plan = JSON.parse(data); } catch { throw Error('照片整理方案 JSON 无效'); }
+  if (!Array.isArray(plan?.[key]) || !plan[key].length || plan[key].length > max || Object.keys(plan).length !== 1)
+    throw Error(key + ' 需要 1 到 ' + max + ' 项');
+  return plan[key];
+}
+
+function tags(values = []) {
+  if (!Array.isArray(values) || values.length > 30) throw Error('每次每张最多增减各 30 个标签');
+  const result = values.map(value => {
+    const tag = typeof value === 'string' && value.trim().normalize('NFC');
+    if (!tag || /[\p{Cc}\p{Cs}]/u.test(value) || [...tag].length > 24) throw Error('标签需要 1 到 24 个字');
+    return tag;
+  });
+  return [...new Set(result)];
+}
+
+function refOf({ id, date, rowVersion, tags }) {
+  return { id, date, rowVersion, tags };
+}
+
+function createPhotoCommands({ notes, town, nativeImage, now = Date.now }) {
+  const scan = createScan(notes, nativeImage);
   // 只保留最后一次预览，不落盘，不允许并发复用。取消或核对失败后也要重新预览。
   let pending;
   return async (input, { account, page, check }) => {
-    const { command, id, date, cursor, tag } = input;
+    const { command, id, date, cursor, tag, from, to } = input;
     const owner = account.user.id, today = account.today;
     function verify() {
       check();
@@ -37,6 +63,9 @@ function createPhotoCommands({ notes, town, now = Date.now }) {
       return { opened: true };
     }
     if (date !== undefined && (!validDate(date) || date > today)) throw Error('请指定今天或过去的相纸日期');
+    const range = from !== undefined || to !== undefined;
+    if (range && (date !== undefined || !validDate(from) || !validDate(to) || from > to || to > today))
+      throw Error('请同时提供 --from 和 --to，起止日期不能颠倒、晚于今天或与 --date 混用');
 
     async function list(query) {
       const { status, data } = await notes.photoWall('list', { metadata: 1, ...query });
@@ -47,19 +76,47 @@ function createPhotoCommands({ notes, town, now = Date.now }) {
         throw Error('无法核对照片墙的账号、日期或范围，请检查主机版本');
       }
       if (query.date && data.date !== query.date) throw Error('请先更新主机再按日期查询或删除相纸');
+      if (query.from && (data.from !== query.from || data.to !== query.to ||
+          data.items.some(p => p.workDate < query.from || p.workDate > query.to)))
+        throw Error('无法核对日期范围，请更新主机');
+      if (query.lookup && !data.lookup) throw Error('请先更新主机再整理照片');
       return data;
     }
-    if (command === 'photo list') {
-      if (cursor !== undefined && !/^[\w-]{1,512}$/.test(cursor)) throw Error('请使用 photo list 返回的下一页位置');
-      if (tag !== undefined && (!tag.trim() || tag.length > 48)) throw Error('请提供有效的照片标签');
-      const data = await list({ date, cursor, tag, limit });
-      if (data.nextCursor != null && (typeof data.nextCursor !== 'string' || !/^[\w-]{1,512}$/.test(data.nextCursor))) {
+    async function pageOf(query) {
+      const data = await list(query);
+      if (data.nextCursor != null && (typeof data.nextCursor !== 'string' || !/^[\w-]{1,512}$/.test(data.nextCursor)))
         throw Error('照片墙翻页位置无效，请重新查询');
-      }
-      return { photos: data.items.map(item => describe(owner, item)), nextCursor: data.nextCursor ?? null };
+      const photos = data.items.map(item => describe(owner, item));
+      if (query.tag && photos.some(p => !p.tags.includes(query.tag))) throw Error('照片标签范围有变化，请重新查询');
+      return { photos, nextCursor: data.nextCursor ?? null };
+    }
+    if (command === 'photo list' || command === 'photo duplicates') {
+      if (cursor !== undefined && !/^[\w-]{1,512}$/.test(cursor)) throw Error('请使用 photo list 返回的下一页位置');
+      const filter = { date, tag: tag === undefined ? undefined : tags([tag])[0], ...(range ? { from, to } : {}) };
+      if (command === 'photo duplicates') return scan({ owner, today, filter, cursor, visual: !!input.similar, list: pageOf, verify });
+      return pageOf({ ...filter, cursor, limit });
     }
 
+    function reference(target) {
+      if (!validDate(target?.date) || target.date > today || typeof target.id !== 'string' || !NOTE_ID.test(target.id) ||
+          typeof target.version !== 'string' || !/^[a-f0-9]{24}$/.test(target.version))
+        throw Error('请用 photo list 返回的日期、相纸编号和版本');
+    }
+    async function lookup(target) {
+      reference(target);
+      const data = await list({ date: target.date, assetId: target.id, limit: 1, lookup: 1 });
+      const photo = describe(owner, data.items[0]);
+      if (photo.id !== target.id || photo.version !== target.version) throw Error('相纸或标签有变化，请重新查询');
+      return photo;
+    }
+    if (command === 'photo preview') {
+      const photo = await lookup(input);
+      const bytes = await notes.penPhotoFile(photo, false);
+      verify();
+      return { photo, ...thumbnail(nativeImage, bytes) };
+    }
     async function inspect(target) {
+      reference(target);
       const data = await list({ date: target.date, assetId: target.id, limit: 1 });
       if (data.items.length !== 1 || data.items[0].assetId !== target.id ||
           typeof data.inspection !== 'string' || !/^[a-f0-9]{64}$/.test(data.inspection)) {
@@ -69,24 +126,105 @@ function createPhotoCommands({ notes, town, now = Date.now }) {
       if (photo.version !== target.version) throw Error('相纸或标签有变化，请重新运行 photo list');
       return { photo, inspection: data.inspection };
     }
+    const seen = new Set();
+    function unique(target) {
+      reference(target);
+      if (seen.has(target.id)) throw Error('同一张相纸只能出现一次');
+      seen.add(target.id);
+    }
+    function preview(kind, details, summary) {
+      verify();
+      const token = crypto.randomBytes(24).toString('hex'), expires = now() + 120_000;
+      pending = { token, expires, owner, today, kind, ...details };
+      return { id: token, expiresAt: new Date(expires).toISOString(), account: account.user.name, kind, ...summary };
+    }
+    if (command === 'photo tags') {
+      pending = null;
+      const changes = [];
+      for (const item of readPlan(input.data, 'items', 30)) {
+        unique(item);
+        const add = tags(item.add), remove = tags(item.remove);
+        if (!(add.length || remove.length) || add.some(t => remove.includes(t)) ||
+            Object.keys(item).some(key => !['id', 'date', 'version', 'add', 'remove'].includes(key)))
+          throw Error('请明确要增加或摘下的标签，同一个标签不能同时增删');
+        const photo = await lookup(item);
+        const after = [...new Set([...photo.tags.filter(t => !remove.includes(t)), ...add])];
+        changes.push({ photo, add, remove, after });
+      }
+      return preview('tags', { changes }, { changes });
+    }
+    if (command === 'photo clean') {
+      pending = null;
+      const pairs = [], groups = [];
+      let potentialBytes = 0;
+      for (const group of readPlan(input.data, 'groups', 10)) {
+        unique(group?.keep);
+        if (!Array.isArray(group.remove) || !group.remove.length || pairs.length + group.remove.length > 10 ||
+            Object.keys(group).length !== 2) throw Error('每组明确保留一张，一批共清理 1 到 10 张');
+        const keep = await lookup(group.keep), remove = [];
+        const digest = await notes.penPhotoFile(keep, true);
+        verify();
+        for (const target of group.remove) {
+          unique(target);
+          const { photo, inspection } = await inspect(target);
+          if (photo.bytes !== keep.bytes || await notes.penPhotoFile(photo, true) !== digest)
+            throw Error('只可批量清理原图完全相同的照片');
+          verify();
+          potentialBytes += photo.bytes;
+          remove.push(photo);
+          pairs.push({ keep, photo, inspection, digest });
+        }
+        groups.push({ keep, remove });
+      }
+      return preview('clean', { pairs }, { groups, potentialBytes, impact: defaultPhotoText('photoNative.batchImpact') });
+    }
     if (command === 'photo plan') {
       pending = null;
-      if (!date || !NOTE_ID.test(id || '') || !/^[a-f0-9]{24}$/.test(input.version)) {
-        throw Error('请用 photo list 返回的日期、相纸编号和版本预览删除');
-      }
       const { photo, inspection } = await inspect(input);
-      const token = crypto.randomBytes(24).toString('hex'), expires = now() + 120_000;
-      pending = { token, owner, today, photo, inspection, expires };
-      return { id: token, expiresAt: new Date(expires).toISOString(), account: account.user.name, photo, impact };
+      return preview('delete', { photo, inspection }, { photo, impact });
     }
     if (command !== 'photo apply') throw Error('不认识这个照片墙动作');
     const plan = pending;
-    if (!plan || plan.token !== id) throw Error('请先用 photo plan 预览，再提供本次预览编号');
+    if (!plan || plan.token !== id) throw Error('请先用 photo plan、photo tags 或 photo clean 预览，再提供本次预览编号');
     pending = null;
     const { photo } = plan;
     function current() {
       verify();
-      if (plan.owner !== owner || plan.today !== today || now() >= plan.expires) throw Error('删除预览已失效，请重新预览');
+      if (plan.owner !== owner || plan.today !== today || now() >= plan.expires) throw Error('照片预览已失效，请重新预览');
+    }
+    if (plan.kind === 'tags') {
+      current();
+      const items = plan.changes.map(({ photo, add, remove }) => ({ ...refOf(photo), add, remove }));
+      const { status, data } = await notes.photoWall('tags', { items });
+      verify();
+      if (status !== 200) throw Error(data?.error || '未确认标签写入，请先复查照片墙');
+      if (data?.ok !== true || data.ownerId !== owner || !Array.isArray(data.photos) || data.photos.length !== items.length ||
+          plan.changes.some(({ photo, after }, i) => {
+            const row = data.photos[i];
+            return row?.id !== photo.id || !Array.isArray(row.tags) || row.tags.length !== after.length ||
+              after.some(tag => !row.tags.includes(tag));
+          })) throw Error('标签回执不完整，请先用 photo list 复查');
+      town.refreshPhotos?.();
+      return { applied: true, photos: data.photos };
+    }
+    if (plan.kind === 'clean') {
+      async function recheck() {
+        const checked = new Set();
+        for (const pair of plan.pairs) {
+          current();
+          if (!checked.has(pair.keep.id)) {
+            const keep = await lookup(pair.keep);
+            if (await notes.penPhotoFile(keep, true) !== pair.digest) throw Error('保留的原图已变化');
+            checked.add(keep.id);
+          }
+          if ((await inspect(pair.photo)).inspection !== pair.inspection) throw Error('原图有变化，请重新预览');
+        }
+        current();
+      }
+      await recheck();
+      current();
+      const rows = plan.pairs.map(({ keep, photo, inspection }) => ({ photo, keep: refOf(keep), inspection }));
+      return town.confirmPhotoCleanup({ owner, accountName: account.user.name, rows }, recheck, current);
     }
     async function reread() {
       current();

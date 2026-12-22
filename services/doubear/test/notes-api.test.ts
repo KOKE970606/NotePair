@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readModelCalls } from '../src/ledger.ts';
@@ -574,6 +574,29 @@ test('隔离主机把加星涂鸦板寄入知识库，跳过每日整理、过�
   const day = (await get('day?date=' + source.date)).data;
   assert.deepEqual(day.kbSent, ['boardabc']);
   assert.equal(day.notes.find((n: any) => n.noteId === source.noteId).body, body);
+  // 隔离主机核对整库重排，不能跨账号、改原板、重复寄送或额外调用模型。
+  const expectedOwnerId = (await get('status')).data.user.id;
+  const topic = { name: '路线规划', itemIds: [source.id], summary: '· 花店到公园\n　· 骑车' };
+  const request = { expectedOwnerId, version: overview.version, plan: { topics: [topic] } };
+  assert.equal((await post('kb/plan', request, bob)).status, 401);
+  const preview = await post('kb/plan', request);
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.data.topics, [topic]);
+  assert.deepEqual((await get('kb/overview')).data, overview);
+  const confirm = { expectedOwnerId, id: preview.data.id };
+  assert.equal((await post('kb/apply', confirm, bob)).status, 401);
+  const applied = await post('kb/apply', confirm);
+  assert.equal(applied.status, 200);
+  assert.equal(applied.data.tags[0].name, topic.name);
+  const changed = (await get('kb/tag?id=' + applied.data.tags[0].id)).data;
+  assert.deepEqual(changed.items, [source]);
+  assert.equal(changed.summary.text, topic.summary);
+  assert.equal(changed.summary.fresh, true);
+  assert.equal((await post('kb/apply', confirm)).status, 409);
+  const after = (await get('day?date=' + source.date)).data;
+  assert.deepEqual(after.kbSent, day.kbSent);
+  assert.equal(after.notes.find((n: any) => n.noteId === source.noteId).body, body);
+  assert.equal(requests.length, 1);
 });
 
 test('隔离主机的整理卡返回当次涂鸦板来源，模拟接口只收到文字和关系，旧预览不混入新板', async t => {
@@ -1020,6 +1043,39 @@ test('照片墙 HTTP：历史、标签筛选、权限、永久删除及旧客户
     assert.deepEqual(byDate.items, before.items);
     assert.equal(byDate.inspection, undefined);
     const confirm = { ...purge, workDate, inspection: before.inspection };
+    // 按手账日期含首尾，可跨页、叠加标签。历史相纸也能改签，不向其他账号暴露原图或摘要。
+    const span = 'photos?from=' + workDate + '&to=' + today + '&tag=构图&limit=1';
+    const page1 = (await get(span)).data;
+    assert.deepEqual([page1.from, page1.to, page1.items[0].assetId], [workDate, today, current.assetId]);
+    assert.deepEqual((await get(span + '&cursor=' + page1.nextCursor)).data.items, before.items);
+    for (const args of ['from=' + today, 'to=' + today, 'from=' + today + '&to=' + workDate,
+      'from=2006-02-31&to=' + today, 'from=' + workDate + '&to=' + today + '&date=' + today]) {
+      assert.equal((await get('photos?' + args)).status, 400);
+    }
+    const image = 'photos/image?expectedOwnerId=' + ownerId + '&id=' + assetId + '&date=' + workDate + '&rowVersion=1&digest=1';
+    assert.match((await get(image)).data.digest, /^[a-f0-9]{64}$/);
+    assert.equal((await call(base, bob, 'GET', '/api/notes/' + image)).status, 401);
+    assert.equal((await get(image.replace('rowVersion=1', 'rowVersion=2'))).status, 409);
+    const firstRef = { id: assetId, date: workDate, rowVersion: 1, tags: ['构图', '配色'] };
+    const keep = { id: current.assetId, date: today, rowVersion: 1, tags: ['构图'] };
+    const change = { ...firstRef, add: ['参考', '雨天'], remove: ['配色'] };
+    const batch = (items: unknown[]) => post('photos/tags', { expectedOwnerId: ownerId, items });
+    assert.equal((await batch([change, { ...keep, tags: [], add: ['冲突'], remove: [] }])).status, 409);
+    assert.equal((await batch([change, change])).status, 409);
+    assert.equal((await batch([{ ...change, add: ['配色'] }])).status, 400);
+    assert.equal((await batch([{ ...change, remove: [''] }])).status, 400);
+    assert.deepEqual((await inspect()).data.items, before.items);
+    assert.deepEqual((await batch([change])).data.photos[0].tags, ['参考', '构图', '雨天']);
+    assert.equal((await batch([change])).status, 409);
+    assert.equal((await batch([{ ...firstRef, tags: ['参考', '构图', '雨天'], add: ['配色'], remove: ['参考', '雨天'] }])).status, 200);
+    const clean = (saved: unknown) => post('photos/purge-duplicate', { ...confirm, keep: saved });
+    for (const invalid of [undefined, firstRef, { ...keep, tags: [] }, { ...keep, rowVersion: 2 }])
+      assert.equal((await clean(invalid)).status, 409);
+    const keeper = join(root, 'data', 'note-assets', ownerId, current.assetId + '.gif');
+    await writeFile(keeper, Buffer.from('GIF89a-xxxx'));
+    assert.equal((await clean(keep)).status, 409, '保留件同名同大小但内容变了');
+    assert.deepEqual(await readFile(path), bytes);
+    await writeFile(keeper, bytes);
     assert.equal((await post('photos/purge-confirmed', purge)).status, 400);
     assert.equal((await post('photos/purge-confirmed', { ...confirm, expectedOwnerId: undefined })).status, 400);
     assert.equal((await post('photos/purge-confirmed', { ...confirm, workDate: today })).status, 400);

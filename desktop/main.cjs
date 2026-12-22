@@ -693,7 +693,7 @@ app.whenReady().then(async () => {
         base: soloCheck ? path.resolve(__dirname, '..') : process.resourcesPath,
         root: path.join(publicRoot, 'journal'),
         onLost: () => {
-          if (!quitting) dialog.showErrorBox('NotePair', '本机服务已停止。请退出后重新打开 NotePair，本机稿会保留。');
+          if (!quitting) languages.error('soloStopped');
         },
       });
       config.serverUrl = personal.url;
@@ -703,7 +703,7 @@ app.whenReady().then(async () => {
       if (!config.serverUrl) { app.quit(); return; }
     }
   } catch {
-    dialog.showErrorBox('NotePair', '没有打开手账。请确认安装完整，数据目录可以写入。');
+    languages.error('startError');
     app.quit();
     return;
   }

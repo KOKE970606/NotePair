@@ -40,7 +40,11 @@ const commands = new Map([
   ['photo add', ['name', 'data', 'caption', 'near', ...layout]],
   ['photo update', ['id', 'caption', 'frame', 'tapeLayout', 'tapeCount', 'rot', ...layout]],
   ['photo open', []],
-  ['photo list', ['date', 'cursor', 'tag']],
+  ['photo list', ['date', 'cursor', 'tag', 'from', 'to']],
+  ['photo preview', ['id', 'date', 'version']],
+  ['photo duplicates', ['date', 'from', 'to', 'tag', 'similar', 'cursor']],
+  ['photo tags', ['data']],
+  ['photo clean', ['data']],
   ['photo plan', ['date', 'id', 'version']],
   ['photo apply', ['id']],
   ['sticker list', ['date', 'sketch']],
@@ -54,6 +58,8 @@ const commands = new Map([
   ['journal day', ['date']],
   ['kb list', []],
   ['kb read', ['id']],
+  ['kb plan', ['version', 'data']],
+  ['kb apply', ['id']],
   ['stats', ['year']],
 ]);
 
@@ -106,7 +112,7 @@ function validate(input) {
     if (key === 'command') continue;
     if (!fields.includes(key)) throw Error('这个动作不接受参数 ' + key);
     if (key === 'items') continue;
-    if (boolFields.includes(key) || key === 'urgent') {
+    if (boolFields.includes(key) || key === 'urgent' || key === 'similar') {
       if (typeof value !== 'boolean') throw Error('参数格式有误 ' + key);
       continue;
     }
@@ -172,20 +178,21 @@ function parseJsonObject(raw, fallbackEmpty = false) {
 }
 
 function createPen({ notes, town, desktopTray, nativeImage, available, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
-  const photos = createPhotoCommands({ notes, town });
+  const photos = createPhotoCommands({ notes, town, nativeImage });
   const stickers = createStickerCommands({ notes, town, version });
-  return async input => {
+  return async (input, connected = () => true) => {
     validate(input);
     const { unpack, writePaper, setPaperStar, setPaperFlags, paperTasks, setPaperTask, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
     const { command, id } = input;
     const account = notes.snapshot();
     const check = () => {
+      if (!connected()) throw Error('调用方已断开，停止后续操作');
       const state = notes.snapshot();
       if (!available() || !account.user || state.user?.id !== account.user.id || state.needsLogin || state.today !== account.today)
         throw Error('当前账号或日期不可用，请先打开 NotePair 并确认登录');
     };
     check();
-    const photoWall = ['photo open', 'photo list', 'photo plan', 'photo apply'].includes(command);
+    const photoWall = command.startsWith('photo ') && !['photo add', 'photo update'].includes(command);
     const page = await notes.penDay(photoWall ? undefined : input.date);
     check();
     if (photoWall) return photos(input, { account, page, check });
@@ -205,6 +212,29 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
         sketchColors: { fills: SKETCH_FILLS, inks: SKETCH_INKS, text: SKETCH_TEXT_COLORS,
           ribbons: require('./doodle-templates.js').palette.ribbons },
       };
+    }
+    if (command === 'kb plan' || command === 'kb apply') {
+      const preview = command === 'kb plan';
+      const body = { expectedOwnerId: account.user.id };
+      if (preview) {
+        if (!/^[a-f0-9]{64}$/.test(input.version || '')) throw Error('请先用 kb list 读取知识库版本，旧主机需要更新');
+        if (!input.data || Buffer.byteLength(input.data) > 800000) throw Error('请提供 800000 字节以内的知识库方案');
+        try { body.plan = JSON.parse(input.data); }
+        catch { throw Error('请提供合法的知识库方案 JSON'); }
+        body.version = input.version;
+      } else {
+        if (!/^[a-f0-9-]{36}$/.test(id || '')) throw Error('请提供 kb plan 返回的预览编号');
+        body.id = id;
+      }
+      const result = await notes.kb('POST', '/api/notes/kb/' + (preview ? 'plan' : 'apply'), body);
+      check();
+      if (result.status === 404) throw Error('请更新主机和桌面端后再整理知识库');
+      if (result.status !== 200 || !result.data?.[preview ? 'id' : 'applied']) {
+        if (!preview && (!result.status || result.status >= 500 || result.status === 200))
+          throw Error('写入回执不明，请用 kb list 和 kb read 核对，不要重发');
+        throw Error(result.data?.error || '知识库整理没有完成');
+      }
+      return { knowledge: result.data };
     }
     if (command === 'kb list' || command === 'kb read') {
       if (command === 'kb read' && !/^[\w-]{1,80}$/.test(id || '')) throw Error('请提供标签编号');
