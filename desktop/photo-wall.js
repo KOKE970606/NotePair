@@ -107,6 +107,10 @@ for (const dialog of document.querySelectorAll('dialog')) {
 
 let page, tag = '', unit = 'day', cursors = [''], busy = false, loading = false, refreshDue = false;
 let filters = [], mainNames = [];
+let chosenDate = '';
+const protectedPhoto = item => !!item && (item.protected === true || !!item.noteId || item.copies > 1);
+const cardTitle = item => [item.noteId && wallWord('sketchSource'), item.copies > 1 && wallWord('samePicture', { count: item.copies }),
+  item.tags.join(' · ')].filter(Boolean).join(' · ') || wallWord('cardHint');
 let anchor, preview, previewSourceId = '', detailClosing = false, pendingTag = '', drag, noticeTimer, refreshTimer;
 const wallHint = $('wallLoading'), wallLoading = paperLoading(wallHint);
 let waitingForPicture = false;
@@ -292,7 +296,7 @@ async function selectMain(name, fromSearch = false) {
     return;
   }
   closeBubble();
-  await navigate(name, ['']);
+  await navigate(name, [''], false, name ? chosenDate : '');
   if (fromSearch && name === filters[0]) currentTape()?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (name && name === filters[0]) openBubble('related');
 }
@@ -652,6 +656,7 @@ function localizeCardMenu(card) {
   items.untag.hidden = !tag;
   items.untag.title = wallWord('untagTitle', { tag });
   items.trash.lastChild.textContent = wallWord('deletePhotos');
+  items.trash.hidden = protectedPhoto(card._item);
 }
 function makeCardMenuItem(act, iconId, className, onClick) {
   const btn = el('button', className || 'menu-item');
@@ -669,7 +674,7 @@ function makeCard(item, index) {
   card.dataset.id = item.assetId;
   card._item = item;
   card._index = index;
-  card.title = item.tags.length ? item.tags.join(' · ') : wallWord('cardHint');
+  card.title = cardTitle(item);
   const picture = el('span', 'picture'), pic = el('img');
   pic.dataset.id = item.assetId;
   pic.alt = '';
@@ -819,6 +824,11 @@ function size(bytes) {
   return Math.ceil(bytes / 1024) + ' KB';
 }
 function updateFooter() {
+  $('dateFilter').hidden = page.scope !== 'wall';
+  $('dateValue').textContent = chosenDate;
+  $('wallDateInput').value = chosenDate;
+  $('wallDateInput').max = page.today || '';
+  $('clearDate').hidden = !chosenDate;
   $('space').innerHTML = icon('stack');
   const count = wallCount('photoCount', page.count);
   $('space').append(wallWord('spaceSummary', { count: filters.length ? page.total + ' / ' + count : count, size: size(page.bytes) }));
@@ -827,7 +837,7 @@ function updateFooter() {
   $('prev').disabled = cursors.length === 1;
   $('next').disabled = !page.nextCursor;
   $('empty').hidden = page.items.length > 0;
-  hintKey = 'emptyHint';
+  hintKey = chosenDate ? 'emptyDay' : 'emptyHint';
   $('hint').textContent = wallWord(hintKey);
   $('retry').hidden = true;
 }
@@ -837,7 +847,7 @@ function listErrorKey(status) {
   return 'connectFailed';
 }
 function canRefresh() { return !busy && !drag && !loading && !editor.open && !document.querySelector('dialog[open]'); }
-async function navigate(selection, stack, keep = false) {
+async function navigate(selection, stack, keep = false, requestedDate = chosenDate) {
   if (!canRefresh()) return;
   let next = Array.isArray(selection) ? selection : (selection ? [selection] : []);
   loading = true;
@@ -849,7 +859,8 @@ async function navigate(selection, stack, keep = false) {
   try {
     let data;
     for (;;) {
-      const res = await api.list({ tag: next.length > 1 ? next : next[0] || '', cursor: stack.at(-1) });
+      const res = await api.list({ tag: next.length > 1 ? next : next[0] || '', cursor: stack.at(-1),
+        ...(requestedDate && { date: requestedDate }) });
       if (res.status !== 200) {
         const err = new Error(wallWord(listErrorKey(res.status)));
         err.key = listErrorKey(res.status);
@@ -873,6 +884,7 @@ async function navigate(selection, stack, keep = false) {
       const live = new Set(data.items.map(item => item.assetId));
       for (const id of ratios.keys()) if (!live.has(id)) ratios.delete(id);
     }
+    chosenDate = requestedDate;
     filters = next;
     // 「摘下标签」会写入相纸。组合筛选时让用户在编辑器里明确选择要摘哪一张。
     tag = filters.length === 1 ? filters[0] : '';
@@ -895,7 +907,7 @@ async function navigate(selection, stack, keep = false) {
         const card = cards.get(item.assetId);
         if (!card) continue;
         card._item = item;
-        card.title = item.tags.join(' · ') || wallWord('cardHint');
+        card.title = cardTitle(item);
         localizeCardMenu(card);
         renderCardTags(card._tagsBox, item, pop?.ids.has(item.assetId) ? pop.tags : null);
       }
@@ -934,6 +946,16 @@ window.addEventListener('focus', () => {
 });
 for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close', () => { if (refreshDue) scheduleRefresh(); });
 $('refresh').onclick = $('retry').onclick = reload;
+$('pickDate').onclick = () => {
+  if (!canRefresh()) return;
+  $('wallDateInput').showPicker();
+};
+$('wallDateInput').onchange = async () => {
+  const date = $('wallDateInput').value;
+  if (date !== chosenDate) await navigate([], [''], false, date);
+  $('wallDateInput').value = chosenDate;
+};
+$('clearDate').onclick = () => navigate([], [''], false, '');
 $('prev').onclick = () => page && navigate(filters, cursors.slice(0, -1));
 $('next').onclick = () => page && navigate(filters, [...cursors, page.nextCursor]);
 for (const button of document.querySelectorAll('[data-unit]')) button.onclick = () => {
@@ -956,7 +978,7 @@ function updateSelection() {
   $('chosen').textContent = pendingTag ? wallWord('chosenPending', { tag: pendingTag, count: countText }) : countText;
   $('untag').hidden = !tag || !picked.size;
   $('untag').title = wallWord('untagTitle', { tag });
-  $('trash').hidden = !picked.size;
+  $('trash').hidden = !picked.size || [...picked].some(id => protectedPhoto(cards.get(id)?._item));
   $('label').lastChild.textContent = wallWord(pendingTag ? 'applyTag' : 'addTags');
   for (const btn of $('tools').querySelectorAll('button')) btn.disabled = busy;
   if (showTools) requestAnimationFrame(() => paintHandFrame($('tools'), 7));
@@ -1219,6 +1241,7 @@ async function applyTags(changes, targetIds = null) {
 async function removePhotos(targetIds = null) {
   const ids = targetIds ?? [...picked];
   if (busy || loading || !ids.length) return;
+  if (ids.some(id => protectedPhoto(cards.get(id)?._item))) return notice(() => wallWord('protectedPhoto'));
   busy = true;
   updateSelection();
   try {
@@ -1434,6 +1457,7 @@ window.addEventListener('resize', () => {
   if (!$('tools').hidden) paintHandFrame($('tools'), 7);
 });
 window.addEventListener('keydown', e => {
+  if (e.target === $('wallDateInput')) return;
   if (!page || e.isComposing || busy || loading || drag) return;
   if (iconTarget || bubble) {
     if (e.key === 'Escape') {
@@ -1508,7 +1532,7 @@ function localizeWall() {
     for (const item of page.items) {
       const card = cards.get(item.assetId);
       if (!card) continue;
-      card.title = item.tags.length ? item.tags.join(' · ') : wallWord('cardHint');
+      card.title = cardTitle(item);
       localizeCardMenu(card);
       renderCardTags(card._tagsBox, item);
     }

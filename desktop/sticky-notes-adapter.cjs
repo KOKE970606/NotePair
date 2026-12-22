@@ -266,6 +266,7 @@ function createStickyNotesAdapter({
       items: itemsOf(latest),
       stickers: latest.stickers || [],
       stickerLibrary: latest.stickerLibrary || [],
+      sketchPhotoKey: latest.sketchPhotoKey || '',
       detached: [],
       error: [...rejected.values()][0]?.error || latest.error || lastError,
       today: latest.today,

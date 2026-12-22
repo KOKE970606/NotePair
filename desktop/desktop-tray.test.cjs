@@ -354,6 +354,45 @@ test('外部文件夹或网页拖进盒子会先在桌面建快捷方式再放�
   }
 });
 
+test('外拖只认舞台和当前归属，真实路径从列表反查，拒绝重入、伪路径、虚拟项目和过期请求', async () => {
+  const desk = tempDir();
+  const first = path.join(desk, '今日图.png'), second = path.join(desk, '这是快捷方式.lnk');
+  fs.writeFileSync(first, '原文');
+  fs.writeFileSync(second, '快捷方式替身');
+  const h = harness([{ items: [{ key: 'file', parsePath: first },
+    { key: 'virtual', parsePath: second, isVirtual: true }, { key: 'out', parsePath: path.join(desk, 'sub', 'x') }] }],
+  { watchDesktop: [desk], screen: { dipToScreenPoint: ({ x, y }) => ({ x: x * 2, y: y * 2 }) } });
+  h.items.push({ key: 'link', name: '这是快捷方式', parsePath: second, x: 101, y: 105 });
+  const sent = [], pending = Promise.withResolvers();
+  h.helper.dragFile = async (_, file) => { sent.push(file); return pending.promise; };
+  h.helper.dragTarget = async (_, point) => point ? point : 'external';
+  try {
+    await h.tray.start();
+    const stage = h.windows.created[0];
+    const drag = h.ipc.handleMap.get('tray:drag-file');
+    const target = h.ipc.handleMap.get('tray:drag-target');
+    assert.equal(await target(ev(h.town)), null);
+    assert.equal(await target(ev(stage)), 'external');
+    assert.deepEqual(await target(ev(stage), { x: -73, y: 55 }), { x: -146, y: 110 });
+    const boxId = h.ids[0];
+    const row = { key: 'file', boxId, parsePath: second, at: Date.now() };
+    assert.equal((await drag(ev(h.town), row)).ok, false);
+    for (const patch of [{ key: 'virtual' }, { key: 'out' }, { key: 'missing' }, { boxId: null }, { at: row.at - 500 }]) {
+      assert.equal((await drag(ev(stage), { ...row, ...patch })).ok, false);
+    }
+    const task = drag(ev(stage), row);
+    assert.equal((await drag(ev(stage), row)).ok, false);
+    const drop = await h.ipc.handleMap.get('tray:drop-external')(ev(stage), { boxId, paths: [first] });
+    assert.equal(drop.reason, 'busy');
+    pending.resolve({ ok: true, copied: true });
+    assert.equal((await task).copied, true);
+    assert.equal((await drag(ev(stage), { key: 'link', boxId: null, at: Date.now() })).copied, true);
+    assert.deepEqual(sent, [first, second]);
+    assert.equal(h.store.getBox(boxId).items[0].key, 'file');
+    assert.equal(fs.readFileSync(first, 'utf8'), '原文');
+  } finally { await h.tray.stop(); }
+});
+
 test('舞台复制按键查真实路径，粘贴独立文件、文件夹和快捷方式，同名不覆盖', async () => {
   const dir = tempDir();
   const desk = path.join(dir, '桌面');
@@ -1337,6 +1376,7 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
     trayStageApi: {
       stageReady() {},
       getState: () => Promise.resolve({ ok: true, ...curState }),
+      dragTarget: async () => 'desktop',
       updateBox: () => Promise.resolve({ ok: true }),
       putItem: async (boxId, item, slot) => {
         curState = {

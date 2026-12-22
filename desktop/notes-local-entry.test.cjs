@@ -321,6 +321,8 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'copyItems',
     'deleteItem',
     'dissolveBox',
+    'dragFile',
+    'dragTarget',
     'dropExternal',
     'filePath',
     'focusWindow',
@@ -339,6 +341,8 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
   ]);
   assert.match(preload, /getFeel: \(\) => ipcRenderer\.invoke\('tray:feel'\)/);
   assert.match(preload, /copyItems: \(keys\) => ipcRenderer\.invoke\('tray:copy-items', \{ keys \}\)/);
+  assert.match(preload, /dragTarget: \(point\) => ipcRenderer\.invoke\('tray:drag-target', point\)/);
+  assert.match(preload, /dragFile: \(key, boxId\) => ipcRenderer\.invoke\('tray:drag-file', \{ key, boxId, at: Date\.now\(\) \}\)/);
   assert.match(preload, /pasteItems: \(boxId\) => ipcRenderer\.invoke\('tray:paste-items', \{ boxId \}\)/);
   assert.match(preload, /stageReady: \(\) => ipcRenderer\.send\('tray:stage-ready'\)/);
   assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(preload), '通道名必须写死');

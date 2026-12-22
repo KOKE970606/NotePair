@@ -2,7 +2,7 @@
 //
 // 只做这些事：读桌面图标、抽出带透明通道的图标、临时藏起或放回系统桌面图标、
 // 把窗口挂到桌面那一层、用系统自己的方式打开和弹出右键菜单。
-// 收纳本身不搬文件。复制和粘贴时才与 Windows 交换文件列表，外拖可建快捷方式。
+// 收纳本身不搬文件。外拖只向目标提供文件的复制操作，不改剪贴板；外部文件拖进盒子可建快捷方式。
 // 不写注册表。退出或标准输入关掉时，只恢复本次藏过的图标。
 //
 // 图标和坐标走 IShellWindows → IFolderView。高清图走 SHGetImageList，不用 IShellItemImageFactory。
@@ -13,6 +13,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using Clipboard = System.Windows.Forms.Clipboard;
+using Forms = System.Windows.Forms;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -75,6 +76,7 @@ static class TrayHelper
     static bool hidDesktop;
     static int drainDepth;
     static volatile bool inContextMenu;
+    static int draggingFile;
     static IImageList jumboList;
     static IImageList extraList;
 
@@ -383,6 +385,13 @@ static class TrayHelper
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPhysicalPoint(POINT point);
+    [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll")] static extern bool GetPhysicalCursorPos(out POINT point);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern IntPtr GetCapture();
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEventProc callback, uint process, uint thread, uint flags);
     [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
@@ -572,6 +581,145 @@ static class TrayHelper
         if (list == IntPtr.Zero) list = FindWindowEx(defView, IntPtr.Zero, "SysListView32", null);
     }
 
+    static bool PrimaryDown()
+    {
+        // GetAsyncKeyState 看物理按钮，照顾左右键互换的桌面。
+        return GetAsyncKeyState(GetSystemMetrics(23) == 0 ? 1 : 2) < 0;
+    }
+
+    // 舞台挂在 Explorer 下，也有没能挂接时的独立窗口模式。不能用进程名判断：
+    // 文件资源管理器窗口同样属于 Explorer，却可以接收拖入。
+    static string DragTarget(IntPtr stage, POINT point)
+    {
+        if (stage == IntPtr.Zero || !IsWindowVisible(stage)) return null;
+        lock (gate) if (!attached.ContainsKey(stage.ToInt64())) return null;
+        IntPtr hit = WindowFromPhysicalPoint(point);
+        if (hit == IntPtr.Zero) return null;
+        for (int depth = 0; depth < 32; depth++)
+        {
+            if (hit == stage) return "desktop";
+            IntPtr parent = GetAncestor(hit, GA_PARENT);
+            if (parent == IntPtr.Zero || parent == GetDesktopWindow()) break;
+            hit = parent;
+        }
+        var name = new StringBuilder(256);
+        if (GetClassName(hit, name, name.Capacity) == 0) return null;
+        return IsDesktopHost(name.ToString()) ? "desktop" : "external";
+    }
+
+    internal static bool IsDesktopHost(string root)
+    {
+        return root == "WorkerW" || root == "Progman";
+    }
+
+    static bool OverApplication(IntPtr stage)
+    {
+        POINT point;
+        return GetPhysicalCursorPos(out point) && DragTarget(stage, point) == "external";
+    }
+
+    internal static Forms.DataObject FileOffer(string file)
+    {
+        if (!File.Exists(file) || !Path.IsPathRooted(file)) return null;
+        var data = new Forms.DataObject();
+        data.SetFileDropList(new StringCollection { file });
+        return data;
+    }
+
+    internal const Forms.DragDropEffects AllowedFileEffect = Forms.DragDropEffects.Copy;
+
+    internal static bool CanStartDrag(long age, bool held, bool overApp)
+    {
+        return age >= 0 && age <= 250 && held && overApp;
+    }
+
+    internal static Forms.DragAction GuardDrop(Forms.DragAction action, bool escape, bool overApp)
+    {
+        if (escape || (action == Forms.DragAction.Drop && !overApp)) return Forms.DragAction.Cancel;
+        return action;
+    }
+
+    // 只在一次 OLE 拖动的 STA 上使用。松手留给 OLE 半秒处理，超时或重新按下只能取消，
+    // 不能拿下一次按压补投。总时限早于主进程 120 秒的请求超时。
+    internal sealed class FileDragGuard
+    {
+        long releasedAt = -1;
+        bool cancelled;
+        bool handedOff;
+
+        internal bool Cancel(long elapsed, bool held, bool escape)
+        {
+            if (handedOff) return false;
+            if (!held && releasedAt < 0) releasedAt = elapsed;
+            if (escape || elapsed >= 110000 || (releasedAt >= 0 && (held || elapsed - releasedAt >= 500)))
+                cancelled = true;
+            return cancelled;
+        }
+
+        internal Forms.DragAction Next(Forms.DragAction action, long elapsed, bool held, bool escape, bool overApp)
+        {
+            if (Cancel(elapsed, held, escape)) return Forms.DragAction.Cancel;
+            var next = GuardDrop(action, escape, overApp && !held);
+            if (next == Forms.DragAction.Drop) handedOff = true;
+            return next;
+        }
+    }
+
+    // OLE 的消息循环可能一直等到用户松手。独立 STA 负责拖放，主线程继续处理舞台监护、退出和图标恢复。
+    static void DragFile(int id, IntPtr stage, string file, long at)
+    {
+        if (Interlocked.CompareExchange(ref draggingFile, 1, 0) != 0) { ReplyFail(id, "busy"); return; }
+        var worker = new Thread(delegate()
+        {
+            bool copied = false;
+            try
+            {
+                Forms.Application.OleRequired();
+                var data = FileOffer(file);
+                if (data == null) return;
+                using (var source = new Forms.Control())
+                using (var timer = new Forms.Timer { Interval = 80 })
+                {
+                    var guard = new FileDragGuard();
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    timer.Tick += delegate
+                    {
+                        if (!guard.Cancel(clock.ElapsedMilliseconds, PrimaryDown(), GetAsyncKeyState(27) < 0)) return;
+                        // 只释放这次拖放专用线程自己的捕获，绝不接管其他窗口。
+                        var capture = GetCapture();
+                        if (capture != IntPtr.Zero && GetWindowThreadProcessId(capture, IntPtr.Zero) == GetCurrentThreadId())
+                            ReleaseCapture();
+                    };
+                    source.QueryContinueDrag += delegate(object sender, Forms.QueryContinueDragEventArgs args)
+                    {
+                        // 回到舞台或原生桌面时不向自己投放，避免重复入盒、移动原件或建立快捷方式。
+                        args.Action = guard.Next(args.Action, clock.ElapsedMilliseconds, PrimaryDown(), args.EscapePressed,
+                            args.Action == Forms.DragAction.Drop && OverApplication(stage));
+                        if (args.Action != Forms.DragAction.Continue) timer.Stop();
+                    };
+                    long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    if (!CanStartDrag(now - at, PrimaryDown(), OverApplication(stage))) return;
+                    timer.Start();
+                    copied = source.DoDragDrop(data, AllowedFileEffect) == Forms.DragDropEffects.Copy;
+                }
+            }
+            catch (Exception ex) { Log(ex.GetType().Name); }
+            finally
+            {
+                Interlocked.Exchange(ref draggingFile, 0);
+                try { ReplyOk(id, "\"copied\":" + (copied ? "true" : "false")); }
+                catch (IOException) { }
+            }
+        });
+        try
+        {
+            worker.IsBackground = true;
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+        }
+        catch { Interlocked.Exchange(ref draggingFile, 0); throw; }
+    }
+
     static void Handle(string line)
     {
         JVal root = JVal.Parse(line);
@@ -588,6 +736,23 @@ static class TrayHelper
     static void Dispatch(int id, string cmd, JVal root)
     {
         if (cmd == "ping") { ReplyOk(id, null); return; }
+        if (cmd == "dragTarget")
+        {
+            var stage = HwndOf(root, "hwnd");
+            POINT point;
+            if (root.Get("x") != null && root.Get("y") != null)
+                point = new POINT { x = root.Int("x", 0), y = root.Int("y", 0) };
+            else if (!PrimaryDown() || !GetPhysicalCursorPos(out point)) { ReplyFail(id, "released"); return; }
+            ReplyOk(id, "\"target\":" + Js(DragTarget(stage, point)));
+            return;
+        }
+        if (cmd == "dragFile")
+        {
+            long at;
+            if (!long.TryParse(root.Str("at"), out at)) { ReplyFail(id, "expired"); return; }
+            DragFile(id, HwndOf(root, "hwnd"), root.Str("parsePath"), at);
+            return;
+        }
         if (cmd == "quit")
         {
             Cleanup();

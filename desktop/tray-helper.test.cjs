@@ -365,6 +365,42 @@ test('收纳盒恢复隐藏和重建的输入子窗、被桌面视图挡住的�
   }
 });
 
+test('文件外拖的独立 STA 消息不会阻挡探测，旧助手不确认落点', async () => {
+  const ctx = scripted();
+  await untilReady(ctx);
+  const input = ctx.children[0];
+  const drag = ctx.helper.dragFile(11, 'Q:\\桌面\\中文.txt', 1234);
+  const point = ctx.helper.dragTarget(11, { x: -21, y: 68 });
+  await new Promise(resolve => setImmediate(resolve));
+  const [first, second] = input.written.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(first, { cmd: 'dragFile', id: first.id, hwnd: '11', parsePath: 'Q:\\桌面\\中文.txt', at: 1234 });
+  assert.deepEqual(second, { cmd: 'dragTarget', id: second.id, hwnd: '11', x: -21, y: 68 });
+  input.stdout.emit('data', JSON.stringify({ id: second.id, ok: false, error: 'unknown' }) + '\n');
+  assert.equal(await point, null);
+  input.stdout.emit('data', JSON.stringify({ id: first.id, ok: true, copied: false }) + '\n');
+  assert.deepEqual(await drag, { ok: true, copied: false });
+});
+
+test('模拟接收端读取原生 CF_HDROP，核对中文、快捷方式、只复制、取消和拖回', {
+  skip: process.platform !== 'win32',
+}, (t) => {
+  const compiler = ['Framework64', 'Framework']
+    .map(name => path.join(process.env.WINDIR, 'Microsoft.NET', name, 'v4.0.30319', 'csc.exe'))
+    .find(file => fs.existsSync(file));
+  if (!compiler) return t.skip('本机没有 .NET Framework 编译器');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-drop-test-'));
+  const exe = path.join(dir, 'FileDragTest.exe');
+  const options = { windowsHide: true, timeout: 30000 };
+  try {
+    execFileSync(compiler, ['/nologo', '/platform:x64', '/main:FileDragTest', '/r:System.Drawing.dll',
+      '/r:System.Windows.Forms.dll', '/out:' + exe, path.join(__dirname, 'tray-helper', 'TrayHelper.cs'),
+      path.join(__dirname, 'tray-helper', 'FileDrag.test.cs')], options);
+    execFileSync(exe, [dir], options);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test('实机只读列出桌面图标', {
   skip: process.platform !== 'win32' || !fs.existsSync(helperExe),
   timeout: 180000,

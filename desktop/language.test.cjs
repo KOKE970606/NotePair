@@ -754,7 +754,8 @@ test('涂鸦与贴纸只保留兼容字段、上传文件名与实际错误输�
     for (const locale of ['zh-CN', 'en']) {
       ui.set(locale);
       for (const key of Object.keys(groups[group])) {
-        const value = ui.t(group + '.' + key, { group: 'Friday' });
+        const value = ui.t(group + '.' + key, { group: 'Friday', percent: 125 });
+        if (key === 'zoomHint') assert.match(value, /125%/);
         if (locale === 'en') assert.doesNotMatch(value, /[\u4e00-\u9fff]/, key);
       }
     }

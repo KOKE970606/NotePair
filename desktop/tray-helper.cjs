@@ -311,6 +311,17 @@ function createTrayHelper(opts) {
     return { ok: !!msg.ok, error: msg.error };
   }
 
+  // 只在舞台拖动期间检查，慢回执不能触发下一次操作。
+  async function dragTarget(hwnd, point) {
+    const msg = await rpc('dragTarget', { hwnd: hwndText(hwnd), ...point }, 350);
+    return msg.ok ? msg.target : null;
+  }
+
+  async function dragFile(hwnd, parsePath, at) {
+    const msg = await rpc('dragFile', { hwnd: hwndText(hwnd), parsePath, at }, CONTEXT_MENU_TIMEOUT_MS);
+    return { ok: !!msg.ok, copied: !!msg.copied };
+  }
+
   async function clipboardFiles() {
     const msg = await rpc('clipboardFiles', {}, REQUEST_TIMEOUT_MS);
     if (!msg.ok || !Array.isArray(msg.paths)) throw new Error('读取文件剪贴板失败');
@@ -337,6 +348,8 @@ function createTrayHelper(opts) {
     openContextMenu,
     resolvePaths,
     copyFiles,
+    dragTarget,
+    dragFile,
     clipboardFiles,
     recycleItem,
     createShortcut,

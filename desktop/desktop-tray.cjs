@@ -63,6 +63,7 @@ function createDesktopTray(opts) {
   let deleting = false;
   let pasting = false;
   let dropping = false;
+  let draggingFile = false;
   let stateSeq = 0;
   let wired = false;
   let liveSync = false;
@@ -899,6 +900,30 @@ function createDesktopTray(opts) {
         return { ok: false, reason: error.message };
       }
     });
+    // 移动时查当前物理光标，松手时单独复核事件落点，防止把外部窗口当作它背后的盒子。
+    ipcMain.handle('tray:drag-target', async (event, point) => {
+      if (!isStage(event) || stopping || draggingFile) return null;
+      if (point && (!Number.isFinite(point.x) || !Number.isFinite(point.y))) return null;
+      try {
+        const target = await trayHelper.dragTarget(stageWin.getNativeWindowHandle(), point && toScreenPoint(point.x, point.y));
+        return isStage(event) ? target : null;
+      } catch { return null; }
+    });
+    ipcMain.handle('tray:drag-file', async (event, payload) => {
+      if (!isStage(event) || stopping || draggingFile || deleting || dropping || pasting) return { ok: false };
+      const { key, boxId, at } = payload || {};
+      const age = Date.now() - at;
+      if (!Number.isSafeInteger(at) || age < 0 || age > 250 || typeof key !== 'string') return { ok: false };
+      const items = boxId === null ? loose : trayStore.getBox(boxId)?.items;
+      const item = items?.find(entry => entry.key === key);
+      if (!item || item.isVirtual || !isInDesktopDir(item.parsePath) ||
+          /[\0*?]/.test(item.parsePath) || path.resolve(item.parsePath) !== item.parsePath) return { ok: false };
+      draggingFile = true;
+      try {
+        return await trayHelper.dragFile(stageWin.getNativeWindowHandle(), item.parsePath, at);
+      } catch { return { ok: false }; }
+      finally { draggingFile = false; }
+    });
     // 舞台只给项目键。路径取自当前列表，不能让网页指定任意文件或粘贴目录。
     ipcMain.handle('tray:copy-items', async (event, payload) => {
       if (!isStage(event)) return { ok: false, reason: 'window' };
@@ -991,7 +1016,7 @@ function createDesktopTray(opts) {
     ipcMain.handle('tray:drop-external', async (event, payload) => {
       if (!isStage(event) || !payload || typeof payload.boxId !== 'string') return { ok: false, reason: 'window' };
       if (!trayStore.getBox(payload.boxId)) return { ok: false, reason: 'missing' };
-      if (dropping || deleting || pasting) return { ok: false, reason: 'busy' };
+      if (draggingFile || dropping || deleting || pasting) return { ok: false, reason: 'busy' };
       const rawPaths = Array.isArray(payload.paths) ? payload.paths.filter((v) => typeof v === 'string' && v) : [];
       const rawUrls = Array.isArray(payload.urls) ? payload.urls.filter((v) => typeof v === 'string' && /^https?:\/\//i.test(v)) : [];
       if (!rawPaths.length && !rawUrls.length) return { ok: false, reason: 'empty' };

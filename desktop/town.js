@@ -146,6 +146,13 @@ function catchKb() {
 }
 if (town) {
   document.body.classList.add('town');
+  // 记住这页上最后拿起的相纸或贴纸。只调显示顺序，不重挂节点，保留批注光标和拖动捕获。
+  board.addEventListener('pointerdown', event => {
+    const media = event.target.closest('.note.photo, .board-sticker');
+    if (!media || media.parentElement !== board || event.button !== 0 || media.classList.contains('is-front-media')) return;
+    board.querySelector('.is-front-media')?.classList.remove('is-front-media');
+    media.classList.add('is-front-media');
+  }, true);
   // 每次打开面板只选一次。翻日、重绘和切语言都不打扰它。
   const bear = document.querySelector('.board-bear img');
   const writing = Math.random() < .3;
@@ -1683,8 +1690,14 @@ document.addEventListener('pointermove', event => {
     // 小镇里往右拉不超过画板右沿。
     const room = town && !floatId ? boardWidth() - node.offsetLeft : Infinity;
     if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : sketch ? 460 : 220, Math.min(photo ? 2000 : sketch ? 1080 : 760, room, gesture.original.width + dx))}px`;
-    if (gesture.kind !== 'resize-x') {
-      const height = Math.max(photo ? 80 : sketch ? 280 : 180, Math.min(photo ? 2000 : 940, gesture.original.height + dy));
+    if (sketch && town && gesture.kind !== 'resize-x') {
+      // 抓住右下角贴着面板边缘可连续拉长或收短，只改外框，不改板内的纸和视图。
+      const direction = Math.sign(dy - (gesture.point?.dy ?? 0)) || gesture.point?.direction || 0;
+      gesture.point = { x: event.clientX, y: event.clientY, dy, direction };
+      resizeSketchFrame();
+      if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollWhileDragging);
+    } else if (gesture.kind !== 'resize-x') {
+      const height = Math.max(photo ? 80 : 180, Math.min(photo ? 2000 : 940, gesture.original.height + dy));
       node.style.setProperty(heightProperty(gesture.original), `${height}px`);
     }
   } else if (!floatId && !state.detached.includes(gesture.id)) {
@@ -1723,7 +1736,12 @@ function updateDraggedItem() {
   const boardOnly = current.original.kind === 'photo' || isTape(current.original);
   const maxLeft = boardOnly ? Math.max(0, board.clientWidth - node.offsetWidth) : Infinity;
   node.style.left = `${Math.min(maxLeft, Math.max(0, current.original.x + dx))}px`;
-  node.style.top = `${Math.max(8, current.original.y + dy + viewport.scrollTop - current.scrollTop)}px`;
+  node.style.top = `${Math.max(8, Math.min(20_000, current.original.y + dy + viewport.scrollTop - current.scrollTop))}px`;
+}
+function resizeSketchFrame() {
+  const height = gesture.original.height + gesture.point.dy + viewport.scrollTop - gesture.scrollTop;
+  gesture.frameHeight = Math.max(280, Math.min(DoodleTemplates.canvasMaxHeight, height));
+  nodes.get(gesture.id).style.height = gesture.frameHeight + 'px';
 }
 function scrollWhileDragging() {
   scrollFrame = 0;
@@ -1735,18 +1753,25 @@ function scrollWhileDragging() {
   const cardNearBottom = gesture.movingDown && y >= rect.top + rect.height * 0.5
     ? gripBottom - rect.bottom + 16 : 0;
   const downwardPressure = Math.max(y - rect.bottom + 56, cardNearBottom);
-  const speed = downwardPressure > 0 ? Math.min(16, Math.ceil(downwardPressure / 4))
+  let speed = downwardPressure > 0 ? Math.min(16, Math.ceil(downwardPressure / 4))
     : y < rect.top + 35 ? -Math.ceil((35 - (y - rect.top)) / 4) : 0;
+  if (gesture.frameHeight) {
+    if (Math.sign(speed) !== gesture.point.direction) return;
+    speed = Math.max(280 - gesture.frameHeight, Math.min(speed, DoodleTemplates.canvasMaxHeight - gesture.frameHeight));
+  }
   if (!speed || (speed < 0 && viewport.scrollTop === 0)) return;
   if (speed > 0) {
     const needed = viewport.scrollTop + viewport.clientHeight + 128;
-    board.style.height = `${Math.min(20_940, Math.max(board.offsetHeight, needed))}px`;
+    // 纸的顶边最大坐标仍是 20,000，底边还要容下整张长板和页尾留白。
+    const limit = gesture.frameHeight ? gesture.original.y + DoodleTemplates.canvasMaxHeight + 55 : 20_940;
+    board.style.height = `${Math.max(board.offsetHeight, Math.min(limit, needed))}px`;
   }
   const before = viewport.scrollTop;
   viewport.scrollTop += speed;
   if (viewport.scrollTop === before) return;
   if (speed > 0) gesture.scrolledDown = true;
-  updateDraggedItem();
+  if (gesture.frameHeight) resizeSketchFrame();
+  else updateDraggedItem();
   scrollFrame = requestAnimationFrame(scrollWhileDragging);
 }
 function endGesture(event) {
@@ -1793,7 +1818,7 @@ function endGesture(event) {
       // 桌面贴窗口里拖动只是挪窗口，不动贴里的东西；加高、滚动画板只属于小镇窗口。
       // 原来这里在桌面贴里也加高画板，纸跟着变长、下半截跑出窗口，缩放角和折起的那一条都看不见了。
       if (!floatId) {
-        board.style.height = `${Math.max(current.boardHeight, Math.min(20_940, node.offsetTop + node.offsetHeight + 55))}px`;
+        board.style.height = `${Math.max(current.boardHeight, node.offsetTop + node.offsetHeight + 55)}px`;
         if (town && current.scrolledDown && event?.type === 'pointerup' && current.original.kind === 'note'
             && !state.detached.includes(current.id) && node.offsetHeight <= viewport.clientHeight) {
           const bottom = node.offsetTop + node.offsetHeight + 16;

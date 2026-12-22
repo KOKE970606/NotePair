@@ -339,6 +339,7 @@
       cannotReadImage: ['暂时无法读取这张图', 'Couldn’t read this image.'],
       readImageFailed: ['这张图片没有读成功', 'Couldn’t load this image.'],
       boardFull: ['这张涂鸦板已经放满了', 'This sketchboard is full.'],
+      zoomHint: ['当前 {percent}%。滚轮缩放，Ctrl + 滚轮上下翻，空格拖动。点击或按 Ctrl + 0 回到 100%。', 'Zoom {percent}%. Scroll to zoom, Ctrl + scroll to move vertically, Space + drag to pan. Click or press Ctrl + 0 to reset.'],
       moveToBoardHint: ['请把图片放到今天的大画板上', 'Drop the image onto today’s board.'],
       moveToSketchFailed: ['图片未能移入涂鸦板', 'Couldn’t move image into this sketchboard.'],
       copyReselect: ['请重新选中组件复制', 'Select the item again to copy it.'],

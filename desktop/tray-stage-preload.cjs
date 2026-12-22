@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('trayStageApi', {
   contextMenu: (parsePath, x, y) => ipcRenderer.invoke('tray:context-menu', { parsePath, x, y }),
   deleteItem: (parsePath, key, boxId) => ipcRenderer.invoke('tray:delete-item', { parsePath, key, boxId }),
   copyItems: (keys) => ipcRenderer.invoke('tray:copy-items', { keys }),
+  dragTarget: (point) => ipcRenderer.invoke('tray:drag-target', point),
+  dragFile: (key, boxId) => ipcRenderer.invoke('tray:drag-file', { key, boxId, at: Date.now() }),
   pasteItems: (boxId) => ipcRenderer.invoke('tray:paste-items', { boxId }),
   dropExternal: (boxId, payload) => ipcRenderer.invoke('tray:drop-external', { boxId, ...payload }),
   setStageShape: (rects) => ipcRenderer.send('tray:stage-shape', rects),

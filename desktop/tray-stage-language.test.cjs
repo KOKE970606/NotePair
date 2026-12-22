@@ -204,13 +204,13 @@ async function stage(initial) {
     loose: [{ ...item('file', '中文混排VeryLongDesktopShortcut.lnk'), x: -810, y: 20 },
       { ...item('sys', '回收站'), x: -810, y: 120, isVirtual: true }],
   };
-  const replies = { getState: () => structuredClone(data) };
+  const replies = { getState: () => structuredClone(data), dragTarget: () => 'desktop' };
   const api = {
     onState(fn) { stateListener = fn; }, onBlur() {},
     setStageShape(rects) { api.shape = rects; },
   };
   for (const name of ['getState', 'stageReady', 'focusWindow', 'updateBox', 'copyItems', 'pasteItems', 'deleteItem',
-    'putItem', 'removeItem', 'dropExternal', 'dissolveBox', 'moveLoose', 'getFeel']) {
+    'putItem', 'removeItem', 'dropExternal', 'dissolveBox', 'moveLoose', 'getFeel', 'dragTarget', 'dragFile']) {
     api[name] = async (...args) => {
       calls.push([name, ...args]);
       if (replies[name]) return replies[name](...args);
@@ -240,6 +240,57 @@ async function stage(initial) {
   const push = notice => stateListener({ ...structuredClone(data), notice });
   return { win, document, title, one, all, data, calls, api, replies, timers, change, key, push };
 }
+
+test('散放与盒内项目交给外部应用，交接前释放捕获，拖回和拒收不改位置或归属', async () => {
+  for (const [selector, key, box] of [['.desk-icon', 'file', null], ['.phys-item', 'k0', 'one']]) {
+    const { win, one, calls, replies, api } = await stage('en');
+    const el = one(selector);
+    const pending = Promise.withResolvers();
+    replies.dragTarget = () => 'external';
+    replies.dragFile = () => pending.promise;
+    await el.fire('pointerdown');
+    await win.fire('pointermove', { clientX: 210, clientY: 210 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(el.capture, null);
+    assert.equal(el.style.opacity, '');
+    assert.equal(one('.drag-ghost'), null);
+    assert.ok(api.shape.length);
+    assert.deepEqual(calls.filter(c => c[0] === 'dragFile'), [['dragFile', key, box]]);
+    const dataTransfer = { getData: () => 'Q:\\sample.txt' };
+    await one('.glass-box').fire('dragover', { dataTransfer });
+    assert.equal(dataTransfer.dropEffect, 'none');
+    await one('.glass-box').fire('drop', { dataTransfer });
+    await win.fire('pointerup', { clientX: 210, clientY: 210 });
+    pending.resolve({ ok: true, copied: false });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.some(c => ['putItem', 'removeItem', 'moveLoose', 'dropExternal'].includes(c[0])), false);
+  }
+});
+
+test('外拖探测合并移动，快松、失焦、Esc、下一次手势和迟到回执不会误投', async () => {
+  for (const end of ['up', 'escape', 'cancel', 'next', 'failed']) {
+    const { win, one, calls, replies, key } = await stage('zh-CN');
+    const probe = Promise.withResolvers(), release = Promise.withResolvers();
+    replies.dragTarget = point => point ? release.promise : probe.promise;
+    const el = one(end === 'up' ? '.desk-icon' : '.phys-item');
+    await el.fire('pointerdown');
+    for (let i = 0; i < 30; i++) await win.fire('pointermove', { clientX: 200 + i, clientY: 120 });
+    assert.equal(calls.filter(c => c[0] === 'dragTarget').length, 1);
+    if (end === 'cancel') await win.fire('pointercancel');
+    else if (end === 'escape') await key('Escape');
+    else {
+      await win.fire('pointerup', { clientX: 210, clientY: 210 });
+      const pos = calls.filter(c => c[0] === 'dragTarget')[1][1];
+      assert.deepEqual({ ...pos }, { x: -990, y: 130 });
+      if (end === 'next') await el.fire('pointerdown');
+      if (end === 'failed') release.reject(Error('timeout'));
+      else release.resolve(end === 'next' ? 'desktop' : 'external');
+    }
+    probe.resolve('external');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.some(c => ['dragFile', 'putItem', 'removeItem', 'moveLoose'].includes(c[0])), false);
+  }
+});
 
 test('双语冷启动与往返，原位保留盒名、路径、草稿、选区、配色、主题与滚动', async () => {
   for (const initial of ['zh-CN', 'en']) {

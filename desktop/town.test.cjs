@@ -157,7 +157,10 @@ test('照片墙独立于小镇，只允许当前账号、主框架和本页图�
   store.photoOwner = () => owner;
   store.photoWall = async (action, data) => {
     calls.push([action, data]);
-    if (action === 'list') return { status: 200, data: { ownerId: owner, items: [{ assetId: 'photo-01', rowVersion: 9 }] } };
+    if (action === 'list') return { status: 200, data: { ownerId: owner, scope: 'wall', date: data.date, items: [
+      { assetId: 'photo-01', rowVersion: 9 }, { assetId: 'board-01', noteId: 'sketch' },
+      { assetId: 'twice-01', copies: 2 }, { assetId: 'other-day', protected: true },
+    ].map(item => ({ ...item, workDate: data.date })) } };
     if (action === 'purge') return { status: 200, data: { purged: true } };
     return { status: 200, data: { ok: true } };
   };
@@ -188,10 +191,19 @@ test('照片墙独立于小镇，只允许当前账号、主框架和本页图�
     assert.equal((await h.handlers.get('photos:list')(foreign, {})).status, 403);
   }
   assert.equal(await call('image', 'photo-01'), '');
-  assert.equal((await call('list', { limit: 999 })).status, 200);
+  assert.equal((await call('list', { date: '2026-11-10' })).status, 403);
+  assert.equal((await call('list', { limit: 999, date: '2026-11-08' })).data.today, '2026-11-09');
+  assert.equal(calls[0][1].scope, 'wall');
+  assert.equal(calls[0][1].date, '2026-11-08');
   assert.equal(calls[0][1].limit, 60);
   assert.equal(await call('image', 'photo-01', true), 'photo-01-full');
   assert.equal((await call('tag', 'photo-01', '配色', 'add')).status, 200);
+  assert.equal(calls.at(-1)[1].scope, 'wall');
+  assert.equal(calls.at(-1)[1].date, '2026-11-08');
+  for (const id of ['board-01', 'twice-01', 'other-day']) {
+    assert.equal((await call('purge', [id])).status, 403);
+    assert.equal((await call('purge', ['photo-01', id])).status, 403);
+  }
   assert.equal((await call('tag', 'photo-01', '配色', 'purge')).status, 403);
   for (const ids of [[], ['陌生图片'], ['photo-01', 'photo-01']]) assert.equal((await call('purge', ids)).status, 403);
   assert.equal(dialogs.length, 0);
@@ -203,7 +215,7 @@ test('照片墙独立于小镇，只允许当前账号、主框架和本页图�
   const first = call('purge', ['photo-01']);
   assert.equal((await call('purge', ['photo-01'])).status, 403);
   assert.deepEqual((await first).data.removed, ['photo-01']);
-  assert.deepEqual(calls.at(-1), ['purge', { assetId: 'photo-01', baseRow: 9 }]);
+  assert.deepEqual(calls.at(-1), ['purge', { assetId: 'photo-01', baseRow: 9, scope: 'wall' }]);
   assert.equal(await call('image', 'photo-01'), '');
   await call('list', {});
   const changing = call('purge', ['photo-01']);
@@ -1583,6 +1595,84 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   assert.deepEqual(stored, { x: 2450, y: 150, width: 960, height: 820 });
 
   controller.shutdown();
+});
+
+if (process.argv.includes('--browser')) test('涂鸦板缩放角可连续跨屏上下拉，板内独立滚动，最底下的字和把手可见', async t => {
+  const browser = await require('playwright').chromium.launch({
+    channel: 'chrome', headless: true, args: ['--allow-file-access-from-files'],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 790 }, reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route(/^https?:/, route => route.abort());
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '长纸', canvasHeight: 20_000, edges: [], strokes: [],
+    shapes: [{ id: 'end', kind: 'rect', text: 'Last line', x: 55, y: 19_848, h: 76, w: 125, fontSize: 16, seed: 11 }] });
+  await page.addInitScript(({ body, color }) => {
+    window.notePairLocale = { initial: 'zh-CN', onChange() {} };
+    const today = '2026-12-22';
+    window.paper = { kind: 'note', id: 'test-001', formal: true, color, body, day: today, formatVersion: 1,
+      width: 550, height: 360, x: 65, y: 80 };
+    const sample = { accountName: 'Demo', today, viewDate: today, timezone: 'Asia/Shanghai', accountEditable: true,
+      editable: true, items: [paper], stickers: [], detached: [] };
+    window.patches = [];
+    window.doubearTown = new Proxy({
+      get: async () => sample, dayMeta: async () => ({}), onMotion: null, passThrough: null,
+      onState(fn) { window.refresh = () => fn(sample); },
+      patch(change) { patches.push(change); Object.assign(paper, change); refresh(); return { ok: true }; },
+    }, { get: (o, k) => k in o ? o[k] : () => Promise.resolve(null) });
+  }, { body, color: SKETCH_COLOR });
+  await page.goto(require('node:url').pathToFileURL(path.join(__dirname, 'town.html')).href);
+  await page.waitForSelector('.sketch-stage.has-template');
+  await page.mouse.click(380, 340);
+  const stage = page.locator('.sketch-stage');
+  await stage.dispatchEvent('wheel', { ctrlKey: true, deltaY: 1350 });
+  assert.deepEqual(await page.evaluate(() => [paper.height, viewport.scrollTop]), [360, 0]);
+  const drag = async (down, reached) => {
+    const box = await page.locator('.is-sketch > .resize').boundingBox();
+    const edge = await page.locator('#viewport').boundingBox();
+    await page.mouse.move(box.x + 10, box.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 10, edge.y + (down ? edge.height - 12 : 10), { steps: 5 });
+    await page.waitForFunction(reached, null, { timeout: 5000 });
+    await page.mouse.up();
+  };
+  await drag(true, () => gesture?.frameHeight > 1080);
+  assert.equal(await stage.evaluate(el => el.scrollTop), 1350);
+  await page.evaluate(() => {
+    Object.assign(paper, { height: 19_620, y: 20_000 });
+    refresh();
+    viewport.scrollTop = viewport.scrollHeight;
+  });
+  await drag(true, () => gesture?.frameHeight === 20_000);
+  assert.deepEqual(await page.evaluate(() => [paper.height, board.offsetHeight]), [20_000, 40_055]);
+  const text = await page.locator('.sketch-stage text').filter({ hasText: 'Last line' }).first().boundingBox();
+  assert.ok(text.y > 118 && text.y + text.height < 790);
+  await drag(false, () => gesture?.frameHeight < 19_200);
+  assert.deepEqual(await page.evaluate(() => [patches.length, paper.body]), [3, body]);
+  assert.deepEqual(errors, []);
+});
+
+test('面板长涂鸦板拖出、调整浮窗和折起再展开，保留原来的外框高度', async t => {
+  const h = setup(t);
+  h.controller.show(true);
+  const board = h.windows[0];
+  const sketch = await h.add({ x: 20, y: 60, color: SKETCH_COLOR, height: 20_001 });
+  assert.equal(sketch.height, 20_000);
+  h.ipc.emit('town:drag-start', h.event(board), { id: sketch.id, x: 80, y: 14 });
+  h.cursor({ x: 1500, y: 300 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const win = h.windows[1];
+  assert.equal(win.bounds.height, 940 + 2 * FLOAT_PAD);
+  win.emit('ready-to-show');
+  h.ipc.emit('town:float-size', h.event(win), { id: sketch.id, width: 620, height: 360, done: true });
+  assert.deepEqual(h.store.patches.at(-1), { id: sketch.id, next: { width: 620 }, fromFloat: true });
+  for (const folded of [true, false]) h.ipc.emit('town:fold', h.event(win), { id: sketch.id, folded });
+  assert.equal(win.bounds.height, 360 + 2 * FLOAT_PAD);
+  h.ipc.emit('town:recall', h.event(board), sketch.id);
+  await tickLater();
+  assert.equal(h.store.floating(sketch.id).height, 20_000);
 });
 
 test('草图纸有独立默认尺寸、宽高上限和 232×164 折起缩略卡', async (t) => {

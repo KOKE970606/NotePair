@@ -49,8 +49,10 @@
 .note.is-sketch > .tools {
   right: 10px;
   top: 8px;
-  z-index: 14;
+  z-index: 30;
 }
+
+.note.is-sketch.is-selected :is(.sketch-title-corner, .sketch-dock) { z-index: 25; }
 
 .note.is-sketch:hover > .tools,
 .note.is-sketch.is-selected > .tools,
@@ -121,6 +123,23 @@
   font-family: var(--sketch-font);
   touch-action: none;
 }
+.sketch-stage.zoomed-out { background: #f5f2ec; }
+.sketch-stage.zoomed-out .sketch-svg { margin-inline: auto; background: white; box-shadow: 0 1px 5px #513c2621; }
+.sketch-stage.pan-ready, .sketch-stage.pan-ready * { cursor: grab !important; }
+.sketch-stage.panning, .sketch-stage.panning * { cursor: grabbing !important; }
+.sketch-title-corner .sketch-zoom {
+  flex: none;
+  padding: 2px 4px;
+  border: none;
+  border-bottom: 1px dashed #b6a38c;
+  color: #765f48;
+  background: #fffdf6ed;
+  font: 14px/1.2 var(--ll-ui-font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.sketch-title-corner .sketch-zoom:hover { color: var(--sketch-red); border-color: currentColor; }
+.sketch-title-input:not([hidden]) + .sketch-zoom { display: none; }
 
 .sketch-layer-back {
   opacity: .72;

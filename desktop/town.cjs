@@ -440,7 +440,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     const sketch = isSketch(data);
     const blank = sketch && DoodleTemplates.paperSize(672, 716, boardViewport?.width, boardViewport?.height);
     const width = numeric(data.width, sketch ? blank.width : 300, sketch ? 460 : 220, sketch ? 1080 : 760);
-    const height = numeric(data.height, sketch ? blank.height : 270, sketch ? 280 : 180, 940);
+    const height = numeric(data.height, sketch ? blank.height : 270, sketch ? 280 : 180, sketch ? DoodleTemplates.canvasMaxHeight : 940);
     const x = numeric(data.x, 40, 0, 20_000);
     let y = numeric(data.y, 40, 0, 20_000);
     // 从文具角、抽屉拖出来的（带着松手的落点）落在哪就在哪，可以和别的贴叠在一起；胶带也一样。
@@ -474,7 +474,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       throw Error('这张纸已变化，请重新核对');
     // 以主屏工作区为准，避开任务栏。重复调用只挪已有浮窗，不修改小镇上的占位。
     const area = screen.getPrimaryDisplay().workArea;
-    const size = floatBounds(id) || item;
+    const size = floatBounds(id) || floatSize(item);
     const at = fitPosition({ x: side === 'left' ? area.x + 24 : area.x + area.width - size.width - 24,
       y: area.y + (area.height - size.height) / 2 }, size, area);
     const target = win || detach(item, at);
@@ -483,10 +483,15 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     return floatBounds(id);
   }
 
+  // 超长外框只在面板上展开。浮到桌面仍用原来的可视高度，窗口再按工作区收窄。
+  function floatSize(item) {
+    return { width: item.width, height: isSketch(item) ? Math.min(940, item.height) : item.height };
+  }
+
   function detach(item, point, held = null) {
     const id = item.id;
     if (floats.has(id)) return floats.get(id);
-    const current = itemOf(id) || item;
+    const current = floatSize(itemOf(id) || item);
     const area = screen.getDisplayNearestPoint(point).workArea;
     const size = { width: Math.min(Math.round(current.width), area.width), height: Math.min(Math.round(current.height), area.height) };
     const at = fitPosition(point, size, area);
@@ -995,17 +1000,26 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     } else if (win.folded) {
       win.folded = false;
       const item = itemOf(data.id);
-      const sketch = isSketch(item);
-      setPaperSize(win, { width: item?.width ?? (sketch ? 640 : 300), height: item?.height ?? (sketch ? 420 : 270) });
+      const size = item ? floatSize(item) : { width: 300, height: 270 };
+      if (isSketch(item) && item.height > 940 && win.sketchFloatHeight) size.height = win.sketchFloatHeight;
+      setPaperSize(win, size);
     }
   });
   ipcMain.on('town:float-size', (event, data) => {
     const win = ownFloat(event, data?.id);
     if (!win || win.folded || win.beforeTemplate) return;
-    const sketch = isSketch(itemOf(data.id));
+    const item = itemOf(data.id);
+    const sketch = isSketch(item);
     const size = { width: numeric(data.width, sketch ? 640 : 300, sketch ? 460 : 220, sketch ? 1080 : 760), height: numeric(data.height, sketch ? 420 : 270, sketch ? 280 : 180, 940) };
     setPaperSize(win, size);
-    if (data.done === true) { solid(win); store.patch(data.id, size, true); }
+    if (data.done === true) {
+      solid(win);
+      if (sketch && item.height > 940) {
+        // 缩放浮窗不能把面板保存的长外框截短。折起再展开时沿用本次浮窗的高度。
+        win.sketchFloatHeight = size.height;
+        store.patch(data.id, { width: size.width }, true);
+      } else store.patch(data.id, size, true);
+    }
   });
   // 从小镇这边把桌面贴拉回来：点占位上的小熊头，纸落回画板里的原位。
   ipcMain.on('town:recall', (event, id) => {

@@ -144,7 +144,7 @@ function createMiniDom() {
       releasePointerCapture() {},
       closest(sel) {
         let cur = el;
-        while (cur) { if (matchesOne(cur, sel)) return cur; cur = cur.parentElement; }
+        while (cur) { if (cur.matches(sel)) return cur; cur = cur.parentElement; }
         return null;
       },
       matches: sel => sel.split(',').some(s => matchesOne(el, s.trim())),
@@ -794,6 +794,135 @@ test('英文冷启动、草图纸哨兵、标题输入、分栏和连线不改�
   editor.sync(state.items[0]);
   assert.equal(title.textContent, '另一端');
   assert.equal(editor.handleKey({ key: 'z', ctrlKey: true }), false);
+});
+
+test('面板相纸和贴纸在同一层，最后点过的一件在前，普通贴菜单和调整手柄在其上', () => {
+  const { board, makeEl } = createMiniDom();
+  const css = read('town.css');
+  assert.match(css, /\.note\.photo, \.board-sticker \{ z-index: 22; \}/);
+  assert.match(css, /\.note\.photo\.is-front-media, \.board-sticker\.is-front-media \{ z-index: 23; \}/);
+  assert.match(css, /\.tools \{[^}]*z-index: 30;/);
+  assert.match(css, /\.note\.is-selected:not\(\.photo\) > \.resize \{ z-index: 29; \}/);
+  const listener = read('town.js').match(/board\.addEventListener\('pointerdown',[\s\S]*?\}, true\);/)[0];
+  vm.runInNewContext(listener, { board });
+  const photo = makeEl('section', { class: 'note photo' });
+  const sticker = makeEl('button', { class: 'board-sticker' });
+  const text = makeEl('section', { class: 'note' });
+  const image = makeEl('img');
+  photo.append(image);
+  board.append(photo, sticker, text);
+  for (const item of [image, sticker, text, image]) {
+    item.dispatch('pointerdown', { button: 0 });
+    assert.equal(board.querySelectorAll('.is-front-media').length, 1);
+    assert.equal(board.querySelector('.is-front-media'), item === image ? photo : sticker);
+  }
+});
+
+test('涂鸦板和导出预览都把图片、贴纸画在后写的字上，命中、拖动和撤销遵守同层顺序', () => {
+  const shapes = [
+    { id: 'photo', kind: 'image', assetId: 'photo001', x: 50, y: 60, w: 100, h: 100 },
+    { id: 'arrow', kind: 'sticker', art: 'arrow-up', x: 100, y: 60, w: 100, h: 100, weight: 0, rim: '#ffffff', seed: 1 },
+    { id: 'text', kind: 'text', text: '印在下面', x: 50, y: 60, w: 260, h: 100 },
+  ];
+  const { find, editor, sandbox, dom, item } = mountEnglish({ shapes });
+  sandbox.DoodleSnap = require('./doodle-snap.js');
+  const svg = find('.sketch-svg');
+  const checkOrder = (root, ids) => {
+    const order = root.querySelectorAll('.shape-group').map(node => node.dataset.shapeId);
+    assert.deepEqual(order, ['text', ...ids]);
+    const layers = root.querySelector('.sketch-viewport').children.map(layer => layer.className);
+    assert.ok(layers.indexOf('sketch-layer-media') > layers.indexOf('sketch-layer-shapes'));
+    assert.ok(layers.indexOf('sketch-layer-media') < layers.indexOf('sketch-layer-front'));
+  };
+  checkOrder(svg, ['photo', 'arrow']);
+  const drag = end => {
+    const event = { button: 0, pointerId: 1, clientY: 110, clientX: 95 };
+    svg.dispatch('pointerdown', event);
+    event.clientX += 40;
+    svg.dispatch('pointermove', event);
+    checkOrder(svg, ['arrow', 'photo']);
+    svg.dispatch(end, event);
+    assert.ok(editor.flush());
+  };
+  drag('pointercancel');
+  checkOrder(svg, ['photo', 'arrow']);
+  drag('pointerup');
+  const body = editor.assistBody();
+  const after = JSON.parse(body);
+  assert.equal(after.shapes.find(s => s.id === 'photo').x, 90);
+  assert.deepEqual(after.shapes.find(s => s.id === 'text'), shapes[2]);
+  svg.dispatch('contextmenu', { clientX: 145, clientY: 105 });
+  assert.equal(find('.rclick-tear-label').textContent, 'Remove image');
+  const printed = sandbox.mountSketchEditor(dom.makeEl('div'), { ...item, body, id: 'print' }, true,
+    new Map([['photo001', 'blob:print']]));
+  checkOrder(printed, ['arrow', 'photo']);
+  assert.equal(printed.querySelector('.sketch-layer-ui'), null);
+  assert.equal(printed.querySelectorAll('.sketch-layer-media image').length, 2);
+  assert.ok(editor.handleKey({ key: 'z', ctrlKey: true, preventDefault() {}, stopPropagation() {} }));
+  assert.ok(editor.flush());
+  checkOrder(svg, ['photo', 'arrow']);
+  assert.deepEqual(JSON.parse(editor.assistBody()).shapes, shapes);
+});
+
+test('百分比缩放只影响当前激活的板，锚点、滚动、平移、复原与语言切换不改稿', () => {
+  const { node, find, editor, ui, patches, state } = mountEnglish({ canvasHeight: 12000 });
+  const stage = find('.sketch-stage'), svg = find('.sketch-svg'), zoom = find('.sketch-zoom');
+  svg.getBoundingClientRect = () => ({ left: 20 - stage.scrollLeft, top: 20 - stage.scrollTop });
+  const wheel = (deltaY, ctrlKey = false) => stage.dispatch('wheel', { clientX: 220, clientY: 260, deltaY, ctrlKey });
+  const key = (key, code = '') => editor.handleKey({ key, code, ctrlKey: !code, preventDefault() {}, stopPropagation() {} });
+  stage.scrollTop = 960;
+  wheel(-100);
+  assert.equal(zoom.textContent, '100%');
+  node.dispatch('pointerdown');
+  wheel(-100);
+  wheel(-100);
+  assert.equal(zoom.textContent, '125%');
+  assert.equal(editor.clientToWorld(220, 260).y, 1200);
+  assert.equal(editor.clientToWorld(220, 260).x, 200);
+  wheel(100, true);
+  assert.equal(zoom.textContent, '125%');
+  assert.equal(editor.clientToWorld(220, 260).y, 1280);
+  ui.set('zh-CN');
+  assert.match(zoom.title, /125%.*滚轮缩放/);
+  key(' ', 'Space');
+  stage.dispatch('pointerdown', { pointerId: 3, button: 0, clientX: 220, clientY: 260 });
+  stage.dispatch('pointermove', { pointerId: 3, clientX: 170, clientY: 160 });
+  stage.dispatch('pointerup', { pointerId: 3 });
+  assert.equal(editor.clientToWorld(220, 260).y, 1360);
+  assert.equal(editor.clientToWorld(220, 260).x, 240);
+  key('0');
+  assert.equal(svg.style.zoom, '');
+  for (let i = 0; i < 30; i++) key('-');
+  assert.equal(zoom.textContent, '5%');
+  for (let i = 0; i < 30; i++) key('+');
+  assert.equal(zoom.textContent, '400%');
+  zoom.dispatch('click');
+  assert.equal(zoom.textContent, '100%');
+  state.viewDate = '2026-12-20';
+  wheel(100);
+  assert.equal(zoom.textContent, '90%');
+  assert.equal(editor.flush(), true);
+  assert.equal(patches.length, 0);
+});
+
+test('长板缩放并平移后落笔仍用原纸坐标，不把视图比例存进手账', () => {
+  const { node, find, editor } = mountEnglish({ canvasHeight: 6000 });
+  const stage = find('.sketch-stage'), svg = find('.sketch-svg');
+  node.dispatch('pointerdown');
+  svg.getBoundingClientRect = () => ({ left: 20 - stage.scrollLeft, top: 20 - stage.scrollTop });
+  const p = { button: 0, pointerId: 1, clientX: 220, clientY: 260 };
+  for (let i = 0; i < 3; i++) stage.dispatch('wheel', { ...p, deltaY: -100 });
+  assert.equal(find('.sketch-zoom').textContent, '150%');
+  stage.scrollTop = 2160;
+  stage.scrollLeft = 100;
+  find('[data-tool="pen-marker"]').dispatch('click');
+  svg.dispatch('pointerdown', p);
+  svg.dispatch('pointerup', p);
+  assert.ok(editor.flush());
+  const saved = JSON.parse(editor.assistBody());
+  assert.deepEqual(saved.strokes[0].points[0].slice(0, 2), [200, 1600]);
+  assert.equal(saved.canvasHeight, 6000);
+  assert.equal(saved.zoom, undefined);
 });
 
 test('长板保留原比例和纸长，滚动后按整张纸的坐标落笔，历史可滚动但不可写', () => {

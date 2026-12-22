@@ -285,6 +285,31 @@ function setup(t, over = {}) {
   };
 }
 
+test('涂鸦板外框可独立拉高到两万，离线重开和联机回执不覆盖高度或正文', async t => {
+  const { controller, root, server } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '长纸', canvasHeight: 16_000, shapes: [], edges: [], strokes: [] });
+  const sketch = await store.add({ color: SKETCH_COLOR, height: 520, body });
+  assert.equal(sketch.height, 520);
+  assert.equal((await controller.flush()).ok, true);
+  server.online = false;
+  store.patch(sketch.id, { height: 20_001 });
+  assert.equal(controller.getNote(sketch.id).placement.height, 20_000);
+  await controller.shutdown();
+  const again = setup(t, { root, server }).controller;
+  await again.start();
+  assert.equal(again.getNote(sketch.id).placement.height, 20_000);
+  server.online = true;
+  await again.start();
+  assert.equal((await again.flush()).ok, true);
+  assert.equal(again.getNote(sketch.id).placement.height, 20_000);
+  assert.equal(again.getNote(sketch.id).body, body);
+  again.place(sketch.id, { height: 450 });
+  assert.equal(again.getNote(sketch.id).placement.height, 450);
+  assert.equal(again.getNote(sketch.id).body, body);
+});
+
 test('启动同步界面语言，连续切换取最新值，主动整理带发起设备的语言，退出后停止同步', async t => {
   const server = fakeServer(), original = server.fetch;
   const changes = [];
@@ -2035,8 +2060,12 @@ test('历史页里今天的浮窗插图，丢失回执继续补传，撤销重�
   assert.equal(store.floating(paper.id).body, paper.body);
   const body = imageBody(shape, imageShape(assetId, '同一张图'));
   for (const value of [body, imageBody(), body]) {
+    const before = controller.snapshot().sketchPhotoKey;
     assert.equal(store.patch(paper.id, { body: value }, true).ok, true);
+    const pending = controller.snapshot().sketchPhotoKey;
+    assert.notEqual(pending, before, '跨日浮窗增减板图，照片墙立即刷新');
     assert.equal(await controller._internals.settle(), true);
+    assert.notEqual(controller.snapshot().sketchPhotoKey, pending, '最后一张移除后也要等到主机确认再刷新');
     assert.equal(server.note(paper.id).body, value);
     assert.equal(await store.sketchImageUrl(paper.id, assetId), 'data:image/png;base64,' + pngData());
   }
@@ -2045,6 +2074,10 @@ test('历史页里今天的浮窗插图，丢失回执继续补传，撤销重�
     '/api/notes/save', '/api/notes/save', '/api/notes/save']);
   assert.equal(calls[1].body.opId, calls[2].body.opId);
   assert.equal(server.assets.size, 2);
+  const visible = controller.snapshot().sketchPhotoKey;
+  assert.equal(store.patch(paper.id, { body: imageBody({ ...shape, x: shape.x + 5 }) }, true).ok, true);
+  assert.equal(await controller._internals.settle(), true);
+  assert.equal(controller.snapshot().sketchPhotoKey, visible, '同一原图重复引用或移动，不重读照片墙');
   assert.deepEqual((await controller.penDay()).assets.map(row => row.assetId), [photoId]);
   await store.view(paper.day);
   assert.equal(store.placePhoto(assetId, { x: 20 }).ok, false);
@@ -2145,7 +2178,7 @@ async function wallSetup(t, { upload = true } = {}) {
     const reply = (data, status = 200) => ({ status, json: async () => data });
     const ownerId = 'u-' + server.current;
     if (body.expectedOwnerId !== ownerId) return reply({}, 401);
-    if (pathname === '/api/notes/photos') return reply({ ownerId, items: [{ ...item }] });
+    if (pathname === '/api/notes/photos') return reply({ ownerId, items: [{ ...item }], ...server.wallPage });
     if (pathname === '/api/notes/photos/tag') return reply({ ok: true, assetId, tags: [body.tag] });
     if (pathname === '/api/notes/photos/purge') return reply(await (server.purge?.() || { ok: true, ...marker }));
     return { status: 200, headers: { get: () => item.mime }, arrayBuffer: async () => server.image?.() || PNG_BYTES };
@@ -2190,6 +2223,57 @@ test('照片墙只可读本次账号列出的图，标签与翻页只转发允�
   server.current = 'alice';
   assert.equal((await adapter.photoWall('list')).status, 401);
   assert.equal(adapter.photoOwner(), null);
+});
+
+test('墙上读取未在本机打开过的历史板图，须核实主机能力和来源，换号丢弃回执', async t => {
+  const { adapter, server, assetId, calls } = await wallSetup(t, { upload: false });
+  const noteId = 'sketch-wall-001', workDate = '2025-02-28';
+  const item = { assetId, noteId, workDate, mime: 'image/png', bytes: PNG_BYTES.length, rowVersion: 2 };
+  const list = () => adapter.photoWall('list', { scope: 'wall' });
+  assert.equal((await adapter.photoWall('list', { scope: 'invalid' })).status, 400);
+  assert.equal((await list()).data.items.length, 1); // 老主机的独立相纸
+  assert.equal(calls[0].body.scope, 'wall');
+  assert.equal(await adapter.photoImage(assetId, true), 'data:image/png;base64,' + pngData());
+  const historical = { ...item, assetId: 'asset-historical-01' };
+  server.wallPage = { items: [historical] };
+  assert.deepEqual((await list()).data.items, []);
+  assert.equal(await adapter.photoImage(historical.assetId, true), '');
+  server.wallPage.scope = 'all';
+  assert.equal((await list()).status, 502);
+  server.wallPage.scope = 'wall';
+  assert.deepEqual((await list()).data.items, [historical]);
+  assert.equal(await adapter.photoImage(historical.assetId), 'data:image/png;base64,' + pngData());
+  assert.deepEqual(calls.at(-1), { path: '/api/notes/photos/image',
+    body: { expectedOwnerId: 'u-alice', scope: 'all', noteId, date: workDate, rowVersion: '2', digest: '0', id: historical.assetId } });
+  assert.equal((await adapter.photoWall('tag', { scope: 'wall', assetId: historical.assetId, date: workDate, action: 'add', tag: '壁纸' })).status, 200);
+  assert.equal(calls.at(-1).body.scope, 'wall');
+  assert.equal(calls.at(-1).body.date, workDate);
+  assert.equal((await adapter.photoWall('purge', { scope: 'wall', assetId: historical.assetId, baseRow: 2 })).status, 409);
+  const sent = Promise.withResolvers(), done = Promise.withResolvers();
+  server.image = () => { sent.resolve(); return done.promise; };
+  const pending = adapter.photoImage(historical.assetId, true);
+  await sent.promise;
+  server.current = 'bob';
+  await adapter.start();
+  done.resolve(PNG_BYTES);
+  assert.equal(await pending, '');
+  assert.equal(await adapter.photoImage(historical.assetId), '');
+});
+
+test('照片墙多来源组不允许永久删除，独立图删除保留墙范围', async t => {
+  const { adapter, server, assetId, calls } = await wallSetup(t);
+  const single = { assetId, rowVersion: 1, workDate: server.today, mime: 'image/png' };
+  const purge = () => adapter.photoWall('purge', { scope: 'wall', assetId, baseRow: 1 });
+  for (const protection of [{ copies: 2 }, { copies: 1, protected: true }]) {
+    server.wallPage = { scope: 'wall', items: [{ ...single, ...protection }] };
+    await adapter.photoWall('list', { scope: 'wall' });
+    assert.equal((await purge()).status, 409);
+    assert.equal(calls.at(-1).path, '/api/notes/photos');
+  }
+  server.wallPage.items = [single];
+  await adapter.photoWall('list', { scope: 'wall' });
+  assert.equal((await purge()).status, 200);
+  assert.equal(calls.at(-1).body.scope, 'wall');
 });
 
 test('照片墙永久删除清理画板、原图和缩图，迟到的日数据、撤销和离线重开都不复活', async t => {

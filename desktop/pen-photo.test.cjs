@@ -76,6 +76,46 @@ test('熊 CLI 日期范围须由主机复述，只看缩略图时不授予删图
   assert.equal(s.deletes.length + s.dialogs.length, 0);
 });
 
+test('熊 CLI 查重列出板内引用，只建议保留和清理独立相纸', async () => {
+  const s = fixture();
+  const board = { ...item, noteId: 'sketch-test01' };
+  s.page.items = [board];
+  await assert.rejects(s.photo(), /范围/);
+  Object.assign(s.page, { scope: 'all', lookup: true });
+  const photo = await s.photo();
+  assert.equal(photo.sketchId, board.noteId);
+  await assert.rejects(s.run(plan(photo)));
+  const groups = [{ keep: photo, remove: [{ ...photo, id: 'photo-other' }] }];
+  await assert.rejects(s.run({ command: 'photo clean', data: JSON.stringify({ groups }) }), /独立相纸/);
+  assert.equal(s.deletes.length + s.dialogs.length, 0);
+
+  const rows = [board, { ...board, assetId: 'photo-wall-02', noteId: 'sketch-test02' }];
+  const nativeImage = { createFromBuffer: () => ({
+    isEmpty: () => false, getSize: () => ({ width: 640, height: 320 }),
+    resize: size => ({ toPNG: () => Buffer.from('缩图'), getSize: () => size }),
+  }) };
+  const commands = createPhotoCommands({ nativeImage, notes: { photoOwner: () => owner,
+    photoWall: async (_, query) => ({ status: 200, data: { ownerId: owner, scope: 'all', date, lookup: !!query.lookup,
+      items: query.assetId ? rows.filter(row => row.assetId === query.assetId) : rows } }),
+    penPhotoFile: async (row, digest) => {
+      if (digest) return inspection;
+      assert.equal(row.sketchId, board.noteId);
+      return Buffer.from('原图');
+    } } });
+  const run = input => commands(input, { account: { user: s.user, today }, page: { date: today }, check() {} });
+  const preview = await run({ ...plan(photo), command: 'photo preview' });
+  assert.deepEqual([preview.photo.sketchId, preview.width, preview.height], [board.noteId, 480, 240]);
+  const scan = () => run({ command: 'photo duplicates' });
+  const only = await scan();
+  assert.equal(only.potentialBytes, 0);
+  assert.equal(only.exact[0].suggestedKeep, null);
+  rows.push({ ...item, assetId: 'photo-wall-03' }, { ...item, assetId: 'photo-wall-04' });
+  const mix = await scan();
+  assert.equal(mix.exact[0].photos.length, 4);
+  assert.equal(mix.exact[0].suggestedKeep, 'photo-wall-03');
+  assert.equal(mix.potentialBytes, item.bytes);
+});
+
 test('79 张相纸一次预览完整分类，保留原话，过期和残缺回执不能冒充成功', async () => {
   const rows = Array.from({ length: 79 }, (_, i) => ({
     ...item, assetId: 'photo-sample-' + i, tags: i < 4 ? ['分镜', '熊'] : [], labelText: i < 4 ? '原话' : '',
@@ -240,7 +280,7 @@ test('熊 CLI 照片墙只按页列元数据，原生框确认后按目标重读
   assert.equal(s.reads.length, 0);
   s.page.nextCursor = 'next_page';
   const list = await s.pen({ command: 'photo list', date, tag: '手绘', cursor: 'last_page' });
-  assert.deepEqual(s.reads[0], { date, tag: '手绘', cursor: 'last_page', limit: 30, metadata: 1 });
+  assert.deepEqual(s.reads[0], { scope: 'all', date, tag: '手绘', cursor: 'last_page', limit: 30, metadata: 1 });
   assert.equal(list.nextCursor, 'next_page');
   assert.equal(list.photos.length, 1);
   assert.doesNotMatch(JSON.stringify(list), /不能返回|inspection/);
