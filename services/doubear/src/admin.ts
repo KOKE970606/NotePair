@@ -27,6 +27,7 @@ import {
   DAILY_SUMMARY,
   SKETCH_ASSIST,
   MODULES,
+  gatewayCredentials,
   isConfigured,
   loadSettings,
   maskKey,
@@ -203,14 +204,13 @@ export function createAdmin(opts: {
     };
   }
 
-  /** 测试连接：允许用表单里的临时值试探，不落盘；密钥留空就用已保存的。 */
+  /** 测试连接不落盘，与两种保存入口一样只在同址复用已存密钥。 */
   async function probe(body: any) {
     const saved = loadSettings(root);
     const provider = String(body?.provider ?? saved.gateway.provider ?? '') as Provider;
     if (!['compatible', 'mock'].includes(provider)) return { ok: false, error: '先选接口类型' };
     if (provider === 'mock') return { ok: true, models: ['mock'] };
-    const baseUrl = String(body?.baseUrl ?? saved.gateway.baseUrl ?? '').trim();
-    const apiKey = String(body?.apiKey ?? '') || (baseUrl.replace(/\/+$/, '') === saved.gateway.baseUrl.replace(/\/+$/, '') ? saved.gateway.apiKey : '');
+    const { baseUrl, apiKey } = gatewayCredentials(saved.gateway, String(body?.baseUrl ?? saved.gateway.baseUrl), body?.apiKey);
     if (!baseUrl) return { ok: false, error: '地址还没填' };
     if (!apiKey) return { ok: false, error: '密钥还没填' };
     try {
@@ -433,7 +433,7 @@ export function createAdmin(opts: {
           await saveGateway(root, {
             provider: String(body?.provider ?? '') as Provider,
             baseUrl: String(body?.baseUrl ?? ''),
-            apiKey: body?.apiKey === undefined ? undefined : String(body.apiKey),
+            apiKey: body?.apiKey,
           });
         } else {
           await saveCallModel(root, call, {

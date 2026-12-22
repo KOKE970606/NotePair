@@ -130,7 +130,7 @@ footer { color: var(--soft); font-size: 13px; }
 <section id="overview">
   <h2>公开版的两种打开方式</h2>
   <p><strong>单机版</strong>　桌面进程通过 IPC 启动内置 Node.js，绑定 127.0.0.1 临时端口，每次启动生成新的访问口令。自动打开本机个人手账，退出保存后关闭子进程。本机稿和缓存使用固定分区，数据存入 <code>%LOCALAPPDATA%\DouBearSolo</code>。</p>
-  <p>小镇的「配置 AI / 我的 AI」打开隔离设置窗口。单机专用的 <code>POST /api/admin/personal-model</code> 一次保存接口、共用模型。小熊模板册在本机排版。云端整理请求发送给所选服务商。</p>
+  <p>小镇的「配置 AI / 我的 AI」打开隔离设置窗口 <code>/admin#model</code>，仅显示我的 AI、后台、错误记录、统计、知识库、备份六页。没有管理登录、退出、寄信、主机、密码或检核模拟入口。单机专用的 <code>POST /api/admin/personal-model</code> 一次保存接口、共用模型。同一地址留空沿用密钥，换地址必须重填。停用或改用模拟后保存会清除密钥。有熊模板册在本机排版。云端整理请求发送给所选服务商。</p>
   <p>开发检核用 <code>检核单机版.bat</code> → <code>check-solo.mjs</code> → <code>main.cjs --solo-check</code>。仅开发环境启用，每次在 <code>.tmp/solo-check/</code> 下开新目录，直接打开小镇和设置，不启用收纳盒。收起小镇时退出。</p>
   <p><strong>自部署版</strong>　主机 ZIP 监听本机 16831，也可主动选择可信局域网。管理页仅主机本机可用。客户端填写地址并登录。主机和客户端分别使用本机应用数据目录里的 <code>DouBearHost\journal</code> 和 <code>DouBearClient</code>。</p>
   <p>以上两种公开包均手动更新。下图的 6820 端口及签名更新流程适用于原开发与签名部署。</p>
@@ -306,7 +306,9 @@ footer { color: var(--soft); font-size: 13px; }
 <!-- 4 数据 -->
 <section id="data">
   <h2>数据放在哪</h2>
-  <p class="lead">卡 12B 至 12C-05 开发版 · 右键小熊或托盘图标只需选择界面语言，AI 整理随之切换。主进程通过 <code>language:get</code> 和 <code>language:changed</code> 通知面板、浮贴、知识库、照片墙、桌面舞台、动画层及登录连接页。桌面舞台和动画层通过只读 <code>notePairLocale</code> 接收语言。主进程与两页共用词典。松手时保留拉出时的盒名，切换不翻译已存标题和桌面项目名。照片墙和面板共用照片语言包，主进程打开另存为和删除确认时读取当前语言。模板册预览、铺板和熊 CLI 共用本机双语示例，已铺的板和收藏保留原文。主进程用 <code>POST /api/notes/interface-language</code> 同步已解析的界面语言，主机按会话校验账号。主动整理另外携带 <code>interfaceLanguage</code>。切换不重写记录和历史。</p>
+  <p class="lead">卡 12B 至 12C-07 开发版 · 右键小熊或托盘图标只需选择界面语言，AI 整理随之切换。主进程通过 <code>language:get</code> 和 <code>language:changed</code> 通知桌宠、面板、浮贴、知识库、照片墙、桌面舞台、动画层及登录连接页。桌宠、桌面舞台和动画层通过只读 <code>notePairLocale</code> 接收语言。桌宠的 <code>preload.cjs</code> 复用语言通道。<code>pet.html</code> 在 <code>pet.js</code> 前加载语言引擎和 <code>board-words.js</code>，只切换有熊 / YouBear、抽纸和更新包裹的标签。主进程与桌面舞台、动画层共用收纳词典。松手时保留拉出时的盒名，切换不翻译已存标题和桌面项目名。照片墙和面板共用照片语言包，主进程打开另存为和删除确认时读取当前语言。模板册预览、铺板和熊 CLI 共用本机双语示例，已铺的板和收藏保留原文。主进程用 <code>POST /api/notes/interface-language</code> 同步已解析的界面语言，主机按会话校验账号。主动整理另外携带 <code>interfaceLanguage</code>。切换不重写记录和历史。</p>
+  <p><strong>管理与单机设置</strong>　个人主机和自部署管理页跟随浏览器语言和 <code>languagechange</code>。单机设置按设备语言打开，<code>settings-preload.cjs</code> 仅用 <code>language:get</code>、<code>language:changed</code> 向 <code>notePairLocale</code> 提供语言代码。本机口令仍由主进程在独立分区中为同源请求注入。成功保存共用模型或关窗时刷新面板配置状态。共用 <code>assets/looseleaf/admin-words.js</code>，切换只更新标题、文字和属性，保留输入、信件和日志原文，不重发管理请求。三种版本的兼容接口保存、试连和获取模型列表共用 <code>gatewayCredentials</code>。去掉首尾空白和末尾斜杠后，同址可留空沿用已存密钥。首次配置或换址缺密钥时不写配置、不请求上游。</p>
+  <p><strong>窗口操作</strong>　桌面登录默认 360 × 464，只显示一张纸，页眉可拖动、最小化或收起。单机设置去掉系统标题栏，页眉随滚动固定。<code>settings-preload.cjs</code> 仅在用户点击窗口按钮时向本窗发送 <code>settings:window</code>。普通浏览器不显示窗口按钮。</p>
   <p class="lead">一共三处。只有主机那一处是「真的」；电脑上的是还没交上去的稿和自己的小设置；安装目录只放跟程序走的东西。</p>
   <div class="places">
     <div class="place host">
@@ -518,6 +520,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">photos:</td><td>照片墙 ↔ 主进程</td><td class="mono">list image save-image tag purge drag toggle-maximize close · changed</td></tr>
           <tr><td class="mono">fx:</td><td>主进程 ↔ 动画层</td><td class="mono">pull-start cursor shift pull-release pull-clear pull-cancel fly tray-pull burst；回 settled flight</td></tr>
           <tr><td class="mono">workspace: update:</td><td>登录页 ↔ 主进程</td><td class="mono">workspace:hide workspace:minimize update:before update:ready</td></tr>
+          <tr><td class="mono">settings:window</td><td>单机设置预加载 → 本窗主进程监听器</td><td>仅主框架的最小化、最大化或还原、关闭。普通浏览器没有这些窗口按钮。</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">viewport spawn-tray-box drawer-pull open-kb open-photos</td></tr>
           <tr><td class="mono">tray:</td><td>桌面舞台 ↔ 主进程</td><td class="mono">stage-state stage-ready feel update-box put-item remove-item move-loose dissolve-box launch-item context-menu delete-item drop-external stage-shape stage-focus。推送 state blur</td></tr>
         </tbody>
@@ -535,7 +538,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td>每日整理</td><td class="mono">GET /api/notes/review · POST /api/notes/review</td><td>小镇整理卡</td></tr>
           <tr><td>知识库</td><td class="mono">GET kb/overview kb/tag · POST kb/run kb/memo kb/summary kb/item kb/item/delete kb/tag/rename kb/tag/merge kb/tag/delete</td><td>知识库窗口、整理卡的淡星</td></tr>
           <tr><td>来信</td><td class="mono">GET /api/letters</td><td>小镇信封</td></tr>
-          <tr><td>管理</td><td class="mono">/api/admin/status setup login logout settings gateway model password test models letters… errors stats kb（检核主机多 kb/simulate）</td><td>管理页</td></tr>
+          <tr><td>管理</td><td class="mono">/api/admin/status setup login logout settings gateway model password test models letters… background errors stats kb backups backups/run host（单机专用 personal-model，检核主机另有 kb/simulate 和 background/simulate）</td><td>管理页、单机设置按入口使用</td></tr>
           <tr><td>更新源</td><td class="mono">/desktop/latest.json latest.json.sig *.exe（不用登录）</td><td>各台电脑的更新器</td></tr>
         </tbody>
       </table></div>

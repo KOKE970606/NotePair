@@ -7,7 +7,7 @@ const { create, resolve } = require('../assets/looseleaf/language.js');
 const { languageMenu } = require('./language-menu.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
 const packs = ['board-words.js', 'photo-words.js', 'doodle-words.js', 'tray-words.js', 'kb-words.js',
-  '../assets/looseleaf/auth-words.js', '../assets/looseleaf/letter-words.js', 'handbook/words.js'];
+  '../assets/looseleaf/auth-words.js', '../assets/looseleaf/letter-words.js', '../assets/looseleaf/admin-words.js', 'handbook/words.js'];
 
 test('界面按设备选择。系统语言可回退，手动选择优先，参数调换顺序不解释原文', () => {
   assert.equal(resolve('system', 'zh-Hans-CN'), 'zh-CN');
@@ -41,7 +41,13 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
   assert.deepEqual(words.map(key => ui.t('action.' + key)), ['从这里拖动，移出窗口可放到桌面', '自动带到明天', '不用带到明天', '撕掉', '收藏为模板', '已带去今天', '熊叼去今天啦～']);
   for (const locale of ['en', 'zh-CN']) {
     ui.set(locale);
-    for (const file of ['town.html', 'photo-wall.html', 'tray-stage.html', 'fx.html', 'kb.html', 'connect.html', '../services/doubear/web/index.html']) {
+    for (const id of ['board.app', 'auth.app', 'admin.app', 'kb.brand', 'letter.sender']) {
+      assert.equal(ui.t(id), 'NotePair', id);
+    }
+    for (const id of ['board.bearName', 'auth.bearName', 'admin.bearName', 'guide.bear']) {
+      assert.equal(ui.t(id), locale === 'en' ? 'YouBear' : '有熊', id);
+    }
+    for (const file of ['pet.html', 'town.html', 'photo-wall.html', 'tray-stage.html', 'fx.html', 'kb.html', 'connect.html', '../services/doubear/web/index.html', '../services/doubear/web/admin.html']) {
       const html = read(file);
       assert.doesNotMatch(html, /\bdata-msg\s*=[^>]*\bdata-msg\s*=/);
       for (const [, , list] of html.matchAll(/\bdata-msg\s*=\s*(["'])(.*?)\1/g)) {
@@ -53,9 +59,9 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
   assert.equal(ui.t('board.board'), 'NotePair · Board');
   assert.equal(ui.authError('名字或密码不对', 'loginFailed'), 'Incorrect name or password.');
   assert.equal(ui.t('review.day', { date: 'Dec 1' }), 'Daily digest · Dec 1');
-  assert.equal(ui.t('doodle.title'), 'Bear’s templates');
+  assert.equal(ui.t('doodle.title'), 'YouBear’s templates');
   for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'photo-card.js', 'tray-stage.html', 'tray-stage.js', 'tray-stage-panel.js', 'fx.html', 'fx.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js',
-    '../services/doubear/web/desktop-shell.js', 'town-calendar.js', 'handbook/guide.js', 'handbook/index.html']) {
+    '../services/doubear/web/desktop-shell.js', '../services/doubear/web/admin.js', 'town-calendar.js', 'handbook/guide.js', 'handbook/index.html']) {
     checkVisible(file, read(file));
   }
   const assistCode = read('town-sketch-assist.js')
@@ -800,11 +806,12 @@ test('语言包内存负例能识别缺列、空白、同组覆盖、参数漂�
 
 // 按每个文案组的实际消费者检索字面编号。拼接编号从本机枚举及模板生成器取值。
 const consumers = {
-  board: 'town.html town.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js letter-stack.js',
+  admin: '../services/doubear/web/admin.js ../services/doubear/web/admin.html ../assets/looseleaf/admin-words.js public-edition.cjs',
+  board: 'town.html town.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js letter-stack.js pet.html',
   letter: '../assets/looseleaf/letter.js letter-stack.js',
   review: 'town-review.js town.html town.js',
   action: 'town.html town.js town-sketch.js town-float.js town-boot.js',
-  slip: 'note-editor/write.js town.js town.html town-float.js',
+  slip: 'note-editor/write.js town.js town.html town-float.js pet.js',
   stamp: 'town-stamps.js town-calendar.js',
   drinks: 'town-drinks.js town-sheets.js',
   sheets: 'town-sheets.js town.html',
@@ -906,6 +913,29 @@ test('来信两端的脚本与词包逐条对应，缺译、缺参数、漏绑�
   assert.deepEqual(unused({ letter: { ...letter, unboundLetter: ['漏绑', 'Unbound'] } }), ['letter.unboundLetter']);
 });
 
+test('管理页校验覆盖正文、属性、脚本、样式、参数和未使用编号', () => {
+  const web = '../services/doubear/web/admin';
+  const file = '../assets/looseleaf/admin-words.js';
+  const source = read(file);
+  const ui = create('en');
+  const { admin } = collect(file, source, ui);
+  assert.throws(() => checkPage(web + '.html', read(web + '.html').replace(' data-msg="admin.address"', '')), /缺少绑定/);
+  assert.throws(() => checkPage(web + '.html', read(web + '.html').replace(' data-msg="admin.seriesPh:placeholder"', '')), /缺少绑定/);
+  assert.throws(() => checkVisible(web + '.js', read(web + '.js') + "\nmsg(out, '没保存上');"), /新增文案/);
+  assert.throws(() => checkStyles(web + '.css', read(web + '.css').replace('attr(data-empty)', '"还没有信。"')), /样式文案/);
+  assert.throws(() => collect(file, source.replace('HTTP {code}', 'HTTP {status}'), create('en')), /admin.listHttp/);
+  assert.throws(() => collect(file, source.replace("'Admin center'", "''"), create('en')), /admin.center/);
+  assert.deepEqual(unused({ admin: { ...admin, unboundAdmin: ['漏绑', 'Unbound'] } }), ['admin.unboundAdmin']);
+  for (const [key, pair] of Object.entries(admin)) {
+    const params = Object.fromEntries([...pair[0].matchAll(/\{(\w+)\}/g)].map(m => [m[1], 'test']));
+    for (const slot of Object.keys(params)) {
+      const partial = { ...params };
+      delete partial[slot];
+      assert.throws(() => ui.t('admin.' + key, partial), { message: '文案缺少参数 admin.' + key + '.' + slot });
+    }
+  }
+});
+
 test('现有语言包逐组反查使用处，新增未绑定词条必须报告', () => {
   const groups = {}, ui = create('zh-CN');
   // 手册单独按 msg 和 data-msg 做双向精确检查。
@@ -920,6 +950,7 @@ test('现有语言包逐组反查使用处，新增未绑定词条必须报告',
 
 // 已迁移页面里的简中首屏占位必须有对应绑定。下列具体片段由脚本按运行状态重写。
 const dynamicHtml = {
+  '../services/doubear/web/admin.html': [],
   'town.html': [
     'id="dayWeather" aria-label="今天的天气"', 'id="dayMood" aria-label="今天的心情"',
     'id="exit" title="登录"><span class="bar-text">登录</span>',
@@ -929,7 +960,7 @@ const dynamicHtml = {
   ],
   'photo-wall.html': ['id="hint">正在翻相纸…', 'id="label"><span>贴标签</span>', 'class="save">贴好了'],
   '../services/doubear/web/index.html': ['id="authHint">登录后回到手账', 'id="authSubmit">登录'],
-  'kb.html': [], 'connect.html': [],
+  'kb.html': [], 'connect.html': [], 'pet.html': [],
 };
 
 function checkPage(file, html) {
@@ -962,6 +993,7 @@ function checkStyles(file, css) {
 }
 
 test('历史日期、书写提示和其他样式生成的文字随语言切换', () => {
+  checkStyles('admin.css', read('../services/doubear/web/admin.css'));
   for (const dir of ['.', 'handbook', 'note-editor', '../assets/looseleaf']) {
     for (const name of fs.readdirSync(path.join(__dirname, dir))) {
       if (name.endsWith('.css')) checkStyles(dir + '/' + name, read(dir + '/' + name));

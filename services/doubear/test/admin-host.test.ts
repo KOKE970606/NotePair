@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,7 +14,7 @@ import { KnowledgeBase } from '../src/kb.ts';
 import { appendModelCall } from '../src/ledger.ts';
 import { NoteReview } from '../src/note-review.ts';
 import { NoteStore } from '../src/notes.ts';
-import { loadSettings, saveGateway } from '../src/settings.ts';
+import { loadSettings, saveGateway, settingsPath } from '../src/settings.ts';
 import { DouBearStore } from '../src/store.ts';
 
 const PW = `pw-${randomBytes(6).toString('hex')}`;
@@ -127,6 +127,64 @@ test('单机保存共用模型、接笔模型和提示词，省略保留、留�
     r = await configure({ model: '共用四' });
     assert.equal(sketch(r.data).model.model, '共用四');
     assert.ok(!JSON.stringify(r.data).includes(SECRET));
+  } finally {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+for (const solo of [false, true]) test((solo ? '单机' : '管理网关') + '保存和试连只在同址复用密钥，换址失败不落盘、不联网', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-gateway-language-'));
+  const key = 'example-' + randomBytes(8).toString('hex');
+  const newKey = 'second-' + randomBytes(8).toString('hex');
+  const visits: string[] = [];
+  const server = await adminServer(createAdmin({
+    root, solo,
+    fetchImpl: async (input, init) => {
+      visits.push(String(input));
+      const expected = String(input).startsWith('https://first.invalid/') ? key : newKey;
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer ' + expected);
+      return Response.json({ data: [{ id: 'model/云' }] });
+    },
+  }));
+  const save = (body: object) => server.call(solo ? '/api/admin/personal-model' : '/api/admin/gateway', body);
+  const original = { provider: 'compatible', baseUrl: 'https://first.invalid/v1', model: '共用' };
+  const changed = { ...original, baseUrl: 'https://other.invalid/v1', model: '新模型' };
+  try {
+    if (!solo) await server.call('/api/admin/setup', { password: PW });
+    assert.equal((await save(original)).status, 400);
+    const saved = await save({ ...original, apiKey: key });
+    assert.equal(saved.status, 200);
+    assert.equal(JSON.stringify(saved.data).includes(key), false);
+    assert.equal(saved.data.gateway.keyMasked, '••••' + key.slice(-4));
+    const same = { ...original, baseUrl: '  ' + original.baseUrl + '/// ', apiKey: '  ' };
+    assert.equal((await save(same)).status, 200);
+    assert.equal(loadSettings(root).gateway.apiKey, key);
+    assert.deepEqual((await server.call('/api/admin/test', same)).data.models, ['model/云']);
+    const snapshot = await readFile(settingsPath(root), 'utf8');
+    for (const patch of [
+      changed, { ...changed, apiKey: '' }, { ...changed, apiKey: null }, { ...changed, apiKey: ' \t' },
+      { ...changed, baseUrl: original.baseUrl + '/other' },
+      { ...changed, baseUrl: 'https://first.invalid:8443/v1' },
+      { ...changed, baseUrl: 'http://first.invalid/v1' },
+    ]) {
+      const rejected = await save(patch);
+      assert.equal(rejected.status, 400);
+      assert.deepEqual(rejected.data, { error: '为这个接口填入密钥' });
+      assert.deepEqual((await server.call('/api/admin/test', patch)).data, { ok: false, error: '密钥还没填' });
+    }
+    assert.equal(await readFile(settingsPath(root), 'utf8'), snapshot);
+    assert.deepEqual(visits, [original.baseUrl + '/models']);
+    const explicit = { ...changed, apiKey: ' ' + newKey + ' ' };
+    assert.deepEqual((await server.call('/api/admin/test', explicit)).data.models, ['model/云']);
+    assert.equal(await readFile(settingsPath(root), 'utf8'), snapshot);
+    const updated = await save(explicit);
+    assert.equal(updated.status, 200);
+    assert.equal(JSON.stringify(updated.data).includes(newKey), false);
+    assert.deepEqual(loadSettings(root).gateway, { provider: 'compatible', baseUrl: changed.baseUrl, apiKey: newKey });
+    assert.deepEqual((await server.call('/api/admin/test', changed)).data.models, ['model/云']);
+    assert.equal((await save(original)).status, 400);
+    assert.deepEqual(visits, [original.baseUrl, changed.baseUrl, changed.baseUrl].map(base => base + '/models'));
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });

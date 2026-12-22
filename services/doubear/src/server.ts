@@ -41,7 +41,7 @@ const ASSETS = resolve(REPO, 'assets');
 
 // 单机版只能由桌面程序经专用进程通道拉起。口令仅在内存中，端口交给系统分配。
 const solo = process.env.DOUBEAR_SOLO === '1';
-if (solo && (!process.send || !process.env.DOUBEAR_ROOT)) throw new Error('单机版要从手账熊打开');
+if (solo && (!process.send || !process.env.DOUBEAR_ROOT)) throw new Error('单机版要从 NotePair 打开');
 const ticket = solo ? randomBytes(32).toString('hex') : '';
 const cfg = solo ? { paths: { root: process.env.DOUBEAR_ROOT! } } : loadConfig(process.env.DOUBEAR_ROOT);
 const root = cfg.paths.root || defaultRoot();

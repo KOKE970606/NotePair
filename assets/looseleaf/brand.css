@@ -1,4 +1,4 @@
-/* 登录纸与连接页的反白标题。白熊独立于用户贴纸，字标只用系统已有字体。 */
+/* 共用反白标题。白熊独立于用户贴纸，字标只用系统已有字体。 */
 .brand-band {
   display: flex;
   align-items: center;
@@ -30,6 +30,29 @@
   background: url("./brand-bear.png") center / contain no-repeat;
 }
 .brand-mark b { color: #ff9879; font-weight: inherit; letter-spacing: -.03em; padding: 0 .024em; }
+/* 登录、管理与手册共用上下排。署名与主标左对齐，整体高度小于左侧白熊。 */
+.brand-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.brand-name {
+  padding-left: 1px;
+  color: #e1dcd4;
+  font: 400 14px/1.04 dbpen, "LXGW Marker Gothic", "Microsoft YaHei", sans-serif;
+  letter-spacing: .16em;
+}
+.brand-name:lang(en) {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 13.5px;
+  letter-spacing: .04em;
+}
+@media (max-height: 590px), (max-width: 870px) {
+  .brand-label { gap: 2px; }
+  .brand-name { font-size: 12.5px; }
+  .brand-name:lang(en) { font-size: 12px; }
+}
 @media (max-width: 440px) {
   .brand-band { padding-inline: 16px; min-height: 72px; }
   .brand-band, .brand-band:lang(en) { font-size: 16px; }

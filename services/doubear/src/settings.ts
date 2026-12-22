@@ -173,19 +173,27 @@ function setSketchPrompt(sketch: CallModel, value: unknown) {
   else sketch.prompt = prompt;
 }
 
+// 与 gateway.ts 拼接请求路径的规则一致。只忽略两端空白和末尾斜杠，路径和端口也参与比较。
+export function gatewayCredentials(saved: Gateway, address: string, entered: unknown) {
+  const clean = (value: string) => value.trim().replace(/\/+$/, '');
+  const baseUrl = clean(address);
+  const key = typeof entered === 'string' ? entered.trim() : '';
+  const same = baseUrl !== '' && baseUrl === clean(saved.baseUrl);
+  return { baseUrl, apiKey: key || (same ? saved.apiKey.trim() : '') };
+}
+
 /** 单机版一个表单管共用模型和小熊接笔，整份验证通过后只写一次。 */
 export async function savePersonalModel(root: string, input: Record<string, unknown>) {
   const s = loadSettingsStrict(root);
-  const baseUrl = String(input.baseUrl ?? '').trim().replace(/\/+$/, '');
   const provider = input.provider;
   let model = String(input.model ?? '').trim();
   if (provider === 'compatible') {
+    const { baseUrl, apiKey } = gatewayCredentials(s.gateway, String(input.baseUrl ?? ''), input.apiKey);
     let url: URL;
     try { url = new URL(baseUrl); } catch { throw new Error('填入模型接口的完整地址'); }
     if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
       throw new Error('接口地址只填网址，密钥单独填在下面');
     }
-    const apiKey = String(input.apiKey ?? '').trim() || (baseUrl === s.gateway.baseUrl ? s.gateway.apiKey : '');
     if (!apiKey) throw new Error('为这个接口填入密钥');
     if (!model) throw new Error('再填一下模型名称');
     s.gateway = { provider, baseUrl, apiKey };
@@ -213,13 +221,18 @@ export async function saveGateway(
   patch: { provider?: Provider; baseUrl?: string; apiKey?: string },
 ): Promise<Settings> {
   const s = loadSettingsStrict(root);
-  if (patch.provider !== undefined) {
-    if (!['', 'compatible', 'mock'].includes(patch.provider)) throw new Error('接口类型不对');
-    s.gateway.provider = patch.provider;
+  const provider = patch.provider ?? s.gateway.provider;
+  if (!['', 'compatible', 'mock'].includes(provider)) throw new Error('接口类型不对');
+  const { baseUrl, apiKey } = gatewayCredentials(s.gateway, patch.baseUrl ?? s.gateway.baseUrl, patch.apiKey);
+  if (provider === 'compatible' && !baseUrl) throw new Error('填入模型接口的完整地址');
+  if (baseUrl) {
+    // 未配过密钥的旧草稿仍可改为离线模拟。已有密钥时，切模式也不能把旧密钥带到新地址。
+    if (!apiKey && (provider === 'compatible' || s.gateway.apiKey.trim())) throw new Error('为这个接口填入密钥');
+    s.gateway = { provider, baseUrl, apiKey };
+  } else {
+    // 普通管理页仅停用或切换模拟时，不拆开已存地址与密钥。
+    s.gateway.provider = provider;
   }
-  if (patch.baseUrl !== undefined) s.gateway.baseUrl = String(patch.baseUrl).trim();
-  // 留空表示不改：管理页不会拿到已存的密钥
-  if (patch.apiKey !== undefined && String(patch.apiKey) !== '') s.gateway.apiKey = String(patch.apiKey);
   await writeSettings(root, s);
   return s;
 }

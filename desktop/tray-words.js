@@ -2,15 +2,15 @@
 (() => {
   const groups = {
     drawerPull: {
-      title: ['诺陪 · 动画层', 'NotePair · Animation layer'],
+      title: ['NotePair · 动画层', 'NotePair · Animation layer'],
       tension: ['拉出来…', 'Pull out…'],
       box: ['松手展开「{name}」', 'Release to place “{name}”'],
       kb: ['松手打开知识库', 'Release to open the knowledge base'],
       photos: ['松手打开照片墙', 'Release to open Photo Wall'],
     },
     tray: {
-      stage: ['诺陪 · 桌面舞台', 'NotePair · Desktop stage'],
-      window: ['诺陪 · 桌面收纳盒', 'NotePair · Desktop boxes'],
+      stage: ['NotePair · 桌面舞台', 'NotePair · Desktop stage'],
+      window: ['NotePair · 桌面收纳盒', 'NotePair · Desktop boxes'],
       crest: ['双击修改名称、颜色与主题图标', 'Double-click to change the box name, color or icon'],
       edit: ['美化主题名、柔和玻璃色与主题大图标', 'Change the box name, color or icon'],
       tear: ['解除盒子', 'Remove box'],

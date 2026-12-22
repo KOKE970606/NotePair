@@ -2,6 +2,8 @@
 
 [简体中文](guide.md)
 
+**You jot it down. YouBear sorts it out.** NotePair is an AI personal knowledge management tool built around a journal. The white bear holding a sheet of paper is YouBear. Your own AI can use the Bear CLI to work with NotePair.
+
 In the development build you can read both documents offline. From the repository root, run `node desktop/cli/doubear.cjs guide --lang en` or `node desktop/cli/doubear.cjs reference --lang en`. For Simplified Chinese, use `--lang zh-CN` or omit the language option. Running the script with no arguments or with `--help` still opens the Chinese white paper. Only these two document commands accept `--lang`. It leaves the interface, templates, AI summaries and your own assistant’s reply language unchanged.
 
 **Agents must use the CLI exclusively for NotePair.** This applies to writing, editing, adding pictures, looking things up and checking results. Never use Computer Use, mouse or keyboard input, screenshots or window automation. Never bypass the CLI to edit files or databases or call host APIs directly. If a command is missing or fails, say what blocked you and what remains unrecorded. Stop there.
@@ -156,7 +158,7 @@ In the journal, click inside a node to see a small “+” on each side. Click o
 
 **For long passages or compact lists, stay with a `mermaid` flowchart in `jot`. For free placement, large branching relationships, grouped stages, brainstorming or marks in red pen or crayon, create or incrementally edit a sketchboard with `sketch`.**
 
-### Bear’s templates
+### YouBear’s templates
 
 For a weekly plan, priority matrix or mind map, start with the matching `sketch create --template`. It uses the same sample as the template book on the Board, generated locally for the current journal date. On the Board, click the thumbnail beside “Layout” to change arrangements. Priority matrix, Mind map, Checklists, Budget and Flowchart offer choices. Weekly plan, Daily schedule, Journal, Idea cards and saved templates apply directly. The CLI still accepts `--sections 1` through `--sections 4`. Omit it for the default. The number sets the main branch count on a mind map and only adjusts the notes below a flowchart.
 
@@ -179,7 +181,7 @@ node desktop/cli/doubear.cjs sketch create --template week --sections 3 --json '
 
 **Follow the visual hierarchy.** Put a short title over a butter yellow crayon stroke and set the scene in one sentence below. Enclose related tasks in a dashed box, distinguish groups with soft colors and aim for one action per line. Keep bears, flowers and hand-drawn arrows in the margins clear of the text. Arrow stickers guide the eye. Use real `edges` for mind map and flowchart relationships.
 
-Blank sketchboards and built-in templates start from `672×716`. When the Board is open, content scales proportionally to the visible area with room for the toolbar. Templates need no extra dimensions or automatic layout flag. On an existing sketchboard, use `sketch read` to find component IDs and the latest version, then `sketch patch` to change only the intended text. Stickers, crayon strokes and connections stay put. See the [command reference](reference.en.md#bears-templates).
+Blank sketchboards and built-in templates start from `672×716`. When the Board is open, content scales proportionally to the visible area with room for the toolbar. Templates need no extra dimensions or automatic layout flag. On an existing sketchboard, use `sketch read` to find component IDs and the latest version, then `sketch patch` to change only the intended text. Stickers, crayon strokes and connections stay put. See the [command reference](reference.en.md#youbears-templates).
 
 ### Two columns and alignment
 
@@ -201,7 +203,7 @@ Double-click text or a box. Set font size and text color in the first row and a 
 ### Freeform layout guidelines
 
 1. **Safe area and dimensions.** Sketchboards use a plain white background (460–1080 × 280–940, blank default 672×716, freeform estimated from content). Reserve at least `48px` above for the title and top-right buttons, `64px` below for the toolbar and `28px` on each side. Pass `--layout auto` or omit `x/y` to have the CLI arrange the content and estimate dimensions. It corrects out-of-bounds or crowded manual coordinates and reports adjustments in `warnings`.
-2. **Use the official colors by meaning. Never use Bear’s pocket pink `#f2a7b5`.**
+2. **Use the official colors by meaning. Never use YouBear’s pocket pink `#f2a7b5`.**
    - **Butter yellow `#fff0ad`** for a conclusion, starting point or focal box. Aim for 1–2 at most per sheet.
    - **Sky blue `#dcecf4`** for actions, steps and main processes. This is the usual base color.
    - **Sprout green `#dfead6`** for outputs, completion, acceptance or positive results.
@@ -222,7 +224,7 @@ Double-click text or a box. Set font size and text color in the first row and a 
 
 Omit `x` and `y` on shapes for automatic layout. If coordinates exist, add `--layout auto` only when you really want to rearrange them.
 
-For an ordinary flow, omit `direction` initially and let Bear choose by paper width. Try “Show choosing flowers, wrapping, setting up, greeting visitors, taking payments and counting stock in a flowchart.” Boxes and edges start horizontally. If that fails to fit and a vertical flow leaves room for the toolbar, the layout switches to top-to-bottom. Specify `LR` or `TD` to lock the direction. For safe-area `warnings`, check the actual dimensions, adjust the paper or split the diagram, then verify the result.
+For an ordinary flow, omit `direction` initially and let NotePair choose by paper width. Try “Show choosing flowers, wrapping, setting up, greeting visitors, taking payments and counting stock in a flowchart.” Boxes and edges start horizontally. If that fails to fit and a vertical flow leaves room for the toolbar, the layout switches to top-to-bottom. Specify `LR` or `TD` to lock the direction. For safe-area `warnings`, check the actual dimensions, adjust the paper or split the diagram, then verify the result.
 
 - **1 · Horizontal sequence (`direction: "LR"`)** for 3–5 creative or operational steps that read left to right in one row.
 - **2 · Vertical decision tree (`direction: "TD"`)** for a decision followed by separate paths.
@@ -283,7 +285,7 @@ I asked Codex to jot this down and waited ages. It was still picking a spot for 
 Eventually we changed how “jot this down” works.
 ```mermaid
 flowchart LR
-A[Ask to jot] --> B[AI sends text] --> C[Bear places it] --> D[Get receipt]
+A[Ask to jot] --> B[AI sends text] --> C[YouBear places it] --> D[Get receipt]
 ```
 ## Three things to keep next time I edit a video
 1. One draft I didn’t use

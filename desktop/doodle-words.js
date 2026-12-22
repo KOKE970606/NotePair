@@ -1,10 +1,10 @@
-// 小熊模板册与九套内置模板共用的双语文案。同时支持浏览器与 Node CommonJS。
+// 有熊模板册与九套内置模板共用的双语文案。同时支持浏览器与 Node CommonJS。
 (() => {
   const locales = ['zh-CN', 'en'];
   const groups = {
     doodle: {
-      title: ['小熊模板册', 'Bear’s templates'],
-      close: ['关闭小熊模板册', 'Close Bear’s templates'],
+      title: ['有熊模板册', 'YouBear’s templates'],
+      close: ['关闭有熊模板册', 'Close YouBear’s templates'],
       dockLabel: ['模板', 'Templates'],
       tabsLabel: ['模板分类', 'Template categories'],
       tabDaily: ['日常', 'Everyday'],
@@ -31,10 +31,10 @@
       emptyMine: ['打开涂鸦板的「⋯」，选择「收藏为模板」', 'Open “⋯” on a sketchboard and choose “Save as template”.'],
       unreadable: ['暂时读不到这台电脑的收藏，请检查存储权限。', 'Couldn’t read saved templates on this device. Check storage permissions.'],
       unwritable: ['没能保存这次改动，请检查本机空间和写入权限。', 'Couldn’t save this change. Check disk space and write permissions.'],
-      changed: ['涂鸦板有了变化，请重新打开模板册', 'This sketchboard changed. Reopen Bear’s templates.'],
-      changedApply: ['涂鸦板刚刚改过，请重新打开模板册', 'This sketchboard was just edited. Reopen Bear’s templates.'],
-      changedSource: ['原板有变化，请重新打开模板册', 'The source board changed. Reopen Bear’s templates.'],
-      expired: ['原板或日期变了，请重新打开模板册', 'The board or date changed. Reopen Bear’s templates.'],
+      changed: ['涂鸦板有了变化，请重新打开模板册', 'This sketchboard changed. Reopen YouBear’s templates.'],
+      changedApply: ['涂鸦板刚刚改过，请重新打开模板册', 'This sketchboard was just edited. Reopen YouBear’s templates.'],
+      changedSource: ['原板有变化，请重新打开模板册', 'The source board changed. Reopen YouBear’s templates.'],
+      expired: ['原板或日期变了，请重新打开模板册', 'The board or date changed. Reopen YouBear’s templates.'],
       reselect: ['请重新选一个模板', 'Please choose a template again.'],
       applyUnavailable: ['暂时铺不开，请稍后再试', 'Couldn’t apply this template right now. Try again later.'],
       finishStroke: ['请先写完这一笔', 'Finish this stroke first.'],

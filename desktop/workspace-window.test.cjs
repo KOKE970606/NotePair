@@ -5,6 +5,7 @@ const {workspaceOptions, registerWorkspaceControls, workspaceErrorPage} = requir
 
 test('小屏窗口不超出工作区，保留透明外壳与隔离预加载',()=>{
   const o=workspaceOptions('preload.cjs',{width:480,height:600});
+  assert.deepEqual([o.width, o.height], [360, 464]);
   assert.ok(o.width<=480 && o.height<=600);
   assert.equal(o.frame,false); assert.equal(o.transparent,true);
   assert.equal(o.webPreferences.nodeIntegration,false);

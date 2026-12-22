@@ -34,7 +34,7 @@ function createKbWindow({
     const y = Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 40)));
     const base = options();
     kbWin = new BrowserWindow({
-      ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: '手账熊 · 知识库',
+      ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: 'NotePair · 知识库',
       webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'kb-preload.cjs') },
     });
     attachGuards(kbWin);

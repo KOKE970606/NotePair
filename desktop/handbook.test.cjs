@@ -115,7 +115,7 @@ test('两套目录、对白和手动步骤逐场核对演示图，不允许英�
 test('反白页眉和整排目录用正式平面标识，关窗和演示片头不再挂旧角标', () => {
   const html = read('index.html'), css = read('guide.css');
   assert.match(html, /looseleaf\/brand\.css/);
-  assert.match(html, /class="brand-mark"[^>]*><span>Notep<b>AI<\/b>r/);
+  assert.match(html, /class="brand-mark" role="img" aria-label="NotePair"[^>]*>\s*<span class="brand-label">\s*<span>Notep<b>AI<\/b>r/);
   assert.match(html, /id="closeGuide"[^>]*>[\s\S]*?<svg/);
   assert.match(css, /\.bear-rack\{display:grid;grid-template-columns:repeat\(4,/);
   assert.match(css, /#closeGuide\{-webkit-app-region:no-drag/);

@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'none'">
-<title data-msg="auth.connectTitle">诺陪 · 连接自己的主机</title>
+<title data-msg="auth.connectTitle">NotePair · 连接自己的主机</title>
 <link rel="stylesheet" href="../assets/looseleaf/brand.css">
 <style>
 @font-face { font-family: "LXGW WenKai Lite"; src: url("../assets/fonts/LXGWWenKaiLite-Regular.woff2") }
@@ -13,7 +13,6 @@ body {
   font: 17px/1.5 "LXGW WenKai Lite", "Microsoft YaHei", sans-serif;
 }
 .brand-band { min-height: 72px; padding: 0 clamp(18px, 8vw, 42px); border-radius: 0; }
-.brand-band:lang(en) .brand-zh, .brand-band:lang(zh) .brand-en { display: none; }
 main { margin: 18px clamp(18px, 8vw, 42px); }
 h1 { font-size: 24px; line-height: 1.35; font-weight: 500; margin: 0 0 6px; }
 p { margin: 0 0 16px; font-size: 16px; }
@@ -36,9 +35,8 @@ button:disabled { opacity: .6; }
 <script src="../assets/looseleaf/auth-words.js"></script>
 </head><body>
 <header class="brand-band" data-msg="auth.app:aria-label">
-  <span class="brand-mark" aria-hidden="true"><span>Notep<b>AI</b>r</span></span>
-  <span class="brand-zh" data-msg="auth.app">诺陪</span>
-  <span class="brand-en" data-msg="auth.connect">连接手账</span>
+  <span class="brand-mark" aria-hidden="true" data-msg="auth.bearName:title"><span>Notep<b>AI</b>r</span></span>
+  <span data-msg="auth.connect">连接手账</span>
 </header>
 <main><h1 data-msg="auth.where">你的手账放在哪儿？</h1>
 <p data-msg="auth.hostHint">先打开自己的主机，把窗口里的地址抄到这里。同一台电脑用下面的地址就好。</p>

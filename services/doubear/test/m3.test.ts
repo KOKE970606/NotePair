@@ -250,14 +250,22 @@ test('settings: 只填模型名不算配好；模拟要显式选', async () => {
     await saveDailySummary(root, { model: 'chat-1' });
     assert.equal(isConfigured(loadSettings(root)), false);
 
-    await saveGateway(root, { provider: 'compatible', baseUrl: 'http://x', apiKey: '' });
+    await assert.rejects(saveGateway(root, { provider: 'compatible', baseUrl: 'http://x', apiKey: '' }), /密钥/);
+    assert.equal(loadSettings(root).gateway.baseUrl, '');
     assert.equal(isConfigured(loadSettings(root)), false);
 
-    await saveGateway(root, { provider: 'compatible', apiKey: KEY });
+    await saveGateway(root, { provider: 'mock', baseUrl: 'http://x', apiKey: '' });
+    assert.equal(loadSettings(root).gateway.provider, 'mock');
+    await assert.rejects(saveGateway(root, { provider: 'compatible' }), /密钥/);
+    await saveGateway(root, { provider: 'compatible', baseUrl: 'http://x', apiKey: KEY });
+    await saveGateway(root, { provider: 'compatible', apiKey: '' });
     assert.equal(isConfigured(loadSettings(root)), true);
 
     await saveGateway(root, { provider: 'mock' });
     assert.equal(isConfigured(loadSettings(root)), true);
+    await assert.rejects(saveGateway(root, { provider: 'mock', baseUrl: 'http://other.invalid', apiKey: '' }), /密钥/);
+    await saveGateway(root, { provider: '', baseUrl: '', apiKey: '' });
+    assert.deepEqual(loadSettings(root).gateway, { provider: '', baseUrl: 'http://x', apiKey: KEY });
     assert.equal(maskKey(KEY), `••••${KEY.slice(-4)}`);
     assert.equal(maskKey('短密钥'), '••••');
   } finally {

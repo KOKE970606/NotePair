@@ -400,7 +400,7 @@ test('applyDoodleTemplate 错误映射与 .sketch-templates 按钮随语言同�
   const apply = vm.runInNewContext(townJs.slice(errStart, errEnd) + '\napplyDoodleTemplate;', ctx);
   ui.set('en');
   assert.equal(await apply({ id: 's1', body: '{}', width: 672, height: 716, x: 0 }, {}), false);
-  assert.equal(announced.at(-1), 'The board or date changed. Reopen Bear’s templates.');
+  assert.equal(announced.at(-1), 'The board or date changed. Reopen YouBear’s templates.');
   ctx.api.doodleTemplate = async () => ({ error: '未知的新错误' });
   assert.equal(await apply({ id: 's1', body: '{}', width: 672, height: 716, x: 0 }, {}), false);
   assert.equal(announced.at(-1), 'Couldn’t apply this template right now. Try again later.');
@@ -557,16 +557,16 @@ test('town-sketch.js .sketch-templates 按钮随语言刷新且 dispose 后退�
   const refresh = () => api.syncSketchTemplateButton(btn);
   api.sketchLocaleRefreshers.add(refresh);
   refresh();
-  assert.equal(btn.getAttribute('aria-label'), '小熊模板册');
+  assert.equal(btn.getAttribute('aria-label'), '有熊模板册');
   assert.equal(label.textContent, '模板');
   assert.equal(btn.children[0], img);
   ui.set('en');
-  assert.equal(btn.getAttribute('aria-label'), 'Bear’s templates');
+  assert.equal(btn.getAttribute('aria-label'), 'YouBear’s templates');
   assert.equal(label.textContent, 'Templates');
   assert.equal(btn.children[0], img);
   // 模拟 dispose 删除后不再更新
   api.sketchLocaleRefreshers.delete(refresh);
   ui.set('zh-CN');
-  assert.equal(btn.getAttribute('aria-label'), 'Bear’s templates');
+  assert.equal(btn.getAttribute('aria-label'), 'YouBear’s templates');
   assert.equal(label.textContent, 'Templates');
 });

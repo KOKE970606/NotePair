@@ -1,6 +1,7 @@
 (() => {
   const words = {
-    app: ["诺陪","NotePair"],
+    app: ["NotePair","NotePair"],
+    bearName: ["有熊","YouBear"],
     hint: ["登录后回到手账","Sign in to open your journal"],
     login: ["登录","Sign in"],
     register: ["注册","Sign up"],
@@ -23,7 +24,7 @@
     length: ["密码太长","Your password is too long."],
     taken: ["这个名字已经有人用了","That name is taken."],
     wrong: ["名字或密码不对","Incorrect name or password."],
-    connectTitle: ["诺陪 · 连接自己的主机","NotePair · Connect to host"],
+    connectTitle: ["NotePair · 连接自己的主机","NotePair · Connect to host"],
     where: ["你的手账放在哪儿？","Where is your journal?"],
     hostHint: ["先打开自己的主机，把窗口里的地址抄到这里。同一台电脑用下面的地址就好。","Start your host and enter the address it shows. On this computer, use the address below."],
     address: ["主机地址","Host address"],

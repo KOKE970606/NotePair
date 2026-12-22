@@ -148,7 +148,7 @@ function trayPlanner({ store, enumerate, areas, point, updateStage }) {
     let refreshed = false;
     try { refreshed = await updateStage(all, summary.changes, next.length); } catch { /* 收纳已保存，不能让调用方误以为需要重放 */ }
     return { applied: true, ...summary, boxCount: next.length, refreshed,
-      ...(!refreshed ? { warning: '收纳已保存，桌面显示未能刷新，请检查桌面或重启手账熊，不要重复执行' } : {}) };
+      ...(!refreshed ? { warning: '收纳已保存，桌面显示未能刷新，请检查桌面或重启 NotePair，不要重复执行' } : {}) };
   };
 }
 

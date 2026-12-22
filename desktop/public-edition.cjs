@@ -45,7 +45,9 @@ function startSolo({ runtime, base, root, onLost }) {
           if (new URL(target).origin !== url || child.exitCode !== null || stopping) throw new Error('本机手账连接已断开');
           return fetch(target, { ...init, headers: { ...init.headers, ...headers }, redirect: 'error' });
         },
-        openSettings({ BrowserWindow, session, onSave }) {
+        openSettings({ BrowserWindow, session, locale, onSave }) {
+          const ui = require('../assets/looseleaf/language.js').create(locale);
+          require('../assets/looseleaf/admin-words.js').register(ui);
           const partition = session.fromPartition('personal-settings', { cache: false });
           partition.webRequest.onCompleted(details => {
             if (details.url === url + '/api/admin/personal-model' && details.statusCode === 200) void onSave();
@@ -55,8 +57,20 @@ function startSolo({ runtime, base, root, onLost }) {
             next({ requestHeaders: { ...request.requestHeaders, ...headers } });
           });
           const win = new BrowserWindow({
-            title: '诺陪 · 我的设置', width: 1060, height: 760, autoHideMenuBar: true,
-            backgroundColor: '#fbf8ef', webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
+            title: ui.t('admin.settingsTitle'), width: 1060, height: 760, minWidth: 360, minHeight: 360,
+            frame: false, autoHideMenuBar: true,
+            backgroundColor: '#fbf8ef', webPreferences: {
+              preload: path.join(__dirname, 'settings-preload.cjs'),
+              session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false,
+            },
+          });
+          // 只监听这扇设置窗口，不接收来自其他窗口或内嵌页面的指令。
+          const contents = win.webContents;
+          contents.ipc.on('settings:window', (event, action) => {
+            if (win.isDestroyed() || event.sender !== contents || event.senderFrame !== contents.mainFrame) return;
+            if (action === 'minimize') win.minimize();
+            if (action === 'size') win.isMaximized() ? win.unmaximize() : win.maximize();
+            if (action === 'close') win.close();
           });
           win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
           win.webContents.on('will-navigate', e => e.preventDefault());
@@ -85,7 +99,7 @@ function selectHost({ BrowserWindow, ipcMain, directory, force = false }) {
   if (saved && !force) return Promise.resolve(saved);
   return new Promise(resolve => {
     const win = new BrowserWindow({
-      title: '诺陪 · 连接自己的主机', width: 520, height: 462, resizable: false, autoHideMenuBar: true,
+      title: 'NotePair · 连接自己的主机', width: 520, height: 462, resizable: false, autoHideMenuBar: true,
       backgroundColor: '#fbf8ef', webPreferences: { preload: path.join(__dirname, 'connect-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

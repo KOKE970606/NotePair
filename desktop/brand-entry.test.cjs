@@ -35,8 +35,12 @@ test('管理登录、单机设置和管理中心始终保留字标，仅更新�
   assert.match(html, /looseleaf\/brand\.css/);
   assert.match(html, /Notep<b>AI<\/b>r/);
   const script = read(web + 'admin.js');
-  const { context, get } = page();
-  vm.runInContext(script.slice(script.indexOf('function show(which)'), script.indexOf('const PAGES')), context);
+  const { context, get, run, language } = page();
+  run(shared + 'admin-words.js');
+  context.window = { notePairLocale: {} };
+  context.document.addEventListener = () => {};
+  context.document.querySelectorAll = () => [];
+  vm.runInContext(script.slice(script.indexOf('const t = '), script.indexOf('const PAGES')), context);
   context.$ = get;
   for (const [view, personal, title] of [['setup', false, '管理中心'], ['login', false, '管理登录'],
     ['panel', false, '管理中心'], ['panel', true, '我的设置']]) {
@@ -44,9 +48,29 @@ test('管理登录、单机设置和管理中心始终保留字标，仅更新�
     context.show(view);
     assert.equal(context.document.body.dataset.view, view);
     assert.equal(get('adminTitle').textContent, title);
-    assert.equal(context.document.title, '诺陪 · ' + title);
+    assert.equal(context.document.title, 'NotePair · ' + title);
+    language('en');
+    const english = personal ? 'My settings' : view === 'login' ? 'Admin sign-in' : 'Admin center';
+    assert.equal(get('adminTitle').textContent, english);
+    assert.equal(context.document.title, 'NotePair · ' + english);
+    language('zh-CN');
+    assert.equal(get('adminTitle').textContent, title);
     assert.equal(get('logout').hidden, personal || view !== 'panel');
     for (const section of ['login', 'setup', 'panel']) assert.equal(get(section).hidden, section !== view);
+  }
+});
+
+test('登录、管理和手册在字标下方显示本地化署名，产品名与角色名分开', () => {
+  const css = read(shared + 'brand.css');
+  assert.match(css, /\.brand-label\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*flex-start;/);
+  for (const [file, key] of [[web + 'index.html', 'auth.bearName'], [web + 'admin.html', 'admin.bearName'],
+    ['handbook/index.html', 'guide.bear']]) {
+    const html = read(file);
+    assert.equal(html.match(/id="brandName"/g)?.length, 1, file);
+    assert.match(html, /aria-describedby="brandName"/);
+    const label = html.match(/<span class="brand-label">\s*<span>Notep<b>AI<\/b>r<\/span>\s*<span class="brand-name" id="brandName" data-msg="([\w.]+)"><\/span>\s*<\/span>/);
+    assert.equal(label?.[1], key, file);
+    assert.ok(!html.includes(key + ':title'), file);
   }
 });
 
@@ -54,10 +78,14 @@ test('登录与连接共用反白字标，图形拼写和可访问名称分开�
   for (const html of [read(web + 'index.html'), read('connect.html')]) {
     assert.match(html, /looseleaf\/brand\.css/);
     assert.match(html, /class="brand-band" data-msg="auth\.app:aria-label"/);
-    assert.match(html, /class="brand-mark" aria-hidden="true"><span>Notep<b>AI<\/b>r<\/span>/);
+    assert.match(html, /class="brand-mark" aria-hidden="true"/);
+    assert.match(html, /<span>Notep<b>AI<\/b>r<\/span>/);
     assert.doesNotMatch(html, /assets\/pet\.png|docs\/|file:\/\//);
   }
+  assert.match(read('connect.html'), /data-msg="auth\.bearName:title"/);
   assert.doesNotMatch(read(web + 'page.css'), /bear-sitting\.png/);
+  assert.doesNotMatch(read(web + 'index.html'), /id="authTitle"/);
+  assert.doesNotMatch(read(web + 'page.css'), /auth__card::before|#stage::before/);
   assert.match(read(shared + 'brand.css'), /url\("\.\/brand-bear\.png"\)/);
   const png = fs.readFileSync(path.join(__dirname, shared, 'brand-bear.png'));
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20), png[25]], [192, 192, 6]);
@@ -99,15 +127,16 @@ test('注册与登录切换时保留输入和错误，换语言不再次请求',
   await get('authForm').submit({ preventDefault() {} });
   assert.equal(get('authMsg').textContent, '这个名字已经有人用了');
   language('en');
-  assert.equal(get('authTitle').textContent, 'Sign up');
+  assert.equal(get('authRegisterTab')['aria-pressed'], 'true');
+  assert.equal(get('authSubmit').textContent, 'Create account');
   assert.equal(get('authHint').textContent, 'Choose a name for your journal account.');
   assert.equal(get('authMsg').textContent, 'That name is taken.');
   assert.equal(get('authPw').autocomplete, 'new-password');
   get('authLoginTab').click();
-  assert.equal(get('authTitle').textContent, 'Sign in');
+  assert.equal(get('authSubmit').textContent, 'Sign in');
   assert.equal(get('authMsg').textContent, '');
   language('zh-CN');
-  assert.equal(get('authTitle').textContent, '诺陪');
+  assert.equal(get('authSubmit').textContent, '登录');
   assert.equal(get('authLoginTab')['aria-pressed'], 'true');
   assert.equal(get('authName').value, '晚风');
   assert.equal(get('authPw').value, 'test-only');

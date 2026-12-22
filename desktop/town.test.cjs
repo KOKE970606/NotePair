@@ -1272,11 +1272,11 @@ test('大画板只把当前相纸送进鼠标落到的展开草图，跳过阴�
   assert.equal(sent().length, 1);
 });
 
-test('洗出来的原图叫什么（11-27）：用当初的名字、扩展名跟着真实格式；粘贴进来的叫「诺陪-那天」', () => {
+test('洗出来的原图叫什么（11-27）：用当初的名字、扩展名跟着真实格式；粘贴进来的叫「NotePair-那天」', () => {
   assert.equal(originalFileName('海边.JPG', '2026-11-27', 'image/jpeg'), '海边.jpg');
   assert.equal(originalFileName('猫猫.png', '2026-11-27', 'image/webp'), '猫猫.webp');
-  assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), '诺陪-2026-11-27.png');
-  assert.equal(originalFileName('', '2026-11-20', 'image/gif'), '诺陪-2026-11-20.gif');
+  assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), 'NotePair-2026-11-27.png');
+  assert.equal(originalFileName('', '2026-11-20', 'image/gif'), 'NotePair-2026-11-20.gif');
   assert.equal(originalFileName('a/b:c?.png', '2026-11-27', 'image/png'), 'abc.png', '去掉文件名里不许有的字');
 });
 
@@ -1316,7 +1316,7 @@ test('照片墙另存历史原图，只接收本页编号，取消、换号和�
   assert.equal((await first).ok, true);
   assert.equal(prompts[0].win, wall);
   assert.equal(prompts[0].options.title, '洗一张出来');
-  assert.equal(prompts[0].options.defaultPath, path.join('下载', '诺陪-2024-04-03.webp'));
+  assert.equal(prompts[0].options.defaultPath, path.join('下载', 'NotePair-2024-04-03.webp'));
   assert.deepEqual(reads, [['photo-01', true]]);
   assert.deepEqual(writes, [[dest, bytes]]);
   cancel = true;

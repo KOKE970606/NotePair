@@ -45,7 +45,8 @@ function page({ locale = 'en', calm = true, admin = false } = {}) {
     append(...nodes) { this.children.push(...nodes); }
     querySelectorAll(selector) {
       const match = node => selector.split(', ').some(part => part === node.tag ||
-        (part === '[data-msg]' && node.dataset.msg) || (part.startsWith('.') && node.classes.has(part.slice(1))));
+        (part === '[data-msg]' && node.dataset.msg) || (part === '[data-local]' && 'local' in node.dataset) ||
+        (part.startsWith('.') && node.classes.has(part.slice(1))));
       return this.children.flatMap(child => [...(match(child) ? [child] : []), ...child.querySelectorAll(selector)]);
     }
     querySelector(selector) { return this.querySelectorAll(selector)[0]; }
@@ -97,10 +98,10 @@ function page({ locale = 'en', calm = true, admin = false } = {}) {
   const run = (code, filename) => vm.runInContext(code, ctx, { filename });
   const scripts = [...html.matchAll(/<script[^>]* src="([^"?]+)/g)].map(m => m[1].replace(/^\/assets\//, '../assets/'));
   const shared = ['language', 'letter-words', 'letter'].map(name => '../assets/looseleaf/' + name + '.js');
-  const expected = shared.concat(admin ? ['/web/admin.js'] : ['board-words.js', 'town-boot.js', 'letter-stack.js']);
+  const expected = shared.concat(admin ? ['../assets/looseleaf/admin-words.js', '/web/admin.js'] : ['board-words.js', 'town-boot.js', 'letter-stack.js']);
   assert.deepEqual(scripts.filter(name => expected.includes(name)), expected);
   for (const file of scripts) {
-    if (shared.includes(file) || file === 'board-words.js' || file === 'letter-stack.js') run(read(file), file);
+    if (shared.includes(file) || file === '../assets/looseleaf/admin-words.js' || file === 'board-words.js' || file === 'letter-stack.js') run(read(file), file);
   }
   if (admin) {
     // 取正式表单代码，不引入登录、管理请求和启动。
@@ -110,7 +111,8 @@ function page({ locale = 'en', calm = true, admin = false } = {}) {
       if (!counts.has(name)) counts.set(name, new Element('small'));
       return counts.get(name);
     };
-    win.$ = document.getElementById;
+    document.body = new Element('body');
+    run(source.slice(0, source.indexOf('async function api')) + 'let personal = false;', 'admin-bindings.js');
     run(source.slice(source.indexOf('const letterBox ='), source.indexOf('boot().catch(')), 'admin.js');
   }
   document.emit('DOMContentLoaded');
@@ -231,7 +233,7 @@ test('拖动、翻信、拆封、滚动和收回中切换不换节点，旧取�
   assert.equal(card.firstChild.classList.contains('is-unread'), true);
   change('zh-CN');
   assert.equal(card.getAnimations()[0], opening);
-  assert.equal(text(paper, '.letter-sign'), '—— 诺陪');
+  assert.equal(text(paper, '.letter-sign'), '—— NotePair');
   assert.equal(label(paper.querySelector('time')), '2024-02-29 寄出');
   receipts[0].resolve({ read: [sent.key, old.key] });
   await settle();
@@ -365,9 +367,13 @@ for (const locale of ['en-US', 'zh-Hans']) {
     const preview = letterPreview.firstChild;
     const envelope = letterShelf.children[1].firstChild;
     change('zh-CN');
+    assert.equal(p.letterHeading.textContent, '写一封信');
+    assert.equal(label(lChanges.querySelector('input')), '第 1 条变化');
     assert.equal(label(envelope), '草稿 0.6.0 · 还没写标题');
     assert.equal(text(preview, '.letter-draft'), '草稿');
     change('en');
+    assert.equal(p.letterHeading.textContent, 'Write a letter');
+    assert.equal(label(lChanges.querySelector('input')), 'Change 1');
     assert.equal(label(envelope), 'Draft, 0.6.0 · Untitled');
     assert.equal(text(preview, '.letter-draft'), 'Draft');
     assert.equal(text(preview, '.letter-opening'), sent.opening);

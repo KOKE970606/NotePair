@@ -51,7 +51,7 @@
     });
 
     NotePair.add('photoWall', {
-      windowTitle: ["诺陪 · 照片墙", "NotePair · Photo Wall"],
+      windowTitle: ["NotePair · 照片墙", "NotePair · Photo Wall"],
       title: ["照片墙", "Photo Wall"],
       tagsNav: ["照片标签", "Photo tags"],
       allPhotos: ["全部", "All photos"],
@@ -134,15 +134,15 @@
 
     NotePair.add('photoNative', {
       offline: ['连上主机并登录后，再拉出照片墙。', 'Connect to your host and sign in to open Photo Wall.'],
-      suggestedName: ['诺陪-{day}', 'NotePair-{day}'],
-      undatedName: ['诺陪-相纸', 'NotePair-Photo'],
+      suggestedName: ['NotePair-{day}', 'NotePair-{day}'],
+      undatedName: ['NotePair-相纸', 'NotePair-Photo'],
       cancel: ['取消', 'Cancel'],
       delete: ['永久删除', 'Delete permanently'],
       title: ['撕掉相纸', 'Delete photos'],
       selectedOne: ['永久删除选中的 {count} 张照片？', 'Permanently delete {count} selected photo?'],
       selectedMany: ['永久删除选中的 {count} 张照片？', 'Permanently delete {count} selected photos?'],
       detail: ['会同时移除照片墙、手账（包括历史日期）里的这些相纸、标签和主机原图，不能撤销。已有备份按原周期保留。只想去掉标签，请取消后选「摘下」。', 'This removes the photos and their tags from Photo Wall and your board, including past days. Originals on the host are also deleted. This cannot be undone. Existing backups follow their usual retention schedule. To remove only a tag, cancel and choose “Remove tag”.'],
-      singleTitle: ['诺陪 · 撕掉相纸', 'NotePair · Delete photo'],
+      singleTitle: ['NotePair · 撕掉相纸', 'NotePair · Delete photo'],
       singleMessage: ['永久删除这张照片？', 'Permanently delete this photo?'],
       photoId: ['编号 {id}', 'ID {id}'],
       impact: ['会从照片墙和对应日期的手账永久移除这张相纸、批注、标签和主机原图，不能撤销。电脑上的源文件不受影响，已有备份按原周期保留。', 'This permanently removes the photo, caption and tags from Photo Wall and the corresponding day on your board, and deletes the original on the host. This cannot be undone. The source file on your computer is unaffected. Existing backups follow their usual retention schedule.'],

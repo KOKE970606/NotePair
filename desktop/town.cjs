@@ -329,7 +329,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!board || board.isDestroyed()) {
       if (!visible) return;
       const initBounds = fitBoardBounds(typeof readBounds === 'function' ? readBounds() : null, screen);
-      board = new BrowserWindow({ ...options(), ...initBounds, title: '手账熊' });
+      board = new BrowserWindow({ ...options(), ...initBounds, title: 'NotePair' });
       attachGuards(board);
       watchCrash(board, '小镇');
       watchFront(board);
@@ -433,7 +433,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     const area = screen.getDisplayNearestPoint(point).workArea;
     const size = { width: Math.min(Math.round(current.width), area.width), height: Math.min(Math.round(current.height), area.height) };
     const at = fitPosition(point, size, area);
-    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: isSketch(current) ? '手账熊 · 涂鸦板' : '手账熊 · 桌面便利贴' });
+    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: isSketch(current) ? 'NotePair · 涂鸦板' : 'NotePair · 桌面便利贴' });
     floats.set(id, win);
     // 多张浮窗重叠时，把图送给最后拿到焦点的那一张。
     win.paperOrder = ++floatOrder;

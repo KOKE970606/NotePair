@@ -1,5 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// 桌宠只读设备语言，切换时保留正在播放的动作与包裹进度。
+contextBridge.exposeInMainWorld('notePairLocale', {
+  initial: ipcRenderer.sendSync('language:get'),
+  onChange: update => { ipcRenderer.on('language:changed', (_, locale) => update(locale)); },
+});
+
 contextBridge.exposeInMainWorld('doubear', {
   toggle: () => ipcRenderer.send('pet:toggle'),
   quit: () => ipcRenderer.send('pet:quit'),

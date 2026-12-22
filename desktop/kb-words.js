@@ -1,11 +1,11 @@
 NotePair.add('kb', {
   title: ["知识库","Knowledge base"],
-  brand: ["诺陪","NotePair"],
+  brand: ["NotePair","NotePair"],
   thisPage: ["本页","Page"],
   close: ["收回","Close"],
   closeTitle: ["收回知识库","Close knowledge base"],
   tags: ["标签","Tags"],
-  login: ["先登录诺陪，再来翻知识库。","Sign in to NotePair to open your knowledge base."],
+  login: ["先登录 NotePair，再来翻知识库。","Sign in to NotePair to open your knowledge base."],
   offline: ["暂时连不上主机，过一会儿再打开看看。","The host is offline. Try again later."],
   empty: ["还没有寄进来的。随手写的时候，给想留下的地方打一颗星，跨日以后熊会把它理好寄来。","Star anything you’d like to keep. Bear will bring it here after the day ends."],
   now: ["现在就理 · ","Organize now · "],

@@ -1,5 +1,4 @@
 const auth = document.getElementById('auth');
-const title = document.getElementById('authTitle');
 const hint = document.getElementById('authHint');
 const form = document.getElementById('authForm');
 const name = document.getElementById('authName');
@@ -18,7 +17,6 @@ function setNotice(key, error) {
   message.textContent = notice ? notice() : '';
 }
 function refreshWords() {
-  title.textContent = NotePair.locale === 'zh-CN' ? word('app') : exit ? '' : word(authMode);
   const hintId = authMode === 'register' ? 'first' : hintKey;
   hint.textContent = NotePair.t('auth.' + hintId, { name: accountName });
   submit.textContent = word(authMode === 'register' ? 'create' : 'login');

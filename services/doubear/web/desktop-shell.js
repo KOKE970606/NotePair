@@ -20,5 +20,5 @@ if (desktop?.paperShell) {
     button.addEventListener('click', action);
     controls.append(button);
   }
-  document.getElementById('stage').append(handle, controls);
+  document.querySelector('.brand-band').append(handle, controls);
 }

@@ -39,6 +39,7 @@
       "doodle-words.js",
       "doodle-snap.js",
       "public-edition.cjs",
+      "settings-preload.cjs",
       "connect-preload.cjs",
       "connect.html",
       "connect.js",

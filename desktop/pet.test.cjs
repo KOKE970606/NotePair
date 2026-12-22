@@ -17,6 +17,7 @@ function setup() {
     const classes = new Set();
     return {
       ...listen, children: [], dataset: {}, hidden: false, textContent: '',
+      setAttribute(key, value) { this[key] = value; },
       classList: {
         add(...names) { names.forEach(n => classes.add(n)); },
         remove(...names) { names.forEach(n => classes.delete(n)); },
@@ -54,16 +55,19 @@ function setup() {
   const window = { ...listen, screenX: 20, screenY: 50, doubear: {
     onReact: f => handlers.react = f, onKeys: f => handlers.keys = f, onClearSelection: f => handlers.clear = f,
     onCueColor: f => handlers.color = f, feel: async () => feel, select() {},
+    onUpdate: f => handlers.update = f, installUpdate: () => events.push('install'),
     noteStart: p => events.push(p), noteEnd: () => events.push('end'),
     dragStart() {}, dragEnd: v => events.push(v),
   } };
   const context = vm.createContext({
     document, window, matchMedia: () => preference,
+    NotePair: require('../assets/looseleaf/language.js').create('zh-CN'),
     performance: { now: () => now },
     getComputedStyle: () => ({ getPropertyValue: () => '-7' }),
     setTimeout(fn, ms) { timers.set(++id, { fn, ms }); return id; }, clearTimeout: i => timers.delete(i),
     requestAnimationFrame(fn) { raf.set(++id, fn); return id; }, cancelAnimationFrame: i => raf.delete(i),
   });
+  vm.runInContext(read('board-words.js'), context);
   vm.runInContext(read('pet.js'), context);
   nodes.bear.className = 'bear stand';
   nodes.noteCue.hidden = true;
@@ -100,6 +104,23 @@ test('正式桌宠只用两张二维原画，正式打包包含两者，保留 9
   assert.doesNotMatch(html + read('pet.js') + css, /assets\/pet\.png|back-peek|bear\/face|rotateY|perspective/);
   assert.match(css, /transform-origin:\s*45px 81px/);
   for (const pose of ['stand', 'cue', 'read', 'back', 'peek']) assert.ok(css.includes('.bear.' + pose + ' .pose-' + pose));
+});
+
+test('有熊的更新包裹切换语言保留安装状态，失败退回后不会重复安装', () => {
+  const { nodes, handlers, events, run } = setup();
+  const ready = { phase: 'ready', version: '1.2.3' };
+  handlers.update(ready);
+  nodes.parcel.click(pointer);
+  assert.equal(nodes.parcel['aria-label'], '正在安装新版 1.2.3');
+  run("NotePair.set('en')");
+  assert.equal(nodes.parcel.dataset.phase, 'installing');
+  assert.equal(nodes.parcel['aria-label'], 'Installing version 1.2.3');
+  handlers.update(ready);
+  assert.equal(nodes.parcel['aria-label'], 'Install version 1.2.3');
+  assert.ok(nodes.parcel.classList.contains('is-nope'));
+  run("NotePair.set('zh-CN')");
+  assert.equal(nodes.parcel['aria-label'], '新版 1.2.3，点开换上');
+  assert.deepEqual(events, ['install']);
 });
 
 test('原画只在加载时补线和缩放，五种姿态切换与出场不重复绘图', () => {

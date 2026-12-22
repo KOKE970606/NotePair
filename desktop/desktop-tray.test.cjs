@@ -867,7 +867,7 @@ test('舞台通知按回执时语言区分写盘、已删未保存、已建快�
   h.helper.listDesktopItems = async () => [item];
   await h.tray.start();
   const win = h.windows.created[0];
-  assert.equal(win.options.title, '诺陪 · 桌面收纳盒');
+  assert.equal(win.options.title, 'NotePair · 桌面收纳盒');
   const last = () => win.sent.at(-1).payload.notice;
   const invoke = (name, payload) => h.ipc.handleMap.get('tray:' + name)(ev(win), payload);
   const id = h.ids[0];

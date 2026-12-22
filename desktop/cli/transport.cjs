@@ -35,11 +35,11 @@ async function listen(root, handle) {
     }
     try {
       const input = await packet(req);
-      // 删除照片会等待用户在手账熊里确认，额外留出主机核对的时间。
+      // 删除照片会等待用户在 NotePair 里确认，额外留出主机核对的时间。
       if (input?.command === 'photo apply') res.setTimeout(95000);
       // 几个智能体同时落笔也按序找空位。某次失败不能堵住下一次。
       const work = queue.then(() => {
-        if (closed || res.destroyed) throw Error('手账熊已断开');
+        if (closed || res.destroyed) throw Error('NotePair 已断开');
         return handle(input);
       });
       queue = work.catch(() => {});
@@ -78,9 +78,9 @@ function readSession(root) {
   let session;
   try { session = JSON.parse(fs.readFileSync(sessionFile(root), 'utf8')); } catch (error) {
     if (error.code === 'ENOENT') return null;
-    throw Error('无法读取手账熊会话，请确认目标版本或重新打开桌面端');
+    throw Error('无法读取 NotePair 会话，请确认目标版本或重新打开桌面端');
   }
-  if (!/^[a-f0-9]{32}$/.test(session?.id) || !/^[a-f0-9]{64}$/.test(session?.key)) throw Error('手账熊会话无效，请重开对应版本');
+  if (!/^[a-f0-9]{32}$/.test(session?.id) || !/^[a-f0-9]{64}$/.test(session?.key)) throw Error('NotePair 会话无效，请重开对应版本');
   return { socketPath: socketPath(root, session.id), key: session.key };
 }
 
@@ -105,7 +105,7 @@ async function sendToRunning(profiles, input) {
   const live = candidates.length > 1
     ? (await Promise.all(candidates.map(async c => await reachable(c.session) ? c : null))).filter(Boolean)
     : candidates;
-  if (!live.length) throw Error('没有找到正在运行的手账熊，请先打开支持 CLI 的桌面端');
+  if (!live.length) throw Error('没有找到正在运行的 NotePair，请先打开支持 CLI 的桌面端');
   if (live.length > 1) throw Error('多个版本正在运行，请选一个目标：' +
     live.map(c => c.target === 'check' ? '--check' : '--target ' + c.target).join('、'));
   // 锁定选中的这次会话。即使桌面重开也不换目标、不重发。
@@ -114,7 +114,7 @@ async function sendToRunning(profiles, input) {
 
 async function send(root, input) {
   const session = readSession(root);
-  if (!session) throw Error('没有找到指定版本的手账熊，请先打开对应桌面端并登录');
+  if (!session) throw Error('没有找到指定版本的 NotePair，请先打开对应桌面端并登录');
   return exchange(session, input);
 }
 

@@ -134,7 +134,7 @@ function validate(input) {
   }
   if (input.layout !== undefined && !['auto', 'none'].includes(input.layout)) throw Error('layout 仅支持 auto 或 none');
   if ((input.command === 'note create' || input.command === 'note update') &&
-      input.color !== undefined && !COLORS.includes(input.color)) throw Error('请使用手账熊的五种纸色');
+      input.color !== undefined && !COLORS.includes(input.color)) throw Error('请使用 NotePair 的五种纸色');
   if (input.near !== undefined && (input.x !== undefined || input.y !== undefined)) throw Error('就近摆放与指定坐标只能选一个');
 }
 
@@ -182,7 +182,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
     const check = () => {
       const state = notes.snapshot();
       if (!available() || !account.user || state.user?.id !== account.user.id || state.needsLogin || state.today !== account.today)
-        throw Error('当前账号或日期不可用，请先打开手账熊并确认登录');
+        throw Error('当前账号或日期不可用，请先打开 NotePair 并确认登录');
     };
     check();
     const photoWall = ['photo open', 'photo list', 'photo plan', 'photo apply'].includes(command);
@@ -372,7 +372,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
     if (command === 'photo update') {
       const asset = page.assets.find(a => a.assetId === id && a.noteId === null);
       if (!asset) throw Error('今天没有找到这张独立相纸');
-      if (asset.status === 'conflict' || asset.status === 'unsaved') throw Error('请先在手账熊里处理这张相纸的保存问题');
+      if (asset.status === 'conflict' || asset.status === 'unsaved') throw Error('请先在 NotePair 里处理这张相纸的保存问题');
       const warnings = [];
       const patch = {};
       if (input.caption !== undefined) patch.labelText = input.caption;
@@ -436,7 +436,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
     }
 
     const ensureEditableRecord = (kindLabel) => {
-      if (note.status === 'conflict' || note.status === 'unsaved') throw Error(`请先在手账熊里处理这张${kindLabel}的保存问题`);
+      if (note.status === 'conflict' || note.status === 'unsaved') throw Error(`请先在 NotePair 里处理这张${kindLabel}的保存问题`);
     };
 
     if (['sketch create', 'sketch update', 'sketch patch', 'sketch star', 'sketch unstar'].includes(command)) {

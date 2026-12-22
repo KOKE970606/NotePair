@@ -130,15 +130,15 @@ The `arrow` option defaults to off. When enabled, the last two sheets must be sk
 
 ## Sketchboards
 
-Sketchboards are saved by day. Choose Bear’s templates or a freeform layout. See the [white paper](guide.en.md#sketchboard-layout-and-design) for layout, color and spacing.
+Sketchboards are saved by day. Choose YouBear’s templates or a freeform layout. See the [white paper](guide.en.md#sketchboard-layout-and-design) for layout, color and spacing.
 
-### Bear’s templates
+### YouBear’s templates
 
 `sketch create --template NAME [--sections 1|2|3|4] [--title TITLE] [--json JSON | --file UTF8_PATH | --stdin] [--near ID | --x N --y N]`
 
 **Language in the development build.** `sketch create --template` follows the target desktop app’s current language. It takes no language flag. Component IDs in `edits` stay the same. Use `sketch read` to compare `text` with `sampleText` and `label` with `sampleLabel` on the original sketchboard. Submit only the edits. The original samples are preserved. For a flowchart connection to appear in the digest, both endpoints need actual entries. Changing just the label between sample nodes leaves that connection out of the digest.
 
-Omit `--sections` for the [default layout](guide.en.md#bears-templates). The Board shows layout thumbnails for Priority matrix, Mind map, Checklists, Budget and Flowchart. For compatibility, all nine built-ins still accept `--sections 1` through `4`. Weeks run Monday to Sunday. Content scales proportionally from `672×716` to fit the available width and visible Board height. The response gives the actual dimensions. Never combine templates with `--width`, `--height` or `--layout`.
+Omit `--sections` for the [default layout](guide.en.md#youbears-templates). The Board shows layout thumbnails for Priority matrix, Mind map, Checklists, Budget and Flowchart. For compatibility, all nine built-ins still accept `--sections 1` through `4`. Weeks run Monday to Sunday. Content scales proportionally from `672×716` to fit the available width and visible Board height. The response gives the actual dimensions. Never combine templates with `--width`, `--height` or `--layout`.
 
 All nine support edits to the title `main`, opening sentence `intro` and footer `memo`. Keep box text short to preserve space. Common component IDs follow.
 

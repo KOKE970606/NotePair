@@ -631,6 +631,13 @@ window.doubear?.onReact?.((kind, value) => {
 const parcel = document.getElementById('parcel');
 const petTag = document.getElementById('petTag');
 let tagShown = '';
+function labelParcel() {
+  if (parcel.hidden) return;
+  const phase = parcel.dataset.phase;
+  const id = phase === 'ready' ? 'slip.ready' : phase === 'installing' ? 'slip.installing' : 'slip.downloading';
+  parcel.setAttribute('aria-label', NotePair.t(id, { version: parcel.dataset.version || '' }));
+}
+NotePair.onChange(labelParcel);
 function showUpdate(status) {
   const phase = status?.phase;
   if (phase === 'updated') {
@@ -653,7 +660,8 @@ function showUpdate(status) {
   parcel.hidden = false;
   if (!(phase === 'ready' && wasReady)) parcel.dataset.phase = phase;
   parcel.style.setProperty('--p', String(Math.max(0, Math.min(1, Number(status.progress) || 0))));
-  parcel.setAttribute('aria-label', phase === 'ready' ? `新版 ${status.version}，点开换上` : `新版 ${status.version || ''} 正在下载`);
+  parcel.dataset.version = status.version || '';
+  labelParcel();
   parcel.title = phase === 'ready' ? status.version : '';
 }
 window.doubear?.onUpdate?.(showUpdate);
@@ -665,6 +673,7 @@ parcel.addEventListener('click', event => {
   if (parcel.dataset.phase !== 'ready') return;
   setSelected(false);
   parcel.dataset.phase = 'installing';
+  labelParcel();
   bearGulp();
   window.doubear?.installUpdate?.();
 });

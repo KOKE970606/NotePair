@@ -3,45 +3,121 @@
 const $ = (id) => document.getElementById(id);
 const LetterPaper = window.LetterPaper;
 
+// 静态叶节点由 language.js 更新。动态叶节点只保存取词函数；表单、选区和展开的详情始终留在原处。
+const t = (key, params) => NotePair.t('admin.' + key, params);
+const word = (key, params) => () => t(key, params);
+const bindings = new WeakMap();
+function bind(node, value, attr = 'textContent') {
+  let parts = bindings.get(node);
+  if (!parts) {
+    parts = new Map();
+    bindings.set(node, parts);
+    node.dataset.local = '';
+  }
+  parts.set(attr, value);
+  paint(node, attr, value);
+}
+function paint(node, attr, value) {
+  const text = String((typeof value === 'function' ? value() : value) ?? '');
+  if (attr === 'textContent') {
+    if (node.textContent !== text) node.textContent = text;
+  } else node.setAttribute(attr, text);
+}
+function label(node, key) {
+  node.dataset.msg = 'admin.' + key;
+  node.textContent = t(key);
+}
+function mapped(keys, id, original = id) {
+  return Object.hasOwn(keys, id) ? word(keys[id]) : original;
+}
+const join = parts => parts.filter(Boolean).join(NotePair.locale === 'en' ? ' ' : '');
+
+function updateTitle() {
+  const title = t(personal ? 'settings' : document.body.dataset.view === 'login' ? 'signIn' : 'center');
+  $('adminTitle').textContent = title;
+  document.title = personal ? t('settingsTitle') : t('pageTitle', { title });
+}
+NotePair.onChange(() => {
+  updateTitle();
+  for (const node of document.querySelectorAll('[data-local]')) {
+    for (const [attr, value] of bindings.get(node)) paint(node, attr, value);
+  }
+});
+// 首次解析由共享入口完成。普通浏览器运行中修改语言时，按同一规则把新语言交给 set。
+if (!window.notePairLocale) window.addEventListener('languagechange', () => {
+  NotePair.set(/^zh(?:[-_]|$)/i.test(navigator.language) ? 'zh-CN' : 'en');
+});
+
 async function api(path, body) {
-  const r = await fetch(
-    path,
-    body === undefined
-      ? undefined
-      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
-  );
-  const data = await r.json().catch(() => ({}));
-  return { ok: r.ok, status: r.status, data };
+  try {
+    const r = await fetch(path, body === undefined ? undefined : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const data = await r.json();
+    if (data && typeof data === 'object') return { ok: r.ok, status: r.status, data };
+  } catch { /* 断网和非 JSON 响应都交回当前操作，不能把异常或请求片段显示出来。 */ }
+  return { ok: false, status: 0, data: {} };
 }
 
 function msg(el, text, kind = '') {
-  el.textContent = text;
-  el.className = `msg${kind ? ` ${kind}` : ''}`;
+  bind(el, text);
+  el.className = 'msg' + (kind ? ' ' + kind : '');
+  if (el.id === 'sessionMsg') el.hidden = !text;
 }
+
+function failed(r, el, scope, fallback) {
+  if (r.ok) return false;
+  if (r.status === 401 && document.body.dataset.view === 'panel' && !personal) {
+    show('login');
+    msg($('loginMsg'), word('expired'), 'bad');
+  } else if (personal && [401, 404].includes(r.status)) {
+    msg(el, word('forbidden'), 'bad');
+  } else {
+    const { key, params } = NotePair.adminIssue(scope, r.data.error, fallback);
+    msg(el, r.status === 413 ? word('large') : word(key, params), 'bad');
+  }
+  return true;
+}
+
+// 保留浏览器的约束校验，说明写在原表单里，切换时不再次触发校验或提交。
+document.addEventListener('invalid', e => {
+  const input = e.target;
+  const form = input.form;
+  if (!form) return;
+  e.preventDefault();
+  if (form.querySelector(':invalid') !== input) return;
+  const text = input.type === 'number' ? word('numeric', { min: input.min, max: input.max, step: input.step })
+    : input.type === 'url' ? word('urlRequired') : word(input.validity.valueMissing ? 'required' : 'tooShort');
+  msg(form.querySelector('.msg'), text, 'bad');
+  input.focus();
+}, true);
 
 function fmtTime(ts) {
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return String(ts ?? '');
-  return d.toLocaleString('zh-CN', { hour12: false });
+  return d.toLocaleString(NotePair.locale, { hourCycle: 'h23' });
 }
 
 function show(which) {
   document.body.dataset.view = which;
-  const title = personal ? '我的设置' : which === 'login' ? '管理登录' : '管理中心';
-  $('adminTitle').textContent = title;
-  document.title = '诺陪 · ' + title;
+  updateTitle();
   $('setup').hidden = which !== 'setup';
   $('login').hidden = which !== 'login';
   $('panel').hidden = which !== 'panel';
   $('logout').hidden = personal || which !== 'panel';
-  if (which !== 'panel') $('badge').hidden = true;
+  if (which !== 'panel') {
+    $('badge').hidden = true;
+    $('sessionMsg').hidden = true;
+  }
 }
 
 /* ---------------- 左边的胶带目录 ---------------- */
 
 const PAGES = ['letters', 'model', 'background', 'errors', 'stats', 'kb', 'backups', 'host', 'password'];
+const SOLO_PAGES = ['model', 'background', 'errors', 'stats', 'kb', 'backups'];
 function go(page, remember = true) {
-  if (!PAGES.includes(page)) page = 'letters';
+  if (personal && !SOLO_PAGES.includes(page)) page = 'model';
+  else if (!PAGES.includes(page)) page = 'letters';
   for (const section of document.querySelectorAll('.page')) section.hidden = section.dataset.page !== page;
   for (const tab of document.querySelectorAll('.toc button')) tab.setAttribute('aria-current', String(tab.dataset.page === page));
   if (remember && location.hash !== `#${page}`) history.replaceState(null, '', `#${page}`);
@@ -60,8 +136,8 @@ for (const tab of document.querySelectorAll('.toc button')) tab.addEventListener
 let answerSlip = null;
 function confirmSlip(text, yes, slip = $('confirmSlip')) {
   answerSlip?.(false);
-  slip.querySelector('p').textContent = text;
-  slip.querySelector('[data-answer="yes"]').textContent = yes;
+  bind(slip.querySelector('p'), word(text));
+  bind(slip.querySelector('[data-answer="yes"]'), word(yes));
   slip.hidden = false;
   slip.querySelector('[data-answer="no"]').focus();
   return new Promise((resolve) => {
@@ -79,12 +155,19 @@ for (const slip of document.querySelectorAll('.confirm-slip')) {
   });
 }
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') answerSlip?.(false);
+  if (e.key === 'Escape' && !e.isComposing) answerSlip?.(false);
 });
 
 /* ---------------- 设置 ---------------- */
 
-let personal = false;
+let personal = Boolean(window.notePairLocale);
+const MODULE_NAMES = { daily: 'daily', stars: 'stars' };
+const MODULE_HINTS = { daily: 'dailyHint', stars: 'starsHint' };
+const CALL_NAMES = { 'daily-summary': 'digest', 'kb-ingest': 'ingest', 'kb-summary': 'summary' };
+const CALL_HINTS = { 'daily-summary': 'digestHint', 'kb-ingest': 'ingestHint', 'kb-summary': 'summaryHint' };
+const nameOf = (keys, item) => Object.hasOwn(keys, item.id) ? t(keys[item.id]) : item.name;
+const promptName = c => () => t('promptName', { name: nameOf(CALL_NAMES, c) });
+
 function showPersonalFields() {
   const compatible = $('provider').value === 'compatible';
   for (const key of ['baseUrl', 'apiKey', 'personalModel']) {
@@ -95,6 +178,20 @@ function showPersonalFields() {
   $('modelsBtn').hidden = !compatible;
 }
 
+// 这里仅提示遮罩尾号。提交时由主机核对最新的地址和密钥。
+function showKeyHint({ baseUrl, hasKey, keyMasked }) {
+  const address = $('baseUrl');
+  const clean = value => value.trim().replace(/\/+$/, '');
+  const saved = clean(baseUrl || '');
+  const mask = /^••••.{0,4}$/u.test(keyMasked) ? keyMasked : '••••';
+  const update = () => {
+    const reuse = hasKey && saved && clean(address.value) === saved;
+    bind($('apiKey'), reuse ? word('savedKey', { mask }) : word('noKey'), 'placeholder');
+  };
+  address.oninput = update;
+  update();
+}
+
 function fill(s, savedCall) {
   // 旧客户端的独立接笔配置留在主机，模板册不使用模型。
   const modules = s.modules.map(m => ({ ...m, calls: m.calls.filter(c => c.id !== 'sketch-assist') })).filter(m => m.calls.length);
@@ -102,7 +199,7 @@ function fill(s, savedCall) {
     $('provider').value = s.gateway.provider || '';
     $('baseUrl').value = s.gateway.baseUrl || '';
     $('apiKey').value = '';
-    $('apiKey').placeholder = s.gateway.hasKey ? `已保存 ${s.gateway.keyMasked}，留空表示不改` : '还没填';
+    showKeyHint(s.gateway);
   }
   if (personal) {
     const calls = modules.flatMap(m => m.calls);
@@ -111,7 +208,7 @@ function fill(s, savedCall) {
       const details = document.createElement('details');
       details.className = 'read-prompt';
       const title = document.createElement('summary');
-      title.textContent = c.name + '提示词';
+      bind(title, promptName(c));
       details.append(title);
       appendPrompt(details, c);
       return details;
@@ -120,11 +217,13 @@ function fill(s, savedCall) {
     return;
   }
   renderModules(modules, savedCall);
-  const calls = modules.flatMap((m) => m.calls.map((c) => ({ ...c, module: m.name })));
+  const calls = modules.flatMap((m) => m.calls.map((c) => ({ ...c, module: m })));
   const missing = calls.filter((c) => !c.configured);
   const badge = $('badge');
   badge.hidden = false;
-  badge.textContent = missing.length ? `${missing[0].module}·${missing[0].name}：还没配好${missing.length > 1 ? ` 等 ${missing.length} 个` : ''}` : '模型：都配好了';
+  bind(badge, !missing.length ? word('allReady') : () => t(missing.length === 1 ? 'missingOne' : 'missingMany', {
+    group: nameOf(MODULE_NAMES, missing[0].module), call: nameOf(CALL_NAMES, missing[0]), count: missing.length,
+  }));
   badge.classList.toggle('on', !missing.length);
 }
 
@@ -135,7 +234,9 @@ function fill(s, savedCall) {
 const TAPES = ['green', 'blue', ''];
 function field(label, input) {
   const l = document.createElement('label');
-  l.append(label, input);
+  const caption = document.createElement('span');
+  bind(caption, word(label));
+  l.append(caption, input);
   return l;
 }
 function numberInput(value, min, max, step) {
@@ -146,11 +247,15 @@ function numberInput(value, min, max, step) {
 function appendPrompt(container, c) {
   const prompt = document.createElement('textarea');
   Object.assign(prompt, { rows: 10, spellcheck: false, readOnly: true, value: c.prompt });
-  prompt.setAttribute('aria-label', c.name + '提示词');
+  bind(prompt, promptName(c), 'aria-label');
+  if (NotePair.adminMissingPrompt(c.prompt)) {
+    prompt.value = '';
+    bind(prompt, word('noPrompt'), 'placeholder');
+  }
   const hint = document.createElement('p');
   hint.className = 'hint';
-  container.append(field('提示词', prompt), hint);
-  hint.textContent = '提示词随主机版本发布，这里只看不改。';
+  container.append(field('prompt', prompt), hint);
+  bind(hint, word('promptHint'));
   return prompt;
 }
 function renderModules(modules, savedCall) {
@@ -167,10 +272,10 @@ function renderModules(modules, savedCall) {
     sheet.className = 'sheet module';
     const title = document.createElement('h2');
     title.className = `tape-title ${TAPES[i % TAPES.length]}`;
-    title.textContent = m.name;
+    bind(title, mapped(MODULE_NAMES, m.id, m.name));
     const hint = document.createElement('p');
     hint.className = 'hint';
-    hint.textContent = m.hint;
+    bind(hint, mapped(MODULE_HINTS, m.id, m.hint));
     sheet.append(title, hint, ...m.calls.map((c) => drafts.get(c.id) || callForm(c, open.has(c.id))));
     return sheet;
   }));
@@ -180,16 +285,18 @@ function callForm(c, opened) {
   form.className = 'call';
   const head = document.createElement('h3');
   head.className = 'call-name';
-  head.textContent = c.name;
+  const name = document.createElement('span');
+  bind(name, mapped(CALL_NAMES, c.id, c.name));
   const state = document.createElement('small');
   state.className = `call-state${c.configured ? ' on' : ''}`;
-  state.textContent = c.configured ? '配好了' : '还没配好';
-  head.append(state);
+  bind(state, word(c.configured ? 'ready' : 'missing'));
+  head.append(name, state);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = c.hint;
+  bind(hint, mapped(CALL_HINTS, c.id, c.hint));
   const model = document.createElement('input');
-  Object.assign(model, { value: c.model.model || '', placeholder: '手填，或从模型列表里选' });
+  model.value = c.model.model || '';
+  bind(model, word('modelPh'), 'placeholder');
   model.setAttribute('list', 'modelOptions');
   const temperature = numberInput(c.model.temperature, 0, 2, 0.1);
   const maxTokens = numberInput(c.model.maxTokens, 1, 393216, 1);
@@ -198,28 +305,30 @@ function callForm(c, opened) {
   more.dataset.call = c.id;
   more.open = opened;
   const sum = document.createElement('summary');
-  sum.textContent = '更多设置';
+  bind(sum, word('more'));
   const grid = document.createElement('div');
   grid.className = 'grid3';
-  grid.append(field('温度', temperature), field('最大输出', maxTokens), field('超时（毫秒）', timeoutMs));
+  grid.append(field('temperature', temperature), field('maxTokens', maxTokens), field('timeout', timeoutMs));
   more.append(sum, grid);
   appendPrompt(more, c);
   const save = document.createElement('button');
   save.type = 'submit';
   save.className = 'tape-btn';
-  save.textContent = '保存';
+  bind(save, word('save'));
   const note = document.createElement('span');
   note.className = 'msg';
+  note.setAttribute('role', 'status');
   const row = document.createElement('div');
   row.className = 'row';
   row.append(save, note);
-  form.append(head, hint, field('模型', model), more, row);
+  form.append(head, hint, field('model', model), more, row);
   form.addEventListener('input', () => {
     form.dataset.dirty = 'true';
-    msg(note, '尚未保存');
+    msg(note, word('unsaved'));
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    msg(note, word('saving'));
     const r = await api('/api/admin/model', {
       call: c.id,
       model: model.value,
@@ -227,25 +336,19 @@ function callForm(c, opened) {
       maxTokens: Number(maxTokens.value),
       timeoutMs: Number(timeoutMs.value),
     });
-    if (r.status === 401) return show('login');
-    if (!r.ok) return msg(note, r.data.error ?? '没保存上', 'bad');
+    if (failed(r, note, 'model', 'saveFailed')) return;
     fill(r.data, c.id);
     const fresh = $('modules').querySelector(`details[data-call="${c.id}"]`)?.closest('form')?.querySelector('.msg');
-    if (fresh) msg(fresh, '保存了', 'good');
+    if (fresh) msg(fresh, word('saved'), 'good');
   });
   return form;
 }
 
 async function loadSettings() {
+  msg($('modelMsg'), word('reading'));
   const r = await api('/api/admin/settings');
-  if (r.status === 401) {
-    show('login');
-    return false;
-  }
-  if (!r.ok) {
-    msg($('modelMsg'), r.data.error ?? '读不到设置', 'bad');
-    return false;
-  }
+  if (failed(r, $('modelMsg'), 'model', 'loadFailed')) return false;
+  msg($('modelMsg'), '');
   fill(r.data);
   return true;
 }
@@ -254,7 +357,7 @@ function table(headers, rows, emptyText) {
   if (!rows.length) {
     const d = document.createElement('div');
     d.className = 'empty';
-    d.textContent = emptyText;
+    bind(d, word(emptyText));
     return d;
   }
   const t = document.createElement('table');
@@ -262,7 +365,7 @@ function table(headers, rows, emptyText) {
   const htr = document.createElement('tr');
   for (const h of headers) {
     const th = document.createElement('th');
-    th.textContent = h;
+    bind(th, h);
     htr.append(th);
   }
   thead.append(htr);
@@ -273,10 +376,11 @@ function table(headers, rows, emptyText) {
       const td = document.createElement('td');
       // 一格可以是 { text, cls, title }：带样子的字（后台一页的状态、红铅笔）。
       if (v && typeof v === 'object') {
-        td.textContent = String(v.text ?? '');
+        bind(td, v.text);
         if (v.cls) td.className = v.cls;
         if (v.title) td.title = v.title;
-      } else td.textContent = String(v ?? '');
+      } else if (typeof v === 'function') bind(td, v);
+      else td.textContent = String(v ?? '');
       tr.append(td);
     }
     tbody.append(tr);
@@ -285,167 +389,157 @@ function table(headers, rows, emptyText) {
   return t;
 }
 
-const SOURCE = { model: '模型', host: '主机', backup: '备份' };
-const WHAT = { http: '接口', 'note-review': '每日整理', kb: '知识库寄送', backup: '自动备份', 'backup-manual': '手动备份' };
+const SOURCE = { model: 'model', host: 'host', backup: 'backup' };
+const WHAT = { http: 'http', 'note-review': 'daily', kb: 'kbDelivery', backup: 'autoBackup', 'backup-manual': 'manualBackup' };
+const BACKUP = { daily: 'dailyBackup', monthly: 'monthly', release: 'release', manual: 'manual' };
+const TABLE = { notes: 'notes', note_assets: 'photos', note_daily_reviews: 'daily', kb_items: 'entries', letters: 'mail' };
+const KB_KIND = { line: 'line', note: 'note', sketch: 'sketch', memo: 'memo' };
+const headers = (...keys) => keys.map(key => word(key));
+
+async function readPage(page) {
+  const note = $(page + 'Msg');
+  msg(note, word('reading'));
+  const r = await api('/api/admin/' + page);
+  if (failed(r, note, page === 'backups' ? 'backup' : page, 'loadFailed')) return null;
+  msg(note, '');
+  return r.data;
+}
+
 async function loadErrors() {
-  const r = await api('/api/admin/errors');
-  if (r.status === 401) return show('login');
-  const items = r.data.items ?? [];
-  const wrap = $('errors');
-  wrap.textContent = '';
-  wrap.append(
-    table(
-      ['时间', '哪里', '业务', '模型', '原因', '原稿还在'],
-      items.map((it) => it.source === 'model'
-        ? [fmtTime(it.ts), SOURCE.model, it.business, it.model, it.reason, it.draftKept ? '在' : '不在']
-        : [fmtTime(it.ts), SOURCE[it.source] ?? it.source, [WHAT[it.what] ?? it.what, it.path].filter(Boolean).join(' '), '', it.reason, '']),
-      '还没有失败记录。',
-    ),
-  );
+  const d = await readPage('errors');
+  if (!d) return;
+  // 原文只放在日志列，用纯文本显示。提示和后台摘要不回显异常。
+  $('errors').replaceChildren(table(
+    headers('time', 'source', 'business', 'model', 'reason', 'kept'),
+    d.items.map(it => it.source === 'model'
+      ? [() => fmtTime(it.ts), word('model'), it.business, it.model, it.reason, word(it.draftKept ? 'yes' : 'no')]
+      : [() => fmtTime(it.ts), mapped(SOURCE, it.source),
+        () => [Object.hasOwn(WHAT, it.what) ? t(WHAT[it.what]) : it.what, it.path].filter(Boolean).join(' '), '', it.reason, '']),
+    'noErrors',
+  ));
 }
 
 /* ---------------- 后台、备份、主机 ---------------- */
 
-const mbText = (bytes) => (bytes === null || bytes === undefined ? '—' : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+const mbText = bytes => bytes == null ? '—' : t('sizeMb', { size: (bytes / 1024 / 1024).toFixed(1) });
 function ago(ms) {
   const m = Math.floor(ms / 60000);
-  if (m < 1) return '不到一分钟';
-  if (m < 60) return `${m} 分钟`;
+  if (m < 1) return t('underMinute');
+  if (m < 60) return t('minutes', { m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h} 小时 ${m % 60} 分钟`;
-  return `${Math.floor(h / 24)} 天 ${h % 24} 小时`;
+  if (h < 24) return t('hours', { h, m: m % 60 });
+  return t('days', { d: Math.floor(h / 24), h: h % 24 });
 }
-const clock = (ts) => new Date(ts).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
-const shortDate = (date) => date.slice(5).replace('-', '/');
+const clock = ts => new Date(ts).toLocaleTimeString(NotePair.locale, { hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+const shortDate = date => date.slice(5).replace('-', '/');
 
 const DAY = {
-  ready: { text: '理好了', cls: 'st-ok' },
-  running: { text: '正在理', cls: 'st-wait' },
-  queued: { text: '在排队', cls: 'st-wait' },
-  failed: { text: '失败了', cls: 'st-bad' },
-  stopped: { text: '已停，试了 5 次没成，改好模型后会重新开始', cls: 'st-bad' },
-  empty: { text: '空的一天', cls: 'st-none' },
+  ready: { text: word('done'), cls: 'st-ok' },
+  running: { text: word('running'), cls: 'st-wait' },
+  queued: { text: word('queued'), cls: 'st-wait' },
+  failed: { text: word('failed'), cls: 'st-bad' },
+  stopped: { text: word('stopped'), cls: 'st-bad' },
+  empty: { text: word('empty'), cls: 'st-none' },
 };
-function failureLine(f, what) {
-  return f ? `${what}最近一次失败：${fmtTime(f.ts)}，${f.reason}。` : '';
+function failureLine(f, task) {
+  return f ? t('recentFailure', { task: t(task), time: fmtTime(f.ts) }) : '';
 }
+const retryText = (count, ts) => () => t(count > 0 ? 'retryCount' : 'retryAt', { count, time: clock(ts) });
+const stars = count => word(count === 1 ? 'oneStar' : 'manyStars', { count });
 
 async function loadBackground() {
-  const r = await api('/api/admin/background');
-  if (r.status === 401) return show('login');
-  if (!r.ok) return msg($('backgroundMsg'), r.data.error ?? '读不到后台', 'bad');
-  msg($('backgroundMsg'), `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 看的`);
-  const d = r.data;
-  $('backgroundSim').hidden = !d.checkTools;
+  const d = await readPage('background');
+  if (!d) return false;
+  const checked = new Date();
+  msg($('backgroundMsg'), () => t('checked', { time: checked.toLocaleTimeString(NotePair.locale, { hourCycle: 'h23' }) }));
+  $('backgroundSim').hidden = personal || !d.checkTools;
 
-  // 每日整理：一个账号一行，最近 7 天一天一格（左边是昨天）。检核把今天理过之后，今天也放在最左边。
-  const past = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${d.today}T00:00:00Z`) - (i + 1) * 86400000).toISOString().slice(0, 10));
-  const hasToday = d.review.users.some((u) => u.days.some((x) => x.date === d.today));
+  // 日期键始终按主机的日界计算，不受设备时区影响。
+  const past = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(d.today + 'T00:00:00Z') - (i + 1) * 86400000).toISOString().slice(0, 10));
+  const hasToday = d.review.users.some(u => u.days.some(x => x.date === d.today));
   const dates = hasToday ? [d.today, ...past] : past;
-  $('reviewHint').textContent = [
-    d.review.configured
-      ? `跨日以后，熊在后台把昨天理成纪要。这里是最近 7 天${hasToday ? '，加上今天（检核把今天当成已经过去）' : '（不含今天）'}每天理好了没有；没写东西的日子空着。`
-      : '每日整理的模型还没配好：后台不理，日子都在排队。到「模型」一页配好就会接着理。',
-    failureLine(d.review.lastFailure, '整理'),
-  ].filter(Boolean).join('');
+  bind($('reviewHint'), () => join([
+    d.review.configured ? t(hasToday ? 'reviewToday' : 'reviewWeek') : t('noDigest', { page: t(personal ? 'myAI' : 'models') }),
+    failureLine(d.review.lastFailure, 'daily'),
+  ]));
   $('reviewHint').classList.toggle('overdue', !d.review.configured);
   $('reviewDays').replaceChildren(table(
-    ['账号', ...dates.map(shortDate)],
-    d.review.users.map((u) => [u.user, ...dates.map((date) => {
-      const day = u.days.find((x) => x.date === date);
+    [word('account'), ...dates.map(shortDate)],
+    d.review.users.map(u => [u.user, ...dates.map(date => {
+      const day = u.days.find(x => x.date === date);
       if (!day) return '';
-      const look = DAY[day.status] ?? { text: day.status };
-      if (day.status === 'failed' && day.retryAt) {
-        const nth = day.attempts > 0 ? `第 ${day.attempts} 次，` : '';
-        return { ...look, text: `失败了，${nth}${clock(day.retryAt)} 再试` };
-      }
-      return look;
+      if (day.status === 'failed' && day.retryAt) return { cls: 'st-bad', text: retryText(day.attempts, day.retryAt) };
+      return Object.hasOwn(DAY, day.status) ? DAY[day.status] : day.status;
     })]),
-    '还没有账号。',
+    'noAccounts',
   ));
-
-  // 知识库：还有几颗星没寄。
-  $('kbSendHint').textContent = [
-    d.kb.configured ? '打了星的，跨日以后寄进知识库。今天的星要到明天才寄，单独数出来。' : '入库的模型还没配好：星都留着，不会丢。',
-    failureLine(d.kb.lastFailure, '入库'),
-  ].filter(Boolean).join('');
+  bind($('kbSendHint'), () => join([t(d.kb.configured ? 'kbQueue' : 'noIngest'), failureLine(d.kb.lastFailure, 'ingest')]));
   $('kbSendHint').classList.toggle('overdue', !d.kb.configured);
   $('kbPending').replaceChildren(table(
-    ['账号', '该寄还没寄的', '今天的（明天寄）', '重试'],
-    d.kb.users.map((u) => {
+    headers('account', 'due', 'tomorrowCount', 'retry'),
+    d.kb.users.map(u => {
       const retry = u.stopped
-        ? { text: '已停', cls: 'st-bad' }
-        : u.attempts > 0 && u.nextAt
-          ? { text: `失败 ${u.attempts} 次，${clock(u.nextAt)} 再试`, cls: 'st-bad' }
-          : '';
+        ? { text: word('halted'), cls: 'st-bad' }
+        : u.attempts > 0 && u.nextAt ? { text: retryText(u.attempts, u.nextAt), cls: 'st-bad' } : '';
       if (u.pending === null) return [u.user, '—', '—', '—'];
-      return [u.user, u.due ? { text: `${u.due} 颗`, cls: 'st-wait' } : { text: '都寄到了', cls: 'st-ok' }, u.pending - u.due ? `${u.pending - u.due} 颗` : '', retry];
+      return [u.user, u.due ? { text: stars(u.due), cls: 'st-wait' } : { text: word('caughtUp'), cls: 'st-ok' },
+        u.pending - u.due ? stars(u.pending - u.due) : '', retry];
     }),
-    '还没有账号。',
+    'noAccounts',
   ));
 
-  // 备份：最近一次自动备份；每一种最新一份。两天多没有一份成功的自动备份，用红铅笔标出来。
   const b = d.backup;
   const box = $('backupState');
-  box.textContent = '';
+  box.replaceChildren();
   const line = (text, cls = '') => {
     const p = document.createElement('p');
-    p.className = `state-line${cls ? ` ${cls}` : ''}`;
-    p.textContent = text;
+    p.className = 'state-line ' + cls;
+    bind(p, text);
     box.append(p);
-    return p;
   };
-  if (!b.on) line('这台主机关着每日自动备份（DOUBEAR_AUTO_BACKUP=0）。');
-  else if (!b.lastResult) line('主机这次开起来以后还没轮到自动备份（今天已经备过，或刚开）。');
-  else if (b.lastResult.ok) line(`最近一次自动备份：${fmtTime(b.lastResult.at)} 备好了 ${b.lastResult.name}。`, 'st-ok');
-  else line(`最近一次自动备份：${fmtTime(b.lastResult.at)} 没成功：${b.lastResult.error}。过一会儿会再试。`, 'st-bad');
+  if (!b.on) line(word('autoOff'));
+  else if (!b.lastResult) line(word('autoPending'));
+  else if (b.lastResult.ok) line(() => t('autoDone', { time: fmtTime(b.lastResult.at), name: b.lastResult.name }), 'st-ok');
+  else line(() => t('autoFailed', { time: fmtTime(b.lastResult.at) }), 'st-bad');
   if (b.readError) {
-    line(b.readError, 'st-bad');
-    return;
+    line(word('backupRead'), 'st-bad');
+    return true;
   }
-  const auto = b.latestAuto ? `最近一份成功的自动备份：${fmtTime(b.latestAuto)}（${ago(Date.now() - Date.parse(b.latestAuto))}前）` : '还没有一份成功的自动备份';
-  const why = b.latestAuto ? '超过两天了' : '';
-  line(b.overdue ? `${auto}${why ? `，${why}` : ''}。去「错误记录」看看是怎么回事。` : `${auto}。`, b.overdue ? 'overdue' : '');
-  const LABEL = { daily: '每日', monthly: '每月', release: '发布前', manual: '手动' };
+  line(() => join([
+    b.latestAuto ? t('latestAuto', { time: fmtTime(b.latestAuto), ago: ago(checked - Date.parse(b.latestAuto)) }) : t('neverAuto'),
+    b.overdue ? t(b.latestAuto ? 'overdue' : 'seeLog') : '',
+  ]), b.overdue ? 'overdue' : '');
   const latest = document.createElement('div');
   latest.className = 'table-wrap';
   latest.append(table(
-    ['种类', '最新一份'],
-    Object.entries(LABEL).map(([kind, label]) => [label, b.latest[kind]?.at ? fmtTime(b.latest[kind].at) : '还没有']),
-    '',
+    headers('kind', 'latest'),
+    Object.entries(BACKUP).map(([kind, key]) => [word(key), b.latest[kind]?.at ? () => fmtTime(b.latest[kind].at) : word('noneYet')]),
+    'noBackups',
   ));
   box.append(latest);
+  return true;
 }
 
 async function loadBackups(data) {
-  let d = data;
-  if (!d) {
-    const r = await api('/api/admin/backups');
-    if (r.status === 401) return show('login');
-    if (!r.ok) {
-      $('backupKinds').replaceChildren();
-      return msg($('backupsMsg'), r.data.error ?? '读不到备份', 'bad');
-    }
-    msg($('backupsMsg'), '');
-    d = r.data;
-  }
-  $('backupsHint').textContent = `放在 ${d.dir}。主机每天自动备一份；发布前、双击 备份.bat 也会备。还原要先停主机，再用 scripts/restore.mjs（见 docs/备份与还原.md）。`;
+  const d = data || await readPage('backups');
+  if (!d) return;
+  bind($('backupsHint'), word(personal ? 'soloBackups' : 'backupHint', { dir: d.dir }));
   const TAPE = { daily: '', monthly: 'green', release: 'blue', manual: '' };
-  $('backupKinds').replaceChildren(...d.kinds.map((k) => {
+  $('backupKinds').replaceChildren(...d.kinds.map(k => {
     const sheet = document.createElement('div');
     sheet.className = 'sheet';
     const title = document.createElement('h3');
-    title.className = `tape-title small ${TAPE[k.kind] ?? ''}`;
-    title.textContent = k.label;
+    title.className = 'tape-title small ' + (TAPE[k.kind] ?? '');
+    bind(title, mapped(BACKUP, k.kind, k.label));
     const hint = document.createElement('p');
     hint.className = 'hint';
-    hint.textContent = `${k.items.length} 份，最多留 ${k.keep} 份，多了自动删最旧的。`;
+    bind(hint, word('retention', { count: k.items.length, keep: k.keep }));
     const wrap = document.createElement('div');
     wrap.className = 'table-wrap';
     wrap.append(table(
-      ['备份时间', '文件', '大小', '文件夹'],
-      k.items.map((it) => [it.at ? fmtTime(it.at) : '—', it.files ?? '—', mbText(it.bytes), it.name]),
-      '还没有。',
+      headers('backupTime', 'files', 'size', 'folder'),
+      k.items.map(it => [it.at ? () => fmtTime(it.at) : '—', it.files ?? '—', () => mbText(it.bytes), it.name]),
+      'noBackups',
     ));
     sheet.append(title, hint, wrap);
     return sheet;
@@ -453,114 +547,99 @@ async function loadBackups(data) {
 }
 
 $('backupRun').addEventListener('click', async () => {
-  if (!(await confirmSlip('现在备一份「手动」？主机开着也能备，要一小会儿。手动的最多留 10 份，多了删最旧的。', '备一份', $('backupSlip')))) return;
+  if (!(await confirmSlip('confirmBackup', 'doBackup', $('backupSlip')))) return;
   $('backupRun').disabled = true;
-  msg($('backupsMsg'), '正在备…');
+  msg($('backupsMsg'), word('backingUp'));
   try {
     const r = await api('/api/admin/backups/run', {});
-    if (r.status === 401) return show('login');
-    if (!r.ok) return msg($('backupsMsg'), `没备成：${r.data.error ?? '出错了'}`, 'bad');
+    if (failed(r, $('backupsMsg'), 'backup', 'backupFailed')) return;
     const x = r.data.result;
-    msg($('backupsMsg'), `备好了：${x.name}，${x.users} 个账号、${x.notes} 张没撕的便利贴，${x.files} 个文件，共 ${mbText(x.bytes)}${x.removed?.length ? `；删掉了最旧的 ${x.removed.join('、')}` : ''}。`, 'good');
+    msg($('backupsMsg'), () => join([
+      t('backupDone', { ...x, size: mbText(x.bytes) }),
+      x.removed?.length ? t('removed', { names: x.removed.join(t('separator')) }) : '',
+    ]), 'good');
     await loadBackups(r.data);
-  } catch (e) {
-    msg($('backupsMsg'), `没备成：${e.message}`, 'bad');
   } finally {
     $('backupRun').disabled = false;
   }
 });
 
 async function loadHost() {
-  const r = await api('/api/admin/host');
-  if (r.status === 401) return show('login');
-  const d = r.data ?? {};
+  const d = await readPage('host');
+  if (!d) return;
   const facts = [
-    ['版本', d.version],
-    ['开了多久', `${ago(d.uptimeMs ?? 0)}（${fmtTime(d.startedAt)} 开的）`],
-    ['数据根', d.root],
-    ['库文件', `${mbText(d.db?.bytes)}${d.db?.walBytes ? `，另有还没并进去的 ${mbText(d.db.walBytes)}（-wal）` : ''}`],
-    ['账号', d.users === null ? '—' : `${d.users} 个`],
-    ['更新源里的版本', d.updates ?? '没有'],
-    ['管理页谁能打开', d.access === 'local' ? '只许本机' : '本机和局域网'],
-    ['日界时区', `${d.timezone}（今天是 ${d.today}）`],
+    ['version', NotePair.adminDev(d.version) ? word('dev') : d.version],
+    ['uptime', () => t('since', { duration: ago(d.uptimeMs), time: fmtTime(d.startedAt) })],
+    ['root', d.root],
+    ['database', () => d.db.walBytes ? t('wal', { size: mbText(d.db.bytes), wal: mbText(d.db.walBytes) }) : mbText(d.db.bytes)],
+    ['account', d.users === null ? '—' : word('accountCount', { count: d.users })],
+    ['updateVersion', d.updates ?? word('none')],
+    ['access', word(d.access === 'local' ? 'local' : 'lan')],
+    ['timezone', word('zoneToday', { zone: d.timezone, today: d.today })],
   ];
   $('hostFacts').replaceChildren(...facts.flatMap(([k, v]) => {
     const dt = document.createElement('dt');
-    dt.textContent = k;
+    bind(dt, word(k));
     const dd = document.createElement('dd');
-    dd.textContent = String(v ?? '');
+    bind(dd, v);
     return [dt, dd];
   }));
   $('hostTables').replaceChildren(table(
-    ['', '多少', '表'],
-    (d.tables ?? []).map((t) => [t.label, t.count === null ? '没有这张表' : t.count, t.name]),
-    '',
+    headers('records', 'count', 'table'),
+    d.tables.map(row => [mapped(TABLE, row.name, row.label), row.count === null ? word('noTable') : row.count, row.name]),
+    'noTables',
   ));
 }
 
 async function loadStats() {
-  const r = await api('/api/admin/stats');
-  if (r.status === 401) return show('login');
-  const items = r.data.items ?? [];
-  const wrap = $('stats');
-  wrap.textContent = '';
-  wrap.append(
-    table(
-      ['业务', '次数', '成功', '失败', '耗时（毫秒）', '输入 token', '输出 token'],
-      items.map((it) => [
-        it.business,
-        it.count,
-        it.ok,
-        it.fail,
-        it.durationMs,
-        it.promptTokens,
-        it.completionTokens,
-      ]),
-      '还没有调用记录。',
-    ),
-  );
+  const d = await readPage('stats');
+  if (!d) return;
+  $('stats').replaceChildren(table(
+    headers('business', 'calls', 'success', 'failed', 'elapsed', 'inputTokens', 'outputTokens'),
+    d.items.map(it => [it.business, it.count, it.ok, it.fail, it.durationMs, it.promptTokens, it.completionTokens]),
+    'noCalls',
+  ));
 }
 
-const KB_KIND = { line: '一行', note: '整张', sketch: '涂鸦板', memo: '想记住' };
 async function loadKb() {
-  const r = await api('/api/admin/kb');
-  if (r.status === 401) return show('login');
-  const items = r.data?.items ?? [];
-  $('kbRun').hidden = !r.data?.checkTools;
-  const wrap = $('kb');
-  wrap.textContent = '';
-  wrap.append(
-    table(
-      ['寄到', '谁', '哪天', '种类', '清理后的文字', '标签'],
-      items.map((it) => [fmtTime(it.createdAt), it.user, it.date, KB_KIND[it.kind] ?? it.kind, it.text, (it.tags ?? []).join('、')]),
-      '还没有寄进来的。',
-    ),
-  );
+  const d = await readPage('kb');
+  if (!d) return false;
+  $('kbRun').hidden = personal || !d.checkTools;
+  $('kb').replaceChildren(table(
+    headers('delivered', 'who', 'day', 'kind', 'cleaned', 'tags'),
+    d.items.map(it => [() => fmtTime(it.createdAt), it.user, it.date, mapped(KB_KIND, it.kind), it.text, () => (it.tags ?? []).join(t('separator'))]),
+    'noItems',
+  ));
+  return true;
 }
 
 async function enterPanel() {
   show('panel');
-  if (!(await loadSettings())) return;
-  go(location.hash.slice(1), false);
+  // 即使取信延迟或中断，空表单的标题、按钮和读屏名称也要齐全。
+  refreshLetter();
+  const loaded = await loadSettings();
+  if (document.body.dataset.view !== 'panel') return;
+  go(loaded ? location.hash.slice(1) : 'model', false);
   await loadLetters();
 }
 
 async function boot() {
   const { ok, data } = await api('/api/admin/status');
-  if (!ok || !(data.solo || typeof data.passwordSet === 'boolean')) throw Error('status');
+  if (!ok || !(data.solo || typeof data.passwordSet === 'boolean') || (personal && !data.solo)) throw Error('status');
   if (data.solo) {
     personal = true;
-    document.querySelector('#page-model h2').textContent = '我的 AI';
-    document.querySelector('.toc [data-page="model"]').textContent = '我的 AI';
-    document.querySelector('#page-model .hint').textContent = '不配也能记。每日整理和知识库共用一个模型，涂鸦板的模板册无需模型。使用云端接口时，待整理的内容会发给你选的服务商。修改模型可留空密钥，换地址请重填。';
-    $('provider').options[0].textContent = '暂不使用（保存后移除当前密钥）';
-    $('provider').querySelector('[value="mock"]').textContent = '模拟（离线试用，保存后移除当前密钥）';
+    label(document.querySelector('#page-model h2'), 'myAI');
+    label(document.querySelector('.toc [data-page="model"]'), 'myAI');
+    label(document.querySelector('#page-model .hint'), 'soloHint');
+    label($('provider').options[0], 'off');
+    label($('provider').querySelector('[value="mock"]'), 'offline');
     $('provider').addEventListener('change', showPersonalFields);
-    $('gatewayForm').querySelector('button[type="submit"]').textContent = '保存设置';
-    show('panel');
+    label($('gatewayForm').querySelector('button[type="submit"]'), 'saveSettings');
     for (const tab of document.querySelectorAll('.toc button')) {
-      if (!['model', 'backups', 'stats', 'background', 'errors', 'kb'].includes(tab.dataset.page)) tab.remove();
+      if (!SOLO_PAGES.includes(tab.dataset.page)) tab.remove();
     }
+    showPersonalFields();
+    show('panel');
     go('model', false);
     await loadSettings();
     return;
@@ -575,9 +654,10 @@ async function boot() {
 $('setupForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const pw = $('setupPw').value;
-  if (pw !== $('setupPw2').value) return msg($('setupMsg'), '两次输入不一样', 'bad');
+  if (pw !== $('setupPw2').value) return msg($('setupMsg'), word('mismatch'), 'bad');
+  msg($('setupMsg'), word('saving'));
   const r = await api('/api/admin/setup', { password: pw });
-  if (!r.ok) return msg($('setupMsg'), r.data.error ?? '没设成', 'bad');
+  if (failed(r, $('setupMsg'), 'password', 'saveFailed')) return;
   $('setupPw').value = '';
   $('setupPw2').value = '';
   msg($('setupMsg'), '');
@@ -586,15 +666,18 @@ $('setupForm').addEventListener('submit', async (e) => {
 
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  msg($('loginMsg'), word('signingIn'));
   const r = await api('/api/admin/login', { password: $('loginPw').value });
-  if (!r.ok) return msg($('loginMsg'), r.data.error ?? '进不去', 'bad');
+  if (failed(r, $('loginMsg'), 'password', 'loginFailed')) return;
   $('loginPw').value = '';
   msg($('loginMsg'), '');
   await enterPanel();
 });
 
 $('logout').addEventListener('click', async () => {
-  await api('/api/admin/logout', {});
+  const r = await api('/api/admin/logout', {});
+  if (failed(r, $('sessionMsg'), 'logout', 'logoutFailed')) return;
+  msg($('sessionMsg'), '');
   show('login');
 });
 
@@ -602,23 +685,24 @@ $('logout').addEventListener('click', async () => {
 
 $('gatewayForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  msg($('gatewayMsg'), word('saving'));
   const r = await api(personal ? '/api/admin/personal-model' : '/api/admin/gateway', {
     ...(personal ? { model: $('personalModel').value } : {}),
     provider: $('provider').value,
     baseUrl: $('baseUrl').value,
     apiKey: $('apiKey').value,
   });
-  if (!r.ok) return msg($('gatewayMsg'), r.data.error ?? '没保存上', 'bad');
+  if (failed(r, $('gatewayMsg'), 'model', 'saveFailed')) return;
   fill(r.data, 'gateway');
-  msg($('gatewayMsg'), personal ? '设置已保存，可以回手账了。' : '网关保存了', 'good');
+  msg($('gatewayMsg'), word(personal ? 'settingsSaved' : 'gatewaySaved'), 'good');
 });
 
-async function probe(okText) {
+async function probe(resultKey) {
   const btns = [$('testBtn'), $('modelsBtn')];
   btns.forEach((b) => {
     b.disabled = true;
   });
-  msg($('gatewayMsg'), '正在测试…');
+  msg($('gatewayMsg'), word(resultKey === 'connected' ? 'testing' : 'listing'));
   const t0 = Date.now();
   try {
     const r = await api('/api/admin/test', {
@@ -626,10 +710,7 @@ async function probe(okText) {
       baseUrl: $('baseUrl').value,
       apiKey: $('apiKey').value,
     });
-    if (!r.ok || !r.data.ok) {
-      msg($('gatewayMsg'), r.data.error ?? '没连上', 'bad');
-      return;
-    }
+    if (failed({ ...r, ok: r.ok && r.data.ok }, $('gatewayMsg'), 'probe', 'probeFailed')) return;
     const models = r.data.models ?? [];
     const dl = $('modelOptions');
     dl.textContent = '';
@@ -638,9 +719,7 @@ async function probe(okText) {
       o.value = id;
       dl.append(o);
     }
-    msg($('gatewayMsg'), `${okText}，${models.length} 个模型（${Date.now() - t0} ms）`, 'good');
-  } catch (e) {
-    msg($('gatewayMsg'), `没连上：${e.message}`, 'bad');
+    msg($('gatewayMsg'), word(resultKey, { count: models.length, ms: Date.now() - t0 }), 'good');
   } finally {
     btns.forEach((b) => {
       b.disabled = false;
@@ -648,8 +727,8 @@ async function probe(okText) {
   }
 }
 
-$('testBtn').addEventListener('click', () => probe('连上了'));
-$('modelsBtn').addEventListener('click', () => probe('模型列表已更新'));
+$('testBtn').addEventListener('click', () => probe('connected'));
+$('modelsBtn').addEventListener('click', () => probe('listed'));
 
 /* ---------------- 错误 / 统计 ---------------- */
 
@@ -659,15 +738,11 @@ $('kbBtn').addEventListener('click', () => void loadKb());
 $('backgroundBtn').addEventListener('click', () => void loadBackground());
 $('backgroundSim').addEventListener('click', async () => {
   $('backgroundSim').disabled = true;
-  msg($('backgroundMsg'), '熊在跑…');
+  msg($('backgroundMsg'), word('simulating'));
   try {
     const r = await api('/api/admin/background/simulate', {});
-    if (r.status === 401) return show('login');
-    if (!r.ok) return msg($('backgroundMsg'), r.data.error ?? '没跑成', 'bad');
-    await loadBackground();
-    msg($('backgroundMsg'), `当成 ${r.data.as ?? '明天'} 跑了一次。`);
-  } catch (e) {
-    msg($('backgroundMsg'), `没跑成：${e.message}`, 'bad');
+    if (failed(r, $('backgroundMsg'), 'background', 'runFailed')) return;
+    if (await loadBackground()) msg($('backgroundMsg'), () => t('simulated', { date: r.data.as ?? t('tomorrow') }));
   } finally {
     $('backgroundSim').disabled = false;
   }
@@ -676,13 +751,17 @@ $('backupsBtn').addEventListener('click', () => void loadBackups());
 $('hostBtn').addEventListener('click', () => void loadHost());
 $('kbRun').addEventListener('click', async () => {
   $('kbRun').disabled = true;
-  $('kbMsg').textContent = '熊在理…';
-  const r = await api('/api/admin/kb/simulate', {});
-  $('kbRun').disabled = false;
-  if (r.status === 401) return show('login');
-  const d = r.data ?? {};
-  $('kbMsg').textContent = d.unconfigured ? '模型还没配好，星都留着' : `当成 ${d.as ?? '明天'} 跑了一次：寄到 ${d.sent ?? 0} 条${d.left ? `，还有 ${d.left} 条没寄到` : ''}。手账翻一下日子就能看到邮戳。`;
-  await loadKb();
+  msg($('kbMsg'), word('organizing'));
+  try {
+    const r = await api('/api/admin/kb/simulate', {});
+    if (failed(r, $('kbMsg'), 'kb', 'runFailed')) return;
+    const d = r.data;
+    if (await loadKb()) msg($('kbMsg'), d.unconfigured ? word('noIngest') : () => t(d.left ? 'simulationLeft' : 'simulationSent', {
+      date: d.as ?? t('tomorrow'), sent: d.sent ?? 0, left: d.left,
+    }));
+  } finally {
+    $('kbRun').disabled = false;
+  }
 });
 
 /* ---------------- 改密码 ---------------- */
@@ -690,12 +769,13 @@ $('kbRun').addEventListener('click', async () => {
 $('pwForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const pw = $('newPw').value;
-  if (pw !== $('newPw2').value) return msg($('pwMsg'), '两次输入不一样', 'bad');
+  if (pw !== $('newPw2').value) return msg($('pwMsg'), word('mismatch'), 'bad');
+  msg($('pwMsg'), word('saving'));
   const r = await api('/api/admin/password', { password: pw });
-  if (!r.ok) return msg($('pwMsg'), r.data.error ?? '没改成', 'bad');
+  if (failed(r, $('pwMsg'), 'password', 'saveFailed')) return;
   $('newPw').value = '';
   $('newPw2').value = '';
-  msg($('pwMsg'), '改好了', 'good');
+  msg($('pwMsg'), word('passwordSaved'), 'good');
 });
 
 /* ---------------- 寄信 ---------------- */
@@ -716,14 +796,12 @@ function changeRow(text = '') {
   const li = document.createElement('li');
   const input = document.createElement('input');
   input.value = text;
-  input.placeholder = '一件用户能感觉到的事';
+  bind(input, word('changePh'), 'placeholder');
   const count = document.createElement('small');
   count.className = 'count';
   const drop = document.createElement('button');
   drop.type = 'button';
   drop.className = 'drop-change';
-  drop.textContent = '去掉这条';
-  drop.title = '去掉这条';
   drop.addEventListener('click', () => {
     li.remove();
     if (!$('lChanges').children.length) $('lChanges').append(changeRow());
@@ -767,9 +845,16 @@ function refreshLetter() {
   counter(document.querySelector('[data-count="title"]'), chars(form.title), advice.title);
   counter(document.querySelector('[data-count="opening"]'), chars(form.opening), advice.opening);
   const many = document.querySelector('[data-count="changes"]');
-  many.textContent = `建议 ${advice.minChanges} 到 ${advice.maxChanges} 条，现在 ${form.changes.length} 条`;
+  bind(many, word('changeCount', { min: advice.minChanges, max: advice.maxChanges, count: form.changes.length }));
   many.classList.toggle('over', form.changes.length < advice.minChanges || form.changes.length > advice.maxChanges);
-  for (const li of $('lChanges').children) counter(li.querySelector('small'), chars(li.querySelector('input').value.trim()), advice.change);
+  for (const [i, li] of [...$('lChanges').children].entries()) {
+    const input = li.querySelector('input'), drop = li.querySelector('.drop-change');
+    const index = i + 1;
+    counter(li.querySelector('small'), chars(input.value.trim()), advice.change);
+    bind(input, word('changeLabel', { index }), 'aria-label');
+    bind(drop, word('removeChange', { index }), 'title');
+    bind(drop, word('removeChange', { index }), 'aria-label');
+  }
   $('lAddChange').disabled = $('lChanges').children.length >= letterBox.limits.changes;
 
   const current = letterBox.current;
@@ -783,21 +868,14 @@ function refreshLetter() {
     draft: !sent,
   }));
   const dirty = formKey() !== letterBox.saved;
-  $('letterHeading').textContent = current ? (sent ? '改这封信' : '接着写这封') : '写一封信';
-  $('lSave').textContent = sent ? '存下改动' : '存草稿';
+  bind($('letterHeading'), word(current ? (sent ? 'editSent' : 'continue') : 'write'));
+  bind($('lSave'), word(sent ? 'saveChanges' : 'saveDraft'));
   $('lSave').disabled = !dirty && !!current;
   $('lSend').hidden = sent;
   $('lRecall').hidden = !sent;
   $('lDelete').hidden = !current || sent;
-  const state = $('letterState');
-  state.textContent = '';
-  if (!current) state.textContent = '新的一封，还没存过。';
-  else if (sent) {
-    state.append('这封 ');
-    const b = document.createElement('b');
-    b.textContent = `${current.date ?? ''} 寄出了`;
-    state.append(b, '：改了存下就是改错字，用户那边跟着变。');
-  } else state.textContent = dirty ? '草稿，有没存的改动。' : '草稿，用户还看不到。';
+  bind($('letterState'), !current ? word('newState') : sent
+    ? word('sentState', { date: current.date ?? '' }) : word(dirty ? 'dirtyState' : 'draftState'));
   for (const item of $('letterShelf').children) item.setAttribute('aria-current', String(Number(item.dataset.id) === current?.id));
 }
 
@@ -812,7 +890,7 @@ function renderShelf() {
     item.dataset.id = String(letter.id);
     item.append(LetterPaper.envelope({ ...letter, draft: !sent }));
     const note = document.createElement('span');
-    note.textContent = sent ? `已寄出 · ${letter.date ?? ''}` : '草稿';
+    bind(note, sent ? word('sentOn', { date: letter.date ?? '' }) : word('draft'));
     item.append(note);
     item.addEventListener('click', () => void pick(letter.id));
     shelf.append(item);
@@ -823,7 +901,7 @@ function renderShelf() {
 async function pick(id) {
   const letter = id === null ? null : letterBox.items.find((row) => row.id === id) ?? null;
   if (letter && letter.id === letterBox.current?.id) return;
-  if (formKey() !== letterBox.saved && !(await confirmSlip('这封还没存，换过去会丢掉刚才的改动。', '换过去'))) return;
+  if (formKey() !== letterBox.saved && !(await confirmSlip('confirmSwitch', 'switchLetter'))) return;
   load(letter);
 }
 
@@ -851,9 +929,10 @@ function takeList(data) {
 }
 
 async function loadLetters() {
+  msg($('letterMsg'), word('reading'));
   const r = await api('/api/admin/letters');
-  if (r.status === 401) return show('login');
-  if (!r.ok) return msg($('letterMsg'), r.data.error ?? '读不到来信', 'bad');
+  if (failed(r, $('letterMsg'), 'letter', 'loadFailed')) return;
+  msg($('letterMsg'), '');
   letterBox.advice = r.data.advice ?? letterBox.advice;
   letterBox.limits = r.data.limits ?? letterBox.limits;
   letterBox.today = r.data.today ?? '';
@@ -869,17 +948,18 @@ async function letterAction(path, body, done) {
   const buttons = document.querySelectorAll('#letterForm .actions button');
   buttons.forEach((b) => { b.disabled = true; });
   try {
+    msg($('letterMsg'), word('working'));
     const r = await api(path, body);
-    if (r.status === 401) return show('login');
-    if (!r.ok) {
-      msg($('letterMsg'), r.data.error ?? '没成', 'bad');
+    if (failed(r, $('letterMsg'), 'letter', 'letterFailed')) {
       if (r.data.items) takeList(r.data);
       return;
     }
     takeList(r.data);
     load(r.data.letter ?? null);
-    const tips = r.data.letter?.advice ?? [];
-    msg($('letterMsg'), tips.length ? `${done}。提醒：${tips.join('；')}` : done, 'good');
+    const tips = (r.data.letter?.advice ?? []).map(text => NotePair.adminIssue('advice', text)).filter(tip => tip.key);
+    msg($('letterMsg'), tips.length ? () => t('advice', {
+      result: t(done), tips: join(tips.map(({ key, params }) => t(key, params))),
+    }) : word(done), 'good');
   } finally {
     buttons.forEach((b) => { b.disabled = false; });
     refreshLetter();
@@ -903,31 +983,32 @@ $('lAddChange').addEventListener('click', () => {
 });
 $('letterForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  void letterAction('/api/admin/letters/save', { ...readForm(), id: letterBox.current?.id ?? null }, '存好了');
+  void letterAction('/api/admin/letters/save', { ...readForm(), id: letterBox.current?.id ?? null }, 'letterSaved');
 });
 $('lSend').addEventListener('click', async () => {
-  if (!(await confirmSlip('寄出后，每个人的小信封上都会亮一枚封蜡。', '寄出'))) return;
-  void letterAction('/api/admin/letters/send', { ...readForm(), id: letterBox.current?.id ?? null }, '寄出了');
+  if (!(await confirmSlip('confirmSend', 'send'))) return;
+  void letterAction('/api/admin/letters/send', { ...readForm(), id: letterBox.current?.id ?? null }, 'letterSent');
 });
 $('lRecall').addEventListener('click', async () => {
-  if (!(await confirmSlip('收回成草稿后，用户那边就看不到这封了。', '收回'))) return;
-  void letterAction('/api/admin/letters/recall', { id: letterBox.current.id }, '收回成草稿了');
+  if (!(await confirmSlip('confirmRecall', 'recall'))) return;
+  void letterAction('/api/admin/letters/recall', { id: letterBox.current.id }, 'recalled');
 });
 $('lDelete').addEventListener('click', async () => {
-  if (!(await confirmSlip('删掉这封草稿？删了就找不回来了。', '删掉'))) return;
-  void letterAction('/api/admin/letters/delete', { id: letterBox.current.id }, '删掉了');
+  if (!(await confirmSlip('confirmDelete', 'delete'))) return;
+  void letterAction('/api/admin/letters/delete', { id: letterBox.current.id }, 'deleted');
 });
 $('lNew').addEventListener('click', () => void pick(null));
 
 writeForm(null);
 letterBox.saved = formKey();
 $('retryAdmin').addEventListener('click', () => location.reload());
+updateTitle();
 boot().catch(() => {
   if (document.body.dataset.view === 'loading') {
     document.body.dataset.view = 'unavailable';
     $('unavailable').hidden = false;
   } else {
     const active = document.querySelector('.page:not([hidden]) .msg');
-    if (active) msg(active, '暂时读不到数据，请稍后刷新。', 'bad');
+    if (active) msg(active, word('loadFailed'), 'bad');
   }
 });

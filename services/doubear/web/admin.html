@@ -3,56 +3,73 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>诺陪 · 管理中心</title>
+    <title></title>
     <link rel="stylesheet" href="/assets/looseleaf/theme.css" />
     <link rel="stylesheet" href="/assets/looseleaf/letter.css" />
     <link rel="stylesheet" href="/assets/looseleaf/brand.css" />
-    <link rel="stylesheet" href="/web/admin.css?v=5" />
+    <link rel="stylesheet" href="/web/admin.css?v=7" />
   </head>
   <body data-looseleaf="admin" data-view="loading">
     <div class="admin-book">
     <header class="masthead brand-band">
-      <span class="brand-mark" role="img" aria-label="诺陪"><span>Notep<b>AI</b>r</span></span>
-      <h1 id="adminTitle">管理中心</h1>
+      <span class="brand-mark" role="img" aria-label="NotePair" data-msg="admin.app:aria-label" aria-describedby="brandName">
+        <span class="brand-label">
+          <span>Notep<b>AI</b>r</span>
+          <span class="brand-name" id="brandName" data-msg="admin.bearName"></span>
+        </span>
+      </span>
+      <h1 id="adminTitle"></h1>
       <div class="masthead__right">
+        <span id="sessionMsg" class="msg" role="status" hidden></span>
         <span id="badge" class="badge" hidden></span>
-        <button id="logout" type="button" class="tape-btn ghost small" hidden>退出</button>
+        <button id="logout" type="button" class="tape-btn ghost small" hidden data-msg="admin.logout">退出</button>
+      </div>
+      <div id="settingsControls" hidden>
+        <button type="button" data-window="minimize" data-msg="admin.windowMinimize:title admin.windowMinimize:aria-label">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15q7 .7 14-.4"/></svg>
+        </button>
+        <button type="button" data-window="size" data-msg="admin.windowSize:title admin.windowSize:aria-label">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.8 5.2Q16 5 19 5l-.1 6M18.6 5.5l-5 5M5 13l.1 6q3-.3 6-.2M5.6 18.3l4.9-5"/></svg>
+        </button>
+        <button type="button" data-window="close" data-msg="admin.windowClose:title admin.windowClose:aria-label">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5.8q5.3 6.1 12.2 12.4M18 6q-5.5 6.6-12 12"/></svg>
+        </button>
       </div>
     </header>
 
     <main>
       <section id="unavailable" class="sheet narrow" hidden>
-        <p class="hint" role="alert">暂时连不上主机，请检查主机是否正在运行。</p>
-        <button id="retryAdmin" type="button" class="tape-btn">重新连接</button>
+        <p class="hint" role="alert" data-msg="admin.unavailable">暂时连不上主机，请检查主机是否正在运行。</p>
+        <button id="retryAdmin" type="button" class="tape-btn" data-msg="admin.reconnect">重新连接</button>
       </section>
       <section id="setup" class="sheet narrow" hidden>
-        <h2 class="tape-title">先设一个管理密码</h2>
-        <p class="hint">只存本机数据根里的盐和哈希，仓库里没有明文。设好后用它登录。</p>
+        <h2 class="tape-title" data-msg="admin.setup">先设一个管理密码</h2>
+        <p class="hint" data-msg="admin.setupHint">只存本机数据根里的盐和哈希，仓库里没有明文。设好后用它登录。</p>
         <form id="setupForm">
-          <label>密码（至少 4 位）<input id="setupPw" type="password" autocomplete="new-password" minlength="4" required /></label>
-          <label>再输一次<input id="setupPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
-          <div class="row"><button type="submit" class="tape-btn">设好并进入</button><span class="msg" id="setupMsg" role="status"></span></div>
+          <label><span data-msg="admin.passwordMin">密码（至少 4 位）</span><input id="setupPw" type="password" autocomplete="new-password" minlength="4" required /></label>
+          <label><span data-msg="admin.again">再输一次</span><input id="setupPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
+          <div class="row"><button type="submit" class="tape-btn" data-msg="admin.setupGo">设好并进入</button><span class="msg" id="setupMsg" role="status"></span></div>
         </form>
       </section>
 
       <section id="login" class="sheet narrow" hidden>
         <form id="loginForm">
-          <label>管理密码<input id="loginPw" type="password" autocomplete="current-password" required /></label>
-          <div class="row"><button type="submit" class="tape-btn">登录</button><span class="msg" id="loginMsg" role="status"></span></div>
+          <label><span data-msg="admin.adminPassword">管理密码</span><input id="loginPw" type="password" autocomplete="current-password" required /></label>
+          <div class="row"><button type="submit" class="tape-btn" data-msg="admin.login">登录</button><span class="msg" id="loginMsg" role="status"></span></div>
         </form>
       </section>
 
       <div id="panel" hidden>
-        <nav class="toc" aria-label="目录">
-          <button type="button" data-page="letters">寄信</button>
-          <button type="button" data-page="model">模型</button>
-          <button type="button" data-page="background">后台</button>
-          <button type="button" data-page="errors">错误记录</button>
-          <button type="button" data-page="stats">统计</button>
-          <button type="button" data-page="kb">知识库</button>
-          <button type="button" data-page="backups">备份</button>
-          <button type="button" data-page="host">主机</button>
-          <button type="button" data-page="password">密码</button>
+        <nav class="toc" aria-label="目录" data-msg="admin.toc:aria-label">
+          <button type="button" data-page="letters" data-msg="admin.letters">寄信</button>
+          <button type="button" data-page="model" data-msg="admin.models">模型</button>
+          <button type="button" data-page="background" data-msg="admin.background">后台</button>
+          <button type="button" data-page="errors" data-msg="admin.errors">错误记录</button>
+          <button type="button" data-page="stats" data-msg="admin.stats">统计</button>
+          <button type="button" data-page="kb" data-msg="admin.kb">知识库</button>
+          <button type="button" data-page="backups" data-msg="admin.backups">备份</button>
+          <button type="button" data-page="host" data-msg="admin.host">主机</button>
+          <button type="button" data-page="password" data-msg="admin.password">密码</button>
         </nav>
 
         <div class="pages">
@@ -60,64 +77,64 @@
           <section id="page-letters" class="page" data-page="letters" hidden>
             <div class="letter-desk">
               <form id="letterForm" class="sheet" autocomplete="off" novalidate>
-                <h2 class="tape-title" id="letterHeading">写一封信</h2>
-                <p class="hint">只写用户能感觉到的变化；相近的细节合并成一条，3 到 5 条。不催、不夸、不评价。</p>
-                <p class="letter-state" id="letterState">新的一封，还没存过。</p>
+                <h2 class="tape-title" id="letterHeading"></h2>
+                <p class="hint" data-msg="admin.letterHint">只写用户能感觉到的变化；相近的细节合并成一条，3 到 5 条。不催、不夸、不评价。</p>
+                <p class="letter-state" id="letterState"></p>
                 <div class="grid2">
-                  <label>编号<input id="lNumber" inputmode="decimal" placeholder="0.2.1" /></label>
-                  <label>系列名<input id="lSeries" placeholder="大版本的名字" /></label>
+                  <label><span data-msg="admin.number">编号</span><input id="lNumber" inputmode="decimal" placeholder="0.2.1" /></label>
+                  <label><span data-msg="admin.series">系列名</span><input id="lSeries" placeholder="大版本的名字" data-msg="admin.seriesPh:placeholder" /></label>
                 </div>
-                <label><span>标题 <small class="count" data-count="title"></small></span><input id="lTitle" placeholder="一句有意思的话" /></label>
-                <label><span>开头 <small class="count" data-count="opening"></small></span><textarea id="lOpening" rows="2" placeholder="一句温馨的开场"></textarea></label>
+                <label><span><span data-msg="admin.title">标题</span> <small class="count" data-count="title"></small></span><input id="lTitle" placeholder="一句有意思的话" data-msg="admin.titlePh:placeholder" /></label>
+                <label><span><span data-msg="admin.opening">开头</span> <small class="count" data-count="opening"></small></span><textarea id="lOpening" rows="2" placeholder="一句温馨的开场" data-msg="admin.openingPh:placeholder"></textarea></label>
                 <fieldset class="changes">
-                  <legend>变化 <small class="count" data-count="changes"></small></legend>
+                  <legend><span data-msg="admin.changes">变化</span> <small class="count" data-count="changes"></small></legend>
                   <ol id="lChanges"></ol>
-                  <button type="button" id="lAddChange" class="tape-btn green small">加一条</button>
+                  <button type="button" id="lAddChange" class="tape-btn green small" data-msg="admin.addChange">加一条</button>
                 </fieldset>
                 <div class="row actions">
-                  <button type="submit" id="lSave" class="tape-btn">存草稿</button>
-                  <button type="button" id="lSend" class="tape-btn red">寄出</button>
-                  <button type="button" id="lRecall" class="tape-btn ghost" hidden>收回成草稿</button>
-                  <button type="button" id="lDelete" class="tape-btn ghost" hidden>删掉这封草稿</button>
-                  <button type="button" id="lNew" class="tape-btn ghost">新写一封</button>
+                  <button type="submit" id="lSave" class="tape-btn"></button>
+                  <button type="button" id="lSend" class="tape-btn red" data-msg="admin.send">寄出</button>
+                  <button type="button" id="lRecall" class="tape-btn ghost" hidden data-msg="admin.recallDraft">收回成草稿</button>
+                  <button type="button" id="lDelete" class="tape-btn ghost" hidden data-msg="admin.deleteDraft">删掉这封草稿</button>
+                  <button type="button" id="lNew" class="tape-btn ghost" data-msg="admin.newLetter">新写一封</button>
                 </div>
-                <div class="confirm-slip" id="confirmSlip" hidden role="alertdialog" aria-live="polite">
-                  <p></p>
-                  <div class="row"><button type="button" class="tape-btn red" data-answer="yes"></button><button type="button" class="tape-btn ghost" data-answer="no">再想想</button></div>
+                <div class="confirm-slip" id="confirmSlip" hidden role="alertdialog" aria-live="polite" aria-labelledby="confirmSlipText">
+                  <p id="confirmSlipText"></p>
+                  <div class="row"><button type="button" class="tape-btn red" data-answer="yes"></button><button type="button" class="tape-btn ghost" data-answer="no" data-msg="admin.cancel">再想想</button></div>
                 </div>
-                <p class="msg" id="letterMsg"></p>
+                <p class="msg" id="letterMsg" role="status"></p>
               </form>
               <div class="letter-preview">
-                <p class="pencil">桌面上拆开就是这样</p>
+                <p class="pencil" data-msg="admin.preview">桌面上拆开就是这样</p>
                 <div id="letterPreview"></div>
               </div>
             </div>
             <div class="mailbox">
-              <h3 class="tape-title small">已有的信</h3>
-              <div id="letterShelf" class="shelf"></div>
+              <h3 class="tape-title small" data-msg="admin.existing">已有的信</h3>
+              <div id="letterShelf" class="shelf" data-msg="admin.noLetters:data-empty"></div>
             </div>
           </section>
 
           <section id="page-model" class="page" data-page="model" hidden>
             <div class="sheet">
-              <h2 class="tape-title">网关</h2>
-              <p class="hint">密钥保存后打码；再保存时留空表示不改。</p>
+              <h2 class="tape-title" data-msg="admin.gateway">网关</h2>
+              <p class="hint" data-msg="admin.gatewayHint">保存后只显示密钥尾号。地址不变时，密钥留空可沿用已保存的密钥。首次配置或更换地址时，请先填写密钥，再测试连接、获取模型列表或保存。</p>
               <form id="gatewayForm">
-                <label>接口类型
+                <label><span data-msg="admin.provider">接口类型</span>
                   <select id="provider">
-                    <option value="">未选</option>
-                    <option value="compatible">兼容接口（OpenAI 风格）</option>
-                    <option value="mock">模拟（不联网，用原稿摘句）</option>
+                    <option value="" data-msg="admin.unselected">未选</option>
+                    <option value="compatible" data-msg="admin.compatible">兼容接口（OpenAI 风格）</option>
+                    <option value="mock" data-msg="admin.mock">模拟（不联网，用原稿摘句）</option>
                   </select>
                 </label>
-                <label>地址<input id="baseUrl" type="url" placeholder="https://api.example.com/v1" /></label>
-                <label>密钥<input id="apiKey" type="password" autocomplete="off" placeholder="留空表示不改" /></label>
-                <label id="personalModelLine" hidden>模型名称<input id="personalModel" list="modelOptions" placeholder="输入名称，或从获取的列表里选"></label>
+                <label><span data-msg="admin.address">地址</span><input id="baseUrl" type="url" placeholder="https://api.example.com/v1" /></label>
+                <label><span data-msg="admin.key">密钥</span><input id="apiKey" type="password" autocomplete="off" /></label>
+                <label id="personalModelLine" hidden><span data-msg="admin.modelName">模型名称</span><input id="personalModel" list="modelOptions" placeholder="输入名称，或从获取的列表里选" data-msg="admin.modelPh:placeholder"></label>
                 <div class="row">
-                  <button type="submit" class="tape-btn">保存网关</button>
-                  <button type="button" id="testBtn" class="tape-btn ghost">测试连接</button>
-                  <button type="button" id="modelsBtn" class="tape-btn ghost">获取模型列表</button>
-                  <span class="msg" id="gatewayMsg"></span>
+                  <button type="submit" class="tape-btn" data-msg="admin.saveGateway">保存网关</button>
+                  <button type="button" id="testBtn" class="tape-btn ghost" data-msg="admin.test">测试连接</button>
+                  <button type="button" id="modelsBtn" class="tape-btn ghost" data-msg="admin.getModels">获取模型列表</button>
+                  <span class="msg" id="gatewayMsg" role="status"></span>
                 </div>
                 <datalist id="modelOptions"></datalist>
               </form>
@@ -125,45 +142,47 @@
 
             <!-- 业务模块：按主机给的「模块 → 调用」清单画（admin.js 的 renderModules），这里不写具体业务。 -->
             <div id="modules"></div>
-            <p class="msg" id="modelMsg"></p>
+            <p class="msg" id="modelMsg" role="status"></p>
           </section>
 
           <!-- 后台：每日整理、知识库寄送、自动备份有没有在偷偷失败。账号只给名字，不给便利贴内容。 -->
           <section id="page-background" class="page" data-page="background" hidden>
             <div class="row page-tools">
-              <button id="backgroundSim" class="tape-btn" type="button" hidden>当成已经跨日，后台马上跑一次</button>
-              <button id="backgroundBtn" class="tape-btn ghost small" type="button">刷新</button>
-              <span class="msg" id="backgroundMsg"></span>
+              <button id="backgroundSim" class="tape-btn" type="button" hidden data-msg="admin.simulateBackground">当成已经跨日，后台马上跑一次</button>
+              <button id="backgroundBtn" class="tape-btn ghost small" type="button" data-msg="admin.refresh">刷新</button>
+              <span class="msg" id="backgroundMsg" role="status"></span>
             </div>
             <div class="sheet">
-              <h2 class="tape-title">每日整理</h2>
-              <p class="hint" id="reviewHint">跨日以后，熊在后台把昨天理成纪要。这里是最近 7 天（不含今天）每天理好了没有。</p>
+              <h2 class="tape-title" data-msg="admin.daily">每日整理</h2>
+              <p class="hint" id="reviewHint"></p>
               <div id="reviewDays" class="table-wrap"></div>
             </div>
             <div class="sheet">
-              <h2 class="tape-title green">知识库寄送</h2>
-              <p class="hint" id="kbSendHint">打了星的，跨日以后寄进知识库。今天的星要到明天才寄。</p>
+              <h2 class="tape-title green" data-msg="admin.kbDelivery">知识库寄送</h2>
+              <p class="hint" id="kbSendHint"></p>
               <div id="kbPending" class="table-wrap"></div>
             </div>
             <div class="sheet">
-              <h2 class="tape-title blue">备份</h2>
+              <h2 class="tape-title blue" data-msg="admin.backups">备份</h2>
               <div id="backupState"></div>
             </div>
           </section>
 
           <section id="page-errors" class="page" data-page="errors" hidden>
             <div class="sheet">
-              <h2 class="tape-title">错误记录</h2>
-              <p class="hint">模型调用失败和主机自己的报错放在一起，新的在上面，最多 100 条。</p>
-              <div class="row"><button id="errorsBtn" class="tape-btn ghost small" type="button">刷新</button></div>
+              <h2 class="tape-title" data-msg="admin.errors">错误记录</h2>
+              <p class="hint" data-msg="admin.errorHint">模型调用失败和主机自己的报错放在一起，新的在上面，最多 100 条。</p>
+              <div class="row"><button id="errorsBtn" class="tape-btn ghost small" type="button" data-msg="admin.refresh">刷新</button></div>
+              <p id="errorsMsg" class="msg" role="status"></p>
               <div id="errors" class="table-wrap"></div>
             </div>
           </section>
 
           <section id="page-stats" class="page" data-page="stats" hidden>
             <div class="sheet">
-              <h2 class="tape-title blue">统计</h2>
-              <div class="row"><button id="statsBtn" class="tape-btn ghost small" type="button">刷新</button></div>
+              <h2 class="tape-title blue" data-msg="admin.stats">统计</h2>
+              <div class="row"><button id="statsBtn" class="tape-btn ghost small" type="button" data-msg="admin.refresh">刷新</button></div>
+              <p id="statsMsg" class="msg" role="status"></p>
               <div id="stats" class="table-wrap"></div>
             </div>
           </section>
@@ -171,12 +190,12 @@
           <!-- 知识库（0.3-第 6b 步检核用）：攒进来的条目只读看一眼。知识库窗口（第 7 步）做好后，「现在就理」挪到窗口里。 -->
           <section id="page-kb" class="page" data-page="kb" hidden>
             <div class="sheet">
-              <h2 class="tape-title green">知识库</h2>
-              <p class="hint">打了星的，跨日后由熊清理、打标签寄进来；用每日整理的那个模型，账本里记作 kb-ingest（汇总记作 kb-summary）。「现在就理」在手账抽屉里拖出的知识库窗口里。</p>
+              <h2 class="tape-title green" data-msg="admin.kb">知识库</h2>
+              <p class="hint" data-msg="admin.kbHint">跨日后，熊把打星的内容整理好、贴上标签寄进来。入库记作 kb-ingest，汇总记作 kb-summary。也可以从抽屉拖出知识库，点「现在就理」。</p>
               <div class="row">
-                <button id="kbRun" class="tape-btn" type="button" hidden>当成已经跨日，跑一次后台寄送</button>
-                <button id="kbBtn" class="tape-btn ghost small" type="button">刷新</button>
-                <span class="msg" id="kbMsg"></span>
+                <button id="kbRun" class="tape-btn" type="button" hidden data-msg="admin.simulateKb">当成已经跨日，跑一次后台寄送</button>
+                <button id="kbBtn" class="tape-btn ghost small" type="button" data-msg="admin.refresh">刷新</button>
+                <span class="msg" id="kbMsg" role="status"></span>
               </div>
               <div id="kb" class="table-wrap"></div>
             </div>
@@ -185,17 +204,17 @@
           <!-- 备份：四种各几份；现在备一份「手动」。不做还原：还原要先停主机，留给 scripts/restore.mjs。 -->
           <section id="page-backups" class="page" data-page="backups" hidden>
             <div class="sheet">
-              <h2 class="tape-title blue">备份</h2>
-              <p class="hint" id="backupsHint">主机每天自动备一份；发布前、双击 备份.bat 也会备。还原要先停主机，再用 scripts/restore.mjs（见 docs/备份与还原.md）。</p>
+              <h2 class="tape-title blue" data-msg="admin.backups">备份</h2>
+              <p class="hint" id="backupsHint"></p>
               <div class="row">
-                <button id="backupRun" class="tape-btn" type="button">现在备一份</button>
-                <button id="backupsBtn" class="tape-btn ghost small" type="button">刷新</button>
+                <button id="backupRun" class="tape-btn" type="button" data-msg="admin.backupNow">现在备一份</button>
+                <button id="backupsBtn" class="tape-btn ghost small" type="button" data-msg="admin.refresh">刷新</button>
               </div>
-              <div class="confirm-slip" id="backupSlip" hidden role="alertdialog" aria-live="polite">
-                <p></p>
-                <div class="row"><button type="button" class="tape-btn green" data-answer="yes"></button><button type="button" class="tape-btn ghost" data-answer="no">再想想</button></div>
+              <div class="confirm-slip" id="backupSlip" hidden role="alertdialog" aria-live="polite" aria-labelledby="backupSlipText">
+                <p id="backupSlipText"></p>
+                <div class="row"><button type="button" class="tape-btn green" data-answer="yes"></button><button type="button" class="tape-btn ghost" data-answer="no" data-msg="admin.cancel">再想想</button></div>
               </div>
-              <p class="msg" id="backupsMsg"></p>
+              <p class="msg" id="backupsMsg" role="status"></p>
             </div>
             <div id="backupKinds"></div>
           </section>
@@ -203,23 +222,24 @@
           <!-- 主机：只读看一眼它是谁、开了多久、数据放在哪。 -->
           <section id="page-host" class="page" data-page="host" hidden>
             <div class="sheet">
-              <h2 class="tape-title">主机</h2>
-              <div class="row"><button id="hostBtn" class="tape-btn ghost small" type="button">刷新</button></div>
+              <h2 class="tape-title" data-msg="admin.host">主机</h2>
+              <div class="row"><button id="hostBtn" class="tape-btn ghost small" type="button" data-msg="admin.refresh">刷新</button></div>
+              <p id="hostMsg" class="msg" role="status"></p>
               <dl id="hostFacts" class="facts"></dl>
             </div>
             <div class="sheet">
-              <h2 class="tape-title green small">库里有多少</h2>
+              <h2 class="tape-title green small" data-msg="admin.tableCounts">库里有多少</h2>
               <div id="hostTables" class="table-wrap"></div>
             </div>
           </section>
 
           <section id="page-password" class="page" data-page="password" hidden>
             <div class="sheet narrow">
-              <h2 class="tape-title">改密码</h2>
+              <h2 class="tape-title" data-msg="admin.changePassword">改密码</h2>
               <form id="pwForm">
-                <label>新密码<input id="newPw" type="password" autocomplete="new-password" minlength="4" required /></label>
-                <label>再输一次<input id="newPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
-                <div class="row"><button type="submit" class="tape-btn">改</button><span class="msg" id="pwMsg"></span></div>
+                <label><span data-msg="admin.newPassword">新密码</span><input id="newPw" type="password" autocomplete="new-password" minlength="4" required /></label>
+                <label><span data-msg="admin.again">再输一次</span><input id="newPw2" type="password" autocomplete="new-password" minlength="4" required /></label>
+                <div class="row"><button type="submit" class="tape-btn" data-msg="admin.change">改</button><span class="msg" id="pwMsg" role="status"></span></div>
               </form>
             </div>
           </section>
@@ -231,6 +251,7 @@
     <script src="/assets/looseleaf/language.js"></script>
     <script src="/assets/looseleaf/letter-words.js"></script>
     <script src="/assets/looseleaf/letter.js"></script>
-    <script type="module" src="/web/admin.js?v=6"></script>
+    <script src="/assets/looseleaf/admin-words.js"></script>
+    <script type="module" src="/web/admin.js?v=7"></script>
   </body>
 </html>

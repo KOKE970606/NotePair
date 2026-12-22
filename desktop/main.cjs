@@ -1,4 +1,4 @@
-// 手账熊桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏小镇窗口。
+// NotePair 桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏小镇窗口。
 // 关掉小镇只是隐藏；退出程序才一起关掉桌宠、小镇和桌面贴，主机上的服务不受影响。
 // 主机网页窗口（workWin）只在登录时出现。
 const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage, powerMonitor, screen, session } = require('electron');
@@ -113,7 +113,7 @@ async function refreshPersonalModel() {
 
 function showPersonalSettings() {
   if (settingsWindow && !settingsWindow.isDestroyed()) { settingsWindow.show(); return; }
-  settingsWindow = personal?.openSettings({ BrowserWindow, session, onSave: refreshPersonalModel });
+  settingsWindow = personal?.openSettings({ BrowserWindow, session, locale: languages.locale, onSave: refreshPersonalModel });
   settingsWindow?.once('closed', () => void refreshPersonalModel());
 }
 
@@ -447,7 +447,7 @@ function createTray() {
 }
 
 function refreshTray() {
-  tray.setToolTip(languages.text('app'));
+  tray.setToolTip(languages.text('trayTitle'));
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: languages.text('open'), click: () => showWork(true) },
@@ -693,7 +693,7 @@ app.whenReady().then(async () => {
         base: soloCheck ? path.resolve(__dirname, '..') : process.resourcesPath,
         root: path.join(publicRoot, 'journal'),
         onLost: () => {
-          if (!quitting) dialog.showErrorBox('手账熊', '本机服务已停止。请退出后重新打开手账熊，本机稿会保留。');
+          if (!quitting) dialog.showErrorBox('NotePair', '本机服务已停止。请退出后重新打开 NotePair，本机稿会保留。');
         },
       });
       config.serverUrl = personal.url;
@@ -703,7 +703,7 @@ app.whenReady().then(async () => {
       if (!config.serverUrl) { app.quit(); return; }
     }
   } catch {
-    dialog.showErrorBox('手账熊', '没有打开手账。请确认安装完整，数据目录可以写入。');
+    dialog.showErrorBox('NotePair', '没有打开手账。请确认安装完整，数据目录可以写入。');
     app.quit();
     return;
   }

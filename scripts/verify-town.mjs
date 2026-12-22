@@ -367,7 +367,7 @@ try {
       (await noteState(board)).items.some(item => item.id.startsWith('daily-plan-') && item.body), 60_000);
     if (app.main) await app.main.eval('globalThis.seg1.useNativeMenu = true');
     for (const connection of connections) connection.close();
-    console.log(`READY ${town ? '手账熊' : '正式贴纸'}已打开，可自由体验，退出桌宠后关闭隔离服务`);
+    console.log(`READY ${town ? 'NotePair' : '正式贴纸'}已打开，可自由体验，退出桌宠后关闭隔离服务`);
     if (installed) console.log(`继续同一份验收资料：node scripts/verify-town.mjs --installed "${installed}" --experience${reviewFlag} --resume "${root}"`);
     if (running(app.child)) await once(app.child, 'exit');
     assert.equal(app.child.exitCode, 0);
@@ -550,7 +550,7 @@ async function verifyInstalled(app, board) {
   await waitFor('安装版顶部只有日期栏', () => board.eval("!document.querySelector('#townScene img') && !document.getElementById('townScene').hidden"));
   const fonts = await board.eval(`Promise.all([
     document.fonts.load('16px "Kevin Sans"', 'DouBear'),
-    document.fonts.load('16px "LXGW WenKai Lite"', '手账熊'),
+    document.fonts.load('16px "LXGW WenKai Lite"', '有熊'),
   ]).then(groups => groups.map(group => group.some(font => font.status === 'loaded')))`);
   assert.deepEqual(fonts, [true, true]);
   console.log('PASS 安装版默认进入小镇，登录原窗返回，顶部只有日期栏，两套字体加载');
@@ -652,7 +652,7 @@ async function verifyLetters(board) {
     })()`), 8000);
     assert.equal(sheet.title, title);
     assert.equal(sheet.changes, 3);
-    assert.equal(sheet.sign, '—— 手账熊');
+    assert.equal(sheet.sign, '—— NotePair');
     assert.ok(sheet.inside && sheet.width > 200, '信纸摊开在窗口里');
     assert.equal(sheet.tear, false, '来信不能撕');
     if (index === 0) await shot(board, 'letters-2-open.png');
@@ -709,7 +709,7 @@ async function verifyPen(app, board) {
   await shot(board, 'board-en.png');
   await waitFor('英文界面同步给主机整理', () => app.main.eval("globalThis.seg1.request('/api/notes/interface-language').then(r => r?.language === 'en')"));
   await openMenu(app, '简体中文');
-  await waitFor('切回简中', () => board.eval("document.documentElement.lang === 'zh-CN' && document.title === '诺陪 · 面板'"));
+  await waitFor('切回简中', () => board.eval("document.documentElement.lang === 'zh-CN' && document.title === 'NotePair · 面板'"));
   await waitFor('简中界面同步给主机整理', () => app.main.eval("globalThis.seg1.request('/api/notes/interface-language').then(r => r?.language === 'zh-CN')"));
   assert.deepEqual((await noteState(board)).items.map(({ id, body }) => [id, body]), prior);
   console.log('PASS 面板中英切换、原文保持、AI 整理跟随界面');
@@ -900,7 +900,7 @@ async function verifyTown(app, board) {
   });
   await waitFor('重新登录后不留「请先登录」的提示', () => board.eval("!document.getElementById('status').textContent.includes('登录')"));
   console.log('PASS 退出登录直接到登录页，重新登录恢复同一张贴，旧提示清掉');
-  await openMenu(app, '退出诺陪');
+  await openMenu(app, '退出 NotePair');
   app.main.close();
   await waitFor('统一小镇可正常退出', () => !running(app.child));
   assert.equal(app.child.exitCode, 0);
@@ -914,7 +914,7 @@ async function verifyTown(app, board) {
       && current.items.some(row => row.id === note.id && row.y > note.y + 80 && !row.body.includes(photoId))
       && await restored.eval(`document.querySelector(${expr(noteSelector(photoId) + ' .photo-image')})?.naturalWidth === 1`);
   });
-  await openMenu(restarted, '退出诺陪');
+  await openMenu(restarted, '退出 NotePair');
   restarted.main.close();
   await waitFor('重开的小镇正常退出', () => !running(restarted.child));
   assert.equal(restarted.child.exitCode, 0);

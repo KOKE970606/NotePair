@@ -168,7 +168,8 @@ function grabCue() {
   const timers = new Map();
   let now = 1000;
   const element = () => ({
-    classList: { toggle() {}, add() {}, remove() {} }, style: { removeProperty() {} },
+    classList: { toggle() {}, add() {}, remove() {} }, style: { removeProperty() {}, setProperty(k, v) { this[k] = v; } },
+    dataset: {}, setAttribute(k, v) { this[k] = v; },
     addEventListener(type, fn) { this[type] = fn; },
     setPointerCapture() {}, getAttribute() {}, querySelector: () => element(),
     getBoundingClientRect: () => ({ left: 35, top: 50, width: 18, height: 12 }),
@@ -176,11 +177,16 @@ function grabCue() {
   });
   const nodes = {};
   const document = { ...element(), body: element(), getElementById: id => nodes[id] ??= element() };
+  let update;
   const window = { ...element(), screenX: 100, screenY: 50, doubear: {
+    onUpdate(fn) { update = fn; },
     select() {}, onClearSelection() {}, onCueColor() {},
     noteStart: () => events.push('start'), noteEnd: () => events.push('end'), toggle: () => events.push('toggle'),
   } };
+  const NotePair = require('../assets/looseleaf/language.js').create('zh-CN');
+  require('node:vm').runInNewContext(fs.readFileSync(path.join(__dirname, 'board-words.js'), 'utf8'), { NotePair });
   require('node:vm').runInNewContext(PET, {
+    NotePair,
     document, window, performance: { now: () => now }, matchMedia: () => ({ matches: true }),
     Image: class { decode() { return Promise.resolve(); } },
     setTimeout(fn, ms) { timers.set(ms, fn); return ms; }, clearTimeout(ms) { timers.delete(ms); },
@@ -193,8 +199,28 @@ function grabCue() {
   timers.get(320)();
   assert.equal(nodes.noteCue.hidden, false);
   nodes.newNote.pointerdown(pointer);
-  return { events, paper: nodes.newNote, pointer, double: () => document.dblclick({ ...pointer, target: nodes.newNote }) };
+  return { events, paper: nodes.newNote, pointer, double: () => document.dblclick({ ...pointer, target: nodes.newNote }),
+    parcel: nodes.parcel, update, change: NotePair.set };
 }
+
+test('有熊换语言时只更新包裹说明，保留版本、进度和正在拖出的纸', () => {
+  const { events, parcel, update, change, pointer, paper } = grabCue();
+  update({ phase: 'downloading', version: '1.2.3', progress: 0.25 });
+  assert.equal(parcel['aria-label'], '新版 1.2.3 正在下载');
+  change('en');
+  assert.equal(parcel['aria-label'], 'Downloading version 1.2.3');
+  assert.equal(parcel.style['--p'], '0.25');
+  update({ phase: 'ready', version: '1.2.3' });
+  assert.equal(parcel['aria-label'], 'Install version 1.2.3');
+  change('zh-CN');
+  assert.equal(parcel['aria-label'], '新版 1.2.3，点开换上');
+  assert.deepEqual(events, []);
+  const moved = { ...pointer, screenX: 170 };
+  paper.pointermove(moved);
+  change('en');
+  paper.pointerup(moved);
+  assert.deepEqual(events, ['start', 'end']);
+});
 
 test('口袋小纸刚出现就能拉出，松手和丢失捕获只结算一次，随后双击事件不打开小镇', () => {
   const { events, paper, pointer, double } = grabCue();

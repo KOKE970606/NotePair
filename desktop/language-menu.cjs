@@ -5,14 +5,15 @@ function languageMenu({ system, initial, save, notify, dialog }) {
   const ui = create(choice, system);
   require('./photo-words.js').registerPhotoWords(ui);
   ui.add('menu', {
-    app: ['诺陪', 'NotePair'],
+    app: ['NotePair', 'NotePair'],
+    trayTitle: ['NotePair · 有熊', 'NotePair · YouBear'],
     open: ['打开面板', 'Open Board'],
     hide: ['收起面板', 'Hide Board'],
     settings: ['我的 AI 和备份', 'AI and backups'],
     host: ['更换主机', 'Change host'],
     box: ['新建桌面收纳盒', 'New desktop box'],
     restore: ['恢复桌面图标', 'Restore desktop icons'],
-    quit: ['退出诺陪', 'Quit NotePair'],
+    quit: ['退出 NotePair', 'Quit NotePair'],
     language: ['界面语言 / Language', 'Language / 界面语言'],
     system: ['跟随系统', 'Use system language'],
     saveError: ['未能保存界面语言。', 'Could not save the interface language.'],
