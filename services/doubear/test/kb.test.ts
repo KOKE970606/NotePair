@@ -618,7 +618,13 @@ test('提示词里的规矩在：入库分行、起标题；汇总一条也理�
   assert.match(ingest, /不自己加小标题，不拆成字段/);
   assert.match(ingest, /不超过 12 个字/);
   assert.match(ingest, /"title": /);
+  assert.match(ingest, /优先复用.*已有标签.*别名.*正式名称/);
+  assert.match(ingest, /不能凭同贴.*推断项目归属/);
+  assert.match(ingest, /不漏段、不重叠/);
   assert.match(summary, /只有一条时也理成主次两层/);
+  assert.match(summary, /跨条合并重复观点/);
+  assert.match(summary, /只有一句话.*sub 留空/);
+  assert.doesNotMatch(summary, /主点不超过条目数/);
 });
 
 test('后台寄送一直失败正好 5 次后停，间隔 1、5、15、60 分钟；没配好和手动都不计；清掉之后马上能再试', async (t) => {
