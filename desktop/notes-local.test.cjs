@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf, WATER_COLOR } = require('./notes-local.cjs');
+const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf, WATER_COLOR, PLAIN_TEA_COLOR } = require('./notes-local.cjs');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
 const { SKETCH_COLOR } = require('./note-kinds.cjs');
 
@@ -490,6 +490,43 @@ test('饮品命令一次追加水和咖啡，沿用原位置、当天时间与�
   assert.deepEqual(notes.getNote(coffee.noteId).placement, coffee.placement);
 });
 
+test('饮品命令首次同记水、普通茶、奶茶，分开累加，次日只在原账号摆回水和普通茶', async t => {
+  const { createPen } = require('./pen.cjs');
+  const { controller: notes, server, root } = setup(t);
+  const call = createPen({ notes, available: () => true, now: () => new Date('2026-11-09T02:00:00Z'),
+    town: { paperWidth: () => 1020, paperViewport: () => null, footprint: p => p } });
+  await notes.start();
+  assert.equal(notes.snapshot().notes.length, 0);
+  const first = await call({ command: 'drink', items: ['water', 'plaintea', 'tea', 'plaintea'] });
+  assert.deepEqual(first.drinks, { water: { added: 1, total: 1 }, plaintea: { added: 2, total: 2 }, tea: { added: 1, total: 1 } });
+  const next = await call({ command: 'drink', items: ['plaintea'] });
+  assert.deepEqual(next.drinks, { plaintea: { added: 1, total: 3 } });
+  assert.ok(await notes._internals.settle());
+  const page = await notes.penDay();
+  assert.equal(page.notes.length, 3);
+  const tea = page.notes.find(n => n.placement.color === PLAIN_TEA_COLOR);
+  const water = page.notes.find(n => n.placement.color === WATER_COLOR);
+  assert.deepEqual([tea.placement.width, tea.placement.height, tea.formatVersion], [240, 180, 1]);
+  assert.equal(server.note(tea.noteId).body, '10:00\n10:00\n10:00');
+  assert.equal(server.note(page.notes.find(n => n.placement.color === '#ecd9bd').noteId).body, '10:00');
+  await notes.shutdown();
+
+  server.today = '2026-11-10';
+  server.current = 'bob';
+  const { controller: reopened } = setup(t, { root, server, clock: new Date('2026-11-10T02:00:00Z') });
+  await reopened.start();
+  assert.equal(reopened.snapshot().notes.length, 0, '别的账号不继承水或茶');
+  server.current = 'alice';
+  await reopened.start();
+  assert.ok(await reopened._internals.settle());
+  assert.equal(reopened.snapshot().notes.length, 2);
+  for (const [id, original] of [['water-2026-11-10', water], ['plaintea-2026-11-10', tea]]) {
+    const row = reopened.getNote(id);
+    assert.deepEqual(row.placement, { ...original.placement, z: 0 });
+    assert.deepEqual([row.body, row.formatVersion], ['', 1]);
+  }
+});
+
 test('饮品命令先核对整批，错名、历史、原记录异常和账号变化都不多记', async t => {
   const { createPen } = require('./pen.cjs');
   const { DRINK_COLORS } = require('./note-kinds.cjs');
@@ -498,7 +535,7 @@ test('饮品命令先核对整批，错名、历史、原记录异常和账号�
     town: { paperWidth: () => 990, paperViewport: () => null, footprint: p => p } });
   await notes.start();
   for (const items of [undefined, 'coffee', [], ['water', 'cola'], ['toString']]) {
-    await assert.rejects(call({ command: 'drink', items }), /饮品名/);
+    await assert.rejects(call({ command: 'drink', items }), /饮品名.*plaintea/);
   }
   const both = { command: 'drink', items: ['water', 'coffee'] };
   await assert.rejects(call({ ...both, date: '2026-11-08' }), /不接受/);
@@ -1243,6 +1280,64 @@ test('喝水一排：用过之后，新的一天在老位置摆回空的一排�
   assert.ok(!h.controller.snapshot().notes.some(note => note.placement.color === WATER_COLOR), '撕掉以后不再摆回');
 });
 
+test('普通茶拖出后在原位置摆回，重复打开不新增，撕掉水和茶互不影响', async t => {
+  const { controller: notes, server, advance } = setup(t);
+  const openDay = async day => {
+    server.today = day;
+    advance(new Date(day + 'T02:00:00Z'));
+    await notes.start();
+    assert.ok(await notes._internals.settle());
+  };
+  await notes.start();
+  const tea = await notes.add({ color: PLAIN_TEA_COLOR, x: 45, y: 60, width: 240, height: 180 });
+  notes.place(tea.noteId, { x: 75, y: 160 });
+  await notes.add({ color: WATER_COLOR, x: 360, y: 60, width: 380, height: 180 });
+  assert.ok(await notes._internals.settle());
+  await openDay('2026-11-10');
+  const id = 'plaintea-2026-11-10';
+  assert.deepEqual(notes.getNote(id).placement, { x: 75, y: 160, width: 240, height: 180, color: PLAIN_TEA_COLOR, z: 0 });
+  notes.edit(id, '08:20', 1);
+  notes.setDeleted('water-2026-11-10', true);
+  assert.ok(await notes._internals.settle());
+  await openDay('2026-11-10');
+  assert.deepEqual(notes.snapshot().notes.map(n => [n.noteId, n.body]), [[id, '08:20']]);
+  await openDay('2026-11-11');
+  assert.deepEqual(notes.snapshot().notes.map(n => [n.noteId, n.body]), [['plaintea-2026-11-11', '']]);
+  notes.setDeleted('plaintea-2026-11-11', true);
+  await notes.add({ color: WATER_COLOR, x: 360, y: 60, width: 380, height: 180 });
+  assert.ok(await notes._internals.settle());
+  await openDay('2026-11-12');
+  assert.deepEqual(notes.snapshot().notes.map(n => n.noteId), ['water-2026-11-12']);
+});
+
+test('离线摆回的空茶栏不覆盖别处已记的茶，两端都记过的水保留冲突', async t => {
+  const { controller: notes, root, server } = setup(t);
+  await notes.start();
+  await notes.add({ color: PLAIN_TEA_COLOR, x: 75, y: 40, width: 240, height: 180 });
+  await notes.add({ color: WATER_COLOR, x: 390, y: 40, width: 380, height: 180 });
+  assert.ok(await notes._internals.settle());
+  await notes.shutdown();
+  server.today = '2026-11-10';
+  server.online = false;
+  const { controller: offline } = setup(t, { root, server, clock: new Date('2026-11-10T02:00:00Z') });
+  await offline.start();
+  const tea = 'plaintea-2026-11-10', water = 'water-2026-11-10';
+  offline.edit(water, '10:00', 1);
+  await offline._internals.settle(1);
+  server.online = true;
+  for (const id of [tea, water]) {
+    await server.fetch('http://host.test/api/notes/create', {
+      method: 'POST', body: JSON.stringify({ noteId: id, opId: id, workDate: server.today,
+        body: '09:00', formatVersion: 1, placement: { ...offline.getNote(id).placement, y: 230 } }),
+    });
+  }
+  await offline.start();
+  assert.ok(await offline._internals.settle());
+  assert.deepEqual([offline.getNote(tea).body, offline.getNote(tea).placement.y], ['09:00', 230]);
+  assert.deepEqual([offline.getNote(water).body, offline.getNote(water).status], ['10:00', 'conflict']);
+  assert.deepEqual([server.note(tea).body, server.note(water).body], ['09:00', '09:00']);
+});
+
 test('涂鸦板历史补星严格只改顶层星，打开知识库和现在就理先同步，邮戳回到原板', async t => {
   const server = fakeServer();
   const id = 'sketch-yesterday', date = '2026-11-08';
@@ -1379,10 +1474,10 @@ test('统计纸藏起来的饮品：每个账号记在本机，重开还在；�
   const h = setup(t);
   await h.controller.start();
   assert.deepEqual(await h.controller.hiddenDrinks(null), []);
-  assert.deepEqual(await h.controller.hiddenDrinks(['water', 'water', 'beer', 'coffee']), ['water', 'coffee']);
+  assert.deepEqual(await h.controller.hiddenDrinks(['water', 'water', 'beer', 'coffee', 'tea', 'plaintea']), ['water', 'coffee', 'tea', 'plaintea']);
   const restarted = setup(t, { root: h.root, server: h.server });
   await restarted.controller.start();
-  assert.deepEqual(await restarted.controller.hiddenDrinks(null), ['water', 'coffee'], '重开以后还藏着');
+  assert.deepEqual(await restarted.controller.hiddenDrinks(null), ['water', 'coffee', 'tea', 'plaintea'], '重开以后还藏着');
   assert.deepEqual(await restarted.controller.hiddenDrinks([]), []);
   const tools = JSON.parse(fs.readFileSync(path.join(h.root, 'sticky-m2', 'tools.json'), 'utf8'));
   assert.equal(tools['u-alice'].hiddenDrinks, undefined, '清空后不留空字段');

@@ -17,7 +17,8 @@ const WATER_COLOR = '#cfe8f4';
 const COFFEE_COLOR = '#e6d3bf';
 const MILK_COLOR = '#f4efe4';
 const TEA_COLOR = '#ecd9bd';
-const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR];
+const PLAIN_TEA_COLOR = '#d8e9bd';
+const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR, PLAIN_TEA_COLOR];
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 const SKETCH_COLOR = '#ffffff';
 const SKETCH_SIZE = { width: 672, height: 716 };
@@ -26,6 +27,7 @@ const isSketch = item => !!item && item.color === SKETCH_COLOR;
 const STAR_KEY = /^[a-z0-9]{4,16}$/;
 // 喝水：一瓶 200ml，一排 10 瓶是一天的 2L；超过 2.5L（第 13 瓶起）新长的瓶子小一点、淡一点。
 const WATER = { cupMl: 200, goal: 10, softFrom: 12 };
+const PLAIN_TEA_ML = 300;
 // 每杯是固定的估计值，不让改：咖啡一杯约 100mg 咖啡因，奶茶一杯约 30g 糖（一块方糖按 4g）。
 const COFFEE_MG = 100;
 const TEA_SUGAR_G = 30;

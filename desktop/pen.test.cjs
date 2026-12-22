@@ -194,9 +194,9 @@ test('命令行只开检核版时自动选择，显式目标和口令仍校验',
   await assert.rejects(cli('--check', 'jot', '一句话', '--file', 'file.md'), /只能选一种/);
   assert.equal(calls.length, 1);
   await assert.rejects(cli('--check', 'drink', 'water', '--date', '2026-11-08'), /只接受饮品名/);
-  const drinks = await cli('--check', 'drink', 'water', 'coffee');
-  assert.deepEqual(JSON.parse(drinks.stdout).input, { command: 'drink', items: ['water', 'coffee'] });
-  assert.equal(calls.length, 2, '水和咖啡只发一次');
+  const drinks = await cli('--check', 'drink', 'water', 'coffee', 'plaintea', 'tea');
+  assert.deepEqual(JSON.parse(drinks.stdout).input, { command: 'drink', items: ['water', 'coffee', 'plaintea', 'tea'] });
+  assert.equal(calls.length, 2, '水、咖啡、普通茶和奶茶只发一次');
   const result = await cli('--check', 'note', 'create', '--text', '测试中文', '--width', '340');
   assert.deepEqual(JSON.parse(result.stdout).input, { command: 'note create', text: '测试中文', width: 340 });
   assert.equal(JSON.parse((await cli('--check', 'note', 'create', '--text', '- [x] 测试')).stdout).input.text, '- [x] 测试');

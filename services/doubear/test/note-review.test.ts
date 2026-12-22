@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeStructure } from '../src/card.ts';
 import { NoteReview } from '../src/note-review.ts';
-import { NoteStore, SKETCH_COLOR } from '../src/notes.ts';
+import { NoteStore, PLAIN_TEA_COLOR, SKETCH_COLOR, TEA_COLOR } from '../src/notes.ts';
 import { DouBearStore } from '../src/store.ts';
 
 const yesterday = '2026-11-11';
@@ -166,16 +166,22 @@ test('纪要式整理：起始贴线头取还要做的和想记住的；马克�
   assert.equal(notes.get('alice', planId)?.body, '昨天留下的：\n接着验证\n记住这个');
 });
 
-test('喝水一排：交给整理的是程序算好的一行事实，不是一串时间', async (t) => {
+test('每日整理分开汇总喝水、喝茶和奶茶，保留各自的计量单位', async (t) => {
   const { db, notes } = await fixture(t);
   notes.create('alice', { opId: randomUUID(), noteId: 'plain-note', workDate: yesterday, formatVersion: 1, placement: {}, body: '写了一点' });
   notes.create('alice', { opId: randomUUID(), noteId: `water-${yesterday}`, workDate: yesterday, formatVersion: 1,
     placement: { color: '#cfe8f4' }, body: ['09:10', '10:32', '11:05', '13:40', '15:00', '16:20', '17:45', '18:30'].join('\n') });
+  notes.create('alice', { opId: randomUUID(), noteId: `plaintea-${yesterday}`, workDate: yesterday, formatVersion: 1,
+    placement: { color: PLAIN_TEA_COLOR }, body: '09:20\n\n14:25\n16:10' });
+  notes.create('alice', { opId: randomUUID(), noteId: `tea-${yesterday}`, workDate: yesterday, formatVersion: 1,
+    placement: { color: TEA_COLOR }, body: '16:50' });
   const drafts: string[] = [];
   const review = new NoteReview(db, notes, async ({ draft }) => { drafts.push(draft); return result(draft); }, () => true);
   await review.tick(todayKey);
   assert.ok(drafts[0].includes('喝水 1.6L（8 瓶）'), drafts[0]);
-  assert.ok(!drafts[0].includes('10:32'), '时间不交给模型');
+  assert.ok(drafts[0].includes('喝茶 0.9L（3 杯）'), drafts[0]);
+  assert.ok(drafts[0].includes('奶茶 1 杯（约 30g 糖）'), drafts[0]);
+  assert.doesNotMatch(drafts[0], /10:32|14:25|16:50/, '时间不交给模型');
 });
 
 test('过去的日子手动再理一次：没理出来旧的留着，理出来才换；不回填已写过的起始贴，后台不再重理', async (t) => {

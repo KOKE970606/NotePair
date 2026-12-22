@@ -301,7 +301,9 @@ function loadDrinksAndSheetsContext({ locale = 'zh-CN', floatId = null, today = 
     COFFEE_COLOR: '#e6d3bf',
     MILK_COLOR: '#f4efe4',
     TEA_COLOR: '#ecd9bd',
-    DRINK_COLORS: ['#cfe8f4', '#e6d3bf', '#f4efe4', '#ecd9bd'],
+    PLAIN_TEA_COLOR: '#d8e9bd',
+    PLAIN_TEA_ML: 300,
+    DRINK_COLORS: ['#cfe8f4', '#e6d3bf', '#f4efe4', '#ecd9bd', '#d8e9bd'],
     WATER: { cupMl: 200, goal: 10, softFrom: 12 },
     COFFEE_MG: 100,
     TEA_SUGAR_G: 30,
@@ -314,7 +316,7 @@ function loadDrinksAndSheetsContext({ locale = 'zh-CN', floatId = null, today = 
     kit: null,
     drawer: null,
     state,
-    isDrink: item => !!item && ['#cfe8f4', '#e6d3bf', '#f4efe4', '#ecd9bd'].includes(item.color),
+    isDrink: item => !!item && ['#cfe8f4', '#e6d3bf', '#f4efe4', '#ecd9bd', '#d8e9bd'].includes(item.color),
     isHistory: () => state.viewDate !== state.today,
     actionWord: (key, params) => ui.t('action.' + key, params),
     dayFormat: (day, options) => new Intl.DateTimeFormat(ui.locale, { timeZone: 'UTC', ...options }).format(day),
@@ -372,7 +374,7 @@ function loadDrinksAndSheetsContext({ locale = 'zh-CN', floatId = null, today = 
   };
 }
 
-test('饮品条双语：四种饮品 0/1/2/多杯单复数、换算与咖啡豆/方糖数量保持不变', () => {
+test('饮品条双语：五种饮品 0/1/2/多杯单复数、换算与咖啡豆/方糖数量保持不变', () => {
   const env = loadDrinksAndSheetsContext({ locale: 'zh-CN' });
   const cases = [
     ['water', '#cfe8f4', 0, [], null, null],
@@ -389,12 +391,21 @@ test('饮品条双语：四种饮品 0/1/2/多杯单复数、换算与咖啡豆/
     ['tea', '#ecd9bd', 1, ['15:00'], ['1 杯', '约 30g 糖'], ['1 cup', '≈ 30 g sugar']],
     ['tea', '#ecd9bd', 34, Array.from({ length: 34 }, () => '15:00'), ['34 杯', '约 1kg 糖'], ['34 cups', '≈ 1 kg sugar']],
     ['tea', '#ecd9bd', 40, Array.from({ length: 40 }, () => '15:00'), ['40 杯', '约 1.2kg 糖'], ['40 cups', '≈ 1.2 kg sugar']],
+    ['plaintea', '#d8e9bd', 0, [], null, null],
+    ['plaintea', '#d8e9bd', 1, ['07:20'], ['1 杯', '0.3L'], ['1 cup', '0.3L']],
+    ['plaintea', '#d8e9bd', 2, ['07:20', '09:12'], ['2 杯', '0.6L'], ['2 cups', '0.6L']],
+    ['plaintea', '#d8e9bd', 10, Array.from({ length: 10 }, () => '08:30'), ['10 杯', '3L'], ['10 cups', '3L']],
   ];
   for (const [key, color, n, times, zhStat, enStat] of cases) {
     const item = { id: `${key}-${n}`, color, day: env.state.today, body: times.join('\n') };
     const node = env.makeDrinkNode(item);
     env.ui.set('zh-CN');
     env.ctx.renderDrink(item, node);
+    if (key === 'plaintea') {
+      assert.equal((node._face.innerHTML.match(/<span class="bottle cup-plaintea"/g) || []).length, 1, '只留一个下一杯的空位');
+      assert.match(node._face.innerHTML, /喝一杯茶（300 mL）/);
+      assert.doesNotMatch(node._face.innerHTML, /drink-pile|is-soft|奶茶/);
+    }
     if (n === 0) {
       assert.equal(node._face._sum, null, `${key} 0 杯不显示总结/引导`);
       assert.equal((node._face.innerHTML.match(/drink-pile/g) || []).length, 0);
@@ -410,6 +421,7 @@ test('饮品条双语：四种饮品 0/1/2/多杯单复数、换算与咖啡豆/
     assert.equal(enPileCount, zhPileCount, `${key} ${n} 豆子/方糖数量不变`);
     if (key === 'coffee') assert.equal(node._face._sum.textContent, `≈ ${n * 100} mg`);
     if (key === 'tea') assert.equal(node._face._sum.textContent, `≈ ${n * 30} g sugar`);
+    if (key === 'plaintea') assert.equal(node._face._sum.textContent, enStat[1]);
     if (key === 'milk') assert.equal(node._face._sum.textContent, `${n} ${n === 1 ? 'cup' : 'cups'}`);
     if (key === 'water') assert.equal(node._face._sum.textContent, `${(n * 0.2).toFixed(1).replace(/\.0$/, '')}L`);
   }
@@ -484,7 +496,7 @@ test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐
   const drinksByYear = {
     '2026': {
       years: ['2025', '2026'],
-      days: [{ date: '2026-01-02', water: 20, coffee: 10, milk: 10, tea: 10 }],
+      days: [{ date: '2026-01-02', water: 20, coffee: 10, milk: 10, tea: 10, plaintea: 9 }],
     },
     '2025': {
       years: ['2025', '2026'],
@@ -504,7 +516,8 @@ test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐
   const env = loadDrinksAndSheetsContext({
     locale: 'zh-CN',
     today: '2026-01-05',
-    items: [{ id: 'w1', color: '#cfe8f4', day: '2026-01-05', body: '09:00' }],
+    items: [{ id: 'w1', color: '#cfe8f4', day: '2026-01-05', body: '09:00' },
+      { id: 't1', color: '#d8e9bd', day: '2026-01-05', body: '09:06' }],
     drinksByYear,
     keysByYear,
     keysLocal: 1500,
@@ -517,6 +530,8 @@ test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐
   assert.equal(drinkSheet.getAttribute('aria-label'), '饮品统计');
   assert.equal(sheetSum.textContent, '1月5日');
   assert.match(sheetChart.innerHTML, /1 瓶/);
+  assert.match(sheetChart.innerHTML, /0\.2L/);
+  assert.match(sheetChart.innerHTML, /0\.3L/);
   assert.equal(env.rangeButtons[0]._svg.tagName, 'SVG');
 
   // 切本月 -> 跨年翻到 2025-12 -> 切语言为英文，确认留在 2025-12、不重拉缓存
@@ -525,6 +540,8 @@ test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐
   assert.match(sheetChart.innerHTML, /jugCoffee/, '本月满 10 杯使用大咖啡壶');
   assert.match(sheetChart.innerHTML, /jugMilk/, '本月满 10 杯使用大鲜奶桶');
   assert.match(sheetChart.innerHTML, /jugTea/, '本月满 10 杯使用分享桶奶茶');
+  assert.match(sheetChart.innerHTML, /jugPlainTea/, '本月九杯加今天一杯，画成一壶茶');
+  assert.match(sheetChart.innerHTML, /<small>3L<\/small>/);
   await env.ctx.shiftSheetMonth(-1);
   assert.equal(sheetSum.textContent, '2025年12月');
   assert.equal(sheetPrev.disabled, true);
@@ -553,6 +570,8 @@ test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐
   assert.match(sheetChart.innerHTML, /aria-label="Hide Water"/);
   assert.match(sheetChart.innerHTML, /<small>Total<\/small>/);
   assert.match(sheetChart.innerHTML, /aria-label="January, Water, 21 bottles"/);
+  assert.match(sheetChart.innerHTML, /aria-label="January, Tea, 10 cups"/);
+  assert.match(sheetChart.innerHTML, /aria-label="January, Milk tea, 10 cups"/);
   assert.equal(sheetPrev.getAttribute('aria-label'), 'Previous year');
   assert.equal(sheetNext.getAttribute('aria-label'), 'Next year');
   assert.doesNotMatch(sheetChart.innerHTML, /[\u4e00-\u9fff]/);

@@ -6,6 +6,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { writePaper } = require('./pen-paper.mjs');
+const { DRINK_KEYS } = require('./note-kinds.cjs');
 
 const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
 const names = ['guide', 'reference', 'example'];
@@ -66,7 +67,7 @@ function protocol(body) {
   const code = codeIn(body);
   const patterns = [
     command, option, /--(?:side|lang|target|template|layout|state|art|tape-layout|frame) [a-z][-a-zA-Z]*\b/g,
-    /\b(?:status|stats|drink|jot|guide|reference|personal|solo|client|todo|doing|done|auto|none|radial|LR|TD|coffee|milk|tea|water|zh-CN)\b/g,
+    /\b(?:status|stats|drink|jot|guide|reference|personal|solo|client|todo|doing|done|auto|none|radial|LR|TD|coffee|milk|tea|plaintea|water|zh-CN)\b/g,
     /arrow-(?:up-|down-)?(?:up|down|left|right)\b|#[0-9a-f]{6}\b|\b(?:\d+,\d+|\d{2,})\b/g,
     /\b(?:week|quadrant|map|schedule|list|ledger|journal|cards|flow|goal|hub|balance|look|rain|porch|tree|toporch|totree|eat|main)\b/g,
     /\b(?:job|task|leaf|stage|todo|group|entry|moment|story|sense|idea|pack|cat)\d+[ab]?\b/g,
@@ -81,6 +82,8 @@ function protocol(body) {
 // 两边同时漏写或误改，单靠中英互比发现不了。只读实际白名单和参数声明，不启动业务。
 function checkInventory(source, ext) {
   const cli = read('cli/doubear.cjs'), pen = read('pen.cjs');
+  for (const key of DRINK_KEYS)
+    assert.ok(source['reference' + ext].includes('`' + key + '`'), ext + ' 命令参考缺少饮品 ' + key);
   const table = pen.match(/const commands = new Map\(\[([\s\S]*?)\]\);/)[1];
   const allowed = Array.from(table.matchAll(/^\s*\['([a-z ]+)', \[/gm), m => m[1]);
   assert.ok(allowed.includes('note create'));
@@ -167,6 +170,9 @@ test('每版分别对照命令白名单与解析器，双语一起写错也报�
     const bad = Object.fromEntries(Object.entries(docs).map(([file, body]) =>
       [file, body.replaceAll('tray apply', 'tray erase')]));
     assert.throws(() => checkInventory(bad, ext), /没介绍命令 tray apply/);
+    const file = 'reference' + ext;
+    const noTea = { ...docs, [file]: docs[file].replaceAll('plaintea', 'tea') };
+    assert.throws(() => checkInventory(noTea, ext), /命令参考缺少饮品 plaintea/);
   }
 });
 
@@ -180,6 +186,7 @@ test('内存负例能定位缺章、坏链接、串版、单边改字和命令�
     ['reference.en.md', 'tray apply --id', 'tray erase --id', /Desktop boxes 命令或参数/],
     ['reference.en.md', '--tape-count 2', '--tape-size 2', /photo edits 命令或参数/],
     ['reference.en.md', 'guide --lang en', 'guide --lang fr', /command reference 命令或参数/],
+    ['guide.en.md', /plaintea/g, 'tea', /Quick entries 命令或参数/],
     ['reference.en.md', 'note unstar --id $p.id --version', 'note unstar --id $p.id --id', /whole note 示例逐行命令或参数/],
     ['reference.en.md', '190,000', '191,000', /general commands 命令或参数/],
     ['reference.en.md', 'job0a', 'job9a', /templates 命令或参数/],

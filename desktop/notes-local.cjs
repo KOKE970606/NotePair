@@ -4,7 +4,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 // 纸色、胶带色、饮品色、编号和星的格式、正文上限：见 note-kinds.cjs。
-const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, DRINK_KEYS, SKETCH_COLOR, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
+const { COLORS, TAPE_COLORS, WATER_COLOR, PLAIN_TEA_COLOR, DRINK_COLORS, DRINK_KEYS, SKETCH_COLOR, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
 const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs');
 const { PhotoCache } = require('./photo-cache.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
@@ -12,10 +12,12 @@ const { writeDurable } = require('./atomic-file.cjs');
 const { IMAGE_MAX_BYTES, IMAGE_EXT, detectImageMime } = require('./image-format.cjs');
 
 const dailyPlanId = date => `daily-plan-${date}`;
-// 用过喝水一排的人，新的一天在老位置摆回一排；编号按日期定死，两台电脑不会各摆一排。
-const dailyWaterId = date => `water-${date}`;
-// 只用于识别旧版尚未补传的空白规划贴，避免它覆盖另一台设备已写的正文。
-const DAILY_PLAN_BODY = '';
+// 用过的水、茶每天各自在老位置摆回一排。按种类和日期固定编号，两台电脑不会各摆一排。
+const DAILY_DRINKS = [
+  { key: 'water', color: WATER_COLOR, width: 380 },
+  { key: 'plaintea', color: PLAIN_TEA_COLOR, width: 240 },
+];
+const dailyDrinkId = (key, date) => `${key}-${date}`;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const LIMITS = { x: [0, 20_000], y: [0, 20_000], width: [220, 760], height: [180, 940], z: [0, 100_000] };
 const SKETCH_LIMITS = { width: [460, 1080], height: [280, 940] };
@@ -280,30 +282,40 @@ function createNotesDesktop({
   const local = new LocalNoteStore(root, storeKey);
   /** 知识库：主机说已经寄到的星的编号（看过的日子攒起来）。 */
   const kbSent = new Set();
-  // 本机记一笔：每个账号的喝水一排上次摆在哪。撕掉今天那一排就忘掉，第二天不再摆回。
+  // 每个账号分开记水和茶的位置。撕掉今天哪一排，就只忘掉这一排。
   // 历史目录名，存着用户的本机稿，不改。
   const toolsFile = path.join(root, 'sticky-m2', 'tools.json');
-  let toolsCache = null;
-  async function readTools() {
-    if (toolsCache) return toolsCache;
-    try { toolsCache = JSON.parse(await fsp.readFile(toolsFile, 'utf8')) || {}; } catch { toolsCache = {}; }
-    if (typeof toolsCache !== 'object' || Array.isArray(toolsCache)) toolsCache = {};
-    return toolsCache;
+  // 同一次命令可以同时记水和茶。共享首次读取，写入按顺序完成，避免只留下其中一排。
+  let toolsRead;
+  let toolsWrite = Promise.resolve();
+  function readTools() {
+    return toolsRead ??= fsp.readFile(toolsFile, 'utf8').then(raw => {
+      const tools = JSON.parse(raw);
+      return tools && typeof tools === 'object' && !Array.isArray(tools) ? tools : {};
+    }).catch(() => ({}));
   }
-  async function rememberWater(record) {
-    if (!record || record.desired.placement.color !== WATER_COLOR || record.workDate !== today || !USER_ID.test(record.ownerId)) return;
-    const tools = await readTools();
-    const mine = { ...(tools[record.ownerId] || {}) };
-    if (record.desired.deleted) delete mine.water;
-    else mine.water = { x: record.desired.placement.x, y: record.desired.placement.y };
-    tools[record.ownerId] = mine;
-    await writeTools(tools);
+  function rememberDailyDrink(record) {
+    const { ownerId, desired } = record;
+    const { color, x, y } = desired.placement;
+    const drink = DAILY_DRINKS.find(d => d.color === color);
+    if (!drink || record.workDate !== today || !USER_ID.test(ownerId)) return;
+    const deleted = desired.deleted;
+    track(readTools().then(tools => {
+      const mine = { ...tools[ownerId] };
+      const home = mine[drink.key];
+      if (deleted ? !home : home?.x === x && home?.y === y) return;
+      if (deleted) delete mine[drink.key];
+      else mine[drink.key] = { x, y };
+      tools[ownerId] = mine;
+      return writeTools(tools);
+    }));
   }
-  async function writeTools(tools) {
-    try {
+  function writeTools(tools) {
+    toolsWrite = toolsWrite.then(async () => {
       await fsp.mkdir(path.dirname(toolsFile), { recursive: true });
-      await fsp.writeFile(toolsFile, JSON.stringify(tools));
-    } catch { /* 记不下就算了：最多第二天不自动摆回、统计纸藏的饮品重开后又出来 */ }
+      await writeDurable(toolsFile, JSON.stringify(tools));
+    }).catch(() => { /* 记不下就算了：最多第二天不自动摆回、统计纸藏的饮品重开后又出来 */ });
+    return toolsWrite;
   }
   /** 统计纸「今年」里藏起来的饮品：每个账号记一份，重开、翻往年都还藏着。next 为空时只读。 */
   async function hiddenDrinks(next) {
@@ -320,13 +332,16 @@ function createNotesDesktop({
     const saved = tools[owner]?.hiddenDrinks;
     return Array.isArray(saved) ? saved.filter(key => DRINK_KEYS.includes(key)) : [];
   }
-  async function ensureWater(date, owner) {
-    const home = (await readTools())[owner]?.water;
-    if (stopped || user?.id !== owner || needsLogin || today !== date) return;
-    if (!home || records.has(dailyWaterId(date))) return;
-    const already = [...records.values()].some(r => r.workDate === date && r.desired.placement.color === WATER_COLOR);
-    if (already) return;
-    await createLocalNote(dailyWaterId(date), date, cleanPlacement({ x: home.x, y: home.y, width: 380, height: 180, color: WATER_COLOR, z: 0 }), { body: '', formatVersion: 1 });
+  async function ensureDailyDrinks(date, owner) {
+    const tools = await readTools();
+    for (const { key, color, width } of DAILY_DRINKS) {
+      if (stopped || user?.id !== owner || needsLogin || today !== date) return;
+      const home = tools[owner]?.[key];
+      const id = dailyDrinkId(key, date);
+      if (!home || records.has(id)) continue;
+      if ([...records.values()].some(r => r.workDate === date && r.desired.placement.color === color)) continue;
+      await createLocalNote(id, date, cleanPlacement({ x: home.x, y: home.y, width, height: 180, color, z: 0 }), { body: '', formatVersion: 1 });
+    }
   }
   const base = String(serverUrl || '').replace(/\/+$/, '');
   const call = fetchImpl || ((url, init) => fetch(url, init));
@@ -1713,7 +1728,7 @@ function createNotesDesktop({
 
   /** 这一步要提交什么；没有差异就返回 null。 */
   function nextOp(record) {
-    // 喝水一排的正文是纯文本时间，只能按 v1 存。0.2.2 检核时曾误按 v2 交给主机被拒，这里改回 v1 重发
+    // 饮品一排的正文是纯文本时间，只能按 v1 存。0.2.2 检核时曾误按 v2 交给主机被拒，这里改回 v1 重发
     //（被拒的那一次主机没有收下，丢掉重来不会重复）。
     if ((DRINK_COLORS.includes(record.desired.placement.color) && record.desired.formatVersion !== 1 && !String(record.desired.body).trimStart().startsWith('{'))
         || (record.desired.placement.color === SKETCH_COLOR && record.desired.formatVersion !== 1)) {
@@ -1858,9 +1873,10 @@ function createNotesDesktop({
 
     if (result.status === 200 && result.data && result.data.note) {
       const note = result.data.note;
-      const racedPlan = noteId === dailyPlanId(record.workDate)
-        && op.kind === 'create' && result.data.created === false;
-      const untouchedPlan = racedPlan && record.desired.body === DAILY_PLAN_BODY && record.desired.formatVersion === 1
+      // 自动摆回的饮品和旧版规划贴都有固定编号。离线补传的空白不能覆盖另一台已经记下的内容。
+      const racedDaily = op.kind === 'create' && result.data.created === false &&
+        (noteId === dailyPlanId(record.workDate) || DAILY_DRINKS.some(d => noteId === dailyDrinkId(d.key, record.workDate)));
+      const untouchedDaily = racedDaily && record.desired.body === '' && record.desired.formatVersion === 1
         && !record.desired.deleted && samePlacement(record.desired.placement, record.synced.placement);
       record.synced = {
         body: cleanBody(note.body),
@@ -1871,7 +1887,7 @@ function createNotesDesktop({
         rowVersion: Number(note.rowVersion) || 0,
       };
       if (op.kind === 'create') record.created = true;
-      if (untouchedPlan) {
+      if (untouchedDaily) {
         const { body, formatVersion, placement, deleted } = record.synced;
         record.desired = { body, formatVersion, placement, deleted };
       }
@@ -1881,9 +1897,9 @@ function createNotesDesktop({
       record.rejected = null;
       record._retryCount = 0;
       lastError = '';
-      if (racedPlan && !untouchedPlan && isDirty(record) &&
+      if (racedDaily && !untouchedDaily && isDirty(record) &&
           (record.synced.contentRev > 1 || record.synced.rowVersion > 1 || record.synced.deleted ||
-            record.synced.body !== DAILY_PLAN_BODY || record.synced.formatVersion !== 1)) {
+            record.synced.body !== '' || record.synced.formatVersion !== 1)) {
         record.conflict = { latest: note, revisions: [], at: new Date().toISOString(), deletedRemote: record.synced.deleted };
         lastError = '今天的起始贴已在别处修改，本机稿已保留';
       }
@@ -2559,13 +2575,13 @@ function createNotesDesktop({
       stickerLibrary: (shelf?.library || []).map(({ art, name }) => ({ art, name })) };
   }
 
-  // 空白日不再生成规划贴，只恢复用户曾经放过的喝水一排。
+  // 空白日不再生成规划贴，只恢复用户曾经放过的水和茶。
   async function loadToday(date) {
     const owner = user?.id;
     if (!owner) return;
     await loadRemote(date);
     if (stopped || user?.id !== owner || needsLogin || today !== date) return;
-    await ensureWater(date, owner);
+    await ensureDailyDrinks(date, owner);
   }
 
   async function add(seed = {}) {
@@ -2623,7 +2639,7 @@ function createNotesDesktop({
       updatedAt: new Date().toISOString(),
     };
     records.set(noteId, record);
-    void rememberWater(record);
+    rememberDailyDrink(record);
     // 新建也必须先本机落盘，再谈服务。
     const ok = await persist(record);
     broadcast();
@@ -2641,6 +2657,7 @@ function createNotesDesktop({
     if (text === record.desired.body && formatVersion === record.desired.formatVersion) return;
     record.desired.body = text;
     record.desired.formatVersion = formatVersion;
+    rememberDailyDrink(record);
     record.conflict = null;
     record.updatedAt = new Date().toISOString();
     broadcast();
@@ -2681,7 +2698,7 @@ function createNotesDesktop({
     if (!record || record.workDate !== today) return;
     record.desired.placement = cleanPlacement({ ...record.desired.placement, ...(patch || {}) });
     record.updatedAt = new Date().toISOString();
-    void rememberWater(record);
+    rememberDailyDrink(record);
     broadcast();
     void persist(record);
     schedule(noteId, 500);
@@ -2711,7 +2728,7 @@ function createNotesDesktop({
     const record = records.get(noteId);
     if (!record) return null;
     record.desired.deleted = !!deleted;
-    void rememberWater(record);
+    rememberDailyDrink(record);
     // 恢复时如果冲突来自“服务端已删除”，这条冲突已经由显式恢复解决。
     if (!deleted && record.conflict && record.conflict.deletedRemote) {
       record.conflict = null;
@@ -2981,5 +2998,6 @@ module.exports = {
   COLORS,
   DRINK_COLORS,
   WATER_COLOR,
+  PLAIN_TEA_COLOR,
   BODY_MAX,
 };

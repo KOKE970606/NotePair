@@ -1,12 +1,15 @@
-// 饮品一排：喝水、咖啡、牛奶、奶茶。
-/* ---- 饮品一排：喝水、咖啡、牛奶、奶茶 ---- */
+// 饮品一排：喝水、咖啡、牛奶、奶茶、茶。旧记录里的 tea 一直是奶茶。
 // 杯子都画在同一块 25×40 的格子里，一排高低一致。body 是杯身（装饮品的形状），outline 是描边（可以带把手、盖子），
 // level 是满杯时饮品的高度（从杯身顶上往下裁掉多少），deco 一直画着，extra 只在喝过的杯子上出现。
 const BOTTLE_PATH = 'M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z';
 const MUG_PATH = 'M3.8 17.4 19 17 18.6 34.2C18.6 36.4 17.2 37.4 15.2 37.4L7.4 37.6C5.2 37.6 4.2 36.4 4.2 34.2Z';
 const CARTON_PATH = 'M4.6 16.6 8.6 9.8 8.6 6.6 16.4 6.4 16.6 9.6 20.4 16.2 20.6 37 4.4 37.2Z';
 const TEA_CUP_PATH = 'M5.2 16 19.8 15.8 18 36.8C17.9 37.4 17.4 37.6 16.8 37.6L8.2 37.8C7.6 37.8 7.1 37.4 7 36.8Z';
+const PLAIN_TEA_PATH = 'M2.6 14.8Q12.8 15.4 22.3 14.4L20.8 29Q20.1 34.6 16.3 35.2L16.1 37.5L8.5 37.7L8.2 35.3Q4.6 34.4 4 29Z';
+const TEA_LEAVES = '<path d="M7 22.2Q13.2 22.3 12.4 28.1Q7.8 28 7 22.2ZM12.6 26.6Q12.8 20.9 18.5 19.5Q18.5 25.8 12.6 26.6Z" fill="#4e7744"/><path d="M12.2 30.2Q12.2 27 13.9 24.2" fill="none" stroke="#4e7744" stroke-width="1.15" stroke-linecap="round"/>';
 const CUPS = {
+  plaintea: { body: PLAIN_TEA_PATH, outline: `${PLAIN_TEA_PATH}M8.2 35.3Q12 35.7 16.3 35.2`, liquid: '#bdd990', level: 44,
+    extra: '<path d="M9 11Q7 9 9 7T9 3M15 11Q13.4 9.4 15.5 7.2T15.5 3.4" fill="none" stroke="#8e887f" stroke-width="1.2" stroke-linecap="round" opacity=".8"/>' + TEA_LEAVES },
   water: { body: BOTTLE_PATH, outline: BOTTLE_PATH, liquid: '#a6d2e7', level: 40,
     extra: '<path d="M7 21.5v9" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>' },
   coffee: { body: MUG_PATH, outline: `${MUG_PATH}M18.9 21.4C23 20.8 24 25.8 22.6 28.2 21.6 30 19.9 30.4 18.7 30.2`, liquid: '#8a5a3b', level: 16,
@@ -31,7 +34,7 @@ const cupArt = (key, stroke = 1.4) => {
 const PAWS = '<g class="s-paw"><path d="M3.4 25.2C2.6 21.6 5.6 19.4 9.4 20 12.6 20.6 14.4 23 13.8 25.6 13.2 28.4 9.6 29.6 6.6 29 4.8 28.6 3.8 27.2 3.4 25.2Z"/><path d="M32.6 25.2C33.4 21.6 30.4 19.4 26.6 20 23.4 20.6 21.6 23 22.2 25.6 22.8 28.4 26.4 29.6 29.4 29 31.2 28.6 32.2 27.2 32.6 25.2Z"/></g><g class="s-bean"><circle cx="11.6" cy="22.4" r=".95"/><circle cx="12.6" cy="24.6" r=".95"/><circle cx="12.2" cy="26.9" r=".95"/><circle cx="24.4" cy="22.4" r=".95"/><circle cx="23.4" cy="24.6" r=".95"/><circle cx="23.8" cy="26.9" r=".95"/></g>';
 const sipSvg = key => `<svg viewBox="0 0 36 40" aria-hidden="true"><g transform="translate(6.6 .8) scale(.92)">${cupArt(key, 1.8)}</g>${PAWS}</svg>`;
 const drinkTimes = item => String(item?.body || '').split('\n').map(line => line.trim()).filter(line => /^\d{2}:\d{2}$/.test(line));
-const liters = cups => `${(cups * WATER.cupMl / 1000).toFixed(1).replace(/\.0$/, '')}L`;
+const liters = (cups, cupMl = WATER.cupMl) => `${(cups * cupMl / 1000).toFixed(1).replace(/\.0$/, '')}L`;
 // 每种饮品：名字、杯子怎么数、尽头那句总结、杯旁攒起的小东西（咖啡豆一颗按 50mg，方糖一块按 4g）。
 // 喝水有目标（一排 10 瓶）；其他的只记录、不鼓励多喝：先只有一个虚线杯，喝一杯长出下一个。
 // 颜色：paper 是这一排纸的底色（柔和、一眼分得开），badge 是「喝」那枚圆贴纸，ink 是统计纸上画它用的颜色。
@@ -50,6 +53,8 @@ const DRINKS = {
     paper: '#edf0fa', badge: '#d5ddf2', ink: '#94aed8' },
   [TEA_COLOR]: { key: 'tea', unit: 'cup', sipKey: 'sipTea', width: 240, sum: n => drinkWord('teaSum', { value: n * TEA_SUGAR_G, unit: 'g' }), pile: n => ['cube', Math.round(n * TEA_SUGAR_G / SUGAR_CUBE_G)],
     paper: '#fae6d9', badge: '#f3ccb4', ink: '#e69f78' },
+  [PLAIN_TEA_COLOR]: { key: 'plaintea', unit: 'cup', sipKey: 'sipPlainTea', width: 240, sum: n => liters(n, PLAIN_TEA_ML),
+    paper: '#eaf2da', badge: '#d8e9bd', ink: '#79a15c' },
 };
 const drinkOf = item => DRINKS[item?.color] || DRINKS[WATER_COLOR];
 /** 语言切换时就地更新饮品节点文字和读屏属性，不重放动画、不丢焦点。 */

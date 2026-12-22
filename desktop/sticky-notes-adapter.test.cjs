@@ -101,8 +101,8 @@ test('喝水一排的正文按 v1 纯文本存（一行一个时间），普通�
   adapter.patch(note.id, { body: JSON.stringify({ version: 2, text: '字', marks: { v: 1, hl: {} }, images: [] }) });
   assert.deepEqual([notes._notes.get(water.id).body, notes._notes.get(water.id).formatVersion], ['09:10\n10:32', 1]);
   assert.equal(notes._notes.get(note.id).formatVersion, 2);
-  // 咖啡、牛奶、奶茶也一样。
-  for (const color of ['#e6d3bf', '#f4efe4', '#ecd9bd']) {
+  // 咖啡、牛奶、奶茶、普通茶也一样。
+  for (const color of ['#e6d3bf', '#f4efe4', '#ecd9bd', '#d8e9bd']) {
     const drink = await adapter.add({ x: 400, y: 300, color });
     adapter.patch(drink.id, { body: '08:30' });
     assert.deepEqual([notes._notes.get(drink.id).body, notes._notes.get(drink.id).formatVersion], ['08:30', 1], color);

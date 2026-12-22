@@ -115,7 +115,7 @@ function validate(input) {
   const fields = commands.get(input?.command);
   if (!fields) throw Error('不认识这个动作，请运行 guide');
   if (input.command === 'drink' && (!Array.isArray(input.items) || !input.items.length ||
-      !input.items.every(key => DRINK_KEYS.includes(key)))) throw Error('请用 drink 加饮品名，可选 water、coffee、milk、tea');
+      !input.items.every(key => DRINK_KEYS.includes(key)))) throw Error('请用 drink 加饮品名，可选 ' + DRINK_KEYS.join('、'));
   for (const [key, value] of Object.entries(input)) {
     if (key === 'command') continue;
     if (!fields.includes(key)) throw Error('这个动作不接受参数 ' + key);

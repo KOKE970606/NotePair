@@ -53,10 +53,12 @@ node $pen --check jot --file desktop/cli/example.en.md
 
 ```powershell
 node $pen --check drink water coffee
+node $pen --check drink plaintea plaintea
 ```
 
-- Each argument records one cup. Use `water` for water (200 ml per entry), `coffee` for coffee, `milk` for milk and `tea` for milk tea. Two coffees take `drink coffee coffee`. Entries are for today only. The desktop app supplies the time in the journal’s time zone. It appends to existing drink bars and places missing ones automatically.
-- Interpret everyday wording and typos using the [white paper](guide.en.md#quick-entries). Pass only the four English tokens above. “Water and milk” takes `drink water milk`. Tell the user separately about unsupported items and leave them out of the call. One unknown argument rejects the entire batch.
+- Each argument logs one serving. Use `water` for water (200 mL per bottle), `plaintea` for tea (300 mL per cup), `coffee` for coffee, `milk` for milk and `tea` for milk tea. Two coffees take `drink coffee coffee`. The two cups of tea above total 600 mL, tracked separately from water and milk tea.
+- Entries are for today only. The desktop app supplies the time in the journal’s time zone. It appends to existing drink bars and places missing ones automatically. Once used, the water and tea bars return empty each day in their own spots. Tear off today’s bar to stop that one from returning.
+- Interpret everyday wording and typos using the [white paper](guide.en.md#quick-entries). Pass only the five English tokens above. “Water and milk” takes `drink water milk`. Older editions may lack `plaintea`. Tell the user separately about unsupported items and leave them out of the call. One unknown argument rejects the entire batch.
 - The receipt’s `time` is the time of this entry. For each drink, `drinks` gives the count `added` and today’s `total`. A `local` receipt means saved on this device. The stats sheet updates after sync. If the outcome is unclear, find today’s drink bar with `note list` and check times with `note read` if needed. Never resend the batch or substitute a regular note for a count.
 
 ## Write a note

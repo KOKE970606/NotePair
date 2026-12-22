@@ -25,19 +25,21 @@ export const WATER_COLOR = '#cfe8f4';
 export const COFFEE_COLOR = '#e6d3bf';
 export const MILK_COLOR = '#f4efe4';
 export const TEA_COLOR = '#ecd9bd';
-export const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR] as const;
+export const PLAIN_TEA_COLOR = '#d8e9bd';
+export const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR, PLAIN_TEA_COLOR] as const;
 export const isDrinkColor = (color: unknown) => (DRINK_COLORS as readonly string[]).includes(String(color));
 export const SKETCH_COLOR = '#ffffff';
 export const isSketchColor = (color: unknown) => String(color) === SKETCH_COLOR;
 /** 每种饮品在统计里的名字。 */
-export const DRINK_KEYS: Record<string, 'water' | 'coffee' | 'milk' | 'tea'> = {
-  [WATER_COLOR]: 'water', [COFFEE_COLOR]: 'coffee', [MILK_COLOR]: 'milk', [TEA_COLOR]: 'tea',
+type DrinkKey = 'water' | 'coffee' | 'milk' | 'tea' | 'plaintea';
+export const DRINK_KEYS: Record<string, DrinkKey> = {
+  [WATER_COLOR]: 'water', [COFFEE_COLOR]: 'coffee', [MILK_COLOR]: 'milk', [TEA_COLOR]: 'tea', [PLAIN_TEA_COLOR]: 'plaintea',
 };
 /** 一条饮品记录里喝了几杯。 */
 export const drinkCups = (body: string) => String(body || '').split(/\r?\n/).filter(line => /^\d{2}:\d{2}$/.test(line.trim())).length;
 /**
  * 饮品一排的事实，交给每日整理：由程序按记录算好，不让模型自己估。
- * 每杯是固定估计值：水一瓶 200ml，咖啡一杯约 100mg 咖啡因，奶茶一杯约 30g 糖。
+ * 水一瓶 200mL，茶一杯 300mL，分开统计。咖啡一杯约 100mg 咖啡因，奶茶一杯约 30g 糖。
  */
 export function drinkLine(color: string, body: string): string {
   const cups = drinkCups(body);
@@ -47,6 +49,7 @@ export function drinkLine(color: string, body: string): string {
     case 'coffee': return `咖啡 ${cups} 杯（约 ${cups * 100}mg 咖啡因）`;
     case 'milk': return `牛奶 ${cups} 杯`;
     case 'tea': return `奶茶 ${cups} 杯（约 ${cups * 30}g 糖）`;
+    case 'plaintea': return `喝茶 ${(cups * 0.3).toFixed(1).replace(/\.0$/, '')}L（${cups} 杯）`;
     default: return '';
   }
 }
@@ -1530,13 +1533,13 @@ export function createNotesApi(opts: {
           WHERE user_id = ? AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ?
             AND color IN (${DRINK_COLORS.map(() => '?').join(', ')})`)
           .all(userId, `${year}-01-01`, `${year}-12-31`, today, ...DRINK_COLORS) as Array<{ work_date: string; color: string; body: string }>;
-        const days = new Map<string, { date: string; water: number; coffee: number; milk: number; tea: number }>();
+        const days = new Map<string, { date: string } & Record<DrinkKey, number>>();
         for (const row of rows) {
           const cups = drinkCups(row.body);
           const key = DRINK_KEYS[row.color];
           if (!cups || !key) continue;
           let entry = days.get(row.work_date);
-          if (!entry) { entry = { date: row.work_date, water: 0, coffee: 0, milk: 0, tea: 0 }; days.set(row.work_date, entry); }
+          if (!entry) { entry = { date: row.work_date, water: 0, coffee: 0, milk: 0, tea: 0, plaintea: 0 }; days.set(row.work_date, entry); }
           entry[key] += cups;
         }
         // 有饮品记录的年份：统计纸的「今年」一页靠它决定能不能往前翻。

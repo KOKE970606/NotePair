@@ -1,11 +1,12 @@
 // 饮品统计纸和键鼠统计纸。
-/* ---- 饮品统计纸：抽屉第二排，有了饮品记录才出现；拖出来是一张方格纸，四种饮品放在一起比 ----
+/* ---- 饮品统计纸：抽屉第二排，有了饮品记录才出现；拖出来是一张方格纸，各种饮品放在一起比 ----
    今天、本月：每种饮品叠成一堆，喝多少叠多少（一个月的水可能叠几百瓶，不用精确看，看的是那一堆）。
    今年：每种一行，图标 + 12 根统计条 + 全年总数；有往年的记录就能往前翻。 */
 const drinkSheet = document.getElementById('drinkSheet');
 const drinkVeil = document.getElementById('drinkVeil');
 const shelfStats = document.getElementById('shelfStats');
-const DRINK_KEYS = ['water', 'coffee', 'milk', 'tea'];
+const DRINK_KEYS = Object.values(DRINKS).map(drink => drink.key);
+const emptyDrinkCounts = () => Object.fromEntries(DRINK_KEYS.map(key => [key, 0]));
 const drinkByKey = key => Object.values(DRINKS).find(drink => drink.key === key);
 let sheetRange = 'day';
 let sheetMonth = '';
@@ -51,14 +52,19 @@ const DIAMOND_FINGER_ART = '<path d="M4.5 31.3 21.3 30.9 21.6 38.2 4.3 38.4Z" fi
   + '<path d="M11 16.4C11.1 18 11 19.4 10.8 20.4M16.1 17C16.2 18.4 16.1 19.6 15.9 20.4M19.9 18.8C20 20 19.9 21 19.7 21.6" fill="none" stroke="#6f5a43" stroke-width=".95" stroke-linecap="round"/>'
   + '<path d="M5.1 23.2C8.6 21.6 13 22 14.7 23.8 15.5 24.8 14.5 26.1 12.6 25.9 10.4 25.7 7.6 26.1 5.2 27.2" fill="#e6f9ff" stroke="#6f5a43" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"/>'
   + '<path d="M6.5 13.4 7.7 18.2M12.2 17.6 14.2 18.8" fill="none" stroke="#fff" stroke-width="1.15" stroke-linecap="round"/>';
-// 本月饮品大号容器（46×56 格）：水 20 瓶合成大桶装水，咖啡/牛奶/奶茶 10 杯合成大壶/大鲜奶桶/分享桶奶茶。
+// 本月饮品大号容器（46×56 格）：水每 20 瓶合成一桶，其他饮品每 10 杯合成一壶或一桶。
 const DRINK_BIG = {
   water: { unit: 20, sym: 'jugWater' },
   coffee: { unit: 10, sym: 'jugCoffee' },
   milk: { unit: 10, sym: 'jugMilk' },
   tea: { unit: 10, sym: 'jugTea' },
+  plaintea: { unit: 10, sym: 'jugPlainTea' },
 };
 const JUG_ARTS = {
+  jugPlainTea: '<path d="M30.6 20.8C47 13.2 49.2 39.1 33 41.4L31.4 36.2C42 35 41.6 20.2 31.2 26.2Z" fill="#e0edce" stroke="#6f5a43" stroke-width="1.6"/>'
+    + '<path d="M15 18.2Q22 16 30.7 18Q43.8 33.4 33.4 47.6Q31 51.4 25 51.8L17.4 52Q6.6 51.8 7.8 37Q4.1 34.2 1.2 21.4L6.6 21Q9.7 27.8 11.6 26.3Z" fill="#bdd990" stroke="#6f5a43" stroke-width="1.6" stroke-linejoin="round"/>'
+    + '<path d="M12.1 18.5Q13 13 20.3 12.3Q16.8 6.4 22.3 6Q27.6 6.1 24.6 12.3Q31.8 12.6 33 18Z" fill="#f8f4db" stroke="#6f5a43" stroke-width="1.6" stroke-linejoin="round"/><path d="M14.2 23Q22 21.5 31.4 22.8M13.4 46.2Q21.1 47.5 31 46" fill="none" stroke="#fff9df" stroke-width="2.2" stroke-linecap="round"/>'
+    + `<g transform="translate(4.5 -.5) scale(1.4)">${TEA_LEAVES}</g>`,
   jugWater: '<path d="M18.4 4.4 28 4.2 28.2 9.4C35.8 10.8 40 15.2 40 21.2L39.6 46.8C39.6 50.6 36.8 52.4 32.8 52.6L13.4 52.8C9.2 52.8 6.4 50.8 6.4 46.8L6.6 21.2C6.6 15.2 10.8 10.8 18.2 9.4Z" fill="#fbf8f1"/>'
     + '<path d="M6.5 21.8C13.6 20.6 32.8 20.6 39.9 21.8L39.6 46.8C39.6 50.6 36.8 52.4 32.8 52.6L13.4 52.8C9.2 52.8 6.4 50.8 6.4 46.8Z" fill="#a6d2e7"/>'
     + '<path d="M17.8 4.4 28.6 4.2 28.8 8.4 17.6 8.6Z" fill="#79bade" stroke="#6f5a43" stroke-width="1.3" stroke-linejoin="round"/>'
@@ -96,7 +102,7 @@ const sheetIcon = art => `<svg viewBox="0 0 44 40" aria-hidden="true"><g transfo
   + '<path d="M21.6 20h20.2M21.6 26h20.2M21.6 32h20.2M28.2 14v23.6M35 13.9v23.6" stroke="#a1b9d6" stroke-width=".7"/>'
   + '<path d="M25 34.2V28.6M31.6 34.2V23M38.2 34.2V18" stroke="#df6b3c" stroke-width="2.4" stroke-linecap="round"/></g></svg>';
 const sheetWord = (key, params) => NotePair.t('sheets.' + key, params);
-// 年度页每次刷新最多画 48 根条，同一种语言的月份读法只需格式化一次。
+// 年度页每次刷新最多画 60 根条，同一种语言的月份读法只需格式化一次。
 const sheetMonths = new Map();
 function sheetMonthName(index) {
   const locale = NotePair.locale;
@@ -112,14 +118,14 @@ const roundUnitParts = (value, small, big) => value >= 1000
 /** 一堆底下的两行字：几杯，和换算出来的那一样。 */
 function drinkStat(drink, n) {
   const count = drinkCount(drink, n);
-  if (drink.key === 'water') return [count, liters(n)];
+  if (drink.key === 'water' || drink.key === 'plaintea') return [count, drink.sum(n)];
   if (drink.key === 'coffee') return [count, sheetWord('caffeine', roundUnitParts(n * COFFEE_MG, 'mg', 'g'))];
   if (drink.key === 'tea') return [count, sheetWord('sugar', roundUnitParts(n * TEA_SUGAR_G, 'g', 'kg'))];
   return [count, ''];
 }
 /** 今天每种喝了几杯：直接看画板上今天的那几排（比主机上的新）。 */
 function todayDrinks() {
-  const counts = { water: 0, coffee: 0, milk: 0, tea: 0 };
+  const counts = emptyDrinkCounts();
   for (const item of state?.items || []) {
     if (item.day === state.today && isDrink(item)) counts[drinkOf(item).key] += drinkTimes(item).length;
   }
@@ -362,7 +368,7 @@ const loadSheetYear = year => (sheetKind === 'keys' ? loadKeyYear(year) : loadDr
 /** 今天或指定月份每种喝了几杯；今天那一天用画板上的。 */
 function rangeDrinks(range, month = state.today.slice(0, 7)) {
   const curMonth = state.today.slice(0, 7);
-  const counts = range === 'day' || month === curMonth ? todayDrinks() : { water: 0, coffee: 0, milk: 0, tea: 0 };
+  const counts = range === 'day' || month === curMonth ? todayDrinks() : emptyDrinkCounts();
   if (range === 'day') return counts;
   for (const [date, day] of sheetCache.get(month.slice(0, 4))?.days || []) {
     if (!date.startsWith(month) || date === state.today) continue;
@@ -370,13 +376,13 @@ function rangeDrinks(range, month = state.today.slice(0, 7)) {
   }
   return counts;
 }
-/** 本月统一堆（重力落地：大容器坐稳底层，单杯先填大容器身旁的空地，再一起往上叠；零悬空、无前后遮挡），四堆共用比例尺保证公平。 */
+/** 本月统一堆（重力落地：大容器坐稳底层，单杯先填大容器身旁的空地，再一起往上叠；零悬空、无前后遮挡），各堆共用比例尺保证公平。 */
 function bigDrinksHtml(counts, shown) {
   const BIG_RATIO = 1.75;
   const BIG_COLS = 2;
   const SMALL_COLS = 5;
   const SIDE_COLS = 2;
-  const pileW = 148;
+  const pileW = shown.length > 4 ? 116 : 148;
   const plan = shown.map(key => {
     const n = counts[key];
     const spec = DRINK_BIG[key];
@@ -458,7 +464,7 @@ function bigDrinksHtml(counts, shown) {
   }).join('')}</div>`;
 }
 /**
- * 叠成一堆：四堆用同一个杯子大小，比得公平；最高的那堆放不下时一起缩小。
+ * 叠成一堆：各堆用同一个杯子大小，比得公平；最高的那堆放不下时一起缩小。
  * 每层错开半个、每个微微歪一点，像真的堆起来；歪多少按位置算，每次打开都是同一个样子。
  */
 function heapsHtml(counts, empty, useBig = false) {
@@ -470,7 +476,7 @@ function heapsHtml(counts, empty, useBig = false) {
   for (let cols = 1; cols <= 30; cols++) {
     const layers = Math.ceil(most / cols);
     // 纸放大后（用户 11-30）：每堆高约 330、宽约 140；一个杯子最大 52 高。
-    const h = Math.min(52, 330 / (layers * 0.9 + 0.1), 140 / ((cols + 0.5) * 0.62));
+    const h = Math.min(52, 330 / (layers * 0.9 + 0.1), (shown.length > 4 ? 116 : 140) / ((cols + 0.5) * 0.62));
     if (h > best.h + 0.01) best = { cols, h };
   }
   const { cols, h } = best;
@@ -499,7 +505,7 @@ function heapsHtml(counts, empty, useBig = false) {
 }
 /**
  * 今年：每种一行，图标 + 12 根统计条 + 全年总数。
- * 四种用同一个基准：这一年里最多的那一根（不论哪种、哪个月）顶满，其余都按它等比压缩；点一根条看那个月的数。
+ * 各种饮品用同一个基准：这一年里最多的那一根（不论哪种、哪个月）顶满，其余都按它等比压缩；点一根条看那个月的数。
  * 点行首的饮品图标把这一种藏起来：只留一个淡图标在原位，其余的按剩下最多的那根重新拉满；再点一下回来。
  * 藏哪几种记在本机（每个账号一份），重开、翻往年都还藏着；最后一种不能藏。
  */

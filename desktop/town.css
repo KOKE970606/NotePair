@@ -518,6 +518,8 @@ button.bottle { cursor: pointer; }
 
 /* 英文年度总数与月份行共用列宽，四位瓶数和单位不挤出右列。 */
 html:lang(en) #drinkSheet .sheet-year:not(.sheet-year--keys) .year-row { grid-template-columns: 26px 1fr 120px; }
+/* 五种饮品同时有记录时，月标和五行统计条一起留在原来的纸面里。 */
+#drinkSheet .sheet-year:has(> .year-row:nth-child(5):not(.year-months)) .year-row:not(.year-months) .year-bars { height: 64px; }
 /* 统计纸连页签约 538px 高。矮窗口按可用高度等比收进窗口，保留纸面布局和翻页变换。 */
 @media (max-height: 561px) {
   body #drinkSheet { max-height: none; zoom: .8; zoom: clamp(.8, calc((100vh - 20px) / 540px), 1); }

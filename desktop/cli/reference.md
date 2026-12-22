@@ -53,10 +53,12 @@ node $pen --check jot --file desktop/cli/example.md
 
 ```powershell
 node $pen --check drink water coffee
+node $pen --check drink plaintea plaintea
 ```
 
-- 每个参数记一杯。水 `water`（每次按 200 ml 计）、咖啡 `coffee`、牛奶 `milk`、奶茶 `tea`。两杯咖啡用 `drink coffee coffee`。只记今天，时间由桌面端按手账时区填写。已有的饮品栏原地追加，缺的自动摆好。
-- 智能体按[白皮书](guide.md#随手记)理解口语和错别字，只向 CLI 传上面四种英文参数。「水和奶」用 `drink water milk`。不支持的项目单独告知用户，不传给 CLI。传入未知参数会使整批被拒绝。
+- 每个参数记一次。水 `water` 每瓶 200 mL，茶 `plaintea` 每杯 300 mL，咖啡用 `coffee`，牛奶用 `milk`，奶茶用 `tea`。两杯咖啡用 `drink coffee coffee`。上例的两杯茶合计 600 mL，和水、奶茶分开统计。
+- 只记今天，时间由桌面端按手账时区填写。已有的饮品栏原地追加，缺的自动摆好。水和茶用过后，每天在各自原位摆回空栏。撕掉今天的那一栏就停用它的自动摆回。
+- 智能体按[白皮书](guide.md#随手记)理解口语和错别字，只向 CLI 传上面五种英文参数。「水和奶」用 `drink water milk`。旧版可能不支持 `plaintea`。不支持的项目单独告知用户，不传给 CLI。传入未知参数会使整批被拒绝。
 - 回执里的 `time` 是本次时间，`drinks` 按饮品名给出本次新增 `added` 和今日累计 `total`。`local` 表示已存本机，统计纸在同步后更新。没有明确回执时，用 `note list` 找今天的饮品栏，必要时用 `note read` 核对时间。不要重发整批，也不要用普通贴替代计数。
 
 ## 写一张

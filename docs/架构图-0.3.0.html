@@ -206,7 +206,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li><code>pen-board.cjs</code> 重排已有纸张，<code>pen-sticker.cjs</code> 处理小镇和板内的原生贴纸。两板之间的方向箭头不进入照片墙。<code>pen-photo.cjs</code> 可开墙和按页查元数据，不从照片墙复制原图。删除单张照片要先预览，2 分钟内单次有效，原生确认默认取消，20 秒后超时。主机复查账号、日期、版本、标签、引用与文件身份。</li>
     <li>照片整理（开发版）沿用上方本机管道。<code>GET /api/notes/photos</code> 按手账日期范围查询，<code>GET /api/notes/photos/image</code> 核对账号、日期、版本后给主进程原图或摘要。<code>pen-photo-scan.cjs</code> 负责缩略图和跨页查重，原图不交给调用方。相似照只列候选。</li>
     <li>变动先预览。<code>POST /api/notes/photos/tags</code> 整批核对后更新原有标签表。清理重复件还要原生确认，<code>POST /api/notes/photos/purge-duplicate</code> 每张复核保留件、原图字节与引用，异常即停，已经完成的逐项报告。</li>
-    <li><code>drink water coffee</code> 一次记入两种饮品。沿用今天各自的饮品栏，缺的自动摆放。每杯追加一行手账时区的时间，回执给出各自新增和累计杯数。</li>
+    <li><code>drink water plaintea</code> 一次记入一瓶水和一杯茶。沿用今天各自的饮品栏，缺的自动摆放。每杯追加一行手账时区的时间，回执给出各自新增和累计杯数。水每瓶 200 mL，茶每杯 300 mL，原有的 <code>tea</code> 仍指奶茶，三者单独统计。</li>
     <li>随手记 <code>jot</code> 只发一次 <code>note create</code>。桌面端选纸色，<code>pen-paper.mjs</code> 沿用粘贴排版和 v2 正文，按内容与画板已有的可见范围估算宽高、避开旧贴。命令行只回成功标记、编号、保存状态与位置提示，无需截图或控制窗口。详见<a href="../desktop/cli/reference.md">命令参考</a>。</li>
     <li><strong>面板首帧（13I 第六批）</strong>　<code>town.cjs</code> 同时启动有熊转身和建窗。<code>town.html</code> 先用 <code>data-town-start</code> 隐藏面板，<code>board-words.js</code> 后依次加载 <code>paper-loading.js</code>、<code>town-opening.js</code>，再加载照片、模板和编辑器脚本。<code>town-preload.cjs</code> 在页面接线前只暂存最后一个 <code>town:motion</code> 动作，不存手账快照。<code>town-opening.js</code> 接手透明度和 <code>data-town-wait</code> 后解除启动隐藏。桌面贴直接跳过面板开场。</li>
     <li><strong>动作与内容分开</strong>　<code>ready-to-show</code> 后补足转身剩余时间，扣除建窗和动作投递耗时。<code>town-boot.js</code> 先订阅状态再初读，已有新广播时忽略迟到的初读。身份未定的空快照继续等待，首份可用快照渲染后立即撤提示。初读失败或等待 8 秒后显示可收起的提示，有效快照迟到仍能接上。退出账号时 <code>reset</code> 隐藏旧内容并使旧初读失效。可见窗口重新加载时用 <code>resume</code> 接续，避免重播或抢焦点。</li>
@@ -352,7 +352,7 @@ footer { color: var(--soft); font-size: 13px; }
         <dt>sticky-m2/…/stickers/</dt><dd>按主机和账号缓存图案原图、贴纸库和每日摆放</dd>
         <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态。画板读图最多并发 4 张，当页展示和 24 MiB 跨页内存缓存分开。</dd>
         <dt>photo-cache/</dt><dd>按主机、账号和图片编号缓存缩略图，长边 480 像素，总上限 128 MiB。原图按需读取。</dd>
-        <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
+        <dt>sticky-m2/tools.json</dt><dd>按账号保存的喝水栏和喝茶栏位置、统计纸藏起的饮品</dd>
         <dt>pet.json</dt><dd>设备界面语言（language，默认跟随系统）、小熊位置（含多屏，大小固定 50%），以及面板窗口位置、大小和布局版本。旧默认 848 × 920 或 1200 × 760 只升级一次至 1200 × 880，保存时写入布局版本 3。</dd>
         <dt>keycount.json</dt><dd>还没交给主机的键鼠次数</dd>
         <dt>tray-device.json</dt><dd>这台电脑的指纹</dd>
@@ -511,7 +511,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>上传相纸或涂鸦板图片时，桌面先暂存原图。仅当当前账号的 <code>/api/notes/status</code> 返回 <code>multipartAsset: true</code> 时才分开传元数据与文件，旧主机沿用 JSON。主机接受两种格式，核对账号、文件类型、大小与归属。补传沿用 <code>assetId</code> 和 <code>opId</code>，不转码、不迁移原件。</li>
     <li>收纳盒共用一扇透明窗口。小助手监听舞台所在线程的显隐通知，用独立的线程池计时器每秒复核一次可见舞台。桌面文件变动时合并刷新请求，在刷新和输入区域更新后复核输入子窗，并在短延时后再查一次。主进程另每三秒按当前窗口句柄调用 ensureStageVisible，合并并发检查，以 inputVisible 核实恢复结果，解除接管即停止。只恢复同进程的直属输入子窗。若同一宿主的桌面视图挡住舞台，仅把舞台放回该视图前面，不激活、不轮询鼠标。复用挂接时沿用监听，解绑时停止监听和定时复核。小助手用现有管道上报 stage-input。主进程将输入异常、恢复和页面响应状态记到本机 desktop-tray/input.log，最多 64 行，仅含时间和固定状态。首次启动和显示器变化时，先在 Electron 中设置全部屏幕的工作区外接矩形，再按物理像素挂接。显示后核对实际尺寸，若仍被截成一屏，放弃接管或恢复原生图标，保留原布局。首帧、数据和窗口范围都确认就绪后才隐藏原生图标。只恢复本次藏起的图标。渲染退出、重新挂接失败、解除最后一盒、托盘恢复与退出共用恢复路径。恢复失败时可重试。读不出配置时保留原件，写盘成功才更新布局。</li>
     <li>小镇和桌面贴共用 <code>note-editor/blocks.js</code> 和 <code>block-view.js</code>。表格和流程图保存在 v2 正文的文本中，行标记按原文行号计算。<code>blocks.css</code> 也为每日整理的对比和步骤排版。</li>
-    <li>启动、唤醒和开窗都由 <code>notes-local.cjs</code> 的 <code>start()</code> 校验账号并恢复补传。收起前用 <code>flush()</code> 等待落盘。新的一天保留喝水一排的恢复逻辑，旧规划贴可读写，空白日不再新建规划贴。</li>
+    <li>启动、唤醒和开窗都由 <code>notes-local.cjs</code> 的 <code>start()</code> 校验账号并恢复补传。收起前用 <code>flush()</code> 等待落盘。水和茶用过后，每天各自在原位摆回空栏。撕掉今天的一栏只停止该栏的自动摆回。旧规划贴可读写，空白日不再新建规划贴。</li>
     <li>备份目录不可读时，GET /api/admin/background 仍返回任务状态，backup.readError 说明原因，overdue 为 null。GET /api/admin/backups 返回 503，避免把读不到的备份当成零份。</li>
     <li>GET /api/notes/day 返回 ownerId 和 deletions.notes、deletions.assets，仅含删项的编号及 rowVersion。只接受同账号同日的更高版本标记，跳过本机变动、冲突和在途稿。空响应不能证明删除。</li>
     <li>GET 和 POST /api/notes/day-meta 可带 expectedOwnerId 核对会话。写入还可带 opId，复用 note_ops 保存回执（kind 为 day-meta，note_id 为日期）。图章按主机、账号和日期暂存，重试沿用同一编号。旧主机没有新增的账号校验及图章回执。</li>

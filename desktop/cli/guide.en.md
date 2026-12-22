@@ -61,7 +61,8 @@ Pass the text as data, preferably as separate arguments. For long passages with 
 **Log all the drinks in one call.** Use context to interpret shorthand, spaces and obvious typos. Count only drinks already consumed today. Exclude plans, negations, examples and discussion. Assume one cup of each unless told otherwise. Two glasses of water take `drink water water`. NotePair places the drink bars automatically. No lookup is needed.
 
 - “I had water and milk” takes `drink water milk`, one of each. “I had a coffe” takes `drink coffee`.
-- Identify the whole drink. Milk tea counts only as `tea`, a latte only as `coffee`. Plain tea doesn’t count as milk tea, and soy milk doesn’t count as milk. Ask about just the ambiguous item.
+- For “I had two cups of tea”, use `drink plaintea plaintea`. Each cup counts as 300 mL. Tea, water and milk tea have separate totals. If an older edition lacks `plaintea`, say the tea wasn’t logged. Don’t substitute another drink.
+- Identify the whole drink. Milk tea counts only as `tea`, a latte only as `coffee`. Soy milk doesn’t count as milk. Ask about just the ambiguous item.
 - **Say when a counter is unavailable.** For “Log a cigarette”, reply “There’s no smoking counter yet. I haven’t logged this.” Make no CLI call and don’t turn it into a note. For a mixed request, record only the clear, supported items. After the receipt, say what was and wasn’t logged.
 
 **Create an ordinary sticky note just once.** Each argument after `jot` is a line. A single multiline argument works too. Keep a single sentence verbatim. For a long conversation, capture memorable quotes, turning points and decisions. When asked only to format, keep the wording and order. Never invent feelings, decisions, tasks or a signature. NotePair picks the paper color, dimensions and free space. Skip Board lookups for layout alone.
