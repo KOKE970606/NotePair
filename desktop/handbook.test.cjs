@@ -125,6 +125,25 @@ test('反白页眉和整排目录用正式平面标识，关窗和演示片头�
   }
 });
 
+test('口袋、桌面贴和说明共用有熊收回图，折起、展开和更多与实际按钮一致', () => {
+  const script = read('guide.js'), css = read('guide.css');
+  const town = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const icons = vm.runInNewContext('(' + town.match(/const ICONS = (\{[\s\S]*?\n\});/)[1] + ')');
+  const signs = vm.runInNewContext(script.slice(script.indexOf('  const noteIcons ='), script.indexOf('  const signs =')) + '\nmark');
+  for (const [index, name] of [[0, 'more'], [6, 'fold'], [7, 'unfold']]) {
+    assert.equal(signs(index).match(/<svg[^>]*>(.*)<\/svg>/)[1], icons[name], name);
+  }
+  assert.match(signs(11), /db-sign db-recall/);
+  assert.match(signs(25), /--pos:/, '未替换的图标仍引用原图集');
+  assert.match(script, /mark\(6\) \+ mark\(0\) \+ mark\(11\)/);
+  assert.match(script, /instruction\(11, msg\('clickHead'\), msg\('returnToday'\)\)/);
+  assert.match(script, /\[11, msg\('returnNote'\), msg\('returnHint'\)\]/);
+  assert.doesNotMatch(script + css + read('words.js'), /db-smallbear|小熊头|little bear head/);
+  const asset = '../../assets/looseleaf/you-bear-recall.svg';
+  assert.ok(css.includes('url("' + asset + '")'));
+  assert.ok(fs.existsSync(path.resolve(__dirname, 'handbook', asset)));
+});
+
 // 运行正式控制器。隔离场景绘制，记录焦点、播放时钟和导航目的地。
 function controls() {
   const script = read('guide.js');

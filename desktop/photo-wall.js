@@ -27,7 +27,7 @@ const brush={
 const icon=id=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" class="icon" aria-hidden="true">'+brush[id]+'</svg>';
 // 与主面板一致的手绘 .ink 小图标，用于卡片右上角「⋯」及其展开菜单。
 const inkArt = {
-  more: '<circle class="dot" cx="5" cy="12.4" r="1.75"/><circle class="dot" cx="11.4" cy="11.6" r="1.6"/><circle class="dot" cx="17.8" cy="12.2" r="1.85"/>',
+  more: '<circle class="dot" cx="4.7" cy="12.3" r="2.05"/><circle class="dot" cx="12" cy="11.8" r="1.95"/><circle class="dot" cx="19.2" cy="12.2" r="2.1"/>',
   original: '<path d="M3.8 5.2 20 4.6 20.4 19 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.8 18.6 17"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
   tag: '<path class="gold" d="M3.2 4.6 3.6 12l8.4 8.4 8.4-8.4-8.4-8.4Z"/><circle cx="8.2" cy="8.4" r="1.5" fill="#fff9e9"/>',
   untag: '<path d="M3.4 5 19.8 4.6 20.2 19.2 3.8 19.6Z"/><path class="line" d="M7.2 12.2h9.6"/>',

@@ -4,6 +4,9 @@
   --cur-pinch-closed: url('./assets/cursor-pinch-closed.png') 6 13, grabbing;
 }
 body.is-pinching, body.is-pinching * { cursor: var(--cur-pinch-closed, grabbing) !important; }
+/* 相对路径按使用变量的样式表解析，抓手光标留在 desktop 下。 */
+#kit button { cursor: var(--cur-pinch-open, grab); }
+#kit button:active { cursor: var(--cur-pinch-closed, grabbing); }
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
 body { border: 1px solid #dcd5c8; border-radius: 14px; background: #f5f3ed; }
@@ -110,7 +113,7 @@ body.town[data-looseleaf="board"] .bar #exit.personal-ai .bar-text {
 .editor { position: absolute; inset: 24px 0 9px; padding: 0 22px 14px; overflow: auto; outline: none; font: 17px/1.8 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #453e35; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: none; cursor: text; }
 .editor:empty::before { content: var(--writing-hint, ''); color: #574e3860; pointer-events: none; }
 .editor img { display: block; max-width: 100%; max-height: 480px; width: auto; height: auto; border-radius: 2px; margin: 8px 0; }
-/* 选中时右上角只有一个手画的「⋯」（桌面贴另有折起和小熊头）；点开才有换色、找相关、撕掉。 */
+/* 选中时右上角只有一个手画的「⋯」（桌面贴另有折起和有熊收回）；点开才有换色、找相关、撕掉。 */
 .tools { position: absolute; right: 4px; top: 1px; height: 24px; display: none; align-items: center; gap: 1px; padding: 0; z-index: 30; }
 .note.is-selected .tools { display: flex; }
 .swatch { border-radius: 50%; width: 17px; height: 17px; background: var(--swatch); border: 1px solid #554a3025; padding: 0; }
@@ -122,7 +125,7 @@ body.town[data-looseleaf="board"] .bar #exit.personal-ai .bar-text {
 .note.is-detached .grip, .note.is-detached .resize, .note.is-detached .tools { display: none; }
 .away { display: none; position: absolute; bottom: 10px; right: 12px; font-size: 12px; color: #66583e; font-family: var(--ll-ui-font, inherit); }
 .is-detached .away { display: block; }
-/* 占位右上角的小熊头：点一下把桌面上的那张拉回来。只在已拖到桌面时出现。 */
+/* 占位右上角的有熊：点一下把桌面上的那张拉回来。只在已拖到桌面时出现。 */
 .note > .recall { position: absolute; top: 6px; right: 8px; display: none; z-index: 5; }
 .note.is-detached > .recall { display: grid; }
 .is-history .recall { display: none !important; }
@@ -257,10 +260,17 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .ink .kraft-lid { fill: #e6d5b3; }
 .ink .paper-stroke { fill: none; stroke: #fffdf6; }
 .ink .tape { fill: #9cc5a1; stroke-width: 1; }
-.recycle .ink { fill: #f6e7cf; }
-/* 手绘熊头和接笔图标略大一点，缩小后也能看清。 */
+/* 纸角的小图用深棕轮廓，折起后随纸一起淡下去。 */
+.tools > :is(.fold, .unfold) .ink { width: 22px; height: 22px; stroke: #583b28; stroke-width: 1.7; }
+.tools > .fold .red { stroke-width: 1.85; }
+.tools > .more .dot { fill: #583b28; }
+.ink.ink-recall { width: 24px; height: 24px; }
 .ink.ink-sticker { width: 23px; height: 23px; object-fit: contain; }
 .ink-button:hover .ink { transform: translateY(-1px) rotate(-8deg) scale(1.12); }
+/* 靠近纸边的工具只轻抬一点，让耳尖和折线都留在浮窗里。 */
+.ink-button:is(.fold, .unfold, .more, .recycle):is(:hover, :focus-visible):not(:active) .ink {
+  transform: translateY(-.4px) rotate(-3deg) scale(1.04);
+}
 .ink-button:active .ink { transform: scale(.92); }
 .ink-button:focus-visible { outline: 1.5px dashed #9b8c70; outline-offset: 1px; border-radius: 4px; }
 /* 「⋯」点开的小纸条 */
@@ -294,7 +304,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .unfold { display: none; }
 .is-folded .fold, .is-folded .more, .is-folded .more-menu, .is-folded .note .resize { display: none !important; }
 .is-folded .unfold { display: grid; }
-/* 折起：一排「第一行 + 口 + 小熊头」，略透明、影子更浅，鼠标移上去才清楚；整条都能拖，不能选字。 */
+/* 折起：一排「第一行 + 口 + 有熊」，略透明、影子更浅，鼠标移上去才清楚；整条都能拖，不能选字。 */
 .fold-strip { display: none; }
 .is-folded .note { opacity: .5; box-shadow: 0 2px 5px #54463218; transition: opacity .16s ease; user-select: none; }
 /* 「鼠标在纸上」由页面自己判断（body.is-near），不用 :hover：鼠标快速移出窗口时 :hover 可能卡住，一直不变淡。 */

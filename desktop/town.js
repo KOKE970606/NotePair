@@ -536,9 +536,9 @@ const ICONS = {
     <path d="M3 19.6q20 .7 41 .2l-.3 5q-20-.3-40.2 0Z" fill="#ffcb8f"/>
     <path d="m15 30 .7 4.1M24 30l.1 4.5M33 30l-.8 4.4" stroke-width="2.6"/>
   </g>`,
-  more: '<circle class="dot" cx="5" cy="12.4" r="1.75"/><circle class="dot" cx="11.4" cy="11.6" r="1.6"/><circle class="dot" cx="17.8" cy="12.2" r="1.85"/>',
-  fold: '<path d="M3.6 4 19.4 3.5 19.9 12.2 3.8 12.8Z"/><path class="shade" d="M3.8 12.8 19.9 12.2 19.2 19 4.5 19.5Z" stroke-dasharray="2 1.6"/><path class="red" d="M11.6 15.6V9.2M9 11.6l2.6-2.7 2.6 2.7"/>',
-  unfold: '<path d="M4.5 5 18.8 4.4 19.4 18.6 4 19.2Z"/>',
+  more: '<circle class="dot" cx="4.7" cy="12.3" r="2.05"/><circle class="dot" cx="12" cy="11.8" r="1.95"/><circle class="dot" cx="19.2" cy="12.2" r="2.1"/>',
+  fold: '<path class="shade" d="M3.7 12.4 4.1 20.8 20 20.3 20.3 12" stroke-dasharray="2.1 2.3"/><path d="M3.4 4 20.1 3.4 20.3 12 3.7 12.4Z"/><path class="red" d="M12 16.8 11.8 7.3M8.4 11 11.8 7.3 15.4 10.8"/>',
+  unfold: '<path d="M3.9 4.3 20 3.7 20.4 19.8 3.6 20.3Z"/>',
   resize: '<path class="line" d="M20 9.5 9.6 19.8M20.2 15.4 15.4 20.2"/>',
   reuse: '<path d="M4.4 4.6 15 4 15.6 19.6 4 20Z"/><path class="red" d="M9.8 8.4v7.2M6.2 12h7.2"/>',
   tear: '<path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/>',
@@ -565,11 +565,11 @@ const ICONS = {
   // 收藏为模板：一张分区小卡片，右上角贴一枚薄荷绿小书签，与黄星（知识库）区分开。
   templateSave: '<path d="M4.2 5 19.4 4.6 19.8 19.6 4.6 20Z"/><path class="shade" d="M6.8 7.8 12.2 7.6 12.4 13.6 7 13.8Z" stroke-width="1.1"/><path class="shade" d="M6.8 15.6 16.8 15.4 16.9 17.6 6.9 17.8Z" stroke-width="1"/><path class="tape" d="M14.2 2.4 18.2 2.3 18.3 9.2 16.3 7.8 14.3 9.2Z"/>',
 };
-// 窗口里用手绘熊头收回，抱铅笔的熊只用于接笔。
-const BEAR_HEAD = '../assets/looseleaf/doodle/stamp-bear.png';
+// 收回和召回共用小尺寸有熊，独立于用户手账里的熊头贴纸。
+const BEAR_HEAD = '../assets/looseleaf/you-bear-recall.svg';
 function icon(name) {
   if (name === 'bear-pencil') return '<img class="ink ink-sticker" src="../assets/looseleaf/doodle/bear-pencil.png" alt="" draggable="false" aria-hidden="true">';
-  if (name === 'bear') return `<img class="ink ink-sticker" src="${BEAR_HEAD}" alt="" draggable="false" aria-hidden="true">`;
+  if (name === 'bear') return `<img class="ink ink-recall" src="${BEAR_HEAD}" alt="" draggable="false" aria-hidden="true">`;
   return `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 }
 function iconButton(name, label, run, className = '') {

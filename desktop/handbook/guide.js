@@ -387,9 +387,20 @@ function mount(state) {
   root.style.setProperty('--petcue', 'url(' + images['pet-cue'] + ')');
   root.style.setProperty('--quick', 'url(' + images.quick + ')');
   root.style.setProperty('--backnote', 'url(' + images.backnote + ')');
+  // 保留说明图的原编号。桌面贴上的按钮和说明共用新图形，不再从旧图集截取。
+  const noteIcons = {
+    more: '<circle class="dot" cx="4.7" cy="12.3" r="2.05"/><circle class="dot" cx="12" cy="11.8" r="1.95"/><circle class="dot" cx="19.2" cy="12.2" r="2.1"/>',
+    fold: '<path class="shade" d="M3.7 12.4 4.1 20.8 20 20.3 20.3 12" stroke-dasharray="2.1 2.3"/><path d="M3.4 4 20.1 3.4 20.3 12 3.7 12.4Z"/><path class="red" d="M12 16.8 11.8 7.3M8.4 11 11.8 7.3 15.4 10.8"/>',
+    unfold: '<path d="M3.9 4.3 20 3.7 20.4 19.8 3.6 20.3Z"/>',
+  };
+  const noteSymbols = { 0: 'more', 6: 'fold', 7: 'unfold' };
   function mark(id) {
     if (id === 'pet') return '<i class="db-sign pet" aria-hidden="true"></i>';
+    if (id === 11) return '<i class="db-sign db-recall" aria-hidden="true"></i>';
     if (typeof id === 'string') return '<span class="db-key">' + id + '</span>';
+    if (noteSymbols[id]) {
+      return '<svg class="db-sign db-tool" aria-hidden="true" viewBox="0 0 24 24">' + noteIcons[noteSymbols[id]] + '</svg>';
+    }
     return (
       '<i class="db-sign" aria-hidden="true" style="--pos:' +
       (id % 6) * 20 +
@@ -699,12 +710,7 @@ function mount(state) {
   function mountDesk() {
     const node = document.createElement('div');
     node.className = 'db-desk';
-    const face =
-      '<svg class="db-smallbear" viewBox="0 0 24 24"><path d="M4 10C-2 4 6 0 9 6Q12 5 15 6C18 0 26 4 20 10C26 26-2 26 4 10Z" fill="#fffaf2" stroke="#755745"/><path d="M4 6l1 1M19 7l1-1" stroke="#f3a7ae" stroke-width="3"/><path d="M8 13h1m6 0h1m-5 2h2" stroke="#5f4a3e" stroke-width="1.6" stroke-linecap="round"/></svg>';
-    const tools =
-      '<div class="db-noteTools"><svg viewBox="0 0 20 20"><path d="M2 3L17.5 2.5 18 14 2 15Z" stroke="#684e3e" fill="#fffcf3" stroke-width="1.6"/><path d="M6 12L10 8 14 12M10 8V18" stroke="#d46541" stroke-width="2" fill="none"/></svg>⋯' +
-      face +
-      '</div>';
+    const tools = '<div class="db-noteTools">' + mark(6) + mark(0) + mark(11) + '</div>';
     node.innerHTML =
       '<div class="db-wall">' +
       image('fold') +
@@ -790,8 +796,7 @@ function mount(state) {
     );
     if (f > 0.96 && !bars[0].dataset.closed) {
       bars[0].dataset.closed = '1';
-      bars[0].firstElementChild.innerHTML =
-        '<path d="M2 2.5L18 2 18 18 2 18Z" fill="#fffaf0" stroke="#614e40" stroke-width="1.6"/>';
+      bars[0].firstElementChild.innerHTML = noteIcons.unfold;
     }
     if (!manual) return;
     const glide = ramp(t, 4180, 685),

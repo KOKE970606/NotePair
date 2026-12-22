@@ -143,15 +143,16 @@ button,.cursor-interaction{cursor:pointer}
 #db-story .db-memo{background:#ffefa5}
 #db-story .db-memo .db-note{aspect-ratio:250/152;background-size:524% 422.37%;background-position:44.34% 57.55%}
 #db-story .db-noteTools{position:absolute;top:.44cqw;right:.45cqw;display:flex;align-items:center;gap:.65cqw;height:2.65cqw;font:2.4cqw/1 var(--hand);z-index:3}
-#db-story .db-noteTools svg{width:2.3cqw;height:2.3cqw;display:inline-block}
-#db-story .db-noteTools .db-smallbear{width:2.65cqw;height:2.65cqw}
+#db-story .db-noteTools svg{width:2.42cqw;height:2.42cqw}
+#db-story .db-noteTools svg:nth-child(2){width:2.3cqw;height:2.3cqw}
+#db-story .db-noteTools .db-recall{width:2.65cqw;height:2.65cqw}
 #db-story .db-folded{position:absolute;inset:0;padding-left:1.45cqw;display:flex;align-items:center;gap:.83cqw;background:linear-gradient(120deg,#f0e8f6,#dcd5ee);font:2.35cqw var(--hand);white-space:nowrap}
 #db-story .db-desk:after{content:'12:00';position:absolute;right:1.35%;bottom:2.2%;color:#263a50;background:#e2edf8;padding:0 .37cqw;font:1.4cqw/1.14 sans-serif}
 #db-story .db-edge{height:7%;position:absolute;bottom:0;left:0;right:0;background:linear-gradient(to bottom,#fff5,#8c7b9630)}
 #db-story .db-grab{position:absolute;z-index:5;width:5.8%;height:auto;filter:drop-shadow(0 1px 2px #49361755);translate:-40% -18%;pointer-events:none}
 #db-story .db-grab:before{content:'';position:absolute;top:-30%;left:-15%;width:108%;aspect-ratio:1;border:.29cqw solid #edaa34;border-radius:60% 48% 51% 46%;opacity:var(--pressed);background:#ffcd5a57;z-index:-1}
 #db-story .db-grab[data-fold]:before{scale:.79}
-#db-story .db-foldTap{background:#ffe593;border-radius:50%;box-shadow:0 0 0 4px #ffcc5482}
+#db-story .db-noteTools .db-tool.db-foldTap{background:#ffe593;border-radius:50%;box-shadow:0 0 0 4px #ffcc5482}
 #db-story header button,#db-story footer button{white-space:nowrap}
 #db-story .db-guide .db-right{font:clamp(14px,1.65cqw,18px)/1.7 var(--hand)}
 #db-story .db-guide #db-lines{gap:1em;margin-top:1.15em}
@@ -213,6 +214,11 @@ button,.cursor-interaction{cursor:pointer}
 #db-story .db-guide .db-answer b{display:flex;align-items:center;gap:.45em;font:500 1.03em/1.4 var(--hand);margin-bottom:.27em;color:#305982}
 #db-story .db-sign{width:1.52em;height:1.52em;flex:none;display:inline-block;background:var(--signs) var(--pos) / 600% 600% no-repeat;vertical-align:middle;mix-blend-mode:multiply}
 #db-story .db-sign.pet{background:var(--peticon) center/contain no-repeat;mix-blend-mode:normal}
+#db-story .db-sign.db-recall{background:url("../../assets/looseleaf/you-bear-recall.svg") center/contain no-repeat;mix-blend-mode:normal}
+#db-story .db-sign.db-tool{background:none;mix-blend-mode:normal;fill:#fbf8f1;stroke:#583b28;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#db-story .db-tool .red{stroke:#c2412d;stroke-width:1.85;fill:none}
+#db-story .db-tool .shade{fill:#f6e7cf}
+#db-story .db-tool .dot{fill:#583b28;stroke:none}
 #db-story .db-key{font:500 .81em/1.45 'Segoe UI','Microsoft YaHei',sans-serif;color:#47678b;padding:0 .36em;background:#ebf2f7;border-bottom:1px solid #b1c4cd;border-radius:4px;white-space:nowrap}
 #db-story .db-guide #db-lines:has(.db-help){gap:0;margin:.85em 0 0;overflow:visible}
 #db-story .db-guide .db-answer.db-help{display:flex;flex-direction:column;gap:.52em;line-height:1.48;font-size:clamp(12.5px,1.49cqw,16px)}

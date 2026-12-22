@@ -17,7 +17,7 @@ body { padding: 0; color: var(--ll-ink); }
   position: relative; display: flex; flex-direction: column; height: 100%;
   font: 16px/1.6 var(--ll-reading-font); color: #493e31;
 }
-.kb-bar { flex: none; }
+.kb-bar { flex: none; cursor: var(--cur-pinch-open, grab); }
 .kb-bar.is-grabbing { cursor: var(--cur-pinch-closed, grabbing); }
 .kb-actions { margin-left: auto; display: flex; align-items: center; gap: 16px; }
 .kb-page-head h2::after {

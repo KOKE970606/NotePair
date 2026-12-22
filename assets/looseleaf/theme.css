@@ -341,7 +341,7 @@ body[data-looseleaf] .draft p[data-pri="1"][data-check="2"] .marker--check::befo
   background-image: var(--ll-paper-grain);
 }
 
-/* 右上角的「⋯」、折起、小熊头都是直接画在纸上的手画小物件，不带底板。 */
+/* 右上角的「⋯」、折起、有熊都是直接画在纸上的手画小物件，不带底板。 */
 [data-looseleaf="board"] :is(.tools, .recycle) {
   background-color: transparent;
   color: var(--ll-ink);
@@ -420,7 +420,7 @@ body[data-looseleaf="admin"] {
   box-shadow: var(--ll-paper-shadow);
 }
 
-/* 回收按钮只是一个小熊头，不带底板。 */
+/* 收回和召回共用有熊抱纸，不带底板。 */
 [data-looseleaf="board"] .recycle {
   background-color: transparent;
 }
@@ -592,12 +592,11 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
 }
 #kit[hidden], #kit [hidden] { display: none; }
 #kit button {
-  position: relative; padding: 0; background: none; cursor: var(--cur-pinch-open, grab); touch-action: none;
+  position: relative; padding: 0; background: none; touch-action: none;
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
   filter: drop-shadow(0 2px 2px rgb(var(--ll-shade) / .22));
 }
 #kit button:hover { transform: translateY(-3px) rotate(-3deg); }
-#kit button:active { cursor: var(--cur-pinch-closed, grabbing); }
 #kit button:focus-visible { outline: 1.5px dashed var(--ll-pencil); outline-offset: 4px; }
 #kitPad { width: 40px; height: 40px; }
 #kitPad i {

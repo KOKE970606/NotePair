@@ -252,7 +252,7 @@ NotePair.add('guide', {
   pullSlipHint: ["按住纸角往外拉，拖到桌面空白处再松手。","Hold a corner, pull it out and drop it on an empty part of the desktop."],
   write: ["松手就能写","Release and write"],
   daisies: ["下班路上，买一束小雏菊。","Pick up daisies on the way home."],
-  clickHead: ["点纸角的小熊头","Click the little bear head"],
+  clickHead: ["点右上角的有熊","Click YouBear"],
   returnToday: ["把这张便利贴收回今天的面板。","Return this note to today’s Board."],
   where: ["刚才写的那句话，收在哪儿了？","Where did that line go?"],
   grab: ["捏住便利贴上沿","Grab the top of the note"],

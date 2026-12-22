@@ -73,7 +73,7 @@ body[data-looseleaf="board"].paper-window { background: transparent; }
   letter-spacing: 0;
   user-select: none;
   touch-action: none;
-  cursor: var(--cur-pinch-open, grab);
+  cursor: grab;
 }
 .brand-window .brand-mark { flex: none; font-size: 24px; }
 .brand-window h1 {
