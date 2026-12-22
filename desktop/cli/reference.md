@@ -134,6 +134,13 @@ node $pen --check sticker list
 node $pen --check sticker add --art arrow-right --size 64 --key flower-next
 ```
 
+### 涂鸦板放图与移除（开发版）
+
+先用 `sketch read --id 板编号` 取今天这张板的 `sketch.version`。桌面浮窗请先放回小镇。每次写入后重读核对，回执不明时先查板，避免重复放图。
+
+- `sketch image add --id 板编号 --version 版本 --file 本地图片 [--x X --y Y] [--width W] [--height H]` 一次放一张无框图片。支持 8 MB 以内的 PNG、JPEG、GIF、WebP。坐标是板内左上角，成对给出非负整数，省略则避开已有组件。宽高是等比缩放的边界，给一边也可以。返回图片组件 `shape` 和新版本。只用用户指定的本地文件，图片不会进入照片墙。
+- `sketch image remove --id 板编号 --version 版本 --shape 组件编号` 只接受这张板 `sketch.shapes` 中 `kind` 为 `image` 的组件 `id`。不能传 `assetId`、贴纸或相纸编号。先核对相连的线并确认移除范围。回执含 `removed`、`removedEdges` 和新版本。仅移除这个组件和相连的线，保留电脑源文件和照片墙照片。
+
 **独立相纸、板内图片和贴纸的编号不能互换。** 不要用透明相纸模拟贴纸。去掉相框，照片仍会进入照片墙。用 `sketch read` 读 `sketch.shapes`，按 `kind` 区分图片 `image` 和贴纸 `sticker`。用 `sketch patch` 移动已有图片时，可传 `{"updateShapes":[{"id":"s1","x":120,"y":96,"w":72,"h":72}]}`，其中 `s1` 用组件编号。不能用 `addShapes` 伪造图片或贴纸。明确用 `removeShapes` 移除板内组件时会连带移除相连的线，该操作不用于删除照片墙照片。
 
 ## 逐项待办与桌面贴

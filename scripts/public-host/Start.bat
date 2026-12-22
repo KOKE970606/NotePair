@@ -10,7 +10,7 @@ set "DOUBEAR_MODEL_SETTINGS_ROOT="
 set "DOUBEAR_SOLO="
 set "DOUBEAR_CHECK_TOOLS="
 set "NODE_OPTIONS="
-echo DouBear - Leave this window open. Press Ctrl+C to stop.
+echo NotePair - Leave this window open. Press Ctrl+C to stop.
 echo Admin: http://127.0.0.1:16831/admin
 echo Desktop on this PC: http://127.0.0.1:16831
 if /I "%~1"=="lan" (

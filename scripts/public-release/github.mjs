@@ -1,6 +1,27 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { check, checkPath, git, hash, inspectText, remote, slug, versionPattern } from './build.mjs';
+
+// 保留已有下载地址。对外的校验文件只列三件程序，候选记录另存校验文件自身的摘要。
+export const downloads = Object.freeze(['DouBear-Solo-win-x64.exe', 'DouBear-Client-win-x64.exe', 'DouBear-Host-win-x64.zip']);
+export const sums = 'SHA256SUMS.txt';
+export const checksums = items => items.map(a => a.digest + '  ' + a.name + '\n').join('');
+export const assetType = name => name === sums ? 'text/plain' : name.endsWith('.zip') ? 'application/zip' : 'application/octet-stream';
+
+function checkUpload(assets) {
+  const expected = [...downloads, sums];
+  check(assets.length === expected.length, '公开版只接受三件程序和校验文件。');
+  for (const [i, asset] of assets.entries()) {
+    const name = expected[i];
+    check(asset.name === name && path.basename(asset.file) === name && asset.type === assetType(name),
+      '本地附件与公开清单不符。');
+    const stat = fs.lstatSync(asset.file);
+    check(stat.isFile() && stat.size > 0 && stat.size === asset.size && hash(fs.readFileSync(asset.file)) === asset.digest,
+      '本机文件已改变，停止上传。');
+  }
+  check(hash(checksums(assets.slice(0, -1))) === assets.at(-1).digest, '校验清单与本机程序不一致。');
+}
 
 export const newer = (a, b) => {
   check(versionPattern.test(a) && versionPattern.test(b), '只支持正式版本号 x.y.z。');
@@ -35,7 +56,7 @@ export function github() {
       method, redirect: 'error', signal: AbortSignal.timeout(type ? 900000 : 60000),
       headers: {
         Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
-        'User-Agent': 'DouBear-Release', 'Content-Type': type || 'application/json',
+        'User-Agent': 'NotePair-Release', 'Content-Type': type || 'application/json',
       },
       body: type ? body : JSON.stringify(body),
     });
@@ -78,9 +99,12 @@ function matchingAsset(receipt, asset) {
 }
 
 // 将 GitHub 请求和源码同步作为参数，测试只接入本机模拟接口。
-export async function publish(plan, api = github(), sync = syncSource) {
+export async function publish(plan, api, sync = syncSource) {
   const { tag, commit, assets, body, previous } = plan;
   check(versionPattern.test(tag.slice(1)) && tag.startsWith('v') && /^[a-f0-9]{40}$/.test(commit), '发布版本或提交无效。');
+  checkUpload(assets);
+  const name = 'NotePair ' + tag;
+  api ??= github();
   const repo = await api('GET', '');
   check(repo.full_name === slug && repo.default_branch === 'main' && repo.private === false && repo.permissions?.push,
     '仓库或权限不匹配，未发布。');
@@ -89,7 +113,7 @@ export async function publish(plan, api = github(), sync = syncSource) {
     const entries = await api('GET', '/releases?per_page=100&page=' + page);
     for (const item of entries) {
       if (item.tag_name === tag) {
-        check(item.draft && !draft && item.target_commitish === commit && item.body === body,
+        check(item.draft && !item.prerelease && !draft && item.name === name && item.target_commitish === commit && item.body === body,
           '版本已发布或存在不同的草稿。请检查 GitHub Releases。');
         draft = item;
       }
@@ -103,6 +127,7 @@ export async function publish(plan, api = github(), sync = syncSource) {
   }
   check(last === previous, '上次正式发行的版本与本机验证样本不符，请先恢复上次公开发布的样本和记录。');
   if (draft) {
+    check(new Set(draft.assets.map(a => a.name)).size === draft.assets.length, '已有草稿包含重复附件，停止发布。');
     for (const receipt of draft.assets) {
       const expected = assets.find(a => a.name === receipt.name);
       check(expected, '已有草稿包含额外文件，停止发布。');
@@ -111,7 +136,7 @@ export async function publish(plan, api = github(), sync = syncSource) {
   }
   sync(plan);
   if (!draft) draft = await api('POST', '/releases', {
-    tag_name: tag, target_commitish: commit, name: '手账熊 DouBear ' + tag,
+    tag_name: tag, target_commitish: commit, name,
     draft: true, prerelease: false, body,
   });
   check(draft.draft && Number.isSafeInteger(draft.id), '没有取得正确的发行草稿。');
@@ -125,7 +150,8 @@ export async function publish(plan, api = github(), sync = syncSource) {
     matchingAsset(receipt, asset);
   }
   const review = await api('GET', route);
-  check(review.draft && review.tag_name === tag && review.target_commitish === commit && review.body === body &&
+  check(review.draft && !review.prerelease && review.name === name && review.id === draft.id &&
+    review.tag_name === tag && review.target_commitish === commit && review.body === body &&
     review.assets.length === assets.length, '发行草稿已改变，停止发布。');
   for (const asset of assets) matchingAsset(review.assets.find(a => a.name === asset.name), asset);
   const released = await api('PATCH', route, { draft: false, prerelease: false, make_latest: 'true' });

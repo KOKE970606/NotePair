@@ -85,6 +85,7 @@
       "town-sketch.js",
       "town-sketch-assist.js",
       "town-sketch-assist.css",
+      "town-opening.js",
       "town-boot.js",
       "vendor/**",
       "note-body.js",

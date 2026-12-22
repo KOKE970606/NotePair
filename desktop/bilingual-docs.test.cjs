@@ -48,7 +48,7 @@ function codeIn(body) {
 }
 
 const option = /--[a-z][\w-]*/g;
-const command = /\b(?:tray|photo|sketch|note|sticker|journal|kb|tape|day|board) [a-z]+\b/g;
+const command = /\b(?:sketch image|tray|photo|sketch|note|sticker|journal|kb|tape|day|board) [a-z]+\b/g;
 // 同节多次调用时，单看标记集合会漏掉把某一行的 --version 误写成 --id 的情况。
 function invocations(body) {
   const calls = [];

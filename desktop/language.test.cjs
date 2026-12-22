@@ -85,7 +85,7 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
 });
 
 test('公共提示、断线信纸、浮贴与编辑器不得硬编码中文，原始错误必须有返回来源', () => {
-  for (const file of ['town-boot.js','town-kit.js','town-float.js','workspace-window.cjs','pet.js','note-editor.js']) {
+  for (const file of ['town-opening.js','town-boot.js','town-kit.js','town-float.js','workspace-window.cjs','pet.js','note-editor.js']) {
     checkVisible(file, read(file));
   }
   const ui = create('zh-CN');
@@ -841,7 +841,7 @@ test('语言包内存负例能识别缺列、空白、同组覆盖、参数漂�
 // 按每个文案组的实际消费者检索字面编号。拼接编号从本机枚举及模板生成器取值。
 const consumers = {
   admin: '../services/doubear/web/admin.js ../services/doubear/web/admin.html ../assets/looseleaf/admin-words.js public-edition.cjs',
-  board: 'town.html town.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js letter-stack.js pet.html',
+  board: 'town.html town.js town-opening.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js letter-stack.js pet.html',
   letter: '../assets/looseleaf/letter.js letter-stack.js',
   review: 'town-review.js town.html town.js',
   action: 'town.html town.js town-sketch.js town-float.js town-boot.js',

@@ -248,6 +248,53 @@ function createMiniDom() {
   return { document, body, board, viewport, kitSticker, makeEl };
 }
 
+test('涂鸦板空白右键按落点放入图片，右键只移除该图，撤销恢复，跨日选图失效', async () => {
+  const { dom, ui, sandbox, state, api, patches } = createEnv();
+  const node = dom.makeEl('div', { class: 'note is-sketch', 'data-id': 'art' });
+  dom.board.append(node);
+  const item = { id: 'art', kind: 'note', color: '#ffffff', width: 640, height: 480, day: state.today,
+    body: JSON.stringify({ kind: 'sketch', v: 1, title: '参考', shapes: [], edges: [], strokes: [] }) };
+  state.items = [item];
+  sandbox.mountSketchEditor(node, item);
+  const find = s => node.querySelector(s);
+  const board = sandbox.sketchEditors.get(item.id);
+  const picker = find('.sketch-image-files'), insert = find('.insert-image');
+  const open = () => find('.sketch-svg').dispatch('contextmenu', { clientX: 220, clientY: 180 });
+  let picked = 0;
+  picker.click = () => { picked++; };
+  picker.files = [{ type: 'image/png', name: '参考.png', size: 3 }];
+  sandbox.Image = class { naturalWidth = 120; naturalHeight = 80; async decode() {} };
+  const uploads = [];
+  api.uploadImage = async data => { uploads.push(data); return { ok: true, assetId: 'asset-001' }; };
+  open();
+  assert.equal(insert.hidden, false);
+  assert.equal(find('.insert-label').textContent, '放入图片');
+  insert.dispatch('click');
+  assert.equal(picked, 1);
+  picker.onchange();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(uploads[0].noteId, 'art');
+  const shape = JSON.parse(patches.at(-1).body).shapes[0];
+  assert.equal(shape.kind, 'image');
+  assert.deepEqual([shape.x, shape.y, shape.w, shape.h], [140, 120, 120, 80]);
+  assert.equal(find('.ctx-del').getAttribute('aria-label'), '移除图片');
+  open();
+  assert.equal(insert.hidden, true);
+  assert.equal(find('.rclick-tear-label').textContent, '移除图片');
+  ui.set('en');
+  assert.equal(find('.rclick-tear-label').textContent, 'Remove image');
+  find('.sketch-rclick-slip').querySelector('.menu-item').dispatch('click');
+  board.flush();
+  assert.deepEqual(JSON.parse(patches.at(-1).body).shapes, []);
+  board.handleKey({ key: 'z', ctrlKey: true, stopPropagation() {}, preventDefault() {} });
+  board.flush();
+  assert.deepEqual(JSON.parse(patches.at(-1).body).shapes, [shape]);
+  board.chooseImages();
+  state.today = '2026-12-22';
+  picker.onchange();
+  assert.equal(uploads.length, 1);
+});
+
 function createEnv(initialLocale = 'zh-CN') {
   const dom = createMiniDom();
   const ui = create(initialLocale);

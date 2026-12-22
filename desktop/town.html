@@ -8,13 +8,19 @@
   <link rel="stylesheet" href="town.css">
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
   <link rel="stylesheet" href="../assets/looseleaf/brand.css">
+  <link rel="stylesheet" href="paper-loading.css">
   <link rel="stylesheet" href="../assets/looseleaf/letter.css">
   <link rel="stylesheet" href="note-editor/blocks.css">
   <link rel="stylesheet" href="town-stickers.css">
   <link rel="stylesheet" href="town-sketch.css">
   <link rel="stylesheet" href="town-sketch-assist.css">
 </head>
-<body data-looseleaf="board">
+<body data-looseleaf="board" data-town-start>
+  <div class="paper-loading" id="townLoading" role="status" aria-atomic="true"></div>
+  <div id="townUnavailable" hidden>
+    <span role="status" data-msg="board.openFailed"></span>
+    <button type="button" data-msg="board.minimize"></button>
+  </div>
   <header class="bar" id="bar">
     <!-- 顶栏左边：日期、天气心情；右边：窗口操作。 -->
     <div id="townDay">
@@ -277,6 +283,8 @@
   <script src="../assets/looseleaf/letter-words.js"></script>
   <script src="../assets/looseleaf/letter.js"></script>
   <script src="board-words.js"></script>
+  <script src="paper-loading.js"></script>
+  <script src="town-opening.js"></script>
   <script src="photo-words.js"></script>
   <script src="doodle-words.js"></script>
   <script src="town.js"></script>

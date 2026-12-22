@@ -1,6 +1,13 @@
 // 知识库窗口的预加载：只给这几样，通道名写死；页面拿不到主机地址、凭据和别的窗口的通道。
 const { contextBridge, ipcRenderer } = require('electron');
 
+// 仅回应本窗第一次显示，不给页面暴露通道。第二帧到来时正文或等待纸面已有一次绘制机会。
+const paperParsed = new Promise(resolve => window.addEventListener('DOMContentLoaded', resolve, { once: true }));
+ipcRenderer.once('paper:present', async () => {
+  await paperParsed;
+  requestAnimationFrame(() => requestAnimationFrame(() => ipcRenderer.send('paper:present')));
+});
+
 contextBridge.exposeInMainWorld('doubearKb', {
   // 问主机：只认 /api/notes/kb/ 这一组，主进程和存储层各再查一遍。
   call: (method, path, body) => ipcRenderer.invoke('kb:call', { method, path, body }),

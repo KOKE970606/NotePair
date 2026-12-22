@@ -599,6 +599,7 @@ function watchBlank(editor) {
  * 描边与填充由 CSS 的 .ink 统一给，这里只画形状；红色只用在动作提示上（箭头、撕口）。
  */
 const ICONS = {
+  insertImage: '<path d="M3.8 5.2 20 4.6 20.4 19.6 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.6 18.6 17M7 9h5m-2.5-2.5v5"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
   trayBasket: `<g stroke="#584632" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none" transform="translate(0 1) scale(.5) rotate(4 24 22)">
     <path d="m3.5 21 5-7.3q1-1.5 3-1.4l25 .1q2 0 2.7 1.4l5.5 7.6-6 12-30-.6Z" fill="#cb7857"/>
     <path d="M11 25 5 9.5 6.5 3l5.9 4L18 23" fill="#ffcf67"/>
@@ -847,6 +848,7 @@ function menuEntries(item) {
   if (isSketch(item)) {
     if (state?.accountEditable) {
       if (isHistory()) entries.push(['bear', actionWord('templates'), () => sketchAssist.open(item.id)]);
+      else entries.push(['insertImage', sketchWord('insertImage'), () => sketchEditors.get(item.id)?.chooseImages()]);
       entries.push(['templateSave', actionWord('favorite'), () => sketchAssist.favorite(item.id)]);
       starEntry(item, entries);
     }

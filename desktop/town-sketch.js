@@ -142,11 +142,16 @@ function mountSketchEditor(node, item, preview = false) {
       </button>
     </div>
 
+    <input type="file" class="sketch-image-files" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
     <div class="sketch-rclick-slip" hidden>
       <svg class="hand-frame" aria-hidden="true"></svg>
       <button type="button" class="menu-item">
         <svg viewBox="0 0 24 24"><path d="M4.2 4.4 19.4 3.8 19.8 11 16.8 12.6 14 10.8 11 13 8.2 11 6 12.8 4.2 11.6Z"/><path d="M4.4 14.8 6.2 16 8.4 14.2 11.2 16.2 14.2 14 17 15.8 19.8 14.4 20 20 4.6 20.4Z"/><path class="red" d="M6 12.8 8.2 11 11 13 14 10.8 16.8 12.6"/></svg>
         <span class="rclick-tear-label"></span>
+      </button>
+      <button type="button" class="menu-item insert-image" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.8 5.2 20 4.6 20.4 19.6 4.2 19.6Z"/><path d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.6 18.6 17"/><circle cx="15.6" cy="8.6" r="1.4"/></svg>
+        <span class="insert-label"></span>
       </button>
     </div>
 
@@ -711,6 +716,24 @@ function mountSketchEditor(node, item, preview = false) {
       }
     }, syncHold);
     return true;
+  }
+
+  const imageFiles = root.querySelector('.sketch-image-files');
+  function chooseImages(point) {
+    if (!canPutImages()) { announce(sketchWord('waitSaveBeforeAdd')); return; }
+    const scope = pictureScope();
+    imageFiles.value = '';
+    imageFiles.onchange = () => {
+      const files = [...imageFiles.files];
+      imageFiles.value = '';
+      if (!files.length || disposed) return;
+      if (scope.owner !== state?.accountName || scope.workDate !== state?.today) {
+        announce(sketchWord('errImageChanged'));
+        return;
+      }
+      putImages(files, point);
+    };
+    imageFiles.click();
   }
 
   function putImages(files, point) {
@@ -1512,6 +1535,7 @@ function mountSketchEditor(node, item, preview = false) {
   }
 
   function positionCtxPop(wx, wy, currentFill, showFills, below, shape) {
+    syncRemoveLabel(shape?.kind === 'image');
     shapeSwitch.hidden = !shape || shape.tplRole || !['rect', 'ellipse', 'dashed'].includes(shape.kind);
     if (!shapeSwitch.hidden) {
       const current = shape.accent === 'decision' ? 'decision' : shape.kind;
@@ -1941,6 +1965,16 @@ function mountSketchEditor(node, item, preview = false) {
     btn.title = label;
     btn.setAttribute('aria-label', label);
   }
+  function syncRemoveLabel(image) {
+    const btn = ctxPop.querySelector('.ctx-del');
+    btn.title = sketchWord(image ? 'removeImageHint' : 'tearShortcut');
+    btn.setAttribute('aria-label', image ? sketchWord('removeImage') : NotePair.t('action.tear'));
+  }
+  function syncSlipLabel() {
+    const image = rclickTarget?.type === 'shape' && sheet.shapes.some(s => s.id === rclickTarget.id && s.kind === 'image');
+    rclickSlip.querySelector('.rclick-tear-label').textContent = image ? sketchWord('removeImage') : NotePair.t('action.tear');
+    rclickSlip.querySelector('.insert-label').textContent = sketchWord('insertImage');
+  }
   function refreshControls() {
     titleBtn.title = sketchWord('renameTitle');
     titleInput.setAttribute('aria-label', sketchWord('renameTitleLabel'));
@@ -1956,10 +1990,8 @@ function mountSketchEditor(node, item, preview = false) {
     shapeSwitch.setAttribute('aria-label', sketchWord('shapeSwitch'));
     shapeSwitch.querySelectorAll('button').forEach(btn => labelButton(btn, spawnLabel(btn.dataset.frame)));
     ctxPop.querySelectorAll('.fill-dot').forEach((btn, i) => labelButton(btn, sketchWord('fill' + i)));
-    const ctxDel = ctxPop.querySelector('.ctx-del');
-    ctxDel.title = sketchWord('tearShortcut');
-    ctxDel.setAttribute('aria-label', NotePair.t('action.tear'));
-    rclickSlip.querySelector('.rclick-tear-label').textContent = NotePair.t('action.tear');
+    syncRemoveLabel(selection?.type === 'shape' && sheet.shapes.some(s => s.id === selection.id && s.kind === 'image'));
+    syncSlipLabel();
     dockEl.setAttribute('aria-label', sketchWord('dockLabel'));
     const toolMap = {
       rect: 'toolRect', ellipse: 'toolEllipse', dashed: 'toolDashed', sticker: 'toolSticker',
@@ -2136,6 +2168,12 @@ function mountSketchEditor(node, item, preview = false) {
     if (isEditable() && rclickTarget) deleteItem(rclickTarget.type, rclickTarget.id);
     rclickTarget = null;
   });
+  const insertItem = rclickSlip.querySelector('.insert-image');
+  let insertPoint;
+  insertItem.addEventListener('click', () => {
+    rclickSlip.hidden = true;
+    if (isEditable()) chooseImages(insertPoint);
+  });
 
   function positionSlip(x, y) {
     // 英文撕口较宽，按小纸条实际尺寸收进纸边。
@@ -2151,10 +2189,15 @@ function mountSketchEditor(node, item, preview = false) {
     if (!isEditable()) return;
     const w = clientToWorld(e.clientX, e.clientY);
     const hit = hitTestWorld(w.x, w.y);
-    if (!hit || sheet.shapes.some(s => s.id === hit.id && s.tplRole === 'add')) { rclickSlip.hidden = true; return; }
+    if (hit && sheet.shapes.some(s => s.id === hit.id && s.tplRole === 'add')) { rclickSlip.hidden = true; return; }
     rclickTarget = hit;
-    selection = { ...hit };
+    insertPoint = w;
+    insertItem.hidden = !!hit;
+    rclickSlip.querySelector('.menu-item').hidden = !hit;
+    syncSlipLabel();
+    selection = hit ? { ...hit } : null;
     renderSelectionOverlay();
+    ctxPop.hidden = true;
     const rect = root.getBoundingClientRect();
     rclickSlip.hidden = false;
     positionSlip(e.clientX - rect.left, e.clientY - rect.top);
@@ -2761,7 +2804,7 @@ function mountSketchEditor(node, item, preview = false) {
 
   const instance = {
     id: item.id,
-    copyPart, pastePart, canPutImages, putImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
+    copyPart, pastePart, canPutImages, chooseImages, putImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
     assistBody: () => lastSavedBody,
     get starNote() { return sheet.starNote || ''; },
     setStarNote(on) {

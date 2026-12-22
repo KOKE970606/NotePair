@@ -108,7 +108,14 @@ for (const dialog of document.querySelectorAll('dialog')) {
 let page, tag = '', unit = 'day', cursors = [''], busy = false, loading = false, refreshDue = false;
 let filters = [], mainNames = [];
 let anchor, preview, previewSourceId = '', detailClosing = false, pendingTag = '', drag, noticeTimer, refreshTimer;
-const wallLoading = paperLoading($('wallLoading'));
+const wallHint = $('wallLoading'), wallLoading = paperLoading(wallHint);
+let waitingForPicture = false;
+function finishPictureWait() {
+  if (!waitingForPicture) return;
+  waitingForPicture = false;
+  wallLoading.finish();
+  scroll.append(wallHint);
+}
 let hintKey = 'loading', activeNotice = null, editorState = null;
 let knownTags = null, pendingPopTags = null;
 const picked = new Set();
@@ -548,13 +555,16 @@ function layout() {
   const gap = Math.min(46, Math.max(24, innerWidth * .03));
   const w = (width - gap * (columns - 1)) / columns;
   for (const card of cards.values()) card.style.width = w + 'px';
+  // 全墙先量高再落位，避免首屏逐张交替读写触发布局。
+  const sizes = new Map();
+  for (const card of cards.values()) sizes.set(card, card.offsetHeight);
   for (const grid of dates.querySelectorAll('.masonry')) {
     const heights = Array(columns).fill(0);
     for (const card of grid.children) {
       const col = heights.indexOf(Math.min(...heights));
       card.style.left = (col * (w + gap)) + 'px';
       card.style.top = heights[col] + 'px';
-      heights[col] += card.offsetHeight + gap;
+      heights[col] += sizes.get(card) + gap;
     }
     grid.style.height = Math.max(...heights) - gap + 'px';
   }
@@ -666,6 +676,7 @@ function makeCard(item, index) {
   pic.style.aspectRatio = ratios.get(item.assetId) || 'auto 1';
   pic.onload = () => {
     if (!pic.isConnected || !pic.near || !pic.naturalWidth) return;
+    finishPictureWait();
     pic.classList.add('ready');
     pic.style.aspectRatio = pic.naturalWidth + ' / ' + pic.naturalHeight;
     ratios.set(item.assetId, pic.style.aspectRatio);
@@ -673,12 +684,15 @@ function makeCard(item, index) {
   };
   pic.onerror = () => {
     if (!pic.isConnected || !pic.near) return;
+    if (index === 0) finishPictureWait();
     nearby.unobserve(pic);
     picture.classList.add('missing');
     picture.textContent = wallWord('missingOriginal');
     reflow();
   };
   picture.append(pic);
+  // 标签、日期和批注已经可用。有熊只留在第一张空相纸里，第一张缩图成功就让开。
+  if (index === 0 && waitingForPicture) picture.append(wallHint);
   const tools = el('div', 'card-tools');
   const moreBtn = el('button', 'more-btn');
   moreBtn.type = 'button';
@@ -869,7 +883,13 @@ async function navigate(selection, stack, keep = false) {
     pendingPopTags = null;
     drawTags();
     updateFooter();
-    if (changed) { anchor = null; draw(!keep && hadPage); scroll.scrollTop = y; }
+    if (changed) {
+      finishPictureWait();
+      waitingForPicture = !hadPage && data.items.length > 0;
+      anchor = null;
+      draw(!keep && hadPage);
+      scroll.scrollTop = y;
+    }
     else {
       for (const item of page.items) {
         const card = cards.get(item.assetId);
@@ -883,6 +903,7 @@ async function navigate(selection, stack, keep = false) {
       reflow();
     }
   } catch (err) {
+    finishPictureWait();
     const key = err?.key || 'connectFailed';
     if (page) notice(() => wallWord(key));
     else {
@@ -892,7 +913,7 @@ async function navigate(selection, stack, keep = false) {
       $('retry').hidden = false;
     }
   } finally {
-    wallLoading.finish();
+    if (!waitingForPicture) wallLoading.finish();
     loading = false;
     if (refreshDue) scheduleRefresh();
   }

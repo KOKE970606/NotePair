@@ -425,12 +425,13 @@ function frontDrawerWindow(win) {
 function openDrawerWindow({ BrowserWindow, kind, point, fx, options, file, attach, valid }) {
   const source = BrowserWindow.getFocusedWindow?.();
   const sheet = fx?.unfold?.(kind, point, options);
-  let win, contents, timer, painted = false, expanded = !sheet, done = false;
+  let win, contents, timer, paperIpc, painted = false, expanded = !sheet, done = false;
   function finish(shown) {
     if (done) return;
     done = true;
     clearTimeout(timer);
     if (win) opening.delete(win);
+    paperIpc?.removeListener('paper:present', presented);
     contents?.removeListener('render-process-gone', abort);
     sheet?.finish(shown);
   }
@@ -439,13 +440,31 @@ function openDrawerWindow({ BrowserWindow, kind, point, fx, options, file, attac
     finish(false);
     if (win && !win.isDestroyed()) win.destroy();
   }
+  function reveal() {
+    if (done) return;
+    if (win.isDestroyed() || !valid(win)) return abort();
+    finish(win.isVisible() && !win.flyingHome);
+  }
+  function presented(event) {
+    if (event.sender !== contents || event.senderFrame !== contents.mainFrame) return;
+    reveal();
+  }
   function handoff() {
     if (done || !painted || !expanded) return;
     if (win.isDestroyed() || !valid(win)) return abort();
     // 拖出后切到别处，迟到的首帧不能把焦点抢回去。
     if (source && BrowserWindow.getFocusedWindow() !== source) win.showInactive();
     else { win.show(); win.focus(); }
-    finish(true);
+    if (!sheet || done) return finish(true);
+    // ready-to-show 只说明隐藏时画过首帧。显示后让本窗预加载确认又有一次绘制机会。
+    // 锁屏或退到后台时帧回调可能暂停，已显示的实窗不能被假纸长期盖住。
+    clearTimeout(timer);
+    timer = setTimeout(reveal, 850);
+    timer.unref?.();
+    paperIpc = contents.ipc;
+    paperIpc.on('paper:present', presented);
+    try { contents.send('paper:present'); }
+    catch { abort(); }
   }
   try {
     win = new BrowserWindow(options);

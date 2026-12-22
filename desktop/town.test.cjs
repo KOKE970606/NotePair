@@ -596,7 +596,7 @@ test('跨窗口边界后创建独立浮窗，框内保留原位置；独立图�
 test('小镇窗口的运行文件进入应用清单，HTML 引用文件齐全', () => {
   const packageFiles = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'))).build.files;
   const expected = [
-    'town.cjs', 'town-preload.cjs', 'town.html', 'town.css', 'town.js',
+    'town.cjs', 'town-preload.cjs', 'town.html', 'town.css', 'town.js', 'town-opening.js',
     'town-drinks.js', 'town-stamps.js', 'town-calendar.js', 'town-kit.js', 'town-sheets.js', 'town-float.js', 'town-boot.js',
   ];
   for (const name of expected) { assert.ok(packageFiles.includes(name), name); assert.ok(fs.existsSync(path.join(__dirname, name))); }
@@ -1834,6 +1834,7 @@ test('面板首开先转身再建窗，只补尚未走完的时间。重复打�
   board.emit('ready-to-show');
   assert.equal(board.visible, true);
   assert.equal(latest().delay, 0);
+  assert.equal(latest().sentAt - latest().startedAt, 300);
   h.controller.show(true);
   assert.equal(reactions.length, 1);
   const closing = h.controller.show(false);
@@ -1861,6 +1862,22 @@ test('面板首开先转身再建窗，只补尚未走完的时间。重复打�
   third.emit('ready-to-show');
   const duration = require('./fx-layer.cjs').readFeel().window.openDelayMs;
   assert.equal(third.webContents.sent.find(([name]) => name === 'town:motion')[1].delay, Math.max(0, duration - 90));
+});
+
+test('仅可见面板重新加载时接续纸面，退出登录主动重置画面', t => {
+  const h = setup(t);
+  h.controller.show(true);
+  const board = h.windows[0];
+  const motions = () => board.webContents.sent.filter(([ch]) => ch === 'town:motion').map(([, event]) => event.kind);
+  board.emit('ready-to-show');
+  board.webContents.emit('did-finish-load');
+  assert.deepEqual(motions(), ['open']);
+  board.webContents.emit('did-finish-load');
+  assert.deepEqual(motions(), ['open', 'resume']);
+  h.controller.stop();
+  board.webContents.emit('did-finish-load');
+  assert.deepEqual(motions(), ['open', 'resume', 'reset']);
+  assert.equal(board.visible, false);
 });
 
 test('未就绪面板取消、重开和退出登录的最终意图约束迟到首帧', async t => {
@@ -1967,10 +1984,10 @@ test('R5：快速开关小镇不被迟到 flush 隐藏；连续切日丢弃过�
   assert.equal(store.state.viewDate, '2026-11-02');
 
   // 验证源码守卫：motionSeq / foldSeq / lostpointercapture / tearAway blur
-  const bootJs = fs.readFileSync(path.join(__dirname, 'town-boot.js'), 'utf8');
+  const openingJs = fs.readFileSync(path.join(__dirname, 'town-opening.js'), 'utf8');
   const floatJs = fs.readFileSync(path.join(__dirname, 'town-float.js'), 'utf8');
   const townJs = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
-  assert.match(bootJs, /motionSeq/);
+  assert.match(openingJs, /motionSeq/);
   assert.match(floatJs, /foldSeq/);
   assert.match(floatJs, /lostpointercapture/);
   assert.match(townJs, /node\.contains\(document\.activeElement\)\) document\.activeElement\.blur\(\)/);

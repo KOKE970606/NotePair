@@ -88,27 +88,35 @@ test('向导和卸载器按 Windows 主语言号选简中或英文，静默时�
   assert.match(nsis, /CopyFileW\(w r1, w r0, i 1\)[\s\S]*?Call npCheckLink\s+\$\{If\} \$npOwned = 1\s+!insertmacro npClean/);
   assert.match(nsis, /npCheckLink\s+\$\{If\} \$npOwned = 1\s+StrCpy \$0 \$npLink\s+System::Call 'kernel32::DeleteFileW/);
   assert.match(nsis, /GetPath[\s\S]*?\$INSTDIR\\\$\{PRODUCT_FILENAME\}\.exe[\s\S]*?CompareStringOrdinal[\s\S]*?GetArguments[\s\S]*?StrCmp \$2 ""[\s\S]*?PKEY_AppUserModel_ID[\s\S]*?CompareStringOrdinal.*APP_ID/);
+  // Windows 目标路径不区分大小写，AppUserModelID 必须逐字匹配。
+  assert.match(nsis, /CompareStringOrdinal\(w r2, i -1, w r4, i -1, i 1\)/);
+  assert.match(nsis, /CompareStringOrdinal\(p r7, i -1, w "\$\{APP_ID\}", i -1, i 0\)/);
   assert.match(nsis, /!ifdef NP_PERSONAL\s+StrCpy \$npAllowLegacy 1[\s\S]*?StrCpy \$npAllowLegacy 0\s+!else/);
 });
 
 // 快捷方式使用内存替身。模拟新钩子接手时仍存在的文件，不假设旧版卸载器一定保留了它们。
-for (const [id, product, zh, en, ...legacy] of editions) {
-  test(product + ' 的首装、覆盖、换语言、卸载、冲突与取消（快捷方式替身）', () => {
-    const exe = product.endsWith(' QA') ? 'DouBear' : product;
-    const target = 'D:\\安装 样例\\' + product + '\\' + exe + '.exe';
-    const link = { target, id, args: '' };
-    const owned = (name, file) => file && file.target === target && file.args === '' &&
-      (file.id === id || (product === 'DouBear' && legacy.includes(name) && !file.id));
-    function apply(files, name, action) {
-      if (action === 'cancel' || action === 'updated') return;
-      if (action !== 'uninstall') {
-        if (!files.has(name)) files.set(name, link);
-        if (!owned(name, files.get(name))) return;
-      }
-      for (const old of new Set([...legacy, zh, en])) {
-        if ((action === 'uninstall' || name !== old) && owned(old, files.get(old))) files.delete(old);
-      }
+function linkFixture([id, product, zh, en, ...legacy]) {
+  const exe = product.endsWith(' QA') ? 'DouBear' : product;
+  const target = 'D:\\安装 样例\\' + product + '\\' + exe + '.exe';
+  const link = { target, id, args: '' };
+  const owned = (name, file) => file?.target?.toUpperCase() === target.toUpperCase() && file.args === '' &&
+    (file.id === id || (product === 'DouBear' && legacy.includes(name) && !file.id));
+  function apply(files, name, action) {
+    if (action === 'cancel' || action === 'updated') return;
+    if (action !== 'uninstall') {
+      if (!files.has(name)) files.set(name, link);
+      if (!owned(name, files.get(name))) return;
     }
+    for (const old of new Set([...legacy, zh, en])) {
+      if ((action === 'uninstall' || name !== old) && owned(old, files.get(old))) files.delete(old);
+    }
+  }
+  return { exe, link, product, zh, en, legacy, apply };
+}
+
+for (const edition of editions) {
+  const { product, zh, en, legacy, exe, link, apply } = linkFixture(edition);
+  test(product + ' 的首装、覆盖、换语言、卸载、冲突与取消（快捷方式替身）', () => {
     const files = new Map();
     apply(files, zh, 'install');
     assert.deepEqual([...files], [[zh, link]]);
@@ -132,7 +140,7 @@ for (const [id, product, zh, en, ...legacy] of editions) {
       assert.deepEqual([...collision], [[zh, other], [legacy[0], other]]);
     }
     // 即使是同名可执行文件，只认本版约定的入口。
-    for (const [otherId, , ...names] of editions) if (otherId !== id) {
+    for (const [otherId, , ...names] of editions) if (otherId !== link.id) {
       const others = new Map(names.map(name => [name, link]));
       const before = [...others];
       apply(others, zh, 'install');
@@ -141,6 +149,35 @@ for (const [id, product, zh, en, ...legacy] of editions) {
     }
   });
 }
+
+test('四版共存时隔离两个入口，旧名回流后再升级和卸载仅处理所属版本', () => {
+  const all = editions.map(linkFixture);
+  for (const current of all) {
+    const menu = new Map(), desktop = new Map();
+    for (const app of all) {
+      app.apply(menu, app.zh, 'install');
+      app.apply(desktop, app.zh, 'install');
+    }
+    assert.equal(menu.size, all.length);
+    // 模拟旧安装器回退后留下的入口。只对个人版允许无标识的旧名。
+    const { apply, zh, en, link, legacy: [old] } = current;
+    const prior = { ...link, target: link.target.toLowerCase(), id: current.product === 'DouBear' ? '' : link.id };
+    const other = { ...link, id: link.id.toUpperCase() };
+    const untouched = new Map(menu);
+    untouched.delete(zh);
+    for (const files of [menu, desktop]) {
+      files.delete(zh);
+      files.set(old, prior);
+    }
+    desktop.set(en, other);
+    for (const files of [menu, desktop]) apply(files, en, 'silent');
+    assert.deepEqual(menu, new Map([...untouched, [en, link]]));
+    assert.deepEqual(desktop, new Map([...untouched, [old, prior], [en, other]]));
+    for (const files of [menu, desktop]) apply(files, zh, 'uninstall');
+    assert.deepEqual(menu, untouched);
+    assert.deepEqual(desktop, new Map([...untouched, [en, other]]));
+  }
+});
 
 // 不能调用 electron-builder 的完整构建，它会执行中间产物。这里只调用本机 makensis，
 // 用二进制读取器拆出卸载器，按本仓库锁定的 NSIS 3.0.4.1 格式读取两张语言表。

@@ -87,6 +87,7 @@ Pass the text as data, preferably as separate arguments. For long passages with 
 | What the user wants | How to do it |
 |---|---|
 | Add a photo or edit a photo card | Use `photo add` for a standalone card and `photo update` for today’s caption, frame, tape, angle, position or size. |
+| Insert or remove an image on a sketchboard | In development builds, check today’s board and version with `sketch read`. Use `sketch image add --id BOARD_ID --version VERSION --file LOCAL_IMAGE` for a frameless image. Verify the image component and connected lines. Once the user confirms the scope, use `sketch image remove --id BOARD_ID --version VERSION --shape COMPONENT_ID` and read back the board. This leaves Photo Wall and the source file untouched. |
 | Organize existing photos or fill empty captions | In development builds, use `photo organize` to preview tags and missing captions on current and past cards. Show the overall plan first and wait for confirmation. |
 | Look through photos for inspiration | `photo open` opens Photo Wall. Look up metadata by date or tag with `photo list` only on explicit request. Keep photos in place. Never copy, download and repost them or send them to another board. |
 | Add a bear or directional arrow | Use `sticker list` for designs and placements, `sticker add` to place one, `sticker update` to move or resize it and `sticker remove` to remove just that instance. The Board is the default. Specify `--sketch` for a sketchboard. Supply a stable `--key` on creation to prevent duplicates. |

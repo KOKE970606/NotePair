@@ -22,7 +22,7 @@ function profile(options) {
 const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'height', 'x', 'y', 'color',
   'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'template', 'sections', 'json', 'weather', 'mood',
   'frame', 'tape-layout', 'tape-count', 'rot', 'line', 'state', 'side',
-  'cursor', 'tag', 'sketch', 'art', 'size', 'key', 'from', 'to', 'output'];
+  'cursor', 'tag', 'sketch', 'shape', 'art', 'size', 'key', 'from', 'to', 'output'];
 async function main(args) {
   // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项；负角度 --rot -12 也要原样接收。
   args = [...args];
@@ -124,8 +124,8 @@ async function main(args) {
     options[key] = Number(options[key]);
   }
   const sketchWrite = ['sketch create', 'sketch update', 'sketch patch'].includes(command);
-  if (command === 'photo add') {
-    if (!file || stdin || json !== undefined) throw Error('请用 --file 指定相纸原图');
+  if (command === 'photo add' || command === 'sketch image add') {
+    if (!file || stdin || json !== undefined) throw Error('请用 --file 指定图片文件');
     const stat = fs.statSync(file);
     if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw Error('请使用 8 MB 以内的图片文件');
     options.name = path.basename(file);

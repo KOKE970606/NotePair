@@ -57,6 +57,66 @@ test('两窗同一份加载脚本与样式都在打包清单内，减少动画�
   assert.match(read('paper-loading.css'), /prefers-reduced-motion: no-preference/);
 });
 
+test('假纸展开时已出现有熊，不等展开回执；快开与减少动画不留下迟到的提示', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const ui = create('zh-CN'), events = [], calm = { matches: false };
+  let pull, root, node;
+  const element = () => ({
+    style: {}, children: [], dataset: {}, setAttribute() {},
+    append(n) { this.children.push(n); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    hasChildNodes() { return this.children.length > 0; },
+  });
+  const layer = { append(next) { node = next; } };
+  const template = { content: { firstElementChild: { cloneNode() {
+    root = element();
+    return {
+      style: {}, classList: { toggle() {} }, remove() { this.removed = true; },
+      querySelector(s) { return s === 'h1' ? element() : root; }, querySelectorAll() { return []; },
+      animate(_, { duration }) { return { finished: new Promise(resolve => setTimeout(resolve, duration)) }; },
+    };
+  } } } };
+  const fx = new Proxy({
+    onTrayPull(fn) { pull = fn; }, flight(id, stage) { events.push([id, stage]); },
+  }, { get: (obj, name) => obj[name] || (() => {}) });
+  const context = vm.createContext({
+    window: { fx }, NotePair: ui, matchMedia: () => calm, Date, setTimeout, clearTimeout,
+    document: { createElement: element, getElementById: id => id === 'openingPaper' ? template : layer },
+  });
+  for (const file of ['paper-loading.js', 'kb-words.js', 'photo-words.js', 'fx.js']) vm.runInContext(read(file), context);
+  const open = (id, kind) => pull({ phase: 'unfold', kind, id, startedAt: Date.now(),
+    cursor: { x: 120, y: 85 }, rect: { x: 10, y: 20, width: 800, height: 600 } });
+  open(1, 'kb');
+  t.mock.timers.tick(109);
+  assert.equal(root.hasChildNodes(), false);
+  t.mock.timers.tick(1);
+  assert.equal(root.children[0].textContent, '正在翻目录…');
+  assert.deepEqual(events, []);
+  ui.set('en');
+  assert.equal(root.children[0].textContent, 'Loading topics…');
+  t.mock.timers.tick(250);
+  await Promise.resolve();
+  assert.deepEqual(events, [[1, 'expanded']]);
+  pull({ phase: 'handoff', id: 1, shown: true });
+  assert.ok(root.hasChildNodes());
+  t.mock.timers.tick(140);
+  await Promise.resolve();
+  assert.ok(node.removed);
+  assert.equal(root.hasChildNodes(), false);
+  calm.matches = true;
+  open(2, 'photos');
+  assert.deepEqual(events.at(-1), [2, 'expanded']);
+  pull({ phase: 'handoff', id: 2, shown: true });
+  assert.ok(node.removed);
+  t.mock.timers.tick(500);
+  assert.equal(root.hasChildNodes(), false);
+  open(3, 'photos');
+  t.mock.timers.tick(110);
+  assert.equal(root.children[0].textContent, 'Loading photos…');
+  pull({ phase: 'handoff', id: 3, shown: false });
+  assert.ok(node.removed);
+});
+
 test('知识库初次聚焦不重复读，快回不闪，慢回先目录再正文，等待时切语言不重拉', async () => {
   const { jobs, nodes, timers, events, ui, respond } = mount();
   events.focus();
@@ -130,13 +190,13 @@ test('FX 与迟到首帧共用松手时钟，图、逐字和墨点延续进度�
   }
   const fx = createLoader(null, now);
   const [pending] = timers;
-  assert.equal(pending.delay, 360);
-  now += 240;
+  assert.equal(pending.delay, 110);
+  now += 75;
   const early = createLoader('?paperStart=100000');
-  assert.equal([...timers].at(-1).delay, 120);
+  assert.equal([...timers].at(-1).delay, 35);
   assert.equal(early.root.children.length, 0);
   early.loader.finish();
-  now += 120;
+  now += 35;
   timers.delete(pending);
   pending.fn();
   assert.equal(fx.root.style.animationDelay, '0ms');
@@ -161,6 +221,6 @@ test('FX 与迟到首帧共用松手时钟，图、逐字和墨点延续进度�
     assert.equal([...timers][0].delay, 360);
     invalid.loader.finish();
   }
-  assert.equal(createLoader('?paperStart=' + (now - 10000)).root.style.animationDelay, '-9640ms');
+  assert.equal(createLoader('?paperStart=' + (now - 10000)).root.style.animationDelay, '-9890ms');
   assert.equal(timers.size, 0);
 });

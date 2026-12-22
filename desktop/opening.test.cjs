@@ -1,6 +1,9 @@
 // 只模拟窗口、屏幕和时间，不创建 Electron 实窗或触碰真实桌面。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { createFxLayer, openDrawerWindow, frontDrawerWindow } = require('./fx-layer.cjs');
 
@@ -16,6 +19,8 @@ function setup(t) {
       if (options.fail) throw Error('模拟创建失败');
       this.visible = false;
       this.webContents = new EventEmitter();
+      this.webContents.ipc = new EventEmitter();
+      this.webContents.mainFrame = {};
       this.webContents.setWindowOpenHandler = () => {};
       this.webContents.send = (channel, data) => events.push({ channel, ...data });
       windows.push(this);
@@ -62,7 +67,10 @@ function setup(t) {
     return windows.at(-1);
   }
   const expanded = (id = last('unfold').id, sender = layer.webContents) => ipcMain.emit('fx:flight', { sender }, id, 'expanded');
-  return { layer, release, create, expanded, events, last, fx, blur() { focused = null; }, logout() { valid = false; } };
+  function present(win, senderFrame = win.webContents.mainFrame, sender = win.webContents) {
+    win.webContents.ipc.emit('paper:present', { sender, senderFrame });
+  }
+  return { layer, release, create, expanded, present, events, last, fx, blur() { focused = null; }, logout() { valid = false; } };
 }
 
 test('松手先投递展开再建窗，跨屏坐标保持 DIP，实窗先就绪也要等本次展开', async t => {
@@ -84,8 +92,13 @@ test('松手先投递展开再建窗，跨屏坐标保持 DIP，实窗先就绪�
   assert.equal(win.visible, false);
   h.expanded();
   await Promise.resolve();
-  assert.deepEqual(h.events.slice(-3).map(e => e.phase), ['show', 'focus', 'handoff']);
+  assert.deepEqual(h.events.slice(-3).map(e => e.phase || e.channel), ['show', 'focus', 'paper:present']);
+  h.present(win, {});
+  h.present(win, win.webContents.mainFrame, h.layer.webContents);
+  assert.equal(h.last('handoff'), undefined);
+  h.present(win);
   assert.equal(h.last('handoff').shown, true);
+  assert.equal(win.webContents.ipc.listenerCount('paper:present'), 0);
   t.mock.timers.tick(700);
   t.mock.timers.tick(120);
   assert.equal(h.layer.visible, false);
@@ -107,6 +120,8 @@ test('快速甩出无需等轮询，纸先到位会保持到首帧，用户已�
   assert.equal(win.visible, true);
   assert.ok(h.last('inactive'));
   assert.equal(h.last('focus'), undefined);
+  assert.equal(h.last('handoff'), undefined);
+  h.present(win);
   assert.equal(h.last('handoff').shown, true);
 });
 
@@ -149,6 +164,10 @@ test('动画丢回执仍显示就绪实窗，首帧超时则撤掉假纸和未�
   t.mock.timers.tick(850);
   await Promise.resolve();
   assert.equal(live.visible, true);
+  assert.equal(h.last('handoff'), undefined);
+  t.mock.timers.tick(850);
+  assert.equal(h.last('handoff').shown, true);
+  assert.equal(live.webContents.ipc.listenerCount('paper:present'), 0);
   h.release('photos');
   const late = h.create('photos');
   t.mock.timers.tick(10000);
@@ -157,4 +176,56 @@ test('动画丢回执仍显示就绪实窗，首帧超时则撤掉假纸和未�
   assert.equal(late.dead, true);
   assert.equal(late.visible, false);
   assert.equal(h.last('handoff').shown, false);
+});
+
+test('实窗等待第二帧时切换账户、关闭、崩溃或收回，结束交接且不留下监听', async t => {
+  const h = setup(t);
+  for (const reason of ['close', 'crash', 'fly', 'logout']) {
+    h.release('kb');
+    const win = h.create(), web = win.webContents;
+    win.emit('ready-to-show');
+    h.expanded();
+    await Promise.resolve();
+    assert.equal(web.ipc.listenerCount('paper:present'), 1);
+    if (reason === 'close') win.destroy();
+    if (reason === 'crash') web.emit('render-process-gone');
+    if (reason === 'fly') win.flyingHome = true;
+    if (reason === 'logout') h.logout();
+    web.ipc.emit('paper:present', { sender: web, senderFrame: web.mainFrame });
+    assert.equal(win.isDestroyed(), reason !== 'fly');
+    assert.equal(web.ipc.listenerCount('paper:present'), 0);
+    assert.equal(h.last('handoff').shown, false);
+  }
+  t.mock.timers.tick(12000);
+  assert.equal(h.events.filter(e => e.phase === 'handoff').length, 4);
+});
+
+test('两窗预加载仅回应本窗一次请求，等 DOM 就绪及两帧，不传数据或向页面新增方法', async () => {
+  for (const name of ['kb', 'photo']) {
+    const ipcRenderer = new EventEmitter(), window = new EventEmitter(), frames = [], sent = [], bridges = {};
+    window.addEventListener = window.once.bind(window);
+    ipcRenderer.sendSync = () => 'zh-CN';
+    ipcRenderer.send = (...args) => sent.push(args);
+    const contextBridge = { exposeInMainWorld: (key, value) => { bridges[key] = value; } };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, name + '-preload.cjs'), 'utf8'), {
+      require: () => ({ ipcRenderer, contextBridge }), window, requestAnimationFrame: fn => frames.push(fn),
+    });
+    assert.equal(Object.keys(bridges).length, 2);
+    assert.equal(Object.values(bridges).some(b => 'present' in b), false);
+    if (name === 'kb') window.emit('DOMContentLoaded');
+    ipcRenderer.emit('paper:present');
+    ipcRenderer.emit('paper:present');
+    if (name === 'photo') {
+      await Promise.resolve();
+      assert.equal(frames.length, 0);
+      window.emit('DOMContentLoaded');
+    }
+    await Promise.resolve();
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.deepEqual(sent, []);
+    frames.shift()();
+    assert.deepEqual(sent, [['paper:present']]);
+    assert.equal(frames.length, 0);
+  }
 });

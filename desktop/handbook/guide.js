@@ -500,6 +500,7 @@ function mount(state) {
     smenu: [
       msg('sketchCorner'),
       [
+        [8, msg('insertImage'), msg('insertImageHint')],
         [10, msg('favorite'), msg('favoriteHint')],
         [1, msg('save'), msg('star')],
         [2, msg('carry'), msg('sketchCarry')],

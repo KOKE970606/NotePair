@@ -111,6 +111,9 @@ section:nth-child(even) .ll-imprint { transform: rotate(2.8deg); }
 .mini-tag.is-more { background: #ebe4d5; color: #7e715f; cursor: default; pointer-events: none; clip-path: none; border-radius: 5px; font-family: var(--ll-reading-font); }
 .paper { position: absolute; inset: 0; border: 16px solid transparent; border-image: url('../assets/art/town-v1/polaroid-next/paper-base.webp') 96 fill / 16px / 0 stretch; }
 .picture { position: relative; display: block; width: 100%; background: #e9dfcd; }
+.picture > .paper-loading { gap: 6px; font-size: 14px; }
+.picture > .paper-loading::before { width: 52px; }
+.picture > .paper-loading .paper-loading-ink { letter-spacing: .5px; }
 .picture img { display: block; width: 100%; height: auto; }
 .picture img:not(.ready) { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {

@@ -1,5 +1,5 @@
 <meta charset="utf-8">
-<title>手账熊程序地图</title>
+<title>NotePair 程序地图</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -112,8 +112,8 @@ footer { color: var(--soft); font-size: 13px; }
 <div class="wrap">
 <header>
   <div class="eyebrow">0.6.7 · 2026-12-21</div>
-  <h1>手账熊程序地图</h1>
-  <p class="lead">手账熊由两个程序组成：每台电脑上的<strong>桌面程序</strong>（桌宠、小镇、桌面贴、知识库、照片墙），和一台<strong>主机</strong>（存所有内容、在后台叫熊整理）。下面六张图依次讲：谁和谁说话，一张贴怎么存下来，后台在做什么，数据放在哪，怎么检核和发布，以及以后上公网要改哪几处。</p>
+  <h1>NotePair 程序地图</h1>
+  <p class="lead">NotePair（原项目名为手账熊，DouBear）由两个程序组成。每台电脑上的<strong>桌面程序</strong>（有熊、面板、桌面贴、知识库、照片墙），和一台<strong>主机</strong>（存所有内容、在后台叫熊整理）。下面六张图依次说明谁和谁说话，一张贴怎么存下来，后台在做什么，数据放在哪，怎么检核和发布，以及以后上公网要改哪几处。</p>
   <nav aria-label="目录"><ol>
     <li><a href="#overview">全貌</a></li>
     <li><a href="#save">一张贴怎么存下来</a></li>
@@ -130,10 +130,11 @@ footer { color: var(--soft); font-size: 13px; }
 <section id="overview">
   <h2>公开版的两种打开方式</h2>
   <p><strong>单机版</strong>　桌面进程通过 IPC 启动内置 Node.js，绑定 127.0.0.1 临时端口，每次启动生成新的访问口令。自动打开本机个人手账，退出保存后关闭子进程。本机稿和缓存使用固定分区，数据存入 <code>%LOCALAPPDATA%\DouBearSolo</code>。</p>
-  <p>小镇的「配置 AI / 我的 AI」打开隔离设置窗口 <code>/admin#model</code>，仅显示我的 AI、后台、错误记录、统计、知识库、备份六页。没有管理登录、退出、寄信、主机、密码或检核模拟入口。单机专用的 <code>POST /api/admin/personal-model</code> 一次保存接口、共用模型。同一地址留空沿用密钥，换地址必须重填。停用或改用模拟后保存会清除密钥。有熊模板册在本机排版。云端整理请求发送给所选服务商。</p>
-  <p>开发检核用 <code>检核单机版.bat</code> → <code>check-solo.mjs</code> → <code>main.cjs --solo-check</code>。仅开发环境启用，每次在 <code>.tmp/solo-check/</code> 下开新目录，直接打开小镇和设置，不启用收纳盒。收起小镇时退出。</p>
+  <p>面板的「配置 AI / 我的 AI」打开隔离设置窗口 <code>/admin#model</code>，仅显示我的 AI、后台、错误记录、统计、知识库、备份六页。没有管理登录、退出、寄信、主机、密码或检核模拟入口。单机专用的 <code>POST /api/admin/personal-model</code> 一次保存接口、共用模型。同一地址留空沿用密钥，换地址必须重填。停用或改用模拟后保存会清除密钥。有熊模板册在本机排版。云端整理请求发送给所选服务商。</p>
+  <p>开发检核用 <code>检核单机版.bat</code> → <code>check-solo.mjs</code> → <code>main.cjs --solo-check</code>。仅开发环境启用，每次在 <code>.tmp/solo-check/</code> 下开新目录，直接打开面板和设置，不启用收纳盒。收起面板时退出。</p>
   <p><strong>自部署版</strong>　主机 ZIP 监听本机 16831，也可主动选择可信局域网。管理页仅主机本机可用。客户端填写地址并登录。主机和客户端分别使用本机应用数据目录里的 <code>DouBearHost\journal</code> 和 <code>DouBearClient</code>。</p>
   <p>以上两种公开包均手动更新。下图的 6820 端口及签名更新流程适用于原开发与签名部署。</p>
+  <p><code>scripts/release-public.mjs</code> 为新版公开发行准备中英文说明和四个附件，包括单机安装包、自部署客户端安装包、主机 ZIP 与 <code>SHA256SUMS.txt</code>。历史版本的短片保持原样，新版无需准备或上传视频。</p>
   <h2>全貌：桌面程序、主机与本机命令行</h2>
   <p class="lead">桌面程序里，页面只管画和接手势；真正存东西、和主机说话的是主进程。主机只有一个 Node 进程，内容都在一个 SQLite 库里。</p>
   <figure>
@@ -207,8 +208,12 @@ footer { color: var(--soft); font-size: 13px; }
     <li>变动先预览。<code>POST /api/notes/photos/tags</code> 整批核对后更新原有标签表。清理重复件还要原生确认，<code>POST /api/notes/photos/purge-duplicate</code> 每张复核保留件、原图字节与引用，异常即停，已经完成的逐项报告。</li>
     <li><code>drink water coffee</code> 一次记入两种饮品。沿用今天各自的饮品栏，缺的自动摆放。每杯追加一行手账时区的时间，回执给出各自新增和累计杯数。</li>
     <li>随手记 <code>jot</code> 只发一次 <code>note create</code>。桌面端选纸色，<code>pen-paper.mjs</code> 沿用粘贴排版和 v2 正文，按内容与画板已有的可见范围估算宽高、避开旧贴。命令行只回成功标记、编号、保存状态与位置提示，无需截图或控制窗口。详见<a href="../desktop/cli/reference.md">命令参考</a>。</li>
-    <li><strong>面板首帧和数据加载（13I 第五批）</strong>　<code>town.cjs</code> 让有熊转身与创建面板并行。<code>ready-to-show</code> 到达后，<code>town-boot.js</code> 只补转身剩余的等待时间。从抽屉拖出知识库或照片墙时，<code>fx-layer.cjs</code> 让动画层从松手点展开纸面，同时建立独立窗口。复用 <code>fx:tray-pull</code> 的 <code>unfold</code>、<code>handoff</code> 阶段和 <code>fx:flight</code> 的 <code>expanded</code> 回执，没有新增 IPC 通道。展开完成且实窗首帧就绪后交接，动画没有回执时有超时保护。用户已切走时不抢回焦点。</li>
-    <li>首帧不等目录、正文或缩图。动画层和两扇实窗都在各自页面脚本前加载 <code>paper-loading.js</code> 和 <code>paper-loading.css</code>。<code>fx-layer.cjs</code> 记下松手的 <code>Date.now()</code>，通过 <code>unfold</code> 消息中的 <code>startedAt</code> 和本地 <code>loadFile</code> 查询参数 <code>paperStart</code> 传给两边。首次等待满 360 毫秒才显示有熊。迟到的实窗用负动画延迟接续图文与墨点。缺省、未来或早于 10 秒前的时间戳都忽略，普通打开、翻页和重试按本次请求计时。切换语言只换提示，不重发请求。知识库按请求顺序丢弃过期响应，目录和正文分步呈现。照片墙先按列表排相纸，再逐张显示附近的缩图。</li>
+    <li><strong>面板首帧（13I 第六批）</strong>　<code>town.cjs</code> 同时启动有熊转身和建窗。<code>town.html</code> 先用 <code>data-town-start</code> 隐藏面板，<code>board-words.js</code> 后依次加载 <code>paper-loading.js</code>、<code>town-opening.js</code>，再加载照片、模板和编辑器脚本。<code>town-preload.cjs</code> 在页面接线前只暂存最后一个 <code>town:motion</code> 动作，不存手账快照。<code>town-opening.js</code> 接手透明度和 <code>data-town-wait</code> 后解除启动隐藏。桌面贴直接跳过面板开场。</li>
+    <li><strong>动作与内容分开</strong>　<code>ready-to-show</code> 后补足转身剩余时间，扣除建窗和动作投递耗时。<code>town-boot.js</code> 先订阅状态再初读，已有新广播时忽略迟到的初读。身份未定的空快照继续等待，首份可用快照渲染后立即撤提示。初读失败或等待 8 秒后显示可收起的提示，有效快照迟到仍能接上。退出账号时 <code>reset</code> 隐藏旧内容并使旧初读失效。可见窗口重新加载时用 <code>resume</code> 接续，避免重播或抢焦点。</li>
+    <li><strong>抽屉窗交接</strong>　拖出知识库或照片墙时，<code>fx-layer.cjs</code> 同时发送 <code>fx:tray-pull</code> 的 <code>unfold</code> 阶段并建窗。收到实窗 <code>ready-to-show</code> 和 <code>fx:flight</code> 的 <code>expanded</code> 回执才显示实窗。展开回执超时 850 毫秒可继续，窗口首帧超时 10 秒则撤销。用户已切走时不抢焦点。</li>
+    <li><strong><code>paper:present</code></strong>　显示后主进程只向该实窗发送一次无参请求。<code>kb-preload.cjs</code> 或 <code>photo-preload.cjs</code> 等 <code>DOMContentLoaded</code> 和两次 <code>requestAnimationFrame</code> 后原通道无参回执。这只表示页面有过绘制机会。主进程在该窗的 <code>webContents.ipc</code> 核对发送方及主框架，复核账号和窗口状态后发 <code>handoff</code> 淡出动画层。850 毫秒无回执时复核并收尾。关闭或渲染进程退出时解除监听、撤纸。无全局监听，无新增页面接口。</li>
+    <li><strong>有熊与首屏</strong>　<code>paper-loading.js</code> 和 <code>paper-loading.css</code> 共用一套提示。面板从转身、抽屉窗从松手起算，等待 110 毫秒后显示。动画层的 <code>startedAt</code> 与实窗的 <code>paperStart</code> 共用松手时刻，负动画延迟接续图文。没有有效起点、普通翻页或重试按请求延后 360 毫秒。快请求结束就撤提示，减少动画时用静态图文。切语言不重发请求。</li>
+    <li>知识库先排目录再显示正文，丢弃过期响应。照片墙先排列表，批量测量相纸高度，再按最短列落位。首批缩图未到时把提示收进第一张空相纸，首张可用缩图到达或第一张加载失败就让开。附近的缩图最多并发请求四张。</li>
     <li>抽屉里的相机拉出独立照片墙（<code>photo-window.cjs</code>）；书本拉出独立知识库窗口（<code>kb-window.cjs</code>，与之对称）。收起小镇后仍可翻看，换号时收回。图片魔数、8 MB 上限与 GIF/WebP 尺寸解析收敛至 <code>image-format.cjs</code> 供小镇、正式存储与熊 CLI 共用；每日整理卡弹窗与呈现拆至 <code>town-review.js</code>。</li>
     <li>信封左边的使用手册经 <code>town:open-handbook</code> 打开独立窗口（<code>handbook-window.cjs</code>）。收起面板不影响演示，重复打开聚焦原窗。<code>handbook/preload.cjs</code> 只同步语言和请求关闭本窗（<code>handbook:close</code>）。演示用本地样例，不调用 CLI 或模型。</li>
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。永久删除前由原生对话框确认。</li>
@@ -307,6 +312,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>有标签的一条也能汇总，汇总和失效判断都取最新 120 条。匹配时以 <code>summary.sourceCount</code> 标明实际覆盖数，过期时为 null。四组设置在 <code>settings.ts</code> 的 <code>MODULES</code> 里列出。</li>
     <li>涂鸦板「请熊搬进知识库」和 <code>sketch star</code> 都在 v1 原板保存 <code>starNote</code>。主机只提取填过的文字和关系，复用 <code>kb_sends</code> 寄送去重。知识库用 <code>kind=sketch</code>、日期和原编号回到原板。扣星保留已整理的条目，跨日副本不带原星。</li>
     <li>面板来信和管理预览共用 <code>letter.js</code>。打开来信目录不记已读。每日整理和模板册使用原窗口内的居中弹窗。桌面涂鸦板经 <code>town:template-view</code> 临时切换显示范围，只接受本浮窗主框架的贴号与开关，关册或重载后还原，不改纸张尺寸。</li>
+    <li>涂鸦板「⋯」或空白处右键放图，图片右键移除。熊 CLI 的 <code>sketch image add</code> 和 <code>sketch image remove</code> 复核今天的板号和版本。原图经本机暂存关联到这张板，组件只存编号与摆放。移除组件和相连的线保留原文件，不调用照片墙删除。</li>
     <li>涂鸦板底栏「模板」与熊 CLI 共用 <code>doodle-cards.js</code> 的九种卡片。五种可选布局，CLI 保留 1–4 区。新板与模板按可见宽高适配。<code>town:doodle-template</code> 核对窗口、账号、日期与原件。当天空板原位铺开，已有内容时另建。<code>doodle-templates.js</code> 校验收藏、兼容旧分组，并与 CLI 共用色板和单行 Tab 分栏。<code>doodle-snap.js</code> 计算移动对齐、等距与拉角等宽等高，辅助线仅留在交互层。CLI 可用 <code>sketch patch</code> 指定 <code>align</code>。图形保留原编号切换框形，<code>highlight</code> 和 <code>highlightColor</code> 控制文字底刷与色带颜色。每日整理按 sampleText、sampleLabel 过滤未改写的样例。从「⋯」收藏当前板，不带照片及其关联线。按 templateScope 分主机和账号存于客户端 localStorage。组件复制通过 doodle-copy / doodle-paste 传递临时快照，粘贴时复核目标板权限。</li>
     <li>每日整理由 <code>note-review.ts</code> 提取涂鸦板文字和关系，<code>notes.sketch_before_review</code> 保留升级时的旧板版本，避免自动补发。整理接口返回 <code>sketchIds</code>，缩略图在本机绘制并可回到原板。旧客户端仍可访问原接笔接口。</li>
   </ul>

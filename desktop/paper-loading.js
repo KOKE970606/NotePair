@@ -39,9 +39,9 @@ function paperLoading(root, startedAt) {
     if (visible) return write();
     if (timer !== undefined) return;
     const age = now - startedAt;
-    const origin = Number.isSafeInteger(startedAt) && age >= 0 && age <= 10000 ? startedAt : now;
+    // 首开在纸面展开途中就落笔。翻页、重试和未提供有效起点的调用仍让快请求直接通过。
+    inkStart = Number.isSafeInteger(startedAt) && age >= 0 && age <= 10000 ? startedAt + 110 : now + 360;
     startedAt = undefined;
-    inkStart = origin + 360;
     function reveal() {
       timer = undefined;
       visible = true;

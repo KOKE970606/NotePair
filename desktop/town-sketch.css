@@ -601,6 +601,8 @@
   cursor: pointer;
 }
 
+.sketch-rclick-slip .menu-item[hidden], .sketch-image-files[hidden] { display: none; }
+.sketch-rclick-slip .insert-image { color: var(--sketch-line); }
 .sketch-rclick-slip .menu-item:hover {
   background: rgb(246 231 207 / .45);
 }

@@ -68,7 +68,13 @@ api.onSketchPhoto?.(({ id, assetId, token, url, x, y, owner, workDate }) => {
   if (floatId !== id || owner !== state?.accountName || workDate !== state.today) return;
   sketchEditors.get(id)?.acceptPhoto({ assetId, token, url }, { x, y });
 });
-api.onState(render);
+function receiveTownState(next) {
+  if (townOpening?.session === null) return;
+  if (!next) { townOpening?.failed(); return; }
+  render(next);
+  townOpening?.painted(next);
+}
+api.onState(receiveTownState);
 api.onFocus(id => focusEditor(id));
 api.onNotice(nativeNotice);
 // 桌面贴正落回画板原位：先藏着画板上这张，纸落稳了再露出来。
@@ -196,88 +202,15 @@ if (floatId && api.passThrough) {
   // 窗口重新拿到焦点时一律先关掉，别让开关停在旧状态。
   window.addEventListener('focus', () => { if (!torn.size && through) { through = false; api.passThrough(false); } });
 }
-// 小镇窗口进出（主进程发 town:motion，只画板窗口有）：打开时从小熊这里长出来，收起时缩回小熊。
-// 收起后整张保持全透明：下次窗口一摆上屏幕，先露出来的那一帧是透明的，不会闪出上次的旧画面、再卡一下换新。
-if (town && api.onMotion) {
-  const card = document.body;
-  const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  let motionFeel = { openMs: 300, closeMs: 190, fromScale: 0.42 };
-  api.feel?.().then(next => { if (next?.window) motionFeel = next.window; }, () => {});
-  let cardMotion = null, openTimer = 0, rescue = 0, motionSeq = 0;
-  const settle = visible => {
-    cardMotion?.cancel(); cardMotion = null;
-    card.style.opacity = visible ? '' : '0';
-    card.style.transformOrigin = ''; card.style.willChange = '';
-  };
-  // 原点（小熊在窗口里的位置）离窗口太远时收一收，免得缩小时整张飞出窗口外看不见。
-  const aim = origin => {
-    if (!origin) return '50% 100%';
-    const w = innerWidth, h = innerHeight;
-    const x = Math.max(-0.3 * w, Math.min(1.3 * w, origin.x)), y = Math.max(-0.3 * h, Math.min(1.3 * h, origin.y));
-    return `${Math.round(x)}px ${Math.round(y)}px`;
-  };
-  const play = (frames, ms, origin, after) => {
-    cardMotion?.cancel();
-    card.style.transformOrigin = aim(origin); card.style.willChange = 'transform, opacity';
-    const run = card.animate(frames, { duration: ms, easing: 'linear', fill: 'forwards' }); // 每段的快慢写在关键帧上
-    cardMotion = run;
-    run.finished.then(() => { if (cardMotion === run) after(); }, () => {});
-  };
-  api.onMotion(({ kind, origin, delay = 0, interrupted = false } = {}) => {
-    const seq = ++motionSeq;
-    clearTimeout(openTimer); clearTimeout(rescue);
-    const { openMs, closeMs, fromScale: s } = motionFeel;
-    // 反向操作从屏幕上这一帧接着走，不能先闪回全尺寸或空白。
-    const current = () => {
-      const style = getComputedStyle(card);
-      return { opacity: Number(style.opacity), transform: style.transform };
-    };
-    if (kind === 'close') {
-      if (calm.matches) { settle(false); return; }
-      if (!cardMotion && card.style.opacity === '0') return;
-      if (cardMotion) {
-        play([{ ...current(), easing: 'ease-in' }, { opacity: 0, transform: `scale(${s}) rotate(2deg)` }],
-          closeMs, origin, () => settle(false));
-        return;
-      }
-      play([
-        { ...current(), easing: 'cubic-bezier(.45, 0, .85, .55)' },
-        { opacity: 0.85, transform: `scale(${(1 + s) / 2}) rotate(1deg)`, offset: 0.55, easing: 'cubic-bezier(.4, 0, 1, 1)' },
-        { opacity: 0, transform: `scale(${s}) rotate(2deg)` },
-      ], closeMs, origin, () => settle(false));
-      return;
-    }
-    if (calm.matches) { settle(true); return; }
-    if (interrupted && cardMotion) {
-      play([{ ...current(), easing: 'ease-out' }, { opacity: 1, transform: 'none' }],
-        closeMs, origin, () => settle(true));
-      return;
-    }
-    settle(false);
-    // 首帧已就绪，只补小熊转身尚未走完的一拍。
-    const start = () => {
-      if (seq !== motionSeq) return;
-      play([
-      { opacity: 0, transform: `scale(${s}) rotate(-2deg)`, easing: 'ease-out' },
-      { opacity: 1, transform: `scale(${s + (1 - s) * 0.45}) rotate(-1deg)`, offset: 0.2, easing: 'cubic-bezier(.2, .75, .35, 1)' },
-      { opacity: 1, transform: 'scale(1.012) rotate(.2deg)', offset: 0.72, easing: 'ease-in-out' },
-      { opacity: 1, transform: 'none' },
-      ], openMs, origin, () => settle(true));
-    };
-    if (delay > 0) openTimer = setTimeout(start, delay);
-    else start();
-  });
-  // 兜底：窗口露出来了却一直没等到「打开」，就直接显示，绝不留一个看不见的窗口。
-  const watch = () => {
-    clearTimeout(rescue);
-    if (document.visibilityState === 'visible' && card.style.opacity === '0' && !cardMotion) rescue = setTimeout(() => { if (card.style.opacity === '0' && !cardMotion) settle(true); }, 1500);
-  };
-  document.addEventListener('visibilitychange', watch);
-  settle(false); watch();
-}
 // 第一次取状态、画出来：必须放在最后加载的这个文件的最后。普通 <script> 之间会先处理别的事件，
 // 放在前面的文件里，回复可能在后面的文件加载前就到，render 用到还没加载的函数就会报错（卡 5 踩过）。
-api.get().then(next => { render(next); if (floatId) select(floatId); });
+const initialSession = townOpening?.session;
+const initialStillCurrent = () => !state && initialSession !== null && initialSession === townOpening?.session;
+api.get().then(next => {
+  // 更晚的广播可能已先送到；初读回执不能覆盖它，也不能重新显示等待提示。
+  if (initialStillCurrent()) receiveTownState(next);
+  if (floatId) select(floatId);
+}, () => { if (initialStillCurrent()) townOpening?.failed(); });
 
 // 切换语言不重载窗口，不动编辑器正文、选区或正在输入的组合文字。
 function labelControl(el, text) {

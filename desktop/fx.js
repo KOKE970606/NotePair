@@ -285,12 +285,9 @@ function unfoldSheet({ id, kind, rect, cursor, startedAt }) {
   const loading = paperLoading(root, startedAt);
   const sheet = { node, x, y, root, loading };
   sheets.set(id, sheet);
+  loading.wait(() => NotePair.t(kind === 'kb' ? 'kb.openingIndex' : 'photoWall.loading'));
   const expanded = () => {
     if (sheet.leaving) return;
-    // 快开时给合成回执留一拍，避免只在交接瞬间闪出有熊。慢开仍按松手时刻接续墨迹。
-    sheet.timer = setTimeout(() => {
-      loading.wait(() => NotePair.t(kind === 'kb' ? 'kb.openingIndex' : 'photoWall.loading'));
-    }, 120);
     window.fx.flight(id, 'expanded');
   };
   if (calmQuery.matches) { expanded(); return; }
@@ -308,7 +305,6 @@ function handoffSheet({ id, shown }) {
   const sheet = sheets.get(id);
   if (!sheet) return;
   sheet.leaving = true;
-  clearTimeout(sheet.timer);
   const remove = () => {
     sheet.loading.finish();
     sheet.node.remove();
@@ -317,8 +313,8 @@ function handoffSheet({ id, shown }) {
   if (!shown || calmQuery.matches) return remove();
   // 未出字先停表，避免交接途中突然闪字。已出字保留到淡出结束。
   if (!sheet.root.hasChildNodes()) sheet.loading.finish();
-  // 真实窗口已 show。让合成器接一帧，再把纸面下的内容露出来。
-  const fade = sheet.node.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 24, duration: 100, fill: 'forwards' });
+  // 实窗已接手绘制。只淡出上层，实窗自身不再做第二次开场。
+  const fade = sheet.node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, fill: 'forwards' });
   fade.finished.then(remove, remove);
 }
 

@@ -9,6 +9,15 @@ body.is-pinching, body.is-pinching * { cursor: var(--cur-pinch-closed, grabbing)
 #kit button:active { cursor: var(--cur-pinch-closed, grabbing); }
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+/* 根背景不能是 none。否则 Chromium 会把 body 纸纹铺到根画布上，收起时即使 body 全透明也留一层整窗底色。 */
+html { background-image: linear-gradient(transparent, transparent); }
+body[data-town-start] { opacity: 0; }
+body[data-town-wait] > :not(#townLoading, #townUnavailable) { visibility: hidden; }
+#townUnavailable:not([hidden]) {
+  position: absolute; inset: 0; display: grid; place-content: center; justify-items: center;
+  gap: 14px; font: 18px/1.5 var(--ll-reading-font); color: var(--ll-ink);
+}
+#townUnavailable button { padding: 4px 12px; background: var(--board-paper-1); border-radius: var(--ll-pen-corners); }
 body { border: 1px solid #dcd5c8; border-radius: 14px; background: #f5f3ed; }
 button { font: inherit; border: 0; cursor: pointer; color: inherit; }
 .bar { height: 68px; padding: 0 22px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; border-bottom: 1px solid #e5e0d6; -webkit-app-region: drag; }

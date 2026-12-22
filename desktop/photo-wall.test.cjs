@@ -227,8 +227,8 @@ function setup(photos, options = {}) {
     IntersectionObserver: observer,
     ResizeObserver: observer,
     requestAnimationFrame() {},
-    setTimeout() {},
-    clearTimeout() {},
+    setTimeout: options.setTimeout || (() => {}),
+    clearTimeout: options.clearTimeout || (() => {}),
   });
   return { nodes, calls, units, doubearPhotos, ui, document, ...exported };
 }
@@ -745,4 +745,49 @@ test('照片墙首次等待、失败重试和单张缩图就绪互相独立，�
   requests.shift()({ status: 503 });
   await tick();
   assert.equal(image('p1'), a);
+});
+
+test('首批缩图慢时把提示留在第一张空相纸；较晚的旧页不抢先结束，任一张就绪就让开', async () => {
+  const photos = ['p1', 'p2'].map(assetId => ({ assetId, workDate: '2026-12-18', rowVersion: 1, tags: [] }));
+  const timers = new Set();
+  const { nodes, cards, ui, units, calls } = setup(photos, {
+    setTimeout(fn, delay) { const timer = { fn, delay }; timers.add(timer); return timer; },
+    clearTimeout(timer) { timers.delete(timer); },
+  });
+  await tick();
+  const picture = id => cards.get(id).children.find(node => node.classList?.contains('picture'));
+  const first = picture('p1');
+  assert.equal(first.children[1], nodes.wallLoading);
+  const slow = [...timers].find(t => t.delay === 360);
+  assert.ok(slow);
+  slow.fn();
+  assert.equal(nodes.wallLoading.children[0].textContent, '正在翻相纸…');
+  ui.set('en');
+  assert.equal(nodes.wallLoading.children[0].textContent, 'Loading photos…');
+  units[1].onclick();
+  assert.notEqual(picture('p1'), first);
+  assert.equal(picture('p1').children[1], nodes.wallLoading);
+  const ready = (node, isConnected) => {
+    Object.assign(node, { naturalWidth: 100, naturalHeight: 80, near: true, isConnected });
+    node.onload();
+  };
+  ready(first.children[0], false);
+  assert.equal(nodes.wallLoading.children.length, 2);
+  ready(picture('p2').children[0], true);
+  assert.equal(nodes.wallLoading.children.length, 0);
+  assert.equal(nodes.scroll.children.at(-1), nodes.wallLoading);
+  assert.equal(calls.filter(([name]) => name === 'list').length, 1);
+});
+
+test('首张缩图失败时清理等待态，保留错误提示和已排好的相纸', async () => {
+  const { cards, nodes } = setup([{ assetId: 'missing', workDate: '2026-12-20', rowVersion: 1, tags: [] }]);
+  await tick();
+  const picture = cards.get('missing').children.find(node => node.classList?.contains('picture'));
+  const img = picture.children[0];
+  Object.assign(img, { isConnected: true, near: true });
+  img.onerror();
+  assert.ok(picture.classList.contains('missing'));
+  assert.equal(nodes.wallLoading.children.length, 0);
+  assert.equal(nodes.scroll.children.at(-1), nodes.wallLoading);
+  assert.equal(cards.size, 1);
 });

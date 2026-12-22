@@ -118,6 +118,42 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   const run = require('node:util').promisify(require('node:child_process').execFile);
   const cli = async (...args) => JSON.parse((await run(process.execPath,
     [join(__dirname, 'cli/doubear.cjs'), '--profile', root, 'photo', ...args], { cwd: root, windowsHide: true })).stdout);
+  // 真实文件经 CLI 送到指定板。保留原板星标、贴纸和连线，图片绝不作为相纸出现。
+  const file = join(root, '参考图.gif');
+  const fs = require('node:fs/promises');
+  await fs.writeFile(file, Buffer.from(gif, 'base64'));
+  const image = async (action, version, ...args) => JSON.parse((await run(process.execPath,
+    [join(__dirname, 'cli/doubear.cjs'), '--profile', root, 'sketch', 'image', action, '--id', a.id,
+      '--version', version, ...args], { cwd: root, windowsHide: true })).stdout);
+  const readBoard = async () => (await call('sketch read', { id: a.id })).sketch;
+  await assert.rejects(image('add', reread.version, '--file', file, '--x', '30'));
+  await assert.rejects(image('add', reread.version, '--file', file, '--width', '1200'));
+  assert.equal((await readBoard()).version, reread.version);
+  const added = await image('add', reread.version, '--file', file, '--width', '64', '--x', '180', '--y', '120');
+  assert.equal(added.shape.kind, 'image');
+  assert.equal(added.shape.h, 64);
+  assert.ok(await notes._internals.settle());
+  assert.deepEqual((await readBoard()).shapes.at(-1), added.shape);
+  assert.match(await notes.sketchImageUrl(a.id, added.shape.assetId), /^data:image\/gif;base64,/);
+  assert.equal(await notes.sketchImageUrl(b.id, added.shape.assetId), '');
+  assert.deepEqual(await list(), []);
+  await assert.rejects(image('remove', reread.version, '--shape', added.shape.id));
+  for (const shape of [added.shape.assetId, 'a', bear.id]) {
+    await assert.rejects(call('sketch image remove', { id: a.id, version: added.version, shape }), /图片组件/);
+  }
+  const linked = await call('sketch patch', { id: a.id, version: added.version,
+    data: JSON.stringify({ addEdges: [{ id: 'link', fromId: 'a', toId: added.shape.id }] }) });
+  const beforeRemoval = await readBoard();
+  const removed = await image('remove', linked.version, '--shape', added.shape.id);
+  assert.equal(removed.removed, added.shape.id);
+  assert.deepEqual(removed.removedEdges, ['link']);
+  assert.ok(await notes._internals.settle());
+  const afterRemoval = await readBoard();
+  assert.deepEqual(afterRemoval.shapes, beforeRemoval.shapes.filter(s => s.id !== added.shape.id));
+  assert.deepEqual(afterRemoval.edges, beforeRemoval.edges.filter(e => e.id !== 'link'));
+  assert.equal(afterRemoval.starred, true);
+  assert.equal((await fs.readFile(file)).toString('base64'), gif);
+  assert.deepEqual(await list(), []);
   for (const name of ['甲', '乙', '丙']) {
     await call('photo add', { name: name + '.gif', data: gif, caption: name === '甲' ? '保留我的批注' : '' });
     assert.ok(await notes._internals.settle());

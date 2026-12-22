@@ -1,4 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
+// 首帧可能早于页面脚本。预加载只接住最后一次开合意图，绝不跨桥暂存手账快照。
+let pendingMotion, motionListener;
+ipcRenderer.on('town:motion', (_event, data) => {
+  if (motionListener) motionListener(data);
+  else pendingMotion = data;
+});
 contextBridge.exposeInMainWorld('doubearTown', {
   get: () => ipcRenderer.invoke('town:get'),
   add: data => ipcRenderer.invoke('town:add', data),
@@ -75,7 +81,13 @@ contextBridge.exposeInMainWorld('doubearTown', {
   onFocus: fn => ipcRenderer.on('town:focus', (_event, id) => fn(id)),
   onNotice: fn => ipcRenderer.on('town:notice', (_event, message) => fn(message)),
   // 小镇窗口进出：打开时从小熊这里长出来、收起时缩回小熊。
-  onMotion: fn => ipcRenderer.on('town:motion', (_event, data) => fn(data)),
+  onMotion: fn => {
+    motionListener = fn;
+    if (!pendingMotion) return;
+    const data = pendingMotion;
+    pendingMotion = undefined;
+    fn(data);
+  },
   // 顶栏的新版包裹：下载进度、下好了点开才装。
   updateStatus: () => ipcRenderer.invoke('town:update-status'),
   onUpdate: fn => ipcRenderer.on('town:update', (_event, status) => fn(status)),

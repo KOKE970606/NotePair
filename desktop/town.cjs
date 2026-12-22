@@ -299,7 +299,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       webPreferences: { preload: path.join(__dirname, 'town-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     };
   }
-  // 面板进出（页面在 town-boot.js）。新窗和小熊转身并行，首帧到了只等转身剩下的时间。
+  // 面板进出（页面在 town-opening.js）。新窗和小熊转身并行，首帧到了只等转身剩下的时间。
   let opening = null;
   let hiding = null; // 同一次收起从请求保存到实际 hide，共用一个结果。
   let closing = null; // 正在缩回小熊：{ timer, done }
@@ -320,9 +320,12 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   function playOpen(start, interrupted = false) {
     if (!board || board.isDestroyed()) return;
     const origin = motionOrigin();
+    const elapsed = start === null ? 0 : performance.now() - start;
     const delay = !interrupted && origin && start !== null
-      ? Math.max(0, readFeel().window.openDelayMs - (performance.now() - start)) : 0;
-    board.webContents.send('town:motion', { kind: 'open', origin, delay, interrupted });
+      ? Math.max(0, readFeel().window.openDelayMs - elapsed) : 0;
+    const sentAt = Date.now();
+    board.webContents.send('town:motion', { kind: 'open', origin, delay, interrupted,
+      sentAt, startedAt: sentAt - Math.round(elapsed) });
   }
   function cancelClosing() {
     if (!closing) return false;
@@ -377,8 +380,15 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
         clearBoundsTimer(); cancelClosing();
         board = null; boardViewport = null; boardDirty = false; opening = null; hiding = null;
       });
+      let loaded = false;
       win.webContents.on('did-finish-load', () => {
-        if (win === board && !win.isDestroyed() && subscribedStore === store) void refreshFormal();
+        if (win !== board || win.isDestroyed()) return;
+        const reload = loaded;
+        loaded = true;
+        if (subscribedStore !== store) return;
+        // 同一窗口刷新没有第二次 ready-to-show。仅在仍可见时接续，不重播开窗或拉回焦点。
+        if (reload && !opening && !hiding && win.isVisible()) win.webContents.send('town:motion', { kind: 'resume' });
+        void refreshFormal();
       });
       win.loadFile(path.join(__dirname, 'town.html'), { query: { town: '1' } })?.catch(failed);
     } else if (opening) {
@@ -391,8 +401,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const away = interrupted || !board.isVisible();
       const start = away ? turnBear() : null;
       board.show(); board.focus();
-      if (!resumingEdit && (away || boardDirty)) pushBoardState();
       if (away) playOpen(start, interrupted);
+      if (!resumingEdit && (away || boardDirty)) pushBoardState();
       if (!resumingEdit) void refreshFormal();
     } else {
       if (closing || !board.isVisible()) return Promise.resolve({ ok: true });
@@ -743,7 +753,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     for (const win of floats.values()) if (!win.isDestroyed()) win.destroy();
     for (const id of composing) store.holdDay?.(id, false);
     composing.clear();
-    if (board && !board.isDestroyed()) board.hide();
+    if (board && !board.isDestroyed()) {
+      board.hide();
+      // 退出账号没有缩回过程。复用窗口前先收住旧画面，等下一份快照再亮出内容。
+      board.webContents.send('town:motion', { kind: 'reset' });
+    }
   }
   function shutdown() {
     persistBoardBounds();

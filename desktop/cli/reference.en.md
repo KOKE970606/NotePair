@@ -134,6 +134,13 @@ node $pen --check sticker list
 node $pen --check sticker add --art arrow-right --size 64 --key flower-next
 ```
 
+### Sketchboard images (development builds)
+
+Read today’s board with `sketch read --id BOARD_ID` to get `sketch.version`. Return floating boards to the Board first. Read back after each change. If a receipt is unclear, check before retrying to avoid duplicates.
+
+- `sketch image add --id BOARD_ID --version VERSION --file LOCAL_IMAGE [--x X --y Y] [--width W] [--height H]` inserts one frameless PNG, JPEG, GIF or WebP up to 8 MB. Supply both nonnegative integer coordinates for the top-left corner on the sketchboard, or omit both to avoid existing components. Width and height bound the image while preserving its aspect ratio. Either dimension alone also works. Returns the image component `shape` and a new version. Use only local files specified by the user. The image stays out of Photo Wall.
+- `sketch image remove --id BOARD_ID --version VERSION --shape COMPONENT_ID` accepts only the component `id` of an `image` in this board’s `sketch.shapes`, identified by `kind`. Never supply an `assetId`, sticker ID or photo card ID. Check connected lines and confirm the scope first. The receipt includes `removed`, `removedEdges` and a new version. Only this component and its connected lines are removed. The source file and photos in Photo Wall remain intact.
+
 **Standalone photo card, embedded image and sticker IDs are distinct.** Never simulate stickers with transparent photo cards. Removing the frame still leaves a photo in Photo Wall. Read `sketch.shapes` with `sketch read`. Check `kind` for `image` or `sticker`. To move an existing image with `sketch patch`, try `{"updateShapes":[{"id":"s1","x":120,"y":96,"w":72,"h":72}]}` with the actual component ID for `s1`. Never fabricate images or stickers with `addShapes`. Explicit `removeShapes` also removes connected edges. It cannot delete photos from Photo Wall.
 
 ## Individual tasks and desktop notes

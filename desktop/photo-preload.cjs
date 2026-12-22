@@ -1,6 +1,13 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
+// 仅回应本窗第一次显示，不给页面暴露通道。第二帧到来时正文或等待纸面已有一次绘制机会。
+const paperParsed = new Promise(resolve => window.addEventListener('DOMContentLoaded', resolve, { once: true }));
+ipcRenderer.once('paper:present', async () => {
+  await paperParsed;
+  requestAnimationFrame(() => requestAnimationFrame(() => ipcRenderer.send('paper:present')));
+});
+
 contextBridge.exposeInMainWorld('doubearPhotos', {
   list: options => ipcRenderer.invoke('photos:list', options),
   image: (id, full) => ipcRenderer.invoke('photos:image', id, full),

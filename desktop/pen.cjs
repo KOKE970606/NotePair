@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 const { COLORS, TAPE_COLORS, BODY_MAX, DRINK_KEYS, DRINK_COLORS, WATER_COLOR, SKETCH_COLOR } = require('./note-kinds.cjs');
 const {
   SKETCH_FILLS, SKETCH_INKS, SKETCH_TEXT_COLORS, SKETCH_MIN_W, SKETCH_MAX_W, SKETCH_MIN_H, SKETCH_MAX_H,
-  SKETCH_SAVE_MAX, nearestColor, parseSketch, summarizeSketch, sketchSearchText, buildSketch, applySketchPatch,
+  SAFE, SKETCH_SAVE_MAX, nearestColor, parseSketch, summarizeSketch, sketchSearchText, buildSketch, applySketchPatch,
 } = require('./pen-sketch.cjs');
 const { listen } = require('./cli/transport.cjs');
 const { IMAGE_MAX_BYTES, imageInfo } = require('./image-format.cjs');
@@ -35,6 +35,8 @@ const commands = new Map([
   ['sketch create', ['title', 'data', 'layout', 'template', 'sections', 'near', ...layout, ...boolFields]],
   ['sketch update', ['id', 'version', 'title', 'data', 'layout', ...layout, ...boolFields]],
   ['sketch patch', ['id', 'version', 'data', ...boolFields]],
+  ['sketch image add', ['id', 'version', 'name', 'data', ...layout]],
+  ['sketch image remove', ['id', 'version', 'shape']],
   ['tape create', ['text', 'color', 'near', 'x', 'y']],
   ['tape update', ['id', 'version', 'text', 'color', 'x', 'y']],
   ['photo add', ['name', 'data', 'caption', 'near', ...layout]],
@@ -160,6 +162,45 @@ function photoInput(input, nativeImage) {
   const { mime, width, height } = imageInfo(bytes, nativeImage);
   if (!width || !height) throw Error('无法读取这张图片，试试转成 PNG');
   return { mime, dimensions: { width, height } };
+}
+
+// 只改目标组件和直接相连的线。保留原稿中的模板字段、笔迹、星标及其他图片。
+function prepareSketchImage(input, note, nativeImage, position) {
+  const sheet = JSON.parse(note.body);
+  if (sheet?.kind !== 'sketch' || sheet.v !== 1 || !Array.isArray(sheet.shapes) || !Array.isArray(sheet.edges) ||
+      !Array.isArray(sheet.strokes) || new Set(sheet.shapes.map(s => s.id)).size !== sheet.shapes.length)
+    throw Error('涂鸦板内容不完整或组件编号重复，请先检查原板');
+  let shape, upload, removedEdges = [];
+  if (input.command === 'sketch image remove') {
+    shape = sheet.shapes.find(s => s.id === input.shape);
+    if (!input.shape || shape?.kind !== 'image') throw Error('请用 sketch read 核对图片组件的 id，再传 --shape');
+    sheet.shapes.splice(sheet.shapes.indexOf(shape), 1);
+    sheet.edges = sheet.edges.filter(edge => {
+      if (edge.fromId !== shape.id && edge.toId !== shape.id) return true;
+      removedEdges.push(edge.id);
+      return false;
+    });
+  } else {
+    const { mime, dimensions } = photoInput(input, nativeImage);
+    const { width, height } = note.placement;
+    const custom = input.width !== undefined || input.height !== undefined;
+    const scale = custom ? Math.min((input.width ?? Infinity) / dimensions.width, (input.height ?? Infinity) / dimensions.height)
+      : Math.min(1, Math.min(width - 40, 240) / dimensions.width, Math.min(height - 130, 200) / dimensions.height);
+    const w = Math.max(1, Math.round(dimensions.width * scale)), h = Math.max(1, Math.round(dimensions.height * scale));
+    const occupied = sheet.shapes.map(s => ({ x: s.x, y: s.y, width: s.w, height: s.h }));
+    occupied.push({ x: 0, y: 0, width, height: SAFE.top - 22 });
+    if (w > width || h > height) throw Error('图片超出涂鸦板范围，请缩小尺寸');
+    const { x, y } = position({ width: w, height: h }, occupied, width, input);
+    if (y + h > height - (input.y === undefined ? SAFE.bottom : 0))
+      throw Error('涂鸦板剩余空间不足，请缩小图片或指定板内坐标');
+    const assetId = crypto.randomUUID();
+    shape = { id: crypto.randomUUID(), kind: 'image', assetId, x, y, w, h, seed: crypto.randomInt(1, 2147483647) };
+    sheet.shapes.push(shape);
+    upload = { assetId, noteId: note.noteId, name: input.name, mime, data: input.data };
+  }
+  const body = JSON.stringify(sheet);
+  if (body.length > SKETCH_SAVE_MAX && body.length > note.body.length) throw Error('涂鸦板内容太多，请精简后再试');
+  return { body, shape, upload, removedEdges };
 }
 
 function parseJsonObject(raw, fallbackEmpty = false) {
@@ -501,10 +542,10 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
       if (note.status === 'conflict' || note.status === 'unsaved') throw Error(`请先在 NotePair 里处理这张${kindLabel}的保存问题`);
     };
 
-    if (['sketch create', 'sketch update', 'sketch patch', 'sketch star', 'sketch unstar'].includes(command)) {
+    if (command.startsWith('sketch ')) {
       const create = command === 'sketch create';
       const patchMode = command === 'sketch patch';
-      if (!create) {
+      const checkSketch = async () => {
         if (!note || note.placement.color !== SKETCH_COLOR) throw Error('只能修改今天的涂鸦板');
         ensureEditableRecord('涂鸦板');
         if (!await town.canEditPaper(id)) throw Error('这张涂鸦板正在编辑或留在桌面，请先完成编辑并放回小镇');
@@ -513,6 +554,24 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
         if (!current || current.status === 'conflict' || current.status === 'unsaved' ||
             version(current) !== input.version || version(note) !== input.version)
           throw Error('请先用 sketch read 读取最新的涂鸦板，再用返回的 version 修改');
+      };
+      if (!create) await checkSketch();
+      if (command === 'sketch image add' || command === 'sketch image remove') {
+        const { body, shape, upload, removedEdges } = prepareSketchImage(input, note, nativeImage, position);
+        if (upload) {
+          const staged = await notes.uploadImage({ ...upload, workDate: date });
+          if (!staged.ok || staged.assetId !== upload.assetId) throw Error(staged.error || '图片暂存未确认');
+          // 暂存期间用户可能已经改板或切换账号，不用旧稿覆盖新内容。
+          await checkSketch();
+        }
+        notes.edit(id, body, 1);
+        const result = await notes.flush();
+        check();
+        const saved = notes.getNote(id);
+        if (result.unsaved.includes(id) || saved?.body !== body || ['unsaved', 'conflict'].includes(saved.status))
+          throw Error('未能确认图片修改，请用 sketch read 核对原板');
+        return { id, date, version: version(saved), status: saved.status || 'local',
+          ...(upload ? { shape } : { removed: shape.id, removedEdges }) };
       }
       if (command === 'sketch star' || command === 'sketch unstar') {
         // 整板星只改原稿顶层一个键。新星由本机生成，不能通过自由排版代填别人的寄送编号。

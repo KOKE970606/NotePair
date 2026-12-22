@@ -4,6 +4,8 @@ NotePair.add('board', {
   takeNote: ["拿一张便利贴","Take a sticky note"],
   pullNote: ["拖出一张便利贴","Drag out a sticky note"],
   board: ["NotePair · 面板","NotePair · Board"],
+  opening: ["正在摊开手账…","Opening your journal…"],
+  openFailed: ["面板还没打开，请收起后再试。","The board couldn’t load. Hide it and try opening it again."],
   note: ["NotePair · 桌面便利贴","NotePair · Sticky Note"],
   pastDay: ["过去的一天","Past day"],
   weather: ["今天的天气","Weather today"],
