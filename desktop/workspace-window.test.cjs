@@ -12,11 +12,32 @@ test('小屏窗口不超出工作区，保留透明外壳与隔离预加载',()=
   assert.equal(o.webPreferences.contextIsolation,true);
 });
 
-test('断线纸页仍可拖动、收起、重试，错误文字只作文本显示',()=>{
-  const html=workspaceErrorPage('http://127.0.0.1:6820','<img onerror=alert(1)>',-118);
+test('断线纸页中英切换保持重试目标，隐藏地址中的凭据、路径和查询参数',()=>{
+  const html=workspaceErrorPage('https://a:secret@example.invalid:9443/signin?key=private','en');
   assert.ok(html.includes('-webkit-app-region:drag'));
-  assert.ok(html.includes('收起信纸') && html.includes('重新连接'));
-  assert.ok(html.includes('&lt;img onerror=alert(1)&gt;'));
+  assert.match(html,/<html lang="en">/);
+  assert.match(html,/href="https:\/\/example.invalid:9443\/"/);
+  assert.doesNotMatch(html,/secret|signin|private/);
+  for (const url of ['file:///C:/foo','http://','javascript:window.close()']) {
+    const html = workspaceErrorPage(url, 'en');
+    assert.match(html, /address is invalid/);
+    assert.doesNotMatch(html, /href=|foo|javascript:/);
+  }
+  const elements = {button:{setAttribute(key,value){this[key]=value;}},h2:{},p:{},a:{}};
+  const document = {documentElement:{},querySelector:selector=>elements[selector]};
+  let change, hidden=0;
+  const window = {doubearDesktop:{hide(){hidden++;}},notePairLocale:{initial:'zh-CN',onChange(fn){change=fn;}}};
+  require('node:vm').runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{document,window});
+  assert.equal(elements.button['aria-label'],'收起信纸');
+  assert.equal(elements.a.textContent,'重新连接');
+  change('en');
+  assert.equal(document.documentElement.lang,'en');
+  assert.doesNotMatch(JSON.stringify(elements),/\p{Script=Han}/u);
+  assert.equal(elements.button.title,elements.button['aria-label']);
+  change('zh-CN');
+  assert.equal(elements.a.textContent,'重新连接');
+  elements.button.onclick();
+  assert.equal(hidden,1);
 });
 
 test('窗口控制只接受当前工作区主框架；桌宠、子框架和失效窗口不能操作',()=>{

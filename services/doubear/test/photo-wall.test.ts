@@ -9,6 +9,51 @@ import { NoteStore } from '../src/notes.ts';
 import { listPhotos, photoGone, purgePhoto, tagPhoto } from '../src/photo-wall.ts';
 import { DouBearStore } from '../src/store.ts';
 
+test('照片墙按全墙新增覆盖推荐，组合取交集，翻页保持推荐，保留低频签', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-filter-'));
+  const db = new DouBearStore(root);
+  try {
+    const store = new NoteStore(db.db, db.noteAssetsDir);
+    const add = db.db.prepare(`INSERT INTO note_assets (user_id, asset_id, work_date, name, mime, ext, byte_size, created_at, updated_at)
+      VALUES (?, ?, ?, '图.png', 'image/png', 'png', 8, 'now', 'now')`);
+    const tag = db.db.prepare('INSERT INTO note_photo_tags (user_id, asset_id, tag) VALUES (?, ?, ?)');
+    for (let i = 0; i < 79; i++) {
+      const id = 'photo-' + String(100 - i);
+      add.run('a', id, '2026-01-01');
+      const names = ['全库', i < 65 ? '游戏' : i < 78 ? '花市' : 'Dawnwell'];
+      if (i < 63) names.push('场景');
+      if (i < 62) names.push('截图');
+      if (i < 60) names.push('细节' + i);
+      if (i < 65) names.push(['配色', '线稿', '夜景'][i % 3]);
+      for (const name of names) tag.run('a', id, name);
+    }
+    add.run('b', 'photo-100', '2026-01-01');
+    tag.run('b', 'photo-100', '别人的');
+    add.run('a', 'photo-999', '2099-01-01');
+    tag.run('a', 'photo-999', '未来');
+    const list = (query = '') => listPhotos(store, 'a', '2026-01-01', new URLSearchParams(query));
+    const first = list().body as any;
+    assert.equal(first.tags.length, 69);
+    assert.deepEqual(first.suggested, ['游戏', '花市', 'Dawnwell']);
+    assert.deepEqual((list('cursor=' + first.nextCursor).body as any).suggested, first.suggested);
+    const game = list('tag=游戏').body as any;
+    assert.deepEqual([...game.suggested].sort(), ['配色', '线稿', '夜景'].sort());
+    assert.equal(game.related.some((t: any) => ['游戏', '全库', '花市'].includes(t.name)), false);
+    const both = list('tag=游戏&tag=场景').body as any;
+    assert.equal(both.total, 63);
+    assert.equal(both.items.length, 60);
+    const end = list('tag=场景&tag=游戏&tag=游戏&cursor=' + both.nextCursor).body as any;
+    assert.equal(end.items.length, 3);
+    assert.deepEqual(end.suggested, both.suggested);
+    assert.equal((list('tag=场景&tag=花市').body as any).total, 0);
+    assert.equal(list('tag=游戏&tag=%00').status, 400);
+    assert.equal((list('metadata=1').body as any).suggested, undefined);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('照片墙：升级已有万张相纸的库，按稳定游标跨页且不扫入软删、附图或未来相纸', async () => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-wall-upgrade-'));
   let db = new DouBearStore(root);

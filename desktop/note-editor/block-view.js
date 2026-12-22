@@ -14,12 +14,34 @@ function make(tag, cls, parent) {
   return el;
 }
 
-function field(parent, value, name, update) {
+// 只换属性，不重绘输入框。空表格、旧流程和新录入的原文都使用同一套规则。
+const fieldsByElement = new WeakMap();
+function labelField(el) {
+  const spec = fieldsByElement.get(el);
+  if (!spec) return;
+  const { key, params } = spec;
+  el.setAttribute('aria-label', NotePair.t('block.' + key, params));
+  if (key === 'cell') {
+    if (params.row === 1) el.placeholder = NotePair.t('block.column', params);
+  } else if (key === 'step') {
+    el.placeholder = NotePair.t(params.index === 1 ? 'block.startHere' : 'block.nextStep');
+    el.title = NotePair.t('block.flowKeys');
+  } else {
+    el.placeholder = NotePair.t('block.condition');
+    el.title = NotePair.t('block.enterCondition');
+  }
+}
+if (typeof NotePair !== 'undefined') NotePair.onChange(() => {
+  for (const el of document.querySelectorAll('.paper-field')) labelField(el);
+});
+
+function field(parent, value, key, params, update) {
   const el = make('textarea', 'paper-field', parent);
   el.rows = 1;
   el.value = value;
   el.spellcheck = false;
-  el.setAttribute('aria-label', name);
+  fieldsByElement.set(el, { key, params });
+  labelField(el);
   el.addEventListener('input', () => update(el.value));
   return el;
 }
@@ -133,7 +155,7 @@ export function mountBlock(p, block, host) {
   }
   function allowed(h, w) {
     if (canGrow(block, h, w)) return true;
-    host.status('这一块已经很长了，另起一块继续写吧');
+    host.status(() => NotePair.t('block.blockLimit'));
     return false;
   }
   function drawTable() {
@@ -152,30 +174,29 @@ export function mountBlock(p, block, host) {
       for (const [c, value] of values.entries()) {
         const cell = make(r === 0 ? 'th' : 'td', '', tr);
         const index = r * width + c;
-        const el = field(cell, value, '第' + (r + 1) + '行，第' + (c + 1) + '列', v => { values[c] = v; });
+        const el = field(cell, value, 'cell', { row: r + 1, col: c + 1 }, v => { values[c] = v; });
         fields.push(el);
-        if (!r) el.placeholder = '列' + (c + 1);
         cell.addEventListener('click', e => { if (e.target === cell) el.focus(); });
         cell.addEventListener('contextmenu', e => host.menu(e, [
-          ['下方加一行', () => addRow(r, c)],
-          ['右侧加一列', () => allowed(rows.length, width + 1) && change(() => {
+          ['rowBelow', () => addRow(r, c)],
+          ['columnRight', () => allowed(rows.length, width + 1) && change(() => {
             rows.forEach(row => row.splice(c + 1, 0, ''));
             return r * (width + 1) + c + 1;
           })],
-          rows.length > 1 && ['删去这行', () => change(() => {
+          rows.length > 1 && ['deleteRow', () => change(() => {
             rows.splice(r, 1);
             return Math.min(r, rows.length - 1) * width + c;
           })],
-          width > 1 && ['删去这列', () => change(() => {
+          width > 1 && ['deleteColumn', () => change(() => {
             rows.forEach(row => row.splice(c, 1));
             return r * (width - 1) + Math.min(c, width - 2);
           })],
-          flowFromRows(rows) && ['画成流程图', () => change(() => {
+          flowFromRows(rows) && ['toFlow', () => change(() => {
             block = flowFromRows(rows);
             return 0;
           })],
-          ['在下方写字', () => leave()],
-          ['移除表格', () => leave(true)],
+          ['writeBelow', () => leave()],
+          ['deleteTable', () => leave(true)],
         ]));
         el.addEventListener('keydown', e => {
           if (e.isComposing || !host.editable()) return;
@@ -245,31 +266,30 @@ export function mountBlock(p, block, host) {
         box.style.gridRow = y + 1;
         box.dataset.tint = String((x + y) % 4);
       } else box.dataset.tint = String((levels[id] + box.parentElement.children.length - 1) % 4);
-      const el = field(box, value, '流程节点' + (id + 1), v => { nodes[id] = v; sizeNodes(); });
+      const el = field(box, value, 'step', { index: id + 1 }, v => { nodes[id] = v; sizeNodes(); });
       fields.push(el);
-      el.placeholder = id ? '下一步' : '从这里开始';
-      el.title = 'Tab 延伸，回车分支，Shift+Tab 回到上级';
-      for (const [side, name] of Object.entries({ up: '上', right: '右', down: '下', left: '左' })) {
+      for (const side of ['up', 'right', 'down', 'left']) {
         const button = make('button', 'paper-branch', box);
         button.type = 'button';
         button.tabIndex = -1;
         button.dataset.side = side;
-        button.title = '向' + name + '接下一步';
+        button.dataset.msg = 'block.' + side + ':title block.' + side + ':aria-label';
+        button.title = NotePair.t('block.' + side);
         button.setAttribute('aria-label', button.title);
         button.textContent = '+';
         button.addEventListener('click', () => add(id, side));
       }
       box.addEventListener('contextmenu', e => host.menu(e, [
-        ['接下一步', () => add(id)],
-        ['添加分支', () => add(prev ?? id)],
-        [cells ? '恢复自动排列' : direction === 'TD' ? '横向排列' : '纵向排列', () => change(() => {
+        ['addStep', () => add(id)],
+        ['branch', () => add(prev ?? id)],
+        [cells ? 'autoLayout' : direction === 'TD' ? 'horizontal' : 'vertical', () => change(() => {
           if (cells) delete block.cells;
           else block.direction = direction === 'TD' ? 'LR' : 'TD';
           return id;
         })],
-        nodes.length > 1 && ['移除节点', () => remove(id)],
-        ['在下方写字', () => leave()],
-        ['移除流程图', () => leave(true)],
+        nodes.length > 1 && ['deleteStep', () => remove(id)],
+        ['writeBelow', () => leave()],
+        ['deleteFlow', () => leave(true)],
       ]));
       el.addEventListener('keydown', e => {
         if (e.isComposing || !host.editable() || e.ctrlKey || e.metaKey) return;
@@ -289,11 +309,9 @@ export function mountBlock(p, block, host) {
       return box;
     });
     const labels = edges.map((edge, i) => {
-      const label = field(canvas, edge.label, '连线条件' + (i + 1), v => { edge.label = v; });
+      const label = field(canvas, edge.label, 'conditionNumber', { index: i + 1 }, v => { edge.label = v; });
       label.classList.add('paper-condition');
       label.tabIndex = -1;
-      label.placeholder = '条件';
-      label.title = '填写条件';
       label.addEventListener('keydown', e => {
         if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Tab') || e.ctrlKey || e.metaKey) return;
         e.preventDefault();

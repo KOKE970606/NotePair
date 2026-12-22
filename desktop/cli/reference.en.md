@@ -101,13 +101,20 @@ Except where marked as development features, the basic commands below start in p
 {"items":[{"id":"photo-01","date":"2026-12-02","version":"<VERSION>","add":["Flower market","Reference"],"remove":["Unsorted"]},{"id":"photo-02","date":"2026-12-03","version":"<VERSION>","add":["Flower market"]}]}
 ```
 
+- **Show the full classification before asking for confirmation.** In matching development builds of desktop and host, `photo organize --json` previews 1 to 120 photos. Version 0.6.10 lacks this command. The tag rules above apply. Include unchanged photos in the overview with only `id`, `date` and `version`. Pass `caption` alone or with tag edits to fill blank captions, including past dates. Use one line of up to 500 UTF-16 code units without angle brackets or control characters. A nonblank caption stays intact with `captionSkipped`. Tag edits still apply to that photo. If nothing changes, the result contains `unchanged:true` and no preview ID.
+- `overview` covers only the submitted photos. It shows final counts per tag in `tags`, tags previously absent from this selection in `newInSelection`, counts of single-use tags in `singleUse`, untagged photos in `untagged`, tag removals in `removals` and requested captions to fill or skip in `captionsToFill` and `captionsSkipped`. Review each photo in `changes`. Reuse tags supported by the photo or its caption. Avoid inferring tags from neighboring images. Show the complete result and proposed wording across all batches first. After confirmation, versions and existing tags are checked for every change. Captions to fill must still be blank. A conflict rejects the whole batch. Success returns `applied:true` and only changed photos. Adding a caption advances the photo version.
+
+```json
+{"items":[{"id":"photo-01","date":"2026-12-02","version":"<VERSION>","add":["Flower market"],"caption":"A row of tulips at the stall."},{"id":"photo-02","date":"2026-12-03","version":"<VERSION>"}]}
+```
+
 - `photo clean --json` previews identical originals only. Specify one `keep` and at least one `remove` per group. Select 1 to 10 removals per batch without repeating IDs.
 
 ```json
 {"groups":[{"keep":{"id":"photo-01","date":"2026-12-02","version":"<VERSION>"},"remove":[{"id":"photo-02","date":"2026-12-03","version":"<VERSION>"}]}]}
 ```
 
-Both plans also take UTF-8 JSON via `--file` or `--stdin`. Only the latest preview across both plans and single deletion is valid, once within 2 minutes. Show the account and exact changes. For cleanup, include keepers, removals and permanent effects. After user confirmation run `photo apply --id PREVIEW_ID`. Cleanup also opens a native confirmation dialog with cancellation as the default and a 20-second timeout. The host verifies each keeper and file before removal. Check `removed` for deleted IDs. Processing stops on a problem. Verify `unverified` and leave `notAttempted` alone. Check via `photo list` without replaying uncertain changes.
+All three plans also take UTF-8 JSON via `--file` or `--stdin`. Only the latest preview across these plans and single deletion is valid, once within 2 minutes. Show the account and exact changes. For cleanup, include keepers, removals and permanent effects. After user confirmation run `photo apply --id PREVIEW_ID`. For multiple batches or an expired preview, preview each batch again and compare with the approved plan. Confirm any differences again. Cleanup also opens a native confirmation dialog with cancellation as the default and a 20-second timeout. The host verifies each keeper and file before removal. Check `removed` for deleted IDs. Processing stops on a problem. Verify `unverified` and leave `notAttempted` alone. Check via `photo list` without replaying uncertain changes.
 
 ### Native stickers and arrows
 
@@ -300,6 +307,21 @@ Development build. Update both the host and the desktop app. The AI in this conv
 
 3. Include every entry at least once. Each topic takes 1 to 120 distinct entries. Names allow up to 48 characters. Copy existing names exactly. Normalized duplicates and alias conflicts are rejected. Supply a nonblank summary of up to 4000 characters. Use “· ” for points and “　· ” for subpoints. The result includes `knowledge.before`, `topics`, `itemCount`, `id` and `expiresAt`. Show the full impact. After confirmation run `kb apply --id <PREVIEW_ID>`. Only the latest valid preview per account survives. It expires after 15 minutes, one use or a host restart.
 4. The transaction replaces tag assignments for all visible entries and the destination summaries. Empty tags leave the list. Originals, entry text, titles and delivery history stay intact. New sources or a manual refresh can trigger a new built-in summary. If the version changes or the preview expires, read again, preview and confirm. Never resend on an uncertain result. Check assignments, summary text and `summary.fresh` with `kb list` and `kb read`.
+
+## Remove one entry and its contribution to summaries
+
+Requires matching development builds of the host and desktop app. Unavailable in 0.6.10. This changes only the knowledge base copy. Original notes, sketchboards, other entries from the same note and delivery history stay intact. No model is called. Each operation removes one entry from every tag that contains it.
+
+1. Get `knowledge.version` from `kb list`. Use `kb read --id <TAG_ID>` or `kb read --id untagged` to check the date, title and text in `items`. Use the entry `id`, never the tag ID or original `noteId`.
+2. `kb remove --id <ENTRY_ID> --version <VERSION>` **only previews**. Check `knowledge.item` and `knowledge.affected`. Each page shows `tagId`, `name`, `beforeCount`, `afterCount`, `beforeSummary` and `afterSummary`. Pages left empty disappear from the list and lose their summaries. Untagged entries and pages without summaries require no replacement text.
+3. If `knowledge.needsSummaries` lists tag IDs, the preview `id` is `null` and cannot be applied. Read each listed page. Exclude the target and check the summary against up to the latest 120 remaining sources. Remove only material unique to the target. Check shared conclusions and opening lines. If the summary already excludes it, supply the same text. The host validates scope and version. The AI in this conversation checks meaning.
+4. Preview again with `kb remove --id <ENTRY_ID> --version <VERSION> --file <EDITS.json>`. Alternatively use `--stdin` or `--json`. Supply only the listed tags, each with a full nonblank summary of up to 4000 characters. In this example only one page needs an edit and the riverside route stays. Replace the sample ID.
+
+```json
+{"summaries":[{"tagId":"route","summary":"· Follow the river to the florist"}]}
+```
+
+5. Check that `knowledge.kind` is `remove`. Show the impact and confirm the scope. Then run `kb apply --id <PREVIEW_ID>` with the new `knowledge.id` to save everything together. Entry removal and library reorganization share the latest preview, valid once within 15 minutes. Stop and recheck if the account, version or preview changes. Never resend on an uncertain result. Check `knowledge.removedItemId`, then use `kb list` and `kb read` to verify all affected pages, surviving sources and `summary.fresh` for updated summaries.
 
 ## Look things up as needed
 

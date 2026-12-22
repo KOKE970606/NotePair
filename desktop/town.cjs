@@ -402,18 +402,18 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   function floatBounds(id) {
     const win = floats.get(id);
     if (!win || win.isDestroyed() || win.flyingHome) return null;
-    const { x, y, width, height } = win.getBounds();
+    const { x, y, width, height } = win.beforeTemplate || win.getBounds();
     return { x: x + FLOAT_PAD, y: y + FLOAT_PAD, width: width - 2 * FLOAT_PAD, height: height - 2 * FLOAT_PAD };
   }
 
   async function floatPaper(id, side, verify) {
     const win = floats.get(id);
-    if (drag || pull || composing.has(id) || win?.flyingHome || await rendererReadyToClose(win || board, id) !== true)
+    if (drag || pull || composing.has(id) || win?.beforeTemplate || win?.flyingHome || await rendererReadyToClose(win || board, id) !== true)
       throw Error('这张纸正在编辑或移动，请稍后再试');
     verify();
     const item = store.floating(id);
     if (!item || ![...COLORS, SKETCH_COLOR].includes(item.color) || win !== floats.get(id) ||
-        win?.flyingHome || drag || pull || composing.has(id) || rolloverPending || closing)
+        win?.flyingHome || win?.beforeTemplate || drag || pull || composing.has(id) || rolloverPending || closing)
       throw Error('这张纸已变化，请重新核对');
     // 以主屏工作区为准，避开任务栏。重复调用只挪已有浮窗，不修改小镇上的占位。
     const area = screen.getPrimaryDisplay().workArea;
@@ -433,13 +433,14 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     const area = screen.getDisplayNearestPoint(point).workArea;
     const size = { width: Math.min(Math.round(current.width), area.width), height: Math.min(Math.round(current.height), area.height) };
     const at = fitPosition(point, size, area);
-    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: isSketch(current) ? 'NotePair · 涂鸦板' : 'NotePair · 桌面便利贴' });
+    const win = new BrowserWindow({ ...options(), width: size.width + FLOAT_PAD * 2, height: size.height + FLOAT_PAD * 2, x: at.x - FLOAT_PAD, y: at.y - FLOAT_PAD, resizable: false, maximizable: false, minimizable: false, skipTaskbar: true, alwaysOnTop: true, title: 'NotePair' });
     floats.set(id, win);
     // 多张浮窗重叠时，把图送给最后拿到焦点的那一张。
     win.paperOrder = ++floatOrder;
     win.on('focus', () => { win.paperOrder = ++floatOrder; });
     attachGuards(win);
     watchCrash(win, '桌面贴');
+    win.webContents.on('did-start-loading', () => restoreTemplateBounds(win));
     win.loadFile(path.join(__dirname, 'town.html'), { query: { note: id } });
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
@@ -489,6 +490,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
    * 为 'board' 时纸落回小镇画板里的原位（从小镇这边拉回）。没有动画层时直接关。
    */
   function closeFloat(win, id, fly) {
+    if (win.beforeTemplate) fly = false;
     const home = fly && fx ? pet?.bounds?.() : null;
     const spot = fly === 'board' && fx ? boardSpot(id) : null;
     if ((!home && !spot) || win.isDestroyed() || !win.isVisible()) { if (!win.isDestroyed()) win.destroy(); return; }
@@ -853,7 +855,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   // 桌面贴四周留给影子的透明边不该挡住下面的窗口：光标在这圈上时让鼠标穿过去。
   ipcMain.on('town:pass-through', (event, value) => {
     const win = ownWindow(event);
-    if (!win || win === board || typeof win.setIgnoreMouseEvents !== 'function') return;
+    if (!win || win === board || win.beforeTemplate || typeof win.setIgnoreMouseEvents !== 'function') return;
     win.setIgnoreMouseEvents(value === true, { forward: true });
   });
   // 鼠标现在在哪（用户 11-25：折起的贴、饮品一排移出后还亮着）：透明窗口在鼠标快速移出时收不到「离开」，
@@ -874,6 +876,25 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     const win = typeof id === 'string' && floats.get(id);
     return win && !win.isDestroyed() && ownWindow(event) === win ? win : null;
   }
+  // 模板册仍由原涂鸦板渲染。临时窗口大小由主进程决定，不写进浮贴或手账。
+  function restoreTemplateBounds(win) {
+    if (!win.beforeTemplate || win.isDestroyed()) return;
+    win.setBounds(win.beforeTemplate);
+    delete win.beforeTemplate;
+  }
+  ipcMain.on('town:template-view', (event, id, open) => {
+    const win = ownFloat(event, id);
+    if (!win) return;
+    if (open === false) return restoreTemplateBounds(win);
+    if (open !== true || win.beforeTemplate || win.folded || win.flyingHome || drag?.id === id || !isSketch(itemOf(id))) return;
+    const bounds = win.getBounds();
+    const area = screen.getDisplayMatching(bounds).workArea;
+    const width = Math.min(952, area.width), height = Math.min(678, area.height);
+    const center = { x: bounds.x + (bounds.width - width) / 2, y: bounds.y + (bounds.height - height) / 2 };
+    win.beforeTemplate = { ...bounds };
+    solid(win);
+    win.setBounds({ ...fitPosition(center, { width, height }, area), width, height });
+  });
   /** 桌面贴换大小：窗口始终比纸大一圈影子边，并且整张纸留在当前屏幕的工作区里。 */
   function setPaperSize(win, size) {
     const paper = paperRect(win);
@@ -886,7 +907,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   // 折起来只是这张桌面贴窗口当下的样子，不写进记录；展开回到记录里的大小。
   ipcMain.on('town:fold', (event, data) => {
     const win = ownFloat(event, data?.id);
-    if (!win) return;
+    if (!win || win.beforeTemplate) return;
     const paper = paperRect(win);
     if (data.folded === true) {
       win.folded = true;
@@ -915,7 +936,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   });
   ipcMain.on('town:float-size', (event, data) => {
     const win = ownFloat(event, data?.id);
-    if (!win || win.folded) return;
+    if (!win || win.folded || win.beforeTemplate) return;
     const sketch = isSketch(itemOf(data.id));
     const size = { width: numeric(data.width, sketch ? 640 : 300, sketch ? 460 : 220, sketch ? 1080 : 760), height: numeric(data.height, sketch ? 420 : 270, sketch ? 280 : 180, 940) };
     setPaperSize(win, size);
@@ -932,6 +953,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   });
   ipcMain.on('town:drag-start', (event, data) => {
     const win = ownWindow(event);
+    if (win?.beforeTemplate) return;
     const item = win && data && itemForWindow(win, data.id);
     if (!item) return;
     startDrag(item.id, win, { x: numeric(data.x, 20, 0, isSketch(item) ? item.width : 760), y: numeric(data.y, 14, 0, 940) });
@@ -1039,7 +1061,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   function imagePaper(win, id, write, state = null) {
     if (!win || win.isDestroyed() || win.flyingHome || (win === board ? floats.has(id) : floats.get(id) !== win)) return null;
     state ??= snapshot(win);
-    if (!state.accountEditable || (write && (win.folded || !sameImageDay(state, write)))) return null;
+    if (!state.accountEditable || (write && (win.folded || win.beforeTemplate || !sameImageDay(state, write)))) return null;
     const item = state.items.find(row => row.id === id && row.kind === 'note' && row.day === state.viewDate && isSketch(row));
     return write && item?.status === 'conflict' ? null : item;
   }

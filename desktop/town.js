@@ -60,7 +60,7 @@ const PHOTO_UPLOAD_ERRORS = {
   '图片超过 8 MB': 'tooLarge',
   '本机暂存失败，图片没有收下；原文件仍在原处': 'addStageFailed',
 };
-const photoUploadError = message => photoWord(PHOTO_UPLOAD_ERRORS[message] || 'addFailed');
+const photoUploadError = message => photoWord(Object.hasOwn(PHOTO_UPLOAD_ERRORS, message) ? PHOTO_UPLOAD_ERRORS[message] : 'addFailed');
 const PHOTO_HANDLE_LABELS = {
   'resize-x': 'resizeWidth',
   'resize-y': 'resizeHeight',
@@ -194,6 +194,7 @@ function markCarried(el, key) {
   const stamp = document.createElement('span');
   stamp.className = 'carry-stamp';
   stamp.setAttribute('aria-hidden', 'true');
+  stamp.dataset.msg = 'action.carried';
   stamp.textContent = actionWord('carried');
   el.append(stamp);
 }
@@ -215,6 +216,7 @@ function celebrateCarry(sourceEl, { color = '#fff0ad', key = '', container = nul
   if (rect && rect.width && rect.height) {
     const floatText = document.createElement('span');
     floatText.className = 'carry-float';
+    floatText.dataset.msg = 'action.done';
     floatText.textContent = actionWord('done');
     floatText.style.left = `${Math.round(Math.min(innerWidth - 150, Math.max(16, rect.right - 128)))}px`;
     floatText.style.top = `${Math.round(Math.max(16, rect.top + 8))}px`;
@@ -274,14 +276,14 @@ function celebrateCarry(sourceEl, { color = '#fff0ad', key = '', container = nul
 async function openOriginal(entry) {
   const next = await api.openOriginal({ date: entry.date }).catch(() => null);
   if (next) render(next);
-  if (!next || next.viewDate !== entry.date) { announce('暂时无法打开这天的原件'); return; }
+  if (!next || next.viewDate !== entry.date) { tell('originalDay'); return; }
   if (!entry.noteId) return;
   const item = next.items.find(item => item.id === entry.noteId);
-  if (!item) { announce('这张原件已变更或无法打开'); return; }
+  if (!item) { tell('originalGone'); return; }
   if (isSketch(item) && next.detached.includes(item.id)) { api.reveal(item.id); return; }
   select(item.id);
   nodes.get(item.id)?.scrollIntoView({ block: 'center', inline: 'nearest' });
-  if (entry.revision && item.revision !== entry.revision) announce(`原件已更新，当前为第 ${item.revision} 版`);
+  if (entry.revision && item.revision !== entry.revision) tell('originalVersion', { revision: item.revision });
 }
 
 async function reuseHistory(id, floating = false) {
@@ -289,7 +291,7 @@ async function reuseHistory(id, floating = false) {
   reusingHistory = true;
   try {
     const result = await api.reuseHistory({ id, floating });
-    if (!result?.ok) { announce(result?.error || '暂时无法复制原件'); return; }
+    if (!result?.ok) { tell(COPY_ERRORS.get(result?.error) || 'copyFailed'); return; }
     if (result.show && !floating) {
       render(await api.get());
       nodes.get(result.note?.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -298,7 +300,7 @@ async function reuseHistory(id, floating = false) {
       const color = state?.items?.find(item => item.id === id)?.color || '#fff0ad';
       celebrateCarry(nodes.get(id), { color, key: id, fly: !floating });
     }
-  } catch { announce('暂时无法复制原件，请重试'); }
+  } catch { tell('copyFailed'); }
   finally { reusingHistory = false; }
 }
 
@@ -354,7 +356,7 @@ function tearAway(id) {
   const node = nodes.get(id);
   const item = state?.items.find(row => row.id === id);
   if (!node || !item || torn.has(id) || !state?.editable) return;
-  if (pendingImages.has(id)) { announce(photoWord('savingWait')); return; }
+  if (pendingImages.has(id)) { announce(() => photoWord('savingWait')); return; }
   if (photoSettingsId) closePhotoSettings();
   // 撕掉时先退出被撕纸的输入焦点，避免浮窗按 Ctrl+Z 被捕获期编辑器抢走。
   if (document.activeElement && node.contains(document.activeElement)) document.activeElement.blur();
@@ -393,7 +395,8 @@ function tearAway(id) {
   pile.className = `tear-pile${isSketch(item) ? ' is-sketch-pile' : ''}`;
   if (item.kind === 'photo') pile.dataset.photoUndo = '1';
   else if (isSketch(item)) pile.dataset.sketchUndo = '1';
-  pile.setAttribute('aria-label', item.kind === 'photo' ? photoWord('undoTear') : isSketch(item) ? NotePair.t('sketchTools.undoTear') : '撤销删除便利贴');
+  else pile.dataset.msg = 'notice.undoNote:aria-label';
+  pile.setAttribute('aria-label', item.kind === 'photo' ? photoWord('undoTear') : isSketch(item) ? NotePair.t('sketchTools.undoTear') : noticeWord('undoNote'));
   let pileLeft = node.offsetLeft + line[Math.floor(steps / 2)][0] - 34;
   let pileTop = node.offsetTop + h - 46;
   if (floatId) {
@@ -470,10 +473,82 @@ function commitTorn(id, remove = true, immediate = false) {
 function commitAllTorn() { for (const id of [...torn.keys()]) commitTorn(id, true, true); }
 window.addEventListener('pagehide', commitAllTorn);
 
+// 记录层的兼容返回值，界面只认已知原因，不把主机响应、账号或异常堆栈直接显示出来。
+const noticeWord = (key, params) => NotePair.t('notice.' + key, params);
+const SYNC_ERRORS = new Map([
+  ['请先登录', 'loginRequired'],
+  ['登录已失效，请重新登录', 'reauth'],
+  ['新的一天，昨天的便利贴已经收进历史', 'newDaySaved'],
+  ['本机暂存失败，这段字还没有可靠保存', 'draftUnsafe'],
+  ['图片已暂存在本机，稍后自动补传', 'uploadLater'],
+  ['图片已暂存在本机，连上主机后自动上传', 'uploadOffline'],
+  ['登录已失效，图片留在本机', 'imageSession'],
+  ['图片归属不一致，本机原图已保留', 'ownerMismatch'],
+  ['相纸已在别处修改，本机摆放已保留。重新调整这张相纸可继续同步', 'photoConflict'],
+  ['图片请求被拒收', 'imageRejected'],
+  ['图片上传失败，稍后自动重试', 'imageRetry'],
+  ['登录已失效，内容只在本机；重新登录同一账号后补传', 'draftSession'],
+  ['移动期间涂鸦板有改动，本机稿已保留', 'sketchConflict'],
+  ['登录已失效，请重新登录后再移动图片', 'moveLogin'],
+  ['主机已移除相纸，本机暂存未能清理干净', 'photoCleanup'],
+  ['相纸已在别处彻底删除，本机未同步的修改仍保留在暂存目录', 'photoRemoved'],
+  ['请重新登录后打开照片墙', 'wallLogin'],
+  ['相纸暂存失败，编辑现场已保留', 'photoUnsaved'],
+  ['账号已经切换，这份稿留在原账号里', 'switchedAccount'],
+  ['暂时连不上主机，已暂存在本机，恢复后自动补传', 'offlineDraft'],
+  ['今天的起始贴已在别处修改，本机稿已保留', 'startConflict'],
+  ['这张贴已在别处改过，本机稿还在，请选择处理方式', 'noteConflict'],
+  ['这张便利贴已在别处删除，本机还有一份稿', 'noteRemoved'],
+  ['内容格式或大小未被主机接收，本机稿已保留', 'noteRejected'],
+  ['保存失败，稍后自动重试', 'saveRetry'],
+  ['主机还是旧版本，没有便利贴接口；请在主机更新服务后再用', 'hostOutdated'],
+  ['主机暂时不可用', 'hostUnavailable'],
+  ['主机暂时不可用，本机稿会继续补传', 'hostDraft'],
+  ['连不上主机', 'hostOffline'],
+  ['连不上主机，已暂存在本机的内容会补传', 'localQueue'],
+  ['贴纸已存到主机，本机缓存暂存失败', 'stickerCache'],
+  ['图章暂存不可读，已保留原文件', 'stampCache'],
+  ['请先登录再新建便利贴', 'createLogin'],
+  ['历史只读，回到今天再新建', 'createToday'],
+  ['已改用主机上的版本', 'serverCopy'],
+  ['会用本机稿重新提交', 'retryCopy'],
+  ['还有内容没能可靠暂存，窗口保持打开', 'keepOpen'],
+  ['编辑还没结束，请完成输入后再试', 'finishTyping'],
+  ['涂鸦板内容格式不对', 'sketchInvalid'],
+  ['历史只读，回到今天再改', 'editToday'],
+  ['还有未保存的内容，请先重试保存', 'unsynced'],
+  ['涂鸦板内容或图片归属不对', 'sketchImages'],
+]);
+const COPY_ERRORS = new Map([
+  ['正在复制这张便利贴', 'copyBusy'],
+  ['请先连上主机再复制涂鸦板', 'copySketchOffline'],
+  ['请先更新主机，才能把带图的涂鸦板带到今天', 'copySketchUpdate'],
+  ['请在历史画板选一张已同步的便利贴', 'copySynced'],
+  ['还有未保存的内容，请先重试保存', 'unsynced'],
+]);
+function syncMessage(next) {
+  if (!next?.error) return '';
+  if (town && next.needsLogin) return noticeWord('loginRequired');
+  const limit = typeof next.error === 'string' && /^正文超过 (\d{1,9}) 字，请缩短后再保存$/.exec(next.error);
+  if (limit) return noticeWord('bodyLimit', { count: limit[1] });
+  return noticeWord(SYNC_ERRORS.get(next.error) || 'syncFailed');
+}
+let activeNotice = null;
+function showStatus() {
+  const text = activeNotice ? activeNotice() : syncMessage(state);
+  if (text !== status.textContent) status.textContent = text;
+}
 function announce(message) {
-  status.textContent = message;
+  activeNotice = typeof message === 'function' ? message : () => message;
+  showStatus();
   clearTimeout(saveMessageTimer);
-  saveMessageTimer = setTimeout(() => { if (!state?.error) status.textContent = ''; }, 3200);
+  saveMessageTimer = setTimeout(() => { activeNotice = null; showStatus(); }, 3200);
+}
+function tell(key, params) { announce(() => noticeWord(key, params)); }
+function nativeNotice(message) {
+  if (message === '退出登录失败，请确认主机连接后再试') tell('logoutFailed');
+  else if (message === NotePair.t('photoNative.offline')) announce(() => NotePair.t('photoNative.offline'));
+  else tell('syncFailed');
 }
 function isHistory() { return state && state.viewDate !== state.today && !floatId; }
 const kbVisible = (next = state) => !(next?.solo && !next?.aiReady);
@@ -568,7 +643,6 @@ const ICONS = {
 // 收回和召回共用小尺寸有熊，独立于用户手账里的熊头贴纸。
 const BEAR_HEAD = '../assets/looseleaf/you-bear-recall.svg';
 function icon(name) {
-  if (name === 'bear-pencil') return '<img class="ink ink-sticker" src="../assets/looseleaf/doodle/bear-pencil.png" alt="" draggable="false" aria-hidden="true">';
   if (name === 'bear') return `<img class="ink ink-recall" src="${BEAR_HEAD}" alt="" draggable="false" aria-hidden="true">`;
   return `<svg class="ink" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 }
@@ -623,14 +697,16 @@ function memoStar(row, date, text, status) {
   const set = value => {
     star.dataset.state = value || 'none';
     star.disabled = !!value;
-    star.setAttribute('aria-label', value === 'sent' ? '已经寄进知识库' : value === 'queued' ? '等着寄进知识库' : '寄进知识库');
+    const key = value === 'sent' ? 'memoSent' : value === 'queued' ? 'memoQueued' : 'memoSend';
+    star.dataset.msg = 'notice.' + key + ':aria-label';
+    star.setAttribute('aria-label', noticeWord(key));
   };
   set(status);
   star.onclick = async () => {
     star.disabled = true;
     const result = await api.kbMemo?.({ date, text }).catch(() => null);
     if (result?.ok) set('queued');
-    else { star.disabled = false; announce(result?.error || '没寄成，过一会儿再点'); }
+    else { star.disabled = false; tell(result?.error === '暂时连不上主机，过一会儿再点' ? 'memoOffline' : 'memoFailed'); }
   };
   row.append(star);
 }
@@ -686,7 +762,7 @@ function flagEntries(item, entries) {
     carrying ? 'unautoCarry' : 'autoCarry',
     carrying ? actionWord('stop') : actionWord('carry'),
     () => {
-      if (!instance.setAutoCarry(!carrying)) { announce('现在还改不了'); return; }
+      if (!instance.setAutoCarry(!carrying)) { tell('settingBusy'); return; }
       const next = state?.items.find(row => row.id === item.id);
       const node = nodes.get(item.id);
       if (node && next) {
@@ -701,7 +777,7 @@ function flagEntries(item, entries) {
       skipping ? 'unskipReview' : 'skipReview',
       skipping ? actionWord('restore') : actionWord('skip'),
       () => {
-        if (!instance.setSkipReview(!skipping)) { announce('现在还改不了'); return; }
+        if (!instance.setSkipReview(!skipping)) { tell('settingBusy'); return; }
         const next = state?.items.find(row => row.id === item.id);
         const node = nodes.get(item.id);
         if (node && next) {
@@ -721,7 +797,7 @@ function starEntry(item, entries) {
   const remove = isSketch(item) ? (state.kbSent?.includes(on) ? actionWord('sent') : actionWord('pending')) : actionWord('unstar');
   // 界面上不叫「打星」（术语，看不出做什么；用户 11-25），叫「请熊搬进知识库」。
   entries.push([on ? 'unstar' : 'star', on ? remove : actionWord('star'), () => {
-    if (!instance.setStarNote(!on)) announce(isHistory() && !state?.accountEditable ? '登录以后才能请熊搬' : '现在还搬不了');
+    if (!instance.setStarNote(!on)) tell(isHistory() && !state?.accountEditable ? 'starLogin' : 'starBusy');
   }]);
 }
 /** 「⋯」里的动作只在点开后出现。桌面贴展开后也能撕掉。 */
@@ -741,7 +817,7 @@ async function applyDoodleTemplate(item, spec) {
     width: floatId ? 840 : Math.max(460, Math.min(960, boardWidth() - 52)),
   }).catch(() => null);
   if (!result?.ok) {
-    const key = result?.error && DOODLE_TEMPLATE_ERRORS[result.error];
+    const key = Object.hasOwn(DOODLE_TEMPLATE_ERRORS, result?.error) && DOODLE_TEMPLATE_ERRORS[result.error];
     announce(NotePair.t('doodle.' + (key || 'applyUnavailable')));
     return false;
   }
@@ -753,7 +829,7 @@ async function applyDoodleTemplate(item, spec) {
     if (!floatId && (item.width !== result.width || item.height !== result.height)) {
       api.patch({ id: item.id, width: result.width, height: result.height, x: Math.max(0, Math.min(item.x, boardWidth() - result.width)) });
     }
-  } else if (floatId || isHistory()) announce(boardWord('moved'));
+  } else if (floatId || isHistory()) announce(() => boardWord('moved'));
   else {
     const next = await api.get();
     if (next) render(next);
@@ -770,7 +846,7 @@ function menuEntries(item) {
   }
   if (isSketch(item)) {
     if (state?.accountEditable) {
-      if (isHistory()) entries.push(['bear-pencil', actionWord('templates'), () => sketchAssist.open(item.id)]);
+      if (isHistory()) entries.push(['bear', actionWord('templates'), () => sketchAssist.open(item.id)]);
       entries.push(['templateSave', actionWord('favorite'), () => sketchAssist.favorite(item.id)]);
       starEntry(item, entries);
     }
@@ -835,6 +911,7 @@ function copyNote(id) {
 function toolsFor(item) {
   const tools = document.createElement('div'); tools.className = 'tools';
   const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', noticeWord('editorMenu'));
   const fill = () => {
     menu.replaceChildren();
     // 胶带只能换胶带色，便利贴只能换纸色；涂鸦板与过去的一天不放纸色盘。
@@ -843,7 +920,8 @@ function toolsFor(item) {
       const tape = isTape(item);
       for (const [index, color] of (tape ? TAPE_COLORS : COLORS).entries()) {
         const dot = document.createElement('button'); dot.type = 'button'; dot.className = 'swatch'; dot.style.setProperty('--swatch', paperTint(color)); dot.dataset.color = color;
-        dot.title = actionWord('color' + (tape ? index : index + 8));
+        dot.dataset.shade = String(tape ? index : index + 8);
+        dot.title = actionWord('color' + dot.dataset.shade);
         dot.setAttribute('aria-label', actionWord('color', { color: dot.title }));
         dot.setAttribute('aria-pressed', String((state?.items.find(row => row.id === item.id)?.color ?? item.color) === color));
         dot.onclick = event => { event.stopPropagation(); api.patch({ id: item.id, color }); closeMenus(); };
@@ -853,6 +931,7 @@ function toolsFor(item) {
     }
     for (const [name, label, run, extra] of menuEntries(item)) {
       const entry = iconButton(name, label, () => { if (name !== 'original') closeMenus(); run(); }, `menu-item ${extra || ''}`);
+      entry.dataset.menuIcon = name;
       entry.setAttribute('role', 'menuitem');
       entry.insertAdjacentHTML('beforeend', `<span>${label}</span>`);
       menu.append(entry);
@@ -888,7 +967,7 @@ async function mountFormalEditor(node, item, editor) {
   try {
     ({ createNoteEditor } = await (formalEditorModule ??= import('./note-editor.js')));
   } catch {
-    announce('便利贴编辑器没有加载，请重开窗口');
+    tell('editNotLoaded');
     return;
   }
   const latest = state?.items.find(row => row.id === item.id);
@@ -924,14 +1003,14 @@ async function mountFormalEditor(node, item, editor) {
     if (!files.length) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!town || floatId) { announce(photoWord('boardOnly')); return; }
+    if (!town || floatId) { announce(() => photoWord('boardOnly')); return; }
     const here = state?.items.find(row => row.id === item.id) || item;
     stageImages('board', () => addIndependentPhoto(files, { x: here.x + here.width + 16, y: here.y }));
   }, true);
   editor.addEventListener('drop', (event) => {
     if (![...(event.dataTransfer?.files || [])].some(file => file.type.startsWith('image/'))) return;
     // 交给画板去放；这里只拦住浏览器把图塞进正文。
-    if (!town || floatId) { event.preventDefault(); event.stopPropagation(); announce(photoWord('boardOnly')); }
+    if (!town || floatId) { event.preventDefault(); event.stopPropagation(); announce(() => photoWord('boardOnly')); }
   });
   editor.addEventListener('dblclick', (event) => event.stopPropagation());
   syncFormalEntry(latest);
@@ -945,6 +1024,7 @@ function ensureLineMenu() {
   menu.className = 'line-menu';
   menu.hidden = true;
   menu.setAttribute('role', 'menu');
+  menu.dataset.msg = 'slip.format:aria-label';
   menu.setAttribute('aria-label', NotePair.t('slip.format'));
   // 一条文具样本：每项前面画出套上之后真正的样子，字只是旁边的小注。
   for (const act of ['check', 'pri', 'ol', 'ul', 'head', 'hl', 'unhl', 'tape', 'tapecolor', 'table', 'flow', 'star']) {
@@ -953,6 +1033,7 @@ function ensureLineMenu() {
     button.dataset.act = act;
     button.setAttribute('role', 'menuitem');
     button.innerHTML = '<i class="slip-sample" aria-hidden="true"></i><span class="slip-label"></span>';
+    button.lastElementChild.dataset.msg = 'slip.' + act;
     button.lastElementChild.textContent = NotePair.t('slip.' + act);
     menu.append(button);
   }
@@ -983,7 +1064,7 @@ document.addEventListener('keydown', (event) => {
 
 function stageImages(id, job, finished) {
   pendingImages.set(id, (pendingImages.get(id) || 0) + 1);
-  void job().catch(() => announce(photoWord('saveFailed'))).finally(() => {
+  void job().catch(() => announce(() => photoWord('saveFailed'))).finally(() => {
     const remaining = pendingImages.get(id) - 1;
     if (remaining) pendingImages.set(id, remaining);
     else pendingImages.delete(id);
@@ -1049,14 +1130,14 @@ function playFresh(target) {
 }
 async function addIndependentPhoto(files, point) {
   for (const file of files) {
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { announce(photoWord('unsupportedFormat')); continue; }
-    if (file.size > 8 * 1024 * 1024) { announce(photoWord('tooLarge')); continue; }
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { announce(() => photoWord('unsupportedFormat')); continue; }
+    if (file.size > 8 * 1024 * 1024) { announce(() => photoWord('tooLarge')); continue; }
     let data;
-    try { data = await readFileBase64(file); } catch (error) { announce(error.message); continue; }
+    try { data = await readFileBase64(file); } catch { announce(() => photoWord('readFailed')); continue; }
     const assetId = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
     freshPhotos.add(assetId);
     const staged = await api.uploadImage({ assetId, noteId: null, workDate: state.today, name: file.name || 'image.png', mime: file.type, data, placement: { x: point.x, y: point.y, width: 240, height: 260, ...freshPhotoLook(), labelDate: state.today } });
-    if (!staged?.ok) { announce(photoUploadError(staged?.error)); continue; }
+    if (!staged?.ok) { announce(() => photoUploadError(staged?.error)); continue; }
     const next = await api.get();
     if (next) render(next);
   }
@@ -1097,7 +1178,7 @@ function createNode(item) {
   } else if (item.kind === 'note') {
     // 正式贴：正文按旧 write.js 的行结构渲染。贴里不放图。
     const editor = document.createElement('div'); editor.className = 'draft editor'; editor.contentEditable = 'false'; editor.spellcheck = false;
-    editor.setAttribute('role', 'textbox'); editor.setAttribute('aria-multiline', 'true'); editor.setAttribute('aria-label', '便利贴内容');
+    editor.setAttribute('role', 'textbox'); editor.setAttribute('aria-multiline', 'true'); editor.setAttribute('aria-label', noticeWord('noteText'));
     const scroll = document.createElement('div'); scroll.className = 'note-scroll';
     scroll.append(editor);
     node.append(scroll);
@@ -1126,15 +1207,15 @@ function createNode(item) {
   node.append(grip, toolsFor(item));
   if (town && item.kind === 'note' && isHistory() && !isDrink(item)) {
     if (!isSketch(item)) {
-      grip.title = '拖出窗口，在桌面新建一张副本';
-      grip.setAttribute('aria-label', '拖出原件，在桌面新建一张副本');
+      grip.title = NotePair.t('sketchTools.copyHistory');
+      grip.setAttribute('aria-label', noticeWord('copyLabel'));
     }
     grip.tabIndex = 0;
     grip.onfocus = () => select(item.id);
   }
   if (!floatId && item.kind === 'note') {
     // 已拖到桌面的占位上一个小熊头：点一下把那张桌面贴拉回这里。
-    const recall = iconButton('bear', '把桌面上的这张拉回来', () => api.recall(item.id), 'recall recycle');
+    const recall = iconButton('bear', noticeWord('recallNote'), () => api.recall(item.id), 'recall recycle');
     recall.addEventListener('pointerdown', event => event.stopPropagation());
     node.append(recall);
   }
@@ -1275,7 +1356,7 @@ async function showOriginal(id) {
   const src = source ? await source.pending : await api.readImage(id).catch(() => '');
   if (nodes.get(id) !== node || state.templateScope !== templateScope || state.viewDate !== viewDate) return;
   if (source && state.items.find(row => row.id === id)?.srcRev !== source.rev) return;
-  if (!src) { announce(photoWord('openFailed')); return; }
+  if (!src) { announce(() => photoWord('openFailed')); return; }
   const dialog = document.getElementById('originalPhoto');
   const img = dialog.querySelector('img');
   img.src = src;
@@ -1538,7 +1619,7 @@ function renderPhoto(item, node) {
     }
     node.dataset.photoLocale = NotePair.locale;
     renderPhoto(latest, node);
-  }).catch(() => announce(photoWord('styleLoadFailed')));
+  }).catch(() => announce(() => photoWord('styleLoadFailed')));
 }
 // 相纸按备注自动长高。拖动缩放角只改基础高度，不把新增的行高再存一遍。
 function heightProperty(item) {
@@ -1554,7 +1635,7 @@ function beginGesture(event, id, kind, handle) {
     }
     return;
   }
-  if (pendingImages.has(id)) { announce(photoWord('savingWait')); return; }
+  if (pendingImages.has(id)) { announce(() => photoWord('savingWait')); return; }
   if (photoSettingsId) closePhotoSettings();
   // 拖出后主进程只接收浮窗的正文，交接前先发出画板上最后一笔。
   if (isSketch(item) && !sketchEditors.get(id)?.flush()) return;
@@ -1688,7 +1769,7 @@ function endGesture(event) {
         } else if (outside) {
           stageImages(current.id, async () => {
             const result = await api.offerPhoto({ assetId: current.id, owner: state.accountName, workDate: current.original.day });
-            if (!result?.ok) announce(photoWord('dropOnSketch'));
+            if (!result?.ok) announce(() => photoWord('dropOnSketch'));
           });
         }
       } else if (!floatId && !state.detached.includes(current.id) && event?.type !== 'pointercancel') {
@@ -1755,7 +1836,34 @@ function syncBlankDay(next, visible) {
     doodleImg(pick(BLANK_DOODLES.sky), 'doodle is-sky'),
     doodleImg(pick(BLANK_DOODLES.ground), 'doodle is-ground'),
   );
-  blankDay.querySelector('.blank-line').textContent = boardWord(pick(BLANK_LINES));
+  const line = blankDay.querySelector('.blank-line');
+  line.dataset.msg = 'board.' + pick(BLANK_LINES);
+  line.textContent = NotePair.t(line.dataset.msg);
+}
+
+function localizeBoardBar(next) {
+  const date = document.getElementById('townDate');
+  date.dateTime = next.viewDate;
+  const day = new Date(next.viewDate + 'T00:00:00Z');
+  date.setAttribute('aria-label', dayFormat(day, { month: 'long', day: 'numeric', weekday: 'long' }));
+  date.querySelector('.day-num').textContent = String(day.getUTCDate());
+  date.querySelector('.day-month').textContent = dayFormat(day, { month: 'short' });
+  const week = date.querySelector('.day-week');
+  week.textContent = dayFormat(day, { weekday: NotePair.locale === 'en' ? 'short' : 'long' });
+  week.dataset.day = String(day.getUTCDay());
+  const login = document.getElementById('exit');
+  login.hidden = !next.needsLogin && !next.accountName;
+  const signedIn = next.accountName && !next.needsLogin;
+  login.classList.toggle('personal-ai', !!next.solo);
+  const loginLabel = boardWord(next.solo ? (next.aiReady ? 'personal' : 'configure') : signedIn ? 'logout' : 'login');
+  login.querySelector('.bar-text').textContent = loginLabel;
+  login.setAttribute('aria-label', loginLabel);
+  login.title = next.solo ? boardWord(next.aiReady ? 'model' : 'modelHint') :
+    signedIn ? boardWord('account', { name: next.accountName }) : boardWord('signIn');
+  const review = document.getElementById('openDailyReview');
+  review.hidden = true;
+  review.textContent = boardWord(isHistory() ? 'review' : 'soFar');
+  syncBackToToday(next);
 }
 
 function render(next) {
@@ -1766,7 +1874,6 @@ function render(next) {
   }
   const previousDay = state?.today;
   const previousDate = state?.viewDate;
-  const previousError = town && state?.needsLogin && state.error ? '请先登录' : state?.error;
   if (previousDate && previousDate !== next.viewDate) commitAllTorn();
   state = next;
   if (previousDate && previousDate !== next.viewDate) {
@@ -1774,7 +1881,7 @@ function render(next) {
     viewport.scrollTo(0, 0);
     turnBoard(next.viewDate > previousDate ? 1 : -1);
   }
-  if (previousDay && next.today !== previousDay) announce('新的一天，昨天的碎片已经收好');
+  if (previousDay && next.today !== previousDay) tell('newDay');
   if (!floatId && next.viewDate !== carriedDay) {
     carriedDay = next.viewDate;
     carriedKeys.clear();
@@ -1788,6 +1895,7 @@ function render(next) {
   if (shelfPhotos) shelfPhotos.hidden = !next.accountEditable;
   document.body.classList.toggle('is-history', isHistory());
   const visible = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
+  if (floatId) document.title = isSketch(visible[0]) ? noticeWord('sketchWindow') : boardWord('note');
   const live = new Set(visible.map(item => item.id));
   for (const [id, node] of nodes) {
     if (live.has(id)) continue;
@@ -1842,32 +1950,11 @@ function render(next) {
       return item.y + h + 55;
     }));
     board.style.width = `${width}px`; board.style.height = `${height}px`;
-    const date = document.getElementById('townDate');
-    date.dateTime = next.viewDate;
-    const day = new Date(next.viewDate + 'T00:00:00Z');
-    date.setAttribute('aria-label', dayFormat(day, { month: 'long', day: 'numeric', weekday: 'long' }));
-    date.querySelector('.day-num').textContent = String(day.getUTCDate());
-    date.querySelector('.day-month').textContent = dayFormat(day, { month: 'short' });
-    const week = date.querySelector('.day-week');
-    week.textContent = dayFormat(day, { weekday: NotePair.locale === 'en' ? 'short' : 'long' });
-    week.dataset.day = String(day.getUTCDay());
+    localizeBoardBar(next);
     void loadDayMeta(next.viewDate);
-    const login = document.getElementById('exit');
-    login.hidden = !next.needsLogin && !next.accountName;
-    const signedIn = next.accountName && !next.needsLogin;
-    login.classList.toggle('personal-ai', !!next.solo);
-    const loginLabel = boardWord(next.solo ? (next.aiReady ? 'personal' : 'configure') : signedIn ? 'logout' : 'login');
-    login.querySelector('.bar-text').textContent = loginLabel;
-    login.setAttribute('aria-label', loginLabel);
-    login.title = next.solo ? boardWord(next.aiReady ? 'model' : 'modelHint') :
-      signedIn ? boardWord('account', { name: next.accountName }) : boardWord('signIn');
-    const review = document.getElementById('openDailyReview');
-    review.hidden = true;
     syncKit(next);
     syncDrawer(next);
     if (typeof syncLetters === 'function') syncLetters(next);
-    review.textContent = boardWord(isHistory() ? 'review' : 'soFar');
-    syncBackToToday(next);
     const dialog = document.getElementById('dailyReview');
     if (state.viewDate !== dialog.dataset.date || !isHistory() || !kbVisible(next)) {
       if (dialog.open) dialog.close();
@@ -1886,8 +1973,7 @@ function render(next) {
     document.body.classList.toggle('drink-float', isDrink(visible[0]));
     document.body.classList.toggle('sketch-float', isSketch(visible[0]));
   }
-  if (next.error) status.textContent = town && next.needsLogin ? '请先登录' : next.error;
-  else if (previousError && status.textContent === previousError) status.textContent = '';
+  showStatus();
 }
 
 document.getElementById('hide').onclick = () => api.hide();

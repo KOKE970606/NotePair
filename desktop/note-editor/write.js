@@ -56,7 +56,8 @@ export function createWrite(app, signal) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.blockAct = '';
-      button.textContent = label;
+      button.dataset.msg = 'block.' + label;
+      button.textContent = NotePair.t(button.dataset.msg);
       button.onclick = () => { hideMenu(); if (editable()) action(); };
       menu.append(button);
     }
@@ -823,11 +824,12 @@ export function createWrite(app, signal) {
     openMenuAt(p, e.clientX, e.clientY, working ? 'context' : 'star');
   });
 
-  function setItem(act, label, on) {
+  function setItem(act, on) {
     const btn = menu.querySelector(`[data-act="${act}"]`);
     if (!btn) return;
-    (btn.querySelector('.slip-label') ?? btn).textContent = globalThis.NotePair
-      ? globalThis.NotePair.t('slip.' + act + (on ? 'On' : '')) : label;
+    const caption = btn.querySelector('.slip-label') ?? btn;
+    caption.dataset.msg = 'slip.' + act + (on ? 'On' : '');
+    caption.textContent = NotePair.t(caption.dataset.msg);
     btn.classList.toggle('is-on', !!on);
   }
 
@@ -841,26 +843,26 @@ export function createWrite(app, signal) {
     menu.dataset.line = p.dataset.line;
     menuLine = p;
     const hasCheck = p.dataset.check !== undefined;
-    setItem('check', hasCheck ? '去掉勾选' : '勾选', hasCheck);
-    setItem('ol', p.dataset.mark === 'ol' ? '去掉序号' : '序号', p.dataset.mark === 'ol');
-    setItem('ul', p.dataset.mark === 'ul' ? '去掉要点' : '要点', p.dataset.mark === 'ul');
-    setItem('head', p.dataset.head === '1' ? '去掉标题' : '设为标题', p.dataset.head === '1');
-    setItem('tape', p.dataset.tape === '1' ? '去掉胶带' : '贴一条胶带', p.dataset.tape === '1');
+    setItem('check', hasCheck);
+    setItem('ol', p.dataset.mark === 'ol');
+    setItem('ul', p.dataset.mark === 'ul');
+    setItem('head', p.dataset.head === '1');
+    setItem('tape', p.dataset.tape === '1');
     // 高亮在纸条上叫「画重点」（用户 11-26：现在是加粗 + 波浪下划线，不再像马克笔）。
-    setItem('tapecolor', '换个胶带色', false);
-    setItem('flow', '插入流程图', false);
-    setItem('table', '插入表格', false);
-    setItem('hl', '画重点', false);
-    setItem('unhl', '取消重点', false);
+    setItem('tapecolor', false);
+    setItem('flow', false);
+    setItem('table', false);
+    setItem('hl', false);
+    setItem('unhl', false);
     const starred = !!p.querySelector(':scope > .marker--star');
-    setItem('star', starred ? '不用搬了' : '请熊搬进知识库', starred);
+    setItem('star', starred);
     // 右键先露出知识库，行首「/」仍默认选中勾选。两种入口共用这张纸条。
     const star = menu.querySelector('[data-act="star"]');
     if (mode === 'slash') menu.append(star);
     else menu.prepend(star);
     menu.scrollTop = 0;
     const urgent = p.dataset.pri === '1';
-    setItem('pri', urgent ? '不急' : '急急急', urgent);
+    setItem('pri', urgent);
     // 急急急只给还没完成的方框行（完成的设不了；用户 11-25）。
     const canUrge = hasCheck && p.dataset.check !== '1';
     for (const btn of menu.querySelectorAll('button[data-act]')) {
@@ -1026,7 +1028,7 @@ export function createWrite(app, signal) {
     }
 
     if (act === 'hl' || act === 'unhl') {
-      if (!changeHighlight(act, p) && act === 'hl') app.setStatus('先选一段字', true);
+      if (!changeHighlight(act, p) && act === 'hl') app.setStatus(() => NotePair.t('block.selectText'));
     }
   }
 

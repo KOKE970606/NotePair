@@ -101,13 +101,20 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 {"items":[{"id":"photo-01","date":"2026-12-02","version":"<版本>","add":["花市","参考"],"remove":["待整理"]},{"id":"photo-02","date":"2026-12-03","version":"<版本>","add":["花市"]}]}
 ```
 
+- **先看整体分类，再确认写入。** 开发版 `photo organize --json` 预览 1 到 120 张，需配套桌面和主机，0.6.10 不支持。沿用上面的标签规则。只传 `id`、`date`、`version` 也能把保留原样的相纸计入总览。可单独或同时给空白批注传 `caption`，支持历史日期。用一行文字，最多 500 个 UTF-16 代码单元，不含尖括号或控制字符。已有非空批注会标记 `captionSkipped`，同张的标签仍按方案调整。无改动时返回 `unchanged:true`，没有预览编号。
+- `overview` 只统计本次提交预览的相纸。`tags` 给出整理后每签的张数，`newInSelection` 是这批照片之前没有的签，`singleUse` 是仅一张使用的标签数，`untagged` 是无签张数，`removals` 是摘签次数，`captionsToFill`、`captionsSkipped` 是拟补和保留原批注的请求数。对照 `changes` 检查每张照片。复用有依据的标签，不按相邻图片推断。先给用户看完整范围的结果和拟补原文，分批前也要先汇总。确认后整批核对改动项的版本和原签，补注还须仍为空，冲突则整批不写。成功返回 `applied:true`，只列改动项。补注会更新相纸版本。
+
+```json
+{"items":[{"id":"photo-01","date":"2026-12-02","version":"<版本>","add":["花市"],"caption":"摊位上摆着一排郁金香。"},{"id":"photo-02","date":"2026-12-03","version":"<版本>"}]}
+```
+
 - `photo clean --json` 只预览完全相同的原图。每组明确一个 `keep` 和至少一个 `remove`，每批共删 1 到 10 张，编号不能复用。
 
 ```json
 {"groups":[{"keep":{"id":"photo-01","date":"2026-12-02","version":"<版本>"},"remove":[{"id":"photo-02","date":"2026-12-03","version":"<版本>"}]}]}
 ```
 
-两种方案也可用 `--file` 或 `--stdin` 传 UTF-8 JSON。与单张删除共用最新一份预览，2 分钟内仅一次。先展示账号和具体变动，清理还要展示保留项、删除项和永久删除影响。用户确认后运行 `photo apply --id 预览编号`。清理另需本人在原生框确认，默认取消，20 秒超时。逐张核对保留件和原图内容，已删除的编号见 `removed`。中途异常即停，核对 `unverified`，`notAttempted` 未尝试。用 `photo list` 复查，回执不明不重发。
+三种方案也可用 `--file` 或 `--stdin` 传 UTF-8 JSON。与单张删除共用最新一份预览，2 分钟内仅一次。先展示账号和具体变动，清理还要展示保留项、删除项和永久删除影响。用户确认后运行 `photo apply --id 预览编号`。分批或过期时逐批重新预览，核对与已确认方案一致，有变动需重新确认。清理另需本人在原生框确认，默认取消，20 秒超时。逐张核对保留件和原图内容，已删除的编号见 `removed`。中途异常即停，核对 `unverified`，`notAttempted` 未尝试。用 `photo list` 复查，回执不明不重发。
 
 ### 原生贴纸和箭头
 
@@ -302,6 +309,21 @@ node $pen --check note read --id $p.id
 
 3. 每条至少出现一次，每个主题内 1 至 120 条，不可重复。名称最多 48 个字符，沿用标签请照抄，归一化重名或撞别名会被拒绝。汇总须非空，最多 4000 个字符。主点用「· 」，次点用「　· 」。返回 `knowledge.before`、`topics`、`itemCount`、`id`、`expiresAt`。展示全库影响，确认后用 `kb apply --id <预览编号>`。同账号只保留最近一次有效预览，15 分钟内一次有效，主机重启后失效。
 4. 一次替换所有可见条目的标签归属和目标主题汇总。空标签退出列表，原件、条目内容、标题、寄送记录都不变。新来源加入后或点「再理一次」时，内置整理仍可更新汇总。遇到版本变化或预览过期，重新读库、预览、确认。回执不明不要重发。用 `kb list` 和 `kb read` 核对归属、汇总正文与 `summary.fresh`。
+
+## 移除一条知识和对应的汇总内容
+
+需配套开发版主机与桌面端，0.6.10 尚未提供。命令只操作知识库副本，不改原贴、涂鸦板、同贴其他条目或寄送记录，不调用模型。一次只移除一个来源条目，该条目在所有标签下同时移除。
+
+1. 从 `kb list` 取 `knowledge.version`。用 `kb read --id <标签编号>` 或 `kb read --id untagged` 核对 `items` 里的日期、标题和正文。用条目 `id`，不要用标签编号或原贴 `noteId`。
+2. `kb remove --id <条目编号> --version <版本>` **只预览**。核对 `knowledge.item` 和 `knowledge.affected`。每页列出 `tagId`、`name`、`beforeCount`、`afterCount`、`beforeSummary` 和 `afterSummary`。移除后为空的页面会退出列表并清空汇总。未贴标签的条目和原本没有汇总的页面不用补汇总。
+3. 如果 `knowledge.needsSummaries` 列出标签编号，预览的 `id` 为 `null`，不能执行。逐页读取这些标签，排除目标，按剩余来源核对汇总，最多取最新 120 条。只删目标独有的内容，检查共用结论和开头的概括。若汇总已经不含目标，可原样提供。主机校验范围与版本，语义由对话中的 AI 核对。
+4. `kb remove --id <条目编号> --version <版本> --file <修订.json>` 再预览。也可用 `--stdin` 或 `--json`。仅提交上述标签，每页一份非空完整汇总，最多 4000 个字符。下例中唯一需要修订的页面还保留沿河路线。替换示例编号后使用。
+
+```json
+{"summaries":[{"tagId":"route","summary":"· 沿河去花店"}]}
+```
+
+5. 核对 `knowledge.kind` 为 `remove`，展示影响并确认后，用 `kb apply --id <预览编号>` 一次写入。这里用新的 `knowledge.id`。单条移除与全库重排共用最近一次预览，15 分钟内一次有效。账号、版本或预览变化时停止并重新核对。回执不明不重发。检查 `knowledge.removedItemId`，再用 `kb list` 和 `kb read` 核对所有受影响页面、剩余来源及新汇总的 `summary.fresh`。
 
 ## 按需查阅
 

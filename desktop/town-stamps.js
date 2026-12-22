@@ -62,6 +62,7 @@ function openStampPicker(kind, anchor) {
   stampPicker.innerHTML = '';
   for (const [value, [, inner]] of Object.entries(STAMPS[kind])) {
     const option = document.createElement('button');
+    option.dataset.msg = 'stamp.' + value + ':aria-label';
     option.type = 'button'; option.setAttribute('role', 'menuitemradio');
     option.setAttribute('aria-label', NotePair.t('stamp.' + value)); option.setAttribute('aria-checked', String(dayMeta[kind] === value));
     option.innerHTML = stampSvg(inner);
@@ -77,7 +78,7 @@ function openStampPicker(kind, anchor) {
       if (!saved && dayMeta === chosen) {
         dayMeta = before;
         void loadDayMeta(date);
-        announce(NotePair.t('stamp.fail'));
+        announce(() => NotePair.t('stamp.fail'));
       }
     };
     stampPicker.append(option);

@@ -147,10 +147,10 @@ function mount(state) {
       'pre',
       [
         ['pad', msg('pullSketch'), msg('dropSketch'), [83.5, 12.7, 32, 45], 'drag'],
-        ['album', msg('templates'), msg('templatesHint'), [53.2, 92.4], 'tap', [48, 97, 1.45]],
-        ['chosen', msg('mindMap'), msg('mindMapHint'), [76.3, 50], 'twice'],
-        ['loadmap', msg('apply'), msg('applyHint'), [59, 94.4], 'tap'],
-        ['smenu', msg('sketchMenu'), msg('sketchHint'), [60.6, 17.6], 'tap', [56, 30, 1.8]],
+        ['album', msg('templates'), msg('templatesHint'), [53.29, 92.56], 'tap', [48, 97, 1.45]],
+        ['chosen', msg('mindMap'), msg('mindMapHint'), [90, 50], 'twice'],
+        ['loadmap', msg('apply'), msg('applyHint'), [50, 94.54], 'tap'],
+        ['smenu', msg('sketchMenu'), msg('sketchHint'), [60.5, 17.39], 'tap', [56, 30, 1.8]],
       ],
     ],
     [
@@ -297,7 +297,7 @@ function mount(state) {
     tray: [8.89, 9.92, 18.39, 19.84],
     more: [30.71, 22.04, 15.86, 27],
     context: [26.77, 33.75, 17.37, 43.39],
-    smenu: [48.58, 18.86, 13.17, 18.64],
+    smenu: [48.68, 18.88, 13.14, 18.59],
     pmenu: [78.27, 42.59, 13.21, 14.14],
   };
   // 菜单按实际面板中的位置叠放。英文菜单更宽，不能沿用中文尺寸。
@@ -305,7 +305,7 @@ function mount(state) {
     Object.assign(overlays, {
       more: [27.27, 22.04, 19.39, 32.23],
       context: [27.07, 33.75, 26.06, 42.29],
-      smenu: [46, 18.86, 15.92, 23.64],
+      smenu: [45.99, 18.87, 15.84, 23.55],
       pmenu: [74.81, 42.59, 16.54, 14.31],
     });
   let baseImage = '';

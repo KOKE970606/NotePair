@@ -130,7 +130,7 @@ async function main(args) {
     if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw Error('请使用 8 MB 以内的图片文件');
     options.name = path.basename(file);
     options.data = fs.readFileSync(file).toString('base64');
-  } else if (sketchWrite || ['tray plan', 'kb plan', 'board arrange', 'photo tags', 'photo clean'].includes(command)) {
+  } else if (sketchWrite || ['tray plan', 'kb plan', 'kb remove', 'board arrange', 'photo tags', 'photo organize', 'photo clean'].includes(command)) {
     const sources = [json !== undefined, file !== undefined, !!stdin].filter(Boolean).length;
     if (sources > 1) throw Error('内容只能从 --json、--file 或 --stdin 中选一种传入');
     if (json !== undefined) {
@@ -141,7 +141,7 @@ async function main(args) {
       options.data = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(stdin ? 0 : file));
     }
   } else if (json !== undefined) {
-    throw Error('只有 sketch create/update/patch、board arrange、kb plan、photo tags、photo clean 和 tray plan 接受 --json');
+    throw Error('只有 sketch create/update/patch、board arrange、kb plan、kb remove、photo tags、photo organize、photo clean 和 tray plan 接受 --json');
   } else if (file !== undefined || stdin) {
     if ((file !== undefined && stdin) || options.text !== undefined) throw Error('文字输入方式只能选一种');
     if (stdin && process.stdin.isTTY) throw Error('请通过管道传入 UTF-8 文字');

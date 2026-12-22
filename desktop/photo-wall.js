@@ -8,6 +8,7 @@ const wallDate = (day, options) => new Intl.DateTimeFormat(ui.locale, { timeZone
 const $ = id => document.getElementById(id);
 const rail = $('tags'), scroll = $('scroll'), dates = $('dates'), editor = $('editor'), detail = $('detail');
 const brush={
+ search:'<circle cx="10" cy="10" r="6.8"/><path d="M15.2 15.1 21 21"/>',
  all:'<path d="M5 6.5 4 4l14-2 2.8 15-3 .5" fill="#fff8e5"/><path d="m2.5 7.5 14-1 1.3 15-14 1z" fill="#fff7dd"/><path d="M5.5 10l9-.6.6 8-9 .6z" fill="#b6d7d3"/><path d="m6 17 3-4 2.4 2 1.3-1.2 2.3 2"/>',
  palette:'<path d="M11 3C2 3 0 14 5 18c4 4 8 3.5 8 1s-3.4-5 2-5 7-1 6-5S15.5 2 11 3Z" fill="#fff4da"/><circle fill="#ea8961" cx="7" cy="13" r="1.5"/><circle fill="#90b883" cx="10" cy="8" r="1.6"/><circle fill="#78b5d1" cx="16" cy="8" r="1.4"/>',
  cat:'<path d="M4 9 5 3l5 3h4l5-3 1 6c3 8-1 12-8 12S1 17 4 9Z" fill="#fff7df"/><path d="M8 12v1m8-1v1m-6 3q1.6 1 2-.7 1.5 2 2 .7M2 12l3 1m14 .5 3-1"/>',
@@ -75,7 +76,7 @@ function el(type, className, text) {
   return node;
 }
 // 内嵌图形都是上面的固定笔画，标签、日期和批注始终按纯文字放进来。
-for (const [id, name] of Object.entries({ newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'prev',
+for (const [id, name] of Object.entries({ findTags: 'search', newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'prev',
   later: 'next', label: 'tag', untag: 'minus', trash: 'tear', clear: 'close' })) {
   $(id).insertAdjacentHTML('afterbegin', icon(name));
 }
@@ -104,6 +105,7 @@ for (const dialog of document.querySelectorAll('dialog')) {
 }
 
 let page, tag = '', unit = 'day', cursors = [''], busy = false, loading = false, refreshDue = false;
+let filters = [], mainNames = [], within = false;
 let anchor, preview, previewSourceId = '', detailClosing = false, pendingTag = '', drag, noticeTimer, refreshTimer;
 let hintKey = 'loading', activeNotice = null, editorState = null;
 let knownTags = null, pendingPopTags = null;
@@ -138,9 +140,84 @@ function tagStyle(name) {
 function localizeTag(btn, count) {
   const display = btn.dataset.tag || wallWord('allPhotos');
   if (!btn.dataset.tag) btn.lastChild.textContent = display;
-  btn.setAttribute('aria-label', btn.dataset.tag ? wallWord('tagFilter', { name: display }) : display);
+  const action = page.suggested && tag && tag === btn.dataset.tag ? 'clearFilter' : 'tagFilter';
+  btn.setAttribute('aria-label', btn.dataset.tag ? wallWord(action, { name: display }) : display);
   btn.title = wallWord('tagTitle', { name: display, count: wallCount('photoCount', count) });
 }
+function toggleFilter(name) {
+  if (!name || !page.suggested) return navigate(name, ['']);
+  const next = filters.includes(name) ? filters.filter(t => t !== name) : [...filters, name];
+  return navigate(next, ['']);
+}
+// 顶栏始终切换整组。只有当前结果下面的按钮才增减组合条件。
+function drawScope() {
+  const bar = $('contextBar');
+  bar.hidden = !page.suggested || !filters.length;
+  $('activeTags').replaceChildren();
+  $('extraTags').replaceChildren();
+  if (bar.hidden) return;
+  $('matchingCount').textContent = wallCount('photoCount', page.total);
+  for (const name of filters) {
+    const btn = el('button', '', name + ' ×');
+    btn.title = wallWord('clearFilter', { name });
+    btn.setAttribute('aria-label', btn.title);
+    btn.onclick = () => toggleFilter(name);
+    $('activeTags').append(btn);
+  }
+  const counts = new Map(page.related.map(t => [t.name, t.count]));
+  const shown = page.suggested.filter(name => counts.get(name) > 1).slice(0, 3);
+  $('narrowHint').hidden = !counts.size;
+  $('moreTags').hidden = counts.size <= shown.length;
+  for (const name of shown) {
+    const btn = el('button', '', '＋ ' + name);
+    btn.append(el('small', '', counts.get(name)));
+    btn.title = wallWord('tagTitle', { name: wallWord('alsoTagged', { name }), count: wallCount('photoCount', counts.get(name)) });
+    btn.setAttribute('aria-label', btn.title);
+    btn.onclick = () => toggleFilter(name);
+    $('extraTags').append(btn);
+  }
+  bar.scrollLeft = 0;
+}
+function showTagResults() {
+  const needle = $('tagSearch').value.trim().normalize('NFC').toLowerCase();
+  const results = $('tagResults');
+  results.replaceChildren();
+  results.scrollTop = 0;
+  $('tagScope').hidden = !filters.length || !page.suggested;
+  $('withinTags').disabled = !page.related?.length;
+  $('withinTags').setAttribute('aria-pressed', String(within));
+  $('globalTags').setAttribute('aria-pressed', String(!within));
+  for (const { name, count } of within ? page.related : page.tags) {
+    if (!name.toLowerCase().includes(needle)) continue;
+    const btn = el('button');
+    btn.style.setProperty('--c', tagStyle(name).color);
+    btn.append(el('span', '', name), el('small', '', count));
+    btn.title = wallWord('tagTitle', { name, count: wallCount('photoCount', count) });
+    btn.onclick = () => {
+      $('tagFinder').close();
+      return within ? toggleFilter(name) : navigate(name, ['']);
+    };
+    results.append(btn);
+  }
+  $('noTags').hidden = !!results.children.length;
+}
+$('moreTags').onclick = $('findTags').onclick = () => {
+  if (!canRefresh() || !page) return;
+  within = !!page.related?.length;
+  $('tagSearch').value = '';
+  showTagResults();
+  $('tagFinder').showModal();
+  $('tagSearch').focus();
+};
+$('globalTags').onclick = () => { within = false; showTagResults(); };
+$('withinTags').onclick = () => { within = true; showTagResults(); };
+$('tagSearch').oninput = showTagResults;
+$('tagSearch').onkeydown = e => {
+  if (e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    $('tagResults').children[0]?.click();
+  }
+};
 function drawTags() {
   const left = rail.scrollLeft;
   const fresh = [];
@@ -150,23 +227,34 @@ function drawTags() {
   knownTags = new Set(page.tags.map(t => t.name));
   rail.replaceChildren();
   const created = new Map();
-  for (const [i, item] of [{ name: '', count: page.count }, ...page.tags].entries()) {
+  $('findTags').hidden = !page.tags.length;
+  // 旧主机没有推荐列表时仍沿用单标签切换。
+  let shown = page.tags;
+  if (page.suggested) {
+    if (!filters.length) mainNames = page.suggested;
+    const all = new Map(page.tags.map(item => [item.name, item]));
+    shown = mainNames.map(name => all.get(name)).filter(Boolean);
+  }
+  drawScope();
+  for (const [i, item] of [{ name: '', count: page.count }, ...shown].entries()) {
     const btn = el('button', 'tag'), name = item.name;
     const style = tagStyle(name);
     const rot = [-2, 1.8, -1, 2, -1.4][i % 5] + 'deg';
     btn.dataset.tag = name;
+    btn.dataset.count = item.count;
     btn.style.setProperty('--c', style.color);
     btn.style.setProperty('--r', rot);
     btn.innerHTML = icon(style.art);
     btn.append(el('span', '', name));
     localizeTag(btn, item.count);
-    btn.setAttribute('aria-pressed', String(name === tag));
-    btn.onclick = () => navigate(name, ['']);
+    btn.setAttribute('aria-pressed', String(name ? name === filters[0] : !filters.length));
+    if (name && page.suggested) btn.append(el('small', '', item.count));
+    btn.onclick = () => navigate(page.suggested && name === tag ? '' : name, ['']);
     rail.append(btn);
     if (name) created.set(name, { btn, rot });
   }
   rail.scrollLeft = left;
-  if (fresh.length) {
+  if (fresh.some(name => created.has(name))) {
     for (const name of fresh) {
       const hit = created.get(name);
       if (!hit) continue;
@@ -179,8 +267,8 @@ function drawTags() {
         ], { duration: 360, easing: 'cubic-bezier(.22, 1, .36, 1)' });
       }
     }
-  } else {
-    rail.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  } else if (!page.suggested) {
+    (created.get(filters.at(-1))?.btn || rail.children[0]).scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
 rail.onwheel = e => {
@@ -289,12 +377,13 @@ function renderCardTags(container, item, popNames = null) {
     chip.type = 'button';
     chip.dataset.tag = name;
     chip.style.setProperty('--c', tagStyle(name).color);
-    chip.title = wallWord('tagFilter', { name });
-    chip.setAttribute('aria-label', wallWord('tagFilter', { name }));
+    const narrow = page.suggested && filters.length;
+    chip.title = wallWord(narrow ? (filters.includes(name) ? 'clearFilter' : 'alsoTagged') : 'tagFilter', { name });
+    chip.setAttribute('aria-label', chip.title);
     chip.onclick = e => {
       e?.stopPropagation?.();
       closeCardMenus();
-      void navigate(name, ['']);
+      void toggleFilter(name);
     };
     container.append(chip);
     if (popNames?.has(name) && !reducedMotion() && typeof chip.animate === 'function') {
@@ -489,7 +578,8 @@ function size(bytes) {
 }
 function updateFooter() {
   $('space').innerHTML = icon('stack');
-  $('space').append(wallWord('spaceSummary', { count: wallCount('photoCount', page.count), size: size(page.bytes) }));
+  const count = wallCount('photoCount', page.count);
+  $('space').append(wallWord('spaceSummary', { count: filters.length ? page.total + ' / ' + count : count, size: size(page.bytes) }));
   $('pages').hidden = !page.nextCursor && cursors.length === 1;
   $('number').textContent = cursors.length + ' / ' + Math.ceil(page.total / 60);
   $('prev').disabled = cursors.length === 1;
@@ -505,22 +595,24 @@ function listErrorKey(status) {
   return 'connectFailed';
 }
 function canRefresh() { return !busy && !drag && !loading && !editor.open && !document.querySelector('dialog[open]'); }
-async function navigate(name, stack, keep = false) {
+async function navigate(selection, stack, keep = false) {
   if (!canRefresh()) return;
+  let next = Array.isArray(selection) ? selection : (selection ? [selection] : []);
   loading = true;
   refreshDue = false;
   try {
     let data;
     for (;;) {
-      const res = await api.list({ tag: name, cursor: stack.at(-1) });
+      const res = await api.list({ tag: next.length > 1 ? next : next[0] || '', cursor: stack.at(-1) });
       if (res.status !== 200) {
         const err = new Error(wallWord(listErrorKey(res.status)));
         err.key = listErrorKey(res.status);
         throw err;
       }
       data = res.data;
+      if (next.length > 1 && !data.suggested) next = next.slice(0, 1);
       if (data.items.length) break;
-      if (name && !data.total) { name = ''; stack = ['']; }
+      if (next.length && !data.total) { next = next.slice(0, -1); stack = ['']; }
       else if (stack.length > 1) stack = stack.slice(0, -1);
       else break;
       keep = false;
@@ -535,7 +627,9 @@ async function navigate(name, stack, keep = false) {
       const live = new Set(data.items.map(item => item.assetId));
       for (const id of ratios.keys()) if (!live.has(id)) ratios.delete(id);
     }
-    tag = name;
+    filters = next;
+    // 「摘下标签」会写入相纸。组合筛选时让用户在编辑器里明确选择要摘哪一张。
+    tag = filters.length === 1 ? filters[0] : '';
     cursors = stack;
     page = data;
     const pop = pendingPopTags;
@@ -564,7 +658,7 @@ async function navigate(name, stack, keep = false) {
     if (refreshDue) scheduleRefresh();
   }
 }
-function reload() { return navigate(tag, cursors, true); }
+function reload() { return navigate(filters, cursors, true); }
 function scheduleRefresh() {
   refreshDue = true;
   clearTimeout(refreshTimer);
@@ -574,8 +668,8 @@ api.onChanged(scheduleRefresh);
 window.addEventListener('focus', scheduleRefresh);
 for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close', () => { if (refreshDue) scheduleRefresh(); });
 $('refresh').onclick = $('retry').onclick = reload;
-$('prev').onclick = () => navigate(tag, cursors.slice(0, -1));
-$('next').onclick = () => navigate(tag, [...cursors, page.nextCursor]);
+$('prev').onclick = () => navigate(filters, cursors.slice(0, -1));
+$('next').onclick = () => navigate(filters, [...cursors, page.nextCursor]);
 for (const button of document.querySelectorAll('[data-unit]')) button.onclick = () => {
   if (unit === button.dataset.unit || !page || busy || loading) return;
   unit = button.dataset.unit;
@@ -1113,8 +1207,9 @@ function localizeWall() {
   document.title = wallWord('windowTitle');
   if (page) {
     // 保留焦点、横向滚动和拖放目标，用户标签原文不动。
-    localizeTag(rail.children[0], page.count);
-    page.tags.forEach((item, i) => localizeTag(rail.children[i + 1], item.count));
+    for (const btn of rail.children) localizeTag(btn, Number(btn.dataset.count));
+    drawScope();
+    if ($('tagFinder').open) showTagResults();
     updateFooter();
     for (const ink of dates.querySelectorAll('time.ll-imprint')) {
       if (ink.dateTime) fillStamp(ink, ink.dateTime);

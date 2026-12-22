@@ -212,5 +212,5 @@ async function addNote(point, body = '') {
     if (town) nodes.get(item.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     focusEditor(item.id);
     return item;
-  } catch (error) { announce(error.message); }
+  } catch { tell('createFailed'); }
 }

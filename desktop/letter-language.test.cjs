@@ -17,7 +17,7 @@ const label = node => node.getAttribute('aria-label');
 const text = (node, selector) => node.querySelector(selector).textContent;
 
 // 只替换宿主、节点和动画时钟。实际页面里的语言入口、信纸、信堆和预览逻辑都用源码。
-function page({ locale = 'en', calm = true, admin = false } = {}) {
+function page({ locale = 'en', calm = true, admin = false, state = null } = {}) {
   const animations = [], requests = [], receipts = [];
   class Element {
     children = [];
@@ -38,7 +38,11 @@ function page({ locale = 'en', calm = true, admin = false } = {}) {
     set className(value) { this.classes = new Set(value.split(' ')); }
     set textContent(value) { this.content = value; this.children = []; }
     get textContent() { return this.content || ''; }
-    setAttribute(key, val) { this.attrs[key] = String(val); }
+    setAttribute(key, val) {
+      this.attrs[key] = String(val);
+      if (key === 'class') this.className = val;
+    }
+    removeAttribute(key) { delete this.attrs[key]; }
     getAttribute(key) { return this.attrs[key]; }
     get firstChild() { return this.children[0]; }
     get childElementCount() { return this.children.length; }
@@ -87,7 +91,7 @@ function page({ locale = 'en', calm = true, admin = false } = {}) {
     return request.promise;
   };
   const win = {
-    document, town: true, floatId: null, navigator: { language: admin ? locale : 'zh-CN' },
+    document, state, town: true, floatId: null, navigator: { language: admin ? locale : 'zh-CN' },
     innerWidth: 760, innerHeight: 510, setTimeout, matchMedia: () => ({ matches: calm }),
     addEventListener: events.addEventListener.bind(events),
     doubearTown: { letters: () => enqueue(requests), letterRead: key => enqueue(receipts, key), feel: async () => ({}) },
@@ -155,8 +159,10 @@ for (const locale of ['zh-CN', 'en']) {
     assert.equal(label(card), 'Open 0.5.1 · 旧信');
     assert.equal(label(second), 'Open Draft, 0.6.0 · Untitled');
     assert.equal(text(second, '.letter-draft'), 'Draft');
-    assert.equal(text(card, 'small'), 'Mail');
-    assert.equal(text(card, 'b'), '0.5');
+    assert.equal(text(card, '.letter-row-title'), old.title);
+    assert.equal(text(card, '.letter-row-number'), 'v' + old.number);
+    assert.equal(text(p.letterCover, '.letter-subject'), old.title);
+    assert.equal(p.receipts.length, 0);
     p.focus();
     requests[1].resolve(null);
     await settle();
@@ -174,15 +180,14 @@ for (const locale of ['zh-CN', 'en']) {
     assert.equal(text(letterPile.children[1], '.letter-draft'), '草稿');
     change('en');
     assert.equal(label(letters), 'Letters, unread mail');
-    assert.equal(letterPile.firstChild.querySelector('.letter-postmark').children[2].textContent, 'NotePair');
+    assert.equal(text(p.letterCover, 'small'), 'NotePair');
     p.key('Enter', true);
     assert.equal(p.letterSheet.hidden, true);
     p.key(' ');
     await settle();
     assert.equal(p.letterSheet.querySelector('time').dateTime, resent.date);
     assert.deepEqual(p.receipts.map(r => r.key), [resent.key]);
-    p.key('Escape');
-    p.key('ArrowDown');
+    p.key('ArrowRight');
     p.key('Enter');
     await settle();
     const paper = p.letterSheet.firstChild;
@@ -200,7 +205,7 @@ for (const locale of ['zh-CN', 'en']) {
   });
 }
 
-test('拖动、翻信、拆封、滚动和收回中切换不换节点，旧取信不抵消已读', async () => {
+test('选信、拆封、滚动和收回中切换不换节点，旧取信不抵消已读', async () => {
   const p = page({ calm: false });
   const { requests, receipts, key, letterPile, letterSheet, change, document, letters } = p;
   const box = { letters: [old, sent], read: [old.key] };
@@ -209,36 +214,35 @@ test('拖动、翻信、拆封、滚动和收回中切换不换节点，旧取�
   await settle();
   letters.emit('click');
   await p.finish();
-  const [back, card] = letterPile.children;
-  const gesture = { pointerId: 7, clientX: 12, button: 0, target: { closest: () => back } };
-  letterPile.emit('pointerdown', gesture);
-  letterPile.emit('pointermove', { ...gesture, clientX: 90 });
-  const moved = back.style.transform;
+  const [card, back] = letterPile.children;
+  assert.equal(label(p.letterClose), 'Close letters');
+  assert.equal(card.getAttribute('aria-current'), 'true');
+  key('ArrowDown');
+  assert.equal(document.activeElement, back);
+  assert.equal(back.getAttribute('aria-current'), 'true');
+  assert.equal(text(p.letterCover, '.letter-subject'), old.title);
+  assert.equal(receipts.length, 0);
   change('zh-CN');
-  assert.equal(back.style.transform, moved);
-  letterPile.emit('pointerup', { ...gesture, clientX: 90 });
-  const flip = back.getAnimations()[0];
-  assert.ok(flip);
+  assert.equal(label(p.letterClose), '收起来信');
+  key('ArrowLeft');
   change('en');
-  assert.equal(back.getAnimations()[0], flip);
-  await p.finish();
   assert.equal(document.activeElement, card);
-  assert.equal(card.tabIndex, 0);
   assert.equal(label(card), 'Open unread letter, ' + sent.number + ' · ' + sent.title);
-  key('Enter');
+  p.letterCover.emit('click');
   await settle();
   const paper = letterSheet.firstChild;
-  const opening = card.getAnimations()[0];
+  const opening = p.letterCover.getAnimations()[0];
+  assert.ok(opening);
   assert.equal(letterSheet.dataset.state, 'opening');
-  assert.equal(card.firstChild.classList.contains('is-unread'), true);
+  assert.equal(card.classList.contains('is-unread'), true);
   change('zh-CN');
-  assert.equal(card.getAnimations()[0], opening);
-  assert.equal(text(paper, '.letter-sign'), '—— NotePair');
+  assert.equal(p.letterCover.getAnimations()[0], opening);
+  assert.equal(text(paper, '.letter-sign'), '有熊');
   assert.equal(label(paper.querySelector('time')), '2024-02-29 寄出');
   receipts[0].resolve({ read: [sent.key, old.key] });
   await settle();
   assert.equal(label(letters), '来信');
-  assert.equal(card.firstChild.classList.contains('is-unread'), true);
+  assert.equal(card.classList.contains('is-unread'), false);
   requests[1].resolve(box);
   await p.finish();
   assert.equal(document.activeElement, paper);
@@ -248,20 +252,22 @@ test('拖动、翻信、拆封、滚动和收回中切换不换节点，旧取�
   assert.equal(paper.querySelector('.letter-opening'), original);
   assert.equal(original.textContent, sent.opening);
   assert.equal(text(paper, '.letter-title'), sent.title);
-  assert.equal(text(paper, '.letter-series'), sent.major + ' · ' + sent.series);
+  assert.equal(text(paper, '.letter-series'), 'v' + sent.number + ' · ' + sent.series);
   assert.deepEqual(paper.querySelectorAll('li').map(li => li.textContent), sent.changes);
   assert.equal(label(letters), 'Letters');
   assert.equal(paper.scrollTop, 106);
   assert.equal(label(paper.querySelector('time')), 'Sent on 2024-02-29');
-  assert.equal(text(paper, 'b'), '02.29');
-  assert.equal(text(paper, '.letter-sign'), '— NotePair');
+  assert.equal(text(paper, 'b'), '2024.02.29');
+  assert.equal(text(paper, '.letter-sign'), 'YouBear');
   assert.equal(document.activeElement, paper);
-  assert.equal(card.firstChild.classList.contains('is-unread'), false);
+  assert.equal(card.classList.contains('is-unread'), false);
   assert.equal(requests.length, 2);
   p.focus();
   requests[2].resolve({ letters: [draft, old, sent], read: [sent.key, old.key] });
   await settle();
-  assert.equal(letterPile.children[1], card);
+  assert.equal(letterSheet.firstChild, paper);
+  letterSheet.emit('click');
+  assert.equal(letterSheet.dataset.state, 'open');
   key('Escape');
   const fold = paper.getAnimations()[0];
   assert.ok(fold);
@@ -270,23 +276,19 @@ test('拖动、翻信、拆封、滚动和收回中切换不换节点，旧取�
   assert.equal(letterSheet.firstChild, paper);
   assert.equal(paper.scrollTop, 106);
   await p.finish();
-  assert.equal(document.activeElement, letterPile.children[2]);
-  assert.equal(label(document.activeElement), '拆开 ' + sent.number + ' · ' + sent.title);
-  key('ArrowLeft');
+  assert.equal(document.activeElement, letters);
+  assert.equal(p.letterStack.hidden, true);
+  letters.emit('click');
+  letterPile.children[1].emit('click');
   await p.finish();
-  key('Enter');
-  await p.finish();
-  assert.equal(text(letterSheet, 'small'), '2023');
-  assert.equal(text(letterSheet, 'b'), '12.31');
-  key(' ');
-  await p.finish();
-  key('Escape');
+  assert.equal(text(letterSheet, 'b'), '2023.12.31');
+  p.letterClose.emit('click');
   change('en');
   await p.finish();
   assert.equal(letterSheet.hidden, true);
   assert.equal(p.letterStack.hidden, true);
-  assert.deepEqual(receipts.map(r => r.key), [sent.key, old.key]);
-  assert.equal(requests.length, 3);
+  assert.deepEqual(receipts.map(r => r.key), [sent.key]);
+  assert.equal(requests.length, 4);
 });
 
 test('取信后再完成首屏绑定，收回再摊开后才收到已读回执', async () => {
@@ -304,13 +306,63 @@ test('取信后再完成首屏绑定，收回再摊开后才收到已读回执',
   p.letters.emit('click');
   p.change('zh-CN');
   const card = p.letterPile.firstChild;
-  assert.ok(card.firstChild.classList.contains('is-unread'));
+  assert.ok(card.classList.contains('is-unread'));
   p.receipts[0].resolve({ read: [sent.key] });
   await settle();
   assert.equal(label(p.letters), '来信');
-  assert.equal(card.firstChild.classList.contains('is-unread'), false);
+  assert.equal(card.classList.contains('is-unread'), false);
   assert.equal(label(card), '拆开 ' + sent.number + ' · ' + sent.title);
   assert.equal(p.receipts.length, 1);
+});
+
+test('首个快照先到也能收信，同日按寄出时刻排序，未拆封关闭和滚动不记已读', async () => {
+  const p = page({ state: { accountName: 'A', templateScope: 'A' } });
+  assert.equal(p.letters.hidden, false);
+  p.login();
+  assert.equal(p.requests.length, 1);
+  const first = { ...sent, title: '早', key: sent.number + '@2024-02-29T00:00:03.000Z' };
+  const last = { ...sent, number: '0.1.0', title: '晚', key: '0.1.0@2024-02-29T10:00:05.000Z' };
+  p.requests[0].resolve({ letters: [first, old, last] });
+  await settle();
+  p.letters.emit('click');
+  assert.deepEqual(p.letterPile.children.map(el => text(el, '.letter-row-title')), ['晚', '早', '旧信']);
+  assert.equal(p.letterPile.children.every(el => el.classList.contains('is-unread')), true);
+  assert.equal(text(p.letterCover, '.letter-subject'), '晚');
+  p.letterPile.emit('wheel');
+  p.key('ArrowRight');
+  assert.equal(text(p.letterCover, '.letter-subject'), '早');
+  p.letterVeil.emit('pointerdown');
+  assert.equal(p.letterStack.hidden, true);
+  assert.equal(p.document.activeElement, p.letters);
+  assert.equal(p.receipts.length, 0);
+});
+
+test('拆封中快速换信或收起，前封异步回执和动画不覆盖新页，撤信只退回信封', async () => {
+  const p = page({ calm: false });
+  p.login();
+  p.requests[0].resolve({ letters: [old, sent, draft] });
+  await settle();
+  p.letters.emit('click');
+  p.letterCover.emit('click');
+  assert.equal(p.letterSheet.dataset.state, 'opening');
+  p.letterPile.children[1].emit('click');
+  assert.equal(p.letterSheet.dataset.state, 'open');
+  assert.equal(text(p.letterSheet, '.letter-title'), old.title);
+  p.receipts[0].resolve({ read: [sent.key] });
+  await p.finish();
+  assert.equal(p.document.activeElement, p.letterSheet.firstChild);
+  assert.equal(text(p.letterSheet, '.letter-title'), old.title);
+  p.requests[1].resolve({ letters: [sent, draft] });
+  await settle();
+  assert.equal(p.letterSheet.hidden, true);
+  assert.equal(p.letterCover.hidden, false);
+  assert.deepEqual(p.receipts.map(r => r.key), [sent.key, old.key]);
+  p.letterPile.children[1].emit('click');
+  p.key('Escape');
+  await p.finish();
+  assert.equal(p.letterStack.hidden, true);
+  assert.equal(p.document.activeElement, p.letters);
+  assert.equal(p.receipts.length, 2);
 });
 
 test('切号、退出再登录后旧信、旧动画和回执均不能写回', async () => {

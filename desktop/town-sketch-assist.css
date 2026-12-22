@@ -1,75 +1,111 @@
 /* 卡片就是涂鸦板的缩略图。纸上的颜色、框、贴纸和笔触由同一套 SVG 生成。 */
 #sketchAssist {
-  --mark: linear-gradient(178deg, transparent 60%, #ffdf89 62% 87%, transparent 88%);
+  --book-grain: url('../assets/looseleaf/paper-grain.svg');
   --hand: 'Excalifont', 'Xiaolai', 'Yozai', sans-serif;
-  width: min(100vw, 1440px); height: min(100vh, 878px); max-width: none; max-height: none;
-  padding: 0; border: none; border-radius: 12px; overflow: hidden; user-select: none;
-  color: #47392e; font: 17px/1.35 var(--ll-reading-font);
-  background: var(--ll-paper-grain), radial-gradient(ellipse at 50% 30%, #fffef78c, transparent 74%), #f4ecdc;
+  --book-band: 56px;
+  --book-bottom: 95px;
+  width: min(100vw, 952px); height: min(100vh, 678px); max-width: none; max-height: none;
+  padding: 0; border: 0; outline: none; border-radius: 10px; overflow: hidden; user-select: none;
+  color: #403c35; font: 17px/1.35 var(--ll-reading-font);
+  background: #ede7d8 var(--book-grain);
+  box-shadow: 0 15px 36px #25382c32, 0 2px 8px #263a3429;
   -webkit-app-region: no-drag;
 }
 #sketchAssist::backdrop { background: #47392e42; }
-#sketchAssist[open] { display: grid; grid-template-rows: clamp(52px,10vh,86px) minmax(0,1fr) auto; }
+.floating #sketchAssist::backdrop { background: transparent; }
+#sketchAssist[open] { display: grid; grid-template: var(--book-band) minmax(0,1fr) var(--book-bottom) / minmax(0,1fr); }
 #sketchAssist [hidden] { display: none !important; }
 #sketchAssist button { padding: 0; border: 0; cursor: pointer; color: inherit; background: none; font: inherit; }
-#sketchAssist button:hover { color: #ad4629; }
 #sketchAssist button:disabled { opacity: .5; cursor: default; }
 #sketchAssist :focus-visible { outline: 2px dashed #a27556; outline-offset: 2px; }
-#sketchAssist header { display: flex; gap: 11px; align-items: center; padding: 8px 4.6% 0; }
-#sketchAssist header img { width: clamp(40px,7vh,63px); }
-#assistTitle { font: clamp(20px,3vw,28px) var(--ll-title-font); background: var(--mark); margin: 0; transform: rotate(-1deg); }
-#sketchAssist header nav { margin: 0 51px 0 auto; display: flex; gap: 1.4vw; }
-#sketchAssist header button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 3px; font: clamp(15px,2vw,18px) var(--ll-title-font); }
-#sketchAssist header button[aria-pressed=true] { background: var(--mark); }
+#sketchAssist header { min-height: 0; padding: 0 18px; justify-content: flex-start; }
+#sketchAssist .brand-mark { font-size: 22px; }
+#sketchAssist .brand-name { font-size: 12px; }
+#assistTitle { font: 18px var(--ll-title-font); padding-left: 14px; border-left: 1px solid #ffffff60; margin: 0; }
+#sketchAssist nav { margin-left: auto; gap: 19px; align-items: center; }
+#sketchAssist nav button {
+  position: relative; padding: 8px 2px; font: 17px var(--ll-title-font);
+  color: #dadbd7; display: inline-flex; align-items: center; gap: 5px;
+}
+#sketchAssist nav button:is([aria-pressed=true],:hover) { color: #fffaf0; }
+#sketchAssist nav button[aria-pressed=true]::after {
+  content: ''; position: absolute; inset: auto 0 3px; height: 3px; background: #f2ce74;
+  border-radius: 48% 60% 61% 31%; transform: rotate(-2deg); box-shadow: -2px 1px #e7c06455;
+}
 #sketchAssist .template-mine-count {
-  display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px;
-  border-radius: 999px; background: #e8dac0; color: #674b33;
-  font: 13px/1 var(--ll-title-font); box-shadow: inset 0 0 0 1px #9c7b5738;
+  display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 4px;
+  border-radius: 999px; color: #f2dfb3; background: #ffffff13; font: 13px/1 var(--ll-title-font);
 }
-#sketchAssist header button[aria-pressed=true] .template-mine-count {
-  background: #fff9e8; color: #543725; box-shadow: inset 0 0 0 1px #b68a5255;
-}
-#sketchAssist form { position: absolute; right: 4%; top: clamp(30px,5vh + 4px,47px); transform: translateY(-50%); }
-#sketchAssist form button[aria-label] { display: block; }
+#sketchAssist header button:focus-visible { outline-color: #ffbf9b; }
+#sketchAssist .brand-close { display: grid; place-items: center; width: 34px; height: 34px; }
+#sketchAssist .brand-close:hover { color: #ff9879; }
+
 #assistGraph { position: relative; min-height: 0; overflow: hidden; }
-#templateDeck { position: absolute; inset: 0; perspective: 1430px; touch-action: none; cursor: grab; }
-#templateDeck:active { cursor: grabbing; }
+#templateDeck { position: absolute; inset: 0; touch-action: none; cursor: var(--cur-pinch-open, grab); }
 #templateDeck .template-slot {
-  position: absolute; inset: 0; margin: auto; width: var(--card-w); height: var(--card-h);
+  position: absolute; inset: 7px 0 0; margin: auto; width: var(--card-w); height: var(--card-w);
   display: grid; place-items: center;
 }
 #templateDeck .template-slot:not([data-side="0"]) { cursor: pointer; }
-#templateDeck .template-slot .template-paper > svg { opacity: var(--ink-opacity, 1); }
+#templateDeck:active, #templateDeck:active .template-slot { cursor: var(--cur-pinch-closed, grabbing); }
 #templateDeck .template-paper.note.is-sketch {
   position: relative; inset: auto; min-width: 0; min-height: 0; padding: 0; margin: 0;
-  border: 0; border-radius: 12px; background: white; overflow: hidden;
-  box-shadow: 0 3px 9px #53361d14, 0 14px 34px #52381924;
+  border: 0; border-radius: 5px; overflow: hidden; cursor: inherit;
+  background: radial-gradient(#75583934 .72px, transparent .83px) center/16px 16px, var(--book-grain), #fffdf6;
+  box-shadow: 0 2px 5px #66432117, 0 7px 16px #4a3a2721;
+  width: var(--page-width); height: auto; aspect-ratio: var(--page-ratio);
+}
+/* 抵消浮贴对真实板的强制外边距，预览纸沿用同一套涂鸦样式。 */
+.floating #templateDeck .template-paper.note {
+  inset: auto !important; width: var(--page-width) !important; height: auto !important;
 }
 #templateDeck .template-paper svg, #templateDeck .template-paper svg * { pointer-events: none !important; }
 #templateDeck .template-paper > svg { position: absolute; inset: 0; }
-#templateDeck .template-write { position: absolute; z-index: 3; resize: none; border: 1.5px solid #ac7740;
+#templateDeck .template-slot[data-side="0"] text { pointer-events: auto !important; cursor: text; }
+#templateDeck .template-slot[data-side="0"] text:hover { opacity: .75; }
+#templateDeck .template-write {
+  position: absolute; z-index: 3; resize: none; border: 1.5px solid #ac7740;
   border-radius: 8px; box-shadow: 0 3px 14px #76533121; background: #fffefa; padding: 3px 6px;
-  font-family: var(--hand); line-height: 1.38; user-select: text; color: #352b22; }
-#templateDeck .template-empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; pointer-events: none; }
-#templateDeck .template-empty img { width: 88px; }
-#sketchAssist .turn { position: absolute; top: 50%; transform: translateY(-50%); z-index: 1;
-  height: 43px; width: 43px; border-radius: 55% 50% 56% 48%; border: 1px solid #977f6559;
-  background: #fffdf6ee; box-shadow: 0 3px 9px #66432326; font: 34px/1 var(--hand); }
-#sketchAssist .turn:hover { background: #ffebac; }
-#sketchAssist [data-step="-1"] { right: calc(50% + var(--card-w)/2 + 10px); }
-#sketchAssist [data-step="1"] { left: calc(50% + var(--card-w)/2 + 10px); }
-#assistStatus { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; color: white; font-size: 15px; padding: 7px 16px; border-radius: 22px; margin: 0; background: #49392bf2; pointer-events: none; }
+  font-family: var(--hand); line-height: 1.38; user-select: text; color: #352b22;
+}
+#templateDeck .template-empty {
+  position: absolute; inset: 0; display: grid; place-content: center; padding: 0 18px;
+  color: #766a5d; text-align: center; pointer-events: none;
+}
+#assistStatus {
+  position: absolute; top: calc(var(--book-band) + 12px); left: 50%; transform: translateX(-50%); z-index: 5;
+  width: max-content; max-width: 94%; text-align: center; color: white; font-size: 15px;
+  padding: 7px 16px; border-radius: 22px; margin: 0; background: #49392bf2; pointer-events: none;
+}
 #assistStatus:empty { display: none; }
-#sketchAssist footer { display: flex; gap: 22px; align-items: center; justify-content: center; padding: 9px 0 clamp(12px,2.7vh,25px); }
-#templateCounts { display: flex; align-items: center; gap: 4px; color: #755d45; }
-#templateCounts span { color: #836d53; margin-right: 5px; font-size: 15px; }
-#templateCounts button { width: 36px; height: 35px; display: grid; place-items: center; border-radius: 8px 7px; }
-#templateCounts svg { width: 29px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-#templateCounts button:hover { background: #fff8e6; }
-#templateCounts button[aria-pressed=true] { color: #674221; background: #f7e6bb; box-shadow: inset 0 0 0 1px #c59e68; }
-#sketchAssist .template-go { border: 1.5px solid #966736; border-radius: 11px 8px 10px 7px; background: #ffdf82 var(--ll-paper-grain); box-shadow: 0 3px 0 #ad773b40; height: 49px; padding: 0 19px; transform: rotate(-.7deg); font: 19px var(--ll-title-font); }
-#sketchAssist .template-go:hover { background-color: #ffcf63; }
-#sketchAssist .template-remove { color: #ad4629; }
+
+/* 布局和移除共用第一行。没有布局时留住主操作，翻页不挪纸。 */
+#sketchAssist footer { display: grid; justify-items: center; grid-template: 32px 46px / minmax(0,1fr); row-gap: 3px; }
+#sketchAssist footer svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+#sketchAssist .template-go {
+  grid-row: 2; display: flex; align-items: center; justify-content: center; width: 256px; max-width: 96%;
+  background: #2d353c; color: #fffcf5; box-shadow: 0 2px 5px #51483c23;
+  border-radius: 7px; font: 18px var(--ll-reading-font); white-space: nowrap;
+}
+#sketchAssist .template-go:hover:not(:disabled) { background: #202a31; }
+#sketchAssist .template-go svg { width: 19px; height: 19px; margin-left: 7px; stroke-width: 1.8; flex: none; }
+#sketchAssist .template-name {
+  color: #d9d4c9; font: 14px/17px var(--ll-reading-font); margin-left: 15px;
+  width: 73px; padding-left: 13px; border-left: 1px solid #efe6d35e; overflow: hidden; text-overflow: ellipsis;
+}
+#sketchAssist:lang(en) .template-go { width: 358px; }
+#sketchAssist:lang(en) .template-name { width: 128px; }
+#sketchAssist .template-remove { grid-row: 1; padding: 0 10px; color: #9a4a32; font-size: 15px; }
+#sketchAssist .template-remove:hover { text-decoration: underline; }
+#templateCounts { grid-row: 1; display: flex; align-items: center; justify-content: center; }
+#sketchAssist #templateCounts button { width: 38px; height: 32px; position: relative; color: #796e5c; display: grid; place-items: center; }
+#templateCounts svg { width: 21px; height: 18px; stroke-width: 1.85; position: relative; }
+#sketchAssist #templateCounts button:is([aria-pressed=true],:hover) { color: #514735; }
+#templateCounts button[aria-pressed=true]::before {
+  content: ''; position: absolute; inset: 6px 4px; background: #ebc9738a var(--book-grain);
+  clip-path: polygon(3% 20%,0 8%,96% 0,98% 13%,94% 19%,100% 25%,98% 51%,100% 84%,93% 94%,71% 92%,4% 100%,0% 77%);
+  transform: rotate(-4deg);
+}
 .sketch-dock .sketch-templates { display: flex; gap: 3px; align-items: center; padding: 0 5px 0 2px; color: #543725; font: 16px var(--ll-title-font); white-space: nowrap; }
 .sketch-dock .sketch-templates:hover { color: var(--sketch-red); }
 .sketch-templates img { width: 30px; height: 30px; pointer-events: none; }
@@ -96,22 +132,28 @@
   font: 600 14px/1 var(--ll-title-font);
   box-shadow: 0 3px 8px rgb(84 70 50 / .22);
 }
-/* 英文角色名比原称呼长，先收紧页眉，保留右侧关闭按钮的空位。 */
-@media(max-width:620px), (max-height:480px) {
-  #sketchAssist header { gap: 8px; padding: 6px 3.5% 0; }
-  #assistTitle { font-size: clamp(16px, 3.35vw, 22px); white-space: nowrap; }
-  #sketchAssist header nav { margin-right: 51px; gap: 10px; }
-  #sketchAssist header button { font-size: 14px; white-space: nowrap; }
-  #sketchAssist:lang(en) header img { width: 40px; }
+@media (max-width: 600px), (max-height: 500px) {
+  #sketchAssist { --book-band: 46px; --book-bottom: 76px; }
+  #sketchAssist header { padding: 0 10px; gap: 8px; }
+  #sketchAssist .brand-mark { font-size: 17px; }
+  #sketchAssist .brand-name { font-size: 10px; }
+  #assistTitle { padding-left: 9px; font-size: 16px; }
+  #sketchAssist nav { gap: 9px; }
+  #sketchAssist nav button { font-size: 14px; }
+  #sketchAssist footer { grid-template-rows: 29px 38px; row-gap: 1px; }
+  #sketchAssist .template-go { font-size: 16px; }
 }
-@media(max-width:505px) {
-  #sketchAssist:lang(en) header img { display: none; }
+@media (max-width: 485px) {
+  #sketchAssist header { gap: 4px; padding-inline: 6px; }
+  #sketchAssist .brand-mark { font-size: 15px; }
+  #sketchAssist nav { gap: 5px; }
+  #sketchAssist nav button { font-size: 13px; gap: 2px; }
+  #sketchAssist .brand-close { width: 28px; }
+  #sketchAssist:lang(en) #assistTitle { display: none; }
 }
-@media(max-width:540px), (max-height:480px) {
-  #sketchAssist footer { gap: 9px; padding: 4px 0 8px; }
-  #templateCounts { gap: 3px; padding: 4px 9px; }
-  #templateCounts button { width: 26px; height: 26px; }
-  #templateCounts svg { width: 23px; }
-  #sketchAssist .template-go { height: 37px; font-size: 16px; padding: 0 10px; }
-  #sketchAssist .turn { width: 34px; height: 34px; font-size: 26px; }
+@media (max-width: 370px) {
+  #assistTitle { display: none; }
+  #sketchAssist:lang(en) .brand-label { display: none; }
+  #sketchAssist:lang(en) .template-go { font-size: 15px; }
+  #sketchAssist .template-name { margin-left: 8px; padding-left: 7px; font-size: 13px; }
 }

@@ -38,10 +38,11 @@ if (!app.isPackaged && (soloCheck || process.env.DOUBEAR_CHECK)) {
     win.webContents.on('did-finish-load', () => {
       const url = win.webContents.getURL();
       if (!url.includes('town.html') || url.includes('note=')) return;
-      const label = soloCheck ? '单机版检核 · 空白手账，收起小镇即退出' : '检核版 · 手账用副本，收纳盒操作真实桌面';
+      const label = initial => require('./language-menu.cjs').languageMenu({ initial }).text(soloCheck ? 'soloCheckMode' : 'checkMode');
       void win.webContents.insertCSS(`${soloCheck ? '#shelfTrayBox { display: none !important; }' : ''}
-        html::after { content: "${label}"; position: fixed; right: 14px; bottom: 10px;
-        z-index: 2147483647; pointer-events: none; font: 12px "LXGW WenKai Lite", sans-serif; color: #c2412d; opacity: .85; }`);
+        html::after { content: ${JSON.stringify(label('zh-CN'))}; position: fixed; right: 14px; bottom: 10px;
+        z-index: 2147483647; pointer-events: none; font: 12px "LXGW WenKai Lite", sans-serif; color: #c2412d; opacity: .85; max-width: calc(100vw - 28px); }
+        html:lang(en)::after { content: ${JSON.stringify(label('en'))}; }`);
     });
   });
 }
@@ -411,14 +412,15 @@ function showLoginWindow(show) {
     screen.getPrimaryDisplay().workAreaSize,
   ));
   workWin.setMenuBarVisibility(false);
-  workWin.loadURL(config.serverUrl);
-  workWin.webContents.on('did-fail-load', (_e, code, desc, url) => {
-    if (!url || url.startsWith('data:')) return;
-    const html = workspaceErrorPage(url, desc, code);
-    workWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-  });
-  workWin.once('ready-to-show', () => workWin.show());
   const win = workWin;
+  win.webContents.on('did-fail-load', (_e, code, _desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3 || !url || url.startsWith('data:') || win !== workWin || win.isDestroyed()) return;
+    const html = workspaceErrorPage(config.serverUrl, languages.locale);
+    void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+  });
+  win.once('ready-to-show', () => win.show());
+  // 连接失败由主框架的 did-fail-load 显示可重试信纸。
+  void win.loadURL(config.serverUrl).catch(() => {});
   workWin.webContents.on('did-finish-load', () => { void finishTownLogin(win); });
 
   // 关闭登录窗口时回到小镇。退出程序时不再打开小镇。
@@ -527,8 +529,8 @@ ipcMain.on('pet:menu', event => {
     ...(!app.isPackaged && process.env.DOUBEAR_CHECK
       ? [
         { type: 'separator' },
-        { label: '（检核）换个表情（依次轮）', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'face'); } },
-        { label: '（检核）再来一遍出场', click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'arrive'); } },
+        { label: languages.text('checkFace'), click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'face'); } },
+        { label: languages.text('checkArrival'), click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'arrive'); } },
       ]
       : []),
     { label: languages.text('quit'), click: () => quitApp() },

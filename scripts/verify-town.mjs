@@ -438,12 +438,12 @@ async function verifySource(app, board) {
     return current?.items.find(row => row.id.startsWith('daily-plan-') && row.body);
   }, 60_000);
   const date = new Date(Date.parse(plan.day) - 86_400_000).toISOString().slice(0, 10);
-  // 「找记录」0.3 删掉了：没有弹窗、没有「找相关」，整理卡上的主题胶带只是标题。
+  // 「找记录」0.3 删掉了：没有弹窗、没有「找相关」，整理卡上的彩铅分组名只是标题。
   assert.equal(await board.eval("!!document.getElementById('memoryDialog') || typeof window.doubearTown.memory === 'function'"), false, '找记录的弹窗和通道都没了');
   await board.eval(`window.doubearTown.view(${expr(date)})`);
   await waitFor('翻到昨天', async () => (await noteState(board))?.viewDate === date && (await noteState(board)).items.some(row => row.id === originalId));
   await board.eval("document.getElementById('openDailyReview').click()");
-  await waitFor('昨天的整理卡：主题胶带只是字', () => board.eval("document.getElementById('dailyReview').open && !!document.querySelector('.review-minutes h4 span, .review-tags span') && !document.querySelector('.review-minutes h4 button, .review-tags button, .review-tag-edit')"));
+  await waitFor('昨天的整理卡：彩铅标题只是字', () => board.eval("document.getElementById('dailyReview').open && !!document.querySelector('.review-minutes h4 span, .review-tags span') && !document.querySelector('.review-minutes h4 button, .review-tags button, .review-tag-edit')"));
   await board.eval("document.getElementById('dailyReview').close()");
   await board.eval(`document.querySelector(${expr(originalSelector)}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
   await board.eval(`document.querySelector(${expr(originalSelector + ' .tools .more')}).click()`);
@@ -586,7 +586,7 @@ async function verifyInstalled(app, board) {
   console.log('PASS 安装版建贴、写中文、往贴上拖图落到画板，正常退出重开后同 ID 正文和画板原图恢复');
 }
 
-/** 来信：有已寄出的信时小信封有封蜡；点开是一摞；拆开一封看到标题与几条变化；都读过、放回后封蜡消失。 */
+/** 来信：有已寄出的信时小信封有封蜡；点开显示目录和信封；拆开一封看到标题与几条变化；都读过、放回后封蜡消失。 */
 async function verifyLetters(board) {
   const admin = await fetch(`${base}/api/admin/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'seg1-admin' }) });
   const cookie = admin.headers.get('set-cookie').split(';')[0];
@@ -606,42 +606,29 @@ async function verifyLetters(board) {
   })()`));
   // 「新版」包裹平时藏着（有更新时才出来），只数看得见的。
   const nav = await board.eval("Array.from(document.querySelectorAll('.bar nav button')).filter(b => !b.hidden).map(b => b.id)");
-  assert.deepEqual(nav, ['letters', 'exit', 'hide'], '右上角一排：信封、门、「—」');
+  assert.deepEqual(nav, ['openHandbook', 'letters', 'exit', 'hide'], '右上角一排：手册、信封、门、「—」');
   assert.equal(await board.eval("!!document.querySelector('#kit #letters, .more-menu #letters')"), false);
 
   await board.eval("document.getElementById('letters').click()");
-  const pile = await waitFor('点开是一摞，不是列表', () => board.eval(`(() => {
-    const cards = Array.from(document.querySelectorAll('#letterPile .letter-card'));
-    if (document.getElementById('letterStack').hidden || cards.length !== 2) return null;
-    const [a, b] = cards.map(card => card.getBoundingClientRect());
-    const overlap = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-    return { overlap, tilts: cards.map(card => card.style.transform), front: cards.findIndex(card => card.tabIndex === 0),
-      tapes: cards.map(card => card.querySelector('.letter-tape').textContent), drafts: document.querySelectorAll('#letterPile .letter-draft').length };
+  const list = await waitFor('来信目录就绪，信仍封着', () => board.eval(`(() => {
+    const rows = Array.from(document.querySelectorAll('#letterPile .letter-card'));
+    if (document.getElementById('letterStack').hidden || rows.length !== 2 || !document.querySelector('#letterCover .letter-envelope')) return null;
+    return { titles: rows.map(c => c.querySelector('.letter-row-title').textContent),
+      numbers: rows.map(c => c.querySelector('.letter-row-number').textContent),
+      unread: rows.filter(c => c.classList.contains('is-unread')).length,
+      drafts: document.querySelectorAll('#letterPile .letter-draft').length };
   })()`));
-  assert.ok(pile.overlap, '信叠在一起');
-  assert.notEqual(pile.tilts[0], pile.tilts[1], '每封略歪');
-  assert.equal(pile.front, 0, '最新的在最前');
-  assert.deepEqual(pile.tapes, ['0.2.0 · 熊开始写信了', '0.1.0 · 熊来了']);
-  assert.equal(pile.drafts, 0, '正式主机不露草稿');
-  await sleep(500);
+  assert.deepEqual(list.titles, ['熊开始写信了', '熊来了']);
+  assert.deepEqual(list.numbers, ['v0.2.0', 'v0.1.0']);
+  assert.equal(list.unread, 2);
+  assert.equal(list.drafts, 0, '正式主机不露草稿');
   await shot(board, 'letters-1-stack.png');
-  await board.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))");
-  await waitFor('方向键往后翻一封', () => board.eval("document.querySelectorAll('#letterPile .letter-card')[1].tabIndex === 0"));
-  // 后台、低帧率时固定等待 700 毫秒并不能保证翻信已结束。
-  const settled = () => board.eval("Promise.all(document.querySelectorAll('#letterPile .letter-card').values().toArray().flatMap(c => c.getAnimations()).map(a => a.finished.catch(() => {}))).then(() => true)");
-  await settled();
-  await board.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))");
-  await waitFor('再翻回来', () => board.eval("document.querySelectorAll('#letterPile .letter-card')[0].tabIndex === 0"));
-  await settled();
-
+  for (const [key, index] of [['ArrowRight', 1], ['ArrowLeft', 0]]) {
+    await board.eval(`document.dispatchEvent(new KeyboardEvent('keydown',{key:${expr(key)}, bubbles:true}))`);
+    await waitFor('方向键预选时保持未读', () => board.eval(`document.activeElement === document.querySelectorAll('#letterPile .letter-card')[${index}] && document.querySelectorAll('#letterPile .is-unread').length === 2`));
+  }
   for (const [index, title] of [[0, '熊开始写信了'], [1, '熊来了']]) {
-    await board.eval(`(() => {
-      const card = document.querySelectorAll('#letterPile .letter-card')[${index}];
-      const box = card.getBoundingClientRect();
-      const at = { bubbles: true, button: 0, pointerId: 7, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
-      card.dispatchEvent(new PointerEvent('pointerdown', at));
-      card.dispatchEvent(new PointerEvent('pointerup', at));
-    })()`);
+    await board.eval(index ? "document.querySelectorAll('#letterPile .letter-card')[1].click()" : "document.getElementById('letterCover').click()");
     const sheet = await waitFor(`拆开「${title}」：看到标题与几条变化`, () => board.eval(`(() => {
       const paper = document.querySelector('#letterSheet .letter-sheet');
       if (!paper || document.getElementById('letterSheet').dataset.state !== 'open') return null; // 三拍走完才算拆开
@@ -652,20 +639,19 @@ async function verifyLetters(board) {
     })()`), 8000);
     assert.equal(sheet.title, title);
     assert.equal(sheet.changes, 3);
-    assert.equal(sheet.sign, '—— NotePair');
+    assert.match(sheet.sign, /^(有熊|YouBear)$/);
     assert.ok(sheet.inside && sheet.width > 200, '信纸摊开在窗口里');
     assert.equal(sheet.tear, false, '来信不能撕');
     if (index === 0) await shot(board, 'letters-2-open.png');
-    await board.eval("document.getElementById('letterSheet').click()");
-    await waitFor('点一下，信折回塞回那一摞', () => board.eval("document.getElementById('letterSheet').hidden && !document.getElementById('letterStack').hidden"), 8000);
-    await sleep(400);
+    await board.eval("document.querySelector('#letterSheet .letter-title').click()");
+    assert.ok(await board.eval("!document.getElementById('letterSheet').hidden && !document.getElementById('letterStack').hidden"), '正文点击不关信');
   }
   await waitFor('都读过：封蜡消失', () => board.eval("!document.getElementById('letters').classList.contains('has-unread')"));
   const reads = JSON.parse(await readFile(join(profile, 'letters-read.json'), 'utf8'));
   assert.equal(reads.read.length, 2, '读过只记在本机 userData');
-  await board.eval("document.getElementById('letters').click()");
-  await waitFor('再点信封，这一摞收起', () => board.eval("document.getElementById('letterStack').hidden && document.getElementById('letterVeil').hidden"));
-  console.log('PASS 来信：封蜡、一摞、翻页、拆开看到标题与变化、放回后封蜡消失、读过记在本机');
+  await board.eval("document.getElementById('letterClose').click()");
+  await waitFor('点叉收起来信', () => board.eval("document.getElementById('letterStack').hidden && document.getElementById('letterVeil').hidden"));
+  console.log('PASS 来信：封蜡、预选、拆信、切换、已读后封蜡消失、读过记在本机');
 }
 
 async function shot(page, name) {

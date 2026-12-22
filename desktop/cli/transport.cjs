@@ -36,7 +36,7 @@ async function listen(root, handle) {
     try {
       const input = await packet(req);
       // 删除照片会等待用户在 NotePair 里确认，额外留出主机核对的时间。
-      if (['photo apply', 'photo duplicates', 'photo tags', 'photo clean'].includes(input?.command)) res.setTimeout(95000);
+      if (['photo apply', 'photo duplicates', 'photo tags', 'photo organize', 'photo clean'].includes(input?.command)) res.setTimeout(95000);
       // 几个智能体同时落笔也按序找空位。某次失败不能堵住下一次。
       const work = queue.then(() => {
         if (closed || res.destroyed) throw Error('NotePair 已断开');
@@ -139,7 +139,7 @@ async function requestOnce(session, input) {
       packet(res).then(resolve, reject);
     });
     req.on('error', () => reject(Error('未收到桌面端回执，请检查目标版本和今天的画板后再试')));
-    req.setTimeout(['photo apply', 'photo duplicates', 'photo tags', 'photo clean'].includes(input.command) ? 90000 : 25000, () => req.destroy());
+    req.setTimeout(['photo apply', 'photo duplicates', 'photo tags', 'photo organize', 'photo clean'].includes(input.command) ? 90000 : 25000, () => req.destroy());
     req.end(body);
   });
 }

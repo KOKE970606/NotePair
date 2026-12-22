@@ -76,6 +76,57 @@ test('熊 CLI 日期范围须由主机复述，只看缩略图时不授予删图
   assert.equal(s.deletes.length + s.dialogs.length, 0);
 });
 
+test('79 张相纸一次预览完整分类，保留原话，过期和残缺回执不能冒充成功', async () => {
+  const rows = Array.from({ length: 79 }, (_, i) => ({
+    ...item, assetId: 'photo-sample-' + i, tags: i < 4 ? ['分镜', '熊'] : [], labelText: i < 4 ? '原话' : '',
+  }));
+  let written, time = 0;
+  const notes = {
+    photoOwner: () => owner,
+    async photoWall(action, input) {
+      if (action === 'list') {
+        const start = Number(input.cursor || 0), end = start + input.limit;
+        return { status: 200, data: { ownerId: owner, date, lookup: true,
+          items: input.assetId ? rows.filter(r => r.assetId === input.assetId) : rows.slice(start, end),
+          nextCursor: !input.assetId && end < rows.length ? String(end) : null } };
+      }
+      assert.equal(action, 'organize');
+      written = input.items;
+      return { status: 200, data: { ok: true, ownerId: owner, photos: input.items.map(({ id }) => ({ id, tags: ['分镜'] })) } };
+    },
+  };
+  const invoke = createPhotoCommands({ notes, town: {}, now: () => time });
+  const run = input => invoke(input, { account: { user: { id: owner, name: '测试' }, today }, page: { date: today }, check() {} });
+  const photos = [];
+  let cursor;
+  do {
+    const page = await run({ command: 'photo list', date, cursor });
+    photos.push(...page.photos);
+    cursor = page.nextCursor;
+  } while (cursor);
+  const items = photos.map(({ id, version }, i) => ({ id, version, date,
+    ...(i < 4 ? { remove: ['熊'], caption: '不能覆盖' } : i === 78 ? {} : { add: ['分镜'], caption: '草图' }) }));
+  const planAll = (input = items) => run({ command: 'photo organize', data: JSON.stringify({ items: input }) });
+  const first = await planAll();
+  assert.equal(first.overview.photos, 79);
+  assert.deepEqual(first.overview.tags, [{ name: '分镜', count: 78 }]);
+  assert.equal(first.overview.removals, 4);
+  assert.equal(first.overview.captionsSkipped, 4);
+  assert.equal(first.overview.captionsToFill, 74);
+  assert.equal(first.overview.untagged, 1);
+  assert.equal(written, undefined);
+  time += 120001;
+  await assert.rejects(run(apply(first)), /失效/);
+  assert.equal(written, undefined);
+  await assert.rejects(planAll([...items, items[0]]), /只能出现一次/);
+  await assert.rejects(planAll([{ ...items[4], caption: ' ' }]), /批注/);
+  const next = await planAll();
+  await assert.rejects(run(apply(next)), /回执/);
+  assert.equal(written.length, 78);
+  assert.equal(written[0].caption, undefined);
+  assert.equal(written[4].caption, '草图');
+});
+
 test('查重跨页分组，视觉相似不计入可释放字节，断开的会话不能续查', async () => {
   const { createScan } = require('./pen-photo-scan.cjs');
   const photos = [0, 1, 2, 3, 4, 5].map(i => ({ id: 'photo-' + i, date, tags: [], caption: '', bytes: 1 }));

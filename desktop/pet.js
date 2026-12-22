@@ -598,12 +598,17 @@ function showKeys(press) {
   keyCount.hidden = press.running !== true;
   // 如实写全，三位一空（69 423），一眼认得出。
   if (press.running === true && Number.isFinite(press.total)) keyNum.textContent = String(Math.max(0, Math.floor(press.total))).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
+  labelKeyCount();
   fitKeyCount();
   if (press.motion === 'nod') bearNod();
   else if (press.motion === 'tick') bearTick();
 }
 /** 数字长了（上百万）牌子装不下：字一点点缩小，直到放得进熊的宽度。 */
 let keyDigits = 0;
+function labelKeyCount() {
+  if (!keyCount.hidden) keyCount.setAttribute('aria-label', NotePair.t('notice.keyTotal', { count: keyNum.textContent }));
+}
+NotePair.onChange(labelKeyCount);
 function fitKeyCount() {
   if (keyCount.hidden || keyCount.textContent.length === keyDigits) return;
   keyDigits = keyCount.textContent.length;

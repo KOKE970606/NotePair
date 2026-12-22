@@ -48,6 +48,7 @@ function kitSource(button, { ghostClass, paper, drop, release }) {
     const box = button.getBoundingClientRect();
     const hint = document.createElement('div');
     hint.className = 'kit-hint';
+    hint.dataset.msg = 'board.drag';
     hint.textContent = boardWord('drag');
     document.body.append(hint);
     hint.style.left = `${Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, box.left + box.width / 2 - hint.offsetWidth / 2))}px`;
@@ -154,7 +155,8 @@ function desktopPullSource(button, { kind, fallback }) {
     const box = button.getBoundingClientRect();
     const hint = document.createElement('div');
     hint.className = 'kit-hint';
-    hint.textContent = '按住我，拖出来～';
+    hint.dataset.msg = 'board.drag';
+    hint.textContent = boardWord('drag');
     document.body.append(hint);
     hint.style.left = `${Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, box.left + box.width / 2 - hint.offsetWidth / 2))}px`;
     hint.style.top = `${box.top > 44 ? box.top - 36 : box.bottom + 8}px`;
@@ -188,8 +190,8 @@ function desktopPullSource(button, { kind, fallback }) {
       return;
     }
     api.drawerPull?.({ phase: 'end', kind })?.then((result) => {
-      if (result?.reason === 'storage') announce('盒子还没放好，检查磁盘空间后再试。');
-    }).catch(() => announce('这次没能打开，稍后再试。'));
+      if (result?.reason === 'storage') tell('trayStorage');
+    }).catch(() => tell('drawerFailed'));
   };
   button.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;

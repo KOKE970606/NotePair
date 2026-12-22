@@ -911,46 +911,15 @@ body:not(.is-folded) .note.is-sketch:not(.doodle-active) .sketch-root > :is(.ske
 .is-history .doodle-add, .sketch-fold-preview .doodle-add,
 .note.is-sketch:not(.doodle-active) .doodle-add { visibility: hidden; }
 
-/* 每日整理沿用小镇的背纸、手写标题和胶带。 */
-[data-looseleaf="board"] #dailyReview {
-  width: min(748px, 93vw);
-  padding: 25px clamp(18px, 3.2vw, 38px) 26px;
-  background-color: #fbf8f0;
-}
-[data-looseleaf="board"] #dailyReview form { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; }
-[data-looseleaf="board"] #dailyReviewTitle {
-  position: relative; padding: 7px 0 0 80px; min-height: 42px; width: fit-content; max-width: calc(100% - 76px);
-}
-[data-looseleaf="board"] #dailyReviewTitle::before {
-  content: ''; position: absolute; left: 0; top: 0; width: 68px; height: 68px;
-  background: url('../assets/looseleaf/doodle/bear-pencil.png') center / contain no-repeat;
-}
-[data-looseleaf="board"] #dailyReviewTitle::after {
-  content: ''; position: absolute; inset: auto 0 2px 80px; height: 9px;
-  background: #fbe08d; transform: rotate(-1deg); opacity: .72; mix-blend-mode: multiply;
-}
-[data-looseleaf="board"] #dailyReviewBody { max-height: calc(86vh - 106px); padding: 0 6px 6px; margin: 0 -6px; font-size: 16px; }
-[data-looseleaf="board"] #dailyReviewBody .review-date { margin: 0 0 20px 80px; font-size: 14px; letter-spacing: .04em; color: #806d58; }
-[data-looseleaf="board"] #dailyReviewBody .review-wait { margin: 35px 0 14px; }
+/* 每日整理的正文和涂鸦缩略图。 */
 [data-looseleaf="board"] #dailyReviewBody .review-summary {
-  font-size: 18px; line-height: 1.85; padding: 2px 0 15px; margin-bottom: 0;
+  font-size: 17px; line-height: 1.75; padding: 14px 0; margin-bottom: 0; border-bottom: 1px dashed #dccfb9;
 }
-[data-looseleaf="board"] #dailyReviewBody .review-minutes section {
-  padding: 19px 3px 13px; margin: 0; border-top: 1px dashed #cfbc9f; display: flow-root;
-}
-[data-looseleaf="board"] #dailyReviewBody .review-minutes h4 span { font-size: 17px; overflow-wrap: anywhere; }
-[data-looseleaf="board"] #dailyReviewBody .review-minutes li { line-height: 1.9; }
-[data-looseleaf="board"] #dailyReviewBody .review-open { width: 100%; margin: 14px 0 6px; padding: 14px 18px; }
-[data-looseleaf="board"] #dailyReviewBody .review-open h3 { color: #815127; }
 [data-looseleaf="board"] #dailyReviewBody .review-doodles { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px 5px 20px; }
 [data-looseleaf="board"] #dailyReviewBody .review-doodle {
   position: relative; width: min(100%, 278px); padding: 12px 10px 8px;
   background: #fffefa; border: 1px solid #dbcbb3; border-radius: 5px; box-shadow: 1px 3px 5px #432f1f17;
   font: 14px var(--ll-ui-font); color: #315584; transform: rotate(1deg); overflow-wrap: anywhere;
-}
-[data-looseleaf="board"] #dailyReviewBody .review-doodle::before {
-  content: ''; position: absolute; left: calc(50% - 42px); top: -9px; width: 84px; height: 18px;
-  background: var(--tape-stripes), #fbdf9b; clip-path: var(--tape-ends); transform: rotate(-4deg);
 }
 [data-looseleaf="board"] #dailyReviewBody .review-doodle:hover { border-color: #9d7853; }
 .review-doodle svg { width: 100%; height: 116px; margin: 2px 0 7px; pointer-events: none; }
@@ -962,8 +931,14 @@ body:not(.is-folded) .note.is-sketch:not(.doodle-active) .sketch-root > :is(.ske
   }
   [data-looseleaf="board"] #dailyReviewBody .review-minutes section:not(:first-child),
   [data-looseleaf="board"] #dailyReviewBody :is(.review-open,.review-tags,.review-threads) { clear: both; }
+  /* 只在末段没有图表且纸面够宽时留出小花的位置。 */
   [data-looseleaf="board"] #dailyReviewBody .review-minutes section:last-child:not(:first-child):not(:has(table,.review-chain)) {
-    padding-right: 80px; background: url('../assets/looseleaf/doodle/flowers.png') right 16px / 60px auto no-repeat;
+    padding-right: 124px; position: relative;
+  }
+  [data-looseleaf="board"] #dailyReviewBody .review-minutes section:last-child:not(:first-child):not(:has(table,.review-chain))::after {
+    content: ""; position: absolute; right: 37px; top: 50%; width: 78px; height: 78px;
+    transform: translateY(-50%) rotate(8deg); pointer-events: none;
+    background: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" stroke="%23745940" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" fill="none" viewBox="0 0 88 88" aria-hidden="true"><path d="M44 33Q49 49 38 81" stroke="%2375815b" stroke-width="2.5"/><path d="M43 67Q21 66 16 45Q39 46 43 67ZM45 57Q49 38 72 39Q66 57 45 57Z" fill="%23bbcf9d"/><path d="M23 51Q35 57 42 66M46 56Q55 48 65 43" stroke="%237d895b" stroke-width="1.3"/><path fill="%23fff9df" d="M40 21C29 2 54 0 49 20C65 4 73 25 54 28C74 31 61 50 49 35C53 54 30 53 38 34C24 48 12 29 33 27C14 20 30 6 40 21Z"/><path fill="%23f4c865" d="M38 24Q43 18 49 23T49 33Q43 38 38 32T38 24Z"/></svg>') center / contain no-repeat;
   }
 }
 

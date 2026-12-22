@@ -44,6 +44,7 @@ const commands = new Map([
   ['photo preview', ['id', 'date', 'version']],
   ['photo duplicates', ['date', 'from', 'to', 'tag', 'similar', 'cursor']],
   ['photo tags', ['data']],
+  ['photo organize', ['data']],
   ['photo clean', ['data']],
   ['photo plan', ['date', 'id', 'version']],
   ['photo apply', ['id']],
@@ -59,6 +60,7 @@ const commands = new Map([
   ['kb list', []],
   ['kb read', ['id']],
   ['kb plan', ['version', 'data']],
+  ['kb remove', ['id', 'version', 'data']],
   ['kb apply', ['id']],
   ['stats', ['year']],
 ]);
@@ -177,6 +179,57 @@ function parseJsonObject(raw, fallbackEmpty = false) {
   return parsed;
 }
 
+const KB_PREVIEW_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+
+// remove 和 plan 都只预览。条目编号单独传，不能从替换汇总里带进其他操作。
+async function organizeKnowledge(notes, input, expectedOwnerId, check) {
+  const { command, id, version, data } = input;
+  const remove = command === 'kb remove', apply = command === 'kb apply';
+  const body = { expectedOwnerId };
+  if (apply) {
+    if (!KB_PREVIEW_ID.test(id || '')) throw Error('请提供 kb plan 或 kb remove 返回的预览编号');
+    body.id = id;
+  } else {
+    if (!/^[a-f0-9]{64}$/.test(version || '')) throw Error('请先用 kb list 读取知识库版本，旧主机需要更新');
+    if (remove) {
+      if (!/^[\w-]{1,80}$/.test(id || '')) throw Error('请提供 kb read 返回的知识条目编号');
+      body.itemId = id;
+    }
+    if (remove && data === undefined) body.plan = { summaries: [] };
+    else {
+      if (!data || Buffer.byteLength(data) > 800000) throw Error('请提供 800000 字节以内的知识库方案');
+      try { body.plan = JSON.parse(data); }
+      catch { throw Error('请提供合法的知识库方案 JSON'); }
+      const field = remove ? 'summaries' : 'topics';
+      if (!Array.isArray(body.plan?.[field]) || Object.keys(body.plan).length !== 1)
+        throw Error(command + ' 的方案只接受 ' + field + ' 数组');
+    }
+    body.version = version;
+  }
+  const path = apply ? 'apply' : remove ? 'remove' : 'plan';
+  const result = await notes.kb('POST', '/api/notes/kb/' + path, body);
+  check();
+  const { status, data: knowledge } = result;
+  if (apply && (!status || status >= 500 || (status === 200 && knowledge?.applied !== true)))
+    throw Error('写入回执不明，请用 kb list 和 kb read 核对，不要重发');
+  if (status === 404 && (!knowledge?.error || knowledge.error === 'not found'))
+    throw Error('请更新主机和桌面端后再整理知识库');
+  if (status !== 200) throw Error(knowledge?.error || '知识库整理没有完成');
+  if (remove) {
+    if (knowledge?.kind !== 'remove' || knowledge.item?.id !== id || knowledge.version !== version ||
+        !Array.isArray(knowledge.affected) || !knowledge.affected.length ||
+        !Array.isArray(knowledge.needsSummaries) || knowledge.applied)
+      throw Error('无法核对知识条目移除预览，请重新读取');
+    if (knowledge.needsSummaries.length) {
+      if (knowledge.id !== null || knowledge.expiresAt !== null) throw Error('移除预览状态异常，请重新读取');
+      return { knowledge, warnings: ['尚未移除。请按 needsSummaries 补齐移除后各页的完整汇总，重新运行 kb remove 预览。'] };
+    }
+    if (!Number.isSafeInteger(knowledge.expiresAt)) throw Error('移除预览缺少有效期，请重新预览');
+  }
+  if (!apply && !KB_PREVIEW_ID.test(knowledge?.id || '')) throw Error('没有收到有效的知识库预览编号');
+  return { knowledge };
+}
+
 function createPen({ notes, town, desktopTray, nativeImage, available, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town, nativeImage });
   const stickers = createStickerCommands({ notes, town, version });
@@ -213,29 +266,8 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
           ribbons: require('./doodle-templates.js').palette.ribbons },
       };
     }
-    if (command === 'kb plan' || command === 'kb apply') {
-      const preview = command === 'kb plan';
-      const body = { expectedOwnerId: account.user.id };
-      if (preview) {
-        if (!/^[a-f0-9]{64}$/.test(input.version || '')) throw Error('请先用 kb list 读取知识库版本，旧主机需要更新');
-        if (!input.data || Buffer.byteLength(input.data) > 800000) throw Error('请提供 800000 字节以内的知识库方案');
-        try { body.plan = JSON.parse(input.data); }
-        catch { throw Error('请提供合法的知识库方案 JSON'); }
-        body.version = input.version;
-      } else {
-        if (!/^[a-f0-9-]{36}$/.test(id || '')) throw Error('请提供 kb plan 返回的预览编号');
-        body.id = id;
-      }
-      const result = await notes.kb('POST', '/api/notes/kb/' + (preview ? 'plan' : 'apply'), body);
-      check();
-      if (result.status === 404) throw Error('请更新主机和桌面端后再整理知识库');
-      if (result.status !== 200 || !result.data?.[preview ? 'id' : 'applied']) {
-        if (!preview && (!result.status || result.status >= 500 || result.status === 200))
-          throw Error('写入回执不明，请用 kb list 和 kb read 核对，不要重发');
-        throw Error(result.data?.error || '知识库整理没有完成');
-      }
-      return { knowledge: result.data };
-    }
+    if (command === 'kb plan' || command === 'kb remove' || command === 'kb apply')
+      return organizeKnowledge(notes, input, account.user.id, check);
     if (command === 'kb list' || command === 'kb read') {
       if (command === 'kb read' && !/^[\w-]{1,80}$/.test(id || '')) throw Error('请提供标签编号');
       const result = await notes.kb('GET', '/api/notes/kb/' + (command === 'kb list' ? 'overview' : 'tag?id=' + id));

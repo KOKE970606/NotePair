@@ -89,6 +89,20 @@ function setup(updateStatus) {
 }
 const pointer = { pointerId: 3, button: 0, screenX: 101, screenY: 202, preventDefault() {}, stopPropagation() {} };
 
+test('桌宠抽纸与计数牌读屏切换不改变数字或启动拖动', () => {
+  const { nodes, handlers, events, run } = setup();
+  handlers.keys({ running: true, total: 12486 });
+  assert.equal(nodes.keyCount['aria-label'], '今天键盘和鼠标共 12\u202f486 次');
+  run("NotePair.set('en')");
+  assert.equal(nodes.keyCount['aria-label'], 'Keyboard and mouse actions today: 12\u202f486');
+  assert.equal(nodes.keyNum.textContent, '12\u202f486');
+  assert.match(read('pet.html'), /id="newNote"[^>]+data-msg="board.pullNote:aria-label"/);
+  assert.doesNotMatch(run("NotePair.t('board.pullNote')"), /\p{Script=Han}/u);
+  run("NotePair.set('zh-CN')");
+  assert.equal(nodes.keyCount['aria-label'], '今天键盘和鼠标共 12\u202f486 次');
+  assert.deepEqual(events, []);
+});
+
 test('正式桌宠只用两张二维原画，正式打包包含两者，保留 90 × 110 窗口', () => {
   assert.equal(petPx, 90);
   assert.equal(petHeight(petPx), 110);

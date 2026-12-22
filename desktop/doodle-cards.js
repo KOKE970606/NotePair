@@ -89,7 +89,9 @@
       });
     }
     function sticker(art, x, y, w) {
-      shapes.push({ id: 's' + sequence, kind: 'sticker', art, x, y, w, h: w, weight: 0, rim: '#ffffff', seed: sequence++ });
+      // 只标记新版日常卡自带的白熊。旧端仍能按原有的贴纸图案读取。
+      const prefix = art === 'bear-pencil' || art === 'bear-sitting' ? 'you-' + art + '-' : '';
+      shapes.push({ id: prefix + 's' + sequence, kind: 'sticker', art, x, y, w, h: w, weight: 0, rim: '#ffffff', seed: sequence++ });
     }
     function line(color, points, preset = 'pen-fine') {
       strokes.push({ id: 'p' + sequence++, preset, color, points: points.map((p) => [...p, 0.5]) });

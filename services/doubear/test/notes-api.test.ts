@@ -593,6 +593,21 @@ test('隔离主机把加星涂鸦板寄入知识库，跳过每日整理、过�
   assert.equal(changed.summary.text, topic.summary);
   assert.equal(changed.summary.fresh, true);
   assert.equal((await post('kb/apply', confirm)).status, 409);
+  const removal = { expectedOwnerId, itemId: source.id, version: applied.data.version, plan: { summaries: [] } };
+  assert.equal((await post('kb/remove', removal, bob)).status, 401);
+  const remove = await post('kb/remove', removal);
+  assert.equal(remove.status, 200);
+  assert.deepEqual(remove.data.item, source);
+  assert.equal(remove.data.affected[0].afterCount, 0);
+  assert.equal(remove.data.affected[0].afterSummary, null);
+  assert.deepEqual((await get('kb/tag?id=' + applied.data.tags[0].id)).data, changed);
+  const commit = { expectedOwnerId, id: remove.data.id };
+  assert.equal((await post('kb/apply', commit, bob)).status, 401);
+  const removed = await post('kb/apply', commit);
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.removedItemId, source.id);
+  assert.deepEqual((await get('kb/overview')).data.tags, []);
+  assert.equal((await post('kb/run', {})).data.status, 'empty');
   const after = (await get('day?date=' + source.date)).data;
   assert.deepEqual(after.kbSent, day.kbSent);
   assert.equal(after.notes.find((n: any) => n.noteId === source.noteId).body, body);
@@ -1121,6 +1136,26 @@ test('照片墙 HTTP：历史、标签筛选、权限、永久删除及旧客户
     }
     await assert.rejects(readFile(path), { code: 'ENOENT' });
     assert.equal((await get('asset?id=' + current.assetId)).status, 200);
+    const blank = { ...original, assetId: 'photo-history-blank', labelText: '  ', opId: opId('blank') };
+    assert.equal((await post('asset/create', blank)).status, 200);
+    const fill = { id: blank.assetId, date: workDate, rowVersion: 1, tags: [], add: ['海边'], remove: [], caption: '海边的小屋' };
+    const organize = (items: unknown[]) => post('photos/organize', { expectedOwnerId: ownerId, items });
+    assert.equal((await post('photos/organize', { expectedOwnerId: 'other', items: [fill] })).status, 401);
+    assert.equal((await batch([fill])).status, 400);
+    for (const caption of ['', '　', '<b>', '换\n行', '字'.repeat(501), true]) {
+      assert.equal((await organize([{ ...fill, caption }])).status, 400);
+    }
+    assert.equal((await organize([fill, { ...keep, add: [], remove: [], caption: '不能覆盖' }])).status, 409);
+    const again = async () => (await get('photos?date=' + workDate)).data.items[0];
+    const unchanged = await again();
+    assert.deepEqual(unchanged.tags, []);
+    assert.equal(unchanged.labelText, '  ');
+    assert.equal((await organize([fill])).status, 200);
+    const filled = await again();
+    assert.deepEqual(filled, { ...unchanged, tags: ['海边'], labelText: fill.caption, rowVersion: 2 });
+    assert.equal((await organize([fill])).status, 409);
+    assert.equal((await organize([{ ...fill, rowVersion: 2, tags: ['海边'], caption: '换一句' }])).status, 409);
+    assert.equal((await get('day?date=' + workDate)).data.assets[0].placement.labelText, fill.caption);
   } finally {
     if (child.exitCode === null) {
       child.kill();

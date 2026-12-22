@@ -97,12 +97,15 @@ test('信封保留完整编号和标题，拆信后日戳按信上的日期显�
   new Function('window', 'document', source)(window, { createElement: element, createElementNS: (_, tag) => element(tag) });
   const { envelope, paper } = window.LetterPaper;
   const letter = { ...SENT, title: '桌上多了玻璃收纳盒' };
-  const label = envelope(letter).children.find(el => el.className === 'letter-tape');
-  assert.equal(label.textContent, '0.2.0 · 桌上多了玻璃收纳盒');
+  const cover = envelope(letter);
+  assert.equal(cover['aria-label'], '0.2.0 · 桌上多了玻璃收纳盒');
+  const flap = cover.children.find(el => el.className === 'letter-flap');
+  assert.equal(flap.children.find(el => el.className === 'letter-number').textContent, 'No. 0.2.0');
+  assert.equal(flap.children.find(el => el.className === 'letter-subject').textContent, letter.title);
   const date = data => paper(data).children.find(el => el.tag === 'header').children.find(el => el.tag === 'time');
   const stamp = date(letter);
   assert.equal(stamp.dateTime, letter.date);
-  assert.deepEqual(stamp.children.map(el => el.textContent), ['2026', '11.18', '寄出']);
+  assert.deepEqual(stamp.children.slice(1).map(el => el.textContent), ['NotePair', '2026.11.18', '寄出']);
   assert.equal(date({ ...DRAFT, date: '' }), undefined);
 });
 

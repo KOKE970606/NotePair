@@ -83,6 +83,39 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
   checkVisible('photo-wall.js', wallCode);
 });
 
+test('公共提示、断线信纸、浮贴与编辑器不得硬编码中文，原始错误必须有返回来源', () => {
+  for (const file of ['town-boot.js','town-kit.js','town-float.js','workspace-window.cjs','pet.js','note-editor.js']) {
+    checkVisible(file, read(file));
+  }
+  const ui = create('zh-CN');
+  vm.runInNewContext(read('board-words.js'), { NotePair: ui });
+  // 旧图章数据以中文名和图形成对保存，仅允许与词典相符的旧名称。
+  const stamps = read('town-stamps.js').replace(/^    (\w+): \['([^']+)',/gm, (_, key, name) => {
+    assert.equal(name, ui.t('stamp.' + key));
+    return '';
+  });
+  checkVisible('town-stamps.js', stamps);
+  checkVisible('note-editor/block-view.js', read('note-editor/block-view.js').replace("measure.measureText('水')", ''));
+  checkVisible('note-editor/write.js', read('note-editor/write.js')
+    .replace(/const SLASH_WORDS = \{[\s\S]*?\n  \};/, ''));
+  const inputs = ['notes-local.cjs','sticky-notes-adapter.cjs','town.cjs','main.cjs'].map(read).join('\n');
+  const verify = source => {
+    const code = source
+      .replace(/^  (?:\[)?'([^'\n]*\p{Script=Han}[^'\n]*)'[,:] '\w+'\]?,\r?$/gmu, (_, key) => {
+        assert.ok(inputs.includes(key), '未找到原始错误 ' + key);
+        return '';
+      })
+      .replace('^正文超过 (\\d{1,9}) 字，请缩短后再保存$', '')
+      .replace("message === '退出登录失败，请确认主机连接后再试'", '')
+      .replace("result?.error === '暂时连不上主机，过一会儿再点'", '');
+    checkVisible('town.js', code);
+  };
+  const source = read('town.js');
+  verify(source);
+  assert.throws(() => verify(source + "\ntell('漏翻');"), /town.js:\d+/);
+  assert.throws(() => verify(source + "\n  ['不存在的错误', 'syncFailed'],"), /未找到原始错误/);
+});
+
 test('小熊与托盘只提供一个语言菜单，系统与手动选项都同步实际界面语言', () => {
   let saved, current;
   const menu = languageMenu({
@@ -824,7 +857,9 @@ const consumers = {
   sketchTools: 'town-sketch.js town.js town.html',
   drawerPull: 'fx.js fx.html',
   tray: 'tray-stage-panel.js tray-stage.js tray-stage.html desktop-tray.cjs tray-copy.cjs',
-  menu: 'main.cjs language-menu.cjs',
+  menu: 'main.cjs language-menu.cjs workspace-window.cjs',
+  notice: 'town.js town-boot.js town-kit.js town-drinks.js town-float.js pet.js',
+  block: 'note-editor/write.js note-editor/block-view.js',
   trayNotice: 'desktop-tray.cjs',
   auth: 'connect.html connect.js ../services/doubear/web/index.html ../services/doubear/web/page.js ../services/doubear/web/desktop-shell.js ../assets/looseleaf/auth-words.js',
 };

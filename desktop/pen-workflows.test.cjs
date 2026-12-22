@@ -154,4 +154,28 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.deepEqual(done.removed, others.map(p => p.id));
   assert.deepEqual((await list()).map(p => p.id), [keep.id]);
   assert.equal((await cli('duplicates', '--similar')).potentialBytes, 0);
+
+  // 已有批注的只改标签，空白的补一句。预览和提交都经过真实 CLI。
+  const blank = await call('photo add', { name: '空白.gif', data: gif });
+  assert.ok(await notes._internals.settle());
+  const organize = items => cli('organize', '--json', JSON.stringify({ items }));
+  const fill = (await list()).map(p => ({ ...ref(p), caption: '展台上的雨伞', add: ['花市'] }));
+  const preview = await organize(fill);
+  assert.equal(preview.overview.captionsToFill, 1);
+  assert.equal(preview.overview.captionsSkipped, 1);
+  assert.deepEqual(preview.overview.newInSelection, ['花市']);
+  assert.equal(preview.overview.tags[0].count, 2);
+  assert.ok((await list()).every(p => !p.tags.includes('花市')));
+  assert.equal((await apply(preview)).applied, true);
+  await assert.rejects(apply(preview), /预览/);
+  const saved = await list();
+  assert.equal(saved.find(p => p.id === keep.id).caption, '保留我的批注');
+  assert.equal(saved.find(p => p.id === blank.id).caption, '展台上的雨伞');
+  assert.equal(notes.snapshot().assets.find(p => p.assetId === blank.id).placement.labelText, '展台上的雨伞');
+  assert.ok(saved.every(p => p.tags.includes('花市')));
+  const skip = await organize(saved.map(p => ({ ...ref(p), caption: '不能覆盖' })));
+  assert.equal(skip.unchanged, true);
+  assert.equal(skip.id, undefined);
+  assert.equal(skip.overview.captionsSkipped, 2);
+  await assert.rejects(organize(fill), /变化/);
 });

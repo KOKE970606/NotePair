@@ -5,6 +5,16 @@ function languageMenu({ system, initial, save, notify, dialog }) {
   const ui = create(choice, system);
   require('./photo-words.js').registerPhotoWords(ui);
   ui.add('menu', {
+    workspaceOffline: ["NotePair · 暂时连不上","NotePair · Offline"],
+    workspaceHeading: ["暂时连不上 NotePair","Can’t reach NotePair"],
+    workspaceHint: ["请检查网络和主机是否已启动。","Check your connection and make sure the host is running."],
+    workspaceClose: ["收起信纸","Close sign-in window"],
+    workspaceInvalid: ["主机地址无效，请检查配置。","The host address is invalid. Check your settings."],
+    workspaceRetry: ["重新连接","Reconnect"],
+    checkFace: ["（检核）换个表情（依次轮）","(Test) Next expression"],
+    checkArrival: ["（检核）再来一遍出场","(Test) Replay entrance"],
+    checkMode: ["检核版 · 手账用副本，收纳盒操作真实桌面","Test mode · Journal copy, boxes affect the real desktop"],
+    soloCheckMode: ["单机版检核 · 空白手账，收起面板即退出","Standalone test · Empty journal. Hide Board to quit."],
     app: ['NotePair', 'NotePair'],
     trayTitle: ['NotePair · 有熊', 'NotePair · YouBear'],
     open: ['打开面板', 'Open Board'],

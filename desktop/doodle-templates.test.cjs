@@ -3,6 +3,35 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 const { create, reflow, height, favorite, lines } = require('./doodle-templates.js');
+
+test('有熊仅用于新模板插画，旧贴纸与收藏保留原外观，复用和改图不串图', () => {
+  const { makeCard } = require('./doodle-cards.js');
+  const { copyStickerId, validSticker } = require('./doodle-templates.js');
+  const js = readFileSync(require.resolve('./town-stickers.js'), 'utf8');
+  const load = runInNewContext('(' + js.match(/function load\(el, art,[\s\S]+?\n  \}/)[0] + ')', {
+    HTMLImageElement: class {}, arrows: new Map(), librarySet: new Set(['bear-pencil', 'bear-sitting', 'sun-1']),
+  });
+  const url = s => {
+    const el = { setAttribute(key, value) { this[key] = value; } };
+    load(el, s.art, s.id);
+    return el.href;
+  };
+  for (const kind of ['week', 'quadrant']) {
+    const { body, width, height } = makeCard({ kind, day: '2026-12-21' });
+    const findBear = sheet => sheet.shapes.find(s => s.art?.startsWith('bear-'));
+    const bear = findBear(JSON.parse(body));
+    assert.ok(validSticker(bear, []));
+    assert.equal(url(bear), '../assets/looseleaf/board-bear-writing.png');
+    const dup = findBear(JSON.parse(create(favorite(body, width, height), width)));
+    assert.notEqual(dup.id, bear.id);
+    assert.equal(url(dup), url(bear));
+    assert.equal(url({ ...bear, id: copyStickerId(bear) }), url(bear));
+    const old = { ...bear, id: crypto.randomUUID() };
+    assert.equal(url(old), '../assets/looseleaf/doodle/' + bear.art + '.png');
+    assert.equal(url({ ...old, id: copyStickerId(old) }), url(old));
+    assert.equal(url({ ...bear, art: 'sun-1' }), '../assets/looseleaf/doodle/sun-1.png');
+  }
+});
 const { applySketchPatch, buildSketch, validSticker, edgeAnchorOnShape, parseSketch, summarizeSketch } = require('./pen-sketch.cjs');
 
 const widths = [460, 640, 820, 1080];

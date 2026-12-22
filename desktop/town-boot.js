@@ -9,6 +9,12 @@ document.addEventListener('keydown', event => {
 }, true);
 
 if (!floatId) document.getElementById('openHandbook')?.addEventListener('click', () => api.openHandbook());
+// 只让模板册临时借用桌面贴的窗口。监听 open 属性，覆盖 Esc、应用、切号和跨日关闭。
+if (floatId) {
+  const book = document.getElementById('sketchAssist');
+  new MutationObserver(() => api.templateView(floatId, book.open))
+    .observe(book, { attributes: true, attributeFilter: ['open'] });
+}
 board.addEventListener('pointerdown', () => select(null));
 board.addEventListener('dblclick', event => {
   if (!town || event.target !== board || !state?.editable) return;
@@ -64,7 +70,7 @@ api.onSketchPhoto?.(({ id, assetId, token, url, x, y, owner, workDate }) => {
 });
 api.onState(render);
 api.onFocus(id => focusEditor(id));
-api.onNotice(announce);
+api.onNotice(nativeNotice);
 // 桌面贴正落回画板原位：先藏着画板上这张，纸落稳了再露出来。
 api.onLanding?.((id, active) => nodes.get(id)?.classList.toggle('is-landing', active === true));
 // 知识库收回、钻回小镇：知识库图标（或小抽屉）接住，弹一下。
@@ -256,20 +262,75 @@ if (town && api.onMotion) {
 api.get().then(next => { render(next); if (floatId) select(floatId); });
 
 // 切换语言不重载窗口，不动编辑器正文、选区或正在输入的组合文字。
+function labelControl(el, text) {
+  el.title = text;
+  el.setAttribute('aria-label', text);
+}
 function localizeBoard() {
-  document.title = boardWord(floatId ? 'note' : 'board');
+  const floating = floatId && state?.items.find(item => item.id === floatId);
+  document.title = floating && isSketch(floating) ? noticeWord('sketchWindow') : boardWord(floatId ? 'note' : 'board');
   document.documentElement.style.setProperty('--writing-hint', JSON.stringify(boardWord('prompt')));
-  blankShown = '';
-  if (state && !document.activeElement?.isContentEditable) render(state);
-  else if (state) document.activeElement.addEventListener('blur', () => render(state), { once: true });
-  for (const [selector, key] of [['.tools .more', 'action.options'], ['.tools .fold', 'slip.fold'], ['.tools .unfold', 'slip.expand'], ['.tools .recycle', 'slip.recall']]) {
-    for (const el of document.querySelectorAll(selector)) {
-      el.title = NotePair.t(key);
-      el.setAttribute('aria-label', el.title);
+  if (!state) return;
+  // 只改控件和属性。即使焦点在编辑器里也能切换，不重放快照或重读主机。
+  showStatus();
+  if (!floatId) {
+    localizeBoardBar(state);
+    drawStamps();
+    if (bookMonth && !book.hidden) {
+      const focused = bookGrid.contains(document.activeElement) ? document.activeElement.dataset.date : null;
+      const tabs = document.getElementById('bookTabs');
+      const tab = Array.prototype.indexOf.call(tabs.children, document.activeElement);
+      fillBook(bookMonth);
+      if (tab >= 0) tabs.children[tab]?.focus({ preventScroll: true });
+      if (focused) bookGrid.querySelector('[data-date="' + focused + '"]')?.focus({ preventScroll: true });
+    }
+    const dialog = document.getElementById('dailyReview');
+    if (dialog.open) localizeReviewDate(dialog);
+  } else if (folded && floating && !isSketch(floating) && !isDrink(floating)) {
+    const paper = nodes.get(floatId);
+    if (paper) fillStrip(paper);
+  }
+  for (const item of state.items) {
+    const node = nodes.get(item.id);
+    if (!node) continue;
+    if (isDrink(item)) renderDrink(item, node);
+    if (item.kind === 'note') {
+      if (!isDrink(item) && !isSketch(item)) {
+        const grip = node.querySelector('.grip');
+        grip.setAttribute('aria-label', isHistory() ? noticeWord('copyLabel') : NotePair.t('slip.move'));
+        if (!floatId) grip.title = isHistory() ? NotePair.t('sketchTools.copyHistory') : actionWord('move');
+        node.querySelector('.editor').setAttribute('aria-label', noticeWord('noteText'));
+      }
+      for (const el of node.querySelectorAll(':scope > .resize')) labelControl(el, actionWord('resize'));
+    }
+    const menu = node.querySelector(':scope > .tools > .more-menu');
+    if (menu) {
+      menu.setAttribute('aria-label', noticeWord('editorMenu'));
+      const labels = new Map(menuEntries(item).map(([name, label]) => [name, label]));
+      for (const entry of menu.querySelectorAll('[data-menu-icon]')) {
+        const label = labels.get(entry.dataset.menuIcon);
+        if (!label) continue;
+        labelControl(entry, label);
+        entry.querySelector('span').textContent = label;
+      }
+      for (const dot of menu.querySelectorAll('.swatch')) {
+        dot.title = actionWord('color' + dot.dataset.shade);
+        dot.setAttribute('aria-label', actionWord('color', { color: dot.title }));
+      }
     }
   }
-  if (bookMonth && !book.hidden) fillBook(bookMonth);
-  if (document.getElementById('dailyReview').open && !document.getElementById('openDailyReview').disabled) void openDailyReview();
+  for (const [selector, key] of [['.note > .tools .more', 'action.options'], ['.tools .fold', 'slip.fold'], ['.tools .unfold', 'slip.expand'], ['.tools .recycle', 'slip.recall'], ['.note > .recall', 'notice.recallNote']]) {
+    for (const el of document.querySelectorAll(selector)) labelControl(el, NotePair.t(key));
+  }
+  const menu = document.getElementById('lineMenu');
+  if (menu && !menu.hidden) {
+    const box = menu.getBoundingClientRect();
+    if (box.right > innerWidth - 4) menu.style.left = Math.max(4, innerWidth - box.width - 4) + 'px';
+    if (box.bottom > innerHeight - 4) menu.style.top = Math.max(4, innerHeight - box.height - 4) + 'px';
+  }
+  const hint = document.querySelector('.kit-hint');
+  if (hint) hint.style.left = Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, hint.offsetLeft)) + 'px';
+  if (photoSettingsId) requestAnimationFrame(positionPhotoSettings);
 }
 NotePair.onChange(localizeBoard);
 document.addEventListener('DOMContentLoaded', localizeBoard, { once: true });

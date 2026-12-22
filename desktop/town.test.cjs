@@ -895,7 +895,7 @@ test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知�
   const ask = (win, req) => h.handlers.get('kb:call')(h.event(win), req);
   assert.deepEqual(await ask(kbWin, { method: 'GET', path: '/api/notes/kb/overview' }), { status: 200, data: { ok: true } });
   assert.deepEqual(await ask(board, { method: 'GET', path: '/api/notes/kb/overview' }), { status: 400, data: {} }, '小镇窗口不能借这条');
-  for (const action of ['plan', 'apply']) {
+  for (const action of ['plan', 'remove', 'remove?id=abc', 'apply']) {
     assert.equal((await ask(kbWin, { method: 'POST', path: '/api/notes/kb/' + action })).status, 400);
   }
   assert.deepEqual(calls, [['GET', '/api/notes/kb/overview']]);
@@ -1089,6 +1089,38 @@ async function sketchPhotos(t) {
   };
   return { ...h, board, sheet, photo, source, input, url, uploads, reads, invoke, detach };
 }
+
+test('模板册只临时借用所属桌面涂鸦板，关窗与重载还原，期间原板不接收移动或跨窗图片', async t => {
+  const h = await sketchPhotos(t);
+  const win = await h.detach(), id = h.sheet.id;
+  const from = h.event(win);
+  const view = (open, sender = from, paper = id) => h.ipc.emit('town:template-view', sender, paper, open);
+  win.setBounds({ x: 1400, y: 680, width: 484, height: 304 });
+  const before = { ...win.bounds }, original = h.controller.floatBounds(id);
+  const writes = h.store.patches.length;
+  view(true, h.event(h.board));
+  view(true, { ...from, senderFrame: {} });
+  view(true, from, 'other');
+  view({ width: 2000 });
+  assert.deepEqual(win.bounds, before);
+  view(true);
+  assert.deepEqual(win.bounds, { x: 968, y: 362, width: 952, height: 678 });
+  view(true);
+  assert.deepEqual(h.controller.floatBounds(id), original);
+  h.ipc.emit('town:float-size', from, { id, width: 700, height: 420, done: true });
+  h.ipc.emit('town:fold', from, { id, folded: true });
+  await assert.rejects(h.controller.floatPaper(id, 'left', () => {}));
+  h.cursor({ x: 1500, y: 700 });
+  assert.equal((await h.invoke(h.board, 'offer-photo', { assetId: h.photo.id, owner: h.input.owner, workDate: h.input.workDate })).ok, false);
+  assert.equal(win.bounds.width, 952);
+  view(false);
+  view(false);
+  assert.deepEqual(win.bounds, before);
+  view(true);
+  win.webContents.emit('did-start-loading');
+  assert.deepEqual(win.bounds, before);
+  assert.equal(h.store.patches.length, writes);
+});
 
 test('贴纸只能由当前账号的窗口上传与读取，换号后不返回旧账号的图片', async t => {
   const { board, input, url, handlers, event, store, invoke } = await sketchPhotos(t);

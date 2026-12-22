@@ -34,7 +34,7 @@ function createKbWindow({
     const y = Math.round(Math.max(area.y, Math.min(area.y + area.height - height, point.y - 40)));
     const base = options();
     kbWin = new BrowserWindow({
-      ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: 'NotePair · 知识库',
+      ...base, width, height, x, y, minWidth: Math.min(560, area.width), minHeight: Math.min(380, area.height), title: 'NotePair',
       webPreferences: { ...base.webPreferences, preload: path.join(__dirname, 'kb-preload.cjs') },
     });
     attachGuards(kbWin);
@@ -99,8 +99,8 @@ function createKbWindow({
   });
   ipcMain.handle('kb:call', async (event, req) => {
     if (!fromKb(event) || !req || typeof req.path !== 'string' || typeof req.method !== 'string') return { status: 400, data: {} };
-    // 整库重排只由熊 CLI 发起，不扩展知识库窗口的写入权限。
-    if (/^\/api\/notes\/kb\/(plan|apply)(?:\?|$)/.test(req.path)) return { status: 400, data: {} };
+    // CLI 的重排和单条移除预览不能通过知识库窗口发起或确认。
+    if (/^\/api\/notes\/kb\/(plan|remove|apply)(?:\?|$)/.test(req.path)) return { status: 400, data: {} };
     return await store.kb?.(req.method, req.path, req.body) ?? { status: 0, data: {} };
   });
   ipcMain.on('kb:original', (event, data) => {

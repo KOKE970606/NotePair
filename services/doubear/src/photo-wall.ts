@@ -27,12 +27,40 @@ function parseCursor(raw: string): Cursor | null {
   } catch { return null; }
 }
 
+// 每轮优先照顾还没被前几张签覆盖的照片。用新增张数乘以新增占比，避免近义签占满顶栏。
+function suggestTags(groups: Map<string, string[]>, total: number, refining: boolean) {
+  const choices = [...groups].filter(([, ids]) => ids.length < total);
+  const covered = new Set<string>();
+  const suggested: string[] = [];
+  while (suggested.length < 5) {
+    let best = 0, winner;
+    for (const entry of choices) {
+      const ids = entry[1];
+      let added = 0;
+      for (const id of ids) if (!covered.has(id)) added++;
+      // 已经选签后，同时考虑能排除多少张，避免「游戏 33」下首先推荐「游戏截图 31」。
+      const score = added * added / ids.length * (refining ? total - ids.length : 1);
+      if (score > best) { best = score; winner = entry; }
+    }
+    if (!winner) break;
+    suggested.push(winner[0]);
+    for (const id of winner[1]) covered.add(id);
+  }
+  return suggested;
+}
+
 export function listPhotos(store: NoteStore, userId: string, today: string, query: URLSearchParams): ApiResult {
   const limit = Number(query.get('limit') ?? 60);
   if (!Number.isInteger(limit) || limit < 1) return invalid('每页张数无效');
   const pageSize = Math.min(limit, 120);
-  const tag = query.get('tag') ? tagName(query.get('tag')) : '';
-  if (tag === null) return invalid('标签需要 1 到 24 个字');
+  const filters: string[] = [];
+  for (const raw of query.getAll('tag')) {
+    if (raw === '') continue;
+    const name = tagName(raw);
+    if (!name) return invalid('标签需要 1 到 24 个字');
+    if (!filters.includes(name)) filters.push(name);
+    if (filters.length > 30) return invalid('最多同时筛选 30 个标签');
+  }
   const rawCursor = query.get('cursor');
   const cursor = rawCursor ? parseCursor(rawCursor) : null;
   if (rawCursor && !cursor) return invalid('翻页位置无效');
@@ -42,8 +70,12 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
   if ((from !== null || to !== null) && (date !== null || !isValidDateKey(from) || !isValidDateKey(to) ||
       from > to || to > today)) return invalid('相纸日期范围无效');
   if (date !== null && (!isValidDateKey(date) || date > today)) return invalid('相纸日期无效');
-  if (assetId !== null && (!date || !/^[\w-]{8,80}$/.test(assetId) || cursor || tag)) return invalid('请指定一天中的一张相纸');
+  if (assetId !== null && (!date || !/^[\w-]{8,80}$/.test(assetId) || cursor || filters.length)) return invalid('请指定一天中的一张相纸');
   const { db } = store;
+  const match = filters.length ? `AND a.asset_id IN (SELECT asset_id FROM note_photo_tags
+    WHERE user_id = ? AND tag IN (${filters.map(() => '?').join(',')})
+    GROUP BY asset_id HAVING COUNT(*) = ?)` : '';
+  const params = filters.length ? [userId, ...filters, filters.length] : [];
 
   const rows = db.prepare(`SELECT a.asset_id AS assetId, a.work_date AS workDate, a.created_at AS createdAt,
       a.label_text AS labelText, a.label_date AS labelDate, a.frame, a.tape_layout AS tapeLayout, a.tape_count AS tapeCount,
@@ -54,11 +86,11 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
     ${date ? 'AND a.work_date = ?' : ''}
     ${from ? 'AND a.work_date BETWEEN ? AND ?' : ''}
     ${assetId ? 'AND a.asset_id = ?' : ''}
-    ${tag ? 'AND a.asset_id IN (SELECT asset_id FROM note_photo_tags WHERE user_id = ? AND tag = ?)' : ''}
+    ${match}
     ${cursor ? 'AND (a.work_date, a.created_at, a.asset_id) < (?, ?, ?)' : ''}
     ORDER BY a.work_date DESC, a.created_at DESC, a.asset_id DESC LIMIT ?`)
     .all(userId, today, ...(date ? [date] : []), ...(from ? [from, to] : []), ...(assetId ? [assetId] : []),
-      ...(tag ? [userId, tag] : []), ...(cursor ?? []), pageSize + 1);
+      ...params, ...(cursor ?? []), pageSize + 1);
   const items = rows.slice(0, pageSize).map(row => ({ ...row, tags: JSON.parse(String(row.tags)) }));
   const last = rows[pageSize - 1];
   const nextCursor = rows.length > pageSize
@@ -84,11 +116,21 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
   if (date || query.get('metadata') === '1') return { status: 200, body: { ...page, date } };
   const stats = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(a.byte_size), 0) AS bytes
     FROM note_assets a WHERE ${VISIBLE}`).get(userId, today) as { count: number; bytes: number };
-  const tags = db.prepare(`SELECT t.tag AS name, COUNT(*) AS count FROM note_photo_tags t
-    JOIN note_assets a ON a.user_id = t.user_id AND a.asset_id = t.asset_id
-    WHERE ${VISIBLE} GROUP BY t.tag ORDER BY count DESC, t.tag`).all(userId, today) as { name: string; count: number }[];
-  const total = tag ? tags.find(item => item.name === tag)?.count ?? 0 : stats.count;
-  return { status: 200, body: { ...page, total, ...stats, tags } };
+  // 只查可见相纸的标签关联，不读原图。筛选范围不带翻页游标，换页时推荐保持一致。
+  const links = `FROM note_photo_tags t JOIN note_assets a ON a.user_id = t.user_id AND a.asset_id = t.asset_id
+    WHERE ${VISIBLE}`;
+  const groups = new Map<string, string[]>();
+  for (const row of db.prepare(`SELECT t.tag, t.asset_id ${links} ${match} ORDER BY t.tag`).iterate(userId, today, ...params)) {
+    const name = String(row.tag);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name)!.push(String(row.asset_id));
+  }
+  const total = filters.length ? groups.get(filters[0])?.length ?? 0 : stats.count;
+  const counts = [...groups].map(([name, ids]) => ({ name, count: ids.length })).sort((a, b) => b.count - a.count);
+  const tags = filters.length ? db.prepare(`SELECT t.tag AS name, COUNT(*) AS count ${links}
+    GROUP BY t.tag ORDER BY count DESC, t.tag`).all(userId, today) : counts;
+  const related = filters.length ? counts.filter(item => item.count < total) : [];
+  return { status: 200, body: { ...page, total, ...stats, tags, related, suggested: suggestTags(groups, total, !!filters.length) } };
 }
 
 // 读图、改签和保留副本都只认当前账号仍可见的独立相纸。
@@ -129,9 +171,10 @@ export async function photoImage(store: NoteStore, userId: string, today: string
   } catch { return changed(); }
 }
 
-// 标签不会改变相纸行版本。整批先比对预览时的全部标签，然后在同一事务内只增删差异。
-export function tagPhotos(store: NoteStore, userId: string, today: string, items: unknown): ApiResult {
-  if (!Array.isArray(items) || !items.length || items.length > 30) return invalid('一次处理 1 到 30 张相纸');
+// 独立的整理入口允许补空批注。先核对整批，避免旧主机忽略批注只改标签。
+export function tagPhotos(store: NoteStore, userId: string, today: string, items: unknown, organize = false): ApiResult {
+  const limit = organize ? 120 : 30;
+  if (!Array.isArray(items) || !items.length || items.length > limit) return invalid(`一次处理 1 到 ${limit} 张相纸`);
   const valid = (tags: unknown): tags is string[] => Array.isArray(tags) && tags.length <= 30 &&
     tags.every(t => typeof t === 'string' && tagName(t) === t) && new Set(tags).size === tags.length;
   return store.tx(() => {
@@ -140,16 +183,27 @@ export function tagPhotos(store: NoteStore, userId: string, today: string, items
       const row = currentPhoto(store, userId, today, item);
       if (!row || seen.has(item.id) || JSON.stringify(tagsOf(store, row)) !== JSON.stringify(item.tags))
         return conflict('相纸或标签有变化，请重新预览');
-      if (!valid(item.add) || !valid(item.remove) || !(item.add.length || item.remove.length) ||
+      if (item.caption !== undefined) {
+        if (!organize || typeof item.caption !== 'string' || !item.caption.trim() || item.caption.length > 500 ||
+            /[<>\p{Cc}\p{Cs}]/u.test(item.caption)) return invalid('请提供一行有效的相纸批注');
+        if (row.label_text.trim()) return conflict('这张相纸已有批注，请重新预览');
+      }
+      if (!valid(item.add) || !valid(item.remove) || !(item.add.length || item.remove.length || item.caption) ||
           item.add.some((tag: string) => item.remove.includes(tag))) return invalid('标签操作无效');
       seen.add(item.id);
     }
     const add = store.db.prepare('INSERT OR IGNORE INTO note_photo_tags (user_id, asset_id, tag) VALUES (?, ?, ?)');
     const remove = store.db.prepare('DELETE FROM note_photo_tags WHERE user_id = ? AND asset_id = ? AND tag = ?');
+    const fill = store.db.prepare(`UPDATE note_assets SET label_text = ?, row_version = row_version + 1, updated_at = ?
+      WHERE user_id = ? AND asset_id = ? AND row_version = ?`);
+    const now = new Date().toISOString();
     const photos = items.map(item => {
       for (const tag of item.remove) remove.run(userId, item.id, tag);
       for (const tag of item.add) add.run(userId, item.id, tag);
-      return { id: item.id, tags: tagsOf(store, store.getAsset(userId, item.id)!) };
+      if (item.caption) fill.run(item.caption, now, userId, item.id, item.rowVersion);
+      const saved = store.getAsset(userId, item.id)!;
+      return { id: item.id, tags: tagsOf(store, saved),
+        ...(item.caption ? { caption: saved.label_text, rowVersion: saved.row_version } : {}) };
     });
     return { status: 200, body: { ok: true, ownerId: userId, photos } };
   });

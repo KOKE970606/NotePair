@@ -424,6 +424,7 @@ function createNotesDesktop({
   const photoCache = new PhotoCache({ root, host: hostKeyOf(storeKey), nativeImage });
   const photoKey = (owner, assetId) => `${owner}:${assetId}`;
   const purging = new Set();
+  const captioning = new Set();
   const purged = new Map();
   // 主机确认身份后建立，退出或切号就作废。照片墙和涂鸦板请求都用它识别迟到的回执。
   let photoSession = null;
@@ -960,7 +961,8 @@ function createNotesDesktop({
       paper?.ownerId === expectedOwnerId && paper.workDate === workDate && !paper.conflict && !paper.desired.deleted &&
       paper.desired.placement.color === SKETCH_COLOR && paper.desired.formatVersion === 1 && paper.desired.body === original &&
       image?.ownerId === expectedOwnerId && image.workDate === workDate && !image.conflict && !image.deleted &&
-      !image.purged && !purging.has(photoKey(expectedOwnerId, assetId)) && image.noteId === (toBoard ? noteId : null) &&
+      !image.purged && !purging.has(photoKey(expectedOwnerId, assetId)) && !captioning.has(photoKey(expectedOwnerId, assetId)) &&
+      image.noteId === (toBoard ? noteId : null) &&
       !movingPictures.has(paper) && !movingPictures.has(image);
     if (typeof toBoard !== 'boolean' || !ready() || typeof body !== 'string' || body.length > BODY_MAX) return stale;
     const references = value => sketchImages(sketchSheet(value)).filter(shape => shape.assetId === assetId).length;
@@ -1216,7 +1218,7 @@ function createNotesDesktop({
 
   function photoPurgeBlock(owner, assetId) {
     const record = assetRecords.get(assetId);
-    if (purging.has(photoKey(owner, assetId)) || (record && (record.persistFailed || record.conflict ||
+    if (purging.has(photoKey(owner, assetId)) || captioning.has(photoKey(owner, assetId)) || (record && (record.persistFailed || record.conflict ||
         assetDirty(record) || assetFlights.has(record) || movingPictures.has(record)))) {
       return '这张相纸有修改还没有同步，请稍后再试';
     }
@@ -1268,17 +1270,33 @@ function createNotesDesktop({
     const { assetId, baseRow, tag, inspection } = input;
     let route = '/api/notes/photos';
     let body, record, lock;
+    const captions = [];
     if (action === 'list') {
       const query = new URLSearchParams({ expectedOwnerId: owner });
-      for (const name of ['tag', 'cursor', 'limit', 'date', 'assetId', 'metadata', 'from', 'to', 'lookup']) {
+      const filters = Array.isArray(tag) ? tag : (tag == null || tag === '' ? [] : [tag]);
+      if (filters.length > 30 || filters.some(name => typeof name !== 'string' || !name.trim() || name.length > 48))
+        return error(400, '照片标签无效');
+      for (const name of filters) query.append('tag', name);
+      for (const name of ['cursor', 'limit', 'date', 'assetId', 'metadata', 'from', 'to', 'lookup']) {
         if (input[name] != null && input[name] !== '') query.set(name, String(input[name]));
       }
       route += '?' + query;
-    } else if (action === 'tags') {
+    } else if (action === 'tags' || action === 'organize') {
       if (!Array.isArray(input.items) || input.items.some(item => !item || purged.has(photoKey(owner, item.id)) ||
           assetRecords.get(item.id)?.noteId != null)) return error(409, '相纸已变化，请重新预览');
+      for (const [index, item] of input.items.entries()) {
+        if (item.caption === undefined) continue;
+        const cached = assetRecords.get(item.id);
+        const blocked = photoPurgeBlock(owner, item.id);
+        if (blocked) return error(409, blocked);
+        if (action !== 'organize' || (cached && (cached.deleted || cached.workDate !== item.date ||
+            cached.rowVersion > item.rowVersion || cached.placement.labelText?.trim())))
+          return error(409, '相纸或批注已变化，请重新预览');
+        captions.push({ item, index, key: photoKey(owner, item.id) });
+      }
+      for (const { key } of captions) captioning.add(key);
       body = { expectedOwnerId: owner, items: input.items };
-      route += '/tags';
+      route += '/' + action;
     } else {
       if (!['tag', 'purge'].includes(action) || !session.listed.has(assetId)) return error(400, '请重新打开照片墙');
       if (action === 'tag') {
@@ -1326,6 +1344,27 @@ function createNotesDesktop({
         detachUser('请重新登录后打开照片墙');
         return error(401, '请重新登录后打开照片墙');
       }
+      if (status === 200 && captions.length) {
+        if (data?.ownerId !== owner || data.ok !== true || !Array.isArray(data.photos) ||
+            captions.some(({ item, index }) => data.photos[index]?.id !== item.id ||
+              data.photos[index].caption !== item.caption || data.photos[index].rowVersion !== item.rowVersion + 1))
+          return error(502, '批注回执不完整，请重新查询照片墙');
+        // 只更新预览对应的干净缓存，旧版摆放不能冒充主机的新版本。
+        const reload = new Set();
+        for (const { item } of captions) {
+          const cached = assetRecords.get(item.id);
+          if (!cached || cached.rowVersion > item.rowVersion || assetDirty(cached)) continue;
+          if (cached.rowVersion < item.rowVersion) { reload.add(item.date); continue; }
+          cached.placement = cached.syncedPlacement = { ...cached.placement, labelText: item.caption };
+          cached.rowVersion = item.rowVersion + 1;
+          void persistAsset(cached).catch(() => {});
+        }
+        for (const date of reload) {
+          if (photoSession !== session || photoOwner() !== owner) return error(401, '登录账号已变化');
+          await loadRemote(date);
+        }
+        broadcast();
+      }
       if (status === 200 && action === 'list') {
         if (!Array.isArray(data.items)) return error(502, '照片墙暂时不可读');
         data.items = data.items.filter(item => typeof item?.assetId === 'string' && NOTE_ID.test(item.assetId) &&
@@ -1343,6 +1382,7 @@ function createNotesDesktop({
       return error(0, '暂时连不上主机，过一会儿再试');
     } finally {
       if (lock) purging.delete(lock);
+      for (const { key } of captions) captioning.delete(key);
     }
   }
 
@@ -1352,6 +1392,7 @@ function createNotesDesktop({
    */
   async function saveAssetPatch(assetId, patch = {}, association) {
     if (!user || needsLogin || stopped) return { ok: false, error: '这张相纸当前只读' };
+    if (captioning.has(photoKey(user.id, assetId))) return { ok: false, error: '正在补批注，请稍后再试' };
     if (purging.has(photoKey(user.id, assetId)) || purged.has(photoKey(user.id, assetId))) return { ok: false, error: '这张相纸已移除' };
     const record = assetRecords.get(assetId);
     if (movingPictures.has(record)) return { ok: false, error: '图片正在移动，请稍后再试' };

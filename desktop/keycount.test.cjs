@@ -347,7 +347,10 @@ test('白熊二维出场：纸洞、变速腾空、落地收身、灰尘和星�
   }
   const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
   assert.match(main, /ready-to-show[\s\S]{0,120}petWin\.webContents\.send\('pet:react', 'arrive'\)/);
-  assert.match(main, /DOUBEAR_CHECK[\s\S]{0,400}再来一遍出场/);
+  assert.match(main, /DOUBEAR_CHECK[\s\S]{0,400}languages\.text\('checkArrival'\)/);
+  const { languageMenu } = require('./language-menu.cjs');
+  assert.match(languageMenu({ initial: 'zh-CN' }).text('checkArrival'), /再来一遍出场/);
+  assert.match(languageMenu({ initial: 'en' }).text('checkArrival'), /Replay entrance/);
   const html = fs.readFileSync(path.join(__dirname, 'pet.html'), 'utf8');
   assert.match(html, /id="bearPortal"/);
   const css = fs.readFileSync(path.join(__dirname, 'pet.css'), 'utf8');

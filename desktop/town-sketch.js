@@ -256,7 +256,7 @@ function mountSketchEditor(node, item, preview = false) {
         ${DoodleTemplates.palette.ink.map((color, i) => `<button type="button" class="ink-dot${i ? '' : ' is-active'}" data-color="${color}"></button>`).join('')}
       </div>
       <span class="desk-sep" aria-hidden="true"></span>
-      <button type="button" class="sketch-templates" aria-label="${NotePair.t('action.templates')}"><img src="../assets/looseleaf/doodle/bear-pencil.png" alt="" draggable="false"><span class="sketch-templates-label">${sketchTemplateDockLabel()}</span></button>
+      <button type="button" class="sketch-templates" aria-label="${NotePair.t('action.templates')}"><img src="../assets/looseleaf/you-bear-recall.svg" alt="" draggable="false"><span class="sketch-templates-label">${sketchTemplateDockLabel()}</span></button>
     </div>
   `;
   node.append(root);
@@ -665,7 +665,7 @@ function mountSketchEditor(node, item, preview = false) {
       if (!current()) return;
       if (!copy) { announce(sketchWord('copyReselect')); return; }
       const { edge, part, same, url } = copy;
-      part.id = crypto.randomUUID();
+      part.id = part.kind === 'sticker' ? DoodleTemplates.copyStickerId(part) : crypto.randomUUID();
       if (part.kind === 'image') {
         const header = imageType.exec(url);
         if (!header) { announce(sketchWord('imageUnavailable')); return; }

@@ -388,6 +388,13 @@
     return { kind: 'favorite', title, body: snapshot, width, height: boardHeight };
   }
 
+  // 收藏再铺、复制时保留模板贴纸的来源，随机部分仍逐张重发。
+  function copyStickerId(sticker) {
+    const prefix = sticker.id.startsWith('tpl-bear-') ? 'tpl-bear-' :
+      sticker.id.startsWith('you-' + sticker.art + '-') ? 'you-' + sticker.art + '-' : '';
+    return prefix + id();
+  }
+
   function copyFavorite(spec) {
     const source = typeof spec.body === 'string' && favorite(spec.body, spec.width, spec.height);
     if (!source) throw Error('收藏的涂鸦板没有完整保存');
@@ -397,7 +404,7 @@
     const moved = new Map();
     for (const sticker of sheet.shapes) {
       if (sticker.kind !== 'sticker') continue;
-      const next = (sticker.id.startsWith('tpl-bear-') ? 'tpl-bear-' : '') + id();
+      const next = copyStickerId(sticker);
       moved.set(sticker.id, next);
       sticker.id = next;
     }
@@ -468,7 +475,7 @@
     for (const st of sheet.strokes) for (const p of st.points) { p[0] = x(p[0]); p[1] = y(p[1]); }
     return { width, height, body: JSON.stringify(sheet) };
   }
-  const api = { create, reflow, height, favorite, lines, palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, fitPaper };
+  const api = { create, reflow, height, favorite, copyStickerId, lines, palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, fitPaper };
   if (typeof window !== 'undefined') window.DoodleTemplates = api;
   if (typeof module === 'object' && module.exports) module.exports = { ...api, validSticker, USER_ART };
 })();

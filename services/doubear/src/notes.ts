@@ -1361,6 +1361,7 @@ export function createNotesApi(opts: {
           return photoImage(store, userId, today, query);
         if (method === 'POST') {
           if (path === '/api/notes/photos/tags' && expected === userId) return tagPhotos(store, userId, today, body.items);
+          if (path === '/api/notes/photos/organize' && expected === userId) return tagPhotos(store, userId, today, body.items, true);
           if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
           const row = store.getAsset(userId, body.assetId);
           if (row?.purged) return photoGone(row);

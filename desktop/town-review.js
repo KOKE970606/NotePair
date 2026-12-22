@@ -18,6 +18,7 @@ function reviewTable(write, parent, { columns, rows }) {
 function reviewFlow(write, parent, steps) {
   const chain = write('ol', '', parent);
   chain.className = 'review-chain';
+  chain.dataset.msg = 'review.order:aria-label';
   chain.setAttribute('aria-label', reviewWord('order'));
   for (const step of steps) write('span', step, write('li', '', chain));
 }
@@ -34,8 +35,10 @@ function carryMenu(block, texts, date) {
   const tools = document.createElement('div'); tools.className = 'tools';
   const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
   const entry = iconButton('reuse', reviewWord('carry'), () => { closeMenus(); void carryToToday(texts, date, block); }, 'menu-item');
+  entry.dataset.msg = 'review.carry:title review.carry:aria-label';
   entry.setAttribute('role', 'menuitem');
   const caption = document.createElement('span');
+  caption.dataset.msg = 'review.carry';
   caption.textContent = reviewWord('carry');
   entry.append(caption);
   menu.append(entry);
@@ -44,6 +47,7 @@ function carryMenu(block, texts, date) {
     closeMenus();
     block.classList.toggle('menu-open', open);
   }, 'more');
+  more.dataset.msg = 'review.more:title review.more:aria-label';
   more.setAttribute('aria-haspopup', 'menu');
   tools.append(more, menu);
   block.append(tools);
@@ -58,7 +62,7 @@ async function carryToToday(texts, date, block) {
   if (state.viewDate !== state.today) {
     // 留在当前过去这一天，不关整理卡、不强切回今天（用户 12-05）。
     const created = await api.add({ body, toToday: true }).catch(() => null);
-    if (!created) { announce(reviewWord('carryError')); return; }
+    if (!created) { announce(() => reviewWord('carryError')); return; }
     celebrateCarry(block, { color: '#fff0ad', key: `review:${date}`, container: dialog.open ? dialog : null, fly: true });
     return;
   }
@@ -79,7 +83,8 @@ function reviewDoodles(review, write, date) {
     jump.type = 'button';
     jump.className = 'review-doodle';
     const sheet = parseSketchBody(item.body);
-    const caption = reviewWord('view', { title: sheet.title });
+    const caption = reviewWord('view', { title: sketchDisplayTitle(sheet.title) });
+    jump.dataset.viewTitle = sheet.title;
     jump.setAttribute('aria-label', caption);
     // 只生成看得清的几张预览，其余保留直达原板的标题。
     if (pile.childElementCount <= 4) {
@@ -134,7 +139,7 @@ function renderMinutes({ review, structure, write, date }) {
   if (open.length) {
     const block = write('section', '');
     block.className = 'review-open';
-    write('h3', reviewWord('open'), block);
+    write('h3', reviewWord('open'), block).dataset.msg = 'review.open';
     const list = write('ul', '', block);
     for (const item of open) {
       const row = write('li', item.text, list);
@@ -144,7 +149,7 @@ function renderMinutes({ review, structure, write, date }) {
     carryMenu(block, open.map(item => item.text), date);
     markCarried(block, `review:${date}`);
   }
-  // 主题词里没当标题用过的，才在最后排一排小胶带。
+  // 主题词里没当标题用过的，才在最后单列。
   const rest = (structure.tags ?? []).filter(label => label && !titles.has(label));
   if (rest.length) {
     const tags = write('div', '');
@@ -154,7 +159,8 @@ function renderMinutes({ review, structure, write, date }) {
 }
 
 let reviewRequest = 0;
-let reviewRerun = null;
+const reviewRerun = document.querySelector('#dailyReview .review-rerun');
+reviewRerun.onclick = () => void openDailyReview(true);
 
 /**
  * 整理卡上的话：轻一点、像身边的人随口说一句；不催、不夸、不评价。
@@ -171,32 +177,63 @@ const REVIEW_ASK = { pending: ['ask', true], failed: ['retry', true], unsynced: 
  * 整理卡：拉出来只读已有的整理，不自动整理；只有跨日时后台会自己理一次，其余都由他自己点。
  * 关闭旁边的小图标是「再理一次」：先出新的，成功了才换掉旧的。
  */
+function localizeReviewDate(dialog) {
+  const date = dialog.dataset.date;
+  if (!date) return;
+  const day = new Date(date + 'T00:00:00Z');
+  // 原始日期按日历日处理，只有「截至」使用账号时区。切换语言不触碰整理正文。
+  const line = dialog.querySelector('.review-date');
+  const stamp = line.querySelector('time');
+  stamp.dateTime = date;
+  stamp.setAttribute('aria-label', isHistory() ? reviewWord('day', { date: dayLabel(day) }) : reviewWord('soFar'));
+  const parts = new Intl.DateTimeFormat(NotePair.locale, {
+    month: 'short', day: 'numeric', timeZone: 'UTC',
+  }).formatToParts(day);
+  stamp.replaceChildren(...parts.map(({ type, value }) => {
+    if (type === 'literal') return value;
+    const ink = document.createElement('i');
+    ink.textContent = value;
+    return ink;
+  }));
+  line.querySelector('span').textContent = dayFormat(day, { weekday: 'long' });
+  const time = line.dataset.capturedAt ? new Intl.DateTimeFormat(NotePair.locale, {
+    timeZone: state.timezone || 'Asia/Singapore', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(line.dataset.capturedAt)) : '';
+  const year = dayFormat(day, { year: 'numeric' });
+  line.querySelector('small').textContent = time ? year + '  ·  ' + reviewWord('through', { time }) : year;
+  for (const jump of dialog.querySelectorAll('.review-doodle[data-view-title]')) {
+    const caption = reviewWord('view', { title: sketchDisplayTitle(jump.dataset.viewTitle) });
+    jump.setAttribute('aria-label', caption);
+    jump.querySelector(':scope > span').textContent = caption;
+  }
+}
 async function openDailyReview(run = false) {
   const date = state?.viewDate;
   if (!date || !isHistory() || !kbVisible()) return;
   const request = ++reviewRequest;
   const past = isHistory() ? 1 : 0;
-  const words = key => reviewWord(past && PAST_WORDS.includes(key) ? key + 'Past' : key);
+  const wordKey = key => past && PAST_WORDS.includes(key) ? key + 'Past' : key;
   const action = document.getElementById('openDailyReview');
   const dialog = document.getElementById('dailyReview');
   const content = document.getElementById('dailyReviewBody');
-  if (!reviewRerun) {
-    reviewRerun = iconButton('redo', reviewWord('redo'), () => void openDailyReview(true), 'review-rerun');
-    dialog.querySelector('form').prepend(reviewRerun);
-  }
-  reviewRerun.title = reviewWord('redo');
-  reviewRerun.setAttribute('aria-label', reviewRerun.title);
   const write = (tag, value, parent = content) => {
     const element = document.createElement(tag);
     element.textContent = value;
     parent.append(element);
     return element;
   };
-  // 标题里写明是哪一天，免得把过去某天的整理当成今天的。
-  document.getElementById('dailyReviewTitle').textContent = past
-    ? reviewWord('day', { date: dayLabel(new Date(date + 'T00:00:00Z')) }) : reviewWord('soFar');
+  // 给功能文字绑定编号，切换语言时保留原文、焦点、展开状态与在途请求。
+  const writeLabel = (tag, key, parent) => {
+    const el = write(tag, reviewWord(key), parent);
+    el.dataset.msg = 'review.' + key;
+    return el;
+  };
   content.replaceChildren();
-  write('p', words(run ? 'running' : 'reading')).className = 'review-wait';
+  dialog.dataset.date = date;
+  const line = dialog.querySelector('.review-date');
+  delete line.dataset.capturedAt;
+  localizeReviewDate(dialog);
+  writeLabel('p', wordKey(run ? 'running' : 'reading')).className = 'review-wait';
   reviewRerun.hidden = true;
   if (run) action.disabled = true;
   if (!dialog.open) dialog.showModal();
@@ -206,7 +243,7 @@ async function openDailyReview(run = false) {
     // 没理出来：原来那份还在就照旧摆着，上面夹一张小纸条说一声。
     const old = await api.review(date, false).catch(() => null);
     if (old?.status === 'ready') {
-      kept = review && review.status !== 'failed' && REVIEW_WORDS.includes(review.status) ? words(review.status) : words('kept');
+      kept = review && review.status !== 'failed' && REVIEW_WORDS.includes(review.status) ? wordKey(review.status) : 'kept';
       review = old;
     }
   }
@@ -216,17 +253,18 @@ async function openDailyReview(run = false) {
   if (review?.status !== 'ready') {
     const status = !review ? 'offline' : review.status === 'running' ? 'queued' : REVIEW_WORDS.includes(review.status) ? review.status : 'pending';
     if (state.solo && !state.aiReady && !['offline', 'empty'].includes(status)) {
-      write('p', reviewWord('setup')).className = 'review-wait';
+      writeLabel('p', 'setup').className = 'review-wait';
       const button = write('button', boardWord('configure'));
+      button.dataset.msg = 'board.configure';
       button.type = 'button';
       button.className = 'review-ask';
       button.onclick = () => { dialog.close(); api.exit(); };
       return;
     }
-    write('p', words(status)).className = 'review-wait';
+    writeLabel('p', wordKey(status)).className = 'review-wait';
     const ask = REVIEW_ASK[status];
     if (ask && !(status === 'pending' && run)) {
-      const button = write('button', reviewWord(ask[0]));
+      const button = writeLabel('button', ask[0]);
       button.type = 'button';
       button.className = 'review-ask';
       button.onclick = () => void openDailyReview(ask[1]);
@@ -234,13 +272,10 @@ async function openDailyReview(run = false) {
     return;
   }
   reviewRerun.hidden = false;
-  if (kept) write('p', kept).className = 'review-slip';
+  if (kept) writeLabel('p', kept).className = 'review-slip';
   const { summary, structure = {} } = review.result;
-  const stamp = review.capturedAt ? new Intl.DateTimeFormat(NotePair.locale, {
-    timeZone: state.timezone || 'Asia/Singapore', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(new Date(review.capturedAt)) : '';
-  const weekday = dayFormat(new Date(date + 'T00:00:00Z'), { weekday: 'long' });
-  write('p', [date, weekday, ...(stamp ? [reviewWord('through', { time: stamp })] : [])].join('  ·  ')).className = 'review-date';
+  line.dataset.capturedAt = review.capturedAt || '';
+  localizeReviewDate(dialog);
   if (summary && structure.topics?.length) write('p', summary).className = 'review-summary';
   reviewDoodles(review, write, date);
   content.scrollTop = 0;
@@ -249,22 +284,22 @@ async function openDailyReview(run = false) {
   else {
     if (summary) write('p', summary).className = 'review-overview';
     const points = structure.points?.map(point => point.text);
-    // 先看到的只有三样：一两句话的今天、几条线头、主题小胶带。步骤和对比有才出现，默认收着。
+    // 旧整理先呈现概述、条目和主题。步骤和对比有才出现，默认收着。
     const threads = write('div', '');
     threads.className = 'review-threads';
     const listInto = (title, values, variant) => {
       if (!values?.length) return;
       const section = write('section', '', threads);
       section.className = `review-block ${variant}`;
-      write('h3', title, section);
+      writeLabel('h3', title, section);
       const list = write('ul', '', section);
       for (const text of values) write('li', text, list);
     };
-    listInto(reviewWord('open'), structure.todos, 'review-todos');
+    listInto('open', structure.todos, 'review-todos');
     const todos = threads.querySelector('.review-todos');
     if (todos) carryMenu(todos, structure.todos, date);
-    listInto(reviewWord('decisions'), points, 'review-decisions');
-    listInto(reviewWord('remember'), structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
+    listInto('decisions', points, 'review-decisions');
+    listInto('remember', structure.memories?.filter(text => !structure.todos?.includes(text)), 'review-memories');
     for (const row of threads.querySelectorAll('.review-memories li')) memoStar(row, date, row.textContent, review.kbMemos?.[row.textContent]);
     if (!threads.childElementCount) threads.remove();
     const topics = structure.sections ?? [];
@@ -279,7 +314,7 @@ async function openDailyReview(run = false) {
     }
     const hasMore = structure.flows?.length || structure.flow || structure.comparisons?.length;
     const more = hasMore ? write('details', '') : null;
-    if (more) { more.className = 'review-more'; write('summary', reviewWord('details'), more); }
+    if (more) { more.className = 'review-more'; writeLabel('summary', 'details', more); }
     if (structure.flows?.length) {
       for (const flow of structure.flows) {
         write('h4', flow.title, more);

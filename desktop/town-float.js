@@ -34,7 +34,7 @@ function fillStrip(note) {
     if (first.dataset.block) {
       copy.removeAttribute('data-block');
       const words = [...first.querySelectorAll('textarea:not(.paper-condition)')].map(f => f.value).filter(Boolean);
-      copy.textContent = words.slice(0, 4).join(first.dataset.block === 'flow' ? ' → ' : '　') || (first.dataset.block === 'flow' ? '流程图' : '表格');
+      copy.textContent = words.slice(0, 4).join(first.dataset.block === 'flow' ? ' → ' : '　') || noticeWord(first.dataset.block === 'flow' ? 'flowBlock' : 'tableBlock');
     }
     copy.removeAttribute('contenteditable');
     copy.style.paddingLeft = '';

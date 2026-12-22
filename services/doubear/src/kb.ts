@@ -132,7 +132,9 @@ type Batch = {
 /** 熊回来的一颗星：分成几条，每条一个标签、记着来自原件哪几行。 */
 type Part = { text: string; title: string; tag: string; lines: number[] };
 type Topic = { name: string; itemIds: string[]; summary: string };
-type ReorderPlan = { id: string; version: string; expiresAt: number; topics: Topic[] };
+type PlanToken = { id: string; version: string; expiresAt: number };
+type ReorderPlan = PlanToken & { topics: Topic[] };
+type RemovalPlan = PlanToken & { itemId: string; summaries: Map<string, string | null> };
 type Item = { key: string; parts: Part[] };
 
 export const KB_SCHEMA = `
@@ -735,7 +737,14 @@ export class KnowledgeBase {
   }
 
   // 预览只在主机内存中保存，每账号至多一份。比较内容而不依赖时间戳，重启后一律重新预览。
-  private plans = new Map<string, ReorderPlan>();
+  private plans = new Map<string, ReorderPlan | RemovalPlan>();
+
+  private planToken(version: string): PlanToken {
+    const now = this.now();
+    for (const [owner, plan] of this.plans) if (plan.expiresAt <= now) this.plans.delete(owner);
+    return { id: randomUUID(), version, expiresAt: now + 15 * 60000 };
+  }
+
   private libraryVersion(user: string) {
     const hash = createHash('sha256').update(JSON.stringify(user));
     for (const query of [
@@ -779,15 +788,75 @@ export class KnowledgeBase {
       topics.push({ name, itemIds: [...itemIds], summary });
     }
     if (assigned.size !== ids.size) return bad('方案遗漏了知识条目，请包含所有条目和未贴标签的条目');
-    const now = this.now();
-    for (const [owner, plan] of this.plans) if (plan.expiresAt <= now) this.plans.delete(owner);
-    const plan = { id: randomUUID(), version, expiresAt: now + 15 * 60000, topics };
+    const plan = { ...this.planToken(version), topics };
     this.plans.set(user, plan);
     const { tags, untagged } = this.overview(user, today);
     return { status: 200, body: { ...plan, itemCount: ids.size, before: { tags, untagged } } };
   }
 
-  private applyReorder(user: string, today: string, id: unknown): ApiResult {
+  /** 同一份知识可能挂在多个标签下。只让调用方补齐受影响且仍有来源的旧汇总，不从文字猜归属。 */
+  private planRemoval(user: string, version: unknown, itemId: string, input: unknown): ApiResult {
+    const bad = (error: string, status = 400) => ({ status, body: { error } });
+    if (version !== this.libraryVersion(user)) return bad('知识库已变化，请重新读取后预览', 409);
+    if (!itemId || !this.db.prepare('SELECT 1 FROM kb_items WHERE user_id = ? AND item_id = ? AND deleted = 0').get(user, itemId))
+      return bad('没有找到可移除的知识条目，请核对条目编号', 409);
+    const raw = (input as { summaries?: unknown })?.summaries;
+    if (!Array.isArray(raw) || Object.keys(input as object).length !== 1 || Buffer.byteLength(JSON.stringify(input)) > 800000)
+      return bad('请提供 summaries 方案，最多 800000 字节');
+    const supplied = new Map<string, string>();
+    for (const row of raw) {
+      const { tagId, summary } = row ?? {};
+      if (typeof tagId !== 'string' || Object.keys(row).length !== 2 || supplied.has(tagId) ||
+          typeof summary !== 'string' || !summary.trim() || summary.length > MAX_TEXT || /[\x00-\x09\x0b-\x1f]/.test(summary))
+        return bad('每页只接受一个 tagId 和 1 到 4000 字的 summary');
+      supplied.set(tagId, summary);
+    }
+    const tags = this.db.prepare(`SELECT t.tag_id FROM kb_item_tags it JOIN kb_tags t
+      ON t.user_id = it.user_id AND t.tag_id = it.tag_id
+      WHERE it.user_id = ? AND it.item_id = ? ORDER BY t.name`).all(user, itemId).map(t => String(t.tag_id));
+    if (!tags.length) tags.push(UNTAGGED);
+    const needsSummaries: string[] = [];
+    const summaries = new Map<string, string | null>();
+    const first = this.tagPage(user, tags[0])!;
+    const item = first.items.find(i => i.id === itemId)!;
+    const affected = tags.map((tagId, index) => {
+      const { tag, items, summary } = index === 0 ? first : this.tagPage(user, tagId)!;
+      const beforeCount = items.length, afterCount = beforeCount - 1;
+      const beforeSummary = summary?.text ?? null;
+      let afterSummary: string | null = null;
+      if (summary && afterCount > 0) {
+        afterSummary = supplied.get(tag.id) ?? null;
+        if (afterSummary === null) needsSummaries.push(tag.id);
+        supplied.delete(tag.id);
+      }
+      if (summary) summaries.set(tag.id, afterSummary);
+      return { tagId: tag.id, name: tag.name, beforeCount, afterCount, beforeSummary, afterSummary };
+    });
+    if (supplied.size) return bad('只可替换受影响、仍有其他来源且原有汇总的标签页');
+    const preview = { kind: 'remove', item, affected, needsSummaries, version };
+    if (needsSummaries.length) {
+      // 先盘点影响范围，不能用旧的重排或移除编号误提交。
+      this.plans.delete(user);
+      return { status: 200, body: { ...preview, id: null, expiresAt: null } };
+    }
+    const token = this.planToken(version);
+    this.plans.set(user, { ...token, itemId, summaries });
+    return { status: 200, body: { ...preview, ...token } };
+  }
+
+  private applyRemoval(user: string, plan: RemovalPlan) {
+    if (!this.setItemDeleted(user, plan.itemId, true)) throw Error('移除知识条目失败');
+    for (const [tag, summary] of plan.summaries) {
+      if (summary === null) {
+        this.db.prepare('DELETE FROM kb_summaries WHERE user_id = ? AND tag_id = ?').run(user, tag);
+      } else {
+        const source = this.tagItems(user, tag).slice(0, SUMMARY_LIMIT);
+        this.saveSummary(user, tag, summary, this.itemsKey(source));
+      }
+    }
+  }
+
+  private applyPlan(user: string, today: string, id: unknown): ApiResult {
     const conflict = (error: string) => ({ status: 409, body: { error } });
     const plan = this.plans.get(user);
     if (!plan || plan.id !== id || plan.expiresAt <= this.now()) return conflict('预览已失效，请重新预览');
@@ -800,26 +869,34 @@ export class KnowledgeBase {
         this.db.exec('ROLLBACK');
         return conflict('知识库已变化，请重新读取后预览');
       }
-      // 只替换仍可见条目的归属。已撕掉条目的关系、原件和寄送记录不动。
-      this.db.prepare(`DELETE FROM kb_item_tags WHERE user_id = ? AND item_id IN
-        (SELECT item_id FROM kb_items WHERE user_id = ? AND deleted = 0)`).run(user, user);
-      // 预览已排除了别名或近似写法冲突，按原名复用编号。一次读完，避免每建一个主题重扫全库。
-      const tags = new Map(this.db.prepare('SELECT tag_id, name FROM kb_tags WHERE user_id = ?')
-        .all(user).map(row => [String(row.name), String(row.tag_id)] as const));
-      const add = this.db.prepare('INSERT INTO kb_tags (user_id, tag_id, name, created_at) VALUES (?, ?, ?, ?)');
-      const link = this.db.prepare('INSERT INTO kb_item_tags (user_id, item_id, tag_id) VALUES (?, ?, ?)');
-      for (const topic of plan.topics) {
-        const tag = tags.get(topic.name) ?? randomUUID();
-        if (!tags.has(topic.name)) add.run(user, tag, topic.name, this.stamp());
-        for (const item of topic.itemIds) link.run(user, item, tag);
-        this.saveSummary(user, tag, topic.summary, this.itemsKey(this.tagItems(user, tag)));
-      }
-      const result = { applied: true, ...this.overview(user, today), version: this.libraryVersion(user) };
+      if ('itemId' in plan) this.applyRemoval(user, plan);
+      else this.applyReorder(user, plan);
+      const result = {
+        applied: true, ...('itemId' in plan ? { removedItemId: plan.itemId } : {}),
+        ...this.overview(user, today), version: this.libraryVersion(user),
+      };
       this.db.exec('COMMIT');
       return { status: 200, body: result };
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
+    }
+  }
+
+  private applyReorder(user: string, plan: ReorderPlan) {
+    // 只替换仍可见条目的归属。已撕掉条目的关系、原件和寄送记录不动。
+    this.db.prepare(`DELETE FROM kb_item_tags WHERE user_id = ? AND item_id IN
+      (SELECT item_id FROM kb_items WHERE user_id = ? AND deleted = 0)`).run(user, user);
+    // 预览已排除了别名或近似写法冲突，按原名复用编号。一次读完，避免每建一个主题重扫全库。
+    const tags = new Map(this.db.prepare('SELECT tag_id, name FROM kb_tags WHERE user_id = ?')
+      .all(user).map(row => [String(row.name), String(row.tag_id)] as const));
+    const add = this.db.prepare('INSERT INTO kb_tags (user_id, tag_id, name, created_at) VALUES (?, ?, ?, ?)');
+    const link = this.db.prepare('INSERT INTO kb_item_tags (user_id, item_id, tag_id) VALUES (?, ?, ?)');
+    for (const topic of plan.topics) {
+      const tag = tags.get(topic.name) ?? randomUUID();
+      if (!tags.has(topic.name)) add.run(user, tag, topic.name, this.stamp());
+      for (const item of topic.itemIds) link.run(user, item, tag);
+      this.saveSummary(user, tag, topic.summary, this.itemsKey(this.tagItems(user, tag)));
     }
   }
 
@@ -906,10 +983,11 @@ export class KnowledgeBase {
     const missing: ApiResult = { status: 404, body: { error: '这一条已经不在了' } };
     const id = (value: unknown) => (typeof value === 'string' && /^[\w-]{1,80}$/.test(value) ? value : '');
     if (path === '/api/notes/kb/overview' && method === 'GET') return ok({ ...this.overview(user, today), version: this.libraryVersion(user) });
-    if (method === 'POST' && (path === '/api/notes/kb/plan' || path === '/api/notes/kb/apply')) {
+    if (method === 'POST' && ['/api/notes/kb/plan', '/api/notes/kb/remove', '/api/notes/kb/apply'].includes(path)) {
       if (body?.expectedOwnerId !== user) return { status: 401, body: { error: '账号已切换' } };
+      if (path.endsWith('/remove')) return this.planRemoval(user, body.version, id(body.itemId), body.plan);
       return path.endsWith('/plan') ? this.planReorder(user, today, body.version, body.plan)
-        : this.applyReorder(user, today, body.id);
+        : this.applyPlan(user, today, body.id);
     }
     if (path === '/api/notes/kb/tag' && method === 'GET') {
       const page = this.tagPage(user, id(query?.get('id')));

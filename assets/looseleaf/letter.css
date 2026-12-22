@@ -1,147 +1,176 @@
-/* 小镇和管理页共用。版本仍按原来的色序区分，纸面只染一点底色。 */
-.letter-envelope, .letter-paper {
-  --env-tape: #f3cf6b;
-  --label: var(--ll-note-fiber), var(--ll-band-stripes), color-mix(in srgb, var(--env-tape) 87%, transparent);
-}
+/* 寄信预览和收件页共用信封、信纸。信封按实宽缩放，正文保持可读字号。 */
+.letter-envelope, .letter-paper, #letterStack { color: #39332b; font: 16px/1.6 "LXGW WenKai Lite", serif; }
+.letter-envelope, .letter-paper, .letter-paper *, #letterStack, #letterStack * { box-sizing: border-box; }
 .letter-envelope {
-  --env: #fff0ad;
-  --u: 1; /* 以 260 像素为原宽，管理页小信封也等比缩放。 */
-  position: relative; width: calc(260px * var(--u)); height: calc(161px * var(--u));
-  border-radius: 4px 5px 6px 4px;
-  background: var(--ll-paper-grain), linear-gradient(177deg, #fff3, transparent 80%),
-    color-mix(in srgb, var(--env) 62%, #fffdf1);
-  box-shadow: 0 0 0 1px #58483818, 1px 2px 2px #3a2c1e21, 2px 7px 16px #3a2c1e24;
-  perspective: 600px; user-select: none;
+  container-type: inline-size; position: relative; width: 100%; aspect-ratio: 390/242;
+  border-radius: 4px; background: #f5e8cd url("paper-grain.svg");
+  box-shadow: 0 12px 24px #6147281e, 1px 3px 5px #553c2424, inset 0 0 0 1px #8e6c382b;
 }
-.letter-folds { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.letter-folds path { fill: none; stroke: #8b776354; stroke-width: .64; stroke-linecap: round; }
-.letter-flap {
-  position: absolute; left: 0; right: 0; top: 0; height: 52%;
-  transform-origin: 50% 0; transform-style: preserve-3d;
-  filter: drop-shadow(0 1px 0 #57473630) drop-shadow(0 2px 2px #45312118);
-  pointer-events: none;
-}
-.letter-flap::before {
-  content: ""; position: absolute; inset: 0; border-radius: 4px 5px 0 0;
-  background: var(--ll-paper-grain), linear-gradient(178deg, #fffdf6aa, transparent 65%), var(--env);
-  clip-path: polygon(0 0, 100% 0, 54% 96%, 52% 99%, 50% 100%, 48% 99%, 46% 96%);
-}
-.letter-envelope.is-open .letter-flap { transform: rotateX(180deg); }
-/* 翻盖上的小熊邮票随封口翻过去，已读和未读共用。 */
-.letter-flap::after {
-  content: ""; position: absolute; width: 14%; aspect-ratio: .93; top: 14%; left: 6%;
-  transform: rotate(-7deg); backface-visibility: hidden;
-  background: url("doodle/stamp-bear.png") 50% 49% / 78% auto no-repeat,
-    linear-gradient(#ebcf8e, #f7e2ac) center / 77% 80% no-repeat, #fffcf2;
-  outline: 1px solid #b3894d50; outline-offset: -4px;
-  mask: radial-gradient(circle at 0 50%, transparent calc(1.5px * var(--u)), black calc(2px * var(--u))) left / 51% 13% repeat-y,
-    radial-gradient(circle at 100% 50%, transparent calc(1.5px * var(--u)), black calc(2px * var(--u))) right / 51% 13% repeat-y,
-    radial-gradient(circle at 50% 0, transparent calc(1.5px * var(--u)), black calc(2px * var(--u))) top / 14% 51% repeat-x,
-    radial-gradient(circle at 50% 100%, transparent calc(1.5px * var(--u)), black calc(2px * var(--u))) bottom / 14% 51% repeat-x;
-  mask-composite: add, intersect, add;
-}
-.letter-envelope::after {
-  content: ""; position: absolute; left: 2%; right: 2%; height: 2.7%; bottom: 3%; opacity: .77;
-  background: repeating-linear-gradient(-54deg, #6b9eb0 0 3%, transparent 3% 5%, #ce7558 5% 8%, transparent 8% 10%);
+.letter-folds, .letter-flap, .letter-crease { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 4px; }
+.letter-folds { stroke: #b49b724f; stroke-width: 1.1; fill: #fffcf544; }
+.letter-flap { transform-origin: top; }
+.letter-crease { fill: #fffbec88; stroke: #b49b724f; stroke-width: 1.1; }
+.letter-crease path:last-child { fill: none; stroke: #fffdf3cf; }
+.letter-number, .letter-subject { position: absolute; left: 7.7%; width: 47%; text-align: left; overflow: hidden; }
+.letter-number { top: 10%; font: 3.59cqw Georgia, serif; color: #86684d; letter-spacing: .05em; white-space: nowrap; }
+.letter-subject {
+  top: 22%; font: 6.66cqw/1.25 var(--ll-title-font); letter-spacing: .06em;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
 .letter-seal {
-  position: absolute; left: 44.25%; top: 41.5%; width: 11.5%; aspect-ratio: 1;
-  display: none; border-radius: 48% 52% 45% 54% / 52% 45% 53% 48%; transform: rotate(-8deg);
-  background: radial-gradient(circle at 41% 32%, #ec7855, #c2422e 69%, #913826);
-  box-shadow: inset 1px 1px 1px #ffd3aa77, inset -1px -1px 1px #7d281a66, 0 2px 3px #6435284a;
+  position: absolute; top: 51.65%; left: 44.87%; width: 10.26%;
+  filter: drop-shadow(0 2px 2px #53230e4d); rotate: 8deg;
 }
-.letter-seal::after {
-  content: ""; position: absolute; inset: 10%; border-radius: 50%; border: 1px solid #983428a6;
-  box-shadow: inset 0 1px 1px #852b20a6, 0 1px #ffc5988c;
-  background: radial-gradient(ellipse 20% 15% at 51% 63%,#ffcb9a 85%,transparent),
-    radial-gradient(ellipse 8% 10% at 29% 42%,#ffcb9a 85%,transparent),
-    radial-gradient(ellipse 8% 11% at 50% 32%,#ffcb9a 85%,transparent),
-    radial-gradient(ellipse 8% 10% at 71% 42%,#ffcb9a 85%,transparent);
-}
-.letter-envelope.is-unread .letter-seal { display: block; }
-/* 管理页信架给普通说明设了字号，信封内仍须跟随信封缩放。 */
-.letter-envelope .letter-postmark {
-  position: absolute; top: 4%; right: 4%; font: calc(55px * var(--u))/1 var(--ll-title-font);
-  transform: rotate(-12deg); opacity: .91;
-}
-.letter-postmark b { font-size: .255em; }
-.letter-postmark.long-version b { font-size: .19em; }
-.letter-envelope .letter-tape {
-  position: absolute; inset: auto 5% 10%; width: fit-content; max-width: 90%;
-  margin: auto; box-sizing: border-box; padding: calc(5px * var(--u)) calc(12px * var(--u));
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  font: calc(14.5px * var(--u))/1.38 var(--ll-title-font);
-  color: #483934; background: var(--label); clip-path: var(--ll-torn); transform: rotate(-1deg);
-}
-.letter-draft {
-  position: absolute; z-index: 2; padding: 3px 12px;
-  font: 13px/1.3 var(--ll-title-font); color: #6b2f22;
-  background: var(--ll-note-fiber), var(--ll-band-stripes), #f2a98f; clip-path: var(--ll-torn);
-}
-.letter-envelope .letter-draft { left: -2%; top: 29%; transform: rotate(-11deg); font-size: calc(13px * var(--u)); }
+.letter-seal path:first-child { fill: #b54f3a; stroke: #9e4434; }
+.letter-seal path:nth-child(2) { fill: #ae4939; stroke: #df8466; }
+.letter-seal path:last-child { fill: #de8669; }
+.letter-draft { color: #934831; font: 14px/1.5 var(--ll-ui-font); }
+.letter-envelope .letter-draft { position: absolute; bottom: 9%; left: 8%; font-size: 4.6cqw; rotate: -5deg; }
 
-/* 摊开的信沿用暖白点阵纸，纸签写系列，落款保留手绘熊。 */
+/* 两处邮票和日戳共用图样。用各自容器字号作为图样的缩放单位。 */
+.letter-stamp {
+  position: absolute; right: 36px; top: 26px; rotate: 6deg; font-size: 10px;
+  width: 6em; height: 7em; filter: drop-shadow(1px 2px 1px #46382836);
+}
+.letter-stamp::before {
+  content: ""; position: absolute; inset: 0; background: #fffffa;
+  mask: radial-gradient(circle at 50% 0, transparent .17em, #000 .2em) top/.6em 100%,
+    radial-gradient(circle at 50% 100%, transparent .17em, #000 .2em) bottom/.6em 100%,
+    radial-gradient(circle at 0 50%, transparent .17em, #000 .2em) left/100% .7em,
+    radial-gradient(circle at 100% 50%, transparent .17em, #000 .2em) right/100% .7em;
+  mask-composite: intersect;
+}
+.letter-stamp::after {
+  content: ""; position: absolute; inset: .6em; border: 1px solid #9aaea3;
+  background: url("you-bear-recall.svg") center/82% auto no-repeat, url("paper-grain.svg"), #dce8df;
+}
+.letter-date {
+  position: absolute; top: 38px; right: 75px; transform: rotate(-10deg); width: 14.5em; height: 8.6em;
+  font: 10px/1 "LXGW WenKai Lite", serif; letter-spacing: 0; opacity: .84; color: #356089;
+}
+.letter-rings { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.letter-rings path:last-child { stroke-width: .7; }
+.letter-date > :is(small,b,i) { position: absolute; left: 0; width: 60.69%; text-align: center; white-space: nowrap; }
+.letter-date small { top: 18%; font: 1.1em/1 Georgia, serif; }
+.letter-date b { top: 42%; font: 1.2em/1 "LXGW WenKai Lite", serif; }
+.letter-date i { top: 66%; font: 1.1em/1 "LXGW WenKai Lite", serif; }
+.letter-date i:lang(zh) { letter-spacing: .28em; text-indent: .28em; }
+.letter-envelope .letter-stamp { top: 6.2%; right: 4.62%; font-size: 2.18cqw; }
+.letter-envelope .letter-date { top: 9.1%; right: 12.8%; font-size: 2.13cqw; transform-origin: top right; }
+
 .letter-paper {
-  position: relative; box-sizing: border-box; width: 100%;
-  padding: 15px clamp(20px, 6%, 34px) 21px;
-  border-radius: var(--ll-pen-corners); background: var(--ll-paper-grain), var(--ll-album-dots), var(--ll-album);
-  box-shadow: 0 2px 4px #392b1e24, 0 14px 38px #392b1e30;
-  color: #493e31; overflow-wrap: anywhere;
+  position: relative; padding: 42px 50px 32px; font-size: 18px; line-height: 1.88; letter-spacing: .01em;
+  overflow-wrap: anywhere; text-align: left; user-select: text;
+  background: url("paper-grain.svg"), linear-gradient(0deg, transparent 32%, #88704409 33.2%, #fffdf9ac 33.4%,
+    transparent 34.8%, transparent 66%, #9a7c4209 66.5%, #fffdf9a6 66.7%, transparent 68%), #fffcf4;
 }
-.letter-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 54px; margin-bottom: 3px; }
-.letter-series:empty, .letter-title:empty { display: none; }
-.letter-series {
-  padding: 5px 15px; font: 15px/1.4 var(--ll-title-font);
-  background: var(--label); clip-path: var(--ll-torn); transform: rotate(-2deg);
-}
-.letter-date { font-size: 63px; margin-left: auto; }
-.letter-title {
+.letter-head { padding-right: 180px; margin-bottom: 30px; min-height: 67px; }
+.letter-series { display: block; color: #857864; letter-spacing: .075em; font: 14px/1.55 "LXGW WenKai Lite", serif; }
+.letter-head .letter-title {
   position: relative; isolation: isolate; width: fit-content; max-width: 100%;
-  margin: 2px 0 16px; font: 400 25px/1.35 var(--ll-title-font); letter-spacing: .027em;
+  font: 400 26px/1.36 var(--ll-title-font); letter-spacing: .055em; margin: 10px 0 0; color: #35383a;
 }
 .letter-title::after {
-  content: ""; position: absolute; z-index: -1; left: -3px; right: -5px; bottom: 0; height: .48em;
-  background: #f3c55a91; mask: url("./crayon-fill.svg") center / 100% 100% no-repeat; transform: rotate(-1deg);
+  content: ""; position: absolute; inset: auto -4px 1px -5px; height: .43em; z-index: -1;
+  background: #f0c76587; mask: url("crayon-fill.svg") center/100% 100% no-repeat; transform: rotate(-1deg);
 }
-.letter-opening { margin: 0 0 13px; font: 17px/1.75 var(--ll-reading-font); }
-.letter-changes { list-style: none; margin: 0; padding: 11px 0; border-block: 1px dashed #a691715e; font: 15.5px/1.72 var(--ll-reading-font); }
-.letter-changes li { position: relative; margin: 5px 0; padding-left: 1.32em; text-wrap: balance; }
+.letter-paper .letter-opening { white-space: pre-wrap; margin: 0 0 20px; }
+.letter-changes { margin: 0; padding: 0; list-style: none; }
+.letter-changes li { position: relative; margin-top: 13px; padding-left: 23px; text-wrap: pretty; white-space: pre-wrap; }
 .letter-changes li::before {
-  content: ""; position: absolute; left: .15em; top: .64em; width: .46em; height: .46em;
-  background: #75a4c1; border-radius: 48% 55% 53% 42%; transform: rotate(-14deg);
+  content: ""; position: absolute; top: .92em; left: 1px; width: 12px; height: 2px;
+  border-radius: 55% 40% 55% 38%; background: #9e7652; transform: rotate(-5deg);
 }
-.letter-sign { margin: 16px 0 0; text-align: right; font: 17px var(--ll-reading-font); letter-spacing: .06em; }
-.letter-sign::after { content: ""; display: inline-block; width: 38px; height: 38px; margin-left: 9px; vertical-align: -12px;
-  background: url("doodle/stamp-bear.png") center / contain no-repeat; transform: rotate(-8deg); }
-.letter-paper .letter-draft { right: 18px; top: -8px; transform: rotate(6deg); }
+.letter-changes li + li::before { transform: rotate(2deg); width: 11px; }
+.letter-paper .letter-sign {
+  text-align: right; font: 27px/1.6 "Yozai", "LXGW WenKai Lite", serif;
+  letter-spacing: .15em; margin: 15px 6px 0 0; transform: rotate(-4deg); transform-origin: right center;
+}
+.letter-sign:lang(en) { letter-spacing: .03em; }
+#letterDesk, #letterPreview { container-type: inline-size; }
+@container (max-width: 530px) {
+  .letter-paper { padding: 28px 26px 25px; font-size: 17px; }
+  .letter-head { padding-right: 145px; margin-bottom: 23px; }
+  .letter-head .letter-title { font-size: 23px; }
+  .letter-head .letter-stamp { top: 18px; right: 22px; font-size: 7.6px; }
+  .letter-head .letter-date { top: 27px; right: 51px; font-size: 7.8px; }
+}
+@container (max-width: 355px) {
+  .letter-paper { padding: 20px 18px; font-size: 16px; }
+  .letter-head { padding: 0; }
+  .letter-series { padding-right: 130px; min-height: 68px; }
+  .letter-head .letter-stamp { top: 11px; right: 16px; font-size: 6px; }
+  .letter-head .letter-date { top: 15px; right: 40px; font-size: 6.8px; }
+}
 
-/* ---- 小镇窗口里的一摞（只有桌面端用） ---- */
-#letterVeil { position: fixed; inset: var(--town-bar, 42px) 0 0; z-index: 140; background: rgb(var(--ll-shade, 58 44 30) / .12); }
-#letterStack { position: fixed; inset: var(--town-bar, 42px) 0 0; z-index: 145; outline: none; }
-#letterVeil[hidden], #letterStack[hidden], #letterSheet[hidden] { display: none; }
-#letterPile { position: absolute; inset: 0; }
-.letter-card {
-  position: absolute; left: 50%; top: 48%; cursor: pointer; outline: none;
-  transition: transform var(--flip-ms, 300ms) cubic-bezier(.3, 1.25, .6, 1), opacity calc(var(--flip-ms, 300ms) * .6) ease;
-  touch-action: none;
+/* 面板中的来信窗口。名单与信纸各自滚动，窄屏改成横向信架。 */
+#letterVeil, #letterStack { position: fixed; inset: 0; -webkit-app-region: no-drag; }
+#letterVeil { z-index: 140; background: #45585240; }
+#letterStack {
+  z-index: 145; margin: auto; width: min(860px, 100vw - 32px); height: min(588px, 100vh - 32px);
+  display: grid; grid-template-columns: min(240px, 29vw) minmax(0, 1fr); grid-template-rows: 56px minmax(0, 1fr);
+  outline: none; border-radius: 10px; overflow: hidden; box-shadow: 0 16px 38px #23312c24, 0 3px 8px #252e2c20;
 }
-.letter-card .letter-envelope { --u: 1.08; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
-.letter-card:hover .letter-envelope { transform: translateY(-3px) rotate(-1deg); }
-#letterPile .letter-card:focus-visible { outline: 1.5px dashed var(--ll-pencil, #6b6660); outline-offset: 5px; }
-#letterEmpty {
-  position: absolute; left: 50%; top: 46%; margin: 0; padding: 14px 26px;
-  font: 16px var(--ll-ui-font); color: var(--ll-pencil-text, #5a554e);
-  background: var(--ll-paper-grain), var(--ll-slip, #fbf8f1); border-radius: 3px 4px 6px 2px;
-  box-shadow: var(--ll-note-rest-shadow); transform: translate(-50%, -50%) rotate(-1.5deg);
+#letterVeil[hidden], #letterStack[hidden], #letterStack [hidden] { display: none; }
+#letterStack .brand-window { grid-column: 1/-1; height: 56px; padding: 0 17px 0 20px; cursor: default; gap: 14px; }
+#letterStack .brand-mark { font-size: 22px; }
+#letterStack .brand-name { font-size: 12px; }
+#letterStack .brand-label { gap: 2px; }
+#letterClose { margin-left: auto; }
+#letterPile {
+  padding: 16px 11px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  background: #f2eee3 url("paper-grain.svg"); border-right: 1px solid #6959411f;
 }
-#letterEmpty[hidden] { display: none; }
-/* 拆开的那张：盖在最上面，点一下塞回去。 */
-#letterSheet { position: fixed; inset: 0; z-index: 170; cursor: pointer; }
-#letterSheet .letter-sheet { position: fixed; outline: none; max-height: calc(100vh - 64px); overflow-y: auto; scrollbar-width: none; }
-/* 可滚动的信纸会裁去纸外部分，给草稿签和日戳各留一行。 */
-.letter-sheet:has(.letter-draft) { padding-top: 30px; }
-.letter-sheet .letter-draft { top: 4px; }
-@media (max-width: 420px) { .letter-card .letter-envelope { --u: .86; } }
-@media (prefers-reduced-motion: reduce) {
-  .letter-card, .letter-card .letter-envelope { transition: none; }
+#letterCover, #letterPile .letter-card { border: 0; background: none; color: inherit; cursor: pointer; font: inherit; }
+#letterPile .letter-card {
+  width: 100%; display: grid; grid-template-columns: 25px minmax(0,1fr); gap: 4px 11px;
+  align-items: center; text-align: left; padding: 18px 12px; position: relative; border-radius: 5px;
 }
+#letterPile .letter-card + .letter-card { margin-top: 4px; }
+#letterPile .letter-card:not([aria-current]):hover { background: #6b796f0c; }
+#letterPile .letter-card[aria-current] { background: #e0e7de url("paper-grain.svg"); color: #2f423b; }
+#letterPile .letter-card[aria-current]::before {
+  content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; border-left: 3px solid #6c887d; border-radius: 8px;
+}
+#letterPile svg {
+  width: 24px; transform: rotate(-5deg); stroke: #6a5b47; stroke-linecap: round;
+  stroke-linejoin: round; stroke-width: 1.3; fill: #fffaf0;
+}
+#letterPile [aria-current] svg { fill: #fffdf5; stroke: #4b675d; }
+.letter-row-title, .letter-row-number { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.letter-row-title { line-height: 24px; }
+.letter-row-number { grid-column: 2; color: #827667; font: 14px/1.4 var(--ll-ui-font); letter-spacing: .03em; }
+.letter-card .letter-draft { grid-column: 2; }
+.letter-card.is-unread .letter-row-title { margin-right: 13px; }
+.letter-card.is-unread::after {
+  content: ""; position: absolute; right: 12px; top: 26px; width: 6px; height: 6px; border-radius: 50%; background: #be563e;
+}
+#letterPile .letter-card:focus-visible { outline: 2px solid #497783; outline-offset: -3px; }
+#letterCover:focus-visible { outline: 2px solid #497783; outline-offset: 3px; }
+#letterDesk {
+  position: relative; display: grid; place-items: center; overflow: hidden;
+  background: #fbf8f0 url("paper-grain.svg");
+}
+#letterEmpty { color: #786753; }
+#letterCover { width: min(390px, 83cqw, 100vh - 110px); padding: 0; transform: rotate(-2deg); }
+#letterCover:hover .letter-seal { scale: 1.07; }
+#letterSheet { position: absolute; inset: 0; }
+#letterSheet .letter-sheet { width: 100%; height: 100%; outline: none; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+@media (max-width: 730px) {
+  #letterPile { padding: 10px 6px; }
+  #letterPile .letter-card { padding: 14px 10px; gap: 3px 6px; }
+  .letter-card.is-unread::after { right: 8px; top: 23px; }
+}
+@media (max-width: 540px) {
+  #letterStack { width: calc(100vw - 16px); height: calc(100vh - 16px); grid-template-columns: 100%; grid-template-rows: 56px auto minmax(0,1fr); }
+  #letterStack .brand-window { padding-inline: 10px; gap: 9px; }
+  #letterStack .brand-mark { font-size: 19px; }
+  #letterPile { display: flex; gap: 5px; padding: 6px; }
+  #letterPile:empty { display: none; }
+  #letterPile .letter-card { flex: 0 0 165px; padding-block: 7px; }
+  #letterPile .letter-card + .letter-card { margin-top: 0; }
+  .letter-card.is-unread::after { top: 16px; }
+  #letterDesk { grid-row: 3; }
+  #letterCover { width: min(390px, 83cqw, 100vh - 165px); }
+}
+@media (prefers-reduced-motion: reduce) { #letterCover:hover .letter-seal { scale: none; } }

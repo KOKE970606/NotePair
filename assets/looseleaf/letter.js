@@ -1,8 +1,6 @@
-// 来信的信封和信纸：桌面端小镇窗口和管理页的实时预览共用这一份，样子只写一处（配 letter.css）。
-// 普通脚本，挂在 window.LetterPaper 上；只用 textContent 填字，不拼 HTML。
+// 桌面来信、寄信预览和信架共用。信上原文只写入 textContent，不拼 HTML。
 (function (global) {
   const { t, onChange } = global.NotePair;
-  // 管理页每次输入都换预览。只刷新还在页面上的信，不为旧节点留下监听。
   const updates = new WeakMap();
   function localize(node, update) {
     updates.set(node, update);
@@ -10,18 +8,8 @@
     return node;
   }
   onChange(() => {
-    for (const node of document.querySelectorAll('.letter-envelope, .letter-paper')) updates.get(node)();
+    for (const node of document.querySelectorAll('.letter-envelope, .letter-paper')) updates.get(node)?.();
   });
-
-  // 大版本的信封颜色：0.1 黄、0.2 绿，往后按便利贴纸色轮换；胶带取同一色系深一点的那支。
-  const PAPERS = ['#fff0ad', '#dfead6', '#dcecf4', '#f8dce1', '#e4dff3'];
-  const TAPES = ['#f3cf6b', '#9cc5a1', '#9db9dc', '#f2a98f', '#d7a6c9'];
-
-  function tint(major) {
-    const [x, y] = String(major || '').split('.').map(Number);
-    const i = Number.isFinite(x) && Number.isFinite(y) ? (((x * 100 + y - 1) % PAPERS.length) + PAPERS.length) % PAPERS.length : 0;
-    return { paper: PAPERS[i], tape: TAPES[i] };
-  }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -30,67 +18,76 @@
     return node;
   }
 
-  const majorOf = letter => letter.major || String(letter.number || '').split('.').slice(0, 2).join('.');
-  // 信封盖版本，信纸盖寄出日期。与知识库共用一枚蓝墨戳。
-  function imprint(tag, top, middle) {
-    const mark = el(tag, 'll-imprint ' + (tag === 'time' ? 'letter-date' : 'letter-postmark'));
-    mark.append(el('small', '', top), el('b', '', middle), el('i'));
-    return mark;
+  function svg(viewBox, className, paths) {
+    const make = name => document.createElementNS('http://www.w3.org/2000/svg', name);
+    const drawing = make('svg');
+    drawing.setAttribute('class', className);
+    drawing.setAttribute('viewBox', viewBox);
+    drawing.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const line = make('path');
+      line.setAttribute('d', d);
+      drawing.append(line);
+    }
+    return drawing;
   }
 
-  /** 一个信封：大版本的颜色、邮戳写大版本号、一段胶带写编号和标题；没读过的在封口上有一枚封蜡。 */
+  // 齿孔邮票和日戳分别落在信封和纸角。未填日期的草稿只留邮票。
+  function post(node, date) {
+    const stamp = el('span', 'letter-stamp');
+    stamp.setAttribute('aria-hidden', 'true');
+    node.append(stamp);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return () => {};
+    const time = el('time', 'letter-date');
+    time.dateTime = date;
+    const from = el('small'), sent = el('i');
+    time.append(svg('0 0 145 86', 'letter-rings', [
+      'M6 43a38 38 0 1 0 76 0a38 38 0 1 0-76 0M10 32H78M10 53H78M82 35q8-5 16 0t16 0t16 0t14 0M83 42q8-5 16 0t16 0t16 0t13 0M82 49q8-5 16 0t16 0t16 0t14 0',
+      'M8.5 43a35.5 35.5 0 1 0 71 0a35.5 35.5 0 1 0-71 0',
+    ]), from, el('b', '', date.replaceAll('-', '.')), sent);
+    node.append(time);
+    return () => {
+      from.textContent = t('letter.sender');
+      sent.textContent = t('letter.sent');
+      time.setAttribute('aria-label', t('letter.sentDate', { date }));
+    };
+  }
+
   function envelope(letter, opts = {}) {
-    const major = majorOf(letter);
-    const { paper, tape } = tint(major);
     const node = el('div', 'letter-envelope');
-    node.style.setProperty('--env', paper);
-    node.style.setProperty('--env-tape', tape);
     if (opts.unread) node.classList.add('is-unread');
-    if (letter.draft) node.classList.add('is-draft');
-    const folds = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    folds.setAttribute('class', 'letter-folds');
-    folds.setAttribute('viewBox', '0 0 100 64');
-    folds.setAttribute('preserveAspectRatio', 'none');
-    folds.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', 'M1.5 63 C18 51 34 40 49.5 33.5 C66 40 82 51 98.5 63');
-    folds.append(path);
-    const flap = el('i', 'letter-flap');
-    const seal = el('i', 'letter-seal');
-    const mark = imprint('span', '', major || '·');
-    if (major.length > 5) mark.classList.add('long-version');
-    const tapeLabel = el('span', 'letter-tape');
-    node.append(folds, flap, seal, mark, tapeLabel);
+    const flap = el('div', 'letter-flap');
+    const title = el('strong', 'letter-subject');
+    flap.append(svg('0 0 390 242', 'letter-crease', [
+      'M0 0H390V81L208 143Q195 152 182 143L0 81Z',
+      'M1 80L182 142Q195 151 208 142L389 80',
+    ]), el('span', 'letter-number', letter.number ? 'No. ' + letter.number : ''), title);
+    const refresh = post(flap, letter.date);
+    const seal = svg('0 0 40 40', 'letter-seal', [
+      'M18 2Q27 0 32 7Q40 11 38 22Q39 30 29 35Q18 42 10 36Q0 31 3 20Q-1 9 10 6Z',
+      'M6 20a14 14 0 1 0 28 0a14 14 0 1 0-28 0',
+      'M14 24Q14 21 18 18Q21 15 24 19Q31 26 25 26L20 25Q14 28 14 24ZM11 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0M16 13a2 2 0 1 0 4 0a2 2 0 1 0-4 0M21 13a2 2 0 1 0 4 0a2 2 0 1 0-4 0M26 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+    ]);
+    node.append(svg('0 0 390 242', 'letter-folds', ['M0 242L163 128H227L390 242']), flap, seal);
     const draft = letter.draft && el('span', 'letter-draft');
     if (draft) node.append(draft);
-    const { number, title } = letter;
     return localize(node, () => {
-      mark.children[0].textContent = t('letter.postmark');
-      mark.children[2].textContent = t('letter.sender');
+      refresh();
       if (draft) draft.textContent = t('letter.draft');
-      const label = [number, title || t('letter.untitled')].filter(Boolean).join(' · ');
-      if (tapeLabel.textContent !== label) tapeLabel.textContent = label;
+      title.textContent = letter.title || t('letter.untitled');
+      const label = [letter.number, title.textContent].filter(Boolean).join(' · ');
       node.setAttribute('aria-label', draft ? t('letter.draftLabel', { label }) : label);
     });
   }
 
-  /** 一张信纸：系列标签、日期、标题、开头、几条变化、署名。 */
   function paper(letter) {
-    const major = majorOf(letter);
-    const { tape } = tint(major);
     const node = el('article', 'letter-paper');
-    node.style.setProperty('--env-tape', tape);
     const head = el('header', 'letter-head');
-    head.append(el('span', 'letter-series', [major, letter.series].filter(Boolean).join(' · ')));
-    let time;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(letter.date || '')) {
-      const [year, month, day] = letter.date.split('-');
-      time = imprint('time', year, month + '.' + day);
-      time.dateTime = letter.date;
-      head.append(time);
-    }
-    const title = el('h2', 'letter-title', letter.title || '');
-    node.append(head, title);
+    const series = [letter.number ? 'v' + letter.number : letter.major, letter.series].filter(Boolean).join(' · ');
+    const title = el('h2', 'letter-title', letter.title);
+    head.append(el('span', 'letter-series', series), title);
+    const refresh = post(head, letter.date);
+    node.append(head);
     if (letter.opening) node.append(el('p', 'letter-opening', letter.opening));
     const list = el('ul', 'letter-changes');
     for (const row of letter.changes || []) list.append(el('li', '', row));
@@ -98,17 +95,15 @@
     const sign = el('p', 'letter-sign');
     node.append(sign);
     const draft = letter.draft && el('span', 'letter-draft');
-    if (draft) node.append(draft);
+    if (draft) head.append(draft);
     return localize(node, () => {
-      if (time) {
-        time.children[2].textContent = t('letter.sent');
-        time.setAttribute('aria-label', t('letter.sentDate', { date: time.dateTime }));
-      }
+      refresh();
       if (!letter.title) title.textContent = t('letter.untitled');
+      node.setAttribute('aria-label', title.textContent);
       sign.textContent = t('letter.signature');
       if (draft) draft.textContent = t('letter.draft');
     });
   }
 
-  global.LetterPaper = { envelope, paper, tint };
+  global.LetterPaper = { envelope, paper };
 })(window);

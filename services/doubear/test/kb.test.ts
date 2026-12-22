@@ -107,6 +107,119 @@ test('整库重排校验完整覆盖、跨主题引用、预览过期、并发�
   assert.equal(h.kb.tagPage(user, after.tags[1].id)?.summary?.text, topics[1].summary);
 });
 
+function knowledgeClient(kb: KnowledgeBase, user = 'u-kb') {
+  const call = async (action: string, args = {}, status = 200) => {
+    const result = await kb.handle(user, TODAY, action === 'overview' ? 'GET' : 'POST',
+      '/api/notes/kb/' + action, { expectedOwnerId: user, ...args });
+    assert.equal(result?.status, status, JSON.stringify(result?.body));
+    return result!.body as Record<string, any>;
+  };
+  const remove = async (itemId: string, summaries: unknown[] = [], status = 200) => call('remove',
+    { itemId, version: (await call('overview')).version, plan: { summaries } }, status);
+  return { call, remove };
+}
+
+test('移除同贴的一条同时替换共享汇总、清空独占页，原贴、其他条目和寄送历史保持不变', async t => {
+  const h = await fresh(t);
+  const user = 'u-kb', { call, remove } = knowledgeClient(h.kb);
+  h.create('n1', YESTERDAY, '寄信\n画画\n散步', { star: { 0: 'send001', 1: 'send002', 2: 'send003' } });
+  await h.kb.run(user, TODAY, false);
+  const original = h.notes.get(user, 'n1'), sent = h.kb.sentKeys(user, YESTERDAY);
+  const [a, b, c] = h.items().map(row => String(row.item_id));
+  const topics = [
+    { name: '一', itemIds: [a, b], summary: '· 寄信\n· 画画' },
+    { name: '二', itemIds: [a, c], summary: '· 散步' },
+    { name: '三', itemIds: [a], summary: '· 寄信' },
+    { name: '四', itemIds: [b], summary: '· 画画' },
+  ];
+  const reorder = () => call('overview').then(({ version }) => call('plan', { version, plan: { topics } }));
+  await call('apply', { id: (await reorder()).id });
+  const before = await call('overview'), saved = h.items();
+  const [one, two, three, four] = topics.map(topic => h.kb.overview(user, TODAY).tags.find(tag => tag.name === topic.name)!.id);
+  const other = h.kb.tagPage(user, four);
+  const links = () => h.db.db.prepare('SELECT * FROM kb_item_tags ORDER BY rowid').all();
+  const oldLinks = links();
+  const prompts = h.bear.prompts.length;
+  const stale = await reorder();
+  const missing = await remove(a);
+  assert.equal(missing.kind, 'remove');
+  assert.equal(missing.item.id, a);
+  assert.equal(missing.item.noteId, 'n1');
+  assert.equal(missing.id, null);
+  assert.equal(missing.expiresAt, null);
+  assert.deepEqual(new Set(missing.needsSummaries), new Set([one, two]));
+  await call('apply', { id: stale.id }, 409);
+  const change = { tagId: one, summary: '· 画画' }, retain = { tagId: two, summary: '· 散步' };
+  for (const invalid of [{ tagId: three, summary: '清空' }, { tagId: four, summary: '无关' },
+    { ...retain, summary: '　' }, { ...retain, summary: 'x'.repeat(4001) }, { ...retain, summary: 'a\0b' },
+    { ...retain, extra: true }, change, null]) await remove(a, [change, invalid], 400);
+  assert.deepEqual((await remove(a, [change])).needsSummaries, [two]);
+  const ready = await remove(a, [change, retain]);
+  assert.deepEqual(ready.needsSummaries, []);
+  assert.equal(ready.affected.length, 3);
+  assert.deepEqual(ready.affected.find((r: any) => r.tagId === one), { tagId: one, name: '一',
+    beforeCount: 2, afterCount: 1, beforeSummary: topics[0].summary, afterSummary: change.summary });
+  assert.deepEqual(await call('overview'), before);
+  h.db.db.exec(`CREATE TEMP TRIGGER reject_removal BEFORE DELETE ON kb_summaries
+    BEGIN SELECT RAISE(ABORT, '清理故障'); END`);
+  await assert.rejects(call('apply', { id: ready.id }), /清理故障/);
+  assert.deepEqual(await call('overview'), before);
+  h.db.db.exec('DROP TRIGGER reject_removal');
+  const { id } = await remove(a, [change, retain]);
+  const otherUser = knowledgeClient(h.kb, 'someone');
+  await otherUser.remove(a, [], 409);
+  await otherUser.call('apply', { id }, 409);
+  const result = await call('apply', { id });
+  assert.equal(result.removedItemId, a);
+  assert.equal(result.version, (await call('overview')).version);
+  assert.deepEqual(h.kb.tagPage(user, one)?.items.map(i => i.id), [b]);
+  assert.deepEqual(h.kb.tagPage(user, two)?.items.map(i => i.id), [c]);
+  for (const { tagId, summary } of [change, retain]) {
+    const fresh = h.kb.tagPage(user, tagId)?.summary;
+    assert.deepEqual([fresh?.text, fresh?.fresh, fresh?.sourceCount], [summary, true, 1]);
+  }
+  assert.equal(h.db.db.prepare('SELECT 1 FROM kb_summaries WHERE tag_id = ?').get(three), undefined);
+  assert.deepEqual(h.kb.tagPage(user, four), other);
+  assert.deepEqual(h.items().slice(1), saved.slice(1));
+  assert.deepEqual(links(), oldLinks);
+  assert.deepEqual(h.notes.get(user, 'n1'), original);
+  assert.deepEqual(h.kb.sentKeys(user, YESTERDAY), sent);
+  assert.equal((await h.kb.run(user, TODAY, true)).sent, 0);
+  assert.equal(h.bear.prompts.length, prompts);
+  await call('apply', { id }, 409);
+  await remove(a, [], 409);
+});
+
+test('移除预览拒绝过期、并发和变动，未贴标签与无汇总的条目都能移除', async t => {
+  const h = await fresh(t), user = 'u-kb';
+  const { call, remove } = knowledgeClient(h.kb);
+  h.create('n1', YESTERDAY, '甲\n乙\n丙', { star: { 0: 'remove01', 1: 'remove02', 2: 'remove03' } });
+  await h.kb.run(user, TODAY, false);
+  const tag = h.kb.overview(user, TODAY).tags[0].id;
+  const [a, b, c] = h.items().map(row => String(row.item_id));
+  const expired = await remove(a);
+  h.later(900001);
+  await call('apply', { id: expired.id }, 409);
+  const changed = await remove(a);
+  h.kb.editItemTitle(user, b, '新标题');
+  await call('apply', { id: changed.id }, 409);
+  await call('remove', { itemId: a, version: changed.version, plan: { summaries: [] } }, 409);
+  const preview = await remove(a);
+  assert.equal(preview.affected[0].beforeSummary, null);
+  await call('apply', { id: preview.id });
+  assert.equal(h.kb.tagPage(user, tag)?.summary, null);
+  const busy = await remove(b);
+  const running = h.kb.summarize(user, tag);
+  await call('apply', { id: busy.id }, 409);
+  await running;
+  assert.equal(h.kb.tagPage(user, tag)?.items.length, 2);
+  h.kb.removeTag(user, tag);
+  const untagged = await remove(c);
+  assert.equal(untagged.affected[0].tagId, UNTAGGED);
+  assert.equal((await call('apply', { id: untagged.id })).untagged, 1);
+  assert.deepEqual(h.kb.tagPage(user, UNTAGGED)?.items.map(i => i.id), [b]);
+});
+
 test('55 条模拟知识从 32 个标签整理到 12 个主题，原件、共享来源和未贴标签的条目都能找回', async t => {
   let n = 0;
   const h = await fresh(t, fakeBear(() => ['题目' + n++ % 32]));
@@ -448,6 +561,13 @@ test('同标签 121 条仍只理最近 120 条，提示词、覆盖数和重理�
   h.kb.editItem('u-kb', items[119].id, '改了范围以内的最后一条');
   assert.equal(page().summary!.fresh, false);
   assert.equal(page().summary!.sourceCount, null);
+  // 移除后，原来第 121 条补进前 120 条，新的汇总指纹应当覆盖它。
+  const { call, remove } = knowledgeClient(h.kb);
+  const plan = await remove(items[0].id, [{ tagId: tag, summary: '· 剩余记录' }]);
+  await call('apply', { id: plan.id });
+  assert.equal(page().summary?.sourceCount, 120);
+  h.kb.editItem('u-kb', items[120].id, '现在已在范围内');
+  assert.equal(page().summary?.fresh, false);
 });
 
 test('汇总：熊理一页，记下用了哪些条目；条目变了标成要重理；没配不理；模拟档不走网络', async (t) => {

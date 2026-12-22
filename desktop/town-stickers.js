@@ -81,11 +81,13 @@ const townStickers = (() => {
   }
 
   // 仅从内置清单或当前账号的图库取图，正文不提供文件路径或网址。
-  function load(el, art) {
+  function load(el, art, id = '') {
     const apply = url => {
       if (el instanceof HTMLImageElement) el.src = url;
       else el.setAttribute('href', url);
     };
+    if ((art === 'bear-pencil' || art === 'bear-sitting') && id.startsWith('you-' + art + '-'))
+      return apply('../assets/looseleaf/board-bear-writing.png');
     if (arrows.has(art)) return apply(arrowUrl(arrows.get(art)));
     if (librarySet.has(art)) return apply('../assets/looseleaf/doodle/' + art + '.png');
     if (!/^u-[a-f0-9-]{36}$/i.test(art)) return;
@@ -120,7 +122,7 @@ const townStickers = (() => {
   function draw(group, s) {
     const sticker = svg('image', { x: s.x, y: s.y, width: s.w, height: s.h, preserveAspectRatio: 'xMidYMid meet' });
     sticker.style.filter = outline(s) + 'drop-shadow(0 2px 2px #51351c32)';
-    load(sticker, s.art);
+    load(sticker, s.art, s.id);
     group.append(sticker);
   }
   function picture(s) {
@@ -128,7 +130,7 @@ const townStickers = (() => {
     image.draggable = false;
     image.alt = '';
     image.style.filter = outline(s) + 'drop-shadow(0 2px 2px #51351c32)';
-    load(image, s.art);
+    load(image, s.art, s.id);
     return image;
   }
 

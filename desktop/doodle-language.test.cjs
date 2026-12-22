@@ -132,7 +132,6 @@ function makeNode(tag, attrs = {}) {
   if (attrs.class) node.className = attrs.class;
   if (attrs['data-n']) node.dataset.n = String(attrs['data-n']);
   if (attrs['data-page']) node.dataset.page = String(attrs['data-page']);
-  if (attrs['data-step']) node.dataset.step = String(attrs['data-step']);
   return node;
 }
 
@@ -143,14 +142,19 @@ function matches(el, sel) {
   if (sel === '.template-paper') return el.classList.contains('template-paper');
   if (sel === '.template-empty p') return el.tagName === 'P' && el.parentElement?.classList.contains('template-empty');
   if (sel === '[data-page]') return Object.hasOwn(el.dataset, 'page');
-  if (sel === '[data-step]') return Object.hasOwn(el.dataset, 'step');
   if (sel === 'form button') return el.tagName === 'BUTTON' && el.parentElement?.tagName === 'FORM';
   if (sel.startsWith('#')) return el.id === sel.slice(1);
   if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
   return el.tagName === sel.toUpperCase();
 }
 
-function createAssistEnv({ initialLocale = 'zh-CN', storage = new Map(), storageThrows = false } = {}) {
+function makeGo() {
+  const go = makeNode('button', { class: 'template-go' });
+  go.append(makeNode('span', { class: 'template-action' }), makeNode('svg'), makeNode('span', { class: 'template-name' }));
+  return go;
+}
+
+function createAssistEnv({ initialLocale = 'zh-CN', storage = new Map(), storageThrows = false, reduce = true } = {}) {
   const ui = create(initialLocale);
   const announcements = [];
   const applied = [];
@@ -166,14 +170,12 @@ function createAssistEnv({ initialLocale = 'zh-CN', storage = new Map(), storage
   tabMine.append(mineCount);
   const graph = makeNode('div', { id: 'assistGraph' });
   const deck = makeNode('div', { id: 'templateDeck' });
-  const arrowPrev = makeNode('button', { 'data-step': '-1' });
-  const arrowNext = makeNode('button', { 'data-step': '1' });
-  graph.append(deck, arrowPrev, arrowNext);
+  graph.append(deck);
   const status = makeNode('p', { id: 'assistStatus' });
   const footer = makeNode('footer');
   const counts = makeNode('div', { id: 'templateCounts' });
   const drop = makeNode('button', { class: 'template-remove' });
-  const go = makeNode('button', { class: 'template-go' });
+  const go = makeGo();
   footer.append(counts, drop, go);
   dialog.append(form, tabDaily, tabMine, graph, status, footer);
 
@@ -194,6 +196,14 @@ function createAssistEnv({ initialLocale = 'zh-CN', storage = new Map(), storage
     },
   };
 
+  const frames = new Map(), events = makeNode('window');
+  let frame = 0, now = 1000;
+  const advance = ms => {
+    now += ms;
+    const callbacks = [...frames.values()];
+    frames.clear();
+    for (const fn of callbacks) fn(now);
+  };
   const sandbox = {
     NotePair: ui,
     window: null,
@@ -211,10 +221,10 @@ function createAssistEnv({ initialLocale = 'zh-CN', storage = new Map(), storage
       querySelectorAll: () => [],
     },
     localStorage: fakeStorage,
-    matchMedia: () => ({ matches: true }),
-    requestAnimationFrame: () => 1,
-    cancelAnimationFrame: () => {},
-    performance: { now: () => 1000 },
+    matchMedia: () => ({ matches: reduce }),
+    requestAnimationFrame: fn => { frames.set(++frame, fn); return frame; },
+    cancelAnimationFrame: id => frames.delete(id),
+    performance: { now: () => now },
     ResizeObserver: class { observe() {} },
     state: {
       editable: true,
@@ -256,14 +266,15 @@ function createAssistEnv({ initialLocale = 'zh-CN', storage = new Map(), storage
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
-  sandbox.window.addEventListener = () => {};
+  sandbox.window.addEventListener = events.addEventListener;
 
   for (const file of ['doodle-words.js', 'doodle-templates.js', 'doodle-cards.js']) {
     vm.runInNewContext(read(file), sandbox);
   }
   const sketchAssist = vm.runInNewContext(read('town-sketch-assist.js') + '\nsketchAssist;', sandbox);
   return {
-    ui, sketchAssist, dialog, deck, counts, drop, go, status, tabDaily, tabMine, arrowNext, arrowPrev,
+    ui, sketchAssist, dialog, graph, deck, counts, drop, go, status, tabDaily, tabMine, events, advance, frames,
+    action: go.querySelector('.template-action'), name: go.querySelector('.template-name'), state: sandbox.state,
     announcements, applied, storage, getWrites: () => storageWrites,
   };
 }
@@ -272,10 +283,11 @@ test('模板册在 zh-CN → en → zh-CN 实时切换时保留状态、布局�
   const env = createAssistEnv({ initialLocale: 'zh-CN' });
   env.sketchAssist.open('board-1');
   assert.equal(env.deck.children[0].getAttribute('aria-label'), '周计划');
-  assert.equal(env.go.textContent, '铺到这张板上 ↘');
+  assert.equal(env.action.textContent, '铺到这张板上');
+  assert.equal(env.name.textContent, '周计划');
 
   // 切换到第二张（四象限）并改布局为 2
-  env.arrowNext.onclick();
+  env.deck.children[1].dispatch('click', { target: env.deck.children[1] });
   const layout2 = env.counts.querySelectorAll('button').find((b) => String(b.dataset.n) === '2');
   layout2.onclick();
   assert.equal(env.deck.children[1].getAttribute('aria-label'), '四象限');
@@ -297,7 +309,8 @@ test('模板册在 zh-CN → en → zh-CN 实时切换时保留状态、布局�
   assert.equal(box.value, 'Keep My Draft');
   assert.equal(box.ariaLabel, 'Edit text');
   assert.equal(layout2.title, '2 columns');
-  assert.equal(env.go.textContent, 'Use on this board ↘');
+  assert.equal(env.action.textContent, 'Use on this board');
+  assert.equal(env.name.textContent, 'Priority matrix');
   assert.equal(env.applied.length, 0);
   assert.equal(env.getWrites(), 0);
 
@@ -318,12 +331,78 @@ test('模板册在 zh-CN → en → zh-CN 实时切换时保留状态、布局�
   env.ui.set('zh-CN');
   assert.equal(slot1.getAttribute('aria-label'), '四象限');
   assert.equal(layout2.title, '左右两栏');
-  assert.equal(env.go.textContent, '铺到这张板上 ↘');
+  assert.equal(env.action.textContent, '铺到这张板上');
+  assert.equal(env.name.textContent, '四象限');
   const backSheet = JSON.parse(slot1.preview.body);
   assert.equal(backSheet.shapes.find((s) => s.id === 'main').text, 'Keep My Draft');
   assert.equal(backSheet.shapes.find((s) => s.id === 'main').sampleText, '摆摊前，先做什么？');
   assert.equal(env.getWrites(), 0);
   assert.equal(env.applied.length, 0);
+});
+
+test('模板册点首尾邻卡只走一格，慢拖回弹、快划吸附，切换语言不会改变位置', () => {
+  const env = createAssistEnv({ reduce: false });
+  const { deck, advance, events, frames, name, graph } = env;
+  env.sketchAssist.open('board-1');
+  const [first, second] = deck.children, last = deck.children.at(-1);
+  const x = slot => Number(slot.style.transform.match(/^translate3d\(([^p]+)px/)[1]);
+  const swipe = (dx, time) => {
+    const ev = { target: first, pointerId: 7, button: 0, buttons: 1, clientX: 320, timeStamp: 0, preventDefault() {} };
+    deck.setPointerCapture = id => assert.equal(id, 7);
+    deck.dispatch('pointerdown', ev);
+    deck.dispatch('pointermove', { ...ev, clientX: 320 + dx, timeStamp: time });
+    assert.equal(x(first), dx);
+    events.dispatch('pointerup', { ...ev, type: 'pointerup', clientX: 320 + dx, timeStamp: time + 4 });
+    assert.equal(x(first), dx, '松手起点与最后一帧连续');
+  };
+  assert.equal(x(first), 0);
+  last.dispatch('click', { target: last });
+  assert.equal(x(last), -501);
+  advance(170);
+  assert.ok(x(last) > -501 && x(last) < 0);
+  advance(500);
+  assert.equal(x(last), 0);
+  assert.equal(name.textContent, '流程图');
+  first.dispatch('click', { target: first });
+  advance(500);
+  swipe(-40, 280);
+  advance(500);
+  assert.equal(x(first), 0);
+  swipe(-40, 10);
+  advance(150);
+  const before = x(second);
+  env.ui.set('en');
+  assert.equal(x(second), before);
+  advance(500);
+  assert.equal(x(second), 0);
+  assert.equal(name.textContent, 'Priority matrix');
+  assert.equal(frames.size, 0);
+  graph.dispatch('wheel', { deltaX: -75, deltaY: 1, target: deck, preventDefault() {} });
+  graph.dispatch('wheel', { deltaX: -64, deltaY: 1, target: deck, preventDefault() {} });
+  advance(500);
+  assert.equal(name.textContent, 'Weekly plan');
+  assert.equal(x(first), 0);
+  assert.equal(env.getWrites(), 0);
+});
+
+test('历史页保持铺到新板，减少动画时九套预览直接到位，仅五套有布局', () => {
+  const env = createAssistEnv({ initialLocale: 'en' });
+  env.state.viewDate = '2026-12-20';
+  env.state.editable = false;
+  env.sketchAssist.open('board-1');
+  assert.equal(env.action.textContent, 'Use on new board');
+  const hasLayouts = [];
+  for (const [i, slot] of env.deck.children.entries()) {
+    assert.equal(slot.dataset.side, 0);
+    assert.equal(env.name.textContent, slot.getAttribute('aria-label'));
+    assert.equal(slot.querySelector('svg').getAttribute('viewBox'), '0 0 672 672');
+    if (!env.counts.hidden) hasLayouts.push(i);
+    env.dialog.dispatch('keydown', { key: 'ArrowRight', target: { matches: () => false }, stopPropagation() {}, preventDefault() {} });
+  }
+  assert.deepEqual(hasLayouts, [1, 2, 4, 5, 8]);
+  assert.equal(env.frames.size, 0);
+  assert.equal(env.name.textContent, 'Weekly plan');
+  assert.equal(env.getWrites(), 0);
 });
 
 test('我的模板切语言不翻译收藏正文，保留二次移除确认态，空态和不可读错误正确切换', () => {
@@ -343,6 +422,7 @@ test('我的模板切语言不翻译收藏正文，保留二次移除确认态�
   env.sketchAssist.open('board-1');
   env.tabMine.onclick();
   assert.equal(env.deck.children[0].getAttribute('aria-label'), '周计划');
+  assert.equal(env.deck.children[0].querySelector('svg').getAttribute('viewBox'), '0 0 672 716');
 
   // 进入二次移除确认态
   env.drop.onclick();
@@ -352,6 +432,7 @@ test('我的模板切语言不翻译收藏正文，保留二次移除确认态�
   // 切换到英文：确认移除状态与提示保留并切换语言，但收藏名仍是「周计划」
   env.ui.set('en');
   assert.equal(env.deck.children[0].getAttribute('aria-label'), '周计划');
+  assert.equal(env.name.textContent, '周计划');
   assert.equal(env.drop.textContent, 'Remove now');
   assert.equal(env.status.textContent, 'This removes the saved template. Boards you’ve made will stay as they are.');
   assert.equal(env.getWrites(), 0);
@@ -457,12 +538,11 @@ test('go.onclick 仅对日常传 locale，键盘翻页、分类标题按布局�
     tabMine.append(makeNode('span', { class: 'template-mine-count' }));
     const graph = makeNode('div', { id: 'assistGraph' });
     const deck = makeNode('div', { id: 'templateDeck' });
-    const arrowNext = makeNode('button', { 'data-step': '1' });
-    graph.append(deck, makeNode('button', { 'data-step': '-1' }), arrowNext);
+    graph.append(deck);
     const status = makeNode('p', { id: 'assistStatus' });
     const footer = makeNode('footer');
     const counts = makeNode('div', { id: 'templateCounts' });
-    footer.append(counts, makeNode('button', { class: 'template-remove' }), makeNode('button', { class: 'template-go' }));
+    footer.append(counts, makeNode('button', { class: 'template-remove' }), makeGo());
     dialog.append(form, tabDaily, tabMine, graph, status, footer);
     const blankBody = JSON.stringify({ kind: 'sketch', v: 1, title: '涂鸦板', shapes: [], edges: [], strokes: [] });
     const sandbox = {
@@ -503,10 +583,10 @@ test('go.onclick 仅对日常传 locale，键盘翻页、分类标题按布局�
     sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.window.addEventListener = () => {};
     for (const file of ['doodle-words.js', 'doodle-templates.js', 'doodle-cards.js']) vm.runInNewContext(read(file), sandbox);
     const sa = vm.runInNewContext(read('town-sketch-assist.js') + '\nsketchAssist;', sandbox);
-    return { ui, sa, dialog, deck, counts, arrowNext, sandbox };
+    return { ui, sa, dialog, deck, counts, sandbox };
   })();
   mapEnv2.sa.open('b1');
-  mapEnv2.arrowNext.onclick(); // quadrant, default n=4
+  mapEnv2.deck.children[1].dispatch('click', { target: mapEnv2.deck.children[1] });
   const slotQ = mapEnv2.deck.children[1];
   slotQ.dispatch('click', { clientX: 20, clientY: 20, target: { closest: () => null } });
   const g0Box = slotQ.querySelector('.template-write');

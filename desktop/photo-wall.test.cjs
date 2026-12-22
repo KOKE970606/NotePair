@@ -117,7 +117,7 @@ function setup(photos, options = {}) {
   };
 
   const nodes = Object.fromEntries([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) => [id, element()]));
-  const dialogs = [nodes.editor, nodes.detail, nodes.guide];
+  const dialogs = [nodes.editor, nodes.detail, nodes.guide, nodes.tagFinder];
   const units = ['day', 'month', 'year'].map(unit => {
     const btn = element('button');
     btn.dataset.unit = unit;
@@ -167,7 +167,8 @@ function setup(photos, options = {}) {
     async list({ tag, cursor }) {
       calls.push(['list', tag, cursor]);
       if (options.list) return options.list({ tag, cursor });
-      const filtered = photos.filter(item => !tag || item.tags.includes(tag));
+      const filters = Array.isArray(tag) ? tag : tag ? [tag] : [];
+      const filtered = photos.filter(item => filters.every(t => item.tags.includes(t)));
       const start = cursor ? Number(cursor) : 0;
       const slice = filtered.slice(start, start + pageSize);
       const nextCursor = start + pageSize < filtered.length ? String(start + pageSize) : null;
@@ -181,6 +182,7 @@ function setup(photos, options = {}) {
           bytes: options.bytes ?? 8192,
           nextCursor,
           tags: names.map(name => ({ name, count: photos.filter(p => p.tags.includes(name)).length })),
+          ...options.recommendations?.(filters),
         },
       };
     },
@@ -229,6 +231,46 @@ function setup(photos, options = {}) {
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('顶栏固定并切换整组，继续筛选叠加与单独取消，跨范围搜低频签不写照片', async () => {
+  const photos = [['游戏', '场景'], ['游戏'], ['场景'], ['Dawnwell'], ['游戏', '场景']].map((tags, i) =>
+    ({ assetId: 'p' + i, tags, workDate: '2026-01-01', rowVersion: 1 }));
+  const { nodes, cards, calls, ui } = setup(photos, { recommendations(filters) {
+    const suggested = !filters.length ? ['游戏', '场景'] : filters.length > 1 || filters.includes('Dawnwell') ? [] :
+      [filters[0] === '游戏' ? '场景' : '游戏'];
+    return { suggested, related: filters.length ? suggested.map(name => ({ name, count: 2 })) : [] };
+  } });
+  await tick();
+  const rail = nodes.tags;
+  assert.equal(rail.children.length, 3);
+  assert.equal(nodes.contextBar.hidden, true);
+  await rail.children[1].onclick();
+  assert.equal(rail.children[2].dataset.tag, '场景');
+  await rail.children[2].onclick();
+  assert.deepEqual([...cards.keys()], ['p0', 'p2', 'p4']);
+  await rail.children[1].onclick();
+  assert.equal(nodes.contextBar.hidden, false);
+  await nodes.extraTags.children[0].onclick();
+  assert.deepEqual([...cards.keys()], ['p0', 'p4']);
+  assert.equal(nodes.activeTags.children.length, 2);
+  assert.equal(nodes.matchingCount.textContent, '2 张');
+  assert.equal(rail.children.length, 3);
+  assert.equal(cards.get('p0')._menuItems.untag.hidden, true);
+  await nodes.activeTags.children[0].onclick();
+  assert.deepEqual([...cards.keys()], ['p0', 'p2', 'p4']);
+  nodes.findTags.onclick();
+  assert.equal(nodes.tagResults.children.length, 1);
+  nodes.globalTags.onclick();
+  nodes.tagSearch.value = 'dAw';
+  nodes.tagSearch.oninput();
+  ui.set('en');
+  assert.equal(nodes.tagResults.children.length, 1);
+  await nodes.tagResults.children[0].onclick();
+  assert.deepEqual([...cards.keys()], ['p3']);
+  await rail.children[0].onclick();
+  assert.equal(cards.size, 5);
+  assert.ok(calls.every(([name]) => name === 'list'));
+});
 
 test('照片墙字标可拖动和双击，窄窗胶带条、时间按钮与手绘叉不触发拖窗', async () => {
   const { nodes, document, doubearPhotos, ui } = setup([]);

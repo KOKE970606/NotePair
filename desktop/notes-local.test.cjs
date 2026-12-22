@@ -950,7 +950,7 @@ test('图章界面同日换号后重新读取，旧账号和旧选择的迟到�
     state, innerWidth: 1024, isHistory: () => false, announce: message => notices.push(message),
     document: {
       getElementById: id => id === 'stampPicker' ? picker : button,
-      createElement: () => ({ setAttribute() {} }), addEventListener() {},
+      createElement: () => ({ dataset: {}, setAttribute() {} }), addEventListener() {},
     },
     api: { dayMeta: async (date, patch) => {
       if (patch) return patch.weather === 'sun' ? oldWrite.promise : patch;
@@ -2140,6 +2140,7 @@ async function wallSetup(t, { upload = true } = {}) {
     if (server.gone && pathname === '/api/notes/asset/place') return { status: 410, json: async () => marker };
     if (!pathname.startsWith('/api/notes/photos') && pathname !== '/api/notes/asset') return fetch(url, init);
     const body = init.body ? JSON.parse(init.body) : Object.fromEntries(searchParams);
+    if (searchParams.getAll('tag').length > 1) body.tag = searchParams.getAll('tag');
     calls.push({ path: pathname, body });
     const reply = (data, status = 200) => ({ status, json: async () => data });
     const ownerId = 'u-' + server.current;
@@ -2172,6 +2173,10 @@ test('照片墙只可读本次账号列出的图，标签与翻页只转发允�
   assert.deepEqual(calls[0].body, { expectedOwnerId: 'u-alice', tag: '线稿 & 色彩', cursor: 'a+b', limit: '60' });
   assert.equal((await adapter.photoWall('tag', { assetId, tag: '日常', action: 'add', expectedOwnerId: 'u-bob' })).status, 200);
   assert.deepEqual(calls[1].body, { expectedOwnerId: 'u-alice', assetId, tag: '日常', action: 'add' });
+  const pair = ['线稿 & 色彩', '游戏,场景'];
+  assert.equal((await adapter.photoWall('list', { tag: pair })).status, 200);
+  assert.deepEqual(calls[2].body, { expectedOwnerId: 'u-alice', tag: pair });
+  assert.equal((await adapter.photoWall('list', { tag: ['游戏', null] })).status, 400);
   const sent = Promise.withResolvers(), done = Promise.withResolvers();
   server.image = () => { sent.resolve(); return done.promise; };
   const pending = adapter.photoImage(assetId, true);

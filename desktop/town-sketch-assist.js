@@ -12,7 +12,8 @@ const sketchAssist = (() => {
     go = find('.template-go'),
     drop = find('.template-remove');
   const close = find('form button'),
-    arrows = dialog.querySelectorAll('[data-step]');
+    action = find('.template-action'),
+    name = find('.template-name');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const doodleWord = (key, params) => NotePair.t('doodle.' + key, params);
   let active,
@@ -120,7 +121,7 @@ const sketchAssist = (() => {
     const list = Array.isArray(rows) ? rows : readBook(job);
     if (!list) { mineCount.hidden = true; return; }
     mineCount.textContent = String(list.length);
-    mineCount.hidden = false;
+    mineCount.hidden = list.length === 0;
   }
 
   function celebrateFavorite(id, spec) {
@@ -302,6 +303,9 @@ const sketchAssist = (() => {
       if (snapshot) paper.height = Math.max(paper.height, DoodleTemplates.height(paper.body) - 88);
       slot.previewId ??= 'template-' + ++serial;
       const svg = mountSketchEditor(document.createElement('div'), { ...paper, id: slot.previewId }, true);
+      // 日常纸底部留给落板后的文具，预览只展示正方形内容区。收藏保留原板比例。
+      const height = snapshot ? paper.height : paper.width;
+      svg.setAttribute('viewBox', `0 0 ${paper.width} ${height}`);
       const existing = slot.querySelector('.template-paper');
       if (existing && animate && !calm.matches) {
         updateLayout(existing, svg);
@@ -310,8 +314,8 @@ const sketchAssist = (() => {
       }
       slot.replaceChildren();
       const page = element(slot, 'div', '', 'note is-sketch template-paper');
-      page.style.aspectRatio = paper.width + '/' + paper.height;
-      page.style.width = Math.min(100, (100 * 716 * paper.width) / (672 * paper.height)) + '%';
+      page.style.setProperty('--page-ratio', paper.width + '/' + height);
+      page.style.setProperty('--page-width', Math.min(100, 100 * paper.width / height) + '%');
       page.append(svg);
       slot.preview = paper;
     } catch {
@@ -379,44 +383,49 @@ const sketchAssist = (() => {
     }
   }
 
-  function turn(next) {
+  function turn(next, velocity = 0) {
     const job = active;
-    if (!job || job.busy || !job.rows.length) return;
+    if (!job || job.busy || job.drag || !job.rows.length) return;
     finishEdit();
     clearStatus();
     cancelAnimationFrame(job.frame);
     const size = job.rows.length;
     const target = size < 6 ? Math.max(0, Math.min(size - 1, next)) : next;
     const from = job.offset + target - job.i;
-    if (job.i !== next) job.confirm = null;
-    job.i = (target + size) % size;
+    job.confirm = null;
+    job.i = ((target % size) + size) % size;
     controls(job);
     if (calm.matches || Math.abs(from) < .002) return arrange();
-    const start = performance.now();
+    const start = performance.now(), duration = 380 + Math.min(1, Math.abs(from)) * 65;
+    const initial = Math.max(-2, Math.min(2, velocity * duration));
     function frame(now) {
       if (active !== job) return;
-      const t = Math.min(1, Math.max(0, now - start) / 330);
-      arrange(from * (1 - t) ** 3);
+      const t = Math.min(1, Math.max(0, now - start) / duration);
+      // 接住松手速度，轻轻越过中心后归位，落点速度为零。
+      arrange((from * (1 - 5 * t) + (initial + 8 * from) * t * (1 - t)) * (1 - t) ** 3);
       if (t < 1) job.frame = requestAnimationFrame(frame);
     }
     frame(start);
   }
 
-  // 用同一条连续位置曲线处理跟手和松手。两侧各留一张缓冲，用淡出替代直接卸载。
+  // 只在换尺寸时量一次，跟手和吸附共用同一段卡距，避免每帧强制布局。
+  function measure() {
+    const width = Math.max(1, Math.min(500, Math.floor(graph.clientWidth * .72), graph.clientHeight - 27));
+    graph.style.setProperty('--card-w', width + 'px');
+    active.gap = width + 1;
+    arrange(active.offset);
+  }
+
   function arrange(delta = 0) {
     const job = active;
     if (!job?.rows.length) return;
     job.offset = delta;
     const size = job.rows.length;
-    const w = Math.min(574, graph.clientWidth * .72, (graph.clientHeight - 18) * 672 / 716);
-    const gap = Math.min(w * .73, graph.clientWidth * .31);
-    graph.style.setProperty('--card-w', w + 'px');
-    graph.style.setProperty('--card-h', w * 716 / 672 + 'px');
     job.slots.forEach((slot, i) => {
       let v = i - job.i + delta;
       if (size >= 6) v -= Math.round(v / size) * size;
       const d = Math.abs(v);
-      slot.hidden = d > 3;
+      slot.hidden = d > 2;
       if (slot.hidden) {
         if (d > 4 && job.tab === 'mine' && slot.preview) {
           slot.replaceChildren();
@@ -425,16 +434,9 @@ const sketchAssist = (() => {
         return;
       }
       if (!slot.hasChildNodes() && (Math.abs(delta) <= 0.001 || d <= 1.5)) draw(slot, job.rows[i]);
-      const s = Math.sign(v), r = Math.min(1, d), far = Math.max(0, d - 1);
-      const x = s * (gap * r + far * w * .4);
-      const a = s * (48 * r + far * 9);
-      const z = -w * (r * .48 + far * .4);
-      const scale = 1 - r * .09 - far * .08;
-      slot.style.transform = `translate3d(${x}px,${r * 8}px,${z}px) rotateY(${-a}deg) rotateZ(${s * r * 1.6}deg) scale(${scale})`;
-      slot.style.zIndex = String(100 - Math.round(d * 25));
-      slot.style.opacity = String(Math.min(1, 3 - d));
-      slot.style.pointerEvents = d >= 2.85 ? 'none' : '';
-      slot.style.setProperty('--ink-opacity', String(1 - r * .24 - far * .33));
+      const r = Math.min(1, d), curve = r * r * (3 - 2 * r);
+      slot.style.transform = `translate3d(${v * job.gap}px,${curve * 3}px,0) rotate(${Math.sign(v) * curve * 2.1}deg) scale(${1 - .11 * curve})`;
+      slot.style.opacity = String((1 - curve * .32) * Math.min(1, 2 - d));
     });
     go.disabled = !job.slots[job.i].preview;
   }
@@ -444,17 +446,15 @@ const sketchAssist = (() => {
       slot.dataset.side = i - job.i;
       slot.setAttribute('aria-hidden', String(i !== job.i));
     });
-    for (const arrow of arrows) {
-      const next = job.i + Number(arrow.dataset.step);
-      arrow.disabled = job.rows.length < 6 && (next < 0 || next >= job.rows.length);
-    }
-    go.textContent = doodleWord(job.blank ? 'applyBlank' : 'applyNew');
+    action.textContent = doodleWord(job.blank ? 'applyBlank' : 'applyNew');
     drop.textContent = doodleWord(job.confirm === job.rows[job.i] ? 'confirmRemove' : 'remove');
     const row = job.rows[job.i];
     if (!row) {
+      name.textContent = '';
       counts.hidden = true;
       return;
     }
+    name.title = name.textContent = row.kind === 'favorite' ? row.title : row.label;
     if (!row.layouts && counts.contains(document.activeElement)) go.focus({ preventScroll: true });
     counts.hidden = !row.layouts;
     if (row.layouts) for (const btn of counts.querySelectorAll('button')) {
@@ -479,7 +479,7 @@ const sketchAssist = (() => {
     const outline = 'M3 4Q16 3 29 4L28.5 22Q14 23 3 22Z ';
     if (kind === 'list' || kind === 'flow') {
       const label = n === 1 ? doodleWord('layoutColOne') : doodleWord('layoutCols', { n });
-      return [label, outline + ['', 'M16 4V22', 'M16 4V22M22 4V22', 'M10 4V22M16 4V22M22 4V22'][n - 1]];
+      return [label, outline + ['', 'M16 4V22', 'M11 4V22M21 4V22', 'M10 4V22M16 4V22M22 4V22'][n - 1]];
     }
     const third = kind === 'ledger' ? 'M16 4V22M16 13H29' : 'M16 4V13M3 13H29';
     return [doodleWord('layoutGrid' + n),
@@ -504,12 +504,8 @@ const sketchAssist = (() => {
     footer.hidden = empty;
     counts.hidden = mine;
     drop.hidden = !mine;
-    for (const arrow of arrows) arrow.hidden = job.rows.length < 2;
     if (empty) {
       const emptyCard = element(deck, 'div', '', 'template-empty');
-      const img = element(emptyCard, 'img');
-      img.src = '../assets/looseleaf/doodle/stamp-bear.png';
-      img.alt = '';
       element(emptyCard, 'p', doodleWord(job.mine ? 'emptyMine' : 'unreadable'));
     }
     job.slots = job.rows.map((row, i) => {
@@ -518,13 +514,17 @@ const sketchAssist = (() => {
       slot.setAttribute('aria-label', name);
       slot.addEventListener('click', (ev) => {
         if (active !== job || job.busy || performance.now() < job.ignoreClick || ev.target.closest('textarea')) return;
-        if (job.i !== i) turn(i);
+        if (job.i !== i) {
+          // 第一张左侧就是末张，走眼前这一格，不把中间八张重新划一遍。
+          const size = job.rows.length;
+          turn(size < 6 ? i : i - Math.round((i - job.i + job.offset) / size) * size);
+        }
         else rewrite(ev, slot, row);
       });
       return slot;
     });
     controls(job);
-    arrange();
+    measure();
   }
 
   function finishEdit() {
@@ -616,6 +616,8 @@ const sketchAssist = (() => {
         if (s.id === 'main' || s.tplRole === 'heading') sheet.title = value || '涂鸦板';
         row.body = JSON.stringify(sheet);
         row.title = sheet.title;
+        slot.setAttribute('aria-label', row.title);
+        name.title = name.textContent = row.title;
       } else if (/^(group|cat)/.test(s.id)) {
         (row.edits[s.id] ??= new Map()).set(row.n, value);
       } else row.edits[s.id] = value;
@@ -744,7 +746,6 @@ const sketchAssist = (() => {
     else if (!active.busy && !current(active)) setStatus('changed');
   }
   for (const tab of tabs) tab.onclick = () => page(tab.dataset.page);
-  for (const arrow of arrows) arrow.onclick = () => turn(active.i + Number(arrow.dataset.step));
   for (let n = 1; n <= 4; n++) {
     const control = button(counts, '', () => {
       finishEdit();
@@ -758,23 +759,34 @@ const sketchAssist = (() => {
     control.dataset.n = n;
   }
   deck.addEventListener('pointerdown', (ev) => {
-    if (!active || active.busy || ev.button !== 0 || ev.target.closest('textarea') || !active.rows.length) return;
+    if (!active || active.busy || active.drag || ev.button !== 0 || ev.target.closest('textarea') || !active.rows.length) return;
     finishEdit();
     ev.preventDefault();
-    active.drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+    active.drag = { id: ev.pointerId, x: ev.clientX, last: ev.clientX, time: ev.timeStamp, speed: 0 };
   });
   deck.addEventListener('pointermove', (ev) => {
     const d = active?.drag;
     if (!d || d.id !== ev.pointerId || !(ev.buttons & 1)) return;
     const dx = ev.clientX - d.x;
-    if (!d.moved && Math.hypot(dx, ev.clientY - d.y) < 7) return;
+    if (!d.moved && Math.abs(dx) < 5) return;
     if (!d.moved) {
       cancelAnimationFrame(active.frame);
       d.from = active.offset;
       deck.setPointerCapture(ev.pointerId);
     }
     d.moved = true;
-    if (active.rows.length > 1) arrange(Math.max(-1, Math.min(1, d.from + dx / Math.min(350, graph.clientWidth * 0.45))));
+    const elapsed = Math.max(1, ev.timeStamp - d.time);
+    d.speed = (elapsed > 80 ? 0 : d.speed * .3) + .7 * (ev.clientX - d.last) / elapsed / active.gap;
+    d.last = ev.clientX;
+    d.time = ev.timeStamp;
+    if (active.rows.length < 2) return;
+    let offset = d.from + dx / active.gap;
+    if (active.rows.length < 6) {
+      // 少量收藏不循环，首尾留些阻尼。
+      const edge = Math.max(active.i - active.rows.length + 1, Math.min(active.i, offset));
+      offset = edge + .18 * Math.tanh(offset - edge);
+    }
+    arrange(offset);
   });
   function release(ev) {
     const d = active?.drag;
@@ -782,23 +794,30 @@ const sketchAssist = (() => {
     active.drag = null;
     if (!d.moved) return;
     active.ignoreClick = performance.now() + 130;
-    const dx = ev.clientX - d.x;
-    turn(active.i + (ev.type === 'pointerup' && Math.abs(dx) > 48 ? -Math.sign(dx) : 0));
+    if (ev.type !== 'pointerup') return turn(active.i);
+    const speed = ev.timeStamp - d.time < 85 ? d.speed : 0;
+    const dx = active.offset - d.from;
+    let step = Math.round(active.offset + Math.max(-1.1, Math.min(1.1, speed * 125)));
+    if (!step && Math.abs(dx) > .18 && Math.abs(d.from) < .01 && dx * speed >= 0) step = Math.sign(dx);
+    turn(active.i - step, speed);
   }
   window.addEventListener('pointerup', release);
   window.addEventListener('pointercancel', release);
-  let lastWheel = -500,
-    delta = 0;
+  deck.addEventListener('lostpointercapture', release);
+  let lastWheel = -500, lastTurn = -500, delta = 0;
   graph.addEventListener(
     'wheel',
     (ev) => {
-      if (!active || ev.target.closest('textarea')) return;
+      if (!active || active.busy || active.drag || ev.ctrlKey || ev.target.closest('textarea')) return;
       ev.preventDefault();
-      if (performance.now() - lastWheel < 400) return;
-      delta += Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+      const now = performance.now(), gap = now - lastWheel;
+      lastWheel = now;
+      if (gap > 135) delta = 0;
+      if (now - lastTurn < 320 && gap < 135) return;
+      delta += (Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY) * (ev.deltaMode ? 30 : 1);
       if (Math.abs(delta) > 32) {
         turn(active.i + Math.sign(delta));
-        lastWheel = performance.now();
+        lastTurn = now;
         delta = 0;
       }
     },
@@ -813,7 +832,7 @@ const sketchAssist = (() => {
     }
   });
   new ResizeObserver(() => {
-    if (dialog.open) arrange(active?.offset);
+    if (dialog.open) measure();
   }).observe(graph);
   dialog.addEventListener('cancel', (event) => {
     if (active?.busy) event.preventDefault();

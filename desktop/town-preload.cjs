@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('doubearTown', {
   recycle: id => ipcRenderer.send('town:recycle', id),
   // 桌面贴：折起 / 展开、拖缩放角改大小。
   fold: data => ipcRenderer.send('town:fold', data),
+  templateView: (id, open) => ipcRenderer.send('town:template-view', id, open),
   floatSize: data => ipcRenderer.send('town:float-size', data),
   reveal: id => ipcRenderer.send('town:reveal', id),
   // 小镇里点占位上的小熊头，把那张桌面贴拉回原位。

@@ -592,6 +592,19 @@ test('doubear.cjs CLI 透传 sketch/tape/day/photo 参数', async t => {
     { command: 'kb plan', version: 'ver', data: '{"topics":[]}' },
     { command: 'kb apply', id: 'preview' },
   ]);
+  const args = ['--check', 'kb', 'remove', '--id', 'entry1', '--version', 'ver'];
+  const draft = '{"summaries":[{"tagId":"tag1","summary":"· 保留另一条"}]}';
+  const file = path.join(root, '更新汇总.json');
+  writeFileSync(file, draft);
+  await cli(...args);
+  await cli(...args, '--json', draft);
+  await cli(...args, '--file', file);
+  const piped = cli(...args, '--stdin');
+  piped.child.stdin.end(draft);
+  await piped;
+  const remove = { command: 'kb remove', id: 'entry1', version: 'ver' };
+  assert.deepEqual(calls.slice(-4), [remove, ...Array(3).fill({ ...remove, data: draft })]);
+  await assert.rejects(cli(...args, '--file', file, '--json', draft), /选一种/);
 });
 
 test('熊 CLI 整理知识库只提交当前账号和预览编号，回执不明不重发', async () => {
@@ -616,6 +629,59 @@ test('熊 CLI 整理知识库只提交当前账号和预览编号，回执不明
     ['POST', '/api/notes/kb/plan', { expectedOwnerId: 'me', version, plan }],
     ['POST', '/api/notes/kb/apply', { expectedOwnerId: 'me', id }],
   ]);
+});
+
+test('知识条目移除先预览缺项，再带汇总重做，确认只传新预览编号', async () => {
+  const id = require('node:crypto').randomUUID(), version = 'a'.repeat(64);
+  const remove = { command: 'kb remove', id: 'entry1', version };
+  const plan = { summaries: [{ tagId: 'tag1', summary: '· 仍然保留' }] };
+  const incomplete = {
+    kind: 'remove', item: { id: 'entry1' }, version, id: null, expiresAt: null,
+    affected: [{ tagId: 'tag1', beforeCount: 2, afterCount: 1 }], needsSummaries: ['tag1'],
+  };
+  const complete = { ...incomplete, needsSummaries: [], id, expiresAt: Date.now() + 900000 };
+  const applied = { applied: true, removedItemId: 'entry1', version: 'b'.repeat(64) };
+  const calls = [];
+  let reply = { status: 200, data: incomplete };
+  const pen = require('./pen.cjs').createPen({
+    available: () => true, town: { paperWidth: () => 900 },
+    notes: {
+      snapshot: () => ({ user: { id: 'me' }, today: '2026-12-22' }),
+      penDay: () => ({ date: '2026-12-22' }),
+      kb(method, url, body) { calls.push([method, url, body]); return reply; },
+    },
+  });
+  await assert.rejects(pen({ ...remove, id: '' }), /条目编号/);
+  await assert.rejects(pen({ ...remove, version: 'old' }), /kb list/);
+  await assert.rejects(pen({ ...remove, data: '{"topics":[]}' }), /summaries/);
+  await assert.rejects(pen({ ...remove, data: '{"summaries":[],"itemId":"other"}' }), /summaries/);
+  await assert.rejects(pen({ command: 'kb plan', version, data: JSON.stringify(plan) }), /topics/);
+  assert.equal(calls.length, 0);
+  const result = await pen(remove);
+  assert.deepEqual(result.knowledge, incomplete);
+  assert.match(result.warnings[0], /未移除.*补齐/);
+  reply = { status: 200, data: complete };
+  assert.deepEqual(await pen({ ...remove, data: JSON.stringify(plan) }), { knowledge: complete });
+  reply = { status: 200, data: applied };
+  assert.deepEqual(await pen({ command: 'kb apply', id }), { knowledge: applied });
+  assert.deepEqual(calls, [
+    ['POST', '/api/notes/kb/remove', { expectedOwnerId: 'me', itemId: 'entry1', version, plan: { summaries: [] } }],
+    ['POST', '/api/notes/kb/remove', { expectedOwnerId: 'me', itemId: 'entry1', version, plan }],
+    ['POST', '/api/notes/kb/apply', { expectedOwnerId: 'me', id }],
+  ]);
+  reply = { status: 404, data: { error: 'not found' } };
+  await assert.rejects(pen(remove), /更新主机和桌面端/);
+  reply = { status: 200, data: { ...complete, item: { id: 'other' } } };
+  await assert.rejects(pen(remove), /无法核对/);
+  reply = { status: 200, data: { ...incomplete, id } };
+  await assert.rejects(pen(remove), /预览状态异常/);
+  reply = { status: 200, data: { ...complete, affected: [] } };
+  await assert.rejects(pen(remove), /无法核对/);
+  reply = { status: 200, data: { ...complete, expiresAt: null } };
+  await assert.rejects(pen(remove), /有效期/);
+  reply = { status: 200, data: { applied: 'false' } };
+  await assert.rejects(pen({ command: 'kb apply', id }), /不要重发/);
+  assert.equal(calls.length, 9);
 });
 
 function memoryPen(width = 1080, today = '2026-12-19', interfaceLanguage) {

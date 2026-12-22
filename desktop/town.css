@@ -48,6 +48,10 @@ body.town[data-looseleaf="board"]:not(.floating) {
 body.town[data-looseleaf="board"] .bar {
   height: var(--town-bar); padding: 0 var(--town-gutter); border: 0; gap: 8px; background: none;
 }
+/* 小窗里弹窗会盖住日期栏。打开期间停掉底层原生拖区，避免拦截页签和关闭按钮。 */
+body.town:has(> #letterStack:not([hidden]), > #dailyReview[open], > #sketchAssist[open]) > .bar {
+  -webkit-app-region: no-drag;
+}
 .town .editor:empty::before { content: none; }
 .floating .editor:empty::before { content: none; }
 .town #viewport { inset: calc(var(--town-bar) + var(--town-scene-height)) 0 0; overflow-anchor: none; }
@@ -242,6 +246,8 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .floating { border: 0; border-radius: 0; background: transparent; }
 .floating .bar { display: none; }
 .floating #viewport { inset: 0; overflow: hidden; }
+/* 桌面上只露出模板册，原板一直挂载，保留选区和撤销栈。 */
+.floating:has(#sketchAssist[open]) #viewport { visibility: hidden; }
 /* 桌面贴的画板永远和窗口一样大：纸按它算大小，别处代码改了它也不能把纸撑出窗口。 */
 .floating #board { width: 100% !important; height: 100% !important; }
 .floating .note { left: 12px !important; top: 12px !important; width: calc(100% - 24px) !important; height: calc(100% - 24px) !important; border-radius: 4px; outline: none; }

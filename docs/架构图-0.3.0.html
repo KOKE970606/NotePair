@@ -210,6 +210,8 @@ footer { color: var(--soft); font-size: 13px; }
     <li>抽屉里的相机拉出独立照片墙（<code>photo-window.cjs</code>）；书本拉出独立知识库窗口（<code>kb-window.cjs</code>，与之对称）。收起小镇后仍可翻看，换号时收回。图片魔数、8 MB 上限与 GIF/WebP 尺寸解析收敛至 <code>image-format.cjs</code> 供小镇、正式存储与熊 CLI 共用；每日整理卡弹窗与呈现拆至 <code>town-review.js</code>。</li>
     <li>信封左边的使用手册经 <code>town:open-handbook</code> 打开独立窗口（<code>handbook-window.cjs</code>）。收起面板不影响演示，重复打开聚焦原窗。<code>handbook/preload.cjs</code> 只同步语言和请求关闭本窗（<code>handbook:close</code>）。演示用本地样例，不调用 CLI 或模型。</li>
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。永久删除前由原生对话框确认。</li>
+    <li>找标签（开发版）沿用 <code>photos:list</code> 和 <code>GET /api/notes/photos</code>，多个 <code>tag</code> 取交集。主机从当前账号可见的标签关联中跨页计算推荐，优先覆盖不同相纸。桌面端同时保留完整标签搜索，筛选不写库。</li>
+    <li>顶部换组，下方缩小范围。熊 CLI 的 <code>photo organize</code> 先预览整体分类和空白批注，确认后 <code>photo apply</code> 走 <code>POST /api/notes/photos/organize</code>。最多 120 张，主机一次核对所有改动再写。只补空白，已有批注保留，补注推进行版本，回执刷新桌面缓存。</li>
     <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的。例如桌面贴不能删贴。过去的日子正文和相纸批注只读，可补星、改天气心情。小镇通过 <code>town:patch</code> 挪动原日期内的贴、饮品和相纸，只收坐标，相纸仍走原来的摆放队列。</li>
     <li>主机零依赖：只用 Node 自带的 HTTP 和 SQLite，没有第三方包。</li>
   </ul>
@@ -301,6 +303,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>每次调用都在 <code>model-calls/</code> 记一行：哪个调用、哪个模型、多久、多少 token、成没成。管理页的「错误记录」「统计」就读这里。</li>
     <li>有标签的一条也能汇总，汇总和失效判断都取最新 120 条。匹配时以 <code>summary.sourceCount</code> 标明实际覆盖数，过期时为 null。四组设置在 <code>settings.ts</code> 的 <code>MODULES</code> 里列出。</li>
     <li>涂鸦板「请熊搬进知识库」和 <code>sketch star</code> 都在 v1 原板保存 <code>starNote</code>。主机只提取填过的文字和关系，复用 <code>kb_sends</code> 寄送去重。知识库用 <code>kind=sketch</code>、日期和原编号回到原板。扣星保留已整理的条目，跨日副本不带原星。</li>
+    <li>面板来信和管理预览共用 <code>letter.js</code>。打开来信目录不记已读。每日整理和模板册使用原窗口内的居中弹窗。桌面涂鸦板经 <code>town:template-view</code> 临时切换显示范围，只接受本浮窗主框架的贴号与开关，关册或重载后还原，不改纸张尺寸。</li>
     <li>涂鸦板底栏「模板」与熊 CLI 共用 <code>doodle-cards.js</code> 的九种卡片。五种可选布局，CLI 保留 1–4 区。新板与模板按可见宽高适配。<code>town:doodle-template</code> 核对窗口、账号、日期与原件。当天空板原位铺开，已有内容时另建。<code>doodle-templates.js</code> 校验收藏、兼容旧分组，并与 CLI 共用色板和单行 Tab 分栏。<code>doodle-snap.js</code> 计算移动对齐、等距与拉角等宽等高，辅助线仅留在交互层。CLI 可用 <code>sketch patch</code> 指定 <code>align</code>。图形保留原编号切换框形，<code>highlight</code> 和 <code>highlightColor</code> 控制文字底刷与色带颜色。每日整理按 sampleText、sampleLabel 过滤未改写的样例。从「⋯」收藏当前板，不带照片及其关联线。按 templateScope 分主机和账号存于客户端 localStorage。组件复制通过 doodle-copy / doodle-paste 传递临时快照，粘贴时复核目标板权限。</li>
     <li>每日整理由 <code>note-review.ts</code> 提取涂鸦板文字和关系，<code>notes.sketch_before_review</code> 保留升级时的旧板版本，避免自动补发。整理接口返回 <code>sketchIds</code>，缩略图在本机绘制并可回到原板。旧客户端仍可访问原接笔接口。</li>
   </ul>
@@ -518,7 +521,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">pet:</td><td>桌宠 ↔ 主进程</td><td class="mono">toggle quit menu drag-start drag-end note-start note-end selection feel keys-status update-status update-install；推 cue-color react clear-selection keys update</td></tr>
           <tr><td class="mono">town:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image offer-photo sketch-image-in sketch-image-out doodle-template doodle-copy doodle-paste sticker view hide exit open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready save-image get feel month drinks keys letters read-image cursor</td></tr>
           <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice sketch-photo landing flush-request pass-reset kb-original kb-home update motion</td></tr>
-          <tr><td class="mono">POST /pen</td><td>本机命令行 → 主进程</td><td>status、note list/read/create/append/update、drink、photo add、journal day、kb list/read/plan/apply、stats。改贴先比对正文和摆放版本，flush-request 带贴编号时只问是否在编辑，flush-ready 回答，不做退出收尾。</td></tr>
+          <tr><td class="mono">POST /pen</td><td>本机命令行 → 主进程</td><td>status、note list/read/create/append/update、drink、photo add、journal day、kb list/read/plan/remove/apply、stats。改贴先比对正文和摆放版本，flush-request 带贴编号时只问是否在编辑，flush-ready 回答，不做退出收尾。</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
           <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy drag toggle-maximize close</td></tr>
           <tr><td class="mono">photos:</td><td>照片墙 ↔ 主进程</td><td class="mono">list image save-image tag purge drag toggle-maximize close · changed</td></tr>
@@ -533,7 +536,7 @@ footer { color: var(--soft); font-size: 13px; }
     <details>
       <summary>主机接口</summary>
       <div class="tbl"><table>
-        <thead><tr><th>组</th><th>接口</th><th>谁用</th></tr></thead>
+        <thead><tr><th style="min-width: 9.5em">组</th><th>接口</th><th>谁用</th></tr></thead>
         <tbody>
           <tr><td>登录</td><td class="mono">GET /api/auth/status · POST /api/auth/register login logout · GET /api/version</td><td>登录页、桌面主进程、发布脚本</td></tr>
           <tr><td>便利贴</td><td class="mono">GET /api/notes/status day history month drinks keys revision asset day-meta · POST create save placement delete restore reuse keys day-meta</td><td>本机存储、键鼠计数</td></tr>
@@ -542,6 +545,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td>每日整理</td><td class="mono">GET /api/notes/review · POST /api/notes/review</td><td>小镇整理卡</td></tr>
           <tr><td>知识库</td><td class="mono">GET kb/overview kb/tag · POST kb/run kb/memo kb/summary kb/item kb/item/delete kb/tag/rename kb/tag/merge kb/tag/delete</td><td>知识库窗口、整理卡的淡星</td></tr>
           <tr><td>知识库重排</td><td class="mono">POST kb/plan kb/apply</td><td>熊 CLI 携账号与全库版本预览，主机内存保留 15 分钟。确认后按编号复核版本，事务写入标签归属和汇总，不改原件。知识库窗口不能发起。</td></tr>
+          <tr><td>知识库单条移除</td><td class="mono">POST kb/remove kb/apply</td><td>熊 CLI 用条目编号预览所有受影响的主题。补齐保留内容的汇总，确认后在同一事务中移除知识库副本并更新汇总。与重排共用预览，保留手账原件和同贴其他条目。</td></tr>
           <tr><td>来信</td><td class="mono">GET /api/letters</td><td>小镇信封</td></tr>
           <tr><td>管理</td><td class="mono">/api/admin/status setup login logout settings gateway model password test models letters… background errors stats kb backups backups/run host（单机专用 personal-model，检核主机另有 kb/simulate 和 background/simulate）</td><td>管理页、单机设置按入口使用</td></tr>
           <tr><td>更新源</td><td class="mono">/desktop/latest.json latest.json.sig *.exe（不用登录）</td><td>各台电脑的更新器</td></tr>
