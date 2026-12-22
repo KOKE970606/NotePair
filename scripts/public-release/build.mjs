@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const repo = path.resolve(import.meta.dirname, '../..');
-export const slug = 'BearDouDou/AI-Journal-Diary-DouBear';
+export const slug = 'BearDouDou/NotePair';
 export const remote = 'https://github.com/' + slug + '.git';
 export const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 export const hash = data => createHash('sha256').update(data).digest('hex');

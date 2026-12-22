@@ -20,39 +20,78 @@ test('未提交、非交互和显式演练没有发布通道', () => {
   assert.equal(confirmed('发布 v0.5.15', current), true);
 });
 
-test('0.6.0 首页和发行说明介绍如何用 CLI 留下图文、回查手账和接着思考', () => {
+test('0.6.0 发行说明介绍如何用 CLI 留下图文、回查手账和接着思考', () => {
   const text = description('v0.6.0', false);
   for (const doc of ['guide', 'reference']) assert.ok(text.includes('/blob/v0.6.0/desktop/cli/' + doc + '.md'));
-  const readme = fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
-  const intro = readme.split('## 和 AI 对话，也是在写手账')[1].split('## 手账熊的三支短片')[0];
-  for (const copy of [intro, text]) {
-    for (const key of ['CLI', '个人资料库', '日记', '知识库', '参考图', '白皮书', '清单', '桌面', '新贴']) {
-      assert.ok(copy.includes(key), '缺少介绍：' + key);
-    }
+  for (const key of ['CLI', '个人资料库', '日记', '知识库', '参考图', '白皮书', '清单', '桌面', '新贴']) {
+    assert.ok(text.includes(key), '缺少介绍：' + key);
   }
   assert.ok(text.includes('相纸'));
-  assert.ok(readme.includes(String.raw`.\resources\node.exe .\resources\app\cli\doubear.cjs jot`));
   assert.ok(!description('v0.5.16').includes('/blob/v0.6.0/'));
 });
 
-test('首页封面与发布说明各自链接到三支对应短片，说明固定到所发版本', () => {
-  const readme = fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
+const sections = ['cover', 'ai', 'kb', 'desktop', 'layout', 'daily', 'data'];
+const home = 'https://github.com/' + slug;
+const latest = home + '/releases/latest';
+for (const lang of ['zh', 'en']) {
+  const english = lang === 'en';
+  const file = english ? 'README.en.md' : 'README.md';
+  test(file + ' 首图和六节功能图使用本语言的真实 WebP，先展示自己的 AI 与知识库', () => {
+    const readme = fs.readFileSync(path.join(repo, file), 'utf8');
+    assert.doesNotMatch(readme, /<\/?(?:p|a|img|table|details|summary|strong|br)\b|\.mp4\b|mailto:|[\w.+-]+@[\w.-]+\.\w+/i);
+    const images = [...readme.matchAll(/!\[([^\]\n]*)\]\(([^)]+)\)/g)];
+    assert.deepEqual(images.map(m => m[2]), sections.map(name => 'docs/showcase/notepair/' + name + '-' + lang + '.webp'));
+    const blocks = readme.split(/^## /m);
+    const subjects = english
+      ? [/NotePair/, /your own AI/i, /knowledge base/i, /desktop/i, /photo/i, /day|digest/i, /model/i]
+      : [/NotePair/, /自己的 AI/, /知识库/, /桌面/, /照片|相纸/, /每日|待办/, /模型/];
+    for (const [i, [markup, alt, image]] of images.entries()) {
+      assert.ok(alt.trim() && blocks[i].includes(markup), image);
+      assert.match(blocks[i].split('\n')[0] || '', i ? subjects[i] : /Windows/);
+      assert.match(blocks[i].replace(markup, ''), subjects[i]);
+      assert.equal(/\p{Script=Han}/u.test(alt), !english, image);
+      const data = fs.readFileSync(path.join(repo, image));
+      assert.equal(data.toString('ascii', 0, 4), 'RIFF', image);
+      assert.equal(data.toString('ascii', 8, 12), 'WEBP', image);
+      assert.equal(data.readUInt32LE(4) + 8, data.length, image);
+    }
+    for (const term of english
+      ? ['CLI', 'journal', 'knowledge base', 'reference image', 'white paper', 'checklist', 'desktop', 'new note', 'YouBear']
+      : ['CLI', '个人资料库', '日记', '知识库', '参考图', '白皮书', '清单', '桌面', '新贴', '有熊']) {
+      assert.ok(readme.includes(term), '缺少介绍：' + term);
+    }
+    const cli = String.raw`.\resources\node.exe .\resources\app\cli\doubear.cjs `;
+    assert.ok(readme.indexOf(cli + 'status') >= 0 && readme.indexOf(cli + 'status') < readme.indexOf(cli + 'jot '));
+  });
+
+  test(file + ' 两版互链、下载与校验、文档和页内锚点都可用', () => {
+    const readme = fs.readFileSync(path.join(repo, file), 'utf8');
+    const links = [...readme.matchAll(/(?<!!)\[[^\]\n]+\]\(([^)]+)\)/g)].map(m => m[1]);
+    const anchors = new Set([...readme.matchAll(/^#{1,6} (.+)$/gm)].map(m => '#' + m[1].toLowerCase().replaceAll(' ', '-')));
+    const downloads = ['DouBear-Solo-win-x64.exe', 'DouBear-Client-win-x64.exe', 'DouBear-Host-win-x64.zip', 'SHA256SUMS.txt']
+      .map(name => latest + '/download/' + name);
+    const other = english ? 'README.md' : 'README.en.md';
+    const top = readme.split('![')[0];
+    for (const href of [other, downloads[0]]) assert.ok(top.includes('](' + href + ')'), href);
+    const required = [other, latest, ...downloads, home + '/issues', 'http://127.0.0.1:16831/admin',
+      'LICENSE', 'NOTICE', 'ARTWORK.md', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md', 'docs/开发与打包.md', 'scripts/public-host/使用说明.md',
+      ...['guide', 'reference'].map(name => 'desktop/cli/' + name + (english ? '.en.md' : '.md'))];
+    for (const href of required) assert.ok(links.includes(href), '缺少链接：' + href);
+    if (!english) assert.ok(anchors.has('#什么时候需要说明来源'), '贡献说明链接的锚点');
+    for (const href of links) {
+      if (href.startsWith('#')) assert.ok(anchors.has(href), href);
+      else if (/^https?:/.test(href)) assert.ok(required.includes(href), href);
+      else assert.ok(fs.statSync(path.join(repo, href)).isFile(), href);
+    }
+  });
+}
+
+test('历史发布说明仍逐一链接三支对应短片，固定到所发版本', () => {
   const text = description('v0.5.17');
   assert.equal(films.length, 3);
   assert.equal(new Set(films.map(f => f.name)).size, 3);
-  // 有些 Markdown 预览会把内嵌 HTML 当作正文。封面、短片和折叠内容统一使用 Markdown。
-  assert.doesNotMatch(readme, /<\/?(?:p|a|img|table|details|summary|strong|br)\b/i);
-  const latest = 'https://github.com/' + slug + '/releases/latest/download/';
-  const covers = ['doubear', 'day', 'home', 'yours'];
-  for (const [i, name] of covers.entries()) {
-    const image = 'docs/showcase/' + name + '.jpg';
-    const film = films[i === 0 ? 0 : i - 1];
-    assert.ok(fs.existsSync(path.join(repo, image)));
-    assert.ok(readme.includes('](' + image + ')](' + latest + film.name + ')'));
-  }
   for (const film of films) {
     assert.match(film.digest, /^[0-9a-f]{64}$/);
-    assert.ok(readme.includes('[' + film.title + '](' + latest + film.name + ')') && readme.includes(film.duration));
     assert.ok(text.includes('[' + film.title + '](https://github.com/' + slug + '/releases/download/v0.5.17/' + film.name + ') · ' + film.duration));
   }
   assert.ok(!text.includes('v0.5.16'));
