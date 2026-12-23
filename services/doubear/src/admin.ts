@@ -20,6 +20,8 @@ import type { EventLog } from './events.ts';
 import type { AdminAccess } from './net.ts';
 import type { KnowledgeBase } from './kb.ts';
 import type { NoteReview } from './note-review.ts';
+import { isValidDateKey } from './notes.ts';
+import type { createWorkReports } from './work-reports.ts';
 import { RETRY_MAX } from './retry.ts';
 import { loadSketchAssistPrompt, SKETCH_ASSIST_FILE } from './prompt.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
@@ -154,6 +156,7 @@ export function createAdmin(opts: {
   /** 仅由已逐请求校验进程口令的单机入口启用。 */
   solo?: boolean;
   codexProgress?: () => { state: string; archived: number; skipped: number; pending: number };
+  workReports?: Pick<ReturnType<typeof createWorkReports>, 'read' | 'setEnabled'>;
   root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; noteReview?: () => NoteReview; today?: () => string; checkTools?: boolean;
   /** 主机的库：「主机」「后台」两页从这里数行数、看每日整理。 */
   db?: DatabaseSync;
@@ -383,7 +386,7 @@ export function createAdmin(opts: {
     const method = req.method ?? 'GET';
 
     if (p === '/api/admin/status' && method === 'GET') {
-      sendJson(res, 200, opts.solo ? { solo: true, passwordSet: true, authed: true }
+      sendJson(res, 200, opts.solo ? { solo: true, passwordSet: true, authed: true, ...(opts.workReports && { workReports: true }) }
         : { passwordSet: isPasswordSet(root), authed: authed(req) });
       return;
     }
@@ -426,6 +429,26 @@ export function createAdmin(opts: {
 
     // 以下都要登录
     if (!requireAuth(req, res)) return;
+
+    if (opts.solo && opts.workReports && p === '/api/admin/work-reports' && (method === 'GET' || method === 'POST')) {
+      const kind = url.searchParams.get('kind') ?? 'day';
+      const date = url.searchParams.get('date') ?? undefined;
+      if ((kind !== 'day' && kind !== 'week') || (date !== undefined && !isValidDateKey(date))
+          || [...url.searchParams.keys()].some(k => !['kind', 'date'].includes(k) || url.searchParams.getAll(k).length > 1)) {
+        sendJson(res, 400, { error: '工作回顾日期或类型无效' });
+        return;
+      }
+      if (method === 'POST') {
+        if (typeof body?.enabled !== 'boolean' || Object.keys(body).length !== 1) {
+          sendJson(res, 400, { error: '仅能设置每日成果开关' });
+          return;
+        }
+        try { await opts.workReports.setEnabled(body.enabled); }
+        catch { sendJson(res, 400, { error: '未能保存每日成果开关' }); return; }
+      }
+      sendJson(res, 200, opts.workReports.read(kind, date));
+      return;
+    }
 
     if (opts.solo && opts.codexProgress && p === '/api/admin/photo-archive' && (method === 'GET' || method === 'POST')) {
       if (method === 'POST') {

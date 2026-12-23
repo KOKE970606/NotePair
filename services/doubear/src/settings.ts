@@ -29,6 +29,8 @@ export type Settings = {
   /** 单机版各来源分别授权，不沿用另一来源的许可。 */
   codexPhotos?: boolean;
   antigravityPhotos?: boolean;
+  /** 工作对话片段的发送许可独立于照片归档。 */
+  workReports?: boolean;
   /** 按调用编号存；编号见 MODULES。 */
   businesses: Record<string, CallModel>;
 };
@@ -115,6 +117,7 @@ function mergeSettings(raw: any): Settings {
   if (!raw || typeof raw !== 'object') return base;
   if (raw.codexPhotos === true) base.codexPhotos = true;
   if (raw.antigravityPhotos === true) base.antigravityPhotos = true;
+  if (raw.workReports === true) base.workReports = true;
   const g = raw.gateway ?? {};
   const provider: Provider = g.provider === 'compatible' || g.provider === 'mock' ? g.provider : '';
   base.gateway = {
@@ -201,6 +204,14 @@ export async function saveAntigravityPhotos(root: string, enabled: boolean) {
   const s = loadSettingsStrict(root);
   if (!!s.antigravityPhotos === enabled) return;
   setPhotoSources(s, { antigravityPhotos: enabled });
+  await writeSettings(root, s);
+}
+
+export async function saveWorkReports(root: string, enabled: boolean) {
+  const s = loadSettingsStrict(root);
+  if (enabled === true) s.workReports = true;
+  else if (enabled === false) delete s.workReports;
+  else throw new Error('每日成果设置无效');
   await writeSettings(root, s);
 }
 

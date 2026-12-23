@@ -17,6 +17,9 @@ const intFields = [...layout, 'rot', 'tapeCount', 'sections', 'line', 'size', 's
 const boolFields = ['autoCarry', 'skipReview'];
 const commands = new Map([
   ['status', []],
+  ['work status', []],
+  ['work day', ['date']],
+  ['work week', ['date']],
   ['quit', []],
   ['tray list', []],
   ['tray plan', ['version', 'data']],
@@ -279,7 +282,7 @@ async function organizeKnowledge(notes, input, expectedOwnerId, check) {
   return { knowledge };
 }
 
-function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, photoArchive, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
+function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, photoArchive, workReports, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town, nativeImage });
   const stickers = createStickerCommands({ notes, town, version, nativeImage });
   return async (input, connected = () => true, afterReply) => {
@@ -294,6 +297,20 @@ function createPen({ notes, town, desktopTray, nativeImage, available, requestQu
         throw Error('当前账号或日期不可用，请先打开 NotePair 并确认登录');
     };
     check();
+    if (command.startsWith('work ')) {
+      if (!workReports) throw Error('每日成果仅限已安装的单机版');
+      if (input.date !== undefined && !/^\d{4}-\d\d-\d\d$/.test(input.date)) throw Error('请给出 YYYY-MM-DD 日期');
+      const query = new URLSearchParams({ kind: command === 'work week' ? 'week' : 'day' });
+      if (input.date) query.set('date', input.date);
+      let report;
+      try {
+        const response = await workReports(query.toString());
+        if (response.status !== 200) throw Error();
+        report = await response.json();
+      } catch { throw Error('每日成果读取失败，请核对日期与单机版连接'); }
+      check();
+      return require('./cli/doubear.cjs').workReceipt(report, command);
+    }
     if (command === 'photo archive' && !photoArchive) throw Error('照片归档仅限正式单机版');
     const photoWall = command.startsWith('photo ') && !['photo add', 'photo update'].includes(command);
     const page = await notes.penDay(photoWall ? undefined : input.date);

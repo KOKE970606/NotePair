@@ -116,11 +116,12 @@ function show(which) {
 const PAGES = ['letters', 'model', 'background', 'errors', 'stats', 'kb', 'backups', 'host', 'password'];
 const SOLO_PAGES = ['model', 'background', 'errors', 'stats', 'kb', 'backups'];
 function go(page, remember = true) {
-  if (personal && !SOLO_PAGES.includes(page)) page = 'model';
-  else if (!PAGES.includes(page)) page = 'letters';
+  if (!(personal ? SOLO_PAGES : PAGES).includes(page)) page = personal ? 'model' : 'letters';
+  if (page === 'work' || !$('page-work').hidden) window.scrollTo(0, 0);
   for (const section of document.querySelectorAll('.page')) section.hidden = section.dataset.page !== page;
   for (const tab of document.querySelectorAll('.toc button')) tab.setAttribute('aria-current', String(tab.dataset.page === page));
   if (remember && location.hash !== `#${page}`) history.replaceState(null, '', `#${page}`);
+  if (page === 'work') void loadWork();
   if (page === 'errors') void loadErrors();
   if (page === 'stats') void loadStats();
   if (page === 'kb') void loadKb();
@@ -403,6 +404,152 @@ async function loadSettings() {
   return true;
 }
 
+/* ---------------- 每日成果：切换、翻页、刷新都只读，只有单独的授权按钮能改变开关。 ---------------- */
+
+const WORK_STATES = {
+  off: 'workOff', unavailable: 'workUnavailable', limited: 'workLimited', retry: 'workRetry',
+  idle: 'workIdle', running: 'workRunning', missing: 'workMissing',
+};
+const workDates = { day: '', week: '' };
+let workKind = 'day', workSequence = 0, workEnabled = null, workSaving = false;
+
+function workDateText(date, year = true) {
+  return new Date(date + 'T00:00:00Z').toLocaleDateString(NotePair.locale, {
+    timeZone: 'UTC', year: year ? 'numeric' : undefined, month: 'short', day: 'numeric',
+  });
+}
+
+// 报表和项目名都是纯文本。只给固定的短标签绑定译文，切换语言无需重读或改写成果。
+function workProject(project) {
+  const section = document.createElement('section');
+  const title = document.createElement('h3');
+  title.textContent = project.name;
+  const story = document.createElement('p');
+  story.textContent = project.story;
+  section.append(title, story);
+  for (const [key, text] of [['workResult', project.result], ['workNext', project.next]]) {
+    if (!text?.trim()) continue;
+    const p = document.createElement('p');
+    const tag = document.createElement('strong');
+    if (key === 'workNext') tag.className = 'work-next';
+    bind(tag, word(key));
+    p.append(tag, text);
+    section.append(p);
+  }
+  return section;
+}
+
+function showWorkReport({ today, report }) {
+  $('workEmpty').hidden = !!report;
+  $('workReport').hidden = !report;
+  if (!report) {
+    bind($('workEmpty'), word(workKind === 'day' ? 'workEmptyDay' : 'workEmptyWeek'));
+    return;
+  }
+  const { date, end, kind, projects, sources, updatedAt } = report;
+  const current = date <= today && today <= end;
+  const weekly = kind === 'week';
+  bind($('workTitle'), () => weekly
+    ? workDateText(date) + ' – ' + workDateText(end, date.slice(0, 4) !== end.slice(0, 4))
+    : workDateText(date));
+  bind($('workPeriod'), weekly ? word(current ? 'workThisWeek' : 'workWeekRange') : current ? word('workToday') : '');
+  $('workSummary').textContent = report.summary;
+  $('workProjects').replaceChildren(...projects.map(workProject));
+  bind($('workSources'), word('workSources', sources));
+  bind($('workUpdated'), () => t('workUpdated', { time: fmtTime(updatedAt) }));
+}
+
+function validWorkPage({ today, status, dates, report }, kind, date) {
+  const day = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value);
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  if (!day(today) || typeof status?.enabled !== 'boolean' || !Object.hasOwn(WORK_STATES, status.state)
+      || ![status.days, status.weeks, status.pending].every(count)
+      || !Array.isArray(dates) || !dates.every(day)) return false;
+  if (report === null) return true;
+  return report?.kind === kind && day(report.date) && day(report.end) && (!date || report.date === date)
+    && typeof report.summary === 'string' && Number.isFinite(Date.parse(report.updatedAt))
+    && ['codex', 'antigravity', 'git'].every(key => count(report.sources?.[key]))
+    && Array.isArray(report.projects) && report.projects.every(project =>
+      ['name', 'story', 'result', 'next'].every(key => typeof project?.[key] === 'string'));
+}
+
+async function loadWork(enabled) {
+  if (!personal || !SOLO_PAGES.includes('work') || workSaving) return;
+  const sequence = ++workSequence, kind = workKind, date = workDates[kind];
+  const history = $('workDate');
+  const writing = typeof enabled === 'boolean';
+  workSaving = writing;
+  $('workDay').setAttribute('aria-pressed', String(kind === 'day'));
+  $('workWeek').setAttribute('aria-pressed', String(kind === 'week'));
+  $('workDay').disabled = $('workWeek').disabled = $('workRefresh').disabled = writing;
+  $('workToggle').disabled = true;
+  if (history.dataset.kind !== kind) {
+    history.replaceChildren();
+    history.disabled = true;
+  } else if (writing) history.disabled = true;
+  $('workEmpty').hidden = $('workReport').hidden = true;
+  msg($('workMsg'), word(writing ? 'saving' : 'reading'));
+  const query = new URLSearchParams({ kind });
+  if (date) query.set('date', date);
+  const r = await api('/api/admin/work-reports?' + query, writing ? { enabled } : undefined);
+  // 日报、周报和历史可以快速切换，只让最后一次请求落到纸上。
+  if (sequence !== workSequence) return;
+  workSaving = false;
+  $('workDay').disabled = $('workWeek').disabled = $('workRefresh').disabled = false;
+  const { status, dates } = r.data;
+  if (!r.ok || !validWorkPage(r.data, kind, date) || (writing && status.enabled !== enabled)) {
+    $('workSettings').hidden = true;
+    msg($('workMsg'), word(writing ? 'workUnconfirmed' : 'loadFailed'), 'bad');
+    return;
+  }
+  msg($('workMsg'), '');
+  const latest = document.createElement('option');
+  latest.value = '';
+  bind(latest, word('workLatest'));
+  history.replaceChildren(latest, ...dates.map(value => {
+    const option = document.createElement('option');
+    option.textContent = option.value = value;
+    return option;
+  }));
+  history.dataset.kind = kind;
+  history.value = date;
+  history.disabled = !dates.length;
+  const settings = $('workSettings');
+  if (workEnabled === null) settings.open = !status.enabled && !status.days && !status.weeks;
+  else if (writing) settings.open = false;
+  settings.hidden = false;
+  workEnabled = status.enabled;
+  bind($('workState'), mapped(WORK_STATES, workEnabled ? status.state : 'off', word('loadFailed')));
+  $('workCounts').hidden = !status.days && !status.weeks && !status.pending;
+  bind($('workCounts'), word('workCounts', status));
+  bind($('workToggle'), word(workEnabled ? 'workStop' : 'workStart'));
+  $('workToggle').disabled = false;
+  showWorkReport(r.data);
+}
+
+function enableWorkPage() {
+  SOLO_PAGES.splice(1, 0, 'work');
+  $('workTab').hidden = false;
+  for (const [id, kind] of [['workDay', 'day'], ['workWeek', 'week']]) {
+    $(id).addEventListener('click', () => {
+      if (workKind === kind || workSaving) return;
+      workKind = kind;
+      void loadWork();
+    });
+  }
+  $('workDate').addEventListener('change', () => {
+    workDates[workKind] = $('workDate').value;
+    void loadWork();
+  });
+  $('workRefresh').addEventListener('click', () => void loadWork());
+  $('workToggle').addEventListener('click', () => {
+    if (workEnabled !== null && !$('workToggle').disabled) void loadWork(!workEnabled);
+  });
+  window.addEventListener('hashchange', () => {
+    if (location.hash === '#work' || location.hash === '#model') go(location.hash.slice(1), false);
+  });
+}
+
 function table(headers, rows, emptyText) {
   if (!rows.length) {
     const d = document.createElement('div');
@@ -676,6 +823,8 @@ async function enterPanel() {
 async function boot() {
   const { ok, data } = await api('/api/admin/status');
   if (!ok || !(data.solo || typeof data.passwordSet === 'boolean') || (personal && !data.solo)) throw Error('status');
+  if (data.solo === true && data.workReports === true) enableWorkPage();
+  else $('workTab').remove();
   if (data.solo) {
     personal = true;
     label(document.querySelector('#page-model h2'), 'myAI');
@@ -690,7 +839,7 @@ async function boot() {
     }
     showPersonalFields();
     show('panel');
-    go('model', false);
+    go(location.hash === '#work' ? 'work' : 'model', false);
     await loadSettings();
     return;
   }

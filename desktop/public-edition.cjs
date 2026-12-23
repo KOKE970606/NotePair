@@ -54,7 +54,8 @@ function startSolo({ runtime, base, root, onLost, nativeImage }) {
           if (new URL(target).origin !== url || child.exitCode !== null || stopping) throw new Error('本机手账连接已断开');
           return fetch(target, { ...init, headers: { ...init.headers, ...headers }, redirect: 'error' });
         },
-        openSettings({ BrowserWindow, session, locale, onSave }) {
+        workReports: !!nativeImage,
+        openSettings({ BrowserWindow, session, locale, onSave, page }) {
           const ui = require('../assets/looseleaf/language.js').create(locale);
           require('../assets/looseleaf/admin-words.js').register(ui);
           const partition = session.fromPartition('personal-settings', { cache: false });
@@ -83,7 +84,7 @@ function startSolo({ runtime, base, root, onLost, nativeImage }) {
           });
           win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
           win.webContents.on('will-navigate', e => e.preventDefault());
-          void win.loadURL(url + '/admin#model');
+          void win.loadURL(url + (page === 'work' && nativeImage ? '/admin#work' : '/admin#model'));
           return win;
         },
         async stop() {

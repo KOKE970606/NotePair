@@ -14,6 +14,10 @@ export function photoAccess(s: Settings, source?: PhotoSource) {
   const codex = s.codexPhotos === true && source !== 'Antigravity';
   const antigravity = s.antigravityPhotos === true && source !== 'Codex';
   if (!codex && !antigravity) return 'off';
+  return subscriptionAccess(s);
+}
+
+export function subscriptionAccess(s: Settings) {
   const { provider, baseUrl, apiKey } = s.gateway;
   if (provider !== 'compatible' || !/^https:\/\/api\.(?:minimax\.cn|minimaxi\.com|minimax\.io)\/v1\/?$/.test(baseUrl)
       || !/^sk-cp-[a-zA-Z0-9_-]+$/.test(apiKey)
@@ -22,8 +26,8 @@ export function photoAccess(s: Settings, source?: PhotoSource) {
 }
 
 // 订阅额度是共享的，每批重新查两个窗口。接口异常、字段缺失都不猜余额。
-export async function planRoom(s: Settings, request: FetchLike): Promise<'ready' | 'limited' | 'retry' | 'unavailable'> {
-  if (photoAccess(s) !== 'ready') return 'unavailable';
+export async function planRoom(s: Settings, request: FetchLike, scope: 'photos' | 'work' = 'photos'): Promise<'ready' | 'limited' | 'retry' | 'unavailable'> {
+  if (scope === 'work' ? !s.workReports || subscriptionAccess(s) !== 'ready' : photoAccess(s) !== 'ready') return 'unavailable';
   try {
     const url = new URL('/backend/account/token_plan/remains_percent', s.gateway.baseUrl);
     const r = await request(url, {

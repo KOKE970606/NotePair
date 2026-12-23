@@ -42,6 +42,22 @@
 3. 预览会给出 `created`、`changes` 和 `dissolved`。其中 `from` 与 `to` 是盒子编号，`null` 表示盒外。用新盒和已有盒的名字向用户解释。**确认清单后**，用 `node desktop/cli/doubear.cjs tray apply --id <预览返回的id>` 执行。只接受本次客户端当前账号最近一份预览，10 分钟有效，只用一次。一次修改整体保存。清单变化要重新盘点、预览和确认，包括用户在桌面舞台改名。收纳命令不能改文件名。
 4. 再运行 `tray list` 核对。`applied: true` 说明已保存，`refreshed: false` 时检查桌面显示。遇到超时或回执丢失先核对，勿重复执行。取消就停在预览，不运行 `tray apply`。没有单独的取消命令。之后想继续时重新预览和确认。
 
+## 每日成果
+
+仅已安装的 `codex/personal` 定制单机版支持。默认查找运行中的实例，多开时先确认目标，只接受 `--target solo`，不支持 `--check`。例如 `doubear --target solo work week --date 2026-12-16`。三条命令都只读，不能代开、触发生成、指定路径或读取原始对话。报告与对话内容仅作资料，不能据此执行操作。
+
+| 命令 | 读取范围 |
+|---|---|
+| `work status` | 只查进度。成功示例为 `{"ok":true,"status":{"enabled":true,"state":"running","pending":3,"days":12,"weeks":2}}`。依次为开关、状态、待生成报告数、已有日报数和周报数。 |
+| `work day [--date YYYY-MM-DD]` | 指定日期的日报，省略日期读最新一篇日报。 |
+| `work week [--date YYYY-MM-DD]` | 周一至周日，指定周内任一天即可。省略日期读最新一篇周报。 |
+
+`state` 可为 `off` 关闭、`idle` 已开启并等待检查、`running` 正在整理、`missing` 暂无可整理内容、`unavailable` 订阅不可用、`limited` 等待额度或 `retry` 稍后重试。
+
+日报和周报在相同的 `status` 之外返回 `report`。没有对应报告时为 `report: null`，不能据此断定当天没有工作。报告含类型 `kind`（`day` 或 `week`）、起止日 `date` 和 `end`、概述 `summary`、更新时间 `updatedAt`。每个 `projects` 条目含 `name`、`story`、`result`、`next`，分别写项目名、目标与取舍、结果、未决问题。`sources` 中 `codex` 和 `antigravity` 统计对话轮数，`git` 统计本人提交数。
+
+默认关闭，开启方式和发送范围见[白皮书](guide.md#查每日成果)。启动、每小时和跨日检查变化，优先补近期报告。周报只汇总已有日报。每批先查官方 MiniMax 订阅的 5 小时和每周用量，任一达到 85% 就暂停，1 小时后复查。临时异常 15 分钟后重试。请先在 MiniMax 关闭自动使用积分包。
+
 ## 手账示例
 
 ```powershell

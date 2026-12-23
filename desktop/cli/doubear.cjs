@@ -16,6 +16,29 @@ function archiveReceipt(value, antigravity) {
   return { codexPhotos, antigravityPhotos, codexProgress: { state, archived, skipped, pending } };
 }
 
+// 默认进度查询不回传任何对话摘要。指定日报或周报时也不透传设置、调试字段和原始素材。
+function workReceipt(value, command) {
+  const { enabled, state, pending, days, weeks } = value?.status ?? {};
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const fail = () => { throw Error('每日成果回执不完整，请确认使用配套的单机版'); };
+  if (typeof enabled !== 'boolean' || ![pending, days, weeks].every(count) ||
+      !['off', 'unavailable', 'limited', 'retry', 'idle', 'running', 'missing'].includes(state)) fail();
+  const status = { enabled, state, pending, days, weeks };
+  if (command === 'work status') return { status };
+  if (value.report === null) return { status, report: null };
+  const { kind, date, end, summary, projects, sources, updatedAt } = value.report ?? {};
+  const { codex, antigravity, git } = sources ?? {};
+  if (kind !== command.slice(5) || ![date, end].every(s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s)) ||
+      typeof summary !== 'string' || !Array.isArray(projects) || typeof updatedAt !== 'string' ||
+      !Number.isFinite(Date.parse(updatedAt)) || ![codex, antigravity, git].every(count)) fail();
+  return { status, report: { kind, date, end, summary, updatedAt, sources: { codex, antigravity, git },
+    projects: projects.map(item => {
+      const { name, story, result, next } = item ?? {};
+      if (![name, story, result, next].every(s => typeof s === 'string')) fail();
+      return { name, story, result, next };
+    }) } };
+}
+
 function profile(options) {
   const { APPDATA, LOCALAPPDATA, DOUBEAR_CHECK_HOME } = process.env;
   if (options.profile !== undefined) {
@@ -67,6 +90,13 @@ async function main(args) {
   const drink = positionals[0] === 'drink';
   const command = jot ? 'note create' : drink ? 'drink' : positionals.join(' ');
   const document = command === 'guide' || command === 'reference';
+  if (command.startsWith('work ')) {
+    if (!['work status', 'work day', 'work week'].includes(command) ||
+        Object.keys(values).some(k => k !== 'target' && !(command !== 'work status' && k === 'date')) ||
+        (values.target !== undefined && values.target !== 'solo') ||
+        tokens.filter(t => t.kind === 'option' && t.name === 'date').length > 1)
+      throw Error('每日成果只支持单机版，日报或周报可用 --date 指定日期');
+  }
   if (command === 'photo archive' || command.startsWith('photo archive ')) {
     if (command !== 'photo archive' || Object.keys(values).some(k => !['antigravity', 'target'].includes(k)) ||
         (values.target !== undefined && values.target !== 'solo'))
@@ -183,6 +213,11 @@ async function main(args) {
   const input = { command, ...options };
   const result = explicit ? await send(root, input) : await sendToRunning(
     ['personal', 'solo', 'client', 'check'].map(target => ({ target, root: profile({ target }) })), input);
+  if (command.startsWith('work ')) {
+    if (result?.ok !== true) throw Error('无法读取每日成果，请核对单机版、连接和日期');
+    process.stdout.write(JSON.stringify({ ok: true, ...workReceipt(result, command) }) + '\n');
+    return;
+  }
   if (command === 'photo archive') {
     if (result?.ok !== true) throw Error('无法确认归档状态，请核对正式单机版及连接后用 photo archive 查询');
     process.stdout.write(JSON.stringify({ ok: true, ...archiveReceipt(result, options.antigravity) }) + '\n');
@@ -218,7 +253,7 @@ async function main(args) {
   process.stdout.write(JSON.stringify(jot ? { ok, id, status, location } : result) + '\n');
 }
 
-module.exports = { archiveReceipt };
+module.exports = { archiveReceipt, workReceipt };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + '\n');
   process.exitCode = 1;

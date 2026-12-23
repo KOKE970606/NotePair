@@ -63,6 +63,7 @@
         <nav class="toc" aria-label="目录" data-msg="admin.toc:aria-label">
           <button type="button" data-page="letters" data-msg="admin.letters">寄信</button>
           <button type="button" data-page="model" data-msg="admin.models">模型</button>
+          <button type="button" id="workTab" data-page="work" data-msg="admin.work" hidden>每日成果</button>
           <button type="button" data-page="background" data-msg="admin.background">后台</button>
           <button type="button" data-page="errors" data-msg="admin.errors">错误记录</button>
           <button type="button" data-page="stats" data-msg="admin.stats">统计</button>
@@ -155,6 +156,42 @@
             <!-- 业务模块：按主机给的「模块 → 调用」清单画（admin.js 的 renderModules），这里不写具体业务。 -->
             <div id="modules"></div>
             <p class="msg" id="modelMsg" role="status"></p>
+          </section>
+
+          <section id="page-work" class="page" data-page="work" hidden>
+            <div class="sheet work-sheet">
+              <div class="row work-tools">
+                <div class="row" role="group" data-msg="admin.work:aria-label">
+                  <button id="workDay" class="tape-btn" type="button" aria-pressed="true" data-msg="admin.workDay">日报</button>
+                  <button id="workWeek" class="tape-btn" type="button" aria-pressed="false" data-msg="admin.workWeek">周报</button>
+                </div>
+                <label class="work-history"><span data-msg="admin.workHistory">翻看</span><select id="workDate" disabled></select></label>
+                <button id="workRefresh" class="tape-btn ghost small" type="button" data-msg="admin.refresh">刷新</button>
+              </div>
+              <p class="msg" id="workMsg" role="status"></p>
+              <details id="workSettings" hidden>
+                <summary><span data-msg="admin.workAuto">自动整理</span> · <span id="workState"></span></summary>
+                <p class="hint" data-msg="admin.workConsent"></p>
+                <p class="hint" data-msg="admin.workRisk"></p>
+                <div class="row">
+                  <button type="button" id="workToggle" class="tape-btn small" disabled></button>
+                  <span class="hint" id="workCounts"></span>
+                </div>
+              </details>
+              <p id="workEmpty" class="pencil" hidden></p>
+              <article id="workReport" aria-labelledby="workTitle" hidden>
+                <header class="row">
+                  <h2 id="workTitle"></h2>
+                  <span id="workPeriod" class="hint"></span>
+                </header>
+                <p id="workSummary"></p>
+                <div id="workProjects"></div>
+                <footer>
+                  <p id="workSources"></p>
+                  <p id="workUpdated"></p>
+                </footer>
+              </article>
+            </div>
           </section>
 
           <!-- 后台：每日整理、知识库寄送、自动备份有没有在偷偷失败。账号只给名字，不给便利贴内容。 -->
