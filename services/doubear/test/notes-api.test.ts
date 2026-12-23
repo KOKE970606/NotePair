@@ -982,6 +982,9 @@ test('相纸与草图双向移动同一原件，保留批注、样式和标签�
   assert.deepEqual([moved.data.note.contentRev, moved.data.asset.rowVersion, moved.data.asset.noteId], [2, 2, paper]);
   assert.deepEqual(moved.data.asset.placement, look);
   assert.equal((await get('photos')).data.count, 0);
+  const inWall = (await get('photos?scope=wall')).data;
+  assert.equal(inWall.count, 1);
+  assert.deepEqual([inWall.items[0].assetId, inWall.items[0].noteId, inWall.items[0].protected], [assetId, paper, true]);
   assert.deepEqual((await get('day')).data.assets, []);
   assert.equal((await post('photos/purge', { expectedOwnerId, assetId, baseRow: 2 })).status, 404);
 
@@ -1012,12 +1015,147 @@ test('相纸与草图双向移动同一原件，保留批注、样式和标签�
     restored.data.asset.noteId], [4, 3, assetId, null]);
   assert.equal((await get('revision?noteId=' + paper + '&rev=3')).data.body, JSON.stringify(linked));
   assert.deepEqual((await get('day')).data.attachedAssets, []);
+  const outWall = (await get('photos?scope=wall')).data;
+  assert.equal(outWall.count, 1);
+  assert.deepEqual([outWall.items[0].assetId, outWall.items[0].noteId, outWall.items[0].protected], [assetId, null, false]);
   assert.deepEqual((await get('photos')).data.items.map((photo: any) => [photo.assetId, photo.tags]), [[assetId, ['海边']]]);
   assert.deepEqual(await readdir(dir), [assetId + '.gif']);
   assert.equal((await stat(file, { bigint: true })).ino, original.ino);
   assert.deepEqual(await readFile(file), Buffer.from(data, 'base64'));
   assert.equal((await post('photos/purge', { expectedOwnerId, assetId, baseRow: 3 })).status, 200);
   assert.equal((await move(leave)).status, 410);
+});
+
+test('照片墙 HTTP：只展示实际引用的板图，撤销、移除和撕掉原板改变可见性，保留原件和标签', async t => {
+  const { base, alice, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
+  const paper = noteId('wall-board'), assetId = 'photo-wall-board';
+  const image = { kind: 'image', id: 'pic', assetId, x: 20, y: 60, w: 100, h: 80 };
+  const sheet = (...pictures: object[]) => JSON.stringify({ kind: 'sketch', v: 1, title: '板图',
+    shapes: [sticker, ...pictures], edges: [], strokes: [] });
+  assert.equal((await post('create', { noteId: paper, workDate: today, opId: opId('paper'), body: sheet(),
+    formatVersion: 1, placement: { color: '#ffffff' } })).status, 200);
+  assert.equal((await post('asset/create', { ...stickerGif, opId: opId('image'), workDate: today,
+    expectedOwnerId, assetId, noteId: paper })).status, 200);
+  const list = async () => (await get('photos?scope=wall')).data;
+  const picture = 'photos/image?scope=all&expectedOwnerId=' + expectedOwnerId + '&id=' + assetId +
+    '&date=' + today + '&rowVersion=1&noteId=' + paper;
+  const digest = picture + '&digest=1';
+  const save = (baseRev: number, ...pictures: object[]) => post('save', {
+    noteId: paper, opId: opId('save-' + baseRev), baseRev, formatVersion: 1, body: sheet(...pictures),
+  });
+  const tag = { scope: 'wall', expectedOwnerId, assetId, tag: '板图', action: 'add' };
+  assert.equal((await list()).count, 0);
+  assert.equal((await get(digest)).status, 409);
+  assert.equal((await post('photos/tag', tag)).status, 409);
+  assert.equal((await save(1, image, { ...image, id: 'again' })).status, 200);
+  assert.equal((await get('photos')).data.count, 0);
+  assert.equal((await list()).count, 1);
+  assert.equal((await list()).items[0].copies, 1);
+  assert.equal((await list()).items[0].protected, true);
+  const lookup = 'photos?scope=all&lookup=1&date=' + today + '&assetId=' + assetId;
+  assert.equal((await get(lookup)).data.items[0].noteId, paper);
+  assert.equal((await get(lookup.replace('&lookup=1', ''))).status, 409);
+  assert.match((await get(digest)).data.digest, /^[a-f0-9]{64}$/);
+  assert.equal((await get(digest.replace(paper, 'wrong-id'))).status, 409);
+  const bytes = await fetch(base + '/api/notes/' + picture, { headers: { Cookie: alice } });
+  assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), Buffer.from(stickerGif.data, 'base64'));
+  assert.equal((await call(base, bob, 'GET', '/api/notes/' + digest)).status, 401);
+  assert.equal((await post('photos/tag', tag, bob)).status, 401);
+  assert.equal((await post('photos/purge', { scope: 'wall', expectedOwnerId, assetId, baseRow: 1 })).status, 409);
+  assert.deepEqual((await post('photos/tag', tag)).data.tags, ['板图']);
+  const target = { date: today, id: assetId, rowVersion: 1, noteId: paper, tags: ['板图'], add: ['蓝色'], remove: [] };
+  const batch = (item: object) => post('photos/organize', { expectedOwnerId, items: [item] });
+  assert.equal((await batch({ ...target, noteId: 'wrong-id' })).status, 409);
+  assert.equal((await save(2)).status, 200);
+  assert.deepEqual((await get(lookup)).data.items, []);
+  assert.equal((await list()).count, 0);
+  assert.equal((await get(digest)).status, 409);
+  assert.equal((await batch(target)).status, 409);
+  assert.equal((await save(3, image)).status, 200);
+  assert.deepEqual((await list()).items[0].tags, ['板图']);
+  assert.equal((await batch({ ...target, caption: '雨伞' })).status, 200);
+  assert.equal((await list()).items[0].labelText, '雨伞');
+  assert.equal((await post('delete', { noteId: paper, opId: opId('tear') })).status, 200);
+  assert.equal((await list()).count, 0);
+  assert.equal((await get(digest.replace('rowVersion=1', 'rowVersion=2'))).status, 409);
+  assert.equal((await post('restore', { noteId: paper, opId: opId('restore') })).status, 200);
+  assert.deepEqual((await list()).items[0].tags, ['板图', '蓝色']);
+  assert.equal((await get('day')).data.notes[0].body, sheet(image));
+});
+
+test('照片墙 HTTP：按日期选代表图，再合并同图标签、组合筛选和翻页，按范围计数，保护多份来源', async t => {
+  const { get, post, today, expectedOwnerId, root, base, bob } = await sketchApi(t);
+  const old = '2006-01-01', mid = '2006-02-01', paper = noteId('wall-board');
+  const upload = (assetId: string, workDate: string, suffix: string, noteId?: string, cookie?: string) =>
+    post('asset/create', { assetId, workDate, noteId, opId: opId(assetId), mime: 'image/gif', name: '同名.gif',
+      data: Buffer.from('GIF89a-' + suffix).toString('base64') }, cookie);
+  const early = 'asset-early', board = 'asset-board', recent = 'asset-recent', other = 'asset-other';
+  assert.equal((await upload(early, old, 'abc')).status, 200);
+  assert.equal((await upload(other, mid, 'xyz')).status, 200);
+  assert.equal((await upload(recent, today, 'abc')).status, 200);
+  assert.equal((await upload(early, old, 'abc', undefined, bob)).status, 200);
+  const content = { kind: 'sketch', v: 1, title: '灯塔', edges: [], strokes: [] };
+  assert.equal((await post('create', { opId: opId('paper'), noteId: paper, workDate: old, formatVersion: 1,
+    body: JSON.stringify({ ...content, shapes: [] }), placement: { color: '#ffffff' } })).status, 200);
+  assert.equal((await upload(board, old, 'abc', paper)).status, 200);
+  const image = { kind: 'image', id: 'pic', assetId: board, x: 20, y: 60, w: 100, h: 80 };
+  assert.equal((await post('save', { noteId: paper, opId: opId('attach'), baseRev: 1, formatVersion: 1,
+    body: JSON.stringify({ ...content, shapes: [image] }) })).status, 200);
+  const all = async (args = '') => (await get('photos?scope=all' + args)).data;
+  const wall = async (args = '') => (await get('photos?scope=wall' + args)).data;
+  const items = (await all()).items;
+  assert.equal(items.length, 4);
+  assert.equal((await all()).scope, 'all');
+  const tags: Record<string, string[]> = { [early]: ['旧图'], [other]: ['风景'], [board]: ['建筑'], [recent]: ['风景'] };
+  assert.equal((await post('photos/tags', { expectedOwnerId, items: items.map((row: any) => ({
+    id: row.assetId, date: row.workDate, rowVersion: row.rowVersion, noteId: row.noteId, tags: [], add: tags[row.assetId], remove: [],
+  })) })).status, 200);
+  const top = await wall('&limit=1');
+  assert.deepEqual([top.scope, top.count, top.total, top.sourceCount, top.bytes, top.sourceBytes], ['wall', 2, 2, 4, 20, 40]);
+  assert.equal(top.items[0].assetId, recent);
+  assert.equal(top.items[0].copies, 3);
+  assert.equal(top.items[0].protected, true);
+  assert.deepEqual(top.items[0].tags, ['建筑', '旧图', '风景']);
+  assert.ok(top.nextCursor);
+  const next = await wall('&limit=1&cursor=' + top.nextCursor);
+  assert.equal(next.items[0].assetId, other);
+  assert.equal(next.items[0].protected, false);
+  assert.equal(next.nextCursor, null);
+  assert.deepEqual(next.suggested, top.suggested);
+  assert.deepEqual(next.tags, top.tags);
+  assert.deepEqual(top.tags, [{ name: '风景', count: 2 }, { name: '建筑', count: 1 }, { name: '旧图', count: 1 }]);
+  const filtered = await wall('&tag=建筑&tag=风景');
+  assert.equal(filtered.total, 1);
+  assert.equal(filtered.count, 2);
+  assert.equal(filtered.items[0].assetId, recent);
+  const span = await wall('&from=' + old + '&to=' + mid + '&limit=1');
+  assert.equal(span.items[0].assetId, other);
+  const second = await wall('&from=' + old + '&to=' + mid + '&cursor=' + span.nextCursor);
+  assert.equal(second.items[0].workDate, old);
+  assert.equal(second.items[0].copies, 2);
+  assert.deepEqual(second.items[0].tags, ['建筑', '旧图']);
+  const day = await wall('&date=' + today + '&tag=建筑');
+  assert.deepEqual([day.date, day.count, day.total, day.tags], [today, 1, 0, [{ name: '风景', count: 1 }]]);
+  assert.equal((await wall('&date=' + today)).items[0].protected, true);
+  const wallRef = { scope: 'wall', expectedOwnerId, assetId: recent };
+  assert.equal((await post('photos/purge', { ...wallRef, baseRow: 1 })).status, 409);
+  assert.equal((await post('photos/tag', { ...wallRef, date: old, action: 'add', tag: '当天' })).status, 409);
+  assert.equal((await post('photos/tag', { ...wallRef, assetId: board, date: old, action: 'add', tag: '当天' })).status, 200);
+  assert.deepEqual((await all('&tag=当天')).items.map((item: any) => item.workDate), [old, old]);
+  assert.equal((await post('photos/tag', { ...wallRef, action: 'add', tag: '项目' })).status, 200);
+  assert.equal((await all('&tag=项目')).items.length, 3);
+  assert.deepEqual((await call(base, bob, 'GET', '/api/notes/photos?scope=wall')).data.items[0].tags, []);
+  assert.equal((await post('photos/tag', { ...wallRef, action: 'remove', tag: '建筑' })).status, 200);
+  assert.deepEqual((await all('&tag=建筑')).items, []);
+  assert.equal((await get('photos?scope=typo')).status, 400);
+  assert.equal((await get('photos?scope=wall&date=2006-02-31')).status, 400);
+  const file = join(root, 'data', 'note-assets', expectedOwnerId, recent + '.gif');
+  await writeFile(file, Buffer.from('GIF89a-zzz'));
+  assert.equal((await wall()).count, 3);
+  await rm(file);
+  assert.equal((await wall()).count, 3);
+  assert.equal((await post('photos/purge', { ...wallRef, assetId: other, baseRow: 1 })).status, 200);
+  assert.equal((await all()).items.length, 3);
 });
 
 test('照片墙 HTTP：历史、标签筛选、权限、永久删除及旧客户端重放', async () => {

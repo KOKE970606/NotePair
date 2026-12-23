@@ -46,6 +46,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'drinks',
       'exit',
       'exportSketch',
+      'onSketchProgress',
       'feel',
       'floatSize',
       'flushReady',
@@ -110,6 +111,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
   assert.ok(!/\b(exec|spawn|eval)\s*\(/.test(PRELOAD));
   assert.ok(PRELOAD.includes("'town:state'"));
   assert.ok(PRELOAD.includes("exportSketch: (id, body, locale) => ipcRenderer.invoke('town:export-sketch', id, body, locale)"));
+  assert.ok(PRELOAD.includes("onSketchProgress: fn => ipcRenderer.on('town:sketch-progress', (_event, data) => fn(data))"));
   assert.ok(PRELOAD.includes("'town:doodle-template'"));
   assert.match(PRELOAD, /openHandbook: \(\) => ipcRenderer\.send\('town:open-handbook'\),/);
   assert.doesNotMatch(PRELOAD, /town:sketch-(assist|place)/);
@@ -317,10 +319,13 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
   const preload = fs.readFileSync(path.join(__dirname, 'tray-stage-preload.cjs'), 'utf8');
   const names = [...preload.matchAll(/^\s{2}(\w+):/gm)].map((match) => match[1]).sort();
   assert.deepEqual(names, [
+    'beginRename',
     'contextMenu',
     'copyItems',
     'deleteItem',
     'dissolveBox',
+    'dragFile',
+    'dragTarget',
     'dropExternal',
     'filePath',
     'focusWindow',
@@ -333,12 +338,15 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'pasteItems',
     'putItem',
     'removeItem',
+    'renameItem',
     'setStageShape',
     'stageReady',
     'updateBox',
   ]);
   assert.match(preload, /getFeel: \(\) => ipcRenderer\.invoke\('tray:feel'\)/);
   assert.match(preload, /copyItems: \(keys\) => ipcRenderer\.invoke\('tray:copy-items', \{ keys \}\)/);
+  assert.match(preload, /dragTarget: \(point\) => ipcRenderer\.invoke\('tray:drag-target', point\)/);
+  assert.match(preload, /dragFile: \(key, boxId\) => ipcRenderer\.invoke\('tray:drag-file', \{ key, boxId, at: Date\.now\(\) \}\)/);
   assert.match(preload, /pasteItems: \(boxId\) => ipcRenderer\.invoke\('tray:paste-items', \{ boxId \}\)/);
   assert.match(preload, /stageReady: \(\) => ipcRenderer\.send\('tray:stage-ready'\)/);
   assert.ok(!/ipcRenderer\.(send|invoke)\(\s*[a-zA-Z]/.test(preload), '通道名必须写死');

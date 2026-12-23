@@ -1,9 +1,11 @@
 // 桌面收纳盒编排：没有盒子时不碰原生桌面；有盒子才藏起图标层、打开单扇统一桌面舞台窗。
 const fs = require('node:fs');
+const { randomUUID } = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const physics = require('./tray-box-physics.cjs');
+const { arrangeLoose, visibleBox, boxSlots } = require('./tray-layout.cjs');
 const { create } = require('../assets/looseleaf/language.js');
 const trayWords = require('./tray-words.js');
 const { readFeel } = require('./fx-layer.cjs');
@@ -45,7 +47,9 @@ function createDesktopTray(opts) {
   }
 
   const known = new Map();
-  const positions = new Map();
+  let positions = new Map();
+  let slots = new Map();
+  let looseBlocked = false;
   let stageWin = null;
   let allDesktopItems = [];
   let loose = [];
@@ -61,12 +65,15 @@ function createDesktopTray(opts) {
   let signalReady = null;
   let cancelLoading = null;
   let deleting = false;
+  let renaming = false;
+  let renameEdit = null;
   let pasting = false;
   let dropping = false;
+  let draggingFile = null;
   let stateSeq = 0;
   let wired = false;
   let liveSync = false;
-  let desktopTimer = null;
+  let desktopMonitor = null;
   let displayTimer = null;
   let wakeTimer = null;
   let inputWatch = null;
@@ -81,6 +88,7 @@ function createDesktopTray(opts) {
   const desktopWatchers = [];
   const screenHandlers = [];
   let unsubHelperExit = null;
+  let unsubShell = null;
   const helperCrashTimes = [];
 
   function areaRect() {
@@ -122,8 +130,8 @@ function createDesktopTray(opts) {
 
   function allWorkAreas() {
     const displays = opts.screen && typeof opts.screen.getAllDisplays === 'function' ? opts.screen.getAllDisplays() : [];
-    if (displays.length) return displays.map((d) => d.workArea).filter(Boolean);
-    return [areaRect()];
+    const areas = displays.map(d => d.workArea).filter(a => a && a.width > 0 && a.height > 0);
+    return areas.length ? areas : [areaRect()];
   }
 
   function artBase() {
@@ -158,9 +166,14 @@ function createDesktopTray(opts) {
     known.set(item.key, item);
   }
 
+  function pointOf(item) {
+    const pt = positions.get(item.key) || slots.get(item.key) ||
+      (Number.isFinite(item.x) && Number.isFinite(item.y) ? fromScreenPoint(item.x, item.y) : areaRect());
+    return { x: pt.x, y: pt.y };
+  }
+
   function viewItem(item) {
-    const over = positions.get(item.key);
-    const pt = over || fromScreenPoint(item.x, item.y);
+    const pt = pointOf(item);
     const iconPath = typeof item.iconPath === 'string' ? item.iconPath : '';
     return {
       key: item.key,
@@ -174,8 +187,9 @@ function createDesktopTray(opts) {
   }
 
   function presentBoxes() {
+    const areas = allWorkAreas();
     return trayStore.listBoxes().map((box) => ({
-      ...box,
+      ...visibleBox(box, areas),
       items: box.items.map((item) => {
         const extra = known.get(item.key);
         const iconPath = extra && typeof extra.iconPath === 'string' ? extra.iconPath : '';
@@ -195,6 +209,7 @@ function createDesktopTray(opts) {
       workAreas: allWorkAreas(),
       artBaseUrl: artBase(),
       spawn: lastSpawn,
+      doubleClickMs: typeof trayHelper.systemDoubleClickMs === 'function' ? trayHelper.systemDoubleClickMs() : 500,
     };
   }
 
@@ -222,23 +237,71 @@ function createDesktopTray(opts) {
     win.destroy();
   }
 
-  function rebuildLoose() {
+  function rebuildLoose(drop) {
+    const areas = allWorkAreas();
+    const boxes = trayStore.listBoxes().map(box => visibleBox(box, areas));
     const keep = new Set(allDesktopItems.map((item) => item.key));
-    for (const box of trayStore.listBoxes()) {
+    for (const box of boxes) {
       for (const item of box.items) keep.add(item.key);
     }
     for (const key of known.keys()) if (!keep.has(key)) known.delete(key);
-    for (const key of positions.keys()) if (!keep.has(key)) positions.delete(key);
-    loose = trayStore.looseDesktopItems(allDesktopItems).map(viewItem);
+    const next = trayStore.looseDesktopItems(allDesktopItems).map(viewItem);
+    // 上一帧的盒内槽位仅用于本轮出盒或解散。入盒后不再保留旧散放坐标。
+    const layout = arrangeLoose(next, boxes, areas, positions, drop);
+    positions = layout.positions;
+    slots = boxSlots(boxes);
+    loose = next.map(item => ({ ...item, ...pointOf(item) }));
+    looseBlocked = layout.blocked;
+    if (looseBlocked) recoverBlockedLayout();
   }
 
+  // Shell 刚收到落地通知时可能仍返回旧列表。消失项用第二次成功枚举确认，
+  // 新增项立即可见。用户主动删除已在调用前剔除，无需等待第二轮。
+  let missingOnce = new Set();
+  const retiredKeys = new Map();
   async function refreshLoose() {
     const seq = ++refreshSeq;
-    const all = await trayHelper.listDesktopItems();
-    if (seq !== refreshSeq) return;
-    allDesktopItems = all;
+    const listed = await trayHelper.listDesktopItems();
+    if (seq !== refreshSeq) return false;
+    // 只屏蔽 Shell 尚未撤下的旧路径。新文件可立即复用旧名，不必先等一次空快照。
+    const listedKeys = new Set(listed.map(item => item.key));
+    for (const [oldKey, oldPath] of retiredKeys) {
+      if (!listedKeys.has(oldKey) || fs.existsSync(oldPath)) retiredKeys.delete(oldKey);
+    }
+    const all = listed.filter(item => !retiredKeys.has(item.key));
+    const keys = new Set(all.map(item => item.key));
+    const held = allDesktopItems.filter(item => !keys.has(item.key) && !missingOnce.has(item.key));
+    missingOnce = new Set(held.map(item => item.key));
+    const next = held.length ? all.concat(held) : all;
+    const changed = next.length !== allDesktopItems.length || next.some((item, index) => {
+      const old = allDesktopItems[index];
+      return old.key !== item.key || old.name !== item.name || old.parsePath !== item.parsePath ||
+        old.iconPath !== item.iconPath || old.isVirtual !== item.isVirtual || old.x !== item.x || old.y !== item.y;
+    });
+    allDesktopItems = next;
     for (const item of all) remember(item);
     rebuildLoose();
+    return changed;
+  }
+
+  // 新建快捷方式或粘贴后可能马上被拖回桌面，不能等资源管理器建完索引才认识它。
+  function observeCreated(items) {
+    ++refreshSeq;
+    const seen = new Set(allDesktopItems.map(item => item.key));
+    for (const item of items) {
+      remember(item);
+      missingOnce.delete(item.key);
+      if (!seen.has(item.key)) {
+        allDesktopItems.push(item);
+        seen.add(item.key);
+      }
+    }
+    desktopMonitor?.schedule();
+  }
+
+  function recoverBlockedLayout() {
+    // 在建窗前由 bringUpLayer 负责拒绝接管，运行中走同一个恢复入口。
+    if (liveSync && !stopping) void restoreNativeDesktop();
   }
 
   function openStage() {
@@ -306,6 +369,7 @@ function createDesktopTray(opts) {
     if (actual.width + 1 < rect.width || actual.height + 1 < rect.height) {
       throw new Error(`桌面舞台只有 ${actual.width}×${actual.height}，需要 ${rect.width}×${rect.height}`);
     }
+    if (!initial) rebuildLoose();
     sendStageState();
     return true;
   }
@@ -348,6 +412,10 @@ function createDesktopTray(opts) {
         if (turn !== generation) return false;
         await refreshLoose();
         if (turn !== generation) return false;
+        if (looseBlocked) {
+          await releaseLayer();
+          return false;
+        }
         const win = stageWin = openStage();
         if (!await loadStage(win) || turn !== generation) return false;
         if (!await attachStage(win, turn, true)) return false;
@@ -380,11 +448,12 @@ function createDesktopTray(opts) {
     wire();
     if (stopping) return { ok: false, reason: 'stopping' };
     const probe = boxSize({ cols: 3, rows: 2 });
-    const at = placeAt(point.screenX, point.screenY, probe);
+    const at = visibleBox({ ...placeAt(point.screenX, point.screenY, probe), cols: 3, rows: 2 }, allWorkAreas());
     const title = typeof point.title === 'string' && point.title.trim() ? point.title : defaultName(point.icon);
     const created = trayStore.createBox({ x: at.x, y: at.y, icon: point.icon, color: point.color, title });
     if (!created.ok) return rejectedChange(created);
     const hadLayer = liveSync;
+    if (hadLayer) rebuildLoose();
     if (point.justSpawned !== false) lastSpawn = { id: created.box.id, token: ++fxToken };
     let ready = false;
     try {
@@ -504,39 +573,83 @@ function createDesktopTray(opts) {
     }
   }
 
-  // 下载时一次文件落地可能经历多次写入、改名和图标重排。临时文件温和合并抖动，落地后切回常规窗口，始终保证最终扫描和输入检查。
+  // 一次下载可能经历多次写入、改名和图标重排。目录事件只提示有变化，
+  // 不代表 Shell 已完成刷新。单路合并，随后补扫，漏通知时靠低频核对恢复。
   function watchDesktopChanges(win, input) {
-    let reading = false, changed = false;
-    const active = () => liveSync && !stopping && stageWin === win && !win.isDestroyed();
-    const isTempFile = (name) => typeof name === 'string' && /\.(crdownload|tmp|part)$/i.test(name);
-    const schedule = (filename) => {
+    let reading = false, closed = false, failures = 0;
+    let timer, firstChange, firstFinal, lastScan = -Infinity, settle = 0, quickPending = false, quiet = false;
+    const quickDelay = 320;
+    const active = () => !closed && liveSync && !stopping && stageWin === win && !win.isDestroyed();
+    const delays = [900, 2400];
+    function arm(ms) {
+      clearTimeout(timer);
+      timer = setTimeout(scan, ms);
+      timer.unref?.();
+    }
+    function armChange() {
+      const now = nowFn();
+      const elapsed = Math.max(0, now - (firstFinal ?? firstChange));
+      const delay = firstFinal === undefined ? Math.min(850, 1800 - elapsed) : 100 - elapsed;
+      arm(Math.max(0, delay, quickDelay - Math.max(0, now - lastScan)));
+    }
+    function schedule(filename) {
+      // 正式文件按首个通知合并，后续写入和临时文件都不能推迟它。
       if (!active()) return;
-      changed = true;
-      if (reading) return;
-      const delayMs = isTempFile(filename) ? 850 : 400;
-      clearTimeout(desktopTimer);
-      desktopTimer = setTimeout(async () => {
-        desktopTimer = null;
+      quiet = false;
+      if (firstFinal !== undefined) return;
+      const now = nowFn();
+      firstChange ??= now;
+      if (!/\.(crdownload|tmp|part)$/i.test(filename || '')) firstFinal = now;
+      if (!reading && (!quickPending || firstFinal !== undefined)) armChange();
+    }
+    function scheduleQuiet() {
+      if (!active() || firstFinal !== undefined) return;
+      const fresh = firstChange === undefined;
+      const now = nowFn();
+      firstChange ??= now;
+      firstFinal = now;
+      if (fresh) quiet = true;
+      if (!reading && (!quickPending || firstFinal !== undefined)) armChange();
+    }
+    async function scan() {
+      if (!active()) return;
+      if (renaming) { arm(quickDelay); return; }
+      reading = true;
+      quickPending = false;
+      // 同名覆盖也要推一次状态。后续补扫、定期校对只在内容改变时推送。
+      const notified = firstChange !== undefined;
+      const quietScan = quiet;
+      const quick = firstFinal !== undefined;
+      if (notified) settle = 0;
+      firstChange = firstFinal = undefined;
+      quiet = false;
+      lastScan = nowFn();
+      input?.check('desktop');
+      try {
+        const changed = await refreshLoose();
+        failures = 0;
+        if (active() && (changed || (notified && !quietScan))) sendStageState();
+      } catch (error) {
         if (!active()) return;
-        reading = true;
-        changed = false;
-        // 先发输入检查，再让小助手进入可能耗时的外壳枚举。列表没变也可能发生显隐切换。
-        input?.check('desktop');
-        try {
-          await refreshLoose();
-          if (active()) sendStageState();
-        } catch (error) {
-          console.error('桌面目录刷新没完成', error.message);
-        } finally {
-          reading = false;
-          if (active()) {
-            input?.afterChange('desktop');
-            if (changed) schedule();
-          }
+        console.error('桌面目录刷新没完成', error.message);
+        if (++failures >= 3) {
+          if (!await restoreNativeDesktop() && active()) arm(4500);
+          return;
         }
-      }, delayMs);
-    };
-    return schedule;
+      } finally {
+        reading = false;
+      }
+      if (!active()) return;
+      input?.afterChange('desktop');
+      // Shell 可能比磁盘晚一个刷新周期。已有缺项仍按原间隔复核，避免误删。
+      quickPending = quick && !failures && !missingOnce.size && firstFinal === undefined;
+      if (quickPending) arm(quickDelay);
+      else if (firstChange !== undefined) armChange();
+      else if (failures) arm(delays[failures - 1]);
+      else if (settle < delays.length) arm(delays[settle++]);
+      else arm(missingOnce.size ? 900 : 45000);
+    }
+    return { schedule, scheduleQuiet, close() { closed = true; clearTimeout(timer); } };
   }
 
   function scheduleDisplayRefresh() {
@@ -629,15 +742,27 @@ function createDesktopTray(opts) {
     if (liveSync) return;
     liveSync = true;
     inputWatch = watchStageInput(stageWin);
-    const scheduleDesktopRefresh = watchDesktopChanges(stageWin, inputWatch);
-    for (const dir of desktopWatchList()) {
+    const dirs = desktopWatchList();
+    const monitor = desktopMonitor = watchDesktopChanges(stageWin, inputWatch);
+    if (typeof trayHelper.onShellChange === 'function') {
+      unsubShell = trayHelper.onShellChange((info) => {
+        if (info && info.watch === false) {
+          console.error('桌面小助手未能订阅 Shell 变化通知，回收站图标只靠现有低频核对');
+          return;
+        }
+        monitor.scheduleQuiet();
+      });
+    }
+    for (const dir of dirs) {
       try {
         if (!fs.existsSync(dir)) continue;
-        const watcher = fs.watch(dir, (_event, filename) => scheduleDesktopRefresh(filename));
-        watcher.on('error', () => {});
+        const watcher = fs.watch(dir, (_event, filename) => monitor.schedule(filename));
+        watcher.on('error', () => monitor.schedule());
         desktopWatchers.push(watcher);
       } catch (error) { /* 没权限或目录不在，不挡舞台 */ }
     }
+    // 补上首轮枚举和开始监听之间的空档。
+    if (dirs.length) monitor.schedule();
     const screen = opts.screen;
     if (screen && typeof screen.on === 'function') {
       const onChange = () => scheduleDisplayRefresh();
@@ -652,7 +777,14 @@ function createDesktopTray(opts) {
     liveSync = false;
     inputWatch?.close();
     inputWatch = null;
-    if (desktopTimer) { clearTimeout(desktopTimer); desktopTimer = null; }
+    desktopMonitor?.close();
+    desktopMonitor = null;
+    unsubShell?.();
+    unsubShell = null;
+    missingOnce.clear();
+    retiredKeys.clear();
+    renameEdit = null;
+    draggingFile = null;
     if (displayTimer) { clearTimeout(displayTimer); displayTimer = null; }
     if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
     stageFocusable = false;
@@ -697,6 +829,8 @@ function createDesktopTray(opts) {
     allDesktopItems = [];
     known.clear();
     positions.clear();
+    slots.clear();
+    looseBlocked = false;
     lastSpawn = null;
     return !restoreDue;
   }
@@ -842,9 +976,14 @@ function createDesktopTray(opts) {
       if (!isStage(event) || !data || typeof data.id !== 'string') return { ok: false, reason: 'window' };
       const saved = trayStore.updateBox(data.id, data.patch || {});
       if (!saved.ok) return rejectedChange(saved);
+      if (['x', 'y', 'cols', 'rows'].some(k => Number.isFinite(data.patch?.[k]))) {
+        rebuildLoose();
+        sendStageState();
+      }
       return { ok: true, box: saved.box };
     });
     ipcMain.handle('tray:put-item', async (event, data) => {
+      if (renaming) return { ok: false, reason: 'busy' };
       if (!isStage(event) || !data || typeof data.boxId !== 'string' || !data.item) return { ok: false, reason: 'window' };
       const item = {
         key: String(data.item.key || ''),
@@ -859,26 +998,27 @@ function createDesktopTray(opts) {
       const saved = trayStore.putItem(data.boxId, item, slot);
       if (!saved.ok) return rejectedChange(saved);
       const expanded = before ? (saved.box.cols * saved.box.rows > before.cols * before.rows) : false;
-      positions.delete(item.key);
       rebuildLoose();
       return { ok: true, expanded, box: saved.box, state: stagePayload() };
     });
     ipcMain.handle('tray:remove-item', async (event, data) => {
+      if (renaming) return { ok: false, reason: 'busy' };
       if (!isStage(event) || !data || typeof data.boxId !== 'string' || typeof data.key !== 'string') return { ok: false, reason: 'window' };
       const removed = trayStore.removeItem(data.boxId, data.key);
       if (removed.ok === false) return rejectedChange(removed);
-      if (removed.removed && data.pos && Number.isFinite(data.pos.x) && Number.isFinite(data.pos.y)) {
-        positions.set(data.key, { x: Math.round(data.pos.x), y: Math.round(data.pos.y) });
-      }
-      rebuildLoose();
+      const placed = removed.removed && Number.isFinite(data.pos?.x) && Number.isFinite(data.pos?.y);
+      rebuildLoose(placed ? { key: data.key, x: data.pos.x, y: data.pos.y } : undefined);
       return { ok: true, removed: removed.removed, state: stagePayload() };
     });
     ipcMain.on('tray:move-loose', (event, data) => {
       if (!isStage(event) || !data || typeof data.key !== 'string') return;
+      if (renaming) return sendStageState();
       if (!Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
-      positions.set(data.key, { x: Math.round(data.x), y: Math.round(data.y) });
+      if (positions.has(data.key)) rebuildLoose(data);
+      sendStageState();
     });
     ipcMain.handle('tray:dissolve-box', async (event, data) => {
+      if (renaming) return { ok: false, reason: 'busy' };
       if (!isStage(event) || !data || typeof data.id !== 'string') return { ok: false, reason: 'window' };
       const res = await dissolve(data.id, { silent: true });
       if (!res.ok) rejectedChange(res);
@@ -894,10 +1034,35 @@ function createDesktopTray(opts) {
       try {
         const pt = toScreenPoint(payload.x, payload.y);
         const result = await trayHelper.openContextMenu(payload.parsePath, pt.x, pt.y);
+        desktopMonitor?.schedule();
         return { ok: true, invoked: !!result.invoked };
       } catch (error) {
         return { ok: false, reason: error.message };
       }
+    });
+    // 移动时查当前物理光标，松手时单独复核事件落点，防止把外部窗口当作它背后的盒子。
+    ipcMain.handle('tray:drag-target', async (event, point) => {
+      if (!isStage(event) || stopping) return null;
+      if (point && (!Number.isFinite(point.x) || !Number.isFinite(point.y))) return null;
+      try {
+        const target = await trayHelper.dragTarget(stageWin.getNativeWindowHandle(), point && toScreenPoint(point.x, point.y));
+        return isStage(event) ? target : null;
+      } catch { return null; }
+    });
+    ipcMain.handle('tray:drag-file', async (event, payload) => {
+      if (!isStage(event) || stopping || draggingFile || deleting || renaming || dropping || pasting) return { ok: false };
+      const { key, boxId, at } = payload || {};
+      const age = Date.now() - at;
+      if (!Number.isSafeInteger(at) || age < 0 || age > 250 || typeof key !== 'string') return { ok: false };
+      const items = boxId === null ? loose : trayStore.getBox(boxId)?.items;
+      const item = items?.find(entry => entry.key === key);
+      if (!item || item.isVirtual || !isInDesktopDir(item.parsePath) ||
+          /[\0*?]/.test(item.parsePath) || path.resolve(item.parsePath) !== item.parsePath) return { ok: false };
+      const request = draggingFile = {};
+      try {
+        return await trayHelper.dragFile(stageWin.getNativeWindowHandle(), item.parsePath, at);
+      } catch { return { ok: false }; }
+      finally { if (draggingFile === request) draggingFile = null; }
     });
     // 舞台只给项目键。路径取自当前列表，不能让网页指定任意文件或粘贴目录。
     ipcMain.handle('tray:copy-items', async (event, payload) => {
@@ -925,7 +1090,7 @@ function createDesktopTray(opts) {
       if (!isStage(event)) return { ok: false, reason: 'window' };
       const boxId = payload?.boxId;
       if (typeof boxId !== 'string' || !trayStore.getBox(boxId)) return { ok: false, reason: 'missing' };
-      if (pasting) return { ok: false, reason: 'busy' };
+      if (pasting || renaming) return { ok: false, reason: 'busy' };
       pasting = true;
       let reason = 'clipboard';
       try {
@@ -943,7 +1108,7 @@ function createDesktopTray(opts) {
         if (!before) return { ok: false, reason };
         const saved = trayStore.putItems(boxId, items);
         if (!saved.ok) return { ok: false, reason };
-        for (const item of items) remember(item);
+        observeCreated(items);
         rebuildLoose();
         return { ok: true, keys: items.map(item => item.key), expanded: saved.box.rows > before.rows,
           failed: failed + copied.length - items.length, state: stagePayload() };
@@ -951,6 +1116,125 @@ function createDesktopTray(opts) {
         return { ok: false, reason };
       } finally {
         pasting = false;
+      }
+    });
+    function currentOwnedItem(key, boxId) {
+      const items = boxId ? trayStore.getBox(boxId)?.items : loose;
+      return items?.find((entry) => entry.key === key) || null;
+    }
+
+    function renameSource(event, payload) {
+      if (!isStage(event) || stopping || !payload || typeof payload.key !== 'string' ||
+          !(payload.boxId === null || (typeof payload.boxId === 'string' && payload.boxId))) return { reason: 'window' };
+      if (draggingFile || deleting || renaming || dropping || pasting || drawerPull) return { reason: 'busy' };
+      const item = currentOwnedItem(payload.key, payload.boxId);
+      if (!item || item.isVirtual || item.parsePath !== payload.parsePath ||
+          !allDesktopItems.some(entry => entry.key === item.key && entry.parsePath === item.parsePath && !entry.isVirtual)) {
+        return { reason: 'selection' };
+      }
+      if (!isInDesktopDir(item.parsePath) || /[\0*?]/.test(item.parsePath) || path.resolve(item.parsePath) !== item.parsePath) {
+        return { reason: 'not-desktop' };
+      }
+      try {
+        const stat = fs.lstatSync(item.parsePath, { bigint: true });
+        if (!stat.ino || (!stat.isFile() && !stat.isDirectory())) return { reason: 'reparse' };
+        return { item, stat };
+      } catch { return { reason: 'missing' }; }
+    }
+
+    // 一次只编辑一项。以编辑开始时的原件为准，无关的收纳刷新不影响草稿。
+    ipcMain.handle('tray:begin-rename', (event, payload) => {
+      const { item, stat, reason } = renameSource(event, payload);
+      if (reason) return { ok: false, reason };
+      const directory = stat.isDirectory();
+      const base = path.basename(item.parsePath);
+      const ext = directory ? '' : path.extname(base);
+      const stem = base.slice(0, base.length - ext.length);
+      const token = randomUUID();
+      renameEdit = { token, key: item.key, boxId: payload.boxId, source: item.parsePath, stat, ext, stem };
+      return { ok: true, token, directory, stem };
+    });
+
+    function sameFile(a, b) {
+      return a.ino === b.ino && a.dev === b.dev && a.birthtimeNs === b.birthtimeNs;
+    }
+
+    function adoptRenamed(oldItem, next, boxId) {
+      let saved = { ok: true };
+      if (boxId) {
+        saved = trayStore.renameItem(boxId, oldItem.key, next);
+        if (!saved.ok && !saved.updated) return saved;
+      }
+      ++refreshSeq;
+      missingOnce.delete(oldItem.key);
+      missingOnce.delete(next.key);
+      if (oldItem.key !== next.key) {
+        known.delete(oldItem.key);
+        retiredKeys.set(oldItem.key, oldItem.parsePath);
+      }
+      remember(next);
+      allDesktopItems = allDesktopItems.filter(item => item.key === oldItem.key || item.key !== next.key)
+        .map((item) => item.key === oldItem.key ? { ...item, ...next, x: item.x, y: item.y } : item);
+      if (!allDesktopItems.some((item) => item.key === next.key)) allDesktopItems.push(next);
+      if (positions.has(oldItem.key)) {
+        positions.set(next.key, positions.get(oldItem.key));
+        if (oldItem.key !== next.key) positions.delete(oldItem.key);
+      }
+      rebuildLoose();
+      return saved;
+    }
+
+    ipcMain.handle('tray:rename-item', async (event, payload) => {
+      const { item, stat, reason } = renameSource(event, payload);
+      if (reason) return { ok: false, reason };
+      const edit = renameEdit;
+      if (!edit || edit.token !== payload.token || edit.key !== item.key || edit.boxId !== payload.boxId ||
+          edit.source !== item.parsePath || !sameFile(edit.stat, stat)) return { ok: false, reason: 'stale' };
+      renameEdit = null;
+      const { boxId, name } = payload;
+      if (name === edit.stem) return { ok: true, unchanged: true, key: item.key, state: stagePayload() };
+      if (typeof name !== 'string' || !name || name !== name.trim() || /[. ]$|[\x00-\x1f<>:"/\\|?*]/.test(name) ||
+          name.length + edit.ext.length > 255 || (edit.ext && name.toLowerCase().endsWith(edit.ext.toLowerCase()))) {
+        return { ok: false, reason: 'invalid' };
+      }
+      const newName = name + edit.ext;
+      const destination = path.join(path.dirname(item.parsePath), newName);
+      // 其他盒里暂时找不到的项目也可能保留目标键，不能把改名后的文件交给它。
+      if (trayStore.listBoxes().some(box => box.items.some(other =>
+        other.key !== item.key && other.parsePath.toLowerCase() === destination.toLowerCase()))) {
+        return { ok: false, reason: 'exists' };
+      }
+      if (typeof trayHelper.renameItem !== 'function') return { ok: false, reason: 'unsupported' };
+      renaming = true;
+      ++refreshSeq;
+      try {
+        const result = await trayHelper.renameItem(item.parsePath, newName, stat.ino.toString())
+          .catch(() => ({ ok: false, error: 'check' }));
+        // Shell 的清单可能滞后，或用户刚把名字又改回去。已发生或无法排除的改名使旧预览立即失效。
+        if (result.ok || ['check', 'resolve', 'uncertain'].includes(result.error)) planner = trayPlanner(plannerOptions);
+        let next = result.item;
+        if (!result.ok) {
+          // 只在回执不确定时查找原件。以真实大小写和文件身份核实，绝不重放改名。
+          if (!['check', 'resolve', 'uncertain'].includes(result.error)) return { ok: false, reason: result.error };
+          if (path.basename(fs.realpathSync.native(destination)) !== newName) throw Error('unconfirmed');
+          [next] = await trayHelper.resolvePaths([destination]);
+        }
+        if (!next || next.isVirtual || next.parsePath !== destination ||
+            !sameFile(stat, fs.lstatSync(destination, { bigint: true }))) throw Error('unconfirmed');
+        const saved = adoptRenamed(item, next, boxId);
+        if (!saved.ok || !result.ok) {
+          if (!saved.ok && !saved.updated) await refreshLoose();
+          sendStageState(text('tray.checkRename'));
+          return { ok: false, reason: saved.ok ? 'check' : 'storage', state: stagePayload() };
+        }
+        return { ok: true, key: next.key, previousKey: item.key, state: stagePayload() };
+      } catch {
+        try { await refreshLoose(); } catch { /* 定时核对继续恢复 */ }
+        sendStageState(text('tray.checkRename'));
+        return { ok: false, reason: 'check', state: stagePayload() };
+      } finally {
+        renaming = false;
+        desktopMonitor?.schedule();
       }
     });
     ipcMain.handle('tray:delete-item', async (event, payload) => {
@@ -966,7 +1250,7 @@ function createDesktopTray(opts) {
       const item = items?.find((entry) => entry.key === key);
       if (!item || item.parsePath !== parsePath || item.isVirtual) return { ok: false, reason: 'selection' };
       if (typeof trayHelper.recycleItem !== 'function') return { ok: false, reason: 'unsupported' };
-      if (deleting) return { ok: false, reason: 'busy' };
+      if (deleting || renaming) return { ok: false, reason: 'busy' };
       deleting = true;
       try {
         const recycled = await trayHelper.recycleItem(parsePath);
@@ -979,6 +1263,7 @@ function createDesktopTray(opts) {
         allDesktopItems = allDesktopItems.filter((entry) => entry.key !== key);
         rebuildLoose();
         try { await refreshLoose(); } catch (error) { console.error('删除后刷新桌面失败', error.message); }
+        desktopMonitor?.schedule();
         if (removed?.ok === false) return rejectedChange({ ...removed, recycled: true });
         return { ok: true, state: stagePayload() };
       } catch (error) {
@@ -991,7 +1276,7 @@ function createDesktopTray(opts) {
     ipcMain.handle('tray:drop-external', async (event, payload) => {
       if (!isStage(event) || !payload || typeof payload.boxId !== 'string') return { ok: false, reason: 'window' };
       if (!trayStore.getBox(payload.boxId)) return { ok: false, reason: 'missing' };
-      if (dropping || deleting || pasting) return { ok: false, reason: 'busy' };
+      if (draggingFile || dropping || deleting || renaming || pasting) return { ok: false, reason: 'busy' };
       const rawPaths = Array.isArray(payload.paths) ? payload.paths.filter((v) => typeof v === 'string' && v) : [];
       const rawUrls = Array.isArray(payload.urls) ? payload.urls.filter((v) => typeof v === 'string' && /^https?:\/\//i.test(v)) : [];
       if (!rawPaths.length && !rawUrls.length) return { ok: false, reason: 'empty' };
@@ -1025,7 +1310,8 @@ function createDesktopTray(opts) {
         if (!targets.length) return { ok: false, reason: 'shortcut', createdShortcuts };
         const resolved = await trayHelper.resolvePaths(targets);
         if (!resolved.length) return { ok: false, reason: 'resolve', createdShortcuts };
-        for (const item of resolved) remember(item);
+        if (!isStage(event)) return { ok: false, reason: 'window' };
+        observeCreated(resolved);
         const saved = trayStore.putItems(payload.boxId, resolved);
         if (!saved.ok) {
           rebuildLoose();
@@ -1038,7 +1324,7 @@ function createDesktopTray(opts) {
           }
           return rejectedChange({ ...saved, added: 0, createdShortcuts });
         }
-        await refreshLoose();
+        rebuildLoose();
         return { ok: true, added: resolved.length, createdShortcuts, state: stagePayload() };
       } finally {
         dropping = false;
@@ -1069,14 +1355,14 @@ function createDesktopTray(opts) {
     });
   }
 
-  const organize = trayPlanner({
+  const plannerOptions = {
     store: trayStore,
     areas: allWorkAreas,
-    point: item => positions.get(item.key) || fromScreenPoint(item.x, item.y),
+    point: pointOf,
     async enumerate() {
       const turn = generation;
       const checkAvailable = () => {
-        if (turn !== generation || stopping || deleting || pasting || dropping || drawerPull) throw Error('桌面正忙');
+        if (turn !== generation || stopping || deleting || renaming || pasting || dropping || drawerPull) throw Error('桌面正忙');
       };
       checkAvailable();
       // 还没有盒子时，首次盘点只启动小助手，保留原生桌面。
@@ -1086,16 +1372,17 @@ function createDesktopTray(opts) {
       checkAvailable();
       return items;
     },
-    async updateStage(items, changes, count) {
+    async updateStage(items, _changes, count) {
       if (!count) return restoreNativeDesktop();
       ++refreshSeq;
+      missingOnce.clear();
       allDesktopItems = items;
       for (const item of items) remember(item);
-      for (const { key } of changes) positions.delete(key);
       rebuildLoose();
       return bringUpLayer();
     },
-  });
+  };
+  let planner = trayPlanner(plannerOptions);
 
   async function start() {
     wire();
@@ -1121,6 +1408,7 @@ function createDesktopTray(opts) {
         if (!hidden.found || hidden.visible) throw new Error('唤醒后桌面图标层状态异常');
         if (turn !== generation || stopping || !liveSync || win !== stageWin || win.isDestroyed()) return;
         win.webContents.send('tray:blur');
+        desktopMonitor?.schedule();
       }).catch((error) => {
         console.error('唤醒后桌面舞台恢复失败', error.message);
         if (turn === generation) void restoreNativeDesktop();
@@ -1134,7 +1422,7 @@ function createDesktopTray(opts) {
     stop,
     spawnBox,
     spawnAtDefault,
-    organize,
+    organize: (...args) => planner(...args),
     restoreNativeDesktop,
     dissolve,
     recoverAfterWake,

@@ -40,6 +40,7 @@ async function main(args) {
       ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])),
       lang: { type: 'string' },
       similar: { type: 'boolean' },
+      'fit-height': { type: 'boolean' },
       'auto-carry': { type: 'boolean' },
       'no-auto-carry': { type: 'boolean' },
       'skip-review': { type: 'boolean' },
@@ -75,6 +76,7 @@ async function main(args) {
   const {
     target, profile: dir, check, file, stdin, json, output,
     'tape-layout': tapeLayout, 'tape-count': tapeCount,
+    'fit-height': fitHeight,
     'auto-carry': autoCarryOn, 'no-auto-carry': autoCarryOff,
     'skip-review': skipReviewOn, 'no-skip-review': skipReviewOff,
     urgent, 'no-urgent': noUrgent,
@@ -85,6 +87,11 @@ async function main(args) {
     throw Error('--output 只用于 photo preview 或 sketch export，请指定新的 .png 文件');
   if (command === 'sketch export' && fs.existsSync(output)) throw Error('目标文件已存在，请指定新的 .png 文件');
   if (command === 'photo duplicates' && options.cursor !== undefined) throw Error('查重会自动翻页，无需 --cursor');
+  if (fitHeight) {
+    if (command !== 'sketch update') throw Error('--fit-height 仅用于 sketch update');
+    if (options.height !== undefined) throw Error('--fit-height 与 --height 只能选一个');
+    options.fitHeight = true;
+  }
   if (autoCarryOn && autoCarryOff) throw Error('不能同时传 --auto-carry 和 --no-auto-carry');
   if (skipReviewOn && skipReviewOff) throw Error('不能同时传 --skip-review 和 --no-skip-review');
   if (autoCarryOn || autoCarryOff) options.autoCarry = !!autoCarryOn;

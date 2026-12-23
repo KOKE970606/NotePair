@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 const { COLORS, TAPE_COLORS, BODY_MAX, DRINK_KEYS, DRINK_COLORS, WATER_COLOR, SKETCH_COLOR } = require('./note-kinds.cjs');
 const {
   SKETCH_FILLS, SKETCH_INKS, SKETCH_TEXT_COLORS, SKETCH_MIN_W, SKETCH_MAX_W, SKETCH_MIN_H, SKETCH_MAX_H,
-  SKETCH_MAX_VISIBLE_H, canvasHeight, extendCanvas,
+  SKETCH_MAX_VISIBLE_H, canvasHeight, extendCanvas, fittedSketchHeight,
   SAFE, SKETCH_SAVE_MAX, nearestColor, parseSketch, summarizeSketch, sketchSearchText, buildSketch, applySketchPatch,
 } = require('./pen-sketch.cjs');
 const { listen } = require('./cli/transport.cjs');
@@ -35,7 +35,7 @@ const commands = new Map([
   ['sketch star', ['id', 'version']],
   ['sketch unstar', ['id', 'version']],
   ['sketch create', ['title', 'data', 'layout', 'template', 'sections', 'near', ...layout, ...boolFields]],
-  ['sketch update', ['id', 'version', 'title', 'data', 'layout', ...layout, ...boolFields]],
+  ['sketch update', ['id', 'version', 'title', 'data', 'layout', 'fitHeight', ...layout, ...boolFields]],
   ['sketch patch', ['id', 'version', 'data', ...boolFields]],
   ['sketch image add', ['id', 'version', 'name', 'data', ...layout]],
   ['sketch image remove', ['id', 'version', 'shape']],
@@ -120,7 +120,7 @@ function validate(input) {
     if (key === 'command') continue;
     if (!fields.includes(key)) throw Error('这个动作不接受参数 ' + key);
     if (key === 'items') continue;
-    if (boolFields.includes(key) || key === 'urgent' || key === 'similar') {
+    if (boolFields.includes(key) || key === 'urgent' || key === 'similar' || key === 'fitHeight') {
       if (typeof value !== 'boolean') throw Error('参数格式有误 ' + key);
       continue;
     }
@@ -139,6 +139,7 @@ function validate(input) {
         throw Error(field + ' 超出范围，请查看 guide');
     }
   } else if (sketch) {
+    if (input.fitHeight && input.height !== undefined) throw Error('--fit-height 与 --height 只能选一个');
     if (input.sections !== undefined && input.template === undefined) throw Error('--sections 需要和 --template 一起用');
     if (input.template !== undefined && [input.width, input.height, input.layout].some(v => v !== undefined))
       throw Error('小熊模板册自带尺寸和排版，请去掉 --width、--height 和 --layout');
@@ -656,7 +657,7 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
       let built;
       const hasSketchFlag = input.autoCarry !== undefined || input.skipReview !== undefined;
       if (!create && input.data === undefined && input.layout === undefined) {
-        if (input.title === undefined && !hasSketchFlag && !layout.some(k => input[k] !== undefined)) {
+        if (!input.fitHeight && input.title === undefined && !hasSketchFlag && !layout.some(k => input[k] !== undefined)) {
           throw Error('请给出要修改的涂鸦板标题、内容、标记或摆放');
         }
         const prevSheet = parseSketch(note.body);
@@ -677,7 +678,9 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
         if (input.width !== undefined && w !== input.width) warnings.push(`涂鸦板宽度 ${input.width} 超出范围，已调整为 ${w}`);
         if (requested !== input.height) warnings.push(`涂鸦板高度 ${input.height} 超出范围，已调整为 ${requested}`);
         if (requested !== undefined) extendCanvas(prevSheet, h, requested, old.height);
-        const body = JSON.stringify(prevSheet);
+        // 单独改变外框时连原稿的序列化形式也保留，避免产生正文修订。
+        const body = input.title === undefined && !hasSketchFlag && requested === undefined
+          ? note.body : JSON.stringify(prevSheet);
         if (body.length > SKETCH_SAVE_MAX && body.length > note.body.length) throw Error('涂鸦板内容太多，请精简后再试');
         built = { body, sheet: prevSheet, width: w, height: h, warnings };
       } else {
@@ -701,9 +704,12 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
       }
       const warnings = [...built.warnings];
       const maxSketchW = Math.min(SKETCH_MAX_W, Math.max(SKETCH_MIN_W, room));
+      if (input.fitHeight && input.width === undefined && old.width > room)
+        throw Error('涂鸦板比当前画板宽，请先调宽画板再适配高度');
       const size = {
         width: Math.max(SKETCH_MIN_W, Math.min(maxSketchW, built.width)),
-        height: Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_VISIBLE_H, built.height)),
+        height: input.fitHeight ? fittedSketchHeight(built.body)
+          : Math.max(SKETCH_MIN_H, Math.min(SKETCH_MAX_H, built.height)),
       };
       if (room < SKETCH_MIN_W) throw Error(`当前画板太窄（${room}px），涂鸦板至少需要 ${SKETCH_MIN_W}px`);
       if (note) areas.delete(id);
@@ -735,7 +741,9 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
         saved = notes.getNote(id);
       }
       check();
-      if (!saved || saved.status === 'unsaved' || saved.status === 'conflict') throw Error('未能确认保存，请查看画板再试');
+      if (!saved || saved.status === 'unsaved' || saved.status === 'conflict' ||
+          (input.fitHeight && (saved.placement.height !== size.height || saved.body !== built.body)))
+        throw Error('未能确认保存，请查看画板再试');
       return {
         date,
         id: saved.noteId,

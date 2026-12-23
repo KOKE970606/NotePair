@@ -8,6 +8,8 @@ const { writeTextSync } = require('./atomic-file.cjs');
 /** 普通指令等这么久。右键菜单要等人点，单独放宽。启动也只等这么久。 */
 const REQUEST_TIMEOUT_MS = 5000;
 const CONTEXT_MENU_TIMEOUT_MS = 120_000;
+// 原生端在 16 秒内撤销未交付的拖动，留两秒给管道回执。
+const FILE_DRAG_TIMEOUT_MS = 18_000;
 const START_TIMEOUT_MS = 5000;
 const QUIT_TIMEOUT_MS = 3000;
 const INPUT_STATES = new Map([
@@ -21,6 +23,9 @@ const INPUT_STATES = new Map([
   ['confirmed', '主进程复查确认输入子窗可见'],
   ['unavailable', '小助手输入复核未完成'], ['available', '小助手输入复核恢复响应'],
   ['unresponsive', '舞台页面无响应'], ['responsive', '舞台页面已响应'],
+  ['drag-start', '外拖未能启动'], ['drag-timeout', '外拖未及时确认'],
+  ['drag-refused', '外部落点未确认复制'], ['drag-cancel', '外拖已取消或离开目标'],
+  ['drag-copy', '外部窗口已确认复制'], ['drag-error', '外拖助手未能正常回复'],
 ]);
 
 function hwndText(hwnd) {
@@ -35,7 +40,7 @@ function sweepLegacyIconCache(cacheDir) {
   try {
     if (!cacheDir || !fs.existsSync(cacheDir)) return;
     for (const name of fs.readdirSync(cacheDir)) {
-      if (!name.endsWith('.png') || name.endsWith('-v2.png')) continue;
+      if (!name.endsWith('.png') || /-v2(?:-empty|-full)?\.png$/.test(name)) continue;
       const full = path.join(cacheDir, name);
       try {
         if (!fs.statSync(full).isFile()) continue;
@@ -62,6 +67,9 @@ function createTrayHelper(opts) {
   let startTimer = null;
   const pending = new Map();
   const exitListeners = new Set();
+  const shellListeners = new Set();
+  let shellFailed = false, shellChanged = false;
+  let doubleClickMs = 500;
 
   function onExit(listener) {
     if (typeof listener !== 'function') return () => {};
@@ -107,6 +115,21 @@ function createTrayHelper(opts) {
       recordInput(msg.state);
       return;
     }
+    if (msg.type === 'shell-change') {
+      if (!shellListeners.size) shellChanged = true;
+      for (const listener of [...shellListeners]) {
+        try { listener(); } catch { /* 订阅方自行处理刷新异常 */ }
+      }
+      return;
+    }
+    if (msg.type === 'shell-watch') {
+      shellFailed = msg.ok === false;
+      if (!shellFailed) return;
+      for (const listener of [...shellListeners]) {
+        try { listener({ watch: false }); } catch { /* 订阅方自行记录限制 */ }
+      }
+      return;
+    }
     if (msg.type === 'ready') {
       ready = true;
       clearStartTimer();
@@ -133,8 +156,9 @@ function createTrayHelper(opts) {
   }
 
   function bind(proc) {
+    shellFailed = shellChanged = false;
     proc.stdout.setEncoding('utf8');
-    proc.stdout.on('data', onData);
+    proc.stdout.on('data', chunk => { if (child === proc) onData(chunk); });
     proc.on('error', () => {});
     proc.on('exit', (code) => {
       if (child !== proc) return;
@@ -245,8 +269,34 @@ function createTrayHelper(opts) {
 
   async function listDesktopItems() {
     const msg = await rpc('list', { cacheDir }, REQUEST_TIMEOUT_MS);
-    if (!msg.ok) throw new Error(msg.error || 'list failed');
-    return msg.items || [];
+    if (!msg.ok || !Array.isArray(msg.items)) throw new Error(msg.error || 'list failed');
+    const seen = new Set();
+    for (const item of msg.items) {
+      if (typeof item?.key !== 'string' || !item.key || seen.has(item.key) ||
+          typeof item.parsePath !== 'string' || !item.parsePath || typeof item.name !== 'string' ||
+          !Number.isFinite(item.x) || !Number.isFinite(item.y) || typeof item.isVirtual !== 'boolean') {
+        throw new Error('incomplete desktop list');
+      }
+      seen.add(item.key);
+    }
+    if (Number.isFinite(msg.doubleClickMs) && msg.doubleClickMs > 0) doubleClickMs = msg.doubleClickMs;
+    return msg.items;
+  }
+
+  function onShellChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    shellListeners.add(listener);
+    // 挂接先于主进程订阅。补发期间的失败和合并后的首次状态变化。
+    if (shellFailed) listener({ watch: false });
+    if (shellChanged) {
+      shellChanged = false;
+      listener();
+    }
+    return () => shellListeners.delete(listener);
+  }
+
+  function systemDoubleClickMs() {
+    return doubleClickMs;
   }
 
   async function setDesktopVisible(visible) {
@@ -271,6 +321,7 @@ function createTrayHelper(opts) {
   async function detachDesktopLayer(hwnd) {
     const msg = await rpc('detachDesktopLayer', { hwnd: hwndText(hwnd) }, REQUEST_TIMEOUT_MS);
     if (!msg.ok) throw new Error(msg.error || 'detach failed');
+    shellFailed = shellChanged = false;
     return { ok: true };
   }
 
@@ -306,9 +357,40 @@ function createTrayHelper(opts) {
     return { ok: !!msg.ok, error: msg.error };
   }
 
+  async function renameItem(parsePath, newName, expectedIno) {
+    const msg = await rpc('renameItem', { parsePath, newName, expectedIno, cacheDir }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) return { ok: false, error: msg.error };
+    const item = msg.item;
+    if (!item || typeof item.key !== 'string' || typeof item.parsePath !== 'string' || typeof item.name !== 'string') {
+      return { ok: false, error: 'resolve' };
+    }
+    return { ok: true, item };
+  }
+
   async function copyFiles(paths) {
     const msg = await rpc('copyFiles', { paths }, REQUEST_TIMEOUT_MS);
     return { ok: !!msg.ok, error: msg.error };
+  }
+
+  // 只在舞台拖动期间检查，慢回执不能触发下一次操作。
+  async function dragTarget(hwnd, point) {
+    const msg = await rpc('dragTarget', { hwnd: hwndText(hwnd), ...point }, 350);
+    return msg.ok && (msg.target === 'desktop' || msg.target === 'external') ? msg.target : null;
+  }
+
+  async function dragFile(hwnd, parsePath, at) {
+    try {
+      const msg = await rpc('dragFile', { hwnd: hwndText(hwnd), parsePath, at }, FILE_DRAG_TIMEOUT_MS);
+      const result = { ok: msg.ok === true, copied: msg.ok === true && msg.copied === true };
+      if (result.ok && !result.copied && ['start', 'refused', 'timeout', 'cancel'].includes(msg.outcome)) {
+        result.outcome = msg.outcome;
+      }
+      recordInput(result.copied ? 'drag-copy' : result.outcome ? 'drag-' + result.outcome : 'drag-error');
+      return result;
+    } catch (error) {
+      recordInput('drag-error');
+      throw error;
+    }
   }
 
   async function clipboardFiles() {
@@ -327,6 +409,8 @@ function createTrayHelper(opts) {
     start,
     stop,
     onExit,
+    onShellChange,
+    systemDoubleClickMs,
     listDesktopItems,
     setDesktopVisible,
     attachDesktopLayer,
@@ -337,8 +421,11 @@ function createTrayHelper(opts) {
     openContextMenu,
     resolvePaths,
     copyFiles,
+    dragTarget,
+    dragFile,
     clipboardFiles,
     recycleItem,
+    renameItem,
     createShortcut,
   };
 }
@@ -370,5 +457,6 @@ module.exports = {
   sweepLegacyIconCache,
   REQUEST_TIMEOUT_MS,
   CONTEXT_MENU_TIMEOUT_MS,
+  FILE_DRAG_TIMEOUT_MS,
   START_TIMEOUT_MS,
 };

@@ -144,7 +144,7 @@ function createMiniDom() {
       releasePointerCapture() {},
       closest(sel) {
         let cur = el;
-        while (cur) { if (matchesOne(cur, sel)) return cur; cur = cur.parentElement; }
+        while (cur) { if (cur.matches(sel)) return cur; cur = cur.parentElement; }
         return null;
       },
       matches: sel => sel.split(',').some(s => matchesOne(el, s.trim())),
@@ -289,7 +289,11 @@ test('涂鸦板空白右键按落点放入图片，右键只移除该图，撤�
   board.handleKey({ key: 'z', ctrlKey: true, stopPropagation() {}, preventDefault() {} });
   board.flush();
   assert.deepEqual(JSON.parse(patches.at(-1).body).shapes, [shape]);
-  board.chooseImages();
+  find('.sketch-svg').dispatch('contextmenu', { clientX: 420, clientY: 280 });
+  assert.equal(insert.hidden, false);
+  assert.equal(find('.insert-label').textContent, 'Insert image');
+  insert.dispatch('click');
+  assert.equal(picked, 2);
   state.today = '2026-12-22';
   picker.onchange();
   assert.equal(uploads.length, 1);
@@ -635,6 +639,118 @@ function mountEnglish(sheet = {}) {
   return { ...env, item, editor, node, find: sel => node.querySelector(sel) };
 }
 
+// 复用实际涂鸦编辑器、菜单和进度接收代码，只替换原生对话框、文件写入与网络。
+function exportFixture() {
+  const env = mountEnglish({ canvasHeight: 20000 });
+  const { sandbox, item, api, dom } = env;
+  const calls = [];
+  let progress, timer;
+  api.onSketchProgress = fn => { progress = fn; };
+  api.exportSketch = (...args) => new Promise(resolve => calls.push({ args, resolve }));
+  Object.assign(sandbox, {
+    isSketch: row => row.id === item.id, isDrink: () => false,
+    starEntry() {}, flagEntries() {}, actionWord: key => key,
+    setTimeout(fn, ms) { timer = { fn, ms }; return timer; },
+    clearTimeout(handle) { if (handle === timer) timer = null; },
+  });
+  const src = read('town.js');
+  vm.runInContext(src.slice(src.indexOf('const ICONS ='), src.indexOf('function iconButton')) +
+    src.slice(src.indexOf('let sketchExport ='), src.indexOf('function foldEntry')), sandbox);
+  const menu = () => sandbox.menuEntries(item);
+  const run = () => menu().find(([key]) => key === 'exportImage')[2]();
+  return { ...env, calls, run, menu, progress, timer: () => timer,
+    slip: () => dom.body.querySelector('.sketch-export-status'),
+    label: () => dom.body.querySelector('.sketch-export-label')?.textContent };
+}
+
+test('整板导出按实绘行数显示进度，写入不假报百分比，切语言与重复点选不重启，完成只显示文件名', async () => {
+  const { calls, run, progress, timer, slip, label, item, ui, editor, dom, sandbox } = exportFixture();
+  const saving = run();
+  assert.equal(slip().dataset.phase, 'prepare');
+  assert.equal(slip().getAttribute('role'), 'status');
+  assert.deepEqual(calls[0].args, [item.id, editor.assistBody(), 'en']);
+  await run();
+  assert.equal(calls.length, 1);
+  progress({ id: 'other', phase: 'render', done: 1024, total: 2048 });
+  assert.equal(slip().dataset.phase, 'prepare');
+  progress({ id: item.id, phase: 'render', done: 2048, total: 40000 });
+  const percent = slip().querySelector('.sketch-export-progress');
+  assert.equal(percent.textContent, '5%');
+  assert.equal(slip().style.getPropertyValue('--rendered'), '5%');
+  ui.set('zh-CN');
+  assert.equal(label(), '正在生成长图');
+  progress({ id: item.id, phase: 'write', done: 1, total: 1 });
+  assert.ok(percent.hidden);
+  assert.equal(percent.textContent, '');
+  assert.match(label(), /写入文件/);
+  assert.ok(!timer());
+  dom.document.hidden = true;
+  calls[0].resolve({ ok: true, name: 'C:\\private\\boards\\分镜.png' });
+  await saving;
+  assert.equal(label(), '已导出 分镜.png');
+  assert.ok(!timer(), '窗口隐藏时保留完成纸条');
+  dom.document.hidden = false;
+  sandbox.timeSketchExport();
+  progress({ id: item.id, phase: 'render', done: 1, total: 3 });
+  assert.equal(slip().dataset.phase, 'success');
+  ui.set('en');
+  assert.equal(label(), 'Exported 分镜.png');
+  assert.ok(timer().ms >= 4000);
+  timer().fn();
+  assert.equal(slip(), null);
+});
+
+test('面板、浮窗与历史涂鸦板的更多菜单保留导出，去掉放入图片与存墙入口', () => {
+  const { menu, state, sandbox, item, ui } = exportFixture();
+  for (const locale of ['zh-CN', 'en']) {
+    ui.set(locale);
+    for (const floating of [false, true]) {
+      sandbox.floatId = floating ? item.id : null;
+      for (const day of [state.today, '2026-12-17']) {
+        state.viewDate = item.day = day;
+        const entries = menu();
+        assert.equal(entries.some(([key]) => key === 'insertImage' || key === 'saveSketchPhoto'), false);
+        assert.ok(entries.some(([key, text]) => key === 'exportImage' && text === (locale === 'en' ? 'Export long image' : '导出长图')));
+        assert.ok(entries.some(([key]) => key === 'templateSave'));
+      }
+    }
+  }
+});
+
+test('历史板导出取消或失败，窗口或账号变化后忽略旧结果', async () => {
+  const { calls, run, menu, slip, label, item, state, sandbox, ui } = exportFixture();
+  state.viewDate = item.day = '2026-12-17';
+  ui.set('zh-CN');
+  const cancel = run();
+  calls.at(-1).resolve({ canceled: true });
+  await cancel;
+  assert.equal(slip(), null);
+  for (const errorCode of ['failed', 'changed']) {
+    const saving = run();
+    calls.at(-1).resolve({ errorCode });
+    await saving;
+    assert.equal(slip().dataset.phase, 'error');
+    assert.match(label(), /[\u4e00-\u9fff]/);
+    ui.set('en');
+    assert.doesNotMatch(label(), /[\u4e00-\u9fff]/);
+    ui.set('zh-CN');
+  }
+  for (const change of [{ accountName: 'other' }, { viewDate: state.today }, { templateScope: 'another' }, { items: [] }]) {
+    const saving = run();
+    sandbox.syncSketchExport({ ...state, ...change });
+    calls.at(-1).resolve({ ok: true, name: 'private.png' });
+    await saving;
+    assert.equal(slip(), null);
+  }
+  sandbox.pendingImages.add(item.id);
+  const count = calls.length;
+  await run();
+  assert.match(label(), /完成编辑/);
+  assert.equal(calls.length, count);
+  state.accountEditable = false;
+  assert.ok(!menu().some(([key]) => key === 'exportImage'));
+});
+
 // 模拟 IPC 重新创建对象，以及同一个主机版本下的多次本机广播。
 function pendingSketch() {
   const env = mountEnglish({ title: '最初' });
@@ -794,6 +910,153 @@ test('英文冷启动、草图纸哨兵、标题输入、分栏和连线不改�
   editor.sync(state.items[0]);
   assert.equal(title.textContent, '另一端');
   assert.equal(editor.handleKey({ key: 'z', ctrlKey: true }), false);
+});
+
+test('面板相纸和贴纸在同一层，最后点过的一件在前，普通贴菜单和调整手柄在其上', () => {
+  const { board, makeEl } = createMiniDom();
+  const css = read('town.css');
+  assert.match(css, /\.note\.photo, \.board-sticker \{ z-index: 22; \}/);
+  assert.match(css, /\.note\.photo\.is-front-media, \.board-sticker\.is-front-media \{ z-index: 23; \}/);
+  assert.match(css, /\.tools \{[^}]*z-index: 30;/);
+  assert.match(css, /\.note\.is-selected:not\(\.photo\) > \.resize \{ z-index: 29; \}/);
+  const listener = read('town.js').match(/board\.addEventListener\('pointerdown',[\s\S]*?\}, true\);/)[0];
+  vm.runInNewContext(listener, { board });
+  const photo = makeEl('section', { class: 'note photo' });
+  const sticker = makeEl('button', { class: 'board-sticker' });
+  const text = makeEl('section', { class: 'note' });
+  const image = makeEl('img');
+  photo.append(image);
+  board.append(photo, sticker, text);
+  for (const item of [image, sticker, text, image]) {
+    item.dispatch('pointerdown', { button: 0 });
+    assert.equal(board.querySelectorAll('.is-front-media').length, 1);
+    assert.equal(board.querySelector('.is-front-media'), item === image ? photo : sticker);
+  }
+});
+
+test('涂鸦板和导出预览都把图片、贴纸画在后写的字上，命中、拖动和撤销遵守同层顺序', () => {
+  const shapes = [
+    { id: 'photo', kind: 'image', assetId: 'photo001', x: 50, y: 60, w: 100, h: 100 },
+    { id: 'arrow', kind: 'sticker', art: 'arrow-up', x: 100, y: 60, w: 100, h: 100, weight: 0, rim: '#ffffff', seed: 1 },
+    { id: 'text', kind: 'text', text: '印在下面', x: 50, y: 60, w: 260, h: 100 },
+  ];
+  const { find, editor, sandbox, dom, item } = mountEnglish({ shapes });
+  sandbox.DoodleSnap = require('./doodle-snap.js');
+  const svg = find('.sketch-svg');
+  const checkOrder = (root, ids) => {
+    const order = root.querySelectorAll('.shape-group').map(node => node.dataset.shapeId);
+    assert.deepEqual(order, ['text', ...ids]);
+    const layers = root.querySelector('.sketch-viewport').children.map(layer => layer.className);
+    assert.ok(layers.indexOf('sketch-layer-media') > layers.indexOf('sketch-layer-shapes'));
+    assert.ok(layers.indexOf('sketch-layer-media') < layers.indexOf('sketch-layer-front'));
+  };
+  checkOrder(svg, ['photo', 'arrow']);
+  const drag = end => {
+    const event = { button: 0, pointerId: 1, clientY: 110, clientX: 95 };
+    svg.dispatch('pointerdown', event);
+    event.clientX += 40;
+    svg.dispatch('pointermove', event);
+    checkOrder(svg, ['arrow', 'photo']);
+    svg.dispatch(end, event);
+    assert.ok(editor.flush());
+  };
+  drag('pointercancel');
+  checkOrder(svg, ['photo', 'arrow']);
+  drag('pointerup');
+  const body = editor.assistBody();
+  const after = JSON.parse(body);
+  assert.equal(after.shapes.find(s => s.id === 'photo').x, 90);
+  assert.deepEqual(after.shapes.find(s => s.id === 'text'), shapes[2]);
+  svg.dispatch('contextmenu', { clientX: 145, clientY: 105 });
+  assert.equal(find('.rclick-tear-label').textContent, 'Remove image');
+  const printed = sandbox.mountSketchEditor(dom.makeEl('div'), { ...item, body, id: 'print' }, true,
+    new Map([['photo001', 'blob:print']]));
+  checkOrder(printed, ['arrow', 'photo']);
+  assert.equal(printed.querySelector('.sketch-layer-ui'), null);
+  assert.equal(printed.querySelectorAll('.sketch-layer-media image').length, 2);
+  assert.ok(editor.handleKey({ key: 'z', ctrlKey: true, preventDefault() {}, stopPropagation() {} }));
+  assert.ok(editor.flush());
+  checkOrder(svg, ['photo', 'arrow']);
+  assert.deepEqual(JSON.parse(editor.assistBody()).shapes, shapes);
+});
+
+test('常驻加减控制整板大小，普通滚轮不接管，翻阅、平移、复原与切换语言不改稿', () => {
+  const { node, find, editor, ui, patches, state } = mountEnglish({ canvasHeight: 12000 });
+  const stage = find('.sketch-stage'), svg = find('.sketch-svg'), zoom = find('.sketch-zoom');
+  svg.getBoundingClientRect = () => ({ left: 20 - stage.scrollLeft, top: 20 - stage.scrollTop });
+  const wheel = (deltaY, ctrlKey = false) => stage.dispatch('wheel', { clientX: 220, clientY: 260, deltaY, ctrlKey });
+  const key = (key, code = '') => editor.handleKey({ key, code, ctrlKey: !code, preventDefault() {}, stopPropagation() {} });
+  stage.scrollTop = 960;
+  const smaller = find('.zoom-out'), larger = find('.zoom-in');
+  const frame = () => ['width', 'height'].map(k => node.style.getPropertyValue('--sketch-view-' + k));
+  smaller.dispatch('click');
+  smaller.dispatch('click');
+  assert.equal(zoom.textContent, '75%');
+  assert.deepEqual(frame(), ['480px', '360px']);
+  assert.equal(svg.style.zoom, '0.75');
+  assert.equal(stage.scrollTop, 720);
+  assert.equal(editor.clientToWorld(170, 200).y, 1200);
+  assert.equal(editor.clientToWorld(170, 200).x, 200);
+  stage.dispatch('wheel', { deltaY: 100, preventDefault: () => assert.fail('普通滚轮应保留原生滚动') });
+  assert.equal(zoom.textContent, '75%');
+  node.dispatch('pointerdown');
+  zoom.dispatch('click');
+  larger.dispatch('click');
+  larger.dispatch('click');
+  wheel(-100);
+  assert.equal(zoom.textContent, '125%');
+  assert.equal(stage.scrollTop, 1200);
+  assert.equal(editor.clientToWorld(270, 320).y, 1200);
+  assert.equal(editor.clientToWorld(270, 320).x, 200);
+  wheel(100, true);
+  assert.equal(zoom.textContent, '125%');
+  assert.equal(editor.clientToWorld(270, 320).y, 1280);
+  ui.set('zh-CN');
+  assert.match(zoom.title, /125%.*回到 100%/);
+  assert.match(smaller.title, /缩小/);
+  assert.match(larger.title, /放大/);
+  key(' ', 'Space');
+  stage.dispatch('pointerdown', { pointerId: 3, button: 0, clientX: 220, clientY: 260 });
+  stage.dispatch('pointermove', { pointerId: 3, clientX: 170, clientY: 160 });
+  stage.dispatch('pointerup', { pointerId: 3 });
+  assert.equal(editor.clientToWorld(270, 320).y, 1360);
+  assert.equal(editor.clientToWorld(270, 320).x, 240);
+  key('0');
+  assert.equal(svg.style.zoom, '');
+  assert.ok(!node.classList.contains('sketch-scaled'));
+  for (let i = 0; i < 30; i++) key('-');
+  assert.equal(zoom.textContent, '5%');
+  assert.equal(smaller.disabled, true);
+  for (let i = 0; i < 30; i++) key('+');
+  assert.equal(zoom.textContent, '400%');
+  assert.equal(larger.disabled, true);
+  zoom.dispatch('click');
+  assert.equal(zoom.textContent, '100%');
+  state.viewDate = '2026-12-20';
+  smaller.dispatch('click');
+  assert.equal(zoom.textContent, '90%');
+  assert.equal(editor.flush(), true);
+  assert.equal(patches.length, 0);
+});
+
+test('长板缩放并平移后落笔仍用原纸坐标，不把视图比例存进手账', () => {
+  const { node, find, editor } = mountEnglish({ canvasHeight: 6000 });
+  const stage = find('.sketch-stage'), svg = find('.sketch-svg');
+  node.dispatch('pointerdown');
+  svg.getBoundingClientRect = () => ({ left: 20 - stage.scrollLeft, top: 20 - stage.scrollTop });
+  const p = { button: 0, pointerId: 1, clientX: 220, clientY: 260 };
+  for (let i = 0; i < 3; i++) find('.zoom-in').dispatch('click');
+  assert.equal(find('.sketch-zoom').textContent, '150%');
+  stage.scrollTop = 2160;
+  stage.scrollLeft = 100;
+  find('[data-tool="pen-marker"]').dispatch('click');
+  svg.dispatch('pointerdown', p);
+  svg.dispatch('pointerup', p);
+  assert.ok(editor.flush());
+  const saved = JSON.parse(editor.assistBody());
+  assert.deepEqual(saved.strokes[0].points[0].slice(0, 2), [200, 1600]);
+  assert.equal(saved.canvasHeight, 6000);
+  assert.equal(saved.zoom, undefined);
 });
 
 test('长板保留原比例和纸长，滚动后按整张纸的坐标落笔，历史可滚动但不可写', () => {

@@ -60,6 +60,34 @@ test('归档按原日期和标签上墙，备份保留副本，不创建历史�
   } finally { copy.close(); }
 });
 
+test('同图跨日手贴与归档合并展示，按日改签不串日，多来源均不可从墙上撕掉', async t => {
+  const { store, request } = await fixture(t);
+  await store.createWallPhoto(user.id, sample);
+  const manual = 'photo-manual';
+  assert.equal((await request('asset/create', {}, {
+    assetId: manual, opId: 'upload-manual', workDate: today, name: '手贴.png', mime: sample.mime, data,
+  })).status, 200);
+  const list = async (scope: 'wall' | 'all', day?: string) =>
+    ((await request('photos', { scope, ...(day && { date: day }) })).body as any).items;
+  const wall = await list('wall');
+  assert.equal(wall.length, 1);
+  assert.deepEqual([wall[0].assetId, wall[0].copies, wall[0].protected, wall[0].tags],
+    [manual, 2, true, [...sample.tags].sort()]);
+  const ref = { scope: 'wall', expectedOwnerId: user.id, baseRow: 1 };
+  assert.equal((await request('photos/tag', {}, { ...ref, assetId, date, action: 'add', tag: '仅归档日' })).status, 200);
+  assert.deepEqual((await list('wall', today))[0].tags, []);
+  assert.deepEqual((await list('all')).map((row: any) => [row.assetId, row.workDate, row.tags]),
+    [[manual, today, []], [assetId, date, [...sample.tags, '仅归档日'].sort()]]);
+  for (const [id, day] of [[manual, today], [assetId, date]]) {
+    const row = (await list('wall', day))[0];
+    assert.deepEqual([row.assetId, row.copies, row.protected], [id, 1, true]);
+    assert.equal((await request('photos/purge', {}, { ...ref, assetId: id, date: day })).status, 409);
+  }
+  assert.deepEqual((await list('all')).map((row: any) => row.assetId), [manual, assetId]);
+  assert.deepEqual(store.listAssetsByDate(user.id, date), []);
+  assert.deepEqual(store.listAssetsByDate(user.id, today).map(row => row.asset_id), [manual]);
+});
+
 test('重复入墙保留修改过的标签，旧的画板入口不能认领，撕掉后不复活', async t => {
   const { store, request } = await fixture(t);
   const results = await Promise.all([store.createWallPhoto(user.id, sample), store.createWallPhoto(user.id, sample)]);

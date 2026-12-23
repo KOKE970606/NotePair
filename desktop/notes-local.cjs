@@ -20,7 +20,7 @@ const DAILY_DRINKS = [
 const dailyDrinkId = (key, date) => `${key}-${date}`;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const LIMITS = { x: [0, 20_000], y: [0, 20_000], width: [220, 760], height: [180, 940], z: [0, 100_000] };
-const SKETCH_LIMITS = { width: [460, 1080], height: [280, 940] };
+const SKETCH_LIMITS = { width: [460, 1080], height: [280, 20_000] };
 const DEFAULT_ZONE = 'Asia/Singapore';
 // 没登录时的提示；登录成功后要清掉，不能留到登录以后。
 const LOGIN_HINT = '请先登录';
@@ -873,7 +873,7 @@ function createNotesDesktop({
     const current = () => user?.id === ownerId && session === photoSession && !purged.has(photoKey(ownerId, assetId)) &&
       (sketchId === undefined || hasSketchImage(sketchId, assetId));
     if (!current()) return null;
-    const mime = assetRecords.get(assetId)?.mime || photoSession?.listed.get(assetId) || 'image/png';
+    const mime = assetRecords.get(assetId)?.mime || photoSession?.listed.get(assetId)?.mime || 'image/png';
     const localBytes = await local.readAssetBytes(ownerId, assetId).catch(() => null);
     if (!current()) return null;
     if (localBytes) return { mime, data: localBytes };
@@ -1010,7 +1010,7 @@ function createNotesDesktop({
           asset.noteId !== (toBoard ? null : noteId)) return stale;
       acceptMovedPaper(paper, original, note);
       rememberRemoteAsset(expectedOwnerId, workDate, asset, () => true);
-      if (!toBoard) photoSession.listed.delete(assetId);
+      photoSession.listed.delete(assetId);
       lastSyncAt = new Date().toISOString();
       await Promise.allSettled([persist(paper), assetRecords.get(assetId).pendingWrite]);
       if (user?.id !== expectedOwnerId || needsLogin) return stale;
@@ -1235,14 +1235,48 @@ function createNotesDesktop({
     return !stopped && !needsLogin && user && user.id === photoSession?.owner ? user.id : null;
   }
 
+  // 只在稿件正文变化时重建引用，不能为每张缩略图或每次广播重复解析长画布。
+  const photoRefs = new WeakMap();
+  function referencesPhoto(draft, id) {
+    if (!draft || draft.deleted || draft.placement.color !== SKETCH_COLOR) return false;
+    let refs = photoRefs.get(draft);
+    if (!refs || refs.body !== draft.body) {
+      refs = { body: draft.body, ids: new Set(sketchImages(sketchSheet(draft.body)).map(shape => shape.assetId)) };
+      photoRefs.set(draft, refs);
+    }
+    return refs.ids.has(id);
+  }
+
+  // 历史页未必在本机打开过，归属由主机核对。已有的本机稿不能因迟到的列表回执重新露出已移走的图。
+  function visiblePhotoSource(owner, id, noteId, date) {
+    const asset = assetRecords.get(id);
+    if (purged.has(photoKey(owner, id)) || (asset && (asset.ownerId !== owner || asset.workDate !== date ||
+        asset.deleted || asset.purged || (asset.noteId ?? null) !== (noteId ?? null)))) return false;
+    if (noteId == null) return true;
+    if (typeof noteId !== 'string' || !NOTE_ID.test(noteId) || (asset && !asset.uploaded)) return false;
+    const paper = records.get(noteId);
+    return !paper || (paper.ownerId === owner && paper.workDate === date && referencesPhoto(paper.desired, id));
+  }
+
   /** 墙上仅能读取这个登录会话列出的图，预览原图不驻留在缩图缓存。 */
   async function photoImage(assetId, full = false) {
     const owner = photoOwner();
     const session = photoSession;
-    const active = () => owner && session === photoSession && owner === photoOwner() &&
-      session.listed.has(assetId) && !purged.has(photoKey(owner, assetId)) && assetRecords.get(assetId)?.noteId == null;
+    const item = session?.listed.get(assetId);
+    // 同一页刷新标签时可以复用取图中的任务，只有来源变化才撤回原图权限。
+    const active = () => {
+      const current = session?.listed.get(assetId);
+      return owner && session === photoSession && owner === photoOwner() && item && current &&
+        current.noteId === item.noteId && current.workDate === item.workDate &&
+        visiblePhotoSource(owner, assetId, item.noteId, item.workDate);
+    };
     if (!active()) return '';
     const read = async () => {
+      if (item.noteId != null) {
+        const data = await penPhotoFile({ id: assetId, date: item.workDate, sketchId: item.noteId,
+          rowVersion: item.rowVersion, bytes: item.bytes, mime: item.mime }, false).catch(() => null);
+        return data && active() ? { mime: item.mime, data } : null;
+      }
       const file = await readAsset(assetId);
       if (!file || !active() || !/^image\/(png|jpeg|gif|webp)$/i.test(file.mime)) return null;
       return file;
@@ -1331,14 +1365,18 @@ function createNotesDesktop({
     return '';
   }
 
-  // 只供主进程的熊 CLI 用。账号、日期和行版本交主机再验，原图不经管道或缓存。
+  // CLI 和照片墙板图共用。账号、日期、行版本和实际板内引用交主机再验，原图不经命名管道。
   async function penPhotoFile(photo, digest) {
     const owner = photoOwner(), session = photoSession;
     const active = () => owner && session === photoSession && owner === photoOwner() &&
-      !purged.has(photoKey(owner, photo.id)) && assetRecords.get(photo.id)?.noteId == null;
+      visiblePhotoSource(owner, photo.id, photo.sketchId, photo.date);
     if (!active()) throw Error('照片墙会话已变化');
     const query = new URLSearchParams({ expectedOwnerId: owner, id: photo.id, date: photo.date,
       rowVersion: String(photo.rowVersion), digest: digest ? '1' : '0' });
+    if (photo.sketchId) {
+      query.set('scope', 'all');
+      query.set('noteId', photo.sketchId);
+    }
     const response = await call(base + '/api/notes/photos/image?' + query, { signal: AbortSignal.timeout(timeouts.defaultMs) });
     if (response.status === 401 && active()) detachUser('登录已失效，请重新登录');
     if (response.status === 404) throw Error('请先更新主机再查看缩略图或查重');
@@ -1347,6 +1385,7 @@ function createNotesDesktop({
     if (digest) {
       const data = await response.json();
       if (!active() || data?.ownerId !== owner || data.id !== photo.id || data.date !== photo.date ||
+          (data.noteId ?? null) !== (photo.sketchId ?? null) ||
           data.rowVersion !== photo.rowVersion || !/^[a-f0-9]{64}$/.test(data.digest)) throw Error('原图比对回执无效');
       return data.digest;
     }
@@ -1363,7 +1402,9 @@ function createNotesDesktop({
     const error = (status, message) => ({ status, data: { error: message } });
     if (!owner) return error(401, '请先登录');
     if (!input || typeof input !== 'object') return error(400, '照片墙请求无效');
-    const { assetId, baseRow, tag, inspection } = input;
+    const { assetId, baseRow, tag, inspection, scope } = input;
+    if (scope != null && !(scope === 'wall' && ['list', 'tag', 'purge'].includes(action)) &&
+        !(scope === 'all' && action === 'list')) return error(400, '照片范围无效');
     let route = '/api/notes/photos';
     let body, record, lock;
     const captions = [];
@@ -1373,13 +1414,13 @@ function createNotesDesktop({
       if (filters.length > 30 || filters.some(name => typeof name !== 'string' || !name.trim() || name.length > 48))
         return error(400, '照片标签无效');
       for (const name of filters) query.append('tag', name);
-      for (const name of ['cursor', 'limit', 'date', 'assetId', 'metadata', 'from', 'to', 'lookup']) {
+      for (const name of ['cursor', 'limit', 'date', 'assetId', 'metadata', 'from', 'to', 'lookup', 'scope']) {
         if (input[name] != null && input[name] !== '') query.set(name, String(input[name]));
       }
       route += '?' + query;
     } else if (action === 'tags' || action === 'organize') {
-      if (!Array.isArray(input.items) || input.items.some(item => !item || purged.has(photoKey(owner, item.id)) ||
-          assetRecords.get(item.id)?.noteId != null)) return error(409, '相纸已变化，请重新预览');
+      if (!Array.isArray(input.items) || input.items.some(item => !item ||
+          !visiblePhotoSource(owner, item.id, item.noteId, item.date))) return error(409, '相纸已变化，请重新预览');
       for (const [index, item] of input.items.entries()) {
         if (item.caption === undefined) continue;
         const cached = assetRecords.get(item.id);
@@ -1395,10 +1436,19 @@ function createNotesDesktop({
       route += '/' + action;
     } else {
       if (!['tag', 'purge'].includes(action) || !session.listed.has(assetId)) return error(400, '请重新打开照片墙');
+      const listed = session.listed.get(assetId);
+      if (!visiblePhotoSource(owner, assetId, listed.noteId, listed.workDate))
+        return error(409, '图片来源已变化，请刷新照片墙');
       if (action === 'tag') {
         if (typeof tag !== 'string' || !['add', 'remove'].includes(input.action)) return error(400, '标签操作无效');
         body = { expectedOwnerId: owner, assetId, tag, action: input.action };
+        if (scope === 'wall' && input.date !== undefined) {
+          if (input.date !== listed.workDate) return error(409, '照片日期已变化，请刷新照片墙');
+          body.date = input.date;
+        }
       } else {
+        if (listed.noteId != null || (inspection === undefined && listed.protected))
+          return error(409, '涂鸦板图片或有多个来源的图片不能从照片墙永久删除');
         if (!Number.isSafeInteger(baseRow) || baseRow < 1) return error(400, '相纸版本无效');
         record = assetRecords.get(assetId);
         const key = photoKey(owner, assetId);
@@ -1421,6 +1471,7 @@ function createNotesDesktop({
         lock = key;
         purging.add(lock);
       }
+      if (scope === 'wall') body.scope = scope;
       route += body.keep ? '/purge-duplicate' : action === 'purge' && inspection !== undefined ? '/purge-confirmed' : '/' + action;
     }
     try {
@@ -1462,15 +1513,24 @@ function createNotesDesktop({
         broadcast();
       }
       if (status === 200 && action === 'list') {
-        if (!Array.isArray(data.items)) return error(502, '照片墙暂时不可读');
+        if (!Array.isArray(data.items) || (data.scope != null && data.scope !== scope))
+          return error(502, '照片墙暂时不可读');
+        // 旧主机不回显范围，只接受原有的独立相纸。
         data.items = data.items.filter(item => typeof item?.assetId === 'string' && NOTE_ID.test(item.assetId) &&
-          !purged.has(photoKey(owner, item.assetId)) && assetRecords.get(item.assetId)?.noteId == null);
+          (item.noteId == null || (data.scope && (!assetId || input.lookup))) &&
+          visiblePhotoSource(owner, item.assetId, item.noteId, item.workDate));
         if (assetId && !input.lookup) {
           const blocked = photoPurgeBlock(owner, assetId);
           if (blocked) return error(409, blocked);
         }
         if (input.metadata !== 1 || (assetId && !input.lookup)) {
-          for (const item of data.items) session.listed.set(item.assetId, item.mime);
+          for (const item of data.items) {
+            // CLI 核对单张相纸时不覆盖墙上已经拿到的组保护。
+            const listed = session.listed.get(item.assetId);
+            if (input.metadata === 1 && listed && listed.noteId == null && listed.rowVersion === item.rowVersion) continue;
+            session.listed.set(item.assetId, { mime: item.mime, bytes: item.bytes, noteId: item.noteId,
+              workDate: item.workDate, rowVersion: item.rowVersion, protected: item.protected === true || item.copies > 1 });
+          }
         }
       }
       return { status, data: data || {} };
@@ -1555,8 +1615,17 @@ function createNotesDesktop({
     const localDays = [...records.values()].filter(r => !r.desired.deleted).map(r => r.workDate);
     const shelf = !needsLogin && user?.id === stickerShelf?.owner ? stickerShelf : null;
     if (shelf) for (const [date, rows] of shelf.days) if (rows.length) localDays.push(date);
+    const sketchPhotos = [];
     for (const asset of assetRecords.values()) {
       if (asset.noteId == null && !asset.deleted && !asset.purged) localDays.push(asset.workDate);
+      // 板内移除最后一张图也要在主机收稿后再次刷新；移动文字不改变引用。
+      if (asset.noteId != null) {
+        const paper = records.get(asset.noteId);
+        if (paper && paper.desired.placement.color !== SKETCH_COLOR && paper.synced.placement.color !== SKETCH_COLOR) continue;
+        sketchPhotos.push([asset.assetId, asset.noteId, asset.syncedNoteId, asset.rowVersion,
+          asset.uploaded, asset.deleted, asset.purged, referencesPhoto(paper?.desired, asset.assetId),
+          referencesPhoto(paper?.synced, asset.assetId)].join(':'));
+      }
     }
     const history = [...new Set([...historyDays.keys(), ...localDays])]
       .filter((d) => d < today)
@@ -1580,6 +1649,7 @@ function createNotesDesktop({
       notes: sorted.map(view),
       // 画板图片：主机摆放 + 本机已暂存未上传的，断网时也要能画回来。
       assets: visibleAssets(),
+      sketchPhotoKey: sketchPhotos.length ? crypto.createHash('sha256').update(sketchPhotos.join('|')).digest('hex') : '',
       stickers: (shelf?.days.get(viewDate) || []).map(row => ({ ...row })),
       stickerLibrary: (shelf?.library || []).map(({ art, name }) => ({ art, name })),
       history,

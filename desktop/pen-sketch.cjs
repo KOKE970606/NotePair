@@ -21,6 +21,7 @@ const SKETCH_SIZE_TIERS = {
 const SKETCH_MIN_W = 460;
 const SKETCH_MAX_W = 1080;
 const SKETCH_MIN_H = 280;
+// 仅限制 CLI 默认展开的高度。手动拉长或显式适配过的外框可到整张画布上限。
 const SKETCH_MAX_VISIBLE_H = 940;
 const SKETCH_SAVE_MAX = 190_000;
 const SAFE = { left: 28, right: 28, top: 48, bottom: 64 };
@@ -647,6 +648,14 @@ function shiftAll(shapes, edges, strokes, dx, dy) {
   }
 }
 
+// 只量实际内容与文具留白。已续出的空纸仍留在正文，不计入这次外框排版。
+function fittedSketchHeight(body) {
+  const sheet = JSON.parse(body);
+  if (sheet?.kind !== 'sketch' || sheet.v !== 1 || !Array.isArray(sheet.shapes))
+    throw Error('涂鸦板内容异常，无法调整外框');
+  return canvasHeight({ ...sheet, canvasHeight: undefined });
+}
+
 // 面板只摆可见外框。长纸在正文里记录逻辑高度，移动、删去底部组件时不自动裁掉留白。
 function extendCanvas(sheet, visibleHeight, requested, previousHeight) {
   const bottom = canvasBottom(sheet);
@@ -1045,6 +1054,7 @@ module.exports = {
   SKETCH_MIN_H,
   SKETCH_MAX_H,
   SKETCH_MAX_VISIBLE_H,
+  fittedSketchHeight,
   canvasHeight,
   extendCanvas,
   SKETCH_SAVE_MAX,

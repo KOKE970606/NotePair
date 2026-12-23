@@ -24,8 +24,8 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
     if (!current) return;
     if (!alive(current) || !state.accountEditable) { close(); return; }
     // 不随每一次挪贴重读整墙。日期变化、相纸增减、批注和上传落盘才通知。
-    const key = JSON.stringify([state.viewDate, state.today, state.items.filter(i => i.kind === 'photo')
-      .map(i => [i.id, i.rowVersion, i.dirty])]);
+    const key = JSON.stringify([state.viewDate, state.today, state.sketchPhotoKey,
+      state.items.filter(i => i.kind === 'photo').map(i => [i.id, i.rowVersion, i.dirty])]);
     if (current.key !== key) {
       current.key = key;
       current.win.webContents.send('photos:changed');
@@ -69,13 +69,19 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
     const session = caller(event);
     if (!session || session.deleting) return refused;
     const request = ++session.request;
-    const { cursor, tag } = options || {};
-    const result = await store.photoWall('list', { cursor, tag, limit: 60 });
+    const { cursor, tag, date } = options || {};
+    const today = store.snapshot().today;
+    if (date != null && (typeof date !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(date) || date > today)) return refused;
+    const result = await store.photoWall('list', { scope: 'wall', cursor, tag, limit: 60, ...(date && { date }) });
     if (!alive(session) || request !== session.request) return refused;
     if (result.status === 200) {
       if (result.data.ownerId !== session.owner || !Array.isArray(result.data.items)) return refused;
-      session.page = new Map(result.data.items.map(({ assetId, name, workDate, rowVersion }) =>
-        [assetId, { name, day: workDate, rowVersion }]));
+      if (date && (result.data.scope !== 'wall' || result.data.date !== date ||
+          result.data.items.some(item => item.workDate !== date))) return refused;
+      session.date = date;
+      session.page = new Map(result.data.items.map(item => [item.assetId, { name: item.name, day: item.workDate,
+        rowVersion: item.rowVersion, protected: !!item.noteId || item.copies > 1 || item.protected === true }]));
+      return { ...result, data: { ...result.data, today } };
     }
     return result;
   });
@@ -99,14 +105,15 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
   ipcMain.handle('photos:tag', async (event, assetId, tag, action) => {
     const session = caller(event);
     if (!session?.page.has(assetId) || session.deleting || typeof tag !== 'string' || !['add', 'remove'].includes(action)) return refused;
-    const result = await store.photoWall('tag', { assetId, tag, action });
+    const result = await store.photoWall('tag', { assetId, tag, action, scope: 'wall', ...(session.date && { date: session.date }) });
     return alive(session) ? result : refused;
   });
   ipcMain.handle('photos:purge', async (event, ids) => {
     const session = caller(event);
     if (!session || !dialog || session.deleting || session.saving || confirming || !Array.isArray(ids) || !ids.length || ids.length > 60 ||
         new Set(ids).size !== ids.length || !ids.every(id => session.page.has(id))) return refused;
-    const selection = ids.map(assetId => ({ assetId, baseRow: session.page.get(assetId).rowVersion }));
+    if (ids.some(id => session.page.get(id).protected)) return refused;
+    const selection = ids.map(assetId => ({ assetId, baseRow: session.page.get(assetId).rowVersion, scope: 'wall' }));
     session.deleting = true;
     ++session.request;
     try {

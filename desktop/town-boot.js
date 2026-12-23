@@ -186,7 +186,7 @@ if (floatId && api.passThrough) {
     near(!outside);
     // 按着鼠标（正在拖动、选字）时不切换穿透，免得拖到一半失手。
     if (event.buttons) return;
-    const overTools = !torn.size && !!event.target.closest?.('.tools, .line-menu, dialog, #photoSettings, .sketch-text-card, .sketch-ctx-pop, .sketch-rclick-slip, #stickerPicker');
+    const overTools = !torn.size && !!event.target.closest?.('.tools, .line-menu, dialog, #photoSettings, .sketch-zoom-bar, .sketch-text-card, .sketch-ctx-pop, .sketch-rclick-slip, #stickerPicker');
     const next = outside && !overTools;
     if (next !== through) { through = next; api.passThrough(next); }
   };

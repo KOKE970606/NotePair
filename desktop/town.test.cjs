@@ -157,7 +157,10 @@ test('照片墙独立于小镇，只允许当前账号、主框架和本页图�
   store.photoOwner = () => owner;
   store.photoWall = async (action, data) => {
     calls.push([action, data]);
-    if (action === 'list') return { status: 200, data: { ownerId: owner, items: [{ assetId: 'photo-01', rowVersion: 9 }] } };
+    if (action === 'list') return { status: 200, data: { ownerId: owner, scope: 'wall', date: data.date, items: [
+      { assetId: 'photo-01', rowVersion: 9 }, { assetId: 'board-01', noteId: 'sketch' },
+      { assetId: 'twice-01', copies: 2 }, { assetId: 'other-day', protected: true },
+    ].map(item => ({ ...item, workDate: data.date })) } };
     if (action === 'purge') return { status: 200, data: { purged: true } };
     return { status: 200, data: { ok: true } };
   };
@@ -188,10 +191,19 @@ test('照片墙独立于小镇，只允许当前账号、主框架和本页图�
     assert.equal((await h.handlers.get('photos:list')(foreign, {})).status, 403);
   }
   assert.equal(await call('image', 'photo-01'), '');
-  assert.equal((await call('list', { limit: 999 })).status, 200);
+  assert.equal((await call('list', { date: '2026-11-10' })).status, 403);
+  assert.equal((await call('list', { limit: 999, date: '2026-11-08' })).data.today, '2026-11-09');
+  assert.equal(calls[0][1].scope, 'wall');
+  assert.equal(calls[0][1].date, '2026-11-08');
   assert.equal(calls[0][1].limit, 60);
   assert.equal(await call('image', 'photo-01', true), 'photo-01-full');
   assert.equal((await call('tag', 'photo-01', '配色', 'add')).status, 200);
+  assert.equal(calls.at(-1)[1].scope, 'wall');
+  assert.equal(calls.at(-1)[1].date, '2026-11-08');
+  for (const id of ['board-01', 'twice-01', 'other-day']) {
+    assert.equal((await call('purge', [id])).status, 403);
+    assert.equal((await call('purge', ['photo-01', id])).status, 403);
+  }
   assert.equal((await call('tag', 'photo-01', '配色', 'purge')).status, 403);
   for (const ids of [[], ['陌生图片'], ['photo-01', 'photo-01']]) assert.equal((await call('purge', ids)).status, 403);
   assert.equal(dialogs.length, 0);
@@ -203,7 +215,7 @@ test('照片墙独立于小镇，只允许当前账号、主框架和本页图�
   const first = call('purge', ['photo-01']);
   assert.equal((await call('purge', ['photo-01'])).status, 403);
   assert.deepEqual((await first).data.removed, ['photo-01']);
-  assert.deepEqual(calls.at(-1), ['purge', { assetId: 'photo-01', baseRow: 9 }]);
+  assert.deepEqual(calls.at(-1), ['purge', { assetId: 'photo-01', baseRow: 9, scope: 'wall' }]);
   assert.equal(await call('image', 'photo-01'), '');
   await call('list', {});
   const changing = call('purge', ['photo-01']);
@@ -1088,6 +1100,46 @@ test('导出长图只允许当前纸面与主框架，取消另存或切换账�
   assert.equal(h.windows.length, 1);
 });
 
+test('导出到电脑逐段报告进度，写完才回执文件名，重复导出与写入失败不误报', async t => {
+  const { encodePng } = require('./sketch-export.cjs');
+  const gate = Promise.withResolvers(), entered = Promise.withResolvers();
+  let diskFull = false;
+  const h = setup(t, { extra: {
+    dialog: { showSaveDialog: async () => ({ filePath: 'test/画稿.png' }) },
+    drawSketch: async ({ onRows, scale }) => {
+      assert.equal(scale, 2);
+      const png = await encodePng(1, 2050, async (_, rows) => ({ bitmap: Buffer.alloc(4 * rows), stride: 4 }), onRows);
+      return { png };
+    },
+    writeFile: async (dest, data) => {
+      assert.equal(dest, 'test/画稿.png');
+      assert.equal(data.toString('ascii', 1, 4), 'PNG');
+      if (diskFull) throw Error('空间不足');
+      entered.resolve();
+      await gate.promise;
+    },
+  } });
+  h.controller.show();
+  const [board] = h.windows;
+  const body = JSON.stringify({ kind: 'sketch', v: 1, shapes: [], edges: [], strokes: [], canvasHeight: 1025 });
+  const sheet = await h.add({ color: SKETCH_COLOR, body });
+  assert.equal(h.handlers.has('town:save-sketch-photo'), false);
+  const save = () => h.handlers.get('town:export-sketch')(h.event(board), sheet.id, body, 'zh-CN');
+  let completed = false;
+  const pending = save().then(result => { completed = true; return result; });
+  await entered.promise;
+  assert.equal(completed, false);
+  assert.equal((await save()).busy, true);
+  assert.deepEqual(board.webContents.sent.filter(([ch]) => ch === 'town:sketch-progress')
+    .map(([, p]) => [p.phase, p.done, p.total]), [
+    ['render', 0, 2050], ['render', 1024, 2050], ['render', 2048, 2050], ['render', 2050, 2050], ['write', 0, 0],
+  ]);
+  gate.resolve();
+  assert.deepEqual(await pending, { ok: true, name: '画稿.png' });
+  diskFull = true;
+  assert.equal((await save()).ok, false);
+});
+
 async function sketchPhotos(t) {
   const h = setup(t);
   const owner = '小山', workDate = h.store.state.today;
@@ -1338,13 +1390,17 @@ test('大画板只把当前相纸送进鼠标落到的展开草图，跳过阴�
   assert.equal(sent().length, 1);
 });
 
-test('洗出来的原图叫什么（11-27）：用当初的名字、扩展名跟着真实格式；粘贴进来的叫「NotePair-那天」', () => {
-  assert.equal(originalFileName('海边.JPG', '2026-11-27', 'image/jpeg'), '海边.jpg');
-  assert.equal(originalFileName('猫猫.png', '2026-11-27', 'image/webp'), '猫猫.webp');
-  assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), 'NotePair-2026-11-27.png');
-  assert.equal(originalFileName('', '2026-11-20', 'image/gif'), 'NotePair-2026-11-20.gif');
-  assert.equal(originalFileName('a/b:c?.png', '2026-11-27', 'image/png'), 'abc.png', '去掉文件名里不许有的字');
+test('原图保留来源名或用 NotePair，附保存日和至少三位序号，扩展名跟随真实格式', () => {
+  assert.equal(originalFileName('海边.JPG', '2026-11-27', 'image/jpeg', 2), '海边-2026-11-27-002.jpg');
+  assert.equal(originalFileName('猫猫.png', '2026-11-27', 'image/webp', 1000), '猫猫-2026-11-27-1000.webp');
+  assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), 'NotePair-2026-11-27-001.png');
+  assert.equal(originalFileName('', '2026-11-20', 'image/gif'), 'NotePair-2026-11-20-001.gif');
+  assert.equal(originalFileName('a/b:c?.png', '2026-11-27', 'image/png'), 'abc-2026-11-27-001.png', '去掉文件名里不许有的字');
 });
+
+function fakeCopies(write) {
+  return { now: () => new Date(2026, 11, 23, 0, 1), exists: async () => false, write };
+}
 
 test('照片墙另存历史原图，只接收本页编号，取消、换号和重入都不写文件', async t => {
   const store = fakeStore(), writes = [], reads = [], prompts = [];
@@ -1365,7 +1421,7 @@ test('照片墙另存历史原图，只接收本页编号，取消、换号和�
   } };
   const ui = require('../assets/looseleaf/language.js').create('zh-CN');
   require('./photo-words.js').registerPhotoWords(ui);
-  const h = setup(t, { store, extra: { dialog, photoText: ui.t, downloads: '下载', writeFile: async (file, data) => writes.push([file, data]) } });
+  const h = setup(t, { store, extra: { dialog, photoText: ui.t, downloads: '下载', photoCopies: fakeCopies(async (file, data) => writes.push([file, data])) } });
   h.controller.show();
   h.controller.openPhotos();
   const [board, wall] = h.windows;
@@ -1382,16 +1438,17 @@ test('照片墙另存历史原图，只接收本页编号，取消、换号和�
   assert.equal((await first).ok, true);
   assert.equal(prompts[0].win, wall);
   assert.equal(prompts[0].options.title, '洗一张出来');
-  assert.equal(prompts[0].options.defaultPath, path.join('下载', 'NotePair-2024-04-03.webp'));
+  assert.equal(prompts[0].options.defaultPath, path.join('下载', 'NotePair-2026-12-23-001.webp'));
+  assert.deepEqual(prompts[0].options.filters[0].extensions, ['webp']);
   assert.deepEqual(reads, [['photo-01', true]]);
   assert.deepEqual(writes, [[dest, bytes]]);
   cancel = true;
   ui.set('en');
   assert.equal((await save()).canceled, true);
   assert.equal(prompts[1].options.title, 'Save a copy');
-  assert.equal(prompts[1].options.defaultPath, path.join('D:', '相册', 'NotePair-2024-04-03.webp'));
-  assert.equal(originalFileName('猫猫.png', '', 'image/webp', ui.t), '猫猫.webp');
-  assert.equal(originalFileName('', '', 'image/png', ui.t), 'NotePair-Photo.png');
+  assert.equal(prompts[1].options.defaultPath, path.join('D:', '相册', 'NotePair-2026-12-23-002.webp'));
+  assert.equal(originalFileName('猫猫.png', '2026-12-23', 'image/webp', 3, ui.t), '猫猫-2026-12-23-003.webp');
+  assert.equal(originalFileName('', '', 'image/png', 1, ui.t), 'NotePair-Photo-001.png');
   cancel = false;
   dialog.showSaveDialog = async () => { owner = 'other'; return { filePath: dest }; };
   assert.equal((await save()).ok, false);
@@ -1405,27 +1462,91 @@ test('洗一张出来（11-27）：小镇窗口里弹另存为，写原图字节
   store.assetUrl = async id => (id === 'photo-1' ? `data:image/jpeg;base64,${bytes.toString('base64')}` : '');
   const asked = []; const written = []; let answer = { canceled: false, filePath: path.join('D:', '相册', '海边.jpg') };
   const dialog = { showSaveDialog: async (win, options) => { asked.push({ win, options }); return answer; } };
-  const h = setup(t, { store, extra: { dialog, downloads: path.join('C:', '下载'), writeFile: async (file, data) => { written.push([file, data]); } } });
+  const h = setup(t, { store, extra: { dialog, downloads: path.join('C:', '下载'), photoCopies: fakeCopies(async (file, data) => written.push([file, data])) } });
   h.controller.show();
   const save = (win, id) => h.handlers.get('town:save-image')(h.event(win), id);
 
   assert.deepEqual(await save(h.windows[0], 'photo-1'), { ok: true });
   assert.equal(asked[0].win, h.windows[0]);
-  assert.equal(asked[0].options.defaultPath, path.join('C:', '下载', '海边.jpg'));
+  assert.equal(asked[0].options.defaultPath, path.join('C:', '下载', '海边-2026-12-23-001.jpg'));
   assert.equal(written[0][0], answer.filePath);
   assert.ok(Buffer.from(written[0][1]).equals(bytes), '写的是原图字节');
 
   answer = { canceled: true };
   assert.deepEqual(await save(h.windows[0], 'photo-1'), { ok: true, canceled: true });
-  assert.equal(asked[1].options.defaultPath, path.join('D:', '相册', '海边.jpg'), '记住上次的文件夹');
+  assert.equal(asked[1].options.defaultPath, path.join('D:', '相册', '海边-2026-12-23-002.jpg'), '记住上次的文件夹');
   assert.equal(written.length, 1, '取消不写');
 
   assert.deepEqual(await save(h.windows[0], 'nope'), { ok: false }, '认不出的图不弹');
   answer = { canceled: false, filePath: path.join('D:', '相册', 'x.jpg') };
   h.controller.show();
-  const writeFailing = setup(t, { store, extra: { dialog, downloads: '', writeFile: async () => { throw new Error('满了'); } } });
+  const writeFailing = setup(t, { store, extra: { dialog, downloads: '', photoCopies: fakeCopies(async () => { throw new Error('满了'); }) } });
   writeFailing.controller.show();
   assert.deepEqual(await writeFailing.handlers.get('town:save-image')(writeFailing.event(writeFailing.windows[0]), 'photo-1'), { ok: false }, '没写上就回不成');
+});
+
+test('面板和照片墙共享本机日序号，跨目录、并发、重启不重号，取消不计，独占落盘不覆盖', async t => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'photo-copies-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const other = path.join(dir, 'other');
+  fs.mkdirSync(other);
+  const store = fakeStore();
+  store.items.push({ id: 'photo-1', kind: 'photo', name: 'image.png', day: store.state.today });
+  store.assetUrl = async () => 'data:image/png;base64,YQ==';
+  store.photoOwner = () => 'me';
+  store.photoImage = async () => 'data:image/gif;base64,Yg==';
+  store.photoWall = async () => ({ status: 200, data: { ownerId: 'me', items: [
+    { assetId: 'photo-02', rowVersion: 1, workDate: '2024-04-03', name: '海边.png' },
+  ] } });
+  let now = new Date(2026, 11, 23, 0, 1), saved, choose;
+  const prompts = [];
+  const dialog = { async showSaveDialog(win, { defaultPath }) {
+    prompts.push(defaultPath);
+    return choose ? choose(defaultPath) : { filePath: defaultPath };
+  } };
+  function start() {
+    const photoCopies = { initial: saved, now: () => now, save: value => { saved = { ...value }; } };
+    const h = setup(t, { store, extra: { dialog, downloads: dir, photoCopies } });
+    h.controller.show();
+    const board = () => h.handlers.get('town:save-image')(h.event(h.windows[0]), 'photo-1');
+    return { h, board };
+  }
+  const { h, board } = start();
+  h.controller.openPhotos();
+  const from = h.event(h.windows[1]);
+  await h.handlers.get('photos:list')(from, {});
+  choose = () => ({ canceled: true });
+  assert.deepEqual(await board(), { ok: true, canceled: true });
+  assert.equal(saved, undefined);
+  assert.equal(prompts[0], path.join(dir, 'NotePair-2026-12-23-001.png'));
+  choose = file => ({ filePath: path.join(other, path.basename(file)) });
+  const both = await Promise.all([board(), h.handlers.get('photos:save-image')(from, 'photo-02')]);
+  assert.deepEqual(both, [{ ok: true }, { ok: true }]);
+  assert.equal(prompts[1], prompts[0]);
+  assert.equal(prompts[2], path.join(other, '海边-2026-12-23-002.gif'));
+  assert.equal(fs.readFileSync(path.join(other, path.basename(prompts[0])), 'utf8'), 'a');
+  assert.equal(fs.readFileSync(prompts[2], 'utf8'), 'b');
+  assert.deepEqual(saved, { day: '2026-12-23', number: 2 });
+
+  const again = start().board;
+  const existing = path.join(dir, 'NotePair-2026-12-23-003.png');
+  fs.writeFileSync(existing, 'old');
+  choose = file => { fs.writeFileSync(file, 'occupied', { flag: 'wx' }); return { filePath: file }; };
+  assert.deepEqual(await again(), { ok: true });
+  assert.equal(prompts[3], path.join(dir, 'NotePair-2026-12-23-004.png'));
+  assert.equal(fs.readFileSync(existing, 'utf8'), 'old');
+  assert.equal(fs.readFileSync(prompts[3], 'utf8'), 'occupied');
+  assert.equal(fs.readFileSync(path.join(dir, 'NotePair-2026-12-23-005.png'), 'utf8'), 'a');
+  choose = () => ({ filePath: existing });
+  assert.deepEqual(await again(), { ok: false });
+  assert.equal(fs.readFileSync(existing, 'utf8'), 'old', '手动指定已有文件也不能覆盖');
+  choose = file => { now = new Date(2026, 11, 24, 0, 1); return { filePath: file }; };
+  assert.deepEqual(await again(), { ok: true });
+  assert.deepEqual(saved, { day: '2026-12-24', number: 1 });
+  assert.equal(fs.readFileSync(path.join(dir, 'NotePair-2026-12-24-001.png'), 'utf8'), 'a');
+  choose = () => ({ filePath: path.join(dir, '手填') });
+  assert.deepEqual(await again(), { ok: true });
+  assert.equal(fs.readFileSync(path.join(dir, '手填.png'), 'utf8'), 'a');
 });
 
 test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；整理卡带到今天直通 today；俏皮反馈接线齐全', async t => {
@@ -1585,12 +1706,130 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   controller.shutdown();
 });
 
+if (process.argv.includes('--browser')) test('涂鸦板缩放角可连续跨屏上下拉，板内独立滚动，最底下的字和把手可见', async t => {
+  const browser = await require('playwright').chromium.launch({
+    channel: 'chrome', headless: true, args: ['--allow-file-access-from-files'],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 790 }, reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route(/^https?:/, route => route.abort());
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '长纸', canvasHeight: 20_000, edges: [], strokes: [],
+    shapes: [{ id: 'end', kind: 'rect', text: 'Last line', x: 55, y: 19_848, h: 76, w: 125, fontSize: 16, seed: 11 }] });
+  await page.addInitScript(({ body, color }) => {
+    window.notePairLocale = { initial: 'zh-CN', onChange() {} };
+    const today = '2026-12-22';
+    window.paper = { kind: 'note', id: 'test-001', formal: true, color, body, day: today, formatVersion: 1,
+      width: 550, height: 360, x: 65, y: 80 };
+    const sample = { accountName: 'Demo', today, viewDate: today, timezone: 'Asia/Shanghai', accountEditable: true,
+      editable: true, items: [paper], stickers: [], detached: [] };
+    window.patches = [];
+    window.doubearTown = new Proxy({
+      get: async () => sample, dayMeta: async () => ({}), onMotion: null, passThrough: null,
+      onState(fn) { window.refresh = () => fn(sample); },
+      patch(change) { patches.push(change); Object.assign(paper, change); refresh(); return { ok: true }; },
+    }, { get: (o, k) => k in o ? o[k] : () => Promise.resolve(null) });
+  }, { body, color: SKETCH_COLOR });
+  await page.goto(require('node:url').pathToFileURL(path.join(__dirname, 'town.html')).href);
+  await page.waitForSelector('.sketch-stage.has-template');
+  const stage = page.locator('.sketch-stage');
+  const note = page.locator('.note.is-sketch'), smaller = page.locator('.zoom-out');
+  const original = await note.boundingBox();
+  assert.equal(await smaller.isVisible(), true);
+  await smaller.click();
+  await smaller.click();
+  const small = await note.boundingBox();
+  assert.deepEqual(small, { ...original, width: original.width * .75, height: original.height * .75 });
+  assert.equal(await page.locator('.sketch-zoom').textContent(), '75%');
+  assert.equal(await page.locator('.sketch-svg').evaluate(el => el.getBoundingClientRect().height), 15000);
+  await page.mouse.move(small.x + 100, small.y + 90);
+  await page.mouse.wheel(0, 240);
+  await page.waitForFunction(() => document.querySelector('.sketch-stage').scrollTop > 0);
+  assert.deepEqual(await note.boundingBox(), small);
+  await page.evaluate(() => refresh());
+  assert.deepEqual(await note.boundingBox(), small);
+  await page.locator('.zoom-in').click();
+  assert.equal(await page.locator('.sketch-zoom').textContent(), '90%');
+  await page.locator('.sketch-zoom').click();
+  assert.deepEqual(await note.boundingBox(), original);
+  assert.equal(await page.evaluate(() => patches.length), 0);
+  await stage.evaluate(el => { el.scrollTop = 0; });
+  await stage.dispatchEvent('wheel', { ctrlKey: true, deltaY: 1350 });
+  assert.deepEqual(await page.evaluate(() => [paper.height, viewport.scrollTop]), [360, 0]);
+  const drag = async (down, reached) => {
+    const box = await page.locator('.is-sketch > .resize').boundingBox();
+    const edge = await page.locator('#viewport').boundingBox();
+    await page.mouse.move(box.x + 10, box.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 10, edge.y + (down ? edge.height - 12 : 10), { steps: 5 });
+    await page.waitForFunction(reached, null, { timeout: 5000 });
+    await page.mouse.up();
+  };
+  await drag(true, () => gesture?.frameHeight > 1080);
+  assert.equal(await stage.evaluate(el => el.scrollTop), 1350);
+  await page.evaluate(() => {
+    Object.assign(paper, { height: 19_620, y: 20_000 });
+    refresh();
+    viewport.scrollTop = viewport.scrollHeight;
+  });
+  await drag(true, () => gesture?.frameHeight === 20_000);
+  assert.deepEqual(await page.evaluate(() => [paper.height, board.offsetHeight]), [20_000, 40_055]);
+  const text = await page.locator('.sketch-stage text').filter({ hasText: 'Last line' }).first().boundingBox();
+  assert.ok(text.y > 118 && text.y + text.height < 790);
+  await drag(false, () => gesture?.frameHeight < 19_200);
+  assert.deepEqual(await page.evaluate(() => [patches.length, paper.body]), [3, body]);
+  assert.deepEqual(errors, []);
+});
+
+test('面板长涂鸦板拖出、调整浮窗和折起再展开，保留原来的外框高度', async t => {
+  const h = setup(t);
+  h.controller.show(true);
+  const board = h.windows[0];
+  const sketch = await h.add({ x: 20, y: 60, color: SKETCH_COLOR, height: 20_001 });
+  assert.equal(sketch.height, 20_000);
+  h.ipc.emit('town:drag-start', h.event(board), { id: sketch.id, x: 80, y: 14 });
+  h.cursor({ x: 1500, y: 300 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  h.controller.finishDrag();
+  const win = h.windows[1];
+  assert.equal(win.bounds.height, 940 + 2 * FLOAT_PAD);
+  win.emit('ready-to-show');
+  h.ipc.emit('town:float-size', h.event(win), { id: sketch.id, width: 620, height: 360, done: true });
+  assert.deepEqual(h.store.patches.at(-1), { id: sketch.id, next: { width: 620 }, fromFloat: true });
+  for (const folded of [true, false]) h.ipc.emit('town:fold', h.event(win), { id: sketch.id, folded });
+  assert.equal(win.bounds.height, 360 + 2 * FLOAT_PAD);
+  h.ipc.emit('town:recall', h.event(board), sketch.id);
+  await tickLater();
+  assert.equal(h.store.floating(sketch.id).height, 20_000);
+});
+
+test('新抽空白板按横向 4:3 适配可用宽高，旧尺寸和显式画幅保持不变', async t => {
+  const h = setup(t);
+  h.controller.show(true);
+  const board = h.windows[0];
+  const add = size => h.add({ x: 40, y: 20, color: SKETCH_COLOR, ...size });
+  const previous = await add({ width: 672, height: 716 });
+  for (const [width, height, w, hgt] of [
+    [1072, 800, 960, 720], [1072, 700, 880, 660], [620, 740, 620, 465],
+    [460, 600, 460, 345], [620, 320, 460, 280],
+  ]) {
+    h.ipc.emit('town:viewport', h.event(board), { x: 64, y: 112, width, height, side: 64, scrollLeft: 0, scrollTop: 0 });
+    const item = await add();
+    assert.deepEqual([item.width, item.height], [w, hgt]);
+  }
+  const custom = await add({ width: 510, height: 1200 });
+  assert.deepEqual([custom.width, custom.height], [510, 1200]);
+  assert.deepEqual([previous.width, previous.height], [672, 716]);
+  assert.equal(h.store.patches.length, 0);
+});
+
 test('草图纸有独立默认尺寸、宽高上限和 232×164 折起缩略卡', async (t) => {
   const h = setup(t);
   h.controller.show(true);
   const sketch = await h.add({ x: 80, y: 60, color: SKETCH_COLOR });
-  assert.equal(sketch.width, 672);
-  assert.equal(sketch.height, 716);
+  assert.equal(sketch.width, 960);
+  assert.equal(sketch.height, 720);
 
   const regular = await h.add({ x: 100, y: 80, color: COLORS[0], width: 1080, height: 940 });
   assert.equal(regular.width, 760);

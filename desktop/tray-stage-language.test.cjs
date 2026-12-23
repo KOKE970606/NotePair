@@ -81,10 +81,12 @@ function element(tag, cls = '') {
     tagName: tag.toUpperCase(), dataset: {}, style: { setProperty() {} }, children: [],
     className: cls, isConnected: true, clientWidth: 1200, clientHeight: 800,
     setAttribute(name, value) { this[name] = value; },
+    select() { this.selected = true; },
     append(...nodes) { for (const n of nodes) { n.parentElement = this; this.children.push(n); } },
     appendChild(n) { this.append(n); return n; },
     remove() {
       this.isConnected = false;
+      this.onRemove?.();
       this.parentElement.children = this.parentElement.children.filter(n => n !== this);
     },
     set innerHTML(value) {
@@ -187,10 +189,14 @@ async function stage(initial) {
   root.append(icons, layer);
   document.append(title, root);
   document.documentElement = {};
+  document.hasFocus = () => true;
   document.getElementById = id => ({ stage: root, deskIcons: icons, boxesLayer: layer })[id];
   document.createElement = tag => {
     const n = element(tag);
     n.focus = () => { document.activeElement = n; };
+    n.onRemove = () => {
+      if (document.activeElement?.parentElement === n) document.activeElement = null;
+    };
     return n;
   };
   const calls = [], timers = new Map();
@@ -204,13 +210,17 @@ async function stage(initial) {
     loose: [{ ...item('file', '中文混排VeryLongDesktopShortcut.lnk'), x: -810, y: 20 },
       { ...item('sys', '回收站'), x: -810, y: 120, isVirtual: true }],
   };
-  const replies = { getState: () => structuredClone(data) };
+  const replies = {
+    getState: () => structuredClone(data), dragTarget: () => 'desktop',
+    beginRename: ({ parsePath }) => ({ ok: true, token: 'source', stem: path.parse(parsePath).name, directory: false }),
+  };
   const api = {
     onState(fn) { stateListener = fn; }, onBlur() {},
     setStageShape(rects) { api.shape = rects; },
   };
   for (const name of ['getState', 'stageReady', 'focusWindow', 'updateBox', 'copyItems', 'pasteItems', 'deleteItem',
-    'putItem', 'removeItem', 'dropExternal', 'dissolveBox', 'moveLoose', 'getFeel']) {
+    'putItem', 'removeItem', 'dropExternal', 'dissolveBox', 'moveLoose', 'getFeel', 'dragTarget', 'dragFile',
+    'launchItem', 'contextMenu', 'beginRename', 'renameItem']) {
     api[name] = async (...args) => {
       calls.push([name, ...args]);
       if (replies[name]) return replies[name](...args);
@@ -240,6 +250,76 @@ async function stage(initial) {
   const push = notice => stateListener({ ...structuredClone(data), notice });
   return { win, document, title, one, all, data, calls, api, replies, timers, change, key, push };
 }
+
+test('散放与盒内项目交给外部应用，交接前释放捕获，拖回和拒收不改位置或归属', async () => {
+  for (const [selector, key, box] of [['.desk-icon', 'file', null], ['.phys-item', 'k0', 'one']]) {
+    const { win, one, calls, replies, api } = await stage('en');
+    const el = one(selector);
+    const pending = Promise.withResolvers();
+    replies.dragTarget = () => 'external';
+    replies.dragFile = () => pending.promise;
+    await el.fire('pointerdown');
+    await win.fire('pointermove', { clientX: 210, clientY: 210 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(el.capture, null);
+    assert.equal(el.style.opacity, '');
+    assert.equal(one('.drag-ghost'), null);
+    assert.ok(api.shape.length);
+    assert.deepEqual(calls.filter(c => c[0] === 'dragFile'), [['dragFile', key, box]]);
+    const dataTransfer = { getData: () => 'Q:\\sample.txt' };
+    await one('.glass-box').fire('dragover', { dataTransfer });
+    assert.equal(dataTransfer.dropEffect, 'none');
+    await one('.glass-box').fire('drop', { dataTransfer });
+    await win.fire('pointerup', { clientX: 210, clientY: 210 });
+    pending.resolve({ ok: true, copied: false });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.some(c => ['putItem', 'removeItem', 'moveLoose', 'dropExternal'].includes(c[0])), false);
+  }
+});
+
+test('外拖没收到确认时提示检查输入框，主动取消和复制成功不提示', async () => {
+  for (const outcome of ['start', 'refused', 'timeout', 'cancel', 'copy']) {
+    const { win, one, replies, change } = await stage('zh-CN');
+    replies.dragTarget = () => 'external';
+    replies.dragFile = () => ({ ok: true, copied: outcome === 'copy', outcome });
+    await one('.desk-icon').fire('pointerdown');
+    await win.fire('pointermove', { clientX: 220, clientY: 210 });
+    await new Promise(resolve => setImmediate(resolve));
+    const slip = one('.storage-slip');
+    if (outcome === 'cancel' || outcome === 'copy') assert.ok(!slip?.textContent);
+    else if (outcome === 'start') assert.match(slip.textContent, /稍停/);
+    else {
+      assert.match(slip.textContent, /检查输入框/);
+      change('en');
+      assert.match(slip.textContent, /input box/);
+    }
+  }
+});
+
+test('外拖探测合并移动，快松、失焦、Esc、下一次手势和迟到回执不会误投', async () => {
+  for (const end of ['up', 'escape', 'cancel', 'next', 'failed']) {
+    const { win, one, calls, replies, key } = await stage('zh-CN');
+    const probe = Promise.withResolvers(), release = Promise.withResolvers();
+    replies.dragTarget = point => point ? release.promise : probe.promise;
+    const el = one(end === 'up' ? '.desk-icon' : '.phys-item');
+    await el.fire('pointerdown');
+    for (let i = 0; i < 30; i++) await win.fire('pointermove', { clientX: 200 + i, clientY: 120 });
+    assert.equal(calls.filter(c => c[0] === 'dragTarget').length, 1);
+    if (end === 'cancel') await win.fire('pointercancel');
+    else if (end === 'escape') await key('Escape');
+    else {
+      await win.fire('pointerup', { clientX: 210, clientY: 210 });
+      const pos = calls.filter(c => c[0] === 'dragTarget')[1][1];
+      assert.deepEqual({ ...pos }, { x: -990, y: 130 });
+      if (end === 'next') await el.fire('pointerdown');
+      if (end === 'failed') release.reject(Error('timeout'));
+      else release.resolve(end === 'next' ? 'desktop' : 'external');
+    }
+    probe.resolve('external');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.some(c => ['dragFile', 'putItem', 'removeItem', 'moveLoose'].includes(c[0])), false);
+  }
+});
 
 test('双语冷启动与往返，原位保留盒名、路径、草稿、选区、配色、主题与滚动', async () => {
   for (const initial of ['zh-CN', 'en']) {
@@ -420,6 +500,176 @@ test('拖进、拖出与解除的异步异常只显示当前语言，系统已�
   await [...timers.values()].find(t => t.ms === 40).fn();
   assert.equal(slip(), groups.tray.dissolve[0]);
   assert.equal(calls.filter(([name]) => name === 'dissolveBox').length, 1);
+});
+
+test('回收站空满只换图，不重置选择、滚动或项目位置', async () => {
+  const { win, all, one, push, data } = await stage('zh-CN');
+  const bin = all('.desk-icon').find(el => el.dataset.key === 'sys');
+  await bin.fire('pointerdown');
+  await win.fire('pointerup');
+  assert.equal(bin.classList.contains('is-selected'), true);
+  const left = bin.style.left, top = bin.style.top;
+  data.loose[1].iconUrl = 'file:///Q:/cache/sys-v2-full.png';
+  push();
+  const again = all('.desk-icon').find(el => el.dataset.key === 'sys');
+  assert.equal(again, bin);
+  assert.equal(again.classList.contains('is-selected'), true);
+  assert.equal(again.style.left, left);
+  assert.equal(again.style.top, top);
+  assert.equal(again.querySelector('.desk-ico').src, 'file:///Q:/cache/sys-v2-full.png');
+  assert.equal(one('.desk-name').textContent.includes('中文混排'), true);
+});
+
+test('选中后再点文字或按 F2 才改名，双击仍打开，输入法与切语言保留草稿', async () => {
+  const { win, one, all, calls, replies, timers, change, key, data, push } = await stage('zh-CN');
+  const icon = all('.desk-icon').find(el => el.dataset.key === 'file');
+  const label = icon.querySelector('.desk-name');
+  replies.launchItem = () => ({ ok: true });
+  replies.renameItem = (itemKey, boxId, name) => ({ ok: true, key: 'file', state: structuredClone(data) });
+  await icon.fire('pointerdown');
+  await win.fire('pointerup');
+  await icon.fire('pointerdown', { target: label });
+  await win.fire('pointerup');
+  const wait = [...timers.values()].find(timer => timer.ms === 500);
+  assert.ok(wait, '已选后再点文字要等双击间隔');
+  await icon.fire('dblclick');
+  assert.equal([...timers.values()].includes(wait), false);
+  assert.equal(calls.some(([name]) => name === 'launchItem'), true);
+  await icon.fire('pointerdown', { target: label });
+  await win.fire('pointerup');
+  [...timers.values()].find(timer => timer.ms === 500).fn();
+  await new Promise(resolve => setImmediate(resolve));
+  const input = icon.querySelector('.desk-rename');
+  assert.equal(input.value, '中文混排VeryLongDesktopShortcut');
+  assert.equal(icon.querySelector('.desk-suffix').textContent, '.lnk');
+  input.value = '新名字';
+  await input.fire('compositionstart');
+  await input.fire('keydown', { key: 'Enter', isComposing: true });
+  assert.equal(calls.some(([name]) => name === 'renameItem'), false);
+  await input.fire('compositionend');
+  change('en');
+  assert.equal(icon.querySelector('.desk-rename').value, '新名字');
+  await input.fire('keydown', { key: 'Enter' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.filter(([name]) => name === 'renameItem').at(-1).slice(1), ['file', null, '新名字', data.loose[0].parsePath, 'source']);
+  await icon.fire('pointerdown');
+  await win.fire('pointerup');
+  await key('F2');
+  assert.ok(icon.querySelector('.desk-rename'));
+  await icon.querySelector('.desk-rename').fire('keydown', { key: 'Escape' });
+  assert.equal(icon.querySelector('.desk-rename'), null);
+  const sys = all('.desk-icon').find(el => el.dataset.key === 'sys');
+  await sys.fire('pointerdown');
+  await win.fire('pointerup');
+  await key('F2');
+  assert.equal(sys.querySelector('.desk-rename'), null);
+  const cell = all('.phys-item').find(el => el.dataset.key === 'k0');
+  await cell.fire('pointerdown');
+  await win.fire('pointerup');
+  await key('F2');
+  const boxInput = cell.querySelector('.desk-rename');
+  assert.ok(boxInput);
+  boxInput.value = '盒内草稿';
+  push();
+  assert.equal(cell.querySelector('.desk-rename').value, '盒内草稿');
+  await boxInput.fire('keydown', { key: 'Escape' });
+});
+
+test('系统双击间隔内、按修饰键、慢点后换选或开始拖动，不启动迟到的改名', async () => {
+  const { one, win, timers, calls, data, push } = await stage('en');
+  data.doubleClickMs = 730;
+  push();
+  const icon = one('.desk-icon'), target = one('.desk-name');
+  const click = async (timeStamp, extra) => {
+    await icon.fire('pointerdown', { target, timeStamp, ...extra });
+    await win.fire('pointerup');
+  };
+  const wait = () => [...timers.values()].find(timer => timer.ms === 730);
+  await click(10);
+  await click(700);
+  assert.equal(wait(), undefined);
+  await click(1600, { shiftKey: true });
+  await win.fire('keydown', { key: 'F2', ctrlKey: true });
+  assert.equal(wait(), undefined);
+  await click(2500);
+  assert.ok(wait());
+  await one('.phys-item').fire('pointerdown');
+  await win.fire('pointerup');
+  assert.equal(wait(), undefined);
+  await click(3400);
+  await click(4300);
+  assert.ok(wait());
+  await icon.fire('pointerdown', { target, timeStamp: 4400 });
+  await win.fire('pointermove', { clientX: 150 });
+  await win.fire('pointercancel');
+  assert.equal(wait(), undefined);
+  assert.equal(calls.some(([name]) => name === 'beginRename'), false);
+});
+
+test('身份回执迟到不丢键入，Enter 与失焦只提交一次，改名回执不抢回新选择', async () => {
+  const { one, win, key, replies, calls, data, push } = await stage('en');
+  const prepare = Promise.withResolvers(), submit = Promise.withResolvers();
+  replies.beginRename = () => prepare.promise;
+  replies.renameItem = () => submit.promise;
+  await one('.desk-icon').fire('pointerdown');
+  await win.fire('pointerup');
+  const ready = key('F2');
+  const input = one('.desk-rename');
+  input.value = '新文件';
+  await input.fire('keydown', { key: 'Enter' });
+  await input.fire('blur');
+  assert.equal(calls.some(([name]) => name === 'renameItem'), false);
+  prepare.resolve({ ok: true, token: 'tracked', stem: '原文件', directory: false });
+  await ready;
+  await input.fire('blur');
+  assert.deepEqual(calls.filter(([name]) => name === 'renameItem'),
+    [['renameItem', 'file', null, '新文件', data.loose[0].parsePath, 'tracked']]);
+  const other = one('.phys-item');
+  await other.fire('pointerdown');
+  await win.fire('pointerup');
+  data.loose[0].key = 'new';
+  push();
+  submit.resolve({ ok: true, key: 'new', state: structuredClone(data) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(other.classList.contains('is-selected'), true);
+  assert.equal(one('.desk-rename'), null);
+});
+
+test('准备失败提示，换盒、销毁和未改不写，原位换键后 Delete 只交新项目给替身', async () => {
+  const { one, win, key, replies, calls, data, push } = await stage('en');
+  await one('.desk-icon').fire('pointerdown');
+  await win.fire('pointerup');
+  replies.beginRename = () => ({ ok: false, reason: 'missing' });
+  await key('F2');
+  assert.equal(one('.desk-rename'), null);
+  assert.equal(one('.storage-slip').textContent, groups.tray.rename[1]);
+  replies.beginRename = () => ({ ok: true, token: 'abc', directory: true, stem: '文件夹.点' });
+  await key('F2');
+  assert.equal(one('.desk-rename').value, '文件夹.点');
+  assert.equal(one('.desk-suffix'), null);
+  await one('.desk-rename').fire('keydown', { key: 'Enter' });
+  await key('F2');
+  one('.desk-rename').value = '临时';
+  data.boxes[1].items.push(data.loose.shift());
+  push();
+  assert.equal(one('.desk-rename'), null);
+  await key('F2');
+  one('.desk-rename').value = '临时';
+  await win.fire('pagehide');
+  assert.equal(one('.desk-rename'), null);
+  assert.equal(calls.some(([name]) => name === 'renameItem'), false);
+  replies.renameItem = () => {
+    Object.assign(data.boxes[1].items[0], { key: 'new', parsePath: 'Q:/test/new', name: 'new' });
+    push();
+    return { ok: true, key: 'new', state: structuredClone(data) };
+  };
+  await key('F2');
+  one('.desk-rename').value = 'new';
+  await one('.desk-rename').fire('keydown', { key: 'Enter' });
+  await new Promise(resolve => setImmediate(resolve));
+  replies.deleteItem = () => ({ ok: false, reason: 'busy' });
+  await key('Delete');
+  assert.deepEqual(calls.find(([name]) => name === 'deleteItem'), ['deleteItem', 'Q:/test/new', 'new', 'two']);
 });
 
 test('Delete 的未删、未知及已删未存分开表达，回执不覆盖主进程专用提示', async () => {

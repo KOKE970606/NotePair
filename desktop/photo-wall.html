@@ -60,6 +60,16 @@
         <button id="next" title="下一页" aria-label="下一页" data-msg="photoWall.nextPage:title photoWall.nextPage:aria-label"></button>
       </nav>
       <div class="end">
+        <div id="dateFilter" hidden>
+          <button id="pickDate" aria-label="按日期找照片" title="按日期找照片" data-msg="photoWall.pickDate:aria-label photoWall.pickDate:title">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 5.3 20.7 5l.4 15.6-17.8.3Z" fill="#fffaf0"/><path d="m3.4 10.2 17.2-.3M7.5 3l.1 4.1m8.5-4.3-.2 4.1"/><path d="m8.5 15 2.3 2 4.7-4.4" stroke="#b25138"/>
+            </svg>
+            <span id="dateValue"></span>
+          </button>
+          <input id="wallDateInput" type="date" tabindex="-1" aria-label="选择日期" data-msg="photoWall.pickDate:aria-label">
+          <button id="clearDate" hidden aria-label="清除日期" title="清除日期" data-msg="photoWall.clearDate:aria-label photoWall.clearDate:title">×</button>
+        </div>
         <button id="refresh" title="看看有没有新相纸" aria-label="刷新照片墙" data-msg="photoWall.refreshTitle:title photoWall.refreshLabel:aria-label">↻</button>
         <button id="help" title="怎么整理照片" aria-label="整理说明" data-msg="photoWall.helpMark photoWall.helpTitle:title photoWall.helpLabel:aria-label">？</button>
       </div>

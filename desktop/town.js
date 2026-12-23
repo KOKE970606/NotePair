@@ -21,7 +21,6 @@ const PLAIN_TEA_COLOR = '#d8e9bd';
 const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR, PLAIN_TEA_COLOR];
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 const SKETCH_COLOR = '#ffffff';
-const SKETCH_SIZE = { width: 672, height: 716 };
 const isSketch = item => !!item && item.color === SKETCH_COLOR;
 /** 星的编号。 */
 const STAR_KEY = /^[a-z0-9]{4,16}$/;
@@ -148,6 +147,13 @@ function catchKb() {
 }
 if (town) {
   document.body.classList.add('town');
+  // 记住这页上最后拿起的相纸或贴纸。只调显示顺序，不重挂节点，保留批注光标和拖动捕获。
+  board.addEventListener('pointerdown', event => {
+    const media = event.target.closest('.note.photo, .board-sticker');
+    if (!media || media.parentElement !== board || event.button !== 0 || media.classList.contains('is-front-media')) return;
+    board.querySelector('.is-front-media')?.classList.remove('is-front-media');
+    media.classList.add('is-front-media');
+  }, true);
   // 每次打开面板只选一次。翻日、重绘和切语言都不打扰它。
   const bear = document.querySelector('.board-bear img');
   const writing = Math.random() < .3;
@@ -602,7 +608,6 @@ function watchBlank(editor) {
  */
 const ICONS = {
   exportImage: '<path d="M10 3.4 14 3l-.2 7.2 3.7-.2-5.4 6.1-5.7-5.7 3.8-.1Z"/><path class="line" d="M3.5 15.5 4 20l16-.3.3-4.4"/>',
-  insertImage: '<path d="M3.8 5.2 20 4.6 20.4 19.6 4.2 19.6Z"/><path class="line" d="M5.6 17.2 10.2 11.6 13.4 15 15.6 12.6 18.6 17M7 9h5m-2.5-2.5v5"/><circle class="dot" cx="15.6" cy="8.6" r="1.4"/>',
   trayBasket: `<g stroke="#584632" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none" transform="translate(0 1) scale(.5) rotate(4 24 22)">
     <path d="m3.5 21 5-7.3q1-1.5 3-1.4l25 .1q2 0 2.7 1.4l5.5 7.6-6 12-30-.6Z" fill="#cb7857"/>
     <path d="M11 25 5 9.5 6.5 3l5.9 4L18 23" fill="#ffcf67"/>
@@ -804,6 +809,73 @@ function starEntry(item, entries) {
     if (!instance.setStarNote(!on)) tell(isHistory() && !state?.accountEditable ? 'starLogin' : 'starBusy');
   }]);
 }
+// 一扇窗口只挂一张导出纸条。它不跟画布缩放，也不占用同步错误的提示位置。
+let sketchExport = null;
+function syncSketchExport(next) {
+  if (sketchExport && (next.accountName !== state?.accountName || next.templateScope !== state?.templateScope ||
+      next.viewDate !== state?.viewDate || next.today !== state?.today || !next.accountEditable ||
+      !next.items.some(row => row.id === sketchExport.id && isSketch(row)))) clearSketchExport();
+}
+function unlockSketchExport() {
+  for (const button of document.querySelectorAll('.menu-item[data-menu-icon="exportImage"]')) {
+    button.disabled = false;
+  }
+}
+function clearSketchExport() {
+  if (!sketchExport) return;
+  if (!sketchExport.finished) unlockSketchExport();
+  clearTimeout(sketchExport.timer);
+  sketchExport.slip.remove();
+  sketchExport = null;
+}
+function timeSketchExport() {
+  const job = sketchExport;
+  if (!job?.finished) return;
+  clearTimeout(job.timer);
+  if (!document.hidden) job.timer = setTimeout(clearSketchExport, job.phase === 'error' ? 7500 : 5000);
+}
+function paintSketchExport() {
+  const job = sketchExport;
+  if (!job) return;
+  job.slip.dataset.phase = job.phase;
+  job.label.textContent = sketchWord(job.key, job.params);
+  const percent = job.percent;
+  job.progress.hidden = percent == null;
+  job.progress.textContent = percent == null ? '' : percent + '%';
+  job.slip.style.setProperty('--rendered', percent == null ? '0%' : percent + '%');
+}
+function finishSketchExport(job, result) {
+  if (job !== sketchExport) return;
+  if (result?.canceled) return clearSketchExport();
+  job.finished = true;
+  unlockSketchExport();
+  job.percent = null;
+  job.phase = result?.ok ? 'success' : 'error';
+  if (!result?.ok) {
+    const code = result?.errorCode;
+    job.key = result?.busy ? 'exportRunning' : code === 'changed' ? 'exportChanged' :
+      code === 'editing' ? 'exportBusy' : 'exportFailed';
+  } else {
+    const name = typeof result.name === 'string' && result.name.split(/[\\/]/).pop();
+    job.key = name ? 'exportSucceeded' : 'exportComplete';
+    if (name) job.params = { name };
+  }
+  paintSketchExport();
+  timeSketchExport();
+}
+api.onSketchProgress?.(({ id, phase, done, total }) => {
+  const job = sketchExport;
+  if (!job || job.finished || job.id !== id || !['render', 'write'].includes(phase)) return;
+  job.phase = phase;
+  job.key = phase === 'render' ? 'exportRender' : 'exportWrite';
+  job.percent = phase === 'render' && Number.isFinite(total) && total > 0 && Number.isFinite(done) ?
+    Math.max(0, Math.min(100, Math.floor(done * 100 / total))) : null;
+  paintSketchExport();
+});
+NotePair.onChange(paintSketchExport);
+document.addEventListener('visibilitychange', timeSketchExport);
+window.addEventListener('pagehide', clearSketchExport);
+
 /** 「⋯」里的动作只在点开后出现。桌面贴展开后也能撕掉。 */
 const DOODLE_TEMPLATE_ERRORS = {
   '原板或日期变了，请重新打开模板册': 'expired',
@@ -842,10 +914,30 @@ async function applyDoodleTemplate(item, spec) {
 }
 
 async function exportSketchImage(item) {
+  if (sketchExport && !sketchExport.finished) return;
+  clearSketchExport();
+  const slip = document.createElement('div'), label = document.createElement('span'), progress = document.createElement('span');
+  slip.className = 'sketch-export-status';
+  slip.dataset.id = item.id;
+  slip.setAttribute('role', 'status');
+  slip.setAttribute('aria-atomic', 'true');
+  slip.innerHTML = icon('exportImage');
+  label.className = 'sketch-export-label';
+  progress.className = 'sketch-export-progress';
+  slip.append(label, progress);
+  document.body.append(slip);
+  const job = sketchExport = { id: item.id, slip, label, progress, phase: 'prepare', key: 'exportPrepare' };
+  paintSketchExport();
   const editor = sketchEditors.get(item.id);
-  if (!editor?.flush() || pendingImages.has(item.id)) return announce(sketchWord('exportBusy'));
-  const result = await api.exportSketch(item.id, editor.assistBody(), NotePair.locale).catch(() => null);
-  if (!result?.ok && !result?.canceled) announce(() => sketchWord(result?.busy ? 'exportBusy' : 'exportFailed'));
+  if (!state?.accountEditable || !editor) return finishSketchExport(job, { errorCode: 'changed' });
+  try {
+    if (!editor.flush() || pendingImages.has(item.id)) return finishSketchExport(job, { errorCode: 'editing' });
+    const body = editor.assistBody();
+    const result = await api.exportSketch(item.id, body, NotePair.locale);
+    finishSketchExport(job, result);
+  } catch {
+    finishSketchExport(job, null);
+  }
 }
 
 function menuEntries(item) {
@@ -858,7 +950,6 @@ function menuEntries(item) {
   if (isSketch(item)) {
     if (state?.accountEditable) {
       if (isHistory()) entries.push(['bear', actionWord('templates'), () => sketchAssist.open(item.id)]);
-      else entries.push(['insertImage', sketchWord('insertImage'), () => sketchEditors.get(item.id)?.chooseImages()]);
       entries.push(['templateSave', actionWord('favorite'), () => sketchAssist.favorite(item.id)]);
       entries.push(['exportImage', sketchWord('exportImage'), () => exportSketchImage(item)]);
       starEntry(item, entries);
@@ -945,6 +1036,7 @@ function toolsFor(item) {
     for (const [name, label, run, extra] of menuEntries(item)) {
       const entry = iconButton(name, label, () => { if (name !== 'original') closeMenus(); run(); }, `menu-item ${extra || ''}`);
       entry.dataset.menuIcon = name;
+      if (name === 'exportImage') entry.disabled = !!sketchExport && !sketchExport.finished;
       entry.setAttribute('role', 'menuitem');
       entry.insertAdjacentHTML('beforeend', `<span>${label}</span>`);
       menu.append(entry);
@@ -1314,6 +1406,7 @@ function photoSource(item, node) {
 }
 
 let originalId = null;
+let originalVisit = 0;
 let originalAnim = null;
 let originalClosing = false;
 function photoReducedMotion() {
@@ -1380,6 +1473,8 @@ async function showOriginal(id) {
   captionEl.textContent = caption;
   captionEl.hidden = !caption.trim();
   dialog.querySelector('.develop-slip').hidden = true;
+  dialog.querySelector('.develop-tape').disabled = false;
+  originalVisit++;
   originalAnim?.cancel();
   originalAnim = null;
   originalClosing = false;
@@ -1403,13 +1498,13 @@ async function showOriginal(id) {
     originalAnim.finished.catch(() => {}).finally(() => { originalAnim = null; });
   }
 }
-/** 「洗一张出来」：存原图到电脑。存好、取消都不说话；没存上才出一张小纸条。 */
 async function developOriginal() {
-  const slip = document.querySelector('#originalPhoto .develop-slip');
-  slip.hidden = true;
-  if (!originalId) return;
-  const result = await api.saveImage(originalId).catch(() => null);
-  if (!result?.ok) slip.hidden = false;
+  const id = originalId, visit = originalVisit;
+  const dialog = document.getElementById('originalPhoto');
+  if (!id || !dialog.open) return;
+  const { savePhotoCopy } = await (photoCardModule ??= import('./photo-card.js'));
+  return savePhotoCopy(dialog.querySelector('.develop-tape'), dialog.querySelector('.develop-slip'),
+    () => api.saveImage(id), () => visit === originalVisit && originalId === id && dialog.open);
 }
 
 let photoPopInited = false;
@@ -1658,6 +1753,7 @@ function beginGesture(event, id, kind, handle) {
   const centerY = rect.y + (item.kind === 'photo' ? item.height : rect.height) / 2;
   gesture = {
     id, kind, startX: event.screenX, startY: event.screenY, original: { ...item, ...fitOnBoard(item) },
+    scale: sketchEditors.get(id)?.zoom || 1,
     x: event.clientX - rect.x, y: event.clientY - rect.y, centerX, centerY,
     angle: Math.atan2(event.clientY - centerY, event.clientX - centerX),
     scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight, visibleHeight: rect.height,
@@ -1684,9 +1780,15 @@ document.addEventListener('pointermove', event => {
     const sketch = isSketch(gesture.original);
     // 小镇里往右拉不超过画板右沿。
     const room = town && !floatId ? boardWidth() - node.offsetLeft : Infinity;
-    if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : sketch ? 460 : 220, Math.min(photo ? 2000 : sketch ? 1080 : 760, room, gesture.original.width + dx))}px`;
-    if (gesture.kind !== 'resize-x') {
-      const height = Math.max(photo ? 80 : sketch ? 280 : 180, Math.min(photo ? 2000 : 940, gesture.original.height + dy));
+    if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : sketch ? 460 : 220, Math.min(photo ? 2000 : sketch ? 1080 : 760, room, gesture.original.width + Math.round(dx / gesture.scale)))}px`;
+    if (sketch && town && gesture.kind !== 'resize-x') {
+      // 抓住右下角贴着面板边缘可连续拉长或收短，只改外框，不改板内的纸和视图。
+      const direction = Math.sign(dy - (gesture.point?.dy ?? 0)) || gesture.point?.direction || 0;
+      gesture.point = { x: event.clientX, y: event.clientY, dy, direction };
+      resizeSketchFrame();
+      if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollWhileDragging);
+    } else if (gesture.kind !== 'resize-x') {
+      const height = Math.max(photo ? 80 : 180, Math.min(photo ? 2000 : 940, gesture.original.height + dy));
       node.style.setProperty(heightProperty(gesture.original), `${height}px`);
     }
   } else if (!floatId && !state.detached.includes(gesture.id)) {
@@ -1725,7 +1827,13 @@ function updateDraggedItem() {
   const boardOnly = current.original.kind === 'photo' || isTape(current.original);
   const maxLeft = boardOnly ? Math.max(0, board.clientWidth - node.offsetWidth) : Infinity;
   node.style.left = `${Math.min(maxLeft, Math.max(0, current.original.x + dx))}px`;
-  node.style.top = `${Math.max(8, current.original.y + dy + viewport.scrollTop - current.scrollTop)}px`;
+  node.style.top = `${Math.max(8, Math.min(20_000, current.original.y + dy + viewport.scrollTop - current.scrollTop))}px`;
+}
+function resizeSketchFrame() {
+  const height = gesture.original.height + Math.round((gesture.point.dy + viewport.scrollTop - gesture.scrollTop) / gesture.scale);
+  gesture.frameHeight = Math.max(280, Math.min(DoodleTemplates.canvasMaxHeight, height));
+  nodes.get(gesture.id).style.height = gesture.frameHeight + 'px';
+  sketchEditors.get(gesture.id)?.syncFrame();
 }
 function scrollWhileDragging() {
   scrollFrame = 0;
@@ -1737,18 +1845,25 @@ function scrollWhileDragging() {
   const cardNearBottom = gesture.movingDown && y >= rect.top + rect.height * 0.5
     ? gripBottom - rect.bottom + 16 : 0;
   const downwardPressure = Math.max(y - rect.bottom + 56, cardNearBottom);
-  const speed = downwardPressure > 0 ? Math.min(16, Math.ceil(downwardPressure / 4))
+  let speed = downwardPressure > 0 ? Math.min(16, Math.ceil(downwardPressure / 4))
     : y < rect.top + 35 ? -Math.ceil((35 - (y - rect.top)) / 4) : 0;
+  if (gesture.frameHeight) {
+    if (Math.sign(speed) !== gesture.point.direction) return;
+    speed = Math.max((280 - gesture.frameHeight) * gesture.scale, Math.min(speed, (DoodleTemplates.canvasMaxHeight - gesture.frameHeight) * gesture.scale));
+  }
   if (!speed || (speed < 0 && viewport.scrollTop === 0)) return;
   if (speed > 0) {
     const needed = viewport.scrollTop + viewport.clientHeight + 128;
-    board.style.height = `${Math.min(20_940, Math.max(board.offsetHeight, needed))}px`;
+    // 纸的顶边最大坐标仍是 20,000，底边还要容下整张长板和页尾留白。
+    const limit = gesture.frameHeight ? gesture.original.y + DoodleTemplates.canvasMaxHeight * gesture.scale + 55 : 20_940;
+    board.style.height = `${Math.max(board.offsetHeight, Math.min(limit, needed))}px`;
   }
   const before = viewport.scrollTop;
   viewport.scrollTop += speed;
   if (viewport.scrollTop === before) return;
   if (speed > 0) gesture.scrolledDown = true;
-  updateDraggedItem();
+  if (gesture.frameHeight) resizeSketchFrame();
+  else updateDraggedItem();
   scrollFrame = requestAnimationFrame(scrollWhileDragging);
 }
 function endGesture(event) {
@@ -1787,7 +1902,8 @@ function endGesture(event) {
         }
       } else if (!floatId && !state.detached.includes(current.id) && event?.type !== 'pointercancel') {
         // 在小镇里松手：右沿收回画板里，和左边停在 0 一样；拖出窗口的贴已经变成桌面贴，不走这里。
-        const x = Math.max(0, Math.min(parseFloat(node.style.left), boardWidth() - node.offsetWidth));
+        const w = isSketch(current.original) ? current.original.width : node.offsetWidth;
+        const x = Math.max(0, Math.min(parseFloat(node.style.left), boardWidth() - w));
         node.style.left = `${x}px`;
         api.patch({ id: current.id, x, y: parseFloat(node.style.top) });
       }
@@ -1795,7 +1911,7 @@ function endGesture(event) {
       // 桌面贴窗口里拖动只是挪窗口，不动贴里的东西；加高、滚动画板只属于小镇窗口。
       // 原来这里在桌面贴里也加高画板，纸跟着变长、下半截跑出窗口，缩放角和折起的那一条都看不见了。
       if (!floatId) {
-        board.style.height = `${Math.max(current.boardHeight, Math.min(20_940, node.offsetTop + node.offsetHeight + 55))}px`;
+        board.style.height = `${Math.max(current.boardHeight, node.offsetTop + node.offsetHeight + 55)}px`;
         if (town && current.scrolledDown && event?.type === 'pointerup' && current.original.kind === 'note'
             && !state.detached.includes(current.id) && node.offsetHeight <= viewport.clientHeight) {
           const bottom = node.offsetTop + node.offsetHeight + 16;
@@ -1879,8 +1995,20 @@ function localizeBoardBar(next) {
   syncBackToToday(next);
 }
 
+// 只根据可见外框计算滚动范围，缩小时不留下原先的长空白。
+function fitBoardHeight(next = state) {
+  if (!next || floatId) return;
+  const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0,
+    ...(next.stickers || []).map(s => s.y + s.h + 55), ...next.items.filter(item => item.day === next.viewDate).map(item => {
+      const h = item.kind === 'photo' || isSketch(item) ? nodes.get(item.id)?.offsetHeight ?? item.height : item.height;
+      return item.y + h + 55;
+    }));
+  board.style.height = height + 'px';
+}
+
 function render(next) {
   if (!next) return;
+  syncSketchExport(next);
   if (originalId && (next.templateScope !== state?.templateScope || next.viewDate !== state?.viewDate ||
       !next.items.some(row => row.kind === 'photo' && row.id === originalId))) {
     closeOriginal(true);
@@ -1956,13 +2084,8 @@ function render(next) {
   }
   if (!floatId) {
     // 画板不往右撑：东西都收在画板宽里（fitOnBoard），右边留白才空得出来。
-    const width = boardWidth();
-    const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0,
-      ...(next.stickers || []).map(s => s.y + s.h + 55), ...visible.map(item => {
-      const h = item.kind === 'photo' ? nodes.get(item.id).offsetHeight : item.height;
-      return item.y + h + 55;
-    }));
-    board.style.width = `${width}px`; board.style.height = `${height}px`;
+    board.style.width = boardWidth() + 'px';
+    fitBoardHeight(next);
     localizeBoardBar(next);
     void loadDayMeta(next.viewDate);
     syncKit(next);

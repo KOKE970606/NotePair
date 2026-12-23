@@ -6,6 +6,24 @@ const CARD_FALLBACK = {
 };
 const cardWord = key => (typeof globalThis.NotePair?.t === 'function' ? globalThis.NotePair.t('photo.' + key) : CARD_FALLBACK[key]);
 
+// 面板和照片墙共用原图框的提示。翻页或重开后，旧操作不再碰新图的按钮和纸条。
+export async function savePhotoCopy(button, slip, save, current) {
+  if (button.disabled || !current()) return;
+  function show(key) {
+    slip.dataset.msg = 'photo.' + key;
+    slip.textContent = cardWord(key);
+    slip.hidden = false;
+  }
+  button.disabled = true;
+  show('developSaving');
+  let result;
+  try { result = await save(); } catch { result = null; }
+  if (!current()) return;
+  button.disabled = false;
+  if (result?.canceled) slip.hidden = true;
+  else show(result?.ok ? 'developSaved' : 'developFailed');
+}
+
 export function cardBox(img, available, naturalAspect = 4 / 3) {
   const base = Math.min(280, Math.max(190, available * 0.48));
   // 初次放入：照片最大 248×390，按原图比例收进纸卡；原文件不压缩。

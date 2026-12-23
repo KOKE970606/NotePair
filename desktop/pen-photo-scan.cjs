@@ -73,8 +73,10 @@ async function report(state, verify) {
     }
     photos.sort(rank);
     if (photos.length > 1) {
-      const bytes = (photos.length - 1) * photos[0].bytes;
-      exact.push({ suggestedKeep: photos[0].id, potentialBytes: bytes, photos });
+      // 涂鸦板图片只供比对。清理必须留下一张独立相纸，板内引用也不会释放空间。
+      const loose = photos.filter(photo => !photo.sketchId);
+      const bytes = Math.max(0, loose.length - 1) * photos[0].bytes;
+      exact.push({ suggestedKeep: loose[0]?.id ?? null, potentialBytes: bytes, photos });
       potentialBytes += bytes;
     }
     if (!view) continue;

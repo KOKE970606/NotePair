@@ -118,7 +118,11 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   const run = require('node:util').promisify(require('node:child_process').execFile);
   const cli = async (...args) => JSON.parse((await run(process.execPath,
     [join(__dirname, 'cli/doubear.cjs'), '--profile', root, 'photo', ...args], { cwd: root, windowsHide: true })).stdout);
-  // 真实文件经 CLI 送到指定板。保留原板星标、贴纸和连线，图片绝不作为相纸出现。
+  const ref = ({ id, date, version }) => ({ id, date, version });
+  const apply = plan => cli('apply', '--id', plan.id);
+  const organize = items => cli('organize', '--json', JSON.stringify({ items }));
+  const wallItems = async () => (await notes.photoWall('list', { scope: 'wall', date: today })).data.items;
+  // 真实文件经 CLI 送到指定板。照片墙可读和整理，不能当成独立相纸删除。
   const file = join(root, '参考图.gif');
   const fs = require('node:fs/promises');
   await fs.writeFile(file, Buffer.from(gif, 'base64'));
@@ -129,6 +133,7 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   await assert.rejects(image('add', reread.version, '--file', file, '--x', '30'));
   await assert.rejects(image('add', reread.version, '--file', file, '--width', '1200'));
   assert.equal((await readBoard()).version, reread.version);
+  const beforeImage = notes.snapshot().sketchPhotoKey;
   const added = await image('add', reread.version, '--file', file, '--width', '64', '--x', '180', '--y', '120');
   assert.equal(added.shape.kind, 'image');
   assert.equal(added.shape.h, 64);
@@ -136,7 +141,26 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.deepEqual((await readBoard()).shapes.at(-1), added.shape);
   assert.match(await notes.sketchImageUrl(a.id, added.shape.assetId), /^data:image\/gif;base64,/);
   assert.equal(await notes.sketchImageUrl(b.id, added.shape.assetId), '');
-  assert.deepEqual(await list(), []);
+  const imageKey = notes.snapshot().sketchPhotoKey;
+  assert.notEqual(imageKey, beforeImage);
+  const [boardImage] = await list();
+  assert.equal(boardImage.sketchId, a.id);
+  assert.equal(boardImage.id, added.shape.assetId);
+  assert.equal(notes.snapshot().assets.length, 0);
+  assert.equal(await notes.photoImage(boardImage.id, true), '');
+  const [onWall] = await wallItems();
+  assert.equal(onWall.assetId, boardImage.id);
+  assert.equal(onWall.protected, true);
+  assert.equal(await notes.photoImage(boardImage.id, true), 'data:image/gif;base64,' + gif);
+  assert.equal((await notes.photoWall('purge', { scope: 'wall', assetId: boardImage.id, baseRow: boardImage.rowVersion })).status, 409);
+  await assert.rejects(call('photo plan', ref(boardImage)));
+  assert.equal((await cli('duplicates')).scanned, 1);
+  assert.equal((await apply(await organize([{ ...ref(boardImage), caption: '板内参考', add: ['图案'] }]))).applied, true);
+  const [editedImage] = await list();
+  assert.equal(editedImage.caption, '板内参考');
+  assert.deepEqual(editedImage.tags, ['图案']);
+  assert.notEqual(notes.snapshot().sketchPhotoKey, imageKey);
+  assert.equal((await wallItems())[0].rowVersion, editedImage.rowVersion);
   await assert.rejects(image('remove', reread.version, '--shape', added.shape.id));
   for (const shape of [added.shape.assetId, 'a', bear.id]) {
     await assert.rejects(call('sketch image remove', { id: a.id, version: added.version, shape }), /图片组件/);
@@ -154,6 +178,9 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.equal(afterRemoval.starred, true);
   assert.equal((await fs.readFile(file)).toString('base64'), gif);
   assert.deepEqual(await list(), []);
+  assert.deepEqual(await wallItems(), []);
+  assert.equal(await notes.photoImage(editedImage.id, true), '');
+  await assert.rejects(notes.penPhotoFile(editedImage, true));
   for (const name of ['甲', '乙', '丙']) {
     await call('photo add', { name: name + '.gif', data: gif, caption: name === '甲' ? '保留我的批注' : '' });
     assert.ok(await notes._internals.settle());
@@ -161,9 +188,16 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   const range = ['--from', '2000-01-01', '--to', today];
   const all = (await cli('list', ...range)).photos;
   assert.equal(all.length, 3);
-  const ref = ({ id, date, version }) => ({ id, date, version });
+  const grouped = await wallItems();
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].copies, 3);
+  assert.equal(grouped[0].protected, true);
+  for (const action of ['add', 'remove']) {
+    const result = await notes.photoWall('tag', { scope: 'wall', assetId: grouped[0].assetId, tag: '整组', action });
+    assert.equal(result.status, 200);
+    assert.ok((await list()).every(photo => photo.tags.includes('整组') === (action === 'add')));
+  }
   const edit = (items) => cli('tags', '--json', JSON.stringify({ items }));
-  const apply = plan => cli('apply', '--id', plan.id);
   const labels = await edit(all.map(row => ({ ...ref(row), add: ['图案', '草图', '图案'] })));
   assert.deepEqual(labels.changes[0].after, ['图案', '草图']);
   assert.ok((await list()).every(row => !row.tags.length));
@@ -194,7 +228,6 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   // 已有批注的只改标签，空白的补一句。预览和提交都经过真实 CLI。
   const blank = await call('photo add', { name: '空白.gif', data: gif });
   assert.ok(await notes._internals.settle());
-  const organize = items => cli('organize', '--json', JSON.stringify({ items }));
   const fill = (await list()).map(p => ({ ...ref(p), caption: '展台上的雨伞', add: ['花市'] }));
   const preview = await organize(fill);
   assert.equal(preview.overview.captionsToFill, 1);

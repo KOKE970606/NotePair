@@ -192,9 +192,9 @@
   <dialog id="originalPhoto" aria-label="查看原图" data-msg="photo.viewTitle:aria-label">
     <form method="dialog"><button data-dialog-close aria-label="关闭原图" data-msg="photo.closeOriginal:aria-label">×</button></form>
     <img alt="相纸原图" data-msg="photo.originalAlt:alt">
-    <!-- 「洗一张出来」（用户 11-27）：一段可以点的胶带，存原图到电脑；存好了不冒提示，只有没存上时出一张小纸条。 -->
+    <!-- 和照片墙共用保存纸条，取消时收起。 -->
     <div class="develop">
-      <p class="develop-slip" hidden data-msg="photo.developFailed">这张没洗出来，换个文件夹试试。</p>
+      <p class="develop-slip" role="status" hidden data-msg="photo.developFailed">这张没洗出来，换个文件夹试试。</p>
       <button type="button" class="develop-tape" title="保存原图到电脑" data-msg="photo.developTitle:title"><span data-msg="photo.develop">洗一张出来</span><svg viewBox="0 0 16 20" aria-hidden="true"><path d="M8.4 2.2c-.6 4.4.3 9-.5 13.4M3.6 11.4c1.6 1.6 3 3.2 4.3 4.9 1.3-1.9 2.7-3.4 4.6-4.8"/></svg></button>
     </div>
     <p class="original-caption" hidden></p>

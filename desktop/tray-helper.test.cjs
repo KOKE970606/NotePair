@@ -6,7 +6,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { EventEmitter } = require('node:events');
 const { spawn, execFileSync } = require('node:child_process');
-const { createTrayHelper, restoreDesktopOnce, REQUEST_TIMEOUT_MS, CONTEXT_MENU_TIMEOUT_MS, START_TIMEOUT_MS } = require('./tray-helper.cjs');
+const { createTrayHelper, restoreDesktopOnce, REQUEST_TIMEOUT_MS, CONTEXT_MENU_TIMEOUT_MS, FILE_DRAG_TIMEOUT_MS, START_TIMEOUT_MS } = require('./tray-helper.cjs');
 
 function scripted() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-tray-helper-'));
@@ -227,6 +227,10 @@ test('小助手源码只走约定的接口，打包清单带上新文件', () =>
   assert.match(source, /IsPaddedTilePlate/);
   assert.match(source, /-v2\.png/);
   assert.match(source, /SHFileOperation/);
+  assert.match(source, /SHQueryRecycleBinW/);
+  assert.match(source, /FileRenameInfo/);
+  assert.match(source, /-v2-empty\.png/);
+  assert.match(source, /-v2-full\.png/);
   assert.match(source, /FOF_ALLOWUNDO/);
   assert.match(code, /FOF_ALLOWUNDO \| FOF_WANTNUKEWARNING/);
   assert.doesNotMatch(code, /FOF_NOCONFIRMATION|FOF_NOERRORUI|FOF_SILENT/);
@@ -365,6 +369,138 @@ test('收纳盒恢复隐藏和重建的输入子窗、被桌面视图挡住的�
   }
 });
 
+test('枚举失败、缺项或重复不能覆盖已有桌面，完整空列表可交付', async (t) => {
+  const ctx = scripted();
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  await untilReady(ctx);
+  const proc = ctx.children[0];
+  async function list(response) {
+    const pending = ctx.helper.listDesktopItems();
+    await new Promise(resolve => setImmediate(resolve));
+    const { id } = JSON.parse(proc.written.trim().split('\n').at(-1));
+    proc.stdout.emit('data', JSON.stringify({ id, ...response }) + '\n');
+    return pending;
+  }
+  const item = { key: 'a', name: '图', parsePath: 'Q:\\图.png', x: -12, y: 2, isVirtual: false, iconPath: '' };
+  await assert.rejects(list({ ok: false, items: [] }), /list failed/);
+  await assert.rejects(list({ ok: true }), /list failed/);
+  await assert.rejects(list({ ok: true, items: [item, null] }), /incomplete/);
+  await assert.rejects(list({ ok: true, items: [item, item] }), /incomplete/);
+  await assert.rejects(list({ ok: true, items: [{ ...item, parsePath: '' }] }), /incomplete/);
+  assert.deepEqual(await list({ ok: true, items: [] }), []);
+  assert.deepEqual(await list({ ok: true, items: [item] }), [item]);
+});
+
+test('外拖独立超时，迟到成功不接管第二次拖动，未知窗口不冒充落点', async (t) => {
+  const ctx = scripted();
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  await untilReady(ctx);
+  const proc = ctx.children[0];
+  const pending = ctx.helper.dragFile(1, 'Q:\\a.png', 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(FILE_DRAG_TIMEOUT_MS, 18000);
+  const timer = ctx.scheduled.find(item => !item.cleared && item.ms === FILE_DRAG_TIMEOUT_MS);
+  timer.fn();
+  await assert.rejects(pending, /timeout/);
+  const other = ctx.helper.dragFile(1, 'Q:\\b.png', 2);
+  const hover = ctx.helper.dragTarget(1);
+  await new Promise(resolve => setImmediate(resolve));
+  const [old, current, probe] = proc.written.trim().split('\n').map(line => JSON.parse(line));
+  for (const message of [
+    { id: old.id, ok: true, copied: true }, { id: current.id, ok: false, copied: true },
+    { id: probe.id, ok: true, target: 'tooltip' },
+  ]) proc.stdout.emit('data', JSON.stringify(message) + '\n');
+  assert.deepEqual(await other, { ok: false, copied: false });
+  assert.equal(await hover, null);
+});
+
+test('文件外拖的独立 STA 消息不会阻挡探测，旧助手不确认落点', async () => {
+  const ctx = scripted();
+  await untilReady(ctx);
+  const input = ctx.children[0];
+  const drag = ctx.helper.dragFile(11, 'Q:\\桌面\\中文.txt', 1234);
+  const point = ctx.helper.dragTarget(11, { x: -21, y: 68 });
+  await new Promise(resolve => setImmediate(resolve));
+  const [first, second] = input.written.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(first, { cmd: 'dragFile', id: first.id, hwnd: '11', parsePath: 'Q:\\桌面\\中文.txt', at: 1234 });
+  assert.deepEqual(second, { cmd: 'dragTarget', id: second.id, hwnd: '11', x: -21, y: 68 });
+  input.stdout.emit('data', JSON.stringify({ id: second.id, ok: false, error: 'unknown' }) + '\n');
+  assert.equal(await point, null);
+  input.stdout.emit('data', JSON.stringify({ id: first.id, ok: true, copied: false }) + '\n');
+  assert.deepEqual(await drag, { ok: true, copied: false });
+});
+
+test('Shell 变化通知不占用请求编号，订阅失败只报告限制', async () => {
+  const ctx = scripted();
+  await untilReady(ctx);
+  const seen = [];
+  ctx.helper.onShellChange(info => seen.push(info || 'change'));
+  ctx.children[0].stdout.emit('data', '{"type":"shell-change"}\n{"type":"shell-watch","ok":false}\n');
+  assert.deepEqual(seen, ['change', { watch: false }]);
+});
+
+test('Shell 先挂接再订阅能收到限制和首次变化，注销和旧进程晚到不重放', async t => {
+  const ctx = scripted();
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  await untilReady(ctx);
+  const old = ctx.children[0];
+  const signal = '{"type":"shell-change"}\n';
+  old.stdout.emit('data', '{"type":"shell-watch","ok":false}\n' + signal.repeat(30));
+  const seen = [];
+  const unsubscribe = ctx.helper.onShellChange(info => seen.push(info || 'change'));
+  assert.deepEqual(seen, [{ watch: false }, 'change']);
+  unsubscribe();
+  old.stdout.emit('data', signal);
+  old.emit('exit', 1);
+  await untilReady(ctx);
+  old.stdout.emit('data', signal);
+  ctx.helper.onShellChange(info => seen.push(info || 'new'));
+  assert.deepEqual(seen, [{ watch: false }, 'change']);
+  ctx.children[1].stdout.emit('data', signal);
+  assert.deepEqual(seen, [{ watch: false }, 'change', 'new']);
+});
+
+test('外拖只转发已知状态，诊断不含文件名和接收端返回的原文', async t => {
+  const ctx = scripted();
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  await untilReady(ctx);
+  const proc = ctx.children[0];
+  for (const outcome of ['refused', 'cancel', 'start', 'timeout', 'unknown-window']) {
+    const drag = ctx.helper.dragFile(11, 'Q:\\private.txt', 12);
+    await new Promise(resolve => setImmediate(resolve));
+    const { id } = JSON.parse(proc.written.trim().split('\n').at(-1));
+    proc.stdout.emit('data', JSON.stringify({ id, ok: true, copied: false, outcome }) + '\n');
+    assert.equal((await drag).outcome, outcome === 'unknown-window' ? undefined : outcome);
+  }
+  const log = fs.readFileSync(path.join(ctx.dir, 'input.log'), 'utf8');
+  assert.match(log, /外部落点未确认复制/);
+  assert.doesNotMatch(log, /private|unknown-window/);
+});
+
+test('模拟接收端读取原生 CF_HDROP，核对中文、快捷方式、只复制、取消和拖回', {
+  skip: process.platform !== 'win32',
+}, (t) => {
+  const compiler = ['Framework64', 'Framework']
+    .map(name => path.join(process.env.WINDIR, 'Microsoft.NET', name, 'v4.0.30319', 'csc.exe'))
+    .find(file => fs.existsSync(file));
+  if (!compiler) return t.skip('本机没有 .NET Framework 编译器');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-drop-test-'));
+  const exe = path.join(dir, 'FileDragTest.exe');
+  const options = { windowsHide: true, timeout: 30000 };
+  try {
+    execFileSync(compiler, ['/nologo', '/platform:x64', '/main:FileDragTest', '/r:System.Drawing.dll',
+      '/r:System.Windows.Forms.dll', '/out:' + exe, path.join(__dirname, 'tray-helper', 'TrayHelper.cs'),
+      path.join(__dirname, 'tray-helper', 'FileDrag.test.cs'),
+      path.join(__dirname, 'tray-helper', 'IsolatedDrop.test.cs'),
+      path.join(__dirname, 'tray-helper', 'RecycleBin.test.cs'),
+      path.join(__dirname, 'tray-helper', 'Rename.test.cs')], options);
+    execFileSync(exe, [dir], options);
+    if (process.argv.includes('--ole')) execFileSync(exe, [dir, '--ole'], options);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test('实机只读列出桌面图标', {
   skip: process.platform !== 'win32' || !fs.existsSync(helperExe),
   timeout: 180000,
@@ -474,6 +610,26 @@ test('协议支持传双屏物理区域挂接、输入子窗自愈与安全移�
   assert.equal((await attach).mode, 'setparent');
   assert.deepEqual(await ensure, { legacyRestored: true, zRestored: false });
   assert.equal((await recycle).ok, true);
+});
+
+test('协议支持单项改名并回传新项目', async () => {
+  const ctx = scripted();
+  await untilReady(ctx);
+  const rename = ctx.helper.renameItem('C:\\Users\\a\\Desktop\\海边.txt', '湖边.txt', '9007199254740993');
+  await new Promise((resolve) => setImmediate(resolve));
+  const line = JSON.parse(ctx.children[0].written.trim().split('\n').at(-1));
+  assert.equal(line.cmd, 'renameItem');
+  assert.equal(line.expectedIno, '9007199254740993');
+  assert.equal(line.parsePath, 'C:\\Users\\a\\Desktop\\海边.txt');
+  assert.equal(line.newName, '湖边.txt');
+  ctx.children[0].stdout.emit('data', JSON.stringify({
+    id: line.id, ok: true,
+    item: { key: 'next', name: '湖边', parsePath: 'C:\\Users\\a\\Desktop\\湖边.txt', isVirtual: false, iconPath: '' },
+  }) + '\n');
+  assert.deepEqual(await rename, {
+    ok: true,
+    item: { key: 'next', name: '湖边', parsePath: 'C:\\Users\\a\\Desktop\\湖边.txt', isVirtual: false, iconPath: '' },
+  });
 });
 
 test('TrayHelper 用 GetAncestor 复用同宿主 Attach、确保输入子窗可见', () => {

@@ -118,7 +118,16 @@ body.town[data-looseleaf="board"] .bar #exit.personal-ai .bar-text {
 #status:empty { display: none; }
 .note { position: absolute; border-radius: 3px 3px 8px 3px; background: var(--paper); box-shadow: 0 5px 12px #54463216, 0 1px 2px #54463210; isolation: isolate; }
 .note.is-selected { outline: 1px solid #927e5980; box-shadow: 0 8px 22px #54463220; z-index: 20; }
+/* 选中纸张只抬起操作控件。纸面仍在相纸、贴纸下，未选中的纸排在当前纸之后。 */
+.town #board { isolation: isolate; }
+.town #board > .note:not(.photo, .is-selected, .menu-open, .tear-half) { z-index: -1; }
+.town #board > .note.is-selected:not(.photo, .is-tape, .is-drink) { isolation: auto; z-index: auto; }
+.town #board > .note.is-selected:not(.photo) > .resize { z-index: 29; }
+.note.photo, .board-sticker { z-index: 22; }
+.note.photo.is-front-media, .board-sticker.is-front-media { z-index: 23; }
+.note.photo.is-selected, .board-sticker:is(.is-open, :active) { z-index: 24; }
 .note.menu-open { z-index: 35; }
+.note.photo.menu-open { z-index: 35; }
 .grip { position: absolute; top: 0; left: 0; right: 0; height: 22px; cursor: var(--cur-pinch-open, grab); touch-action: none; border-radius: 3px 3px 0 0; }
 .grip:active { cursor: var(--cur-pinch-closed, grabbing); }
 .grip::after { content: ''; width: 24px; height: 3px; border-radius: 3px; background: #5b503326; position: absolute; top: 9px; left: calc(50% - 12px); opacity: 0; }
@@ -350,7 +359,7 @@ aside[hidden] { display: none; }
 .is-history .note .grip { cursor: default; }
 .town.is-history .note:not(.photo) .grip { cursor: copy; }
 .town.is-history .photo :is(.grip, .photo-card-face) { cursor: var(--cur-pinch-open, grab); }
-.town.is-history .photo.is-dragging { z-index: 21; }
+.town.is-history .photo.is-dragging { z-index: 24; }
 .town.is-history .photo.is-dragging :is(.grip, .photo-card-face) { cursor: var(--cur-pinch-closed, grabbing); }
 .is-history .editor { cursor: default; }
 @media(max-width:700px) { .bar { padding: 0 12px; } nav { gap: 1px; } nav button { padding: 8px; } }

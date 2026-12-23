@@ -300,6 +300,29 @@ test('新建、改名、跨盒、移出和解除写失败时均不改变内存�
   assert.deepEqual(createTrayStore(opts).listBoxes(), store.listBoxes());
 });
 
+test('盒内改名原位替换项目键，重启后仍在原槽', (t) => {
+  const dir = tempDir(t);
+  const store = createTrayStore({ userDataDir: dir, fingerprint: 'desktop-tray-test', machineId: 'machine-a' });
+  const box = store.createBox({ title: '改名盒' }).box;
+  store.putItem(box.id, item('old', '海边'));
+  store.putItem(box.id, item('keep', '湖边'));
+  const next = { key: 'new', parsePath: 'C:\\Desktop\\湖岸.lnk', name: '湖岸', isVirtual: false };
+  const other = store.createBox({ title: '另一盒' }).box;
+  store.putItem(other.id, item('another', '另一项'));
+  assert.equal(store.renameItem(box.id, 'old', item('another', '同键')).ok, false);
+  assert.equal(store.renameItem(box.id, 'old', next).ok, true);
+  assert.deepEqual(store.getBox(box.id).items.map(entry => entry.key), ['new', 'keep']);
+  assert.deepEqual(createTrayStore({ userDataDir: dir, fingerprint: 'desktop-tray-test', machineId: 'machine-a' }).getBox(box.id).items[0], next);
+  const blocked = t.mock.method(fs, 'renameSync', () => { throw Error('disk full'); });
+  assert.deepEqual(store.renameItem(box.id, 'new', item('changed', '已改名')),
+    { ok: false, reason: 'storage', updated: true });
+  assert.equal(store.getBox(box.id).items[0].key, 'changed');
+  assert.deepEqual(store.looseDesktopItems([next]), [next]);
+  blocked.mock.restore();
+  assert.equal(store.updateBox(box.id, { title: '正常保存' }).ok, true);
+  assert.equal(createTrayStore({ userDataDir: dir, fingerprint: 'desktop-tray-test', machineId: 'machine-a' }).getBox(box.id).items[0].key, 'changed');
+});
+
 test('R5：keycount.json 损坏不拖垮收纳盒指纹初始化', (t) => {
   const dir = tempDir(t);
   fs.writeFileSync(path.join(dir, 'keycount.json'), '{broken-json', 'utf8');

@@ -1,11 +1,23 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, unlinkSync, type BigIntStats } from 'node:fs';
+import { lstat, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { isValidDateKey, SKETCH_COLOR, type ApiResult, type NoteAssetRow, type NoteStore } from './notes.ts';
 
 // 历史和新相纸用同一个索引。游标只定位，不决定账号或数据范围。
 const VISIBLE = 'a.user_id = ? AND a.work_date <= ? AND a.note_id IS NULL AND a.deleted = 0';
+// 附件上传在前、正文保存随后，移除组件也会保留原件以便撤销。只认当下同账号、同日、同板实际使用的图片。
+function visibleSources() {
+  return `a.user_id = ? AND a.work_date <= ? AND a.deleted = 0 AND a.purged = 0 AND
+    (a.note_id IS NULL OR EXISTS (
+      SELECT 1 FROM notes n, json_each(CASE WHEN json_valid(n.body) THEN n.body END, '$.shapes') shape
+      WHERE n.user_id = a.user_id AND n.note_id = a.note_id AND n.work_date = a.work_date
+        AND n.deleted = 0 AND n.format_version = 1 AND n.color = '${SKETCH_COLOR}'
+        AND CASE WHEN json_valid(n.body) THEN json_extract(n.body, '$.kind') = 'sketch' AND json_extract(n.body, '$.v') = 1 END
+        AND shape.type = 'object' AND json_extract(shape.value, '$.kind') = 'image'
+        AND json_extract(shape.value, '$.assetId') = a.asset_id))`;
+}
 const invalid = (error: string): ApiResult => ({ status: 400, body: { error, code: 'invalid' } });
 const conflict = (error: string): ApiResult => ({ status: 409, body: { error, code: 'conflict' } });
 
@@ -58,7 +70,7 @@ function suggestTags(groups: Map<string, string[]>, total: number, refining: boo
   return suggested;
 }
 
-export function listPhotos(store: NoteStore, userId: string, today: string, query: URLSearchParams): ApiResult {
+function photoQuery(today: string, query: URLSearchParams) {
   const limit = Number(query.get('limit') ?? 60);
   if (!Number.isInteger(limit) || limit < 1) return invalid('每页张数无效');
   const pageSize = Math.min(limit, 120);
@@ -80,6 +92,16 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
       from > to || to > today)) return invalid('相纸日期范围无效');
   if (date !== null && (!isValidDateKey(date) || date > today)) return invalid('相纸日期无效');
   if (assetId !== null && (!date || !/^[\w-]{8,80}$/.test(assetId) || cursor || filters.length)) return invalid('请指定一天中的一张相纸');
+  return { filters, cursor, pageSize, date, assetId, from, to };
+}
+
+export function listPhotos(store: NoteStore, userId: string, today: string, query: URLSearchParams): ApiResult {
+  const scope = query.get('scope');
+  if (scope !== null && scope !== 'all') return invalid('照片范围无效');
+  const options = photoQuery(today, query);
+  if ('status' in options) return options;
+  const { filters, cursor, pageSize, date, assetId, from, to } = options;
+  const visible = scope === 'all' ? visibleSources() : VISIBLE;
   const { db } = store;
   const match = filters.length ? `AND a.asset_id IN (SELECT asset_id FROM note_photo_tags
     WHERE user_id = ? AND tag IN (${filters.map(() => '?').join(',')})
@@ -87,11 +109,12 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
   const params = filters.length ? [userId, ...filters, filters.length] : [];
 
   const rows = db.prepare(`SELECT a.asset_id AS assetId, a.work_date AS workDate, a.created_at AS createdAt,
+      ${scope ? 'a.note_id AS noteId,' : ''}
       a.label_text AS labelText, a.label_date AS labelDate, a.frame, a.tape_layout AS tapeLayout, a.tape_count AS tapeCount,
       a.width, a.height, a.size, a.rot, a.mime, a.name, a.byte_size AS bytes, a.row_version AS rowVersion,
       (SELECT json_group_array(tag ORDER BY tag) FROM note_photo_tags t
        WHERE t.user_id = a.user_id AND t.asset_id = a.asset_id) AS tags
-    FROM note_assets a WHERE ${VISIBLE}
+    FROM note_assets a WHERE ${visible}
     ${date ? 'AND a.work_date = ?' : ''}
     ${from ? 'AND a.work_date BETWEEN ? AND ?' : ''}
     ${assetId ? 'AND a.asset_id = ?' : ''}
@@ -104,7 +127,7 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
   const last = rows[pageSize - 1];
   const nextCursor = rows.length > pageSize
     ? Buffer.from(JSON.stringify([last.workDate, last.createdAt, last.assetId])).toString('base64url') : null;
-  const page = { ownerId: userId, items, nextCursor };
+  const page = { ownerId: userId, items, nextCursor, ...(scope ? { scope } : {}) };
   if (from || query.get('lookup') === '1') {
     return { status: 200, body: { ...page, date, from, to, lookup: query.get('lookup') === '1' } };
   }
@@ -112,7 +135,7 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
   if (assetId) {
     const row = items.length === 1 && store.getAsset(userId, assetId);
     if (!row) return { status: 404, body: { error: '这一天没有这张独立相纸' } };
-    if (hasReference(store, row)) return conflict('还有别的记录在用这张相纸');
+    if (row.note_id !== null || hasReference(store, row)) return conflict('还有别的记录在用这张相纸');
     const path = store.assetPath(row);
     try {
       const file = path && store.assetsRoot && inspectPhoto(store.assetsRoot, path);
@@ -124,10 +147,10 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
   }
   if (date || query.get('metadata') === '1') return { status: 200, body: { ...page, date } };
   const stats = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(a.byte_size), 0) AS bytes
-    FROM note_assets a WHERE ${VISIBLE}`).get(userId, today) as { count: number; bytes: number };
+    FROM note_assets a WHERE ${visible}`).get(userId, today) as { count: number; bytes: number };
   // 只查可见相纸的标签关联，不读原图。筛选范围不带翻页游标，换页时推荐保持一致。
   const links = `FROM note_photo_tags t JOIN note_assets a ON a.user_id = t.user_id AND a.asset_id = t.asset_id
-    WHERE ${VISIBLE}`;
+    WHERE ${visible}`;
   const groups = new Map<string, string[]>();
   for (const row of db.prepare(`SELECT t.tag, t.asset_id ${links} ${match} ORDER BY t.tag`).iterate(userId, today, ...params)) {
     const name = String(row.tag);
@@ -142,16 +165,164 @@ export function listPhotos(store: NoteStore, userId: string, today: string, quer
   return { status: 200, body: { ...page, total, ...stats, tags, related, suggested: suggestTags(groups, total, !!filters.length) } };
 }
 
-// 读图、改签和保留副本都只认当前账号仍可见的独立相纸。
+type Source = NoteAssetRow & { tags: string };
+type WallGroup = { members: Source[]; protected: boolean };
+type CachedDigest = { signature: string; digest: string };
+// 缓存跟随主机实例，键含账号目录。只缓存摘要，原图不驻留；文件替换、删除、权限异常均不能沿用旧摘要。
+const digests = new WeakMap<NoteStore, Map<string, CachedDigest>>();
+
+async function sourceDigest(store: NoteStore, row: Source) {
+  const path = store.assetPath(row);
+  if (!path || !store.assetsRoot || row.byte_size < 1 || row.byte_size > 12 * 1024 * 1024) return null;
+  let cache = digests.get(store);
+  if (!cache) { cache = new Map(); digests.set(store, cache); }
+  try {
+    if (!(await lstat(store.assetsRoot)).isDirectory() || !(await lstat(dirname(path))).isDirectory()) return null;
+    const signature = async () => {
+      const file = await lstat(path, { bigint: true });
+      if (!file.isFile() || file.size !== BigInt(row.byte_size)) return null;
+      return [file.dev, file.ino, file.size, file.ctimeNs, file.mtimeNs].join('/');
+    };
+    const before = await signature();
+    if (!before) return null;
+    const cached = cache.get(path);
+    if (cached?.signature === before) return cached.digest;
+    const bytes = await readFile(path);
+    if (bytes.length !== row.byte_size || await signature() !== before) return null;
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    cache.set(path, { signature: before, digest });
+    return digest;
+  } catch {
+    cache.delete(path);
+    return null;
+  }
+}
+
+// 只给同字节数候选算摘要。原图不可核实时独立展示，绝不用文件名或尺寸代替内容判断。
+// 读文件不占数据库事务。异步回来后重查可见关系和标签，再同步完成分组及本次操作。
+async function withWallGroups(store: NoteStore, user: string, today: string, size: number | undefined,
+    inRange: (row: Source) => boolean, use: (groups: WallGroup[]) => ApiResult): Promise<ApiResult> {
+  const statement = store.db.prepare(`SELECT a.*, (SELECT json_group_array(tag ORDER BY tag)
+      FROM note_photo_tags t WHERE t.user_id = a.user_id AND t.asset_id = a.asset_id) AS tags
+    FROM note_assets a WHERE ${visibleSources()} ${size === undefined ? '' : 'AND a.byte_size = ?'}
+    ORDER BY a.work_date DESC, a.created_at DESC, a.asset_id DESC`);
+  const hashes = new Map<string, string | null>();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const rows = statement.all(user, today, ...(size === undefined ? [] : [size])) as Source[];
+    // 只核对所选日期涉及的字节数，其他日期同大小的原件只为检查多来源保护。
+    const sizes = new Set(rows.filter(inRange).map(row => row.byte_size));
+    const counts = new Map<number, number>();
+    for (const row of rows) counts.set(row.byte_size, (counts.get(row.byte_size) ?? 0) + 1);
+    const candidates = rows.filter(row => sizes.has(row.byte_size) && counts.get(row.byte_size)! > 1 && !hashes.has(row.asset_id));
+    if (!candidates.length) {
+      const groups = new Map<string, WallGroup>();
+      for (const row of rows) {
+        if (!sizes.has(row.byte_size)) continue;
+        const hash = hashes.get(row.asset_id);
+        const key = hash ?? 'asset:' + row.asset_id;
+        const group: WallGroup = groups.get(key) ?? { members: [], protected: false };
+        if (inRange(row)) group.members.push(row);
+        group.protected ||= row.note_id !== null || groups.has(key) || hash === null;
+        groups.set(key, group);
+      }
+      return use([...groups.values()].filter(group => group.members.length));
+    }
+    for (let i = 0; i < candidates.length; i += 4) {
+      await Promise.all(candidates.slice(i, i + 4).map(async row => {
+        hashes.set(row.asset_id, await sourceDigest(store, row));
+      }));
+    }
+  }
+  return conflict('图片仍在变化，请稍后刷新照片墙');
+}
+
+function photoTags(members: Source[]): string[] {
+  return [...new Set(members.flatMap(row => JSON.parse(row.tags) as string[]))].sort();
+}
+
+function wallItem(row: Source, tags: string[], copies: number, protect: boolean) {
+  return { assetId: row.asset_id, noteId: row.note_id, workDate: row.work_date, createdAt: row.created_at,
+    labelText: row.label_text, labelDate: row.label_date, frame: row.frame, tapeLayout: row.tape_layout, tapeCount: row.tape_count,
+    width: row.width, height: row.height, size: row.size, rot: row.rot, mime: row.mime, name: row.name,
+    bytes: row.byte_size, rowVersion: row.row_version, tags, copies, protected: protect };
+}
+
+export async function listWallPhotos(store: NoteStore, user: string, today: string, query: URLSearchParams): Promise<ApiResult> {
+  const options = photoQuery(today, query);
+  if ('status' in options) return options;
+  const { filters, cursor, pageSize, date, assetId, from, to } = options;
+  if (assetId !== null) return invalid('单张原件请按来源查询');
+  const inRange = (row: Source) => (!date || row.work_date === date) && (!from || (row.work_date >= from && row.work_date <= to!));
+  return withWallGroups(store, user, today, undefined, inRange, groups => {
+    const all = new Map<string, string[]>(), matched = new Map<string, string[]>();
+    const items: ReturnType<typeof wallItem>[] = [];
+    let count = 0, bytes = 0, sourceCount = 0, sourceBytes = 0, total = 0;
+    const link = (map: Map<string, string[]>, tags: string[], id: string) => {
+      for (const tag of tags) {
+        if (!map.has(tag)) map.set(tag, []);
+        map.get(tag)!.push(id);
+      }
+    };
+    for (const group of groups) {
+      // 日期决定有哪些成员参与展示，组外历史只用于保护删除。标签取范围内所有成员的并集。
+      const { members } = group;
+      const row = members[0], tags = photoTags(members);
+      count++;
+      bytes += row.byte_size;
+      sourceCount += members.length;
+      sourceBytes += members.length * row.byte_size;
+      link(all, tags, row.asset_id);
+      if (!filters.every(tag => tags.includes(tag))) continue;
+      total++;
+      link(matched, tags, row.asset_id);
+      if (cursor && (row.work_date > cursor[0] || (row.work_date === cursor[0] &&
+          (row.created_at > cursor[1] || (row.created_at === cursor[1] && row.asset_id >= cursor[2]))))) continue;
+      items.push(wallItem(row, tags, members.length, group.protected));
+    }
+    // 某组最新一张可能在日期范围外，代表图确定后重新按代表图排序，再分页。
+    const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+    items.sort((a, b) => compare(b.workDate, a.workDate) || compare(b.createdAt, a.createdAt) || compare(b.assetId, a.assetId));
+    const last = items[pageSize - 1];
+    const nextCursor = items.length > pageSize
+      ? Buffer.from(JSON.stringify([last.workDate, last.createdAt, last.assetId])).toString('base64url') : null;
+    const counts = (links: Map<string, string[]>) => [...links].map(([name, ids]) => ({ name, count: ids.length }))
+      .sort((a, b) => b.count - a.count || compare(a.name, b.name));
+    const related = filters.length ? counts(matched).filter(item => item.count < total) : [];
+    const sorted = new Map([...matched].sort(([a], [b]) => compare(a, b)));
+    return { status: 200, body: { ownerId: user, scope: 'wall', date, from, to, items: items.slice(0, pageSize), nextCursor,
+      count, bytes, sourceCount, sourceBytes, total, tags: counts(all), related, suggested: suggestTags(sorted, total, !!filters.length) } };
+  });
+}
+
+export function changeWallPhoto(store: NoteStore, row: NoteAssetRow, today: string, action: 'tag' | 'purge',
+    body: { tag?: unknown; action?: unknown; baseRow: number; date?: unknown }) {
+  if (body.date !== undefined && body.date !== row.work_date) return conflict('图片日期已变化，请刷新照片墙');
+  const inRange = (source: Source) => action === 'purge' || body.date === undefined || source.work_date === body.date;
+  return withWallGroups(store, row.user_id, today, row.byte_size, inRange, groups => {
+    const group = groups.find(g => g.members.some(r => r.asset_id === row.asset_id));
+    const current = group?.members.find(r => r.asset_id === row.asset_id);
+    if (!group || !current || current.row_version !== row.row_version) return conflict('图片已变化，请刷新照片墙');
+    if (action === 'purge') {
+      if (group.protected) return conflict('涂鸦板图片或有多个来源的图片不能从照片墙永久删除');
+      return purgePhoto(store, current, body.baseRow);
+    }
+    return tagPhoto(store, current, body.tag, body.action, group.members);
+  });
+}
+
+// 读图和改签可以看见板图。删除及保留副本还要单独核对为独立相纸。
 function currentPhoto(store: NoteStore, userId: string, today: string, ref: PhotoRef) {
   if (!ref || typeof ref.id !== 'string' || !/^[\w-]{8,80}$/.test(ref.id)) return null;
   const row = store.getAsset(userId, ref.id);
-  if (!row || row.purged || row.deleted || row.note_id !== null || row.work_date > today ||
+  if (!row || row.purged || row.deleted || row.work_date > today ||
+      (ref.noteId !== undefined && ref.noteId !== row.note_id) ||
       row.work_date !== ref.date || row.row_version !== ref.rowVersion) return null;
+  if (row.note_id !== null && !store.db.prepare(`SELECT 1 FROM note_assets a WHERE ${visibleSources()} AND a.asset_id = ?`)
+      .get(userId, today, ref.id)) return null;
   return row;
 }
 
-type PhotoRef = { id: string; date: string; rowVersion: number };
+type PhotoRef = { id: string; date: string; rowVersion: number; noteId?: string | null };
 type TaggedPhoto = PhotoRef & { tags: string[] };
 function tagsOf(store: NoteStore, row: NoteAssetRow) {
   return store.db.prepare('SELECT tag FROM note_photo_tags WHERE user_id = ? AND asset_id = ? ORDER BY tag')
@@ -166,7 +337,8 @@ function regularPhoto(store: NoteStore, row: NoteAssetRow) {
 }
 
 export async function photoImage(store: NoteStore, userId: string, today: string, query: URLSearchParams): Promise<ApiResult> {
-  const ref = { id: query.get('id') || '', date: query.get('date') || '', rowVersion: Number(query.get('rowVersion')) };
+  const ref = { id: query.get('id') || '', date: query.get('date') || '', rowVersion: Number(query.get('rowVersion')),
+    ...(query.has('noteId') ? { noteId: query.get('noteId') } : {}) };
   const row = currentPhoto(store, userId, today, ref);
   const changed = () => conflict('无法核对这张相纸和原图，请重新查询');
   try {
@@ -220,7 +392,7 @@ export function purgeDuplicate(store: NoteStore, row: NoteAssetRow, today: strin
     inspection: string, keep: TaggedPhoto): ApiResult {
   const saved = currentPhoto(store, row.user_id, today, keep);
   const changed = () => conflict('保留的相纸已变化或原图不完全相同，请重新查重');
-  if (!saved || saved.asset_id === row.asset_id || saved.byte_size !== row.byte_size ||
+  if (!saved || saved.note_id !== null || saved.asset_id === row.asset_id || saved.byte_size !== row.byte_size ||
       JSON.stringify(tagsOf(store, saved)) !== JSON.stringify(keep.tags)) return changed();
   try {
     const left = regularPhoto(store, saved), right = regularPhoto(store, row);
@@ -229,18 +401,18 @@ export function purgeDuplicate(store: NoteStore, row: NoteAssetRow, today: strin
   return purgePhoto(store, row, baseRow, inspection);
 }
 
-export function tagPhoto(store: NoteStore, row: NoteAssetRow, value: unknown, action: unknown): ApiResult {
+export function tagPhoto(store: NoteStore, row: NoteAssetRow, value: unknown, action: unknown, members: NoteAssetRow[] = [row]): ApiResult {
   const tag = tagName(value);
   if (!tag) return invalid('标签需要 1 到 24 个字');
   if (action !== 'add' && action !== 'remove') return invalid('标签操作无效');
   const { user_id: userId, asset_id: assetId } = row;
   const { db } = store;
   return store.tx(() => {
-    db.prepare(action === 'add'
+    const change = db.prepare(action === 'add'
       ? 'INSERT OR IGNORE INTO note_photo_tags (user_id, asset_id, tag) VALUES (?, ?, ?)'
-      : 'DELETE FROM note_photo_tags WHERE user_id = ? AND asset_id = ? AND tag = ?').run(userId, assetId, tag);
-    const tags = db.prepare('SELECT tag FROM note_photo_tags WHERE user_id = ? AND asset_id = ? ORDER BY tag')
-      .all(userId, assetId).map(item => item.tag);
+      : 'DELETE FROM note_photo_tags WHERE user_id = ? AND asset_id = ? AND tag = ?');
+    for (const member of members) change.run(userId, member.asset_id, tag);
+    const tags = members.length === 1 ? tagsOf(store, row) : [...new Set(members.flatMap(member => tagsOf(store, member)))].sort();
     return { status: 200, body: { ok: true, assetId, tags } };
   });
 }
@@ -286,6 +458,8 @@ function cancelPurge(store: NoteStore, row: NoteAssetRow): void {
 function finishPurge(store: NoteStore, row: NoteAssetRow): void {
   const { db } = store;
   const { user_id: userId, asset_id: assetId } = row;
+  const path = store.assetPath(row);
+  if (path) digests.get(store)?.delete(path);
   store.tx(() => {
     const result = db.prepare(`UPDATE note_assets SET purged = 1, label_text = '', label_date = '', name = '',
       byte_size = 0, updated_at = ? WHERE user_id = ? AND asset_id = ? AND purged = 2 AND row_version = ?`)

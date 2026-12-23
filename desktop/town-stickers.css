@@ -5,9 +5,8 @@
   margin: 0; padding: 0; border: none; background: none;
   touch-action: none; user-select: none; -webkit-app-region: no-drag;
 }
-.board-sticker { position: absolute; z-index: 12; cursor: var(--cur-pinch-open, grab); }
+.board-sticker { position: absolute; cursor: var(--cur-pinch-open, grab); }
 .board-sticker:disabled { cursor: default; }
-.board-sticker.is-open, .board-sticker:hover { z-index: 23; }
 .board-sticker.on-the-move { opacity: .17; pointer-events: none; }
 .board-sticker img, .sticker-ghost { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .sticker-ghost { position: fixed; z-index: 9999; transform: translate(-50%,-50%) rotate(-4deg); opacity: .94; }

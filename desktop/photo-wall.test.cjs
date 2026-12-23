@@ -166,9 +166,9 @@ function setup(photos, options = {}) {
       calls.push(['save', id]);
       return { ok: true, canceled: true };
     },
-    async list({ tag, cursor }) {
+    async list({ tag, cursor, date }) {
       calls.push(['list', tag, cursor]);
-      if (options.list) return options.list({ tag, cursor });
+      if (options.list) return options.list({ tag, cursor, ...(date && { date }) });
       const filters = Array.isArray(tag) ? tag : tag ? [tag] : [];
       const filtered = photos.filter(item => filters.every(t => item.tags.includes(t)));
       const start = cursor ? Number(cursor) : 0;
@@ -234,6 +234,40 @@ function setup(photos, options = {}) {
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('按日找回同图，涂鸦板和重复原图都不能单删或混选删除', async () => {
+  const day = '2026-01-02', dates = [];
+  const { nodes, cards, calls } = setup([], { list({ date }) {
+    dates.push(date);
+    const items = (date && date !== day ? [] : [
+      { assetId: 'p1' }, { assetId: 'p2', noteId: 'sketch' },
+      { assetId: 'p3', copies: date ? 1 : 2, protected: true },
+    ]).map(item => ({ ...item, workDate: date || day, tags: [], rowVersion: 1 }));
+    return { status: 200, data: { scope: 'wall', today: day, items, total: items.length, count: items.length, bytes: 20, tags: [] } };
+  } });
+  await tick();
+  assert.equal(nodes.dateFilter.hidden, false);
+  assert.equal(nodes.wallDateInput.max, day);
+  assert.match(cards.get('p3').title, /2/);
+  assert.equal(cards.get('p1')._menuItems.trash.hidden, false);
+  assert.equal(cards.get('p2')._menuItems.trash.hidden, true);
+  cards.get('p1').onclick({});
+  cards.get('p2').onclick({ shiftKey: true });
+  assert.equal(nodes.trash.hidden, true);
+  await nodes.trash.onclick();
+  assert.ok(!calls.some(([op]) => op === 'purge'));
+  nodes.wallDateInput.value = day;
+  await nodes.wallDateInput.onchange();
+  assert.equal(nodes.dateValue.textContent, day);
+  assert.equal(cards.get('p3')._menuItems.trash.hidden, true);
+  nodes.wallDateInput.value = '2026-01-01';
+  await nodes.wallDateInput.onchange();
+  assert.equal(nodes.empty.hidden, false);
+  await nodes.clearDate.onclick();
+  assert.deepEqual(dates, [undefined, day, '2026-01-01', undefined]);
+  assert.equal(nodes.clearDate.hidden, true);
+  assert.equal(cards.size, 3);
+});
 
 test('顶栏固定，气泡切换和取消子签，找标签直达低频签，不写照片', async () => {
   const photos = [['游戏', '场景'], ['游戏'], ['场景'], ['Dawnwell'], ['游戏', '场景']].map((tags, i) =>
@@ -377,7 +411,7 @@ test('照片墙字标可拖动和双击，窄窗胶带条、时间按钮与手�
   assert.equal(events.at(-1), 'close');
 });
 
-test('照片墙翻图后只下载当前这张，取消时安静，失败才露出纸条', async () => {
+test('照片墙原图显示保存中和结果，取消收起，翻页不串提示', async () => {
   const { nodes, cards, calls, doubearPhotos } = setup(['旧图一', '旧图二'].map(assetId => ({
     assetId, workDate: '2026-11-01', tags: [], rowVersion: 1,
   })));
@@ -388,11 +422,31 @@ test('照片墙翻图后只下载当前这张，取消时安静，失败才露�
   await nodes.saveOriginal.onclick();
   assert.deepEqual(calls.slice(-2), [['image', '旧图二', true], ['save', '旧图二']]);
   assert.ok(nodes.saveError.hidden);
+  const gate = Promise.withResolvers();
+  let writes = 0;
+  doubearPhotos.saveImage = () => { writes++; return gate.promise; };
+  const pending = nodes.saveOriginal.onclick();
+  assert.equal(nodes.saveError.hidden, false);
+  assert.equal(nodes.saveError.textContent, '正在保存…');
+  assert.ok(nodes.saveOriginal.disabled);
+  await nodes.saveOriginal.onclick();
+  assert.equal(writes, 1);
+  gate.resolve({ ok: true });
+  await pending;
+  assert.equal(nodes.saveError.textContent, '已保存');
+  assert.equal(nodes.saveOriginal.disabled, false);
   doubearPhotos.saveImage = async () => ({ ok: false });
   await nodes.saveOriginal.onclick();
   assert.equal(nodes.saveError.hidden, false);
+  assert.equal(nodes.saveError.dataset.msg, 'photo.developFailed');
+  const late = Promise.withResolvers();
+  doubearPhotos.saveImage = () => late.promise;
+  const last = nodes.saveOriginal.onclick();
   await nodes.earlier.onclick();
+  late.resolve({ ok: true });
+  await last;
   assert.ok(nodes.saveError.hidden);
+  assert.equal(nodes.saveOriginal.disabled, false);
 });
 
 test('照片墙页面接入历史相纸，切换年月日、多选贴签、摘签和取消删除', async () => {
@@ -444,7 +498,7 @@ test('照片墙双语：空墙、单双张、超 60 张翻页、闰日跨年印�
   const empty = setup([], { locale: 'en', bytes: 0 });
   await tick();
   assert.equal(empty.document.title, 'NotePair · Photo Wall');
-  assert.equal(empty.nodes.hint.textContent, 'Photos you place on your board will be collected here.');
+  assert.equal(empty.nodes.hint.textContent, 'Images from your board and sketchboards appear here.');
   assert.equal(empty.nodes.space.children[0], '0 photos · 0 KB');
 
   // 65 张跨年与闰日照片，验证翻页、单复数、印章与 dateTime

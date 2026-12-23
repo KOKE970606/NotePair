@@ -15,8 +15,10 @@ function describe(owner, item) {
       !Number.isSafeInteger(item.rowVersion) || item.rowVersion < 1 || !Array.isArray(item.tags) ||
       !item.tags.every(tag => typeof tag === 'string') || typeof item.name !== 'string' ||
       typeof item.labelText !== 'string' || typeof item.mime !== 'string' || !Number.isSafeInteger(item.bytes) || item.bytes < 1 ||
-      item.noteId != null || item.deleted || item.purged) throw Error('相纸信息不完整，请刷新照片墙');
+      (item.noteId != null && (typeof item.noteId !== 'string' || !NOTE_ID.test(item.noteId))) ||
+      item.deleted || item.purged) throw Error('相纸信息不完整，请刷新照片墙');
   const photo = { id: item.assetId, date: item.workDate, name: item.name, rowVersion: item.rowVersion,
+    ...(item.noteId ? { sketchId: item.noteId } : {}),
     caption: item.labelText, tags: [...item.tags], bytes: item.bytes, mime: item.mime };
   // 与本机未同步的摆放分开。标签也属于用户确认的范围，但不会推进行版。
   const version = crypto.createHash('sha256').update(JSON.stringify([owner, item.createdAt, photo])).digest('hex').slice(0, 24);
@@ -42,8 +44,8 @@ function tags(values = []) {
   return [...new Set(result)];
 }
 
-function refOf({ id, date, rowVersion, tags }) {
-  return { id, date, rowVersion, tags };
+function refOf({ id, date, rowVersion, tags, sketchId }) {
+  return { id, date, rowVersion, tags, ...(sketchId ? { noteId: sketchId } : {}) };
 }
 
 // 只统计用户这一份方案。相同标签按相纸数计，已有标签和本次拟加的标签分开看。
@@ -88,11 +90,15 @@ function createPhotoCommands({ notes, town, nativeImage, now = Date.now }) {
       throw Error('请同时提供 --from 和 --to，起止日期不能颠倒、晚于今天或与 --date 混用');
 
     async function list(query) {
-      const { status, data } = await notes.photoWall('list', { metadata: 1, ...query });
+      // 查找、整理和查重按原始记录。永久删除沿用独立相纸的核对接口。
+      const inspectOnly = query.assetId && !query.lookup;
+      const { status, data } = await notes.photoWall('list', { metadata: 1, ...(!inspectOnly && { scope: 'all' }), ...query });
       verify();
       if (status !== 200) throw Error(data?.error || '暂时无法核对照片墙');
       if (data?.ownerId !== owner || !Array.isArray(data.items) || data.items.length > query.limit ||
-          data.items.some(item => item?.workDate > today || (query.date && item?.workDate !== query.date))) {
+          (data.scope != null && data.scope !== 'all') ||
+          data.items.some(item => (item?.noteId != null && (inspectOnly || data.scope !== 'all')) ||
+            item?.workDate > today || (query.date && item?.workDate !== query.date))) {
         throw Error('无法核对照片墙的账号、日期或范围，请检查主机版本');
       }
       if (query.date && data.date !== query.date) throw Error('请先更新主机再按日期查询或删除相纸');
@@ -192,6 +198,7 @@ function createPhotoCommands({ notes, town, nativeImage, now = Date.now }) {
         if (!Array.isArray(group.remove) || !group.remove.length || pairs.length + group.remove.length > 10 ||
             Object.keys(group).length !== 2) throw Error('每组明确保留一张，一批共清理 1 到 10 张');
         const keep = await lookup(group.keep), remove = [];
+        if (keep.sketchId) throw Error('清理重复照片只能选择独立相纸，涂鸦板图片仅供比对');
         const digest = await notes.penPhotoFile(keep, true);
         verify();
         for (const target of group.remove) {

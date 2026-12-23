@@ -469,6 +469,11 @@
     return { width: Math.max(460, Math.round(width * scale)), height: Math.max(280, Math.round(height * scale)) };
   }
 
+  // 仅新抽的空白板采用横向平板比例。模板用各自的画幅，打开旧板不重新套尺寸。
+  function blankSize(room, visible) {
+    return paperSize(960, 720, room, visible);
+  }
+
   function fitPaper(paper, room, visible) {
     const { width, height } = paperSize(paper.width, paper.height, room, visible);
     if (width === paper.width && height === paper.height) return paper;
@@ -493,7 +498,7 @@
     return { width, height, body: JSON.stringify(sheet) };
   }
   const api = { create, reflow, height, canvasBottom, canvasHeight, canvasMaxHeight, favorite, copyStickerId, lines,
-    palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, fitPaper };
+    palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, blankSize, fitPaper };
   if (typeof window !== 'undefined') window.DoodleTemplates = api;
   if (typeof module === 'object' && module.exports) module.exports = { ...api, validSticker, USER_ART };
 })();

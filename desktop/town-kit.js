@@ -23,7 +23,7 @@ function syncKit(next) {
 }
 // 抽出的手感和从小熊手里拉纸一致：先绷紧（纸还小、被拉长，文具被扯歪），拖过一段「啵」地脱手，再展开。
 let kitFeel = { popDistance: 72, tensionFollow: 0.38, tensionStretch: 0.55, lean: 7, stretch: 0.07, popMs: 520 };
-function kitSource(button, { ghostClass, paper, drop, release }) {
+function kitSource(button, { ghostClass, paper, drop, release, previewSize }) {
   let pull = null;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const end = (event, cancelled) => {
@@ -95,6 +95,10 @@ function kitSource(button, { ghostClass, paper, drop, release }) {
       const ghost = document.createElement('div');
       ghost.className = `kit-ghost ${ghostClass}`;
       ghost.style.setProperty('--paper', paperTint(paper()));
+      if (previewSize) {
+        const { width, height } = previewSize();
+        ghost.style.aspectRatio = `${width} / ${height}`;
+      }
       document.body.append(ghost);
       pull.ghost = ghost;
     }

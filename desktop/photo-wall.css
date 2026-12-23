@@ -132,6 +132,13 @@ footer { padding: 3px var(--space) 6px; color: var(--quiet); display: grid; grid
 #pages { font-size: 14px; font-variant-numeric: tabular-nums; }
 .end { justify-self: end; grid-column: 3; }
 .end button { font: 19px/1 var(--head); width: 26px; height: 26px; }
+#dateFilter { display: flex; align-items: center; position: relative; }
+#dateFilter #pickDate { width: auto; min-width: 26px; font: 14px var(--head); gap: 5px; }
+#pickDate svg { width: 19px; height: 19px; }
+#dateValue:empty { display: none; }
+#dateValue { color: var(--accent); white-space: nowrap; border-bottom: 1px dashed currentColor; }
+#dateFilter #clearDate { width: 22px; }
+#wallDateInput { position: absolute; bottom: 0; right: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 #help { border-radius: 50%; border: 1px solid; font-size: 15px; padding-left: 6px; }
 :lang(en) #help { padding-left: 0; }
 #notice, #dragCount, dialog { background: var(--grain), #fffdf4; border: 1px solid #92734b29; border-radius: 9px; color: var(--ink); box-shadow: 0 7px 28px #52351b33, 0 2px 5px #613d251a; }

@@ -8,8 +8,8 @@ import { isDeepStrictEqual } from 'node:util';
 
 import type { EventLog } from './events.ts';
 import type { KnowledgeBase } from './kb.ts';
-import { listPhotos, photoGone, photoImage, purgeDuplicate, purgePhoto, recoverPhotoPurges, tagPhoto, tagPhotos,
-  validPhotoCaption, validPhotoTags } from './photo-wall.ts';
+import { changeWallPhoto, listPhotos, listWallPhotos, photoGone, photoImage, purgeDuplicate, purgePhoto,
+  recoverPhotoPurges, tagPhoto, tagPhotos, validPhotoCaption, validPhotoTags } from './photo-wall.ts';
 import { STICKER_MAX, StickerStore, validSticker, validStickerChange, type BoardSticker, type Sticker, type StickerChange } from './stickers.ts';
 import type { SessionUser } from './users.ts';
 
@@ -77,7 +77,7 @@ const LIMITS = {
 } as const;
 const SKETCH_LIMITS = {
   width: [460, 1080],
-  height: [280, 940],
+  height: [280, 20_000],
 } as const;
 
 const ID = /^[A-Za-z0-9_-]{8,80}$/;
@@ -1461,7 +1461,9 @@ export function createNotesApi(opts: {
       if (path.startsWith('/api/notes/photos') || path.startsWith('/api/notes/asset')) {
         const expected = method === 'GET' ? query.get('expectedOwnerId') ?? undefined : body.expectedOwnerId;
         if (expected !== undefined && expected !== userId) return { status: 401, body: { error: '账号已经切换，请重新登录' } };
-        if (method === 'GET' && path === '/api/notes/photos') return listPhotos(store, userId, today, query);
+        if (method === 'GET' && path === '/api/notes/photos') {
+          return query.get('scope') === 'wall' ? listWallPhotos(store, userId, today, query) : listPhotos(store, userId, today, query);
+        }
         if (method === 'GET' && path === '/api/notes/photos/image' && expected === userId)
           return photoImage(store, userId, today, query);
         if (method === 'POST') {
@@ -1474,6 +1476,11 @@ export function createNotesApi(opts: {
           const duplicate = path === '/api/notes/photos/purge-duplicate';
           const confirmed = path === '/api/notes/photos/purge-confirmed' || duplicate;
           if (path === '/api/notes/photos/tag' || path === '/api/notes/photos/purge' || confirmed) {
+            if (body.scope !== undefined && !confirmed) {
+              if (body.scope !== 'wall' || expected !== userId) return bad('请核对照片墙和当前账号');
+              if (!row || row.deleted || row.work_date > today) return { status: 404, body: { error: '没有这张图片' } };
+              return changeWallPhoto(store, row, today, path.endsWith('/tag') ? 'tag' : 'purge', body);
+            }
             if (!row || row.deleted || row.note_id !== null || row.work_date > today) {
               return { status: 404, body: { error: '没有这张独立图片' } };
             }

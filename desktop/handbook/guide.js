@@ -297,7 +297,7 @@ function mount(state) {
     tray: [8.89, 9.92, 18.39, 19.84],
     more: [30.71, 22.04, 15.86, 27],
     context: [26.77, 33.75, 17.37, 43.39],
-    smenu: [48.65, 18.88, 13.17, 25.38],
+    smenu: [48.65, 18.88, 13.17, 21.97],
     pmenu: [78.27, 42.59, 13.21, 14.14],
   };
   // 菜单按实际面板中的位置叠放。英文菜单更宽，不能沿用中文尺寸。
@@ -305,7 +305,7 @@ function mount(state) {
     Object.assign(overlays, {
       more: [27.27, 22.04, 19.39, 32.23],
       context: [27.07, 33.75, 26.06, 42.29],
-      smenu: [45.94, 18.87, 15.89, 31.14],
+      smenu: [45.94, 18.87, 15.89, 27.73],
       pmenu: [74.81, 42.59, 16.54, 14.31],
     });
   let baseImage = '';
@@ -501,7 +501,6 @@ function mount(state) {
     smenu: [
       msg('sketchCorner'),
       [
-        [8, msg('insertImage'), msg('insertImageHint')],
         [10, msg('favorite'), msg('favoriteHint')],
         [36, msg('exportImage'), msg('exportHint')],
         [1, msg('save'), msg('star')],

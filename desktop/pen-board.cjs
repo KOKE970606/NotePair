@@ -1,7 +1,8 @@
-// 在小镇上重排已有纸张。只换位置，不缩放纸面、不改正文，也不把板内的连线当成贴纸。
+// 在面板上重排已有纸张。默认只换位置，指定的涂鸦板可另调外框高度，不改正文。
 const crypto = require('node:crypto');
 const { COLORS, SKETCH_COLOR } = require('./note-kinds.cjs');
 const { deriveStickerId } = require('./pen-sticker.cjs');
+const { fittedSketchHeight } = require('./pen-sketch.cjs');
 
 function readPlan(data, page, version) {
   let spec;
@@ -14,11 +15,14 @@ function readPlan(data, page, version) {
   const papers = spec.items.map(item => {
     const note = page.notes.find(n => n.noteId === item?.id);
     if (!note || ![...COLORS, SKETCH_COLOR].includes(note.placement.color) ||
-        Object.keys(item).some(k => !['id', 'version'].includes(k)) || found.has(item.id))
+        Object.keys(item).some(k => !['id', 'version', 'fitHeight'].includes(k)) || found.has(item.id))
       throw Error('请核对今天的便利贴或涂鸦板编号，同一张纸只能排一次');
     if (version(note) !== item.version) throw Error('纸张有变化，请用 note list 重新核对');
+    if (item.fitHeight !== undefined && (note.placement.color !== SKETCH_COLOR || typeof item.fitHeight !== 'boolean'))
+      throw Error('fitHeight 仅用于涂鸦板，请传 true 或 false');
     found.add(item.id);
-    return { id: item.id, version: item.version, ...note.placement };
+    return { id: item.id, version: item.version, ...note.placement,
+      ...(item.fitHeight ? { fitHeight: true, height: fittedSketchHeight(note.body) } : {}) };
   });
   if (spec.arrow && papers.slice(-2).some(p => p.color !== SKETCH_COLOR))
     throw Error('箭头连接末尾两张涂鸦板，请核对顺序');
@@ -98,19 +102,22 @@ async function arrangeBoard(input, board, { notes, town, version, stickers, posi
     if (!note || note.deleted || ['conflict', 'unsaved'].includes(note.status) || version(note) !== p.version)
       throw Error('纸张有变化，请用 note list 重新核对');
   }
-  const moves = targets.filter(p => p.id);
-  for (const { id, x, y } of moves) {
+  const moves = targets.filter(p => p.id).map(({ id, x, y }) => {
+    const paper = papers.find(p => p.id === id);
+    return { id, patch: { x, y, ...(paper.fitHeight ? { height: paper.height } : {}) } };
+  });
+  for (const { id, patch } of moves) {
     const old = notes.getNote(id).placement;
-    if (old.x !== x || old.y !== y) notes.place(id, { x, y });
+    if (Object.keys(patch).some(key => old[key] !== patch[key])) notes.place(id, patch);
   }
   const { unsaved } = await notes.flush();
   check();
-  const items = moves.map(({ id, x, y }) => {
+  const items = moves.map(({ id, patch }) => {
     const n = notes.getNote(id);
     if (!n || n.deleted || unsaved.includes(id) || ['conflict', 'unsaved'].includes(n.status) ||
-        n.placement.x !== x || n.placement.y !== y)
+        Object.keys(patch).some(key => n.placement[key] !== patch[key]))
       throw Error('未能确认所有纸张的位置，请用 note list 检查，未添加新箭头');
-    return { id, x, y, version: version(n), status: n.status };
+    return { id, ...patch, version: version(n), status: n.status };
   });
   const result = { date: page.date, items };
   if (marker) {

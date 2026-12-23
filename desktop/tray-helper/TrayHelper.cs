@@ -2,7 +2,7 @@
 //
 // 只做这些事：读桌面图标、抽出带透明通道的图标、临时藏起或放回系统桌面图标、
 // 把窗口挂到桌面那一层、用系统自己的方式打开和弹出右键菜单。
-// 收纳本身不搬文件。复制和粘贴时才与 Windows 交换文件列表，外拖可建快捷方式。
+// 收纳本身不搬文件。外拖只向目标提供文件的复制操作，不改剪贴板；外部文件拖进盒子可建快捷方式。
 // 不写注册表。退出或标准输入关掉时，只恢复本次藏过的图标。
 //
 // 图标和坐标走 IShellWindows → IFolderView。高清图走 SHGetImageList，不用 IShellItemImageFactory。
@@ -13,6 +13,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using Clipboard = System.Windows.Forms.Clipboard;
+using Forms = System.Windows.Forms;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -22,6 +23,20 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+
+[ComVisible(true), Guid("00000121-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IFileDropSource
+{
+    [PreserveSig] int QueryContinueDrag([MarshalAs(UnmanagedType.Bool)] bool escape, uint keys);
+    [PreserveSig] int GiveFeedback(uint effect);
+}
+
+[ComVisible(true), Guid("0000012B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IFileDropSourceNotify
+{
+    [PreserveSig] int DragEnterTarget(IntPtr hwnd);
+    [PreserveSig] int DragLeaveTarget();
+}
 
 static class TrayHelper
 {
@@ -37,6 +52,7 @@ static class TrayHelper
     const int SW_SHOWNOACTIVATE = 4;
     const int SW_SHOW = 5;
     const uint GA_PARENT = 1;
+    const uint GA_ROOT = 2;
     const uint GW_CHILD = 5;
     const int GWLP_HWNDPARENT = -8;
     const int GWL_EXSTYLE = -20;
@@ -56,6 +72,26 @@ static class TrayHelper
     const uint WM_CANCELMODE = 0x001F;
     const uint WM_APP = 0x8000;
     const uint WM_STDIN_EOF = 0x8001;
+    const uint WM_SHELLCHANGE = 0x8002;
+    const int GWLP_WNDPROC = -4;
+    const int SHCNRF_ShellLevel = 0x0002;
+    const int SHCNRF_NewDelivery = 0x8000;
+    // 新建、删除、改名、更新项目和目录。只订阅回收站的命名空间。
+    const int RecycleEvents = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x1000 | 0x2000 | 0x20000;
+    const int SIID_RECYCLER = 31;
+    const int SIID_RECYCLERFULL = 32;
+    const uint SHGSI_SYSICONINDEX = 0x4000;
+    const string RecycleBinClsid = "645FF040-5081-101B-9F08-00AA002F954E";
+    const uint DELETE = 0x00010000;
+    const uint FILE_READ_ATTRIBUTES = 0x0080;
+    const uint FILE_SHARE_READ_WRITE = 0x00000003;
+    const uint FILE_SHARE_ALL = 0x00000007;
+    const uint OPEN_EXISTING = 3;
+    const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+    const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+    const int FileRenameInfo = 3;
+    static readonly IntPtr InvalidHandle = new IntPtr(-1);
     const int WS_POPUP = unchecked((int)0x80000000);
     const int WS_EX_LAYERED = 0x00080000;
     const uint LWA_ALPHA = 2;
@@ -75,8 +111,52 @@ static class TrayHelper
     static bool hidDesktop;
     static int drainDepth;
     static volatile bool inContextMenu;
+    static FileDragSource draggingFile;
     static IImageList jumboList;
     static IImageList extraList;
+    static uint shellNotifyId;
+    static IntPtr prevMenuProc;
+    static NotifyProc menuProcKeep;
+    static readonly RecycleWatch recycleWatch = new RecycleWatch(QueryRecycleEmpty,
+        delegate { WriteRaw("{\"type\":\"shell-change\"}"); });
+    static readonly RecycleIcons recycleIcons = new RecycleIcons();
+
+    delegate IntPtr NotifyProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SHQUERYRBINFO
+    {
+        public int cbSize;
+        public long i64Size;
+        public long i64NumItems;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHSTOCKICONINFO
+    {
+        public uint cbSize;
+        public IntPtr hIcon;
+        public int iSysImageIndex;
+        public int iIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szPath;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SHChangeNotifyEntry
+    {
+        public IntPtr pidl;
+        public bool recursive;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BY_HANDLE_FILE_INFORMATION
+    {
+        public uint dwFileAttributes;
+        public uint ftCreationLow, ftCreationHigh, ftAccessLow, ftAccessHigh, ftWriteLow, ftWriteHigh;
+        public uint dwVolumeSerialNumber;
+        public uint nFileSizeHigh, nFileSizeLow, nNumberOfLinks, nFileIndexHigh, nFileIndexLow;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct POINT { public int x, y; }
@@ -219,7 +299,7 @@ static class TrayHelper
         public StageInputWatch input;
     }
 
-    class DeskItem
+    internal class DeskItem
     {
         public string key, name, parse, icon;
         public int x, y;
@@ -383,6 +463,14 @@ static class TrayHelper
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPhysicalPoint(POINT point);
+    [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll")] static extern bool GetPhysicalCursorPos(out POINT point);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern IntPtr GetCapture();
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEventProc callback, uint process, uint thread, uint flags);
     [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
@@ -423,8 +511,18 @@ static class TrayHelper
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(IntPtr handle, out BY_HANDLE_FILE_INFORMATION info);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(IntPtr handle, int cls, IntPtr info, uint size);
     [DllImport("kernel32.dll")] static extern void SetLastError(uint error);
     [DllImport("shell32.dll")] static extern int SHGetFolderLocation(IntPtr hwnd, int csidl, IntPtr token, uint reserved, out IntPtr pidl);
+    [DllImport("shell32.dll")] static extern int SHCreateDataObject(IntPtr folder, uint count, IntPtr children,
+        IDataObject inner, ref Guid iid, out IDataObject result);
+    [DllImport("shell32.dll")] static extern int SHDoDragDrop(IntPtr hwnd, IDataObject data, IFileDropSource source,
+        Forms.DragDropEffects effects, out Forms.DragDropEffects result);
+    [DllImport("ole32.dll")] static extern void ReleaseStgMedium(ref STGMEDIUM medium);
     [DllImport("shell32.dll")] static extern IntPtr ILCombine(IntPtr abs, IntPtr rel);
     [DllImport("shell32.dll")] static extern void ILFree(IntPtr pidl);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string name, IntPtr bind, out IntPtr pidl, uint attrsIn, out uint attrsOut);
@@ -434,6 +532,16 @@ static class TrayHelper
     [DllImport("shell32.dll", EntryPoint = "SHGetFileInfoW", CharSet = CharSet.Unicode)]
     static extern IntPtr SHGetFileInfoPath(string path, uint attrs, ref SHFILEINFO info, uint cb, uint flags);
     [DllImport("shell32.dll")] static extern int SHGetImageList(int list, ref Guid iid, out IImageList ppv);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBinW(string root, ref SHQUERYRBINFO info);
+    [DllImport("shell32.dll")] static extern int SHGetStockIconInfo(int siid, uint flags, ref SHSTOCKICONINFO info);
+    [DllImport("shell32.dll")] static extern uint SHChangeNotifyRegister(IntPtr hwnd, int sources, int events, uint msg, int entries, ref SHChangeNotifyEntry entry);
+    [DllImport("shell32.dll")] static extern bool SHChangeNotifyDeregister(uint id);
+    [DllImport("shell32.dll")] static extern IntPtr SHChangeNotification_Lock(IntPtr change, uint pid, out IntPtr items, out int events);
+    [DllImport("shell32.dll")] static extern bool SHChangeNotification_Unlock(IntPtr handle);
+    [DllImport("shell32.dll")] static extern bool ILIsEqual(IntPtr a, IntPtr b);
+    [DllImport("shell32.dll")] static extern int SHGetKnownFolderIDList(ref Guid folder, uint flags, IntPtr token, out IntPtr pidl);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CallWindowProc(IntPtr prev, IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint GetDoubleClickTime();
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO info);
     [DllImport("shell32.dll", EntryPoint = "SHFileOperationW", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
     [DllImport("shlwapi.dll", EntryPoint = "StrRetToBufW", CharSet = CharSet.Unicode)]
@@ -452,6 +560,7 @@ static class TrayHelper
         PeekMessage(out warm, IntPtr.Zero, 0, 0, 0);
         menuHwnd = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_LAYERED, "Static", "DouBearTrayHelper", WS_POPUP, -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
         if (menuHwnd != IntPtr.Zero) SetLayeredWindowAttributes(menuHwnd, 0, 0, LWA_ALPHA);
+        HookMenuWindow();
         var reader = new Thread(ReadStdin);
         reader.IsBackground = true;
         reader.Start();
@@ -520,6 +629,7 @@ static class TrayHelper
 
     static void Cleanup()
     {
+        StopShellWatch();
         RestoreDesktopIcons();
         DetachAll();
     }
@@ -572,6 +682,374 @@ static class TrayHelper
         if (list == IntPtr.Zero) list = FindWindowEx(defView, IntPtr.Zero, "SysListView32", null);
     }
 
+    static bool PrimaryDown()
+    {
+        // GetAsyncKeyState 看物理按钮，照顾左右键互换的桌面。
+        return GetAsyncKeyState(GetSystemMetrics(23) == 0 ? 1 : 2) < 0;
+    }
+
+    // 和 WM_MOUSEMOVE 使用同一套逻辑按键。只读物理状态，不向系统模拟按下或松开。
+    static int DragButtons()
+    {
+        bool swapped = GetSystemMetrics(23) != 0;
+        return (GetAsyncKeyState(swapped ? 2 : 1) < 0 ? 1 : 0) |
+            (GetAsyncKeyState(swapped ? 1 : 2) < 0 ? 2 : 0) |
+            (GetAsyncKeyState(16) < 0 ? 4 : 0) | (GetAsyncKeyState(17) < 0 ? 8 : 0) |
+            (GetAsyncKeyState(4) < 0 ? 16 : 0) | (GetAsyncKeyState(5) < 0 ? 32 : 0) |
+            (GetAsyncKeyState(6) < 0 ? 64 : 0);
+    }
+
+    // 舞台挂在 Explorer 下，也有没能挂接时的独立窗口模式。不能用进程名判断：
+    // 文件资源管理器窗口同样属于 Explorer，却可以接收拖入。
+    static string DragTarget(IntPtr stage, POINT point)
+    {
+        if (stage == IntPtr.Zero || !IsWindowVisible(stage)) return null;
+        lock (gate) if (!attached.ContainsKey(stage.ToInt64())) return null;
+        return WindowTarget(stage, WindowFromPhysicalPoint(point));
+    }
+
+    static string WindowTarget(IntPtr stage, IntPtr hit)
+    {
+        if (hit == IntPtr.Zero || hit == GetDesktopWindow() || !IsWindowVisible(hit)) return null;
+        var name = new StringBuilder(256);
+        for (int depth = 0; depth < 32; depth++)
+        {
+            if (hit == stage) return "desktop";
+            if (GetClassName(hit, name, name.Capacity) == 0) return null;
+            string cls = name.ToString();
+            if (IsTransientWindow(cls)) return null;
+            IntPtr parent = GetAncestor(hit, GA_PARENT);
+            if (parent == IntPtr.Zero) return null;
+            if (parent == GetDesktopWindow()) return RootTarget(cls, GetWindowLong(hit, GWL_EXSTYLE));
+            hit = parent;
+        }
+        return null;
+    }
+
+    internal static bool IsDesktopHost(string root)
+    {
+        return root == "WorkerW" || root == "Progman";
+    }
+
+    // 只认 Explorer 桌面宿主。不把文件管理器里的 SHELLDLL_DefView 当成桌面。
+    static bool IsTransientWindow(string cls)
+    {
+        switch (cls)
+        {
+            case "Shell_TrayWnd": case "Shell_SecondaryTrayWnd": case "TrayNotifyWnd":
+            case "NotifyIconOverflowWindow": case "TopLevelWindowForOverflowXamlIsland":
+            case "TaskListThumbnailWnd": case "tooltips_class32": case "#32768":
+            case "SysShadow": case "SysDragImage": case "DragImage": case "OleMainThreadWndClass":
+                return true;
+            default: return false;
+        }
+    }
+
+    internal static string RootTarget(string cls, int style)
+    {
+        if (IsDesktopHost(cls)) return "desktop";
+        const int transient = 0x08000000 | 0x20; // WS_EX_NOACTIVATE 或 WS_EX_TRANSPARENT
+        if (string.IsNullOrEmpty(cls) || IsTransientWindow(cls) || (style & transient) != 0) return null;
+        return "external";
+    }
+
+    internal static bool ValidDropHit(string hit, string cls, bool notified, bool targetContainsCursor, bool sameRoot)
+    {
+        // Shell 跟手图偶尔挡住物理命中。仅在 OLE 仍指向光标下的真实应用时忽略这层图。
+        bool image = cls == "SysDragImage" || cls == "DragImage";
+        if (hit == "desktop") return false;
+        if (hit == "external") return !notified || (targetContainsCursor && sameRoot);
+        return image && notified && targetContainsCursor;
+    }
+
+    static bool OverApplication(IntPtr stage, IntPtr notified)
+    {
+        POINT point;
+        if (!GetPhysicalCursorPos(out point)) return false;
+        IntPtr hit = WindowFromPhysicalPoint(point);
+        string target = WindowTarget(stage, hit);
+        if (notified == IntPtr.Zero) return target == "external";
+        var cls = new StringBuilder(256);
+        if (hit == IntPtr.Zero || GetClassName(hit, cls, cls.Capacity) == 0) return false;
+        // 两者使用同一 STA 的 DPI 坐标系，不能用物理像素直接比虚拟化窗口矩形。
+        RECT rect;
+        POINT pos;
+        bool inside = WindowTarget(stage, notified) == "external" &&
+            GetWindowRect(notified, out rect) && GetCursorPos(out pos) &&
+            pos.x >= rect.Left && pos.x < rect.Right && pos.y >= rect.Top && pos.y < rect.Bottom;
+        // 叠放的两个窗口都能包住落点。不能把文件交给已被挡住的上一个目标。
+        IntPtr root = GetAncestor(hit, GA_ROOT);
+        return ValidDropHit(target, cls.ToString(), true, inside,
+            root != IntPtr.Zero && root == GetAncestor(notified, GA_ROOT));
+    }
+
+    // 把 CF_HDROP 交给原生数据对象，Shell 可用 SetData 存放跟手图等私有格式。
+    // 不用目标解析快捷方式，不写剪贴板。若系统不支持该对象，仍能传路径。
+    internal static IDataObject FileOffer(string file)
+    {
+        if (!File.Exists(file) || !Path.IsPathRooted(file)) return null;
+        var files = new Forms.DataObject();
+        files.SetFileDropList(new StringCollection { file });
+        var fallback = (IDataObject)files;
+        var format = new FORMATETC {
+            cfFormat = 15, dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = TYMED.TYMED_HGLOBAL
+        };
+        var iid = typeof(IDataObject).GUID;
+        IDataObject native;
+        if (SHCreateDataObject(IntPtr.Zero, 0, IntPtr.Zero, null, ref iid, out native) != 0 || native == null)
+            return fallback;
+        STGMEDIUM medium;
+        fallback.GetData(ref format, out medium);
+        // 原生对象要求接管 STGMEDIUM，只有 SetData 失败时仍由我们释放。
+        bool transferred = false;
+        try
+        {
+            native.SetData(ref format, ref medium, true);
+            transferred = true;
+            return native.QueryGetData(ref format) == 0 ? native : fallback;
+        }
+        catch (COMException) { return fallback; }
+        catch (NotImplementedException) { return fallback; }
+        finally { if (!transferred) ReleaseStgMedium(ref medium); }
+    }
+
+    internal const Forms.DragDropEffects AllowedFileEffect = Forms.DragDropEffects.Copy;
+
+    internal static bool CanStartDrag(long age, bool held, bool overApp)
+    {
+        return age >= 0 && age <= 250 && held && overApp;
+    }
+
+    internal static Forms.DragAction GuardDrop(Forms.DragAction action, bool escape, bool overApp)
+    {
+        if (escape || (action == Forms.DragAction.Drop && !overApp)) return Forms.DragAction.Cancel;
+        return action;
+    }
+
+    internal const int FileDragLimit = 16000;
+    // 松手留给 OLE 半秒处理。重新按下不能拿来补投。由 FileDragSource 串行访问。
+    internal sealed class FileDragGuard
+    {
+        long releasedAt = -1;
+        bool cancelled;
+        bool handedOff;
+
+        internal bool Cancel(long elapsed, bool held, bool escape)
+        {
+            if (handedOff) return false;
+            if (!held && releasedAt < 0) releasedAt = elapsed;
+            if (escape || elapsed >= FileDragLimit || (releasedAt >= 0 && (held || elapsed - releasedAt >= 500)))
+                cancelled = true;
+            return cancelled;
+        }
+
+        internal Forms.DragAction Next(Forms.DragAction action, long elapsed, bool held, bool escape, bool overApp)
+        {
+            if (handedOff || Cancel(elapsed, held, escape)) return Forms.DragAction.Cancel;
+            var next = GuardDrop(action, escape, overApp && !held);
+            if (next == Forms.DragAction.Drop) handedOff = true;
+            if (next == Forms.DragAction.Cancel) cancelled = true;
+            return next;
+        }
+    }
+
+    // STA 等待其他进程时本线程的 Timer 也可能停住。用独立计时器结束过期请求。
+    // 每次手势只持有自己的资格。旧 STA 迟到不能投放、解锁下一次或重复回复。
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    internal sealed class FileDragSource : IFileDropSource, IFileDropSourceNotify
+    {
+        internal const int Drop = 0x40100, Cancel = 0x40101, DefaultCursors = 0x40102;
+        const int OtherButtons = 2 | 16 | 32 | 64;
+        readonly FileDragGuard guard = new FileDragGuard();
+        readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        readonly Func<bool> alive;
+        readonly Func<IntPtr, bool> overApp;
+        IntPtr targetWindow;
+        readonly Action<bool> reply;
+        Timer watchdog;
+        volatile bool ended;
+        uint oleThread;
+        long lastQuery;
+        readonly Func<int> buttons;
+        readonly Func<bool> escaped;
+        readonly Func<Point?> position;
+        internal volatile string Outcome = "start";
+
+        internal FileDragSource(Func<bool> alive, Func<IntPtr, bool> overApp, Action<bool> reply,
+            Func<int> buttons = null, Func<bool> escaped = null, Func<Point?> position = null)
+        {
+            this.alive = alive;
+            this.overApp = overApp;
+            this.reply = reply;
+            this.buttons = buttons ?? DragButtons;
+            this.escaped = escaped ?? (() => GetAsyncKeyState(27) < 0);
+            this.position = position ?? CursorPoint;
+        }
+
+        static Point? CursorPoint()
+        {
+            POINT pt;
+            if (!GetCursorPos(out pt)) return null;
+            return new Point(pt.x, pt.y);
+        }
+
+        // OLE 直接读取线程消息的坐标。保留左右副屏的负数，超出 WM_MOUSEMOVE 范围时不伪造落点。
+        internal static IntPtr? MousePosition(Point? point)
+        {
+            if (!point.HasValue) return null;
+            var p = point.Value;
+            if (p.X < short.MinValue || p.X > short.MaxValue || p.Y < short.MinValue || p.Y > short.MaxValue) return null;
+            return new IntPtr((p.X & 0xffff) | (p.Y << 16));
+        }
+
+        internal bool Acquire()
+        {
+            return Interlocked.CompareExchange(ref draggingFile, this, null) == null;
+        }
+
+        internal void Complete(bool copied)
+        {
+            lock (guard)
+            {
+                if (ended) return;
+                ended = true;
+            }
+            if (watchdog != null) watchdog.Dispose();
+            if (Interlocked.CompareExchange(ref draggingFile, null, this) == this) reply(copied);
+        }
+
+        internal void Poll(long elapsed, bool held, bool abort, int state = 0)
+        {
+            lock (guard)
+            {
+                if (ended) return;
+                bool stop = elapsed >= FileDragLimit || guard.Cancel(elapsed, held, abort);
+                if (stop) Outcome = abort ? "cancel" : "timeout";
+                // 后台 STA 可能一直收不到鼠标消息，连 OLE 的首次询问都不会发生。
+                // 仅唤醒本次助手线程自己的拖放循环。目标和落点仍由系统在当前光标下选择。
+                if (oleThread != 0 && (stop || elapsed - lastQuery >= 16))
+                {
+                    var point = MousePosition(position());
+                    if (point.HasValue || stop)
+                        PostThreadMessage(oleThread, 0x0200, new IntPtr(state), point.GetValueOrDefault());
+                }
+                if (!stop) return;
+            }
+            Complete(false);
+        }
+
+        internal void Watch()
+        {
+            watchdog = new Timer(delegate
+            {
+                int state = buttons();
+                Poll(clock.ElapsedMilliseconds, (state & 1) != 0, !alive() || escaped() || (state & OtherButtons) != 0, state);
+            }, null, 16, 20);
+        }
+
+        internal int Decide(bool escape, uint keys, bool held, bool target)
+        {
+            lock (guard)
+            {
+                if (ended) return Cancel;
+                // 新 STA 不一定收到源窗口的按下。两边都已松开才有资格投放。
+                var action = !held && (keys & 1) == 0 ? Forms.DragAction.Drop : Forms.DragAction.Continue;
+                bool anotherButton = (keys & OtherButtons) != 0;
+                var next = guard.Next(action, clock.ElapsedMilliseconds, held, escape || anotherButton, target);
+                if (next == Forms.DragAction.Cancel) Outcome = "cancel";
+                if (next == Forms.DragAction.Drop) Outcome = "refused";
+                return next == Forms.DragAction.Drop ? Drop : next == Forms.DragAction.Cancel ? Cancel : 0;
+            }
+        }
+
+        public int QueryContinueDrag(bool escape, uint keys)
+        {
+            if (ended) return Cancel;
+            lock (guard) lastQuery = clock.ElapsedMilliseconds;
+            if (escape || !alive() || escaped()) return Decide(true, keys, false, false);
+            int physical = buttons();
+            bool held = (physical & 1) != 0;
+            bool target = !held && (keys & 1) == 0 && overApp(targetWindow);
+            return Decide((physical & OtherButtons) != 0, keys, held, target);
+        }
+
+        public int GiveFeedback(uint effect) { return DefaultCursors; }
+        public int DragEnterTarget(IntPtr hwnd) { targetWindow = hwnd; return 0; }
+        public int DragLeaveTarget() { targetWindow = IntPtr.Zero; return 0; }
+
+        internal static bool Copied(int hr, Forms.DragDropEffects effect)
+        {
+            // 取消时输出参数没有定义。Scroll 只提示滚动，不能把 Move/Link 当成复制成功。
+            return hr == Drop && (effect & ~Forms.DragDropEffects.Scroll) == AllowedFileEffect;
+        }
+
+        internal bool Run(string file, long at)
+        {
+            Forms.Application.OleRequired();
+            var data = FileOffer(file);
+            if (data == null || ended || !alive()) return false;
+            if (!overApp(IntPtr.Zero) || escaped()) { Outcome = "cancel"; return false; }
+            // 只在本次 STA 的消息循环里放开它自己的捕获，不跨线程夺取鼠标。
+            using (var release = new Forms.Timer { Interval = 50 })
+            {
+                release.Tick += delegate
+                {
+                    if (!ended) return;
+                    var capture = GetCapture();
+                    if (capture != IntPtr.Zero && GetWindowThreadProcessId(capture, IntPtr.Zero) == GetCurrentThreadId())
+                        ReleaseCapture();
+                };
+                release.Start();
+                if (ended || !CanStartDrag(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at, (buttons() & 1) != 0, true)) return false;
+                // 由 Shell 提供系统跟手图和复制/禁止反馈，不创建抢焦点的预览窗口。
+                Forms.DragDropEffects result;
+                lock (guard) { if (ended) return false; oleThread = GetCurrentThreadId(); }
+                try
+                {
+                    int hr = SHDoDragDrop(IntPtr.Zero, data, this, AllowedFileEffect, out result);
+                    if (!Copied(hr, result)) return false;
+                    Outcome = "copy";
+                    return true;
+                }
+                finally { lock (guard) oleThread = 0; }
+            }
+        }
+    }
+
+    static void DragFile(int id, IntPtr stage, string file, long at)
+    {
+        AttachState owner;
+        lock (gate) attached.TryGetValue(stage.ToInt64(), out owner);
+        if (owner == null) { ReplyFail(id, "not attached"); return; }
+        FileDragSource source = null;
+        source = new FileDragSource(delegate
+        {
+            AttachState current;
+            lock (gate) return attached.TryGetValue(stage.ToInt64(), out current) && current == owner && IsWindowVisible(stage);
+        }, delegate(IntPtr hwnd) { return OverApplication(stage, hwnd); }, delegate(bool copied)
+        {
+            try { ReplyOk(id, "\"copied\":" + (copied ? "true" : "false") +
+                ",\"outcome\":\"" + (copied ? "copy" : source.Outcome) + "\""); }
+            catch (IOException) { }
+        });
+        if (!source.Acquire()) { ReplyFail(id, "busy"); return; }
+        try
+        {
+            var worker = new Thread(delegate()
+            {
+                bool copied = false;
+                try { copied = source.Run(file, at); }
+                catch (Exception ex) { Log(ex.GetType().Name); }
+                finally { source.Complete(copied); }
+            });
+            worker.IsBackground = true;
+            worker.SetApartmentState(ApartmentState.STA);
+            source.Watch();
+            worker.Start();
+        }
+        catch { source.Complete(false); }
+    }
+
     static void Handle(string line)
     {
         JVal root = JVal.Parse(line);
@@ -588,6 +1066,23 @@ static class TrayHelper
     static void Dispatch(int id, string cmd, JVal root)
     {
         if (cmd == "ping") { ReplyOk(id, null); return; }
+        if (cmd == "dragTarget")
+        {
+            var stage = HwndOf(root, "hwnd");
+            POINT point;
+            if (root.Get("x") != null && root.Get("y") != null)
+                point = new POINT { x = root.Int("x", 0), y = root.Int("y", 0) };
+            else if (!PrimaryDown() || !GetPhysicalCursorPos(out point)) { ReplyFail(id, "released"); return; }
+            ReplyOk(id, "\"target\":" + Js(DragTarget(stage, point)));
+            return;
+        }
+        if (cmd == "dragFile")
+        {
+            long at;
+            if (!long.TryParse(root.Str("at"), out at)) { ReplyFail(id, "expired"); return; }
+            DragFile(id, HwndOf(root, "hwnd"), root.Str("parsePath"), at);
+            return;
+        }
         if (cmd == "quit")
         {
             Cleanup();
@@ -598,7 +1093,7 @@ static class TrayHelper
         if (cmd == "list")
         {
             List<DeskItem> items = ListItems(root.Str("cacheDir"));
-            ReplyOk(id, ItemsJson(items, true));
+            ReplyOk(id, ItemsJson(items, true) + ",\"doubleClickMs\":" + GetDoubleClickTime().ToString(CultureInfo.InvariantCulture));
             return;
         }
         if (cmd == "setDesktopVisible")
@@ -646,6 +1141,13 @@ static class TrayHelper
         if (cmd == "recycleItem")
         {
             RecycleItem(id, root.Str("parsePath"));
+            return;
+        }
+        if (cmd == "renameItem")
+        {
+            JVal expected = root.Get("expectedIno");
+            if (expected == null || expected.kind != JVal.KStr) { ReplyFail(id, "stale"); return; }
+            RenameItem(id, root.Str("parsePath"), root.Str("newName"), expected.s, root.Str("cacheDir"));
             return;
         }
         if (cmd == "createShortcut")
@@ -855,6 +1357,7 @@ static class TrayHelper
                 SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
             }
             EnsureLegacyChildVisible(hwnd);
+            StartShellWatch();
             ReplyOk(id, "\"mode\":\"setparent\",\"reused\":true,\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
             return;
         }
@@ -892,6 +1395,7 @@ static class TrayHelper
             state.input = new StageInputWatch(hwnd, host);
             lock (gate) attached[key] = state;
             EnsureLegacyChildVisible(hwnd);
+            StartShellWatch();
             ReplyOk(id, "\"mode\":\"setparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
             return;
         }
@@ -904,6 +1408,7 @@ static class TrayHelper
         state.input = new StageInputWatch(hwnd);
         lock (gate) attached[key] = state;
         EnsureLegacyChildVisible(hwnd);
+        StartShellWatch();
         ReplyOk(id, "\"mode\":\"hwndparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
     }
 
@@ -921,6 +1426,9 @@ static class TrayHelper
             attached.Remove(key);
         }
         if (state.input != null) state.input.Dispose();
+        bool any;
+        lock (gate) any = attached.Count > 0;
+        if (!any) StopShellWatch();
         try
         {
             if (state.mode == "setparent") SetParent(hwnd, state.prevParent);
@@ -975,6 +1483,128 @@ static class TrayHelper
         {
             if (pidl != IntPtr.Zero) ILFree(pidl);
         }
+    }
+
+    internal static string RenameNameError(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return "empty";
+        if (name == "." || name == "..") return "dot";
+        if (name.Length > 255) return "long";
+        if (name[name.Length - 1] == '.' || name[name.Length - 1] == ' ') return "trail";
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (c < 32 || "<>:\"/\\|?*".IndexOf(c) >= 0) return "char";
+            if (char.IsSurrogate(c))
+            {
+                if (!char.IsSurrogatePair(name, i)) return "char";
+                i++;
+            }
+        }
+        string stem = name;
+        int dot = name.IndexOf('.');
+        if (dot >= 0) stem = name.Substring(0, dot);
+        string upper = stem.TrimEnd(' ').ToUpperInvariant();
+        if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || upper == "CONIN$" || upper == "CONOUT$") return "reserved";
+        if (upper.Length == 4 && (upper.StartsWith("COM") || upper.StartsWith("LPT")) && "123456789¹²³".IndexOf(upper[3]) >= 0)
+            return "reserved";
+        return null;
+    }
+
+    static string FileIndex(BY_HANDLE_FILE_INFORMATION info)
+    {
+        ulong index = ((ulong)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+        return index.ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal static string ReadRenameIndex(string path, out uint volume)
+    {
+        volume = 0;
+        IntPtr check = CreateFile(path, FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+        if (check == InvalidHandle || check == IntPtr.Zero) return null;
+        try
+        {
+            BY_HANDLE_FILE_INFORMATION info;
+            if (!GetFileInformationByHandle(check, out info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return null;
+            volume = info.dwVolumeSerialNumber;
+            return FileIndex(info);
+        }
+        finally { CloseHandle(check); }
+    }
+
+    static string RenameError(int err)
+    {
+        if (err == 2 || err == 3) return "missing";
+        if (err == 5) return "denied";
+        if (err == 32 || err == 33) return "busy";
+        if (err == 80 || err == 183) return "exists";
+        return "rename " + err.ToString(CultureInfo.InvariantCulture);
+    }
+
+    static string ApplyRename(IntPtr handle, string dest)
+    {
+        byte[] name = Encoding.Unicode.GetBytes(dest);
+        int size = 20 + name.Length + 2;
+        IntPtr buf = Marshal.AllocHGlobal(size);
+        try
+        {
+            for (int i = 0; i < size; i++) Marshal.WriteByte(buf, i, 0);
+            Marshal.WriteInt32(buf, 16, name.Length);
+            Marshal.Copy(name, 0, new IntPtr(buf.ToInt64() + 20), name.Length);
+            // x64 的 ReplaceIfExists、RootDirectory 均保留零。即使目标刚出现，也不允许覆盖。
+            if (!SetFileInformationByHandle(handle, FileRenameInfo, buf, (uint)size))
+                return RenameError(Marshal.GetLastWin32Error());
+            return null;
+        }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+
+    internal static string RenameDiskItem(string parsePath, string newName, string expectedIno, out string nextPath)
+    {
+        nextPath = "";
+        if (!IsDiskPath(parsePath) || parsePath[2] != '\\' || parsePath.IndexOf(':', 2) >= 0
+            || parsePath.IndexOf('\0') >= 0 || parsePath.EndsWith("\\", StringComparison.Ordinal)) return "bad path";
+        try { if (Path.GetFullPath(parsePath) != parsePath) return "bad path"; }
+        catch (PathTooLongException) { return "long"; }
+        catch (ArgumentException) { return "bad path"; }
+        string error = RenameNameError(newName);
+        if (error != null) return error;
+        string dir = Path.GetDirectoryName(parsePath);
+        if (string.IsNullOrEmpty(dir)) return "bad path";
+        nextPath = Path.Combine(dir, newName);
+        if (nextPath.Length > 259) return "long";
+        // 不共享删除权，核对到改名、复查期间都保留同一个源句柄，不跟随重解析点。
+        IntPtr handle = CreateFile(parsePath, DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ_WRITE, IntPtr.Zero, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+        if (handle == InvalidHandle || handle == IntPtr.Zero) return RenameError(Marshal.GetLastWin32Error());
+        try
+        {
+            BY_HANDLE_FILE_INFORMATION before;
+            if (!GetFileInformationByHandle(handle, out before)) return "uncertain";
+            if ((before.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return "reparse";
+            // Node 传入 bigint 的十进制原文，直接比较可避免舍入或宽松解析。
+            if (expectedIno == "0" || FileIndex(before) != expectedIno) return "stale";
+            // 只改大小写也只发一次。不支持时保留原名，不经临时文件中转。
+            error = ApplyRename(handle, nextPath);
+            if (error != null) return error;
+            uint volume;
+            if (ReadRenameIndex(nextPath, out volume) != expectedIno || volume != before.dwVolumeSerialNumber) return "uncertain";
+            return null;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    static void RenameItem(int id, string parsePath, string newName, string expectedIno, string cacheDir)
+    {
+        string nextPath;
+        string error = RenameDiskItem(parsePath, newName, expectedIno, out nextPath);
+        if (error != null) { ReplyFail(id, error); return; }
+        List<DeskItem> items = ResolvePaths(new List<string> { nextPath }, cacheDir);
+        if (items.Count != 1) { ReplyFail(id, "resolve"); return; }
+        DeskItem item = items[0];
+        ReplyOk(id, "\"item\":{\"key\":" + Js(item.key) + ",\"name\":" + Js(item.name) + ",\"parsePath\":" + Js(item.parse)
+            + ",\"isVirtual\":false,\"iconPath\":" + Js(item.icon ?? "") + "}");
     }
 
     static void RecycleItem(int id, string parsePath)
@@ -1188,81 +1818,90 @@ static class TrayHelper
         return folderView;
     }
 
+    // 枚举失败由 Handle 返回失败；只有完整读到零条才算空桌面。保留原上限，
+    // 超限时也不能把前 2000 个冒充完整快照，让其余图标从舞台消失。
+    internal static int CheckedCount(int hr, int count)
+    {
+        if (hr != 0 || count < 0 || count > 2000) throw new InvalidOperationException("desktop count unavailable");
+        return count;
+    }
+
+    internal static List<DeskItem> CompleteListing(Func<int> count, Func<int, DeskItem> read)
+    {
+        int expected = count();
+        var items = new List<DeskItem>(expected);
+        var seen = new HashSet<string>();
+        for (int i = 0; i < expected; i++)
+        {
+            var item = read(i);
+            if (item == null || string.IsNullOrEmpty(item.parse) || !seen.Add(item.key))
+                throw new InvalidOperationException("incomplete desktop list");
+            items.Add(item);
+        }
+        if (count() != expected) throw new InvalidOperationException("desktop changed during listing");
+        return items;
+    }
+
     static List<DeskItem> ListItems(string cacheDir)
     {
-        var items = new List<DeskItem>();
+        IFolderView view = DesktopView();
+        if (view == null) throw new InvalidOperationException("no desktop view");
+        Guid iidFolder = new Guid("000214E6-0000-0000-C000-000000000046");
+        object folderObj;
+        int hr = view.GetFolder(ref iidFolder, out folderObj);
+        var folder = folderObj as IShellFolder;
+        if (hr != 0 || folder == null) throw new InvalidOperationException("no desktop folder");
+        string dir = PrepareCache(cacheDir);
+        IntPtr desktop;
+        if (SHGetFolderLocation(IntPtr.Zero, 0, IntPtr.Zero, 0, out desktop) < 0) desktop = IntPtr.Zero;
         try
         {
-            IFolderView view = DesktopView();
-            if (view == null)
+            bool hasBin = false;
+            var items = CompleteListing(delegate
             {
-                Log("no folder view");
-                return items;
-            }
-            Guid iidFolder = new Guid("000214E6-0000-0000-C000-000000000046");
-            object folderObj;
-            int hr = view.GetFolder(ref iidFolder, out folderObj);
-            var folder = folderObj as IShellFolder;
-            if (hr < 0 || folder == null)
+                int count;
+                int result = view.ItemCount(SVGIO_ALLVIEW, out count);
+                return CheckedCount(result, count);
+            }, delegate(int i)
             {
-                Log("get folder " + hr.ToString("X", CultureInfo.InvariantCulture));
-                return items;
-            }
-            int count;
-            hr = view.ItemCount(SVGIO_ALLVIEW, out count);
-            if (hr < 0 || count <= 0)
-            {
-                Log("item count " + hr.ToString("X", CultureInfo.InvariantCulture) + " " + count.ToString(CultureInfo.InvariantCulture));
-                return items;
-            }
-            if (count > 2000) count = 2000;
-            string dir = PrepareCache(cacheDir);
-            IntPtr desktop = IntPtr.Zero;
-            if (SHGetFolderLocation(IntPtr.Zero, 0, IntPtr.Zero, 0, out desktop) < 0) desktop = IntPtr.Zero;
-            try
-            {
-                for (int i = 0; i < count; i++)
+                IntPtr child = IntPtr.Zero;
+                IntPtr abs = IntPtr.Zero;
+                try
                 {
-                    IntPtr child = IntPtr.Zero;
-                    IntPtr abs = IntPtr.Zero;
+                    if (view.Item(i, out child) != 0 || child == IntPtr.Zero) return null;
+                    POINT pt;
+                    if (view.GetItemPosition(child, out pt) != 0) return null;
+                    string parse = NameOf(folder, child, 0x8000);
+                    if (string.IsNullOrEmpty(parse)) return null;
+                    string name = NameOf(folder, child, 0);
+                    var item = new DeskItem {
+                        key = KeyOf(parse), parse = parse, name = string.IsNullOrEmpty(name) ? parse : name,
+                        x = pt.x, y = pt.y, virt = IsVirtual(parse), icon = ""
+                    };
+                    // 图标缓存只影响外观，失败时仍交回这一项，保留身份和位置。
                     try
                     {
-                        if (view.Item(i, out child) < 0 || child == IntPtr.Zero) continue;
-                        POINT pt;
-                        int x = 0, y = 0;
-                        if (view.GetItemPosition(child, out pt) >= 0) { x = pt.x; y = pt.y; }
-                        string name = NameOf(folder, child, 0);
-                        string parse = NameOf(folder, child, 0x8000);
-                        if (string.IsNullOrEmpty(parse)) parse = name;
-                        if (string.IsNullOrEmpty(name)) name = parse;
-                        if (string.IsNullOrEmpty(parse)) parse = "item:" + i.ToString(CultureInfo.InvariantCulture);
                         if (desktop != IntPtr.Zero) abs = ILCombine(desktop, child);
                         IntPtr iconPidl = abs != IntPtr.Zero ? abs : child;
-                        var item = new DeskItem();
-                        item.key = KeyOf(parse);
-                        item.name = name;
-                        item.parse = parse;
-                        item.x = x;
-                        item.y = y;
-                        item.virt = IsVirtual(parse);
-                        item.icon = CacheIcon(iconPidl, item.key, dir, parse);
-                        items.Add(item);
+                        bool bin = IsRecycleBin(parse, iconPidl);
+                        if (bin) hasBin = true;
+                        item.icon = bin
+                            ? CacheRecycleIcon(iconPidl, item.key, dir, parse)
+                            : CacheIcon(iconPidl, item.key, dir, parse);
                     }
-                    catch (Exception ex) { Log(ex.Message); }
-                    finally
-                    {
-                        if (abs != IntPtr.Zero) ILFree(abs);
-                        if (child != IntPtr.Zero) ILFree(child);
-                    }
+                    catch (Exception ex) { Log(ex.GetType().Name); }
+                    return item;
                 }
-            }
-            finally
-            {
-                if (desktop != IntPtr.Zero) ILFree(desktop);
-            }
+                finally
+                {
+                    if (abs != IntPtr.Zero) ILFree(abs);
+                    if (child != IntPtr.Zero) ILFree(child);
+                }
+            });
+            recycleWatch.Listed(hasBin);
+            return items;
         }
-        catch (Exception ex) { Log(ex.ToString()); }
-        return items;
+        finally { if (desktop != IntPtr.Zero) ILFree(desktop); }
     }
 
     static List<DeskItem> ResolvePaths(List<string> paths, string cacheDir)
@@ -1297,7 +1936,9 @@ static class TrayHelper
                 item.name = name;
                 item.parse = parse;
                 item.virt = false;
-                item.icon = pidl != IntPtr.Zero ? CacheIcon(pidl, item.key, dir, parse) : "";
+                item.icon = pidl == IntPtr.Zero ? ""
+                    : IsRecycleBin(parse, pidl) ? CacheRecycleIcon(pidl, item.key, dir, parse)
+                    : CacheIcon(pidl, item.key, dir, parse);
                 items.Add(item);
             }
             catch (Exception ex) { Log(ex.Message); }
@@ -1385,22 +2026,269 @@ static class TrayHelper
         return true;
     }
 
+    internal static bool IsRecycleBinParse(string parse)
+    {
+        return string.Equals(parse, "::{" + RecycleBinClsid + "}", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static IntPtr RecycleFolder()
+    {
+        IntPtr known;
+        Guid folder = new Guid("B7534046-3ECB-4C18-BE4E-64CD4CB7D6AC");
+        if (SHGetKnownFolderIDList(ref folder, 0, IntPtr.Zero, out known) >= 0 && known != IntPtr.Zero)
+            return known;
+        return SHGetFolderLocation(IntPtr.Zero, 10, IntPtr.Zero, 0, out known) < 0 ? IntPtr.Zero : known;
+    }
+
+    static bool IsRecycleBin(string parse, IntPtr pidl)
+    {
+        if (IsRecycleBinParse(parse)) return true;
+        if (pidl == IntPtr.Zero || !IsVirtual(parse)) return false;
+        IntPtr known = IntPtr.Zero;
+        try
+        {
+            known = RecycleFolder();
+            return known != IntPtr.Zero && ILIsEqual(pidl, known);
+        }
+        catch { return false; }
+        finally { if (known != IntPtr.Zero) ILFree(known); }
+    }
+
+    internal static string RecycleCacheFile(string cacheDir, string key, bool empty)
+    {
+        return Path.Combine(cacheDir ?? "", key + (empty ? "-v2-empty.png" : "-v2-full.png"));
+    }
+
+    internal static bool? RecycleBinEmptyFromCount(int hr, long items)
+    {
+        if (hr != 0 || items < 0) return null;
+        return items == 0;
+    }
+
+    static bool? QueryRecycleEmpty()
+    {
+        var info = new SHQUERYRBINFO();
+        info.cbSize = Marshal.SizeOf(typeof(SHQUERYRBINFO));
+        int hr = SHQueryRecycleBinW(null, ref info);
+        return RecycleBinEmptyFromCount(hr, info.i64NumItems);
+    }
+
+    static string CacheRecycleIcon(IntPtr pidl, string key, string cacheDir, string parse)
+    {
+        return recycleIcons.Get(cacheDir, key, recycleWatch.Empty, File.Exists, delegate(bool? empty, string png)
+        {
+            int index = empty.HasValue ? RecycleIconIndex(empty.Value) : IconIndex(pidl, parse);
+            return SaveIcon(index, png);
+        });
+    }
+
+    // 只在枚举线程绘制。系统当前图标可能滞后，不能写进空、满专用缓存。
+    internal sealed class RecycleIcons
+    {
+        string last, original;
+
+        internal string Get(string dir, string key, bool? empty, Func<string, bool> exists, Func<bool?, string, bool> draw)
+        {
+            if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(key)) return "";
+            string cold = Path.Combine(dir, key + "-v2.png");
+            if (cold != original) { original = cold; last = null; }
+            if (empty.HasValue)
+            {
+                string png = RecycleCacheFile(dir, key, empty.Value);
+                if (exists(png) || TryDraw(draw, empty, png)) return last = png;
+            }
+            if (last != null && exists(last)) return last;
+            // 首次还没查到空满或绘制失败，先取此刻的系统原图，再考虑旧版的缓存。
+            if (TryDraw(draw, null, cold) || exists(cold)) return last = cold;
+            return "";
+        }
+
+        static bool TryDraw(Func<bool?, string, bool> draw, bool? empty, string png)
+        {
+            try { return draw(empty, png); }
+            catch (Exception ex) { Log(ex.GetType().Name); return false; }
+        }
+    }
+
+    static int RecycleIconIndex(bool empty)
+    {
+        var info = new SHSTOCKICONINFO();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(SHSTOCKICONINFO));
+        int hr = SHGetStockIconInfo(empty ? SIID_RECYCLER : SIID_RECYCLERFULL, SHGSI_SYSICONINDEX, ref info);
+        if (hr != 0) return -1;
+        if (info.hIcon != IntPtr.Zero) DestroyIcon(info.hIcon);
+        return info.iSysImageIndex;
+    }
+
+    static void HookMenuWindow()
+    {
+        if (menuHwnd == IntPtr.Zero || menuProcKeep != null) return;
+        menuProcKeep = NotifyWndProc;
+        prevMenuProc = SetWindowLongPtr(menuHwnd, GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(menuProcKeep));
+    }
+
+    static IntPtr NotifyWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg != WM_SHELLCHANGE) return CallWindowProc(prevMenuProc, hwnd, msg, wParam, lParam);
+        // NewDelivery 使用共享内存。只取事件标志，不解引用通知中的项目。
+        IntPtr items;
+        int events;
+        IntPtr handle = SHChangeNotification_Lock(wParam, unchecked((uint)lParam.ToInt64()), out items, out events);
+        if (handle != IntPtr.Zero)
+        {
+            SHChangeNotification_Unlock(handle);
+            if (shellNotifyId != 0 && (events & RecycleEvents) != 0) recycleWatch.Changed();
+        }
+        return IntPtr.Zero;
+    }
+
+    static void StartShellWatch()
+    {
+        if (shellNotifyId != 0) return;
+        IntPtr bin = IntPtr.Zero;
+        try
+        {
+            if (menuHwnd != IntPtr.Zero && prevMenuProc != IntPtr.Zero)
+            {
+                bin = RecycleFolder();
+                if (bin != IntPtr.Zero)
+                {
+                    var entry = new SHChangeNotifyEntry { pidl = bin, recursive = true };
+                    shellNotifyId = SHChangeNotifyRegister(menuHwnd, SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+                        RecycleEvents, WM_SHELLCHANGE, 1, ref entry);
+                }
+            }
+        }
+        catch (Exception ex) { Log(ex.GetType().Name); }
+        finally { if (bin != IntPtr.Zero) ILFree(bin); }
+        WriteRaw(shellNotifyId == 0 ? "{\"type\":\"shell-watch\",\"ok\":false}" : "{\"type\":\"shell-watch\",\"ok\":true}");
+        // 即使系统不支持通知，也跟随已有的清单刷新低频复核。
+        recycleWatch.Start();
+    }
+
+    static void StopShellWatch()
+    {
+        recycleWatch.Stop();
+        if (shellNotifyId == 0) return;
+        uint id = shellNotifyId;
+        shellNotifyId = 0;
+        if (!SHChangeNotifyDeregister(id)) Log("回收站监听未能注销");
+    }
+
+    // 跨卷查询留在线程池。通知只触发合并查询，不逐次枚举桌面。
+    internal sealed class RecycleWatch
+    {
+        readonly object sync = new object();
+        readonly Func<bool?> query;
+        readonly Action notify;
+        readonly Func<Action, int, IDisposable> delay;
+        IDisposable pending;
+        bool active, visible, running, again, settle;
+        int generation;
+        bool? empty;
+
+        internal RecycleWatch(Func<bool?> query, Action notify, Func<Action, int, IDisposable> delay = null)
+        {
+            this.query = query;
+            this.notify = notify;
+            this.delay = delay ?? ((action, ms) => new Timer(delegate { action(); }, null, ms, Timeout.Infinite));
+        }
+
+        internal bool? Empty { get { lock (sync) return empty; } }
+
+        internal void Start()
+        {
+            lock (sync) { active = true; Schedule(0); }
+        }
+
+        internal void Stop()
+        {
+            lock (sync) { active = false; Cancel(); }
+        }
+
+        internal void Listed(bool hasBin)
+        {
+            lock (sync)
+            {
+                visible = hasBin;
+                if (visible) Schedule(100);
+                else Cancel();
+            }
+        }
+
+        internal void Changed()
+        {
+            lock (sync)
+            {
+                if (!active || !visible) return;
+                settle = true;
+                Schedule(180);
+            }
+        }
+
+        void Cancel()
+        {
+            generation++;
+            if (pending != null) pending.Dispose();
+            pending = null;
+            again = settle = false;
+        }
+
+        void Schedule(int ms)
+        {
+            if (!active || !visible || pending != null) return;
+            if (running) { again = true; return; }
+            int turn = generation;
+            pending = delay(() => Check(turn), ms);
+        }
+
+        void Check(int turn)
+        {
+            lock (sync)
+            {
+                if (turn != generation) return;
+                pending.Dispose();
+                pending = null;
+                running = true;
+            }
+            bool? result = null;
+            try { result = query(); }
+            catch (Exception ex) { Log(ex.GetType().Name); }
+            lock (sync)
+            {
+                running = false;
+                if (turn == generation && result.HasValue && result != empty)
+                {
+                    empty = result;
+                    try { notify(); }
+                    catch (Exception ex) { Log(ex.GetType().Name); }
+                }
+                // 查询中到达的通知合并一次。Shell 可能先通知再更新，额外延后核对一次。
+                if (again) { again = false; Schedule(180); }
+                else if (settle) { settle = false; Schedule(850); }
+            }
+        }
+    }
+
     static string CacheIcon(IntPtr pidl, string key, string cacheDir, string parse)
     {
         if (string.IsNullOrEmpty(cacheDir) || string.IsNullOrEmpty(key)) return "";
         string png = Path.Combine(cacheDir, key + "-v2.png");
         if (IconFresh(png, parse)) return png;
-        int iconIndex = IconIndex(pidl, parse);
-        if (iconIndex < 0) return "";
+        return SaveIcon(IconIndex(pidl, parse), png) ? png : "";
+    }
+
+    static bool SaveIcon(int iconIndex, string png)
+    {
+        if (iconIndex < 0) return false;
         byte[] pixels;
         int w, h;
         bool tiny;
         if (!ReadIcon(iconIndex, SHIL_JUMBO, out pixels, out w, out h, out tiny) || tiny)
         {
-            if (!ReadIcon(iconIndex, SHIL_EXTRALARGE, out pixels, out w, out h, out tiny)) return "";
+            if (!ReadIcon(iconIndex, SHIL_EXTRALARGE, out pixels, out w, out h, out tiny)) return false;
         }
-        if (!WritePng(pixels, w, h, png)) return "";
-        return png;
+        return WritePng(pixels, w, h, png);
     }
 
     static int IconIndex(IntPtr pidl, string parse)
