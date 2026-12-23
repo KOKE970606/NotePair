@@ -150,6 +150,90 @@ function loadStage(ctx) {
   }
 }
 
+// 可选整页回归：有 Playwright 与 Chrome 时运行 node desktop-tray.test.cjs --browser。
+// 鼠标实际走页面捕获，主进程使用上方隔离桌面，既不挂接 Explorer，也不向别的应用投递。
+if (process.argv.includes('--browser')) test('无头舞台拖动后，图标、命中区域和主进程位置相符', async t => {
+  const { chromium } = require('playwright');
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  t.after(() => browser.close());
+  for (const scale of [1, 1.5]) {
+    const h = harness([{ box: { x: 735, y: 128, title: '办公' }, items: [dragItem('box-file', '示例')] }]);
+    const page = await browser.newPage({ viewport: WORK, deviceScaleFactor: scale,
+      reducedMotion: scale === 1 ? 'no-preference' : 'reduce' });
+    try {
+      const errors = [];
+      page.on('pageerror', err => errors.push(err.message));
+      h.items.push(desktopItem('new', '很长的图片文件名与数字 2026', 20, 20));
+      h.helper.dragTarget = async () => {
+        await new Promise(resolve => setTimeout(resolve, 30));
+        return 'desktop';
+      };
+      await h.tray.start();
+      const win = h.windows.created[0];
+      win.webContents.send = (channel, data) => {
+        if (channel === 'tray:state') void page.evaluate(value => window.pushStateToStage(value), data);
+      };
+      await page.exposeFunction('invokeStage', (key, payload) => {
+        const handler = h.ipc.handleMap.get(key) || h.ipc.onMap.get(key);
+        return handler(ev(win), payload);
+      });
+      await page.addInitScript(() => {
+        const send = window.invokeStage;
+        window.notePairLocale = { initial: 'zh-CN', onChange() {} };
+        window.trayStageApi = {
+          getState: () => send('tray:stage-state'), onState(fn) { window.pushStateToStage = fn; },
+          stageReady() {}, onBlur() {}, getFeel: async () => null, focusWindow() {},
+          setStageShape: rects => send('tray:stage-shape', rects),
+          dragTarget: p => send('tray:drag-target', p),
+          moveLoose: (key, x, y) => send('tray:move-loose', { key, x, y }),
+          putItem: (boxId, item, slot) => send('tray:put-item', { boxId, item, slot }),
+          removeItem: (boxId, key, pos) => send('tray:remove-item', { boxId, key, pos }),
+        };
+      });
+      await page.goto(require('node:url').pathToFileURL(path.join(__dirname, 'tray-stage.html')).href);
+      const icon = page.locator('[data-key="new"]');
+      await icon.waitFor({ timeout: 4000 });
+      async function drag(x, y) {
+        const rect = await icon.boundingBox();
+        await page.mouse.move(rect.x + rect.width / 2, rect.y + 26);
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 8 });
+        await page.mouse.up();
+      }
+      async function verify() {
+        await page.waitForFunction(() => !document.querySelector('.drag-ghost') &&
+          document.querySelectorAll('.desk-icon').length === 3, null, { timeout: 2000 });
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+        const icons = await page.locator('.desk-icon').evaluateAll(nodes => nodes.map(n => {
+          const x = n.offsetLeft + 39, y = n.offsetTop + 25;
+          return { key: n.dataset.key, x, y, hit: n.contains(document.elementFromPoint(x, y)) };
+        }));
+        const state = h.ipc.handleMap.get('tray:stage-state')(ev(win));
+        const shape = win.shapeLog.at(-1);
+        for (const { key, x, y, hit } of icons) {
+          assert.ok(hit, key + ' 应能点击');
+          assert.ok(shape.some(r => x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height), key + ' 被原生区域裁掉');
+          const item = state.loose.find(it => it.key === key);
+          assert.deepEqual([item.x, item.y], [x - 39, y - 25]);
+        }
+      }
+      await verify();
+      await drag(420, 370);
+      await page.waitForFunction(() => document.querySelector('[data-key="new"]').offsetLeft === 381, null, { timeout: 2000 });
+      await verify();
+      await drag(835, 224);
+      await page.locator('.phys-item[data-key="new"]').waitFor({ timeout: 2000 });
+      await page.waitForTimeout(450);
+      await drag(580, 520);
+      await verify();
+      assert.deepEqual(errors, []);
+    } finally {
+      await h.tray.stop();
+      await page.close();
+    }
+  }
+});
+
 test('熊 CLI 经独立管道盘点、预览、确认，首次建盒到最后解散只改变归属', async t => {
   const h = harness();
   await h.tray.start();
@@ -217,6 +301,7 @@ test('熊 CLI 一次跨盒、移出、新建、解散，刷新同一舞台，重
   assert.deepEqual((await call('list')).loose.map(i => i.key), ['k2']);
   const stage = h.windows.created[0].sent.filter(s => s.channel === 'tray:state').at(-1);
   assert.deepEqual(stage.payload.loose.map(i => i.key), ['k2']);
+  assert.deepEqual([stage.payload.loose[0].x, stage.payload.loose[0].y], [112, 92], 'CLI 解散同样按原盒槽位放回');
 });
 
 test('熊 CLI 拒绝路径、删除、重复、旧计划、跨账号及清单变化，失败时不落一半', async t => {
@@ -297,6 +382,97 @@ test('已有盒子只开一扇全屏透明桌面舞台窗，默认不抢焦点�
   const pushed = stage.sent.find((row) => row.channel === 'tray:state');
   assert.equal(pushed.payload.boxes.length, 2);
   assert.deepEqual(pushed.payload.loose.map((item) => item.key), ['k2']);
+});
+
+test('散放自由拖动即时回推最新坐标，重排不回跳，移动盒体或扩容时重新避让', async t => {
+  const h = harness([{ box: { x: 400, y: 40 } }]);
+  t.after(() => h.tray.stop());
+  await h.tray.start();
+  const stage = h.windows.created[0], event = ev(stage);
+  const move = (key, x, y) => h.ipc.onMap.get('tray:move-loose')(event, { key, x, y });
+  const point = key => {
+    const { x, y } = h.ipc.handleMap.get('tray:stage-state')(event).loose.find(i => i.key === key);
+    return [x, y];
+  };
+  const box = patch => h.ipc.handleMap.get('tray:update-box')(event, { id: h.ids[0], patch });
+  move('k1', 823, 396);
+  assert.deepEqual(point('k1'), [823, 396]);
+  assert.equal(stage.sent.at(-1).payload.loose[0].x, 823);
+  move('k2', 823, 396);
+  assert.deepEqual(point('k1'), [823, 396]);
+  assert.notDeepEqual(point('k2'), [823, 396]);
+  move('k2', 623, 659);
+  await box({ x: 700, y: 370 });
+  assert.notDeepEqual(point('k1'), [823, 396]);
+  assert.deepEqual(point('k2'), [623, 659]);
+  await box({ x: 580, y: 370, rows: 4 });
+  assert.notDeepEqual(point('k2'), [623, 659]);
+  move('k2', 9999, -999);
+  assert.deepEqual(point('k2'), [1122, 0]);
+  const before = point('k1');
+  await h.tray.spawnBox({ screenX: 210, screenY: 170 });
+  assert.deepEqual(point('k1'), before);
+});
+
+test('入盒忘记旧位置，解散时按最后盒位就近排开，离线项目不凭空变成文件', async t => {
+  const h = harness([{ box: { x: 400, y: 40 } }, { box: { x: 820, y: 50 } }]);
+  t.after(() => h.tray.stop());
+  await h.tray.start();
+  const stage = h.windows.created[0], event = ev(stage), id = h.ids[0];
+  const call = (name, data) => h.ipc.handleMap.get('tray:' + name)(event, data);
+  const move = () => h.ipc.onMap.get('tray:move-loose')(event, { key: 'k1', x: 48, y: 627 });
+  move();
+  for (const item of [...h.items, dragItem('missing', '离线')]) await call('put-item', { boxId: id, item });
+  move();
+  assert.equal(call('stage-state').loose.length, 0);
+  await call('update-box', { id, patch: { x: 451, y: 324 } });
+  const { state } = await call('dissolve-box', { id });
+  assert.deepEqual(state.loose.map(i => [i.key, i.x, i.y]), [['k1', 469, 372], ['k2', 553, 372]]);
+  assert.ok(!h.calls.includes('show'));
+  await call('dissolve-box', { id: h.ids[1] });
+  assert.ok(h.calls.includes('show'));
+});
+
+test('屏幕移除后散放和盒体落回真实工作区，恢复不改存档，DIP 不能重复换算', async t => {
+  const screen = new EventEmitter();
+  const side = { x: -900, y: 0, width: 900, height: 700 };
+  let areas = [WORK, side];
+  screen.getAllDisplays = () => areas.map(workArea => ({ workArea }));
+  screen.screenToDipPoint = p => ({ x: p.x / 2, y: p.y / 2 });
+  const h = harness([{ box: { x: -500, y: 300 } }], { screen,
+    desktopArea: () => areas.length > 1 ? { ...WORK, x: -900, width: 2100 } : WORK });
+  h.items[0].x = -1500;
+  t.after(() => h.tray.stop());
+  await h.tray.start();
+  const stage = h.windows.created[0];
+  const state = () => stage.sent.filter(s => s.channel === 'tray:state').at(-1).payload;
+  assert.equal(state().loose[0].x, -750);
+  h.ipc.onMap.get('tray:move-loose')(ev(stage), { key: 'k1', x: -821, y: 183 });
+  assert.equal(state().loose[0].x, -821);
+  areas = [WORK];
+  screen.emit('display-removed');
+  await new Promise(r => setTimeout(r, 550));
+  assert.equal(state().origin.x, 0);
+  assert.equal(state().boxes[0].x, 0);
+  assert.equal(h.store.getBox(h.ids[0]).x, -500);
+  assert.ok(state().loose.every(i => i.x >= 0 && i.x + 78 <= WORK.width));
+});
+
+test('盒体完全占满屏幕时不隐藏原生桌面，接管后被占满也能退出', async t => {
+  const area = { x: 0, y: 0, width: 284, height: 230 };
+  const blocked = harness([{ box: { x: 0, y: 0 } }], { workArea: area });
+  t.after(() => blocked.tray.stop());
+  assert.deepEqual(await blocked.tray.start(), { active: false });
+  assert.ok(!blocked.calls.includes('hide'));
+  const h = harness([{ box: { x: 0, y: 0, cols: 2 } }], { workArea: area });
+  t.after(() => h.tray.stop());
+  assert.deepEqual(await h.tray.start(), { active: true });
+  const stage = h.windows.created[0];
+  h.ipc.handleMap.get('tray:update-box')(ev(stage), { id: h.ids[0], patch: { cols: 3 } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(h.calls.includes('show'));
+  assert.equal(stage.isDestroyed(), true);
+  assert.equal(h.store.listBoxes().length, 1);
 });
 
 test('跨盒移动、盒内调序、放回桌面并记忆本次散落位置', async () => {
@@ -382,6 +558,7 @@ test('外拖只认舞台和当前归属，真实路径从列表反查，拒绝�
     }
     const task = drag(ev(stage), row);
     assert.equal((await drag(ev(stage), row)).ok, false);
+    assert.deepEqual(await target(ev(stage), { x: 10, y: 20 }), { x: 20, y: 40 }, '回执未到也能核对下一次桌面落点');
     const drop = await h.ipc.handleMap.get('tray:drop-external')(ev(stage), { boxId, paths: [first] });
     assert.equal(drop.reason, 'busy');
     pending.resolve({ ok: true, copied: true });
@@ -782,6 +959,86 @@ test('下载写入和改名合并刷新，目录重扫前后都能找回输入�
   await h.tray.restoreNativeDesktop();
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal(checks - previous, 2, '解绑时必须取消仍在等待的复查');
+});
+
+// 只替换 JS 定时器。监控目录为空，不在真实桌面创建或改变任何条目。
+async function watchedStage(t) {
+  const desk = tempDir();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness([{ box: { x: 450, y: 400 } }], { watchDesktop: [desk] });
+  t.after(async () => {
+    await h.tray.stop();
+    fs.rmSync(desk, { recursive: true, force: true });
+  });
+  await h.tray.start();
+  h.tick = async ms => {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  h.current = () => h.windows.created[0].sent.filter(row => row.channel === 'tray:state').at(-1).payload.loose;
+  return h;
+}
+
+test('首帧与监听间落地，第一次 Shell 仍漏图，补扫找齐；瞬时空清单不清屏，确定删除后才收回', async t => {
+  const h = await watchedStage(t);
+  const stage = h.windows.created[0];
+  const first = desktopItem('one', '第一张', 20, 220);
+  const second = desktopItem('two', '第二张', 20, 320);
+  h.items.push(first);
+  await h.tick(400);
+  assert.equal(h.current().length, 3);
+  h.items.push(second);
+  await h.tick(900);
+  assert.equal(h.current().length, 4, '没有下一次目录事件也找齐文件');
+  const snapshot = h.items.splice(0);
+  await h.tick(2400);
+  assert.equal(h.current().length, 4);
+  h.items.push(...snapshot);
+  await h.tick(900);
+  assert.equal(h.current().length, 4);
+  h.items.pop();
+  await h.tick(45000);
+  assert.equal(h.current().length, 4, '漏通知时也给 Shell 一次复核机会');
+  await h.tick(900);
+  assert.equal(h.current().length, 3);
+  h.items.length = 0;
+  await h.tick(45000);
+  await h.tick(900);
+  assert.equal(h.current().length, 0, '连续确认的空目录可正常清空');
+  assert.equal(stage.isDestroyed(), false);
+  await h.tray.restoreNativeDesktop();
+  const reads = h.calls.filter(call => call === 'list').length;
+  await h.tick(90000);
+  assert.equal(h.calls.filter(call => call === 'list').length, reads);
+});
+
+test('清单连续失败先留住可用画面，再退出接管，盒内归属仍在', async t => {
+  const h = await watchedStage(t);
+  h.helper.listDesktopItems = async () => { throw new Error('模拟 Shell 不可用'); };
+  await h.tick(400);
+  await h.tick(900);
+  assert.equal(h.current().length, 2);
+  assert.equal(h.windows.created[0].isDestroyed(), false);
+  await h.tick(2400);
+  assert.equal(h.windows.created[0].isDestroyed(), true);
+  assert.equal(h.calls.filter(call => call === 'show').length, 1);
+  assert.equal(h.store.listBoxes().length, 1);
+});
+
+test('新建快捷方式立即从盒内拖出，Shell 尚未列出时也能显示和移动', async t => {
+  const h = await watchedStage(t);
+  const stage = h.windows.created[0], boxId = h.ids[0];
+  const drop = await h.ipc.handleMap.get('tray:drop-external')(ev(stage), { boxId, paths: ['D:\\示例目录'] });
+  assert.equal(drop.ok, true);
+  const key = drop.state.boxes[0].items[0].key;
+  const result = await h.ipc.handleMap.get('tray:remove-item')(ev(stage), { boxId, key, pos: { x: 205, y: 54 } });
+  assert.equal(result.state.loose.find(item => item.key === key).x, 205);
+  h.ipc.onMap.get('tray:move-loose')(ev(stage), { key, x: 316, y: 54 });
+  await h.tick(400);
+  assert.equal(h.current().find(item => item.key === key).x, 316);
+  h.items.push({ ...drop.state.boxes[0].items[0], x: 20, y: 20 });
+  await h.tick(900);
+  assert.equal(h.current().find(item => item.key === key).x, 316);
 });
 
 test('原生通知失效时主进程复核当前句柄，不堆积请求，解除后停止', async (t) => {
@@ -1229,7 +1486,7 @@ test('抽屉第 3 排并排、托盘和单窗舞台打包清单齐全', () => {
   }
 });
 
-test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节点且解除不乱飞', async () => {
+test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节点且解除不乱飞', async (t) => {
   let rafFn = null;
   let rafCalls = 0;
   let onStateCb = null;
@@ -1638,6 +1895,116 @@ test('拖入图标带 key 参与物理弹簧排序，增量同步保留未动节
   const k0Cell = stageEl.querySelectorAll('.phys-item').find((n) => n.dataset.key === 'k0');
   k0Cell.emit('dblclick', { preventDefault() {}, stopPropagation() {} });
   assert.equal(launchCalls.length, 1, '盒内双击才启动');
+
+  const api = winObj.trayStageApi;
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const looseMoves = [];
+  api.moveLoose = (...args) => looseMoves.push(args);
+  await t.test('松手先恢复源图，异步落点确认后用最新对象同步移动可见区域与命中区域', async () => {
+    const release = Promise.withResolvers();
+    api.dragTarget = async point => point ? release.promise : 'desktop';
+    down(deskK2);
+    act('pointermove', 800, 400);
+    act('pointerup', 800, 400);
+    assert.equal(deskK2.style.opacity, '');
+    assert.ok(shapes.at(-1).some(r => r.x === 420 && r.y === 237));
+    assert.equal(looseMoves.length, 0);
+    curState = structuredClone(curState);
+    onStateCb(curState);
+    release.resolve('desktop');
+    await flush();
+    assert.deepEqual(looseMoves, [['k2', 761, 362]]);
+    assert.equal(deskK2.style.left, '761px');
+    assert.equal(deskK2.style.top, '362px');
+    assert.ok(shapes.at(-1).some(r => r.x === 761 && r.y === 359));
+    assert.ok(!shapes.at(-1).some(r => r.x === 420 && r.y === 237));
+  });
+  await t.test('松手后换路径、未知窗口和迟到的桌面判定都不能覆盖新手势', async () => {
+    const release = Promise.withResolvers();
+    api.dragTarget = async point => point ? release.promise : 'desktop';
+    down(deskK2);
+    act('pointermove', 600, 400);
+    act('pointerup', 600, 400);
+    onStateCb({ ...curState, loose: [desktopItem('k2', '另一份文件', 761, 362)] });
+    release.resolve('desktop');
+    await flush();
+    onStateCb(curState);
+    api.dragTarget = async () => 'unknown';
+    down(deskK2);
+    act('pointermove', 600, 400);
+    act('pointerup', 600, 400);
+    await flush();
+    api.dragTarget = async () => 'desktop';
+    down(deskK2);
+    act('pointermove', 600, 400);
+    act('pointerup', 600, 400);
+    down(deskK2);
+    act('pointermove', 601, 410);
+    const opacity = deskK2.style.opacity;
+    await flush();
+    assert.equal(deskK2.style.opacity, opacity);
+    assert.equal(looseMoves.length, 1);
+    await combo('Escape');
+    assert.equal(deskK2.style.opacity, '');
+    assert.ok(shapes.at(-1).length);
+  });
+  await t.test('快速跨窗松手只提醒重试，迟到的探测不可重新发起外拖', async () => {
+    const probe = Promise.withResolvers();
+    const timer = winObj.setTimeout;
+    winObj.setTimeout = () => 1;
+    api.dragTarget = async point => point ? 'external' : probe.promise;
+    let handedOff = false;
+    api.dragFile = async () => { handedOff = true; };
+    down(deskK2);
+    act('pointermove', 600, 400);
+    act('pointerup', 600, 400);
+    probe.resolve('external');
+    await flush();
+    const notice = stageEl.querySelector('.storage-slip');
+    assert.equal(notice.dataset.notice, 'tray.dragTooQuick');
+    assert.equal(handedOff, false);
+    assert.equal(looseMoves.length, 1);
+    assert.equal(deskK2.style.opacity, '');
+    notice.remove();
+    winObj.setTimeout = timer;
+  });
+  await t.test('跨窗探测移动后只补查一次，外拖挂起仍能从盒内与散放源继续拖动', async () => {
+    for (const el of [deskK2, k0Cell]) {
+      const pending = Promise.withResolvers(), first = Promise.withResolvers(), second = Promise.withResolvers();
+      let probes = 0, exports = 0;
+      api.dragTarget = async () => (++probes === 1 ? first : second).promise;
+      api.dragFile = async () => { exports++; return pending.promise; };
+      down(el);
+      act('pointermove', 500, 400);
+      act('pointermove', 550, 400);
+      assert.ok(Number(el.style.opacity) > 0);
+      first.resolve('external');
+      await flush();
+      assert.equal(exports, 0);
+      assert.equal(probes, 2);
+      act('pointermove', 600, 400);
+      second.resolve('external');
+      await flush();
+      assert.equal(probes, 2);
+      assert.equal(exports, 1);
+      assert.equal(el.style.opacity, '');
+      assert.equal(stageEl.querySelector('.drag-ghost'), null);
+      assert.ok(shapes.at(-1).length);
+      api.dragTarget = async () => 'desktop';
+      down(el);
+      act('pointermove', 620, 400);
+      pending.resolve({ ok: false });
+      await flush();
+      assert.ok(stageEl.querySelector('.drag-ghost'));
+      assert.equal(shapes.at(-1), null);
+      if (el === deskK2) act('pointerup', 620, 400);
+      else await combo('Escape');
+      await flush();
+      assert.equal(el.style.opacity, '');
+      assert.ok(shapes.at(-1).length);
+    }
+    assert.deepEqual(looseMoves.at(-1), ['k2', 581, 362]);
+  });
 
   // 解除盒子时不产生任何 .fly-back 乱飞图标
   const tearBtn = stageEl.querySelector('.js-tear');

@@ -114,14 +114,16 @@ function beginFloatResize(event, id, handle) {
   event.preventDefault(); event.stopPropagation();
   const note = document.querySelector('.note');
   const rect = note.getBoundingClientRect();
-  floatResize = { id, handle, pointerId: event.pointerId, startX: event.screenX, startY: event.screenY, width: rect.width, height: rect.height };
+  // 浮窗内的纸只能缩到窗口以内。拖角写回原纸尺寸，不能把当前查看比例写进手账。
+  const scale = Math.min(1, sketchEditors.get(id)?.zoom || 1);
+  floatResize = { id, handle, pointerId: event.pointerId, startX: event.screenX, startY: event.screenY, width: rect.width, height: rect.height, scale };
   handle.setPointerCapture(event.pointerId);
 }
 document.addEventListener('pointermove', event => {
   if (!floatResize || event.pointerId !== floatResize.pointerId) return;
   const sketch = document.body.classList.contains('sketch-float');
-  const width = Math.round(Math.max(sketch ? 460 : 220, Math.min(sketch ? 1080 : 760, floatResize.width + event.screenX - floatResize.startX)));
-  const height = Math.round(Math.max(sketch ? 280 : 180, Math.min(940, floatResize.height + event.screenY - floatResize.startY)));
+  const width = Math.round(Math.max(sketch ? 460 : 220, Math.min(sketch ? 1080 : 760, (floatResize.width + event.screenX - floatResize.startX) / floatResize.scale)));
+  const height = Math.round(Math.max(sketch ? 280 : 180, Math.min(940, (floatResize.height + event.screenY - floatResize.startY) / floatResize.scale)));
   if (width === floatResize.lastWidth && height === floatResize.lastHeight) return;
   floatResize.lastWidth = width; floatResize.lastHeight = height;
   api.floatSize({ id: floatResize.id, width, height, done: false });

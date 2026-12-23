@@ -8,6 +8,8 @@ const { writeTextSync } = require('./atomic-file.cjs');
 /** 普通指令等这么久。右键菜单要等人点，单独放宽。启动也只等这么久。 */
 const REQUEST_TIMEOUT_MS = 5000;
 const CONTEXT_MENU_TIMEOUT_MS = 120_000;
+// 原生端在 16 秒内撤销未交付的拖动，留两秒给管道回执。
+const FILE_DRAG_TIMEOUT_MS = 18_000;
 const START_TIMEOUT_MS = 5000;
 const QUIT_TIMEOUT_MS = 3000;
 const INPUT_STATES = new Map([
@@ -245,8 +247,17 @@ function createTrayHelper(opts) {
 
   async function listDesktopItems() {
     const msg = await rpc('list', { cacheDir }, REQUEST_TIMEOUT_MS);
-    if (!msg.ok) throw new Error(msg.error || 'list failed');
-    return msg.items || [];
+    if (!msg.ok || !Array.isArray(msg.items)) throw new Error(msg.error || 'list failed');
+    const seen = new Set();
+    for (const item of msg.items) {
+      if (typeof item?.key !== 'string' || !item.key || seen.has(item.key) ||
+          typeof item.parsePath !== 'string' || !item.parsePath || typeof item.name !== 'string' ||
+          !Number.isFinite(item.x) || !Number.isFinite(item.y) || typeof item.isVirtual !== 'boolean') {
+        throw new Error('incomplete desktop list');
+      }
+      seen.add(item.key);
+    }
+    return msg.items;
   }
 
   async function setDesktopVisible(visible) {
@@ -314,12 +325,12 @@ function createTrayHelper(opts) {
   // 只在舞台拖动期间检查，慢回执不能触发下一次操作。
   async function dragTarget(hwnd, point) {
     const msg = await rpc('dragTarget', { hwnd: hwndText(hwnd), ...point }, 350);
-    return msg.ok ? msg.target : null;
+    return msg.ok && (msg.target === 'desktop' || msg.target === 'external') ? msg.target : null;
   }
 
   async function dragFile(hwnd, parsePath, at) {
-    const msg = await rpc('dragFile', { hwnd: hwndText(hwnd), parsePath, at }, CONTEXT_MENU_TIMEOUT_MS);
-    return { ok: !!msg.ok, copied: !!msg.copied };
+    const msg = await rpc('dragFile', { hwnd: hwndText(hwnd), parsePath, at }, FILE_DRAG_TIMEOUT_MS);
+    return { ok: msg.ok === true, copied: msg.ok === true && msg.copied === true };
   }
 
   async function clipboardFiles() {
@@ -383,5 +394,6 @@ module.exports = {
   sweepLegacyIconCache,
   REQUEST_TIMEOUT_MS,
   CONTEXT_MENU_TIMEOUT_MS,
+  FILE_DRAG_TIMEOUT_MS,
   START_TIMEOUT_MS,
 };

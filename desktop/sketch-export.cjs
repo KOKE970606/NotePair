@@ -14,7 +14,7 @@ function chunk(type, bytes) {
   return buffer;
 }
 
-async function encodePng(width, height, capture) {
+async function encodePng(width, height, capture, onRows) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width);
   header.writeUInt32BE(height, 4);
@@ -42,6 +42,7 @@ async function encodePng(width, height, capture) {
         }
       }
       if (!zip.write(data)) await once(zip, 'drain');
+      onRows?.(top + rows, height);
     }
     const done = once(zip, 'end');
     zip.end();
@@ -51,7 +52,7 @@ async function encodePng(width, height, capture) {
   } finally { zip.destroy(); }
 }
 
-async function renderSketch({ BrowserWindow, store, item, owner, scale, locale, check }) {
+async function renderSketch({ BrowserWindow, store, item, owner, scale, locale, check, onRows }) {
   const sheet = JSON.parse(item.body);
   if (sheet?.kind !== 'sketch' || sheet.v !== 1 || ![1, 2].includes(scale) ||
       !Number.isInteger(item.width) || item.width < 460 || item.width > 1080) throw Error('请先核对涂鸦板和导出倍率');
@@ -117,7 +118,7 @@ async function renderSketch({ BrowserWindow, store, item, owner, scale, locale, 
         page.on('paint', onPaint);
         page.invalidate();
       });
-    });
+    }, onRows);
     check();
     return { png, width, height };
   } finally {

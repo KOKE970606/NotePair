@@ -970,7 +970,8 @@ if (kit) {
   if (kitSketchBtn) {
     kitSource(kitSketchBtn, {
       ghostClass: 'kit-ghost--sketch', paper: () => SKETCH_COLOR,
-      drop: at => { void addNote({ ...boardPointAt(at), color: SKETCH_COLOR, width: SKETCH_SIZE.width, height: SKETCH_SIZE.height }); },
+      previewSize: () => DoodleTemplates.blankSize(boardWidth(), viewport.clientHeight),
+      drop: at => { void addNote({ ...boardPointAt(at), color: SKETCH_COLOR }); },
     });
   }
   kitSource(document.getElementById('kitTape'), {

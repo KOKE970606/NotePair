@@ -34,7 +34,8 @@
   let dissolvingIds = new Set();
   let cancelPointer = null;
   let gesture = 0;
-  let nativeFileDrag = false;
+  // 只拦截系统拖回舞台的文件，不让迟到的外部回执锁住下一次指针操作。
+  const nativeFileDrags = new Set();
   let lastSpawnToken = 0;
   let lastStateSeq = 0;
   let rafId = 0;
@@ -819,12 +820,18 @@
   /* ============ 统一拖拽图标（桌面散落 / 盒内调序 / 跨盒 / 拖回桌面） ============ */
   function bindItemDrag(el, itemKey) {
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || nativeFileDrag) return;
+      if (e.button !== 0) return;
       e.stopPropagation();
       closePopups(true);
       const sourceBoxId = el.dataset.boxId || null;
-      const item = sourceBoxId ? findBoxItem(sourceBoxId, itemKey) : (domDeskMap.get(itemKey)?.item || null);
+      const readSource = () => sourceBoxId ? findBoxItem(sourceBoxId, itemKey) : domDeskMap.get(itemKey)?.item;
+      const item = readSource();
       if (!item) return;
+      // 文件监视器会原位刷新节点、替换项目对象。复用最新坐标，换路径或换盒则丢弃旧手势。
+      const currentSource = () => {
+        const latest = readSource();
+        return gesture === token && iconFor(itemKey) === el && latest?.parsePath === item.parsePath ? latest : null;
+      };
       const pointerId = e.pointerId;
       const startX = e.clientX;
       const startY = e.clientY;
@@ -836,7 +843,7 @@
       let dirty = false;
 
       // 不常驻轮询、不为每个 pointermove 排队。只在图标移动时探测，一次最多一个在途请求。
-      async function probe() {
+      async function probe(recheck = false) {
         probeTimer = 0;
         if (cancelPointer !== cancel || !dirty || probing || item.isVirtual) return;
         probing = true;
@@ -844,20 +851,25 @@
         const target = await api.dragTarget().catch(() => null);
         probing = false;
         if (cancelPointer !== cancel) return;
-        if (target === 'external') {
-          nativeFileDrag = true;
-          // 先还原舞台与捕获，再交给系统；目标拒收、拖回或 Esc 都不改变原来的位置。
-          cancel();
-          try { await api.dragFile(itemKey, sourceBoxId); }
-          catch { /* 交接失败时原文件和收纳关系均保留。 */ }
-          finally { nativeFileDrag = false; }
-        } else if (dirty) {
-          probeTimer = window.setTimeout(probe, 32);
+        if (target !== 'external') {
+          if (dirty) probeTimer = window.setTimeout(probe, 32);
+          return;
         }
+        // 探测期间若已移动，再核对一次。连续跨窗移动也不必等鼠标停稳，交接时原生会复核物理指针。
+        if (dirty && !recheck) return probe(true);
+        const source = currentSource();
+        cancel(); // 先还原源图、捕获和穿透区域，再让系统接管。
+        if (!source || source.isVirtual) return;
+        nativeFileDrags.add(token);
+        try {
+          const result = await api.dragFile(itemKey, sourceBoxId).catch(() => null);
+          if (!result?.ok && currentSource()) showNotice('tray.dragUnavailable');
+        } finally { nativeFileDrags.delete(token); }
       }
 
       const onMove = (ev) => {
         if (ev.pointerId !== pointerId) return;
+        if (ev.pointerType === 'mouse' && ev.buttons === 0) { cancel(); return; }
         if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
         if (!moved) {
           moved = true;
@@ -881,7 +893,7 @@
           lbl.textContent = item.name || '';
           ghost.appendChild(lbl);
           stage.appendChild(ghost);
-          el.style.opacity = sourceBoxId ? '0' : '.22';
+          el.style.opacity = '.4';
         }
         ghost.style.left = `${ev.clientX}px`;
         ghost.style.top = `${ev.clientY}px`;
@@ -904,25 +916,23 @@
       const finish = async (ev, cancelled) => {
         if (probeTimer) window.clearTimeout(probeTimer);
         if (ghost) ghost.remove();
+        el.style.opacity = '';
         domBoxMap.forEach((bEl) => bEl.classList.remove('is-drop-target', 'is-pull-hint'));
         dragPreview = null;
 
         if (!moved) {
-          el.style.opacity = '';
           if (!cancelled) selectItem(itemKey, sourceBoxId, e.ctrlKey);
           return;
         }
-        if (cancelled) {
-          el.style.opacity = '';
-          return;
-        }
+        if (cancelled) return;
 
         // 快速滑出就松手时，移动探测可能还没返回。只允许在确认命中桌面时执行原来的入盒、出盒和改坐标。
         const pos = { x: origin.x + ev.clientX, y: origin.y + ev.clientY };
         const target = await api.dragTarget(pos).catch(() => null);
-        if (gesture !== token || target !== 'desktop' || iconFor(itemKey) !== el) {
-          el.style.opacity = '';
-          if (gesture === token && target == null) showNotice('tray.dragUnavailable');
+        const latest = currentSource();
+        if (!latest || origin.x + ev.clientX !== pos.x || origin.y + ev.clientY !== pos.y) return;
+        if (target !== 'desktop') {
+          showNotice(target === 'external' ? 'tray.dragTooQuick' : 'tray.dragUnavailable');
           return;
         }
         const hit = hitTestBoxAndSlot(ev.clientX, ev.clientY, item.key);
@@ -937,19 +947,17 @@
           });
           spawnDropSparks(ev.clientX, ev.clientY);
           try {
-            const saved = await api.putItem(targetBox.id, item, hit.slotIdx);
+            const saved = await api.putItem(targetBox.id, latest, hit.slotIdx);
             if (saved && saved.ok && saved.state) {
               applyFullState(saved.state, { suppressAnim: true });
               if (selectedKeys.has(itemKey)) setSelection(new Set([itemKey]), targetBox.id, false);
               const bEl = domBoxMap.get(targetBox.id);
               playBoxAnim(bEl, saved.expanded ? 'is-jelly-grow' : 'is-catching');
             } else {
-              el.style.opacity = '';
               if (saved?.reason !== 'storage') showNotice('tray.put');
               syncStageShape();
             }
           } catch {
-            el.style.opacity = '';
             showNotice('tray.put');
             syncStageShape();
           }
@@ -964,22 +972,21 @@
                 applyFullState(res.state, { suppressAnim: true });
                 if (selectedKeys.has(itemKey)) setSelection(new Set([itemKey]), null, false);
               } else {
-                el.style.opacity = '';
                 if (res?.reason !== 'storage') showNotice('tray.remove');
                 syncStageShape();
               }
             } catch {
-              el.style.opacity = '';
               showNotice('tray.remove');
               syncStageShape();
             }
           } else {
-            el.style.opacity = '';
-            item.x = pos.x;
-            item.y = pos.y;
+            latest.x = pos.x;
+            latest.y = pos.y;
             el.style.left = `${pos.x - origin.x}px`;
             el.style.top = `${pos.y - origin.y}px`;
-            api.moveLoose(item.key, pos.x, pos.y);
+            // 异步核验前已恢复旧穿透区域。同步更新可见和命中区域，否则新位置会被裁掉。
+            syncStageShape(true);
+            api.moveLoose(itemKey, pos.x, pos.y);
           }
         }
       };
@@ -1161,14 +1168,14 @@
   function bindExternalDrop(boxEl, boxId) {
     boxEl.addEventListener('dragover', (e) => {
       e.preventDefault();
-      if (nativeFileDrag) { e.dataTransfer.dropEffect = 'none'; return; }
+      if (nativeFileDrags.size) { e.dataTransfer.dropEffect = 'none'; return; }
       boxEl.classList.add('is-drop-target');
     });
     boxEl.addEventListener('dragleave', () => boxEl.classList.remove('is-drop-target'));
     boxEl.addEventListener('drop', async (e) => {
       e.preventDefault();
       boxEl.classList.remove('is-drop-target');
-      if (nativeFileDrag) return;
+      if (nativeFileDrags.size) return;
       const box = findBox(boxId);
       if (!box) return;
       const { paths, urls } = extractDroppedTargets(e.dataTransfer);

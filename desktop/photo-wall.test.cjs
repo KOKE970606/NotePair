@@ -411,7 +411,7 @@ test('照片墙字标可拖动和双击，窄窗胶带条、时间按钮与手�
   assert.equal(events.at(-1), 'close');
 });
 
-test('照片墙翻图后只下载当前这张，取消时安静，失败才露出纸条', async () => {
+test('照片墙原图显示保存中和结果，取消收起，翻页不串提示', async () => {
   const { nodes, cards, calls, doubearPhotos } = setup(['旧图一', '旧图二'].map(assetId => ({
     assetId, workDate: '2026-11-01', tags: [], rowVersion: 1,
   })));
@@ -422,11 +422,31 @@ test('照片墙翻图后只下载当前这张，取消时安静，失败才露�
   await nodes.saveOriginal.onclick();
   assert.deepEqual(calls.slice(-2), [['image', '旧图二', true], ['save', '旧图二']]);
   assert.ok(nodes.saveError.hidden);
+  const gate = Promise.withResolvers();
+  let writes = 0;
+  doubearPhotos.saveImage = () => { writes++; return gate.promise; };
+  const pending = nodes.saveOriginal.onclick();
+  assert.equal(nodes.saveError.hidden, false);
+  assert.equal(nodes.saveError.textContent, '正在保存…');
+  assert.ok(nodes.saveOriginal.disabled);
+  await nodes.saveOriginal.onclick();
+  assert.equal(writes, 1);
+  gate.resolve({ ok: true });
+  await pending;
+  assert.equal(nodes.saveError.textContent, '已保存');
+  assert.equal(nodes.saveOriginal.disabled, false);
   doubearPhotos.saveImage = async () => ({ ok: false });
   await nodes.saveOriginal.onclick();
   assert.equal(nodes.saveError.hidden, false);
+  assert.equal(nodes.saveError.dataset.msg, 'photo.developFailed');
+  const late = Promise.withResolvers();
+  doubearPhotos.saveImage = () => late.promise;
+  const last = nodes.saveOriginal.onclick();
   await nodes.earlier.onclick();
+  late.resolve({ ok: true });
+  await last;
   assert.ok(nodes.saveError.hidden);
+  assert.equal(nodes.saveOriginal.disabled, false);
 });
 
 test('照片墙页面接入历史相纸，切换年月日、多选贴签、摘签和取消删除', async () => {

@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld('doubearTown', {
   // 原图框里的「洗一张出来」：主进程弹另存为、写文件。
   saveImage: id => ipcRenderer.invoke('town:save-image', id),
   exportSketch: (id, body, locale) => ipcRenderer.invoke('town:export-sketch', id, body, locale),
+  onSketchProgress: fn => ipcRenderer.on('town:sketch-progress', (_event, data) => fn(data)),
   onState: fn => ipcRenderer.on('town:state', (_event, data) => fn(data)),
   onFocus: fn => ipcRenderer.on('town:focus', (_event, id) => fn(id)),
   onNotice: fn => ipcRenderer.on('town:notice', (_event, message) => fn(message)),

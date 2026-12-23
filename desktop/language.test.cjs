@@ -308,7 +308,6 @@ function loadDrinksAndSheetsContext({ locale = 'zh-CN', floatId = null, today = 
     SUGAR_CUBE_G: 4,
     TAPE_COLORS: [],
     SKETCH_COLOR: '#ffffff',
-    SKETCH_SIZE: { width: 672, height: 716 },
     floatId,
     noMotion: true,
     kit: null,
@@ -754,7 +753,7 @@ test('涂鸦与贴纸只保留兼容字段、上传文件名与实际错误输�
     for (const locale of ['zh-CN', 'en']) {
       ui.set(locale);
       for (const key of Object.keys(groups[group])) {
-        const value = ui.t(group + '.' + key, { group: 'Friday', percent: 125 });
+        const value = ui.t(group + '.' + key, { group: 'Friday', percent: 125, name: 'Friday.png' });
         if (key === 'zoomHint') assert.match(value, /125%/);
         if (locale === 'en') assert.doesNotMatch(value, /[\u4e00-\u9fff]/, key);
       }
@@ -856,7 +855,7 @@ const consumers = {
   photoNative: 'photo-window.cjs town.cjs pen-photo.cjs',
   doodle: 'town-sketch.js town-sketch-assist.js town.js town.cjs town.html',
   stickers: 'town-stickers.js town-sketch.js town.js',
-  sketchTools: 'town-sketch.js town.js town.html',
+  sketchTools: 'town-sketch.js town.js town.cjs town.html',
   drawerPull: 'fx.js fx.html',
   tray: 'tray-stage-panel.js tray-stage.js tray-stage.html desktop-tray.cjs tray-copy.cjs',
   menu: 'main.cjs language-menu.cjs workspace-window.cjs',

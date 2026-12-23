@@ -20,6 +20,8 @@ static class FileDragTest
     static void Receive(string file)
     {
         var data = (System.Runtime.InteropServices.ComTypes.IDataObject)TrayHelper.FileOffer(file);
+        // 确保小助手交给 Shell 的对象能保留跟手图所需的原生私有格式。
+        Require(Marshal.IsComObject(data));
         var format = new FORMATETC {
             cfFormat = 15, dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = TYMED.TYMED_HGLOBAL
         };
@@ -36,9 +38,106 @@ static class FileDragTest
         finally { ReleaseStgMedium(ref medium); }
     }
 
-    [STAThread]
-    static void Main(string[] args)
+    static void Reject(Action action)
     {
+        try { action(); }
+        catch (InvalidOperationException) { return; }
+        throw new InvalidOperationException("错误枚举被当作完整桌面");
+    }
+
+    static void Listing()
+    {
+        Require(TrayHelper.CompleteListing(() => TrayHelper.CheckedCount(0, 0), i => null).Count == 0);
+        Reject(() => TrayHelper.CheckedCount(-1, 0));
+        Reject(() => TrayHelper.CheckedCount(1, 0));
+        Reject(() => TrayHelper.CheckedCount(0, -1));
+        Reject(() => TrayHelper.CheckedCount(0, 2001));
+        Func<int, TrayHelper.DeskItem> read = i => new TrayHelper.DeskItem { key = "k" + i, parse = "p" + i };
+        Require(TrayHelper.CompleteListing(() => 2, read).Count == 2);
+        Reject(() => TrayHelper.CompleteListing(() => 2, i => i == 0 ? read(i) : null));
+        Reject(() => TrayHelper.CompleteListing(() => 2, i => read(0)));
+        Reject(() => TrayHelper.CompleteListing(() => 1, i => new TrayHelper.DeskItem()));
+        int count = 0;
+        Reject(() => TrayHelper.CompleteListing(() => count++, read));
+    }
+
+    static void NativeSource()
+    {
+        int replies = 0;
+        Action<bool> reply = copied => { Require(!copied); replies++; };
+        var old = new TrayHelper.FileDragSource(() => true, h => true, reply);
+        var next = new TrayHelper.FileDragSource(() => true, h => true, reply);
+        var last = new TrayHelper.FileDragSource(() => true, h => true, reply);
+        // 不启动拖动和窗口，仅在本线程查询 COM 接口并模拟 OLE 的决策序列。
+        IntPtr iface = Marshal.GetComInterfaceForObject(old, typeof(IFileDropSource));
+        Require(iface != IntPtr.Zero);
+        var iid = typeof(IFileDropSourceNotify).GUID;
+        IntPtr notify;
+        Require(Marshal.QueryInterface(iface, ref iid, out notify) == 0);
+        Marshal.Release(notify);
+        Marshal.Release(iface);
+        Require(TrayHelper.ValidDropHit(null, "SysDragImage", true, true));
+        Require(TrayHelper.ValidDropHit(null, "DragImage", true, true));
+        Require(!TrayHelper.ValidDropHit(null, "SysDragImage", false, true));
+        Require(!TrayHelper.ValidDropHit(null, "DragImage", true, false));
+        Require(!TrayHelper.ValidDropHit(null, "tooltips_class32", true, true));
+        Require(!TrayHelper.ValidDropHit("desktop", "WorkerW", true, true));
+        Require(TrayHelper.ValidDropHit("external", "CabinetWClass", false, false));
+        Require(!TrayHelper.ValidDropHit("external", "CabinetWClass", true, false));
+        Require(old.Acquire() && !next.Acquire());
+        Require(old.GiveFeedback(1) == 0x40102);
+        Require(TrayHelper.FileDragSource.Copied(0x40100, DragDropEffects.Copy));
+        Require(TrayHelper.FileDragSource.Copied(0x40100, DragDropEffects.Copy | DragDropEffects.Scroll));
+        Require(!TrayHelper.FileDragSource.Copied(0x40101, DragDropEffects.Copy));
+        Require(!TrayHelper.FileDragSource.Copied(0x40100, DragDropEffects.Move | DragDropEffects.Copy));
+        Require(!TrayHelper.FileDragSource.Copied(0x40100, DragDropEffects.Link));
+        Require(!TrayHelper.FileDragSource.Copied(0x40100, DragDropEffects.None));
+        Require(old.Decide(false, 1, true, false) == 0);
+        old.Poll(16000, true, false);
+        Require(replies == 1 && next.Acquire());
+        Require(old.Decide(false, 0, false, true) == 0x40101);
+        old.Complete(true);
+        Require(!last.Acquire() && replies == 1);
+        Require(next.Decide(false, 1, true, true) == 0);
+        Require(next.Decide(false, 0, false, false) == 0x40101);
+        Require(next.Decide(false, 0, false, true) == 0x40101);
+        next.Complete(false);
+        Require(last.Acquire());
+        last.Poll(40, false, false);
+        last.Poll(80, true, false);
+        Require(last.Decide(false, 1, true, true) == 0x40101 && replies == 3);
+        var drop = new TrayHelper.FileDragSource(() => true, h => true, reply);
+        Require(drop.Acquire());
+        Require(drop.Decide(false, 1 | 4, true, true) == 0);
+        Require(drop.Decide(false, 4, false, true) == 0x40100);
+        Require(drop.Decide(false, 0, false, true) == 0x40101);
+        drop.Poll(16000, false, false);
+        Require(replies == 4);
+        var detached = new TrayHelper.FileDragSource(() => false, h => true, reply);
+        Require(detached.QueryContinueDrag(false, 0) == 0x40101);
+        Require(detached.Decide(false, 3, true, true) == 0x40101);
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        try { Verify(args); return 0; }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    static void Verify(string[] args)
+    {
+        Listing();
+        NativeSource();
+        Require(TrayHelper.RootTarget("WorkerW", 0) == "desktop");
+        Require(TrayHelper.RootTarget("Progman", 0x08000000) == "desktop");
+        Require(TrayHelper.RootTarget("CabinetWClass", 0) == "external");
+        Require(TrayHelper.RootTarget("Chrome_WidgetWin_1", 0) == "external");
+        Require(TrayHelper.RootTarget("Floating", 0x08000000) == null);
+        Require(TrayHelper.RootTarget("Floating", 0x20) == null);
+        foreach (string cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+            "tooltips_class32", "#32768", "TaskListThumbnailWnd", "SysDragImage", "SysShadow" })
+            Require(TrayHelper.RootTarget(cls, 0) == null);
         Require(TrayHelper.AllowedFileEffect == DragDropEffects.Copy);
         Require(TrayHelper.IsDesktopHost("Progman") && TrayHelper.IsDesktopHost("WorkerW"));
         Require(!TrayHelper.IsDesktopHost("CabinetWClass") && !TrayHelper.IsDesktopHost("ChatWindow"));
@@ -66,8 +165,8 @@ static class FileDragTest
         Require(escape.Cancel(5, true, true));
         Require(escape.Next(DragAction.Drop, 10, false, false, true) == DragAction.Cancel);
         var timeout = new TrayHelper.FileDragGuard();
-        Require(!timeout.Cancel(109999, true, false) && timeout.Cancel(110000, true, false));
-        Require(timeout.Next(DragAction.Drop, 110001, false, false, true) == DragAction.Cancel);
+        Require(!timeout.Cancel(15999, true, false) && timeout.Cancel(16000, true, false));
+        Require(timeout.Next(DragAction.Drop, 16001, false, false, true) == DragAction.Cancel);
         Require(TrayHelper.FileOffer(args[0]) == null);
         foreach (string name in new[] { "今日 文件.png", "便签 快捷方式.lnk" })
         {

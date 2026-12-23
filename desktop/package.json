@@ -121,6 +121,7 @@
       "keycount.cjs",
       "keycount/keycount.exe",
       "tray-store.cjs",
+      "tray-layout.cjs",
       "tray-copy.cjs",
       "tray-helper.cjs",
       "tray-helper/tray-helper.exe",

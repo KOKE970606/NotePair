@@ -46,6 +46,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'drinks',
       'exit',
       'exportSketch',
+      'onSketchProgress',
       'feel',
       'floatSize',
       'flushReady',
@@ -110,6 +111,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
   assert.ok(!/\b(exec|spawn|eval)\s*\(/.test(PRELOAD));
   assert.ok(PRELOAD.includes("'town:state'"));
   assert.ok(PRELOAD.includes("exportSketch: (id, body, locale) => ipcRenderer.invoke('town:export-sketch', id, body, locale)"));
+  assert.ok(PRELOAD.includes("onSketchProgress: fn => ipcRenderer.on('town:sketch-progress', (_event, data) => fn(data))"));
   assert.ok(PRELOAD.includes("'town:doodle-template'"));
   assert.match(PRELOAD, /openHandbook: \(\) => ipcRenderer\.send\('town:open-handbook'\),/);
   assert.doesNotMatch(PRELOAD, /town:sketch-(assist|place)/);

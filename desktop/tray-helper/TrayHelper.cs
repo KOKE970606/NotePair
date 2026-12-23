@@ -24,6 +24,20 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
+[ComVisible(true), Guid("00000121-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IFileDropSource
+{
+    [PreserveSig] int QueryContinueDrag([MarshalAs(UnmanagedType.Bool)] bool escape, uint keys);
+    [PreserveSig] int GiveFeedback(uint effect);
+}
+
+[ComVisible(true), Guid("0000012B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IFileDropSourceNotify
+{
+    [PreserveSig] int DragEnterTarget(IntPtr hwnd);
+    [PreserveSig] int DragLeaveTarget();
+}
+
 static class TrayHelper
 {
     const int SWC_DESKTOP = 8;
@@ -76,7 +90,7 @@ static class TrayHelper
     static bool hidDesktop;
     static int drainDepth;
     static volatile bool inContextMenu;
-    static int draggingFile;
+    static FileDragSource draggingFile;
     static IImageList jumboList;
     static IImageList extraList;
 
@@ -221,7 +235,7 @@ static class TrayHelper
         public StageInputWatch input;
     }
 
-    class DeskItem
+    internal class DeskItem
     {
         public string key, name, parse, icon;
         public int x, y;
@@ -388,6 +402,7 @@ static class TrayHelper
     [DllImport("user32.dll")] static extern IntPtr WindowFromPhysicalPoint(POINT point);
     [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
     [DllImport("user32.dll")] static extern bool GetPhysicalCursorPos(out POINT point);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] static extern IntPtr GetCapture();
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
@@ -434,6 +449,11 @@ static class TrayHelper
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll")] static extern void SetLastError(uint error);
     [DllImport("shell32.dll")] static extern int SHGetFolderLocation(IntPtr hwnd, int csidl, IntPtr token, uint reserved, out IntPtr pidl);
+    [DllImport("shell32.dll")] static extern int SHCreateDataObject(IntPtr folder, uint count, IntPtr children,
+        IDataObject inner, ref Guid iid, out IDataObject result);
+    [DllImport("shell32.dll")] static extern int SHDoDragDrop(IntPtr hwnd, IDataObject data, IFileDropSource source,
+        Forms.DragDropEffects effects, out Forms.DragDropEffects result);
+    [DllImport("ole32.dll")] static extern void ReleaseStgMedium(ref STGMEDIUM medium);
     [DllImport("shell32.dll")] static extern IntPtr ILCombine(IntPtr abs, IntPtr rel);
     [DllImport("shell32.dll")] static extern void ILFree(IntPtr pidl);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string name, IntPtr bind, out IntPtr pidl, uint attrsIn, out uint attrsOut);
@@ -593,18 +613,25 @@ static class TrayHelper
     {
         if (stage == IntPtr.Zero || !IsWindowVisible(stage)) return null;
         lock (gate) if (!attached.ContainsKey(stage.ToInt64())) return null;
-        IntPtr hit = WindowFromPhysicalPoint(point);
-        if (hit == IntPtr.Zero) return null;
+        return WindowTarget(stage, WindowFromPhysicalPoint(point));
+    }
+
+    static string WindowTarget(IntPtr stage, IntPtr hit)
+    {
+        if (hit == IntPtr.Zero || hit == GetDesktopWindow() || !IsWindowVisible(hit)) return null;
+        var name = new StringBuilder(256);
         for (int depth = 0; depth < 32; depth++)
         {
             if (hit == stage) return "desktop";
+            if (GetClassName(hit, name, name.Capacity) == 0) return null;
+            string cls = name.ToString();
+            if (IsTransientWindow(cls)) return null;
             IntPtr parent = GetAncestor(hit, GA_PARENT);
-            if (parent == IntPtr.Zero || parent == GetDesktopWindow()) break;
+            if (parent == IntPtr.Zero) return null;
+            if (parent == GetDesktopWindow()) return RootTarget(cls, GetWindowLong(hit, GWL_EXSTYLE));
             hit = parent;
         }
-        var name = new StringBuilder(256);
-        if (GetClassName(hit, name, name.Capacity) == 0) return null;
-        return IsDesktopHost(name.ToString()) ? "desktop" : "external";
+        return null;
     }
 
     internal static bool IsDesktopHost(string root)
@@ -612,18 +639,83 @@ static class TrayHelper
         return root == "WorkerW" || root == "Progman";
     }
 
-    static bool OverApplication(IntPtr stage)
+    // 只认 Explorer 桌面宿主。不把文件管理器里的 SHELLDLL_DefView 当成桌面。
+    static bool IsTransientWindow(string cls)
     {
-        POINT point;
-        return GetPhysicalCursorPos(out point) && DragTarget(stage, point) == "external";
+        switch (cls)
+        {
+            case "Shell_TrayWnd": case "Shell_SecondaryTrayWnd": case "TrayNotifyWnd":
+            case "NotifyIconOverflowWindow": case "TopLevelWindowForOverflowXamlIsland":
+            case "TaskListThumbnailWnd": case "tooltips_class32": case "#32768":
+            case "SysShadow": case "SysDragImage": case "DragImage": case "OleMainThreadWndClass":
+                return true;
+            default: return false;
+        }
     }
 
-    internal static Forms.DataObject FileOffer(string file)
+    internal static string RootTarget(string cls, int style)
+    {
+        if (IsDesktopHost(cls)) return "desktop";
+        const int transient = 0x08000000 | 0x20; // WS_EX_NOACTIVATE 或 WS_EX_TRANSPARENT
+        if (string.IsNullOrEmpty(cls) || IsTransientWindow(cls) || (style & transient) != 0) return null;
+        return "external";
+    }
+
+    internal static bool ValidDropHit(string hit, string cls, bool notified, bool targetContainsCursor)
+    {
+        // Shell 跟手图偶尔挡住物理命中。仅在 OLE 仍指向光标下的真实应用时忽略这层图。
+        bool image = cls == "SysDragImage" || cls == "DragImage";
+        if (hit == "desktop") return false;
+        if (hit == "external") return !notified || targetContainsCursor;
+        return image && notified && targetContainsCursor;
+    }
+
+    static bool OverApplication(IntPtr stage, IntPtr notified)
+    {
+        POINT point;
+        if (!GetPhysicalCursorPos(out point)) return false;
+        IntPtr hit = WindowFromPhysicalPoint(point);
+        string target = WindowTarget(stage, hit);
+        if (notified == IntPtr.Zero) return target == "external";
+        var cls = new StringBuilder(256);
+        if (hit == IntPtr.Zero || GetClassName(hit, cls, cls.Capacity) == 0) return false;
+        // 两者使用同一 STA 的 DPI 坐标系，不能用物理像素直接比虚拟化窗口矩形。
+        RECT rect;
+        POINT pos;
+        bool inside = WindowTarget(stage, notified) == "external" &&
+            GetWindowRect(notified, out rect) && GetCursorPos(out pos) &&
+            pos.x >= rect.Left && pos.x < rect.Right && pos.y >= rect.Top && pos.y < rect.Bottom;
+        return ValidDropHit(target, cls.ToString(), true, inside);
+    }
+
+    // 把 CF_HDROP 交给原生数据对象，Shell 可用 SetData 存放跟手图等私有格式。
+    // 不用目标解析快捷方式，不写剪贴板。若系统不支持该对象，仍能传路径。
+    internal static IDataObject FileOffer(string file)
     {
         if (!File.Exists(file) || !Path.IsPathRooted(file)) return null;
-        var data = new Forms.DataObject();
-        data.SetFileDropList(new StringCollection { file });
-        return data;
+        var files = new Forms.DataObject();
+        files.SetFileDropList(new StringCollection { file });
+        var fallback = (IDataObject)files;
+        var format = new FORMATETC {
+            cfFormat = 15, dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = TYMED.TYMED_HGLOBAL
+        };
+        var iid = typeof(IDataObject).GUID;
+        IDataObject native;
+        if (SHCreateDataObject(IntPtr.Zero, 0, IntPtr.Zero, null, ref iid, out native) != 0 || native == null)
+            return fallback;
+        STGMEDIUM medium;
+        fallback.GetData(ref format, out medium);
+        // 原生对象要求接管 STGMEDIUM，只有 SetData 失败时仍由我们释放。
+        bool transferred = false;
+        try
+        {
+            native.SetData(ref format, ref medium, true);
+            transferred = true;
+            return native.QueryGetData(ref format) == 0 ? native : fallback;
+        }
+        catch (COMException) { return fallback; }
+        catch (NotImplementedException) { return fallback; }
+        finally { if (!transferred) ReleaseStgMedium(ref medium); }
     }
 
     internal const Forms.DragDropEffects AllowedFileEffect = Forms.DragDropEffects.Copy;
@@ -639,8 +731,8 @@ static class TrayHelper
         return action;
     }
 
-    // 只在一次 OLE 拖动的 STA 上使用。松手留给 OLE 半秒处理，超时或重新按下只能取消，
-    // 不能拿下一次按压补投。总时限早于主进程 120 秒的请求超时。
+    internal const int FileDragLimit = 16000;
+    // 松手留给 OLE 半秒处理。重新按下不能拿来补投。由 FileDragSource 串行访问。
     internal sealed class FileDragGuard
     {
         long releasedAt = -1;
@@ -651,73 +743,161 @@ static class TrayHelper
         {
             if (handedOff) return false;
             if (!held && releasedAt < 0) releasedAt = elapsed;
-            if (escape || elapsed >= 110000 || (releasedAt >= 0 && (held || elapsed - releasedAt >= 500)))
+            if (escape || elapsed >= FileDragLimit || (releasedAt >= 0 && (held || elapsed - releasedAt >= 500)))
                 cancelled = true;
             return cancelled;
         }
 
         internal Forms.DragAction Next(Forms.DragAction action, long elapsed, bool held, bool escape, bool overApp)
         {
-            if (Cancel(elapsed, held, escape)) return Forms.DragAction.Cancel;
+            if (handedOff || Cancel(elapsed, held, escape)) return Forms.DragAction.Cancel;
             var next = GuardDrop(action, escape, overApp && !held);
             if (next == Forms.DragAction.Drop) handedOff = true;
+            if (next == Forms.DragAction.Cancel) cancelled = true;
             return next;
         }
     }
 
-    // OLE 的消息循环可能一直等到用户松手。独立 STA 负责拖放，主线程继续处理舞台监护、退出和图标恢复。
+    // STA 等待其他进程时本线程的 Timer 也可能停住。用独立计时器结束过期请求。
+    // 每次手势只持有自己的资格。旧 STA 迟到不能投放、解锁下一次或重复回复。
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    internal sealed class FileDragSource : IFileDropSource, IFileDropSourceNotify
+    {
+        internal const int Drop = 0x40100, Cancel = 0x40101, DefaultCursors = 0x40102;
+        readonly FileDragGuard guard = new FileDragGuard();
+        readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        readonly Func<bool> alive;
+        readonly Func<IntPtr, bool> overApp;
+        IntPtr targetWindow;
+        readonly Action<bool> reply;
+        Timer watchdog;
+        volatile bool ended;
+
+        internal FileDragSource(Func<bool> alive, Func<IntPtr, bool> overApp, Action<bool> reply)
+        {
+            this.alive = alive;
+            this.overApp = overApp;
+            this.reply = reply;
+        }
+
+        internal bool Acquire()
+        {
+            return Interlocked.CompareExchange(ref draggingFile, this, null) == null;
+        }
+
+        internal void Complete(bool copied)
+        {
+            lock (guard)
+            {
+                if (ended) return;
+                ended = true;
+            }
+            if (watchdog != null) watchdog.Dispose();
+            if (Interlocked.CompareExchange(ref draggingFile, null, this) == this) reply(copied);
+        }
+
+        internal void Poll(long elapsed, bool held, bool abort)
+        {
+            lock (guard)
+            {
+                if (ended || (elapsed < FileDragLimit && !guard.Cancel(elapsed, held, abort))) return;
+            }
+            Complete(false);
+        }
+
+        internal void Watch()
+        {
+            watchdog = new Timer(delegate
+            {
+                Poll(clock.ElapsedMilliseconds, PrimaryDown(), !alive() || GetAsyncKeyState(27) < 0);
+            }, null, 40, 40);
+        }
+
+        internal int Decide(bool escape, uint keys, bool held, bool target)
+        {
+            lock (guard)
+            {
+                if (ended) return Cancel;
+                // MK_LBUTTON 是逻辑主键；实际的物理键还要核对交换设置。
+                var action = (keys & 1) == 0 ? Forms.DragAction.Drop : Forms.DragAction.Continue;
+                bool anotherButton = (keys & (2 | 16 | 32 | 64)) != 0;
+                var next = guard.Next(action, clock.ElapsedMilliseconds, held, escape || anotherButton, target);
+                return next == Forms.DragAction.Drop ? Drop : next == Forms.DragAction.Cancel ? Cancel : 0;
+            }
+        }
+
+        public int QueryContinueDrag(bool escape, uint keys)
+        {
+            if (ended || escape || !alive() || GetAsyncKeyState(27) < 0) return Cancel;
+            bool target = (keys & 1) == 0 && overApp(targetWindow);
+            return Decide(false, keys, PrimaryDown(), target);
+        }
+
+        public int GiveFeedback(uint effect) { return DefaultCursors; }
+        public int DragEnterTarget(IntPtr hwnd) { targetWindow = hwnd; return 0; }
+        public int DragLeaveTarget() { targetWindow = IntPtr.Zero; return 0; }
+
+        internal static bool Copied(int hr, Forms.DragDropEffects effect)
+        {
+            // 取消时输出参数没有定义。Scroll 只提示滚动，不能把 Move/Link 当成复制成功。
+            return hr == Drop && (effect & ~Forms.DragDropEffects.Scroll) == AllowedFileEffect;
+        }
+
+        internal bool Run(string file, long at)
+        {
+            Forms.Application.OleRequired();
+            var data = FileOffer(file);
+            if (data == null || ended || !alive() || !overApp(IntPtr.Zero) || GetAsyncKeyState(27) < 0) return false;
+            // 只在本次 STA 的消息循环里放开它自己的捕获，不跨线程夺取鼠标。
+            using (var release = new Forms.Timer { Interval = 50 })
+            {
+                release.Tick += delegate
+                {
+                    if (!ended) return;
+                    var capture = GetCapture();
+                    if (capture != IntPtr.Zero && GetWindowThreadProcessId(capture, IntPtr.Zero) == GetCurrentThreadId())
+                        ReleaseCapture();
+                };
+                release.Start();
+                if (ended || !CanStartDrag(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at, PrimaryDown(), true)) return false;
+                // 由 Shell 提供系统跟手图和复制/禁止反馈，不创建抢焦点的预览窗口。
+                Forms.DragDropEffects result;
+                int hr = SHDoDragDrop(IntPtr.Zero, data, this, AllowedFileEffect, out result);
+                return Copied(hr, result);
+            }
+        }
+    }
+
     static void DragFile(int id, IntPtr stage, string file, long at)
     {
-        if (Interlocked.CompareExchange(ref draggingFile, 1, 0) != 0) { ReplyFail(id, "busy"); return; }
-        var worker = new Thread(delegate()
+        AttachState owner;
+        lock (gate) attached.TryGetValue(stage.ToInt64(), out owner);
+        if (owner == null) { ReplyFail(id, "not attached"); return; }
+        var source = new FileDragSource(delegate
         {
-            bool copied = false;
-            try
-            {
-                Forms.Application.OleRequired();
-                var data = FileOffer(file);
-                if (data == null) return;
-                using (var source = new Forms.Control())
-                using (var timer = new Forms.Timer { Interval = 80 })
-                {
-                    var guard = new FileDragGuard();
-                    var clock = System.Diagnostics.Stopwatch.StartNew();
-                    timer.Tick += delegate
-                    {
-                        if (!guard.Cancel(clock.ElapsedMilliseconds, PrimaryDown(), GetAsyncKeyState(27) < 0)) return;
-                        // 只释放这次拖放专用线程自己的捕获，绝不接管其他窗口。
-                        var capture = GetCapture();
-                        if (capture != IntPtr.Zero && GetWindowThreadProcessId(capture, IntPtr.Zero) == GetCurrentThreadId())
-                            ReleaseCapture();
-                    };
-                    source.QueryContinueDrag += delegate(object sender, Forms.QueryContinueDragEventArgs args)
-                    {
-                        // 回到舞台或原生桌面时不向自己投放，避免重复入盒、移动原件或建立快捷方式。
-                        args.Action = guard.Next(args.Action, clock.ElapsedMilliseconds, PrimaryDown(), args.EscapePressed,
-                            args.Action == Forms.DragAction.Drop && OverApplication(stage));
-                        if (args.Action != Forms.DragAction.Continue) timer.Stop();
-                    };
-                    long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    if (!CanStartDrag(now - at, PrimaryDown(), OverApplication(stage))) return;
-                    timer.Start();
-                    copied = source.DoDragDrop(data, AllowedFileEffect) == Forms.DragDropEffects.Copy;
-                }
-            }
-            catch (Exception ex) { Log(ex.GetType().Name); }
-            finally
-            {
-                Interlocked.Exchange(ref draggingFile, 0);
-                try { ReplyOk(id, "\"copied\":" + (copied ? "true" : "false")); }
-                catch (IOException) { }
-            }
+            AttachState current;
+            lock (gate) return attached.TryGetValue(stage.ToInt64(), out current) && current == owner && IsWindowVisible(stage);
+        }, delegate(IntPtr hwnd) { return OverApplication(stage, hwnd); }, delegate(bool copied)
+        {
+            try { ReplyOk(id, "\"copied\":" + (copied ? "true" : "false")); }
+            catch (IOException) { }
         });
+        if (!source.Acquire()) { ReplyFail(id, "busy"); return; }
         try
         {
+            var worker = new Thread(delegate()
+            {
+                bool copied = false;
+                try { copied = source.Run(file, at); }
+                catch (Exception ex) { Log(ex.GetType().Name); }
+                finally { source.Complete(copied); }
+            });
             worker.IsBackground = true;
             worker.SetApartmentState(ApartmentState.STA);
+            source.Watch();
             worker.Start();
         }
-        catch { Interlocked.Exchange(ref draggingFile, 0); throw; }
+        catch { source.Complete(false); }
     }
 
     static void Handle(string line)
@@ -1353,81 +1533,82 @@ static class TrayHelper
         return folderView;
     }
 
+    // 枚举失败由 Handle 返回失败；只有完整读到零条才算空桌面。保留原上限，
+    // 超限时也不能把前 2000 个冒充完整快照，让其余图标从舞台消失。
+    internal static int CheckedCount(int hr, int count)
+    {
+        if (hr != 0 || count < 0 || count > 2000) throw new InvalidOperationException("desktop count unavailable");
+        return count;
+    }
+
+    internal static List<DeskItem> CompleteListing(Func<int> count, Func<int, DeskItem> read)
+    {
+        int expected = count();
+        var items = new List<DeskItem>(expected);
+        var seen = new HashSet<string>();
+        for (int i = 0; i < expected; i++)
+        {
+            var item = read(i);
+            if (item == null || string.IsNullOrEmpty(item.parse) || !seen.Add(item.key))
+                throw new InvalidOperationException("incomplete desktop list");
+            items.Add(item);
+        }
+        if (count() != expected) throw new InvalidOperationException("desktop changed during listing");
+        return items;
+    }
+
     static List<DeskItem> ListItems(string cacheDir)
     {
-        var items = new List<DeskItem>();
+        IFolderView view = DesktopView();
+        if (view == null) throw new InvalidOperationException("no desktop view");
+        Guid iidFolder = new Guid("000214E6-0000-0000-C000-000000000046");
+        object folderObj;
+        int hr = view.GetFolder(ref iidFolder, out folderObj);
+        var folder = folderObj as IShellFolder;
+        if (hr != 0 || folder == null) throw new InvalidOperationException("no desktop folder");
+        string dir = PrepareCache(cacheDir);
+        IntPtr desktop;
+        if (SHGetFolderLocation(IntPtr.Zero, 0, IntPtr.Zero, 0, out desktop) < 0) desktop = IntPtr.Zero;
         try
         {
-            IFolderView view = DesktopView();
-            if (view == null)
+            return CompleteListing(delegate
             {
-                Log("no folder view");
-                return items;
-            }
-            Guid iidFolder = new Guid("000214E6-0000-0000-C000-000000000046");
-            object folderObj;
-            int hr = view.GetFolder(ref iidFolder, out folderObj);
-            var folder = folderObj as IShellFolder;
-            if (hr < 0 || folder == null)
+                int count;
+                int result = view.ItemCount(SVGIO_ALLVIEW, out count);
+                return CheckedCount(result, count);
+            }, delegate(int i)
             {
-                Log("get folder " + hr.ToString("X", CultureInfo.InvariantCulture));
-                return items;
-            }
-            int count;
-            hr = view.ItemCount(SVGIO_ALLVIEW, out count);
-            if (hr < 0 || count <= 0)
-            {
-                Log("item count " + hr.ToString("X", CultureInfo.InvariantCulture) + " " + count.ToString(CultureInfo.InvariantCulture));
-                return items;
-            }
-            if (count > 2000) count = 2000;
-            string dir = PrepareCache(cacheDir);
-            IntPtr desktop = IntPtr.Zero;
-            if (SHGetFolderLocation(IntPtr.Zero, 0, IntPtr.Zero, 0, out desktop) < 0) desktop = IntPtr.Zero;
-            try
-            {
-                for (int i = 0; i < count; i++)
+                IntPtr child = IntPtr.Zero;
+                IntPtr abs = IntPtr.Zero;
+                try
                 {
-                    IntPtr child = IntPtr.Zero;
-                    IntPtr abs = IntPtr.Zero;
+                    if (view.Item(i, out child) != 0 || child == IntPtr.Zero) return null;
+                    POINT pt;
+                    if (view.GetItemPosition(child, out pt) != 0) return null;
+                    string parse = NameOf(folder, child, 0x8000);
+                    if (string.IsNullOrEmpty(parse)) return null;
+                    string name = NameOf(folder, child, 0);
+                    var item = new DeskItem {
+                        key = KeyOf(parse), parse = parse, name = string.IsNullOrEmpty(name) ? parse : name,
+                        x = pt.x, y = pt.y, virt = IsVirtual(parse), icon = ""
+                    };
+                    // 图标缓存只影响外观，失败时仍交回这一项，保留身份和位置。
                     try
                     {
-                        if (view.Item(i, out child) < 0 || child == IntPtr.Zero) continue;
-                        POINT pt;
-                        int x = 0, y = 0;
-                        if (view.GetItemPosition(child, out pt) >= 0) { x = pt.x; y = pt.y; }
-                        string name = NameOf(folder, child, 0);
-                        string parse = NameOf(folder, child, 0x8000);
-                        if (string.IsNullOrEmpty(parse)) parse = name;
-                        if (string.IsNullOrEmpty(name)) name = parse;
-                        if (string.IsNullOrEmpty(parse)) parse = "item:" + i.ToString(CultureInfo.InvariantCulture);
                         if (desktop != IntPtr.Zero) abs = ILCombine(desktop, child);
-                        IntPtr iconPidl = abs != IntPtr.Zero ? abs : child;
-                        var item = new DeskItem();
-                        item.key = KeyOf(parse);
-                        item.name = name;
-                        item.parse = parse;
-                        item.x = x;
-                        item.y = y;
-                        item.virt = IsVirtual(parse);
-                        item.icon = CacheIcon(iconPidl, item.key, dir, parse);
-                        items.Add(item);
+                        item.icon = CacheIcon(abs != IntPtr.Zero ? abs : child, item.key, dir, parse);
                     }
-                    catch (Exception ex) { Log(ex.Message); }
-                    finally
-                    {
-                        if (abs != IntPtr.Zero) ILFree(abs);
-                        if (child != IntPtr.Zero) ILFree(child);
-                    }
+                    catch (Exception ex) { Log(ex.GetType().Name); }
+                    return item;
                 }
-            }
-            finally
-            {
-                if (desktop != IntPtr.Zero) ILFree(desktop);
-            }
+                finally
+                {
+                    if (abs != IntPtr.Zero) ILFree(abs);
+                    if (child != IntPtr.Zero) ILFree(child);
+                }
+            });
         }
-        catch (Exception ex) { Log(ex.ToString()); }
-        return items;
+        finally { if (desktop != IntPtr.Zero) ILFree(desktop); }
     }
 
     static List<DeskItem> ResolvePaths(List<string> paths, string cacheDir)

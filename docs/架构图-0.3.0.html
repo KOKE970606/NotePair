@@ -218,7 +218,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>信封左边的使用手册经 <code>town:open-handbook</code> 打开独立窗口（<code>handbook-window.cjs</code>）。收起面板不影响演示，重复打开聚焦原窗。<code>handbook/preload.cjs</code> 只同步语言和请求关闭本窗（<code>handbook:close</code>）。演示用本地样例，不调用 CLI 或模型。</li>
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。永久删除前由原生对话框确认。</li>
     <li>开发版照片墙用 <code>scope=wall</code> 读独立相纸和仍被涂鸦板图片组件引用的原图。先按日期筛选，同大小候选按 SHA-256 合并展示，取最新一份和范围内标签并集。摘要仅缓存在内存。全墙改签跨日期生效，选日期后只改当天，永久删除排除板内图片与多份同图。熊 CLI 用 <code>scope=all</code> 逐份核对，板图带 <code>sketchId</code>，不参与删除和清理。</li>
-    <li>面板和涂鸦板的图片与贴纸同层，都在文字上方。涂鸦板的命中与导出跟随绘制顺序，笔迹和连线在上方。每板视图比例只在编辑器内生效，预览与导出按原纸坐标绘制。</li>
+    <li>面板和涂鸦板的图片与贴纸同层，都在文字上方。涂鸦板的命中与导出跟随绘制顺序，笔迹和连线在上方。每板视图比例只在编辑器内生效。左上角常驻「− 100% ＋」，点百分比复原，滚轮照常滚动。外框与纸面同步缩放，外框受面板可用宽度和浮窗边界约束，溢出内容在板内滚动。预览与导出按原纸坐标绘制。</li>
     <li>找标签（开发版）沿用 <code>photos:list</code> 和 <code>GET /api/notes/photos</code>，多个 <code>tag</code> 取交集。主机从当前账号可见的标签关联中跨页计算推荐，优先覆盖不同相纸。桌面端同时保留完整标签搜索，筛选不写库。</li>
     <li>顶栏切换主签，纸质气泡按主签分页展示关联签。「找标签」搜全墙。右键选择的图标按 <code>ownerId</code> 分开保存在本机 <code>localStorage</code>，选「自动」清除覆盖。</li>
     <li>熊 CLI 的 <code>photo organize</code> 先预览整体分类和空白批注，确认后 <code>photo apply</code> 走 <code>POST /api/notes/photos/organize</code>。最多 120 张，主机一次核对所有改动再写。只补空白，已有批注保留，补注推进行版本，回执刷新桌面缓存。</li>
@@ -316,6 +316,8 @@ footer { color: var(--soft); font-size: 13px; }
     <li>面板来信和管理预览共用 <code>letter.js</code>。打开来信目录不记已读。每日整理和模板册使用原窗口内的居中弹窗。桌面涂鸦板经 <code>town:template-view</code> 临时切换显示范围，只接受本浮窗主框架的贴号与开关，关册或重载后还原，不改纸张尺寸。</li>
     <li>涂鸦板「⋯」或空白处右键放图，图片右键移除。熊 CLI 的 <code>sketch image add</code> 和 <code>sketch image remove</code> 复核今天的板号和版本。原图经本机暂存关联到这张板，组件只存编号与摆放。移除组件和相连的线保留原文件，不调用照片墙删除。</li>
     <li>长涂鸦板沿用 v1 正文，可选 <code>canvasHeight</code> 最高 20,000。开发版面板外框可独立拉到 20,000，保留板内滚动。<code>sketch update --fit-height</code> 和 <code>board arrange</code> 的逐板选项 <code>fitHeight: true</code> 按内容底部加留白调整外框。桌面浮窗仍受工作区和 940 高度上限约束。</li>
+    <li>从面板拖出空白涂鸦板时，预览与落板共用 960×720 横向画幅，窗口小时随可见空间缩小。已有板、模板和 CLI 的尺寸规则不变。</li>
+    <li>导出长图分段渲染。<code>town:sketch-progress</code> 只向原窗口报告绘制行数和写文件阶段。文件写入完成后才提示成功。</li>
     <li>编辑器与 CLI 使用同一套整板坐标。<code>town:export-sketch</code> 经另存对话框，<code>sketch export</code> 经版本核对，两者调用 <code>sketch-export.cjs</code>。临时沙箱离屏窗按原板素材分段绘图，无预加载、不联网。整图 PNG 由主进程写入选定位置，或经原认证管道交 CLI 在本地新建。结束销毁离屏窗。</li>
     <li>涂鸦板底栏「模板」与熊 CLI 共用 <code>doodle-cards.js</code> 的九种卡片。五种可选布局，CLI 保留 1–4 区。新板与模板按可见宽高适配。<code>town:doodle-template</code> 核对窗口、账号、日期与原件。当天空板原位铺开，已有内容时另建。<code>doodle-templates.js</code> 校验收藏、兼容旧分组，并与 CLI 共用色板和单行 Tab 分栏。<code>doodle-snap.js</code> 计算移动对齐、等距与拉角等宽等高，辅助线仅留在交互层。CLI 可用 <code>sketch patch</code> 指定 <code>align</code>。图形保留原编号切换框形，<code>highlight</code> 和 <code>highlightColor</code> 控制文字底刷与色带颜色。每日整理按 sampleText、sampleLabel 过滤未改写的样例。从「⋯」收藏当前板，不带照片及其关联线。按 templateScope 分主机和账号存于客户端 localStorage。组件复制通过 doodle-copy / doodle-paste 传递临时快照，粘贴时复核目标板权限。</li>
     <li>每日整理由 <code>note-review.ts</code> 提取涂鸦板文字和关系，<code>notes.sketch_before_review</code> 保留升级时的旧板版本，避免自动补发。整理接口返回 <code>sketchIds</code>，缩略图在本机绘制并可回到原板。旧客户端仍可访问原接笔接口。</li>
@@ -420,7 +422,7 @@ footer { color: var(--soft); font-size: 13px; }
   <ul class="keep">
     <li>检核前要先复制一份正在用的库，用的是 <code>VACUUM INTO</code>。主机开着也能复制出一份完整、一致的库。检核版收纳盒仍连接真实桌面。</li>
     <li>盒内拖框、Ctrl 加减选、Ctrl+A 全选。Ctrl+C 通过 <code>tray:copy-items</code> 交给主进程核对，由桌面小助手写入 Windows 文件剪贴板。点目标盒再按 Ctrl+V，<code>tray:paste-items</code> 只接收盒号。小助手取文件列表，<code>tray-copy.cjs</code> 在桌面创建独立副本，同名不覆盖，成功项一起收进目标盒。</li>
-    <li>从桌面散放区或盒内拖动文件，<code>tray:drag-target</code> 核对指针下的窗口。进入外部应用时，<code>tray:drag-file</code> 由主进程按来源和项目键取文件，小助手用独立 STA 线程启动 Windows OLE 文件拖放，只允许复制。原件与收纳位置不变。</li>
+    <li>从桌面散放区或盒内拖动文件，<code>tray:drag-target</code> 核对指针下的窗口。进入外部应用时，<code>tray:drag-file</code> 由主进程按来源和项目键取文件，小助手在独立 STA 线程用 <code>SHDoDragDrop</code> 发起只复制的文件拖放，复核窗口和落点，撤销过期手势。桌面内部移动不用等外部应用回执。原件与收纳位置不变。</li>
     <li>Delete 只把单选项目交给系统删除，优先回收，保留系统警告和取消。拖出、换盒和解除盒子只改收纳关系。外部文件或网址拖入时在桌面建快捷方式。</li>
     <li>scripts/desktop-package.ps1 按 desktop/package.json 预组装资源。本次构建独立输出，签名前检查唯一安装包、名称与产品版本。发布时在提交、停主机、放出更新前核对清单原文、名称、版本、字节数、SHA-256 和签名。</li>
     <li><strong>12C-08 · Windows 安装配置（开发中）</strong>　个人版、验收包和两种公开桌面包共用 <code>installer.nsh</code>。安装、覆盖与卸载跟随 Windows 显示语言，中文用简中，其余用英文。应用另读设备偏好。验收包默认目录按里程碑分开。新钩子核对版本、安装目标、参数和应用标识后才迁移快捷方式。旧卸载器先执行，详见<a href="任务卡-12C-08-安装与更新双语适配-2026-12-22.md">升级限制</a>。个人版仍走签名更新，公开版手动更新。</li>
@@ -513,6 +515,8 @@ footer { color: var(--soft); font-size: 13px; }
     <li>画板相纸（0.6.7 后续开发版）随 <code>town:state</code> 和 <code>town:get</code> 传元数据与临时编号 <code>srcRev</code>。就绪通知最多合并 40 毫秒，读完即发。小镇主窗口通过 <code>town:read-image</code> 取当页原图，主进程核对账号、日期和编号。改字、移动或换框复用已取的图，离页释放。</li>
     <li>原图先落本机，再排队上传。同一桌面队列最多同时发送 4 张，原件合计最多 16 MiB。重开时大小未知的每张按 8 MiB 预留。切号撤回等待项，原账号可补传。已上传图片的摆放与备注单独提交。</li>
     <li>上传相纸或涂鸦板图片时，桌面先暂存原图。仅当当前账号的 <code>/api/notes/status</code> 返回 <code>multipartAsset: true</code> 时才分开传元数据与文件，旧主机沿用 JSON。主机接受两种格式，核对账号、文件类型、大小与归属。补传沿用 <code>assetId</code> 和 <code>opId</code>，不转码、不迁移原件。</li>
+    <li><code>tray-layout.cjs</code> 按屏幕工作区安排散放图标，避开盒子和其他项目。主进程回推当前坐标，舞台同步命中区。入盒忘记原位置，解散就近排开，最后一盒交回 Windows。无法摆放时保留归属并退出接管。</li>
+    <li>桌面通知合并后补扫，空闲时低频核对。完整清单连续两次缺项才撤下图标。连续三次读取失败则恢复原生桌面。</li>
     <li>收纳盒共用一扇透明窗口。小助手监听舞台所在线程的显隐通知，用独立的线程池计时器每秒复核一次可见舞台。桌面文件变动时合并刷新请求，在刷新和输入区域更新后复核输入子窗，并在短延时后再查一次。主进程另每三秒按当前窗口句柄调用 ensureStageVisible，合并并发检查，以 inputVisible 核实恢复结果，解除接管即停止。只恢复同进程的直属输入子窗。若同一宿主的桌面视图挡住舞台，仅把舞台放回该视图前面，不激活、不轮询鼠标。复用挂接时沿用监听，解绑时停止监听和定时复核。小助手用现有管道上报 stage-input。主进程将输入异常、恢复和页面响应状态记到本机 desktop-tray/input.log，最多 64 行，仅含时间和固定状态。首次启动和显示器变化时，先在 Electron 中设置全部屏幕的工作区外接矩形，再按物理像素挂接。显示后核对实际尺寸，若仍被截成一屏，放弃接管或恢复原生图标，保留原布局。首帧、数据和窗口范围都确认就绪后才隐藏原生图标。只恢复本次藏起的图标。渲染退出、重新挂接失败、解除最后一盒、托盘恢复与退出共用恢复路径。恢复失败时可重试。读不出配置时保留原件，写盘成功才更新布局。</li>
     <li>小镇和桌面贴共用 <code>note-editor/blocks.js</code> 和 <code>block-view.js</code>。表格和流程图保存在 v2 正文的文本中，行标记按原文行号计算。<code>blocks.css</code> 也为每日整理的对比和步骤排版。</li>
     <li>启动、唤醒和开窗都由 <code>notes-local.cjs</code> 的 <code>start()</code> 校验账号并恢复补传。收起前用 <code>flush()</code> 等待落盘。新的一天保留喝水一排的恢复逻辑，旧规划贴可读写，空白日不再新建规划贴。</li>
@@ -536,7 +540,7 @@ footer { color: var(--soft); font-size: 13px; }
         <tbody>
           <tr><td class="mono">pet:</td><td>桌宠 ↔ 主进程</td><td class="mono">toggle quit menu drag-start drag-end note-start note-end selection feel keys-status update-status update-install；推 cue-color react clear-selection keys update</td></tr>
           <tr><td class="mono">town:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image offer-photo sketch-image-in sketch-image-out doodle-template doodle-copy doodle-paste sticker view hide exit open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready save-image export-sketch get feel month drinks keys letters read-image cursor</td></tr>
-          <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice sketch-photo landing flush-request pass-reset kb-original kb-home update motion</td></tr>
+          <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice sketch-progress sketch-photo landing flush-request pass-reset kb-original kb-home update motion</td></tr>
           <tr><td class="mono">POST /pen</td><td>本机命令行 → 主进程</td><td>status、note list/read/create/append/update、drink、photo add、journal day、kb list/read/plan/remove/apply、stats。改贴先比对正文和摆放版本，flush-request 带贴编号时只问是否在编辑，flush-ready 回答，不做退出收尾。</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
           <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy drag toggle-maximize close</td></tr>

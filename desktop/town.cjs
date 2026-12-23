@@ -1,7 +1,7 @@
 // 小镇窗口、桌面贴窗口与拖拽。内容与摆放都走正式记录（backend）；这里负责窗口、手势和回收。
 const crypto = require('node:crypto');
 const path = require('node:path');
-const fs = require('node:fs/promises');
+const { writeDurable } = require('./atomic-file.cjs');
 const { readFeel } = require('./fx-layer.cjs');
 const { createPhotoWall } = require('./photo-window.cjs');
 const { defaultPhotoText } = require('./photo-words.js');
@@ -115,7 +115,7 @@ function originalFileName(name, day, mime, photoText = defaultPhotoText) {
   return `${base}.${ext}`;
 }
 
-function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo = false, hasModel = () => false, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = fs.writeFile, readBounds = null, saveBounds = null, photoText = defaultPhotoText }) {
+function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo = false, hasModel = () => false, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = writeDurable, drawSketch = renderSketch, readBounds = null, saveBounds = null, photoText = defaultPhotoText }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
@@ -438,7 +438,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   function add(data = {}) {
     const current = store.snapshot();
     const sketch = isSketch(data);
-    const blank = sketch && DoodleTemplates.paperSize(672, 716, boardViewport?.width, boardViewport?.height);
+    const blank = sketch && DoodleTemplates.blankSize(boardViewport?.width, boardViewport?.height);
     const width = numeric(data.width, sketch ? blank.width : 300, sketch ? 460 : 220, sketch ? 1080 : 760);
     const height = numeric(data.height, sketch ? blank.height : 270, sketch ? 280 : 180, sketch ? DoodleTemplates.canvasMaxHeight : 940);
     const x = numeric(data.x, 40, 0, 20_000);
@@ -1386,44 +1386,63 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       () => win === board && !win.isDestroyed() && store.photoOwner?.() === owner);
   });
 
+  // 从选路径开始独占，避免连点打开两个另存为对话框。CLI 和桌面共用离屏绘制额度。
   let exporting = false;
   async function exportSketch(options) {
     if (exporting) throw Error('已有涂鸦板正在导出，请稍后再试');
     exporting = true;
-    try { return await renderSketch({ BrowserWindow, store, ...options }); }
+    try { return await drawSketch({ BrowserWindow, store, ...options }); }
     finally { exporting = false; }
   }
+  const failed = errorCode => ({ ok: false, errorCode });
   ipcMain.handle('town:export-sketch', async (event, id, body, language) => {
     const win = ownWindow(event);
-    if (!win || !dialog || typeof id !== 'string' || typeof body !== 'string') return { ok: false };
+    if (!win || !dialog || typeof id !== 'string' || typeof body !== 'string') return failed('changed');
+    if (exporting || composing.has(id)) return { ok: false, busy: true };
     const state = snapshot(win);
     const item = imagePaper(win, id, null, state);
-    if (exporting || !item || item.body !== body || composing.has(id)) return { ok: false, busy: true };
+    if (!item || item.body !== body) return failed('changed');
     const locale = language === 'en' ? 'en' : 'zh-CN';
+    const ownerId = store.photoOwner?.();
     const check = () => {
-      if (win.isDestroyed() || ownWindow(event) !== win) throw Error('窗口已关闭');
       const next = snapshot(win);
       const live = imagePaper(win, id, null, next);
-      if (next.templateScope !== state.templateScope || next.accountName !== state.accountName || !live ||
+      if (ownWindow(event) !== win || next.templateScope !== state.templateScope ||
+          next.accountName !== state.accountName || ownerId !== store.photoOwner?.() || !live || live.day !== item.day ||
           live.body !== body || live.width !== item.width || live.height !== item.height ||
           ['unsaved', 'conflict'].includes(live.status) || composing.has(id)) throw Error('涂鸦板已变化');
     };
+    const progress = (phase, done = 0, total = 0) => {
+      check();
+      win.webContents.send('town:sketch-progress', { id, phase, done, total });
+    };
+    exporting = true;
     try {
       check();
-      const name = String(JSON.parse(body).title || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim().slice(0, 48);
-      const choice = await dialog.showSaveDialog(win, {
+      const sheet = JSON.parse(body);
+      const title = String(sheet.title || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim().slice(0, 48);
+      const stem = item.day + (title ? '-' + title : '');
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
         title: doodleText(locale, 'sketchTools.exportImage'),
-        defaultPath: path.join(developDir || downloads || '', item.day + (name ? '-' + name : '') + '.png'),
+        defaultPath: path.join(developDir || downloads || '', stem + '.png'),
         filters: [{ name: 'PNG', extensions: ['png'] }],
       });
-      if (choice.canceled || !choice.filePath) return { ok: false, canceled: true };
-      if (!/\.png$/i.test(choice.filePath)) return { ok: false };
-      const { png } = await exportSketch({ item, owner: state.accountName, scale: 2, locale, check });
+      if (canceled || !filePath) return { ok: false, canceled: true };
+      if (!/\.png$/i.test(filePath)) return failed('failed');
       check();
-      await writeFile(choice.filePath, png);
-      developDir = path.dirname(choice.filePath);
-      return { ok: true };
-    } catch { return { ok: false }; }
+      const height = DoodleTemplates.canvasHeight(sheet, item.height);
+      const scale = 2;
+      const onRows = (done, total) => progress('render', done, total);
+      onRows(0, height * scale);
+      const { png } = await drawSketch({ BrowserWindow, store, item, owner: state.accountName, scale, locale, check, onRows });
+      progress('write');
+      await writeFile(filePath, png);
+      developDir = path.dirname(filePath);
+      return { ok: true, name: path.basename(filePath) };
+    } catch {
+      try { check(); } catch { return failed('changed'); }
+      return failed('failed');
+    } finally { exporting = false; }
   });
 
   // isFront：小镇或知识库拿着焦点（更新器据此多等一会儿再自动装）。

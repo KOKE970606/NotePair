@@ -115,7 +115,6 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       <img src="assets/sketch-icon.png" alt="" draggable="false">
       <button type="button" class="sketch-title-btn"></button>
       <input type="text" class="sketch-title-input" hidden maxlength="24">
-      <button type="button" class="sketch-zoom">100%</button>
     </div>
 
     <div class="sketch-text-card" hidden>
@@ -270,6 +269,10 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     </div>
   `;
   node.append(root);
+  const zoomBar = document.createElement('div');
+  zoomBar.className = 'sketch-zoom-bar';
+  zoomBar.innerHTML = '<button type="button" class="zoom-out">−</button><button type="button" class="sketch-zoom">100%</button><button type="button" class="zoom-in">+</button>';
+  if (!preview) node.append(zoomBar);
 
   const stage = root.querySelector('.sketch-stage');
   const svg = root.querySelector('.sketch-svg');
@@ -283,7 +286,8 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
   const textMeasure = root.querySelector('.sketch-measure');
 
   const titleBtn = root.querySelector('.sketch-title-btn');
-  const zoomBtn = root.querySelector('.sketch-zoom');
+  const zoomBtn = zoomBar.querySelector('.sketch-zoom');
+  const smaller = zoomBar.querySelector('.zoom-out'), larger = zoomBar.querySelector('.zoom-in');
   let zoom = 1, pan = null;
   const titleInput = root.querySelector('.sketch-title-input');
   const ctxPop = root.querySelector('.sketch-ctx-pop');
@@ -459,7 +463,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     // 仅在内容向下延伸时续纸，改标题、缩窗口或撤销不应改变纸长。回滚和内容共用一次撤销。
     const previous = !restore && undoStack.at(-1);
     if (previous) {
-      const visible = stage.offsetHeight || item.height;
+      const visible = frameSize().height;
       const bottom = DoodleTemplates.canvasBottom(sheet);
       if (bottom > Math.max(visible, sheet.canvasHeight || 0) - 76 && bottom > DoodleTemplates.canvasBottom(previous)) {
         if (bottom > DoodleTemplates.canvasMaxHeight) {
@@ -499,7 +503,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     return { x: x * zoom + rect.left - box.left, y: y * zoom + rect.top - box.top };
   }
 
-  // 只有纸面跟随比例。滚动条、标题、文具和文字浮卡使用窗口像素，稿件始终使用原纸坐标。
+  // 滚动条和操作控件使用窗口像素，稿件始终使用原纸坐标。
   function visiblePaper() {
     const bounds = stage.getBoundingClientRect();
     const origin = clientToWorld(bounds.left, bounds.top);
@@ -509,23 +513,43 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     return { left, top, right, bottom };
   }
 
-  function zoomBy(direction, clientX, clientY) {
-    if (interaction || pan || composing || shapeDrag || root.inert) return;
+  // 原尺寸仍由面板保存。外框和原纸共用同一比例，缩放不进入排版、续纸、撤销或导出。
+  function frameSize() {
+    const w = floatId && node.parentElement ? node.parentElement.clientWidth - 24 : parseFloat(node.style.width) || item.width;
+    const h = floatId && node.parentElement ? node.parentElement.clientHeight - 24 : parseFloat(node.style.height) || item.height;
+    return { width: Math.max(1, w - 2), height: Math.max(1, h - 2) };
+  }
+  function syncFrame() {
+    const scaled = zoom !== 1;
+    node.classList.toggle('sketch-scaled', scaled);
+    if (scaled) {
+      const frame = frameSize();
+      const room = floatId ? frame.width + 2 : (node.parentElement?.clientWidth || Infinity) - (parseFloat(node.style.left) || 0);
+      const width = Math.min((frame.width + 2) * zoom, Math.max(1, room));
+      const height = (frame.height + 2) * (floatId ? Math.min(zoom, 1) : zoom);
+      node.style.setProperty('--sketch-view-width', width + 'px');
+      node.style.setProperty('--sketch-view-height', height + 'px');
+    }
+    node.classList.toggle('sketch-mini', scaled && (node.offsetWidth < 260 || node.offsetHeight < 120));
+    node.classList.toggle('sketch-tiny', scaled && (node.offsetWidth < 156 || node.offsetHeight < 76));
+  }
+  function zoomBy(direction) {
+    if (interaction || pan || composing || shapeDrag || root.inert || node.classList.contains('is-detached')) return;
     const percent = Math.round(zoom * 100);
     const step = direction > 0 ? sketchZoomSteps.find(n => n > percent) :
       direction < 0 ? sketchZoomSteps.findLast(n => n < percent) : 100;
     if (!step || step === percent) return;
-    const box = stage.getBoundingClientRect();
-    const x = clientX ?? box.left + stage.clientWidth / 2;
-    const y = clientY ?? box.top + stage.clientHeight / 2;
-    const anchor = clientToWorld(x, y);
+    const top = stage.scrollTop / zoom, left = stage.scrollLeft / zoom;
     zoom = step / 100;
     zoomBtn.textContent = step + '%';
+    smaller.disabled = step === sketchZoomSteps[0];
+    larger.disabled = step === sketchZoomSteps.at(-1);
     labelButton(zoomBtn, sketchWord('zoomHint', { percent: step }));
+    syncFrame();
     sizeTemplate();
-    const rect = svg.getBoundingClientRect();
-    stage.scrollLeft += rect.left + anchor.x * zoom - x;
-    stage.scrollTop += rect.top + anchor.y * zoom - y;
+    stage.scrollLeft = Math.round(left * zoom);
+    stage.scrollTop = Math.round(top * zoom);
+    if (!floatId && typeof fitBoardHeight === 'function') fitBoardHeight();
     rclickSlip.hidden = true;
     if (selection) renderSelectionOverlay();
     if (editAnchor && !textEditorCard.hidden) positionTextCard(editAnchor.anchorX, editAnchor.anchorY, editAnchor.anchorTop);
@@ -592,8 +616,9 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     };
   }
   function imageShape(assetId, img, point, offset = 0) {
-    const scale = Math.min(1, Math.min(240, stage.clientWidth - 40) / img.naturalWidth,
-      Math.min(200, stage.clientHeight - 130) / img.naturalHeight);
+    const frame = frameSize();
+    const scale = Math.min(1, Math.min(240, frame.width - 40) / img.naturalWidth,
+      Math.min(200, frame.height - 130) / img.naturalHeight);
     const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
     return { id: uid('img'), kind: 'image', assetId, seed: randSeed(), w, h,
       ...mediaPosition(w, h, point, offset, 12, 48, 70) };
@@ -769,7 +794,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
           part.y = Math.round(part.y + y(part.y, part.h));
         }
         sheet.shapes.push(part);
-        if (lane) sheet = DoodleTemplates.reflow(sheet, stage.offsetWidth || item.width);
+        if (lane) sheet = DoodleTemplates.reflow(sheet, frameSize().width);
       }
       setTool('select');
       selection = { type: edge ? 'edge' : 'shape', id: part.id };
@@ -1388,17 +1413,17 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     const include = x => { if (Number.isFinite(x)) right = Math.max(right, x); };
     for (const s of sheet.shapes) include(s.x + s.w);
     for (const st of sheet.strokes) for (const p of st.points) include(p[0]);
-    const height = DoodleTemplates.canvasHeight(sheet, stage.offsetHeight);
-    const templated = sheet.shapes.some(s => s.tplRole) || right > stage.offsetWidth || height > stage.offsetHeight;
+    const frame = frameSize();
+    const height = DoodleTemplates.canvasHeight(sheet, frame.height);
+    const templated = sheet.shapes.some(s => s.tplRole) || right > frame.width || height > frame.height;
     stage.classList.toggle('has-template', templated || zoom !== 1);
-    stage.classList.toggle('zoomed-out', zoom < 1);
     svg.style.zoom = zoom === 1 ? '' : String(zoom);
-    svg.style.width = zoom === 1 ? '' : stage.offsetWidth + 'px';
-    svg.style.height = zoom === 1 ? '' : stage.offsetHeight + 'px';
-    stage.classList.toggle('at-canvas-limit', height === DoodleTemplates.canvasMaxHeight);
+    svg.style.width = zoom === 1 ? '' : frame.width + 'px';
+    svg.style.height = zoom === 1 ? '' : frame.height + 'px';
+    stage.classList.toggle('at-canvas-limit', height === DoodleTemplates.canvasMaxHeight || (zoom < 1 && height > frame.height));
     svg.style.minHeight = templated ? height + 'px' : '';
     if (templated) right += 6;
-    svg.style.minWidth = right > stage.clientWidth ? right + 'px' : '';
+    svg.style.minWidth = right > stage.clientWidth / zoom ? right + 'px' : '';
   }
 
   function renderStrokes() {
@@ -1777,7 +1802,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
           if (changed && s.tplRole) {
             if (s.tplRole === 'add') s.tplRole = 'entry';
             if (s.tplRole === 'heading' && val.trim()) { sheet.title = val.trim().slice(0, 24); syncTitleDom(); }
-            sheet = DoodleTemplates.reflow(sheet, stage.offsetWidth || item.width);
+            sheet = DoodleTemplates.reflow(sheet, frameSize().width);
           }
           if (changed || s.kind === 'text') saveSheet();
         }
@@ -1886,7 +1911,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       const entry = target?.tplRole === 'entry';
       if (id === 'main' && target?.sampleText === sheet.title) { sheet.title = '涂鸦板'; syncTitleDom(); }
       sheet.shapes = sheet.shapes.filter(s => s.id !== id);
-      if (entry) sheet = DoodleTemplates.reflow(sheet, stage.offsetWidth || item.width);
+      if (entry) sheet = DoodleTemplates.reflow(sheet, frameSize().width);
       sheet.edges = sheet.edges.filter(e => e.fromId !== id && e.toId !== id);
     } else if (type === 'edge') {
       sheet.edges = sheet.edges.filter(e => e.id !== id);
@@ -2062,6 +2087,9 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
   }
   function refreshControls() {
     titleBtn.title = sketchWord('renameTitle');
+    labelButton(smaller, sketchWord('zoomOut'));
+    labelButton(larger, sketchWord('zoomIn'));
+    zoomBtn.textContent = Math.round(zoom * 100) + '%';
     labelButton(zoomBtn, sketchWord('zoomHint', { percent: Math.round(zoom * 100) }));
     titleInput.setAttribute('aria-label', sketchWord('renameTitleLabel'));
     titleInput.placeholder = NotePair.t('doodle.untitled');
@@ -2734,29 +2762,19 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
   node.addEventListener('pointerdown', activateBoard, true);
   node.tabIndex = 0;
   node.addEventListener('focus', () => { activateBoard(); select(item.id); });
-  zoomBtn.addEventListener('click', () => {
-    node.focus({ preventScroll: true });
-    zoomBy(0);
-  });
-  // 先点进这张板才接管滚轮，途经别的板仍能翻看面板。细分滚轮累积到一档再缩放。
-  let wheelDelta = 0, lastWheel = 0;
+  for (const [button, direction] of [[smaller, -1], [zoomBtn, 0], [larger, 1]]) {
+    button.addEventListener('click', () => {
+      node.focus({ preventScroll: true });
+      zoomBy(direction);
+    });
+  }
+  // 普通滚轮交给原生滚动，保留 Ctrl + 滚轮翻长板，避免浏览器缩放整扇窗口。
   stage.addEventListener('wheel', e => {
-    if (!node.classList.contains('doodle-active') || root.inert || !e.deltaY || e.shiftKey) return;
+    if (!(e.ctrlKey || e.metaKey) || !e.deltaY) return;
     e.preventDefault();
     e.stopPropagation();
-    if (interaction || pan || shapeDrag) return;
-    const dy = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? stage.clientHeight : 1);
-    if (e.ctrlKey || e.metaKey) {
-      wheelDelta = 0;
-      stage.scrollTop += dy;
-      return;
-    }
-    if (e.timeStamp - lastWheel > 180 || wheelDelta * dy < 0) wheelDelta = 0;
-    lastWheel = e.timeStamp;
-    wheelDelta += dy;
-    if (Math.abs(wheelDelta) < 36) return;
-    zoomBy(-wheelDelta, e.clientX, e.clientY);
-    wheelDelta = 0;
+    if (!interaction && !pan && !shapeDrag && !root.inert)
+      stage.scrollTop += e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? stage.clientHeight : 1);
   }, { passive: false });
   function endPan() {
     if (pan && stage.hasPointerCapture(pan.id)) stage.releasePointerCapture(pan.id);
@@ -2876,19 +2894,24 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
 
   function paintDock() {
     paintSolidHandFrame(dockEl, 9419, 20);
-    const avail = (root.clientWidth || 640) - 20;
+    const avail = (root.clientWidth || 640) - 56;
     const nat = dockEl.offsetWidth || 425;
-    const sc = avail > 0 && nat > avail ? Math.max(0.72, avail / nat) : 1;
+    const sc = avail > 0 && nat > avail ? avail / nat : 1;
     dockEl.style.transform = sc < 1 ? `translateX(-50%) scale(${sc.toFixed(3)})` : 'translateX(-50%)';
   }
 
   let resizeObserver = null;
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
+      syncFrame();
       sizeTemplate();
       paintDock();
     });
     resizeObserver.observe(root);
+    if (floatId && typeof document.getElementById === 'function') {
+      const board = document.getElementById('board');
+      if (board) resizeObserver.observe(board);
+    }
   }
 
   function renderThumb(strip) {
@@ -2905,8 +2928,9 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
 
     const preview = document.createElement('div');
     preview.className = 'sketch-fold-preview';
-    const w = node.offsetWidth || 640;
-    const h = Math.max(node.offsetHeight || 420, svg.clientHeight);
+    const frame = frameSize();
+    const w = frame.width + 2;
+    const h = Math.max(frame.height + 2, svg.clientHeight);
     const thumbSvg = svgEl('svg', {
       class: 'sketch-thumb-svg',
       viewBox: `0 0 ${w} ${h}`,
@@ -2955,6 +2979,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
 
   function sync(nextItem) {
     if (!nextItem) return;
+    syncFrame();
     lastSnapshot = nextItem;
     const repaint = nextItem === localizedSnapshot;
     localizedSnapshot = null;
@@ -2994,7 +3019,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
 
   const instance = {
     id: item.id,
-    copyPart, pastePart, canPutImages, chooseImages, putImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
+    copyPart, pastePart, canPutImages, putImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
     assistBody: () => lastSavedBody,
     get starNote() { return sheet.starNote || ''; },
     setStarNote(on) {
@@ -3072,7 +3097,8 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     hasActiveOverlay() {
       return !textEditorCard.hidden || !titleInput.hidden || !rclickSlip.hidden || !!selection || currentTool !== 'select';
     },
-    handleKey,
+    handleKey, syncFrame,
+    get zoom() { return zoom; },
     onResize() {
       requestAnimationFrame(() => paintDock());
     },

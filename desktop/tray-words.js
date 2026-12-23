@@ -27,6 +27,7 @@
       remove: ['没能移出盒子，再试一次。', 'Couldn’t take the item out of the box. Try again.'],
       drop: ['拖入未完成，核对桌面后再试。', 'Couldn’t finish the drop. Check the desktop before trying again.'],
       dragUnavailable: ['没能确认落点，图标留在原处。请稍后再试。', 'Couldn’t confirm where you dropped the item. It stayed in place. Try again.'],
+      dragTooQuick: ['文件还没交给目标窗口。请拖到窗口内稍停再松手。', 'The file didn’t reach the app. Pause over the window before releasing.'],
       dissolve: ['没能解除盒子，再试一次。', 'Couldn’t remove the box. Try again.'],
       pasteEmpty: ['先复制文件、文件夹或快捷方式。', 'Copy a file, folder or shortcut first.'],
       pasteBusy: ['上一次粘贴还没完成。', 'The last paste is still in progress.'],

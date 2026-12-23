@@ -134,6 +134,7 @@ test('口袋、桌面贴和说明共用有熊收回图，折起、展开和更�
   for (const [index, name] of [[0, 'more'], [6, 'fold'], [7, 'unfold'], [36, 'exportImage']]) {
     assert.equal(signs(index).match(/<svg[^>]*>(.*)<\/svg>/)[1], icons[name], name);
   }
+  assert.doesNotMatch(script, /msg\('(?:saveSketchPhoto|insertImage)'\)/);
   assert.match(signs(11), /db-sign db-recall/);
   assert.match(signs(25), /--pos:/, '未替换的图标仍引用原图集');
   assert.match(script, /mark\(6\) \+ mark\(0\) \+ mark\(11\)/);

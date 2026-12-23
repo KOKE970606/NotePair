@@ -11,6 +11,8 @@
       cardAlt: ["独立相纸", "Photo"],
       develop: ["洗一张出来", "Save a copy"],
       developTitle: ["保存原图到电脑", "Save original photo"],
+      developSaving: ["正在保存…", "Saving…"],
+      developSaved: ["已保存", "Saved"],
       developFailed: ["这张没洗出来，换个文件夹试试。", "Couldn’t save a copy. Try another folder."],
       settingsTitle: ["相纸设置", "Photo style"],
       closeSettings: ["关闭相纸设置", "Close photo style"],

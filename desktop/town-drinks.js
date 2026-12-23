@@ -194,13 +194,14 @@ async function addNote(point, body = '') {
     const count = state.items.filter(item => item.day === state.today).length;
     const seed = town && point ? {
       ...(point.color ? { color: point.color } : {}),
-      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, boardWidth() - (TAPE_COLORS.includes(point.color) ? 252 : DRINK_COLORS.includes(point.color) ? 400 : point.color === SKETCH_COLOR ? ((point.width || SKETCH_SIZE.width) + 14) : 314)))),
+      x: Math.max(12, Math.min(point.x, viewport.scrollLeft + Math.max(12, boardWidth() - (TAPE_COLORS.includes(point.color) ? 252 : DRINK_COLORS.includes(point.color) ? 400 : 314)))),
       y: Math.max(TAPE_COLORS.includes(point.color) ? 8 : 38, point.y),
     } : point;
     if (seed && point?.width) Object.assign(seed, { width: point.width, height: point.height });
     if (town && seed?.color === SKETCH_COLOR) {
-      Object.assign(seed, DoodleTemplates.paperSize(seed.width || SKETCH_SIZE.width, seed.height || SKETCH_SIZE.height,
-        boardWidth(), viewport.clientHeight));
+      Object.assign(seed, seed.width && seed.height
+        ? DoodleTemplates.paperSize(seed.width, seed.height, boardWidth(), viewport.clientHeight)
+        : DoodleTemplates.blankSize(boardWidth(), viewport.clientHeight));
       seed.x = Math.max(0, Math.min(point.x, boardWidth() - seed.width));
       seed.y = Math.max(viewport.scrollTop + 20, Math.min(point.y, viewport.scrollTop + viewport.clientHeight - seed.height - 20));
     }

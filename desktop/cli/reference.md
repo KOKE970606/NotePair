@@ -33,7 +33,7 @@
 }
 ```
 
-新盒 `ref` 用 @ 加 1 到 32 个英文字母、数字、下划线或短横线，名字 1 到 10 个字，图标与颜色可省略。多个项目能一起移入或换盒。每个项目只指定一次去向。解散仅解除收纳关系，已指定新归处的项目保留新归处。其余回到桌面，原件不移动。不要传文件路径。
+新盒 `ref` 用 @ 加 1 到 32 个英文字母、数字、下划线或短横线，名字 1 到 10 个字，图标与颜色可省略。多个项目能一起移入或换盒。每个项目只指定一次去向。解散仅解除收纳关系，已指定新归处的项目保留新归处。其余图标优先在原盒附近排开。最后一盒解散后由 Windows 排列图标。原件不移动。不要传文件路径。
 
 3. 预览会给出 `created`、`changes` 和 `dissolved`。其中 `from` 与 `to` 是盒子编号，`null` 表示盒外。用新盒和已有盒的名字向用户解释。**确认清单后**，用 `node desktop/cli/doubear.cjs tray apply --id <预览返回的id>` 执行。只接受本次客户端当前账号最近一份预览，10 分钟有效，只用一次。一次修改整体保存。清单变化要重新盘点、预览和确认。
 4. 再运行 `tray list` 核对。`applied: true` 说明已保存，`refreshed: false` 时检查桌面显示。遇到超时或回执丢失先核对，勿重复执行。取消就停在预览，不运行 `tray apply`。没有单独的取消命令。之后想继续时重新预览和确认。
@@ -228,7 +228,7 @@ node $pen --check sketch patch --id <编号> --version <版本号> --json '{"add
 
 - `sketch list [--date YYYY-MM-DD] [--query 关键词]` 列出某天涂鸦板的标题、位置尺寸与元素计数，省略笔迹点阵。
 - `sketch read --id <编号> [--date YYYY-MM-DD]` 读回完整 `title`、`shapes`、`edges`、`strokes` 与最新 `version`。长画布的实际高度见 `sketch.canvasHeight`。
-- `sketch create [--title 标题] [--json STR | --file UTF8路径 | --stdin] [--layout auto|none] [--near 编号 | --x N --y N] [--width N --height N]` 可先建空白涂鸦板。无内容且未指定尺寸时按 `672×716` 适配。宽度 `460–1080`，受面板可用宽度限制。初始外框高度 `280–940`，长画布的 `--height` 范围为 `280–20000`。
+- `sketch create [--title 标题] [--json STR | --file UTF8路径 | --stdin] [--layout auto|none] [--near 编号 | --x N --y N] [--width N --height N]` 可先建空白涂鸦板。无内容且未指定尺寸时按 `672×716` 适配。开发版面板手动拖出的空板按 960×720 适配。宽度 `460–1080`，受面板可用宽度限制。初始外框高度 `280–940`，长画布的 `--height` 范围为 `280–20000`。
 - 纯自动流程省略 JSON 的 `direction` 时先横排，超宽且纵排能放下时改为纵排。按实际纸宽、高度上限与工具栏留白判断。仅适用于各框无坐标、无行列指定、无手绘且连线两端均引用图形的流程。指定 `LR`、`TD`、`radial` 或 `--layout none` 时不自动换向。自动排版仍越界会在 `warnings` 中提示，保留原文和连线。
 - `sketch update --id <编号> --version <版本号> [--title ...] [--json|--file|--stdin] [--layout auto|none] [--width N --height N --x N --y N]` 仅改今天面板里的涂鸦板。只传 `--title` 或位置尺寸时完整保留原有图形与笔迹。
 - `sketch patch --id <编号> --version <版本号> [--json|--file|--stdin]` 增量修改。JSON 顶层可包含 `title`、`addShapes`、`updateShapes`、`removeShapes`（会自动删除关联箭头）、`align`、`addEdges`、`updateEdges`、`removeEdges`、`addStrokes`、`removeStrokes`、`clearStrokes`。只切换整板标记时可以省略 JSON。

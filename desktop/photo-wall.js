@@ -1,4 +1,4 @@
-import { decoratePhoto } from './photo-card.js';
+import { decoratePhoto, savePhotoCopy } from './photo-card.js';
 
 const api = window.doubearPhotos;
 const ui = window.NotePair;
@@ -1364,13 +1364,9 @@ $('original').onerror = () => {
 };
 $('saveOriginal').onclick = async () => {
   const turn = preview;
-  if (!turn || !detail.open || $('saveOriginal').disabled) return;
-  $('saveOriginal').disabled = true;
-  $('saveError').hidden = true;
-  const result = await api.saveImage(turn.id).catch(() => null);
-  if (turn !== preview || !detail.open) return;
-  $('saveOriginal').disabled = false;
-  $('saveError').hidden = !!result?.ok;
+  if (!turn) return;
+  return savePhotoCopy($('saveOriginal'), $('saveError'), () => api.saveImage(turn.id),
+    () => turn === preview && detail.open);
 };
 // 不关闭卡片的「⋯」菜单（方案 B）。
 detail.onclose = () => {

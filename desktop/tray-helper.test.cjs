@@ -6,7 +6,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { EventEmitter } = require('node:events');
 const { spawn, execFileSync } = require('node:child_process');
-const { createTrayHelper, restoreDesktopOnce, REQUEST_TIMEOUT_MS, CONTEXT_MENU_TIMEOUT_MS, START_TIMEOUT_MS } = require('./tray-helper.cjs');
+const { createTrayHelper, restoreDesktopOnce, REQUEST_TIMEOUT_MS, CONTEXT_MENU_TIMEOUT_MS, FILE_DRAG_TIMEOUT_MS, START_TIMEOUT_MS } = require('./tray-helper.cjs');
 
 function scripted() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-tray-helper-'));
@@ -363,6 +363,51 @@ test('收纳盒恢复隐藏和重建的输入子窗、被桌面视图挡住的�
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
+});
+
+test('枚举失败、缺项或重复不能覆盖已有桌面，完整空列表可交付', async (t) => {
+  const ctx = scripted();
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  await untilReady(ctx);
+  const proc = ctx.children[0];
+  async function list(response) {
+    const pending = ctx.helper.listDesktopItems();
+    await new Promise(resolve => setImmediate(resolve));
+    const { id } = JSON.parse(proc.written.trim().split('\n').at(-1));
+    proc.stdout.emit('data', JSON.stringify({ id, ...response }) + '\n');
+    return pending;
+  }
+  const item = { key: 'a', name: '图', parsePath: 'Q:\\图.png', x: -12, y: 2, isVirtual: false, iconPath: '' };
+  await assert.rejects(list({ ok: false, items: [] }), /list failed/);
+  await assert.rejects(list({ ok: true }), /list failed/);
+  await assert.rejects(list({ ok: true, items: [item, null] }), /incomplete/);
+  await assert.rejects(list({ ok: true, items: [item, item] }), /incomplete/);
+  await assert.rejects(list({ ok: true, items: [{ ...item, parsePath: '' }] }), /incomplete/);
+  assert.deepEqual(await list({ ok: true, items: [] }), []);
+  assert.deepEqual(await list({ ok: true, items: [item] }), [item]);
+});
+
+test('外拖独立超时，迟到成功不接管第二次拖动，未知窗口不冒充落点', async (t) => {
+  const ctx = scripted();
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  await untilReady(ctx);
+  const proc = ctx.children[0];
+  const pending = ctx.helper.dragFile(1, 'Q:\\a.png', 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(FILE_DRAG_TIMEOUT_MS, 18000);
+  const timer = ctx.scheduled.find(item => !item.cleared && item.ms === FILE_DRAG_TIMEOUT_MS);
+  timer.fn();
+  await assert.rejects(pending, /timeout/);
+  const other = ctx.helper.dragFile(1, 'Q:\\b.png', 2);
+  const hover = ctx.helper.dragTarget(1);
+  await new Promise(resolve => setImmediate(resolve));
+  const [old, current, probe] = proc.written.trim().split('\n').map(line => JSON.parse(line));
+  for (const message of [
+    { id: old.id, ok: true, copied: true }, { id: current.id, ok: false, copied: true },
+    { id: probe.id, ok: true, target: 'tooltip' },
+  ]) proc.stdout.emit('data', JSON.stringify(message) + '\n');
+  assert.deepEqual(await other, { ok: false, copied: false });
+  assert.equal(await hover, null);
 });
 
 test('文件外拖的独立 STA 消息不会阻挡探测，旧助手不确认落点', async () => {
