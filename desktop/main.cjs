@@ -696,11 +696,13 @@ app.on('before-quit', (event) => {
 app.whenReady().then(async () => {
   if (!gotLock) return;
   setupLanguages();
+  const archiveEnabled = solo && app.isPackaged && !soloCheck &&
+    !process.argv.some(arg => /^--(?:user-data-dir|town-test|solo-check)(?:=|$)/.test(arg));
   try {
     if (solo) {
       personal = await startSolo({
         // 检核副本没有读取真实生图的能力。
-        nativeImage: app.isPackaged && !soloCheck && !process.argv.some(s => s.startsWith('--user-data-dir=')) ? nativeImage : null,
+        nativeImage: archiveEnabled ? nativeImage : null,
         runtime: soloCheck ? process.env.DOUBEAR_CHECK_NODE : path.join(process.resourcesPath, 'node.exe'),
         base: soloCheck ? path.resolve(__dirname, '..') : process.resourcesPath,
         root: path.join(publicRoot, 'journal'),
@@ -820,6 +822,8 @@ app.whenReady().then(async () => {
       pen = await openPen(app.getPath('userData'), {
         interfaceLanguage: () => languages.locale,
         requestQuit: requestQuitFromPen,
+        // 只交给 CLI 这个动作。不能传入主机地址、路径、凭据或其余设置。
+        photoArchive: archiveEnabled ? init => personal.fetch(personal.url + '/api/admin/photo-archive', init) : undefined,
         notes: notesDesktop, town, desktopTray, nativeImage, available: () => !quitting && !townAccountPending && !townLogin,
       });
       if (quitting) pen.close();

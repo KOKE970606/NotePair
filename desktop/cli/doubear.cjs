@@ -4,6 +4,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
 
+// 管道两端都只返回开关和计数。即使主机以后扩充设置，也不把别的字段带给调用者。
+function archiveReceipt(value, antigravity) {
+  const { codexPhotos, antigravityPhotos, codexProgress } = value ?? {};
+  const { state, archived, skipped, pending } = codexProgress ?? {};
+  if (typeof codexPhotos !== 'boolean' || typeof antigravityPhotos !== 'boolean' ||
+      (antigravity !== undefined && antigravityPhotos !== (antigravity === 'on')) ||
+      !['off', 'unavailable', 'limited', 'retry', 'idle', 'running', 'missing'].includes(state) ||
+      ![archived, skipped, pending].every(n => Number.isSafeInteger(n) && n >= 0))
+    throw Error('未能确认照片归档状态，请先用 photo archive 核对');
+  return { codexPhotos, antigravityPhotos, codexProgress: { state, archived, skipped, pending } };
+}
+
 function profile(options) {
   const { APPDATA, LOCALAPPDATA, DOUBEAR_CHECK_HOME } = process.env;
   if (options.profile !== undefined) {
@@ -22,7 +34,7 @@ function profile(options) {
 const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'height', 'x', 'y', 'color',
   'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'template', 'sections', 'json', 'weather', 'mood',
   'frame', 'tape-layout', 'tape-count', 'rot', 'line', 'state', 'side',
-  'cursor', 'tag', 'sketch', 'shape', 'art', 'name', 'size', 'key', 'from', 'to', 'output', 'scale'];
+  'cursor', 'tag', 'sketch', 'shape', 'art', 'name', 'size', 'key', 'from', 'to', 'output', 'scale', 'antigravity'];
 async function main(args) {
   // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项；负角度 --rot -12 也要原样接收。
   args = [...args];
@@ -55,6 +67,14 @@ async function main(args) {
   const drink = positionals[0] === 'drink';
   const command = jot ? 'note create' : drink ? 'drink' : positionals.join(' ');
   const document = command === 'guide' || command === 'reference';
+  if (command === 'photo archive' || command.startsWith('photo archive ')) {
+    if (command !== 'photo archive' || Object.keys(values).some(k => !['antigravity', 'target'].includes(k)) ||
+        (values.target !== undefined && values.target !== 'solo'))
+      throw Error('photo archive 只接受 --target solo 和 --antigravity on|off');
+    if (tokens.filter(t => t.kind === 'option' && t.name === 'antigravity').length > 1 ||
+        (values.antigravity !== undefined && !['on', 'off'].includes(values.antigravity)))
+      throw Error('--antigravity 只能指定一次，值为 on 或 off');
+  } else if (values.antigravity !== undefined) throw Error('--antigravity 仅用于 photo archive');
   // 语言选项只选择随包文档。先校验，再处理帮助、文件输入和业务会话。
   if (values.lang !== undefined) {
     if (!document) throw Error('--lang 仅用于 guide 或 reference');
@@ -163,6 +183,11 @@ async function main(args) {
   const input = { command, ...options };
   const result = explicit ? await send(root, input) : await sendToRunning(
     ['personal', 'solo', 'client', 'check'].map(target => ({ target, root: profile({ target }) })), input);
+  if (command === 'photo archive') {
+    if (result?.ok !== true) throw Error('无法确认归档状态，请核对正式单机版及连接后用 photo archive 查询');
+    process.stdout.write(JSON.stringify({ ok: true, ...archiveReceipt(result, options.antigravity) }) + '\n');
+    return;
+  }
   if (!result.ok) {
     if (command === 'photo apply' && Array.isArray(result.removed)) {
       process.stderr.write(JSON.stringify(result) + '\n');
@@ -193,6 +218,7 @@ async function main(args) {
   process.stdout.write(JSON.stringify(jot ? { ok, id, status, location } : result) + '\n');
 }
 
+module.exports = { archiveReceipt };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + '\n');
   process.exitCode = 1;

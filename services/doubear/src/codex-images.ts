@@ -9,6 +9,7 @@ import { isValidDateKey, NOTE_ASSET_MAX } from './notes.ts';
 export type CodexImage = {
   key: string;
   day: string;
+  mime?: 'image/jpeg' | 'image/png';
   read: () => Promise<Buffer | null>;
 };
 
@@ -22,7 +23,7 @@ function localDay(ms: number) {
   return new Date(ms - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
-// PNG 的 eXIf 块是 TIFF。仅查主目录及其 Exif 子目录，不读取注释、定位、缩略图等字段。
+// PNG 的 eXIf 和 JPEG 的 APP1 共用 TIFF 目录。只取拍摄和数字化日期。
 function exifDay(tiff: Buffer): string {
   const endian = tiff.toString('latin1', 0, 2);
   if (tiff.length < 8 || (endian !== 'II' && endian !== 'MM')) return '';
@@ -69,7 +70,11 @@ function pngCreated(text: Buffer) {
   return localDay(ms);
 }
 
-// null 表示不完整或不适合解码，空串表示有效静态 PNG 但没有可信日期。
+function safeSize(width: number, height: number) {
+  return width > 0 && height > 0 && width <= 8192 && height <= 8192 && width * height <= 4096 * 4096;
+}
+
+// null 表示不完整或不适合解码，空串表示图片没有可信日期。
 function inspectPng(data: Buffer): string | null {
   if (data.length > NOTE_ASSET_MAX || !data.subarray(0, 8).equals(SIGNATURE)) return null;
   let date = '', created = '', pixels = false;
@@ -80,7 +85,7 @@ function inspectPng(data: Buffer): string | null {
     if (!n) {
       if (type !== 'IHDR' || size !== 13) return null;
       const width = data.readUInt32BE(at + 8), height = data.readUInt32BE(at + 12);
-      if (!width || !height || width > 8192 || height > 8192 || width * height > 4096 * 4096) return null;
+      if (!safeSize(width, height)) return null;
     } else if (type === 'IHDR' || type === 'acTL') return null;
     else if (type === 'eXIf' && !date) date = exifDay(data.subarray(at + 8, end));
     else if (type === 'tEXt' && !created) created = pngCreated(data.subarray(at + 8, end));
@@ -91,9 +96,37 @@ function inspectPng(data: Buffer): string | null {
   return null;
 }
 
+// 只接受常用的 8 位 JPEG。检查头部、扫描段和文件尾后，才交给桌面端解码。
+function inspectJpeg(data: Buffer): string | null {
+  if (data.length < 4 || data.length > NOTE_ASSET_MAX || data.readUInt16BE(0) !== 0xffd8 ||
+      data.readUInt16BE(data.length - 2) !== 0xffd9) return null;
+  let date = '', components = 0;
+  for (let at = 2, n = 0; at + 4 < data.length && n < 1024; n++) {
+    if (data[at++] !== 0xff) return null;
+    while (data[at] === 0xff) at++;
+    if (at + 3 > data.length) return null;
+    const marker = data[at++], size = data.readUInt16BE(at), end = at + size;
+    if (size < 2 || end >= data.length - 2) return null;
+    if (marker === 0xe1 && !date && size > 8 && data.toString('latin1', at + 2, at + 8) === 'Exif\0\0') {
+      date = exifDay(data.subarray(at + 8, end));
+    } else if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+      if (components || size < 11 || data[at + 2] !== 8) return null;
+      components = data[at + 7];
+      if (![1, 3, 4].includes(components) || size !== 8 + 3 * components ||
+          !safeSize(data.readUInt16BE(at + 5), data.readUInt16BE(at + 3))) return null;
+    } else if (marker === 0xda) {
+      const count = data[at + 2];
+      return count > 0 && count <= components && size === 6 + 2 * count ? date : null;
+    } else if (!(marker >= 0xe0 && marker <= 0xef) && ![0xc4, 0xdb, 0xdd, 0xfe].includes(marker)) return null;
+    at = end;
+  }
+  return null;
+}
+
 export function photoDay(data: Buffer, fallback: string): string {
   const today = localDay(Date.now());
-  return inspectPng(data) || (isValidDateKey(fallback) && fallback <= today ? fallback : today);
+  const day = data[0] === 0xff ? inspectJpeg(data) : inspectPng(data);
+  return day || (isValidDateKey(fallback) && fallback <= today ? fallback : today);
 }
 
 async function directDirectory(path: string) {
@@ -109,7 +142,7 @@ function fingerprint(path: string, stat: BigIntStats): string {
     stat.birthtimeNs, stat.mtimeNs, stat.ctimeNs].join('\0')).digest('hex');
 }
 
-async function readSnapshot(path: string, key: string): Promise<Buffer | null> {
+async function readSnapshot(path: string, key: string, jpeg: boolean): Promise<Buffer | null> {
   try {
     if (relative(path, await realpath(path)) || fingerprint(path, await lstat(path, { bigint: true })) !== key) return null;
     const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
@@ -124,18 +157,29 @@ async function readSnapshot(path: string, key: string): Promise<Buffer | null> {
         if (!bytesRead) return null;
         offset += bytesRead;
       }
-      if (fingerprint(path, await file.stat({ bigint: true })) !== key || inspectPng(data) === null) return null;
+      if (fingerprint(path, await file.stat({ bigint: true })) !== key) return null;
+      if ((jpeg ? inspectJpeg(data) : inspectPng(data)) === null) return null;
       return data;
     } finally { await file.close(); }
   } catch { return null; }
 }
 
-/** 只枚举 Codex 自动命名的生成图。会话记录、上传的附件、任意子目录及手动另存的图片均不读。 */
-export async function listCodexImages(home = process.env.CODEX_HOME || join(homedir(), '.codex')): Promise<CodexImage[]> {
+// brain 同时存放浏览器截图、录屏和输入附件。只认英文主题加毫秒时间戳，另核对保存时间。
+function antigravityTime(name: string) {
+  const match = /^(?:[a-z][a-z0-9]*_){2,}(\d{13})\.(?:jpg|png)$/.exec(name);
+  if (!match || /^(?:before|after|screen|snapshot|capture|record|video|browser|desktop|camera|webcam|terminal)/.test(name) ||
+      /^(?:user|input|upload|attach|clipboard|paste|download|original|reference|source|cache|thumb|preview|debug|verification)/.test(name) ||
+      /_(?:screenshot|screencast|recording|capture|attachment|input|upload)s?_/.test(name)) return 0;
+  const ms = Number(match[1]);
+  return ms >= Date.UTC(2025, 0, 1) && ms <= Date.now() ? ms : 0;
+}
+
+/** 两类来源只枚举指定目录下一层会话里的自动命名文件，均不递归、不跟链接。 */
+async function listImages(home: string, folder: 'generated_images' | 'brain'): Promise<CodexImage[]> {
   if (!isAbsolute(home) || /^[\\/]{2}/.test(home)) {
-    throw Object.assign(new Error('需要本机 Codex 目录'), { code: 'EINVAL' });
+    throw Object.assign(new Error('需要本机生图目录'), { code: 'EINVAL' });
   }
-  const root = resolve(home, 'generated_images');
+  const root = resolve(home, folder);
   await directDirectory(resolve(home));
   await directDirectory(root);
   const found: CodexImage[] = [];
@@ -148,16 +192,27 @@ export async function listCodexImages(home = process.env.CODEX_HOME || join(home
       entries = await readdir(dir, { withFileTypes: true });
     } catch { continue; }
     for (const entry of entries) {
-      if (!entry.isFile() || !OUTPUT.test(entry.name)) continue;
+      if (!entry.isFile()) continue;
+      const generated = folder === 'brain' ? antigravityTime(entry.name) : 0;
+      if (folder === 'brain' ? !generated : !OUTPUT.test(entry.name)) continue;
       const path = join(dir, entry.name);
       const stat = await lstat(path, { bigint: true }).catch(() => null);
-      if (!stat) continue;
+      if (!stat || (generated && Math.abs(Number(stat.mtimeMs) - generated) > 5000)) continue;
       const key = fingerprint(path, stat);
       if (!key) continue;
       // 复制旧图常会刷新文件创建时间，修改时间仍保留原来的保存日期。
-      const day = localDay(Math.min(Date.now(), ...[stat.birthtimeMs, stat.mtimeMs].filter(ms => ms > 0n).map(Number)));
-      found.push({ key, day, read: () => readSnapshot(path, key) });
+      const day = localDay(generated || Math.min(Date.now(), ...[stat.birthtimeMs, stat.mtimeMs].filter(ms => ms > 0n).map(Number)));
+      const jpeg = entry.name.endsWith('.jpg');
+      found.push({ key, day, mime: jpeg ? 'image/jpeg' : 'image/png', read: () => readSnapshot(path, key, jpeg) });
     }
   }
   return found;
+}
+
+export function listCodexImages(home = process.env.CODEX_HOME || join(homedir(), '.codex')): Promise<CodexImage[]> {
+  return listImages(home, 'generated_images');
+}
+
+export function listAntigravityImages(home = join(homedir(), '.gemini', 'antigravity')): Promise<CodexImage[]> {
+  return listImages(home, 'brain');
 }

@@ -92,6 +92,8 @@ test('Codex 收图仅单机可选，明确勾选才开，旧请求保留授权�
   const read = async () => (await server.call('/api/admin/settings')).data;
   const save = (extra: object) => server.call('/api/admin/personal-model', { provider: 'mock', ...extra });
   assert.equal((await read()).codexPhotos, false);
+  assert.equal((await read()).antigravityPhotos, false);
+  assert.equal((await save({ antigravityPhotos: 1 })).status, 400);
   assert.equal((await save({ codexPhotos: 'true' })).status, 400);
   assert.equal((await read()).codexPhotos, false);
   assert.equal((await save({ codexPhotos: true })).data.codexPhotos, true);
@@ -101,12 +103,31 @@ test('Codex 收图仅单机可选，明确勾选才开，旧请求保留授权�
   assert.equal((await save({ provider: 'compatible', codexPhotos: false })).status, 400);
   assert.equal(loadSettings(root).codexPhotos, true);
 
+  const endpoint = '/api/admin/photo-archive';
+  const old = loadSettings(root);
+  assert.deepEqual((await server.call(endpoint)).data, {
+    codexPhotos: true, antigravityPhotos: false, codexProgress: counts,
+  });
+  for (const body of [{}, { codexPhotos: false }, { antigravityPhotos: 'false' }, { antigravityPhotos: true, apiKey: SECRET }]) {
+    assert.equal((await server.call(endpoint, body)).status, 400);
+    assert.deepEqual(loadSettings(root), old);
+  }
+  assert.deepEqual((await server.call(endpoint, { antigravityPhotos: true })).data, {
+    codexPhotos: true, antigravityPhotos: true, codexProgress: counts,
+  });
+  assert.deepEqual(loadSettings(root), { ...old, antigravityPhotos: true });
+  assert.equal((await save({})).data.antigravityPhotos, true);
+  assert.equal((await save({ antigravityPhotos: false })).data.codexPhotos, true);
+  assert.deepEqual(loadSettings(root), old);
+
   const other = await adminServer(createAdmin({ root, codexProgress: () => assert.fail('普通主机不读出图进度') }));
   t.after(other.close);
   await other.call('/api/admin/setup', { password: PW });
   const standard = await other.call('/api/admin/settings');
   assert.equal(standard.status, 200);
-  assert.equal('codexPhotos' in standard.data || 'codexProgress' in standard.data, false);
+  assert.equal('codexPhotos' in standard.data || 'antigravityPhotos' in standard.data || 'codexProgress' in standard.data, false);
+  assert.equal((await other.call(endpoint)).status, 404);
+  assert.equal((await other.call(endpoint, { antigravityPhotos: true })).status, 404);
   assert.equal((await save({ provider: '', codexPhotos: false })).data.codexPhotos, false);
   assert.ok(!loadSettings(root).codexPhotos);
 });

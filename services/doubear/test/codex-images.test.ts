@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
-import { listCodexImages, photoDay } from '../src/codex-images.ts';
+import { listAntigravityImages, listCodexImages, photoDay } from '../src/codex-images.ts';
 
 function chunk(type: string, data: Buffer) {
   const bytes = Buffer.alloc(data.length + 12);
@@ -160,4 +160,95 @@ test('优先取拍摄日，其次按本地日历解析 PNG 创建时间，忽略
   }
   assert.equal(photoDay(withText('Comment\0' + time.toISOString()), fallback), fallback);
   assert.equal(photoDay(withText('Creation Time\0' + '2022-02-29'), fallback), fallback);
+});
+
+// 自建一张单像素灰度 JPEG。量化表全为 1，两个霍夫曼表各只编一个零值。
+function jpeg(metadata?: Buffer, width = 1, height = 1) {
+  const segment = (marker: number, bytes: Buffer) => {
+    const header = Buffer.from([0xff, marker, 0, 0]);
+    header.writeUInt16BE(bytes.length + 2, 2);
+    return Buffer.concat([header, bytes]);
+  };
+  const frame = Buffer.from([8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
+  frame.writeUInt16BE(height, 1);
+  frame.writeUInt16BE(width, 3);
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    ...(metadata ? [segment(0xe1, Buffer.concat([Buffer.from('Exif\0\0'), metadata]))] : []),
+    segment(0xdb, Buffer.concat([Buffer.from([0]), Buffer.alloc(64, 1)])), segment(0xc0, frame),
+    segment(0xc4, Buffer.concat([Buffer.from([0, 1]), Buffer.alloc(16), Buffer.from([16, 1]), Buffer.alloc(16)])),
+    segment(0xda, Buffer.from([1, 1, 0, 0, 63, 0])), Buffer.from([0x3f, 0xff, 0xd9]),
+  ]);
+}
+
+async function timedFile(path: string, data: Buffer, ms: number) {
+  await writeFile(path, data);
+  await utimes(path, new Date(ms), new Date(ms));
+}
+
+test('Antigravity 只读会话内的自动命名 JPG 和 PNG，日期优先 EXIF，其次文件名本地生成时刻', async t => {
+  const { home, file } = await fixture(t);
+  const dir = join(home, 'brain', randomUUID());
+  await mkdir(dir, { recursive: true });
+  const ms = new Date(2025, 11, 1, 23, 59, 59, 800).getTime();
+  const path = join(dir, `blue_river_v2_${ms}.jpg`);
+  const image = jpeg(exif('2024:02:29 00:02:01', 'BE'));
+  await timedFile(path, image, ms + 500);
+  await timedFile(join(dir, `snow_path_${ms}.png`), png(), ms);
+  await writeFile(file, png());
+  const entries = await listAntigravityImages(home);
+  assert.equal(entries.length, 2);
+  assert.equal((await listCodexImages(home)).length, 1);
+  assert.ok(entries.every(entry => entry.day === '2025-12-01'));
+  const photo = entries.find(e => e.mime === 'image/jpeg')!;
+  assert.deepEqual(await photo.read(), image);
+  assert.deepEqual(await entries.find(e => e.mime === 'image/png')!.read(), png());
+  assert.equal(photoDay(image, photo.day), '2024-02-29');
+  assert.equal(photoDay(jpeg(), photo.day), '2025-12-01');
+  assert.equal((await stat(path)).mtimeMs, ms + 500);
+  assert.deepEqual(await readFile(path), image);
+  await timedFile(path, jpeg(), ms);
+  assert.equal(await photo.read(), null);
+  assert.ok(!(await listAntigravityImages(home)).some(e => e.key === photo.key));
+});
+
+test('Antigravity 跳过截图、输入、录屏、缓存、链接、手存文件和可疑时间戳', async t => {
+  const { home } = await fixture(t);
+  const root = join(home, 'brain'), dir = join(root, randomUUID());
+  await mkdir(dir, { recursive: true });
+  const ms = Date.now() - 60_000;
+  const image = jpeg();
+  for (const name of ['before_step', 'after_task', 'screenshot_page', 'desktop_capture', 'browser_view', 'image_upload',
+    'user_input', 'screen_recording', 'attachment_data', 'recording_view', 'cache_copy', 'raw_screenshot', 'test-only', 'user']) {
+    await timedFile(join(dir, `${name}_${ms}.jpg`), image, ms);
+  }
+  for (const filename of ['before_step.png', 'blue_river.jpg', 'blue_river_123456789.jpg', `blue_river_${ms}.jpeg`]) {
+    await timedFile(join(dir, filename), image, ms);
+  }
+  for (const stamp of [1000000000000, ms + 86400000]) await timedFile(join(dir, `blue_river_${stamp}.jpg`), image, stamp);
+  await timedFile(join(dir, `time_changed_${ms}.jpg`), image, ms + 60_000);
+  const basename = `blue_river_${ms}.jpg`;
+  const uploads = join(root, 'uploads');
+  for (const folder of [uploads, join(dir, 'cache'), join(dir, randomUUID())]) {
+    await mkdir(folder);
+    await timedFile(join(folder, basename), image, ms);
+  }
+  await symlink(uploads, join(root, randomUUID()), 'junction');
+  await link(join(uploads, basename), join(dir, basename));
+  assert.deepEqual(await listAntigravityImages(home), []);
+});
+
+test('Antigravity 拒绝改扩展名的图片、损坏 JPEG 头尾和超限尺寸', async t => {
+  const { home } = await fixture(t);
+  const dir = join(home, 'brain', randomUUID());
+  await mkdir(dir, { recursive: true });
+  const ms = Date.now() - 5000;
+  const broken = jpeg(exif('2021:03:04 12:00:00', 'LE'));
+  broken.writeUInt16BE(65535, 4);
+  assert.equal(photoDay(broken, '2025-10-01'), '2025-10-01');
+  const invalid = [png(), broken, jpeg().subarray(0, -2), jpeg(undefined, 0), jpeg(undefined, 8193), jpeg(undefined, 5000, 5000)];
+  for (const data of invalid) {
+    await timedFile(join(dir, `blue_sky_${ms}.jpg`), data, ms);
+    assert.equal(await (await listAntigravityImages(home))[0].read(), null);
+  }
 });

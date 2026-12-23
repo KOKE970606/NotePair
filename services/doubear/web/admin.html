@@ -131,7 +131,11 @@
                 <label><span data-msg="admin.key">密钥</span><input id="apiKey" type="password" autocomplete="off" /></label>
                 <label id="personalModelLine" hidden><span data-msg="admin.modelName">模型名称</span><input id="personalModel" list="modelOptions" placeholder="输入名称，或从获取的列表里选" data-msg="admin.modelPh:placeholder"></label>
                 <div id="codexPhotoSettings" hidden>
-                  <label><input id="codexPhotos" type="checkbox" aria-describedby="codexPhotoHint" /><span data-msg="admin.codexPhotos"></span></label>
+                  <div class="photo-sources" role="group" aria-labelledby="photoSources">
+                    <span id="photoSources" data-msg="admin.photoSources"></span>
+                    <label hidden><input id="codexPhotos" type="checkbox" aria-describedby="codexPhotoHint" /><span>Codex</span></label>
+                    <label hidden><input id="antigravityPhotos" type="checkbox" aria-describedby="codexPhotoHint" /><span>Antigravity</span></label>
+                  </div>
                   <p class="hint" id="codexPhotoHint" data-msg="admin.codexPhotoHint"></p>
                   <div class="row">
                     <span id="codexProgress" role="status"></span>

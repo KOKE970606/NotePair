@@ -20,18 +20,18 @@ function example() {
 
 function pixels() {
   return {
-    createFromBuffer() {
+    createFromBuffer(bytes) {
       return { isEmpty: () => false, getSize: () => ({ width: 1024, height: 512 }),
         resize(size) {
           assert.equal(size.width, 448);
           assert.equal(size.height, 224);
-          return { toBitmap: () => Buffer.alloc(size.width * size.height * 4) };
+          return { toBitmap: () => Buffer.alloc(size.width * size.height * 4, bytes[0] === 255 ? 43 : 42) };
         } };
     },
     createFromBitmap(data, size) {
       assert.deepEqual(size, { width: 448, height: 224 });
       assert.ok(!data.includes('Creation Time'));
-      return { toJPEG: () => Buffer.from([255, 216, 42, 255, 217]) };
+      return { toJPEG: () => Buffer.from([255, 216, data[0], 255, 217]) };
     },
   };
 }
@@ -51,8 +51,20 @@ test('真实单机子进程和缩略图管道：隔离 Codex 源、模拟订阅�
   const input = example();
   fs.writeFileSync(original, input);
   const before = fs.statSync(original);
+  const session = path.join(root, '.gemini', 'antigravity', 'brain', randomUUID());
+  fs.mkdirSync(session, { recursive: true });
+  const stamp = new Date(2025, 6, 3, 12).getTime();
+  const generated = path.join(session, 'garden_art_' + stamp + '.jpg');
+  // 带有注释的 JPEG 头，只供测试替身解码。缩略图必须重新编码，不能携带注释。
+  const jpg = Buffer.concat([
+    Buffer.from('ffd8fffe0022', 'hex'), Buffer.alloc(32, 65),
+    Buffer.from('ffc0000b080001000101011100ffda0008010100003f003fffd9', 'hex'),
+  ]);
+  fs.writeFileSync(generated, jpg);
+  fs.utimesSync(generated, stamp / 1000, stamp / 1000);
   // 仅在测试子进程拦住所有外网请求。运行真实主机和 IPC，但不读取线上账号。
-  const mock = () => {
+  const mock = async () => {
+    if ((await import('node:os')).homedir() !== process.env.HOME) throw Error('测试目录未隔离');
     globalThis.fetch = async (url, init) => {
       if (String(url).endsWith('/remains_percent')) return Response.json({
         base_resp: { status_code: 0 }, model_remains: [{ model_name: 'general',
@@ -61,15 +73,17 @@ test('真实单机子进程和缩略图管道：隔离 Codex 源、模拟订阅�
       const body = JSON.parse(init.body);
       const content = body.messages[0].content;
       if (!String(url).endsWith('/chat/completions') || content.length !== 2 ||
-          content[1].image_url.url !== 'data:image/jpeg;base64,/9gq/9k=') throw Error('缩略图不符');
+          !['data:image/jpeg;base64,/9gq/9k=', 'data:image/jpeg;base64,/9gr/9k='].includes(content[1].image_url.url))
+        throw Error('缩略图不符');
       return Response.json({ choices: [{ message: { content: '[{"n":1,"keep":true,"tags":["色块"]}]' } }] });
     };
   };
   const child = require('node:child_process');
   const spawn = child.spawn;
   t.mock.method(child, 'spawn', (exe, args, opts) => spawn(exe, [
-    '--import', 'data:text/javascript,' + encodeURIComponent('(' + mock.toString() + ')()'), ...args,
-  ], { ...opts, env: { ...opts.env, CODEX_HOME: home, DOUBEAR_TICK_MS: '100', DOUBEAR_AUTO_BACKUP: '0' } }));
+    '--import', 'data:text/javascript,' + encodeURIComponent('await (' + mock.toString() + ')()'), ...args,
+  ], { ...opts, env: { ...opts.env, CODEX_HOME: home, HOME: root, USERPROFILE: root,
+    DOUBEAR_TICK_MS: '100', DOUBEAR_AUTO_BACKUP: '0' } }));
   const { startSolo } = require('./public-edition.cjs');
   const launch = () => startSolo({ runtime: process.execPath, root: path.join(root, 'host'),
     nativeImage: pixels(), base: path.resolve(__dirname, '..') });
@@ -107,6 +121,25 @@ test('真实单机子进程和缩略图管道：隔离 Codex 源、模拟订阅�
   await host.stop();
   host = await launch();
   assert.equal((await read(list)).items.length, 1);
+  const archive = '/api/admin/photo-archive';
+  assert.equal((await read(archive)).antigravityPhotos, false);
+  const on = await host.fetch(host.url + archive, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ antigravityPhotos: true }),
+  });
+  assert.equal(on.status, 200);
+  const receipt = await on.json();
+  assert.ok(receipt.codexPhotos && receipt.antigravityPhotos);
+  assert.ok(!('gateway' in receipt));
+  for (let i = 0; i < 60 && (await read(archive)).codexProgress.archived < 2; i++) {
+    await new Promise(done => setTimeout(done, 100));
+  }
+  assert.deepEqual((await read(archive)).codexProgress, { state: 'idle', archived: 2, skipped: 0, pending: 0 });
+  const [second] = (await read('/api/notes/photos?date=2025-07-03&tag=Antigravity')).items;
+  assert.deepEqual(second.tags, ['Antigravity', '色块']);
+  const copy = await host.fetch(host.url + '/api/notes/asset?id=' + second.assetId);
+  assert.deepEqual(Buffer.from(await copy.arrayBuffer()), jpg);
+  assert.deepEqual(fs.readFileSync(generated), jpg);
+  assert.equal(fs.statSync(generated).mtimeMs, stamp);
   assert.deepEqual(fs.readFileSync(original), input);
   assert.equal(fs.statSync(original).mtimeMs, before.mtimeMs);
 });

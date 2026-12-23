@@ -73,7 +73,7 @@ function logError(what: string, error: unknown, extra: Record<string, string> = 
 // 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页多两个检核按钮。知识库一页寄一次；后台一页整理和寄送各跑一次。
 const admin = createAdmin({
   solo,
-  codexProgress: () => archive?.progress() ?? { state: 'unavailable', archived: 0, skipped: 0, pending: 0 },
+  codexProgress: solo && process.env.DOUBEAR_CODEX_PREVIEW === '1' ? () => archive!.progress() : undefined,
   root, letters, kb: () => kb, noteReview: () => noteReview, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1',
   db: db.db, version: HOST_VERSION, startedAt, timezone, access: adminScope, autoBackup, log,
 });

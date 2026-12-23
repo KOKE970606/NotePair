@@ -18,10 +18,10 @@ function thumbnail(nativeImage, bytes) {
   return { ...small.getSize(), thumbnail: 'data:image/png;base64,' + data.toString('base64') };
 }
 
-// 从缩小后的裸像素重新编码，原 PNG 的 EXIF、提示词和文本块都留在本机。
+// 从缩小后的裸像素重新编码，源图的 EXIF、提示词和文本块都留在本机。
 function codexPreview(nativeImage, bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length > 12 * 1024 * 1024 || bytes.length < 24 ||
-      bytes.readUInt32BE(0) !== 0x89504e47) return null;
+      (bytes.readUInt32BE(0) !== 0x89504e47 && bytes.readUIntBE(0, 3) !== 0xffd8ff)) return null;
   const { image, width, height } = decode(nativeImage, bytes);
   const scale = Math.min(0.8, 448 / Math.max(width, height));
   const size = { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };

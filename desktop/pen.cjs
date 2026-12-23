@@ -45,6 +45,7 @@ const commands = new Map([
   ['photo add', ['name', 'data', 'caption', 'near', ...layout]],
   ['photo update', ['id', 'caption', 'frame', 'tapeLayout', 'tapeCount', 'rot', ...layout]],
   ['photo open', []],
+  ['photo archive', ['antigravity']],
   ['photo list', ['date', 'cursor', 'tag', 'from', 'to']],
   ['photo preview', ['id', 'date', 'version']],
   ['photo duplicates', ['date', 'from', 'to', 'tag', 'similar', 'cursor']],
@@ -115,6 +116,8 @@ const FRAME_ALIASES = {
 function validate(input) {
   const fields = commands.get(input?.command);
   if (!fields) throw Error('不认识这个动作，请运行 guide');
+  if (input.command === 'photo archive' && input.antigravity !== undefined && !['on', 'off'].includes(input.antigravity))
+    throw Error('--antigravity 只能是 on 或 off');
   if (input.command === 'drink' && (!Array.isArray(input.items) || !input.items.length ||
       !input.items.every(key => DRINK_KEYS.includes(key)))) throw Error('请用 drink 加饮品名，可选 ' + DRINK_KEYS.join('、'));
   for (const [key, value] of Object.entries(input)) {
@@ -276,7 +279,7 @@ async function organizeKnowledge(notes, input, expectedOwnerId, check) {
   return { knowledge };
 }
 
-function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
+function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, photoArchive, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town, nativeImage });
   const stickers = createStickerCommands({ notes, town, version, nativeImage });
   return async (input, connected = () => true, afterReply) => {
@@ -291,9 +294,26 @@ function createPen({ notes, town, desktopTray, nativeImage, available, requestQu
         throw Error('当前账号或日期不可用，请先打开 NotePair 并确认登录');
     };
     check();
+    if (command === 'photo archive' && !photoArchive) throw Error('照片归档仅限正式单机版');
     const photoWall = command.startsWith('photo ') && !['photo add', 'photo update'].includes(command);
     const page = await notes.penDay(photoWall ? undefined : input.date);
     check();
+    if (command === 'photo archive') {
+      let result;
+      try {
+        const response = await photoArchive({
+          signal: AbortSignal.timeout(10000),
+          ...(input.antigravity === undefined ? { method: 'GET' } : {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ antigravityPhotos: input.antigravity === 'on' }),
+          }),
+        });
+        if (response.status !== 200) throw Error('照片归档请求未完成');
+        result = await response.json();
+      } catch { throw Error('未能确认照片归档状态，请核对单机版连接'); }
+      check();
+      return require('./cli/doubear.cjs').archiveReceipt(result, input.antigravity);
+    }
     if (command === 'quit') {
       if (!requestQuit || !afterReply) throw Error('当前桌面端不支持通过命令退出');
       if (!await requestQuit(afterReply)) throw Error('未能确认保存，已取消本次退出。请检查当前编辑和本机存储');

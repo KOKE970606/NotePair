@@ -165,6 +165,7 @@ const MODULE_NAMES = { daily: 'daily', stars: 'stars' };
 const MODULE_HINTS = { daily: 'dailyHint', stars: 'starsHint' };
 const CALL_NAMES = { 'daily-summary': 'digest', 'kb-ingest': 'ingest', 'kb-summary': 'summary' };
 const CALL_HINTS = { 'daily-summary': 'digestHint', 'kb-ingest': 'ingestHint', 'kb-summary': 'summaryHint' };
+const ARCHIVE_SOURCES = ['codexPhotos', 'antigravityPhotos'];
 const ARCHIVE_STATES = {
   off: 'codexOff', unavailable: 'codexUnavailable', idle: 'codexIdle', running: 'codexRunning',
   retry: 'codexRetry', limited: 'codexLimited', missing: 'codexMissing',
@@ -182,21 +183,46 @@ function showPersonalFields() {
   $('modelsBtn').hidden = !compatible;
 }
 
-function showCodexProgress({ codexPhotos, codexProgress: progress }) {
-  $('codexRefresh').hidden = !codexPhotos || !progress;
+// 只展示和提交当前单机主机支持的来源。旧版可能只有 Codex。
+function showPhotoSettings(settings, refresh = false) {
+  for (const id of ARCHIVE_SOURCES) {
+    const input = $(id);
+    const edited = refresh && input.checked !== input.defaultChecked;
+    input.parentElement.hidden = typeof settings[id] !== 'boolean';
+    input.defaultChecked = settings[id] === true;
+    if (!edited || input.parentElement.hidden) input.checked = input.defaultChecked;
+  }
+  $('codexPhotoSettings').hidden = ARCHIVE_SOURCES.every(id => $(id).parentElement.hidden);
+  showCodexProgress(settings);
+}
+
+// 只提交手动改过的来源，避免保存模型时覆盖熊 CLI 刚刚改过的选择。
+function changedPhotoSettings() {
+  const fields = {};
+  for (const id of ARCHIVE_SOURCES) {
+    const input = $(id);
+    if (!input.parentElement.hidden && input.checked !== input.defaultChecked) fields[id] = input.checked;
+  }
+  return fields;
+}
+
+function showCodexProgress(settings) {
+  const enabled = ARCHIVE_SOURCES.some(id => settings[id] === true);
+  const progress = settings.codexProgress;
+  $('codexRefresh').hidden = !enabled || !progress;
   bind($('codexProgress'), () => {
     if (!progress) return '';
-    const state = !codexPhotos ? 'off' : progress.state === 'off' ? 'idle' : progress.state;
+    const state = !enabled ? 'off' : progress.state === 'off' ? 'idle' : progress.state;
     const status = Object.hasOwn(ARCHIVE_STATES, state) ? t(ARCHIVE_STATES[state]) : t('loadFailed');
     return state === 'off' ? status : status + ' · ' + t('codexCounts', progress);
   });
 }
 
-// 刷新只更新统计，保留尚未保存的模型、密钥和勾选状态。
+// 刷新也同步熊 CLI 改过的开关，保留尚未保存的模型、密钥和勾选。
 $('codexRefresh').addEventListener('click', async () => {
   $('codexRefresh').disabled = true;
   const r = await api('/api/admin/settings');
-  if (r.ok) showCodexProgress(r.data);
+  if (r.ok) showPhotoSettings(r.data, true);
   else bind($('codexProgress'), word('loadFailed'));
   $('codexRefresh').disabled = false;
 });
@@ -226,9 +252,7 @@ function fill(s, savedCall) {
   }
   if (personal) {
     const calls = modules.flatMap(m => m.calls);
-    $('codexPhotoSettings').hidden = typeof s.codexPhotos !== 'boolean';
-    $('codexPhotos').checked = s.codexPhotos === true;
-    showCodexProgress(s);
+    showPhotoSettings(s);
     $('personalModel').value = s.gateway.provider === 'compatible' ? calls.find(c => c.id === 'daily-summary').model.model : '';
     $('modules').replaceChildren(...calls.map(c => {
       const details = document.createElement('details');
@@ -713,8 +737,7 @@ $('gatewayForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   msg($('gatewayMsg'), word('saving'));
   const r = await api(personal ? '/api/admin/personal-model' : '/api/admin/gateway', {
-    ...(personal ? { model: $('personalModel').value } : {}),
-    ...(personal && !$('codexPhotoSettings').hidden ? { codexPhotos: $('codexPhotos').checked } : {}),
+    ...(personal ? { model: $('personalModel').value, ...changedPhotoSettings() } : {}),
     provider: $('provider').value,
     baseUrl: $('baseUrl').value,
     apiKey: $('apiKey').value,

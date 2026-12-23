@@ -57,7 +57,7 @@ async function fixture(t: TestContext) {
     ...overrides,
   });
   const rows = () => db.db.prepare('SELECT * FROM note_assets ORDER BY work_date DESC').all();
-  return { mock, make, db, store, rows, root };
+  return { mock, make, db, store, rows, root, request };
 }
 
 test('默认关闭、非官方地址、按量 Key、其他模型和模拟配置均不能枚举或发图', async t => {
@@ -108,7 +108,7 @@ test('单机分批、按原日期归档，多次启动只处理新图。相同�
   assert.equal(loadSettings(root).codexPhotos, true);
 });
 
-test('先处理新图，每分钟最多一批。按天限额重启不清零，隔天补齐', async t => {
+test('新图优先，一分钟一批。旧版当天已计满 48 次也可继续，重启不重新识图', async t => {
   const { mock, make, rows, db } = await fixture(t);
   mock.files = [item(6), item(7), item(8), item(9), item(10, '2024-11-06')];
   const job = make();
@@ -118,16 +118,120 @@ test('先处理新图，每分钟最多一批。按天限额重启不清零，�
   assert.equal(job.progress().pending, 1);
   await job.tick();
   assert.equal(mock.calls, 1);
-  db.db.exec('UPDATE codex_photo_budget SET requests=48');
+  assert.equal(db.db.prepare("SELECT name FROM sqlite_master WHERE name='codex_photo_budget'").get(), undefined);
+  db.db.exec("CREATE TABLE codex_photo_budget(user_id TEXT PRIMARY KEY, day TEXT, requests INTEGER);" +
+    "INSERT INTO codex_photo_budget VALUES ('alice', '2025-05-15', 48)");
   const after = make();
   await after.tick();
-  assert.equal(after.progress().state, 'limited');
-  assert.equal(mock.quotaCalls, 1);
-  mock.day = '2025-05-16';
-  await after.tick();
+  assert.equal(after.progress().state, 'idle');
+  assert.equal(mock.quotaCalls, 2);
   assert.equal(rows().length, 5);
   assert.equal(after.progress().pending, 0);
-  assert.equal(db.db.prepare('SELECT requests FROM codex_photo_budget').get()!.requests, 1);
+  assert.equal(db.db.prepare('SELECT requests FROM codex_photo_budget').get()!.requests, 48);
+  mock.files.push(item(11));
+  mock.clock += 3600_000;
+  await after.tick();
+  assert.equal(rows().length, 6);
+});
+
+test('同一手账日连跑 49 批，第 50 批仍核对订阅额度，恢复后续跑', async t => {
+  const { mock, make } = await fixture(t);
+  mock.files = Array.from({ length: 200 }, (_, i) => item(i + 4));
+  const job = make();
+  for (let i = 0; i < 49; i++) {
+    await job.tick();
+    assert.equal(mock.calls, i + 1);
+    mock.clock += 60_000;
+  }
+  assert.deepEqual(job.progress(), { state: 'running', archived: 196, skipped: 0, pending: 4 });
+  mock.five = '85%';
+  await job.tick();
+  assert.equal(job.progress().state, 'limited');
+  assert.equal(mock.calls, 49);
+  assert.equal(mock.quotaCalls, 50);
+  mock.five = '0%';
+  mock.clock += 3600_000;
+  await job.tick();
+  assert.deepEqual(job.progress(), { state: 'idle', archived: 200, skipped: 0, pending: 0 });
+  assert.equal(mock.calls, 50);
+  assert.equal(mock.quotaCalls, 51);
+});
+
+test('Codex 先跑完再读 Antigravity，跨来源查重，JPEG 只上传缩略图、保留日期和源图格式', async t => {
+  const { root, mock, make, db, rows, store } = await fixture(t);
+  await savePersonalModel(root, { ...input, antigravityPhotos: true });
+  mock.files = [item(1), { ...item(1), key: 'copy' }, item(3), item(4), item(5), item(6)];
+  const original = Buffer.concat([Buffer.from([255, 216, 255]), Buffer.from('private-original-9')]);
+  let reads = 0;
+  const ag: CodexImage = { day: '2025-01-02', key: 'private-ag', mime: 'image/jpeg',
+    read: async () => { reads++; return original; } };
+  const listAntigravity = async () => [ag, { ...item(3), key: 'from-both' }];
+  const job = make({ listAntigravity });
+  await job.tick();
+  assert.equal(reads, 0);
+  assert.equal(job.progress().pending, 4);
+  mock.clock += 60_000;
+  await job.tick();
+  assert.equal(reads, 0);
+  assert.equal(job.progress().pending, 2);
+  mock.clock += 60_000;
+  await job.tick();
+  assert.equal(reads, 1);
+  assert.equal(mock.calls, 3);
+  assert.deepEqual(job.progress(), { state: 'idle', archived: 6, skipped: 2, pending: 0 });
+  const [row] = rows();
+  assert.equal(row.mime, 'image/jpeg');
+  assert.match(String(row.name), /^Antigravity-2025-01-02-[a-f0-9]+\.jpg$/);
+  assert.equal(row.work_date, ag.day);
+  assert.deepEqual((await store.readAsset('alice', String(row.asset_id)))!.data, original);
+  assert.equal(db.db.prepare("SELECT COUNT(*) n FROM note_photo_tags WHERE tag='Antigravity'").get()!.n, 1);
+  assert.equal(db.db.prepare("SELECT COUNT(*) n FROM note_photo_tags WHERE tag='Codex'").get()!.n, 5);
+  assert.doesNotMatch(mock.payload.at(-1)!, /private-ag|Antigravity|2025-01|original/);
+  assert.ok(!mock.payload.at(-1)!.includes(original.toString('base64')));
+  await make({ listAntigravity }).tick();
+  assert.equal(reads, 1);
+  assert.equal(mock.calls, 3);
+});
+
+test('旧开关不授权新来源，单独开关互不影响，查额度时关闭 Antigravity 不会向模型发图', async t => {
+  const { root, mock, make, request } = await fixture(t);
+  let scans = 0;
+  const listAntigravity = async () => { scans++; return [item(8)]; };
+  await make({ listAntigravity }).tick();
+  assert.equal(scans, 0);
+  await savePersonalModel(root, { ...input, antigravityPhotos: true });
+  const job = make({ listAntigravity, request: async (url: URL, init: RequestInit) => {
+    await savePersonalModel(root, { ...input, antigravityPhotos: false });
+    return request(url, init);
+  } });
+  await job.tick();
+  assert.equal(scans, 1);
+  assert.equal(mock.calls, 1);
+  assert.equal(mock.quotaCalls, 2);
+  assert.equal(job.progress().state, 'off');
+  await savePersonalModel(root, { ...input, codexPhotos: false, antigravityPhotos: true });
+  await make({ listAntigravity, list: async () => assert.fail('没有授权的 Codex 不应扫描') }).tick();
+  assert.equal(scans, 2);
+  assert.equal(mock.calls, 2);
+});
+
+test('Codex 失败后先重试这一批，尚未轮到的 Antigravity 不读文件', async t => {
+  const { root, mock, make } = await fixture(t);
+  await savePersonalModel(root, { ...input, antigravityPhotos: true });
+  let reads = 0;
+  const job = make({ listAntigravity: async () => [{ ...item(7), read: async () => { reads++; return png(7); } }] });
+  mock.fail = true;
+  await job.tick();
+  assert.equal(job.progress().state, 'retry');
+  mock.fail = false;
+  mock.clock += 900_000;
+  await job.tick();
+  assert.equal(reads, 0);
+  assert.equal(job.progress().pending, 1);
+  mock.clock += 60_000;
+  await job.tick();
+  assert.equal(reads, 1);
+  assert.equal(job.progress().state, 'idle');
 });
 
 test('额度不明或快用完均暂停，失败与错位输出不写图，恢复后重试。账本无图、密钥和模型返回', async t => {

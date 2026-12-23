@@ -33,6 +33,7 @@ import {
   maskKey,
   saveCallModel,
   saveGateway,
+  saveAntigravityPhotos,
   savePersonalModel,
   type Provider,
 } from './settings.ts';
@@ -179,14 +180,23 @@ export function createAdmin(opts: {
     return false;
   }
 
-  function payload() {
-    const s = loadSettings(root);
-    const progress = opts.solo ? opts.codexProgress?.() : undefined;
+  // 给熊 CLI 的回执只包含来源开关与汇总数字，不附带模型设置、路径或文件信息。
+  function photoStatus(s = loadSettings(root)) {
+    if (!opts.solo) return {};
+    const progress = opts.codexProgress?.();
     return {
-      ...(opts.solo && { codexPhotos: s.codexPhotos === true }),
+      codexPhotos: s.codexPhotos === true,
+      antigravityPhotos: s.antigravityPhotos === true,
       ...(progress && { codexProgress: {
         state: progress.state, archived: progress.archived, skipped: progress.skipped, pending: progress.pending,
       } }),
+    };
+  }
+
+  function payload() {
+    const s = loadSettings(root);
+    return {
+      ...photoStatus(s),
       gateway: {
         provider: s.gateway.provider,
         baseUrl: s.gateway.baseUrl,
@@ -416,6 +426,19 @@ export function createAdmin(opts: {
 
     // 以下都要登录
     if (!requireAuth(req, res)) return;
+
+    if (opts.solo && opts.codexProgress && p === '/api/admin/photo-archive' && (method === 'GET' || method === 'POST')) {
+      if (method === 'POST') {
+        if (typeof body?.antigravityPhotos !== 'boolean' || Object.keys(body).length !== 1) {
+          sendJson(res, 400, { error: '只可设置 Antigravity 图片归档开关' });
+          return;
+        }
+        try { await saveAntigravityPhotos(root, body.antigravityPhotos); }
+        catch { sendJson(res, 400, { error: '未能保存图片归档开关' }); return; }
+      }
+      sendJson(res, 200, photoStatus());
+      return;
+    }
 
     if (opts.solo && p === '/api/admin/personal-model' && method === 'POST') {
       try {
