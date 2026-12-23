@@ -12,6 +12,10 @@
 
 **默认连接正在运行的版本。** 单机版可在安装目录运行 `.\resources\node.exe .\resources\app\cli\doubear.cjs drink water milk`。同时运行多个版本时，用 `--target solo`、`--target client`、`--target personal` 或 `--check` 指定其中一个。没有明确目标时不写入。指定目标无法连接时不会改连别的版本。
 
+**安全退出**　脚本和桌面端都要用本次 `codex/personal` 0.6.17 定制版，同版本号的旧包也不支持。仅在用户明确要求退出或授权需要退出的升级时，才用 `doubear quit` 或 `notepair quit`。只接受上面的目标选项。单机版可在安装目录运行 `.\resources\node.exe .\resources\app\cli\doubear.cjs --target solo quit`。
+
+桌面端等前面的操作完成，核对当前账号，再按菜单「退出 NotePair」的流程保存和清理。无法确认保存时会取消退出并报错。脚本收到保存回执并确认目标主进程已退出，才返回 `{"ok":true,"quit":true}`。缺回执、超时、多开未指定目标或遇到旧版时，都不能报告成功。先核对结果，不盲目重发，不强制结束进程。安装升级前另查相关进程是否都已退出。
+
 以下开发检核示例在仓库根目录运行。`--check` 的手账使用副本，**收纳盒仍连接真实 Windows 桌面**，配置属于对应客户端。
 
 ## 桌面收纳盒

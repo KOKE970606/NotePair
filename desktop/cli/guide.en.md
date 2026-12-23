@@ -8,6 +8,8 @@
 
 Report a connection only after `ok: true`. Seeing the process or reading offline documentation means “Found the CLI, connection unverified.” Skip reading notes and test writes. If host or account verification fails, stop the batch, distinguish completed work from outstanding requests and check `status` again after recovery.
 
+**Quit NotePair safely.** Use `doubear quit` or `notepair quit` only when the user explicitly asks to quit or authorizes an upgrade that requires quitting. This requires the matching script and desktop app from this custom `codex/personal` 0.6.17 build. If several editions are running, confirm which one to quit. Follow the [command reference](reference.en.md) to verify the save and exit. If the outcome is unclear, stop. Never retry blindly or force a process to close.
+
 In the development build you can read both documents offline. From the repository root, run `node desktop/cli/doubear.cjs guide --lang en` or `node desktop/cli/doubear.cjs reference --lang en`. For Simplified Chinese, use `--lang zh-CN` or omit the language option. Running the script with no arguments or with `--help` still opens the Chinese white paper. Only these two document commands accept `--lang`. It leaves the interface, templates, AI summaries and your own assistant’s reply language unchanged.
 
 **Agents must use the CLI exclusively for NotePair.** This applies to writing, editing, adding pictures, looking things up and checking results. Never use Computer Use, mouse or keyboard input, screenshots or window automation. Never bypass the CLI to edit files or databases or call host APIs directly. If a command is missing or fails, say what blocked you and what remains unrecorded. Stop there.

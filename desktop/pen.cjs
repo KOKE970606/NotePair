@@ -17,6 +17,7 @@ const intFields = [...layout, 'rot', 'tapeCount', 'sections', 'line', 'size', 's
 const boolFields = ['autoCarry', 'skipReview'];
 const commands = new Map([
   ['status', []],
+  ['quit', []],
   ['tray list', []],
   ['tray plan', ['version', 'data']],
   ['tray apply', ['id']],
@@ -275,10 +276,10 @@ async function organizeKnowledge(notes, input, expectedOwnerId, check) {
   return { knowledge };
 }
 
-function createPen({ notes, town, desktopTray, nativeImage, available, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
+function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town, nativeImage });
   const stickers = createStickerCommands({ notes, town, version, nativeImage });
-  return async (input, connected = () => true) => {
+  return async (input, connected = () => true, afterReply) => {
     validate(input);
     const { unpack, writePaper, setPaperStar, setPaperFlags, paperTasks, setPaperTask, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
     const { command, id } = input;
@@ -293,6 +294,11 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
     const photoWall = command.startsWith('photo ') && !['photo add', 'photo update'].includes(command);
     const page = await notes.penDay(photoWall ? undefined : input.date);
     check();
+    if (command === 'quit') {
+      if (!requestQuit || !afterReply) throw Error('当前桌面端不支持通过命令退出');
+      if (!await requestQuit(afterReply)) throw Error('未能确认保存，已取消本次退出。请检查当前编辑和本机存储');
+      return { quitting: true, pid: process.pid };
+    }
     if (photoWall) return photos(input, { account, page, check });
     if (command.startsWith('tray ')) {
       if (!desktopTray?.organize) throw Error('这个版本没有启用桌面收纳盒');

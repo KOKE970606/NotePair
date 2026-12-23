@@ -610,7 +610,6 @@ function startPetFling({ vx, vy }) {
 }
 
 let quitSettled = false;
-let quitPending = false;
 
 /** 拼出所有显示器工作区的大外框，副屏上的桌面图标和收纳盒都能落进去。 */
 function desktopWorkArea() {
@@ -634,7 +633,6 @@ function desktopWorkArea() {
 
 /** 退出前把所有待存状态收干净；本机写没完成就等它完成，等过了才真正退出。 */
 async function shutdownAll() {
-  await pen?.settle();
   if (town && !(await town.flush()).ok) return false;
   if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
   // 核心数据已落盘后，逐项隔离清理失败，避免把进程留在已停止同步的僵尸态。
@@ -649,7 +647,6 @@ async function shutdownAll() {
   try { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.destroy(); } catch (error) { logCleanup('设置窗口', error); }
   try { await personal?.stop(); } catch (error) { logCleanup('单机服务', error); }
   try { if (restartRequested) app.relaunch(); } catch (error) { logCleanup('重启请求', error); }
-  quitSettled = true;
   clearPetRestoreTimers();
   try { await town?.shutdown(); } catch (error) { logCleanup('小镇窗口', error); }
   try { fxLayer?.destroy(); } catch (error) { logCleanup('动画层', error); }
@@ -661,28 +658,39 @@ async function shutdownAll() {
   } else if (petFling) {
     try { stopPetFling(false); } catch (error) { logCleanup('桌宠位置', error); }
   }
+  quitSettled = true;
+  return true;
+}
+
+async function prepareQuit({ fromPen = false } = {}) {
+  if (quitting) return false;
+  quitting = true;
+  try {
+    // quit 已在管道队列中排到首位，等待整条队列会等到自己。
+    if (!fromPen) await pen?.settle();
+    return await shutdownAll();
+  } catch (error) {
+    console.error('退出前保存失败', error.message);
+    return false;
+  } finally {
+    if (!quitSettled) {
+      quitting = false;
+      if (soloCheck || (town && !town.isVisible())) town?.show(true);
+    }
+  }
+}
+
+async function requestQuitFromPen(afterReply) {
+  if (!await prepareQuit({ fromPen: true })) return false;
+  // 先让当前请求发完回执。保存完成后即使调用方断开也要继续正常退出。
+  afterReply(quitApp);
   return true;
 }
 
 app.on('before-quit', (event) => {
-  quitting = true;
   if (quitSettled) return;
   event.preventDefault();
-  if (quitPending) return;
-  quitPending = true;
-  void (async () => {
-    try {
-      if (await shutdownAll()) app.quit();
-    } catch (error) {
-      console.error('退出前保存失败', error.message);
-    } finally {
-      quitPending = false;
-      if (!quitSettled) {
-        quitting = false;
-        if (soloCheck || (town && !town.isVisible())) town?.show(true);
-      }
-    }
-  })();
+  void prepareQuit().then(saved => { if (saved) quitApp(); });
 });
 
 app.whenReady().then(async () => {
@@ -811,6 +819,7 @@ app.whenReady().then(async () => {
     try {
       pen = await openPen(app.getPath('userData'), {
         interfaceLanguage: () => languages.locale,
+        requestQuit: requestQuitFromPen,
         notes: notesDesktop, town, desktopTray, nativeImage, available: () => !quitting && !townAccountPending && !townLogin,
       });
       if (quitting) pen.close();

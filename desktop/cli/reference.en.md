@@ -12,6 +12,10 @@ Agents must use the CLI exclusively to operate NotePair, including verification.
 
 **The CLI connects to the running edition by default.** In the standalone installation directory, try `.\resources\node.exe .\resources\app\cli\doubear.cjs drink water milk`. If multiple editions are running, select one with `--target solo`, `--target client`, `--target personal` or `--check`. Never write with an ambiguous target. The CLI won’t switch editions if the selected one is unreachable.
 
+**Quit safely.** Use the script and desktop app from this custom `codex/personal` 0.6.17 build. Earlier packages lack this command even if the version number matches. Run `doubear quit` or `notepair quit` only when the user explicitly asks to quit or authorizes an upgrade that requires quitting. Only the target options above are accepted. From the standalone installation directory, use `.\resources\node.exe .\resources\app\cli\doubear.cjs --target solo quit`.
+
+The desktop app waits for earlier actions and checks the current account before following the same save and cleanup steps as “Quit NotePair” in the menu. If it can’t verify the save, it cancels the exit and reports an error. The script returns `{"ok":true,"quit":true}` only after it receives confirmation of the save and verifies that the target’s main process has exited. A missing receipt, timeout, ambiguous target or older build leaves the exit unconfirmed. Check the outcome first. Never retry blindly or force a process to close. Before installing an upgrade, also check that all related processes have exited.
+
 Run the development check examples below from the repository root. With `--check`, the journal is a copy. **Desktop boxes still connect to the real Windows desktop.** Each client has its own settings.
 
 ## Desktop boxes

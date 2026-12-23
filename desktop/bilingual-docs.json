@@ -1,6 +1,6 @@
 {
   "guide": [
-    ["NotePair 白皮书 · 和 AI 对话，本身就应该是一种记录方式","NotePair white paper · A conversation with AI can be a journal entry","74c5a3227971de7a","52a4167a6118b0b7"],
+    ["NotePair 白皮书 · 和 AI 对话，本身就应该是一种记录方式","NotePair white paper · A conversation with AI can be a journal entry","46a772f21c29ed52","83f66c85dd6933dc"],
     ["让自己的 AI 整理已有知识库","Reorganize your knowledge base with your own AI","447999acae3cbf5f","413227407e02debb"],
     ["让自己的 AI 整理桌面","Organize the desktop with your own AI","481d5f8b5c6e32a3","54bc172df7d821fb"],
     ["随手记","Quick entries","60ef0b44b2fc0ff0","3390f951a46a5ce5"],
@@ -18,7 +18,7 @@
     ["一篇日记的写法","A diary entry","efa7123df04aba43","4c36472e93805439"]
   ],
   "reference": [
-    ["NotePair CLI 用法","NotePair CLI command reference","162c53f487f55511","2f6224e9543d90e6"],
+    ["NotePair CLI 用法","NotePair CLI command reference","4beb60644df311ef","f0ba16818bb45373"],
     ["桌面收纳盒","Desktop boxes","3aa5af11f32ee37b","40c7ebd2a9c1b8ab"],
     ["手账示例","Journal examples","fcf8dc552e0ab81a","b4025c48f8e32bc6"],
     ["记饮品","Log drinks","bdce5ef14c1e5fa6","bec8499bbad45d65"],

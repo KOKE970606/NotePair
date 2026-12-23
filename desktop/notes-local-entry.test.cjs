@@ -133,12 +133,75 @@ test('画板相纸和草图插图都用独立资源接口，跨窗口送图走�
 });
 
 test('退出与自动更新都等正式窗口把内容可靠落盘', () => {
-  assert.match(MAIN, /app\.on\('before-quit', \(event\) =>[\s\S]{0,420}if \(await shutdownAll\(\)\) app\.quit\(\)/);
+  assert.match(MAIN, /requestQuit: requestQuitFromPen/);
   assert.match(MAIN, /if \(notesDesktop && !\(await notesDesktop\.shutdown\(\)\)\.ok\) return false/);
   assert.match(MAIN, /prepareForUpdate: async \(\) =>[\s\S]{0,200}town\.flush\(\)/);
   assert.match(UPDATER, /opts\.prepareForUpdate/);
   assert.match(UPDATER, /Promise\.all\(\[fromWindow, fromMain\]\)/);
   assert.match(MAIN, /quitForUpdate: quitApp/);
+});
+
+// 用主进程的真实退出函数配合窗口和管道替身，不触发桌面或读写资料。
+function quitHarness() {
+  const calls = [];
+  const app = new (require('node:events').EventEmitter)();
+  const ctx = {
+    app, quitting: false, soloCheck: false, restartRequested: false,
+    settingsWindow: null, fxLayer: null, petDrag: null, petFling: null,
+    clearPetRestoreTimers() {},
+    quitApp() { app.quit(); },
+    pen: { settle: () => calls.push('queue'), close: () => calls.push('pipe') },
+    town: {
+      flush() { calls.push('window'); return { ok: true }; },
+      shutdown() { calls.push('town'); },
+      isVisible: () => false, show() { calls.push('show'); },
+    },
+    notesDesktop: { shutdown() { calls.push('draft'); return { ok: true }; } },
+    desktopTray: { stop() { calls.push('tray'); } },
+    keyCount: { stop() { calls.push('keys'); } },
+    updater: { installOnQuit() { calls.push('update'); } },
+    personal: { stop() { calls.push('solo'); } },
+  };
+  app.quit = () => {
+    let prevented = false;
+    app.emit('before-quit', { preventDefault() { prevented = true; } });
+    if (!prevented) calls.push('exit');
+  };
+  const code = MAIN.slice(MAIN.indexOf('let quitSettled'), MAIN.indexOf('app.whenReady().then'));
+  require('node:vm').runInNewContext(code, ctx);
+  return { ctx, calls };
+}
+
+test('菜单退出等待正在运行的命令，重复退出不重复保存', async () => {
+  const { ctx, calls } = quitHarness();
+  const waiting = Promise.withResolvers();
+  ctx.pen.settle = () => { calls.push('queue'); return waiting.promise; };
+  ctx.app.quit();
+  ctx.app.quit();
+  assert.deepEqual(calls, ['queue']);
+  waiting.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['queue', 'window', 'draft', 'pipe', 'tray', 'keys', 'update', 'solo', 'town', 'exit']);
+});
+
+test('命令退出不等自身。编辑中或本机存稿失败均可重试，回执发完后才正常退出', async () => {
+  const { ctx, calls } = quitHarness();
+  let finish;
+  const quit = () => ctx.requestQuitFromPen(fn => { finish = fn; });
+  const flush = ctx.town.flush, shutdown = ctx.notesDesktop.shutdown;
+  ctx.town.flush = () => ({ ok: false });
+  assert.equal(await quit(), false);
+  ctx.town.flush = flush;
+  ctx.notesDesktop.shutdown = () => ({ ok: false });
+  assert.equal(await quit(), false);
+  assert.equal(ctx.quitting, false);
+  assert.equal(finish, undefined);
+  assert.deepEqual(calls.splice(0), ['show', 'window', 'show']);
+  ctx.notesDesktop.shutdown = shutdown;
+  assert.equal(await quit(), true);
+  assert.deepEqual(calls, ['window', 'draft', 'pipe', 'tray', 'keys', 'update', 'solo', 'town']);
+  finish();
+  assert.equal(calls.at(-1), 'exit');
 });
 
 test('新版下好了：点开包裹马上装；离开一会儿自己装（11-27）；不点就在退出时装', () => {

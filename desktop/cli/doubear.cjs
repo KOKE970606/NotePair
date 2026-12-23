@@ -73,6 +73,8 @@ async function main(args) {
   const { send, sendToRunning } = require('./transport.cjs');
   if (tokens.filter(t => t.kind === 'option' && ['profile', 'target', 'check'].includes(t.name)).length > 1)
     throw Error('只能选一个目标，请运行 guide');
+  if (command === 'quit' && Object.keys(values).some(k => !['profile', 'target', 'check'].includes(k)))
+    throw Error('quit 只接受目标选项');
   const {
     target, profile: dir, check, file, stdin, json, output,
     'tape-layout': tapeLayout, 'tape-count': tapeCount,

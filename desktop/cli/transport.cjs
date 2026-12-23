@@ -9,6 +9,8 @@ const sessionFile = root => path.join(root, 'pen-session.json');
 const socketPath = (root, id) => process.platform === 'win32'
   ? '\\\\.\\pipe\\doubear-' + id : path.join(root, 'pen-' + id + '.sock');
 const MAX = 12 * 1024 * 1024;
+const longCommands = new Set(['photo apply', 'photo duplicates', 'photo tags', 'photo organize', 'photo clean',
+  'sticker delete', 'sketch export', 'quit']);
 
 async function packet(stream) {
   const chunks = [];
@@ -35,12 +37,15 @@ async function listen(root, handle) {
     }
     try {
       const input = await packet(req);
-      // 删除照片或贴纸图案会等待用户在 NotePair 里确认，额外留出主机核对的时间。
-      if (['photo apply', 'photo duplicates', 'photo tags', 'photo organize', 'photo clean', 'sticker delete', 'sketch export'].includes(input?.command)) res.setTimeout(95000);
+      // 包括等待用户确认、排队和退出前保存的时间。
+      if (longCommands.has(input?.command)) res.setTimeout(95000);
       // 几个智能体同时落笔也按序找空位。某次失败不能堵住下一次。
       const work = queue.then(() => {
         if (closed || res.destroyed) throw Error('NotePair 已断开');
-        return handle(input, () => !closed && !res.destroyed && !res.socket?.destroyed);
+        return handle(input, () => !closed && !res.destroyed && !res.socket?.destroyed, afterReply => {
+          if (res.closed) afterReply();
+          else res.once('close', afterReply);
+        });
       });
       queue = work.catch(() => {});
       const result = await work;
@@ -128,6 +133,21 @@ async function send(root, input) {
 async function exchange(session, input) {
   // 只读查重分段让出桌面队列，续查沿用同一管道和一次性游标，绝不重新挑选实例。
   let result = await requestOnce(session, input);
+  if (input.command === 'quit' && result.ok) {
+    if (result.quitting !== true || !Number.isSafeInteger(result.pid) || result.pid <= 0 || result.pid === process.pid)
+      throw Error('没有收到有效的退出回执，请核对桌面端版本和运行状态');
+    // 信号 0 只探测原主进程是否存在。管道关闭、会话文件消失都不能证明已退出。
+    const until = performance.now() + 15000;
+    while (performance.now() < until) {
+      try { process.kill(result.pid, 0); }
+      catch (error) {
+        if (error.code === 'ESRCH') return { ok: true, quit: true };
+        throw Error('无法确认目标进程是否已退出，请检查运行状态');
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw Error('等待退出超时，请检查运行状态，不要强制结束进程');
+  }
   while (input.command === 'photo duplicates' && result.ok && result.nextCursor) {
     result = await requestOnce(session, { command: input.command, cursor: result.nextCursor });
   }
@@ -147,8 +167,9 @@ async function requestOnce(session, input) {
         receiveImage(res).then(resolve, reject);
       else packet(res).then(resolve, reject);
     });
-    req.on('error', () => reject(Error('未收到桌面端回执，请检查目标版本和今天的画板后再试')));
-    req.setTimeout(['photo apply', 'photo duplicates', 'photo tags', 'photo organize', 'photo clean', 'sticker delete', 'sketch export'].includes(input.command) ? 90000 : 25000, () => req.destroy());
+    req.on('error', () => reject(Error(input.command === 'quit'
+      ? '未收到退出回执，请先核对运行状态' : '未收到桌面端回执，请检查目标版本和今天的画板后再试')));
+    req.setTimeout(longCommands.has(input.command) ? 90000 : 25000, () => req.destroy());
     req.end(body);
   });
 }
