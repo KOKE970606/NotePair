@@ -202,13 +202,20 @@ function setup(photos, options = {}) {
       if (options.purge) return options.purge(ids);
       return { status: 200, data: { canceled: true } };
     },
+    async caption(id, baseRow, captionVersion, labelText) {
+      calls.push(['caption', id, baseRow, captionVersion, labelText]);
+      if (options.caption) return options.caption(id, baseRow, captionVersion, labelText);
+      return { status: 501, data: {} };
+    },
   };
   const observer = class { observe() {} disconnect() {} unobserve() {} };
   const card = read('photo-card.js').replace(/^export /gm, '');
   const page = read('photo-wall.js').replace(/^import .*$/m, '');
+  const scrollMock = { mount() {}, update() {}, destroy() {} };
   const exported = vm.runInNewContext(read('paper-loading.js') + '\n' + card + '\n' + page + '\n({ cards, picked, tagStyle, addChoice, state: () => ({ tag, unit, cursors, anchor, pendingTag, preview }) })', {
     document,
-    window: { doubearPhotos, NotePair: ui, localStorage: options.storage, addEventListener() {} },
+    PaperScroll: scrollMock,
+    window: { doubearPhotos, NotePair: ui, PaperScroll: scrollMock, localStorage: options.storage, addEventListener() {} },
     globalThis: { NotePair: ui },
     Intl,
     Date,
@@ -407,7 +414,7 @@ test('照片墙字标可拖动和双击，窄窗胶带条、时间按钮与手�
   assert.equal(nodes.close.attrs['aria-label'], 'Close Photo Wall');
   ui.set('zh-CN');
   assert.equal(nodes.brandName.textContent, '有熊');
-  nodes.close.onclick();
+  await nodes.close.onclick();
   assert.equal(events.at(-1), 'close');
 });
 

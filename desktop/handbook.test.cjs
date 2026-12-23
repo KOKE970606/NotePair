@@ -219,6 +219,30 @@ test('两组演示都停在结尾，保留桌面贴互跳，末场返回原目�
   }
 });
 
+test('相纸与照片墙提示同步原位备注，并保留涂鸦板缩放说明', () => {
+  const words = read('words.js');
+  assert.match(words, /点照片下的备注，改好后点别处保存。只同步这张相纸。涂鸦板图片的备注只在照片墙显示/);
+  assert.match(words, /Click a caption and edit it in place\. Click elsewhere to save\. Only that photo card changes\. Sketchboard captions appear only on Photo Wall/);
+  assert.match(words, /先点一下板面，右上角的 − 和 ＋ 只缩放内容，外框不动/);
+  assert.match(words, /Click the board first\. Use − and \+ at the top right to zoom inside the frame/);
+  assert.match(words, /同一张原图只显示一次/);
+});
+
+test('抽出涂鸦板的双语提示区分普通滚轮、Ctrl 缩放与左键平移', () => {
+  const ui = create('zh-CN');
+  vm.runInNewContext(read('words.js'), { NotePair: ui });
+  const zh = ui.t('guide.dropSketch');
+  ui.set('en');
+  const en = ui.t('guide.dropSketch');
+  assert.match(zh, /滚轮上下翻看。按住 Ctrl，用滚轮或加减键缩放/);
+  assert.match(en, /Scroll to browse\. Hold Ctrl to zoom with the wheel or \+\/−/);
+  assert.match(zh, /按住 Ctrl 或空格，用鼠标左键拖动平移/);
+  assert.match(en, /Hold Ctrl or Space and left-drag to pan/);
+  assert.match(zh, /点百分比或按 Ctrl \+ 0 复原/);
+  assert.match(en, /Drag out the pencil for a landscape board/);
+  assert.match(en, /Click % or press Ctrl \+ 0 to reset/);
+});
+
 test('手册内存负例定位漏译、新场景、未绑定、硬编码及缺失的英文演示图', () => {
   const words = read('words.js'), script = read('guide.js'), html = read('index.html');
   const check = (w, s = script) => checkBindings(w, s, html);

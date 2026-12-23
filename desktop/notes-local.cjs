@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, DRINK_KEYS, SKETCH_COLOR, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
 const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs');
 const { PhotoCache } = require('./photo-cache.cjs');
+const { validCaption, matchesCaption } = require('./photo-caption.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
 const { writeDurable } = require('./atomic-file.cjs');
 const { IMAGE_MAX_BYTES, IMAGE_EXT, detectImageMime } = require('./image-format.cjs');
@@ -1388,10 +1389,11 @@ function createNotesDesktop({
     if (!owner) return error(401, '请先登录');
     if (!input || typeof input !== 'object') return error(400, '照片墙请求无效');
     const { assetId, baseRow, tag, inspection, scope } = input;
-    if (scope != null && !(scope === 'wall' && ['list', 'tag', 'purge'].includes(action)) &&
+    if (scope != null && !(scope === 'wall' && ['list', 'tag', 'purge', 'caption'].includes(action)) &&
         !(scope === 'all' && action === 'list')) return error(400, '照片范围无效');
     let route = '/api/notes/photos';
-    let body, record, lock;
+    let body, record, lock, captionLock;
+    const wallSerial = session.wallSerial;
     const captions = [];
     if (action === 'list') {
       const query = new URLSearchParams({ expectedOwnerId: owner });
@@ -1420,11 +1422,29 @@ function createNotesDesktop({
       body = { expectedOwnerId: owner, items: input.items };
       route += '/' + action;
     } else {
-      if (!['tag', 'purge'].includes(action) || !session.listed.has(assetId)) return error(400, '请重新打开照片墙');
+      if (!['tag', 'purge', 'caption'].includes(action) || !session.listed.has(assetId)) return error(400, '请重新打开照片墙');
       const listed = session.listed.get(assetId);
       if (!visiblePhotoSource(owner, assetId, listed.noteId, listed.workDate))
         return error(409, '图片来源已变化，请刷新照片墙');
-      if (action === 'tag') {
+      if (action === 'caption') {
+        const { workDate, noteId, captionVersion, labelText } = input;
+        if (scope !== 'wall' || !Number.isSafeInteger(baseRow) || baseRow < 1 ||
+            !Number.isSafeInteger(captionVersion) || captionVersion < 0 || !validCaption(labelText))
+          return error(400, '请核对相纸和备注');
+        if (!Number.isSafeInteger(listed.captionVersion)) return error(501, '请先更新主机');
+        record = assetRecords.get(assetId);
+        if (composing.has(assetId) || composing.has('sticky-drag') || (noteId && composing.has(noteId)))
+          return error(409, '请先结束面板上的编辑');
+        if (workDate !== listed.workDate || noteId !== listed.noteId || baseRow !== listed.rowVersion ||
+            captionVersion !== listed.captionVersion || (record && record.rowVersion > baseRow))
+          return error(409, '相纸或备注已变化，请刷新照片墙');
+        const blocked = photoPurgeBlock(owner, assetId);
+        if (blocked) return error(409, blocked);
+        captionLock = photoKey(owner, assetId);
+        captioning.add(captionLock);
+        session.wallSerial = (session.wallSerial || 0) + 1;
+        body = { expectedOwnerId: owner, assetId, workDate, noteId, baseRow, captionVersion, labelText };
+      } else if (action === 'tag') {
         if (typeof tag !== 'string' || !['add', 'remove'].includes(input.action)) return error(400, '标签操作无效');
         body = { expectedOwnerId: owner, assetId, tag, action: input.action };
         if (scope === 'wall' && input.date !== undefined) {
@@ -1476,6 +1496,32 @@ function createNotesDesktop({
         detachUser('请重新登录后打开照片墙');
         return error(401, '请重新登录后打开照片墙');
       }
+      if (status === 200 && captionLock) {
+        if (!matchesCaption(data, owner, body)) return error(502, '备注回执不完整，请刷新照片墙');
+        const listed = session.listed.get(assetId);
+        if (listed?.rowVersion === baseRow && listed.captionVersion === body.captionVersion &&
+            listed.noteId === body.noteId && listed.workDate === body.workDate) {
+          listed.rowVersion = data.rowVersion;
+          listed.captionVersion = data.captionVersion;
+        }
+        if (body.noteId === null) {
+          const cached = assetRecords.get(assetId);
+          if (cached && cached.rowVersion < data.rowVersion && !assetDirty(cached) &&
+              !cached.persistFailed && !cached.conflict && visiblePhotoSource(owner, assetId, null, body.workDate)) {
+            if (cached.rowVersion === baseRow) {
+              cached.placement = cached.syncedPlacement = { ...cached.placement, labelText: data.labelText };
+              cached.rowVersion = data.rowVersion;
+              // 主机已成功。缓存失败由 persistFailed 表达，不能让用户向旧版本再次提交。
+              await persistAsset(cached).catch(() => {});
+            } else {
+              // 本机摆放比墙上的版本更旧，不能只改版本号掩盖位置和样式的差异。
+              await loadRemote(body.workDate);
+            }
+            if (photoSession !== session || photoOwner() !== owner) return error(401, '登录账号已变化');
+            broadcast();
+          }
+        }
+      }
       if (status === 200 && captions.length) {
         if (data?.ownerId !== owner || data.ok !== true || !Array.isArray(data.photos) ||
             captions.some(({ item, index }) => data.photos[index]?.id !== item.id ||
@@ -1498,6 +1544,7 @@ function createNotesDesktop({
         broadcast();
       }
       if (status === 200 && action === 'list') {
+        if (scope === 'wall' && wallSerial !== session.wallSerial) return error(409, '请刷新照片墙');
         if (!Array.isArray(data.items) || (data.scope != null && data.scope !== scope))
           return error(502, '照片墙暂时不可读');
         // 旧主机不回显范围，只接受原有的独立相纸。
@@ -1514,6 +1561,7 @@ function createNotesDesktop({
             const listed = session.listed.get(item.assetId);
             if (input.metadata === 1 && listed && listed.noteId == null && listed.rowVersion === item.rowVersion) continue;
             session.listed.set(item.assetId, { mime: item.mime, bytes: item.bytes, noteId: item.noteId,
+              captionVersion: scope === 'wall' ? item.captionVersion : listed?.captionVersion,
               workDate: item.workDate, rowVersion: item.rowVersion, protected: item.protected === true || item.copies > 1 });
           }
         }
@@ -1523,6 +1571,7 @@ function createNotesDesktop({
       return error(0, '暂时连不上主机，过一会儿再试');
     } finally {
       if (lock) purging.delete(lock);
+      if (captionLock) captioning.delete(captionLock);
       for (const { key } of captions) captioning.delete(key);
     }
   }

@@ -237,6 +237,7 @@ async function openDailyReview(run = false) {
   reviewRerun.hidden = true;
   if (run) action.disabled = true;
   if (!dialog.open) dialog.showModal();
+  window.PaperScroll?.update(content);
   let review = await api.review(date, run).catch(() => null);
   let kept = '';
   if (run && review?.status !== 'ready' && request === reviewRequest) {
@@ -269,6 +270,7 @@ async function openDailyReview(run = false) {
       button.className = 'review-ask';
       button.onclick = () => void openDailyReview(ask[1]);
     }
+    window.PaperScroll?.update(content);
     return;
   }
   reviewRerun.hidden = false;
@@ -279,6 +281,7 @@ async function openDailyReview(run = false) {
   if (summary && structure.topics?.length) write('p', summary).className = 'review-summary';
   reviewDoodles(review, write, date);
   content.scrollTop = 0;
+  window.PaperScroll?.update(content);
   // 纪要式整理（按主题分点）走新的排法；以前存下的整理仍按原来的样子显示。
   if (structure.topics?.length) renderMinutes({ review, structure, write, date });
   else {
@@ -334,4 +337,12 @@ async function openDailyReview(run = false) {
       for (const label of labels) write('span', label, tags);
     }
   }
+  window.PaperScroll?.update(content);
+}
+if (!floatId) {
+  const reviewBody = document.getElementById('dailyReviewBody');
+  const reviewDialog = document.getElementById('dailyReview');
+  PaperScroll.mount(reviewBody, { fade: 16, minThumb: 28, observe: 'children' });
+  reviewDialog.addEventListener('toggle', () => PaperScroll.update(reviewBody));
+  reviewDialog.addEventListener('close', () => PaperScroll.update(reviewBody));
 }

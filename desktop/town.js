@@ -113,30 +113,31 @@ let photoCardModule;
 const composingPhotoInputs = new Set();
 const pendingImages = new Map();
 let gesture = null;
+if (!floatId) PaperScroll.mount(viewport, { cssBounds: true, fade: 20, minThumb: 28, insetTop: 8, insetBottom: 8, canDrag: () => !gesture });
 let scrollFrame = 0;
 let saveMessageTimer;
 const nodes = new Map();
 if (floatId) document.body.classList.add('floating');
-/** 把画板位置再报一次给主进程（抽屉开关、换天时知识库图标挪了位置）。小镇窗口里才有。 */
+/** 把画板位置再报一次给主进程（抽屉开关、换天时工具图标挪了位置）。小镇窗口里才有。 */
 let reportBoard = () => {};
-/** 知识库收回时飞回哪里：抽屉开着是知识库图标，收着是日期下面的小抽屉；都看不见就不报。 */
-function kbHomeTarget() {
-  const kbIcon = document.getElementById('shelfKb');
+/** 抽屉开着就回书本或相机，收着就回日期下面的小抽屉；都看不见就不报。 */
+function kbHomeTarget(kind) {
+  const icon = document.getElementById(kind === 'photos' ? 'shelfPhotos' : 'shelfKb');
   const pull = document.getElementById('drawerPull');
-  for (const el of [kbIcon, pull]) {
+  for (const el of [icon, pull]) {
     if (!el || el.closest('[hidden]')) continue;
     const r = el.getBoundingClientRect();
     if (r.width && r.height) return el;
   }
   return null;
 }
-function kbHomeSpot() {
-  const r = kbHomeTarget()?.getBoundingClientRect();
+function kbHomeSpot(kind) {
+  const r = kbHomeTarget(kind)?.getBoundingClientRect();
   return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null;
 }
-/** 知识库钻回来了：知识库图标（或小抽屉）弹一下，像被塞进去了。 */
-function catchKb() {
-  const el = kbHomeTarget();
+/** 知识库或照片墙钻回来了，接住它的图标弹一下。 */
+function catchKb(kind) {
+  const el = kbHomeTarget(kind);
   if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   el.animate([
     { transform: 'none' }, { transform: 'translateY(2px) scale(1.18, .82)' },
@@ -166,10 +167,17 @@ if (town) {
   const report = () => {
     const { x, y, width, height } = viewport.getBoundingClientRect();
     const side = townSide();
-    api.reportViewport({ x: x + side, y, width: width - side * 2, height, side, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop, kbHome: kbHomeSpot() });
+    api.reportViewport({ x: x + side, y, width: width - side * 2, height, side, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop,
+      kbHome: kbHomeSpot(), photoHome: kbHomeSpot('photos') });
   };
   reportBoard = report;
-  new ResizeObserver(report).observe(viewport);
+  const reportSize = new ResizeObserver(report);
+  reportSize.observe(viewport);
+  // 统计纸可能稍后才露出。抽屉展开的第一帧还在缩放，落稳后重新量一次。
+  const shelf = document.getElementById('toolShelf');
+  reportSize.observe(shelf);
+  shelf.addEventListener('animationend', event => { if (event.target === shelf) report(); });
+  document.getElementById('drawerPull').addEventListener('transitionend', report);
   // 窗口变宽变窄：画板跟着变，东西重新收进画板。
   let boardSpan = 0;
   new ResizeObserver(() => {
@@ -1751,7 +1759,6 @@ function beginGesture(event, id, kind, handle) {
   const centerY = rect.y + (item.kind === 'photo' ? item.height : rect.height) / 2;
   gesture = {
     id, kind, startX: event.screenX, startY: event.screenY, original: { ...item, ...fitOnBoard(item) },
-    scale: sketchEditors.get(id)?.zoom || 1,
     x: event.clientX - rect.x, y: event.clientY - rect.y, centerX, centerY,
     angle: Math.atan2(event.clientY - centerY, event.clientX - centerX),
     scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight, visibleHeight: rect.height,
@@ -1778,7 +1785,7 @@ document.addEventListener('pointermove', event => {
     const sketch = isSketch(gesture.original);
     // 小镇里往右拉不超过画板右沿。
     const room = town && !floatId ? boardWidth() - node.offsetLeft : Infinity;
-    if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : sketch ? 460 : 220, Math.min(photo ? 2000 : sketch ? 1080 : 760, room, gesture.original.width + Math.round(dx / gesture.scale)))}px`;
+    if (gesture.kind !== 'resize-y') node.style.width = `${Math.max(photo ? 80 : sketch ? 460 : 220, Math.min(photo ? 2000 : sketch ? 1080 : 760, room, gesture.original.width + Math.round(dx)))}px`;
     if (sketch && town && gesture.kind !== 'resize-x') {
       // 抓住右下角贴着面板边缘可连续拉长或收短，只改外框，不改板内的纸和视图。
       const direction = Math.sign(dy - (gesture.point?.dy ?? 0)) || gesture.point?.direction || 0;
@@ -1828,10 +1835,9 @@ function updateDraggedItem() {
   node.style.top = `${Math.max(8, Math.min(20_000, current.original.y + dy + viewport.scrollTop - current.scrollTop))}px`;
 }
 function resizeSketchFrame() {
-  const height = gesture.original.height + Math.round((gesture.point.dy + viewport.scrollTop - gesture.scrollTop) / gesture.scale);
+  const height = gesture.original.height + Math.round(gesture.point.dy + viewport.scrollTop - gesture.scrollTop);
   gesture.frameHeight = Math.max(280, Math.min(DoodleTemplates.canvasMaxHeight, height));
   nodes.get(gesture.id).style.height = gesture.frameHeight + 'px';
-  sketchEditors.get(gesture.id)?.syncFrame();
 }
 function scrollWhileDragging() {
   scrollFrame = 0;
@@ -1847,13 +1853,13 @@ function scrollWhileDragging() {
     : y < rect.top + 35 ? -Math.ceil((35 - (y - rect.top)) / 4) : 0;
   if (gesture.frameHeight) {
     if (Math.sign(speed) !== gesture.point.direction) return;
-    speed = Math.max((280 - gesture.frameHeight) * gesture.scale, Math.min(speed, (DoodleTemplates.canvasMaxHeight - gesture.frameHeight) * gesture.scale));
+    speed = Math.max((280 - gesture.frameHeight), Math.min(speed, (DoodleTemplates.canvasMaxHeight - gesture.frameHeight)));
   }
   if (!speed || (speed < 0 && viewport.scrollTop === 0)) return;
   if (speed > 0) {
     const needed = viewport.scrollTop + viewport.clientHeight + 128;
     // 纸的顶边最大坐标仍是 20,000，底边还要容下整张长板和页尾留白。
-    const limit = gesture.frameHeight ? gesture.original.y + DoodleTemplates.canvasMaxHeight * gesture.scale + 55 : 20_940;
+    const limit = gesture.frameHeight ? gesture.original.y + DoodleTemplates.canvasMaxHeight + 55 : 20_940;
     board.style.height = `${Math.max(board.offsetHeight, Math.min(limit, needed))}px`;
   }
   const before = viewport.scrollTop;
@@ -2002,6 +2008,7 @@ function fitBoardHeight(next = state) {
       return item.y + h + 55;
     }));
   board.style.height = height + 'px';
+  PaperScroll.update(viewport);
 }
 
 function render(next) {

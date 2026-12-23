@@ -664,7 +664,7 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
 [data-looseleaf="board"] #dailyReview time i { font: italic 39px Georgia, serif; letter-spacing: -1px; margin-right: 5px; }
 [data-looseleaf="board"] #dailyReview time:lang(zh) i + i { margin-left: 6px; }
 [data-looseleaf="board"] #dailyReview .review-date small { margin-left: auto; font-size: 14px; white-space: pre; }
-[data-looseleaf="board"] #dailyReviewBody { overflow: auto; min-height: 0; font: 15.5px/1.55 var(--ll-reading-font); }
+[data-looseleaf="board"] #dailyReviewBody { overflow: auto; min-height: 0; font: 15.5px/1.55 var(--ll-reading-font); --paper-scroll-paper: #fffcf5; --paper-scroll-ink: #796b58; }
 [data-looseleaf="board"] #dailyReviewBody:focus-visible { outline: 1px dashed #a79782; outline-offset: -2px; }
 @media (max-height: 600px), (max-width: 580px) {
   [data-looseleaf="board"] #dailyReview .review-head { min-height: 50px; margin-bottom: 0; gap: 8px; }

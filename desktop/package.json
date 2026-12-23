@@ -99,6 +99,7 @@
       "photo-camera.svg",
       "photo-cache.cjs",
       "photo-window.cjs",
+      "photo-caption.cjs",
       "photo-preload.cjs",
       "photo-wall.html",
       "photo-wall.css",

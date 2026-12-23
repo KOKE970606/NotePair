@@ -10,6 +10,8 @@ ipcRenderer.once('paper:present', async () => {
 
 contextBridge.exposeInMainWorld('doubearPhotos', {
   list: options => ipcRenderer.invoke('photos:list', options),
+  caption: (id, baseRow, captionVersion, labelText) =>
+    ipcRenderer.invoke('photos:caption', id, baseRow, captionVersion, labelText),
   image: (id, full) => ipcRenderer.invoke('photos:image', id, full),
   saveImage: id => ipcRenderer.invoke('photos:save-image', id),
   tag: (id, tag, action) => ipcRenderer.invoke('photos:tag', id, tag, action),

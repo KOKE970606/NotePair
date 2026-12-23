@@ -218,9 +218,12 @@ footer { color: var(--soft); font-size: 13px; }
     <li>信封左边的使用手册经 <code>town:open-handbook</code> 打开独立窗口（<code>handbook-window.cjs</code>）。收起面板不影响演示，重复打开聚焦原窗。<code>handbook/preload.cjs</code> 只同步语言和请求关闭本窗（<code>handbook:close</code>）。演示用本地样例，不调用 CLI 或模型。</li>
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。面板与照片墙按本机保存日共享序号，串行另存，独占创建文件。永久删除前由原生对话框确认。</li>
     <li>开发版照片墙用 <code>scope=wall</code> 读独立相纸和仍被涂鸦板图片组件引用的原图。先按日期筛选，同大小候选按 SHA-256 合并展示，取最新一份和范围内标签并集。摘要仅缓存在内存。全墙改签跨日期生效，选日期后只改当天，永久删除排除板内图片与多份同图。熊 CLI 用 <code>scope=all</code> 逐份核对，板图带 <code>sketchId</code>，不参与删除和清理。</li>
-    <li>面板和涂鸦板的图片与贴纸同层，都在文字上方。涂鸦板的命中与导出跟随绘制顺序，笔迹和连线在上方。每板视图比例只在编辑器内生效。左上角常驻「− 100% ＋」，点百分比复原，滚轮照常滚动。外框与纸面同步缩放，外框受面板可用宽度和浮窗边界约束，溢出内容在板内滚动。预览与导出按原纸坐标绘制。</li>
+    <li>照片墙保存备注成功后和知识库共用收回动效。<code>town:viewport</code> 上报相机和书本位置，抽屉折起时回抽屉，面板收起时回有熊。保存失败保留草稿。换号、失权或退出直接关窗。</li>
+    <li>面板上下沿在仍有内容的方向显示全宽渐隐。涂鸦板盖在独立相纸和贴纸上方，菜单在上层。板内图片与贴纸同层，都在文字上方。涂鸦板的命中与导出跟随绘制顺序，笔迹和连线在上方。每板视图比例只在编辑器内生效。板面激活后右上角菜单左边才显示「− 100% ＋」，失活保留倍率，点百分比复原，普通滚轮照常滚动。按钮与键盘以可见中心缩放，Ctrl + 滚轮以指针下的原稿点缩放。Ctrl + 鼠标左键拖动或空格拖动平移。两种操作都受板内滚动范围限制。拖板和拉角按窗口像素，溢出内容在板内滚动。预览与导出按原纸坐标绘制。</li>
     <li>找标签（开发版）沿用 <code>photos:list</code> 和 <code>GET /api/notes/photos</code>，多个 <code>tag</code> 取交集。主机从当前账号可见的标签关联中跨页计算推荐，优先覆盖不同相纸。桌面端同时保留完整标签搜索，筛选不写库。</li>
     <li>顶栏切换主签，纸质气泡按主签分页展示关联签。「找标签」搜全墙。右键选择的图标按 <code>ownerId</code> 分开保存在本机 <code>localStorage</code>，选「自动」清除覆盖。</li>
+    <li>16B 单条备注（开发版）。墙卡和原图底栏共用一个编辑器。保存期间可选字和复制，关闭操作等待同一份回执。失败保留草稿，需主动重试、修改或放弃。<code>photos:list</code> 返回代表项完整文字和 <code>captionVersion</code>。<code>photo-preload.cjs</code> → <code>photos:caption</code> → <code>photo-window.cjs</code> 绑定当前主框架、账号、本页、日期和归属。经适配器与 <code>notes-local.cjs</code> 保护未同步稿，<code>photo-caption.cjs</code> 校验文字与回执。旧主机没有备注版时只读。</li>
+    <li><code>POST /api/notes/photos/caption</code> 事务内核对单张来源、真实板内引用、行版及备注版。独立相纸只改文字、时间与行版，回填干净缓存并通知面板。板图仅推进墙备注版本，清空保留空串，不影响画布、整理和 CLI。已有整理在来源匹配时用 <code>note_daily_reviews.wall_caption_key</code> 识别单纯改注，保留原始依据与结果。主动重理或其他来源变化时重置。</li>
     <li>熊 CLI 的 <code>photo organize</code> 先预览整体分类和空白批注，确认后 <code>photo apply</code> 走 <code>POST /api/notes/photos/organize</code>。最多 120 张，主机一次核对所有改动再写。只补空白，已有批注保留，补注推进行版本，回执刷新桌面缓存。</li>
     <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的。例如桌面贴不能删贴。过去的日子正文和相纸批注只读，可补星、改天气心情。小镇通过 <code>town:patch</code> 挪动原日期内的贴、饮品和相纸，只收坐标，相纸仍走原来的摆放队列。</li>
     <li>主机零依赖：只用 Node 自带的 HTTP 和 SQLite，没有第三方包。</li>
@@ -581,6 +584,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">store.ts</td><td class="mono">notes · note_revisions · note_ops</td><td>便利贴正文和摆放；每次改字一版；重复提交的回执</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_assets</td><td>原图在 data/note-assets/。purged 为 2 时待核对，1 为已永久删除。中断重启只核对文件，避免再次删除。</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_photo_tags</td><td>账号内一图多签，主机按工作日、创建时间和图片编号倒序翻页。</td></tr>
+          <tr><td class="mono">store.ts</td><td class="mono">note_wall_captions</td><td>每账号每张板图最多一份墙备注和版本。移回面板显示原相纸文字，永久清理时删除。</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_daily_reviews · note_review_previews</td><td>跨日后的每日整理（含自动重试次数 attempts）；「今天到现在」</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_day_meta · note_reuses · note_key_counts</td><td>天气心情；带到今天；按机、日、小时的键鼠次数</td></tr>
           <tr><td class="mono">kb.ts</td><td class="mono">kb_items · kb_tags · kb_item_tags · kb_aliases · kb_summaries · kb_sends · kb_memos</td><td>知识库条目（正文给汇总用；<span class="mono">title</span> 是窗口里露的大致标题，0.3.1 加，老库起来时补列）、标签和写法合并、熊的汇总、哪些星寄过、整理卡里想记住的</td></tr>

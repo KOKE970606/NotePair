@@ -9,13 +9,12 @@ function createKbWindow({
   store,
   clipboard,
   fx,
-  pet,
   options,
   attachGuards,
   watchFront,
   dragWindow,
   getBoard,
-  getBoardViewport,
+  getHome,
   showBoard,
   kbAllowed,
 }) {
@@ -53,19 +52,6 @@ function createKbWindow({
     });
   }
 
-  /** 知识库飞回哪里：小镇露着就回小镇（知识库图标的位置，没报上来就回画板上沿中间），否则回小熊。 */
-  function kbHome() {
-    const board = getBoard();
-    const boardViewport = getBoardViewport();
-    if (board && !board.isDestroyed() && board.isVisible() && !board.isMinimized?.()) {
-      const b = board.getContentBounds();
-      const home = boardViewport?.kbHome;
-      return { board: true, to: home ? { x: b.x + home.x, y: b.y + home.y } : { x: b.x + b.width / 2, y: b.y + 80 } };
-    }
-    const bear = pet?.bounds?.();
-    return bear ? { board: false, to: { x: bear.x + bear.width * 0.5, y: bear.y + bear.height * 0.56 } } : null;
-  }
-
   /**
    * 小熊头收回知识库（用户 12-01：原来一下就没了，没意思）：整张拍成一张纸飞回去，和桌面贴收回同一套动画。
    * 小镇开着：飞回知识库图标或收起的小抽屉，落点弹一下。
@@ -74,7 +60,7 @@ function createKbWindow({
   function close() {
     const win = kbWin;
     if (!win || win.isDestroyed() || win.flyingHome) return;
-    const target = kbHome();
+    const target = getHome();
     if (!fx?.fly || !target || !win.isVisible() || win.isMinimized?.()) { win.close(); return; }
     win.flyingHome = true;
     const rect = win.getContentBounds();
@@ -82,11 +68,7 @@ function createKbWindow({
       if (win.isDestroyed() || kbWin !== win) return;
       const flight = fx.fly({ rect, to: target.to, color: '#fffdf8', image });
       void flight.shown.then(() => { if (!win.isDestroyed()) win.close(); });
-      void flight.arrived.then(() => {
-        const board = getBoard();
-        if (!target.board) pet?.react?.('gulp');
-        else if (board && !board.isDestroyed()) board.webContents.send('town:kb-home');
-      });
+      void flight.arrived.then(target.arrived);
     });
   }
 

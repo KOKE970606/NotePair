@@ -44,6 +44,9 @@
         cover.firstChild?.classList.toggle('is-unread', unread(letter));
       }
     });
+    window.PaperScroll?.update(pile);
+    const activeSheet = layer.querySelector('.letter-sheet');
+    if (activeSheet) window.PaperScroll?.update(activeSheet);
   }
   NotePair.onChange(labels);
 
@@ -73,6 +76,8 @@
   }
 
   function clearSheet() {
+    const sheet = layer.querySelector('.letter-sheet');
+    if (sheet) window.PaperScroll?.destroy(sheet);
     layer.textContent = '';
     layer.hidden = true;
     delete layer.dataset.state;
@@ -115,6 +120,7 @@
     });
     pile.scrollTop = scrollTop;
     pile.scrollLeft = scrollLeft;
+    window.PaperScroll?.update(pile);
     select(Math.max(0, index));
     if (focusList || returnFocus) {
       const target = cards[letters.findIndex(item => item.key === focusKey)] || cards[cur] || stack;
@@ -145,6 +151,7 @@
     return current.loading;
   }
 
+  window.PaperScroll?.mount(pile, { fade: 16, minThumb: 28, observe: 'children' });
   window.syncLetters = next => {
     const owner = next?.accountName && !next.needsLogin ? next.accountName : '';
     button.hidden = !owner;
@@ -201,6 +208,7 @@
     button.setAttribute('aria-expanded', 'true');
     pile.scrollLeft = pile.scrollTop = 0;
     applyInbox();
+    window.PaperScroll?.update(pile);
     (cards[0] || stack).focus({ preventScroll: true });
     void refresh();
   }
@@ -257,8 +265,14 @@
     const paper = window.LetterPaper.paper(letters[index]);
     paper.classList.add('letter-sheet');
     paper.tabIndex = 0;
+    const previous = layer.querySelector('.letter-sheet');
+    if (previous) window.PaperScroll?.destroy(previous);
     layer.textContent = '';
     layer.append(paper);
+    window.PaperScroll?.mount(paper, {
+      fade: 16, minThumb: 28, observe: 'children',
+      enabled: () => layer.dataset.state === 'open' && !stack.dataset.closing,
+    });
     layer.dataset.state = 'opening';
     layer.hidden = false;
     remember(letters[index]);
@@ -270,6 +284,7 @@
     }
     cover.hidden = true;
     layer.dataset.state = 'open';
+    window.PaperScroll?.update(paper);
     paper.focus({ preventScroll: true });
     applyInbox();
   }
@@ -277,6 +292,8 @@
   async function closeStack() {
     if (stack.hidden || stack.dataset.closing) return;
     stack.dataset.closing = '1';
+    const closingSheet = layer.querySelector('.letter-sheet');
+    if (closingSheet) window.PaperScroll?.update(closingSheet);
     const ticket = ++turn;
     cancelAnimations();
     if (layer.dataset.state === 'open' && !motion.matches) {

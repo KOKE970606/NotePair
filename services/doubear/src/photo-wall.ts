@@ -3,7 +3,8 @@ import { lstatSync, readFileSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import { isValidDateKey, SKETCH_COLOR, type ApiResult, type NoteAssetRow, type NoteStore } from './notes.ts';
+import { isValidDateKey, NOTE_BODY_MAX, SKETCH_COLOR, type ApiResult, type NoteAssetRow, type NoteStore } from './notes.ts';
+import { NoteReview } from './note-review.ts';
 
 // 历史和新相纸用同一个索引。游标只定位，不决定账号或数据范围。
 const VISIBLE = 'a.user_id = ? AND a.work_date <= ? AND a.note_id IS NULL AND a.deleted = 0';
@@ -233,6 +234,7 @@ function photoTags(members: Source[]): string[] {
 
 function wallItem(row: Source, tags: string[], copies: number, protect: boolean) {
   return { assetId: row.asset_id, noteId: row.note_id, workDate: row.work_date, createdAt: row.created_at,
+    captionVersion: row.note_id === null ? row.row_version : 0,
     labelText: row.label_text, labelDate: row.label_date, frame: row.frame, tapeLayout: row.tape_layout, tapeCount: row.tape_count,
     width: row.width, height: row.height, size: row.size, rot: row.rot, mime: row.mime, name: row.name,
     bytes: row.byte_size, rowVersion: row.row_version, tags, copies, protected: protect };
@@ -280,7 +282,18 @@ export async function listWallPhotos(store: NoteStore, user: string, today: stri
       .sort((a, b) => b.count - a.count || compare(a.name, b.name));
     const related = filters.length ? counts(matched).filter(item => item.count < total) : [];
     const sorted = new Map([...matched].sort(([a], [b]) => compare(a, b)));
-    return { status: 200, body: { ownerId: user, scope: 'wall', date, from, to, items: items.slice(0, pageSize), nextCursor,
+    // 分组、排序和分页结束后，只加载这一页代表图的独立墙备注。
+    const page = items.slice(0, pageSize);
+    const find = boardCaptionQuery(store);
+    for (const item of page) {
+      if (item.noteId === null) continue;
+      const own = find.get(user, item.assetId);
+      if (own) {
+        item.labelText = String(own.caption);
+        item.captionVersion = Number(own.version);
+      }
+    }
+    return { status: 200, body: { ownerId: user, scope: 'wall', date, from, to, items: page, nextCursor,
       count, bytes, sourceCount, sourceBytes, total, tags: counts(all), related, suggested: suggestTags(sorted, total, !!filters.length) } };
   });
 }
@@ -314,6 +327,44 @@ function currentPhoto(store: NoteStore, userId: string, today: string, ref: Phot
 }
 
 type PhotoRef = { id: string; date: string; rowVersion: number; noteId?: string | null };
+
+function boardCaptionQuery(store: NoteStore) {
+  return store.db.prepare('SELECT caption, version FROM note_wall_captions WHERE user_id = ? AND asset_id = ?');
+}
+
+// 单条写入不经过同图分组和整张相纸的摆放接口。板图只在墙上覆盖原有文字。
+export function saveWallCaption(store: NoteStore, user: string, today: string, body: Record<string, unknown>): ApiResult {
+  const { assetId, workDate, noteId, baseRow, captionVersion, labelText } = body;
+  if (Object.keys(body).length !== 8 || body.expectedOwnerId !== user || body.scope !== 'wall' ||
+      typeof assetId !== 'string' || !/^[\w-]{8,80}$/.test(assetId) || !isValidDateKey(workDate) ||
+      !(noteId === null || (typeof noteId === 'string' && /^[\w-]{8,80}$/.test(noteId))) ||
+      typeof baseRow !== 'number' || !Number.isSafeInteger(baseRow) || baseRow < 1 ||
+      typeof captionVersion !== 'number' || !Number.isSafeInteger(captionVersion) || captionVersion < 0 ||
+      typeof labelText !== 'string' || labelText.length > NOTE_BODY_MAX || /[<>\0\p{Cs}]/u.test(labelText))
+    return invalid('请核对相纸和备注');
+  return store.tx(() => {
+    const row = currentPhoto(store, user, today, { id: assetId, date: workDate, noteId, rowVersion: baseRow });
+    if (!row) return conflict('图片来源已变化，请刷新照片墙');
+    const own = noteId === null ? undefined : boardCaptionQuery(store).get(user, assetId);
+    if (captionVersion !== (noteId === null ? baseRow : own?.version ?? 0))
+      return conflict('备注已变化，请刷新照片墙');
+    const changed = labelText !== (own?.caption ?? row.label_text);
+    if (changed && noteId === null) {
+      NoteReview.keepAfterCaption(store, user, workDate, assetId, labelText);
+      const updated = store.db.prepare(`UPDATE note_assets SET label_text = ?, row_version = row_version + 1, updated_at = ?
+        WHERE user_id = ? AND asset_id = ? AND note_id IS NULL AND row_version = ?`)
+        .run(labelText, new Date().toISOString(), user, assetId, baseRow);
+      if (updated.changes !== 1) throw Error('相纸已变化');
+    } else if (changed) {
+      store.db.prepare(`INSERT INTO note_wall_captions (user_id, asset_id, caption, version) VALUES (?, ?, ?, ?)
+        ON CONFLICT (user_id, asset_id) DO UPDATE SET caption = excluded.caption, version = excluded.version`)
+        .run(user, assetId, labelText, captionVersion + 1);
+    }
+    return { status: 200, body: { ok: true, ownerId: user, assetId, workDate, noteId, labelText,
+      rowVersion: baseRow + Number(changed && noteId === null), captionVersion: captionVersion + Number(changed) } };
+  });
+}
+
 type TaggedPhoto = PhotoRef & { tags: string[] };
 function tagsOf(store: NoteStore, row: NoteAssetRow) {
   return store.db.prepare('SELECT tag FROM note_photo_tags WHERE user_id = ? AND asset_id = ? ORDER BY tag')
@@ -460,6 +511,7 @@ function finishPurge(store: NoteStore, row: NoteAssetRow): void {
       .run(new Date().toISOString(), userId, assetId, row.row_version);
     if (result.changes !== 1) throw new Error('相纸的删除标记已经变更');
     db.prepare('DELETE FROM note_photo_tags WHERE user_id = ? AND asset_id = ?').run(userId, assetId);
+    db.prepare('DELETE FROM note_wall_captions WHERE user_id = ? AND asset_id = ?').run(userId, assetId);
     // 旧客户端重放上传、摆放、恢复时只能收到永久删除标记，也清掉回执里的旧备注。
     db.prepare(`UPDATE note_ops SET response = ? WHERE user_id = ? AND kind LIKE 'asset.%'
       AND json_valid(response) AND json_extract(response, '$.asset.assetId') = ?`)

@@ -25,8 +25,8 @@ contextBridge.exposeInMainWorld('doubearTown', {
   // 抽屉里把收纳盒拖过阈值再松手：即使松在小镇窗口外面，也在那个屏幕位置生成一盒。盒子不进画板。
   spawnTrayBox: point => ipcRenderer.invoke('town:spawn-tray-box', point),
   onKbOriginal: fn => ipcRenderer.on('town:kb-original', (_event, target) => fn(target)),
-  // 知识库收回、钻回小镇时：知识库图标（或小抽屉）弹一下。
-  onKbHome: fn => ipcRenderer.on('town:kb-home', () => fn()),
+  // 收回知识库或照片墙时，相应图标（或小抽屉）弹一下。
+  onKbHome: fn => ipcRenderer.on('town:kb-home', (_event, kind) => fn(kind)),
   passThrough: value => ipcRenderer.send('town:pass-through', value === true),
   // 桌面贴亮着时问一下鼠标还在不在纸上（窗口里的坐标）。
   cursor: () => ipcRenderer.invoke('town:cursor'),

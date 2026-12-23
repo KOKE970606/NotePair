@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { EventLog } from './events.ts';
 import type { KnowledgeBase } from './kb.ts';
 import { changeWallPhoto, listPhotos, listWallPhotos, photoGone, photoImage, purgeDuplicate, purgePhoto,
-  recoverPhotoPurges, tagPhoto, tagPhotos } from './photo-wall.ts';
+  recoverPhotoPurges, saveWallCaption, tagPhoto, tagPhotos } from './photo-wall.ts';
 import { STICKER_MAX, StickerStore, validSticker, validStickerChange, type BoardSticker, type Sticker, type StickerChange } from './stickers.ts';
 import type { SessionUser } from './users.ts';
 
@@ -1434,6 +1434,7 @@ export function createNotesApi(opts: {
           if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
           const row = store.getAsset(userId, body.assetId);
           if (row?.purged) return photoGone(row);
+          if (path === '/api/notes/photos/caption') return saveWallCaption(store, userId, today, body);
           const duplicate = path === '/api/notes/photos/purge-duplicate';
           const confirmed = path === '/api/notes/photos/purge-confirmed' || duplicate;
           if (path === '/api/notes/photos/tag' || path === '/api/notes/photos/purge' || confirmed) {

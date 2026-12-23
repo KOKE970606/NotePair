@@ -35,7 +35,11 @@ test('整理页的原始日期不随时区变化，截止时间取账号时区�
   const context = vm.createContext({
     NotePair: ui, dayFormat, state: { timezone: 'Asia/Shanghai' }, isHistory: () => true,
     dayLabel: day => dayFormat(day, { month: 'short', day: 'numeric' }),
-    document: { querySelector: () => rerun, createElement: () => ({}) },
+    floatId: null, PaperScroll: { mount() {}, update() {} },
+    document: {
+      querySelector: () => rerun, createElement: () => ({}),
+      getElementById: () => ({ addEventListener() {} }),
+    },
   });
   vm.runInContext(read('board-words.js'), context);
   vm.runInContext(read('town-review.js'), context);

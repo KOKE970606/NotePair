@@ -8,7 +8,7 @@ import { RETRY_MAX, retryNextAt } from './retry.ts';
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
 type Source = { notes: Array<{ noteId: string; revision?: number; text: string; sketch?: true; includeLegacy?: true }>; photos: Photo[] };
 type ReviewRow = {
-  source_key: string; source_json: string; result_json: string | null;
+  source_key: string; source_json: string; result_json: string | null; wall_caption_key: string | null;
   claim: string | null; retry_at: number; attempts: number; filled_body: string | null;
 };
 type PreviewRow = { source_key: string; result_json: string; captured_at: string };
@@ -100,20 +100,43 @@ export class NoteReview {
     this.now = now;
   }
 
-  private row(user: string, date: string): ReviewRow | undefined {
-    return this.db.prepare('SELECT * FROM note_daily_reviews WHERE user_id = ? AND work_date = ?')
+  private static saved(db: DatabaseSync, user: string, date: string): ReviewRow | undefined {
+    return db.prepare('SELECT * FROM note_daily_reviews WHERE user_id = ? AND work_date = ?')
       .get(user, date) as ReviewRow | undefined;
   }
 
+  private row(user: string, date: string) {
+    return NoteReview.saved(this.db, user, date);
+  }
+
+  // 单条改注不重写已经生成的纪要和依据。只有改前整份来源仍匹配，才接受改后这一份指纹。
+  static keepAfterCaption(store: NoteStore, user: string, date: string, assetId: string, text: string) {
+    const row = this.saved(store.db, user, date);
+    if (!row?.result_json) return;
+    const source = this.captureFrom(store, user, date);
+    const photo = source.photos.find(item => item.assetId === assetId && item.noteId === null);
+    if (!photo) return;
+    const key = () => createHash('sha256').update(JSON.stringify(source)).digest('hex');
+    const before = key();
+    if (before !== row.source_key && before !== row.wall_caption_key) return;
+    photo.note = text;
+    store.db.prepare('UPDATE note_daily_reviews SET wall_caption_key = ? WHERE user_id = ? AND work_date = ?')
+      .run(key(), user, date);
+  }
+
   private capture(user: string, date: string, manual = false): Source {
+    return NoteReview.captureFrom(this.notes, user, date, manual);
+  }
+
+  private static captureFrom(store: NoteStore, user: string, date: string, manual = false): Source {
     const photos = new Map<string, Photo>();
-    const rows = this.notes.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
-    const filledBody = this.row(user, previousDate(date))?.filled_body;
+    const rows = store.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
+    const filledBody = this.saved(store.db, user, previousDate(date))?.filled_body;
     const notes: Source['notes'] = [];
     // 手动整理过的旧板保留在本日来源，后台不会再次把它从既有纪要中删掉。
     const reviewed = new Set<string>();
     if (!manual && rows.some(row => row.sketch_before_review != null)) {
-      const saved = this.row(user, date);
+      const saved = this.saved(store.db, user, date);
       if (saved) {
         const source = JSON.parse(saved.source_json) as Source;
         if (Array.isArray(source?.notes)) for (const n of source.notes) if (n?.includeLegacy) reviewed.add(n.noteId);
@@ -129,7 +152,7 @@ export class NoteReview {
         const text = sketchDraft(row.body);
         if (!text) continue;
         if (!includeLegacy && before != null) {
-          const old = this.notes.revision(user, row.note_id, before);
+          const old = store.revision(user, row.note_id, before);
           if (!old || text === sketchDraft(old.body)) continue;
         }
         // 修订还包括移动、贴图、笔迹等。只按整理所需的文字和关系判断是否该重理。
@@ -138,7 +161,7 @@ export class NoteReview {
       }
       const images = parseNoteBody(row.body, row.format_version)?.images ?? [];
       for (const image of images) {
-        if (this.notes.getAsset(user, image.assetId)?.deleted !== 0) continue;
+        if (store.getAsset(user, image.assetId)?.deleted !== 0) continue;
         photos.set(image.assetId, { assetId: image.assetId, noteId: row.note_id, date: image.labelDate, note: image.labelText });
       }
       // 饮品一排：不把一串时间交给模型，由程序算好一行事实（「喝水 1.6L（8 瓶）」「咖啡 2 杯（约 200mg 咖啡因）」）。
@@ -152,7 +175,7 @@ export class NoteReview {
         (row.content_rev === 1 && UNTOUCHED_STARTERS.includes(text) || row.content_rev === 2 && row.body === filledBody);
       if (images.length || text && !automatic) notes.push({ noteId: row.note_id, revision: row.content_rev, text: automatic ? '' : text });
     }
-    for (const image of this.notes.listAssetsByDate(user, date)) {
+    for (const image of store.listAssetsByDate(user, date)) {
       if (!photos.has(image.asset_id)) photos.set(image.asset_id, {
         assetId: image.asset_id, noteId: null, date: image.label_date, note: image.label_text,
       });
@@ -163,7 +186,9 @@ export class NoteReview {
   read(user: string, date: string) {
     const row = this.row(user, date);
     if (!row?.result_json) return { status: row?.claim ? 'running' : 'pending' };
-    if (JSON.stringify(this.capture(user, date)) !== row.source_json) return { status: 'pending' };
+    const json = JSON.stringify(this.capture(user, date));
+    if (json !== row.source_json && (!row.wall_caption_key ||
+        createHash('sha256').update(json).digest('hex') !== row.wall_caption_key)) return { status: 'pending' };
     const sources = JSON.parse(row.source_json) as Source;
     return { status: 'ready', result: JSON.parse(row.result_json) as Summary, sources, sketchIds: sketchIds(sources) };
   }
@@ -386,7 +411,7 @@ export class NoteReview {
     this.db.prepare(`
       INSERT INTO note_daily_reviews (user_id, work_date, source_key, source_json, result_json) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key, source_json = excluded.source_json,
-        result_json = excluded.result_json, claim = NULL, retry_at = 0
+        result_json = excluded.result_json, wall_caption_key = NULL, claim = NULL, retry_at = 0
     `).run(user, date, sourceKey, json, JSON.stringify(result));
     this.verifiedDays.delete(`${user}\0${date}`);
     this.verifiedDays.delete(`${user}\0${this.nextDate(date)}`);
@@ -441,12 +466,12 @@ export class NoteReview {
           const json = JSON.stringify(source);
           const key = createHash('sha256').update(json).digest('hex');
           let row = this.row(user, date);
-          if (row?.source_key !== key) {
+          if (row?.source_key !== key && !(row?.result_json && row.wall_caption_key === key)) {
             didMutateOrAsync = true;
             this.db.prepare(`
               INSERT INTO note_daily_reviews (user_id, work_date, source_key, source_json) VALUES (?, ?, ?, ?)
               ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key,
-                source_json = excluded.source_json, result_json = NULL, claim = NULL, retry_at = 0, attempts = 0
+                source_json = excluded.source_json, wall_caption_key = NULL, result_json = NULL, claim = NULL, retry_at = 0, attempts = 0
             `).run(user, date, key, json);
             row = this.row(user, date);
           }

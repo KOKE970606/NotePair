@@ -140,6 +140,14 @@ CREATE TABLE IF NOT EXISTS note_photo_tags (
   tag TEXT NOT NULL,
   PRIMARY KEY (user_id, asset_id, tag)
 );
+-- 板内图片的墙备注不属于图元或相纸。空串也是有效的覆盖。
+CREATE TABLE IF NOT EXISTS note_wall_captions (
+  user_id TEXT NOT NULL,
+  asset_id TEXT NOT NULL,
+  caption TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  PRIMARY KEY (user_id, asset_id)
+);
 -- 自定义贴纸只在账号的库里各存一份。画板与草图引用同一图案，不建相纸。
 CREATE TABLE IF NOT EXISTS sticker_library (
   user_id TEXT NOT NULL,
@@ -208,6 +216,9 @@ export class DouBearStore {
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_photo_tag ON note_photo_tags(user_id, tag, asset_id)');
     // 每日整理的自动重试次数。旧库没有这一列：补上，已有的行默认 0。
     const reviewCols = this.db.prepare('PRAGMA table_info(note_daily_reviews)').all() as Array<{ name: string }>;
+    if (!reviewCols.some(col => col.name === 'wall_caption_key')) {
+      this.db.exec('ALTER TABLE note_daily_reviews ADD COLUMN wall_caption_key TEXT');
+    }
     if (!reviewCols.some((col) => col.name === 'attempts')) {
       this.db.exec('ALTER TABLE note_daily_reviews ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
     }

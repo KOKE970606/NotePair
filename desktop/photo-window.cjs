@@ -2,27 +2,64 @@
 const path = require('node:path');
 const { openDrawerWindow, frontDrawerWindow } = require('./fx-layer.cjs');
 const { defaultPhotoText } = require('./photo-words.js');
+const { validCaption, matchesCaption } = require('./photo-caption.cjs');
 
 // 照片墙只共享登录账号，不跟随小镇收回或切换日期。窗口一次只拿到一页的原图权限。
-function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText = defaultPhotoText }) {
+function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, getHome, photoText = defaultPhotoText }) {
   const word = (key, params) => photoText('photoNative.' + key, params);
   const deleteButtons = () => [word('cancel'), word('delete')];
   const clean = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 160);
-  let current = null, confirming = false;
+  let current = null, returning = null, confirming = false;
   const refused = { status: 403, data: {} };
   const alive = session => session && session === current && !session.win.isDestroyed() && store.photoOwner() === session.owner;
   function caller(event) {
-    if (alive(current) && event.sender === current.win.webContents && event.senderFrame === event.sender.mainFrame) return current;
+    if (alive(current) && !current.win.flyingHome && event.sender === current.win.webContents && event.senderFrame === event.sender.mainFrame) return current;
     return null;
   }
+  // 退出、换号、权限失效必须立即销毁，不拍照，也不把迟到的落点反馈带给下一扇窗。
   function close() {
+    returning = null;
     const session = current;
     current = null;
     if (session && !session.win.isDestroyed()) session.win.destroy();
   }
+  // 只在页面确认没有待存备注后飞回。实窗留到动画层画出第一帧，收尾超时由 fx.fly 统一处理。
+  async function flyHome(session) {
+    const { win, owner } = session;
+    win.flyingHome = true;
+    returning = session;
+    let timer;
+    try {
+      if (!store.snapshot().accountEditable || !fx?.fly || !win.isVisible() || win.isMinimized?.()) return;
+      const target = getHome();
+      if (!target) return;
+      const rect = win.getContentBounds();
+      const capture = await Promise.race([
+        win.webContents.capturePage(),
+        new Promise(resolve => { timer = setTimeout(resolve, 850); }),
+      ]);
+      clearTimeout(timer);
+      if (!capture || !alive(session) || !store.snapshot().accountEditable || !win.isVisible() || win.isMinimized?.()) return;
+      const image = capture.toDataURL();
+      if (!image.startsWith('data:image/')) return;
+      const flight = fx.fly({ rect, to: target.to, color: '#fffdf8', image });
+      await Promise.all([flight.shown.then(() => {
+        if (current === session) win.destroy();
+      }), flight.arrived]);
+      if (returning === session && store.photoOwner() === owner && store.snapshot().accountEditable) target.arrived();
+    } catch {
+      // 截图或动画层不可用时照常关窗。此处不记录相片或窗口内容。
+    } finally {
+      clearTimeout(timer);
+      if (returning === session) returning = null;
+      if (current === session) close();
+    }
+  }
   function sync(state) {
+    if (returning && (!state.accountEditable || store.photoOwner() !== returning.owner)) close();
     if (!current) return;
     if (!alive(current) || !state.accountEditable) { close(); return; }
+    if (current.win.flyingHome) return;
     // 不随每一次挪贴重读整墙。日期变化、相纸增减、批注和上传落盘才通知。
     const key = JSON.stringify([state.viewDate, state.today, state.sketchPhotoKey,
       state.items.filter(i => i.kind === 'photo').map(i => [i.id, i.rowVersion, i.dirty])]);
@@ -32,7 +69,7 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
     }
   }
   function open(at) {
-    if (current && !alive(current)) close();
+    if (returning || (current && !alive(current))) close();
     const owner = store.photoOwner?.();
     if (!owner || !store.snapshot().accountEditable) return;
     if (current) return frontDrawerWindow(current.win);
@@ -51,6 +88,7 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
       },
       attach(win) {
         const session = current = { win, owner, page: new Map(), request: 0, deleting: false };
+        win.on('close', event => { if (win.flyingHome) event.preventDefault(); });
         win.on('closed', () => { if (current === session) current = null; });
         attachGuards(win);
         watchFront(win);
@@ -59,7 +97,11 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
     });
   }
 
-  ipcMain.on('photos:close', event => { if (caller(event) && !current.deleting) close(); });
+  ipcMain.on('photos:close', event => {
+    if (current && !alive(current)) { close(); return; }
+    const session = caller(event);
+    if (session && !session.deleting && !session.captioning) void flyHome(session);
+  });
   ipcMain.on('photos:drag', (event, x, y) => { if (caller(event)) dragWindow(current.win, x, y); });
   ipcMain.on('photos:toggle-maximize', event => {
     const win = caller(event)?.win;
@@ -67,7 +109,7 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
   });
   ipcMain.handle('photos:list', async (event, options) => {
     const session = caller(event);
-    if (!session || session.deleting) return refused;
+    if (!session || session.deleting || session.captioning) return refused;
     const request = ++session.request;
     const { cursor, tag, date } = options || {};
     const today = store.snapshot().today;
@@ -80,10 +122,32 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
           result.data.items.some(item => item.workDate !== date))) return refused;
       session.date = date;
       session.page = new Map(result.data.items.map(item => [item.assetId, { name: item.name, day: item.workDate,
+        noteId: item.noteId, captionVersion: item.captionVersion, labelText: item.labelText,
         rowVersion: item.rowVersion, protected: !!item.noteId || item.copies > 1 || item.protected === true }]));
       return { ...result, data: { ...result.data, today } };
     }
     return result;
+  });
+  ipcMain.handle('photos:caption', async (event, assetId, baseRow, captionVersion, labelText) => {
+    const session = caller(event);
+    const item = session?.page.get(assetId);
+    if (!item || session.deleting || session.captioning || confirming || !store.snapshot().accountEditable) return refused;
+    if (!Number.isSafeInteger(item.captionVersion) || item.captionVersion < 0) return { status: 501, data: {} };
+    if (!validCaption(labelText)) return { status: 400, data: {} };
+    if (item.rowVersion !== baseRow || item.captionVersion !== captionVersion) return { status: 409, data: {} };
+    const input = { scope: 'wall', assetId, workDate: item.day, noteId: item.noteId, baseRow, captionVersion, labelText };
+    session.captioning = true;
+    ++session.request;
+    try {
+      const { status, data } = await store.photoWall('caption', input);
+      if (!alive(session) || session.page.get(assetId) !== item) return refused;
+      if (status !== 200) return { status, data: {} };
+      if (!matchesCaption(data, session.owner, input, labelText !== item.labelText)) return { status: 502, data: {} };
+      Object.assign(item, { rowVersion: data.rowVersion, captionVersion: data.captionVersion, labelText });
+      return { status, data };
+    } catch {
+      return { status: 0, data: {} };
+    } finally { session.captioning = false; }
   });
   ipcMain.handle('photos:image', async (event, id, full) => {
     const session = caller(event);
@@ -104,13 +168,14 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
   });
   ipcMain.handle('photos:tag', async (event, assetId, tag, action) => {
     const session = caller(event);
-    if (!session?.page.has(assetId) || session.deleting || typeof tag !== 'string' || !['add', 'remove'].includes(action)) return refused;
+    if (!session?.page.has(assetId) || session.deleting || session.captioning ||
+        typeof tag !== 'string' || !['add', 'remove'].includes(action)) return refused;
     const result = await store.photoWall('tag', { assetId, tag, action, scope: 'wall', ...(session.date && { date: session.date }) });
     return alive(session) ? result : refused;
   });
   ipcMain.handle('photos:purge', async (event, ids) => {
     const session = caller(event);
-    if (!session || !dialog || session.deleting || session.saving || confirming || !Array.isArray(ids) || !ids.length || ids.length > 60 ||
+    if (!session || !dialog || session.deleting || session.captioning || session.saving || confirming || !Array.isArray(ids) || !ids.length || ids.length > 60 ||
         new Set(ids).size !== ids.length || !ids.every(id => session.page.has(id))) return refused;
     if (ids.some(id => session.page.get(id).protected)) return refused;
     const selection = ids.map(assetId => ({ assetId, baseRow: session.page.get(assetId).rowVersion, scope: 'wall' }));
@@ -144,7 +209,7 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
   async function confirmPurge({ owner, accountName, photo }, reread) {
     const session = current;
     const active = () => store.photoOwner() === owner && (!session || alive(session));
-    if (!dialog || !active() || confirming || session?.deleting || session?.saving) {
+    if (!dialog || !active() || confirming || session?.deleting || session?.captioning || session?.saving) {
       throw Error(word('unavailable'));
     }
     confirming = true;
@@ -178,7 +243,7 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
   async function confirmCleanup({ owner, accountName, rows }, recheck, check) {
     const session = current;
     const active = () => store.photoOwner() === owner && (!session || alive(session));
-    if (!dialog || !active() || confirming || session?.deleting || session?.saving) throw Error(word('unavailable'));
+    if (!dialog || !active() || confirming || session?.deleting || session?.captioning || session?.saving) throw Error(word('unavailable'));
     confirming = true;
     const removed = [];
     try {
