@@ -39,6 +39,11 @@
   let lastSpawnToken = 0;
   let lastStateSeq = 0;
   let rafId = 0;
+  let doubleClickMs = 500;
+  let renamingItem = null;
+  let pendingRename = 0;
+  let savingRename = false;
+  let lastClick = null;
 
   // 动态创建时先填一次，之后由公共语言引擎原位更新。只标记固定文案，不碰输入值和项目名称。
   function bindWord(el, id, ...attrs) {
@@ -94,7 +99,7 @@
   let shapeRaf = 0;
   let shapeWasFull = false;
   function syncStageShapeNow() {
-    const full = !!(activeDrag || editingBoxId || armedTearBoxId);
+    const full = !!(activeDrag || editingBoxId || armedTearBoxId || renamingItem);
     shapeWasFull = full;
     if (full) {
       api.setStageShape(null);
@@ -124,7 +129,7 @@
     api.setStageShape(rects);
   }
   function syncStageShape(immediate = false) {
-    if (immediate || activeDrag || editingBoxId || armedTearBoxId || shapeWasFull || typeof window.requestAnimationFrame !== 'function') {
+    if (immediate || activeDrag || editingBoxId || armedTearBoxId || renamingItem || shapeWasFull || typeof window.requestAnimationFrame !== 'function') {
       if (shapeRaf && typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(shapeRaf);
         shapeRaf = 0;
@@ -195,7 +200,7 @@
     currentBoxId = domBoxMap.has(boxId) ? boxId : null;
     domBoxMap.get(currentBoxId)?.classList.add('is-current');
     selectedKeys = keys;
-    if (!focus || editingBoxId) return;
+    if (!focus || editingBoxId || renamingItem) return;
     if (currentBoxId || selectedKeys.size) api.focusWindow(true);
     else if (hadFocus) api.focusWindow(false);
   }
@@ -404,6 +409,7 @@
     el.addEventListener('dblclick', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      cancelPendingRename();
       if (e.ctrlKey) return;
       const rec = domDeskMap.get(it.key);
       if (rec && rec.item) api.launchItem(rec.item.parsePath);
@@ -440,6 +446,7 @@
     cell.addEventListener('dblclick', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      cancelPendingRename();
       if (e.ctrlKey) return;
       const cur = findBoxItem(cell.dataset.boxId, it.key);
       if (!cur) return;
@@ -817,12 +824,136 @@
     return null;
   }
 
+  function cancelPendingRename() {
+    if (pendingRename) window.clearTimeout(pendingRename);
+    pendingRename = 0;
+  }
+
+  function cancelRename() {
+    cancelPendingRename();
+    const editor = renamingItem;
+    if (!editor) return;
+    // 移除焦点元素时 Chromium 会同步触发 blur。先清状态，避免取消也提交或重入。
+    renamingItem = null;
+    editor.wrap.remove();
+    editor.el.classList.remove('is-renaming');
+    syncStageShape();
+  }
+
+  async function beginRename(item, boxId) {
+    if (!item || item.isVirtual || renamingItem || savingRename || pasting || nativeFileDrags.size) return;
+    const { key, parsePath } = item;
+    const el = iconFor(key);
+    if (!el || selectedKeys.size !== 1 || !selectedKeys.has(key)) return;
+    cancelPendingRename();
+    const wrap = document.createElement('span');
+    wrap.className = 'desk-editor';
+    const input = document.createElement('input');
+    input.className = 'desk-rename';
+    input.value = item.name;
+    input.setAttribute('aria-label', item.name);
+    const editor = renamingItem = { key, boxId, parsePath, el, wrap, input };
+    for (const type of ['pointerdown', 'dblclick', 'contextmenu']) {
+      wrap.addEventListener(type, e => e.stopPropagation());
+    }
+    input.addEventListener('compositionstart', () => { editor.composing = true; });
+    input.addEventListener('compositionend', () => {
+      editor.composing = false;
+      if (editor.finish) void commitRename(editor);
+    });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.isComposing || editor.composing || e.keyCode === 229) return;
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        e.preventDefault();
+        if (e.key === 'Escape') cancelRename();
+        else void commitRename(editor);
+      }
+    });
+    input.addEventListener('blur', () => {
+      // 切去语言菜单会暂时失去窗口焦点，保留草稿。舞台内点别处或 Tab 才提交。
+      if (document.hasFocus()) void commitRename(editor);
+    });
+    wrap.appendChild(input);
+    el.classList.add('is-renaming');
+    el.appendChild(wrap);
+    api.focusWindow(true);
+    input.focus();
+    input.select();
+    syncStageShape();
+
+    // 先接住键入。主进程核对源身份后才知道带点的名字是文件夹还是带后缀的文件。
+    const ready = await api.beginRename({ key, boxId, parsePath }).catch(() => null);
+    if (renamingItem !== editor) return;
+    if (!ready?.ok) {
+      cancelRename();
+      showNotice('tray.rename');
+      return;
+    }
+    editor.token = ready.token;
+    editor.stem = ready.stem;
+    if (input.value === item.name && !editor.composing && input.value !== ready.stem) {
+      input.value = ready.stem;
+      input.select();
+    }
+    if (!ready.directory && item.name.startsWith(ready.stem + '.')) {
+      const suffix = document.createElement('span');
+      suffix.className = 'desk-suffix';
+      suffix.textContent = item.name.slice(ready.stem.length);
+      wrap.appendChild(suffix);
+    }
+    if (editor.finish) void commitRename(editor);
+  }
+
+  async function commitRename(editor) {
+    if (!editor || renamingItem !== editor) return;
+    if (!editor.token || editor.composing) {
+      editor.finish = true;
+      return;
+    }
+    const { input, key, boxId, parsePath, token, stem } = editor;
+    const next = input.value;
+    cancelRename();
+    if (next === stem) return;
+    const selection = selectedKeys;
+    savingRename = true;
+    const result = await api.renameItem(key, boxId, next, parsePath, token).catch(() => null);
+    if (result?.state) applyFullState(result.state, { suppressAnim: true });
+    savingRename = false;
+    if (result?.ok && selection === selectedKeys && result.key && iconFor(result.key)) {
+      // 主进程可能先推送换键后的清单。保留期间用户主动改选的目标。
+      setSelection(new Set([result.key]), boxId, false);
+    } else if (!currentBoxId && !selectedKeys.size && !editingBoxId) {
+      api.focusWindow(false);
+    }
+    if (!result?.ok) {
+      const reason = result?.reason;
+      showNotice(reason === 'exists' ? 'tray.renameExists'
+        : ['invalid', 'empty', 'dot', 'char', 'reserved', 'trail', 'long'].includes(reason) ? 'tray.renameInvalid'
+        : !result || ['check', 'storage', 'uncertain'].includes(reason) ? 'tray.checkRename'
+        : 'tray.rename');
+    }
+  }
+
+  function scheduleRename(readSource, boxId) {
+    const selection = selectedKeys;
+    pendingRename = window.setTimeout(() => {
+      pendingRename = 0;
+      if (selection === selectedKeys && !cancelPointer) void beginRename(readSource(), boxId);
+    }, doubleClickMs);
+  }
+
   /* ============ 统一拖拽图标（桌面散落 / 盒内调序 / 跨盒 / 拖回桌面） ============ */
   function bindItemDrag(el, itemKey) {
     el.addEventListener('pointerdown', (e) => {
+      cancelPendingRename();
       if (e.button !== 0) return;
       e.stopPropagation();
+      if (renamingItem) return;
       closePopups(true);
+      const quick = lastClick?.key === itemKey && e.timeStamp - lastClick.time <= doubleClickMs;
+      const canRename = !quick && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey &&
+        selectedKeys.size === 1 && selectedKeys.has(itemKey) && e.target.closest('.desk-name, .ico-label');
       const sourceBoxId = el.dataset.boxId || null;
       const readSource = () => sourceBoxId ? findBoxItem(sourceBoxId, itemKey) : domDeskMap.get(itemKey)?.item;
       const item = readSource();
@@ -925,7 +1056,13 @@
         dragPreview = null;
 
         if (!moved) {
-          if (!cancelled) selectItem(itemKey, sourceBoxId, e.ctrlKey);
+          if (!cancelled && currentSource()) {
+            lastClick = { key: itemKey, time: e.timeStamp };
+            selectItem(itemKey, sourceBoxId, e.ctrlKey);
+            if (canRename && !item.isVirtual && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
+              scheduleRename(currentSource, sourceBoxId);
+            }
+          }
           return;
         }
         if (cancelled) return;
@@ -1306,6 +1443,7 @@
       if (data.stateSeq < lastStateSeq) return;
       lastStateSeq = data.stateSeq;
     }
+    if (Number.isFinite(data.doubleClickMs) && data.doubleClickMs > 0) doubleClickMs = data.doubleClickMs;
     if (data.origin) origin = data.origin;
     if (data.workArea) workArea = data.workArea;
     if (Array.isArray(data.workAreas) && data.workAreas.length) workAreas = data.workAreas;
@@ -1313,11 +1451,16 @@
     if (data.artBaseUrl) artBase = data.artBaseUrl;
     boxes = Array.isArray(data.boxes) ? data.boxes : [];
     looseItems = Array.isArray(data.loose) ? data.loose : [];
+    if (renamingItem) {
+      const { key, boxId, parsePath } = renamingItem;
+      const source = boxId ? findBoxItem(boxId, key) : looseItems.find(it => it.key === key);
+      if (!source || source.isVirtual || source.parsePath !== parsePath) cancelRename();
+    }
     syncDom();
     if (currentBoxId || selectedKeys.size) {
       // 文件监视器也会推送原位刷新，别把它误判为用户另选了目标盒。
       setSelection(selectedKeys, currentBoxId, false);
-      if (!currentBoxId && !selectedKeys.size && !editingBoxId) api.focusWindow(false);
+      if (!currentBoxId && !selectedKeys.size && !editingBoxId && !savingRename) api.focusWindow(false);
     }
     if (data.notice) showNotice(window.trayNoticeId(data.notice));
     if ((!opts || !opts.suppressAnim) && data.spawn && data.spawn.token && data.spawn.token !== lastSpawnToken) {
@@ -1371,22 +1514,40 @@
     }
   }
 
+  // 盒子和图标的按下事件会停止冒泡，捕获阶段统一结束上一次单击或编辑。
+  document.addEventListener('pointerdown', (e) => {
+    cancelPendingRename();
+    if (renamingItem && !e.target.closest('.desk-editor')) void commitRename(renamingItem);
+  }, true);
   document.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.desk-icon, .phys-item, .customize-panel, .tear-confirm-slip, .js-edit, .js-tear')) return;
     closePopups(true);
     clearSelection();
   });
   window.addEventListener('keydown', async (e) => {
+    cancelPendingRename();
     if (e.key === 'Escape') {
       ++gesture;
       cancelPointer?.();
+      if (renamingItem) {
+        cancelRename();
+        return;
+      }
       closePopups(true);
       clearSelection();
       return;
     }
     const active = document.activeElement;
-    if (editingBoxId || cancelPointer || e.isComposing || e.defaultPrevented ||
+    if (renamingItem || editingBoxId || cancelPointer || e.isComposing || e.defaultPrevented ||
         active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA' || active?.isContentEditable) return;
+    if (e.key === 'F2' && !e.repeat && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && selectedKeys.size === 1) {
+      e.preventDefault();
+      const [key] = selectedKeys;
+      const boxId = iconFor(key)?.dataset.boxId || null;
+      const target = boxId ? findBoxItem(boxId, key) : domDeskMap.get(key)?.item;
+      await beginRename(target, boxId);
+      return;
+    }
     if (e.ctrlKey && !e.altKey && !e.shiftKey) {
       const key = e.key.toLowerCase();
       if (key === 'a' && (currentBoxId || selectedKeys.size)) {
@@ -1434,9 +1595,12 @@
     }
   });
 
+  window.addEventListener('pagehide', cancelRename);
   api.onBlur(() => {
     ++gesture;
     cancelPointer?.();
+    cancelPendingRename();
+    if (renamingItem) return;
     closePopups(true);
     clearSelection();
   });

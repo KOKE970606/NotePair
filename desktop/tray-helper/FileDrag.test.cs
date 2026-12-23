@@ -134,6 +134,8 @@ static class FileDragTest
         try {
             if (args.Length > 1) return IsolatedDrop.Run(args);
             Verify(args);
+            RecycleBinTest.Verify();
+            RenameTest.Verify(args[0]);
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

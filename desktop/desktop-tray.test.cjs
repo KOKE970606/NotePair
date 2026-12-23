@@ -120,6 +120,17 @@ function harness(preset, extra) {
       calls.push(`recycle:${parsePath}`);
       return { ok: true };
     },
+    async renameItem(parsePath, newName) {
+      calls.push(`rename:${parsePath}->${newName}`);
+      const dest = path.join(path.dirname(parsePath), newName);
+      fs.renameSync(parsePath, dest);
+      return { ok: true, item: { key: 'renamed-' + newName, name: path.parse(newName).name, parsePath: dest, isVirtual: false, iconPath: '' } };
+    },
+    onShellChange(listener) {
+      helper.shell = listener;
+      return () => { helper.shell = null; };
+    },
+    systemDoubleClickMs() { return 500; },
   };
   const ipc = fakeIpc();
   const windows = installWindows(ipc);
@@ -231,6 +242,90 @@ if (process.argv.includes('--browser')) test('无头舞台拖动后，图标、�
       await h.tray.stop();
       await page.close();
     }
+  }
+});
+
+if (process.argv.includes('--browser')) test('无头舞台窄盒与散放区：双击、慢点、F2、组合输入、换图和改名', async t => {
+  const { chromium } = require('playwright');
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  t.after(() => browser.close());
+  for (const scale of [1, 1.5]) {
+    const page = await browser.newPage({ viewport: { width: 500, height: 460 }, deviceScaleFactor: scale,
+      reducedMotion: scale === 1 ? 'no-preference' : 'reduce' });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(3000);
+    await page.addInitScript(() => {
+      const stem = '周五记录.临时草稿.' + 'LongName'.repeat(16);
+      const file = { key: 'file', name: stem + '.txt', parsePath: 'Q:/test/' + stem + '.txt' };
+      const shortcut = { key: 'link', name: stem, parsePath: 'Q:/test/' + stem + '.lnk', x: 30, y: 60 };
+      const bin = { key: 'bin', name: '回收站', parsePath: '::{test}', isVirtual: true };
+      const state = window.testStage = {
+        ok: true, origin: { x: 0, y: 0 }, workArea: { x: 0, y: 0, width: 500, height: 460 }, doubleClickMs: 120,
+        boxes: [{ id: 'one', x: 230, y: 80, cols: 2, rows: 2, color: 'mint', icon: 'code', title: '办公', items: [file, bin] }],
+        loose: [shortcut],
+      };
+      window.notePairLocale = { initial: 'zh-CN', onChange(fn) { window.changeLocale = fn; } };
+      window.actions = [];
+      window.trayStageApi = {
+        getState: async () => structuredClone(state), getFeel: async () => null, onState(fn) { window.pushStage = fn; },
+        stageReady() {}, onBlur() {}, setStageShape() {}, focusWindow() {},
+        launchItem() { window.actions.push('open'); },
+        beginRename: async () => ({ ok: true, stem, token: 'source', directory: false }),
+        async renameItem(key, boxId, next, parsePath, token) {
+          window.actions.push([key, boxId, next, token]);
+          return { ok: true, key };
+        },
+      };
+    });
+    await page.goto(require('node:url').pathToFileURL(path.join(__dirname, 'tray-stage.html')).href);
+    const cdp = await page.context().newCDPSession(page);
+    const editor = page.locator('.desk-rename');
+    for (const [key, label, boxId] of [['file', '.ico-label', 'one'], ['link', '.desk-name', null]]) {
+      const name = page.locator('[data-key="' + key + '"] ' + label);
+      await page.evaluate(() => { window.actions.length = 0; });
+      await name.dblclick();
+      await page.waitForTimeout(180);
+      assert.equal(await editor.count(), 0);
+      assert.deepEqual(await page.evaluate(() => window.actions), ['open']);
+      await name.click();
+      await editor.waitFor();
+      const size = await editor.evaluate(input => {
+        const bounds = input.closest('.glass-box, .desk-icon').getBoundingClientRect();
+        const r = input.parentElement.getBoundingClientRect();
+        return [bounds.width, r.width, r.height, r.left >= bounds.left && r.right <= bounds.right &&
+          r.top >= bounds.top && r.bottom <= bounds.bottom, input.selectionStart, input.selectionEnd,
+          input.value.length, input.nextElementSibling?.textContent || ''];
+      });
+      t.diagnostic('DPR ' + scale + ' ' + key + ' ' + JSON.stringify(size));
+      assert.ok(Math.abs(size[0] - (boxId ? 200 : 78)) < 1);
+      assert.ok(size[1] <= 75 && size[2] >= 14 && size[3]);
+      assert.deepEqual(size.slice(4), [0, size[6], size[6], boxId ? '.txt' : '']);
+      await editor.dblclick();
+      await page.keyboard.press('Escape');
+      assert.equal(await editor.count(), 0);
+      await page.keyboard.press('F2');
+      await editor.waitFor();
+      await page.keyboard.press('Delete');
+      await page.keyboard.insertText('周五');
+      await cdp.send('Input.imeSetComposition', { text: '带雨伞', selectionStart: 0, selectionEnd: 2 });
+      assert.deepEqual(await editor.evaluate(input => {
+        window.changeLocale('en');
+        window.testStage.boxes[0].items[1].iconUrl = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>';
+        window.pushStage(structuredClone(window.testStage));
+        window.changeLocale('zh-CN');
+        return [document.activeElement === input, input.value, input.selectionStart, input.selectionEnd];
+      }), [true, '周五带雨伞', 2, 4]);
+      await page.keyboard.press('Enter');
+      assert.equal(await editor.count(), 1);
+      await cdp.send('Input.insertText', { text: '带雨伞' });
+      if (boxId) await page.keyboard.press('Enter');
+      else await page.mouse.click(15, 420);
+      await editor.waitFor({ state: 'detached' });
+      assert.deepEqual(await page.evaluate(() => window.actions), ['open', [key, boxId, '周五带雨伞', 'source']]);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
   }
 });
 
@@ -1038,6 +1133,93 @@ test('连续下载的临时文件最迟 1800ms 核对，正式文件成批落地
   h.items.push(desktopItem('last', '最后一张', 20, 320));
   await h.tick(320);
   assert.ok(h.current().some(item => item.key === 'last'));
+});
+
+test('回收站空满只换图标，Shell 通知后合并刷新，状态不变不重推舞台', async t => {
+  const h = await watchedStage(t);
+  const bin = {
+    key: 'bin', name: '回收站', parsePath: '::{645FF040-5081-101B-9F08-00AA002F954E}',
+    x: 20, y: 420, isVirtual: true, iconPath: 'Q:\\cache\\bin-v2-empty.png',
+  };
+  const named = desktopItem('named', '回收站', 20, 520);
+  h.items.push(bin, named);
+  const listVersion = async () => (await h.tray.organize({ command: 'tray list' }, 'owner', () => {})).version;
+  const originalVersion = await listVersion();
+  for (const ms of [100, 320, 900, 2400]) await h.tick(ms);
+  const reads = () => h.calls.filter(call => call === 'list').length;
+  const pushes = () => h.windows.created[0].sent.filter(row => row.channel === 'tray:state').length;
+  const baseline = reads();
+  const before = pushes();
+  h.helper.shell();
+  h.helper.shell();
+  await h.tick(99);
+  assert.equal(reads(), baseline);
+  bin.iconPath = 'Q:\\cache\\bin-v2-full.png';
+  await h.tick(1);
+  await h.tick(320);
+  const loose = h.current();
+  assert.equal(loose.find(item => item.key === 'bin').iconUrl.includes('bin-v2-full.png'), true);
+  assert.equal(loose.find(item => item.key === 'named').iconUrl, '');
+  assert.equal(await listVersion(), originalVersion, '只换空满图标不作废现有整理预览');
+  assert.ok(reads() > baseline);
+  const listed = reads();
+  const shown = pushes();
+  h.helper.shell();
+  await h.tick(100);
+  await h.tick(320);
+  assert.equal(reads() > listed, true);
+  assert.equal(pushes(), shown, '图标未变时不重推整舞台');
+  assert.ok(shown > before);
+  bin.iconPath = 'Q:\\cache\\bin-v2-empty.png';
+  h.helper.shell();
+  await h.tick(100);
+  await h.tick(320);
+  assert.equal(h.current().find(item => item.key === 'bin').iconUrl.includes('bin-v2-empty.png'), true);
+  const held = h.current().find(item => item.key === 'bin').iconUrl;
+  h.helper.shell();
+  await h.tick(100);
+  await h.tick(320);
+  assert.equal(h.current().find(item => item.key === 'bin').iconUrl, held, '查询失败时沿用最后可信图标');
+});
+
+test('盒内回收站只换图，隐藏回收站不额外创建', async t => {
+  const desk = tempDir();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10000 });
+  const watcher = new EventEmitter();
+  watcher.close = () => watcher.removeAllListeners();
+  t.mock.method(fs, 'watch', () => watcher);
+  const bin = {
+    key: 'bin', name: 'Recycle Bin', parsePath: '::{645FF040-5081-101B-9F08-00AA002F954E}',
+    x: 20, y: 420, isVirtual: true, iconPath: 'Q:\\cache\\bin-v2-empty.png',
+  };
+  const boxed = harness([{ box: { title: '系统' }, items: [bin] }], { watchDesktop: [desk] });
+  t.after(async () => {
+    await boxed.tray.stop();
+    fs.rmSync(desk, { recursive: true, force: true });
+  });
+  boxed.items.splice(0, boxed.items.length, bin);
+  await boxed.tray.start();
+  const tick = async ms => {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  for (const ms of [100, 320, 900, 2400]) await tick(ms);
+  const first = boxed.windows.created[0].sent.filter(row => row.channel === 'tray:state').at(-1).payload;
+  assert.equal(first.boxes[0].items[0].iconUrl.includes('bin-v2-empty.png'), true);
+  bin.iconPath = 'Q:\\cache\\bin-v2-full.png';
+  boxed.helper.shell();
+  await tick(100);
+  await tick(320);
+  const next = boxed.windows.created[0].sent.filter(row => row.channel === 'tray:state').at(-1).payload;
+  assert.equal(next.boxes[0].items[0].iconUrl.includes('bin-v2-full.png'), true);
+  assert.equal(next.boxes[0].items[0].key, 'bin');
+
+  const hidden = harness([{ box: { title: '空' } }]);
+  t.after(() => hidden.tray.stop());
+  await hidden.tray.start();
+  const state = hidden.ipc.handleMap.get('tray:stage-state')(ev(hidden.windows.created[0]));
+  assert.equal(state.loose.some(item => /645FF040-5081-101B-9F08-00AA002F954E/i.test(item.parsePath)), false);
+  assert.equal(state.boxes[0].items.length, 0);
 });
 
 test('首帧与监听间落地，第一次 Shell 仍漏图，补扫找齐；瞬时空清单不清屏，确定删除后才收回', async t => {
@@ -2252,12 +2434,16 @@ test('浮卡通道已撤，旧图标缓存只删非 v2', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doubear-icon-cache-'));
   fs.writeFileSync(path.join(dir, 'old.png'), 'a');
   fs.writeFileSync(path.join(dir, 'keep-v2.png'), 'b');
+  fs.writeFileSync(path.join(dir, 'bin-v2-empty.png'), 'e');
+  fs.writeFileSync(path.join(dir, 'bin-v2-full.png'), 'f');
   fs.writeFileSync(path.join(dir, 'note.txt'), 'c');
   fs.mkdirSync(path.join(dir, 'sub'));
   fs.writeFileSync(path.join(dir, 'sub', 'nested.png'), 'd');
   sweepLegacyIconCache(dir);
   assert.equal(fs.existsSync(path.join(dir, 'old.png')), false);
   assert.equal(fs.existsSync(path.join(dir, 'keep-v2.png')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'bin-v2-empty.png')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'bin-v2-full.png')), true);
   assert.equal(fs.existsSync(path.join(dir, 'note.txt')), true);
   assert.equal(fs.existsSync(path.join(dir, 'sub', 'nested.png')), true);
   sweepLegacyIconCache(path.join(dir, 'missing'));
@@ -2573,4 +2759,217 @@ test('R5：6 盒 43 项虚构样例 CLI 收纳回归锁（preview 零写入、�
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function editDesktopItem(h, event, payload) {
+  const started = h.ipc.handleMap.get('tray:begin-rename')(event, payload);
+  if (!started.ok) return started;
+  return h.ipc.handleMap.get('tray:rename-item')(event, { ...payload, token: started.token });
+}
+
+test('桌面项目改名只接受当前舞台单项，成功后换键并让旧 CLI 预览失效', async t => {
+  const desk = tempDir();
+  t.after(() => fs.rmSync(desk, { recursive: true, force: true }));
+  const file = path.join(desk, '海边.txt');
+  fs.writeFileSync(file, '原文');
+  const entry = { key: 'sea', name: '海边', parsePath: file, isVirtual: false, iconPath: '', x: 40, y: 80 };
+  const h = harness([{ box: { title: '文盒' }, items: [entry] }], { watchDesktop: [desk] });
+  t.after(() => h.tray.stop());
+  const listDesk = async () => {
+    h.calls.push('list');
+    return fs.readdirSync(desk).map((name) => {
+      const parsePath = path.join(desk, name);
+      const hidden = path.parse(name).name;
+      return { key: name === '海边.txt' ? 'sea' : 'renamed-' + name, name: hidden, parsePath, isVirtual: false, iconPath: '', x: 40, y: 80 };
+    });
+  };
+  h.items.splice(0, h.items.length, entry);
+  h.helper.listDesktopItems = listDesk;
+  await h.tray.start();
+  const win = h.windows.created[0];
+  const event = ev(win);
+  const rename = payload => editDesktopItem(h, event, payload);
+  const listed = await h.tray.organize({ command: 'tray list' }, 'owner-a', () => {});
+  const preview = await h.tray.organize({
+    command: 'tray plan', version: listed.version,
+    data: JSON.stringify({ create: [{ ref: '@new', title: '归档' }] }),
+  }, 'owner-a', () => {});
+  const edit = { key: 'sea', boxId: h.ids[0], name: '湖边', parsePath: file };
+  const begin = h.ipc.handleMap.get('tray:begin-rename');
+  const commit = h.ipc.handleMap.get('tray:rename-item');
+  assert.equal(begin({ ...event, senderFrame: {} }, edit).reason, 'window');
+  assert.equal((await commit(event, edit)).reason, 'stale');
+  const ticket = begin(event, edit);
+  assert.equal(ticket.stem, '海边');
+  const backup = path.join(desk, '备份.txt');
+  fs.renameSync(file, backup);
+  fs.writeFileSync(file, '别的文件');
+  assert.equal((await commit(event, { ...edit, token: ticket.token })).reason, 'stale');
+  assert.equal(fs.readFileSync(file, 'utf8'), '别的文件');
+  fs.unlinkSync(file);
+  fs.renameSync(backup, file);
+  for (const name of ['尾点.', '尾空格 ', '..', '../越界', '重复.txt']) {
+    assert.equal((await rename({ ...edit, name })).reason, 'invalid');
+  }
+  const state = h.ipc.handleMap.get('tray:stage-state')(event);
+  const done = await rename({ key: 'sea', boxId: h.ids[0], name: '湖边', parsePath: file, stateSeq: state.stateSeq });
+  assert.equal(done.ok, true);
+  assert.equal(fs.readFileSync(path.join(desk, '湖边.txt'), 'utf8'), '原文');
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(h.store.getBox(h.ids[0]).items[0].key, 'renamed-湖边.txt');
+  const after = await h.tray.organize({ command: 'tray list' }, 'owner-a', () => {});
+  assert.notEqual(after.version, listed.version);
+  await assert.rejects(() => h.tray.organize({ command: 'tray apply', id: preview.id }, 'owner-a', () => {}), /变化|过期|不存在/);
+  const again = await rename({ key: 'renamed-湖边.txt', boxId: h.ids[0], name: '湖边', parsePath: path.join(desk, '湖边.txt') });
+  assert.equal(again.unchanged, true);
+  fs.writeFileSync(file, '新建的同名文件');
+  h.helper.shell();
+  for (let i = 0; i < 25; i++) {
+    if (h.ipc.handleMap.get('tray:stage-state')(event).loose.some(it => it.key === 'sea')) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.ok(h.ipc.handleMap.get('tray:stage-state')(event).loose.some(it => it.key === 'sea'));
+  assert.deepEqual(h.store.getBox(h.ids[0]).items.map(it => it.key), ['renamed-湖边.txt']);
+  const original = h.ipc.handleMap.get('tray:stage-state')(event).loose.find(it => it.key === 'sea');
+  const looseEdit = { key: 'sea', boxId: null, name: '岸边', parsePath: file };
+  const oldVersion = (await h.tray.organize({ command: 'tray list' }, 'owner-a', () => {})).version;
+  const oldPlan = await h.tray.organize({
+    command: 'tray plan', version: oldVersion,
+    data: JSON.stringify({ create: [{ ref: '@lag', title: '延迟' }] }),
+  }, 'owner-a', () => {});
+  const lagging = await listDesk();
+  const prepared = begin(event, looseEdit);
+  h.ipc.handleMap.get('tray:stage-state')(event);
+  const moved = await commit(event, { ...looseEdit, token: prepared.token });
+  assert.ok(moved.ok, '无关刷新不作废改名凭据');
+  const renamed = moved.state.loose.find(it => it.key === moved.key);
+  assert.deepEqual([renamed.x, renamed.y], [original.x, original.y]);
+  assert.equal(fs.readFileSync(renamed.parsePath, 'utf8'), '新建的同名文件');
+  h.helper.listDesktopItems = async () => lagging;
+  await assert.rejects(() => h.tray.organize({ command: 'tray apply', id: oldPlan.id }, 'owner-a', () => {}), /已过期/);
+  assert.equal((await rename({
+    key: 'bin', boxId: null, name: '别的', parsePath: '::{645FF040-5081-101B-9F08-00AA002F954E}',
+  })).reason, 'selection');
+});
+
+test('改名覆盖隐藏后缀、文件夹、大小写、冲突、回执丢失和配置失败', async t => {
+  const desk = tempDir();
+  t.after(() => fs.rmSync(desk, { recursive: true, force: true }));
+  const hidden = path.join(desk, '海边.txt');
+  const dotted = path.join(desk, '归档.2026.草稿.txt');
+  const plain = path.join(desk, '无后缀');
+  const folder = path.join(desk, '旧夹.点');
+  const clash = path.join(desk, '冲突.txt');
+  const caseKeep = path.join(desk, 'CaseKeep.txt');
+  fs.writeFileSync(hidden, '隐');
+  fs.writeFileSync(dotted, '多点');
+  fs.writeFileSync(plain, '无');
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, '内.txt'), '夹内');
+  fs.writeFileSync(clash, '乙');
+  fs.writeFileSync(caseKeep, '大小写');
+  const itemsOf = () => fs.readdirSync(desk).map((name) => {
+    const parsePath = path.join(desk, name);
+    const stat = fs.lstatSync(parsePath);
+    return {
+      key: name.toLowerCase(), name: stat.isDirectory() ? name : path.parse(name).name,
+      parsePath, isVirtual: false, iconPath: '', x: 40, y: 80,
+    };
+  });
+  const startItems = itemsOf();
+  const h = harness([{ box: { title: '文盒' }, items: startItems.filter(item => item.key !== '冲突.txt') }], { watchDesktop: [desk] });
+  t.after(() => h.tray.stop());
+  h.helper.listDesktopItems = async () => { h.calls.push('list'); return itemsOf(); };
+  h.helper.renameItem = async (parsePath, newName) => {
+    h.calls.push(`rename:${parsePath}->${newName}`);
+    const dest = path.join(path.dirname(parsePath), newName);
+    if (fs.existsSync(dest) && dest.toLowerCase() !== parsePath.toLowerCase()) {
+      const error = new Error('exists');
+      error.code = 'EEXIST';
+      throw error;
+    }
+    fs.renameSync(parsePath, dest);
+    const stat = fs.lstatSync(dest);
+    return {
+      ok: true,
+      item: {
+        key: path.basename(dest).toLowerCase(),
+        name: stat.isDirectory() ? path.basename(dest) : path.parse(dest).name,
+        parsePath: dest, isVirtual: false, iconPath: '',
+      },
+    };
+  };
+  h.items.splice(0, h.items.length, ...startItems);
+  await h.tray.start();
+  const event = ev(h.windows.created[0]);
+  const rename = payload => editDesktopItem(h, event, payload);
+  const seq = () => h.ipc.handleMap.get('tray:stage-state')(event).stateSeq;
+  const boxId = h.ids[0];
+
+  assert.equal((await rename({ key: '海边.txt', boxId, name: '湖边.txt', parsePath: hidden, stateSeq: seq() })).reason, 'invalid');
+  assert.equal(fs.readFileSync(hidden, 'utf8'), '隐');
+  const hiddenDone = await rename({ key: '海边.txt', boxId, name: '湖边', parsePath: hidden, stateSeq: seq() });
+  assert.equal(hiddenDone.ok, true);
+  assert.equal(fs.readFileSync(path.join(desk, '湖边.txt'), 'utf8'), '隐');
+
+  const dottedDone = await rename({
+    key: '归档.2026.草稿.txt', boxId, name: '归档.2026.定稿', parsePath: dotted, stateSeq: seq(),
+  });
+  assert.equal(dottedDone.ok, true);
+  assert.equal(fs.readFileSync(path.join(desk, '归档.2026.定稿.txt'), 'utf8'), '多点');
+
+  const plainDone = await rename({ key: '无后缀', boxId, name: '仍无后缀', parsePath: plain, stateSeq: seq() });
+  assert.equal(plainDone.ok, true);
+  assert.equal(fs.readFileSync(path.join(desk, '仍无后缀'), 'utf8'), '无');
+
+  const folderDone = await rename({ key: '旧夹.点', boxId, name: '新夹.点', parsePath: folder, stateSeq: seq() });
+  assert.equal(folderDone.ok, true);
+  assert.equal(fs.readFileSync(path.join(desk, '新夹.点', '内.txt'), 'utf8'), '夹内');
+
+  const beforeCase = await h.tray.organize({ command: 'tray list' }, 'owner-a', () => {});
+  const casePreview = await h.tray.organize({
+    command: 'tray plan', version: beforeCase.version,
+    data: JSON.stringify({ create: [{ ref: '@case', title: '大小写' }] }),
+  }, 'owner-a', () => {});
+  const caseDone = await rename({ key: 'casekeep.txt', boxId, name: 'casekeep', parsePath: caseKeep, stateSeq: seq() });
+  assert.equal(caseDone.ok, true);
+  assert.equal(h.store.getBox(boxId).items.some(item => item.key === 'casekeep.txt'), true);
+  const afterCase = await h.tray.organize({ command: 'tray list' }, 'owner-a', () => {});
+  assert.notEqual(afterCase.version, beforeCase.version);
+  await assert.rejects(() => h.tray.organize({ command: 'tray apply', id: casePreview.id }, 'owner-a', () => {}), /变化|过期|不存在/);
+
+  const clashTry = await rename({
+    key: '仍无后缀', boxId, name: '冲突.txt', parsePath: path.join(desk, '仍无后缀'), stateSeq: seq(),
+  });
+  assert.equal(clashTry.ok, false);
+  assert.equal(fs.readFileSync(clash, 'utf8'), '乙');
+  assert.equal(fs.readFileSync(path.join(desk, '仍无后缀'), 'utf8'), '无');
+
+  const lost = path.join(desk, '仍无后缀');
+  h.helper.resolvePaths = async paths => itemsOf().filter(item => paths.includes(item.parsePath));
+  h.helper.renameItem = async (parsePath, newName) => {
+    h.calls.push(`rename:${parsePath}->${newName}`);
+    fs.renameSync(parsePath, path.join(path.dirname(parsePath), newName));
+    throw new Error('lost');
+  };
+  const lostResult = await rename({ key: '仍无后缀', boxId, name: '回执丢', parsePath: lost, stateSeq: seq() });
+  assert.equal(lostResult.reason, 'check');
+  assert.equal(fs.readFileSync(path.join(desk, '回执丢'), 'utf8'), '无');
+  assert.equal(fs.existsSync(lost), false);
+  assert.ok(h.store.getBox(boxId).items.some(item => item.key === '回执丢'));
+
+  h.helper.renameItem = async (parsePath, newName) => {
+    h.calls.push(`rename:${parsePath}->${newName}`);
+    const dest = path.join(path.dirname(parsePath), newName);
+    fs.renameSync(parsePath, dest);
+    return { ok: true, item: { key: path.basename(dest).toLowerCase(), name: path.parse(newName).name, parsePath: dest, isVirtual: false, iconPath: '' } };
+  };
+  const keep = h.store.getBox(boxId).items.find(item => item.parsePath.endsWith('归档.2026.定稿.txt'));
+  h.store.renameItem = () => ({ ok: false, reason: 'storage' });
+  const stored = await rename({
+    key: keep.key, boxId, name: '归档.2026.终稿', parsePath: keep.parsePath, stateSeq: seq(),
+  });
+  assert.equal(stored.reason, 'storage');
+  assert.equal(fs.readFileSync(path.join(desk, '归档.2026.终稿.txt'), 'utf8'), '多点');
+  assert.equal(h.store.getBox(boxId).items.some(item => item.key === keep.key), true);
 });

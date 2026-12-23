@@ -53,6 +53,41 @@ html, body, .desktop-stage {
   border-radius: 10px;
   background: rgb(255 255 255 / .45);
 }
+.desk-icon.is-renaming .desk-name,
+.phys-item.is-renaming .ico-label {
+  display: none;
+}
+.desk-editor {
+  display: flex;
+  align-items: center;
+  font: 12px/1.25 "Segoe UI", "Microsoft YaHei", sans-serif;
+  width: 74px;
+  background: rgb(255 255 255 / .92);
+  color: #1a1a1a;
+  outline: 1px solid rgb(0 120 215 / .7);
+}
+.phys-item .desk-editor {
+  font-family: var(--ll-reading-font);
+  color: #26201a;
+}
+.desk-rename {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  text-align: center;
+  color: inherit;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  outline: none;
+  user-select: text;
+}
+.desk-suffix {
+  max-width: 45%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .desk-icon .desk-name {
   font: 12px/1.25 "Segoe UI", "Microsoft YaHei", sans-serif;
   text-align: center;

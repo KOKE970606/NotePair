@@ -40,7 +40,7 @@ function sweepLegacyIconCache(cacheDir) {
   try {
     if (!cacheDir || !fs.existsSync(cacheDir)) return;
     for (const name of fs.readdirSync(cacheDir)) {
-      if (!name.endsWith('.png') || name.endsWith('-v2.png')) continue;
+      if (!name.endsWith('.png') || /-v2(?:-empty|-full)?\.png$/.test(name)) continue;
       const full = path.join(cacheDir, name);
       try {
         if (!fs.statSync(full).isFile()) continue;
@@ -67,6 +67,9 @@ function createTrayHelper(opts) {
   let startTimer = null;
   const pending = new Map();
   const exitListeners = new Set();
+  const shellListeners = new Set();
+  let shellFailed = false, shellChanged = false;
+  let doubleClickMs = 500;
 
   function onExit(listener) {
     if (typeof listener !== 'function') return () => {};
@@ -112,6 +115,21 @@ function createTrayHelper(opts) {
       recordInput(msg.state);
       return;
     }
+    if (msg.type === 'shell-change') {
+      if (!shellListeners.size) shellChanged = true;
+      for (const listener of [...shellListeners]) {
+        try { listener(); } catch { /* 订阅方自行处理刷新异常 */ }
+      }
+      return;
+    }
+    if (msg.type === 'shell-watch') {
+      shellFailed = msg.ok === false;
+      if (!shellFailed) return;
+      for (const listener of [...shellListeners]) {
+        try { listener({ watch: false }); } catch { /* 订阅方自行记录限制 */ }
+      }
+      return;
+    }
     if (msg.type === 'ready') {
       ready = true;
       clearStartTimer();
@@ -138,8 +156,9 @@ function createTrayHelper(opts) {
   }
 
   function bind(proc) {
+    shellFailed = shellChanged = false;
     proc.stdout.setEncoding('utf8');
-    proc.stdout.on('data', onData);
+    proc.stdout.on('data', chunk => { if (child === proc) onData(chunk); });
     proc.on('error', () => {});
     proc.on('exit', (code) => {
       if (child !== proc) return;
@@ -260,7 +279,24 @@ function createTrayHelper(opts) {
       }
       seen.add(item.key);
     }
+    if (Number.isFinite(msg.doubleClickMs) && msg.doubleClickMs > 0) doubleClickMs = msg.doubleClickMs;
     return msg.items;
+  }
+
+  function onShellChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    shellListeners.add(listener);
+    // 挂接先于主进程订阅。补发期间的失败和合并后的首次状态变化。
+    if (shellFailed) listener({ watch: false });
+    if (shellChanged) {
+      shellChanged = false;
+      listener();
+    }
+    return () => shellListeners.delete(listener);
+  }
+
+  function systemDoubleClickMs() {
+    return doubleClickMs;
   }
 
   async function setDesktopVisible(visible) {
@@ -285,6 +321,7 @@ function createTrayHelper(opts) {
   async function detachDesktopLayer(hwnd) {
     const msg = await rpc('detachDesktopLayer', { hwnd: hwndText(hwnd) }, REQUEST_TIMEOUT_MS);
     if (!msg.ok) throw new Error(msg.error || 'detach failed');
+    shellFailed = shellChanged = false;
     return { ok: true };
   }
 
@@ -318,6 +355,16 @@ function createTrayHelper(opts) {
   async function recycleItem(parsePath) {
     const msg = await rpc('recycleItem', { parsePath }, CONTEXT_MENU_TIMEOUT_MS);
     return { ok: !!msg.ok, error: msg.error };
+  }
+
+  async function renameItem(parsePath, newName, expectedIno) {
+    const msg = await rpc('renameItem', { parsePath, newName, expectedIno, cacheDir }, REQUEST_TIMEOUT_MS);
+    if (!msg.ok) return { ok: false, error: msg.error };
+    const item = msg.item;
+    if (!item || typeof item.key !== 'string' || typeof item.parsePath !== 'string' || typeof item.name !== 'string') {
+      return { ok: false, error: 'resolve' };
+    }
+    return { ok: true, item };
   }
 
   async function copyFiles(paths) {
@@ -362,6 +409,8 @@ function createTrayHelper(opts) {
     start,
     stop,
     onExit,
+    onShellChange,
+    systemDoubleClickMs,
     listDesktopItems,
     setDesktopVisible,
     attachDesktopLayer,
@@ -376,6 +425,7 @@ function createTrayHelper(opts) {
     dragFile,
     clipboardFiles,
     recycleItem,
+    renameItem,
     createShortcut,
   };
 }

@@ -72,6 +72,26 @@ static class TrayHelper
     const uint WM_CANCELMODE = 0x001F;
     const uint WM_APP = 0x8000;
     const uint WM_STDIN_EOF = 0x8001;
+    const uint WM_SHELLCHANGE = 0x8002;
+    const int GWLP_WNDPROC = -4;
+    const int SHCNRF_ShellLevel = 0x0002;
+    const int SHCNRF_NewDelivery = 0x8000;
+    // 新建、删除、改名、更新项目和目录。只订阅回收站的命名空间。
+    const int RecycleEvents = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x1000 | 0x2000 | 0x20000;
+    const int SIID_RECYCLER = 31;
+    const int SIID_RECYCLERFULL = 32;
+    const uint SHGSI_SYSICONINDEX = 0x4000;
+    const string RecycleBinClsid = "645FF040-5081-101B-9F08-00AA002F954E";
+    const uint DELETE = 0x00010000;
+    const uint FILE_READ_ATTRIBUTES = 0x0080;
+    const uint FILE_SHARE_READ_WRITE = 0x00000003;
+    const uint FILE_SHARE_ALL = 0x00000007;
+    const uint OPEN_EXISTING = 3;
+    const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+    const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+    const int FileRenameInfo = 3;
+    static readonly IntPtr InvalidHandle = new IntPtr(-1);
     const int WS_POPUP = unchecked((int)0x80000000);
     const int WS_EX_LAYERED = 0x00080000;
     const uint LWA_ALPHA = 2;
@@ -94,6 +114,49 @@ static class TrayHelper
     static FileDragSource draggingFile;
     static IImageList jumboList;
     static IImageList extraList;
+    static uint shellNotifyId;
+    static IntPtr prevMenuProc;
+    static NotifyProc menuProcKeep;
+    static readonly RecycleWatch recycleWatch = new RecycleWatch(QueryRecycleEmpty,
+        delegate { WriteRaw("{\"type\":\"shell-change\"}"); });
+    static readonly RecycleIcons recycleIcons = new RecycleIcons();
+
+    delegate IntPtr NotifyProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SHQUERYRBINFO
+    {
+        public int cbSize;
+        public long i64Size;
+        public long i64NumItems;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHSTOCKICONINFO
+    {
+        public uint cbSize;
+        public IntPtr hIcon;
+        public int iSysImageIndex;
+        public int iIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szPath;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SHChangeNotifyEntry
+    {
+        public IntPtr pidl;
+        public bool recursive;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BY_HANDLE_FILE_INFORMATION
+    {
+        public uint dwFileAttributes;
+        public uint ftCreationLow, ftCreationHigh, ftAccessLow, ftAccessHigh, ftWriteLow, ftWriteHigh;
+        public uint dwVolumeSerialNumber;
+        public uint nFileSizeHigh, nFileSizeLow, nNumberOfLinks, nFileIndexHigh, nFileIndexLow;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct POINT { public int x, y; }
@@ -448,6 +511,11 @@ static class TrayHelper
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(IntPtr handle, out BY_HANDLE_FILE_INFORMATION info);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(IntPtr handle, int cls, IntPtr info, uint size);
     [DllImport("kernel32.dll")] static extern void SetLastError(uint error);
     [DllImport("shell32.dll")] static extern int SHGetFolderLocation(IntPtr hwnd, int csidl, IntPtr token, uint reserved, out IntPtr pidl);
     [DllImport("shell32.dll")] static extern int SHCreateDataObject(IntPtr folder, uint count, IntPtr children,
@@ -464,6 +532,16 @@ static class TrayHelper
     [DllImport("shell32.dll", EntryPoint = "SHGetFileInfoW", CharSet = CharSet.Unicode)]
     static extern IntPtr SHGetFileInfoPath(string path, uint attrs, ref SHFILEINFO info, uint cb, uint flags);
     [DllImport("shell32.dll")] static extern int SHGetImageList(int list, ref Guid iid, out IImageList ppv);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBinW(string root, ref SHQUERYRBINFO info);
+    [DllImport("shell32.dll")] static extern int SHGetStockIconInfo(int siid, uint flags, ref SHSTOCKICONINFO info);
+    [DllImport("shell32.dll")] static extern uint SHChangeNotifyRegister(IntPtr hwnd, int sources, int events, uint msg, int entries, ref SHChangeNotifyEntry entry);
+    [DllImport("shell32.dll")] static extern bool SHChangeNotifyDeregister(uint id);
+    [DllImport("shell32.dll")] static extern IntPtr SHChangeNotification_Lock(IntPtr change, uint pid, out IntPtr items, out int events);
+    [DllImport("shell32.dll")] static extern bool SHChangeNotification_Unlock(IntPtr handle);
+    [DllImport("shell32.dll")] static extern bool ILIsEqual(IntPtr a, IntPtr b);
+    [DllImport("shell32.dll")] static extern int SHGetKnownFolderIDList(ref Guid folder, uint flags, IntPtr token, out IntPtr pidl);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CallWindowProc(IntPtr prev, IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint GetDoubleClickTime();
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO info);
     [DllImport("shell32.dll", EntryPoint = "SHFileOperationW", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
     [DllImport("shlwapi.dll", EntryPoint = "StrRetToBufW", CharSet = CharSet.Unicode)]
@@ -482,6 +560,7 @@ static class TrayHelper
         PeekMessage(out warm, IntPtr.Zero, 0, 0, 0);
         menuHwnd = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_LAYERED, "Static", "DouBearTrayHelper", WS_POPUP, -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
         if (menuHwnd != IntPtr.Zero) SetLayeredWindowAttributes(menuHwnd, 0, 0, LWA_ALPHA);
+        HookMenuWindow();
         var reader = new Thread(ReadStdin);
         reader.IsBackground = true;
         reader.Start();
@@ -550,6 +629,7 @@ static class TrayHelper
 
     static void Cleanup()
     {
+        StopShellWatch();
         RestoreDesktopIcons();
         DetachAll();
     }
@@ -1013,7 +1093,7 @@ static class TrayHelper
         if (cmd == "list")
         {
             List<DeskItem> items = ListItems(root.Str("cacheDir"));
-            ReplyOk(id, ItemsJson(items, true));
+            ReplyOk(id, ItemsJson(items, true) + ",\"doubleClickMs\":" + GetDoubleClickTime().ToString(CultureInfo.InvariantCulture));
             return;
         }
         if (cmd == "setDesktopVisible")
@@ -1061,6 +1141,13 @@ static class TrayHelper
         if (cmd == "recycleItem")
         {
             RecycleItem(id, root.Str("parsePath"));
+            return;
+        }
+        if (cmd == "renameItem")
+        {
+            JVal expected = root.Get("expectedIno");
+            if (expected == null || expected.kind != JVal.KStr) { ReplyFail(id, "stale"); return; }
+            RenameItem(id, root.Str("parsePath"), root.Str("newName"), expected.s, root.Str("cacheDir"));
             return;
         }
         if (cmd == "createShortcut")
@@ -1270,6 +1357,7 @@ static class TrayHelper
                 SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
             }
             EnsureLegacyChildVisible(hwnd);
+            StartShellWatch();
             ReplyOk(id, "\"mode\":\"setparent\",\"reused\":true,\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
             return;
         }
@@ -1307,6 +1395,7 @@ static class TrayHelper
             state.input = new StageInputWatch(hwnd, host);
             lock (gate) attached[key] = state;
             EnsureLegacyChildVisible(hwnd);
+            StartShellWatch();
             ReplyOk(id, "\"mode\":\"setparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
             return;
         }
@@ -1319,6 +1408,7 @@ static class TrayHelper
         state.input = new StageInputWatch(hwnd);
         lock (gate) attached[key] = state;
         EnsureLegacyChildVisible(hwnd);
+        StartShellWatch();
         ReplyOk(id, "\"mode\":\"hwndparent\",\"hostHwnd\":" + Js(host.ToInt64().ToString(CultureInfo.InvariantCulture)));
     }
 
@@ -1336,6 +1426,9 @@ static class TrayHelper
             attached.Remove(key);
         }
         if (state.input != null) state.input.Dispose();
+        bool any;
+        lock (gate) any = attached.Count > 0;
+        if (!any) StopShellWatch();
         try
         {
             if (state.mode == "setparent") SetParent(hwnd, state.prevParent);
@@ -1390,6 +1483,128 @@ static class TrayHelper
         {
             if (pidl != IntPtr.Zero) ILFree(pidl);
         }
+    }
+
+    internal static string RenameNameError(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return "empty";
+        if (name == "." || name == "..") return "dot";
+        if (name.Length > 255) return "long";
+        if (name[name.Length - 1] == '.' || name[name.Length - 1] == ' ') return "trail";
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (c < 32 || "<>:\"/\\|?*".IndexOf(c) >= 0) return "char";
+            if (char.IsSurrogate(c))
+            {
+                if (!char.IsSurrogatePair(name, i)) return "char";
+                i++;
+            }
+        }
+        string stem = name;
+        int dot = name.IndexOf('.');
+        if (dot >= 0) stem = name.Substring(0, dot);
+        string upper = stem.TrimEnd(' ').ToUpperInvariant();
+        if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || upper == "CONIN$" || upper == "CONOUT$") return "reserved";
+        if (upper.Length == 4 && (upper.StartsWith("COM") || upper.StartsWith("LPT")) && "123456789¹²³".IndexOf(upper[3]) >= 0)
+            return "reserved";
+        return null;
+    }
+
+    static string FileIndex(BY_HANDLE_FILE_INFORMATION info)
+    {
+        ulong index = ((ulong)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+        return index.ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal static string ReadRenameIndex(string path, out uint volume)
+    {
+        volume = 0;
+        IntPtr check = CreateFile(path, FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+        if (check == InvalidHandle || check == IntPtr.Zero) return null;
+        try
+        {
+            BY_HANDLE_FILE_INFORMATION info;
+            if (!GetFileInformationByHandle(check, out info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return null;
+            volume = info.dwVolumeSerialNumber;
+            return FileIndex(info);
+        }
+        finally { CloseHandle(check); }
+    }
+
+    static string RenameError(int err)
+    {
+        if (err == 2 || err == 3) return "missing";
+        if (err == 5) return "denied";
+        if (err == 32 || err == 33) return "busy";
+        if (err == 80 || err == 183) return "exists";
+        return "rename " + err.ToString(CultureInfo.InvariantCulture);
+    }
+
+    static string ApplyRename(IntPtr handle, string dest)
+    {
+        byte[] name = Encoding.Unicode.GetBytes(dest);
+        int size = 20 + name.Length + 2;
+        IntPtr buf = Marshal.AllocHGlobal(size);
+        try
+        {
+            for (int i = 0; i < size; i++) Marshal.WriteByte(buf, i, 0);
+            Marshal.WriteInt32(buf, 16, name.Length);
+            Marshal.Copy(name, 0, new IntPtr(buf.ToInt64() + 20), name.Length);
+            // x64 的 ReplaceIfExists、RootDirectory 均保留零。即使目标刚出现，也不允许覆盖。
+            if (!SetFileInformationByHandle(handle, FileRenameInfo, buf, (uint)size))
+                return RenameError(Marshal.GetLastWin32Error());
+            return null;
+        }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+
+    internal static string RenameDiskItem(string parsePath, string newName, string expectedIno, out string nextPath)
+    {
+        nextPath = "";
+        if (!IsDiskPath(parsePath) || parsePath[2] != '\\' || parsePath.IndexOf(':', 2) >= 0
+            || parsePath.IndexOf('\0') >= 0 || parsePath.EndsWith("\\", StringComparison.Ordinal)) return "bad path";
+        try { if (Path.GetFullPath(parsePath) != parsePath) return "bad path"; }
+        catch (PathTooLongException) { return "long"; }
+        catch (ArgumentException) { return "bad path"; }
+        string error = RenameNameError(newName);
+        if (error != null) return error;
+        string dir = Path.GetDirectoryName(parsePath);
+        if (string.IsNullOrEmpty(dir)) return "bad path";
+        nextPath = Path.Combine(dir, newName);
+        if (nextPath.Length > 259) return "long";
+        // 不共享删除权，核对到改名、复查期间都保留同一个源句柄，不跟随重解析点。
+        IntPtr handle = CreateFile(parsePath, DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ_WRITE, IntPtr.Zero, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+        if (handle == InvalidHandle || handle == IntPtr.Zero) return RenameError(Marshal.GetLastWin32Error());
+        try
+        {
+            BY_HANDLE_FILE_INFORMATION before;
+            if (!GetFileInformationByHandle(handle, out before)) return "uncertain";
+            if ((before.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return "reparse";
+            // Node 传入 bigint 的十进制原文，直接比较可避免舍入或宽松解析。
+            if (expectedIno == "0" || FileIndex(before) != expectedIno) return "stale";
+            // 只改大小写也只发一次。不支持时保留原名，不经临时文件中转。
+            error = ApplyRename(handle, nextPath);
+            if (error != null) return error;
+            uint volume;
+            if (ReadRenameIndex(nextPath, out volume) != expectedIno || volume != before.dwVolumeSerialNumber) return "uncertain";
+            return null;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    static void RenameItem(int id, string parsePath, string newName, string expectedIno, string cacheDir)
+    {
+        string nextPath;
+        string error = RenameDiskItem(parsePath, newName, expectedIno, out nextPath);
+        if (error != null) { ReplyFail(id, error); return; }
+        List<DeskItem> items = ResolvePaths(new List<string> { nextPath }, cacheDir);
+        if (items.Count != 1) { ReplyFail(id, "resolve"); return; }
+        DeskItem item = items[0];
+        ReplyOk(id, "\"item\":{\"key\":" + Js(item.key) + ",\"name\":" + Js(item.name) + ",\"parsePath\":" + Js(item.parse)
+            + ",\"isVirtual\":false,\"iconPath\":" + Js(item.icon ?? "") + "}");
     }
 
     static void RecycleItem(int id, string parsePath)
@@ -1641,7 +1856,8 @@ static class TrayHelper
         if (SHGetFolderLocation(IntPtr.Zero, 0, IntPtr.Zero, 0, out desktop) < 0) desktop = IntPtr.Zero;
         try
         {
-            return CompleteListing(delegate
+            bool hasBin = false;
+            var items = CompleteListing(delegate
             {
                 int count;
                 int result = view.ItemCount(SVGIO_ALLVIEW, out count);
@@ -1666,7 +1882,12 @@ static class TrayHelper
                     try
                     {
                         if (desktop != IntPtr.Zero) abs = ILCombine(desktop, child);
-                        item.icon = CacheIcon(abs != IntPtr.Zero ? abs : child, item.key, dir, parse);
+                        IntPtr iconPidl = abs != IntPtr.Zero ? abs : child;
+                        bool bin = IsRecycleBin(parse, iconPidl);
+                        if (bin) hasBin = true;
+                        item.icon = bin
+                            ? CacheRecycleIcon(iconPidl, item.key, dir, parse)
+                            : CacheIcon(iconPidl, item.key, dir, parse);
                     }
                     catch (Exception ex) { Log(ex.GetType().Name); }
                     return item;
@@ -1677,6 +1898,8 @@ static class TrayHelper
                     if (child != IntPtr.Zero) ILFree(child);
                 }
             });
+            recycleWatch.Listed(hasBin);
+            return items;
         }
         finally { if (desktop != IntPtr.Zero) ILFree(desktop); }
     }
@@ -1713,7 +1936,9 @@ static class TrayHelper
                 item.name = name;
                 item.parse = parse;
                 item.virt = false;
-                item.icon = pidl != IntPtr.Zero ? CacheIcon(pidl, item.key, dir, parse) : "";
+                item.icon = pidl == IntPtr.Zero ? ""
+                    : IsRecycleBin(parse, pidl) ? CacheRecycleIcon(pidl, item.key, dir, parse)
+                    : CacheIcon(pidl, item.key, dir, parse);
                 items.Add(item);
             }
             catch (Exception ex) { Log(ex.Message); }
@@ -1801,22 +2026,269 @@ static class TrayHelper
         return true;
     }
 
+    internal static bool IsRecycleBinParse(string parse)
+    {
+        return string.Equals(parse, "::{" + RecycleBinClsid + "}", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static IntPtr RecycleFolder()
+    {
+        IntPtr known;
+        Guid folder = new Guid("B7534046-3ECB-4C18-BE4E-64CD4CB7D6AC");
+        if (SHGetKnownFolderIDList(ref folder, 0, IntPtr.Zero, out known) >= 0 && known != IntPtr.Zero)
+            return known;
+        return SHGetFolderLocation(IntPtr.Zero, 10, IntPtr.Zero, 0, out known) < 0 ? IntPtr.Zero : known;
+    }
+
+    static bool IsRecycleBin(string parse, IntPtr pidl)
+    {
+        if (IsRecycleBinParse(parse)) return true;
+        if (pidl == IntPtr.Zero || !IsVirtual(parse)) return false;
+        IntPtr known = IntPtr.Zero;
+        try
+        {
+            known = RecycleFolder();
+            return known != IntPtr.Zero && ILIsEqual(pidl, known);
+        }
+        catch { return false; }
+        finally { if (known != IntPtr.Zero) ILFree(known); }
+    }
+
+    internal static string RecycleCacheFile(string cacheDir, string key, bool empty)
+    {
+        return Path.Combine(cacheDir ?? "", key + (empty ? "-v2-empty.png" : "-v2-full.png"));
+    }
+
+    internal static bool? RecycleBinEmptyFromCount(int hr, long items)
+    {
+        if (hr != 0 || items < 0) return null;
+        return items == 0;
+    }
+
+    static bool? QueryRecycleEmpty()
+    {
+        var info = new SHQUERYRBINFO();
+        info.cbSize = Marshal.SizeOf(typeof(SHQUERYRBINFO));
+        int hr = SHQueryRecycleBinW(null, ref info);
+        return RecycleBinEmptyFromCount(hr, info.i64NumItems);
+    }
+
+    static string CacheRecycleIcon(IntPtr pidl, string key, string cacheDir, string parse)
+    {
+        return recycleIcons.Get(cacheDir, key, recycleWatch.Empty, File.Exists, delegate(bool? empty, string png)
+        {
+            int index = empty.HasValue ? RecycleIconIndex(empty.Value) : IconIndex(pidl, parse);
+            return SaveIcon(index, png);
+        });
+    }
+
+    // 只在枚举线程绘制。系统当前图标可能滞后，不能写进空、满专用缓存。
+    internal sealed class RecycleIcons
+    {
+        string last, original;
+
+        internal string Get(string dir, string key, bool? empty, Func<string, bool> exists, Func<bool?, string, bool> draw)
+        {
+            if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(key)) return "";
+            string cold = Path.Combine(dir, key + "-v2.png");
+            if (cold != original) { original = cold; last = null; }
+            if (empty.HasValue)
+            {
+                string png = RecycleCacheFile(dir, key, empty.Value);
+                if (exists(png) || TryDraw(draw, empty, png)) return last = png;
+            }
+            if (last != null && exists(last)) return last;
+            // 首次还没查到空满或绘制失败，先取此刻的系统原图，再考虑旧版的缓存。
+            if (TryDraw(draw, null, cold) || exists(cold)) return last = cold;
+            return "";
+        }
+
+        static bool TryDraw(Func<bool?, string, bool> draw, bool? empty, string png)
+        {
+            try { return draw(empty, png); }
+            catch (Exception ex) { Log(ex.GetType().Name); return false; }
+        }
+    }
+
+    static int RecycleIconIndex(bool empty)
+    {
+        var info = new SHSTOCKICONINFO();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(SHSTOCKICONINFO));
+        int hr = SHGetStockIconInfo(empty ? SIID_RECYCLER : SIID_RECYCLERFULL, SHGSI_SYSICONINDEX, ref info);
+        if (hr != 0) return -1;
+        if (info.hIcon != IntPtr.Zero) DestroyIcon(info.hIcon);
+        return info.iSysImageIndex;
+    }
+
+    static void HookMenuWindow()
+    {
+        if (menuHwnd == IntPtr.Zero || menuProcKeep != null) return;
+        menuProcKeep = NotifyWndProc;
+        prevMenuProc = SetWindowLongPtr(menuHwnd, GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(menuProcKeep));
+    }
+
+    static IntPtr NotifyWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg != WM_SHELLCHANGE) return CallWindowProc(prevMenuProc, hwnd, msg, wParam, lParam);
+        // NewDelivery 使用共享内存。只取事件标志，不解引用通知中的项目。
+        IntPtr items;
+        int events;
+        IntPtr handle = SHChangeNotification_Lock(wParam, unchecked((uint)lParam.ToInt64()), out items, out events);
+        if (handle != IntPtr.Zero)
+        {
+            SHChangeNotification_Unlock(handle);
+            if (shellNotifyId != 0 && (events & RecycleEvents) != 0) recycleWatch.Changed();
+        }
+        return IntPtr.Zero;
+    }
+
+    static void StartShellWatch()
+    {
+        if (shellNotifyId != 0) return;
+        IntPtr bin = IntPtr.Zero;
+        try
+        {
+            if (menuHwnd != IntPtr.Zero && prevMenuProc != IntPtr.Zero)
+            {
+                bin = RecycleFolder();
+                if (bin != IntPtr.Zero)
+                {
+                    var entry = new SHChangeNotifyEntry { pidl = bin, recursive = true };
+                    shellNotifyId = SHChangeNotifyRegister(menuHwnd, SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+                        RecycleEvents, WM_SHELLCHANGE, 1, ref entry);
+                }
+            }
+        }
+        catch (Exception ex) { Log(ex.GetType().Name); }
+        finally { if (bin != IntPtr.Zero) ILFree(bin); }
+        WriteRaw(shellNotifyId == 0 ? "{\"type\":\"shell-watch\",\"ok\":false}" : "{\"type\":\"shell-watch\",\"ok\":true}");
+        // 即使系统不支持通知，也跟随已有的清单刷新低频复核。
+        recycleWatch.Start();
+    }
+
+    static void StopShellWatch()
+    {
+        recycleWatch.Stop();
+        if (shellNotifyId == 0) return;
+        uint id = shellNotifyId;
+        shellNotifyId = 0;
+        if (!SHChangeNotifyDeregister(id)) Log("回收站监听未能注销");
+    }
+
+    // 跨卷查询留在线程池。通知只触发合并查询，不逐次枚举桌面。
+    internal sealed class RecycleWatch
+    {
+        readonly object sync = new object();
+        readonly Func<bool?> query;
+        readonly Action notify;
+        readonly Func<Action, int, IDisposable> delay;
+        IDisposable pending;
+        bool active, visible, running, again, settle;
+        int generation;
+        bool? empty;
+
+        internal RecycleWatch(Func<bool?> query, Action notify, Func<Action, int, IDisposable> delay = null)
+        {
+            this.query = query;
+            this.notify = notify;
+            this.delay = delay ?? ((action, ms) => new Timer(delegate { action(); }, null, ms, Timeout.Infinite));
+        }
+
+        internal bool? Empty { get { lock (sync) return empty; } }
+
+        internal void Start()
+        {
+            lock (sync) { active = true; Schedule(0); }
+        }
+
+        internal void Stop()
+        {
+            lock (sync) { active = false; Cancel(); }
+        }
+
+        internal void Listed(bool hasBin)
+        {
+            lock (sync)
+            {
+                visible = hasBin;
+                if (visible) Schedule(100);
+                else Cancel();
+            }
+        }
+
+        internal void Changed()
+        {
+            lock (sync)
+            {
+                if (!active || !visible) return;
+                settle = true;
+                Schedule(180);
+            }
+        }
+
+        void Cancel()
+        {
+            generation++;
+            if (pending != null) pending.Dispose();
+            pending = null;
+            again = settle = false;
+        }
+
+        void Schedule(int ms)
+        {
+            if (!active || !visible || pending != null) return;
+            if (running) { again = true; return; }
+            int turn = generation;
+            pending = delay(() => Check(turn), ms);
+        }
+
+        void Check(int turn)
+        {
+            lock (sync)
+            {
+                if (turn != generation) return;
+                pending.Dispose();
+                pending = null;
+                running = true;
+            }
+            bool? result = null;
+            try { result = query(); }
+            catch (Exception ex) { Log(ex.GetType().Name); }
+            lock (sync)
+            {
+                running = false;
+                if (turn == generation && result.HasValue && result != empty)
+                {
+                    empty = result;
+                    try { notify(); }
+                    catch (Exception ex) { Log(ex.GetType().Name); }
+                }
+                // 查询中到达的通知合并一次。Shell 可能先通知再更新，额外延后核对一次。
+                if (again) { again = false; Schedule(180); }
+                else if (settle) { settle = false; Schedule(850); }
+            }
+        }
+    }
+
     static string CacheIcon(IntPtr pidl, string key, string cacheDir, string parse)
     {
         if (string.IsNullOrEmpty(cacheDir) || string.IsNullOrEmpty(key)) return "";
         string png = Path.Combine(cacheDir, key + "-v2.png");
         if (IconFresh(png, parse)) return png;
-        int iconIndex = IconIndex(pidl, parse);
-        if (iconIndex < 0) return "";
+        return SaveIcon(IconIndex(pidl, parse), png) ? png : "";
+    }
+
+    static bool SaveIcon(int iconIndex, string png)
+    {
+        if (iconIndex < 0) return false;
         byte[] pixels;
         int w, h;
         bool tiny;
         if (!ReadIcon(iconIndex, SHIL_JUMBO, out pixels, out w, out h, out tiny) || tiny)
         {
-            if (!ReadIcon(iconIndex, SHIL_EXTRALARGE, out pixels, out w, out h, out tiny)) return "";
+            if (!ReadIcon(iconIndex, SHIL_EXTRALARGE, out pixels, out w, out h, out tiny)) return false;
         }
-        if (!WritePng(pixels, w, h, png)) return "";
-        return png;
+        return WritePng(pixels, w, h, png);
     }
 
     static int IconIndex(IntPtr pidl, string parse)

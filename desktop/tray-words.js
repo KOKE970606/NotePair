@@ -45,6 +45,10 @@
       notDeleted: ['项目未删除。', 'The item wasn’t deleted.'],
       checkDelete: ['没能确认是否已删除，检查一下桌面。', 'Couldn’t confirm deletion. Check the desktop.'],
       unknown: ['没能确认操作结果，检查一下桌面。', 'Couldn’t confirm the result. Check the desktop.'],
+      rename: ['没能改名，请重新选中项目再试。', 'Couldn’t rename the item. Select it again and retry.'],
+      renameExists: ['这个名字已经有了，换一个再试。', 'That name is already taken. Try another.'],
+      renameInvalid: ['这个名字不能用，换一个再试。', 'That name can’t be used. Try another.'],
+      checkRename: ['名字可能已经改了，检查一下桌面和盒子。', 'The name may have changed. Check the desktop and the box.'],
     },
     trayColor: {
       butter: ['奶油黄', 'Butter yellow'], mint: ['薄荷绿', 'Mint green'],

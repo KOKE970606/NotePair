@@ -319,6 +319,7 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
   const preload = fs.readFileSync(path.join(__dirname, 'tray-stage-preload.cjs'), 'utf8');
   const names = [...preload.matchAll(/^\s{2}(\w+):/gm)].map((match) => match[1]).sort();
   assert.deepEqual(names, [
+    'beginRename',
     'contextMenu',
     'copyItems',
     'deleteItem',
@@ -337,6 +338,7 @@ test('桌面舞台预加载白名单：只暴露收纳盒与图标业务方法�
     'pasteItems',
     'putItem',
     'removeItem',
+    'renameItem',
     'setStageShape',
     'stageReady',
     'updateBox',

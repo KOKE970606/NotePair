@@ -313,6 +313,26 @@ function createTrayStore(opts) {
     return { ok: true, box: clone(dest) };
   }
 
+  function renameItem(boxId, itemKey, raw) {
+    if (loadFailed) return storageFailure();
+    const box = find(boxId);
+    if (!box) return { ok: false, reason: 'missing' };
+    const index = box.items.findIndex((item) => item.key === itemKey);
+    if (index < 0) return { ok: false, reason: 'item' };
+    const cleaned = sanitizeItem(raw);
+    if (!cleaned.ok) return { ok: false, reason: cleaned.reason };
+    if (boxes.some(other => other.items.some((item, at) =>
+      (other !== box || at !== index) && item.key === cleaned.item.key))) return { ok: false, reason: 'item' };
+    const next = { ...box, items: box.items.slice() };
+    next.items[index] = cleaned.item;
+    // 调用前原件已经改名。即使配置盘暂时不可写，本次会话也不能把新建的旧名文件收入盒内。
+    if (!replaceBox(next)) {
+      boxes = boxes.map(current => current === box ? next : current);
+      return storageFailure({ updated: true });
+    }
+    return { ok: true, box: clone(next) };
+  }
+
   function removeItem(boxId, itemKey) {
     if (loadFailed) return storageFailure({ removed: null, box: null });
     const box = find(boxId);
@@ -364,6 +384,7 @@ function createTrayStore(opts) {
     updateBox,
     putItem,
     putItems,
+    renameItem,
     removeItem,
     dissolveBox,
     looseDesktopItems,

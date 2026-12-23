@@ -227,6 +227,10 @@ test('小助手源码只走约定的接口，打包清单带上新文件', () =>
   assert.match(source, /IsPaddedTilePlate/);
   assert.match(source, /-v2\.png/);
   assert.match(source, /SHFileOperation/);
+  assert.match(source, /SHQueryRecycleBinW/);
+  assert.match(source, /FileRenameInfo/);
+  assert.match(source, /-v2-empty\.png/);
+  assert.match(source, /-v2-full\.png/);
   assert.match(source, /FOF_ALLOWUNDO/);
   assert.match(code, /FOF_ALLOWUNDO \| FOF_WANTNUKEWARNING/);
   assert.doesNotMatch(code, /FOF_NOCONFIRMATION|FOF_NOERRORUI|FOF_SILENT/);
@@ -426,6 +430,36 @@ test('文件外拖的独立 STA 消息不会阻挡探测，旧助手不确认落
   assert.deepEqual(await drag, { ok: true, copied: false });
 });
 
+test('Shell 变化通知不占用请求编号，订阅失败只报告限制', async () => {
+  const ctx = scripted();
+  await untilReady(ctx);
+  const seen = [];
+  ctx.helper.onShellChange(info => seen.push(info || 'change'));
+  ctx.children[0].stdout.emit('data', '{"type":"shell-change"}\n{"type":"shell-watch","ok":false}\n');
+  assert.deepEqual(seen, ['change', { watch: false }]);
+});
+
+test('Shell 先挂接再订阅能收到限制和首次变化，注销和旧进程晚到不重放', async t => {
+  const ctx = scripted();
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  await untilReady(ctx);
+  const old = ctx.children[0];
+  const signal = '{"type":"shell-change"}\n';
+  old.stdout.emit('data', '{"type":"shell-watch","ok":false}\n' + signal.repeat(30));
+  const seen = [];
+  const unsubscribe = ctx.helper.onShellChange(info => seen.push(info || 'change'));
+  assert.deepEqual(seen, [{ watch: false }, 'change']);
+  unsubscribe();
+  old.stdout.emit('data', signal);
+  old.emit('exit', 1);
+  await untilReady(ctx);
+  old.stdout.emit('data', signal);
+  ctx.helper.onShellChange(info => seen.push(info || 'new'));
+  assert.deepEqual(seen, [{ watch: false }, 'change']);
+  ctx.children[1].stdout.emit('data', signal);
+  assert.deepEqual(seen, [{ watch: false }, 'change', 'new']);
+});
+
 test('外拖只转发已知状态，诊断不含文件名和接收端返回的原文', async t => {
   const ctx = scripted();
   t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
@@ -457,7 +491,9 @@ test('模拟接收端读取原生 CF_HDROP，核对中文、快捷方式、只�
     execFileSync(compiler, ['/nologo', '/platform:x64', '/main:FileDragTest', '/r:System.Drawing.dll',
       '/r:System.Windows.Forms.dll', '/out:' + exe, path.join(__dirname, 'tray-helper', 'TrayHelper.cs'),
       path.join(__dirname, 'tray-helper', 'FileDrag.test.cs'),
-      path.join(__dirname, 'tray-helper', 'IsolatedDrop.test.cs')], options);
+      path.join(__dirname, 'tray-helper', 'IsolatedDrop.test.cs'),
+      path.join(__dirname, 'tray-helper', 'RecycleBin.test.cs'),
+      path.join(__dirname, 'tray-helper', 'Rename.test.cs')], options);
     execFileSync(exe, [dir], options);
     if (process.argv.includes('--ole')) execFileSync(exe, [dir, '--ole'], options);
   } finally {
@@ -574,6 +610,26 @@ test('协议支持传双屏物理区域挂接、输入子窗自愈与安全移�
   assert.equal((await attach).mode, 'setparent');
   assert.deepEqual(await ensure, { legacyRestored: true, zRestored: false });
   assert.equal((await recycle).ok, true);
+});
+
+test('协议支持单项改名并回传新项目', async () => {
+  const ctx = scripted();
+  await untilReady(ctx);
+  const rename = ctx.helper.renameItem('C:\\Users\\a\\Desktop\\海边.txt', '湖边.txt', '9007199254740993');
+  await new Promise((resolve) => setImmediate(resolve));
+  const line = JSON.parse(ctx.children[0].written.trim().split('\n').at(-1));
+  assert.equal(line.cmd, 'renameItem');
+  assert.equal(line.expectedIno, '9007199254740993');
+  assert.equal(line.parsePath, 'C:\\Users\\a\\Desktop\\海边.txt');
+  assert.equal(line.newName, '湖边.txt');
+  ctx.children[0].stdout.emit('data', JSON.stringify({
+    id: line.id, ok: true,
+    item: { key: 'next', name: '湖边', parsePath: 'C:\\Users\\a\\Desktop\\湖边.txt', isVirtual: false, iconPath: '' },
+  }) + '\n');
+  assert.deepEqual(await rename, {
+    ok: true,
+    item: { key: 'next', name: '湖边', parsePath: 'C:\\Users\\a\\Desktop\\湖边.txt', isVirtual: false, iconPath: '' },
+  });
 });
 
 test('TrayHelper 用 GetAncestor 复用同宿主 Attach、确保输入子窗可见', () => {
