@@ -52,6 +52,7 @@ static class TrayHelper
     const int SW_SHOWNOACTIVATE = 4;
     const int SW_SHOW = 5;
     const uint GA_PARENT = 1;
+    const uint GA_ROOT = 2;
     const uint GW_CHILD = 5;
     const int GWLP_HWNDPARENT = -8;
     const int GWL_EXSTYLE = -20;
@@ -607,6 +608,17 @@ static class TrayHelper
         return GetAsyncKeyState(GetSystemMetrics(23) == 0 ? 1 : 2) < 0;
     }
 
+    // 和 WM_MOUSEMOVE 使用同一套逻辑按键。只读物理状态，不向系统模拟按下或松开。
+    static int DragButtons()
+    {
+        bool swapped = GetSystemMetrics(23) != 0;
+        return (GetAsyncKeyState(swapped ? 2 : 1) < 0 ? 1 : 0) |
+            (GetAsyncKeyState(swapped ? 1 : 2) < 0 ? 2 : 0) |
+            (GetAsyncKeyState(16) < 0 ? 4 : 0) | (GetAsyncKeyState(17) < 0 ? 8 : 0) |
+            (GetAsyncKeyState(4) < 0 ? 16 : 0) | (GetAsyncKeyState(5) < 0 ? 32 : 0) |
+            (GetAsyncKeyState(6) < 0 ? 64 : 0);
+    }
+
     // 舞台挂在 Explorer 下，也有没能挂接时的独立窗口模式。不能用进程名判断：
     // 文件资源管理器窗口同样属于 Explorer，却可以接收拖入。
     static string DragTarget(IntPtr stage, POINT point)
@@ -661,12 +673,12 @@ static class TrayHelper
         return "external";
     }
 
-    internal static bool ValidDropHit(string hit, string cls, bool notified, bool targetContainsCursor)
+    internal static bool ValidDropHit(string hit, string cls, bool notified, bool targetContainsCursor, bool sameRoot)
     {
         // Shell 跟手图偶尔挡住物理命中。仅在 OLE 仍指向光标下的真实应用时忽略这层图。
         bool image = cls == "SysDragImage" || cls == "DragImage";
         if (hit == "desktop") return false;
-        if (hit == "external") return !notified || targetContainsCursor;
+        if (hit == "external") return !notified || (targetContainsCursor && sameRoot);
         return image && notified && targetContainsCursor;
     }
 
@@ -685,7 +697,10 @@ static class TrayHelper
         bool inside = WindowTarget(stage, notified) == "external" &&
             GetWindowRect(notified, out rect) && GetCursorPos(out pos) &&
             pos.x >= rect.Left && pos.x < rect.Right && pos.y >= rect.Top && pos.y < rect.Bottom;
-        return ValidDropHit(target, cls.ToString(), true, inside);
+        // 叠放的两个窗口都能包住落点。不能把文件交给已被挡住的上一个目标。
+        IntPtr root = GetAncestor(hit, GA_ROOT);
+        return ValidDropHit(target, cls.ToString(), true, inside,
+            root != IntPtr.Zero && root == GetAncestor(notified, GA_ROOT));
     }
 
     // 把 CF_HDROP 交给原生数据对象，Shell 可用 SetData 存放跟手图等私有格式。
@@ -764,6 +779,7 @@ static class TrayHelper
     internal sealed class FileDragSource : IFileDropSource, IFileDropSourceNotify
     {
         internal const int Drop = 0x40100, Cancel = 0x40101, DefaultCursors = 0x40102;
+        const int OtherButtons = 2 | 16 | 32 | 64;
         readonly FileDragGuard guard = new FileDragGuard();
         readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         readonly Func<bool> alive;
@@ -772,12 +788,38 @@ static class TrayHelper
         readonly Action<bool> reply;
         Timer watchdog;
         volatile bool ended;
+        uint oleThread;
+        long lastQuery;
+        readonly Func<int> buttons;
+        readonly Func<bool> escaped;
+        readonly Func<Point?> position;
+        internal volatile string Outcome = "start";
 
-        internal FileDragSource(Func<bool> alive, Func<IntPtr, bool> overApp, Action<bool> reply)
+        internal FileDragSource(Func<bool> alive, Func<IntPtr, bool> overApp, Action<bool> reply,
+            Func<int> buttons = null, Func<bool> escaped = null, Func<Point?> position = null)
         {
             this.alive = alive;
             this.overApp = overApp;
             this.reply = reply;
+            this.buttons = buttons ?? DragButtons;
+            this.escaped = escaped ?? (() => GetAsyncKeyState(27) < 0);
+            this.position = position ?? CursorPoint;
+        }
+
+        static Point? CursorPoint()
+        {
+            POINT pt;
+            if (!GetCursorPos(out pt)) return null;
+            return new Point(pt.x, pt.y);
+        }
+
+        // OLE 直接读取线程消息的坐标。保留左右副屏的负数，超出 WM_MOUSEMOVE 范围时不伪造落点。
+        internal static IntPtr? MousePosition(Point? point)
+        {
+            if (!point.HasValue) return null;
+            var p = point.Value;
+            if (p.X < short.MinValue || p.X > short.MaxValue || p.Y < short.MinValue || p.Y > short.MaxValue) return null;
+            return new IntPtr((p.X & 0xffff) | (p.Y << 16));
         }
 
         internal bool Acquire()
@@ -796,11 +838,22 @@ static class TrayHelper
             if (Interlocked.CompareExchange(ref draggingFile, null, this) == this) reply(copied);
         }
 
-        internal void Poll(long elapsed, bool held, bool abort)
+        internal void Poll(long elapsed, bool held, bool abort, int state = 0)
         {
             lock (guard)
             {
-                if (ended || (elapsed < FileDragLimit && !guard.Cancel(elapsed, held, abort))) return;
+                if (ended) return;
+                bool stop = elapsed >= FileDragLimit || guard.Cancel(elapsed, held, abort);
+                if (stop) Outcome = abort ? "cancel" : "timeout";
+                // 后台 STA 可能一直收不到鼠标消息，连 OLE 的首次询问都不会发生。
+                // 仅唤醒本次助手线程自己的拖放循环。目标和落点仍由系统在当前光标下选择。
+                if (oleThread != 0 && (stop || elapsed - lastQuery >= 16))
+                {
+                    var point = MousePosition(position());
+                    if (point.HasValue || stop)
+                        PostThreadMessage(oleThread, 0x0200, new IntPtr(state), point.GetValueOrDefault());
+                }
+                if (!stop) return;
             }
             Complete(false);
         }
@@ -809,8 +862,9 @@ static class TrayHelper
         {
             watchdog = new Timer(delegate
             {
-                Poll(clock.ElapsedMilliseconds, PrimaryDown(), !alive() || GetAsyncKeyState(27) < 0);
-            }, null, 40, 40);
+                int state = buttons();
+                Poll(clock.ElapsedMilliseconds, (state & 1) != 0, !alive() || escaped() || (state & OtherButtons) != 0, state);
+            }, null, 16, 20);
         }
 
         internal int Decide(bool escape, uint keys, bool held, bool target)
@@ -818,19 +872,25 @@ static class TrayHelper
             lock (guard)
             {
                 if (ended) return Cancel;
-                // MK_LBUTTON 是逻辑主键；实际的物理键还要核对交换设置。
-                var action = (keys & 1) == 0 ? Forms.DragAction.Drop : Forms.DragAction.Continue;
-                bool anotherButton = (keys & (2 | 16 | 32 | 64)) != 0;
+                // 新 STA 不一定收到源窗口的按下。两边都已松开才有资格投放。
+                var action = !held && (keys & 1) == 0 ? Forms.DragAction.Drop : Forms.DragAction.Continue;
+                bool anotherButton = (keys & OtherButtons) != 0;
                 var next = guard.Next(action, clock.ElapsedMilliseconds, held, escape || anotherButton, target);
+                if (next == Forms.DragAction.Cancel) Outcome = "cancel";
+                if (next == Forms.DragAction.Drop) Outcome = "refused";
                 return next == Forms.DragAction.Drop ? Drop : next == Forms.DragAction.Cancel ? Cancel : 0;
             }
         }
 
         public int QueryContinueDrag(bool escape, uint keys)
         {
-            if (ended || escape || !alive() || GetAsyncKeyState(27) < 0) return Cancel;
-            bool target = (keys & 1) == 0 && overApp(targetWindow);
-            return Decide(false, keys, PrimaryDown(), target);
+            if (ended) return Cancel;
+            lock (guard) lastQuery = clock.ElapsedMilliseconds;
+            if (escape || !alive() || escaped()) return Decide(true, keys, false, false);
+            int physical = buttons();
+            bool held = (physical & 1) != 0;
+            bool target = !held && (keys & 1) == 0 && overApp(targetWindow);
+            return Decide((physical & OtherButtons) != 0, keys, held, target);
         }
 
         public int GiveFeedback(uint effect) { return DefaultCursors; }
@@ -847,7 +907,8 @@ static class TrayHelper
         {
             Forms.Application.OleRequired();
             var data = FileOffer(file);
-            if (data == null || ended || !alive() || !overApp(IntPtr.Zero) || GetAsyncKeyState(27) < 0) return false;
+            if (data == null || ended || !alive()) return false;
+            if (!overApp(IntPtr.Zero) || escaped()) { Outcome = "cancel"; return false; }
             // 只在本次 STA 的消息循环里放开它自己的捕获，不跨线程夺取鼠标。
             using (var release = new Forms.Timer { Interval = 50 })
             {
@@ -859,11 +920,18 @@ static class TrayHelper
                         ReleaseCapture();
                 };
                 release.Start();
-                if (ended || !CanStartDrag(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at, PrimaryDown(), true)) return false;
+                if (ended || !CanStartDrag(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at, (buttons() & 1) != 0, true)) return false;
                 // 由 Shell 提供系统跟手图和复制/禁止反馈，不创建抢焦点的预览窗口。
                 Forms.DragDropEffects result;
-                int hr = SHDoDragDrop(IntPtr.Zero, data, this, AllowedFileEffect, out result);
-                return Copied(hr, result);
+                lock (guard) { if (ended) return false; oleThread = GetCurrentThreadId(); }
+                try
+                {
+                    int hr = SHDoDragDrop(IntPtr.Zero, data, this, AllowedFileEffect, out result);
+                    if (!Copied(hr, result)) return false;
+                    Outcome = "copy";
+                    return true;
+                }
+                finally { lock (guard) oleThread = 0; }
             }
         }
     }
@@ -873,13 +941,15 @@ static class TrayHelper
         AttachState owner;
         lock (gate) attached.TryGetValue(stage.ToInt64(), out owner);
         if (owner == null) { ReplyFail(id, "not attached"); return; }
-        var source = new FileDragSource(delegate
+        FileDragSource source = null;
+        source = new FileDragSource(delegate
         {
             AttachState current;
             lock (gate) return attached.TryGetValue(stage.ToInt64(), out current) && current == owner && IsWindowVisible(stage);
         }, delegate(IntPtr hwnd) { return OverApplication(stage, hwnd); }, delegate(bool copied)
         {
-            try { ReplyOk(id, "\"copied\":" + (copied ? "true" : "false")); }
+            try { ReplyOk(id, "\"copied\":" + (copied ? "true" : "false") +
+                ",\"outcome\":\"" + (copied ? "copy" : source.Outcome) + "\""); }
             catch (IOException) { }
         });
         if (!source.Acquire()) { ReplyFail(id, "busy"); return; }

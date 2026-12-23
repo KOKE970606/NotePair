@@ -76,14 +76,21 @@ static class FileDragTest
         Require(Marshal.QueryInterface(iface, ref iid, out notify) == 0);
         Marshal.Release(notify);
         Marshal.Release(iface);
-        Require(TrayHelper.ValidDropHit(null, "SysDragImage", true, true));
-        Require(TrayHelper.ValidDropHit(null, "DragImage", true, true));
-        Require(!TrayHelper.ValidDropHit(null, "SysDragImage", false, true));
-        Require(!TrayHelper.ValidDropHit(null, "DragImage", true, false));
-        Require(!TrayHelper.ValidDropHit(null, "tooltips_class32", true, true));
-        Require(!TrayHelper.ValidDropHit("desktop", "WorkerW", true, true));
-        Require(TrayHelper.ValidDropHit("external", "CabinetWClass", false, false));
-        Require(!TrayHelper.ValidDropHit("external", "CabinetWClass", true, false));
+        Require(TrayHelper.ValidDropHit(null, "SysDragImage", true, true, true));
+        Require(TrayHelper.ValidDropHit(null, "DragImage", true, true, true));
+        Require(!TrayHelper.ValidDropHit(null, "SysDragImage", false, true, true));
+        Require(!TrayHelper.ValidDropHit(null, "DragImage", true, false, true));
+        Require(!TrayHelper.ValidDropHit(null, "tooltips_class32", true, true, true));
+        Require(!TrayHelper.ValidDropHit("desktop", "WorkerW", true, true, true));
+        Require(TrayHelper.ValidDropHit("external", "CabinetWClass", false, false, true));
+        Require(!TrayHelper.ValidDropHit("external", "CabinetWClass", true, false, true));
+        Require(!TrayHelper.ValidDropHit("external", "Chrome_WidgetWin_1", true, true, false));
+        Require(TrayHelper.ValidDropHit("external", "Chrome_WidgetWin_1", true, true, true));
+        Require(TrayHelper.ValidDropHit(null, "SysDragImage", true, true, false));
+        Require(TrayHelper.FileDragSource.MousePosition(new System.Drawing.Point(-340, -42)).Value.ToInt32() ==
+            ((-42 << 16) | (-340 & 0xffff)));
+        Require(!TrayHelper.FileDragSource.MousePosition(null).HasValue);
+        Require(!TrayHelper.FileDragSource.MousePosition(new System.Drawing.Point(33000, 23)).HasValue);
         Require(old.Acquire() && !next.Acquire());
         Require(old.GiveFeedback(1) == 0x40102);
         Require(TrayHelper.FileDragSource.Copied(0x40100, DragDropEffects.Copy));
@@ -108,7 +115,10 @@ static class FileDragTest
         Require(last.Decide(false, 1, true, true) == 0x40101 && replies == 3);
         var drop = new TrayHelper.FileDragSource(() => true, h => true, reply);
         Require(drop.Acquire());
+        // 源窗口的按下不在新线程队列里，首帧不应永久取消。
+        Require(drop.Decide(false, 0, true, true) == 0);
         Require(drop.Decide(false, 1 | 4, true, true) == 0);
+        Require(drop.Decide(false, 1, false, true) == 0);
         Require(drop.Decide(false, 4, false, true) == 0x40100);
         Require(drop.Decide(false, 0, false, true) == 0x40101);
         drop.Poll(16000, false, false);
@@ -121,7 +131,11 @@ static class FileDragTest
     [STAThread]
     static int Main(string[] args)
     {
-        try { Verify(args); return 0; }
+        try {
+            if (args.Length > 1) return IsolatedDrop.Run(args);
+            Verify(args);
+            return 0;
+        }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
 

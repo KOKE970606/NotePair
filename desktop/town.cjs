@@ -1,5 +1,6 @@
 // 小镇窗口、桌面贴窗口与拖拽。内容与摆放都走正式记录（backend）；这里负责窗口、手势和回收。
 const crypto = require('node:crypto');
+const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { writeDurable } = require('./atomic-file.cjs');
 const { readFeel } = require('./fx-layer.cjs');
@@ -103,19 +104,26 @@ function fitBoardBounds(saved, screen) {
   return { ...fitPosition(origin, size, area), ...size };
 }
 
-/**
- * 「洗一张出来」存下的原图叫什么：用当初放进来时的名字；粘贴进来的没有名字（浏览器给的是 image.png），
- * 用当前界面的品牌名和那天的日期。扩展名跟着图的真实格式；去掉 Windows 文件名里不许有的字。
- */
-function originalFileName(name, day, mime, photoText = defaultPhotoText) {
+// 保存日跟本机日历，和拍摄日、手账所在日无关。
+function photoDay(date) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+}
+
+function originalFileName(name, day, mime, number = 1, photoText = defaultPhotoText) {
   const ext = IMAGE_EXT[mime] || 'png';
   const clean = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim();
   const stem = clean && clean.toLowerCase() !== 'image.png' ? clean.replace(/\.[^.]*$/, '').trim() : '';
-  const base = stem || (day ? photoText('photoNative.suggestedName', { day }) : photoText('photoNative.undatedName'));
-  return `${base}.${ext}`;
+  const prefix = Array.from(stem).slice(0, 90).join('').replace(/[. ]+$/, '');
+  const base = prefix ? `${prefix}-${day}` : (day ? photoText('photoNative.suggestedName', { day }) : photoText('photoNative.undatedName'));
+  return `${base}-${String(number).padStart(3, '0')}.${ext}`;
 }
 
-function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo = false, hasModel = () => false, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = writeDurable, drawSketch = renderSketch, readBounds = null, saveBounds = null, photoText = defaultPhotoText }) {
+async function photoExists(file) {
+  try { await fsp.lstat(file); return true; }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
+
+function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo = false, hasModel = () => false, pet = null, letterReads = null, clipboard = null, dialog = null, downloads = '', writeFile = writeDurable, drawSketch = renderSketch, readBounds = null, saveBounds = null, photoText = defaultPhotoText, photoCopies = {} }) {
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
@@ -1359,22 +1367,58 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     return { ok: false };
   });
   // 原图框里的「洗一张出来」：系统另存为，存的是原文件的字节，不压缩、不转格式。
-  // 默认放「下载」，存过一次后记住那个文件夹（只记在这次运行里，不加存储）。取消返回 canceled。
+  // 两个窗口共用一条保存队列。只在本次运行记住文件夹，跨目录、账号和重启共用本机日序号。
   let developDir = '';
-  async function saveOriginal(win, item, read, valid) {
+  let photoSequence = photoCopies.initial;
+  let photoQueue = Promise.resolve();
+  function saveOriginal(win, item, read, valid) {
+    photoQueue = photoQueue.then(() => saveCopy(win, item, read, valid)).catch(() => ({ ok: false }));
+    return photoQueue;
+  }
+  async function saveCopy(win, item, read, valid) {
     if (!dialog || !valid()) return { ok: false };
-    try {
-      const url = await read();
-      const head = IMAGE_HEADER.exec(url);
-      if (!head || !valid()) return { ok: false };
-      const name = originalFileName(item.name, item.day, head[1], photoText);
-      const choice = await dialog.showSaveDialog(win, { title: photoText('photo.develop'), defaultPath: path.join(developDir || downloads || '', name) });
-      if (choice.canceled || !choice.filePath) return { ok: true, canceled: true };
-      if (!valid()) return { ok: false };
-      await writeFile(choice.filePath, Buffer.from(url.slice(head[0].length), 'base64'));
-      developDir = path.dirname(choice.filePath);
-      return { ok: true };
-    } catch { return { ok: false }; }
+    const url = await read();
+    const head = IMAGE_HEADER.exec(url);
+    if (!head || !valid()) return { ok: false };
+    const mime = head[1], ext = IMAGE_EXT[mime];
+    const today = () => photoDay(photoCopies.now?.() ?? new Date());
+    let day = today();
+    let number = photoSequence?.day === day && Number.isSafeInteger(photoSequence.number) && photoSequence.number > 0
+      ? photoSequence.number : 0;
+    const nextName = () => originalFileName(item.name, day, mime, ++number, photoText);
+    const dir = developDir || downloads || '';
+    let name = nextName();
+    while (await (photoCopies.exists || photoExists)(path.join(dir, name))) name = nextName();
+    if (!valid()) return { ok: false };
+    const choice = await dialog.showSaveDialog(win, {
+      title: photoText('photo.develop'), defaultPath: path.join(dir, name),
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    });
+    if (choice.canceled || !choice.filePath) return { ok: true, canceled: true };
+    const destination = path.dirname(choice.filePath);
+    const custom = path.basename(choice.filePath) !== name;
+    const saveDay = today();
+    if (day !== saveDay) { day = saveDay; number = 0; name = nextName(); }
+    const bytes = Buffer.from(url.slice(head[0].length), 'base64');
+    while (valid()) {
+      // 确认后先留号再落盘。即便断电也不复用已发序号，取消和换号则完全不写。
+      if (!Number.isSafeInteger(number)) return { ok: false };
+      photoSequence = { day, number };
+      photoCopies.save?.(photoSequence);
+      const file = custom ? choice.filePath : path.join(destination, name);
+      const suffix = path.extname(file).toLowerCase();
+      const target = suffix === '.' + ext || (ext === 'jpg' && suffix === '.jpeg') ? file : file + '.' + ext;
+      try {
+        // 不能用允许替换目标的 writeDurable。换目录或确认期间被占位时只顺延默认名，手填名冲突则报错。
+        await (photoCopies.write || fsp.writeFile)(target, bytes, { flag: 'wx', flush: true });
+        developDir = destination;
+        return { ok: true };
+      } catch (error) {
+        if (custom || error.code !== 'EEXIST') throw error;
+        name = nextName();
+      }
+    }
+    return { ok: false };
   }
   ipcMain.handle('town:save-image', async (event, id) => {
     const win = ownWindow(event);

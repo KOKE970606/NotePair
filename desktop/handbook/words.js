@@ -178,7 +178,7 @@ NotePair.add('guide', {
   style: ["相纸样式","Photo style"],
   styleHint: ["调整胶带位置和相纸角度。","Move the tape or tilt the photo."],
   removePhoto: ["从这页手账上取下相纸。","Remove it from this page."],
-  download: ["在面板或照片墙打开原图，点「洗一张出来」。等「正在保存…」变成「已保存」，原图就存到电脑了。","Open the original on the Board or Photo Wall and choose “Save a copy.” When “Saving…” changes to “Saved,” the file is on your computer."],
+  download: ["打开原图，点「洗一张出来」。面板和照片墙每天一起从 001 编号。看到「已保存」就存好了。","Open the original and choose “Save a copy.” The Board and Photo Wall share a daily count from 001. Look for “Saved.”"],
   wallTitle: ["拖出小相机，打开照片墙","Open Photo Wall"],
   range: ["日、月、年","D, M, Y"],
   rangeHint: ["右上角切换分组，右下角选日期。同图用过几天，每天都能找到。","Group at top right. Pick a date at bottom right to see every image used that day."],

@@ -267,6 +267,25 @@ test('散放与盒内项目交给外部应用，交接前释放捕获，拖回�
   }
 });
 
+test('外拖没收到确认时提示检查输入框，主动取消和复制成功不提示', async () => {
+  for (const outcome of ['start', 'refused', 'timeout', 'cancel', 'copy']) {
+    const { win, one, replies, change } = await stage('zh-CN');
+    replies.dragTarget = () => 'external';
+    replies.dragFile = () => ({ ok: true, copied: outcome === 'copy', outcome });
+    await one('.desk-icon').fire('pointerdown');
+    await win.fire('pointermove', { clientX: 220, clientY: 210 });
+    await new Promise(resolve => setImmediate(resolve));
+    const slip = one('.storage-slip');
+    if (outcome === 'cancel' || outcome === 'copy') assert.ok(!slip?.textContent);
+    else if (outcome === 'start') assert.match(slip.textContent, /稍停/);
+    else {
+      assert.match(slip.textContent, /检查输入框/);
+      change('en');
+      assert.match(slip.textContent, /input box/);
+    }
+  }
+});
+
 test('外拖探测合并移动，快松、失焦、Esc、下一次手势和迟到回执不会误投', async () => {
   for (const end of ['up', 'escape', 'cancel', 'next', 'failed']) {
     const { win, one, calls, replies, key } = await stage('zh-CN');

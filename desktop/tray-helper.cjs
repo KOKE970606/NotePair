@@ -23,6 +23,9 @@ const INPUT_STATES = new Map([
   ['confirmed', '主进程复查确认输入子窗可见'],
   ['unavailable', '小助手输入复核未完成'], ['available', '小助手输入复核恢复响应'],
   ['unresponsive', '舞台页面无响应'], ['responsive', '舞台页面已响应'],
+  ['drag-start', '外拖未能启动'], ['drag-timeout', '外拖未及时确认'],
+  ['drag-refused', '外部落点未确认复制'], ['drag-cancel', '外拖已取消或离开目标'],
+  ['drag-copy', '外部窗口已确认复制'], ['drag-error', '外拖助手未能正常回复'],
 ]);
 
 function hwndText(hwnd) {
@@ -329,8 +332,18 @@ function createTrayHelper(opts) {
   }
 
   async function dragFile(hwnd, parsePath, at) {
-    const msg = await rpc('dragFile', { hwnd: hwndText(hwnd), parsePath, at }, FILE_DRAG_TIMEOUT_MS);
-    return { ok: msg.ok === true, copied: msg.ok === true && msg.copied === true };
+    try {
+      const msg = await rpc('dragFile', { hwnd: hwndText(hwnd), parsePath, at }, FILE_DRAG_TIMEOUT_MS);
+      const result = { ok: msg.ok === true, copied: msg.ok === true && msg.copied === true };
+      if (result.ok && !result.copied && ['start', 'refused', 'timeout', 'cancel'].includes(msg.outcome)) {
+        result.outcome = msg.outcome;
+      }
+      recordInput(result.copied ? 'drag-copy' : result.outcome ? 'drag-' + result.outcome : 'drag-error');
+      return result;
+    } catch (error) {
+      recordInput('drag-error');
+      throw error;
+    }
   }
 
   async function clipboardFiles() {

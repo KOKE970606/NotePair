@@ -905,7 +905,7 @@ test('解除到最后一个盒子才恢复原生桌面并关闭舞台窗', async
 test('下载写入和改名合并刷新，目录重扫前后都能找回输入，区域变化后再隐藏仍会恢复', async t => {
   const desk = tempDir();
   const h = harness([{ box: {} }], { watchDesktop: [desk], inputCheckMs: 60000 });
-  let hidden = false, release, checks = 0, reads = 0;
+  let hidden = false, release, checks = 0, reads = 0, checksAtQuick;
   const log = [];
   t.after(async () => {
     release?.();
@@ -932,6 +932,7 @@ test('下载写入和改名合并刷新，目录重扫前后都能找回输入�
     reads++;
     if (reads === 1) await new Promise(resolve => { release = resolve; });
     if (reads === 2) hidden = true;
+    if (reads === 3) checksAtQuick = checks;
     return h.items.slice();
   };
   const part = path.join(desk, '下载.mp4.crdownload');
@@ -946,8 +947,10 @@ test('下载写入和改名合并刷新，目录重扫前后都能找回输入�
   assert.equal(reads, 1, '慢枚举期间不能并发重扫');
   release();
   await until(() => log.filter(s => s === 'confirmed').length === 2, '改名后再次隐藏未复查');
-  assert.equal(reads, 2);
   assert.deepEqual(log, ['desktop-hidden', 'confirmed', 'desktop-hidden', 'confirmed']);
+  // 等补扫及其输入复核完成，再独立验证区域变化不会漏查或反复触发。
+  await until(() => reads === 3, '改名后没有短补扫');
+  await until(() => checks > checksAtQuick, '补扫后没有复查输入');
   hidden = true;
   const shape = h.ipc.onMap.get('tray:stage-shape');
   const previous = checks;
@@ -961,16 +964,23 @@ test('下载写入和改名合并刷新，目录重扫前后都能找回输入�
   assert.equal(checks - previous, 2, '解绑时必须取消仍在等待的复查');
 });
 
-// 只替换 JS 定时器。监控目录为空，不在真实桌面创建或改变任何条目。
+// 用时钟和目录通知替身控制事件顺序，不在真实桌面创建或改变任何条目。
 async function watchedStage(t) {
   const desk = tempDir();
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10000 });
+  const watcher = new EventEmitter();
+  watcher.close = () => watcher.removeAllListeners();
+  t.mock.method(fs, 'watch', (dir, notify) => {
+    assert.equal(dir, desk);
+    return watcher.on('change', notify);
+  });
   const h = harness([{ box: { x: 450, y: 400 } }], { watchDesktop: [desk] });
   t.after(async () => {
     await h.tray.stop();
     fs.rmSync(desk, { recursive: true, force: true });
   });
   await h.tray.start();
+  h.notify = name => watcher.emit('change', 'rename', name);
   h.tick = async ms => {
     t.mock.timers.tick(ms);
     await new Promise(resolve => setImmediate(resolve));
@@ -979,17 +989,69 @@ async function watchedStage(t) {
   return h;
 }
 
+test('下载完成从首次正式通知起合并 100ms，后续写入不延迟，Shell 漏图 320ms 后再扫', async t => {
+  const h = await watchedStage(t);
+  for (const ms of [100, 320, 900, 2400, 320]) await h.tick(ms);
+  const reads = () => h.calls.filter(call => call === 'list').length;
+  const baseline = reads();
+  h.notify('甲.png.crdownload');
+  await h.tick(50);
+  h.notify('甲.png');
+  h.items.push(desktopItem('one', '甲.png', 20, 220));
+  await h.tick(70);
+  h.notify('乙.png');
+  h.notify('丙.tmp');
+  await h.tick(29);
+  assert.equal(reads(), baseline);
+  assert.equal(h.current().length, 2);
+  await h.tick(1);
+  assert.equal(h.current().length, 3);
+  h.items.push(desktopItem('two', '乙.png', 20, 320));
+  h.notify('丙.tmp');
+  await h.tick(319);
+  assert.equal(h.current().length, 3);
+  await h.tick(1);
+  assert.equal(h.current().length, 4);
+  assert.equal(reads(), baseline + 2);
+});
+
+test('连续下载的临时文件最迟 1800ms 核对，正式文件成批落地每 320ms 至多扫一次', async t => {
+  const h = await watchedStage(t);
+  for (const ms of [100, 320, 900, 2400]) await h.tick(ms);
+  const scans = [];
+  h.helper.listDesktopItems = async () => {
+    scans.push(Date.now());
+    return h.items.slice();
+  };
+  const start = Date.now();
+  for (let i = 0; i < 18; ++i) {
+    h.notify(['甲.crdownload', '乙.PART', '丙.tmp'][i % 3]);
+    await h.tick(100);
+  }
+  assert.deepEqual(scans, [start + 1800]);
+  for (let i = 0; i < 33; ++i) {
+    h.notify('文件' + i + '.png');
+    await h.tick(30);
+  }
+  assert.equal(scans.length, 4);
+  assert.ok(scans.slice(1).every((at, i) => at - scans[i] >= 320));
+  h.items.push(desktopItem('last', '最后一张', 20, 320));
+  await h.tick(320);
+  assert.ok(h.current().some(item => item.key === 'last'));
+});
+
 test('首帧与监听间落地，第一次 Shell 仍漏图，补扫找齐；瞬时空清单不清屏，确定删除后才收回', async t => {
   const h = await watchedStage(t);
   const stage = h.windows.created[0];
   const first = desktopItem('one', '第一张', 20, 220);
   const second = desktopItem('two', '第二张', 20, 320);
   h.items.push(first);
-  await h.tick(400);
+  await h.tick(100);
   assert.equal(h.current().length, 3);
   h.items.push(second);
-  await h.tick(900);
+  await h.tick(320);
   assert.equal(h.current().length, 4, '没有下一次目录事件也找齐文件');
+  await h.tick(900);
   const snapshot = h.items.splice(0);
   await h.tick(2400);
   assert.equal(h.current().length, 4);

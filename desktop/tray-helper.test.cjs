@@ -426,6 +426,23 @@ test('文件外拖的独立 STA 消息不会阻挡探测，旧助手不确认落
   assert.deepEqual(await drag, { ok: true, copied: false });
 });
 
+test('外拖只转发已知状态，诊断不含文件名和接收端返回的原文', async t => {
+  const ctx = scripted();
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  await untilReady(ctx);
+  const proc = ctx.children[0];
+  for (const outcome of ['refused', 'cancel', 'start', 'timeout', 'unknown-window']) {
+    const drag = ctx.helper.dragFile(11, 'Q:\\private.txt', 12);
+    await new Promise(resolve => setImmediate(resolve));
+    const { id } = JSON.parse(proc.written.trim().split('\n').at(-1));
+    proc.stdout.emit('data', JSON.stringify({ id, ok: true, copied: false, outcome }) + '\n');
+    assert.equal((await drag).outcome, outcome === 'unknown-window' ? undefined : outcome);
+  }
+  const log = fs.readFileSync(path.join(ctx.dir, 'input.log'), 'utf8');
+  assert.match(log, /外部落点未确认复制/);
+  assert.doesNotMatch(log, /private|unknown-window/);
+});
+
 test('模拟接收端读取原生 CF_HDROP，核对中文、快捷方式、只复制、取消和拖回', {
   skip: process.platform !== 'win32',
 }, (t) => {
@@ -439,8 +456,10 @@ test('模拟接收端读取原生 CF_HDROP，核对中文、快捷方式、只�
   try {
     execFileSync(compiler, ['/nologo', '/platform:x64', '/main:FileDragTest', '/r:System.Drawing.dll',
       '/r:System.Windows.Forms.dll', '/out:' + exe, path.join(__dirname, 'tray-helper', 'TrayHelper.cs'),
-      path.join(__dirname, 'tray-helper', 'FileDrag.test.cs')], options);
+      path.join(__dirname, 'tray-helper', 'FileDrag.test.cs'),
+      path.join(__dirname, 'tray-helper', 'IsolatedDrop.test.cs')], options);
     execFileSync(exe, [dir], options);
+    if (process.argv.includes('--ole')) execFileSync(exe, [dir, '--ole'], options);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }

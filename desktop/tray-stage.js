@@ -863,7 +863,11 @@
         nativeFileDrags.add(token);
         try {
           const result = await api.dragFile(itemKey, sourceBoxId).catch(() => null);
-          if (!result?.ok && currentSource()) showNotice('tray.dragUnavailable');
+          if (currentSource() && !result?.copied && result?.outcome !== 'cancel') {
+            if (result?.outcome === 'refused' || result?.outcome === 'timeout') showNotice('tray.dragRefused');
+            else if (result?.outcome === 'start') showNotice('tray.dragTooQuick');
+            else showNotice('tray.dragUnavailable');
+          }
         } finally { nativeFileDrags.delete(token); }
       }
 

@@ -564,8 +564,9 @@ function createDesktopTray(opts) {
   // 一次下载可能经历多次写入、改名和图标重排。目录事件只提示有变化，
   // 不代表 Shell 已完成刷新。单路合并，随后补扫，漏通知时靠低频核对恢复。
   function watchDesktopChanges(win, input) {
-    let reading = false, closed = false, pending = false, failures = 0;
-    let timer, firstChange, settle = 0;
+    let reading = false, closed = false, failures = 0;
+    let timer, firstChange, firstFinal, lastScan = -Infinity, settle = 0, quickPending = false;
+    const quickDelay = 320;
     const active = () => !closed && liveSync && !stopping && stageWin === win && !win.isDestroyed();
     const delays = [900, 2400];
     function arm(ms) {
@@ -573,22 +574,30 @@ function createDesktopTray(opts) {
       timer = setTimeout(scan, ms);
       timer.unref?.();
     }
+    function armChange() {
+      const now = nowFn();
+      const elapsed = Math.max(0, now - (firstFinal ?? firstChange));
+      const delay = firstFinal === undefined ? Math.min(850, 1800 - elapsed) : 100 - elapsed;
+      arm(Math.max(0, delay, quickDelay - Math.max(0, now - lastScan)));
+    }
     function schedule(filename) {
-      if (!active()) return;
-      pending = true;
-      if (reading) return;
-      firstChange ??= nowFn();
-      const delay = /\.(crdownload|tmp|part)$/i.test(filename || '') ? 850 : 400;
-      arm(Math.min(delay, Math.max(0, firstChange + 1800 - nowFn())));
+      // 正式文件按首个通知合并，后续写入和临时文件都不能推迟它。
+      if (!active() || firstFinal !== undefined) return;
+      const now = nowFn();
+      firstChange ??= now;
+      if (!/\.(crdownload|tmp|part)$/i.test(filename || '')) firstFinal = now;
+      if (!reading && (!quickPending || firstFinal !== undefined)) armChange();
     }
     async function scan() {
       if (!active()) return;
       reading = true;
+      quickPending = false;
       // 同名覆盖也要推一次状态。后续补扫、定期校对只在内容改变时推送。
-      const notified = pending;
+      const notified = firstChange !== undefined;
+      const quick = firstFinal !== undefined;
       if (notified) settle = 0;
-      pending = false;
-      firstChange = undefined;
+      firstChange = firstFinal = undefined;
+      lastScan = nowFn();
       input?.check('desktop');
       try {
         const changed = await refreshLoose();
@@ -606,7 +615,10 @@ function createDesktopTray(opts) {
       }
       if (!active()) return;
       input?.afterChange('desktop');
-      if (pending) schedule();
+      // Shell 可能比磁盘晚一个刷新周期。已有缺项仍按原间隔复核，避免误删。
+      quickPending = quick && !failures && !missingOnce.size && firstFinal === undefined;
+      if (quickPending) arm(quickDelay);
+      else if (firstChange !== undefined) armChange();
       else if (failures) arm(delays[failures - 1]);
       else if (settle < delays.length) arm(delays[settle++]);
       else arm(missingOnce.size ? 900 : 45000);

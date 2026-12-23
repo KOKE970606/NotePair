@@ -1390,13 +1390,17 @@ test('大画板只把当前相纸送进鼠标落到的展开草图，跳过阴�
   assert.equal(sent().length, 1);
 });
 
-test('洗出来的原图叫什么（11-27）：用当初的名字、扩展名跟着真实格式；粘贴进来的叫「NotePair-那天」', () => {
-  assert.equal(originalFileName('海边.JPG', '2026-11-27', 'image/jpeg'), '海边.jpg');
-  assert.equal(originalFileName('猫猫.png', '2026-11-27', 'image/webp'), '猫猫.webp');
-  assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), 'NotePair-2026-11-27.png');
-  assert.equal(originalFileName('', '2026-11-20', 'image/gif'), 'NotePair-2026-11-20.gif');
-  assert.equal(originalFileName('a/b:c?.png', '2026-11-27', 'image/png'), 'abc.png', '去掉文件名里不许有的字');
+test('原图保留来源名或用 NotePair，附保存日和至少三位序号，扩展名跟随真实格式', () => {
+  assert.equal(originalFileName('海边.JPG', '2026-11-27', 'image/jpeg', 2), '海边-2026-11-27-002.jpg');
+  assert.equal(originalFileName('猫猫.png', '2026-11-27', 'image/webp', 1000), '猫猫-2026-11-27-1000.webp');
+  assert.equal(originalFileName('image.png', '2026-11-27', 'image/png'), 'NotePair-2026-11-27-001.png');
+  assert.equal(originalFileName('', '2026-11-20', 'image/gif'), 'NotePair-2026-11-20-001.gif');
+  assert.equal(originalFileName('a/b:c?.png', '2026-11-27', 'image/png'), 'abc-2026-11-27-001.png', '去掉文件名里不许有的字');
 });
+
+function fakeCopies(write) {
+  return { now: () => new Date(2026, 11, 23, 0, 1), exists: async () => false, write };
+}
 
 test('照片墙另存历史原图，只接收本页编号，取消、换号和重入都不写文件', async t => {
   const store = fakeStore(), writes = [], reads = [], prompts = [];
@@ -1417,7 +1421,7 @@ test('照片墙另存历史原图，只接收本页编号，取消、换号和�
   } };
   const ui = require('../assets/looseleaf/language.js').create('zh-CN');
   require('./photo-words.js').registerPhotoWords(ui);
-  const h = setup(t, { store, extra: { dialog, photoText: ui.t, downloads: '下载', writeFile: async (file, data) => writes.push([file, data]) } });
+  const h = setup(t, { store, extra: { dialog, photoText: ui.t, downloads: '下载', photoCopies: fakeCopies(async (file, data) => writes.push([file, data])) } });
   h.controller.show();
   h.controller.openPhotos();
   const [board, wall] = h.windows;
@@ -1434,16 +1438,17 @@ test('照片墙另存历史原图，只接收本页编号，取消、换号和�
   assert.equal((await first).ok, true);
   assert.equal(prompts[0].win, wall);
   assert.equal(prompts[0].options.title, '洗一张出来');
-  assert.equal(prompts[0].options.defaultPath, path.join('下载', 'NotePair-2024-04-03.webp'));
+  assert.equal(prompts[0].options.defaultPath, path.join('下载', 'NotePair-2026-12-23-001.webp'));
+  assert.deepEqual(prompts[0].options.filters[0].extensions, ['webp']);
   assert.deepEqual(reads, [['photo-01', true]]);
   assert.deepEqual(writes, [[dest, bytes]]);
   cancel = true;
   ui.set('en');
   assert.equal((await save()).canceled, true);
   assert.equal(prompts[1].options.title, 'Save a copy');
-  assert.equal(prompts[1].options.defaultPath, path.join('D:', '相册', 'NotePair-2024-04-03.webp'));
-  assert.equal(originalFileName('猫猫.png', '', 'image/webp', ui.t), '猫猫.webp');
-  assert.equal(originalFileName('', '', 'image/png', ui.t), 'NotePair-Photo.png');
+  assert.equal(prompts[1].options.defaultPath, path.join('D:', '相册', 'NotePair-2026-12-23-002.webp'));
+  assert.equal(originalFileName('猫猫.png', '2026-12-23', 'image/webp', 3, ui.t), '猫猫-2026-12-23-003.webp');
+  assert.equal(originalFileName('', '', 'image/png', 1, ui.t), 'NotePair-Photo-001.png');
   cancel = false;
   dialog.showSaveDialog = async () => { owner = 'other'; return { filePath: dest }; };
   assert.equal((await save()).ok, false);
@@ -1457,27 +1462,91 @@ test('洗一张出来（11-27）：小镇窗口里弹另存为，写原图字节
   store.assetUrl = async id => (id === 'photo-1' ? `data:image/jpeg;base64,${bytes.toString('base64')}` : '');
   const asked = []; const written = []; let answer = { canceled: false, filePath: path.join('D:', '相册', '海边.jpg') };
   const dialog = { showSaveDialog: async (win, options) => { asked.push({ win, options }); return answer; } };
-  const h = setup(t, { store, extra: { dialog, downloads: path.join('C:', '下载'), writeFile: async (file, data) => { written.push([file, data]); } } });
+  const h = setup(t, { store, extra: { dialog, downloads: path.join('C:', '下载'), photoCopies: fakeCopies(async (file, data) => written.push([file, data])) } });
   h.controller.show();
   const save = (win, id) => h.handlers.get('town:save-image')(h.event(win), id);
 
   assert.deepEqual(await save(h.windows[0], 'photo-1'), { ok: true });
   assert.equal(asked[0].win, h.windows[0]);
-  assert.equal(asked[0].options.defaultPath, path.join('C:', '下载', '海边.jpg'));
+  assert.equal(asked[0].options.defaultPath, path.join('C:', '下载', '海边-2026-12-23-001.jpg'));
   assert.equal(written[0][0], answer.filePath);
   assert.ok(Buffer.from(written[0][1]).equals(bytes), '写的是原图字节');
 
   answer = { canceled: true };
   assert.deepEqual(await save(h.windows[0], 'photo-1'), { ok: true, canceled: true });
-  assert.equal(asked[1].options.defaultPath, path.join('D:', '相册', '海边.jpg'), '记住上次的文件夹');
+  assert.equal(asked[1].options.defaultPath, path.join('D:', '相册', '海边-2026-12-23-002.jpg'), '记住上次的文件夹');
   assert.equal(written.length, 1, '取消不写');
 
   assert.deepEqual(await save(h.windows[0], 'nope'), { ok: false }, '认不出的图不弹');
   answer = { canceled: false, filePath: path.join('D:', '相册', 'x.jpg') };
   h.controller.show();
-  const writeFailing = setup(t, { store, extra: { dialog, downloads: '', writeFile: async () => { throw new Error('满了'); } } });
+  const writeFailing = setup(t, { store, extra: { dialog, downloads: '', photoCopies: fakeCopies(async () => { throw new Error('满了'); }) } });
   writeFailing.controller.show();
   assert.deepEqual(await writeFailing.handlers.get('town:save-image')(writeFailing.event(writeFailing.windows[0]), 'photo-1'), { ok: false }, '没写上就回不成');
+});
+
+test('面板和照片墙共享本机日序号，跨目录、并发、重启不重号，取消不计，独占落盘不覆盖', async t => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'photo-copies-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const other = path.join(dir, 'other');
+  fs.mkdirSync(other);
+  const store = fakeStore();
+  store.items.push({ id: 'photo-1', kind: 'photo', name: 'image.png', day: store.state.today });
+  store.assetUrl = async () => 'data:image/png;base64,YQ==';
+  store.photoOwner = () => 'me';
+  store.photoImage = async () => 'data:image/gif;base64,Yg==';
+  store.photoWall = async () => ({ status: 200, data: { ownerId: 'me', items: [
+    { assetId: 'photo-02', rowVersion: 1, workDate: '2024-04-03', name: '海边.png' },
+  ] } });
+  let now = new Date(2026, 11, 23, 0, 1), saved, choose;
+  const prompts = [];
+  const dialog = { async showSaveDialog(win, { defaultPath }) {
+    prompts.push(defaultPath);
+    return choose ? choose(defaultPath) : { filePath: defaultPath };
+  } };
+  function start() {
+    const photoCopies = { initial: saved, now: () => now, save: value => { saved = { ...value }; } };
+    const h = setup(t, { store, extra: { dialog, downloads: dir, photoCopies } });
+    h.controller.show();
+    const board = () => h.handlers.get('town:save-image')(h.event(h.windows[0]), 'photo-1');
+    return { h, board };
+  }
+  const { h, board } = start();
+  h.controller.openPhotos();
+  const from = h.event(h.windows[1]);
+  await h.handlers.get('photos:list')(from, {});
+  choose = () => ({ canceled: true });
+  assert.deepEqual(await board(), { ok: true, canceled: true });
+  assert.equal(saved, undefined);
+  assert.equal(prompts[0], path.join(dir, 'NotePair-2026-12-23-001.png'));
+  choose = file => ({ filePath: path.join(other, path.basename(file)) });
+  const both = await Promise.all([board(), h.handlers.get('photos:save-image')(from, 'photo-02')]);
+  assert.deepEqual(both, [{ ok: true }, { ok: true }]);
+  assert.equal(prompts[1], prompts[0]);
+  assert.equal(prompts[2], path.join(other, '海边-2026-12-23-002.gif'));
+  assert.equal(fs.readFileSync(path.join(other, path.basename(prompts[0])), 'utf8'), 'a');
+  assert.equal(fs.readFileSync(prompts[2], 'utf8'), 'b');
+  assert.deepEqual(saved, { day: '2026-12-23', number: 2 });
+
+  const again = start().board;
+  const existing = path.join(dir, 'NotePair-2026-12-23-003.png');
+  fs.writeFileSync(existing, 'old');
+  choose = file => { fs.writeFileSync(file, 'occupied', { flag: 'wx' }); return { filePath: file }; };
+  assert.deepEqual(await again(), { ok: true });
+  assert.equal(prompts[3], path.join(dir, 'NotePair-2026-12-23-004.png'));
+  assert.equal(fs.readFileSync(existing, 'utf8'), 'old');
+  assert.equal(fs.readFileSync(prompts[3], 'utf8'), 'occupied');
+  assert.equal(fs.readFileSync(path.join(dir, 'NotePair-2026-12-23-005.png'), 'utf8'), 'a');
+  choose = () => ({ filePath: existing });
+  assert.deepEqual(await again(), { ok: false });
+  assert.equal(fs.readFileSync(existing, 'utf8'), 'old', '手动指定已有文件也不能覆盖');
+  choose = file => { now = new Date(2026, 11, 24, 0, 1); return { filePath: file }; };
+  assert.deepEqual(await again(), { ok: true });
+  assert.deepEqual(saved, { day: '2026-12-24', number: 1 });
+  assert.equal(fs.readFileSync(path.join(dir, 'NotePair-2026-12-24-001.png'), 'utf8'), 'a');
+  choose = () => ({ filePath: path.join(dir, '手填') });
+  assert.deepEqual(await again(), { ok: true });
+  assert.equal(fs.readFileSync(path.join(dir, '手填.png'), 'utf8'), 'a');
 });
 
 test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；整理卡带到今天直通 today；俏皮反馈接线齐全', async t => {

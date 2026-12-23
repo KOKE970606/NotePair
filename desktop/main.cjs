@@ -745,6 +745,14 @@ app.whenReady().then(async () => {
     clipboard,
     dialog,
     downloads: app.getPath('downloads'),
+    photoCopies: {
+      initial: readJson(petStateFile(), {})?.photoSequence,
+      save(photoSequence) {
+        // 与窗口位置、语言共用本机配置。只记日期和序号，不记录原图名或保存路径。
+        const state = readJson(petStateFile(), {});
+        writeTextSync(petStateFile(), JSON.stringify({ ...state, photoSequence }, null, 2) + '\n');
+      },
+    },
     readBounds: readTownBounds,
     saveBounds: saveTownBounds,
   });
