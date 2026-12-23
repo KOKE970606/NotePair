@@ -1361,9 +1361,15 @@ function createDesktopTray(opts) {
     point: pointOf,
     async enumerate() {
       const turn = generation;
-      if (stopping || deleting || renaming || pasting || dropping || drawerPull) throw Error('桌面正忙');
+      const checkAvailable = () => {
+        if (turn !== generation || stopping || deleting || renaming || pasting || dropping || drawerPull) throw Error('桌面正忙');
+      };
+      checkAvailable();
+      // 首次盘点只启动小助手，保留原生桌面。原修复来自 KOKE970606（NotePair PR #1）。
+      await trayHelper.start();
+      checkAvailable();
       const items = await trayHelper.listDesktopItems();
-      if (turn !== generation || stopping || deleting || renaming || pasting || dropping || drawerPull) throw Error('桌面正忙');
+      checkAvailable();
       return items;
     },
     async updateStage(items, _changes, count) {

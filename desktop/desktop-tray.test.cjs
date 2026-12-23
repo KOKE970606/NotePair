@@ -96,11 +96,20 @@ function harness(preset, extra) {
     desktopItem('k1', '记事本', 20, 20),
     desktopItem('k2', '回收站', 20, 120),
   ];
+  let helperStarted = false;
   const helper = {
-    async start() { calls.push('start'); },
-    async stop() { calls.push('stop'); },
+    async start() {
+      if (helperStarted) return;
+      helperStarted = true;
+      calls.push('start');
+    },
+    async stop() { helperStarted = false; calls.push('stop'); },
     async setDesktopVisible(visible) { calls.push(visible ? 'show' : 'hide'); return { found: true, visible }; },
-    async listDesktopItems() { calls.push('list'); return items.map((item) => ({ ...item })); },
+    async listDesktopItems() {
+      calls.push('list');
+      if (!helperStarted) throw Error('stopped');
+      return items.map((item) => ({ ...item }));
+    },
     async attachDesktopLayer(_hwnd, bounds) { calls.push(bounds ? `attach:${bounds.x},${bounds.y},${bounds.width}x${bounds.height}` : 'attach'); return { mode: 'setparent' }; },
     async detachDesktopLayer() { calls.push('detach'); return { ok: true }; },
     async ensureStageVisible() { calls.push('ensure'); return { legacyRestored: false, zRestored: false }; },
@@ -332,6 +341,7 @@ if (process.argv.includes('--browser')) test('无头舞台窄盒与散放区：�
 test('熊 CLI 经独立管道盘点、预览、确认，首次建盒到最后解散只改变归属', async t => {
   const h = harness();
   await h.tray.start();
+  assert.deepEqual(h.calls, []);
   const { openPen } = require('./pen.cjs');
   const pipe = await openPen(h.dir, {
     desktopTray: h.tray, available: () => true,
@@ -355,7 +365,7 @@ test('熊 CLI 经独立管道盘点、预览、确认，首次建盒到最后解
   }));
   assert.equal(preview.preview, true);
   assert.deepEqual(h.store.listBoxes(), []);
-  assert.deepEqual(h.calls, ['list', 'list']);
+  assert.deepEqual(h.calls, ['start', 'list', 'list']);
   assert.equal(h.windows.created.length, 0);
   const result = await cli('apply', '--id', preview.id);
   assert.equal(result.refreshed, true);
@@ -373,6 +383,20 @@ test('熊 CLI 经独立管道盘点、预览、确认，首次建盒到最后解
   assert.ok(h.calls.includes('show'));
   assert.equal((await cli('list')).loose.length, 2);
   assert.equal(h.calls.some(v => /recycle|launch|shortcut/.test(v)), false);
+});
+
+test('熊 CLI 首次盘点等助手启动时退出，不再请求桌面清单', async () => {
+  const h = harness();
+  await h.tray.start();
+  const ready = Promise.withResolvers();
+  const start = h.helper.start;
+  h.helper.start = async () => { await start(); await ready.promise; };
+  const listing = h.tray.organize({ command: 'tray list' }, '小熊', () => {});
+  await h.tray.stop();
+  ready.resolve();
+  await assert.rejects(listing, /无法读取桌面清单/);
+  assert.deepEqual(h.calls, ['start', 'stop']);
+  assert.equal(h.windows.created.length, 0);
 });
 
 test('熊 CLI 一次跨盒、移出、新建、解散，刷新同一舞台，重开归属唯一', async t => {

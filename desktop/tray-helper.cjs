@@ -180,9 +180,9 @@ function createTrayHelper(opts) {
   }
 
   function start() {
-    sweepLegacyIconCache(cacheDir);
     if (child && ready) return Promise.resolve();
     if (starting) return starting;
+    sweepLegacyIconCache(cacheDir);
     stopped = false;
     if (!exe || !fs.existsSync(exe)) return Promise.reject(new Error('tray helper missing'));
     starting = new Promise((resolve, reject) => {
