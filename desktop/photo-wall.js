@@ -7,6 +7,7 @@ const wallCount = (base, count) => wallWord(count === 1 ? base + 'One' : base + 
 const wallDate = (day, options) => new Intl.DateTimeFormat(ui.locale, { timeZone: 'UTC', ...options }).format(day);
 const $ = id => document.getElementById(id);
 const rail = $('tags'), scroll = $('scroll'), dates = $('dates'), editor = $('editor'), detail = $('detail');
+const detailPaper = $('detailPaper');
 const brush={
  search:'<circle cx="10" cy="10" r="6.8"/><path d="M15.2 15.1 21 21"/>',
  all:'<path d="M5 6.5 4 4l14-2 2.8 15-3 .5" fill="#fff8e5"/><path d="m2.5 7.5 14-1 1.3 15-14 1z" fill="#fff7dd"/><path d="M5.5 10l9-.6.6 8-9 .6z" fill="#b6d7d3"/><path d="m6 17 3-4 2.4 2 1.3-1.2 2.3 2"/>',
@@ -23,7 +24,9 @@ const brush={
  tear:'<path d="M4 3h8l-3 6 4 4-5 8H4Zm13 0h3v18h-7l4-8-4-4z" fill="#fff7e0"/>',
  zoom:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15 16 5 5M7 10.5h7m-3.5-3.4v6.5"/>',
  leaf:'<path d="M3 21Q8 13 21 5"/><path d="M8 14Q1 7 10 3q4 5-2 11M9 15q6-5 12 0-6 7-12 0" fill="#a6c396"/>',
- prev:'<path d="m16 4-9 8 9 8"/>',next:'<path d="m8 4 9 8-9 8"/>'
+ prev:'<path d="m16 4-9 8 9 8"/>',next:'<path d="m8 4 9 8-9 8"/>',
+ earlier:'<path d="M16 4.3Q11.6 7.8 7.3 12.2Q11.2 16.3 16.1 19.8"/>',
+ later:'<path d="M8.2 4.2Q12.4 7.7 16.7 11.9Q12.3 16.2 8 19.8"/>'
 };
 const icon=id=>id === 'bear' ? '<img class="icon" src="../assets/looseleaf/doodle/stamp-bear.png" alt="">' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" class="icon" aria-hidden="true">'+brush[id]+'</svg>';
 // 与主面板一致的手绘 .ink 小图标，用于卡片右上角「⋯」及其展开菜单。
@@ -77,8 +80,8 @@ function el(type, className, text) {
   return node;
 }
 // 内嵌图形都是上面的固定笔画，标签、日期和批注始终按纯文字放进来。
-for (const [id, name] of Object.entries({ findTags: 'search', searchLine: 'search', tagPrev: 'prev', tagNext: 'next', closeFinder: 'close', newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'prev',
-  later: 'next', label: 'tag', untag: 'minus', trash: 'tear', clear: 'close' })) {
+for (const [id, name] of Object.entries({ findTags: 'search', searchLine: 'search', tagPrev: 'prev', tagNext: 'next', closeFinder: 'close', newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'earlier',
+  later: 'later', label: 'tag', untag: 'minus', trash: 'tear', clear: 'close' })) {
   $(id).insertAdjacentHTML('afterbegin', icon(name));
 }
 editor.hidden = true;
@@ -1611,16 +1614,16 @@ async function closeOriginal(immediate = false) {
   if (captionEdit && !(await finishCaption())) return;
   if (!detail.open || detailClosing) return;
   detail.classList.remove('is-open');
-  if (immediate || reducedMotion() || typeof detail.animate !== 'function') {
+  if (immediate || reducedMotion() || typeof detailPaper.animate !== 'function') {
     detail.close();
     return;
   }
   const sourceCard = cards.get(previewSourceId);
-  const from = detail.getBoundingClientRect?.();
+  const from = detailPaper.getBoundingClientRect();
   const to = sourceCard?.querySelector?.('.picture img')?.getBoundingClientRect?.() || sourceCard?.getBoundingClientRect?.();
   const t = flipTransform(to, from);
   detailClosing = true;
-  const anim = detail.animate([
+  const anim = detailPaper.animate([
     { opacity: 1, transform: 'none' },
     { opacity: t ? .35 : 0, transform: t || 'scale(.94)' },
   ], { duration: 220, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' });
@@ -1633,10 +1636,9 @@ async function closeOriginal(immediate = false) {
 }
 async function showOriginal(index, sourceCard = null) {
   const item = page?.items[index];
-  if (!item || (busy && !captionEdit) || loading) return;
+  if (!item || detailClosing || (busy && !captionEdit) || loading) return;
   if (captionEdit && !(await finishCaption())) return;
   const wasOpen = detail.open;
-  detailClosing = false;
   previewSourceId = item.assetId;
   const turn = preview = { index, id: item.assetId, status: 'loading' };
   $('saveOriginal').disabled = true;
@@ -1650,15 +1652,15 @@ async function showOriginal(index, sourceCard = null) {
   $('later').disabled = index === page.items.length - 1;
   if (!wasOpen) {
     detail.showModal();
-    if (!reducedMotion() && typeof detail.animate === 'function') {
+    if (!reducedMotion() && typeof detailPaper.animate === 'function') {
       requestAnimationFrame(() => {
         if (!detail.open || detailClosing) return;
         detail.classList.add('is-open');
         const card = sourceCard || cards.get(item.assetId);
         const from = card?.querySelector?.('.picture img')?.getBoundingClientRect?.() || card?.getBoundingClientRect?.();
-        const to = detail.getBoundingClientRect?.();
+        const to = detailPaper.getBoundingClientRect();
         const t = flipTransform(from, to);
-        detail.animate([
+        detailPaper.animate([
           { opacity: t ? .35 : 0, transform: t || 'scale(.92)' },
           { opacity: 1, transform: 'none' },
         ], { duration: 280, easing: 'cubic-bezier(.22, 1, .36, 1)' });

@@ -363,21 +363,15 @@
 }
 
 .note.is-sketch .edge-label-bg.white-ink { fill: #6c5949; }
-.sketch-text-card .sketch-card-textarea.white-ink {
-  background: #6c5949;
-  caret-color: white;
-  border-radius: 5px;
+@media (prefers-reduced-motion: no-preference) {
+  .sketch-stage .sketch-ink-update :is(.shape-text, .edge-label-text) {
+    animation: sketch-ink-update .2s ease-out;
+  }
 }
-.sketch-card-textarea.white-ink::placeholder { color: #eee6dd; }
+@keyframes sketch-ink-update { from { opacity: .24; } to { opacity: 1; } }
 
 .note.is-sketch .shape-text.is-note {
   text-anchor: start;
-}
-
-.note.is-sketch .shape-text.is-editing,
-.note.is-sketch .edge-label-bg.is-editing,
-.note.is-sketch .edge-label-text.is-editing {
-  display: none;
 }
 
 .note.is-sketch .edge-label-bg {
@@ -431,20 +425,28 @@
   z-index: 1;
 }
 
-/* ============ 统一「放大文字编辑小浮卡」（手账米纸条画风，点空白即确认） ============ */
+/* 编辑纸不受板内缩放和裁切影响。输入区按真实换行长高，只有整扇窗口放不下才滚动。 */
 .sketch-text-card {
-  position: absolute;
-  z-index: 30;
-  width: min(306px, calc(100% - 20px));
-  padding: 10px 12px 9px;
+  position: fixed;
+  -webkit-app-region: no-drag;
+  inset: auto;
+  margin: 0;
+  border: 0;
+  width: 360px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  height: auto;
+  overflow: visible;
+  padding: 14px 16px 11px;
   border-radius: var(--ll-pen-corners, 6px 9px 7px 10px / 8px 6px 10px 7px);
-  background: #fbf8f1 var(--ll-paper-grain);
+  background: #fbf8f1 url('../assets/looseleaf/paper-grain.svg');
   box-shadow: var(--ll-paper-shadow, 1px 2px 1px #3a2c1e1a, 2px 5px 12px #3a2c1e19);
-  transform: rotate(-.7deg);
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
+.sketch-text-card.is-long { width: 740px; }
+.sketch-text-card.is-wide { width: calc(100vw - 24px); }
 
 .sketch-text-card[hidden] {
   display: none;
@@ -457,19 +459,22 @@
 
 .sketch-card-textarea {
   width: 100%;
-  min-height: 42px;
-  max-height: 150px;
-  padding: 2px 4px;
+  field-sizing: content;
+  min-height: 76px;
+  padding: 4px;
   border: 0;
   background: transparent;
-  font-family: var(--sketch-font);
-  font-size: 20px;
-  line-height: 1.38;
+  font: 400 15px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  text-align: left;
   color: #2a2420;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   resize: none;
   outline: none;
   box-sizing: border-box;
 }
+body[data-looseleaf] .sketch-text-card .sketch-card-textarea:focus-visible { outline: none; }
 
 .sketch-text-card .card-hsep {
   width: 100%;
@@ -487,6 +492,7 @@
   padding-top: 2px;
   flex-wrap: wrap;
 }
+.sketch-text-card :is(.card-style-bar, .ribbon-bar, .column-tip) { flex: none; }
 
 .sketch-text-card .column-tip {
   color: #816d57;

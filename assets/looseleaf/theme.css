@@ -1189,6 +1189,7 @@ body.is-history #kitCalendar .kit-day { fill: var(--ll-pencil); }
   24%, 78% { opacity: 1; transform: translateY(0) rotate(-2deg) scale(1); }
   100% { opacity: 0; transform: translateY(-6px) rotate(-2deg) scale(1); }
 }
+@media (prefers-reduced-motion: reduce) { .kit-hint { animation: none; } }
 
 /* ---- 在看过去的某一天：日期数字是铅笔灰，一眼分得清不是今天 ---- */
 body.is-history[data-looseleaf="board"] #townDate .day-num { color: var(--ll-pencil); }

@@ -117,9 +117,9 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       <input type="text" class="sketch-title-input" hidden maxlength="24">
     </div>
 
-    <div class="sketch-text-card" hidden>
+    <div class="sketch-text-card" popover="manual" hidden>
       <svg class="hand-frame" aria-hidden="true"></svg>
-      <textarea class="sketch-card-textarea" rows="2" spellcheck="false"></textarea>
+      <textarea class="sketch-card-textarea" spellcheck="false"></textarea>
       <small class="column-tip" hidden></small>
       <svg class="card-hsep" aria-hidden="true" viewBox="0 0 220 6" preserveAspectRatio="none"><path d="M2 3.1 Q 56 1.7, 112 3.4 T 218 2.8" fill="none" stroke="#8e7b63" stroke-width="1.15" stroke-linecap="round" opacity="0.34" vector-effect="non-scaling-stroke"/></svg>
       <div class="card-style-bar">
@@ -556,7 +556,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     stage.scrollTop = Math.max(0, top);
     rclickSlip.hidden = true;
     if (selection) renderSelectionOverlay();
-    if (editAnchor && !textEditorCard.hidden) positionTextCard(editAnchor.anchorX, editAnchor.anchorY, editAnchor.anchorTop);
+    positionTextCard();
     window.PaperScroll?.update(stage);
   }
 
@@ -1323,7 +1323,6 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
   let inkMeasure;
   function renderShapeText(group, shape) {
     if (!shape.text) return;
-    const isEditingThis = !textEditorCard.hidden && editTarget?.type === 'shape' && editTarget.id === shape.id;
     const fs = shape.fontSize || defaultFontSize(shape.kind);
     const columns = DoodleTemplates.columns(shape);
     const lines = shape.tplRole ? DoodleTemplates.lines(shape) : shape.text.replaceAll('\t', '  ').split('\n');
@@ -1337,11 +1336,11 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
         : shape.y + shape.h / 2 - ((lines.length - 1) * lineH) / 2 + Math.round(fs * 0.34);
 
     const heading = shape.accent === 'heading' || shape.accent === 'section';
-    const marker = DoodleTemplates.highlighted(shape) && !isEditingThis;
+    const marker = DoodleTemplates.highlighted(shape);
     const textEl = svgEl('text', {
       x: tx, y: startY,
       style: `font-size:${fs}px;fill:${shape.textColor || (isNote && shape.stroke) || '#3d3228'}`,
-      class: 'shape-text' + (heading ? ' sketch-heading' : '') + (shape.textColor === '#ffffff' ? ' white-ink' : '') + (isNote ? ' is-note' : '') + (isEditingThis ? ' is-editing' : ''),
+      class: 'shape-text' + (heading ? ' sketch-heading' : '') + (shape.textColor === '#ffffff' ? ' white-ink' : '') + (isNote ? ' is-note' : ''),
     });
     if (marker || columns) {
       inkMeasure ??= document.createElement('canvas').getContext('2d');
@@ -1385,7 +1384,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     }
     if (brush) group.append(brush);
     // 题眼的两笔线跟着字和框一起动，不生成可误选的散落笔迹。
-    if (shape.accent === 'topic' && !isEditingThis) {
+    if (shape.accent === 'topic') {
       const y = Math.min(startY + (lines.length - 1) * lineH + 5, shape.y + shape.h - 12);
       const half = Math.min(shape.w * .34, Math.max(...lines.map(line => [...line].length)) * fs * .49);
       for (let i = 0; i < 2; i++) {
@@ -1467,6 +1466,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       const sequence = new Map();
       for (const s of sheet.shapes) {
         const g = svgEl('g', { class: 'shape-group', 'data-shape-id': s.id });
+        if (opts.updated === s) g.classList.add('sketch-ink-update');
         // 细小的框减轻线重，留足内部写字的空间。
         const fine = Math.min(1, Math.max(.46, s.h / (s.kind === 'dashed' ? 80 : 40)));
         if (s.tplRole === 'add') {
@@ -1551,22 +1551,22 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       for (const edge of sheet.edges) {
         const geom = resolveEdgeGeometry(edge);
         const g = svgEl('g', { class: 'edge-group', 'data-edge-id': edge.id });
+        if (opts.updated === edge) g.classList.add('sketch-ink-update');
         const fine = Math.min(1, Math.max(.46, Math.hypot(geom.p2.x - geom.p0.x, geom.p2.y - geom.p0.y) / 32));
         appendArrow(g, geom, edge.seed || 77, edge.color || '#3d3228', true, fine);
 
         if (edge.label) {
-          const isEditingEdge = !textEditorCard.hidden && editTarget?.type === 'edge' && editTarget.id === edge.id;
           const lfs = edge.labelSize || 15;
           const tw = Math.max(36 * fine, edge.label.length * (lfs * 0.95) + 14 * fine);
           const th = Math.round(lfs * 1.45);
           g.appendChild(svgEl('rect', {
             x: geom.midX - tw / 2, y: geom.midY - th / 2, width: tw, height: th,
-            class: 'edge-label-bg' + (edge.labelColor === '#ffffff' ? ' white-ink' : '') + (isEditingEdge ? ' is-editing' : ''),
+            class: 'edge-label-bg' + (edge.labelColor === '#ffffff' ? ' white-ink' : ''),
           }));
           g.appendChild(svgEl('text', {
             x: geom.midX, y: geom.midY,
             style: `font-size:${lfs}px;fill:${edge.labelColor || '#4a423b'}`,
-            class: 'edge-label-text' + (isEditingEdge ? ' is-editing' : ''),
+            class: 'edge-label-text',
           }, edge.label));
         }
         layerEdges.appendChild(g);
@@ -1685,9 +1685,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
 
   function syncTextCardPreview() {
     if (!editDraft) return;
-    const previewSize = Math.round(editDraft.fontSize * 1.15);
-    cardTextarea.style.fontSize = `${previewSize}px`;
-    cardTextarea.style.color = editDraft.color;
+    // 字号、墨色和底刷仅作用于成稿，编辑时保留统一的深色纯文本。
     ribbonBar.hidden = editDraft.kind === 'edge';
     for (const btn of ribbonBar.querySelectorAll('[data-ribbon]')) {
       const current = editDraft.highlight ? editDraft.highlightColor : '';
@@ -1695,7 +1693,6 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       btn.setAttribute('aria-pressed', String(btn.dataset.ribbon === current));
     }
     textEditorCard.querySelector('.column-tip').hidden = !DoodleTemplates.canSplit(editDraft);
-    cardTextarea.classList.toggle('white-ink', editDraft.color === '#ffffff');
     const map = sizeTierMapFor(editDraft.kind);
     let activeTier = 'md', bestDiff = Infinity;
     for (const [k, v] of Object.entries(map)) {
@@ -1706,22 +1703,44 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     textEditorCard.querySelectorAll('.card-color-dot').forEach(b => b.classList.toggle('is-active', b.dataset.color === editDraft.color));
   }
 
-  function positionTextCard(anchorX, anchorY, anchorTop) {
-    const at = worldToStage(anchorX, anchorY);
-    if (anchorTop != null) anchorTop = at.y + (anchorTop - anchorY) * zoom;
-    anchorX = at.x;
-    anchorY = at.y;
-    const cw = textEditorCard.offsetWidth || 268;
-    const ch = textEditorCard.offsetHeight || 122;
-    const sw = stage.clientWidth || 640;
-    const sh = stage.clientHeight || 420;
-    const left = Math.max(12, Math.min(sw - cw - 12, anchorX - cw / 2));
-    let top = anchorY;
-    if (top + ch > sh - 58) top = (anchorTop ?? anchorY) - ch - 10;
-    top = Math.max(40, Math.min(Math.max(40, sh - ch - 12), top));
+  function positionTextCard() {
+    if (!editAnchor) return;
+    // 编辑纸在窗口顶层，仍是本板的子节点。优先贴在原文下方或上方，放不下再居中。
+    const { anchorX, anchorY, anchorTop } = editAnchor;
+    const paper = svg.getBoundingClientRect();
+    const x = paper.left + anchorX * zoom;
+    const below = paper.top + anchorY * zoom;
+    const above = paper.top + anchorTop * zoom;
+    const cw = textEditorCard.offsetWidth, ch = textEditorCard.offsetHeight;
+    const topEdge = viewport.getBoundingClientRect().top + 12;
+    const bottomEdge = innerHeight - 12;
+    let top = (innerHeight - ch) / 2, left = (innerWidth - cw) / 2;
+    const fitsBelow = below >= topEdge && below + ch <= bottomEdge;
+    const fitsAbove = above <= bottomEdge && above - ch - 10 >= topEdge;
+    if (fitsBelow || fitsAbove) {
+      top = fitsBelow ? below : above - ch - 10;
+      left = Math.min(innerWidth - cw - 12, Math.max(12, stage.getBoundingClientRect().left, x - cw / 2));
+    }
     textEditorCard.style.left = `${Math.round(left)}px`;
     textEditorCard.style.top = `${Math.round(top)}px`;
+    if (cw !== editAnchor.width || ch !== editAnchor.height) {
+      editAnchor.width = cw;
+      editAnchor.height = ch;
+      paintHandFrame(textEditorCard, 9203);
+    }
   }
+
+  function fitTextCard() {
+    if (!editAnchor) return;
+    const text = cardTextarea.value;
+    textEditorCard.classList.toggle('is-long', text.length > 22 || text.includes('\n'));
+    // 窗口还有余宽时，先减少自动折行，再允许输入区纵向滚动。
+    textEditorCard.classList.remove('is-wide');
+    if (cardTextarea.scrollHeight > cardTextarea.clientHeight + 1) textEditorCard.classList.add('is-wide');
+    positionTextCard();
+  }
+
+  cardTextarea.addEventListener('input', fitTextCard);
 
   function openTextCard(type, id, draftShape = null) {
     if (!isEditable()) return;
@@ -1768,37 +1787,43 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     textEditorCard.hidden = false;
     syncHold();
     syncTextCardPreview();
-    positionTextCard(anchorX, anchorY, anchorTop);
-
     render();
-    paintHandFrame(textEditorCard, 9203);
+    textEditorCard.showPopover();
+    fitTextCard();
+    viewport.addEventListener('scroll', positionTextCard);
+    window.addEventListener('resize', fitTextCard);
     window.PaperScroll?.update(stage);
-    cardTextarea.focus();
-    const len = cardTextarea.value.length;
-    cardTextarea.setSelectionRange(len, len);
+    cardTextarea.focus({ preventScroll: true });
+    const caret = cardTextarea.scrollHeight > cardTextarea.clientHeight ? 0 : cardTextarea.value.length;
+    cardTextarea.setSelectionRange(caret, caret);
+    cardTextarea.scrollTop = 0;
   }
 
   function commitTextCard() {
     if (textEditorCard.hidden || !editTarget || !editDraft) return;
     const raw = cardTextarea.value.replace(/\r/g, '');
-    const val = DoodleTemplates.columns(editDraft, raw) ? raw.replace(/ +$/, '') : raw.trimEnd();
+    const val = raw === editDraft.origText ? raw
+      : DoodleTemplates.columns(editDraft, raw) ? raw.replace(/ +$/, '') : raw.trimEnd();
+    let updated;
     if (editTarget.type === 'shape') {
       const s = editTarget.draftShape || sheet.shapes.find(item => item.id === editTarget.id);
       if (s) {
-        if (s.tplRole === 'add' && !val.trim()) return cancelTextCard();
+        if (s.tplRole === 'add' && !val.trim()) return closeTextCard();
         if (s.kind === 'text' && !val.trim()) {
           if (!editTarget.draftShape) deleteItem('shape', s.id);
           selection = null;
         } else {
           const colorChanged = editDraft.highlight && (s.highlightColor || DoodleTemplates.palette.ribbons[0]) !== editDraft.highlightColor;
           const brushChanged = colorChanged || DoodleTemplates.highlighted(s) !== editDraft.highlight;
-          const changed = brushChanged || s.text !== val || s.fontSize !== editDraft.fontSize || s.textColor !== editDraft.color;
-          if (changed) pushHistory();
+          const changed = brushChanged || (s.text || '') !== val || (s.fontSize || defaultFontSize(s.kind)) !== editDraft.fontSize
+            || (s.textColor || (s.kind === 'text' && s.stroke) || '#3d3228') !== editDraft.color;
+          if (!changed) return closeTextCard();
+          pushHistory();
           if (editTarget.draftShape) {
             sheet.shapes.push(s);
             selection = { type: 'shape', id: s.id };
           }
-          if (changed && s.id === 'main' && s.sampleText && val.trim() && sheet.title === s.text.trim().slice(0, 24)) {
+          if (s.id === 'main' && s.sampleText && val.trim() && sheet.title === s.text.trim().slice(0, 24)) {
             sheet.title = val.trim().slice(0, 24);
             syncTitleDom();
           }
@@ -1812,45 +1837,43 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
             const sz = measureNoteSize(val, s.fontSize);
             s.w = sz.w; s.h = sz.h;
           }
-          if (changed && s.tplRole) {
+          if (s.tplRole) {
             if (s.tplRole === 'add') s.tplRole = 'entry';
             if (s.tplRole === 'heading' && val.trim()) { sheet.title = val.trim().slice(0, 24); syncTitleDom(); }
             sheet = DoodleTemplates.reflow(sheet, frameSize().width);
           }
-          if (changed || s.kind === 'text') saveSheet();
+          if (saveSheet() && val !== editDraft.origText) updated = sheet.shapes.find(shape => shape.id === s.id);
         }
       }
     } else if (editTarget.type === 'edge') {
       const edge = sheet.edges.find(item => item.id === editTarget.id);
       if (edge) {
         const clean = val.replace(/\n/g, ' ');
-        const changed = (edge.label || '') !== clean || edge.labelSize !== editDraft.fontSize || edge.labelColor !== editDraft.color;
+        const changed = (edge.label || '') !== clean || (edge.labelSize || defaultFontSize('edge')) !== editDraft.fontSize
+          || (edge.labelColor || '#4a423b') !== editDraft.color;
         if (changed) {
           pushHistory();
           edge.label = clean;
           edge.labelSize = editDraft.fontSize;
           edge.labelColor = editDraft.color;
-          saveSheet();
+          if (saveSheet() && clean !== editDraft.origText) updated = edge;
         }
       }
     }
-    editTarget = null;
-    editDraft = null;
-    editAnchor = null;
-    textEditorCard.hidden = true;
-    syncHold();
-    render();
-    window.PaperScroll?.update(stage);
+    closeTextCard(updated);
   }
 
-  function cancelTextCard() {
+  function closeTextCard(updated) {
     if (textEditorCard.hidden) return;
     editTarget = null;
     editDraft = null;
     editAnchor = null;
+    viewport.removeEventListener('scroll', positionTextCard);
+    window.removeEventListener('resize', fitTextCard);
+    textEditorCard.hidePopover();
     textEditorCard.hidden = true;
     syncHold();
-    render();
+    render({ updated });
     window.PaperScroll?.update(stage);
   }
 
@@ -2032,8 +2055,9 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     input.addEventListener('compositionend', () => {
       composing = false;
       if (leaveAfterEdit) queueMicrotask(deactivateBoard);
+      else if (editAnchor?.commitAfterComposition) queueMicrotask(commitTextCard);
       if (refreshAfterPointer) { refreshAfterPointer = false; render(); }
-    if (dirty && !saveTimer) flushSave();
+      if (dirty && !saveTimer) flushSave();
     });
   }
   titleInput.addEventListener('blur', commitTitle);
@@ -2052,8 +2076,6 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       const map = sizeTierMapFor(editDraft.kind);
       editDraft.fontSize = map[btn.dataset.size] || defaultFontSize(editDraft.kind);
       syncTextCardPreview();
-      if (editAnchor) positionTextCard(editAnchor.anchorX, editAnchor.anchorY, editAnchor.anchorTop);
-      paintHandFrame(textEditorCard, 9203);
     });
   });
   textEditorCard.querySelectorAll('.card-color-dot').forEach(btn => {
@@ -2072,12 +2094,16 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     syncTextCardPreview();
   });
   cardTextarea.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab' && editDraft) return DoodleTemplates.splitAtCaret(e, cardTextarea, editDraft);
-    if (e.isComposing || e.keyCode === 229) return;
+    if (composing || e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Tab' && editDraft) {
+      DoodleTemplates.splitAtCaret(e, cardTextarea, editDraft);
+      fitTextCard();
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      cancelTextCard();
+      closeTextCard();
     } else if ((e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || (e.key === 'Enter' && !e.shiftKey && (editDraft?.kind === 'edge' || sheet.shapes.some(s => s.id === editTarget?.id && ['add', 'entry'].includes(s.tplRole))))) {
       e.preventDefault();
       e.stopPropagation();
@@ -2140,6 +2166,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     refreshControls();
     if (!textEditorCard.hidden && editDraft) {
       cardTextarea.placeholder = editDraft.kind === 'edge' ? sketchWord('placeholderEdge') : textPlaceholder(editDraft);
+      fitTextCard();
     }
     if (shapeDrag?.ghost) shapeDrag.ghost.textContent = spawnLabel(shapeDrag.kind);
     // 折起缩略卡有独立的 SVG 副本，也只刷新文字。
@@ -2844,7 +2871,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
   stage.addEventListener('scroll', () => {
     node.classList.toggle('doodle-scrolled', stage.scrollTop > 0);
     rclickSlip.hidden = true;
-    if (!textEditorCard.hidden && editAnchor) positionTextCard(editAnchor.anchorX, editAnchor.anchorY, editAnchor.anchorTop);
+    positionTextCard();
     if (!interaction && selection) renderSelectionOverlay();
   });
   const onWindowBlur = () => {
@@ -2874,6 +2901,12 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     if (!node.contains(e.target)) { deactivateBoard(); return; }
     if (!rclickSlip.hidden && !rclickSlip.contains(e.target)) rclickSlip.hidden = true;
     if (e.ctrlKey && e.button === 0 && stage.contains(e.target)) return;
+    if (composing && editAnchor && !textEditorCard.contains(e.target)) {
+      // 在同一块板上点空白时，先让输入法把最后一个词送进原输入框。
+      editAnchor.commitAfterComposition = true;
+      e.stopPropagation();
+      return;
+    }
     if (!textEditorCard.hidden && !textEditorCard.contains(e.target) && !svg.contains(e.target)) {
       commitTextCard();
     }
@@ -2949,6 +2982,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     resizeObserver = new ResizeObserver(() => {
       sizeTemplate();
       paintDock();
+      positionTextCard();
       if (selection && !interaction && textEditorCard.hidden) renderSelectionOverlay();
     });
     resizeObserver.observe(root);
@@ -2991,7 +3025,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
         cloned.setAttribute('opacity', '0.72');
         cloned.style.mixBlendMode = 'multiply';
       }
-      cloned.querySelectorAll('.edge-hit, .edge-hover-glow, .is-editing').forEach(el => el.remove());
+      cloned.querySelectorAll('.edge-hit, .edge-hover-glow').forEach(el => el.remove());
       cloned.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
       cloned.querySelectorAll(`[filter="url(#${texId})"]`).forEach(el => el.setAttribute('filter', `url(#${thumbTexId})`));
       thumbContent.appendChild(cloned);
@@ -3150,6 +3184,8 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     sync,
     dispose() {
       disposed = true;
+      viewport.removeEventListener('scroll', positionTextCard);
+      window.removeEventListener('resize', fitTextCard);
       window.PaperScroll?.destroy(stage);
       if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
       if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = 0; }

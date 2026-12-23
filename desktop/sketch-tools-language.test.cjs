@@ -140,6 +140,8 @@ function createMiniDom() {
         return copy;
       },
       hasPointerCapture: () => false,
+      showPopover() { this.popoverOpen = true; },
+      hidePopover() { this.popoverOpen = false; },
       setPointerCapture() {},
       releasePointerCapture() {},
       closest(sel) {
@@ -478,10 +480,13 @@ test('涂鸦板标题、旧版添一件、组合输入、撤销重做、双板�
   n1.querySelector('.sketch-svg').dispatch('dblclick', { target: editShape, clientX: 80, clientY: 160 });
   assert.equal(ta.value, '周五带雨伞');
   assert.equal(card.hidden, false);
+  assert.equal(card.popoverOpen, true);
   ta.value = '周五带雨伞和帽子';
   ta.focus();
   ta.setSelectionRange(2, 5);
   ta.dispatch('compositionstart');
+  ta.dispatch('keydown', { key: 'Enter', ctrlKey: true });
+  assert.equal(card.popoverOpen, true);
   ui.set('zh-CN');
   assert.equal(n1.querySelector('.sketch-card-textarea'), ta);
   assert.equal(dom.document.activeElement, ta);
@@ -495,6 +500,7 @@ test('涂鸦板标题、旧版添一件、组合输入、撤销重做、双板�
   const editor1 = sandbox.sketchEditors.get('b1');
   ta.value = '周五带雨伞和帽子';
   ta.dispatch('keydown', { key: 'Enter', ctrlKey: true });
+  assert.equal(card.popoverOpen, false);
   assert.ok(editor1.flush());
   assert.equal(patches.length, 1);
   assert.equal(JSON.parse(patches.at(-1).body).shapes.find(s => s.id === 's1').text, '周五带雨伞和帽子');

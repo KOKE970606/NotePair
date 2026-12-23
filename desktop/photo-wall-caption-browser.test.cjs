@@ -47,17 +47,17 @@ if (process.argv.includes('--browser')) test('无头页面核对备注原位编�
   const monday = '2026-01-05', friday = '2026-01-09';
   const long = '  开头空白\n' + '花市 Rain 🌧️ '.repeat(60) + '\n末尾  ';
 
-  const wallInit = ({ locale, items, delay }) => {
+  const wallInit = ({ locale, items, delay, sizes }) => {
     // addInitScript 不能引用 Node 闭包。让页面自行生成尺寸可辨的缩图与原图。
-    function picture(width) {
+    function picture(width, height = width * 2 / 3) {
       const canvas = document.createElement('canvas');
       canvas.width = width;
-      canvas.height = width * 2 / 3;
+      canvas.height = height;
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#b2d5dd';
       ctx.fillRect(0, 0, width, canvas.height);
       ctx.fillStyle = '#608899';
-      ctx.fillRect(0, width / 3, width, width / 3);
+      ctx.fillRect(0, height / 2, width, height / 2);
       return canvas.toDataURL();
     }
     const thumb = picture(240), original = picture(480);
@@ -112,6 +112,7 @@ if (process.argv.includes('--browser')) test('无头页面核对备注原位编�
       async image(id, full) {
         calls.push(['image', id, !!full]);
         if (delay?.image) await wait(delay.image);
+        if (full && sizes) return picture(...sizes[id]);
         return full ? original : thumb;
       },
       async saveImage() { return { ok: true, canceled: true }; },
@@ -142,7 +143,7 @@ if (process.argv.includes('--browser')) test('无头页面核对备注原位编�
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.route(/^https?:/, route => route.abort());
-    await page.addInitScript(wallInit, { locale, items: sample, delay: extra.delay });
+    await page.addInitScript(wallInit, { locale, items: sample, delay: extra.delay, sizes: extra.sizes });
     await page.goto(pathToFileURL(path.join(__dirname, 'photo-wall.html')).href);
     await page.waitForSelector('#scroll .card');
     await page.evaluate(() => document.fonts.ready);
@@ -153,6 +154,87 @@ if (process.argv.includes('--browser')) test('无头页面核对备注原位编�
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     return { page, errors };
   }
+
+  for (const width of [1280, 640]) await t.test('原图窗口 ' + width + '：固定位置连续翻看，保留备注与原图操作', async () => {
+    const narrow = width === 640, height = narrow ? 440 : 850;
+    const sizes = { same: [1520, 500], board: [320, 900], empty: [150, 100], legacy: [1920, 1200] };
+    const { page, errors } = await openWall({ width, height }, narrow ? 'en' : 'zh-CN', {
+      dpr: narrow ? 1.5 : 1, reducedMotion: narrow, sizes, delay: { caption: 40 },
+    });
+    page.setDefaultTimeout(5000);
+    const detail = page.locator('#detail'), earlier = page.locator('#earlier'), later = page.locator('#later');
+    await page.locator('.card[data-id="same"]').dblclick({ position: { x: 60, y: 56 } });
+    await page.waitForSelector('#detail.is-open');
+    const points = () => Promise.all([earlier.boundingBox(), later.boundingBox()]);
+    const fixed = await points();
+    for (const b of fixed) {
+      assert.ok(b.width >= 40 && b.height >= 44);
+      assert.ok(Math.abs(b.y + b.height / 2 - height / 2) < 1);
+    }
+    assert.ok(fixed[0].x >= 16 && fixed[0].x <= 48);
+    assert.ok(Math.abs(fixed[0].x - (width - fixed[1].x - fixed[1].width)) < 1);
+    const turn = (side = 1) => {
+      const b = fixed[side];
+      return page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    };
+    const check = async id => {
+      await page.waitForFunction(([w, h]) => {
+        const img = document.getElementById('original');
+        return img.complete && img.naturalWidth === w && img.naturalHeight === h;
+      }, sizes[id]);
+      await page.locator('#detailPaper').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      assert.deepEqual(await points(), fixed);
+      const paper = await page.locator('#detailPaper').boundingBox();
+      assert.ok(paper.x > fixed[0].x + fixed[0].width && paper.x + paper.width < fixed[1].x);
+      assert.ok(paper.y >= 0 && paper.y + paper.height <= height);
+      assert.equal(await earlier.isDisabled(), id === 'same');
+      assert.equal(await later.isDisabled(), id === 'legacy');
+      // 只测命中，不移动指针，下一次仍在上次的落点翻图。
+      assert.ok(await detail.locator('.dismiss').evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }));
+    };
+    await check('same');
+    await page.screenshot({ path: path.join(shots, 'wide-' + width + '.png') });
+    await turn();
+    await check('board');
+    await page.screenshot({ path: path.join(shots, 'tall-' + width + '.png') });
+    await turn();
+    await check('empty');
+    await page.screenshot({ path: path.join(shots, 'small-' + width + '.png') });
+    await turn();
+    await check('legacy');
+    await page.locator('#original').click();
+    await page.waitForSelector('#original.zoom');
+    await check('legacy');
+    await page.screenshot({ path: path.join(shots, 'zoom-' + width + '.png') });
+    await page.keyboard.press('ArrowLeft');
+    await check('empty');
+    assert.equal(await page.locator('#original.zoom').count(), 0);
+    await page.locator('#saveOriginal').click({ trial: true });
+    await turn(0);
+    await check('board');
+    await detail.locator('.caption').click();
+    await detail.locator('.caption-edit').fill('翻图之前');
+    await page.evaluate(() => { window.__captionMode = 'offline'; });
+    await turn();
+    await detail.locator('.caption-fail').waitFor();
+    assert.equal(await detail.locator('.caption-edit').inputValue(), '翻图之前');
+    await check('board');
+    await page.evaluate(() => { window.__captionMode = ''; });
+    await detail.locator('.caption-edit').fill('翻图前保存');
+    await turn();
+    await check('empty');
+    assert.equal(await page.evaluate(() => window.__photoStore.find(i => i.assetId === 'board').labelText), '翻图前保存');
+    await page.keyboard.press('ArrowRight');
+    await check('legacy');
+    await page.mouse.click(8, 8);
+    await page.waitForSelector('#detail[open]', { state: 'detached' });
+    t.diagnostic('翻图按钮 ' + JSON.stringify(fixed));
+    assert.deepEqual(errors, []);
+    await page.context().close();
+  });
 
   const measure = page => page.evaluate(() => {
     const card = document.querySelector('#scroll .card');

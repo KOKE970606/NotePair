@@ -1706,7 +1706,7 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   controller.shutdown();
 });
 
-async function sketchBrowser(t) {
+async function sketchBrowser(t, start = {}) {
   const browser = await require('playwright').chromium.launch({
     channel: 'chrome', headless: true, args: ['--allow-file-access-from-files'],
   });
@@ -1716,7 +1716,7 @@ async function sketchBrowser(t) {
   page.on('pageerror', e => errors.push(e.message));
   await page.route(/^https?:/, route => route.abort());
   const body = JSON.stringify({ kind: 'sketch', v: 1, title: '长纸', canvasHeight: 20_000, edges: [], strokes: [],
-    shapes: [{ id: 'start', kind: 'rect', text: 'First line', x: 100, y: 90, h: 80, w: 120, fontSize: 16, seed: 10 },
+    shapes: [{ id: 'start', kind: 'rect', text: 'First line', x: 100, y: 90, h: 80, w: 120, fontSize: 16, seed: 10, ...start },
       { id: 'end', kind: 'rect', text: 'Last line', x: 55, y: 19_848, h: 76, w: 125, fontSize: 16, seed: 11 }] });
   await page.addInitScript(({ body, color }) => {
     window.notePairLocale = { initial: 'zh-CN', onChange() {} };
@@ -1740,6 +1740,81 @@ async function sketchBrowser(t) {
   assert.equal(await smaller.isVisible(), false);
   return { page, stage, note, smaller, original, body, errors };
 }
+
+if (process.argv.includes('--browser')) test('文字编辑纸按需放大、保留原稿与纯文本，仅在改好时点亮对应文字', async t => {
+  const lines = Array.from({ length: 50 }, (_, i) => '• 第 ' + (i + 1) + ' 项\t核对这段计划的图稿、说明和排版。');
+  const text = lines.slice(0, 6).join('\n');
+  const { page, stage, note, errors } = await sketchBrowser(t, {
+    kind: 'text', text, w: 428, h: 138, textColor: '#804832', highlight: true,
+  });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    window.updates = [];
+    document.addEventListener('animationstart', e => {
+      if (e.animationName === 'sketch-ink-update') updates.push(e.target.parentNode.dataset.shapeId);
+    });
+  });
+  const card = note.locator('.sketch-text-card'), field = card.locator('textarea');
+  const open = async () => {
+    const box = await stage.boundingBox();
+    await page.mouse.dblclick(box.x + 126, box.y + 100);
+    await field.waitFor({ state: 'visible' });
+  };
+  const fits = () => field.evaluate(el => el.scrollHeight <= el.clientHeight + 1);
+  const ink = () => field.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.fontSize, style.color, style.textAlign];
+  });
+  await open();
+  assert.equal(await field.inputValue(), text);
+  assert.equal(await fits(), true);
+  assert.deepEqual(await ink(), ['15px', 'rgb(42, 36, 32)', 'left']);
+  assert.ok((await card.boundingBox()).y >= (await stage.boundingBox()).y + 228);
+  assert.equal(await note.locator('[data-shape-id="start"] .shape-text').isVisible(), true);
+  await card.locator('[data-size="lg"]').click();
+  await card.locator('.card-color-dot[data-color="#ffffff"]').click();
+  assert.deepEqual(await ink(), ['15px', 'rgb(42, 36, 32)', 'left']);
+  await page.keyboard.press('Escape');
+  await open();
+  await page.keyboard.press('Control+Enter');
+  assert.deepEqual(await page.evaluate(() => [patches.length, updates]), [0, []]);
+  await open();
+  await field.fill(lines.slice(0, 20).join('\n'));
+  assert.equal(await fits(), true);
+  const centered = await card.boundingBox();
+  assert.ok(Math.abs(centered.y + centered.height / 2 - 395) < 1);
+  assert.ok(Math.abs(centered.x + centered.width / 2 - 550) < 1);
+  await page.setViewportSize({ width: 720, height: 510 });
+  await field.fill(lines.join('\n'));
+  assert.equal(await fits(), false);
+  const narrow = await card.boundingBox();
+  assert.ok(narrow.x >= 10 && narrow.y >= 10 && narrow.x + narrow.width <= 710 && narrow.y + narrow.height <= 500);
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => patches.length === 1);
+  assert.deepEqual(await page.evaluate(() => updates), ['start']);
+  await open();
+  assert.deepEqual(await field.evaluate(el => [el.selectionStart, el.scrollTop]), [0, 0]);
+  await page.keyboard.press('Control+End');
+  await page.waitForFunction(() => document.querySelector('.sketch-card-textarea').scrollTop > 0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => patches.length === 2);
+  assert.equal(await page.evaluate(() => JSON.parse(paper.body).shapes[0].text), text);
+  await page.setViewportSize({ width: 1100, height: 790 });
+  await open();
+  await field.fill(text + '已核对');
+  const box = await stage.boundingBox();
+  await page.mouse.click(box.x + 50, box.y + 120);
+  await page.waitForFunction(() => patches.length === 3);
+  assert.deepEqual(await page.evaluate(() => updates), ['start', 'start']);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open();
+  await field.fill(text);
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => patches.length === 4);
+  assert.deepEqual(await page.evaluate(() => updates), ['start', 'start']);
+  assert.deepEqual(errors, []);
+});
 
 if (process.argv.includes('--browser')) test('涂鸦板 Ctrl 滚轮锚定原稿、左键平移，不打断文字、误选、落笔或占用撤销', async t => {
   const { page, stage, note, smaller, original, errors } = await sketchBrowser(t);

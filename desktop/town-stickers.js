@@ -356,8 +356,7 @@ const townStickers = (() => {
     if (e.button !== 0 || drag || !editable() || piece?.busy) return;
     e.stopPropagation();
     e.preventDefault();
-    const model = piece?.model || random();
-    drag = { source, piece, paper, resizing, model, pointer: e.pointerId,
+    drag = { source, piece, resizing, model: piece?.model, pointer: e.pointerId,
       x: e.clientX, y: e.clientY, origin: source.getBoundingClientRect() };
     source.setPointerCapture(e.pointerId);
     select(paper?.id || null);
@@ -391,6 +390,7 @@ const townStickers = (() => {
       return;
     }
     if (!d.ghost) {
+      d.model ??= random();
       d.ghost = ghost(d.model);
       if (d.piece) d.source.classList.add('on-the-move');
     }
@@ -414,8 +414,7 @@ const townStickers = (() => {
     if (!editable()) return;
     if (!d.moved) {
       if (d.piece) openBoard(d.piece);
-      else if (d.paper) d.paper.addSticker(d.model);
-      else createOnBoard(d.model);
+      else nudgeKit(d.source);
       return;
     }
     if (d.resizing) {
@@ -423,6 +422,11 @@ const townStickers = (() => {
       return;
     }
     const { clientX: x, clientY: y } = e;
+    // 新贴纸拖回文具条或在纸面外松开时收回，不落到按钮下面。
+    if (!d.piece) {
+      const hit = document.elementFromPoint(x, y);
+      if (!viewport.contains(hit) || (hit.closest('.is-sketch') && !hit.closest('.sketch-stage'))) return;
+    }
     const target = resolveAt(x, y);
     if (target) {
       if (d.piece) target.editor.acceptSticker(d.model, target.point);
@@ -543,6 +547,7 @@ const townStickers = (() => {
     if (active?.paperId && !next.items.some(it => it.id === active.paperId && (floatId || !next.detached.includes(it.id)))) close();
     if (active) { refreshLibrary(); refresh(); }
   }
+  // 指针手势在松手时处理。保留键盘和辅助技术触发的无点击次数激活。
   kit.addEventListener('pointerdown', e => start(e, kit));
   kit.addEventListener('click', e => { if (!e.detail && editable()) createOnBoard(random()); });
   api.onSketchSticker?.(({ id, token, sticker, x, y, owner, workDate }) => {

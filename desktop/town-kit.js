@@ -23,6 +23,24 @@ function syncKit(next) {
 }
 // 抽出的手感和从小熊手里拉纸一致：先绷紧（纸还小、被拉长，文具被扯歪），拖过一段「啵」地脱手，再展开。
 let kitFeel = { popDistance: 72, tensionFollow: 0.38, tensionStretch: 0.55, lean: 7, stretch: 0.07, popMs: 520 };
+// 文具角、抽屉和涂鸦板共用同一张拖动提示。减少动画时只露出纸条。
+function nudgeKit(button) {
+  document.querySelector('.kit-hint')?.remove();
+  const box = button.getBoundingClientRect();
+  const hint = document.createElement('div');
+  hint.className = 'kit-hint';
+  hint.dataset.msg = 'board.drag';
+  hint.textContent = boardWord('drag');
+  document.body.append(hint);
+  hint.style.left = `${Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, box.left + box.width / 2 - hint.offsetWidth / 2))}px`;
+  hint.style.top = `${box.top > 44 ? box.top - 36 : box.bottom + 8}px`;
+  setTimeout(() => hint.remove(), 1750);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  button.animate([
+    { transform: 'none' }, { transform: 'rotate(-12deg) scale(1.1)', offset: 0.2 }, { transform: 'rotate(10deg) scale(1.1)', offset: 0.45 },
+    { transform: 'rotate(-6deg)', offset: 0.7 }, { transform: 'none' },
+  ], { duration: 520, easing: 'ease-out' });
+}
 function kitSource(button, { ghostClass, paper, drop, release, previewSize }) {
   let pull = null;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -33,7 +51,7 @@ function kitSource(button, { ghostClass, paper, drop, release, previewSize }) {
     current.ghost?.remove();
     button.style.transform = '';
     // 没扯到「啵」就松手：算没拿，文具弹回去。只点了一下没拖的，俏皮地提醒要拖出来。
-    if (!current.popped) { if (current.ghost) bounce(0); else nudge(); return; }
+    if (!current.popped) { if (current.ghost) bounce(0); else nudgeKit(button); return; }
     if (cancelled) return;
     // 收纳盒可以松手在小镇窗口外面：用屏幕坐标交给主进程，不要求指针还在窗口里。
     if (release) {
@@ -43,24 +61,6 @@ function kitSource(button, { ghostClass, paper, drop, release, previewSize }) {
     const inside = event.clientX >= 0 && event.clientY >= 0 && event.clientX < innerWidth && event.clientY < innerHeight;
     if (inside) drop({ clientX: event.clientX, clientY: event.clientY });
   };
-  function nudge() {
-    document.querySelector('.kit-hint')?.remove();
-    const box = button.getBoundingClientRect();
-    const hint = document.createElement('div');
-    hint.className = 'kit-hint';
-    hint.dataset.msg = 'board.drag';
-    hint.textContent = boardWord('drag');
-    document.body.append(hint);
-    hint.style.left = `${Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, box.left + box.width / 2 - hint.offsetWidth / 2))}px`;
-    // 顶部抽屉里的工具上面没地方，提示放到下面。
-    hint.style.top = `${box.top > 44 ? box.top - 36 : box.bottom + 8}px`;
-    setTimeout(() => hint.remove(), 1750);
-    if (calm) return;
-    button.animate([
-      { transform: 'none' }, { transform: 'rotate(-12deg) scale(1.1)', offset: 0.2 }, { transform: 'rotate(10deg) scale(1.1)', offset: 0.45 },
-      { transform: 'rotate(-6deg)', offset: 0.7 }, { transform: 'none' },
-    ], { duration: 520, easing: 'ease-out' });
-  }
   function bounce(side) {
     if (calm) return;
     const { lean, stretch, popMs } = kitFeel;
@@ -154,23 +154,6 @@ function desktopPullSource(button, { kind, fallback }) {
   if (!button) return;
   let pull = null;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const nudge = () => {
-    document.querySelector('.kit-hint')?.remove();
-    const box = button.getBoundingClientRect();
-    const hint = document.createElement('div');
-    hint.className = 'kit-hint';
-    hint.dataset.msg = 'board.drag';
-    hint.textContent = boardWord('drag');
-    document.body.append(hint);
-    hint.style.left = `${Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, box.left + box.width / 2 - hint.offsetWidth / 2))}px`;
-    hint.style.top = `${box.top > 44 ? box.top - 36 : box.bottom + 8}px`;
-    setTimeout(() => hint.remove(), 1750);
-    if (calm) return;
-    button.animate([
-      { transform: 'none' }, { transform: 'rotate(-12deg) scale(1.1)', offset: 0.2 }, { transform: 'rotate(10deg) scale(1.1)', offset: 0.45 },
-      { transform: 'rotate(-6deg)', offset: 0.7 }, { transform: 'none' },
-    ], { duration: 520, easing: 'ease-out' });
-  };
   const finish = (event, cancelled) => {
     if (!pull || (event && event.pointerId !== pull.pointer)) return;
     const current = pull;
@@ -181,7 +164,7 @@ function desktopPullSource(button, { kind, fallback }) {
     if (current.popped) setShelf(false);
     if (!current.started) {
       if (current.startedApi) api.drawerPull?.({ phase: 'cancel', kind });
-      if (!cancelled) nudge();
+      if (!cancelled) nudgeKit(button);
       return;
     }
     if (cancelled || !current.popped) {
