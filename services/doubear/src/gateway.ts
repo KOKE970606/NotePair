@@ -61,6 +61,8 @@ export async function chatComplete(args: {
   gateway: Gateway;
   model: string;
   prompt: string;
+  /** 仅供单机版照片墙发送重新编码后的缩略图。 */
+  thumbnails?: readonly Buffer[];
   system?: string;
   temperature: number;
   maxTokens: number;
@@ -77,12 +79,18 @@ export async function chatComplete(args: {
     endpoint(g.baseUrl, '/chat/completions'),
     {
       method: 'POST',
+      ...(args.thumbnails && { redirect: 'error' as const }),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${g.apiKey}` },
       body: JSON.stringify({
         model: args.model,
         messages: [
           ...(args.system ? [{ role: 'system', content: args.system }] : []),
-          { role: 'user', content: args.prompt },
+          { role: 'user', content: args.thumbnails ? [
+            { type: 'text', text: args.prompt },
+            ...args.thumbnails.map(image => ({
+              type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image.toString('base64'), detail: 'low' },
+            })),
+          ] : args.prompt },
         ],
         temperature: args.temperature,
         max_tokens: args.maxTokens,

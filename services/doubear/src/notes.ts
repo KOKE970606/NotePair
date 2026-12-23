@@ -8,7 +8,8 @@ import { isDeepStrictEqual } from 'node:util';
 
 import type { EventLog } from './events.ts';
 import type { KnowledgeBase } from './kb.ts';
-import { listPhotos, photoGone, photoImage, purgeDuplicate, purgePhoto, recoverPhotoPurges, tagPhoto, tagPhotos } from './photo-wall.ts';
+import { listPhotos, photoGone, photoImage, purgeDuplicate, purgePhoto, recoverPhotoPurges, tagPhoto, tagPhotos,
+  validPhotoCaption, validPhotoTags } from './photo-wall.ts';
 import { STICKER_MAX, StickerStore, validSticker, validStickerChange, type BoardSticker, type Sticker, type StickerChange } from './stickers.ts';
 import type { SessionUser } from './users.ts';
 
@@ -139,11 +140,15 @@ export type NoteView = {
 
 export type NoteAssetRow = {
   user_id: string; asset_id: string; note_id: string | null; work_date: string;
+  wall_only: number;
   name: string; mime: string; ext: string; byte_size: number; row_version: number;
   x: number; y: number; width: number; height: number; size: number; rot: number;
   frame: string; tape_layout: string; tape_count: number; label_date: string; label_text: string;
   deleted: number; purged: number; created_at: string; updated_at: string;
 };
+
+type AssetFile = { assetId: string; workDate: string; name: string; mime: string; ext: string; data: Buffer };
+type AssetInput = AssetFile & { noteId: string | null; image: NoteImage };
 
 export type NoteAssetView = {
   assetId: string; noteId: string | null; workDate: string; name: string; mime: string;
@@ -479,6 +484,10 @@ export function decodeNoteAsset(raw: unknown, mime: unknown): { data: Buffer; mi
   return { data, ...IMAGE_MIMES[mime] };
 }
 
+function validAssetName(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim() && value.length <= 160 && !/[<>\\\/?%]/.test(value) && !value.includes('..');
+}
+
 export function noteAssetView(row: NoteAssetRow): NoteAssetView {
   return {
     assetId: row.asset_id, noteId: row.note_id, workDate: row.work_date, name: row.name,
@@ -533,7 +542,7 @@ export class NoteStore {
     const place = this.db.prepare(
       `UPDATE note_assets SET note_id = NULL, x = ?, y = ?, width = ?, height = ?, size = ?, rot = ?, frame = ?,
          tape_layout = ?, tape_count = ?, label_date = ?, label_text = ?, row_version = row_version + 1, updated_at = ?
-       WHERE user_id = ? AND asset_id = ? AND work_date = ? AND purged = 0 AND (note_id IS NULL OR note_id = ?)`,
+       WHERE user_id = ? AND asset_id = ? AND work_date = ? AND wall_only = 0 AND purged = 0 AND (note_id IS NULL OR note_id = ?)`,
     );
     const ts = this.now();
     this.tx(() => {
@@ -592,7 +601,7 @@ export class NoteStore {
         'SELECT note_id AS noteId, row_version AS rowVersion FROM notes WHERE user_id = ? AND work_date = ? AND deleted = 1',
       ).all(userId, date),
       assets: this.db.prepare(
-        'SELECT asset_id AS assetId, row_version AS rowVersion, purged FROM note_assets WHERE user_id = ? AND work_date = ? AND deleted = 1 AND purged <> 2',
+        'SELECT asset_id AS assetId, row_version AS rowVersion, purged FROM note_assets WHERE user_id = ? AND work_date = ? AND wall_only = 0 AND deleted = 1 AND purged <> 2',
       ).all(userId, date).map(({ purged, ...marker }) => purged ? { ...marker, purged: true } : marker),
     };
   }
@@ -611,7 +620,7 @@ export class NoteStore {
            )
            UNION ALL
            SELECT work_date AS date, 1 AS present, 1 AS weight FROM note_assets
-           WHERE user_id = ? AND note_id IS NULL AND deleted = 0
+           WHERE user_id = ? AND note_id IS NULL AND wall_only = 0 AND deleted = 0
          )
          SELECT date, SUM(weight) AS count FROM entries GROUP BY date ORDER BY date DESC`,
       )
@@ -755,7 +764,7 @@ export class NoteStore {
       if (!this.stickers.owns(userId, art)) return false;
     }
     for (const id of new Set(sketch.images.map(image => image.assetId))) {
-      const asset = this.getAsset(userId, id);
+      const asset = this.getBoardAsset(userId, id);
       if (!asset || asset.deleted || asset.purged || asset.note_id !== noteId || asset.work_date !== workDate) return false;
     }
     return true;
@@ -771,7 +780,7 @@ export class NoteStore {
     }
     // 旧便利贴仍允许引用已经挪到画板的相纸。
     for (const id of input.imageAssetIds ?? []) {
-      const asset = this.getAsset(userId, id);
+      const asset = this.getBoardAsset(userId, id);
       if (!asset || asset.deleted || asset.purged || (asset.note_id !== null && asset.note_id !== input.noteId)) return false;
     }
     return true;
@@ -804,7 +813,7 @@ export class NoteStore {
         const current = this.get(userId, source.note_id);
         if (!current || current.deleted || current.content_rev !== source.content_rev) return { error: 'source' };
         for (const { original } of assets) {
-          const asset = this.getAsset(userId, original.asset_id);
+          const asset = this.getBoardAsset(userId, original.asset_id);
           if (!asset || asset.deleted || asset.row_version !== original.row_version) return { error: 'images' };
         }
       } else if (!this.validImageReferences(userId, place.color, input.workDate, input)) {
@@ -876,7 +885,7 @@ export class NoteStore {
     try {
       for (const image of sketch?.images ?? body.images) {
         if (ids.has(image.assetId)) continue;
-        const original = this.getAsset(userId, image.assetId);
+        const original = this.getBoardAsset(userId, image.assetId);
         if (!original || original.deleted || original.purged) return { error: 'images' };
         if (sketch && (original.note_id !== source.note_id || original.work_date !== source.work_date)) return { error: 'images' };
         const id = randomUUID();
@@ -1085,6 +1094,12 @@ export class NoteStore {
     return (this.db.prepare('SELECT * FROM note_assets WHERE user_id = ? AND asset_id = ?').get(userId, assetId) as NoteAssetRow | undefined) ?? null;
   }
 
+  // 画板所有入口（包括旧版贴内图、拼回、跨日复用）都不能引用只在照片墙展示的归档。
+  getBoardAsset(userId: string, assetId: string): NoteAssetRow | null {
+    const row = this.getAsset(userId, assetId);
+    return row?.wall_only ? null : row;
+  }
+
   assetPath(row: Pick<NoteAssetRow, 'user_id' | 'asset_id' | 'ext' | 'mime'>): string | null {
     if (!this.assetsRoot || !USER_ID.test(row.user_id) || !ID.test(row.asset_id) || IMAGE_MIMES[row.mime]?.ext !== row.ext) return null;
     return join(this.assetsRoot, row.user_id, `${row.asset_id}.${row.ext}`);
@@ -1092,15 +1107,30 @@ export class NoteStore {
 
   listAssetsByDate(userId: string, date: string, attached = false): NoteAssetRow[] {
     return this.db.prepare(
-      `SELECT * FROM note_assets WHERE user_id = ? AND work_date = ? AND note_id IS ${attached ? 'NOT ' : ''}NULL AND deleted = 0
+      `SELECT * FROM note_assets WHERE user_id = ? AND work_date = ? AND wall_only = 0 AND note_id IS ${attached ? 'NOT ' : ''}NULL AND deleted = 0
        ORDER BY created_at ASC, asset_id ASC`,
     ).all(userId, date) as NoteAssetRow[];
   }
 
-  async createAsset(userId: string, input: {
-    opId: string; assetId: string; noteId: string | null; workDate: string;
-    name: string; mime: string; ext: string; data: Buffer; image: NoteImage;
-  }): Promise<{ created: boolean; asset: NoteAssetView }> {
+  createAsset(userId: string, input: AssetInput & { opId: string }) {
+    return this.writeAsset(userId, input, { opId: input.opId });
+  }
+
+  /** 单机后台专用，不从公开上传接口接收归档标记。完整文件的摘要也是重试和撕掉后的去重依据。 */
+  async createWallPhoto(userId: string, input: AssetFile & { tags: string[]; caption: string }): Promise<{ created: boolean }> {
+    const { assetId, workDate, name, tags, caption } = input;
+    const file = decodeNoteAsset(input.data, input.mime);
+    if (!file || file.ext !== input.ext || assetId !== 'ai-' + createHash('sha256').update(file.data).digest('hex')
+      || !isValidDateKey(workDate) || !validAssetName(name) || !validPhotoTags(tags)
+      || (caption !== '' && !validPhotoCaption(caption))) throw new Error('归档相纸信息无效');
+    const image = { assetId, x: 60, y: 60, width: 300, height: 240, size: 100, rot: 0,
+      frame: '', tapeLayout: 'top', tapeCount: 1, labelDate: workDate, labelText: caption };
+    const { created } = await this.writeAsset(userId, { assetId, workDate, name, ...file, noteId: null, image }, { tags: [...tags] });
+    return { created };
+  }
+
+  private async writeAsset(userId: string, input: AssetInput, action: { opId: string } | { tags: string[] }):
+    Promise<{ created: boolean; asset: NoteAssetView }> {
     const target = this.assetPath({ user_id: userId, asset_id: input.assetId, ext: input.ext, mime: input.mime });
     if (!target || !this.assetsRoot) throw new Error('图片资源路径不可用');
     const existing = this.getAsset(userId, input.assetId);
@@ -1124,13 +1154,19 @@ export class NoteStore {
         this.db.prepare(
           `INSERT INTO note_assets (user_id, asset_id, note_id, work_date, name, mime, ext, byte_size,
              row_version, x, y, width, height, size, rot, frame, tape_layout, tape_count, label_date, label_text,
-             deleted, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+             wall_only, deleted, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
         ).run(userId, input.assetId, input.noteId, input.workDate, input.name, input.mime, input.ext, input.data.length,
           input.image.x, input.image.y, input.image.width, input.image.height, input.image.size, input.image.rot,
-          input.image.frame, input.image.tapeLayout, input.image.tapeCount, input.image.labelDate, input.image.labelText, ts, ts);
+          input.image.frame, input.image.tapeLayout, input.image.tapeCount, input.image.labelDate, input.image.labelText,
+          'tags' in action ? 1 : 0, ts, ts);
         const asset = noteAssetView(this.getAsset(userId, input.assetId)!);
-        this.saveOp(userId, input.opId, 'asset.create', input.noteId ?? input.assetId, { ok: true, opId: input.opId, created: true, asset });
+        if ('tags' in action) {
+          const add = this.db.prepare('INSERT INTO note_photo_tags (user_id, asset_id, tag) VALUES (?, ?, ?)');
+          for (const tag of action.tags) add.run(userId, input.assetId, tag);
+        } else {
+          this.saveOp(userId, action.opId, 'asset.create', input.noteId ?? input.assetId, { ok: true, opId: action.opId, created: true, asset });
+        }
         renameSync(temp, target);
         installed = true;
         return { created: true, asset };
@@ -1179,7 +1215,7 @@ export class NoteStore {
     | { error: 'gone'; photo: NoteAssetRow }
     | { error: 'conflict'; note: NoteView; asset: NoteAssetView } {
     return this.tx(() => {
-      const photo = this.getAsset(userId, input.assetId);
+      const photo = this.getBoardAsset(userId, input.assetId);
       if (photo?.purged) return { error: 'gone', photo };
       // 回执可能在跨日后才重取。只认这次移动，不能误把另一项操作的回执当作成功。
       const prior = this.getOp(userId, input.opId) as SketchMoveReceipt | null;
@@ -1219,7 +1255,7 @@ export class NoteStore {
 
   saveAssetPlacement(userId: string, input: { opId: string; assetId: string; baseRow: number; image: NoteImage; multilineCaption?: boolean; association?: { noteId: string; toBoard: boolean } }):
     { ok: true; asset: NoteAssetView } | { error: 'missing' | 'deleted' | 'conflict'; asset?: NoteAssetView } {
-    const row = this.getAsset(userId, input.assetId);
+    const row = this.getBoardAsset(userId, input.assetId);
     if (!row || row.purged) return { error: 'missing' };
     const association = input.association;
     const note = association ? this.get(userId, association.noteId) : null;
@@ -1242,7 +1278,7 @@ export class NoteStore {
 
   setAssetDeleted(userId: string, input: { opId: string; assetId: string; deleted: boolean }):
     { ok: true; asset: NoteAssetView } | { error: 'missing' } {
-    const row = this.getAsset(userId, input.assetId);
+    const row = this.getBoardAsset(userId, input.assetId);
     if (!row || row.purged || row.note_id !== null) return { error: 'missing' };
     return this.tx(() => {
       const ts = this.now();
@@ -1434,6 +1470,7 @@ export function createNotesApi(opts: {
           if (typeof body.assetId !== 'string' || !ID.test(body.assetId)) return bad('图片资源标识无效');
           const row = store.getAsset(userId, body.assetId);
           if (row?.purged) return photoGone(row);
+          if (row?.wall_only && path.startsWith('/api/notes/asset/')) return { status: 404, body: { error: '没有这张画板图片' } };
           const duplicate = path === '/api/notes/photos/purge-duplicate';
           const confirmed = path === '/api/notes/photos/purge-confirmed' || duplicate;
           if (path === '/api/notes/photos/tag' || path === '/api/notes/photos/purge' || confirmed) {
@@ -1516,7 +1553,7 @@ export function createNotesApi(opts: {
           }
         }
         const photos = store.db.prepare(`SELECT work_date, COUNT(*) AS n FROM note_assets
-          WHERE user_id = ? AND note_id IS NULL AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ? GROUP BY work_date`)
+          WHERE user_id = ? AND note_id IS NULL AND wall_only = 0 AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ? GROUP BY work_date`)
           .all(userId, from, to, today) as Array<{ work_date: string; n: number }>;
         for (const row of photos) day(row.work_date).photos = Number(row.n) || 0;
         const meta = store.db.prepare(`SELECT work_date, weather, mood FROM note_day_meta
@@ -1724,7 +1761,7 @@ export function createNotesApi(opts: {
         }
         const decoded = decodeNoteAsset(body.data, body.mime);
         if (!decoded) return bad('图片格式或大小不对（仅支持 12MB 内 PNG/JPEG/GIF/WebP）', 'invalid_asset');
-        if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 160 || /[<>\\\/?%]/.test(body.name) || body.name.includes('..')) return bad('图片名称无效');
+        if (!validAssetName(body.name)) return bad('图片名称无效');
         const image = validNoteImage({
           ...(typeof body.placement === 'object' && body.placement ? body.placement : body),
           assetId: body.assetId, x: body.x ?? body.placement?.x ?? 60, y: body.y ?? body.placement?.y ?? 60,

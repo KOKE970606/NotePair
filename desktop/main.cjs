@@ -691,6 +691,8 @@ app.whenReady().then(async () => {
   try {
     if (solo) {
       personal = await startSolo({
+        // 检核副本没有读取真实生图的能力。
+        nativeImage: app.isPackaged && !soloCheck && !process.argv.some(s => s.startsWith('--user-data-dir=')) ? nativeImage : null,
         runtime: soloCheck ? process.env.DOUBEAR_CHECK_NODE : path.join(process.resourcesPath, 'node.exe'),
         base: soloCheck ? path.resolve(__dirname, '..') : process.resourcesPath,
         root: path.join(publicRoot, 'journal'),

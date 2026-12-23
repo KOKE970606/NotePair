@@ -15,6 +15,15 @@ function tagName(value: unknown): string | null {
   return tag && tag.length <= 48 && [...tag].length <= 24 ? tag : null;
 }
 
+export function validPhotoTags(tags: unknown): tags is string[] {
+  return Array.isArray(tags) && tags.length <= 30 &&
+    tags.every(t => typeof t === 'string' && tagName(t) === t) && new Set(tags).size === tags.length;
+}
+
+export function validPhotoCaption(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim() && value.length <= 500 && !/[<>\p{Cc}\p{Cs}]/u.test(value);
+}
+
 type Cursor = [string, string, string];
 
 function parseCursor(raw: string): Cursor | null {
@@ -175,8 +184,6 @@ export async function photoImage(store: NoteStore, userId: string, today: string
 export function tagPhotos(store: NoteStore, userId: string, today: string, items: unknown, organize = false): ApiResult {
   const limit = organize ? 120 : 30;
   if (!Array.isArray(items) || !items.length || items.length > limit) return invalid(`一次处理 1 到 ${limit} 张相纸`);
-  const valid = (tags: unknown): tags is string[] => Array.isArray(tags) && tags.length <= 30 &&
-    tags.every(t => typeof t === 'string' && tagName(t) === t) && new Set(tags).size === tags.length;
   return store.tx(() => {
     const seen = new Set<string>();
     for (const item of items) {
@@ -184,11 +191,10 @@ export function tagPhotos(store: NoteStore, userId: string, today: string, items
       if (!row || seen.has(item.id) || JSON.stringify(tagsOf(store, row)) !== JSON.stringify(item.tags))
         return conflict('相纸或标签有变化，请重新预览');
       if (item.caption !== undefined) {
-        if (!organize || typeof item.caption !== 'string' || !item.caption.trim() || item.caption.length > 500 ||
-            /[<>\p{Cc}\p{Cs}]/u.test(item.caption)) return invalid('请提供一行有效的相纸批注');
+        if (!organize || !validPhotoCaption(item.caption)) return invalid('请提供一行有效的相纸批注');
         if (row.label_text.trim()) return conflict('这张相纸已有批注，请重新预览');
       }
-      if (!valid(item.add) || !valid(item.remove) || !(item.add.length || item.remove.length || item.caption) ||
+      if (!validPhotoTags(item.add) || !validPhotoTags(item.remove) || !(item.add.length || item.remove.length || item.caption) ||
           item.add.some((tag: string) => item.remove.includes(tag))) return invalid('标签操作无效');
       seen.add(item.id);
     }

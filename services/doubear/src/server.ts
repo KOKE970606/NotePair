@@ -15,6 +15,7 @@ import { NoteReview } from './note-review.ts';
 import { createSketchAssist } from './sketch-assist.ts';
 import { KnowledgeBase } from './kb.ts';
 import { createModelRuntime } from './model.ts';
+import { createCodexArchive, desktopThumbnail } from './codex-archive.ts';
 import { createAdmin, hostErrorPayload } from './admin.ts';
 import { LetterStore } from './letters.ts';
 import { adminAccess, adminAllowed } from './net.ts';
@@ -72,6 +73,7 @@ function logError(what: string, error: unknown, extra: Record<string, string> = 
 // 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页多两个检核按钮。知识库一页寄一次；后台一页整理和寄送各跑一次。
 const admin = createAdmin({
   solo,
+  codexProgress: () => archive?.progress() ?? { state: 'unavailable', archived: 0, skipped: 0, pending: 0 },
   root, letters, kb: () => kb, noteReview: () => noteReview, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1',
   db: db.db, version: HOST_VERSION, startedAt, timezone, access: adminScope, autoBackup, log,
 });
@@ -186,6 +188,10 @@ async function personalUser(): Promise<SessionUser> {
   return (await register(db, name, randomBytes(32).toString('hex'))).user;
 }
 const owner = solo ? await personalUser() : null;
+// 只有安装的单机版有私有缩图通道。普通主机、检核与测试副本不扫描用户目录。
+const archive = owner && process.env.DOUBEAR_CODEX_PREVIEW === '1' ? createCodexArchive({
+  root, store: noteStore, user: owner.id, today: notes.today, thumbnail: desktopThumbnail,
+}) : null;
 function currentUser(req: any): SessionUser | null {
   if (owner) return owner;
   return sessionUser(db, req.headers?.cookie);
@@ -351,6 +357,7 @@ const TICK_MS = Number(process.env.DOUBEAR_TICK_MS ?? 15_000);
 
 if (solo) {
   process.once('disconnect', () => {
+    archive?.stop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   });
@@ -361,6 +368,7 @@ server.listen(port, host, () => {
   if (solo) process.send!({ type: 'ready', port: address.port, ticket });
   else console.log(JSON.stringify({ listening: `http://${host}:${address.port}`, db: db.file, root, tickMs: TICK_MS }));
   function review() {
+    void archive?.tick().catch(() => logError('codex-photos', new Error('图片整理待重试')));
     void noteReview.tick(notes.today).catch(error => { console.error('便利贴每日整理待重试', (error as Error).message); logError('note-review', error); });
     void kb.tick(notes.today).catch(error => { console.error('知识库寄送待重试', (error as Error).message); logError('kb', error); });
     if (autoBackup) setImmediate(() => { const r = autoBackup.tick(); if (r) console.log(JSON.stringify({ backup: r.name, files: r.files, bytes: r.bytes, removed: r.removed })); });

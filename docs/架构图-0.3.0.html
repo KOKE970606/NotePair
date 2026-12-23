@@ -131,6 +131,9 @@ footer { color: var(--soft); font-size: 13px; }
   <h2>公开版的两种打开方式</h2>
   <p><strong>单机版</strong>　桌面进程通过 IPC 启动内置 Node.js，绑定 127.0.0.1 临时端口，每次启动生成新的访问口令。自动打开本机个人手账，退出保存后关闭子进程。本机稿和缓存使用固定分区，数据存入 <code>%LOCALAPPDATA%\DouBearSolo</code>。</p>
   <p>面板的「配置 AI / 我的 AI」打开隔离设置窗口 <code>/admin#model</code>，仅显示我的 AI、后台、错误记录、统计、知识库、备份六页。没有管理登录、退出、寄信、主机、密码或检核模拟入口。单机专用的 <code>POST /api/admin/personal-model</code> 一次保存接口、共用模型。同一地址留空沿用密钥，换地址必须重填。停用或改用模拟后保存会清除密钥。有熊模板册在本机排版。云端整理请求发送给所选服务商。</p>
+  <p><strong>个人分支 · Codex 生图归档</strong>　在已安装的单机版「我的 AI」中开启，默认关闭。<code>personal-model</code> 保存 <code>codexPhotos</code>，<code>settings</code> 返回进度。只读本机 Codex 的 <code>generated_images</code> 自动命名 PNG，按拍摄日或生成日归档，不读取对话或附件。检核与自部署主机不扫描。</p>
+  <p>每天分批补齐历史图，新图优先。主机本机查重 → 私有进程管道 <code>codex:preview</code> 与 <code>codex:jpeg</code> 重编无元数据缩略图 → 核对 MiniMax 订阅余量 → M3.1 Flash 筛选、去重、贴签 → 照片墙。最长边 448 像素，每分钟最多 4 张，每天最多 48 次模型调用。任一额度窗口用到 85% 或查询失败暂停。</p>
+  <p>图片副本沿用原图备份，<code>note_assets.wall_only=1</code> 隔离手账和每日整理。<code>codex_photo_results</code> 保存指纹与处理结果，<code>codex_photo_budget</code> 持久化当日请求数。关闭开关或撕掉副本不改 Codex 原图。</p>
   <p>开发检核用 <code>检核单机版.bat</code> → <code>check-solo.mjs</code> → <code>main.cjs --solo-check</code>。仅开发环境启用，每次在 <code>.tmp/solo-check/</code> 下开新目录，直接打开面板和设置，不启用收纳盒。收起面板时退出。</p>
   <p><strong>自部署版</strong>　主机 ZIP 监听本机 16831，也可主动选择可信局域网。管理页仅主机本机可用。客户端填写地址并登录。主机和客户端分别使用本机应用数据目录里的 <code>DouBearHost\journal</code> 和 <code>DouBearClient</code>。</p>
   <p>以上两种公开包均手动更新。下图的 6820 端口及签名更新流程适用于原开发与签名部署。</p>

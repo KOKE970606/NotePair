@@ -83,6 +83,34 @@ async function setup() {
   return { root, store, admin };
 }
 
+test('Codex 收图仅单机可选，明确勾选才开，旧请求保留授权，关闭后不再授权', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-codex-settings-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const counts = { state: 'running', archived: 12, skipped: 3, pending: 7 };
+  const server = await adminServer(createAdmin({ root, solo: true, codexProgress: () => ({ ...counts, file: SECRET }) }));
+  t.after(server.close);
+  const read = async () => (await server.call('/api/admin/settings')).data;
+  const save = (extra: object) => server.call('/api/admin/personal-model', { provider: 'mock', ...extra });
+  assert.equal((await read()).codexPhotos, false);
+  assert.equal((await save({ codexPhotos: 'true' })).status, 400);
+  assert.equal((await read()).codexPhotos, false);
+  assert.equal((await save({ codexPhotos: true })).data.codexPhotos, true);
+  assert.equal(loadSettings(root).codexPhotos, true);
+  assert.deepEqual((await read()).codexProgress, counts);
+  assert.equal((await save({})).data.codexPhotos, true);
+  assert.equal((await save({ provider: 'compatible', codexPhotos: false })).status, 400);
+  assert.equal(loadSettings(root).codexPhotos, true);
+
+  const other = await adminServer(createAdmin({ root, codexProgress: () => assert.fail('普通主机不读出图进度') }));
+  t.after(other.close);
+  await other.call('/api/admin/setup', { password: PW });
+  const standard = await other.call('/api/admin/settings');
+  assert.equal(standard.status, 200);
+  assert.equal('codexPhotos' in standard.data || 'codexProgress' in standard.data, false);
+  assert.equal((await save({ provider: '', codexPhotos: false })).data.codexPhotos, false);
+  assert.ok(!loadSettings(root).codexPhotos);
+});
+
 test('单机保存共用模型、接笔模型和提示词，省略保留、留白恢复，验证失败不写入', async () => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-personal-sketch-'));
   const server = await adminServer(createAdmin({ root, solo: true }));

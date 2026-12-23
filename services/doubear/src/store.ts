@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS note_assets (
   tape_count INTEGER NOT NULL DEFAULT 1,
   label_date TEXT NOT NULL DEFAULT '',
   label_text TEXT NOT NULL DEFAULT '',
+  wall_only INTEGER NOT NULL DEFAULT 0,
   deleted INTEGER NOT NULL DEFAULT 0,
   purged INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -202,6 +203,10 @@ export class DouBearStore {
     const assetCols = this.db.prepare('PRAGMA table_info(note_assets)').all() as Array<{ name: string }>;
     if (!assetCols.some((col) => col.name === 'purged')) {
       this.db.exec('ALTER TABLE note_assets ADD COLUMN purged INTEGER NOT NULL DEFAULT 0');
+    }
+    // 旧相纸仍显示在原手账上。只有后台归档的副本单独留在照片墙。
+    if (!assetCols.some((col) => col.name === 'wall_only')) {
+      this.db.exec('ALTER TABLE note_assets ADD COLUMN wall_only INTEGER NOT NULL DEFAULT 0');
     }
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_photo_wall ON note_assets(user_id, work_date DESC, created_at DESC, asset_id DESC)
       WHERE note_id IS NULL AND deleted = 0`);

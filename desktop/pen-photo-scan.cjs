@@ -18,6 +18,18 @@ function thumbnail(nativeImage, bytes) {
   return { ...small.getSize(), thumbnail: 'data:image/png;base64,' + data.toString('base64') };
 }
 
+// 从缩小后的裸像素重新编码，原 PNG 的 EXIF、提示词和文本块都留在本机。
+function codexPreview(nativeImage, bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length > 12 * 1024 * 1024 || bytes.length < 24 ||
+      bytes.readUInt32BE(0) !== 0x89504e47) return null;
+  const { image, width, height } = decode(nativeImage, bytes);
+  const scale = Math.min(0.8, 448 / Math.max(width, height));
+  const size = { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+  const bitmap = image.resize({ ...size, quality: 'best' }).toBitmap();
+  if (bitmap.length !== size.width * size.height * 4) return null;
+  return nativeImage.createFromBitmap(bitmap, size).toJPEG(84);
+}
+
 // 用小图的色块和明暗边缘筛出相似候选。保留宽高比检查，避免把横竖版和纯色图误作同一张。
 function sample(nativeImage, bytes) {
   const { image, width, height } = decode(nativeImage, bytes);
@@ -142,4 +154,4 @@ function createScan(notes, nativeImage) {
   };
 }
 
-module.exports = { createScan, thumbnail };
+module.exports = { createScan, thumbnail, codexPreview };

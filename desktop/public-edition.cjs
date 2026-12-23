@@ -13,13 +13,14 @@ function hostAddress(input) {
   } catch { return null; }
 }
 
-function startSolo({ runtime, base, root, onLost }) {
+function startSolo({ runtime, base, root, onLost, nativeImage }) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, DOUBEAR_ROOT: root, DOUBEAR_SOLO: '1', DOUBEAR_ADMIN_ACCESS: 'local' };
+    env.DOUBEAR_CODEX_PREVIEW = nativeImage ? '1' : '0';
     for (const k of ['NODE_OPTIONS', 'NODE_PATH', 'DOUBEAR_MODEL_SETTINGS_ROOT', 'DOUBEAR_SERVER_URL',
       'DOUBEAR_CHECK_TOOLS', 'DOUBEAR_TICK_MS', 'DOUBEAR_AUTO_BACKUP', 'DOUBEAR_LETTER_DRAFTS', 'DOUBEAR_TIMEZONE']) delete env[k];
     const child = spawn(runtime, [path.join(base, 'services', 'doubear', 'src', 'server.ts')], {
-      cwd: base, windowsHide: true, env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      cwd: base, windowsHide: true, env, serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     });
     let up = false, stopping = false;
     const timeout = setTimeout(() => {
@@ -37,6 +38,14 @@ function startSolo({ runtime, base, root, onLost }) {
           !/^[a-f0-9]{64}$/.test(m.ticket)) return;
       clearTimeout(timeout);
       up = true;
+      // 只在内置主机的私有管道上处理像素，不接收路径、网址或渲染进程的请求。
+      if (nativeImage) child.on('message', message => {
+        if (stopping || message?.type !== 'codex:preview' || !Number.isSafeInteger(message.id)) return;
+        let jpeg = null;
+        try { jpeg = require('./pen-photo-scan.cjs').codexPreview(nativeImage, message.data); }
+        catch { /* 无法解码就跳过，绝不用原图替代。 */ }
+        if (child.connected) child.send({ type: 'codex:jpeg', id: message.id, jpeg }, () => {});
+      });
       const url = 'http://127.0.0.1:' + m.port;
       const headers = { 'X-DouBear-Local': m.ticket };
       resolve({

@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/assets/looseleaf/theme.css" />
     <link rel="stylesheet" href="/assets/looseleaf/letter.css" />
     <link rel="stylesheet" href="/assets/looseleaf/brand.css" />
-    <link rel="stylesheet" href="/web/admin.css?v=7" />
+    <link rel="stylesheet" href="/web/admin.css?v=8" />
   </head>
   <body data-looseleaf="admin" data-view="loading">
     <div class="admin-book">
@@ -130,6 +130,14 @@
                 <label><span data-msg="admin.address">地址</span><input id="baseUrl" type="url" placeholder="https://api.example.com/v1" /></label>
                 <label><span data-msg="admin.key">密钥</span><input id="apiKey" type="password" autocomplete="off" /></label>
                 <label id="personalModelLine" hidden><span data-msg="admin.modelName">模型名称</span><input id="personalModel" list="modelOptions" placeholder="输入名称，或从获取的列表里选" data-msg="admin.modelPh:placeholder"></label>
+                <div id="codexPhotoSettings" hidden>
+                  <label><input id="codexPhotos" type="checkbox" aria-describedby="codexPhotoHint" /><span data-msg="admin.codexPhotos"></span></label>
+                  <p class="hint" id="codexPhotoHint" data-msg="admin.codexPhotoHint"></p>
+                  <div class="row">
+                    <span id="codexProgress" role="status"></span>
+                    <button type="button" id="codexRefresh" class="tape-btn ghost small" hidden data-msg="admin.refresh">刷新</button>
+                  </div>
+                </div>
                 <div class="row">
                   <button type="submit" class="tape-btn" data-msg="admin.saveGateway">保存网关</button>
                   <button type="button" id="testBtn" class="tape-btn ghost" data-msg="admin.test">测试连接</button>
@@ -252,6 +260,6 @@
     <script src="/assets/looseleaf/letter-words.js"></script>
     <script src="/assets/looseleaf/letter.js"></script>
     <script src="/assets/looseleaf/admin-words.js"></script>
-    <script type="module" src="/web/admin.js?v=7"></script>
+    <script type="module" src="/web/admin.js?v=8"></script>
   </body>
 </html>

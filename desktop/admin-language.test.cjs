@@ -22,6 +22,7 @@ test('管理页的动态模块、调用、备份、表头与状态必须有编�
     const data = name => vm.runInNewContext('(' + script.match(new RegExp('const ' + name + ' = (\\{[^;]+\\});'))[1] + ')');
     for (const [group, ids] of [
       ['MODULE_NAMES', active.map(m => m.id)], ['MODULE_HINTS', active.map(m => m.id)],
+      ['ARCHIVE_STATES', ['off', 'unavailable', 'idle', 'running', 'retry', 'limited', 'missing']],
       ['CALL_NAMES', active.flatMap(m => m.calls.map(c => c.id))], ['CALL_HINTS', active.flatMap(m => m.calls.map(c => c.id))],
       ['BACKUP', Object.keys(BACKUP_KINDS)], ['TABLE', ['notes', 'note_assets', 'note_daily_reviews', 'kb_items', 'letters']],
       ['SOURCE', ['model', 'host', 'backup']], ['WHAT', ['http', 'note-review', 'kb', 'backup', 'backup-manual']],
@@ -43,6 +44,37 @@ test('管理页的动态模块、调用、备份、表头与状态必须有编�
   const scripts = [...html.matchAll(/<script[^>]* src="([^"?]+)/g)].map(m => m[1]);
   assert.deepEqual(scripts, ['language', 'letter-words', 'letter', 'admin-words'].map(name => '/assets/looseleaf/' + name + '.js').concat('/web/admin.js'));
   assert.doesNotMatch(code + html, /innerHTML|outerHTML|insertAdjacentHTML|X-DouBear-Local|interface-language|localStorage/i);
+});
+
+test('收图进度只取已知状态和计数，切换语言和手动刷新都保留未保存的勾选', async () => {
+  const NotePair = create('en');
+  register(NotePair);
+  const data = { codexPhotos: true, codexProgress: { state: 'running', archived: 12, skipped: 3, pending: 7 } };
+  const nodes = {
+    codexRefresh: { addEventListener(event, fn) { this[event] = fn; } },
+    codexPhotos: { checked: false }, codexProgress: { dataset: {} }, adminTitle: {},
+  };
+  const context = vm.createContext({ NotePair, data, window: { notePairLocale: {} },
+    document: { getElementById: id => nodes[id], querySelectorAll: () => [nodes.codexProgress] },
+    fetch: async () => ({ ok: true, json: async () => data }),
+  });
+  vm.runInContext(code.slice(0, code.indexOf("document.addEventListener('invalid'")) +
+    code.slice(code.indexOf('let personal ='), code.indexOf('function showKeyHint')) +
+    'showCodexProgress(data)', context);
+  assert.match(nodes.codexProgress.textContent, /12 archived .*3 skipped .*7 pending/);
+  NotePair.set('zh-CN');
+  assert.match(nodes.codexProgress.textContent, /正在整理.*累计收录 12 张.*略过 3 张.*待处理 7 张/);
+  data.codexProgress.state = 'limited';
+  await nodes.codexRefresh.click();
+  assert.match(nodes.codexProgress.textContent, /套餐余量不足/);
+  assert.equal(nodes.codexPhotos.checked, false);
+  data.codexProgress.state = 'private';
+  await nodes.codexRefresh.click();
+  assert.doesNotMatch(nodes.codexProgress.textContent, /private/);
+  data.codexPhotos = false;
+  await nodes.codexRefresh.click();
+  assert.equal(nodes.codexRefresh.hidden, true);
+  assert.equal(nodes.codexProgress.textContent, NotePair.t('admin.codexOff'));
 });
 
 test('主机已知提示按操作解释，网关报文、未知异常、备份路径不会成为提示或参数', () => {
@@ -147,7 +179,8 @@ if (process.argv.includes('--browser')) {
     const calls = [], faults = [], probe = Promise.withResolvers();
     const replies = {
       status: solo ? { solo: true } : { passwordSet: edition === 'self', authed: false },
-      settings, letters: { today, items: [] }, setup: { ok: true }, login: { ok: true }, logout: { ok: true },
+      settings: solo ? { ...settings, codexPhotos: false } : settings,
+      letters: { today, items: [] }, setup: { ok: true }, login: { ok: true }, logout: { ok: true },
       test: probe.promise, 'personal-model': settings, model: settings, gateway: settings, password: { ok: true },
       errors: { items: [{ ts: stamp, source: 'model', business: 'kb-ingest', model: 'model/云', reason: original, draftKept: true }] },
       stats: { items: [] },
@@ -297,7 +330,11 @@ if (process.argv.includes('--browser')) {
     assert.equal(await page.title(), solo ? 'NotePair · My settings' : 'NotePair · Admin center');
     assert.equal(await page.isVisible('#logout'), !solo);
     assert.equal(await page.isVisible('#settingsControls'), solo);
+    assert.equal(await page.isVisible('#codexPhotos'), solo);
     if (solo) {
+      assert.equal(await page.isChecked('#codexPhotos'), false);
+      await page.check('#codexPhotos');
+      replies['personal-model'] = { ...settings, codexPhotos: true };
       const size = page.locator('[data-window="size"]');
       assert.equal(await size.getAttribute('aria-label'), 'Maximize or restore');
       await view('zh-CN');
@@ -364,7 +401,7 @@ if (process.argv.includes('--browser')) {
     await page.click('#gatewayForm button[type=submit]');
     await waitText('#gatewayMsg', 'saved');
     assert.deepEqual(calls.at(-1), { action: solo ? 'personal-model' : 'gateway', body: {
-      ...(solo ? { model: '手填模型' } : {}), provider: 'compatible', baseUrl: 'https://gateway.invalid/v1', apiKey: '',
+      ...(solo ? { model: '手填模型', codexPhotos: true } : {}), provider: 'compatible', baseUrl: 'https://gateway.invalid/v1', apiKey: '',
     } });
     const save = solo ? 'personal-model' : 'gateway';
     replies[save] = { error: '为这个接口填入密钥' };

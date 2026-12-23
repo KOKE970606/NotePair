@@ -26,6 +26,8 @@ export type CallModel = {
 export type Settings = {
   v: 1;
   gateway: Gateway;
+  /** 单机版主动选择后才整理 Codex 生成的图片。 */
+  codexPhotos?: boolean;
   /** 按调用编号存；编号见 MODULES。 */
   businesses: Record<string, CallModel>;
 };
@@ -110,6 +112,7 @@ function sketchTokens(value: number) {
 function mergeSettings(raw: any): Settings {
   const base = defaultSettings();
   if (!raw || typeof raw !== 'object') return base;
+  if (raw.codexPhotos === true) base.codexPhotos = true;
   const g = raw.gateway ?? {};
   const provider: Provider = g.provider === 'compatible' || g.provider === 'mock' ? g.provider : '';
   base.gateway = {
@@ -185,6 +188,10 @@ export function gatewayCredentials(saved: Gateway, address: string, entered: unk
 /** 单机版一个表单管共用模型和小熊接笔，整份验证通过后只写一次。 */
 export async function savePersonalModel(root: string, input: Record<string, unknown>) {
   const s = loadSettingsStrict(root);
+  // 旧设置页不带这个字段，保存模型时不应改变授权。
+  if (input.codexPhotos === true) s.codexPhotos = true;
+  else if (input.codexPhotos === false) delete s.codexPhotos;
+  else if (input.codexPhotos !== undefined) throw new Error('图片归档设置无效');
   const provider = input.provider;
   let model = String(input.model ?? '').trim();
   if (provider === 'compatible') {

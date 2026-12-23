@@ -152,6 +152,7 @@ function lastFailure(calls: ModelCall[], business: string) {
 export function createAdmin(opts: {
   /** 仅由已逐请求校验进程口令的单机入口启用。 */
   solo?: boolean;
+  codexProgress?: () => { state: string; archived: number; skipped: number; pending: number };
   root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; noteReview?: () => NoteReview; today?: () => string; checkTools?: boolean;
   /** 主机的库：「主机」「后台」两页从这里数行数、看每日整理。 */
   db?: DatabaseSync;
@@ -180,7 +181,12 @@ export function createAdmin(opts: {
 
   function payload() {
     const s = loadSettings(root);
+    const progress = opts.solo ? opts.codexProgress?.() : undefined;
     return {
+      ...(opts.solo && { codexPhotos: s.codexPhotos === true }),
+      ...(progress && { codexProgress: {
+        state: progress.state, archived: progress.archived, skipped: progress.skipped, pending: progress.pending,
+      } }),
       gateway: {
         provider: s.gateway.provider,
         baseUrl: s.gateway.baseUrl,
@@ -287,7 +293,7 @@ export function createAdmin(opts: {
       const byDate = new Map(rows.map((r) => [r.work_date, r]));
       // 还没进整理表的日子（后台还没轮到）：有没撕的贴或单独的图就算在排队。
       const written = new Set((db!.prepare(`SELECT work_date FROM notes WHERE user_id = ? AND deleted = 0 AND work_date >= ? AND work_date < ?
-        UNION SELECT work_date FROM note_assets WHERE user_id = ? AND note_id IS NULL AND deleted = 0 AND work_date >= ? AND work_date < ?`)
+        UNION SELECT work_date FROM note_assets WHERE user_id = ? AND note_id IS NULL AND wall_only = 0 AND deleted = 0 AND work_date >= ? AND work_date < ?`)
         .all(u.id, from, today, u.id, from, today) as Array<{ work_date: string }>).map((r) => r.work_date));
       const days = [];
       for (let n = 0; n <= 7; n++) {

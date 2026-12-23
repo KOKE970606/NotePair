@@ -165,6 +165,10 @@ const MODULE_NAMES = { daily: 'daily', stars: 'stars' };
 const MODULE_HINTS = { daily: 'dailyHint', stars: 'starsHint' };
 const CALL_NAMES = { 'daily-summary': 'digest', 'kb-ingest': 'ingest', 'kb-summary': 'summary' };
 const CALL_HINTS = { 'daily-summary': 'digestHint', 'kb-ingest': 'ingestHint', 'kb-summary': 'summaryHint' };
+const ARCHIVE_STATES = {
+  off: 'codexOff', unavailable: 'codexUnavailable', idle: 'codexIdle', running: 'codexRunning',
+  retry: 'codexRetry', limited: 'codexLimited', missing: 'codexMissing',
+};
 const nameOf = (keys, item) => Object.hasOwn(keys, item.id) ? t(keys[item.id]) : item.name;
 const promptName = c => () => t('promptName', { name: nameOf(CALL_NAMES, c) });
 
@@ -177,6 +181,25 @@ function showPersonalFields() {
   $('testBtn').hidden = !compatible;
   $('modelsBtn').hidden = !compatible;
 }
+
+function showCodexProgress({ codexPhotos, codexProgress: progress }) {
+  $('codexRefresh').hidden = !codexPhotos || !progress;
+  bind($('codexProgress'), () => {
+    if (!progress) return '';
+    const state = !codexPhotos ? 'off' : progress.state === 'off' ? 'idle' : progress.state;
+    const status = Object.hasOwn(ARCHIVE_STATES, state) ? t(ARCHIVE_STATES[state]) : t('loadFailed');
+    return state === 'off' ? status : status + ' · ' + t('codexCounts', progress);
+  });
+}
+
+// 刷新只更新统计，保留尚未保存的模型、密钥和勾选状态。
+$('codexRefresh').addEventListener('click', async () => {
+  $('codexRefresh').disabled = true;
+  const r = await api('/api/admin/settings');
+  if (r.ok) showCodexProgress(r.data);
+  else bind($('codexProgress'), word('loadFailed'));
+  $('codexRefresh').disabled = false;
+});
 
 // 这里仅提示遮罩尾号。提交时由主机核对最新的地址和密钥。
 function showKeyHint({ baseUrl, hasKey, keyMasked }) {
@@ -203,6 +226,9 @@ function fill(s, savedCall) {
   }
   if (personal) {
     const calls = modules.flatMap(m => m.calls);
+    $('codexPhotoSettings').hidden = typeof s.codexPhotos !== 'boolean';
+    $('codexPhotos').checked = s.codexPhotos === true;
+    showCodexProgress(s);
     $('personalModel').value = s.gateway.provider === 'compatible' ? calls.find(c => c.id === 'daily-summary').model.model : '';
     $('modules').replaceChildren(...calls.map(c => {
       const details = document.createElement('details');
@@ -688,6 +714,7 @@ $('gatewayForm').addEventListener('submit', async (e) => {
   msg($('gatewayMsg'), word('saving'));
   const r = await api(personal ? '/api/admin/personal-model' : '/api/admin/gateway', {
     ...(personal ? { model: $('personalModel').value } : {}),
+    ...(personal && !$('codexPhotoSettings').hidden ? { codexPhotos: $('codexPhotos').checked } : {}),
     provider: $('provider').value,
     baseUrl: $('baseUrl').value,
     apiKey: $('apiKey').value,

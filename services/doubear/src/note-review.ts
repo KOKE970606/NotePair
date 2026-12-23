@@ -138,7 +138,7 @@ export class NoteReview {
       }
       const images = parseNoteBody(row.body, row.format_version)?.images ?? [];
       for (const image of images) {
-        if (this.notes.getAsset(user, image.assetId)?.deleted !== 0) continue;
+        if (this.notes.getBoardAsset(user, image.assetId)?.deleted !== 0) continue;
         photos.set(image.assetId, { assetId: image.assetId, noteId: row.note_id, date: image.labelDate, note: image.labelText });
       }
       // 饮品一排：不把一串时间交给模型，由程序算好一行事实（「喝水 1.6L（8 瓶）」「咖啡 2 杯（约 200mg 咖啡因）」）。
@@ -303,7 +303,7 @@ export class NoteReview {
           ORDER BY asset_id
         ) AS sig,
         SUM(CASE WHEN note_id IS NULL AND deleted = 0 THEN 1 ELSE 0 END) AS standalone
-      FROM note_assets WHERE work_date < ? GROUP BY user_id, work_date
+      FROM note_assets WHERE wall_only = 0 AND work_date < ? GROUP BY user_id, work_date
     `).all(today) as Array<{ user_id: string; work_date: string; sig: string | null; standalone: number }>;
     for (const r of assetRows) {
       assetsMeta.set(`${r.user_id}\0${r.work_date}`, { sig: r.sig ?? '', standalone: r.standalone });
