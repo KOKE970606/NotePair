@@ -41,6 +41,26 @@ function startSolo({ runtime, base, root, onLost }) {
       const headers = { 'X-DouBear-Local': m.ticket };
       resolve({
         url,
+        backupForUpgrade(version) {
+          if (stopping || !child.connected) return Promise.resolve(false);
+          return new Promise(done => {
+            const id = require('node:crypto').randomBytes(16).toString('hex');
+            const cancel = () => finish(false);
+            const result = m => {
+              if (m?.type === 'upgrade-backup' && m.id === id) finish(m.ok === true);
+            };
+            const timer = setTimeout(cancel, 5 * 60_000);
+            function finish(ok) {
+              clearTimeout(timer);
+              child.off('exit', cancel);
+              child.off('message', result);
+              done(ok);
+            }
+            child.once('exit', cancel);
+            child.on('message', result);
+            child.send({ type: 'before-upgrade', id, version }, error => { if (error) cancel(); });
+          });
+        },
         fetch(target, init = {}) {
           if (new URL(target).origin !== url || child.exitCode !== null || stopping) throw new Error('本机手账连接已断开');
           return fetch(target, { ...init, headers: { ...init.headers, ...headers }, redirect: 'error' });
@@ -79,10 +99,10 @@ function startSolo({ runtime, base, root, onLost }) {
         },
         async stop() {
           stopping = true;
-          if (child.exitCode !== null || child.signalCode) return;
-          await new Promise(done => {
+          if (child.exitCode !== null || child.signalCode) return false;
+          return new Promise(done => {
             const timer = setTimeout(() => child.kill(), 4500);
-            child.once('exit', () => { clearTimeout(timer); done(); });
+            child.once('exit', code => { clearTimeout(timer); done(code === 0); });
             if (child.connected) child.disconnect();
           });
         },

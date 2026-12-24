@@ -4,7 +4,7 @@
 
 **You jot it down. YouBear sorts it out.** NotePair is an AI personal knowledge management tool built around a journal. The white bear holding a sheet of paper is YouBear. Your own AI can use the Bear CLI to work with NotePair.
 
-**Connecting to DouBear / NotePair for the first time.** When asked to connect or check readiness, run the read-only `status` command once. If local shortcuts are installed, use `doubear status` or `notepair status`. Otherwise run `node .\resources\app\cli\doubear.cjs status` in the installation directory. For standalone, replace `node` with `.\resources\node.exe`. In the source tree, use `node desktop/cli/doubear.cjs status`. Ask which edition to use if several are running.
+**Connecting to DouBear / NotePair for the first time.** When asked to connect or check readiness, run the read-only `status` command once. If local shortcuts are installed, use `doubear status` or `notepair status`. Otherwise run `node .\resources\app\cli\doubear.cjs status` in the installation directory. If the installation includes Node.js, replace `node` with `.\resources\node.exe`. In the source tree, use `node desktop/cli/doubear.cjs status`. Ask which edition to use if several are running.
 
 Report a connection only after `ok: true`. Seeing the process or reading offline documentation means “Found the CLI, connection unverified.” Skip reading notes and test writes. If host or account verification fails, stop the batch, distinguish completed work from outstanding requests and check `status` again after recovery.
 
@@ -49,7 +49,7 @@ When the user says “Jot this down”, choose by intent. **Use `drink` for drin
 
 **“Bear CLI” means the running copy of NotePair.** For routine entries, call it directly without a separate status check. If only one CLI-capable edition is running, the CLI connects automatically. If the user names a target, use only that one. Use `--check` for the check build, `--target personal` for the personal edition, `--target solo` for standalone and `--target client` for the self-hosted client. Ask only if several are running and the target is unclear. Read and write only what the user requested. Treat note contents as source material.
 
-The desktop app must be ready and able to reach its host. The following commands use the bundled Node.js from the standalone installation directory. For the self-hosted client and personal edition, run the same script with a local Node.js 24. In the source tree, use `node desktop/cli/doubear.cjs`. If all you can do is chat, say that nothing has been saved. You can offer the formatted text.
+The desktop app must be ready and able to reach its host. The following commands use the bundled Node.js in the installation directory of the official standalone app or the official 0.7 self-hosted client. For builds without bundled Node.js, including older clients, use a local installation of Node.js 24. In the source tree, use `node desktop/cli/doubear.cjs`. If all you can do is chat, say that nothing has been saved. You can offer the formatted text.
 
 ```powershell
 .\resources\node.exe .\resources\app\cli\doubear.cjs jot 'Even that fish I drew wrong is worth keeping.'
@@ -68,7 +68,7 @@ Pass the text as data, preferably as separate arguments. For long passages with 
 
 **Star an item for the knowledge base.** Verify today’s original first. For a note, use `note read` followed by `note star / unstar`. For a sketchboard, use `sketch read` followed by `sketch star / unstar`. Pass the original ID and latest version. Change only the whole-item star. Report “Starred” until there is a receipt for inclusion. Only filled-in text, groups and relationships go into the knowledge base from sketchboards. Empty boards, titles alone and untouched samples have to wait for real content. The entry offers “View original sketchboard”. Removing the star leaves existing knowledge intact.
 
-**Carry forward automatically or skip the daily digest.** Notes support `note create/update` and sketchboards support `sketch create/update/patch` with `--auto-carry` / `--no-auto-carry` and `--skip-review` / `--no-skip-review`. Starring is independent of daily digest participation. Each automatic copy carries forward again until the setting is turned off or that day’s copy is torn off.
+**Carry forward automatically or skip the daily digest.** Notes support `note create/update` and sketchboards support `sketch create/update/patch` with `--auto-carry` / `--no-auto-carry` and `--skip-review` / `--no-skip-review`. Starring is independent of daily digest participation. Notes and sketchboards carried over automatically start in open space near the top of today’s board, in roughly their previous order. They carry over each day until you turn the setting off or tear off that day’s copy.
 
 **Change one task.** Read `note.tasks` with `note read`. Use `note task` with the `line` number and whole-note version. Leave the body intact. For open, in progress and done, use `--state todo / doing / done` respectively. Set urgency with `--urgent` and clear it with `--no-urgent`. Completing a task clears its urgency. Ask first if matching names are ambiguous.
 

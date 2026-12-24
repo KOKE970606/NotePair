@@ -321,13 +321,48 @@ function createNotesDesktop({
     const saved = tools[owner]?.hiddenDrinks;
     return Array.isArray(saved) ? saved.filter(key => DRINK_KEYS.includes(key)) : [];
   }
-  async function ensureWater(date, owner) {
-    const home = (await readTools())[owner]?.water;
+  function waterHome(date, owner) {
+    const home = toolsCache?.[owner]?.water;
     if (stopped || user?.id !== owner || needsLogin || today !== date) return;
     if (!home || records.has(dailyWaterId(date))) return;
-    const already = [...records.values()].some(r => r.workDate === date && r.desired.placement.color === WATER_COLOR);
-    if (already) return;
-    await createLocalNote(dailyWaterId(date), date, cleanPlacement({ x: home.x, y: home.y, width: 380, height: 180, color: WATER_COLOR, z: 0 }), { body: '', formatVersion: 1 });
+    for (const r of records.values()) if (r.workDate === date && r.desired.placement.color === WATER_COLOR) return;
+    return home;
+  }
+  async function ensureWater(date, owner) {
+    const home = waterHome(date, owner);
+    if (!home) return;
+    const place = cleanPlacement({ ...home, width: 380, height: 180, color: WATER_COLOR, z: 0 });
+    // 旧主机或其他设备可能已把副本摆在水条原位。与熊 CLI 一样给右侧按钮留空。
+    const width = 440, height = 96, gap = 22;
+    const crosses = p => place.x < p.x + p.width && p.x < place.x + width;
+    const live = r => r.workDate === date && !r.desired.deleted;
+    const hits = p => crosses(p) && place.y < p.y + p.height && p.y < place.y + height;
+    if ([...records.values()].some(r => live(r) && r.source && hits(r.desired.placement))) {
+      const { bounds } = await import('./pen-paper.mjs');
+      if (waterHome(date, owner) !== home) return;
+      const occupied = [...records.values()].filter(live).map(r => {
+        const p = r.desired.placement;
+        if (TAPE_COLORS.includes(p.color)) return { ...p, width: 240, height: 46 };
+        if (DRINK_COLORS.includes(p.color)) return { ...p, width: 380, height };
+        return p;
+      });
+      for (const a of visibleAssets(date)) occupied.push(bounds(a.placement, Infinity));
+      for (const s of stickerShelf?.days.get(date) || []) occupied.push({ x: s.x, y: s.y, width: s.w, height: s.h });
+      // 没有实时窗宽，只沿原列找离老位置最近的空档。整列满时等下次打开再补。
+      let start = 0, best;
+      const consider = y => {
+        if (y <= LIMITS.y[1] && (best === undefined || Math.abs(y - place.y) < Math.abs(best - place.y))) best = y;
+      };
+      for (const p of occupied.filter(crosses).sort((a, b) => a.y - b.y)) {
+        const end = Math.floor(p.y - gap - height);
+        if (start <= end) consider(Math.max(start, Math.min(place.y, end)));
+        start = Math.max(start, Math.ceil(p.y + p.height + gap));
+      }
+      consider(start);
+      if (best === undefined) return;
+      place.y = best;
+    }
+    await createLocalNote(dailyWaterId(date), date, place, { body: '', formatVersion: 1 });
   }
   const base = String(serverUrl || '').replace(/\/+$/, '');
   const call = fetchImpl || ((url, init) => fetch(url, init));
@@ -458,8 +493,11 @@ function createNotesDesktop({
     lastError = '新的一天，昨天的便利贴已经收进历史';
     if (user && !stopped) {
       const owner = user.id;
-      queueMicrotask(() => {
-        if (owner === user?.id && today === next && !stopped) void loadToday(next);
+      queueMicrotask(async () => {
+        if (owner !== user?.id || today !== next || stopped) return;
+        await loadToday(next);
+        // 切日时先显示本机稿，主机带来的涂鸦板等副本到达后再刷新一次。
+        if (owner === user?.id && today === next && viewDate === next && !needsLogin && !stopped) broadcast();
       });
     }
     return true;
@@ -2176,7 +2214,7 @@ function createNotesDesktop({
       if (record.ownerId !== owner || records.has(record.noteId)) continue;
       records.set(record.noteId, record);
     }
-    await Promise.all([loadLocalAssets(), loadStickerShelf(owner)]);
+    await Promise.all([loadLocalAssets(), loadStickerShelf(owner), readTools()]);
   }
 
   // 贴纸只缓存已获主机确认的图案和摆放，按主机、账号分开。原图不写入索引或涂鸦板正文。
@@ -2289,7 +2327,9 @@ function createNotesDesktop({
     remoteReads.set(date, before);
     let res;
     try {
-      res = await request('GET', `/api/notes/day?date=${date}`);
+      const y = waterHome(date, owner)?.y;
+      const reserve = Number.isInteger(y) && y >= 0 && y <= 96 ? `&waterY=${y}` : '';
+      res = await request('GET', `/api/notes/day?date=${date}${reserve}`);
       if (remoteReads.get(date) !== before || user?.id !== owner || needsLogin || stopped) return;
     } catch {
       return; // 离线：只用本机稿
@@ -2683,7 +2723,8 @@ function createNotesDesktop({
     const owner = user?.id;
     if (!owner) return;
     await loadRemote(date);
-    if (stopped || user?.id !== owner || needsLogin || today !== date) return;
+    // 启动与跨日可能同时拉今天。较早的请求被替代时，不能抢在新副本到达前摆水条。
+    if (stopped || user?.id !== owner || needsLogin || today !== date || remoteReads.has(date)) return;
     await ensureWater(date, owner);
   }
 
@@ -2742,7 +2783,8 @@ function createNotesDesktop({
       updatedAt: new Date().toISOString(),
     };
     records.set(noteId, record);
-    void rememberWater(record);
+    // 自动摆回的临时位置只用一天，手动挪动再改以后的位置。
+    if (noteId !== dailyWaterId(workDate)) void rememberWater(record);
     // 新建也必须先本机落盘，再谈服务。
     const ok = await persist(record);
     broadcast();
@@ -2903,10 +2945,28 @@ function createNotesDesktop({
     return { ok: unsaved.length === 0 && unsavedAssets.length === 0, unsaved: [...unsaved, ...unsavedAssets], pending };
   }
 
-  async function shutdown() {
+  // 撤销后本地内容可能与原稿一致，但先前的请求仍在途中。等它返回并补交后才能换版。
+  function readyForUpgrade() {
+    return !writes.size && !composing.size && !movingPictures.size && !rolloverFlight && !identityFlight
+      && !inFlight.size && !assetFlights.size && !uploadQueue.length && !uploading
+      && !dayQueue?.flight && !dayQueue?.entries?.size
+      && ![...records.values()].some(record => record.op || statusOf(record) !== 'saved')
+      && ![...assetRecords.values()].some(assetDirty);
+  }
+
+  async function shutdown({ requireSynced = false } = {}) {
     stopped = true;
     stopTimers();
     const result = await flush();
+    // 自动更新在退出前最后复核一次。若这期间又有改动，留在原版继续同步。
+    if (result.ok && requireSynced && (result.pending || !readyForUpgrade())) {
+      stopped = false;
+      scheduleAll();
+      for (const record of assetRecords.values()) {
+        if (assetDirty(record) && !record.conflict) scheduleAsset(record.assetId, 0);
+      }
+      return { ...result, ok: false };
+    }
     // 本机稿仍不可靠时保留现场，交给退出协调层中止；不能销毁唯一可恢复的编辑窗口。
     if (!result.ok) {
       stopped = false;
@@ -2990,6 +3050,8 @@ function createNotesDesktop({
     }
     if (user && !needsLogin) {
       const owner = user.id;
+      // 离线重开且没有待传草稿时也要重新核对账号，允许客户端在连回原主机后补更。
+      if (!identityChecked && !await verifyIdentity()) return;
       void loadRemote(today).then(() => { if (user?.id === owner && !stopped) broadcast(); });
     }
   }
@@ -3025,6 +3087,8 @@ function createNotesDesktop({
   return {
     subscribe,
     syncInterfaceLanguage,
+    hasVerifiedUser: () => !!user && identityChecked && !needsLogin,
+    readyForUpgrade,
     start,
     shutdown,
     flush,

@@ -87,7 +87,14 @@ api.onKbOriginal?.(async target => {
   await openOriginal({ date: target.date, noteId: target.noteId || undefined });
   if (!target.noteId && state?.viewDate === target.date) void openDailyReview();
 });
-api.onFlushRequest((token, editingId) => {
+api.onFlushRequest((token, editingId, forUpgrade) => {
+  // 只在静默更新时等待弹层与编辑结束，不能替用户提交还敞开的涂鸦板文字框。
+  if (forUpgrade && (gesture || document.querySelector('dialog[open], [role="dialog"]:not([hidden])')
+      || (document.hasFocus() && (document.activeElement?.isContentEditable || document.activeElement?.matches('textarea, input')))
+      || (typeof sketchEditors !== 'undefined' && [...sketchEditors.values()].some(entry => entry.isBusy())))) {
+    api.flushReady(token, false);
+    return;
+  }
   // 外部改贴只问这一张是否空闲，不触发收起窗口时的收尾动作。
   if (editingId) {
     const sketchEntry = typeof sketchEditors !== 'undefined' ? sketchEditors.get(editingId) : null;

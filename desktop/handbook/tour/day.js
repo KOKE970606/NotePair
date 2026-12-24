@@ -76,7 +76,11 @@
           msg('miniFirst') +
           '</label>' +
           taskRows +
-          img('folded', 'collapsed') +
+          // 本幕把对稿标为加急，折起时它优先于进行中的改海报。
+          '<div class="dy-collapsed"><img alt="" src="../../assets/looseleaf/checkbox-urgent.svg">' +
+          msg('miniTaskReview') +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="#493322" stroke-width="2" stroke-linejoin="round"><path d="M3.9 4.3 20 3.7 20.4 19.8 3.6 20.3Z"/></svg>' +
+          '<img alt="" src="../../assets/looseleaf/you-bear-recall.svg"></div>' +
           '</div>' +
           '<div class="dy-paper dy-edit">' +
           toolbar +

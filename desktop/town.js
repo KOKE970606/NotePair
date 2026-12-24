@@ -47,6 +47,37 @@ function fitOnBoard(item) {
   const width = Math.min(item.width, Math.max(room, 80));
   return { x: Math.max(0, Math.min(item.x, room - width)), width };
 }
+// 主机保留原来并排的纸。窄窗口把右边那张收进来时，若会压到左边，就在本次显示中换行。
+// 只处理收窄造成的新遮挡，保留用户有意叠放的位置。拉宽窗口即可恢复，不写回手账。
+function wrapCarriedPapers(items, stickers) {
+  const tops = new Map();
+  if (floatId || !items.some(p => p.source)) return tops;
+  const room = boardWidth();
+  if (!items.some(p => p.x + p.width > room)) return tops;
+  const fitted = p => ({ ...p, ...fitOnBoard(p), original: p });
+  const occupied = items.filter(p => !p.source).map(fitted);
+  for (const s of stickers) {
+    const box = { x: s.x, y: s.y, width: s.w, height: s.h };
+    occupied.push({ ...box, original: box });
+  }
+  const copies = items.filter(p => p.source).sort((a, b) => a.y - b.y || a.x - b.x);
+  const crosses = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width;
+  const overlaps = (a, b) => a.y < b.y + b.height && b.y < a.y + a.height;
+  occupied.sort((a, b) => a.y - b.y);
+  for (const original of copies) {
+    const paper = fitted(original);
+    for (const other of occupied) {
+      if (other.y >= paper.y + paper.height) break;
+      if (!crosses(paper, other) || !overlaps(paper, other)) continue;
+      if (paper.y === original.y && other.y === other.original.y && crosses(original, other.original)) continue;
+      paper.y = other.y + other.height + 22;
+    }
+    if (paper.y !== original.y) tops.set(paper.id, paper.y);
+    const i = occupied.findIndex(p => p.y > paper.y);
+    occupied.splice(i < 0 ? occupied.length : i, 0, paper);
+  }
+  return tops;
+}
 const status = document.getElementById('status');
 let reusingHistory = false;
 const actionWord = (key, params) => NotePair.t('action.' + key, params);
@@ -192,6 +223,7 @@ if (town) {
 // 每日整理卡呈现与弹窗逻辑已拆到 town-review.js；跨日携带反馈（celebrateCarry / markCarried）留在此处共用。
 let carriedCount = 0;
 let carriedDay = '';
+let carriedTarget = null;
 const carriedKeys = new Set();
 
 function syncBackToToday(next = state) {
@@ -217,7 +249,8 @@ function markCarried(el, key) {
  * 带到今天成功后：不强切回今天，就地盖轻印 + 纸旁轻飘「熊叼去今天啦～」+ 揭一张同色小纸飞向「回到今日」。
  * 整理卡弹窗里触发时把飞纸和飘字挂在 dialog 里，保证在 top-layer 上不被遮挡。
  */
-function celebrateCarry(sourceEl, { color = '#fff0ad', key = '', container = null, fly = true } = {}) {
+function celebrateCarry(sourceEl, { color = '#fff0ad', key = '', container = null, fly = true, copy = null } = {}) {
+  carriedTarget = copy && fly ? { id: copy.id, day: copy.day, scope: state.templateScope } : null;
   if (key) carriedKeys.add(key);
   markCarried(sourceEl, key);
   carriedCount++;
@@ -312,7 +345,7 @@ async function reuseHistory(id, floating = false) {
       if (result.note) focusEditor(result.note.id);
     } else {
       const color = state?.items?.find(item => item.id === id)?.color || '#fff0ad';
-      celebrateCarry(nodes.get(id), { color, key: id, fly: !floating });
+      celebrateCarry(nodes.get(id), { color, key: id, fly: !floating, copy: result.note });
     }
   } catch { tell('copyFailed'); }
   finally { reusingHistory = false; }
@@ -535,6 +568,13 @@ const SYNC_ERRORS = new Map([
 ]);
 const COPY_ERRORS = new Map([
   ['正在复制这张便利贴', 'copyBusy'],
+  ['今天的画板没有空位，请先腾出位置再试', 'copyNoSpace'],
+  ['原件已变更或无法打开，请刷新后再试', 'originalGone'],
+  ['原件的图片无法复制', 'copyImages'],
+  ['已经跨日，请重新打开原件', 'copyDay'],
+  ['账号已经切换，请重新登录', 'copyAccount'],
+  ['登录账号已变化', 'copyAccount'],
+  ['请先登录', 'loginRequired'],
   ['请先连上主机再复制涂鸦板', 'copySketchOffline'],
   ['请先更新主机，才能把带图的涂鸦板带到今天', 'copySketchUpdate'],
   ['请在历史画板选一张已同步的便利贴', 'copySynced'],
@@ -1758,7 +1798,7 @@ function beginGesture(event, id, kind, handle) {
   const centerX = rect.x + rect.width / 2;
   const centerY = rect.y + (item.kind === 'photo' ? item.height : rect.height) / 2;
   gesture = {
-    id, kind, startX: event.screenX, startY: event.screenY, original: { ...item, ...fitOnBoard(item) },
+    id, kind, startX: event.screenX, startY: event.screenY, original: { ...item, ...fitOnBoard(item), y: nodes.get(id).offsetTop },
     x: event.clientX - rect.x, y: event.clientY - rect.y, centerX, centerY,
     angle: Math.atan2(event.clientY - centerY, event.clientX - centerX),
     scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight, visibleHeight: rect.height,
@@ -2005,7 +2045,7 @@ function fitBoardHeight(next = state) {
   const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0,
     ...(next.stickers || []).map(s => s.y + s.h + 55), ...next.items.filter(item => item.day === next.viewDate).map(item => {
       const h = item.kind === 'photo' || isSketch(item) ? nodes.get(item.id)?.offsetHeight ?? item.height : item.height;
-      return item.y + h + 55;
+      return (nodes.get(item.id)?.offsetTop ?? item.y) + h + 55;
     }));
   board.style.height = height + 'px';
   PaperScroll.update(viewport);
@@ -2041,6 +2081,7 @@ function render(next) {
   if (shelfPhotos) shelfPhotos.hidden = !next.accountEditable;
   document.body.classList.toggle('is-history', isHistory());
   const visible = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
+  const carriedTops = wrapCarriedPapers(visible, next.stickers || []);
   if (floatId) document.title = isSketch(visible[0]) ? noticeWord('sketchWindow') : boardWord('note');
   const live = new Set(visible.map(item => item.id));
   for (const [id, node] of nodes) {
@@ -2069,7 +2110,7 @@ function render(next) {
     // 历史拖动期间也可能收到原图加载或同步回执，松手前别把纸拉回旧坐标。
     if ((gesture?.id !== item.id && !node.classList.contains('is-dragging')) || detached) {
       const fit = fitOnBoard(item);
-      node.style.left = `${fit.x}px`; node.style.top = `${item.y}px`; node.style.width = `${fit.width}px`;
+      node.style.left = `${fit.x}px`; node.style.top = `${carriedTops.get(item.id) ?? item.y}px`; node.style.width = `${fit.width}px`;
       node.style.setProperty(heightProperty(item), `${item.height}px`);
     }
     if (isDrink(item)) { renderDrink(item, node); continue; }
@@ -2091,6 +2132,13 @@ function render(next) {
     // 画板不往右撑：东西都收在画板宽里（fitOnBoard），右边留白才空得出来。
     board.style.width = boardWidth() + 'px';
     fitBoardHeight(next);
+    // 可以连续从历史页挑多张。等用户自己回今天后才定位最后一张，不激活编辑器也不改变板内滚动。
+    if (carriedTarget && (carriedTarget.day !== next.today || carriedTarget.scope !== next.templateScope)) carriedTarget = null;
+    if (carriedTarget && next.viewDate === next.today) {
+      const target = nodes.get(carriedTarget.id);
+      if (target && !next.detached.includes(carriedTarget.id)) viewport.scrollTop = Math.max(0, target.offsetTop - 38);
+      carriedTarget = null;
+    }
     localizeBoardBar(next);
     void loadDayMeta(next.viewDate);
     syncKit(next);

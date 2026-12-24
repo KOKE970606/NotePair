@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { options, confirmed, releaseFiles, description, assetsAt, finishPackage, reviewCandidate, sampleFor } from '../release-public.mjs';
+import crypto from 'node:crypto';
+import { options, confirmed, releaseFiles, description, assetsAt, finishPackage, reviewCandidate, sampleFor, signingFor } from '../release-public.mjs';
 import { checkPath, inspectText, remote, repo, hash, sha, slug } from './build.mjs';
-import { publish, newer, syncSource } from './github.mjs';
+import { approval, checkChannel, publish, newer, releaseTag, syncSource } from './github.mjs';
+import { checkSetup } from './verify.mjs';
+import { createKey, signRelease } from '../sign-official.mjs';
+import feed from '../../desktop/official-feed.cjs';
 
 test('未提交、非交互和显式演练没有发布通道', () => {
   const current = '0.5.15';
@@ -25,7 +29,7 @@ const sumName = 'SHA256SUMS.txt';
 const currentFiles = releaseFiles(null);
 const status = String.raw`.\resources\node.exe .\resources\app\cli\doubear.cjs status`;
 
-test('双语说明按当前标签提供四个固定下载入口、手册、语言切换及本版 CLI', () => {
+test('本地演练的双语说明提供四个固定下载入口、手册、语言切换及本版 CLI', () => {
   const text = description('v0.6.12', currentFiles);
   assert.match(text, /^## NotePair v0\.6\.12 · Windows x64/);
   assert.doesNotMatch(text, /\.mp4|手账熊|柒豆熊|短片|\/latest|\/main\//i);
@@ -64,49 +68,93 @@ test('旧版标签只展示已有文件，英文区明确标注仅中文的白�
   assert.doesNotMatch(description('v0.5.16', new Set()), /CLI|doubear\.cjs|desktop\/cli|使用手册|界面语言/);
 });
 
-const sections = ['cover', 'ai', 'kb', 'desktop', 'layout', 'daily', 'data'];
 const home = 'https://github.com/' + slug;
 const latest = home + '/releases/latest';
+const illustrations = [
+  ['top', 'banner'], ['top', 'travel'], ['sea', 'sea'], ['wall', 'wall'],
+  ['pocket', 'pocket'], ['tomorrow', 'carry'], ['kb', 'kb'], ['start', 'data']
+];
+const demos = ['travel', 'sea', 'wall', 'pocket', 'kb'];
+
+function checkWebP(image) {
+  const data = fs.readFileSync(path.join(repo, image));
+  assert.equal(data.toString('ascii', 0, 4), 'RIFF', image);
+  assert.equal(data.toString('ascii', 8, 12), 'WEBP', image);
+  assert.equal(data.readUInt32LE(4) + 8, data.length, image);
+}
+
+function readmeLinks(text) {
+  return [...text.matchAll(/(?<!!)\[[^\]\n]+\]\(([^)]+)\)|<a\b[^>]*\bhref="([^"]+)"/gi)].map(m => m[1] ?? m[2]);
+}
+
 for (const lang of ['zh', 'en']) {
   const english = lang === 'en';
   const file = english ? 'README.en.md' : 'README.md';
-  test(file + ' 首图和六节功能图使用本语言的真实 WebP，先展示自己的 AI 与知识库', () => {
+  test(file + ' 双语图序、循环演示、减少动画静帧及 AI 操作说明', () => {
     const readme = fs.readFileSync(path.join(repo, file), 'utf8');
-    assert.doesNotMatch(readme, /<\/?(?:p|a|img|table|details|summary|strong|br)\b|\.mp4\b|mailto:|[\w.+-]+@[\w.-]+\.\w+/i);
-    const images = [...readme.matchAll(/!\[([^\]\n]*)\]\(([^)]+)\)/g)];
-    assert.deepEqual(images.map(m => m[2]), sections.map(name => 'docs/showcase/notepair/' + name + '-' + lang + '.webp'));
-    const blocks = readme.split(/^## /m);
-    const subjects = english
-      ? [/NotePair/, /your own AI/i, /knowledge base/i, /desktop/i, /photo/i, /day|digest/i, /model/i]
-      : [/NotePair/, /自己的 AI/, /知识库/, /桌面/, /照片|相纸/, /每日|待办/, /模型/];
-    for (const [i, [markup, alt, image]] of images.entries()) {
-      assert.ok(alt.trim() && blocks[i].includes(markup), image);
-      assert.match(blocks[i].split('\n')[0] || '', i ? subjects[i] : /Windows/);
-      assert.match(blocks[i].replace(markup, ''), subjects[i]);
+    assert.doesNotMatch(readme, /<(?:script|iframe|video|audio)\b|\.mp4\b|mailto:|[\w.+-]+@[\w.-]+\.\w+/i);
+    const asset = (name, ext) => 'docs/showcase/notepair/' + name + '-' + lang + '.' + ext;
+    const images = readme.match(/<img\b[^>]*>/gi) ?? [];
+    assert.equal(images.length, illustrations.length);
+    for (const [i, [section, name]] of illustrations.entries()) {
+      const image = asset(name, demos.includes(name) ? 'gif' : 'webp');
+      const block = readme.split('<a name="' + section + '">')[1]?.split('<a name=')[0];
+      assert.ok(block?.includes(images[i]), section + ' 缺图：' + image);
+      assert.equal(images[i].match(/\bsrc="([^"]+)"/)?.[1], image);
+      const alt = images[i].match(/\balt="([^"]+)"/)?.[1];
+      assert.ok(alt?.trim(), image);
       assert.equal(/\p{Script=Han}/u.test(alt), !english, image);
-      const data = fs.readFileSync(path.join(repo, image));
-      assert.equal(data.toString('ascii', 0, 4), 'RIFF', image);
-      assert.equal(data.toString('ascii', 8, 12), 'WEBP', image);
-      assert.equal(data.readUInt32LE(4) + 8, data.length, image);
+      if (!demos.includes(name)) checkWebP(image);
     }
+    const pictures = readme.match(/<picture>[\s\S]*?<\/picture>/gi) ?? [];
+    assert.equal(pictures.length, demos.length);
+    for (const [i, name] of demos.entries()) {
+      const gif = asset(name, 'gif');
+      const still = asset(name === 'travel' ? 'still' : name, 'webp');
+      const source = pictures[i].match(/<source\b[^>]*>/)?.[0];
+      assert.ok(source && pictures[i].indexOf(source) < pictures[i].indexOf('<img'), gif);
+      assert.match(source, /media="\(prefers-reduced-motion:\s*reduce\)"/);
+      assert.equal(source.match(/\bsrcset="([^"]+)"/)?.[1], still);
+      assert.ok(pictures[i].includes('src="' + gif + '"'), gif);
+      checkWebP(still);
+      const data = fs.readFileSync(path.join(repo, gif));
+      assert.equal(data.toString('ascii', 0, 6), 'GIF89a', gif);
+      assert.ok(data.includes('NETSCAPE2.0\x03\x01\x00\x00\x00'), '缺少无限循环：' + gif);
+      assert.equal(data.at(-1), 0x3b, gif);
+    }
+    const intro = readme.split('<a name="sea">')[0];
+    assert.match(intro, english ? /your own AI/i : /自己的 AI/);
+    assert.match(intro, english ? /simulat/i : /模拟/);
+    const updates = readme.split('<a name="updates">')[1]?.split('<a name=')[0] ?? '';
     for (const term of english
-      ? ['CLI', 'journal', 'knowledge base', 'reference image', 'white paper', 'checklist', 'desktop', 'new note', 'YouBear']
-      : ['CLI', '个人资料库', '日记', '知识库', '参考图', '白皮书', '清单', '桌面', '新贴', '有熊']) {
+      ? ['0.7.0', 'back up', 'upgrade manually once', 'when idle', 'Automatically install official updates', 'Update to…', 'reconnect']
+      : ['0.7.0', '先备份', '手动升级一次', '空闲时', '自动安装官方新版', '升级到…', '补更']) {
+      assert.ok(updates.includes(term), '缺少升级说明：' + term);
+    }
+    for (const term of ['%LOCALAPPDATA%\\DouBearSolo', '%LOCALAPPDATA%\\DouBearHost\\journal', 'NotePair-update.json', 'Start-LAN.bat', 'Get-FileHash']) {
+      assert.ok(readme.includes(term), '缺少安装说明：' + term);
+    }
+    assert.match(readme, english ? /By hand/ : /自己动手/);
+    assert.match(readme, english ? /Source builds skip official updates/i : /自编译版默认不跟随官方更新/);
+    assert.match(updates, english ? /GitHub still needs a live test/ : /GitHub .*仍待实测/);
+    for (const term of english
+      ? ['NotePair', 'YouBear', 'CLI', 'journal', 'knowledge base', 'photos', 'translucent', 'desktop', 'tomorrow']
+      : ['NotePair', '有熊', 'CLI', '手账', '知识库', '照片', '半透明', '桌面', '自动带到明天']) {
       assert.ok(readme.includes(term), '缺少介绍：' + term);
     }
     const cli = String.raw`.\resources\node.exe .\resources\app\cli\doubear.cjs `;
-    assert.ok(readme.indexOf(cli + 'status') >= 0 && readme.indexOf(cli + 'status') < readme.indexOf(cli + 'jot '));
+    assert.ok(readme.indexOf(status) >= 0 && readme.indexOf(status) < readme.indexOf(cli + 'jot '));
   });
 
   test(file + ' 两版互链、下载与校验、文档和页内锚点都可用', () => {
     const readme = fs.readFileSync(path.join(repo, file), 'utf8');
-    const links = [...readme.matchAll(/(?<!!)\[[^\]\n]+\]\(([^)]+)\)/g)].map(m => m[1]);
+    const links = readmeLinks(readme);
     const anchors = new Set([...readme.matchAll(/^#{1,6} (.+)$/gm)].map(m => '#' + m[1].toLowerCase().replaceAll(' ', '-')));
-    const downloads = ['DouBear-Solo-win-x64.exe', 'DouBear-Client-win-x64.exe', 'DouBear-Host-win-x64.zip', 'SHA256SUMS.txt']
-      .map(name => latest + '/download/' + name);
+    for (const [, name] of readme.matchAll(/<a name="([^"]+)">/g)) anchors.add('#' + name);
+    const downloads = [...stableDownloads, sumName].map(name => latest + '/download/' + name);
     const other = english ? 'README.md' : 'README.en.md';
-    const top = readme.split('![')[0];
-    for (const href of [other, downloads[0]]) assert.ok(top.includes('](' + href + ')'), href);
+    const top = readmeLinks(readme.split('<a name="sea">')[0]);
+    for (const href of [other, downloads[0], '#host', '#agent', '#start', '#updates']) assert.ok(top.includes(href), href);
     const required = [other, latest, ...downloads, home + '/issues', 'http://127.0.0.1:16831/admin',
       'LICENSE', 'NOTICE', 'ARTWORK.md', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md', 'docs/开发与打包.md', 'scripts/public-host/使用说明.md',
       ...['guide', 'reference'].map(name => 'desktop/cli/' + name + (english ? '.en.md' : '.md'))];
@@ -120,31 +168,44 @@ for (const lang of ['zh', 'en']) {
   });
 }
 
-function candidate(t) {
+const manifestName = 'NotePair-update.json';
+function candidate(t, { version = '0.6.12', phase, previous, keys = crypto.generateKeyPairSync('ed25519') } = {}) {
   const temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'notepair-release-'));
   t.after(() => temp.remove());
   const root = temp.path;
-  const version = '0.6.12', commit = '1'.repeat(40), tag = 'v' + version;
-  const body = description(tag, currentFiles);
+  const commit = '1'.repeat(40), tag = releaseTag(version, phase);
+  const channel = phase ? 'acceptance' : 'stable';
+  const identity = { channel, publicKey: keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64') };
+  const notes = { zh: '更新说明', en: 'Release notes' };
+  const body = description(tag, currentFiles, { phase, notes });
+  const target = { version, commit, phase, identity, notes, body, previous };
   const dir = fs.mkdtempSync(path.join(root, tag + '-'));
   const folder = path.join(dir, 'assets');
   fs.mkdirSync(folder);
-  for (const name of stableDownloads) fs.writeFileSync(path.join(folder, name), 'demo-' + name);
-  const checksums = finishPackage(dir, body);
+  const files = {};
+  for (const [i, name] of stableDownloads.entries()) {
+    const text = 'demo-' + name + version;
+    fs.writeFileSync(path.join(folder, name), text);
+    files[['solo', 'client', 'host'][i]] = { name, size: text.length, sha256: hash(text) };
+  }
+  const signed = { schema: 1, channel, version, platform: 'win32', arch: 'x64', notes, files };
+  const signature = crypto.sign(null, Buffer.from(JSON.stringify(signed)), keys.privateKey).toString('base64');
+  fs.writeFileSync(path.join(folder, manifestName), JSON.stringify({ signed, signature }));
+  const checksums = finishPackage(dir, body, target);
   const sample = path.join(dir, 'sample');
   fs.mkdirSync(sample);
   const fixture = path.join(sample, 'sample.json');
   fs.writeFileSync(fixture, JSON.stringify({ version, test: true }));
-  const record = { version, commit, folder: path.basename(dir), checksums, sample: sha(fixture) + '  sample.json' };
-  const target = { version, commit, body };
-  return { dir, folder, sample, fixture, record, target, root, tag };
+  const record = { version, commit, phase, identity, previous: previous?.version, previousSample: previous && hash(previous.sample),
+    folder: path.basename(dir), checksums, sample: sha(fixture) + '  sample.json' };
+  return { dir, folder, sample, fixture, record, target, root, tag, keys };
 }
 
-test('试用及正式候选只有四件，校验清单只列三件程序，内部记录包含清单本身', t => {
+test('签名候选只有五件，校验清单只列三件程序，内部记录包含两份清单', t => {
   const { dir, folder, record, target, root } = candidate(t);
   const assets = reviewCandidate(record, target, root);
-  assert.deepEqual(assets.map(a => a.name), [...stableDownloads, sumName]);
-  assert.deepEqual(assets.map(a => a.type), ['application/octet-stream', 'application/octet-stream', 'application/zip', 'text/plain']);
+  assert.deepEqual(assets.map(a => a.name), [...stableDownloads, sumName, manifestName]);
+  assert.deepEqual(assets.map(a => a.type), ['application/octet-stream', 'application/octet-stream', 'application/zip', 'text/plain', 'application/json']);
   const lines = assets.map(a => sha(a.file) + '  ' + a.name + '\n');
   assert.equal(record.checksums, lines.join(''));
   assert.equal(fs.readFileSync(path.join(folder, sumName), 'utf8'), lines.slice(0, 3).join(''));
@@ -154,6 +215,7 @@ test('试用及正式候选只有四件，校验清单只列三件程序，内�
 
 test('上版升级样本独立于旧七附件记录，旧候选绝不复用，不删样本或缓存', t => {
   const { dir, folder, sample, record, target, root } = candidate(t);
+  fs.unlinkSync(path.join(folder, manifestName));
   for (const i of [1, 2, 3]) fs.writeFileSync(path.join(folder, i + '.mp4'), 'legacy');
   const previous = { ...record, checksums: 'legacy', commit: 'e'.repeat(40) };
   assert.equal(sampleFor(previous, root), sample);
@@ -165,7 +227,7 @@ test('上版升级样本独立于旧七附件记录，旧候选绝不复用，�
 
 test('缺件、多件、错误文件名、空件、目录以及摘要错配均停止', t => {
   for (const mode of ['缺件', '多件', '错名', '空件', '目录', '改包', '改清单']) {
-    const { dir, folder } = candidate(t);
+    const { dir, folder, target } = candidate(t);
     const file = path.join(folder, stableDownloads[0]);
     if (mode === '缺件') fs.unlinkSync(file);
     if (mode === '多件') fs.writeFileSync(path.join(folder, 'extra.txt'), 'demo');
@@ -174,7 +236,7 @@ test('缺件、多件、错误文件名、空件、目录以及摘要错配均�
     if (mode === '目录') { fs.unlinkSync(file); fs.mkdirSync(file); }
     if (mode === '改包') fs.appendFileSync(file, 'diff');
     if (mode === '改清单') fs.appendFileSync(path.join(folder, sumName), 'another');
-    assert.throws(() => assetsAt(dir), /清单|缺少|普通文件/, mode);
+    assert.throws(() => assetsAt(dir, target), /清单|缺少|普通文件/, mode);
   }
 });
 
@@ -184,7 +246,7 @@ test('缓存核对上次验证样本、提交、目录、内容、试用说明�
   target.previous = previous;
   record.previous = previous.version;
   record.previousSample = hash(previous.sample);
-  assert.equal(reviewCandidate(record, target, root).length, 4);
+  assert.equal(reviewCandidate(record, target, root).length, 5);
   for (const change of [{ previous: '0.5.16' }, { previousSample: undefined }, { previousSample: hash('other') },
     { version: '0.5.16' }, { commit: '2'.repeat(40) }, { folder: '../other' },
     { folder: 'v0.6.11-abc123' }, { checksums: 'stale' }]) {
@@ -202,6 +264,7 @@ test('版本用数字比较，拒绝路径和缺段版本号', () => {
   assert.ok(!newer('0.5.1', '0.5.1'));
   assert.throws(() => newer('0.5', '0.5.1'));
   assert.throws(() => newer('../0.5.11', '0.5.1'));
+  assert.throws(() => releaseTag('0.6.65536', 'A'));
 });
 
 test('拦截个人地址配置、数据库、凭据和路径越界', () => {
@@ -213,9 +276,9 @@ test('拦截个人地址配置、数据库、凭据和路径越界', () => {
   checkPath('desktop/public-edition.cjs');
 });
 
-function gitMock(mode) {
+function gitMock(mode, tag = 'v0.5.16') {
   const commit = 'a'.repeat(40), base = 'b'.repeat(40);
-  const plan = { commit, tag: 'v0.5.16' };
+  const plan = { commit, tag };
   const pushes = [];
   const command = (name, ...args) => {
     if (name === 'remote') return mode === '地址错误' && args.includes('--push') ? 'other' : remote;
@@ -248,17 +311,18 @@ test('错误地址、冲突标签、远端分叉或历史含个人配置时不�
   }
 });
 
-function mock(t) {
-  const { target, dir, tag } = candidate(t);
-  const plan = { ...target, tag, assets: assetsAt(dir) };
+function mock(t, options) {
+  const { target, dir, tag, record, keys } = candidate(t, options);
+  const plan = { ...target, tag, approved: approval(target.version, target.phase, target.previous), assets: assetsAt(dir, target) };
   const state = { repo: { full_name: slug, default_branch: 'main', private: false, permissions: { push: true } },
-    actions: [], releases: [], draft: null, plan, requests: 0 };
+    actions: [], releases: [], draft: null, plan, requests: 0, record, keys };
   const api = async (method, route, data, type) => {
     state.requests++;
     if (method === 'GET' && route === '') return state.repo;
     if (method === 'GET' && route.startsWith('/releases?')) return state.releases;
     if (method === 'POST' && route === '/releases') {
       assert.equal(data.draft, true);
+      assert.equal(data.prerelease, !!target.phase);
       assert.equal(data.name, 'NotePair ' + plan.tag);
       assert.equal(data.body, target.body);
       state.actions.push('草稿');
@@ -283,7 +347,7 @@ function mock(t) {
     }
     assert.equal(method, 'PATCH');
     assert.equal(route, '/releases/7');
-    assert.deepEqual(data, { draft: false, prerelease: false, make_latest: 'true' });
+    assert.deepEqual(data, { draft: false, prerelease: !!target.phase, make_latest: target.phase ? 'false' : 'true' });
     state.actions.push('发布');
     return { ...state.draft, ...data };
   };
@@ -291,11 +355,11 @@ function mock(t) {
   return state;
 }
 
-test('先草稿，上传四件并复核后才设为最新正式版', async t => {
+test('先草稿，上传五件并复核后才设为最新正式版', async t => {
   const s = mock(t);
   assert.match(await s.run(), /\/releases\/tag\/v0\.6\.12$/);
-  assert.deepEqual(s.actions, ['同步','草稿','上传','上传','上传','上传','复核','发布']);
-  assert.deepEqual(s.draft.assets.map(a => a.name), [...stableDownloads, sumName]);
+  assert.deepEqual(s.actions, ['同步','草稿','上传','上传','上传','上传','上传','复核','发布']);
+  assert.deepEqual(s.draft.assets.map(a => a.name), [...stableDownloads, sumName, manifestName]);
 });
 
 test('本地上传计划多件、缺件、重名、摘要或文件错配，连 GitHub 接口都不调用', async t => {
@@ -361,4 +425,182 @@ test('已有草稿只复用相同版本、提交、说明和附件，上传中�
   s.draft.assets.push({ name: 'extra.txt' });
   await assert.rejects(s.run(), /额外文件/);
   assert.deepEqual(s.actions, []);
+});
+
+test('验收入口只认交互式明确阶段和版本，不接收发布开关或脏工作区', () => {
+  const choice = (args, interactive = true, dirty = false) => options(args, interactive, dirty, '0.6.17');
+  for (const phase of ['A', 'B']) {
+    const flag = '--acceptance-' + phase.toLowerCase(), args = [flag, '0.6.18'];
+    assert.deepEqual(choice(args), { phase, preview: false, version: args[1] });
+    for (const invalid of [[flag], [...args, '--yes'], [flag, 'v0.6.18'], [flag, '0.6.18-beta']]) {
+      assert.throws(() => choice(invalid));
+    }
+    assert.throws(() => choice(args, false));
+    assert.throws(() => choice(args, true, true));
+    assert.equal(confirmed('发布 v0.6.18', args[1], phase, { version: '0.6.17', phase: 'A' }), false);
+  }
+  assert.throws(() => approval('0.6.18', 'B'));
+  assert.throws(() => approval('0.6.18', 'B', { phase: 'A', version: '0.6.18' }));
+});
+
+test('验收只用远端已有提交，不推 main 或稳定标签', () => {
+  for (const mode of ['已包含', '快进', '分叉', '同名标签', '地址错误']) {
+    const g = gitMock(mode, 'np-check-v0.6.18');
+    if (mode === '已包含') g.run();
+    else assert.throws(g.run);
+    assert.deepEqual(g.pushes, []);
+  }
+});
+
+test('临时密钥签名，带版本的构建文件变为固定附件，三端只认自己的签名配置', async t => {
+  const temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'notepair-sign-'));
+  t.after(() => temp.remove());
+  const file = name => path.join(temp.path, name);
+  const env = { NOTEPAIR_ACCEPTANCE_KEY_FILE: file('验收.pem'), NOTEPAIR_STABLE_KEY_FILE: file('正式.pem'),
+    NOTEPAIR_RELEASE_NOTES_FILE: file('说明.json') };
+  createKey(env.NOTEPAIR_ACCEPTANCE_KEY_FILE);
+  createKey(env.NOTEPAIR_STABLE_KEY_FILE);
+  const notes = { zh: '新版可以从主机更新。', en: 'Clients can now update from the server.' };
+  fs.writeFileSync(env.NOTEPAIR_RELEASE_NOTES_FILE, JSON.stringify(notes));
+  assert.throws(() => signingFor('A', {}));
+  assert.throws(() => signingFor('A', { ...env, NOTEPAIR_STABLE_KEY_FILE: env.NOTEPAIR_ACCEPTANCE_KEY_FILE }));
+  const signing = signingFor('A', env);
+  const { identity } = signing;
+  const stable = signingFor(undefined, env, { identity });
+  assert.throws(() => signingFor(undefined, env, { identity: stable.identity }));
+  assert.notEqual(stable.identity.publicKey, identity.publicKey);
+  assert.deepEqual(signing.notes, notes);
+  for (const edition of ['Solo', 'Client', 'Host']) {
+    const setup = { edition: edition.toLowerCase() };
+    if (edition !== 'Host') setup.serverUrl = 'http://127.0.0.1:16831';
+    checkSetup(setup, edition);
+    assert.throws(() => checkSetup(setup, edition, identity));
+    setup.officialUpdate = identity;
+    checkSetup(setup, edition, identity);
+    assert.throws(() => checkSetup(setup, edition, stable.identity));
+    assert.throws(() => checkSetup({ ...setup, localBuild: {} }, edition, identity));
+    assert.throws(() => checkSetup({ ...setup, officialUpdate: { ...identity, keyFile: '' } }, edition, identity));
+  }
+  const version = '0.6.18', out = file('assets');
+  fs.mkdirSync(out);
+  const built = name => path.join(out, name.replace('-win-', '-' + version + '-win-'));
+  for (const name of stableDownloads) fs.writeFileSync(built(name), 'test-' + name);
+  await signRelease({ ...identity, keyFile: signing.keyFile, notesFile: signing.notesFile, out, version });
+  for (const name of stableDownloads) fs.renameSync(built(name), path.join(out, name));
+  const target = { version, notes, identity, phase: 'A' };
+  const body = description(releaseTag(version, 'A'), currentFiles, target);
+  for (const text of [notes.zh, notes.en, '升级验收 A', 'Upgrade test A', '先手动升级一次', 'one manual upgrade']) {
+    assert.ok(body.includes(text));
+  }
+  assert.equal(body.split('/releases/download/np-check-v0.6.18/').length - 1, 10);
+  assert.doesNotMatch(body, /\/latest|\.pem/);
+  const receipt = finishPackage(temp.path, body, target);
+  assert.ok(receipt.includes(manifestName));
+  assert.equal(assetsAt(temp.path, target).length, 5);
+  assert.throws(() => assetsAt(temp.path, { ...target, notes: stable.notes, identity: stable.identity }));
+  assert.throws(() => assetsAt(temp.path, { ...target, notes: { ...notes, zh: '变动' } }));
+  assert.throws(() => assetsAt(temp.path, { ...target, version: '0.6.19' }));
+  fs.writeFileSync(env.NOTEPAIR_RELEASE_NOTES_FILE, JSON.stringify({ ...notes, zh: 'sk-' + 'z'.repeat(33) }));
+  assert.throws(() => signingFor('B', env), /疑似密钥/);
+});
+
+test('无签名包可以本机演练，旧记录和不符的签名都不能上传', async t => {
+  const s = mock(t);
+  const dir = path.dirname(path.dirname(s.plan.assets[0].file));
+  fs.unlinkSync(s.plan.assets.pop().file);
+  assert.equal(assetsAt(dir).length, 4);
+  await assert.rejects(s.run());
+  assert.equal(s.requests, 0);
+  const x = mock(t);
+  const manifest = x.plan.assets.at(-1);
+  const envelope = JSON.parse(fs.readFileSync(manifest.file, 'utf8'));
+  envelope.signed.notes.zh = '内容已改变';
+  fs.writeFileSync(manifest.file, JSON.stringify(envelope));
+  manifest.digest = sha(manifest.file);
+  manifest.size = fs.statSync(manifest.file).size;
+  await assert.rejects(x.run(), /签名/);
+  assert.equal(x.requests, 0);
+  const y = mock(t);
+  const [solo, client, host, sums] = y.plan.assets;
+  fs.appendFileSync(solo.file, 'changed');
+  solo.digest = sha(solo.file);
+  solo.size = fs.statSync(solo.file).size;
+  fs.writeFileSync(sums.file, [solo, client, host].map(a => a.digest + '  ' + a.name + '\n').join(''));
+  sums.digest = sha(sums.file);
+  await assert.rejects(y.run(), /签名清单与程序内容不符/);
+  assert.equal(y.requests, 0);
+});
+
+test('验收先只能查到 A，确认两版均已使用且有样例后单独发 B，两个预发布都不替换 latest', async t => {
+  const a = mock(t, { phase: 'A' });
+  const stable = { tag_name: 'v0.7.0', draft: false, prerelease: false };
+  a.releases = [stable];
+  assert.match(await a.run(), /\/releases\/tag\/np-check-v0\.6\.12$/);
+  const remote = [{ ...a.draft, draft: false }, stable];
+  const manifests = new Map();
+  const add = state => manifests.set('https://github.com/' + slug + '/releases/download/' + state.plan.tag + '/' + manifestName,
+    fs.readFileSync(state.plan.assets.at(-1).file, 'utf8'));
+  const discover = () => feed.discover(a.plan.identity, { fetchImpl: async url => {
+    if (url === 'https://api.github.com/repos/' + slug + '/releases?per_page=30') return Response.json(remote);
+    assert.ok(manifests.has(url));
+    return new Response(manifests.get(url));
+  } });
+  add(a);
+  assert.equal((await discover()).signed.version, '0.6.12');
+  const b = mock(t, { phase: 'B', version: '0.6.13', previous: a.record, keys: a.keys });
+  assert.match(b.plan.approved, /A v0\.6\.12 两版可用且已有样例，发布验收 B v0\.6\.13/);
+  const confirmedB = b.plan.approved;
+  b.plan.approved = '发布验收 B v0.6.13';
+  await assert.rejects(b.run(), /确认/);
+  assert.equal(b.requests, 0);
+  assert.equal((await discover()).signed.version, '0.6.12');
+  b.plan.approved = confirmedB;
+  for (const mismatch of [[], [{ ...remote[0], target_commitish: '2'.repeat(40) }],
+    [{ ...remote[0], assets: remote[0].assets.slice(0, 4) }],
+    [{ ...remote[0], assets: remote[0].assets.map(asset => ({ ...asset, digest: 'sha256:' + 'a'.repeat(64) })) }]]) {
+    b.releases = mismatch;
+    await assert.rejects(b.run());
+    assert.deepEqual(b.actions, []);
+  }
+  b.releases = remote;
+  assert.match(await b.run(), /\/releases\/tag\/np-check-v0\.6\.13$/);
+  add(b);
+  remote.push({ ...b.draft, draft: false });
+  assert.equal((await discover()).signed.version, '0.6.13');
+  const formal = mock(t);
+  formal.releases = remote.filter(item => item.prerelease);
+  assert.match(await formal.run(), /\/releases\/tag\/v0\.6\.12$/);
+});
+
+test('验收不允许跳过 A、重复阶段或换密钥，正式版独立校验', t => {
+  const a = candidate(t, { phase: 'A' });
+  const b = candidate(t, { phase: 'B', version: '0.6.13', previous: a.record, keys: a.keys });
+  const stable = candidate(t, { version: '0.6.14' });
+  assert.throws(() => checkChannel({ ...b.target, previous: undefined }));
+  assert.throws(() => checkChannel({ ...b.target, phase: 'A' }));
+  assert.throws(() => checkChannel({ ...b.target, identity: stable.target.identity }));
+  assert.throws(() => checkChannel({ ...b.target, identity: { ...stable.target.identity, channel: 'acceptance' } }));
+  assert.throws(() => checkChannel({ ...stable.target, previous: b.record }));
+  assert.throws(() => checkChannel({ ...stable.target, previous: { version: '0.6.13', identity: a.target.identity } }));
+  assert.equal(checkChannel({ ...stable.target, previous: { version: '0.6.0' } }), 'v0.6.14');
+});
+
+test('正式版首次接入沿用旧版样本，后续复核同一公钥及已发布回执，验收候选不能冒用', async t => {
+  const first = mock(t, { previous: { version: '0.6.0', sample: 'old' } });
+  first.releases.push({ tag_name: 'v0.6.0', draft: false, prerelease: false });
+  await first.run();
+  assert.equal(first.plan.body.split('/releases/download/v0.6.12/').length - 1, 10);
+  assert.doesNotMatch(first.plan.body, /np-check|升级验收|Upgrade test/);
+  const next = mock(t, { version: '0.6.13', previous: first.record, keys: first.keys });
+  next.releases = [{ ...first.draft, draft: false, assets: [] }];
+  await assert.rejects(next.run());
+  assert.deepEqual(next.actions, []);
+  next.releases = [{ ...first.draft, draft: false }];
+  assert.match(await next.run(), /\/releases\/tag\/v0\.6\.13$/);
+  const wrong = mock(t, { phase: 'A' });
+  wrong.plan.phase = undefined;
+  wrong.plan.tag = 'v0.6.12';
+  wrong.plan.approved = '发布 v0.6.12';
+  await assert.rejects(wrong.run(), /渠道/);
+  assert.equal(wrong.requests, 0);
 });

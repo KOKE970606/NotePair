@@ -279,7 +279,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (event.senderFrame !== event.sender.mainFrame) return null;
     return [board, ...floats.values()].find(win => win && !win.isDestroyed() && event.sender === win.webContents) || null;
   }
-  function rendererReadyToClose(win, editingId) {
+  function rendererReadyToClose(win, editingId, forUpgrade = false) {
     if (!win || win.isDestroyed()) return Promise.resolve(true);
     if (crashedWindows.has(win) || win.webContents?.isCrashed?.()) return Promise.resolve('crashed');
     if (!readyRenderers.has(win)) return Promise.resolve(true);
@@ -293,17 +293,18 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const timer = setTimeout(() => finish(false), 1500);
       flushRequests.set(token, { win, finish });
       try {
-        win.webContents.send('town:flush-request', token, editingId);
+        win.webContents.send('town:flush-request', token, editingId, forUpgrade);
       } catch {
         finish('crashed');
       }
     });
   }
-  async function flush(windows = [board, ...floats.values()]) {
+  async function flush(windows = [board, ...floats.values()], forUpgrade = false) {
     // 完整保存不带贴纸编号，避免把 map 的窗口序号当作单贴编辑检查。
-    const results = await Promise.all(windows.map(win => rendererReadyToClose(win)));
+    const results = await Promise.all(windows.map(win => rendererReadyToClose(win, undefined, forUpgrade)));
     const blocked = results.some(result => result === false);
     const crashed = results.some(result => result === 'crashed');
+    if (forUpgrade && blocked) return { ok: false };
     const previousError = handoffError;
     handoffError = blocked ? '编辑还没结束，请完成输入后再试' : '';
     if (previousError !== handoffError) broadcast();
@@ -1513,6 +1514,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     show, stop, shutdown, beginPetDrag, finishDrag,
     isVisible: () => opening ? opening.wanted : !!board?.isVisible() && !hiding,
     isFront: frontFocused,
+    // 照片墙和知识库有各自的编辑窗口，不能只凭面板已保存就关掉它们。
+    readyForUpgrade: () => !opening && !closing && !drag && !pull && !exporting && !rolloverPending &&
+      !composing.size && ![photoWall.window(), kbWindow.window()].some(w => w && !w.isDestroyed() && w.isVisible()) &&
+      [board, ...floats.values()].every(w => !w || w.isDestroyed() || (readyRenderers.has(w) && !crashedWindows.has(w))),
+    boardLoaded: () => !!board && !board.isDestroyed() && readyRenderers.has(board) && !crashedWindows.has(board),
     getBoard: () => board,
     paperWidth: () => Math.floor(boardViewport?.width || fitBoardBounds(readBounds?.(), screen).width - 128),
     // 用小镇已有的滚动位置，不唤起窗口，也不主动翻页。
@@ -1531,6 +1537,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     exportSketch,
     refreshPhotos: photoWall.refresh,
     canOpenKb: () => !!snapshot().accountEditable,
+    flushForUpgrade: () => flush(undefined, true),
     flush,
   };
 }

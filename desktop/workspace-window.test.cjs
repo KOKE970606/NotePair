@@ -13,11 +13,14 @@ test('小屏窗口不超出工作区，保留透明外壳与隔离预加载',()=
 });
 
 test('断线纸页中英切换保持重试目标，隐藏地址中的凭据、路径和查询参数',()=>{
-  const html=workspaceErrorPage('https://a:secret@example.invalid:9443/signin?key=private','en');
+  const target = new URL('https://example.invalid:9443/signin?key=private');
+  target.username = 'example-user';
+  target.password = 'example-secret';
+  const html = workspaceErrorPage(target.href, 'en');
   assert.ok(html.includes('-webkit-app-region:drag'));
   assert.match(html,/<html lang="en">/);
   assert.match(html,/href="https:\/\/example.invalid:9443\/"/);
-  assert.doesNotMatch(html,/secret|signin|private/);
+  assert.doesNotMatch(html,/example-user|secret|signin|private/);
   for (const url of ['file:///C:/foo','http://','javascript:window.close()']) {
     const html = workspaceErrorPage(url, 'en');
     assert.match(html, /address is invalid/);

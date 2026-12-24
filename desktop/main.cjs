@@ -80,8 +80,15 @@ function writeJson(file, value) {
 }
 
 const config = soloCheck ? {} : readConfig();
+// 公开安装配置损坏时，不能把它当作内部部署并连接默认主机。
+if (app.isPackaged && ((path.basename(process.execPath) === 'DouBearSolo.exe' && config.edition !== 'solo')
+    || (path.basename(process.execPath) === 'DouBearClient.exe' && config.edition !== 'client'))) {
+  app.exit(1);
+}
 const solo = soloCheck || (app.isPackaged && config.edition === 'solo');
 const client = app.isPackaged && config.edition === 'client';
+let confirmingBuild = !!(((solo && config.localBuild) || ((solo || client) && config.officialUpdate))
+  && process.argv.some(s => /^--notepair-upgrade=[0-9a-f]{32}$/.test(s)));
 let personal, settingsWindow, choosing = false, aiReady = false;
 let publicRoot;
 if (solo || client) {
@@ -146,6 +153,7 @@ let workWin = null;
 let tray = null;
 let quitting = false;
 let updater = null;
+let localUpdate = null;
 let keyCount = null;
 let desktopTray = null;
 let petDrag = null;
@@ -455,6 +463,14 @@ function refreshTray() {
       { label: languages.text('open'), click: () => showWork(true) },
       { label: languages.text('hide'), click: () => showWork(false) },
       ...(solo ? [{ label: languages.text('settings'), click: showPersonalSettings }] : []),
+      ...(solo && localUpdate ? [{
+        label: languages.text(config.officialUpdate ? 'officialUpdates' : 'localUpdates'),
+        type: 'checkbox', checked: localUpdate.enabled(),
+        click: item => {
+          try { localUpdate.setEnabled(item.checked); }
+          catch { item.checked = localUpdate.enabled(); languages.error('updateSettingError'); }
+        },
+      }] : []),
       ...(client ? [{ label: languages.text('host'), click: () => void changeHost() }] : []),
       { type: 'separator' },
       ...languages.entries(),
@@ -635,8 +651,13 @@ function desktopWorkArea() {
 /** 退出前把所有待存状态收干净；本机写没完成就等它完成，等过了才真正退出。 */
 async function shutdownAll() {
   await pen?.settle();
-  if (town && !(await town.flush()).ok) return false;
-  if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
+  if (localUpdate?.requested()) {
+    if (!await localUpdate.beforeShutdown()) return false;
+    if (!(await notesDesktop.shutdown({ requireSynced: true })).ok) return false;
+  } else {
+    if (town && !(await town.flush()).ok) return false;
+    if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
+  }
   // 核心数据已落盘后，逐项隔离清理失败，避免把进程留在已停止同步的僵尸态。
   const logCleanup = (label, error) => console.error(`${label}清理失败`, error?.message || error);
   try { await pen?.close(); } catch (error) { logCleanup('CLI 管道', error); }
@@ -647,7 +668,13 @@ async function shutdownAll() {
   // 下好了但没点开的新版：都保存完了，退出时顺手装上，下次打开就是新版。
   try { await updater?.installOnQuit(); } catch (error) { logCleanup('更新安装', error); }
   try { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.destroy(); } catch (error) { logCleanup('设置窗口', error); }
-  try { await personal?.stop(); } catch (error) { logCleanup('单机服务', error); }
+  try {
+    const stopped = await personal?.stop();
+    localUpdate?.afterStop(client || stopped);
+  } catch (error) {
+    logCleanup('单机服务', error);
+    if (localUpdate?.requested()) restartRequested = true;
+  }
   try { if (restartRequested) app.relaunch(); } catch (error) { logCleanup('重启请求', error); }
   quitSettled = true;
   clearPetRestoreTimers();
@@ -679,6 +706,7 @@ app.on('before-quit', (event) => {
       quitPending = false;
       if (!quitSettled) {
         quitting = false;
+        if (localUpdate?.requested()) { localUpdate.reset(); return; }
         if (soloCheck || (town && !town.isVisible())) town?.show(true);
       }
     }
@@ -695,6 +723,7 @@ app.whenReady().then(async () => {
         base: soloCheck ? path.resolve(__dirname, '..') : process.resourcesPath,
         root: path.join(publicRoot, 'journal'),
         onLost: () => {
+          if ((config.localBuild || config.officialUpdate) && confirmingBuild) { app.quit(); return; }
           if (!quitting) languages.error('soloStopped');
         },
       });
@@ -705,6 +734,8 @@ app.whenReady().then(async () => {
       if (!config.serverUrl) { app.quit(); return; }
     }
   } catch {
+    // 外部助手还在等这次启动的结果。不要让阻塞式错误框挡住旧版恢复。
+    if ((config.localBuild || config.officialUpdate) && confirmingBuild) { app.quit(); return; }
     languages.error('startError');
     app.quit();
     return;
@@ -801,10 +832,54 @@ app.whenReady().then(async () => {
     desktopArea: desktopWorkArea,
   });
   void desktopTray.start().catch((error) => console.error('桌面收纳盒没接上', error.message));
+  if ((solo && config.localBuild) || ((solo || client) && config.officialUpdate)) {
+    const official = config.officialUpdate;
+    const channel = official ? require('./official-update.cjs') : require('./local-solo-update.cjs');
+    const base = process.env.LOCALAPPDATA, exe = process.execPath;
+    if (channel.eligible({ packaged: app.isPackaged, platform: process.platform, arch: process.arch,
+      argv: process.argv, config, exe, base, root: publicRoot })) {
+      try {
+        const create = official ? channel.createOfficialUpdate : channel.createLocalUpdate;
+        localUpdate = create({
+          base, exe, identity: official || config.localBuild, from: app.getVersion(),
+          kind: config.edition, host: client ? config.serverUrl : undefined,
+          idleSeconds: () => powerMonitor.getSystemIdleTime(),
+          inFront: () => town.isFront() || (official && !!BrowserWindow.getFocusedWindow()),
+          available: () => (!quitting || localUpdate.requested()) && (!settingsWindow || settingsWindow.isDestroyed())
+            && !restartRequested && !townAccountPending && !choosing && !townLogin && !workWin?.isVisible()
+            && notesDesktop.hasVerifiedUser() && notesDesktop.readyForUpgrade() && town.readyForUpgrade(),
+          // 客户端只换程序，手账已由主机备份。各账号的本机稿仍留在原目录。
+          flush: () => town.flushForUpgrade(), backup: version => client || personal.backupForUpgrade(version),
+          quit: quitApp,
+        });
+      } catch { console.error('更新目录不可用'); }
+    }
+  }
+  if (!localUpdate && confirmingBuild) { quitApp(); return; }
   createPet();
   createTray();
-  void notesDesktop.start().then(async () => {
+  if (localUpdate) {
+    // 单机内置服务或原自部署主机、账号和真实面板均就绪，才向助手报告升级成功。
+    const deadline = Date.now() + 45000;
+    const timer = setInterval(() => {
+      if (quitting) return;
+      if (town.boardLoaded() && notesDesktop.hasVerifiedUser()) {
+        clearInterval(timer);
+        try { localUpdate.start(process.argv); confirmingBuild = false; }
+        catch {
+          console.error('更新确认失败');
+          if (confirmingBuild) quitApp();
+        }
+      } else if (confirmingBuild && Date.now() >= deadline) {
+        clearInterval(timer);
+        quitApp();
+      }
+    }, 500);
+    timer.unref();
+  }
+  void notesDesktop.start().then(async online => {
     if (quitting) return;
+    if (confirmingBuild && !online) { quitApp(); return; }
     if (solo || client) showWork(true);
     try {
       pen = await openPen(app.getPath('userData'), {

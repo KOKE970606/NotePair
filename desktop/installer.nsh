@@ -67,6 +67,93 @@ LangString npName 2052 "${NP_ZH}"
   !insertmacro npLanguage
 !macroend
 
+; 同一安装身份只跟随一个来源。先检查来源，再允许旧卸载器介入。
+!if "${APP_ID}" == "com.doubear.public.solo"
+  !define NP_PAIR_KEY "Software\NotePair\Standalone"
+!else if "${APP_ID}" == "com.doubear.public.client"
+  !define NP_PAIR_KEY "Software\NotePair\Client"
+!endif
+!ifdef NP_LOCAL_SOURCE
+  !if "${APP_ID}" != "com.doubear.public.solo"
+    !error "本机构建只支持单机版"
+  !endif
+  !define NP_SOURCE "${NP_LOCAL_SOURCE}"
+!endif
+!ifdef NP_OFFICIAL_SOURCE
+  !ifndef NP_PAIR_KEY
+    !error "官方更新只支持公开安装包"
+  !endif
+  !ifdef NP_LOCAL_SOURCE
+    !error "不能同时配对官方和本机来源"
+  !endif
+  !define NP_SOURCE "${NP_OFFICIAL_SOURCE}"
+!endif
+!ifdef NP_PAIR_KEY
+  !ifndef BUILD_UNINSTALLER
+    LangString npWrongSource 2052 "此安装已配对其他构建来源。请使用原来源的安装包。"
+    LangString npWrongSource 1033 "This installation is paired with another build source. Use an installer from that source."
+    !ifdef NP_LOCAL_SOURCE
+      LangString npPair 2052 "将正在使用的单机版与这台电脑上的构建来源配对？以后该来源的新版本会在空闲时自动安装，原手账保留。只配对自己信任的构建。"
+      LangString npPair 1033 "Pair this standalone installation with this local build source? New builds from it will install while idle. Your journal stays in place. Only pair a source you trust."
+    !endif
+    !ifdef NP_SOURCE
+      LangString npUser 2052 "自动更新仅支持为当前用户安装。请先备份并核对现有安装范围。"
+      LangString npUser 1033 "Automatic updates require a current-user installation. Back up your journal and check the existing installation scope."
+    !endif
+    !macro customInit
+      ReadRegStr $0 HKCU "${NP_PAIR_KEY}" "Source"
+      !ifdef NP_SOURCE
+        ReadRegStr $1 HKLM "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+        ${If} $1 != ""
+        ${OrIf} ${isForAllUsers}
+        ${OrIf} ${UAC_IsInnerInstance}
+        ${OrIf} $installMode == "all"
+          MessageBox MB_OK|MB_ICONEXCLAMATION "$(npUser)" /SD IDOK
+          SetErrorLevel 1
+          Quit
+        ${EndIf}
+        ${If} $0 == ""
+          !ifdef NP_LOCAL_SOURCE
+            MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "$(npPair)" /SD IDNO IDYES +3
+            SetErrorLevel 1
+            Quit
+          !else
+            ; 旧公开版首次接入只允许手动安装。静默升级必须先有匹配标记。
+            ${If} ${Silent}
+              SetErrorLevel 1
+              Quit
+            ${EndIf}
+          !endif
+        ${ElseIf} $0 != "${NP_SOURCE}"
+      !else
+        ${If} $0 != ""
+      !endif
+          MessageBox MB_OK|MB_ICONEXCLAMATION "$(npWrongSource)" /SD IDOK
+          SetErrorLevel 1
+          Quit
+        ${EndIf}
+    !macroend
+  !endif
+  !ifdef NP_SOURCE
+    ; 即便在已经提升的安装进程中，也不能切到所有用户。
+    !macro customInstallMode
+      StrCpy $isForceCurrentInstall "1"
+    !macroend
+    ; 等应用自己保存退出。若有人重新打开，取消本次安装，不强关进程。
+    LangString npStillRunning 2052 "$(npName) 正在运行。退出后再安装。"
+    LangString npStillRunning 1033 "$(npName) is running. Quit it before installing."
+    !macro customCheckAppRunning
+      ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+      ${nsProcess::Unload}
+      ${If} $R0 != 603
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(npStillRunning)" /SD IDOK
+        SetErrorLevel 1
+        Quit
+      ${EndIf}
+    !macroend
+  !endif
+!endif
+
 !ifdef BUILD_UNINSTALLER
   !define NP_PREFIX "un."
 !else
@@ -170,6 +257,9 @@ FunctionEnd
 !macroend
 
 !macro customInstall
+  !ifdef NP_SOURCE
+    WriteRegStr HKCU "${NP_PAIR_KEY}" "Source" "${NP_SOURCE}"
+  !endif
   ; 模板可能选择同名的开始菜单项来启动，始终使用本次安装的可执行文件。
   StrCpy $launchLink "$appExe"
   ClearErrors
@@ -190,6 +280,12 @@ FunctionEnd
 
 !macro customUnInstall
   ${IfNot} ${isUpdated}
+    !ifdef NP_SOURCE
+      ReadRegStr $0 HKCU "${NP_PAIR_KEY}" "Source"
+      ${If} $0 == "${NP_SOURCE}"
+        DeleteRegValue HKCU "${NP_PAIR_KEY}" "Source"
+      ${EndIf}
+    !endif
     !insertmacro npRemove "$DESKTOP" "$(npName)"
     !insertmacro npClean "$DESKTOP"
     !insertmacro npRemove "$SMPROGRAMS" "$(npName)"

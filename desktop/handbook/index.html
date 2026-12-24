@@ -15,6 +15,8 @@
     <link rel="stylesheet" href="tour/day.css" />
     <link rel="stylesheet" href="tour/art.css" />
     <link rel="stylesheet" href="tour/desk.css" />
+    <link rel="stylesheet" href="wall-step.css" />
+    <link rel="stylesheet" href="hands.css" />
   </head>
   <body>
     <div class="titlebar brand-band">
@@ -46,17 +48,28 @@
             <div id="db-window"></div>
             <div id="db-detail"></div>
           </div>
-          <div class="db-right">
-            <div class="db-brand"></div>
-            <div id="db-lines" role="log" aria-live="polite" data-msg="guide.captions:aria-label"></div>
-          </div>
+          <aside class="how">
+            <div class="how-head"><span id="howLabel"></span><small id="stepNum"></small></div>
+            <div id="outline" role="group" data-msg="guide.captions:aria-label"></div>
+            <button data-go="tips" aria-expanded="false" aria-controls="tipsPanel"></button>
+            <div id="tipsPanel" hidden tabindex="0">
+              <div class="tipsTop"><span></span><button data-go="hideTips">×</button></div>
+              <ul></ul>
+            </div>
+          </aside>
         </div>
-        <div class="db-track"><div></div></div>
+        <div class="ruler">
+          <input type="range" id="scrub" min="0" step="1" value="0" />
+          <span id="elapsed"></span>
+        </div>
         <footer role="group" data-msg="guide.controls:aria-label">
           <button data-go="pause"></button>
           <button data-go="again"></button>
           <button data-go="speed"></button>
+          <button data-go="prevStep"></button>
+          <button data-go="nextStep"></button>
           <button hidden data-go="pair"></button>
+          <button data-go="auto"></button>
           <button id="db-next" data-go="next"></button>
         </footer>
       </section>
@@ -145,6 +158,8 @@
     </main>
     <script src="../../assets/looseleaf/language.js"></script>
     <script src="words.js"></script>
+    <script src="step-copy.js"></script>
+    <script src="wall-step.js"></script>
     <script src="guide.js"></script>
     <script src="tour/tour-words.js"></script>
     <script src="tour/photos-words.js"></script>

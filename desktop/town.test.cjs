@@ -433,6 +433,13 @@ test('退出前画板和草图浮窗都要完整保存，只有单贴编辑检�
   });
   assert.equal((await saving).ok, false, '浮窗还没存好时不能退出');
   assert.deepEqual(requests, [['town:flush-request', undefined], ['town:flush-request', undefined]]);
+  const upgrade = h.controller.flushForUpgrade();
+  for (const win of [board, float]) {
+    const [channel, token, id, forUpgrade] = win.webContents.sent.at(-1);
+    assert.deepEqual([channel, id, forUpgrade], ['town:flush-request', undefined, true]);
+    h.ipc.emit('town:flush-ready', h.event(win), token, win !== float);
+  }
+  assert.equal((await upgrade).ok, false);
 });
 
 test('小镇看历史时仍可撕今天的浮窗，保存途中关闭不等已销毁的窗口回执', async t => {
@@ -1729,6 +1736,8 @@ async function sketchBrowser(t, start = {}) {
     window.doubearTown = new Proxy({
       get: async () => sample, dayMeta: async () => ({}), onMotion: null, passThrough: null,
       onState(fn) { window.refresh = () => fn(sample); },
+      onFlushRequest(fn) { window.canInstallUpdate = () => { window.reply = null; fn('test', undefined, true); return window.reply; }; },
+      flushReady(token, ok) { if (token === 'test') window.reply = ok; },
       patch(change) { patches.push(change); Object.assign(paper, change); refresh(); return { ok: true }; },
     }, { get: (o, k) => k in o ? o[k] : () => Promise.resolve(null) });
   }, { body, color: SKETCH_COLOR });
@@ -1765,6 +1774,7 @@ if (process.argv.includes('--browser')) test('文字编辑纸按需放大、保�
     const style = getComputedStyle(el);
     return [style.fontSize, style.color, style.textAlign];
   });
+  assert.equal(await page.evaluate(() => canInstallUpdate()), true, '只把面板留在前台不阻止空闲安装');
   await open();
   assert.equal(await field.inputValue(), text);
   assert.equal(await fits(), true);
@@ -1780,6 +1790,9 @@ if (process.argv.includes('--browser')) test('文字编辑纸按需放大、保�
   assert.deepEqual(await page.evaluate(() => [patches.length, updates]), [0, []]);
   await open();
   await field.fill(lines.slice(0, 20).join('\n'));
+  assert.equal(await page.evaluate(() => canInstallUpdate()), false, '不能替用户提交编辑纸');
+  assert.equal(await field.inputValue(), lines.slice(0, 20).join('\n'));
+  assert.equal(await page.evaluate(() => patches.length), 0);
   assert.equal(await fits(), true);
   const centered = await card.boundingBox();
   assert.ok(Math.abs(centered.y + centered.height / 2 - 395) < 1);
@@ -1791,6 +1804,7 @@ if (process.argv.includes('--browser')) test('文字编辑纸按需放大、保�
   assert.ok(narrow.x >= 10 && narrow.y >= 10 && narrow.x + narrow.width <= 710 && narrow.y + narrow.height <= 500);
   await page.keyboard.press('Control+Enter');
   await page.waitForFunction(() => patches.length === 1);
+  assert.equal(await page.evaluate(() => canInstallUpdate()), true);
   assert.deepEqual(await page.evaluate(() => updates), ['start']);
   await open();
   assert.deepEqual(await field.evaluate(el => [el.selectionStart, el.scrollTop]), [0, 0]);

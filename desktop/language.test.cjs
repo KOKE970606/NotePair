@@ -63,6 +63,7 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
   assert.equal(ui.t('doodle.title'), 'YouBear’s templates');
   for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'photo-card.js', 'tray-stage.html', 'tray-stage.js', 'tray-stage-panel.js', 'fx.html', 'fx.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js',
     '../services/doubear/web/desktop-shell.js', '../services/doubear/web/admin.js', 'town-calendar.js', 'handbook/guide.js', 'handbook/index.html',
+    'handbook/step-copy.js', 'handbook/wall-step.js',
     ...fs.readdirSync(path.join(__dirname, 'handbook/tour')).filter(name => name.endsWith('.js') && !name.endsWith('-words.js'))
       .map(name => 'handbook/tour/' + name)]) {
     checkVisible(file, read(file));
@@ -102,7 +103,8 @@ test('公共提示、断线信纸、浮贴与编辑器不得硬编码中文，�
   checkVisible('note-editor/block-view.js', read('note-editor/block-view.js').replace("measure.measureText('水')", ''));
   checkVisible('note-editor/write.js', read('note-editor/write.js')
     .replace(/const SLASH_WORDS = \{[\s\S]*?\n  \};/, ''));
-  const inputs = ['notes-local.cjs','sticky-notes-adapter.cjs','town.cjs','main.cjs'].map(read).join('\n');
+  // 带到今天的 409 错误由主机产生，桌面原样转交给已知错误映射。
+  const inputs = ['notes-local.cjs','sticky-notes-adapter.cjs','town.cjs','main.cjs','../services/doubear/src/notes.ts'].map(read).join('\n');
   const verify = source => {
     const code = source
       .replace(/^  (?:\[)?'([^'\n]*\p{Script=Han}[^'\n]*)'[,:] '\w+'\]?,\r?$/gmu, (_, key) => {

@@ -29,6 +29,12 @@ test('启动异常按设备语言显示，单机服务中断用当下语言，�
   assert.match(calls[0][1], /^没能打开手账/);
   assert.equal(calls.pop(), 'quit');
   calls.length = 0;
+  ctx.config.localBuild = {};
+  ctx.confirmingBuild = true;
+  await run();
+  assert.deepEqual(calls, ['quit']);
+  delete ctx.config.localBuild;
+  calls.length = 0;
   ctx.readJson = () => ({});
   ctx.startSolo = async ({ onLost }) => { ctx.lost = onLost; return { url: 'mock' }; };
   await run();
@@ -114,12 +120,34 @@ test('单机版独立启动、拒绝外部访问、无注册写入，重开保�
       body: '收拾桌面', formatVersion: 1, placement: { x: 60, y: 70, width: 320, height: 280, color: '#f8dce1', z: 1 } }),
   });
   assert.equal(result.status, 200);
-  await one.stop();
+  const sketch = require('./pen-sketch.cjs').buildSketch({
+    title: '备份前的画板', shapes: [{ id: 'test', text: '到海边去' }], edges: [],
+  }, { room: 960 }).body;
+  const board = await one.fetch(one.url + '/api/notes/create', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ opId: 'op-test-sketch', noteId: 'note-test-sketch', workDate: today,
+      body: sketch, formatVersion: 1, placement: { x: 30, y: 400, width: 680, height: 320, color: '#ffffff', z: 2 } }),
+  });
+  assert.equal(board.status, 200);
+  assert.equal(await one.backupForUpgrade('1.0.2'), true);
+  const backups = path.join(root, 'backups');
+  const release = fs.readdirSync(backups).find(s => s.endsWith('_发布前-1.0.2'));
+  assert.ok(release);
+  const { DatabaseSync } = require('node:sqlite');
+  const copy = new DatabaseSync(path.join(backups, release, 'data', 'doubear.sqlite'), { readOnly: true });
+  try {
+    const note = copy.prepare('SELECT body FROM notes WHERE note_id=?');
+    assert.equal(note.get('note-test-solo').body, '收拾桌面');
+    assert.equal(note.get('note-test-sketch').body, sketch);
+  } finally { copy.close(); }
+  assert.equal(await one.stop(), true);
+  assert.equal(await one.backupForUpgrade('1.0.3'), false);
   await assert.rejects(fetch(one.url + '/api/version'));
   one = await launch();
   assert.equal((await read('/api/notes/status')).user.id, user.id);
   const day = await read('/api/notes/day?date=' + today);
-  assert.equal(day.notes[0].body, '收拾桌面');
+  assert.equal(day.notes.find(n => n.noteId === 'note-test-solo').body, '收拾桌面');
+  assert.equal(day.notes.find(n => n.noteId === 'note-test-sketch').body, sketch);
   assert.ok(fs.existsSync(path.join(root, 'data', 'doubear.sqlite')));
 });
 

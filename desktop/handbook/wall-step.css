@@ -1,0 +1,56 @@
+.ws-frame,
+.ws-frame > .ws-scene,
+.ws-frame .ws-scene div,
+.ws-frame .ws-hand {
+  position: absolute;
+  pointer-events: none;
+}
+.ws-frame {
+  inset: 0;
+  overflow: hidden;
+  container-type: inline-size;
+  background-color: #f7f3e9;
+}
+.ws-frame .ws-scene {
+  transform-origin: 0 0;
+  background: var(--ws-image) 0 0 / 100% 100% no-repeat;
+}
+.ws-frame .ws-paper {
+  background:
+    radial-gradient(#bcab8128 6%, transparent 9%) 0 0 / 1.65cqw 1.65cqw,
+    #f7f4e9;
+}
+.ws-frame .ws-crop {
+  background: var(--ws-image) no-repeat;
+}
+.ws-frame .ws-tally {
+  display: grid;
+  place-items: center;
+  font:
+    1.17cqw/1 dbpen,
+    sans-serif;
+  color: #786953;
+  background-color: #f7f3e9;
+}
+.ws-frame .ws-ink {
+  rotate: -4deg;
+  background-color: #a75830aa;
+  border-radius: 55% 43% 54% 34%;
+  box-shadow: 0 0 0.09cqw #a75830;
+}
+.ws-frame .ws-ring {
+  box-sizing: border-box;
+  border: 0.23cqw solid #d78223;
+  background: #ffca4f1c;
+  border-radius: 48% 55% 49% 52%;
+}
+.ws-frame .ws-hand {
+  aspect-ratio: 1;
+  translate: -38% -30%;
+  transform-origin: 38% 30%;
+  background: url(media/open.webp) center / contain no-repeat;
+  filter: drop-shadow(1px 2px 1px #64402c3d);
+}
+.ws-frame .ws-hand.ws-closed {
+  background-image: url(media/closed.webp);
+}

@@ -1,5 +1,5 @@
 ﻿# 发布一版：检查都已提交 → 备份正在用的数据 → 跑测试 → 打安装包 → 记版本并提交 → 换正式主机并确认 → 放出安装包。
-# 由 build_doubear_desk.bat / release_doubear_desk.bat 调用。任何一步失败都停下，正在用的主机和客户端不动。
+# 由 build_doubear_desk.bat / release_doubear_desk.bat 调用。换主机前失败不切换，切换后失败明确报告恢复状态。
 # 正式主机只从正式文件夹（默认是仓库旁边的 <仓库名>-release）跑，开发文件夹的改动不会漏进去。
 [CmdletBinding()]
 param(
@@ -10,11 +10,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'desktop-package.ps1')
+. (Join-Path $PSScriptRoot 'publish-feed.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 $port = if ($env:DOUBEAR_WEB_PORT) { [int]$env:DOUBEAR_WEB_PORT } else { 6820 }
 $releaseDir = if ($env:DOUBEAR_RELEASE_DIR) { $env:DOUBEAR_RELEASE_DIR } else { Join-Path (Split-Path -Parent $repo) ((Split-Path -Leaf $repo) + '-release') }
-$dataRoot = if ($env:DOUBEAR_ROOT) { $env:DOUBEAR_ROOT } else { Join-Path $env:USERPROFILE 'DouBear' }
-$feedDir = Join-Path $dataRoot 'desktop-updates'
 $staging = Join-Path $repo 'desktop\build\feed-staging'
 
 function Step([string]$text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
@@ -42,7 +41,13 @@ function Get-HostVersion {
 }
 function Wait-HostVersion([string]$expected, [int]$seconds = 90) {
   for ($i = 0; $i -lt $seconds; $i++) {
-    if ((Get-HostVersion) -eq $expected) { return $true }
+    if ((Get-HostVersion) -eq $expected) {
+      # 版本来自文件，再确认新进程已经能读库。空手账的 hasUsers 是 false，同样可用。
+      try {
+        $r = Invoke-WebRequest "http://127.0.0.1:$port/api/auth/status" -UseBasicParsing -TimeoutSec 3
+        if (($r.Content | ConvertFrom-Json).hasUsers -is [bool]) { return $true }
+      } catch { }
+    }
     Start-Sleep -Seconds 1
   }
   return $false
@@ -75,8 +80,10 @@ if ((Get-GitText $repo "rev-parse -q --verify refs/tags/$tag").Code -eq 0) { Sto
 
 # ---- 1b. 先备份正在用的数据：换主机出了岔子，数据还能拿回来 ----
 Step '备份正在用的数据'
-# 数据根的找法和主机一样（DOUBEAR_ROOT，否则 %USERPROFILE%\DouBear，再看 doubear.toml），不在这里改环境变量，免得后面的测试也跟着指到真数据。
-& node (Join-Path $PSScriptRoot 'backup.mjs') --kind release --note $Version
+# 备份和更新目录共用主机解析出的根，不改测试进程的环境变量。
+$dataRoot = Get-DouBearPublishRoot
+$feedDir = Join-Path $dataRoot 'desktop-updates'
+& node (Join-Path $PSScriptRoot 'backup.mjs') --kind release --note $Version --root $dataRoot
 if ($LASTEXITCODE -ne 0) { Stop-Release '数据没备份成功，先不发布。' }
 
 # ---- 2. 测试 ----
@@ -113,38 +120,43 @@ Step '换正式主机'
 $previous = $null
 if (Test-Path (Join-Path $releaseDir '.git')) {
   $head = Get-GitText $releaseDir 'rev-parse HEAD'
-  if ($head.Code -eq 0) { $previous = [string]$head.Text[0] }
+  if ($head.Code -ne 0 -or -not $head.Text[0]) {
+    Stop-Release '找不到正式文件夹的原提交，无法保证回退。' "版本 $Version 已提交，主机没动，安装包没放出去。"
+  }
+  $previous = [string]$head.Text[0]
 }
 $previousVersion = Get-HostVersion
 try {
   $null = Get-DouBearStagedInstaller $staging $Version $config.publisherCert $approved.Bytes
+  if ((Get-DouBearPublishRoot) -ne $dataRoot) { throw '备份后主机数据根发生变化。' }
 } catch {
   Stop-Release "切换前核验失败：$($_.Exception.Message)" "版本 $Version 已提交，安装包没放出去。主机没动。"
 }
 if ((Stop-Host) -ne 0) { Stop-Release "端口 $port 被别的程序占着，没法换主机。" "版本 $Version 已提交，安装包没放出去。主机没动。" }
-if ($previous) {
-  if ((Invoke-Shown $releaseDir "git checkout -q --detach --force $tag") -ne 0) {
+try {
+  if ($previous) {
+    if ((Invoke-Shown $releaseDir "git checkout -q --detach --force $tag") -ne 0) { throw '正式文件夹切不到新版本。' }
+  } else {
+    Write-Host "第一次发布：建正式文件夹 $releaseDir"
+    if ((Invoke-Shown $repo "git worktree add -q --detach `"$releaseDir`" $tag") -ne 0) { throw '建不了正式文件夹。' }
+  }
+  Start-ReleaseHost
+  Write-Host "等待新主机通过健康检查（版本 $Version）…"
+  if (-not (Wait-HostVersion $Version)) { throw '新主机未通过健康检查。' }
+} catch {
+  $reason = $_.Exception.Message
+  try {
+    # 启动命令抛错时也可能已有进程。端口仍被占用时不能切换运行中的代码。
+    if ((Stop-Host) -ne 0) { throw "无法确认端口 $port 已停，未回退文件，请检查主机进程。" }
+    if (-not $previous) { throw '没有上一版可供切换，请检查正式文件夹。' }
+    if ((Invoke-Shown $releaseDir "git checkout -q --detach --force $previous") -ne 0) { throw '无法切回上次提交，请检查正式文件夹。' }
     Start-ReleaseHost
-    Stop-Release '正式文件夹切不到新版本。' "已按原来的版本重新启动主机。版本 $Version 已提交，安装包没放出去。"
+    if (-not $previousVersion -or -not (Wait-HostVersion $previousVersion 60)) { throw '已换回上次提交，但未确认旧主机恢复，请检查主机。' }
+    $state = "已换回上一版 $previousVersion，主机照常在跑。"
+  } catch {
+    $state = "未确认恢复：$($_.Exception.Message)"
   }
-} else {
-  Write-Host "第一次发布：建正式文件夹 $releaseDir"
-  if ((Invoke-Shown $repo "git worktree add -q --detach `"$releaseDir`" $tag") -ne 0) {
-    Stop-Release '建不了正式文件夹。' "主机已停，请双击 start.bat 重新启动。版本 $Version 已提交，安装包没放出去。"
-  }
-}
-Start-ReleaseHost
-Write-Host "等新主机起来（版本 $Version）…"
-if (-not (Wait-HostVersion $Version)) {
-  # 新主机没起来：换回上一版再启动，安装包不放出去。
-  [void](Stop-Host)
-  if ($previous -and (Invoke-Shown $releaseDir "git checkout -q --detach --force $previous") -eq 0) {
-    Start-ReleaseHost
-    $back = if ($previousVersion) { Wait-HostVersion $previousVersion 60 } else { $false }
-    $state = if ($back) { "已换回上一版 $previousVersion，主机照常在跑。" } else { '已换回上一版，但还没确认它起来了，看一眼主机黑窗口。' }
-    Stop-Release "新主机 90 秒内没起来。" "$state 版本 $Version 已提交，安装包没放出去。"
-  }
-  Stop-Release '新主机 90 秒内没起来，也没有上一版可以换回。' "看一眼主机黑窗口里的原因。版本 $Version 已提交，安装包没放出去。"
+  Stop-Release $reason "$state 版本 $Version 已提交，安装包没放出去。"
 }
 Write-Host "新主机已起来，版本 $Version。" -ForegroundColor Green
 
@@ -152,14 +164,8 @@ Write-Host "新主机已起来，版本 $Version。" -ForegroundColor Green
 Step '放出安装包'
 try {
   $release = Get-DouBearStagedInstaller $staging $Version $config.publisherCert $approved.Bytes
-  New-Item -ItemType Directory -Force $feedDir | Out-Null
-  $installer = $release.Installer
-  $target = Join-Path $feedDir $installer.Name
-  Copy-Item -LiteralPath $installer.FullName -Destination $target -Force
-  Assert-DouBearManifest $release.Manifest (Get-Item -LiteralPath $target) $Version
-  # 只放出刚核过签名的清单原文，最后一步才让客户端看到新版本。
-  [IO.File]::WriteAllText((Join-Path $feedDir 'latest.json.sig'), [Convert]::ToBase64String($release.Signature))
-  [IO.File]::WriteAllBytes((Join-Path $feedDir 'latest.json'), $release.Bytes)
+  if ((Get-DouBearPublishRoot) -ne $dataRoot) { throw '主机数据根发生变化。' }
+  Publish-DouBearFeed $feedDir $release $Version
 } catch {
   Stop-Release "放出安装包失败：$($_.Exception.Message)" "主机已是 $Version，请核对更新目录。"
 }
@@ -168,5 +174,5 @@ Write-Host ''
 Write-Host '== 发布好了 ==' -ForegroundColor Green
 Write-Host "版本：      $Version（记号 $tag，未推送）"
 Write-Host "正式主机：  已起来，从 $releaseDir 运行"
-Write-Host "安装包：    $($installer.Name) 已放出，各台电脑的手账熊会自己更新"
+Write-Host "安装包：    $($release.Installer.Name) 已放出，各台电脑的手账熊会自己更新"
 exit 0

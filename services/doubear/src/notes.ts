@@ -76,6 +76,10 @@ const SKETCH_LIMITS = {
   width: [460, 1080],
   height: [280, 20_000],
 } as const;
+const CARRY = { x: 40, y: 38, gap: 22 };
+// 与 desktop/town.cjs 的 footprint 一致。喝水和胶带也用普通贴存储，库里的最小高度是 180。
+const DRINK_HEIGHT = 96;
+const TAPE_HEIGHT = 46;
 
 const ID = /^[A-Za-z0-9_-]{8,80}$/;
 const dailyPlanId = (date: string) => `daily-plan-${date}`;
@@ -205,6 +209,66 @@ function placementOf(row: Partial<NoteRow>): NoteView['placement'] {
     color,
     z: clampInt(row.z, LIMITS.z, 0),
   };
+}
+
+// 按日期、上沿排过序。原来靠齐且左右分开的几张才并排，不把不同日期或上下压住的纸拼在一起。
+function carryRows(sources: NoteRow[]) {
+  const groups: NoteRow[][] = [];
+  for (const paper of sources) {
+    const group = groups.at(-1);
+    if (group && paper.work_date === group[0].work_date && paper.y - group[0].y <= CARRY.gap &&
+        group.every(other => other.x + other.width <= paper.x || paper.x + paper.width <= other.x)) {
+      group.push(paper);
+    } else groups.push([paper]);
+  }
+  const rows: { papers: NoteRow[]; x: number; height: number }[] = [];
+  for (const group of groups) {
+    group.sort((a, b) => a.x - b.x);
+    // 主机不知道窗口宽度。并排时不超出原排右界，先整排左移，留不下间距再换行。
+    const last = group.at(-1)!;
+    const right = last.x + last.width;
+    let width = 0;
+    for (const paper of group) {
+      const offset = width + CARRY.gap;
+      if (!width || offset + paper.width > right || offset > LIMITS.x[1]) {
+        rows.push({ papers: [paper], x: CARRY.x, height: paper.height });
+        width = paper.width;
+      } else {
+        const row = rows.at(-1)!;
+        row.papers.push(paper);
+        width = offset + paper.width;
+        row.x = Math.min(CARRY.x, right - width, LIMITS.x[1] - offset);
+        row.height = Math.max(row.height, paper.height);
+      }
+    }
+  }
+  return rows;
+}
+
+type CarrySlot = { x: number; y: number; height: number; peers: Set<string> };
+
+function nextCarryY(occupied: { top: number; bottom: number }[], y: number, height: number): number | null {
+  for (const { top, bottom } of occupied) {
+    if (y + height + CARRY.gap <= top) break;
+    y = Math.max(y, Math.ceil(bottom + CARRY.gap));
+  }
+  // 限制的是纸的左上角，不能让 placementOf 把下一张截回已被占用的最后一个位置。
+  return y <= LIMITS.y[1] ? y : null;
+}
+
+// 与熊 CLI 的 pen-paper.mjs 一样按存储宽度估算相纸备注。备注向下长，旋转中心仍是原图框中心。
+function photoCarryBounds(photo: NoteAssetRow) {
+  const { width, height, y, rot, size, frame, label_text } = photo;
+  const columns = Math.max(1, Math.floor((width - 36) / 14));
+  const lines = frame && label_text ? label_text.split('\n').reduce((sum, line) => {
+    const units = (line.length + line.replace(/[\x00-\x7f]/g, '').length) / 2;
+    return sum + Math.max(1, Math.ceil(units / columns));
+  }, 0) : 1;
+  const caption = (lines - 1) * 20;
+  const angle = rot * Math.PI / 180;
+  const half = (width * Math.abs(Math.sin(angle)) + (height + 2 * caption) * Math.abs(Math.cos(angle))) * size / 200;
+  const extra = Math.max(0, Math.ceil(half - height / 2));
+  return { top: y - extra, bottom: y + height + Math.max(caption, extra) };
 }
 
 export function noteView(row: NoteRow): NoteView {
@@ -855,9 +919,43 @@ export class NoteStore {
     });
   }
 
+  // 用整行避让，已有纸张即使在窄窗中被挪到左侧也不挡新纸。只跳过本批已靠左放好的同排副本。
+  private carryBounds(userId: string, date: string, slot?: CarrySlot) {
+    const papers = this.db.prepare('SELECT note_id, x, y, width, height, color FROM notes WHERE user_id = ? AND work_date = ? AND deleted = 0')
+      .all(userId, date) as Pick<NoteRow, 'note_id' | 'x' | 'y' | 'width' | 'height' | 'color'>[];
+    const occupied = papers
+      .filter(r => !(slot?.peers.has(r.note_id) && r.y === slot.y && r.x + r.width + CARRY.gap <= slot.x))
+      .map(r => {
+        const height = isDrinkColor(r.color) ? DRINK_HEIGHT :
+          (TAPE_COLORS as readonly string[]).includes(r.color) ? TAPE_HEIGHT : r.height;
+        return { top: r.y, bottom: r.y + height };
+      });
+    for (const s of this.stickers.day(userId, date).stickers) occupied.push({ top: s.y, bottom: s.y + s.h });
+    // 只取独立相纸。板内图片的位置是板内坐标，随板一起避让。
+    for (const photo of this.listAssetsByDate(userId, date)) occupied.push(photoCarryBounds(photo));
+    return occupied.sort((a, b) => a.top - b.top);
+  }
+
+  private autoCarryStart(userId: string, date: string, rows: { height: number }[], waterY?: number) {
+    // 只认本机明确要恢复的顶部水条。今天已摆或撕掉都不用再留位，不凭历史水条推断。
+    if (!rows.length || waterY === undefined || !Number.isInteger(waterY) || waterY < 0 || waterY > DRINK_HEIGHT ||
+        this.db.prepare('SELECT 1 FROM notes WHERE user_id = ? AND work_date = ? AND color = ? LIMIT 1')
+          .get(userId, date, WATER_COLOR)) return CARRY.y;
+    // 先用同一套避让规则试排，给水条留位会挤掉后面的纸时，整批仍从原起点开始。
+    const start = Math.max(CARRY.y, waterY + DRINK_HEIGHT + CARRY.gap);
+    const occupied = this.carryBounds(userId, date);
+    let y = start;
+    for (const row of rows) {
+      const top = nextCarryY(occupied, y, row.height);
+      if (top === null) return CARRY.y;
+      y = top + row.height + CARRY.gap;
+    }
+    return start;
+  }
+
   async reuse(userId: string, input: {
     opId: string; noteId: string; sourceId: string; revision: number; workDate: string; today: () => string; autoCarry?: boolean;
-  }): Promise<{ created: boolean; note: NoteView } | { error: 'images' | 'source' | 'day' }> {
+  }, slot?: CarrySlot): Promise<{ created: boolean; note: NoteView } | { error: 'images' | 'source' | 'day' | 'space' }> {
     const existing = this.get(userId, input.noteId);
     if (existing) return existing.source_id === input.sourceId && existing.source_revision === input.revision
       ? { created: false, note: noteView(existing) } : { error: 'source' };
@@ -887,25 +985,12 @@ export class NoteStore {
         assets.push({ original, id });
       }
       if (input.today() !== input.workDate) return { error: 'day' };
-      const existingToday = this.listByDate(userId, input.workDate);
       const sourcePlace = placementOf(source);
-      let placement: NoteView['placement'];
-      if (input.autoCarry) {
-        // 自动带到今天：尽量留原位，只与今天已有纸张相交时沿原 x 向下顺移。
-        let y = sourcePlace.y;
-        const { x, width, height } = sourcePlace;
-        while (y < 20_000) {
-          const overlaps = existingToday.filter(r => x < r.x + r.width && x + width > r.x && y < r.y + r.height && y + height > r.y);
-          if (!overlaps.length) break;
-          const nextY = Math.min(20_000, Math.max(...overlaps.map(r => r.y + r.height + 22)));
-          if (nextY <= y) break;
-          y = nextY;
-        }
-        placement = { ...sourcePlace, y };
-      } else {
-        const y = existingToday.reduce((bottom, row) => Math.max(bottom, row.y + row.height + 22), 38);
-        placement = { ...sourcePlace, x: 40, y, z: 0 };
-      }
+      // 复制附件可能耗时，等原图就绪再看今天的空位，之后同步写入。
+      const y = nextCarryY(this.carryBounds(userId, input.workDate, slot), slot?.y ?? CARRY.y,
+        Math.max(sourcePlace.height, slot?.height ?? 0));
+      if (y === null) return { error: 'space' };
+      const placement = { ...sourcePlace, x: slot?.x ?? CARRY.x, y, z: input.autoCarry ? sourcePlace.z : 0 };
       let copiedBody = body.body;
       if (source.format_version === 2) {
         const parsed = JSON.parse(body.body) as { marks?: Record<string, unknown>; [key: string]: unknown };
@@ -944,18 +1029,18 @@ export class NoteStore {
    * 幂等自动带入：将之前日期中仍开着 autoCarry 且尚未往后接力过的便利贴与涂鸦板复制到今天。
    * 通过 note_reuses 判断是否已接力：一旦往后带过一次，即使当天副本被取消标记或撕掉，也不会再从旧日子复活。
    */
-  async ensureAutoCarried(userId: string, today: string): Promise<void> {
+  async ensureAutoCarried(userId: string, today: string, waterY?: number): Promise<void> {
     const key = `${userId}:${today}`;
     const inflight = this.autoCarryLocks.get(key);
     if (inflight) return inflight;
-    const job = this.runAutoCarry(userId, today).finally(() => {
+    const job = this.runAutoCarry(userId, today, waterY).finally(() => {
       if (this.autoCarryLocks.get(key) === job) this.autoCarryLocks.delete(key);
     });
     this.autoCarryLocks.set(key, job);
     return job;
   }
 
-  private async runAutoCarry(userId: string, today: string): Promise<void> {
+  private async runAutoCarry(userId: string, today: string, waterY?: number): Promise<void> {
     const candidates = this.db.prepare(
       `SELECT * FROM notes
        WHERE user_id = ? AND work_date < ? AND deleted = 0
@@ -964,20 +1049,32 @@ export class NoteStore {
            SELECT 1 FROM note_reuses r
            WHERE r.user_id = notes.user_id AND r.source_id = notes.note_id
          )
-       ORDER BY work_date ASC, z ASC, created_at ASC, note_id ASC`,
+       ORDER BY work_date, y, x, z, created_at, note_id`,
     ).all(userId, today) as NoteRow[];
-    for (const source of candidates) {
-      if (!noteFlags(source).autoCarry) continue;
-      const hash = createHash('sha256').update(`${source.note_id}:${today}`).digest('hex').slice(0, 24);
-      const noteId = `ac-${hash}`;
-      const opId = `op-${noteId}`;
-      try {
-        await this.reuse(userId, {
-          opId, noteId, sourceId: source.note_id, revision: source.content_rev,
-          workDate: today, today: () => today, autoCarry: true,
-        });
-      } catch {
-        // 单条原件异常（如文件丢失）不影响其它贴与当天打开。
+    const rows = carryRows(candidates.filter(source => noteFlags(source).autoCarry));
+    let y = this.autoCarryStart(userId, today, rows, waterY);
+    for (const row of rows) {
+      const slot: CarrySlot = { x: row.x, y, height: row.height, peers: new Set() };
+      for (const source of row.papers) {
+        const hash = createHash('sha256').update(`${source.note_id}:${today}`).digest('hex').slice(0, 24);
+        const noteId = `ac-${hash}`;
+        try {
+          const result = await this.reuse(userId, {
+            opId: `op-${noteId}`, noteId, sourceId: source.note_id, revision: source.content_rev,
+            workDate: today, today: () => today, autoCarry: true,
+          }, slot);
+          if ('error' in result) {
+            if (result.error === 'space') return; // 不记接力回执，下次打开今天再试。
+            continue;
+          }
+          const placed = result.note.placement;
+          slot.peers.add(noteId);
+          slot.x = placed.x + placed.width + CARRY.gap;
+          slot.y = placed.y;
+          y = Math.max(y, placed.y + placed.height + CARRY.gap);
+        } catch {
+          // 单条原件异常（如文件丢失）不影响其它贴与当天打开。
+        }
       }
     }
   }
@@ -1480,7 +1577,11 @@ export function createNotesApi(opts: {
         const date = query.get('date') ?? today;
         if (!isValidDateKey(date)) return bad('日期格式不对');
         if (date > today) return bad('还不能看未来的日子');
-        if (date === today) await store.ensureAutoCarried(userId, today);
+        if (date === today) {
+          const hint = query.get('waterY');
+          const waterY = hint && /^\d{1,5}$/.test(hint) ? Number(hint) : undefined;
+          await store.ensureAutoCarried(userId, today, waterY);
+        }
         const plan = date === today ? store.get(userId, dailyPlanId(date)) : null;
         return {
           status: 200,
@@ -1615,7 +1716,8 @@ export function createNotesApi(opts: {
           const result = await store.reuse(userId, { opId: body.opId, noteId: body.noteId, sourceId: body.sourceId,
             revision: body.revision, workDate: today, today: () => dayKeyInZone(clock(), timezone) });
           if ('error' in result) {
-            const messages = { source: '原件已变更或无法打开，请刷新后再试', images: '原件的图片无法复制', day: '已经跨日，请重新打开原件' };
+            const messages = { source: '原件已变更或无法打开，请刷新后再试', images: '原件的图片无法复制', day: '已经跨日，请重新打开原件',
+              space: '今天的画板没有空位，请先腾出位置再试' };
             return { status: 409, body: { error: messages[result.error] } };
           }
           return withSketchAssets(userId, { status: 200, body: { ok: true, note: result.note } });

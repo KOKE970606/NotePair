@@ -179,6 +179,19 @@
   left: 0;
   width: 100%;
   height: 42px;
+  display: flex;
+  gap: 8px;
+  padding: 0 9px;
+  align-items: center;
+  background: #e5e0ee url(../../../assets/looseleaf/note-fiber.svg);
+}
+.dy-space .dy-collapsed img,
+.dy-space .dy-collapsed svg {
+  width: 21px;
+  height: 21px;
+}
+.dy-space .dy-collapsed svg {
+  margin-left: auto;
 }
 .dy-space .dy-mouse {
   position: absolute;

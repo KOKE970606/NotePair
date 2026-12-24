@@ -85,4 +85,4 @@ function writeTextSync(file, text) {
   }
 }
 
-module.exports = { writeDurable, writeTextSync };
+module.exports = { writeDurable, writeTextSync, renameRetry };

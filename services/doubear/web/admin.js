@@ -98,6 +98,7 @@ function fmtTime(ts) {
   return d.toLocaleString(NotePair.locale, { hourCycle: 'h23' });
 }
 
+let hostUpdateSupported = false, updateTimer, updateRequest = 0, updateState, pendingVersion = '';
 function show(which) {
   document.body.dataset.view = which;
   updateTitle();
@@ -106,6 +107,13 @@ function show(which) {
   $('panel').hidden = which !== 'panel';
   $('logout').hidden = personal || which !== 'panel';
   if (which !== 'panel') {
+    if (hostUpdateSupported) {
+      clearTimeout(updateTimer);
+      updateRequest++;
+      updateState = undefined;
+      pendingVersion = '';
+      $('hostUpdate').hidden = true;
+    }
     $('badge').hidden = true;
     $('sessionMsg').hidden = true;
   }
@@ -127,6 +135,7 @@ function go(page, remember = true) {
   if (page === 'background') void loadBackground();
   if (page === 'backups') void loadBackups();
   if (page === 'host') void loadHost();
+  if (hostUpdateSupported && updateState) paintUpdate();
 }
 for (const tab of document.querySelectorAll('.toc button')) tab.addEventListener('click', () => go(tab.dataset.page));
 
@@ -613,8 +622,60 @@ async function loadKb() {
   return true;
 }
 
+// 仅官方自部署包的本机管理页启用。轮询只读状态，只有管理员按下的那一次会发升级请求。
+const updateMessages = {
+  checking: 'hostChecking', current: 'hostCurrent', ready: 'hostReady', offline: 'hostOffline',
+  downloading: 'hostDownloading', saving: 'hostSaving', restarting: 'hostRestarting',
+  updated: 'hostUpdated', busy: 'hostBusy', backupFailed: 'hostBackupFailed',
+  downloadFailed: 'hostDownloadFailed', rolledBack: 'hostRollback',
+};
+const updateRetry = ['downloadFailed', 'backupFailed', 'rolledBack', 'busy'];
+function paintUpdate() {
+  const { phase, current, target, notes } = updateState;
+  $('hostUpdate').hidden = !target && $('page-host').hidden;
+  bind($('hostUpdateTitle'), word(target ? 'hostNew' : 'hostVersion', { current, target }));
+  bind($('hostUpdateNotes'), () => notes?.[NotePair.locale === 'en' ? 'en' : 'zh'] ?? '');
+  const retry = updateRetry.includes(phase);
+  msg($('hostUpdateMsg'), word(updateMessages[phase], { current }), retry ? 'bad' : phase === 'updated' ? 'good' : '');
+  $('hostInstall').hidden = !target || (phase !== 'ready' && !retry);
+  $('hostInstall').disabled = !!pendingVersion;
+  bind($('hostInstall'), word(retry ? 'hostRetry' : 'hostInstall', { target }));
+}
+
+async function pollUpdate(install) {
+  clearTimeout(updateTimer);
+  const request = ++updateRequest;
+  const response = await api('/api/admin/host-update', install ? { target: install } : undefined);
+  if (request !== updateRequest || document.body.dataset.view !== 'panel') return;
+  if (response.status === 401) {
+    // 主机切换后原来的管理会话失效。先核对实际版本，再提示重新登录。
+    const actual = pendingVersion && await api('/api/version');
+    if (request !== updateRequest) return;
+    const success = actual?.ok && actual.data.version === pendingVersion;
+    const key = !actual?.ok ? 'expired' : success ? 'hostUpdatedLogin' : 'hostRollbackLogin';
+    show('login');
+    msg($('loginMsg'), word(key, { current: actual?.data?.version }), success ? 'good' : 'bad');
+    return;
+  }
+  if ((response.ok || response.status === 409) && Object.hasOwn(updateMessages, response.data.phase)) {
+    updateState = response.data;
+    pendingVersion = ['downloading', 'saving', 'restarting'].includes(updateState.phase) ? updateState.target : '';
+    paintUpdate();
+  } else if (pendingVersion) {
+    msg($('hostUpdateMsg'), word('hostReconnect'));
+  }
+  updateTimer = setTimeout(pollUpdate, pendingVersion || updateState?.phase === 'checking' ? 1200 : 30000);
+}
+$('hostInstall').addEventListener('click', () => {
+  if (!hostUpdateSupported || pendingVersion || !updateState?.target) return;
+  pendingVersion = updateState.target;
+  $('hostInstall').disabled = true;
+  void pollUpdate(pendingVersion);
+});
+
 async function enterPanel() {
   show('panel');
+  if (hostUpdateSupported) void pollUpdate();
   // 即使取信延迟或中断，空表单的标题、按钮和读屏名称也要齐全。
   refreshLetter();
   const loaded = await loadSettings();
@@ -626,6 +687,7 @@ async function enterPanel() {
 async function boot() {
   const { ok, data } = await api('/api/admin/status');
   if (!ok || !(data.solo || typeof data.passwordSet === 'boolean') || (personal && !data.solo)) throw Error('status');
+  hostUpdateSupported = !data.solo && data.hostUpdate === true;
   if (data.solo) {
     personal = true;
     label(document.querySelector('#page-model h2'), 'myAI');

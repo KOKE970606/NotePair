@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/assets/looseleaf/theme.css" />
     <link rel="stylesheet" href="/assets/looseleaf/letter.css" />
     <link rel="stylesheet" href="/assets/looseleaf/brand.css" />
-    <link rel="stylesheet" href="/web/admin.css?v=7" />
+    <link rel="stylesheet" href="/web/admin.css?v=8" />
   </head>
   <body data-looseleaf="admin" data-view="loading">
     <div class="admin-book">
@@ -73,6 +73,12 @@
         </nav>
 
         <div class="pages">
+          <section id="hostUpdate" class="sheet" hidden>
+            <h2 class="tape-title green small" id="hostUpdateTitle"></h2>
+            <p class="hint" id="hostUpdateNotes"></p>
+            <p class="msg" id="hostUpdateMsg" role="status"></p>
+            <button class="tape-btn" id="hostInstall" type="button" hidden></button>
+          </section>
           <!-- 寄信：左边写，右边是桌面上拆开时的样子；底下一排已有的信。 -->
           <section id="page-letters" class="page" data-page="letters" hidden>
             <div class="letter-desk">
@@ -252,6 +258,6 @@
     <script src="/assets/looseleaf/letter-words.js"></script>
     <script src="/assets/looseleaf/letter.js"></script>
     <script src="/assets/looseleaf/admin-words.js"></script>
-    <script type="module" src="/web/admin.js?v=7"></script>
+    <script type="module" src="/web/admin.js?v=8"></script>
   </body>
 </html>

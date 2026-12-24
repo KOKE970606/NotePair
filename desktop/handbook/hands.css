@@ -1,0 +1,476 @@
+/* 保留手册封面与目录，动手页用一页示范配一张手写提示纸。 */
+
+#db-story:has(#db-stage:not([hidden])) {
+  width: min(100%, (100vh - var(--bar) - 4px) * 1.588);
+  min-width: min(100%, 730px);
+}
+#db-story #db-stage {
+  padding: 0 2.35cqw;
+}
+#db-story header {
+  min-height: 5.85cqw;
+}
+#db-story header h2 {
+  font-size: 2.26cqw;
+  line-height: 1.25;
+  background: linear-gradient(transparent 78%, #ffe499b3 78% 93%, transparent 93%);
+  padding-inline: 0.24em;
+}
+#db-story header #scene-counter {
+  font-size: 1.6cqw;
+  color: #715f4e;
+}
+#db-story header button,
+#db-story footer button {
+  font-size: 1.65cqw;
+  min-height: 3.5cqw;
+  line-height: 1.3;
+}
+#db-story .db-scene {
+  display: grid;
+  grid-template-columns: 67.45cqw 1fr;
+  gap: 1.98cqw;
+  isolation: isolate;
+}
+#db-story .db-preview {
+  width: 100%;
+  aspect-ratio: 810/594;
+  cursor: pointer;
+  box-shadow:
+    0 0 0 1px #85674821,
+    0 2px 7px #53422a21;
+  border-radius: 0.74cqw;
+  isolation: isolate;
+}
+#db-story #db-window,
+#db-story #db-detail {
+  will-change: transform;
+}
+#db-story .pasteSurface {
+  position: absolute;
+  inset: 31% 1% 1% 1%;
+  background: #f3f1e8;
+}
+#db-story .maskPic {
+  position: absolute;
+  inset: 0;
+  background-size: 100% 100%;
+  transform-origin: 17% 61%;
+  clip-path: inset(31% 68.2% 1% 1%);
+}
+#db-story .maskPic.views {
+  clip-path: inset(31% 1% 1% 31.8%);
+  transform-origin: 61% 63%;
+}
+#db-story .wallHost {
+  position: absolute;
+  inset: 0;
+}
+#db-story .how {
+  position: relative;
+  align-self: stretch;
+  min-height: 0;
+  contain: size;
+  display: flex;
+  flex-direction: column;
+  padding: 2.23cqw 1.53cqw 1.15cqw;
+  background:
+    url(../../assets/looseleaf/paper-grain.svg), linear-gradient(112deg, #fffdf6, #fffcf4 85%, #fbf4e8);
+  border-radius: 0.22cqw 0.49cqw 0.28cqw 0.35cqw;
+  box-shadow:
+    0 1px 2px #8d684a24,
+    0 0.3cqw 0.76cqw #583d2f1c;
+}
+#db-story .how:before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  top: -0.65cqw;
+  width: 8.6cqw;
+  left: 32%;
+  height: 1.65cqw;
+  rotate: -3deg;
+  background: repeating-linear-gradient(118deg, #ffffff38 0 0.42cqw, transparent 0.42cqw 1.2cqw), #99cdbdbf;
+  clip-path: polygon(1% 2%, 100% 0, 97% 22%, 100% 46%, 96% 70%, 100% 98%, 0 100%, 4% 70%, 0 43%, 3% 19%);
+}
+#db-story .how-head,
+.tipsTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 1.92cqw;
+  color: #3d5b68;
+  line-height: 1.55;
+  padding-bottom: 0.62cqw;
+  border-bottom: 1px dashed #ab96816e;
+}
+#stepNum {
+  font-size: 1.48cqw;
+  color: #8c7665;
+}
+#outline {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0.33cqw;
+  padding: 1cqw 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+#db-story #outline button {
+  text-align: left;
+  display: grid;
+  flex: none;
+  grid-template-columns: 2.13cqw 1fr;
+  column-gap: 0.68cqw;
+  align-items: baseline;
+  padding: 0.68cqw 0;
+  line-height: 1.42;
+  color: #6e6054;
+}
+#outline button .count {
+  font-size: 1.4cqw;
+  display: grid;
+  place-items: center;
+  border: 0.115cqw solid #a5937c99;
+  align-self: start;
+  border-radius: 50% 45% 50% 43%;
+  width: 2.06cqw;
+  height: 2.06cqw;
+  line-height: 1;
+  rotate: -4deg;
+  margin-top: 0.16cqw;
+}
+#outline button .do {
+  font-size: 1.67cqw;
+}
+#outline button b {
+  font-weight: 400;
+}
+#db-story #outline button.past .count {
+  background: #e3efe7;
+  color: #416755;
+  border-color: #aacdbb;
+}
+#db-story #outline button[aria-current='step'] {
+  color: #244e6b;
+}
+#outline button[aria-current='step'] .count {
+  border-color: #417284;
+  background: #417284;
+  color: #fff;
+}
+#outline button[aria-current='step'] b {
+  background: linear-gradient(transparent 63%, #ffe397 63% 93%, transparent 93%);
+  -webkit-text-stroke: 0.022em;
+}
+#outline .why {
+  grid-column: 2;
+  line-height: 1.6;
+  font-size: 1.56cqw;
+  color: #504337;
+  margin-top: 0.55cqw;
+  animation: handbook-appear 0.18s ease-out;
+}
+#db-story #outline .db-sign {
+  display: inline-block;
+  width: 1.95cqw;
+  height: 1.95cqw;
+  vertical-align: -0.39cqw;
+  margin-right: 0.1cqw;
+}
+#db-story #outline button:hover .do {
+  color: #24618b;
+  text-decoration: underline;
+  text-decoration-color: #95bcba;
+  text-underline-offset: 0.25em;
+}
+#db-story button[data-go='tips'] {
+  margin-top: auto;
+  text-align: left;
+  color: #395971;
+  font-size: 1.53cqw;
+  border-top: 1px dashed #ab96816e;
+  padding-top: 1cqw;
+  line-height: 1.6;
+}
+#db-story button[data-go='tips']:after {
+  content: '›';
+  float: right;
+  font-size: 1.3em;
+  line-height: 1.15;
+}
+#tipsPanel {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: 0 1.48cqw 1.3cqw;
+  overflow: auto;
+  background: url(../../assets/looseleaf/paper-grain.svg), #fffbeb;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  animation: handbook-appear 0.21s ease-out;
+}
+/* 长说明可独立滚动，收起按钮始终留在纸张顶部。 */
+#tipsPanel .tipsTop {
+  position: sticky;
+  top: 0;
+  padding-top: 1.85cqw;
+  background: inherit;
+}
+#tipsPanel ul {
+  padding: 0 0 0 1.56cqw;
+  margin: 0.9cqw 0;
+  font-size: 1.44cqw;
+  line-height: 1.55;
+}
+#tipsPanel li {
+  margin-bottom: 1.02cqw;
+}
+#tipsPanel li::marker {
+  color: #b57345;
+}
+#db-story .tipsTop button {
+  font: 2.5cqw/1 var(--hand);
+}
+#db-story .ruler {
+  display: flex;
+  gap: 1.44cqw;
+  align-items: center;
+  height: 2.58cqw;
+  margin-top: 0.32cqw;
+}
+#elapsed {
+  font:
+    1.24cqw/1.2 'Segoe UI',
+    sans-serif;
+  color: #736356;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  min-width: 7.5em;
+  text-align: right;
+}
+#scrub {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: none;
+  margin: 0;
+  appearance: none;
+  height: 100%;
+  cursor: pointer;
+  accent-color: #42717c;
+}
+#scrub::-webkit-slider-runnable-track {
+  height: 0.32cqw;
+  border-radius: 1cqw;
+  background: linear-gradient(90deg, #649697 var(--played), #dfd8c9 var(--played));
+}
+#scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: 1.22cqw;
+  height: 1.22cqw;
+  border-radius: 55% 47% 52% 49%;
+  background: #fffaf0;
+  border: 0.23cqw solid #4a7980;
+  margin-top: -0.45cqw;
+}
+#db-story footer {
+  display: flex;
+  align-items: center;
+  gap: 1.2cqw;
+  min-height: 4.46cqw;
+}
+#db-story footer button {
+  padding: 0.34cqw 0.74cqw;
+  font-size: 1.57cqw;
+}
+#db-story footer button[data-go='pause'] {
+  min-width: 5.4em;
+}
+#db-story footer [data-go='again'] svg {
+  margin: 0;
+}
+#db-story footer [data-go='prevStep'] {
+  margin-left: auto;
+}
+#db-story footer [data-go='auto'] {
+  margin-left: auto;
+  position: relative;
+}
+#db-story footer [data-go='auto']:before {
+  content: '';
+  display: inline-block;
+  width: 0.74em;
+  height: 0.74em;
+  border: 1px solid #857461;
+  border-radius: 3px;
+  margin-right: 0.33em;
+  vertical-align: 0;
+}
+#db-story footer [data-go='auto'][aria-pressed='true']:before {
+  background: url(../../assets/looseleaf/checkbox-checked.svg) center/contain no-repeat;
+  border-color: transparent;
+}
+#db-story footer [data-go='auto'][aria-pressed='true'] {
+  background: none;
+}
+#db-story footer #db-next {
+  margin-left: 0.8cqw;
+}
+#db-story button:disabled {
+  opacity: 0.36;
+  pointer-events: none;
+}
+#db-story button:focus-visible {
+  outline: 2px dashed #5494a7;
+  outline-offset: 1px;
+}
+:lang(en) #db-story #outline .do {
+  font-size: 1.62cqw;
+  line-height: 1.34;
+}
+:lang(en) #db-story #outline .why {
+  font-size: 1.48cqw;
+  line-height: 1.4;
+}
+:lang(en) #db-story #tipsPanel ul {
+  font-size: 1.38cqw;
+  line-height: 1.4;
+}
+:lang(en)
+  #db-story
+  #db-shelf:has([data-go='manual'][aria-pressed='true'])
+  .bear-rack
+  .db-mini.bear-card
+  strong {
+  font-size: 1.39cqw;
+}
+@keyframes handbook-appear {
+  from {
+    opacity: 0.3;
+    transform: translateY(0.2em);
+  }
+}
+@media (max-width: 730px) {
+  #db-story:has(#db-stage:not([hidden])) {
+    width: 100%;
+  }
+  #db-story #db-stage {
+    padding: 0 3vw;
+  }
+  #db-story .db-scene {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+  }
+  #db-story .how {
+    width: 100%;
+    contain: none;
+    padding: 16px;
+    min-height: 246px;
+  }
+  #db-story .db-preview {
+    max-width: 100%;
+    border-radius: 6px;
+  }
+  #db-story header {
+    height: 54px;
+    gap: 8px;
+  }
+  #db-story header h2 {
+    font-size: clamp(14px, 3.8vw, 19px);
+    text-align: center;
+  }
+  #db-story header button,
+  #db-story header #scene-counter,
+  #stepNum {
+    font-size: 12px;
+  }
+  #db-story .how-head,
+  .tipsTop {
+    font-size: 18px;
+  }
+  #db-story #outline button {
+    grid-template-columns: 23px 1fr;
+    column-gap: 8px;
+    padding: 5px 0;
+  }
+  #db-story #outline .count {
+    width: 21px;
+    height: 21px;
+    font-size: 15px;
+  }
+  #db-story #outline .do,
+  :lang(en) #db-story #outline .do {
+    font-size: 16px;
+  }
+  #db-story #outline .why,
+  :lang(en) #db-story #outline .why,
+  #db-story button[data-go='tips'],
+  #tipsPanel ul,
+  :lang(en) #db-story #tipsPanel ul {
+    font-size: 14px;
+  }
+  #db-story #outline .db-sign {
+    width: 18px;
+    height: 18px;
+  }
+  #tipsPanel {
+    padding: 0 16px 16px;
+  }
+  #tipsPanel .tipsTop {
+    padding-top: 16px;
+  }
+  #db-story .tipsTop button {
+    font-size: 24px;
+  }
+  #db-story .ruler {
+    height: 25px;
+  }
+  #elapsed {
+    font-size: 13px;
+  }
+  #db-story footer {
+    flex-wrap: wrap;
+    gap: 3px 7px;
+    padding-bottom: 10px;
+  }
+  #db-story footer button {
+    font-size: 14px;
+    padding: 4px 6px;
+    min-height: 32px;
+  }
+  #db-story footer [data-go='auto'] {
+    margin-left: 0;
+  }
+  #db-story footer #db-next {
+    margin-left: auto;
+  }
+  #scrub::-webkit-slider-runnable-track {
+    height: 3px;
+  }
+  #scrub::-webkit-slider-thumb {
+    width: 12px;
+    height: 12px;
+    margin-top: -4px;
+    border-width: 2px;
+  }
+  #db-story .how:before {
+    height: 12px;
+    width: 60px;
+    top: -5px;
+    left: 42%;
+  }
+  :lang(en)
+    #db-story
+    #db-shelf:has([data-go='manual'][aria-pressed='true'])
+    .bear-rack
+    .db-mini.bear-card
+    strong {
+    font-size: 2.6cqw;
+  }
+}

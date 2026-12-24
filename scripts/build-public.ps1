@@ -6,9 +6,24 @@ param(
   [Parameter(Mandatory)][string]$OutputDir,
   [string]$NodeLicense,
   # 开源发布从隔离的源码快照编译，仅复用本机的已安装构建工具。
-  [string]$ToolsDesktop
+  [string]$ToolsDesktop,
+  [ValidateSet('stable','acceptance')][string]$OfficialChannel,
+  [string]$OfficialKeyFile,
+  [string]$OfficialNotesFile,
+  # 仅 build-local-solo.ps1 传入。与正式发行快照互斥，永远不读签名私钥。
+  [string]$LocalSoloSource,
+  [string]$LocalSoloPublicKey
 )
 $ErrorActionPreference = 'Stop'
+$localSolo = $PSBoundParameters.ContainsKey('LocalSoloSource') -or $PSBoundParameters.ContainsKey('LocalSoloPublicKey')
+$official = $PSBoundParameters.ContainsKey('OfficialChannel') -or $PSBoundParameters.ContainsKey('OfficialKeyFile') -or $PSBoundParameters.ContainsKey('OfficialNotesFile')
+if ($official -and ($localSolo -or -not $OfficialChannel -or -not $OfficialKeyFile)) {
+  throw '官方构建须单独指定渠道和仓库外密钥，不能与本机打包混用。'
+}
+if ($localSolo -and ($ToolsDesktop -or $LocalSoloSource -cnotmatch '^[a-f0-9]{64}\z' -or
+    $LocalSoloPublicKey -cnotmatch '^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=\z')) {
+  throw '本机构建需要独立的单机来源与公钥，不能用于公开发行快照。'
+}
 . (Join-Path $PSScriptRoot 'desktop-package.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 $desktop = Join-Path $repo 'desktop'
@@ -20,11 +35,23 @@ $pkg = Get-Content "$desktop\package.json" -Raw -Encoding utf8 | ConvertFrom-Jso
 $out = [IO.Path]::GetFullPath($OutputDir)
 if (Test-Path -LiteralPath $out) { throw '为避免覆盖已验证的安装包，输出目录需使用新名字。' }
 $stageRoot = Join-Path $desktop ('build\public-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+if ($localSolo -and $env:DOUBEAR_VERIFY_LOCAL_SOLO -eq '1') {
+  # 双击检核的两套组装文件同虚构手账放在一起，不在仓库里留下可执行程序。
+  $stageRoot = Join-Path ([IO.Path]::GetTempPath()) ('stage-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+}
 New-Item -ItemType Directory -Path $out,$stageRoot | Out-Null
 Write-Host "组装目录 $stageRoot"
 $node = (Get-Command node.exe).Source
 if ((Get-FileHash $node).Hash -ne '63C259C81E5D472B5F11C8D506070130CB04A1ECF84B80377A34ED6EC9048088') {
   throw '请使用 Node.js 官方 Windows x64 v24.14.0，或核对新版校验值与许可后再打包。'
+}
+if ($official) {
+  $signer = Join-Path $PSScriptRoot 'sign-official.mjs'
+  $toolRepo = Split-Path -Parent $ToolsDesktop
+  $keyInfo = & $node $signer identity $OfficialChannel $OfficialKeyFile $toolRepo
+  if ($LASTEXITCODE -ne 0) { throw '未能核对官方签名密钥。' }
+  $officialInfo = $keyInfo | ConvertFrom-Json
+  if ($officialInfo.source -cnotmatch '^official-(stable|acceptance)-[0-9a-f]{64}\z') { throw '官方来源标识有误。' }
 }
 if (-not $NodeLicense) {
   $NodeLicense = Join-Path $stageRoot 'node-LICENSE.txt'
@@ -47,6 +74,13 @@ function Copy-PublicHost($Dest) {
     } else {
       $files = @(git -C $repo ls-files -- "services/doubear/$part")
       if ($LASTEXITCODE -ne 0) { throw "无法读取 $part 文件清单" }
+      # 开发中的主机更新模块未提交时也要随单机内置服务一起验证。只补这三项。
+      if ($part -eq 'src') {
+        foreach ($name in 'host-launcher.ts','host-archive.ts','official-host.ts') {
+          $item = "services/doubear/src/$name"
+          if ($item -notin $files -and (Test-Path -LiteralPath (Join-Path $repo $item))) { $files += $item }
+        }
+      }
     }
     if (-not $files.Count) { throw "没有找到 $part 文件清单" }
     foreach ($file in $files) {
@@ -62,17 +96,28 @@ function Copy-PublicHost($Dest) {
   Copy-Item -LiteralPath $NodeLicense -Destination "$Dest\licenses\Node.js-LICENSE.txt"
   Write-PublicText "$Dest\desktop\version.json" (@{ version=$Version } | ConvertTo-Json)
 }
-$hostDir = Join-Path $stageRoot 'DouBear-Host'
-New-Item -ItemType Directory $hostDir | Out-Null
-Copy-DouBearExtraResources $desktop $hostDir ($pkg.build.extraResources | Where-Object { $_.to -in @('assets/looseleaf','assets/fonts','licenses') })
-Copy-PublicHost $hostDir
-foreach ($file in 'Start.bat','Start-LAN.bat','使用说明.md') {
-  Copy-Item -LiteralPath "$PSScriptRoot\public-host\$file" -Destination $hostDir
+$editions = 'Solo','Client'
+if ($localSolo) {
+  $editions = @('Solo')
+} else {
+  $hostDir = Join-Path $stageRoot 'DouBear-Host'
+  New-Item -ItemType Directory $hostDir | Out-Null
+  Copy-DouBearExtraResources $desktop $hostDir ($pkg.build.extraResources | Where-Object { $_.to -in @('assets/looseleaf','assets/fonts','licenses') })
+  Copy-PublicHost $hostDir
+  Copy-Item -LiteralPath "$desktop\official-feed.cjs" -Destination "$hostDir\desktop"
+  $hostConfig = @{ edition='host' }
+  if ($official) { $hostConfig.officialUpdate = $officialInfo.identity }
+  Write-PublicText "$hostDir\desktop\app-config.json" ($hostConfig | ConvertTo-Json -Depth 4)
+  foreach ($file in 'Start.bat','Start-LAN.bat','使用说明.md') {
+    Copy-Item -LiteralPath "$PSScriptRoot\public-host\$file" -Destination $hostDir
+  }
+  Compress-Archive -LiteralPath $hostDir -DestinationPath "$out\DouBear-Host-$Version-win-x64.zip" -CompressionLevel Optimal
 }
-Compress-Archive -LiteralPath $hostDir -DestinationPath "$out\DouBear-Host-$Version-win-x64.zip" -CompressionLevel Optimal
-& "$PSScriptRoot\build-keycount.ps1" -Force
-& "$PSScriptRoot\build-tray-helper.ps1" -Force
-foreach ($edition in 'Solo','Client') {
+if (-not $localSolo) {
+  & "$PSScriptRoot\build-keycount.ps1" -Force
+  & "$PSScriptRoot\build-tray-helper.ps1" -Force
+}
+foreach ($edition in $editions) {
   $solo = $edition -eq 'Solo'
   $product = "DouBear$edition"
   $shortcut = if ($solo) { 'NotePair · Standalone' } else { 'NotePair · Self-hosted Client' }
@@ -84,13 +129,27 @@ foreach ($edition in 'Solo','Client') {
   $app = Join-Path $resources 'app'
   New-Item -ItemType Directory -Path $app | Out-Null
   foreach ($entry in $pkg.build.files) {
+    if ($localSolo -and $entry -in 'keycount/keycount.exe','tray-helper/tray-helper.exe') { continue }
     if ($entry -ne 'app-config.json') { Copy-DouBearAppEntry $desktop $app $entry }
+  }
+  if ($localSolo) {
+    # 本机打包不替换仓库开发或检核中的小助手。
+    New-Item -ItemType Directory -Path "$app\keycount","$app\tray-helper" -Force | Out-Null
+    & "$PSScriptRoot\build-keycount.ps1" -Force -OutputDir "$app\keycount"
+    & "$PSScriptRoot\build-tray-helper.ps1" -Force -OutputDir "$app\tray-helper"
   }
   Copy-DouBearExtraResources $desktop $resources $pkg.build.extraResources
   if ($solo) { Copy-PublicHost $resources }
+  elseif ($official) {
+    Copy-Item -LiteralPath $node -Destination "$resources\node.exe"
+    Copy-Item -LiteralPath $NodeLicense -Destination "$resources\licenses\Node.js-LICENSE.txt"
+  }
   $metadata = @{ name=$product.ToLowerInvariant(); productName=$product; main='main.cjs'; version=$Version; author='DouBear'; license=$pkg.license }
   Write-PublicText "$app\package.json" ($metadata | ConvertTo-Json)
-  Write-PublicText "$app\app-config.json" (@{ edition=$edition.ToLowerInvariant(); serverUrl='http://127.0.0.1:16831' } | ConvertTo-Json)
+  $appConfig = @{ edition=$edition.ToLowerInvariant(); serverUrl='http://127.0.0.1:16831' }
+  if ($localSolo) { $appConfig.localBuild = @{ source=$LocalSoloSource; publicKey=$LocalSoloPublicKey } }
+  if ($official) { $appConfig.officialUpdate = $officialInfo.identity }
+  Write-PublicText "$app\app-config.json" ($appConfig | ConvertTo-Json)
   $rcedit = Join-Path $modules 'electron-winstaller\vendor\rcedit.exe'
   if (Test-Path $rcedit) {
     & $rcedit "$stage\$product.exe" --set-icon "$desktop\assets\icon.ico" --set-file-version "$Version.0" --set-product-version "$Version.0" --set-version-string ProductName $product --set-version-string FileDescription $shortcut --set-version-string CompanyName 'DouBear'
@@ -111,15 +170,41 @@ foreach ($edition in 'Solo','Client') {
     extraMetadata=$metadata
     directories=@{output=$out}
   }
+  if ($localSolo) {
+    # 只给本机版追加来源，原脚本按字节复制，避免将仓库路径拼进 NSIS 源码。
+    Copy-Item -LiteralPath (Join-Path $desktop $config.nsis.include) -Destination "$stageRoot\np-installer.nsh"
+    $config.nsis.include = Join-Path $stageRoot 'np-local.nsh'
+    $config.nsis.allowElevation = $false
+    $header = '!define NP_LOCAL_SOURCE "' + $LocalSoloSource + '"' + [Environment]::NewLine
+    Write-PublicText $config.nsis.include ($header + '!include "${__FILEDIR__}\np-installer.nsh"' + [Environment]::NewLine)
+  }
+  if ($official) {
+    Copy-Item -LiteralPath (Join-Path $desktop $config.nsis.include) -Destination "$stageRoot\np-installer.nsh" -Force
+    $config.nsis.include = Join-Path $stageRoot 'np-official.nsh'
+    $config.nsis.allowElevation = $false
+    $header = '!define NP_OFFICIAL_SOURCE "' + $officialInfo.source + '"' + [Environment]::NewLine
+    Write-PublicText $config.nsis.include ($header + '!include "${__FILEDIR__}\np-installer.nsh"' + [Environment]::NewLine)
+  }
   $configPath = Join-Path $stageRoot "$product.json"
   Write-PublicText $configPath ($config | ConvertTo-Json -Depth 10)
   Push-Location $desktop
   try {
     & "$modules\.bin\electron-builder.cmd" --prepackaged $stage --win nsis --x64 --config $configPath --publish never
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$out\$artifact")) { throw "$edition 安装包构建失败" }
+    if ($localSolo -or $official) {
+      $installer = Get-Item -LiteralPath "$out\$artifact"
+      if (($installer.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+          [Diagnostics.FileVersionInfo]::GetVersionInfo($installer.FullName).ProductVersion -cne $Version) {
+        throw '安装包类型或产品版本不符。'
+      }
+    }
   } finally { Pop-Location }
 }
 Get-ChildItem -LiteralPath $out -File | Where-Object Extension -in '.exe','.zip' | ForEach-Object {
   (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name
 } | Set-Content -Encoding ascii -LiteralPath "$out\SHA256SUMS.txt"
-Write-Host "试用包已放在 $out。没有发布、安装或重启任何主机。"
+if ($official) {
+  & $node $signer sign $OfficialChannel $OfficialKeyFile $toolRepo $Version $out $officialInfo.identity.publicKey $OfficialNotesFile
+  if ($LASTEXITCODE -ne 0) { throw '官方更新清单签名失败，不能发布。' }
+}
+if (-not $localSolo) { Write-Host "候选包已放在 $out。没有发布、安装或重启任何主机。" }

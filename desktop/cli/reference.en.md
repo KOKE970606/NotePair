@@ -10,7 +10,7 @@ In the development build you can read both documents offline. From the repositor
 
 Agents must use the CLI exclusively to operate NotePair, including verification. If a command is missing, report what remains unfinished. Never use Computer Use as a substitute. See the [white paper](guide.en.md) for quick entries.
 
-**The CLI connects to the running edition by default.** In the standalone installation directory, try `.\resources\node.exe .\resources\app\cli\doubear.cjs drink water milk`. If multiple editions are running, select one with `--target solo`, `--target client`, `--target personal` or `--check`. Never write with an ambiguous target. The CLI won’t switch editions if the selected one is unreachable.
+**The CLI connects to the running edition by default.** In the installation directory of the official standalone app or the official 0.7 self-hosted client, try `.\resources\node.exe .\resources\app\cli\doubear.cjs drink water milk`. If multiple editions are running, select one with `--target solo`, `--target client`, `--target personal` or `--check`. Never write with an ambiguous target. The CLI won’t switch editions if the selected one is unreachable.
 
 Run the development check examples below from the repository root. With `--check`, the journal is a copy. **Desktop boxes still connect to the real Windows desktop.** Each client has its own settings.
 
@@ -312,7 +312,7 @@ Processing requires a matching updated host. Empty sketchboards, titles alone an
 
 Ordinary sticky notes and sketchboards both support these flags.
 
-- `--auto-carry` / `--no-auto-carry` controls automatic copying. When enabled, opening the journal each day makes one copy for that day without duplicates. It keeps the position whenever possible, shifting down only to avoid existing sheets. Each copy inherits the flag. Clear it or tear off today’s copy to end the chain. Earlier days won’t restart it.
+- `--auto-carry` / `--no-auto-carry` controls automatic copying. When enabled, opening the journal each day makes one copy for that day without duplicates. Copies start in open space near the top of today’s board. They follow the original top-to-bottom order, keeping sheets in the same row from left to right when space allows. Each copy inherits the flag. Clear it or tear off today’s copy to end the chain. Earlier days won’t restart it.
 - `--skip-review` / `--no-skip-review` controls exclusion from daily digests and memory recall. Exclusion covers the note and its embedded pictures or the sketchboard. Either can still be starred independently for the knowledge base.
 - Supported commands are `note create`, `note update` (flags alone allowed), `sketch create`, `sketch update` (flags alone allowed) and `sketch patch` (flags alone allowed without `--json`).
 - On readback, `note list/read`, `sketch list/read` and `journal day` return the booleans `autoCarry` and `skipReview`. Replacing text or editing with `sketch patch` preserves any unspecified flags.
