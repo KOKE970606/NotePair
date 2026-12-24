@@ -7,16 +7,21 @@ import { reviewLanguage } from './review-language.ts';
 import { loadSettings, saveWorkReports } from './settings.ts';
 import { listWorkGit } from './work-git.ts';
 import { createWorkSources, type WorkEvent } from './work-sources.ts';
-import { dayMaterial, weekMaterial, summarizeWork, type Period, type Summary, type Report } from './work-summary.ts';
+import { dayMaterial, weekMaterial, summarizeWork, type Period, type Summary, type Report, type WorkIssue } from './work-summary.ts';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const RETRY = 15 * MINUTE;
 const DAY = 86400000;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const offset = (date: string, days: number) => new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10);
 const monday = (date: string) => offset(date, -((new Date(date).getUTCDay() + 6) % 7));
 type State = Pause | 'running' | 'idle' | 'missing';
-type Job = { date: string; kind: Period; hash: string; input?: ReturnType<typeof dayMaterial>; parts: Summary[] };
+type Outcome = State | { issue: WorkIssue; next?: number };
+type Job = {
+  date: string; kind: Period; hash: string; input?: ReturnType<typeof dayMaterial>; parts: Summary[];
+  retry?: { at: number; issue: WorkIssue }; size?: number;
+};
 
 export function createWorkReports(opts: {
   db: DatabaseSync; user: string; root: string; today: () => string; timezone: string;
@@ -37,6 +42,7 @@ export function createWorkReports(opts: {
   let queue: Job[] = [];
   let stopped = false, busy = false, generation = 0, next = 0, rescan = 0, lastDay = '';
   let state: State = 'off';
+  let issue: WorkIssue | undefined;
 
   function read(kind: Period, date?: string) {
     const enabled = loadSettings(root).workReports === true;
@@ -47,13 +53,14 @@ export function createWorkReports(opts: {
     return { today: today(), status: {
       enabled, state: !enabled ? 'off' : state === 'off' ? 'idle' : state,
       pending: enabled ? queue.length : 0, days: days.length, weeks: weeks.length,
+      ...(enabled && state === 'retry' && issue && { issue }),
     }, dates, report: row ? JSON.parse(String(row.report_json)) as Report : null };
   }
 
   function clear() {
     generation++;
     queue = []; scan = undefined; rescan = next = 0; lastDay = '';
-    state = 'off';
+    state = 'off'; issue = undefined;
   }
 
   async function setEnabled(enabled: boolean) {
@@ -103,7 +110,25 @@ export function createWorkReports(opts: {
     return pending;
   }
 
-  async function run(id: number, day: string): Promise<State> {
+  // 每周的日报在前、周报在后。先取未失败的报告，其余按重试时间轮转，不能仅靠挪到队尾避开整点重排。
+  function pick() {
+    const blocked = new Set<string>();
+    let first: Job | undefined;
+    for (const job of queue) {
+      if (job.kind === 'week' && blocked.has(job.date)) continue;
+      if (!job.retry) return job;
+      if (job.kind === 'day') blocked.add(monday(job.date));
+      if (!first?.retry || job.retry.at < first.retry.at) first = job;
+    }
+    return first;
+  }
+
+  function defer(job: Job, issue: WorkIssue): Outcome {
+    job.retry = { issue, at: now() + RETRY };
+    return { issue, next: now() + MINUTE };
+  }
+
+  async function run(id: number, day: string): Promise<Outcome> {
     const active = () => !stopped && generation === id;
     if (now() >= rescan || day !== lastDay) {
       scan ??= opts.scan ?? createWorkSources();
@@ -112,7 +137,7 @@ export function createWorkReports(opts: {
       const commits = await git(roots);
       if (!active() || !loadSettings(root).workReports) return 'off';
       const pending = jobs([...events, ...commits], day);
-      // 长队列遇到整点检查时保留已经生成的同一份报告的片段。
+      // 素材未变时保留已完成的片段、分批大小和重试时间。
       const previous = new Map(queue.map(job => [job.kind + job.date, job]));
       queue = pending.map(job => {
         const old = previous.get(job.kind + job.date);
@@ -122,40 +147,50 @@ export function createWorkReports(opts: {
       rescan = now() + HOUR;
       if (!events.length && !commits.length && !queue.length) return 'missing';
     }
-    const job = queue[0];
+    const job = pick();
     if (!job) return 'idle';
+    if (job.retry && job.retry.at > now()) return { issue: job.retry.issue, next: Math.min(job.retry.at, rescan) };
+    try { return await processJob(job, active); }
+    catch { return defer(job, 'local'); }
+  }
+
+  async function processJob(job: Job, active: () => boolean): Promise<Outcome> {
     const { date, kind } = job;
     const end = kind === 'week' ? offset(date, 6) : date;
     job.input ??= weekMaterial(date, period.all(user, date, end).map(row => JSON.parse(String(row.report_json))));
     const { material, sources } = job.input;
-    // 每批最多四个项目，完整报告生成前保留上一版。失败重试不会让半份内容上墙。
-    const start = job.parts.length * 4;
-    const batch = material.slice(start, start + 4);
-    if (!batch.length) return 'retry';
-    const result = await summarizeWork({ root, kind, language: reviewLanguage(db, user), material: batch, active, request });
-    if (!active() || !loadSettings(root).workReports) return 'off';
-    if (typeof result === 'string') {
-      // 一篇总是返回坏格式也不能堵住历史。重试时先做其他日期，相关周报仍排在该日报之后。
-      if (result === 'retry' && queue.length > 1) {
-        queue.shift();
-        queue.push(job);
-        if (kind === 'day') {
-          const startOfWeek = monday(date);
-          const week = queue.findIndex(j => j.kind === 'week' && j.date === startOfWeek);
-          if (week >= 0) queue.push(...queue.splice(week, 1));
+    if (!material.length) { job.input = undefined; return defer(job, 'local'); }
+    // 按已完成的实际项目数续写。写库失败时保留全部片段，下次只重试保存。
+    const start = job.parts.reduce((n, part) => n + part.projects.length, 0);
+    if (start < material.length) {
+      const batch = material.slice(start, start + (job.size ?? 4));
+      const result = await summarizeWork({ root, kind, language: reviewLanguage(db, user), material: batch, active, request });
+      if (!active() || !loadSettings(root).workReports) return 'off';
+      if (typeof result === 'string') return result;
+      if ('issue' in result) {
+        switch (result.issue) {
+          case 'quota': return { issue: result.issue };
+          case 'request': case 'timeout':
+            // 整体等接口恢复，但下次先试其它日期，避免同一份大请求反复超时。
+            if (result.issue === 'timeout') job.size = Math.ceil(batch.length / 2);
+            job.retry = { issue: result.issue, at: now() + RETRY };
+            return { issue: result.issue };
+          case 'length': case 'format': case 'filtered':
+            job.size = Math.ceil(batch.length / 2);
+            return defer(job, result.issue);
+          default: return defer(job, 'local');
         }
       }
-      return result;
+      job.retry = undefined;
+      job.parts.push(result);
+      if (start + batch.length < material.length) return 'running';
     }
-    job.parts.push(result);
-    if (start + batch.length < material.length) return 'running';
     const report: Report = {
       kind, date, end, updatedAt: new Date(now()).toISOString(), sources,
       summary: job.parts.map(part => part.summary).join(' '), projects: job.parts.flatMap(part => part.projects),
     };
-    try { write.run(user, kind, date, job.hash, JSON.stringify(report)); }
-    catch (error) { job.parts.pop(); throw error; }
-    queue.shift();
+    write.run(user, kind, date, job.hash, JSON.stringify(report));
+    queue.splice(queue.indexOf(job), 1);
     return queue.length ? 'running' : 'idle';
   }
 
@@ -173,14 +208,21 @@ export function createWorkReports(opts: {
     const id = generation;
     busy = true;
     state = 'running';
-    let result: State;
+    let result: Outcome;
     try { result = await run(id, day); }
-    catch { result = 'retry'; }
+    catch { result = { issue: 'local' }; }
     finally { busy = false; }
     if (stopped || generation !== id) return;
+    if (typeof result !== 'string') {
+      state = 'retry';
+      issue = result.issue;
+      next = result.next ?? now() + RETRY;
+      return;
+    }
+    issue = undefined;
     state = result;
     next = result === 'idle' || result === 'missing' ? rescan
-      : now() + (result === 'limited' ? HOUR : result === 'retry' ? 15 * MINUTE : MINUTE);
+      : now() + (result === 'limited' ? HOUR : result === 'retry' ? RETRY : MINUTE);
   }
 
   return { read, setEnabled, tick, stop: () => { stopped = true; clear(); } };

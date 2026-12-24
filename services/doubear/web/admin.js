@@ -410,8 +410,22 @@ const WORK_STATES = {
   off: 'workOff', unavailable: 'workUnavailable', limited: 'workLimited', retry: 'workRetry',
   idle: 'workIdle', running: 'workRunning', missing: 'workMissing',
 };
+const WORK_ISSUES = {
+  quota: 'workQuota', request: 'workRequest', timeout: 'workTimeout', local: 'workLocal',
+  length: 'workLength', format: 'workFormat', filtered: 'workFiltered',
+};
 const workDates = { day: '', week: '' };
 let workKind = 'day', workSequence = 0, workEnabled = null, workSaving = false;
+
+// 只显示本地译文。单篇回顾延后时，其他日期可能还在继续整理。
+function workStateText({ enabled, state, issue }) {
+  if (!enabled) return t('workOff');
+  if ((state === 'retry' || state === 'running') && typeof issue === 'string' && Object.hasOwn(WORK_ISSUES, issue)) {
+    const single = ['length', 'format', 'filtered'].includes(issue);
+    return t(single ? 'workRetryOne' : 'workRetryReason', { reason: t(WORK_ISSUES[issue]) });
+  }
+  return t(WORK_STATES[state]);
+}
 
 function workDateText(date, year = true) {
   return new Date(date + 'T00:00:00Z').toLocaleDateString(NotePair.locale, {
@@ -519,7 +533,7 @@ async function loadWork(enabled) {
   else if (writing) settings.open = false;
   settings.hidden = false;
   workEnabled = status.enabled;
-  bind($('workState'), mapped(WORK_STATES, workEnabled ? status.state : 'off', word('loadFailed')));
+  bind($('workState'), () => workStateText(status));
   $('workCounts').hidden = !status.days && !status.weeks && !status.pending;
   bind($('workCounts'), word('workCounts', status));
   bind($('workToggle'), word(workEnabled ? 'workStop' : 'workStart'));

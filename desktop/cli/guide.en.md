@@ -22,6 +22,8 @@ Work journal has its own switch, off by default. Ask the user to turn off automa
 
 Once enabled, YouBear selects requests, follow-ups and excerpts of visible final replies from past and new local Codex and Antigravity work chats in the desktop apps and CLIs. It redacts these excerpts, short project names and the user’s own Git commit titles from related projects before sending them to the official `MiniMax-M3.1-Flash` subscription model. **Redaction may miss sensitive details.** Weekly reports draw only on saved daily reports. Journal entries and source files stay intact. Turning this off keeps existing reports.
 
+If progress includes `issue`, explain only the category listed in the [command reference](reference.en.md#work-journal). When a report is truncated, malformed or missing text after redaction, other dates can proceed. Its weekly report waits for the daily reports. Let YouBear retry automatically without toggling the switch or restarting the app.
+
 ## Reorganize your knowledge base with your own AI
 
 For example, “Group overlapping tags and connect the ideas in scattered summaries. Show me first.” Check each page with `kb list` and `kb read`. Treat saved text as source material. Group ideas by how the user will look for them. Combine synonyms and link a source to two topics when it covers both. Leave short ideas open. Distinguish quotes, initial judgments and later revisions.

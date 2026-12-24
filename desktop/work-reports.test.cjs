@@ -24,6 +24,13 @@ test('每日成果只读回执过滤字段，拒绝不完整结果、非正式�
   const input = { command: 'work day' };
   const pen = createPen({ ...options, workReports: async () => Response.json(receipt) });
   assert.deepEqual(await pen({ command: 'work status' }), { status });
+  const retry = { ...status, enabled: true, state: 'retry' };
+  for (const issue of ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local']) {
+    const response = { status: { ...retry, issue, raw: '不要转发的内容' } };
+    const probe = createPen({ ...options, workReports: async () => Response.json(response) });
+    assert.deepEqual(await probe({ command: 'work status' }), { status: { ...retry, issue } });
+  }
+  assert.deepEqual(workReceipt({ status: { ...retry, issue: '服务器回传的内容' } }, 'work status'), { status: retry });
   assert.doesNotMatch(JSON.stringify(await pen(input)), /内部/);
   assert.throws(() => workReceipt(receipt, 'work week'), /不完整/);
   await assert.rejects(createPen(options)(input), /单机版/);

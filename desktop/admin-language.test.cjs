@@ -24,6 +24,7 @@ test('管理页的动态模块、调用、备份、表头与状态必须有编�
       ['MODULE_NAMES', active.map(m => m.id)], ['MODULE_HINTS', active.map(m => m.id)],
       ['ARCHIVE_STATES', ['off', 'unavailable', 'idle', 'running', 'retry', 'limited', 'missing']],
       ['WORK_STATES', ['off', 'unavailable', 'idle', 'running', 'retry', 'limited', 'missing']],
+      ['WORK_ISSUES', ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local']],
       ['CALL_NAMES', active.flatMap(m => m.calls.map(c => c.id))], ['CALL_HINTS', active.flatMap(m => m.calls.map(c => c.id))],
       ['BACKUP', Object.keys(BACKUP_KINDS)], ['TABLE', ['notes', 'note_assets', 'note_daily_reviews', 'kb_items', 'letters']],
       ['SOURCE', ['model', 'host', 'backup']], ['WHAT', ['http', 'note-review', 'kb', 'backup', 'backup-manual']],
@@ -129,6 +130,34 @@ test('每日成果按所选日期和周期核对回执，只接受固定状态�
   assert.match(context.workDateText(date), /Dec 21, 2026/);
   context.NotePair.locale = 'zh-CN';
   assert.match(context.workDateText(date), /2026年12月21日/);
+});
+
+test('每日成果只显示已知重试原因，区分套餐用量查询、额度不足和单篇延后', () => {
+  const ui = create('zh-CN');
+  register(ui);
+  const context = vm.createContext({ t: (key, params) => ui.t('admin.' + key, params) });
+  vm.runInContext(code.slice(code.indexOf('const WORK_STATES'), code.indexOf('function workDateText')), context);
+  const hint = (issue, state = 'retry', enabled = true) => context.workStateText({ enabled, state, issue });
+  for (const [issue, zh, en] of [
+    ['quota', '没查到套餐用量', 'check plan usage'], ['request', '处理请求', 'process the request'],
+    ['timeout', '超时', 'timed out'], ['local', '本机', 'Local processing'],
+    ['length', '截断', 'cut short'], ['format', '格式不完整', 'incomplete format'], ['filtered', '脱敏', 'redaction'],
+  ]) {
+    const single = ['length', 'format', 'filtered'].includes(issue);
+    ui.set('zh-CN');
+    assert.ok(hint(issue).includes(zh) && hint(issue).includes('15 分钟'));
+    assert.equal(hint(issue).includes('其他日期'), single);
+    ui.set('en');
+    assert.ok(hint(issue).includes(en) && hint(issue).includes('15 minutes'));
+    assert.equal(hint(issue).includes('other dates'), single);
+    if (single) assert.equal(hint(issue, 'running'), hint(issue));
+  }
+  assert.match(hint('quota', 'limited'), /Low plan quota.*1 hour/);
+  assert.equal(hint('format', 'retry', false), ui.t('admin.workOff'));
+  for (const issue of [undefined, '__proto__', 'constructor', 'private upstream text', ['quota'], { toString: null }]) {
+    assert.equal(hint(issue), ui.t('admin.workRetry'));
+    assert.equal(hint(issue, 'running'), ui.t('admin.workRunning'));
+  }
 });
 
 test('主机已知提示按操作解释，网关报文、未知异常、备份路径不会成为提示或参数', () => {

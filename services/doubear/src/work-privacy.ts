@@ -21,8 +21,19 @@ function answers(raw: string): string {
 }
 
 export function cleanWorkText(value: unknown, max: number): string {
+  return excerpt(value, max, false);
+}
+
+/** 只用于模型返回的单个回顾字段。合并后的文字再按原始输入规则检查，周报可安全复用。 */
+export function cleanReportProse(value: string, max: number): string {
+  if (typeof value !== 'string' || value.length > 3000 || /[<>]|^(?: {4}|\t)/m.test(value)) return '';
+  return cleanWorkText(excerpt(value, max, true), max);
+}
+
+function excerpt(value: unknown, max: number, report: boolean): string {
   if (typeof value !== 'string' || !Number.isSafeInteger(max) || max < 1 || value.length > 256 * 1024) return '';
   let text = value.replace(/[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '').trim();
+  if (report && (/^[{\[]\s*["{]/.test(text) || INJECTED.test(text.normalize('NFKC')))) return '';
   const question = /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/.exec(text);
   if (question) text = answers(question[1]);
   else if (text.startsWith('[') && text.endsWith(']') && text.includes('"questionItemId"')) text = answers(text);
@@ -45,12 +56,23 @@ export function cleanWorkText(value: unknown, max: number): string {
     const omit = nextPrivate;
     nextPrivate = PRIVATE.test(check) && /[:=]$/.test(check);
     if (omit || line.length > 8192 || PRIVATE.test(check) || /^(?: {4}|\t)/.test(raw)) continue;
-    const plain = line.replace(/!\[[^\]]*]\([^)]*\)/g, ' ').replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
+    if (report && IDENTIFIER.test(check)) continue;
+    let plain = line.replace(/!\[[^\]]*]\([^)]*\)/g, ' ').replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
       .replace(/\x60[^\x60]*(?:\x60|$)/g, ' ').replace(/^[-*#•]+\s+/, '').replace(/\*\*|__/g, '')
       .replace(/\s+/g, ' ').trim();
+    // 引号里的文字本身也要通过检查，防止指令或日志借引号绕开行首过滤。
+    if (report) plain = plain.replace(/；$/, '。').replace(/^["＂]([^"＂]+)["＂](?=$|\s*\p{L})/u,
+      (whole, title: string) => cleanWorkText(title, 8192) === title ? '“' + title + '”' : whole);
     const safe = plain.normalize('NFKC');
-    if (!/\p{L}/u.test(plain) || PRIVATE.test(safe) || IDENTIFIER.test(safe) || SOURCE.test(safe) || NOISE.test(safe) || COMMAND.test(safe)
+    if (!/\p{L}/u.test(plain) || PRIVATE.test(safe) || IDENTIFIER.test(safe) || NOISE.test(safe) || COMMAND.test(safe)
         || /[<>{}\[\]=]|(?:^|\s)--\w|(?:=>|::|;\s*$)/.test(safe)) continue;
+    // 凭据、身份信息、日志和代码一律先整行拦截。仅回顾正文可舍弃带路径或文件名的句子。
+    if (SOURCE.test(safe)) {
+      if (!report) continue;
+      plain = plain.split(/(?<=[。！？])|(?<=[.!?])(?=\s)/u)
+        .filter(sentence => cleanWorkText(sentence, 8192)).join('').trim();
+      if (!plain) continue;
+    }
     selected.push(plain);
     size += plain.length + 1;
     if (size > max) break;

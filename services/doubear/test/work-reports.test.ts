@@ -41,13 +41,16 @@ async function fixture(t: TestContext) {
     const body = JSON.parse(String(init?.body));
     mock.requests.push(body);
     if (mock.fail === 'network') throw Error('private body in error');
+    if (mock.fail === 'timeout') throw new DOMException('private timeout', 'AbortError');
+    if (mock.fail === 'length') return Response.json({ choices: [{ finish_reason: 'length', message: {} }] });
     const groups = JSON.parse(body.messages[1].content);
     const week = body.messages[0].content.includes('写周报');
     const content = JSON.stringify({
       summary: week ? '这一周，你把画风定了下来。' : '你决定让夜色更柔和。',
       projects: groups.map((g: any) => ({
         n: mock.fail === 'order' ? 0 : g.n,
-        story: mock.fail === 'injection' ? '<script>' : week ? '这周先试水彩，随后选定深蓝。' : '试过两版后，你更喜欢深蓝的夜景。',
+        story: mock.fail === 'injection' ? '<script>' : mock.fail === 'filtered' ? ' ' :
+          week ? '这周先试水彩，随后选定深蓝。' : '试过两版后，你更喜欢深蓝的夜景。',
         result: '选定画风。', next: week ? '' : '等试印。',
       })),
     });
@@ -178,10 +181,12 @@ test('两种额度任一达到 85% 暂停一小时，离线或错位结果延后
   await step();
   assert.equal(job.read('day').status.state, 'limited');
   mock.weekly = '3%';
-  for (const fail of ['quota', 'network', 'injection', 'order']) {
+  for (const [fail, issue] of [['quota', 'quota'], ['network', 'request'], ['timeout', 'timeout'],
+    ['injection', 'format'], ['filtered', 'filtered'], ['order', 'format']]) {
     mock.fail = fail;
     await step(fail === 'quota' ? 60 : 15);
     assert.equal(job.read('day').status.state, 'retry');
+    assert.equal(job.read('day').status.issue, issue);
     assert.equal(job.read('day').report, null);
   }
   mock.fail = '';
@@ -189,7 +194,127 @@ test('两种额度任一达到 85% 暂停一小时，离线或错位结果延后
   assert.equal(job.read('day').report, null);
   await step();
   assert.equal(job.read('day').status.days, 1);
+  assert.ok(!('issue' in job.read('day').status));
   assert.doesNotMatch(JSON.stringify(await readModelCalls(root)), /private body|<script>|水彩/);
+});
+
+test('连续四篇坏格式跨过整点也不挡后面的日期，周报等本周日报全部完成', async t => {
+  const { mock, request, create } = await fixture(t);
+  mock.events = Array.from({ length: 10 }, (_, i) => event('2026-12-' + (23 - i), '项目' + (23 - i)));
+  const failed = new Set(['项目22', '项目21', '项目20', '项目19']);
+  const retries: number[] = [];
+  const start = mock.now;
+  const job = create({ request: async (url: URL, init: RequestInit) => {
+    if (String(url).endsWith('/chat/completions')) {
+      const name = JSON.parse(JSON.parse(String(init.body)).messages[1].content)[0].name;
+      mock.fail = failed.has(name) ? 'order' : '';
+      if (name === '项目22') retries.push((mock.now - start) / minute);
+    }
+    return request(url, init);
+  } });
+  await job.setEnabled(true);
+  for (let i = 0; i <= 78; i++) {
+    mock.now = start + i * minute;
+    await job.tick();
+    if (i === 4) assert.deepEqual(job.read('day').status,
+      { enabled: true, state: 'retry', pending: 11, days: 1, weeks: 0, issue: 'format' });
+    if (i === 5) {
+      assert.equal(job.read('day').status.days, 2);
+      assert.ok(!('issue' in job.read('day').status));
+    }
+  }
+  assert.equal(mock.scans, 2);
+  assert.deepEqual(retries, [1, 16, 31, 46, 61, 76]);
+  assert.deepEqual(job.read('day').dates, [23, 18, 17, 16, 15, 14].map(d => '2026-12-' + d));
+  assert.equal(job.read('week').report, null);
+  failed.clear();
+  for (let i = 0; i < 20; i++) { mock.now += minute; await job.tick(); }
+  assert.deepEqual(job.read('week').status, { enabled: true, state: 'idle', pending: 0, days: 10, weeks: 2 });
+  assert.equal(job.read('week', '2026-12-20').report!.sources.codex, 7);
+});
+
+test('订阅查询、请求和超时让所有日期等 15 分钟，停用立即清除问题', async t => {
+  const { job, mock, step } = await fixture(t);
+  mock.events.push(event('2026-12-21'));
+  await job.setEnabled(true);
+  for (const [fail, issue] of [['quota', 'quota'], ['network', 'request'], ['timeout', 'timeout']]) {
+    mock.fail = fail;
+    await step();
+    assert.equal(job.read('day').status.issue, issue);
+    const calls = mock.quota;
+    await step(14);
+    assert.equal(mock.quota, calls);
+    assert.equal(job.read('day').status.days, 0);
+  }
+  await job.setEnabled(false);
+  assert.deepEqual(job.read('day').status, { enabled: false, state: 'off', pending: 0, days: 0, weeks: 0 });
+});
+
+test('同一日期反复超时时，恢复后优先补其他日期，大请求拆成小批重试', async t => {
+  const { job, mock, step } = await fixture(t);
+  mock.events = [event(mock.day, '绘本'), event(mock.day, '地图'), event('2026-12-21', '旧项目')];
+  await job.setEnabled(true);
+  mock.fail = 'timeout';
+  await job.tick();
+  mock.fail = '';
+  await step(15);
+  assert.deepEqual(job.read('day').dates, ['2026-12-21']);
+  await step();
+  assert.equal(job.read('day', mock.day).report, null);
+  await step();
+  assert.deepEqual(job.read('day').report!.projects.map(p => p.name), ['绘本', '地图']);
+  assert.deepEqual(mock.requests.map(body => JSON.parse(body.messages[1].content).length), [2, 1, 1, 1]);
+});
+
+test('输出触顶或错位后按四、二、一缩小批次，整点重扫保留已完成的项目', async t => {
+  const { job, mock, step } = await fixture(t);
+  const names = Array.from({ length: 8 }, (_, n) => '画册' + n);
+  mock.events = names.map(name => event(mock.day, name));
+  await job.setEnabled(true);
+  await job.tick();
+  mock.fail = 'length';
+  await step(58);
+  assert.equal(job.read('day').status.issue, 'length');
+  await step(2);
+  assert.equal(mock.scans, 2);
+  await step(12);
+  assert.equal(mock.requests.length, 2);
+  mock.fail = 'order';
+  await step();
+  assert.equal(job.read('day').status.issue, 'format');
+  mock.fail = '';
+  await step(15);
+  await step();
+  await step();
+  assert.equal(job.read('day').report, null);
+  await step();
+  assert.deepEqual(job.read('day').report!.projects.map(p => p.name), names);
+  assert.deepEqual(mock.requests.map(r => JSON.parse(r.messages[1].content).map((g: any) => g.name)),
+    [names.slice(0, 4), names.slice(4), names.slice(4, 6), ...names.slice(4).map(name => [name])]);
+});
+
+test('一篇日报保存失败时先补其他周，保留片段只重试写库', async t => {
+  const { db, job, mock, step } = await fixture(t);
+  mock.events.push(event('2026-12-20'));
+  db.exec("CREATE TEMP TRIGGER refuse BEFORE INSERT ON work_reports WHEN NEW.date='2026-12-23' " +
+    "BEGIN SELECT RAISE(ABORT,'private failure'); END");
+  await job.setEnabled(true);
+  await job.tick();
+  assert.deepEqual(job.read('day').status,
+    { enabled: true, state: 'retry', pending: 4, days: 0, weeks: 0, issue: 'local' });
+  await step();
+  await step();
+  assert.deepEqual(job.read('week').dates, ['2026-12-14']);
+  assert.equal(mock.requests.length, 3);
+  db.exec('DROP TRIGGER refuse');
+  await step(12);
+  assert.equal(job.read('day').status.days, 1);
+  await step();
+  assert.equal(job.read('day').status.days, 2);
+  assert.equal(mock.requests.length, 3);
+  await step();
+  assert.equal(job.read('week').status.pending, 0);
+  assert.equal(mock.requests.length, 4);
 });
 
 test('重试先补其他日期，周报等待所有日报，兼容接口的思考区不保存也不传给周报', async t => {

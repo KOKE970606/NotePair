@@ -54,7 +54,7 @@ export async function listModels(g: Gateway, fetchImpl: FetchLike, timeoutMs = 1
     .filter((x: any) => typeof x === 'string' && x.length > 0);
 }
 
-export type ChatResult = { content: string; promptTokens: number; completionTokens: number };
+export type ChatResult = { content: string; promptTokens: number; completionTokens: number; truncated?: boolean };
 
 /** 兼容 chat-completions 的接口。厂商名不进代码。 */
 export async function chatComplete(args: {
@@ -69,6 +69,8 @@ export async function chatComplete(args: {
   timeoutMs: number;
   fetchImpl: FetchLike;
   deepSeekJson?: boolean;
+  /** 仅在调用方明确支持时调低推理深度，其余业务保持原请求。 */
+  reasoningEffort?: 'low';
 }): Promise<ChatResult> {
   const g = args.gateway;
   if (g.provider === 'mock') throw new Error('模拟接口不走网络');
@@ -95,6 +97,7 @@ export async function chatComplete(args: {
         temperature: args.temperature,
         max_tokens: args.maxTokens,
         stream: false,
+        ...(args.reasoningEffort && { reasoning_effort: args.reasoningEffort }),
         ...(args.deepSeekJson ? { response_format: { type: 'json_object' }, thinking: { type: 'disabled' } } : {}),
       }),
     },
@@ -107,11 +110,15 @@ export async function chatComplete(args: {
   } catch {
     throw new Error('接口返回的不是 JSON');
   }
-  const content = json?.choices?.[0]?.message?.content;
+  const choice = json?.choices?.[0];
+  // 推理可能用完整个输出预算，正文仍为空。保留截断标记与用量，不读取或返回推理内容。
+  const truncated = choice?.finish_reason === 'length';
+  const content = choice?.message?.content ?? (truncated && args.reasoningEffort ? '' : undefined);
   if (typeof content !== 'string') throw new Error('接口没有返回 content');
   const usage = json?.usage ?? {};
   return {
     content,
+    ...(truncated && { truncated: true }),
     promptTokens: Number(usage.prompt_tokens ?? usage.input_tokens ?? 0) || 0,
     completionTokens: Number(usage.completion_tokens ?? usage.output_tokens ?? 0) || 0,
   };

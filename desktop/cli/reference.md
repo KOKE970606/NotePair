@@ -54,6 +54,8 @@
 
 `state` 可为 `off` 关闭、`idle` 已开启并等待检查、`running` 正在整理、`missing` 暂无可整理内容、`unavailable` 订阅不可用、`limited` 等待额度或 `retry` 稍后重试。
 
+`status.issue` 只在遇到问题时提供。可取 `quota` 未查到用量、`request` 请求未成功、`timeout` 超时、`length` 输出截断、`format` 结构不完整、`filtered` 脱敏后缺少正文或 `local` 本机处理异常。只返回分类，不含模型回复。截断、格式或脱敏问题仅延后这一篇，其他日期继续。涉及多个项目时，下次会拆小批次。周报等待当周日报全部就绪。
+
 日报和周报在相同的 `status` 之外返回 `report`。没有对应报告时为 `report: null`，不能据此断定当天没有工作。报告含类型 `kind`（`day` 或 `week`）、起止日 `date` 和 `end`、概述 `summary`、更新时间 `updatedAt`。每个 `projects` 条目含 `name`、`story`、`result`、`next`，分别写项目名、目标与取舍、结果、未决问题。`sources` 中 `codex` 和 `antigravity` 统计对话轮数，`git` 统计本人提交数。
 
 默认关闭，开启方式和发送范围见[白皮书](guide.md#查每日成果)。启动、每小时和跨日检查变化，优先补近期报告。周报只汇总已有日报。每批先查官方 MiniMax 订阅的 5 小时和每周用量，任一达到 85% 就暂停，1 小时后复查。临时异常 15 分钟后重试。请先在 MiniMax 关闭自动使用积分包。

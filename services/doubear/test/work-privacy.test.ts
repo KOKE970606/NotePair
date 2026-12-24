@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cleanProject, cleanWorkText } from '../src/work-privacy.ts';
+import { cleanProject, cleanReportProse, cleanWorkText } from '../src/work-privacy.ts';
 
 test('工作节选按行排除凭据、联系方式、路径和原始日志，先过滤再截断', () => {
   const unsafe = [
@@ -48,4 +48,37 @@ test('项目名去掉父目录和账号，隐藏目录、网址及不安全的�
   assert.equal(cleanProject('F:/archive/Git 工作台'), 'Git 工作台');
   for (const input of ['C:/Users/someone', '/home/owner', '/tmp/.hidden', 'https://example.invalid/demo',
     'C:/work/token-sample', 'C:/work/a@b', 'C:/work/..']) assert.equal(cleanProject(input), '');
+});
+
+test('回顾按句舍弃斜杠和文件名，保留普通中英文标点，原始对话仍按整行过滤', () => {
+  for (const [raw, expected] of [
+    ['初稿完成。检查 UI/UX。确认还要调整！', '初稿完成。确认还要调整！'],
+    ['已确认：绘本《夜色》。“新版”通过；保留？（待试印）；', '已确认：绘本《夜色》。“新版”通过；保留？（待试印）。'],
+    ['"Draft" passed. Tested Node.js v24. Ready for review!', '“Draft” passed. Ready for review!'],
+    ['读取 C:\\private\\test.txt。只保留结论。', '只保留结论。'],
+    ['已确认。总共 3／3 项。', '已确认。'],
+    ['UI/UX 测试。', ''],
+  ]) {
+    assert.equal(cleanReportProse(raw, 300), expected);
+    assert.equal(cleanWorkText(expected, 300), expected);
+    assert.equal(cleanWorkText(raw, 300), '');
+  }
+  assert.equal(cleanReportProse('先试印。改用深蓝。', 4), '先试印。');
+});
+
+test('回顾先整行或整块拦截隐私和注入，不能通过拆句或截断留下片段', () => {
+  for (const unsafe of [
+    '不要留下。API_KEY=demo。修改了 UI/UX。', '前半句。ＡＰＩ＿ＫＥＹ：示例。',
+    '前半句。联系 test@example.invalid。后半句。', '前半句。电话 139 0000 0000。',
+    '前半句。路由 192.168.100.9。', '前半句。pass**word 是示例。检查 Node.js。',
+    '口令：\n前半句。检查 Node.js。', 'stdout: 读取 Node.js。后半句。',
+    'git push origin main。查看 /tmp/result。', 'AGENTS.md instructions for /demo\n其他内容',
+    '<think>内部</think>后半句。', '~~~js\n代码片段。读取 /tmp/demo。\n~~~',
+    '"git push origin main"', '"stdout: 隐藏日志"', '    内部代码。后半句。',
+    '{"story":"不能从嵌套对象提取。"}', '"field": "内部数据"',
+  ]) {
+    assert.equal(cleanReportProse(unsafe, 300), '');
+    assert.equal(cleanReportProse(unsafe, 3), '');
+  }
+  assert.equal(cleanReportProse('已完稿。\n前半句。密码：示例。\n准备试印。', 300), '已完稿。 准备试印。');
 });

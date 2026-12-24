@@ -18,12 +18,15 @@ function archiveReceipt(value, antigravity) {
 
 // 默认进度查询不回传任何对话摘要。指定日报或周报时也不透传设置、调试字段和原始素材。
 function workReceipt(value, command) {
-  const { enabled, state, pending, days, weeks } = value?.status ?? {};
+  const { enabled, state, pending, days, weeks, issue } = value?.status ?? {};
   const count = n => Number.isSafeInteger(n) && n >= 0;
   const fail = () => { throw Error('每日成果回执不完整，请确认使用配套的单机版'); };
   if (typeof enabled !== 'boolean' || ![pending, days, weeks].every(count) ||
       !['off', 'unavailable', 'limited', 'retry', 'idle', 'running', 'missing'].includes(state)) fail();
   const status = { enabled, state, pending, days, weeks };
+  // 只转述已知分类，不回传真实报文或未知的上游诊断。
+  if (enabled && ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local'].includes(issue))
+    status.issue = issue;
   if (command === 'work status') return { status };
   if (value.report === null) return { status, report: null };
   const { kind, date, end, summary, projects, sources, updatedAt } = value.report ?? {};
