@@ -246,25 +246,25 @@ test('静默升级不会代为提交输入框、涂鸦板编辑纸或关闭弹�
 
 test('单机关闭后中止在途请求，重开保持关闭，恢复后断网延迟重试', async t => {
   const { u, calls, events, make, state } = desktop(t, 'solo', remote('stable'));
-  let aborted = false;
+  let aborted = 0;
   state.fetch = (_url, { signal }) => new Promise((_, reject) => {
-    signal.addEventListener('abort', () => { aborted = true; reject(Error('关闭')); });
+    signal.addEventListener('abort', () => { aborted++; reject(Error('关闭')); });
   });
   const checking = u.check();
   u.setEnabled(false);
   await checking;
-  assert.ok(aborted);
+  assert.equal(aborted, 2);
   const reopened = make();
   assert.equal(reopened.enabled(), false);
   await reopened.check();
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls.map(url => new URL(url).hostname), ['api.github.com', 'cnb.cool']);
   reopened.setEnabled(true);
   state.fetch = null;
   state.offline = true;
   await reopened.check();
   state.offline = false;
   await reopened.check();
-  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.slice(2), calls.slice(0, 2));
   assert.deepEqual(events, []);
   state.now += 120000;
   await reopened.check();
@@ -425,6 +425,37 @@ test('配套客户端只在主机无旧包时从 GitHub 补 A，B 必须取自�
   assert.ok(f.calls.includes(host + '/api/official-update/client?version=' + B));
 });
 
+test('稳定版客户端只在主机明确缺旧包时到 CNB 补原版本，断网或验签失败不绕过主机', async t => {
+  for (const missing of ['缺包', '断网', '错签']) {
+    const f = desktop(t, 'client', remote('stable'));
+    const base = 'https://cnb.cool/BearDouDou/NotePair/-/releases/download/v' + A + '/';
+    Object.assign(f.api, { current: B, missingA: true });
+    f.state.fetch = async (address, options) => {
+      if (address.startsWith(host)) {
+        if (address.endsWith('/manifest?version=' + A)) {
+          if (missing === '断网') throw Error('断网');
+          if (missing === '错签') return Response.json(remote('stable').manifest(A));
+        }
+        return f.api.fetch(address, options);
+      }
+      if (address === base + feed.manifestName) return Response.json(f.api.manifest(A));
+      if (address === base + feed.names.client) return new Response(bytes('client', A));
+      throw Error('GitHub 不可用');
+    };
+    await f.u.check();
+    const external = f.calls.filter(address => !address.startsWith(host));
+    if (missing === '缺包') {
+      assert.ok(f.u.requested());
+      assert.deepEqual(external, ['https://api.github.com/repos/BearDouDou/NotePair/releases/tags/v' + A,
+        base + feed.manifestName, base + feed.names.client]);
+      assert.ok(f.calls.includes(host + '/api/official-update/client?version=' + B));
+    } else {
+      assert.ok(!f.u.requested());
+      assert.deepEqual(external, []);
+    }
+  }
+});
+
 test('下载被截断、缓存被替换、目录为链接、签名失效均不退出；复验能自行修复坏包', async t => {
   const f = desktop(t, 'solo');
   f.state.fetch = async (url, options) => url.endsWith(feed.names.solo)
@@ -453,6 +484,44 @@ test('下载被截断、缓存被替换、目录为链接、签名失效均不�
   fs.symlinkSync(other, path.join(link.dir, A), 'junction');
   await link.u.check();
   assert.ok(!link.u.requested());
+  assert.deepEqual(fs.readdirSync(other), []);
+});
+
+test('单机分开记录已核验的清单、实际换源成功的程序和回退包，不含跳转凭据', async t => {
+  const f = desktop(t, 'solo', remote('stable'));
+  f.state.fetch = async (url, options) => {
+    const file = '/download/v' + B + '/' + feed.names.solo;
+    if (url === 'https://github.com/BearDouDou/NotePair/releases' + file) return new Response('坏包');
+    if (url === 'https://cnb.cool/BearDouDou/NotePair/-/releases' + file) {
+      return Response.redirect('https://asset.cnb.cool/file?token=do-not-log');
+    }
+    if (url.startsWith('https://asset.cnb.cool/')) return new Response(bytes('solo', B));
+    return f.api.fetch(url, options);
+  };
+  await f.u.check();
+  assert.ok(f.u.requested());
+  for (const [name, source, version] of [['manifest', 'github', B], ['solo', 'cnb', B],
+    ['rollback-manifest', 'github', A], ['rollback-solo', 'github', A]]) {
+    const record = JSON.parse(fs.readFileSync(path.join(f.dir, 'source-' + name + '.json'), 'utf8'));
+    assert.deepEqual(record, { source, version, kind: name.replace('rollback-', ''), at: new Date(record.at).toISOString() });
+  }
+});
+
+test('失败下载不产生来源回执，回执路径不可写不影响更新，也不能借回执绕过验签', async t => {
+  const f = desktop(t, 'solo', remote('stable'));
+  const file = path.join(f.dir, 'source-solo.json');
+  f.state.fetch = (url, options) => url.endsWith('/v' + B + '/' + feed.names.solo)
+    ? new Response('截断') : f.api.fetch(url, options);
+  await f.u.check();
+  assert.ok(!f.u.requested() && !fs.existsSync(file));
+  const other = path.join(f.ctx.base, '诊断目录外');
+  fs.mkdirSync(other);
+  fs.symlinkSync(other, file, 'junction');
+  f.state.now += 120000;
+  f.state.fetch = null;
+  await f.u.check();
+  assert.ok(f.u.requested());
+  assert.ok(fs.lstatSync(file).isSymbolicLink());
   assert.deepEqual(fs.readdirSync(other), []);
 });
 

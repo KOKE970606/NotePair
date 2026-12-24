@@ -1,20 +1,24 @@
 <a name="top"></a>
 
-[简体中文](README.md) · **English**　｜　[AI guide](#agent) · [Downloads](#start) · [Updates](#updates) · [Contribute](#develop)
+[简体中文](README.md) · **English**　｜　[How to connect your AI](#agent) · [Downloads](#start) · [Updates](#updates) · [Contribute](#develop)
 
 <img src="docs/showcase/notepair/banner-en.webp" width="100%" alt="NotePair · YouBear. Just chat. Your journal takes shape.">
 
-<h2 align="center">Whichever AI you use, your journal stays yours and grows with you.</h2>
-
-<p align="center"><strong>Change your AI. Adapt the software. Keep what you’ve built.</strong></p>
+<h2 align="center">Switch AI assistants and pick up where you left off yesterday.</h2>
 
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/showcase/notepair/still-en.webp"><img src="docs/showcase/notepair/travel-en.gif" width="100%" alt="Codex puts the itinerary and lighthouse illustration into NotePair and pins a packing list to the desktop."></picture>
 
-<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">Download for Windows</a></strong> · <a href="#host">Self-hosted edition</a> · <a href="#agent">AI guide</a></p>
+<p align="center"><strong>AI changes. Tools change. What you’ve built stays yours.</strong></p>
 
-<p align="center"><sub>Windows x64 · No sign-up for standalone · Works offline</sub></p>
+<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">Free standalone download</a></strong> · <a href="#host">Self-hosted edition</a> · <a href="#agent">Connect your AI</a></p>
 
-NotePair is a journal your own AI can read and write in. Plan a weekend with Codex, then ask it to lay out the itinerary and illustration in your journal and pin a packing list to your desktop.
+<p align="center"><sub>Windows x64 · Open source · Local storage · Works offline</sub></p>
+
+**NotePair is a journal your own AI can read and write in.**
+
+Talk about a trip and your AI sketches out an itinerary and pins a packing list to your desktop.<br>
+Talk about work and it organizes your tasks and draws a flowchart.<br>
+Switch to another AI and it can look back through your notes and pick up where you left off.
 
 <sub>These simulations use sample data. Your agent needs to be able to run local commands. See the <a href="https://github.com/BearDouDou/NotePair/releases/latest">release notes</a> for available features.</sub>
 
@@ -68,7 +72,7 @@ You can also choose ⋯ → Carry over tomorrow. The whole note carries forward 
 
 <a name="agent"></a>
 
-## Give your AI a way into your journal
+## How to connect your AI
 
 Open NotePair. Give your trusted AI agent the file `resources/app/cli/guide.en.md` from your installation folder. Older builds may only include guide.md. Paste the prompt below. Your agent can use the CLI without a model configured in NotePair.
 
@@ -205,4 +209,4 @@ Build your own copy or share a fix. Source builds skip official updates by defau
 
 Code is licensed under [Apache-2.0](LICENSE). When redistributing, keep the applicable licenses and [notices](NOTICE), and mark modified files. See separate terms for [NotePair, YouBear and original artwork](ARTWORK.md), and the [third-party notices](THIRD_PARTY_NOTICES.md).
 
-<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">Download for Windows</a></strong> · <a href="#top">Back to top</a></p>
+<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">Free standalone download</a></strong> · <a href="#top">Back to top</a></p>

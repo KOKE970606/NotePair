@@ -3,18 +3,42 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { check, checkPath, git, hash, inspectText, readJson, remote, slug } from './build.mjs';
 import feed from '../../desktop/official-feed.cjs';
+import names from './names.cjs';
 
-// 三个程序和文本校验值保留原下载地址。签名清单使用客户端固定的文件名。
+// 0.7.0 客户端只认三个固定文件名。品牌下载逐一对照这三件，签名格式不变。
 export const downloads = Object.freeze(Object.values(feed.names));
+export const { brandedDownloads, programNames } = names;
 export const manifest = feed.manifestName;
 export const sums = 'SHA256SUMS.txt';
 export const checksums = items => items.map(a => a.digest + '  ' + a.name + '\n').join('');
 export const assetType = name => name === manifest ? 'application/json' : name === sums ? 'text/plain' :
   name.endsWith('.zip') ? 'application/zip' : 'application/octet-stream';
 
+export function verifyPrograms(programs, version) {
+  const expected = programNames(version);
+  check(programs.length === expected.length, '程序数量与发行版本不符。');
+  for (const [i, name] of expected.entries()) {
+    const item = programs[i];
+    check(item.name === name && Number.isSafeInteger(item.size) && item.size > 0 && /^[a-f0-9]{64}$/.test(item.digest),
+      '程序名称、大小或摘要不符：' + name);
+    if (i >= downloads.length) {
+      const original = programs[i - downloads.length];
+      check(item.size === original.size && item.digest === original.digest, '品牌下载与兼容文件不同：' + name);
+    }
+  }
+}
+
+function verifySignedList(assets, version) {
+  const programs = assets.slice(0, -2);
+  verifyPrograms(programs, version);
+  check(assets.at(-2)?.name === sums && assets.at(-2).digest === hash(checksums(programs)), '校验清单与程序不一致。');
+  check(assets.at(-1)?.name === manifest, '缺少签名清单。');
+}
+
 export function verifyBundle(assets, { identity, version, notes }) {
+  verifySignedList(assets, version);
   const file = assets.at(-1);
-  check(file.name === manifest && file.size <= 65536, '缺少有效的签名清单。');
+  check(file.size <= 65536, '缺少有效的签名清单。');
   const signed = feed.verifyManifest(identity, readJson(file.file));
   check(signed.version === version && signed.notes.zh === notes.zh && signed.notes.en === notes.en,
     '签名版本或中英文更新说明与候选不一致。');
@@ -26,8 +50,8 @@ export function verifyBundle(assets, { identity, version, notes }) {
 }
 
 function checkUpload(assets, plan) {
-  const expected = [...downloads, sums, manifest];
-  check(assets.length === expected.length, '公开版需要三件程序、校验文件和签名清单。');
+  const expected = [...programNames(plan.version), sums, manifest];
+  check(assets.length === expected.length, '公开版附件数量与发行版本不符。');
   for (const [i, asset] of assets.entries()) {
     const name = expected[i];
     check(asset.name === name && path.basename(asset.file) === name && asset.type === assetType(name),
@@ -36,7 +60,6 @@ function checkUpload(assets, plan) {
     check(stat.isFile() && stat.size > 0 && stat.size === asset.size && hash(fs.readFileSync(asset.file)) === asset.digest,
       '本机文件已改变，停止上传。');
   }
-  check(hash(checksums(assets.slice(0, downloads.length))) === assets[downloads.length].digest, '校验清单与本机程序不一致。');
   verifyBundle(assets, plan);
 }
 
@@ -138,7 +161,7 @@ export function checkChannel({ identity, version, phase, previous }) {
     if (phase) check(previous.phase === (phase === 'B' ? 'A' : 'B'), '请按 A、B 顺序逐次验收。');
     else check(!previous.phase, '不能把验收记录作为正式版上次发行的记录。');
     // 首次接入更新前的正式版没有公钥。此后的候选始终与已安装版本同源。
-    if (phase || previous.identity) {
+    if (phase || previous.identity || feed.compareVersions(previous.version, '0.7.0') >= 0) {
       check(previous.identity?.publicKey === identity.publicKey && previous.identity.channel === identity.channel,
         '签名来源与上次发行不符，旧版无法识别新包。');
     }
@@ -147,13 +170,15 @@ export function checkChannel({ identity, version, phase, previous }) {
 }
 
 function checkBaseline(item, prior) {
-  check(item.target_commitish === prior.commit && item.assets.length === downloads.length + 2,
+  const expected = [...programNames(prior.version), sums, manifest];
+  check(item.target_commitish === prior.commit && item.assets.length === expected.length,
     '远端已发布的提交或附件数量与本机记录不一致。');
-  const files = [...downloads, sums, manifest].map(name => {
+  const files = expected.map(name => {
     const asset = item.assets.find(a => a.name === name);
     check(asset?.state === 'uploaded' && /^sha256:[a-f0-9]{64}$/.test(asset.digest), '无法核对已发布附件。');
-    return { name, digest: asset.digest.slice(7) };
+    return { name, digest: asset.digest.slice(7), size: asset.size };
   });
+  verifySignedList(files, prior.version);
   check(checksums(files) === prior.checksums, '远端已发布附件与本机记录不一致。');
 }
 

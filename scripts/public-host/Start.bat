@@ -11,12 +11,22 @@ set "DOUBEAR_SOLO="
 set "DOUBEAR_CHECK_TOOLS="
 set "NODE_OPTIONS="
 set "NODE_PATH="
-echo NotePair - Leave this window open. Press Ctrl+C to stop.
-echo Admin: http://127.0.0.1:16831/admin
-echo Desktop on this PC: http://127.0.0.1:16831
-if /I "%~1"=="lan" (
-  echo Trusted LAN only. Client URL: http://YOUR-LAN-IP:16831
-  powershell.exe -NoProfile -Command "Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' } | ForEach-Object { Write-Host ('http://' + $_.IPAddress + ':16831') }"
-)
-"%~dp0node.exe" "%~dp0services\doubear\src\host-launcher.ts"
-if errorlevel 1 pause
+set "DOUBEAR_MANAGED_HOST="
+set "DOUBEAR_HOST_PROBE="
+if not exist "%~dp0node.exe" goto incomplete
+if not exist "%~dp0host-console.mjs" goto incomplete
+if not exist "%~dp0host-messages.mjs" goto incomplete
+if not exist "%~dp0services\doubear\src\host-launcher.ts" goto incomplete
+set "previousCP="
+for /f "tokens=2 delims=:" %%p in ('chcp 2^>nul') do set "previousCP=%%p"
+chcp 65001 >nul 2>&1
+"%~dp0node.exe" "%~dp0host-console.mjs"
+set "result=%errorlevel%"
+if defined previousCP chcp %previousCP% >nul 2>&1
+if not "%result%"=="0" pause
+exit /b %result%
+
+:incomplete
+echo NotePair - Extract the entire Host ZIP, then run Start.bat again.
+pause
+exit /b 1

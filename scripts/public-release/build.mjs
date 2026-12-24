@@ -111,7 +111,9 @@ export function build(dir, src, version, signing) {
   const env = { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' };
   for (const k of Object.keys(env)) if (/^(?:PSModulePath|GH_TOKEN|GITHUB_TOKEN|CSC_LINK|CSC_KEY_PASSWORD|WIN_CSC_LINK|WIN_CSC_KEY_PASSWORD|NOTEPAIR_(?:STABLE_KEY|ACCEPTANCE_KEY|RELEASE_NOTES)_FILE)$/i.test(k)) delete env[k];
   const shell = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'];
-  tests(repo, 'release', process.execPath, ['--test', 'scripts/public-release/release.test.mjs'], dir, env);
+  tests(repo, 'release', process.execPath, ['--test', 'scripts/public-release/release.test.mjs',
+    'scripts/public-release/pack-names.test.mjs', 'scripts/public-release/cnb.test.mjs',
+    'scripts/public-release/host-messages.test.mjs', 'scripts/public-release/host-console.test.mjs'], dir, env);
   run('powershell.exe', [...shell, path.join(src, 'scripts/build-tray-helper.ps1')], { cwd: src, env });
   tests(path.join(src, 'desktop'), 'desktop', process.execPath, ['--test', '--test-skip-pattern=实机只读列出桌面图标'], dir, env);
   tests(path.join(src, 'services/doubear'), 'service', 'cmd.exe', ['/d', '/c', 'npm.cmd test'], dir, env);

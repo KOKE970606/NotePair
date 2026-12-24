@@ -10,6 +10,9 @@ const signer = import('../scripts/sign-official.mjs');
 const version = '0.7.2';
 const api = 'https://api.github.com/repos/BearDouDou/NotePair/releases';
 const url = 'https://github.com/BearDouDou/NotePair/releases/download/';
+const cnb = 'https://cnb.cool/BearDouDou/NotePair/-/releases/';
+const latestCNB = cnb + 'latest/download/' + feed.manifestName;
+const cnbAt = (v, file = feed.manifestName) => cnb + 'download/v' + v + '/' + file;
 const bytes = kind => Buffer.from('虚构的公开安装包-' + kind);
 async function sample(t, channel = 'stable') {
   const { createKey, getIdentity, signRelease } = await signer;
@@ -76,6 +79,7 @@ test('正式版排除预发布，验收独立选择 A 或 B，明确取旧版时
       assert.equal(init.redirect, 'manual');
       assert.deepEqual(Object.keys(init.headers).sort(), ['Accept', 'User-Agent']);
       calls.push(href);
+      if (href.startsWith(cnb)) return new Response(null, { status: 404 });
       if (href === api + '?per_page=30') return Response.json([
         { ...release, tag_name: 'np-check-v0.7.1' }, { ...release, tag_name: 'v0.9.0', prerelease: false },
         { ...release, draft: true, tag_name: 'np-check-v0.7.3' }, release,
@@ -85,9 +89,11 @@ test('正式版排除预发布，验收独立选择 A 或 B，明确取旧版时
       return Response.json(envelope);
     };
     assert.deepEqual(await feed.discover(identity, { fetchImpl }), envelope);
-    assert.equal(calls[0], api + (acceptance ? '?per_page=30' : '/latest'));
+    const manifest = url + tag + '/' + feed.manifestName;
+    assert.deepEqual(calls, acceptance ? [api + '?per_page=30', manifest] : [api + '/latest', latestCNB, manifest]);
+    calls.length = 0;
     assert.deepEqual(await feed.discover(identity, { fetchImpl, version }), envelope);
-    assert.equal(calls[2], api + '/tags/' + tag);
+    assert.deepEqual(calls, [api + '/tags/' + tag, ...(acceptance ? [] : [cnbAt(version)]), manifest]);
     const rejected = async () => Response.json({ ...release, prerelease: !acceptance });
     await assert.rejects(feed.discover(identity, { version, fetchImpl: rejected }));
     await assert.rejects(feed.discover(identity, { version: '1.1.1', fetchImpl: async () => Response.json(release) }));
@@ -138,4 +144,186 @@ test('下载中断、超长、错包、拒绝其他来源均不残留半包，�
   await assert.rejects(feed.download(identity, envelope, 'solo', file, { fetchImpl }), /EEXIST/);
   assert.ok(!fs.readdirSync(dir).some(n => n.startsWith('.part-')));
   assert.deepEqual(fs.readFileSync(file), content);
+});
+
+const release = v => Response.json({ draft: false, prerelease: false, tag_name: 'v' + v });
+const missing = () => new Response(null, { status: 404 });
+function another({ envelope, keyFile }, v, note = '') {
+  const signed = structuredClone(envelope.signed);
+  signed.version = v;
+  signed.notes.zh += note;
+  const signature = sign(null, Buffer.from(JSON.stringify(signed)), fs.readFileSync(keyFile)).toString('base64');
+  return { signed, signature };
+}
+
+test('GitHub 完全不可达，CNB 匿名直链独立查新、取回指定旧版和三种包，记录只含来源、版本、种类', async t => {
+  const s = await sample(t);
+  const older = another(s, '0.7.1');
+  const all = new Map([[latestCNB, JSON.stringify(s.envelope)], [cnbAt('0.7.1'), JSON.stringify(older)]]);
+  for (const [kind, file] of Object.entries(feed.names)) all.set(cnbAt(version, file), bytes(kind));
+  const calls = [], verified = [], cdn = new Map();
+  const opts = {
+    onVerified: item => verified.push(item),
+    async fetchImpl(href, init) {
+      calls.push(href);
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'manual');
+      assert.deepEqual(Object.keys(init.headers).sort(), ['Accept', 'User-Agent']);
+      if (cdn.has(href)) return new Response(cdn.get(href));
+      if (!all.has(href)) throw Error('无此公开文件');
+      const next = 'https://asset.cnb.cool/test/' + cdn.size + '?auth=temporary';
+      cdn.set(next, all.get(href));
+      return Response.redirect(next);
+    },
+  };
+  const found = await feed.discover(s.identity, opts);
+  assert.deepEqual(found, s.envelope);
+  assert.deepEqual(await feed.discover(s.identity, { ...opts, version: '0.7.1' }), older);
+  const kinds = Object.keys(feed.names);
+  for (const kind of kinds) {
+    const file = path.join(s.dir, kind);
+    assert.equal(await feed.download(s.identity, found, kind, file, opts), file);
+    assert.deepEqual(fs.readFileSync(file), bytes(kind));
+  }
+  assert.deepEqual(calls.filter(href => !cdn.has(href) && !href.startsWith(api)), [...all.keys()]);
+  assert.deepEqual(verified, [
+    { source: 'cnb', version, kind: 'manifest' }, { source: 'cnb', version: '0.7.1', kind: 'manifest' },
+    ...kinds.map(kind => ({ source: 'cnb', version, kind })),
+  ]);
+});
+
+test('两源不同步时取已验签的较高版本，同版分歧拒绝，任一来源失效时另一来源仍须通过核验', async t => {
+  const s = await sample(t);
+  const high = another(s, '0.7.10');
+  const conflict = another(s, version, '不同的说明');
+  const fake = (await sample(t)).envelope;
+  const attempts = [
+    [s.envelope, high, high, 'cnb'], [high, s.envelope, high, 'github'],
+    [s.envelope, s.envelope, s.envelope, 'github'], [s.envelope, conflict, '失败'],
+    [fake, s.envelope, s.envelope, 'cnb'], [high, fake, high, 'github'],
+    [fake, fake, '失败'], [null, null, null], [s.envelope, null, s.envelope, 'github'],
+    [null, s.envelope, s.envelope, 'cnb'],
+  ];
+  for (const [gh, cn, result, source] of attempts) {
+    const events = [];
+    const run = feed.discover(s.identity, {
+      onVerified: item => events.push(item),
+      fetchImpl: async href => {
+        if (href === latestCNB) return cn ? Response.json(cn) : missing();
+        if (href === api + '/latest') return gh ? release(gh.signed.version) : missing();
+        if (gh && href === url + 'v' + gh.signed.version + '/' + feed.manifestName) return Response.json(gh);
+        throw Error('不应访问的地址');
+      },
+    });
+    if (result === '失败') await assert.rejects(run);
+    else assert.deepEqual(await run, result);
+    assert.deepEqual(events, source ? [{ source, version: result.signed.version, kind: 'manifest' }] : []);
+  }
+  await assert.rejects(feed.discover(s.identity, {
+    version: '0.7.1', fetchImpl: async href => href === cnbAt('0.7.1') ? Response.json(s.envelope) : missing(),
+  }), /版本/);
+});
+
+test('超时或异常不妨碍另一源，元数据整轮使用同一超时，取消时不采用已经返回的任一清单', async t => {
+  const { identity, envelope } = await sample(t);
+  const delays = [], seen = [];
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', ms => { delays.push(ms); return deadline.signal; });
+  const events = [];
+  const found = await feed.discover(identity, {
+    onVerified: item => events.push(item),
+    fetchImpl: async (href, { signal }) => {
+      seen.push(href);
+      if (href === latestCNB) return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(Error('超时')));
+      });
+      if (href === api + '/latest') return release(version);
+      setImmediate(() => deadline.abort());
+      return Response.json(envelope);
+    },
+  });
+  assert.deepEqual(seen, [api + '/latest', latestCNB, url + 'v' + version + '/' + feed.manifestName]);
+  assert.deepEqual(found, envelope);
+  assert.deepEqual(delays, [20_000]);
+  assert.deepEqual(events, [{ source: 'github', kind: 'manifest', version }]);
+  t.mock.restoreAll();
+  const controller = new AbortController();
+  await assert.rejects(feed.discover(identity, {
+    signal: controller.signal,
+    onVerified: item => events.push(item),
+    fetchImpl: async (href, { signal }) => {
+      if (href === latestCNB) return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(Error('停止')));
+      });
+      if (href === api + '/latest') return release(version);
+      setImmediate(() => controller.abort());
+      return Response.json(envelope);
+    },
+  }), { name: 'AbortError' });
+  assert.equal(events.length, 1);
+});
+
+test('拒绝跨源跳转、无效域名、凭据、非 HTTPS、额外端口、超大清单和超出跳转次数', async t => {
+  const { identity } = await sample(t);
+  const cdn = 'https://asset.cnb.cool/test';
+  const bad = ['https://asset.cnb.cool.invalid/file', 'http://asset.cnb.cool/test',
+    'https://user@asset.cnb.cool/file', 'https://asset.cnb.cool:9443/file',
+    'https://github.com/test', 'https://release-assets.githubusercontent.com/file'];
+  for (const href of bad) assert.throws(() => feed.redirectTarget('cnb', latestCNB, href));
+  assert.throws(() => feed.redirectTarget('github', api, cdn));
+  for (const name of ['../x', '/host', '?secret', '#anchor']) assert.throws(() => feed.stableAsset('cnb', version, name));
+  for (const target of [bad[0], cdn, null]) {
+    const calls = [];
+    await assert.rejects(feed.discover(identity, {
+      fetchImpl: async href => {
+        if (href === api + '/latest') return missing();
+        calls.push(href);
+        return target ? Response.redirect(target) : new Response(' '.repeat(65537));
+      },
+    }));
+    assert.equal(calls.length, target === cdn ? 5 : 1);
+  }
+});
+
+test('文件下载中断、错误摘要及流停顿后用新文件重试，固定同一版本，两源皆错不落盘，取消不换源', async t => {
+  const s = await sample(t);
+  const target = path.join(s.dir, 'standalone.exe');
+  const expected = bytes('solo'), name = feed.names.solo;
+  const signed = await feed.discover(s.identity, {
+    fetchImpl: async href => href === latestCNB ? Response.json(s.envelope) : missing(),
+  });
+  const first = cnbAt(version, name);
+  const second = url + 'v' + version + '/' + name;
+  for (const mode of ['中断', '错包', '两源故障', '取消', '停滞']) {
+    const controller = new AbortController();
+    const events = [], calls = [];
+    const timer = globalThis.setTimeout;
+    // 只缩短第一源的等待，重试时保留正常的写盘时间。
+    if (mode === '停滞') t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) =>
+      timer(fn, !calls.length && ms === 20_000 ? 20 : ms, ...args));
+    const run = feed.download(s.identity, signed, 'solo', target, {
+      signal: controller.signal, onVerified: item => events.push(item),
+      async fetchImpl(href) {
+        calls.push(href);
+        if (href === second && mode !== '两源故障') return new Response(expected);
+        if (mode === '停滞') return new Response(new ReadableStream({ start(c) { c.enqueue(Buffer.from('x')); } }));
+        if (mode === '取消') controller.abort();
+        if (mode === '中断') return new Response(expected.subarray(1));
+        return new Response(Buffer.alloc(expected.length));
+      },
+    });
+    if (mode === '两源故障' || mode === '取消') {
+      await assert.rejects(run);
+      assert.deepEqual(events, []);
+      assert.ok(!fs.existsSync(target));
+    } else {
+      assert.equal(await run, target);
+      assert.deepEqual(fs.readFileSync(target), expected);
+      assert.deepEqual(events, [{ source: 'github', kind: 'solo', version }]);
+      fs.unlinkSync(target);
+    }
+    assert.deepEqual(calls, mode === '取消' ? [first] : [first, second]);
+    assert.ok(!fs.readdirSync(s.dir).some(name => name.startsWith('.part-')));
+    t.mock.restoreAll();
+  }
 });

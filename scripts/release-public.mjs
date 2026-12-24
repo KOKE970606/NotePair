@@ -6,8 +6,9 @@ import { copyTree } from '../services/doubear/src/backup.ts';
 import { getIdentity, readNotes } from './sign-official.mjs';
 import { build, builds, check, filesUnder, git, hash, inspectText, readJson, repo, sha, slug, snapshot, validatedTag, versionPattern } from './public-release/build.mjs';
 import { verify } from './public-release/verify.mjs';
-import { approval, assetType, checkChannel, checkOrigin, checksums, downloads, manifest, publish,
-  releaseTag, sums, verifyBundle } from './public-release/github.mjs';
+import names from './public-release/names.cjs';
+import { approval, assetType, brandedDownloads, checkChannel, checkOrigin, checksums, downloads, manifest,
+  programNames, publish, releaseTag, sums, verifyBundle, verifyPrograms } from './public-release/github.mjs';
 
 const clean = () => !git('status', '--porcelain', '--untracked-files=normal');
 const source = (version, phase) => {
@@ -45,7 +46,10 @@ export function releaseFiles(commit, command = git) {
 
 export function description(tag, files, { phase, notes } = {}) {
   const prefix = phase ? 'np-check-v' : 'v';
-  check(tag.startsWith(prefix) && tag === releaseTag(tag.slice(prefix.length), phase) && (!phase || notes), '发布版本无效。');
+  const version = tag.slice(prefix.length);
+  check(tag.startsWith(prefix) && tag === releaseTag(version, phase) && (!phase || notes), '发布版本无效。');
+  const branded = brandedDownloads(version);
+  const manual = branded.length ? branded : downloads;
   const home = 'https://github.com/' + slug;
   const base = home + '/releases/download/' + tag + '/';
   const link = (label, name) => '[' + label + '](' + base + name + ')';
@@ -68,8 +72,9 @@ export function description(tag, files, { phase, notes } = {}) {
     ...(phase ? ['**升级验收 ' + phase + '，仅在隔离的 Windows 环境使用。请勿覆盖日常安装。**', ''] : []),
     ...(notes ? [notes.zh, ''] : []),
     '把桌面便利贴、待办和照片收进每天的手账。' + (cli ? '让自己的 AI 查阅日记和知识库，把新想法写成便利贴。' : ''), '',
-    '- **单机**　' + link('下载安装包', downloads[0]) + '，安装后双击小熊打开面板。无需注册。',
-    '- **自部署**　完整解压' + link('主机 ZIP', downloads[2]) + '，运行 `Start.bat`，用' + link('配套客户端', downloads[1]) + '连接主机。',
+    '- **单机**　' + link('下载安装包', manual[0]) + '，安装后双击小熊打开面板。无需注册。',
+    '- **自部署**　完整解压' + link('主机 ZIP', manual[2]) + '，运行 `Start.bat`，用' + link('配套客户端', manual[1]) + '连接主机。',
+    ...(branded.length ? ['- **文件名**　`DouBear-*` 是自动更新和旧链接使用的兼容名，与对应的 `NotePair-*` 文件内容完全相同。只需下载一次。'] : []),
     '- **校验**　Windows 安装包未签名。安装前用 `Get-FileHash` 对照' + link('本版 SHA-256', sums) + '，不一致时停止。',
     ...(notes ? [
       '- **从旧版升级**　未支持自动更新的版本请备份后先手动升级一次。自部署用户先等客户端同步，在管理页备份并停服，用原 Windows 账号启动解压到新文件夹的主机，再逐台安装配套客户端。',
@@ -83,8 +88,9 @@ export function description(tag, files, { phase, notes } = {}) {
     ...(phase ? ['**Upgrade test ' + phase + '. Use an isolated Windows environment. Keep your everyday installation separate.**', ''] : []),
     ...(notes ? [notes.en, ''] : []),
     'Keep desktop notes, tasks and photos in a daily journal.' + (cli ? ' Your own AI can search your journal and knowledge base, then write a new note.' : ''), '',
-    '- **Standalone** · ' + link('Download the installer', downloads[0]) + ' and double-click the bear to open the Board. No account required.',
-    '- **Self-hosted** · Extract the entire ' + link('host ZIP', downloads[2]) + ', run `Start.bat` and connect with the ' + link('matching client', downloads[1]) + '.',
+    '- **Standalone** · ' + link('Download the installer', manual[0]) + ' and double-click the bear to open the Board. No account required.',
+    '- **Self-hosted** · Extract the entire ' + link('host ZIP', manual[2]) + ', run `Start.bat` and connect with the ' + link('matching client', manual[1]) + '.',
+    ...(branded.length ? ['- **Filenames** · For automatic updates and older links, each `DouBear-*` file is identical to its `NotePair-*` counterpart. Download each file only once.'] : []),
     '- **Verify** · Windows installers are unsigned. Use `Get-FileHash` to compare each download with ' + link('this release’s SHA-256 checksums', sums) + '. Stop if they differ.',
     ...(notes ? [
       '- **Older versions** · Versions without automatic updates need a backup and one manual upgrade. If you self-host, let clients finish syncing, make a backup on the admin page and stop the host. Extract the new host to a new folder, start it under the same Windows account and install the matching client on each PC.',
@@ -97,6 +103,19 @@ export function description(tag, files, { phase, notes } = {}) {
     '', 'To upgrade Standalone manually, quit the app, back up `%LOCALAPPDATA%\\DouBearSolo` and install over the existing copy. Standalone and self-hosted data stay separate. Switching editions does not move your journal.', '',
     '[Apache-2.0](' + home + '/blob/' + tag + '/LICENSE) · [原创美术使用约定 / Artwork terms](' + home + '/blob/' + tag + '/ARTWORK.md)',
   ].join('\n');
+}
+
+// 组装时旧名带版本号，复制到 GitHub 的附件目录时去掉该版本号。品牌名始终保留版本号。
+export function copyPrograms(out, folder, version, identity) {
+  const from = [...names.buildNames(version)];
+  const to = [...programNames(version)];
+  if (identity) { from.push(manifest); to.push(manifest); }
+  check(fs.lstatSync(folder).isDirectory() && from.length === to.length, '公开附件目录或组装清单错误。');
+  for (const [i, name] of to.entries()) {
+    const file = path.join(out, from[i]);
+    check(fs.lstatSync(file).isFile(), '组装文件类型错误：' + from[i]);
+    fs.copyFileSync(file, path.join(folder, name), fs.constants.COPYFILE_EXCL);
+  }
 }
 
 // 包内只允许顶层普通文件，拒绝链接、额外目录、空文件和旧候选中的附件。
@@ -114,16 +133,24 @@ function packageFiles(dir, names) {
   });
 }
 
-export function assetsAt(dir, target) {
-  const assets = packageFiles(dir, [...downloads, sums, ...(target?.identity ? [manifest] : [])]);
-  check(fs.readFileSync(assets[downloads.length].file, 'utf8') === checksums(assets.slice(0, downloads.length)), '校验清单与三件程序不一致。');
-  if (target?.identity) verifyBundle(assets, target);
+// 旧版本地演练允许不传目标。正式候选从指定版本推导件数，绝不根据目录内容猜测版本。
+export function assetsAt(dir, target = { version: '0.7.0' }) {
+  const programs = programNames(target.version);
+  const assets = packageFiles(dir, [...programs, sums, ...(target.identity ? [manifest] : [])]);
+  if (target.identity) verifyBundle(assets, target);
+  else {
+    const items = assets.slice(0, programs.length);
+    verifyPrograms(items, target.version);
+    check(fs.readFileSync(assets.at(-1).file, 'utf8') === checksums(items), '校验清单与程序不一致。');
+  }
   return assets;
 }
 
-export function finishPackage(dir, body, target) {
-  const items = packageFiles(dir, target?.identity ? [...downloads, manifest] : downloads);
-  fs.writeFileSync(path.join(dir, 'assets', sums), checksums(items.slice(0, downloads.length)), { flag: 'wx' });
+export function finishPackage(dir, body, target = { version: '0.7.0' }) {
+  const programs = programNames(target.version);
+  const items = packageFiles(dir, target.identity ? [...programs, manifest] : programs).slice(0, programs.length);
+  verifyPrograms(items, target.version);
+  fs.writeFileSync(path.join(dir, 'assets', sums), checksums(items), { flag: 'wx' });
   fs.writeFileSync(path.join(dir, 'release.md'), body + '\n', { flag: 'wx' });
   return checksums(assetsAt(dir, target));
 }
@@ -183,10 +210,7 @@ async function prepare(target, signing) {
     if (!before) console.log('还没有上次发行的验证样本，本次检验同版重开。');
     await verify(temp.path, src, out, version, before, identity);
     copyTree(path.join(temp.path, 'sample'), path.join(dir, 'sample'));
-    for (const name of downloads) {
-      fs.copyFileSync(path.join(out, name.replace('-win-', '-' + version + '-win-')), path.join(folder, name));
-    }
-    if (identity) fs.copyFileSync(path.join(out, manifest), path.join(folder, manifest));
+    copyPrograms(out, folder, version, identity);
   } finally {
     for (const log of ['desktop.log', 'service.log', 'release.log']) {
       const file = path.join(temp.path, log);
@@ -255,7 +279,8 @@ async function main() {
     if (!commit) return console.log('本地演练完成。未提交、推送、创建标签或发布。');
     if (phase) console.log('确认后只为 ' + slug + ' 上已有的提交创建公开预发布，使用隔离的验收渠道。');
     else console.log('确认后将按需快进 ' + slug + ' 的 main 到所选提交，公开该提交和之前的历史，并将此版设为最新版。');
-    console.log('为 ' + tag + ' 发布单机版、客户端、主机包、校验清单及签名清单共五个附件。');
+    console.log('为 ' + tag + ' 发布单机版、客户端、主机包' +
+      (brandedDownloads(version).length ? '、三份兼容文件、校验清单及签名清单共八个附件。' : '、校验清单及签名清单共五个附件。'));
     console.log('现在可先退出试用，重开时选同版本会沿用这批文件。');
     const answer = await rl.question('试用通过并同意公开，请输入「' + approval(version, phase, previous) + '」。直接回车退出。 ');
     if (!confirmed(answer, version, phase, previous)) return console.log('已保留本地候选包，没有对外发布。');

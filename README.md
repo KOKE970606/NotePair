@@ -1,20 +1,24 @@
 <a name="top"></a>
 
-**简体中文** · [English](README.en.md)　｜　[AI 使用指南](#agent) · [下载与安装](#start) · [如何更新](#updates) · [开源](#develop)
+**简体中文** · [English](README.en.md)　｜　[如何接入你的 AI](#agent) · [下载与安装](#start) · [如何更新](#updates) · [开源](#develop)
 
 <img src="docs/showcase/notepair/banner-zh.webp" width="100%" alt="NotePair · 有熊。聊着聊着，手账就写好了。">
 
-<h2 align="center">无论你使用哪一个 AI，都有一本属于自己的、可以长期积累的手账。</h2>
-
-<p align="center"><strong>AI 可以换，软件可以改，你的积累始终属于你。</strong></p>
+<h2 align="center">换个 AI，也能接着昨天那一页往下写。</h2>
 
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/showcase/notepair/still-zh.webp"><img src="docs/showcase/notepair/travel-zh.gif" width="100%" alt="左边和 Codex 聊周末旅行，右边 NotePair 收到灯塔插画和行程，桌面多了一张行李清单。"></picture>
 
-<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">下载官方单机版</a></strong> · <a href="#host">官方自部署版</a> · <a href="#agent">AI 使用指南</a></p>
+<p align="center"><strong>AI 可以换，工具可以变，你的积累始终归你。</strong></p>
 
-<p align="center"><sub>Windows x64　·　单机无需注册　·　离线也能写</sub></p>
+<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">免费下载单机版</a></strong> · <a href="#host">官方自部署版</a> · <a href="#agent">如何接入你的 AI</a></p>
 
-NotePair 是一本能让你自己的 AI 直接读写的手账。和 Codex 聊完周末去哪儿，顺口说一句，它就把行程和插画排成了一页，连行李清单也贴到了桌面上。
+<p align="center"><sub>Windows x64 · 开源 · 本地保存 · 离线可用</sub></p>
+
+**NotePair 是一本让你自己的 AI 直接读写的手账。**
+
+和 AI 聊旅行，它帮你画好行程、贴上行李清单。<br>
+和 AI 聊工作，它帮你整理待办、画出流程图。<br>
+换一个 AI，它也能翻开你过去的记录，接着上次的想法往下走。
 
 <sub>动图用虚构资料模拟操作。AI 助手需能运行本机命令。下载版功能见<a href="https://github.com/BearDouDou/NotePair/releases/latest">发行说明</a>。</sub>
 
@@ -68,7 +72,7 @@ AI 把灯塔和帆船归到「海边」，把两张小熊图归到「有熊」�
 
 <a name="agent"></a>
 
-## 让你的 AI 学会使用 NotePair
+## 如何接入你的 AI
 
 先打开 NotePair。把安装目录里的 `resources/app/cli/guide.md` 发给能运行本机命令的可信 AI 助手，再复制下面这段话。无需先在 NotePair 里配置整理模型。
 
@@ -205,4 +209,4 @@ Get-FileHash .\DouBear-Solo-win-x64.exe -Algorithm SHA256
 
 代码采用 [Apache-2.0](LICENSE)。分发时请保留适用的许可和[来源声明](NOTICE)，标明修改。NotePair、有熊与原创美术另见[品牌与美术条款](ARTWORK.md)。另见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
-<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">下载官方单机版</a></strong> · <a href="#top">回到页首</a></p>
+<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">免费下载单机版</a></strong> · <a href="#top">回到页首</a></p>

@@ -8,8 +8,8 @@ NotePair.add('tour', {
     'Codex adds the trip plan, lighthouse illustration and packing list to NotePair.',
   ],
   vision: [
-    '无论你使用哪一个 AI，都有一本属于自己的、可以长期积累的手账。',
-    'Whichever AI you use, your journal stays yours and grows with you.',
+    '换个 AI，也能接着昨天那一页往下写。',
+    'Switch AI assistants and pick up where you left off yesterday.',
   ],
   enter: ['开始体验', 'Get started'],
   progress: ['演示进度', 'Demo progress'],
@@ -24,8 +24,8 @@ NotePair.add('tour', {
   manualMenu: ['手动目录', 'By hand'],
   back: ['返回目录', 'Contents'],
   photos: ['贴图，整理照片墙', 'Pin photos and organize your Photo Wall'],
-  ending: ['AI 可以换，软件可以改。', 'Change your AI. Adapt the software.'],
-  ownership: ['你的积累始终属于你。', 'Keep what you’ve built.'],
+  ending: ['AI 可以换，工具可以变，', 'AI changes. Tools change.'],
+  ownership: ['你的积累始终归你。', 'What you’ve built stays yours.'],
   restart: ['再看一天', 'Replay the day'],
   finish: ['回到目录', 'Contents'],
 });

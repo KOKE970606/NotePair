@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { options, confirmed, releaseFiles, description, assetsAt, finishPackage, reviewCandidate, sampleFor, signingFor } from '../release-public.mjs';
+import { options, confirmed, releaseFiles, description, copyPrograms, assetsAt, finishPackage, reviewCandidate, sampleFor, signingFor } from '../release-public.mjs';
 import { checkPath, inspectText, remote, repo, hash, sha, slug } from './build.mjs';
-import { approval, checkChannel, publish, newer, releaseTag, syncSource } from './github.mjs';
+import { approval, brandedDownloads, checkChannel, checksums, programNames, publish, newer, releaseTag, syncSource } from './github.mjs';
 import { checkSetup } from './verify.mjs';
 import { createKey, signRelease } from '../sign-official.mjs';
 import feed from '../../desktop/official-feed.cjs';
@@ -25,6 +25,7 @@ test('未提交、非交互和显式演练没有发布通道', () => {
 });
 
 const stableDownloads = ['DouBear-Solo-win-x64.exe', 'DouBear-Client-win-x64.exe', 'DouBear-Host-win-x64.zip'];
+const manualNames = version => ['Setup.exe', 'Client.exe', 'Host.zip'].map(suffix => 'NotePair-' + version + '-' + suffix);
 const sumName = 'SHA256SUMS.txt';
 const currentFiles = releaseFiles(null);
 const status = String.raw`.\resources\node.exe .\resources\app\cli\doubear.cjs status`;
@@ -86,6 +87,54 @@ function checkWebP(image) {
 function readmeLinks(text) {
   return [...text.matchAll(/(?<!!)\[[^\]\n]+\]\(([^)]+)\)|<a\b[^>]*\bhref="([^"]+)"/gi)].map(m => m[1] ?? m[2]);
 }
+
+// 首页可以在正式发布后再改。切换时须同时替换两种语言的三个入口和对应校验表。
+function homeDownloads(links) {
+  const direct = home + '/releases/download/';
+  const fixed = latest + '/download/';
+  const files = links.filter(url => url.startsWith(direct) || url.startsWith(fixed));
+  const pinned = files.find(url => url.startsWith(direct));
+  let expected = [...stableDownloads, sumName].map(name => fixed + name);
+  if (pinned) {
+    const tag = pinned.slice(direct.length).split('/')[0];
+    assert.match(tag, /^v\d+\.\d+\.\d+$/);
+    const version = tag.slice(1);
+    assert.ok(feed.compareVersions(version, '0.7.1') >= 0, '旧版没有带版本的 NotePair 附件');
+    expected = [...manualNames(version), sumName].map(name => direct + tag + '/' + name);
+  }
+  assert.deepEqual(new Set(files), new Set(expected), '下载包和校验文件须来自同一版');
+  return expected;
+}
+
+// 国内入口由品牌线按需放到首页。0.7.0 在 CNB 只放了三包，之后校验表须与三包同版。
+function domesticLinks(downloads) {
+  const repo = 'https://cnb.cool/' + slug;
+  const root = repo + '/-/releases/';
+  const links = [repo, root + 'latest'];
+  if (downloads[0].startsWith(latest + '/download/')) {
+    for (const file of stableDownloads) {
+      links.push(root + 'latest/download/' + file, root + 'download/v0.7.0/' + file);
+    }
+  } else {
+    for (const url of downloads) links.push(url.replace(home + '/releases/', root));
+  }
+  return links;
+}
+
+test('首页可从四条固定直链切换至同一正式版，拒绝新旧混用、标签和文件名错版', () => {
+  const fixed = [...stableDownloads, sumName].map(file => latest + '/download/' + file);
+  const pinned = [...manualNames('0.7.1'), sumName].map(file => home + '/releases/download/v0.7.1/' + file);
+  for (const urls of [fixed, pinned]) assert.deepEqual(homeDownloads([...urls, urls[0]]), urls);
+  assert.throws(() => homeDownloads([...pinned.slice(0, 3), fixed[3]]));
+  assert.throws(() => homeDownloads([...pinned, ...fixed]));
+  assert.throws(() => homeDownloads(pinned.map(url => url.replace('/v0.7.1/', '/v0.7.2/'))));
+  assert.throws(() => homeDownloads(pinned.map(url => url.replaceAll('0.7.1', '0.7.0'))));
+  const cnb = 'https://cnb.cool/BearDouDou/NotePair/-/releases/';
+  assert.ok(domesticLinks(fixed).includes(cnb + 'latest/download/DouBear-Solo-win-x64.exe'));
+  assert.ok(!domesticLinks(fixed).includes(cnb + 'latest/download/' + sumName));
+  assert.ok(domesticLinks(pinned).includes(cnb + 'download/v0.7.1/NotePair-0.7.1-Setup.exe'));
+  assert.ok(!domesticLinks(pinned).includes(cnb + 'download/v0.7.2/NotePair-0.7.2-Client.exe'));
+});
 
 for (const lang of ['zh', 'en']) {
   const english = lang === 'en';
@@ -151,8 +200,10 @@ for (const lang of ['zh', 'en']) {
     const links = readmeLinks(readme);
     const anchors = new Set([...readme.matchAll(/^#{1,6} (.+)$/gm)].map(m => '#' + m[1].toLowerCase().replaceAll(' ', '-')));
     for (const [, name] of readme.matchAll(/<a name="([^"]+)">/g)) anchors.add('#' + name);
-    const downloads = [...stableDownloads, sumName].map(name => latest + '/download/' + name);
+    const downloads = homeDownloads(links);
     const other = english ? 'README.md' : 'README.en.md';
+    assert.deepEqual(downloads, homeDownloads(readmeLinks(fs.readFileSync(path.join(repo, other), 'utf8'))),
+      '中英文首页必须指向同一版');
     const top = readmeLinks(readme.split('<a name="sea">')[0]);
     for (const href of [other, downloads[0], '#host', '#agent', '#start', '#updates']) assert.ok(top.includes(href), href);
     const required = [other, latest, ...downloads, home + '/issues', 'http://127.0.0.1:16831/admin',
@@ -162,7 +213,7 @@ for (const lang of ['zh', 'en']) {
     if (!english) assert.ok(anchors.has('#什么时候需要说明来源'), '贡献说明链接的锚点');
     for (const href of links) {
       if (href.startsWith('#')) assert.ok(anchors.has(href), href);
-      else if (/^https?:/.test(href)) assert.ok(required.includes(href), href);
+      else if (/^https?:/.test(href)) assert.ok(required.includes(href) || domesticLinks(downloads).includes(href), href);
       else assert.ok(fs.statSync(path.join(repo, href)).isFile(), href);
     }
   });
@@ -181,27 +232,31 @@ function candidate(t, { version = '0.6.12', phase, previous, keys = crypto.gener
   const target = { version, commit, phase, identity, notes, body, previous };
   const dir = fs.mkdtempSync(path.join(root, tag + '-'));
   const folder = path.join(dir, 'assets');
+  const out = path.join(dir, 'packages');
+  fs.mkdirSync(out);
   fs.mkdirSync(folder);
   const files = {};
   for (const [i, name] of stableDownloads.entries()) {
     const text = 'demo-' + name + version;
-    fs.writeFileSync(path.join(folder, name), text);
+    fs.writeFileSync(path.join(out, name.replace('-win-', '-' + version + '-win-')), text);
+    if (feed.compareVersions(version, '0.7.1') >= 0) fs.writeFileSync(path.join(out, manualNames(version)[i]), text);
     files[['solo', 'client', 'host'][i]] = { name, size: text.length, sha256: hash(text) };
   }
   const signed = { schema: 1, channel, version, platform: 'win32', arch: 'x64', notes, files };
   const signature = crypto.sign(null, Buffer.from(JSON.stringify(signed)), keys.privateKey).toString('base64');
-  fs.writeFileSync(path.join(folder, manifestName), JSON.stringify({ signed, signature }));
-  const checksums = finishPackage(dir, body, target);
+  fs.writeFileSync(path.join(out, manifestName), JSON.stringify({ signed, signature }));
+  copyPrograms(out, folder, version, identity);
+  const receipt = finishPackage(dir, body, target);
   const sample = path.join(dir, 'sample');
   fs.mkdirSync(sample);
   const fixture = path.join(sample, 'sample.json');
   fs.writeFileSync(fixture, JSON.stringify({ version, test: true }));
   const record = { version, commit, phase, identity, previous: previous?.version, previousSample: previous && hash(previous.sample),
-    folder: path.basename(dir), checksums, sample: sha(fixture) + '  sample.json' };
-  return { dir, folder, sample, fixture, record, target, root, tag, keys };
+    folder: path.basename(dir), checksums: receipt, sample: sha(fixture) + '  sample.json' };
+  return { dir, out, folder, sample, fixture, record, target, root, tag, keys };
 }
 
-test('签名候选只有五件，校验清单只列三件程序，内部记录包含两份清单', t => {
+test('旧版签名候选五件，校验清单只列三件程序，内部记录包含两份清单', t => {
   const { dir, folder, record, target, root } = candidate(t);
   const assets = reviewCandidate(record, target, root);
   assert.deepEqual(assets.map(a => a.name), [...stableDownloads, sumName, manifestName]);
@@ -355,7 +410,7 @@ function mock(t, options) {
   return state;
 }
 
-test('先草稿，上传五件并复核后才设为最新正式版', async t => {
+test('旧版先建草稿，上传五件并复核后才设为最新正式版', async t => {
   const s = mock(t);
   assert.match(await s.run(), /\/releases\/tag\/v0\.6\.12$/);
   assert.deepEqual(s.actions, ['同步','草稿','上传','上传','上传','上传','上传','复核','发布']);
@@ -603,4 +658,125 @@ test('正式版首次接入沿用旧版样本，后续复核同一公钥及已�
   wrong.plan.approved = '发布 v0.6.12';
   await assert.rejects(wrong.run(), /渠道/);
   assert.equal(wrong.requests, 0);
+});
+
+test('0.7.0 沿用原下载地址，后续版本的中英文手动下载链接带本版号', () => {
+  for (const version of ['0.6.99', '0.7.0', '0.7.1', '0.7.12', '0.10.0', '1.0.0']) {
+    const old = version === '0.6.99' || version === '0.7.0';
+    const manual = old ? stableDownloads : manualNames(version);
+    assert.deepEqual(brandedDownloads(version), old ? [] : manual);
+    assert.deepEqual(programNames(version), old ? stableDownloads : [...stableDownloads, ...manual]);
+    const text = description('v' + version, currentFiles, { notes: { zh: '更新说明', en: 'Release notes' } });
+    for (const part of text.split('### English')) {
+      const links = [...part.matchAll(/\/releases\/download\/([^)]+)/g)].map(m => m[1]);
+      assert.deepEqual(links, [manual[0], manual[2], manual[1], sumName, manifestName].map(f => 'v' + version + '/' + f));
+      if (!old) assert.match(part, /内容完全相同|is identical/);
+    }
+  }
+  for (const invalid of ['0.7.01', 'v0.7.1', '0.7.1/../bad']) assert.throws(() => programNames(invalid));
+});
+
+test('0.7.1 打包六件程序，签名仍只有三项，旧版与新版候选都可复用', t => {
+  for (const version of ['0.7.0', '0.7.1']) {
+    const { dir, out, folder, record, target, root } = candidate(t, { version });
+    const assets = reviewCandidate(record, target, root);
+    const expected = version === '0.7.0' ? stableDownloads : [...stableDownloads, ...manualNames(version)];
+    assert.deepEqual(assets.map(a => a.name), [...expected, sumName, manifestName]);
+    assert.equal(record.checksums, checksums(assets));
+    const programs = assets.slice(0, -2);
+    assert.equal(fs.readFileSync(assets.at(-2).file, 'utf8'), checksums(programs));
+    const signed = feed.verifyManifest(target.identity, JSON.parse(fs.readFileSync(assets.at(-1).file, 'utf8')));
+    assert.deepEqual(Object.keys(signed.files), ['solo', 'client', 'host']);
+    assert.deepEqual(Object.values(signed.files).map(f => f.name), stableDownloads);
+    for (const [i, item] of programs.slice(3).entries()) {
+      assert.deepEqual(fs.readFileSync(item.file), fs.readFileSync(programs[i].file));
+      assert.equal(item.type, programs[i].type);
+    }
+    assert.throws(() => copyPrograms(out, folder, version, target.identity), /EEXIST/);
+    assert.deepEqual(assetsAt(dir, target), assets);
+  }
+});
+
+test('0.7.1 本地试做保留六件文件和校验值，不夹带签名、不允许缺少品牌文件', t => {
+  const version = '0.7.1', { root, out } = candidate(t, { version });
+  const dir = path.join(root, 'preview'), folder = path.join(dir, 'assets');
+  fs.mkdirSync(folder, { recursive: true });
+  copyPrograms(out, folder, version);
+  finishPackage(dir, description('v' + version, currentFiles), { version });
+  assert.deepEqual(assetsAt(dir, { version }).map(a => a.name), [...stableDownloads, ...manualNames(version), sumName]);
+  assert.throws(() => assetsAt(dir));
+  fs.unlinkSync(path.join(folder, manualNames(version)[1]));
+  assert.throws(() => assetsAt(dir, { version }), /清单外/);
+});
+
+test('品牌件缺失、重复、错名、替换或校验清单只列旧三件时，上传前停止', async t => {
+  function replace(asset, bytes) {
+    fs.writeFileSync(asset.file, bytes);
+    asset.digest = sha(asset.file);
+    asset.size = fs.statSync(asset.file).size;
+  }
+  for (const mutate of [
+    list => { list.splice(3, 3); replace(list.at(-2), checksums(list.slice(0, 3))); },
+    list => { list[3] = list[4]; },
+    list => { list[3].name = 'NotePair-0.7.2-Setup.exe'; },
+    list => replace(list.at(-2), checksums(list.slice(0, 3))),
+    ...[3, 4, 5].map(i => list => {
+      replace(list[i], Buffer.alloc(list[i].size, 65));
+      replace(list.at(-2), checksums(list.slice(0, 6)));
+    }),
+    list => {
+      replace(list[0], 'both changed');
+      replace(list[3], 'both changed');
+      replace(list.at(-2), checksums(list.slice(0, 6)));
+    },
+  ]) {
+    const s = mock(t, { version: '0.7.1' });
+    mutate(s.plan.assets);
+    await assert.rejects(s.run());
+    assert.equal(s.requests, 0);
+  }
+});
+
+test('正式 0.7.0 → 0.7.1 → 0.7.2 核对五件和八件基线，拒绝降格、错件、回退和换签', async t => {
+  const first = mock(t, { version: '0.7.0' });
+  await first.run();
+  assert.equal(first.draft.assets.length, 5);
+  let prior = first;
+  for (const version of ['0.7.1', '0.7.2']) {
+    const s = mock(t, { version, previous: prior.record, keys: prior.keys });
+    const old = { ...prior.draft, draft: false };
+    assert.throws(() => checkChannel({ ...s.plan, previous: { ...prior.record, identity: undefined } }));
+    assert.throws(() => checkChannel({ ...s.plan, version: '0.7.0' }));
+    assert.throws(() => checkChannel({ ...s.plan, identity: candidate(t, { version }).target.identity }));
+    const wrong = old.assets.map(asset => ({ ...asset }));
+    wrong.at(-3).size += 1;
+    const swapped = old.assets.map(asset => ({ ...asset }));
+    swapped.at(-3).name = 'NotePair-0.7.99-Host.zip';
+    const missing = old.assets.length === 5 ? old.assets.slice(0, 4) : [...old.assets.slice(0, 3), ...old.assets.slice(-2)];
+    for (const assets of [missing, swapped, ...(old.assets.length === 8 ? [wrong] : [])]) {
+      s.releases = [{ ...old, assets }];
+      await assert.rejects(s.run());
+      assert.deepEqual(s.actions, []);
+    }
+    s.releases = [{ ...old, assets: [...old.assets].reverse() }];
+    await s.run();
+    assert.deepEqual(s.draft.assets.map(a => a.name), [...stableDownloads, ...manualNames(version), sumName, manifestName]);
+    assert.equal(s.actions.filter(action => action === '上传').length, 8);
+    prior = s;
+  }
+});
+
+test('八件草稿续传只补缺失品牌件，已有品牌件被替换时拒绝覆盖', async t => {
+  const s = mock(t, { version: '0.7.1' });
+  await s.run();
+  s.releases = [s.draft];
+  const [client] = s.draft.assets.splice(4, 1);
+  s.actions.length = 0;
+  await s.run();
+  assert.deepEqual(s.actions, ['同步', '上传', '复核', '发布']);
+  assert.deepEqual(s.draft.assets.at(-1), client);
+  s.draft.assets.at(-1).digest = 'sha256:' + '0'.repeat(64);
+  s.actions.length = 0;
+  await assert.rejects(s.run(), /不一致/);
+  assert.deepEqual(s.actions, []);
 });

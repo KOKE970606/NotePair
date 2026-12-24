@@ -16,14 +16,17 @@ type Signed = {
   files: Record<Kind, { name: string; size: number; sha256: string }>;
 };
 export type Envelope = { signed: Signed; signature: string };
+export type VerifiedSource = {
+  source: 'github' | 'cnb' | 'host'; version: string; kind: 'manifest' | 'solo' | Kind;
+};
+export type FeedOptions = { fetchImpl?: typeof fetch; signal?: AbortSignal; onVerified?: (info: VerifiedSource) => void };
 export type Feed = {
   validateIdentity(id: Identity): void;
   officialSource(id: Identity): string;
   compareVersions(left: string, right: string): number;
-  discover(id: Identity, options?: { version?: string; fetchImpl?: typeof fetch; signal?: AbortSignal }): Promise<Envelope | null>;
+  discover(id: Identity, options?: FeedOptions & { version?: string }): Promise<Envelope | null>;
   verifyManifest(id: Identity, envelope: Envelope): Signed;
-  download(id: Identity, envelope: Envelope, kind: Kind, file: string,
-    options?: { fetchImpl?: typeof fetch; signal?: AbortSignal }): Promise<string>;
+  download(id: Identity, envelope: Envelope, kind: Kind, file: string, options?: FeedOptions): Promise<string>;
   verifyFile(id: Identity, envelope: Envelope, kind: Kind, file: string): Promise<string>;
 };
 export type HostStatus = {

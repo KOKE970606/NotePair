@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync,
+import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync,
   statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
@@ -39,12 +39,20 @@ test('官方主机拒绝 ZIP 的越界路径，不写手账目录', windows, asy
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test('官方主机：管理员一次确认，真实进程验签备份切版，失败回退，客户端只跟健康版', windows, async t => {
+for (const channel of ['acceptance', 'stable']) test(
+  '官方主机：管理员一次确认，真实进程验签备份切版，失败回退，客户端只跟健康版 ' + channel, windows, async t => {
   const tmp = mkdtempSync(join(tmpdir(), 'np-主机-'));
   const root = join(tmp, 'journal'), base = join(tmp, 'DouBear-Host');
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const identity = { channel: 'acceptance', publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64') };
-  const A = '0.0.71', B = '0.0.72', C = '0.0.73';
+  const identity = { channel, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64') };
+  const dual = channel === 'stable';
+  const [A, B, C] = dual ? ['0.7.1', '0.7.2', '0.7.3'] : ['0.0.71', '0.0.72', '0.0.73'];
+  const broken = dual ? '0.7.4' : C;
+  const home = join(tmp, 'updates', channel + '-' + feed.officialSource(identity).slice(-16));
+  function checkSource(item: string, source: string, version: string) {
+    const record = JSON.parse(readFileSync(join(home, 'source-' + item + '.json'), 'utf8'));
+    assert.deepEqual(record, { source, version, kind: item.replace('rollback-', ''), at: new Date(record.at).toISOString() });
+  }
   const manifests = new Map<string, object>();
   const client = (version: string) => Buffer.from('虚构客户端 ' + version);
   async function release(version: string) {
@@ -67,17 +75,31 @@ test('官方主机：管理员一次确认，真实进程验签备份切版，�
       notes: { zh: '主机测试', en: 'Test release' }, files };
     manifests.set(version, { signed, signature: sign(null, Buffer.from(JSON.stringify(signed)), privateKey).toString('base64') });
   }
-  let latest = A, failure = '', downloads = 0;
+  let latest = A, failure = '', downloads = 0, routes = 'cnb';
+  const cnb = 'https://cnb.cool/BearDouDou/NotePair/-/releases/';
   const simulated = async (input: string | URL | Request) => {
     const url = String(input);
     if (failure === 'offline') throw Error('离线');
+    const domestic = url.startsWith(cnb);
+    if (dual && (domestic ? routes === 'github' : routes === 'cnb')) throw Error('单源不可达');
+    if (!dual) assert.equal(domestic, false);
+    const tag = dual ? 'v' : 'np-check-v';
     if (/^https:\/\/api\.github\.com\//.test(url)) {
-      const version = url.includes('/tags/') ? url.split('np-check-v').pop() : latest;
-      const row = { tag_name: 'np-check-v' + version, draft: false, prerelease: true };
-      return Response.json(url.includes('/tags/') ? row : [row]);
+      const version = url.includes('/tags/') ? url.split('/tags/' + tag).pop() : dual && routes === 'skew' ? A : latest;
+      const row = { tag_name: tag + version, draft: false, prerelease: !dual };
+      return Response.json(dual || url.includes('/tags/') ? row : [row]);
     }
-    const version = url.split('np-check-v')[1].split('/')[0];
-    if (url.endsWith(feed.manifestName)) return Response.json(manifests.get(version));
+    const version = url === cnb + 'latest/download/' + feed.manifestName ? latest : url.split('/download/' + tag)[1].split('/')[0];
+    if (url.endsWith(feed.manifestName)) {
+      if (failure === 'missing' || (failure === 'noRollback' && version === A)) return new Response(null, { status: 404 });
+      if (failure === 'withdrawn') return Response.json(manifests.get(A));
+      if (failure === 'changed') {
+        const { signed } = structuredClone(manifests.get(version)) as { signed: { notes: { zh: string } } };
+        signed.notes.zh = '同版另一个构建';
+        return Response.json({ signed, signature: sign(null, Buffer.from(JSON.stringify(signed)), privateKey).toString('base64') });
+      }
+      return Response.json(manifests.get(version));
+    }
     downloads++;
     if (failure === 'interrupted') throw Error('下载中断');
     if (failure === 'tamper') return new Response('下载被篡改');
@@ -85,7 +107,9 @@ test('官方主机：管理员一次确认，真实进程验签备份切版，�
     assert.ok(url.endsWith(feed.names.host));
     return new Response(Readable.toWeb(createReadStream(join(tmp, version + '.zip'))) as ReadableStream);
   };
-  const options = { root, base, host: '127.0.0.1' as const, port: 0, fetchImpl: simulated };
+  let crashes = 0;
+  const options = { root, base, host: '127.0.0.1' as const, port: 0, fetchImpl: simulated,
+    onUnexpectedExit() { crashes++; } };
   let host: Awaited<ReturnType<typeof startOfficialHost>> | undefined;
   t.after(async () => {
     await host?.close();
@@ -97,11 +121,12 @@ test('官方主机：管理员一次确认，真实进程验签备份切版，�
   copyFileSync(shared, join(base, 'desktop', 'official-feed.cjs'));
   writeFileSync(join(base, 'desktop', 'app-config.json'), JSON.stringify({ edition: 'host', officialUpdate: identity }));
   for (const part of ['src', 'prompts', 'package.json', 'web']) copyTree(join(service, part), join(server, part));
-  if (browserCheck) copyTree(resolve(service, '../../assets/looseleaf'), join(base, 'assets', 'looseleaf'));
+  if (browserCheck && !dual) copyTree(resolve(service, '../../assets/looseleaf'), join(base, 'assets', 'looseleaf'));
   await release(B);
+  if (dual) await release(C);
   const entry = join(server, 'src', 'server.ts');
   writeFileSync(entry, 'process.exit(1);');
-  await release(C);
+  await release(broken);
   copyFileSync(join(service, 'src', 'server.ts'), entry);
   await release(A);
   // 验证备份失败时无需重启，保留已打开的旧主机和登录态。
@@ -138,6 +163,13 @@ test('官方主机：管理员一次确认，真实进程验签备份切版，�
   }
   await auth('setup');
   await until('current');
+  if (dual) {
+    checkSource('manifest', 'cnb', A);
+    routes = 'github';
+    await host.check();
+    checkSource('manifest', 'github', A);
+    routes = 'skew';
+  }
   const user = await post('/api/auth/register', { name: '隔离账号', password: 'test-1234' }, '');
   assert.equal(user.status, 200);
   const cookie = user.headers.get('set-cookie')!.split(';')[0];
@@ -152,9 +184,25 @@ test('官方主机：管理员一次确认，真实进程验签备份切版，�
   assert.equal((await post(update, { target: A })).status, 409);
   assert.equal((await get(manifest + '?version=' + B)).status, 404);
   assert.equal(downloads, 0);
+  if (dual) {
+    // 国内先有新包。确认前版本撤回、同版换签或断网时，都必须留在原主机。
+    checkSource('manifest', 'cnb', B);
+    routes = 'cnb';
+    for (failure of ['withdrawn', 'changed', 'missing', 'offline']) {
+      assert.equal((await post(update, { target: B })).status, 202);
+      assert.equal((await until('downloadFailed')).current, A);
+      assert.equal(downloads, 0);
+    }
+    failure = 'noRollback';
+    assert.equal((await post(update, { target: B })).status, 202);
+    assert.equal((await until('downloadFailed')).current, A);
+    assert.equal((await get(manifest)).status, 404);
+    // 来源记录写不进去也能继续验证并升级，不能修改占位目录。
+    mkdirSync(join(home, 'source-rollback-client.json'));
+  }
   let page;
   const faults: string[] = [], submissions: string[] = [];
-  if (browserCheck) {
+  if (browserCheck && !dual) {
     const { chromium } = createRequire(import.meta.url)('playwright');
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     t.after(() => browser.close());
@@ -179,6 +227,10 @@ test('官方主机：管理员一次确认，真实进程验签备份切版，�
     await until(failure ? 'downloadFailed' : 'backupFailed');
     assert.equal((await (await get('/api/version')).json()).version, A);
     assert.equal((await get(manifest)).status, 404);
+  }
+  if (dual) {
+    assert.deepEqual(readdirSync(join(home, 'source-rollback-client.json')), []);
+    rmSync(join(home, 'source-rollback-client.json'), { recursive: true });
   }
   rmSync(backups);
   // Chrome 会预先连上 TCP，但未必发送请求。再保留一条只有半截 HTTP 请求头的连接。
@@ -233,26 +285,49 @@ test('官方主机：管理员一次确认，真实进程验签备份切版，�
     await feed.download(identity, served, 'client', file, { host: origin() });
     assert.equal(existsSync(file), true);
   }
-  latest = C;
+  let working = B;
+  if (dual) {
+    for (const item of ['manifest', 'host', 'client']) checkSource(item, 'cnb', B);
+    for (const item of ['rollback-manifest', 'rollback-client']) checkSource(item, 'cnb', A);
+    latest = A;
+    await host.check();
+    assert.equal((await post(update, { target: A })).status, 409);
+    assert.equal((await (await get(manifest)).json()).signed.version, B);
+    // 旧客户端缓存损坏。国内源中断时只用 GitHub 补取原版，再换到新主机。
+    const [prior] = JSON.parse(readFileSync(join(home, 'active.json'), 'utf8'));
+    writeFileSync(join(home, prior.folder, 'client.exe'), '损坏的旧缓存');
+    assert.equal((await get('/api/official-update/client?version=' + B)).status, 404);
+    routes = 'github';
+    latest = C;
+    await host.check();
+    assert.equal((await until('ready')).target, C);
+    assert.equal((await post(update, { target: C })).status, 202);
+    assert.equal((await until('updated', true)).current, C);
+    for (const item of ['manifest', 'host', 'client']) checkSource(item, 'github', C);
+    checkSource('rollback-client', 'github', B);
+    assert.deepEqual(Buffer.from(await (await get('/api/official-update/client?version=' + B)).arrayBuffer()), client(B));
+    working = C;
+  }
+  latest = broken;
   await host.check();
-  assert.equal((await until('ready')).target, C);
-  assert.equal((await post(update, { target: C })).status, 202);
-  assert.equal((await until('rolledBack', true)).current, B);
-  assert.equal((await get(manifest + '?version=' + C)).status, 404);
-  assert.equal((await (await get(manifest)).json()).signed.version, B);
+  assert.equal((await until('ready')).target, broken);
+  assert.equal((await post(update, { target: broken })).status, 202);
+  assert.equal((await until('rolledBack', true)).current, working);
+  assert.equal((await get(manifest + '?version=' + broken)).status, 404);
+  assert.equal((await (await get(manifest)).json()).signed.version, working);
   await host.close();
   failure = 'offline';
   host = await startOfficialHost(options);
-  assert.equal((await (await get('/api/version')).json()).version, B);
+  assert.equal((await (await get('/api/version')).json()).version, working);
   assert.equal((await (await get('/api/notes/day-meta?date=' + date, cookie)).json()).mood, 'good');
-  assert.deepEqual(await feed.discover(identity, { host: origin() }), manifests.get(B));
+  assert.deepEqual(await feed.discover(identity, { host: origin() }), manifests.get(working));
   // 模拟掉电留下半写的版本指针。保留手账和旧版本，不从残缺内容里提取运行路径。
   await host.close();
-  const home = join(tmp, 'updates', identity.channel + '-' + feed.officialSource(identity).slice(-16));
   writeFileSync(join(home, 'active.json'), '[{"version":');
   host = await startOfficialHost(options);
   await auth();
   assert.equal((await until('rolledBack')).current, A);
   assert.equal((await get(manifest)).status, 404);
   assert.equal((await (await get('/api/notes/day-meta?date=' + date, cookie)).json()).mood, 'good');
+  assert.equal(crashes, 0, '受控的换版、回退和关闭不能被认作服务崩溃');
 });

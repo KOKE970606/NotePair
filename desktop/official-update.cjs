@@ -1,4 +1,4 @@
-// 官方单机从 GitHub 查新。配套客户端只接受自己连接的主机已启用的版本。
+// 官方单机稳定版从 GitHub 和 CNB 查新。配套客户端只接受自己连接的主机已启用的版本。
 // 安装助手也会载入本文件复验本机缓存，不访问网络，不依赖 Electron。
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -71,6 +71,34 @@ async function download(base, identity, kind, envelope, options) {
   }
 }
 
+// 只做本机诊断。清单、程序和回退包可能来自不同地点，分别留存最近一次核验通过的来源。
+// 这些记录从不用于安装判断。安装助手不载入记录模块，写入失败也不能阻塞升级。
+function sourceRecorder(base, identity, kind) {
+  if (identity.channel !== 'stable') return () => {};
+  const { lstatSync } = require('node:fs');
+  const { writeTextSync } = require('./atomic-file.cjs');
+  const entries = [product(kind), 'updates', feed.officialSource(identity)];
+  const last = new Map();
+  return (rollback, { source, version, kind: item }) => {
+    if (!['github', 'cnb', 'host'].includes(source) || (item !== 'manifest' && item !== kind)) return;
+    const name = 'source-' + (rollback ? 'rollback-' : '') + item + '.json';
+    const key = source + '/' + version;
+    if (last.get(name) === key && item === 'manifest') return;
+    try {
+      let dir = base;
+      for (const part of entries) {
+        dir = path.join(dir, part);
+        if (!lstatSync(dir).isDirectory()) return;
+      }
+      const target = path.join(dir, name);
+      const existing = lstatSync(target, { throwIfNoEntry: false });
+      if (existing && !existing.isFile()) return;
+      writeTextSync(target, JSON.stringify({ source, version, kind: item, at: new Date().toISOString() }));
+      last.set(name, key);
+    } catch { /* 诊断文件不可写时照常核验和安装。 */ }
+  };
+}
+
 function createOfficialUpdate(opts, prepare) {
   const { base, identity, kind, from, host, fetchImpl, now = Date.now } = opts;
   if (kind === 'client' ? typeof host !== 'string' : host !== undefined) throw Error('更新来源配置不符');
@@ -80,7 +108,9 @@ function createOfficialUpdate(opts, prepare) {
   let controller = new AbortController();
   let next = 0, offered = null, ready = null;
   const interval = kind === 'client' ? 30000 : identity.channel === 'acceptance' ? 120000 : 2 * 3600000;
-  const options = () => ({ host, fetchImpl, signal: controller.signal });
+  const record = sourceRecorder(base, identity, kind);
+  const options = () => ({ host, fetchImpl, signal: controller.signal,
+    onVerified: entry => record(false, entry) });
   function cancel() {
     controller.abort();
     controller = new AbortController();
@@ -101,9 +131,9 @@ function createOfficialUpdate(opts, prepare) {
     const request = options();
     const rollback = await verify(base, identity, from).catch(() => null);
     if (!rollback) {
-      let previous = await feed.discover(identity, { ...request, version: from });
-      // 仅主机明确没有当前版时，允许从 GitHub 补齐相同版本的回退包。
-      const source = { ...request };
+      const source = { ...request, onVerified: entry => record(true, entry) };
+      let previous = await feed.discover(identity, { ...source, version: from });
+      // 仅主机明确没有当前版时，允许从公开源补齐相同版本的回退包。
       if (!previous && kind === 'client') {
         delete source.host;
         previous = await feed.discover(identity, { ...source, version: from });

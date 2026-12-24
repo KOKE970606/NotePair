@@ -1,4 +1,4 @@
-// 在一次性源码副本上离线构建两代三种官方包。只执行解包后的服务和升级检查，绝不启动桌面安装器。
+// 在一次性源码副本上离线构建多代三种官方包。只执行解包后的服务和升级检查，绝不启动桌面安装器。
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -8,22 +8,48 @@ import { Readable } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { backupNow, copyTree } from '../services/doubear/src/backup.ts';
-import { build, check, readJson, repo, snapshot, sha } from './public-release/build.mjs';
+import { build, check, readJson, repo, snapshot, sha, validatedTag } from './public-release/build.mjs';
 import { verify, seed, upgrade, extract } from './public-release/verify.mjs';
 import { createKey, getIdentity } from './sign-official.mjs';
 import { copyTools, isolatedEnv } from './verify-local-solo.mjs';
 
 const require = createRequire(import.meta.url);
-const a = '0.6.71', b = '0.6.72';
+// 旧版必须来自原标签。只在临时目录为它嵌入当次检核公钥，不能修改任何更新代码。
+const dual = import.meta.main && process.argv[2] === '--dual';
+const transition = dual || (import.meta.main && process.argv[2] === '--from-070');
+const [a, b] = transition ? ['0.7.0', '0.7.1'] : ['0.6.71', '0.6.72'];
+const versions = dual ? [a, b, '0.7.2'] : [a, b];
 
 async function main() {
   check(process.platform === 'win32' && process.arch === 'x64' && process.version === 'v24.14.0', '需要 Windows x64 和 Node.js v24.14.0。');
   check(fs.existsSync(path.join(repo, '.tmp/public-releases/Node-LICENSE.txt')), '需要已缓存的 Node 许可。');
   const cache = process.env.ELECTRON_BUILDER_CACHE || path.join(process.env.LOCALAPPDATA, 'electron-builder/Cache');
-  const assets = process.argv[2] && path.resolve(process.argv[2]);
+  const assets = !transition && process.argv[2] && path.resolve(process.argv[2]);
+  const commit = transition ? validatedTag(a) : null;
+  if (transition) check(commit === 'd9bc33353f9ec3d52510e98a5af0c79ba486055a', 'v0.7.0 与已核对的正式提交不一致。');
   const temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'np-ab-'));
   const work = temp.path;
   console.log('隔离目录（请勿安装其中的程序） ' + work);
+  try {
+    await runChecks(work, cache, assets, commit);
+  } catch (error) {
+    for (const v of versions) {
+      for (const suite of ['release', 'desktop', 'service']) {
+        const file = path.join(work, v, suite + '.log');
+        if (fs.existsSync(file) && error.message.includes(suite + '.log')) {
+          console.error(v, suite, fs.readFileSync(file, 'utf8').slice(-2600));
+        }
+      }
+    }
+    throw error;
+  } finally {
+    // 版本过渡检核会生成数 GB 安装文件。成功或失败都回收此次创建的临时目录。
+    process.chdir(path.dirname(work));
+    temp.remove();
+  }
+}
+
+async function runChecks(work, cache, assets, commit) {
   const env = isolatedEnv(work, process.env);
   fs.mkdirSync(env.LOCALAPPDATA);
   fs.mkdirSync(env.APPDATA);
@@ -33,24 +59,43 @@ async function main() {
   Object.assign(process.env, env);
   const key = path.join(work, 'offline-only.pem');
   createKey(key);
-  const identity = getIdentity('acceptance', key);
+  const identity = getIdentity(transition ? 'stable' : 'acceptance', key);
   try {
-    for (const v of [a, b]) fs.mkdirSync(path.join(work, v));
-    const source = snapshot(path.join(work, a), null);
-    copyTree(source, path.join(work, b, 'src'));
-    for (const version of [a, b]) {
+    for (const version of versions) fs.mkdirSync(path.join(work, version));
+    for (const [index, version] of versions.entries()) {
       const dir = path.join(work, version), src = path.join(dir, 'src');
+      if (index === 0 || (transition && index === 1)) {
+        snapshot(dir, index === 0 ? commit : null);
+        // 下一代复用同一份开发快照，必须在编译和打包前复制。
+        if (versions[index + 1] && (!transition || index === 1)) {
+          copyTree(src, path.join(work, versions[index + 1], 'src'));
+        }
+      }
       console.log('构建 ' + version);
       const out = build(dir, src, version, { identity, keyFile: key });
-      await verify(dir, src, out, version, version === a ? null : path.join(work, a, 'sample'), identity);
+      await verify(dir, src, out, version, index ? path.join(work, versions[index - 1], 'sample') : null, identity);
     }
   } finally { fs.rmSync(key, { force: true }); }
-  if (assets) await legacy(work, assets);
-  else console.log('未指定 0.6.0 公开包目录，未检核首次手动过渡。');
-  await exercise(work);
-  // 成功后只回收本次生成的隔离目录，失败时保留日志供排查。
-  process.chdir(path.dirname(work));
-  temp.remove();
+  if (transition) {
+    const { stableReleases } = await import('./public-release/verify-downloads.mjs');
+    const releases = await stableReleases(work, identity, commit, a, b);
+    await exercise(work, releases);
+    releases.checkRequests();
+    if (dual) {
+      await releases.verifyBoth(versions[2]);
+      for (const source of ['cnb', 'github']) {
+        const isolated = releases.only(source, versions[2]);
+        console.log('隔离复验  0.7.1 → 0.7.2，仅可用 ' + source);
+        await exercise(work, isolated);
+        isolated.checkRequests();
+      }
+      await followOldLauncher(work, path.join(work, a, 'unpacked-Host/DouBear-Host'), releases.githubHistory);
+    }
+  } else {
+    if (assets) await legacy(work, assets);
+    else console.log('未指定 0.6.0 公开包目录，未检核首次手动过渡。');
+    await exercise(work);
+  }
 }
 
 // 用本次签出的原始字节模拟 GitHub，不替换任何验签、下载、解包、备份或主机切换逻辑。
@@ -77,13 +122,13 @@ function localReleases(work) {
   };
 }
 
-function checkBackup(root) {
+function checkBackup(root, target) {
   const dir = path.join(root, 'backups');
-  const copy = fs.readdirSync(dir).find(n => n.endsWith('_发布前-' + b));
+  const copy = fs.readdirSync(dir).find(n => n.endsWith('_发布前-' + target));
   check(copy && fs.statSync(path.join(dir, copy, 'data/doubear.sqlite')).size > 0, '发布前未备份');
 }
 
-function desktop(work, base, { version = a, host, fetchImpl, service, notes }) {
+function desktop(work, base, { from, to, version = from, host, fetchImpl, service, notes }) {
   const kind = host ? 'client' : 'solo', name = host ? 'Client' : 'Solo';
   const bin = path.join(work, version, 'unpacked-' + name);
   const app = path.join(bin, 'resources/app'), exe = path.join(bin, 'DouBear' + name + '.exe');
@@ -93,6 +138,8 @@ function desktop(work, base, { version = a, host, fetchImpl, service, notes }) {
   const root = path.join(base, 'DouBear' + name);
   check(eligible({ packaged: true, platform: 'win32', arch: 'x64', argv: [], config, exe, base, root }), '桌面没有接入更新');
   let time = Date.now(), idle = false, allowed = false, quit = false, online = true, calls = 0;
+  // 正式版单机每两小时查新，推进检核时钟，不能把两次检查挤在同一轮。
+  const step = 3 * 60 * 60 * 1000;
   const update = createOfficialUpdate({
     base, from: version, identity, kind, host, exe, now: () => time,
     async fetchImpl(url, init) {
@@ -109,7 +156,7 @@ function desktop(work, base, { version = a, host, fetchImpl, service, notes }) {
     flush: async () => notes ? notes.flush() : { ok: true, pending: 0 },
     backup: async target => service ? service.backupForUpgrade(target) : true,
   }, async request => {
-    check(request.from === a && request.to === b && request.kind === kind, '安装目标不对');
+    check(request.from === from && request.to === to && request.kind === kind, '安装目标不对');
     return { alive: () => true, go: () => { allowed = true; } };
   });
   update.start([]);
@@ -118,20 +165,20 @@ function desktop(work, base, { version = a, host, fetchImpl, service, notes }) {
       online = !offline;
       idle = !busy;
       const before = calls;
-      time += 3600000;
+      time += step;
       await update.check();
       check(calls > before && !quit && !update.requested(), name + ' 未查新或过早退出');
     },
     async install() {
       online = idle = true;
-      time += 3600000;
+      time += step;
       // 查新定时器和账号复核都可能正在进行。等待真实空闲判定，不能跳过身份和落盘检查。
       await until(async () => {
         await update.check();
         return quit && update.requested();
       }, name + ' 未在空闲时接受新版本', 15000);
       check(await update.beforeShutdown() && !allowed, '保存失败或过早放行');
-      if (service) checkBackup(path.join(root, 'journal'));
+      if (service) checkBackup(path.join(root, 'journal'), to);
       if (notes) check((await notes.shutdown({ requireSynced: true })).ok, '关闭前未完成补交');
       update.afterStop(service ? await service.stop() : true);
       check(allowed, name + ' 安装交接失败');
@@ -191,9 +238,44 @@ export async function checkHostSample({ request }, sample) {
   return (await request('/api/admin/login', null, credentials)).cookie;
 }
 
+// 海外用户会继续运行 0.7.0 的首装启动器。两次只替换服务进程，保留同一数据根。
+export async function followOldLauncher(work, base, githubHistory) {
+  const { startOfficialHost } = await import(pathToFileURL(path.join(base, 'services/doubear/src/host-launcher.ts')).href);
+  const root = path.join(fs.mkdtempSync(path.join(work, 'original-launcher-')), 'journal');
+  let current = '0.7.0', latest = current;
+  const options = { base, root, port: 0, host: '127.0.0.1', fetchImpl: githubHistory(() => latest) };
+  let server = await startOfficialHost(options);
+  try {
+    const api = hostApi(server.port);
+    const sample = await sampleHost(api);
+    await server.check();
+    for (const target of ['0.7.1', '0.7.2']) {
+      latest = target;
+      await server.check();
+      const status = () => api.request(statusPath, sample.admin);
+      await until(async () => (await status()).target === target, '原启动器未提示 ' + target, 5000);
+      check(await api.version() === current, '管理员确认前已更换版本');
+      await api.request(statusPath, sample.admin, { target });
+      await until(async () => (await api.version()) === target, '原启动器升级失败 ' + target);
+      checkBackup(root, target);
+      // 管理员会话只在进程内有效。切版后用原密码重新登录，再核对结果，不能重复发起升级。
+      sample.admin = await checkHostSample(api, sample);
+      check((await status()).phase === 'updated', '原启动器没有确认升级 ' + target);
+      current = target;
+      console.log('通过  原启动器通过模拟 GitHub 切换至 ' + target + '，原账号和样例可读。');
+    }
+    await server.close();
+    server = await startOfficialHost({ ...options, fetchImpl: async () => { throw Error('模拟离线'); } });
+    const restarted = hostApi(server.port);
+    check(await restarted.version() === current, '原入口离线重启后版本不符');
+    await checkHostSample(restarted, sample);
+    console.log('通过  0.7.0 原启动器连升两版，离线重开 0.7.2 成功。');
+  } finally { await server.close(); }
+}
+
 // 让 A 的配套客户端在主机切换时保留一份未上传的本机稿。重连沿用登录会话，不向旧客户端伪造保存回执。
-async function offlineDraft(work, dir, api, sample) {
-  const file = path.join(work, a, 'unpacked-Client/resources/app/notes-local.cjs');
+async function offlineDraft(work, dir, api, sample, from) {
+  const file = path.join(work, from, 'unpacked-Client/resources/app/notes-local.cjs');
   const { createNotesDesktop } = require(file);
   let online = true;
   const notes = createNotesDesktop({
@@ -230,20 +312,21 @@ async function offlineDraft(work, dir, api, sample) {
   }
 }
 
-export async function exercise(work) {
-  const { fetchImpl, showB } = localReleases(work);
+export async function exercise(work, releases = localReleases(work)) {
+  const { fetchImpl, showB, checkSources, from = a, to = b } = releases;
+  const instance = (dir, opts) => desktop(work, dir, { from, to, ...opts });
   const resources = v => path.join(work, v, 'unpacked-Solo/resources');
-  const base = path.join(work, a, 'unpacked-Host/DouBear-Host');
+  const base = path.join(work, from, 'unpacked-Host/DouBear-Host');
   const launcher = pathToFileURL(path.join(base, 'services/doubear/src/host-launcher.ts'));
   const { startOfficialHost } = await import(launcher.href);
   const dir = fs.mkdtempSync(path.join(work, 'run-'));
   const source = path.join(dir, 'DouBearSolo'), root = path.join(dir, 'server/journal');
-  const { startSolo } = require(path.join(resources(a), 'app/public-edition.cjs'));
-  await seed(resources(a), source, { noteId: 'sketch-upgrade-1234', body: JSON.stringify({
+  const { startSolo } = require(path.join(resources(from), 'app/public-edition.cjs'));
+  await seed(resources(from), source, { noteId: 'sketch-upgrade-1234', body: JSON.stringify({
     kind: 'sketch', v: 1, title: '待续', autoCarry: true, edges: [], strokes: [],
     shapes: [{ id: 'first', kind: 'rect', text: '明天接着画', x: 64, y: 76, w: 160, h: 56, fontSize: 18, seed: 10 }],
   }) });
-  const service = await startSolo({ base: resources(a), runtime: path.join(resources(a), 'node.exe'), root: path.join(source, 'journal') });
+  const service = await startSolo({ base: resources(from), runtime: path.join(resources(from), 'node.exe'), root: path.join(source, 'journal') });
   const options = { base, root, port: 0, host: '127.0.0.1', fetchImpl };
   let server, draft;
   try {
@@ -253,37 +336,37 @@ export async function exercise(work) {
     const status = () => request(statusPath, sample.admin);
     await server.check();
     await until(async () => (await status()).phase === 'current', 'A 没有确认当前版本', 5000);
-    const solo = desktop(work, dir, { fetchImpl, service });
-    const client = desktop(work, dir, { host });
+    const solo = instance(dir, { fetchImpl, service });
+    const client = instance(dir, { host });
     const second = fs.mkdtempSync(path.join(dir, 'other-'));
-    draft = await offlineDraft(work, second, api, sample);
-    const other = desktop(work, second, { host, notes: draft.notes });
+    draft = await offlineDraft(work, second, api, sample, from);
+    const other = instance(second, { host, notes: draft.notes });
     await solo.wait();
     await client.wait();
     await other.wait({ offline: true });
-    check(await api.version() === a, '主机必须从 A 开始');
+    check(await api.version() === from, '主机必须从 A 开始');
     console.log('通过  只有 A 时，单机、主机和客户端保持 A。');
-    showB();
+    await showB();
     await server.check();
     await until(async () => {
       const view = await status();
-      return view.phase === 'ready' && view.target === b;
+      return view.phase === 'ready' && view.target === to;
     }, '未提示 B', 5000);
-    await request(statusPath, sample.user, { target: b }, true);
+    await request(statusPath, sample.user, { target: to }, true);
     await client.wait();
     await solo.wait({ busy: true });
     await solo.install();
-    await upgrade(resources(b), source, path.join(dir, 'readback'), b);
-    await desktop(work, dir, { fetchImpl, version: b }).wait();
-    check(await api.version() === a, '点升级前主机不应离开 A');
+    await upgrade(resources(to), source, path.join(dir, 'readback'), to);
+    await instance(dir, { fetchImpl, version: to }).wait();
+    check(await api.version() === from, '点升级前主机不应离开 A');
     console.log('通过  单机等待空闲，确认发布前备份和停服后放行换包，B 保留 A 的涂鸦板和手账。同版不重装。');
-    await request(statusPath, sample.admin, { target: b });
-    await until(async () => (await api.version()) === b, '管理员确认后主机未就绪');
+    await request(statusPath, sample.admin, { target: to });
+    await until(async () => (await api.version()) === to, '管理员确认后主机未就绪');
     await other.wait({ offline: true });
     await other.wait();
     await draft.reconnect();
     console.log('通过  A 版客户端在断网期间保存本机稿，重连后用原会话补交到 B，未同步前不安装。');
-    checkBackup(root);
+    checkBackup(root, to);
     await other.install();
     draft = undefined;
     await client.wait({ busy: true });
@@ -291,12 +374,13 @@ export async function exercise(work) {
     // 同一账号重新登录会使原会话失效。要先让离线端按原登录完成交稿和安装交接。
     const admin = await checkHostSample(api, sample);
     check((await request(statusPath, admin)).phase === 'updated', '主机状态不对');
-    await desktop(work, dir, { host, version: b }).wait();
+    await instance(dir, { host, version: to }).wait();
     console.log('通过  只有管理员能确认，主机已备份并切到 B。两台客户端均核对主机发来的包，编辑中不退出，离线重连会补更。');
+    checkSources?.({ dir, second, root });
     await server.close();
     server = await startOfficialHost({ ...options, fetchImpl: async () => { throw Error('模拟离线'); } });
     const restarted = hostApi(server.port);
-    check(await restarted.version() === b, '离线重开后主机没有保留 B');
+    check(await restarted.version() === to, '离线重开后主机没有保留 B');
     await checkHostSample(restarted, sample);
     console.log('通过  从原入口离线重开主机仍是 B，管理员、用户和原便签可读。');
   } finally {

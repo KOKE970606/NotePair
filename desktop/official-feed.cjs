@@ -13,9 +13,19 @@ const names = Object.freeze({
 });
 const manifestName = 'NotePair-update.json';
 const repo = 'BearDouDou/NotePair';
-const github = 'https://github.com/' + repo + '/releases/download/';
+const releases = {
+  github: 'https://github.com/' + repo + '/releases/',
+  cnb: 'https://cnb.cool/' + repo + '/-/releases/',
+};
+const redirectHosts = {
+  github: ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'],
+  cnb: ['cnb.cool', 'asset.cnb.cool'],
+};
 const api = 'https://api.github.com/repos/' + repo + '/releases';
 const maxManifest = 64 * 1024;
+const timeoutMs = 20_000;
+// 下载偏好只在内存中保留，签名清单及磁盘缓存仍与 0.7.0 完全兼容。
+const preferred = new WeakMap();
 function check(ok, message = '更新清单格式不对。') {
   if (!ok) throw new Error(message);
 }
@@ -91,25 +101,45 @@ function hostOrigin(host) {
   return u.origin + '/api/official-update/';
 }
 
+// 发行复核和应用共用同一套直链与跳转白名单。无版本号时只取最新正式版。
+function stableAsset(source, version, name) {
+  check(Object.hasOwn(releases, source) && (version === undefined || stable(version)) &&
+    typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(name), '更新附件地址无效。');
+  return releases[source] + (version ? 'download/v' + version + '/' : 'latest/download/') + name;
+}
+function redirectTarget(source, url, location) {
+  const next = new URL(location, url);
+  check(Object.hasOwn(redirectHosts, source) && next.protocol === 'https:' && !next.port &&
+    !next.username && !next.password && redirectHosts[source].includes(next.hostname), '不接受此更新下载地址。');
+  return next.href;
+}
+function sources(identity, host, envelope) {
+  if (host !== undefined) return ['host'];
+  if (identity.channel === 'acceptance') return ['github'];
+  return preferred.get(envelope) === 'cnb' ? ['cnb', 'github'] : ['github', 'cnb'];
+}
+function verified(opts, source, version, kind) {
+  // 记录实际验证通过的来源，不传递下载网址、临时凭据或手账内容。记录失败不妨碍更新。
+  try { opts.onVerified?.({ source, version, kind }); } catch {}
+}
+function withSignal(signal, timeout) {
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 // 不复用日记会话，不发 Cookie、账号或设备编号。内网端点不得重定向到其他主机。
-async function request(url, { fetchImpl = fetch, signal, host }, { large = false, optional = false } = {}) {
-  const timeout = AbortSignal.timeout(large ? 15 * 60_000 : 20_000);
-  const cancel = signal ? AbortSignal.any([signal, timeout]) : timeout;
+async function request(url, { fetchImpl = fetch, signal, source }, { large = false, optional = false } = {}) {
   for (let i = 0; i < 5; i++) {
+    signal.throwIfAborted();
     const res = await fetchImpl(url, {
-      redirect: 'manual', credentials: 'omit', cache: 'no-store', signal: cancel,
+      redirect: 'manual', credentials: 'omit', cache: 'no-store', signal,
       headers: { 'User-Agent': 'NotePair-Update', Accept: large ? 'application/octet-stream' : 'application/json' },
     });
-    if (res.status === 200 && res.body) return res;
+    if (!res.redirected && res.status === 200 && res.body) return res;
     await res.body?.cancel();
     if (optional && res.status === 404) return null;
-    check(host === undefined && [301, 302, 303, 307, 308].includes(res.status) && res.headers.has('location'),
+    check(source !== 'host' && [301, 302, 303, 307, 308].includes(res.status) && res.headers.has('location'),
       '更新源暂时不可用。');
-    const next = new URL(res.headers.get('location'), url);
-    check(next.protocol === 'https:' && !next.port && !next.username && !next.password &&
-      ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(next.hostname),
-    '不接受此更新下载地址。');
-    url = next.href;
+    url = redirectTarget(source, url, res.headers.get('location'));
   }
   throw new Error('更新下载重定向次数过多。');
 }
@@ -118,7 +148,7 @@ async function json(url, opts, limit = maxManifest) {
   if (!res) return null;
   let length = 0;
   const chunks = [];
-  for await (const chunk of res.body) {
+  for await (const chunk of Readable.fromWeb(res.body, { signal: opts.signal })) {
     length += chunk.length;
     check(length <= limit, '更新清单太大。');
     chunks.push(chunk);
@@ -132,14 +162,14 @@ function versionOf(release, identity) {
   const version = release.tag_name.slice(prefix.length);
   return stable(version) ? version : null;
 }
-// 正式只查 latest。隔离验收只认专用预发布标签，不借用 latest，也不从草稿取包。
-async function discover(identity, opts = {}) {
-  validateIdentity(identity);
+async function discoverFrom(identity, opts) {
   let { version } = opts;
-  if (version !== undefined) check(stable(version));
   let url;
-  if (opts.host !== undefined) {
+  if (opts.source === 'host') {
     url = hostOrigin(opts.host) + 'manifest' + (version ? '?version=' + version : '');
+  } else if (opts.source === 'cnb') {
+    // CNB 的公开下载不需要登录或 API。版本只信清单签名，不从 CDN 跳转地址猜测。
+    url = stableAsset('cnb', version, manifestName);
   } else {
     let release;
     if (!version && identity.channel === 'acceptance') {
@@ -155,7 +185,7 @@ async function discover(identity, opts = {}) {
     const found = versionOf(release, identity);
     check(found && (!version || version === found), '发行标签与渠道不符。');
     version = found;
-    url = github + release.tag_name + '/' + manifestName;
+    url = releases.github + 'download/' + release.tag_name + '/' + manifestName;
   }
   const envelope = await json(url, opts);
   if (!envelope) return null;
@@ -164,14 +194,33 @@ async function discover(identity, opts = {}) {
   return envelope;
 }
 
-// 边下载边计数和校验。只创建自己的临时文件，成功后以独占方式落地，不覆盖旧版或并发任务。
-async function download(identity, envelope, kind, dest, opts = {}) {
-  const spec = fileInfo(identity, envelope, kind);
-  const { version } = envelope.signed;
-  check(path.isAbsolute(dest) && (opts.host === undefined || kind === 'client'), '下载目标错误。');
-  const url = opts.host === undefined ? github + tagPrefix(identity) + version + '/' + spec.name
-    : hostOrigin(opts.host) + 'client?version=' + version;
-  const tmp = path.join(path.dirname(dest), '.part-' + crypto.randomUUID());
+// 正式渠道两端并行查新，整轮共用 20 秒。分别验签后取较高版，同版本不同签名须停止。
+async function discover(identity, opts = {}) {
+  validateIdentity(identity);
+  if (opts.version !== undefined) check(stable(opts.version));
+  const signal = withSignal(opts.signal, AbortSignal.timeout(timeoutMs));
+  const order = sources(identity, opts.host);
+  const results = await Promise.allSettled(order.map(source => discoverFrom(identity, { ...opts, source, signal })));
+  opts.signal?.throwIfAborted();
+  let chosen, source;
+  for (const [index, result] of results.entries()) {
+    if (result.status !== 'fulfilled' || !result.value) continue;
+    const candidate = result.value;
+    const diff = chosen ? compareVersions(candidate.signed.version, chosen.signed.version) : 1;
+    if (diff === 0) check(chosen.signature === candidate.signature, '同一版本的签名清单不一致。');
+    if (diff > 0) { chosen = candidate; source = order[index]; }
+  }
+  if (!chosen) {
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    return null;
+  }
+  preferred.set(chosen, source);
+  verified(opts, source, chosen.signed.version, 'manifest');
+  return chosen;
+}
+
+async function streamFile(url, spec, handle, opts, timer) {
   const res = await request(url, opts, { large: true });
   if (res.headers.has('content-length') && Number(res.headers.get('content-length')) !== spec.size) {
     await res.body.cancel();
@@ -183,20 +232,50 @@ async function download(identity, envelope, kind, dest, opts = {}) {
     transform(chunk, enc, done) {
       size += chunk.length;
       if (size > spec.size) return done(new Error('下载包超出预期大小。'));
+      if (chunk.length) timer.refresh();
       hash.update(chunk);
       done(null, chunk);
     },
   });
-  const handle = await fs.open(tmp, 'wx');
-  try {
-    await pipeline(Readable.fromWeb(res.body), count, handle.createWriteStream({ flush: true }), { signal: opts.signal });
-    check(size === spec.size && hash.digest('hex') === spec.sha256, '更新下载不完整或校验失败。');
-    await fs.link(tmp, dest);
-    return dest;
-  } finally {
-    await handle.close();
-    await fs.rm(tmp, { force: true });
+  await pipeline(Readable.fromWeb(res.body), count, handle.createWriteStream({ flush: true }), { signal: opts.signal });
+  check(size === spec.size && hash.digest('hex') === spec.sha256, '更新下载不完整或校验失败。');
+}
+
+// 切换来源时只换下载地址，不替换已验签的版本、名称、大小或摘要。每次都从新临时文件开始。
+async function download(identity, envelope, kind, dest, opts = {}) {
+  const spec = fileInfo(identity, envelope, kind);
+  const { version } = envelope.signed;
+  check(path.isAbsolute(dest) && (opts.host === undefined || kind === 'client'), '下载目标错误。');
+  const order = sources(identity, opts.host, envelope);
+  for (const source of order) {
+    opts.signal?.throwIfAborted();
+    const url = source === 'host' ? hostOrigin(opts.host) + 'client?version=' + version
+      : identity.channel === 'acceptance' ? releases.github + 'download/np-check-v' + version + '/' + spec.name
+      : stableAsset(source, version, spec.name);
+    const tmp = path.join(path.dirname(dest), '.part-' + crypto.randomUUID());
+    const handle = await fs.open(tmp, 'wx');
+    // 连接、跳转和数据停滞最多等 20 秒。持续有流量时，单次下载最长 15 分钟。
+    const stalled = new AbortController();
+    const timer = setTimeout(() => stalled.abort(), timeoutMs);
+    const signal = AbortSignal.any([withSignal(opts.signal, AbortSignal.timeout(15 * 60_000)), stalled.signal]);
+    try {
+      try {
+        await streamFile(url, spec, handle, { ...opts, source, signal }, timer);
+      } catch (error) {
+        opts.signal?.throwIfAborted();
+        if (source === order.at(-1) || error.code === 'ENOSPC') throw error;
+        continue;
+      }
+      signal.throwIfAborted();
+      await fs.link(tmp, dest);
+      verified(opts, source, version, kind);
+      return dest;
+    } finally {
+      clearTimeout(timer);
+      await handle.close();
+      await fs.rm(tmp, { force: true });
+    }
   }
 }
 module.exports = { names, manifestName, validateIdentity, validateNotes, compareVersions, officialSource,
-  verifyManifest, verifyFile, discover, download };
+  verifyManifest, verifyFile, discover, download, stableAsset, redirectTarget };

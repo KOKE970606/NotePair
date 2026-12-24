@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { copyTree } from '../../services/doubear/src/backup.ts';
+import feed from '../../desktop/official-feed.cjs';
+import { buildNames } from './names.cjs';
 import { check, checkPath, filesUnder, inspectText, readJson, run, sha } from './build.mjs';
 
 const require = createRequire(import.meta.url);
@@ -108,29 +110,73 @@ export function checkSetup(setup, edition, identity) {
     Object.entries(expected).every(([k, v]) => setup[k] === v), '公开包带有额外的主机配置。');
 }
 
+// 先逐一核对大小、摘要和文件名大小写，再从用户真正下载的那一份解包。
+export function verifiedDownloads(out, version) {
+  const names = buildNames(version);
+  const count = Object.keys(feed.names).length;
+  check(fs.lstatSync(out).isDirectory(), '公开包目录不能是链接。');
+  const entries = new Set(fs.readdirSync(out));
+  const packages = names.map(name => {
+    check(entries.has(name), '缺少预期的公开包：' + name);
+    const file = path.join(out, name);
+    const stat = fs.lstatSync(file);
+    check(stat.isFile() && stat.size > 0, '公开包不能为空或链接：' + name);
+    return { file, size: stat.size };
+  });
+  return packages.slice(-count).map(({ file, size }, index) => {
+    const original = packages[index];
+    if (file !== original.file) {
+      check(original.size === size && sha(original.file) === sha(file),
+        '品牌下载包与原始构建的大小或 SHA-256 不符：' + path.basename(file));
+    }
+    return file;
+  });
+}
+
+// 旧标签使用原来的启动器。演练可以给新版源码传旧版本号，故先看这份源码的实际入口。
+export function checkHostEntry(src, base, files, version, host) {
+  const modules = ['host-console.mjs', 'host-messages.mjs'];
+  const packed = files.filter(file => modules.includes(path.basename(file).toLowerCase()));
+  if (!host) return check(packed.length === 0, '桌面安装包混入了自部署主机启动脚本。');
+  const source = path.join(src, 'scripts/public-host');
+  const modern = modules.some(name => fs.existsSync(path.join(source, name)));
+  const start = fs.readFileSync(path.join(source, 'Start.bat'), 'utf8');
+  check(modern ? start.includes('host-console.mjs') :
+    feed.compareVersions(version, '0.7.1') < 0 && start.includes('host-launcher.ts'), '主机启动入口与源码不符。');
+  check(packed.length === (modern ? modules.length : 0), '主机包中的启动脚本数不符。');
+  const names = ['Start.bat', 'Start-LAN.bat', '使用说明.md', ...(modern ? modules : [])];
+  for (const name of names) {
+    const file = path.join(base, name);
+    check(files.includes(file) && sha(file) === sha(path.join(source, name)), '主机包根目录缺件或与源码不符：' + name);
+    if (modules.includes(name)) run(process.execPath, ['--check', file]);
+  }
+}
+
 export async function verify(dir, src, out, version, previous, identity) {
+  const downloads = verifiedDownloads(out, version);
   const stage = path.join(src, 'desktop/build');
   const stages = fs.readdirSync(stage).filter(n => /^public-[a-f0-9]{8}$/.test(n));
   check(stages.length === 1, '本次构建目录不唯一。');
   const group = path.join(stage, stages[0]);
   let resources;
-  for (const edition of ['Solo', 'Client', 'Host']) {
+  for (const [index, edition] of ['Solo', 'Client', 'Host'].entries()) {
     const host = edition === 'Host';
     const solo = edition === 'Solo';
     const product = 'DouBear' + edition;
     const dest = path.join(dir, 'unpacked-' + edition);
-    const file = path.join(out, 'DouBear-' + edition + '-' + version + '-win-x64.' + (host ? 'zip' : 'exe'));
+    const file = downloads[index];
     extract(file, dest);
     const base = host ? path.join(dest, 'DouBear-Host') : dest;
     const origin = path.join(group, host ? 'DouBear-Host' : product);
     const files = filesUnder(base);
     const res = host ? base : path.join(base, 'resources');
     check(files.length === filesUnder(origin).length, '解包后文件数不符：' + edition);
+    checkHostEntry(src, base, files, version, host);
     for (const f of files) {
       const relative = path.relative(base, f).replaceAll('\\', '/');
       if (relative !== (host ? 'desktop/app-config.json' : 'resources/app/app-config.json')) checkPath(relative);
       check(sha(f) === sha(path.join(origin, relative)), '解包内容不符：' + relative);
-      if (/\.(?:json|js|cjs|ts|html|css|bat|txt|md)$/i.test(f)) inspectText(relative, fs.readFileSync(f));
+      if (/\.(?:json|js|cjs|mjs|ts|html|css|bat|txt|md)$/i.test(f)) inspectText(relative, fs.readFileSync(f));
     }
     for (const name of ['LICENSE','NOTICE','THIRD_PARTY_NOTICES.md','ARTWORK.md']) {
       check(sha(path.join(res, 'licenses', name)) === sha(path.join(src, name)), '缺少许可文件：' + name);
@@ -170,7 +216,7 @@ export async function verify(dir, src, out, version, previous, identity) {
       }
       resources = res;
     }
-    console.log(edition + ' 解包核对通过，共 ' + files.length + ' 个文件。');
+    console.log(path.basename(file) + ' 解包核对通过，共 ' + files.length + ' 个文件。');
   }
   const sample = path.join(dir, 'sample');
   await seed(resources, sample);

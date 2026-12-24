@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -366,6 +367,25 @@ const server = createServer(async (req, res) => {
 
 /** 每日整理的后台补算：跨日时整理昨天。 */
 const TICK_MS = Number(process.env.DOUBEAR_TICK_MS ?? 15_000);
+let reviewTimer: NodeJS.Timeout | undefined;
+
+/** 自编译主机由包内启动入口直接载入。只在监听完成后返回实际端口。 */
+export async function publicHostController() {
+  if (solo || managed) throw Error('此主机已有专用启动通道');
+  if (!reviewTimer) await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('未能取得主机端口');
+  return {
+    port: address.port,
+    async close() {
+      clearInterval(reviewTimer);
+      const idle = setTimeout(() => server.closeAllConnections(), 3000);
+      await new Promise<void>(done => server.close(() => done()));
+      clearTimeout(idle);
+      db.close();
+    },
+  };
+}
 
 if (solo) {
   // 只接受拉起本机服务的桌面父进程请求。记录到“发布前”，不挤掉手动备份。
@@ -405,7 +425,7 @@ server.listen(port, host, () => {
     if (solo) process.send!({ type: 'ready', port: address.port, ticket });
     else console.log(JSON.stringify({ listening: `http://${host}:${address.port}`, db: db.file, root, tickMs: TICK_MS }));
     review();
-    setInterval(review, TICK_MS);
+    reviewTimer = setInterval(review, TICK_MS);
   }
   if (managed) {
     let closing = false;

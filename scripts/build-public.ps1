@@ -61,6 +61,31 @@ if ((Get-FileHash $NodeLicense).Hash -ne '4573185D56580DA2B890BA34A85A409257640F
 function Write-PublicText($File, $Value) {
   [IO.File]::WriteAllText($File, $Value, [Text.UTF8Encoding]::new($false))
 }
+function Copy-PublicDownloads($Node, $NamesFile, $Folder, $Version) {
+  # 只复制已组装完成的程序，不二次构建。旧版签名和本机配对仍使用原包名。
+  $json = & $Node $NamesFile $Version
+  if ($LASTEXITCODE -ne 0 -or -not $json) { throw '不能确认公开包名称。' }
+  $plan = $json | ConvertFrom-Json
+  if ($plan.brandedDownloads.Count -notin 0,3 -or $plan.buildNames.Count -ne 3 + $plan.brandedDownloads.Count) {
+    throw '公开包名称清单不完整。'
+  }
+  # 先核对全部路径，再以不覆盖方式复制。任何一件不符都不能产生校验表或签名。
+  $copies = @(for ($i = 0; $i -lt $plan.brandedDownloads.Count; $i++) {
+    $source = Get-Item -LiteralPath (Join-Path $Folder $plan.buildNames[$i])
+    $dest = Join-Path $Folder $plan.brandedDownloads[$i]
+    if ($source.PSIsContainer -or ($source.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $source.Length -le 0 -or (Test-Path -LiteralPath $dest)) { throw '原包无效或下载名已存在。' }
+    [pscustomobject]@{ Source=$source; Dest=$dest }
+  })
+  foreach ($item in $copies) {
+    [IO.File]::Copy($item.Source.FullName, $item.Dest, $false)
+    if ((Get-Item -LiteralPath $item.Dest).Length -ne $item.Source.Length -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $item.Dest).Hash -cne
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $item.Source.FullName).Hash) {
+      throw '公开下载包与原始构建不一致。'
+    }
+  }
+}
 function Copy-PublicHost($Dest) {
   $service = Join-Path $Dest 'services\doubear'
   New-Item -ItemType Directory -Force -Path $service,"$Dest\desktop","$Dest\licenses","$Dest\assets\art\town-v1" | Out-Null
@@ -108,7 +133,8 @@ if ($localSolo) {
   $hostConfig = @{ edition='host' }
   if ($official) { $hostConfig.officialUpdate = $officialInfo.identity }
   Write-PublicText "$hostDir\desktop\app-config.json" ($hostConfig | ConvertTo-Json -Depth 4)
-  foreach ($file in 'Start.bat','Start-LAN.bat','使用说明.md') {
+  # 主机独有的入口按文件名直接复制，开发中尚未提交也能打包。不要放进单机共用的 Copy-PublicHost。
+  foreach ($file in 'Start.bat','Start-LAN.bat','host-console.mjs','host-messages.mjs','使用说明.md') {
     Copy-Item -LiteralPath "$PSScriptRoot\public-host\$file" -Destination $hostDir
   }
   Compress-Archive -LiteralPath $hostDir -DestinationPath "$out\DouBear-Host-$Version-win-x64.zip" -CompressionLevel Optimal
@@ -199,6 +225,9 @@ foreach ($edition in $editions) {
       }
     }
   } finally { Pop-Location }
+}
+if (-not $localSolo) {
+  Copy-PublicDownloads $node (Join-Path $PSScriptRoot 'public-release\names.cjs') $out $Version
 }
 Get-ChildItem -LiteralPath $out -File | Where-Object Extension -in '.exe','.zip' | ForEach-Object {
   (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name
