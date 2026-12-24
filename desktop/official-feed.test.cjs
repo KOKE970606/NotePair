@@ -327,3 +327,35 @@ test('文件下载中断、错误摘要及流停顿后用新文件重试，固�
     t.mock.restoreAll();
   }
 });
+
+test('下载按签名大小逐块报告，坏包换源从零重新计量，摘要通过并独占落盘后才报满', async t => {
+  const s = await sample(t);
+  const dest = path.join(s.dir, 'progress.exe');
+  const payload = bytes('solo'), size = payload.length;
+  const progress = [], sources = [];
+  const opts = {
+    fetchImpl: async href => {
+      const first = href.startsWith(url);
+      const data = first ? Buffer.alloc(size) : payload;
+      const split = first ? 2 : 7;
+      // 可信分母来自清单，不依赖 HTTP 响应带 Content-Length。
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(data.subarray(0, split));
+          controller.enqueue(data.subarray(split));
+          controller.close();
+        },
+      }));
+    },
+    onVerified: ({ source }) => sources.push(source),
+    onProgress: (received, total) => progress.push([received, total, fs.existsSync(dest)]),
+  };
+  await feed.download(s.identity, s.envelope, 'solo', dest, opts);
+  assert.deepEqual(progress, [[0, size, false], [2, size, false], [0, size, false], [7, size, false], [size, size, true]]);
+  assert.deepEqual(sources, ['cnb']);
+  assert.deepEqual(fs.readFileSync(dest), payload);
+  progress.length = 0;
+  await assert.rejects(feed.download(s.identity, s.envelope, 'solo', dest, opts), /EEXIST/);
+  assert.ok(progress.every(([received]) => received < size));
+  assert.deepEqual(sources, ['cnb']);
+});

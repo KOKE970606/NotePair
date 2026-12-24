@@ -308,6 +308,8 @@ if (process.argv.includes('--compile')) test('离线编译四种身份的安装�
         const rows = tables[lcid];
         assert.ok(rows.includes(name) && rows.includes(caption) && rows.some(s => s.includes(running)), name);
         assert.ok(!rows.some(s => /DouBear|手账熊/.test(s)), name);
+        const notice = lcid === 2052 ? /手账和历史记录会保留.*同一个 Windows 账户重新安装单机版/ : /journal and its history will stay.*same Windows account/;
+        assert.equal(rows.some(s => notice.test(s)), Boolean(un && config.officialSource && product === 'DouBearSolo'), name);
       }
       if (!un) assert.ok(tables[2052].some(s => s.includes('移除旧版文件')));
       t.diagnostic([config.appId, un ? '卸载' : '安装', zh, en].join(' | '));

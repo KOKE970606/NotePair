@@ -2170,13 +2170,5 @@ document.getElementById('exit').onclick = () => api.exit();
 /* ---- 顶栏的新版包裹：和小熊脚边那个同一个，点哪个都一样 ---- */
 const updateParcel = document.getElementById('updateParcel');
 if (updateParcel && !floatId && api.onUpdate) {
-  const show = NotePair.bindParcel(updateParcel);
-  let receivedUpdate = false;
-  api.onUpdate(status => { receivedUpdate = true; show(status); });
-  api.updateStatus?.().then(status => { if (!receivedUpdate) show(status); }, () => {});
-  updateParcel.addEventListener('click', () => {
-    if (updateParcel.hidden || updateParcel.dataset.phase !== 'ready') return;
-    show({ phase: 'installing', version: updateParcel.dataset.version });
-    void api.installUpdate?.();
-  });
+  NotePair.bindParcel(updateParcel, api);
 }

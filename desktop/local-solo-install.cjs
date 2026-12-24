@@ -1,7 +1,7 @@
 // 随包的 Node 在独立目录里运行此文件。只换程序，不写手账、备份或注册表。
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: sleep } = require('node:timers/promises');
@@ -90,11 +90,104 @@ function separate(a, b) {
   return outside(a, b) && outside(b, a);
 }
 
+// 只从当前安装推导目录。标记不保存可执行路径或公钥，重装同一版也不能继承旧观察。
+function pendingOpen({ base, exe, kind, identity }, feed) {
+  check(kind === 'solo' || kind === 'client');
+  const { product } = installations[kind];
+  const source = feed.officialSource(identity);
+  check(path.isAbsolute(base) && path.isAbsolute(exe) && path.basename(exe) === product + '.exe');
+  const dir = path.join(base, product, 'updates', source);
+  const file = path.join(dir, 'pending-open.json');
+  function safeFile() {
+    check(samePath(fs.realpathSync.native(dir), dir));
+    const info = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (info) check(info.isFile() && info.nlink === 1 && info.size <= 2048);
+  }
+  function installation() {
+    check(samePath(fs.realpathSync.native(exe), exe));
+    const hash = createHash('sha256').update(path.resolve(exe).toLowerCase());
+    const app = path.join(path.dirname(exe), 'resources', 'app');
+    for (const name of [exe, path.join(app, 'package.json'), path.join(app, 'app-config.json')]) {
+      const stat = fs.lstatSync(name, { bigint: true });
+      check(stat.isFile());
+      hash.update([stat.dev, stat.ino, stat.birthtimeNs, stat.mtimeNs, stat.size].join(':'));
+    }
+    return hash.digest('hex');
+  }
+  function read() {
+    safeFile();
+    const value = readJson(file);
+    check(Object.keys(value).length === 8 && value.source === source && value.kind === kind
+      && value.installation === installation() && typeof value.token === 'string' && /^[a-f0-9]{32}$/.test(value.token)
+      && [value.previous, value.target].every(s => typeof s === 'string' && /^[a-zA-Z0-9+/]{86}==$/.test(s))
+      && feed.compareVersions(value.to, value.from) > 0);
+    return value;
+  }
+  function matches(value) {
+    try { return JSON.stringify(read()) === JSON.stringify(value); } catch { return false; }
+  }
+  function write(value) {
+    safeFile();
+    const tmp = file + '.' + randomBytes(16).toString('hex');
+    fs.writeFileSync(tmp, JSON.stringify(value), { flag: 'wx', flush: true });
+    try { fs.renameSync(tmp, file); }
+    catch (error) { fs.rmSync(tmp, { force: true }); throw error; }
+  }
+  function remove(value) {
+    safeFile();
+    if (fs.readFileSync(file, 'utf8') !== JSON.stringify(value)) return false;
+    fs.unlinkSync(file);
+    return true;
+  }
+  return { dir, read, matches, write, remove, installation };
+}
+
+// 手动打开时才拉起独立助手。每轮换一个随机标记，让上轮迟到的退出或确认失效。
+async function watchPendingOpen(opts, prepareHelper) {
+  try {
+    const { base, exe, kind, identity, from: to } = opts;
+    const marker = pendingOpen(opts, require('./official-feed.cjs'));
+    const prior = marker.read();
+    if (prior.to !== to) return null;
+    const token = randomBytes(16).toString('hex');
+    const active = { ...prior, token };
+    marker.write(active);
+    const guard = await prepareHelper({ base, exe, kind, identity, from: prior.from, to,
+      token, pid: process.pid, stayClosed: true, watchOpen: true });
+    if (!guard.alive() || !marker.matches(active)) return null;
+    guard.go();
+    let finished = false;
+    return {
+      healthy() {
+        if (finished || !marker.matches(active)) return false;
+        try { finished = marker.remove(active); } catch { return false; }
+        return finished;
+      },
+      cancel() {
+        if (finished || !marker.matches(active)) return;
+        finished = true;
+        // 用户主动关闭或暂时还不能登录，保留下一次确认机会。
+        try { marker.write({ ...active, token: randomBytes(16).toString('hex') }); }
+        catch {
+          // 磁盘已满时可能写不出新标记，撤销本轮放行也能阻止错误恢复。
+          const go = path.join(marker.dir, 'swap-' + token, 'go');
+          try {
+            if (samePath(fs.realpathSync.native(go), go) && fs.readFileSync(go, 'utf8') === token) fs.unlinkSync(go);
+          } catch { /* 助手可能已经结束。 */ }
+        }
+      },
+    };
+  } catch { return null; }
+}
+
 async function run(request, ops) {
   const { base, identity, from, to, pid, exe, token, kind } = request;
   const { work, feed, state, wait, launch } = ops;
   const official = kind !== undefined;
   check(!official || kind === 'solo' || kind === 'client');
+  const closed = request.stayClosed === true, watching = request.watchOpen === true;
+  check(request.stayClosed === undefined || request.stayClosed === false || (official && closed));
+  check(request.watchOpen === undefined || (closed && watching));
   const edition = kind || 'solo';
   const { product } = installations[edition];
   feed.validateIdentity(identity);
@@ -107,10 +200,14 @@ async function run(request, ops) {
   check(separate(folder, path.join(base, 'DouBearSolo')) && separate(folder, path.join(base, 'NotePairBuilds'))
     && separate(folder, path.join(base, 'DouBearClient')) && separate(folder, work));
   const updates = path.join(base, product, 'updates', official ? source : '');
+  const pending = closed && pendingOpen(request, feed);
+  if (closed) check(samePath(work, path.join(updates, 'swap-' + token)) && samePath(fs.realpathSync.native(work), work));
+  let receipt;
   const health = path.join(updates, 'healthy-' + token);
   const failed = path.join(updates, official ? 'failed.json' : 'failed-' + source + '.json');
   const go = path.join(work, 'go');
   const marker = (file, content) => fs.existsSync(file) && fs.readFileSync(file, 'utf8') === content;
+  const observing = () => marker(go, token) && pending.matches(receipt);
   const gone = child => child.exitCode !== null || child.signalCode !== null;
   const pkg = path.join(folder, 'resources', 'app', 'package.json');
   const config = path.join(folder, 'resources', 'app', 'app-config.json');
@@ -144,10 +241,13 @@ async function run(request, ops) {
   }
 
   let stage = 'verification';
+  let previousSignature, targetSignature;
   async function install(version) {
     // 验签后复制到本次专用目录，再核对将启动的副本，避免构建目录中的文件被替换。
     const spec = await feed.verifiedPackage(base, identity, version);
     check(spec.version === version);
+    if (closed && version === from) check(spec.signature === (watching ? receipt.previous : previousSignature));
+    if (version === to) targetSignature = spec.signature;
     const file = path.join(work, 'install-' + version + '.exe');
     fs.copyFileSync(spec.file, file, fs.constants.COPYFILE_EXCL);
     let child;
@@ -155,7 +255,10 @@ async function run(request, ops) {
       await matches(file, spec.sha256);
       const target = await quiet();
       if (version === to) installed(from, target);
-      else allowRecovery(target);
+      else if (watching) {
+        check(observing());
+        installed(to, target);
+      } else allowRecovery(target);
       child = await launch(file, ['/S', '/currentuser', '--updated']);
       if (version === to) stage = 'install';
       if (!await wait(() => gone(child), 180000)) return false;
@@ -182,12 +285,25 @@ async function run(request, ops) {
     }
   }
 
-  // 不在收到 go 前结束旧版。收到 go 也必须再确认旧进程已退出。
-  installed(from, state());
+  // 手动打开后的观察只认已完成安装的本轮标记，再核对原缓存中两份签名包。
+  const currentState = state();
+  installed(watching ? to : from, currentState);
+  if (watching) {
+    receipt = pending.read();
+    check(currentState.running === true && receipt.token === token && receipt.from === from && receipt.to === to && ops.alive(pid));
+    check((await feed.verifiedPackage(base, identity, from)).signature === receipt.previous);
+    check((await feed.verifiedPackage(base, identity, to)).signature === receipt.target);
+    check(pending.matches(receipt));
+  }
   check(!fs.existsSync(health) && !fs.existsSync(go));
   fs.writeFileSync(path.join(work, 'ready'), token, { flag: 'wx' });
-  if (!await wait(() => marker(go, token), 300000)) return 'cancelled';
-  if (!await wait(() => !ops.alive(pid), 60000)) return 'busy';
+  if (!await wait(() => marker(go, token), watching ? 20000 : 300000)) return 'cancelled';
+  if (watching) {
+    // 只在健康确认前意外退出时恢复。等待超时、断网或未登录，都不关闭程序。
+    if (!await wait(() => !observing() || !ops.alive(pid), 90000)) return 'deferred';
+    if (!observing() || ops.alive(pid)) return 'cancelled';
+    stage = 'startup';
+  } else if (!await wait(() => !ops.alive(pid), 60000)) return 'busy';
 
   function fail(reason) {
     const tmp = failed + '.' + token;
@@ -195,29 +311,41 @@ async function run(request, ops) {
     fs.renameSync(tmp, failed);
     return reason;
   }
-  try {
-    installed(from, await quiet());
-    await feed.verifiedPackage(base, identity, from);
-    if (!await install(to)) return fail('installer-timeout');
-    stage = 'startup';
-    const child = await launch(exe, ['--notepair-upgrade=' + token]);
-    if (!await wait(() => gone(child) || marker(health, to), 90000)) return fail('health-timeout');
-    if (!gone(child) && marker(health, to)) return 'updated';
-  } catch (error) {
-    if (error === busy) return 'busy';
-    // 只保留固定阶段名，不记录路径和异常正文。
+  if (!watching) {
+    try {
+      installed(from, await quiet());
+      previousSignature = (await feed.verifiedPackage(base, identity, from)).signature;
+      if (!await install(to)) return fail('installer-timeout');
+      stage = 'startup';
+      if (closed) {
+        pending.write({ kind, source, from, to, token, installation: pending.installation(),
+          previous: previousSignature, target: targetSignature });
+        return 'installed';
+      }
+      const child = await launch(exe, ['--notepair-upgrade=' + token]);
+      if (!await wait(() => gone(child) || marker(health, to), 90000)) return fail('health-timeout');
+      if (!gone(child) && marker(health, to)) return 'updated';
+    } catch (error) {
+      if (error === busy) return 'busy';
+      // 只保留固定阶段名，不记录路径和异常正文。
+    }
   }
 
   try {
     // 能直接重开 A 就不再覆盖。必须重装时只接受同来源、同一份 A。
     const current = await quiet();
+    if (watching) {
+      if (!observing()) return 'cancelled';
+      try { installed(to, current); } catch { return 'cancelled'; }
+    }
     fail(stage);
     try { installed(from, current); }
     catch {
       if (stage === 'verification') return stage;
       if (!await install(from)) return fail('recovery-timeout');
     }
-    await launch(exe, []);
+    if (watching) pending.remove(receipt);
+    if (!closed) await launch(exe, []);
     return 'restored';
   } catch (error) { return error === busy ? 'busy' : fail('recovery-blocked'); }
 }
@@ -233,4 +361,4 @@ if (require.main === module) {
   }
   main().catch(() => { process.exitCode = 1; });
 }
-module.exports = { run, childEnv };
+module.exports = { run, childEnv, watchPendingOpen };

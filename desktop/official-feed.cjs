@@ -198,7 +198,8 @@ async function discoverFrom(identity, opts) {
 async function discover(identity, opts = {}) {
   validateIdentity(identity);
   if (opts.version !== undefined) check(stable(opts.version));
-  const signal = withSignal(opts.signal, AbortSignal.timeout(timeoutMs));
+  // 主动退出时只为已就绪的包做一次短复查。任一来源未及时应答，仍可用另一份已核验结果。
+  const signal = withSignal(opts.signal, AbortSignal.timeout(opts.closing ? 4000 : timeoutMs));
   const order = sources(identity, opts.host);
   const results = await Promise.allSettled(order.map(source => discoverFrom(identity, { ...opts, source, signal })));
   opts.signal?.throwIfAborted();
@@ -220,6 +221,11 @@ async function discover(identity, opts = {}) {
   return chosen;
 }
 
+// 分母始终来自已验签清单。进度只供显示，回调失败不改变包的核验和落盘结果。
+function progress(opts, size, total) {
+  if (opts.signal?.aborted) return;
+  try { opts.onProgress?.(size, total); } catch {}
+}
 async function streamFile(url, spec, handle, opts, timer) {
   const res = await request(url, opts, { large: true });
   if (res.headers.has('content-length') && Number(res.headers.get('content-length')) !== spec.size) {
@@ -234,6 +240,8 @@ async function streamFile(url, spec, handle, opts, timer) {
       if (size > spec.size) return done(new Error('下载包超出预期大小。'));
       if (chunk.length) timer.refresh();
       hash.update(chunk);
+      // 收完字节后还要验摘要并写盘。最后一块不能提前报完成。
+      if (chunk.length && size < spec.size) progress(opts, size, spec.size);
       done(null, chunk);
     },
   });
@@ -248,6 +256,9 @@ async function download(identity, envelope, kind, dest, opts = {}) {
   check(path.isAbsolute(dest) && (opts.host === undefined || kind === 'client'), '下载目标错误。');
   const order = sources(identity, opts.host, envelope);
   for (const source of order) {
+    opts.signal?.throwIfAborted();
+    // 换源从头下载，前一个来源的半包不计入本次进度。
+    progress(opts, 0, spec.size);
     opts.signal?.throwIfAborted();
     const url = source === 'host' ? hostOrigin(opts.host) + 'client?version=' + version
       : identity.channel === 'acceptance' ? releases.github + 'download/np-check-v' + version + '/' + spec.name
@@ -269,6 +280,7 @@ async function download(identity, envelope, kind, dest, opts = {}) {
       signal.throwIfAborted();
       await fs.link(tmp, dest);
       verified(opts, source, version, kind);
+      progress(opts, spec.size, spec.size);
       return dest;
     } finally {
       clearTimeout(timer);

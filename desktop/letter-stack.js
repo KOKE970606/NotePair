@@ -8,6 +8,9 @@
   const pile = document.getElementById('letterPile');
   const empty = document.getElementById('letterEmpty');
   const cover = document.getElementById('letterCover');
+  const edition = document.getElementById('letterEdition');
+  const theme = document.getElementById('letterTheme');
+  const version = document.getElementById('letterVersion');
   const close = document.getElementById('letterClose');
   const layer = document.getElementById('letterSheet');
   if (!button || !stack || !pile || !layer || !cover || !close) return;
@@ -19,6 +22,10 @@
   const unread = letter => !letter.draft && !read.has(letter.key);
 
   function labels() {
+    // 右上角始终是本机桌面的版本，翻旧信不变。
+    edition.hidden = !session?.version;
+    theme.textContent = session?.theme?.[NotePair.locale === 'en' ? 'en' : 'zh'] || '';
+    version.textContent = session?.version || '';
     const hasUnread = !!session && session.inbox.some(unread);
     button.classList.toggle('has-unread', hasUnread);
     const id = hasUnread ? 'letter.unreadMail' : 'board.mail';
@@ -29,7 +36,7 @@
     pile.setAttribute('aria-label', NotePair.t('letter.postmark'));
     cards.forEach((card, i) => {
       const letter = letters[i];
-      const title = letter.title || NotePair.t('letter.untitled');
+      const title = window.LetterPaper.subject(letter);
       card.querySelector('.letter-row-title').textContent = title;
       card.title = title;
       const label = [letter.number, title].filter(Boolean).join(' · ');
@@ -139,6 +146,8 @@
     if (!current) return;
     current.loading ??= Promise.resolve(api.letters?.()).then(box => {
       if (!box || current !== session) return;
+      current.version = box.version;
+      current.theme = box.theme;
       const next = Array.isArray(box.letters) ? [...box.letters] : [];
       next.sort((a, b) => sentTime(b).localeCompare(sentTime(a)));
       if (JSON.stringify(next) !== JSON.stringify(current.inbox)) current.inbox = next;

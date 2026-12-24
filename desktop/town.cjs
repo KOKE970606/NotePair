@@ -9,7 +9,7 @@ const { defaultPhotoText } = require('./photo-words.js');
 const { createKbWindow } = require('./kb-window.cjs');
 const { createHandbookWindow } = require('./handbook-window.cjs');
 const { IMAGE_EXT, validBase64Image } = require('./image-format.cjs');
-const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
+const { createLetterInbox } = require('./letter-reads.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
 const DoodleTemplates = require('./doodle-templates.js');
 const DoodleCards = require('./doodle-cards.js');
@@ -1118,20 +1118,15 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (date !== snapshot().viewDate) return null;
     return store.readReview(date, run === true);
   });
-  // 来信：只给小镇窗口。主机读不到时返回 null，页面留着上次的那一摞。读过只记在本机。
-  let lastLetters = [];
-  ipcMain.handle('town:letters', async event => {
+  // 随包来信和主机来信共用小镇信箱。读过只记在本机。
+  const inbox = createLetterInbox(store, letterReads);
+  ipcMain.handle('town:letters', event => {
     if (!board || ownWindow(event) !== board) return null;
-    const raw = await store.letters?.();
-    if (!raw) return null;
-    lastLetters = cleanLetters(raw);
-    const read = letterReads?.list() ?? [];
-    return { letters: lastLetters, read, unread: hasUnread(lastLetters, read) };
+    return inbox.list();
   });
   ipcMain.handle('town:letter-read', (event, key) => {
     if (!board || ownWindow(event) !== board || typeof key !== 'string') return null;
-    const read = letterReads?.mark(key, lastLetters) ?? [];
-    return { read, unread: hasUnread(lastLetters, read) };
+    return inbox.mark(key);
   });
   // 小镇翻到原件那一天（先把手上的存掉）。给主线知识库的「原文」用；「⋯」里的「来源」已去掉。
   ipcMain.handle('town:open-original', async (event, data) => {

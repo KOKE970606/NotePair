@@ -115,6 +115,7 @@
       "atomic-file.cjs",
       "note-kinds.cjs",
       "letter-reads.cjs",
+      "release-letters.cjs",
       "letter-stack.js",
       "kb-preload.cjs",
       "kb.html",

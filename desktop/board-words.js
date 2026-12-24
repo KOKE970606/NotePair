@@ -300,8 +300,8 @@ NotePair.add('slip', {
 });
 
 // 面板和有熊共用一套包裹说明。切语言只改文字，不重新播放动作或查询更新。
-NotePair.bindParcel = button => {
-  let retry = false;
+NotePair.bindParcel = (button, bridge, { onInstall, onUpdated } = {}) => {
+  let retry = false, revision = 0;
   function label() {
     const { phase, version, progress } = button.dataset;
     if (button.hidden || !phase) return;
@@ -315,16 +315,22 @@ NotePair.bindParcel = button => {
   }
   NotePair.onChange(label);
   button.addEventListener('animationend', () => button.classList.remove('is-nope'));
-  return status => {
+  function show(status) {
+    revision++;
     const phase = status?.phase;
     if (phase !== 'downloading' && phase !== 'ready' && phase !== 'installing') {
       button.hidden = true;
+      delete button.dataset.phase;
+      button.classList.remove('is-nope');
       retry = false;
+      if (phase === 'updated' && status.version) onUpdated?.(status.version);
       return;
     }
     const previous = button.dataset.phase;
-    if (phase !== 'ready' || status.version !== button.dataset.version) retry = false;
-    else if (!button.hidden && previous === 'installing') {
+    if (phase !== 'ready' || status.version !== button.dataset.version) {
+      retry = false;
+      button.classList.remove('is-nope');
+    } else if (!button.hidden && previous === 'installing') {
       retry = true;
       button.classList.remove('is-nope');
       void button.offsetWidth;
@@ -336,7 +342,30 @@ NotePair.bindParcel = button => {
     button.dataset.progress = String(Math.max(0, Math.min(1, Number(status.progress) || 0)));
     button.style.setProperty('--p', button.dataset.progress);
     label();
-  };
+  }
+
+  // 刚开窗和点击未被接受时都可能有稍晚返回的查询。新推送或下一次点击始终优先。
+  async function refresh(fallback) {
+    const at = revision;
+    let status;
+    try { status = await bridge.updateStatus(); }
+    catch { status = fallback; }
+    if (revision === at && status !== undefined) show(status);
+  }
+  bridge?.onUpdate?.(show);
+  if (bridge?.updateStatus) void refresh();
+  button.addEventListener('click', async event => {
+    event?.stopPropagation();
+    if (button.hidden || button.dataset.phase !== 'ready' || event?.detail > 1 || !bridge?.installUpdate) return;
+    const version = button.dataset.version;
+    show({ phase: 'installing', version });
+    const at = revision;
+    onInstall?.();
+    let accepted;
+    try { accepted = await bridge.installUpdate(); }
+    catch { accepted = false; }
+    if (accepted === false && at === revision) await refresh({ phase: 'ready', version });
+  });
 };
 
 NotePair.add('stamp', {

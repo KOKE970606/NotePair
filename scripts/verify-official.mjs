@@ -17,14 +17,16 @@ const require = createRequire(import.meta.url);
 // 旧版必须来自原标签。只在临时目录为它嵌入当次检核公钥，不能修改任何更新代码。
 const dual = import.meta.main && process.argv[2] === '--dual';
 const transition = dual || (import.meta.main && process.argv[2] === '--from-070');
-const [a, b] = transition ? ['0.7.0', '0.7.1'] : ['0.6.71', '0.6.72'];
+// 小包裹操作由正在运行的旧版决定，两代均使用本轮开发快照，绝不对外创建这两个测试版本。
+const parcel = import.meta.main && process.argv[2] === '--parcel';
+const [a, b] = transition ? ['0.7.0', '0.7.1'] : parcel ? ['0.7.2', '0.7.3'] : ['0.6.71', '0.6.72'];
 const versions = dual ? [a, b, '0.7.2'] : [a, b];
 
 async function main() {
   check(process.platform === 'win32' && process.arch === 'x64' && process.version === 'v24.14.0', '需要 Windows x64 和 Node.js v24.14.0。');
   check(fs.existsSync(path.join(repo, '.tmp/public-releases/Node-LICENSE.txt')), '需要已缓存的 Node 许可。');
   const cache = process.env.ELECTRON_BUILDER_CACHE || path.join(process.env.LOCALAPPDATA, 'electron-builder/Cache');
-  const assets = !transition && process.argv[2] && path.resolve(process.argv[2]);
+  const assets = !transition && !parcel && process.argv[2] && path.resolve(process.argv[2]);
   const commit = transition ? validatedTag(a) : null;
   if (transition) check(commit === 'd9bc33353f9ec3d52510e98a5af0c79ba486055a', 'v0.7.0 与已核对的正式提交不一致。');
   const temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'np-ab-'));
@@ -138,10 +140,12 @@ function desktop(work, base, { from, to, version = from, host, fetchImpl, servic
   const root = path.join(base, 'DouBear' + name);
   check(eligible({ packaged: true, platform: 'win32', arch: 'x64', argv: [], config, exe, base, root }), '桌面没有接入更新');
   let time = Date.now(), idle = false, allowed = false, quit = false, online = true, calls = 0;
-  // 正式版单机每两小时查新，推进检核时钟，不能把两次检查挤在同一轮。
+  const states = [];
+  // 覆盖旧版两小时与新版十分钟的查新间隔，不能把两次检查挤在同一轮。
   const step = 3 * 60 * 60 * 1000;
   const update = createOfficialUpdate({
     base, from: version, identity, kind, host, exe, now: () => time,
+    onStatus: status => states.push(status),
     async fetchImpl(url, init) {
       calls++;
       if (!online) throw Error('模拟离线');
@@ -168,9 +172,23 @@ function desktop(work, base, { from, to, version = from, host, fetchImpl, servic
       time += step;
       await update.check();
       check(calls > before && !quit && !update.requested(), name + ' 未查新或过早退出');
+      if (parcel && busy) {
+        const progress = states.filter(s => s.phase === 'downloading' && s.version === to).map(s => s.progress);
+        check(progress[0] === 0 && progress.at(-1) === 1 && progress.some(n => n > 0 && n < 1)
+          && update.status().phase === 'ready' && update.status().version === to, name + ' 缺少进度或就绪包裹');
+        console.log(name + ' 真实包下载进度 ' + progress.length + ' 次，校验后点亮 ' + to);
+      } else if (parcel && !notes) {
+        check(update.status().phase === 'idle', name + ' 本版或未确认的主机不应显示可安装包裹');
+      }
     },
     async install() {
-      online = idle = true;
+      online = true;
+      if (parcel && !notes) {
+        check(!idle && await update.install() && quit && update.requested(), name + ' 点击后未请求换版');
+        check(!await update.install() && update.status().phase === 'installing', '重复触发了安装');
+        console.log(name + ' 在活动状态点击包裹请求更新，拒绝重复点击。');
+      }
+      idle = true;
       time += step;
       // 查新定时器和账号复核都可能正在进行。等待真实空闲判定，不能跳过身份和落盘检查。
       await until(async () => {
@@ -359,7 +377,7 @@ export async function exercise(work, releases = localReleases(work)) {
     await upgrade(resources(to), source, path.join(dir, 'readback'), to);
     await instance(dir, { fetchImpl, version: to }).wait();
     check(await api.version() === from, '点升级前主机不应离开 A');
-    console.log('通过  单机等待空闲，确认发布前备份和停服后放行换包，B 保留 A 的涂鸦板和手账。同版不重装。');
+    console.log('通过  单机' + (parcel ? '点击包裹' : '等待空闲') + '，确认发布前备份和停服后放行换包，新版保留涂鸦板和手账。同版不重装。');
     await request(statusPath, sample.admin, { target: to });
     await until(async () => (await api.version()) === to, '管理员确认后主机未就绪');
     await other.wait({ offline: true });

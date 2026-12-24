@@ -18,7 +18,7 @@ test('启动异常按设备语言显示，单机服务中断用当下语言，�
     petStateFile: () => 'mock', readJson: () => ({ language: 'zh-CN' }), writeTextSync() {},
     dialog: { showErrorBox: (title, message) => calls.push([title, message]) },
     notesDesktop: { syncInterfaceLanguage() {} }, tray: null, BrowserWindow: { getAllWindows: () => [] },
-    solo: true, client: false, soloCheck: false, quitting: false, config: {}, ipcMain: {},
+    solo: true, client: false, soloCheck: false, quitting: false, config: {}, ipcMain: {}, pendingOpen: null,
     startSolo: async () => { throw Error('不应显示内部信息'); }, refreshPersonalModel() {},
     selectHost: async () => null, createUpdater: () => calls.push('updater'),
     quitApp() {}, sendUpdateStatus() {}, bearBounds() {},

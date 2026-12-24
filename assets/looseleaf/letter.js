@@ -53,6 +53,10 @@
     };
   }
 
+  // 只有随包来信附带英文稿。管理页预览和主机寄出的信一直读原文。
+  const copy = letter => global.NotePair.locale === 'en' && letter.en ? letter.en : letter;
+  const subject = letter => copy(letter).title || t('letter.untitled');
+
   function envelope(letter, opts = {}) {
     const node = el('div', 'letter-envelope');
     if (opts.unread) node.classList.add('is-unread');
@@ -74,7 +78,7 @@
     return localize(node, () => {
       refresh();
       if (draft) draft.textContent = t('letter.draft');
-      title.textContent = letter.title || t('letter.untitled');
+      title.textContent = subject(letter);
       const label = [letter.number, title.textContent].filter(Boolean).join(' · ');
       node.setAttribute('aria-label', draft ? t('letter.draftLabel', { label }) : label);
     });
@@ -83,27 +87,39 @@
   function paper(letter) {
     const node = el('article', 'letter-paper');
     const head = el('header', 'letter-head');
-    const series = [letter.number ? 'v' + letter.number : letter.major, letter.series].filter(Boolean).join(' · ');
-    const title = el('h2', 'letter-title', letter.title);
-    head.append(el('span', 'letter-series', series), title);
+    const series = el('span', 'letter-series');
+    const title = el('h2', 'letter-title');
+    head.append(series, title);
     const refresh = post(head, letter.date);
     node.append(head);
-    if (letter.opening) node.append(el('p', 'letter-opening', letter.opening));
+    const opening = letter.opening && el('p', 'letter-opening');
+    if (opening) node.append(opening);
     const list = el('ul', 'letter-changes');
-    for (const row of letter.changes || []) list.append(el('li', '', row));
-    if (list.childElementCount) node.append(list);
+    const rows = (letter.changes || []).map(() => el('li'));
+    if (rows.length) {
+      list.append(...rows);
+      node.append(list);
+    }
     const sign = el('p', 'letter-sign');
     node.append(sign);
     const draft = letter.draft && el('span', 'letter-draft');
     if (draft) head.append(draft);
+    let current;
     return localize(node, () => {
       refresh();
-      if (!letter.title) title.textContent = t('letter.untitled');
+      const text = copy(letter);
+      if (text !== current) {
+        series.textContent = [letter.number ? 'v' + letter.number : letter.major, text.series].filter(Boolean).join(' · ');
+        if (opening) opening.textContent = text.opening;
+        rows.forEach((row, i) => { row.textContent = text.changes[i]; });
+        current = text;
+      }
+      title.textContent = subject(letter);
       node.setAttribute('aria-label', title.textContent);
       sign.textContent = t('letter.signature');
       if (draft) draft.textContent = t('letter.draft');
     });
   }
 
-  global.LetterPaper = { envelope, paper };
+  global.LetterPaper = { envelope, paper, subject };
 })(window);

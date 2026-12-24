@@ -77,6 +77,7 @@ function desktop(t, kind, api = remote()) {
   const opts = {
     kind, identity, from: A, exe, base, host: kind === 'client' ? host : undefined,
     now: () => state.now, idleSeconds: () => state.idle, inFront: () => state.front, available: () => state.available,
+    online: () => !state.offline,
     quit: () => events.push('退出'),
     flush: async () => { events.push('保存'); return { ok: true, pending: state.pending }; },
     backup: async () => { if (kind === 'client') return true; events.push('备份'); return state.backup; },
@@ -189,7 +190,7 @@ test('主进程用安装版实际入口、完整 argv 和版本号接入，账�
     const ctx = vm.createContext({
       process: proc, app: { isPackaged: true, getVersion: () => B }, publicRoot: root,
       client: kind === 'client', solo: kind === 'solo', config: { ...config, serverUrl: host },
-      localUpdate: null, confirmingBuild: true, quitting: false,
+      localUpdate: null, pendingOpen: null, confirmingBuild: true, quitting: false, net: { isOnline: () => true },
       createPet() {}, createTray() {}, quitApp: () => assert.fail('误退出'),
       setInterval(fn) { tick = fn; return { unref() {} }; }, clearInterval() {},
       town: { boardLoaded: () => loaded }, notesDesktop: { hasVerifiedUser: () => verified },
@@ -279,6 +280,7 @@ test('单机正在编辑和前台阅读时只下载；待同步、备份失败�
   await u.check();
   assert.equal(calls.filter(url => url.endsWith(feed.names.solo)).length, 2);
   state.available = true;
+  state.now += 120000; // 已过刚启动的两分钟，改按日常阅读门槛判断。
   state.idle = 179;
   await u.check();
   state.idle = 899;
@@ -551,4 +553,210 @@ test('助手核对当前安装与渠道，启动失败退回 A，不覆盖新增
     await f.state.reopened.check();
     assert.ok(!f.state.reopened.requested());
   }
+});
+
+test('就绪满五秒查新，离线恢复绕过退避，标签只在换版后短暂显示', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const { calls, state, u, make } = desktop(t, 'solo');
+  state.idle = 0;
+  state.offline = true;
+  t.mock.timers.tick(4999);
+  assert.equal(calls.length, 0);
+  t.mock.timers.tick(1);
+  assert.equal(calls.length, 1);
+  await u.check();
+  assert.equal(u.status().phase, 'idle');
+  t.mock.timers.tick(10000);
+  assert.equal(calls.length, 1);
+  state.offline = false;
+  t.mock.timers.tick(15000);
+  assert.ok(calls.length > 1);
+  await u.check();
+  assert.deepEqual(u.status(), { phase: 'ready', version: B });
+  const reopened = make(['--notepair-upgrade=' + 'e'.repeat(32)], B);
+  assert.deepEqual(reopened.status(), { phase: 'updated', version: B });
+  t.mock.timers.tick(4000);
+  assert.equal(reopened.status().phase, 'idle');
+  assert.equal(make([], B).status().phase, 'idle');
+});
+
+for (const kind of ['solo', 'client']) {
+  test('官方包空闲门槛和自用版一致，回来操作或关闭开关会中止换版 ' + kind, async t => {
+    for (const [elapsed, front, threshold] of [[119999, true, 10], [120000, false, 180], [120000, true, 900]]) {
+      const { api, u, state, events } = desktop(t, kind);
+      api.current = B;
+      state.now += elapsed;
+      state.front = front;
+      state.idle = threshold - 1;
+      await u.check();
+      assert.deepEqual(u.status(), { phase: 'ready', version: B });
+      assert.equal(u.requested(), false);
+      state.idle++;
+      await u.check();
+      assert.ok(u.requested());
+      assert.equal(u.status().phase, 'installing');
+      state.idle = 0;
+      assert.equal(await u.beforeShutdown(), false);
+      u.reset();
+      assert.equal(u.status().phase, 'ready');
+      if (kind === 'solo') {
+        u.setEnabled(false);
+        assert.equal(u.status().phase, 'idle');
+        assert.equal(await u.install(), false);
+        assert.equal(await u.installOnQuit(), false);
+      }
+      assert.deepEqual(events, ['退出']);
+    }
+  });
+  test('一点即请求安装，连点只交接一次，保存失败后仍可主动重试 ' + kind, async t => {
+    const { api, u, state, events } = desktop(t, kind);
+    api.current = B;
+    state.idle = 0;
+    assert.equal(await u.install(), false);
+    await u.check();
+    state.available = false;
+    assert.equal(await u.install(), false);
+    assert.equal(u.status().phase, 'ready');
+    state.available = true;
+    const first = u.install();
+    assert.equal(await u.install(), false);
+    assert.equal(await first, true);
+    assert.deepEqual(events, ['退出']);
+    state.pending = 1;
+    assert.equal(await u.beforeShutdown(), false);
+    u.reset();
+    assert.equal(u.status().phase, 'ready');
+    state.pending = 0;
+    assert.equal(await u.install(), true);
+    assert.equal(await u.beforeShutdown(), true);
+    assert.equal(u.stayClosed(), false);
+    u.afterStop(true);
+    assert.equal(events.filter(s => s === '放行').length, 1);
+    assert.equal(events.includes('备份'), kind === 'solo');
+  });
+  test('已就绪时主动退出原地换包，不重复请求退出，也不主动重开 ' + kind, async t => {
+    const f = desktop(t, kind);
+    f.api.current = B;
+    f.state.idle = 0;
+    assert.equal(await f.u.installOnQuit(), false);
+    await f.u.check();
+    assert.equal(await f.u.installOnQuit(), true);
+    assert.equal(f.u.stayClosed(), true);
+    assert.equal(f.u.requested(), true);
+    assert.equal(f.events.length, 0);
+    assert.ok(await f.u.beforeShutdown());
+    f.u.afterStop(true);
+    assert.equal(f.state.request.stayClosed, true);
+    const h = helper(f);
+    assert.equal(await h.go(), 'installed');
+    assert.deepEqual(h.commands, ['安装 ' + B]);
+    assert.equal(fs.readFileSync(f.data, 'utf8'), '记录、照片、贴纸、设置');
+  });
+}
+
+test('两个包裹同步，只有当前有熊与当前面板的主框架能点开安装', async t => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  const part = (a, b) => main.slice(main.indexOf(a), main.indexOf(b, main.indexOf(a)));
+  const bridge = part('function fromPet(event)', 'function setPetExpanded(')
+    + part('function parcelUpdater()', "ipcMain.on('pet:quit'");
+  for (const kind of ['solo', 'client']) {
+    const { api, state, opts, make, ctx, events } = desktop(t, kind);
+    state.idle = 0;
+    api.current = B;
+    const handles = {};
+    function window(name) {
+      const seen = [];
+      const sender = { mainFrame: {}, send: (topic, status) => {
+        assert.equal(topic, name + ':update');
+        seen.push(status);
+      } };
+      return { seen, webContents: sender, isDestroyed: () => false, event: { sender, senderFrame: sender.mainFrame } };
+    }
+    const pet = window('pet'), town = window('town');
+    const context = vm.createContext({ config: ctx.config, petWin: pet, town: { getBoard: () => town },
+      ipcMain: { handle(name, fn) { handles[name] = fn; } }, quitting: false, updater: null });
+    vm.runInContext(bridge, context);
+    opts.onStatus = context.sendUpdateStatus;
+    const u = context.localUpdate = make();
+    await u.check();
+    assert.equal(handles['pet:update-status'](pet.event).phase, 'ready');
+    assert.equal(handles['town:update-status'](town.event).phase, 'ready');
+    for (const [name, source, wrong] of [['pet', pet, town], ['town', town, pet]]) {
+      for (const bad of [wrong.event, { ...source.event, senderFrame: {} }]) {
+        assert.equal(handles[name + ':update-status'](bad), null);
+        assert.equal(handles[name + ':update-install'](bad), false);
+      }
+    }
+    const click = kind === 'solo' ? handles['pet:update-install'](pet.event) : handles['town:update-install'](town.event);
+    assert.equal(await click, true);
+    assert.deepEqual(events, ['退出']);
+    assert.deepEqual(pet.seen, town.seen);
+    assert.deepEqual(pet.seen.map(x => x.phase).filter((v,i,all) => v !== all[i-1]), ['downloading','ready','installing']);
+    context.quitting = true;
+    assert.equal(handles['town:update-install'](town.event), false);
+  }
+});
+
+test('真实退出协调只为用户退出换版。备份或同步失败则普通保存，保存失败保留原窗口', async t => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  const flow = main.slice(main.indexOf('async function shutdownAll()'), main.indexOf("app.on('before-quit'"));
+  for (const route of ['用户', '换主机', '未同步', '备份失败', '草稿未落盘', '停服失败', '点击失败']) {
+    const { u, state, ctx, events } = desktop(t, 'solo');
+    state.idle = 0;
+    await u.check();
+    const click = route === '点击失败';
+    if (click) assert.ok(await u.install());
+    state.backup = !['备份失败', '草稿未落盘', '点击失败'].includes(route);
+    if (route === '未同步') state.pending = 1;
+    let ordinary = 0, relaunch = 0;
+    const c = vm.createContext({
+      client:false, localUpdate: u, config:ctx.config, userExit:!click && route !== '换主机', restartRequested:route === '换主机',
+      pen:null, pendingOpen:null, town:{ flush:async () => ({ ok:++ordinary > 0 && route !== '草稿未落盘' }), shutdown() {} },
+      notesDesktop:{ shutdown: async () => ({ ok:true }) }, personal:{ stop: async () => route !== '停服失败' },
+      desktopTray:null, keyCount:null, updater:null, settingsWindow:null, fxLayer:null, petDrag:null, petFling:null,
+      app:{ relaunch() { relaunch++; } }, clearPetRestoreTimers() {}, quitSettled:false, console:{ error(_label, message) { assert.equal(route, '停服失败', message); } },
+    });
+    const result = await vm.runInContext(flow + '\nshutdownAll()', c);
+    assert.equal(result, !['草稿未落盘', '点击失败'].includes(route), route);
+    assert.equal(c.quitSettled, result, route);
+    assert.equal(ordinary, ['换主机', '备份失败', '草稿未落盘', '未同步'].includes(route) ? 1 : 0, route);
+    assert.equal(events.includes('放行'), route === '用户', route);
+    assert.equal(relaunch, route === '换主机' ? 1 : 0, route);
+  }
+});
+
+test('稳定单机每十分钟查新，配套客户端仍每三十秒查自己的主机', async t => {
+  for (const [kind, delay] of [['solo', 600000], ['client', 30000]]) {
+    const f = desktop(t, kind, remote('stable'));
+    f.api.github = A;
+    f.state.idle = 0;
+    await f.u.check();
+    const initial = f.calls.length;
+    assert.ok(initial > 0);
+    f.state.now += delay - 1;
+    f.api.github = f.api.current = B;
+    await f.u.check();
+    assert.equal(f.calls.length, initial);
+    f.state.now++;
+    await f.u.check();
+    assert.deepEqual(f.u.status(), { phase:'ready', version:B });
+    assert.ok(f.calls.every(url => url.startsWith(host) === (kind === 'client')));
+  }
+});
+
+test('退出撞上正在查新时有等待上限，撤销迟到的结果，不留下安装请求', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const f = desktop(t, 'solo');
+  f.state.idle = 0;
+  await f.u.check();
+  f.state.fetch = (url, opts) => new Promise((_, reject) => {
+    opts.signal.addEventListener('abort', () => reject(Error('已撤销')), { once:true });
+  });
+  const refresh = f.u.checkNow();
+  const closing = f.u.installOnQuit();
+  t.mock.timers.tick(4000);
+  await refresh;
+  assert.equal(await closing, false);
+  assert.equal(f.u.requested(), false);
+  assert.deepEqual(f.events, []);
 });

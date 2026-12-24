@@ -31,6 +31,18 @@ LangString npName 2052 "${NP_ZH}"
 !define /redef UNINSTALL_DISPLAY_NAME "$(npName) ${VERSION}"
 !define /redef SHORTCUT_NAME "$(npName)"
 
+; 官方单机版只改原卸载欢迎页的正文，静默升级仍由模板跳过整个向导。
+!ifdef NP_OFFICIAL_SOURCE
+  !if "${APP_ID}" == "com.doubear.public.solo"
+    !macro customUnWelcomePage
+      LangString npKeepJournal 2052 "卸载后，手账和历史记录会保留在这台电脑上。用同一个 Windows 账户重新安装单机版，就能接着写。$\r$\n$\r$\n卸载前，先退出 $(npName)。$\r$\n$\r$\n$_CLICK"
+      LangString npKeepJournal 1033 "Your journal and its history will stay on this PC. Reinstall NotePair Standalone with the same Windows account to pick up where you left off.$\r$\n$\r$\nClose $(npName) before uninstalling.$\r$\n$\r$\n$_CLICK"
+      !define MUI_WELCOMEPAGE_TEXT "$(npKeepJournal)"
+      !insertmacro MUI_UNPAGE_WELCOME
+    !macroend
+  !endif
+!endif
+
 !macro customHeader
   ; 此处已生成目录选择页。26.15.3 的 installUtil.nsh 随后会用同一开关决定
   ; 是否向旧卸载器传 --keep-shortcuts。手动覆盖和 /S 都应尽量保留，留到新程序放好后再核对。

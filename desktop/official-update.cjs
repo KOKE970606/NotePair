@@ -107,7 +107,7 @@ function createOfficialUpdate(opts, prepare) {
   feed.compareVersions(from, from);
   let controller = new AbortController();
   let next = 0, offered = null, ready = null;
-  const interval = kind === 'client' ? 30000 : identity.channel === 'acceptance' ? 120000 : 2 * 3600000;
+  const interval = kind === 'client' ? 30000 : identity.channel === 'acceptance' ? 120000 : 10 * 60_000;
   const record = sourceRecorder(base, identity, kind);
   const options = () => ({ host, fetchImpl, signal: controller.signal,
     onVerified: entry => record(false, entry) });
@@ -117,19 +117,30 @@ function createOfficialUpdate(opts, prepare) {
     next = 0;
     offered = ready = null;
   }
-  async function refresh() {
-    const request = options();
+  async function refresh(closing = false) {
+    const request = { ...options(), closing };
     next = 0;
     const envelope = await feed.discover(identity, request);
     request.signal.throwIfAborted();
+    // 接到撤回、主机回退或同版本换签的明确答复，旧包即刻失效。网络异常只让本次确认失败。
+    if (ready !== envelope?.signature) ready = null;
     offered = envelope;
     next = now() + interval;
     return offered;
   }
-  async function preload(to) {
-    if (ready === offered.signature) return;
+  async function preload(to, report) {
+    const target = offered;
+    if (!target || target.signed.version !== to || feed.compareVersions(to, from) <= 0) throw Error('更新目标已变化');
+    if (ready === target.signature) return;
     const request = options();
+    const checkTarget = () => {
+      request.signal.throwIfAborted();
+      if (offered?.signature !== target.signature) throw Error('更新清单已变化');
+    };
+    // 只把缺失包的已签名大小计入总量，两件均已缓存时不显示下载过程。
+    const missing = [];
     const rollback = await verify(base, identity, from).catch(() => null);
+    checkTarget();
     if (!rollback) {
       const source = { ...request, onVerified: entry => record(true, entry) };
       let previous = await feed.discover(identity, { ...source, version: from });
@@ -139,16 +150,36 @@ function createOfficialUpdate(opts, prepare) {
         previous = await feed.discover(identity, { ...source, version: from });
       }
       if (!previous) throw Error('尚无可用的回退包');
-      await download(base, identity, kind, previous, source);
+      missing.push({ envelope: previous, source });
     }
     const cached = await verify(base, identity, to).catch(() => null);
-    request.signal.throwIfAborted();
-    if (cached?.signature !== offered.signature) await download(base, identity, kind, offered, request);
-    request.signal.throwIfAborted();
-    ready = offered.signature;
+    checkTarget();
+    if (cached?.signature !== target.signature) missing.push({ envelope: target, source: request });
+    const total = missing.reduce((sum, item) => sum + item.envelope.signed.files[kind].size, 0);
+    let complete = 0, last = -1;
+    function notify(bytes) {
+      if (bytes === last || request.signal.aborted || offered?.signature !== target.signature) return;
+      last = bytes;
+      try { report?.(bytes / total); } catch { /* 显示失败不妨碍安装包校验。 */ }
+    }
+    for (const { envelope, source } of missing) {
+      await download(base, identity, kind, envelope, {
+        ...source,
+        onProgress(bytes, size) {
+          if (bytes < size) notify(complete + bytes);
+        },
+      });
+      checkTarget();
+      complete += envelope.signed.files[kind].size;
+    }
+    ready = target.signature;
+    // 两个文件及各自清单落盘后才报完成。能否点亮或安装仍须交由协调器复核。
+    if (total) notify(complete);
+    checkTarget();
   }
   return require('./local-solo-update.cjs').createCoordinatedUpdate(opts, {
     ...packages, cancel, preload,
+    refreshNow() { next = 0; },
     async latestVersion() {
       if (now() >= next) await refresh();
       return offered?.signed.version;
@@ -156,13 +187,13 @@ function createOfficialUpdate(opts, prepare) {
     async verifiedPackage(b, id, v) {
       try {
         const result = await verify(b, id, v);
-        if (v !== from && result.signature !== ready) throw Error('更新清单已变化');
+        if (v !== from && (result.signature !== ready || ready !== offered?.signature)) throw Error('更新清单已变化');
         return result;
       } catch (e) { ready = null; throw e; }
     },
     // 编辑期间可能已撤回发布或主机已回退。再次确认同一份签名清单后才能退出。
-    async confirm(to) {
-      const current = await refresh();
+    async confirm(to, closing = false) {
+      const current = await refresh(closing);
       return current?.signed.version === to && current.signature === ready;
     },
   }, prepare);

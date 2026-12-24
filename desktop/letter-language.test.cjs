@@ -136,6 +136,57 @@ function page({ locale = 'en', calm = true, admin = false, state = null } = {}) 
 }
 
 for (const locale of ['zh-CN', 'en']) {
+  test('页眉显示运行版本，随包来信原位换稿，翻到管理员信仍保留原文 ' + locale, async () => {
+    const p = page({ locale });
+    const theme = { zh: '寄到你手边', en: 'Delivered to You' };
+    const release = {
+      key: 'release:0.7.2', date: '2026-12-24', number: '0.7.2',
+      series: theme.zh, title: '小包裹', opening: '给你。', changes: ['拆开看看。'],
+      en: { series: theme.en, title: 'A parcel', opening: 'For you.', changes: ['Open it.'] },
+    };
+    p.login();
+    p.letters.emit('click');
+    p.requests[0].resolve({ version: '0.7.4', theme, letters: [old, release] });
+    await settle();
+    const first = p.letterPile.firstChild;
+    assert.equal(p.letterEdition.hidden, false);
+    assert.equal(p.letterTheme.textContent, locale === 'en' ? theme.en : theme.zh);
+    assert.equal(p.letterVersion.textContent, '0.7.4');
+    assert.equal(text(first, '.letter-row-title'), locale === 'en' ? release.en.title : release.title);
+    p.change('en');
+    assert.equal(text(p.letterCover, '.letter-subject'), release.en.title);
+    assert.equal(label(first), 'Open unread letter, 0.7.2 · A parcel');
+    assert.equal(p.receipts.length, 0);
+    p.key('Enter');
+    await settle();
+    const paper = p.letterSheet.firstChild;
+    paper.scrollTop = 30;
+    for (const language of ['en', 'zh-CN', 'en']) {
+      p.change(language);
+      const copy = language === 'en' ? release.en : release;
+      assert.equal(p.letterTheme.textContent, copy.series);
+      assert.equal(p.letterSheet.firstChild, paper);
+      assert.equal(paper.scrollTop, 30);
+      assert.equal(text(paper, '.letter-series'), 'v0.7.2 · ' + copy.series);
+      assert.equal(text(paper, '.letter-title'), copy.title);
+      assert.equal(text(paper, '.letter-opening'), copy.opening);
+      assert.equal(text(paper, 'li'), copy.changes[0]);
+      assert.equal(label(paper), copy.title);
+    }
+    assert.deepEqual(p.receipts.map(r => r.key), [release.key]);
+    p.letterPile.children[1].emit('click');
+    await settle();
+    assert.equal(text(p.letterSheet, '.letter-title'), old.title);
+    assert.equal(p.letterVersion.textContent, '0.7.4');
+    assert.equal(p.requests.length, 1);
+    p.login('B');
+    assert.equal(p.letterEdition.hidden, true);
+    p.requests[1].resolve({ version: '0.8.0', letters: [] });
+    await settle();
+    assert.equal(p.letterTheme.textContent, '');
+    assert.equal(p.letterVersion.textContent, '0.8.0');
+  });
+
   test('来信冷启动、空堆、离线与重寄 ' + locale, async () => {
     const p = page({ locale });
     const { letters, letterStack, letterPile, letterEmpty, requests, change } = p;

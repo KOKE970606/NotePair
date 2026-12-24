@@ -109,6 +109,9 @@ test('本机换包助手只在旧进程退出后换包，复核新版并等待�
 
 test('来源、安装身份、当前用户、卸载器、同版和降级校验不过时不发 ready', async t => {
   const f = await fixture(t);
+  for (const option of [{ stayClosed: true }, { watchOpen: true }, { stayClosed: 'true' }]) {
+    await assert.rejects(run({ ...f.request, ...option }, f.ops));
+  }
   for (const wrong of [{ machine: true }, { source: null }, { source: 'c'.repeat(64) }, { folder: f.request.base }, { command: '"elsewhere.exe" /currentuser' },
     { version: f.request.to }]) {
     await assert.rejects(run(f.request, { ...f.ops, state: () => ({ ...f.registry, ...wrong }) }));

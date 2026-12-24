@@ -22,6 +22,8 @@ body { border: 1px solid #dcd5c8; border-radius: 14px; background: #f5f3ed; }
 button { font: inherit; border: 0; cursor: pointer; color: inherit; }
 .bar { height: 68px; padding: 0 22px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; border-bottom: 1px solid #e5e0d6; -webkit-app-region: drag; }
 nav { display: flex; gap: 6px; -webkit-app-region: no-drag; }
+/* 包裹忙时仍能悬停查看进度，但不做可点击的抬起动作。 */
+body.town[data-looseleaf="board"] .bar nav #updateParcel[aria-disabled="true"] { pointer-events: auto; cursor: default; transform: none; }
 nav button { background: transparent; padding: 8px 10px; font-size: 12px; border-radius: 7px; }
 nav button:hover { background: #e8e3d9; }
 #viewport { position: absolute; inset: 68px 0 32px; overflow: auto; scrollbar-width: none; --paper-scroll-paper: var(--ll-paper, #f5f3ed); --paper-scroll-ink: #796b58; }
@@ -60,6 +62,20 @@ body.town[data-looseleaf="board"] .bar {
 /* 小窗里弹窗会盖住日期栏。打开期间停掉底层原生拖区，避免拦截页签和关闭按钮。 */
 body.town:has(> #letterStack:not([hidden]), > #dailyReview[open], > #sketchAssist[open]) > .bar {
   -webkit-app-region: no-drag;
+}
+#letterEdition {
+  flex: 1; display: flex; align-items: baseline; justify-content: flex-end;
+  font: 15px/1.3 "LXGW WenKai Lite", serif;
+}
+#letterTheme { color: #d5d1ca; }
+#letterTheme:not(:empty)::after { content: '·'; margin: 0 .5em; }
+#letterVersion { font-variant-numeric: tabular-nums; letter-spacing: .035em; }
+@media (max-width: 500px) {
+  #letterTheme { display: none; }
+}
+@media (max-width: 355px) {
+  #letterStack .brand-window .brand-mark { font-size: 17px; }
+  #letterStack .brand-window h1 { padding-left: 8px; }
 }
 .town .editor:empty::before { content: none; }
 .floating .editor:empty::before { content: none; }
