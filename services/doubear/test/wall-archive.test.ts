@@ -88,6 +88,79 @@ test('同图跨日手贴与归档合并展示，按日改签不串日，多来�
   assert.deepEqual(store.listAssetsByDate(user.id, today).map(row => row.asset_id), [manual]);
 });
 
+test('主题取日期内同图的标签并集，组合筛选跨页计数，切换来源保留其他条件', async t => {
+  const { store, request } = await fixture(t);
+  const oldTags = ['Codex', '花卉', '玫瑰', '像素画', '项目：测试', '游戏素材'];
+  await store.createWallPhoto(user.id, { ...sample, tags: oldTags });
+  const manual = 'photo-newer-copy';
+  await request('asset/create', {}, {
+    assetId: manual, opId: 'upload-duplicate', workDate: today, name: '手贴.png', mime: sample.mime, data,
+  });
+  assert.equal((await request('photos/tag', {}, { scope: 'wall', expectedOwnerId: user.id, baseRow: 1,
+    assetId: manual, date: today, action: 'add', tag: '奶牛' })).status, 200);
+  for (const tags of [['Antigravity', '花卉', '奶牛', '像素画'], ['Codex', '火车', '游戏素材']]) {
+    const image = Buffer.from('GIF89a-test-' + tags[0]);
+    await store.createWallPhoto(user.id, { ...sample, tags, workDate: today, data: image,
+      name: '图.gif', ext: 'gif', mime: 'image/gif', assetId: 'ai-' + createHash('sha256').update(image).digest('hex') });
+  }
+  const wall = async (filter: string) => {
+    const page = await request('photos', 'scope=wall&' + filter);
+    assert.equal(page.status, 200);
+    return page.body as any;
+  };
+  const cli = async () => (await request('photos', 'scope=all&metadata=1')).body as any;
+  const before = await cli();
+  assert.equal(before.items.length, 4);
+  assert.equal(before.facets, undefined);
+  const query = 'topic=animals&topic=plants&topic=plants&limit=1';
+  const first = await wall(query), last = await wall(query + '&cursor=' + first.nextCursor);
+  assert.deepEqual([first.count, first.sourceCount, first.total, first.items.length], [3, 4, 2, 1]);
+  assert.equal(last.items.length, 1);
+  assert.notEqual(first.items[0].assetId, last.items[0].assetId);
+  assert.deepEqual(first.facets, last.facets);
+  assert.deepEqual(first.suggested, last.suggested);
+  assert.deepEqual(first.facets.topics, [
+    { id: 'animals', count: 2, total: 2 }, { id: 'plants', count: 2, total: 2 }, { id: 'transport', count: 0, total: 1 },
+  ]);
+  const selected = await wall(query + '&tag=Codex');
+  assert.equal(selected.total, 1);
+  assert.deepEqual([selected.items[0].assetId, selected.items[0].copies, selected.items[0].protected],
+    [manual, 2, true]);
+  assert.deepEqual(selected.items[0].tags, [...oldTags, '奶牛'].sort());
+  const facet = (page: any, name: string) => page.facets.tags.find((tag: any) => tag.name === name);
+  assert.deepEqual(facet(selected, 'Antigravity'), { name: 'Antigravity', dimension: 'source', count: 1 });
+  assert.equal(facet(selected, 'Codex').count, 1);
+  assert.equal(selected.tags.find((tag: any) => tag.name === 'Codex').count, 2);
+  for (const [name, dimension] of [['游戏素材', 'usage'], ['像素画', 'style'], ['玫瑰', 'content'], ['项目：测试', 'project']])
+    assert.deepEqual(facet(selected, name), { name, dimension, count: 1 });
+  assert.equal(facet(selected, '火车').count, 0);
+  assert.equal((await wall(query + '&tag=Antigravity')).total, 1);
+  assert.equal((await wall(query + '&tag=Codex&tag=Antigravity')).total, 0);
+  const current = await wall('date=' + today + '&tag=Codex&topic=plants');
+  assert.equal(current.total, 0);
+  assert.equal(facet(current, 'Codex').count, 0);
+  assert.equal(facet(current, 'Antigravity').count, 1);
+  assert.equal(facet(current, '玫瑰'), undefined);
+  assert.deepEqual(current.facets.topics.find((item: any) => item.id === 'plants'), { id: 'plants', count: 0, total: 1 });
+  const past = await wall('from=' + date + '&to=' + date + '&topic=animals');
+  assert.equal(past.total, 0);
+  assert.deepEqual(past.facets.topics, [{ id: 'plants', count: 0, total: 1 }]);
+  assert.equal((await wall('tag=花朵')).total, 0);
+  assert.deepEqual(await cli(), before);
+});
+
+test('主题仅供照片墙查询，拒绝未知主题，原标签与主题合计去重后最多三十项', async t => {
+  const { request } = await fixture(t);
+  for (const query of ['topic=plants', 'scope=all&topic=plants', 'scope=wall&topic=',
+    'scope=wall&topic=plants&topic=unknown', 'scope=wall&topic=Plants'])
+    assert.equal((await request('photos', query)).status, 400, query);
+  const filters = new URLSearchParams('scope=wall&topic=plants&topic=plants&tag=签0');
+  for (let i = 0; i < 29; i++) filters.append('tag', '签' + i);
+  assert.equal((await request('photos', filters)).status, 200);
+  filters.append('tag', '签29');
+  assert.equal((await request('photos', filters)).status, 400);
+});
+
 test('重复入墙保留修改过的标签，旧的画板入口不能认领，撕掉后不复活', async t => {
   const { store, request } = await fixture(t);
   const results = await Promise.all([store.createWallPhoto(user.id, sample), store.createWallPhoto(user.id, sample)]);

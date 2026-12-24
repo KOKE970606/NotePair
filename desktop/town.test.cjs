@@ -150,6 +150,28 @@ test('照片墙随菜单切换原生标题、离线提示和删除确认，单�
   for (const prompt of prompts) assert.equal(prompt.defaultId === 0 && prompt.cancelId === 0, true);
 });
 
+test('照片墙沿用列表通道传递标签、主题和日期，缺主题回执时不开放本页', async t => {
+  const store = fakeStore(), calls = [];
+  store.photoOwner = () => 'me';
+  store.photoImage = async () => '已授权';
+  const data = { ownerId: 'me', scope: 'wall', date: store.state.today, total: 1,
+    items: [{ assetId: 'photo-01', workDate: store.state.today, rowVersion: 1 }] };
+  store.photoWall = async (action, input) => { calls.push({ action, input }); return { status: 200, data }; };
+  const h = setup(t, { store });
+  h.controller.show();
+  h.controller.openPhotos();
+  const from = h.event(h.windows[1]);
+  const call = (name, ...args) => h.handlers.get('photos:' + name)(from, ...args);
+  const input = { date: data.date, tag: ['像素画'], topics: ['animals', 'plants'], cursor: 'next' };
+  assert.equal((await call('list', { topics: 'plants' })).status, 403);
+  assert.equal((await call('list', { ...input, limit: 900, scope: 'all', url: '忽略' })).status, 403);
+  assert.deepEqual(calls, [{ action: 'list', input: { ...input, limit: 60, scope: 'wall' } }]);
+  assert.equal(await call('image', 'photo-01', true), '');
+  data.facets = { tags: [], topics: input.topics.map(id => ({ id, count: 1, total: 1 })) };
+  assert.deepEqual((await call('list', input)).data.facets, data.facets);
+  assert.equal(await call('image', 'photo-01', true), '已授权');
+});
+
 test('照片墙独立于小镇，只允许当前账号、主框架和本页图片，通过原生确认才按读到的行版删除', async t => {
   const store = fakeStore();
   const calls = [], dialogs = [];

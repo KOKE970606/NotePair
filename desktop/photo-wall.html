@@ -35,7 +35,7 @@
         <div id="tagTrack" aria-hidden="true" hidden><span id="tagThumb"></span></div>
       </div>
       <div class="tag-actions">
-        <button id="findTags" aria-haspopup="dialog" hidden><span data-msg="photoWall.findTags">找标签</span></button>
+        <button id="findTags" aria-haspopup="dialog" aria-controls="tagFinder" aria-expanded="false" hidden><span data-msg="photoWall.findTags">筛选</span></button>
         <button id="newTag" title="写一张新标签" aria-label="新标签" data-msg="photoWall.newTagTitle:title photoWall.newTagLabel:aria-label"></button>
       </div>
       <div class="period" aria-label="按时间分组" data-msg="photoWall.periodNav:aria-label">
@@ -47,6 +47,12 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5Q12 11 19 19M19 5Q11 14 5 19"/></svg>
       </button>
     </header>
+    <div id="filterBar" hidden>
+      <strong id="filterCount" role="status"></strong>
+      <span id="filterHint" data-msg="photoWall.matchAll">同时符合所选条件</span>
+      <div id="activeFilters"></div>
+      <button id="clearFilters" data-msg="photoWall.clearFilters">清空</button>
+    </div>
     <main id="scroll" tabindex="0" aria-label="照片墙" data-msg="photoWall.title:aria-label">
       <div id="dates"></div>
       <div id="wallLoading" class="paper-loading" role="status" aria-atomic="true"></div>
@@ -110,18 +116,14 @@
     </figure>
     <button id="later" aria-label="下一张" data-msg="photoWall.laterPhoto:aria-label"></button>
   </dialog>
-  <aside id="tagFinder" role="dialog" hidden>
+  <aside id="tagFinder" role="dialog" hidden data-msg="photoWall.findTags:aria-label">
     <svg class="hand-frame" aria-hidden="true"></svg>
     <div id="searchLine">
-      <input id="tagSearch" type="search" autocomplete="off" placeholder="输入标签名" data-msg="photoWall.searchTags:placeholder photoWall.searchTags:aria-label">
+      <input id="tagSearch" type="search" autocomplete="off" placeholder="搜索标签或主题" data-msg="photoWall.searchTags:placeholder photoWall.searchTags:aria-label">
       <button id="closeFinder" aria-label="收回" data-msg="photoWall.closeFinder:aria-label"></button>
     </div>
-    <div class="tag-pages">
-      <button id="tagPrev" aria-label="上一页" data-msg="photoWall.prevPage:aria-label"></button>
-      <div id="tagResults"></div>
-      <button id="tagNext" aria-label="下一页" data-msg="photoWall.nextPage:aria-label"></button>
-    </div>
-    <p id="noTags" hidden role="status" data-msg="photoWall.noTags">没有匹配的标签</p>
+    <div id="tagResults"></div>
+    <p id="noTags" hidden role="status" data-msg="photoWall.noTags">没找到匹配的标签或主题</p>
   </aside>
   <aside id="tagIcons" role="dialog" hidden>
     <svg class="hand-frame" aria-hidden="true"></svg>
@@ -132,7 +134,7 @@
     <h2 data-msg="photoWall.guideTitle">翻翻相纸</h2>
     <p data-msg="photoWall.guideIntro">贴到画板上的独立相纸，传到主机后就会出现在这里。点日、月、年换一种排法。</p>
     <p data-msg="photoWall.guideView">双击看原图和完整批注，按左右键翻看。点「洗一张出来」把原图存到电脑。单击可以多选，也能从空白处框选，按 Shift 连选。</p>
-    <p data-msg="photoWall.guideTags">点顶部胶带签，再点气泡里的签，找同时贴了两张签的照片。再点一次取消，点「全部」重来。「找标签」能查所有签。右键点胶带签换图标，选「自动」恢复。拖相纸到签上归类，右键点相纸可贴多张签。</p>
+    <p data-msg="photoWall.guideTags">点常用签、相纸上的签或「筛选」里的条件，找同时符合的照片。主题能一起找出相近的标签，来源一次选一个。再点一次或点 × 取消，点「全部」重来。右键点胶带签换图标，选「自动」恢复。拖相纸到签上归类，右键点相纸可贴多张签。</p>
     <p data-msg="photoWall.guideDelete">摘下标签会留下照片。撕掉照片会连同历史相纸和主机原图一起删除，删除后无法恢复。</p>
   </dialog>
 </body>

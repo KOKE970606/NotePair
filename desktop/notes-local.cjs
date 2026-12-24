@@ -1402,18 +1402,24 @@ function createNotesDesktop({
     const error = (status, message) => ({ status, data: { error: message } });
     if (!owner) return error(401, '请先登录');
     if (!input || typeof input !== 'object') return error(400, '照片墙请求无效');
-    const { assetId, baseRow, tag, inspection, scope } = input;
+    const { assetId, baseRow, tag, inspection, scope, topics } = input;
     if (scope != null && !(scope === 'wall' && ['list', 'tag', 'purge'].includes(action)) &&
         !(scope === 'all' && action === 'list')) return error(400, '照片范围无效');
+    if (topics !== undefined && (action !== 'list' || scope !== 'wall' || !Array.isArray(topics)))
+      return error(400, '照片主题无效');
+    const selected = topics ? [...new Set(topics)] : [];
     let route = '/api/notes/photos';
     let body, record, lock;
     const captions = [];
     if (action === 'list') {
       const query = new URLSearchParams({ expectedOwnerId: owner });
-      const filters = Array.isArray(tag) ? tag : (tag == null || tag === '' ? [] : [tag]);
-      if (filters.length > 30 || filters.some(name => typeof name !== 'string' || !name.trim() || name.length > 48))
+      const tags = Array.isArray(tag) ? tag : (tag == null || tag === '' ? [] : [tag]);
+      const filters = scope === 'wall' ? [...new Set(tags)] : tags;
+      if (selected.some(id => typeof id !== 'string' || !/^[a-z]{1,32}$/.test(id))) return error(400, '照片主题无效');
+      if (filters.length + selected.length > 30 || filters.some(name => typeof name !== 'string' || !name.trim() || name.length > 48))
         return error(400, '照片标签无效');
       for (const name of filters) query.append('tag', name);
+      for (const id of selected) query.append('topic', id);
       for (const name of ['cursor', 'limit', 'date', 'assetId', 'metadata', 'from', 'to', 'lookup', 'scope']) {
         if (input[name] != null && input[name] !== '') query.set(name, String(input[name]));
       }
@@ -1515,6 +1521,11 @@ function createNotesDesktop({
       if (status === 200 && action === 'list') {
         if (!Array.isArray(data.items) || (data.scope != null && data.scope !== scope))
           return error(502, '照片墙暂时不可读');
+        // 旧主机可能直接忽略 topic。先核对交集计数，再允许本机按本次列表读取图片。
+        if (selected.length && (data.scope !== 'wall' || !Array.isArray(data.facets?.topics) || !Array.isArray(data.facets?.tags) ||
+            !Number.isSafeInteger(data.total) || data.total < data.items.length ||
+            (data.total && selected.some(id => !data.facets.topics.some(item => item?.id === id && item.count === data.total)))))
+          return error(502, '无法确认照片主题，请更新主机后再试');
         // 旧主机不回显范围，只接受原有的独立相纸。
         data.items = data.items.filter(item => typeof item?.assetId === 'string' && NOTE_ID.test(item.assetId) &&
           (item.noteId == null || (data.scope && (!assetId || input.lookup))) &&

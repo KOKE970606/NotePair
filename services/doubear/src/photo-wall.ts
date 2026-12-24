@@ -4,7 +4,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { isValidDateKey, SKETCH_COLOR, type ApiResult, type NoteAssetRow, type NoteStore } from './notes.ts';
-import { isPhotoSource } from './photo-labels.ts';
+import { isPhotoSource, photoDimension, photoTopics, PHOTO_TOPICS } from './photo-labels.ts';
 
 // 历史和新相纸用同一个索引。游标只定位，不决定账号或数据范围。
 const VISIBLE = 'a.user_id = ? AND a.work_date <= ? AND a.note_id IS NULL AND a.deleted = 0';
@@ -76,13 +76,16 @@ function photoQuery(today: string, query: URLSearchParams) {
   const limit = Number(query.get('limit') ?? 60);
   if (!Number.isInteger(limit) || limit < 1) return invalid('每页张数无效');
   const pageSize = Math.min(limit, 120);
+  const topics = [...new Set(query.getAll('topic'))];
+  if (topics.length && (query.get('scope') !== 'wall' || topics.some(id => !PHOTO_TOPICS.includes(id))))
+    return invalid('照片主题无效');
   const filters: string[] = [];
   for (const raw of query.getAll('tag')) {
     if (raw === '') continue;
     const name = tagName(raw);
     if (!name) return invalid('标签需要 1 到 24 个字');
     if (!filters.includes(name)) filters.push(name);
-    if (filters.length > 30) return invalid('最多同时筛选 30 个标签');
+    if (filters.length + topics.length > 30) return invalid('最多同时筛选 30 个标签');
   }
   const rawCursor = query.get('cursor');
   const cursor = rawCursor ? parseCursor(rawCursor) : null;
@@ -94,7 +97,7 @@ function photoQuery(today: string, query: URLSearchParams) {
       from > to || to > today)) return invalid('相纸日期范围无效');
   if (date !== null && (!isValidDateKey(date) || date > today)) return invalid('相纸日期无效');
   if (assetId !== null && (!date || !/^[\w-]{8,80}$/.test(assetId) || cursor || filters.length)) return invalid('请指定一天中的一张相纸');
-  return { filters, cursor, pageSize, date, assetId, from, to };
+  return { filters, topics, cursor, pageSize, date, assetId, from, to };
 }
 
 export function listPhotos(store: NoteStore, userId: string, today: string, query: URLSearchParams): ApiResult {
@@ -252,11 +255,15 @@ function wallItem(row: Source, tags: string[], copies: number, protect: boolean)
 export async function listWallPhotos(store: NoteStore, user: string, today: string, query: URLSearchParams): Promise<ApiResult> {
   const options = photoQuery(today, query);
   if ('status' in options) return options;
-  const { filters, cursor, pageSize, date, assetId, from, to } = options;
+  const { filters, topics, cursor, pageSize, date, assetId, from, to } = options;
   if (assetId !== null) return invalid('单张原件请按来源查询');
+  const sources = filters.filter(isPhotoSource), content = filters.filter(tag => !isPhotoSource(tag));
+  const refining = filters.length > 0 || topics.length > 0;
   const inRange = (row: Source) => (!date || row.work_date === date) && (!from || (row.work_date >= from && row.work_date <= to!));
   return withWallGroups(store, user, today, undefined, inRange, groups => {
     const all = new Map<string, string[]>(), matched = new Map<string, string[]>();
+    const bySource = new Map<string, number>();
+    const byTopic = new Map(PHOTO_TOPICS.map(id => [id, { id, count: 0, total: 0 }]));
     const items: ReturnType<typeof wallItem>[] = [];
     let count = 0, bytes = 0, sourceCount = 0, sourceBytes = 0, total = 0;
     const link = (map: Map<string, string[]>, tags: string[], id: string) => {
@@ -274,8 +281,15 @@ export async function listWallPhotos(store: NoteStore, user: string, today: stri
       sourceCount += members.length;
       sourceBytes += members.length * row.byte_size;
       link(all, tags, row.asset_id);
-      if (!filters.every(tag => tags.includes(tag))) continue;
+      // 主题从范围内同图的原标签并集推导，只算一次，不写回。所有计数都先于分页。
+      const ids = photoTopics(tags);
+      for (const id of ids) byTopic.get(id)!.total++;
+      if (!content.every(tag => tags.includes(tag)) || !topics.every(id => ids.includes(id))) continue;
+      // 来源行展示切换后的数量，其他维度则计入全部已选条件。
+      for (const tag of tags) if (isPhotoSource(tag)) bySource.set(tag, (bySource.get(tag) ?? 0) + 1);
+      if (!sources.every(tag => tags.includes(tag))) continue;
       total++;
+      for (const id of ids) byTopic.get(id)!.count++;
       link(matched, tags, row.asset_id);
       if (cursor && (row.work_date > cursor[0] || (row.work_date === cursor[0] &&
           (row.created_at > cursor[1] || (row.created_at === cursor[1] && row.asset_id >= cursor[2]))))) continue;
@@ -289,10 +303,19 @@ export async function listWallPhotos(store: NoteStore, user: string, today: stri
       ? Buffer.from(JSON.stringify([last.workDate, last.createdAt, last.assetId])).toString('base64url') : null;
     const counts = (links: Map<string, string[]>) => [...links].map(([name, ids]) => ({ name, count: ids.length }))
       .sort((a, b) => b.count - a.count || compare(a.name, b.name));
-    const related = filters.length ? counts(matched).filter(item => item.count < total) : [];
+    const tags = counts(all);
+    const facets = {
+      tags: tags.map(({ name }) => {
+        const dimension = photoDimension(name);
+        const count = dimension === 'source' ? bySource.get(name) : matched.get(name)?.length;
+        return { name, dimension, count: count ?? 0 };
+      }),
+      topics: [...byTopic.values()].filter(item => item.total > 0),
+    };
+    const related = refining ? counts(matched).filter(item => item.count < total) : [];
     const sorted = new Map([...matched].sort(([a], [b]) => compare(a, b)));
     return { status: 200, body: { ownerId: user, scope: 'wall', date, from, to, items: items.slice(0, pageSize), nextCursor,
-      count, bytes, sourceCount, sourceBytes, total, tags: counts(all), related, suggested: suggestTags(sorted, total, !!filters.length) } };
+      count, bytes, sourceCount, sourceBytes, total, tags, related, suggested: suggestTags(sorted, total, refining), facets } };
   });
 }
 

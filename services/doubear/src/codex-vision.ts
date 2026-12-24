@@ -1,6 +1,6 @@
 import { chatComplete, type FetchLike } from './gateway.ts';
 import { appendModelCall } from './ledger.ts';
-import { canonicalPhotoTag, isPhotoSource } from './photo-labels.ts';
+import { canonicalPhotoTag, photoDimension } from './photo-labels.ts';
 import { validPhotoTags } from './photo-wall.ts';
 import type { ReviewLanguage } from './review-language.ts';
 import { DAILY_SUMMARY, loadSettings, type Settings } from './settings.ts';
@@ -72,8 +72,11 @@ export function readDecisions(content: string, count: number, source: PhotoSourc
         item.tags.length > 4 || item.keep !== (item.tags.length > 0) ||
         item.tags.some((t: string) => /[<>/\\:@]|\p{Cf}/u.test(t))) throw Error('照片标签格式异常');
     if (!item.keep) return null;
-    // 先校验原样输出，再对内容合并同义词。来源只由本机提供。
-    const tags = new Set(item.tags.filter(t => !isPhotoSource(t)).map(canonicalPhotoTag));
+    // 来源只由本机提供，项目必须由用户明确标记，不采信模型的猜测。
+    const tags = new Set(item.tags.filter(t => {
+      const dimension = photoDimension(t);
+      return dimension !== 'source' && dimension !== 'project';
+    }).map(canonicalPhotoTag));
     if (!tags.size) throw Error('照片缺少内容标签');
     return [source, ...tags];
   });

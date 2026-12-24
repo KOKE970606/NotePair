@@ -2269,6 +2269,7 @@ async function wallSetup(t, { upload = true } = {}) {
     if (!pathname.startsWith('/api/notes/photos') && pathname !== '/api/notes/asset') return fetch(url, init);
     const body = init.body ? JSON.parse(init.body) : Object.fromEntries(searchParams);
     if (searchParams.getAll('tag').length > 1) body.tag = searchParams.getAll('tag');
+    if (searchParams.getAll('topic').length > 1) body.topic = searchParams.getAll('topic');
     calls.push({ path: pathname, body });
     const reply = (data, status = 200) => ({ status, json: async () => data });
     const ownerId = 'u-' + server.current;
@@ -2318,6 +2319,34 @@ test('照片墙只可读本次账号列出的图，标签与翻页只转发允�
   server.current = 'alice';
   assert.equal((await adapter.photoWall('list')).status, 401);
   assert.equal(adapter.photoOwner(), null);
+});
+
+test('照片墙按重复参数转交主题，拒绝旧主机忽略条件后的列表和原图权限', async t => {
+  const { adapter, server, assetId, calls } = await wallSetup(t, { upload: false });
+  const list = input => adapter.photoWall('list', { scope: 'wall', ...input });
+  for (const topics of [null, 'plants', [null], [''], ['plants&tag=别的']])
+    assert.equal((await list({ topics })).status, 400);
+  assert.equal((await list({ scope: 'all', topics: ['plants'] })).status, 400);
+  assert.equal((await list({ tag: Array.from({ length: 30 }, (_, n) => '签' + n), topics: ['plants'] })).status, 400);
+  assert.equal(calls.length, 0);
+  const input = { tag: ['像素画', 'Codex'], topics: ['animals', 'plants', 'plants'], cursor: 'next' };
+  assert.equal((await list(input)).status, 502);
+  assert.deepEqual(calls[0].body, { expectedOwnerId: 'u-alice', scope: 'wall', cursor: 'next',
+    tag: input.tag, topic: ['animals', 'plants'] });
+  server.wallPage = { scope: 'wall', total: 1 };
+  assert.equal((await list(input)).status, 502);
+  const topics = [{ id: 'plants', count: 1, total: 4 }, { id: 'animals', count: 0, total: 2 }];
+  server.wallPage.facets = { tags: [], topics };
+  assert.equal((await list(input)).status, 502);
+  assert.equal(await adapter.photoImage(assetId, true), '');
+  topics[1].count = 1;
+  assert.deepEqual((await list(input)).data.facets, server.wallPage.facets);
+  assert.equal(await adapter.photoImage(assetId, true), 'data:image/png;base64,' + pngData());
+  server.wallPage = { scope: 'wall', total: 0, items: [], facets: { tags: [], topics: [] } };
+  assert.equal((await list({ tag: Array(31).fill('像素画'), topics: ['plants'] })).status, 200);
+  server.wallPage = {};
+  assert.equal((await list({ topics: [] })).status, 200);
+  assert.deepEqual(calls.at(-1).body, { expectedOwnerId: 'u-alice', scope: 'wall' });
 });
 
 test('墙上读取未在本机打开过的历史板图，须核实主机能力和来源，换号丢弃回执', async t => {

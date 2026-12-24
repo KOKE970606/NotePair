@@ -136,7 +136,7 @@ footer { color: var(--soft); font-size: 13px; }
   <p><strong>个人分支 · 生成图归档</strong>　在已安装的单机版「我的 AI」中分别开启，默认关闭。<code>personal-model</code> 保存 <code>codexPhotos</code> 和 <code>antigravityPhotos</code>，<code>settings</code> 返回合计进度。仅在已安装的单机版中通过私有连接开放 <code>/api/admin/photo-archive</code>。熊 CLI 的 <code>photo archive</code> 只查开关和进度，明确授权后才用 <code>--antigravity on</code> 开启新来源。检核与自部署主机不扫描。</p>
   <p>先处理 Codex 的 <code>generated_images/&lt;UUID&gt;</code> 自动命名 PNG，再处理 Antigravity 的 <code>~/.gemini/antigravity/brain/&lt;UUID&gt;</code> 中主题与毫秒时间戳符合规则的 JPG、PNG。核对保存时间，排除可疑截图、链接和嵌套目录。不读对话和上传目录。按拍摄日或生成日归档。</p>
   <p>各来源从新到旧，本机跨来源查重 → 私有进程管道 <code>codex:preview</code> 与 <code>codex:jpeg</code> 重编无元数据缩略图 → 核对 MiniMax 订阅余量 → M3.1 Flash 筛选、去重、贴签 → 照片墙。最长边 448 像素，每批最多 4 张，批次间隔至少一分钟，不限每日次数。5 小时或周用量达到 85% 或查询失败暂停。</p>
-  <p>本机按中英文整词表合并新归档的近义签。来源保留在原标签索引中，详情与筛选单列，卡片和推荐位只展示内容。手工贴签保持原文。历史照片由熊 CLI 预览并经确认后改签，无需重新发图。</p>
+  <p>本机按中英文整词表合并新归档的近义签。来源沿用原标签索引，详情与筛选单列，卡片和常用签只展示内容。手工贴签保持原文。历史图片随查询自动归类。如果要改写原标签，熊 CLI 仍须预览并经确认。</p>
   <p>图片副本沿用原图备份，<code>note_assets.wall_only=1</code> 隔离手账和每日整理。<code>codex_photo_results</code> 保存指纹与处理结果。旧库 <code>codex_photo_budget</code> 保留且停用。关闭开关或撕掉副本不改原图。</p>
   <p>开发检核用 <code>检核单机版.bat</code> → <code>check-solo.mjs</code> → <code>main.cjs --solo-check</code>。仅开发环境启用，每次在 <code>.tmp/solo-check/</code> 下开新目录，直接打开面板和设置，不启用收纳盒。收起面板时退出。</p>
   <p><strong>自部署版</strong>　主机 ZIP 监听本机 16831，也可主动选择可信局域网。管理页仅主机本机可用。客户端填写地址并登录。主机和客户端分别使用本机应用数据目录里的 <code>DouBearHost\journal</code> 和 <code>DouBearClient</code>。</p>
@@ -227,8 +227,8 @@ footer { color: var(--soft); font-size: 13px; }
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。面板与照片墙按本机保存日共享序号，串行另存，独占创建文件。永久删除前由原生对话框确认。</li>
     <li>开发版照片墙用 <code>scope=wall</code> 读独立相纸和仍被涂鸦板图片组件引用的原图。先按日期筛选，同大小候选按 SHA-256 合并展示，取最新一份和范围内标签并集。摘要仅缓存在内存。全墙改签跨日期生效，选日期后只改当天，永久删除排除板内图片与多份同图。熊 CLI 用 <code>scope=all</code> 逐份核对，板图带 <code>sketchId</code>，不参与删除和清理。</li>
     <li>面板和涂鸦板的图片与贴纸同层，都在文字上方。涂鸦板的命中与导出跟随绘制顺序，笔迹和连线在上方。每板视图比例只在编辑器内生效。左上角常驻「− 100% ＋」，点百分比复原，滚轮照常滚动。外框与纸面同步缩放，外框受面板可用宽度和浮窗边界约束，溢出内容在板内滚动。预览与导出按原纸坐标绘制。</li>
-    <li>找标签（开发版）沿用 <code>photos:list</code> 和 <code>GET /api/notes/photos</code>，多个 <code>tag</code> 取交集。主机从当前账号可见的标签关联中跨页计算推荐，优先覆盖不同相纸。桌面端同时保留完整标签搜索，筛选不写库。</li>
-    <li>顶栏切换主签，纸质气泡按主签分页展示关联签。「找标签」搜全墙。右键选择的图标按 <code>ownerId</code> 分开保存在本机 <code>localStorage</code>，选「自动」清除覆盖。</li>
+    <li>筛选沿用 <code>photos:list</code> 和 <code>GET /api/notes/photos</code>。<code>scope=wall</code> 支持 <code>tag</code> 与 <code>topic</code> 组合取交集，最多 30 项。<code>facets</code> 统计同图去重后的各标签、主题命中数，跨页计算。单选来源时显示各来源可切换的张数。旧主机缺少主题能力时保留原标签查询。</li>
+    <li>顶栏常用签、相纸和筛选面板使用平级开关，已选条件可逐个取消。本机按已有标签将新旧图片归入用途、画风、内容、项目和来源，主题可重叠。项目只认明确标注。筛选不写库，也不重新发送图片。右键选择的图标按 <code>ownerId</code> 分开保存在本机 <code>localStorage</code>，选「自动」清除覆盖。</li>
     <li>熊 CLI 的 <code>photo organize</code> 先预览整体分类和空白批注，确认后 <code>photo apply</code> 走 <code>POST /api/notes/photos/organize</code>。最多 120 张，主机一次核对所有改动再写。只补空白，已有批注保留，补注推进行版本，回执刷新桌面缓存。</li>
     <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的。例如桌面贴不能删贴。过去的日子正文和相纸批注只读，可补星、改天气心情。小镇通过 <code>town:patch</code> 挪动原日期内的贴、饮品和相纸，只收坐标，相纸仍走原来的摆放队列。</li>
     <li>主机零依赖：只用 Node 自带的 HTTP 和 SQLite，没有第三方包。</li>

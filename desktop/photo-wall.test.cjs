@@ -9,7 +9,7 @@ const { create } = require('../assets/looseleaf/language.js');
 function setup(photos, options = {}) {
   const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
   const html = read('photo-wall.html');
-  const calls = [];
+  const calls = [], requests = [], listeners = {};
   const ui = create(options.locale || 'zh-CN');
   vm.runInNewContext(read('photo-words.js'), { NotePair: ui });
 
@@ -26,7 +26,7 @@ function setup(photos, options = {}) {
       open: false,
       value: '',
       style: { setProperty(k, v) { this[k] = v; }, getPropertyValue(k) { return this[k]; } },
-      contains(el) { return this.children.includes(el); },
+      contains(el) { return this.children.some(child => child === el || child.contains?.(el)); },
       classList: {
         _set: new Set(),
         add(...names) { for (const n of names) this._set.add(n); },
@@ -62,9 +62,9 @@ function setup(photos, options = {}) {
       },
       getAttribute(name) { return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null; },
       addEventListener() {},
-      focus() { node._focused = true; },
+      focus() { node._focused = true; document.activeElement = node; },
+      click() { return this.onclick?.({}); },
       append(...items) { this.children.push(...items); },
-      before(item) { this._before = item; },
       replaceChildren(...items) { this.children = [...items]; },
       querySelector(selector) {
         if (selector === '.missing') return this.querySelectorAll('.missing')[0] || null;
@@ -167,26 +167,30 @@ function setup(photos, options = {}) {
       calls.push(['save', id]);
       return { ok: true, canceled: true };
     },
-    async list({ tag, cursor, date }) {
+    async list(request) {
+      const { tag, cursor, date, topics = [] } = request;
       calls.push(['list', tag, cursor]);
-      if (options.list) return options.list({ tag, cursor, ...(date && { date }) });
+      requests.push(structuredClone(request));
+      if (options.list) return options.list(request);
       const filters = Array.isArray(tag) ? tag : tag ? [tag] : [];
-      const filtered = photos.filter(item => filters.every(t => item.tags.includes(t)));
+      const scoped = photos.filter(item => !date || date === item.workDate);
+      const filtered = scoped.filter(item => filters.every(t => item.tags.includes(t)) && topics.every(t => item.topics.includes(t)));
       const start = cursor ? Number(cursor) : 0;
       const slice = filtered.slice(start, start + pageSize);
       const nextCursor = start + pageSize < filtered.length ? String(start + pageSize) : null;
-      const names = [...new Set(photos.flatMap(item => item.tags))];
+      const names = [...new Set(scoped.flatMap(item => item.tags))];
+      const tags = names.map(name => ({ name, count: scoped.filter(p => p.tags.includes(name)).length }));
       return {
         status: 200,
         data: {
           ownerId: options.owner || 'demo',
           items: structuredClone(slice),
           total: filtered.length,
-          count: photos.length,
+          count: scoped.length,
           bytes: options.bytes ?? 8192,
           nextCursor,
-          tags: names.map(name => ({ name, count: photos.filter(p => p.tags.includes(name)).length })),
-          ...options.recommendations?.(filters),
+          tags,
+          ...options.recommendations?.(filters, filtered, tags, scoped, topics),
         },
       };
     },
@@ -209,7 +213,7 @@ function setup(photos, options = {}) {
   const page = read('photo-wall.js').replace(/^import .*$/m, '');
   const exported = vm.runInNewContext(read('paper-loading.js') + '\n' + card + '\n' + page + '\n({ cards, picked, tagStyle, addChoice, state: () => ({ tag, unit, cursors, anchor, pendingTag, preview }) })', {
     document,
-    window: { doubearPhotos, NotePair: ui, localStorage: options.storage, addEventListener() {} },
+    window: { doubearPhotos, NotePair: ui, localStorage: options.storage, addEventListener(type, handler) { listeners[type] = handler; } },
     globalThis: { NotePair: ui },
     Intl,
     Date,
@@ -231,7 +235,7 @@ function setup(photos, options = {}) {
     setTimeout: options.setTimeout || (() => {}),
     clearTimeout: options.clearTimeout || (() => {}),
   });
-  return { nodes, calls, units, doubearPhotos, ui, document, ...exported };
+  return { nodes, calls, requests, listeners, units, doubearPhotos, ui, document, ...exported };
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -270,49 +274,81 @@ test('按日找回同图，涂鸦板和重复原图都不能单删或混选删�
   assert.equal(cards.size, 3);
 });
 
-test('顶栏固定，气泡切换和取消子签，找标签直达低频签，不写照片', async () => {
-  const photos = [['游戏', '场景'], ['游戏'], ['场景'], ['Dawnwell'], ['游戏', '场景']].map((tags, i) =>
+// 模拟新版主机的维度、交集计数和主题。没有这份数据的旧主机仍按原签筛选。
+function facets(dimensions = {}) {
+  return (filters, filtered, tags, scoped, topics) => {
+    const ids = [...new Set(scoped.flatMap(photo => photo.topics || []))];
+    const anySource = scoped.filter(photo => filters.every(t => dimensions[t] === 'source' || photo.tags.includes(t))
+      && topics.every(id => photo.topics.includes(id)));
+    return { scope: 'wall', suggested: ['Codex'], related: [], facets: {
+      tags: tags.map(({ name }) => ({
+        name, dimension: dimensions[name] || 'content',
+        count: (dimensions[name] === 'source' ? anySource : filtered).filter(photo => photo.tags.includes(name)).length,
+      })),
+      topics: ids.map(id => ({
+        id, count: filtered.filter(photo => photo.topics.includes(id)).length,
+        total: scoped.filter(photo => photo.topics.includes(id)).length,
+      })),
+    } };
+  };
+}
+function option(nodes, name, key = 'tag') {
+  return nodes.tagResults.children.flatMap(row => row.children.flatMap(group => group.children))
+    .find(btn => btn.dataset[key] === name);
+}
+const active = (nodes, name, key = 'tag') => nodes.activeFilters.children.find(btn => btn.dataset[key] === name);
+
+test('常用签按频次固定，顶栏、相纸和面板平级开关，只有单签能快捷摘下', async () => {
+  const photos = [['项目：海岛', 'Codex', '游戏', '场景', '插画', '卡通', '海报', '熊'], ['游戏', 'Codex', '项目：海岛'],
+    ['场景'], ['游戏', '场景', '插画'], ['海报', '插画', '游戏']].map((tags, i) =>
     ({ assetId: 'p' + i, tags, workDate: '2026-01-01', rowVersion: 1 }));
-  const { nodes, cards, calls, ui } = setup(photos, { recommendations(filters) {
-    const suggested = !filters.length ? ['游戏', '场景'] : filters.length > 1 || filters.includes('Dawnwell') ? [] :
-      [filters[0] === '游戏' ? '场景' : '游戏'];
-    return { suggested, related: filters.length ? suggested.map(name => ({ name, count: 2 })) : [] };
-  } });
+  const { nodes, cards, calls, requests, ui, listeners } = setup(photos, {
+    recommendations: facets({ '项目：海岛': 'project', Codex: 'source', '游戏': 'usage', '插画': 'style' }),
+  });
   await tick();
   const rail = nodes.tags;
-  assert.equal(rail.children.length, 3);
-  assert.equal(nodes.tagFinder.hidden, true);
+  const frequent = () => rail.children.map(btn => btn.dataset.tag);
+  const names = ['', '游戏', '场景', '插画', '海报', '卡通'];
+  assert.deepEqual(frequent(), names);
   await rail.children[1].onclick();
-  assert.equal(rail.children[2].dataset.tag, '场景');
+  assert.equal(nodes.tagFinder.hidden, true);
+  assert.equal(cards.get('p3')._menuItems.untag.hidden, false);
   await rail.children[2].onclick();
-  assert.deepEqual([...cards.keys()], ['p0', 'p2', 'p4']);
-  await rail.children[1].onclick();
-  assert.equal(nodes.tagFinder.hidden, false);
-  await nodes.tagResults.children[0].onclick();
-  assert.deepEqual([...cards.keys()], ['p0', 'p4']);
-  assert.equal(nodes.tagResults.children[0].getAttribute('aria-pressed'), 'true');
-  assert.equal(nodes.tagResults.children[0].dataset.tag, '场景');
-  assert.equal(rail.children.length, 3);
-  assert.equal(cards.get('p0')._menuItems.untag.hidden, true);
-  await rail.children[1].onclick();
   assert.equal(nodes.tagFinder.hidden, true);
-  assert.equal(rail.children[1].querySelector('span').textContent, '游戏 · 场景');
+  assert.equal(cards.get('p3')._menuItems.untag.hidden, true);
+  assert.deepEqual([...cards.keys()], ['p0', 'p3']);
+  assert.deepEqual(frequent(), names);
   assert.equal(rail.children[1].lastChild.textContent, 2);
-  await rail.children[1].onclick();
-  await nodes.tagResults.children[0].onclick();
-  assert.deepEqual([...cards.keys()], ['p0', 'p1', 'p4']);
+  assert.equal(rail.children[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(rail.children[2].getAttribute('aria-pressed'), 'true');
+  assert.equal(nodes.filterCount.textContent, '2 张');
+  cards.get('p3')._tagsBox.children[0].click();
+  await tick();
+  assert.deepEqual([...cards.keys()], ['p0', 'p2', 'p3']);
+  assert.equal(cards.get('p3')._tagsBox.children[1].getAttribute('aria-pressed'), 'true');
   nodes.findTags.onclick();
-  assert.equal(nodes.tagResults.children.length, 3);
-  assert.equal(nodes.searchLine.hidden, false);
-  nodes.tagSearch.value = 'dAw';
-  nodes.tagSearch.oninput();
+  assert.deepEqual(nodes.tagResults.children.map(r => r.dataset.dimension), ['usage', 'style', 'content', 'project', 'source']);
+  assert.equal(option(nodes, '场景').getAttribute('aria-pressed'), 'true');
+  await option(nodes, '插画').click();
+  await option(nodes, '项目：海岛').click();
+  assert.deepEqual(requests.at(-1), { tag: ['场景', '插画', '项目：海岛'], cursor: '' });
+  assert.deepEqual([...cards.keys()], ['p0']);
+  await option(nodes, '插画').click();
+  assert.equal(nodes.tagFinder.hidden, false);
+  assert.deepEqual(requests.at(-1).tag, ['场景', '项目：海岛']);
+  await active(nodes, '项目：海岛').click();
+  assert.equal(requests.at(-1).tag, '场景');
   ui.set('en');
-  assert.equal(nodes.tagResults.children.length, 1);
-  await nodes.tagResults.children[0].onclick();
-  assert.deepEqual([...cards.keys()], ['p3']);
-  assert.equal(rail.children[1].dataset.tag, 'Dawnwell');
+  assert.equal(nodes.filterCount.textContent, '3 photos');
+  assert.equal(nodes.clearFilters.textContent, 'Clear all');
+  assert.equal(nodes.tagFinder.getAttribute('aria-label'), 'Filters');
+  await nodes.clearFilters.onclick();
+  assert.equal(nodes.activeFilters.children.length, 0);
+  assert.equal(nodes.tagFinder.hidden, false);
+  listeners.keydown({ key: 'Escape', preventDefault() {} });
   assert.equal(nodes.tagFinder.hidden, true);
-  await rail.children[0].onclick();
+  assert.equal(nodes.filterBar.hidden, true);
+  assert.equal(nodes.findTags._focused, true);
   assert.equal(cards.size, 5);
   assert.ok(calls.every(([name]) => name === 'list'));
 });
@@ -344,61 +380,50 @@ test('来源不占相纸的三个内容签和溢出计数，详情另列原名�
   assert.equal(caption.lastChild.textContent, 'Codex 示例');
 });
 
-test('来源可搜索、切换并单独清除，与主签和关联签组合时不改相纸，空交集不放宽筛选', async () => {
+test('来源独立选择、切换、取消，交集为空仍可撤销每一个条件', async () => {
   const photos = [['cOdEx', '插画', '海边'], ['cOdEx', '插画'], ['Antigravity', '插画'], ['海边'], ['cOdEx']].map((tags, i) =>
-    ({ assetId: 'p' + i, tags, workDate: '2026-12-20', rowVersion: 1 }));
-  const { nodes, cards, calls, ui } = setup(photos, { recommendations: tags => tags.length === 1 && tags[0] === 'cOdEx' ? {
-    suggested: ['插画', '海边'], related: [{ name: '插画', count: 2 }, { name: '海边', count: 1 }],
-  } : {
-    suggested: ['Antigravity', '插画', 'cOdEx'], related: [{ name: 'cOdEx', count: 2 }, { name: '海边', count: 1 }],
-  } });
+    ({ assetId: 'p' + i, tags, topics: [], workDate: '2026-12-20', rowVersion: 1 }));
+  const { nodes, cards, calls, requests, ui } = setup(photos, {
+    recommendations: facets({ cOdEx: 'source', Antigravity: 'source' }),
+  });
   await tick();
-  const row = nodes.tagFinder.lastChild, clear = nodes.findTags._before;
-  const choose = name => row.children.find(t => t.dataset.source === name).onclick();
-  const main = () => nodes.tags.children[1].onclick();
   const counts = () => nodes.tags.children.slice(1).map(t => Number(t.lastChild.textContent));
-  assert.deepEqual(nodes.tags.children.map(t => t.dataset.tag), ['', '插画']);
-  assert.deepEqual(counts(), [3]);
+  const choose = name => option(nodes, name).click();
+  assert.deepEqual(counts(), [3, 2]);
   nodes.findTags.onclick();
-  assert.equal(row.children[0].textContent, '来源');
-  assert.deepEqual(nodes.tagResults.children.map(t => t.dataset.tag), ['插画', '海边']);
   nodes.tagSearch.value = 'CODEX';
   nodes.tagSearch.oninput();
-  assert.equal(nodes.tagResults.children.length, 0);
-  assert.equal(nodes.noTags.hidden, true);
+  assert.equal(nodes.tagResults.children.length, 1);
+  assert.equal(nodes.tagResults.children[0].dataset.dimension, 'source');
   await choose('cOdEx');
-  assert.equal(calls.at(-1)[1], 'cOdEx');
+  assert.equal(requests.at(-1).tag, 'cOdEx');
   assert.deepEqual(counts(), [2, 1]);
-  assert.equal(clear.textContent, 'cOdEx ×');
-  assert.equal(row.children[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(option(nodes, 'cOdEx').getAttribute('aria-pressed'), 'true');
   assert.equal(cards.get('p0')._menuItems.untag.hidden, true);
   ui.set('en');
-  assert.equal(row.children[0].textContent, 'Source');
-  assert.equal(clear.title, 'Clear source filter for cOdEx');
-  await main();
-  assert.deepEqual(counts(), [2, 1]);
-  assert.equal(row.hidden, true);
-  assert.deepEqual(nodes.tagResults.children.map(t => t.dataset.tag), ['海边']);
-  await nodes.tagResults.children[0].onclick();
-  assert.deepEqual([...calls.at(-1)[1]], ['插画', '海边', 'cOdEx']);
+  assert.equal(active(nodes, 'cOdEx').title, 'Clear source filter for cOdEx');
+  nodes.tagSearch.value = '';
+  nodes.tagSearch.oninput();
+  await choose('插画');
+  assert.equal(option(nodes, 'Antigravity').lastChild.textContent, 1);
+  await choose('海边');
+  assert.deepEqual(requests.at(-1).tag, ['cOdEx', '插画', '海边']);
   assert.deepEqual([...cards.keys()], ['p0']);
-  nodes.findTags.onclick();
+  assert.equal(option(nodes, 'Antigravity').lastChild.textContent, 0);
   await choose('Antigravity');
-  assert.deepEqual([...calls.at(-1)[1]], ['插画', '海边', 'Antigravity']);
-  assert.deepEqual(counts(), [0]);
+  assert.deepEqual(requests.at(-1).tag, ['插画', '海边', 'Antigravity']);
+  assert.deepEqual(counts(), [0, 0]);
   assert.equal(nodes.empty.hidden, false);
-  assert.match(nodes.hint.textContent, /No images from this source/);
-  assert.equal(nodes.tags.children[1].querySelector('span').textContent, '插画 · 海边');
-  await clear.onclick();
-  assert.equal(clear.hidden, true);
-  assert.deepEqual([...calls.at(-1)[1]], ['插画', '海边']);
+  assert.match(nodes.hint.textContent, /No photos match/);
+  assert.equal(nodes.activeFilters.children.length, 3);
+  await active(nodes, 'Antigravity').click();
+  assert.deepEqual(requests.at(-1).tag, ['插画', '海边']);
   await choose('cOdEx');
   await choose('cOdEx');
-  assert.equal(clear.hidden, true);
-  assert.deepEqual([...calls.at(-1)[1]], ['插画', '海边']);
+  assert.deepEqual(requests.at(-1).tag, ['插画', '海边']);
   await choose('Antigravity');
   await nodes.tags.children[0].onclick();
-  assert.equal(clear.hidden, true);
+  assert.equal(nodes.activeFilters.children.length, 0);
   assert.equal(cards.size, photos.length);
   assert.ok(calls.every(([op]) => op === 'list'));
 });
@@ -412,7 +437,7 @@ test('只有来源时仍能按来源找图，贴签只提交手动修改的内�
   assert.equal(nodes.findTags.hidden, false);
   nodes.findTags.onclick();
   assert.equal(nodes.noTags.hidden, true);
-  await nodes.tagFinder.lastChild.children[1].onclick();
+  await option(nodes, 'Codex').click();
   assert.deepEqual([...cards.keys()], ['p0']);
   nodes.closeFinder.onclick();
   cards.get('p0').oncontextmenu({ preventDefault() {} });
@@ -423,41 +448,157 @@ test('只有来源时仍能按来源找图，贴签只提交手动修改的内�
   assert.deepEqual(photos[0].tags, ['Codex', '海报']);
   assert.deepEqual(calls.filter(([op]) => op !== 'list'), [['add', 'p0', '海报']]);
   assert.equal(cards.get('p0')._tagsBox.children[0].textContent, '海报');
-  assert.equal(nodes.findTags._before.hidden, false);
+  assert.ok(active(nodes, 'Codex'));
 });
 
-test('二级签翻页、同级切换和返回本页，旧页没有的标签仍可全墙搜', async () => {
-  const photos = Array.from({ length: 11 }, (_, i) => ({
-    assetId: 'p' + i, tags: ['角色设计', '签' + i], workDate: '2026-12-01', rowVersion: 1,
+test('低频签展开或搜索可选，旧主机仍能组合来源，空集不重置，输入和键盘焦点不丢', async () => {
+  const photos = Array.from({ length: 20 }, (_, i) => ({
+    assetId: 'p' + i, tags: ['角色设计', 'Dawn' + i, i ? 'Codex' : 'Antigravity'], workDate: '2026-12-01', rowVersion: 1,
   }));
-  const { nodes, cards } = setup(photos, { recommendations(filters) {
-    return { suggested: filters.length ? [] : ['角色设计'],
-      related: filters.length === 1 ? photos.map(p => ({ name: p.tags[1], count: 1 })) : [] };
-  } });
+  const { nodes, cards, requests, document, ui } = setup(photos);
   await tick();
-  const main = () => nodes.tags.children[1].onclick();
-  await main();
-  assert.equal(nodes.searchLine.hidden, true);
-  assert.equal(nodes.tagPrev.disabled, true);
-  assert.equal(nodes.tagResults.children.length, 8);
-  nodes.tagNext.onclick();
-  assert.equal(nodes.tagNext.disabled, true);
-  await nodes.tagResults.children[0].onclick();
-  assert.deepEqual([...cards.keys()], ['p8']);
-  await nodes.tagResults.children[1].onclick();
-  assert.deepEqual([...cards.keys()], ['p9']);
-  await main();
-  await main();
-  assert.equal(nodes.tagResults.children[1].dataset.tag, '签9');
-  assert.equal(nodes.tagResults.children[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(nodes.tags.children.length, 6);
   nodes.findTags.onclick();
-  nodes.tagSearch.value = '签0';
+  assert.deepEqual(nodes.tagResults.children.map(r => r.dataset.dimension), ['content', 'source']);
+  assert.equal(option(nodes, 'Dawn19'), undefined);
+  const more = option(nodes, 'content', 'more');
+  more.matches = selector => selector === ':focus-visible';
+  more.focus();
+  more.click();
+  assert.equal(document.activeElement, option(nodes, 'Dawn4'));
+  assert.ok(option(nodes, 'Dawn19'));
+  option(nodes, 'content', 'more').click();
+  assert.equal(option(nodes, 'Dawn19'), undefined);
+  nodes.tagSearch.focus();
+  nodes.tagSearch.value = 'DAwn19';
   nodes.tagSearch.oninput();
-  await nodes.tagResults.children[0].onclick();
-  assert.deepEqual([...cards.keys()], ['p0']);
+  ui.set('en');
+  assert.equal(nodes.tagSearch.value, 'DAwn19');
+  assert.equal(document.activeElement, nodes.tagSearch);
+  nodes.tagSearch.onkeydown({ key: 'Enter', isComposing: true });
+  assert.equal(requests.length, 1);
+  nodes.tagSearch.onkeydown({ key: 'Enter', preventDefault() {} });
+  await tick();
+  assert.deepEqual([...cards.keys()], ['p19']);
+  assert.equal(document.activeElement, nodes.tagSearch);
+  nodes.tagSearch.value = '';
+  nodes.tagSearch.oninput();
+  assert.equal(option(nodes, 'Dawn19').getAttribute('aria-pressed'), 'true');
+  option(nodes, 'Antigravity').focus();
+  await option(nodes, 'Antigravity').click();
+  assert.equal(document.activeElement, option(nodes, 'Antigravity'));
+  assert.equal(nodes.empty.hidden, false);
+  await nodes.refresh.onclick();
+  assert.deepEqual(requests.at(-1), { tag: ['Dawn19', 'Antigravity'], cursor: '' });
+  await option(nodes, 'Codex').click();
+  assert.deepEqual([...cards.keys()], ['p19']);
+  assert.equal(nodes.tagFinder.hidden, false);
 });
 
-test('右键图标按本机账号记住，顶栏与找标签共用，自动恢复且不写照片', async () => {
+test('主题与同名精确签各自筛选；换页、刷新、日期和空结果保留条件，清空时不传主题', async () => {
+  const photos = Array.from({ length: 5 }, (_, i) => ({
+    assetId: 'p' + i, tags: i === 4 ? ['人物与角色'] : ['插画', '人物与角色', 'Codex'],
+    topics: i < 3 ? ['characters', 'animals'] : ['characters'], workDate: i ? '2026-12-02' : '2026-12-01', rowVersion: 1,
+  }));
+  const { nodes, cards, requests, calls, ui } = setup(photos, {
+    recommendations: facets({ '插画': 'style', Codex: 'source' }), pageSize: 2,
+  });
+  await tick();
+  assert.equal('topics' in requests[0], false);
+  nodes.findTags.onclick();
+  const project = () => nodes.tagResults.children.find(row => row.dataset.dimension === 'project');
+  assert.match(project().lastChild.textContent, /项目：名称/);
+  assert.equal(option(nodes, 'characters', 'topic').querySelector('span').textContent, '人物与角色');
+  assert.ok(option(nodes, '人物与角色'));
+  const choose = id => option(nodes, id, 'topic').click();
+  await choose('characters');
+  assert.deepEqual(requests.at(-1), { tag: '', topics: ['characters'], cursor: '' });
+  assert.equal(cards.get('p0')._menuItems.untag.hidden, true);
+  assert.equal(option(nodes, '人物与角色').getAttribute('aria-pressed'), 'false');
+  await option(nodes, '人物与角色').click();
+  await choose('animals');
+  await option(nodes, 'Codex').click();
+  const query = { tag: ['人物与角色', 'Codex'], topics: ['characters', 'animals'], cursor: '' };
+  assert.deepEqual(requests.at(-1), query);
+  assert.equal(nodes.filterCount.textContent, '3 张');
+  assert.equal(cards.get('p0')._menuItems.untag.hidden, true);
+  await nodes.next.onclick();
+  assert.deepEqual(requests.at(-1), { ...query, cursor: '2' });
+  assert.deepEqual([...cards.keys()], ['p2']);
+  await nodes.refresh.onclick();
+  assert.deepEqual(requests.at(-1), { ...query, cursor: '2' });
+  await nodes.prev.onclick();
+  assert.deepEqual(requests.at(-1), query);
+  nodes.wallDateInput.value = '2026-12-01';
+  await nodes.wallDateInput.onchange();
+  assert.deepEqual(requests.at(-1), { ...query, date: '2026-12-01' });
+  assert.deepEqual([...cards.keys()], ['p0']);
+  nodes.wallDateInput.value = '2026-11-30';
+  await nodes.wallDateInput.onchange();
+  assert.equal(nodes.empty.hidden, false);
+  assert.equal(nodes.activeFilters.children.length, 5);
+  const before = requests.length;
+  ui.set('en');
+  assert.equal(requests.length, before);
+  assert.match(project().lastChild.textContent, /Project: Name/);
+  assert.equal(active(nodes, 'animals', 'topic').children[0].textContent, 'Topic · Animals');
+  await active(nodes, 'animals', 'topic').click();
+  assert.deepEqual(requests.at(-1).topics, ['characters']);
+  await active(nodes, '2026-11-30', 'date').click();
+  assert.deepEqual(requests.at(-1), { ...query, topics: ['characters'] });
+  assert.equal(nodes.clearDate.hidden, true);
+  await choose('characters');
+  assert.equal('topics' in requests.at(-1), false);
+  await nodes.clearFilters.onclick();
+  assert.deepEqual(requests.at(-1), { tag: '', cursor: '' });
+  assert.ok(calls.every(([op]) => op === 'list'));
+});
+
+test('有结果的签在面板里排到零张前，常用栏不变，零张可点，键盘焦点随选项', async () => {
+  const photos = Array.from({ length: 8 }, (_, i) => ({
+    assetId: 'p' + i, tags: ['图' + i, i === 7 ? '水彩' : '油画'], workDate: '2026-12-01', rowVersion: 1,
+  }));
+  const { nodes, document } = setup(photos, { recommendations: facets({ '水彩': 'style', '油画': 'style' }) });
+  await tick();
+  const rail = () => nodes.tags.children.map(btn => btn.dataset.tag);
+  const order = rail();
+  nodes.findTags.onclick();
+  assert.equal(option(nodes, '图7'), undefined);
+  await option(nodes, '水彩').click();
+  assert.deepEqual(rail(), order);
+  assert.equal(option(nodes, '图7').lastChild.textContent, 1);
+  assert.equal(option(nodes, '图0').classList.contains('no-match'), true);
+  option(nodes, '图0').focus();
+  await option(nodes, '图0').click();
+  assert.equal(document.activeElement, option(nodes, '图0'));
+  assert.equal(nodes.empty.hidden, false);
+  assert.equal(option(nodes, '图0').classList.contains('no-match'), false);
+  assert.deepEqual(rail(), order);
+});
+
+test('来源、原始签和主题合计 30 项，满额仍可换来源或取消', async () => {
+  const tags = Array.from({ length: 29 }, (_, i) => '签' + i);
+  const photos = ['Codex', 'Antigravity'].map((source, i) => ({
+    assetId: 'p' + i, tags: [...tags, source], topics: ['decor'], workDate: '2026-12-01', rowVersion: 1,
+  }));
+  const { nodes, requests } = setup(photos, { recommendations: facets({ Codex: 'source', Antigravity: 'source' }) });
+  await tick();
+  nodes.findTags.onclick();
+  option(nodes, 'content', 'more').click();
+  for (const name of tags) await option(nodes, name).click();
+  await option(nodes, 'Codex').click();
+  const before = requests.length;
+  await option(nodes, 'decor', 'topic').click();
+  assert.equal(requests.length, before);
+  assert.match(nodes.notice.textContent, /30/);
+  await option(nodes, 'Antigravity').click();
+  assert.deepEqual(requests.at(-1).tag, [...tags, 'Antigravity']);
+  await active(nodes, tags[0]).click();
+  await option(nodes, 'decor', 'topic').click();
+  assert.deepEqual(requests.at(-1).topics, ['decor']);
+});
+
+test('右键图标按本机账号记住，顶栏与筛选共用，自动恢复且不写照片', async () => {
   const data = new Map();
   const storage = { getItem: k => data.get(k), setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
   const photos = [{ assetId: 'a', tags: ['角色设计', '熊'], workDate: '2026-01-01', rowVersion: 1 }];
@@ -470,10 +611,10 @@ test('右键图标按本机账号记住，顶栏与找标签共用，自动恢�
   assert.equal(env.tagStyle('熊').art, 'bear');
   assert.equal(env.tagStyle('角色设计').art, 'cat');
   nodes.findTags.onclick();
-  nodes.tagResults.children[0].oncontextmenu(evt);
+  option(nodes, '角色设计').oncontextmenu(evt);
   nodes.iconChoices.children[0].onclick();
   assert.equal(env.tagStyle('角色设计').art, 'bear');
-  assert.equal(nodes.tags.children[1].innerHTML, nodes.tagResults.children[0].innerHTML);
+  assert.equal(nodes.tags.children[1].innerHTML, option(nodes, '角色设计').innerHTML);
   assert.equal(nodes.tagFinder.hidden, false);
   assert.equal(nodes.tagIcons.hidden, true);
   assert.deepEqual(calls.map(c => c[0]), ['list']);

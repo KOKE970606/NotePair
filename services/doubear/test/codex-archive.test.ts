@@ -318,6 +318,7 @@ test('近义词按记录语言合并，保留检索细节，不接受只有来�
     [['Antigravity', 'Pixel art', 'Game UI']]);
   assert.deepEqual(keep(['像素图标', '角色设计稿', '角色设计', '动作帧']), [['Antigravity', '像素图标', '角色设计', '动作帧']]);
   assert.deepEqual(keep(['像素风格', '像素风', '像素艺术', '像素画']), [['Antigravity', '像素画']]);
+  assert.deepEqual(keep(['火车', '项目：测试', 'Project：Travel']), [['Antigravity', '火车']]);
   assert.throws(() => keep(['antigravity', 'Codex']), /内容标签/);
   for (const tag of ['Pixel icons', '水彩插画', '手绘风', '像素游戏素材', 'Codex 界面']) {
     assert.equal(canonicalPhotoTag(tag), tag);

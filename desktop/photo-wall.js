@@ -77,7 +77,7 @@ function el(type, className, text) {
   return node;
 }
 // 内嵌图形都是上面的固定笔画，标签、日期和批注始终按纯文字放进来。
-for (const [id, name] of Object.entries({ findTags: 'search', searchLine: 'search', tagPrev: 'prev', tagNext: 'next', closeFinder: 'close', newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'prev',
+for (const [id, name] of Object.entries({ findTags: 'search', searchLine: 'search', closeFinder: 'close', newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'prev',
   later: 'next', label: 'tag', untag: 'minus', trash: 'tear', clear: 'close' })) {
   $(id).insertAdjacentHTML('afterbegin', icon(name));
 }
@@ -106,7 +106,9 @@ for (const dialog of document.querySelectorAll('dialog')) {
 }
 
 let page, tag = '', unit = 'day', cursors = [''], busy = false, loading = false, refreshDue = false;
-let filters = [], mainNames = [], source = '', sourceMenu;
+let filters = [], topics = [];
+const dimensions = ['usage', 'style', 'content', 'project', 'source'];
+const topicIds = ['characters', 'animals', 'plants', 'scenes', 'buildings', 'props', 'transport', 'interface', 'effects', 'decor'];
 // 主机仍按标签原文精确匹配。只在展示和筛选时分开来源，手工贴签沿用原始列表。
 const isSource = name => /^(?:Codex|Antigravity)$/i.test(name);
 const contentTags = tags => tags.filter(name => !isSource(name));
@@ -147,16 +149,11 @@ function hideNotice() {
   $('notice').hidden = true;
 }
 const finder = $('tagFinder'), picker = $('tagIcons'), results = $('tagResults');
-const sourceRow = el('div', 'source-row'), clearSource = el('button', 'source-clear');
-sourceRow.hidden = clearSource.hidden = true;
-sourceRow.setAttribute('role', 'group');
-finder.append(sourceRow);
-$('findTags').before(clearSource);
-clearSource.onclick = () => navigate(filters, [''], false, chosenDate, '');
+const activeFilters = $('activeFilters'), expanded = new Set();
 const artLabels = new Map([['bear', 'iconBear'], ['cat', 'iconCat'], ['palette', 'iconPalette'],
   ['pen', 'iconPen'], ['hill', 'iconHill'], ['leaf', 'iconLeaf'], ['', 'iconAuto']]);
 let iconKey, savedIcons = new Map(), iconTarget;
-let bubble = '', tagPage = 0, siblings = [];
+let bubble = false, firstMatch;
 function loadIcons(owner) {
   const key = owner && 'photo-tag-icons:' + owner;
   if (key === iconKey) return;
@@ -183,7 +180,8 @@ function placeBubble(box, target) {
   const w = box.offsetWidth, x = rect.left + rect.width / 2;
   const left = Math.round(Math.max(12, Math.min(innerWidth - w - 12, x - w / 2)));
   const tip = Math.round(Math.max(20, Math.min(w - 20, x - left)));
-  const gap = box === picker && !rail.contains(target) ? 20 : 14;
+  const gap = box === finder ? $('filterBar').getBoundingClientRect().bottom - rect.bottom + 10
+    : !rail.contains(target) ? 20 : 14;
   const above = rect.bottom + gap + box.offsetHeight > innerHeight - 8;
   box.classList.toggle('above', above);
   box.style.left = left + 'px';
@@ -235,212 +233,215 @@ function openIcons(btn) {
 function localizeTag(btn, count) {
   const name = btn.dataset.tag, display = name || wallWord('allPhotos');
   if (!name) btn.lastChild.textContent = display;
-  const child = btn.dataset.child;
-  const primary = name && btn === currentTape();
-  const combined = primary && filters.length > 1;
-  const action = child ? (filters.includes(name) ? 'clearFilter' : 'alsoTagged') : 'tagFilter';
-  const label = combined ? filters.join(' · ') : display;
-  if (primary && page.suggested) {
-    const folded = combined && bubble !== 'related';
-    btn.querySelector('span').textContent = folded ? label : name;
-    btn.lastChild.textContent = folded || source ? page.total : count;
-  }
-  btn.setAttribute('aria-label', name ? wallWord(action, { name: label }) : display);
-  btn.title = wallWord('tagTitle', { name: label, count: wallCount('photoCount', combined || (primary && source) ? page.total : count) });
-  if (name && page.suggested) btn.title += ' · ' + wallWord('iconHint');
+  btn.setAttribute('aria-label', name ? wallWord('tagFilter', { name }) : display);
+  btn.title = wallWord('tagTitle', { name: display, count: wallCount('photoCount', count) });
+  if (name && (page.facets || page.suggested)) btn.title += ' · ' + wallWord('iconHint');
 }
-function tape({ name, count }, i, selected, child = false) {
+function tape({ name, count }, i) {
   const btn = el('button', 'tag'), style = tagStyle(name);
   btn.dataset.tag = name;
   btn.dataset.count = count;
-  if (child) btn.dataset.child = '1';
   btn.style.setProperty('--c', style.color);
   btn.style.setProperty('--r', [-2, 1.8, -1, 2, -1.4][i % 5] + 'deg');
   btn.innerHTML = icon(style.art);
   btn.append(el('span', '', name));
-  btn.setAttribute('aria-pressed', String(selected));
-  if (name && page.suggested) btn.append(el('small', '', count));
+  btn.setAttribute('aria-pressed', String(name ? filters.includes(name) : !hasFilters()));
+  if (name && (page.facets || page.suggested)) btn.append(el('small', '', count));
   if (name) btn.oncontextmenu = e => { e.preventDefault(); openIcons(btn); };
   localizeTag(btn, count);
+  btn.onclick = name ? () => toggleFilter(name) : resetFilters;
   return btn;
 }
+function hasFilters() { return !!(filters.length || topics.length || chosenDate); }
+function resetFilters() { return navigate([], [''], false, '', []); }
 function toggleFilter(name) {
-  if (!name || !page.suggested) return navigate(name, ['']);
-  const next = filters.includes(name) ? filters.filter(t => t !== name) : [...filters, name];
+  const next = filters.includes(name) ? filters.filter(t => t !== name)
+    : [...(isSource(name) ? filters.filter(t => !isSource(t)) : filters), name];
   return navigate(next, ['']);
 }
-function currentTape() {
-  return rail.querySelector('[aria-pressed=true]');
+function toggleTopic(id) {
+  const next = topics.includes(id) ? topics.filter(t => t !== id) : [...topics, id];
+  return navigate(filters, [''], false, chosenDate, next);
 }
+function drawFilterBar() {
+  const bar = $('filterBar'), active = hasFilters();
+  bar.hidden = !active && !bubble;
+  $('filterCount').textContent = wallCount('photoCount', page.total);
+  $('filterHint').hidden = active;
+  $('clearFilters').hidden = !active;
+  const focused = [...activeFilters.children].indexOf(document.activeElement);
+  const left = activeFilters.scrollLeft;
+  const previous = [...activeFilters.children].map(btn => btn.dataset);
+  let added;
+  activeFilters.replaceChildren();
+  function add(type, key, name, clear) {
+    const btn = el('button');
+    btn.dataset[type] = key;
+    btn.append(el('span', '', name), el('i', '', '×'));
+    btn.title = wallWord(type === 'tag' && isSource(key) ? 'clearSource' : 'clearFilter', { name });
+    btn.setAttribute('aria-label', btn.title);
+    btn.onclick = clear;
+    activeFilters.append(btn);
+    if (!previous.some(data => data[type] === key)) added = btn;
+  }
+  if (chosenDate) add('date', chosenDate, chosenDate, $('clearDate').onclick);
+  for (const name of filters) add('tag', name, name, () => toggleFilter(name));
+  for (const id of topics) add('topic', id, wallWord('topicName', { name: wallWord(id) }), () => toggleTopic(id));
+  activeFilters.scrollLeft = left;
+  if (focused >= 0) (activeFilters.children[focused] || activeFilters.lastChild || $('findTags')).focus();
+  else added?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+$('clearFilters').onclick = resetFilters;
+activeFilters.onwheel = e => {
+  if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || activeFilters.scrollWidth <= activeFilters.clientWidth) return;
+  e.preventDefault();
+  activeFilters.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 20 : 1);
+};
 function closeBubble() {
   closeIcons();
+  if (!bubble) return;
   finder.hidden = true;
-  bubble = '';
+  bubble = false;
   $('findTags').setAttribute('aria-expanded', 'false');
-  const target = currentTape();
-  if (target) {
-    target.setAttribute('aria-expanded', 'false');
-    if (filters.length > 1) localizeTag(target, Number(target.dataset.count));
-  }
-}
-function openBubble(mode) {
-  closeBubble();
-  if (mode === 'related' && !siblings.length) return;
-  bubble = mode;
-  tagPage = 0;
-  $('tagSearch').value = '';
-  if (mode === 'related' && filters.length > 1) {
-    const target = currentTape();
-    localizeTag(target, Number(target.dataset.count));
-    tagPage = Math.max(0, Math.floor(siblings.findIndex(t => t.name === filters[1]) / (tagColumns() * 2)));
-  }
-  showTagResults();
-  if (mode === 'all') $('tagSearch').focus();
-}
-async function selectMain(name, fromSearch = false) {
-  if (!canRefresh()) return;
-  if (!fromSearch && name && page.suggested && name === filters[0] && siblings.length) {
-    if (bubble === 'related') closeBubble();
-    else openBubble('related');
-    return;
-  }
-  closeBubble();
-  await navigate(name, [''], false, name ? chosenDate : '', name && page.suggested ? source : '');
-  if (fromSearch && name === filters[0]) currentTape()?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  if (name && name === filters[0]) openBubble('related');
-}
-function tagColumns() {
-  return Math.min(4, Math.max(1, Math.floor((innerWidth - 112) / 156)));
-}
-function showSources(items) {
-  sourceRow.hidden = !items.length;
-  sourceRow.replaceChildren();
-  if (!items.length) return;
-  const label = wallWord('source');
-  sourceRow.setAttribute('aria-label', label);
-  sourceRow.append(el('span', '', label));
-  for (const { name, count } of items) {
-    const active = source === name;
-    const btn = el('button', '', name);
-    btn.dataset.source = name;
-    btn.setAttribute('aria-pressed', String(active));
-    btn.title = wallWord(active ? 'clearSource' : 'filterSource', { name });
-    btn.setAttribute('aria-label', btn.title);
-    btn.append(el('small', '', count));
-    btn.onclick = () => navigate(page.suggested ? filters : [], [''], false, chosenDate, active ? '' : name);
-    sourceRow.append(btn);
-  }
+  drawFilterBar();
 }
 function showTagResults() {
   if (!bubble) return;
-  const related = bubble === 'related';
-  const target = related ? currentTape() : $('findTags');
-  if (!target || (related && !siblings.length) || !page.tags.length) return closeBubble();
   const needle = $('tagSearch').value.trim().normalize('NFC').toLowerCase();
-  const matches = related ? [] : page.tags.filter(t => t.name.toLowerCase().includes(needle));
-  const list = related ? siblings : matches.filter(t => !isSource(t.name));
-  const focusedSource = document.activeElement?.dataset?.source;
-  showSources(matches.filter(t => isSource(t.name)));
-  const cols = tagColumns();
-  const size = cols * (related ? 2 : 4);
-  tagPage = Math.max(0, Math.min(tagPage, Math.ceil(list.length / size) - 1));
-  const start = tagPage * size;
-  $('searchLine').hidden = related;
-  $('tagPrev').hidden = $('tagNext').hidden = list.length <= size;
-  $('tagPrev').disabled = !start;
-  $('tagNext').disabled = start + size >= list.length;
-  results.style.setProperty('--cols', related ? Math.min(cols, Math.max(1, list.length)) : cols);
-  const focused = document.activeElement?.dataset?.tag;
+  const matches = name => name.toLowerCase().includes(needle);
+  const tagList = page.facets?.tags || page.tags.map(t => ({ ...t, dimension: isSource(t.name) ? 'source' : 'content' }));
+  // 只调整筛选面板，组内仍沿用主机的常用顺序。零张可主动选，便于换条件。
+  const selected = new Set(filters), selectedTopics = new Set(topics);
+  const priority = t => (t.id ? selectedTopics.has(t.id) : selected.has(t.name)) ? 0 : t.count ? 1 : 2;
+  const byAvailability = (a, b) => priority(a) - priority(b);
+  const shortcuts = (page.facets?.topics || []).filter(t => topicIds.includes(t.id) && matches(wallWord(t.id))).sort(byAvailability);
+  const focused = results.contains(document.activeElement) && document.activeElement.dataset;
+  const keyboard = focused && document.activeElement.matches?.(':focus-visible');
+  const scrollTop = results.scrollTop;
+  let restore;
+  firstMatch = null;
   results.replaceChildren();
-  list.slice(start, start + size).forEach((item, i) => {
-    const name = item.name;
-    const active = related ? filters.slice(1).includes(name) : filters[0] === name;
-    const btn = tape(item, i, active, related);
-    btn.onclick = () => {
-      if (!canRefresh()) return;
-      if (related) return navigate(active ? [filters[0]] : [filters[0], name], ['']);
-      return selectMain(name, true);
-    };
-    results.append(btn);
-  });
-  $('noTags').hidden = !!(related ? list.length : matches.length);
-  finder.setAttribute('aria-label', related ? wallWord('relatedTags', { name: filters[0] }) : wallWord('findTags'));
-  target.setAttribute('aria-expanded', 'true');
-  finder.hidden = false;
-  placeBubble(finder, target);
-  if (focused && document.activeElement === document.body) {
-    [...results.children].find(b => b.dataset.tag === focused)?.focus({ preventScroll: true });
+  function option(item, topic = false) {
+    const key = topic ? 'topic' : 'tag', value = topic ? item.id : item.name;
+    const name = topic ? wallWord(value) : value;
+    const pressed = (topic ? selectedTopics : selected).has(value);
+    const btn = el('button');
+    btn.dataset[key] = value;
+    btn.setAttribute('aria-pressed', String(pressed));
+    if (!item.count && !pressed) btn.className = 'no-match';
+    const source = !topic && isSource(value);
+    if (!topic && !source) {
+      btn.innerHTML = icon(tagStyle(name).art);
+      btn.oncontextmenu = e => { e.preventDefault(); openIcons(btn); };
+    }
+    btn.append(el('span', '', name), el('small', '', item.count));
+    const label = topic ? wallWord('topicName', { name }) : name;
+    btn.title = wallWord('tagTitle', { name: label, count: wallCount('photoCount', item.count) });
+    if (!topic && !source) btn.title += ' · ' + wallWord('iconHint');
+    const action = source ? (pressed ? 'clearSource' : 'filterSource') : (pressed ? 'clearFilter' : 'tagFilter');
+    btn.setAttribute('aria-label', topic && !pressed ? label : wallWord(action, { name: label }));
+    btn.onclick = topic ? () => toggleTopic(value) : () => toggleFilter(value);
+    if (!firstMatch || name.toLowerCase() === needle) firstMatch = btn;
+    if (focused?.[key] === value) restore = btn;
+    return btn;
   }
-  if (focusedSource && document.activeElement === document.body) {
-    [...sourceRow.children].find(b => b.dataset.source === focusedSource)?.focus({ preventScroll: true });
+  for (const dimension of dimensions) {
+    const tags = tagList.filter(item => item.dimension === dimension && matches(item.name)).sort(byAvailability);
+    const withTopics = dimension === 'content' && shortcuts.length > 0;
+    const projectHint = dimension === 'project' && page.facets && !needle && !tags.length;
+    if (!tags.length && !withTopics && !projectHint) continue;
+    const row = el('section', 'facet');
+    row.dataset.dimension = dimension;
+    row.append(el('h3', '', wallWord(dimension)));
+    if (projectHint) row.append(el('p', '', wallWord('projectHint')));
+    if (withTopics) {
+      const group = el('div', 'facet-list');
+      group.append(el('span', '', wallWord('topics')));
+      for (const topic of shortcuts) group.append(option(topic, true));
+      row.append(group);
+    }
+    if (tags.length) {
+      const group = el('div', 'facet-list');
+      if (withTopics) group.append(el('span', '', wallWord('exactTags')));
+      const open = expanded.has(dimension);
+      const limit = Math.max(5, tags.filter(t => selected.has(t.name)).length);
+      const shown = open || needle ? tags : tags.slice(0, limit);
+      for (const item of shown) group.append(option(item));
+      if (!needle && tags.length > limit) {
+        const more = el('button', 'facet-more', wallWord(open ? 'fewerTags' : 'moreTags'));
+        more.dataset.more = dimension;
+        more.setAttribute('aria-expanded', String(open));
+        more.onclick = () => {
+          if (open) expanded.delete(dimension);
+          else expanded.add(dimension);
+          showTagResults();
+        };
+        // 展开后从第一张新增的签继续。取消低频签后若它折回去了，焦点还在本组。
+        if (focused?.more === dimension) {
+          restore = open && keyboard ? group.children[limit + Number(withTopics)] : more;
+        } else if (keyboard && !open && !restore && tags.some(t => t.name === focused.tag)) restore = more;
+        group.append(more);
+      }
+      row.append(group);
+    }
+    results.append(row);
   }
+  $('noTags').hidden = !!results.children.length;
+  results.scrollTop = scrollTop;
+  placeBubble(finder, $('findTags'));
+  restore?.focus({ preventScroll: true });
+  if (restore && keyboard) restore.scrollIntoView({ block: 'nearest' });
 }
-$('tagPrev').onclick = () => { tagPage--; showTagResults(); };
-$('tagNext').onclick = () => { tagPage++; showTagResults(); };
-$('closeFinder').onclick = closeBubble;
+$('closeFinder').onclick = () => { closeBubble(); $('findTags').focus(); };
 $('findTags').onclick = () => {
-  if (!canRefresh() || !page) return;
-  if (bubble === 'all') closeBubble();
-  else openBubble('all');
+  if (!canRefresh()) return;
+  if (bubble) return closeBubble();
+  closeIcons();
+  bubble = true;
+  expanded.clear();
+  $('tagSearch').value = '';
+  $('findTags').setAttribute('aria-expanded', 'true');
+  drawFilterBar();
+  finder.hidden = false;
+  results.scrollTop = 0;
+  showTagResults();
+  $('tagSearch').focus();
 };
-$('tagSearch').oninput = () => { tagPage = 0; showTagResults(); };
+$('tagSearch').oninput = () => { results.scrollTop = 0; showTagResults(); };
 $('tagSearch').onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing) {
     e.preventDefault();
-    (results.children[0] || sourceRow.children[1])?.click();
+    firstMatch?.click();
   }
 };
 function drawTags() {
   loadIcons(page.ownerId);
   closeIcons();
-  // 二级签只跟着主签换组。切换子签时保留同组的签、张数、顺序和页码。
-  if (!filters.length || !page.suggested) siblings = [];
-  else if (filters.length === 1) siblings = (page.related || []).filter(t => !isSource(t.name));
   const left = rail.scrollLeft;
   const focusedTag = rail.contains(document.activeElement) ? document.activeElement.dataset.tag : undefined;
-  const previousTag = currentTape()?.dataset.tag;
-  const fresh = [];
-  if (knownTags) {
-    for (const item of page.tags) if (!knownTags.has(item.name)) fresh.push(item.name);
-  }
+  const fresh = knownTags ? page.tags.filter(t => !knownTags.has(t.name)).map(t => t.name) : [];
   knownTags = new Set(page.tags.map(t => t.name));
   rail.replaceChildren();
   const created = new Map();
-  $('findTags').hidden = !page.tags.length;
-  // 旧主机没有推荐列表时仍沿用单标签切换。
-  let shown = page.tags.filter(t => !isSource(t.name));
-  if (page.suggested) {
-    // 只选来源时，related 才是这批主签在来源内的张数。继续选内容时保留这批签。
-    if (sourceMenu && sourceMenu.source !== source) sourceMenu = null;
-    if (!filters.length) {
-      const names = contentTags(page.suggested);
-      if (source) sourceMenu = { source, names, items: (page.related || []).filter(t => names.includes(t.name)) };
-      else mainNames = names;
-    }
-    const all = new Map(page.tags.map(item => [item.name, item]));
-    for (const item of sourceMenu?.items || []) if (all.has(item.name)) all.set(item.name, item);
-    const main = sourceMenu?.names || mainNames;
-    const names = filters.length && !main.includes(filters[0]) ? [filters[0], ...main] : main;
-    shown = names.map(name => all.get(name)).filter(Boolean);
-  }
+  $('findTags').hidden = !page.facets && !page.tags.length && !hasFilters();
+  // 顶栏按全墙常用度固定顺序，筛选时只更新可匹配的张数。
+  const facets = new Map((page.facets?.tags || []).map(item => [item.name, item]));
+  const shown = page.tags.filter(t => !isSource(t.name) && facets.get(t.name)?.dimension !== 'project')
+    .sort((a, b) => b.count - a.count).slice(0, 5);
   for (const [i, item] of [{ name: '', count: page.count }, ...shown].entries()) {
-    const name = item.name, active = name === filters[0] || (!name && !filters.length && !source);
-    const btn = tape(item, i, active);
-    btn.onclick = () => selectMain(name);
+    const btn = tape(facets.get(item.name) || item, i);
     rail.append(btn);
-    if (active && (filters.length > 1 || source)) localizeTag(btn, item.count);
-    if (name) created.set(name, { btn, rot: btn.style.getPropertyValue('--r') });
+    if (item.name) created.set(item.name, { btn, rot: btn.style.getPropertyValue('--r') });
   }
   rail.scrollLeft = left;
-  const changedTag = previousTag !== (filters[0] || '');
-  if (changedTag && page.suggested) currentTape()?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (focusedTag !== undefined) {
-    const restored = [...rail.children].find(btn => btn.dataset.tag === focusedTag) || currentTape();
+    const restored = [...rail.children].find(btn => btn.dataset.tag === focusedTag) || rail.children[0];
     // 键盘焦点可能早已滚到屏外，后台刷新不能把已翻走的标签再拉回来。
     const position = rail.scrollLeft;
     restored?.focus({ preventScroll: true });
     rail.scrollLeft = position;
   }
+  drawFilterBar();
   showTagResults();
   if (fresh.some(name => created.has(name))) {
     for (const name of fresh) {
@@ -455,18 +456,11 @@ function drawTags() {
         ], { duration: 360, easing: 'cubic-bezier(.22, 1, .36, 1)' });
       }
     }
-  } else if (!page.suggested && changedTag) {
-    (created.get(filters.at(-1))?.btn || rail.children[0]).scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   observeTagStrip();
 }
 rail.onscroll = () => {
-  const target = bubble === 'related' ? currentTape() : iconTarget;
-  if (!target || !rail.contains(target)) return;
-  const r = target.getBoundingClientRect(), area = rail.getBoundingClientRect();
-  if (r.right < area.left || r.left > area.right) return closeBubble();
-  if (iconTarget) closeIcons();
-  if (bubble) placeBubble(finder, target);
+  if (iconTarget && rail.contains(iconTarget)) closeIcons();
 };
 // 折角、纸痕只跟随原生 scrollLeft。标签、气泡与拖照片的落点仍在原来的 #tags 上。
 function bindTagStrip() {
@@ -530,7 +524,7 @@ function bindTagStrip() {
   window.addEventListener('pointerup', finish);
   window.addEventListener('pointercancel', finish);
   window.addEventListener('blur', finish);
-  // 左右键只移动焦点，回车仍走原筛选。气泡展开时保留它的翻页键。
+  // 左右键只移动焦点，回车切换筛选。
   rail.onkeydown = e => {
     if (bubble || iconTarget || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
     const index = [...rail.children].indexOf(e.target);
@@ -543,13 +537,12 @@ function bindTagStrip() {
   rail.addEventListener('focusin', e => {
     if (e.target.matches(':focus-visible')) e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
-  // 切语言或收起二级签时文字宽度也会变，不能只看窗口大小。
+  // 切语言或筛选后数字宽度也会变，不能只看窗口大小。
   const observer = new ResizeObserver(sync);
   return () => {
     observer.disconnect();
     observer.observe(rail);
-    observer.observe(rail.children[0]);
-    if (currentTape()) observer.observe(currentTape());
+    for (const btn of rail.children) observer.observe(btn);
     sync();
   };
 }
@@ -660,8 +653,8 @@ function renderCardTags(container, item, popNames = null) {
     chip.type = 'button';
     chip.dataset.tag = name;
     chip.style.setProperty('--c', tagStyle(name).color);
-    const narrow = page.suggested && filters.length;
-    chip.title = wallWord(narrow ? (filters.includes(name) ? 'clearFilter' : 'alsoTagged') : 'tagFilter', { name });
+    chip.setAttribute('aria-pressed', String(filters.includes(name)));
+    chip.title = wallWord(filters.includes(name) ? 'clearFilter' : hasFilters() ? 'alsoTagged' : 'tagFilter', { name });
     chip.setAttribute('aria-label', chip.title);
     chip.onclick = e => {
       e?.stopPropagation?.();
@@ -866,12 +859,6 @@ function size(bytes) {
   return Math.ceil(bytes / 1024) + ' KB';
 }
 function updateFooter() {
-  clearSource.hidden = !source;
-  if (source) {
-    clearSource.textContent = source + ' ×';
-    clearSource.title = wallWord('clearSource', { name: source });
-    clearSource.setAttribute('aria-label', clearSource.title);
-  }
   $('dateFilter').hidden = page.scope !== 'wall';
   $('dateValue').textContent = chosenDate;
   $('wallDateInput').value = chosenDate;
@@ -879,13 +866,13 @@ function updateFooter() {
   $('clearDate').hidden = !chosenDate;
   $('space').innerHTML = icon('stack');
   const count = wallCount('photoCount', page.count);
-  $('space').append(wallWord('spaceSummary', { count: filters.length || source ? page.total + ' / ' + count : count, size: size(page.bytes) }));
+  $('space').append(wallWord('spaceSummary', { count: filters.length || topics.length ? page.total + ' / ' + count : count, size: size(page.bytes) }));
   $('pages').hidden = !page.nextCursor && cursors.length === 1;
   $('number').textContent = cursors.length + ' / ' + Math.ceil(page.total / 60);
   $('prev').disabled = cursors.length === 1;
   $('next').disabled = !page.nextCursor;
   $('empty').hidden = page.items.length > 0;
-  hintKey = source && filters.length ? 'emptySource' : chosenDate ? 'emptyDay' : 'emptyHint';
+  hintKey = filters.length || topics.length ? 'emptyMatch' : chosenDate ? 'emptyDay' : 'emptyHint';
   $('hint').textContent = wallWord(hintKey);
   $('retry').hidden = true;
 }
@@ -895,10 +882,9 @@ function listErrorKey(status) {
   return 'connectFailed';
 }
 function canRefresh() { return !busy && !drag && !loading && !editor.open && !document.querySelector('dialog[open]'); }
-async function navigate(selection, stack, keep = false, requestedDate = chosenDate, requestedSource = source) {
+async function navigate(next, stack, keep = false, requestedDate = chosenDate, nextTopics = topics) {
   if (!canRefresh()) return;
-  let next = Array.isArray(selection) ? selection : (selection ? [selection] : []);
-  if (next.length && !page?.suggested) requestedSource = '';
+  if (next.length + nextTopics.length > 30) return notice(() => wallWord('tooManyFilters'));
   loading = true;
   refreshDue = false;
   if (!page) {
@@ -908,8 +894,8 @@ async function navigate(selection, stack, keep = false, requestedDate = chosenDa
   try {
     let data;
     for (;;) {
-      const query = requestedSource ? [...next, requestedSource] : next;
-      const res = await api.list({ tag: query.length > 1 ? query : query[0] || '', cursor: stack.at(-1),
+      const res = await api.list({ tag: next.length > 1 ? next : next[0] || '', cursor: stack.at(-1),
+        ...(nextTopics.length && { topics: nextTopics }),
         ...(requestedDate && { date: requestedDate }) });
       if (res.status !== 200) {
         const err = new Error(wallWord(listErrorKey(res.status)));
@@ -917,17 +903,11 @@ async function navigate(selection, stack, keep = false, requestedDate = chosenDa
         throw err;
       }
       data = res.data;
-      if (query.length > 1 && !data.suggested) { next = next.slice(0, 1); requestedSource = ''; }
       if (data.items.length) break;
-      if (requestedSource && !data.total) {
-        // 来源与内容没有交集时保留选择，让用户看到空结果。手动摘掉最后一个来源后才回退。
-        const present = name => data.tags.some(t => t.name === name);
-        if (!present(requestedSource)) { requestedSource = ''; stack = ['']; keep = false; continue; }
-        if (next.every(present)) { stack = ['']; break; }
-      }
-      if (next.length && !data.total) { next = next.slice(0, -1); stack = ['']; }
-      else if (stack.length > 1) stack = stack.slice(0, -1);
-      else break;
+      // 交集为空时保留所有条件。翻页后照片减少，只退回上一页。
+      if (!data.total) { stack = ['']; break; }
+      if (stack.length === 1) break;
+      stack = stack.slice(0, -1);
       keep = false;
     }
     // 只改签时相纸不用重排，也不用重新取图。版号覆盖批注和相纸样式的变动。
@@ -942,9 +922,9 @@ async function navigate(selection, stack, keep = false, requestedDate = chosenDa
     }
     chosenDate = requestedDate;
     filters = next;
-    source = requestedSource;
+    topics = nextTopics;
     // 「摘下标签」会写入相纸。组合筛选时让用户在编辑器里明确选择要摘哪一张。
-    tag = !source && filters.length === 1 ? filters[0] : '';
+    tag = !topics.length && filters.length === 1 && !isSource(filters[0]) ? filters[0] : '';
     cursors = stack;
     page = data;
     $('wall').dataset.loaded = 'true';
@@ -1009,10 +989,10 @@ $('pickDate').onclick = () => {
 };
 $('wallDateInput').onchange = async () => {
   const date = $('wallDateInput').value;
-  if (date !== chosenDate) await navigate([], [''], false, date, '');
+  if (date !== chosenDate) await navigate(filters, [''], false, date);
   $('wallDateInput').value = chosenDate;
 };
-$('clearDate').onclick = () => navigate([], [''], false, '', '');
+$('clearDate').onclick = () => navigate(filters, [''], false, '');
 $('prev').onclick = () => page && navigate(filters, cursors.slice(0, -1));
 $('next').onclick = () => page && navigate(filters, [...cursors, page.nextCursor]);
 for (const button of document.querySelectorAll('[data-unit]')) button.onclick = () => {
@@ -1503,7 +1483,7 @@ window.addEventListener('pointerdown', e => {
   const target = e.target;
   if (!target?.closest?.('#tagIcons')) {
     closeIcons();
-    if (!target?.closest?.('#tagFinder, #tags .tag, #findTags')) closeBubble();
+    if (!target?.closest?.('#tagFinder, #tags .tag, #findTags, #filterBar, .mini-tag')) closeBubble();
   }
   if (editor.open && !target?.closest?.('#editor, #newTag, #label, .more-menu')) closeEditor();
   if (!target?.closest?.('.card.menu-open .card-tools')) closeCardMenus();
@@ -1520,16 +1500,10 @@ window.addEventListener('keydown', e => {
   if (iconTarget || bubble) {
     if (e.key === 'Escape') {
       e.preventDefault();
-      const target = iconTarget || (bubble === 'all' ? $('findTags') : currentTape());
+      const target = iconTarget || $('findTags');
       if (iconTarget) closeIcons();
       else closeBubble();
       target?.focus({ preventScroll: true });
-    } else if (bubble && !iconTarget && e.target !== $('tagSearch')) {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        tagPage += e.key === 'ArrowLeft' ? -1 : 1;
-        showTagResults();
-      }
     }
     return;
   }
@@ -1581,8 +1555,9 @@ function localizeWall() {
     // 保留焦点、横向滚动和拖放目标，用户标签原文不动。
     for (const btn of rail.children) localizeTag(btn, Number(btn.dataset.count));
     const editing = iconTarget;
+    drawFilterBar();
     showTagResults();
-    if (editing) openIcons([...results.children].find(b => b.dataset.tag === editing.dataset.tag) || editing);
+    if (editing) openIcons([...results.querySelectorAll('[data-tag]')].find(b => b.dataset.tag === editing.dataset.tag) || editing);
     updateFooter();
     for (const ink of dates.querySelectorAll('time.ll-imprint')) {
       if (ink.dateTime) fillStamp(ink, ink.dateTime);

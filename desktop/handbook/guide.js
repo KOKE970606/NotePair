@@ -475,6 +475,7 @@ function mount(state) {
       msg('wallTitle'),
       [
         [22, msg('range'), msg('rangeHint')],
+        ['×', msg('filters'), msg('filtersHint')],
         [8, msg('doubleClick'), msg('caption')],
         [msg('rightClick'), msg('tag'), msg('tagHint')],
       ],

@@ -69,13 +69,16 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
     const session = caller(event);
     if (!session || session.deleting) return refused;
     const request = ++session.request;
-    const { cursor, tag, date } = options || {};
+    const { cursor, tag, date, topics } = options || {};
     const today = store.snapshot().today;
     if (date != null && (typeof date !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(date) || date > today)) return refused;
-    const result = await store.photoWall('list', { scope: 'wall', cursor, tag, limit: 60, ...(date && { date }) });
+    if (topics !== undefined && (!Array.isArray(topics) || topics.some(id => typeof id !== 'string'))) return refused;
+    const result = await store.photoWall('list', { scope: 'wall', cursor, tag, limit: 60,
+      ...(date && { date }), ...(topics?.length && { topics }) });
     if (!alive(session) || request !== session.request) return refused;
     if (result.status === 200) {
       if (result.data.ownerId !== session.owner || !Array.isArray(result.data.items)) return refused;
+      if (topics?.length && (result.data.scope !== 'wall' || !Array.isArray(result.data.facets?.topics))) return refused;
       if (date && (result.data.scope !== 'wall' || result.data.date !== date ||
           result.data.items.some(item => item.workDate !== date))) return refused;
       session.date = date;
