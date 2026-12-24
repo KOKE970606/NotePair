@@ -9,6 +9,7 @@ import type { CodexImage } from '../src/codex-images.ts';
 import type { FetchLike } from '../src/gateway.ts';
 import { readModelCalls } from '../src/ledger.ts';
 import { NoteStore } from '../src/notes.ts';
+import { canonicalPhotoTag } from '../src/photo-labels.ts';
 import { saveReviewLanguage } from '../src/review-language.ts';
 import { defaultSettings, loadSettings, savePersonalModel } from '../src/settings.ts';
 import { DouBearStore } from '../src/store.ts';
@@ -288,7 +289,39 @@ test('无可用缩图不发送原图，离线恢复后补齐。语言沿用界�
   assert.equal(job.progress().state, 'retry');
   await make().tick();
   assert.match(mock.payload[0], /标签用英文/);
+  assert.match(mock.payload[0], /Pixel art/);
   assert.equal(rows().length, 1);
+});
+
+test('新归档只把整词近义签合为一个，来源由本机指定，重启不重传', async t => {
+  const { make, db, rows } = await fixture(t);
+  let calls = 0;
+  const job = make({ request: async (url: URL, init: RequestInit) => {
+    if (String(url).endsWith('/remains_percent')) return quota();
+    calls++;
+    assert.match(String(init.body), /像素画/);
+    return response(JSON.stringify([{ n: 1, keep: true, tags: ['Antigravity', '像素风', '像素艺术', '像素角色'] }]));
+  } });
+  await job.tick();
+  assert.equal(calls, 1);
+  assert.equal(rows().length, 1);
+  assert.deepEqual(db.db.prepare('SELECT tag FROM note_photo_tags ORDER BY tag').all().map(t => t.tag),
+    ['Codex', '像素画', '像素角色']);
+  await make({ request: async () => assert.fail('不应重传') }).tick();
+  assert.equal(rows().length, 1);
+});
+
+test('近义词按记录语言合并，保留检索细节，不接受只有来源的识图结果', () => {
+  const keep = (tags: string[]) => readDecisions(JSON.stringify([{ n: 1, keep: true, tags }]), 1, 'Antigravity');
+  assert.deepEqual(keep(['像素插画', '像素画', '游戏UI', 'codex']), [['Antigravity', '像素画', '游戏界面']]);
+  assert.deepEqual(keep(['Pixel Art', 'pixel illustration', 'Game interface', 'Game UI']),
+    [['Antigravity', 'Pixel art', 'Game UI']]);
+  assert.deepEqual(keep(['像素图标', '角色设计稿', '角色设计', '动作帧']), [['Antigravity', '像素图标', '角色设计', '动作帧']]);
+  assert.deepEqual(keep(['像素风格', '像素风', '像素艺术', '像素画']), [['Antigravity', '像素画']]);
+  assert.throws(() => keep(['antigravity', 'Codex']), /内容标签/);
+  for (const tag of ['Pixel icons', '水彩插画', '手绘风', '像素游戏素材', 'Codex 界面']) {
+    assert.equal(canonicalPhotoTag(tag), tag);
+  }
 });
 
 test('严格检查模型返回，拒绝重复编号、过长标签、注入和数量不匹配', () => {

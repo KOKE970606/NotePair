@@ -114,7 +114,8 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 - 先用 `doubear --target solo photo archive` 只查状态，不支持 `--check`。回执示例为 `{"ok":true,"codexPhotos":true,"antigravityPhotos":false,"codexProgress":{"state":"running","archived":12,"skipped":3,"pending":7}}`。进度是两来源合计，依次为状态、已收、略过和待处理。
 - 开启前，确认用户同意收取本机 Antigravity 新旧生成图，并授权向已配置的 MiniMax 订阅模型发送去掉元数据的缩略图。提醒先在 MiniMax 关闭自动使用积分包。确认后才用 `photo archive --antigravity on`，用户要求停收时用 `photo archive --antigravity off`。只改 Antigravity。Codex 由本人在「我的 AI」勾选。再用 `photo archive` 核对两项。旧版不支持时停下，回执不明只复查。熊 CLI 不扫描目录或读取对话、附件。
 - 每批最多 4 张，间隔至少 1 分钟。套餐的 5 小时或每周用量任一达到 85% 就暂停。只发缩略图，不发原图和对话。
-- 用户要查时用 `photo list --tag Codex` 或 `photo list --tag Antigravity`。标签可改，删除前必须核对具体照片。归档副本只进照片墙，不出现在 `note list` 的手账相纸中，不能用 `photo update` 调整。重新分类仍需照下文预览和确认。
+- 照片墙把 Codex 和 Antigravity 单列为来源。双击单图可查看，在「找标签」中可与内容标签一起筛选。相纸和推荐只显示内容标签。原有来源标签仍保留，用户要查时用 `photo list --tag Codex` 或 `photo list --tag Antigravity`。标签可改，删除前必须核对具体照片。归档副本只进照片墙，不出现在 `note list` 的手账相纸中，不能用 `photo update` 调整。
+- 自动归档按固定词表统一整条标签。例如「像素艺术」「像素插画」「像素风」归为「像素画」，「游戏UI」归为「游戏界面」。手贴标签保留原样，墙上已有照片不自动改签。要合并旧签，保留来源，用 `photo organize --json` 预览拟增减的标签，用户确认具体方案后才用 `photo apply --id 预览编号`，再用 `photo list` 核对。
 - 确认撕掉归档图只会永久删除墙内副本，保留本机源文件，同一原图不会自动收回。仅摘下标签时照片仍在墙上。
 
 - `photo open` 打开照片墙。仅在用户明确要求打开时调用。照片墙没有选图复制到另一处的命令。

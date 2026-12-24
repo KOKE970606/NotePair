@@ -106,11 +106,14 @@ for (const dialog of document.querySelectorAll('dialog')) {
 }
 
 let page, tag = '', unit = 'day', cursors = [''], busy = false, loading = false, refreshDue = false;
-let filters = [], mainNames = [];
+let filters = [], mainNames = [], source = '', sourceMenu;
+// 主机仍按标签原文精确匹配。只在展示和筛选时分开来源，手工贴签沿用原始列表。
+const isSource = name => /^(?:Codex|Antigravity)$/i.test(name);
+const contentTags = tags => tags.filter(name => !isSource(name));
 let chosenDate = '';
 const protectedPhoto = item => !!item && (item.protected === true || !!item.noteId || item.copies > 1);
 const cardTitle = item => [item.noteId && wallWord('sketchSource'), item.copies > 1 && wallWord('samePicture', { count: item.copies }),
-  item.tags.join(' · ')].filter(Boolean).join(' · ') || wallWord('cardHint');
+  contentTags(item.tags).join(' · ')].filter(Boolean).join(' · ') || wallWord('cardHint');
 let anchor, preview, previewSourceId = '', detailClosing = false, pendingTag = '', drag, noticeTimer, refreshTimer;
 const wallHint = $('wallLoading'), wallLoading = paperLoading(wallHint);
 let waitingForPicture = false;
@@ -144,6 +147,12 @@ function hideNotice() {
   $('notice').hidden = true;
 }
 const finder = $('tagFinder'), picker = $('tagIcons'), results = $('tagResults');
+const sourceRow = el('div', 'source-row'), clearSource = el('button', 'source-clear');
+sourceRow.hidden = clearSource.hidden = true;
+sourceRow.setAttribute('role', 'group');
+finder.append(sourceRow);
+$('findTags').before(clearSource);
+clearSource.onclick = () => navigate(filters, [''], false, chosenDate, '');
 const artLabels = new Map([['bear', 'iconBear'], ['cat', 'iconCat'], ['palette', 'iconPalette'],
   ['pen', 'iconPen'], ['hill', 'iconHill'], ['leaf', 'iconLeaf'], ['', 'iconAuto']]);
 let iconKey, savedIcons = new Map(), iconTarget;
@@ -234,10 +243,10 @@ function localizeTag(btn, count) {
   if (primary && page.suggested) {
     const folded = combined && bubble !== 'related';
     btn.querySelector('span').textContent = folded ? label : name;
-    btn.lastChild.textContent = folded ? page.total : count;
+    btn.lastChild.textContent = folded || source ? page.total : count;
   }
   btn.setAttribute('aria-label', name ? wallWord(action, { name: label }) : display);
-  btn.title = wallWord('tagTitle', { name: label, count: wallCount('photoCount', combined ? page.total : count) });
+  btn.title = wallWord('tagTitle', { name: label, count: wallCount('photoCount', combined || (primary && source) ? page.total : count) });
   if (name && page.suggested) btn.title += ' · ' + wallWord('iconHint');
 }
 function tape({ name, count }, i, selected, child = false) {
@@ -296,12 +305,31 @@ async function selectMain(name, fromSearch = false) {
     return;
   }
   closeBubble();
-  await navigate(name, [''], false, name ? chosenDate : '');
+  await navigate(name, [''], false, name ? chosenDate : '', name && page.suggested ? source : '');
   if (fromSearch && name === filters[0]) currentTape()?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (name && name === filters[0]) openBubble('related');
 }
 function tagColumns() {
   return Math.min(4, Math.max(1, Math.floor((innerWidth - 112) / 156)));
+}
+function showSources(items) {
+  sourceRow.hidden = !items.length;
+  sourceRow.replaceChildren();
+  if (!items.length) return;
+  const label = wallWord('source');
+  sourceRow.setAttribute('aria-label', label);
+  sourceRow.append(el('span', '', label));
+  for (const { name, count } of items) {
+    const active = source === name;
+    const btn = el('button', '', name);
+    btn.dataset.source = name;
+    btn.setAttribute('aria-pressed', String(active));
+    btn.title = wallWord(active ? 'clearSource' : 'filterSource', { name });
+    btn.setAttribute('aria-label', btn.title);
+    btn.append(el('small', '', count));
+    btn.onclick = () => navigate(page.suggested ? filters : [], [''], false, chosenDate, active ? '' : name);
+    sourceRow.append(btn);
+  }
 }
 function showTagResults() {
   if (!bubble) return;
@@ -309,7 +337,10 @@ function showTagResults() {
   const target = related ? currentTape() : $('findTags');
   if (!target || (related && !siblings.length) || !page.tags.length) return closeBubble();
   const needle = $('tagSearch').value.trim().normalize('NFC').toLowerCase();
-  const list = related ? siblings : page.tags.filter(t => t.name.toLowerCase().includes(needle));
+  const matches = related ? [] : page.tags.filter(t => t.name.toLowerCase().includes(needle));
+  const list = related ? siblings : matches.filter(t => !isSource(t.name));
+  const focusedSource = document.activeElement?.dataset?.source;
+  showSources(matches.filter(t => isSource(t.name)));
   const cols = tagColumns();
   const size = cols * (related ? 2 : 4);
   tagPage = Math.max(0, Math.min(tagPage, Math.ceil(list.length / size) - 1));
@@ -332,13 +363,16 @@ function showTagResults() {
     };
     results.append(btn);
   });
-  $('noTags').hidden = !!list.length;
+  $('noTags').hidden = !!(related ? list.length : matches.length);
   finder.setAttribute('aria-label', related ? wallWord('relatedTags', { name: filters[0] }) : wallWord('findTags'));
   target.setAttribute('aria-expanded', 'true');
   finder.hidden = false;
   placeBubble(finder, target);
   if (focused && document.activeElement === document.body) {
     [...results.children].find(b => b.dataset.tag === focused)?.focus({ preventScroll: true });
+  }
+  if (focusedSource && document.activeElement === document.body) {
+    [...sourceRow.children].find(b => b.dataset.source === focusedSource)?.focus({ preventScroll: true });
   }
 }
 $('tagPrev').onclick = () => { tagPage--; showTagResults(); };
@@ -353,7 +387,7 @@ $('tagSearch').oninput = () => { tagPage = 0; showTagResults(); };
 $('tagSearch').onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing) {
     e.preventDefault();
-    results.children[0]?.click();
+    (results.children[0] || sourceRow.children[1])?.click();
   }
 };
 function drawTags() {
@@ -361,7 +395,7 @@ function drawTags() {
   closeIcons();
   // 二级签只跟着主签换组。切换子签时保留同组的签、张数、顺序和页码。
   if (!filters.length || !page.suggested) siblings = [];
-  else if (filters.length === 1) siblings = page.related || [];
+  else if (filters.length === 1) siblings = (page.related || []).filter(t => !isSource(t.name));
   const left = rail.scrollLeft;
   const focusedTag = rail.contains(document.activeElement) ? document.activeElement.dataset.tag : undefined;
   const previousTag = currentTape()?.dataset.tag;
@@ -374,19 +408,27 @@ function drawTags() {
   const created = new Map();
   $('findTags').hidden = !page.tags.length;
   // 旧主机没有推荐列表时仍沿用单标签切换。
-  let shown = page.tags;
+  let shown = page.tags.filter(t => !isSource(t.name));
   if (page.suggested) {
-    if (!filters.length) mainNames = page.suggested;
+    // 只选来源时，related 才是这批主签在来源内的张数。继续选内容时保留这批签。
+    if (sourceMenu && sourceMenu.source !== source) sourceMenu = null;
+    if (!filters.length) {
+      const names = contentTags(page.suggested);
+      if (source) sourceMenu = { source, names, items: (page.related || []).filter(t => names.includes(t.name)) };
+      else mainNames = names;
+    }
     const all = new Map(page.tags.map(item => [item.name, item]));
-    const names = filters.length && !mainNames.includes(filters[0]) ? [filters[0], ...mainNames] : mainNames;
+    for (const item of sourceMenu?.items || []) if (all.has(item.name)) all.set(item.name, item);
+    const main = sourceMenu?.names || mainNames;
+    const names = filters.length && !main.includes(filters[0]) ? [filters[0], ...main] : main;
     shown = names.map(name => all.get(name)).filter(Boolean);
   }
   for (const [i, item] of [{ name: '', count: page.count }, ...shown].entries()) {
-    const name = item.name, active = name === (filters[0] || '');
+    const name = item.name, active = name === filters[0] || (!name && !filters.length && !source);
     const btn = tape(item, i, active);
     btn.onclick = () => selectMain(name);
     rail.append(btn);
-    if (active && filters.length > 1) localizeTag(btn, item.count);
+    if (active && (filters.length > 1 || source)) localizeTag(btn, item.count);
     if (name) created.set(name, { btn, rot: btn.style.getPropertyValue('--r') });
   }
   rail.scrollLeft = left;
@@ -607,7 +649,7 @@ const nearby = new IntersectionObserver(entries => {
 function renderCardTags(container, item, popNames = null) {
   if (!container) return;
   container.replaceChildren();
-  const list = item.tags || [];
+  const list = contentTags(item.tags || []);
   if (!list.length) {
     container.hidden = true;
     return;
@@ -824,6 +866,12 @@ function size(bytes) {
   return Math.ceil(bytes / 1024) + ' KB';
 }
 function updateFooter() {
+  clearSource.hidden = !source;
+  if (source) {
+    clearSource.textContent = source + ' ×';
+    clearSource.title = wallWord('clearSource', { name: source });
+    clearSource.setAttribute('aria-label', clearSource.title);
+  }
   $('dateFilter').hidden = page.scope !== 'wall';
   $('dateValue').textContent = chosenDate;
   $('wallDateInput').value = chosenDate;
@@ -831,13 +879,13 @@ function updateFooter() {
   $('clearDate').hidden = !chosenDate;
   $('space').innerHTML = icon('stack');
   const count = wallCount('photoCount', page.count);
-  $('space').append(wallWord('spaceSummary', { count: filters.length ? page.total + ' / ' + count : count, size: size(page.bytes) }));
+  $('space').append(wallWord('spaceSummary', { count: filters.length || source ? page.total + ' / ' + count : count, size: size(page.bytes) }));
   $('pages').hidden = !page.nextCursor && cursors.length === 1;
   $('number').textContent = cursors.length + ' / ' + Math.ceil(page.total / 60);
   $('prev').disabled = cursors.length === 1;
   $('next').disabled = !page.nextCursor;
   $('empty').hidden = page.items.length > 0;
-  hintKey = chosenDate ? 'emptyDay' : 'emptyHint';
+  hintKey = source && filters.length ? 'emptySource' : chosenDate ? 'emptyDay' : 'emptyHint';
   $('hint').textContent = wallWord(hintKey);
   $('retry').hidden = true;
 }
@@ -847,9 +895,10 @@ function listErrorKey(status) {
   return 'connectFailed';
 }
 function canRefresh() { return !busy && !drag && !loading && !editor.open && !document.querySelector('dialog[open]'); }
-async function navigate(selection, stack, keep = false, requestedDate = chosenDate) {
+async function navigate(selection, stack, keep = false, requestedDate = chosenDate, requestedSource = source) {
   if (!canRefresh()) return;
   let next = Array.isArray(selection) ? selection : (selection ? [selection] : []);
+  if (next.length && !page?.suggested) requestedSource = '';
   loading = true;
   refreshDue = false;
   if (!page) {
@@ -859,7 +908,8 @@ async function navigate(selection, stack, keep = false, requestedDate = chosenDa
   try {
     let data;
     for (;;) {
-      const res = await api.list({ tag: next.length > 1 ? next : next[0] || '', cursor: stack.at(-1),
+      const query = requestedSource ? [...next, requestedSource] : next;
+      const res = await api.list({ tag: query.length > 1 ? query : query[0] || '', cursor: stack.at(-1),
         ...(requestedDate && { date: requestedDate }) });
       if (res.status !== 200) {
         const err = new Error(wallWord(listErrorKey(res.status)));
@@ -867,8 +917,14 @@ async function navigate(selection, stack, keep = false, requestedDate = chosenDa
         throw err;
       }
       data = res.data;
-      if (next.length > 1 && !data.suggested) next = next.slice(0, 1);
+      if (query.length > 1 && !data.suggested) { next = next.slice(0, 1); requestedSource = ''; }
       if (data.items.length) break;
+      if (requestedSource && !data.total) {
+        // 来源与内容没有交集时保留选择，让用户看到空结果。手动摘掉最后一个来源后才回退。
+        const present = name => data.tags.some(t => t.name === name);
+        if (!present(requestedSource)) { requestedSource = ''; stack = ['']; keep = false; continue; }
+        if (next.every(present)) { stack = ['']; break; }
+      }
       if (next.length && !data.total) { next = next.slice(0, -1); stack = ['']; }
       else if (stack.length > 1) stack = stack.slice(0, -1);
       else break;
@@ -886,15 +942,16 @@ async function navigate(selection, stack, keep = false, requestedDate = chosenDa
     }
     chosenDate = requestedDate;
     filters = next;
+    source = requestedSource;
     // 「摘下标签」会写入相纸。组合筛选时让用户在编辑器里明确选择要摘哪一张。
-    tag = filters.length === 1 ? filters[0] : '';
+    tag = !source && filters.length === 1 ? filters[0] : '';
     cursors = stack;
     page = data;
     $('wall').dataset.loaded = 'true';
     const pop = pendingPopTags;
     pendingPopTags = null;
-    drawTags();
     updateFooter();
+    drawTags();
     if (changed) {
       finishPictureWait();
       waitingForPicture = !hadPage && data.items.length > 0;
@@ -952,10 +1009,10 @@ $('pickDate').onclick = () => {
 };
 $('wallDateInput').onchange = async () => {
   const date = $('wallDateInput').value;
-  if (date !== chosenDate) await navigate([], [''], false, date);
+  if (date !== chosenDate) await navigate([], [''], false, date, '');
   $('wallDateInput').value = chosenDate;
 };
-$('clearDate').onclick = () => navigate([], [''], false, '');
+$('clearDate').onclick = () => navigate([], [''], false, '', '');
 $('prev').onclick = () => page && navigate(filters, cursors.slice(0, -1));
 $('next').onclick = () => page && navigate(filters, [...cursors, page.nextCursor]);
 for (const button of document.querySelectorAll('[data-unit]')) button.onclick = () => {
@@ -1276,6 +1333,7 @@ function syncPreviewAlt() {
     : preview.status === 'failed' ? 'photoWall.missingOriginal'
     : 'photoWall.loadingOriginal';
   $('original').alt = ui.t(key);
+  if (preview.source) preview.source.textContent = wallWord('sourceName', { name: preview.sources });
 }
 function flipTransform(from, to) {
   if (!from || !to || !from.width || !from.height || !to.width || !to.height) return null;
@@ -1313,7 +1371,9 @@ async function showOriginal(index, sourceCard = null) {
   const wasOpen = detail.open;
   detailClosing = false;
   previewSourceId = item.assetId;
-  const turn = preview = { index, id: item.assetId, status: 'loading' };
+  const sources = item.tags.filter(isSource).join(' · ');
+  const turn = preview = { index, id: item.assetId, status: 'loading', sources,
+    source: sources ? el('small', 'photo-source') : null };
   $('saveOriginal').disabled = true;
   $('saveError').hidden = true;
   const img = $('original'), caption = detail.querySelector('figcaption');
@@ -1321,7 +1381,9 @@ async function showOriginal(index, sourceCard = null) {
   img.removeAttribute('src');
   syncPreviewAlt();
   caption.replaceChildren(el('time', '', item.labelDate || item.workDate), item.labelText || '');
-  if (item.tags.length) caption.append(el('small', '', item.tags.join(' · ')));
+  const tags = contentTags(item.tags);
+  if (tags.length) caption.append(el('small', '', tags.join(' · ')));
+  if (turn.source) caption.append(turn.source);
   $('earlier').disabled = index === 0;
   $('later').disabled = index === page.items.length - 1;
   if (!wasOpen) {

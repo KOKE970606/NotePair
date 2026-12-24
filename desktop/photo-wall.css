@@ -47,6 +47,8 @@ img { -webkit-user-drag: none; }
 #findTags { gap: 4px; white-space: nowrap; font: 15px var(--head); min-height: 36px; }
 #findTags:hover { color: #ff9879; }
 #findTags .icon { width: 19px; height: 19px; }
+.source-clear { min-height: 30px; font-size: 14px; white-space: nowrap; text-decoration: underline dashed; text-underline-offset: 4px; }
+.wall-bar .source-clear:hover { color: #ff9879; }
 #newTag { color: inherit; }
 #newTag .icon { width: 28px; height: 28px; }
 .tag { position: relative; isolation: isolate; font: 16px/1.32 var(--head); color: var(--ink); padding: 0 17px; gap: 7px; height: 38px; transform: rotate(var(--r)); min-width: 88px; white-space: nowrap; }
@@ -181,6 +183,14 @@ dialog p { color: #6e5e49; line-height: 1.7; }
 #tagResults .tag { min-width: 0; justify-content: start; padding-inline: 11px; gap: 4px; }
 #tagResults small { margin-left: auto; }
 #noTags { margin: 12px 0 4px; text-align: center; color: var(--quiet); }
+.source-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px;
+  margin: 10px 4px 0; padding-top: 6px; border-top: 1px dashed #aa9072;
+  font-size: 14px; color: var(--quiet);
+}
+.source-row button { gap: 6px; min-height: 28px; color: var(--ink); }
+.source-row button[aria-pressed=true] { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+.source-row small { color: var(--quiet); font-size: 13px; }
 #tagIcons { z-index: 56; padding: 10px 13px; }
 #iconChoices { display: flex; align-items: center; gap: 5px; }
 #iconChoices button { position: relative; min-width: 34px; height: 34px; padding: 0 6px; font: 15px var(--head); }
@@ -211,6 +221,7 @@ dialog p { color: #6e5e49; line-height: 1.7; }
 #original.zoom { max-width: none; max-height: none; cursor: zoom-out; }
 figcaption { min-width: 245px; padding-top: 9px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 figcaption time, figcaption small { display: block; color: #86755e; font-size: 14px; }
+figcaption .photo-source { margin-top: 3px; color: var(--quiet); font-size: 13px; }
 #earlier, #later { position: absolute; top: calc(50% - 20px); width: 40px; height: 40px; }
 #earlier { left: 4px; }
 #later { right: 4px; }
@@ -227,8 +238,8 @@ figcaption time, figcaption small { display: block; color: #86755e; font-size: 1
   #tagTrack { height: 9px; }
   #tagThumb::before { bottom: 2px; }
   .tag-actions { grid-area: 2 / 3 / 3 / 5; margin: 0; justify-self: end; color: var(--quiet); }
-  #findTags:hover, #newTag:hover, .tag-edge:hover:not(:disabled) { color: var(--accent); }
-  .wall-bar :is(.tag, .tag-edge, #findTags, #newTag):focus-visible { outline-color: #ab724f; }
+  #findTags:hover, #newTag:hover, .wall-bar .source-clear:hover, .tag-edge:hover:not(:disabled) { color: var(--accent); }
+  .wall-bar :is(.tag, .tag-edge, .source-clear, #findTags, #newTag):focus-visible { outline-color: #ab724f; }
   #dates { padding-top: 0; }
 }
 @media (max-width: 810px) {

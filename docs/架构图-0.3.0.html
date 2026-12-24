@@ -136,6 +136,7 @@ footer { color: var(--soft); font-size: 13px; }
   <p><strong>个人分支 · 生成图归档</strong>　在已安装的单机版「我的 AI」中分别开启，默认关闭。<code>personal-model</code> 保存 <code>codexPhotos</code> 和 <code>antigravityPhotos</code>，<code>settings</code> 返回合计进度。仅在已安装的单机版中通过私有连接开放 <code>/api/admin/photo-archive</code>。熊 CLI 的 <code>photo archive</code> 只查开关和进度，明确授权后才用 <code>--antigravity on</code> 开启新来源。检核与自部署主机不扫描。</p>
   <p>先处理 Codex 的 <code>generated_images/&lt;UUID&gt;</code> 自动命名 PNG，再处理 Antigravity 的 <code>~/.gemini/antigravity/brain/&lt;UUID&gt;</code> 中主题与毫秒时间戳符合规则的 JPG、PNG。核对保存时间，排除可疑截图、链接和嵌套目录。不读对话和上传目录。按拍摄日或生成日归档。</p>
   <p>各来源从新到旧，本机跨来源查重 → 私有进程管道 <code>codex:preview</code> 与 <code>codex:jpeg</code> 重编无元数据缩略图 → 核对 MiniMax 订阅余量 → M3.1 Flash 筛选、去重、贴签 → 照片墙。最长边 448 像素，每批最多 4 张，批次间隔至少一分钟，不限每日次数。5 小时或周用量达到 85% 或查询失败暂停。</p>
+  <p>本机按中英文整词表合并新归档的近义签。来源保留在原标签索引中，详情与筛选单列，卡片和推荐位只展示内容。手工贴签保持原文。历史照片由熊 CLI 预览并经确认后改签，无需重新发图。</p>
   <p>图片副本沿用原图备份，<code>note_assets.wall_only=1</code> 隔离手账和每日整理。<code>codex_photo_results</code> 保存指纹与处理结果。旧库 <code>codex_photo_budget</code> 保留且停用。关闭开关或撕掉副本不改原图。</p>
   <p>开发检核用 <code>检核单机版.bat</code> → <code>check-solo.mjs</code> → <code>main.cjs --solo-check</code>。仅开发环境启用，每次在 <code>.tmp/solo-check/</code> 下开新目录，直接打开面板和设置，不启用收纳盒。收起面板时退出。</p>
   <p><strong>自部署版</strong>　主机 ZIP 监听本机 16831，也可主动选择可信局域网。管理页仅主机本机可用。客户端填写地址并登录。主机和客户端分别使用本机应用数据目录里的 <code>DouBearHost\journal</code> 和 <code>DouBearClient</code>。</p>

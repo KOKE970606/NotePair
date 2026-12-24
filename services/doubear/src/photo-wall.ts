@@ -4,6 +4,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { isValidDateKey, SKETCH_COLOR, type ApiResult, type NoteAssetRow, type NoteStore } from './notes.ts';
+import { isPhotoSource } from './photo-labels.ts';
 
 // 历史和新相纸用同一个索引。游标只定位，不决定账号或数据范围。
 const VISIBLE = 'a.user_id = ? AND a.work_date <= ? AND a.note_id IS NULL AND a.deleted = 0';
@@ -50,7 +51,8 @@ function parseCursor(raw: string): Cursor | null {
 
 // 每轮优先照顾还没被前几张签覆盖的照片。用新增张数乘以新增占比，避免近义签占满顶栏。
 function suggestTags(groups: Map<string, string[]>, total: number, refining: boolean) {
-  const choices = [...groups].filter(([, ids]) => ids.length < total);
+  // 来源保留在筛选和计数里，不参与内容推荐的覆盖计算。
+  const choices = [...groups].filter(([tag, ids]) => ids.length < total && !isPhotoSource(tag));
   const covered = new Set<string>();
   const suggested: string[] = [];
   while (suggested.length < 5) {

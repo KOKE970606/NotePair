@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { NoteStore } from '../src/notes.ts';
-import { listPhotos, photoGone, purgePhoto, tagPhoto } from '../src/photo-wall.ts';
+import { listPhotos, listWallPhotos, photoGone, purgePhoto, tagPhoto } from '../src/photo-wall.ts';
 import { DouBearStore } from '../src/store.ts';
 
 test('照片墙按全墙新增覆盖推荐，组合取交集，翻页保持推荐，保留低频签', async () => {
@@ -51,6 +51,50 @@ test('照片墙按全墙新增覆盖推荐，组合取交集，翻页保持推�
   } finally {
     db.close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('照片来源保留标签和筛选计数，不挤占五个内容推荐，选择来源后仍可按内容细分', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-wall-sources-'));
+  const db = new DouBearStore(root);
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  const store = new NoteStore(db.db, db.noteAssetsDir);
+  const add = db.db.prepare(`INSERT INTO note_assets
+    (user_id, asset_id, work_date, name, mime, ext, byte_size, wall_only, created_at, updated_at)
+    VALUES ('alice', ?, '2026-01-01', '图.png', 'image/png', 'png', ?, 1, 'now', 'now')`);
+  const tag = db.db.prepare("INSERT INTO note_photo_tags (user_id, asset_id, tag) VALUES ('alice', ?, ?)");
+  const sources = ['Antigravity', 'Codex'], content = ['海报', '水彩', '夜景', '列车', '山林'].sort();
+  let n = 0;
+  for (const source of sources) for (const name of content) {
+    const id = 'photo-src-' + ++n;
+    add.run(id, 100 + n);
+    tag.run(id, source);
+    tag.run(id, name);
+  }
+  for (const scope of ['', 'all', 'wall']) {
+    const list = async (filter = '') => {
+      const query = new URLSearchParams(filter);
+      if (scope) query.set('scope', scope);
+      const read = scope === 'wall' ? listWallPhotos : listPhotos;
+      const response = await read(store, 'alice', '2026-01-01', query);
+      assert.equal(response.status, 200);
+      return response.body as any;
+    };
+    const all = await list('limit=1');
+    assert.deepEqual(all.suggested, content);
+    for (const source of sources) {
+      assert.equal(all.tags.find((item: any) => item.name === source).count, 5);
+      const selected = await list('tag=' + source);
+      assert.equal(selected.total, 5);
+      assert.deepEqual(selected.suggested, content);
+      const both = await list('tag=' + source + '&tag=水彩');
+      assert.equal(both.total, 1);
+      assert.deepEqual(both.items[0].tags, [source, '水彩']);
+      assert.equal(both.items[0].rowVersion, 1);
+    }
+    const watercolor = await list('tag=水彩');
+    assert.deepEqual(watercolor.suggested, []);
+    assert.deepEqual(watercolor.related, sources.map(name => ({ name, count: 1 })));
   }
 });
 

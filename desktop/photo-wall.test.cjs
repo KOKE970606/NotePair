@@ -64,6 +64,7 @@ function setup(photos, options = {}) {
       addEventListener() {},
       focus() { node._focused = true; },
       append(...items) { this.children.push(...items); },
+      before(item) { this._before = item; },
       replaceChildren(...items) { this.children = [...items]; },
       querySelector(selector) {
         if (selector === '.missing') return this.querySelectorAll('.missing')[0] || null;
@@ -314,6 +315,115 @@ test('顶栏固定，气泡切换和取消子签，找标签直达低频签，�
   await rail.children[0].onclick();
   assert.equal(cards.size, 5);
   assert.ok(calls.every(([name]) => name === 'list'));
+});
+
+test('来源不占相纸的三个内容签和溢出计数，详情另列原名，切换语言或翻图不串来源', async () => {
+  const photos = [['Codex', '海边', '插画', '配色', '日落', 'Antigravity'], ['codex'], ['Codex 示例']].map((tags, i) =>
+    ({ assetId: 'p' + i, tags, workDate: '2026-12-20', rowVersion: 1 }));
+  const { nodes, cards, calls, ui } = setup(photos);
+  await tick();
+  const card = cards.get('p0'), caption = nodes.detail.querySelector('figcaption');
+  assert.deepEqual(card._tagsBox.children.map(t => t.textContent), ['海边', '插画', '配色', '+1']);
+  assert.equal(card._tagsBox.lastChild.title, '日落');
+  assert.equal(card.title, '海边 · 插画 · 配色 · 日落');
+  assert.equal(cards.get('p1')._tagsBox.hidden, true);
+  assert.equal(cards.get('p2')._tagsBox.children[0].textContent, 'Codex 示例');
+  assert.deepEqual(nodes.tags.children.map(t => t.dataset.tag), ['', '海边', '插画', '配色', '日落', 'Codex 示例']);
+  card.ondblclick({});
+  await tick();
+  assert.equal(caption.children[2].textContent, '海边 · 插画 · 配色 · 日落');
+  assert.equal(caption.lastChild.textContent, '来源 · Codex · Antigravity');
+  const before = calls.length;
+  ui.set('en');
+  assert.equal(calls.length, before);
+  assert.equal(caption.lastChild.textContent, 'Source · Codex · Antigravity');
+  await nodes.later.onclick();
+  assert.equal(caption.children.length, 3);
+  assert.equal(caption.lastChild.textContent, 'Source · codex');
+  await nodes.later.onclick();
+  assert.equal(caption.lastChild.textContent, 'Codex 示例');
+});
+
+test('来源可搜索、切换并单独清除，与主签和关联签组合时不改相纸，空交集不放宽筛选', async () => {
+  const photos = [['cOdEx', '插画', '海边'], ['cOdEx', '插画'], ['Antigravity', '插画'], ['海边'], ['cOdEx']].map((tags, i) =>
+    ({ assetId: 'p' + i, tags, workDate: '2026-12-20', rowVersion: 1 }));
+  const { nodes, cards, calls, ui } = setup(photos, { recommendations: tags => tags.length === 1 && tags[0] === 'cOdEx' ? {
+    suggested: ['插画', '海边'], related: [{ name: '插画', count: 2 }, { name: '海边', count: 1 }],
+  } : {
+    suggested: ['Antigravity', '插画', 'cOdEx'], related: [{ name: 'cOdEx', count: 2 }, { name: '海边', count: 1 }],
+  } });
+  await tick();
+  const row = nodes.tagFinder.lastChild, clear = nodes.findTags._before;
+  const choose = name => row.children.find(t => t.dataset.source === name).onclick();
+  const main = () => nodes.tags.children[1].onclick();
+  const counts = () => nodes.tags.children.slice(1).map(t => Number(t.lastChild.textContent));
+  assert.deepEqual(nodes.tags.children.map(t => t.dataset.tag), ['', '插画']);
+  assert.deepEqual(counts(), [3]);
+  nodes.findTags.onclick();
+  assert.equal(row.children[0].textContent, '来源');
+  assert.deepEqual(nodes.tagResults.children.map(t => t.dataset.tag), ['插画', '海边']);
+  nodes.tagSearch.value = 'CODEX';
+  nodes.tagSearch.oninput();
+  assert.equal(nodes.tagResults.children.length, 0);
+  assert.equal(nodes.noTags.hidden, true);
+  await choose('cOdEx');
+  assert.equal(calls.at(-1)[1], 'cOdEx');
+  assert.deepEqual(counts(), [2, 1]);
+  assert.equal(clear.textContent, 'cOdEx ×');
+  assert.equal(row.children[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(cards.get('p0')._menuItems.untag.hidden, true);
+  ui.set('en');
+  assert.equal(row.children[0].textContent, 'Source');
+  assert.equal(clear.title, 'Clear source filter for cOdEx');
+  await main();
+  assert.deepEqual(counts(), [2, 1]);
+  assert.equal(row.hidden, true);
+  assert.deepEqual(nodes.tagResults.children.map(t => t.dataset.tag), ['海边']);
+  await nodes.tagResults.children[0].onclick();
+  assert.deepEqual([...calls.at(-1)[1]], ['插画', '海边', 'cOdEx']);
+  assert.deepEqual([...cards.keys()], ['p0']);
+  nodes.findTags.onclick();
+  await choose('Antigravity');
+  assert.deepEqual([...calls.at(-1)[1]], ['插画', '海边', 'Antigravity']);
+  assert.deepEqual(counts(), [0]);
+  assert.equal(nodes.empty.hidden, false);
+  assert.match(nodes.hint.textContent, /No images from this source/);
+  assert.equal(nodes.tags.children[1].querySelector('span').textContent, '插画 · 海边');
+  await clear.onclick();
+  assert.equal(clear.hidden, true);
+  assert.deepEqual([...calls.at(-1)[1]], ['插画', '海边']);
+  await choose('cOdEx');
+  await choose('cOdEx');
+  assert.equal(clear.hidden, true);
+  assert.deepEqual([...calls.at(-1)[1]], ['插画', '海边']);
+  await choose('Antigravity');
+  await nodes.tags.children[0].onclick();
+  assert.equal(clear.hidden, true);
+  assert.equal(cards.size, photos.length);
+  assert.ok(calls.every(([op]) => op === 'list'));
+});
+
+test('只有来源时仍能按来源找图，贴签只提交手动修改的内容', async () => {
+  const photos = [['Codex'], ['Antigravity']].map((tags, i) =>
+    ({ assetId: 'p' + i, tags, workDate: '2026-12-20', rowVersion: 1 }));
+  const { nodes, cards, calls } = setup(photos, { recommendations: () => ({ suggested: [], related: [] }) });
+  await tick();
+  assert.equal(nodes.tags.children.length, 1);
+  assert.equal(nodes.findTags.hidden, false);
+  nodes.findTags.onclick();
+  assert.equal(nodes.noTags.hidden, true);
+  await nodes.tagFinder.lastChild.children[1].onclick();
+  assert.deepEqual([...cards.keys()], ['p0']);
+  nodes.closeFinder.onclick();
+  cards.get('p0').oncontextmenu({ preventDefault() {} });
+  assert.equal(nodes.choices.children[0].getAttribute('aria-pressed'), 'true');
+  nodes.newName.value = '海报';
+  nodes.tagForm.onsubmit({ preventDefault() {} });
+  await tick();
+  assert.deepEqual(photos[0].tags, ['Codex', '海报']);
+  assert.deepEqual(calls.filter(([op]) => op !== 'list'), [['add', 'p0', '海报']]);
+  assert.equal(cards.get('p0')._tagsBox.children[0].textContent, '海报');
+  assert.equal(nodes.findTags._before.hidden, false);
 });
 
 test('二级签翻页、同级切换和返回本页，旧页没有的标签仍可全墙搜', async () => {

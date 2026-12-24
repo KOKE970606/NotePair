@@ -61,6 +61,11 @@
       scrollRight: ["向右翻标签", "Scroll tags right"],
       allPhotos: ["全部", "All photos"],
       findTags: ["找标签", "Find tags"],
+      source: ["来源", "Source"],
+      sourceName: ["来源 · {name}", "Source · {name}"],
+      filterSource: ["只看来自 {name} 的图片", "Show images from {name}"],
+      clearSource: ["取消 {name} 来源筛选", "Clear source filter for {name}"],
+      emptySource: ["这个来源下没有符合所选标签的图片。", "No images from this source match the selected tags."],
       closeFinder: ["收回标签列表", "Close tag list"],
       relatedTags: ["「{name}」的关联标签", "Tags related to “{name}”"],
       changeIcon: ["更换「{name}」的图标", "Change icon for “{name}”"],
@@ -156,7 +161,7 @@
       guideTitle: ["翻翻相纸", "Using Photo Wall"],
       guideIntro: ["面板相纸和涂鸦板里的图片同步后都会收在这里。同一张原图只显示一次。点右下角的日历找某一天，点日、月、年换一种排法。", "Synced photos and sketchboard images appear here once per distinct original. Use the calendar at bottom right to find a day. D, M and Y change the grouping."],
       guideView: ["双击看原图和完整批注，按左右键翻看。点「洗一张出来」把原图存到电脑。单击可以多选，也能从空白处框选，按 Shift 连选。", "Double-click to view the original photo and full caption, and use Left/Right keys to browse. Click “Save a copy” to save the original file. Click to select multiple photos, drag on empty space to box-select, or Shift-click to select a range."],
-      guideTags: ["点顶部胶带签，再点气泡里的签，找同时贴了两张签的照片。再点一次取消，点「全部」重来。「找标签」能查所有签。右键点胶带签换图标，选「自动」恢复。拖相纸到签上归类，右键点相纸可贴多张签。", "Choose a tape tag, then a tag in its bubble to see photos with both. Click it again to clear it, or All photos to reset. Find tags searches all tags. Right-click a tape tag to change its icon, or choose Auto to reset it. Drag photos onto a tag or right-click a photo to add several tags."],
+      guideTags: ["点顶部胶带签，再点气泡里的签，找同时贴了两张签的照片。再点一次取消，点「全部」重来。「找标签」里可以另选来源，点来源旁的 × 取消。右键点胶带签换图标，选「自动」恢复。拖相纸到签上归类，右键点相纸可贴多张签。", "Choose a tape tag, then a tag in its bubble to see photos with both. Click again to clear it, or All photos to reset. In Find tags you can also filter by source. Click × beside the source to clear it. Right-click a tape tag to change its icon or choose Auto to reset it. Drag photos onto a tag or right-click a photo to add several tags."],
       guideDelete: ["全墙贴签和摘签会同步到同图的所有日期，选定日期后只改当天。涂鸦板里的图片和多处使用的照片不能从这里撕掉。撕掉独立相纸会永久删除对应日期的相纸和主机原图。", "Tag changes apply across dates on the full wall and only to the selected day in date view. Sketchboard images and photos used more than once are protected here. Deleting a standalone photo permanently removes that day’s card and the original on the host."],
     });
 
