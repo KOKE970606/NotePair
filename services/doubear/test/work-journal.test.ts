@@ -315,12 +315,137 @@ test('首次等待扫码时按分钟重查，十次后恢复普通重试间隔�
   assert.equal(db.prepare('SELECT * FROM work_lark_cursor').get(), undefined);
 });
 
+test('旧飞书进度保留账号，重扫中断后从原窗口恢复，已写片段不重发，升级只生效一次', async t => {
+  const { db, mock, create, notes } = await fixture(t);
+  mock.events = [];
+  const account = 'a'.repeat(64), first = Date.UTC(2016, 0, 1), day = 1440 * minute;
+  const windows: { start: number; end: number; account?: string }[] = [];
+  const old = { source: 'lark' as const, time: mock.now - 5000, selfSent: true, project: '飞书', user: '已核对画册尺寸' };
+  const hits = [old];
+  const open = () => create({ lark: async ({ start, end, account: bound }: typeof windows[number]) => {
+    windows.push({ start, end, account: bound });
+    return { account, events: hits };
+  } });
+  const existing = open();
+  await existing.setEnabled(true, true);
+  await existing.tick();
+  existing.stop();
+  assert.equal(mock.requests.length, 1);
+  const before = db.prepare("SELECT digest FROM work_seen WHERE user_id='test'").get()!;
+  const note = notes.listByDate('test', mock.day)[0].note_id;
+  // 复现旧版已扫到历史起点、实际漏掉本人 TEXT 的状态。保留已有手账和去重记录。
+  db.prepare('INSERT OR REPLACE INTO work_lark_cursor VALUES(?,?,?,?,?)').run('test', account, first, mock.now, day);
+  db.prepare('INSERT INTO work_lark_cursor VALUES(?,?,?,?,?)').run('other', 'other-account', first, mock.now, day);
+  const saved = (id = 'test') => db.prepare('SELECT * FROM work_lark_cursor WHERE user_id=?').get(id)!;
+  const legacy = saved(), other = saved('other');
+  hits.push({ ...old, time: mock.now - 2000, user: '需要试印' });
+  // 模拟手账已写、提交游标时崩溃。下一次仍须重新核对旧窗口。
+  db.exec("CREATE TEMP TRIGGER fail_cursor BEFORE INSERT ON work_lark_cursor BEGIN SELECT RAISE(ABORT,'模拟中断'); END");
+  const interrupted = open();
+  await interrupted.tick();
+  interrupted.stop();
+  db.exec('DROP TRIGGER fail_cursor');
+  assert.deepEqual(saved(), legacy);
+  assert.deepEqual(windows[1], { start: mock.now - day, end: mock.now, account });
+  assert.equal(mock.requests.length, 2);
+  const sent = mock.requests[1].messages[1].content;
+  assert.match(sent, /需要试印/);
+  assert.doesNotMatch(sent, /已核对画册尺寸/);
+  assert.match(noteView(notes.get('test', note)!).plainText, /深蓝.*\n.*等待试印/);
+  const restored = open();
+  await restored.tick();
+  restored.stop();
+  assert.deepEqual(windows[2], windows[1]);
+  assert.equal(saved().account, 'search-v2:' + account);
+  assert.equal(saved().oldest, mock.now - day);
+  assert.deepEqual(saved('other'), other);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM work_seen WHERE user_id='test'").get()!.n, 2);
+  assert.ok(db.prepare("SELECT 1 FROM work_seen WHERE user_id='test' AND digest=?").get(before.digest));
+  assert.equal(notes.listByDate('test', mock.day).length, 1);
+  const resumed = open();
+  await resumed.tick();
+  assert.deepEqual(windows[3], { start: mock.now - 3 * day, end: mock.now - day, account });
+  assert.equal(mock.requests.length, 2);
+});
+
+test('飞书重扫前拒绝切换旧账号，不因登录失败、网络失败或停用覆盖旧进度', async t => {
+  const { createWorkLarkSync } = await import('../src/work-lark-sync.ts');
+  const { db, mock } = await fixture(t);
+  const original = 'a'.repeat(64);
+  createWorkLarkSync(db, 'test', async () => ({ events: [] }));
+  db.prepare('INSERT INTO work_lark_cursor VALUES(?,?,?,?,?)').run('test', original, mock.now - minute, mock.now, minute);
+  const previous = db.prepare('SELECT * FROM work_lark_cursor').get();
+  let active = true;
+  const sync = createWorkLarkSync(db, 'test', async p => {
+    assert.equal(p.account, original);
+    return { events: [event(mock.day)], account: 'b'.repeat(64) };
+  });
+  assert.deepEqual(await sync.collect(mock.now, () => active), []);
+  sync.complete();
+  assert.equal(sync.issue(), 'unavailable');
+  assert.equal(sync.due(), mock.now + 15 * minute);
+  const interrupted = createWorkLarkSync(db, 'test', async () => {
+    active = false;
+    return { events: [], account: original };
+  });
+  await interrupted.collect(mock.now, () => active);
+  interrupted.complete();
+  const failed = createWorkLarkSync(db, 'test', async () => { throw Error('断网'); });
+  await failed.collect(mock.now, () => true);
+  failed.complete();
+  assert.equal(failed.issue(), 'retry');
+  assert.deepEqual(db.prepare('SELECT * FROM work_lark_cursor').get(), previous);
+});
+
+test('飞书断网按分钟重试三次，持续失败等十五分钟；成功重置，历史扫完每小时检查', async t => {
+  const { createWorkLarkSync } = await import('../src/work-lark-sync.ts');
+  const { db } = await fixture(t);
+  let time = Date.UTC(2016, 0, 2, 12), calls = 0, offline = true;
+  const sync = createWorkLarkSync(db, 'test', async () => {
+    calls++;
+    if (offline) return { events: [], issue: 'retry' };
+    return { events: [], account: 'a'.repeat(64) };
+  });
+  for (const wait of [1, 1, 1, 15, 15]) {
+    await sync.collect(time, () => true);
+    sync.complete();
+    assert.equal(sync.due(), time + wait * minute);
+    const before = calls;
+    time = sync.due();
+    await sync.collect(time - 1, () => true);
+    assert.equal(calls, before);
+  }
+  assert.equal(db.prepare('SELECT * FROM work_lark_cursor').get(), undefined);
+  offline = false;
+  await sync.collect(time, () => true);
+  sync.complete();
+  assert.equal(sync.pending(), true);
+  assert.equal(sync.due(), time + minute);
+  await sync.collect(time + minute, () => true);
+  sync.complete();
+  assert.equal(sync.pending(), false);
+  assert.equal(sync.issue(), undefined);
+  assert.equal(sync.due(), time + 60 * minute);
+  await sync.collect(sync.due() - 1, () => true);
+  assert.equal(calls, 7);
+  time = sync.due();
+  offline = true;
+  await sync.collect(time, () => true);
+  assert.equal(sync.due(), time + minute);
+  offline = false;
+  await sync.collect(time + minute, () => true);
+  sync.complete();
+  assert.equal(sync.due(), time + 61 * minute);
+  assert.equal(calls, 9);
+});
+
 test('飞书窗口按完整进度入库，超限切半，重启续读，不切换账号，不永久跳过旧记录', async t => {
   const { createWorkLarkSync } = await import('../src/work-lark-sync.ts');
   const { db, mock } = await fixture(t);
   const account = 'a'.repeat(64);
   const intervals: number[][] = [];
   const open = () => createWorkLarkSync(db, 'test', async p => {
+    assert.equal(p.account, intervals.length ? account : undefined);
     intervals.push([p.start, p.end]);
     if (intervals.length === 1) return { events: [], account, issue: 'partial' };
     return { events: [], account };

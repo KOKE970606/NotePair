@@ -59,6 +59,30 @@ test('飞书仅以本人身份按发送人搜索，跨页去重、去高亮、�
   assert.deepEqual(JSON.parse(calls[2].args[4]), { user_id_type: 'open_id', page_size: 30, page_token: 'more+1=' });
 });
 
+test('兼容真实大写 TEXT 卡片，去掉群名、发送人及高亮，正文保留普通冒号，不保留身份', async () => {
+  const card = (i: number, value: string, meta = {}) => hit(i, value, { type: 'TEXT', ...meta });
+  const mock = fake(me, ok([
+    card(1, '私聊对象\n样例甲: 完成了<h>画册</h>打样'),
+    card(2, '样例乙, 样例丙, 样例甲\r\n样例甲: 进度：正在试印'),
+    card(3, '样例甲：明天确认封面'), card(4, '封面待确认', { type: 'Text' }),
+    card(5, '样例甲: 图片', { type: 'IMAGE' }), card(6, '样例甲: 帖子', { type: 'POST' }),
+    card(7, '群名\n样例甲: 本人发言', { from_id: 'ou_other' }),
+    card(8, '群名\n样例乙: 别人发言'), card(9, '群名\n样例甲: 转发：收到'),
+    card(10, '群名\n样例甲: @样例乙 请调整'), card(11, '群名\n样例甲: 这是样例甲的答复'),
+    card(12, '群名\n样例甲: 已确认\n样例乙: 其他发言'), card(13, '群名\n样例甲: 验证码 12345'),
+    card(14, '群名\n样例甲: 点击 https://example.invalid'), card(15, '群名\n样例甲: 复核 ou_other'),
+    card(16, '未知发件人: 忽略'), card(17, '群名\n样例甲同事: 忽略'),
+    card(18, '样例甲: 会话标题\n缺少本人发送人行'),
+  ]), me);
+  const result = await readWorkLark({ ...options, run: mock.run });
+  assert.equal(result.issue, undefined);
+  assert.deepEqual(result.events.map(e => e.user), ['完成了画册打样', '进度：正在试印', '明天确认封面', '封面待确认']);
+  assert.ok(result.events.every(e => e.selfSent === true));
+  assert.doesNotMatch(JSON.stringify(result), /样例|群名|对象|验证码|ou_other|example/);
+  assert.deepEqual(await readWorkLark({ ...options, run: fake(me, ok([card(1, '群名\n未知格式')]), me).run }),
+    { events: [], issue: 'retry' });
+});
+
 test('他人发送、身份不符、附件或非纯文字命中在读取搜索片段前丢弃，忽略额外正文', async () => {
   const invalid = [{ from_id: 'ou_other' }, { from_id: 'ou_ME' }, { from_id: undefined }, { from_id: 'cli_bot' },
     { type: 'post' }, { type: 'file' }, { type: 'merge_forward' }, { type: 'image' },
@@ -130,4 +154,26 @@ test('飞书多页读取中停用或失败均丢弃已读结果，不继续请�
   const never = fake();
   await readWorkLark({ ...options, run: never.run, active: () => false });
   assert.equal(never.calls.length, 0);
+});
+
+test('搜索遇临时断线先复核账号，只在原时间窗重试当前页一次', async () => {
+  const lost = new Error('search-transport');
+  const first = ok([hit(0)], { has_more: true, page_token: 'second' });
+  const mock = fake(me, first, lost, me, ok([hit(2)]), me);
+  const result = await readWorkLark({ ...options, run: mock.run });
+  assert.equal(result.events.length, 2);
+  assert.equal(result.issue, undefined);
+  assert.equal(mock.calls.length, 6);
+  assert.deepEqual(mock.calls[2], mock.calls[4]);
+  assert.equal(mock.calls[3].args[0], 'whoami');
+  const repeated = fake(me, first, lost, me, lost);
+  assert.deepEqual(await readWorkLark({ ...options, run: repeated.run }), { events: [], issue: 'retry' });
+  assert.equal(repeated.calls.length, 5);
+  const changed = fake(me, lost, { ...me, profile: '新账号' });
+  assert.deepEqual(await readWorkLark({ ...options, run: changed.run }), { events: [], issue: 'unavailable' });
+  assert.equal(changed.calls.length, 3);
+  const paused = fake(me, lost);
+  assert.deepEqual(await readWorkLark({ ...options, run: paused.run, active: () => paused.calls.length < 2 }),
+    { events: [], issue: 'retry' });
+  assert.equal(paused.calls.length, 2);
 });

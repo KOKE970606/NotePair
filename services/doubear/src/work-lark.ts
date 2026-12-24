@@ -17,6 +17,7 @@ const digest = (...ids: string[]) => createHash('sha256').update(JSON.stringify(
 const unavailable = (): never => { throw Error('unavailable'); };
 const retry = (): never => { throw Error('retry'); };
 const PAGE = 30, PAGES = 4;
+const transport = 'search-transport';
 
 // 个人版只认本机 npm 官方包中的原生程序。绕过 cmd、PATH、自动安装和自动恢复脚本。
 const runCli: Run = async (args, input, active, profile) => {
@@ -38,6 +39,7 @@ const runCli: Run = async (args, input, active, profile) => {
     }, (error, output) => {
       clearInterval(timer);
       // 原始异常、stderr 和命令行可能含个人信息，全部在此丢弃。
+      if (error && (error.killed || error.code === 4)) return reject(Error(transport));
       if (error) return reject(Error([2, 3, 6, 10, 'ENOENT', 'EACCES'].includes(error.code ?? '') ? 'unavailable' : 'retry'));
       try { resolve(JSON.parse(output)); } catch { reject(Error('retry')); }
     });
@@ -58,14 +60,25 @@ function identity(raw: unknown) {
 }
 type Self = ReturnType<typeof identity>;
 
-// 搜索片段可能截断。只去除官方高亮标记，不猜测提及对象，也不尝试展开引用、附件或消息卡片。
+// 实际搜索卡片为“会话名换行本人名: 正文”。群名可能也含本人名，只认发送人行，不把头部当正文。
+// undefined 表示卡片格式无法核对，空串表示认识格式但内容应被隐私筛选剔除。
 function preview(raw: string, self: Self) {
   if (raw.length > 32_768) return '';
-  const text = raw.replace(/<\/?h>/g, '');
+  const name = typeof self.name === 'string' ? self.name.trim() : '';
+  const fragment = raw.replace(/<\/?h>/g, '').replace(/\r\n?/g, '\n').trim();
+  const line = fragment.indexOf('\n');
+  function withoutSender(value: string) {
+    if (!name || !value.startsWith(name)) return;
+    const rest = value.slice(name.length);
+    if (/^[ \t]*[:：]/.test(rest)) return rest.replace(/^[ \t]*[:：]\s*/, '');
+  }
+  // 优先取第二行的发送人，避免同名会话头部混入。单行也兼容没有标题、没有发送人的纯片段。
+  const text = line >= 0 ? withoutSender(fragment.slice(line + 1)) :
+    withoutSender(fragment) ?? (/^[^:：]{1,80}[:：]/.test(fragment) ? undefined : fragment);
+  if (text === undefined) return;
   const check = text.normalize('NFKC').replace(/\p{Cf}/gu, '').toLowerCase();
   if (/[<>@]|&(?:#\w+|lt|gt|commat);|^\s*(?:引用|回复|转发|quote|forward)\s*:|(?:ou|oc|om|omt|cli|on)_[\w-]+/m.test(check)) return '';
-  if (typeof self.name === 'string' && self.name.trim() &&
-      check.includes(self.name.trim().normalize('NFKC').toLowerCase())) return '';
+  if (/\n[^\n:]{1,64}:/.test(check) || (name && check.includes(name.normalize('NFKC').toLowerCase()))) return '';
   return cleanWorkText(text, 180);
 }
 
@@ -99,8 +112,14 @@ export async function readWorkLark({ start, end, active, account, run = runCli }
     for (let page = 1; ; page++) {
       const params = { user_id_type: 'open_id', page_size: PAGE, page_token: token };
       // jq 限定 JSON 响应，防止 CLI 自动另存文件。发送者筛选经标准输入传入。
-      const raw = await call(['api', 'POST', '/open-apis/im/v1/messages/search', '--params', JSON.stringify(params),
+      const search = () => call(['api', 'POST', '/open-apis/im/v1/messages/search', '--params', JSON.stringify(params),
         '--data', '-', '--jq', '.'], input, self.profile);
+      // 网络偶尔会在响应前断开。只对这页只读搜索重试一次，不重放已成功的页面。
+      const raw = await search().catch(async error => {
+        if (!(error instanceof Error) || error.message !== transport || !running()) throw error;
+        await verify();
+        return search();
+      });
       if (!row(raw) || raw.ok !== true || raw.identity !== 'user' || !row(raw.data)) return retry();
       const data = raw.data;
       const items = data.items ?? (data.total === 0 ? [] : undefined);
@@ -114,7 +133,7 @@ export async function readWorkLark({ start, end, active, account, run = runCli }
       for (const item of items) {
         const m = item.meta_data;
         if (!row(m) || typeof m.type !== 'string') return retry();
-        if (m.type !== 'text' || m.from_id !== self.id || m.deleted || m.parent_id || m.root_id) continue;
+        if (m.type.toLowerCase() !== 'text' || m.from_id !== self.id || m.deleted || m.parent_id || m.root_id) continue;
         if (typeof m.message_id !== 'string' || !/^om_[\w-]{1,128}$/.test(m.message_id) ||
             typeof m.chat_id !== 'string' || !/^oc_[\w-]{1,128}$/.test(m.chat_id) ||
             typeof m.create_time !== 'string') return retry();
@@ -123,9 +142,10 @@ export async function readWorkLark({ start, end, active, account, run = runCli }
         if (!Number.isFinite(time)) return retry();
         if (time < start || time >= end || seen.has(m.message_id)) continue;
         if (typeof item.display_info !== 'string' || !item.display_info.trim()) { missing = true; continue; }
+        const user = preview(item.display_info, self);
+        if (user === undefined) { missing = true; continue; }
         received = true;
         seen.add(m.message_id);
-        const user = preview(item.display_info, self);
         if (user) events.push({ source: 'lark', selfSent: true, project: '飞书', time, user, scope: digest(self.account, m.chat_id) });
       }
       if (!data.has_more) break;
