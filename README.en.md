@@ -10,9 +10,9 @@
 
 <p align="center"><strong>AI changes. Tools change. What you’ve built stays yours.</strong></p>
 
-<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">Free standalone download</a></strong> · <a href="#host">Self-hosted edition</a> · <a href="#agent">Connect your AI</a></p>
+<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe">Free standalone download</a></strong> · <a href="https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe">China mirror</a> · <a href="#host">Self-hosted edition</a> · <a href="#agent">Connect your AI</a></p>
 
-<p align="center"><sub>Windows x64 · Open source · Local storage · Works offline</sub></p>
+<p align="center"><sub>0.7.2 · Windows x64 · Open source · Local storage · Works offline</sub></p>
 
 **NotePair is a journal your own AI can read and write in.**
 
@@ -142,23 +142,24 @@ The standalone app works offline without an account. You can use a local model t
 | --- | --- | --- |
 | Best for | One PC, ready to use | One journal across PCs |
 | Storage | This PC | Your host |
-| Download | [Standalone installer](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe) | [Host ZIP](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Host-win-x64.zip) and [client](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Client-win-x64.exe) |
-| From 0.7.0 | Checks online and updates when idle | An admin approves each host update. Clients follow automatically. |
+| GitHub · 0.7.2 | [Standalone installer](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe) | [Host ZIP](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Host.zip) and [client](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Client.exe) |
+| CNB · China mirror | [Standalone installer](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe) | [Host ZIP](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Host.zip) and [client](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Client.exe) |
+| Updates | Click the parcel or let the app update when idle | An admin approves each host update. Clients follow automatically. |
 
-[Latest release and notes](https://github.com/BearDouDou/NotePair/releases/latest) · [SHA-256 checksums](https://github.com/BearDouDou/NotePair/releases/latest/download/SHA256SUMS.txt) · [Upgrade from an older version](#updates)
+[Release notes](https://github.com/BearDouDou/NotePair/releases/latest) · SHA-256 checksums for 0.7.2 ([GitHub](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/SHA256SUMS.txt) · [CNB](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/SHA256SUMS.txt)) · [Upgrading](#updates)
 
 **On one PC, you only need the standalone installer.** Verify the checksum, then double-click the installer. Node.js is included. Open NotePair and double-click YouBear on your desktop to write your first note.
 
 <details>
 <summary>How do I verify a download?</summary>
 
-The Windows installers have no publisher signature. File names and data folders retain the DouBear name. Open PowerShell in your download folder and run this command.
+The Windows installers have no publisher signature. Open PowerShell in your download folder and run this command.
 
 ```powershell
-Get-FileHash .\DouBear-Solo-win-x64.exe -Algorithm SHA256
+Get-FileHash .\NotePair-0.7.2-Setup.exe -Algorithm SHA256
 ```
 
-For self-hosting, repeat with `DouBear-Host-win-x64.zip` and `DouBear-Client-win-x64.exe`. Compare each result with the matching line in `SHA256SUMS.txt` from the same release. Stop if they differ. NotePair reads the signed update manifest `NotePair-update.json` automatically. You can skip that file.
+For self-hosting, repeat with `NotePair-0.7.2-Host.zip` and `NotePair-0.7.2-Client.exe`. Compare each result with the matching line in `SHA256SUMS.txt` from the same release. Stop if they differ. NotePair reads the signed update manifest `NotePair-update.json` automatically. You can skip that file.
 
 </details>
 
@@ -166,7 +167,7 @@ For self-hosting, repeat with `DouBear-Host-win-x64.zip` and `DouBear-Client-win
 
 ## Official self-hosted edition
 
-To share one journal across PCs, choose one PC to host it. Download the [host ZIP](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Host-win-x64.zip) and [client](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Client-win-x64.exe) from the same release. Verify both checksums. No compilation needed.
+Choose one PC to host your journal. Download the [host ZIP](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Host.zip) and [client](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Client.exe) from the same release and verify both checksums. You can also [download both from CNB](#start). No compilation needed.
 
 1. On the host PC, extract the entire ZIP, run `Start.bat` and leave the window open. Open the [admin page](http://127.0.0.1:16831/admin) on that PC and set an admin password. The administrator can configure a model for AI features.
 2. Install the client on the same PC and connect using the default address. Choose **Sign up** to create a journal account. Its password is separate from the admin password.
@@ -178,7 +179,9 @@ The host stores journals in `%LOCALAPPDATA%\DouBearHost\journal` by default. Cli
 
 ## How do updates work?
 
-The download links point to the latest stable release on GitHub. Check the version in the [release notes](https://github.com/BearDouDou/NotePair/releases/latest). **If you use v0.6.0 or another version without automatic updates, back up your data and upgrade manually once.**
+**Already using 0.7.1?** You can skip the manual download. Keep Standalone running. For a self-hosted setup, ask the administrator to approve the host update first. The update to 0.7.2 downloads in the background. After installation, open **Letters** on the Board to see your desktop version at the top right.
+
+**If you use v0.6.0 or another version without automatic updates, back up your data and upgrade manually once.**
 
 <details>
 <summary>First upgrade from an older version</summary>
@@ -188,12 +191,14 @@ The download links point to the latest stable release on GitHub. Check the versi
 
 </details>
 
-**Official releases from 0.7.0 onward**
+**0.7 · Delivered to You**
 
 - **Standalone** · While running, the app checks online, downloads and verifies updates in the background, then saves your work, backs it up and installs when idle. Write offline as usual. Checks resume when you reconnect. To opt out, right-click the tray icon and uncheck **Automatically install official updates**.
 - **Self-hosted** · When the host finds a new version, an administrator clicks **Update to…** once on the host’s local admin page. After the host backs up, upgrades and passes its startup checks, clients update when idle. Offline PCs catch up when they reconnect.
 
-<sub>We’ve tested updates with a local simulation. The 0.7.0 to 0.7.1 upgrade through GitHub still needs a live test.</sub>
+**Your first parcel arrives with the next update after 0.7.2.** Look beside YouBear or at the top of the Board. The pencil line shows download progress. When the parcel lights up, click to install or let the app update when idle.
+
+<sub>Standalone and the host launcher in 0.7.1 and later check GitHub and Tencent CNB. The 0.7.0 launcher still checks GitHub only, even after the host service updates. To use both sources, follow the [host instructions](scripts/public-host/使用说明.md) to replace the launcher.</sub>
 
 <sub>Desktop boxes work with real files. Check your selection before deleting anything.</sub>
 
@@ -209,4 +214,4 @@ Build your own copy or share a fix. Source builds skip official updates by defau
 
 Code is licensed under [Apache-2.0](LICENSE). When redistributing, keep the applicable licenses and [notices](NOTICE), and mark modified files. See separate terms for [NotePair, YouBear and original artwork](ARTWORK.md), and the [third-party notices](THIRD_PARTY_NOTICES.md).
 
-<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">Free standalone download</a></strong> · <a href="#top">Back to top</a></p>
+<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe">Free standalone download</a></strong> · <a href="https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe">China mirror</a> · <a href="#top">Back to top</a></p>

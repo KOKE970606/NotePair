@@ -185,7 +185,9 @@ for (const lang of ['zh', 'en']) {
     }
     assert.match(readme, english ? /By hand/ : /自己动手/);
     assert.match(readme, english ? /Source builds skip official updates/i : /自编译版默认不跟随官方更新/);
-    assert.match(updates, english ? /GitHub still needs a live test/ : /GitHub .*仍待实测/);
+    for (const term of ['GitHub', 'CNB', '0.7.1', '0.7.2', ...(english ? ['Letters', 'parcel'] : ['来信', '小包裹'])]) {
+      assert.ok(updates.includes(term), '缺少双源更新或版本提示：' + term);
+    }
     for (const term of english
       ? ['NotePair', 'YouBear', 'CLI', 'journal', 'knowledge base', 'photos', 'translucent', 'desktop', 'tomorrow']
       : ['NotePair', '有熊', 'CLI', '手账', '知识库', '照片', '半透明', '桌面', '自动带到明天']) {
@@ -201,11 +203,14 @@ for (const lang of ['zh', 'en']) {
     const anchors = new Set([...readme.matchAll(/^#{1,6} (.+)$/gm)].map(m => '#' + m[1].toLowerCase().replaceAll(' ', '-')));
     for (const [, name] of readme.matchAll(/<a name="([^"]+)">/g)) anchors.add('#' + name);
     const downloads = homeDownloads(links);
+    // 首页跟随已公开的稳定版，自用版可能已在更高的版本。两个站点需提供同批文件。
+    const mirrors = downloads.map(url => url.replace(home + '/releases/', 'https://cnb.cool/' + slug + '/-/releases/'));
+    for (const url of mirrors) assert.ok(links.includes(url), '缺少同版国内链接：' + url);
     const other = english ? 'README.md' : 'README.en.md';
     assert.deepEqual(downloads, homeDownloads(readmeLinks(fs.readFileSync(path.join(repo, other), 'utf8'))),
       '中英文首页必须指向同一版');
     const top = readmeLinks(readme.split('<a name="sea">')[0]);
-    for (const href of [other, downloads[0], '#host', '#agent', '#start', '#updates']) assert.ok(top.includes(href), href);
+    for (const href of [other, downloads[0], mirrors[0], '#host', '#agent', '#start', '#updates']) assert.ok(top.includes(href), href);
     const required = [other, latest, ...downloads, home + '/issues', 'http://127.0.0.1:16831/admin',
       'LICENSE', 'NOTICE', 'ARTWORK.md', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md', 'docs/开发与打包.md', 'scripts/public-host/使用说明.md',
       ...['guide', 'reference'].map(name => 'desktop/cli/' + name + (english ? '.en.md' : '.md'))];

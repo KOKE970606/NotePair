@@ -10,9 +10,9 @@
 
 <p align="center"><strong>AI 可以换，工具可以变，你的积累始终归你。</strong></p>
 
-<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">免费下载单机版</a></strong> · <a href="#host">官方自部署版</a> · <a href="#agent">如何接入你的 AI</a></p>
+<p align="center"><strong>免费下载单机版　<a href="https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe">国内</a> · <a href="https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe">海外</a></strong>　｜　<a href="#host">官方自部署版</a> · <a href="#agent">如何接入你的 AI</a></p>
 
-<p align="center"><sub>Windows x64 · 开源 · 本地保存 · 离线可用</sub></p>
+<p align="center"><sub>0.7.2 · Windows x64 · 开源 · 本地保存 · 离线可用</sub></p>
 
 **NotePair 是一本让你自己的 AI 直接读写的手账。**
 
@@ -142,23 +142,24 @@ AI 把灯塔和帆船归到「海边」，把两张小熊图归到「有熊」�
 | --- | --- | --- |
 | 适合 | 一台电脑，装好就写 | 多台电脑共用手账 |
 | 存放 | 本机 | 自己的主机 |
-| 需要下载 | [单机安装包](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe) | [主机 ZIP](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Host-win-x64.zip) 和[客户端](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Client-win-x64.exe) |
-| 从 0.7.0 起 | 联网查新，空闲时自动更新 | 管理员确认每次主机升级，客户端自动跟随 |
+| 国内下载 · 腾讯 CNB | [单机安装包](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe) | [主机 ZIP](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Host.zip) 和[客户端](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Client.exe) |
+| 海外下载 · GitHub | [单机安装包](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe) | [主机 ZIP](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Host.zip) 和[客户端](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Client.exe) |
+| 如何更新 | 点小包裹立即更新，也可等电脑空闲时自动安装 | 管理员确认每次主机升级，客户端自动跟随 |
 
-[最新正式版与发行说明](https://github.com/BearDouDou/NotePair/releases/latest) · [SHA-256 校验值](https://github.com/BearDouDou/NotePair/releases/latest/download/SHA256SUMS.txt) · [从旧版升级](#updates)
+[发行说明](https://github.com/BearDouDou/NotePair/releases/latest) · 0.7.2 校验表（[国内](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/SHA256SUMS.txt) · [海外](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/SHA256SUMS.txt)） · [从旧版升级](#updates)
 
 **第一次用，一台电脑只需下载单机安装包。** 核对校验值后双击安装，不用另装 Node.js。打开 NotePair，双击桌面上的有熊，就能写第一张便利贴。
 
 <details>
 <summary>怎样核对下载的文件？</summary>
 
-Windows 安装包没有发布者签名。文件名和数据目录沿用 DouBear。在下载目录打开 PowerShell，运行下面的命令。
+Windows 安装包没有发布者签名。在下载目录打开 PowerShell，运行下面的命令。
 
 ```powershell
-Get-FileHash .\DouBear-Solo-win-x64.exe -Algorithm SHA256
+Get-FileHash .\NotePair-0.7.2-Setup.exe -Algorithm SHA256
 ```
 
-自部署版分别换成 `DouBear-Host-win-x64.zip` 和 `DouBear-Client-win-x64.exe`。把每个结果和同一版本 `SHA256SUMS.txt` 里对应文件的值比较，不一致就不要安装。签名更新清单 `NotePair-update.json` 由程序读取，无需手动下载。
+自部署版分别换成 `NotePair-0.7.2-Host.zip` 和 `NotePair-0.7.2-Client.exe`。把每个结果和同一版本 `SHA256SUMS.txt` 里对应文件的值比较，不一致就不要安装。签名更新清单 `NotePair-update.json` 由程序读取，无需手动下载。
 
 </details>
 
@@ -166,7 +167,9 @@ Get-FileHash .\DouBear-Solo-win-x64.exe -Algorithm SHA256
 
 ## 官方自部署版
 
-想在几台电脑上写同一本手账，可以选一台电脑当主机。下载同一版本的[主机 ZIP](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Host-win-x64.zip) 和[客户端](https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Client-win-x64.exe)，分别核对校验值，无需自己编译。
+选一台电脑当主机，就能在多台电脑上写同一本手账。下载同一版本的主机 ZIP 和客户端，分别核对校验值，无需自己编译。
+
+[国内主机 ZIP](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Host.zip) · [国内客户端](https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Client.exe)　｜　[海外主机 ZIP](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Host.zip) · [海外客户端](https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Client.exe)
 
 1. 在主机上完整解压 ZIP，双击 `Start.bat`，保持窗口打开。在这台电脑上打开[管理页](http://127.0.0.1:16831/admin)，设置管理密码。需要 AI 整理时，由管理员配置模型。
 2. 在同一台电脑安装客户端，使用默认地址连接。首次点「注册」创建手账账号，它和管理密码分开。
@@ -178,7 +181,9 @@ Get-FileHash .\DouBear-Solo-win-x64.exe -Algorithm SHA256
 
 ## 以后怎么更新？
 
-下载链接指向 GitHub 最新正式版。先看[发行说明](https://github.com/BearDouDou/NotePair/releases/latest)里的版本号。**从 v0.6.0 等未支持自动更新的旧版升级，请先备份，再手动升级一次。**
+**已经在用 0.7.1？** 无需手动下载安装包。单机版保持运行，自部署版先由管理员确认升级。这次下载仍在后台进行。升级完成后，打开面板右上角的「来信」，就能在顶栏看到桌面版本号。
+
+**从 v0.6.0 等未支持自动更新的旧版升级，请先备份，再手动升级一次。**
 
 <details>
 <summary>第一次从旧版升级</summary>
@@ -188,12 +193,14 @@ Get-FileHash .\DouBear-Solo-win-x64.exe -Algorithm SHA256
 
 </details>
 
-**官方 0.7.0 及以后**
+**0.7 · 寄到你手边**
 
 - **单机版**　在运行时联网检查新版，后台下载并校验，空闲时保存、备份并安装。断网照常写，联网后再检查。右键托盘图标，可关闭「自动安装官方新版」。
 - **自部署版**　主机发现新版后，管理员在主机本机的管理页点一次「升级到…」。主机完成备份、升级和启动检查后，客户端会在空闲时跟随。离线电脑下次连回主机时补更。
 
-<sub>更新流程已在本机模拟验证，通过 GitHub 从 0.7.0 自动升级到 0.7.1 仍待实测。</sub>
+**装好 0.7.2 后，下次更新就能收到小包裹。** 有熊脚边和面板顶栏都会出现包裹，下面的铅笔线显示下载进度。包裹亮起后，点一下就能安装。你也可以接着写，等电脑空闲时自动更新。
+
+<sub>从 0.7.1 起，单机版和新版主机启动器会从 GitHub 和腾讯 CNB 查新。0.7.0 的主机启动器即使升级了主机服务，仍只查 GitHub。要同时使用两个来源，请按[主机说明](scripts/public-host/使用说明.md)更换启动器。</sub>
 
 <sub>桌面收纳盒操作的是真实文件，删除前请核对选中项。</sub>
 
@@ -209,4 +216,4 @@ Get-FileHash .\DouBear-Solo-win-x64.exe -Algorithm SHA256
 
 代码采用 [Apache-2.0](LICENSE)。分发时请保留适用的许可和[来源声明](NOTICE)，标明修改。NotePair、有熊与原创美术另见[品牌与美术条款](ARTWORK.md)。另见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
-<p align="center"><strong><a href="https://github.com/BearDouDou/NotePair/releases/latest/download/DouBear-Solo-win-x64.exe">免费下载单机版</a></strong> · <a href="#top">回到页首</a></p>
+<p align="center"><strong>免费下载单机版　<a href="https://cnb.cool/BearDouDou/NotePair/-/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe">国内</a> · <a href="https://github.com/BearDouDou/NotePair/releases/download/v0.7.2/NotePair-0.7.2-Setup.exe">海外</a></strong>　｜　<a href="#top">回到页首</a></p>
