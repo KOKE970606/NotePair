@@ -1,0 +1,362 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import type { FetchLike } from '../src/gateway.ts';
+import { readModelCalls } from '../src/ledger.ts';
+import { saveReviewLanguage } from '../src/review-language.ts';
+import { loadSettings, savePersonalModel } from '../src/settings.ts';
+import { DouBearStore } from '../src/store.ts';
+import { createWorkJournal } from '../src/work-journal.ts';
+import { NoteStore, noteView } from '../src/notes.ts';
+import type { WorkEvent } from '../src/work-sources.ts';
+
+const provider = { provider: 'compatible', apiKey: 'sk-cp-' + 'fixture', baseUrl: 'https://api.minimax.cn/v1', model: 'MiniMax-M3.1-Flash' };
+const minute = 60_000;
+const event = (day: string, project = '绘本'): WorkEvent => ({
+  source: 'codex', project, user: '能用水彩画夜景吗', reply: '先做两版比较', time: Date.parse(day + 'T02:00:00Z'),
+});
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'work-journal-'));
+  const store = new DouBearStore(root);
+  const { db } = store;
+  t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
+  const mock = {
+    day: '2026-12-23', now: Date.parse('2026-12-23T10:00:00Z'), scans: 0, quota: 0,
+    used: '5%', weekly: '1%', fail: '', requests: [] as any[], events: [event('2026-12-23')], commits: [] as WorkEvent[],
+  };
+  const request: FetchLike = async (url, init) => {
+    assert.equal(init?.redirect, 'error');
+    if (String(url).endsWith('/remains_percent')) {
+      mock.quota++;
+      if (mock.fail === 'quota') return Response.json({});
+      return Response.json({ base_resp: { status_code: 0 }, model_remains: [{
+        model_name: 'general', current_interval_total_percent: '100%', current_interval_used_percent: mock.used,
+        current_weekly_total_percent: '100%', current_weekly_used_percent: mock.weekly,
+      }] });
+    }
+    assert.equal(String(url), provider.baseUrl + '/chat/completions');
+    const body = JSON.parse(String(init?.body));
+    mock.requests.push(body);
+    if (mock.fail === 'network') throw Error('private body in error');
+    if (mock.fail === 'timeout') throw new DOMException('private timeout', 'AbortError');
+    if (mock.fail === 'length') return Response.json({ choices: [{ finish_reason: 'length', message: {} }] });
+    const groups = JSON.parse(body.messages[1].content);
+    const content = JSON.stringify({
+      groups: groups.map((g: any) => ({
+        n: mock.fail === 'order' ? 0 : g.n, topics: [{
+          title: '画册印刷', refs: [1], text: mock.fail === 'injection' ? '<script>' : mock.fail === 'filtered' ? ' ' :
+            g.items.some((item: any) => item.ask === '需要试印') ? '等待试印。' : '试过两版后，你更喜欢深蓝的夜景。',
+          tasks: [],
+        }],
+      })),
+    });
+    const visible = mock.fail === 'wrapped' ? '<think>隐藏思考</think>\n\x60\x60\x60json\n' + content + '\n\x60\x60\x60' : content;
+    return Response.json({ choices: [{ message: { content: visible } }], usage: { prompt_tokens: 20, completion_tokens: 10 } });
+  };
+  await savePersonalModel(root, provider);
+  const notes = new NoteStore(db);
+  const create = (overrides = {}) => createWorkJournal({
+    notes, user: 'test', timezone: 'Asia/Shanghai', root, today: () => mock.day, now: () => mock.now, request,
+    scan: async () => { mock.scans++; return { roots: ['private-root'], events: mock.events }; },
+    git: async roots => { assert.deepEqual(roots, ['private-root']); return mock.commits; },
+    lark: async () => ({ events: [], issue: 'unavailable' as const }), ...overrides,
+  });
+  const job = create();
+  async function step(minutes = 1) {
+    mock.now += minute * minutes;
+    await job.tick();
+  }
+  return { mock, db, notes, root, create, job, request, step };
+}
+
+test('授权单独保存，关闭、模拟、按量密钥、非官方网关均不读会话，照片授权不能代开', async t => {
+  const { job, root, mock } = await fixture(t);
+  await savePersonalModel(root, { ...provider, codexPhotos: true, antigravityPhotos: true, workReports: true });
+  await job.tick();
+  assert.equal(job.read().status.enabled, false);
+  await job.setEnabled(true, false);
+  assert.equal(loadSettings(root).codexPhotos, true);
+  for (const change of [{ provider: 'mock' }, { apiKey: 'pay-as-you-go' }, { model: 'other' },
+    { baseUrl: 'https://api.minimax.cn.other.invalid/v1' }, { baseUrl: 'http://api.minimax.cn/v1' }]) {
+    await savePersonalModel(root, { ...provider, ...change });
+    await job.tick();
+    assert.equal(job.read().status.state, 'unavailable');
+  }
+  assert.equal(mock.scans + mock.quota + mock.requests.length, 0);
+  await job.setEnabled(false, false);
+  assert.equal(loadSettings(root).antigravityPhotos, true);
+});
+
+test('按本地日期补记、跨来源去重、同日增量、重启后不重发，手写内容不进入请求', async t => {
+  const { mock, job, notes, create, step, db } = await fixture(t);
+  const change = { ...event(mock.day), source: 'antigravity' as const, user: '改成深蓝，免得太刺眼', reply: '改过了' };
+  mock.events.push(change, change, event('2026-12-20'), { ...event('2026-12-20'), time: Date.parse('2026-12-20T16:06:00Z') });
+  mock.commits = [{ time: event(mock.day).time, source: 'git', project: '绘本', subject: '调整夜景配色' }];
+  saveReviewLanguage(db, 'test', 'en');
+  await job.setEnabled(true, false);
+  await Promise.all([job.tick(), job.tick()]);
+  assert.equal(mock.requests.length, 1);
+  assert.equal(mock.scans, 1);
+  assert.equal(job.read().status.pending, 2);
+  assert.equal(notes.listByDate('test', '2026-12-20').length, 1);
+  await step(0);
+  assert.equal(mock.requests.length, 1);
+  await step();
+  assert.equal(notes.listByDate('test', '2026-12-21').length, 1);
+  await step();
+  const recent = notes.listByDate('test', mock.day);
+  assert.equal(recent.length, 1);
+  assert.equal(job.read().status.notes, 3);
+  const last = mock.requests.at(-1).messages;
+  assert.match(last[0].content, /natural English/);
+  assert.match(last[1].content, /水彩画.*改成深蓝.*调整夜景配色/);
+  assert.equal(JSON.parse(last[1].content)[0].items.length, 3);
+  assert.doesNotMatch(JSON.stringify(mock.requests), /private-root|sk-cp-|session|2026-12|\.sqlite|\.png|画册印刷/);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='work_reports'").get(), undefined);
+  job.stop();
+  const restart = create();
+  await restart.tick();
+  assert.equal(mock.quota, 3);
+  mock.events.push({ ...event(mock.day), user: '需要试印' });
+  mock.now += minute * 59;
+  await restart.tick();
+  assert.equal(mock.quota, 3);
+  mock.now += minute;
+  await restart.tick();
+  assert.equal(mock.quota, 4);
+  assert.equal(notes.listByDate('test', mock.day).length, 1);
+  assert.match(noteView(notes.get('test', recent[0].note_id)!).plainText, /深蓝.*\n.*等待试印/);
+  assert.doesNotMatch(mock.requests.at(-1).messages[1].content, /改成深蓝|夜景配色/);
+});
+
+test('清理必须严格核对当前账号旧报告篇数，不触碰日历和其他账号', async t => {
+  const { job, db } = await fixture(t);
+  db.exec("CREATE TABLE work_reports(user_id,kind,date,input_hash,report_json);" +
+    "INSERT INTO work_reports VALUES('test','day','a','b','旧日报'),('test','week','a','b','旧周报')," +
+    "('other','day','a','b','他人'),('test','other','a','b','保留');");
+  assert.deepEqual(job.read().legacy, { days: 1, weeks: 1 });
+  assert.doesNotMatch(JSON.stringify(job.read()), /旧日报|旧周报/);
+  assert.equal(job.clearReports(1, 0), false);
+  await job.setEnabled(true, false);
+  await job.tick();
+  assert.equal(job.clearReports(1, 1), true);
+  assert.deepEqual(job.read().legacy, { days: 0, weeks: 0 });
+  assert.equal(job.read().status.notes, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM work_reports').get()!.n, 2);
+});
+
+test('查额度时取消不发片段，请求期间撤销或改语言都不写回', async t => {
+  const { db, create, request, mock } = await fixture(t);
+  for (const point of ['quota', 'model', 'language']) {
+    const app = create({ request: async (url: string, init: RequestInit) => {
+      const response = await request(url, init);
+      if (url.toString().endsWith('/remains_percent') === (point === 'quota')) {
+        if (point === 'language') saveReviewLanguage(db, 'test', 'en');
+        else await app.setEnabled(false, false);
+      }
+      return response;
+    } });
+    await app.setEnabled(true, false);
+    await app.tick();
+    assert.equal(app.read().status.notes, 0);
+    assert.equal(app.read().status.enabled, point === 'language');
+  }
+  assert.equal(mock.requests.length, 2);
+});
+
+test('两种额度用到 85% 暂停一小时，网络和额度查询失败等 15 分钟，停用清空在途状态', async t => {
+  const { mock, job, root, step } = await fixture(t);
+  await job.setEnabled(true, false);
+  mock.weekly = '85%';
+  await step();
+  assert.equal(job.read().status.state, 'limited');
+  mock.weekly = '0%';
+  mock.used = '90%';
+  await step(59);
+  assert.equal(mock.quota, 1);
+  await step();
+  assert.equal(job.read().status.state, 'limited');
+  mock.used = '0%';
+  for (const problem of ['quota', 'network', 'timeout']) {
+    mock.fail = problem;
+    await step(problem === 'quota' ? 60 : 1);
+    assert.equal(job.read().status.issue, problem === 'network' ? 'request' : problem);
+    const n = mock.quota;
+    await step(14);
+    assert.equal(mock.quota, n);
+  }
+  assert.doesNotMatch(JSON.stringify(await readModelCalls(root)), /private|sk-cp|水彩/);
+  await job.setEnabled(false, false);
+  assert.deepEqual([job.read().status.state, job.read().status.issue, job.read().status.pending], ['off', undefined, 0]);
+});
+
+test('格式异常不挡其他日期，四组合批失败后分组重试，跨整点不重复已完成工作', async t => {
+  const { mock, job, step } = await fixture(t);
+  mock.events = Array.from({ length: 4 }, (_, i) => event('2026-12-20', '项目' + i)).concat(event(mock.day));
+  mock.fail = 'length';
+  await job.setEnabled(true, false);
+  await job.tick();
+  assert.equal(job.read().status.issue, 'length');
+  assert.equal(job.read().status.notes, 0);
+  mock.fail = 'wrapped';
+  await step();
+  assert.equal(job.read().status.notes, 1);
+  await step(13);
+  assert.equal(mock.requests.length, 2);
+  await step(46);
+  assert.equal(JSON.parse(mock.requests.at(-1).messages[1].content).length, 1);
+  await step(); await step(); await step();
+  assert.equal(job.read().status.notes, 5);
+  assert.equal(job.read().status.pending, 0);
+});
+
+test('存储出错只重试写入，不再请求；空材料不查询订阅', async t => {
+  const { mock, db, job, step } = await fixture(t);
+  mock.events = [];
+  await job.setEnabled(true, false);
+  await job.tick();
+  assert.equal(job.read().status.state, 'missing');
+  assert.equal(mock.quota, 0);
+  mock.events = [event(mock.day)];
+  db.exec("CREATE TEMP TRIGGER fail_write BEFORE INSERT ON work_seen BEGIN SELECT RAISE(ABORT,'模拟写入失败'); END");
+  await step(60);
+  assert.equal(job.read().status.issue, 'local');
+  db.exec('DROP TRIGGER fail_write');
+  await step(15);
+  assert.equal(job.read().status.notes, 1);
+  assert.equal(job.read().status.pending, 0);
+  assert.equal(mock.requests.length, 1);
+});
+
+test('大项目精选开端、重要纠正、收尾，重扫无新增不重复发送', async t => {
+  const { mock, job, step } = await fixture(t);
+  mock.events = Array.from({ length: 40 }, (_, i) => ({ ...event(mock.day), user: i === 15 ? '不对，改成深蓝' : '画册第' + i + '版' }));
+  await job.setEnabled(true, false);
+  await job.tick();
+  const content = mock.requests[0].messages[1].content;
+  assert.equal(JSON.parse(content)[0].items.length, 12);
+  assert.match(content, /画册第0版.*改成深蓝.*画册第39版/);
+  await step(60);
+  assert.equal(mock.requests.length, 1);
+});
+
+test('飞书分开授权，查询失败不耽误本地来源；只送脱敏材料，不发聊天标识、人员或图片', async t => {
+  const { mock, create } = await fixture(t);
+  let calls = 0;
+  const app = create({ lark: async () => {
+    calls++;
+    if (calls === 1) return { events: [], issue: 'unavailable' };
+    return { events: [{ source: 'lark', project: '私聊名字', scope: '内部标识', time: mock.now - 3000,
+      user: '请核对植物清单\n密码：例子', reply: '隐藏回复', selfSent: true },
+      { source: 'lark', project: '飞书', time: mock.now - 1000, user: '旧版他人提及' }], account: 'd'.repeat(64) };
+  } });
+  await app.setEnabled(true, false);
+  await app.tick();
+  assert.equal(calls, 0);
+  await app.setEnabled(true, true);
+  await app.tick();
+  assert.equal(app.read().status.larkIssue, 'unavailable');
+  assert.equal(app.read().status.notes, 1);
+  mock.now += minute;
+  await app.tick();
+  assert.equal(calls, 2);
+  assert.equal(app.read().status.notes, 2);
+  assert.equal(app.read().status.larkIssue, undefined);
+  const sent = mock.requests.at(-1).messages[1].content;
+  assert.match(sent, /Feishu.*植物清单/);
+  assert.doesNotMatch(sent, /隐藏回复|私聊名字|内部标识|例子|旧版他人提及|selfSent|direct/);
+});
+
+test('明确对应的已归档副本只补一次空批注，不取原图、不看像素、不覆盖、不碰已删除项', async t => {
+  const { db, root } = await fixture(t);
+  const { createWorkCaptions } = await import('../src/work-captions.ts');
+  const { createHash } = await import('node:crypto');
+  const notes = new NoteStore(db, join(root, 'tmp-images'));
+  const captions = createWorkCaptions(db, notes, 'test');
+  const day = '2026-12-20';
+  const list = { codex: async () => Array.from({ length: 6 }, (_, i) => ({
+    key: 'key' + i, link: 'ref' + i, day, read: async () => { throw Error('不应读图'); },
+  })), antigravity: async () => [] };
+  const pictures = (await list.codex()).map(item => ({ link: item.link, caption: '晨雾中的列车' }));
+  const events = [{ ...event(day), pictures: [...pictures, { link: 'ref3', caption: '另一说明' }] }];
+  db.exec('CREATE TABLE codex_photo_results (user_id,source,digest,kept)');
+  const ids: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const data = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('fixture-image-' + i)]);
+    const digest = createHash('sha256').update(data).digest('hex');
+    ids.push('ai-' + digest);
+    await notes.createWallPhoto('test', { assetId: ids[i], data, tags: ['Codex'], workDate: day,
+      caption: i === 1 ? '本人原批注' : '', name: 'picture.png', mime: 'image/png', ext: 'png' });
+    db.prepare("INSERT INTO codex_photo_results VALUES('test',?,?,?)").run('key' + i, digest, i === 2 ? 0 : 1);
+  }
+  db.prepare('UPDATE note_assets SET row_version=2 WHERE asset_id=?').run(ids[4]);
+  db.prepare('UPDATE note_assets SET deleted=1 WHERE asset_id=?').run(ids[5]);
+  await captions.fill(events, day, () => false, list);
+  assert.equal(captions.count(), 0);
+  await captions.fill(events, day, () => true, list);
+  await captions.fill(events, day, () => true, list);
+  assert.equal(captions.count(), 1);
+  assert.deepEqual(ids.map(id => notes.getAsset('test', id)!.label_text), ['晨雾中的列车', '本人原批注', '', '', '', '']);
+});
+
+test('首次等待扫码时按分钟重查，十次后恢复普通重试间隔，不把未授权窗口记为已完成', async t => {
+  const { createWorkLarkSync } = await import('../src/work-lark-sync.ts');
+  const { db, mock } = await fixture(t);
+  const sync = createWorkLarkSync(db, 'test', async () => ({ events: [], issue: 'unavailable' }));
+  for (let i = 0; i <= 10; i++) {
+    const at = mock.now + i * minute;
+    await sync.collect(at, () => true);
+    sync.complete();
+    assert.equal(sync.due(), at + (i < 10 ? 1 : 15) * minute);
+  }
+  assert.equal(db.prepare('SELECT * FROM work_lark_cursor').get(), undefined);
+});
+
+test('飞书窗口按完整进度入库，超限切半，重启续读，不切换账号，不永久跳过旧记录', async t => {
+  const { createWorkLarkSync } = await import('../src/work-lark-sync.ts');
+  const { db, mock } = await fixture(t);
+  const account = 'a'.repeat(64);
+  const intervals: number[][] = [];
+  const open = () => createWorkLarkSync(db, 'test', async p => {
+    intervals.push([p.start, p.end]);
+    if (intervals.length === 1) return { events: [], account, issue: 'partial' };
+    return { events: [], account };
+  });
+  const sync = open();
+  await sync.collect(mock.now, () => true);
+  assert.equal(sync.issue(), 'partial');
+  await sync.collect(mock.now + minute, () => true);
+  assert.equal(intervals[1][1] - intervals[1][0], 12 * 3600000);
+  assert.equal(db.prepare('SELECT * FROM work_lark_cursor').get(), undefined);
+  sync.complete();
+  const restart = open();
+  await restart.collect(mock.now + 2 * minute, () => true);
+  restart.complete();
+  assert.ok(intervals[2][0] <= intervals[1][1]);
+  await restart.collect(mock.now + 3 * minute, () => true);
+  restart.complete();
+  assert.equal(intervals[3][1], intervals[1][0]);
+  const previous = db.prepare('SELECT * FROM work_lark_cursor').get();
+  const other = createWorkLarkSync(db, 'test', async p => ({ account: 'b'.repeat(64), events: [event(mock.day)] }));
+  assert.deepEqual(await other.collect(mock.now + 4 * minute, () => true), []);
+  other.complete();
+  assert.deepEqual(db.prepare('SELECT * FROM work_lark_cursor').get(), previous);
+  assert.equal(other.issue(), 'unavailable');
+  assert.equal(other.due(), mock.now + 19 * minute);
+});
+
+test('含自动贴的日历整理也不转发给后来更换的网关，原有普通整理保留', async t => {
+  const { createModelRuntime } = await import('../src/model.ts');
+  const { root } = await fixture(t);
+  let calls = 0;
+  const model = createModelRuntime({ root, fetchImpl: async () => { calls++; throw Error('仅统计'); } });
+  await savePersonalModel(root, { ...provider, baseUrl: 'https://example.invalid/v1', apiKey: 'test-other' });
+  const input = { draft: '模拟测试手账', date: '2026-12-05' };
+  assert.equal(await model.summarize({ ...input, journal: true }), null);
+  assert.equal(calls, 0);
+  await model.summarize(input);
+  assert.equal(calls, 1);
+});

@@ -1,4 +1,5 @@
 import { defaultRoot, loadConfig } from './config.ts';
+import { subscriptionAccess } from './codex-vision.ts';
 import { chatComplete, type FetchLike } from './gateway.ts';
 import { appendModelCall } from './ledger.ts';
 import { languageRule, type ReviewLanguage } from './review-language.ts';
@@ -15,7 +16,7 @@ import {
 export type Summary = { summary: string; carry: string; structure?: CardStructure };
 
 /** 模型薄壳：调用方只认「有没有整理出来」，不认厂商。 */
-export type Summarizer = (input: { draft: string; date: string; images?: CardImage[]; language?: ReviewLanguage }) => Promise<Summary | null>;
+export type Summarizer = (input: { draft: string; date: string; images?: CardImage[]; language?: ReviewLanguage; journal?: boolean }) => Promise<Summary | null>;
 
 /** 结构版：只收 JSON 对象；相纸一律用程序从库里读到的。 */
 export function parseCard(text: string, images: CardImage[] = [], language: ReviewLanguage = 'zh-CN'): CardStructure | null {
@@ -125,6 +126,7 @@ export function createModelRuntime(opts: {
   async function invoke<T>(input: Omit<ParsedCompletion<T>, 'maxTokens' | 'prompt'> & {
     settings: ReturnType<typeof loadSettings>;
     draftKept?: boolean;
+    journal?: boolean;
     maxTokens: () => number;
     prompt: () => string;
   }): Promise<T | null> {
@@ -150,7 +152,7 @@ export function createModelRuntime(opts: {
           temperature: b.temperature,
           maxTokens: input.maxTokens(),
           timeoutMs: b.timeoutMs,
-          fetchImpl,
+          fetchImpl: input.journal ? (url, init) => fetchImpl(url, { ...init, redirect: 'error' }) : fetchImpl,
           deepSeekJson: /^deepseek-(flash|v4-pro)$/i.test(b.model),
         });
         content = r.content;
@@ -181,13 +183,16 @@ export function createModelRuntime(opts: {
     }
   }
 
-  const summarize: Summarizer = async ({ draft, images = [], language = 'zh-CN' }) => {
+  const summarize: Summarizer = async ({ draft, images = [], language = 'zh-CN', journal }) => {
     const settings = loadSettings(settingsRoot);
     if (!isConfigured(settings)) return null; // 没配好：不调用、不记账
+    // 对话贴也会进日历整理，后来换成其他网关时不能把这一页转给新服务商。
+    if (journal && settings.gateway.provider !== 'mock' && subscriptionAccess(settings) !== 'ready') return null;
     const b = settings.businesses[DAILY_SUMMARY];
     return invoke({
       settings,
       business: DAILY_SUMMARY,
+      journal,
       draftKept: draft.trim().length > 0,
       // 推理型模型会从同一预算扣推理 token。便签纪要要留出完整 JSON 的输出空间。
       maxTokens: () => Math.max(3000, b.maxTokens),

@@ -20,8 +20,7 @@ import type { EventLog } from './events.ts';
 import type { AdminAccess } from './net.ts';
 import type { KnowledgeBase } from './kb.ts';
 import type { NoteReview } from './note-review.ts';
-import { isValidDateKey } from './notes.ts';
-import type { createWorkReports } from './work-reports.ts';
+import type { createWorkJournal } from './work-journal.ts';
 import { RETRY_MAX } from './retry.ts';
 import { loadSketchAssistPrompt, SKETCH_ASSIST_FILE } from './prompt.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
@@ -156,7 +155,7 @@ export function createAdmin(opts: {
   /** 仅由已逐请求校验进程口令的单机入口启用。 */
   solo?: boolean;
   codexProgress?: () => { state: string; archived: number; skipped: number; pending: number };
-  workReports?: Pick<ReturnType<typeof createWorkReports>, 'read' | 'setEnabled'>;
+  workJournal?: Pick<ReturnType<typeof createWorkJournal>, 'read' | 'setEnabled' | 'clearReports'>;
   root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; noteReview?: () => NoteReview; today?: () => string; checkTools?: boolean;
   /** 主机的库：「主机」「后台」两页从这里数行数、看每日整理。 */
   db?: DatabaseSync;
@@ -386,7 +385,7 @@ export function createAdmin(opts: {
     const method = req.method ?? 'GET';
 
     if (p === '/api/admin/status' && method === 'GET') {
-      sendJson(res, 200, opts.solo ? { solo: true, passwordSet: true, authed: true, ...(opts.workReports && { workReports: true }) }
+      sendJson(res, 200, opts.solo ? { solo: true, passwordSet: true, authed: true, ...(opts.workJournal && { workJournal: true }) }
         : { passwordSet: isPasswordSet(root), authed: authed(req) });
       return;
     }
@@ -430,23 +429,32 @@ export function createAdmin(opts: {
     // 以下都要登录
     if (!requireAuth(req, res)) return;
 
-    if (opts.solo && opts.workReports && p === '/api/admin/work-reports' && (method === 'GET' || method === 'POST')) {
-      const kind = url.searchParams.get('kind') ?? 'day';
-      const date = url.searchParams.get('date') ?? undefined;
-      if ((kind !== 'day' && kind !== 'week') || (date !== undefined && !isValidDateKey(date))
-          || [...url.searchParams.keys()].some(k => !['kind', 'date'].includes(k) || url.searchParams.getAll(k).length > 1)) {
-        sendJson(res, 400, { error: '工作回顾日期或类型无效' });
+    if (opts.solo && opts.workJournal && p === '/api/admin/work-journal' && (method === 'GET' || method === 'POST')) {
+      if (url.searchParams.size) {
+        sendJson(res, 400, { error: '对话记手账不接受查询参数' });
         return;
       }
-      if (method === 'POST') {
-        if (typeof body?.enabled !== 'boolean' || Object.keys(body).length !== 1) {
-          sendJson(res, 400, { error: '仅能设置每日成果开关' });
+      if (method === 'POST' && body?.clearReports !== undefined) {
+        const target = body.clearReports;
+        if (Object.keys(body).length !== 1 || !target || Object.keys(target).length !== 2 ||
+            ![target.days, target.weeks].every(n => Number.isSafeInteger(n) && n >= 0)) {
+          sendJson(res, 400, { error: '请核对要清理的旧报告数量' });
           return;
         }
-        try { await opts.workReports.setEnabled(body.enabled); }
-        catch { sendJson(res, 400, { error: '未能保存每日成果开关' }); return; }
+        if (!opts.workJournal.clearReports(target.days, target.weeks)) {
+          sendJson(res, 409, { error: '旧报告数量有变化，请重新核对' });
+          return;
+        }
+      } else if (method === 'POST') {
+        if (typeof body?.enabled !== 'boolean' || typeof body.lark !== 'boolean' ||
+            (!body.enabled && body.lark) || Object.keys(body).length !== 2) {
+          sendJson(res, 400, { error: '仅能设置对话记手账和飞书开关' });
+          return;
+        }
+        try { await opts.workJournal.setEnabled(body.enabled, body.lark); }
+        catch { sendJson(res, 400, { error: '未能保存对话记手账开关' }); return; }
       }
-      sendJson(res, 200, opts.workReports.read(kind, date));
+      sendJson(res, 200, opts.workJournal.read());
       return;
     }
 

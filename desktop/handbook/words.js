@@ -228,7 +228,7 @@ NotePair.add('guide', {
   calendarHint: ["拖出月历，再点想回看的日期。","Drag it out and pick a date."],
   box: ["整理盒","Digest box"],
   dayHint: ["拖出月历旁的盒子，读已有的总结。整理需要配置模型。","Pull out the box for saved digests. Creating one requires a model."],
-  digestHint: ["主动整理随本机界面语言，后台随账号最近同步的语言。原文和旧纪要不变。定制单机版可右键托盘白熊，选「每日成果」看项目日报、周报和重试原因。默认关闭，开启前请看清发送范围。","On request, digests use the device language. Background digests use the last synced language. Notes and past digests stay intact. In the custom standalone build, right-click the tray bear and choose Work journal for daily and weekly reports and retry details. It’s off by default. Review what’s shared before enabling it."],
+  digestHint: ["主动整理随本机界面语言，后台随账号最近同步的语言。原文和旧纪要不变。定制单机版可在「我的 AI」查看发送范围，勾选「对话记手账」，按日期看话题便利贴。可另选「接入飞书」。两项默认关闭。飞书只用已有的 search:message 权限，取你发出的纯文本消息的搜索片段，长消息可能不完整。不查详情、他人 @ 你的消息或附件。","Digests use the device language on request and the last synced language in the background. Notes and past digests stay intact. In the custom standalone build, review sharing in My AI. Select Journal from chats for notes by date. Connect Lark is optional. Both start off. Lark uses only your existing search:message permission for snippets of plain text messages you sent. Long messages may be incomplete. It skips details, mentions from others and attachments."],
   sorting: ["整理昨天的待办","Sorting yesterday’s tasks"],
   updating: ["更新待办状态","Updating tasks"],
   pinning: ["贴上改稿意见","Pinning edits"],

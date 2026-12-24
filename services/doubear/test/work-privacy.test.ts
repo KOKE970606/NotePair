@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cleanProject, cleanReportProse, cleanWorkText } from '../src/work-privacy.ts';
+import { cleanProject, cleanWorkProse, cleanWorkText } from '../src/work-privacy.ts';
 
 test('工作节选按行排除凭据、联系方式、路径和原始日志，先过滤再截断', () => {
   const unsafe = [
@@ -59,11 +59,11 @@ test('回顾按句舍弃斜杠和文件名，保留普通中英文标点，原�
     ['已确认。总共 3／3 项。', '已确认。'],
     ['UI/UX 测试。', ''],
   ]) {
-    assert.equal(cleanReportProse(raw, 300), expected);
+    assert.equal(cleanWorkProse(raw, 300), expected);
     assert.equal(cleanWorkText(expected, 300), expected);
     assert.equal(cleanWorkText(raw, 300), '');
   }
-  assert.equal(cleanReportProse('先试印。改用深蓝。', 4), '先试印。');
+  assert.equal(cleanWorkProse('先试印。改用深蓝。', 4), '先试印。');
 });
 
 test('回顾先整行或整块拦截隐私和注入，不能通过拆句或截断留下片段', () => {
@@ -77,8 +77,8 @@ test('回顾先整行或整块拦截隐私和注入，不能通过拆句或截�
     '"git push origin main"', '"stdout: 隐藏日志"', '    内部代码。后半句。',
     '{"story":"不能从嵌套对象提取。"}', '"field": "内部数据"',
   ]) {
-    assert.equal(cleanReportProse(unsafe, 300), '');
-    assert.equal(cleanReportProse(unsafe, 3), '');
+    assert.equal(cleanWorkProse(unsafe, 300), '');
+    assert.equal(cleanWorkProse(unsafe, 3), '');
   }
-  assert.equal(cleanReportProse('已完稿。\n前半句。密码：示例。\n准备试印。', 300), '已完稿。 准备试印。');
+  assert.equal(cleanWorkProse('已完稿。\n前半句。密码：示例。\n准备试印。', 300), '已完稿。 准备试印。');
 });

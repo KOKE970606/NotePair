@@ -112,16 +112,16 @@ async function refreshPersonalModel() {
   } catch { /* 关闭过程中不打断保存。 */ }
 }
 
-function showPersonalSettings(page) {
+function showPersonalSettings() {
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     // 只切换同一设置窗口的页签，不重载尚未保存的表单。
-    const url = personal.url + (page === 'work' && personal.workReports ? '/admin#work' : '/admin#model');
+    const url = personal.url + '/admin#model';
     if (settingsWindow.webContents.getURL() !== url)
       void settingsWindow.loadURL(url);
     settingsWindow.show();
     return;
   }
-  settingsWindow = personal?.openSettings({ BrowserWindow, session, locale: languages.locale, onSave: refreshPersonalModel, page });
+  settingsWindow = personal?.openSettings({ BrowserWindow, session, locale: languages.locale, onSave: refreshPersonalModel });
   settingsWindow?.once('closed', () => void refreshPersonalModel());
 }
 
@@ -461,8 +461,7 @@ function refreshTray() {
     Menu.buildFromTemplate([
       { label: languages.text('open'), click: () => showWork(true) },
       { label: languages.text('hide'), click: () => showWork(false) },
-      ...(solo && personal?.workReports ? [{ label: languages.text('workReports'), click: () => showPersonalSettings('work') }] : []),
-      ...(solo ? [{ label: languages.text('settings'), click: () => showPersonalSettings('model') }] : []),
+      ...(solo ? [{ label: languages.text('settings'), click: showPersonalSettings }] : []),
       ...(client ? [{ label: languages.text('host'), click: () => void changeHost() }] : []),
       { type: 'separator' },
       ...languages.entries(),
@@ -832,8 +831,7 @@ app.whenReady().then(async () => {
         requestQuit: requestQuitFromPen,
         // 只交给 CLI 这个动作。不能传入主机地址、路径、凭据或其余设置。
         photoArchive: archiveEnabled ? init => personal.fetch(personal.url + '/api/admin/photo-archive', init) : undefined,
-        workReports: archiveEnabled ? params => personal.fetch(personal.url + '/api/admin/work-reports?' + params,
-          { signal: AbortSignal.timeout(10000) }) : undefined,
+        workJournal: archiveEnabled ? init => personal.fetch(personal.url + '/api/admin/work-journal', init) : undefined,
         notes: notesDesktop, town, desktopTray, nativeImage, available: () => !quitting && !townAccountPending && !townLogin,
       });
       if (quitting) pen.close();

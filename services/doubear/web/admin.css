@@ -143,16 +143,25 @@ textarea { resize: vertical; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
   font: 14px var(--ll-ui-font); color: var(--ll-ink-soft);
 }
-#codexPhotoSettings label { width: fit-content; grid-template-columns: auto 1fr; align-items: center; gap: 6px; cursor: pointer; }
-#codexPhotoSettings input {
+.ai-options label { width: fit-content; grid-template-columns: auto 1fr; align-items: center; gap: 6px; cursor: pointer; }
+.ai-options input {
   margin: 0; width: 20px; height: 20px; cursor: pointer;
   appearance: none; background: url("/assets/looseleaf/checkbox.svg") center / contain no-repeat;
 }
-#codexPhotoSettings input:checked { background-image: url("/assets/looseleaf/checkbox-checked.svg"); }
-#codexPhotoSettings input:focus-visible { outline: 2px solid var(--ll-ink-you); outline-offset: 2px; }
-@media (forced-colors: active) { #codexPhotoSettings input { appearance: auto; } }
-#codexPhotoSettings .hint { margin: 4px 0 6px; }
-#codexPhotoSettings .row { gap: 4px 10px; font: 14px/1.5 var(--ll-ui-font); }
+.ai-options input:checked { background-image: url("/assets/looseleaf/checkbox-checked.svg"); }
+.ai-options input:indeterminate {
+  background: linear-gradient(var(--ll-ink-soft), var(--ll-ink-soft)) center / 9px 2px no-repeat,
+    url("/assets/looseleaf/checkbox.svg") center / contain no-repeat;
+}
+.ai-options input:focus-visible { outline: 2px solid var(--ll-ink-you); outline-offset: 2px; }
+.ai-options label:has(input:disabled) { opacity: .65; }
+.ai-options label:has(input:disabled), .ai-options input:disabled { cursor: default; }
+@media (forced-colors: active) { .ai-options input { appearance: auto; } }
+.ai-options .hint { margin: 4px 0 6px; }
+.ai-options .row { gap: 4px 10px; font: 14px/1.5 var(--ll-ui-font); }
+#workSettings { margin-top: 18px; padding-top: 16px; border-top: 1.2px dashed var(--dash); overflow-wrap: anywhere; }
+#workSettings label + .hint { margin-left: 26px; }
+#workRisk { margin: 0 0 12px 26px; }
 .read-prompt { margin: 10px 0; padding: 8px 16px; }
 .read-prompt summary { font-size: 14px; color: var(--ll-pencil-text); }
 .msg { font: 14px var(--ll-ui-font); color: var(--ll-pencil-text); }
@@ -179,7 +188,6 @@ textarea { resize: vertical; }
 .toc button[aria-current="true"] { transform: translateX(10px) rotate(-1deg); }
 .toc button[data-page="letters"][aria-current="true"] { --tape: #f2a98f; }
 .toc button[data-page="model"][aria-current="true"] { --tape: #9cc5a1; }
-.toc button[data-page="work"][aria-current="true"] { --tape: #9db9dc; }
 .toc button[data-page="errors"][aria-current="true"] { --tape: #f3cf6b; }
 .toc button[data-page="stats"][aria-current="true"] { --tape: #9db9dc; }
 .toc button[data-page="password"][aria-current="true"] { --tape: #d7a6c9; }
@@ -189,49 +197,6 @@ textarea { resize: vertical; }
 .toc button[data-page="host"][aria-current="true"] { --tape: #f3cf6b; }
 .toc button:focus-visible { outline: none; filter: drop-shadow(0 0 3px rgb(44 79 158 / .55)); }
 .page[hidden] { display: none; }
-
-/* 每日成果是一页能翻看的手记。只给项目名、结果和留待下次的事落一点彩铅。 */
-#page-work .work-sheet { transform: none; overflow-wrap: anywhere; }
-.work-tools { gap: 10px 16px; }
-.work-tools [role="group"] { gap: 5px; }
-.work-tools [aria-pressed="false"] { --tape: #e3d8c4; }
-.work-tools [aria-pressed="true"] { --tape: #9db9dc; text-decoration: underline; text-underline-offset: 4px; }
-.work-history { display: flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto; }
-.work-history > span { flex: none; }
-body[data-looseleaf="admin"] #workDate { width: 10em; max-width: 100%; min-width: 0; padding: 4px 6px; }
-#workSettings { margin-top: 16px; font: 14px/1.6 var(--ll-ui-font); color: var(--ll-pencil-text); }
-#workSettings summary { width: fit-content; max-width: 100%; cursor: pointer; color: var(--ll-ink-soft); }
-#workSettings .hint { margin: 8px 0; }
-#workSettings #workCounts { margin: 0; }
-#workEmpty { margin: 30px 0 12px; line-height: 1.7; }
-#workReport {
-  max-width: 44em; margin: clamp(26px, 4vw, 44px) auto 12px;
-  font: 17px/1.85 var(--ll-reading-font); color: var(--ll-ink);
-}
-#workReport header { align-items: baseline; gap: 4px 12px; }
-#workReport h2 { margin: 0; font: 400 clamp(22px, 3vw, 28px)/1.4 var(--ll-title-font); }
-#workReport .hint, #workReport p { margin: 0; }
-#workReport p { white-space: pre-wrap; }
-#workReport #workSummary { margin: 12px 0 0; color: var(--ll-ink-soft); }
-#workReport section, #workReport footer { margin-top: 24px; padding-top: 20px; border-top: 1.2px dashed rgb(var(--ll-shade) / .27); }
-#workReport h3 {
-  display: inline; padding: 0 3px; font: 400 20px/1.6 var(--ll-title-font);
-  background: linear-gradient(transparent 58%, #9db9dc59 58% 94%, transparent 94%);
-  box-decoration-break: clone; -webkit-box-decoration-break: clone;
-}
-#workReport section p { margin-top: 9px; }
-#workReport strong {
-  padding: 1px 5px; margin-right: 8px; background: #9cc5a154;
-  font: 400 14px/1.65 var(--ll-ui-font); box-decoration-break: clone; -webkit-box-decoration-break: clone;
-}
-#workReport .work-next { background: #f3cf6b69; }
-#workReport footer { color: var(--ll-pencil-text); font: 14px/1.7 var(--ll-ui-font); }
-@media (max-width: 560px) {
-  .work-tools { gap: 10px; }
-  .work-history { order: 1; width: 100%; }
-  #workRefresh { margin-left: auto; }
-  #workReport { font-size: 16px; }
-}
 
 /* ---- 寄信 ---- */
 .letter-desk { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(0, 470px); gap: clamp(16px, 3vw, 34px); align-items: start; }

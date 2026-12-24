@@ -13,13 +13,13 @@ const { createStickerCommands } = require('./pen-sticker.cjs');
 const { arrangeBoard } = require('./pen-board.cjs');
 
 const layout = ['width', 'height', 'x', 'y'];
-const intFields = [...layout, 'rot', 'tapeCount', 'sections', 'line', 'size', 'scale'];
+const intFields = [...layout, 'rot', 'tapeCount', 'sections', 'line', 'size', 'scale', 'days', 'weeks'];
 const boolFields = ['autoCarry', 'skipReview'];
 const commands = new Map([
   ['status', []],
   ['work status', []],
-  ['work day', ['date']],
-  ['work week', ['date']],
+  ['work start', ['confirm', 'lark']],
+  ['work clear-reports', ['confirm', 'days', 'weeks']],
   ['quit', []],
   ['tray list', []],
   ['tray plan', ['version', 'data']],
@@ -127,7 +127,7 @@ function validate(input) {
     if (key === 'command') continue;
     if (!fields.includes(key)) throw Error('这个动作不接受参数 ' + key);
     if (key === 'items') continue;
-    if (boolFields.includes(key) || key === 'urgent' || key === 'similar' || key === 'fitHeight') {
+    if (boolFields.includes(key) || ['urgent', 'similar', 'fitHeight', 'confirm', 'lark'].includes(key)) {
       if (typeof value !== 'boolean') throw Error('参数格式有误 ' + key);
       continue;
     }
@@ -282,7 +282,7 @@ async function organizeKnowledge(notes, input, expectedOwnerId, check) {
   return { knowledge };
 }
 
-function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, photoArchive, workReports, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
+function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, photoArchive, workJournal, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town, nativeImage });
   const stickers = createStickerCommands({ notes, town, version, nativeImage });
   return async (input, connected = () => true, afterReply) => {
@@ -298,18 +298,27 @@ function createPen({ notes, town, desktopTray, nativeImage, available, requestQu
     };
     check();
     if (command.startsWith('work ')) {
-      if (!workReports) throw Error('每日成果仅限已安装的单机版');
-      if (input.date !== undefined && !/^\d{4}-\d\d-\d\d$/.test(input.date)) throw Error('请给出 YYYY-MM-DD 日期');
-      const query = new URLSearchParams({ kind: command === 'work week' ? 'week' : 'day' });
-      if (input.date) query.set('date', input.date);
-      let report;
+      if (!workJournal) throw Error('对话记手账仅限已安装的单机版');
+      if (command !== 'work status' && input.confirm !== true) throw Error('请先确认操作范围');
+      const clear = command === 'work clear-reports';
+      if (clear && ![input.days, input.weeks].every(n => Number.isSafeInteger(n) && n >= 0))
+        throw Error('请先运行 work status 核对旧报告数量');
+      const body = clear ? { clearReports: { days: input.days, weeks: input.weeks } }
+        : command === 'work start' ? { enabled: true, lark: input.lark === true } : undefined;
+      const { workReceipt, WORK_COUNTS_CHANGED } = require('./cli/doubear.cjs');
+      let response, progress;
       try {
-        const response = await workReports(query.toString());
-        if (response.status !== 200) throw Error();
-        report = await response.json();
-      } catch { throw Error('每日成果读取失败，请核对日期与单机版连接'); }
+        response = await workJournal({
+          signal: AbortSignal.timeout(10000),
+          ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+            : { method: 'GET' }),
+        });
+        if (response.status === 200) progress = await response.json();
+      } catch { throw Error('未收到回执，请先运行 work status 核对'); }
       check();
-      return require('./cli/doubear.cjs').workReceipt(report, command);
+      if (clear && response.status === 409) throw Error(WORK_COUNTS_CHANGED);
+      if (response.status !== 200) throw Error('无法确认对话记手账状态，请先运行 work status 核对');
+      return workReceipt(progress, input);
     }
     if (command === 'photo archive' && !photoArchive) throw Error('照片归档仅限正式单机版');
     const photoWall = command.startsWith('photo ') && !['photo add', 'photo update'].includes(command);

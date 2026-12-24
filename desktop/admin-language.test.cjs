@@ -25,6 +25,7 @@ test('管理页的动态模块、调用、备份、表头与状态必须有编�
       ['ARCHIVE_STATES', ['off', 'unavailable', 'idle', 'running', 'retry', 'limited', 'missing']],
       ['WORK_STATES', ['off', 'unavailable', 'idle', 'running', 'retry', 'limited', 'missing']],
       ['WORK_ISSUES', ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local']],
+      ['LARK_ISSUES', ['unavailable', 'retry', 'partial']],
       ['CALL_NAMES', active.flatMap(m => m.calls.map(c => c.id))], ['CALL_HINTS', active.flatMap(m => m.calls.map(c => c.id))],
       ['BACKUP', Object.keys(BACKUP_KINDS)], ['TABLE', ['notes', 'note_assets', 'note_daily_reviews', 'kb_items', 'letters']],
       ['SOURCE', ['model', 'host', 'backup']], ['WHAT', ['http', 'note-review', 'kb', 'backup', 'backup-manual']],
@@ -111,53 +112,119 @@ test('两个收图来源独立勾选、合计进度，切换语言和手动刷�
   assert.deepEqual(fields(), {});
 });
 
-test('每日成果按所选日期和周期核对回执，只接受固定状态、计数和文本', () => {
-  const context = vm.createContext({ NotePair: { locale: 'en' } });
-  vm.runInContext(code.slice(code.indexOf('const WORK_STATES'), code.indexOf('async function loadWork')), context);
-  const date = '2026-12-21';
-  const empty = { today: date, status: { enabled: false, state: 'off', pending: 0, days: 0, weeks: 0 }, dates: [], report: null };
-  assert.equal(context.validWorkPage(empty, 'week', ''), true);
-  const report = { kind: 'week', date, end: '2026-12-27', summary: '一周', updatedAt: '2026-12-21T04:15:00Z',
-    projects: [{ name: '小站', story: '<b>保留为文字</b>', result: '', next: '' }], sources: { codex: 1, antigravity: 0, git: 0 } };
-  const data = { ...empty, report, dates: [date] };
-  assert.equal(context.validWorkPage(data, 'week', date), true);
-  assert.equal(context.validWorkPage(data, 'day', date), false);
-  assert.equal(context.validWorkPage(data, 'week', '2026-12-14'), false);
-  for (const change of [{ status: { ...empty.status, state: 'private' } }, { dates: ['unexpected'] },
-    { report: { ...report, sources: { ...report.sources, git: -1 } } }, { report: { ...report, projects: [null] } }]) {
-    assert.equal(context.validWorkPage({ ...data, ...change }, 'week', date), false);
+const workOff = { enabled: false, lark: false, state: 'off', pending: 0, notes: 0, boards: 0, open: 0, captions: 0 };
+const workOn = { enabled: true, lark: false, state: 'running', pending: 3, notes: 12, boards: 1, open: 4, captions: 2 };
+const workScript = code.slice(code.indexOf('const WORK_STATES'), code.indexOf('function table(headers,'));
+
+test('设置和手册都说明飞书仅取本人发出的纯文本搜索片段，长消息可能不完整', () => {
+  const ui = create('zh-CN');
+  register(ui);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'handbook/words.js'), 'utf8'), { NotePair: ui });
+  for (const key of ['admin.workLarkHint', 'guide.digestHint']) {
+    ui.set('zh-CN');
+    assert.match(ui.t(key), /已有的 search:message 权限.*你发出的纯文本消息的搜索片段.*长消息可能不完整.*不查.*详情.*他人 @ 你的消息或附件/);
+    ui.set('en');
+    assert.match(ui.t(key), /existing search:message permission.*snippets.*plain text messages you sent.*Long messages may be incomplete.*details.*mentions from others and attachments/);
   }
-  assert.match(context.workDateText(date), /Dec 21, 2026/);
-  context.NotePair.locale = 'zh-CN';
-  assert.match(context.workDateText(date), /2026年12月21日/);
 });
 
-test('每日成果只显示已知重试原因，区分套餐用量查询、额度不足和单篇延后', () => {
+test('对话记手账只根据双开关、固定状态和计数显示进度，不显示上游报文', () => {
   const ui = create('zh-CN');
   register(ui);
   const context = vm.createContext({ t: (key, params) => ui.t('admin.' + key, params) });
-  vm.runInContext(code.slice(code.indexOf('const WORK_STATES'), code.indexOf('function workDateText')), context);
+  vm.runInContext(workScript, context);
+  const valid = data => context.validWorkPage({ today: '2026-12-24', status: data });
+  assert.equal(valid(workOff), true);
+  assert.equal(valid({ ...workOn, lark: true }), true);
+  for (const change of [{ state: 'private' }, { state: ['idle'] }, { state: 'constructor' }, { state: 'off' },
+    { lark: 'true' }, { enabled: 1 }, { pending: -1 }, { notes: 0.5 }, { boards: null },
+    { open: '0' }, { captions: Number.MAX_SAFE_INTEGER + 1 }]) assert.equal(valid({ ...workOn, ...change }), false);
+  assert.equal(valid({ ...workOff, lark: true }), false);
+  assert.equal(context.validWorkPage({ status: workOn }), false);
   const hint = (issue, state = 'retry', enabled = true) => context.workStateText({ enabled, state, issue });
   for (const [issue, zh, en] of [
     ['quota', '没查到套餐用量', 'check plan usage'], ['request', '处理请求', 'process the request'],
     ['timeout', '超时', 'timed out'], ['local', '本机', 'Local processing'],
     ['length', '截断', 'cut short'], ['format', '格式不完整', 'incomplete format'], ['filtered', '脱敏', 'redaction'],
   ]) {
-    const single = ['length', 'format', 'filtered'].includes(issue);
     ui.set('zh-CN');
     assert.ok(hint(issue).includes(zh) && hint(issue).includes('15 分钟'));
-    assert.equal(hint(issue).includes('其他日期'), single);
     ui.set('en');
     assert.ok(hint(issue).includes(en) && hint(issue).includes('15 minutes'));
-    assert.equal(hint(issue).includes('other dates'), single);
-    if (single) assert.equal(hint(issue, 'running'), hint(issue));
   }
   assert.match(hint('quota', 'limited'), /Low plan quota.*1 hour/);
   assert.equal(hint('format', 'retry', false), ui.t('admin.workOff'));
   for (const issue of [undefined, '__proto__', 'constructor', 'private upstream text', ['quota'], { toString: null }]) {
     assert.equal(hint(issue), ui.t('admin.workRetry'));
     assert.equal(hint(issue, 'running'), ui.t('admin.workRunning'));
+    assert.equal(context.workStateText({ ...workOn, lark: true, larkIssue: issue }), ui.t('admin.workRunning'));
   }
+  for (const larkIssue of ['unavailable', 'retry', 'partial']) {
+    assert.match(context.workStateText({ ...workOn, lark: true, larkIssue }), /Lark/);
+    assert.equal(context.workStateText({ ...workOn, larkIssue }), ui.t('admin.workRunning'));
+  }
+});
+
+test('对话记手账单独勾选，刷新和切换语言不授权，关闭联动飞书，回执不明须先刷新', async () => {
+  const NotePair = create('en');
+  register(NotePair);
+  const input = () => ({ dataset: {}, addEventListener(event, fn) { this[event] = fn; } });
+  const nodes = { workSettings: { hidden: true }, workProgress: { dataset: {} }, adminTitle: {},
+    workToggle: input(), workLark: input(), workRefresh: input() };
+  const { workToggle: toggle, workLark: lark, workRefresh: refresh, workProgress: progress } = nodes;
+  const calls = [];
+  let data = workOff;
+  const context = vm.createContext({ NotePair, window: { notePairLocale: {} },
+    document: { getElementById: id => nodes[id], querySelectorAll: () => [progress] },
+    fetch: async (url, options) => {
+      assert.equal(url, '/api/admin/work-journal');
+      calls.push(options ? JSON.parse(options.body) : 'GET');
+      return { ok: true, json: async () => ({ today: '2026-12-24', status: await data }) };
+    },
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  vm.runInContext(code.slice(0, code.indexOf("document.addEventListener('invalid'")) +
+    'let personal = true;\n' + workScript + 'showWorkSettings()', context);
+  await settle();
+  assert.equal(nodes.workSettings.hidden, false);
+  assert.equal(toggle.checked, false);
+  assert.equal(lark.disabled, true);
+  assert.equal(progress.textContent, 'Off');
+  const delayed = Promise.withResolvers();
+  data = delayed.promise;
+  toggle.checked = true;
+  toggle.change();
+  assert.ok(toggle.disabled && lark.disabled && refresh.disabled);
+  refresh.click();
+  lark.change();
+  delayed.resolve({ ...workOn, raw: 'private' });
+  await settle();
+  assert.equal(lark.disabled, false);
+  assert.match(progress.textContent, /Sticky notes 12.*Sketchboards 1.*Open tasks 4.*Photo captions 2.*Pending batches 3/);
+  assert.doesNotMatch(progress.textContent, /private/);
+  NotePair.set('zh-CN');
+  assert.match(progress.textContent, /便利贴 12 张.*涂鸦板 1 张.*未完成 4 项.*照片批注 2 条.*待整理 3 批/);
+  data = { ...workOn, lark: true, larkIssue: 'partial' };
+  lark.checked = true;
+  lark.change();
+  await settle();
+  assert.match(progress.textContent, /飞书只读到一部分/);
+  toggle.checked = false;
+  toggle.change();
+  await settle();
+  assert.match(progress.textContent, /还不能确认/);
+  assert.ok(toggle.disabled && lark.disabled && !refresh.disabled);
+  toggle.change();
+  lark.change();
+  data = { ...workOff, notes: 12 };
+  refresh.click();
+  await settle();
+  assert.match(progress.textContent, /未开启.*便利贴 12/);
+  assert.ok(!toggle.disabled && !toggle.checked && !lark.checked && lark.disabled);
+  assert.deepEqual(calls, ['GET', { enabled: true, lark: false }, { enabled: true, lark: true },
+    { enabled: false, lark: false }, 'GET']);
+  assert.doesNotMatch(html, /data-page="work"|id="workReport"/);
+  assert.doesNotMatch(html.match(/<form id="gatewayForm">[\s\S]*?<\/form>/)[0], /workToggle|workLark/);
 });
 
 test('主机已知提示按操作解释，网关报文、未知异常、备份路径不会成为提示或参数', () => {
@@ -261,7 +328,8 @@ if (process.argv.includes('--browser')) {
     page.setDefaultTimeout(5000);
     const calls = [], faults = [], probe = Promise.withResolvers();
     const replies = {
-      status: solo ? { solo: true, workReports: true } : { passwordSet: edition === 'self', authed: false },
+      status: solo ? { solo: true, workJournal: true } : { passwordSet: edition === 'self', authed: false },
+      'work-journal': { today, status: workOff },
       settings: solo ? { ...settings, codexPhotos: false, antigravityPhotos: false } : settings,
       letters: { today, items: [] }, setup: { ok: true }, login: { ok: true }, logout: { ok: true },
       test: probe.promise, 'personal-model': settings, model: settings, gateway: settings, password: { ok: true },
@@ -309,7 +377,7 @@ if (process.argv.includes('--browser')) {
         }
         if (p.startsWith('/api/admin/')) {
           const action = p.slice('/api/admin/'.length);
-          calls.push({ action, body: req.postDataJSON(), ...(action === 'work-reports' ? {
+          calls.push({ action, body: req.postDataJSON(), ...(action === 'work-journal' ? {
             method: req.method(), params: Object.fromEntries(url.searchParams),
           } : {}) });
           if (Object.hasOwn(replies, action)) {
@@ -412,12 +480,13 @@ if (process.argv.includes('--browser')) {
     await page.waitForSelector('#modules details', { state: 'attached' });
     const nav = await page.locator('.toc button').evaluateAll(nodes => nodes.map(n => n.dataset.page));
     const common = ['model', 'background', 'errors', 'stats', 'kb', 'backups'];
-    assert.deepEqual(nav, solo ? ['model', 'work', ...common.slice(1)] : ['letters', ...common, 'host', 'password']);
+    assert.deepEqual(nav, solo ? common : ['letters', ...common, 'host', 'password']);
     assert.equal(await page.title(), solo ? 'NotePair · My settings' : 'NotePair · Admin center');
     assert.equal(await page.isVisible('#logout'), !solo);
     assert.equal(await page.isVisible('#settingsControls'), solo);
     assert.equal(await page.isVisible('#codexPhotos'), solo);
     assert.equal(await page.isVisible('#antigravityPhotos'), solo);
+    assert.equal(await page.isVisible('#workSettings'), solo);
     if (solo) {
       assert.equal(await page.isChecked('#codexPhotos'), false);
       assert.equal(await page.isChecked('#antigravityPhotos'), false);
@@ -574,89 +643,53 @@ if (process.argv.includes('--browser')) {
     }
     if (solo) {
       assert.deepEqual(calls.map(c => c.action), [
-        'status', 'settings', 'test', 'test', 'personal-model', 'personal-model', 'test', ...common.slice(1), 'backups/run', 'backups/run',
+        'status', 'work-journal', 'settings', 'test', 'test', 'personal-model', 'personal-model', 'test', ...common.slice(1), 'backups/run', 'backups/run',
       ]);
-      const older = '2026-12-14', reports = 'work-reports';
-      const off = { enabled: false, state: 'off', pending: 0, days: 0, weeks: 0 };
-      const active = { enabled: true, state: 'idle', pending: 0, days: 2, weeks: 1 };
-      const daily = { kind: 'day', date: today, end: today, updatedAt: stamp, summary: original,
-        projects: [{ name: '海报 <b>初稿</b>', story: '要不要留住路灯？\n最后保留了。', result: '交稿', next: '印刷' },
-          { name: '甲'.repeat(120), story: '<img src="x">', result: '', next: '' }],
-        sources: { codex: 5, antigravity: 2, git: 1 } };
-      const read = { today, status: active, dates: [today, older], report: daily };
-      replies[reports] = { today, status: off, dates: [], report: null };
-      await page.evaluate(() => { location.hash = '#work'; });
-      await waitText('#workEmpty', 'No daily');
-      assert.equal(await page.getAttribute('#workTab', 'aria-current'), 'true');
-      assert.equal(await page.isVisible('#workToggle'), true);
-      assert.match(await page.textContent('#workSettings'), /Codex.*Antigravity.*Git.*MiniMax.*Redaction/s);
+      const journal = 'work-journal';
+      await page.click('.toc [data-page=model]');
+      await waitText('#workProgress', 'Off');
+      assert.equal(await page.isChecked('#workToggle'), false);
+      assert.equal(await page.isDisabled('#workLark'), true);
+      assert.match(await page.textContent('#workSettings'), /Codex.*Antigravity.*Git.*MiniMax.*redaction.*lark-cli/s);
       await page.click('#workRefresh');
       await page.waitForSelector('#workToggle:enabled');
-      assert.deepEqual(calls.slice(-2).map(c => [c.method, c.params]), [['GET', { kind: 'day' }], ['GET', { kind: 'day' }]]);
-      replies[reports] = read;
-      await page.click('#workToggle');
-      await waitText('#workPeriod', 'Today so far');
-      assert.equal(await page.textContent('#workSummary'), original);
-      assert.equal(await page.locator('#workReport b, #workReport img').count(), 0);
-      assert.equal(await page.locator('#workProjects strong').count(), 2);
-      assert.match(await page.textContent('#workSources'), /Codex 5.*Antigravity 2.*Git commits 1/);
+      assert.deepEqual(calls.filter(c => c.action === journal).map(c => [c.method, c.params]), [['GET', {}], ['GET', {}]]);
+      replies[journal] = { today, status: workOn };
+      await page.check('#workToggle');
+      await waitText('#workProgress', 'Sticky notes 12');
       await view('zh-CN');
-      await waitText('#workPeriod', '今天还在继续');
-      await waitText('#workProjects', '留待下次');
+      await waitText('#workProgress', '未完成 4 项');
+      replies[journal] = { today, status: { ...workOn, lark: true, larkIssue: 'partial' } };
+      await page.check('#workLark');
+      await waitText('#workProgress', '飞书只读到一部分');
       await page.setViewportSize({ width: 390, height: 650 });
       for (const locale of ['zh-CN', 'en']) {
         await view(locale);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       }
-      // 切到周报后再回传旧日报，不能覆盖周报。切回日报时仍定位刚才选的日期。
-      const delayed = Promise.withResolvers();
-      const previous = { ...read, report: { ...daily, date: older, end: older, summary: '上周一' } };
-      const weekly = { ...read, status: { ...active, state: 'limited' },
-        report: { ...daily, kind: 'week', end: '2026-12-27', summary: '本周' } };
-      replies[reports] = query => query.get('kind') === 'day' ? delayed.promise : weekly;
-      const waiting = page.waitForRequest(req => req.url().includes('date=' + older));
-      await page.selectOption('#workDate', older);
-      await waiting;
-      await page.click('#workWeek');
-      await waitText('#workPeriod', 'This week so far');
-      await waitText('#workState', 'quota');
-      const returned = page.waitForResponse(r => r.url().includes('date=' + older));
-      delayed.resolve(previous);
-      await (await returned).finished();
-      await view('zh-CN');
-      assert.equal(await page.textContent('#workSummary'), '本周');
-      assert.match(await page.textContent('#workTitle'), /12月21日.*12月27日/);
-      assert.equal(await page.inputValue('#workDate'), '');
-      replies[reports] = previous;
-      await page.click('#workDay');
-      await waitText('#workSummary', '上周一');
-      assert.deepEqual(calls.at(-1).params, { kind: 'day', date: older });
-      assert.equal(await page.inputValue('#workDate'), older);
-      assert.equal(await page.textContent('#workPeriod'), '');
-      await page.click('#workSettings summary');
-      replies[reports] = { ...previous, status: { ...active, enabled: false, state: 'off' } };
-      await page.click('#workToggle');
-      await waitText('#workState', '未开启');
-      assert.equal(await page.isVisible('#workReport'), true);
-      assert.deepEqual(calls.filter(c => c.action === reports && c.method === 'POST').map(c => c.body), [
-        { enabled: true }, { enabled: false },
+      replies[journal] = { today, status: { ...workOff, notes: 12 } };
+      await page.uncheck('#workToggle');
+      await waitText('#workProgress', 'Off');
+      assert.equal(await page.isChecked('#workLark'), false);
+      assert.equal(await page.isDisabled('#workLark'), true);
+      assert.deepEqual(calls.filter(c => c.action === journal && c.method === 'POST').map(c => c.body), [
+        { enabled: true, lark: false }, { enabled: true, lark: true }, { enabled: false, lark: false },
       ]);
-      replies[reports] = { error: 'private-response-never-shown' };
-      await page.click('#workSettings summary');
+      replies[journal] = { error: 'private-response-never-shown' };
       await page.click('#workToggle');
-      await waitText('#workMsg', '还不能确认开关状态');
+      await waitText('#workProgress', 'Couldn’t confirm');
       assert.doesNotMatch(await page.content(), /private-response-never-shown/);
-      assert.equal(await page.isVisible('#workToggle'), false);
-      replies[reports] = { ...read, status: { ...off, days: 2, weeks: 1 } };
+      assert.equal(await page.isDisabled('#workToggle'), true);
+      replies[journal] = { today, status: workOn };
       await page.reload();
-      await waitText('#workSummary', original);
-      assert.equal(await page.isVisible('#workReport'), true);
-      assert.equal(calls.filter(c => c.action === reports).at(-1).method, 'GET');
+      await waitText('#workProgress', 'Sticky notes 12');
+      assert.equal(calls.filter(c => c.action === journal).at(-1).method, 'GET');
       replies.status = { solo: true };
+      const before = calls.filter(c => c.action === journal).length;
       await page.reload();
       await page.waitForSelector('#page-model');
-      assert.equal(await page.locator('#workTab').count(), 0);
-      assert.equal(await page.isVisible('#page-work'), false);
+      assert.equal(await page.isVisible('#workSettings'), false);
+      assert.equal(calls.filter(c => c.action === journal).length, before);
     } else {
       await page.click('#logout');
       await page.waitForSelector('#login');

@@ -221,7 +221,8 @@ export class NoteReview {
       const date = daysBefore(today, days);
       const rows = this.notes.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
       for (const row of rows) {
-        if (row.note_id === planId(date) || isDrinkColor(row.color) || isSketchColor(row.color) || noteFlags(row).skipReview) continue;
+        if (row.note_id === planId(date) || row.note_id.startsWith('wj-') ||
+            isDrinkColor(row.color) || isSketchColor(row.color) || noteFlags(row).skipReview) continue;
         const line = noteView(row).plainText.split('\n').map(text => text.replace(/\s+/g, ' ').trim()).find(text => text.length >= 4 && text.length <= 40);
         if (line) return english ? `${englishLabel}, you wrote “${line}”` : `${label}，你写过：「${line}」`;
       }
@@ -249,7 +250,8 @@ export class NoteReview {
     const draft = source.notes.filter(note => note.text).map(note => note.sketch ? note.text : this.marked(user, note.noteId, note.text)).join('\n\n');
     const images = source.photos.map(photo => ({ date: photo.date, note: photo.note }));
     if (!draft && !images.some(image => image.note)) return { summary: language === 'en' ? 'Photos from this day.' : '这一天留下了照片。', carry: '' };
-    try { return await this.summarize({ draft, date, images, language }); }
+    const journal = source.notes.some(note => note.noteId.startsWith('wj-'));
+    try { return await this.summarize({ draft, date, images, language, ...(journal && { journal: true }) }); }
     catch { return null; }
   }
 

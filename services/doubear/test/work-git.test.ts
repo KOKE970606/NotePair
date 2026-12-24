@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { localFingerprint } from '../src/work-privacy.ts';
 import test, { type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import { listWorkGit } from '../src/work-git.ts';
@@ -63,6 +64,7 @@ test('只取本人在本地分支及合并历史的标题，按作者时间归�
   const result = await listWorkGit([...earlier, sub, sub, repo, linked]);
   assert.deepEqual(result.map(row => row.subject).sort(), ['首次交付', '完善细节', '合入改动', '分支成果'].sort());
   for (const row of result) assert.deepEqual(row, {
+    scope: localFingerprint(repo),
     source: 'git', time: Date.parse(when), subject: row.subject, project: 'Sample Project',
   });
   const onlyLinked = await listWorkGit([linked]);

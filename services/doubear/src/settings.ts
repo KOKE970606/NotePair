@@ -30,7 +30,8 @@ export type Settings = {
   codexPhotos?: boolean;
   antigravityPhotos?: boolean;
   /** 工作对话片段的发送许可独立于照片归档。 */
-  workReports?: boolean;
+  workJournal?: boolean;
+  workLark?: boolean;
   /** 按调用编号存；编号见 MODULES。 */
   businesses: Record<string, CallModel>;
 };
@@ -117,7 +118,11 @@ function mergeSettings(raw: any): Settings {
   if (!raw || typeof raw !== 'object') return base;
   if (raw.codexPhotos === true) base.codexPhotos = true;
   if (raw.antigravityPhotos === true) base.antigravityPhotos = true;
-  if (raw.workReports === true) base.workReports = true;
+  // 日报的旧开关不授予写入手账或读取飞书的权限。
+  if (raw.workJournal === true) {
+    base.workJournal = true;
+    if (raw.workLark === true) base.workLark = true;
+  }
   const g = raw.gateway ?? {};
   const provider: Provider = g.provider === 'compatible' || g.provider === 'mock' ? g.provider : '';
   base.gateway = {
@@ -207,11 +212,13 @@ export async function saveAntigravityPhotos(root: string, enabled: boolean) {
   await writeSettings(root, s);
 }
 
-export async function saveWorkReports(root: string, enabled: boolean) {
+export async function saveWorkJournal(root: string, enabled: boolean, lark: boolean) {
+  if (typeof enabled !== 'boolean' || typeof lark !== 'boolean' || (!enabled && lark)) throw Error('对话记手账设置无效');
   const s = loadSettingsStrict(root);
-  if (enabled === true) s.workReports = true;
-  else if (enabled === false) delete s.workReports;
-  else throw new Error('每日成果设置无效');
+  if (enabled) s.workJournal = true;
+  else delete s.workJournal;
+  if (lark) s.workLark = true;
+  else delete s.workLark;
   await writeSettings(root, s);
 }
 

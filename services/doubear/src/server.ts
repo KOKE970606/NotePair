@@ -15,7 +15,7 @@ import { NoteReview } from './note-review.ts';
 import { createSketchAssist } from './sketch-assist.ts';
 import { KnowledgeBase } from './kb.ts';
 import { createModelRuntime } from './model.ts';
-import { createWorkReports } from './work-reports.ts';
+import { createWorkJournal } from './work-journal.ts';
 import { createCodexArchive, desktopThumbnail } from './codex-archive.ts';
 import { createAdmin, hostErrorPayload } from './admin.ts';
 import { LetterStore } from './letters.ts';
@@ -187,12 +187,12 @@ const archive = owner && process.env.DOUBEAR_CODEX_PREVIEW === '1' ? createCodex
   root, store: noteStore, user: owner.id, today: notes.today, thumbnail: desktopThumbnail,
 }) : null;
 // 复用正式单机版的运行边界。照片、工作对话分别授权。
-const workReports = owner && archive ? createWorkReports({
-  root, user: owner.id, db: db.db, today: notes.today, timezone,
+const workJournal = owner && archive ? createWorkJournal({
+  root, user: owner.id, notes: noteStore, today: notes.today, timezone,
 }) : undefined;
 // 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页多两个检核按钮。知识库一页寄一次；后台一页整理和寄送各跑一次。
 const admin = createAdmin({
-  solo, codexProgress: archive?.progress, workReports,
+  solo, codexProgress: archive?.progress, workJournal,
   root, letters, kb: () => kb, noteReview: () => noteReview, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1',
   db: db.db, version: HOST_VERSION, startedAt, timezone, access: adminScope, autoBackup, log,
 });
@@ -362,7 +362,7 @@ const TICK_MS = Number(process.env.DOUBEAR_TICK_MS ?? 15_000);
 if (solo) {
   process.once('disconnect', () => {
     archive?.stop();
-    workReports?.stop();
+    workJournal?.stop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   });
@@ -373,7 +373,7 @@ server.listen(port, host, () => {
   if (solo) process.send!({ type: 'ready', port: address.port, ticket });
   else console.log(JSON.stringify({ listening: `http://${host}:${address.port}`, db: db.file, root, tickMs: TICK_MS }));
   function review() {
-    void workReports?.tick().catch(() => logError('work-reports', new Error('工作回顾待重试')));
+    void workJournal?.tick().catch(() => logError('work-journal', new Error('对话记手账待重试')));
     void archive?.tick().catch(() => logError('codex-photos', new Error('图片整理待重试')));
     void noteReview.tick(notes.today).catch(error => { console.error('便利贴每日整理待重试', (error as Error).message); logError('note-review', error); });
     void kb.tick(notes.today).catch(error => { console.error('知识库寄送待重试', (error as Error).message); logError('kb', error); });

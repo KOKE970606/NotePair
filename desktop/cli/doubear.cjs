@@ -16,30 +16,23 @@ function archiveReceipt(value, antigravity) {
   return { codexPhotos, antigravityPhotos, codexProgress: { state, archived, skipped, pending } };
 }
 
-// 默认进度查询不回传任何对话摘要。指定日报或周报时也不透传设置、调试字段和原始素材。
-function workReceipt(value, command) {
-  const { enabled, state, pending, days, weeks, issue } = value?.status ?? {};
-  const count = n => Number.isSafeInteger(n) && n >= 0;
-  const fail = () => { throw Error('每日成果回执不完整，请确认使用配套的单机版'); };
-  if (typeof enabled !== 'boolean' || ![pending, days, weeks].every(count) ||
-      !['off', 'unavailable', 'limited', 'retry', 'idle', 'running', 'missing'].includes(state)) fail();
-  const status = { enabled, state, pending, days, weeks };
-  // 只转述已知分类，不回传真实报文或未知的上游诊断。
+const WORK_COUNTS_CHANGED = '旧报告数量已变化，请重新运行 work status 核对';
+// 管道两端只转述开关、状态、计数和固定错误类别，不转发对话、手账或上游诊断。
+function workReceipt(value, input) {
+  const { enabled, lark, state, pending, notes, boards, open, captions, issue, larkIssue } = value?.status ?? {};
+  const { days, weeks } = value?.legacy ?? {};
+  if (typeof enabled !== 'boolean' || typeof lark !== 'boolean' || (!enabled && lark) || enabled !== (state !== 'off') ||
+      ![pending, notes, boards, open, captions, days, weeks].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      !['off', 'unavailable', 'limited', 'retry', 'idle', 'running', 'missing'].includes(state))
+    throw Error('对话记手账回执不完整，请用配套的单机版运行 work status 核对');
+  if ((input.command === 'work start' && (!enabled || lark !== !!input.lark)) ||
+      (input.command === 'work clear-reports' && (days || weeks)))
+    throw Error('无法确认操作结果，请先运行 work status 核对');
+  const status = { enabled, lark, state, pending, notes, boards, open, captions };
   if (enabled && ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local'].includes(issue))
     status.issue = issue;
-  if (command === 'work status') return { status };
-  if (value.report === null) return { status, report: null };
-  const { kind, date, end, summary, projects, sources, updatedAt } = value.report ?? {};
-  const { codex, antigravity, git } = sources ?? {};
-  if (kind !== command.slice(5) || ![date, end].every(s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s)) ||
-      typeof summary !== 'string' || !Array.isArray(projects) || typeof updatedAt !== 'string' ||
-      !Number.isFinite(Date.parse(updatedAt)) || ![codex, antigravity, git].every(count)) fail();
-  return { status, report: { kind, date, end, summary, updatedAt, sources: { codex, antigravity, git },
-    projects: projects.map(item => {
-      const { name, story, result, next } = item ?? {};
-      if (![name, story, result, next].every(s => typeof s === 'string')) fail();
-      return { name, story, result, next };
-    }) } };
+  if (lark && ['unavailable', 'retry', 'partial'].includes(larkIssue)) status.larkIssue = larkIssue;
+  return { status, legacy: { days, weeks } };
 }
 
 function profile(options) {
@@ -60,7 +53,8 @@ function profile(options) {
 const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'height', 'x', 'y', 'color',
   'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'template', 'sections', 'json', 'weather', 'mood',
   'frame', 'tape-layout', 'tape-count', 'rot', 'line', 'state', 'side',
-  'cursor', 'tag', 'sketch', 'shape', 'art', 'name', 'size', 'key', 'from', 'to', 'output', 'scale', 'antigravity'];
+  'cursor', 'tag', 'sketch', 'shape', 'art', 'name', 'size', 'key', 'from', 'to', 'output', 'scale', 'antigravity',
+  'days', 'weeks'];
 async function main(args) {
   // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项；负角度 --rot -12 也要原样接收。
   args = [...args];
@@ -77,6 +71,7 @@ async function main(args) {
     options: {
       ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])),
       lang: { type: 'string' },
+      lark: { type: 'boolean' }, confirm: { type: 'boolean' },
       similar: { type: 'boolean' },
       'fit-height': { type: 'boolean' },
       'auto-carry': { type: 'boolean' },
@@ -93,13 +88,25 @@ async function main(args) {
   const drink = positionals[0] === 'drink';
   const command = jot ? 'note create' : drink ? 'drink' : positionals.join(' ');
   const document = command === 'guide' || command === 'reference';
-  if (command.startsWith('work ')) {
-    if (!['work status', 'work day', 'work week'].includes(command) ||
-        Object.keys(values).some(k => k !== 'target' && !(command !== 'work status' && k === 'date')) ||
-        (values.target !== undefined && values.target !== 'solo') ||
-        tokens.filter(t => t.kind === 'option' && t.name === 'date').length > 1)
-      throw Error('每日成果只支持单机版，日报或周报可用 --date 指定日期');
-  }
+  if (command === 'work' || command.startsWith('work ')) {
+    const allowed = command === 'work status' ? ['target']
+      : command === 'work start' ? ['target', 'lark', 'confirm']
+      : command === 'work clear-reports' ? ['target', 'days', 'weeks', 'confirm'] : null;
+    const keys = Object.keys(values);
+    if (!allowed || keys.some(k => !allowed.includes(k)) || (values.target !== undefined && values.target !== 'solo') ||
+        keys.length !== tokens.filter(t => t.kind === 'option').length)
+      throw Error('请核对单机版 work 命令和参数，每个选项只能用一次');
+    if (command !== 'work status' && !values.confirm)
+      throw Error('请先征得用户明确授权，再用 --confirm 确认');
+    if (command === 'work clear-reports') {
+      for (const key of ['days', 'weeks']) {
+        if (!/^(0|[1-9]\d*)$/.test(values[key]) || !Number.isSafeInteger(Number(values[key])))
+          throw Error('请先运行 work status 核对旧报告数量，再指定 --days 和 --weeks');
+        values[key] = Number(values[key]);
+      }
+    }
+  } else if (['lark', 'confirm', 'days', 'weeks'].some(k => values[k] !== undefined))
+    throw Error('--lark、--confirm、--days 和 --weeks 仅用于对应的 work 命令');
   if (command === 'photo archive' || command.startsWith('photo archive ')) {
     if (command !== 'photo archive' || Object.keys(values).some(k => !['antigravity', 'target'].includes(k)) ||
         (values.target !== undefined && values.target !== 'solo'))
@@ -217,8 +224,11 @@ async function main(args) {
   const result = explicit ? await send(root, input) : await sendToRunning(
     ['personal', 'solo', 'client', 'check'].map(target => ({ target, root: profile({ target }) })), input);
   if (command.startsWith('work ')) {
-    if (result?.ok !== true) throw Error('无法读取每日成果，请核对单机版、连接和日期');
-    process.stdout.write(JSON.stringify({ ok: true, ...workReceipt(result, command) }) + '\n');
+    if (result?.ok !== true) {
+      if (command === 'work clear-reports' && result?.error === WORK_COUNTS_CHANGED) throw Error(WORK_COUNTS_CHANGED);
+      throw Error('无法确认对话记手账状态，请核对单机版和连接，先用 work status 查验结果');
+    }
+    process.stdout.write(JSON.stringify({ ok: true, ...workReceipt(result, input) }) + '\n');
     return;
   }
   if (command === 'photo archive') {
@@ -256,7 +266,7 @@ async function main(args) {
   process.stdout.write(JSON.stringify(jot ? { ok, id, status, location } : result) + '\n');
 }
 
-module.exports = { archiveReceipt, workReceipt };
+module.exports = { archiveReceipt, workReceipt, WORK_COUNTS_CHANGED };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + '\n');
   process.exitCode = 1;

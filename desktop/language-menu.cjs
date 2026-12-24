@@ -20,7 +20,6 @@ function languageMenu({ system, initial, save, notify, dialog }) {
     open: ['打开面板', 'Open Board'],
     hide: ['收起面板', 'Hide Board'],
     settings: ['我的 AI 和备份', 'AI and backups'],
-    workReports: ['每日成果', 'Work journal'],
     host: ['更换主机', 'Change host'],
     box: ['新建桌面收纳盒', 'New desktop box'],
     restore: ['恢复桌面图标', 'Restore desktop icons'],

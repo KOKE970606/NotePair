@@ -49,7 +49,7 @@ function codeIn(body) {
 }
 
 const option = /--[a-z][\w-]*/g;
-const command = /\b(?:sketch image|tray|photo|sketch|note|sticker|journal|kb|tape|day|board) [a-z]+\b/g;
+const command = /\b(?:sketch image|tray|photo|sketch|note|sticker|journal|kb|tape|day|board|work) [a-z]+(?:-[a-z]+)*\b/g;
 // 同节多次调用时，单看标记集合会漏掉把某一行的 --version 误写成 --id 的情况。
 function invocations(body) {
   const calls = [];
@@ -66,7 +66,7 @@ function protocol(body) {
   // 只取代码中的稳定值。正文、用户样例和尖括号内的占位名可以翻译。
   const code = codeIn(body);
   const patterns = [
-    command, option, /--(?:side|lang|target|template|layout|state|art|tape-layout|frame) [a-z][-a-zA-Z]*\b/g,
+    command, option, /\bsearch:message\b/g, /--(?:side|lang|target|template|layout|state|art|tape-layout|frame) [a-z][-a-zA-Z]*\b/g,
     /\b(?:status|stats|drink|jot|guide|reference|personal|solo|client|todo|doing|done|auto|none|radial|LR|TD|coffee|milk|tea|plaintea|water|zh-CN)\b/g,
     /arrow-(?:up-|down-)?(?:up|down|left|right)\b|#[0-9a-f]{6}\b|\b(?:\d+,\d+|\d{2,})\b/g,
     /\b(?:week|quadrant|map|schedule|list|ledger|journal|cards|flow|goal|hub|balance|look|rain|porch|tree|toporch|totree|eat|main)\b/g,
@@ -85,7 +85,7 @@ function checkInventory(source, ext) {
   for (const key of DRINK_KEYS)
     assert.ok(source['reference' + ext].includes('`' + key + '`'), ext + ' 命令参考缺少饮品 ' + key);
   const table = pen.match(/const commands = new Map\(\[([\s\S]*?)\]\);/)[1];
-  const allowed = Array.from(table.matchAll(/^\s*\['([a-z ]+)', \[/gm), m => m[1]);
+  const allowed = Array.from(table.matchAll(/^\s*\['([a-z -]+)', \[/gm), m => m[1]);
   assert.ok(allowed.includes('note create'));
   const fields = cli.match(/const fields = \[([^;]+)\]/)[1];
   const flags = [...Array.from(fields.matchAll(/'([\w-]+)'/g), m => m[1]),
@@ -184,6 +184,8 @@ test('内存负例能定位缺章、坏链接、串版、单边改字和命令�
     ['example.en.md', 'rain out', 'wind out', /A detail to keep 仅英文正文/],
     ['guide.md', '少用「今日总结」', '少写「总结」', /格式速查.*仅中文正文/],
     ['reference.en.md', 'tray apply --id', 'tray erase --id', /Desktop boxes 命令或参数/],
+    ['reference.en.md', 'work clear-reports --days', 'work clear-reports --date', /Journal from chats 命令或参数/],
+    ['guide.en.md', 'search:message', 'search:other', /Journal from chats 命令或参数/],
     ['reference.en.md', '--tape-count 2', '--tape-size 2', /photo edits 命令或参数/],
     ['reference.en.md', 'guide --lang en', 'guide --lang fr', /command reference 命令或参数/],
     ['guide.en.md', /plaintea/g, 'tea', /Quick entries 命令或参数/],

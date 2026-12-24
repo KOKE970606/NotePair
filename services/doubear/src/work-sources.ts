@@ -1,16 +1,20 @@
 import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, normalize, relative, resolve } from 'node:path';
-import { cleanProject, cleanWorkText } from './work-privacy.ts';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { cleanProject, cleanWorkText, localFingerprint } from './work-privacy.ts';
 
 export type WorkEvent = {
-  source: 'codex' | 'antigravity' | 'git';
+  source: 'codex' | 'antigravity' | 'git' | 'lark';
   time: number;
   project: string;
   user?: string;
   reply?: string;
   subject?: string;
+  selfSent?: true;
+  scope?: string;
+  pictures?: { link: string; caption: string }[];
 };
 type Source = 'codex' | 'antigravity';
 type Selection = { events: WorkEvent[]; roots: string[] };
@@ -47,7 +51,28 @@ function delegated(meta: RecordData) {
 }
 
 // 每份会话自己配对。先保留未答的原问，只有真正的终答出现才补 reply，并按终答时间跨日归属。
-function conversation(source: Source) {
+function links(value: string, thread: string) {
+  const pictures: NonNullable<WorkEvent['pictures']> = [];
+  // 只取终答的可见图片说明。严格限定为当前会话，后续还要核对自动归档来源指纹。
+  if (!THREAD.test(thread) || value.length > 256 * 1024 || /<|~~~|\x60{3}/.test(value)) return pictures;
+  for (const m of value.matchAll(/!\[([^\]\n]{2,120})\]\(([^()\n]{1,1024})\)/g)) {
+    let path = '';
+    try {
+      const raw = m[2].trim();
+      path = localPath(/^file:\/\/\//i.test(raw) ? fileURLToPath(raw) :
+        decodeURIComponent(raw).replace(/^\/(?=[a-z]:[\\/])/i, ''));
+    } catch { continue; }
+    const caption = cleanWorkText(m[1], 120);
+    if (path && basename(dirname(path)).toLowerCase() === thread.toLowerCase() && caption === m[1].trim() &&
+        !/^(?:图片|配图|图像|示例|预览|截图|效果图|image|preview|generated image|photo|result)[\s\d]*$/i.test(caption)) {
+      pictures.push({ link: localFingerprint(path), caption });
+    }
+    if (pictures.length >= 8) break;
+  }
+  return pictures;
+}
+
+function conversation(source: Source, thread: string) {
   const roots = new Set<string>(), events: WorkEvent[] = [];
   let cwd = '', excluded = false, current: WorkEvent | undefined;
   let lastQuestion = '', askedAt = 0, primary = false, final = false;
@@ -72,7 +97,8 @@ function conversation(source: Source) {
         /^(?:不对|不是|应该|改为|改成|继续|再|另外|刚才|上面|这个|这样|那|还有|确认|按你|直接|不要|不用|我说|actually\b|instead\b|continue\b|also\b)/i.test(user));
     const prefix = follow && prior?.user && user.length < 160 ? prior.user.slice(0, Math.min(68, 176 - user.length)) : '';
     if (!follow || current?.reply) flush();
-    current = { source, time, project, user: prefix ? prefix + ' → ' + user : user };
+    current = { source, time, project, scope: localFingerprint(name ? resolve(cwd) : source + ':' + thread),
+      user: prefix ? prefix + ' → ' + user : user };
     lastQuestion = user;
     askedAt = time;
     primary = fromMessage;
@@ -81,8 +107,10 @@ function conversation(source: Source) {
   function answer(value: unknown, time: number, explicit: boolean) {
     if (!current || time < askedAt || (!explicit && (primary || final))) return;
     const reply = cleanWorkText(value, 240);
-    if (!reply) return;
-    current.reply = reply;
+    const pictures = explicit && typeof value === 'string' ? links(value, thread) : [];
+    if (!reply && !pictures.length) return;
+    if (pictures.length) current.pictures = pictures;
+    if (reply) current.reply = reply;
     current.time = time;
     final = explicit;
   }
@@ -188,7 +216,7 @@ async function select(path: string, source: Source, expected: string) {
   try {
     const stat = await file.stat({ bigint: true });
     if (version(stat) !== expected) return;
-    const reader = conversation(source);
+    const reader = conversation(source, source === 'codex' ? basename(path).slice(-42, -6) : basename(dirname(dirname(dirname(path)))));
     // 超过上限的整行通常是工具回传的图片或长日志，直接跳到换行符，绝不拼成大字符串。
     const stream = file.createReadStream({ autoClose: false, end: Number(stat.size) - 1, highWaterMark: 128 * 1024 });
     let carry = '', skipping = false;

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
-import { cleanProject, cleanWorkText } from './work-privacy.ts';
+import { cleanProject, cleanWorkText, localFingerprint } from './work-privacy.ts';
 import type { WorkEvent } from './work-sources.ts';
 
 const windows = process.platform === 'win32';
@@ -173,7 +173,7 @@ async function history(tmp: string, tree: Tree, email: string) {
   for (const line of titles.split('\n')) {
     const [hash, title] = line.split('\0');
     const time = times.get(hash), subject = cleanWorkText(title, 120);
-    if (time && subject) result.push([hash, { source: 'git', time, project, subject }]);
+    if (time && subject) result.push([hash, { source: 'git', time, project, subject, scope: localFingerprint(tree.root) }]);
   }
   return result;
 }

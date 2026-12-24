@@ -40,7 +40,7 @@ test('Codex 只收主会话的明确问答，去双写和注入，跨日按终�
   await writeFile(path, data);
   const result = await createWorkSources({ codexHome: home })();
   assert.deepEqual(result.roots, [project, join(home, '网站')]);
-  assert.deepEqual(result.events, [
+  assert.deepEqual(result.events.map(({ scope, ...rest }) => rest), [
     { source: 'codex', project: '手账应用', time: start + 3000, user: '调整窗口布局', reply: '布局已调整' },
     { source: 'codex', project: '手账应用', time: start + 5000, user: '调整窗口布局 → 不对，改成三列', reply: '现在是三列。' },
     { source: 'codex', project: '网站', time: start + 6000, user: '安排下一版' },
@@ -68,7 +68,9 @@ test('旧版归档、长行跳过、尾行续写及缓存刷新，忽略子会�
   await appendFile(path, partial.slice(-4));
   assert.equal((await scan()).events.at(-1)?.reply, '发布完毕');
   await writeFile(path, lines(user('重新开始', 8)));
-  assert.deepEqual((await scan()).events.at(-1), { source: 'codex', project: 'Codex', time: start + 8000, user: '重新开始' });
+  const { scope, ...rest } = (await scan()).events.at(-1)!;
+  assert.match(scope!, /^[a-f0-9]{64}$/);
+  assert.deepEqual(rest, { source: 'codex', project: 'Codex', time: start + 8000, user: '重新开始' });
 });
 
 test('提前终止、超长新提问及另起话题均不能拿别的回答冒充成果', async t => {
@@ -108,7 +110,7 @@ test('Antigravity 只收用户请求和无工具终答，不取思考、工作�
   }
   const result = await createWorkSources({ antigravityHomes: homes })();
   assert.deepEqual(result.roots, [project]);
-  assert.deepEqual(result.events, ['Antigravity', '手账应用'].map((name, i) => ({
+  assert.deepEqual(result.events.map(({ scope, ...rest }) => rest), ['Antigravity', '手账应用'].map((name, i) => ({
     source: 'antigravity', project: name, user: '排查构建', reply: '编译已通过', time: start + (3 + i) * 1000,
   })));
 });
@@ -129,4 +131,17 @@ test('扫描只在指定层级读取正常文件，拒绝链接、其它文件�
   await writeFile(join(nested, 'logs', 'transcript.jsonl'), text);
   await symlink(nested, join(ag, '.system_generated'), 'junction');
   assert.deepEqual(await createWorkSources({ codexHome: home, antigravityHomes: [home] })(), { events: [], roots: [] });
+});
+
+test('终答里的明确配图关联只留指纹和安全说明，拒绝其它会话、路径和工具结果', async t => {
+  const { home, path } = await fixture(t);
+  const thread = path.slice(-42, -6);
+  const file = (id: string) => join(home, 'generated_images', id, 'ig_' + 'c'.repeat(28) + '.png').replaceAll('\\', '/');
+  await writeFile(path, lines(user('画列车'), row('response_item', { type: 'function_call_output', output: '![工具里的图](' + file(thread) + ')' }),
+    answer('![晨雾中的列车](' + file(thread) + ')\n![另一图](' + file(randomUUID()) + ')\n![密钥](' + file(thread) + ')')));
+  const { events } = await createWorkSources({ codexHome: home })();
+  assert.equal(events[0].pictures!.length, 1);
+  assert.match(events[0].pictures![0].link, /^[a-f0-9]{64}$/);
+  assert.equal(events[0].pictures![0].caption, '晨雾中的列车');
+  assert.doesNotMatch(JSON.stringify(events), /工具里的图|generated_images|另一图|密钥/);
 });

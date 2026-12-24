@@ -3,11 +3,13 @@ import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { localFingerprint } from './work-privacy.ts';
 import { crc32 } from 'node:zlib';
 import { isValidDateKey, NOTE_ASSET_MAX } from './notes.ts';
 
 export type CodexImage = {
   key: string;
+  link?: string;
   day: string;
   mime?: 'image/jpeg' | 'image/png';
   read: () => Promise<Buffer | null>;
@@ -17,6 +19,7 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const THREAD = new RegExp(`^${UUID}$`, 'i');
 const OUTPUT = new RegExp(`^(?:exec-${UUID}|ig_[a-f0-9]{24,128}|call_[a-z0-9]{16,128})[.]png$`, 'i');
 const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
 
 function localDay(ms: number) {
   const time = new Date(ms);
@@ -203,7 +206,7 @@ async function listImages(home: string, folder: 'generated_images' | 'brain'): P
       // 复制旧图常会刷新文件创建时间，修改时间仍保留原来的保存日期。
       const day = localDay(generated || Math.min(Date.now(), ...[stat.birthtimeMs, stat.mtimeMs].filter(ms => ms > 0n).map(Number)));
       const jpeg = entry.name.endsWith('.jpg');
-      found.push({ key, day, mime: jpeg ? 'image/jpeg' : 'image/png', read: () => readSnapshot(path, key, jpeg) });
+      found.push({ key, link: localFingerprint(path), day, mime: jpeg ? 'image/jpeg' : 'image/png', read: () => readSnapshot(path, key, jpeg) });
     }
   }
   return found;
