@@ -9,18 +9,26 @@
     <title data-msg="guide.title">NotePair</title>
     <link rel="stylesheet" href="../../assets/looseleaf/brand.css" />
     <link rel="stylesheet" href="guide.css" />
+    <link rel="stylesheet" href="tour/chat.css" />
+    <link rel="stylesheet" href="tour/book.css" />
+    <link rel="stylesheet" href="tour/story.css" />
+    <link rel="stylesheet" href="tour/day.css" />
+    <link rel="stylesheet" href="tour/art.css" />
+    <link rel="stylesheet" href="tour/desk.css" />
   </head>
   <body>
     <div class="titlebar brand-band">
-      <span class="brand-mark" role="img" aria-label="NotePair" aria-describedby="brandName">
-        <span class="brand-label">
-          <span>Notep<b>AI</b>r</span>
-          <span class="brand-name" id="brandName" data-msg="guide.bear"></span>
+      <button id="showCover">
+        <span class="brand-mark" role="img" aria-label="NotePair" aria-describedby="brandName">
+          <span class="brand-label">
+            <span>Notep<b>AI</b>r</span>
+            <span class="brand-name" id="brandName" data-msg="guide.bear"></span>
+          </span>
         </span>
-      </span>
+      </button>
       <span class="book-name" data-msg="guide.book"></span>
       <button id="closeGuide" data-msg="guide.close:title guide.close:aria-label">
-        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5Q12 11 19 19M19 5Q11 14 5 19"/></svg>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5Q12 11 19 19M19 5Q11 14 5 19" /></svg>
       </button>
     </div>
     <div id="db-story" role="main" data-msg="guide.title:aria-label">
@@ -41,7 +49,6 @@
           <div class="db-right">
             <div class="db-brand"></div>
             <div id="db-lines" role="log" aria-live="polite" data-msg="guide.captions:aria-label"></div>
-            <div class="db-typing" aria-hidden="true"></div>
           </div>
         </div>
         <div class="db-track"><div></div></div>
@@ -54,8 +61,100 @@
         </footer>
       </section>
     </div>
+    <main id="tour" hidden>
+      <section id="cover" hidden>
+        <h1 id="headline"></h1>
+        <div id="film"><img id="trip" alt="" /></div>
+        <p id="vision"></p>
+        <button id="enter" class="swipe"></button>
+      </section>
+      <section id="photos" aria-labelledby="heading" tabindex="-1" hidden>
+        <div id="scenehead">
+          <button id="back"></button>
+          <h2>
+            <time>10:00</time>
+            <span id="heading"></span>
+          </h2>
+          <span id="number"></span>
+        </div>
+        <div id="windows">
+          <section id="chat" role="log" aria-live="polite"></section>
+          <section id="np" role="img">
+            <div id="canvas"></div>
+            <div id="wallScene">
+              <div id="board">
+                <div class="diaryhead">
+                  <span id="date"></span>
+                  <span class="wordmark">Notep<b>AI</b>r</span>
+                  <div id="weather"></div>
+                </div>
+                <div id="notes"></div>
+                <div id="added"></div>
+              </div>
+              <div id="wall">
+                <header class="brand-band">
+                  <span class="brand-mark">
+                    <span class="brand-label">
+                      <span>Notep<b>AI</b>r</span>
+                      <span class="brand-name" id="bear"></span>
+                    </span>
+                  </span>
+                  <span id="wallname"></span>
+                  <div id="tabs"></div>
+                  <span>＋</span>
+                  <span>×</span>
+                </header>
+                <div id="spread"></div>
+                <div id="matches"></div>
+                <div id="wallfoot">
+                  <span id="count"></span>
+                  <span>↻　?</span>
+                </div>
+              </div>
+              <svg id="pointer" viewBox="0 0 28 34">
+                <path
+                  fill="#303940"
+                  stroke="white"
+                  stroke-width="1.7"
+                  d="M2 2L23 19L13 20L19 30L14 32L8 21L2 27Z"
+                />
+              </svg>
+            </div>
+          </section>
+        </div>
+        <div id="progress"><input type="range" min="0" max="24" value="0" step="0.01" id="seek" /></div>
+        <footer id="controls" role="group">
+          <button id="play"></button>
+          <button id="replay"></button>
+          <button id="speed"></button>
+          <span id="time"></span>
+          <button id="tourToggle"></button>
+          <button id="previous"></button>
+          <button id="hand"></button>
+          <button id="next" class="swipe"></button>
+        </footer>
+      </section>
+      <section id="end" hidden>
+        <div class="nb-bear"></div>
+        <h2 id="lastline" tabindex="-1"></h2>
+        <div>
+          <button id="restart"></button>
+          <button id="finish" class="swipe"></button>
+        </div>
+      </section>
+    </main>
     <script src="../../assets/looseleaf/language.js"></script>
     <script src="words.js"></script>
     <script src="guide.js"></script>
+    <script src="tour/tour-words.js"></script>
+    <script src="tour/photos-words.js"></script>
+    <script src="tour/scenes-words.js"></script>
+    <script src="tour/chat.js"></script>
+    <script src="tour/photos.js"></script>
+    <script src="tour/story.js"></script>
+    <script src="tour/art.js"></script>
+    <script src="tour/desk.js"></script>
+    <script src="tour/day.js"></script>
+    <script src="tour/player.js"></script>
   </body>
 </html>

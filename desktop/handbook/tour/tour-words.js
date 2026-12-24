@@ -1,0 +1,31 @@
+// 封面、片尾和演示播放器。目录和手动演示沿用 guide 词包。
+NotePair.add('tour', {
+  cover: ['重看封面', 'Replay cover'],
+  opening: ['聊着聊着，', 'Just chat. '],
+  headline: ['手账就写好了。', 'Your journal takes shape.'],
+  trip: [
+    '和 Codex 聊海边旅行，NotePair 收到行程、灯塔插画和行李清单。',
+    'Codex adds the trip plan, lighthouse illustration and packing list to NotePair.',
+  ],
+  vision: [
+    '无论你使用哪一个 AI，都有一本属于自己的、可以长期积累的手账。',
+    'Whichever AI you use, your journal stays yours and grows with you.',
+  ],
+  enter: ['开始体验', 'Get started'],
+  progress: ['演示进度', 'Demo progress'],
+  scrub: ['拖动查看这一幕', 'Scrub through the scene'],
+  play: ['播放', 'Play'],
+  changeSpeed: ['调整播放速度', 'Playback speed'],
+  tour: ['连播', 'Autoplay'],
+  previous: ['上一幕', 'Previous'],
+  next: ['下一幕', 'Next'],
+  epilogue: ['看尾页', 'Epilogue'],
+  byHand: ['查看手动操作', 'See how to do it by hand'],
+  manualMenu: ['手动目录', 'By hand'],
+  back: ['返回目录', 'Contents'],
+  photos: ['贴图，整理照片墙', 'Pin photos and organize your Photo Wall'],
+  ending: ['AI 可以换，软件可以改。', 'Change your AI. Adapt the software.'],
+  ownership: ['你的积累始终属于你。', 'Keep what you’ve built.'],
+  restart: ['再看一天', 'Replay the day'],
+  finish: ['回到目录', 'Contents'],
+});

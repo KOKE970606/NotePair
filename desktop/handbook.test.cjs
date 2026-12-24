@@ -28,7 +28,7 @@ function checkBindings(source, script, html) {
       })),
   ]);
   for (const id of registered) assert.ok(keys.has(id), '未绑定 guide.' + id);
-  const params = { bear: 'Bear', codex: 'Codex', label: 'Title', rate: 2 };
+  const params = { bear: 'Bear', ai: 'AI', label: 'Title', rate: 2 };
   for (const key of keys) {
     ui.set('zh-CN');
     const zh = ui.t('guide.' + key, params);
@@ -39,7 +39,7 @@ function checkBindings(source, script, html) {
   }
 }
 
-test('使用手册的目录、场景和窗口文字有中英两份，参数一致', () => {
+test('手册两套目录、手动演示和窗口文字有中英两份，参数一致', () => {
   checkBindings(read('words.js'), read('guide.js'), read('index.html'));
 });
 
@@ -58,12 +58,12 @@ test('随桌面端打包使用手册，所有英文演示画面都有对应中�
 const media = path.join(__dirname, 'handbook', 'media');
 function checkScenes(script, enFiles = fs.readdirSync(path.join(media, 'en'))) {
   const lists = {};
-  for (const name of ['shared', 'localized', 'stories', 'keySteps', 'guides', 'cards', 'aiCards', 'howCards']) {
+  for (const name of ['shared', 'localized', 'keySteps', 'guides', 'cards', 'aiCards', 'howCards']) {
     const decl = script.match(new RegExp('  const ' + name + ' =\\s*([^;]+);'));
     assert.ok(decl, '未找到手册声明 ' + name);
     lists[name] = vm.runInNewContext(decl[1], { msg: key => ({ key }), keySteps: lists.keySteps });
   }
-  const { shared, localized, stories, guides, aiCards, howCards, cards } = lists;
+  const { shared, localized, guides, aiCards, howCards, cards } = lists;
   assert.equal(shared, 'open closed pet pet-cue tray signs');
   assert.match(script, /assets\(localized, english \? 'media\/en\/' : 'media\/'\)/);
   const images = new Set(shared.split(' '));
@@ -77,17 +77,13 @@ function checkScenes(script, enFiles = fs.readdirSync(path.join(media, 'en'))) {
   assert.deepEqual([...images, ...retired].map(k => k + '.webp').sort(), fs.readdirSync(media).filter(k => k.endsWith('.webp')).sort());
   assert.deepEqual([...enFiles].sort(), localized.split(' ').map(k => k + '.webp').sort());
   assert.equal(cards.length, 8);
-  for (const list of [stories, guides, aiCards, howCards]) assert.equal(list.length, cards.length, '目录与场景不对应');
+  for (const list of [guides, aiCards, howCards]) assert.equal(list.length, cards.length, '目录与场景不对应');
   const ref = name => assert.ok(images.has(name), '未登记演示图 ' + name);
   const translated = value => assert.ok(value && value.key, '场景必须引用译文 ' + value);
-  for (const [, title, first, steps] of stories) {
+  assert.deepEqual(Array.from(aiCards, card => card[0]), ['08:30', '10:00', '12:00', '14:30', '16:40', '17:20', '18:30', '23:00']);
+  for (const [, title, pic] of aiCards) {
     translated(title);
-    ref(first);
-    for (const [ask, action, reply] of steps) {
-      translated(ask);
-      translated(reply);
-      if (!['out', 'shut', 'ai-history'].includes(action)) ref(action);
-    }
+    ref(pic);
   }
   for (const [title, first, steps] of guides) {
     translated(title);
@@ -98,7 +94,6 @@ function checkScenes(script, enFiles = fs.readdirSync(path.join(media, 'en'))) {
       translated(hint);
     }
   }
-  for (const [pic] of aiCards) ref(pic);
   for (const [verb, detail, pic] of howCards) {
     translated(verb);
     translated(detail);
@@ -109,7 +104,7 @@ function checkScenes(script, enFiles = fs.readdirSync(path.join(media, 'en'))) {
   return lists;
 }
 
-test('两套目录、对白和手动步骤逐场核对演示图，不允许英文回退到中文图', () => {
+test('两套目录和手动步骤逐场核对演示图，不允许英文回退到中文图', () => {
   checkScenes(read('guide.js'));
 });
 
@@ -150,7 +145,7 @@ test('口袋、桌面贴和说明共用有熊收回图，折起、展开和更�
 function controls() {
   const script = read('guide.js');
   const part = (first, end) => script.slice(script.indexOf(first), script.indexOf(end, script.indexOf(first)));
-  const nodes = new Map(), root = {}, doc = {};
+  const nodes = new Map(), root = {}, doc = {}, window = {};
   const el = key => {
     if (!nodes.has(key)) nodes.set(key, {
       setAttribute(k, v) { this[k] = v; },
@@ -162,10 +157,11 @@ function controls() {
   const events = [];
   const dispatch = vm.runInNewContext(`
     let playing=true, done=false, current=0, rate=1, manual=false, frame, stamp;
-    const stories=Array(8), guides=Array(8);
+    const guides=Array(8);
+    window.handbookTour = { start(i, continuous) { events.push(['tour', i, continuous]); } };
     const pause=el('pause'), speedBtn=el('speed'), next=el('next');
     function show(n) { current=n; done=false; playing=true; events.push(['show', manual, n]); setControl(); }
-    function catalog(mode) { manual=mode; current=-1; events.push(['home', manual]); }
+    function catalog(mode) { manual=mode; current=-1; playing=false; done=false; events.push(['home', manual]); }
     function tick() {}
     ${part('  function setControl()', '  function show(')}
     ${part('  function toggle()', '  function interval(')}
@@ -175,14 +171,16 @@ function controls() {
       else root.onclick({target:{closest: s => s==='button' ? (action==='scene' ? null : {dataset:{go:action}}) : true}});
       return {current,manual,playing,rate};
     }
-  `, { root, events, el, pen: () => '', msg: k => k, stage: { getAnimations: () => [] },
+  `, { root, events, el, window, pen: () => '', msg: k => k, stage: { getAnimations: () => [] },
     document: doc, performance, requestAnimationFrame: () => events.push('start'), cancelAnimationFrame() {},
     shelf: { querySelectorAll: () => Array.from({ length: 8 }, (_, i) => el(i)), querySelector: el } });
-  return { dispatch, el, doc, events };
+  return { dispatch, el, doc, events, menu: window.handbookMenu };
 }
 
 test('画面只管暂停与继续，独立倍速不会自行恢复，下一场与重播各自生效', () => {
-  const { dispatch, el, events } = controls();
+  const { dispatch, el, events, menu } = controls();
+  menu('step', 0);
+  events.length = 0;
   assert.equal(dispatch('scene').playing, false);
   assert.equal(el('pause').innerHTML, 'resume');
   assert.equal(dispatch('speed').playing, false);
@@ -197,26 +195,38 @@ test('画面只管暂停与继续，独立倍速不会自行恢复，下一场�
   assert.equal(events.length, 3);
 });
 
-test('两组演示都停在结尾，保留桌面贴互跳，末场返回原目录并找回焦点', () => {
-  const { dispatch, el, doc } = controls();
-  dispatch('2');
+test('AI 目录区分逐幕播放和连播，自己动手保留桌面贴互跳、手动末场停留和焦点', () => {
+  const { dispatch, el, doc, events, menu } = controls();
+  menu('ai', 5);
+  assert.equal(doc.activeElement, 5);
+  for (let i = 0; i < 8; i++) {
+    assert.equal(dispatch(String(i)).playing, false);
+    assert.deepEqual([...events.pop()], ['tour', i, false]);
+  }
+  dispatch('start');
+  assert.deepEqual([...events.pop()], ['tour', 0, true]);
+  menu('step', 3);
+  assert.equal(el('#scene-counter').textContent, '04 / 08');
+  assert.equal(el('[data-go=pair]').hidden, true);
   dispatch('finish');
   assert.equal(el('[data-go=pair]').hidden, false);
   assert.equal(dispatch('scene').playing, false);
-  assert.equal(dispatch('pair').manual, true);
-  assert.equal(el('#scene-counter').textContent, '04 / 08');
-  dispatch('finish');
-  assert.equal(el('[data-go=pair]').hidden, false);
-  assert.equal(dispatch('pair').current, 2);
-  for (const mode of ['ai', 'manual']) {
-    dispatch(mode);
-    dispatch('7');
-    assert.equal(el('next').textContent, 'back');
-    assert.equal(dispatch('finish').playing, false);
-    assert.equal(el('speed').hidden, true);
-    assert.equal(dispatch('next').manual, mode === 'manual');
-    assert.equal(doc.activeElement, 7);
-  }
+  assert.equal(dispatch('pair').manual, false);
+  assert.deepEqual([...events.pop()], ['tour', 2, false]);
+  menu('manual');
+  assert.equal(dispatch('start').current, 0);
+  assert.equal(dispatch('7').manual, true);
+  assert.equal(el('next').textContent, 'back');
+  assert.equal(dispatch('finish').playing, false);
+  assert.equal(el('speed').hidden, true);
+  assert.equal(dispatch('next').manual, true);
+  assert.equal(doc.activeElement, 7);
+  menu('step', 2);
+  assert.equal(dispatch('back').manual, true);
+  assert.equal(doc.activeElement, 2);
+  menu('reset');
+  assert.equal(doc.activeElement, 2);
+  assert.equal(dispatch('ai').manual, false);
 });
 
 test('相纸与照片墙提示同步原位备注，并保留涂鸦板缩放说明', () => {
@@ -247,10 +257,10 @@ test('手册内存负例定位漏译、新场景、未绑定、硬编码及缺�
   const words = read('words.js'), script = read('guide.js'), html = read('index.html');
   const check = (w, s = script) => checkBindings(w, s, html);
   assert.throws(() => check(words.replace('"Board preview"', '""')), /guide.preview/);
-  assert.throws(() => check(words, script.replace("msg('plan')", "msg('nextScene2')")), /缺少文案 guide.nextScene2/);
+  assert.throws(() => check(words, script + "\nmsg('nextScene2')"), /缺少文案 guide.nextScene2/);
   assert.throws(() => check(words.replace('title: [', "orphan: ['闲置','Unused'], title: [")), /未绑定 guide.orphan/);
   assert.throws(() => check(words, script + "\nlabel.textContent = '忘了翻译'"), /guide.js/);
-  assert.throws(() => checkScenes(script.replace("msg('planAsk')", "'New scene'")), /场景必须引用译文/);
+  assert.throws(() => checkScenes(script.replace("msg('references')", "'New scene'")), /场景必须引用译文/);
   const files = fs.readdirSync(path.join(media, 'en'));
   assert.throws(() => checkScenes(script, files.filter(name => name !== 'loadmap.webp')), /media\/en\/loadmap.webp/);
   check(words);
@@ -339,7 +349,7 @@ test('并排播放的收尾说明独立滚动，播放结束不会跳过首行�
       lines, document: { createElement: () => ({}), activeElement: null }, panelInfo: { wall: ['title', [], 'end'] },
       present() {}, moveDesk() {}, playPocket() {}, gesture() {}, setControl() {}, cancelAnimationFrame() {},
       el: () => ({ style: {} }), detail: {}, reduced: { matches: true }, pause: {}, speedBtn: {},
-      phase: 0, events: [], activeLine: null, elapsed: 100, duration: 100, frame: 0,
+      phase: 0, events: [], elapsed: 100, duration: 100, frame: 0,
     },
   );
   explain('wall');
@@ -351,5 +361,5 @@ test('并排播放的收尾说明独立滚动，播放结束不会跳过首行�
   assert.equal(lines.scrollTop, 33);
   lines.replaceChildren(null);
   draw();
-  assert.equal(lines.scrollTop, lines.scrollHeight, '普通对话仍然追到最后一句');
+  assert.equal(lines.scrollTop, lines.scrollHeight, '普通操作提示追到最后一句');
 });

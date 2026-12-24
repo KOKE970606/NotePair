@@ -70,13 +70,9 @@ button,.cursor-interaction{cursor:pointer}
 #db-story #db-lines>div{flex:none;animation:db-arrive .3s ease-out}
 #db-story .db-mine{margin-left:auto;max-width:94%;padding:.64em .91em;border-radius:15px;background:#f2f2f2;overflow-wrap:anywhere}
 #db-story .db-answer{margin-right:.4em}
-#db-story .db-typing{font-size:.94em;min-height:2.7em;border-radius:18px;box-shadow:0 0 0 1px #e8e8e8,0 2px 6px #4934150a;padding:.58em .9em;color:#373737}
-#db-story .db-typing:empty:after{content:attr(data-hint);color:#969696}
-#db-story .db-typing:not(:empty):after{content:'▏';color:#628299}
 #db-story .db-guide .db-right{background:#fffcf5;color:var(--ink);font:clamp(15px,1.7cqw,20px)/1.75 var(--hand);padding:2.5cqw}
 #db-story .db-guide .db-brand strong{font:600 1.14em var(--hand);background:linear-gradient(transparent 58%,#ffe69a 58%);border:0}
 #db-story .db-guide #db-lines{gap:1.3em;margin-top:2em;justify-content:flex-start}
-#db-story .db-guide .db-typing{display:none}
 #db-story .db-guide .db-answer b{display:block;font-weight:600;color:#305782}
 @keyframes db-arrive{from{opacity:0;transform:translateY(6px)}}
 @container(max-width:720px){
@@ -112,7 +108,6 @@ button,.cursor-interaction{cursor:pointer}
 #db-story [data-go] svg{display:inline-block;width:1.15em;height:1.15em;vertical-align:-.16em;margin-right:.35em;stroke:#695742;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #db-story #db-lines{overflow-y:auto;scrollbar-width:thin;justify-content:flex-start;gap:.74em}
 #db-story .db-right{font-size:clamp(13px,1.44cqw,16px)}
-#db-story #db-stage:has(.done) .db-typing{display:none}
 #db-story #db-stage:has(.done) #db-lines{margin-bottom:0;gap:.55em}
 @container(max-width:720px){
 #db-story .db-guide .db-right{height:auto;min-height:199px;padding:15px}

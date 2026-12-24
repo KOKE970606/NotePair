@@ -1,0 +1,253 @@
+/* 手册中独立的 Codex 演示窗口。 */
+#chat {
+  width: 378px;
+  height: 490px;
+  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+  background: #fff;
+  color: #242629;
+  font:
+    16.5px/1.46 'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  box-sizing: border-box;
+}
+#chat *,
+#chat *::before,
+#chat *::after {
+  box-sizing: border-box;
+}
+#chat svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+#chat .cx-head {
+  height: 49px;
+  border-bottom: 1px solid #ededee;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  gap: 11px;
+}
+#chat .cx-head strong {
+  font:
+    650 20px/1 'Segoe UI',
+    sans-serif;
+  letter-spacing: -0.75px;
+}
+#chat .cx-title {
+  font-size: 14.5px;
+  font-weight: 550;
+  border-left: 1px solid #dddfe1;
+  padding-left: 12px;
+  line-height: 18px;
+}
+#chat .cx-tools {
+  margin-left: auto;
+  display: flex;
+  gap: 12px;
+  color: #727579;
+}
+#chat .cx-tools svg {
+  width: 15px;
+  height: 15px;
+}
+#chat .cx-history {
+  position: absolute;
+  inset: 50px 0 100px;
+  overflow: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  scroll-behavior: auto;
+  overflow-anchor: none;
+}
+#chat .cx-history[data-scrolled] {
+  mask-image: linear-gradient(transparent, black 17px);
+}
+#chat .cx-track {
+  padding: 16px 17px 8px;
+}
+#chat .cx-msg {
+  position: relative;
+  margin: 0 0 14px;
+  overflow: visible;
+  will-change: opacity;
+}
+#chat .cx-msg.cx-action {
+  margin-bottom: 5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #73777b;
+  font:
+    14px/21px 'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+}
+#chat .cx-action svg {
+  width: 16px;
+  height: 16px;
+}
+#chat .cx-action[data-done] svg {
+  color: #4b8972;
+  stroke-width: 2;
+}
+#chat .cx-msg.cx-answer {
+  margin-bottom: 19px;
+}
+#chat .cx-photos {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-bottom: 7px;
+}
+#chat .cx-photos .ref-image {
+  height: 96px;
+  border-radius: 10px;
+  border: 1px solid #e3e3e8;
+}
+#chat .cx-photos .portrait {
+  width: 76px;
+}
+#chat .cx-photos .views {
+  width: 154px;
+}
+#chat .cx-bubble {
+  width: fit-content;
+  max-width: 304px;
+  position: relative;
+  background: #f1f2f3;
+  border-radius: 17px;
+  margin-left: auto;
+  padding: 9px 13px;
+  color: #222428;
+  line-height: 1.48;
+}
+#chat .cx-copy {
+  cursor: pointer;
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 1px);
+  transform: translateY(-50%);
+  height: 32px;
+  width: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  color: #666e74;
+  border-radius: 8px;
+}
+#chat .cx-bubble:hover .cx-copy,
+#chat .cx-copy:focus-visible,
+#chat .cx-copy[data-note] {
+  opacity: 1;
+}
+#chat .cx-copy:hover {
+  background: #f4f5f6;
+}
+#chat .cx-copy[data-note]::after {
+  content: attr(data-note);
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  border-radius: 5px;
+  padding: 4px 7px;
+  color: white;
+  background: #303439;
+  font:
+    12px/1.3 'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+  white-space: nowrap;
+  z-index: 2;
+}
+#chat .cx-tags {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 12px;
+  margin: 8px 0 9px;
+}
+#chat .cx-tags span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#chat .cx-tags span::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--cx-color);
+  margin-left: 2px;
+}
+#chat .cx-compose {
+  position: absolute;
+  bottom: 13px;
+  left: 12px;
+  right: 12px;
+  background: white;
+  box-shadow: 0 2px 8px #1418200a;
+  border: 1px solid #d9dcde;
+  border-radius: 20px;
+  padding: 9px 11px 9px 13px;
+}
+#chat .cx-type {
+  color: #96999f;
+  min-height: 25px;
+  padding: 0 2px;
+  line-height: 23px;
+}
+#chat .cx-type[data-writing] {
+  color: #222428;
+}
+#chat .cx-type[data-writing]::after {
+  content: '';
+  border-left: 1.5px solid #333;
+  margin-left: 1px;
+}
+#chat .cx-controls {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin-top: 6px;
+  color: #484b51;
+}
+#chat .cx-controls svg {
+  width: 21px;
+  height: 21px;
+}
+#chat .cx-controls svg:nth-last-child(2) {
+  margin-left: auto;
+  width: 19px;
+}
+#chat .cx-send {
+  border-radius: 50%;
+  background: #dadcdf;
+  color: white;
+  display: grid;
+  place-items: center;
+  height: 30px;
+  width: 30px;
+}
+#chat .cx-send svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2.1;
+}
+#chat .cx-type[data-writing] + .cx-controls .cx-send {
+  background: #232426;
+}

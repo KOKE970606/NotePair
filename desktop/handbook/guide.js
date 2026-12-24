@@ -1,4 +1,4 @@
-// 两套分页共用同一条演示时间线。只读取随包图片和文案。
+// 两套目录与「自己动手」演示。AI 的八幕播放交给 handbookTour。
 function mount(state) {
   const msg = (key, params) => NotePair.t('guide.' + key, params);
   const english = NotePair.locale === 'en';
@@ -18,90 +18,10 @@ function mount(state) {
   const area = el('#db-window'),
     detail = el('#db-detail'),
     lines = el('#db-lines'),
-    composer = el('.db-typing'),
     next = el('#db-next'),
     pause = el('[data-go=pause]'),
     speedBtn = el('[data-go=speed]');
   const reduced = matchMedia('(prefers-reduced-motion:reduce)');
-  // 时间、标题、起始画面和每轮的提问、动作、回答。
-  const stories = [
-    [
-      '08:30',
-      msg('plan'),
-      'blank',
-      [
-        [msg('planAsk'), 'plan', msg('planReply')],
-        [msg('busyAsk'), 'focus', msg('busyReply')],
-        [msg('editsAsk'), 'memo', msg('editsReply')],
-      ],
-    ],
-    [
-      '10:00',
-      msg('photos'),
-      'memo',
-      [
-        [msg('photosAsk'), 'pair', msg('photosReply')],
-        [msg('tapeAsk'), 'words', msg('tapeReply')],
-      ],
-    ],
-    [
-      '12:00',
-      msg('drinks'),
-      'words',
-      [
-        [msg('drinksAsk'), 'cup', msg('drinksReply')],
-        [msg('desktopAsk'), 'out', msg('desktopReply')],
-        [msg('foldAsk'), 'shut', msg('foldReply')],
-      ],
-    ],
-    [
-      '14:30',
-      msg('meeting'),
-      'cup',
-      [
-        [msg('meetingAsk'), 'map', msg('meetingReply')],
-        [msg('flowAsk'), 'meeting', msg('flowReply')],
-      ],
-    ],
-    [
-      '16:40',
-      msg('boxes'),
-      'proposal',
-      [
-        [msg('boxesAsk'), 'proposal', msg('boxesReply')],
-        [msg('confirmAsk'), 'result', msg('confirmReply')],
-      ],
-    ],
-    [
-      '17:20',
-      msg('ideas'),
-      'meeting',
-      [
-        [msg('ideasAsk'), 'ai-kb', msg('ideasReply')],
-        [msg('sourceAsk'), 'ai-history', msg('sourceReply')],
-        [msg('drawAsk'), 'ai-art', msg('drawReply')],
-      ],
-    ],
-    [
-      '18:30',
-      msg('input'),
-      'pet',
-      [
-        [msg('inputAsk'), 'count', msg('inputReply')],
-        [msg('monthAsk'), 'month', msg('monthReply')],
-      ],
-    ],
-    [
-      '23:00',
-      msg('tomorrow'),
-      'ai-art',
-      [
-        [msg('tomorrowAsk'), 'evening', msg('tomorrowReply')],
-        [msg('carryAsk'), 'carry', msg('carryReply')],
-        [msg('digestAsk'), 'days-ready', msg('digestReply')],
-      ],
-    ],
-  ];
   // 每步依次给出结果画面、操作、说明、手势坐标、动作和可选的放大中心。坐标为画面百分比。
   const keySteps = [
     ['blank', msg('openBoard'), msg('bearCount'), [50, 45], 'double'],
@@ -184,8 +104,7 @@ function mount(state) {
     playing = false,
     done = false,
     frame = 0,
-    previous = '',
-    activeLine = null;
+    previous = '';
   let rate = 1;
   // 倾角与片头长宽比沿用原稿，目录位置交给网格。
   const cards = [
@@ -198,19 +117,18 @@ function mount(state) {
   el('[data-go=back]').innerHTML =
     pen('M3 11L12 3 21 11M5 10L5.6 21 10 21 10 14 15 14 15.2 20.5 19 20.8 19 10') + msg('home');
   el('[data-go=again]').innerHTML = pen('M5 9 A8 8 0 1 1 4.6 15 M4 3L4.4 10 11 9') + msg('replay');
-  composer.dataset.hint = msg('placeholder');
   function image(name) {
     return '<img alt="" draggable="false" src="' + images[name] + '">';
   }
   const aiCards = [
-    ['plan', 248, '10% 53%'],
-    ['words', 108, '45% 81%'],
-    ['cup', 100, 'center'],
-    ['meeting', 156, '8% 48%'],
-    ['result', 150, '99% 3%'],
-    ['ai-kb', 149, '80% 28%'],
-    ['month', 166, '50% 76%'],
-    ['carry', 235, '90% 51%'],
+    ['08:30', msg('plan'), 'plan', 248, '10% 53%'],
+    ['10:00', msg('references'), 'words', 108, '45% 81%'],
+    ['12:00', msg('logDrinks'), 'cup', 100, 'center'],
+    ['14:30', msg('meeting'), 'meeting', 156, '8% 48%'],
+    ['16:40', msg('boxes'), 'result', 150, '99% 3%'],
+    ['17:20', msg('ideas'), 'ai-kb', 149, '80% 28%'],
+    ['18:30', msg('clickCount'), 'month', 166, '50% 76%'],
+    ['23:00', msg('tomorrow'), 'carry', 235, '90% 51%'],
   ];
   const howCards = [
     [msg('fromBear'), msg('slip'), 'format', 217, '10% 31%'],
@@ -244,33 +162,17 @@ function mount(state) {
       '</button></div><h1 class="db-title">' +
       (manual
         ? msg('byHandTitle', { bear: '<span>' + msg('bear') + '</span>' })
-        : msg('aiTitle', { codex: '<span>Codex</span>' })) +
-      '</h1></div><div class="bear-rack"></div><button class="db-go cursor-interaction" data-go="0">' +
-      msg('start') +
+        : msg('aiTitle', { ai: '<span>AI</span>' })) +
+      '</h1></div><div class="bear-rack"></div><button class="db-go cursor-interaction" data-go="start">' +
+      (manual ? msg('start') : msg('playDay')) +
       '</button>';
     const rack = shelf.querySelector('.bear-rack');
     cards.forEach(([angle, shape], idx) => {
-      const [verb, detail, pic, z, p] = manual
-        ? howCards[idx]
-        : [
-            stories[idx][0],
-            [
-              msg('plan'),
-              msg('references'),
-              msg('logDrinks'),
-              msg('meeting'),
-              msg('boxes'),
-              msg('ideas'),
-              msg('clickCount'),
-              msg('tomorrow'),
-            ][idx],
-            aiCards[idx][0],
-            aiCards[idx][1],
-            aiCards[idx][2],
-          ];
+      const [verb, detail, pic, z, p] = manual ? howCards[idx] : aiCards[idx];
       const card = document.createElement('button');
       card.className = 'db-mini bear-card cursor-interaction';
       card.dataset.go = idx;
+      if (!manual && idx === 0) card.classList.add('photo-focus');
       card.setAttribute('aria-label', manual ? guides[idx][0] + ' · ' + verb + ' ' + detail : verb + ' ' + detail);
       card.style.setProperty('--r', angle + 'deg');
       card.style.setProperty('--shape', shape);
@@ -323,7 +225,7 @@ function mount(state) {
     node.className = 'db-sheet';
     if (!overlays[name]) baseImage = name;
     node.innerHTML = special(baseImage);
-    if (manual && current === 0 && baseImage !== 'pocket' && baseImage !== 'nopaper')
+    if (current === 0 && baseImage !== 'pocket' && baseImage !== 'nopaper')
       node.insertAdjacentHTML('beforeend', '<span class="pocket-return"></span>');
     if (baseImage !== 'cup' && baseImage !== 'pet') node.classList.add('native-screen');
     if (overlays[name]) {
@@ -360,14 +262,9 @@ function mount(state) {
           ]
         : name === 'format' && previous === 'pull'
           ? [{ clipPath: 'inset(0 0 79% 0)' }, { clipPath: 'inset(0 0 0 0)' }]
-          : name === 'pair'
-            ? [
-                { opacity: 0.2, transform: 'translateY(15%)' },
-                { opacity: 1, transform: 'none' },
-              ]
-            : [{ opacity: 0.05 }, { opacity: 1 }];
+          : [{ opacity: 0.05 }, { opacity: 1 }];
       const motion = node.animate(frames, {
-        duration: (name === 'format' && previous === 'pull' ? 840 : pop || name === 'pair' ? 475 : 260) / speed,
+        duration: (name === 'format' && previous === 'pull' ? 840 : pop ? 475 : 260) / speed,
         easing: 'cubic-bezier(.2,.64,.24,1)',
       });
       motion.onfinish = () => old.remove();
@@ -437,7 +334,7 @@ function mount(state) {
   function instruction(symbol, label, words) {
     if (lines.querySelector('.db-help')) lines.replaceChildren();
     if (lines.children.length >= 2) lines.firstElementChild.remove();
-    addLine('<b>' + (symbol === null ? '' : mark(symbol)) + label + '</b>' + words, false);
+    addLine('<b>' + (symbol === null ? '' : mark(symbol)) + label + '</b>' + words);
   }
   const panelInfo = {
     context: [
@@ -662,11 +559,10 @@ function mount(state) {
     }
     return clock;
   }
-  function addLine(text, who) {
+  function addLine(text) {
     const row = document.createElement('div');
-    row.className = who ? 'db-mine' : 'db-answer';
-    if (manual || stage.classList.contains('db-guide')) row.innerHTML = text;
-    else row.textContent = text;
+    row.className = 'db-answer';
+    row.innerHTML = text;
     lines.append(row);
     lines.scrollTop = lines.scrollHeight;
   }
@@ -723,8 +619,7 @@ function mount(state) {
       tools +
       '</div><div class="db-memo db-lift"><div class="db-note"></div>' +
       tools +
-      '</div>' +
-      (manual ? '<div class="db-grab"></div>' : '');
+      '</div><div class="db-grab"></div>';
     node.querySelector('.db-folded').style.backgroundImage = 'url(' + images.folded + ')';
 
     area.replaceChildren(node);
@@ -748,29 +643,21 @@ function mount(state) {
       height: h / 5.94 + '%',
     });
   }
-  // 桌面与面板共用 810 × 594 的演示坐标。手动版跟随手势移动，AI 版只展示执行过程。
+  // 桌面与面板共用 810 × 594 的演示坐标。手动版跟随手势移动。
   function moveDesk() {
     if (!desk) return;
     const t = elapsed - dragAt;
     const { app, holes, papers, grip, bars, folded, edge } = desk;
-    const zoom = ramp(t, 0, manual ? 970 : 360),
+    const zoom = ramp(t, 0, 970),
       s = lerp(1, 0.617, zoom),
       x = zoom * 290,
       y = zoom * 72;
     rect(app, x, y, 810 * s, 594 * s);
-    const a = manual ? ramp(t, 1880, 2050) : ramp(t, 470, 200),
-      b = manual ? ramp(t, 5060, 2240) : ramp(t, 1160, 200),
-      f = manual ? ramp(elapsed - foldAt, 1070, 1000) : ramp(elapsed - foldAt, 0, 330);
+    const a = ramp(t, 1880, 2050),
+      b = ramp(t, 5060, 2240),
+      f = ramp(elapsed - foldAt, 1070, 1000);
     const mid = (p) => Math.sin(Math.PI * p);
     function shift(i, p, grab, mx, my, sw, sh, dx, dy, dw) {
-      if (!manual) {
-        holes[i].style.opacity = p;
-        bars[i].style.opacity = p;
-        papers[i].style.opacity = p;
-        papers[i].style.transform = 'translateY(' + (1 - p) * 6 + 'px)';
-        rect(papers[i], dx, dy, dw, lerp((dw * sh) / sw, 38, i ? 0 : f));
-        return;
-      }
       const lift = ramp(t, grab - 240, 220) - ramp(t, grab + (i ? 2240 : 2050), 260);
       const w = lerp(sw * s, dw, p) * (1 + 0.045 * lift);
       const left = lerp(x + mx * s, dx, p) - mid(p) * 6;
@@ -787,21 +674,20 @@ function mount(state) {
     }
     const one = shift(0, a, 1880, 72, 185, 289, 340, 28, 220, 230);
     const two = shift(1, b, 5060, 446, 258, 250, 152, 28, 50, 230);
-    folded.style.opacity = manual ? ramp(elapsed - foldAt, 1640, 420) : ramp(elapsed - foldAt, 80, 215);
+    folded.style.opacity = ramp(elapsed - foldAt, 1640, 420);
     edge.style.opacity = mid(f);
     bars[0].style.top = f * 1.5 + 0.4 + 'cqw';
     bars[0].style.opacity = Number(bars[0].style.opacity) * (1 - f);
     papers[0].style.opacity =
-      Number(papers[0].style.opacity) * (1 - 0.5 * (manual ? ramp(elapsed - foldAt, 2200, 680) : f));
+      Number(papers[0].style.opacity) * (1 - 0.5 * ramp(elapsed - foldAt, 2200, 680));
     bars[0].firstElementChild.classList.toggle(
       'db-foldTap',
-      manual && elapsed - foldAt > 620 && elapsed - foldAt < 1310,
+      elapsed - foldAt > 620 && elapsed - foldAt < 1310,
     );
     if (f > 0.96 && !bars[0].dataset.closed) {
       bars[0].dataset.closed = '1';
       bars[0].firstElementChild.innerHTML = noteIcons.unfold;
     }
-    if (!manual) return;
     const glide = ramp(t, 4180, 685),
       intro = ramp(t, 980, 615),
       reach = ramp(elapsed - foldAt, 0, 760);
@@ -817,36 +703,6 @@ function mount(state) {
     grip.style.top = handY / 5.94 + '%';
     grip.style.transform = 'scale(' + (hold ? 0.87 : 1) + ')';
     grip.toggleAttribute('data-fold', elapsed >= foldAt);
-  }
-  const jobs = {
-    plan: msg('sorting'),
-    focus: msg('updating'),
-    memo: msg('pinning'),
-    pair: msg('saving'),
-    words: msg('styling'),
-    cup: msg('logging'),
-    out: msg('moving'),
-    shut: msg('folding'),
-    map: msg('drawing'),
-    meeting: msg('mapping'),
-    proposal: msg('checking'),
-    result: msg('movingSix'),
-    'ai-kb': msg('searching'),
-    'ai-art': msg('sketching'),
-    count: msg('counting'),
-    month: msg('adding'),
-    evening: msg('recording'),
-    carry: msg('carrying'),
-  };
-  function progress(label, byHand = false) {
-    let row = lines.querySelector('.db-working');
-    if (!row) {
-      row = document.createElement('div');
-      row.className = 'db-working';
-      lines.append(row);
-    }
-    row.innerHTML = label ? (byHand ? msg('byHandStep') : msg('working')) + ' <small>' + label + '</small>' : msg('thinking');
-    lines.scrollTop = lines.scrollHeight;
   }
   let pocket = null;
   function planPocket(at, t) {
@@ -951,7 +807,7 @@ function mount(state) {
     desk = null;
     dragAt = foldAt = Infinity;
     const at = (when, act) => events.push([when, act]);
-    if (manual && current === 3) {
+    if (current === 3) {
       dragAt = t + 320;
       foldAt = dragAt + 8300;
       at(dragAt, () => {
@@ -962,69 +818,9 @@ function mount(state) {
       at(foldAt, () => instruction(6, msg('foldOne'), msg('keepOpen')));
       at(foldAt + 1780, () => explain('desk'));
       t = foldAt + 3400;
-    } else if (manual) {
+    } else {
       if (current === 0) t = planPocket(at, t);
       t = scheduleGuide(guides[current][2], t + 140, at);
-    } else {
-      stories[current][3].forEach(([ask, pic, answer], index) => {
-        const typing = Math.min(1650, ask.length * (english ? 21 : 42) + 400);
-        const start = t + 150;
-        at(start, () => {
-          activeLine = [ask, start, typing];
-        });
-        at(t + 150 + typing, () => {
-          composer.textContent = '';
-          activeLine = null;
-          addLine(ask, true);
-        });
-        const sent = t + 150 + typing,
-          action = sent + 1600;
-        at(sent + 140, () => progress());
-        if (current !== 6) at(action - 270, () => progress(jobs[pic] || msg('openCalendar'), ['shut', 'days-ready', 'ai-history'].includes(pic)));
-        let wait = 880;
-        if (current === 6) {
-          at(action - 265, () => progress(pic === 'count' ? msg('checkCount') : msg('adding')));
-          wait = 750;
-        } else if (pic === 'out') {
-          dragAt = action;
-          at(action, mountDesk);
-          at(action + 1040, () => progress(msg('moveEdits'), true));
-          wait = 1920;
-        } else if (pic === 'shut') {
-          foldAt = action;
-          wait = 900;
-        } else if (pic === 'days-ready' || pic === 'ai-history') {
-          at(action, () => change('days-month'));
-          at(action + 780, () => {
-            progress(msg('locate'), true);
-            detail.innerHTML = '<div class="db-calendar"></div>';
-          });
-          at(action + 1870, () => {
-            detail.innerHTML = '';
-            progress(msg('revisit'), true);
-            change('days-past');
-          });
-          if (pic === 'days-ready')
-            at(action + 3390, () => {
-              progress(msg('openDigest'), true);
-              change('days-ready');
-            });
-          wait = pic === 'days-ready' ? 4740 : 3300;
-        } else at(action, () => change(pic));
-        at(action + wait, () => {
-          lines.querySelector('.db-working')?.remove();
-          addLine(answer, false);
-        });
-        t = action + wait + 1700 + answer.length * (english ? 19 : 30);
-      });
-    }
-    if (!manual && current === 6) {
-      at(t, () => {
-        lines.replaceChildren();
-        stage.classList.add('db-guide');
-        el('.db-brand').innerHTML = '<strong>' + msg('manual') + '</strong>' + msg('monthStats');
-      });
-      t = scheduleGuide(keySteps, t + 340, at);
     }
     duration = t;
   }
@@ -1040,35 +836,32 @@ function mount(state) {
     speedBtn.setAttribute('aria-label', msg('speedLabel', { rate }) + ' · ' + speedAction);
     speedBtn.setAttribute('aria-pressed', String(rate === 2));
     const pair = el('[data-go=pair]');
-    pair.hidden = !done || current !== (manual ? 3 : 2);
-    pair.textContent = manual ? msg('watchAI') : msg('watchManual');
-    const total = (manual ? guides : stories).length;
+    pair.hidden = !done || current !== 3;
+    pair.textContent = msg('watchAI');
+    const total = guides.length;
     el('#scene-counter').textContent = String(current + 1).padStart(2, '0') + ' / ' + String(total).padStart(2, '0');
     next.textContent = current + 1 < total ? msg('next') : msg('back');
     next.classList.toggle('done', done);
     el('.db-scene').classList.toggle('cursor-interaction', !done);
   }
   function show(i, restore) {
-    if (!Number.isInteger(i) || !(manual ? guides : stories)[i]) return;
+    if (!Number.isInteger(i) || !guides[i]) return;
     cancelAnimationFrame(frame);
     current = i;
     elapsed = phase = 0;
     playing = true;
     done = false;
-    activeLine = null;
     previous = '';
     home.hidden = true;
     stage.hidden = false;
-    stage.classList.toggle('db-guide', manual);
-    detail.innerHTML = area.innerHTML = lines.innerHTML = composer.textContent = '';
-    const [time, label, first] = manual ? ['', guides[i][0], guides[i][1]] : stories[i];
+    stage.classList.add('db-guide');
+    detail.innerHTML = area.innerHTML = lines.innerHTML = '';
+    const [label, first] = guides[i];
     handStep = null;
     zoomAt();
-    el('header h2').innerHTML = (time ? '<b>' + time + '</b>' : '') + label;
+    el('header h2').textContent = label;
     el('.db-preview').setAttribute('aria-label', msg('scene', { label }));
-    el('.db-brand').innerHTML = manual
-      ? '<strong>' + msg('manual') + '</strong>' + label
-      : '<strong>Codex</strong>' + msg('day') + '<small>' + msg('demo') + '</small>';
+    el('.db-brand').innerHTML = '<strong>' + msg('manual') + '</strong>' + label;
     change(first, true);
     build();
     intro();
@@ -1088,18 +881,10 @@ function mount(state) {
   }
   function draw() {
     present();
-    if (!reduced.matches) lines.style.setProperty('--spin', elapsed * 0.38 + 'deg');
     while (phase < events.length && events[phase][0] <= elapsed) events[phase++][1]();
     moveDesk();
     playPocket();
     gesture();
-    if (activeLine && !reduced.matches)
-      composer.textContent = activeLine[0].slice(
-        0,
-        Math.ceil(activeLine[0].length * Math.min(1, (elapsed - activeLine[1]) / activeLine[2])),
-      );
-    if (activeLine && reduced.matches) composer.textContent = activeLine[0];
-    if (activeLine) lines.scrollTop = lines.scrollHeight;
     el('.db-track div').style.transform = 'scaleX(' + Math.min(elapsed / duration, 1) + ')';
     if (elapsed >= duration) {
       cancelAnimationFrame(frame);
@@ -1110,7 +895,7 @@ function mount(state) {
       rate = 1;
       setControl();
       if (moveFocus) next.focus({ preventScroll: true });
-      // 对话追到最后一句，收尾说明留在开头或读者已经滚到的位置。
+      // 操作提示追到最后一句，收尾说明留在开头或读者已经滚到的位置。
       if (!lines.querySelector('.db-help')) lines.scrollTop = lines.scrollHeight;
     }
   }
@@ -1135,30 +920,36 @@ function mount(state) {
     }
     setControl();
   }
-  function contents() {
-    const index = current;
-    catalog(manual);
-    shelf.querySelectorAll('.db-mini')[index].focus({ preventScroll: true });
+  // 隐藏手动舞台前先停时钟。手动与 AI 的同类场景不都在相同位置。
+  function openTour(index, continuous = false) {
+    catalog(false);
+    window.handbookTour.start(index, continuous);
   }
+  window.handbookMenu = (mode, index = 0) => {
+    catalog(mode === 'manual' || mode === 'step');
+    if (mode === 'step') show(index);
+    else if (mode !== 'reset') shelf.querySelectorAll('.db-mini')[index]?.focus({ preventScroll: true });
+  };
   root.onclick = (e) => {
     const action = e.target.closest('button')?.dataset.go;
     if (action === 'ai' || action === 'manual') {
       catalog(action === 'manual');
       shelf.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
-    } else if (action === 'back') contents();
+    } else if (action === 'back') window.handbookMenu('manual', current);
     else if (action === 'again') show(current);
-    else if (action === 'pair') {
-      catalog(!manual);
-      show(manual ? 3 : 2);
-    } else if (action === 'pause') toggle();
+    else if (action === 'pair') openTour(2);
+    else if (action === 'pause') toggle();
     else if (action === 'speed' && !done) {
       rate = rate === 1 ? 2 : 1;
       setControl();
     } else if (action === 'next') {
-      if (current + 1 < (manual ? guides : stories).length) show(current + 1);
-      else contents();
-    } else if (action != null) show(Number(action));
-    else if (e.target.closest('.db-scene')) toggle();
+      if (current + 1 < guides.length) show(current + 1);
+      else window.handbookMenu('manual', current);
+    } else if (action != null) {
+      const index = action === 'start' ? 0 : Number(action);
+      if (manual) show(index);
+      else openTour(index, action === 'start');
+    } else if (e.target.closest('.db-scene')) toggle();
   };
 
   function interval(index) {
@@ -1191,6 +982,7 @@ function closeGuide() {
 }
 document.getElementById('closeGuide').onclick = closeGuide;
 document.addEventListener('keydown', (e) => {
+  if (document.getElementById('db-story').hidden) return;
   if (e.key === 'Escape') closeGuide();
   // 聚焦按钮时保留空格键原有的点击行为，避免重复触发。
   if (e.code !== 'Space' || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || document.activeElement.closest('button')) return;
