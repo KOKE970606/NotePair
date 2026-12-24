@@ -106,6 +106,31 @@ test('松手先投递展开再建窗，跨屏坐标保持 DIP，实窗先就绪�
   assert.equal(h.last('focus'), h.events.at(-1));
 });
 
+test('有熊包裹借用穿透动画层，保持工作区坐标，不抢焦点或打断另一屏的动效', t => {
+  const { fx, layer, events } = setup(t);
+  const tip = { title: '新版 0.7.3', lines: ['正在下载'], progress: 0.3 };
+  const latest = () => events.findLast(event => event.channel === 'fx:parcel-tip');
+  const anchor = { x: 50, y: 100, width: 90, height: 110 };
+  fx.parcelTip(tip, anchor);
+  assert.equal(layer.visible, true);
+  assert.deepEqual(latest().anchor, anchor);
+  assert.equal(events.at(-1).phase, 'inactive');
+  fx.burst({ x: -1200, y: -10 });
+  assert.deepEqual(latest().anchor, { ...anchor, x: 1330, y: 200 });
+  assert.deepEqual(latest().area, { x: 1280, y: 100, width: 1920, height: 1080 });
+  t.mock.timers.tick(1200);
+  assert.equal(layer.visible, true);
+  fx.burst({ x: 700, y: 120 });
+  fx.parcelTip(null);
+  assert.equal(latest().data, null);
+  t.mock.timers.tick(150);
+  assert.equal(layer.visible, true);
+  t.mock.timers.tick(550);
+  t.mock.timers.tick(120);
+  assert.equal(layer.visible, false);
+  assert.equal(events.some(e => e.phase === 'show' || e.phase === 'focus'), false);
+});
+
 test('快速甩出无需等轮询，纸先到位会保持到首帧，用户已切走只显示不抢焦点', async t => {
   const h = setup(t);
   h.release('photos', true);

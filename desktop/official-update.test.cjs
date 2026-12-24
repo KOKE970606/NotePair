@@ -572,7 +572,7 @@ test('就绪满五秒查新，离线恢复绕过退避，标签只在换版后�
   t.mock.timers.tick(15000);
   assert.ok(calls.length > 1);
   await u.check();
-  assert.deepEqual(u.status(), { phase: 'ready', version: B });
+  assert.deepEqual(u.status(), { phase: 'ready', version: B, detail: { stage: 'waiting', reason: 'idle' } });
   const reopened = make(['--notepair-upgrade=' + 'e'.repeat(32)], B);
   assert.deepEqual(reopened.status(), { phase: 'updated', version: B });
   t.mock.timers.tick(4000);
@@ -589,7 +589,7 @@ for (const kind of ['solo', 'client']) {
       state.front = front;
       state.idle = threshold - 1;
       await u.check();
-      assert.deepEqual(u.status(), { phase: 'ready', version: B });
+      assert.deepEqual(u.status(), { phase: 'ready', version: B, detail: { stage: 'waiting', reason: 'idle' } });
       assert.equal(u.requested(), false);
       state.idle++;
       await u.check();
@@ -739,9 +739,81 @@ test('稳定单机每十分钟查新，配套客户端仍每三十秒查自己�
     assert.equal(f.calls.length, initial);
     f.state.now++;
     await f.u.check();
-    assert.deepEqual(f.u.status(), { phase:'ready', version:B });
+    assert.deepEqual(f.u.status(), { phase:'ready', version:B, detail: { stage: 'waiting', reason: 'idle' } });
     assert.ok(f.calls.every(url => url.startsWith(host) === (kind === 'client')));
   }
+});
+
+test('右键检查只查一次，关闭自动更新仍可主动看清单，不缓存、不安装、不改变设置', async t => {
+  const f = desktop(t, 'solo', remote('stable'));
+  f.u.setEnabled(false);
+  await Promise.all([f.u.manualCheck(), f.u.manualCheck()]);
+  assert.deepEqual(f.u.inspection(), { at: f.state.now, version: B, reason: undefined,
+    started: true, busy: false, enabled: false });
+  assert.equal(f.u.status().phase, 'idle');
+  assert.equal(f.calls.length, 3);
+  assert.ok(f.calls.every(url => url.endsWith('.json') || url.endsWith('/latest')));
+  assert.deepEqual(fs.readdirSync(f.dir), ['automatic']);
+  f.state.offline = true;
+  await f.u.manualCheck();
+  assert.equal(f.u.inspection().reason, 'network');
+  assert.equal(f.make().enabled(), false);
+  assert.deepEqual(f.events, []);
+});
+
+test('检查时间只随真实检查变化，主机未升级时不越过主机，请求重试也不抢先装', async t => {
+  const f = desktop(t, 'client', remote('stable'));
+  f.state.idle = 0;
+  await f.u.manualCheck();
+  assert.equal(f.u.inspection().version, undefined);
+  const at = f.u.inspection().at;
+  f.state.now += 15000;
+  f.api.current = B;
+  await f.u.check();
+  assert.equal(f.u.inspection().at, at);
+  await f.u.manualCheck();
+  assert.equal(f.u.inspection().at, f.state.now);
+  assert.equal(f.u.inspection().version, B);
+  assert.equal(f.u.status().phase, 'ready');
+  assert.ok(f.calls.every(url => url.startsWith(host)));
+  assert.deepEqual(f.events, []);
+});
+
+test('两处包裹能区分坏包、断线、保存、同步、备份和交接，失败留在旧版', async t => {
+  const f = desktop(t, 'solo', remote('stable'));
+  const reports = [];
+  f.opts.onStatus = s => reports.push(s);
+  f.opts.waitReason = () => 'sync';
+  f.state.available = false;
+  const u = f.make();
+  f.state.fetch = (url, options) => url.endsWith(feed.names.solo)
+    ? new Response('bad file') : f.api.fetch(url, options);
+  await u.manualCheck();
+  assert.deepEqual(u.status(), { phase: 'retry', version: B, detail: { stage: 'retry', reason: 'verify' } });
+  assert.equal(await u.install(), false);
+  f.state.offline = true;
+  await u.manualCheck();
+  assert.equal(u.inspection().reason, 'network');
+  assert.equal(u.status().detail.reason, 'network');
+  f.state.fetch = null;
+  f.state.offline = false;
+  await u.manualCheck();
+  assert.equal(u.status().detail.reason, 'sync');
+  f.state.available = true;
+  f.state.idle = 0;
+  await u.check();
+  assert.equal(u.status().detail.reason, 'idle');
+  assert.equal(await u.install(), true);
+  f.state.pending = 1;
+  assert.equal(await u.beforeShutdown(), false);
+  u.reset();
+  assert.equal(u.status().detail.reason, 'sync');
+  assert.ok(!f.events.includes('备份'));
+  f.state.pending = 0;
+  assert.equal(await u.install(), true);
+  assert.equal(await u.beforeShutdown(), true);
+  assert.deepEqual(reports.slice(-4).map(s => s.detail.stage), ['verifying', 'saving', 'backup', 'installing']);
+  assert.equal(fs.readFileSync(f.data, 'utf8'), '记录、照片、贴纸、设置');
 });
 
 test('退出撞上正在查新时有等待上限，撤销迟到的结果，不留下安装请求', async t => {

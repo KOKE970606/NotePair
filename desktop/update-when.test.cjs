@@ -45,7 +45,7 @@ test('签名包已就绪后的保存、重复点击、助手没启动与退出�
       getWorkWindow: () => null, petBounds: () => null,
       ready: { file: 'sample', manifest: { version: '1.2.3' } }, installing: false,
       opts: { prepareForUpdate: () => true }, readyStatus: () => ({ phase: 'ready' }),
-      setStatus: state => events.push(state.phase), remember: () => events.push('remember'),
+      setStatus: state => events.push(state.detail?.stage || state.phase), remember: () => events.push('remember'),
       quitForUpdate: () => events.push('quit'),
       spawnSync: (_, args) => { events.push(args.at(-1)); return { status: 0 }; },
     };
@@ -59,15 +59,16 @@ test('签名包已就绪后的保存、重复点击、助手没启动与退出�
   assert.equal(await ctx.install(), false);
   pending.resolve(false);
   assert.equal(await one, false);
-  assert.deepEqual(ctx.events, ['installing', 'ready']);
+  assert.deepEqual(ctx.events, ['saving', 'ready']);
   ctx.opts.prepareForUpdate = () => true;
   assert.equal(await ctx.install(), true);
-  assert.match(ctx.events[3], /-WindowStyle Hidden.*-AppExe "D:\\样例\\DouBear\.exe"/);
-  assert.deepEqual(ctx.events.slice(4), ['remember', 'quit']);
+  assert.deepEqual(ctx.events.slice(2,4), ['saving', 'installing']);
+  assert.match(ctx.events[4], /-WindowStyle Hidden.*-AppExe "D:\\样例\\DouBear\.exe"/);
+  assert.deepEqual(ctx.events.slice(5), ['remember', 'quit']);
   const failed = fixture();
   failed.spawnSync = () => ({ status: 1 });
   assert.equal(await failed.install(), false);
-  assert.deepEqual(failed.events, ['installing', 'ready']);
+  assert.deepEqual(failed.events, ['saving', 'installing', 'ready']);
   const quit = fixture();
   await quit.installOnQuit();
   assert.doesNotMatch(quit.events[0], /-AppExe/);

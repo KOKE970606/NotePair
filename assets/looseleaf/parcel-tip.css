@@ -1,0 +1,22 @@
+/* 有熊脚边和面板顶栏共用，纸条永远不接住鼠标。 */
+.parcel-tip {
+  position: fixed; z-index: 10000; pointer-events: none; user-select: none; box-sizing: border-box;
+  width: 276px; padding: 13px 15px 11px; color: #584837;
+  font: 14px/1.5 var(--ll-reading-font); overflow-wrap: anywhere;
+  background: url('./paper-grain.svg') 0 0 / 240px, #fff9eb;
+  border: 1px solid #d6c5aa; border-radius: 5px 3px 6px 3px;
+  box-shadow: 0 3px 8px #46351c29, 0 1px 2px #563e2926;
+}
+.parcel-tip::before {
+  content: ''; position: absolute; width: 50px; height: 10px; left: calc(50% - 25px); top: -5px;
+  transform: rotate(-3deg); background: repeating-linear-gradient(-55deg, #e1b86195 0 5px, #f4d381b0 5px 10px);
+}
+.parcel-tip strong { display: block; font: 16px/1.4 var(--ll-title-font); color: #463b31; }
+.parcel-tip span { display: block; white-space: pre-line; margin-top: 4px; }
+.parcel-tip span:empty { display: none; }
+.parcel-tip > div:not([hidden]) { display: flex; gap: 10px; align-items: center; margin-top: 5px; color: #446783; }
+.parcel-tip i {
+  flex: 1; height: 5px; border-radius: 40% 12% 38% 14% / 2px;
+  background: linear-gradient(to right, #658dac calc(var(--p) * 100%), #e5dece 0);
+}
+.parcel-tip b { font: 14px var(--ll-title-font); }

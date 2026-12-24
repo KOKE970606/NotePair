@@ -69,6 +69,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   let trayPoll = null;
   let pull = null; // { settle: resolve | null, cursor }
   let trayPull = null;
+  let tip = null;
   let released = null; // 同一次松手内，交给知识库/照片墙接住的预览。
   const sheets = new Map();
   const burstPoints = new Map(); // id -> { point, timer }
@@ -105,7 +106,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     });
     win.on('closed', () => {
       if (win !== layer) return;
-      win = null; loaded = false;
+      win = null; loaded = false; tip = null;
       for (const sheet of sheets.values()) sheet.expand();
     });
     const failed = () => { if (!layer.isDestroyed()) layer.destroy(); };
@@ -118,6 +119,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     if (!win || win.isDestroyed()) return;
     const points = [
       ...(pull ? [pull.cursor] : []),
+      ...(tip ? [tip.center] : []),
       ...(trayPull ? [trayPull.anchor, trayPull.cursor] : []),
       ...[...sheets.values()].flatMap(sheet => sheet.points),
       ...[...burstPoints.values()].map(b => b.point),
@@ -137,6 +139,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     bounds = next;
     win.setBounds(next);
     if (previous) send('fx:shift', { dx: previous.x - next.x, dy: previous.y - next.y });
+    if (tip) paintTip();
   }
   const local = point => ({ x: point.x - bounds.x, y: point.y - bounds.y });
   function stopPoll() { clearInterval(poll); poll = null; }
@@ -147,9 +150,9 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
   }
   function settleIdle(delay = 120) {
     clearTimeout(hideTimer);
-    if (pull || trayPull || sheets.size || burstPoints.size || flights.size) return;
+    if (tip || pull || trayPull || sheets.size || burstPoints.size || flights.size) return;
     hideTimer = setTimeout(() => {
-      if (!pull && !trayPull && !sheets.size && !burstPoints.size && !flights.size && win && !win.isDestroyed()) { win.hide(); bounds = null; }
+      if (!tip && !pull && !trayPull && !sheets.size && !burstPoints.size && !flights.size && win && !win.isDestroyed()) { win.hide(); bounds = null; }
     }, delay);
   }
   function wake() {
@@ -157,6 +160,30 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     clearTimeout(hideTimer);
     cover();
     if (!win.isVisible()) win.showInactive();
+  }
+
+  // 90 像素的有熊窗口既不放大也不挪动。跟随动画层跨屏时重新换算工作区。
+  function paintTip() {
+    const { data, anchor, center } = tip;
+    const display = screen.getDisplayNearestPoint(center);
+    const area = display.workArea || display.bounds;
+    send('fx:parcel-tip', { data, anchor: { ...anchor, ...local(anchor) }, area: { ...area, ...local(area) } });
+  }
+  function parcelTip(data, anchor) {
+    if (!data) {
+      if (!tip) return;
+      tip = null;
+      send('fx:parcel-tip', { data: null });
+      settleIdle();
+      return;
+    }
+    tip = { data, anchor, center: {
+      x: Math.round(anchor.x + anchor.width / 2), y: Math.round(anchor.y + anchor.height / 2),
+    } };
+    const previous = bounds;
+    wake();
+    // 换屏时 cover 已经重绘。
+    if (bounds === previous) paintTip();
   }
 
   /** 开始拉出：纸从 from（桌宠手里小纸的屏幕矩形，可带 tilt）被扯出来，跟着光标走。 */
@@ -378,6 +405,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
 
   function destroy() {
     stopPoll();
+    tip = null;
     trayPull = null;
     released = null;
     for (const sheet of sheets.values()) sheet.expand();
@@ -408,6 +436,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     unfold,
     trayPullCancel,
     burst,
+    parcelTip,
     fly,
     destroy,
     getWindow: () => win,

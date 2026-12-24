@@ -19,7 +19,14 @@ export type Envelope = { signed: Signed; signature: string };
 export type VerifiedSource = {
   source: 'github' | 'cnb' | 'host'; version: string; kind: 'manifest' | 'solo' | Kind;
 };
-export type FeedOptions = { fetchImpl?: typeof fetch; signal?: AbortSignal; onVerified?: (info: VerifiedSource) => void };
+type DownloadDetail = {
+  source: VerifiedSource['source']; stage: 'download' | 'probing' | 'switched' | 'verifying';
+  speed?: number; eta?: number;
+};
+export type FeedOptions = {
+  fetchImpl?: typeof fetch; signal?: AbortSignal; onVerified?: (info: VerifiedSource) => void;
+  onProgress?: (bytes: number, total: number, detail: DownloadDetail) => void;
+};
 export type Feed = {
   validateIdentity(id: Identity): void;
   officialSource(id: Identity): string;
@@ -33,6 +40,10 @@ export type HostStatus = {
   phase: 'checking' | 'current' | 'offline' | 'ready' | 'downloading' | 'saving' | 'restarting'
     | 'updated' | 'downloadFailed' | 'busy' | 'backupFailed' | 'rolledBack';
   current: string; target?: string; notes?: Notes;
+  preparing?: 'manifest' | 'rollback' | 'unpack';
+  transfer?: DownloadDetail & {
+    version: string; kind: Kind; rollback: boolean; bytes: number; total: number; switched: boolean;
+  };
 };
 export type ClientRelease = { envelope: Envelope; path: string };
 
@@ -54,6 +65,7 @@ export function hostBridge(base: string, root: string, version: string) {
   const { identity, feed } = readHostIdentity(base);
   const clients = new Map<string, ClientRelease>();
   let status: HostStatus = { phase: 'checking', current: version };
+  let sampleAt = 0;
   // 启动时先只响应父进程的探针。父进程完成健康检查并写入启用版本后才放开。
   let active = false, draining = false, pending = 0;
   const send = (message: object) => {
@@ -74,10 +86,14 @@ export function hostBridge(base: string, root: string, version: string) {
         (req.url === '/api/version' || req.url === '/api/auth/status');
     },
     admin: {
-      status: () => status,
+      status() {
+        // 传输中断没有新样本时，仍保留进度，但不沿用过时的速度和剩余时间。
+        if (!status.transfer || performance.now() - sampleAt < 4000) return status;
+        return { ...status, transfer: { ...status.transfer, speed: undefined, eta: undefined } };
+      },
       install(target: string) {
         if (!bridge.accepting() || !canInstall(status, target) || !process.connected) return false;
-        status = { ...status, phase: 'downloading' };
+        status = { ...status, phase: 'downloading', preparing: 'manifest' };
         send({ type: 'host-install', target });
         return true;
       },
@@ -122,7 +138,10 @@ export function hostBridge(base: string, root: string, version: string) {
           startJobs();
           send({ type: 'host-active' });
         }
-        if (message.type === 'host-status') status = message.status;
+        if (message.type === 'host-status') {
+          status = message.status;
+          sampleAt = performance.now();
+        }
         if (message.type === 'host-resume') draining = false;
         if (message.type !== 'host-prepare' || !bridge.accepting() || status.target !== message.target) return;
         // 暂停新任务，已接下的保存、附件和后台整理要全部结束。超时或备份失败直接继续用当前服务。

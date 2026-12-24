@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('fx', {
   onFly: on('fx:fly'),
   onTrayPull: on('fx:tray-pull'),
   onBurst: on('fx:burst'),
+  onParcelTip: on('fx:parcel-tip'),
   settled: () => ipcRenderer.send('fx:settled'),
   flight: (id, stage) => ipcRenderer.send('fx:flight', id, stage),
 });

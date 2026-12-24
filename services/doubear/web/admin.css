@@ -176,6 +176,15 @@ textarea { resize: vertical; }
 .page[hidden] { display: none; }
 #hostUpdate[hidden], #hostUpdateNotes:empty { display: none; }
 #hostUpdateNotes { white-space: pre-wrap; }
+#hostProgress {
+  display: block; width: min(100%, 440px); height: 5px; margin: 8px 0;
+  accent-color: var(--ll-check-ink); border: none; border-radius: var(--ll-pen-corners);
+  background: rgb(var(--ll-shade) / .13); overflow: hidden;
+}
+#hostProgress::-webkit-progress-bar { background: transparent; }
+#hostProgress::-webkit-progress-value { background: var(--ll-check-ink); }
+#hostProgress::-moz-progress-bar { background: var(--ll-check-ink); }
+#hostTransferInfo { margin: 0; line-height: 1.55; font-variant-numeric: tabular-nums; }
 
 /* ---- 寄信 ---- */
 .letter-desk { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(0, 470px); gap: clamp(16px, 3vw, 34px); align-items: start; }

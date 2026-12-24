@@ -24,6 +24,7 @@ button { font: inherit; border: 0; cursor: pointer; color: inherit; }
 nav { display: flex; gap: 6px; -webkit-app-region: no-drag; }
 /* 包裹忙时仍能悬停查看进度，但不做可点击的抬起动作。 */
 body.town[data-looseleaf="board"] .bar nav #updateParcel[aria-disabled="true"] { pointer-events: auto; cursor: default; transform: none; }
+body.town[data-looseleaf="board"] .bar nav #updateParcel[data-phase="retry"] .parcel-line { visibility: hidden; }
 nav button { background: transparent; padding: 8px 10px; font-size: 12px; border-radius: 7px; }
 nav button:hover { background: #e8e3d9; }
 #viewport { position: absolute; inset: 68px 0 32px; overflow: auto; scrollbar-width: none; --paper-scroll-paper: var(--ll-paper, #f5f3ed); --paper-scroll-ink: #796b58; }

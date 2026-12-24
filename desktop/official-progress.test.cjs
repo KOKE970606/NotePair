@@ -169,8 +169,13 @@ test('客户端实际显示下载后才就绪。主机换签、撤回或离线�
   update.start([]);
   await update.check();
   const progress = changes.filter(item => item.phase === 'downloading').map(item => item.progress);
-  assert.deepEqual(progress, [0, 0.12, 0.25, 0.62, 1]);
-  assert.deepEqual(update.status(), { phase: 'ready', version: to });
+  assert.deepEqual(progress, [0, 0, 0.12, 0.25, 0.62, 1]);
+  assert.equal(changes[0].detail.stage, 'rollback');
+  assert.deepEqual(changes[2].detail, { stage: 'download', rollback: true, bytes: 2, total: 4, source: 'host' });
+  assert.deepEqual(changes[4].detail, { stage: 'download', rollback: false, bytes: 6, total: 12, source: 'host' });
+  assert.equal(changes[5].detail.stage, 'verifying');
+  const waiting = { phase: 'ready', version: to, detail: { stage: 'waiting', reason: 'idle' } };
+  assert.deepEqual(update.status(), waiting);
   state.note = '同版本的另一份清单';
   assert.equal(await update.install(), false);
   assert.equal(update.status().phase, 'idle');
@@ -183,7 +188,7 @@ test('客户端实际显示下载后才就绪。主机换签、撤回或离线�
   state.latest = to;
   changes.length = 0;
   await update.checkNow();
-  assert.deepEqual(changes, [{ phase: 'ready', version: to }]);
+  assert.deepEqual(changes, [waiting]);
   state.offline = true;
   assert.equal(await update.install(), false);
   assert.notEqual(update.status().phase, 'ready');

@@ -100,10 +100,11 @@ function createUpdater(opts) {
   let state = readJson(stateFile, { sequence: 0, pendingVersion: '', pendingSequence: 0 });
   let busy = false;
   let started = false;
+  let lastCheck = {};
   // 下好、核对过、等用户点包裹的那一版。
   let ready = null;
   let installing = false;
-  // idle / downloading（progress 0–1）/ ready / installing / updated（刚换上新版）
+  // idle / downloading（progress 0–1）/ ready / installing / retry / updated（刚换上新版）
   let status = { phase: 'idle' };
 
   const saveState = () => writeJson(stateFile, state);
@@ -111,7 +112,9 @@ function createUpdater(opts) {
     status = next;
     try { onStatus(status); } catch { /* 显示不了不影响更新 */ }
   }
-  const readyStatus = () => (ready ? { phase: 'ready', version: ready.manifest.version } : { phase: 'idle' });
+  const readyStatus = (reason = 'idle') => ready
+    ? { phase: 'ready', version: ready.manifest.version, detail: { stage: 'waiting', reason } }
+    : { phase: 'idle' };
 
   function settle() {
     if (!state.pendingVersion) return;
@@ -142,6 +145,7 @@ function createUpdater(opts) {
       });
       if (!sigRes.ok) return null;
       const signature = (await sigRes.text()).trim();
+      lastCheck.reason = 'verify';
       if (!manifestSignatureOk(text, signature, pinnedCert)) return null;
       const m = JSON.parse(text);
       const version = String(m?.version || '');
@@ -187,14 +191,23 @@ function createUpdater(opts) {
     const part = `${target}.part`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 180_000);
+    const start = Date.now();
+    // 只认自用主机。与官方包裹使用同样的展示单位，不向公共线路发送探测。
+    function report(bytes, stage = 'download') {
+      const elapsed = Date.now() - start;
+      const speed = elapsed >= 500 && bytes && stage === 'download' ? bytes * 1000 / elapsed : 0;
+      setStatus({ phase: 'downloading', version: manifest.version, progress: bytes / manifest.size,
+        detail: { stage, bytes, total: manifest.size, source: 'private',
+          ...(speed ? { speed: Math.ceil(speed), eta: Math.ceil((manifest.size - bytes) / speed) } : {}) } });
+    }
     try {
+      report(0);
       const res = await fetch(`${serverUrl}/desktop/${encodeURIComponent(manifest.file)}`, {
         signal: controller.signal,
         cache: 'no-store',
       });
       if (!res.ok || !res.body) return null;
       // 边下边报进度：小熊身边的包裹底下那道铅笔线跟着长。
-      setStatus({ phase: 'downloading', version: manifest.version, progress: 0 });
       const reader = res.body.getReader();
       const chunks = [];
       let got = 0;
@@ -204,13 +217,18 @@ function createUpdater(opts) {
         if (done) break;
         chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
         got += value.byteLength;
-        if (got > manifest.size) return null;
-        if (Date.now() - told > 120) {
+        if (got > manifest.size) {
+          lastCheck.reason = 'verify';
+          controller.abort();
+          return null;
+        }
+        if (got < manifest.size && Date.now() - told > 250) {
           told = Date.now();
-          setStatus({ phase: 'downloading', version: manifest.version, progress: got / manifest.size });
+          report(got);
         }
       }
-      setStatus({ phase: 'downloading', version: manifest.version, progress: 1 });
+      report(got, 'verifying');
+      lastCheck.reason = 'verify';
       const buf = Buffer.concat(chunks);
       if (buf.length !== manifest.size) return null;
       const hash = crypto.createHash('sha256').update(buf).digest('hex');
@@ -222,7 +240,8 @@ function createUpdater(opts) {
       }
       await fsp.rename(part, target);
       return target;
-    } catch {
+    } catch (error) {
+      if (['EPERM', 'EACCES', 'ENOSPC', 'EROFS'].includes(error.code)) lastCheck.reason = 'disk';
       return null;
     } finally {
       clearTimeout(timer);
@@ -296,21 +315,38 @@ function createUpdater(opts) {
   async function checkNow() {
     if (busy || installing || !serverUrl || !pinnedCert) return;
     busy = true;
+    lastCheck = { reason: 'network' };
+    const failed = () => {
+      if (installing) return;
+      if (ready) setStatus(readyStatus());
+      else if (lastCheck.version || status.phase === 'retry') setStatus({ phase: 'retry',
+        version: lastCheck.version || status.version, detail: { stage: 'retry', reason: lastCheck.reason } });
+    };
     try {
       settle();
       const manifest = await fetchManifest();
-      if (!manifest) return;
-      if (cmpVersion(manifest.version, app.getVersion()) <= 0) return;
-      if (manifest.sequence <= Number(state.sequence || 0)) return;
+      lastCheck.at = Date.now();
+      if (!manifest) return failed();
+      lastCheck.reason = null;
+      if (cmpVersion(manifest.version, app.getVersion()) <= 0 || manifest.sequence <= Number(state.sequence || 0)) {
+        if (status.phase === 'retry') setStatus({ phase: 'idle' });
+        return;
+      }
+      lastCheck.version = manifest.version;
       if (ready && ready.manifest.sequence >= manifest.sequence) return;
+      if (installing) return;
+      lastCheck.reason = 'network';
       const file = await download(manifest);
-      if (!file) { setStatus(readyStatus()); return; }
+      if (installing) return;
+      if (!file) return failed();
+      lastCheck.reason = null;
       // 下好了不再自己退出：小熊身边出现包裹，等用户点开；不点就等退出时顺手装。
       ready = { file, manifest, forced: !!manifest.forceUpdateBelow && cmpVersion(app.getVersion(), manifest.forceUpdateBelow) < 0 };
       setStatus(readyStatus());
       tryAutoInstall();
-    } catch {
-      setStatus(readyStatus()); // 失败就留在当前版本
+    } catch (error) {
+      lastCheck.reason = ['EPERM', 'EACCES', 'ENOSPC', 'EROFS'].includes(error.code) ? 'disk' : 'network';
+      failed();
     } finally {
       busy = false;
     }
@@ -326,11 +362,13 @@ function createUpdater(opts) {
   async function install() {
     if (!ready || installing) return false;
     installing = true;
-    setStatus({ phase: 'installing', version: ready.manifest.version });
+    setStatus({ phase: 'installing', version: ready.manifest.version, detail: { stage: 'saving' } });
     try {
-      if (!(await askReady()) || !(await launchInstaller(ready.file, true))) {
+      const saved = await askReady();
+      if (saved) setStatus({ phase: 'installing', version: ready.manifest.version, detail: { stage: 'installing' } });
+      if (!saved || !(await launchInstaller(ready.file, true))) {
         installing = false;
-        setStatus(readyStatus());
+        setStatus(readyStatus(saved ? 'install' : 'editing'));
         return false;
       }
       remember(ready.manifest);
@@ -338,14 +376,14 @@ function createUpdater(opts) {
       return true;
     } catch {
       installing = false;
-      setStatus(readyStatus());
+      setStatus(readyStatus('install'));
       return false;
     }
   }
 
   /** 下好了、你又离开了一会儿（或旧版配不上主机），就自己装；没装成照旧能用，隔一会儿再试。 */
   function tryAutoInstall() {
-    if (!ready || installing || Date.now() < autoAfter) return;
+    if (!ready || installing || busy && status.phase === 'downloading' || Date.now() < autoAfter) return;
     const wait = autoWaitSeconds({ forced: ready.forced, sinceStartMs: Date.now() - startedAt, front: !!inFront() });
     let idle = 0;
     try { idle = Number(idleSeconds()) || 0; } catch { return; }
@@ -378,7 +416,9 @@ function createUpdater(opts) {
     }, 15_000);
   }
 
-  return { start, checkNow, install, installOnQuit, status: () => status };
+  return { start, checkNow, manualCheck: checkNow, install, installOnQuit, status: () => status,
+    inspection: () => ({ ...lastCheck, started, enabled: true, busy: busy || installing,
+      unavailable: !serverUrl || !pinnedCert }) };
 }
 
 module.exports = { createUpdater };

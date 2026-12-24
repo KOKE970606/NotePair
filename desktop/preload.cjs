@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('doubear', {
   onKeys: fn => ipcRenderer.on('pet:keys', (_event, press) => fn(press)),
   // 新版的包裹：下载进度、下好了点开才装、刚换上新版的标签。
   updateStatus: () => ipcRenderer.invoke('pet:update-status'),
+  parcelTip: data => ipcRenderer.send('pet:parcel-tip', data),
   onUpdate: fn => ipcRenderer.on('pet:update', (_event, status) => fn(status)),
   installUpdate: () => ipcRenderer.invoke('pet:update-install'),
 });

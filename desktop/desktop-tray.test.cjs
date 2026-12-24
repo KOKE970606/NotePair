@@ -2357,7 +2357,7 @@ test('动画层共用收纳盒特效，缺素材只画圈，系统减少动画�
   const html = fs.readFileSync(path.join(__dirname, 'fx.html'), 'utf8');
   const { build } = require('./package.json');
   for (const [, name] of html.matchAll(/<script src="([^"]+)"/g)) {
-    if (name === '../assets/looseleaf/language.js') {
+    if (['../assets/looseleaf/language.js', '../assets/looseleaf/parcel-tip.js'].includes(name)) {
       assert.ok(build.extraResources.some(rule => rule.from === '../assets/looseleaf' && rule.to === 'assets/looseleaf'));
     } else assert.ok(build.files.includes(name), name);
     vm.runInContext(fs.readFileSync(path.join(__dirname, name), 'utf8'), ctx);

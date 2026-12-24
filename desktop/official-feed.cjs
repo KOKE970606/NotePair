@@ -26,8 +26,11 @@ const maxManifest = 64 * 1024;
 const timeoutMs = 20_000;
 // 下载偏好只在内存中保留，签名清单及磁盘缓存仍与 0.7.0 完全兼容。
 const preferred = new WeakMap();
+function invalid(message) {
+  return Object.assign(new Error(message), { code: 'ERR_UPDATE_VERIFY' });
+}
 function check(ok, message = '更新清单格式不对。') {
-  if (!ok) throw new Error(message);
+  if (!ok) throw invalid(message);
 }
 function exact(value, keys) {
   return value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -127,18 +130,20 @@ function withSignal(signal, timeout) {
 }
 
 // 不复用日记会话，不发 Cookie、账号或设备编号。内网端点不得重定向到其他主机。
-async function request(url, { fetchImpl = fetch, signal, source }, { large = false, optional = false } = {}) {
+async function request(url, { fetchImpl = fetch, signal, source }, { large = false, optional = false, sample = 0 } = {}) {
   for (let i = 0; i < 5; i++) {
     signal.throwIfAborted();
     const res = await fetchImpl(url, {
       redirect: 'manual', credentials: 'omit', cache: 'no-store', signal,
-      headers: { 'User-Agent': 'NotePair-Update', Accept: large ? 'application/octet-stream' : 'application/json' },
+      headers: { 'User-Agent': 'NotePair-Update', Accept: large ? 'application/octet-stream' : 'application/json',
+        ...(sample ? { Range: 'bytes=0-' + (sample - 1), 'Accept-Encoding': 'identity' } : {}) },
     });
-    if (!res.redirected && res.status === 200 && res.body) return res;
+    if (!res.redirected && (res.status === 200 || (sample && res.status === 206)) && res.body) return res;
     await res.body?.cancel();
     if (optional && res.status === 404) return null;
-    check(source !== 'host' && [301, 302, 303, 307, 308].includes(res.status) && res.headers.has('location'),
-      '更新源暂时不可用。');
+    if (source === 'host' || ![301, 302, 303, 307, 308].includes(res.status) || !res.headers.has('location')) {
+      throw new Error('更新源暂时不可用。');
+    }
     url = redirectTarget(source, url, res.headers.get('location'));
   }
   throw new Error('更新下载重定向次数过多。');
@@ -153,7 +158,8 @@ async function json(url, opts, limit = maxManifest) {
     check(length <= limit, '更新清单太大。');
     chunks.push(chunk);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw invalid('更新清单格式不对。'); }
 }
 function versionOf(release, identity) {
   const prefix = tagPrefix(identity);
@@ -212,7 +218,8 @@ async function discover(identity, opts = {}) {
     if (diff > 0) { chosen = candidate; source = order[index]; }
   }
   if (!chosen) {
-    const failure = results.find(result => result.status === 'rejected');
+    const failure = results.find(result => result.reason?.code === 'ERR_UPDATE_VERIFY')
+      || results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
     return null;
   }
@@ -222,26 +229,109 @@ async function discover(identity, opts = {}) {
 }
 
 // 分母始终来自已验签清单。进度只供显示，回调失败不改变包的核验和落盘结果。
-function progress(opts, size, total) {
+function progress(opts, size, total, stage, rates = {}) {
   if (opts.signal?.aborted) return;
-  try { opts.onProgress?.(size, total); } catch {}
+  try { opts.onProgress?.(size, total, { source: opts.source, stage, ...rates }); } catch {}
 }
-async function streamFile(url, spec, handle, opts, timer) {
+
+// 用同版同名文件的开头测另一条线路。服务器忽略 Range 时也只读取样本就取消，不写盘、不报进度。
+async function sampleSpeed(spec, version, opts) {
+  const sample = Math.min(spec.size, 512 * 1024);
+  const start = performance.now();
+  const url = stableAsset(opts.source, version, spec.name);
+  const res = await request(url, opts, { large: true, sample });
+  const partial = res.status === 206;
+  if ((partial && res.headers.get('content-range') !== 'bytes 0-' + (sample - 1) + '/' + spec.size) ||
+      (res.headers.has('content-length') && Number(res.headers.get('content-length')) !== (partial ? sample : spec.size))) {
+    await res.body.cancel();
+    return 0;
+  }
+  let bytes = 0;
+  for await (const chunk of Readable.fromWeb(res.body, { signal: opts.signal })) {
+    bytes += chunk.length;
+    const elapsed = performance.now() - start;
+    if (bytes >= sample || (elapsed >= 1000 && bytes >= 16 * 1024)) {
+      // 连同建立连接和跳转的时间一起估算，避免高估只有小段数据的快源。
+      return Math.min(bytes, sample) * 1000 / Math.max(1, elapsed);
+    }
+  }
+  return 0;
+}
+
+function watchTransfer(spec, version, opts, alternate, switchSource) {
+  const total = spec.size, samples = [{ at: performance.now(), bytes: 0 }];
+  let bytes = 0, probing = false, attempts = 0, lastProbe = -Infinity;
+  const done = new AbortController();
+  const lifetime = AbortSignal.any([opts.signal, done.signal]);
+
+  // 最近约 10 秒的速率，半秒最多保留一个样本。进度回调和测速使用同一批数据。
+  function rates() {
+    const at = performance.now();
+    while (samples.length > 1 && at - samples[1].at >= 10_000) samples.shift();
+    if (at - samples.at(-1).at >= 500) samples.push({ at, bytes });
+    const elapsed = at - samples[0].at;
+    if (elapsed < 500 || bytes === samples[0].bytes) return {};
+    const speed = (bytes - samples[0].bytes) * 1000 / elapsed;
+    return { speed: Math.ceil(speed), eta: Math.ceil((total - bytes) / speed) };
+  }
+  function show() {
+    progress(opts, bytes, total, probing ? 'probing' : 'download', rates());
+  }
+  async function probe() {
+    if (lifetime.aborted || probing || attempts >= 3 || performance.now() - lastProbe < 30_000) return;
+    const nearlyDone = () => bytes >= total * 0.9 || rates().eta <= 20;
+    if (nearlyDone()) return;
+    lastProbe = performance.now();
+    attempts++;
+    probing = true;
+    show();
+    const signal = withSignal(lifetime, AbortSignal.timeout(4000));
+    const speed = await sampleSpeed(spec, version, { ...opts, source: alternate, signal }).catch(() => 0);
+    if (lifetime.aborted) return;
+    // 探测期间原下载不停。重新比较剩余时间，换源必须从头下载，至少能省 10 秒才值得切。
+    const current = rates();
+    if (speed && !signal.aborted && !nearlyDone() && (!current.speed ||
+        (speed >= current.speed * 1.5 && total / speed + 10 <= current.eta))) {
+      switchSource();
+      return;
+    }
+    probing = false;
+    show();
+  }
+  // 验收版和自部署客户端只有一个允许的来源，不能向公网探路。
+  const first = alternate && setTimeout(() => { if (!bytes) void probe(); }, 3000);
+  const slow = alternate && setInterval(() => void probe(), 10_000);
+  function stop() {
+    clearTimeout(first);
+    clearInterval(slow);
+    done.abort();
+  }
+  return {
+    received(size) {
+      bytes = size;
+      if (bytes === total) stop();
+      else show();
+    },
+    stop,
+  };
+}
+
+async function streamFile(url, spec, handle, opts, timer, monitor) {
   const res = await request(url, opts, { large: true });
   if (res.headers.has('content-length') && Number(res.headers.get('content-length')) !== spec.size) {
     await res.body.cancel();
-    throw new Error('下载包大小不符。');
+    throw invalid('下载包大小不符。');
   }
   const hash = crypto.createHash('sha256');
   let size = 0;
   const count = new Transform({
     transform(chunk, enc, done) {
       size += chunk.length;
-      if (size > spec.size) return done(new Error('下载包超出预期大小。'));
+      if (size > spec.size) return done(invalid('下载包超出预期大小。'));
       if (chunk.length) timer.refresh();
       hash.update(chunk);
       // 收完字节后还要验摘要并写盘。最后一块不能提前报完成。
-      if (chunk.length && size < spec.size) progress(opts, size, spec.size);
+      if (chunk.length) monitor.received(size);
       done(null, chunk);
     },
   });
@@ -255,10 +345,11 @@ async function download(identity, envelope, kind, dest, opts = {}) {
   const { version } = envelope.signed;
   check(path.isAbsolute(dest) && (opts.host === undefined || kind === 'client'), '下载目标错误。');
   const order = sources(identity, opts.host, envelope);
-  for (const source of order) {
+  let verificationError;
+  for (const [attempt, source] of order.entries()) {
     opts.signal?.throwIfAborted();
     // 换源从头下载，前一个来源的半包不计入本次进度。
-    progress(opts, 0, spec.size);
+    progress({ ...opts, source }, 0, spec.size, attempt ? 'switched' : 'download');
     opts.signal?.throwIfAborted();
     const url = source === 'host' ? hostOrigin(opts.host) + 'client?version=' + version
       : identity.channel === 'acceptance' ? releases.github + 'download/np-check-v' + version + '/' + spec.name
@@ -269,20 +360,29 @@ async function download(identity, envelope, kind, dest, opts = {}) {
     const stalled = new AbortController();
     const timer = setTimeout(() => stalled.abort(), timeoutMs);
     const signal = AbortSignal.any([withSignal(opts.signal, AbortSignal.timeout(15 * 60_000)), stalled.signal]);
+    const transfer = { ...opts, source, signal };
+    // 仅首轮测速。若主动切过去的线路拿到错包或随后断开，允许回原线路完整重试一次。
+    const monitor = watchTransfer(spec, version, transfer, attempt === 0 && order[1], () => {
+      order.push(source);
+      stalled.abort();
+    });
     try {
       try {
-        await streamFile(url, spec, handle, { ...opts, source, signal }, timer);
+        await streamFile(url, spec, handle, transfer, timer, monitor);
       } catch (error) {
         opts.signal?.throwIfAborted();
-        if (source === order.at(-1) || error.code === 'ENOSPC') throw error;
+        if (error.code === 'ENOSPC') throw error;
+        if (error.code === 'ERR_UPDATE_VERIFY') verificationError = error;
+        if (attempt === order.length - 1) throw verificationError || error;
         continue;
       }
       signal.throwIfAborted();
       await fs.link(tmp, dest);
       verified(opts, source, version, kind);
-      progress(opts, spec.size, spec.size);
+      progress(transfer, spec.size, spec.size, 'verifying');
       return dest;
     } finally {
+      monitor.stop();
       clearTimeout(timer);
       await handle.close();
       await fs.rm(tmp, { force: true });

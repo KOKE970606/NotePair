@@ -150,11 +150,25 @@ export async function startOfficialHost(options: Options) {
   }
   async function stage(envelope: Envelope, includeHost: boolean, temporary: string[], rollback = false): Promise<Cached> {
     const { version } = feed.verifyManifest(identity, envelope);
+    const { current, target, notes } = status;
     const dir = await mkdtemp(join(home, 'pkg-'));
     temporary.push(dir);
     for (const kind of includeHost ? ['host', 'client'] as const : ['client'] as const) {
       const path = join(dir, kind === 'client' ? 'client.exe' : 'host.zip');
-      await transfer(network => feed.download(identity, envelope, kind, path, network), rollback);
+      // 只给管理页当前文件的有效字节。阶段、首块、切源立刻通知，连续数据限频以免阻塞主机 IPC。
+      let last: HostStatus['transfer'], sentAt = 0;
+      const onProgress: FeedOptions['onProgress'] = (bytes, total, detail) => {
+        const { source, speed, eta } = detail;
+        const stage = bytes === total ? 'verifying' : detail.stage;
+        const now = performance.now();
+        if (last && last.source === source && last.stage === stage &&
+            last.bytes > 0 && bytes >= last.bytes && now - sentAt < 250) return;
+        const switched = stage === 'switched' || !!last && (last.switched || last.source !== source);
+        last = { version, kind, rollback, bytes, total, source, stage, speed, eta, switched };
+        sentAt = now;
+        update({ current, target, notes, phase: 'downloading', transfer: last });
+      };
+      await transfer(network => feed.download(identity, envelope, kind, path, { ...network, onProgress }), rollback);
       await feed.verifyFile(identity, envelope, kind, path);
     }
     await writeTextAtomic(join(dir, 'manifest.json'), JSON.stringify(envelope));
@@ -264,7 +278,8 @@ export async function startOfficialHost(options: Options) {
     let program: string | undefined;
     let candidate: Running | undefined;
     let switched = false;
-    update({ ...status, phase: 'downloading' });
+    const versionInfo = { current: old.version, target, notes: envelope.signed.notes };
+    update({ ...versionInfo, phase: 'downloading', preparing: 'manifest' });
     try {
       if (feed.compareVersions(target, old.version) <= 0) throw Error('不能重复安装或回退');
       if (identity.channel === 'stable') {
@@ -276,6 +291,7 @@ export async function startOfficialHost(options: Options) {
       const latest = await stage(envelope, true, temporary);
       const versions = [latest, ...history.filter(v => feed.compareVersions(v.version, old.version) <= 0)];
       // 首次升级时把旧客户端一起留在局域网内，方便在离线电脑上补更或恢复。
+      update({ ...versionInfo, phase: 'downloading', preparing: 'rollback' });
       const previous = versions.findIndex(v => v.version === old.version);
       if (previous < 0) {
         const from = await transfer(network => feed.discover(identity, { ...network, version: old.version }), true);
@@ -290,9 +306,10 @@ export async function startOfficialHost(options: Options) {
           versions[previous] = await stage(previousClient.envelope, old.version !== initial, temporary, true);
         }
       }
+      update({ ...versionInfo, phase: 'downloading', preparing: 'unpack' });
       program = await unpack(latest);
       if (closed) return;
-      update({ ...status, phase: 'saving' });
+      update({ ...versionInfo, phase: 'saving' });
       const prepared = receive(old.child, 'host-prepared', 10 * 60_000);
       send(old.child, { type: 'host-prepare', target });
       const { error } = await prepared;
@@ -313,7 +330,7 @@ export async function startOfficialHost(options: Options) {
     } catch {
       if (running) {
         send(old.child, { type: 'host-resume' });
-        update({ ...status, phase: status.phase === 'saving' ? 'backupFailed' : 'downloadFailed' });
+        update({ ...versionInfo, phase: status.phase === 'saving' ? 'backupFailed' : 'downloadFailed' });
       } else {
         if (candidate) await stop(candidate.child);
         // 即使磁盘写满也要恢复旧服务，不能因为重写指针再次失败就留在停服状态。
