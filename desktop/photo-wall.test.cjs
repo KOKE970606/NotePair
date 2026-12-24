@@ -207,13 +207,20 @@ function setup(photos, options = {}) {
       if (options.purge) return options.purge(ids);
       return { status: 200, data: { canceled: true } };
     },
+    async caption(id, baseRow, captionVersion, labelText) {
+      calls.push(['caption', id, baseRow, captionVersion, labelText]);
+      if (options.caption) return options.caption(id, baseRow, captionVersion, labelText);
+      return { status: 501, data: {} };
+    },
   };
   const observer = class { observe() {} disconnect() {} unobserve() {} };
   const card = read('photo-card.js').replace(/^export /gm, '');
   const page = read('photo-wall.js').replace(/^import .*$/m, '');
+  const scrollMock = { mount() {}, update() {}, destroy() {} };
   const exported = vm.runInNewContext(read('paper-loading.js') + '\n' + card + '\n' + page + '\n({ cards, picked, tagStyle, addChoice, state: () => ({ tag, unit, cursors, anchor, pendingTag, preview }) })', {
     document,
-    window: { doubearPhotos, NotePair: ui, localStorage: options.storage, addEventListener(type, handler) { listeners[type] = handler; } },
+    PaperScroll: scrollMock,
+    window: { doubearPhotos, NotePair: ui, PaperScroll: scrollMock, localStorage: options.storage, addEventListener(type, handler) { listeners[type] = handler; } },
     globalThis: { NotePair: ui },
     Intl,
     Date,
@@ -378,6 +385,82 @@ test('来源不占相纸的三个内容签和溢出计数，详情另列原名�
   assert.equal(caption.lastChild.textContent, 'Source · codex');
   await nodes.later.onclick();
   assert.equal(caption.lastChild.textContent, 'Codex 示例');
+});
+
+test('主题筛选下改原图备注，切语言不丢草稿，翻图先保存且来源保持单列', async () => {
+  const photos = ['Codex', 'Antigravity'].map((source, i) => ({
+    assetId: 'p' + i, tags: ['海边', source], topics: ['scenes'], workDate: '2026-12-20',
+    rowVersion: 3, captionVersion: 3, labelText: '清晨', protected: true,
+  }));
+  const { nodes, cards, calls, ui } = setup(photos, {
+    recommendations: facets({ Codex: 'source', Antigravity: 'source' }),
+    caption: (assetId, row, version, labelText) => ({ status: 200, data: {
+      ok: true, ownerId: 'demo', assetId, workDate: photos[0].workDate, noteId: null,
+      rowVersion: row + 1, captionVersion: version + 1, labelText,
+    } }),
+  });
+  await tick();
+  await nodes.findTags.onclick();
+  await option(nodes, 'scenes', 'topic').click();
+  nodes.closeFinder.onclick();
+  const card = cards.get('p0'), caption = nodes.detail.querySelector('figcaption');
+  card.ondblclick({});
+  await tick();
+  await nodes.detail._captionBox.onclick({});
+  const draft = nodes.detail._captionBox.children[0];
+  draft.value = '薄雾散了';
+  ui.set('en');
+  assert.equal(nodes.detail._captionBox.children[0], draft);
+  assert.equal(caption.lastChild.textContent, 'Source · Codex');
+  await nodes.later.onclick();
+  assert.deepEqual(calls.slice(-2), [['caption', 'p0', 3, 3, '薄雾散了'], ['image', 'p1', true]]);
+  assert.equal(caption.lastChild.textContent, 'Source · Antigravity');
+  await nodes.earlier.onclick();
+  assert.equal(nodes.detail._captionBox._face.textContent, '薄雾散了');
+  assert.equal(card._captionBox._face.textContent, '薄雾散了');
+  assert.equal(caption.children[2].textContent, '海边');
+  assert.equal(caption.lastChild.textContent, 'Source · Codex');
+  assert.equal(card._menuItems.trash.hidden, true);
+  assert.ok(active(nodes, 'scenes', 'topic'));
+});
+
+test('来源与主题筛选等待备注保存，冲突留稿，改稿保存后仅取消所点的条件', async () => {
+  const photo = { assetId: 'p', tags: ['Codex', '插画'], topics: ['characters'], workDate: '2026-12-20',
+    rowVersion: 1, captionVersion: 1, labelText: '' };
+  const pending = Promise.withResolvers();
+  const { nodes, cards, calls, requests, listeners } = setup([photo], {
+    recommendations: facets({ Codex: 'source' }),
+    caption: (_id, _row, _version, labelText) => {
+      if (labelText === '第一稿') return pending.promise;
+      Object.assign(photo, { labelText, rowVersion: 2, captionVersion: 2 });
+      return { status: 200, data: { ...photo, ownerId: 'demo', ok: true } };
+    },
+  });
+  await tick();
+  await nodes.findTags.onclick();
+  await option(nodes, 'Codex').click();
+  await option(nodes, 'characters', 'topic').click();
+  nodes.closeFinder.onclick();
+  const box = cards.get('p')._captionBox;
+  await box.onclick({});
+  const draft = box.children[0], before = requests.length;
+  draft.value = '第一稿';
+  const clear = active(nodes, 'Codex');
+  listeners.pointerdown({ target: clear });
+  const clearing = clear.click();
+  assert.equal(requests.length, before);
+  pending.resolve({ status: 409 });
+  await clearing;
+  await nodes.findTags.onclick();
+  assert.equal(nodes.tagFinder.hidden, true);
+  assert.equal(requests.length, before);
+  assert.equal(box.children[0], draft);
+  assert.equal(draft.value, '第一稿');
+  assert.equal(calls.filter(([op]) => op === 'caption').length, 1);
+  draft.value = '第二稿';
+  await active(nodes, 'Codex').click();
+  assert.deepEqual(requests.at(-1), { tag: '', topics: ['characters'], cursor: '' });
+  assert.equal(cards.get('p')._captionBox._face.textContent, '第二稿');
 });
 
 test('来源独立选择、切换、取消，交集为空仍可撤销每一个条件', async () => {
@@ -658,7 +741,7 @@ test('照片墙字标可拖动和双击，窄窗胶带条、时间按钮与手�
   assert.equal(nodes.close.attrs['aria-label'], 'Close Photo Wall');
   ui.set('zh-CN');
   assert.equal(nodes.brandName.textContent, '有熊');
-  nodes.close.onclick();
+  await nodes.close.onclick();
   assert.equal(events.at(-1), 'close');
 });
 

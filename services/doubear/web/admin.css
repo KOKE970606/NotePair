@@ -197,6 +197,8 @@ textarea { resize: vertical; }
 .toc button[data-page="host"][aria-current="true"] { --tape: #f3cf6b; }
 .toc button:focus-visible { outline: none; filter: drop-shadow(0 0 3px rgb(44 79 158 / .55)); }
 .page[hidden] { display: none; }
+#hostUpdate[hidden], #hostUpdateNotes:empty { display: none; }
+#hostUpdateNotes { white-space: pre-wrap; }
 
 /* ---- 寄信 ---- */
 .letter-desk { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(0, 470px); gap: clamp(16px, 3vw, 34px); align-items: start; }

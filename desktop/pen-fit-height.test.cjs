@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdir, mkdtemp, rm } = require('node:fs/promises');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { createNotesDesktop } = require('./notes-local.cjs');
@@ -75,8 +75,10 @@ test('排版先量每张板，旧版本、无空间和非涂鸦板参数错误�
 
 test('真实单机临时库和 CLI：默认独立滚动，单板主动适配并避让，不改原文，重连后保留高度', async t => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-fit-'));
-  const host = await startSolo({ runtime: process.execPath, base: join(__dirname, '..'), root });
+  // 和桌面入口一样先建好会话目录，避免依赖后台缓存写入的时机。
   const profile = join(root, 'profile');
+  await mkdir(profile);
+  const host = await startSolo({ runtime: process.execPath, base: join(__dirname, '..'), root });
   const client = () => createNotesDesktop({ root: profile, serverUrl: host.url, fetchImpl: host.fetch });
   let notes = client(), pipe;
   t.after(async () => {

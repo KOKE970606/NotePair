@@ -9,14 +9,14 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; overflow: hidden; color: var(--ink); font: 16px/1.5 var(--ll-reading-font); user-select: none; }
-button, input { font: inherit; color: inherit; border: none; background: none; padding: 0; }
+button, input, textarea { font: inherit; color: inherit; border: none; background: none; padding: 0; }
 button { display: inline-flex; flex: none; align-items: center; justify-content: center; cursor: pointer; }
 button:disabled { opacity: .35; cursor: default; }
-button:focus-visible, input:focus-visible { outline: 2px dashed #ab724f; outline-offset: 3px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px dashed #ab724f; outline-offset: 3px; }
 button:hover:not(:disabled) { color: var(--accent); }
 img { -webkit-user-drag: none; }
 .icon { width: 22px; height: 22px; flex: none; pointer-events: none; }
-#wall { height: 100vh; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); background: var(--paper); border-radius: 16px; overflow: hidden; }
+#wall { position: relative; height: 100vh; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); background: var(--paper); border-radius: 16px; overflow: hidden; }
 #scroll { grid-row: 3; }
 footer { grid-row: 4; }
 .wall-bar { height: 70px; padding: 0 20px; gap: 12px; min-width: 0; cursor: var(--cur-pinch-open, grab); }
@@ -73,6 +73,7 @@ footer { grid-row: 4; }
 /* 首次拿到列表前保留顶栏和页脚占位，仍可打开说明或收回窗口。 */
 #wall:not([data-loaded]) :is(#tagStrip, .tag-actions, .period, #refresh) { visibility: hidden; }
 #scroll { position: relative; min-height: 0; outline: none; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #97785a50 transparent; overscroll-behavior: contain; overflow-anchor: none; }
+#wall { --paper-scroll-paper: var(--ll-album); --paper-scroll-ink: var(--quiet); }
 #dates { padding: 7px calc(var(--space) + 4px) 60px; }
 #dates:empty { display: none; }
 #empty { height: 100%; display: grid; place-items: center; align-content: center; color: var(--quiet); }
@@ -93,7 +94,7 @@ section:nth-child(even) .ll-imprint { transform: rotate(2.8deg); }
 #wall.is-multi .card[aria-pressed=true] { outline: 2px dashed #9f6944; outline-offset: 5px; }
 #wall.is-multi .card[aria-pressed=true]::after { content: "✓"; display: grid; place-items: center; position: absolute; top: -9px; left: -9px; right: auto; z-index: 4; width: 24px; height: 24px; color: #543922; border: 1.5px solid #6f5a43; border-radius: 55% 42% 54% 48%; transform: rotate(-6deg); background: #ffda74; box-shadow: 0 2px 4px rgba(84, 57, 34, .2); font: bold 15px/1 sans-serif; pointer-events: none; }
 #wall.is-multi .card-tools { display: none !important; }
-.card > :not(.card-tools):not(.card-tags) { pointer-events: none; }
+.card > :not(.card-tools):not(.card-tags):not(.caption):not(.caption-box) { pointer-events: none; }
 /* 卡片右上角手绘「⋯」与展开菜单，对齐主面板 */
 .card-tools { position: absolute; top: 8px; right: 8px; z-index: 6; opacity: 0; pointer-events: none; }
 .card:hover .card-tools, .card:focus-within .card-tools, .card[aria-pressed=true] .card-tools, .card.menu-open .card-tools { opacity: 1; pointer-events: auto; }
@@ -133,9 +134,19 @@ section:nth-child(even) .ll-imprint { transform: rotate(2.8deg); }
   @keyframes photo-arrive { from { opacity: 0; transform: translateY(5px); } }
 }
 .picture.missing { display: grid; place-items: center; aspect-ratio: 1; font-size: 14px; color: var(--quiet); }
-.date, .caption { position: relative; display: block; overflow-wrap: anywhere; }
+.date, .caption, .caption-box { position: relative; display: block; overflow-wrap: anywhere; }
 .date { margin-top: 7px; font-size: 13px; color: #85745e; }
-.caption { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; }
+.caption { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; user-select: text; cursor: text; }
+.caption.is-empty { min-height: 1.2em; color: var(--quiet); opacity: 0; }
+.card:hover .caption.is-empty, .card:focus-within .caption.is-empty, .card[aria-pressed=true] .caption.is-empty,
+figcaption:hover .caption.is-empty, .caption.is-empty:focus-visible { opacity: .72; }
+.caption.is-readonly { cursor: text; }
+.caption-box { margin-top: 2px; }
+.caption-edit { display: block; width: 100%; min-height: 1.5em; resize: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; user-select: text; cursor: text; }
+.caption-hint { display: block; margin-top: 3px; font-size: 12px; color: var(--quiet); }
+.caption-fail { margin-top: 6px; padding: 7px 9px; background: var(--grain), #fff8ea; border: 1px dashed #c4a57a; border-radius: 7px; font-size: 13px; line-height: 1.45; color: var(--ink); }
+.caption-fail p { margin: 0 0 6px; }
+.caption-fail button { margin-right: 10px; text-decoration: underline dashed; text-underline-offset: 4px; font-size: 13px; }
 .card .polaroid__tape--top { top: -13px; }
 footer { padding: 3px var(--space) 6px; color: var(--quiet); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; box-shadow: 0 -9px 15px var(--ll-album); z-index: 1; }
 #space, #pages, .end { display: flex; align-items: center; gap: 8px; }
@@ -153,7 +164,7 @@ footer { padding: 3px var(--space) 6px; color: var(--quiet); display: grid; grid
 #wallDateInput { position: absolute; bottom: 0; right: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 #help { border-radius: 50%; border: 1px solid; font-size: 15px; padding-left: 6px; }
 :lang(en) #help { padding-left: 0; }
-#notice, #dragCount, dialog { background: var(--grain), #fffdf4; border: 1px solid #92734b29; border-radius: 9px; color: var(--ink); box-shadow: 0 7px 28px #52351b33, 0 2px 5px #613d251a; }
+#notice, #dragCount, dialog, #detailPaper { background: var(--grain), #fffdf4; border: 1px solid #92734b29; border-radius: 9px; color: var(--ink); box-shadow: 0 7px 28px #52351b33, 0 2px 5px #613d251a; }
 #tools, #editor.tag-pop, #tagFinder, #tagIcons { background: var(--grain), #fbf8f1; border: 0; border-radius: 9px 11px 8px 10px / 10px 8px 11px 9px; color: var(--ink); box-shadow: 1px 2px 1px #3a2c1e1a, 2px 6px 16px #3a2c1e22; }
 .hand-frame { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events: none; overflow: visible; z-index: 1; }
 :is(#tools, #editor.tag-pop, #tagFinder, #tagIcons) > :not(.hand-frame) { position: relative; z-index: 2; }
@@ -219,7 +230,15 @@ dialog p { color: #6e5e49; line-height: 1.7; }
 #newName { flex: 1; outline: none; min-width: 0; }
 #tip { font-size: 13px; margin: 10px 0; color: #6e5e49; line-height: 1.5; }
 .save { float: right; font-family: var(--head); }
-#detail { background: var(--grain), #fffdf4; overflow: hidden; max-width: 96vw; max-height: 95vh; padding: 18px 50px; transform-origin: center center; }
+/* 对话框只负责模态和命中。相纸独自展开、收回，翻图按钮始终以窗口为准。 */
+#detail {
+  --turn-width: clamp(40px, 4vw, 46px);
+  --turn-inset: clamp(20px, 3.3vw, 46px);
+  --side: calc(var(--turn-inset) + var(--turn-width) + 12px);
+  max-width: calc(100vw - 2 * var(--side)); max-height: 95vh; overflow: visible;
+  background: none; border: 0; padding: 0; box-shadow: none;
+}
+#detailPaper { position: relative; overflow: hidden; padding: 18px 42px; }
 #detail::backdrop { background: rgba(49, 44, 36, 0); transition: background .22s ease; }
 #detail.is-open::backdrop { background: #312c2459; }
 .photo-flyer { position: fixed; z-index: 90; pointer-events: none; border-radius: 4px; padding: 3px; background: #fffdf6; box-shadow: 0 4px 14px #4a3d2a40; overflow: hidden; }
@@ -231,9 +250,19 @@ dialog p { color: #6e5e49; line-height: 1.7; }
 figcaption { min-width: 245px; padding-top: 9px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 figcaption time, figcaption small { display: block; color: #86755e; font-size: 14px; }
 figcaption .photo-source { margin-top: 3px; color: var(--quiet); font-size: 13px; }
-#earlier, #later { position: absolute; top: calc(50% - 20px); width: 40px; height: 40px; }
-#earlier { left: 4px; }
-#later { right: 4px; }
+figcaption .caption { margin-top: 4px; -webkit-line-clamp: unset; display: block; overflow: visible; }
+figcaption .caption-edit { font-size: 16px; }
+#earlier, #later {
+  position: fixed; top: 50%; transform: translateY(-50%);
+  width: var(--turn-width); height: 60px;
+  background: var(--grain), #fffdf4; border-radius: var(--ll-pen-corners);
+  box-shadow: var(--ll-paper-shadow);
+}
+#earlier { left: var(--turn-inset); }
+#later { right: var(--turn-inset); }
+#detail > button .icon { width: 30px; height: 30px; stroke-width: 2.1; }
+#detail > button:disabled { opacity: .78; color: #b7ad9e; }
+#detail:not(.is-open) > button { visibility: hidden; }
 /* 窄窗将标签移到纸面，横向滚动只在标签栏内发生。 */
 @media (max-width: 930px) {
   .wall-bar {

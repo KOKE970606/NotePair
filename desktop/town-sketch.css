@@ -40,8 +40,8 @@
 
 /* 顶部中间留拖动条，避开左上标题与右上按钮 */
 .note.is-sketch > .grip {
-  left: 128px;
-  right: 54px;
+  left: min(36%, 170px);
+  right: min(36%, 170px);
   height: 28px;
   z-index: 11;
 }
@@ -139,6 +139,8 @@
   overflow: hidden;
   background-color: #ffffff;
   cursor: var(--cur-pinch-open, grab);
+  --paper-scroll-paper: #ffffff;
+  --paper-scroll-ink: #796b58;
 }
 
 .is-catching-image .sketch-stage {
@@ -178,25 +180,19 @@
 }
 .sketch-stage.pan-ready, .sketch-stage.pan-ready * { cursor: grab !important; }
 .sketch-stage.panning, .sketch-stage.panning * { cursor: grabbing !important; }
-/* 外框只改显示尺寸，保留行内的原始宽高，拖角与导出仍按原纸计量。 */
-body:not(.is-folded) .note.is-sketch.sketch-scaled:not(.is-detached) {
-  width: var(--sketch-view-width) !important;
-  height: var(--sketch-view-height) !important;
-}
+/* 缩放跟随外框，和菜单同排，画布独立滚动。 */
+.note.is-sketch:not(.doodle-active) .sketch-zoom-bar { display: none; }
 .note.is-sketch .sketch-zoom-bar {
-  position: sticky;
+  position: absolute;
+  right: 48px;
   top: 8px;
   z-index: 26;
   display: flex;
   align-items: center;
   width: max-content;
-  margin: 8px 0 0 12px;
-  padding: 0 2px;
   color: #725840;
-  border-radius: 5px 3px 6px 3px;
-  background: #fffbf1f5;
-  box-shadow: 0 1px 0 #cfbda680;
 }
+.floating .note.is-sketch .sketch-zoom-bar { right: 76px; }
 .note.is-sketch .sketch-zoom-bar button {
   display: grid;
   place-items: center;
@@ -213,13 +209,6 @@ body:not(.is-folded) .note.is-sketch.sketch-scaled:not(.is-detached) {
 .note.is-sketch .sketch-zoom-bar button:enabled:hover { color: var(--sketch-red); background: #ffebc7; border-radius: 4px; }
 .note.is-sketch .sketch-zoom-bar button:disabled { opacity: .36; cursor: default; }
 .is-folded .note.is-sketch .sketch-zoom-bar, .note.is-sketch.is-detached .sketch-zoom-bar { display: none; }
-.note.is-sketch.sketch-mini :is(.sketch-title-corner, .sketch-dock) { display: none; }
-.note.is-sketch.sketch-mini > .grip { left: 0; right: 0; top: 32px; }
-/* 缩略纸容不下按钮时，放在纸右侧，靠近窗口上沿时也能复原。 */
-.note.is-sketch.sketch-tiny .sketch-zoom-bar { margin: 0 0 0 calc(100% + 5px); }
-.note.is-sketch.sketch-tiny > .grip { top: 0; height: 100%; }
-body:not(.is-folded) .note.is-sketch.sketch-tiny > :is(.resize, .tools) { visibility: hidden; pointer-events: none; }
-
 .sketch-layer-back {
   opacity: .72;
   mix-blend-mode: multiply;
@@ -234,18 +223,13 @@ body:not(.is-folded) .note.is-sketch.sketch-tiny > :is(.resize, .tools) { visibi
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  margin-left: 104px;
-  max-width: calc(100% - 212px);
+  max-width: calc(50% - 40px);
   transition: left .16s ease;
 }
 
-.note.is-sketch[data-sticker-count="1"] .sketch-title-corner { left: 26px; }
-.note.is-sketch[data-sticker-count="2"] .sketch-title-corner { left: 58px; }
-.note.is-sketch[data-sticker-count="3"] .sketch-title-corner { left: 90px; }
-.note.is-sketch[data-sticker-count="1"] > .grip { left: 176px; }
-.note.is-sketch[data-sticker-count="2"] > .grip { left: 208px; }
-.note.is-sketch[data-sticker-count="3"] > .grip { left: 240px; }
-
+.note.is-sketch[data-sticker-count="1"] .sketch-title-corner { left: 26px; max-width: calc(50% - 52px); }
+.note.is-sketch[data-sticker-count="2"] .sketch-title-corner { left: 58px; max-width: calc(50% - 84px); }
+.note.is-sketch[data-sticker-count="3"] .sketch-title-corner { left: 90px; max-width: calc(50% - 116px); }
 .floating .note.is-sketch[data-sticker-count="1"] .sketch-title-corner { left: 24px; }
 .floating .note.is-sketch[data-sticker-count="2"] .sketch-title-corner { left: 50px; }
 .floating .note.is-sketch[data-sticker-count="3"] .sketch-title-corner { left: 76px; }
@@ -299,6 +283,7 @@ body:not(.is-folded) .note.is-sketch.sketch-tiny > :is(.resize, .tools) { visibi
 }
 
 .sketch-title-input {
+  min-width: 0;
   width: 156px;
   padding: 1px 4px;
   border: 0;
@@ -378,21 +363,15 @@ body:not(.is-folded) .note.is-sketch.sketch-tiny > :is(.resize, .tools) { visibi
 }
 
 .note.is-sketch .edge-label-bg.white-ink { fill: #6c5949; }
-.sketch-text-card .sketch-card-textarea.white-ink {
-  background: #6c5949;
-  caret-color: white;
-  border-radius: 5px;
+@media (prefers-reduced-motion: no-preference) {
+  .sketch-stage .sketch-ink-update :is(.shape-text, .edge-label-text) {
+    animation: sketch-ink-update .2s ease-out;
+  }
 }
-.sketch-card-textarea.white-ink::placeholder { color: #eee6dd; }
+@keyframes sketch-ink-update { from { opacity: .24; } to { opacity: 1; } }
 
 .note.is-sketch .shape-text.is-note {
   text-anchor: start;
-}
-
-.note.is-sketch .shape-text.is-editing,
-.note.is-sketch .edge-label-bg.is-editing,
-.note.is-sketch .edge-label-text.is-editing {
-  display: none;
 }
 
 .note.is-sketch .edge-label-bg {
@@ -446,20 +425,28 @@ body:not(.is-folded) .note.is-sketch.sketch-tiny > :is(.resize, .tools) { visibi
   z-index: 1;
 }
 
-/* ============ 统一「放大文字编辑小浮卡」（手账米纸条画风，点空白即确认） ============ */
+/* 编辑纸不受板内缩放和裁切影响。输入区按真实换行长高，只有整扇窗口放不下才滚动。 */
 .sketch-text-card {
-  position: absolute;
-  z-index: 30;
-  width: min(306px, calc(100% - 20px));
-  padding: 10px 12px 9px;
+  position: fixed;
+  -webkit-app-region: no-drag;
+  inset: auto;
+  margin: 0;
+  border: 0;
+  width: 360px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  height: auto;
+  overflow: visible;
+  padding: 14px 16px 11px;
   border-radius: var(--ll-pen-corners, 6px 9px 7px 10px / 8px 6px 10px 7px);
-  background: #fbf8f1 var(--ll-paper-grain);
+  background: #fbf8f1 url('../assets/looseleaf/paper-grain.svg');
   box-shadow: var(--ll-paper-shadow, 1px 2px 1px #3a2c1e1a, 2px 5px 12px #3a2c1e19);
-  transform: rotate(-.7deg);
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
+.sketch-text-card.is-long { width: 740px; }
+.sketch-text-card.is-wide { width: calc(100vw - 24px); }
 
 .sketch-text-card[hidden] {
   display: none;
@@ -472,19 +459,22 @@ body:not(.is-folded) .note.is-sketch.sketch-tiny > :is(.resize, .tools) { visibi
 
 .sketch-card-textarea {
   width: 100%;
-  min-height: 42px;
-  max-height: 150px;
-  padding: 2px 4px;
+  field-sizing: content;
+  min-height: 76px;
+  padding: 4px;
   border: 0;
   background: transparent;
-  font-family: var(--sketch-font);
-  font-size: 20px;
-  line-height: 1.38;
+  font: 400 15px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  text-align: left;
   color: #2a2420;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   resize: none;
   outline: none;
   box-sizing: border-box;
 }
+body[data-looseleaf] .sketch-text-card .sketch-card-textarea:focus-visible { outline: none; }
 
 .sketch-text-card .card-hsep {
   width: 100%;
@@ -502,6 +492,7 @@ body:not(.is-folded) .note.is-sketch.sketch-tiny > :is(.resize, .tools) { visibi
   padding-top: 2px;
   flex-wrap: wrap;
 }
+.sketch-text-card :is(.card-style-bar, .ribbon-bar, .column-tip) { flex: none; }
 
 .sketch-text-card .column-tip {
   color: #816d57;
@@ -1004,13 +995,14 @@ body:not(.is-folded) .note.is-sketch:not(.doodle-active) .sketch-root > :is(.ske
   overflow: auto;
   /* 每次落笔都会重画 SVG 图层，保持卷动位置由指针和滚轮决定。 */
   overflow-anchor: none;
-  scrollbar-width: thin;
-  scrollbar-color: #cdbda7aa transparent;
+  /* 原生横纵轨道不能在临界尺寸互相挤出。滚动交给纸边滑块、滚轮和空格平移。 */
+  scrollbar-width: none;
 }
+.sketch-stage.has-template::-webkit-scrollbar { display: none; }
 .sketch-stage.has-template:not(.mode-shape, .mode-draw, .mode-eraser) .sketch-svg { touch-action: pan-y; }
 /* 纸长已达上限时，最后一行也能滚到文具条上方。这段留白不在 SVG 或导出的长图里。 */
 .sketch-stage.at-canvas-limit::after { content: ''; display: block; height: 76px; }
-.note.is-sketch:not(.doodle-active) .sketch-stage { scrollbar-color: transparent transparent; }
+.note.is-sketch:not(.doodle-active) .paper-scroll { display: none !important; }
 .doodle-add { cursor: pointer; }
 .doodle-add:is(:hover,:focus-visible) rect { fill-opacity: .66; stroke: #916638; }
 .is-history .doodle-add, .sketch-fold-preview .doodle-add,
@@ -1047,7 +1039,7 @@ body:not(.is-folded) .note.is-sketch:not(.doodle-active) .sketch-root > :is(.ske
   }
 }
 
-.note.is-sketch.doodle-scrolled.doodle-active:not(.sketch-mini) .sketch-root::after {
+.note.is-sketch.doodle-scrolled.doodle-active .sketch-root::after {
   content: ''; position: absolute; inset: 0 0 auto; height: 54px; z-index: 10;
   background: linear-gradient(white 0 62%, #fffffff0 72%, transparent); pointer-events: none;
 }

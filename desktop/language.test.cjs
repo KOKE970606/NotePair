@@ -7,7 +7,8 @@ const { create, resolve } = require('../assets/looseleaf/language.js');
 const { languageMenu } = require('./language-menu.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
 const packs = ['board-words.js', 'photo-words.js', 'doodle-words.js', 'tray-words.js', 'kb-words.js',
-  '../assets/looseleaf/auth-words.js', '../assets/looseleaf/letter-words.js', '../assets/looseleaf/admin-words.js', 'handbook/words.js'];
+  '../assets/looseleaf/auth-words.js', '../assets/looseleaf/letter-words.js', '../assets/looseleaf/admin-words.js', 'handbook/words.js',
+  'handbook/tour/tour-words.js', 'handbook/tour/photos-words.js', 'handbook/tour/scenes-words.js'];
 
 test('界面按设备选择。系统语言可回退，手动选择优先，参数调换顺序不解释原文', () => {
   assert.equal(resolve('system', 'zh-Hans-CN'), 'zh-CN');
@@ -61,7 +62,10 @@ test('面板、登录、知识库、照片、模板译文无空项，参数相�
   assert.equal(ui.t('review.day', { date: 'Dec 1' }), 'Daily digest · Dec 1');
   assert.equal(ui.t('doodle.title'), 'YouBear’s templates');
   for (const file of ['town-review.js', 'town-drinks.js', 'town-sheets.js', 'photo-card.js', 'tray-stage.html', 'tray-stage.js', 'tray-stage-panel.js', 'fx.html', 'fx.js', 'kb.js', 'connect.js', '../services/doubear/web/page.js',
-    '../services/doubear/web/desktop-shell.js', '../services/doubear/web/admin.js', 'town-calendar.js', 'handbook/guide.js', 'handbook/index.html']) {
+    '../services/doubear/web/desktop-shell.js', '../services/doubear/web/admin.js', 'town-calendar.js', 'handbook/guide.js', 'handbook/index.html',
+    'handbook/step-copy.js', 'handbook/wall-step.js',
+    ...fs.readdirSync(path.join(__dirname, 'handbook/tour')).filter(name => name.endsWith('.js') && !name.endsWith('-words.js'))
+      .map(name => 'handbook/tour/' + name)]) {
     checkVisible(file, read(file));
   }
   const assistCode = read('town-sketch-assist.js')
@@ -99,7 +103,8 @@ test('公共提示、断线信纸、浮贴与编辑器不得硬编码中文，�
   checkVisible('note-editor/block-view.js', read('note-editor/block-view.js').replace("measure.measureText('水')", ''));
   checkVisible('note-editor/write.js', read('note-editor/write.js')
     .replace(/const SLASH_WORDS = \{[\s\S]*?\n  \};/, ''));
-  const inputs = ['notes-local.cjs','sticky-notes-adapter.cjs','town.cjs','main.cjs'].map(read).join('\n');
+  // 带到今天的 409 错误由主机产生，桌面原样转交给已知错误映射。
+  const inputs = ['notes-local.cjs','sticky-notes-adapter.cjs','town.cjs','main.cjs','../services/doubear/src/notes.ts'].map(read).join('\n');
   const verify = source => {
     const code = source
       .replace(/^  (?:\[)?'([^'\n]*\p{Script=Han}[^'\n]*)'[,:] '\w+'\]?,\r?$/gmu, (_, key) => {
@@ -859,6 +864,9 @@ test('语言包内存负例能识别缺列、空白、同组覆盖、参数漂�
 
 // 按每个文案组的实际消费者检索字面编号。拼接编号从本机枚举及模板生成器取值。
 const consumers = {
+  tour: 'handbook/tour/player.js',
+  photos: 'handbook/tour/chat.js handbook/tour/photos.js',
+  scenes: 'handbook/tour/story.js handbook/tour/art.js handbook/tour/day.js handbook/tour/desk.js',
   admin: '../services/doubear/web/admin.js ../services/doubear/web/admin.html ../assets/looseleaf/admin-words.js public-edition.cjs',
   board: 'town.html town.js town-opening.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js letter-stack.js pet.html',
   letter: '../assets/looseleaf/letter.js letter-stack.js',
@@ -1049,7 +1057,7 @@ function checkStyles(file, css) {
 
 test('历史日期、书写提示和其他样式生成的文字随语言切换', () => {
   checkStyles('admin.css', read('../services/doubear/web/admin.css'));
-  for (const dir of ['.', 'handbook', 'note-editor', '../assets/looseleaf']) {
+  for (const dir of ['.', 'handbook', 'handbook/tour', 'note-editor', '../assets/looseleaf']) {
     for (const name of fs.readdirSync(path.join(__dirname, dir))) {
       if (name.endsWith('.css')) checkStyles(dir + '/' + name, read(dir + '/' + name));
     }

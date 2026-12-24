@@ -1,4 +1,4 @@
-// 两套分页共用同一条演示时间线。只读取随包图片和文案。
+// 两套目录与「自己动手」演示。AI 的八幕播放交给 handbookTour。
 function mount(state) {
   const msg = (key, params) => NotePair.t('guide.' + key, params);
   const english = NotePair.locale === 'en';
@@ -17,218 +17,139 @@ function mount(state) {
     stage = el('#db-stage');
   const area = el('#db-window'),
     detail = el('#db-detail'),
-    lines = el('#db-lines'),
-    composer = el('.db-typing'),
-    next = el('#db-next'),
     pause = el('[data-go=pause]'),
     speedBtn = el('[data-go=speed]');
   const reduced = matchMedia('(prefers-reduced-motion:reduce)');
-  // 时间、标题、起始画面和每轮的提问、动作、回答。
-  const stories = [
-    [
-      '08:30',
-      msg('plan'),
-      'blank',
-      [
-        [msg('planAsk'), 'plan', msg('planReply')],
-        [msg('busyAsk'), 'focus', msg('busyReply')],
-        [msg('editsAsk'), 'memo', msg('editsReply')],
-      ],
-    ],
-    [
-      '10:00',
-      msg('photos'),
-      'memo',
-      [
-        [msg('photosAsk'), 'pair', msg('photosReply')],
-        [msg('tapeAsk'), 'words', msg('tapeReply')],
-      ],
-    ],
-    [
-      '12:00',
-      msg('drinks'),
-      'words',
-      [
-        [msg('drinksAsk'), 'cup', msg('drinksReply')],
-        [msg('desktopAsk'), 'out', msg('desktopReply')],
-        [msg('foldAsk'), 'shut', msg('foldReply')],
-      ],
-    ],
-    [
-      '14:30',
-      msg('meeting'),
-      'cup',
-      [
-        [msg('meetingAsk'), 'map', msg('meetingReply')],
-        [msg('flowAsk'), 'meeting', msg('flowReply')],
-      ],
-    ],
-    [
-      '16:40',
-      msg('boxes'),
-      'proposal',
-      [
-        [msg('boxesAsk'), 'proposal', msg('boxesReply')],
-        [msg('confirmAsk'), 'result', msg('confirmReply')],
-      ],
-    ],
-    [
-      '17:20',
-      msg('ideas'),
-      'meeting',
-      [
-        [msg('ideasAsk'), 'ai-kb', msg('ideasReply')],
-        [msg('sourceAsk'), 'ai-history', msg('sourceReply')],
-        [msg('drawAsk'), 'ai-art', msg('drawReply')],
-      ],
-    ],
-    [
-      '18:30',
-      msg('input'),
-      'pet',
-      [
-        [msg('inputAsk'), 'count', msg('inputReply')],
-        [msg('monthAsk'), 'month', msg('monthReply')],
-      ],
-    ],
-    [
-      '23:00',
-      msg('tomorrow'),
-      'ai-art',
-      [
-        [msg('tomorrowAsk'), 'evening', msg('tomorrowReply')],
-        [msg('carryAsk'), 'carry', msg('carryReply')],
-        [msg('digestAsk'), 'days-ready', msg('digestReply')],
-      ],
-    ],
-  ];
-  // 每步依次给出结果画面、操作、说明、手势坐标、动作和可选的放大中心。坐标为画面百分比。
-  const keySteps = [
-    ['blank', msg('openBoard'), msg('bearCount'), [50, 45], 'double'],
-    ['tray', msg('openDrawer'), msg('drawerStats'), [6.1, 12.9], 'tap', [2, 3, 1.85]],
-    ['count', msg('pullStats'), msg('dropStats'), [18, 20, 47, 49], 'drag', [2, 3, 1.85]],
-    ['month', msg('selectMonth'), msg('diamond'), [28.2, 15.6], 'tap', [30, 22, 1.24]],
-  ];
+  // 每步依次为时长（毫秒）、结果画面、提示图标、动作坐标、手势与放大中心。
+  // 连续绘制的口袋和桌面贴用动作时间段代替坐标。其余坐标按画面百分比。
   const guides = [
-    [
-      msg('notes'),
-      'pocket',
-      [
-        ['pull', msg('takeNote'), msg('takeHint'), [77.5, 13, 24, 34], 'drag'],
-        ['format', msg('split'), msg('splitHint'), null, 'write'],
-        ['context', msg('lineMenu'), msg('lineHint'), [26.5, 34], 'right', [9, 51, 1.5]],
-        ['format', msg('outside'), msg('menuHint'), [58, 42], 'tap'],
-        ['more', msg('more'), msg('moreHint'), [45, 20], 'tap', [16, 26, 1.66]],
+    {
+      first: 'nopaper',
+      steps: [
+        [2650, 'pocket', 'pet', [0, 4660]],
+        [2110, 'pocket', 25, [4660, 7250]],
+        [3040, 'pocket', 11, [7250, 12300]],
+        [2600, 'pull', 25, [77.5, 13, 24, 34], 'drag'],
+        [2690, 'format', 25, null, 'write'],
+        [2840, 'context', msg('rightClick'), [26.5, 34], 'right', [9, 51, 1.5]],
       ],
-    ],
-    [
-      msg('photosWall'),
-      'memo',
-      [
-        ['paper', msg('paste'), msg('pasteHint'), null, 'paste'],
-        ['pmenu', msg('photoMenu'), msg('photoHint'), [89.7, 40.9], 'tap', [96, 46, 1.65]],
-        ['paper', msg('outside'), msg('browse'), [65, 28], 'tap'],
-        ['tray', msg('drawer'), msg('cameraHint'), [6, 13], 'tap', [2, 3, 1.85]],
-        ['wall', msg('camera'), msg('wallHint'), [17.4, 26.1, 52, 48], 'drag', [2, 3, 1.85]],
+    },
+    {
+      first: 'paper',
+      steps: [
+        [3100, 'paste', 'Ctrl + V'],
+        [2560, 'pmenu', 0, [89.7, 40.9], 'tap', [96, 46, 1.65]],
+        [2320, 'tray', 18, [6, 13], 'tap', [2, 3, 1.85]],
+        [2650, 'wall', 22, [17.4, 26.1, 52, 48], 'drag', [2, 3, 1.85]],
+        [3610, 'wall', 22, null, 'filter'],
       ],
-    ],
-    [
-      msg('drinkStats'),
-      'sips',
-      [
-        ['sipped', msg('paw'), msg('pawHint'), [48.7, 23], 'tap', [36, 23, 1.35]],
-        ['tray', msg('openDrawer'), msg('statsHint'), [6, 13], 'tap', [2, 3, 1.85]],
-        ['waterpaper', msg('pullDrinks'), msg('dropDrinks'), [12.3, 20, 50, 51], 'drag', [2, 3, 1.85]],
+    },
+    {
+      first: 'sips',
+      steps: [
+        [2540, 'sipped', 28, [48.7, 23], 'tap', [36, 23, 1.35]],
+        [2220, 'tray', 18, [6, 13], 'tap', [2, 3, 1.85]],
+        [2930, 'waterpaper', 19, [12.3, 20, 50, 51], 'drag', [2, 3, 1.85]],
       ],
-    ],
-    [msg('desktop'), 'cup', []],
-    [
-      msg('sketch'),
-      'pre',
-      [
-        ['pad', msg('pullSketch'), msg('dropSketch'), [83.5, 12.7, 32, 45], 'drag'],
-        ['album', msg('templates'), msg('templatesHint'), [53.29, 92.56], 'tap', [48, 97, 1.45]],
-        ['chosen', msg('mindMap'), msg('mindMapHint'), [90, 50], 'twice'],
-        ['loadmap', msg('apply'), msg('applyHint'), [50, 94.54], 'tap'],
-        ['smenu', msg('sketchMenu'), msg('sketchHint'), [60.5, 17.39], 'tap', [56, 30, 1.8]],
+    },
+    {
+      first: 'cup',
+      steps: [
+        [3200, 'desk', 25, [0, 4150]],
+        [2770, 'desk', 25, [4150, 8300]],
+        [3270, 'desk', 6, [8300, 12300]],
       ],
-    ],
-    [
-      msg('sources'),
-      'meeting',
-      [
-        ['tray', msg('drawer'), msg('kbHint'), [6, 13], 'tap', [2, 3, 1.85]],
-        ['source', msg('pullKb'), msg('dropKb'), [12.2, 26, 51, 49], 'drag', [2, 3, 1.85]],
-        ['days-past', msg('page'), msg('pageHint'), [90.57, 68.48], 'tap', [94, 50, 1.37]],
+    },
+    {
+      first: 'pre',
+      steps: [
+        [2400, 'pad', 23, [83.5, 12.7, 32, 45], 'drag'],
+        [2180, 'album', 10, [53.29, 92.56], 'tap', [48, 97, 1.45]],
+        [2710, 'chosen', '›', [90, 50], 'twice'],
+        [3250, 'loadmap', 23, [50, 94.54], 'tap'],
       ],
-    ],
-    [msg('stats'), 'pet', keySteps],
-    [
-      msg('calendarDigest'),
-      'meeting',
-      [
-        ['days-month', msg('pullCalendar'), msg('dropCalendar'), [72, 13, 51, 53], 'drag'],
-        ['days-past', msg('selectDate'), msg('dateHint'), [54.55, 50.55], 'tap', [54, 51, 1.4]],
-        ['days-ready', msg('digestBox'), msg('boxHint'), [93.7, 13, 49, 51], 'drag', [96, 5, 1.53]],
+    },
+    {
+      first: 'meeting',
+      steps: [
+        [2210, 'tray', 18, [6, 13], 'tap', [2, 3, 1.85]],
+        [3080, 'source', 21, [12.2, 26, 51, 49], 'drag', [2, 3, 1.85]],
+        [3480, 'days-past', 30, [90.57, 68.48], 'tap', [94, 50, 1.37]],
       ],
-    ],
+    },
+    {
+      first: 'pet',
+      steps: [
+        [2060, 'blank', 'pet', [50, 45], 'double'],
+        [2100, 'tray', 18, [6.1, 12.9], 'tap', [2, 3, 1.85]],
+        [2590, 'count', 20, [18, 20, 47, 49], 'drag', [2, 3, 1.85]],
+        [3050, 'month', msg('month'), [28.2, 15.6], 'tap', [30, 22, 1.24]],
+      ],
+    },
+    {
+      first: 'meeting',
+      steps: [
+        [2540, 'days-month', 24, [72, 13, 51, 53], 'drag'],
+        [2840, 'days-past', 24, [54.55, 50.55], 'tap', [54, 51, 1.4]],
+        [3510, 'days-ready', 26, [93.7, 13, 49, 51], 'drag', [96, 5, 1.53]],
+      ],
+    },
   ];
-  let restoring = false,
-    manual = false,
+  const data = window.stepsCopy();
+  let manual = false,
     current = -1,
-    phase = 0,
-    events = [],
     duration = 0,
     elapsed = 0,
     stamp = 0,
     playing = false,
-    done = false,
     frame = 0,
     previous = '',
-    activeLine = null;
-  let rate = 1;
-  // 倾角与片头长宽比沿用原稿，目录位置交给网格。
+    rate = 1;
+  // 目录卡片的倾角、构图比例、画面截取位置都沿用手账原稿。
   const cards = [
-    [-1.7, 1.15], [-1.4, 1.38], [-1.7, 1.31], [-1.8, 1.22],
-    [-1.6, 1.41], [-1.7, 1.40], [-1.15, 1.19], [1.7, 1.15],
+    [-1.7, 1.15],
+    [-1.4, 1.38],
+    [-1.7, 1.31],
+    [-1.8, 1.22],
+    [-1.6, 1.41],
+    [-1.7, 1.4],
+    [-1.15, 1.19],
+    [1.7, 1.15],
   ];
   function pen(path) {
     return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + path + '"/></svg>';
   }
   el('[data-go=back]').innerHTML =
     pen('M3 11L12 3 21 11M5 10L5.6 21 10 21 10 14 15 14 15.2 20.5 19 20.8 19 10') + msg('home');
-  el('[data-go=again]').innerHTML = pen('M5 9 A8 8 0 1 1 4.6 15 M4 3L4.4 10 11 9') + msg('replay');
-  composer.dataset.hint = msg('placeholder');
   function image(name) {
     return '<img alt="" draggable="false" src="' + images[name] + '">';
   }
   const aiCards = [
-    ['plan', 248, '10% 53%'],
-    ['words', 108, '45% 81%'],
-    ['cup', 100, 'center'],
-    ['meeting', 156, '8% 48%'],
-    ['result', 150, '99% 3%'],
-    ['ai-kb', 149, '80% 28%'],
-    ['month', 166, '50% 76%'],
-    ['carry', 235, '90% 51%'],
+    ['08:30', msg('plan'), 'plan', 248, '10% 53%'],
+    ['10:00', msg('references'), 'words', 108, '45% 81%'],
+    ['12:00', msg('logDrinks'), 'cup', 100, 'center'],
+    ['14:30', msg('meeting'), 'meeting', 156, '8% 48%'],
+    ['16:40', msg('boxes'), 'result', 150, '99% 3%'],
+    ['17:20', msg('ideas'), 'ai-kb', 149, '80% 28%'],
+    ['18:30', msg('clickCount'), 'month', 166, '50% 76%'],
+    ['23:00', msg('tomorrow'), 'carry', 235, '90% 51%'],
   ];
   const howCards = [
     [msg('fromBear'), msg('slip'), 'format', 217, '10% 31%'],
-    [msg('browseLabel'), msg('wall'), 'wall', 173, '9% 47%'],
+    [msg('browseLabel'), msg('wall'), 'wall', 156, '3% 7%'],
     [msg('log'), msg('cups'), 'cup', 200, '0 0'],
     [msg('pin'), msg('tasks'), 'drag', 128, '39% 60%'],
     [msg('sketch'), msg('useTemplate'), 'loadmap', 155, '4% 41%'],
-    [msg('knowledge'), msg('original'), 'source', 140, '90% 91%'],
+    [msg('knowledge'), msg('original'), 'source', 181, '76% 14%'],
     [msg('keys'), msg('monthly'), 'month', 155, '50% 79%'],
     [msg('calendarLabel'), msg('digests'), 'days-month', 161, '36% 28%'],
   ];
   function catalog(toManual) {
-    curtain?.remove();
-    curtain = null;
+    clearTimeout(timer);
     cancelAnimationFrame(frame);
     playing = false;
     current = -1;
-    done = false;
+    resume = false;
     manual = toManual;
     home.hidden = false;
     stage.hidden = true;
@@ -244,34 +165,21 @@ function mount(state) {
       '</button></div><h1 class="db-title">' +
       (manual
         ? msg('byHandTitle', { bear: '<span>' + msg('bear') + '</span>' })
-        : msg('aiTitle', { codex: '<span>Codex</span>' })) +
-      '</h1></div><div class="bear-rack"></div><button class="db-go cursor-interaction" data-go="0">' +
-      msg('start') +
+        : msg('aiTitle', { ai: '<span>AI</span>' })) +
+      '</h1></div><div class="bear-rack"></div><button class="db-go cursor-interaction" data-go="start">' +
+      (manual ? msg('start') : msg('playDay')) +
       '</button>';
     const rack = shelf.querySelector('.bear-rack');
     cards.forEach(([angle, shape], idx) => {
-      const [verb, detail, pic, z, p] = manual
-        ? howCards[idx]
-        : [
-            stories[idx][0],
-            [
-              msg('plan'),
-              msg('references'),
-              msg('logDrinks'),
-              msg('meeting'),
-              msg('boxes'),
-              msg('ideas'),
-              msg('clickCount'),
-              msg('tomorrow'),
-            ][idx],
-            aiCards[idx][0],
-            aiCards[idx][1],
-            aiCards[idx][2],
-          ];
+      const [verb, detail, pic, z, p] = manual ? howCards[idx] : aiCards[idx];
       const card = document.createElement('button');
       card.className = 'db-mini bear-card cursor-interaction';
       card.dataset.go = idx;
-      card.setAttribute('aria-label', manual ? guides[idx][0] + ' · ' + verb + ' ' + detail : verb + ' ' + detail);
+      if (!manual && idx === 0) card.classList.add('photo-focus');
+      card.setAttribute(
+        'aria-label',
+        manual ? data[idx].title + ' · ' + verb + ' ' + detail : verb + ' ' + detail,
+      );
       card.style.setProperty('--r', angle + 'deg');
       card.style.setProperty('--shape', shape);
       card.style.setProperty('--z', z + '%');
@@ -287,25 +195,23 @@ function mount(state) {
       if (manual && idx === 0) {
         const tile = card.querySelector('i');
         tile.className = 'pocket-peek';
-        tile.innerHTML =
-          '<span class="pocket-pet has-slip"></span><span class="pocket-paper"></span>';
+        tile.innerHTML = '<span class="pocket-pet has-slip"></span><span class="pocket-paper"></span>';
       }
       rack.append(card);
     });
   }
   const overlays = {
     tray: [8.89, 9.92, 18.39, 19.84],
-    more: [30.71, 22.04, 15.86, 27],
+
     context: [26.77, 33.75, 17.37, 43.39],
-    smenu: [48.65, 18.88, 13.17, 21.97],
+
     pmenu: [78.27, 42.59, 13.21, 14.14],
   };
   // 菜单按实际面板中的位置叠放。英文菜单更宽，不能沿用中文尺寸。
   if (english)
     Object.assign(overlays, {
-      more: [27.27, 22.04, 19.39, 32.23],
       context: [27.07, 33.75, 26.06, 42.29],
-      smenu: [45.94, 18.87, 15.89, 27.73],
+
       pmenu: [74.81, 42.59, 16.54, 14.31],
     });
   let baseImage = '';
@@ -316,14 +222,14 @@ function mount(state) {
       return '<div class="pet-view"><span style="background-image:url(' + images.pet + ')"></span></div>';
     return image(name);
   }
-  function change(name, fast = false) {
+  function change(name) {
     if (name === previous) return;
     const old = area.lastElementChild,
       node = document.createElement('div');
     node.className = 'db-sheet';
     if (!overlays[name]) baseImage = name;
     node.innerHTML = special(baseImage);
-    if (manual && current === 0 && baseImage !== 'pocket' && baseImage !== 'nopaper')
+    if (current === 0 && baseImage !== 'pocket' && baseImage !== 'nopaper')
       node.insertAdjacentHTML('beforeend', '<span class="pocket-return"></span>');
     if (baseImage !== 'cup' && baseImage !== 'pet') node.classList.add('native-screen');
     if (overlays[name]) {
@@ -340,38 +246,7 @@ function mount(state) {
       node.append(overlay);
     }
     area.append(node);
-    const speed = rate;
-    if (!restoring && !fast && !reduced.matches && old) {
-      const pop = [
-        'days-month',
-        'days-ready',
-        'count',
-        'waterpaper',
-        'album',
-        'wall',
-        'source',
-        'pull',
-        'pad',
-      ].includes(name);
-      const frames = pop
-        ? [
-            { opacity: 0.2, transform: 'scale(.94)' },
-            { opacity: 1, transform: 'none' },
-          ]
-        : name === 'format' && previous === 'pull'
-          ? [{ clipPath: 'inset(0 0 79% 0)' }, { clipPath: 'inset(0 0 0 0)' }]
-          : name === 'pair'
-            ? [
-                { opacity: 0.2, transform: 'translateY(15%)' },
-                { opacity: 1, transform: 'none' },
-              ]
-            : [{ opacity: 0.05 }, { opacity: 1 }];
-      const motion = node.animate(frames, {
-        duration: (name === 'format' && previous === 'pull' ? 840 : pop || name === 'pair' ? 475 : 260) / speed,
-        easing: 'cubic-bezier(.2,.64,.24,1)',
-      });
-      motion.onfinish = () => old.remove();
-    } else old?.remove();
+    old?.remove();
     previous = name;
   }
   let handStep = null;
@@ -392,7 +267,8 @@ function mount(state) {
     more: '<circle class="dot" cx="4.7" cy="12.3" r="2.05"/><circle class="dot" cx="12" cy="11.8" r="1.95"/><circle class="dot" cx="19.2" cy="12.2" r="2.1"/>',
     fold: '<path class="shade" d="M3.7 12.4 4.1 20.8 20 20.3 20.3 12" stroke-dasharray="2.1 2.3"/><path d="M3.4 4 20.1 3.4 20.3 12 3.7 12.4Z"/><path class="red" d="M12 16.8 11.8 7.3M8.4 11 11.8 7.3 15.4 10.8"/>',
     unfold: '<path d="M3.9 4.3 20 3.7 20.4 19.8 3.6 20.3Z"/>',
-    exportImage: '<path d="M10 3.4 14 3l-.2 7.2 3.7-.2-5.4 6.1-5.7-5.7 3.8-.1Z"/><path class="line" d="M3.5 15.5 4 20l16-.3.3-4.4"/>',
+    exportImage:
+      '<path d="M10 3.4 14 3l-.2 7.2 3.7-.2-5.4 6.1-5.7-5.7 3.8-.1Z"/><path class="line" d="M3.5 15.5 4 20l16-.3.3-4.4"/>',
   };
   const noteSymbols = { 0: 'more', 6: 'fold', 7: 'unfold', 36: 'exportImage' };
   function mark(id) {
@@ -400,7 +276,11 @@ function mount(state) {
     if (id === 11) return '<i class="db-sign db-recall" aria-hidden="true"></i>';
     if (typeof id === 'string') return '<span class="db-key">' + id + '</span>';
     if (noteSymbols[id]) {
-      return '<svg class="db-sign db-tool" aria-hidden="true" viewBox="0 0 24 24">' + noteIcons[noteSymbols[id]] + '</svg>';
+      return (
+        '<svg class="db-sign db-tool" aria-hidden="true" viewBox="0 0 24 24">' +
+        noteIcons[noteSymbols[id]] +
+        '</svg>'
+      );
     }
     return (
       '<i class="db-sign" aria-hidden="true" style="--pos:' +
@@ -410,307 +290,12 @@ function mount(state) {
       '%"></i>'
     );
   }
-  const signs = {
-    blank: 'pet',
-    tray: 18,
-    count: 20,
-    month: msg('month'),
-    pull: 25,
-    format: 25,
-    context: msg('rightClick'),
-    more: 0,
-    paper: 'Ctrl + V',
-    pmenu: 0,
-    wall: 22,
-    sipped: 28,
-    waterpaper: 19,
-    pad: 23,
-    album: 10,
-    chosen: '›',
-    loadmap: 23,
-    smenu: 0,
-    source: 21,
-    'days-past': 24,
-    'days-month': 24,
-    'days-ready': 26,
-  };
-  function instruction(symbol, label, words) {
-    if (lines.querySelector('.db-help')) lines.replaceChildren();
-    if (lines.children.length >= 2) lines.firstElementChild.remove();
-    addLine('<b>' + (symbol === null ? '' : mark(symbol)) + label + '</b>' + words, false);
-  }
-  const panelInfo = {
-    context: [
-      msg('singleLine'),
-      [
-        [33, msg('todo'), msg('todoHint')],
-        [34, msg('doing'), msg('doingHint')],
-        [35, msg('done'), msg('doneHint')],
-        [1, msg('save'), msg('starLine')],
-      ],
-      msg('urgent'),
-    ],
-    more: [
-      msg('whole'),
-      [
-        [32, msg('color'), msg('colorHint')],
-        [1, msg('save'), msg('star')],
-        [2, msg('carry'), msg('carryHint')],
-        [3, msg('skip'), msg('skipHint')],
-        [4, msg('copy'), msg('copyHint')],
-        [5, msg('tear'), msg('undo')],
-      ],
-      msg('stopCarry'),
-    ],
-    pmenu: [
-      msg('photoCorner'),
-      [
-        [8, msg('view'), msg('viewHint')],
-        [9, msg('style'), msg('styleHint')],
-        [5, msg('tear'), msg('removePhoto')],
-      ],
-      msg('download'),
-    ],
-    wall: [
-      msg('wallTitle'),
-      [
-        [22, msg('range'), msg('rangeHint')],
-        ['×', msg('filters'), msg('filtersHint')],
-        [8, msg('doubleClick'), msg('caption')],
-        [msg('rightClick'), msg('tag'), msg('tagHint')],
-      ],
-      msg('deletePhoto'),
-    ],
-    waterpaper: [
-      msg('pullDrinks'),
-      [
-        [28, msg('water'), msg('waterHint')],
-        [27, msg('coffee'), msg('coffeeHint')],
-        [19, msg('totals'), msg('totalsHint')],
-      ],
-      msg('drinkTotal'),
-    ],
-    desk: [
-      msg('foldTasks'),
-      [
-        [6, msg('fold'), msg('foldHint')],
-        [7, msg('expand'), msg('expandHint')],
-        [11, msg('returnNote'), msg('returnHint')],
-      ],
-      msg('priority'),
-    ],
-    smenu: [
-      msg('sketchCorner'),
-      [
-        [10, msg('favorite'), msg('favoriteHint')],
-        [36, msg('exportImage'), msg('exportHint')],
-        [1, msg('save'), msg('star')],
-        [2, msg('carry'), msg('sketchCarry')],
-        [3, msg('skip'), msg('sketchSkip')],
-        [5, msg('tear'), msg('undo')],
-      ],
-      msg('model'),
-    ],
-    sourceBack: [
-      msg('december'),
-      [
-        [21, msg('kbName'), msg('kbBox')],
-        [30, msg('viewSource'), msg('returnSource')],
-        [5, msg('remove'), msg('removeHint')],
-      ],
-      msg('originalNote'),
-    ],
-    month: [
-      msg('monthTitle'),
-      [
-        ['pet', msg('today'), msg('todayHint')],
-        [20, msg('stats'), msg('finger')],
-      ],
-      msg('countHint'),
-    ],
-    'days-ready': [
-      msg('digestTitle'),
-      [
-        [24, msg('calendar'), msg('calendarHint')],
-        [26, msg('box'), msg('dayHint')],
-      ],
-      msg('digestHint'),
-    ],
-  };
-  function explain(id) {
-    const [title, items, end] = panelInfo[id];
-    const node = document.createElement('div');
-    node.className = 'db-answer db-help' + (items.length > 4 ? ' tight' : '');
-    node.innerHTML =
-      '<b>' +
-      title +
-      '</b>' +
-      items
-        .map(
-          ([symbol, what, why]) =>
-            '<div class="pairing">' + mark(symbol) + '<em>' + what + '</em><span>' + why + '</span></div>',
-        )
-        .join('') +
-      '<p class="afterword">' +
-      end +
-      '</p>';
-    lines.replaceChildren(node);
-    lines.scrollTop = 0;
-  }
-  function cue(step, when) {
-    const [pic, label, description, pos, type, zoom] = step;
-    handStep = null;
-    detail.replaceChildren();
-    zoomAt(zoom);
-    instruction(
-      type === 'tap' && (pic === 'format' || pic === 'paper')
-        ? null
-        : pic === 'days-past' && current === 5
-          ? 30
-          : (signs[pic] ?? null),
-      label,
-      description,
-    );
-    if (!pos) {
-      if (type === 'paste') detail.innerHTML = '<kbd class="key-hint">Ctrl + V</kbd>';
-      return;
-    }
-    const [x, y, u = x, v = y] = pos;
-    const cursor = document.createElement('span'),
-      spot = document.createElement('span'),
-      token = document.createElement('span');
-    cursor.className = 'real-hand';
-    spot.className = 'real-target';
-    token.className = 'real-token';
-    spot.style.left = x + '%';
-    spot.style.top = y + '%';
-
-    if (type === 'drag') {
-      const fromTray = previous === 'tray';
-      const file = fromTray ? 'tray' : baseImage;
-      const fx = fromTray ? (x - 8.89) / 18.39 : x / 100,
-        fy = fromTray ? (y - 9.92) / 19.84 : y / 100;
-      const size = fromTray ? 3.45 : 18.6;
-      token.style.backgroundImage = 'url(' + images[file] + ')';
-      token.style.backgroundSize = size * 100 + '% auto';
-      token.style.backgroundPosition =
-        ((fx * size - 0.5) / (size - 1)) * 100 + '% ' + ((fy * size * 0.76 - 0.5) / (size * 0.76 - 1)) * 100 + '%';
-    }
-    detail.append(spot, token, cursor);
-    if (type === 'right') {
-      const k = document.createElement('kbd');
-      k.className = 'key-hint';
-      k.textContent = msg('rightClick');
-      detail.append(k);
-    }
-    handStep = { time: when, x, y, u, v, type, cursor, spot, token, zoom };
-  }
-  function gesture() {
-    if (!handStep) return;
-    const { time, x, y, u, v, type, cursor, spot, token, zoom } = handStep,
-      t = elapsed - time,
-      drag = type === 'drag';
-    const move = drag ? ramp(t, 890, 1120) : 0;
-    const hold =
-      (t > 650 && t < (drag ? 2050 : 1010)) ||
-      (type === 'double' && t > 1090 && t < 1280) ||
-      (type === 'twice' && t > 1540 && t < 1810);
-    const reach = ramp(t, 60, 550),
-      px = lerp(x + (x > 73 ? -6 : 7), lerp(x, u, move), reach),
-      py = lerp(y + (y > 75 ? -8 : 8), lerp(y, v, move), reach) - Math.sin(move * Math.PI) * 3;
-    const fade =
-      ramp(t, 0, 225) - ramp(t, drag ? 2070 : type === 'twice' ? 1810 : type === 'double' ? 1320 : 1040, 290);
-    const s = 1 / Math.pow(zoom?.[2] || 1, 0.56);
-    spot.style.opacity = cap(fade - move * 3);
-    spot.style.transform = 'scale(' + s * (hold ? 1.08 : 1) + ')';
-    for (const item of [cursor, token]) {
-      item.style.left = px + '%';
-      item.style.top = py + '%';
-      item.style.transform = 'scale(' + s * (hold ? 0.94 : 1) + ')';
-    }
-    cursor.style.opacity = fade;
-    const g = hold ? 'closed' : 'open';
-    if (cursor.dataset.pic !== g) {
-      cursor.style.backgroundImage = 'url(' + images[g] + ')';
-      cursor.dataset.pic = g;
-    }
-    token.style.opacity = drag ? cap(move * 7) * fade : 0;
-    if (drag && zoom && t > 990) zoomAt([zoom[0], zoom[1], 1]);
-  }
-  function scheduleGuide(steps, start, at) {
-    let clock = start;
-    for (const step of steps) {
-      const [pic, , desc, pos, type, zoom] = step;
-      const when = clock,
-        changeAt = when + (type === 'drag' ? 2080 : type === 'twice' ? 1850 : type === 'double' ? 1280 : 1100);
-      at(when, () => cue(step, when));
-      if (type === 'twice') at(when + 930, () => change('quadrant'));
-      at(changeAt, () => {
-        change(pic);
-        detail.querySelector('kbd')?.remove();
-      });
-      if (zoom && !['context', 'more', 'smenu', 'pmenu'].includes(pic)) at(changeAt + 190, () => zoomAt());
-      const key = pic === 'days-past' && current === 5 ? 'sourceBack' : pic;
-      if (panelInfo[key]) at(changeAt + 330, () => explain(key));
-      clock =
-        changeAt +
-        (key === 'context'
-          ? 6300
-          : key === 'pmenu'
-            ? 4900
-            : Math.max(1550, Math.min(3100, desc.length * (english ? 38 : 61)))) +
-        (type === 'write' ? 700 : 0);
-    }
-    return clock;
-  }
-  function addLine(text, who) {
-    const row = document.createElement('div');
-    row.className = who ? 'db-mine' : 'db-answer';
-    if (manual || stage.classList.contains('db-guide')) row.innerHTML = text;
-    else row.textContent = text;
-    lines.append(row);
-    lines.scrollTop = lines.scrollHeight;
-  }
-  let desk = null,
-    curtain = null,
-    dragAt = Infinity,
-    foldAt = Infinity;
+  let desk = null;
   const cap = (x) => Math.max(0, Math.min(1, x));
   const ease = (x) => x * x * (3 - 2 * x);
   const lerp = (from, to, p) => from + (to - from) * p;
   const ramp = (time, start, span) =>
     reduced.matches ? Number(time >= start + span * 0.55) : ease(cap((time - start) / span));
-  function intro() {
-    curtain?.remove();
-    curtain = document.createElement('div');
-    curtain.className = 'db-slide cursor-interaction';
-    const copy = shelf.querySelectorAll('.db-mini')[current].cloneNode(true);
-    copy.removeAttribute('data-go');
-    copy.disabled = true;
-    curtain.append(copy);
-    el('.db-scene').append(curtain);
-  }
-  const cardTime = 2350;
-  function present() {
-    if (!curtain) return;
-    if (elapsed >= cardTime) {
-      curtain.remove();
-      curtain = null;
-      return;
-    }
-    const arrive = ramp(elapsed, 0, 420),
-      leave = ramp(elapsed, 1930, 420);
-    curtain.style.opacity = 1 - leave;
-    if (!reduced.matches)
-      curtain.firstElementChild.style.transform =
-        'translateY(' +
-        ((1 - arrive) * 17 - leave * 6) +
-        'px) rotate(' +
-        (-4 + arrive * 2.6) +
-        'deg) scale(' +
-        (0.92 + 0.08 * arrive + 0.05 * leave) +
-        ')';
-  }
   function mountDesk() {
     const node = document.createElement('div');
     node.className = 'db-desk';
@@ -724,12 +309,12 @@ function mount(state) {
       tools +
       '</div><div class="db-memo db-lift"><div class="db-note"></div>' +
       tools +
-      '</div>' +
-      (manual ? '<div class="db-grab"></div>' : '');
+      '</div><div class="db-grab"></div>';
     node.querySelector('.db-folded').style.backgroundImage = 'url(' + images.folded + ')';
 
     area.replaceChildren(node);
-    for (const note of node.querySelectorAll('.db-note')) note.style.backgroundImage = 'url(' + images.cup + ')';
+    for (const note of node.querySelectorAll('.db-note'))
+      note.style.backgroundImage = 'url(' + images.cup + ')';
     desk = {
       node,
       app: node.querySelector('.db-app'),
@@ -749,29 +334,21 @@ function mount(state) {
       height: h / 5.94 + '%',
     });
   }
-  // 桌面与面板共用 810 × 594 的演示坐标。手动版跟随手势移动，AI 版只展示执行过程。
-  function moveDesk() {
+  // 桌面与面板共用 810 × 594 的演示坐标。手动版跟随手势移动。
+  function moveDesk(t) {
     if (!desk) return;
-    const t = elapsed - dragAt;
+    const foldAt = 8300;
     const { app, holes, papers, grip, bars, folded, edge } = desk;
-    const zoom = ramp(t, 0, manual ? 970 : 360),
+    const zoom = ramp(t, 0, 970),
       s = lerp(1, 0.617, zoom),
       x = zoom * 290,
       y = zoom * 72;
     rect(app, x, y, 810 * s, 594 * s);
-    const a = manual ? ramp(t, 1880, 2050) : ramp(t, 470, 200),
-      b = manual ? ramp(t, 5060, 2240) : ramp(t, 1160, 200),
-      f = manual ? ramp(elapsed - foldAt, 1070, 1000) : ramp(elapsed - foldAt, 0, 330);
+    const a = ramp(t, 1880, 2050),
+      b = ramp(t, 5060, 2240),
+      f = ramp(t - foldAt, 1070, 1000);
     const mid = (p) => Math.sin(Math.PI * p);
     function shift(i, p, grab, mx, my, sw, sh, dx, dy, dw) {
-      if (!manual) {
-        holes[i].style.opacity = p;
-        bars[i].style.opacity = p;
-        papers[i].style.opacity = p;
-        papers[i].style.transform = 'translateY(' + (1 - p) * 6 + 'px)';
-        rect(papers[i], dx, dy, dw, lerp((dw * sh) / sw, 38, i ? 0 : f));
-        return;
-      }
       const lift = ramp(t, grab - 240, 220) - ramp(t, grab + (i ? 2240 : 2050), 260);
       const w = lerp(sw * s, dw, p) * (1 + 0.045 * lift);
       const left = lerp(x + mx * s, dx, p) - mid(p) * 6;
@@ -788,92 +365,45 @@ function mount(state) {
     }
     const one = shift(0, a, 1880, 72, 185, 289, 340, 28, 220, 230);
     const two = shift(1, b, 5060, 446, 258, 250, 152, 28, 50, 230);
-    folded.style.opacity = manual ? ramp(elapsed - foldAt, 1640, 420) : ramp(elapsed - foldAt, 80, 215);
+    folded.style.opacity = ramp(t - foldAt, 1640, 420);
     edge.style.opacity = mid(f);
     bars[0].style.top = f * 1.5 + 0.4 + 'cqw';
     bars[0].style.opacity = Number(bars[0].style.opacity) * (1 - f);
-    papers[0].style.opacity =
-      Number(papers[0].style.opacity) * (1 - 0.5 * (manual ? ramp(elapsed - foldAt, 2200, 680) : f));
-    bars[0].firstElementChild.classList.toggle(
-      'db-foldTap',
-      manual && elapsed - foldAt > 620 && elapsed - foldAt < 1310,
-    );
-    if (f > 0.96 && !bars[0].dataset.closed) {
-      bars[0].dataset.closed = '1';
-      bars[0].firstElementChild.innerHTML = noteIcons.unfold;
+    papers[0].style.opacity = Number(papers[0].style.opacity) * (1 - 0.5 * ramp(t - foldAt, 2200, 680));
+    bars[0].firstElementChild.classList.toggle('db-foldTap', t - foldAt > 620 && t - foldAt < 1310);
+    const closed = f > 0.96;
+    if (closed !== bars[0].hasAttribute('data-closed')) {
+      bars[0].toggleAttribute('data-closed', closed);
+      bars[0].firstElementChild.innerHTML = closed ? noteIcons.unfold : noteIcons.fold;
     }
-    if (!manual) return;
     const glide = ramp(t, 4180, 685),
       intro = ramp(t, 980, 615),
-      reach = ramp(elapsed - foldAt, 0, 760);
-    const falling = ramp(elapsed - foldAt, 2000, 450);
+      reach = ramp(t - foldAt, 0, 760);
+    const falling = ramp(t - foldAt, 2000, 450);
     const handX = lerp(lerp(lerp(605, one[0], intro), two[0], glide), 201, reach);
     const handY = lerp(lerp(lerp(142, one[1], intro), two[1], glide), 232, reach);
-    const hold =
-      (t > 1640 && t < 4050) || (t > 4860 && t < 7400) || (elapsed - foldAt > 720 && elapsed - foldAt < 1420);
+    const hold = (t > 1640 && t < 4050) || (t > 4860 && t < 7400) || (t - foldAt > 720 && t - foldAt < 1420);
     grip.style.setProperty('--pressed', hold ? 1 : 0);
     grip.style.backgroundImage = 'url(' + images[hold ? 'closed' : 'open'] + ')';
-    grip.style.opacity = cap(ramp(t, 900, 260) - ramp(t, 7530, 300) + Number(elapsed >= foldAt) - falling);
+    grip.style.opacity = cap(ramp(t, 900, 260) - ramp(t, 7530, 300) + Number(t >= foldAt) - falling);
     grip.style.left = handX / 8.1 + '%';
     grip.style.top = handY / 5.94 + '%';
     grip.style.transform = 'scale(' + (hold ? 0.87 : 1) + ')';
-    grip.toggleAttribute('data-fold', elapsed >= foldAt);
-  }
-  const jobs = {
-    plan: msg('sorting'),
-    focus: msg('updating'),
-    memo: msg('pinning'),
-    pair: msg('saving'),
-    words: msg('styling'),
-    cup: msg('logging'),
-    out: msg('moving'),
-    shut: msg('folding'),
-    map: msg('drawing'),
-    meeting: msg('mapping'),
-    proposal: msg('checking'),
-    result: msg('movingSix'),
-    'ai-kb': msg('searching'),
-    'ai-art': msg('sketching'),
-    count: msg('counting'),
-    month: msg('adding'),
-    evening: msg('recording'),
-    carry: msg('carrying'),
-  };
-  function progress(label, byHand = false) {
-    let row = lines.querySelector('.db-working');
-    if (!row) {
-      row = document.createElement('div');
-      row.className = 'db-working';
-      lines.append(row);
-    }
-    row.innerHTML = label ? (byHand ? msg('byHandStep') : msg('working')) + ' <small>' + label + '</small>' : msg('thinking');
-    lines.scrollTop = lines.scrollHeight;
+    grip.toggleAttribute('data-fold', t >= foldAt);
   }
   let pocket = null;
-  function planPocket(at, t) {
-    const shell = area.querySelector('.pocket-scene');
-    pocket = { t, parts: [...shell.children] };
-    at(t + 120, () => instruction('pet', msg('clickBear'), msg('clickBearHint')));
-    at(t + 2040, () => instruction(25, msg('pullSlip'), msg('pullSlipHint')));
-    at(t + 4910, () => instruction(null, msg('write'), msg('daisies')));
-    at(t + 7430, () => instruction(11, msg('clickHead'), msg('returnToday')));
-    at(t + 9740, () => instruction('pet', msg('openBoard'), msg('where')));
-    at(t + 11080, () => {
-      pocket = null;
-      change('nopaper');
-    });
-    return t + 12200;
-  }
-  function playPocket() {
+  function playPocket(t) {
     if (!pocket) return;
-    const t = elapsed - pocket.t,
-      [pet, slip, paper, ring, hand] = pocket.parts;
+    const [pet, slip, paper, ring, hand] = pocket;
     const r = (a, b) => ramp(t, a, b),
       mix = (a, b, k) => lerp(a, b, k);
     const pulse = (a, b) => (reduced.matches ? 0 : r(a, b * 0.4) - r(a + b * 0.4, b * 0.6));
     // 对齐正式桌宠的 90 × 110 窗口。侧袋纸角中心约 (56, 47)，演示按四倍显示。
-    const left = 410, top = 52, scale = 4;
-    const pocketX = left + 56 * scale, pocketY = top + 47 * scale;
+    const left = 410,
+      top = 52,
+      scale = 4;
+    const pocketX = left + 56 * scale,
+      pocketY = top + 47 * scale;
     rect(pet, left, top, 90 * scale, 110 * scale);
     pet.classList.toggle('has-slip', t >= 1210 && t < 2810);
     const pull = r(2810, 1470),
@@ -930,7 +460,8 @@ function mount(state) {
     hand.style.backgroundImage = 'url(' + images[held ? 'closed' : 'open'] + ')';
     hand.style.left = x / 8.1 + '%';
     hand.style.top = y / 5.94 + '%';
-    hand.style.opacity = r(120, 170) - r(4300, 280) + r(7380, 220) - r(8470, 230) + r(9720, 230) - r(10820, 220);
+    hand.style.opacity =
+      r(120, 170) - r(4300, 280) + r(7380, 220) - r(8470, 230) + r(9720, 230) - r(10820, 220);
     const target = t < 1580 ? [588, 211] : t < 7050 ? [pocketX, pocketY] : t < 9670 ? [398, 145] : [590, 211];
     ring.style.left = target[0] / 8.1 + '%';
     ring.style.top = target[1] / 5.94 + '%';
@@ -944,260 +475,474 @@ function mount(state) {
       r(10210, 120) -
       r(10820, 180);
   }
-  // 按发生时间建立本幕的事件表。快放仍逐个执行事件，暂停时停止推进演示时钟。
-  function build() {
-    pocket = null;
-    events = [];
-    let t = cardTime;
-    desk = null;
-    dragAt = foldAt = Infinity;
-    const at = (when, act) => events.push([when, act]);
-    if (manual && current === 3) {
-      dragAt = t + 320;
-      foldAt = dragAt + 8300;
-      at(dragAt, () => {
-        mountDesk();
-        instruction(25, msg('grab'), msg('drag'));
-      });
-      at(dragAt + 4110, () => instruction(25, msg('again'), msg('dragAgain')));
-      at(foldAt, () => instruction(6, msg('foldOne'), msg('keepOpen')));
-      at(foldAt + 1780, () => explain('desk'));
-      t = foldAt + 3400;
-    } else if (manual) {
-      if (current === 0) t = planPocket(at, t);
-      t = scheduleGuide(guides[current][2], t + 140, at);
-    } else {
-      stories[current][3].forEach(([ask, pic, answer], index) => {
-        const typing = Math.min(1650, ask.length * (english ? 21 : 42) + 400);
-        const start = t + 150;
-        at(start, () => {
-          activeLine = [ask, start, typing];
-        });
-        at(t + 150 + typing, () => {
-          composer.textContent = '';
-          activeLine = null;
-          addLine(ask, true);
-        });
-        const sent = t + 150 + typing,
-          action = sent + 1600;
-        at(sent + 140, () => progress());
-        if (current !== 6) at(action - 270, () => progress(jobs[pic] || msg('openCalendar'), ['shut', 'days-ready', 'ai-history'].includes(pic)));
-        let wait = 880;
-        if (current === 6) {
-          at(action - 265, () => progress(pic === 'count' ? msg('checkCount') : msg('adding')));
-          wait = 750;
-        } else if (pic === 'out') {
-          dragAt = action;
-          at(action, mountDesk);
-          at(action + 1040, () => progress(msg('moveEdits'), true));
-          wait = 1920;
-        } else if (pic === 'shut') {
-          foldAt = action;
-          wait = 900;
-        } else if (pic === 'days-ready' || pic === 'ai-history') {
-          at(action, () => change('days-month'));
-          at(action + 780, () => {
-            progress(msg('locate'), true);
-            detail.innerHTML = '<div class="db-calendar"></div>';
-          });
-          at(action + 1870, () => {
-            detail.innerHTML = '';
-            progress(msg('revisit'), true);
-            change('days-past');
-          });
-          if (pic === 'days-ready')
-            at(action + 3390, () => {
-              progress(msg('openDigest'), true);
-              change('days-ready');
-            });
-          wait = pic === 'days-ready' ? 4740 : 3300;
-        } else at(action, () => change(pic));
-        at(action + wait, () => {
-          lines.querySelector('.db-working')?.remove();
-          addLine(answer, false);
-        });
-        t = action + wait + 1700 + answer.length * (english ? 19 : 30);
-      });
+  function cue({ pos, type, zoom }) {
+    if (!pos) return;
+    const [x, y, u = x, v = y] = pos;
+    const cursor = document.createElement('span'),
+      spot = document.createElement('span'),
+      token = document.createElement('span');
+    cursor.className = 'real-hand';
+    spot.className = 'real-target';
+    token.className = 'real-token';
+    spot.style.left = x + '%';
+    spot.style.top = y + '%';
+
+    if (type === 'drag') {
+      const fromTray = previous === 'tray';
+      const file = fromTray ? 'tray' : baseImage;
+      const fx = fromTray ? (x - 8.89) / 18.39 : x / 100,
+        fy = fromTray ? (y - 9.92) / 19.84 : y / 100;
+      const size = fromTray ? 3.45 : 18.6;
+      token.style.backgroundImage = 'url(' + images[file] + ')';
+      token.style.backgroundSize = size * 100 + '% auto';
+      token.style.backgroundPosition =
+        ((fx * size - 0.5) / (size - 1)) * 100 +
+        '% ' +
+        ((fy * size * 0.76 - 0.5) / (size * 0.76 - 1)) * 100 +
+        '%';
     }
-    if (!manual && current === 6) {
-      at(t, () => {
-        lines.replaceChildren();
-        stage.classList.add('db-guide');
-        el('.db-brand').innerHTML = '<strong>' + msg('manual') + '</strong>' + msg('monthStats');
-      });
-      t = scheduleGuide(keySteps, t + 340, at);
+    detail.append(spot, token, cursor);
+    if (type === 'right') {
+      const k = document.createElement('kbd');
+      k.className = 'key-hint';
+      k.textContent = msg('rightClick');
+      detail.append(k);
     }
-    duration = t;
+    handStep = { x, y, u, v, type, cursor, spot, token, zoom };
   }
-  function setControl() {
-    pause.innerHTML = playing
-      ? pen('M8 5L7.8 19M15.8 4.8L16.2 19') + msg('pause')
-      : pen('M6 4L19 12 6.6 20Z') + msg('resume');
-    pause.hidden = done;
-    speedBtn.hidden = done;
-    speedBtn.textContent = rate + '×';
-    const speedAction = rate === 1 ? msg('speed') : msg('normal');
-    speedBtn.title = speedAction;
-    speedBtn.setAttribute('aria-label', msg('speedLabel', { rate }) + ' · ' + speedAction);
-    speedBtn.setAttribute('aria-pressed', String(rate === 2));
-    const pair = el('[data-go=pair]');
-    pair.hidden = !done || current !== (manual ? 3 : 2);
-    pair.textContent = manual ? msg('watchAI') : msg('watchManual');
-    const total = (manual ? guides : stories).length;
-    el('#scene-counter').textContent = String(current + 1).padStart(2, '0') + ' / ' + String(total).padStart(2, '0');
-    next.textContent = current + 1 < total ? msg('next') : msg('back');
-    next.classList.toggle('done', done);
-    el('.db-scene').classList.toggle('cursor-interaction', !done);
+  function gesture(t) {
+    if (!handStep) return;
+    const { x, y, u, v, type, cursor, spot, token, zoom } = handStep,
+      drag = type === 'drag';
+    const move = drag ? ramp(t, 890, 1120) : 0;
+    const hold =
+      (t > 650 && t < (drag ? 2050 : 1010)) ||
+      (type === 'double' && t > 1090 && t < 1280) ||
+      (type === 'twice' && t > 1540 && t < 1810);
+    const reach = ramp(t, 60, 550),
+      px = lerp(x + (x > 73 ? -6 : 7), lerp(x, u, move), reach),
+      py = lerp(y + (y > 75 ? -8 : 8), lerp(y, v, move), reach) - Math.sin(move * Math.PI) * 3;
+    const fade =
+      ramp(t, 0, 225) - ramp(t, drag ? 2070 : type === 'twice' ? 1810 : type === 'double' ? 1320 : 1040, 290);
+    const s = 1 / Math.pow(zoom?.[2] || 1, 0.56);
+    spot.style.opacity = cap(fade - move * 3);
+    spot.style.transform = 'scale(' + s * (hold ? 1.08 : 1) + ')';
+    for (const item of [cursor, token]) {
+      item.style.left = px + '%';
+      item.style.top = py + '%';
+      item.style.transform = 'scale(' + s * (hold ? 0.94 : 1) + ')';
+    }
+    cursor.style.opacity = fade;
+    const g = hold ? 'closed' : 'open';
+    if (cursor.dataset.pic !== g) {
+      cursor.style.backgroundImage = 'url(' + images[g] + ')';
+      cursor.dataset.pic = g;
+    }
+    token.style.opacity = drag ? cap(move * 7) * fade : 0;
   }
-  function show(i, restore) {
-    if (!Number.isInteger(i) || !(manual ? guides : stories)[i]) return;
-    cancelAnimationFrame(frame);
-    current = i;
-    elapsed = phase = 0;
-    playing = true;
-    done = false;
-    activeLine = null;
-    previous = '';
-    home.hidden = true;
-    stage.hidden = false;
-    stage.classList.toggle('db-guide', manual);
-    detail.innerHTML = area.innerHTML = lines.innerHTML = composer.textContent = '';
-    const [time, label, first] = manual ? ['', guides[i][0], guides[i][1]] : stories[i];
-    handStep = null;
+  const by = (key) => el('[data-go="' + key + '"]');
+  const outline = el('#outline'),
+    tips = el('#tipsPanel'),
+    bar = el('#scrub'),
+    page = el('.db-preview');
+  const pad = (value) => String(value).padStart(2, '0');
+  const time = (value) => '0:' + pad(Math.floor(value / 1000));
+  let timeline,
+    step = -1,
+    loop = false,
+    timer,
+    stopAt = 0,
+    resume = false,
+    lastFrame = '',
+    wall,
+    paste;
+
+  // 每步单独重建起始画面。拖回上一帧、切换语言和重看某一步走同一条路径。
+  function cueFrame(item) {
+    pocket = desk = handStep = wall = paste = null;
+    area.replaceChildren();
+    detail.replaceChildren();
+    previous = baseImage = lastFrame = '';
     zoomAt();
-    el('header h2').innerHTML = (time ? '<b>' + time + '</b>' : '') + label;
-    el('.db-preview').setAttribute('aria-label', msg('scene', { label }));
-    el('.db-brand').innerHTML = manual
-      ? '<strong>' + msg('manual') + '</strong>' + label
-      : '<strong>Codex</strong>' + msg('day') + '<small>' + msg('demo') + '</small>';
-    change(first, true);
-    build();
-    intro();
-    // 按相邻两次动作间的进度还原，换语言后文案长度、阅读时长可能不同。
-    if (restore) {
-      const [from, to] = interval(restore.phase);
-      elapsed = restore.done ? duration : from + (to - from) * restore.ratio;
-      playing = restore.playing;
-    }
-    stamp = performance.now();
-    restoring = !!restore;
-    draw();
-    restoring = false;
-    setControl();
-    if (playing) frame = requestAnimationFrame(tick);
-    if (!restore) pause.focus({ preventScroll: true });
-  }
-  function draw() {
-    present();
-    if (!reduced.matches) lines.style.setProperty('--spin', elapsed * 0.38 + 'deg');
-    while (phase < events.length && events[phase][0] <= elapsed) events[phase++][1]();
-    moveDesk();
-    playPocket();
-    gesture();
-    if (activeLine && !reduced.matches)
-      composer.textContent = activeLine[0].slice(
-        0,
-        Math.ceil(activeLine[0].length * Math.min(1, (elapsed - activeLine[1]) / activeLine[2])),
+    if (item.pic === 'pocket') {
+      change(item.pic);
+      pocket = area.querySelector('.pocket-scene').children;
+    } else if (item.pic === 'desk') {
+      mountDesk();
+    } else if (item.type === 'filter') {
+      wall = document.createElement('div');
+      wall.className = 'wallHost';
+      area.append(wall);
+    } else if (item.pic === 'paste') {
+      change('paper');
+      area.insertAdjacentHTML(
+        'beforeend',
+        '<div class="pasteSurface"></div><div class="maskPic pose"></div><div class="maskPic views"></div>',
       );
-    if (activeLine && reduced.matches) composer.textContent = activeLine[0];
-    if (activeLine) lines.scrollTop = lines.scrollHeight;
-    el('.db-track div').style.transform = 'scaleX(' + Math.min(elapsed / duration, 1) + ')';
-    if (elapsed >= duration) {
-      cancelAnimationFrame(frame);
-      done = true;
-      playing = false;
-      detail.innerHTML = '';
-      const moveFocus = document.activeElement === pause || document.activeElement === speedBtn;
-      rate = 1;
-      setControl();
-      if (moveFocus) next.focus({ preventScroll: true });
-      // 对话追到最后一句，收尾说明留在开头或读者已经滚到的位置。
-      if (!lines.querySelector('.db-help')) lines.scrollTop = lines.scrollHeight;
+      paste = area.querySelectorAll('.maskPic');
+      paste.forEach((node) => (node.style.backgroundImage = 'url(' + images.paper + ')'));
+      detail.innerHTML = '<kbd class="key-hint">Ctrl + V</kbd>';
+    } else {
+      change(item.base);
+      if (item.fromTray) change('tray');
+      cue(item);
     }
+  }
+
+  function gestureFrame(item, p) {
+    const { pic, type, zoom, fromTray } = item;
+    const drag = type === 'drag',
+      twice = type === 'twice';
+    const release = drag ? 2080 : twice ? 1850 : type === 'double' ? 1280 : 1100;
+    const t = (p * release) / (drag ? 0.57 : twice ? 0.58 : type === 'write' ? 0.16 : 0.428);
+    const action = t >= release;
+    const key = action ? 'to' : twice && t > 930 ? 'mid' : 'from';
+    if (lastFrame !== key) {
+      if (key === 'from' && lastFrame) cueFrame(item);
+      if (key === 'mid') change('quadrant');
+      if (key === 'to') change(pic);
+      lastFrame = key;
+    }
+    gesture(t);
+    const kbd = detail.querySelector('kbd');
+    if (kbd) kbd.hidden = action;
+    if (zoom) {
+      const lift =
+        (drag && fromTray ? 1 : ramp(t, 0, 365)) *
+        (overlays[pic] ? 1 : 1 - ramp(t, drag ? 990 : release - 60, drag ? 890 : 375));
+      const src = item.base === 'source' ? 0.16 * (1 - ramp(t, 0, 365)) : 0;
+      zoomAt([zoom[0], zoom[1], 1 + (zoom[2] - 1) * lift + src]);
+    }
+    if (type === 'write') zoomAt([5, 18, 1 + 0.37 * (ramp(p, 0, 0.19) - ramp(p, 0.74, 0.23))]);
+    if (!action) return;
+    const win = area.lastElementChild;
+    if (type === 'write') {
+      win.style.clipPath = 'inset(0 0 ' + (1 - ramp(p, 0.16, 0.62)) * 76 + '% 0)';
+    } else if (!reduced.matches && !overlays[pic]) {
+      const arr = ramp(t, release, 320);
+      win.style.transform = 'scale(' + (1 - 0.032 * (1 - arr)) + ')';
+      win.style.opacity = 0.65 + 0.35 * arr;
+    }
+    // 同一张旧日面板，知识库要读清原话，月历还要继续点右上角的整理盒。
+    const target = {
+      'days-past': item.base === 'source' ? [15, 28, 1.56] : null,
+      waterpaper: [50, 84, 1.53],
+      month: [50, 80, 1.17],
+      loadmap: [7, 18, 1.21],
+      source: [92, 65, 1.16],
+      'days-ready': [52, 52, 1.18],
+    }[pic];
+    if (target) zoomAt([target[0], target[1], 1 + (target[2] - 1) * ramp(p, drag ? 0.65 : 0.53, 0.22)]);
+  }
+
+  function pasteFrame(p) {
+    const k = detail.firstElementChild;
+    const press = (i) => ramp(p, i, 0.08) - ramp(p, i + 0.21, 0.095);
+    k.style.opacity = press(0.02) + press(0.435);
+    k.style.transform = 'translateY(' + 3 * (press(0.1) + press(0.51)) + 'px)';
+    for (let i = 0; i < 2; i++) {
+      const q = ramp(p, 0.216 + i * 0.41, 0.113);
+      paste[i].style.opacity = q;
+      paste[i].style.transform =
+        'translateY(' +
+        (1 - q) * -3 +
+        '%) rotate(' +
+        (i ? 2 : -3) * (1 - q) +
+        'deg) scale(' +
+        (0.91 + 0.09 * q) +
+        ')';
+    }
+  }
+
+  function drawAt(t) {
+    let id = timeline.findIndex((item) => t < item.end);
+    if (id < 0) id = timeline.length - 1;
+    const item = timeline[id];
+    const { pic, start, end, pos } = item;
+    const p = reduced.matches ? 1 : cap((t - start) / (end - start));
+    if (id !== step) {
+      step = id;
+      cueFrame(item);
+      updatePaper();
+    }
+    if (pic === 'pocket') {
+      const local = lerp(pos[0], pos[1], p);
+      if (local >= 11080) {
+        change('nopaper');
+        pocket = null;
+      } else {
+        if (!pocket) cueFrame(item);
+        playPocket(local);
+      }
+    } else if (pic === 'desk') moveDesk(lerp(pos[0], pos[1], p));
+    else if (item.type === 'filter') window.renderWallStep(wall, p, english);
+    else if (pic === 'paste') pasteFrame(p);
+    else gestureFrame(item, p);
+    elapsed = t;
+    bar.value = t;
+    bar.style.setProperty('--played', (100 * t) / duration + '%');
+    const label = time(t) + ' / ' + time(duration);
+    if (el('#elapsed').textContent !== label) {
+      el('#elapsed').textContent = label;
+      bar.setAttribute('aria-valuetext', label);
+    }
+  }
+
+  function updatePaper() {
+    el('#stepNum').textContent = msg('stepNum', { num: step + 1, total: timeline.length });
+    [...outline.children].forEach((node, i) => {
+      node.setAttribute('aria-current', i === step ? 'step' : 'false');
+      node.classList.toggle('past', i < step);
+      node.lastElementChild.hidden = i !== step;
+    });
+    by('prevStep').disabled = step === 0;
+    by('nextStep').disabled = step === timeline.length - 1;
+    page.setAttribute('aria-label', msg('scene', { label: data[current].steps[step].join(' ') }));
+  }
+
+  function controls() {
+    const done = elapsed >= duration;
+    pause.innerHTML =
+      (playing ? pen('M8 5L7.8 19M15.8 4.8L16.2 19') : pen('M6 4L19 12 6.6 20Z')) +
+      (playing ? msg('pause') : done ? msg('replay') : msg('play'));
+    speedBtn.textContent = rate + '×';
+    speedBtn.title = msg('playbackSpeed');
+    speedBtn.setAttribute('aria-label', msg('speedLabel', { rate }));
+    by('auto').setAttribute('aria-pressed', String(loop));
+    by('again').title = msg('restartScene');
+    by('pair').hidden = !done || current !== 3;
+    by('pair').textContent = msg('watchAI');
+    by('next').textContent = current === guides.length - 1 ? msg('back') : msg('next');
   }
   function tick(now) {
     if (!playing) return;
-    if (!document.hidden) elapsed += Math.max(0, Math.min(100, now - stamp)) * rate;
+    if (!document.hidden) drawAt(Math.min(stopAt, elapsed + Math.min(100, Math.max(0, now - stamp)) * rate));
     stamp = now;
-    draw();
-    if (playing) frame = requestAnimationFrame(tick);
+    if (elapsed >= stopAt) {
+      playing = false;
+      controls();
+      if (loop && elapsed >= duration) timer = setTimeout(advance, 1000);
+    } else frame = requestAnimationFrame(tick);
   }
-  function toggle() {
-    if (done) return;
-    playing = !playing;
-    cancelAnimationFrame(frame);
-    for (const a of stage.getAnimations({ subtree: true })) {
-      if (playing) a.play();
-      else a.pause();
+  function advance() {
+    if (document.hidden) {
+      timer = setTimeout(advance, 400);
+      return;
     }
-    if (playing) {
+    if (current + 1 < guides.length) show(current + 1);
+    else window.handbookMenu('manual', current);
+  }
+  function play(on, until = duration) {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    playing = on;
+    stopAt = until;
+    if (on) {
+      hideTips();
+      if (elapsed >= duration) drawAt(0);
       stamp = performance.now();
       frame = requestAnimationFrame(tick);
     }
-    setControl();
+    controls();
   }
-  function contents() {
-    const index = current;
-    catalog(manual);
-    shelf.querySelectorAll('.db-mini')[index].focus({ preventScroll: true });
+  function visit(i) {
+    const item = timeline[i];
+    if (!item) return;
+    hideTips();
+    // 末帧停在本步，避免恰好进入下一步。
+    drawAt(reduced.matches ? item.end - 1 : item.start);
+    play(!reduced.matches, item.end - 1);
   }
-  root.onclick = (e) => {
-    const action = e.target.closest('button')?.dataset.go;
-    if (action === 'ai' || action === 'manual') {
-      catalog(action === 'manual');
-      shelf.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
-    } else if (action === 'back') contents();
-    else if (action === 'again') show(current);
-    else if (action === 'pair') {
-      catalog(!manual);
-      show(manual ? 3 : 2);
-    } else if (action === 'pause') toggle();
-    else if (action === 'speed' && !done) {
-      rate = rate === 1 ? 2 : 1;
-      setControl();
-    } else if (action === 'next') {
-      if (current + 1 < (manual ? guides : stories).length) show(current + 1);
-      else contents();
-    } else if (action != null) show(Number(action));
-    else if (e.target.closest('.db-scene')) toggle();
-  };
+  function hideTips() {
+    tips.hidden = true;
+    by('tips').setAttribute('aria-expanded', 'false');
+    outline.inert = false;
+    by('tips').inert = false;
+  }
+  function openTips() {
+    play(false);
+    tips.hidden = false;
+    by('tips').setAttribute('aria-expanded', 'true');
+    outline.inert = true;
+    by('tips').inert = true;
+    tips.scrollTop = 0;
+    by('hideTips').focus({ preventScroll: true });
+  }
 
-  function interval(index) {
-    return [events[index - 1]?.[0] ?? 0, events[index]?.[0] ?? duration];
+  function makeTimeline(guide) {
+    let base = guide.first,
+      cursor = 0,
+      fromTray = false;
+    return guide.steps.map(([length, pic, symbol, pos, type, zoom]) => {
+      const item = { base, fromTray, pic, symbol, pos, type, zoom, start: cursor, end: cursor + length };
+      cursor = item.end;
+      if (!overlays[pic] && !['pocket', 'paste', 'desk'].includes(pic)) base = pic;
+      fromTray = pic === 'tray';
+      return item;
+    });
   }
+  function show(i, restore) {
+    if (!guides[i]) return;
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    current = i;
+    step = -1;
+    home.hidden = true;
+    stage.hidden = false;
+    hideTips();
+    timeline = makeTimeline(guides[i]);
+    duration = timeline.at(-1).end;
+    bar.max = duration;
+    el('#scene-title').textContent = data[i].title;
+    el('#scene-counter').textContent = pad(i + 1) + ' / ' + pad(guides.length);
+    el('#howLabel').textContent = msg('manual');
+    el('.tipsTop span').textContent = msg('tipsTitle');
+    by('hideTips').setAttribute('aria-label', msg('hideTips'));
+    tips.querySelector('ul').replaceChildren(
+      ...data[i].tips.map((t) => {
+        const li = document.createElement('li');
+        li.textContent = t;
+        return li;
+      }),
+    );
+    outline.replaceChildren(
+      ...data[i].steps.map(([label, hint], j) => {
+        const button = document.createElement('button');
+        button.dataset.go = 'step' + j;
+        button.title = msg('showStep');
+        button.innerHTML =
+          '<span class="count">' +
+          (j + 1) +
+          '</span><span class="do"><b></b></span><span class="why"></span>';
+        button.querySelector('b').textContent = label;
+        const desc = button.lastElementChild;
+        desc.innerHTML = mark(timeline[j].symbol) + ' ';
+        desc.append(hint);
+        return button;
+      }),
+    );
+    drawAt(restore?.time ?? 0);
+    play(restore?.playing ?? !reduced.matches, restore?.end ?? duration);
+    if (restore?.tips) openTips();
+    else if (!restore) pause.focus({ preventScroll: true });
+  }
+  by('prevStep').textContent = msg('prevStep');
+  by('nextStep').textContent = msg('nextStep');
+  by('tips').innerHTML =
+    pen('M3 5 Q6 3 12 6 Q17 3 21 5 L21 19 Q17 17 12 20 Q7 17 3 19 Z M12 6 L12 20') + msg('tips');
+  by('again').innerHTML = pen('M5 9 A8 8 0 1 1 4.6 15 M4 3 L4.4 10 11 9');
+  by('again').setAttribute('aria-label', msg('replay'));
+  by('auto').textContent = msg('auto');
+  bar.setAttribute('aria-label', msg('progress'));
+  bar.onpointerdown = () => {
+    resume = playing;
+    play(false);
+  };
+  bar.oninput = () => {
+    hideTips();
+    drawAt(+bar.value);
+    play(false);
+  };
+  bar.onpointerup =
+    bar.onpointercancel =
+    bar.onchange =
+      () => {
+        if (resume && elapsed < duration) play(true);
+        resume = false;
+      };
+
+  function openTour(index, continuous = false) {
+    catalog(false);
+    window.handbookTour.start(index, continuous);
+  }
+  window.handbookMenu = (mode, index = 0) => {
+    catalog(mode === 'manual' || mode === 'step');
+    loop = false;
+    if (mode === 'step') show(index);
+    else if (mode !== 'reset') shelf.querySelectorAll('.db-mini')[index]?.focus({ preventScroll: true });
+  };
+  root.onclick = (e) => {
+    const act = e.target.closest('button')?.dataset.go;
+    if (act === 'ai' || act === 'manual') {
+      catalog(act === 'manual');
+      shelf.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+    } else if (act === 'start' || /^\d$/.test(act)) {
+      const idx = act === 'start' ? 0 : +act;
+      loop = act === 'start';
+      if (manual) show(idx);
+      else openTour(idx, loop);
+    } else if (act === 'back') window.handbookMenu('manual', current);
+    else if (act === 'pair') openTour(2);
+    else if (act === 'pause' || page.contains(e.target)) play(!playing);
+    else if (act === 'again') {
+      drawAt(0);
+      play(true);
+    } else if (act === 'next') advance();
+    else if (act === 'auto') {
+      loop = !loop;
+      controls();
+      if (!loop) clearTimeout(timer);
+      else if (elapsed >= duration) advance();
+    } else if (act === 'speed') {
+      rate = rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1;
+      controls();
+    } else if (act === 'tips') openTips();
+    else if (act === 'hideTips') {
+      hideTips();
+      by('tips').focus({ preventScroll: true });
+    } else if (act === 'prevStep') visit(step - 1);
+    else if (act === 'nextStep') visit(step + 1);
+    else if (act?.startsWith('step')) visit(+act.slice(4));
+  };
+  function keys(e) {
+    if (root.hidden || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') {
+      if (!stage.hidden && !tips.hidden) by('hideTips').click();
+      else closeGuide();
+      return;
+    }
+    if (stage.hidden || !tips.hidden || e.target === bar) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      visit(step + (e.key === 'ArrowLeft' ? -1 : 1));
+    }
+    if (e.code === 'Space' && !e.target.closest('button')) {
+      e.preventDefault();
+      if (!e.repeat) play(!playing);
+    }
+  }
+  const motion = () => {
+    if (current >= 0) {
+      play(false);
+      step = -1;
+      drawAt(elapsed);
+    }
+  };
+  document.addEventListener('keydown', keys);
+  reduced.addEventListener('change', motion);
   catalog(state?.manual ?? false);
   if (state?.current >= 0) {
     rate = state.rate;
+    loop = state.loop;
     show(state.current, state);
   }
   return () => {
+    clearTimeout(timer);
     cancelAnimationFrame(frame);
-    curtain?.remove();
-    const [from, to] = interval(phase);
-    return { manual, current, done, playing, phase, rate, ratio: (elapsed - from) / (to - from || 1) };
+    document.removeEventListener('keydown', keys);
+    reduced.removeEventListener('change', motion);
+    return { current, manual, rate, loop, playing, time: elapsed, end: stopAt, tips: !tips.hidden };
   };
 }
 let unmount = mount();
 NotePair.onChange(() => {
-  // 目录随语言重建，让键盘焦点仍落在同一张卡或同一按钮上。
-  const shelf = document.getElementById('db-shelf');
+  // 语言变化会重建目录与步骤按钮，保留当前焦点与播放时间。
   const focused = document.activeElement;
-  const index = [...shelf.querySelectorAll('button')].indexOf(focused);
+  const action = focused.dataset.go;
   unmount = mount(unmount());
-  if (index >= 0) shelf.querySelectorAll('button')[index].focus({ preventScroll: true });
-  else if (focused.closest('#db-stage') && !focused.hidden) focused.focus({ preventScroll: true });
+  if (action) document.querySelector('#db-story [data-go="' + action + '"]')?.focus({ preventScroll: true });
 });
 function closeGuide() {
   window.notePairGuide?.close();
 }
 document.getElementById('closeGuide').onclick = closeGuide;
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeGuide();
-  // 聚焦按钮时保留空格键原有的点击行为，避免重复触发。
-  if (e.code !== 'Space' || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || document.activeElement.closest('button')) return;
-  const stage = document.getElementById('db-stage');
-  const pause = stage.querySelector('[data-go=pause]');
-  if (stage.hidden || pause.hidden) return;
-  e.preventDefault();
-  if (!e.repeat) pause.click();
-});

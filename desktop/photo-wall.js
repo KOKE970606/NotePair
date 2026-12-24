@@ -7,6 +7,7 @@ const wallCount = (base, count) => wallWord(count === 1 ? base + 'One' : base + 
 const wallDate = (day, options) => new Intl.DateTimeFormat(ui.locale, { timeZone: 'UTC', ...options }).format(day);
 const $ = id => document.getElementById(id);
 const rail = $('tags'), scroll = $('scroll'), dates = $('dates'), editor = $('editor'), detail = $('detail');
+const detailPaper = $('detailPaper');
 const brush={
  search:'<circle cx="10" cy="10" r="6.8"/><path d="M15.2 15.1 21 21"/>',
  all:'<path d="M5 6.5 4 4l14-2 2.8 15-3 .5" fill="#fff8e5"/><path d="m2.5 7.5 14-1 1.3 15-14 1z" fill="#fff7dd"/><path d="M5.5 10l9-.6.6 8-9 .6z" fill="#b6d7d3"/><path d="m6 17 3-4 2.4 2 1.3-1.2 2.3 2"/>',
@@ -23,7 +24,9 @@ const brush={
  tear:'<path d="M4 3h8l-3 6 4 4-5 8H4Zm13 0h3v18h-7l4-8-4-4z" fill="#fff7e0"/>',
  zoom:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15 16 5 5M7 10.5h7m-3.5-3.4v6.5"/>',
  leaf:'<path d="M3 21Q8 13 21 5"/><path d="M8 14Q1 7 10 3q4 5-2 11M9 15q6-5 12 0-6 7-12 0" fill="#a6c396"/>',
- prev:'<path d="m16 4-9 8 9 8"/>',next:'<path d="m8 4 9 8-9 8"/>'
+ prev:'<path d="m16 4-9 8 9 8"/>',next:'<path d="m8 4 9 8-9 8"/>',
+ earlier:'<path d="M16 4.3Q11.6 7.8 7.3 12.2Q11.2 16.3 16.1 19.8"/>',
+ later:'<path d="M8.2 4.2Q12.4 7.7 16.7 11.9Q12.3 16.2 8 19.8"/>'
 };
 const icon=id=>id === 'bear' ? '<img class="icon" src="../assets/looseleaf/doodle/stamp-bear.png" alt="">' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" class="icon" aria-hidden="true">'+brush[id]+'</svg>';
 // 与主面板一致的手绘 .ink 小图标，用于卡片右上角「⋯」及其展开菜单。
@@ -77,8 +80,8 @@ function el(type, className, text) {
   return node;
 }
 // 内嵌图形都是上面的固定笔画，标签、日期和批注始终按纯文字放进来。
-for (const [id, name] of Object.entries({ findTags: 'search', searchLine: 'search', closeFinder: 'close', newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'prev',
-  later: 'next', label: 'tag', untag: 'minus', trash: 'tear', clear: 'close' })) {
+for (const [id, name] of Object.entries({ findTags: 'search', searchLine: 'search', closeFinder: 'close', newTag: 'plus', addName: 'plus', prev: 'prev', next: 'next', earlier: 'earlier',
+  later: 'later', label: 'tag', untag: 'minus', trash: 'tear', clear: 'close' })) {
   $(id).insertAdjacentHTML('afterbegin', icon(name));
 }
 editor.hidden = true;
@@ -94,14 +97,14 @@ for (const dialog of document.querySelectorAll('dialog')) {
   if (dialog === editor) continue;
   const dismiss = dialog.querySelector('.dismiss');
   dismiss.innerHTML = icon('close');
-  const shut = dialog === detail ? () => closeOriginal() : () => dialog.close();
+  const shut = dialog === detail ? () => { void closeOriginal(); } : () => dialog.close();
   dismiss.onclick = shut;
   dialog.addEventListener('click', e => {
     const r = dialog.getBoundingClientRect();
     if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) shut();
   });
   if (dialog === detail) {
-    dialog.addEventListener('cancel', e => { e.preventDefault(); closeOriginal(); });
+    dialog.addEventListener('cancel', e => { e.preventDefault(); void closeOriginal(); });
   }
 }
 
@@ -126,6 +129,8 @@ function finishPictureWait() {
   scroll.append(wallHint);
 }
 let hintKey = 'loading', activeNotice = null, editorState = null;
+let captionEdit = null, captionCommit = null, closingWall = false;
+const CAPTION_MAX = 200_000;
 let knownTags = null, pendingPopTags = null;
 const picked = new Set();
 const cards = new Map(), ratios = new Map();
@@ -393,7 +398,8 @@ function showTagResults() {
   if (restore && keyboard) restore.scrollIntoView({ block: 'nearest' });
 }
 $('closeFinder').onclick = () => { closeBubble(); $('findTags').focus(); };
-$('findTags').onclick = () => {
+$('findTags').onclick = async () => {
+  if (captionEdit && !(await finishCaption())) return;
   if (!canRefresh()) return;
   if (bubble) return closeBubble();
   closeIcons();
@@ -547,6 +553,7 @@ function bindTagStrip() {
   };
 }
 const observeTagStrip = bindTagStrip();
+PaperScroll.mount(scroll, { fade: 16, minThumb: 28 });
 function fillStamp(ink, date) {
   const [year, month, day] = date.split('-');
   const en = ui.locale === 'en';
@@ -607,6 +614,7 @@ function layout() {
     }
     grid.style.height = Math.max(...heights) - gap + 'px';
   }
+  PaperScroll.update(scroll);
 }
 function reflow() { if (!frame) frame = requestAnimationFrame(layout); }
 new ResizeObserver(reflow).observe(scroll);
@@ -703,6 +711,318 @@ function makeCardMenuItem(act, iconId, className, onClick) {
   btn.onclick = onClick;
   return btn;
 }
+const captionWritable = item => Number.isSafeInteger(item?.captionVersion) && item.captionVersion >= 0;
+const captionNoteId = item => item?.noteId ?? null;
+const sameCaptionSource = (a, b) => !!a && !!b && a.assetId === b.assetId && a.workDate === b.workDate && captionNoteId(a) === captionNoteId(b);
+const foldCaption = text => String(text ?? '').replace(/</g, '＜').replace(/>/g, '＞');
+const captionPreview = text => String(text || '').slice(0, 400);
+function captionDraft() {
+  return captionEdit ? foldCaption(captionEdit.input.value) : '';
+}
+function fitCaptionInput(input) {
+  input.style.height = 'auto';
+  input.style.height = Math.max(input.scrollHeight || 0, 24) + 'px';
+}
+function foldCaptionInput(input) {
+  const next = foldCaption(input.value);
+  if (next === input.value) return;
+  const start = input.selectionStart, end = input.selectionEnd;
+  input.value = next;
+  if (Number.isInteger(start) && Number.isInteger(end)) input.setSelectionRange(start, end);
+}
+function captionStatusKey(status) {
+  if (status === 400) return 'captionInvalid';
+  if (status === 401 || status === 403) return 'captionDenied';
+  if (status === 404 || status === 501) return 'captionHostOld';
+  if (status === 409) return 'captionConflict';
+  if (status === 410) return 'captionGone';
+  if (status === 0 || status >= 500) return 'captionOffline';
+  return 'captionFailed';
+}
+function captionFace(item) {
+  const face = el('span', 'caption');
+  face.tabIndex = 0;
+  paintCaptionFace(face, item);
+  return face;
+}
+function paintCaptionFace(face, item) {
+  const text = item.labelText || '';
+  const writable = captionWritable(item);
+  face.classList.toggle('is-empty', !text);
+  face.classList.toggle('is-readonly', !writable);
+  face.setAttribute('aria-label', wallWord('captionLabel'));
+  if (text) face.textContent = captionPreview(text);
+  else face.textContent = writable ? wallWord('captionEntry') : '';
+}
+function makeCaptionBox(item, origin) {
+  const box = el('div', 'caption-box');
+  const face = captionFace(item);
+  box.append(face);
+  box._face = face;
+  box._item = item;
+  box._origin = origin;
+  bindCaptionBox(box);
+  return box;
+}
+function bindCaptionBox(box) {
+  const stop = e => { e?.stopPropagation?.(); };
+  box.onpointerdown = stop;
+  box.onclick = async e => {
+    stop(e);
+    if (e?.detail > 1) return;
+    const item = box._item;
+    if (captionEdit && captionEdit.box !== box && !(await finishCaption())) return;
+    if (!captionWritable(item) || captionEdit) return;
+    void startCaptionEdit(item, box, box._origin);
+  };
+  box.ondblclick = stop;
+  box.onkeydown = e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (captionEdit) return;
+    e.preventDefault();
+    stop(e);
+    const item = box._item;
+    if (captionWritable(item)) void startCaptionEdit(item, box, box._origin);
+  };
+}
+function renderCardCaption(card, item) {
+  if (!card._captionBox) return;
+  card._captionBox._item = item;
+  if (captionEdit && captionEdit.box === card._captionBox) return;
+  paintCaptionFace(card._captionBox._face, item);
+}
+function fillOriginalCaption(item) {
+  const caption = detail.querySelector('figcaption');
+  const box = makeCaptionBox(item, 'detail');
+  caption.replaceChildren(el('time', '', item.labelDate || item.workDate), box);
+  const tags = contentTags(item.tags);
+  if (tags.length) caption.append(el('small', '', tags.join(' · ')));
+  if (preview?.source) caption.append(preview.source);
+  detail._captionBox = box;
+}
+function localizeCaptionEdit() {
+  if (!captionEdit) {
+    for (const card of cards.values()) renderCardCaption(card, card._item);
+    return;
+  }
+  captionEdit.input.setAttribute('aria-label', wallWord('captionLabel'));
+  if (captionEdit.hint) captionEdit.hint.textContent = wallWord('captionBoardHint');
+  if (captionEdit.fail) {
+    captionEdit.failText.textContent = wallWord(captionEdit.failKey);
+    captionEdit.retry.textContent = wallWord('captionRetry');
+    captionEdit.discard.textContent = wallWord('captionDiscard');
+  }
+}
+function restoreCaptionBox(box, item) {
+  const face = captionFace(item);
+  box.replaceChildren(face);
+  box._face = face;
+  box._item = item;
+  bindCaptionBox(box);
+}
+function showCaptionFail(key, draft) {
+  if (!captionEdit) return;
+  captionEdit.failKey = key;
+  captionEdit.failedDraft = draft;
+  if (!captionEdit.fail) {
+    const fail = el('div', 'caption-fail');
+    const text = el('p');
+    text.setAttribute('role', 'alert');
+    const retry = el('button', '', wallWord('captionRetry'));
+    const discard = el('button', '', wallWord('captionDiscard'));
+    retry.type = 'button';
+    discard.type = 'button';
+    retry.onclick = e => { e?.stopPropagation?.(); void finishCaption({ retry: true }); };
+    discard.onclick = e => { e?.stopPropagation?.(); cancelCaption(); };
+    fail.append(text, retry, discard);
+    captionEdit.box.append(fail);
+    captionEdit.fail = fail;
+    captionEdit.failText = text;
+    captionEdit.retry = retry;
+    captionEdit.discard = discard;
+  }
+  captionEdit.fail.hidden = false;
+  captionEdit.failText.textContent = wallWord(key);
+  captionEdit.retry.textContent = wallWord('captionRetry');
+  captionEdit.discard.textContent = wallWord('captionDiscard');
+  captionEdit.input.focus({ preventScroll: true });
+  reflow();
+}
+function closeCaptionEdit(restoreFocus = true) {
+  if (!captionEdit) return;
+  const { box, lock } = captionEdit;
+  const item = page?.items.find(row => sameCaptionSource(row, lock)) || lock;
+  captionEdit = null;
+  restoreCaptionBox(box, item);
+  reflow();
+  PaperScroll.update(scroll);
+  if (restoreFocus) box._face.focus({ preventScroll: true });
+  if (refreshDue) scheduleRefresh();
+}
+function cancelCaption() {
+  if (!captionEdit || captionEdit.saving) return;
+  closeCaptionEdit(true);
+}
+async function startCaptionEdit(item, box, origin) {
+  if (captionEdit) {
+    if (captionEdit.box === box) {
+      captionEdit.input.focus({ preventScroll: true });
+      return;
+    }
+    if (!(await finishCaption())) return;
+  }
+  if (!captionWritable(item) || busy || loading || !page) return;
+  const lock = {
+    assetId: item.assetId, workDate: item.workDate, noteId: captionNoteId(item),
+    rowVersion: item.rowVersion, captionVersion: item.captionVersion,
+    labelText: item.labelText || '', ownerId: page.ownerId,
+  };
+  const input = el('textarea', 'caption-edit');
+  input.value = lock.labelText;
+  input.spellcheck = false;
+  input.autocomplete = 'off';
+  input.setAttribute('aria-label', wallWord('captionLabel'));
+  const hint = item.noteId ? el('small', 'caption-hint', wallWord('captionBoardHint')) : null;
+  box.replaceChildren(input);
+  if (hint) box.append(hint);
+  box._face = null;
+  captionEdit = {
+    lock, box, origin, input, hint, fail: null, retry: null, discard: null, failKey: '',
+    composing: false, saving: false,
+  };
+  input.addEventListener('compositionstart', () => { if (captionEdit?.input === input) captionEdit.composing = true; });
+  function updateDraft() {
+    if (captionEdit?.input !== input) return;
+    if (!captionEdit.composing) foldCaptionInput(input);
+    if (captionEdit.fail) captionEdit.fail.hidden = captionEdit.failedDraft !== input.value;
+    fitCaptionInput(input);
+    reflow();
+  }
+  input.addEventListener('compositionend', () => {
+    if (captionEdit?.input !== input) return;
+    captionEdit.composing = false;
+    updateDraft();
+  });
+  input.addEventListener('input', updateDraft);
+  input.addEventListener('pointerdown', e => e.stopPropagation());
+  input.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229 || captionEdit?.composing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelCaption();
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      void finishCaption({ retry: true });
+    }
+  });
+  input.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (!captionEdit || captionEdit.input !== input || captionEdit.saving || captionEdit.composing) return;
+      const active = document.activeElement;
+      if (active === input || captionEdit.fail?.contains?.(active)) return;
+      void finishCaption();
+    }, 0);
+  });
+  fitCaptionInput(input);
+  input.focus({ preventScroll: true });
+  reflow();
+  PaperScroll.update(scroll);
+}
+function captionReceiptOk(data, lock, draft) {
+  return data?.ok === true && data.ownerId === lock.ownerId && data.assetId === lock.assetId &&
+    data.workDate === lock.workDate && (data.noteId ?? null) === lock.noteId && data.labelText === draft &&
+    Number.isSafeInteger(data.rowVersion) && Number.isSafeInteger(data.captionVersion);
+}
+function applyCaptionSuccess(lock, data) {
+  const item = page?.items.find(row => sameCaptionSource(row, lock));
+  if (!item || page.ownerId !== lock.ownerId) return;
+  item.labelText = data.labelText;
+  item.rowVersion = data.rowVersion;
+  item.captionVersion = data.captionVersion;
+  const card = cards.get(item.assetId);
+  if (card && sameCaptionSource(card._item, lock)) {
+    card._item = item;
+    if (!(captionEdit && captionEdit.box === card._captionBox)) renderCardCaption(card, item);
+  }
+  if (detail.open && preview) {
+    const shown = page.items[preview.index];
+    if (shown && sameCaptionSource(shown, lock) && !(captionEdit && captionEdit.origin === 'detail')) fillOriginalCaption(shown);
+  }
+  reflow();
+  PaperScroll.update(scroll);
+}
+async function finishCaption({ retry = false } = {}) {
+  if (!captionEdit) return true;
+  if (captionEdit.saving) return captionCommit;
+  if (captionEdit.composing) return false;
+  const edit = captionEdit;
+  const { input, lock } = edit;
+  foldCaptionInput(input);
+  const draft = captionDraft();
+  if (draft === lock.labelText) {
+    closeCaptionEdit(false);
+    return true;
+  }
+  // 按下、失焦、点击和系统关闭可能来自同一个动作。失败后只有明确重试或另写新稿才能再发。
+  if (!retry && draft === edit.failedDraft) return false;
+  if (draft.length > CAPTION_MAX) {
+    showCaptionFail('captionTooLong', draft);
+    return false;
+  }
+  if (/[\0\p{Cs}]/u.test(draft)) {
+    showCaptionFail('captionInvalid', draft);
+    return false;
+  }
+  if (page?.ownerId !== lock.ownerId) {
+    closeCaptionEdit(false);
+    return false;
+  }
+  edit.saving = true;
+  input.readOnly = true;
+  input.setAttribute('aria-busy', 'true');
+  busy = true;
+  captionCommit = (async () => {
+    let result;
+    try {
+      result = await api.caption(lock.assetId, lock.rowVersion, lock.captionVersion, draft);
+    } catch {
+      result = { status: 0, data: {} };
+    }
+    if (captionEdit !== edit) return false;
+    edit.saving = false;
+    input.readOnly = false;
+    input.removeAttribute('aria-busy');
+    if (page?.ownerId !== lock.ownerId) {
+      closeCaptionEdit(false);
+      return false;
+    }
+    if (result?.status === 200 && captionReceiptOk(result.data, lock, draft)) {
+      applyCaptionSuccess(lock, result.data);
+      // 只读期间仍可能收到迟到的输入法事件。只确认发出的文字，下一稿沿用新版本。
+      if (edit.composing || captionDraft() !== draft) {
+        edit.lock = { ...lock, labelText: draft, rowVersion: result.data.rowVersion, captionVersion: result.data.captionVersion };
+        edit.failedDraft = undefined;
+        if (edit.fail) edit.fail.hidden = true;
+        fitCaptionInput(input);
+        reflow();
+        return false;
+      }
+      closeCaptionEdit(document.activeElement === input);
+      return true;
+    }
+    showCaptionFail(captionStatusKey(result?.status), draft);
+    return false;
+  })();
+  try {
+    return await captionCommit;
+  } finally {
+    busy = false;
+    captionCommit = null;
+    updateSelection();
+  }
+}
+
 function makeCard(item, index) {
   const card = el('div', 'card photo-card-face');
   card.tabIndex = 0;
@@ -776,15 +1096,15 @@ function makeCard(item, index) {
   card._moreBtn = moreBtn;
   card._menu = menu;
   card._menuItems = { view: viewItem, tag: tagItem, untag: untagItem, trash: trashItem };
+  const captionBox = makeCaptionBox(item, 'card');
+  card._captionBox = captionBox;
   localizeCardMenu(card);
   renderCardTags(tagsBox, item);
-  card.append(el('span', 'paper'), tools, picture, el('span', 'date', item.labelDate || item.workDate));
-  if (item.labelText) card.append(el('span', 'caption', item.labelText.slice(0, 400)));
-  card.append(tagsBox);
+  card.append(el('span', 'paper'), tools, picture, el('span', 'date', item.labelDate || item.workDate), captionBox, tagsBox);
   decoratePhoto(card, item);
   card.onclick = e => {
     if (busy || loading || e?.detail > 1 || swallowClick) return;
-    if (e?.target?.closest?.('.card-tools, .mini-tag')) return;
+    if (e?.target?.closest?.('.card-tools, .mini-tag, .caption, .caption-box, .caption-edit, .caption-fail')) return;
     closeCardMenus();
     if (e?.shiftKey && anchor != null) {
       for (const row of page.items.slice(Math.min(anchor, index), Math.max(anchor, index) + 1)) picked.add(row.assetId);
@@ -796,11 +1116,12 @@ function makeCard(item, index) {
     updateSelection();
   };
   card.ondblclick = e => {
-    if (e?.target?.closest?.('.card-tools, .mini-tag')) return;
-    if (!busy && !loading) void showOriginal(index, card);
+    if (e?.target?.closest?.('.card-tools, .mini-tag, .caption, .caption-box, .caption-edit, .caption-fail')) return;
+    void showOriginal(index, card);
   };
   card.oncontextmenu = e => {
     e.preventDefault();
+    if (e?.target?.closest?.('.caption, .caption-box, .caption-edit, .caption-fail')) return;
     if (busy || loading) return;
     closeCardMenus();
     if (!picked.has(item.assetId)) { picked.clear(); picked.add(item.assetId); anchor = index; updateSelection(); }
@@ -851,6 +1172,7 @@ function draw(animate = false) {
   for (const id of picked) if (!cards.has(id)) picked.delete(id);
   updateSelection();
   layout();
+  PaperScroll.update(scroll);
   if (animate) animateWallEntrance();
 }
 function size(bytes) {
@@ -881,8 +1203,9 @@ function listErrorKey(status) {
   if (status === 401 || status === 403) return 'signInAgain';
   return 'connectFailed';
 }
-function canRefresh() { return !busy && !drag && !loading && !editor.open && !document.querySelector('dialog[open]'); }
+function canRefresh() { return !busy && !drag && !loading && !editor.open && !captionEdit && !document.querySelector('dialog[open]'); }
 async function navigate(next, stack, keep = false, requestedDate = chosenDate, nextTopics = topics) {
+  if (captionEdit && !(await finishCaption())) return;
   if (!canRefresh()) return;
   if (next.length + nextTopics.length > 30) return notice(() => wallWord('tooManyFilters'));
   loading = true;
@@ -912,8 +1235,11 @@ async function navigate(next, stack, keep = false, requestedDate = chosenDate, n
     }
     // 只改签时相纸不用重排，也不用重新取图。版号覆盖批注和相纸样式的变动。
     const hadPage = !!page;
+    const faceKey = item => [item.assetId, item.frame, item.tapeLayout, item.tapeCount, item.rot, item.size,
+      item.width, item.height, item.labelDate, item.workDate, item.noteId || '',
+      item.copies || 1, item.protected === true].join('|');
     const changed = !keep || !page || page.items.length !== data.items.length || dates.querySelector('.missing') ||
-      data.items.some((item, i) => item.assetId !== page.items[i].assetId || item.rowVersion !== page.items[i].rowVersion);
+      data.items.some((item, i) => faceKey(item) !== faceKey(page.items[i]));
     const y = keep ? scroll.scrollTop : 0;
     if (!keep) { picked.clear(); pendingTag = ''; ratios.clear(); }
     else {
@@ -946,6 +1272,7 @@ async function navigate(next, stack, keep = false, requestedDate = chosenDate, n
         card._item = item;
         card.title = cardTitle(item);
         localizeCardMenu(card);
+        renderCardCaption(card, item);
         renderCardTags(card._tagsBox, item, pop?.ids.has(item.assetId) ? pop.tags : null);
       }
       updateSelection();
@@ -983,7 +1310,8 @@ window.addEventListener('focus', () => {
 });
 for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close', () => { if (refreshDue) scheduleRefresh(); });
 $('refresh').onclick = $('retry').onclick = reload;
-$('pickDate').onclick = () => {
+$('pickDate').onclick = async () => {
+  if (captionEdit && !(await finishCaption())) return;
   if (!canRefresh()) return;
   $('wallDateInput').showPicker();
 };
@@ -995,8 +1323,9 @@ $('wallDateInput').onchange = async () => {
 $('clearDate').onclick = () => navigate(filters, [''], false, '');
 $('prev').onclick = () => page && navigate(filters, cursors.slice(0, -1));
 $('next').onclick = () => page && navigate(filters, [...cursors, page.nextCursor]);
-for (const button of document.querySelectorAll('[data-unit]')) button.onclick = () => {
-  if (unit === button.dataset.unit || !page || busy || loading) return;
+for (const button of document.querySelectorAll('[data-unit]')) button.onclick = async () => {
+  if (unit === button.dataset.unit || !page || (busy && !captionEdit) || loading) return;
+  if (captionEdit && !(await finishCaption())) return;
   unit = button.dataset.unit;
   draw(true);
   scroll.scrollTop = 0;
@@ -1098,7 +1427,7 @@ function closeEditor(immediate = false) {
   if (refreshDue) scheduleRefresh();
 }
 function editTags(focus = false, anchorEl = null, targetIds = null) {
-  if (busy || loading || !page) return;
+  if (busy || loading || captionEdit || !page) return;
   if (!page.count) { notice(() => wallWord('needPhotoFirst')); return; }
   hideNotice();
   const ids = targetIds ?? [...picked];
@@ -1245,7 +1574,7 @@ function flyPhotosToTag(shots, tagName, count) {
 }
 async function applyTags(changes, targetIds = null) {
   const ids = targetIds ?? [...picked];
-  if (busy || loading || !ids.length) return;
+  if (busy || loading || captionEdit || !ids.length) return;
   const idSet = new Set(ids);
   const items = page.items.filter(row => idSet.has(row.assetId));
   const addedTags = [...changes.entries()].filter(([, add]) => add).map(([name]) => name);
@@ -1277,7 +1606,7 @@ async function applyTags(changes, targetIds = null) {
 }
 async function removePhotos(targetIds = null) {
   const ids = targetIds ?? [...picked];
-  if (busy || loading || !ids.length) return;
+  if (busy || loading || captionEdit || !ids.length) return;
   if (ids.some(id => protectedPhoto(cards.get(id)?._item))) return notice(() => wallWord('protectedPhoto'));
   busy = true;
   updateSelection();
@@ -1322,19 +1651,20 @@ function flipTransform(from, to) {
   const scale = Math.max(0.08, Math.min(from.width / to.width, from.height / to.height));
   return `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${scale.toFixed(3)})`;
 }
-function closeOriginal(immediate = false) {
+async function closeOriginal(immediate = false) {
+  if (captionEdit && !(await finishCaption())) return;
   if (!detail.open || detailClosing) return;
   detail.classList.remove('is-open');
-  if (immediate || reducedMotion() || typeof detail.animate !== 'function') {
+  if (immediate || reducedMotion() || typeof detailPaper.animate !== 'function') {
     detail.close();
     return;
   }
   const sourceCard = cards.get(previewSourceId);
-  const from = detail.getBoundingClientRect?.();
+  const from = detailPaper.getBoundingClientRect();
   const to = sourceCard?.querySelector?.('.picture img')?.getBoundingClientRect?.() || sourceCard?.getBoundingClientRect?.();
   const t = flipTransform(to, from);
   detailClosing = true;
-  const anim = detail.animate([
+  const anim = detailPaper.animate([
     { opacity: 1, transform: 'none' },
     { opacity: t ? .35 : 0, transform: t || 'scale(.94)' },
   ], { duration: 220, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' });
@@ -1347,36 +1677,33 @@ function closeOriginal(immediate = false) {
 }
 async function showOriginal(index, sourceCard = null) {
   const item = page?.items[index];
-  if (!item || busy || loading) return;
+  if (!item || detailClosing || (busy && !captionEdit) || loading) return;
+  if (captionEdit && !(await finishCaption())) return;
   const wasOpen = detail.open;
-  detailClosing = false;
   previewSourceId = item.assetId;
   const sources = item.tags.filter(isSource).join(' · ');
   const turn = preview = { index, id: item.assetId, status: 'loading', sources,
     source: sources ? el('small', 'photo-source') : null };
   $('saveOriginal').disabled = true;
   $('saveError').hidden = true;
-  const img = $('original'), caption = detail.querySelector('figcaption');
+  const img = $('original');
   img.classList.remove('zoom');
   img.removeAttribute('src');
   syncPreviewAlt();
-  caption.replaceChildren(el('time', '', item.labelDate || item.workDate), item.labelText || '');
-  const tags = contentTags(item.tags);
-  if (tags.length) caption.append(el('small', '', tags.join(' · ')));
-  if (turn.source) caption.append(turn.source);
+  fillOriginalCaption(item);
   $('earlier').disabled = index === 0;
   $('later').disabled = index === page.items.length - 1;
   if (!wasOpen) {
     detail.showModal();
-    if (!reducedMotion() && typeof detail.animate === 'function') {
+    if (!reducedMotion() && typeof detailPaper.animate === 'function') {
       requestAnimationFrame(() => {
         if (!detail.open || detailClosing) return;
         detail.classList.add('is-open');
         const card = sourceCard || cards.get(item.assetId);
         const from = card?.querySelector?.('.picture img')?.getBoundingClientRect?.() || card?.getBoundingClientRect?.();
-        const to = detail.getBoundingClientRect?.();
+        const to = detailPaper.getBoundingClientRect();
         const t = flipTransform(from, to);
-        detail.animate([
+        detailPaper.animate([
           { opacity: t ? .35 : 0, transform: t || 'scale(.92)' },
           { opacity: 1, transform: 'none' },
         ], { duration: 280, easing: 'cubic-bezier(.22, 1, .36, 1)' });
@@ -1418,14 +1745,14 @@ detail.onclose = () => {
   $('original').removeAttribute('src');
   detail.querySelector('figcaption').replaceChildren();
 };
-$('earlier').onclick = () => showOriginal(preview.index - 1);
-$('later').onclick = () => showOriginal(preview.index + 1);
+$('earlier').onclick = () => preview && showOriginal(preview.index - 1);
+$('later').onclick = () => preview && showOriginal(preview.index + 1);
 $('original').onclick = () => $('original').classList.toggle('zoom');
 
 // 空白处框选，照片上起拖可以直接扔到某张胶带签。
 let swallowClick = false;
 scroll.onpointerdown = e => {
-  if (e.button || busy || loading || !page || e.target.closest('#empty, .card-tools, .mini-tag') || e.clientX >= scroll.clientWidth) return;
+  if (e.button || busy || loading || !page || e.target.closest('#empty, .card-tools, .mini-tag, .caption, .caption-box, .caption-edit, .caption-fail') || e.clientX >= scroll.clientWidth) return;
   swallowClick = false;
   const card = e.target.closest('.card');
   drag = { pointer: e.pointerId, card, x: e.clientX, y: e.clientY, before: new Set(picked), additive: e.ctrlKey || e.metaKey || e.shiftKey };
@@ -1486,6 +1813,7 @@ window.addEventListener('pointerdown', e => {
     if (!target?.closest?.('#tagFinder, #tags .tag, #findTags, #filterBar, .mini-tag')) closeBubble();
   }
   if (editor.open && !target?.closest?.('#editor, #newTag, #label, .more-menu')) closeEditor();
+  if (captionEdit && !target?.closest?.('.caption-box, .caption-edit, .caption-fail')) void finishCaption();
   if (!target?.closest?.('.card.menu-open .card-tools')) closeCardMenus();
 });
 window.addEventListener('resize', () => {
@@ -1496,6 +1824,19 @@ window.addEventListener('resize', () => {
 });
 window.addEventListener('keydown', e => {
   if (e.target === $('wallDateInput')) return;
+  if (captionEdit) {
+    if (e.isComposing || captionEdit.composing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelCaption();
+      return;
+    }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      void finishCaption({ retry: true });
+    }
+    return;
+  }
   if (!page || e.isComposing || busy || loading || drag) return;
   if (iconTarget || bubble) {
     if (e.key === 'Escape') {
@@ -1510,7 +1851,7 @@ window.addEventListener('keydown', e => {
   if (detail.open) {
     if (e.key === 'ArrowLeft') $('earlier').click();
     else if (e.key === 'ArrowRight') $('later').click();
-    else if (e.key === 'Escape') { e.preventDefault(); closeOriginal(); }
+    else if (e.key === 'Escape') { e.preventDefault(); void closeOriginal(); }
     return;
   }
   if (editor.open) {
@@ -1545,7 +1886,26 @@ bar.onpointermove = e => {
 };
 bar.onlostpointercapture = () => { grip = null; bar.classList.remove('moving'); };
 bar.ondblclick = e => { if (!e.target.closest('button, #tags, #tagStrip, .period')) api.toggleMaximize(); };
-$('close').onclick = () => api.close();
+let closeSent = false;
+async function requestWallClose() {
+  if (closingWall || closeSent || (busy && !captionEdit)) return;
+  closingWall = true;
+  try {
+    if (!(await finishCaption()) || captionEdit) return;
+    // 交给主进程拍下纸面后再销毁。等待期间不能再开一份新稿。
+    closeSent = true;
+    busy = true;
+    api.close();
+  } finally { closingWall = false; }
+}
+$('close').onclick = requestWallClose;
+window.addEventListener('beforeunload', e => {
+  // 系统关窗也走同一条保存与飞回路径。退出和换号由主进程直接销毁，不经过这里。
+  if (closeSent) return;
+  e.preventDefault();
+  e.returnValue = '';
+  void requestWallClose();
+});
 
 // 实时切换语言：不重拉数据、不重建整墙、不丢草稿/焦点/选区/滚动/分页/预览缩放。
 function localizeWall() {
@@ -1567,6 +1927,7 @@ function localizeWall() {
       if (!card) continue;
       card.title = cardTitle(item);
       localizeCardMenu(card);
+      renderCardCaption(card, item);
       renderCardTags(card._tagsBox, item);
     }
     for (const box of dates.querySelectorAll('.picture.missing')) {
@@ -1578,7 +1939,13 @@ function localizeWall() {
   updateSelection();
   if (!$('dragCount').hidden) $('dragCount').textContent = wallCount('photoCount', picked.size);
   if (editor.open) syncEditorText();
-  if (detail.open) syncPreviewAlt();
+  if (detail.open && preview) {
+    syncPreviewAlt();
+    const item = page?.items[preview.index];
+    if (item && !(captionEdit && captionEdit.origin === 'detail')) fillOriginalCaption(item);
+    else localizeCaptionEdit();
+  } else localizeCaptionEdit();
+  if (captionEdit) reflow();
   if (activeNotice && !$('notice').hidden) $('notice').textContent = activeNotice();
 }
 ui.onChange(localizeWall);

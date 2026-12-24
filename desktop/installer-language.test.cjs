@@ -77,7 +77,10 @@ test('个人、单机、自部署和验收配置都交给双语向导，保留�
 test('向导和卸载器按 Windows 主语言号选简中或英文，静默时没有选语言步骤', () => {
   assert.match(nsis, /GetUserDefaultUILanguage\(\)[\s\S]*?& 0x3ff[\s\S]*?LANGUAGE 1033[\s\S]*?\$0 = 4[\s\S]*?LANGUAGE 2052/);
   for (const name of ['preInit', 'customUnInit']) assert.ok(nsis.includes('!macro ' + name + '\n  !insertmacro npLanguage'));
-  assert.doesNotMatch(nsis, /LANGDLL_DISPLAY|MessageBox|pet\.json|WriteReg|ReadReg/);
+  assert.doesNotMatch(nsis, /LANGDLL_DISPLAY|pet\.json/);
+  assert.doesNotMatch(nsis.match(/!macro npLanguage[\s\S]*?!macroend/)[0], /MessageBox|WriteReg|ReadReg/);
+  for (const line of nsis.split('\n').filter(line => line.includes('MessageBox'))) assert.match(line, / \/SD ID(NO|OK)/);
+  assert.match(nsis, /\$\(npPair\).*\/SD IDNO/);
   assert.match(nsis, /!define \/redef UNINSTALL_DISPLAY_NAME "\$\(npName\) \$\{VERSION\}"/);
   assert.match(nsis, /!define \/redef APP_FILENAME "\$\{PRODUCT_NAME\}"/);
   assert.match(nsis, /!undef allowToChangeInstallationDirectory/);
@@ -227,8 +230,11 @@ if (process.argv.includes('--compile')) test('离线编译四种身份的安装�
   const source = path.join(root, '双语 $100');
   fs.mkdirSync(source);
   const configs = configurations();
-  for (const [index, config] of configs.entries()) {
-    const [, product, zh, en, ...legacy] = editions[index];
+  configs.push({ ...configs[1], nsis: { ...configs[1].nsis, allowElevation: false }, localSource: 'a'.repeat(64) });
+  for (const i of [1, 2]) configs.push({ ...configs[i], nsis: { ...configs[i].nsis, allowElevation: false },
+    officialSource: 'official-acceptance-' + 'b'.repeat(64) });
+  for (const config of configs) {
+    const [, product, zh, en, ...legacy] = editions.find(([id]) => id === config.appId);
     const info = { config, metadata: pkg, cancellationToken: { cancelled: false } };
     const appInfo = new AppInfo(info, null, config.win);
     let seq = 0;
@@ -254,10 +260,18 @@ if (process.argv.includes('--compile')) test('离线编译四种身份的安装�
     for (const name of ['messages.yml', 'assistedMessages.yml']) await addCustomMessageFileInclude(name, packager, header, langs);
     const include = path.join(source, config.nsis.include);
     fs.copyFileSync(path.join(__dirname, config.nsis.include), include);
-    header.include(include);
+    if (config.localSource || config.officialSource) {
+      const wrapper = path.join(source, 'np-paired.nsh');
+      fs.copyFileSync(include, path.join(source, 'np-installer.nsh'));
+      const definition = config.localSource ? 'NP_LOCAL_SOURCE' : 'NP_OFFICIAL_SOURCE';
+      fs.writeFileSync(wrapper, '!define ' + definition + ' "' + (config.localSource || config.officialSource)
+        + '"\n!include "${__FILEDIR__}\\np-installer.nsh"\n');
+      header.include(wrapper);
+    } else header.include(include);
     const input = header.build() + fs.readFileSync(path.join(nsisTemplatesDir, 'installer.nsi'), 'utf8');
     for (const un of [true, false]) {
-      const out = path.join(root, config.appId + (un ? '-un' : '') + '.exe');
+      const variant = config.localSource ? '-local' : config.officialSource ? '-official' : '';
+      const out = path.join(root, config.appId + variant + (un ? '-un' : '') + '.exe');
       const args = ['-WX', '-V4', '-OUTPUTCHARSET', 'UTF8', '-INPUTCHARSET', 'UTF8', '-XUnicode true',
         '-XSetCompressor zlib', '-XOutFile "' + out + '"',
         ...Object.entries(defs).map(([key, v]) => '-D' + key + (v === null ? '' : '=' + nsisEscapeString(String(v)))),
@@ -267,6 +281,16 @@ if (process.argv.includes('--compile')) test('离线编译四种身份的安装�
       assert.ifError(result.error);
       const log = result.stdout;
       assert.equal(result.status, 0, log.slice(-900) + result.stderr);
+      if (config.localSource || config.officialSource) {
+        assert.match(log, /nsProcess::_FindProcess/);
+        assert.doesNotMatch(log, /taskkill|Stop-Process/);
+        if (!un) {
+          const key = product === 'DouBearClient' ? 'Client' : 'Standalone';
+          assert.match(log, new RegExp('WriteRegStr:.*' + key + '.*Source.*' + (config.localSource || config.officialSource)));
+          const markerLines = log.split('\n').filter(line => line.includes(key) && line.includes('Source')).join('\n');
+          assert.match(markerLines, /ReadRegStr/i);
+        }
+      }
       assert.doesNotMatch(log, /Delete:.*\.lnk|MUI_LANGDLL_DISPLAY|StrCpy \$isTryToKeepShortcuts "false"/);
       if (!un) {
         assert.match(log, /!insertmacro: MUI_PAGE_DIRECTORY/);
@@ -284,6 +308,8 @@ if (process.argv.includes('--compile')) test('离线编译四种身份的安装�
         const rows = tables[lcid];
         assert.ok(rows.includes(name) && rows.includes(caption) && rows.some(s => s.includes(running)), name);
         assert.ok(!rows.some(s => /DouBear|手账熊/.test(s)), name);
+        const notice = lcid === 2052 ? /手账和历史记录会保留.*同一个 Windows 账户重新安装单机版/ : /journal and its history will stay.*same Windows account/;
+        assert.equal(rows.some(s => notice.test(s)), Boolean(un && config.officialSource && product === 'DouBearSolo'), name);
       }
       if (!un) assert.ok(tables[2052].some(s => s.includes('移除旧版文件')));
       t.diagnostic([config.appId, un ? '卸载' : '安装', zh, en].join(' | '));

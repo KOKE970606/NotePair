@@ -150,6 +150,12 @@ const townStickers = (() => {
     <div class="sticker-setting sticker-colors"><span class="sticker-colors-label"></span></div>
     <button class="sticker-tear"></button>`;
   document.body.append(panel);
+  for (const grid of panel.querySelectorAll('.sticker-grid')) {
+    window.PaperScroll?.mount(grid, { compact: true, fade: 7, minThumb: 18, observe: 'children' });
+  }
+  const updateStickerScroll = () => {
+    for (const el of panel.querySelectorAll('.sticker-grid')) window.PaperScroll?.update(el);
+  };
   const find = selector => panel.querySelector(selector);
   let choosingFile = false;
   const picker = find('input'), mine = find('[data-grid=mine]');
@@ -157,6 +163,7 @@ const townStickers = (() => {
     active?.el?.classList.remove('is-open');
     active = null;
     panel.hidden = true;
+    updateStickerScroll();
   }
   function refresh() {
     if (!active) return;
@@ -170,6 +177,7 @@ const townStickers = (() => {
   function tab(page) {
     for (const el of panel.querySelectorAll('[data-grid]')) el.hidden = el.dataset.grid !== page;
     for (const el of panel.querySelectorAll('[data-page]')) el.setAttribute('aria-pressed', String(el.dataset.page === page));
+    updateStickerScroll();
   }
   async function change(patch) {
     const session = active;
@@ -209,6 +217,7 @@ const townStickers = (() => {
     observer.disconnect();
     mine.querySelectorAll('[data-art]').forEach(el => el.remove());
     for (const { art, name } of entries) tile(mine, art, name);
+    updateStickerScroll();
   }
   for (const art of library) tile(find('[data-grid=builtin]'), art, stickerWord(artKey(art)));
   for (const art of arrows.keys()) tile(find('[data-grid=arrows]'), art, stickerWord(artKey(art)));
@@ -256,6 +265,7 @@ const townStickers = (() => {
     for (const img of document.querySelectorAll('img[data-sticker-unavailable="1"]')) img.alt = stickerWord('unavailable');
     for (const image of document.querySelectorAll('image[data-sticker-unavailable="1"]')) image.setAttribute('aria-label', stickerWord('unavailable'));
     clampPanel();
+    updateStickerScroll();
   }
   refreshLocale();
   NotePair.onChange(refreshLocale);
@@ -269,6 +279,7 @@ const townStickers = (() => {
     tab(arrows.has(model.art) ? 'arrows' : librarySet.has(model.art) ? 'builtin' : 'mine');
     refresh();
     panel.hidden = false;
+    updateStickerScroll();
     const r = el.getBoundingClientRect(), w = panel.offsetWidth, h = panel.offsetHeight;
     const right = r.left < w + 24;
     panel.style.left = bound(right ? r.right + 18 : r.left - w - 18, 6, innerWidth - w - 6) + 'px';
@@ -345,8 +356,7 @@ const townStickers = (() => {
     if (e.button !== 0 || drag || !editable() || piece?.busy) return;
     e.stopPropagation();
     e.preventDefault();
-    const model = piece?.model || random();
-    drag = { source, piece, paper, resizing, model, pointer: e.pointerId,
+    drag = { source, piece, resizing, model: piece?.model, pointer: e.pointerId,
       x: e.clientX, y: e.clientY, origin: source.getBoundingClientRect() };
     source.setPointerCapture(e.pointerId);
     select(paper?.id || null);
@@ -380,6 +390,7 @@ const townStickers = (() => {
       return;
     }
     if (!d.ghost) {
+      d.model ??= random();
       d.ghost = ghost(d.model);
       if (d.piece) d.source.classList.add('on-the-move');
     }
@@ -403,8 +414,7 @@ const townStickers = (() => {
     if (!editable()) return;
     if (!d.moved) {
       if (d.piece) openBoard(d.piece);
-      else if (d.paper) d.paper.addSticker(d.model);
-      else createOnBoard(d.model);
+      else nudgeKit(d.source);
       return;
     }
     if (d.resizing) {
@@ -412,6 +422,11 @@ const townStickers = (() => {
       return;
     }
     const { clientX: x, clientY: y } = e;
+    // 新贴纸拖回文具条或在纸面外松开时收回，不落到按钮下面。
+    if (!d.piece) {
+      const hit = document.elementFromPoint(x, y);
+      if (!viewport.contains(hit) || (hit.closest('.is-sketch') && !hit.closest('.sketch-stage'))) return;
+    }
     const target = resolveAt(x, y);
     if (target) {
       if (d.piece) target.editor.acceptSticker(d.model, target.point);
@@ -532,6 +547,7 @@ const townStickers = (() => {
     if (active?.paperId && !next.items.some(it => it.id === active.paperId && (floatId || !next.detached.includes(it.id)))) close();
     if (active) { refreshLibrary(); refresh(); }
   }
+  // 指针手势在松手时处理。保留键盘和辅助技术触发的无点击次数激活。
   kit.addEventListener('pointerdown', e => start(e, kit));
   kit.addEventListener('click', e => { if (!e.detail && editable()) createOnBoard(random()); });
   api.onSketchSticker?.(({ id, token, sticker, x, y, owner, workDate }) => {

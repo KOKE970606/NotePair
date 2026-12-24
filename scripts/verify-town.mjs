@@ -588,6 +588,14 @@ async function verifyInstalled(app, board) {
 
 /** 来信：有已寄出的信时小信封有封蜡；点开显示目录和信封；拆开一封看到标题与几条变化；都读过、放回后封蜡消失。 */
 async function verifyLetters(board) {
+  // 两封主机样例始终保留。随包信按实际桌面版本累计，补丁版可以一封也不新增。
+  const release = require('../desktop/release-letters.cjs').releaseLetters();
+  const lang = await board.eval("document.documentElement.lang === 'en' ? 'en' : 'zh'");
+  const expected = new Map([['v0.2.0', { title: '熊开始写信了', changes: 3 }], ['v0.1.0', { title: '熊来了', changes: 3 }]]);
+  for (const letter of release.letters) {
+    const copy = lang === 'en' ? letter.en : letter;
+    expected.set('v' + letter.number, { title: copy.title, changes: copy.changes.length });
+  }
   const admin = await fetch(`${base}/api/admin/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'seg1-admin' }) });
   const cookie = admin.headers.get('set-cookie').split(';')[0];
   const send = async letter => {
@@ -612,23 +620,26 @@ async function verifyLetters(board) {
   await board.eval("document.getElementById('letters').click()");
   const list = await waitFor('来信目录就绪，信仍封着', () => board.eval(`(() => {
     const rows = Array.from(document.querySelectorAll('#letterPile .letter-card'));
-    if (document.getElementById('letterStack').hidden || rows.length !== 2 || !document.querySelector('#letterCover .letter-envelope')) return null;
+    if (document.getElementById('letterStack').hidden || rows.length !== ${expected.size} || !document.querySelector('#letterCover .letter-envelope')) return null;
     return { titles: rows.map(c => c.querySelector('.letter-row-title').textContent),
       numbers: rows.map(c => c.querySelector('.letter-row-number').textContent),
       unread: rows.filter(c => c.classList.contains('is-unread')).length,
       drafts: document.querySelectorAll('#letterPile .letter-draft').length };
   })()`));
-  assert.deepEqual(list.titles, ['熊开始写信了', '熊来了']);
-  assert.deepEqual(list.numbers, ['v0.2.0', 'v0.1.0']);
-  assert.equal(list.unread, 2);
+  assert.deepEqual(new Set(list.numbers), new Set(expected.keys()));
+  assert.ok(list.numbers.indexOf('v0.2.0') < list.numbers.indexOf('v0.1.0'), '主机信按寄出时间倒序');
+  assert.deepEqual(list.titles, list.numbers.map(number => expected.get(number).title));
+  assert.equal(list.unread, expected.size);
   assert.equal(list.drafts, 0, '正式主机不露草稿');
+  assert.equal(await board.eval("document.getElementById('letterTheme').textContent"), release.theme[lang]);
   await shot(board, 'letters-1-stack.png');
   for (const [key, index] of [['ArrowRight', 1], ['ArrowLeft', 0]]) {
     await board.eval(`document.dispatchEvent(new KeyboardEvent('keydown',{key:${expr(key)}, bubbles:true}))`);
-    await waitFor('方向键预选时保持未读', () => board.eval(`document.activeElement === document.querySelectorAll('#letterPile .letter-card')[${index}] && document.querySelectorAll('#letterPile .is-unread').length === 2`));
+    await waitFor('方向键预选时保持未读', () => board.eval(`document.activeElement === document.querySelectorAll('#letterPile .letter-card')[${index}] && document.querySelectorAll('#letterPile .is-unread').length === ${expected.size}`));
   }
-  for (const [index, title] of [[0, '熊开始写信了'], [1, '熊来了']]) {
-    await board.eval(index ? "document.querySelectorAll('#letterPile .letter-card')[1].click()" : "document.getElementById('letterCover').click()");
+  for (const [index, number] of list.numbers.entries()) {
+    const { title, changes } = expected.get(number);
+    await board.eval(index ? `document.querySelectorAll('#letterPile .letter-card')[${index}].click()` : "document.getElementById('letterCover').click()");
     const sheet = await waitFor(`拆开「${title}」：看到标题与几条变化`, () => board.eval(`(() => {
       const paper = document.querySelector('#letterSheet .letter-sheet');
       if (!paper || document.getElementById('letterSheet').dataset.state !== 'open') return null; // 三拍走完才算拆开
@@ -638,7 +649,8 @@ async function verifyLetters(board) {
         tear: !!paper.querySelector('[aria-label*="撕"], .tear') };
     })()`), 8000);
     assert.equal(sheet.title, title);
-    assert.equal(sheet.changes, 3);
+    assert.equal(sheet.changes, changes);
+    assert.equal(await board.eval("document.getElementById('letterVersion').textContent"), release.version, '翻旧信仍显示当前桌面版本');
     assert.match(sheet.sign, /^(有熊|YouBear)$/);
     assert.ok(sheet.inside && sheet.width > 200, '信纸摊开在窗口里');
     assert.equal(sheet.tear, false, '来信不能撕');
@@ -648,7 +660,8 @@ async function verifyLetters(board) {
   }
   await waitFor('都读过：封蜡消失', () => board.eval("!document.getElementById('letters').classList.contains('has-unread')"));
   const reads = JSON.parse(await readFile(join(profile, 'letters-read.json'), 'utf8'));
-  assert.equal(reads.read.length, 2, '读过只记在本机 userData');
+  assert.equal(reads.read.length, expected.size, '读过只记在本机 userData');
+  for (const letter of release.letters) assert.ok(reads.read.includes(letter.key));
   await board.eval("document.getElementById('letterClose').click()");
   await waitFor('点叉收起来信', () => board.eval("document.getElementById('letterStack').hidden && document.getElementById('letterVeil').hidden"));
   console.log('PASS 来信：封蜡、预选、拆信、切换、已读后封蜡消失、读过记在本机');

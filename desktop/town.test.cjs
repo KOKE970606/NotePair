@@ -455,6 +455,13 @@ test('退出前画板和草图浮窗都要完整保存，只有单贴编辑检�
   });
   assert.equal((await saving).ok, false, '浮窗还没存好时不能退出');
   assert.deepEqual(requests, [['town:flush-request', undefined], ['town:flush-request', undefined]]);
+  const upgrade = h.controller.flushForUpgrade();
+  for (const win of [board, float]) {
+    const [channel, token, id, forUpgrade] = win.webContents.sent.at(-1);
+    assert.deepEqual([channel, id, forUpgrade], ['town:flush-request', undefined, true]);
+    h.ipc.emit('town:flush-ready', h.event(win), token, win !== float);
+  }
+  assert.equal((await upgrade).ok, false);
 });
 
 test('小镇看历史时仍可撕今天的浮窗，保存途中关闭不等已销毁的窗口回执', async t => {
@@ -1728,7 +1735,7 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   controller.shutdown();
 });
 
-if (process.argv.includes('--browser')) test('涂鸦板缩放角可连续跨屏上下拉，板内独立滚动，最底下的字和把手可见', async t => {
+async function sketchBrowser(t, start = {}) {
   const browser = await require('playwright').chromium.launch({
     channel: 'chrome', headless: true, args: ['--allow-file-access-from-files'],
   });
@@ -1738,7 +1745,8 @@ if (process.argv.includes('--browser')) test('涂鸦板缩放角可连续跨屏�
   page.on('pageerror', e => errors.push(e.message));
   await page.route(/^https?:/, route => route.abort());
   const body = JSON.stringify({ kind: 'sketch', v: 1, title: '长纸', canvasHeight: 20_000, edges: [], strokes: [],
-    shapes: [{ id: 'end', kind: 'rect', text: 'Last line', x: 55, y: 19_848, h: 76, w: 125, fontSize: 16, seed: 11 }] });
+    shapes: [{ id: 'start', kind: 'rect', text: 'First line', x: 100, y: 90, h: 80, w: 120, fontSize: 16, seed: 10, ...start },
+      { id: 'end', kind: 'rect', text: 'Last line', x: 55, y: 19_848, h: 76, w: 125, fontSize: 16, seed: 11 }] });
   await page.addInitScript(({ body, color }) => {
     window.notePairLocale = { initial: 'zh-CN', onChange() {} };
     const today = '2026-12-22';
@@ -1750,6 +1758,8 @@ if (process.argv.includes('--browser')) test('涂鸦板缩放角可连续跨屏�
     window.doubearTown = new Proxy({
       get: async () => sample, dayMeta: async () => ({}), onMotion: null, passThrough: null,
       onState(fn) { window.refresh = () => fn(sample); },
+      onFlushRequest(fn) { window.canInstallUpdate = () => { window.reply = null; fn('test', undefined, true); return window.reply; }; },
+      flushReady(token, ok) { if (token === 'test') window.reply = ok; },
       patch(change) { patches.push(change); Object.assign(paper, change); refresh(); return { ok: true }; },
     }, { get: (o, k) => k in o ? o[k] : () => Promise.resolve(null) });
   }, { body, color: SKETCH_COLOR });
@@ -1758,11 +1768,178 @@ if (process.argv.includes('--browser')) test('涂鸦板缩放角可连续跨屏�
   const stage = page.locator('.sketch-stage');
   const note = page.locator('.note.is-sketch'), smaller = page.locator('.zoom-out');
   const original = await note.boundingBox();
+  assert.equal(await smaller.isVisible(), false);
+  return { page, stage, note, smaller, original, body, errors };
+}
+
+if (process.argv.includes('--browser')) test('文字编辑纸按需放大、保留原稿与纯文本，仅在改好时点亮对应文字', async t => {
+  const lines = Array.from({ length: 50 }, (_, i) => '• 第 ' + (i + 1) + ' 项\t核对这段计划的图稿、说明和排版。');
+  const text = lines.slice(0, 6).join('\n');
+  const { page, stage, note, errors } = await sketchBrowser(t, {
+    kind: 'text', text, w: 428, h: 138, textColor: '#804832', highlight: true,
+  });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    window.updates = [];
+    document.addEventListener('animationstart', e => {
+      if (e.animationName === 'sketch-ink-update') updates.push(e.target.parentNode.dataset.shapeId);
+    });
+  });
+  const card = note.locator('.sketch-text-card'), field = card.locator('textarea');
+  const open = async () => {
+    const box = await stage.boundingBox();
+    await page.mouse.dblclick(box.x + 126, box.y + 100);
+    await field.waitFor({ state: 'visible' });
+  };
+  const fits = () => field.evaluate(el => el.scrollHeight <= el.clientHeight + 1);
+  const ink = () => field.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.fontSize, style.color, style.textAlign];
+  });
+  assert.equal(await page.evaluate(() => canInstallUpdate()), true, '只把面板留在前台不阻止空闲安装');
+  await open();
+  assert.equal(await field.inputValue(), text);
+  assert.equal(await fits(), true);
+  assert.deepEqual(await ink(), ['15px', 'rgb(42, 36, 32)', 'left']);
+  assert.ok((await card.boundingBox()).y >= (await stage.boundingBox()).y + 228);
+  assert.equal(await note.locator('[data-shape-id="start"] .shape-text').isVisible(), true);
+  await card.locator('[data-size="lg"]').click();
+  await card.locator('.card-color-dot[data-color="#ffffff"]').click();
+  assert.deepEqual(await ink(), ['15px', 'rgb(42, 36, 32)', 'left']);
+  await page.keyboard.press('Escape');
+  await open();
+  await page.keyboard.press('Control+Enter');
+  assert.deepEqual(await page.evaluate(() => [patches.length, updates]), [0, []]);
+  await open();
+  await field.fill(lines.slice(0, 20).join('\n'));
+  assert.equal(await page.evaluate(() => canInstallUpdate()), false, '不能替用户提交编辑纸');
+  assert.equal(await field.inputValue(), lines.slice(0, 20).join('\n'));
+  assert.equal(await page.evaluate(() => patches.length), 0);
+  assert.equal(await fits(), true);
+  const centered = await card.boundingBox();
+  assert.ok(Math.abs(centered.y + centered.height / 2 - 395) < 1);
+  assert.ok(Math.abs(centered.x + centered.width / 2 - 550) < 1);
+  await page.setViewportSize({ width: 720, height: 510 });
+  await field.fill(lines.join('\n'));
+  assert.equal(await fits(), false);
+  const narrow = await card.boundingBox();
+  assert.ok(narrow.x >= 10 && narrow.y >= 10 && narrow.x + narrow.width <= 710 && narrow.y + narrow.height <= 500);
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => patches.length === 1);
+  assert.equal(await page.evaluate(() => canInstallUpdate()), true);
+  assert.deepEqual(await page.evaluate(() => updates), ['start']);
+  await open();
+  assert.deepEqual(await field.evaluate(el => [el.selectionStart, el.scrollTop]), [0, 0]);
+  await page.keyboard.press('Control+End');
+  await page.waitForFunction(() => document.querySelector('.sketch-card-textarea').scrollTop > 0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => patches.length === 2);
+  assert.equal(await page.evaluate(() => JSON.parse(paper.body).shapes[0].text), text);
+  await page.setViewportSize({ width: 1100, height: 790 });
+  await open();
+  await field.fill(text + '已核对');
+  const box = await stage.boundingBox();
+  await page.mouse.click(box.x + 50, box.y + 120);
+  await page.waitForFunction(() => patches.length === 3);
+  assert.deepEqual(await page.evaluate(() => updates), ['start', 'start']);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open();
+  await field.fill(text);
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => patches.length === 4);
+  assert.deepEqual(await page.evaluate(() => updates), ['start', 'start']);
+  assert.deepEqual(errors, []);
+});
+
+if (process.argv.includes('--browser')) test('涂鸦板 Ctrl 滚轮锚定原稿、左键平移，不打断文字、误选、落笔或占用撤销', async t => {
+  const { page, stage, note, smaller, original, errors } = await sketchBrowser(t);
+  // 在未激活的纸上滚动不抢焦点。用浏览器的 SVG 变换独立反算鼠标下的原稿点。
+  const box = await stage.boundingBox();
+  const x = box.x + 160, y = box.y + 130;
+  const offsets = () => stage.evaluate(el => [el.scrollLeft, el.scrollTop]);
+  const anchor = () => stage.evaluate((el, [x, y]) => {
+    const matrix = el.querySelector('svg').getScreenCTM();
+    const p = new DOMPoint(x, y).matrixTransform(matrix.inverse());
+    return [matrix.a, matrix.d, p.x, p.y];
+  }, [x, y]);
+  const pan = async (dx, dy) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  const wheelTo = async (delta, percent) => {
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, delta);
+    await page.waitForFunction(p => document.querySelector('.sketch-zoom').textContent === p + '%', percent, { timeout: 3000 });
+  };
+  await page.keyboard.down('Control');
+  await wheelTo(-120, 110);
+  const [sx, sy, px, py] = await anchor();
+  assert.ok(Math.abs(sx - 1.1) < .001 && sx === sy && Math.hypot(px - 160, py - 130) < 1);
+  assert.equal(await smaller.isVisible(), false);
+  assert.deepEqual(await offsets(), [16, 13]);
+  await pan(-24, -33);
+  assert.deepEqual(await offsets(), [40, 46]);
+  await pan(14, 12);
+  assert.deepEqual(await offsets(), [26, 34]);
+  assert.equal(await note.locator('.ui-hit-handle').count(), 0, '从图形上起拖不能误选');
+  await page.keyboard.press('0');
+  await page.keyboard.up('Control');
+  assert.equal(await page.locator('.sketch-zoom').textContent(), '100%');
+  assert.deepEqual(await note.boundingBox(), original);
+  await stage.evaluate(el => el.scrollTo(0, 0));
+  await page.mouse.dblclick(x, y);
+  const field = note.locator('.sketch-card-textarea');
+  await field.selectText();
+  await page.keyboard.down('Control');
+  await page.mouse.move(x + 220, y + 40);
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction(() => document.querySelector('.sketch-zoom').textContent === '110%');
+  await page.mouse.down();
+  await page.mouse.move(x + 220, y + 20);
+  await page.mouse.up();
+  await page.keyboard.up('Control');
+  assert.deepEqual(await field.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 0, 10]);
+  await page.keyboard.press('Escape');
+  const pen = note.locator('.tool-item[data-tool="pen-fine"]');
+  await pen.click();
+  await page.keyboard.press('Control+0');
+  await stage.evaluate(el => el.scrollTo(0, 0));
+  await page.keyboard.down('Control');
+  await wheelTo(-120, 110);
+  await pan(-20, -30);
+  assert.deepEqual(await offsets(), [36, 43]);
+  assert.equal(await note.locator('.stroke-path').count(), 0);
+  await pan(90, 90);
+  await wheelTo(120, 100);
+  assert.deepEqual(await offsets(), [0, 0], '原稿点不可达时停在纸边');
+  await page.keyboard.up('Control');
+  assert.deepEqual(await note.boundingBox(), original);
+  assert.deepEqual(await page.evaluate(() => [patches.length, viewport.scrollTop]), [0, 0]);
+  // 松开 Ctrl 后仍用原画笔。再次平移后一步撤销应直接去掉这一笔。
+  await page.mouse.down();
+  await page.mouse.move(x + 80, y + 20, { steps: 4 });
+  await page.mouse.up();
+  assert.equal(await note.locator('.stroke-path').count(), 1);
+  await page.keyboard.down('Control');
+  await pan(0, -40);
+  assert.deepEqual(await offsets(), [0, 40]);
+  await page.keyboard.press('z');
+  await page.keyboard.up('Control');
+  assert.equal(await note.locator('.stroke-path').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+if (process.argv.includes('--browser')) test('涂鸦板缩放角可连续跨屏上下拉，板内独立滚动，最底下的字和把手可见', async t => {
+  const { page, stage, note, smaller, original, body, errors } = await sketchBrowser(t);
+  await note.click({ position: { x: 80, y: 80 } });
   assert.equal(await smaller.isVisible(), true);
   await smaller.click();
   await smaller.click();
   const small = await note.boundingBox();
-  assert.deepEqual(small, { ...original, width: original.width * .75, height: original.height * .75 });
+  assert.deepEqual(small, original);
   assert.equal(await page.locator('.sketch-zoom').textContent(), '75%');
   assert.equal(await page.locator('.sketch-svg').evaluate(el => el.getBoundingClientRect().height), 15000);
   await page.mouse.move(small.x + 100, small.y + 90);
@@ -1777,7 +1954,9 @@ if (process.argv.includes('--browser')) test('涂鸦板缩放角可连续跨屏�
   assert.deepEqual(await note.boundingBox(), original);
   assert.equal(await page.evaluate(() => patches.length), 0);
   await stage.evaluate(el => { el.scrollTop = 0; });
-  await stage.dispatchEvent('wheel', { ctrlKey: true, deltaY: 1350 });
+  await page.mouse.move(small.x + 100, small.y + 90);
+  await page.mouse.wheel(0, 1350);
+  await page.waitForFunction(() => document.querySelector('.sketch-stage').scrollTop === 1350);
   assert.deepEqual(await page.evaluate(() => [paper.height, viewport.scrollTop]), [360, 0]);
   const drag = async (down, reached) => {
     const box = await page.locator('.is-sketch > .resize').boundingBox();
@@ -1941,7 +2120,7 @@ test('便利贴与涂鸦板纸面标记：菜单仅今天/浮窗显示，单机�
   assert.doesNotMatch(townCss, /menu-item\.is-active/, '菜单取消态去掉底色和 ✓');
   assert.match(themeCss, /\.note\.is-detached > \.note-stickers,\s*\n\[data-looseleaf="board"\]\.is-folded \.note > \.note-stickers \{ display: none; \}/, '抽离与折叠时隐藏贴纸排');
   assert.match(themeCss, /\.note \.note-sticker\.is-fresh \{ animation: star-stick/, '三枚贴纸复用 star-stick 落纸动效');
-  assert.match(sketchCss, /\.note\.is-sketch\[data-sticker-count="3"\] \.sketch-title-corner \{ left: 90px; \}/, '涂鸦板按贴纸数量避让标题');
+  assert.match(sketchCss, /\.note\.is-sketch\[data-sticker-count="3"\] \.sketch-title-corner \{ left: 90px; max-width: calc\(50% - 116px\); \}/, '三枚贴纸时标题右移，并给中央拖动把手留出空间');
   assert.match(sketchJs, /setAutoCarry\(on\)/, '涂鸦板暴露 setAutoCarry');
   assert.match(sketchJs, /setSkipReview\(on\)/, '涂鸦板暴露 setSkipReview');
   assert.match(editorJs, /setAutoCarry\(on\)/, '便签编辑器暴露 setAutoCarry');

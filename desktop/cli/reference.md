@@ -10,9 +10,9 @@
 
 智能体操作 NotePair 只用 CLI，核对结果也一样。缺命令时说明未完成的部分，不用 Computer Use 代办。随手记见[白皮书](guide.md)。
 
-**默认连接正在运行的版本。** 单机版可在安装目录运行 `.\resources\node.exe .\resources\app\cli\doubear.cjs drink water milk`。同时运行多个版本时，用 `--target solo`、`--target client`、`--target personal` 或 `--check` 指定其中一个。没有明确目标时不写入。指定目标无法连接时不会改连别的版本。
+**默认连接正在运行的版本。** 官方单机版和官方 0.7 自部署客户端可在安装目录运行 `.\resources\node.exe .\resources\app\cli\doubear.cjs drink water milk`。同时运行多个版本时，用 `--target solo`、`--target client`、`--target personal` 或 `--check` 指定其中一个。没有明确目标时不写入。指定目标无法连接时不会改连别的版本。
 
-**安全退出**　脚本和桌面端都要用本次 `codex/personal` 0.6.17 定制版，同版本号的旧包也不支持。仅在用户明确要求退出或授权需要退出的升级时，才用 `doubear quit` 或 `notepair quit`。只接受上面的目标选项。单机版可在安装目录运行 `.\resources\node.exe .\resources\app\cli\doubear.cjs --target solo quit`。
+**安全退出**　脚本和桌面端都要用含退出命令的 `codex/personal` 定制版，同版本号的旧包也不支持。仅在用户明确要求退出或授权需要退出的升级时，才用 `doubear quit` 或 `notepair quit`。只接受上面的目标选项。单机版可在安装目录运行 `.\resources\node.exe .\resources\app\cli\doubear.cjs --target solo quit`。
 
 桌面端等前面的操作完成，核对当前账号，再按菜单「退出 NotePair」的流程保存和清理。无法确认保存时会取消退出并报错。脚本收到保存回执并确认目标主进程已退出，才返回 `{"ok":true,"quit":true}`。缺回执、超时、多开未指定目标或遇到旧版时，都不能报告成功。先核对结果，不盲目重发，不强制结束进程。安装升级前另查相关进程是否都已退出。
 
@@ -346,7 +346,7 @@ node $pen --check note read --id $p.id
 
 普通便利贴与涂鸦板均支持以下两个标记。
 
-- `--auto-carry` / `--no-auto-carry`：开启后每天打开手账时幂等复制到当天并尽量保留原位（仅当与今天已有纸张重叠时向下顺移），新副本保留该标记形成持续接力；取消标记或撕掉当天副本即停止接力，不会从旧日子复活。
+- `--auto-carry` / `--no-auto-carry` 控制自动带到明天。每天打开手账时，每张纸只复制一次。新副本从今天面板上方的空位开始排，按原来的上下顺序摆放，同排能放下就从左到右并排。副本保留标记。取消标记或撕掉当天副本即停止接力，不会从旧日子复活。
 - `--skip-review` / `--no-skip-review` 开启后该贴（含贴内图片）或涂鸦板不进入每日整理与记忆唤起。普通贴和涂鸦板仍可单独加星，标记为待整理进知识库。
 - 支持命令：`note create`、`note update`（可仅改标记）、`sketch create`、`sketch update`（可仅改标记）、`sketch patch`（可仅改标记，不必传 `--json`）。
 - 读回时，`note list/read`、`sketch list/read` 与 `journal day` 均返回布尔字段 `autoCarry` 和 `skipReview`；改写正文或用 `sketch patch` 修改内容时，未指定的既有标记自动保留。

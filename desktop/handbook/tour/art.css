@@ -1,0 +1,314 @@
+/* 两幕共用一张手绘涂鸦板。 */
+.npa {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: url(../../../assets/looseleaf/paper-grain.svg);
+  color: #443630;
+  font: 18px/1.4 var(--hand);
+}
+.npa * {
+  box-sizing: border-box;
+}
+.npa-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 54px;
+  padding: 0 25px;
+  color: #3a6399;
+  font-size: 18px;
+}
+.npa-top > span:last-child {
+  color: #9a5c3b;
+}
+.npa-page {
+  position: absolute;
+  inset: 54px 21px 19px;
+  background: #fffefa;
+  box-shadow:
+    0 3px 7px #72593729,
+    0 0 1px #897d62a8;
+  border-radius: 6px;
+  padding: 16px 25px;
+  isolation: isolate;
+}
+.npa-page:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url(../../../assets/looseleaf/paper-grain.svg);
+  opacity: 0.36;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.npa-title {
+  font: 26px var(--hand);
+  position: relative;
+  padding-inline: 3px;
+  display: inline-block;
+  line-height: 34px;
+  isolation: isolate;
+}
+.npa-mark {
+  background: linear-gradient(176deg, #0000 0, #0000 55%, #fbde8c 55% 89%, #0000 90%);
+}
+.npa-title:before,
+.npa-kicker:before,
+.npa-q:before {
+  content: '';
+  position: absolute;
+  inset: 55% -3px 8%;
+  z-index: -1;
+  rotate: -1deg;
+  background: #ffe18b;
+  clip-path: polygon(1% 15%, 98% 0, 100% 74%, 97% 82%, 97% 97%, 1% 89%, 2% 64%, 0% 73%);
+}
+.npa-bloom {
+  position: absolute;
+  top: 12px;
+  right: 23px;
+  width: 43px;
+  height: 43px;
+  rotate: 14deg;
+}
+.npa-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 38px;
+  margin-top: 14px;
+  height: 97px;
+  position: relative;
+}
+.npa-cols:after {
+  content: '';
+  position: absolute;
+  left: 49.5%;
+  top: 7px;
+  bottom: 7px;
+  border-left: 1px dashed #bdb3a0;
+  rotate: -2deg;
+}
+.npa-kicker {
+  position: relative;
+  isolation: isolate;
+  font: 19px var(--hand);
+  display: inline-block;
+  padding-inline: 5px;
+  margin-bottom: 4px;
+}
+.npa-kicker:before {
+  background: var(--c);
+  inset: 43% -2px 8%;
+}
+.npa-line {
+  font-size: 17px;
+  line-height: 27px;
+}
+.npa-line:before {
+  content: '';
+  display: inline-block;
+  border: 1px solid #735742;
+  background: var(--c);
+  margin: 0 9px 2px 4px;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+}
+.npa-flow {
+  position: absolute;
+  top: 164px;
+  left: 25px;
+  right: 23px;
+  height: 77px;
+}
+.npa-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 3px;
+}
+.npa-box {
+  display: grid;
+  place-items: center;
+  position: relative;
+  font: 17px var(--hand);
+  height: 39px;
+  width: 105px;
+  rotate: var(--r);
+  background: var(--c);
+  border: 1.5px solid #625449;
+  border-radius: 6% 4% 9% 5%/12% 18% 10% 17%;
+  box-shadow: 1px 2px 0 #6c4e2919;
+}
+.npa-box:last-child {
+  border-radius: 57% 49% 53% 44%/49% 54% 48% 47%;
+  width: 91px;
+}
+.npa-arrow {
+  width: 41px;
+  height: 17px;
+}
+.npa-thumb {
+  position: absolute;
+  inset: 256px 24px 19px;
+  display: flex;
+  align-items: center;
+  gap: 26px;
+}
+.npa-thumb svg {
+  width: 322px;
+  flex-shrink: 0;
+  display: block;
+  border-radius: 4px;
+  rotate: -0.55deg;
+}
+.npa-cap {
+  font-size: 18px;
+  line-height: 1.56;
+  color: #3f6170;
+  rotate: -2deg;
+  position: relative;
+}
+.npa-cap > div {
+  margin: 0 0 6px;
+  color: #995342;
+  font-size: 17px;
+}
+.npa-cap:after {
+  content: '♡';
+  color: #ba694e;
+  margin-left: 7px;
+}
+.npa-bg,
+.npa-source,
+.npa-library,
+.npa-sheet,
+.npa-original {
+  position: absolute;
+  inset: 0;
+}
+.npa-bg {
+  background: #f7f4eb;
+}
+.npa-library {
+  width: 100%;
+  height: auto;
+}
+.npa-highlight {
+  position: absolute;
+  transform-origin: left;
+  background: #ffd760a6;
+  mix-blend-mode: multiply;
+  clip-path: polygon(1% 10%, 37% 5%, 100% 0, 99% 50%, 100% 92%, 0 100%, 1% 56%, 0 65%);
+}
+.npa-original {
+  width: 409px;
+  height: 228px;
+  margin: auto;
+  background: #fff2bb url(../../../assets/looseleaf/paper-grain.svg);
+  box-shadow: 1px 4px 10px #59462b30;
+  rotate: -2.3deg;
+  padding: 26px 30px;
+  isolation: isolate;
+}
+.npa-original:before {
+  content: '';
+  position: absolute;
+  left: 155px;
+  top: -12px;
+  width: 105px;
+  height: 25px;
+  rotate: 4deg;
+  background: repeating-linear-gradient(121deg, #fff1 0 5px, transparent 6px 13px), #9ecabbde;
+  clip-path: polygon(0 0, 100% 2%, 98% 26%, 100% 58%, 98% 88%, 99% 100%, 0 99%, 2% 70%, 0 53%, 2% 30%);
+}
+.npa-original small {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  color: #85694c;
+}
+.npa-original strong {
+  font: 24px var(--hand);
+  display: block;
+  padding: 7px 0 10px;
+}
+.npa-original .npa-quote {
+  font-size: 22px;
+  line-height: 40px;
+  margin-left: 7px;
+}
+.npa-original .npa-quote:last-child {
+  color: #9a462e;
+  margin-left: 38%;
+}
+.npa-source {
+  background: #332a1c24;
+}
+.npa-poster .npa-page {
+  padding: 12px 26px;
+}
+.npa-poster .npa-bloom {
+  top: 8px;
+}
+.npa-poster small {
+  font-size: 16px;
+  letter-spacing: 0.3px;
+  display: inline-block;
+  margin-left: 20px;
+  color: #766858;
+}
+.npa-picture {
+  position: absolute;
+  left: 26px;
+  right: 26px;
+  top: 59px;
+  height: 248px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.npa-picture svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.npa-qa {
+  position: absolute;
+  left: 31px;
+  top: 321px;
+  right: 28px;
+  font-size: 22px;
+  display: flex;
+  gap: 60px;
+  align-items: center;
+}
+.npa-q {
+  position: relative;
+  isolation: isolate;
+  color: #a14531;
+}
+.npa-poster .npa-credit {
+  position: absolute;
+  left: 34px;
+  bottom: 19px;
+  color: #887866;
+  font-size: 15px;
+}
+.npa:lang(en) .npa-title {
+  font-size: 23px;
+}
+.npa:lang(en) .npa-line,
+.npa:lang(en) .npa-box,
+.npa:lang(en) .npa-cap {
+  font-size: 16px;
+}
+.npa:lang(en) .npa-qa {
+  font-size: 20px;
+  gap: 44px;
+}
+.npa:lang(en) .npa-original .npa-quote:last-child {
+  margin-left: 21%;
+}

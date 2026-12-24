@@ -141,8 +141,14 @@ footer { color: var(--soft); font-size: 13px; }
   <p>图片副本沿用原图备份，<code>note_assets.wall_only=1</code> 隔离手账和每日整理。<code>codex_photo_results</code> 保存指纹与处理结果。旧库 <code>codex_photo_budget</code> 保留且停用。关闭开关或撕掉副本不改原图。</p>
   <p>开发检核用 <code>检核单机版.bat</code> → <code>check-solo.mjs</code> → <code>main.cjs --solo-check</code>。仅开发环境启用，每次在 <code>.tmp/solo-check/</code> 下开新目录，直接打开面板和设置，不启用收纳盒。收起面板时退出。</p>
   <p><strong>自部署版</strong>　主机 ZIP 监听本机 16831，也可主动选择可信局域网。管理页仅主机本机可用。客户端填写地址并登录。主机和客户端分别使用本机应用数据目录里的 <code>DouBearHost\journal</code> 和 <code>DouBearClient</code>。</p>
-  <p>以上两种公开包均手动更新。下图的 6820 端口及签名更新流程适用于原开发与签名部署。</p>
-  <p><code>scripts/release-public.mjs</code> 为新版公开发行准备中英文说明和四个附件，包括单机安装包、自部署客户端安装包、主机 ZIP 与 <code>SHA256SUMS.txt</code>。历史版本的短片保持原样，新版无需准备或上传视频。</p>
+  <p>旧公开包需先备份、手动升级一次。下图的 6820 端口与内部签名流程仍只用于原开发与自用部署。</p>
+  <p><strong>17 / 17B · 官方更新，待两地实测</strong>　Windows x64 的 <code>officialUpdate</code> 固定验收或正式渠道和公钥。验收只查专用预发布，正式只查稳定版。0.7.1 起单机与主机启动器并行查 GitHub 和腾讯 CNB。单机可在托盘关闭。CNB 直接取最新签名清单，无需登录。两站分别验签，取较高版本，同版签名冲突则暂停。按已签版本下载，断流可换源，文件名、字节数和 SHA-256 须与原签名一致。配套客户端只跟随自己的健康主机。</p>
+  <p><strong>0.7.2 · 官方桌面更新包裹</strong>　手账就绪约 5 秒后查新，恢复联网补查。单机每 10 分钟查稳定版，客户端每 30 秒查已连接的主机。按缺失的新旧包大小计进度，核验后点亮有熊和顶栏的包裹。沿用 <code>pet:update</code> 和 <code>town:update</code>。点击可立即申请换版。自动安装在启动前两分钟等闲置 10 秒，平时 3 分钟，前台阅读 15 分钟。安装前复查来源和签名，等待保存和同步。<code>town:flush-request</code> 通过可选的 <code>forUpgrade</code> 标志查询是否可交稿，遇到编辑纸、输入或手势就等待，不替用户提交。单机另需备份并停服。独立助手换包，安装小纸只观察。通常重开后确认服务、账号和面板健康，显示短暂版本标签。主动退出时安装后保持关闭，<code>pending-open.json</code> 留待下次手动打开时确认。启动失败按安全条件退回原程序，保留手账。</p>
+  <p><strong>自部署主机</strong>　0.7.1 起 <code>Start.bat</code>（仅本机）或 <code>Start-LAN.bat</code>（可信局域网）→ <code>host-console.mjs</code> → <code>host-launcher.ts</code> → 独立 Node 服务。监听、健康检查和激活通过后，启动器用 IPC 发送 <code>console-ready</code> 及端口。窗口按系统语言分列本机管理页和客户端地址，局域网模式另列网卡与私网地址。管理页仅限本机。Ctrl+C 发送 <code>console-stop</code>，窗口断开也停服。原始输出写入 <code>DouBearHost\logs\host.log</code>。管理页通过 <code>GET /api/admin/host-update</code> 获取状态。原 0.7.0 启动器只查 GitHub，国内从 0.7.1 全新部署。每次由本机管理员同源 POST 确认 → 再查目标签名 → 验签并缓存主机和客户端 → 等保存、备份、停服 → 启动并在本机检查版本与账号接口 → 健康后开放服务。<code>DouBearHost\updates</code> 存放按渠道分开的缓存和 <code>active.json</code>。失败回到可用程序，保留原库。</p>
+  <p>客户端经 <code>GET /api/official-update/manifest</code> 和 <code>GET /api/official-update/client?version=X.Y.Z</code> 查新、下载并独立验签。离线重连可补更，同版不重装。仅在主机明确没有旧包时才从公开源补齐原版用于恢复。单机、主机、客户端在各自更新目录以 <code>source-*.json</code> 记录清单和包的实际来源。记录不参与安装判断。</p>
+  <p><strong>17C · 本机单机打包，开发中</strong>　<code>build-local-solo.ps1 -Pair</code> 首次配对仓库、分支和本机公钥。首次手动安装确认后仍用原单机手账。安装器在当前用户的 <code>Software\NotePair\Standalone</code> 记来源，<code>app-config.json</code> 中 <code>localBuild</code> 带来源和公钥。用户目录下的 NotePairKeys 存受保护的密钥，NotePairBuilds 按来源和版本存签名清单和安装包。</p>
+  <p>已配对单机版查新 → 空闲时核验新旧包 → 等待各窗口保存和同步 → 外部助手就绪 → 父子 IPC <code>before-upgrade</code> 请求发布前备份 → <code>upgrade-backup</code> 确认成功 → 复查保存并停止内置服务 → 外部助手等旧进程退出、再次验包、安装、重开 → 服务、账号和面板就绪。开关、助手和结果在 <code>DouBearSolo\updates</code>。失败后只在目标安全时恢复旧程序，不自动覆盖手账。见<a href="卡17C-本机升级检核.md">隔离检核步骤</a>。</p>
+  <p><code>scripts/release-public.mjs</code> 生成中英文发行说明。0.7.0 共五个附件，0.7.1 起共八个。单机、配套客户端和主机各构建一次，手动下载用带版本号的 NotePair 文件名，自动更新与旧链接保留 DouBear 固定名。每对文件核对大小和 SHA-256。全部程序列入 <code>SHA256SUMS.txt</code>，签名清单 <code>NotePair-update.json</code> 仍只列三个固定名。历史版本的短片保持原样，新版无需准备或上传视频。</p>
   <h2>全貌：桌面程序、主机与本机命令行</h2>
   <p class="lead">桌面程序里，页面只管画和接手势；真正存东西、和主机说话的是主进程。主机只有一个 Node 进程，内容都在一个 SQLite 库里。</p>
   <figure>
@@ -208,7 +214,7 @@ footer { color: var(--soft); font-size: 13px; }
   <ul class="keep">
     <li>页面拿不到主机地址和登录凭据。登录用的 cookie 只在主进程里读，所以页面就算出了问题，也偷不走你的登录。</li>
     <li><a href="../desktop/cli/guide.md">本机智能体</a>用 Node 24 运行 <code>cli/doubear.cjs</code>，通过随机 Windows 命名管道向桌面主进程发 <code>POST /pen</code>，不另开 TCP 端口。当前桌面资料目录的 <code>pen-session.json</code> 保存实例编号和独立口令，正常退出清除。能读取它的程序可以调用这些动作。</li>
-    <li><strong>收纳盒</strong>沿用同一条命名管道。<code>tray list</code> 只列项目编号、名称、类型、扩展名和盒子归属。还没有收纳盒时，首次通过 CLI 盘点桌面会按需启动 <code>tray-helper.exe</code>。列出清单和预览方案都不会打开桌面舞台，也不会隐藏原生图标。调用方 AI 负责分类和征求同意。<code>tray plan</code> 把预览留在主进程内存，<code>tray apply</code> 复查账号、项目与盒子状态后一次保存本机收纳关系。桌面舞台改名会改变清单版本，旧预览不能执行。CLI 仍不改文件名，也无文件删除或移动。检核同样连接真实桌面。</li>
+    <li><strong>收纳盒</strong>沿用同一条命名管道。<code>tray list</code> 只列项目编号、名称、类型、扩展名和盒子归属。还没有收纳盒时，首次通过 CLI 盘点会按需启动 <code>tray-helper.exe</code>。盘点和预览都保留原生图标，不创建桌面舞台。调用方 AI 负责分类和征求同意。<code>tray plan</code> 把预览留在主进程内存，<code>tray apply</code> 复查账号、项目与盒子状态后一次保存本机收纳关系。用户确认并应用方案建成首个收纳盒后，才切换到桌面舞台。桌面舞台改名会改变清单版本，旧预览不能执行。CLI 仍不改文件名，也无文件删除或移动。检核同样连接真实桌面。</li>
     <li>初次对接用只读 <code>status</code> 核对桌面与主机账号。可选的 <code>doubear</code>、<code>notepair</code> 是同一份本机 CLI 的 npm 入口，沿用下述会话。联系不上主机、登录失效、账号变化分别提示。旧桌面合并报错时不推断原因。</li>
     <li>个人分支的 <code>quit</code> 沿用原管道排队、核对账号，和菜单共用保存及退出流程。保存失败会保留窗口。保存成功并收尾后，桌面端发出回执，再调用 <code>app.quit()</code>。配套 CLI 还要确认原主进程已经退出，断线或超时不算成功。</li>
     <li>智能体操作手账与核对结果只用 CLI。多份会话仅探测管道，指定目标不改连。<code>pen.cjs</code> 通过主机核对账号并串行处理。<code>note task</code> 按版本与行号改进度或加急，<code>note float</code> 复用桌面浮窗。当天的贴、涂鸦板、胶带、相纸、饮品经本机暂存补交。历史可补选天气与心情。</li>
@@ -227,9 +233,12 @@ footer { color: var(--soft); font-size: 13px; }
     <li>信封左边的使用手册经 <code>town:open-handbook</code> 打开独立窗口（<code>handbook-window.cjs</code>）。收起面板不影响演示，重复打开聚焦原窗。<code>handbook/preload.cjs</code> 只同步语言和请求关闭本窗（<code>handbook:close</code>）。演示用本地样例，不调用 CLI 或模型。</li>
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。面板与照片墙按本机保存日共享序号，串行另存，独占创建文件。永久删除前由原生对话框确认。</li>
     <li>开发版照片墙用 <code>scope=wall</code> 读独立相纸和仍被涂鸦板图片组件引用的原图。先按日期筛选，同大小候选按 SHA-256 合并展示，取最新一份和范围内标签并集。摘要仅缓存在内存。全墙改签跨日期生效，选日期后只改当天，永久删除排除板内图片与多份同图。熊 CLI 用 <code>scope=all</code> 逐份核对，板图带 <code>sketchId</code>，不参与删除和清理。</li>
-    <li>面板和涂鸦板的图片与贴纸同层，都在文字上方。涂鸦板的命中与导出跟随绘制顺序，笔迹和连线在上方。每板视图比例只在编辑器内生效。左上角常驻「− 100% ＋」，点百分比复原，滚轮照常滚动。外框与纸面同步缩放，外框受面板可用宽度和浮窗边界约束，溢出内容在板内滚动。预览与导出按原纸坐标绘制。</li>
+    <li>照片墙保存备注成功后和知识库共用收回动效。<code>town:viewport</code> 上报相机和书本位置，抽屉折起时回抽屉，面板收起时回有熊。保存失败保留草稿。换号、失权或退出直接关窗。</li>
+    <li>面板上下沿在仍有内容的方向显示全宽渐隐。涂鸦板盖在独立相纸和贴纸上方，菜单在上层。板内图片与贴纸同层，都在文字上方。涂鸦板的命中与导出跟随绘制顺序，笔迹和连线在上方。每板视图比例只在编辑器内生效。板面激活后右上角菜单左边才显示「− 100% ＋」，失活保留倍率，点百分比复原，普通滚轮照常滚动。按钮与键盘以可见中心缩放，Ctrl + 滚轮以指针下的原稿点缩放。Ctrl + 鼠标左键拖动或空格拖动平移。两种操作都受板内滚动范围限制。拖板和拉角按窗口像素，溢出内容在板内滚动。预览与导出按原纸坐标绘制。</li>
     <li>筛选沿用 <code>photos:list</code> 和 <code>GET /api/notes/photos</code>。<code>scope=wall</code> 支持 <code>tag</code> 与 <code>topic</code> 组合取交集，最多 30 项。<code>facets</code> 统计同图去重后的各标签、主题命中数，跨页计算。单选来源时显示各来源可切换的张数。旧主机缺少主题能力时保留原标签查询。</li>
     <li>顶栏常用签、相纸和筛选面板使用平级开关，已选条件可逐个取消。本机按已有标签将新旧图片归入用途、画风、内容、项目和来源，主题可重叠。项目只认明确标注。筛选不写库，也不重新发送图片。右键选择的图标按 <code>ownerId</code> 分开保存在本机 <code>localStorage</code>，选「自动」清除覆盖。</li>
+    <li>16B 单条备注（开发版）。墙卡和原图底栏共用一个编辑器。保存期间可选字和复制，关闭操作等待同一份回执。失败保留草稿，需主动重试、修改或放弃。<code>photos:list</code> 返回代表项完整文字和 <code>captionVersion</code>。<code>photo-preload.cjs</code> → <code>photos:caption</code> → <code>photo-window.cjs</code> 绑定当前主框架、账号、本页、日期和归属。经适配器与 <code>notes-local.cjs</code> 保护未同步稿，<code>photo-caption.cjs</code> 校验文字与回执。旧主机没有备注版时只读。</li>
+    <li><code>POST /api/notes/photos/caption</code> 事务内核对单张来源、真实板内引用、行版及备注版。独立相纸只改文字、时间与行版，回填干净缓存并通知面板。板图仅推进墙备注版本，清空保留空串，不影响画布、整理和 CLI。已有整理在来源匹配时用 <code>note_daily_reviews.wall_caption_key</code> 识别单纯改注，保留原始依据与结果。主动重理或其他来源变化时重置。</li>
     <li>熊 CLI 的 <code>photo organize</code> 先预览整体分类和空白批注，确认后 <code>photo apply</code> 走 <code>POST /api/notes/photos/organize</code>。最多 120 张，主机一次核对所有改动再写。只补空白，已有批注保留，补注推进行版本，回执刷新桌面缓存。</li>
     <li>每扇窗能用的 IPC 通道都是列好的，主进程每收到一条都先认是哪扇窗发的。例如桌面贴不能删贴。过去的日子正文和相纸批注只读，可补星、改天气心情。小镇通过 <code>town:patch</code> 挪动原日期内的贴、饮品和相纸，只收坐标，相纸仍走原来的摆放队列。</li>
     <li>主机零依赖：只用 Node 自带的 HTTP 和 SQLite，没有第三方包。</li>
@@ -322,7 +331,8 @@ footer { color: var(--soft); font-size: 13px; }
     <li>每次调用都在 <code>model-calls/</code> 记一行：哪个调用、哪个模型、多久、多少 token、成没成。管理页的「错误记录」「统计」就读这里。</li>
     <li>有标签的一条也能汇总，汇总和失效判断都取最新 120 条。匹配时以 <code>summary.sourceCount</code> 标明实际覆盖数，过期时为 null。四组设置在 <code>settings.ts</code> 的 <code>MODULES</code> 里列出。</li>
     <li>涂鸦板「请熊搬进知识库」和 <code>sketch star</code> 都在 v1 原板保存 <code>starNote</code>。主机只提取填过的文字和关系，复用 <code>kb_sends</code> 寄送去重。知识库用 <code>kind=sketch</code>、日期和原编号回到原板。扣星保留已整理的条目，跨日副本不带原星。</li>
-    <li>面板来信和管理预览共用 <code>letter.js</code>。打开来信目录不记已读。每日整理和模板册使用原窗口内的居中弹窗。桌面涂鸦板经 <code>town:template-view</code> 临时切换显示范围，只接受本浮窗主框架的贴号与开关，关册或重载后还原，不改纸张尺寸。</li>
+    <li>面板来信和管理预览共用 <code>letter.js</code>。<code>release-letters.cjs</code> 按桌面版本提供双语随包信，<code>letter-reads.cjs</code> 合并当前账号的主机原文信，离线保留本次会话的上次结果。<code>town:letters</code> 同时返回桌面版本和系列主题。拆信才在本机记已读，随包信的键为 <code>release:版本号</code>。</li>
+    <li>每日整理和模板册使用原窗口内的居中弹窗。桌面涂鸦板经 <code>town:template-view</code> 临时切换显示范围，只接受本浮窗主框架的贴号与开关，关册或重载后还原，不改纸张尺寸。</li>
     <li>涂鸦板「⋯」或空白处右键放图，图片右键移除。熊 CLI 的 <code>sketch image add</code> 和 <code>sketch image remove</code> 复核今天的板号和版本。原图经本机暂存关联到这张板，组件只存编号与摆放。移除组件和相连的线保留原文件，不调用照片墙删除。</li>
     <li>长涂鸦板沿用 v1 正文，可选 <code>canvasHeight</code> 最高 20,000。开发版面板外框可独立拉到 20,000，保留板内滚动。<code>sketch update --fit-height</code> 和 <code>board arrange</code> 的逐板选项 <code>fitHeight: true</code> 按内容底部加留白调整外框。桌面浮窗仍受工作区和 940 高度上限约束。</li>
     <li>从面板拖出空白涂鸦板时，预览与落板共用 960×720 横向画幅，窗口小时随可见空间缩小。已有板、模板和 CLI 的尺寸规则不变。</li>
@@ -393,7 +403,7 @@ footer { color: var(--soft); font-size: 13px; }
   <p class="lead">开发和正式分在两个文件夹。你检核时用的是数据副本，正在用的主机和记录一直不动；发布时主机确认起来了，才把新版放给各台电脑。</p>
   <figure>
     <div class="fig">
-      <svg viewBox="0 0 1000 310" role="img" aria-label="开发：改代码、两套测试、检核.bat 在数据副本上起检核主机、你黑盒检核、你开口才提交。发布：没提交就停并再跑测试、打安装包、提交发布并打记号、换正式主机并确认版本号、放出安装包让各台电脑更新；新主机起不来就换回上一版。">
+      <svg viewBox="0 0 1000 310" role="img" aria-label="开发时用副本检核，用户验收并明确要求后才提交。自用发布前备份并跑测试，打包后切换主机，版本和读库检查通过后才放包。启动失败时确认停机后再尝试回退。">
         <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
           <marker id="a5n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-no" d="M0 0L10 5L0 10z"/></marker></defs>
         <text class="rt" x="10" y="26">开发 · D:\doubear</text>
@@ -410,23 +420,23 @@ footer { color: var(--soft); font-size: 13px; }
         <path class="ln" d="M845 104 V137 H85 V168" marker-end="url(#a5)"/>
         <text class="lbl" x="465" y="131" text-anchor="middle">双击 build_doubear_desk.bat 或 release_doubear_desk.bat</text>
 
-        <text class="rt" x="10" y="160">发布 · publish.ps1</text>
-        <rect class="box" x="10" y="170" width="150" height="64" rx="8"/><text class="t" x="85" y="198" text-anchor="middle">没提交就停</text><text class="s" x="85" y="218" text-anchor="middle">再跑一遍测试</text>
+        <text class="rt" x="108" y="160">自用发布 · publish.ps1</text>
+        <rect class="box" x="10" y="170" width="150" height="64" rx="8"/><text class="t" x="85" y="198" text-anchor="middle">没提交就停</text><text class="s" x="85" y="218" text-anchor="middle">备份后再跑测试</text>
         <line class="ln" x1="160" y1="202" x2="198" y2="202" marker-end="url(#a5)"/>
         <rect class="box" x="200" y="170" width="150" height="64" rx="8"/><text class="t" x="275" y="198" text-anchor="middle">打安装包</text><text class="s" x="275" y="218" text-anchor="middle">签名，先放暂存处</text>
         <line class="ln" x1="350" y1="202" x2="388" y2="202" marker-end="url(#a5)"/>
         <rect class="box" x="390" y="170" width="150" height="64" rx="8"/><text class="t" x="465" y="198" text-anchor="middle">提交「发布 x.y.z」</text><text class="s" x="465" y="218" text-anchor="middle">打记号，不推送</text>
         <line class="ln" x1="540" y1="202" x2="578" y2="202" marker-end="url(#a5)"/>
-        <rect class="box-mark" x="580" y="170" width="150" height="64" rx="8"/><text class="t" x="655" y="198" text-anchor="middle">换正式主机</text><text class="lbl-mark" x="655" y="218" text-anchor="middle">/api/version 对上才算</text>
+        <rect class="box-mark" x="580" y="170" width="150" height="64" rx="8"/><text class="t" x="655" y="198" text-anchor="middle">换正式主机</text><text class="lbl-mark" x="655" y="218" text-anchor="middle">核对版本和读库</text>
         <line class="ln" x1="730" y1="202" x2="768" y2="202" marker-end="url(#a5)"/>
         <rect class="box" x="770" y="170" width="150" height="64" rx="8"/><text class="t" x="845" y="198" text-anchor="middle">放出安装包</text><text class="s" x="845" y="218" text-anchor="middle">各台电脑自己更新</text>
 
         <line class="ln-no" x1="655" y1="234" x2="655" y2="262" marker-end="url(#a5n)"/>
         <rect class="box-warn" x="500" y="264" width="310" height="34" rx="8"/>
-        <text class="lbl-no" x="655" y="286" text-anchor="middle">90 秒没起来：换回上一版，安装包不放出去</text>
+        <text class="lbl-no" x="655" y="286" text-anchor="middle">启动失败时先确认停机，再尝试回退，暂不放包</text>
       </svg>
     </div>
-    <figcaption>正式主机从仓库旁边的 <code>D:\doubear-release</code> 跑，那里只放某次发布的提交，开发中的改动漏不进去。两个橙框是「停下来」的关口。</figcaption>
+    <figcaption>正式主机从仓库旁边的 <code>D:\doubear-release</code> 跑，那里只放某次发布的提交。<code>publish-root.mjs</code> 与主机共用数据根解析。版本和读库检查通过后，<code>publish-feed.ps1</code> 在更新目录暂存，依次替换签名和清单，写入失败时尝试恢复。</figcaption>
   </figure>
   <ul class="keep">
     <li>检核前要先复制一份正在用的库，用的是 <code>VACUUM INTO</code>。主机开着也能复制出一份完整、一致的库。检核版收纳盒仍连接真实桌面。</li>
@@ -536,7 +546,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li>熊 CLI 的 <code>sticker import</code> 复用 upload。<code>sticker delete</code> 要求 <code>status.stickerDelete</code>，先经 <code>/api/notes/sticker/delete-plan</code> 预览本账号所有日期的使用范围。主进程在原生二次确认后才发往 <code>/api/notes/sticker/delete</code>。主机核对版本并在一个事务中移除库中原图及画板、涂鸦板里的全部同编号贴纸，桌面同步更新缓存。</li>
     <li>白色涂鸦板用 <code>shapes</code> 引用同账号、日期与纸张的 <code>note_assets</code>。大画板与白纸互拖经 <code>sketch-image-in</code> 和 <code>sketch-image-out</code> 移动同一张图，白纸内无框，回画板恢复相纸。抽出的纸经 <code>offer-photo</code> 和 <code>sketch-photo</code> 接收一次性凭据。主机在 <code>POST /api/notes/sketch-move</code> 同一事务里更新图片归属与正文。主机通过 <code>status.sketchImages</code> 声明带图复制能力，复用时返回 <code>attachedAssets</code> 并更换引用。图片和相连的线不进入接笔请求，模型可标注主旨与判断节点，桌面按纸宽绘制。</li>
     <li>涂鸦板（F27）复用 <code>notes</code> 表与 <code>/api/notes/*</code>，按 <code>SKETCH_COLOR = '#ffffff'</code> 与 <code>format_version = 1</code> 识别，正文存流程图形与自由手画笔迹 JSON。桌面端由 <code>town-sketch.js</code> + <code>town-sketch.css</code>（含 <code>desktop/vendor/rough.js</code>、<code>perfect-freehand.js</code> 与 <code>Excalifont</code> / <code>Xiaolai</code> woff2 字体）多实例驱动，浮窗折起为 232×164 缩略卡，文字和关系可进入每日整理，主动加星后另寄知识库。落笔、改字与延迟保存期间复用 <code>town:composition</code> 保护当页。拖出或折起前先发出正文，月历翻页前等画板写入本机，退出前连同浮窗一起检查。</li>
-    <li>便利贴（v2 <code>marks.autoCarry</code> / <code>marks.skipReview</code>）与涂鸦板（v1 顶层 <code>autoCarry</code> / <code>skipReview</code>）支持「自动带到明天」与「不加入整理」，零新表新通道。<code>GET /api/notes/day</code> 打开今天时幂等执行 <code>ensureAutoCarried</code>，借 <code>note_reuses</code> 持续接力并按原位摆放（重叠下移），删除或取消即终止；手动 reuse 剥离 <code>autoCarry</code> 保留 <code>skipReview</code>。<code>note-review.ts</code> 跳过 <code>skipReview</code>（含贴内图与记忆唤起），与知识库入库互不互斥；桌面浮窗与今天可开关，未配 AI 单机版隐藏「不加入整理」，历史页只读展示贴纸；熊 CLI 支持 <code>--auto-carry</code> / <code>--no-auto-carry</code> 与 <code>--skip-review</code> / <code>--no-skip-review</code>。</li>
+    <li>便利贴（v2 <code>marks.autoCarry</code> / <code>marks.skipReview</code>）与涂鸦板（v1 顶层 <code>autoCarry</code> / <code>skipReview</code>）支持「自动带到明天」与「不加入整理」，零新表新通道。<code>GET /api/notes/day</code> 打开今天时幂等执行 <code>ensureAutoCarried</code>，借 <code>note_reuses</code> 持续接力。从今天上方的空位按原来行序重排，窄窗临时换行。可选 <code>waterY</code> 提示本机要摆回的顶部水条位置，空间不足时优先摆纸。删除或取消即终止；手动 reuse 剥离 <code>autoCarry</code> 保留 <code>skipReview</code>。<code>note-review.ts</code> 跳过 <code>skipReview</code>（含贴内图与记忆唤起），与知识库入库互不互斥；桌面浮窗与今天可开关，未配 AI 单机版隐藏「不加入整理」，历史页只读展示贴纸；熊 CLI 支持 <code>--auto-carry</code> / <code>--no-auto-carry</code> 与 <code>--skip-review</code> / <code>--no-skip-review</code>。</li>
     <li>桌面浮窗的普通便利贴与涂鸦板支持经既有 <code>town:remove</code> 自删并关闭浮窗、移除画板占位（仍拒绝删他贴、小镇画板删已拖出贴以及浮窗删饮品一排）；6 秒纸屑撤销期间仅 <code>.tear-pile</code> 接收鼠标，其余透明区域透传桌面。</li>
   </ul>
   <p class="lead">改代码、写任务卡时查。和《程序架构-0.3.0-2026-11-24.md》里的表是同一份。桌面舞台和动画层依次加载 <code>language.js</code>、<code>tray-words.js</code>、<code>tray-box-physics.cjs</code>、<code>tray-stage-fx.js</code>。舞台再加载 <code>tray-stage-panel.js</code> 和 <code>tray-stage.js</code>，动画层再加载 <code>fx.js</code>。两页共用 <code>tray-stage-fx.css</code> 里的气泡和星芒样式。桌面舞台保持分层，通过 <code>tray:stage-shape</code> 将盒子和图标的位置交给 Windows。悬停不改窗口，拖动或弹出面板时临时接住空白，结束后恢复。</p>
@@ -590,6 +600,7 @@ footer { color: var(--soft); font-size: 13px; }
           <tr><td class="mono">store.ts</td><td class="mono">notes · note_revisions · note_ops</td><td>便利贴正文和摆放；每次改字一版；重复提交的回执</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_assets</td><td>原图在 data/note-assets/。purged 为 2 时待核对，1 为已永久删除。中断重启只核对文件，避免再次删除。</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_photo_tags</td><td>账号内一图多签，主机按工作日、创建时间和图片编号倒序翻页。</td></tr>
+          <tr><td class="mono">store.ts</td><td class="mono">note_wall_captions</td><td>每账号每张板图最多一份墙备注和版本。移回面板显示原相纸文字，永久清理时删除。</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_daily_reviews · note_review_previews</td><td>跨日后的每日整理（含自动重试次数 attempts）；「今天到现在」</td></tr>
           <tr><td class="mono">store.ts</td><td class="mono">note_day_meta · note_reuses · note_key_counts</td><td>天气心情；带到今天；按机、日、小时的键鼠次数</td></tr>
           <tr><td class="mono">kb.ts</td><td class="mono">kb_items · kb_tags · kb_item_tags · kb_aliases · kb_summaries · kb_sends · kb_memos</td><td>知识库条目（正文给汇总用；<span class="mono">title</span> 是窗口里露的大致标题，0.3.1 加，老库起来时补列）、标签和写法合并、熊的汇总、哪些星寄过、整理卡里想记住的</td></tr>

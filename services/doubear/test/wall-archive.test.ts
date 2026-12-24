@@ -88,6 +88,48 @@ test('同图跨日手贴与归档合并展示，按日改签不串日，多来�
   assert.deepEqual(store.listAssetsByDate(user.id, today).map(row => row.asset_id), [manual]);
 });
 
+test('改同图组归档代表的备注不串到手贴原件和每日整理，重扫不覆盖，整组继续受保护', async t => {
+  const { db, store, request } = await fixture(t);
+  const manual = 'photo-manual', archive = { ...sample, tags: ['Codex', '花卉'] };
+  assert.equal((await request('asset/create', {}, {
+    assetId: manual, opId: 'upload-manual', workDate: date, name: '手贴.png', mime: sample.mime, data,
+    placement: { x: 34, y: 58, width: 192, height: 201, size: 110, rot: -6, frame: 'pink-tape',
+      tapeLayout: 'sides', tapeCount: 2, labelDate: '十月', labelText: '手贴原注' },
+  })).status, 200);
+  // 即使两份图片同毫秒入库，也固定归档图为同日最新代表。
+  db.db.prepare('UPDATE note_assets SET created_at = ? WHERE asset_id = ?').run('2026-01-01T00:00:00Z', manual);
+  await store.createWallPhoto(user.id, archive);
+  const wall = async () => (await request('photos', 'scope=wall&topic=plants&tag=Codex')).body as any;
+  const before = await wall(), top = before.items[0];
+  assert.deepEqual([top.assetId, top.copies, top.protected, top.captionVersion], [assetId, 2, true, 1]);
+  const calls: string[] = [];
+  const review = new NoteReview(db.db, store, async input => {
+    calls.push(JSON.stringify(input));
+    return { summary: '散步', carry: '' };
+  }, () => true);
+  await review.tick(() => today);
+  const saved = review.read(user.id, date);
+  assert.equal(saved.status, 'ready');
+  const change = { scope: 'wall', expectedOwnerId: user.id, assetId, workDate: date,
+    noteId: null, baseRow: 1, captionVersion: 1, labelText: '归档新备注' };
+  assert.equal((await request('photos/caption', {}, change)).status, 200);
+  assert.equal((await request('photos/caption', {}, change)).status, 409);
+  assert.equal((await store.createWallPhoto(user.id, archive)).created, false);
+  const after = await wall(), row = after.items[0];
+  assert.deepEqual([row.labelText, row.rowVersion, row.captionVersion, row.protected], [change.labelText, 2, 2, true]);
+  assert.deepEqual(after.facets, before.facets);
+  assert.equal(store.getBoardAsset(user.id, assetId), null);
+  assert.equal(store.getAsset(user.id, manual)?.label_text, '手贴原注');
+  assert.equal((await request('photos/purge', {}, { scope: 'wall', expectedOwnerId: user.id,
+    assetId, date, baseRow: 2 })).status, 409);
+  await review.tick(() => today);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(review.read(user.id, date), saved);
+  assert.equal(await review.rerun(user.id, date), 'ready');
+  assert.match(calls[1], /手贴原注/);
+  assert.doesNotMatch(calls.join(''), /清晨的海边|归档新备注/);
+});
+
 test('主题取日期内同图的标签并集，组合筛选跨页计数，切换来源保留其他条件', async t => {
   const { store, request } = await fixture(t);
   const oldTags = ['Codex', '花卉', '玫瑰', '像素画', '项目：测试', '游戏素材'];

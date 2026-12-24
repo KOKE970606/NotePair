@@ -79,15 +79,22 @@ api.onFocus(id => focusEditor(id));
 api.onNotice(nativeNotice);
 // 桌面贴正落回画板原位：先藏着画板上这张，纸落稳了再露出来。
 api.onLanding?.((id, active) => nodes.get(id)?.classList.toggle('is-landing', active === true));
-// 知识库收回、钻回小镇：知识库图标（或小抽屉）接住，弹一下。
-api.onKbHome?.(() => { if (!floatId) catchKb(); });
+// 知识库或照片墙钻回小镇，相应图标（或小抽屉）接住，弹一下。
+api.onKbHome?.(kind => { if (!floatId) catchKb(kind); });
 // 知识库里点「原文」：小镇翻到那一天、选中原件；整理卡里「想记住」寄来的那条，翻开那天的整理卡。
 api.onKbOriginal?.(async target => {
   if (floatId || !target?.date) return;
   await openOriginal({ date: target.date, noteId: target.noteId || undefined });
   if (!target.noteId && state?.viewDate === target.date) void openDailyReview();
 });
-api.onFlushRequest((token, editingId) => {
+api.onFlushRequest((token, editingId, forUpgrade) => {
+  // 只在静默更新时等待弹层与编辑结束，不能替用户提交还敞开的涂鸦板文字框。
+  if (forUpgrade && (gesture || document.querySelector('dialog[open], [role="dialog"]:not([hidden])')
+      || (document.hasFocus() && (document.activeElement?.isContentEditable || document.activeElement?.matches('textarea, input')))
+      || (typeof sketchEditors !== 'undefined' && [...sketchEditors.values()].some(entry => entry.isBusy())))) {
+    api.flushReady(token, false);
+    return;
+  }
   // 外部改贴只问这一张是否空闲，不触发收起窗口时的收尾动作。
   if (editingId) {
     const sketchEntry = typeof sketchEditors !== 'undefined' ? sketchEditors.get(editingId) : null;

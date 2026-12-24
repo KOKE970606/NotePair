@@ -43,6 +43,7 @@
 .sticker-grid {
   display: grid; grid-template-columns: repeat(5,1fr); grid-auto-rows: 45px; gap: 4px 3px;
   overflow: auto; height: 99px; margin: 9px 0 6px; align-content: start; padding: 2px 1px; scrollbar-width: thin;
+  --paper-scroll-paper: #fffaf0; --paper-scroll-ink: #796b58;
 }
 #stickerPicker [data-grid="arrows"] { grid-template-columns: repeat(4, 1fr); }
 #stickerPicker [data-art] { border-radius: 9px 7px 11px 8px; }

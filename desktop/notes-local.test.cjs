@@ -866,6 +866,22 @@ test('远端删除遇到离线稿和相纸改动，保留冲突，重启和换�
   assert.equal(again.snapshot().notes.length + again.snapshot().assets.length, 0);
 });
 
+test('没有待传稿的客户端离线重开，连回同一主机后能自动核对身份', async t => {
+  const { root, controller, server } = setup(t);
+  await controller.start();
+  await controller.shutdown();
+  server.online = false;
+  const restored = setup(t, { root, server }).controller;
+  await restored.start();
+  await restored._internals.runDayCheck();
+  assert.equal(restored.hasVerifiedUser(), false);
+  server.online = true;
+  await restored._internals.runDayCheck();
+  assert.equal(restored.hasVerifiedUser(), true);
+  await restored.flush();
+  assert.equal(restored.readyForUpgrade(), true);
+});
+
 test('图章离线改动按天保留，退出重开后换号不串，原账号联网后自动补齐', async t => {
   const { root, controller, server } = setup(t);
   const { today } = server, yesterday = '2026-11-08';
@@ -874,6 +890,10 @@ test('图章离线改动按天保留，退出重开后换号不串，原账号�
   await controller.dayMeta(today, { weather: 'sun', mood: 'good' });
   await controller.dayMeta(yesterday, { weather: 'rain', mood: 'low' });
   await controller.dayMeta(today, { weather: '', mood: 'great' });
+  // 自动升级不能越过未同步的本机队列，仍可编辑和正常退出。
+  assert.equal(controller.readyForUpgrade(), false);
+  assert.deepEqual(await controller.shutdown({ requireSynced: true }), { ok: false, pending: 2, unsaved: [] });
+  assert.equal((await controller.dayMeta(today)).mood, 'great');
   assert.deepEqual(await controller.shutdown(), { ok: true, pending: 2, unsaved: [] });
   const again = setup(t, { root, server }).controller;
   await again.start();
@@ -1308,6 +1328,8 @@ test('喝水一排：用过之后，新的一天在老位置摆回空的一排�
 test('普通茶拖出后在原位置摆回，重复打开不新增，撕掉水和茶互不影响', async t => {
   const { controller: notes, server, advance } = setup(t);
   const openDay = async day => {
+    // 模拟换日前等上一轮回执落盘，避免写入保护把换日推迟到下一次检查。
+    assert.ok((await notes.flush()).ok);
     server.today = day;
     advance(new Date(day + 'T02:00:00Z'));
     await notes.start();
@@ -1361,6 +1383,99 @@ test('离线摆回的空茶栏不覆盖别处已记的茶，两端都记过的�
   assert.deepEqual([offline.getNote(tea).body, offline.getNote(tea).placement.y], ['09:00', 230]);
   assert.deepEqual([offline.getNote(water).body, offline.getNote(water).status], ['10:00', 'conflict']);
   assert.deepEqual([server.note(tea).body, server.note(water).body], ['09:00', '09:00']);
+});
+
+test('水条只为今天将摆回的顶部位置预留，已带来的涂鸦板、纸、相纸和贴纸都不压，临时避让不改明天的位置', async t => {
+  const server = fakeServer(), fetch = server.fetch, day = server.day, queries = [];
+  const date = '2026-11-10';
+  server.fetch = (url, options) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === '/api/notes/day') queries.push(searchParams.get('waterY'));
+    return fetch(url, options);
+  };
+  const { controller, advance } = setup(t, { server });
+  const visit = async next => {
+    server.today = next;
+    advance(new Date(next + 'T01:00:00+08:00'));
+    await controller.start();
+    await controller._internals.settle();
+    return controller.snapshot().notes.find(n => n.placement.color === WATER_COLOR)?.placement;
+  };
+  await controller.start();
+  assert.equal(queries.at(-1), null);
+  await controller.add({ color: WATER_COLOR, x: 30, y: 96 });
+  await controller._internals.settle();
+  const paper = { user: 'alice', workDate: date, contentRev: 1, rowVersion: 1, formatVersion: 1, body: '' };
+  // 只有最右侧按钮会压到副本。下方依次是便利贴、旋转相纸、贴纸。
+  server.notes.set('alice:copy-board', { ...paper, noteId: 'copy-board', body: imageBody(),
+    source: { noteId: 'old-board', date: '2026-11-09', revision: 1 },
+    placement: { x: 465, y: 38, width: 460, height: 280, color: SKETCH_COLOR } });
+  server.notes.set('alice:other-note', { ...paper, noteId: 'other-note', placement: { x: 30, y: 340, height: 180 } });
+  server.assets.set('alice:photo-day', { ...paper, assetId: 'photo-day', mime: 'image/png',
+    placement: { x: 30, y: 575, width: 300, height: 100, rot: 90 } });
+  server.day = d => ({ ...day(d), stickerLibrary: [], stickers: d === date ? [{ ...stickerShape, version: 1, y: 800 }] : [] });
+  const moved = await visit(date);
+  assert.ok(queries.includes('96'));
+  assert.deepEqual([moved.x, moved.y], [30, 902]);
+  assert.deepEqual(await visit(date), moved, '已有水条不再移动');
+  assert.equal(queries.at(-1), null);
+  await controller.switchDate('2026-11-09');
+  assert.equal(queries.at(-1), null);
+  server.notes.set('alice:old-place', { ...paper, noteId: 'old-place', workDate: '2026-11-11', placement: { x: 40, y: 80 } });
+  const home = await visit('2026-11-11');
+  assert.deepEqual([home.x, home.y], [30, 96], '没有接力副本也不因其它纸改变原位');
+  controller.place('water-2026-11-11', { y: 97 });
+  await controller._internals.settle();
+  queries.length = 0;
+  assert.equal((await visit('2026-11-12')).y, 97);
+  assert.ok(queries.length && queries.every(y => y === null));
+});
+
+test('水和普通茶避让接力副本时互相留位，记杯后次日仍回各自原位', async t => {
+  const { controller: notes, server, advance } = setup(t);
+  const visit = async (day, boardY) => {
+    assert.ok(await notes._internals.settle());
+    assert.ok((await notes.flush()).ok);
+    server.today = day;
+    advance(new Date(day + 'T02:00:00Z'));
+    if (boardY !== undefined) server.notes.set('alice:copy-' + day, {
+      user: 'alice', workDate: day, noteId: 'copy-' + day, contentRev: 1, rowVersion: 1, formatVersion: 1,
+      body: imageBody(), source: { noteId: 'old-board', date: '2026-11-09', revision: 1 },
+      placement: { x: 40, y: boardY, width: 460, height: 320, color: SKETCH_COLOR },
+    });
+    await notes.start();
+    assert.ok(await notes._internals.settle());
+    return ['water-', 'plaintea-'].map(prefix => notes.getNote(prefix + day).placement.y);
+  };
+  await notes.start();
+  await notes.add({ color: WATER_COLOR, x: 40, y: 40, width: 380 });
+  await notes.add({ color: PLAIN_TEA_COLOR, x: 40, y: 360, width: 240 });
+  assert.deepEqual(await visit('2026-11-10', 0), [478, 360], '水避开副本，也给茶留位');
+  notes.edit('water-2026-11-10', '10:00', 1);
+  assert.deepEqual(await visit('2026-11-11', 360), [40, 242], '水回原位，茶避开副本');
+  notes.edit('plaintea-2026-11-11', '11:00', 1);
+  assert.deepEqual(await visit('2026-11-12'), [40, 360]);
+});
+
+test('原列已满不强塞水条，腾位后优先选上下最近空档', async t => {
+  const { controller, server, advance } = setup(t);
+  await controller.start();
+  await controller.add({ color: WATER_COLOR, x: 40, y: 290 });
+  await controller._internals.settle();
+  server.today = '2026-11-10';
+  advance(new Date('2026-11-10T00:00:01+08:00'));
+  const copy = { user: 'alice', workDate: server.today, noteId: 'copy-full', contentRev: 1, rowVersion: 1,
+    formatVersion: 1, body: imageBody(), source: { noteId: 'old-board', date: '2026-11-09', revision: 1 },
+    placement: { x: 40, y: 0, width: 600, height: 20000, color: SKETCH_COLOR } };
+  server.notes.set('alice:copy-full', copy);
+  await controller.start();
+  assert.equal(controller.getNote('water-2026-11-10'), null);
+  copy.placement.y = 250;
+  copy.placement.height = 500;
+  copy.rowVersion++;
+  await controller.start();
+  const moved = controller.getNote('water-2026-11-10').placement;
+  assert.deepEqual([moved.x, moved.y], [40, 132]);
 });
 
 test('涂鸦板历史补星严格只改顶层星，打开知识库和现在就理先同步，邮戳回到原板', async t => {
@@ -2244,6 +2359,8 @@ test('换电脑按需取草图原图，切号时丢弃迟到结果，带到今�
   assert.equal(note.body, imageBody(imageShape('sketch-copied-01'), imageShape('sketch-copied-02', '第二张')));
   assert.equal(await store.sketchImageUrl(note.id, image.assetId), '');
   assert.equal(await store.sketchImageUrl(source.noteId, 'sketch-copied-01'), '');
+  await store.view(store.snapshot().today);
+  assert.deepEqual(store.snapshot().items.map(item => [item.id, item.body]), [[note.id, note.body]]);
   await controller.shutdown();
   server.online = false;
   const again = setup(t, { root, server }).controller;
@@ -2981,6 +3098,27 @@ test('熊 CLI 支持涂鸦板全套、画板胶带、天气心情与今天相纸
   assert.equal(photoUpdated.photo.tapeLayout, 'top-left');
   assert.equal(photoUpdated.photo.tapeCount, 2);
   assert.equal(photoUpdated.photo.rot, -12);
+});
+
+test('跨日首次拉取后立刻显示自动带来的涂鸦板，不等下一次轮询', async t => {
+  const { controller, server, advance } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  await controller.flush();
+  controller.setBeforeDayRollover(async () => ({ ok: true }));
+  advance(new Date('2026-11-10T00:00:05+08:00'));
+  server.today = '2026-11-10';
+  const noteId = 'ac-0123456789abcdef01234567';
+  const body = JSON.stringify({ kind: 'sketch', v: 1, title: '跨日', autoCarry: true,
+    shapes: [{ id: 's', kind: 'text', text: '继续写' }, stickerShape], edges: [], strokes: [] });
+  server.notes.set('alice:' + noteId, { user: 'alice', workDate: server.today, noteId,
+    placement: { color: SKETCH_COLOR }, contentRev: 1, rowVersion: 1, formatVersion: 1, body });
+  await controller._internals.runDayCheck();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(controller.snapshot().notes[0]?.noteId, noteId);
+  assert.equal(store.snapshot().viewDate, server.today);
+  assert.deepEqual(store.snapshot().items.map(item => [item.id, item.body]), [[noteId, body]]);
+  assert.equal(store.patch(noteId, { body: body.replace('继续写', '写完了') }).ok, true);
 });
 
 test('R2：runDayCheck 跨日前置钩子失败时暂缓切日，成功后再切换 today', async (t) => {

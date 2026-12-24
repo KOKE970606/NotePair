@@ -31,13 +31,14 @@ export function validatedTag(version) {
   for (const name of ['desktop/package.json', 'desktop/version.json']) {
     check(JSON.parse(git('show', sha + ':' + name).replace(/^\uFEFF/, '')).version === version, '标签与版本文件不符。');
   }
-  const support = ['desktop/public-edition.cjs', 'scripts/build-public.ps1', 'scripts/release-public.mjs'];
+  const support = ['desktop/public-edition.cjs', 'scripts/build-public.ps1', 'scripts/release-public.mjs',
+    'desktop/official-feed.cjs', 'scripts/sign-official.mjs'];
   check(git('ls-tree', '-r', '--name-only', sha, '--', ...support).split('\n').length === support.length,
-    '这个标签没有包含公开版的打包功能，请先选择包含双版本功能的稳定版。');
+    '这个标签没有包含签名更新功能，请先选择支持更新的稳定版。');
   return sha;
 }
 
-const include = ['desktop', 'services/doubear', 'assets', 'scripts', 'README.md', 'LICENSE', 'NOTICE', 'ARTWORK.md', 'THIRD_PARTY_NOTICES.md'];
+const include = ['desktop', 'services/doubear', 'assets', 'scripts', '检核本机打包.bat', 'README.md', 'LICENSE', 'NOTICE', 'ARTWORK.md', 'THIRD_PARTY_NOTICES.md'];
 export function checkPath(file) {
   check(!/(^|\/)(?:data|config|backups?|journal|secrets|sessions|secrets\.env|[^/]+\.(?:db|sqlite-journal))($|\/)/i.test(file),
     '不能公开数据或配置目录：' + file);
@@ -96,28 +97,34 @@ export function snapshot(dir, commit) {
   return src;
 }
 
-function tests(folder, name, cmd, args, log) {
+function tests(folder, name, cmd, args, log, env) {
   const file = path.join(log, name + '.log');
   const fd = fs.openSync(file, 'w');
-  try { run(cmd, args, { cwd: folder, stdio: ['ignore', fd, fd] }); }
+  try { run(cmd, args, { cwd: folder, stdio: ['ignore', fd, fd], env }); }
   catch (e) { throw new Error(name + ' 测试没通过，请看本次输出目录中的 ' + name + '.log。\n' + e.message); }
   finally { fs.closeSync(fd); }
   const result = fs.readFileSync(file, 'utf8');
   console.log(name + ' 测试通过。' + (result.match(/(?:pass|通过) \d+/)?.[0] || ''));
 }
-export function build(dir, src, version) {
+export function build(dir, src, version, signing) {
   const out = path.join(dir, 'packages');
   const env = { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' };
-  for (const k of Object.keys(env)) if (/^(?:PSModulePath|GH_TOKEN|GITHUB_TOKEN|CSC_LINK|CSC_KEY_PASSWORD|WIN_CSC_LINK|WIN_CSC_KEY_PASSWORD)$/i.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(?:PSModulePath|GH_TOKEN|GITHUB_TOKEN|CSC_LINK|CSC_KEY_PASSWORD|WIN_CSC_LINK|WIN_CSC_KEY_PASSWORD|NOTEPAIR_(?:STABLE_KEY|ACCEPTANCE_KEY|RELEASE_NOTES)_FILE)$/i.test(k)) delete env[k];
   const shell = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'];
-  tests(repo, 'release', process.execPath, ['--test', 'scripts/public-release/release.test.mjs'], dir);
+  tests(repo, 'release', process.execPath, ['--test', 'scripts/public-release/release.test.mjs',
+    'scripts/public-release/pack-names.test.mjs', 'scripts/public-release/cnb.test.mjs',
+    'scripts/public-release/host-messages.test.mjs', 'scripts/public-release/host-console.test.mjs'], dir, env);
   run('powershell.exe', [...shell, path.join(src, 'scripts/build-tray-helper.ps1')], { cwd: src, env });
-  tests(path.join(src, 'desktop'), 'desktop', process.execPath, ['--test'], dir);
-  tests(path.join(src, 'services/doubear'), 'service', 'cmd.exe', ['/d', '/c', 'npm.cmd test'], dir);
+  tests(path.join(src, 'desktop'), 'desktop', process.execPath, ['--test', '--test-skip-pattern=实机只读列出桌面图标'], dir, env);
+  tests(path.join(src, 'services/doubear'), 'service', 'cmd.exe', ['/d', '/c', 'npm.cmd test'], dir, env);
   const license = path.join(builds, 'Node-LICENSE.txt');
   const args = [...shell, path.join(src, 'scripts/build-public.ps1'),
     '-ToolsDesktop', path.join(repo, 'desktop'), '-Version', version, '-OutputDir', out];
   if (fs.existsSync(license)) args.push('-NodeLicense', license);
+  if (signing) {
+    args.push('-OfficialChannel', signing.identity.channel, '-OfficialKeyFile', signing.keyFile);
+    if (signing.notesFile) args.push('-OfficialNotesFile', signing.notesFile);
+  }
   run('powershell.exe', args, { cwd: src, stdio: 'inherit', env });
   return out;
 }

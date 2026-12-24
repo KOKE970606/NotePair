@@ -1,0 +1,316 @@
+.dy-space {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(#638ca022 0.8px, transparent 1px) 0 0/17px 17px,
+    linear-gradient(150deg, #c7e3e0 5%, #dfeee6 57%, #fcf4dc);
+  color: #3f3730;
+  font: 18px/1.5 var(--hand);
+}
+.dy-space * {
+  box-sizing: border-box;
+}
+.dy-space img {
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  max-width: none;
+}
+.dy-space .dy-base {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  background: #f5f1eb;
+  box-shadow: 0 4px 14px #50453423;
+  overflow: hidden;
+  transform-origin: left top;
+}
+.dy-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.dy-strip {
+  position: absolute;
+  inset: 0;
+  background: #f4f1e9;
+  overflow: hidden;
+}
+.dy-strip img {
+  position: absolute;
+  width: 658px;
+  height: 490px;
+  left: 0;
+  top: 0;
+}
+.dy-space .dy-local {
+  position: absolute;
+  top: 68px;
+  left: 30px;
+  height: 62px;
+  width: 350px;
+}
+.dy-space .dy-empty {
+  position: absolute;
+  background-size: 693px 520px;
+  left: 54px;
+  top: 89px;
+  width: 296px;
+  height: 53px;
+  background-position: -51px -79px;
+}
+.dy-space .dy-sip {
+  clip-path: inset(17% 46% 71% 7%);
+}
+.dy-space .dy-coffee {
+  clip-path: inset(17% 20% 71% 54%);
+}
+.dy-space .dy-pop {
+  position: absolute;
+  left: 75px;
+  top: 49px;
+  text-shadow: 0 1px #fff;
+  font: 19px var(--hand);
+  white-space: nowrap;
+  color: #335982;
+  transform-origin: center bottom;
+}
+.dy-space .dy-pop.cafe {
+  left: 373px;
+  color: #885638;
+}
+.dy-space .dy-paper {
+  position: absolute;
+  overflow: hidden;
+  top: 0;
+  left: 0;
+  width: 284px;
+  height: 309px;
+  background: #e5e0ee url(../../../assets/looseleaf/note-fiber.svg);
+  border-radius: 3px;
+  box-shadow: 0 2px 7px #55311736;
+  transform-origin: left top;
+  padding: 20px 0 10px;
+}
+.dy-space .dy-paper strong {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  font: 20px/1.15 var(--hand);
+  margin: 0 0 7px 17px;
+  padding: 0 3px;
+  position: relative;
+  isolation: isolate;
+}
+.dy-space .dy-paper strong:before {
+  content: '';
+  position: absolute;
+  inset: 29% 0 0;
+  background: #a6cc9ea6;
+  clip-path: polygon(1% 0, 100% 5%, 99% 88%, 4% 100%, 1% 67%, 2% 18%);
+  rotate: -1deg;
+  z-index: -1;
+}
+.dy-space .dy-paper p {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 0 0 0 20px;
+  font: 16px/1.66 var(--hand);
+}
+.dy-space .dy-paper p img {
+  width: 16px;
+  height: 16px;
+}
+.dy-space .dy-paper label {
+  display: block;
+  width: max-content;
+  margin: 5px 0 4px;
+  padding: 1px 21px 1px 16px;
+  background:
+    repeating-linear-gradient(115deg, #fffc 0, #ffffff17 2px, #ffffff17 10px, transparent 10px, transparent 20px),
+    #f5d885;
+  clip-path: polygon(0 0, 100% 0, 97% 31%, 100% 66%, 98% 100%, 0 100%);
+  font-size: 16px;
+}
+.dy-space .dy-paper label.dy-later {
+  background-color: #f2b291;
+}
+.dy-space .dy-paper.dy-edit {
+  height: 175px;
+  width: 284px;
+  background-color: #ffedaf;
+  padding-top: 28px;
+}
+.dy-space .dy-edit strong {
+  margin-bottom: 12px;
+}
+.dy-space .dy-edit p {
+  line-height: 1.92;
+}
+.dy-space .dy-edit p:before {
+  content: '';
+  background: #e98891;
+  width: 4px;
+  height: 12px;
+  border-radius: 10px;
+  rotate: 10deg;
+}
+.dy-space .dy-dock {
+  position: absolute;
+  right: 10px;
+  top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dy-space .dy-dock svg,
+.dy-space .dy-dock img {
+  height: 20px;
+  width: 20px;
+}
+.dy-space .dy-paper .dy-collapsed {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 42px;
+  display: flex;
+  gap: 8px;
+  padding: 0 9px;
+  align-items: center;
+  background: #e5e0ee url(../../../assets/looseleaf/note-fiber.svg);
+}
+.dy-space .dy-collapsed img,
+.dy-space .dy-collapsed svg {
+  width: 21px;
+  height: 21px;
+}
+.dy-space .dy-collapsed svg {
+  margin-left: auto;
+}
+.dy-space .dy-mouse {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 26px;
+  z-index: 5;
+  filter: drop-shadow(1px 2px 1px #41444252);
+}
+.dy-space .dy-ring {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  border: 2px solid #b55130;
+  border-radius: 50% 42% 49% 48%;
+  transform: translate(-50%, -50%) rotate(-14deg);
+  pointer-events: none;
+  z-index: 3;
+}
+.dy-space .dy-pet {
+  position: absolute;
+  left: 173px;
+  top: 32px;
+  width: 320px;
+}
+.dy-space .dy-drawer {
+  position: absolute;
+  left: 58px;
+  top: 49px;
+  width: 122px;
+  border-radius: 6px;
+  box-shadow: 0 3px 7px #55311731;
+  transform-origin: 0 0;
+}
+.dy-space .dy-token {
+  position: absolute;
+  left: -18px;
+  top: -17px;
+  width: 38px;
+  height: 34px;
+  border-radius: 5px;
+  background: url(../media/tray.webp) -74px -57px/190px 150px;
+  box-shadow: 0 2px 6px #57332039;
+  z-index: 4;
+}
+.dy-space .dy-chart {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 52%;
+}
+.dy-space .dy-number {
+  position: absolute;
+  left: 194px;
+  top: 316px;
+  width: 276px;
+  height: 100px;
+  isolation: isolate;
+}
+.dy-space .dy-number:after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 3px solid #467ca0;
+  border-radius: 47% 62% 39% 48%;
+  rotate: -4deg;
+}
+.dy-space .dy-note {
+  position: absolute;
+  top: 437px;
+  left: 0;
+  right: 0;
+  font: 20px var(--hand);
+  color: #315a75;
+  text-align: center;
+}
+.dy-space .dy-spark {
+  position: absolute;
+  left: 290px;
+  top: 280px;
+  width: 72px;
+  height: 99px;
+  border-radius: 50%;
+  box-shadow: 0 0 14px #ffda6a;
+  background: #ffe38c4d;
+  mix-blend-mode: multiply;
+}
+.dy-space .dy-tasks:lang(en) strong {
+  font-size: 19px;
+}
+.dy-space .dy-coffee + .dy-pop:lang(en) {
+  font-size: 17px;
+}
+.dy-space .dy-ghost {
+  position: absolute;
+  left: 38px;
+  top: 156px;
+  width: 284px;
+  height: 309px;
+  background: #e1daeb48;
+  border: 1.5px dashed #a497887a;
+  rotate: -1deg;
+}
+.dy-space .dy-ghost.dy-gold {
+  left: 338px;
+  top: 188px;
+  height: 175px;
+  background: #f6eaba55;
+  rotate: 1.5deg;
+}
+.dy-space .dy-edit strong {
+  margin-top: 4px;
+}
+.dy-space:has(.dy-tasks) .dy-ring {
+  width: 32px;
+  height: 32px;
+}
+.dy-space .dy-mouse {
+  transform-origin: 0 0;
+}

@@ -147,6 +147,7 @@ function quitHarness() {
   const app = new (require('node:events').EventEmitter)();
   const ctx = {
     app, quitting: false, soloCheck: false, restartRequested: false,
+    userExit: false, client: false, localUpdate: null, pendingOpen: null, config: {},
     settingsWindow: null, fxLayer: null, petDrag: null, petFling: null,
     clearPetRestoreTimers() {},
     quitApp() { app.quit(); },

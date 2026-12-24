@@ -73,3 +73,33 @@ test('签名包已就绪后的保存、重复点击、助手没启动与退出�
   assert.doesNotMatch(quit.events[0], /-AppExe/);
   assert.equal(quit.events[1], 'remember');
 });
+
+test('官方安装小纸只观察这一位助手，跟随有熊位置和减少动画，不能由它执行安装或重开', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'local-solo-update.cjs'), 'utf8');
+  const paper = fs.readFileSync(path.join(__dirname, 'install-update.ps1'), 'utf8');
+  const calls = [];
+  const ctx = vm.createContext({
+    process: { env: { SystemRoot: 'C:\\Windows' } }, path: path.win32,
+    spawn(file, args, options) {
+      calls.push({ file, args, options });
+      return { once() {}, unref() {} };
+    },
+  });
+  vm.runInContext(src.slice(src.indexOf('function showInstallPaper'), src.indexOf('async function prepareHelper')), ctx);
+  ctx.showInstallPaper(234, 'C:\\临时 文件夹', {}, null, false);
+  assert.equal(calls.length, 0);
+  for (const reduced of [true, false]) {
+    ctx.showInstallPaper(234, 'C:\\临时 文件夹', {}, { x:-115.8, y:2, width:90 }, reduced);
+    const {file,args,options} = calls.at(-1);
+    assert.ok(path.win32.isAbsolute(file) && options.detached && options.windowsHide);
+    assert.deepEqual(Array.from(args.slice(args.indexOf('-File'))), ['-File','C:\\临时 文件夹\\install-update.ps1',
+      '-WatchPid','234','-X','-116','-Y','2','-Size','90', ...(reduced ? ['-ReduceMotion'] : [])]);
+    assert.ok(!args.includes('-Installer') && !args.includes('-AppExe'));
+  }
+  assert.match(paper, /ParameterSetName = 'Observe'[^\n]+\$WatchPid/);
+  assert.match(paper, /function Install-Quietly \{\s*if \(\$observe\) \{ return \}/);
+  assert.match(paper, /if \(-not \$ReduceMotion\) \{ \$script:angle/);
+  const observe = paper.slice(paper.indexOf("'observe' {"),paper.indexOf("'wait' {"));
+  assert.match(observe, /\$watch\.HasExited/);
+  assert.doesNotMatch(observe, /Start-Process|Start-App|\$Installer/);
+});

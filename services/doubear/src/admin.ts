@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { BACKUP_KINDS, backupNow, backupTime, defaultBackupDir, describeBackup, backupGroups, type AutoBackup, type BackupKind } from './backup.ts';
 import type { EventLog } from './events.ts';
-import type { AdminAccess } from './net.ts';
+import { isLoopback, type AdminAccess } from './net.ts';
+import type { HostStatus } from './official-host.ts';
 import type { KnowledgeBase } from './kb.ts';
 import type { NoteReview } from './note-review.ts';
 import type { createWorkJournal } from './work-journal.ts';
@@ -46,7 +47,7 @@ function promptText(file: string): string {
   } catch { return '（找不到这份提示词）'; }
 }
 
-type Req = { method?: string; headers?: Record<string, any> };
+type Req = { method?: string; headers?: Record<string, any>; socket?: { remoteAddress?: string } };
 type Res = any;
 
 function sendJson(res: Res, code: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -152,6 +153,7 @@ function lastFailure(calls: ModelCall[], business: string) {
 }
 
 export function createAdmin(opts: {
+  hostUpdate?: { status(): HostStatus; install(target: string): boolean };
   /** 仅由已逐请求校验进程口令的单机入口启用。 */
   solo?: boolean;
   codexProgress?: () => { state: string; archived: number; skipped: number; pending: number };
@@ -245,10 +247,15 @@ export function createAdmin(opts: {
   function hostInfo() {
     const dbFile = join(root, 'data', 'doubear.sqlite');
     let updates: string | null = null;
-    try {
-      const raw = readFileSync(join(root, 'desktop-updates', 'latest.json'), 'utf8').replace(/^﻿/, '');
-      updates = String(JSON.parse(raw)?.version ?? '') || null;
-    } catch { /* 没有就是没有 */ }
+    if (opts.hostUpdate) {
+      const update = opts.hostUpdate.status();
+      updates = update.target ?? (['checking', 'offline'].includes(update.phase) ? null : update.current);
+    } else {
+      try {
+        const raw = readFileSync(join(root, 'desktop-updates', 'latest.json'), 'utf8').replace(/^﻿/, '');
+        updates = String(JSON.parse(raw)?.version ?? '') || null;
+      } catch { /* 没有就是没有 */ }
+    }
     const db = opts.db;
     return {
       version: opts.version ?? '开发中',
@@ -383,10 +390,11 @@ export function createAdmin(opts: {
   async function handle(req: Req, res: Res, url: URL, body: any = {}): Promise<void> {
     const p = url.pathname;
     const method = req.method ?? 'GET';
+    const updater = !opts.solo && isLoopback(req.socket?.remoteAddress || '') ? opts.hostUpdate : undefined;
 
     if (p === '/api/admin/status' && method === 'GET') {
       sendJson(res, 200, opts.solo ? { solo: true, passwordSet: true, authed: true, ...(opts.workJournal && { workJournal: true }) }
-        : { passwordSet: isPasswordSet(root), authed: authed(req) });
+        : { passwordSet: isPasswordSet(root), authed: authed(req), ...(updater && { hostUpdate: true }) });
       return;
     }
 
@@ -469,6 +477,21 @@ export function createAdmin(opts: {
       }
       sendJson(res, 200, photoStatus());
       return;
+    }
+
+    if (p === '/api/admin/host-update' && updater) {
+      if (method === 'GET') return sendJson(res, 200, updater.status());
+      if (method === 'POST') {
+        // 管理员在主机本机从管理页点一次。拒绝跨站代发、第三方域名和过期的版本按钮。
+        const headers = req.headers ?? {};
+        if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(headers.host) ||
+            headers.origin !== 'http://' + headers.host ||
+            !/^application\/json(?:;|$)/i.test(headers['content-type'])) {
+          return sendJson(res, 403, { error: '请从主机本机的管理页操作' });
+        }
+        if (!updater.install(body?.target)) return sendJson(res, 409, updater.status());
+        return sendJson(res, 202, updater.status());
+      }
     }
 
     if (opts.solo && p === '/api/admin/personal-model' && method === 'POST') {

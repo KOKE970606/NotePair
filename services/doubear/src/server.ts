@@ -1,8 +1,10 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
+import { finished } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { MIMEType } from 'node:util';
 
@@ -20,7 +22,8 @@ import { createCodexArchive, desktopThumbnail } from './codex-archive.ts';
 import { createAdmin, hostErrorPayload } from './admin.ts';
 import { LetterStore } from './letters.ts';
 import { adminAccess, adminAllowed } from './net.ts';
-import { AutoBackup } from './backup.ts';
+import { AutoBackup, backupNow } from './backup.ts';
+import { hostBridge } from './official-host.ts';
 import {
   clearedUserCookie,
   login,
@@ -51,6 +54,8 @@ const port = solo ? 0 : Number(process.env.DOUBEAR_WEB_PORT ?? 6820);
 const UPDATES = resolve(root, 'desktop-updates');
 // 桌面程序要在局域网里用：默认监听所有网卡，记录接口仍要登录
 const host = solo ? '127.0.0.1' : process.env.DOUBEAR_HOST || '0.0.0.0';
+const managed = !solo && process.env.DOUBEAR_MANAGED_HOST === '1'
+  ? hostBridge(REPO, root, HOST_VERSION) : null;
 
 const log = new EventLog(root);
 const db = new DouBearStore(root);
@@ -193,6 +198,7 @@ const workJournal = owner && archive ? createWorkJournal({
 // 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页多两个检核按钮。知识库一页寄一次；后台一页整理和寄送各跑一次。
 const admin = createAdmin({
   solo, codexProgress: archive?.progress, workJournal,
+  hostUpdate: managed?.admin,
   root, letters, kb: () => kb, noteReview: () => noteReview, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1',
   db: db.db, version: HOST_VERSION, startedAt, timezone, access: adminScope, autoBackup, log,
 });
@@ -206,6 +212,12 @@ const server = createServer(async (req, res) => {
       req.headers.host !== '127.0.0.1:' + req.socket.localPort)) {
     return json(res, 404, { error: 'not found' });
   }
+  if (managed && !managed.accepting() && !managed.allowRead(req)) {
+    return json(res, 503, { error: '主机正在升级，请稍后重试' }, { 'Retry-After': '5' });
+  }
+  // 探针和管理页轮询不能反过来阻塞收写。业务请求一直跟踪到处理和回包都完成。
+  const tracked = managed?.accepting() && !(req.method === 'GET' && req.url === '/api/admin/host-update') ? managed : null;
+  tracked?.enter();
   let p = '/';
   try {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -222,6 +234,8 @@ const server = createServer(async (req, res) => {
     if (p.startsWith('/web/')) return await sendFile(res, WEB, p.slice('/web/'.length));
     if (p.startsWith('/assets/')) return await sendFile(res, ASSETS, p.slice('/assets/'.length));
 
+    if (managed && p.startsWith('/api/official-update/')) return await managed.client(req, res, url);
+    if (managed && p.startsWith('/desktop/')) return json(res, 404, { error: 'not found' });
     // 桌面更新源：局域网里的客户端拉已签名的安装包，不需要登录
     if (p === '/desktop/latest.json.sig') {
       try {
@@ -313,7 +327,7 @@ const server = createServer(async (req, res) => {
         const type = req.headers['content-type'] || '';
         const form = req.method === 'POST' && p === '/api/notes/asset/create' && /^multipart\//i.test(type);
         const body = form ? await readAssetForm(req, type) : req.method === 'POST' ? await readBody(req, limit) : {};
-        if (req.method === 'POST' && ['/api/notes/photos/tags', '/api/notes/photos/organize', '/api/notes/photos/purge-duplicate'].includes(p)
+        if (req.method === 'POST' && ['/api/notes/photos/tags', '/api/notes/photos/organize', '/api/notes/photos/caption', '/api/notes/photos/purge-duplicate'].includes(p)
             && (body?.expectedOwnerId !== user.id || currentUser(req)?.id !== user.id))
           return json(res, 401, { error: '账号已切换' });
         if (p === '/api/notes/asset/create' && !body) return json(res, 400, { error: '图片表单无效', code: 'invalid_asset' });
@@ -353,13 +367,49 @@ const server = createServer(async (req, res) => {
     if (error.code === 'body_too_large') return json(res, 413, { error: error.message, code: 'body_too_large' });
     logError('http', error, { path: p });
     return json(res, 500, { error: error.message });
+  } finally {
+    if (tracked) {
+      if (!res.writableFinished && !res.destroyed) await finished(res, { cleanup: true }).catch(() => {});
+      tracked.leave();
+    }
   }
 });
 
 /** 每日整理的后台补算：跨日时整理昨天。 */
 const TICK_MS = Number(process.env.DOUBEAR_TICK_MS ?? 15_000);
+let reviewTimer: NodeJS.Timeout | undefined;
+
+/** 自编译主机由包内启动入口直接载入。只在监听完成后返回实际端口。 */
+export async function publicHostController() {
+  if (solo || managed) throw Error('此主机已有专用启动通道');
+  if (!reviewTimer) await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('未能取得主机端口');
+  return {
+    port: address.port,
+    async close() {
+      clearInterval(reviewTimer);
+      const idle = setTimeout(() => server.closeAllConnections(), 3000);
+      await new Promise<void>(done => server.close(() => done()));
+      clearTimeout(idle);
+      db.close();
+    },
+  };
+}
 
 if (solo) {
+  // 只接受拉起本机服务的桌面父进程请求。记录到“发布前”，不挤掉手动备份。
+  process.on('message', message => {
+    const m = message as { type?: string; id?: string; version?: string };
+    if (m?.type !== 'before-upgrade' || typeof m.id !== 'string' || !/^[a-f0-9]{32}$/.test(m.id) ||
+        typeof m.version !== 'string' || !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(m.version)) return;
+    let ok = false;
+    try {
+      backupNow(root, { kind: 'release', note: m.version });
+      ok = true;
+    } catch (error) { logError('backup', error); }
+    if (process.connected) process.send!({ type: 'upgrade-backup', id: m.id, ok }, () => {});
+  });
   process.once('disconnect', () => {
     archive?.stop();
     workJournal?.stop();
@@ -370,15 +420,42 @@ if (solo) {
 server.listen(port, host, () => {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('未能取得主机端口');
-  if (solo) process.send!({ type: 'ready', port: address.port, ticket });
-  else console.log(JSON.stringify({ listening: `http://${host}:${address.port}`, db: db.file, root, tickMs: TICK_MS }));
   function review() {
-    void workJournal?.tick().catch(() => logError('work-journal', new Error('对话记手账待重试')));
-    void archive?.tick().catch(() => logError('codex-photos', new Error('图片整理待重试')));
-    void noteReview.tick(notes.today).catch(error => { console.error('便利贴每日整理待重试', (error as Error).message); logError('note-review', error); });
-    void kb.tick(notes.today).catch(error => { console.error('知识库寄送待重试', (error as Error).message); logError('kb', error); });
-    if (autoBackup) setImmediate(() => { const r = autoBackup.tick(); if (r) console.log(JSON.stringify({ backup: r.name, files: r.files, bytes: r.bytes, removed: r.removed })); });
+    if (managed && !managed.accepting()) return;
+    managed?.enter();
+    void Promise.allSettled([
+      workJournal?.tick().catch(() => logError('work-journal', new Error('对话记手账待重试'))),
+      archive?.tick().catch(() => logError('codex-photos', new Error('图片整理待重试'))),
+      noteReview.tick(notes.today).catch(error => { console.error('便利贴每日整理待重试', (error as Error).message); logError('note-review', error); }),
+      kb.tick(notes.today).catch(error => { console.error('知识库寄送待重试', (error as Error).message); logError('kb', error); }),
+    ]).finally(() => managed?.leave());
+    if (autoBackup) setImmediate(() => {
+      if (managed && !managed.accepting()) return;
+      const r = autoBackup.tick();
+      if (r) console.log(JSON.stringify({ backup: r.name, files: r.files, bytes: r.bytes, removed: r.removed }));
+    });
   }
-  review();
-  setInterval(review, TICK_MS);
+  function startJobs() {
+    if (solo) process.send!({ type: 'ready', port: address.port, ticket });
+    else console.log(JSON.stringify({ listening: `http://${host}:${address.port}`, db: db.file, root, tickMs: TICK_MS }));
+    review();
+    reviewTimer = setInterval(review, TICK_MS);
+  }
+  if (managed) {
+    let closing = false;
+    managed.listen(address.port, startJobs, async () => {
+      if (closing) return;
+      closing = true;
+      // 先停止监听并等业务收尾。浏览器可能留着只建立 TCP 的预连接，
+      // server.close() 会继续等它，必须在收写完成后主动断开剩余连接才可换版。
+      const stopped = new Promise<void>(done => server.close(() => done()));
+      await managed.finishWork();
+      server.closeAllConnections();
+      await stopped;
+      db.close();
+      process.exit(0);
+    });
+  } else {
+    startJobs();
+  }
 });

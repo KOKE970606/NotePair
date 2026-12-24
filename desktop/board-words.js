@@ -92,6 +92,10 @@ NotePair.add('notice', {
   originalGone: ["这张原件已变更或无法打开","The original has changed or can’t be opened."],
   originalVersion: ["原件已更新，当前为第 {revision} 版","The original has changed. You’re viewing revision {revision}."],
   copyBusy: ["正在复制这张便利贴","Copying this note…"],
+  copyNoSpace: ["今天的画板没有空位，请先腾出位置再试","Today’s board is full. Make room and try again."],
+  copyImages: ["原件的图片无法复制","Couldn’t copy the images from the original."],
+  copyDay: ["已经跨日，请重新打开原件","A new day has started. Reopen the original."],
+  copyAccount: ["账号已经切换，请重新登录","The account has changed. Sign in again."],
   copySketchOffline: ["请先连上主机再复制涂鸦板","Connect to the host before copying the sketchboard."],
   copySketchUpdate: ["请先更新主机，才能把带图的涂鸦板带到今天","Update the host to bring sketchboards with images to today."],
   copySynced: ["请在历史画板选一张已同步的便利贴","Choose a synced note from a past day."],
@@ -298,8 +302,8 @@ NotePair.add('slip', {
 });
 
 // 面板和有熊共用一套包裹说明。切语言只改文字，不重新播放动作或查询更新。
-NotePair.bindParcel = button => {
-  let retry = false;
+NotePair.bindParcel = (button, bridge, { onInstall, onUpdated } = {}) => {
+  let retry = false, revision = 0;
   function label() {
     const { phase, version, progress } = button.dataset;
     if (button.hidden || !phase) return;
@@ -313,16 +317,22 @@ NotePair.bindParcel = button => {
   }
   NotePair.onChange(label);
   button.addEventListener('animationend', () => button.classList.remove('is-nope'));
-  return status => {
+  function show(status) {
+    revision++;
     const phase = status?.phase;
     if (phase !== 'downloading' && phase !== 'ready' && phase !== 'installing') {
       button.hidden = true;
+      delete button.dataset.phase;
+      button.classList.remove('is-nope');
       retry = false;
+      if (phase === 'updated' && status.version) onUpdated?.(status.version);
       return;
     }
     const previous = button.dataset.phase;
-    if (phase !== 'ready' || status.version !== button.dataset.version) retry = false;
-    else if (!button.hidden && previous === 'installing') {
+    if (phase !== 'ready' || status.version !== button.dataset.version) {
+      retry = false;
+      button.classList.remove('is-nope');
+    } else if (!button.hidden && previous === 'installing') {
       retry = true;
       button.classList.remove('is-nope');
       void button.offsetWidth;
@@ -334,7 +344,30 @@ NotePair.bindParcel = button => {
     button.dataset.progress = String(Math.max(0, Math.min(1, Number(status.progress) || 0)));
     button.style.setProperty('--p', button.dataset.progress);
     label();
-  };
+  }
+
+  // 刚开窗和点击未被接受时都可能有稍晚返回的查询。新推送或下一次点击始终优先。
+  async function refresh(fallback) {
+    const at = revision;
+    let status;
+    try { status = await bridge.updateStatus(); }
+    catch { status = fallback; }
+    if (revision === at && status !== undefined) show(status);
+  }
+  bridge?.onUpdate?.(show);
+  if (bridge?.updateStatus) void refresh();
+  button.addEventListener('click', async event => {
+    event?.stopPropagation();
+    if (button.hidden || button.dataset.phase !== 'ready' || event?.detail > 1 || !bridge?.installUpdate) return;
+    const version = button.dataset.version;
+    show({ phase: 'installing', version });
+    const at = revision;
+    onInstall?.();
+    let accepted;
+    try { accepted = await bridge.installUpdate(); }
+    catch { accepted = false; }
+    if (accepted === false && at === revision) await refresh({ phase: 'ready', version });
+  });
 };
 
 NotePair.add('stamp', {

@@ -120,6 +120,7 @@
 #letterPile {
   padding: 16px 11px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
   background: #f2eee3 url("paper-grain.svg"); border-right: 1px solid #6959411f;
+  --paper-scroll-paper: #f2eee3; --paper-scroll-ink: #6a5b47;
 }
 #letterCover, #letterPile .letter-card { border: 0; background: none; color: inherit; cursor: pointer; font: inherit; }
 #letterPile .letter-card {
@@ -155,7 +156,7 @@
 #letterCover { width: min(390px, 83cqw, 100vh - 110px); padding: 0; transform: rotate(-2deg); }
 #letterCover:hover .letter-seal { scale: 1.07; }
 #letterSheet { position: absolute; inset: 0; }
-#letterSheet .letter-sheet { width: 100%; height: 100%; outline: none; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#letterSheet .letter-sheet { width: 100%; height: 100%; outline: none; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; --paper-scroll-paper: #fbf8f0; --paper-scroll-ink: #6a5b47; }
 @media (max-width: 730px) {
   #letterPile { padding: 10px 6px; }
   #letterPile .letter-card { padding: 14px 10px; gap: 3px 6px; }

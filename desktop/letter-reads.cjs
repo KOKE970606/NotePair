@@ -1,7 +1,8 @@
 // 来信：哪些读过只记在本机（userData 里的 letters-read.json），主机不记。换一台电脑，封蜡会再亮一次。
-// 一封信的 key 是「编号@寄出时间」：收回后再寄出算新到的一封；草稿（检核主机才有）从来不记。
+// 主机来信用「编号@寄出时间」，收回后再寄算新一封。随包来信用「release:版本号」。草稿从来不记。
 const fs = require('node:fs');
 const { writeTextSync } = require('./atomic-file.cjs');
+const { releaseLetters } = require('./release-letters.cjs');
 
 const MAX_KEYS = 500;
 const TEXT_MAX = { number: 12, major: 8, series: 16, title: 24, opening: 80, change: 40, key: 80, date: 10 };
@@ -16,7 +17,7 @@ function cleanLetters(list) {
     if (!row || typeof row !== 'object') continue;
     const number = text(row.number, TEXT_MAX.number);
     const key = text(row.key, TEXT_MAX.key);
-    if (!/^\d+\.\d+\.\d+$/.test(number) || !key) continue;
+    if (!/^\d+\.\d+\.\d+$/.test(number) || !key || key.startsWith('release:')) continue;
     out.push({
       key,
       number,
@@ -53,7 +54,7 @@ function createLetterReads(file) {
   }
   return {
     list: load,
-    /** 打开过的信算读过。只收主机这次给过的、已寄出的 key。 */
+    /** 打开过的信算读过。只收当前信箱里已寄出的 key。 */
     mark(key, letters) {
       const known = letters.find(letter => letter.key === key && !letter.draft);
       const keys = load();
@@ -65,4 +66,34 @@ function createLetterReads(file) {
   };
 }
 
-module.exports = { createLetterReads, cleanLetters, hasUnread };
+// 主机暂时离线时保留这个账号上次收到的信。随包来信独立可读，不写回主机。
+function createLetterInbox(store, reads, version) {
+  const release = releaseLetters(version);
+  let lastScope = '';
+  let letters = release.letters;
+  function scope() {
+    const state = store.snapshot();
+    return state.needsLogin ? '' : state.templateScope;
+  }
+  return {
+    async list() {
+      const owner = scope();
+      if (!owner) return null;
+      const raw = await store.letters?.();
+      if (scope() !== owner) return null;
+      if (Array.isArray(raw) || owner !== lastScope) {
+        letters = [...release.letters, ...cleanLetters(raw)];
+        lastScope = owner;
+      }
+      const read = reads?.list() ?? [];
+      return { ...release, letters, read, unread: hasUnread(letters, read) };
+    },
+    mark(key) {
+      if (!lastScope || lastScope !== scope()) return null;
+      const read = reads?.mark(key, letters) ?? [];
+      return { read, unread: hasUnread(letters, read) };
+    },
+  };
+}
+
+module.exports = { createLetterReads, cleanLetters, hasUnread, createLetterInbox };

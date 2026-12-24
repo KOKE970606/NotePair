@@ -636,35 +636,35 @@ window.doubear?.onReact?.((kind, value) => {
 const parcel = document.getElementById('parcel');
 const petTag = document.getElementById('petTag');
 let tagShown = '';
-const showParcel = NotePair.bindParcel(parcel);
 function labelTag() {
   if (tagShown && !petTag.hidden) petTag.setAttribute('aria-label', NotePair.t('slip.updated', { version: tagShown }));
 }
 NotePair.onChange(labelTag);
-function showUpdate(status) {
-  showParcel(status);
-  if (status?.phase === 'updated') {
-    if (!status.version || tagShown === status.version) return;
-    tagShown = status.version;
-    petTag.textContent = status.version;
+parcel.addEventListener('pointerdown', event => event.stopPropagation());
+NotePair.bindParcel(parcel, window.doubear, {
+  onInstall() {
+    cancelPendingSelect();
+    setSelected(false);
+    bearGulp();
+  },
+  onUpdated(version) {
+    if (tagShown === version) return;
+    tagShown = version;
+    petTag.textContent = version;
     petTag.classList.remove('is-torn');
     petTag.hidden = false;
     labelTag();
-    setTimeout(() => petTag.classList.add('is-torn'), 3000);
-    setTimeout(() => { petTag.hidden = true; petTag.classList.remove('is-torn'); }, 3800);
-  }
-}
-let receivedUpdate = false;
-window.doubear?.onUpdate?.(status => { receivedUpdate = true; showUpdate(status); });
-window.doubear?.updateStatus?.().then(status => { if (!receivedUpdate) showUpdate(status); }, () => {});
-parcel.addEventListener('pointerdown', event => event.stopPropagation());
-parcel.addEventListener('click', event => {
-  event.stopPropagation();
-  if (parcel.hidden || parcel.dataset.phase !== 'ready') return;
-  setSelected(false);
-  showParcel({ phase: 'installing', version: parcel.dataset.version });
-  bearGulp();
-  window.doubear?.installUpdate?.();
+    setTimeout(() => {
+      if (tagShown !== version) return;
+      if (reduced) petTag.hidden = true;
+      else petTag.classList.add('is-torn');
+    }, 3000);
+    setTimeout(() => {
+      if (tagShown !== version) return;
+      petTag.hidden = true;
+      petTag.classList.remove('is-torn');
+    }, 3800);
+  },
 });
 
 function paperOnScreen() {

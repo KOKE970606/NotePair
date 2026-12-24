@@ -1,10 +1,10 @@
 {
   "guide": [
-    ["NotePair 白皮书 · 和 AI 对话，本身就应该是一种记录方式","NotePair white paper · A conversation with AI can be a journal entry","46a772f21c29ed52","83f66c85dd6933dc"],
+    ["NotePair 白皮书 · 和 AI 对话，本身就应该是一种记录方式","NotePair white paper · A conversation with AI can be a journal entry","f2a23b6f2fbbc51a","096873db5f85ebab"],
     ["对话记手账","Journal from chats","afdb7ba931dc505b","5a283472bb4fe8a1"],
     ["让自己的 AI 整理已有知识库","Reorganize your knowledge base with your own AI","447999acae3cbf5f","413227407e02debb"],
     ["让自己的 AI 整理桌面","Organize the desktop with your own AI","481d5f8b5c6e32a3","54bc172df7d821fb"],
-    ["随手记","Quick entries","60ef0b44b2fc0ff0","3390f951a46a5ce5"],
+    ["随手记","Quick entries","f8876a77f0358896","3a2e2b288b82a189"],
     ["图片和贴纸","Pictures and stickers","d43a0b6170ebe1bd","222bc23d7fe7ebf7"],
     ["一张贴怎么写才好看","Make a sticky note easy to read","4a0711ae20a0e086","7d51fc5ebe412390"],
     ["哪一句值得画重点","What to highlight","0ee1baf833f38b3a","4e991d9294bfe335"],
@@ -19,7 +19,7 @@
     ["一篇日记的写法","A diary entry","efa7123df04aba43","4c36472e93805439"]
   ],
   "reference": [
-    ["NotePair CLI 用法","NotePair CLI command reference","4beb60644df311ef","f0ba16818bb45373"],
+    ["NotePair CLI 用法","NotePair CLI command reference","b392cf656eb3312d","4016934de21a0ded"],
     ["桌面收纳盒","Desktop boxes","3aa5af11f32ee37b","40c7ebd2a9c1b8ab"],
     ["对话记手账","Journal from chats","86a35330804b0ded","7fb0647c654deaa1"],
     ["手账示例","Journal examples","fcf8dc552e0ab81a","b4025c48f8e32bc6"],
@@ -41,7 +41,7 @@
     ["画板胶带、天气心情图章与修改相纸","Board tape, weather and mood stamps, and photo edits","2262e4890da283e3","b4d742ca7433982a"],
     ["整张便利贴加星、扣星","Star or unstar a whole note","e6f54d5f7dd90bd1","d2e07fb675590a33"],
     ["涂鸦板加星与出处","Sketchboard stars and sources","e3fe6d0a71936bb0","935ad7c2840b294a"],
-    ["自动带到明天 / 不加入整理","Carry forward or skip the daily digest","9ef55e8627f3b90f","260921788ae5d8ba"],
+    ["自动带到明天 / 不加入整理","Carry forward or skip the daily digest","403aac46032758a9","91b1301258763f8c"],
     ["整理已有知识库","Reorganize an existing knowledge base","cdd01001a615b9fe","6bbbeb7a574e356a"],
     ["移除一条知识和对应的汇总内容","Remove one entry and its contribution to summaries","6b8967bfe05351fb","6242877a7f28fcd1"],
     ["按需查阅","Look things up as needed","fd9f40b9bf210068","96abc3eb3feeffd6"]

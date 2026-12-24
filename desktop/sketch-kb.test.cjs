@@ -30,6 +30,7 @@ function mount(floating = false) {
     openOriginal: async ({ date }) => ({ ...view, viewDate: date }), reveal: id => revealed.push(id),
   };
   const source = ['board-words.js', 'doodle-words.js', 'town.js', 'town-sketch.js'].map(file => readFileSync(require.resolve('./' + file), 'utf8')).join('\n');
+  const scrollMock = { mount() {}, update() {}, destroy() {} };
   const ui = runInNewContext(source + `
     state = view;
     nodes.set(item.id, node);
@@ -40,7 +41,8 @@ function mount(floating = false) {
   `, {
     document: { ...element(), createElement: element, getElementById: element, head: element(), body: element() },
     NotePair: require('../assets/looseleaf/language.js').create('zh-CN'),
-    window: { ...element(), doubearTown: api }, ResizeObserver: class { observe() {} disconnect() {} },
+    PaperScroll: scrollMock,
+    window: { ...element(), doubearTown: api, PaperScroll: scrollMock }, ResizeObserver: class { observe() {} disconnect() {} },
     location: { search: floating ? '?note=' + item.id : '', href: 'file:///town.html' }, URLSearchParams, URL,
     crypto: globalThis.crypto, matchMedia: () => ({ matches: true }), requestAnimationFrame() {},
     setTimeout() {}, clearTimeout() {}, townStickers: { bind() {} }, DoodleTemplates: require('./doodle-templates.js'),

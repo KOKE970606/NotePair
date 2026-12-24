@@ -66,6 +66,39 @@ test('已知业务错误只按整句匹配，未知主机响应和凭据不显�
   }
 });
 
+test('历史页带到今天失败时按语言提示原因，只有成功才显示 +1', async () => {
+  const { NotePair, status, tell, COPY_ERRORS } = noticeFixture();
+  const source = read('town.js');
+  let error, carried = 0;
+  const reuseHistory = vm.runInNewContext(source.slice(source.indexOf('async function reuseHistory('),
+    source.indexOf('function beginHistoryDrag(')) + '\nreuseHistory', {
+    reusingHistory: false, state: { items: [] }, nodes: new Map(), tell, COPY_ERRORS,
+    api: { reuseHistory: async () => error ? { error } : { ok: true, show: false } },
+    celebrateCarry() { carried++; },
+  });
+  for (const locale of ['zh-CN', 'en']) {
+    NotePair.set(locale);
+    for (const [reason, expected] of [
+      ['今天的画板没有空位，请先腾出位置再试', 'copyNoSpace'],
+      ['已经跨日，请重新打开原件', 'copyDay'],
+      ['原件的图片无法复制', 'copyImages'],
+      ['原件已变更或无法打开，请刷新后再试', 'originalGone'],
+      ['账号已经切换，请重新登录', 'copyAccount'],
+      ['今天的画板没有空位，请先腾出位置再试 Token: abc', 'copyFailed'],
+    ]) {
+      error = reason;
+      await reuseHistory('old-sketch');
+      assert.equal(status.textContent, NotePair.t('notice.' + expected));
+      assert.equal(/\p{Script=Han}/u.test(status.textContent), locale === 'zh-CN');
+      assert.doesNotMatch(status.textContent, /Token|abc/);
+    }
+  }
+  assert.equal(carried, 0);
+  error = null;
+  await reuseHistory('old-sketch');
+  assert.equal(carried, 1);
+});
+
 // 只给隔离的无头页面注入本地替身，不加载 Electron 或桌面助手。
 function init() {
   const day = '2026-12-22';

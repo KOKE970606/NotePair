@@ -11,7 +11,9 @@ const { createPhotoWall } = require('./photo-window.cjs');
 const { openPen } = require('./pen.cjs');
 const { send } = require('./cli/transport.cjs');
 
-test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和确认删除，重读主机没有照片副本', { timeout: 30000 }, async t => {
+const gif = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+
+async function isolatedBook(t) {
   const root = await mkdtemp(join(tmpdir(), 'doubear-pen-workflows-'));
   const host = fork(join(__dirname, '../services/doubear/src/server.ts'), [], {
     cwd: root, windowsHide: true, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -35,22 +37,35 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
       return fetch(url, { ...init, headers: { ...init.headers, 'x-doubear-local': ready.ticket } });
     },
   });
-  notes = client();
-  assert.ok(await notes.start());
-  const today = notes.snapshot().today;
-  let answer = 0, opened = 0, width = 1072;
-  const makeWall = () => createPhotoWall({ store: notes, ipcMain: { handle() {}, on() {} },
-    dialog: { showMessageBox: async () => ({ response: answer }) } });
-  const wall = makeWall();
-  const town = { paperWidth: () => width, paperViewport: () => null, footprint: p => p,
-    canEditPaper: async () => true, confirmPhotoPurge: wall.confirmPurge, confirmPhotoCleanup: wall.confirmCleanup,
-    openPhotos: () => ++opened };
-  pipe = await openPen(root, { notes, town, available: () => true });
+  const town = { paperWidth: () => 1072, paperViewport: () => null, footprint: p => p, canEditPaper: async () => true };
+  async function connect() {
+    if (pipe) {
+      pipe.close();
+      await notes.shutdown();
+    }
+    notes = client();
+    assert.ok(await notes.start());
+    pipe = await openPen(root, { notes, town, available: () => true });
+    return notes;
+  }
   const call = async (command, args) => {
     const result = await send(root, { command, ...args });
     if (!result.ok) throw Error(result.error);
     return result;
   };
+  return { root, serverUrl, ready, uploads, town, connect, call };
+}
+
+test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和确认删除，重读主机没有照片副本', { timeout: 30000 }, async t => {
+  const { root, serverUrl, ready, uploads, town, connect, call } = await isolatedBook(t);
+  let notes = await connect();
+  const today = notes.snapshot().today;
+  let answer = 0, opened = 0;
+  const makeWall = () => createPhotoWall({ store: notes, ipcMain: { handle() {}, on() {} },
+    dialog: { showMessageBox: async () => ({ response: answer }) } });
+  const wall = makeWall();
+  Object.assign(town, { confirmPhotoPurge: wall.confirmPurge, confirmPhotoCleanup: wall.confirmCleanup,
+    openPhotos: () => ++opened });
   const n = await call('note create', { text: '# 搭花摊\n- [ ] 带伞\n- [ ] 拿花瓶' });
   const task = await call('note task', { id: n.id, version: n.version, line: 2, state: 'doing', urgent: true });
   const sketch = title => call('sketch create', { title, width: 460, height: 310,
@@ -73,14 +88,13 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.equal((await call('photo list')).photos.length, 0);
   const wallArrow = result.arrow;
   await call('sticker remove', { id: wallArrow.id, version: wallArrow.version });
-  width = 800;
+  town.paperWidth = () => 800;
   const vertical = await arrange(result.items);
   assert.equal(vertical.arrow.art, 'arrow-down');
   assert.ok(vertical.items[1].y + a.height < vertical.arrow.y && vertical.arrow.y + vertical.arrow.h < vertical.items[2].y);
   assert.ok(await notes._internals.settle());
   await call('photo open');
   assert.equal(opened, 1);
-  const gif = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   const photo = await call('photo add', { name: '雨伞.gif', data: gif, caption: '临时样张' });
   assert.ok(await notes._internals.settle());
   assert.equal(uploads.length, 1);
@@ -101,12 +115,8 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.ok((await call('photo apply', { id: next.id })).purged);
   assert.deepEqual(await list(), []);
   assert.ok(await notes._internals.settle());
-  pipe.close();
-  await notes.shutdown();
-  notes = client();
-  assert.ok(await notes.start());
+  notes = await connect();
   town.confirmPhotoCleanup = makeWall().confirmCleanup;
-  pipe = await openPen(root, { notes, town, available: () => true });
   assert.equal((await call('note read', { id: n.id })).note.tasks[0].urgent, true);
   const reread = (await call('sketch read', { id: a.id })).sketch;
   assert.equal(reread.starred, true);
@@ -336,4 +346,164 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.deepEqual(bands, [0, 1024]);
   assert.equal((await fs.readFile(file)).toString('base64'), gif);
   assert.deepEqual(await list(), saved);
+});
+
+// 同一份隔离手账，分别从墙的展示列表、面板缓存和 CLI 的原始记录读回。
+async function captionBook(t) {
+  const { connect, call } = await isolatedBook(t);
+  const notes = await connect();
+  const ownerId = notes.snapshot().user.id;
+  async function wall(client = notes) {
+    const { status, data } = await client.photoWall('list', { scope: 'wall' });
+    assert.equal(status, 200);
+    assert.equal(data.ownerId, ownerId);
+    assert.equal(data.items.length, 1);
+    return data.items[0];
+  }
+  const write = ({ assetId, workDate, noteId, rowVersion, captionVersion }, labelText) =>
+    notes.photoWall('caption', { scope: 'wall', assetId, workDate, noteId, baseRow: rowVersion, captionVersion, labelText });
+  async function save(item, labelText) {
+    const { assetId, workDate, noteId } = item;
+    const changed = item.labelText !== labelText;
+    const rowVersion = item.rowVersion + (changed && noteId === null ? 1 : 0);
+    const captionVersion = item.captionVersion + (changed ? 1 : 0);
+    const result = await write(item, labelText);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.data, { ok: true, ownerId, assetId, workDate, noteId, rowVersion, captionVersion, labelText });
+    const current = { ...item, rowVersion, captionVersion, labelText };
+    assert.deepEqual(await wall(), current);
+    return current;
+  }
+  const original = async item => (await call('photo list')).photos.find(p => p.id === item.assetId);
+  const fill = ({ id, date, version }) => call('photo organize', {
+    data: JSON.stringify({ items: [{ id, date, version, caption: '命令行补空' }] }),
+  });
+  return { connect, call, notes, wall, write, save, original, fill };
+}
+
+test('隔离手账：同图只改墙上展示的独立相纸，面板收到完整备注，旧稿与旧补空预览都不能覆盖', async t => {
+  const { connect, call, notes, wall, write, save, original, fill } = await captionBook(t);
+  for (const name of ['周五.gif', '副本.gif']) {
+    await call('photo add', { name, data: gif });
+    assert.ok(await notes._internals.settle());
+  }
+  const item = await wall();
+  assert.deepEqual([item.copies, item.protected, item.noteId, item.labelText, item.captionVersion],
+    [2, true, null, '', item.rowVersion]);
+  notes.holdDay(item.assetId, true);
+  assert.equal((await write(item, '输入法组词期间')).status, 409);
+  notes.holdDay(item.assetId, false);
+  const preview = await fill(await original(item));
+  assert.equal(preview.overview.captionsToFill, 1);
+  const before = structuredClone(notes.snapshot().assets);
+  const text = '下雨前\n' + '湖边的花开了。'.repeat(75) + '\n最后一行';
+  const panelWith = (rowVersion, labelText) => before.map(p => p.assetId !== item.assetId ? p :
+    { ...p, rowVersion, placement: { ...p.placement, labelText } });
+  const expected = panelWith(item.rowVersion + 1, text);
+  let panel;
+  const unsubscribe = notes.subscribe(state => { panel = state.assets; });
+  const edited = await save(item, text);
+  unsubscribe();
+  assert.deepEqual(panel, expected);
+  assert.deepEqual(notes.snapshot().assets, expected);
+  await save(edited, text);
+  assert.equal((await write(item, '过期稿')).status, 409);
+  await assert.rejects(call('photo apply', { id: preview.id }), /变化|预览/);
+  const kept = await original(item);
+  assert.equal(kept.caption, text);
+  const skipped = await fill(kept);
+  assert.equal(skipped.unchanged, true);
+  assert.equal(skipped.overview.captionsSkipped, 1);
+  assert.deepEqual(notes.snapshot().assets, expected);
+
+  const short = await save(edited, '雨');
+  const blank = await save(short, '');
+  const fresh = await fill(await original(blank));
+  assert.equal((await call('photo apply', { id: fresh.id })).applied, true);
+  assert.equal((await write(blank, '旧空稿')).status, 409);
+  const after = { ...blank, labelText: '命令行补空', rowVersion: blank.rowVersion + 1, captionVersion: blank.captionVersion + 1 };
+  assert.deepEqual(await wall(), after);
+  assert.deepEqual(notes.snapshot().assets, panelWith(after.rowVersion, after.labelText));
+
+  // 面板已经改字，但主机仍是同一行版。不能只拿主机版本判断可写。
+  const draft = '面板尚未同步的新稿';
+  assert.ok((await notes.saveAssetPatch(item.assetId, { labelText: draft })).ok);
+  assert.equal(notes.snapshot().assets.find(p => p.assetId === item.assetId).status, 'local');
+  assert.equal((await write(after, '墙上旧稿')).status, 409);
+  assert.ok(await notes._internals.settle());
+  const synced = { ...after, labelText: draft, rowVersion: after.rowVersion + 1, captionVersion: after.captionVersion + 1 };
+  assert.deepEqual(await wall(), synced);
+  const reopened = await connect();
+  assert.deepEqual(await wall(reopened), synced);
+  for (const asset of panelWith(synced.rowVersion, draft)) {
+    assert.deepEqual(reopened.snapshot().assets.find(p => p.assetId === asset.assetId), asset);
+  }
+});
+
+test('隔离手账：从照片墙改历史相纸，历史页即时更新，其他编辑限制不变', async t => {
+  const { connect, serverUrl, ready, call } = await isolatedBook(t);
+  const notes = await connect();
+  const today = notes.snapshot().today;
+  const workDate = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
+  const assetId = 'past-photo-caption';
+  const created = await fetch(serverUrl + '/api/notes/asset/create', { method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-doubear-local': ready.ticket },
+    body: JSON.stringify({ assetId, opId: 'add-past-photo', workDate, noteId: null,
+      mime: 'image/gif', name: '昨天.gif', data: gif, placement: { labelText: '旧稿' } }) });
+  assert.equal(created.status, 200);
+  await created.json();
+  await call('photo add', { name: '今天.gif', data: gif, caption: '另一天' });
+  assert.ok(await notes._internals.settle());
+  const current = structuredClone(notes.snapshot().assets);
+  await notes.switchDate(workDate);
+  const currentPast = () => notes.snapshot().assets.find(asset => asset.assetId === assetId);
+  assert.equal(currentPast().placement.labelText, '旧稿');
+  const list = await notes.photoWall('list', { scope: 'wall', date: workDate });
+  const item = list.data.items[0];
+  assert.equal(item.assetId, assetId);
+  const result = await notes.photoWall('caption', { scope: 'wall', assetId, workDate, noteId: null,
+    baseRow: item.rowVersion, captionVersion: item.captionVersion, labelText: '补记一行' });
+  assert.equal(result.status, 200);
+  assert.equal(currentPast().placement.labelText, '补记一行');
+  assert.equal(notes.snapshot().readOnly, true);
+  assert.equal((await notes.saveAssetPatch(assetId, { labelText: '不能整张改写' })).ok, false);
+  await notes.switchDate(today);
+  assert.deepEqual(notes.snapshot().assets, current);
+  await notes.switchDate(workDate);
+  assert.equal(currentPast().placement.labelText, '补记一行');
+});
+
+test('隔离手账：板图只改墙上备注，保留涂鸦板及 CLI 原批注，分别核对墙版本和原件行版', async t => {
+  const { connect, call, notes, wall, write, save, original, fill } = await captionBook(t);
+  const { id, version } = await call('sketch create', { title: '花摊', width: 460, height: 310 });
+  const { shape } = await call('sketch image add', { id, version, name: '参考.gif', data: gif, width: 64, x: 30, y: 50 });
+  assert.ok(await notes._internals.settle());
+  const item = await wall();
+  assert.deepEqual([item.assetId, item.noteId, item.protected, item.captionVersion, item.labelText],
+    [shape.assetId, id, true, 0, '']);
+  const board = async () => (await call('sketch read', { id })).sketch;
+  const before = await board(), photo = await original(item);
+  const key = notes.snapshot().sketchPhotoKey;
+  await save(item, '');
+  const edited = await save(item, '只写在照片墙\n不写进涂鸦板');
+  await save(edited, edited.labelText);
+  assert.equal((await write(item, '旧墙稿')).status, 409);
+  assert.deepEqual(await original(item), photo);
+  assert.deepEqual(await board(), before);
+  assert.deepEqual(notes.snapshot().assets, []);
+  assert.equal(notes.snapshot().sketchPhotoKey, key);
+
+  // CLI 可以补原附件的空批注。原件行版改变后，旧墙稿不能继续保存。
+  const preview = await fill(photo);
+  assert.equal((await call('photo apply', { id: preview.id })).applied, true);
+  assert.equal((await write(edited, '旧原件')).status, 409);
+  const current = await wall();
+  assert.deepEqual(current, { ...edited, rowVersion: edited.rowVersion + 1 });
+  const cleared = await save(current, '');
+  assert.equal((await original(item)).caption, '命令行补空');
+  assert.deepEqual(await board(), before);
+  const reopened = await connect();
+  assert.deepEqual(await wall(reopened), cleared);
+  assert.equal((await original(item)).caption, '命令行补空');
+  assert.deepEqual(await board(), before);
 });

@@ -1,0 +1,172 @@
+/* 16:40 桌面采用手册原有的示例收纳盒。 */
+.dsk-frame {
+  --before: url(../media/proposal.webp);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  font: 17px/1.3 var(--hand);
+  background: #7da4bd;
+  color: #44372b;
+}
+.dsk-frame:lang(en) {
+  --before: url(../media/en/proposal.webp);
+}
+.dsk-frame .dsk-scene {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1360px;
+  height: 997px;
+  background: var(--before) 0 0/100% 100%;
+  transform-origin: 0 0;
+}
+.dsk-scene .dsk-live {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1360px;
+  height: 997px;
+}
+.dsk-frame .dsk-sheet {
+  position: absolute;
+  left: 47px;
+  width: 564px;
+  top: 278px;
+  height: 185px;
+  border-radius: 4px;
+  background: url(../../../assets/looseleaf/paper-grain.svg), #fffcf1;
+  box-shadow: 0 5px 13px #3649503d;
+  rotate: -0.85deg;
+  transform-origin: 50% 45%;
+}
+.dsk-frame .dsk-sheet:before,
+.dsk-frame .dsk-finish:before {
+  content: '';
+  position: absolute;
+  left: 23px;
+  top: -8px;
+  width: 75px;
+  height: 21px;
+  background: repeating-linear-gradient(115deg, #ffffff2c 0 7px, #ffffff00 7px 13px), #8ecfaecf;
+  rotate: -7deg;
+  clip-path: polygon(
+    0 1%,
+    99% 0,
+    97% 16%,
+    100% 36%,
+    98% 50%,
+    100% 70%,
+    98% 86%,
+    100% 99%,
+    0 100%,
+    2% 85%,
+    0 70%,
+    2% 51%,
+    0 32%,
+    2% 19%
+  );
+}
+.dsk-frame .dsk-sheet .dsk-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 528px;
+  height: 73px;
+  margin: 0 18px;
+}
+.dsk-frame .dsk-sheet .dsk-line + .dsk-line {
+  border-top: 1px dashed #bcab92;
+}
+.dsk-frame .dsk-h {
+  height: 36px;
+  padding-top: 9px;
+  text-align: center;
+  font-size: 17px;
+  color: #635442;
+}
+.dsk-frame .dsk-line .dsk-dest {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-left: auto;
+  width: 130px;
+  height: 40px;
+  white-space: nowrap;
+  color: #2a493d;
+  font-size: 19px;
+}
+.dsk-frame .dsk-dest:before {
+  content: '';
+  position: absolute;
+  inset: 4px 0;
+  background: #b4e3c3a8;
+  z-index: -1;
+  clip-path: polygon(1% 4%, 99% 0, 96% 31%, 100% 47%, 98% 92%, 0 100%, 3% 70%, 1% 53%, 3% 24%);
+}
+.dsk-frame .dsk-line:last-of-type .dsk-dest:before {
+  background: #fac7d7c9;
+}
+.dsk-frame .dsk-line:last-of-type .dsk-dest {
+  color: #813f64;
+}
+.dsk-frame .dsk-icon {
+  width: 63px;
+  text-align: center;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.dsk-frame .dsk-icon i {
+  display: block;
+  width: 34px;
+  height: 34px;
+  background: var(--before) var(--at) / 1101.6px 807.57px;
+  border-radius: 7px;
+  margin: 0 auto 4px;
+  box-shadow: 0 1px 4px #45371033;
+}
+.dsk-frame .dsk-line svg {
+  position: absolute;
+  right: 153px;
+  width: 48px;
+  height: 25px;
+  overflow: visible;
+}
+.dsk-frame .dsk-line:last-of-type svg {
+  right: 156px;
+  width: 299px;
+}
+.dsk-frame .dsk-finish {
+  position: absolute;
+  top: 383px;
+  left: 117px;
+  width: 424px;
+  height: 52px;
+  white-space: nowrap;
+  background: url(../../../assets/looseleaf/paper-grain.svg), #fffcf1;
+  box-shadow: 0 3px 12px #3d596340;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  rotate: -1deg;
+  border-radius: 3px;
+  font-size: 18px;
+}
+.dsk-frame .dsk-finish:before {
+  left: 6px;
+  width: 50px;
+  height: 17px;
+}
+.dsk-frame .dsk-finish b {
+  font: 23px var(--hand);
+  color: #508163;
+}
+.dsk-frame:lang(en) .dsk-dest {
+  font-size: 15px;
+}
+.dsk-frame:lang(en) .dsk-finish {
+  font-size: 16px;
+}

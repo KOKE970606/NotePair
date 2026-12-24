@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { DouBearStore } from '../src/store.ts';
-import { NoteStore, SKETCH_COLOR, dayKeyInZone, isValidDateKey, noteFlags, noteView, parseNoteBody } from '../src/notes.ts';
+import { EventLog } from '../src/events.ts';
+import { NoteStore, SKETCH_COLOR, WATER_COLOR, DRINK_COLORS, TAPE_COLORS, createNotesApi, dayKeyInZone,
+  isValidDateKey, noteFlags, noteView, parseNoteBody } from '../src/notes.ts';
 
 async function fresh() {
   const root = await mkdtemp(join(tmpdir(), 'doubear-notes-'));
@@ -265,7 +267,7 @@ test('草图纸：v1 正文、最大 1080×20000 摆放、省略颜色改尺寸�
   }
 });
 
-test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力、原位/避障、跳日、并发幂等与手动剥离', async () => {
+test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力、靠上避障、跳日、并发幂等与手动剥离', async () => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-flags-'));
   const assetsRoot = join(root, 'assets');
   const db = new DouBearStore(root);
@@ -333,12 +335,12 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     const n2 = day2.find(r => r.source_id === noteId1)!;
     const s2 = day2.find(r => r.source_id === sketchId1)!;
     assert.ok(n2 && n2.note_id.startsWith('ac-'));
-    assert.equal(n2.x, 120, '保留原 x');
-    assert.equal(n2.y, 80 + 180 + 22, '重叠时沿原 x 下移');
+    assert.equal(n2.x, 40);
+    assert.equal(n2.y, 80 + 180 + 22, '整排避开今天已有的纸');
     assert.deepEqual(noteFlags(n2), { autoCarry: true, skipReview: true });
     assert.notEqual(parseNoteBody(n2.body, 2)!.images[0].assetId, noteImgId, '复制出新图片编号');
-    assert.equal(s2.x, 460);
-    assert.equal(s2.y, 90, '不重叠保持原位');
+    assert.equal(s2.x, 40 + 280 + 22);
+    assert.equal(s2.y, n2.y, '按昨天的左右次序紧凑并排');
     assert.deepEqual(noteFlags(s2), { autoCarry: true, skipReview: false });
     const s2Parsed = JSON.parse(s2.body);
     assert.equal(s2Parsed.starNote, undefined, '自动接力不继承原星');
@@ -364,8 +366,8 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     assert.equal(notes.listByDate('u1', '2026-12-05').length, 0);
     const day6 = notes.listByDate('u1', '2026-12-06');
     assert.equal(day6.length, 1);
-    assert.equal(day6[0].x, 88);
-    assert.equal(day6[0].y, 77);
+    assert.equal(day6[0].x, 40);
+    assert.equal(day6[0].y, 38);
     assert.deepEqual(noteFlags(day6[0]), { autoCarry: true, skipReview: true });
 
     // 手动「带到今天」剥离 autoCarry 但保留 skipReview
@@ -397,4 +399,147 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     db.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+const carryDay = '2026-12-23';
+function carryPaper(notes: NoteStore, id: string, x: number, y: number, width: number, height: number, day = '2026-12-22') {
+  const sketch = height >= 280;
+  const result = notes.create('u1', {
+    noteId: id, opId: 'op-' + id, workDate: day, formatVersion: sketch ? 1 : 2,
+    placement: { x, y, width, height, color: sketch ? SKETCH_COLOR : '#fff0ad' },
+    body: JSON.stringify(sketch
+      ? { kind: 'sketch', v: 1, title: id, autoCarry: true, shapes: [], edges: [], strokes: [] }
+      : { version: 2, text: id, marks: { v: 1, hl: {}, autoCarry: true }, images: [] }),
+  });
+  assert.ok('created' in result && result.created);
+}
+
+test('自动带入按日期、上下与左右顺序靠上，同行可左移，原本遮挡或间隔放不下则换行，重开不重排', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-carry-order-'));
+  let db = new DouBearStore(root);
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  const notes = new NoteStore(db.db, db.noteAssetsDir);
+  carryPaper(notes, 'order-right', 580, 128, 454, 180);
+  carryPaper(notes, 'order-left', 7, 129, 520, 280);
+  carryPaper(notes, 'order-before', 123, 7850, 520, 280, '2026-12-21');
+  carryPaper(notes, 'order-compact-1', 1, 401, 360, 180);
+  carryPaper(notes, 'order-compact-2', 361, 423, 380, 180);
+  carryPaper(notes, 'order-overlap-1', 80, 680, 300, 180);
+  carryPaper(notes, 'order-overlap-2', 300, 680, 250, 180);
+  const original = notes.listByDate('u1', '2026-12-22');
+  await notes.ensureAutoCarried('u1', carryDay);
+  const placed = notes.listByDate('u1', carryDay);
+  assert.deepEqual(placed.map(r => [r.source_id, r.x, r.y]).sort(), [
+    ['order-before', 40, 38],
+    ['order-left', 38, 340], ['order-right', 580, 340],
+    ['order-compact-1', 40, 642], ['order-compact-2', 40, 844],
+    ['order-overlap-1', 40, 1046], ['order-overlap-2', 40, 1248],
+  ].sort());
+  assert.deepEqual(notes.listByDate('u1', '2026-12-22'), original);
+  db.close();
+  db = new DouBearStore(root);
+  const reopened = new NoteStore(db.db, db.noteAssetsDir);
+  await reopened.ensureAutoCarried('u1', carryDay);
+  assert.deepEqual(reopened.listByDate('u1', carryDay), placed);
+});
+
+test('整排避开已有涂鸦板、独立相纸和贴纸，板内图不占位，自动不插队，手动可补最上方空位', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'doubear-carry-gap-'));
+  const db = new DouBearStore(root);
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  const notes = new NoteStore(db.db, db.noteAssetsDir);
+  carryPaper(notes, 'today-board', 700, 628, 480, 280, carryDay);
+  carryPaper(notes, 'older-board', 10, 7200, 520, 280);
+  carryPaper(notes, 'older-note', 400, 8000, 260, 180);
+  for (const [assetId, noteId, y] of [['today-photo', null, 38], ['board-photo', 'today-board', 426]] as const) {
+    await notes.createAsset('u1', {
+      opId: 'op-' + assetId, assetId, noteId, workDate: carryDay,
+      name: 'file.png', mime: 'image/png', ext: 'png',
+      data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'),
+      image: { assetId, x: 700, y, width: 200, height: 100, size: 100, rot: 0, frame: noteId ? '' : 'daisy',
+        tapeLayout: 'top', tapeCount: 1, labelDate: '', labelText: noteId ? '' : '第一行\n第二行' },
+    });
+  }
+  const sticker = { kind: 'sticker', id: 'flower', art: 'daisy', x: 23, y: 365, w: 51, h: 38.5, rim: '#ffffff', weight: 0, seed: 3 } as const;
+  notes.changeSticker('u1', carryDay, { workDate: carryDay, id: sticker.id, sticker, opId: 'op-today-sticker', baseVersion: 0 });
+  const board = notes.get('u1', 'today-board');
+  await notes.ensureAutoCarried('u1', carryDay);
+  const today = notes.listByDate('u1', carryDay);
+  assert.equal(today.find(r => r.source_id === 'older-board')!.y, 930);
+  assert.equal(today.find(r => r.source_id === 'older-note')!.y, 1232);
+  const copy = await notes.reuse('u1', { opId: 'op-manual', noteId: 'manual-gap', sourceId: 'older-note',
+    revision: 1, workDate: carryDay, today: () => carryDay });
+  assert.ok('created' in copy && copy.created);
+  assert.equal(copy.note.placement.y, 426, '避开相纸的第二行备注，贴纸下沿向上取整后，恰好留出 22 像素间隔');
+  assert.deepEqual(notes.get('u1', 'today-board'), board);
+});
+
+test('两万像素长板可落在起点，满页手动明示失败且自动不留回执，腾出位置可再带入', async t => {
+  const { root, db, notes } = await fresh();
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  carryPaper(notes, 'tall-today', 40, 38, 520, 20_000, carryDay);
+  carryPaper(notes, 'tall-source', 60, 130, 520, 20_000);
+  const api = createNotesApi({ store: notes, log: new EventLog(root), now: () => new Date(carryDay + 'T06:00:00Z'),
+    previewSketch: async () => assert.fail('不调用模型') });
+  const request = { noteId: 'manual-full', opId: 'op-manual-full', sourceId: 'tall-source', revision: 1, workDate: carryDay };
+  const manual = () => api.handle({ method: 'POST', path: '/api/notes/reuse', user: { id: 'u1', name: '测试' },
+    query: new URLSearchParams(), body: request });
+  assert.deepEqual(await manual(), { status: 409, body: { error: '今天的画板没有空位，请先腾出位置再试' } });
+  await notes.ensureAutoCarried('u1', carryDay);
+  assert.deepEqual(notes.listByDate('u1', carryDay).map(r => r.note_id), ['tall-today']);
+  assert.equal(notes.getOp('u1', request.opId), null);
+  notes.setDeleted('u1', { opId: 'op-clear-today', noteId: 'tall-today', deleted: true });
+  await notes.ensureAutoCarried('u1', carryDay);
+  const [copy] = notes.listByDate('u1', carryDay);
+  assert.equal(copy.source_id, 'tall-source');
+  assert.deepEqual([copy.x, copy.y, copy.height], [40, 38, 20_000]);
+  notes.setDeleted('u1', { opId: 'op-clear-auto', noteId: copy.note_id, deleted: true });
+  assert.equal((await manual()).status, 200);
+  assert.equal(notes.get('u1', request.noteId)!.y, 38);
+});
+
+test('自动带入仅给本机待摆的顶部水条留位，已摆或撕掉不预留，已有饮品与胶带按画面高度避让', async t => {
+  const { root, db, notes } = await fresh();
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  const api = createNotesApi({ store: notes, log: new EventLog(root), now: () => new Date(carryDay + 'T06:00:00Z'),
+    previewSketch: async () => assert.fail('不调用模型') });
+  const user = { id: '', name: '测试' };
+  function add(id: string, y: number, color: string, height = 180) {
+    const source = color === SKETCH_COLOR;
+    const body = source ? JSON.stringify({ kind: 'sketch', v: 1, title: id, autoCarry: true, shapes: [], edges: [], strokes: [] }) : '';
+    const result = notes.create(user.id, { noteId: id, opId: 'op-' + id, workDate: source ? '2026-12-22' : carryDay,
+      formatVersion: 1, body, placement: { color, y, height } });
+    assert.ok('created' in result && result.created);
+  }
+  async function read(waterY?: string) {
+    const query = new URLSearchParams({ date: carryDay });
+    if (waterY !== undefined) query.set('waterY', waterY);
+    const result = await api.handle({ method: 'GET', path: '/api/notes/day', user, query, body: null });
+    assert.equal(result.status, 200);
+    return notes.listByDate(user.id, carryDay).filter(r => r.source_id).map(r => r.y).sort((a, b) => a - b);
+  }
+  for (const [hint, expected] of [[undefined, 38], ['', 38], ['0', 118], ['96', 214], ['97', 38], ['20000', 38],
+    ['-1', 38], ['12.5', 38], ['10x', 38], ['1e1', 38]] as const) {
+    user.id = 'hint-' + hint;
+    add('carry-source', 7000, SKETCH_COLOR, 420);
+    assert.deepEqual(await read(hint), [expected], 'waterY=' + hint);
+    assert.deepEqual(await read('20'), [expected], '重复读取不重新排版');
+  }
+  for (const deleted of [false, true]) {
+    user.id = deleted ? 'torn' : 'active';
+    add('carry-source', 7000, SKETCH_COLOR, 420);
+    add('water-today', 29, WATER_COLOR);
+    if (deleted) notes.setDeleted(user.id, { opId: 'op-torn-water', noteId: 'water-today', deleted });
+    assert.deepEqual(await read('96'), [deleted ? 38 : 147]);
+  }
+  user.id = 'other-drinks';
+  add('carry-source', 7000, SKETCH_COLOR, 420);
+  DRINK_COLORS.slice(1).forEach((color, i) => add('drink-today-' + i, 30 + i * 20, color));
+  add('tape-today', 188, TAPE_COLORS[0]);
+  assert.deepEqual(await read(), [188 + 46 + 22]);
+
+  user.id = 'tight-page';
+  add('carry-long', 150, SKETCH_COLOR, 19_800);
+  add('carry-last', 20_000, SKETCH_COLOR, 420);
+  assert.deepEqual(await read('96'), [38, 19_860], '预留会挤掉后面的接力时，整批优先排纸');
 });

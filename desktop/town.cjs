@@ -9,7 +9,7 @@ const { defaultPhotoText } = require('./photo-words.js');
 const { createKbWindow } = require('./kb-window.cjs');
 const { createHandbookWindow } = require('./handbook-window.cjs');
 const { IMAGE_EXT, validBase64Image } = require('./image-format.cjs');
-const { cleanLetters, hasUnread } = require('./letter-reads.cjs');
+const { createLetterInbox } = require('./letter-reads.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
 const DoodleTemplates = require('./doodle-templates.js');
 const DoodleCards = require('./doodle-cards.js');
@@ -127,15 +127,34 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   // pet：{ bounds(): 桌宠屏幕矩形 | null, react(kind, value) }，用于飞回小熊与小熊的形变反馈。
   // backend：正式记录（sticky-notes-adapter）。fx：跨窗口的纸张动画层。
   const store = backend;
-  const photoWall = createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText });
   const handbook = createHandbookWindow({ BrowserWindow, ipcMain, screen, options, attachGuards, watchFront });
   let board = null;
   let boardViewport = null;
   let boardDirty = false;
+  // 两扇抽屉窗共用落点：面板显示时回各自图标或小抽屉，没报位置时回上沿。面板收起时回有熊。
+  function drawerHome(kind) {
+    const panel = board;
+    if (panel && !panel.isDestroyed() && panel.isVisible() && !panel.isMinimized?.()) {
+      const b = panel.getContentBounds();
+      const home = kind === 'photos' ? boardViewport?.photoHome : boardViewport?.kbHome;
+      const to = home ? { x: b.x + home.x, y: b.y + home.y } : { x: b.x + b.width / 2, y: b.y + 80 };
+      return { to, arrived() {
+        if (panel !== board || panel.isDestroyed()) return;
+        if (kind === 'photos') panel.webContents.send('town:kb-home', kind);
+        else panel.webContents.send('town:kb-home');
+      } };
+    }
+    const bear = pet?.bounds?.();
+    return bear ? { to: { x: bear.x + bear.width * 0.5, y: bear.y + bear.height * 0.56 }, arrived: () => pet?.react?.('gulp') } : null;
+  }
+  const photoWall = createPhotoWall({
+    BrowserWindow, ipcMain, screen, store, fx, dialog, options, attachGuards, watchFront, dragWindow, saveOriginal, photoText,
+    getHome: () => drawerHome('photos'),
+  });
   // 知识库窗口（0.3 主线）：从抽屉里拖出知识库图标打开；普通窗口，不置顶，能和小镇、桌面贴同时开着；小熊头收回。
   const kbWindow = createKbWindow({
-    BrowserWindow, ipcMain, screen, store, clipboard, fx, pet, options, attachGuards, watchFront, dragWindow,
-    getBoard: () => board, getBoardViewport: () => boardViewport, showBoard: show, kbAllowed: () => kbAllowed(),
+    BrowserWindow, ipcMain, screen, store, clipboard, fx, options, attachGuards, watchFront, dragWindow,
+    getBoard: () => board, getHome: () => drawerHome('kb'), showBoard: show, kbAllowed: () => kbAllowed(),
   });
   const floats = new Map();
   let floatOrder = 0;
@@ -260,7 +279,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (event.senderFrame !== event.sender.mainFrame) return null;
     return [board, ...floats.values()].find(win => win && !win.isDestroyed() && event.sender === win.webContents) || null;
   }
-  function rendererReadyToClose(win, editingId) {
+  function rendererReadyToClose(win, editingId, forUpgrade = false) {
     if (!win || win.isDestroyed()) return Promise.resolve(true);
     if (crashedWindows.has(win) || win.webContents?.isCrashed?.()) return Promise.resolve('crashed');
     if (!readyRenderers.has(win)) return Promise.resolve(true);
@@ -274,17 +293,18 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const timer = setTimeout(() => finish(false), 1500);
       flushRequests.set(token, { win, finish });
       try {
-        win.webContents.send('town:flush-request', token, editingId);
+        win.webContents.send('town:flush-request', token, editingId, forUpgrade);
       } catch {
         finish('crashed');
       }
     });
   }
-  async function flush(windows = [board, ...floats.values()]) {
+  async function flush(windows = [board, ...floats.values()], forUpgrade = false) {
     // 完整保存不带贴纸编号，避免把 map 的窗口序号当作单贴编辑检查。
-    const results = await Promise.all(windows.map(win => rendererReadyToClose(win)));
+    const results = await Promise.all(windows.map(win => rendererReadyToClose(win, undefined, forUpgrade)));
     const blocked = results.some(result => result === false);
     const crashed = results.some(result => result === 'crashed');
+    if (forUpgrade && blocked) return { ok: false };
     const previousError = handoffError;
     handoffError = blocked ? '编辑还没结束，请完成输入后再试' : '';
     if (previousError !== handoffError) broadcast();
@@ -1049,9 +1069,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   ipcMain.on('town:viewport', (event, v) => {
     if (board && ownWindow(event) === board && v &&
         ['x', 'y', 'width', 'height', 'scrollLeft', 'scrollTop'].every(key => Number.isFinite(v[key]))) {
-      // kbHome：知识库图标（或收着的小抽屉）在小镇窗口里的中心，知识库收回时飞回这里；没有或不对就不要。
-      const home = v.kbHome && Number.isFinite(v.kbHome.x) && Number.isFinite(v.kbHome.y) ? { x: v.kbHome.x, y: v.kbHome.y } : null;
-      boardViewport = { ...v, kbHome: home };
+      // 书本、相机（或收着的小抽屉）在小镇窗口里的中心，未上报或无效时用面板上沿。
+      const home = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null;
+      boardViewport = { ...v, kbHome: home(v.kbHome), photoHome: home(v.photoHome) };
     }
   });
   ipcMain.on('town:hide', event => { if (board && ownWindow(event) === board) show(false); });
@@ -1098,20 +1118,15 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (date !== snapshot().viewDate) return null;
     return store.readReview(date, run === true);
   });
-  // 来信：只给小镇窗口。主机读不到时返回 null，页面留着上次的那一摞。读过只记在本机。
-  let lastLetters = [];
-  ipcMain.handle('town:letters', async event => {
+  // 随包来信和主机来信共用小镇信箱。读过只记在本机。
+  const inbox = createLetterInbox(store, letterReads);
+  ipcMain.handle('town:letters', event => {
     if (!board || ownWindow(event) !== board) return null;
-    const raw = await store.letters?.();
-    if (!raw) return null;
-    lastLetters = cleanLetters(raw);
-    const read = letterReads?.list() ?? [];
-    return { letters: lastLetters, read, unread: hasUnread(lastLetters, read) };
+    return inbox.list();
   });
   ipcMain.handle('town:letter-read', (event, key) => {
     if (!board || ownWindow(event) !== board || typeof key !== 'string') return null;
-    const read = letterReads?.mark(key, lastLetters) ?? [];
-    return { read, unread: hasUnread(lastLetters, read) };
+    return inbox.mark(key);
   });
   // 小镇翻到原件那一天（先把手上的存掉）。给主线知识库的「原文」用；「⋯」里的「来源」已去掉。
   ipcMain.handle('town:open-original', async (event, data) => {
@@ -1494,6 +1509,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     show, stop, shutdown, beginPetDrag, finishDrag,
     isVisible: () => opening ? opening.wanted : !!board?.isVisible() && !hiding,
     isFront: frontFocused,
+    // 照片墙和知识库有各自的编辑窗口，不能只凭面板已保存就关掉它们。
+    readyForUpgrade: () => !opening && !closing && !drag && !pull && !exporting && !rolloverPending &&
+      !composing.size && ![photoWall.window(), kbWindow.window()].some(w => w && !w.isDestroyed() && w.isVisible()) &&
+      [board, ...floats.values()].every(w => !w || w.isDestroyed() || (readyRenderers.has(w) && !crashedWindows.has(w))),
+    boardLoaded: () => !!board && !board.isDestroyed() && readyRenderers.has(board) && !crashedWindows.has(board),
     getBoard: () => board,
     paperWidth: () => Math.floor(boardViewport?.width || fitBoardBounds(readBounds?.(), screen).width - 128),
     // 用小镇已有的滚动位置，不唤起窗口，也不主动翻页。
@@ -1512,6 +1532,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     exportSketch,
     refreshPhotos: photoWall.refresh,
     canOpenKb: () => !!snapshot().accountEditable,
+    flushForUpgrade: () => flush(undefined, true),
     flush,
   };
 }

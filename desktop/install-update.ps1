@@ -1,6 +1,8 @@
 ﻿param(
-  [Parameter(Mandatory = $true)][string]$Installer,
-  [string]$AppExe = '',
+  [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$Installer,
+  [Parameter(Mandatory = $true, ParameterSetName = 'Observe')][ValidateRange(1, 2147483647)][int]$WatchPid,
+  [switch]$ReduceMotion,
+  [Parameter(ParameterSetName = 'Install')][string]$AppExe = '',
   # 小窗摆出来以后写这个文件，手账熊看到它才退出，小熊消失和包裹出现之间不留空档。
   [string]$Shown = '',
   # 上一次安装用了几秒；进度线按它估，装完再记下这一次的。
@@ -21,7 +23,12 @@ function Write-Log([string]$text) { try { "[$(Get-Date -Format o)] $text" | Out-
 function Set-Shown { if ($Shown) { try { Set-Content -LiteralPath $Shown -Value 'ok' -Encoding ASCII } catch {} } }
 function Save-Timing([double]$seconds) { if ($Timing) { try { Set-Content -LiteralPath $Timing -Value ([string][Math]::Round($seconds, 1)) -Encoding ASCII } catch {} } }
 function Start-App { if ($AppExe -and (Test-Path -LiteralPath $AppExe)) { Write-Log "relaunch: $AppExe"; Start-Process -FilePath $AppExe } }
-Write-Log "helper start: $Installer"
+# 官方版由独立 Node 助手完成验签、安装和恢复。小纸只观察这一位助手，永远不接触安装器。
+$observe = $PSCmdlet.ParameterSetName -eq 'Observe'
+if ($observe) {
+  try { $watch = [Diagnostics.Process]::GetProcessById($WatchPid); $null = $watch.Handle }
+  catch { exit 0 }
+} else { Write-Log "helper start: $Installer" }
 
 # 预计安装时长：上次记下来的秒数，没有就按 30 秒。
 $expect = 30.0
@@ -31,6 +38,7 @@ if ($Timing -and (Test-Path -LiteralPath $Timing)) {
 
 # 画不出小窗时的老路子：等退出、静默安装、重新打开。
 function Install-Quietly {
+  if ($observe) { return }
   Set-Shown
   for ($i = 0; $i -lt 120; $i++) {
     if (-not (Get-Process -Name $AppName -ErrorAction SilentlyContinue)) { break }
@@ -98,7 +106,7 @@ try {
   $topPts = Get-Points @(4, 11.5, 9, 6.8, 27, 6.4, 22.5, 11)
   $rightPts = Get-Points @(22.5, 11, 27, 6.4, 27.3, 20.8, 23, 25.5)
 
-  $script:phase = 'wait'
+  $script:phase = if ($observe) { 'observe' } else { 'wait' }
   $script:t0 = Get-Date
   $script:gone = $null
   $script:proc = $null
@@ -149,8 +157,12 @@ try {
     $now = Get-Date
     $script:tick++
     $el = ($now - $script:t0).TotalSeconds
-    $script:angle = 4 * [Math]::Sin($el * 2 * [Math]::PI / 1.8)
+    if (-not $ReduceMotion) { $script:angle = 4 * [Math]::Sin($el * 2 * [Math]::PI / 1.8) }
     switch ($script:phase) {
+      'observe' {
+        $script:p = 0.08 + 0.87 * (1 - [Math]::Exp(-2.2 * $el / $expect))
+        if ($watch.HasExited -or $el -gt 600) { $script:phase = 'quit' }
+      }
       'wait' {
         $script:p = [Math]::Min(0.08, $el * 0.03)
         if ($script:tick % 15 -eq 0) {

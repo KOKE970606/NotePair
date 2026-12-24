@@ -22,9 +22,11 @@ body { border: 1px solid #dcd5c8; border-radius: 14px; background: #f5f3ed; }
 button { font: inherit; border: 0; cursor: pointer; color: inherit; }
 .bar { height: 68px; padding: 0 22px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; border-bottom: 1px solid #e5e0d6; -webkit-app-region: drag; }
 nav { display: flex; gap: 6px; -webkit-app-region: no-drag; }
+/* 包裹忙时仍能悬停查看进度，但不做可点击的抬起动作。 */
+body.town[data-looseleaf="board"] .bar nav #updateParcel[aria-disabled="true"] { pointer-events: auto; cursor: default; transform: none; }
 nav button { background: transparent; padding: 8px 10px; font-size: 12px; border-radius: 7px; }
 nav button:hover { background: #e8e3d9; }
-#viewport { position: absolute; inset: 68px 0 32px; overflow: auto; scrollbar-width: none; }
+#viewport { position: absolute; inset: 68px 0 32px; overflow: auto; scrollbar-width: none; --paper-scroll-paper: var(--ll-paper, #f5f3ed); --paper-scroll-ink: #796b58; }
 /* 沿用 town.js 五种纸色的顺序，按原色的 85% 色度显示，记录值不变。 */
 body[data-looseleaf="board"] {
   --board-paper-1: #fdf0b8;
@@ -61,10 +63,43 @@ body.town[data-looseleaf="board"] .bar {
 body.town:has(> #letterStack:not([hidden]), > #dailyReview[open], > #sketchAssist[open]) > .bar {
   -webkit-app-region: no-drag;
 }
+#letterEdition {
+  flex: 1; display: flex; align-items: baseline; justify-content: flex-end;
+  font: 15px/1.3 "LXGW WenKai Lite", serif;
+}
+#letterTheme { color: #d5d1ca; }
+#letterTheme:not(:empty)::after { content: '·'; margin: 0 .5em; }
+#letterVersion { font-variant-numeric: tabular-nums; letter-spacing: .035em; }
+@media (max-width: 500px) {
+  #letterTheme { display: none; }
+}
+@media (max-width: 355px) {
+  #letterStack .brand-window .brand-mark { font-size: 17px; }
+  #letterStack .brand-window h1 { padding-left: 8px; }
+}
 .town .editor:empty::before { content: none; }
 .floating .editor:empty::before { content: none; }
-.town #viewport { inset: calc(var(--town-bar) + var(--town-scene-height)) 0 0; overflow-anchor: none; }
+.town #viewport,
+.town #viewport + .paper-scroll { inset: calc(var(--town-bar) + var(--town-scene-height)) 0 0; }
+.town #viewport { overflow-anchor: none; }
 .town:not(.floating) #viewport { padding: 0 var(--town-side, 0px); }
+/* 分数缩放时滚动裁切与渐隐可能向两侧取整。纸纹多铺 1px，底边由窗口内沿裁切，滑块仍对齐原滚动区。 */
+#viewport + .paper-scroll {
+  margin-block: -1px;
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+#viewport + .paper-scroll .paper-scroll-rail { margin-block: 1px; }
+/* 只渐隐两条纸边，动静都从完整纸纹开始。到端点即撤下，避免首末行短暂发白。 */
+#viewport + .paper-scroll .paper-scroll-fade {
+  background: var(--paper-scroll-paper) url('../assets/looseleaf/paper-grain.svg');
+  mask-image: linear-gradient(var(--fade-direction), black 12%, rgb(0 0 0 / .9) 27%, rgb(0 0 0 / .1) 81%, transparent);
+  transition: none;
+}
+#viewport + .paper-scroll .paper-scroll-fade-top { --fade-direction: to bottom; }
+#viewport + .paper-scroll .paper-scroll-fade-bottom { --fade-direction: to top; }
+#viewport + .paper-scroll.has-before .paper-scroll-fade-top,
+#viewport + .paper-scroll.has-after .paper-scroll-fade-bottom { opacity: 1; }
 #townScene { position: relative; height: var(--town-scene-height); overflow: hidden; }
 /* 单机用户直接从右上角的纸胶带进入自己的模型设置。 */
 body.town[data-looseleaf="board"] .bar #exit.personal-ai {
@@ -118,14 +153,16 @@ body.town[data-looseleaf="board"] .bar #exit.personal-ai .bar-text {
 #status:empty { display: none; }
 .note { position: absolute; border-radius: 3px 3px 8px 3px; background: var(--paper); box-shadow: 0 5px 12px #54463216, 0 1px 2px #54463210; isolation: isolate; }
 .note.is-selected { outline: 1px solid #927e5980; box-shadow: 0 8px 22px #54463220; z-index: 20; }
-/* 选中纸张只抬起操作控件。纸面仍在相纸、贴纸下，未选中的纸排在当前纸之后。 */
+/* 普通便利贴仅抬起控件。整张涂鸦板独立分层，板内笔迹和图片保留自己的次序。 */
 .town #board { isolation: isolate; }
-.town #board > .note:not(.photo, .is-selected, .menu-open, .tear-half) { z-index: -1; }
-.town #board > .note.is-selected:not(.photo, .is-tape, .is-drink) { isolation: auto; z-index: auto; }
+.town #board > .note:not(.photo, .is-sketch, .is-selected, .menu-open, .tear-half) { z-index: -1; }
+.town #board > .note.is-selected:not(.photo, .is-sketch, .is-tape, .is-drink, .menu-open) { isolation: auto; z-index: auto; }
 .town #board > .note.is-selected:not(.photo) > .resize { z-index: 29; }
 .note.photo, .board-sticker { z-index: 22; }
 .note.photo.is-front-media, .board-sticker.is-front-media { z-index: 23; }
 .note.photo.is-selected, .board-sticker:is(.is-open, :active) { z-index: 24; }
+.town #board > .is-sketch:not(.menu-open, .tear-half, .is-detached) { z-index: 25; }
+.town #board > .is-sketch.doodle-active:not(.menu-open, .tear-half, .is-detached) { z-index: 26; }
 .note.menu-open { z-index: 35; }
 .note.photo.menu-open { z-index: 35; }
 .grip { position: absolute; top: 0; left: 0; right: 0; height: 22px; cursor: var(--cur-pinch-open, grab); touch-action: none; border-radius: 3px 3px 0 0; }

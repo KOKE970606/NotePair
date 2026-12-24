@@ -7,14 +7,16 @@ const crypto = require('node:crypto');
 const { COLORS, TAPE_COLORS, WATER_COLOR, PLAIN_TEA_COLOR, DRINK_COLORS, DRINK_KEYS, SKETCH_COLOR, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
 const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs');
 const { PhotoCache } = require('./photo-cache.cjs');
+const { validCaption, matchesCaption } = require('./photo-caption.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
 const { writeDurable } = require('./atomic-file.cjs');
 const { IMAGE_MAX_BYTES, IMAGE_EXT, detectImageMime } = require('./image-format.cjs');
 
 const dailyPlanId = date => `daily-plan-${date}`;
 // 用过的水、茶每天各自在老位置摆回一排。按种类和日期固定编号，两台电脑不会各摆一排。
+const DAILY_WATER = { key: 'water', color: WATER_COLOR, width: 380 };
 const DAILY_DRINKS = [
-  { key: 'water', color: WATER_COLOR, width: 380 },
+  DAILY_WATER,
   { key: 'plaintea', color: PLAIN_TEA_COLOR, width: 240 },
 ];
 const dailyDrinkId = (key, date) => `${key}-${date}`;
@@ -286,15 +288,15 @@ function createNotesDesktop({
   // 历史目录名，存着用户的本机稿，不改。
   const toolsFile = path.join(root, 'sticky-m2', 'tools.json');
   // 同一次命令可以同时记水和茶。共享首次读取，写入按顺序完成，避免只留下其中一排。
-  let toolsRead;
+  let toolsRead, toolsCache;
   let toolsWrite = Promise.resolve();
   function readTools() {
     return toolsRead ??= fsp.readFile(toolsFile, 'utf8').then(raw => {
       const tools = JSON.parse(raw);
       return tools && typeof tools === 'object' && !Array.isArray(tools) ? tools : {};
-    }).catch(() => ({}));
+    }).catch(() => ({})).then(tools => toolsCache = tools);
   }
-  function rememberDailyDrink(record) {
+  function rememberDailyDrink(record, keepHome = false) {
     const { ownerId, desired } = record;
     const { color, x, y } = desired.placement;
     const drink = DAILY_DRINKS.find(d => d.color === color);
@@ -303,7 +305,7 @@ function createNotesDesktop({
     track(readTools().then(tools => {
       const mine = { ...tools[ownerId] };
       const home = mine[drink.key];
-      if (deleted ? !home : home?.x === x && home?.y === y) return;
+      if (deleted ? !home : (keepHome && home) || (home?.x === x && home?.y === y)) return;
       if (deleted) delete mine[drink.key];
       else mine[drink.key] = { x, y };
       tools[ownerId] = mine;
@@ -332,16 +334,55 @@ function createNotesDesktop({
     const saved = tools[owner]?.hiddenDrinks;
     return Array.isArray(saved) ? saved.filter(key => DRINK_KEYS.includes(key)) : [];
   }
-  async function ensureDailyDrinks(date, owner) {
-    const tools = await readTools();
-    for (const { key, color, width } of DAILY_DRINKS) {
-      if (stopped || user?.id !== owner || needsLogin || today !== date) return;
-      const home = tools[owner]?.[key];
-      const id = dailyDrinkId(key, date);
-      if (!home || records.has(id)) continue;
-      if ([...records.values()].some(r => r.workDate === date && r.desired.placement.color === color)) continue;
-      await createLocalNote(id, date, cleanPlacement({ x: home.x, y: home.y, width, height: 180, color, z: 0 }), { body: '', formatVersion: 1 });
+  function drinkHome(date, owner, { key, color }) {
+    const home = toolsCache?.[owner]?.[key];
+    if (stopped || user?.id !== owner || needsLogin || today !== date) return;
+    if (!home || records.has(dailyDrinkId(key, date))) return;
+    for (const r of records.values()) if (r.workDate === date && r.desired.placement.color === color) return;
+    return home;
+  }
+  async function ensureDailyDrink(date, owner, drink) {
+    const home = drinkHome(date, owner, drink);
+    if (!home) return;
+    const place = cleanPlacement({ ...home, width: drink.width, height: 180, color: drink.color, z: 0 });
+    // 旧主机或其他设备可能已把副本摆在饮品原位。与熊 CLI 一样给水条右侧按钮留空。
+    const drinkWidth = color => color === WATER_COLOR ? 440 : 380;
+    const width = drinkWidth(drink.color), height = 96, gap = 22;
+    const crosses = p => place.x < p.x + p.width && p.x < place.x + width;
+    const live = r => r.workDate === date && !r.desired.deleted;
+    const hits = p => crosses(p) && place.y < p.y + p.height && p.y < place.y + height;
+    if ([...records.values()].some(r => live(r) && r.source && hits(r.desired.placement))) {
+      const { bounds } = await import('./pen-paper.mjs');
+      if (drinkHome(date, owner, drink) !== home) return;
+      const occupied = [...records.values()].filter(live).map(r => {
+        const p = r.desired.placement;
+        if (TAPE_COLORS.includes(p.color)) return { ...p, width: 240, height: 46 };
+        if (DRINK_COLORS.includes(p.color)) return { ...p, width: drinkWidth(p.color), height };
+        return p;
+      });
+      // 先摆回的水条避让副本时，也要给随后摆回的茶留出原位。
+      for (const other of DAILY_DRINKS) {
+        if (other === drink) continue;
+        const next = drinkHome(date, owner, other);
+        if (next) occupied.push({ ...next, width: drinkWidth(other.color), height });
+      }
+      for (const a of visibleAssets(date)) occupied.push(bounds(a.placement, Infinity));
+      for (const s of stickerShelf?.days.get(date) || []) occupied.push({ x: s.x, y: s.y, width: s.w, height: s.h });
+      // 没有实时窗宽，只沿原列找离老位置最近的空档。整列满时等下次打开再补。
+      let start = 0, best;
+      const consider = y => {
+        if (y <= LIMITS.y[1] && (best === undefined || Math.abs(y - place.y) < Math.abs(best - place.y))) best = y;
+      };
+      for (const p of occupied.filter(crosses).sort((a, b) => a.y - b.y)) {
+        const end = Math.floor(p.y - gap - height);
+        if (start <= end) consider(Math.max(start, Math.min(place.y, end)));
+        start = Math.max(start, Math.ceil(p.y + p.height + gap));
+      }
+      consider(start);
+      if (best === undefined) return;
+      place.y = best;
     }
+    await createLocalNote(dailyDrinkId(drink.key, date), date, place, { body: '', formatVersion: 1 });
   }
   const base = String(serverUrl || '').replace(/\/+$/, '');
   const call = fetchImpl || ((url, init) => fetch(url, init));
@@ -472,8 +513,11 @@ function createNotesDesktop({
     lastError = '新的一天，昨天的便利贴已经收进历史';
     if (user && !stopped) {
       const owner = user.id;
-      queueMicrotask(() => {
-        if (owner === user?.id && today === next && !stopped) void loadToday(next);
+      queueMicrotask(async () => {
+        if (owner !== user?.id || today !== next || stopped) return;
+        await loadToday(next);
+        // 切日时先显示本机稿，主机带来的涂鸦板等副本到达后再刷新一次。
+        if (owner === user?.id && today === next && viewDate === next && !needsLogin && !stopped) broadcast();
       });
     }
     return true;
@@ -1403,13 +1447,14 @@ function createNotesDesktop({
     if (!owner) return error(401, '请先登录');
     if (!input || typeof input !== 'object') return error(400, '照片墙请求无效');
     const { assetId, baseRow, tag, inspection, scope, topics } = input;
-    if (scope != null && !(scope === 'wall' && ['list', 'tag', 'purge'].includes(action)) &&
+    if (scope != null && !(scope === 'wall' && ['list', 'tag', 'purge', 'caption'].includes(action)) &&
         !(scope === 'all' && action === 'list')) return error(400, '照片范围无效');
     if (topics !== undefined && (action !== 'list' || scope !== 'wall' || !Array.isArray(topics)))
       return error(400, '照片主题无效');
     const selected = topics ? [...new Set(topics)] : [];
     let route = '/api/notes/photos';
-    let body, record, lock;
+    let body, record, lock, captionLock;
+    const wallSerial = session.wallSerial;
     const captions = [];
     if (action === 'list') {
       const query = new URLSearchParams({ expectedOwnerId: owner });
@@ -1441,11 +1486,29 @@ function createNotesDesktop({
       body = { expectedOwnerId: owner, items: input.items };
       route += '/' + action;
     } else {
-      if (!['tag', 'purge'].includes(action) || !session.listed.has(assetId)) return error(400, '请重新打开照片墙');
+      if (!['tag', 'purge', 'caption'].includes(action) || !session.listed.has(assetId)) return error(400, '请重新打开照片墙');
       const listed = session.listed.get(assetId);
       if (!visiblePhotoSource(owner, assetId, listed.noteId, listed.workDate))
         return error(409, '图片来源已变化，请刷新照片墙');
-      if (action === 'tag') {
+      if (action === 'caption') {
+        const { workDate, noteId, captionVersion, labelText } = input;
+        if (scope !== 'wall' || !Number.isSafeInteger(baseRow) || baseRow < 1 ||
+            !Number.isSafeInteger(captionVersion) || captionVersion < 0 || !validCaption(labelText))
+          return error(400, '请核对相纸和备注');
+        if (!Number.isSafeInteger(listed.captionVersion)) return error(501, '请先更新主机');
+        record = assetRecords.get(assetId);
+        if (composing.has(assetId) || composing.has('sticky-drag') || (noteId && composing.has(noteId)))
+          return error(409, '请先结束面板上的编辑');
+        if (workDate !== listed.workDate || noteId !== listed.noteId || baseRow !== listed.rowVersion ||
+            captionVersion !== listed.captionVersion || (record && record.rowVersion > baseRow))
+          return error(409, '相纸或备注已变化，请刷新照片墙');
+        const blocked = photoPurgeBlock(owner, assetId);
+        if (blocked) return error(409, blocked);
+        captionLock = photoKey(owner, assetId);
+        captioning.add(captionLock);
+        session.wallSerial = (session.wallSerial || 0) + 1;
+        body = { expectedOwnerId: owner, assetId, workDate, noteId, baseRow, captionVersion, labelText };
+      } else if (action === 'tag') {
         if (typeof tag !== 'string' || !['add', 'remove'].includes(input.action)) return error(400, '标签操作无效');
         body = { expectedOwnerId: owner, assetId, tag, action: input.action };
         if (scope === 'wall' && input.date !== undefined) {
@@ -1497,6 +1560,32 @@ function createNotesDesktop({
         detachUser('请重新登录后打开照片墙');
         return error(401, '请重新登录后打开照片墙');
       }
+      if (status === 200 && captionLock) {
+        if (!matchesCaption(data, owner, body)) return error(502, '备注回执不完整，请刷新照片墙');
+        const listed = session.listed.get(assetId);
+        if (listed?.rowVersion === baseRow && listed.captionVersion === body.captionVersion &&
+            listed.noteId === body.noteId && listed.workDate === body.workDate) {
+          listed.rowVersion = data.rowVersion;
+          listed.captionVersion = data.captionVersion;
+        }
+        if (body.noteId === null) {
+          const cached = assetRecords.get(assetId);
+          if (cached && cached.rowVersion < data.rowVersion && !assetDirty(cached) &&
+              !cached.persistFailed && !cached.conflict && visiblePhotoSource(owner, assetId, null, body.workDate)) {
+            if (cached.rowVersion === baseRow) {
+              cached.placement = cached.syncedPlacement = { ...cached.placement, labelText: data.labelText };
+              cached.rowVersion = data.rowVersion;
+              // 主机已成功。缓存失败由 persistFailed 表达，不能让用户向旧版本再次提交。
+              await persistAsset(cached).catch(() => {});
+            } else {
+              // 本机摆放比墙上的版本更旧，不能只改版本号掩盖位置和样式的差异。
+              await loadRemote(body.workDate);
+            }
+            if (photoSession !== session || photoOwner() !== owner) return error(401, '登录账号已变化');
+            broadcast();
+          }
+        }
+      }
       if (status === 200 && captions.length) {
         if (data?.ownerId !== owner || data.ok !== true || !Array.isArray(data.photos) ||
             captions.some(({ item, index }) => data.photos[index]?.id !== item.id ||
@@ -1519,6 +1608,7 @@ function createNotesDesktop({
         broadcast();
       }
       if (status === 200 && action === 'list') {
+        if (scope === 'wall' && wallSerial !== session.wallSerial) return error(409, '请刷新照片墙');
         if (!Array.isArray(data.items) || (data.scope != null && data.scope !== scope))
           return error(502, '照片墙暂时不可读');
         // 旧主机可能直接忽略 topic。先核对交集计数，再允许本机按本次列表读取图片。
@@ -1540,6 +1630,7 @@ function createNotesDesktop({
             const listed = session.listed.get(item.assetId);
             if (input.metadata === 1 && listed && listed.noteId == null && listed.rowVersion === item.rowVersion) continue;
             session.listed.set(item.assetId, { mime: item.mime, bytes: item.bytes, noteId: item.noteId,
+              captionVersion: scope === 'wall' ? item.captionVersion : listed?.captionVersion,
               workDate: item.workDate, rowVersion: item.rowVersion, protected: item.protected === true || item.copies > 1 });
           }
         }
@@ -1549,6 +1640,7 @@ function createNotesDesktop({
       return error(0, '暂时连不上主机，过一会儿再试');
     } finally {
       if (lock) purging.delete(lock);
+      if (captionLock) captioning.delete(captionLock);
       for (const { key } of captions) captioning.delete(key);
     }
   }
@@ -2154,7 +2246,7 @@ function createNotesDesktop({
       if (record.ownerId !== owner || records.has(record.noteId)) continue;
       records.set(record.noteId, record);
     }
-    await Promise.all([loadLocalAssets(), loadStickerShelf(owner)]);
+    await Promise.all([loadLocalAssets(), loadStickerShelf(owner), readTools()]);
   }
 
   // 贴纸只缓存已获主机确认的图案和摆放，按主机、账号分开。原图不写入索引或涂鸦板正文。
@@ -2267,7 +2359,9 @@ function createNotesDesktop({
     remoteReads.set(date, before);
     let res;
     try {
-      res = await request('GET', `/api/notes/day?date=${date}`);
+      const y = drinkHome(date, owner, DAILY_WATER)?.y;
+      const reserve = Number.isInteger(y) && y >= 0 && y <= 96 ? `&waterY=${y}` : '';
+      res = await request('GET', `/api/notes/day?date=${date}${reserve}`);
       if (remoteReads.get(date) !== before || user?.id !== owner || needsLogin || stopped) return;
     } catch {
       return; // 离线：只用本机稿
@@ -2661,8 +2755,9 @@ function createNotesDesktop({
     const owner = user?.id;
     if (!owner) return;
     await loadRemote(date);
-    if (stopped || user?.id !== owner || needsLogin || today !== date) return;
-    await ensureDailyDrinks(date, owner);
+    // 启动与跨日可能同时拉今天。较早的请求被替代时，不能抢在新副本到达前摆饮品。
+    if (stopped || user?.id !== owner || needsLogin || today !== date || remoteReads.has(date)) return;
+    for (const drink of DAILY_DRINKS) await ensureDailyDrink(date, owner, drink);
   }
 
   async function add(seed = {}) {
@@ -2720,7 +2815,8 @@ function createNotesDesktop({
       updatedAt: new Date().toISOString(),
     };
     records.set(noteId, record);
-    rememberDailyDrink(record);
+    // 自动摆回的临时位置只用一天，手动挪动再改以后的位置。
+    if (!DAILY_DRINKS.some(d => noteId === dailyDrinkId(d.key, workDate))) rememberDailyDrink(record);
     // 新建也必须先本机落盘，再谈服务。
     const ok = await persist(record);
     broadcast();
@@ -2738,7 +2834,8 @@ function createNotesDesktop({
     if (text === record.desired.body && formatVersion === record.desired.formatVersion) return;
     record.desired.body = text;
     record.desired.formatVersion = formatVersion;
-    rememberDailyDrink(record);
+    // 新设备首次记杯时可以记下位置，已有原位时不要把临时避让存成明天的位置。
+    rememberDailyDrink(record, true);
     record.conflict = null;
     record.updatedAt = new Date().toISOString();
     broadcast();
@@ -2882,10 +2979,28 @@ function createNotesDesktop({
     return { ok: unsaved.length === 0 && unsavedAssets.length === 0, unsaved: [...unsaved, ...unsavedAssets], pending };
   }
 
-  async function shutdown() {
+  // 撤销后本地内容可能与原稿一致，但先前的请求仍在途中。等它返回并补交后才能换版。
+  function readyForUpgrade() {
+    return !writes.size && !composing.size && !movingPictures.size && !rolloverFlight && !identityFlight
+      && !inFlight.size && !assetFlights.size && !uploadQueue.length && !uploading
+      && !dayQueue?.flight && !dayQueue?.entries?.size
+      && ![...records.values()].some(record => record.op || statusOf(record) !== 'saved')
+      && ![...assetRecords.values()].some(assetDirty);
+  }
+
+  async function shutdown({ requireSynced = false } = {}) {
     stopped = true;
     stopTimers();
     const result = await flush();
+    // 自动更新在退出前最后复核一次。若这期间又有改动，留在原版继续同步。
+    if (result.ok && requireSynced && (result.pending || !readyForUpgrade())) {
+      stopped = false;
+      scheduleAll();
+      for (const record of assetRecords.values()) {
+        if (assetDirty(record) && !record.conflict) scheduleAsset(record.assetId, 0);
+      }
+      return { ...result, ok: false };
+    }
     // 本机稿仍不可靠时保留现场，交给退出协调层中止；不能销毁唯一可恢复的编辑窗口。
     if (!result.ok) {
       stopped = false;
@@ -2969,6 +3084,8 @@ function createNotesDesktop({
     }
     if (user && !needsLogin) {
       const owner = user.id;
+      // 离线重开且没有待传草稿时也要重新核对账号，允许客户端在连回原主机后补更。
+      if (!identityChecked && !await verifyIdentity()) return;
       void loadRemote(today).then(() => { if (user?.id === owner && !stopped) broadcast(); });
     }
   }
@@ -3004,6 +3121,8 @@ function createNotesDesktop({
   return {
     subscribe,
     syncInterfaceLanguage,
+    hasVerifiedUser: () => !!user && identityChecked && !needsLogin,
+    readyForUpgrade,
     start,
     shutdown,
     flush,

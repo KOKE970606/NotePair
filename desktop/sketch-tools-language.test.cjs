@@ -140,6 +140,8 @@ function createMiniDom() {
         return copy;
       },
       hasPointerCapture: () => false,
+      showPopover() { this.popoverOpen = true; },
+      hidePopover() { this.popoverOpen = false; },
       setPointerCapture() {},
       releasePointerCapture() {},
       closest(sel) {
@@ -478,10 +480,13 @@ test('涂鸦板标题、旧版添一件、组合输入、撤销重做、双板�
   n1.querySelector('.sketch-svg').dispatch('dblclick', { target: editShape, clientX: 80, clientY: 160 });
   assert.equal(ta.value, '周五带雨伞');
   assert.equal(card.hidden, false);
+  assert.equal(card.popoverOpen, true);
   ta.value = '周五带雨伞和帽子';
   ta.focus();
   ta.setSelectionRange(2, 5);
   ta.dispatch('compositionstart');
+  ta.dispatch('keydown', { key: 'Enter', ctrlKey: true });
+  assert.equal(card.popoverOpen, true);
   ui.set('zh-CN');
   assert.equal(n1.querySelector('.sketch-card-textarea'), ta);
   assert.equal(dom.document.activeElement, ta);
@@ -495,6 +500,7 @@ test('涂鸦板标题、旧版添一件、组合输入、撤销重做、双板�
   const editor1 = sandbox.sketchEditors.get('b1');
   ta.value = '周五带雨伞和帽子';
   ta.dispatch('keydown', { key: 'Enter', ctrlKey: true });
+  assert.equal(card.popoverOpen, false);
   assert.ok(editor1.flush());
   assert.equal(patches.length, 1);
   assert.equal(JSON.parse(patches.at(-1).body).shapes.find(s => s.id === 's1').text, '周五带雨伞和帽子');
@@ -980,22 +986,31 @@ test('涂鸦板和导出预览都把图片、贴纸画在后写的字上，命�
   assert.deepEqual(JSON.parse(editor.assistBody()).shapes, shapes);
 });
 
-test('常驻加减控制整板大小，普通滚轮不接管，翻阅、平移、复原与切换语言不改稿', () => {
+test('激活后加减只缩放板内内容，普通滚轮不接管，翻阅、平移、复原与切换语言不改稿', () => {
   const { node, find, editor, ui, patches, state } = mountEnglish({ canvasHeight: 12000 });
   const stage = find('.sketch-stage'), svg = find('.sketch-svg'), zoom = find('.sketch-zoom');
   svg.getBoundingClientRect = () => ({ left: 20 - stage.scrollLeft, top: 20 - stage.scrollTop });
-  const wheel = (deltaY, ctrlKey = false) => stage.dispatch('wheel', { clientX: 220, clientY: 260, deltaY, ctrlKey });
+  const wheel = (deltaY, ctrlKey = false) => stage.dispatch('wheel', { clientX: 220, clientY: 180, deltaY, ctrlKey });
   const key = (key, code = '') => editor.handleKey({ key, code, ctrlKey: !code, preventDefault() {}, stopPropagation() {} });
+  node.closest('#viewport').getBoundingClientRect = () => ({ left: 0, top: 0, right: 960, bottom: 720 });
+  // 这张长板没有横向溢出内容，复原时浏览器会把水平滚动位置限制回零。
+  let scrollX = 0;
+  Object.defineProperty(stage, 'scrollLeft', {
+    get: () => scrollX,
+    set(x) { scrollX = Math.max(0, Math.min(x, stage.clientWidth * (Number(svg.style.zoom || 1) - 1))); },
+  });
   stage.scrollTop = 960;
   const smaller = find('.zoom-out'), larger = find('.zoom-in');
-  const frame = () => ['width', 'height'].map(k => node.style.getPropertyValue('--sketch-view-' + k));
+  node.style.width = '640px';
+  node.style.height = '480px';
+  const frame = () => [node.style.width, node.style.height];
   smaller.dispatch('click');
   smaller.dispatch('click');
   assert.equal(zoom.textContent, '75%');
-  assert.deepEqual(frame(), ['480px', '360px']);
+  assert.deepEqual(frame(), ['640px', '480px']);
   assert.equal(svg.style.zoom, '0.75');
-  assert.equal(stage.scrollTop, 720);
-  assert.equal(editor.clientToWorld(170, 200).y, 1200);
+  assert.equal(stage.scrollTop, 660);
+  assert.equal(editor.clientToWorld(170, 260).y, 1200);
   assert.equal(editor.clientToWorld(170, 200).x, 200);
   stage.dispatch('wheel', { deltaY: 100, preventDefault: () => assert.fail('普通滚轮应保留原生滚动') });
   assert.equal(zoom.textContent, '75%');
@@ -1005,12 +1020,18 @@ test('常驻加减控制整板大小，普通滚轮不接管，翻阅、平移�
   larger.dispatch('click');
   wheel(-100);
   assert.equal(zoom.textContent, '125%');
-  assert.equal(stage.scrollTop, 1200);
-  assert.equal(editor.clientToWorld(270, 320).y, 1200);
-  assert.equal(editor.clientToWorld(270, 320).x, 200);
+  assert.equal(stage.scrollTop, 1260);
+  assert.equal(stage.scrollLeft, 80);
+  assert.deepEqual(frame(), ['640px', '480px']);
+  assert.equal(editor.clientToWorld(340, 260).y, 1200);
+  assert.equal(editor.clientToWorld(340, 260).x, 320);
+  const point = editor.clientToWorld(220, 180);
   wheel(100, true);
+  assert.equal(zoom.textContent, '110%');
+  assert.ok(Math.abs(editor.clientToWorld(220, 180).x - point.x) < .001);
+  assert.ok(Math.abs(editor.clientToWorld(220, 180).y - point.y) < .001);
+  wheel(-100, true);
   assert.equal(zoom.textContent, '125%');
-  assert.equal(editor.clientToWorld(270, 320).y, 1280);
   ui.set('zh-CN');
   assert.match(zoom.title, /125%.*回到 100%/);
   assert.match(smaller.title, /缩小/);
@@ -1019,8 +1040,8 @@ test('常驻加减控制整板大小，普通滚轮不接管，翻阅、平移�
   stage.dispatch('pointerdown', { pointerId: 3, button: 0, clientX: 220, clientY: 260 });
   stage.dispatch('pointermove', { pointerId: 3, clientX: 170, clientY: 160 });
   stage.dispatch('pointerup', { pointerId: 3 });
-  assert.equal(editor.clientToWorld(270, 320).y, 1360);
-  assert.equal(editor.clientToWorld(270, 320).x, 240);
+  assert.equal(editor.clientToWorld(340, 260).y, 1280);
+  assert.equal(editor.clientToWorld(340, 260).x, 360);
   key('0');
   assert.equal(svg.style.zoom, '');
   assert.ok(!node.classList.contains('sketch-scaled'));
@@ -1037,6 +1058,39 @@ test('常驻加减控制整板大小，普通滚轮不接管，翻阅、平移�
   assert.equal(zoom.textContent, '90%');
   assert.equal(editor.flush(), true);
   assert.equal(patches.length, 0);
+});
+
+test('Ctrl 平移不抢输入法，取消或丢失捕获后不粘手，也不写入撤销历史', () => {
+  const { node, find, dom, editor, patches } = mountEnglish({ canvasHeight: 6000 });
+  const stage = find('.sketch-stage'), title = find('.sketch-title-input');
+  const p = { button: 0, ctrlKey: true, pointerId: 7, clientX: 220, clientY: 260 };
+  node.dispatch('pointerdown');
+  find('.sketch-title-btn').dispatch('click');
+  title.dispatch('compositionstart');
+  stage.dispatch('pointerdown', p);
+  assert.ok(!stage.classList.contains('panning'));
+  const zoom = () => stage.dispatch('wheel', { ...p, deltaY: -120 });
+  zoom();
+  assert.equal(editor.zoom, 1);
+  assert.equal(dom.document.activeElement, title);
+  title.dispatch('compositionend');
+  for (const end of ['pointercancel', 'lostpointercapture']) {
+    const top = stage.scrollTop;
+    stage.dispatch('pointerdown', p);
+    assert.ok(stage.classList.contains('panning'));
+    zoom();
+    assert.equal(editor.zoom, 1);
+    stage.dispatch('pointermove', { ...p, clientY: 160 });
+    stage.dispatch(end, p);
+    assert.ok(!stage.classList.contains('panning'));
+    stage.dispatch('pointermove', p);
+    assert.equal(stage.scrollTop, top + 100);
+    assert.equal(dom.document.activeElement, title);
+  }
+  assert.equal(editor.flush(), true);
+  node.focus();
+  assert.equal(editor.handleKey({ key: 'z', ctrlKey: true }), false);
+  assert.deepEqual(patches, []);
 });
 
 test('长板缩放并平移后落笔仍用原纸坐标，不把视图比例存进手账', () => {

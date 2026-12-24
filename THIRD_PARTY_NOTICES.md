@@ -1,4 +1,4 @@
-# 手账熊 DouBear｜第三方声明
+# NotePair（原手账熊 DouBear）｜第三方声明
 
 第三方组件各自保留原有许可和署名。再分发时，请随实际包含的文件保留相应声明。以下路径以源码仓库根目录为准，桌面安装版的共享资源位于 `resources/assets/`。
 
@@ -8,7 +8,7 @@
 
 - 文件包括 `assets/looseleaf/tokens.css` 中的上游色板、`kevin-sans.css`、`KevinSans-Regular.woff2` 和 `KevinSans-Bold.woff2`。
 - Copyright (c) 2026 Looseleaf contributors，随附 [MIT 许可全文](assets/looseleaf/LICENSE)。
-- 同目录的手账熊原创图形按 [美术与品牌使用说明](ARTWORK.md) 处理。
+- 同目录的 NotePair（原手账熊 DouBear）原创图形按 [美术与品牌使用说明](ARTWORK.md) 处理。
 
 ## 中文字体
 

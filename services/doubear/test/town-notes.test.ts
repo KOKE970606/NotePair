@@ -96,7 +96,7 @@ test('v2：完整保存两张图片和后续文字，修订原件不截断，超
   }
 });
 
-test('草图纸重开后不拆图、不送每日整理，带到今天中途跨日不留半份副本', async (t) => {
+test('草图纸重开后不拆图、不送每日整理，带到今天中途跨日或满页不留半份副本', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-sketch-reopen-'));
   const db = new DouBearStore(root);
   t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
@@ -125,6 +125,11 @@ test('草图纸重开后不拆图、不送每日整理，带到今天中途跨�
   assert.equal(await review.rerun(user, workDate), 'empty');
   const late = { ...copy, noteId: 'copy-too-late', opId: 'op-copy-late', revision: 2, today: () => '2026-11-12' };
   assert.deepEqual(await reopened.reuse(user, late), { error: 'day' });
+  // 等待原图复制期间，今天的最后一块空位被占用。写入前须重查空位，临时副本也要一起撤掉。
+  const blocked = reopened.reuse(user, { ...late, today: copy.today });
+  reopened.create(user, { noteId: 'block-today', workDate: copy.workDate, opId: 'op-block-today', formatVersion: 1,
+    body: oldBody, placement: { color: SKETCH_COLOR, y: 38, height: 20_000 } });
+  assert.deepEqual(await blocked, { error: 'space' });
   assert.deepEqual(await readdir(join(db.noteAssetsDir, user)), [assetId + '.png']);
   assert.equal(reopened.get(user, late.noteId), null);
   assert.equal(reopened.getOp(user, late.opId), null);

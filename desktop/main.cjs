@@ -1,7 +1,7 @@
 // NotePair 桌面程序：启动先是桌宠；双击桌宠显示 / 隐藏小镇窗口。
 // 关掉小镇只是隐藏；退出程序才一起关掉桌宠、小镇和桌面贴，主机上的服务不受影响。
 // 主机网页窗口（workWin）只在登录时出现。
-const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage, powerMonitor, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage, net, powerMonitor, screen, session, systemPreferences } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createUpdater } = require('./updater.cjs');
@@ -80,8 +80,15 @@ function writeJson(file, value) {
 }
 
 const config = soloCheck ? {} : readConfig();
+// 公开安装配置损坏时，不能把它当作内部部署并连接默认主机。
+if (app.isPackaged && ((path.basename(process.execPath) === 'DouBearSolo.exe' && config.edition !== 'solo')
+    || (path.basename(process.execPath) === 'DouBearClient.exe' && config.edition !== 'client'))) {
+  app.exit(1);
+}
 const solo = soloCheck || (app.isPackaged && config.edition === 'solo');
 const client = app.isPackaged && config.edition === 'client';
+let confirmingBuild = !!(((solo && config.localBuild) || ((solo || client) && config.officialUpdate))
+  && process.argv.some(s => /^--notepair-upgrade=[0-9a-f]{32}$/.test(s)));
 let personal, settingsWindow, choosing = false, aiReady = false;
 let publicRoot;
 if (solo || client) {
@@ -153,6 +160,9 @@ let workWin = null;
 let tray = null;
 let quitting = false;
 let updater = null;
+let localUpdate = null;
+let pendingOpen = null;
+let userExit = false;
 let keyCount = null;
 let desktopTray = null;
 let petDrag = null;
@@ -462,6 +472,14 @@ function refreshTray() {
       { label: languages.text('open'), click: () => showWork(true) },
       { label: languages.text('hide'), click: () => showWork(false) },
       ...(solo ? [{ label: languages.text('settings'), click: showPersonalSettings }] : []),
+      ...(solo && localUpdate ? [{
+        label: languages.text(config.officialUpdate ? 'officialUpdates' : 'localUpdates'),
+        type: 'checkbox', checked: localUpdate.enabled(),
+        click: item => {
+          try { localUpdate.setEnabled(item.checked); }
+          catch { item.checked = localUpdate.enabled(); languages.error('updateSettingError'); }
+        },
+      }] : []),
       ...(client ? [{ label: languages.text('host'), click: () => void changeHost() }] : []),
       { type: 'separator' },
       ...languages.entries(),
@@ -471,7 +489,7 @@ function refreshTray() {
       } },
       { label: languages.text('restore'), click: () => { if (desktopTray) void desktopTray.restoreNativeDesktop(); } },
       { type: 'separator' },
-      { label: languages.text('quit'), click: () => quitApp() },
+      { label: languages.text('quit'), click: quitFromMenu },
     ]),
   );
 }
@@ -486,6 +504,13 @@ function setPetExpanded(value) {
     nextNoteColor = NOTE_COLORS[Math.floor(Math.random() * NOTE_COLORS.length)];
     petWin.webContents.send('pet:cue-color', nextNoteColor);
   }
+}
+
+// 只有用户明确选择退出时，才允许顺带更新并保持关闭。换主机和启动失败不能触发。
+function quitFromMenu() {
+  if (quitting) return;
+  userExit = true;
+  quitApp();
 }
 
 function quitApp() {
@@ -508,6 +533,13 @@ ipcMain.on('pet:selection', (event, value) => { if (fromPet(event)) setPetExpand
 registerWorkspaceControls(ipcMain, () => workWin);
 
 /* ---- 更新的包裹：下载时一道铅笔进度线，下好了点开才装 ---- */
+function parcelUpdater() {
+  return config.officialUpdate ? localUpdate : updater;
+}
+function installParcel() {
+  if (quitting) return false;
+  return parcelUpdater()?.install() ?? false;
+}
 function sendUpdateStatus(status) {
   if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:update', status);
   const board = town?.getBoard();
@@ -515,15 +547,16 @@ function sendUpdateStatus(status) {
 }
 function fromBoard(event) {
   const board = town?.getBoard();
-  return !!board && !board.isDestroyed() && event.sender === board.webContents;
+  return !!board && !board.isDestroyed() && event.sender === board.webContents
+    && event.senderFrame === board.webContents.mainFrame;
 }
 ipcMain.handle('pet:keys-status', event => (fromPet(event) ? keyCount?.status() ?? null : null));
 ipcMain.handle('town:keys-status', event => (fromBoard(event) ? keyCount?.status() ?? null : null));
-ipcMain.handle('pet:update-status', event => (fromPet(event) ? updater?.status() ?? null : null));
-ipcMain.handle('town:update-status', event => (fromBoard(event) ? updater?.status() ?? null : null));
-ipcMain.handle('pet:update-install', event => (fromPet(event) ? updater?.install() ?? false : false));
-ipcMain.handle('town:update-install', event => (fromBoard(event) ? updater?.install() ?? false : false));
-ipcMain.on('pet:quit', event => { if (fromPet(event)) quitApp(); });
+ipcMain.handle('pet:update-status', event => (fromPet(event) ? parcelUpdater()?.status() ?? null : null));
+ipcMain.handle('town:update-status', event => (fromBoard(event) ? parcelUpdater()?.status() ?? null : null));
+ipcMain.handle('pet:update-install', event => (fromPet(event) ? installParcel() : false));
+ipcMain.handle('town:update-install', event => (fromBoard(event) ? installParcel() : false));
+ipcMain.on('pet:quit', event => { if (fromPet(event)) quitFromMenu(); });
 
 // 右键菜单：打开面板、界面语言和退出。用桌面程序自己的菜单，不用网页里的右键。
 ipcMain.on('pet:menu', event => {
@@ -540,7 +573,7 @@ ipcMain.on('pet:menu', event => {
         { label: languages.text('checkArrival'), click: () => { if (petWin && !petWin.isDestroyed()) petWin.webContents.send('pet:react', 'arrive'); } },
       ]
       : []),
-    { label: languages.text('quit'), click: () => quitApp() },
+    { label: languages.text('quit'), click: quitFromMenu },
   ]);
   menu.popup({ window: petWin });
 });
@@ -640,8 +673,29 @@ function desktopWorkArea() {
 
 /** 退出前把所有待存状态收干净；本机写没完成就等它完成，等过了才真正退出。 */
 async function shutdownAll() {
-  if (town && !(await town.flush()).ok) return false;
-  if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
+  if (userExit && config.officialUpdate && !restartRequested && !localUpdate?.requested()) {
+    await localUpdate?.installOnQuit();
+  }
+  if (localUpdate?.requested()) {
+    // 正常退出顺带换版时，不能安全交接就放弃更新，退回普通保存退出。
+    // 点击包裹或闲置更新失败则留在原窗口，继续编辑和同步。
+    let saved;
+    try {
+      saved = await localUpdate.beforeShutdown() && (await notesDesktop.shutdown({ requireSynced: true })).ok;
+    } catch (error) {
+      if (!localUpdate.stayClosed()) throw error;
+    }
+    if (!saved) {
+      if (!localUpdate.stayClosed()) return false;
+      localUpdate.reset();
+    }
+  }
+  if (!localUpdate?.requested()) {
+    if (town && !(await town.flush()).ok) return false;
+    if (notesDesktop && !(await notesDesktop.shutdown()).ok) return false;
+  }
+  if (pendingOpen && (userExit || restartRequested)) await pendingOpen.cancel();
+
   // 核心数据已落盘后，逐项隔离清理失败，避免把进程留在已停止同步的僵尸态。
   const logCleanup = (label, error) => console.error(`${label}清理失败`, error?.message || error);
   try { await pen?.close(); } catch (error) { logCleanup('CLI 管道', error); }
@@ -652,7 +706,13 @@ async function shutdownAll() {
   // 下好了但没点开的新版：都保存完了，退出时顺手装上，下次打开就是新版。
   try { await updater?.installOnQuit(); } catch (error) { logCleanup('更新安装', error); }
   try { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.destroy(); } catch (error) { logCleanup('设置窗口', error); }
-  try { await personal?.stop(); } catch (error) { logCleanup('单机服务', error); }
+  try {
+    const stopped = await personal?.stop();
+    localUpdate?.afterStop(client || stopped);
+  } catch (error) {
+    logCleanup('单机服务', error);
+    if (localUpdate?.requested() && !localUpdate.stayClosed()) restartRequested = true;
+  }
   try { if (restartRequested) app.relaunch(); } catch (error) { logCleanup('重启请求', error); }
   clearPetRestoreTimers();
   try { await town?.shutdown(); } catch (error) { logCleanup('小镇窗口', error); }
@@ -681,8 +741,9 @@ async function prepareQuit({ fromPen = false } = {}) {
     return false;
   } finally {
     if (!quitSettled) {
-      quitting = false;
-      if (soloCheck || (town && !town.isVisible())) town?.show(true);
+      quitting = userExit = false;
+      if (localUpdate?.requested()) localUpdate.reset();
+      else if (soloCheck || (town && !town.isVisible())) town?.show(true);
     }
   }
 }
@@ -705,6 +766,18 @@ app.whenReady().then(async () => {
   setupLanguages();
   const archiveEnabled = solo && app.isPackaged && !soloCheck &&
     !process.argv.some(arg => /^--(?:user-data-dir|town-test|solo-check)(?:=|$)/.test(arg));
+  // 退出时装好的新版只在用户主动打开后核验。离线或未登录先照常使用，不误判为启动失败。
+  if ((solo || client) && config.officialUpdate && !confirmingBuild) {
+    const base = process.env.LOCALAPPDATA, exe = process.execPath;
+    if (require('./official-update.cjs').eligible({ packaged: app.isPackaged, platform: process.platform,
+      arch: process.arch, argv: process.argv, config, exe, base, root: publicRoot })) {
+      try {
+        pendingOpen = await require('./local-solo-install.cjs').watchPendingOpen({
+          base, exe, kind: config.edition, identity: config.officialUpdate, from: app.getVersion(),
+        }, require('./local-solo-update.cjs').prepareHelper);
+      } catch { console.error('未能确认上次退出时安装的版本'); }
+    }
+  }
   try {
     if (solo) {
       personal = await startSolo({
@@ -714,6 +787,7 @@ app.whenReady().then(async () => {
         base: soloCheck ? path.resolve(__dirname, '..') : process.resourcesPath,
         root: path.join(publicRoot, 'journal'),
         onLost: () => {
+          if ((config.localBuild || config.officialUpdate) && (confirmingBuild || pendingOpen)) { app.quit(); return; }
           if (!quitting) languages.error('soloStopped');
         },
       });
@@ -721,9 +795,11 @@ app.whenReady().then(async () => {
       await refreshPersonalModel();
     } else if (client) {
       config.serverUrl = await selectHost({ BrowserWindow, ipcMain, directory: publicRoot });
-      if (!config.serverUrl) { app.quit(); return; }
+      if (!config.serverUrl) { await pendingOpen?.cancel(); app.quit(); return; }
     }
   } catch {
+    // 外部助手还在等这次启动的结果。不要让阻塞式错误框挡住旧版恢复。
+    if ((config.localBuild || config.officialUpdate) && (confirmingBuild || pendingOpen)) { app.quit(); return; }
     languages.error('startError');
     app.quit();
     return;
@@ -820,10 +896,67 @@ app.whenReady().then(async () => {
     desktopArea: desktopWorkArea,
   });
   void desktopTray.start().catch((error) => console.error('桌面收纳盒没接上', error.message));
+  if ((solo && config.localBuild) || ((solo || client) && config.officialUpdate)) {
+    const official = config.officialUpdate;
+    const channel = official ? require('./official-update.cjs') : require('./local-solo-update.cjs');
+    const base = process.env.LOCALAPPDATA, exe = process.execPath;
+    if (channel.eligible({ packaged: app.isPackaged, platform: process.platform, arch: process.arch,
+      argv: process.argv, config, exe, base, root: publicRoot })) {
+      try {
+        const create = official ? channel.createOfficialUpdate : channel.createLocalUpdate;
+        localUpdate = create({
+          base, exe, identity: official || config.localBuild, from: app.getVersion(),
+          kind: config.edition, host: client ? config.serverUrl : undefined,
+          idleSeconds: () => powerMonitor.getSystemIdleTime(),
+          inFront: () => town.isFront(),
+          online: () => net.isOnline(),
+          onStatus: status => sendUpdateStatus(status),
+          petBounds: () => bearBounds(),
+          reduceMotion: () => systemPreferences.getAnimationSettings().prefersReducedMotion,
+          available: stayClosed => (!quitting || localUpdate.requested() || (stayClosed && userExit))
+            && (!settingsWindow || settingsWindow.isDestroyed())
+            && !restartRequested && !townAccountPending && !choosing && !townLogin && !workWin?.isVisible()
+            && notesDesktop.hasVerifiedUser() && notesDesktop.readyForUpgrade() && town.readyForUpgrade(),
+          // 客户端只换程序，手账已由主机备份。各账号的本机稿仍留在原目录。
+          flush: () => town.flushForUpgrade(), backup: version => client || personal.backupForUpgrade(version),
+          quit: quitApp,
+        });
+      } catch { console.error('更新目录不可用'); }
+    }
+  }
+  if (!localUpdate && confirmingBuild) { quitApp(); return; }
   createPet();
   createTray();
-  void notesDesktop.start().then(async () => {
+  if (localUpdate) {
+    // 单机内置服务或原自部署主机、账号和真实面板均就绪，才向助手报告升级成功。
+    const deadline = Date.now() + 45000;
+    const timer = setInterval(() => {
+      if (quitting) return;
+      if (town.boardLoaded() && notesDesktop.hasVerifiedUser()) {
+        clearInterval(timer);
+        try {
+          localUpdate.start(process.argv);
+          confirmingBuild = false;
+          if (pendingOpen) {
+            const watch = pendingOpen;
+            pendingOpen = null;
+            if (watch.healthy()) localUpdate.showUpdated();
+          }
+        }
+        catch {
+          console.error('更新确认失败');
+          if (confirmingBuild) quitApp();
+        }
+      } else if (confirmingBuild && Date.now() >= deadline) {
+        clearInterval(timer);
+        quitApp();
+      }
+    }, 500);
+    timer.unref();
+  }
+  void notesDesktop.start().then(async online => {
     if (quitting) return;
+    if (confirmingBuild && !online) { quitApp(); return; }
     if (solo || client) showWork(true);
     try {
       pen = await openPen(app.getPath('userData'), {
@@ -843,6 +976,7 @@ app.whenReady().then(async () => {
     if (quitting) return;
     if (!townAccountPending) void notesDesktop.start();
     desktopTray?.recoverAfterWake?.();
+    if (config.officialUpdate) void localUpdate?.checkNow();
     scheduleRestorePetPosition();
   };
   const onDisplayChange = () => {
