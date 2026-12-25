@@ -642,6 +642,7 @@ function labelTag() {
 NotePair.onChange(labelTag);
 parcel.addEventListener('pointerdown', event => event.stopPropagation());
 NotePair.bindParcel(parcel, window.doubear, {
+  onTip: window.doubear?.parcelTip,
   onInstall() {
     cancelPendingSelect();
     setSelected(false);

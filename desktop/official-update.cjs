@@ -106,7 +106,7 @@ function createOfficialUpdate(opts, prepare) {
   const verify = packages.verifiedPackage;
   feed.compareVersions(from, from);
   let controller = new AbortController();
-  let next = 0, offered = null, ready = null;
+  let next = 0, offered = null, ready = null, lastChecked = null;
   const interval = kind === 'client' ? 30000 : identity.channel === 'acceptance' ? 120000 : 10 * 60_000;
   const record = sourceRecorder(base, identity, kind);
   const options = () => ({ host, fetchImpl, signal: controller.signal,
@@ -120,7 +120,9 @@ function createOfficialUpdate(opts, prepare) {
   async function refresh(closing = false) {
     const request = { ...options(), closing };
     next = 0;
-    const envelope = await feed.discover(identity, request);
+    const envelope = await feed.discover(identity, request).finally(() => {
+      if (!request.signal.aborted) lastChecked = now();
+    });
     request.signal.throwIfAborted();
     // 接到撤回、主机回退或同版本换签的明确答复，旧包即刻失效。网络异常只让本次确认失败。
     if (ready !== envelope?.signature) ready = null;
@@ -128,7 +130,7 @@ function createOfficialUpdate(opts, prepare) {
     next = now() + interval;
     return offered;
   }
-  async function preload(to, report) {
+  async function preload(to, report, preparing) {
     const target = offered;
     if (!target || target.signed.version !== to || feed.compareVersions(to, from) <= 0) throw Error('更新目标已变化');
     if (ready === target.signature) return;
@@ -142,6 +144,7 @@ function createOfficialUpdate(opts, prepare) {
     const rollback = await verify(base, identity, from).catch(() => null);
     checkTarget();
     if (!rollback) {
+      try { preparing?.(); } catch { /* 恢复包的提示同样不干预下载。 */ }
       const source = { ...request, onVerified: entry => record(true, entry) };
       let previous = await feed.discover(identity, { ...source, version: from });
       // 仅主机明确没有当前版时，允许从公开源补齐相同版本的回退包。
@@ -156,17 +159,18 @@ function createOfficialUpdate(opts, prepare) {
     checkTarget();
     if (cached?.signature !== target.signature) missing.push({ envelope: target, source: request });
     const total = missing.reduce((sum, item) => sum + item.envelope.signed.files[kind].size, 0);
-    let complete = 0, last = -1;
-    function notify(bytes) {
-      if (bytes === last || request.signal.aborted || offered?.signature !== target.signature) return;
-      last = bytes;
-      try { report?.(bytes / total); } catch { /* 显示失败不妨碍安装包校验。 */ }
+    let complete = 0, lastDetail;
+    function notify(bytes, detail) {
+      if (request.signal.aborted || offered?.signature !== target.signature) return;
+      try { report?.(bytes / total, detail); } catch { /* 显示失败不妨碍安装包校验。 */ }
     }
     for (const { envelope, source } of missing) {
       await download(base, identity, kind, envelope, {
         ...source,
-        onProgress(bytes, size) {
-          if (bytes < size) notify(complete + bytes);
+        onProgress(bytes, size, detail) {
+          // 铅笔线保留两份合计，纸条上的流量和剩余时间只指眼前这一份。
+          lastDetail = { ...detail, bytes, total: size, rollback: envelope !== target };
+          if (bytes < size) notify(complete + bytes, lastDetail);
         },
       });
       checkTarget();
@@ -174,11 +178,17 @@ function createOfficialUpdate(opts, prepare) {
     }
     ready = target.signature;
     // 两个文件及各自清单落盘后才报完成。能否点亮或安装仍须交由协调器复核。
-    if (total) notify(complete);
+    if (total) notify(complete, { ...lastDetail, stage: 'verifying' });
     checkTarget();
   }
   return require('./local-solo-update.cjs').createCoordinatedUpdate(opts, {
     ...packages, cancel, preload,
+    lastChecked: () => lastChecked,
+    // 关闭自动更新后，用户仍可主动只查签名清单。不写缓存，也不改变安装目标。
+    async peek() {
+      const result = await feed.discover(identity, { host, fetchImpl, signal: controller.signal });
+      return result?.signed.version;
+    },
     refreshNow() { next = 0; },
     async latestVersion() {
       if (now() >= next) await refresh();

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync,
   statSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
 import { request } from 'node:http';
@@ -16,6 +17,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { copyTree, defaultBackupDir, listBackups } from '../src/backup.ts';
 import { extractHost } from '../src/host-archive.ts';
 import { startOfficialHost } from '../src/host-launcher.ts';
+import type { HostStatus } from '../src/official-host.ts';
 
 const service = resolve(import.meta.dirname, '..');
 const shared = resolve(service, '..', '..', 'desktop', 'official-feed.cjs');
@@ -76,8 +78,10 @@ for (const channel of ['acceptance', 'stable']) test(
     manifests.set(version, { signed, signature: sign(null, Buffer.from(JSON.stringify(signed)), privateKey).toString('base64') });
   }
   let latest = A, failure = '', downloads = 0, routes = 'cnb';
+  const probe = Promise.withResolvers<void>(), switched = Promise.withResolvers<void>();
+  const pauses = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
   const cnb = 'https://cnb.cool/BearDouDou/NotePair/-/releases/';
-  const simulated = async (input: string | URL | Request) => {
+  const simulated = async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (failure === 'offline') throw Error('离线');
     const domestic = url.startsWith(cnb);
@@ -103,7 +107,29 @@ for (const channel of ['acceptance', 'stable']) test(
     downloads++;
     if (failure === 'interrupted') throw Error('下载中断');
     if (failure === 'tamper') return new Response('下载被篡改');
-    if (url.endsWith(feed.names.client)) return new Response(client(version));
+    if (failure === 'slow') {
+      if (domestic) await wait(30_000, undefined, { signal: init?.signal ?? undefined });
+      if (new Headers(init?.headers).has('range')) {
+        await probe.promise;
+        return new Response(Readable.toWeb(createReadStream(join(tmp, version + '.zip'),
+          { end: 512 * 1024 - 1 })) as ReadableStream);
+      }
+      await switched.promise;
+      throw Error('切源后中断');
+    }
+    if (url.endsWith(feed.names.client)) {
+      const bytes = client(version), pause = pauses.get(version);
+      if (!pause) return new Response(bytes);
+      return new Response(new ReadableStream({
+        async start(controller) {
+          await wait(550);
+          controller.enqueue(bytes.subarray(0, 8));
+          await pause.promise;
+          controller.enqueue(bytes.subarray(8));
+          controller.close();
+        },
+      }));
+    }
     assert.ok(url.endsWith(feed.names.host));
     return new Response(Readable.toWeb(createReadStream(join(tmp, version + '.zip'))) as ReadableStream);
   };
@@ -111,9 +137,19 @@ for (const channel of ['acceptance', 'stable']) test(
   const options = { root, base, host: '127.0.0.1' as const, port: 0, fetchImpl: simulated,
     onUnexpectedExit() { crashes++; } };
   let host: Awaited<ReturnType<typeof startOfficialHost>> | undefined;
+  let releaseConnections = () => {};
+  let closePreview = async () => {};
   t.after(async () => {
-    await host?.close();
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 4 });
+    releaseConnections();
+    probe.resolve();
+    switched.resolve();
+    for (const pause of pauses.values()) pause.resolve();
+    // 即使断言提前失败，先放开浏览器和测试连接，再停服并等待 Windows 释放临时程序目录。
+    try { await closePreview(); }
+    finally {
+      await host?.close();
+      await rm(tmp, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+    }
   });
   const server = join(base, 'services', 'doubear');
   mkdirSync(join(base, 'desktop'), { recursive: true });
@@ -147,7 +183,7 @@ for (const channel of ['acceptance', 'stable']) test(
     assert.equal(r.status, 200);
     admin = r.headers.get('set-cookie')!.split(';')[0];
   };
-  async function until(phase: string, reauth = false) {
+  async function until(phase: string, reauth = false, match = (_: HostStatus) => true) {
     const deadline = Date.now() + 35_000;
     let last;
     while (Date.now() < deadline) {
@@ -155,7 +191,7 @@ for (const channel of ['acceptance', 'stable']) test(
       if (r?.status === 401 && reauth) await auth();
       if (r?.ok) {
         last = await r.json();
-        if (last.phase === phase) return last;
+        if (last.phase === phase && match(last)) return last;
       }
       await wait(100);
     }
@@ -193,6 +229,25 @@ for (const channel of ['acceptance', 'stable']) test(
       assert.equal((await until('downloadFailed')).current, A);
       assert.equal(downloads, 0);
     }
+    // 国内源一直未给出首字节。实际探路和切源都能在旧主机本机管理接口看到，测速字节不能算进主机包。
+    routes = 'skew';
+    failure = 'slow';
+    assert.equal((await post(update, { target: B })).status, 202);
+    const first = await until('downloading', false, s => s.transfer?.stage === 'probing');
+    assert.equal(first.transfer.kind, 'host');
+    assert.equal(first.transfer.source, 'cnb');
+    assert.equal(first.transfer.total, statSync(join(tmp, B + '.zip')).size);
+    assert.equal(first.transfer.bytes, 0);
+    probe.resolve();
+    const next = await until('downloading', false, s => s.transfer?.stage === 'switched');
+    assert.equal(next.transfer.source, 'github');
+    assert.equal(next.transfer.bytes, 0);
+    assert.equal(next.transfer.switched, true);
+    failure = 'tamper';
+    switched.resolve();
+    assert.equal((await until('downloadFailed')).transfer, undefined);
+    assert.equal((await get(manifest)).status, 404);
+    routes = 'cnb';
     failure = 'noRollback';
     assert.equal((await post(update, { target: B })).status, 202);
     assert.equal((await until('downloadFailed')).current, A);
@@ -205,8 +260,9 @@ for (const channel of ['acceptance', 'stable']) test(
   if (browserCheck && !dual) {
     const { chromium } = createRequire(import.meta.url)('playwright');
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
-    t.after(() => browser.close());
-    page = await browser.newPage({ locale: 'zh-CN', serviceWorkers: 'block', reducedMotion: 'reduce' });
+    closePreview = () => browser.close();
+    const context = await browser.newContext({ locale: 'zh-CN', serviceWorkers: 'block', reducedMotion: 'reduce' });
+    page = await context.newPage();
     page.on('pageerror', (e: Error) => faults.push(e.message));
     page.on('request', (r: { method(): string; url(): string }) => {
       if (r.method() === 'POST' && r.url().endsWith(update)) submissions.push(r.url());
@@ -221,6 +277,37 @@ for (const channel of ['acceptance', 'stable']) test(
     assert.equal(await page.locator('#hostInstall').textContent(), 'Update to ' + B);
     assert.equal(await page.locator('#hostUpdateNotes').textContent(), 'Test release');
     assert.deepEqual(submissions, []);
+    // 独立窄屏页面只替换轮询的返回值，核对旧启动器、试线路、重下和校验都不触发安装。
+    const preview = await context.newPage();
+    await preview.setViewportSize({ width: 375, height: 700 });
+    const sample: HostStatus = { phase: 'downloading', current: A, target: B };
+    let posts = 0;
+    await preview.route('**/api/admin/host-update', (route: {
+      request(): { method(): string }; fulfill(body: { json: HostStatus }): Promise<void>;
+    }) => {
+      if (route.request().method() !== 'GET') posts++;
+      return route.fulfill({ json: sample });
+    });
+    await preview.goto(origin() + '/admin#host');
+    const message = preview.locator('#hostUpdateMsg');
+    const info = preview.locator('#hostTransferInfo');
+    await message.filter({ hasText: '正在下载并核对主机和客户端' }).waitFor();
+    assert.equal(await preview.locator('#hostTransfer').isVisible(), false);
+    sample.transfer = { version: B, kind: 'host', rollback: false, switched: false,
+      source: 'cnb', stage: 'probing', bytes: 25e6, total: 100e6 };
+    await message.filter({ hasText: '正在试另一条线路' }).waitFor();
+    assert.match(await info.textContent(), /25% .*腾讯 CNB/);
+    await preview.evaluate('NotePair.set("en")');
+    assert.match(await message.textContent(), /Trying another source/);
+    sample.transfer = { ...sample.transfer, source: 'github', stage: 'switched', bytes: 0, switched: true };
+    await message.filter({ hasText: 'Switched sources' }).waitFor();
+    assert.match(await info.textContent(), /^0% .*GitHub/);
+    sample.transfer = { ...sample.transfer, stage: 'verifying', bytes: 100e6 };
+    await message.filter({ hasText: 'Verifying the host package' }).waitFor();
+    assert.match(await info.textContent(), /^100% .*GitHub/);
+    assert.equal(await preview.locator('#hostUpdate').evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth), true);
+    assert.equal(posts, 0);
+    await preview.close();
   }
   for (failure of ['interrupted', 'tamper', '']) {
     assert.equal((await post(update, { target: B })).status, 202);
@@ -238,16 +325,47 @@ for (const channel of ['acceptance', 'stable']) test(
   await Promise.all(sockets.map(socket => once(socket, 'connect')));
   for (const socket of sockets) socket.on('error', () => {});
   sockets[1].write('GET /api/auth/status HTTP/1.1\r\nHost: 127.0.0.1');
-  t.after(() => sockets.forEach(socket => socket.destroy()));
   // 一台客户端的保存还没有传完，主机应等它写完再备份，同时拒绝新写入。
   const writing = request(origin() + '/api/notes/day-meta', { method: 'POST', headers: { cookie } });
-  t.after(() => writing.destroy());
   const saved = once(writing, 'response');
+  releaseConnections = () => {
+    sockets.forEach(socket => socket.destroy());
+    void saved.catch(() => {});
+    writing.destroy();
+  };
   writing.write('{"date":"' + date + '",');
+  for (const version of [B, A]) pauses.set(version, Promise.withResolvers<void>());
   if (page) await page.locator('#hostInstall').click();
   else assert.equal((await post(update, { target: B })).status, 202);
   assert.equal((await post(update, { target: B })).status, 409);
-  await until('saving');
+  for (const [version, pause] of pauses) {
+    const { transfer } = await until('downloading', false, s => s.transfer?.version === version &&
+      s.transfer.kind === 'client' && s.transfer.bytes === 8);
+    assert.equal(transfer.source, dual ? 'cnb' : 'github');
+    assert.equal(transfer.total, client(version).length);
+    assert.equal(transfer.rollback, version === A);
+    assert.ok(transfer.speed > 0 && transfer.eta > 0);
+    if (page) {
+      const text = page.locator('#hostUpdateMsg');
+      const info = page.locator('#hostTransferInfo');
+      await text.filter({ hasText: version === A ? 'client recovery package' : 'client installer' }).waitFor();
+      await info.filter({ hasText: '8 B /' }).waitFor();
+      assert.equal(await page.locator('#hostInstall').isVisible(), false);
+      assert.equal(await page.locator('#hostProgress').evaluate((p: HTMLProgressElement) => p.value), 8);
+      assert.match(await info.textContent(), /% · 8 B .*GitHub .*B\/s .*About .* s left/);
+      await page.evaluate('NotePair.set("zh-CN")');
+      assert.match(await text.textContent(), version === A ? /客户端恢复包/ : /配套客户端/);
+      assert.match(await info.textContent(), /约剩 .* 秒/);
+      await page.evaluate('NotePair.set("en")');
+    }
+    pause.resolve();
+  }
+  pauses.clear();
+  assert.equal((await until('saving')).transfer, undefined);
+  if (page) {
+    await page.locator('#hostUpdateMsg').filter({ hasText: 'Waiting for saves' }).waitFor();
+    assert.equal(await page.locator('#hostTransfer').isVisible(), false);
+  }
   assert.ok(sockets.every(socket => !socket.destroyed));
   assert.equal((await save('')).status, 503);
   assert.equal((await get(manifest)).status, 503);

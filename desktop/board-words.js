@@ -297,30 +297,145 @@ NotePair.add('slip', {
   ready: ["新版 {version}，点开换上","Install version {version}"],
   installing: ["正在安装新版 {version}","Installing version {version}"],
   downloading: ["新版 {version} 正在下载","Downloading version {version}"],
+  rollback: ["正在准备恢复包","Preparing the recovery copy"],
+  verifying: ["正在校验新版 {version}","Checking version {version}"],
+  verifyingOld: ["正在校验恢复包","Checking the recovery copy"],
+  probing: ["下载有点慢，正在试另一条线路…","Trying another connection…"],
+  switched: ["已切换线路，正在重新下载这个包","Switched sources. Restarting this file."],
+  thisFile: ["当前包 {bytes} / {total}","This file {bytes} / {total}"],
+  cnb: ["腾讯 CNB","CNB"],
+  host: ["自部署主机","Your server"],
+  private: ["自用主机","Private server"],
+  local: ["本机构建","Local build"],
+  etaSeconds: ["约 {n} 秒","~{n} sec"],
+  etaMinutes: ["约 {n} 分钟","~{n} min"],
+  readyTitle: ["新版 {version} 已就绪","Version {version} is ready"],
+  installNow: ["点包裹立即更新","Click the parcel to install now."],
+  idle: ["也可以等空闲时自动更新","Or let it install when you step away."],
+  editing: ["等你写完、保存好再更新","Waiting for your edits to be saved."],
+  sync: ["等内容同步完再更新","Waiting for your changes to sync."],
+  saving: ["正在保存内容","Saving your changes"],
+  backup: ["正在备份，稍后安装新版","Backing up before installation"],
+  paused: ["更新暂时停了","Update paused"],
+  retryNetwork: ["暂时连不上，稍后自动再试","Can’t connect. Will retry automatically."],
+  retryVerify: ["安装包未通过校验，稍后自动再试","Couldn’t verify the file. Will retry."],
+  retryDisk: ["无法写入更新文件，看看磁盘空间是否足够","Can’t save the update. Check free space."],
+  retained: ["这次没换上新版，继续用原版","Couldn’t install. Your version is unchanged."],
   retryUpdate: ["这次没换上新版，稍后可以再试。","The update didn’t install. You can try again later."],
   updated: ["已换上新版 {version}","Updated to version {version}"],
 });
 
-// 面板和有熊共用一套包裹说明。切语言只改文字，不重新播放动作或查询更新。
-NotePair.bindParcel = (button, bridge, { onInstall, onUpdated } = {}) => {
-  let retry = false, revision = 0;
+// 铅笔线与百分比都是整次升级进度，下面的字节数和速度属于正在下的那个包。
+NotePair.parcelText = ({ phase, version, progress, detail = {} }, retry) => {
+  const { stage, reason, source, bytes, total, speed, eta } = detail;
+  const text = id => NotePair.t(id, { version });
+  const lines = [];
+  let title;
+  if (phase === 'retry') {
+    title = text('slip.paused');
+    lines.push(text(reason === 'disk' ? 'slip.retryDisk' : reason === 'verify' ? 'slip.retryVerify'
+      : reason === 'failed' ? 'slip.retained' : reason === 'install' ? 'slip.retryUpdate' : 'slip.retryNetwork'));
+  } else if (phase === 'installing') {
+    title = text(stage === 'saving' ? 'slip.saving' : stage === 'backup' ? 'slip.backup'
+      : stage === 'verifying' ? 'slip.verifying' : 'slip.installing');
+  } else if (phase === 'ready') {
+    title = text('slip.readyTitle');
+    if (reason === 'sync' || reason === 'editing') lines.push(text(reason === 'sync' ? 'slip.sync' : 'slip.editing'));
+    else if (retry || reason === 'install') lines.push(text('slip.retryUpdate'));
+    else if (reason === 'network') lines.push(text('slip.retryNetwork'));
+    else lines.push(text('slip.installNow'), text('slip.idle'));
+  } else if (stage === 'verifying') {
+    title = text(detail.rollback ? 'slip.verifyingOld' : 'slip.verifying');
+  } else {
+    title = text(detail.rollback || stage === 'rollback' ? 'slip.rollback' : 'slip.downloading');
+    const size = n => {
+      const unit = n >= 1e6 ? 1e6 : n >= 1e3 ? 1e3 : 1;
+      return Number((n / unit).toFixed(n < 100 * unit ? 1 : 0)) + (unit === 1e6 ? ' MB' : unit === 1e3 ? ' KB' : ' B');
+    };
+    if (total > 0 && bytes >= 0) lines.push(NotePair.t('slip.thisFile', { bytes: size(bytes), total: size(total) }));
+    const route = { github: 'GitHub', cnb: text('slip.cnb'), host: text('slip.host'),
+      private: text('slip.private'), local: text('slip.local') }[source];
+    const stats = [route];
+    if (Number.isFinite(speed) && speed > 0) stats.push(size(speed) + '/s');
+    if (Number.isFinite(eta) && eta > 0 && stage !== 'probing' && stage !== 'switched') {
+      stats.push(eta < 60 ? NotePair.t('slip.etaSeconds', { n: Math.ceil(eta) })
+        : NotePair.t('slip.etaMinutes', { n: Math.ceil(eta / 60) }));
+    }
+    if (stats.some(Boolean)) lines.push(stats.filter(Boolean).join(' · '));
+    if (stage === 'probing' || stage === 'switched') lines.push(text(stage === 'probing' ? 'slip.probing' : 'slip.switched'));
+    return { title, lines, progress };
+  }
+  return { title, lines };
+};
+
+// 切换语言或下载进度变化时，只重绘当前可见的纸条，不重复查询、不抢焦点。
+NotePair.bindParcel = (button, bridge, { onInstall, onUpdated, onTip } = {}) => {
+  let retry = false, revision = 0, detail, tip, switchedTimer, rateTimer, visible = false;
+  const view = button.ownerDocument?.defaultView;
+  const paint = onTip || (NotePair.parcelPaper && (data => NotePair.parcelPaper(data, button.getBoundingClientRect())));
+  function hideTip() {
+    if (!visible) return;
+    visible = false;
+    paint(null);
+  }
+  if (view && paint) {
+    const reveal = () => {
+      if (button.hidden || !tip) return;
+      visible = true;
+      paint(tip);
+    };
+    button.addEventListener('pointerenter', reveal);
+    button.addEventListener('pointerleave', hideTip);
+    button.addEventListener('focus', reveal);
+    button.addEventListener('blur', hideTip);
+    // 仅悬停时焦点还留在纸面。第一次 Esc 只收纸条，不清空选择或中断中文组字。
+    view.addEventListener('keydown', e => {
+      if (!visible || e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      e.stopPropagation();
+      hideTip();
+    }, true);
+    button.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+    });
+    view.addEventListener('blur', hideTip);
+    view.addEventListener('pagehide', hideTip);
+    view.addEventListener('resize', () => { if (visible) reveal(); });
+    button.ownerDocument.addEventListener('visibilitychange', hideTip);
+  }
   function label() {
     const { phase, version, progress } = button.dataset;
     if (button.hidden || !phase) return;
-    const id = phase === 'ready' ? 'slip.ready' : phase === 'installing' ? 'slip.installing' : 'slip.downloading';
-    const action = NotePair.t(id, { version });
-    const detail = retry ? NotePair.t('slip.retryUpdate') : phase === 'downloading' ? Math.floor(progress * 100) + '%' : '';
+    const shown = switchedTimer && detail.stage === 'download' ? { ...detail, stage: 'switched' } : detail;
+    tip = NotePair.parcelText({ phase, version, progress: Number(progress), detail: shown }, retry);
+    const action = phase === 'ready' ? NotePair.t('slip.ready', { version }) : tip.title;
+    const percent = Number.isFinite(tip.progress) ? Math.floor((tip.progress + Number.EPSILON) * 100) + '%' : '';
+    const description = [percent, ...(detail || retry || phase === 'retry' ? tip.lines : [])].filter(Boolean).join(' · ');
     button.setAttribute('aria-label', action);
-    button.setAttribute('aria-description', detail);
+    button.setAttribute('aria-description', description);
     button.setAttribute('aria-disabled', String(phase !== 'ready'));
-    button.title = detail ? action + ' · ' + detail : action;
+    if (visible) paint(tip);
+    // 有纸条时不叠加系统的 title。
+    if (!paint) button.title = description ? action + ' · ' + description : action;
   }
   NotePair.onChange(label);
   button.addEventListener('animationend', () => button.classList.remove('is-nope'));
   function show(status) {
     revision++;
     const phase = status?.phase;
-    if (phase !== 'downloading' && phase !== 'ready' && phase !== 'installing') {
+    if (rateTimer) {
+      view.clearTimeout(rateTimer);
+      rateTimer = null;
+    }
+    // 切源只在新连接的第一帧上报。留几秒说明进度为何回退，换文件或开始校验时立刻撤下。
+    if (switchedTimer && (phase !== 'downloading' || status.detail?.stage !== 'download'
+      || status.version !== button.dataset.version || status.detail.source !== detail.source
+      || status.detail.rollback !== detail.rollback)) {
+      view.clearTimeout(switchedTimer);
+      switchedTimer = null;
+    }
+    if (phase !== 'downloading' && phase !== 'ready' && phase !== 'installing' && phase !== 'retry') {
+      hideTip();
       button.hidden = true;
       delete button.dataset.phase;
       button.classList.remove('is-nope');
@@ -329,7 +444,19 @@ NotePair.bindParcel = (button, bridge, { onInstall, onUpdated } = {}) => {
       return;
     }
     const previous = button.dataset.phase;
-    if (phase !== 'ready' || status.version !== button.dataset.version) {
+    detail = status.detail;
+    // 与管理页一致，断流时保留已下载的字节和来源，不再显示过时的速率与剩余时间。
+    if (view && phase === 'downloading' && (detail?.speed || detail?.eta)) {
+      rateTimer = view.setTimeout(() => {
+        rateTimer = null;
+        detail = { ...detail, speed: undefined, eta: undefined };
+        label();
+      }, 4000);
+    }
+    if (view && phase === 'downloading' && detail?.stage === 'switched') {
+      switchedTimer = view.setTimeout(() => { switchedTimer = null; label(); }, 3500);
+    }
+    if (phase !== 'ready' || status.version !== button.dataset.version || detail?.reason === 'idle') {
       retry = false;
       button.classList.remove('is-nope');
     } else if (!button.hidden && previous === 'installing') {

@@ -122,6 +122,38 @@ function createCoordinatedUpdate(opts, packages, prepare = prepareHelper) {
   let started = false, startedAt, next = 0, checking, applying = false, recheck = false;
   let generation = 0, requestGeneration, ready, pending, helper, automatic = false;
   let status = { phase: 'idle' };
+  let lastCheck = {}, looking, blocked, lastProgress = 0;
+  function inspection() {
+    return { ...lastCheck, started, enabled, busy: !!(checking || looking || pending || applying) };
+  }
+  function problem(error) {
+    if (['ENOSPC', 'EPERM', 'EACCES', 'EROFS'].includes(error?.code)) return 'disk';
+    if (!kind || error?.code === 'ERR_UPDATE_VERIFY' || error instanceof SyntaxError) return 'verify';
+    return 'network';
+  }
+  function checked(version, reason, at = now()) {
+    lastCheck = { at, reason, version: version && packages.compareVersions(version, from) > 0 ? version : undefined };
+  }
+  // 已关闭自动更新时，菜单只查一次；自动安装、现有缓存和开关都不受影响。
+  async function manualCheck() {
+    if (!started || pending || applying) return;
+    if (checking || looking) return checking || looking;
+    if (enabled && kind) {
+      next = 0;
+      packages.refreshNow();
+      return check();
+    }
+    const id = generation;
+    looking = (async () => {
+      try {
+        const version = await (kind ? packages.peek() : packages.latestVersion(base, identity));
+        if (id === generation && (!enabled || !kind)) checked(version);
+      } catch (error) {
+        if (id === generation && (!enabled || !kind)) checked(null, problem(error));
+      }
+    })().finally(() => { looking = null; });
+    return looking;
+  }
   function show(value) {
     if (!kind) return;
     status = value;
@@ -134,13 +166,31 @@ function createCoordinatedUpdate(opts, packages, prepare = prepareHelper) {
   }
   function clearReady() {
     ready = null;
+    blocked = null;
     if (status.phase !== 'idle' && status.phase !== 'updated') show({ phase: 'idle' });
+  }
+  function waiting(reason) {
+    if (!kind || !enabled || !ready) return;
+    reason ||= available() ? 'idle' : opts.waitReason?.() || 'editing';
+    if (status.phase === 'ready' && status.version === ready && status.detail?.reason === reason) return;
+    show({ phase: 'ready', version: ready, detail: { stage: 'waiting', reason } });
   }
   function reset() {
     pending = helper = null;
     next = now() + retryAfterMs(false);
-    if (enabled && ready) show({ phase: 'ready', version: ready });
+    if (enabled && ready) waiting(blocked);
     else clearReady();
+    blocked = null;
+  }
+  function reportFailure(error, version) {
+    const reason = problem(error);
+    checked(version, reason, packages.lastChecked?.() ?? now());
+    // 静默查新遇到离线时只在菜单中说明。有新版的下载或安装中断，才留下包裹。
+    if (kind && version) {
+      ready = null;
+      show({ phase: 'retry', version, detail: { stage: 'retry', reason } });
+    } else clearReady();
+    next = now() + retryAfterMs(false);
   }
   // 点击和主动退出只跳过闲置门槛。设置窗口、切换主机、同步、输入和保存保护照常生效。
   function safe(auto, stayClosed = false) {
@@ -150,18 +200,27 @@ function createCoordinatedUpdate(opts, packages, prepare = prepareHelper) {
     return idleSeconds() >= autoWaitSeconds({ sinceStartMs, front: inFront() });
   }
   async function verifyBoth(to) {
-    for (const version of [from, to]) await packages.verifiedPackage(base, identity, version);
+    // 此处只读本机缓存。文件丢失或被替换时不能误报网络故障。
+    for (const version of [from, to]) {
+      try { await packages.verifiedPackage(base, identity, version); }
+      catch (error) {
+        if (problem(error) === 'disk') throw error;
+        throw Object.assign(new Error('本地更新文件未通过校验', { cause: error }), { code: 'ERR_UPDATE_VERIFY' });
+      }
+    }
   }
   async function apply(to, auto, stayClosed, verified) {
     const id = generation;
     const valid = () => id === generation && ready === to && safe(auto, stayClosed);
     if (!valid()) return false;
     // 手动点击时两处包裹同步进入安装状态。自动查新期间仍允许继续工作。
-    show({ phase: 'installing', version: to });
+    show({ phase: 'installing', version: to, detail: { stage: 'verifying' } });
     if (!verified) await verifyBoth(to);
     if (!valid()) return false;
     // 客户端要确认主机仍启用这版。单机要确认发布没有撤回或换签。
     if (packages.confirm && !await packages.confirm(to, stayClosed)) {
+      if (id !== generation) return false;
+      checked(null, 'changed');
       clearReady();
       return false;
     }
@@ -176,24 +235,38 @@ function createCoordinatedUpdate(opts, packages, prepare = prepareHelper) {
   async function scan() {
     const id = generation;
     const current = () => enabled && generation === id;
+    let to;
     try {
-      const to = await packages.latestVersion(base, identity);
+      to = await packages.latestVersion(base, identity);
       if (!current()) return;
+      checked(to, null, packages.lastChecked?.() ?? now());
       if (!to || packages.compareVersions(to, from) <= 0) return clearReady();
-      if (ready !== to) clearReady();
+      if (ready !== to && status.version !== to) clearReady();
       try {
         const rejected = JSON.parse(await fsp.readFile(failed, 'utf8'));
+        if (!current()) return;
         // 安装前校验失败仍可重新下载。已实际尝试安装并失败的版本不循环重装。
-        if (rejected.version === to && !(kind && rejected.reason === 'verification')) return clearReady();
+        if (rejected.version === to && !(kind && rejected.reason === 'verification')) {
+          checked(to, 'failed', lastCheck.at);
+          ready = null;
+          if (kind && (status.phase !== 'retry' || status.detail.reason !== 'failed' || status.version !== to))
+            show({ phase: 'retry', version: to, detail: { stage: 'retry', reason: 'failed' } });
+          return;
+        }
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
       if (!current()) return;
-      if (packages.preload) await packages.preload(to, value => {
+      const progressReport = (value, detail) => {
         if (!current() || !Number.isFinite(value)) return;
         const progress = Math.floor(Math.min(1, Math.max(0, value)) * 100) / 100;
-        if (status.phase === 'downloading' && progress === status.progress && status.version === to) return;
+        if (status.phase === 'downloading' && status.version === to && progress === status.progress
+            && status.detail?.stage === detail.stage && status.detail?.source === detail.source
+            && status.detail?.rollback === detail.rollback && now() - lastProgress < 500) return;
+        lastProgress = now();
         ready = null;
-        show({ phase: 'downloading', version: to, progress });
-      });
+        show({ phase: 'downloading', version: to, progress, detail });
+      };
+      if (packages.preload) await packages.preload(to, progressReport,
+        () => progressReport(0, { stage: 'rollback', rollback: true }));
       if (!current()) return;
       // 首次点亮和实际安装都要验包。等待空闲期间不每隔 15 秒重读两份安装器。
       const verified = !!kind && ready !== to;
@@ -201,13 +274,13 @@ function createCoordinatedUpdate(opts, packages, prepare = prepareHelper) {
         await verifyBoth(to);
         if (!current()) return;
         ready = to;
-        show({ phase: 'ready', version: to });
       }
+      if (!applying) waiting();
       if (applying || !safe(true)) return;
       if (!kind) ready = to;
       if (!await apply(to, true, false, verified) && current() && ready) reset();
-    } catch {
-      if (current()) { clearReady(); reset(); }
+    } catch (error) {
+      if (current()) reportFailure(error, to || (status.phase === 'updated' ? undefined : status.version));
     }
   }
   function check() {
@@ -244,8 +317,8 @@ function createCoordinatedUpdate(opts, packages, prepare = prepareHelper) {
       } else if (checking) await checking;
       if (id !== generation || ready !== to || pending) return false;
       return await apply(to, false, stayClosed, false);
-    } catch {
-      if (id === generation) { clearReady(); reset(); }
+    } catch (error) {
+      if (id === generation) reportFailure(error, to);
       return false;
     } finally {
       applying = false;
@@ -259,15 +332,29 @@ function createCoordinatedUpdate(opts, packages, prepare = prepareHelper) {
     if (!pending) return true;
     const request = pending;
     const valid = () => request === pending && requestGeneration === generation && safe(automatic, request.stayClosed);
+    const step = stage => show({ phase: 'installing', version: request.to, detail: { stage } });
     const saved = async () => {
       if (!valid()) return false;
       const result = await flush();
+      if (result.pending) blocked = 'sync';
+      else if (!result.ok || result.crashed) blocked = 'editing';
       return result.ok && !result.crashed && result.pending === 0 && valid();
     };
+    if (!valid()) return false;
+    step('saving');
     if (!await saved()) return false;
+    blocked = 'install';
     helper = await prepare(request);
-    if (!helper.alive() || !valid() || !await backup(request.to)) return false;
-    return await saved() && helper.alive();
+    if (!helper.alive()) return false;
+    if (!valid()) { blocked = null; return false; }
+    if (kind === 'solo') step('backup');
+    if (!await backup(request.to)) return false;
+    // 备份时恢复输入只需要等空闲，不能报成安装失败。
+    blocked = null;
+    if (!await saved()) return false;
+    if (!helper.alive()) { blocked = 'install'; return false; }
+    step('installing');
+    return true;
   }
 
   return {
@@ -306,7 +393,7 @@ function createCoordinatedUpdate(opts, packages, prepare = prepareHelper) {
     status: () => status,
     install: () => install(false),
     installOnQuit: () => install(true),
-    check, checkNow, beforeShutdown, reset, showUpdated,
+    check, checkNow, inspection, manualCheck, beforeShutdown, reset, showUpdated,
     afterStop(stopped) {
       if (!pending) return;
       if (!stopped || !enabled || requestGeneration !== generation) throw Error('未能安全关闭本机服务');

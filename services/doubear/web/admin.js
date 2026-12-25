@@ -749,13 +749,47 @@ const updateMessages = {
   downloadFailed: 'hostDownloadFailed', rolledBack: 'hostRollback',
 };
 const updateRetry = ['downloadFailed', 'backupFailed', 'rolledBack', 'busy'];
+const preparingMessages = { manifest: 'hostManifest', rollback: 'hostRollbackPrep', unpack: 'hostUnpack' };
+
+function transferMessage(file) {
+  const item = file.kind === 'host' ? (file.rollback ? 'hostRollbackPackage' : 'hostPackage')
+    : (file.rollback ? 'hostRollbackClient' : 'hostClientPackage');
+  const action = file.stage === 'verifying' ? 'hostVerifying' : file.stage === 'probing' ? 'hostProbe'
+    : file.switched ? 'hostSwitched' : 'hostTransfer';
+  return () => t(action, { item: t(item), version: file.version });
+}
+
+function transferInfo({ bytes, total, source, speed, eta, stage }) {
+  const size = n => n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB'
+    : n >= 1e3 ? (n / 1e3).toFixed(1) + ' KB' : Math.round(n) + ' B';
+  const parts = [Math.floor(bytes / total * 100) + '%', size(bytes) + ' / ' + size(total)];
+  if (source === 'github') parts.push('GitHub');
+  if (source === 'cnb') parts.push(t('hostCNB'));
+  if (stage === 'download' && speed > 0) {
+    parts.push(size(speed) + '/s');
+    if (eta > 0) parts.push(eta >= 60 ? t('hostEtaMinutes', { minutes: Math.ceil(eta / 60) })
+      : t('hostEta', { seconds: Math.ceil(eta) }));
+  }
+  return parts.join(' · ');
+}
+
 function paintUpdate() {
-  const { phase, current, target, notes } = updateState;
+  const { phase, current, target, notes, preparing, transfer } = updateState;
   $('hostUpdate').hidden = !target && $('page-host').hidden;
   bind($('hostUpdateTitle'), word(target ? 'hostNew' : 'hostVersion', { current, target }));
   bind($('hostUpdateNotes'), () => notes?.[NotePair.locale === 'en' ? 'en' : 'zh'] ?? '');
   const retry = updateRetry.includes(phase);
-  msg($('hostUpdateMsg'), word(updateMessages[phase], { current }), retry ? 'bad' : phase === 'updated' ? 'good' : '');
+  // 原目录启动的旧版升级程序只有粗略阶段，不能用猜测的百分比代替进度。
+  const file = phase === 'downloading' && transfer;
+  const key = phase === 'downloading' && preparing ? preparingMessages[preparing] : updateMessages[phase];
+  const message = file ? transferMessage(file) : word(key, { current });
+  msg($('hostUpdateMsg'), message, retry ? 'bad' : phase === 'updated' ? 'good' : '');
+  $('hostTransfer').hidden = !file;
+  if (file) {
+    $('hostProgress').max = file.total;
+    $('hostProgress').value = file.bytes;
+    bind($('hostTransferInfo'), () => transferInfo(file));
+  }
   $('hostInstall').hidden = !target || (phase !== 'ready' && !retry);
   $('hostInstall').disabled = !!pendingVersion;
   bind($('hostInstall'), word(retry ? 'hostRetry' : 'hostInstall', { target }));
@@ -781,6 +815,7 @@ async function pollUpdate(install) {
     pendingVersion = ['downloading', 'saving', 'restarting'].includes(updateState.phase) ? updateState.target : '';
     paintUpdate();
   } else if (pendingVersion) {
+    $('hostTransfer').hidden = true;
     msg($('hostUpdateMsg'), word('hostReconnect'));
   }
   updateTimer = setTimeout(pollUpdate, pendingVersion || updateState?.phase === 'checking' ? 1200 : 30000);

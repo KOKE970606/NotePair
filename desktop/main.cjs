@@ -345,6 +345,7 @@ function createPet() {
     petWin.webContents.send('pet:react', 'arrive');
   });
   petWin.on('closed', () => {
+    hideUpdatePaper();
     petWin = null;
   });
   // 小纸由熊举在手上，画在桌宠窗口内；窗口大小和位置始终不变。
@@ -558,11 +559,84 @@ ipcMain.handle('pet:update-install', event => (fromPet(event) ? installParcel() 
 ipcMain.handle('town:update-install', event => (fromBoard(event) ? installParcel() : false));
 ipcMain.on('pet:quit', event => { if (fromPet(event)) quitFromMenu(); });
 
-// 右键菜单：打开面板、界面语言和退出。用桌面程序自己的菜单，不用网页里的右键。
+// 复用穿透鼠标的动画层。主进程决定位置，只有当前有熊主框架可以传入限长的纯文本。
+let checkPaperTimer;
+function hideUpdatePaper() {
+  clearTimeout(checkPaperTimer);
+  checkPaperTimer = null;
+  fxLayer?.parcelTip(null);
+}
+ipcMain.on('pet:parcel-tip', (event, data) => {
+  if (!fromPet(event)) return;
+  if (data === null) {
+    if (!checkPaperTimer) hideUpdatePaper();
+    return;
+  }
+  const short = s => typeof s === 'string' && s.length <= 96 && !/[\x00-\x1f]/.test(s);
+  if (!short(data?.title) || !Array.isArray(data.lines) || data.lines.length > 5
+      || !data.lines.every(short)) return;
+  // 更新会先进入退出流程再保存和备份。仍允许原包裹更新提示，清理动画层后不再唤起。
+  if (quitSettled || (quitting && parcelUpdater()?.status().phase !== 'installing')) return;
+  const bounds = bearBounds();
+  if (!bounds) return;
+  clearTimeout(checkPaperTimer);
+  checkPaperTimer = null;
+  const { title, lines, progress } = data;
+  fxLayer.parcelTip({ title, lines, ...(Number.isFinite(progress) ? { progress } : {}) }, bounds);
+});
+
+function updatePaper(info, status, checking) {
+  const text = languages.text;
+  const lines = [text('updateVersion', { version: app.getVersion() })];
+  if (info.at != null) lines.push(text('updateLast', { time: new Date(info.at).toLocaleString(languages.locale,
+    { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }));
+  if (info.enabled === false) lines.push(text('updateOff'));
+  const { phase, version, progress } = status;
+  const reason = info.reason || status.detail?.reason;
+  const errors = { verify: 'updateVerify', network: 'updateNetwork', disk: 'updateDisk',
+    failed: 'updateFailed', changed: 'updateChanged' };
+  let title;
+  if (info.unavailable) title = text('updateUnavailable');
+  else if (!info.started) title = text('updateStarting');
+  else if (phase === 'downloading') title = text('updateGetting', { version });
+  else if (phase === 'installing') title = text('updateApplying', { version });
+  else if (checking) title = text('updateLooking');
+  else if (errors[reason]) title = text(errors[reason]);
+  else if (reason === 'install') title = text('updateFailed');
+  else if (phase === 'ready') title = text('updateReady', { version });
+  else if (info.version) title = text('updateFound', { version: info.version });
+  else title = text('updateCurrent');
+  return { title, lines, ...(phase === 'downloading' ? { progress } : {}) };
+}
+function checkFromMenu() {
+  const channel = localUpdate || updater;
+  if (quitting || !bearBounds()) return;
+  clearTimeout(checkPaperTimer);
+  const inspection = () => channel?.inspection() ?? { unavailable: true };
+  // 读进度时不重复发起下载。只等检查结果，不等整包下载完。
+  if (channel && !inspection().busy) void channel.manualCheck();
+  const until = Date.now() + 25000;
+  let finished = 0;
+  function display() {
+    const bounds = bearBounds();
+    if (!bounds || quitting) return hideUpdatePaper();
+    const info = inspection(), status = channel?.status() ?? {};
+    const checking = info.busy && !['downloading', 'installing'].includes(status.phase);
+    fxLayer.parcelTip(updatePaper(info, status, checking), bounds);
+    if (!finished && (!checking || Date.now() >= until)) finished = Date.now() + 5000;
+    const remaining = finished - Date.now();
+    checkPaperTimer = !finished || (status.phase === 'downloading' && remaining > 300)
+      ? setTimeout(display, 300) : setTimeout(hideUpdatePaper, Math.max(0, remaining));
+  }
+  display();
+}
+
+// 桌面右键菜单可打开面板、检查更新、切换语言或退出。
 ipcMain.on('pet:menu', event => {
   if (!fromPet(event)) return;
   const menu = Menu.buildFromTemplate([
     { label: languages.text('open'), click: () => showWork(true) },
+    { label: languages.text('checkUpdate'), click: checkFromMenu },
     { type: 'separator' },
     ...languages.entries(),
     // 检核版才有：预览表情和出场。
@@ -581,6 +655,7 @@ ipcMain.on('pet:menu', event => {
 // 桌宠拖动：主进程按屏幕光标移动窗口；松手后把位置存进 userData。
 ipcMain.on('pet:drag-start', event => {
   if (!fromPet(event)) return;
+  hideUpdatePaper();
   clearPetRestoreTimers();
   stopPetFling(false);
   const cursor = screen.getCursorScreenPoint();
@@ -913,6 +988,7 @@ app.whenReady().then(async () => {
           onStatus: status => sendUpdateStatus(status),
           petBounds: () => bearBounds(),
           reduceMotion: () => systemPreferences.getAnimationSettings().prefersReducedMotion,
+          waitReason: () => notesDesktop.readyForUpgrade() ? 'editing' : 'sync',
           available: stayClosed => (!quitting || localUpdate.requested() || (stayClosed && userExit))
             && (!settingsWindow || settingsWindow.isDestroyed())
             && !restartRequested && !townAccountPending && !choosing && !townLogin && !workWin?.isVisible()

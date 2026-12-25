@@ -6,6 +6,8 @@ const flights = new Map(); // 回收：id -> 状态
 const sheets = new Map(); // 拖出独立窗口：id -> 覆在真实首帧上的纸
 let frame = 0;
 
+window.fx.onParcelTip(({ data, anchor, area }) => NotePair.parcelPaper(data, anchor, area));
+
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };

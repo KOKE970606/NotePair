@@ -6,7 +6,34 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const { petPx, petHeight } = require('./pet-size.cjs');
-const version = '0.7.2', ready = { phase: 'ready', version };
+const version = '0.7.3', ready = { phase: 'ready', version };
+
+test('两张纸保留整次更新百分比，每个文件单独标来源、体量和速度，双语说明备份、恢复与重试', () => {
+  const NotePair = require('../assets/looseleaf/language.js').create('zh-CN');
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'board-words.js'), 'utf8'), { NotePair });
+  const detail = { source: 'cnb', stage: 'download', bytes: 86e6, total: 138e6, speed: 3.8e6, eta: 13.7 };
+  const describe = (phase, changes) => NotePair.parcelText({ phase, version, progress: 0.81, detail: { ...detail, ...changes } });
+  const data = describe('downloading');
+  assert.equal(data.progress, 0.81);
+  assert.equal(data.lines.join(' · '), '当前包 86 MB / 138 MB · 腾讯 CNB · 3.8 MB/s · 约 14 秒');
+  const rollback = describe('downloading', { source: 'github', stage: 'probing', rollback: true });
+  assert.match(rollback.title, /恢复包/);
+  assert.match(rollback.lines.join(' '), /GitHub.*另一条/);
+  assert.doesNotMatch(rollback.lines.join(' '), /14 秒/);
+  for (const [source, label] of Object.entries({ host: '自部署主机', private: '自用主机', local: '本机构建' })) {
+    assert.match(describe('downloading', { source }).lines[1], new RegExp(label));
+  }
+  assert.match(describe('installing', { stage: 'saving' }).title, /保存/);
+  assert.match(describe('installing', { stage: 'backup' }).title, /备份/);
+  assert.equal(describe('downloading', { stage: 'verifying' }).progress, undefined);
+  for (const [reason, message] of Object.entries({ disk: '磁盘', verify: '校验', network: '自动再试', failed: '原版' })) {
+    assert.match(describe('retry', { reason }).lines[0], new RegExp(message));
+  }
+  NotePair.set('en');
+  assert.match(describe('downloading', { speed: 2500, eta: 118 }).lines[1], /2.5 KB\/s.*2 min/);
+  assert.match(describe('ready', { reason: 'editing' }).lines[0], /edits/);
+  assert.match(describe('ready', { reason: 'sync' }).lines[0], /sync/);
+});
 
 function setup(install, query) {
   const NotePair = require('../assets/looseleaf/language.js').create('zh-CN');
@@ -62,11 +89,11 @@ test('安装答复和失败复查均服从较新的推送，不能覆盖另一�
   send(ready);
   const retry = button.click();
   await started.promise;
-  send({ phase: 'downloading', version: '0.7.3', progress: 0.4 });
+  send({ phase: 'downloading', version: '0.7.4', progress: 0.4 });
   refresh.resolve(ready);
   await retry;
   assert.equal(button.dataset.phase, 'downloading');
-  assert.match(button.title, /0\.7\.3.*40%/);
+  assert.match(button.title, /0\.7\.4.*40%/);
 });
 
 async function openPage(browser, solo, pet, errors) {
@@ -83,6 +110,7 @@ async function openPage(browser, solo, pet, errors) {
     const handlers = {
       get: async () => sample, dayMeta: async () => ({}), onMotion: null, passThrough: null,
       onUpdate(fn) { sim.push = fn; },
+      parcelTip(data) { sim.tip = data; },
       updateStatus() { sim.reads++; return new Promise(resolve => { sim.answer = resolve; }); },
       installUpdate() { sim.attempted++; return new Promise(resolve => { sim.finish = resolve; }); },
       onKeys(fn) { sim.keys = fn; },
@@ -113,14 +141,14 @@ async function openPage(browser, solo, pet, errors) {
       fs.mkdirSync(dir, { recursive: true });
       const file = (solo ? 'solo-' : 'client-') + name + '-' + phase + '.png';
       await page.screenshot({ path: path.join(dir, file), omitBackground: true,
-        clip: { x: 0, y: 0, width: viewport.width, height: pet ? viewport.height : 85 } });
+        clip: { x: 0, y: 0, width: viewport.width, height: pet ? viewport.height : 250 } });
     },
     async inspect() {
       return button.evaluate(el => {
         const rect = el.getBoundingClientRect(), bar = el.querySelector('.parcel-line'), line = bar.firstElementChild;
         const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
         const style = getComputedStyle(el), pencil = getComputedStyle(line);
-        return { hit: el.contains(hit), title: el.title, phase: el.dataset.phase, disabled: el.ariaDisabled,
+        return { hit: el.contains(hit), title: [el.ariaLabel, el.ariaDescription].join(' '), phase: el.dataset.phase, disabled: el.ariaDisabled,
           animations: [style.animationName, pencil.animationName], times: [style.transitionDuration, pencil.transitionDuration],
           progress: line.offsetWidth / bar.offsetWidth, pencil: getComputedStyle(bar).visibility };
       });
@@ -134,7 +162,7 @@ async function exercise(t, browser, solo) {
   const [pet, town] = pages;
   t.after(() => Promise.all(pages.map(item => item.page.close())));
   const both = fn => Promise.all(pages.map(fn));
-  const push = (phase, progress) => both(item => item.page.evaluate(status => sim.push(status), { phase, progress, version }));
+  const push = (phase, progress, detail) => both(item => item.page.evaluate(status => sim.push(status), { phase, progress, version, detail }));
   const language = locale => both(item => item.page.evaluate(value => sim.language(value), locale));
   const motion = reducedMotion => both(item => item.page.emulateMedia({ reducedMotion }));
   const capture = phase => both(item => item.capture(phase));
@@ -146,18 +174,90 @@ async function exercise(t, browser, solo) {
     const data = await item.inspect();
     assert.ok(data.hit && data.disabled === 'true');
     assert.ok(Math.abs(data.progress - 0.75) < 0.04);
-    assert.match(data.title, /Downloading version 0\.7\.2.*75%/);
+    assert.match(data.title, /Downloading version 0\.7\.3.*75%/);
     assert.deepEqual(data.times, ['0s', '0s']);
     await item.doubleClick();
   }
   await capture('downloading-en');
   await language('zh-CN');
-  await push('ready');
+  const detail = { stage: 'download', source: solo ? 'cnb' : 'host', bytes: 86e6, total: 138e6, speed: 3.8e6, eta: 14 };
+  await push('downloading', 0.62, detail);
+  await both(item => item.button.hover());
+  const sheet = town.page.locator('.parcel-tip');
+  const tipsMatch = async pattern => {
+    const tip = await pet.page.evaluate(() => sim.tip);
+    assert.ok(tip);
+    const copy = await sheet.innerText();
+    assert.match(copy, pattern);
+    for (const line of [tip.title, ...tip.lines]) assert.ok(copy.includes(line), line);
+    if (Number.isFinite(tip.progress)) assert.ok(copy.includes(Math.floor(tip.progress * 100) + '%'));
+    assert.equal(await sheet.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+  };
+  await tipsMatch(solo ? /腾讯 CNB/ : /自部署主机/);
+  assert.equal(await sheet.evaluate(el => {
+    const r = el.getBoundingClientRect(), button = document.querySelector('#updateParcel').getBoundingClientRect();
+    return r.left > 0 && r.right < innerWidth && r.top > button.bottom && r.bottom < innerHeight;
+  }), true);
+  await capture('progress-zh');
+  if (solo) {
+    // 焦点留在正文时也能按 Esc 收起悬停纸条，不能同时触发手账的取消选择。
+    await town.page.mouse.move(1, 1);
+    await town.button.evaluate(el => {
+      el.blur();
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') sim.escaped = true; });
+    });
+    await town.button.hover();
+    assert.equal(await sheet.isVisible(), true);
+    assert.equal(await town.button.evaluate(el => el === document.activeElement), false);
+    await town.page.keyboard.press('Escape');
+    assert.equal(await sheet.isHidden(), true);
+    assert.equal(await town.page.evaluate(() => !!sim.escaped), false);
+    await town.page.mouse.move(1, 1);
+    await town.button.hover();
+    await push('downloading', 0.62, detail);
+    await tipsMatch(/3\.8 MB\/s/);
+    await Promise.all([sheet.filter({ hasNotText: 'MB/s' }).waitFor({ timeout: 7000 }),
+      pet.page.waitForFunction(() => sim.tip.lines.every(s => !s.includes('MB/s')), null, { timeout: 7000 })]);
+    await tipsMatch(/腾讯 CNB/);
+    assert.doesNotMatch(await sheet.innerText(), /约 14 秒/);
+    await push('downloading', 0.63, { ...detail, stage: 'probing' });
+    await tipsMatch(/正在试另一条/);
+    await push('downloading', 0.5, { stage: 'switched', source: 'github', bytes: 0, total: 138e6 });
+    await tipsMatch(/重新下载/);
+    await push('downloading', 0.51, { ...detail, source: 'github', bytes: 1e6 });
+    await tipsMatch(/重新下载/);
+    await capture('switched-zh');
+    await push('downloading', 0.52, { ...detail, source: 'github', rollback: true });
+    await tipsMatch(/恢复包/);
+    assert.doesNotMatch(await sheet.innerText(), /重新下载/);
+  }
+  await language('en');
+  await push('downloading', 0.99, { stage: 'verifying' });
+  await tipsMatch(/Checking version/);
+  await push('retry', 0, { reason: 'network' });
+  await tipsMatch(/retry automatically/);
+  await both(item => item.doubleClick());
+  await push('ready', 1, { reason: 'editing', stage: 'waiting' });
+  await tipsMatch(/edits/);
+  await both(item => item.page.mouse.move(1, 1));
+  assert.equal(await sheet.isHidden(), true);
+  assert.equal(await pet.page.evaluate(() => sim.tip), null);
+  await both(item => item.button.evaluate(el => { el.blur(); el.focus(); }));
+  await tipsMatch(/edits/);
+  await language('zh-CN');
+  await push('ready', 1, { reason: 'sync', stage: 'waiting' });
+  await tipsMatch(/同步/);
+  await both(item => item.page.evaluate(() => window.dispatchEvent(new Event('blur'))));
+  assert.equal(await sheet.isHidden(), true);
+  assert.equal(await pet.page.evaluate(() => sim.tip), null);
+  await push('ready', 1, { stage: 'waiting', reason: 'idle' });
+  await both(item => item.button.hover());
+  await tipsMatch(/点包裹立即更新/);
   for (const item of pages) {
     const data = await item.inspect();
     assert.ok(data.hit && data.disabled === 'false');
     assert.equal(data.pencil, 'hidden');
-    assert.match(data.title, /新版 0\.7\.2，点开换上/);
+    assert.match(data.title, /新版 0\.7\.3，点开换上/);
   }
   await capture('ready-zh');
   const first = solo ? pet : town, second = solo ? town : pet;
@@ -169,7 +269,7 @@ async function exercise(t, browser, solo) {
     const data = await item.inspect();
     assert.deepEqual(data.animations, ['none', 'none']);
     assert.ok(data.hit && data.disabled === 'true');
-    assert.match(data.title, /Installing version 0\.7\.2/);
+    assert.match(data.title, /Installing version 0\.7\.3/);
     await item.doubleClick();
   }
   await capture('installing-en');
@@ -189,9 +289,9 @@ async function exercise(t, browser, solo) {
     assert.deepEqual(counts, [1, 1]);
   }
   const tag = pet.page.locator('#petTag');
-  assert.equal(await tag.getAttribute('aria-label'), 'Updated to version 0.7.2');
+  assert.equal(await tag.getAttribute('aria-label'), 'Updated to version 0.7.3');
   await language('zh-CN');
-  assert.equal(await tag.getAttribute('aria-label'), '已换上新版 0.7.2');
+  assert.equal(await tag.getAttribute('aria-label'), '已换上新版 0.7.3');
   const size = await tag.boundingBox();
   assert.ok(size.x >= 0 && size.y >= 17 && size.x + size.width <= petPx, '版本标签要露出眼睛并留在窗口内');
   await pet.capture('updated-zh');
@@ -201,11 +301,46 @@ async function exercise(t, browser, solo) {
   assert.deepEqual(errors, []);
 }
 
+async function exerciseFx(t, browser) {
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 610, height: 360 }, deviceScaleFactor: 1.5, reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route(/^https?:/, request => request.abort());
+  await page.addInitScript(() => {
+    window.fx = new Proxy({}, { get: (_, key) => fn => { window[key] = fn; } });
+  });
+  await page.goto(pathToFileURL(path.join(__dirname, 'fx.html')).href);
+  const sheet = page.locator('.parcel-tip');
+  const area = { x: 30, y: 20, width: 555, height: 300 };
+  for (const right of [true, false]) {
+    const anchor = { x: right ? 495 : 30, y: right ? 210 : 20, width: 90, height: 110 };
+    const data = { title: 'Downloading version 0.7.3', progress: 0.62,
+      lines: ['86 MB / 138 MB', 'CNB · 3.8 MB/s · ~14 sec'] };
+    await page.evaluate(args => onParcelTip(args), { data, anchor, area });
+    await page.evaluate(() => document.fonts.ready);
+    const rect = await sheet.boundingBox();
+    assert.ok(rect.x > area.x && rect.y > area.y && rect.x + rect.width < area.x + area.width
+      && rect.y + rect.height < area.y + area.height, '不越过工作区边缘');
+    assert.ok(right ? rect.x + rect.width < anchor.x : rect.x > anchor.x + anchor.width, '不遮住有熊');
+    assert.equal(await sheet.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+    const dir = process.env.NP_PARCEL_CAPTURES;
+    if (dir) {
+      fs.mkdirSync(dir, { recursive: true });
+      await page.screenshot({ path: path.join(dir, 'fx-progress-' + (right ? 'right' : 'left') + '.png'), omitBackground: true });
+    }
+    await page.evaluate(() => onParcelTip({ data: null }));
+    assert.ok(await sheet.isHidden());
+  }
+  assert.deepEqual(errors, []);
+}
+
 if (process.argv.includes('--browser')) test('官方桌面更新包裹 · 无头浏览器', async t => {
   const browser = await require('playwright').chromium.launch({
     channel: 'chrome', headless: true, args: ['--allow-file-access-from-files', '--disable-background-networking'],
   });
   t.after(() => browser.close());
+  await t.test('有熊身旁，1.5×，左上和右下贴边', item => exerciseFx(item, browser));
   for (const solo of [true, false]) await t.test(solo ? '单机，1×，最窄面板' : '自部署客户端，2×，常规面板',
     item => exercise(item, browser, solo));
 });
