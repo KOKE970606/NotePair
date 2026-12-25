@@ -2,6 +2,11 @@
 /* global rough, PerfectFreehand, api, select, announce, isHistory, state, floatId, SKETCH_COLOR, STAR_KEY, kbVisible */
 
 const sketchEditors = new Map();
+// 图片沿用组件快照的随机令牌，面板取回快照前即可按鼠标位置选定目标。
+const sketchImageClipType = 'application/x-doubear-doodle-image';
+function isSketchImagePaste(event) {
+  return event.clipboardData?.getData(sketchImageClipType) || '';
+}
 const sketchZoomSteps = [5, 10, 15, 20, 25, 33, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400];
 const sketchLocaleRefreshers = new Set();
 const sketchWord = (key, params) => NotePair.t('sketchTools.' + key, params);
@@ -620,13 +625,43 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       y: Math.round(Math.max(header, Math.min(maxY, y - h / 2 + offset))),
     };
   }
-  function imageShape(assetId, img, point, offset = 0) {
-    const frame = frameSize();
+
+  // 粘贴时就把鼠标和露出的纸面换算到原稿，读图或上传期间滚动、缩放都不再改落点。
+  function imagePasteTarget(clientX, clientY) {
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+    const point = clientToWorld(clientX, clientY);
+    const box = stage.getBoundingClientRect();
+    const view = node.closest?.('#viewport')?.getBoundingClientRect() || box;
+    // 标题和文具固定在外框上，按窗口像素让开。只露出窄条时按整板收边，避免把图存成一条线。
+    const clip = (start, end, low, high) => {
+      const a = Math.max(start, low), b = Math.min(end, high);
+      return b - a >= 64 ? [a, b] : [start, end];
+    };
+    const [left, right] = clip(box.left + 12, box.right - 12, view.left + 8, view.right - 8);
+    const [top, bottom] = clip(box.top + 48, Math.min(box.bottom - 70, svg.getBoundingClientRect().bottom),
+      view.top + 8, view.bottom - 8);
+    if (right <= left || bottom <= top) return;
+    const a = clientToWorld(left, top), b = clientToWorld(right, bottom);
+    return {
+      frame: frameSize(),
+      place(width, height, offset = 0) {
+        const scale = Math.min(1, (b.x - a.x) / width, (b.y - a.y) / height);
+        const w = width * scale, h = height * scale;
+        const x = Math.max(a.x, Math.min(b.x - w, point.x - w / 2 + offset));
+        const y = Math.max(a.y, Math.min(b.y - h, point.y - h / 2 + offset));
+        return { x, y, w, h };
+      },
+    };
+  }
+
+  function imageShape(assetId, img, point, offset = 0, paste) {
+    const frame = paste?.frame ?? frameSize();
     const scale = Math.min(1, Math.min(240, frame.width - 40) / img.naturalWidth,
       Math.min(200, frame.height - 130) / img.naturalHeight);
+    const image = { id: uid('img'), kind: 'image', assetId, seed: randSeed() };
+    if (paste) return { ...image, ...paste.place(img.naturalWidth * scale, img.naturalHeight * scale, offset) };
     const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
-    return { id: uid('img'), kind: 'image', assetId, seed: randSeed(), w, h,
-      ...mediaPosition(w, h, point, offset, 12, 48, 70) };
+    return { ...image, w, h, ...mediaPosition(w, h, point, offset, 12, 48, 70) };
   }
 
   function stickerAt(model, point) {
@@ -685,7 +720,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       if (sticker) {
         if (!toBoard) next.shapes.push(stickerAt(source, point));
       } else if (toBoard) {
-        if (!floatId) freshPhotos.add(assetId);
+        if (!floatId) freshPhotos.set(assetId, { reveal: true });
       } else {
         const url = source.url || await api.readImage(assetId);
         if (!imageType.test(url)) { announce(sketchWord('cannotReadImage')); return; }
@@ -740,6 +775,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     const token = crypto.randomUUID();
     const line = edge && resolveEdgeGeometry(part);
     event.clipboardData.setData(clipType, token);
+    if (part.kind === 'image') event.clipboardData.setData(sketchImageClipType, token);
     const text = edge ? part.label : part.text;
     if (text) event.clipboardData.setData('text/plain', text);
     event.preventDefault();
@@ -747,14 +783,24 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       start: line?.p0, end: line?.p2, ...pictureScope() });
   }
 
-  function pastePart(event) {
-    const token = event.clipboardData?.getData(clipType);
+  function focusImagePaste() {
+    rclickSlip.hidden = true;
+    node.focus({ preventScroll: true });
+    if (!node.classList.contains('doodle-active')) activateBoard();
+    select(item.id);
+  }
+
+  function pastePart(event, clientX, clientY) {
+    const imageToken = isSketchImagePaste(event);
+    const token = imageToken || event.clipboardData?.getData(clipType);
     if (!token || !canPutImages() || !instance.flush()) return false;
+    const paste = imagePasteTarget(clientX, clientY);
     event.preventDefault();
     townStickers.close();
+    if (paste) focusImagePaste();
     const scope = pictureScope();
     const account = state.templateScope;
-    const current = () => !disposed && node.isConnected && isEditable() && account === state.templateScope &&
+    const current = () => !disposed && node.isConnected && isEditable() && account === state.templateScope && scope.owner === state.accountName &&
       state.today === scope.workDate && !interaction && !composing && textEditorCard.hidden && titleInput.hidden;
     if (lastToken !== token) { lastToken = token; copies = 0; }
     const offset = 22 * (++copies);
@@ -762,7 +808,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       syncHold();
       const copy = await api.doodlePaste({ token, id: item.id, ...scope });
       if (!current()) return;
-      if (!copy) { announce(sketchWord('copyReselect')); return; }
+      if (!copy?.part || (imageToken && copy.part.kind !== 'image')) { announce(sketchWord('copyReselect')); return; }
       const { edge, part, same, url } = copy;
       part.id = part.kind === 'sticker' ? DoodleTemplates.copyStickerId(part) : crypto.randomUUID();
       if (part.kind === 'image') {
@@ -795,8 +841,11 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
         if (!lane) {
           delete part.tplGroup;
           delete part.tplRole;
-          part.x = Math.round(part.x + x(part.x, part.w));
-          part.y = Math.round(part.y + y(part.y, part.h));
+          if (part.kind === 'image' && paste) Object.assign(part, paste.place(part.w, part.h));
+          else {
+            part.x = Math.round(part.x + x(part.x, part.w));
+            part.y = Math.round(part.y + y(part.y, part.h));
+          }
         }
         sheet.shapes.push(part);
         if (lane) sheet = DoodleTemplates.reflow(sheet, frameSize().width);
@@ -831,12 +880,17 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     imageFiles.click();
   }
 
-  function putImages(files, point) {
+  function pasteImages(files, clientX, clientY) {
+    putImages(files, null, imagePasteTarget(clientX, clientY));
+  }
+
+  function putImages(files, point, paste) {
     if (!canPutImages() || !instance.flush()) { announce(sketchWord('waitSaveBeforeAdd')); return; }
     const scope = pictureScope();
     const current = () => !disposed && isEditable() && scope.owner === state.accountName &&
       scope.workDate === state.today && !interaction && !composing && node.isConnected;
-    select(item.id);
+    if (paste) focusImagePaste();
+    else select(item.id);
     stageImages(item.id, async () => {
       syncHold();
       const added = [];
@@ -860,7 +914,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
         if (!result?.ok) { announce(sketchError(result?.error, 'uploadFailed')); continue; }
         if (!current()) return;
         cachePicture(result.assetId, url);
-        added.push(imageShape(result.assetId, img, point, added.length * 18));
+        added.push(imageShape(result.assetId, img, point, added.length * 18, paste));
       }
       if (!added.length || !current()) return;
       pushHistory();
@@ -3097,7 +3151,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
 
   const instance = {
     id: item.id,
-    copyPart, pastePart, canPutImages, putImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
+    copyPart, pastePart, canPutImages, putImages, pasteImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
     assistBody: () => lastSavedBody,
     get starNote() { return sheet.starNote || ''; },
     setStarNote(on) {
@@ -3175,7 +3229,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     hasActiveOverlay() {
       return !textEditorCard.hidden || !titleInput.hidden || !rclickSlip.hidden || !!selection || currentTool !== 'select';
     },
-    handleKey,
+    handleKey, deactivateBoard,
     get zoom() { return zoom; },
     onResize() {
       requestAnimationFrame(() => paintDock());

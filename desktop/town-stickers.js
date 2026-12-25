@@ -494,6 +494,7 @@ const townStickers = (() => {
     el.addEventListener('pointerdown', e => start(e, el, piece, null, e.target.matches('.sticker-size')));
     el.addEventListener('click', e => { if (!e.detail && editable()) openBoard(piece); });
     board.append(el);
+    bringPaperForward(el);
     pieces.set(model.id, piece);
     return piece;
   }

@@ -295,19 +295,19 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
       const node = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).closest('.note, .board-sticker');
       return node.dataset.id || node.dataset.stickerId;
     };
-    // 相纸上沿露在板外，点到它时也不能让相纸穿过板面。展开的菜单另算。
+    // 相纸上沿露在板外，点哪张哪张在前。独立贴纸一直盖在两张纸上。
     await page.locator('.photo').click({ position: { x: 40, y: 15 } });
     assert.equal(await page.locator('.photo.is-selected').count(), 1);
-    async function checkOverlap() {
-      assert.equal(await page.locator('.photo').evaluate(hit), paper.id, '相纸重叠处应点到涂鸦板');
-      assert.equal(await page.locator('.board-sticker').evaluate(hit), paper.id, '贴纸重叠处应点到涂鸦板');
+    async function checkOverlap(front) {
+      assert.equal(await page.locator('.photo').evaluate(hit), front.id, '相纸与涂鸦板重叠处应点到最后激活的纸');
+      assert.equal(await page.locator('.board-sticker').evaluate(hit), sticker.id, '贴纸重叠处应点到独立贴纸');
     }
-    await checkOverlap();
+    await checkOverlap(photo);
     await page.locator('.photo .more').click();
     await page.locator('.photo .more-menu .menu-item').last().click({ trial: true });
     await page.locator('.photo .more').click();
-    await note.click({ position: { x: 150, y: 110 } });
-    await checkOverlap();
+    await note.click({ position: { x: 248, y: 110 } });
+    await checkOverlap(paper);
     const title = await note.locator('.sketch-title-corner').boundingBox();
     const bar = await note.locator('.sketch-zoom-bar').boundingBox();
     const menu = await more.boundingBox();

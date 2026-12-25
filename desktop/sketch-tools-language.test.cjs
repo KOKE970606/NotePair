@@ -301,6 +301,8 @@ test('涂鸦板空白右键按落点放入图片，右键只移除该图，撤�
   assert.equal(uploads.length, 1);
 });
 
+const paperOrder = read('town.js').match(/let boardOrder[\s\S]*?^}/m)[0];
+
 function createEnv(initialLocale = 'zh-CN') {
   const dom = createMiniDom();
   const ui = create(initialLocale);
@@ -342,6 +344,7 @@ function createEnv(initialLocale = 'zh-CN') {
     window: null,
     viewport: dom.viewport,
     board: dom.board,
+    town: true,
     state,
     api,
     nodes: new Map(),
@@ -378,6 +381,7 @@ function createEnv(initialLocale = 'zh-CN') {
   };
   sandbox.window = sandbox;
   const vmCtx = vm.createContext(sandbox);
+  vm.runInContext(paperOrder, vmCtx);
   for (const f of ['board-words.js', 'doodle-words.js', 'town-stickers.js', 'town-sketch.js']) {
     vm.runInContext(read(f), vmCtx);
   }
@@ -918,26 +922,30 @@ test('英文冷启动、草图纸哨兵、标题输入、分栏和连线不改�
   assert.equal(editor.handleKey({ key: 'z', ctrlKey: true }), false);
 });
 
-test('面板相纸和贴纸在同一层，最后点过的一件在前，普通贴菜单和调整手柄在其上', () => {
+test('面板点击纸面子元素只抬起所属整张纸，独立贴纸单独激活', () => {
   const { board, makeEl } = createMiniDom();
-  const css = read('town.css');
-  assert.match(css, /\.note\.photo, \.board-sticker \{ z-index: 22; \}/);
-  assert.match(css, /\.note\.photo\.is-front-media, \.board-sticker\.is-front-media \{ z-index: 23; \}/);
-  assert.match(css, /\.tools \{[^}]*z-index: 30;/);
-  assert.match(css, /\.note\.is-selected:not\(\.photo\) > \.resize \{ z-index: 29; \}/);
-  const listener = read('town.js').match(/board\.addEventListener\('pointerdown',[\s\S]*?\}, true\);/)[0];
-  vm.runInNewContext(listener, { board });
+  const listener = read('town.js').match(/const raiseTarget =[\s\S]*?board\.addEventListener\('beforeinput',.*?\);/)[0];
+  vm.runInNewContext(paperOrder + '\n' + listener, { board, town: true });
   const photo = makeEl('section', { class: 'note photo' });
   const sticker = makeEl('button', { class: 'board-sticker' });
   const text = makeEl('section', { class: 'note' });
-  const image = makeEl('img');
-  photo.append(image);
-  board.append(photo, sticker, text);
-  for (const item of [image, sticker, text, image]) {
-    item.dispatch('pointerdown', { button: 0 });
-    assert.equal(board.querySelectorAll('.is-front-media').length, 1);
-    assert.equal(board.querySelector('.is-front-media'), item === image ? photo : sticker);
+  const sketch = makeEl('section', { class: 'note is-sketch' });
+  const papers = [photo, sticker, text, sketch];
+  board.append(...papers);
+  const order = el => Number(el.style.getPropertyValue('--board-order'));
+  for (const [parent, child, type] of [[photo, 'img', 'pointerdown'], [sticker, 'img', 'pointerdown'],
+    [sketch, 'svg', 'focusin'], [text, 'p', 'beforeinput']]) {
+    const target = makeEl(child);
+    parent.append(target);
+    const previous = Math.max(...papers.map(order));
+    target.dispatch(type, { button: 0 });
+    assert.ok(order(parent) > previous);
+    assert.equal(order(target), 0);
   }
+  const before = papers.map(order);
+  board.dispatch('pointerdown', { button: 0 });
+  assert.deepEqual(papers.map(order), before, '点空白不重排纸张');
+  assert.deepEqual(board.children, papers, '抬起时不重挂节点');
 });
 
 test('涂鸦板和导出预览都把图片、贴纸画在后写的字上，命中、拖动和撤销遵守同层顺序', () => {

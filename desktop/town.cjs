@@ -1192,8 +1192,14 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   ipcMain.handle('town:doodle-paste', async (event, data) => {
     const win = ownWindow(event);
     const clip = doodleClip;
-    const allowed = () => win && clip && clip === doodleClip && clip.token === data?.token &&
-      ownWindow(event) === win && snapshot(win).templateScope === clip.scope && imagePaper(win, data.id, data);
+    const allowed = () => {
+      if (!win || !clip || clip !== doodleClip || clip.token !== data?.token || ownWindow(event) !== win) return false;
+      const current = snapshot(win);
+      if (current.templateScope !== clip.scope) return false;
+      // 面板只能把复制的板内图片另放为相纸，不能借空目标取出文字或其他组件。
+      if (data.id === null) return win === board && !!clip.image && clip.part.kind === 'image' && sameImageDay(current, data);
+      return imagePaper(win, data.id, data, current);
+    };
     if (!allowed()) return null;
     const url = clip.image ? await clip.image : '';
     if (!allowed() || (clip.image && !url)) return null;
@@ -1205,6 +1211,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!win || !data) return { ok: false, error: '当前窗口无法保存图片' };
     if (data.noteId == null) {
       const state = snapshot();
+      if (data.owner != null && !sameImageDay(state, data)) return imageChanged;
       if (win !== board || !state.editable || (data.workDate != null && data.workDate !== state.today)) {
         return { ok: false, error: '图片放在今天的手账上' };
       }

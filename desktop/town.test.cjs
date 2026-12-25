@@ -351,6 +351,7 @@ test('涂鸦板组件复制只读原板，跨板和重复粘贴不串账号，�
   assert.equal(await paste(), null);
   copy('a', { text: '不能由窗口指定' });
   assert.equal((await paste()).part.text, '带上雨伞');
+  assert.equal(await paste({ id: null }), null);
   assert.equal((await paste()).same, false);
   assert.equal((await paste({ id: source.id })).same, true);
   assert.equal(await paste({ token: '过期' }), null);
@@ -362,13 +363,23 @@ test('涂鸦板组件复制只读原板，跨板和重复粘贴不串账号，�
   assert.equal(part.toId, null);
   assert.equal(part.label, '再去');
   assert.equal(part.toPos.x, 160);
+  h.store.sketchImageUrl = async () => 'data:image/png;base64,example';
+  copy('b');
+  assert.equal((await paste({ id: null })).url, 'data:image/png;base64,example');
+  assert.equal(await paste({ id: null, owner: '别人' }), null);
+  assert.equal(await paste({ id: null, workDate: '2000-01-01' }), null);
+  assert.equal(await paste({ id: null }, { sender: {} }), null);
+  const float = await pullNote(h);
+  assert.equal(await paste({ id: null }, h.event(float)), null);
   let complete;
   h.store.sketchImageUrl = () => new Promise(resolve => { complete = resolve; });
   copy('b');
   const delayed = paste();
+  const delayedPhoto = paste({ id: null });
   h.store.publish({ templateScope: '另一台主机的小雨' });
   complete('data:image/png;base64,example');
   assert.equal(await delayed, null);
+  assert.equal(await delayedPhoto, null);
   assert.equal(await paste(), null);
   assert.equal(source.body, body);
   assert.deepEqual(h.store.patches, []);
@@ -1069,10 +1080,15 @@ test('独立相纸只收小镇画板上传，不允许放进普通便利贴，�
   assert.deepEqual(await upload(board, { assetId: 'asset-0000aaaa', noteId: null }), { ok: true });
   assert.equal(uploads[0].noteId, null);
   assert.equal(uploads[0].workDate, h.store.state.today);
+  h.store.state.accountName = '小雨';
+  const paste = { assetId: 'asset-0000dddd', owner: '小雨', noteId: null, workDate: h.store.state.today };
+  assert.equal((await upload(board, { ...paste, owner: '别的账号' })).ok, false);
+  assert.equal((await upload(board, { ...paste, workDate: '2000-01-01' })).ok, false);
+  assert.equal((await upload(board, paste)).ok, true);
   assert.equal((await upload(board, { assetId: 'asset-0000bbbb', noteId: 'note-0000photo' })).ok, false);
   const float = await pullNote(h);
   assert.equal((await upload(float, { assetId: 'asset-0000cccc', noteId: null })).ok, false);
-  assert.equal(uploads.length, 1);
+  assert.equal(uploads.length, 2);
   assert.equal(h.handlers.has('town:release-photo'), false);
   assert.equal(h.handlers.has('town:adopt-photo'), false);
 });
@@ -1750,6 +1766,141 @@ async function sketchBrowser(t, start = {}) {
   return { page, stage, note, smaller, original, body, errors };
 }
 
+if (process.argv.includes('--browser')) test('面板三张纸按激活顺序叠放，独立贴纸盖住纸面和控件，取消选中与重绘不乱序', async t => {
+  const { page, note: sketch, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    const memo = { id: 'memo', kind: 'note', day: sample.today, formal: true, formatVersion: 1,
+      color: '#fff0ad', body: '草稿', x: 20, y: 138, width: 370, height: 210 };
+    sample.items.push(memo, {
+      id: 'photo', kind: 'photo', day: sample.today, formal: true, srcRev: 1, x: 200, y: 98, width: 465, height: 280,
+      placement: { frame: 'sage-tape', tapeLayout: 'top', tapeCount: 1, rot: 0, size: 100, labelText: '相纸' },
+    });
+    doubearTown.readImage = async () => new URL('assets/sketch-icon.png', location.href).href;
+    doubearTown.patch = ({ id, labelText, ...changes }) => {
+      const item = sample.items.find(row => row.id === id);
+      if (labelText != null) item.placement.labelText = labelText;
+      Object.assign(item, changes);
+      refresh();
+      return { ok: true };
+    };
+    doubearTown.add = async seed => {
+      const item = { ...memo, ...seed, id: 'new', body: '' };
+      sample.items.push(item);
+      return item;
+    };
+    refresh();
+  });
+  const memo = page.locator('[data-id="memo"]'), photo = page.locator('.note.photo');
+  const editor = memo.locator('.editor[contenteditable=true]');
+  await photo.locator('.photo-image').evaluate(img => img.decode());
+  await editor.waitFor();
+  const board = await page.locator('#board').boundingBox();
+  const at = (x, y) => [board.x + x, board.y + y];
+  const center = async el => {
+    const r = await el.boundingBox();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  };
+  // 每张纸可能有很多子元素命中，同一张只记第一次。核对完整顺序，不能只记最上面一张。
+  const stack = point => page.evaluate(([x, y]) => {
+    const layers = document.elementsFromPoint(x, y).map(el => el.closest('.note, .board-sticker'))
+      .filter(Boolean).map(el => el.dataset.id || el.dataset.stickerId);
+    return [...new Set(layers)];
+  }, point);
+  const common = at(260, 224);
+  const blank = async () => {
+    await page.mouse.click(...at(750, 480));
+    assert.equal(await page.locator('.note.is-selected, .board-sticker.is-open').count(), 0);
+  };
+  const drawId = await sketch.getAttribute('data-id');
+  await editor.click({ position: { x: 30, y: 16 } });
+  await page.keyboard.insertText('已写');
+  assert.match(await editor.textContent(), /已写/);
+  assert.equal((await stack(common))[0], 'memo');
+  const more = memo.locator('.tools > .more'), handle = memo.locator(':scope > .resize');
+  await more.click();
+  await memo.locator('.more-menu .menu-item').first().click({ trial: true });
+  await more.click();
+  const oldHandle = await center(handle);
+  await sketch.click({ position: { x: 28, y: 300 } });
+  assert.equal((await stack(oldHandle))[0], drawId, '便利贴缩放角不能穿过上面的涂鸦板');
+  await photo.locator('.polaroid__caption').focus();
+  await page.keyboard.insertText('改');
+  assert.match(await photo.locator('.polaroid__caption').inputValue(), /改/);
+  const afterEdit = ['photo', drawId, 'memo'];
+  assert.deepEqual(await stack(common), afterEdit);
+  await blank();
+  await page.evaluate(async () => { (await doubearTown.get()).items.reverse(); refresh(); });
+  assert.deepEqual(await stack(common), afterEdit);
+
+  // 从便利贴露出的左上沿起拖。按下就应抬起整张纸，松手后的同步回执也不改变遮挡关系。
+  await page.mouse.move(...at(35, 146));
+  await page.mouse.down();
+  const afterDrag = ['memo', 'photo', drawId];
+  assert.deepEqual(await stack(common), afterDrag);
+  await page.mouse.move(...at(45, 152), { steps: 3 });
+  await page.mouse.up();
+  assert.equal((await memo.boundingBox()).x, board.x + 30);
+  assert.deepEqual(await stack(common), afterDrag);
+  const menuPoint = await center(more), corner = await center(handle);
+  await page.evaluate(async ({ board, menuPoint, corner }) => {
+    const sample = await doubearTown.get();
+    const piece = (id, [x, y], dx) => ({ id, kind: 'sticker', version: 1, x: x - board.x - 36 + dx, y: y - board.y - 36,
+      w: 72, h: 72, art: 'bear-pencil', weight: 3, rim: '#ffffff' });
+    sample.stickers = [piece('left', menuPoint, -18), piece('right', menuPoint, 18), piece('corner', corner, 0)];
+    doubearTown.sticker = async ({ sticker }) => {
+      sample.stickers = sample.stickers.map(s => s.id === sticker.id ? { ...sticker, version: s.version + 1 } : s);
+      return { ok: true };
+    };
+    refresh();
+  }, { board, menuPoint, corner });
+  // 从贴纸盖住的缩放角拖动，只能挪贴纸，便利贴尺寸不变。
+  const initial = await memo.boundingBox();
+  assert.equal((await stack(corner))[0], 'corner');
+  await page.mouse.move(...corner);
+  await page.mouse.down();
+  await page.mouse.move(corner[0] - 55, corner[1] - 25, { steps: 3 });
+  await page.mouse.up();
+  assert.deepEqual(await memo.boundingBox(), initial);
+  assert.equal((await stack(corner))[0], 'memo');
+  assert.equal((await stack([corner[0] - 55, corner[1] - 25]))[0], 'corner');
+  // 分别点两张贴纸露出的边，收起浮层再选中便利贴。点「⋯」所在位置应命中最后点的贴纸。
+  for (const [dx, id] of [[-36, 'left'], [36, 'right']]) {
+    await page.mouse.click(menuPoint[0] + dx, menuPoint[1]);
+    await blank();
+    await page.evaluate(() => refresh());
+    await editor.click({ position: { x: 20, y: 16 } });
+    assert.deepEqual(await center(more), menuPoint);
+    assert.equal((await stack(menuPoint))[0], id);
+    await page.mouse.click(...menuPoint);
+    assert.equal(await page.locator('.board-sticker.is-open').getAttribute('data-sticker-id'), id);
+    assert.equal(await memo.locator('.more-menu').isVisible(), false);
+    await blank();
+  }
+  // 双击空白让一张新贴从左上方压过三张旧纸，仍在独立贴纸下方。
+  await page.mouse.dblclick(...at(45, 50));
+  const fresh = page.locator('[data-id="new"]');
+  await fresh.locator('.editor:focus').waitFor();
+  await blank();
+  assert.deepEqual(await stack(common), ['new', ...afterDrag]);
+  assert.deepEqual((await stack(menuPoint)).slice(0, 3), ['right', 'left', 'new']);
+
+  // 同步送来新相纸时，原贴还在编辑。即使控件仍已展开，也要随整张纸一起被盖住。
+  await fresh.locator('.editor').click();
+  const buttons = await Promise.all(['.tools > .more', ':scope > .resize'].map(sel => center(fresh.locator(sel))));
+  await page.evaluate(async () => {
+    const { items } = await doubearTown.get();
+    items.push({ ...items.find(item => item.kind === 'photo'), id: 'arrival', y: 40 });
+    refresh();
+  });
+  for (const p of buttons) assert.deepEqual((await stack(p)).slice(0, 2), ['arrival', 'new']);
+  await page.mouse.click(...buttons[0]);
+  assert.equal(await page.locator('.note.is-selected').getAttribute('data-id'), 'arrival');
+  assert.equal(await fresh.locator('.more-menu').isVisible(), false);
+  assert.deepEqual(errors, []);
+});
+
 if (process.argv.includes('--browser')) test('文字编辑纸按需放大、保留原稿与纯文本，仅在改好时点亮对应文字', async t => {
   const lines = Array.from({ length: 50 }, (_, i) => '• 第 ' + (i + 1) + ' 项\t核对这段计划的图稿、说明和排版。');
   const text = lines.slice(0, 6).join('\n');
@@ -2115,7 +2266,6 @@ test('桌面浮窗撕掉接线：普通贴与涂鸦板可撕，饮品一排不�
   assert.match(townJs, /templateSave:\s*'<path/, '注册 templateSave 收藏模板图标');
   assert.match(townJs, /entries\.push\(\['templateSave', actionWord\('favorite'\)/, '收藏为模板不再复用黄星');
   assert.match(townCss, /\.note \{[^}]*isolation: isolate;/, '每张纸独立层叠上下文防止贴纸穿透');
-  assert.match(townCss, /\.note\.menu-open \{ z-index: 35; \}/, '展开菜单时抬高当前纸张层级');
   assert.match(townJs, /if \(isDrink\(item\)\)\s*\{\s*if \(!floatId && !isHistory\(\)\) entries\.push\(\['tear'/, '饮品浮窗不显示撕掉');
   assert.match(townJs, /if \(!isHistory\(\)\) entries\.push\(\['tear', actionWord\('tear'\), \(\) => tearAway\(item\.id\), 'tear'\]\);/, '涂鸦板浮窗显示撕掉');
   assert.match(townJs, /if \(!floatId \|\| \(item\.kind === 'note' && !tape\)\) entries\.push\(\['tear', actionWord\('tear'\), \(\) => tearAway\(item\.id\), 'tear'\]\);/, '普通便利贴浮窗显示撕掉');

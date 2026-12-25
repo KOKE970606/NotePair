@@ -154,18 +154,12 @@ body.town[data-looseleaf="board"] .bar #exit.personal-ai .bar-text {
 #status:empty { display: none; }
 .note { position: absolute; border-radius: 3px 3px 8px 3px; background: var(--paper); box-shadow: 0 5px 12px #54463216, 0 1px 2px #54463210; isolation: isolate; }
 .note.is-selected { outline: 1px solid #927e5980; box-shadow: 0 8px 22px #54463220; z-index: 20; }
-/* 普通便利贴仅抬起控件。整张涂鸦板独立分层，板内笔迹和图片保留自己的次序。 */
+/* 每张纸连同拉角、工具和板内内容一起叠放。独立贴纸另排在所有纸上面。 */
 .town #board { isolation: isolate; }
-.town #board > .note:not(.photo, .is-sketch, .is-selected, .menu-open, .tear-half) { z-index: -1; }
-.town #board > .note.is-selected:not(.photo, .is-sketch, .is-tape, .is-drink, .menu-open) { isolation: auto; z-index: auto; }
-.town #board > .note.is-selected:not(.photo) > .resize { z-index: 29; }
-.note.photo, .board-sticker { z-index: 22; }
-.note.photo.is-front-media, .board-sticker.is-front-media { z-index: 23; }
-.note.photo.is-selected, .board-sticker:is(.is-open, :active) { z-index: 24; }
-.town #board > .is-sketch:not(.menu-open, .tear-half, .is-detached) { z-index: 25; }
-.town #board > .is-sketch.doodle-active:not(.menu-open, .tear-half, .is-detached) { z-index: 26; }
-.note.menu-open { z-index: 35; }
-.note.photo.menu-open { z-index: 35; }
+.town #board > .note:not(.tear-half) { z-index: var(--board-order, 0); }
+.town #board > .note.is-detached { z-index: 0; }
+.town #board > .board-sticker { z-index: calc(var(--board-front, 0) + var(--board-order, 0) + 1); }
+.town #board > :is(.tear-half, .tear-pile) { z-index: calc(2 * var(--board-front, 0) + 2); }
 .grip { position: absolute; top: 0; left: 0; right: 0; height: 22px; cursor: var(--cur-pinch-open, grab); touch-action: none; border-radius: 3px 3px 0 0; }
 .grip:active { cursor: var(--cur-pinch-closed, grabbing); }
 .grip::after { content: ''; width: 24px; height: 3px; border-radius: 3px; background: #5b503326; position: absolute; top: 9px; left: calc(50% - 12px); opacity: 0; }

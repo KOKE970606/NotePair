@@ -175,15 +175,21 @@ function catchKb(kind) {
     { transform: 'translateY(-3px) scale(.94, 1.08) rotate(-4deg)' }, { transform: 'none' },
   ], { duration: 420, easing: 'cubic-bezier(.3, 1.4, .5, 1)' });
 }
+// 只记这一页的拿起顺序。取消选择时不还原，也不重挂节点，以免丢失光标或拖动捕获。
+let boardOrder = 0;
+function bringPaperForward(node) {
+  if (!town || node?.parentElement !== board || node.matches('.is-detached, .tear-half')) return;
+  if (node.style.getPropertyValue('--board-order') === String(boardOrder)) return;
+  const order = String(++boardOrder);
+  node.style.setProperty('--board-order', order);
+  board.style.setProperty('--board-front', order);
+}
 if (town) {
   document.body.classList.add('town');
-  // 记住这页上最后拿起的相纸或贴纸。只调显示顺序，不重挂节点，保留批注光标和拖动捕获。
-  board.addEventListener('pointerdown', event => {
-    const media = event.target.closest('.note.photo, .board-sticker');
-    if (!media || media.parentElement !== board || event.button !== 0 || media.classList.contains('is-front-media')) return;
-    board.querySelector('.is-front-media')?.classList.remove('is-front-media');
-    media.classList.add('is-front-media');
-  }, true);
+  const raiseTarget = event => bringPaperForward(event.target.closest?.('.note, .board-sticker'));
+  board.addEventListener('pointerdown', event => { if (event.button === 0) raiseTarget(event); }, true);
+  board.addEventListener('focusin', raiseTarget, true);
+  board.addEventListener('beforeinput', raiseTarget, true);
   // 每次打开面板只选一次。翻日、重绘和切语言都不打扰它。
   const bear = document.querySelector('.board-bear img');
   const writing = Math.random() < .3;
@@ -609,6 +615,7 @@ const kbVisible = (next = state) => !(next?.solo && !next?.aiReady);
 function select(id) {
   if (photoSettingsId && id !== photoSettingsId) closePhotoSettings();
   selected = id;
+  if (id) bringPaperForward(nodes.get(id));
   for (const [key, node] of nodes) node.classList.toggle('is-selected', key === id);
 }
 function focusEditor(id) {
@@ -1146,18 +1153,7 @@ async function mountFormalEditor(node, item, editor) {
   node._formal = entry;
   editor.addEventListener('compositionstart', () => api.composition({ id: item.id, active: true }));
   editor.addEventListener('compositionend', () => api.composition({ id: item.id, active: false }));
-  // 图片只在画板上，不进便利贴：在贴里粘贴、往贴上拖文件，图都落到画板上（小镇里）。
-  // 粘贴落在这张贴右边；拖的落在松手的地方，叠在贴上面。桌面贴没有画板，说一句不放。
-  editor.addEventListener('paste', (event) => {
-    if (editor.contentEditable !== 'true') return;
-    const files = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
-    if (!files.length) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (!town || floatId) { announce(() => photoWord('boardOnly')); return; }
-    const here = state?.items.find(row => row.id === item.id) || item;
-    stageImages('board', () => addIndependentPhoto(files, { x: here.x + here.width + 16, y: here.y }));
-  }, true);
+  // 图片粘贴由文档在捕获阶段按鼠标位置统一接收，正文编辑器只处理文字。
   editor.addEventListener('drop', (event) => {
     if (![...(event.dataTransfer?.files || [])].some(file => file.type.startsWith('image/'))) return;
     // 交给画板去放；这里只拦住浏览器把图塞进正文。
@@ -1235,15 +1231,15 @@ function readFileBase64(file) {
  * 上传在后台继续，断网也不影响显示与摆放。
  */
 // 刚放进来的相片：先闪一下，相纸从上往下吐出来，画面慢慢显影。只对这次新放的那张播放。
-const freshPhotos = new Set();
-function playFresh(target) {
+const freshPhotos = new Map();
+function playFresh(target, { reveal }) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const face = target.querySelector('.photo-card-face');
   const picture = target.querySelector('.photo-image');
   // 先把新相片轻轻移到视野中间，再让它吐出来；否则相片落在边上时只看得到一半。
   const frames = [viewport, target.closest('.note-scroll')].filter(Boolean).map(element => element.getBoundingClientRect());
   const rect = target.getBoundingClientRect();
-  const inView = frames.every(frame => rect.top >= frame.top + 4 && rect.bottom <= frame.bottom - 4);
+  const inView = !reveal || frames.every(frame => rect.top >= frame.top + 4 && rect.bottom <= frame.bottom - 4);
   if (!inView) target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: calm ? 'auto' : 'smooth' });
   if (calm) return;
   // 等它滚到位的这一小会儿先不露出相片，免得先看到成品再看到吐出。
@@ -1279,18 +1275,52 @@ function playFresh(target) {
     ], { duration: 2500, delay: 200, easing: 'ease-out', fill: 'backwards' });
   }, inView ? 0 : 420);
 }
-async function addIndependentPhoto(files, point) {
+const newPhotoSize = { width: 240, height: 260 };
+// 在读图前锁住这次粘贴的纸面坐标和可见边界。滚动或挪鼠标都不再改变落点。
+function photoPastePlacement(pointer) {
+  const area = viewport.getBoundingClientRect(), paper = board.getBoundingClientRect();
+  const room = boardWidth(), width = Math.min(room, newPhotoSize.width);
+  const top = Math.max(0, area.top - paper.top);
+  const x = pointer ? pointer.x - paper.left : room / 2;
+  const y = pointer ? pointer.y - paper.top : top + area.height / 2;
+  return index => ({
+    x: Math.round(Math.max(0, Math.min(room - width, x - width / 2 + index * 18))),
+    y: Math.round(Math.max(top, Math.min(area.bottom - paper.top - newPhotoSize.height,
+      y - newPhotoSize.height / 2 + index * 18))),
+  });
+}
+async function addIndependentPhoto(files, point, { paste = false, token } = {}) {
+  const { accountName: owner, today: workDate, templateScope } = state;
+  const current = () => state?.editable && !isHistory() && state.today === workDate &&
+    state.accountName === owner && state.templateScope === templateScope;
+  const place = paste ? photoPastePlacement(point) : () => point;
+  let index = 0;
+  async function save(name, mime, data) {
+    if (!current()) return;
+    const assetId = crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const placement = { ...place(index++), ...newPhotoSize, ...freshPhotoLook(), labelDate: workDate };
+    freshPhotos.set(assetId, { reveal: !paste });
+    try {
+      const staged = await api.uploadImage({ assetId, noteId: null, owner, workDate, name, mime, data, placement });
+      if (!staged?.ok) { announce(() => photoUploadError(staged?.error)); return; }
+      const next = await api.get();
+      if (next && current()) render(next);
+    } finally { freshPhotos.delete(assetId); }
+  }
+  if (token) {
+    const copy = await api.doodlePaste({ token, id: null, owner, workDate });
+    if (!current()) return;
+    const header = /^data:(image\/(?:png|jpeg|gif|webp));base64,/.exec(copy?.url);
+    if (!header || copy.part?.kind !== 'image') { announce(sketchWord('copyReselect')); return; }
+    return save('image.' + header[1].slice(6), header[1], copy.url.slice(header[0].length));
+  }
   for (const file of files) {
+    if (!current()) return;
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { announce(() => photoWord('unsupportedFormat')); continue; }
     if (file.size > 8 * 1024 * 1024) { announce(() => photoWord('tooLarge')); continue; }
     let data;
     try { data = await readFileBase64(file); } catch { announce(() => photoWord('readFailed')); continue; }
-    const assetId = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-    freshPhotos.add(assetId);
-    const staged = await api.uploadImage({ assetId, noteId: null, workDate: state.today, name: file.name || 'image.png', mime: file.type, data, placement: { x: point.x, y: point.y, width: 240, height: 260, ...freshPhotoLook(), labelDate: state.today } });
-    if (!staged?.ok) { announce(() => photoUploadError(staged?.error)); continue; }
-    const next = await api.get();
-    if (next) render(next);
+    await save(file.name || 'image.png', file.type, data);
   }
 }
 
@@ -2098,7 +2128,12 @@ function render(next) {
     let node = nodes.get(item.id);
     if (!node) {
       node = createNode(item); nodes.set(item.id, node); board.append(node);
-      if (item.kind === 'photo' && freshPhotos.delete(item.id)) { const fresh = node; requestAnimationFrame(() => { if (fresh.isConnected) playFresh(fresh); }); }
+      if (!isTape(item) && !isDrink(item)) bringPaperForward(node);
+      if (item.kind === 'photo' && freshPhotos.has(item.id)) {
+        const fresh = node, options = freshPhotos.get(item.id);
+        freshPhotos.delete(item.id);
+        requestAnimationFrame(() => { if (fresh.isConnected) playFresh(fresh, options); });
+      }
     }
     node.style.setProperty('--paper', paperTint(item.color));
     node.classList.toggle('is-tape', isTape(item));
