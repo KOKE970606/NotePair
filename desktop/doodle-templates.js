@@ -27,6 +27,11 @@
     'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right',
     'bear-pencil', 'stamp-bear', 'bear-sitting',
   ]);
+  const sheets = typeof module === 'object' && module.exports ? require('./sticker-sheets.js') : globalThis.StickerSheets || [];
+  const sheetIndex = new Map(sheets.map(item => [item.art, item]));
+  const sheetSticker = art => sheetIndex.get(art);
+  const legacyArt = [...STICKER_ART];
+  for (const item of sheets) STICKER_ART.add(item.art);
   const stickerArt = Object.freeze([...STICKER_ART]);
   const retiredArt = new Set(['bear-pencil', 'stamp-bear', 'bear-sitting']);
   // 和内置图片的固有比例一致。换图、拖角、CLI 摆放不再给长字标留一整块方形的点击区。
@@ -40,9 +45,11 @@
     'arrow-anchor': 312 / 285, 'arrow-swoop': 336 / 240, 'arrow-rise': 672 / 768,
     'arrow-curl': 471 / 333, 'arrow-arrival': 540 / 204, 'arrow-pathway': 264 / 162,
   };
+  for (const item of sheets) stickerRatios[item.art] = item.w / item.h;
   const newStickerArt = art => Object.hasOwn(stickerRatios, art);
-  function stickerChoices(paperExtras) {
-    return stickerArt.filter(art => !retiredArt.has(art) && (paperExtras !== false || !newStickerArt(art)));
+  function stickerChoices(paperExtras, stickerSheets = true) {
+    if (paperExtras !== false && stickerSheets && sheets.length) return sheets.map(item => item.art);
+    return legacyArt.filter(art => !retiredArt.has(art) && (paperExtras !== false || !newStickerArt(art)));
   }
   function stickerSize(art, size) {
     const ratio = newStickerArt(art) ? stickerRatios[art] : 1;
@@ -526,7 +533,7 @@
   }
   const api = { create, reflow, height, canvasBottom, canvasHeight, canvasMaxHeight, favorite, copyStickerId, lines,
     palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, blankSize, fitPaper,
-    stickerArt, newStickerArt, stickerChoices, stickerSize };
+    stickerArt, newStickerArt, stickerChoices, stickerSize, sheetSticker };
   if (typeof window !== 'undefined') window.DoodleTemplates = api;
   if (typeof module === 'object' && module.exports) module.exports = { ...api, validSticker, USER_ART };
 })();

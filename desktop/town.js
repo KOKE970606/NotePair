@@ -417,30 +417,7 @@ function tearAway(id) {
   api.feel?.().then(next => { if (next?.tear) tearFeel = next.tear; }, () => {});
   if (selected === id) select(null);
   const w = node.offsetWidth, h = node.offsetHeight;
-  // 一条从上到下的锯齿撕裂线。
-  const steps = Math.max(5, Math.round(h / 34));
-  const base = w * (0.38 + Math.random() * 0.24);
-  const line = Array.from({ length: steps + 1 }, (_, i) => [
-    Math.max(8, Math.min(w - 8, base + (i % 2 ? 1 : -1) * (5 + Math.random() * 9) + (Math.random() - 0.5) * 6)), h * i / steps,
-  ]);
-  const polygon = points => `polygon(${points.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(',')})`;
-  const shapes = [[[0, 0], ...line, [0, h]], [[w, 0], ...line, [w, h]]];
-  const duration = still ? 1 : tearFeel.ms;
-  const motions = [];
-  const halves = shapes.map((shape, index) => {
-    const half = node.cloneNode(true);
-    half.classList.remove('is-selected'); half.classList.add('tear-half'); half.inert = true;
-    half.removeAttribute('data-id');
-    half.style.clipPath = polygon(shape);
-    board.append(half);
-    const side = index ? 1 : -1;
-    motions.push(half.animate([
-      { transform: 'none', opacity: 1 },
-      { transform: `translate(${side * 5}px, 1px) rotate(${side * 1.6}deg)`, opacity: 1, offset: 0.22, easing: 'cubic-bezier(.5, 0, .9, .5)' },
-      { transform: `translate(${side * (16 + Math.random() * 10)}px, ${54 + Math.random() * 30}px) rotate(${side * (8 + Math.random() * 5)}deg)`, opacity: 0 },
-    ], { duration, fill: 'forwards' }));
-    return half;
-  });
+  const { halves, motions, duration, seam } = tearHalves(node, board, w, h);
   node.classList.add('is-torn');
   // 纸屑沿撕裂线掉下来，落成一小堆；这一堆就是撤销入口。
   const pile = document.createElement('button');
@@ -450,7 +427,7 @@ function tearAway(id) {
   else if (isSketch(item)) pile.dataset.sketchUndo = '1';
   else pile.dataset.msg = 'notice.undoNote:aria-label';
   pile.setAttribute('aria-label', item.kind === 'photo' ? photoWord('undoTear') : isSketch(item) ? NotePair.t('sketchTools.undoTear') : noticeWord('undoNote'));
-  let pileLeft = node.offsetLeft + line[Math.floor(steps / 2)][0] - 34;
+  let pileLeft = node.offsetLeft + seam - 34;
   let pileTop = node.offsetTop + h - 46;
   if (floatId) {
     pileLeft = Math.max(node.offsetLeft, Math.min(Math.max(node.offsetLeft, node.offsetLeft + w - 68), pileLeft));
@@ -459,19 +436,7 @@ function tearAway(id) {
   pile.style.left = `${pileLeft}px`;
   pile.style.top = `${pileTop}px`;
   pile.style.setProperty('--paper', item.kind === 'photo' ? '#fffdf7' : paperTint(item.color));
-  for (let i = 0; i < tearFeel.scraps; i++) {
-    const scrap = document.createElement('i');
-    const size = 7 + Math.random() * 8;
-    const x = 8 + Math.random() * 44, y = 14 + Math.random() * 18, turn = Math.random() * 360;
-    scrap.style.cssText = `left:${x}px;top:${y}px;width:${size}px;height:${size * (0.6 + Math.random() * 0.5)}px;transform:rotate(${turn}deg);`;
-    scrap.style.clipPath = polygon([[0, size * 0.2], [size * 0.5, 0], [size, size * 0.3], [size * 0.8, size], [size * 0.15, size * 0.8]]);
-    pile.append(scrap);
-    motions.push(scrap.animate([
-      { transform: `translate(${(Math.random() - 0.5) * 30}px, ${-(h * (0.25 + Math.random() * 0.6))}px) rotate(${turn - 160}deg)`, opacity: 0 },
-      { opacity: 1, offset: 0.2 },
-      { transform: `rotate(${turn}deg)`, opacity: 1 },
-    ], { duration: duration * (0.75 + Math.random() * 0.4), easing: 'cubic-bezier(.4, 0, .7, 1)', fill: 'backwards' }));
-  }
+  fillTearPile(pile, h, motions, duration);
   pile.onclick = () => mendTorn(id);
   pile.addEventListener('pointerdown', event => event.stopPropagation());
   board.append(pile);
@@ -479,6 +444,105 @@ function tearAway(id) {
   window.syncFloatPass?.(true);
   const entry = { node, halves, motions, pile, kind: item.kind, formal: !!item.formal, timer: setTimeout(() => commitTorn(id), tearFeel.undoMs) };
   torn.set(id, entry);
+}
+function tearPolygon(points) {
+  return `polygon(${points.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(',')})`;
+}
+function tearHalves(node, parent, w, h, scale = 1) {
+  // 一条从上到下的锯齿撕裂线。
+  const steps = Math.max(5, Math.round(h / 34));
+  const base = w * (0.38 + Math.random() * 0.24);
+  const line = Array.from({ length: steps + 1 }, (_, i) => [
+    Math.max(8, Math.min(w - 8, base + ((i % 2 ? 1 : -1) * (5 + Math.random() * 9) + (Math.random() - 0.5) * 6) * scale)), h * i / steps,
+  ]);
+  const shapes = [[[0, 0], ...line, [0, h]], [[w, 0], ...line, [w, h]]];
+  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : tearFeel.ms;
+  const motions = [];
+  const halves = shapes.map((shape, index) => {
+    const half = node.cloneNode(true);
+    half.classList.remove('is-selected'); half.classList.add('tear-half'); half.inert = true;
+    half.removeAttribute('data-id');
+    half.style.clipPath = tearPolygon(shape);
+    parent.append(half);
+    const side = index ? 1 : -1;
+    motions.push(half.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: `translate(${side * 5}px, 1px) rotate(${side * 1.6}deg)`, opacity: 1, offset: 0.22, easing: 'cubic-bezier(.5, 0, .9, .5)' },
+      { transform: `translate(${side * (16 + Math.random() * 10) * scale}px, ${(54 + Math.random() * 30) * scale}px) rotate(${side * (8 + Math.random() * 5)}deg)`, opacity: 0 },
+    ], { duration, fill: 'forwards' }));
+    return half;
+  });
+  return { halves, motions, duration, seam: line[Math.floor(steps / 2)][0] };
+}
+function fillTearPile(pile, h, motions, duration, scale = 1, image) {
+  for (let i = 0; i < tearFeel.scraps; i++) {
+    const scrap = document.createElement('i');
+    const size = (7 + Math.random() * 8) * scale;
+    const x = (8 + Math.random() * 44) * scale, y = (14 + Math.random() * 18) * scale, turn = Math.random() * 360;
+    scrap.style.cssText = `left:${x}px;top:${y}px;width:${size}px;height:${size * (0.6 + Math.random() * 0.5)}px;transform:rotate(${turn}deg);`;
+    scrap.style.clipPath = tearPolygon([[0, size * 0.2], [size * 0.5, 0], [size, size * 0.3], [size * 0.8, size], [size * 0.15, size * 0.8]]);
+    if (image && i % 3) {
+      const print = image.cloneNode(false);
+      print.style.cssText = 'position:absolute;inset:-40%;width:180%;height:180%;object-fit:cover';
+      scrap.append(print);
+    }
+    pile.append(scrap);
+    motions.push(scrap.animate([
+      { transform: `translate(${(Math.random() - 0.5) * 30}px, ${-(h * (0.25 + Math.random() * 0.6))}px) rotate(${turn - 160}deg)`, opacity: 0 },
+      { opacity: 1, offset: 0.2 },
+      { transform: `rotate(${turn}deg)`, opacity: 1 },
+    ], { duration: duration * (0.75 + Math.random() * 0.4), easing: 'cubic-bezier(.4, 0, .7, 1)', fill: 'backwards' }));
+  }
+}
+// 贴纸只借用撕纸的画面，原件、撤销期限和写入由各自的画板管理。
+function stickerTearEffect({ image, parent, left, top, width, height, label, undo }) {
+  const scale = Math.max(.7, Math.min(1, Math.sqrt(width * height) / 110));
+  const pad = 8; // 给白边和阴影留出裁切余量。
+  const holder = document.createElement('div');
+  holder.style.cssText = `position:absolute;left:${left - pad}px;top:${top - pad}px;width:${width + 2 * pad}px;height:${height + 2 * pad}px`;
+  const art = image.cloneNode(false);
+  art.removeAttribute('id');
+  art.className = '';
+  art.alt = '';
+  art.style.cssText = `position:absolute;left:${pad}px;top:${pad}px;width:${width}px;height:${height}px;object-fit:contain`;
+  art.style.filter = image.style.filter;
+  holder.append(art);
+  const { halves, motions, duration, seam } = tearHalves(holder, parent, width + 2 * pad, height + 2 * pad, scale);
+  const pile = document.createElement('button');
+  pile.type = 'button';
+  pile.className = 'tear-pile is-sticker-pile';
+  pile.setAttribute('aria-label', label);
+  pile.title = label;
+  // 放大过的板内坐标可能落在已滚过的区域，撤销入口留在当前可见范围内。
+  const x = Math.max(parent.scrollLeft, Math.min(parent.scrollLeft + parent.clientWidth - 68 * scale, left - pad + seam - 34 * scale));
+  const y = Math.max(parent.scrollTop, Math.min(parent.scrollTop + parent.clientHeight - 46 * scale, top + height - 46 * scale));
+  pile.style.cssText = `left:${x}px;top:${y}px;width:${68 * scale}px;height:${46 * scale}px;--paper:#fffaf0;filter:drop-shadow(0 1px 1px #51351c70)`;
+  if (duration === 1) { pile.style.transition = 'none'; pile.style.transform = 'none'; }
+  fillTearPile(pile, height, motions, duration, scale, art);
+  pile.addEventListener('pointerdown', event => event.stopPropagation());
+  pile.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+  });
+  pile.onclick = event => { event.stopPropagation(); undo(); };
+  parent.append(pile);
+  let reversing, cleared = false;
+  function reverse() {
+    if (cleared) return Promise.resolve();
+    if (reversing) return reversing;
+    pile.disabled = true;
+    pile.classList.add('is-leaving');
+    for (const motion of motions) motion.reverse();
+    reversing = Promise.allSettled(motions.map(motion => motion.finished));
+    return reversing;
+  }
+  function clear() {
+    if (cleared) return;
+    cleared = true;
+    for (const motion of motions) motion.cancel();
+    for (const half of halves) half.remove();
+    pile.remove();
+  }
+  return { pile, reverse, clear };
 }
 /** 撤销：纸屑飞回去，两半拼合。 */
 function mendTorn(id) {

@@ -826,7 +826,7 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     await page.keyboard.press('Escape');
     await page.waitForSelector('#letterStack', { state: 'hidden' });
 
-    // 5. 贴纸选择器：等待所有可见贴纸解码完成再截图，检验紧凑滑块与无溢出页签
+    // 5. 贴纸册不展示滑块，长页仍可滚动，可见图片仍按需解码。
     await page.evaluate(() => {
       const el = document.querySelector('.board-sticker') || document.querySelector('.note');
       townStickers.open(el, () => ({ art: 'bear-pencil', weight: 3, rim: '#ffffff' }), async () => true);
@@ -836,7 +836,7 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     await waitFrames(page, 2);
     assert.equal(await page.evaluate(() => {
       const g = document.querySelector('#stickerPicker [data-grid="arrows"]');
-      return g.scrollHeight - g.clientHeight <= 1 ? g.nextElementSibling.hidden : true;
+      return !g.parentNode.querySelector('.paper-scroll-thumb');
     }), true);
     await page.click('#stickerPicker [data-page="mine"]');
     const grid = page.locator('#stickerPicker [data-grid="mine"]');
@@ -863,20 +863,12 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     });
     const stickerMeta = await page.evaluate(() => {
       const g = document.querySelector('#stickerPicker [data-grid="mine"]');
-      const ui = g.nextElementSibling;
-      return {
-        compact: ui.classList.contains('is-compact'),
-        thumbH: parseFloat(ui.querySelector('.paper-scroll-thumb').style.height),
-        fadeH: parseFloat(ui.querySelector('.paper-scroll-fade-top').style.height),
-        paper: ui.style.getPropertyValue('--paper-scroll-paper'),
-      };
+      return { thumb: !!g.parentNode.querySelector('.paper-scroll-thumb'), top: g.scrollTop };
     });
-    assert.equal(stickerMeta.compact, true);
-    assert.ok(stickerMeta.thumbH >= 18, JSON.stringify(stickerMeta));
-    assert.equal(stickerMeta.fadeH, 7);
-    assert.equal(stickerMeta.paper, '#fffaf0');
+    assert.equal(stickerMeta.thumb, false);
+    assert.ok(stickerMeta.top > 0);
     const stickerTrack = await measureTrack(page, '#stickerPicker [data-grid="mine"]');
-    assert.equal(stickerTrack.ready, true, JSON.stringify(stickerTrack));
+    assert.equal(stickerTrack.ready, false, JSON.stringify(stickerTrack));
     assert.equal(stickerTrack.scrollbarWidth, 'none', JSON.stringify(stickerTrack));
     assert.equal(stickerTrack.trackWidth, 0, JSON.stringify(stickerTrack));
     await page.screenshot({ path: path.join(shots, `stickers-${tag}.png`) });

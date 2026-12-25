@@ -119,7 +119,7 @@ function createStickerCommands({ notes, town, version, nativeImage, interfaceLan
     }
     const add = command === 'sticker add', remove = command === 'sticker remove';
     const locale = interfaceLanguage();
-    const library = [...stickerChoices(account.paperExtras).map(art => ({
+    const library = [...stickerChoices(account.paperExtras, account.stickerSheets === true).map(art => ({
       art, name: text(locale, 'stickers.art_' + art.replaceAll('-', '_')),
     })),
       ...stickerLibrary.filter(row => USER_ART.test(row.art)).map(({ art, name }) => ({ art, name }))];
@@ -142,7 +142,9 @@ function createStickerCommands({ notes, town, version, nativeImage, interfaceLan
       throw Error('贴纸 size 请用 36 到 300 之间的整数');
     if ((input.x !== undefined || input.y !== undefined) && (!Number.isSafeInteger(input.x) || !Number.isSafeInteger(input.y)))
       throw Error('请同时给出贴纸的整数 x、y 坐标');
-    if (add && !library.some(row => row.art === input.art)) throw Error('请用 sticker list 查找当前账号可用的图案 art');
+    // 新面板只列本版贴纸。已按旧编号编写的脚本仍可运行，历史绝版熊不允许再添加。
+    if (add && !library.some(row => row.art === input.art) && !stickerChoices(account.paperExtras, false).includes(input.art))
+      throw Error('请用 sticker list 查找当前账号可用的图案 art');
     if (add && !note && input.version !== undefined) throw Error('在小镇新增贴纸不用 version');
     if (command === 'sticker update' && [input.x, input.y, input.size].every(n => n === undefined))
       throw Error('请给出新的坐标或尺寸');

@@ -277,6 +277,7 @@ function createStickyNotesAdapter({
       needsLogin: latest.needsLogin,
       accountName: latest.user?.name || '',
       paperExtras: latest.paperExtras,
+      stickerSheets: latest.stickerSheets === true,
       firstPagePending: latest.firstPagePending === true,
       templateScope: latest.templateScope || '',
       editable: latest.editable && latest.viewDate === latest.today,

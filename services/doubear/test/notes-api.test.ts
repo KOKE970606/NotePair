@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readModelCalls } from '../src/ledger.ts';
 import { savePersonalModel } from '../src/settings.ts';
+import { validSticker } from '../src/stickers.ts';
 
 const SERVICE = resolve(import.meta.dirname, '..');
 
@@ -815,12 +816,32 @@ test('删除自定义图案跨日复核，拒绝跨账号、内置和过期范�
   assert.equal((await post('sticker/place', { ...place, opId: opId('retry') })).status, 400);
 });
 
+test('四页贴纸只接受已发行的两位编号，画板按原图案编号读回', async t => {
+  const { get, post, today, expectedOwnerId } = await sketchApi(t);
+  const day = (await get('day')).data;
+  assert.equal(day.paperExtras, true);
+  assert.equal(day.stickerSheets, true);
+  const place = (art: string) => post('sticker/place', {
+    expectedOwnerId, workDate: today, id: sticker.id, baseVersion: 0, sticker: { ...sticker, art }, opId: opId('place'),
+  });
+  for (const [page, last] of Object.entries({ daily: 45, you: 24, dou: 25, ai: 25 })) {
+    const valid = (part: string) => validSticker({ ...sticker, art: 'np-' + page + '-' + part });
+    assert.ok(valid('01') && valid(String(last)));
+    for (const part of ['00', '1', '001', String(last + 1), '01.png']) assert.equal(valid(part), false);
+  }
+  assert.equal((await place('np-ai-26')).status, 400);
+  assert.equal((await place('np-user-01')).status, 400);
+  assert.equal((await place('np-ai-25')).status, 200);
+  assert.equal((await get('day')).data.stickers[0].art, 'np-ai-25');
+});
+
 test('草图贴纸认自己的图案，带到今天保留同一引用，不能伪造外账号图案或把版号写入纸面', async t => {
   const { get, post, bob, today, expectedOwnerId } = await sketchApi(t);
   const { art } = (await post('sticker/upload', { ...stickerGif, opId: opId('upload'), expectedOwnerId })).data;
   const custom = { ...sticker, id: 'mine', art };
   const builtin = ['bear-pencil', 'stamp-bear', 'bird-1', 'cloud', 'sun-1', 'bear-sitting', 'tulip', 'daisy', 'smile-2', 'bird-2',
-    'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right']
+    'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right',
+    'np-daily-45', 'np-you-24', 'np-dou-25', 'np-ai-25']
     .map(art => ({ ...sticker, id: art, art }));
   const body = (...shapes: object[]) => JSON.stringify({ kind: 'sketch', v: 1, shapes, edges: [], strokes: [] });
   const create = { opId: opId('sheet'), noteId: noteId('paper'), placement: { color: '#ffffff' },

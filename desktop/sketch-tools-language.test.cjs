@@ -596,7 +596,8 @@ test('贴纸选择器三页签与同名自定义贴纸，切换零写入不重�
   assert.equal(picker.querySelector('[data-grid="builtin"] [data-art="bear-pencil"]'), null);
   assert.equal(picker.querySelector('[data-grid="arrows"] [data-art="arrow-up-right"]').getAttribute('aria-label'), 'Up-right arrow');
   assert.equal(mineTile.getAttribute('aria-label'), '抱笔熊');
-  assert.equal(picker.querySelector('.sticker-tear').textContent, 'Remove sticker');
+  assert.equal(picker.querySelector('.sticker-more').getAttribute('aria-label'), 'More');
+  assert.equal(picker.querySelector('.sticker-tear span').textContent, 'Remove sticker');
   assert.equal(picker.querySelector('[data-weight="3"]').getAttribute('aria-pressed'), 'true');
   assert.equal(picker.querySelector('[data-rim="#ffe197"]').getAttribute('aria-pressed'), 'true');
   assert.equal(stickerCalls.length, callsBefore);

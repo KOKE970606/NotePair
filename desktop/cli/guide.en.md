@@ -84,7 +84,7 @@ Pass the text as data, preferably as separate arguments. For long passages with 
 
 **First steps in development builds.** The paper plane at the top right of the Board opens YouBear’s journal. The blue note’s copy tab only copies text. For a connection request, check `status` as described here and wait for the user to tell you what to record. The read-only example is separate from the user’s entries. The yellow note and sketchboard on the first day are real entries. Confirm the intended target before editing.
 
-Use `sticker list` to check available designs. On matching development builds, Built-in includes the `notepair` logo and `you-flight` bear. Arrows includes the curved `arrow-rise` design. Imports appear under My stickers.
+Run `sticker list` first. Find a design by name in the current account’s `library` and use its `art` ID. In matching development builds, Daily has decorations, arrows and decorative lines. YouBear, DouBear and AI Girls have character stickers. Mine holds the user’s imports. Older hosts list the earlier designs. Existing stickers stay in place.
 
 **Photo Wall in development builds.** Synced photo cards and images still on a sketchboard appear on the wall. Stickers stay off it. Byte-identical originals appear once. Pick a date at the bottom right to see that day’s copy. `photo list` and `photo duplicates` still report individual records. Images with a `sketchId` belong to a sketchboard. You can organize their tags and fill blank captions. Exclude them from deletion previews and cleanup plans.
 

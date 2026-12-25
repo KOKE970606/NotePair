@@ -1600,7 +1600,7 @@ export function createNotesApi(opts: {
           status: 200,
           body: {
             date, today, editable: date === today, ownerId: userId,
-            paperExtras: true, firstPagePending: date === today && firstPagePending(store, userId),
+            paperExtras: true, stickerSheets: true, firstPagePending: date === today && firstPagePending(store, userId),
             deletions: store.deletionsByDate(userId, date),
             notes: store.listByDate(userId, date).map(noteView),
             ...(plan?.deleted === 1 ? { deletedDailyPlan: noteView(plan) } : {}),

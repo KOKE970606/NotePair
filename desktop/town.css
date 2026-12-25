@@ -2,6 +2,12 @@
   color-scheme: light; font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #51483e;
   --cur-pinch-open: url('./assets/cursor-pinch-open.png') 4 11, grab;
   --cur-pinch-closed: url('./assets/cursor-pinch-closed.png') 6 13, grabbing;
+  /* 多区选图弹窗共用的纸边、分区与同组行距。 */
+  --ll-picker-pad-x: 18px;
+  --ll-picker-pad-y: 16px;
+  --ll-picker-section: 16px;
+  --ll-picker-inset: 12px;
+  --ll-picker-row: 8px;
 }
 body.is-pinching, body.is-pinching * { cursor: var(--cur-pinch-closed, grabbing) !important; }
 /* 相对路径按使用变量的样式表解析，抓手光标留在 desktop 下。 */

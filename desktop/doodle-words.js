@@ -365,10 +365,16 @@
     },
     stickers: {
       changeTitle: ['更换贴纸', 'Change sticker'],
+      more: ['更多', 'More'],
+      undoTear: ['撤销撕掉贴纸', 'Restore sticker'],
       tabBuiltin: ['内置', 'Built-in'],
       tabArrows: ['箭头', 'Arrows'],
+      tabDaily: ['日常', 'Daily'],
+      tabYou: ['YouBear', 'YouBear'],
+      tabDou: ['DouBear', 'DouBear'],
+      tabAI: ['AI 娘', 'AI Girls'],
+      tabPersonal: ['我的', 'Mine'],
       tabMine: ['我的贴纸', 'My stickers'],
-      close: ['收起', 'Close'],
       addTitle: ['添加图片', 'Add image'],
       addButton: ['＋ 添加图片', '+ Add image'],
       outline: ['描边', 'Outline'],
@@ -445,6 +451,9 @@
       dropOnBoard: ['请把贴纸放到今天的大画板上', 'Drop the sticker onto today’s board.'],
     },
   };
+
+  const sheets = typeof module === 'object' && module.exports ? require('./sticker-sheets.js') : globalThis.StickerSheets || [];
+  for (const { art, zh, en } of sheets) groups.stickers['art_' + art.replaceAll('-', '_')] = [zh, en];
 
   function register(ui) {
     for (const [name, rows] of Object.entries(groups)) ui.add(name, rows);

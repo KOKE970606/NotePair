@@ -456,7 +456,7 @@ function createNotesDesktop({
 
   let user = null;
   let templateScope = '';
-  let firstPageDate = '', paperExtras;
+  let firstPageDate = '', paperExtras, stickerSheets = false;
   let today = dayKeyInZone(now(), timezone);
   let viewDate = today;
   let needsLogin = false;
@@ -1753,6 +1753,7 @@ function createNotesDesktop({
       user: user ? { id: user.id, name: user.name } : null,
       templateScope: user && !needsLogin ? templateScope : '',
       paperExtras,
+      stickerSheets,
       firstPagePending: canOpenFirstPage(),
       needsLogin,
       today,
@@ -2246,6 +2247,7 @@ function createNotesDesktop({
     if (!owner) return;
     firstPageDate = '';
     paperExtras = undefined;
+    stickerSheets = false;
     // 「我的模板」留在本机。只交给窗口当前主机和账号分区的摘要，离线重开仍落在同一本。
     templateScope = crypto.createHash('sha256').update(local.userDir(owner)).digest('hex');
     await loadDayQueue(owner);
@@ -2389,6 +2391,8 @@ function createNotesDesktop({
     if (res.data.ownerId !== undefined && res.data.ownerId !== owner) return;
     if (date === today && res.data.ownerId === owner) {
       paperExtras = res.data.paperExtras === true;
+      // 旧主机可能已有复制签，但不认识新版贴纸编号。只有当日同账号的回执可开启。
+      stickerSheets = paperExtras && res.data.stickerSheets === true;
       firstPageDate = res.data.firstPagePending === true ? date : '';
     }
     // 当天拉取的旧快照不能覆盖刚刚提交的贴纸或自定义图案。

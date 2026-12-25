@@ -1393,8 +1393,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
         if (data.toBoard) {
           const point = boardPoint(screen.getCursorScreenPoint());
           if (!point || board.isMinimized?.()) return { ok: false, error: '请把贴纸放到今天的大画板上' };
-          input.sticker = { ...sticker, x: Math.max(0, Math.min(boardViewport.width - sticker.w, Math.round(point.x - sticker.w / 2))),
-            y: Math.max(8, Math.round(point.y - sticker.h / 2)) };
+          // 同窗已按松手瞬间的抓点换算过，跨窗才需要按桌面指针换成画板坐标。
+          const x = win === board ? sticker.x : point.x - sticker.w / 2;
+          const y = win === board ? sticker.y : point.y - sticker.h / 2;
+          input.sticker = { ...sticker, x: Math.max(0, Math.min(boardViewport.width - sticker.w, Math.round(x))),
+            y: Math.max(8, Math.min(20000, Math.round(y))) };
         } else {
           if (!source || !board.isVisible() || board.isMinimized?.()) return imageChanged;
           if (win !== board) {

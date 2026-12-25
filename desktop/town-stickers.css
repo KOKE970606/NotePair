@@ -7,9 +7,10 @@
 }
 .board-sticker { position: absolute; cursor: var(--cur-pinch-open, grab); }
 .board-sticker:disabled { cursor: default; }
-.board-sticker.on-the-move { opacity: .17; pointer-events: none; }
+.board-sticker.on-the-move { opacity: 0; pointer-events: none; }
+body:has(.sticker-ghost), body:has(.sticker-ghost) * { cursor: var(--cur-pinch-closed, grabbing) !important; }
 .board-sticker img, .sticker-ghost { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-.sticker-ghost { position: fixed; z-index: 9999; transform: translate(-50%,-50%) rotate(-4deg); opacity: .94; }
+.sticker-ghost { position: fixed; z-index: 9999; }
 .board-sticker.is-open::before {
   content: ''; position: absolute; inset: -7px; border: 1px dashed #8f7754;
   border-radius: 10px 7px 10px 9px; pointer-events: none;
@@ -20,10 +21,12 @@
 }
 .board-sticker:not(:disabled):is(:hover,.is-open) .sticker-size { display: block; }
 #stickerPicker {
-  width: min(279px, calc(100vw - 12px)); position: fixed; z-index: 8000;
+  width: min(292px, calc(100vw - 12px)); position: fixed; z-index: 8000;
+  display: flex; flex-direction: column;
   background: #fffaf0 url('../assets/looseleaf/paper-grain.svg'); border: 1px solid #c9b8a0;
-  border-radius: 11px 15px 12px 14px / 15px 10px 15px 11px; padding: 11px 15px 10px;
-  box-sizing: border-box; box-shadow: 0 5px 18px #63472325; max-height: calc(100vh - 12px); overflow: auto;
+  border-radius: 11px 15px 12px 14px / 15px 10px 15px 11px;
+  padding: var(--ll-picker-pad-y) var(--ll-picker-pad-x);
+  box-sizing: border-box; box-shadow: 0 5px 18px #63472325; max-height: calc(100vh - 12px); overflow: auto; scrollbar-width: none;
   font: 16px/1.4 var(--sketch-font); color: #4d392e; -webkit-app-region: no-drag;
 }
 #stickerPicker[hidden], #stickerPicker [hidden] { display:none; }
@@ -32,19 +35,25 @@
   display: inline-grid; place-items: center; font: inherit;
 }
 #stickerPicker button:focus-visible { outline: 2px dashed #956d49; outline-offset: 1px; }
-.sticker-tabs, .sticker-setting { display: flex; align-items: center; }
+.sticker-tabs, .sticker-setting { display: flex; flex: none; align-items: center; }
 .sticker-tabs { gap: 15px; font: 18px/1.55 'LXGW Marker Gothic', Yozai, sans-serif; }
 #stickerPicker [data-page] { padding: 0 4px; color: #82715e; white-space: nowrap; }
 :lang(en) #stickerPicker .sticker-tabs { gap: 8px; font-size: 14.5px; }
 :lang(en) #stickerPicker [data-page] { padding: 0 2px; }
 #stickerPicker [data-page][aria-pressed="true"] { color: #3f3026; background: linear-gradient(178deg, transparent 65%, #fbe495 65% 86%, transparent 90%); }
-.sticker-close { margin-left: auto; }
-.sticker-close img { width: 23px; }
+#stickerPicker .sticker-more { margin-left: auto; width: 23px; height: 23px; }
+#stickerPicker .sticker-more .dot { fill: #583b28; stroke: none; }
+#stickerPicker .sticker-more[aria-expanded="true"] { background: #eee5d2; border-radius: 45%; }
+#stickerPicker #stickerMenu:not([hidden]) {
+  display: flex; right: var(--ll-picker-pad-x); top: calc(var(--ll-picker-pad-y) + 32px);
+  padding: 6px 8px; min-width: 92px; width: max-content;
+}
+#stickerPicker .sticker-tear { display: flex; gap: 6px; padding: 2px 7px; color: #8f3b2e; }
+#stickerPicker .sticker-tear:hover { background: #8e7a5a14; }
 .sticker-grid {
   display: grid; grid-template-columns: repeat(5,1fr); grid-auto-rows: 45px; gap: 4px 3px;
-  position: relative; overflow: auto; height: clamp(130px, 33vh, 197px); margin: 9px 0 6px; align-content: start;
-  padding: 2px 1px; scrollbar-width: thin; scrollbar-gutter: stable; overscroll-behavior: contain;
-  --paper-scroll-paper: #fffaf0; --paper-scroll-ink: #796b58;
+  position: relative; overflow: auto; height: clamp(130px, 33vh, 197px); margin: var(--ll-picker-section) 0; align-content: start;
+  padding: 2px 1px; scrollbar-width: none; overscroll-behavior: contain;
 }
 #stickerPicker [data-grid="arrows"] { grid-template-columns: repeat(4, 1fr); }
 #stickerPicker .sticker-grid .wide-art { grid-column: span 2; }
@@ -55,13 +64,70 @@
 #stickerPicker [data-art]:hover { background: #88725110; }
 #stickerPicker [data-art][aria-pressed="true"] { background: #fcecb8; box-shadow: inset 0 0 0 1px #b8791c42; }
 #stickerPicker .sticker-add { grid-column: span 2; border: 1px dashed #af9675; border-radius: 8px 12px; }
-#stickerPicker hr { border: 0; height: 1px; margin: 0 0 4px; background: #cebfa8; }
+#stickerPicker hr { flex: none; border: 0; height: 1px; margin: 0 0 var(--ll-picker-inset); background: #cebfa8; }
+.sticker-setting + .sticker-setting { margin-top: var(--ll-picker-row); }
 .sticker-setting { min-height: 34px; color: #776350; justify-content: space-between; }
 #stickerPicker [data-weight] { min-width: 53px; height: 28px; }
 #stickerPicker [data-weight][aria-pressed="true"] { color: #3c3026; background: #ede3cc; border-radius: 7px 10px; }
 #stickerPicker [data-rim] { width: 19px; height: 19px; border: 1px solid #694d362c; border-radius: 52% 46% 47% 50%; }
 #stickerPicker [data-rim][aria-pressed="true"] { outline: 1.5px solid #66513f; outline-offset: 2px; }
-#stickerPicker .sticker-tear { font-size: 14px; float: right; color: #aa452e; margin-top: 2px; }
-#stickerPicker .sticker-tear:hover { text-decoration: underline; }
+/* 一张底纸共用 512 个横向单位。高度随新图案往下延伸，翻页和抬起时不重新排图。 */
+#stickerPicker.has-sheets {
+  width: min(352px, calc(100vw - 12px));
+  font-size: 14px; overflow-x: hidden;
+}
+#stickerPicker.has-sheets .sticker-tabs { gap: 0; justify-content: space-between; font-size: clamp(12px, 4.5vw, 16px); }
+#stickerPicker.has-sheets [data-page] { padding: 2px 3px; }
+#stickerPicker.has-sheets .sticker-more { margin-left: 0; }
+:lang(en) #stickerPicker.has-sheets .sticker-tabs { font-size: clamp(11px, 3.8vw, 14px); }
+#stickerPicker.has-sheets .sticker-grid {
+  /* 只由图库让出空间，短窗口仍能直接点到页签和两排设置。 */
+  height: auto; min-height: 100px; max-height: 446px;
+}
+#stickerPicker.has-sheets [data-grid="mine"] { min-height: clamp(100px, 100vh - 206px, 298px); }
+#stickerPicker.has-sheets .sticker-setting { min-height: 30px; padding: 0 3px; }
+#stickerPicker.has-sheets [data-weight] { min-width: min(60px, 18vw); height: 28px; }
+:lang(en) #stickerPicker.has-sheets [data-weight] { min-width: min(72px, 21vw); }
+#stickerPicker.has-sheets [data-rim] { width: 20px; height: 20px; }
+@media (max-width: 365px), (max-height: 480px) {
+  #stickerPicker {
+    --ll-picker-pad-x: 13px; --ll-picker-pad-y: 12px;
+    --ll-picker-section: 11px; --ll-picker-inset: 9px; --ll-picker-row: 6px;
+  }
+}
+#stickerPicker .sticker-sheet:not([hidden]) {
+  /* 图案的 cqw 按内容宽度换算，绝对定位从内边距起算，两边同步留出白边。 */
+  --sheet-inset: 7px;
+  display: block; container-type: inline-size; padding: var(--sheet-inset); isolation: isolate;
+  background: #e9e3d8 url('../assets/looseleaf/paper-grain.svg');
+  border-radius: 8px; overflow-x: hidden; scrollbar-gutter: auto;
+}
+#stickerPicker [data-grid="you"] { background-color: #c8d6ce; }
+#stickerPicker [data-grid="dou"] { background-color: #d8cfc4; }
+#stickerPicker [data-grid="ai"] { background-color: #cdd9da; }
+#stickerPicker .sticker-sheet::before { content: ''; display: block; height: var(--sheet-height); }
+#stickerPicker .sticker-sheet [data-art] {
+  display: block; position: absolute; border-radius: 35%; background: none; box-shadow: none;
+  margin: var(--sheet-inset) 0 0 var(--sheet-inset);
+}
+/* 透明角落、字标和线条会叠到邻图。每枚中心留出独立点击范围，不随绘制层级改变。 */
+#stickerPicker .sticker-sheet [data-art]::before {
+  content: ''; position: absolute; inset: 29%; z-index: 150; border-radius: 50%;
+}
+#stickerPicker .sticker-sheet [data-art] img {
+  position: relative; z-index: var(--layer);
+  width: 100%; max-width: none; height: 100%; display: block; pointer-events: none; transform: rotate(var(--tilt));
+  filter: var(--sheet-edge) drop-shadow(0 1px 1px #51351c61);
+}
+#stickerPicker .sticker-sheet [data-art]:is(:hover,:focus-visible) img {
+  z-index: 300;
+  transform: translate(var(--dx,0),var(--dy,0)) rotate(var(--tilt)) scale(1.17);
+  filter: var(--sheet-edge) drop-shadow(0 3px 3px #50332195);
+}
+#stickerPicker .sticker-sheet:has([data-art]:hover) [data-art]:not(:hover) img { opacity: .86; }
+#stickerPicker .sticker-sheet [data-art][aria-pressed="true"]::after {
+  content: '✓'; position: absolute; pointer-events: none; z-index: 140; right: 12%; bottom: 10%; color: white; font: bold 10px/14px sans-serif;
+  background: #437c68; border-radius: 50%; width: 14px; height: 14px; box-shadow: 0 0 0 1px #fff;
+}
 .note.is-sketch .shape-text.sketch-heading, #assistGraph .shape-text.sketch-heading { font-family: var(--ll-title-font); }
 #assistGraph .shape-text.is-note { text-anchor: start; }

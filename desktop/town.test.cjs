@@ -1298,6 +1298,28 @@ test('贴纸只能由当前账号的窗口上传与读取，换号后不返回�
   assert.equal((await pending).ok, false);
 });
 
+test('贴纸在同窗涂鸦板拖回画板保留抓点，仍检查画板边界', async t => {
+  const h = await sketchPhotos(t);
+  const { board, sheet, input: { owner, workDate } } = h;
+  const sticker = { kind: 'sticker', id: 'sticker-grip', art: 'np-daily-45', x: 375, y: 300,
+    w: 184, h: 53, seed: 1, weight: 6, rim: '#ffffff' };
+  const original = JSON.parse(sheet.body);
+  original.shapes.push(sticker);
+  const body = sheet.body;
+  sheet.body = JSON.stringify(original);
+  const moves = [];
+  h.store.sticker = async move => { moves.push(move); return { ok: true }; };
+  h.ipc.emit('town:viewport', h.event(board), { x: 64, y: 112, width: 1072, height: 648, scrollLeft: 0, scrollTop: 115 });
+  const send = () => h.invoke(board, 'sticker', { owner, workDate, action: 'move', noteId: sheet.id,
+    original: sheet.body, body, toBoard: true, sticker: { ...sticker, version: 0 } });
+  h.cursor({ x: 664, y: 412 });
+  assert.ok((await send()).ok);
+  assert.deepEqual(moves[0].sticker, { ...sticker, version: 0 });
+  h.cursor({ x: 10, y: 10 });
+  assert.equal((await send()).ok, false);
+  assert.equal(moves.length, 1);
+});
+
 test('贴纸在大画板与独立草图间移动，核对落点、版本、一次性凭据和原纸', async t => {
   const h = await sketchPhotos(t);
   const { board, sheet, invoke, input: { owner, workDate } } = h;
@@ -3365,7 +3387,11 @@ test('P2：涂鸦板拖动合帧冲刷、延后撤销快照、笔迹层跳过与
   assert.match(sketchJs, /function renderStrokes\(\)/);
   assert.match(sketchJs, /render\(\{ keepStrokes: true, dragging: true \}\)/);
   assert.match(sketchJs, /function flushPendingMove\(\)/);
-  assert.match(sketchJs, /function endPointer\(release\) \{\s*flushPendingMove\(\);/);
+  // 贴纸先补上松手位置，所有手势都要在清空交互状态和提交之前冲刷最后一帧。
+  const end = sketchJs.match(/function endPointer\(release\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(end, /if \(release && stickerDrag\) movePointer\(release\);\s*flushPendingMove\(\);/);
+  assert.ok(end.indexOf('flushPendingMove();') < end.indexOf('interaction = null;'));
+  assert.ok(end.indexOf('interaction = null;') < end.indexOf('commitPointer(act, release);'));
   assert.match(sketchJs, /function toggleSnap\(e\) \{\s*if \([^)]+\) return;\s*flushPendingMove\(\);/);
   assert.match(sketchJs, /interaction\.snapshot \?\?= clone\(sheet\);/);
   assert.match(sketchJs, /act\.snapshot \?\?= clone\(sheet\);/);
