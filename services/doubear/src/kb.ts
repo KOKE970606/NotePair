@@ -254,14 +254,14 @@ export class KnowledgeBase {
   private notes: NoteStore;
   private complete: Completer;
   /** 某个调用配好没有（编号见 settings.ts 的 MODULES）。 */
-  private configured: (callId: string) => boolean;
+  private configured: (callId: string, journal?: boolean) => boolean;
   private now: () => number;
   private running = false;
   private deliveries = new Map<string, Promise<RunResult>>();
   /** 每个账号后台寄送失败了几次、下次可以再试的时刻。全部寄完就删掉。重启清零。 */
   private retry = new Map<string, { attempts: number; nextAt: number }>();
 
-  constructor(db: DatabaseSync, notes: NoteStore, complete: Completer, configured: (callId: string) => boolean, now = Date.now) {
+  constructor(db: DatabaseSync, notes: NoteStore, complete: Completer, configured: (callId: string, journal?: boolean) => boolean, now = Date.now) {
     this.db = db;
     this.notes = notes;
     this.complete = complete;
@@ -513,7 +513,11 @@ export class KnowledgeBase {
     if (!includeToday && !opts?.ignoreWait && state.nextAt > this.now()) return { status: 'ready', sent: 0, left: total };
     let sent = 0;
     let failedCalls = 0;
-    const packs = packUnits(batches, (b) => ({
+    // 行星也会附上整张贴的上下文。换网关后只留下对话贴的星待寄，不影响普通贴或消耗重试。
+    const journal = new Set(batches.filter(b => b.noteId && this.notes.isWorkNote(user, b.noteId)));
+    const allowed = !journal.size || this.configured(INGEST, true) ? batches : batches.filter(b => !journal.has(b));
+    if (!allowed.length) return { status: 'unconfigured', sent: 0, left: total };
+    const packs = packUnits(allowed, (b) => ({
       chars: b.context.length + b.snippets.reduce((n, s) => n + s.text.length, 0),
       items: b.snippets.length,
     }));
@@ -522,7 +526,11 @@ export class KnowledgeBase {
       const expected = pack.reduce((n, b) => n + b.snippets.length, 0);
       let covered = 0;
       try {
-        const content = await this.complete({ business: INGEST, prompt: languageRule(language, 'ingest') + this.prompt(user, pack), mock: () => mockItems(pack, language), maxTokens: 8000 });
+        const content = await this.complete({
+          business: INGEST, prompt: languageRule(language, 'ingest') + this.prompt(user, pack),
+          mock: () => mockItems(pack, language), maxTokens: 8000,
+          ...(pack.some(b => journal.has(b)) && { journal: true }),
+        });
         if (language !== reviewLanguage(this.db, user)) break;
         const items = content ? this.parse(content, pack.flatMap((b) => b.snippets)) : [];
         for (const batch of pack) {
@@ -717,14 +725,15 @@ export class KnowledgeBase {
     if (!page) return { status: 'missing' as const };
     if (!page.items.length) return { status: 'empty' as const };
     if (page.items.length < MIN_SUMMARY) return { status: 'single' as const };
-    if (!this.configured(SUMMARY)) return { status: 'unconfigured' as const };
     const source = page.items.slice(0, SUMMARY_LIMIT);
+    const journal = source.some(item => item.noteId && this.notes.isWorkNote(user, item.noteId));
+    if (!this.configured(SUMMARY, journal)) return { status: 'unconfigured' as const };
     const key = this.itemsKey(source);
     const list = source.map((i) => `- ${i.date}：${i.text.replace(/\n+/g, '；')}`).join('\n');
     const language = reviewLanguage(this.db, user);
     const prompt = languageRule(language, 'summary') + readFileSync(SUMMARY_PROMPT, 'utf8').split('{{tag}}').join(page.tag.name).split('{{items}}').join(list);
     const content = await this.complete({
-      business: SUMMARY, prompt, maxTokens: 3000,
+      business: SUMMARY, prompt, maxTokens: 3000, ...(journal && { journal: true }),
       mock: () => JSON.stringify({ points: page.items.slice(0, 5).map((i) => {
         const [main, ...sub] = i.text.split('\n');
         return { text: main.slice(0, 30), sub: sub.slice(0, 3).map((x) => x.trim().slice(0, 30)) };

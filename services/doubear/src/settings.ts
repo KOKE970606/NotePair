@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { writeTextAtomic } from './atomic-file.ts';
 import { loadSketchAssistPrompt, SKETCH_ASSIST_FILE } from './prompt.ts';
 
@@ -177,6 +177,21 @@ async function writeSettings(root: string, s: Settings): Promise<void> {
   await writeTextAtomic(settingsPath(root), `${JSON.stringify(s, null, 2)}\n`);
 }
 
+// 原子替换只能保证文件完整。同一主机的各入口还要等上次保存结束，再读最新授权并修改。
+const saves = new Map<string, Promise<unknown>>();
+function inOrder<Args extends unknown[], T>(save: (root: string, ...args: Args) => Promise<T>) {
+  return async (root: string, ...args: Args) => {
+    const file = resolve(settingsPath(root));
+    const key = process.platform === 'win32' ? file.toLowerCase() : file;
+    const run = () => save(root, ...args);
+    const previous = saves.get(key);
+    const task = previous ? previous.then(run, run) : run();
+    saves.set(key, task);
+    try { return await task; }
+    finally { if (saves.get(key) === task) saves.delete(key); }
+  };
+}
+
 function setSketchPrompt(sketch: CallModel, value: unknown) {
   if (value === undefined) return;
   if (typeof value !== 'string') throw new Error('小熊接笔的提示词需要是文字');
@@ -205,25 +220,27 @@ function setPhotoSources(s: Settings, input: Record<string, unknown>) {
 }
 
 /** 单机命令只准改这一个开关，不接收网关、模型或路径。 */
-export async function saveAntigravityPhotos(root: string, enabled: boolean) {
+export const saveAntigravityPhotos = inOrder(async (root: string, enabled: boolean) => {
   const s = loadSettingsStrict(root);
   if (!!s.antigravityPhotos === enabled) return;
   setPhotoSources(s, { antigravityPhotos: enabled });
   await writeSettings(root, s);
-}
+});
 
-export async function saveWorkJournal(root: string, enabled: boolean, lark: boolean) {
+export const saveWorkJournal = inOrder(async (root: string, enabled: boolean, lark: boolean) => {
   if (typeof enabled !== 'boolean' || typeof lark !== 'boolean' || (!enabled && lark)) throw Error('对话记手账设置无效');
   const s = loadSettingsStrict(root);
+  if (!!s.workJournal === enabled && !!s.workLark === lark) return false;
   if (enabled) s.workJournal = true;
   else delete s.workJournal;
   if (lark) s.workLark = true;
   else delete s.workLark;
   await writeSettings(root, s);
-}
+  return true;
+});
 
 /** 单机版一个表单管共用模型和小熊接笔，整份验证通过后只写一次。 */
-export async function savePersonalModel(root: string, input: Record<string, unknown>) {
+export const savePersonalModel = inOrder(async (root: string, input: Record<string, unknown>) => {
   const s = loadSettingsStrict(root);
   setPhotoSources(s, input);
   const provider = input.provider;
@@ -255,12 +272,12 @@ export async function savePersonalModel(root: string, input: Record<string, unkn
     s.businesses[id].model = model;
   }
   await writeSettings(root, s);
-}
+});
 
-export async function saveGateway(
+export const saveGateway = inOrder(async (
   root: string,
   patch: { provider?: Provider; baseUrl?: string; apiKey?: string },
-): Promise<Settings> {
+): Promise<Settings> => {
   const s = loadSettingsStrict(root);
   const provider = patch.provider ?? s.gateway.provider;
   if (!['', 'compatible', 'mock'].includes(provider)) throw new Error('接口类型不对');
@@ -276,10 +293,10 @@ export async function saveGateway(
   }
   await writeSettings(root, s);
   return s;
-}
+});
 
 /** 存一个调用的模型设置。 */
-export async function saveCallModel(root: string, callId: string, patch: Partial<CallModel>): Promise<Settings> {
+export const saveCallModel = inOrder(async (root: string, callId: string, patch: Partial<CallModel>): Promise<Settings> => {
   if (!CALL_IDS.includes(callId)) throw new Error('没有这个调用');
   const s = loadSettingsStrict(root);
   const cur = s.businesses[callId];
@@ -299,7 +316,7 @@ export async function saveCallModel(root: string, callId: string, patch: Partial
   sketch.maxTokens = sketchTokens(sketch.maxTokens);
   await writeSettings(root, s);
   return s;
-}
+});
 
 export function saveDailySummary(root: string, patch: Partial<CallModel>): Promise<Settings> {
   return saveCallModel(root, DAILY_SUMMARY, patch);

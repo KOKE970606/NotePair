@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -253,36 +254,119 @@ test('文件夹原件：伪造样式、未知键、未绑定附件、自定义�
   ]) assert.throws(() => a.validate({ ...card, ...edit }));
 });
 
-test('文件夹原件：原图须完整，含生成提示、密钥、文本块或尾随载荷的照片留在本机', async t => {
-  const a = fixture(t, 'a');
-  const withText = (type: string, value: string | Buffer) => {
-    const info = Buffer.concat([Buffer.from(type), Buffer.from(value)]), size = Buffer.alloc(4), crc = Buffer.alloc(4);
-    size.writeUInt32BE(info.length - 4);
-    crc.writeUInt32BE(crc32(info));
-    return Buffer.concat([png.subarray(0, 33), size, info, crc, png.subarray(33)]);
-  };
-  for (const data of [withText('tEXt', 'Prompt\0a picture'), withText('tEXt', 'Software\0token=sample'),
-    withText('zTXt', 'notes\0...'), withText('iTXt', 'chat\0...')]) {
-    const source = ref('photo');
-    await a.add(source.id, null, data);
-    assert.deepEqual(a.read(source), { state: 'unsupported', reason: 'privacy' });
-  }
-  assert.equal(verifyFolderImage(withText('tEXt', 'Software\0Paint'), 'image/png').ext, 'png');
-  const profile = Buffer.alloc(160);
+function chunk(type: string, value: string | Buffer) {
+  const info = Buffer.concat([Buffer.from(type), Buffer.from(value)]), size = Buffer.alloc(4), crc = Buffer.alloc(4);
+  size.writeUInt32BE(info.length - 4);
+  crc.writeUInt32BE(crc32(info));
+  return Buffer.concat([size, info, crc]);
+}
+const withChunks = (...chunks: Buffer[]) => Buffer.concat([png.subarray(0, 33), ...chunks, png.subarray(33)]);
+const exif = Buffer.from('49492a0008000000000000000000', 'hex');
+// 模拟不透明的 JUMBF 内容，只检验传输保真，不判断来源声明真伪。
+const jumb = Buffer.from('\0\0\0\0jumb\0\0\0\0jumd\0c2pa\0example');
+jumb.writeUInt32BE(jumb.length);
+jumb.writeUInt32BE(jumb.length - 8, 8);
+function segment(marker: number, bytes: Buffer) {
+  const header = Buffer.from([0xff, marker, 0, 0]);
+  header.writeUInt16BE(bytes.length + 2, 2);
+  return Buffer.concat([header, bytes]);
+}
+// 单像素灰度 JPEG，包含 APP11、EXIF、注释和完整的量化表、帧、霍夫曼表、扫描段。
+const app11 = segment(0xeb, Buffer.concat([Buffer.from([0x4a, 0x50, 0, 1, 0, 0, 0, 1]), jumb]));
+const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app11,
+  segment(0xe1, Buffer.concat([Buffer.from('Exif\0\0'), exif])), segment(0xfe, Buffer.from('prompt: example')),
+  segment(0xdb, Buffer.concat([Buffer.from([0]), Buffer.alloc(64, 1)])),
+  segment(0xc0, Buffer.from([8, 0, 1, 0, 1, 1, 1, 0x11, 0])),
+  segment(0xc4, Buffer.concat([Buffer.from([0, 1]), Buffer.alloc(16), Buffer.from([16, 1]), Buffer.alloc(16)])),
+  segment(0xda, Buffer.from([1, 1, 0, 0, 63, 0])), Buffer.from([0x3f, 0xff, 0xd9])]);
+
+test('私人目录原件跨库往返保留 PNG caBX、ICC、文字、EXIF 和 JPEG APP11 的全部字节', async t => {
+  const a = fixture(t, 'a'), b = fixture(t, 'b');
+  const profile = Buffer.alloc(288 * 1024);
   profile.writeUInt32BE(profile.length);
   profile.write('acsp', 36);
-  const icc = () => withText('iCCP', Buffer.concat([Buffer.from('sRGB\0\0'), deflateSync(profile)]));
-  assert.equal(verifyFolderImage(icc(), 'image/png').ext, 'png');
   profile.write('token=local-example', 128);
-  assert.throws(() => verifyFolderImage(icc(), 'image/png'), /privacy/);
-  assert.throws(() => verifyFolderImage(Buffer.concat([png, Buffer.from('secret')]), 'image/png'));
-  assert.throws(() => verifyFolderImage(png.subarray(0, 8), 'image/png'));
+  const embedded = withChunks(chunk('caBX', jumb), chunk('eXIf', exif),
+    chunk('iCCP', Buffer.concat([Buffer.from('sRGB\0\0'), deflateSync(profile)])),
+    chunk('tEXt', 'Prompt\0a picture'), chunk('iTXt', 'Comment\0\0\0zh-CN\0注释\0生成说明'),
+    chunk('zTXt', Buffer.concat([Buffer.from('notes\0\0'), deflateSync('token=local-example')])));
+  for (const [mime, ext, data] of [['image/png', 'png', embedded], ['image/jpeg', 'jpg', jpeg]] as const) {
+    const digest = createHash('sha256').update(data).digest('hex');
+    const archive = ref('photo', 'ai-' + digest);
+    await a.notes.createWallPhoto(a.user, { assetId: archive.id, name: 'source.' + ext, workDate: date,
+      mime, ext, data, tags: ['车票'], caption: '车站' });
+    const src = a.live(archive);
+    assert.doesNotMatch(JSON.stringify(src.content), /prompt|token|生成说明|source\./i);
+    assert.deepEqual([...src.blobs.keys()], [digest]);
+    b.apply(archive, src.content, src.blobs);
+    const received = b.live(archive);
+    assert.deepEqual((await b.notes.readAsset(b.user, archive.id))?.data, data);
+    assert.deepEqual(received.blobs.get(digest), data);
+    a.apply(archive, received.content, received.blobs);
+    assert.deepEqual((await a.notes.readAsset(a.user, archive.id))?.data, data);
+  }
+});
+
+test('原件须有完整图片容器，拒绝独立文件、截断、越界、坏校验、假关键块和尾随载荷', () => {
+  const badCrc = withChunks(chunk('caBX', jumb));
+  badCrc[41] ^= 1;
+  const tooBig = Buffer.from(png.subarray(16, 29));
+  tooBig.writeUInt32BE(16385);
+  const badLength = Buffer.from(jpeg);
+  badLength.writeUInt16BE(65535, 4);
+  const idat = png.subarray(41, png.length - 16);
+  const withPixels = (...parts: Buffer[]) => Buffer.concat([png.subarray(0, 33), ...parts, png.subarray(-12)]);
+  const splitPixels = withPixels(chunk('IDAT', idat.subarray(0, 1)), chunk('IDAT', idat.subarray(1)));
+  assert.equal(verifyFolderImage(splitPixels, 'image/png').ext, 'png');
+  for (const data of [Buffer.from('token=local-example'), Buffer.from('sample.log'), jumb, jpeg,
+    badCrc, withChunks(chunk('IHDR', png.subarray(16, 29))), withChunks(chunk('FAKE', 'abc')),
+    withChunks(chunk('iCCP', 'profile\0\0invalid')), png.subarray(0, 8),
+    Buffer.concat([png.subarray(0, 8), chunk('IHDR', tooBig), png.subarray(33)]),
+    withPixels(chunk('caBX', jumb)), withPixels(chunk('IDAT', 'not an image')),
+    withPixels(chunk('IDAT', idat), chunk('caBX', jumb), chunk('IDAT', idat))]) {
+    assert.throws(() => verifyFolderImage(data, 'image/png'));
+  }
+  for (const data of [badLength, jpeg.subarray(0, -2), Buffer.concat([jpeg.subarray(0, 2), app11, jpeg.subarray(-2)])])
+    assert.throws(() => verifyFolderImage(data, 'image/jpeg'));
   const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
-  assert.equal(verifyFolderImage(gif, 'image/gif').ext, 'gif');
-  assert.throws(() => verifyFolderImage(Buffer.concat([gif.subarray(0, -1), Buffer.from([0x21, 0xfe, 1, 66, 0, 59])]), 'image/gif'));
+  const commented = Buffer.concat([gif.subarray(0, -1), Buffer.from([0x21, 0xfe, 1, 66, 0, 59])]);
+  assert.equal(verifyFolderImage(commented, 'image/gif').ext, 'gif');
+  assert.throws(() => verifyFolderImage(commented.subarray(0, -2), 'image/gif'));
   const webp = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
-  assert.equal(verifyFolderImage(webp, 'image/webp').ext, 'webp');
-  const exif = Buffer.from('Exif\0\0C:\\private\\test');
-  const jpeg = Buffer.concat([Buffer.from([255, 216, 255, 225, 0, exif.length + 2]), exif, Buffer.from([255, 217])]);
-  assert.throws(() => verifyFolderImage(jpeg, 'image/jpeg'), /privacy/);
+  const tagged = Buffer.concat([webp, Buffer.from('XMP '), Buffer.from([4, 0, 0, 0]), Buffer.from('test')]);
+  tagged.writeUInt32LE(tagged.length - 8, 4);
+  assert.equal(verifyFolderImage(tagged, 'image/webp').ext, 'webp');
+  for (const [mime, data] of [['image/png', png], ['image/jpeg', jpeg], ['image/gif', gif], ['image/webp', webp]] as const)
+    assert.throws(() => verifyFolderImage(Buffer.concat([data, Buffer.from('extra')]), mime));
+});
+
+test('仅缓存稳定原件的格式错误，临时读取失败重试，修复或变更后重新核验', async t => {
+  const a = fixture(t, 'a'), source = ref('photo');
+  const broken = Buffer.from(png);
+  broken[45] ^= 1;
+  await a.add(source.id, null, broken);
+  const path = a.notes.assetPath(a.notes.getAsset(a.user, source.id)!)!;
+  const read = fs.readFileSync;
+  let reads = 0;
+  t.mock.method(fs, 'readFileSync', (fd: number) => {
+    if (++reads === 1) throw Object.assign(new Error('模拟暂时不可读'), { code: 'EBUSY' });
+    const bytes = read(fd);
+    return reads === 2 ? bytes.subarray(0, -1) : bytes;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  for (let n = 0; n < 6; n++) assert.deepEqual(a.read(source), { state: 'unsupported', detail: 'image' });
+  assert.equal(reads, 3);
+  writeFileSync(path, png);
+  fs.utimesSync(path, 1000, 1000);
+  const item = a.live(source);
+  assert.equal(a.live(source).state, 'live');
+  assert.equal(reads, 4);
+  assert.deepEqual(item.blobs.get(hash), png);
+  assert.equal(reads, 5);
+  writeFileSync(path, broken);
+  fs.utimesSync(path, 2000, 2000);
+  assert.throws(() => item.blobs);
+  assert.equal(a.read(source).state, 'unsupported');
+  assert.equal(reads, 6);
 });

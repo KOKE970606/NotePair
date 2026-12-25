@@ -61,6 +61,7 @@ export function createWorkJournal(opts: {
   const queue: Job[] = [];
   let running: Promise<void> | undefined;
   let stopped = false, generation = 0, next = 0, rescan = 0, lastDay = '', empty = false;
+  let closing = 0, closingLark = 0;
   let state: State = 'off', issue: WorkIssue | undefined;
 
   // 兼容旧库只做计数和按明确数量清理。从不新建旧表、不读报告内容、不碰日历整理。
@@ -100,11 +101,17 @@ export function createWorkJournal(opts: {
     state = 'off';
     issue = undefined;
   }
+  // 关闭请求可能正在等前一次设置落盘。等待期间也不能按旧授权继续扫描或发送。
+  const paused = (withLark?: boolean) => closing > 0 || (withLark && closingLark > 0);
   async function setEnabled(enabled: boolean, withLark: boolean) {
-    const s = loadSettings(root);
-    if (!!s.workJournal === enabled && !!s.workLark === withLark) return;
-    await saveWorkJournal(root, enabled, withLark);
-    clear();
+    if (!enabled) closing++;
+    if (!withLark) closingLark++;
+    try {
+      if (await saveWorkJournal(root, enabled, withLark)) clear();
+    } finally {
+      if (!enabled) closing--;
+      if (!withLark) closingLark--;
+    }
   }
 
   function enqueue(events: WorkEvent[], day: string, feishu: boolean, projects?: Map<string, string>) {
@@ -268,6 +275,7 @@ export function createWorkJournal(opts: {
   async function advance(prepare: boolean) {
     if (stopped) return;
     const s = loadSettings(root);
+    if (paused(s.workLark)) return;
     if (!s.workJournal || subscriptionAccess(s) !== 'ready') {
       const desired = s.workJournal ? 'unavailable' : 'off';
       if (state !== desired) clear();
@@ -285,7 +293,7 @@ export function createWorkJournal(opts: {
     const day = today();
     if (now() < next && !(day !== lastDay && (state === 'idle' || state === 'missing'))) return;
     const id = generation;
-    const continuing = () => !stopped && id === generation && syncing === !!opts.folderSync?.();
+    const continuing = () => !stopped && !paused(s.workLark) && id === generation && syncing === !!opts.folderSync?.();
     const active = () => {
       if (!continuing()) return false;
       const cur = loadSettings(root);

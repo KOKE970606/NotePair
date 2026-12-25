@@ -1066,7 +1066,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   ipcMain.on('town:recycle', (event, id) => {
     if (floats.has(id) && ownWindow(event) === floats.get(id)) recycle(id, undefined, { fly: true });
   });
-  ipcMain.handle('town:feel', event => (ownWindow(event) || fromKb(event) ? readFeel() : null));
+  ipcMain.handle('town:feel', event => (ownWindow(event) || kbWindow.fromKb(event) ? readFeel() : null));
   /** 只认这张桌面贴自己的窗口发来的、关于它自己的请求。 */
   function ownFloat(event, id) {
     const win = typeof id === 'string' && floats.get(id);

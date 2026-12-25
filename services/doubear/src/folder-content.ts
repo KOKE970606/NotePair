@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { blankFirstNote } from './first-page.ts';
 import { folderImages, verifyFolderImage } from './folder-images.ts';
 import { NoteReview } from './note-review.ts';
-import { isValidDateKey, NOTE_BODY_MAX, NOTE_COLORS, parseNoteBody, SKETCH_COLOR, STAR_KEY, validNoteImage,
+import { CLIP_COLOR, isDrinkColor, isValidDateKey, NOTE_BODY_MAX, NOTE_COLORS, parseNoteBody, SKETCH_COLOR, STAR_KEY, TAPE_COLORS, validNoteImage,
   type NoteAssetRow, type NoteStore } from './notes.ts';
 import { validPhotoTags } from './photo-wall.ts';
 import { validSticker } from './stickers.ts';
@@ -16,7 +16,8 @@ type FolderPhoto = {
 };
 type Paper = { kind: 'note'; date: string; body: string; format: 1 | 2; color: string; images: FolderPhoto[] };
 export type FolderContent = Paper | { kind: 'photo'; date: string; image: FolderPhoto; wall: boolean };
-type Snapshot = { state: 'missing' } | { state: 'deleted' } | { state: 'unsupported'; reason?: 'privacy' }
+export type LocalReason = 'drink' | 'decoration' | 'automatic' | 'ownership' | 'image' | 'format';
+type Snapshot = { state: 'missing' } | { state: 'deleted' } | { state: 'unsupported'; detail: LocalReason }
   | { state: 'live'; content: FolderContent; readonly blobs: Map<string, Buffer> };
 
 function check(ok: unknown): asserts ok {
@@ -148,9 +149,12 @@ export function createFolderContent(notes: NoteStore, user: string) {
   function read(ref: FolderRef): Snapshot {
     const originals = new Map<string, NoteAssetRow>();
     let bytes = 0;
+    let detail: LocalReason = 'format';
     function photo(row: NoteAssetRow): FolderPhoto {
+      detail = 'image';
       check(!row.deleted && !row.purged && (bytes += row.byte_size) <= maxBytes);
       const { hash } = files.inspect(row);
+      detail = 'format';
       originals.set(hash, row);
       return { hash, mime: row.mime, tags: tags(row.asset_id), labelDate: row.label_date, labelText: row.label_text,
         caption: row.note_id === null ? null : caption(row.asset_id) ?? null,
@@ -174,19 +178,23 @@ export function createFolderContent(notes: NoteStore, user: string) {
       if (ref.kind === 'photo') {
         const row = notes.getAsset(user, ref.id);
         if (!row) return { state: 'missing' };
-        if (row.purged === 2 || row.note_id !== null) return { state: 'unsupported' };
+        if (row.purged === 2 || row.note_id !== null) return { state: 'unsupported', detail: 'ownership' };
         if (row.deleted || row.purged) return { state: 'deleted' };
         return live({ kind: 'photo', date: row.work_date, image: photo(row), wall: !!row.wall_only });
       }
       const row = notes.get(user, ref.id);
       if (!row) return { state: 'missing' };
       if (row.deleted) return { state: 'deleted' };
+      if (isDrinkColor(row.color)) return { state: 'unsupported', detail: 'drink' };
+      if (row.color === CLIP_COLOR || (TAPE_COLORS as readonly string[]).includes(row.color))
+        return { state: 'unsupported', detail: 'decoration' };
       // 自动接力来自各机各自的日期链。独立导入会在下一次打开今天时再生成一份。
       if ((row.content_rev === 1 && blankFirstNote(row)) || (row.source_id && row.note_id.startsWith('ac-')))
-        return { state: 'unsupported' };
+        return { state: 'unsupported', detail: 'automatic' };
       const content: Paper = { kind: 'note', date: row.work_date, body: row.body, format: row.format_version as 1 | 2,
         color: row.color, images: [] };
       const parsed = row.format_version === 2 || row.color === SKETCH_COLOR ? JSON.parse(row.body) : undefined;
+      if (row.format_version === 2 && parsed?.marks?.autoCarry) return { state: 'unsupported', detail: 'automatic' };
       if (parsed !== undefined) content.body = JSON.stringify(parsed);
       if (row.color === SKETCH_COLOR) {
         // 接收端新建的纸也是第一版，不能仅凭标题和示例贴纸忽略已经写过的第一笔。
@@ -195,7 +203,7 @@ export function createFolderContent(notes: NoteStore, user: string) {
             parsed.shapes.slice(0, 3).every((s: any) => s.kind === 'text' && s.sampleText && s.text === s.sampleText) &&
             parsed.shapes[3].art === 'you-flight' && parsed.shapes[4].art === 'ink' && !parsed.edges.length && !parsed.strokes.length &&
             db.prepare("SELECT 1 FROM notes WHERE user_id=? AND work_date=? AND note_id LIKE 'first-note-%'").get(user, row.work_date))
-          return { state: 'unsupported' };
+          return { state: 'unsupported', detail: 'automatic' };
         content.body = sketch(content.body, (asset, index) => {
           const source = notes.getBoardAsset(user, asset);
           check(source && source.note_id === row.note_id && source.work_date === row.work_date);
@@ -204,8 +212,8 @@ export function createFolderContent(notes: NoteStore, user: string) {
         }).body;
       }
       return live(content);
-    } catch (e) {
-      return { state: 'unsupported', ...((e as Error).message === 'privacy' && { reason: 'privacy' as const }) };
+    } catch {
+      return { state: 'unsupported', detail };
     }
   }
 

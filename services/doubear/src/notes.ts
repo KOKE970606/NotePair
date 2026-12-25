@@ -688,6 +688,16 @@ export class NoteStore {
     );
   }
 
+  /** 「带到今天」和自动接力会换编号。只沿本账号的复制记录追溯，原贴撕掉后仍保留保护。 */
+  isWorkNote(user: string, id: string): boolean {
+    if (id.startsWith('wj-')) return true;
+    return !!this.db.prepare(`WITH RECURSIVE sources(id) AS (
+      SELECT source_id FROM note_reuses WHERE user_id = ? AND note_id = ?
+      UNION
+      SELECT r.source_id FROM note_reuses r JOIN sources s ON r.note_id = s.id WHERE r.user_id = ?
+    ) SELECT 1 FROM sources WHERE id GLOB 'wj-*' LIMIT 1`).get(user, id, user);
+  }
+
   listByDate(userId: string, date: string): NoteRow[] {
     return this.db
       .prepare(

@@ -8,7 +8,7 @@ import { photoAccess, planRoom, readDecisions } from '../src/codex-vision.ts';
 import type { CodexImage } from '../src/codex-images.ts';
 import type { FetchLike } from '../src/gateway.ts';
 import { readModelCalls } from '../src/ledger.ts';
-import { NoteStore } from '../src/notes.ts';
+import { NoteStore, SKETCH_COLOR } from '../src/notes.ts';
 import { canonicalPhotoTag } from '../src/photo-labels.ts';
 import { saveReviewLanguage } from '../src/review-language.ts';
 import { defaultSettings, loadSettings, savePersonalModel } from '../src/settings.ts';
@@ -108,6 +108,52 @@ test('单机分批、按原日期归档，多次启动只处理新图。相同�
   assert.equal(mock.calls, 2);
   assert.equal(loadSettings(root).codexPhotos, true);
 });
+
+for (const source of ['独立相纸', '在用板图', '刚移出板面', '已撕掉的板', '其他账号', '未来日期', '同大小不同图', '识图时贴上板']) {
+  test('归档按原文件查重，保留手贴图及其批注和标签：' + source, async t => {
+    const { store, db, mock, make, rows, request } = await fixture(t);
+    // 两张同为 68 字节的单像素 PNG，一黑一白。
+    const input = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    const data = source === '同大小不同图'
+      ? Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64') : input;
+    const user = source === '其他账号' ? 'bob' : 'alice';
+    const workDate = source === '未来日期' ? '2025-05-16' : '2024-12-20';
+    const assetId = 'manual-image', noteId = source === '独立相纸' ? null : 'manual-board';
+    const board = (show: boolean) => JSON.stringify({ kind: 'sketch', v: 1, title: '画', strokes: [], edges: [],
+      shapes: show ? [{ id: 'pic', kind: 'image', assetId, x: 10, y: 10, w: 100, h: 100 }] : [] });
+    if (noteId) store.create(user, { noteId, workDate, body: board(false), formatVersion: 1,
+      opId: 'create-board', placement: { color: SKETCH_COLOR } });
+    await store.createAsset(user, { assetId, noteId, workDate, data, mime: 'image/png', ext: 'png',
+      name: '手贴.png', opId: 'upload-image', image: { assetId, x: 10, y: 10, width: 100, height: 100,
+        size: 100, rot: 0, frame: '', tapeLayout: 'top', tapeCount: 1, labelDate: workDate, labelText: '手写批注' } });
+    db.db.prepare('INSERT INTO note_photo_tags VALUES (?,?,?)').run(user, assetId, '手贴签');
+    function showImage(show: boolean) {
+      assert.ok('ok' in store.saveBody(user, { noteId: noteId!, baseRev: show ? 1 : 2, body: board(show),
+        formatVersion: 1, opId: show ? 'show-image' : 'hide-image' }));
+    }
+    const late = source === '识图时贴上板';
+    if (noteId && !late) showImage(true);
+    if (source === '刚移出板面') showImage(false);
+    if (source === '已撕掉的板') store.setDeleted(user, { noteId: noteId!, deleted: true, opId: 'tear-board' });
+    mock.files = [{ ...item(1), read: async () => Buffer.from(input) }];
+    let previews = 0;
+    const job = make({ thumbnail: async () => { previews++; return jpeg(1); },
+      request: async (...args: Parameters<FetchLike>) => {
+        const reply = await request(...args);
+        if (late && mock.calls) showImage(true);
+        return reply;
+      } });
+    await job.tick();
+    const known = source === '独立相纸' || source === '在用板图';
+    assert.deepEqual([previews, mock.quotaCalls, mock.calls], known ? [0, 0, 0] : [1, 1, 1]);
+    assert.equal(rows().filter(r => r.wall_only).length, Number(!known && !late));
+    assert.equal(job.progress().skipped, Number(known || late));
+    assert.deepEqual((await store.readAsset(user, assetId))?.data, data);
+    assert.equal(store.getAsset(user, assetId)?.label_text, '手写批注');
+    assert.deepEqual(db.db.prepare('SELECT tag FROM note_photo_tags WHERE user_id=? AND asset_id=?')
+      .all(user, assetId).map(r => r.tag), ['手贴签']);
+  });
+}
 
 test('新图优先，一分钟一批。旧版当天已计满 48 次也可继续，重启不重新识图', async t => {
   const { mock, make, rows, db } = await fixture(t);

@@ -292,6 +292,75 @@ test('收到未动的旧星标纸不会重跑日历或知识库，允许主动�
   assert.equal(stars, 1);
 });
 
+test('普通网址、报销凭证和行末标点能同步，隐私跳过按固定原因计数，改好后自动续传', async t => {
+  const a = await machine(t), b = await machine(t);
+  const safe = ['美术资料 https://example.org/art', '参考 http://example.org:80/train', '报销凭证', '申请报销凭证；',
+    '光影初稿;', 'Token Plan 剩余额度', '资料 https://example.org/home/projects/notes/board/december/cards'];
+  for (const text of safe) a.add(text);
+  const original = a.add('一张普通的纸');
+  a.add('08:00', 1, 'water-clock', WATER_COLOR);
+  await a.enable(); await b.enable(); await a.send(b); await b.run();
+  assert.equal(a.sync.status().issue, null);
+  assert.deepEqual(a.sync.status().details, { drink: 1 });
+  assert.deepEqual(b.list().map(n => n.body).sort(), [...safe, '一张普通的纸'].sort());
+  for (const [body, why] of [['C:/Users/local/file', 'path'], ['http://user:pw@example.com', 'credential'],
+    ['https://example.org/art 后面还有 D:/local/test', 'path'], ['https://example.org/?q=' + 'z'.repeat(40), 'credential'],
+    ['登录凭证：仅为测试', 'credential'], ['token=mock', 'credential'], ['https://example.org?access_token=mock', 'credential'],
+    ['用户：问题\n助手：回答', 'conversation'], ['const x = 1;', 'code']]) {
+    a.change(original, body);
+    const status = await a.run();
+    assert.equal(status.published, 0);
+    assert.equal(status.issue, 'incomplete');
+    assert.deepEqual(status.details, { drink: 1, [why]: 1 }, body);
+    assert.deepEqual(status.reasons, { unsupported: 1, privacy: 1 });
+  }
+  a.change(original, '完成报销凭证整理；');
+  a.now.ms += 120_000;
+  await a.sync.tick(); await a.send(b); await b.run();
+  assert.equal(a.sync.status().issue, null);
+  assert.equal(a.sync.status().published, 1);
+  assert.ok(b.list().some(n => n.body === '完成报销凭证整理；'));
+});
+
+test('只在外机换色不改变原作者的正文来源，也不让新收到的正文混入后台整理', async t => {
+  const a = await machine(t), b = await machine(t);
+  const id = a.add('自己的笔记');
+  await a.enable(); await b.enable(); await a.send(b); await b.run();
+  const row = b.list()[0];
+  const saved = b.notes.savePlacement(b.user, { noteId: row.note_id, baseRow: row.row_version,
+    opId: randomUUID(), placement: { x: row.x, y: row.y, width: row.width, height: row.height, color: '#f8dce1' } });
+  assert.ok(!('error' in saved));
+  await b.run(); await b.send(a); assert.equal((await a.run()).received, 1);
+  assert.equal(a.notes.get(a.user, id)?.color, '#f8dce1');
+  assert.equal(a.notes.fromFolder!(a.user, 'note', id, 1), false);
+  assert.equal(b.notes.fromFolder!(b.user, 'note', row.note_id, 1), true);
+  b.change(row.note_id, '在另一台写的新正文');
+  await b.run(); await b.send(a); await a.run();
+  assert.equal(a.notes.fromFolder!(a.user, 'note', id, 2), true);
+});
+
+test('对话记手账跨日复用和分叉都保留订阅模型限制，不复制本机来源或新建自动跟进', async t => {
+  const a = await machine(t), b = await machine(t);
+  const p = createWorkPaper(a.db, a.notes, a.user);
+  p.apply(day, '本机范围', { title: '美术', text: '画好了雨中的车站。', tasks: [] });
+  const original = a.list()[0], next = '2026-11-29';
+  const clone = await a.notes.reuse(a.user, { opId: randomUUID(), noteId: randomUUID(), sourceId: original.note_id,
+    revision: original.content_rev, workDate: next, today: () => next });
+  assert.ok(!('error' in clone));
+  await a.enable(); await b.enable(); await a.send(b); assert.equal((await b.run()).received, 2);
+  const imported = b.notes.listByDate(b.user, next)[0];
+  assert.ok(!imported.source_id && b.notes.isWorkNote(b.user, imported.note_id));
+  assert.equal(createFolderWork(b.notes, b.user).describe(imported.note_id), undefined);
+  assert.equal((await b.run()).published, 0);
+  a.change(original.note_id, task('甲的改动'));
+  b.change(b.list()[0].note_id, task('乙的改动'));
+  await a.run(); await b.run(); await a.send(b);
+  assert.equal((await b.run()).conflicts, 1);
+  assert.equal(b.list().length, 2);
+  assert.ok(b.list().every(n => b.notes.isWorkNote(b.user, n.note_id)));
+  assert.equal(b.db.prepare('SELECT COUNT(*) n FROM work_papers').get()!.n, 1);
+});
+
 test('当天画板满只报告 limit，不越出边界或强行覆盖，腾出空位后重试', async t => {
   const a = await machine(t), b = await machine(t);
   a.add('等到有空位再摆');

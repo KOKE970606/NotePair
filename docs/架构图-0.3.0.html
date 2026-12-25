@@ -159,13 +159,15 @@ footer { color: var(--soft); font-size: 13px; }
     </div>
     <figcaption>Google Drive 虚拟盘报告零链接时，主机会逐级核对卷和文件身份。<code>published</code> 表示已放进本机目录。到另一台看 <code>received</code> 和实际记录才能确认收到。目录保留明文历史，仅限本人使用。</figcaption>
   </figure>
-  <p>每机按账号和配对标志记录条目映射、版本回执及项目指纹。仅交换通过校验的便利贴、任务、对话记手账成品、涂鸦板及附图、相纸与墙归档副本、标签和批注。先核对停用标志，缺父版本、缺附件或当天画板已满则等待重试。停用条目不重建，不远程删除已有本机副本。两边都改时分开保留。SQLite、凭证、机器路径、桌面布局、源码和原始对话不随目录传输。</p>
+  <p>每机按账号和配对标志记录条目映射、版本回执及项目指纹。仅交换通过校验的便利贴、任务、对话记手账成品、涂鸦板及附图、相纸与墙归档副本、标签和批注。先核对停用标志，缺父版本、缺附件或当天画板已满则等待重试。停用条目不重建，不远程删除已有本机副本。冲突照片与板图独立展示、改签，整组仍受删除保护。单机数据库、模型配置、桌面布局和原始会话不随目录传输。</p>
+  <p>私人目录按完整字节保存原图，包括 C2PA、EXIF、生成参数等明文元数据。发给模型的归档输入仍限去元数据的缩略图。CLI 以 <code>details</code> 分开报告隐私筛查、格式问题和仅本机保留的条目，不返回正文。</p>
+  <p>日历重算依据已保存的来源清单。沿复用链识别对话贴，派生贴跨机时携带 <code>journal=true</code>，冲突副本也保留订阅限制。相同配置文件的授权保存按请求顺序执行。</p>
   <p><strong>个人分支 · 对话记手账</strong>　正式单机版「我的 AI」→ 本机口令保护的 <code>/api/admin/work-journal</code>。GET 查开关、进度和计数。POST 分别处理 <code>workJournal</code>、<code>workLark</code> 开关组合和按两项数量清理当前账号旧报告。两项授权默认关闭，原开关不继承。熊 CLI 通过 <code>work status</code>、<code>work start</code>、<code>work clear-reports</code> 核对和操作。清理需单独确认。旧报告不再生成。</p>
   <p>Codex 与 Antigravity 本机对话、相关项目本人 Git 标题、另行授权的飞书 CLI 仅用 <code>search:message</code> 搜索本人发出的纯文本片段，在本机剔除会话标题与发送人（正文可能截断，不查详情、他人提及或附件） → 每小时增量和历史分批 → 本机筛选脱敏 → MiniMax 订阅模型 → 引用、状态原话及流程校验 → NoteStore 原生便利贴、三态待办和涂鸦板 → 月历每日整理。终答中的明确图片说明单独核对归档指纹，仅补未动副本的空批注。</p>
   <p><code>work_seen</code> 记片段摘要值，<code>work_papers</code> 和 <code>work_tasks</code> 记原件版本、主题与进度，<code>work_captions</code> 登记补注，<code>work_lark_cursor</code> 记带搜索版本的账号指纹和区间，旧版漏掉的窗口按原账号重查，已处理片段继续去重。原始对话不落库。人工改动、撕除或接力的原件停止自动跟进。额度已用达 85% 等一小时，异常十五分钟后重试，飞书异常单独提示，飞书直连断开后复核账号，同页重试一次，可沿用 Windows 已为该地址启用的本机回环代理。翻页中断或临近超时会缩短时段重查，不采用不完整的结果。旧窗口尚未写完时每小时仍查新消息，进度保留到写完。连续失败的前三次按分钟重试。首次等待登录时前十次每分钟复查。停用保留手账。</p>
   <p><strong>个人分支 · 生成图归档</strong>　在已安装的单机版「我的 AI」中分别开启，默认关闭。<code>personal-model</code> 保存 <code>codexPhotos</code> 和 <code>antigravityPhotos</code>，<code>settings</code> 返回合计进度。仅在已安装的单机版中通过私有连接开放 <code>/api/admin/photo-archive</code>。熊 CLI 的 <code>photo archive</code> 只查开关和进度，明确授权后才用 <code>--antigravity on</code> 开启新来源。检核与自部署主机不扫描。</p>
   <p>先处理 Codex 的 <code>generated_images/&lt;UUID&gt;</code> 自动命名 PNG，再处理 Antigravity 的 <code>~/.gemini/antigravity/brain/&lt;UUID&gt;</code> 中主题与毫秒时间戳符合规则的 JPG、PNG。核对保存时间，排除可疑截图、链接和嵌套目录。不读对话和上传目录。按拍摄日或生成日归档。</p>
-  <p>各来源从新到旧，本机跨来源查重 → 私有进程管道 <code>codex:preview</code> 与 <code>codex:jpeg</code> 重编无元数据缩略图 → 核对 MiniMax 订阅余量 → M3.1 Flash 筛选、去重、贴签 → 照片墙。最长边 448 像素，每批最多 4 张，批次间隔至少一分钟，不限每日次数。5 小时或周用量达到 85% 或查询失败暂停。</p>
+  <p>各来源从新到旧，本机跨来源查重，包含手贴相纸和仍被涂鸦板引用的图片 → 私有进程管道 <code>codex:preview</code> 与 <code>codex:jpeg</code> 重编无元数据缩略图 → 核对 MiniMax 订阅余量 → M3.1 Flash 筛选、去重、贴签 → 照片墙。最长边 448 像素，每批最多 4 张，批次间隔至少一分钟，不限每日次数。5 小时或周用量达到 85% 或查询失败暂停。</p>
   <p>本机按中英文整词表合并新归档的近义签。来源沿用原标签索引，详情与筛选单列，卡片和常用签只展示内容。手工贴签保持原文。历史图片随查询自动归类。如果要改写原标签，熊 CLI 仍须预览并经确认。</p>
   <p>图片副本沿用原图备份，<code>note_assets.wall_only=1</code> 隔离手账和每日整理。<code>codex_photo_results</code> 保存指纹与处理结果。旧库 <code>codex_photo_budget</code> 保留且停用。关闭开关或撕掉副本不改原图。</p>
   <p>开发检核用 <code>检核单机版.bat</code> → <code>check-solo.mjs</code> → <code>main.cjs --solo-check</code>。仅开发环境启用，每次在 <code>.tmp/solo-check/</code> 下开新目录，直接打开面板和设置，不启用收纳盒。收起面板时退出。</p>

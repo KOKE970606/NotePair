@@ -113,7 +113,7 @@ function sanitizeReason(reason: unknown, apiKey: string): string {
  * business 是调用编号（见 settings.ts 的 MODULES）：用这个调用自己配的模型，账本里也按它记。
  * 模拟档不走网络，用调用方给的 mock 算出结果。
  */
-type Completion = { business: string; prompt: string; mock: () => string; maxTokens?: number };
+type Completion = { business: string; prompt: string; mock: () => string; maxTokens?: number; journal?: boolean };
 export type Completer = (input: Completion) => Promise<string | null>;
 type ParsedCompletion<T> = Completion & {
   system?: () => string;
@@ -124,7 +124,7 @@ type ParsedCompletion<T> = Completion & {
 
 export type ModelRuntime = {
   /** 不给编号就是每日整理。 */
-  isConfigured(callId?: string): boolean;
+  isConfigured(callId?: string, journal?: boolean): boolean;
   summarize: Summarizer;
   complete: Completer;
   completeParsed<T>(input: ParsedCompletion<T>): Promise<T | null>;
@@ -141,8 +141,15 @@ export function createModelRuntime(opts: {
   const fetchImpl = opts.fetchImpl ?? (fetch as FetchLike);
   const now = opts.now ?? (() => new Date());
 
-  function configured(callId: string = DAILY_SUMMARY): boolean {
-    return isConfigured(loadSettings(settingsRoot), callId);
+  // 星标入库、标签汇总可以单独选模型。含对话来源时还要确认这次确实用同一个订阅模型。
+  function allowsJournal(settings: ReturnType<typeof loadSettings>, callId: string) {
+    return settings.gateway.provider === 'mock' || (subscriptionAccess(settings) === 'ready' &&
+      settings.businesses[callId].model.toLowerCase() === settings.businesses[DAILY_SUMMARY].model.toLowerCase());
+  }
+
+  function configured(callId: string = DAILY_SUMMARY, journal = false): boolean {
+    const settings = loadSettings(settingsRoot);
+    return isConfigured(settings, callId) && (!journal || allowsJournal(settings, callId));
   }
 
   /**
@@ -166,6 +173,11 @@ export function createModelRuntime(opts: {
     prompt: () => string;
   }): Promise<T | null> {
     const { settings } = input;
+    // 排队期间可能换网关。按这次请求实际使用的设置再核对一次，不能转给新服务商。
+    if (input.journal && !allowsJournal(settings, input.business)) {
+      input.onFailure?.('unavailable');
+      return null;
+    }
     const b = settings.businesses[input.business];
     const subscribed = input.business === DAILY_SUMMARY && subscriptionAccess(settings) === 'ready';
     const started = Date.now();
@@ -216,7 +228,7 @@ export function createModelRuntime(opts: {
           maxTokens,
           timeoutMs: subscribed ? Math.max(180_000, b.timeoutMs) : b.timeoutMs,
           reasoningEffort: subscribed ? 'low' : undefined,
-          fetchImpl: subscribed ? (url, init) => fetchImpl(url, { ...init, redirect: 'error' }) : fetchImpl,
+          fetchImpl: subscribed || input.journal ? (url, init) => fetchImpl(url, { ...init, redirect: 'error' }) : fetchImpl,
           deepSeekJson: /^deepseek-(flash|v4-pro)$/i.test(b.model),
         });
         promptTokens = r.promptTokens;
@@ -238,15 +250,11 @@ export function createModelRuntime(opts: {
   const summarize: Summarizer = async ({ draft, images = [], language = 'zh-CN', journal, onFailure }) => {
     const settings = loadSettings(settingsRoot);
     if (!isConfigured(settings)) return null; // 没配好：不调用、不记账
-    // 对话贴也会进日历整理，后来换成其他网关时不能把这一页转给新服务商。
-    if (journal && settings.gateway.provider !== 'mock' && subscriptionAccess(settings) !== 'ready') {
-      onFailure?.('unavailable');
-      return null;
-    }
     const b = settings.businesses[DAILY_SUMMARY];
     return invoke({
       settings,
       business: DAILY_SUMMARY,
+      journal,
       onFailure,
       draftKept: draft.trim().length > 0,
       // 推理型模型会从同一预算扣推理 token。便签纪要要留出完整 JSON 的输出空间。

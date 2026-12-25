@@ -993,6 +993,10 @@ test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知�
   assert.equal(kbWin.options.alwaysOnTop, undefined, '普通窗口，不置顶');
   h.ipc.emit('town:open-kb', h.event(board), { x: 300, y: 300 });
   assert.equal(h.windows.filter(w => w.loaded?.file?.endsWith('kb.html')).length, 1, '只开一扇');
+  const feel = h.handlers.get('town:feel');
+  assert.deepEqual(feel(h.event(kbWin)), feel(h.event(board)), '知识库主框架沿用小镇的动效参数');
+  assert.ok(feel(h.event(kbWin)).tear);
+  assert.equal(feel({ ...h.event(kbWin), senderFrame: {} }), null, '子框架不可借用知识库窗口');
   const ask = (win, req) => h.handlers.get('kb:call')(h.event(win), req);
   assert.deepEqual(await ask(kbWin, { method: 'GET', path: '/api/notes/kb/overview' }), { status: 200, data: { ok: true } });
   assert.deepEqual(await ask(board, { method: 'GET', path: '/api/notes/kb/overview' }), { status: 400, data: {} }, '小镇窗口不能借这条');
@@ -1007,6 +1011,7 @@ test('知识库窗口：只从小镇抽屉打开、只开一扇；只能问知�
   assert.equal(kbWin.isDestroyed(), false, '别的窗口收不了它');
   h.ipc.emit('kb:close', h.event(kbWin));
   assert.equal(kbWin.isDestroyed(), true);
+  assert.equal(feel(h.event(kbWin)), null, '已关的知识库窗口不能再读取动效参数');
   // 再开一扇，退出登录时跟着收起。
   h.ipc.emit('town:open-kb', h.event(board), { x: 100, y: 120 });
   const again = h.windows.at(-1);

@@ -3,6 +3,7 @@ import { listAntigravityImages, listCodexImages, photoDay, type CodexImage } fro
 import { PHOTO_BATCH, photoAccess, reviewCodexBatch, type Pause, type PhotoSource } from './codex-vision.ts';
 import type { FetchLike } from './gateway.ts';
 import type { NoteStore } from './notes.ts';
+import { visibleSketchReference } from './photo-wall.ts';
 import { reviewLanguage } from './review-language.ts';
 import { loadSettings } from './settings.ts';
 
@@ -38,11 +39,13 @@ function tracking(store: NoteStore, user: string) {
   };
 }
 
-// 也避开用户先前手贴的同一文件。只在本机比对同字节数的副本，不改标签，不送模型。
-async function onWall(store: NoteStore, user: string, data: Buffer, digest: string) {
+// 手贴相纸与仍在板上的图片只在本机按原字节比对，不改标签，不送模型。
+async function onWall(store: NoteStore, user: string, data: Buffer, digest: string, day: string) {
   if (store.getAsset(user, 'ai-' + digest)) return true; // 包括已撕掉的墓碑。
-  const rows = store.db.prepare("SELECT asset_id FROM note_assets WHERE user_id=? AND byte_size=? AND mime IN ('image/png','image/jpeg') " +
-    'AND note_id IS NULL AND wall_only=0 AND deleted=0 AND purged=0').all(user, data.length);
+  const rows = store.db.prepare(`SELECT a.asset_id FROM note_assets a
+    WHERE a.user_id=? AND a.byte_size=? AND a.mime IN ('image/png','image/jpeg')
+      AND a.wall_only=0 AND a.deleted=0 AND a.purged=0
+      AND (a.note_id IS NULL OR (a.work_date<=? AND ${visibleSketchReference()}))`).all(user, data.length, day);
   for (const row of rows) {
     const file = await store.readAsset(user, String(row.asset_id));
     if (file?.data.equals(data)) return true;
@@ -74,7 +77,7 @@ export function createCodexArchive(options: {
     }
   }
 
-  async function takeBatch({ source: origin, files: queue }: SourceQueue) {
+  async function takeBatch({ source: origin, files: queue }: SourceQueue, day: string) {
     const batch: Photo[] = [];
     // 遇到大批重复文件也要让出主机，下一轮再继续。
     const count = Math.min(24, queue.length);
@@ -84,7 +87,7 @@ export function createCodexArchive(options: {
       const data = await source.read();
       if (!data) continue; // 源文件尚未写完或发生替换，下次枚举重新判断。
       const digest = sha(data);
-      if (log!.digests.has(digest) || await onWall(store, user, data, digest)) {
+      if (log!.digests.has(digest) || await onWall(store, user, data, digest, day)) {
         record(source.key, digest, '', false);
         continue;
       }
@@ -136,7 +139,7 @@ export function createCodexArchive(options: {
     const queue = queues[0];
     if (!queue) return 'idle';
     const { source } = queue;
-    const batch = await takeBatch(queue);
+    const batch = await takeBatch(queue, day);
     if (!ready(source)) return 'off';
     if (batch.length) {
       const answer = await reviewCodexBatch(root, reviewLanguage(store.db, user), batch.map(b => b.jpeg),
@@ -147,7 +150,7 @@ export function createCodexArchive(options: {
         const { digest, data, key, preview, date, mime } = photo;
         const tags = answer[n];
         let kept = false;
-        if (tags && !(await onWall(store, user, data, digest))) {
+        if (tags && !(await onWall(store, user, data, digest, day))) {
           const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
           const saved = await store.createWallPhoto(user, {
             assetId: 'ai-' + digest, data, workDate: date, tags, caption: '',

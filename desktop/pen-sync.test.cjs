@@ -99,13 +99,18 @@ test('桌面未就绪时只读查询立即提示，主动同步允许原有送�
 });
 
 test('两端不转发异常原文、内部字段或伪造状态，启停开关必须吻合', async () => {
+  const focused = createPen({ ...options, folderSync: async () => Response.json({
+    ...done, details: { path: 1, credential: 1, fileName: folder, other: 1 },
+  }) });
+  assert.deepEqual((await focused(status)).details, { path: 1, credential: 1 });
   for (const code of [400, 404, 409, 503, 500]) {
     const pen = createPen({ ...options, folderSync: async () => Response.json(extra, { status: code }) });
     await assert.rejects(pen(enable), e => e.message === (SYNC_ERRORS[code] || SYNC_ERRORS.unknown));
   }
   const hidden = e => e.message === SYNC_ERRORS.unknown;
   for (const delta of [{ state: 'off' }, { lastRun: folder }, { state: '内部' }, { enabled: 1 }, { reasons: null },
-    { reasons: { privacy: '秘密' } }, { issue: '内部' }, { received: 1.2 }, { pending: -1 }, { skipped: '2' }, { conflicts: null },
+    { reasons: { privacy: '秘密' } }, { details: { image: folder } }, { details: null }, { details: [] },
+    { issue: '内部' }, { received: 1.2 }, { pending: -1 }, { skipped: '2' }, { conflicts: null },
     { published: Number.MAX_SAFE_INTEGER + 1 }, { invalid: false }, { receivedTotal: 0 }, { conflictTotal: 9 }])
     await assert.rejects(createPen({ ...options, folderSync: async () => Response.json({ ...done, ...delta }) })(status), hidden);
   for (const folderSync of [async () => { throw Error(folder); }, async () => new Response(folder)])

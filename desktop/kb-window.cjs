@@ -109,6 +109,7 @@ function createKbWindow({
 
   return {
     open,
+    fromKb,
     close,
     destroy,
     closeIfOpen,

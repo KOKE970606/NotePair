@@ -254,7 +254,10 @@ try {
   // 只在临时启动器中观察窗口、记录菜单回调和替代屏幕光标。
   await writeFile(join(fixture, 'entry.cjs'), `
     const { app, BrowserWindow, Menu, clipboard, screen, session } = require('electron');
-    let menu;
+    // 隔离启动器拦截纯文本复制，不读写用户的系统剪贴板。
+    let menu, copied = '';
+    clipboard.writeText = text => { copied = text; };
+    clipboard.readText = () => copied;
     const popup = Menu.prototype.popup;
     Menu.prototype.popup = function (...args) {
       menu = this;
@@ -279,7 +282,7 @@ try {
       focused: suffix => BrowserWindow.getFocusedWindow()?.webContents.getURL().endsWith(suffix),
       focusBoard: () => findWindow('town.html')?.focus(),
       menuLabels: () => menu?.items.map(item => item.label),
-      clipboard: () => clipboard.readText(),
+      clipboard: () => copied,
       request: path => session.defaultSession.fetch(${expr(base)} + path, { credentials: 'include' })
         .then(response => response.ok ? response.json() : null),
       assetHex: async id => {
@@ -614,7 +617,8 @@ async function verifyLetters(board) {
   })()`));
   // 「新版」包裹平时藏着（有更新时才出来），只数看得见的。
   const nav = await board.eval("Array.from(document.querySelectorAll('.bar nav button')).filter(b => !b.hidden).map(b => b.id)");
-  assert.deepEqual(nav, ['openHandbook', 'letters', 'exit', 'hide'], '右上角一排：手册、信封、门、「—」');
+  assert.deepEqual(nav, ['paperPlane', 'openHandbook', 'letters', 'exit', 'boardSize', 'hide'],
+    '右上角依次为纸飞机、手册、信封、账号、最大化和收起');
   assert.equal(await board.eval("!!document.querySelector('#kit #letters, .more-menu #letters')"), false);
 
   await board.eval("document.getElementById('letters').click()");
@@ -1177,10 +1181,12 @@ async function verifyDesktopNote(app, board) {
     return ['.fold', '.unfold', '.more', '.recycle', '.resize'].filter(q => visible(document.querySelector(q)));
   })()`);
   assert.deepEqual(await floatTools(), ['.fold', '.more', '.recycle', '.resize']);
-  await floating.eval("document.querySelector('.more').click()");
-  const floatMenu = await floating.eval("[...document.querySelectorAll('.more-menu .menu-item span')].map(s => s.textContent)");
+  const toolMenu = noteSelector(note.id) + '.menu-open .more-menu';
+  await floating.eval(`document.querySelector(${expr(noteSelector(note.id) + ' .more')}).click()`);
+  const floatMenu = await floating.eval(`[...document.querySelectorAll(${expr(toolMenu + ' .menu-item')})]
+    .filter(button => button.getClientRects().length).map(button => button.getAttribute('aria-label'))`);
   assert.equal(floatMenu.filter(label => label === '撕掉').length, 1, '展开的桌面便利贴应有一个撕掉入口');
-  await floating.eval("document.querySelectorAll('.swatch')[1].click()");
+  await floating.eval(`document.querySelectorAll(${expr(toolMenu + ' .swatch')})[1].click()`);
   await waitFor('桌面贴也能换色', async () => (await noteState(board)).items.find(row => row.id === note.id)?.color === '#f8dce1');
 
   // 长贴连按回车：只滚贴自己的内容，纸的上沿和按钮一直在窗口里。
@@ -1308,14 +1314,18 @@ async function verifyWaterAndCopy(app, board) {
   await waitFor('要点收起', () => board.eval(`document.querySelectorAll(${expr(selector + ' p.tucked')}).length === 1`));
   await board.eval(`document.querySelector(${expr(selector)}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
   await board.eval(`document.querySelector(${expr(selector + ' .tools .more')}).click()`);
-  await board.eval(`[...document.querySelectorAll(${expr(selector + ' .more-menu .menu-item')})].find(b => b.textContent.includes('复制')).click()`);
+  await board.eval(`document.querySelector(${expr(selector + ' .more-menu [data-menu-icon="copySignAdd"]')}).click()`);
+  const sign = expr(selector + ' .copy-sign');
+  await waitFor('添加复制签', () => board.eval(`document.querySelector(${sign})?.getClientRects().length === 1`));
+  assert.equal(await app.main.eval('globalThis.seg1.clipboard()'), '', '添加复制签不会直接复制');
+  await board.eval(`document.querySelector(${sign}).click()`);
   const copied = await waitFor('复制进剪贴板', async () => {
     const text = await app.main.eval('globalThis.seg1.clipboard()');
     return text.startsWith('复制这张') ? text : null;
   });
   assert.equal(copied, '复制这张\n☐ 第一件\n　　○ 收着的要点', '复制含收起的要点，☐ 和缩进照原样');
   await board.eval(`window.doubearTown.remove(${expr(note.id)})`);
-  console.log('PASS 「⋯」里复制整张贴的纯文本，收起的要点也在');
+  console.log('PASS 「⋯」添加复制签，点签复制整张贴的纯文本，收起的要点也在');
 
   // 日期在顶栏左边；顶栏下面左边是二级抽屉，右边是常驻文具
   const layout = await board.eval(`(() => {
@@ -1457,7 +1467,8 @@ async function verifyKb(app, board) {
   console.log('PASS 格式纸条里给一行打星，星的编号存进主机');
 
   // 抽屉第三排：按住知识库图标真的拖出来，松手处开知识库窗口。
-  const kbTarget = ({ url }) => url.endsWith('/kb.html');
+  // 抽屉动画开启时，窗口会携带 paperStart 查询参数。
+  const kbTarget = ({ url }) => url.startsWith('file:') && new URL(url).pathname.endsWith('/kb.html');
   assert.equal((await targets(app.port)).filter(kbTarget).length, 0, '开始时没有知识库窗口');
   await board.eval("document.getElementById('drawerPull').click()");
   await waitFor('抽屉里有知识库图标', () => board.eval(`(() => { const kbIcon = document.getElementById('shelfKb');
@@ -1503,7 +1514,9 @@ async function verifyKb(app, board) {
   const today = (await noteState(board)).today;
   const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
   await board.eval(`window.doubearTown.view(${expr(yesterday)})`);
-  await waitFor('小镇先翻到昨天', async () => (await noteState(board))?.viewDate === yesterday);
+  // 主进程已换日时，画板可能还在显示今天。等原件从画板上退场，再从知识库找回。
+  await waitFor('小镇先翻到昨天', async () => (await noteState(board))?.viewDate === yesterday
+    && await board.eval(`document.body.classList.contains('is-history') && !document.querySelector(${expr(selector)})`));
   await kb.eval(`document.querySelector('#kbPage .kb-item button[aria-label="回到原文"]').click()`);
   await waitFor('小镇翻回那天、选中原件', async () => (await noteState(board))?.viewDate === today
     && await board.eval(`document.querySelector(${expr(selector)})?.classList.contains('is-selected')`));

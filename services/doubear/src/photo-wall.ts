@@ -10,15 +10,18 @@ import { isPhotoSource, photoDimension, photoTopics, PHOTO_TOPICS } from './phot
 // 历史和新相纸用同一个索引。游标只定位，不决定账号或数据范围。
 const VISIBLE = 'a.user_id = ? AND a.work_date <= ? AND a.note_id IS NULL AND a.deleted = 0';
 // 附件上传在前、正文保存随后，移除组件也会保留原件以便撤销。只认当下同账号、同日、同板实际使用的图片。
-function visibleSources() {
-  return `a.user_id = ? AND a.work_date <= ? AND a.deleted = 0 AND a.purged = 0 AND
-    (a.note_id IS NULL OR EXISTS (
+export function visibleSketchReference() {
+  return `EXISTS (
       SELECT 1 FROM notes n, json_each(CASE WHEN json_valid(n.body) THEN n.body END, '$.shapes') shape
       WHERE n.user_id = a.user_id AND n.note_id = a.note_id AND n.work_date = a.work_date
         AND n.deleted = 0 AND n.format_version = 1 AND n.color = '${SKETCH_COLOR}'
         AND CASE WHEN json_valid(n.body) THEN json_extract(n.body, '$.kind') = 'sketch' AND json_extract(n.body, '$.v') = 1 END
         AND shape.type = 'object' AND json_extract(shape.value, '$.kind') = 'image'
-        AND json_extract(shape.value, '$.assetId') = a.asset_id))`;
+        AND json_extract(shape.value, '$.assetId') = a.asset_id)`;
+}
+function visibleSources() {
+  return `a.user_id = ? AND a.work_date <= ? AND a.deleted = 0 AND a.purged = 0 AND
+    (a.note_id IS NULL OR ${visibleSketchReference()})`;
 }
 const invalid = (error: string): ApiResult => ({ status: 400, body: { error, code: 'invalid' } });
 const conflict = (error: string): ApiResult => ({ status: 409, body: { error, code: 'conflict' } });
@@ -204,6 +207,25 @@ async function sourceDigest(store: NoteStore, row: Source) {
   }
 }
 
+// 同步分叉后，两份相纸可能只有批注和标签不同。先按全部同图判断删除保护，
+// 再按副本归属分开展示和改签。涂鸦板以整张板接收，附件随所属的板分开。
+function separateFolderCopies(store: NoteStore, groups: WallGroup[]): WallGroup[] {
+  if (!groups.some(g => g.members.length > 1) ||
+      !store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='folder_entries'").get()) return groups;
+  const copy = store.db.prepare('SELECT 1 FROM folder_entries WHERE user_id=? AND kind=? AND id=? AND copy=1 LIMIT 1');
+  return groups.flatMap(group => {
+    if (group.members.length === 1) return [group];
+    const branches = new Map<string, Source[]>();
+    for (const row of group.members) {
+      const branch = copy.get(row.user_id, 'photo', row.asset_id) ? 'photo:' + row.asset_id
+        : row.note_id && copy.get(row.user_id, 'note', row.note_id) ? 'note:' + row.note_id : '';
+      if (!branches.has(branch)) branches.set(branch, []);
+      branches.get(branch)!.push(row);
+    }
+    return [...branches.values()].map(members => ({ members, protected: group.protected }));
+  });
+}
+
 // 只给同字节数候选算摘要。原图不可核实时独立展示，绝不用文件名或尺寸代替内容判断。
 // 读文件不占数据库事务。异步回来后重查可见关系和标签，再同步完成分组及本次操作。
 async function withWallGroups(store: NoteStore, user: string, today: string, size: number | undefined,
@@ -231,7 +253,7 @@ async function withWallGroups(store: NoteStore, user: string, today: string, siz
         group.protected ||= row.note_id !== null || groups.has(key) || hash === null;
         groups.set(key, group);
       }
-      return use([...groups.values()].filter(group => group.members.length));
+      return use(separateFolderCopies(store, [...groups.values()].filter(group => group.members.length)));
     }
     for (let i = 0; i < candidates.length; i += 4) {
       await Promise.all(candidates.slice(i, i + 4).map(async row => {

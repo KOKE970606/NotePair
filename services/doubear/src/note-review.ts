@@ -157,7 +157,8 @@ export class NoteReview {
       if (manual || !store.fromFolder?.(user, kind, id, rev)) return true;
       if (!prior) {
         const saved = NoteReview.saved(store.db, user, date);
-        prior = saved?.result_json ? JSON.parse(saved.source_json) as Source : { notes: [], photos: [] };
+        // 重算会先清空旧结果。生成中和失败重试时，仍按已纳入的来源逐条核对。
+        prior = saved ? JSON.parse(saved.source_json) as Source : { notes: [], photos: [] };
       }
       return kind === 'note' ? prior.notes.some(n => n.noteId === id) : prior.photos.some(p => p.assetId === id);
     }
@@ -286,7 +287,7 @@ export class NoteReview {
       const date = daysBefore(today, days);
       const rows = this.notes.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
       for (const row of rows) {
-        if (row.note_id === planId(date) || row.note_id.startsWith('wj-') ||
+        if (row.note_id === planId(date) || this.notes.isWorkNote(user, row.note_id) ||
             isDrinkColor(row.color) || isSketchColor(row.color) || noteFlags(row).skipReview) continue;
         const line = noteView(row).plainText.split('\n').map(text => text.replace(/\s+/g, ' ').trim()).find(text => text.length >= 4 && text.length <= 40);
         if (line) return english ? `${englishLabel}, you wrote “${line}”` : `${label}，你写过：「${line}」`;
@@ -316,7 +317,7 @@ export class NoteReview {
     const draft = source.notes.filter(note => note.text).map(note => note.sketch ? note.text : this.marked(user, note.noteId, note.text)).join('\n\n');
     const images = source.photos.map(photo => ({ date: photo.date, note: photo.note }));
     if (!draft && !images.some(image => image.note)) return { summary: language === 'en' ? 'Photos from this day.' : '这一天留下了照片。', carry: '' };
-    const journal = source.notes.some(note => note.noteId.startsWith('wj-'));
+    const journal = source.notes.some(note => this.notes.isWorkNote(user, note.noteId));
     try { return await this.summarize({ draft, date, images, language, ...(journal && { journal: true }), ...(onFailure && { onFailure }) }); }
     catch { return null; }
   }

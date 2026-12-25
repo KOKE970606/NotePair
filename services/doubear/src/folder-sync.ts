@@ -44,7 +44,7 @@ export function createFolderSync({ root, notes, user, now = Date.now, prepare }:
 
   function status() {
     const state = !enabled() ? 'off' : current ? 'running' : issue && issue !== 'incomplete' ? 'error' : 'idle';
-    return { enabled: enabled(), state, lastRun, issue, ...progress, reasons: { ...progress.reasons } };
+    return { enabled: enabled(), state, lastRun, issue, ...progress, reasons: { ...progress.reasons }, details: { ...progress.details } };
   }
 
   async function run(pair: Target) {
@@ -63,7 +63,7 @@ export function createFolderSync({ root, notes, user, now = Date.now, prepare }:
       if (!active()) return;
       await exchange.run(pair.space, files, active, report);
       if (!active()) return;
-      if (report.invalid || report.pending || report.reasons.unavailable) issue = 'incomplete';
+      if (report.invalid || report.pending || report.reasons.privacy || report.details.image || report.details.format) issue = 'incomplete';
     } catch (err) {
       if (active()) issue = (err as Error).message === 'limit' ? 'limit' : opening ? 'folder' : 'storage';
     } finally {

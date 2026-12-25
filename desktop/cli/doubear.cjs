@@ -25,7 +25,7 @@ function syncRequest({ command, folder, confirm }) {
       folder.slice(3).split(/[\\/]/).some(part => /[. ]$/.test(part)))
     throw Error('请用 --folder 指定本机已有专用文件夹的绝对路径');
   if (confirm !== true)
-    throw Error('先确认私人目录及新旧手账、任务、涂鸦板和照片原图副本等将以明文交换，再用 --confirm 确认');
+    throw Error('先确认私人目录及新旧手账、任务、涂鸦板和照片原图副本（含完整元数据）等将以明文交换，再用 --confirm 确认');
   return { action: 'enable', folder, confirm };
 }
 
@@ -50,8 +50,17 @@ function syncReceipt(value, command, desktopPending = value?.desktopPending) {
     if (!count(reasons[key])) throw Error(SYNC_ERRORS.unknown);
     counts[key] = reasons[key];
   }
+  const details = {};
+  if (value.details !== undefined) {
+    if (!value.details || typeof value.details !== 'object' || Array.isArray(value.details)) throw Error(SYNC_ERRORS.unknown);
+    for (const key of ['credential', 'path', 'conversation', 'code', 'drink', 'decoration', 'automatic', 'ownership', 'image', 'format']) {
+      if (!Object.hasOwn(value.details, key)) continue;
+      if (!count(value.details[key])) throw Error(SYNC_ERRORS.unknown);
+      details[key] = value.details[key];
+    }
+  }
   return { enabled, state, lastRun, published, received, conflicts, skipped, pending, invalid, issue,
-    publishedTotal, receivedTotal, conflictTotal, reasons: counts, desktopPending };
+    publishedTotal, receivedTotal, conflictTotal, reasons: counts, ...(value.details && { details }), desktopPending };
 }
 
 // 管道两端都只返回开关和计数。即使主机以后扩充设置，也不把别的字段带给调用者。

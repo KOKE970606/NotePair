@@ -1,16 +1,17 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
-import { createFolderContent, type FolderContent, type FolderRef } from './folder-content.ts';
+import { createFolderContent, type FolderContent, type FolderRef, type LocalReason } from './folder-content.ts';
 import { HEX, MAX_EVENT, sha, type openFolder } from './folder-files.ts';
-import { privateContent } from './folder-privacy.ts';
+import { privateContent, type PrivacyReason } from './folder-privacy.ts';
 import { createFolderWork, folderWorkKey, validFolderWorkBody, type FolderWork } from './folder-work.ts';
 import { SKETCH_COLOR, type NoteStore } from './notes.ts';
 
-type Value = { content: FolderContent; work?: FolderWork };
+type Value = { content: FolderContent; work?: FolderWork; journal?: true };
 type Change = { v: 1; item: string; parent: string | null; value: Value | null };
 type Link = FolderRef & { item: string; head: string; base: string; copy: number };
 type Files = Awaited<ReturnType<typeof openFolder>>;
 type Reason = 'privacy' | 'unsupported' | 'unavailable' | 'protected' | 'deleted' | 'conflict' | 'malformed' | 'missing' | 'limit';
+type Detail = PrivacyReason | LocalReason;
 type Result = 'published' | 'received' | 'conflict' | 'same' | 'blocked';
 const digest = (obj: unknown) => sha(JSON.stringify(obj));
 
@@ -24,16 +25,24 @@ export function newProgress() {
   return {
     published: 0, received: 0, conflicts: 0, skipped: 0, pending: 0, invalid: 0,
     publishedTotal: 0, receivedTotal: 0, conflictTotal: 0, reasons: {} as Partial<Record<Reason, number>>,
+    details: {} as Partial<Record<Detail, number>>,
   };
 }
 type Progress = ReturnType<typeof newProgress>;
 
+class PrivateEntry extends Error {
+  readonly detail: PrivacyReason;
+  constructor(detail: PrivacyReason) { super('privacy'); this.detail = detail; }
+}
+
 function validateValue(value: Value) {
-  if (!value || typeof value !== 'object' || Object.keys(value).some(k => k !== 'content' && k !== 'work')) throw Error();
+  if (!value || typeof value !== 'object' || Object.keys(value).some(k => k !== 'content' && k !== 'work' && k !== 'journal')) throw Error();
   const { content, work } = value;
+  if (value.journal !== undefined && (value.journal !== true || work !== undefined || content.kind !== 'note')) throw Error();
   if (work !== undefined && (content.kind !== 'note' || !validFolderWorkBody(work, content.body, content.format) ||
       (content.color === SKETCH_COLOR) !== (work.kind === 'board'))) throw Error();
-  if (privateContent(content)) throw Error('privacy');
+  const detail = privateContent(content);
+  if (detail) throw new PrivateEntry(detail);
 }
 
 function decode(data: Buffer, validate: (v: unknown) => string[]) {
@@ -98,8 +107,9 @@ export function createExchange(notes: NoteStore, user: string) {
     const dead = (item: string) => !!tombstone.get(...args, item);
     const held = new Set<string>();
 
-    function count(key: Reason, n = 1) {
+    function count(key: Reason, n = 1, detail?: Detail) {
       if (!n) return;
+      if (detail) report.details[detail] = (report.details[detail] || 0) + n;
       report.reasons[key] = (report.reasons[key] || 0) + n;
       if (key === 'malformed') report.invalid += n;
       else if (key === 'missing' || key === 'limit' || key === 'unavailable') report.pending += n;
@@ -117,7 +127,9 @@ export function createExchange(notes: NoteStore, user: string) {
       const entry = adapter.read(ref);
       if (entry.state !== 'live') return entry;
       const meta = ref.kind === 'note' ? work.describe(ref.id) : undefined;
-      const value = { content: entry.content, ...(meta && { work: meta }) };
+      // 「带到今天」没有自动跟进的索引。只同步其模型限制，不传机器上的复用链或原会话。
+      const journal = !meta && ref.kind === 'note' && notes.isWorkNote(user, ref.id);
+      const value: Value = { content: entry.content, ...(meta && { work: meta }), ...(journal && { journal: true }) };
       return { state: 'live' as const, value, base: digest(value), blobs: () => entry.blobs };
     }
 
@@ -127,7 +139,7 @@ export function createExchange(notes: NoteStore, user: string) {
       if (link && dead(link.item)) return count('deleted');
       const entry = snapshot(ref);
       if (entry.state === 'missing') return count('unavailable');
-      if (entry.state === 'unsupported') return count(entry.reason || 'unsupported');
+      if (entry.state === 'unsupported') return count('unsupported', 1, entry.detail);
       const deleted = entry.state === 'deleted';
       if (deleted && (!link?.head || link.copy)) return;
       if (!deleted && link?.base === entry.base) return;
@@ -135,7 +147,7 @@ export function createExchange(notes: NoteStore, user: string) {
       const value = deleted ? null : entry.value;
       if (value) {
         try { validateValue(value); }
-        catch (err) { return count((err as Error).message === 'privacy' ? 'privacy' : 'unsupported'); }
+        catch (err) { return err instanceof PrivateEntry ? count('privacy', 1, err.detail) : count('unsupported', 1, 'format'); }
       }
       const content = value?.content;
       const item = link?.item || (content?.kind === 'photo' && content.wall ? sha('wall:' + content.image.hash)
@@ -144,7 +156,7 @@ export function createExchange(notes: NoteStore, user: string) {
       if (dead(item)) return count('deleted');
       const change: Change = { v: 1, item, parent: link?.head || null, value };
       const data = Buffer.from(JSON.stringify(change));
-      if (data.length > MAX_EVENT) return count('unsupported');
+      if (data.length > MAX_EVENT) return count('unsupported', 1, 'format');
       const hash = sha(data);
       if (!link) {
         // 在文件写入前预约身份。中断后同一原件重放，仍产生同一版本。
@@ -223,16 +235,18 @@ export function createExchange(notes: NoteStore, user: string) {
           return;
         }
       }
-      if (!ref) ref = { kind: content.kind, id: !copy && wall ? wallId : (!copy && meta ? 'wj-' : 'fs-') + randomUUID() };
+      // 冲突副本不参加自动跟进，但仍属于对话记手账，只能沿用该来源的模型授权。
+      if (!ref) ref = { kind: content.kind, id: !copy && wall ? wallId : (meta || value.journal ? 'wj-' : 'fs-') + randomUUID() };
+      // 换纸色或只改同图的标签不改变本机正文版本，不应把自己写的原稿改判成外机成品。
+      const revision = (at: FolderRef) => at.kind === 'note' ? notes.get(user, at.id)?.content_rev : notes.getAsset(user, at.id)?.row_version;
+      const previous = revision(ref);
       if (!same) adapter.apply(ref, content, blobs);
       if (!copy && meta) work.record(ref.id, meta, before);
       const after = snapshot(ref);
       if (after.state !== 'live') throw Error();
       save.run(...args, ref.kind, ref.id, item, hash, after.base, Number(copy));
-      if (!same) {
-        const rev = ref.kind === 'note' ? notes.get(user, ref.id)!.content_rev : notes.getAsset(user, ref.id)!.row_version;
-        stamp.run(rev, ...args, ref.kind, ref.id);
-      }
+      const rev = revision(ref);
+      if (!same && rev !== undefined && rev !== previous) stamp.run(rev, ...args, ref.kind, ref.id);
       remember(change, hash, same ? 'same' : copy && !head?.copy ? 'conflict' : 'received');
     }
 
@@ -251,7 +265,7 @@ export function createExchange(notes: NoteStore, user: string) {
       if (!data || !active()) return count('missing');
       let decoded;
       try { decoded = decode(data, adapter.validate); }
-      catch (err) { return count((err as Error).message === 'privacy' ? 'privacy' : 'malformed'); }
+      catch (err) { return err instanceof PrivateEntry ? count('privacy', 1, err.detail) : count('malformed'); }
       const { change, hashes } = decoded;
       if (files.tombstones.get(hash) !== (change.value === null ? change.item : undefined)) return count('malformed');
       if (change.value && held.has(change.item)) return;
@@ -279,7 +293,7 @@ export function createExchange(notes: NoteStore, user: string) {
       try { notes.tx(() => receive(change, hash, blobs)); }
       catch (err) {
         const message = (err as Error).message;
-        return count(message === '当天画板已满' ? 'limit' : message === 'privacy' ? 'privacy' : 'unavailable');
+        return count(message === '当天画板已满' ? 'limit' : 'unavailable');
       }
       enqueue(hash);
     }
@@ -292,16 +306,16 @@ export function createExchange(notes: NoteStore, user: string) {
       // 标志内容还在下载或已损坏时只隔离这个编号。不让先到的历史在新库中永久复活。
       if (!dead(item)) held.add(item);
     }
-    count('unsupported', Number(db.prepare('SELECT COUNT(*) n FROM board_stickers WHERE user_id=? AND body IS NOT NULL').get(user)!.n));
+    count('unsupported', Number(db.prepare('SELECT COUNT(*) n FROM board_stickers WHERE user_id=? AND body IS NOT NULL').get(user)!.n), 'decoration');
     count('unsupported', Number(db.prepare('SELECT COUNT(*) n FROM folder_entries e JOIN note_assets a ' +
       "ON a.user_id=e.user_id AND a.asset_id=e.id WHERE e.user_id=? AND e.space=? AND e.kind='photo' AND a.note_id IS NOT NULL")
-      .get(...args)!.n));
+      .get(...args)!.n), 'ownership');
     let n = 0;
     for (const ref of adapter.list()) {
       if (!active()) return;
       if (++n % 40 === 0) await setImmediate();
       try { await publish(ref); }
-      catch (err) { count((err as Error).message === 'privacy' ? 'privacy' : 'unavailable'); }
+      catch { count('unavailable'); }
     }
     for (const hash of files.events) if (!files.tombstones.has(hash) && !seen(hash)) queue.push(hash);
     for (let i = 0; i < queue.length && active(); i++) await incoming(queue[i]);
