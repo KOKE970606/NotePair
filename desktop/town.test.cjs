@@ -333,6 +333,53 @@ test('town:doodle-template 透传合法语言、缺省回退简中、拒绝非�
   );
 });
 
+test('整张纸剪切只挪一次，复制可续贴，撤销不会带走编辑过的副本', async t => {
+  const h = setup(t);
+  Object.assign(h.store.state, { accountName: '小雨', templateScope: '本机小雨' });
+  h.controller.show();
+  const event = h.event(h.windows[0]);
+  const original = await h.add({ body: '散步', x: 90, y: 8600 });
+  const data = { token: '10000000-fafa-4fee-8888-111111111111', owner: '小雨', workDate: h.store.state.today };
+  const copy = (cut, sender = event) => h.ipc.emit('town:paper-copy', sender, { ...data, id: original.id, cut });
+  const paste = (props, sender = event) => h.handlers.get('town:paper-paste')(sender, { ...data, x: 40, y: 60, ...props });
+  const undo = id => h.handlers.get('town:paper-undo')(event, { ...data, id });
+  const subframe = { ...event, senderFrame: {} };
+  copy(true, subframe);
+  assert.equal((await paste()).ok, false);
+  copy(true);
+  for (const props of [{ token: '旧' }, { owner: '别人' }, { workDate: '2026-11-08' }, { y: 20001 }, { x: NaN }]) {
+    assert.equal((await paste(props)).ok, false);
+  }
+  assert.equal((await paste({}, subframe)).ok, false);
+  assert.equal(h.store.patches.length, 0);
+  assert.deepEqual(await paste(), { ok: true, id: original.id, cut: true });
+  assert.equal(original.y, 60);
+  assert.equal((await paste()).ok, false);
+  assert.equal(undo(original.id).ok, true);
+  assert.deepEqual([original.x, original.y], [90, 8600]);
+  copy(true);
+  h.ipc.emit('town:paper-cancel', event, data.token);
+  assert.equal((await paste()).ok, false);
+  copy(true);
+  h.store.publish({ templateScope: '另一台主机' });
+  assert.equal((await paste()).ok, false);
+  h.store.duplicatePaper = async (id, at, valid) => {
+    assert.equal(id, original.id);
+    assert.ok(valid());
+    return { ok: true, id: (await h.add({ ...at, body: original.body })).id };
+  };
+  copy(false);
+  const a = await paste(), b = await paste({ y: 78 });
+  assert.ok(a.ok && b.ok && a.id !== b.id);
+  assert.equal(undo(a.id).ok, false);
+  assert.ok(undo(b.id).ok);
+  h.store.patch(a.id, { body: '散步和喝茶' });
+  assert.equal(undo(a.id).ok, false);
+  assert.deepEqual(h.store.removed, [b.id]);
+  h.store.patch(original.id, { body: '已经变了' });
+  assert.equal((await paste()).ok, false);
+});
+
 test('涂鸦板组件复制只读原板，跨板和重复粘贴不串账号，箭头副本不再牵住原图', async t => {
   const h = setup(t);
   h.store.state.accountName = '小雨';
@@ -2278,6 +2325,166 @@ if (process.argv.includes('--browser')) test('涂鸦板 Ctrl 滚轮锚定原稿�
   await page.keyboard.press('z');
   await page.keyboard.up('Control');
   assert.equal(await note.locator('.stroke-path').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('面板边缘滚动上下对称，小屏缩窄触发区，低速和高速不随刷新率改变', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const rect = { left: 0, right: 1200, top: 120, bottom: 880, height: 760 };
+  let top, next;
+  const viewport = {
+    getBoundingClientRect: () => rect, clientHeight: rect.height,
+    get scrollTop() { return top; }, set scrollTop(value) { top = Math.round(value); },
+  };
+  const env = {
+    state: { detached: [] }, viewport, board: { style: {}, offsetHeight: 6000 },
+    requestAnimationFrame(fn) { next = fn; return 1; }, updateDraggedItem() {},
+  };
+  require('node:vm').runInNewContext(source.slice(source.indexOf('function dragScrollSpeed('), source.indexOf('function endGesture(')), env);
+  const speed = (x, y, area, current = {}) => env.dragScrollSpeed(x, y, area, current);
+  assert.equal(speed(200, 240, rect), 0);
+  assert.equal(speed(200, 760, rect), 0);
+  assert.equal(speed(200, 880, rect), 1520);
+  const small = { ...rect, top: 0, bottom: 320, height: 320 };
+  assert.equal(speed(200, 80, small), 0);
+  assert.equal(speed(200, 40, small), -240);
+  const moving = (direction, above, below) => ({ point: { direction }, paperEdges: { above, below } });
+  assert.equal(speed(200, 550, rect, moving(1, 10, 270)), 570, '底边距底 60px，抓点仍距底 330px');
+  assert.equal(speed(200, 450, rect, moving(-1, 270, 10)), -570, '从相纸下方抓起，上拖看纸顶');
+  assert.equal(speed(200, 720, rect, moving(1, 10, 270)), 1520, '纸底越界也不超过两屏每秒');
+  assert.equal(speed(200, 720, rect, moving(-1, 10, 270)), 0, '反向时不能继续向下');
+  assert.equal(speed(200, 720, rect, moving(0, 10, 270)), 0, '横移时不启动');
+  assert.equal(speed(-1, 720, rect, moving(1, 10, 270)), 0, '抓点离开窗口即停');
+  assert.equal(speed(200, 500, rect, moving(1, 10, 2800)), 0, '超长板底在窗外，中间仍可微调');
+  assert.ok(speed(200, 550, rect, moving(1, 10, 2800)) > 0);
+  const compact = { ...rect, top: 0, height: 520, bottom: 520 };
+  assert.ok(speed(200, 95, compact, moving(1, 10, 350)) > 0, '较小窗口中 360px 的板，底边离底 75px 即能触发');
+  assert.equal(speed(200, 95, compact, moving(-1, 10, 350)), 0, '顶边离顶 85px，回拉不会误触另一端');
+  const current = {};
+  function move(dx, dy) {
+    const direction = env.paperMoveDirection(current, dx, dy);
+    current.point = { dx, dy, direction };
+    return direction;
+  }
+  assert.equal(move(40, 2), 0);
+  for (let y = 3; y <= 6; y++) assert.equal(move(40, y), y < 6 ? 0 : 1, '慢拖累积位移');
+  assert.equal(move(40, 6), 1, '停在边缘持续滚动');
+  assert.equal(move(40, 5), 0, '轻微反向先停');
+  assert.equal(move(40, 1), -1);
+  assert.equal(move(54, 0), 0, '改成横移停下');
+  for (const distance of [0, 10, 60, 110, 119]) {
+    const down = speed(200, rect.bottom - distance, rect);
+    assert.ok(down > speed(200, rect.bottom - distance - 1, rect));
+    assert.equal(speed(200, rect.top + distance, rect), -down);
+    for (const hz of [30, 60, 144]) {
+      top = 2000;
+      env.gesture = { original: { y: 2100 }, paperEdges: { above: 10, below: 270 },
+        point: { x: 200, y: rect.bottom - distance - 270, dy: 180, direction: 1 }, scrollTop: top };
+      next = env.scrollWhileDragging;
+      for (let frame = 0; frame <= hz; frame++) next(frame * 1000 / hz);
+      assert.ok(Math.abs(top - 2000 - down) <= 1, `${hz}Hz 离边 ${distance}px，实滚 ${top - 2000}，预期 ${down}`);
+    }
+  }
+});
+
+if (process.argv.includes('--browser')) test('面板拖三种纸按纸底和纸顶滚动，超长板限高，横移、回拉和离开面板不误滚', async t => {
+  const { page, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(4000);
+  const view = await page.locator('#viewport').boundingBox();
+  const scroll = () => page.evaluate(() => viewport.scrollTop);
+  async function stopped(reason, expected) {
+    expected ??= await scroll();
+    await page.evaluate(async () => {
+      for (let n = 0; n < 4; n++) await new Promise(requestAnimationFrame);
+    });
+    assert.equal(await scroll(), expected, reason);
+  }
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    const item = { formal: true, day: sample.today, x: 630, width: 280, height: 285, formatVersion: 1 };
+    sample.items.push(
+      { ...item, id: 'memo', kind: 'note', color: '#fff0ad', body: '清单', y: 2360 },
+      { ...item, id: 'photo', kind: 'photo', srcRev: 1, y: 3350,
+        placement: { rot: 0, size: 100, frame: 'sage-tape', tapeLayout: 'top', tapeCount: 1 } },
+      { ...item, id: 'tail', kind: 'note', color: '#fff0ad', body: '页尾', y: 5000 },
+    );
+    paper.y = 1870;
+    doubearTown.readImage = async () => new URL('assets/sketch-icon.png', location.href).href;
+    doubearTown.patch = change => {
+      patches.push(change);
+      Object.assign(sample.items.find(i => i.id === change.id), change);
+      refresh();
+    };
+    refresh();
+  });
+  for (const [id, tall] of [['memo'], ['test-001'], ['photo'], ['test-001', true]]) {
+    if (tall) await page.evaluate(() => { paper.height = 2400; refresh(); });
+    const target = page.locator('[data-id="' + id + '"]');
+    const initial = await target.evaluate(el => viewport.scrollTop = el.offsetTop - 65);
+    if (id === 'test-001') await target.click({ position: { x: 41, y: 68 } });
+    const box = await target.boundingBox();
+    const grip = await target.locator(id === 'photo' ? '.photo-card-face' : ':scope > .grip').boundingBox();
+    const x = Math.round(grip.x + grip.width / 2);
+    const grab = Math.round(grip.y + (id === 'photo' ? grip.height * .55 : 12));
+    const offset = grab - box.y;
+    await page.mouse.move(x, grab);
+    await page.mouse.down();
+    assert.equal(await page.evaluate(() => gesture?.id), id, '从上沿或照片正面抓起整张纸');
+    await page.mouse.move(x + 30, grab);
+    await stopped('纸顶已在上边缘，横向拖动不启动滚动', initial);
+    const middle = view.y + (tall ? view.height / 2 : (view.height - box.height) / 2 + offset);
+    await page.mouse.move(x, middle);
+    await stopped('中间位置不滚动，不能拿长板越界的纸底直接触发', initial);
+
+    // 普通纸先让底边抵达下方触发区，鼠标尚未接近窗口边缘。
+    const down = view.y + (tall ? view.height * .62 : view.height - 75 - box.height + offset);
+    assert.ok(view.y + view.height - down > 120);
+    await page.mouse.move(x, down);
+    await page.waitForFunction(start => viewport.scrollTop > start + 12, initial);
+    await page.waitForFunction(start => viewport.scrollTop > start + 12, await scroll());
+    assert.ok(Math.abs((await target.boundingBox()).y - down + offset) <= 3, id + ' 向下滚动时纸张应跟手');
+    await page.mouse.move(x, down - 12);
+    await stopped('小幅反向回拉时即使底边还在触发区也要停');
+
+    const up = view.y + 74 + offset;
+    if (id === 'photo') assert.ok(up - view.y > 120, '从相纸中下部拖动时应由纸顶触发');
+    const beforeUp = await scroll();
+    await page.mouse.move(x, up);
+    await page.waitForFunction(start => viewport.scrollTop < start - 12, beforeUp);
+    assert.ok(Math.abs((await target.boundingBox()).y - up + offset) <= 3, id + ' 向上滚动时纸张应跟手');
+    await page.mouse.move(x, up + 12);
+    await stopped('向下微调时不能继续向上滚');
+    const resume = await scroll();
+    await page.mouse.move(x, up);
+    await page.waitForFunction(start => viewport.scrollTop < start - 12, resume);
+    for (const y of [view.y - 5, middle]) {
+      await page.mouse.move(x, y);
+      await stopped('离开边缘应停止');
+    }
+    const end = await scroll();
+    await page.mouse.up();
+    await stopped('退回中间再松手不跳动', end);
+    assert.equal(await page.evaluate(() => patches.at(-1).id), id);
+  }
+  // 小窗口里这张板仍能放下，抓点还在上方时，必须能由纸底向下滚。
+  await page.setViewportSize({ width: 1100, height: 640 });
+  const compact = await page.locator('#viewport').boundingBox();
+  const start = await page.evaluate(() => {
+    Object.assign(paper, { height: 360, y: 1870 });
+    refresh();
+    viewport.scrollTop = paper.y - 60;
+    return viewport.scrollTop;
+  });
+  const grip = await page.locator('.is-sketch > .grip').boundingBox();
+  const x = grip.x + grip.width / 2;
+  const y = compact.y + compact.height - 40 - 360 + 12;
+  await page.mouse.move(x, grip.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(x, y);
+  await page.waitForFunction(before => viewport.scrollTop > before + 12, start);
+  await page.mouse.move(x, y - 10);
+  await stopped('小窗轻微回拉不反向滚动');
+  await page.mouse.up();
   assert.deepEqual(errors, []);
 });
 

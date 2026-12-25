@@ -178,6 +178,7 @@ body.town[data-looseleaf="board"] .bar #exit.personal-ai .bar-text {
 .town #board { isolation: isolate; }
 .town #board > .note:not(.tear-half) { z-index: var(--board-order, 0); }
 .town #board > .note.is-detached { z-index: 0; }
+.town #board > .note.is-cut { opacity: .48; }
 .town #board > .board-sticker { z-index: calc(var(--board-front, 0) + var(--board-order, 0) + 1); }
 .town #board > :is(.tear-half, .tear-pile) { z-index: calc(2 * var(--board-front, 0) + 2); }
 .grip { position: absolute; top: 0; left: 0; right: 0; height: 22px; cursor: var(--cur-pinch-open, grab); touch-action: none; border-radius: 3px 3px 0 0; }

@@ -138,13 +138,14 @@ function fakeServer() {
       server.ops.set(`${server.current}:${body.opId}`, payload);
       return replied(payload);
     }
-    if (u.pathname === '/api/notes/asset/place') {
+    if (u.pathname === '/api/notes/asset/place' || u.pathname === '/api/notes/asset/delete') {
       const hit = replay();
       if (hit) return hit;
       const asset = server.assets.get(key(body.assetId));
       if (!asset) return respond(404, { error: '没有这张独立图片' });
       if (asset.deleted) return respond(409, { code: 'deleted', asset: copy(asset) });
-      asset.placement = { ...(body.placement || body) };
+      if (u.pathname.endsWith('/delete')) asset.deleted = true;
+      else asset.placement = { ...(body.placement || body) };
       asset.rowVersion += 1;
       const payload = { ok: true, opId: body.opId, asset: copy(asset) };
       server.ops.set(`${server.current}:${body.opId}`, payload);
@@ -1752,6 +1753,211 @@ const sketchUpload = (paper, assetId) => ({ assetId, noteId: paper.id, workDate:
 const customArt = 'u-00000000-1234-1234-1234-123456789abc';
 const stickerShape = { kind: 'sticker', id: 'leaf_1', art: 'tulip', x: 20, y: 44, w: 70, h: 80, weight: 3, rim: '#fff7DF', seed: 9 };
 const stickerDay = { owner: 'alice', workDate: '2026-11-09' };
+
+test('整纸剪贴通道与本机草稿联测，三类纸在同步回执后仍能撤销', async t => {
+  const { controller } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const ipc = new (require('node:events').EventEmitter)();
+  ipc.handle = (name, fn) => { ipc[name] = fn; };
+  const ops = require('./town-paper-ops.cjs').installPaperOps(ipc, store, () => store.snapshot(),
+    (state, data) => state.editable && state.accountName === data.owner && state.today === data.workDate);
+  t.after(store.subscribe(ops.sync));
+  const note = await store.add({});
+  const sketch = await store.add({ color: SKETCH_COLOR, body: imageBody(), width: 700, height: 470 });
+  const photo = 'photo-full-sheet';
+  assert.ok((await store.uploadImage({ ...sketchUpload(note, photo), noteId: null })).ok);
+  const find = id => store.snapshot().items.find(item => item.id === id);
+  const { accountName: owner, today: workDate } = store.snapshot();
+  for (const id of [note.id, sketch.id, photo]) {
+    const { x, y } = find(id);
+    for (const cut of [true, false]) {
+      const data = { owner, workDate, token: require('node:crypto').randomUUID() };
+      ipc.emit('town:paper-copy', {}, { ...data, id, cut });
+      const result = await ipc['town:paper-paste']({}, { ...data, x: 120, y: 9900 });
+      assert.ok(result.ok, id);
+      assert.equal(result.id === id, cut);
+      assert.equal(find(result.id).y, 9900);
+      assert.ok(await controller._internals.settle());
+      assert.ok(ipc['town:paper-undo']({}, { ...data, id: result.id }).ok, id);
+      if (!cut) assert.equal(find(result.id), undefined);
+      assert.deepEqual([find(id).x, find(id).y], [x, y]);
+    }
+  }
+});
+
+test('整纸复制便利贴和独立相纸：保留样式、正文和批注，副本单独编辑和删除', async t => {
+  const { controller, server } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const paper = await store.add({ width: 420, height: 350, color: '#e4dff3' });
+  const marks = { v: 1, hl: { 0: [[0, 2]] }, pri: [0], fold: [], skipReview: true };
+  const original = { version: 2, text: '春游', images: [], marks: { ...marks, star: { 0: 'abc123' }, starNote: 'memo12', autoCarry: true } };
+  const body = JSON.stringify(original);
+  assert.equal(store.patch(paper.id, { body }).ok, true);
+  const point = { x: 210, y: 780 };
+  const copy = await store.duplicatePaper(paper.id, point, () => true);
+  assert.equal(copy.ok, true);
+  const note = store.floating(copy.id);
+  assert.notEqual(copy.id, paper.id);
+  assert.deepEqual(JSON.parse(note.body), { ...original, marks });
+  assert.equal(note.formatVersion, 2);
+  assert.deepEqual([note.x, note.y, note.width, note.height, note.color], [210, 780, 420, 350, paper.color]);
+  assert.equal(store.floating(paper.id).body, body);
+
+  const placement = { x: 440, y: 322, width: 280, height: 220, size: 120, rot: 8, frame: 'sage-tape',
+    tapeLayout: 'sides', tapeCount: 2, labelDate: paper.day, labelText: '花开了' };
+  const photoId = 'photo-original-01';
+  await store.uploadImage({ ...sketchUpload(paper, photoId), noteId: null, placement });
+  const photo = await store.duplicatePaper(photoId, point, () => true);
+  assert.equal(photo.ok, true);
+  assert.notEqual(photo.id, photoId);
+  const find = id => store.snapshot().items.find(item => item.id === id);
+  assert.deepEqual(find(photo.id).placement, { ...placement, ...point });
+  assert.equal(await store.assetUrl(photo.id), 'data:image/png;base64,' + pngData());
+  assert.equal(store.patch(photo.id, { labelText: '第二张' }).ok, true);
+  assert.equal(find(photo.id).placement.labelText, '第二张');
+  assert.deepEqual(find(photoId).placement, placement);
+  assert.equal(await controller._internals.settle(), true);
+  assert.equal(server.assets.get('alice:' + photo.id).placement.labelText, '第二张');
+  store.remove(photo.id);
+  store.remove(copy.id);
+  assert.equal(await controller._internals.settle(), true);
+  assert.equal(server.assets.get('alice:' + photo.id).deleted, true);
+  assert.equal(server.assets.get('alice:' + photoId).deleted, false);
+  assert.equal(server.note(copy.id).deleted, true);
+  assert.equal(server.note(paper.id).body, body);
+});
+
+test('整纸复制另一台电脑上传的相纸，断线复用原图缓存，翻页和换号中止本次落盘', async t => {
+  const server = fakeServer();
+  const id = 'other-device-01', workDate = '2026-11-09';
+  server.assets.set('alice:' + id, { assetId: id, user: 'alice', workDate, noteId: null, name: '花.png',
+    mime: 'image/png', rowVersion: 1, placement: { labelText: '春\n天' } });
+  const fetch = server.fetch;
+  server.fetch = async (url, init) => server.online && new URL(url).pathname === '/api/notes/asset'
+    ? { status: 200, headers: { get: () => 'image/png' }, arrayBuffer: async () => PNG_BYTES }
+    : fetch(url, init);
+  const { controller } = setup(t, { server });
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  assert.equal(await store.assetUrl(id), 'data:image/png;base64,' + pngData());
+  assert.equal((await store.flush()).ok, true);
+  const local = controller.localStore;
+  assert.equal(await local.readAssetBytes('u-alice', id), null);
+  server.online = false;
+  const point = { x: 150, y: 240 };
+  const copy = await store.duplicatePaper(id, point, () => true);
+  assert.equal(copy.ok, true);
+  assert.deepEqual(await local.readAssetBytes('u-alice', copy.id), PNG_BYTES);
+  server.online = true;
+  assert.equal(await controller._internals.settle(), true);
+  assert.equal(server.assets.get('alice:' + copy.id).placement.labelText, '春\n天');
+  const write = local.writeAssetBytes.bind(local);
+  for (const change of ['day', 'account']) {
+    const ready = Promise.withResolvers(), resume = Promise.withResolvers();
+    local.writeAssetBytes = async (owner, next, data) => {
+      await write(owner, next, data);
+      ready.resolve(next);
+      await resume.promise;
+    };
+    const pending = store.duplicatePaper(copy.id, point, () => true);
+    const next = await ready.promise;
+    try {
+      if (change === 'day') await store.view('2026-11-08');
+      else { server.current = 'bob'; await store.start(); }
+    } finally { resume.resolve(); }
+    assert.equal((await pending).ok, false);
+    assert.equal(await local.readAssetBytes('u-alice', next), null);
+    assert.equal(await local.readAssetBytes('u-bob', next), null);
+    assert.equal(server.assets.size, 2);
+    assert.equal(store.snapshot().items.length, 0);
+    if (change === 'day') await store.view(workDate);
+  }
+});
+
+test('整纸复制未上传的带图涂鸦板，离线重开仍可读，编辑、补传、撤销均不动原件', async t => {
+  const { controller, server, root } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  server.online = false;
+  const paper = await store.add({ color: SKETCH_COLOR, width: 700, height: 950 });
+  const first = 'source-photo-01';
+  assert.equal((await store.uploadImage(sketchUpload(paper, first))).ok, true);
+  const sheet = { ...JSON.parse(imageBody(stickerShape, imageShape(first), imageShape(first, '图二'))),
+    edges: [{ fromId: stickerShape.id, toId: '图二' }], autoCarry: true, starNote: 'star01', skipReview: true };
+  const body = JSON.stringify(sheet);
+  assert.equal(store.patch(paper.id, { body }).ok, true);
+  const copy = await store.duplicatePaper(paper.id, { x: 12, y: 1400 }, () => true);
+  assert.equal(copy.ok, true);
+  const copied = JSON.parse(store.floating(copy.id).body);
+  const [sticker, picture, other] = copied.shapes;
+  assert.notEqual(sticker.id, stickerShape.id);
+  assert.deepEqual(copied.edges, [{ fromId: sticker.id, toId: '图二' }]);
+  assert.equal(copied.autoCarry, undefined);
+  assert.equal(copied.starNote, undefined);
+  assert.equal(copied.skipReview, true);
+  assert.notEqual(picture.assetId, first);
+  assert.equal(other.assetId, picture.assetId);
+  assert.equal(await store.sketchImageUrl(copy.id, first), '');
+  assert.equal(await store.sketchImageUrl(paper.id, picture.assetId), '');
+  const edited = JSON.stringify({ ...copied, title: '第二张' });
+  assert.equal(store.patch(copy.id, { body: edited }).ok, true);
+  assert.equal((await store.flush()).ok, true);
+  await controller.shutdown();
+  assert.equal(server.assets.size, 0);
+  const restored = setup(t, { server, root }).controller;
+  const reopened = createStickyNotesAdapter({ notes: restored });
+  await reopened.start();
+  assert.equal(reopened.floating(copy.id).body, edited);
+  assert.equal(await reopened.sketchImageUrl(copy.id, picture.assetId), 'data:image/png;base64,' + pngData());
+  server.online = true;
+  await reopened.start();
+  assert.equal(await restored._internals.settle(), true);
+  assert.equal(server.assets.size, 2);
+  assert.equal(server.assets.get('alice:' + picture.assetId).noteId, copy.id);
+  assert.equal(server.note(copy.id).body, edited);
+  reopened.remove(copy.id);
+  assert.equal(await restored._internals.settle(), true);
+  assert.equal(server.note(copy.id).deleted, true);
+  assert.equal(server.note(paper.id).body, body);
+  assert.equal(await reopened.sketchImageUrl(paper.id, first), 'data:image/png;base64,' + pngData());
+});
+
+test('整纸复制途中失效或落盘出错，不发布半张纸，清掉本次新图，保留原图', async t => {
+  const { controller, server } = setup(t);
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const paper = await store.add({ color: SKETCH_COLOR });
+  const ids = ['paper-image-01', 'paper-image-02'];
+  for (const id of ids) await store.uploadImage(sketchUpload(paper, id));
+  const body = imageBody(imageShape(ids[0]), imageShape(ids[1], '图二'));
+  assert.equal(store.patch(paper.id, { body }).ok, true);
+  assert.equal(await controller._internals.settle(), true);
+  const local = controller.localStore;
+  const write = local.write.bind(local);
+  const bytes = local.writeAssetBytes.bind(local);
+  for (const fail of [true, false]) {
+    const staged = [];
+    let valid = true;
+    local.writeAssetBytes = async (owner, id, data) => {
+      staged.push(id);
+      await bytes(owner, id, data);
+      if (fail && staged.length === 2) throw Error('模拟磁盘已满');
+    };
+    local.write = async (owner, record) => { await write(owner, record); valid = false; };
+    const result = await store.duplicatePaper(paper.id, { x: 123, y: 456 }, () => valid);
+    assert.equal(result.ok, false);
+    assert.equal(staged.length, 2);
+    assert.equal((await local.list('u-alice')).length, 1);
+    assert.deepEqual((await local.listAssetRecords('u-alice')).map(a => a.assetId).sort(), ids);
+    for (const id of staged) assert.equal(await local.readAssetBytes('u-alice', id), null);
+    assert.equal(store.snapshot().items.length, 1);
+    assert.equal(store.floating(paper.id).body, body);
+  }
+  assert.equal(server.notes.size, 1);
+  assert.equal(server.assets.size, 2);
+});
 
 test('收藏模板的本机分区隔离主机和账号，断线重开仍能取到同一册', async t => {
   const { controller, root, server } = setup(t);

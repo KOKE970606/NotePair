@@ -3231,6 +3231,12 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       return !textEditorCard.hidden || !titleInput.hidden || !rclickSlip.hidden || !!selection || currentTool !== 'select';
     },
     handleKey, deactivateBoard,
+    selectPaper() {
+      selection = null;
+      rclickSlip.hidden = true;
+      setTool('select');
+      renderSelectionOverlay();
+    },
     get zoom() { return zoom; },
     onResize() {
       requestAnimationFrame(() => paintDock());

@@ -347,6 +347,20 @@ function createStickyNotesAdapter({
     };
   }
 
+  async function duplicatePaper(id, point, valid) {
+    const epoch = assetOwnerEpoch;
+    const current = () => epoch === assetOwnerEpoch && latest.editable && latest.viewDate === latest.today &&
+      !rejected.has(id) && valid();
+    const source = latest.notes.find(note => note.noteId === id);
+    if ((!source && !livePhotos.has(id)) || !current()) return { ok: false, error: '原件或当前页已变化，请重新复制' };
+    if (source?.placement.color === SKETCH_COLOR &&
+        !isSketchBody(source.body, assetId => notes.hasSketchImage(id, assetId), latest.stickerLibrary)) {
+      return { ok: false, error: '涂鸦板内容或图片归属不对' };
+    }
+    // 换电脑后看过的独立相纸可能只在当前页内存里。复用这份完整原图，离线也可以粘贴。
+    return notes.duplicatePaper(id, point, current, source ? undefined : getCachedAsset(id)?.url);
+  }
+
   /** 正文与摆放分开提交；正文先过「能否保存」检查，超长就不写、留在编辑现场。 */
   function patch(id, patch = {}, fromFloat = false) {
     if (!NOTE_ID.test(String(id))) return { ok: false, error: '便利贴标识无效' };
@@ -471,6 +485,7 @@ function createStickyNotesAdapter({
     openFirstPage: input => notes.openFirstPage(input),
     floating,
     add,
+    duplicatePaper,
     patch,
     placePhoto,
     uploadImage,

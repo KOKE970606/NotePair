@@ -871,7 +871,7 @@ const consumers = {
   photos: 'handbook/tour/chat.js handbook/tour/photos.js',
   scenes: 'handbook/tour/story.js handbook/tour/art.js handbook/tour/day.js handbook/tour/desk.js',
   admin: '../services/doubear/web/admin.js ../services/doubear/web/admin.html ../assets/looseleaf/admin-words.js public-edition.cjs',
-  board: 'town.html town.js town-opening.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js letter-stack.js pet.html',
+  board: 'town.html town.js town-paper-clipboard.js town-opening.js town-boot.js town-calendar.js town-kit.js town-review.js town-float.js letter-stack.js pet.html',
   letter: '../assets/looseleaf/letter.js letter-stack.js',
   review: 'town-review.js town.html town.js',
   action: 'town.html town.js town-sketch.js town-float.js town-boot.js',

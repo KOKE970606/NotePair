@@ -395,8 +395,10 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     }
     for (const percent of [90, 75, 100, 110, 125, 150]) await zoomTo(percent);
     assert.deepEqual(await page.evaluate(() => changes), []);
-    // 在放大状态下拖上沿和右下角，既看拖动中的像素，也查松手后的回写。
+    // 在放大状态下拖上沿和右下角。把抓点放在上下自动滚动区之间，单独核对像素和回写。
     for (const [selector, dx, dy] of [['.grip', 18, 12], ['.resize', 24, 18]]) {
+      await page.evaluate(top => { viewport.scrollTop = top; }, selector === '.grip' ? 30 : 140);
+      await waitFrames(page);
       const rect = await note.boundingBox();
       const box = await note.locator(':scope > ' + selector).boundingBox();
       const x = box.x + box.width / 2, y = box.y + box.height / 2;

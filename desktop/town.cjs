@@ -245,6 +245,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   });
 
   let doodleClip = null;
+  const paperOps = require('./town-paper-ops.cjs').installPaperOps(ipcMain, store,
+    event => board && ownWindow(event) === board && !closing && !rolloverPending ? snapshot(board) : null, sameImageDay);
   function releaseWindowFlush(win, result) {
     for (const request of [...flushRequests.values()]) {
       if (request.win === win) request.finish(result);
@@ -287,6 +289,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       }
     });
     unsubscribe = target?.subscribe(state => {
+      paperOps.sync(state);
       if (doodleClip && (!state.accountEditable || state.templateScope !== doodleClip.scope)) doodleClip = null;
       photoWall.sync(state);
       if (state.today !== previousDay) {
@@ -479,6 +482,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
         clearTimeout(timeout);
         for (const name of displayEvents) screen.removeListener?.(name, refit);
         if (win !== board) return;
+        paperOps.reset();
         resizing = null;
         clearBoundsTimer(); cancelClosing();
         board = null; boardViewport = null; boardDirty = false; opening = null; hiding = null;
@@ -854,6 +858,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     cancelClosing();
     if (opening) opening.wanted = false;
     doodleClip = null;
+    paperOps.reset();
     photoWall.close();
     kbWindow.destroy();
     handbook.destroy();

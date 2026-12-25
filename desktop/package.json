@@ -68,6 +68,8 @@
       "fx.js",
       "feel.json",
       "town.cjs",
+      "town-paper-ops.cjs",
+      "town-paper-clipboard.js",
       "image-format.cjs",
       "kb-window.cjs",
       "handbook-window.cjs",

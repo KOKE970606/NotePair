@@ -9,6 +9,7 @@ const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs')
 const { PhotoCache } = require('./photo-cache.cjs');
 const { validCaption, matchesCaption } = require('./photo-caption.cjs');
 const { validSticker, USER_ART } = require('./pen-sketch.cjs');
+const { copyStickerId } = require('./doodle-templates.js');
 const { writeDurable } = require('./atomic-file.cjs');
 const { IMAGE_MAX_BYTES, IMAGE_EXT, detectImageMime } = require('./image-format.cjs');
 
@@ -115,6 +116,38 @@ function sketchSheet(body) {
 }
 
 const sketchImages = sheet => sheet ? sheet.shapes.filter(shape => shape?.kind === 'image') : [];
+
+// 保留排版和「不加入整理」，星和自动接力只跟着原件。贴纸拖出时按实例认领，连线一起换号。
+function copyPaperBody({ body, formatVersion, placement }, images) {
+  const sketch = placement.color === SKETCH_COLOR;
+  if (!sketch && formatVersion === 1) return body;
+  const data = sketch ? sketchSheet(body) : JSON.parse(body);
+  if (!data || (!sketch && (data.version !== 2 || data.images?.length))) return null;
+  const marks = sketch ? data : data.marks;
+  if (marks) {
+    delete marks.star;
+    delete marks.starNote;
+    delete marks.autoCarry;
+  }
+  if (sketch) {
+    const stickers = new Map();
+    for (const shape of data.shapes) {
+      if (shape.kind === 'image') {
+        if (!images.has(shape.assetId)) images.set(shape.assetId, crypto.randomUUID());
+        shape.assetId = images.get(shape.assetId);
+      } else if (shape.kind === 'sticker') {
+        const next = copyStickerId(shape);
+        stickers.set(shape.id, next);
+        shape.id = next;
+      }
+    }
+    for (const edge of data.edges) {
+      if (stickers.has(edge.fromId)) edge.fromId = stickers.get(edge.fromId);
+      if (stickers.has(edge.toId)) edge.toId = stickers.get(edge.toId);
+    }
+  }
+  return JSON.stringify(data);
+}
 
 const STICKER_MAX = IMAGE_MAX_BYTES;
 
@@ -620,8 +653,32 @@ function createNotesDesktop({
     if (!bytes.length) return { ok: false, error: '图片数据是空的' };
 
     if (bytes.length > IMAGE_MAX_BYTES) return { ok: false, error: '图片超过 8 MB' };
+    const record = newAssetRecord({ ...input, assetId, mime }, bytes);
+    assetRecords.set(assetId, record);
+
+    try {
+      await persistAsset(record, bytes);
+    } catch {
+      if (assetRecords.get(assetId) === record) assetRecords.delete(assetId);
+      return { ok: false, error: '本机暂存失败，图片没有收下；原文件仍在原处' };
+    }
+    if (assetRecords.get(assetId) !== record || needsLogin || stopped) return { ok: false, error: '登录账号已变化' };
+    broadcast();
+    // 先回本机回执，再尝试上传；失败也保留待传状态，由重试补上。
+    void Promise.resolve(pumpAsset(assetId)).catch(() => {
+      if (assetRecords.get(assetId) !== record) return;
+      lastError = '图片已暂存在本机，稍后自动补传';
+      broadcast();
+      scheduleAsset(assetId, 4000);
+    });
+    return { ok: true, staged: true, assetId, url: `asset://${assetId}` };
+  }
+
+  function newAssetRecord(input, bytes) {
+    const { assetId, mime } = input;
+    const ext = IMAGE_EXT[mime];
     const placement = cleanAssetPlacement(input.placement);
-    const record = {
+    return {
       assetId,
       // 同一张图重试都用这个 opId，回执丢失不会产生重复资源。
       opId: crypto.randomUUID(),
@@ -642,24 +699,6 @@ function createNotesDesktop({
       deleted: false,
       syncedDeleted: false,
     };
-    assetRecords.set(assetId, record);
-
-    try {
-      await persistAsset(record, bytes);
-    } catch {
-      if (assetRecords.get(assetId) === record) assetRecords.delete(assetId);
-      return { ok: false, error: '本机暂存失败，图片没有收下；原文件仍在原处' };
-    }
-    if (assetRecords.get(assetId) !== record || needsLogin || stopped) return { ok: false, error: '登录账号已变化' };
-    broadcast();
-    // 先回本机回执，再尝试上传；失败也保留待传状态，由重试补上。
-    void Promise.resolve(pumpAsset(assetId)).catch(() => {
-      if (assetRecords.get(assetId) !== record) return;
-      lastError = '图片已暂存在本机，稍后自动补传';
-      broadcast();
-      scheduleAsset(assetId, 4000);
-    });
-    return { ok: true, staged: true, assetId, url: `asset://${assetId}` };
   }
 
   /** 原图与元数据都写成功才算“已暂存到本机”。 */
@@ -2801,8 +2840,79 @@ function createNotesDesktop({
     return createLocalNote(noteId, today, placement, seed);
   }
 
-  async function createLocalNote(noteId, workDate, placement, seed) {
-    const record = {
+  // 复制与普通新建共用落盘格式和补交队列。整张纸和原图都写好，才对窗口和队列同时可见。
+  function duplicatePaper(id, point, valid, cachedPhoto) {
+    return track(stagePaper(id, point, valid, cachedPhoto).catch(() => ({ ok: false, error: '本机暂存失败，原件仍在原处' })));
+  }
+
+  async function stagePaper(id, point, valid, cachedPhoto) {
+    const owner = user?.id, workDate = today, source = records.get(id);
+    const stale = { ok: false, error: '原件或当前页已变化，请重新复制' };
+    const current = () => owner && !stopped && !needsLogin && owner === user?.id && today === workDate &&
+      viewDate === workDate && (!source || (source === records.get(id) && source.ownerId === owner &&
+        source.workDate === workDate && !source.desired.deleted && !source.conflict && !movingPictures.has(source))) && valid();
+    if (!current() || !Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return stale;
+    const { x, y } = point;
+    const next = crypto.randomUUID(), images = new Map();
+    let paper;
+    if (source) {
+      const { placement, formatVersion } = source.desired;
+      if (placement.color !== SKETCH_COLOR && !COLORS.includes(placement.color)) return stale;
+      const body = copyPaperBody(source.desired, images);
+      if (body === null || body.length > BODY_MAX) return { ok: false, error: '这张纸暂时无法完整复制' };
+      paper = newLocalNote(next, workDate, cleanPlacement({ ...placement, x, y }), { body, formatVersion });
+    } else {
+      images.set(id, next);
+    }
+
+    const staged = [];
+    let writingPaper = false, published = false;
+    try {
+      for (const [before, assetId] of images) {
+        const original = assetRecords.get(before);
+        const key = photoKey(owner, before);
+        const readable = () => current() && original?.ownerId === owner && original.workDate === workDate &&
+          assetRecords.get(before) === original && (original.noteId ?? null) === (source?.noteId ?? null) &&
+          !original.deleted && !original.purged && !original.conflict && !movingPictures.has(original) &&
+          !purged.has(key) && !purging.has(key) && !captioning.has(key);
+        if (!readable()) return stale;
+        const prefix = `data:${original.mime};base64,`;
+        const bytes = !paper && cachedPhoto?.startsWith(prefix) ? Buffer.from(cachedPhoto.slice(prefix.length), 'base64')
+          : (await readAsset(before, source?.noteId))?.data;
+        if (!readable()) return stale;
+        if (!bytes || !IMAGE_EXT[original.mime] || detectImageMime(bytes) !== original.mime) {
+          return { ok: false, error: '原图暂时读不到，请联网后再试' };
+        }
+        const copy = newAssetRecord({ assetId, noteId: paper?.noteId, workDate, name: original.name, mime: original.mime,
+          placement: paper ? original.placement : { ...original.placement, x, y } }, bytes);
+        staged.push(copy);
+        await local.writeAssetBytes(owner, assetId, bytes);
+        if (!readable()) return stale;
+        await local.writeAssetRecord(owner, copy);
+        if (!readable()) return stale;
+      }
+      if (paper) {
+        writingPaper = true;
+        await local.write(owner, paper);
+        if (!current()) return stale;
+        records.set(next, paper);
+      }
+      for (const copy of staged) assetRecords.set(copy.assetId, copy);
+      published = true;
+      broadcast();
+      if (paper) schedule(next);
+      for (const copy of staged) scheduleAsset(copy.assetId, 0);
+      return { ok: true, id: next };
+    } finally {
+      if (!published) {
+        if (writingPaper) await local.remove(owner, next);
+        await Promise.allSettled(staged.map(copy => local.removeAsset(owner, copy.assetId)));
+      }
+    }
+  }
+
+  function newLocalNote(noteId, workDate, placement, seed) {
+    return {
       v: 1,
       noteId,
       ownerId: user.id,
@@ -2815,6 +2925,10 @@ function createNotesDesktop({
       persistFailed: false,
       updatedAt: new Date().toISOString(),
     };
+  }
+
+  async function createLocalNote(noteId, workDate, placement, seed) {
+    const record = newLocalNote(noteId, workDate, placement, seed);
     records.set(noteId, record);
     // 自动摆回的临时位置只用一天，手动挪动再改以后的位置。
     if (noteId !== dailyWaterId(workDate)) void rememberWater(record);
@@ -3141,6 +3255,7 @@ function createNotesDesktop({
     hiddenDrinks,
     keyYear,
     reuseHistory,
+    duplicatePaper,
     editStars,
     placeHistory,
     kbMemo,

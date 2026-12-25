@@ -1262,23 +1262,29 @@ function playFresh(target, { reveal }) {
 }
 const newPhotoSize = { width: 240, height: 260 };
 // 在读图前锁住这次粘贴的纸面坐标和可见边界。滚动或挪鼠标都不再改变落点。
-function photoPastePlacement(pointer) {
+function paperPastePlacement(pointer, size = newPhotoSize) {
   const area = viewport.getBoundingClientRect(), paper = board.getBoundingClientRect();
-  const room = boardWidth(), width = Math.min(room, newPhotoSize.width);
+  const room = boardWidth(), width = Math.min(room, size.width);
   const top = Math.max(0, area.top - paper.top);
   const x = pointer ? pointer.x - paper.left : room / 2;
   const y = pointer ? pointer.y - paper.top : top + area.height / 2;
+  function place(value, min, max, index) {
+    const base = Math.max(min, Math.min(max, value));
+    const offset = index * 18;
+    // 第一张已贴右边或下边时，下一张往纸面里错开，免得整张压在原处。
+    const next = base + offset > max && base - min > max - base ? base - offset : base + offset;
+    return Math.round(Math.min(20_000, Math.max(min, Math.min(max, next))));
+  }
   return index => ({
-    x: Math.round(Math.max(0, Math.min(room - width, x - width / 2 + index * 18))),
-    y: Math.round(Math.max(top, Math.min(area.bottom - paper.top - newPhotoSize.height,
-      y - newPhotoSize.height / 2 + index * 18))),
+    x: place(x - width / 2, 0, room - width, index),
+    y: place(y - size.height / 2, top, area.bottom - paper.top - size.height, index),
   });
 }
 async function addIndependentPhoto(files, point, { paste = false, token } = {}) {
   const { accountName: owner, today: workDate, templateScope } = state;
   const current = () => state?.editable && !isHistory() && state.today === workDate &&
     state.accountName === owner && state.templateScope === templateScope;
-  const place = paste ? photoPastePlacement(point) : () => point;
+  const place = paste ? paperPastePlacement(point) : () => point;
   let index = 0;
   async function save(name, mime, data) {
     if (!current()) return;
@@ -1808,7 +1814,15 @@ function beginGesture(event, id, kind, handle) {
   if (photoSettingsId) closePhotoSettings();
   // 拖出后主进程只接收浮窗的正文，交接前先发出画板上最后一笔。
   if (isSketch(item) && !sketchEditors.get(id)?.flush()) return;
-  event.preventDefault(); event.stopPropagation(); select(id);
+  event.preventDefault(); event.stopPropagation();
+  if (town && kind === 'move' && !isTape(item) && !isDrink(item)) {
+    // 上沿或相纸正面表示操作整张，不能让上一个输入框继续接走快捷键。
+    const paper = nodes.get(id);
+    if (!isSketch(item)) paper.tabIndex = -1;
+    paper.focus({ preventScroll: true });
+    sketchEditors.get(id)?.selectPaper();
+  }
+  select(id);
   const rect = nodes.get(id).getBoundingClientRect();
   const centerX = rect.x + rect.width / 2;
   const centerY = rect.y + (item.kind === 'photo' ? item.height : rect.height) / 2;
@@ -1816,9 +1830,15 @@ function beginGesture(event, id, kind, handle) {
     id, kind, startX: event.screenX, startY: event.screenY, original: { ...item, ...fitOnBoard(item), y: nodes.get(id).offsetTop },
     x: event.clientX - rect.x, y: event.clientY - rect.y, centerX, centerY,
     angle: Math.atan2(event.clientY - centerY, event.clientX - centerX),
-    scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight, visibleHeight: rect.height,
+    scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight,
     started: false, handle, pointerId: event.pointerId,
   };
+  if (town && kind === 'move' && !isTape(item) && !isDrink(item)) {
+    // 相纸的旋转、缩放和多行备注都会改变可见边缘。抓起时量一次，滚动中只平移。
+    const face = item.kind === 'photo' && nodes.get(id).querySelector('.photo-card-face');
+    const box = face ? face.getBoundingClientRect() : rect;
+    gesture.paperEdges = { above: event.clientY - box.top, below: box.bottom - event.clientY };
+  }
   handle.setPointerCapture(event.pointerId);
 }
 document.addEventListener('pointermove', event => {
@@ -1852,9 +1872,8 @@ document.addEventListener('pointermove', event => {
       node.style.setProperty(heightProperty(gesture.original), `${height}px`);
     }
   } else if (!floatId && !state.detached.includes(gesture.id)) {
-    const previousY = gesture.point?.y ?? event.clientY - dy;
-    if (event.clientY !== previousY) gesture.movingDown = event.clientY > previousY;
-    gesture.point = { x: event.clientX, y: event.clientY, dx, dy };
+    const direction = gesture.paperEdges ? paperMoveDirection(gesture, dx, dy) : 0;
+    gesture.point = { x: event.clientX, y: event.clientY, dx, dy, direction };
     updateDraggedItem();
     if (town && !scrollFrame) scrollFrame = requestAnimationFrame(scrollWhileDragging);
   }
@@ -1894,33 +1913,82 @@ function resizeSketchFrame() {
   gesture.frameHeight = Math.max(280, Math.min(DoodleTemplates.canvasMaxHeight, height));
   nodes.get(gesture.id).style.height = gesture.frameHeight + 'px';
 }
-function scrollWhileDragging() {
+// 整纸移动看前进方向那条纸边。拉角仍看抓点，越界后交给原有的桌面拖放处理。
+function dragScrollSpeed(x, y, rect, current) {
+  if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return 0;
+  let band = Math.min(120, rect.height / 4);
+  const up = y - rect.top, down = rect.bottom - y;
+  let direction = up < down ? -1 : 1;
+  let distance = Math.min(up, down);
+  if (current.paperEdges) {
+    direction = current.point.direction;
+    if (!direction) return 0;
+    const { above, below } = current.paperEdges;
+    let reach = direction > 0 ? below : above;
+    const spare = rect.height - above - below;
+    if (spare >= band) {
+      // 小窗里只要纸还放得下，仍看真实纸边。两端平分剩余空间，避免回拉时撞上另一端。
+      band = Math.min(band, spare / 2);
+    } else {
+      // 接近一屏或更长的纸给抓点留出中间的微调区，不让屏外纸底直接触发满速。
+      reach = Math.min(reach, Math.max(0, rect.height / 2 - band - 12));
+    }
+    distance = (direction > 0 ? down : up) - reach;
+  }
+  if (distance >= band) return 0;
+  const pressure = 1 - Math.max(0, distance) / band;
+  return direction * rect.height * pressure * (1 + pressure);
+}
+// 累积短距离位移，避免慢拖时每个事件都只有一个像素。反向先刹住，停在边缘则保持滚动。
+function paperMoveDirection(current, dx, dy) {
+  const last = current.point;
+  const horizontal = dx - (current.axisX ?? 0);
+  const vertical = dy - (current.axisY ?? 0);
+  if (Math.max(Math.abs(horizontal), Math.abs(vertical)) < 4) {
+    if (last && (dy - last.dy) * last.direction < 0) return 0;
+    return last?.direction || 0;
+  }
+  current.axisX = dx;
+  current.axisY = dy;
+  return Math.abs(vertical) >= Math.abs(horizontal) ? Math.sign(vertical) : 0;
+}
+function scrollWhileDragging(now) {
   scrollFrame = 0;
   if (!gesture?.point || state.detached.includes(gesture.id)) return;
   const { x, y } = gesture.point;
-  const rect = viewport.getBoundingClientRect();
-  if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return;
-  const gripBottom = y - gesture.y + Math.min(gesture.visibleHeight, rect.height * 0.65);
-  const cardNearBottom = gesture.movingDown && y >= rect.top + rect.height * 0.5
-    ? gripBottom - rect.bottom + 16 : 0;
-  const downwardPressure = Math.max(y - rect.bottom + 56, cardNearBottom);
-  let speed = downwardPressure > 0 ? Math.min(16, Math.ceil(downwardPressure / 4))
-    : y < rect.top + 35 ? -Math.ceil((35 - (y - rect.top)) / 4) : 0;
-  if (gesture.frameHeight) {
-    if (Math.sign(speed) !== gesture.point.direction) return;
-    speed = Math.max((280 - gesture.frameHeight), Math.min(speed, (DoodleTemplates.canvasMaxHeight - gesture.frameHeight)));
+  const speed = dragScrollSpeed(x, y, viewport.getBoundingClientRect(), gesture);
+  const direction = Math.sign(speed);
+  const previous = gesture.scrollTick;
+  gesture.scrollTick = null;
+  if (!speed || (gesture.frameHeight && direction !== gesture.point.direction)) return;
+  const before = viewport.scrollTop;
+  if (speed < 0 && before === 0) return;
+  // 时间积分消除刷新率差异。保留未滚出的亚像素，低速时不强推每帧 1px，卡顿后也不追赶整段时间。
+  const tick = previous?.direction === direction ? previous : { direction, time: now, remainder: 0 };
+  const delta = speed * Math.min(50, now - tick.time) / 1000 + tick.remainder;
+  gesture.scrollTick = { direction, time: now, remainder: delta };
+  if (Math.abs(delta) < 1) {
+    scrollFrame = requestAnimationFrame(scrollWhileDragging);
+    return;
   }
-  if (!speed || (speed < 0 && viewport.scrollTop === 0)) return;
-  if (speed > 0) {
-    const needed = viewport.scrollTop + viewport.clientHeight + 128;
+  let step = delta;
+  if (gesture.frameHeight) {
+    step = Math.max(280 - gesture.frameHeight, Math.min(delta, DoodleTemplates.canvasMaxHeight - gesture.frameHeight));
+  } else if (step > 0) {
+    const top = gesture.original.y + gesture.point.dy + before - gesture.scrollTop;
+    step = Math.min(step, 20_000 - top);
+  }
+  if (Math.sign(step) !== direction) return;
+  if (step > 0) {
+    const needed = before + viewport.clientHeight + Math.max(128, step);
     // 纸的顶边最大坐标仍是 20,000，底边还要容下整张长板和页尾留白。
     const limit = gesture.frameHeight ? gesture.original.y + DoodleTemplates.canvasMaxHeight + 55 : 20_940;
     board.style.height = `${Math.max(board.offsetHeight, Math.min(limit, needed))}px`;
   }
-  const before = viewport.scrollTop;
-  viewport.scrollTop += speed;
+  viewport.scrollTop += step;
   if (viewport.scrollTop === before) return;
-  if (speed > 0) gesture.scrolledDown = true;
+  gesture.scrollTick.remainder = step - (viewport.scrollTop - before);
+  if (step > 0) gesture.scrolledDown = true;
   if (gesture.frameHeight) resizeSketchFrame();
   else updateDraggedItem();
   scrollFrame = requestAnimationFrame(scrollWhileDragging);
@@ -1972,8 +2040,9 @@ function endGesture(event) {
       if (!floatId) {
         board.style.height = `${Math.max(current.boardHeight, node.offsetTop + node.offsetHeight + 55)}px`;
         if (town && current.scrolledDown && event?.type === 'pointerup' && current.original.kind === 'note'
-            && !state.detached.includes(current.id) && node.offsetHeight <= viewport.clientHeight) {
-          const bottom = node.offsetTop + node.offsetHeight + 16;
+            && !state.detached.includes(current.id) && node.offsetHeight <= viewport.clientHeight
+            && dragScrollSpeed(event.clientX, event.clientY, viewport.getBoundingClientRect(), current) > 0) {
+          const bottom = node.offsetTop + Math.min(node.offsetHeight + 16, viewport.clientHeight);
           viewport.scrollTop = Math.max(viewport.scrollTop, bottom - viewport.clientHeight);
         }
       }
@@ -2068,6 +2137,7 @@ function fitBoardHeight(next = state) {
 
 function render(next) {
   if (!next) return;
+  paperClipboard?.sync(next);
   syncSketchExport(next);
   if (originalId && (next.templateScope !== state?.templateScope || next.viewDate !== state?.viewDate ||
       !next.items.some(row => row.kind === 'photo' && row.id === originalId))) {
