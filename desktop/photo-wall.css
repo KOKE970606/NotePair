@@ -177,13 +177,15 @@ dialog p { color: #6e5e49; line-height: 1.7; }
 :is(#tagFinder, #tagIcons).above { transform-origin: var(--tip) bottom; }
 :is(#tagFinder, #tagIcons).above::before { top: auto; bottom: -10px; transform: scaleY(-1); }
 :is(#tagFinder, #tagIcons).above > .hand-frame { transform: scaleY(-1); }
-#searchLine { display: flex; gap: 8px; align-items: center; padding: 0 2px 6px; margin: 0 4px 12px; border-bottom: 1px dashed #aa9072; color: var(--quiet); }
+#tagFinder:has(#searchLine:not([hidden])) { padding: 16px 18px; max-width: calc(100vw - 24px); }
+#searchLine { display: flex; gap: 8px; align-items: center; padding: 0 2px 12px; margin-bottom: 12px; border-bottom: 1px dashed #aa9072; color: var(--quiet); }
 #searchLine:focus-within { border-color: var(--accent); }
 #searchLine .icon { width: 19px; height: 19px; }
 #tagSearch { flex: 1; outline: none; color: var(--ink); min-width: 0; user-select: text; }
 #tagSearch::-webkit-search-cancel-button { display: none; }
 #closeFinder { width: 26px; height: 26px; }
 .tag-pages { display: flex; align-items: center; gap: 6px; }
+#searchLine:not([hidden]) + .tag-pages { justify-content: center; }
 .tag-pages > button { width: 24px; height: 38px; }
 #searchLine:not([hidden]) + .tag-pages:has(#tagPrev[hidden]) { padding-inline: 30px; }
 #tagResults { display: grid; grid-template-columns: repeat(var(--cols), 146px); align-content: start; gap: 9px 10px; }
@@ -191,6 +193,12 @@ dialog p { color: #6e5e49; line-height: 1.7; }
 #searchLine:not([hidden]) + .tag-pages #tagPrev:not([hidden]) + #tagResults { grid-template-rows: repeat(4, 38px); }
 #tagResults .tag { min-width: 0; justify-content: start; padding-inline: 11px; gap: 4px; }
 #tagResults small { margin-left: auto; }
+/* 矮窗的顶栏可能已换成两行，给四行标签和翻页按钮留够空间。 */
+@media (max-height: 400px) {
+  #tagFinder:has(#searchLine:not([hidden])) { padding: 10px 13px; }
+  #searchLine { padding-bottom: 8px; margin-bottom: 8px; }
+  #searchLine:not([hidden]) + .tag-pages #tagResults { row-gap: 5px; }
+}
 #noTags { margin: 12px 0 4px; text-align: center; color: var(--quiet); }
 #tagIcons { z-index: 56; padding: 10px 13px; }
 #iconChoices { display: flex; align-items: center; gap: 5px; }

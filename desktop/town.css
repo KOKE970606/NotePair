@@ -275,28 +275,33 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 #originalPhoto form button:hover { transform: scale(1.08) rotate(8deg); }
 /* 手账风吸附浮盘：相纸样式（对齐涂鸦板文字浮卡） */
 .photo-style-pop {
-  position: fixed; z-index: 80; width: 278px; padding: 12px 14px 12px;
+  position: fixed; z-index: 80; width: min(308px, calc(100vw - 24px));
+  padding: var(--ll-picker-pad-y) var(--ll-picker-pad-x);
   border-radius: 9px 11px 8px 10px / 10px 8px 11px 9px;
   background: #fbf8f1 var(--ll-paper-grain);
   box-shadow: 1px 2px 1px #3a2c1e1a, 2px 6px 16px #3a2c1e22;
   transform: rotate(-.5deg); transform-origin: left top;
-  display: flex; flex-direction: column; gap: 9px;
+  display: flex; flex-direction: column; gap: var(--ll-picker-row);
   opacity: 1; transition: opacity .16s ease, transform .18s cubic-bezier(.22, 1, .36, 1);
 }
 .photo-style-pop[hidden] { display: none; }
 .photo-style-pop.is-closing { opacity: 0; transform: rotate(-.5deg) scale(.94); pointer-events: none; }
 .photo-style-pop .hand-frame { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events: none; overflow: visible; z-index: 1; }
 .photo-style-pop > :not(.hand-frame) { position: relative; z-index: 2; }
-.photo-style-pop .pop-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 5px; border-bottom: 1px dashed rgb(111 90 67 / .26); }
+.photo-style-pop .pop-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-bottom: var(--ll-picker-inset); border-bottom: 1px dashed rgb(111 90 67 / .26);
+  margin-bottom: calc(var(--ll-picker-inset) - var(--ll-picker-row));
+}
 .photo-style-pop .pop-title { font: 15px/1.2 var(--ll-title-font, var(--ll-ui-font)); color: #4f3e30; letter-spacing: .02em; }
 .photo-style-pop .pop-close { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; border-radius: 50%; cursor: pointer; display: grid; place-items: center; color: #6f5a43; transition: transform .16s ease, background .14s ease; }
 .photo-style-pop .pop-close:hover { background: rgb(111 90 67 / .09); transform: rotate(8deg) scale(1.08); }
 .photo-style-pop .pop-close svg { width: 17px; height: 17px; }
-.photo-style-pop .pop-row { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 6px; transition: opacity .16s ease; }
+.photo-style-pop .pop-row { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: var(--ll-picker-row); transition: opacity .16s ease; }
 :lang(en) .photo-style-pop .pop-row { grid-template-columns: 58px minmax(0, 1fr); }
 .photo-style-pop .pop-row.is-disabled { opacity: .36; pointer-events: none; }
 .photo-style-pop .pop-label { font: 12.5px/1.15 var(--ll-reading-font, var(--ll-ui-font)); color: #7c6954; }
-.photo-style-pop .pop-dots { display: flex; align-items: center; gap: 4px; }
+.photo-style-pop .pop-dots { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .photo-style-pop .style-dot { width: 26px; height: 26px; padding: 0; border: 0; background: transparent; display: inline-grid; place-items: center; cursor: pointer; transition: transform .12s ease; }
 .photo-style-pop .style-dot:hover { transform: scale(1.12); }
 .photo-style-pop .style-dot .swatch-svg { width: 24px; height: 24px; overflow: visible; display: block; }
@@ -316,6 +321,13 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .photo-style-pop .pick-btn.is-active { background: #fff0ad; color: #3f3026; border-color: rgb(111 90 67 / .36); box-shadow: 0 1px 3px rgb(111 90 67 / .12); }
 .photo-style-pop .pick-btn svg { width: 26px; height: 21px; overflow: visible; flex: none; }
 .photo-style-pop :is(button):focus-visible { outline: 1.5px dashed #956d49; outline-offset: 1px; }
+@media (max-width: 330px), (max-height: 260px) {
+  .photo-style-pop {
+    --ll-picker-pad-x: 13px; --ll-picker-pad-y: 12px;
+    --ll-picker-inset: 9px; --ll-picker-row: 6px;
+  }
+  .photo-style-pop .pop-picks { gap: 3px; }
+}
 @media (prefers-reduced-motion: reduce) {
   #originalPhoto::backdrop, #originalPhoto form button, .photo-style-pop, .photo-style-pop .pop-row, .photo-style-pop .pop-close, .photo-style-pop .style-dot, .photo-style-pop .swatch-ring, .photo-style-pop .pick-btn { transition: none !important; }
 }
