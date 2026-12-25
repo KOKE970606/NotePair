@@ -22,6 +22,24 @@ body { border: 1px solid #dcd5c8; border-radius: 14px; background: #f5f3ed; }
 button { font: inherit; border: 0; cursor: pointer; color: inherit; }
 .bar { height: 68px; padding: 0 22px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; border-bottom: 1px solid #e5e0d6; -webkit-app-region: drag; }
 nav { display: flex; gap: 6px; -webkit-app-region: no-drag; }
+body.town.is-maximized { border-radius: 0; }
+body:not(.is-maximized) #boardSize .restore-window,
+body.is-maximized #boardSize .expand-window,
+body.is-maximized .board-window-edge { display: none; }
+/* 外框只占窄边，右侧留出细滚动条，圆角的抓取区稍宽。 */
+.board-window-edge {
+  position: fixed; z-index: 12; -webkit-app-region: no-drag; touch-action: none;
+  width: 14px; height: 14px;
+}
+.board-window-edge[data-edge^="n"] { top: 0; }
+.board-window-edge[data-edge^="s"] { bottom: 0; }
+.board-window-edge[data-edge$="w"] { left: 0; }
+.board-window-edge[data-edge$="e"] { right: 0; }
+.board-window-edge:is([data-edge="e"], [data-edge="w"]) { top: 14px; bottom: 14px; height: auto; width: 5px; cursor: ew-resize; }
+.board-window-edge:is([data-edge="s"], [data-edge="n"]) { left: 14px; right: 14px; width: auto; height: 5px; cursor: ns-resize; }
+.board-window-edge:is([data-edge="nw"], [data-edge="se"]) { cursor: nwse-resize; }
+.board-window-edge:is([data-edge="sw"], [data-edge="ne"]) { cursor: nesw-resize; }
+.board-window-edge[data-edge="se"] { width: 24px; height: 24px; }
 /* 包裹忙时仍能悬停查看进度，但不做可点击的抬起动作。 */
 body.town[data-looseleaf="board"] .bar nav #updateParcel[aria-disabled="true"] { pointer-events: auto; cursor: default; transform: none; }
 body.town[data-looseleaf="board"] .bar nav #updateParcel[data-phase="retry"] .parcel-line { visibility: hidden; }
@@ -91,6 +109,8 @@ body.town:has(> #letterStack:not([hidden]), > #dailyReview[open], > #sketchAssis
   border-bottom-right-radius: inherit;
 }
 #viewport + .paper-scroll .paper-scroll-rail { margin-block: 1px; }
+/* 普通窗口的滑块在双斜线前停住，只让出拉角，渐隐仍铺到纸边。 */
+body.town:not(.is-maximized) #viewport + .paper-scroll .paper-scroll-rail { margin-bottom: 21px; }
 /* 只渐隐两条纸边，动静都从完整纸纹开始。到端点即撤下，避免首末行短暂发白。 */
 #viewport + .paper-scroll .paper-scroll-fade {
   background: var(--paper-scroll-paper) url('../assets/looseleaf/paper-grain.svg');
@@ -346,7 +366,7 @@ body[data-looseleaf="board"] .formal-photo { background: transparent; box-shadow
 .more-menu .menu-item.tear span { color: #8f3b2e; }
 /* 缩放角：两笔斜着的铅笔线，放在纸的右下角里面。 */
 .resize.ink-button { width: 22px; height: 22px; right: 1px; bottom: 1px; border: 0; background: transparent; border-radius: 0; cursor: nwse-resize; z-index: 6; }
-.resize.ink-button .ink { width: 18px; height: 18px; }
+.resize.ink-button .ink, .board-window-edge .ink { width: 18px; height: 18px; }
 .photo-rotate.ink-button { background: transparent; border-radius: 50%; }
 /* 手画按钮默认是 grid；这些只在选中时出现，规则写得比 .ink-button 更具体。旋转在左上角，免得和右上角的 ⋯ 重叠。 */
 .note > .resize.ink-button, .note > .photo-rotate.ink-button { display: none; }
@@ -453,7 +473,7 @@ aside[hidden] { display: none; }
 @keyframes shelf-out { from { opacity: 0; transform: translateY(-6px) scaleY(.7); } }
 @media (prefers-reduced-motion: reduce) { #drawerPull, .shelf-tool.is-snapped { transition: none; animation: none; } }
 
-/* ---- 饮品一排：喝水、咖啡、牛奶、奶茶 ---- */
+/* ---- 饮品一排：喝水、咖啡、喝茶、奶茶 ---- */
 /* 按内容多宽就多宽（max-content）：不能用 auto，auto 会被所在窗口的宽度压住——桌面窄条一开始按原纸开得窄，
    杯子就被挤在里面、量出来也只有那么宽，窗口永远开不大，「喝」和小熊头被裁掉。 */
 .note.is-drink { width: max-content !important; height: max-content !important; isolation: isolate; }
@@ -494,8 +514,6 @@ button.bottle { cursor: pointer; }
 .bottle.is-full .b-line { stroke-dasharray: none; stroke-width: 1.4; opacity: 1; }
 .bottle.is-full .b-water { clip-path: inset(var(--level, 40%) 0 0 0); }
 .bottle.is-full .b-extra, .bottle.is-full .b-deco { opacity: 1; }
-/* 牛奶是白的：满了以后描边上再垫一层，免得和纸混在一起。 */
-.bottle.cup-milk.is-full .b-water { filter: drop-shadow(0 0 .6px #6f5a4366); }
 /* 超过 2.5L：新长的瓶子小一点、淡一点。不出字，这就是轻柔的提醒。 */
 .bottle.is-soft { scale: .8; opacity: .6; }
 .bottle.is-full:hover { transform: rotate(-4deg); }

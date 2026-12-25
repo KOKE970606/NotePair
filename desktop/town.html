@@ -31,7 +31,7 @@
       <button type="button" class="stamp" id="dayMood" aria-label="今天的心情" aria-haspopup="true"></button>
     </div>
     <nav aria-label="窗口操作" data-msg="board.controls:aria-label">
-      <!-- 右上角一排：手册、信封、门、「—」。最常点的「—」在最角上。 -->
+      <!-- 右上角一排：手册、信封、门、最大化或还原、「—」。收起仍在最右。 -->
       <!-- 来信：一个手画小信封；有没读过的信时封口上一枚小红封蜡。不写数字、不弹提示。 -->
       <!-- 新版的包裹：下载时淡淡的、底下一道铅笔进度线；下好了点开才换上。没有新版时不在。 -->
       <button id="updateParcel" type="button" hidden><span class="bar-text" data-msg="board.update">新版</span>
@@ -63,6 +63,12 @@
       <button id="exit" title="登录"><span class="bar-text">登录</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M8.200000 4.600000 19.600000 3.800000 20.200000 24 7.600000 24.600000Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><circle cx="16.600000" cy="14.600000" r="1.200000" fill="#4a423b"/><path d="M22.500000 14.200000h5M25.500000 11.600000 28 14.200000 25.500000 16.800000" fill="none" stroke="#c2412d" stroke-width="1.500000" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
+      <button type="button" id="boardSize" title="最大化窗口" aria-label="最大化窗口" data-msg="board.maximize:title board.maximize:aria-label">
+        <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path class="expand-window" d="M6.6 6.8Q15.6 6.9 23.6 6L23.9 21.7Q13.6 21.6 6.3 22.2Z"/>
+          <g class="restore-window"><path d="M10.7 5.2 24.7 4.8 25 18.4 11.3 18.6Z"/><path d="M5.6 10 19.6 9.4 19.2 22.7 5.4 23.1Z"/></g>
+        </svg>
+      </button>
       <button id="hide" title="收起窗口，桌面贴继续保留" aria-label="收起窗口" data-msg="board.hide:title board.minimize:aria-label"><span class="bar-text">—</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M6.500000 15.200000C11 14.200000 18 15.800000 23.800000 14.300000" fill="none" stroke="#4a423b" stroke-width="2.200000" stroke-linecap="round"/></svg>
       </button>
@@ -79,7 +85,7 @@
         <div class="shelf-row">
           <button type="button" class="shelf-tool" id="shelfWater" data-drink="#cfe8f4" title="喝水：按住拖出来一排水瓶" aria-label="拖出喝水一排" data-msg="board.water:title board.waterLabel:aria-label"></button>
           <button type="button" class="shelf-tool" id="shelfCoffee" data-drink="#e6d3bf" title="咖啡：按住拖出来一排咖啡杯" aria-label="拖出咖啡一排" data-msg="board.coffee:title board.coffeeLabel:aria-label"></button>
-          <button type="button" class="shelf-tool" id="shelfMilk" data-drink="#f4efe4" title="牛奶：按住拖出来一排牛奶" aria-label="拖出牛奶一排" data-msg="board.milk:title board.milkLabel:aria-label"></button>
+          <button type="button" class="shelf-tool" id="shelfMilk" data-drink="#f4efe4" title="喝茶：按住拖出来一排茶杯" aria-label="拖出一排茶杯" data-msg="board.milk:title board.milkLabel:aria-label"></button>
           <button type="button" class="shelf-tool" id="shelfTea" data-drink="#ecd9bd" title="奶茶：按住拖出来一排奶茶" aria-label="拖出奶茶一排" data-msg="board.tea:title board.teaLabel:aria-label"></button>
         </div>
         <!-- 第二排是统计纸，各自单独拖出来：水瓶 + 统计图是饮品，手指 + 统计图是键鼠。有过记录才出现。 -->

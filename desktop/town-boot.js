@@ -9,6 +9,43 @@ document.addEventListener('keydown', event => {
 }, true);
 
 if (!floatId) document.getElementById('openHandbook')?.addEventListener('click', () => api.openHandbook());
+if (!floatId) {
+  const sizeButton = document.getElementById('boardSize');
+  const bar = document.getElementById('bar');
+  sizeButton.onclick = () => api.toggleMaximize();
+  // Windows 的原生拖动区自行处理双击。仅在页面实际收到顶栏空白双击时接手。
+  bar.addEventListener('dblclick', event => {
+    if (event.target === bar && event.button === 0) api.toggleMaximize();
+  });
+  api.onMaximized?.(maximized => {
+    document.body.classList.toggle('is-maximized', maximized);
+    // 小屏上最大化前后外框可能一样大，仍需重算留给拉角的滑动范围。
+    fitBoardHeight();
+    const key = maximized ? 'restoreWindow' : 'maximize';
+    sizeButton.dataset.msg = 'board.' + key + ':title board.' + key + ':aria-label';
+    labelControl(sizeButton, boardWord(key));
+  });
+  for (const edge of ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se']) {
+    const handle = document.createElement('div');
+    handle.className = 'board-window-edge';
+    handle.dataset.edge = edge;
+    if (edge === 'se') {
+      handle.classList.add('ink-button');
+      handle.innerHTML = icon('resize');
+    }
+    handle.onpointerdown = e => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      api.resizeBoard('start', edge);
+    };
+    handle.onpointermove = e => {
+      if (handle.hasPointerCapture(e.pointerId)) api.resizeBoard('move');
+    };
+    handle.onlostpointercapture = () => api.resizeBoard('end');
+    document.body.append(handle);
+  }
+}
 // 只让模板册临时借用桌面贴的窗口。监听 open 属性，覆盖 Esc、应用、切号和跨日关闭。
 if (floatId) {
   const book = document.getElementById('sketchAssist');

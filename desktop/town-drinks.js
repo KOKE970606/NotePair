@@ -1,18 +1,21 @@
-// 饮品一排：喝水、咖啡、牛奶、奶茶。
-/* ---- 饮品一排：喝水、咖啡、牛奶、奶茶 ---- */
+/* ---- 饮品一排：喝水、咖啡、喝茶、奶茶 ---- */
+// 沿用旧数据中的 milk 记录喝茶，tea 一直是带珍珠的奶茶。
 // 杯子都画在同一块 25×40 的格子里，一排高低一致。body 是杯身（装饮品的形状），outline 是描边（可以带把手、盖子），
 // level 是满杯时饮品的高度（从杯身顶上往下裁掉多少），deco 一直画着，extra 只在喝过的杯子上出现。
 const BOTTLE_PATH = 'M9.6 3.2 15.8 3 16 7.6C19.6 9 21.4 11.6 21.2 15L21 33.6C21 35.8 19.6 37 17.4 37.2L7.4 37.4C5 37.4 3.6 36 3.6 33.8L3.8 15.2C3.8 11.8 5.8 9.2 9.4 7.8Z';
 const MUG_PATH = 'M3.8 17.4 19 17 18.6 34.2C18.6 36.4 17.2 37.4 15.2 37.4L7.4 37.6C5.2 37.6 4.2 36.4 4.2 34.2Z';
-const CARTON_PATH = 'M4.6 16.6 8.6 9.8 8.6 6.6 16.4 6.4 16.6 9.6 20.4 16.2 20.6 37 4.4 37.2Z';
+const TEA_BOWL_PATH = 'M2 17.8C2.1 12.8 22.7 12.6 23 17.4 22 28 19.9 34.4 12.7 34.6 5.3 34.9 3.2 28.6 2 17.8Z';
+const TEA_LEAVES = '<path fill="#577a40" d="M12.2 19.3Q6.9 20 5.1 16.3 10.6 15.3 12.2 19.3ZM12.8 19.1Q14.7 13.7 20.5 14.9 18.6 19.6 12.8 19.1Z"/>';
 const TEA_CUP_PATH = 'M5.2 16 19.8 15.8 18 36.8C17.9 37.4 17.4 37.6 16.8 37.6L8.2 37.8C7.6 37.8 7.1 37.4 7 36.8Z';
 const CUPS = {
   water: { body: BOTTLE_PATH, outline: BOTTLE_PATH, liquid: '#a6d2e7', level: 40,
     extra: '<path d="M7 21.5v9" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>' },
   coffee: { body: MUG_PATH, outline: `${MUG_PATH}M18.9 21.4C23 20.8 24 25.8 22.6 28.2 21.6 30 19.9 30.4 18.7 30.2`, liquid: '#8a5a3b', level: 16,
     extra: '<path d="M8.4 14.2C7 12.4 9.6 11 8.2 8.8M13.6 14C12.2 12.2 14.8 10.8 13.4 8.6" fill="none" stroke="#8e887f" stroke-width="1.2" stroke-linecap="round" opacity=".7"/>' },
-  milk: { body: CARTON_PATH, outline: `${CARTON_PATH}M4.6 16.6 20.4 16.2M8.6 9.8 16.6 9.6`, liquid: '#fffdf8', level: 0,
-    extra: '<path d="M4.5 23.8 20.5 23.4 20.5 28.6 4.5 29Z" fill="#a1b9d6" opacity=".85"/><path d="M12.4 31.2C11.2 32.6 11.4 34 12.6 34 13.8 34 14 32.6 12.4 31.2Z" fill="#a1b9d6"/>' },
+  milk: { body: TEA_BOWL_PATH, outline: `${TEA_BOWL_PATH}M2.2 17.9C3.5 22.1 21.8 22.1 22.9 17.5M8.1 33.7 8.4 37.2Q12.6 38.1 16.9 37L17 33.5`, liquid: '#d8e8b7', level: 0,
+    extra: '<path d="M11.2 11.3C7.1 7.8 15.6 7.1 12.9 2.9" fill="none" stroke="#8e887f" stroke-width="1.3" stroke-linecap="round" opacity=".8"/>'
+      + '<ellipse cx="12.5" cy="17.8" rx="9.1" ry="2.9" fill="#bad16e"/>'
+      + TEA_LEAVES + '<path d="M6.1 23.1Q6.7 27.6 9 29.6" fill="none" stroke="#fffdf5" stroke-width="1.7" stroke-linecap="round"/>' },
   tea: { body: TEA_CUP_PATH, outline: `${TEA_CUP_PATH}M3.8 16.2C3.6 11.6 21.4 11.4 21.2 15.8Z`, liquid: '#d5b594', level: 8,
     deco: '<path d="M14.2 12.4 17.4 2.4" fill="none" stroke="#e2a6a4" stroke-width="2.2" stroke-linecap="round"/>',
     extra: '<g fill="#4a3426"><circle cx="10" cy="34.2" r="1.3"/><circle cx="12.9" cy="34.6" r="1.3"/><circle cx="15.6" cy="34" r="1.3"/><circle cx="11.5" cy="31.6" r="1.3"/><circle cx="14.4" cy="31.6" r="1.3"/></g>' },
@@ -47,7 +50,7 @@ const DRINKS = {
   [COFFEE_COLOR]: { key: 'coffee', unit: 'cup', sipKey: 'sipCoffee', width: 240, sum: n => drinkWord('coffeeSum', { value: n * COFFEE_MG, unit: 'mg' }), pile: n => ['bean', n * COFFEE_MG / 50],
     paper: '#f4e7d9', badge: '#fff8eb', ink: '#aa7c5b' },
   [MILK_COLOR]: { key: 'milk', unit: 'cup', sipKey: 'sipMilk', width: 240, sum: n => drinkCount(DRINKS[MILK_COLOR], n),
-    paper: '#edf0fa', badge: '#d5ddf2', ink: '#94aed8' },
+    paper: '#edf3df', badge: '#d3e5bc', ink: '#91b16d' },
   [TEA_COLOR]: { key: 'tea', unit: 'cup', sipKey: 'sipTea', width: 240, sum: n => drinkWord('teaSum', { value: n * TEA_SUGAR_G, unit: 'g' }), pile: n => ['cube', Math.round(n * TEA_SUGAR_G / SUGAR_CUBE_G)],
     paper: '#fae6d9', badge: '#f3ccb4', ink: '#e69f78' },
 };

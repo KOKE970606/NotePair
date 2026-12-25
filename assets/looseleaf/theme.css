@@ -739,19 +739,19 @@ body[data-looseleaf] .draft p:nth-of-type(2n) .marker--check::before { transform
 
 /* ---- 顶部：换成和文具同一种手绘物件，只改样子 ---- */
 .bar-icon { display: none; }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openHandbook, #letters, #updateParcel) {
+body.town[data-looseleaf="board"] .bar :is(#hide, #boardSize, #exit, #openHandbook, #letters, #updateParcel) {
   width: 34px; height: 30px; padding: 0; border: 0; background: none; box-shadow: none;
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
 }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openHandbook, #letters, #updateParcel):hover { background: none; transform: translateY(-2px) rotate(-4deg); }
-body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openHandbook, #letters, #updateParcel) svg { display: block; width: 100%; height: 100%; }
+body.town[data-looseleaf="board"] .bar :is(#hide, #boardSize, #exit, #openHandbook, #letters, #updateParcel):hover { background: none; transform: translateY(-2px) rotate(-4deg); }
+body.town[data-looseleaf="board"] .bar :is(#hide, #boardSize, #exit, #openHandbook, #letters, #updateParcel) svg { display: block; width: 100%; height: 100%; }
 body.town[data-looseleaf="board"] .bar .bar-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 body.town[data-looseleaf="board"] .bar :is(#hide, #exit, #openHandbook, #letters, #updateParcel)[hidden] { display: none; }
 /* 来信：按下缩一下；有没读过的信时封口上一枚小红封蜡，都读过是素信封。 */
 body.town[data-looseleaf="board"] .bar :is(#openHandbook, #letters):active { transform: scale(.92); }
 body.town[data-looseleaf="board"] .bar #letters .bar-seal { display: none; }
 body.town[data-looseleaf="board"] .bar #letters.has-unread .bar-seal { display: inline; }
-@media (prefers-reduced-motion: reduce) { body.town[data-looseleaf="board"] .bar :is(#openHandbook, #letters) { transition: none; } }
+@media (prefers-reduced-motion: reduce) { body.town[data-looseleaf="board"] .bar :is(#openHandbook, #letters, #boardSize) { transition: none; } }
 /* 新版的包裹：和小熊脚边那个同一个。下载时淡淡的、点不动，底下一道铅笔线跟着进度长；下好了亮起来，点开才换上。 */
 body.town[data-looseleaf="board"] .bar #updateParcel { position: relative; opacity: .55; pointer-events: none; }
 body.town[data-looseleaf="board"] .bar #updateParcel .parcel-line { position: absolute; left: 5px; right: 5px; bottom: -3px; height: 2px; border-radius: 2px; background: rgb(74 66 59 / .18); }
@@ -1359,7 +1359,7 @@ body.is-history[data-looseleaf="board"] #townDate .day-month::after { content: "
 @media (prefers-reduced-motion: reduce) {
   #drinkSheet .sheet-range button { transition: none; }
   #drinkSheet .sheet-range button:active { scale: none; translate: none; }
-  #drinkSheet .heap-pile svg, #drinkSheet .year-bar, #drinkSheet .bar-count { animation: none; }
+  #drinkSheet .heap-pile svg, #drinkSheet .heap-pile svg.is-big, #drinkSheet .year-bar, #drinkSheet .bar-count { animation: none; }
   #drinkSheet .heap-pile .finger-glint { animation: none; opacity: .9; scale: .8; }
 }
 

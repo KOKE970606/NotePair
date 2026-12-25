@@ -51,7 +51,7 @@ const DIAMOND_FINGER_ART = '<path d="M4.5 31.3 21.3 30.9 21.6 38.2 4.3 38.4Z" fi
   + '<path d="M11 16.4C11.1 18 11 19.4 10.8 20.4M16.1 17C16.2 18.4 16.1 19.6 15.9 20.4M19.9 18.8C20 20 19.9 21 19.7 21.6" fill="none" stroke="#6f5a43" stroke-width=".95" stroke-linecap="round"/>'
   + '<path d="M5.1 23.2C8.6 21.6 13 22 14.7 23.8 15.5 24.8 14.5 26.1 12.6 25.9 10.4 25.7 7.6 26.1 5.2 27.2" fill="#e6f9ff" stroke="#6f5a43" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"/>'
   + '<path d="M6.5 13.4 7.7 18.2M12.2 17.6 14.2 18.8" fill="none" stroke="#fff" stroke-width="1.15" stroke-linecap="round"/>';
-// 本月饮品大号容器（46×56 格）：水 20 瓶合成大桶装水，咖啡/牛奶/奶茶 10 杯合成大壶/大鲜奶桶/分享桶奶茶。
+// 本月饮品大号容器（46×56 格）：水 20 瓶合成大桶装水，咖啡、茶、奶茶每 10 杯合成咖啡壶、茶壶、分享桶奶茶。
 const DRINK_BIG = {
   water: { unit: 20, sym: 'jugWater' },
   coffee: { unit: 10, sym: 'jugCoffee' },
@@ -74,12 +74,13 @@ const JUG_ARTS = {
     + '<path d="M11 19.6C11.2 14.8 30.4 14.6 30.6 19.2Z" fill="#d8b998" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/><circle cx="20.8" cy="14.2" r="2.1" fill="#6f5a43"/>'
     + '<path d="M13.6 36.2C12.8 41.2 13.8 45.4 16 47.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity=".45"/>'
     + '<path d="M12.2 19.6 29.4 19.2 33 34.4C34.4 44.6 30.4 52 21 52.2 11.4 52.2 7.4 44.8 9 34.4Z" fill="none" stroke="#6f5a43" stroke-width="1.55" stroke-linejoin="round"/>',
-  jugMilk: '<path d="M12.6 20.6C12.2 7.8 33.8 7.8 33.4 20.6" fill="none" stroke="#6f5a43" stroke-width="1.5" stroke-linecap="round"/>'
-    + '<path d="M12.8 18.4 33.2 18.2 36.8 26.8 36.8 49.4C36.8 51.6 35 52.8 32.4 52.8L13.6 53C11 53 9.2 51.6 9.2 49.4L9.2 26.8Z" fill="#fffdf8"/>'
-    + '<path d="M9.3 32.8 36.7 32.4 36.7 39.6 9.3 40Z" fill="#a1b9d6" opacity=".88"/><path d="M23 42.4C21.2 44.8 21.4 47.4 23.2 47.4 25 47.4 25.2 44.8 23 42.4Z" fill="#a1b9d6"/>'
-    + '<path d="M11.6 15.2 34.4 14.8 34.6 18.4 11.4 18.6Z" fill="#e9eff8" stroke="#6f5a43" stroke-width="1.45" stroke-linejoin="round"/>'
-    + '<path d="M9.4 26.8 36.6 26.4" fill="none" stroke="#6f5a43" stroke-width="1.35" stroke-linecap="round"/>'
-    + '<path d="M12.8 18.4 33.2 18.2 36.8 26.8 36.8 49.4C36.8 51.6 35 52.8 32.4 52.8L13.6 53C11 53 9.2 51.6 9.2 49.4L9.2 26.8Z" fill="none" stroke="#6f5a43" stroke-width="1.55" stroke-linejoin="round"/>',
+  jugMilk: '<g fill="#d8e8b7" stroke="#6f5a43" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">'
+    + '<path d="M11.3 29C4.5 1.4 44.5 .2 40.4 29.3L37.2 28C39.7 5.1 13 5.5 14.2 28.3Z" fill="#e8cb97"/>'
+    + '<path d="M15 25.9C22.4 23.4 31.3 23.8 36.3 25.4 46.1 30 46.7 52.2 31.5 52.6L20.2 53Q11.3 52.6 9.8 42.5C5.1 40.5 6.8 32.1 1.7 26.7L7.1 26Q9.7 30.7 12 29Z"/>'
+    + '<path d="M14.9 25.9C16.7 17.9 33.7 17.2 36.4 25.4Q25.5 28.6 14.9 25.9Z" fill="#abc783"/>'
+    + '<ellipse cx="25.4" cy="18.6" rx="3.3" ry="2.4" fill="#91b16d"/>'
+    + '<path d="M15.6 33.9Q13 39 15.9 43.6" fill="none" stroke="#fffdf5" stroke-width="2.1"/></g>'
+    + `<g transform="translate(10 11) scale(1.3 1.6)">${TEA_LEAVES}</g>`,
   jugTea: '<path d="M10.4 20.6C8.8 10.4 37.2 10.4 35.6 20.6" fill="none" stroke="#6f5a43" stroke-width="1.45" stroke-linecap="round"/>'
     + '<path d="M27.4 15.8 32.4 3.4" fill="none" stroke="#e2a6a4" stroke-width="3.2" stroke-linecap="round"/>'
     + '<path d="M8.8 19.6 37.2 19.2 34.8 49.6C34.6 51.8 33.2 52.8 31 52.8L15 53C12.8 53 11.4 51.8 11.2 49.6Z" fill="#d5b594"/>'

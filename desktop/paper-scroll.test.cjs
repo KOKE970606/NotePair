@@ -572,6 +572,9 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     await page.mouse.move(width - 6, Math.round(height / 2));
     await page.waitForFunction(() => document.querySelector('#viewport + .paper-scroll').classList.contains('is-live'));
     const thumb = page.locator('#viewport + .paper-scroll .paper-scroll-thumb');
+    const rail = await page.locator('#viewport + .paper-scroll .paper-scroll-rail').boundingBox();
+    const resizeCorner = await page.locator('.board-window-edge[data-edge="se"]').boundingBox();
+    assert.ok(rail.y + rail.height <= resizeCorner.y, '滑块到底也要让开整个拉角');
     const box = await thumb.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();

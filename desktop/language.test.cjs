@@ -419,6 +419,26 @@ test('饮品条双语：四种饮品 0/1/2/多杯单复数、换算与咖啡豆/
   }
 });
 
+test('喝茶沿用原 milk 的杯数与时间，切换语言不改记录，奶茶仍单独统计', () => {
+  const item = { id: 'test-cup', color: '#f4efe4', day: '2026-01-05', body: '08:15\n11:20' };
+  const env = loadDrinksAndSheetsContext({ locale: 'zh-CN', items: [item] });
+  const node = env.makeDrinkNode(item);
+  env.ctx.renderDrink(item, node);
+  assert.equal(env.ctx.drinkOf(item).key, 'milk');
+  assert.equal(node._face.getAttribute('aria-label'), '喝茶');
+  assert.equal(node._face._sip.title, '喝一杯茶');
+  assert.equal(node._face._sum.textContent, '2 杯');
+  assert.equal(node._face._bottles[1].dataset.time, '11:20');
+  assert.equal(env.ctx.drinkName(env.ctx.drinkOf({ color: '#ecd9bd' })), '奶茶');
+  env.ui.set('en');
+  env.ctx.renderDrink(item, node);
+  assert.equal(node._face.getAttribute('aria-label'), 'Tea');
+  assert.equal(node._face._sip.title, 'Log a cup of tea');
+  assert.equal(env.ctx.drinkName(env.ctx.drinkOf({ color: '#ecd9bd' })), 'Milk tea');
+  assert.equal(item.body, '08:15\n11:20');
+  assert.equal(env.patches.length, 0);
+});
+
 test('饮品条往返切换：不重写 DOM/不重放动画/不触发写入，历史与占位仍不可喝', () => {
   const item = { id: 'coffee-1', color: '#e6d3bf', day: '2026-01-05', body: '09:15\n14:20' };
   const env = loadDrinksAndSheetsContext({ locale: 'zh-CN', items: [item] });
@@ -527,7 +547,7 @@ test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐
   drinkSheet.dispatch('click', { target: env.rangeButtons[1] });
   assert.match(sheetChart.innerHTML, /jugWater/, '本月满 20 瓶使用大桶装水');
   assert.match(sheetChart.innerHTML, /jugCoffee/, '本月满 10 杯使用大咖啡壶');
-  assert.match(sheetChart.innerHTML, /jugMilk/, '本月满 10 杯使用大鲜奶桶');
+  assert.match(sheetChart.innerHTML, /jugMilk/, '本月满 10 杯茶使用茶壶');
   assert.match(sheetChart.innerHTML, /jugTea/, '本月满 10 杯使用分享桶奶茶');
   await env.ctx.shiftSheetMonth(-1);
   assert.equal(sheetSum.textContent, '2025年12月');
@@ -553,7 +573,7 @@ test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐
   // 饮品年度：验证隐藏态（milk 已隐藏）、恢复与零残留异语
   drinkSheet.dispatch('click', { target: env.rangeButtons[2] });
   assert.equal(sheetSum.textContent, '2026');
-  assert.match(sheetChart.innerHTML, /aria-label="Show Milk"/);
+  assert.match(sheetChart.innerHTML, /aria-label="Show Tea"/);
   assert.match(sheetChart.innerHTML, /aria-label="Hide Water"/);
   assert.match(sheetChart.innerHTML, /<small>Total<\/small>/);
   assert.match(sheetChart.innerHTML, /aria-label="January, Water, 21 bottles"/);
@@ -563,9 +583,11 @@ test('饮品与键鼠统计纸双语：日/月/年、空态、跨年翻月、隐
 
   // 恢复 milk -> 切回简中
   env.ctx.toggleDrink('milk');
-  assert.match(sheetChart.innerHTML, /aria-label="Hide Milk"/);
+  assert.match(sheetChart.innerHTML, /aria-label="Hide Tea"/);
+  assert.match(sheetChart.innerHTML, /aria-label="January, Tea, 10 cups"/);
+  assert.match(sheetChart.innerHTML, /aria-label="January, Milk tea, 10 cups"/);
   env.ui.set('zh-CN');
-  assert.match(sheetChart.innerHTML, /aria-label="先把牛奶藏起来"/);
+  assert.match(sheetChart.innerHTML, /aria-label="先把喝茶藏起来"/);
   assert.match(sheetChart.innerHTML, /<small>全年<\/small>/);
   assert.match(sheetChart.innerHTML, /aria-label="1月 喝水 21 瓶"/);
 

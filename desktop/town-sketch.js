@@ -1660,21 +1660,20 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
         layerUi.appendChild(svgEl('rect', { x: hx - 8, y: hy - 8, width: 16, height: 16, class: 'ui-hit-handle', 'data-resize': dir }));
       });
 
-      if (s.kind !== 'text') {
-        const ports = [
-          ['n', s.x + s.w / 2, s.y - 15], ['s', s.x + s.w / 2, s.y + s.h + 15],
-          ['w', s.x - 15, s.y + s.h / 2], ['e', s.x + s.w + 15, s.y + s.h / 2],
-        ];
-        ports.forEach(([side, px, py], i) => {
-          const ring = rc.circle(px, py, 11, {
-            seed: baseSeed + 30 + i, roughness: 1.25,
-            stroke: '#c2412d', strokeWidth: 1.5, fill: '#fff8e2', fillStyle: 'solid',
-          });
-          ring.setAttribute('pointer-events', 'none');
-          layerUi.appendChild(ring);
-          layerUi.appendChild(svgEl('circle', { cx: px, cy: py, r: 9, class: 'ui-hit-port', 'data-port': side }));
+      // 无框文字沿用排版后的文字范围，连线点只画在选中层。
+      const ports = [
+        ['n', s.x + s.w / 2, s.y - 15], ['s', s.x + s.w / 2, s.y + s.h + 15],
+        ['w', s.x - 15, s.y + s.h / 2], ['e', s.x + s.w + 15, s.y + s.h / 2],
+      ];
+      ports.forEach(([side, px, py], i) => {
+        const ring = rc.circle(px, py, 11, {
+          seed: baseSeed + 30 + i, roughness: 1.25,
+          stroke: '#c2412d', strokeWidth: 1.5, fill: '#fff8e2', fillStyle: 'solid',
         });
-      }
+        ring.setAttribute('pointer-events', 'none');
+        layerUi.appendChild(ring);
+        layerUi.appendChild(svgEl('circle', { cx: px, cy: py, r: 9, class: 'ui-hit-port', 'data-port': side }));
+      });
       if (s.kind === 'sticker' || dragging) return;
       const showFills = s.kind === 'rect' || s.kind === 'ellipse';
       positionCtxPop(s.x + s.w / 2, s.y - 28, s.fill || '', showFills, s.y + s.h + 28, s);
@@ -1925,6 +1924,8 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     viewport.removeEventListener('scroll', positionTextCard);
     window.removeEventListener('resize', fitTextCard);
     textEditorCard.hidePopover();
+    // 浏览器可能到下一帧才释放隐藏输入框的焦点，不能让它接走紧接着的撤销。
+    if (document.activeElement === cardTextarea) cardTextarea.blur();
     textEditorCard.hidden = true;
     syncHold();
     render({ updated });

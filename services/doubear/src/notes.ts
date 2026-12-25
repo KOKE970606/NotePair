@@ -46,7 +46,7 @@ export function drinkLine(color: string, body: string): string {
   switch (DRINK_KEYS[color]) {
     case 'water': return `喝水 ${(cups * 0.2).toFixed(1).replace(/\.0$/, '')}L（${cups} 瓶）`;
     case 'coffee': return `咖啡 ${cups} 杯（约 ${cups * 100}mg 咖啡因）`;
-    case 'milk': return `牛奶 ${cups} 杯`;
+    case 'milk': return `喝茶 ${cups} 杯`;
     case 'tea': return `奶茶 ${cups} 杯（约 ${cups * 30}g 糖）`;
     default: return '';
   }

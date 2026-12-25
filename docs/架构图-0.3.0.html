@@ -209,7 +209,7 @@ footer { color: var(--soft); font-size: 13px; }
     <li><a href="../desktop/cli/guide.md">本机智能体</a>用 Node 24 运行 <code>cli/doubear.cjs</code>，通过随机 Windows 命名管道向桌面主进程发 <code>POST /pen</code>，不另开 TCP 端口。当前桌面资料目录的 <code>pen-session.json</code> 保存实例编号和独立口令，正常退出清除。能读取它的程序可以调用这些动作。</li>
     <li><strong>收纳盒</strong>沿用同一条命名管道。<code>tray list</code> 只列项目编号、名称、类型、扩展名和盒子归属。还没有收纳盒时，首次通过 CLI 盘点会按需启动 <code>tray-helper.exe</code>。盘点和预览都保留原生图标，不创建桌面舞台。调用方 AI 负责分类和征求同意。<code>tray plan</code> 把预览留在主进程内存，<code>tray apply</code> 复查账号、项目与盒子状态后一次保存本机收纳关系。用户确认并应用方案建成首个收纳盒后，才切换到桌面舞台。桌面舞台改名会改变清单版本，旧预览不能执行。CLI 仍不改文件名，也无文件删除或移动。检核同样连接真实桌面。</li>
     <li>初次对接用只读 <code>status</code> 核对桌面与主机账号。可选的 <code>doubear</code>、<code>notepair</code> 是同一份本机 CLI 的 npm 入口，沿用下述会话。联系不上主机、登录失效、账号变化分别提示。旧桌面合并报错时不推断原因。</li>
-    <li>智能体操作手账与核对结果只用 CLI。多份会话仅探测管道，指定目标不改连。<code>pen.cjs</code> 通过主机核对账号并串行处理。<code>note task</code> 按版本与行号改进度或加急，<code>note float</code> 复用桌面浮窗。当天的贴、涂鸦板、胶带、相纸、饮品经本机暂存补交。历史可补选天气与心情。</li>
+    <li>智能体操作手账与核对结果只用 CLI。多份会话仅探测管道，指定目标不改连。<code>pen.cjs</code> 通过主机核对账号并串行处理。<code>note task</code> 按版本与行号改进度或加急，<code>note float</code> 复用桌面浮窗。当天的贴、涂鸦板、胶带、相纸、饮品经本机暂存补交。喝茶沿用 <code>milk</code>，奶茶沿用 <code>tea</code>。历史可补选天气与心情。</li>
     <li><code>pen-board.cjs</code> 重排已有纸张，<code>pen-sticker.cjs</code> 处理小镇和板内的原生贴纸。两板之间的方向箭头不进入照片墙。<code>pen-photo.cjs</code> 可开墙和按页查元数据，不从照片墙复制原图。删除单张照片要先预览，2 分钟内单次有效，原生确认默认取消，20 秒后超时。主机复查账号、日期、版本、标签、引用与文件身份。</li>
     <li>照片整理（开发版）沿用上方本机管道。<code>GET /api/notes/photos</code> 按手账日期范围查询，<code>GET /api/notes/photos/image</code> 核对账号、日期、版本后给主进程原图或摘要。<code>pen-photo-scan.cjs</code> 负责缩略图和跨页查重，原图不交给调用方。相似照只列候选。</li>
     <li>变动先预览。<code>POST /api/notes/photos/tags</code> 整批核对后更新原有标签表。清理重复件还要原生确认，<code>POST /api/notes/photos/purge-duplicate</code> 每张复核保留件、原图字节与引用，异常即停，已经完成的逐项报告。</li>
@@ -226,7 +226,8 @@ footer { color: var(--soft); font-size: 13px; }
     <li>抽屉里的相机拉出独立照片墙。收起小镇后仍可翻看，换号时收回。主进程只认当前账号和本页图片。点「洗一张出来」会弹出系统另存为，保存原文件。面板与照片墙按本机保存日共享序号，串行另存，独占创建文件。永久删除前由原生对话框确认。</li>
     <li>开发版照片墙用 <code>scope=wall</code> 读独立相纸和仍被涂鸦板图片组件引用的原图。先按日期筛选，同大小候选按 SHA-256 合并展示，取最新一份和范围内标签并集。摘要仅缓存在内存。全墙改签跨日期生效，选日期后只改当天，永久删除排除板内图片与多份同图。熊 CLI 用 <code>scope=all</code> 逐份核对，板图带 <code>sketchId</code>，不参与删除和清理。</li>
     <li>照片墙保存备注成功后和知识库共用收回动效。<code>town:viewport</code> 上报相机和书本位置，抽屉折起时回抽屉，面板收起时回有熊。保存失败保留草稿。换号、失权或退出直接关窗。</li>
-    <li>面板上下沿在仍有内容的方向显示全宽渐隐。便利贴、独立相纸和涂鸦板按激活先后整张叠放，工具随所属纸张一起遮挡。独立贴纸另排在最上方。粘贴图片时按指针命中的纸面固定落点，板内使用原稿坐标。板内图片与贴纸同层，都在文字上方。涂鸦板的命中与导出跟随绘制顺序，笔迹和连线在上方。每板视图比例只在编辑器内生效。板面激活后右上角菜单左边才显示「− 100% ＋」，失活保留倍率，点百分比复原，普通滚轮照常滚动。按钮与键盘以可见中心缩放，Ctrl + 滚轮以指针下的原稿点缩放。Ctrl + 鼠标左键拖动或空格拖动平移。两种操作都受板内滚动范围限制。拖板和拉角按窗口像素，溢出内容在板内滚动。预览与导出按原纸坐标绘制。</li>
+    <li>面板最小 1200 × 880，宽高受当前屏幕工作区约束。旧默认 848 × 920 或 1200 × 760 首次换版时升级。只有面板主框架可请求拉伸或切换最大化，主进程根据实际指针位置调整边界。打开时恢复上次窗口状态。</li>
+    <li>面板上下沿在仍有内容的方向显示全宽渐隐。便利贴、独立相纸和涂鸦板按激活先后整张叠放，工具随所属纸张一起遮挡。独立贴纸另排在最上方。粘贴图片时按指针命中的纸面固定落点，板内使用原稿坐标。板内图片与贴纸同层，都在文字上方。涂鸦板的命中与导出跟随绘制顺序，笔迹和连线在上方。无框文字沿用图形的四边连线点，端点跟随排版边界。每板视图比例只在编辑器内生效。板面激活后右上角菜单左边才显示「− 100% ＋」，失活保留倍率，点百分比复原，普通滚轮照常滚动。按钮与键盘以可见中心缩放，Ctrl + 滚轮以指针下的原稿点缩放。Ctrl + 鼠标左键拖动或空格拖动平移。两种操作都受板内滚动范围限制。拖板和拉角按窗口像素，溢出内容在板内滚动。预览与导出按原纸坐标绘制。</li>
     <li>找标签（开发版）沿用 <code>photos:list</code> 和 <code>GET /api/notes/photos</code>，多个 <code>tag</code> 取交集。主机从当前账号可见的标签关联中跨页计算推荐，优先覆盖不同相纸。桌面端同时保留完整标签搜索，筛选不写库。</li>
     <li>顶栏切换主签，纸质气泡按主签分页展示关联签。「找标签」搜全墙。右键选择的图标按 <code>ownerId</code> 分开保存在本机 <code>localStorage</code>，选「自动」清除覆盖。</li>
     <li>16B 单条备注（开发版）。墙卡和原图底栏共用一个编辑器。保存期间可选字和复制，关闭操作等待同一份回执。失败保留草稿，需主动重试、修改或放弃。<code>photos:list</code> 返回代表项完整文字和 <code>captionVersion</code>。<code>photo-preload.cjs</code> → <code>photos:caption</code> → <code>photo-window.cjs</code> 绑定当前主框架、账号、本页、日期和归属。经适配器与 <code>notes-local.cjs</code> 保护未同步稿，<code>photo-caption.cjs</code> 校验文字与回执。旧主机没有备注版时只读。</li>
@@ -369,7 +370,7 @@ footer { color: var(--soft); font-size: 13px; }
         <dt>sticky-m2/…/assets/</dt><dd>还没传完的原图和上传状态。画板读图最多并发 4 张，当页展示和 24 MiB 跨页内存缓存分开。</dd>
         <dt>photo-cache/</dt><dd>按主机、账号和图片编号缓存缩略图，长边 480 像素，总上限 128 MiB。原图按需读取。</dd>
         <dt>sticky-m2/tools.json</dt><dd>喝水一排的老位置、统计纸藏起的饮品</dd>
-        <dt>pet.json</dt><dd>原图另存日序号（photoSequence，保存日期和末号）、设备界面语言（language，默认跟随系统）、小熊位置（含多屏，大小固定 50%），以及面板窗口位置、大小和布局版本。旧默认 848 × 920 或 1200 × 760 只升级一次至 1200 × 880，保存时写入布局版本 3。</dd>
+        <dt>pet.json</dt><dd>原图另存日序号（photoSequence）、设备语言、小熊位置（多屏，50%）与面板普通窗口位置和大小（布局版本 3）。最大化时另记 <code>town.maximized</code>。</dd>
         <dt>keycount.json</dt><dd>还没交给主机的键鼠次数</dd>
         <dt>tray-device.json</dt><dd>这台电脑的指纹</dd>
         <dt>desktop-tray/&lt;指纹&gt;.json</dt><dd>这台电脑上的收纳盒，不进主机</dd>
@@ -550,8 +551,8 @@ footer { color: var(--soft); font-size: 13px; }
         <thead><tr><th>前缀</th><th>方向</th><th>通道</th></tr></thead>
         <tbody>
           <tr><td class="mono">pet:</td><td>桌宠 ↔ 主进程</td><td class="mono">toggle quit menu drag-start drag-end note-start note-end selection feel keys-status update-status update-install；推 cue-color react clear-selection keys update</td></tr>
-          <tr><td class="mono">town:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image offer-photo sketch-image-in sketch-image-out doodle-template doodle-copy doodle-paste sticker view hide exit open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready save-image export-sketch get feel month drinks keys letters read-image cursor</td></tr>
-          <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice sketch-progress sketch-photo landing flush-request pass-reset kb-original kb-home update motion</td></tr>
+          <tr><td class="mono">town:</td><td>小镇 / 桌面贴 → 主进程</td><td class="mono">add patch remove stars kb-memo copy-text recycle recall reveal fold float-size drag-start drag-end pass-through composition upload-image offer-photo sketch-image-in sketch-image-out doodle-template doodle-copy doodle-paste sticker view board-resize toggle-maximize hide exit open-kb hidden-drinks day-meta review reuse-history open-original letter-read flush-ready save-image export-sketch get feel month drinks keys letters read-image cursor</td></tr>
+          <tr><td class="mono">town:</td><td>主进程 → 小镇 / 桌面贴</td><td class="mono">state focus notice sketch-progress sketch-photo landing flush-request pass-reset kb-original kb-home update maximized motion</td></tr>
           <tr><td class="mono">POST /pen</td><td>本机命令行 → 主进程</td><td>status、note list/read/create/append/update、drink、photo add、journal day、kb list/read/plan/remove/apply、stats。改贴先比对正文和摆放版本，flush-request 带贴编号时只问是否在编辑，flush-ready 回答，不做退出收尾。</td></tr>
           <tr><td class="mono">town:</td><td>小镇 → 主进程</td><td class="mono">keys-status update-status update-install</td></tr>
           <tr><td class="mono">kb:</td><td>知识库 → 主进程</td><td class="mono">call original copy drag toggle-maximize close</td></tr>

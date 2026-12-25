@@ -9,7 +9,7 @@ const COLORS = ['#fff0ad', '#f8dce1', '#dfead6', '#e4dff3', '#dcecf4'];
 // 后三种是带熊花纹的（用户 11-26）：米色底小熊头、浅粉底小爪印、浅蓝底粉色 7 字，花纹画在 town.css。
 const TAPE_COLORS = ['#f2a98f', '#9cc5a1', '#f3cf6b', '#9db9dc', '#d7a6c9', '#f3e6cf', '#f7d5dc', '#d3e4f1'];
 // 饮品：每一种是一条特殊颜色的便利贴记录，正文只存每杯的时间（一行一个「HH:MM」）。
-// 喝水、咖啡、牛奶、奶茶依次排；只有喝水每天自动摆回老位置。
+// 喝水、咖啡、喝茶、奶茶依次排。喝茶沿用 milk，只有喝水每天自动摆回老位置。
 const WATER_COLOR = '#cfe8f4';
 const DRINK_COLORS = [WATER_COLOR, '#e6d3bf', '#f4efe4', '#ecd9bd'];
 const DRINK_KEYS = ['water', 'coffee', 'milk', 'tea'];

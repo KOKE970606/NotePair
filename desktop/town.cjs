@@ -60,8 +60,8 @@ function fitPosition(point, size, area) {
 const BOARD_DEFAULT = { width: 1200, height: 880 };
 
 function boardSize(size, area) {
-  const minWidth = Math.min(748, area.width);
-  const minHeight = Math.min(460, area.height);
+  const minWidth = Math.min(BOARD_DEFAULT.width, area.width);
+  const minHeight = Math.min(BOARD_DEFAULT.height, area.height);
   return {
     width: Math.max(minWidth, Math.min(area.width, size.width)),
     height: Math.max(minHeight, Math.min(area.height, size.height)),
@@ -96,7 +96,7 @@ function fitBoardBounds(saved, screen) {
     });
   }
   const area = hit?.workArea || screen.getDisplayMatching?.(rect)?.workArea || primary;
-  // 仅把旧版默认尺寸换成宽版，尽量在原屏幕上保持窗口中心。之后手动调回旧尺寸也照常记住。
+  // 旧默认尺寸首次换版时保留窗口中心，其他尺寸沿用原位置并按当前屏幕收边。
   const upgrade = (saved.layoutVersion == null && rect.width === 848 && rect.height === 920) ||
     ((saved.layoutVersion ?? 0) < 3 && rect.width === 1200 && rect.height === 760);
   const size = boardSize(upgrade ? BOARD_DEFAULT : rect, area);
@@ -171,6 +171,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   let subscribedStore = null;
   let unsubscribe = null;
   let boundsTimer = null;
+  let restoreMaximized = false;
+  let resizing = null;
 
   function clearBoundsTimer() {
     if (boundsTimer) { clearTimeout(boundsTimer); boundsTimer = null; }
@@ -181,7 +183,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (board.isMinimized?.()) return;
     const b = typeof board.getNormalBounds === 'function' ? board.getNormalBounds() : board.getBounds();
     if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y) || b.width < 200 || b.height < 200) return;
-    saveBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+    saveBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height),
+      ...((restoreMaximized || board.isMaximized?.()) && { maximized: true }) });
   }
   function scheduleSaveBounds() {
     if (!saveBounds) return;
@@ -192,6 +195,54 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     }, 250);
     boundsTimer.unref?.();
   }
+
+  // 最大化只能在实际打开时恢复。首帧前被收起的面板仍要等待下一次主动打开。
+  function showBoard(win) {
+    win.show();
+    if (restoreMaximized) {
+      restoreMaximized = false;
+      win.maximize();
+    }
+  }
+  // 换屏或工作区变小时重算下限。普通拖动只在尺寸不合适时收边，允许窗口跨屏。
+  function fitCurrentScreen(force = false) {
+    if (!board || board.isDestroyed() || board.isMinimized?.()) return;
+    const b = board.getBounds();
+    const { minWidth, minHeight, ...fit } = fitBoardBounds({ ...b, layoutVersion: 3 }, screen);
+    const minimum = board.getMinimumSize?.();
+    if (minimum?.[0] !== minWidth || minimum?.[1] !== minHeight) board.setMinimumSize?.(minWidth, minHeight);
+    if (!board.isMaximized?.() && (b.width !== fit.width || b.height !== fit.height ||
+        (force && (b.x !== fit.x || b.y !== fit.y)))) board.setBounds(fit);
+  }
+  ipcMain.on('town:toggle-maximize', event => {
+    if (!board || ownWindow(event) !== board || !board.isVisible()) return;
+    resizing = null;
+    if (board.isMaximized()) board.unmaximize();
+    else board.maximize();
+  });
+  // 透明无框窗的外沿在部分显示缩放下没有原生拉伸区。页面只报方向，坐标由主进程读取。
+  ipcMain.on('town:board-resize', (event, action, edge) => {
+    if (!board || ownWindow(event) !== board || !board.isVisible() || board.isMaximized?.()) return;
+    if (action === 'start') {
+      if (!['e', 'w', 's', 'n', 'se', 'sw', 'ne', 'nw'].includes(edge)) return;
+      const bounds = board.getBounds();
+      const area = screen.getDisplayMatching(bounds).workArea;
+      resizing = { edge, bounds, area, start: screen.getCursorScreenPoint() };
+      return;
+    }
+    if (!resizing || (action !== 'move' && action !== 'end')) return;
+    const { edge: side, bounds: b, area, start } = resizing;
+    const cursor = screen.getCursorScreenPoint();
+    const dx = cursor.x - start.x, dy = cursor.y - start.y;
+    const { minWidth, minHeight } = boardSize(b, area);
+    let left = b.x, right = b.x + b.width, top = b.y, bottom = b.y + b.height;
+    if (side.includes('w')) left = Math.min(right - minWidth, Math.max(area.x, left + dx));
+    if (side.includes('e')) right = Math.max(left + minWidth, Math.min(area.x + area.width, right + dx));
+    if (side.includes('n')) top = Math.min(bottom - minHeight, Math.max(area.y, top + dy));
+    if (side.includes('s')) bottom = Math.max(top + minHeight, Math.min(area.y + area.height, bottom + dy));
+    board.setBounds({ x: left, y: top, width: right - left, height: bottom - top });
+    if (action === 'end') { resizing = null; persistBoardBounds(); }
+  });
 
   let doodleClip = null;
   function releaseWindowFlush(win, result) {
@@ -374,16 +425,36 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!board || board.isDestroyed()) {
       if (!visible) return;
       const start = turnBear();
-      const initBounds = fitBoardBounds(typeof readBounds === 'function' ? readBounds() : null, screen);
-      const win = board = new BrowserWindow({ ...options(), ...initBounds, title: 'NotePair' });
+      const saved = readBounds?.();
+      const initBounds = fitBoardBounds(saved, screen);
+      restoreMaximized = saved?.maximized === true;
+      const win = board = new BrowserWindow({ ...options(), ...initBounds, resizable: true, maximizable: true, title: 'NotePair' });
       const first = opening = { start, wanted: true };
       attachGuards(board);
       watchCrash(board, '小镇');
       watchFront(board);
       board.on('move', scheduleSaveBounds);
       board.on('resize', scheduleSaveBounds);
-      board.on('moved', persistBoardBounds);
-      board.on('resized', persistBoardBounds);
+      board.on('moved', () => {
+        if (resizing || win !== board) return;
+        fitCurrentScreen();
+        persistBoardBounds();
+      });
+      // 外沿拖动会连续调用 setBounds，松手时再落盘一次。
+      board.on('resized', () => { if (!resizing) persistBoardBounds(); });
+      const reportMaximized = () => win.webContents.send('town:maximized', !!win.isMaximized?.());
+      const changed = () => {
+        resizing = null;
+        if (!win.isMaximized()) fitCurrentScreen(true);
+        reportMaximized();
+        persistBoardBounds();
+      };
+      win.on('maximize', changed);
+      win.on('unmaximize', changed);
+      win.on('hide', () => { resizing = null; });
+      const refit = () => { resizing = null; fitCurrentScreen(true); };
+      const displayEvents = ['display-removed', 'display-added', 'display-metrics-changed'];
+      for (const name of displayEvents) screen.on?.(name, refit);
       const failed = () => {
         if (opening === first && !win.isDestroyed()) win.destroy();
       };
@@ -396,7 +467,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
         win.webContents.removeListener('render-process-gone', failed);
         opening = null;
         if (!first.wanted) return;
-        win.show();
+        showBoard(win);
         if (boardDirty) pushBoardState();
         playOpen(first.start);
       });
@@ -406,13 +477,16 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       });
       win.on('closed', () => {
         clearTimeout(timeout);
+        for (const name of displayEvents) screen.removeListener?.(name, refit);
         if (win !== board) return;
+        resizing = null;
         clearBoundsTimer(); cancelClosing();
         board = null; boardViewport = null; boardDirty = false; opening = null; hiding = null;
       });
       let loaded = false;
       win.webContents.on('did-finish-load', () => {
         if (win !== board || win.isDestroyed()) return;
+        reportMaximized();
         const reload = loaded;
         loaded = true;
         if (subscribedStore !== store) return;
@@ -430,12 +504,13 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const interrupted = cancelClosing();
       const away = interrupted || !board.isVisible();
       const start = away ? turnBear() : null;
-      board.show(); board.focus();
+      showBoard(board); board.focus();
       if (away) playOpen(start, interrupted);
       if (!resumingEdit && (away || boardDirty)) pushBoardState();
       if (!resumingEdit) void refreshFormal();
     } else {
       if (closing || !board.isVisible()) return Promise.resolve({ ok: true });
+      resizing = null;
       persistBoardBounds();
       const win = board;
       const task = flush([win]).then((result) => {

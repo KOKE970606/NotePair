@@ -308,7 +308,7 @@ test('喝水一排：专门的颜色存得住，总结按 200ml 一瓶算', asyn
     for (const [index, color] of [COFFEE_COLOR, MILK_COLOR, TEA_COLOR].entries()) {
       const drink = notes.create('u-test', { opId: `op-drink-create-0${index}`, noteId: `drink-0${index}`, workDate: '2026-11-19', formatVersion: 1, body: '09:10', placement: { color } });
       assert.ok('note' in drink);
-      assert.equal(drink.note.placement.color, color, '咖啡、牛奶、奶茶的颜色也存得住');
+      assert.equal(drink.note.placement.color, color, '咖啡、喝茶、奶茶的颜色也存得住');
     }
   } finally {
     db.close();
@@ -316,9 +316,10 @@ test('喝水一排：专门的颜色存得住，总结按 200ml 一瓶算', asyn
   }
 });
 
-test('咖啡、牛奶、奶茶：总结按固定估计值算（咖啡一杯约 100mg、奶茶一杯约 30g 糖）', () => {
+test('咖啡、喝茶、奶茶：总结按固定估计值算（咖啡一杯约 100mg、奶茶一杯约 30g 糖）', () => {
   assert.equal(drinkLine(COFFEE_COLOR, '08:30\n14:00'), '咖啡 2 杯（约 200mg 咖啡因）');
-  assert.equal(drinkLine(MILK_COLOR, '07:40'), '牛奶 1 杯');
+  assert.equal(drinkLine(MILK_COLOR, '07:40'), '喝茶 1 杯');
+  assert.equal(drinkLine('#f4efe4', '07:40\n10:20'), '喝茶 2 杯');
   assert.equal(drinkLine(TEA_COLOR, '15:20'), '奶茶 1 杯（约 30g 糖）');
   assert.equal(drinkLine(COFFEE_COLOR, ''), '');
   assert.equal(drinkLine('#fff0ad', '10:00'), '', '普通便利贴不算饮品');

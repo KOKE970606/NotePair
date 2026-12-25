@@ -128,6 +128,7 @@ function createMiniDom() {
         let cur = el;
         while (cur) {
           for (const fn of [...(cur._listeners?.get(type) || [])]) fn(e);
+          if (type === 'blur') break; // 输入框失焦不冒泡成窗口失焦。
           cur = cur.parentElement;
         }
         return e;
@@ -946,6 +947,65 @@ test('面板点击纸面子元素只抬起所属整张纸，独立贴纸单独�
   board.dispatch('pointerdown', { button: 0 });
   assert.deepEqual(papers.map(order), before, '点空白不重排纸张');
   assert.deepEqual(board.children, papers, '抬起时不重挂节点');
+});
+
+test('纯文字四边能拉出连线，也能接线，搬动改字后仍随文字边界走', () => {
+  const shapes = [
+    { id: 'first', kind: 'text', text: '出发', x: 100, y: 100, w: 80, h: 40, fontSize: 20 },
+    { id: 'last', kind: 'text', text: '到达', x: 400, y: 100, w: 80, h: 40, fontSize: 20 },
+    { id: 'box', kind: 'rect', x: 100, y: 300, w: 80, h: 40, text: '准备' },
+  ];
+  const { find, editor, sandbox, dom, item } = mountEnglish({ shapes });
+  sandbox.DoodleSnap = require('./doodle-snap.js');
+  const svg = find('.sketch-svg');
+  const point = (x, y) => ({ button: 0, pointerId: 1, clientX: x + 20, clientY: y + 20 });
+  const press = key => editor.handleKey({ key, ctrlKey: true, preventDefault() {}, stopPropagation() {} });
+  const edges = () => {
+    assert.ok(editor.flush());
+    return JSON.parse(editor.assistBody()).edges.map(e => [e.fromId, e.toId]);
+  };
+  const select = (x, y) => {
+    svg.dispatch('pointerdown', point(x, y));
+    svg.dispatch('pointerup', point(x, y));
+  };
+  select(140, 120);
+  assert.deepEqual(svg.querySelectorAll('.ui-hit-port').map(p => p.dataset.port).sort(), ['e', 'n', 's', 'w']);
+  find('[data-port="e"]').dispatch('pointerdown', point(195, 120));
+  svg.dispatch('pointermove', point(440, 120));
+  assert.equal(find('[data-snap-target]')?.dataset.snapTarget, 'last');
+  svg.dispatch('pointerup', point(440, 120));
+  assert.deepEqual(edges(), [['first', 'last']]);
+  const line = () => find('.edge-hit').getAttribute('d');
+  assert.match(line(), /^M 184\.0 120\.0 Q .* 396\.0 120\.0$/);
+  select(140, 320);
+  find('[data-port="n"]').dispatch('pointerdown', point(140, 285));
+  svg.dispatch('pointerup', point(140, 120));
+  const both = [['first', 'last'], ['box', 'first']];
+  assert.deepEqual(edges(), both);
+  svg.dispatch('pointerdown', point(140, 120));
+  svg.dispatch('pointermove', point(180, 120));
+  svg.dispatch('pointerup', point(180, 120));
+  const moved = line();
+  assert.match(moved, /^M 224\.0 120\.0 /);
+  svg.dispatch('dblclick', point(180, 120));
+  const input = find('.sketch-card-textarea');
+  // 模拟 Chrome 关闭浮层至下一帧之间的窗口。设 hidden 不会马上释放焦点。
+  Object.defineProperty(find('.sketch-text-card'), 'hidden', { value: false, writable: true });
+  assert.equal(dom.document.activeElement, input);
+  input.value = '出发\n到车站';
+  find('.sketch-measure').offsetWidth = 94;
+  input.dispatch('keydown', { key: 'Enter', ctrlKey: true });
+  assert.notEqual(dom.document.activeElement, input);
+  const edited = line();
+  assert.match(edited, /^M 252\.0 /);
+  press('z');
+  assert.equal(line(), moved);
+  press('y');
+  assert.equal(line(), edited);
+  assert.deepEqual(edges(), both);
+  const print = sandbox.mountSketchEditor(dom.makeEl('div'), { ...item, id: 'print', body: editor.assistBody() }, true);
+  assert.equal(print.querySelectorAll('.edge-group').length, 2);
+  assert.equal(print.querySelector('.ui-hit-port'), null);
 });
 
 test('涂鸦板和导出预览都把图片、贴纸画在后写的字上，命中、拖动和撤销遵守同层顺序', () => {

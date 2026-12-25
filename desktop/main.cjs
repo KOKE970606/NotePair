@@ -297,6 +297,7 @@ function saveTownBounds(bounds) {
   const next = prev && typeof prev === 'object' ? { ...prev } : {};
   next.town = {
     layoutVersion: 3,
+    ...(bounds.maximized === true && { maximized: true }),
     x: Math.round(bounds.x),
     y: Math.round(bounds.y),
     width: Math.round(bounds.width),

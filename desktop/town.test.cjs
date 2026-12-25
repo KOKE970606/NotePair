@@ -1608,28 +1608,34 @@ test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；
   assert.match(themeCss, /#backToToday \.carry-badge/);
 });
 
-test('小镇旧默认尺寸在原屏幕中心位置展开一次，允许手动调回竖版', () => {
+test('面板以 1200×880 为下限，旧默认居中迁移，手改过的尺寸只补足不足的轴', () => {
   const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
   const left = { workArea: { x: -1920, y: 0, width: 1920, height: 1040 } };
   const screen = { getPrimaryDisplay: () => primary, getAllDisplays: () => [primary, left] };
+  const min = { minWidth: 1200, minHeight: 880 };
+  assert.deepEqual(fitBoardBounds(null, screen), { width: 1200, height: 880, ...min });
   const saved = { x: -1424, y: 40, width: 848, height: 920 };
   assert.deepEqual(fitBoardBounds(saved, screen),
-    { x: -1600, y: 60, width: 1200, height: 880, minWidth: 748, minHeight: 460 });
+    { x: -1600, y: 60, width: 1200, height: 880, ...min });
   assert.deepEqual(fitBoardBounds({ ...saved, layoutVersion: 2 }, screen),
-    { ...saved, minWidth: 748, minHeight: 460 });
+    { ...saved, width: 1200, ...min });
   const wide = { x: -1500, y: 90, width: 1200, height: 760 };
   assert.deepEqual(fitBoardBounds({ ...wide, layoutVersion: 2 }, screen),
-    { ...wide, y: 30, height: 880, minWidth: 748, minHeight: 460 });
-  assert.equal(fitBoardBounds({ ...wide, layoutVersion: 3 }, screen).height, 760);
-  assert.equal(fitBoardBounds({ ...wide, width: 1201, layoutVersion: 2 }, screen).height, 760);
+    { ...wide, y: 30, height: 880, ...min });
+  assert.deepEqual(fitBoardBounds({ ...wide, layoutVersion: 3 }, screen),
+    { ...wide, height: 880, ...min });
+  assert.deepEqual(fitBoardBounds({ ...wide, width: 1201, layoutVersion: 2 }, screen),
+    { ...wide, width: 1201, height: 880, ...min });
 });
 
 test('小镇首次打开和旧默认尺寸换宽版时都不超出小屏工作区', () => {
   const screen = { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 24, width: 1024, height: 696 } }) };
-  const size = { width: 1024, height: 696, minWidth: 748, minHeight: 460 };
+  const size = { width: 1024, height: 696, minWidth: 1024, minHeight: 696 };
   assert.deepEqual(fitBoardBounds(null, screen), size);
   assert.deepEqual(fitBoardBounds({ x: 500, y: 30, width: 848, height: 920 }, screen),
     { x: 0, y: 24, ...size });
+  const short = { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 810 } }) };
+  assert.deepEqual(fitBoardBounds(null, short), { width: 1200, height: 810, minWidth: 1200, minHeight: 810 });
 });
 
 test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉副屏安全回主屏；知识库仍按拖出落点', () => {
@@ -1644,7 +1650,7 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   };
   assert.deepEqual(
     fitBoardBounds(savedOnSecond, dualScreen),
-    { x: 2240, y: 90, width: 920, height: 780, minWidth: 748, minHeight: 460 },
+    { x: 2240, y: 90, width: 1200, height: 880, minWidth: 1200, minHeight: 880 },
   );
 
   // 拔掉副屏后安全收回到主屏工作区内
@@ -1656,7 +1662,7 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   };
   assert.deepEqual(
     fitBoardBounds(savedOnSecond, singleScreen),
-    { x: 1000, y: 90, width: 920, height: 780, minWidth: 748, minHeight: 460 },
+    { x: 720, y: 90, width: 1200, height: 880, minWidth: 1200, minHeight: 880 },
   );
 
   let stored = { x: 2200, y: 120, width: 880, height: 760 };
@@ -1710,13 +1716,13 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   const board = windows[0];
   assert.equal(board.options.x, 2200);
   assert.equal(board.options.y, 120);
-  assert.equal(board.options.width, 880);
-  assert.equal(board.options.height, 760);
+  assert.equal(board.options.width, 1200);
+  assert.equal(board.options.height, 880);
 
   // 拖动或改大小后触发 moved / resized 立即持久化
-  board.bounds = { x: 2450, y: 150, width: 960, height: 820 };
+  board.bounds = { x: 2230, y: 80, width: 1470, height: 920 };
   board.emit('moved');
-  assert.deepEqual(stored, { x: 2450, y: 150, width: 960, height: 820 });
+  assert.deepEqual(stored, { x: 2230, y: 80, width: 1470, height: 920 });
 
   // 知识库窗口仍按拖出落点开，不写也不读小镇窗口记忆
   cursor = { x: 600, y: 400 };
@@ -1724,9 +1730,168 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   const kb = windows[1];
   assert.equal(kb.options.x, 520);
   assert.equal(kb.options.y, 360);
-  assert.deepEqual(stored, { x: 2450, y: 150, width: 960, height: 820 });
+  assert.deepEqual(stored, { x: 2230, y: 80, width: 1470, height: 920 });
 
   controller.shutdown();
+});
+
+// 用内存窗口区分 Windows 最大化边界和还原矩形，模拟原生事件与显示器工作区变化。
+function boardSession(t) {
+  let saved, cursor;
+  const display = { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const screen = Object.assign(new EventEmitter(), {
+    getPrimaryDisplay: () => display, getAllDisplays: () => [display],
+    getDisplayNearestPoint: () => display, getDisplayMatching: () => display,
+    getCursorScreenPoint: () => cursor,
+  });
+  const h = setup(t, { extra: { screen, readBounds: () => saved, saveBounds: next => { saved = next; } } });
+  function open(beforeReady) {
+    h.controller.show();
+    const win = h.windows.at(-1);
+    const { x = 200, y = 80, width, height, minWidth, minHeight } = win.options;
+    win.bounds = { x, y, width, height };
+    win.minimum = [minWidth, minHeight];
+    win.setMinimumSize = (w, h) => { win.minimum = [w, h]; };
+    win.getMinimumSize = () => win.minimum;
+    win.isMinimized = () => false;
+    let normal;
+    win.isMaximized = () => !!normal;
+    win.getBounds = () => ({ ...win.bounds });
+    win.getNormalBounds = () => ({ ...(normal || win.bounds) });
+    win.maximize = () => {
+      normal = win.getBounds();
+      win.bounds = { ...display.workArea };
+      win.show();
+      win.emit('maximize');
+    };
+    win.unmaximize = () => {
+      win.bounds = normal;
+      normal = null;
+      win.emit('unmaximize');
+    };
+    assert.equal(win.isVisible(), false, '首帧未就绪不能抢先显示');
+    beforeReady?.(win);
+    win.emit('ready-to-show');
+    return win;
+  }
+  return { ...h, open, screen, display, saved: () => saved, cursor: (x, y) => { cursor = { x, y }; } };
+}
+
+test('面板最大化重开时保留原窗口矩形，还原后重开仍为普通窗口', t => {
+  const h = boardSession(t);
+  const normal = { x: 125, y: 60, width: 1490, height: 945 };
+  const first = h.open();
+  first.setBounds(normal);
+  first.emit('resized');
+  assert.deepEqual(h.saved(), normal);
+  h.ipc.emit('town:toggle-maximize', h.event(first));
+  assert.equal(first.isMaximized(), true);
+  const reported = win => win.webContents.sent.filter(([channel]) => channel === 'town:maximized').at(-1)?.[1];
+  assert.equal(reported(first), true);
+  assert.deepEqual(h.saved(), { ...normal, maximized: true });
+  first.destroy();
+  const second = h.open(() => h.controller.show(false));
+  assert.equal(second.isVisible(), false, '等待首帧时收起，最大化不能重新显示面板');
+  h.ipc.emit('town:toggle-maximize', h.event(second));
+  assert.equal(second.isVisible(), false);
+  h.controller.show();
+  assert.equal(second.isMaximized(), true);
+  assert.deepEqual(second.getNormalBounds(), normal);
+  assert.equal(reported(second), true);
+  h.ipc.emit('town:toggle-maximize', h.event(second));
+  assert.deepEqual(second.getBounds(), normal);
+  assert.equal(reported(second), false);
+  assert.deepEqual(h.saved(), normal);
+  second.destroy();
+  const third = h.open();
+  assert.equal(third.isMaximized(), false);
+  assert.deepEqual(third.getBounds(), normal);
+});
+
+test('面板拖四边和四角时对边固定，连续拖动不累加偏差，向内拖不小于默认大小', t => {
+  const h = boardSession(t), win = h.open();
+  const resize = (...args) => h.ipc.emit('town:board-resize', h.event(win), ...args);
+  const original = { x: 200, y: 80, width: 1300, height: 920 };
+  for (const edge of ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se']) {
+    win.setBounds(original);
+    const dx = edge.includes('w') ? -1 : edge.includes('e') ? 1 : 0;
+    const dy = edge.includes('n') ? -1 : edge.includes('s') ? 1 : 0;
+    const x = dx < 0 ? 200 : dx > 0 ? 1500 : 850;
+    const y = dy < 0 ? 80 : dy > 0 ? 1000 : 540;
+    h.cursor(x, y);
+    resize('start', edge);
+    h.cursor(x + 15 * dx, y + 10 * dy);
+    resize('move');
+    h.cursor(x + 35 * dx, y + 20 * dy);
+    resize('move');
+    assert.deepEqual(win.getBounds(), {
+      x: dx < 0 ? 165 : 200, y: dy < 0 ? 60 : 80,
+      width: dx ? 1335 : 1300, height: dy ? 940 : 920,
+    }, edge);
+    h.cursor(x - 300 * dx, y - 200 * dy);
+    resize('move');
+    resize('end');
+    h.cursor(x, y);
+    resize('move');
+    assert.deepEqual(win.getBounds(), {
+      x: dx < 0 ? 300 : 200, y: dy < 0 ? 120 : 80,
+      width: dx ? 1200 : 1300, height: dy ? 880 : 920,
+    }, edge);
+    assert.deepEqual(h.saved(), win.getBounds());
+  }
+  // 松手时仍采一次光标，拖出屏幕也不遮住任务栏。
+  win.setBounds(original);
+  h.cursor(1500, 1000);
+  resize('start', 'se');
+  h.cursor(2500, 1400);
+  resize('end');
+  assert.deepEqual(win.getBounds(), { x: 200, y: 80, width: 1720, height: 960 });
+});
+
+test('浮窗、子框架和未知边不能改面板，最大化时不接收拖边', async t => {
+  const h = boardSession(t), win = h.open(), initial = win.getBounds();
+  const note = await h.store.add({});
+  await h.controller.floatPaper(note.id, 'left', () => {});
+  const float = h.windows.at(-1);
+  float.emit('ready-to-show');
+  const drag = (event, edge) => {
+    h.cursor(1400, 960);
+    h.ipc.emit('town:board-resize', event, 'start', edge);
+    h.cursor(1600, 1030);
+    h.ipc.emit('town:board-resize', event, 'move');
+    h.ipc.emit('town:board-resize', event, 'end');
+  };
+  for (const sender of [h.event(float), { ...h.event(win), senderFrame: {} }]) {
+    h.ipc.emit('town:toggle-maximize', sender);
+    assert.equal(win.isMaximized(), false);
+    drag(sender, 'se');
+    assert.deepEqual(win.getBounds(), initial);
+  }
+  drag(h.event(win), 'see');
+  assert.deepEqual(win.getBounds(), initial);
+  win.maximize();
+  drag(h.event(win), 'nw');
+  assert.deepEqual(win.getBounds(), h.display.workArea);
+  assert.deepEqual(win.getNormalBounds(), initial);
+});
+
+test('工作区缩小时面板完整露出，恢复大屏后重新执行 1200×880 下限', t => {
+  const h = boardSession(t), win = h.open();
+  const change = area => {
+    h.display.workArea = area;
+    h.screen.emit('display-metrics-changed', {}, h.display, ['workArea']);
+  };
+  const small = { x: 0, y: 30, width: 1024, height: 684 };
+  change(small);
+  assert.deepEqual(win.minimum, [1024, 684]);
+  assert.deepEqual(win.getBounds(), small);
+  change({ x: 0, y: 0, width: 1920, height: 1040 });
+  assert.deepEqual(win.minimum, [1200, 880]);
+  assert.ok(win.bounds.width >= 1200 && win.bounds.height >= 880);
+  win.destroy();
+  for (const name of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    assert.equal(h.screen.listenerCount(name), 0);
+  }
 });
 
 async function sketchBrowser(t, start = {}) {
@@ -1752,6 +1917,7 @@ async function sketchBrowser(t, start = {}) {
     window.doubearTown = new Proxy({
       get: async () => sample, dayMeta: async () => ({}), onMotion: null, passThrough: null,
       onState(fn) { window.refresh = () => fn(sample); },
+      onMaximized(fn) { window.reportMaximized = fn; },
       onFlushRequest(fn) { window.canInstallUpdate = () => { window.reply = null; fn('test', undefined, true); return window.reply; }; },
       flushReady(token, ok) { if (token === 'test') window.reply = ok; },
       patch(change) { patches.push(change); Object.assign(paper, change); refresh(); return { ok: true }; },
@@ -1765,6 +1931,58 @@ async function sketchBrowser(t, start = {}) {
   assert.equal(await smaller.isVisible(), false);
   return { page, stage, note, smaller, original, body, errors };
 }
+
+if (process.argv.includes('--browser')) test('面板外框可在八个方向抓取，最大化与还原不改原稿和纸面位置', async t => {
+  const { page, note, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(4000);
+  await page.setViewportSize({ width: 1200, height: 880 });
+  await page.evaluate(() => {
+    window.grabs = [];
+    window.toggles = 0;
+    doubearTown.resizeBoard = (action, edge) => grabs.push([action, edge || '']);
+    doubearTown.toggleMaximize = () => reportMaximized(++toggles % 2 === 1);
+  });
+  const original = await note.boundingBox();
+  const corner = page.locator('.board-window-edge[data-edge="se"] svg.ink');
+  assert.equal(await page.locator('.board-window-edge svg').count(), 1);
+  assert.equal(await corner.isVisible(), true);
+  assert.ok(await corner.evaluate(el => el.isEqualNode(document.querySelector('.note > .resize.ink-button .ink'))),
+    '面板右下角沿用纸张的双斜线');
+  const mark = await corner.boundingBox();
+  await page.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(1060, 760);
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => grabs.splice(0)), [['start', 'se'], ['move', ''], ['end', '']]);
+  for (const side of ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se']) {
+    const x = side.includes('w') ? 4 : side.includes('e') ? 1195 : 620;
+    const y = side.includes('n') ? 4 : side.includes('s') ? 875 : 450;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(580, 450);
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => grabs.splice(0)), [['start', side], ['move', ''], ['end', '']]);
+  }
+  const size = page.locator('#boardSize');
+  assert.equal(await size.getAttribute('title'), '最大化窗口');
+  await size.click();
+  await page.setViewportSize({ width: 1660, height: 1010 });
+  assert.equal(await size.locator('.restore-window').isVisible(), true);
+  assert.equal(await page.locator('.board-window-edge:visible').count(), 0);
+  assert.equal(await corner.isVisible(), false);
+  assert.deepEqual(await note.boundingBox(), original);
+  await page.evaluate(() => NotePair.set('en'));
+  assert.equal(await size.getAttribute('aria-label'), 'Restore window');
+  await page.locator('#bar').dblclick({ position: { x: 650, y: 25 } });
+  await page.setViewportSize({ width: 1200, height: 880 });
+  assert.equal(await page.locator('.board-window-edge:visible').count(), 8);
+  assert.equal(await corner.isVisible(), true);
+  assert.equal(await size.getAttribute('title'), 'Maximize window');
+  await page.locator('#townDate').dblclick();
+  assert.deepEqual(await page.evaluate(() => ({ toggles, patches })), { toggles: 2, patches: [] });
+  assert.deepEqual(await note.boundingBox(), original);
+  assert.deepEqual(errors, []);
+});
 
 if (process.argv.includes('--browser')) test('面板三张纸按激活顺序叠放，独立贴纸盖住纸面和控件，取消选中与重绘不乱序', async t => {
   const { page, note: sketch, errors } = await sketchBrowser(t);

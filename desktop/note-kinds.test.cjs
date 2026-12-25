@@ -76,7 +76,7 @@ test('页面 town.js 那一份和 note-kinds.cjs 一样', () => {
     ['SKETCH_COLOR', 'SKETCH_COLOR'],
     ['STAR_KEY', 'STAR_KEY'],
   ]);
-  assert.deepEqual([values.COFFEE_COLOR, values.MILK_COLOR, values.TEA_COLOR], kinds.DRINK_COLORS.slice(1), '咖啡、牛奶、奶茶依次排');
+  assert.deepEqual([values.COFFEE_COLOR, values.MILK_COLOR, values.TEA_COLOR], kinds.DRINK_COLORS.slice(1), '咖啡、喝茶、奶茶依次排');
   const literal = `/${kinds.STAR_KEY.source}/`;
   assert.equal(fs.readFileSync(PAGE, 'utf8').split(literal).length - 1, 1, '页面里星的编号只写在 STAR_KEY 一处');
 });
@@ -95,5 +95,5 @@ test('主机 notes.ts 那一份和 note-kinds.cjs 一样', () => {
     ['STAR_KEY', 'STAR_KEY'],
     ['NOTE_BODY_MAX', 'BODY_MAX'],
   ]);
-  assert.deepEqual([values.COFFEE_COLOR, values.MILK_COLOR, values.TEA_COLOR], kinds.DRINK_COLORS.slice(1), '咖啡、牛奶、奶茶依次排');
+  assert.deepEqual([values.COFFEE_COLOR, values.MILK_COLOR, values.TEA_COLOR], kinds.DRINK_COLORS.slice(1), '咖啡、喝茶、奶茶依次排');
 });
