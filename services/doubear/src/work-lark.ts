@@ -147,17 +147,27 @@ export async function readWorkLark({ start, end, active, account, run = runCli }
       const search = (retryFeishu = false) => call(['api', 'POST', '/open-apis/im/v1/messages/search', '--params', JSON.stringify(params),
         '--data', '-', '--jq', '.'], input, self.profile, retryFeishu);
       // 网络偶尔会在响应前断开。只对这页只读搜索重试一次，不重放已成功的页面。
-      const raw = await search().catch(async error => {
+      let raw: unknown;
+      try { raw = await search(); }
+      catch (error) {
         if (!(error instanceof Error) || error.message !== transport || !running()) throw error;
         await verify();
-        return search(self.feishu);
-      });
+        try { raw = await search(self.feishu); }
+        catch (second) {
+          // 首次连接就失败时按断网退避。翻页才连续断开时，下一轮改查较小的时间段，
+          // 整段重新核对，不能把前几页写入或把整段标为已完成。
+          if (page === 1 || !(second instanceof Error) || second.message !== transport || !running()) throw second;
+          await verify();
+          return { events: [], issue: 'partial', account: self.account };
+        }
+      }
       if (!row(raw) || raw.ok !== true || raw.identity !== 'user' || !row(raw.data)) return retry();
       const data = raw.data;
       const items = data.items ?? (data.total === 0 ? [] : undefined);
       if (typeof data.has_more !== 'boolean' || !Array.isArray(items) || items.length > PAGE || !items.every(row)) return retry();
       count += items.length;
-      if (data.notice || (data.has_more && page >= PAGES) ||
+      // 给下一页两次 12 秒请求和账号核验留出时间，避免每轮都在同一页到期。
+      if (data.notice || (data.has_more && (page >= PAGES || deadline - Date.now() < 28_000)) ||
           (!data.has_more && typeof data.total === 'number' && data.total > count)) {
         await verify();
         return { events: [], issue: 'partial', account: self.account };

@@ -166,9 +166,16 @@ test('搜索遇临时断线先复核账号，只在原时间窗重试当前页�
   assert.equal(mock.calls.length, 6);
   assert.deepEqual(mock.calls[2], mock.calls[4]);
   assert.equal(mock.calls[3].args[0], 'whoami');
-  const repeated = fake(me, first, lost, me, lost);
-  assert.deepEqual(await readWorkLark({ ...options, run: repeated.run }), { events: [], issue: 'retry' });
-  assert.equal(repeated.calls.length, 5);
+  const repeated = fake(me, first, lost, me, lost, me);
+  const split = await readWorkLark({ ...options, run: repeated.run });
+  assert.equal(split.issue, 'partial');
+  assert.deepEqual(split.events, []);
+  assert.match(split.account!, /^[a-f0-9]{64}$/);
+  assert.equal(repeated.calls.length, 6);
+  const offline = fake(me, lost, me, lost);
+  assert.deepEqual(await readWorkLark({ ...options, run: offline.run }), { events: [], issue: 'retry' });
+  const switched = fake(me, first, lost, me, lost, { ...me, profile: '别的账号' });
+  assert.deepEqual(await readWorkLark({ ...options, run: switched.run }), { events: [], issue: 'unavailable' });
   const changed = fake(me, lost, { ...me, profile: '新账号' });
   assert.deepEqual(await readWorkLark({ ...options, run: changed.run }), { events: [], issue: 'unavailable' });
   assert.equal(changed.calls.length, 3);
@@ -176,6 +183,19 @@ test('搜索遇临时断线先复核账号，只在原时间窗重试当前页�
   assert.deepEqual(await readWorkLark({ ...options, run: paused.run, active: () => paused.calls.length < 2 }),
     { events: [], issue: 'retry' });
   assert.equal(paused.calls.length, 2);
+});
+
+test('一页读完后没有充足时间再读下一页，只通知缩小窗口，不交付半页结果', async t => {
+  let clock = 1000;
+  t.mock.method(Date, 'now', () => clock);
+  const mock = fake(me, ok([hit(0)], { has_more: true, page_token: 'more' }), me);
+  const result = await readWorkLark({ ...options, run: async (...args) => {
+    if (args[0][0] === 'api') clock += 35_000;
+    return mock.run(...args);
+  } });
+  assert.equal(result.issue, 'partial');
+  assert.deepEqual(result.events, []);
+  assert.deepEqual(mock.calls.map(c => c.args[0]), ['whoami', 'api', 'whoami']);
 });
 
 test('仅飞书直连中断后复核账号的那次同页重试可用系统回环代理', async () => {
