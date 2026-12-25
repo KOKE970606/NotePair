@@ -172,9 +172,9 @@ export function createWorkJournal(opts: {
       if (!active()) return;
       enqueue(incoming, day, true);
     }
-    // 异常项目轮到重试时，已有未失败材料先处理，防止持续超时拖住后续日期。
+    // 新材料优先。旧任务按重试时间轮转，防止最早的一批反复失败，永远占住队首。
     const eligible = queue.filter(job => !job.retry || job.retry.at <= now())
-      .sort((a, b) => Number(!!a.retry) - Number(!!b.retry));
+      .sort((a, b) => (a.retry?.at ?? 0) - (b.retry?.at ?? 0));
     const first = eligible[0];
     if (!first) return progress();
     const batch = [first];
@@ -194,7 +194,8 @@ export function createWorkJournal(opts: {
       }
       if ('issue' in result) {
         for (const job of batch) defer(job, result.issue);
-        if (['quota', 'request', 'timeout'].includes(result.issue)) {
+        // 订阅或频率受限时整个队列退避。单批失败只推迟自身，下一轮仍检查其他项目。
+        if (['quota', 'auth', 'rate'].includes(result.issue)) {
           state = 'retry';
           issue = result.issue;
           next = now() + RETRY;

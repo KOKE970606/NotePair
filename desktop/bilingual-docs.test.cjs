@@ -49,7 +49,7 @@ function codeIn(body) {
 }
 
 const option = /--[a-z][\w-]*/g;
-const command = /\b(?:sketch image|tray|photo|sketch|note|sticker|journal|kb|tape|day|board|work) [a-z]+(?:-[a-z]+)*\b/g;
+const command = /\b(?:sketch image|tray|photo|sketch|note|sticker|journal|kb|tape|day|board|work|review) [a-z]+(?:-[a-z]+)*\b/g;
 // 同节多次调用时，单看标记集合会漏掉把某一行的 --version 误写成 --id 的情况。
 function invocations(body) {
   const calls = [];
@@ -185,6 +185,7 @@ test('内存负例能定位缺章、坏链接、串版、单边改字和命令�
     ['guide.md', '少用「今日总结」', '少写「总结」', /格式速查.*仅中文正文/],
     ['reference.en.md', 'tray apply --id', 'tray erase --id', /Desktop boxes 命令或参数/],
     ['reference.en.md', 'work clear-reports --days', 'work clear-reports --date', /Journal from chats 命令或参数/],
+    ['reference.en.md', 'review status', 'review start', /Daily digest progress 命令或参数/],
     ['guide.en.md', 'search:message', 'search:other', /Journal from chats 命令或参数/],
     ['reference.en.md', '--tape-count 2', '--tape-size 2', /photo edits 命令或参数/],
     ['reference.en.md', 'guide --lang en', 'guide --lang fr', /command reference 命令或参数/],

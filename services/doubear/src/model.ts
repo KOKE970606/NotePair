@@ -1,6 +1,6 @@
 import { defaultRoot, loadConfig } from './config.ts';
-import { subscriptionAccess } from './codex-vision.ts';
-import { chatComplete, type FetchLike } from './gateway.ts';
+import { planRoom, subscriptionAccess } from './codex-vision.ts';
+import { ChatRequestError, chatComplete, type FetchLike } from './gateway.ts';
 import { appendModelCall } from './ledger.ts';
 import { languageRule, type ReviewLanguage } from './review-language.ts';
 import { loadNoteReviewPrompt, renderPrompt } from './prompt.ts';
@@ -15,8 +15,43 @@ import {
 /** 每日整理的结果：structure 是纪要（按主题分点），carry 是还要做的，summary 留空。 */
 export type Summary = { summary: string; carry: string; structure?: CardStructure };
 
+const reviewFailures = {
+  quota: '未能确认订阅用量', limited: '订阅用量已到整理上限', unavailable: '每日整理订阅设置已变更',
+  timeout: '每日整理请求超时', request: '每日整理请求未成功',
+  format: '总结内容解析不出结构', length: '每日整理达到长度限制',
+};
+export type ReviewFailure = keyof typeof reviewFailures;
+
 /** 模型薄壳：调用方只认「有没有整理出来」，不认厂商。 */
-export type Summarizer = (input: { draft: string; date: string; images?: CardImage[]; language?: ReviewLanguage; journal?: boolean }) => Promise<Summary | null>;
+export type Summarizer = (input: {
+  draft: string; date: string; images?: CardImage[]; language?: ReviewLanguage; journal?: boolean;
+  onFailure?: (reason: ReviewFailure) => void;
+}) => Promise<Summary | null>;
+
+// 订阅回复可能把推理和正文放在一起。只能跳过开头完整的推理段，不能从推理中捞出示例 JSON。
+function subscriptionCardText(content: string): string {
+  let body = content.trim();
+  while (/^<think\b/i.test(body)) {
+    const block = /^<think\s*>([\s\S]*?)<\/think\s*>\s*/i.exec(body);
+    if (!block || /<think\b/i.test(block[1])) return '';
+    body = body.slice(block[0].length);
+  }
+  if (/<\/?think\b/i.test(body)) return '';
+  if (body.startsWith('```') && body.endsWith('```')) body = body.slice(3, -3).replace(/^json\b/i, '').trim();
+  return body.startsWith('{') && body.endsWith('}') ? body : '';
+}
+
+// 上游报文可能含手账原文，只将明确的错误映射成固定原因。短期限流不代表套餐用尽。
+function requestFailure(error: unknown): ReviewFailure {
+  if (error instanceof ChatRequestError) {
+    if (error.status === 429) return 'request';
+    if (error.status === 408 || error.code === 1001) return 'timeout';
+    if (error.status === 413 || error.code === 1039) return 'length';
+    if (['接口返回的不是 JSON', '接口没有返回 content'].includes(error.message)) return 'format';
+  }
+  if (error instanceof Error && (error.name === 'TimeoutError' || /^请求超时（\d+ ms）$/.test(error.message))) return 'timeout';
+  return 'request';
+}
 
 /** 结构版：只收 JSON 对象；相纸一律用程序从库里读到的。 */
 export function parseCard(text: string, images: CardImage[] = [], language: ReviewLanguage = 'zh-CN'): CardStructure | null {
@@ -126,11 +161,13 @@ export function createModelRuntime(opts: {
   async function invoke<T>(input: Omit<ParsedCompletion<T>, 'maxTokens' | 'prompt'> & {
     settings: ReturnType<typeof loadSettings>;
     draftKept?: boolean;
-    journal?: boolean;
+    onFailure?: (reason: ReviewFailure) => void;
     maxTokens: () => number;
     prompt: () => string;
   }): Promise<T | null> {
-    const b = input.settings.businesses[input.business];
+    const { settings } = input;
+    const b = settings.businesses[input.business];
+    const subscribed = input.business === DAILY_SUMMARY && subscriptionAccess(settings) === 'ready';
     const started = Date.now();
     const base = {
       business: input.business,
@@ -139,60 +176,78 @@ export function createModelRuntime(opts: {
     };
     let promptTokens = 0;
     let completionTokens = 0;
+    const record = (reason?: string) => safeAppendModelCall({
+      ...base,
+      ts: now().toISOString(),
+      durationMs: Date.now() - started,
+      promptTokens,
+      completionTokens,
+      ok: reason === undefined,
+      ...(reason && { reason }),
+    });
+    async function failReview(code: ReviewFailure) {
+      await record(reviewFailures[code]);
+      input.onFailure?.(code);
+      return null;
+    }
+    let parsing = false;
     try {
+      // 开启对话记手账后，自动、手动整理都与补历史共用订阅额度。查余量期间可能切换设置。
+      if (subscribed && settings.workJournal) {
+        const room = await planRoom(settings, fetchImpl, 'daily');
+        if (room !== 'ready') return failReview(room === 'retry' ? 'quota' : room);
+        const current = loadSettings(settingsRoot);
+        if (!current.workJournal || subscriptionAccess(current) !== 'ready' ||
+            current.gateway.apiKey !== settings.gateway.apiKey || current.gateway.baseUrl !== settings.gateway.baseUrl) {
+          return failReview('unavailable');
+        }
+      }
       const prompt = input.prompt();
       let content = '';
-      if (input.settings.gateway.provider === 'mock') content = input.mock();
+      if (settings.gateway.provider === 'mock') content = input.mock();
       else {
+        const maxTokens = subscribed ? Math.min(16_384, b.maxTokens) : input.maxTokens();
         const r = await chatComplete({
-          gateway: input.settings.gateway,
+          gateway: settings.gateway,
           model: b.model,
           prompt,
           system: b.prompt || input.system?.(),
           temperature: b.temperature,
-          maxTokens: input.maxTokens(),
-          timeoutMs: b.timeoutMs,
-          fetchImpl: input.journal ? (url, init) => fetchImpl(url, { ...init, redirect: 'error' }) : fetchImpl,
+          maxTokens,
+          timeoutMs: subscribed ? Math.max(180_000, b.timeoutMs) : b.timeoutMs,
+          reasoningEffort: subscribed ? 'low' : undefined,
+          fetchImpl: subscribed ? (url, init) => fetchImpl(url, { ...init, redirect: 'error' }) : fetchImpl,
           deepSeekJson: /^deepseek-(flash|v4-pro)$/i.test(b.model),
         });
-        content = r.content;
         promptTokens = r.promptTokens;
         completionTokens = r.completionTokens;
+        content = subscribed ? subscriptionCardText(r.content) : r.content;
+        if (subscribed && (r.truncated || (!content && completionTokens >= maxTokens))) return failReview('length');
       }
+      parsing = true;
       const value = input.finish(content);
-      await safeAppendModelCall({
-        ...base,
-        ts: now().toISOString(),
-        durationMs: Date.now() - started,
-        promptTokens,
-        completionTokens,
-        ok: true,
-      });
+      await record();
       return value;
     } catch (e) {
-      await safeAppendModelCall({
-        ...base,
-        ts: now().toISOString(),
-        durationMs: Date.now() - started,
-        promptTokens,
-        completionTokens,
-        ok: false,
-        reason: input.failureReason || sanitizeReason(e, input.settings.gateway.apiKey) || '调用失败',
-      });
+      if (subscribed) return failReview(parsing ? 'format' : requestFailure(e));
+      await record(input.failureReason || sanitizeReason(e, settings.gateway.apiKey) || '调用失败');
       return null;
     }
   }
 
-  const summarize: Summarizer = async ({ draft, images = [], language = 'zh-CN', journal }) => {
+  const summarize: Summarizer = async ({ draft, images = [], language = 'zh-CN', journal, onFailure }) => {
     const settings = loadSettings(settingsRoot);
     if (!isConfigured(settings)) return null; // 没配好：不调用、不记账
     // 对话贴也会进日历整理，后来换成其他网关时不能把这一页转给新服务商。
-    if (journal && settings.gateway.provider !== 'mock' && subscriptionAccess(settings) !== 'ready') return null;
+    if (journal && settings.gateway.provider !== 'mock' && subscriptionAccess(settings) !== 'ready') {
+      onFailure?.('unavailable');
+      return null;
+    }
     const b = settings.businesses[DAILY_SUMMARY];
     return invoke({
       settings,
       business: DAILY_SUMMARY,
-      journal,
+      onFailure,
       draftKept: draft.trim().length > 0,
       // 推理型模型会从同一预算扣推理 token。便签纪要要留出完整 JSON 的输出空间。
       maxTokens: () => Math.max(3000, b.maxTokens),

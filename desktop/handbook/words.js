@@ -164,7 +164,7 @@ NotePair.add('guide', {
   selectDateHint: ["翻回那晚的手账，月历旁多了一只整理盒。","That evening’s notes return. A digest box appears beside the calendar."],
   digestBox: ["拖出整理盒","Drag out the digest box"],
   digestBoxHint: ["路灯下的对话还在，没做完的事留在黄纸上。","The chat under the streetlight is here, with open tasks on yellow paper."],
-  dayHint: ["单机版离线也能写手账、看已有的总结。要生成新的每日整理，先配好模型，再点「帮我理一理」。","In the standalone app you can write and read saved digests offline. To create a new digest, set up a model and choose Summarize."],
+  dayHint: ["配好模型后，有熊会在运行时自动整理过去的日子。选一天，拖出整理盒看结果或重试时间。","With a model configured, NotePair summarizes past days while running. Pick a date and pull out the digest box for the result or next retry time."],
   digestHint: ["主动整理随本机界面语言，后台随账号最近同步的语言。原文和旧纪要不变。定制单机版可在「我的 AI」查看发送范围，勾选「对话记手账」，按日期看话题便利贴。可另选「接入飞书」。两项默认关闭。飞书只用已有的 search:message 权限，取你发出的纯文本消息的搜索片段，长消息可能不完整。不查详情、他人 @ 你的消息或附件。","Digests use the device language on request and the last synced language in the background. Notes and past digests stay intact. In the custom standalone build, review sharing in My AI. Select Journal from chats for notes by date. Connect Lark is optional. Both start off. Lark uses only your existing search:message permission for snippets of plain text messages you sent. Long messages may be incomplete. It skips details, mentions from others and attachments."],
   oldDigest: ["换语言后，原文和已有纪要保持原样。用这个定制版，还可以对自己的 AI 说「帮我保存并退出有熊」。","Switching languages leaves your notes and earlier digests as written. In this custom build, you can also ask your AI to save and quit NotePair."],
 });

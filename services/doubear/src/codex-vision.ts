@@ -27,8 +27,8 @@ export function subscriptionAccess(s: Settings) {
 }
 
 // 订阅额度是共享的，每批重新查两个窗口。接口异常、字段缺失都不猜余额。
-export async function planRoom(s: Settings, request: FetchLike, scope: 'photos' | 'work' = 'photos'): Promise<'ready' | 'limited' | 'retry' | 'unavailable'> {
-  if (scope === 'work' ? !s.workJournal || subscriptionAccess(s) !== 'ready' : photoAccess(s) !== 'ready') return 'unavailable';
+export async function planRoom(s: Settings, request: FetchLike, scope: 'photos' | 'work' | 'daily' = 'photos'): Promise<'ready' | 'limited' | 'retry' | 'unavailable'> {
+  if (scope === 'photos' ? photoAccess(s) !== 'ready' : !s.workJournal || subscriptionAccess(s) !== 'ready') return 'unavailable';
   try {
     const url = new URL('/backend/account/token_plan/remains_percent', s.gateway.baseUrl);
     const r = await request(url, {

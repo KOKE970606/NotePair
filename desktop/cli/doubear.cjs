@@ -29,10 +29,45 @@ function workReceipt(value, input) {
       (input.command === 'work clear-reports' && (days || weeks)))
     throw Error('无法确认操作结果，请先运行 work status 核对');
   const status = { enabled, lark, state, pending, notes, boards, open, captions };
-  if (enabled && ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local'].includes(issue))
+  if (enabled && ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local', 'rejected', 'rate', 'auth'].includes(issue))
     status.issue = issue;
   if (lark && ['unavailable', 'retry', 'partial'].includes(larkIssue)) status.larkIssue = larkIssue;
   return { status, legacy: { days, weeks } };
+}
+
+// 后台还包含账号、错误记录和其他任务。管道两端都按字段和值重建每日整理回执。
+function reviewReceipt(value, retryField = 'nextAt') {
+  const { today, configured, days, counts } = value ?? {};
+  const invalid = Error('无法确认每日整理进度，请核对单机版和连接');
+  const timestamp = s => typeof s === 'string' && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s;
+  const calendarDay = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && timestamp(s + 'T00:00:00.000Z');
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  if (!calendarDay(today) || typeof configured !== 'boolean' || !Array.isArray(days)) throw invalid;
+  const totals = {};
+  for (const key of ['ready', 'empty', 'running', 'waiting', 'stopped', 'queued']) {
+    if (!count(counts?.[key])) throw invalid;
+    totals[key] = counts[key];
+  }
+  const recent = [], seen = new Set();
+  for (const day of days) {
+    const { date, status, attempts } = day ?? {};
+    if (!calendarDay(date)) throw invalid;
+    if (date === today) continue;
+    if (date > today || Date.parse(today) - Date.parse(date) > 7 * 86400000 || seen.has(date) ||
+        !['ready', 'empty', 'running', 'failed', 'stopped', 'queued'].includes(status)) throw invalid;
+    seen.add(date);
+    const row = { date, status };
+    if (status === 'failed' || status === 'stopped') {
+      if (!count(attempts)) throw invalid;
+      row.attempts = attempts;
+    }
+    if (status === 'failed') {
+      if (!timestamp(day[retryField])) throw invalid;
+      row.nextAt = day[retryField];
+    }
+    recent.push(row);
+  }
+  return { today, configured, days: recent, counts: totals };
 }
 
 function profile(options) {
@@ -88,6 +123,11 @@ async function main(args) {
   const drink = positionals[0] === 'drink';
   const command = jot ? 'note create' : drink ? 'drink' : positionals.join(' ');
   const document = command === 'guide' || command === 'reference';
+  if (command === 'review' || command.startsWith('review ')) {
+    if (command !== 'review status' || Object.keys(values).some(k => k !== 'target') ||
+        (values.target !== undefined && values.target !== 'solo') || tokens.filter(t => t.kind === 'option').length > 1)
+      throw Error('review status 只接受 --target solo');
+  }
   if (command === 'work' || command.startsWith('work ')) {
     const allowed = command === 'work status' ? ['target']
       : command === 'work start' ? ['target', 'lark', 'confirm']
@@ -223,6 +263,11 @@ async function main(args) {
   const input = { command, ...options };
   const result = explicit ? await send(root, input) : await sendToRunning(
     ['personal', 'solo', 'client', 'check'].map(target => ({ target, root: profile({ target }) })), input);
+  if (command === 'review status') {
+    if (result?.ok !== true) throw Error('无法确认每日整理进度，请核对单机版和连接');
+    process.stdout.write(JSON.stringify({ ok: true, ...reviewReceipt(result) }) + '\n');
+    return;
+  }
   if (command.startsWith('work ')) {
     if (result?.ok !== true) {
       if (command === 'work clear-reports' && result?.error === WORK_COUNTS_CHANGED) throw Error(WORK_COUNTS_CHANGED);
@@ -266,7 +311,7 @@ async function main(args) {
   process.stdout.write(JSON.stringify(jot ? { ok, id, status, location } : result) + '\n');
 }
 
-module.exports = { archiveReceipt, workReceipt, WORK_COUNTS_CHANGED };
+module.exports = { archiveReceipt, workReceipt, reviewReceipt, WORK_COUNTS_CHANGED };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + '\n');
   process.exitCode = 1;

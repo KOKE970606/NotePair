@@ -171,10 +171,35 @@ const REVIEW_WORDS = ["reading","running","pending","queued","empty","unconfigur
 const PAST_WORDS = ["reading","running","pending","empty"];
 
 // 没整理时卡上那段胶带写什么、点了做什么；没写的状态不给胶带。
-const REVIEW_ASK = { pending: ['ask', true], failed: ['retry', true], unsynced: ['retry', true], offline: ['retry', true], queued: ['check', false] };
+const REVIEW_ASK = { pending: ['ask', true], failed: ['retry', true], unsynced: ['retry', true], offline: ['retry', true], queued: ['check', false], waiting: ['check', false], stopped: ['retry', true] };
+const REVIEW_REASONS = {
+  timeout: 'retryTimeout', length: 'retryLength', format: 'retryFormat', quota: 'retryQuota',
+  limited: 'retryLimited', request: 'retryRequest', unavailable: 'retryUnavailable',
+};
+
+function reviewDisplayState(review) {
+  if (!review) return 'offline';
+  if (review.status === 'running') return 'queued';
+  if (review.status === 'pending') {
+    if (review.empty === true) return 'empty';
+    if (review.stopped === true) return 'stopped';
+    if (Number.isSafeInteger(review.retryAt) && review.retryAt > 0 && review.retryAt < 8640000000000000) return 'waiting';
+  }
+  return REVIEW_WORDS.includes(review.status) ? review.status : 'pending';
+}
+
+function reviewWaitText(data) {
+  if (data.reviewState === 'stopped') return reviewWord('stopped', { count: Number(data.attempts) || 5 });
+  const time = new Intl.DateTimeFormat(NotePair.locale, {
+    timeZone: state.timezone || 'Asia/Singapore', month: 'short', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(Number(data.retryAt));
+  const key = Object.hasOwn(REVIEW_REASONS, data.issue) ? REVIEW_REASONS[data.issue] : 'retryPending';
+  return reviewWord('waitUntil', { reason: reviewWord(key), time });
+}
 
 /**
- * 整理卡：拉出来只读已有的整理，不自动整理；只有跨日时后台会自己理一次，其余都由他自己点。
+ * 拉出整理卡、查看重试进度只读主机。完成跨日补算后再次查看即可读到结果。
  * 关闭旁边的小图标是「再理一次」：先出新的，成功了才换掉旧的。
  */
 function localizeReviewDate(dialog) {
@@ -201,6 +226,7 @@ function localizeReviewDate(dialog) {
   }).format(new Date(line.dataset.capturedAt)) : '';
   const year = dayFormat(day, { year: 'numeric' });
   line.querySelector('small').textContent = time ? year + '  ·  ' + reviewWord('through', { time }) : year;
+  for (const status of dialog.querySelectorAll('[data-review-state]')) status.textContent = reviewWaitText(status.dataset);
   for (const jump of dialog.querySelectorAll('.review-doodle[data-view-title]')) {
     const caption = reviewWord('view', { title: sketchDisplayTitle(jump.dataset.viewTitle) });
     jump.setAttribute('aria-label', caption);
@@ -252,7 +278,7 @@ async function openDailyReview(run = false) {
   if (request !== reviewRequest || !dialog.open || state?.viewDate !== date) return;
   content.replaceChildren();
   if (review?.status !== 'ready') {
-    const status = !review ? 'offline' : review.status === 'running' ? 'queued' : REVIEW_WORDS.includes(review.status) ? review.status : 'pending';
+    const status = reviewDisplayState(review);
     if (state.solo && !state.aiReady && !['offline', 'empty'].includes(status)) {
       writeLabel('p', 'setup').className = 'review-wait';
       const button = write('button', boardWord('configure'));
@@ -262,7 +288,15 @@ async function openDailyReview(run = false) {
       button.onclick = () => { dialog.close(); api.exit(); };
       return;
     }
-    writeLabel('p', wordKey(status)).className = 'review-wait';
+    if (status === 'waiting' || status === 'stopped') {
+      const label = write('p', '');
+      label.className = 'review-wait';
+      label.dataset.reviewState = status;
+      if (Number.isSafeInteger(review.attempts)) label.dataset.attempts = String(review.attempts);
+      if (status === 'waiting') label.dataset.retryAt = String(review.retryAt);
+      if (typeof review.issue === 'string' && Object.hasOwn(REVIEW_REASONS, review.issue)) label.dataset.issue = review.issue;
+      label.textContent = reviewWaitText(label.dataset);
+    } else writeLabel('p', wordKey(status)).className = 'review-wait';
     const ask = REVIEW_ASK[status];
     if (ask && !(status === 'pending' && run)) {
       const button = writeLabel('button', ask[0]);

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { reviewLanguage, type ReviewLanguage } from './review-language.ts';
-import type { Summary, Summarizer } from './model.ts';
+import type { ReviewFailure, Summary, Summarizer } from './model.ts';
 import { NoteStore, drinkLine, isDrinkColor, isSketchColor, noteFlags, noteView, parseNoteBody } from './notes.ts';
 import { RETRY_MAX, retryNextAt } from './retry.ts';
 
@@ -14,6 +14,14 @@ type ReviewRow = {
 type PreviewRow = { source_key: string; result_json: string; captured_at: string };
 type Preview = { status: 'ready'; result: Summary; capturedAt: string; sketchIds: string[] } |
   { status: 'pending' | 'empty' | 'unconfigured' | 'failed' | 'stale' };
+
+const RECOVERY_WAIT_MS = 24 * 60 * 60_000;
+
+/** 仅用未完成日的调度信息，供整理卡和后台统计共用。租约过期后可重新领取。 */
+export function reviewWaitStatus(row: Pick<ReviewRow, 'claim' | 'retry_at' | 'attempts'>, now: number, recover: boolean) {
+  if (row.retry_at > now) return row.claim ? 'running' : 'waiting';
+  return row.attempts >= RETRY_MAX && !recover ? 'stopped' : 'queued';
+}
 
 const planId = (date: string) => `daily-plan-${date}`;
 // 起始贴没被动过的样子：现在是空白；旧版本建的是「今天规划」四个字，仍按没动过对待。
@@ -79,6 +87,10 @@ export function sketchDraft(body: string): string {
 
 export class NoteReview {
   private running = false;
+  // 只保留这次运行中的固定分类，不存服务商报错或对话原文。
+  private issues = new Map<string, ReviewFailure>();
+  private quotaUntil = new Map<string, number>();
+  private settingsVersion = 0;
   private previews = new Map<string, Promise<Preview>>();
   private reruns = new Map<string, Promise<'ready' | 'empty' | 'unconfigured' | 'failed'>>();
   private verifiedDays = new Map<string, { sig: string; status: 'done' | 'empty' | 'capped' | 'waiting'; retryAt: number }>();
@@ -88,16 +100,20 @@ export class NoteReview {
   private summarize: Summarizer;
   private configured: () => boolean;
   private now: () => number;
+  /** 默认仍在第 5 次失败后停下。只有正式单机版可指定继续按天重试的账号。 */
+  readonly recoveryUser: () => string | undefined;
+  private cachedRecoveryUser?: string;
 
   constructor(
     db: DatabaseSync, notes: NoteStore, summarize: Summarizer,
-    configured: () => boolean, now = Date.now,
+    configured: () => boolean, now = Date.now, recoveryUser: () => string | undefined = () => undefined,
   ) {
     this.db = db;
     this.notes = notes;
     this.summarize = summarize;
     this.configured = configured;
     this.now = now;
+    this.recoveryUser = recoveryUser;
   }
 
   private static saved(db: DatabaseSync, user: string, date: string): ReviewRow | undefined {
@@ -185,10 +201,21 @@ export class NoteReview {
 
   read(user: string, date: string) {
     const row = this.row(user, date);
-    if (!row?.result_json) return { status: row?.claim ? 'running' : 'pending' };
-    const json = JSON.stringify(this.capture(user, date));
+    if (!row) return { status: 'pending' };
+    const source = this.capture(user, date);
+    const json = JSON.stringify(source);
     if (json !== row.source_json && (!row.wall_caption_key ||
         createHash('sha256').update(json).digest('hex') !== row.wall_caption_key)) return { status: 'pending' };
+    if (!row.result_json) {
+      if (!source.notes.length && !source.photos.length) return { status: 'pending', empty: true };
+      const status = reviewWaitStatus(row, this.now(), this.recoveryUser() === user);
+      if (status === 'running') return { status };
+      const issue = this.issues.get(`${user}\0${date}`);
+      const pending = { status: 'pending', ...(issue && { issue }) };
+      if (status === 'waiting') return { ...pending, attempts: row.attempts, retryAt: row.retry_at };
+      if (status === 'stopped') return { ...pending, attempts: row.attempts, stopped: true };
+      return pending;
+    }
     const sources = JSON.parse(row.source_json) as Source;
     return { status: 'ready', result: JSON.parse(row.result_json) as Summary, sources, sketchIds: sketchIds(sources) };
   }
@@ -271,23 +298,28 @@ export class NoteReview {
     }).join('\n').trim();
   }
 
-  private async generate(source: Source, date: string, user: string, language: ReviewLanguage): Promise<Summary | null> {
+  private async generate(source: Source, date: string, user: string, language: ReviewLanguage,
+    onFailure?: (reason: ReviewFailure) => void): Promise<Summary | null> {
     const draft = source.notes.filter(note => note.text).map(note => note.sketch ? note.text : this.marked(user, note.noteId, note.text)).join('\n\n');
     const images = source.photos.map(photo => ({ date: photo.date, note: photo.note }));
     if (!draft && !images.some(image => image.note)) return { summary: language === 'en' ? 'Photos from this day.' : '这一天留下了照片。', carry: '' };
     const journal = source.notes.some(note => note.noteId.startsWith('wj-'));
-    try { return await this.summarize({ draft, date, images, language, ...(journal && { journal: true }) }); }
+    try { return await this.summarize({ draft, date, images, language, ...(journal && { journal: true }), ...(onFailure && { onFailure }) }); }
     catch { return null; }
   }
 
-  /**
-   * 过去某天手动再理一次。平时只有跨日时后台自动整理，其余都由他自己点。
-   * 先出新的，成功了才换掉旧的；没理出来时旧的原样留着。不回填已经写过字的起始贴。
-   */
-  rerun(user: string, date: string): Promise<'ready' | 'empty' | 'unconfigured' | 'failed'> {
-    const key = `rerun:${user}:${date}:${reviewLanguage(this.db, user)}`;
+  private rerunKey(user: string, date: string) {
+    return `rerun:${user}:${date}:${reviewLanguage(this.db, user)}`;
+  }
+
+  /** 过去某天手动再理一次，成功了才换掉旧结果，不回填已经写过字的起始贴。 */
+  rerun(user: string, date: string): Promise<'ready' | 'empty' | 'unconfigured' | 'failed' | 'running'> {
+    const key = this.rerunKey(user, date);
     const pending = this.reruns.get(key);
     if (pending) return pending;
+    // 点下按钮前后台可能恰好领走这一天，沿用读取时已有的“正在整理”状态。
+    const row = this.row(user, date);
+    if (row?.claim && row.retry_at > this.now()) return Promise.resolve('running');
     const run = this.regenerate(user, date).finally(() => this.reruns.delete(key));
     this.reruns.set(key, run);
     return run;
@@ -415,6 +447,7 @@ export class NoteReview {
       ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key, source_json = excluded.source_json,
         result_json = excluded.result_json, wall_caption_key = NULL, claim = NULL, retry_at = 0
     `).run(user, date, sourceKey, json, JSON.stringify(result));
+    this.issues.delete(`${user}\0${date}`);
     this.verifiedDays.delete(`${user}\0${date}`);
     this.verifiedDays.delete(`${user}\0${this.nextDate(date)}`);
     this.cleanTick = null;
@@ -424,13 +457,22 @@ export class NoteReview {
   /**
    * 跨日以后整理过去的日子。一拍里最多理 4 天。
    * 真的调了模型并且没成，才记一次；没配好、这一天是空的，都不记。
-   * 失败后按 RETRY_WAITS_MS 再等，满 RETRY_MAX 次就停下。
+   * 失败后按 RETRY_WAITS_MS 再等，满 RETRY_MAX 次默认停下；启用恢复的账号以后每天再试一次。
    * ignoreWait 只给检核按钮：不等那一阵，次数和上限照旧。
    */
   async tick(todayKey: () => string, opts?: { ignoreWait?: boolean }) {
     if (this.running || !this.configured()) return;
     const today = todayKey();
     const ignoreWait = opts?.ignoreWait === true;
+    const recoveryUser = this.recoveryUser();
+    // 订阅配置在数据库之外，变动后也要重新看曾经标为已停的日期。
+    if (this.cachedRecoveryUser !== recoveryUser) {
+      this.cachedRecoveryUser = recoveryUser;
+      this.cleanTick = null;
+      this.verifiedDays.clear();
+      this.quotaUntil.clear();
+    }
+    for (const [user, until] of this.quotaUntil) if (until <= this.now()) this.quotaUntil.delete(user);
     // 无写入快速通道：total_changes() 覆盖本连接写入，data_version 覆盖任意外部连接写入，
     // 叠加日界与最早退避到期时间，数学上不会漏掉任何变更或到期重试。
     if (!ignoreWait && this.cleanTick && this.cleanTick.today === today &&
@@ -452,6 +494,10 @@ export class NoteReview {
         const cacheKey = `${user}\0${date}`;
         activeKeys.add(cacheKey);
         try {
+          if (this.reruns.size && this.reruns.has(this.rerunKey(user, date))) {
+            canCacheClean = false;
+            continue;
+          }
           const sig = sigOf(user, date);
           const cached = this.verifiedDays.get(cacheKey);
           const reviewMeta = reviewsMeta.get(cacheKey);
@@ -470,6 +516,7 @@ export class NoteReview {
           let row = this.row(user, date);
           if (row?.source_key !== key && !(row?.result_json && row.wall_caption_key === key)) {
             didMutateOrAsync = true;
+            this.issues.delete(cacheKey);
             this.db.prepare(`
               INSERT INTO note_daily_reviews (user_id, work_date, source_key, source_json) VALUES (?, ?, ?, ?)
               ON CONFLICT (user_id, work_date) DO UPDATE SET source_key = excluded.source_key,
@@ -478,6 +525,7 @@ export class NoteReview {
             row = this.row(user, date);
           }
           if (row?.result_json) {
+            this.issues.delete(cacheKey);
             let filledNow = false;
             if (date === yesterday && todayKey() === today) {
               const before = row.filled_body;
@@ -501,41 +549,59 @@ export class NoteReview {
             this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'empty', retryAt: 0 });
             continue;
           }
+          const recover = recoveryUser === user && !ignoreWait;
+          if ((row?.attempts ?? 0) >= RETRY_MAX && !recover) {
+            refreshReviewMeta(user, date);
+            if (recoveryUser !== user) this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'capped', retryAt: 0 });
+            continue;
+          }
+          // 同账号的其他日期共用额度。暂停期间仍核对原件和已有结果，不逐天查询额度。
+          const waitUntil = Math.max(row?.retry_at ?? 0, this.quotaUntil.get(user) ?? 0);
+          if (!ignoreWait && waitUntil > this.now()) {
+            if (minRetryAt === 0 || waitUntil < minRetryAt) minRetryAt = waitUntil;
+            refreshReviewMeta(user, date);
+            this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'waiting', retryAt: waitUntil });
+            continue;
+          }
           if (taken >= 4) {
             this.verifiedDays.delete(cacheKey);
             canCacheClean = false;
             continue;
           }
-          if ((row?.attempts ?? 0) >= RETRY_MAX) {
-            refreshReviewMeta(user, date);
-            this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'capped', retryAt: 0 });
-            continue;
-          }
-          if (!ignoreWait && (row?.retry_at ?? 0) > this.now()) {
-            const retryAt = row?.retry_at ?? 0;
-            if (minRetryAt === 0 || retryAt < minRetryAt) minRetryAt = retryAt;
-            refreshReviewMeta(user, date);
-            this.verifiedDays.set(cacheKey, { sig: sigOf(user, date), status: 'waiting', retryAt });
+          // 同一批可能跨过一次设置保存。领取旧版已停的日期前，再确认当前账号仍允许恢复。
+          if (recover && (row?.attempts ?? 0) >= RETRY_MAX && this.recoveryUser() !== user) {
+            canCacheClean = false;
             continue;
           }
           const claim = randomUUID();
           const held = this.db.prepare(`UPDATE note_daily_reviews SET claim = ?, retry_at = ?
-            WHERE user_id = ? AND work_date = ? AND source_key = ? AND result_json IS NULL AND attempts < ?
+            WHERE user_id = ? AND work_date = ? AND source_key = ? AND result_json IS NULL AND (attempts < ? OR ?)
               AND ${ignoreWait ? '(claim IS NULL OR retry_at <= ?)' : 'retry_at <= ?'}`)
-            .run(claim, this.now() + 15 * 60_000, user, date, key, RETRY_MAX, this.now());
+            .run(claim, this.now() + 15 * 60_000, user, date, key, RETRY_MAX, Number(recover), this.now());
           if (!held.changes) { canCacheClean = false; continue; }
           didMutateOrAsync = true;
           taken++;
           const language = reviewLanguage(this.db, user);
-          const result = await this.generate(source, date, user, language);
-          const unchanged = language === reviewLanguage(this.db, user) && JSON.stringify(this.capture(user, date)) === json;
+          const settingsVersion = this.settingsVersion;
+          let issue: ReviewFailure | undefined;
+          const result = await this.generate(source, date, user, language, reason => { issue = reason; });
+          const unchanged = (result || settingsVersion === this.settingsVersion) &&
+            language === reviewLanguage(this.db, user) && JSON.stringify(this.capture(user, date)) === json;
           // 原稿在整理过程中变了：这次不算失败，次数归零，下一拍按新的来。
           const failed = unchanged && !result;
-          const attempts = failed ? (row?.attempts ?? 0) + 1 : (unchanged ? (row?.attempts ?? 0) : 0);
-          const retryAt = failed ? retryNextAt(this.now(), attempts) : 0;
+          // 额度尚未确认或已接近上限时没有发出整理请求，不占用失败次数。
+          const pause = issue === 'limited' ? 60 * 60_000 : issue === 'quota' ? 15 * 60_000 : 0;
+          const attempts = unchanged ? (row?.attempts ?? 0) + Number(failed && !pause) : 0;
+          const retryAt = !failed ? 0 : pause ? this.now() + pause
+            : recover && attempts >= RETRY_MAX ? this.now() + RECOVERY_WAIT_MS : retryNextAt(this.now(), attempts);
           const committed = this.db.prepare(`UPDATE note_daily_reviews SET result_json = ?, claim = NULL, retry_at = ?, attempts = ?
             WHERE user_id = ? AND work_date = ? AND source_key = ? AND claim = ?`)
             .run(result && unchanged ? JSON.stringify(result) : null, retryAt, attempts, user, date, key, claim);
+          if (committed.changes) {
+            if (failed && issue) this.issues.set(cacheKey, issue);
+            else this.issues.delete(cacheKey);
+            if (failed && pause) this.quotaUntil.set(user, retryAt);
+          }
           if (result && unchanged && committed.changes) {
             let filledNow = false;
             if (date === yesterday && todayKey() === today) {
@@ -563,6 +629,7 @@ export class NoteReview {
         }
       }
       for (const k of this.verifiedDays.keys()) if (!activeKeys.has(k)) this.verifiedDays.delete(k);
+      for (const k of this.issues.keys()) if (!activeKeys.has(k)) this.issues.delete(k);
       // 仅当本拍无写入、无异步生成、未跨日且结束版本等于扫描前版本时才缓存 cleanTick。
       if (!ignoreWait && canCacheClean && !didMutateOrAsync && todayKey() === today) {
         const endRev = this.dbRevision();
@@ -580,10 +647,18 @@ export class NoteReview {
   }
 
   /** 模型设置改好了：还没理好的日子次数和等待都清掉，下一拍马上可以再试。 */
-  clearAutoRetry(): void {
+  clearAutoRetry(user?: string): void {
+    this.settingsVersion++;
+    if (user === undefined) this.quotaUntil.clear();
+    else this.quotaUntil.delete(user);
+    for (const k of this.issues.keys()) if (user === undefined || k.startsWith(user + '\0')) this.issues.delete(k);
     this.verifiedDays.clear();
     this.cleanTick = null;
-    this.db.prepare('UPDATE note_daily_reviews SET attempts = 0, retry_at = 0 WHERE result_json IS NULL').run();
+    // 在途请求仍持有租约，保存设置不能让另一次后台检查重新发送它。
+    this.db.prepare(`UPDATE note_daily_reviews SET attempts = 0, retry_at = 0, claim = NULL
+      WHERE result_json IS NULL AND (claim IS NULL OR retry_at <= ?)
+        AND (attempts > 0 OR retry_at > 0) AND (? IS NULL OR user_id = ?)`)
+      .run(this.now(), user ?? null, user ?? null);
   }
 
   private fillPlan(user: string, sourceDate: string, today: string, row: ReviewRow) {

@@ -17,6 +17,8 @@ import { NoteReview } from './note-review.ts';
 import { createSketchAssist } from './sketch-assist.ts';
 import { KnowledgeBase } from './kb.ts';
 import { createModelRuntime } from './model.ts';
+import { subscriptionAccess } from './codex-vision.ts';
+import { loadSettings } from './settings.ts';
 import { createWorkJournal } from './work-journal.ts';
 import { createCodexArchive, desktopThumbnail } from './codex-archive.ts';
 import { createAdmin, hostErrorPayload } from './admin.ts';
@@ -78,7 +80,11 @@ function logError(what: string, error: unknown, extra: Record<string, string> = 
 }
 // 便利贴：日界按明确的 IANA 时区（首版 Asia/Singapore，可用环境变量改），不跟随主机本地时区。
 const noteStore = new NoteStore(db.db, db.noteAssetsDir);
-const noteReview = new NoteReview(db.db, noteStore, model.summarize, model.isConfigured);
+const owner = solo ? await personalUser() : null;
+// 正式单机版才有私有缩图通道，检核和测试副本沿用普通主机的重试上限。
+const installed = owner && process.env.DOUBEAR_CODEX_PREVIEW === '1' ? owner : null;
+const noteReview = new NoteReview(db.db, noteStore, model.summarize, model.isConfigured, Date.now,
+  () => installed && subscriptionAccess(loadSettings(root)) === 'ready' ? installed.id : undefined);
 // 知识库：打了星的，跨日后由熊清理、打标签寄进来。
 const kb = new KnowledgeBase(db.db, noteStore, model.complete, model.isConfigured);
 const notes = createNotesApi({
@@ -186,10 +192,8 @@ async function personalUser(): Promise<SessionUser> {
   // 沿用现有用户表和记录归属，不设可用于网页登录的固定密码。
   return (await register(db, name, randomBytes(32).toString('hex'))).user;
 }
-const owner = solo ? await personalUser() : null;
-// 只有安装的单机版有私有缩图通道。普通主机、检核与测试副本不扫描用户目录。
-const archive = owner && process.env.DOUBEAR_CODEX_PREVIEW === '1' ? createCodexArchive({
-  root, store: noteStore, user: owner.id, today: notes.today, thumbnail: desktopThumbnail,
+const archive = installed ? createCodexArchive({
+  root, store: noteStore, user: installed.id, today: notes.today, thumbnail: desktopThumbnail,
 }) : null;
 // 复用正式单机版的运行边界。照片、工作对话分别授权。
 const workJournal = owner && archive ? createWorkJournal({
@@ -197,7 +201,7 @@ const workJournal = owner && archive ? createWorkJournal({
 }) : undefined;
 // 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页多两个检核按钮。知识库一页寄一次；后台一页整理和寄送各跑一次。
 const admin = createAdmin({
-  solo, codexProgress: archive?.progress, workJournal,
+  solo, soloUserId: owner?.id, codexProgress: archive?.progress, workJournal,
   hostUpdate: managed?.admin,
   root, letters, kb: () => kb, noteReview: () => noteReview, today: () => notes.today(), checkTools: process.env.DOUBEAR_CHECK_TOOLS === '1',
   db: db.db, version: HOST_VERSION, startedAt, timezone, access: adminScope, autoBackup, log,

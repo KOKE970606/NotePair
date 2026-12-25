@@ -42,6 +42,18 @@
 3. 预览会给出 `created`、`changes` 和 `dissolved`。其中 `from` 与 `to` 是盒子编号，`null` 表示盒外。用新盒和已有盒的名字向用户解释。**确认清单后**，用 `node desktop/cli/doubear.cjs tray apply --id <预览返回的id>` 执行。只接受本次客户端当前账号最近一份预览，10 分钟有效，只用一次。一次修改整体保存。清单变化要重新盘点、预览和确认，包括用户在桌面舞台改名。收纳命令不能改文件名。
 4. 再运行 `tray list` 核对。`applied: true` 说明已保存，`refreshed: false` 时检查桌面显示。遇到超时或回执丢失先核对，勿重复执行。取消就停在预览，不运行 `tray apply`。没有单独的取消命令。之后想继续时重新预览和确认。
 
+## 每日整理进度
+
+仅限已安装并支持此命令的 `codex/personal` 定制单机版，脚本、桌面端和主机须配套。默认连接正在运行的版本，多开先确认目标。只接受 `--target solo`，不接受 `--check`、日期或自选路径。多账号或回执不完整时停止，核对版本和连接后再查。查询不会触发整理、重试或写入，也不返回账号、手账正文、日志或错误原文。
+
+```powershell
+doubear --target solo review status
+```
+
+- `today` 为主机今天的日期，`configured` 表示已配置每日整理模型。配置就绪后仍要查看实际进度。
+- `counts` 汇总今天以前的天数，分为 `ready` 已理好、`empty` 无可整理内容、`running` 正在整理、`waiting` 等待重试、`stopped` 已停、`queued` 排队中。只有 `ready` 表示已有整理结果。
+- `days` 只列今天以前七个日历日内有状态的日期。每项含 `date` 和 `status`。等待重试在这里写作 `failed`，带尝试次数 `attempts` 和下次重试时间 `nextAt`（UTC）。`stopped` 也带次数。没有列出的日期不能按已完成计。
+
 ## 对话记手账
 
 仅限已安装的 `codex/personal` 定制单机版，使用配套脚本与桌面端。默认连接正在运行的版本，多开先确认目标。只能指定 `--target solo`，不接受 `--check`、自选路径或日期。三条命令均不返回对话、手账正文或旧报告内容。发送范围和月历用法见[白皮书](guide.md#对话记手账)。
@@ -56,7 +68,7 @@
 
 `state` 可为 `off` 关闭、`idle` 等待、`running` 正在整理、`missing` 暂无可整理内容、`unavailable` 订阅不可用、`limited` 等待额度或 `retry` 稍后重试。每批先查 MiniMax 订阅的 5 小时和每周用量，任一达到 85% 就暂停，1 小时后复查。临时模型异常 15 分钟后重试。
 
-`status.issue` 的已知分类为 `quota` 用量查询失败、`request` 请求失败、`timeout` 超时、`length` 输出截断、`format` 结构不完整、`filtered` 脱敏后正文不足或 `local` 本机处理失败。`status.larkIssue` 可为 `unavailable` 飞书不可用、`retry` 稍后再试或 `partial` 部分结果待补。仅按类别说明。回执不明先查 `work status`，不要重复执行写入命令。
+`status.issue` 的已知分类为 `quota` 用量查询失败、`request` 请求失败、`timeout` 超时、`length` 输出截断、`format` 结构不完整、`filtered` 脱敏后正文不足、`local` 本机处理失败、`rejected` 服务拒绝本批材料，保留待处理、`rate` 请求受限或 `auth` 订阅身份不可用。`status.larkIssue` 可为 `unavailable` 飞书不可用、`retry` 稍后再试或 `partial` 部分结果待补。仅按类别说明。回执不明先查 `work status`，不要重复执行写入命令。
 
 ## 手账示例
 

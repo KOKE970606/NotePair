@@ -40,6 +40,7 @@ async function fixture(t: TestContext) {
     assert.equal(String(url), provider.baseUrl + '/chat/completions');
     const body = JSON.parse(String(init?.body));
     mock.requests.push(body);
+    if (mock.fail === 'rejected') return Response.json({ error: { code: 2013 } }, { status: 400 });
     if (mock.fail === 'network') throw Error('private body in error');
     if (mock.fail === 'timeout') throw new DOMException('private timeout', 'AbortError');
     if (mock.fail === 'length') return Response.json({ choices: [{ finish_reason: 'length', message: {} }] });
@@ -211,6 +212,29 @@ test('格式异常不挡其他日期，四组合批失败后分组重试，跨�
   await step(); await step(); await step();
   assert.equal(job.read().status.notes, 5);
   assert.equal(job.read().status.pending, 0);
+});
+
+test('多组请求失败后轮流单独重试，第一组连续失败不会堵住其他项目或错误地标为完成', async t => {
+  const { mock, job, step } = await fixture(t);
+  mock.events = ['甲组','乙组','丙组'].map(project => event(mock.day, project));
+  await job.setEnabled(true, false);
+  mock.fail = 'network';
+  await job.tick();
+  assert.equal(job.read().status.pending, 3);
+  await step(15);
+  await step(15);
+  mock.fail = 'rejected';
+  await step(15);
+  const groups = mock.requests.map(r => JSON.parse(r.messages[1].content).map((g: any) => g.name));
+  assert.deepEqual(groups, [['甲组','乙组','丙组'], ['甲组'], ['乙组'], ['丙组']]);
+  assert.equal(job.read().status.pending, 3);
+  mock.fail = '';
+  await step();
+  await step();
+  assert.equal(job.read().status.pending, 1);
+  await step(13);
+  assert.equal(job.read().status.pending, 0);
+  assert.equal(job.read().status.notes, 3);
 });
 
 test('存储出错只重试写入，不再请求；空材料不查询订阅', async t => {
@@ -437,6 +461,80 @@ test('飞书断网按分钟重试三次，持续失败等十五分钟；成功�
   sync.complete();
   assert.equal(sync.due(), time + 61 * minute);
   assert.equal(calls, 9);
+});
+
+test('飞书旧组一直被模型拒绝时仍按小时收新消息，旧组恢复后从原窗口补扫且不重发', async t => {
+  const { db, mock, create } = await fixture(t);
+  const start = mock.now, account = 'a'.repeat(64);
+  mock.events = [];
+  const old = { source: 'lark' as const, time: start - minute, selfSent: true, project: '飞书', user: '已核对画册尺寸' };
+  const hits = [old, { ...old, time: start + 30 * minute, user: '需要试印' }];
+  const windows: Array<{ start: number; end: number; account?: string }> = [];
+  const app = create({ lark: async ({ start, end, account: bound }: typeof windows[number]) => {
+    windows.push({ start, end, account: bound });
+    return { account, events: hits };
+  } });
+  const saved = () => db.prepare("SELECT newest FROM work_lark_cursor WHERE user_id='test'").get()?.newest;
+  const tick = async (minutes: number) => { mock.now = start + minutes * minute; await app.tick(); };
+  await app.setEnabled(true, true);
+  mock.fail = 'rejected';
+  await tick(0);
+  await tick(59);
+  assert.equal(app.read().status.issue, 'rejected');
+  assert.equal(windows.length, 1);
+  assert.equal(saved(), undefined);
+  mock.fail = '';
+  mock.events = [event(mock.day)];
+  await tick(60);
+  assert.deepEqual(windows[1], { start: start - 10 * minute, end: mock.now, account });
+  const fresh = mock.requests.at(-1).messages[1].content;
+  assert.match(fresh, /需要试印/);
+  assert.match(fresh, /水彩画/);
+  assert.doesNotMatch(fresh, /画册尺寸/);
+  assert.equal(app.read().status.notes, 2);
+  assert.equal(saved(), undefined);
+  await tick(74);
+  assert.match(mock.requests.at(-1).messages[1].content, /画册尺寸/);
+  assert.equal(saved(), start);
+  const count = mock.requests.length;
+  await tick(75);
+  assert.deepEqual(windows[2], { start: start - 10 * minute, end: mock.now, account });
+  assert.equal(saved(), mock.now);
+  assert.equal(mock.requests.length, count);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM work_seen WHERE user_id='test'").get()!.n, 3);
+});
+
+test('飞书等待写入时，近期补查遇断网、换号、缺页或停用都不收片段，不缩短间隔或推进旧进度', async t => {
+  const { createWorkLarkSync } = await import('../src/work-lark-sync.ts');
+  const { db, mock } = await fixture(t);
+  const account = 'a'.repeat(64), hour = 60 * minute;
+  let calls = 0, active = true;
+  const sync = createWorkLarkSync(db, 'test', async p => {
+    calls++;
+    if (calls === 1) return { events: [], account };
+    assert.equal(p.account, account);
+    assert.equal(p.end - p.start, 70 * minute);
+    const msg = { source: 'lark' as const, time: p.end - minute, selfSent: true, project: '飞书', user: '准备试印' };
+    if (calls === 2) throw Error('模拟断线');
+    if (calls === 3) return { events: [msg], account: 'b'.repeat(64) };
+    if (calls === 4) return { events: [msg], account, issue: 'partial' };
+    if (calls === 5) active = false;
+    return { events: [msg, { ...msg, time: p.end }, { ...msg, time: p.start - 1 }], account };
+  });
+  await sync.collect(mock.now, () => true);
+  for (const [i, expected] of ['retry', 'unavailable', 'partial', 'partial', undefined].entries()) {
+    active = true;
+    const due = mock.now + (i + 1) * hour;
+    assert.equal(sync.due(), due);
+    await sync.collect(due - 1, () => active);
+    assert.equal(calls, i + 1);
+    const events = await sync.collect(due, () => active);
+    assert.equal(events.length, expected ? 0 : 1);
+    assert.equal(sync.issue(), expected);
+    assert.equal(db.prepare('SELECT * FROM work_lark_cursor').get(), undefined);
+  }
+  sync.complete();
+  assert.equal(db.prepare('SELECT newest FROM work_lark_cursor').get()!.newest, mock.now);
 });
 
 test('飞书窗口按完整进度入库，超限切半，重启续读，不切换账号，不永久跳过旧记录', async t => {

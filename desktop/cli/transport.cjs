@@ -120,6 +120,7 @@ async function sendToRunning(profiles, input) {
   if (!live.length) throw Error('没有找到正在运行的 NotePair，请先打开支持 CLI 的桌面端');
   if (live.length > 1) throw Error('多个版本正在运行，请选一个目标：' +
     live.map(c => c.target === 'check' ? '--check' : '--target ' + c.target).join('、'));
+  if (input.command === 'review status' && live[0].target !== 'solo') throw Error('每日整理进度仅限已安装的定制单机版');
   // 锁定选中的这次会话。即使桌面重开也不换目标、不重发。
   return exchange(live[0].session, input);
 }
@@ -165,7 +166,7 @@ async function requestOnce(session, input) {
       if (res.statusCode !== 200) { res.resume(); reject(Error('桌面端已更换，请重新连接')); return; }
       if (input.command === 'sketch export' && res.headers['content-type'] === 'image/png')
         receiveImage(res).then(resolve, reject);
-      else packet(res).then(resolve, reject);
+      else packet(res).then(resolve, error => reject(input.command === 'review status' ? Error('无法确认每日整理进度') : error));
     });
     req.on('error', () => reject(Error(input.command === 'quit'
       ? '未收到退出回执，请先核对运行状态' : '未收到桌面端回执，请检查目标版本和今天的画板后再试')));

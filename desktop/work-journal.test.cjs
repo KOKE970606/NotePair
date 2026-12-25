@@ -28,7 +28,7 @@ test('对话记手账只传开关、计数和固定错误类别，旧命令和�
   const pen = createPen({ ...options, workJournal: async () => Response.json(receipt) });
   assert.deepEqual(await pen(input), { status, legacy });
   const retry = { ...active, state: 'retry' };
-  for (const issue of ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local']) {
+  for (const issue of ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local', 'rejected', 'rate', 'auth']) {
     const response = { legacy, status: { ...retry, issue, raw: '不要转发的内容' } };
     assert.deepEqual(workReceipt(response, input), { status: { ...retry, issue }, legacy });
   }

@@ -33,6 +33,25 @@ async function setup(t: TestContext) {
 
 const topic = { title: '夜色', text: '决定试印。', refs: [1], tasks: [] };
 const report = { groups: [{ n: 1, topics: [topic] }] };
+
+test('订阅失败只保存已知的状态码，不记录上游请求和错误正文，区分身份、限流和单批拒绝', async t => {
+  const { root, send } = await setup(t);
+  for (const [status, code, issue] of [
+    [400, 1026, 'rejected'], [200, 1027, 'rejected'], [403, 1004, 'auth'],
+    [200, 1002, 'rate'], [429, 0, 'rate'], [500, 9001, 'request'], [413, 1039, 'length'],
+  ] as const) {
+    assert.deepEqual(await send(async () => Response.json({
+      error: { code, message: '不可记录的服务端正文' },
+    }, { status })), { issue });
+  }
+  assert.deepEqual(await send(async () => Response.json({
+    choices: [{ finish_reason: 'content_filter', message: { content: '不入账的内容' } }],
+  })), { issue: 'rejected' });
+  const logs = await readModelCalls(root);
+  assert.ok(logs.every(c => !c.ok));
+  assert.match(logs[0].reason!, /HTTP 400 \/ 1026/);
+  assert.doesNotMatch(JSON.stringify(logs), /服务端正文|不入账的内容|9001|夜景|sk-cp/);
+});
 function answer(content: unknown, finish = 'stop') {
   return Response.json({ choices: [{ finish_reason: finish, message: { content, reasoning_content: '隐藏思考' } }],
     usage: { prompt_tokens: 200, completion_tokens: finish === 'length' ? 8192 : 55 } });

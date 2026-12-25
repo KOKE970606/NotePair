@@ -420,6 +420,7 @@ const WORK_STATES = {
 const WORK_ISSUES = {
   quota: 'workQuota', request: 'workRequest', timeout: 'workTimeout', local: 'workLocal',
   length: 'workLength', format: 'workFormat', filtered: 'workFiltered',
+  rejected: 'workRejected', rate: 'workRate', auth: 'workAuth',
 };
 const LARK_ISSUES = {
   unavailable: 'workLarkUnavailable', retry: 'workLarkRetry', partial: 'workLarkPartial',

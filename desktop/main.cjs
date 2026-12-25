@@ -1041,6 +1041,8 @@ app.whenReady().then(async () => {
         // 只交给 CLI 这个动作。不能传入主机地址、路径、凭据或其余设置。
         photoArchive: archiveEnabled ? init => personal.fetch(personal.url + '/api/admin/photo-archive', init) : undefined,
         workJournal: archiveEnabled ? init => personal.fetch(personal.url + '/api/admin/work-journal', init) : undefined,
+        reviewStatus: archiveEnabled && !config.officialUpdate ? () => personal.fetch(personal.url + '/api/admin/background',
+          { method: 'GET', signal: AbortSignal.timeout(10000) }) : undefined,
         notes: notesDesktop, town, desktopTray, nativeImage, available: () => !quitting && !townAccountPending && !townLogin,
       });
       if (quitting) pen.close();

@@ -20,9 +20,8 @@ import type { EventLog } from './events.ts';
 import { isLoopback, type AdminAccess } from './net.ts';
 import type { HostStatus } from './official-host.ts';
 import type { KnowledgeBase } from './kb.ts';
-import type { NoteReview } from './note-review.ts';
+import { reviewWaitStatus, type NoteReview } from './note-review.ts';
 import type { createWorkJournal } from './work-journal.ts';
-import { RETRY_MAX } from './retry.ts';
 import { loadSketchAssistPrompt, SKETCH_ASSIST_FILE } from './prompt.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
 import {
@@ -156,6 +155,7 @@ export function createAdmin(opts: {
   hostUpdate?: { status(): HostStatus; install(target: string): boolean };
   /** 仅由已逐请求校验进程口令的单机入口启用。 */
   solo?: boolean;
+  soloUserId?: string;
   codexProgress?: () => { state: string; archived: number; skipped: number; pending: number };
   workJournal?: Pick<ReturnType<typeof createWorkJournal>, 'read' | 'setEnabled' | 'clearReports'>;
   root: string; fetchImpl?: FetchLike; letters?: LetterStore; kb?: () => KnowledgeBase; noteReview?: () => NoteReview; today?: () => string; checkTools?: boolean;
@@ -296,7 +296,7 @@ export function createAdmin(opts: {
    * 「后台」一页：后台有没有在偷偷失败。账号只给名字，不给便利贴内容。
    * 每日整理：最近 7 天（不含今天）；检核按钮理过今天时，今天也给一格。
    * 每天一格：理好了 / 正在理 / 失败了（第几次、下次什么时候再试）/ 已停 / 在排队 / 空的一天。
-   * 失败后 note-review.ts 按 1、5、15、60 分钟记 retry_at，claim 清空；满 5 次不再约。正在理时 claim 有值、retry_at 是租约到期。
+   * retry_at 在领取时是租约到期时间，未领取时是下次可重试时间，包含订阅单机版的按天恢复。
    */
   async function background() {
     const db = opts.db;
@@ -304,16 +304,44 @@ export function createAdmin(opts: {
     const now = Date.now();
     const settings = loadSettings(root);
     const calls = await readModelCalls(root);
-    const users = db ? (db.prepare('SELECT id, name FROM users ORDER BY created_at, name').all() as Array<{ id: string; name: string }>) : [];
+    const users = !db ? [] : (opts.solo
+      ? db.prepare('SELECT id, name FROM users WHERE id = ?').all(opts.soloUserId ?? null)
+      : db.prepare('SELECT id, name FROM users ORDER BY created_at, name').all()) as Array<{ id: string; name: string }>;
+    const counts = opts.solo && users.length === 1
+      ? { ready: 0, empty: 0, running: 0, waiting: 0, stopped: 0, queued: 0 } : undefined;
+    const recoveryUser = opts.noteReview?.().recoveryUser();
     const from = daysBack(today, 7);
     const review = users.map((u) => {
-      const rows = db!.prepare('SELECT work_date, source_json, result_json, claim, retry_at, attempts FROM note_daily_reviews WHERE user_id = ? AND work_date >= ? AND work_date <= ?')
-        .all(u.id, from, today) as Array<{ work_date: string; source_json: string; result_json: string | null; claim: string | null; retry_at: number; attempts: number }>;
-      const byDate = new Map(rows.map((r) => [r.work_date, r]));
-      // 还没进整理表的日子（后台还没轮到）：有没撕的贴或单独的图就算在排队。
-      const written = new Set((db!.prepare(`SELECT work_date FROM notes WHERE user_id = ? AND deleted = 0 AND work_date >= ? AND work_date < ?
-        UNION SELECT work_date FROM note_assets WHERE user_id = ? AND note_id IS NULL AND wall_only = 0 AND deleted = 0 AND work_date >= ? AND work_date < ?`)
-        .all(u.id, from, today, u.id, from, today) as Array<{ work_date: string }>).map((r) => r.work_date));
+      // 只读状态。已完成的历史不加载原件或结果，未完成的只在库里判断是否空白。
+      const rows = db!.prepare(`SELECT work_date, result_json IS NOT NULL AS ready, claim, retry_at, attempts,
+          CASE WHEN result_json IS NOT NULL THEN 0 WHEN json_valid(source_json) THEN
+            COALESCE(json_array_length(source_json, '$.notes'), 0) = 0 AND COALESCE(json_array_length(source_json, '$.photos'), 0) = 0
+          ELSE 0 END AS empty
+        FROM note_daily_reviews WHERE user_id = ? AND work_date >= ? AND work_date <= ?`)
+        .iterate(u.id, counts ? '' : from, today) as Iterable<{
+          work_date: string; ready: number; empty: number; claim: string | null; retry_at: number; attempts: number;
+        }>;
+      const byDate = new Map<string, { date: string; status: string; attempts?: number; retryAt?: string }>();
+      for (const row of rows) {
+        const date = row.work_date;
+        const status = row.ready ? 'ready' : row.empty ? 'empty' : reviewWaitStatus(row, now, recoveryUser === u.id);
+        if (counts && date < today) counts[status]++;
+        if (date < from) continue;
+        if (status === 'waiting') byDate.set(date, { date, status: 'failed', retryAt: new Date(row.retry_at).toISOString(), attempts: row.attempts });
+        else if (status === 'stopped') byDate.set(date, { date, status, attempts: row.attempts });
+        else byDate.set(date, { date, status });
+      }
+      // 后台尚未轮到的日期：未撕的贴和独立相纸按天去重，排除已有整理行和仅在照片墙里的副本。
+      const start = counts ? '' : from;
+      const written = new Set<string>();
+      const unscanned = db!.prepare(`SELECT work_date FROM notes WHERE user_id = ? AND deleted = 0 AND work_date >= ? AND work_date < ?
+        UNION SELECT work_date FROM note_assets WHERE user_id = ? AND note_id IS NULL AND wall_only = 0 AND deleted = 0 AND work_date >= ? AND work_date < ?
+        EXCEPT SELECT work_date FROM note_daily_reviews WHERE user_id = ? AND work_date >= ? AND work_date < ?`)
+        .iterate(u.id, start, today, u.id, start, today, u.id, start, today);
+      for (const { work_date } of unscanned) {
+        if (counts) counts.queued++;
+        if (typeof work_date === 'string' && work_date >= from) written.add(work_date);
+      }
       const days = [];
       for (let n = 0; n <= 7; n++) {
         const date = daysBack(today, n);
@@ -323,19 +351,7 @@ export function createAdmin(opts: {
           if (n > 0 && written.has(date)) days.push({ date, status: 'queued' });
           continue;
         }
-        if (row.result_json) { days.push({ date, status: 'ready' }); continue; }
-        let empty = false;
-        try {
-          const source = JSON.parse(row.source_json);
-          empty = !(source?.notes?.length) && !(source?.photos?.length);
-        } catch { /* 读不出来当成有东西 */ }
-        const retryAt = Number(row.retry_at) || 0;
-        const attempts = Number(row.attempts) || 0;
-        if (empty) days.push({ date, status: 'empty' });
-        else if (row.claim && retryAt > now) days.push({ date, status: 'running' });
-        else if (attempts >= RETRY_MAX) days.push({ date, status: 'stopped', attempts });
-        else if (!row.claim && retryAt > now) days.push({ date, status: 'failed', retryAt: new Date(retryAt).toISOString(), attempts });
-        else days.push({ date, status: 'queued' });
+        days.push(row);
       }
       return { user: u.name, days };
     });
@@ -362,7 +378,7 @@ export function createAdmin(opts: {
     return {
       today,
       checkTools: !!opts.checkTools,
-      review: { configured: isConfigured(settings, DAILY_SUMMARY), lastFailure: lastFailure(calls, DAILY_SUMMARY), users: review },
+      review: { configured: isConfigured(settings, DAILY_SUMMARY), lastFailure: lastFailure(calls, DAILY_SUMMARY), users: review, ...(counts && { counts }) },
       kb: { configured: isConfigured(settings, 'kb-ingest'), lastFailure: lastFailure(calls, 'kb-ingest'), users: stars },
       backup: {
         on: auto !== null && auto !== undefined,
@@ -496,7 +512,19 @@ export function createAdmin(opts: {
 
     if (opts.solo && p === '/api/admin/personal-model' && method === 'POST') {
       try {
+        const before = loadSettings(root);
         await savePersonalModel(root, body);
+        const after = loadSettings(root);
+        // 单机表单还会保存收图等开关。只有实际换了接口、凭据或共用模型才解除等待。
+        if (isConfigured(after, DAILY_SUMMARY) && (
+          before.gateway.provider !== after.gateway.provider ||
+          before.gateway.baseUrl.replace(/\/+$/, '') !== after.gateway.baseUrl ||
+          before.gateway.apiKey !== after.gateway.apiKey ||
+          before.businesses[DAILY_SUMMARY].model !== after.businesses[DAILY_SUMMARY].model
+        )) {
+          opts.noteReview?.().clearAutoRetry(opts.soloUserId);
+          opts.kb?.().clearAutoRetry();
+        }
         sendJson(res, 200, payload());
       } catch (error) {
         sendJson(res, 400, { error: (error as Error).message });

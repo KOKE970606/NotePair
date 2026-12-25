@@ -6,7 +6,7 @@ import { cleanWorkText } from './work-privacy.ts';
 import type { WorkEvent } from './work-sources.ts';
 
 type Active = () => boolean;
-type Run = (args: string[], input: string, active: Active, profile?: string) => Promise<unknown>;
+type Run = (args: string[], input: string, active: Active, profile?: string, retryFeishu?: boolean) => Promise<unknown>;
 type Options = { start: number; end: number; active: Active; account?: string; run?: Run };
 type Result = { events: WorkEvent[]; issue?: 'unavailable' | 'retry' | 'partial'; account?: string };
 type Row = Record<string, unknown>;
@@ -19,18 +19,50 @@ const retry = (): never => { throw Error('retry'); };
 const PAGE = 30, PAGES = 4;
 const transport = 'search-transport';
 
+// 仅飞书搜索直连中断时读取当前用户的手动代理。只接受一个明确的回环地址，
+// 再由 Windows 确认该网址没有被排除。脚本不接收参数，也不读取飞书资料。
+const proxyCheck = String.raw`$ErrorActionPreference='Stop'
+$p=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+if($p.ProxyEnable -ne 1 -or $p.AutoConfigURL -or $p.ProxyServer -notmatch '^(?:http://)?127\.0\.0\.1:([1-9][0-9]{0,4})$'){exit 0}
+$port=[int]$Matches[1]
+if($port -gt 65535){exit 0}
+$target=[Uri]'https://open.feishu.cn/open-apis/im/v1/messages/search'
+$proxy=[Net.WebRequest]::GetSystemWebProxy()
+if(!$proxy.IsBypassed($target) -and $proxy.GetProxy($target).AbsoluteUri -eq "http://127.0.0.1:$port/"){[Console]::Write($port)}`;
+
+export function loopbackProxy(port: string) {
+  if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return;
+  return 'http://127.0.0.1:' + port;
+}
+
+function searchProxy() {
+  const { SystemRoot, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
+  if (!SystemRoot || process.platform !== 'win32') return;
+  const ps = join(SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return new Promise<string | undefined>(resolve => {
+    execFile(ps, ['-NoLogo', '-NonInteractive', '-NoProfile', '-Command', proxyCheck], {
+      env: { SystemRoot, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }, cwd: dirname(ps),
+      windowsHide: true, shell: false, encoding: 'utf8', timeout: 2500, maxBuffer: 4096,
+    }, (err, port) => resolve(err ? undefined : loopbackProxy(port)));
+  }).catch(() => undefined);
+}
+
 // 个人版只认本机 npm 官方包中的原生程序。绕过 cmd、PATH、自动安装和自动恢复脚本。
-const runCli: Run = async (args, input, active, profile) => {
+const runCli: Run = async (args, input, active, profile, retryFeishu) => {
   const { APPDATA, USERPROFILE, LOCALAPPDATA, SystemRoot, TEMP, TMP } = process.env;
   if (process.platform !== 'win32' || !APPDATA || !/^[a-z]:[\\/]/i.test(APPDATA)) return unavailable();
   const exe = join(APPDATA, 'npm', 'node_modules', '@larksuite', 'cli', 'bin', 'lark-cli.exe');
   if (!(await lstat(exe).catch(() => null))?.isFile() ||
       (await realpath(exe)).toLowerCase() !== exe.toLowerCase()) return unavailable();
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     APPDATA, USERPROFILE, LOCALAPPDATA, SystemRoot, TEMP, TMP,
     LARKSUITE_CLI_PROFILE: profile ?? process.env.LARKSUITE_CLI_PROFILE,
     LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1',
   };
+  if (retryFeishu && active()) {
+    const proxy = await searchProxy();
+    if (proxy) env.HTTPS_PROXY = proxy;
+  }
   if (!active()) return retry();
   return new Promise((resolve, reject) => {
     const child = execFile(exe, args, {
@@ -56,7 +88,7 @@ function identity(raw: unknown) {
       (raw.brand !== 'feishu' && raw.brand !== 'lark') ||
       !row(raw.onBehalfOf) || !userId(raw.onBehalfOf.openId)) return unavailable();
   const id = raw.onBehalfOf.openId;
-  return { id, profile: raw.profile, name: raw.onBehalfOf.userName, account: digest(raw.brand, raw.appId, raw.profile, id) };
+  return { id, profile: raw.profile, feishu: raw.brand === 'feishu', name: raw.onBehalfOf.userName, account: digest(raw.brand, raw.appId, raw.profile, id) };
 }
 type Self = ReturnType<typeof identity>;
 
@@ -89,9 +121,9 @@ export async function readWorkLark({ start, end, active, account, run = runCli }
   const running = () => {
     try { return active() && Date.now() < deadline; } catch { return false; }
   };
-  async function call(args: string[], input = '', profile?: string) {
+  async function call(args: string[], input = '', profile?: string, retryFeishu = false) {
     if (!running()) return retry();
-    const raw = await run([...args, '--as', 'user'], input, running, profile);
+    const raw = await run([...args, '--as', 'user'], input, running, profile, retryFeishu);
     if (!running()) return retry();
     return raw;
   }
@@ -112,13 +144,13 @@ export async function readWorkLark({ start, end, active, account, run = runCli }
     for (let page = 1; ; page++) {
       const params = { user_id_type: 'open_id', page_size: PAGE, page_token: token };
       // jq 限定 JSON 响应，防止 CLI 自动另存文件。发送者筛选经标准输入传入。
-      const search = () => call(['api', 'POST', '/open-apis/im/v1/messages/search', '--params', JSON.stringify(params),
-        '--data', '-', '--jq', '.'], input, self.profile);
+      const search = (retryFeishu = false) => call(['api', 'POST', '/open-apis/im/v1/messages/search', '--params', JSON.stringify(params),
+        '--data', '-', '--jq', '.'], input, self.profile, retryFeishu);
       // 网络偶尔会在响应前断开。只对这页只读搜索重试一次，不重放已成功的页面。
       const raw = await search().catch(async error => {
         if (!(error instanceof Error) || error.message !== transport || !running()) throw error;
         await verify();
-        return search();
+        return search(self.feishu);
       });
       if (!row(raw) || raw.ok !== true || raw.identity !== 'user' || !row(raw.data)) return retry();
       const data = raw.data;

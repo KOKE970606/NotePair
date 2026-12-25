@@ -17,6 +17,7 @@ const intFields = [...layout, 'rot', 'tapeCount', 'sections', 'line', 'size', 's
 const boolFields = ['autoCarry', 'skipReview'];
 const commands = new Map([
   ['status', []],
+  ['review status', []],
   ['work status', []],
   ['work start', ['confirm', 'lark']],
   ['work clear-reports', ['confirm', 'days', 'weeks']],
@@ -282,11 +283,33 @@ async function organizeKnowledge(notes, input, expectedOwnerId, check) {
   return { knowledge };
 }
 
-function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, photoArchive, workJournal, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
+function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, photoArchive, workJournal, reviewStatus, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town, nativeImage });
   const stickers = createStickerCommands({ notes, town, version, nativeImage });
   return async (input, connected = () => true, afterReply) => {
     validate(input);
+    if (input.command === 'review status') {
+      if (!reviewStatus) throw Error('每日整理进度仅限已安装的定制单机版');
+      // snapshot 会在跨日时加载当天手账。只核对已验证的账号，查询本身不触发换日或自动带入。
+      const owner = notes.getVerifiedUserId();
+      const check = () => {
+        if (!connected() || !available() || !owner || notes.getVerifiedUserId() !== owner)
+          throw Error('当前账号或连接不可用，请先核对单机版');
+      };
+      check();
+      let result;
+      try {
+        const response = await reviewStatus();
+        if (response.status === 200) result = await response.json();
+      } catch { throw Error('无法确认每日整理进度，请核对单机版和连接'); }
+      check();
+      const review = result?.review;
+      if (!Array.isArray(review?.users) || review.users.length !== 1 || !Array.isArray(review.users[0]?.days))
+        throw Error('无法确认每日整理进度，请核对单机版和连接');
+      return require('./cli/doubear.cjs').reviewReceipt({
+        today: result.today, configured: review.configured, counts: review.counts, days: review.users[0].days,
+      }, 'retryAt');
+    }
     const { unpack, writePaper, setPaperStar, setPaperFlags, paperTasks, setPaperTask, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');
     const { command, id } = input;
     const account = notes.snapshot();

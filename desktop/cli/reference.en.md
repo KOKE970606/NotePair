@@ -42,6 +42,18 @@ For a new box, use a `ref` starting with @ followed by 1 to 32 ASCII letters, di
 3. The preview returns `created`, `changes` and `dissolved`. The `from` and `to` fields are box IDs. A `null` value means outside any box. Explain changes using new and existing box names. **Wait for confirmation of the itemized plan** before running `node desktop/cli/doubear.cjs tray apply --id <PREVIEW_ID>`. Only the latest preview for the current account on this client is valid. It expires after 10 minutes and works once. All changes save together. If the inventory changes, take a new inventory, preview again and get fresh confirmation. This includes a rename done on the desktop stage. Box commands cannot rename files.
 4. Run `tray list` again to verify. A receipt with `applied: true` means saved. If `refreshed: false`, check the desktop display. On timeout or a lost receipt, verify first. Never repeat the operation blindly. To cancel, stop at the preview and skip `tray apply`. There is no separate cancel command. Preview and confirm again if the user later wants to proceed.
 
+## Daily digest progress
+
+Use the matching script, desktop app and host from an installed custom standalone build on `codex/personal` that supports this command. The CLI finds the running instance by default. Confirm the target if several are running. Only `--target solo` is accepted. The command rejects `--check`, dates and custom paths. If the host returns multiple accounts or an incomplete response, stop and check the versions and connection before trying again. This read-only check never starts a digest or retry, writes data or returns account details, journal text, logs or raw errors.
+
+```powershell
+doubear --target solo review status
+```
+
+- `today` is the host’s current date. `configured` indicates whether the daily digest model is configured. Always check actual progress too.
+- `counts` totals past days by state. `ready` means a digest exists, `empty` means there was nothing to process, `running` means processing, `waiting` means waiting for a retry, `stopped` means retries have stopped and `queued` means queued. Only `ready` confirms a completed digest.
+- `days` lists dates with a known state in the seven calendar days before today. Each item has a `date` and a `status`. A day waiting for a retry appears as `failed` with its attempt count (`attempts`) and next retry time (`nextAt`, UTC). A `stopped` day also includes the count. Never count an omitted date as completed.
+
 ## Journal from chats
 
 Use the matching script and desktop app from the installed custom standalone build on `codex/personal`. The CLI finds the running instance by default. Confirm the target if several are running. Only `--target solo` is supported. The commands reject `--check`, custom paths and dates. None returns chat text, journal content or legacy report text. See the [white paper](guide.en.md#journal-from-chats) for sharing details and the calendar workflow.
@@ -56,7 +68,7 @@ Lark uses only the existing `search:message` permission and requests no new perm
 
 The `state` values are `off` for disabled, `idle` for waiting, `running` for processing, `missing` for no eligible material, `unavailable` for an unavailable subscription, `limited` for a quota pause and `retry` for a scheduled retry. Before each batch YouBear checks five-hour and weekly MiniMax subscription usage. If either reaches 85%, it pauses and checks again in one hour. Temporary model errors trigger a retry after 15 minutes.
 
-`status.issue` may show `quota` for a failed usage check, `request` for a failed request, `timeout` for a timeout, `length` for truncated output, `format` for incomplete structure, `filtered` for insufficient text after redaction or `local` for a local processing error. `status.larkIssue` may show `unavailable` for unavailable Lark access, `retry` for a scheduled retry or `partial` for incomplete results. Explain only these categories. If the result is unclear, check `work status` before taking further action. Never repeat a write blindly.
+`status.issue` may show `quota` for a failed usage check, `request` for a failed request, `timeout` for a timeout, `length` for truncated output, `format` for incomplete structure, `filtered` for insufficient text after redaction, `local` for a local processing error, `rejected` for a batch the service declined and YouBear kept pending, `rate` for rate limiting or `auth` for unavailable subscription credentials. `status.larkIssue` may show `unavailable` for unavailable Lark access, `retry` for a scheduled retry or `partial` for incomplete results. Explain only these categories. If the result is unclear, check `work status` before taking further action. Never repeat a write blindly.
 
 ## Journal examples
 

@@ -19,8 +19,8 @@ export function createWorkLarkSync(db: DatabaseSync, user: string, read = readWo
   let account = cursor?.account ?? saved?.account;
   let waiting: Cursor | undefined;
   let issue: Issue | undefined, retry = 0, maxWidth = Infinity, lastCheck = 0;
-  let loginChecks = 0, quickRetries = 0;
-  const due = () => waiting ? Infinity : retry || (!cursor || cursor.oldest > FIRST ? 0 : lastCheck + HOUR);
+  let loginChecks = 0, quickRetries = 0, recentAt = 0;
+  const due = () => waiting ? recentAt : retry || (!cursor || cursor.oldest > FIRST ? 0 : lastCheck + HOUR);
   function complete() {
     if (!waiting) return;
     db.prepare('INSERT OR REPLACE INTO work_lark_cursor VALUES(?,?,?,?,?)')
@@ -28,9 +28,24 @@ export function createWorkLarkSync(db: DatabaseSync, user: string, read = readWo
     cursor = waiting;
     waiting = undefined;
   }
+  async function search(from: number, to: number, active: () => boolean) {
+    const result = await read({ start: from, end: to, account, active })
+      .catch(() => ({ events: [], issue: 'retry' as const, account: undefined }));
+    if (!active()) return;
+    issue = result.issue;
+    if ((!issue && !result.account) || (result.account && account !== undefined && account !== result.account)) issue = 'unavailable';
+    if (!issue || issue === 'partial') account ??= result.account;
+    return issue ? [] : result.events.filter(e => e.source === 'lark' && e.time >= from && e.time < to);
+  }
   async function collect(time: number, active: () => boolean): Promise<WorkEvent[]> {
-    if (waiting || time < due() || time <= FIRST || !active()) return [];
+    if (time < due() || time <= FIRST || !active()) return [];
     const end = Math.floor(time / 1000) * 1000;
+    if (waiting) {
+      // 旧组还在等模型或写入时，每小时只补查最近一小时和十分钟重叠。断线也不加频。
+      // 此处不改连续进度。主队列去重，旧组完成后从原窗口继续补扫。
+      recentAt = time + HOUR;
+      return await search(Math.max(FIRST, end - HOUR - 10 * MINUTE), end, active) ?? [];
+    }
     // 先向前补上关机期间的新消息，再向过去找。新消息留十分钟重叠，覆盖搜索索引的小幅延迟。
     const forward = !!cursor && end > cursor.newest && time >= lastCheck + HOUR;
     const lower = cursor?.oldest ?? Math.max(FIRST, end - DAY), upper = cursor?.newest ?? end;
@@ -38,12 +53,8 @@ export function createWorkLarkSync(db: DatabaseSync, user: string, read = readWo
       Math.max(FIRST, (cursor ? lower : end) - Math.min(cursor?.span ?? DAY, maxWidth));
     const to = forward ? Math.min(end, from + maxWidth) : cursor ? lower : end;
     if (to <= from) { lastCheck = time; retry = 0; return []; }
-    const result = await read({ start: from, end: to, account, active })
-      .catch(() => ({ events: [], issue: 'retry' as const, account: undefined }));
-    if (!active()) return [];
-    issue = result.issue;
-    if ((!issue && !result.account) || (result.account && account !== undefined && account !== result.account)) issue = 'unavailable';
-    if (!issue || issue === 'partial') account ??= result.account;
+    const events = await search(from, to, active);
+    if (!events) return [];
     if (issue) {
       if (issue === 'partial' && to - from > 1000) {
         maxWidth = Math.max(1000, Math.floor((to - from) / 2000) * 1000);
@@ -62,10 +73,11 @@ export function createWorkLarkSync(db: DatabaseSync, user: string, read = readWo
     if (to === end) lastCheck = time;
     quickRetries = 0;
     maxWidth = Infinity;
-    waiting = { account: result.account!, oldest: forward ? lower : from, newest: Math.max(upper, to),
+    waiting = { account: account!, oldest: forward ? lower : from, newest: Math.max(upper, to),
       span: forward ? cursor!.span : Math.min(end - FIRST, 2 * (to - from)) };
+    recentAt = time + HOUR;
     retry = waiting.oldest > FIRST || (forward && to < end) ? time + MINUTE : 0;
-    return result.events.filter(e => e.source === 'lark' && e.time >= from && e.time < to);
+    return events;
   }
   return {
     collect, complete, due, issue: () => issue,

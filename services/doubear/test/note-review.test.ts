@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeStructure } from '../src/card.ts';
+import type { ReviewFailure } from '../src/model.ts';
 import { NoteReview } from '../src/note-review.ts';
 import { NoteStore, PLAIN_TEA_COLOR, SKETCH_COLOR, TEA_COLOR } from '../src/notes.ts';
 import { DouBearStore } from '../src/store.ts';
@@ -261,6 +262,186 @@ test('一直失败正好调 5 次，间隔 1、5、15、60 分钟，第 6 次不
   const off = new NoteReview(db, notes, async () => { skipped++; return null; }, () => false, () => time);
   await off.tick(todayKey);
   assert.equal(skipped, 0, '没配好不调、不计次数');
+});
+
+test('启用订阅恢复后接着补旧版已停日期，每轮最多四天，跳过成功、空白、今天和其他账号', async t => {
+  const { db, notes } = await fixture(t);
+  const add = (user: string, workDate: string, body: string) =>
+    notes.create(user, { opId: randomUUID(), noteId: 'paper-' + workDate, workDate, body, formatVersion: 1, placement: {} });
+  for (const d of ['10', '09', '08', '07', '06']) add('alice', '2026-11-' + d, '手账记录');
+  add('alice', '2026-11-05', '');
+  add('alice', today, '今天先不整理');
+  add('bob', yesterday, '别的账号');
+  const old = new NoteReview(db, notes, async ({ draft }) => draft === '第一版原稿' ? result('已经理过') : null, () => true);
+  await old.tick(todayKey);
+  await old.tick(todayKey);
+  db.prepare('UPDATE note_daily_reviews SET attempts=5, retry_at=0 WHERE attempts>0').run();
+  let enabled = false;
+  const calls: string[] = [];
+  const review = new NoteReview(db, notes, async ({ date }) => {
+    calls.push(date);
+    return result(date);
+  }, () => true, Date.now, () => enabled ? 'alice' : undefined);
+  await review.tick(todayKey);
+  await review.tick(todayKey);
+  assert.deepEqual(review.read('alice', '2026-11-10'), { status: 'pending', stopped: true, attempts: 5 });
+  assert.deepEqual(review.read('alice', '2026-11-05'), { status: 'pending', empty: true });
+  assert.deepEqual(review.read('alice', '2026-11-04'), { status: 'pending' });
+  assert.deepEqual(calls, []);
+  enabled = true; // 模型在库外变动，无新记录也必须使快路径缓存失效。
+  assert.deepEqual(review.read('alice', '2026-11-10'), { status: 'pending' });
+  await review.tick(todayKey);
+  assert.deepEqual(calls, ['2026-11-10', '2026-11-09', '2026-11-08', '2026-11-07']);
+  await review.tick(todayKey);
+  await review.tick(todayKey);
+  assert.deepEqual(calls, ['2026-11-10', '2026-11-09', '2026-11-08', '2026-11-07', '2026-11-06']);
+  assert.equal(review.read('alice', yesterday).result?.summary, '已经理过');
+  assert.equal(review.read('bob', yesterday).stopped, true);
+});
+
+test('订阅失败第 5 次起每 24 小时只自动再试一次，重启和空闲缓存不提前或漏掉到期日', async t => {
+  const { db, notes } = await fixture(t);
+  let time = 1_000_000, calls = 0, succeed = false;
+  const start = () => new NoteReview(db, notes, async ({ onFailure }) => {
+    calls++;
+    if (succeed) return result('已补上');
+    onFailure?.('timeout');
+    return null;
+  }, () => true, () => time, () => 'alice');
+  let review = start();
+  for (const [i, minutes] of [1, 5, 15, 60, 1440, 1440].entries()) {
+    await review.tick(todayKey);
+    assert.equal(calls, i + 1);
+    const retryAt = time + minutes * 60_000;
+    const waiting = { status: 'pending', attempts: i + 1, retryAt };
+    assert.deepEqual(review.read('alice', yesterday), { ...waiting, issue: 'timeout' });
+    if (i === 4) {
+      review = start();
+      assert.deepEqual(review.read('alice', yesterday), waiting, '重启保留时间和次数，原因不落盘');
+    }
+    await review.tick(todayKey);
+    time = retryAt - 1;
+    await review.tick(todayKey);
+    assert.equal(calls, i + 1);
+    time++;
+  }
+  succeed = true;
+  await review.tick(todayKey);
+  await review.tick(todayKey);
+  assert.equal(calls, 7);
+  assert.equal(review.read('alice', yesterday).status, 'ready');
+  assert.equal(review.read('alice', yesterday).issue, undefined);
+});
+
+test('额度查询失败等 15 分钟，用量受限等 60 分钟，两者不计失败，修改来源和重置时清掉原因', async t => {
+  const { db, notes, edit } = await fixture(t);
+  let time = 1_000_000, calls = 0;
+  let issue: ReviewFailure = 'quota';
+  const review = new NoteReview(db, notes, async ({ onFailure }) => {
+    calls++;
+    onFailure?.(issue);
+    return null;
+  }, () => true, () => time, () => 'alice');
+  for (const [reason, wait, attempts] of [['quota', 15, 0], ['request', 1, 1], ['limited', 60, 1], ['format', 5, 2]] as const) {
+    issue = reason;
+    await review.tick(todayKey);
+    const retryAt = time + wait * 60_000;
+    assert.deepEqual(review.read('alice', yesterday), { status: 'pending', issue, attempts, retryAt });
+    const before = calls;
+    time = retryAt - 1;
+    await review.tick(todayKey);
+    assert.equal(calls, before);
+    time++;
+  }
+  edit(rawId, '补写了进展');
+  assert.deepEqual(review.read('alice', yesterday), { status: 'pending' });
+  await review.tick(todayKey);
+  assert.equal(review.read('alice', yesterday).attempts, 1);
+  review.clearAutoRetry('alice');
+  assert.deepEqual(review.read('alice', yesterday), { status: 'pending' });
+  assert.equal(calls, 5);
+});
+
+test('同一账号批量补算遇额度暂停只查一次，其他账号和手动整理独立，到点后自动恢复', async t => {
+  const { db, notes } = await fixture(t);
+  let time = 1_000_000;
+  const older = '2026-11-10';
+  for (const user of ['alice', 'bob']) notes.create(user, {
+    opId: randomUUID(), noteId: 'older', workDate: older, body: user, formatVersion: 1, placement: {},
+  });
+  const calls: string[] = [];
+  const review = new NoteReview(db, notes, async ({ draft, onFailure }) => {
+    calls.push(draft);
+    if (calls.length !== 1) return result('完成');
+    onFailure?.('limited');
+    return null;
+  }, () => true, () => time, () => 'alice');
+  await review.tick(todayKey);
+  await review.tick(todayKey);
+  assert.deepEqual(calls, ['第一版原稿', 'bob']);
+  assert.equal(await review.rerun('alice', older), 'ready');
+  time += 60 * 60_000 - 1;
+  await review.tick(todayKey);
+  assert.deepEqual(calls, ['第一版原稿', 'bob', 'alice']);
+  time++;
+  await review.tick(todayKey);
+  assert.deepEqual(calls, ['第一版原稿', 'bob', 'alice', '第一版原稿']);
+  assert.equal(review.read('alice', yesterday).status, 'ready');
+});
+
+test('手动和后台同时要理同一天，谁先开始都只发一次，手动失败仍能由后台接手', async t => {
+  const { db, notes, edit } = await fixture(t);
+  let calls = 0;
+  const pending = Promise.withResolvers<void>();
+  const review = new NoteReview(db, notes, async () => {
+    if (++calls === 1) { await pending.promise; return null; }
+    return result('完成');
+  }, () => true);
+  const manual = review.rerun('alice', yesterday);
+  await review.tick(todayKey);
+  assert.equal(calls, 1);
+  pending.resolve();
+  assert.equal(await manual, 'failed');
+  await review.tick(todayKey);
+  assert.equal(calls, 2);
+  edit(rawId, '有新内容');
+  const automatic = review.tick(todayKey);
+  assert.equal(await review.rerun('alice', yesterday), 'running');
+  await automatic;
+  assert.equal(calls, 3);
+  assert.equal(review.read('alice', yesterday).status, 'ready');
+});
+
+test('修改模型不释放在途租约，成功结果沿用，旧配置的失败不阻塞新配置', async t => {
+  const { db, notes, edit } = await fixture(t);
+  let calls = 0;
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const review = new NoteReview(db, notes, async ({ onFailure }) => {
+    if (++calls === 1) { await first.promise; return result('首次已完成'); }
+    if (calls === 2) { await second.promise; onFailure?.('request'); return null; }
+    return result('已重试');
+  }, () => true, Date.now, () => 'alice');
+  const running = review.tick(todayKey);
+  review.clearAutoRetry('alice');
+  const other = new NoteReview(db, notes, async () => { calls++; return null; }, () => true);
+  await other.tick(todayKey);
+  assert.equal(calls, 1);
+  assert.deepEqual(review.read('alice', yesterday), { status: 'running' });
+  first.resolve();
+  await running;
+  await review.tick(todayKey);
+  assert.equal(calls, 1);
+  assert.equal(review.read('alice', yesterday).result?.summary, '首次已完成');
+  edit(rawId, '需要重新整理');
+  const changed = review.tick(todayKey);
+  review.clearAutoRetry('alice');
+  second.resolve();
+  await changed;
+  assert.deepEqual(review.read('alice', yesterday), { status: 'pending' });
+  await review.tick(todayKey);
+  assert.equal(calls, 3);
+  assert.equal(review.read('alice', yesterday).result?.summary, '已重试');
 });
 
 test('原稿变了，失败次数归零；次数清掉之后不用再等就能试', async (t) => {

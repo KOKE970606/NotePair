@@ -24,7 +24,7 @@ test('管理页的动态模块、调用、备份、表头与状态必须有编�
       ['MODULE_NAMES', active.map(m => m.id)], ['MODULE_HINTS', active.map(m => m.id)],
       ['ARCHIVE_STATES', ['off', 'unavailable', 'idle', 'running', 'retry', 'limited', 'missing']],
       ['WORK_STATES', ['off', 'unavailable', 'idle', 'running', 'retry', 'limited', 'missing']],
-      ['WORK_ISSUES', ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local']],
+      ['WORK_ISSUES', ['quota', 'request', 'timeout', 'length', 'format', 'filtered', 'local', 'rejected', 'rate', 'auth']],
       ['LARK_ISSUES', ['unavailable', 'retry', 'partial']],
       ['CALL_NAMES', active.flatMap(m => m.calls.map(c => c.id))], ['CALL_HINTS', active.flatMap(m => m.calls.map(c => c.id))],
       ['BACKUP', Object.keys(BACKUP_KINDS)], ['TABLE', ['notes', 'note_assets', 'note_daily_reviews', 'kb_items', 'letters']],
@@ -145,6 +145,7 @@ test('对话记手账只根据双开关、固定状态和计数显示进度，�
   for (const [issue, zh, en] of [
     ['quota', '没查到套餐用量', 'check plan usage'], ['request', '处理请求', 'process the request'],
     ['timeout', '超时', 'timed out'], ['local', '本机', 'Local processing'],
+    ['rejected', '未接收', 'rejected'], ['rate', '频率', 'rate limit'], ['auth', '订阅', 'Subscription'],
     ['length', '截断', 'cut short'], ['format', '格式不完整', 'incomplete format'], ['filtered', '脱敏', 'redaction'],
   ]) {
     ui.set('zh-CN');

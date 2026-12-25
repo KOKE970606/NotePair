@@ -389,7 +389,8 @@ function createNotesDesktop({
   const timeouts = {
     defaultMs: 15_000,
     uploadMs: 45_000,
-    reviewMs: 95_000,
+    // 给订阅模型的 180 秒生成、用量核对和落盘留出时间。
+    reviewMs: 210_000,
     ...userTimeouts,
   };
   const PERMANENT_4XX = new Set([400, 403, 413, 422]);
@@ -3122,6 +3123,7 @@ function createNotesDesktop({
     subscribe,
     syncInterfaceLanguage,
     hasVerifiedUser: () => !!user && identityChecked && !needsLogin,
+    getVerifiedUserId: () => !stopped && identityChecked && !needsLogin ? user?.id : null,
     readyForUpgrade,
     start,
     shutdown,

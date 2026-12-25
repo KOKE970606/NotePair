@@ -293,6 +293,7 @@ test('admin 后台：7 天的每日整理各是什么样、没寄的星、两天
     await s.call('/api/admin/setup', { password: PW });
     let r = await s.call('/api/admin/background');
     assert.equal(r.status, 200);
+    assert.equal('counts' in r.data.review, false, '普通主机不返回单机账号的全历史统计');
     const days = Object.fromEntries(r.data.review.users[0].days.map((x: any) => [x.date, x.status]));
     assert.equal(r.data.review.users[0].user, '小豆');
     assert.deepEqual(days, {
@@ -325,6 +326,74 @@ test('admin 后台：7 天的每日整理各是什么样、没寄的星、两天
     store.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('单机后台按账号汇总全部历史，未入表的贴、相纸按日去重，重试日与七天表一致', async t => {
+  const { root, store } = await setup();
+  t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
+  const db = store.db, user = store.getUserByName('小豆')!.id;
+  const other = store.createUser('另一个账号', 'salt', HASH).id;
+  const add = db.prepare(`INSERT INTO note_daily_reviews
+    (user_id, work_date, source_key, source_json, result_json, attempts) VALUES (?, ?, 'k', ?, ?, ?)`);
+  const source = JSON.stringify({ notes: [{ text: SECRET }], photos: [] });
+  add.run(user, '2026-11-15', source, SECRET, 0);
+  add.run(user, '2026-11-14', source, null, 5);
+  add.run(user, '2026-11-13', source, null, 0);
+  add.run(user, TODAY, source, SECRET, 0);
+  add.run(user, '2026-11-25', source, SECRET, 0);
+  add.run(other, '2026-11-15', source, SECRET, 0);
+  db.prepare('UPDATE note_daily_reviews SET attempts = 5 WHERE work_date = ?').run('2026-11-22');
+  const photo = db.prepare(`INSERT INTO note_assets (user_id,asset_id,work_date,name,mime,ext,byte_size,
+    created_at,updated_at,wall_only,deleted,note_id) VALUES (?, ?, ?, '', 'image/png', 'png', 5, '', '', ?, ?, ?)`);
+  photo.run(user, 'same-day-as-note', '2026-11-16', 0, 0, null);
+  photo.run(user, 'first', '2026-11-12', 0, 0, null);
+  photo.run(user, 'second', '2026-11-12', 0, 0, null);
+  photo.run(user, 'archive', '2026-11-11', 1, 0, null);
+  photo.run(user, 'deleted', '2026-11-10', 0, 1, null);
+  photo.run(user, 'attached', '2026-11-09', 0, 0, 'paper');
+  let enabled = false;
+  const noteReview = new NoteReview(db, new NoteStore(db), async () => null, () => true,
+    Date.now, () => enabled ? user : undefined);
+  const s = await adminServer(createAdmin({ root, db, solo: true, soloUserId: user, today: () => TODAY, noteReview: () => noteReview }));
+  t.after(s.close);
+  const read = async () => (await s.call('/api/admin/background')).data.review;
+  const r = await read();
+  // 11/21、16、12 三天未入表，11/13 已入表待处理。今天和未来不在汇总中。
+  assert.deepEqual(r.counts, { ready: 2, empty: 1, running: 1, waiting: 1, stopped: 1, queued: 4 });
+  assert.equal(r.users.length, 1);
+  assert.equal(r.users[0].days.find((day: any) => day.date === '2026-11-22').status, 'failed');
+  assert.ok(!JSON.stringify(r).includes(SECRET) && !JSON.stringify(r).includes('另一个账号'));
+  assert.ok(!JSON.stringify(r).includes('2026-11-15'), '七天以外只计数');
+  enabled = true;
+  const recovered = await read();
+  assert.deepEqual(recovered.counts, { ...r.counts, stopped: 0, queued: 5 });
+});
+
+test('单机只在实际改好共用模型或凭据时解除本账号等待，保留有效租约和已成功内容', async t => {
+  const { root, store } = await setup();
+  t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
+  const db = store.db, user = store.getUserByName('小豆')!.id;
+  const noteReview = new NoteReview(db, new NoteStore(db), async () => null, () => true);
+  const s = await adminServer(createAdmin({ root, db, solo: true, soloUserId: user, noteReview: () => noteReview }));
+  t.after(s.close);
+  const save = (change: object) => s.call('/api/admin/personal-model', {
+    provider: 'compatible', baseUrl: 'https://test.invalid/v1/', model: '模型甲', ...change,
+  });
+  const waiting = db.prepare('UPDATE note_daily_reviews SET attempts=5, retry_at=0 WHERE user_id=? AND work_date=?');
+  const row = (date: string) => db.prepare('SELECT * FROM note_daily_reviews WHERE user_id=? AND work_date=?').get(user, date)!;
+  const active = row('2026-11-19'), ready = row('2026-11-23');
+  assert.equal((await save({ apiKey: 'test-key-one' })).status, 200);
+  waiting.run(user, '2026-11-22');
+  assert.equal((await save({ codexPhotos: true, sketchModel: '另一个模型' })).status, 200);
+  assert.equal((await save({ baseUrl: 'https://other.invalid/v1' })).status, 400);
+  assert.equal(row('2026-11-22').attempts, 5);
+  assert.equal((await save({ apiKey: 'test-key-two' })).status, 200);
+  assert.equal(row('2026-11-22').attempts, 0);
+  waiting.run(user, '2026-11-22');
+  assert.equal((await save({ model: '模型乙' })).status, 200);
+  assert.equal(row('2026-11-22').attempts, 0);
+  assert.deepEqual(row('2026-11-19'), active);
+  assert.deepEqual(row('2026-11-23'), ready);
 });
 
 test('backupOverdue：没有、超过两天标红，两天以内不标', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readWorkLark } from '../src/work-lark.ts';
+import { loopbackProxy, readWorkLark } from '../src/work-lark.ts';
 
 const start = Date.parse('2026-12-21T00:00:00.250Z'), end = start + 10_000;
 const options = { start, end, active: () => true };
@@ -176,4 +176,36 @@ test('搜索遇临时断线先复核账号，只在原时间窗重试当前页�
   assert.deepEqual(await readWorkLark({ ...options, run: paused.run, active: () => paused.calls.length < 2 }),
     { events: [], issue: 'retry' });
   assert.equal(paused.calls.length, 2);
+});
+
+test('仅飞书直连中断后复核账号的那次同页重试可用系统回环代理', async () => {
+  const lost = new Error('search-transport');
+  for (const brand of ['feishu', 'lark']) {
+    const user = { ...me, brand };
+    const mock = fake(user, lost, user, ok([hit(0)]), user);
+    const retry: boolean[] = [];
+    const result = await readWorkLark({ ...options, run: async (...args) => {
+      retry.push(!!args[4]);
+      return mock.run(...args);
+    } });
+    assert.equal(result.issue, undefined);
+    assert.deepEqual(retry, [false, false, false, brand === 'feishu', false]);
+    assert.deepEqual(mock.calls[1], mock.calls[3]);
+  }
+  for (const failure of [new Error('unavailable'), new Error('retry'), new Error('unknown')]) {
+    const mock = fake(me, failure);
+    const result = await readWorkLark({ ...options, run: async (...args) => {
+      assert.equal(args[4], false);
+      return mock.run(...args);
+    } });
+    assert.equal(mock.calls.length, 2);
+    assert.equal(result.events.length, 0);
+  }
+});
+
+test('代理检测输出只接受一个合法端口，拒绝地址、凭据、附加参数和错误输出', () => {
+  assert.equal(loopbackProxy('7890'), 'http://127.0.0.1:7890');
+  assert.equal(loopbackProxy('65535'), 'http://127.0.0.1:65535');
+  for (const value of ['', '0', '01', '65536', '443\n', 'https://example.invalid', '127.0.0.1:80',
+    '1234@other', '1234;DIRECT', '警告\n80', ' 80', '80/test']) assert.equal(loopbackProxy(value), undefined);
 });

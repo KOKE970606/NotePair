@@ -1,5 +1,5 @@
 import { planRoom, subscriptionAccess, type Pause } from './codex-vision.ts';
-import { chatComplete, type FetchLike } from './gateway.ts';
+import { ChatRequestError, chatComplete, type FetchLike } from './gateway.ts';
 import { appendModelCall } from './ledger.ts';
 import type { ReviewLanguage } from './review-language.ts';
 import { DAILY_SUMMARY, loadSettings } from './settings.ts';
@@ -11,8 +11,21 @@ const issueText = {
   quota: '未能确认订阅用量', request: '对话记手账请求未成功', timeout: '对话记手账请求超时',
   length: '对话记手账输出达到长度限制', format: '对话记手账格式不完整',
   filtered: '对话记手账脱敏后缺少正文', local: '对话记手账本机处理未完成',
+  rejected: '模型服务未接收这批材料', rate: '模型服务限制了请求频率', auth: '订阅身份或模型权限不可用',
 };
 export type WorkIssue = keyof typeof issueText;
+
+function requestIssue(error: ChatRequestError): WorkIssue {
+  const code = error.code ?? 0;
+  if (error.filtered || [1026, 1027, 1042, 1046].includes(code)) return 'rejected';
+  if (error.status === 429 || [1002, 1041, 1045].includes(code)) return 'rate';
+  if ([401, 402, 403].includes(error.status) || [1004, 1008, 2022].includes(code)) return 'auth';
+  if (error.status === 408 || code === 1001) return 'timeout';
+  if (error.status === 413 || code === 1039) return 'length';
+  if ([400, 422].includes(error.status) || [2013, 2014].includes(code)) return 'rejected';
+  return 'request';
+}
+
 type Extract = { from: string; ask?: string; answer?: string; subject?: string };
 export type Material = { name: string; items: Extract[]; context?: string[] };
 const names = { codex: 'Codex', antigravity: 'Antigravity', git: 'Git', lark: 'Feishu' };
@@ -143,7 +156,7 @@ export async function summarizeWork(options: {
       s.gateway.apiKey !== current.gateway.apiKey || s.gateway.baseUrl !== current.gateway.baseUrl) return 'off';
   const started = Date.now(), model = s.businesses[DAILY_SUMMARY].model;
   let answer: WorkTopic[][] | undefined, promptTokens = 0, completionTokens = 0;
-  let issue: WorkIssue = 'request';
+  let issue: WorkIssue = 'request', diagnostic = '';
   try {
     const prompt = material.map(({ name, items, context }, i) => ({
       n: i + 1, name, items: items.map((item, j) => ({ id: j + 1, ...item })), ...(context?.length && { context }),
@@ -160,12 +173,17 @@ export async function summarizeWork(options: {
       answer = readTopics(res.content, material);
     }
   } catch (error) {
-    if (error instanceof Filtered) issue = 'filtered';
+    if (error instanceof ChatRequestError) {
+      issue = requestIssue(error);
+      // 只留固定错误分类、HTTP 状态与已知业务码。不要记录请求、响应或错误原文。
+      const known = [1000, 1001, 1002, 1004, 1008, 1024, 1026, 1027, 1033, 1039, 1041, 1042, 1045, 1046, 2013, 2014, 2022];
+      diagnostic = ' HTTP ' + error.status + (error.code && known.includes(error.code) ? ' / ' + error.code : '');
+    } else if (error instanceof Filtered) issue = 'filtered';
     else if (error instanceof Error && /^请求超时（\d+ ms）$/.test(error.message)) issue = 'timeout';
   }
   await appendModelCall(root, {
     business: 'work-journal', ts: new Date().toISOString(), model, promptTokens, completionTokens,
-    durationMs: Date.now() - started, ok: !!answer, ...(!answer && { reason: issueText[issue] }),
+    durationMs: Date.now() - started, ok: !!answer, ...(!answer && { reason: issueText[issue] + diagnostic }),
   }).catch(() => {});
   return answer ?? { issue };
 }

@@ -43,9 +43,21 @@ test('整理页的原始日期不随时区变化，截止时间取账号时区�
   });
   vm.runInContext(read('board-words.js'), context);
   vm.runInContext(read('town-review.js'), context);
+  const display = data => context.reviewDisplayState({status: 'pending', ...data});
+  const retryAt = Date.parse('2026-12-31T23:03:00Z');
+  assert.equal(display({retryAt}), 'waiting');
+  assert.equal(display({stopped: true}), 'stopped');
+  assert.equal(display({empty: true}), 'empty');
+  assert.equal(display({retryAt: Infinity}), 'pending');
+  assert.equal(vm.runInContext('REVIEW_ASK.waiting[1]', context), false);
+  const wait = { dataset: { reviewState: 'waiting', issue: 'timeout', retryAt: String(retryAt) } };
+  dialog.querySelectorAll = selector => selector === '[data-review-state]' ? [wait] : [];
   for (const locale of ['zh-CN','en','zh-CN']) {
     ui.set(locale);
     context.localizeReviewDate(dialog);
+    assert.match(wait.textContent, locale === 'en' ? /timed out.*07:03/ : /超时.*07:03/);
+    assert.doesNotMatch(context.reviewWaitText({ ...wait.dataset, issue: 'private failure' }), /private failure/);
+    assert.match(context.reviewWaitText({reviewState:'stopped', attempts:'5'}), /5/);
     assert.equal(stamp.dateTime, '2026-12-31');
     assert.equal(stamp.textContent, locale === 'en' ? 'Dec 31' : '12月31日');
     assert.equal(row.span.textContent, locale === 'en' ? 'Thursday' : '星期四');
