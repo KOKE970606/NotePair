@@ -2,11 +2,11 @@
 const townStickers = (() => {
   const stickerWord = (key, params) => NotePair.t('stickers.' + key, params);
   const artKey = art => 'art_' + art.replace(/-/g, '_');
-  const library = [
-    'bear-pencil', 'stamp-bear', 'bird-1', 'cloud', 'sun-1',
-    'bear-sitting', 'tulip', 'daisy', 'smile-2', 'bird-2',
-  ];
-  const librarySet = new Set(library);
+  const { stickerArt, newStickerArt, stickerChoices, stickerSize } = DoodleTemplates;
+  const librarySet = new Set(stickerArt.filter(art => !newStickerArt(art)));
+  const wideArt = new Set(['notepair', 'post', 'ink', 'flight', 'arrow-lift', 'arrow-arrival']);
+  const randomArt = ['bird-1', 'cloud', 'sun-1', 'smile-2', 'bird-2', 'tulip', 'daisy'];
+  const allRandomArt = [...randomArt, 'you-flight', 'you-write', 'spark', 'star', 'origami'];
   const arrows = new Map([
     ['arrow-left', [180, '#ffb3a1']], ['arrow-up', [-90, '#a5d9bd']],
     ['arrow-right', [0, '#ffda70']], ['arrow-down', [90, '#aacfed']],
@@ -53,9 +53,10 @@ const townStickers = (() => {
   const bound = (v, min, max) => Math.max(min, Math.min(max, Math.round(v)));
   let account, day, active, drag, epoch = 0;
   function random() {
+    const library = state.paperExtras === false ? randomArt : allRandomArt;
     const art = library[Math.floor(Math.random() * library.length)];
     return { kind: 'sticker', id: crypto.randomUUID(), art, weight: 6, rim: '#ffffff',
-      seed: Math.floor(Math.random() * 2147483646) + 1, w: 96, h: 96, x: 0, y: 0 };
+      seed: Math.floor(Math.random() * 2147483646) + 1, ...stickerSize(art, 96), x: 0, y: 0 };
   }
   function svg(tag, attrs) {
     const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -86,10 +87,11 @@ const townStickers = (() => {
       if (el instanceof HTMLImageElement) el.src = url;
       else el.setAttribute('href', url);
     };
-    if ((art === 'bear-pencil' || art === 'bear-sitting') && id.startsWith('you-' + art + '-'))
+    if (art === 'you-write' || ((art === 'bear-pencil' || art === 'bear-sitting') && id.startsWith('you-' + art + '-')))
       return apply('../assets/looseleaf/board-bear-writing.png');
     if (arrows.has(art)) return apply(arrowUrl(arrows.get(art)));
     if (librarySet.has(art)) return apply('../assets/looseleaf/doodle/' + art + '.png');
+    if (newStickerArt(art)) return apply('../assets/looseleaf/stickers/' + art + '.png');
     if (!/^u-[a-f0-9-]{36}$/i.test(art)) return;
     const run = epoch;
     if (!originals.has(art)) {
@@ -175,13 +177,32 @@ const townStickers = (() => {
     }
   }
   function tab(page) {
-    for (const el of panel.querySelectorAll('[data-grid]')) el.hidden = el.dataset.grid !== page;
+    for (const el of panel.querySelectorAll('[data-grid]')) {
+      el.hidden = el.dataset.grid !== page;
+      if (el.hidden) continue;
+      const picked = el.querySelector('[aria-pressed=true]');
+      el.scrollTop = picked ? Math.max(0, picked.offsetTop - (el.clientHeight - picked.offsetHeight) / 2) : 0;
+    }
     for (const el of panel.querySelectorAll('[data-page]')) el.setAttribute('aria-pressed', String(el.dataset.page === page));
     updateStickerScroll();
   }
   async function change(patch) {
     const session = active;
-    if (!session || !editable() || !session.get() || session.busy) return;
+    if (!session || !editable() || session.busy) return;
+    const before = session.get();
+    if (!before || (patch?.art && state.paperExtras === false && newStickerArt(patch.art))) return;
+    if (patch?.art && patch.art !== before.art && (newStickerArt(before.art) || newStickerArt(patch.art))) {
+      // 宽字标换成小星星时以面积估算边长，围绕原中心换图。
+      const edge = wideArt.has(before.art) && !wideArt.has(patch.art)
+        ? Math.sqrt(before.w * before.h) : Math.max(before.w, before.h);
+      const minSize = patch.art === 'notepair' ? 184 : wideArt.has(patch.art) ? 130 : 36;
+      Object.assign(patch, stickerSize(patch.art, Math.max(edge, minSize)));
+      const cx = before.x + before.w / 2, cy = before.y + before.h / 2;
+      if (session.paperId) {
+        patch.x = Math.max(0, Math.round(cx - patch.w / 2));
+        patch.y = Math.max(0, Math.round(cy - patch.h / 2));
+      } else Object.assign(patch, at(patch, cx, cy));
+    }
     session.busy = true;
     try { await session.apply(patch); }
     catch { announce(stickerWord('saveFailed')); }
@@ -190,6 +211,7 @@ const townStickers = (() => {
   function tile(grid, art, name) {
     const btn = document.createElement('button');
     btn.dataset.art = art;
+    if (wideArt.has(art)) btn.classList.add('wide-art');
     btn.title = name;
     btn.setAttribute('aria-label', name);
     const image = new Image();
@@ -219,8 +241,17 @@ const townStickers = (() => {
     for (const { art, name } of entries) tile(mine, art, name);
     updateStickerScroll();
   }
-  for (const art of library) tile(find('[data-grid=builtin]'), art, stickerWord(artKey(art)));
-  for (const art of arrows.keys()) tile(find('[data-grid=arrows]'), art, stickerWord(artKey(art)));
+  const artPage = art => art.startsWith('arrow-') ? 'arrows' : 'builtin';
+  let extrasEnabled;
+  function refreshChoices(enabled) {
+    if (extrasEnabled === enabled) return;
+    extrasEnabled = enabled;
+    for (const grid of [find('[data-grid=builtin]'), find('[data-grid=arrows]')]) grid.replaceChildren();
+    for (const art of stickerChoices(enabled)) tile(find('[data-grid=' + artPage(art) + ']'), art, stickerWord(artKey(art)));
+    refresh();
+    updateStickerScroll();
+  }
+  refreshChoices(state?.paperExtras !== false);
   colors.forEach((rim, i) => {
     const name = stickerWord('rim' + i);
     const btn = document.createElement('button');
@@ -276,10 +307,9 @@ const townStickers = (() => {
     active = { el, get, apply, paperId };
     el.classList.add('is-open');
     refreshLibrary();
-    tab(arrows.has(model.art) ? 'arrows' : librarySet.has(model.art) ? 'builtin' : 'mine');
     refresh();
     panel.hidden = false;
-    updateStickerScroll();
+    tab(stickerArt.includes(model.art) ? artPage(model.art) : 'mine');
     const r = el.getBoundingClientRect(), w = panel.offsetWidth, h = panel.offsetHeight;
     const right = r.left < w + 24;
     panel.style.left = bound(right ? r.right + 18 : r.left - w - 18, 6, innerWidth - w - 6) + 'px';
@@ -373,8 +403,9 @@ const townStickers = (() => {
   function ghost(s) {
     const el = picture(s);
     el.className = 'sticker-ghost';
-    el.style.width = Math.min(144, s.w) + 'px';
-    el.style.height = Math.min(144, s.h) + 'px';
+    const scale = Math.min(1, 144 / Math.max(s.w, s.h));
+    el.style.width = s.w * scale + 'px';
+    el.style.height = s.h * scale + 'px';
     document.body.append(el);
     return el;
   }
@@ -385,8 +416,10 @@ const townStickers = (() => {
     if (!d.moved && Math.hypot(dx, dy) < 5) return;
     d.moved = true;
     if (d.resizing) {
-      const size = d.size = bound(d.model.w + (dx + dy) / 2, 36, 300);
-      d.source.style.width = d.source.style.height = size + 'px';
+      const size = bound(Math.max(d.model.w, d.model.h) + (dx + dy) / 2, 36, 300);
+      d.size = stickerSize(d.model.art, size);
+      d.source.style.width = d.size.w + 'px';
+      d.source.style.height = d.size.h + 'px';
       return;
     }
     if (!d.ghost) {
@@ -418,7 +451,7 @@ const townStickers = (() => {
       return;
     }
     if (d.resizing) {
-      void place({ ...d.model, w: d.size, h: d.size });
+      void place({ ...d.model, ...d.size });
       return;
     }
     const { clientX: x, clientY: y } = e;
@@ -499,6 +532,8 @@ const townStickers = (() => {
     return piece;
   }
   function sync(next) {
+    if (next.paperExtras === false && newStickerArt(drag?.model?.art)) cancel();
+    refreshChoices(next.paperExtras !== false);
     const reset = account !== next.accountName || day !== next.viewDate;
     if (reset || !next.accountEditable) {
       epoch++;

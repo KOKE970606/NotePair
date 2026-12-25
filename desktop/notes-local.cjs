@@ -148,7 +148,7 @@ function bodyFormatVersion(body, version) {
 /** 把正文拆成「字 + 除星以外的格式 + 图片」，用来比两份正文是不是只差星。 */
 function withoutStars(body, version) {
   const format = bodyFormatVersion(body, version);
-  if (format === 1) return { text: String(body ?? ''), marks: { hl: {}, fold: [], pri: [], autoCarry: false, skipReview: false }, images: [] };
+  if (format === 1) return { text: String(body ?? ''), marks: { hl: {}, fold: [], pri: [], autoCarry: false, skipReview: false, copySign: '' }, images: [] };
   try {
     const raw = JSON.parse(body);
     return {
@@ -159,6 +159,7 @@ function withoutStars(body, version) {
         pri: raw.marks?.pri ?? [],
         autoCarry: !!raw.marks?.autoCarry,
         skipReview: !!raw.marks?.skipReview,
+        copySign: raw.marks?.copySign ?? '',
       },
       images: Array.isArray(raw.images) ? raw.images : [],
     };
@@ -422,6 +423,7 @@ function createNotesDesktop({
 
   let user = null;
   let templateScope = '';
+  let firstPageDate = '', paperExtras;
   let today = dayKeyInZone(now(), timezone);
   let viewDate = today;
   let needsLogin = false;
@@ -1711,6 +1713,8 @@ function createNotesDesktop({
     return {
       user: user ? { id: user.id, name: user.name } : null,
       templateScope: user && !needsLogin ? templateScope : '',
+      paperExtras,
+      firstPagePending: canOpenFirstPage(),
       needsLogin,
       today,
       viewDate,
@@ -2201,6 +2205,8 @@ function createNotesDesktop({
   async function loadLocal() {
     const owner = user?.id;
     if (!owner) return;
+    firstPageDate = '';
+    paperExtras = undefined;
     // 「我的模板」留在本机。只交给窗口当前主机和账号分区的摘要，离线重开仍落在同一本。
     templateScope = crypto.createHash('sha256').update(local.userDir(owner)).digest('hex');
     await loadDayQueue(owner);
@@ -2342,6 +2348,10 @@ function createNotesDesktop({
     }
     if (res.status !== 200 || res.data?.date !== date || !Array.isArray(res.data.notes)) return;
     if (res.data.ownerId !== undefined && res.data.ownerId !== owner) return;
+    if (date === today && res.data.ownerId === owner) {
+      paperExtras = res.data.paperExtras === true;
+      firstPageDate = res.data.firstPagePending === true ? date : '';
+    }
     // 当天拉取的旧快照不能覆盖刚刚提交的贴纸或自定义图案。
     const { stickers, stickerLibrary } = res.data;
     if (shelf && shelf === stickerShelf && shelf.owner === res.data.ownerId && shelf.revision === revision &&
@@ -2718,6 +2728,29 @@ function createNotesDesktop({
       stickerLibrary: (shelf?.library || []).map(({ art, name }) => ({ art, name })) };
   }
 
+  // 只在主机确认新账号、今天和本机稿都干净时，由主画板实际打开触发。历史、浮窗、CLI 不触发。
+  function canOpenFirstPage() {
+    return firstPageDate === today && !!user && identityChecked && !needsLogin && !stopped && viewDate === today &&
+      records.size === 0 && assetRecords.size === 0 && !stickerShelf?.busy.size && !stickerShelf?.days.get(today)?.length;
+  }
+  async function openFirstPage({ width, height, planeX, workDate, scope }) {
+    if (!canOpenFirstPage() || workDate !== today || scope !== templateScope) return false;
+    const owner = user.id, epoch = identityEpoch;
+    const current = () => !stopped && epoch === identityEpoch && user?.id === owner && !needsLogin && today === workDate;
+    firstPageDate = '';
+    const result = await request('POST', '/api/notes/first-page', {
+      expectedOwnerId: owner, workDate, width, height, planeX, language: interfaceLanguage?.() === 'en' ? 'en' : 'zh-CN',
+    }).catch(() => null);
+    if (!current() || result?.status !== 200) return false;
+    await loadRemote(workDate);
+    if (!current()) return false;
+    const water = records.get(dailyWaterId(workDate));
+    if (result.data?.created && water) await rememberWater(water);
+    if (!current()) return false;
+    broadcast();
+    return result.data?.created === true && viewDate === workDate;
+  }
+
   // 空白日不再生成规划贴，只恢复用户曾经放过的喝水一排。
   async function loadToday(date) {
     const owner = user?.id;
@@ -3086,6 +3119,7 @@ function createNotesDesktop({
 
   return {
     subscribe,
+    openFirstPage,
     syncInterfaceLanguage,
     hasVerifiedUser: () => !!user && identityChecked && !needsLogin,
     readyForUpgrade,

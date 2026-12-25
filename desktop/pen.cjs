@@ -277,7 +277,7 @@ async function organizeKnowledge(notes, input, expectedOwnerId, check) {
 
 function createPen({ notes, town, desktopTray, nativeImage, available, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town, nativeImage });
-  const stickers = createStickerCommands({ notes, town, version, nativeImage });
+  const stickers = createStickerCommands({ notes, town, version, nativeImage, interfaceLanguage });
   return async (input, connected = () => true) => {
     validate(input);
     const { unpack, writePaper, setPaperStar, setPaperFlags, paperTasks, setPaperTask, paperSize, photoSize, bounds, position, paperLocation } = await import('./pen-paper.mjs');

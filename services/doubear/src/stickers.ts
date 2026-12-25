@@ -2,8 +2,14 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
-const BUILTIN = new Set(['bear-pencil', 'stamp-bear', 'bird-1', 'cloud', 'sun-1', 'bear-sitting', 'tulip', 'daisy', 'smile-2', 'bird-2',
-  'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right']);
+// 与桌面端共用图案编号，保留最后三个历史图案用于旧纸张读写。
+const BUILTIN = new Set([
+  'notepair', 'you-flight', 'you-write', 'origami', 'spark', 'star', 'moon', 'sunrise', 'breeze',
+  'day-page', 'day-box', 'post', 'tulip', 'ink', 'flight', 'daisy', 'bird-1', 'cloud', 'sun-1', 'smile-2', 'bird-2',
+  'arrow-lift', 'arrow-fold', 'arrow-drop', 'arrow-loop', 'arrow-anchor', 'arrow-swoop', 'arrow-rise', 'arrow-curl', 'arrow-arrival', 'arrow-pathway',
+  'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right',
+  'bear-pencil', 'stamp-bear', 'bear-sitting',
+]);
 const CUSTOM = /^u-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const FIELDS = new Set(['kind', 'id', 'art', 'x', 'y', 'w', 'h', 'weight', 'rim', 'seed']);

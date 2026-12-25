@@ -5,12 +5,8 @@ const { SKETCH_COLOR } = require('./note-kinds.cjs');
 const { validSticker, USER_ART, edgeAnchorOnShape, SKETCH_SAVE_MAX, SAFE, SKETCH_MAX_H,
   canvasHeight, extendCanvas } = require('./pen-sketch.cjs');
 
-const builtin = [
-  ['bear-pencil', '抱笔熊'], ['stamp-bear', '小熊头'], ['bird-1', '蓝鸟'], ['cloud', '彩虹'], ['sun-1', '小太阳'],
-  ['bear-sitting', '捧纸熊'], ['tulip', '郁金香'], ['daisy', '小雏菊'], ['smile-2', '笑脸'], ['bird-2', '衔叶小鸟'],
-  ['arrow-left', '向左'], ['arrow-up', '向上'], ['arrow-right', '向右'], ['arrow-down', '向下'],
-  ['arrow-up-left', '左上'], ['arrow-up-right', '右上'], ['arrow-down-left', '左下'], ['arrow-down-right', '右下'],
-];
+const { stickerChoices, stickerSize } = require('./doodle-templates.js');
+const { text } = require('./doodle-words.js');
 
 const digest = parts => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
 function deriveStickerId(account, date, key, sketch) {
@@ -49,7 +45,7 @@ function detach(sheet, sticker) {
 
 function place(input, sticker, note, shapes, board, position) {
   const { x, y, size } = input;
-  const w = size ?? sticker.w, h = size ?? sticker.h;
+  const { w, h } = size === undefined ? sticker : stickerSize(sticker.art, size);
   const width = note ? note.placement.width : board.room;
   if (x !== undefined) {
     sticker.x = x;
@@ -66,7 +62,7 @@ function place(input, sticker, note, shapes, board, position) {
   Object.assign(sticker, { w, h });
 }
 
-function createStickerCommands({ notes, town, version, nativeImage }) {
+function createStickerCommands({ notes, town, version, nativeImage, interfaceLanguage = () => 'zh-CN' }) {
   let pending;
   return async (input, board) => {
     const { position } = await import('./pen-paper.mjs');
@@ -122,7 +118,10 @@ function createStickerCommands({ notes, town, version, nativeImage }) {
       return { deleted: result.deleted, art, name: plan.name, removed: plan.boardCount + plan.sketchCount };
     }
     const add = command === 'sticker add', remove = command === 'sticker remove';
-    const library = [...builtin.map(([art, name]) => ({ art, name })),
+    const locale = interfaceLanguage();
+    const library = [...stickerChoices(account.paperExtras).map(art => ({
+      art, name: text(locale, 'stickers.art_' + art.replaceAll('-', '_')),
+    })),
       ...stickerLibrary.filter(row => USER_ART.test(row.art)).map(({ art, name }) => ({ art, name }))];
     const note = sketch === undefined ? null : page.notes.find(n => n.noteId === sketch && n.placement.color === SKETCH_COLOR);
     if (sketch !== undefined && !note) throw Error('这一天没有找到指定的涂鸦板');
@@ -165,8 +164,8 @@ function createStickerCommands({ notes, town, version, nativeImage }) {
       throw Error('请先用 sticker list 读取这张贴纸最新的 version');
     }
     if (add && current) {
-      const size = input.size ?? 96;
-      if (current.art !== input.art || current.w !== size || current.h !== size ||
+      const { w, h } = stickerSize(input.art, input.size ?? 96);
+      if (current.art !== input.art || current.w !== w || current.h !== h ||
           (input.x !== undefined && current.x !== input.x) || (input.y !== undefined && current.y !== input.y))
         throw Error('这个 key 对应的贴纸与请求不同，请用 sticker list 核对');
       return receipt(current, false, revision, note?.status);
@@ -178,7 +177,7 @@ function createStickerCommands({ notes, town, version, nativeImage }) {
       n !== note && n.placement.color === SKETCH_COLOR && n.body.includes(id) &&
       readSheet(n, library).shapes.some(s => s.id === id)))) throw Error('这张贴纸已经移到别处，请先核对');
     const next = add ? { kind: 'sticker', id, art: input.art, weight: 6, rim: '#ffffff',
-      seed: crypto.randomInt(1, 2147483647), w: 96, h: 96 } : { ...current };
+      seed: crypto.randomInt(1, 2147483647), ...stickerSize(input.art, 96) } : { ...current };
     if (!remove) {
       place(input, next, note, shapes, board, position);
       if (current && ['x', 'y', 'w', 'h'].every(k => current[k] === next[k]))

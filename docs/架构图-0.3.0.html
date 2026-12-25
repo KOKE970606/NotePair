@@ -206,6 +206,8 @@ footer { color: var(--soft); font-size: 13px; }
   </figure>
   <ul class="keep">
     <li>页面拿不到主机地址和登录凭据。登录用的 cookie 只在主进程里读，所以页面就算出了问题，也偷不走你的登录。</li>
+    <li><strong>首次见面（01D3）</strong>　新账号的 <code>users.first_page_pending</code> 置 1，旧账号默认 0。<code>GET /api/notes/day</code> 报告待开场状态和 <code>paperExtras</code>。主画板 → <code>town:first-page</code> → <code>notes-local.cjs</code> → <code>POST /api/notes/first-page</code>。主机核对账号、日期和空白条件，单次事务领取标记并放下三张纸与三枚贴纸。失败一并回滚，重开不补纸。可跳过开场，支持减少动画。</li>
+    <li><strong>纸飞机与复制签</strong>　<code>town-example.js</code> 只在点纸飞机时加载，示例不进手账。普通便利贴以 <code>marks.copySign</code> 保存短标签，点签从正文取纯文字，经 <code>town:copy-text</code> 写剪贴板并返回结果。内置与箭头独立于个人导入。<code>模拟新用户首次进入.bat</code> 或 <code>First-Day-English.bat</code> → <code>scripts/check-solo.mjs --first-day-check</code> → 隔离单机主机和面板，收起后清理当次手账。</li>
     <li><a href="../desktop/cli/guide.md">本机智能体</a>用 Node 24 运行 <code>cli/doubear.cjs</code>，通过随机 Windows 命名管道向桌面主进程发 <code>POST /pen</code>，不另开 TCP 端口。当前桌面资料目录的 <code>pen-session.json</code> 保存实例编号和独立口令，正常退出清除。能读取它的程序可以调用这些动作。</li>
     <li><strong>收纳盒</strong>沿用同一条命名管道。<code>tray list</code> 只列项目编号、名称、类型、扩展名和盒子归属。还没有收纳盒时，首次通过 CLI 盘点会按需启动 <code>tray-helper.exe</code>。盘点和预览都保留原生图标，不创建桌面舞台。调用方 AI 负责分类和征求同意。<code>tray plan</code> 把预览留在主进程内存，<code>tray apply</code> 复查账号、项目与盒子状态后一次保存本机收纳关系。用户确认并应用方案建成首个收纳盒后，才切换到桌面舞台。桌面舞台改名会改变清单版本，旧预览不能执行。CLI 仍不改文件名，也无文件删除或移动。检核同样连接真实桌面。</li>
     <li>初次对接用只读 <code>status</code> 核对桌面与主机账号。可选的 <code>doubear</code>、<code>notepair</code> 是同一份本机 CLI 的 npm 入口，沿用下述会话。联系不上主机、登录失效、账号变化分别提示。旧桌面合并报错时不推断原因。</li>

@@ -452,6 +452,35 @@ async function sketchApi(t: TestContext) {
 const sticker = { kind: 'sticker', id: 'b', art: 'bear-pencil', x: 17.5, y: 8, w: 53, h: 41, weight: 3, rim: '#feaC39', seed: 0 };
 const stickerGif = { name: '小熊.gif', mime: 'image/gif', data: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' };
 
+test('首次进入只在新账号落一次真实纸张，隔离账号、日期和先于面板的记录', async t => {
+  const { base, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
+  const page = { width: 1072, height: 762, language: 'zh-CN', planeX: 738, workDate: today, expectedOwnerId };
+  const before = (await get('day')).data;
+  assert.equal(before.firstPagePending, true);
+  assert.deepEqual(before.notes, []);
+  assert.equal((await post('first-page', page, bob)).status, 401);
+  for (const invalid of [{ language: 'xx' }, { width: 0 }, { planeX: -1 }, { workDate: '1999-01-01' }]) {
+    assert.equal((await post('first-page', { ...page, ...invalid })).status, 400);
+  }
+  const both = await Promise.all([post('first-page', page), post('first-page', page)]);
+  assert.deepEqual(both.map(x => x.data.created).sort(), [false, true]);
+  const day = (await get('day')).data;
+  assert.equal(day.firstPagePending, false);
+  assert.equal(day.notes.length, 3);
+  assert.equal(day.assets.length, 0);
+  assert.equal(day.stickerLibrary.length, 0);
+  assert.deepEqual(day.stickers.map((s: {art:string}) => s.art).sort(), ['arrow-rise', 'notepair', 'spark']);
+  const note = day.notes.find((n: {formatVersion:number}) => n.formatVersion === 2);
+  assert.match(note.body, /今天想做的事/);
+  assert.equal((await post('delete', { noteId: note.noteId, opId: opId('tear-first'), baseRow: note.rowVersion })).status, 200);
+  assert.equal((await post('first-page', page)).data.created, false);
+  assert.equal((await get('day')).data.notes.length, 2);
+  const owner = (await call(base, bob, 'GET', '/api/notes/status')).data.user.id;
+  await post('create', { opId: opId('earlier'), noteId: noteId('earlier'), workDate: today, formatVersion: 1, body: '写过了' }, bob);
+  assert.equal((await post('first-page', { ...page, expectedOwnerId: owner }, bob)).data.created, false);
+  assert.equal((await call(base, bob, 'GET', '/api/notes/day')).data.notes.length, 1);
+});
+
 test('原图上传：新旧格式共用操作编号、归属和原件，拒绝越权及不完整的表单', async t => {
   const { base, alice, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
   assert.equal((await get('status')).data.multipartAsset, true);

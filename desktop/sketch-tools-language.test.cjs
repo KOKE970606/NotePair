@@ -541,6 +541,30 @@ test('涂鸦板标题、旧版添一件、组合输入、撤销重做、双板�
   assert.equal(patches.length, 3);
 });
 
+test('已确认的旧主机不分发新图案，已有旧熊原样显示，换新版主机恢复两页图案', async () => {
+  const { dom, sandbox, state, stickerCalls } = createEnv();
+  const picker = dom.document.getElementById('stickerPicker');
+  const count = page => picker.querySelectorAll('[data-grid="' + page + '"] [data-art]').length;
+  state.stickers = [{ id: 'old', art: 'bear-pencil', w: 80, h: 80, x: 50, y: 70, weight: 0, rim: '#ffffff', version: 1 }];
+  state.paperExtras = false;
+  sandbox.townStickers.sync(state);
+  assert.deepEqual([count('builtin'), count('arrows')], [7, 8]);
+  const legacy = dom.board.querySelector('.board-sticker').firstChild;
+  assert.equal(legacy.src, '../assets/looseleaf/doodle/bear-pencil.png');
+  // 取候选集末尾一张，能区分新旧主机的默认随机图。
+  vm.runInContext('Math.random = () => .999', sandbox);
+  dom.kitSticker.dispatch('click', { detail: 0 });
+  await settled();
+  assert.equal(stickerCalls.at(-1).sticker.art, 'daisy');
+  state.paperExtras = true;
+  sandbox.townStickers.sync(state);
+  assert.deepEqual([count('builtin'), count('arrows')], [21, 18]);
+  assert.equal(dom.board.querySelector('.board-sticker').firstChild, legacy);
+  dom.kitSticker.dispatch('click', { detail: 0 });
+  await settled();
+  assert.equal(stickerCalls.at(-1).sticker.art, 'origami');
+});
+
 test('贴纸选择器三页签与同名自定义贴纸，切换零写入不重置页签，面板撕掉失败按当前语言提示', async () => {
   const env = createEnv('zh-CN');
   const { dom, ui, state, sandbox, announced, stickerCalls, getApiGets } = env;
@@ -568,7 +592,8 @@ test('贴纸选择器三页签与同名自定义贴纸，切换零写入不重�
   assert.equal(picker.hidden, false);
   assert.equal(picker.getAttribute('aria-label'), 'Change sticker');
   assert.equal(picker.querySelector('[data-page="mine"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(picker.querySelector('[data-grid="builtin"] [data-art="bear-pencil"]').getAttribute('aria-label'), 'Bear with pencil');
+  assert.equal(picker.querySelector('[data-grid="builtin"] [data-art="you-flight"]').getAttribute('aria-label'), 'YouBear launches a plane');
+  assert.equal(picker.querySelector('[data-grid="builtin"] [data-art="bear-pencil"]'), null);
   assert.equal(picker.querySelector('[data-grid="arrows"] [data-art="arrow-up-right"]').getAttribute('aria-label'), 'Up-right arrow');
   assert.equal(mineTile.getAttribute('aria-label'), '抱笔熊');
   assert.equal(picker.querySelector('.sticker-tear').textContent, 'Remove sticker');
@@ -1296,9 +1321,12 @@ test('面板与板内都能换图、改边、撕掉，切换时保留图源和�
   dom.kitSticker.dispatch('click', { detail: 0 });
   await settled();
   assert.equal(panel.hidden, false);
-  await click('[data-art="bear-pencil"]');
+  await click('[data-art="notepair"]');
   const original = state.stickers[0];
+  assert.deepEqual([original.w, original.h], [184, 56]);
   await click('[data-page="arrows"]');
+  await click('[data-art="arrow-rise"]');
+  assert.ok(state.stickers[0].h > state.stickers[0].w);
   await click('[data-art="arrow-up-right"]');
   await click('[data-weight="0"]');
   assert.equal(state.stickers[0].weight, 0);

@@ -531,10 +531,12 @@ test('一键复制只认自己的窗口；喝水一排的颜色改得上，不�
   const floating = await pullNote(h);
   const board = h.windows[0];
   const noteId = h.get(board).detached[0];
-  h.ipc.emit('town:copy-text', h.event(board), '☐ 第一件\n　　○ 要点');
-  h.ipc.emit('town:copy-text', h.event(floating), '桌面贴里复制');
-  h.ipc.emit('town:copy-text', { sender: {}, senderFrame: {} }, '陌生窗口');
-  h.ipc.emit('town:copy-text', h.event(board), 42);
+  const copy = h.handlers.get('town:copy-text');
+  assert.equal(copy(h.event(board), '☐ 第一件\n　　○ 要点'), true);
+  assert.equal(copy(h.event(floating), '桌面贴里复制'), true);
+  assert.equal(copy({ sender: {}, senderFrame: {} }, '陌生窗口'), false);
+  assert.equal(copy(h.event(board), 42), false);
+  assert.equal(copy(h.event(board), 'a'.repeat(200001)), false);
   assert.deepEqual(h.copied, ['☐ 第一件\n　　○ 要点', '桌面贴里复制']);
   h.ipc.emit('town:patch', h.event(floating), { id: noteId, color: WATER_COLOR });
   assert.deepEqual(h.store.patches.at(-1), { id: noteId, next: { color: WATER_COLOR }, fromFloat: true });

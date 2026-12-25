@@ -19,8 +19,35 @@
   const id = () => globalThis.crypto.randomUUID();
   const chars = new Intl.Segmenter('zh', { granularity: 'grapheme' });
   const paperWidth = w => Math.max(460, Math.min(1080, Math.floor(w) || 960));
-  const STICKER_ART = new Set(['bear-pencil', 'stamp-bear', 'bird-1', 'cloud', 'sun-1', 'bear-sitting', 'tulip', 'daisy', 'smile-2', 'bird-2',
-    'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right']);
+  // 画板、板内、模板和熊 CLI 共用图案编号。旧手账中的三只熊仍能原样打开和移动。
+  const STICKER_ART = new Set([
+    'notepair', 'you-flight', 'you-write', 'origami', 'spark', 'star', 'moon', 'sunrise', 'breeze',
+    'day-page', 'day-box', 'post', 'tulip', 'ink', 'flight', 'daisy', 'bird-1', 'cloud', 'sun-1', 'smile-2', 'bird-2',
+    'arrow-lift', 'arrow-fold', 'arrow-drop', 'arrow-loop', 'arrow-anchor', 'arrow-swoop', 'arrow-rise', 'arrow-curl', 'arrow-arrival', 'arrow-pathway',
+    'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right',
+    'bear-pencil', 'stamp-bear', 'bear-sitting',
+  ]);
+  const stickerArt = Object.freeze([...STICKER_ART]);
+  const retiredArt = new Set(['bear-pencil', 'stamp-bear', 'bear-sitting']);
+  // 和内置图片的固有比例一致。换图、拖角、CLI 摆放不再给长字标留一整块方形的点击区。
+  const stickerRatios = {
+    'notepair': 868 / 264, 'you-flight': 1293 / 1217, 'you-write': 1254 / 1254,
+    'origami': 360 / 300, 'spark': 222 / 195, 'star': 234 / 225,
+    'moon': 288 / 264, 'sunrise': 330 / 213, 'breeze': 180 / 186,
+    'day-page': 264 / 240, 'day-box': 264 / 240, 'post': 492 / 234,
+    'ink': 270 / 108, 'flight': 642 / 252, 'arrow-lift': 519 / 300,
+    'arrow-fold': 309 / 381, 'arrow-drop': 255 / 471, 'arrow-loop': 510 / 321,
+    'arrow-anchor': 312 / 285, 'arrow-swoop': 336 / 240, 'arrow-rise': 672 / 768,
+    'arrow-curl': 471 / 333, 'arrow-arrival': 540 / 204, 'arrow-pathway': 264 / 162,
+  };
+  const newStickerArt = art => Object.hasOwn(stickerRatios, art);
+  function stickerChoices(paperExtras) {
+    return stickerArt.filter(art => !retiredArt.has(art) && (paperExtras !== false || !newStickerArt(art)));
+  }
+  function stickerSize(art, size) {
+    const ratio = newStickerArt(art) ? stickerRatios[art] : 1;
+    return { w: Math.round(size * Math.min(1, ratio)), h: Math.round(size / Math.max(1, ratio)) };
+  }
   const USER_ART = /^u-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
   const STICKER_FIELDS = new Set(['kind', 'id', 'art', 'x', 'y', 'w', 'h', 'weight', 'rim', 'seed']);
 
@@ -498,7 +525,8 @@
     return { width, height, body: JSON.stringify(sheet) };
   }
   const api = { create, reflow, height, canvasBottom, canvasHeight, canvasMaxHeight, favorite, copyStickerId, lines,
-    palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, blankSize, fitPaper };
+    palette, frameInk, highlighted, canSplit, columns, splitAtCaret, paperSize, blankSize, fitPaper,
+    stickerArt, newStickerArt, stickerChoices, stickerSize };
   if (typeof window !== 'undefined') window.DoodleTemplates = api;
   if (typeof module === 'object' && module.exports) module.exports = { ...api, validSticker, USER_ART };
 })();

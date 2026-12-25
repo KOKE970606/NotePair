@@ -1,0 +1,88 @@
+/* 只在纸的底边为复制签让出位置，不动编辑器里的文字或勾选内容。 */
+.note.has-copy-sign > .note-scroll { bottom: 50px; }
+.note.has-copy-sign > :is(.copy-sign-strip,.copy-sign-form) {
+  --copy-paper: #346f61;
+  --copy-cut: polygon(0 3%,19% 1%,39% 3%,67% 0,99.8% 2%,98.6% 14%,100% 26%,98.7% 39%,99.8% 52%,98.4% 63%,100% 80%,98.6% 90%,99.8% 98%,76% 99%,52% 97%,36% 100%,15% 98%,0 100%,1.3% 87%,0 75%,1.5% 60%,0 47%,1.25% 35%,0 15%,1.2% 10%);
+  box-sizing: border-box;
+  position: absolute;
+  max-width: calc(100% - 39px);
+  inset: auto 24px 10px auto;
+  height: 36px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  white-space: nowrap;
+  font: 16px/1.15 var(--ll-title-font,sans-serif);
+  color: #fffefa;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+.note .copy-sign-strip :is(.copy-sign,.copy-sign-pen), .note .copy-sign-form .copy-sign-done {
+  box-sizing: border-box; margin: 0; border: 0; border-radius: 0;
+  cursor: pointer; font: inherit; color: inherit; background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+  pointer-events: auto; touch-action: manipulation;
+}
+.note .copy-sign-strip > button.copy-sign {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: min(107px,100%);
+  height: 36px;
+  gap: 7px;
+  padding: 0 17px 1px;
+  filter: drop-shadow(1px 3px 2px #3e331324);
+  letter-spacing: .035em;
+  transform: rotate(-.7deg);
+}
+.note .copy-sign-strip > button.copy-sign:lang(en) { letter-spacing: 0; }
+.note .copy-sign-strip > button.copy-sign::before,
+.note.has-copy-sign > .copy-sign-form::before {
+  content: ''; position: absolute; z-index: -1; inset: 0;
+  background-color: var(--copy-paper);
+  background-image: url(../assets/looseleaf/paper-grain.svg),linear-gradient(105deg,#173f3e12,#adcbac17 65%,#1a463224);
+  clip-path: var(--copy-cut);
+}
+.note .copy-sign-strip .copy-sign:hover { --copy-paper: #295f55; }
+.note .copy-sign-strip .copy-sign[data-copied="true"] { --copy-paper: #345f6a; }
+.note .copy-sign-strip .copy-sign[data-copied="false"] { --copy-paper: #934d38; }
+.note .copy-sign span { overflow: hidden; text-overflow: ellipsis; }
+.note :is(.copy-sign,.copy-sign-done,.copy-sign-pen) > svg {
+  width: 18px; height: 18px; flex: none; fill: none;
+  stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round;
+}
+.note .copy-sign:not([data-copied="true"]) > svg:nth-child(2),
+.note .copy-sign[data-copied="true"] > svg:nth-child(1) { display: none; }
+/* 贴好后短暂露出铅笔。改名只换签面文字，随时可按 Esc 取消。 */
+.note .copy-sign-strip > button.copy-sign-pen {
+  flex: none; width: 31px; padding: 0; height: 32px;
+  opacity: 0; color: #5a513c; pointer-events: none;
+}
+.note .copy-sign-strip:is(.just-added,:hover,:focus-within) > button.copy-sign-pen {
+  opacity: 1; pointer-events: auto;
+}
+.note .copy-sign-strip > button.copy-sign-pen:hover { color: #244f44; }
+.note.has-copy-sign > .copy-sign-form { width: 206px; gap: 3px; padding: 3px 10px 3px 13px; }
+.note .copy-sign-form > .copy-sign-name {
+  flex: 1; min-width: 0; width: 100%; padding: 2px 3px; border: 0; outline: none;
+  color: #fffefa; border-bottom: 1px dashed #cbe8dc; background: #fffdf717; font: inherit;
+}
+.note .copy-sign-form > button.copy-sign-done { padding: 0; width: 25px; height: 24px; }
+.note .copy-sign-form > button.copy-sign-done:hover { background: #fffdf735; }
+.note.has-copy-sign :is(.copy-sign,.copy-sign-done,.copy-sign-pen):focus-visible { outline: 2px dashed #46927c; outline-offset: 2px; }
+.note.has-copy-sign.is-detached > :is(.copy-sign-strip,.copy-sign-form) { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .note .copy-sign-strip > button.copy-sign { transition: transform .16s ease; }
+  .note .copy-sign-strip > button.copy-sign:hover { transform: translateY(-1px) rotate(-.7deg); }
+  .note .copy-sign-strip > button.copy-sign:active { transform: translateY(1px); }
+  .note .copy-sign-strip > button.copy-sign-pen { transition: opacity .18s; }
+}
+/* 纸折叠时只保留原来的预览。桌面小窗里菜单滚到最后能撕纸。 */
+.is-folded .note.has-copy-sign > :is(.copy-sign-strip, .copy-sign-form) { display: none; }
+.floating .note .more-menu:has([data-menu-icon^="copySign"]) {
+  max-height: calc(100vh - 64px);
+  max-width: calc(100vw - 63px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.floating .note .more-menu:has([data-menu-icon^="copySign"]) > * { flex-shrink: 0; }

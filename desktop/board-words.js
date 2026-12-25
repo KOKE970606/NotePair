@@ -227,7 +227,6 @@ NotePair.add('review', {
 
 NotePair.add('action', {
   tear: ["撕掉","Tear off"],
-  copy: ["复制","Copy"],
   original: ["看原图","View original"],
   frame: ["相纸样式","Photo style"],
   star: ["请熊搬进知识库","Save to knowledge base"],

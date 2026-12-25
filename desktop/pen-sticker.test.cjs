@@ -11,7 +11,7 @@ const initial = { kind: 'sketch', v: 1, title: '一块板', starNote: 'mark1234'
   edges: [{ id: 'line', fromPos: { x: 12, y: 17 }, toPos: { x: 235, y: 40 }, label: '原字' }],
   strokes: [{ points: [[1, 2], [3, 4]], layer: 'front' }] };
 
-function desk() {
+function desk(interfaceLanguage) {
   const account = { user: { id: 'alice', name: '甲' }, today: date };
   const note = { noteId: sketch, body: JSON.stringify(initial), placement: { width: 640, height: 420, color: '#ffffff' } };
   const page = { date, notes: [note], assets: [], stickers: [], stickerLibrary: [{ art, name: '花' }] };
@@ -43,7 +43,7 @@ function desk() {
   };
   const town = { canEditPaper: async () => true };
   const board = { account, page, room: 1000, check() {}, areas: new Map([[sketch, { x: 0, y: 0, ...note.placement }]]) };
-  const run = createStickerCommands({ notes, town, version: n => n.body });
+  const run = createStickerCommands({ notes, town, version: n => n.body, interfaceLanguage });
   const call = (action, args = {}) => run({ command: 'sticker ' + action, ...args }, { ...board, page: structuredClone(page) });
   return { board, town, page, note, call, history, notes };
 }
@@ -75,11 +75,10 @@ test('贴纸库拒绝无效图片，预览过期、账号切换或板仍在编�
   assert.equal(prompts, 1);
 });
 
-test('贴纸清单和小镇面板逐项一致，图案和八个方向都沿用原生贴纸', async () => {
+test('贴纸清单和小镇面板逐项一致，新增内置与箭头、八个方向、个人图案均可用', async () => {
   const vm = require('node:vm');
   const { create } = require('../assets/looseleaf/language.js');
-  const { call, page } = desk();
-  const { library } = await call('list');
+  const { call, page } = desk(() => ui.locale);
 
   // 用真实 language.js + doodle-words.js + town-stickers.js 渲染面板按钮并提取实际显示清单
   function fakeEl(tag = 'div') {
@@ -149,8 +148,10 @@ test('贴纸清单和小镇面板逐项一致，图案和八个方向都沿用�
     return el;
   }
   const ui = create('zh-CN');
+  const { library } = await call('list');
   const ctx = {
     NotePair: ui,
+    DoodleTemplates: require('./doodle-templates.js'),
     document: {
       body: fakeEl('body'),
       createElement: t => fakeEl(t),
@@ -189,8 +190,10 @@ test('贴纸清单和小镇面板逐项一致，图案和八个方向都沿用�
   const panelZh = [...refs['[data-grid=builtin]'].children, ...refs['[data-grid=arrows]'].children]
     .map(btn => ({ art: btn.dataset.art, name: btn.getAttribute('aria-label') }));
   const mine = () => refs['[data-grid=mine]'].children.map(btn => ({ art: btn.dataset.art, name: btn.title }));
-  assert.equal(refs['[data-grid=builtin]'].children.length, 10);
-  assert.equal(panelZh.filter(row => row.art.startsWith('arrow-')).length, 8);
+  assert.equal(refs['[data-grid=builtin]'].children.length, 21);
+  assert.equal(refs['[data-grid=arrows]'].children.length, 18);
+  assert.equal(panelZh.filter(row => row.art.startsWith('arrow-')).length, 18);
+  assert.deepEqual(panelZh.slice(0, 4).map(row => row.art), ['notepair', 'you-flight', 'you-write', 'origami']);
   assert.deepEqual(mine(), page.stickerLibrary);
   assert.deepEqual(library, [...panelZh, ...mine()]);
 
@@ -199,6 +202,7 @@ test('贴纸清单和小镇面板逐项一致，图案和八个方向都沿用�
   const panelEn = [...refs['[data-grid=builtin]'].children, ...refs['[data-grid=arrows]'].children]
     .map(btn => ({ art: btn.dataset.art, name: btn.getAttribute('aria-label') }));
   assert.deepEqual(panelEn.map(r => r.art), panelZh.map(r => r.art));
+  assert.deepEqual((await call('list')).library, [...panelEn, ...mine()]);
   assert.ok(panelEn.every(r => r.name && !/[\u4e00-\u9fff]/.test(r.name)));
   assert.deepEqual(panelEn.slice(-8).map(row => row.name), [
     'Left arrow', 'Up arrow', 'Right arrow', 'Down arrow', 'Up-left arrow', 'Up-right arrow', 'Down-left arrow', 'Down-right arrow',
@@ -212,6 +216,31 @@ test('贴纸清单和小镇面板逐项一致，图案和八个方向都沿用�
   }
   assert.equal((await call('list')).stickers.length, library.length);
   assert.deepEqual(page.assets, []);
+});
+
+test('新图案尺寸与所有内置原图一致，CLI 可在板内外按长边缩放、重试；旧主机不提供新增图案', async () => {
+  const { stickerChoices, newStickerArt, stickerSize } = require('./doodle-templates.js');
+  const { call, board, note } = desk();
+  for (const art of stickerChoices().filter(newStickerArt)) {
+    const path = art === 'you-write' ? 'board-bear-writing.png' : 'stickers/' + art + '.png';
+    const png = readFileSync(require.resolve('../assets/looseleaf/' + path));
+    const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
+    assert.deepEqual(stickerSize(art, Math.max(w, h)), { w, h });
+  }
+  for (const where of [{}, { sketch, version: note.body }]) {
+    const input = { ...where, key: 'logo-' + (where.sketch || 'day'), art: 'notepair', size: 282 };
+    const { id, version, sticker } = await call('add', input);
+    assert.deepEqual([sticker.w, sticker.h], [282, 86]);
+    assert.equal((await call('add', input)).changed, false);
+    const { sticker: small } = await call('update', { ...where, id, version, size: 184 });
+    assert.deepEqual([small.w, small.h], [184, 56]);
+  }
+  board.account.paperExtras = false;
+  const { library } = await call('list');
+  assert.equal(library.length, 15 + 1);
+  assert.ok(!library.some(row => newStickerArt(row.art)));
+  await assert.rejects(call('add', { art: 'notepair' }), /sticker list/);
+  assert.equal((await call('add', { art: 'arrow-right' })).changed, true);
 });
 
 test('小镇贴纸按账号、日期和重试键防重复，移动、缩放和移除只认最新版本，保留素材', async () => {

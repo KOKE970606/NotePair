@@ -27,6 +27,7 @@ if (app && app.commandLine && typeof app.commandLine.appendSwitch === 'function'
 
 const CONFIG_FILE = path.join(__dirname, 'app-config.json');
 const soloCheck = !app.isPackaged && process.argv.includes('--solo-check');
+const firstDayCheck = soloCheck && process.argv.includes('--first-day-check');
 // 本地验证使用独立目录与实例锁，避免碰正在使用的安装版。
 if (!app.isPackaged && !soloCheck && process.env.DOUBEAR_TEST_USER_DATA) {
   fs.mkdirSync(process.env.DOUBEAR_TEST_USER_DATA, { recursive: true });
@@ -94,9 +95,15 @@ let publicRoot;
 if (solo || client) {
   // 各版本隔开会话、稿件、实例锁与数据库。窗口回归可明确指定一份临时用户目录。
   if (soloCheck) {
-    // 检核只用新目录，不接受外部指定的数据根，也不清理以前的检核。
-    const parent = path.resolve(__dirname, '../.tmp/solo-check');
+    // 普通检核保留资料。首次体验的外层临时目录由启动脚本独占并清理，只接受固定格式的目录名。
+    let parent = path.resolve(__dirname, '../.tmp/solo-check');
     fs.mkdirSync(parent, { recursive: true });
+    if (firstDayCheck) {
+      const name = process.env.DOUBEAR_FIRST_DAY_RUN;
+      if (!/^first-[a-zA-Z0-9]{6}$/.test(name)) throw new Error('请从模拟新用户脚本启动。');
+      parent = path.join(parent, name);
+      if (!fs.lstatSync(parent).isDirectory()) throw new Error('临时目录不可用。');
+    }
     publicRoot = fs.mkdtempSync(path.join(parent, 'run-'));
   } else {
     const testDir = process.argv.find(s => s.startsWith('--user-data-dir='))?.slice('--user-data-dir='.length);
@@ -171,8 +178,10 @@ let townAccountPending = false;
 let languages;
 ipcMain.on('language:get', event => { event.returnValue = languages.locale; });
 function setupLanguages() {
+  const checkLanguage = soloCheck && process.argv.includes('--first-day-check')
+    ? (process.argv.includes('--english') ? 'en' : 'zh-CN') : null;
   languages = require('./language-menu.cjs').languageMenu({
-    dialog, system: app.getSystemLocale(), initial: readJson(petStateFile(), {})?.language,
+    dialog, system: app.getSystemLocale(), initial: checkLanguage ?? readJson(petStateFile(), {})?.language,
     save(language) {
       const state = readJson(petStateFile(), {});
       writeTextSync(petStateFile(), JSON.stringify({ ...state, language }, null, 2) + '\n');
@@ -924,7 +933,7 @@ app.whenReady().then(async () => {
     if (quitting) return;
     town.show(true);
     const board = town.getBoard();
-    board.once('ready-to-show', showPersonalSettings);
+    if (!firstDayCheck) board.once('ready-to-show', showPersonalSettings);
     board.on('hide', () => { if (!quitting) quitApp(); });
     return;
   }

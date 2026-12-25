@@ -75,12 +75,17 @@ test('契约：知识库 UNTAGGED / MIN_SUMMARY 在 kb.js 与 kb.ts 一致', () 
   assert.equal(Number(kbJs.match(/const MIN_SUMMARY = (\d+);/)[1]), Number(kbTs.match(/export const MIN_SUMMARY = (\d+);/)[1]));
 });
 
-test('契约：18 枚内置贴纸 STICKER_ART 与服务端 stickers.ts 一致', () => {
+test('契约：39 枚可选贴纸与 3 枚历史图案在桌面和主机上使用相同编号', () => {
   const tplJs = readDesktop('doodle-templates.js');
   const stickerTs = readServer('stickers.ts');
   const dList = evalLiteral(tplJs, /const STICKER_ART = new Set\((\[[\s\S]*?\])\);/, 'desktop STICKER_ART');
   const sList = evalLiteral(stickerTs, /const BUILTIN = new Set\((\[[\s\S]*?\])\);/, 'server BUILTIN');
-  assert.equal(dList.length, 18);
+  const { stickerChoices, stickerArt } = require('./doodle-templates.js');
+  assert.equal(dList.length, 42);
+  assert.deepEqual([...stickerArt], dList);
+  assert.equal(stickerChoices().length, 39);
+  assert.equal(stickerChoices(false).length, 15);
+  assert.deepEqual(stickerArt.filter(art => !stickerChoices().includes(art)), ['bear-pencil', 'stamp-bear', 'bear-sitting']);
   assert.deepEqual(dList, sList);
 });
 

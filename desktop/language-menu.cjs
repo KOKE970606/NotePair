@@ -14,7 +14,7 @@ function languageMenu({ system, initial, save, notify, dialog }) {
     checkFace: ["（检核）换个表情（依次轮）","(Test) Next expression"],
     checkArrival: ["（检核）再来一遍出场","(Test) Replay entrance"],
     checkMode: ["检核版 · 手账用副本，收纳盒操作真实桌面","Test mode · Journal copy, boxes affect the real desktop"],
-    soloCheckMode: ["单机版检核 · 空白手账，收起面板即退出","Standalone test · Empty journal. Hide Board to quit."],
+    soloCheckMode: ["单机版检核 · 新建手账，收起面板即退出","Standalone test · New journal. Hide Board to quit."],
     app: ['NotePair', 'NotePair'],
     trayTitle: ['NotePair · 有熊', 'NotePair · YouBear'],
     open: ['打开面板', 'Open Board'],

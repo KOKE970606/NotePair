@@ -276,6 +276,8 @@ function createStickyNotesAdapter({
       storage: 'notes',
       needsLogin: latest.needsLogin,
       accountName: latest.user?.name || '',
+      paperExtras: latest.paperExtras,
+      firstPagePending: latest.firstPagePending === true,
       templateScope: latest.templateScope || '',
       editable: latest.editable && latest.viewDate === latest.today,
       accountEditable: !!latest.user && !latest.needsLogin,
@@ -466,6 +468,7 @@ function createStickyNotesAdapter({
   return {
     start,
     snapshot,
+    openFirstPage: input => notes.openFirstPage(input),
     floating,
     add,
     patch,

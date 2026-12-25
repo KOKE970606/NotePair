@@ -12,6 +12,7 @@ import { changeWallPhoto, listPhotos, listWallPhotos, photoGone, photoImage, pur
   recoverPhotoPurges, saveWallCaption, tagPhoto, tagPhotos } from './photo-wall.ts';
 import { STICKER_MAX, StickerStore, validSticker, validStickerChange, type BoardSticker, type Sticker, type StickerChange } from './stickers.ts';
 import type { SessionUser } from './users.ts';
+import { firstPagePending, openFirstPage, validPage } from './first-page.ts';
 
 /** 与 M1 样例同一套纯色纸，便于手感一致。 */
 export const DAY_WEATHER = ['', 'sun', 'cloud', 'rain', 'snow', 'wind'];
@@ -358,9 +359,13 @@ export function noteFlags(row: Pick<NoteRow, 'color' | 'body' | 'format_version'
 function validMarks(value: unknown, text: string): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const marks = value as Record<string, unknown>;
-  if (Object.keys(marks).some((k) => !['v', 'hl', 'fold', 'pri', 'star', 'starNote', 'autoCarry', 'skipReview'].includes(k)) || marks.v !== 1) return false;
+  if (Object.keys(marks).some((k) => !['v', 'hl', 'fold', 'pri', 'star', 'starNote', 'autoCarry', 'skipReview', 'copySign'].includes(k)) || marks.v !== 1) return false;
   if (marks.autoCarry !== undefined && marks.autoCarry !== true) return false;
   if (marks.skipReview !== undefined && marks.skipReview !== true) return false;
+  // 复制签只能保存短标签，不接受另存的复制内容、控制字符或空标签。
+  const sign = marks.copySign;
+  if (sign !== undefined && (typeof sign !== 'string' || !sign || sign.length > 20 ||
+    sign.trim() !== sign || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/u.test(sign))) return false;
   if (!marks.hl || typeof marks.hl !== 'object' || Array.isArray(marks.hl)) return false;
   const hl = marks.hl as Record<string, unknown>;
   const lines = text.split('\n');
@@ -700,6 +705,8 @@ export class NoteStore {
   }
 
   tx<T>(fn: () => T): T {
+    // 首日纸张与贴纸共用一个同步事务，任一失败由外层整体回滚。
+    if (this.db.isTransaction) return fn();
     this.db.exec('BEGIN');
     try {
       const out = fn();
@@ -1573,6 +1580,12 @@ export function createNotesApi(opts: {
         };
       }
 
+      if (path === '/api/notes/first-page' && method === 'POST') {
+        if (body.expectedOwnerId !== userId) return { status: 401, body: { error: '账号已切换' } };
+        if (body.workDate !== today || !validPage(body)) return bad('日期或画板尺寸无效');
+        return { status: 200, body: { created: openFirstPage(store, userId, today, body) } };
+      }
+
       if (path === '/api/notes/day' && method === 'GET') {
         const date = query.get('date') ?? today;
         if (!isValidDateKey(date)) return bad('日期格式不对');
@@ -1587,6 +1600,7 @@ export function createNotesApi(opts: {
           status: 200,
           body: {
             date, today, editable: date === today, ownerId: userId,
+            paperExtras: true, firstPagePending: date === today && firstPagePending(store, userId),
             deletions: store.deletionsByDate(userId, date),
             notes: store.listByDate(userId, date).map(noteView),
             ...(plan?.deleted === 1 ? { deletedDailyPlan: noteView(plan) } : {}),

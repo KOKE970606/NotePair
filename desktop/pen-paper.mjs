@@ -94,6 +94,7 @@ export function writePaper(text, previous, mode = 'replace') {
     if (old.marks.starNote) marks.starNote = old.marks.starNote;
     if (old.marks.autoCarry) marks.autoCarry = true;
     if (old.marks.skipReview) marks.skipReview = true;
+    if (old.marks.copySign) marks.copySign = old.marks.copySign;
     // 改写时只迁移能准确找到的行标记。拿不准时保留原件，避免星贴错行。
     const before = old.text.split('\n');
     const positions = new Map();

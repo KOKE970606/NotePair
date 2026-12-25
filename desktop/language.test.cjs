@@ -924,8 +924,7 @@ function dynamicIds() {
   ]) {
     for (let i = start; i <= end; i++) ids.add(group + '.' + prefix + i);
   }
-  const stickers = read('town-stickers.js');
-  for (const [, name] of stickers.match(/const library = [\s\S]*?const arrows = new Map\([\s\S]*?\]\);/)[0].matchAll(/'([a-z][\w-]*)'/g))
+  for (const name of require('./doodle-templates.js').stickerArt)
     ids.add('stickers.art_' + name.replaceAll('-', '_'));
   add('review', JSON.parse(read('town-review.js').match(/const PAST_WORDS = (\[.*\])/)[1]).map(k => k + 'Past'));
   add('slip', ['checkOn', 'olOn', 'ulOn', 'headOn', 'tapeOn', 'starOn', 'priOn']);

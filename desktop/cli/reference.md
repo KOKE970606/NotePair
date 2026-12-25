@@ -118,6 +118,10 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 
 ### 原生贴纸和箭头
 
+开发版按 `sticker list` 的 `library` 选择图案。非方形贴纸的 `--size` 按长边计算，实际宽高看 `w` 和 `h`。旧手账里的图案仍可查看，新增时请使用当前列表里的编号。
+
+便利贴「⋯」里的「添加复制签」由用户操作。点签会复制整张贴的纯文字，包括折叠的要点。熊 CLI 改写原贴时保留签名，不提供改签或操作剪贴板的命令。
+
 `sticker import` 和 `sticker delete` 适用于个人版 0.6.14 起及开发版，个人版 0.6.13 和公开版 0.6.0 不支持。删除图案需要配套的主机和桌面端。
 
 | 命令 | 作用 |

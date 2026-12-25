@@ -907,6 +907,15 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     win.setPosition(Math.round(cursor.x - width * x), Math.round(top));
   }
 
+  ipcMain.handle('town:first-page', (event, data) => {
+    // 既有自动回归要在空画板上逐项创建记录。独立新用户验收不传这个参数。
+    if (process.argv.includes('--town-test')) return false;
+    if (!board || ownWindow(event) !== board || closing || rolloverPending || !data ||
+        ![data.width, data.height, data.planeX].every(Number.isSafeInteger)) return false;
+    const page = snapshot(board);
+    if (!page.editable || !page.firstPagePending || page.templateScope !== data.scope || page.today !== data.workDate) return false;
+    return store.openFirstPage(data);
+  });
   ipcMain.handle('town:get', event => {
     const win = ownWindow(event);
     if (!win) return null;
@@ -1000,9 +1009,9 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     store.stars?.(item.id, data.body);
   });
   // 一键复制：页面把整张贴的纯文本交过来，主进程写进系统剪贴板。
-  ipcMain.on('town:copy-text', (event, text) => {
-    if (!ownWindow(event) || typeof text !== 'string' || text.length > 200_000) return;
-    clipboard?.writeText(text);
+  ipcMain.handle('town:copy-text', (event, text) => {
+    if (!ownWindow(event) || typeof text !== 'string' || !text || text.length > 200_000 || !clipboard) return false;
+    try { clipboard.writeText(text); return true; } catch { return false; }
   });
   ipcMain.on('town:remove', (event, id) => {
     const win = ownWindow(event);

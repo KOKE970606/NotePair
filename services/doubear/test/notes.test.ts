@@ -26,6 +26,18 @@ const base = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+test('便利贴复制签只接受非空单行短签名，不接受另存的复制内容', () => {
+  const body = (copySign: unknown) => JSON.stringify({
+    version: 2, text: '第一天', marks: { v: 1, hl: {}, copySign }, images: [],
+  });
+  for (const name of [undefined, '给我的 AI', '📝 My note', 'a'.repeat(20)]) {
+    assert.equal(parseNoteBody(body(name), 2)?.body, body(name));
+  }
+  for (const bad of [null, '', ' ', 'a ', '\n', 'a\u0000b', 'a\nb', 'a\ud800', 'x'.repeat(21), { label: '复制', content: '隐藏正文' }]) {
+    assert.equal(parseNoteBody(body(bad), 2), null);
+  }
+});
+
 test('便利贴：稳定标识创建一次，重试不新建也不覆盖正文', async () => {
   const { root, db, notes } = await fresh();
   try {
@@ -358,7 +370,7 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     // 跳过空白日接力：Day 3 新建带 autoCarry 贴，跳过 Day 4/5，Day 6 打开时带到 Day 6，Day 4/5 仍为空
     notes.create('u1', base({
       opId: 'op-d3-new', noteId: 'note-carry-d3-0001', workDate: '2026-12-03', formatVersion: 2,
-      body: JSON.stringify({ version: 2, text: '跨空白日', marks: { v: 1, hl: {}, autoCarry: true, skipReview: true }, images: [] }),
+      body: JSON.stringify({ version: 2, text: '跨空白日', marks: { v: 1, hl: {}, autoCarry: true, skipReview: true, copySign: '复制清单' }, images: [] }),
       placement: { x: 88, y: 77, width: 260, height: 200, color: '#e4dff3', z: 1 },
     }));
     await notes.ensureAutoCarried('u1', '2026-12-06');
@@ -369,6 +381,7 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     assert.equal(day6[0].x, 40);
     assert.equal(day6[0].y, 38);
     assert.deepEqual(noteFlags(day6[0]), { autoCarry: true, skipReview: true });
+    assert.equal(JSON.parse(day6[0].body).marks.copySign, '复制清单');
 
     // 手动「带到今天」剥离 autoCarry 但保留 skipReview
     const manual = await notes.reuse('u1', {
@@ -378,6 +391,7 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     assert.ok('created' in manual && manual.created);
     const manualRow = notes.get('u1', 'note-manual-d7-01')!;
     assert.deepEqual(noteFlags(manualRow), { autoCarry: false, skipReview: true });
+    assert.equal(JSON.parse(manualRow.body).marks.copySign, '复制清单');
     assert.equal(manualRow.x, 40);
 
     // 手动「带到今天」无图涂鸦板也应剥离 autoCarry

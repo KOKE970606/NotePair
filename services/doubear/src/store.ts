@@ -202,6 +202,10 @@ export class DouBearStore {
   }
 
   private migrate(): void {
+    // 旧账号（包括从未写过或已清空的账号）升级时不补首日纸张。
+    if (!this.db.prepare('PRAGMA table_info(users)').all().some(row => row.name === 'first_page_pending')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN first_page_pending INTEGER NOT NULL DEFAULT 0');
+    }
     // 便利贴：按用户＋工作日列出、按日期找有内容的日子。旧库补表即可，不动旧数据。
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_notes_user_date ON notes(user_id, work_date, deleted)');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_note_revisions_user_note ON note_revisions(user_id, note_id, rev)');
@@ -253,7 +257,7 @@ export class DouBearStore {
   createUser(name: string, salt: string, hash: string): UserRow {
     const id = `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     this.db
-      .prepare('INSERT INTO users (id, name, salt, hash, created_at) VALUES (?, ?, ?, ?, ?)')
+      .prepare('INSERT INTO users (id, name, salt, hash, created_at, first_page_pending) VALUES (?, ?, ?, ?, ?, 1)')
       .run(id, name, salt, hash, this.now());
     return this.getUserById(id)!;
   }

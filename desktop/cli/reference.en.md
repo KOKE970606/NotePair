@@ -118,6 +118,10 @@ All three plans also take UTF-8 JSON via `--file` or `--stdin`. Only the latest 
 
 ### Native stickers and arrows
 
+In development builds, choose a design from the `library` returned by `sticker list`. For rectangular stickers, `--size` sets the longer side. Read `w` and `h` for actual dimensions. Legacy artwork remains visible in existing journals. Use a currently listed ID for new stickers.
+
+Users choose ⋯ → Add copy tab on a sticky note. Clicking the tab copies the whole note as plain text, including folded details. The CLI preserves the tab label when rewriting the note. It has no command to edit tabs or operate the clipboard.
+
 `sticker import` and `sticker delete` require personal edition 0.6.14+ or a development build. Personal edition 0.6.13 and public release 0.6.0 lack these commands. Deleting a design requires matching host and desktop versions.
 
 | Command | Effect |

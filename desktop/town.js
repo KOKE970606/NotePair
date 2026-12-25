@@ -683,10 +683,11 @@ const ICONS = {
   frame: '<path d="M5.4 3.6 18.6 3.4 19 20.4 5 20.6Z"/><path class="shade" d="M7.6 5.8 16.4 5.6 16.6 15.2 7.6 15.4Z"/><path class="tape" d="M9.2 2.4 15 2.2 15 4.8 9.2 5Z"/>',
   // 旋转贴纸：略歪的蜂蜜黄圆贴纸底 + 晴蓝粗弯弧 + 亮橘红箭头与两笔俏皮动感线（不用熊的粉色）。
   rotate: '<path d="M12.3 2.1C18.5 1.8 22.7 5.8 22.4 12.1 22.2 18.2 18 22.4 11.7 22.1 5.6 21.8 1.5 17.8 1.8 11.7 2 5.9 6.3 2.3 12.3 2.1Z" fill="#ffe178" stroke="#6f5a43" stroke-width="1.35" stroke-linejoin="round"/><path d="M17.3 12.8a5.4 5.4 0 1 1 -2.2 -5.2" fill="none" stroke="#4a97d2" stroke-width="2.35" stroke-linecap="round"/><path d="M12.6 5 16.4 7.7 13.1 10.4Z" fill="#e05832" stroke="#6f5a43" stroke-width=".95" stroke-linejoin="round"/><path d="M18.9 5.5l1.9-1.2M19.8 8.2l2.1-.2" fill="none" stroke="#e05832" stroke-width="1.45" stroke-linecap="round"/>',
-  // 复制：后面一张浅色的纸，前面一张带字的，像复写纸揭下来一张。
   star: '<path class="gold" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/>',
   unstar: '<path class="gold" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/><path class="red" d="M4.2 19.6 19.8 4.6"/>',
-  copy: '<path class="shade" d="M4.4 3.8 14.8 3.4 15.2 15.8 4.8 16.2Z"/><path d="M8.6 7.6 19.4 7.2 19.8 20.4 9 20.8Z"/><path class="line" d="M11.4 11.4h5.4M11.6 14.2h4.6M11.6 17h3.4"/>',
+  copySignAdd: '<path class="tape" d="M2.6 5.5 21 5l-1.7 3.8 2 3-1.5 3.2 1.8 3.3-18.8.5 1.6-3.3-1.8-3.2 1.7-3.5Z"/><path d="M8.5 11.9h7M12 8.3v7"/>',
+  copySignEdit: '<path class="gold" d="M4 16.5 16.5 4l3.2 3.1L7 19.7l-4 1Z"/><path d="m14.5 6 3.1 3.1M11.2 19.8l9.3-.4"/>',
+  copySignRemove: '<path class="tape" d="M2.6 5.5 21 5l-1.7 3.8 2 3-1.5 3.2 1.8 3.3-18.8.5 1.6-3.3-1.8-3.2 1.7-3.5Z"/><path d="m8.3 12.2 7.8-.3"/>',
   // 只看清单：一张纸下半截折到后面，红箭头往上收。
   tuck: '<path d="M4.4 3.8 19.6 3.4 19.9 12 4.6 12.4Z"/><path class="line" d="M7 6.8h9M7 9.4h6.2"/><path class="shade" d="M4.6 12.4 19.9 12 18.8 15.2 5.6 15.6Z"/><path class="red" d="M12.2 21.2V17.6M10 19.4l2.2-2.2 2.2 2.2"/>',
   // 全部摊开：折着的纸拉直，红箭头往下抽。
@@ -1017,7 +1018,6 @@ function menuEntries(item) {
     if (item.kind === 'note' && !tape) {
       foldEntry(item, entries);
       if (state?.accountEditable) starEntry(item, entries);
-      entries.push(['copy', actionWord('copy'), () => copyNote(item.id)]);
       entries.push(['reuse', actionWord('bring'), () => void reuseHistory(item.id)]);
     }
     if (item.kind === 'photo') entries.push(['original', actionWord('original'), () => showOriginal(item.id)]);
@@ -1027,7 +1027,8 @@ function menuEntries(item) {
     foldEntry(item, entries);
     starEntry(item, entries);
     flagEntries(item, entries);
-    entries.push(['copy', actionWord('copy'), () => copyNote(item.id)]);
+    const entry = formalEditors.get(item.id);
+    if (entry && state.paperExtras !== false && entry.instance.canEdit) window.firstCopySigns.append(entry, entries);
   }
   if (item.kind === 'photo') {
     entries.push(['original', actionWord('original'), () => showOriginal(item.id)]);
@@ -1045,25 +1046,6 @@ function foldEntry(item, entries) {
   entries.push(allTucked
     ? ['untuck', actionWord('unfold'), () => formalEditors.get(item.id)?.instance?.setAllFolds(false)]
     : ['tuck', actionWord('checklist'), () => formalEditors.get(item.id)?.instance?.setAllFolds(true)]);
-}
-/** 一键复制：整张贴的纯文本，收起的要点也在；☐ ☑ • 1. 和缩进照原样，标题和胶带的记号去掉。 */
-function copyNote(id) {
-  const entry = formalEditors.get(id);
-  if (!entry) return;
-  api.copyText?.(entry.instance.copyText());
-  // 不出「已复制」：纸面上揭起一层薄影再落下，像揭下一张复写纸。
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const box = entry.node.getBoundingClientRect();
-  const sheet = document.createElement('div');
-  sheet.className = 'copy-sheet';
-  Object.assign(sheet.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
-  sheet.style.setProperty('--paper', paperTint(entry.node.dataset.paper || '#fff0ad'));
-  document.body.append(sheet);
-  sheet.animate([
-    { opacity: .7, transform: 'none' },
-    { opacity: .55, transform: 'translate(-5px, -9px) rotate(-2.5deg)', offset: .45 },
-    { opacity: 0, transform: 'translate(-3px, -14px) rotate(-3.5deg)' },
-  ], { duration: 520, easing: 'cubic-bezier(.3, .7, .4, 1)' }).finished.finally(() => sheet.remove());
 }
 function toolsFor(item) {
   const tools = document.createElement('div'); tools.className = 'tools';
@@ -1149,6 +1131,7 @@ async function mountFormalEditor(node, item, editor) {
   });
   entry.instance = instance;
   watchBlank(editor);
+  entry.copyText = () => entry.instance.copyText();
   formalEditors.set(item.id, entry);
   node._formal = entry;
   editor.addEventListener('compositionstart', () => api.composition({ id: item.id, active: true }));
@@ -1195,18 +1178,20 @@ function syncFormalEntry(item) {
   entry.editor.contentEditable = String(state.editable && !isHistory() && !detachedHere);
   // 正在输入的贴由编辑器自己守住 DOM；这里只同步记录。
   entry.instance.sync(item.body ?? '', item.formatVersion);
+  if (!isTape(item)) window.firstCopySigns.sync(entry);
 }
 document.addEventListener('keydown', (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.isComposing) return;
   const host = document.activeElement?.closest?.('.note[data-id]');
   const entry = host && formalEditors.get(host.dataset.id);
-  if (!entry) return;
+  if (!entry || !entry.editor.contains(document.activeElement)) return;
   const key = event.key.toLowerCase();
   if (key !== 'z' && key !== 'y') return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if (key === 'z' && !event.shiftKey) entry.instance.undo();
   else entry.instance.redo();
+  window.firstCopySigns.sync(entry);
 }, true);
 
 function stageImages(id, job, finished) {

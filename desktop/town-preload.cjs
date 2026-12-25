@@ -11,7 +11,8 @@ contextBridge.exposeInMainWorld('doubearTown', {
   patch: data => ipcRenderer.send('town:patch', data),
   remove: id => ipcRenderer.send('town:remove', id),
   // 一键复制整张贴（含收起的要点）的纯文本。
-  copyText: text => ipcRenderer.send('town:copy-text', text),
+  copyText: text => ipcRenderer.invoke('town:copy-text', text),
+  openFirstPage: data => ipcRenderer.invoke('town:first-page', data),
   // 过去的日子补星：只改星的正文。
   stars: data => ipcRenderer.send('town:stars', data),
   // 整理卡「想记住」那一条点了淡星：寄进知识库。

@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { reviewLanguage, type ReviewLanguage } from './review-language.ts';
 import type { Summary, Summarizer } from './model.ts';
 import { NoteStore, drinkLine, isDrinkColor, isSketchColor, noteFlags, noteView, parseNoteBody } from './notes.ts';
+import { blankFirstNote } from './first-page.ts';
 import { RETRY_MAX, retryNextAt } from './retry.ts';
 
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
@@ -143,7 +144,7 @@ export class NoteReview {
       }
     }
     for (const row of rows) {
-      if (noteFlags(row).skipReview) continue;
+      if (noteFlags(row).skipReview || blankFirstNote(row)) continue;
       if (isSketchColor(row.color)) {
         if (row.format_version !== 1) continue;
         const before = row.sketch_before_review;

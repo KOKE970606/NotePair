@@ -133,6 +133,7 @@ function receiveTownState(next) {
   if (!next) { townOpening?.failed(); return; }
   render(next);
   townOpening?.painted(next);
+  window.firstMeeting?.receive(next);
 }
 api.onState(receiveTownState);
 api.onFocus(id => focusEditor(id));

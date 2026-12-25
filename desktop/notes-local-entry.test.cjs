@@ -66,6 +66,7 @@ test('preload 只暴露固定业务操作，不给任意 URL/路径/代码执行
       'offerPhoto',
       'openKb',
       'openHandbook',
+      'openFirstPage',
       'openPhotos',
       'openOriginal',
       'passThrough',
@@ -280,6 +281,7 @@ test('Windows 预组装使用应用清单，小镇与动画文件齐全', () => 
   assert.match(build, /foreach \(\$entry in \$pkg\.build\.files\)/);
   const files = [
     'notes-local.cjs', 'town.html', 'town.js',
+    'town-welcome.css', 'town-welcome.js', 'town-copy-sign.js', 'town-copy-sign.css', 'town-example.js',
     'town-drinks.js', 'town-stamps.js', 'town-calendar.js', 'town-kit.js', 'town-sheets.js', 'town-float.js', 'town-boot.js',
     'note-editor.js', 'photo-card.js',
     'fx-layer.cjs', 'fx-preload.cjs', 'fx.html', 'fx.css', 'fx.js', 'feel.json',
@@ -462,7 +464,7 @@ test('相纸原图飞出/飞回保持 ⋯ 展开、手账风吸附样式浮盘�
   assert.match(townCss, /#originalPhoto\.is-open::backdrop/);
 });
 
-test('复制出去的样子（用户 11-25）：「⋯」里的复制和选中复制共用一份规则，勾选框、要点、序号、缩进留着，标题和胶带的记号去掉', async () => {
+test('复制签和选中复制共用一份规则，勾选框、要点、序号、缩进留着，标题和胶带的记号去掉', async () => {
   const { copyableText } = await import(require('node:url').pathToFileURL(path.join(__dirname, 'note-editor', 'shared.js')).href);
   assert.equal(
     copyableText('❖标题\n☐ 待办\n◐ ❖做到一半的标题\n　　• 要点\n1. 第一件\n〓②分段\n☑ ❖勾过的标题\n\n'),
@@ -470,7 +472,7 @@ test('复制出去的样子（用户 11-25）：「⋯」里的复制和选中�
   );
   const TOWN = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
   const WRITE = fs.readFileSync(path.join(__dirname, 'note-editor', 'write.js'), 'utf8');
-  assert.match(TOWN, /entry\.instance\.copyText\(\)/, '「⋯」里的复制走编辑器的 copyText');
+  assert.match(TOWN, /entry\.instance\.copyText\(\)/, '复制签走编辑器的 copyText');
   assert.match(WRITE, /addEventListener\('copy'/, '选中复制有自己的处理');
   assert.doesNotMatch(TOWN, /function noteCopyText/, '规则只留一份');
 });

@@ -72,7 +72,7 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
     data: JSON.stringify({ shapes: [{ id: 'a', text: '下雨' }, { id: 'b', text: title }], edges: [{ fromId: 'a', toId: 'b' }] }) });
   const a = await sketch('搭棚'), b = await sketch('改在室内');
   const star = await call('sketch star', { id: a.id, version: a.version });
-  const bear = await call('sticker add', { art: 'bear-pencil', sketch: a.id, version: star.version,
+  const bear = await call('sticker add', { art: 'you-flight', sketch: a.id, version: star.version,
     x: 45, y: 66, size: 48, key: 'umbrella' });
   assert.ok(bear.changed);
   const arrange = items => call('board arrange', {
@@ -120,7 +120,7 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.equal((await call('note read', { id: n.id })).note.tasks[0].urgent, true);
   const reread = (await call('sketch read', { id: a.id })).sketch;
   assert.equal(reread.starred, true);
-  assert.equal(reread.shapes.find(s => s.kind === 'sticker').art, 'bear-pencil');
+  assert.equal(reread.shapes.find(s => s.kind === 'sticker').art, 'you-flight');
   assert.equal((await call('sticker list')).stickers.length, 1);
   assert.equal((await list()).length, 0);
 
@@ -297,7 +297,7 @@ test('隔离手账：勾选、排两板、贴原生箭头、加星、找图和�
   assert.equal(confirmed.removed, 3);
   assert.equal(await contains(), false);
   assert.ok(!(await readBoard()).shapes.some(s => s.art === art));
-  assert.ok((await readBoard()).shapes.some(s => s.art === 'bear-pencil'));
+  assert.ok((await readBoard()).shapes.some(s => s.art === 'you-flight'));
   assert.ok(!(await call('sticker list')).stickers.some(s => s.art === art));
   const unused = await sticker('import', '--file', file);
   assert.equal(unused.name, '参考图.gif');
