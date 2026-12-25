@@ -1,6 +1,6 @@
 // Drive 桌面版只负责搬运。目录内没有可执行入口、路径清单或可覆盖的公共索引。
 import { createHash, randomBytes } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
@@ -43,25 +43,41 @@ export function folderPath(path: unknown, root: string) {
 }
 
 async function directory(folder: string) {
-  let cursor = parse(folder).root;
+  const root = parse(folder).root;
+  let cursor = root;
+  const dirs: BigIntStats[] = [];
   for (const part of folder.slice(cursor.length).split(sep)) {
     cursor = join(cursor, part);
-    const stat = await lstat(cursor);
+    const stat = await lstat(cursor, { bigint: true });
     if (!stat.isDirectory() || stat.isSymbolicLink()) return invalid();
+    dirs.push(stat);
   }
   if (relative(folder, await realpath(folder))) return invalid();
   const stat = await lstat(folder, { bigint: true });
-  return [stat.dev, stat.ino].join('/');
+  const last = dirs.at(-1)!;
+  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.dev !== last.dev || stat.ino !== last.ino) return invalid();
+  // Windows 的 DriveFS 虚拟卷从盘根到普通文件均报告零链接。仅在整条路径同卷且身份有效时接受。
+  if (win && stat.nlink === 0n) {
+    dirs.unshift(await lstat(root, { bigint: true }));
+    if (stat.dev <= 0n || dirs.some(d => !d.isDirectory() || d.isSymbolicLink() ||
+        d.nlink !== 0n || d.dev !== stat.dev || d.ino <= 0n)) return invalid();
+    return { key: [stat.dev, ...dirs.map(d => d.ino)].join('/'), zeroDev: stat.dev };
+  }
+  return { key: [stat.dev, stat.ino].join('/'), zeroDev: undefined };
 }
 
 // 先看目录项、再查打开的句柄。限长读取，不跟随链接，不接受硬链接或设备。
-async function readRegular(path: string, max: number) {
+async function readRegular(path: string, max: number, zeroDev: bigint | undefined) {
   const before = await lstat(path, { bigint: true });
-  if (!before.isFile() || before.nlink !== 1n || before.size <= 0 || before.size > max) return invalid();
+  if (!before.isFile() || before.isSymbolicLink() || before.size <= 0 || before.size > max) return invalid();
+  if (zeroDev === undefined ? before.nlink !== 1n :
+      before.nlink !== 0n || before.dev !== zeroDev || before.ino <= 0n) return invalid();
+  const same = (s: BigIntStats) => s.isFile() && !s.isSymbolicLink() && s.ino === before.ino &&
+    s.dev === before.dev && s.size === before.size && s.nlink === before.nlink;
   const file = await open(path, constants.O_RDONLY | (win ? 0 : constants.O_NOFOLLOW));
   try {
     const stat = await file.stat({ bigint: true });
-    if (!stat.isFile() || stat.ino !== before.ino || stat.dev !== before.dev || stat.size !== before.size || stat.nlink !== 1n) return invalid();
+    if (!same(stat)) return invalid();
     const bytes = Buffer.alloc(Number(stat.size));
     let n = 0;
     while (n < bytes.length) {
@@ -69,6 +85,7 @@ async function readRegular(path: string, max: number) {
       if (!bytesRead) return invalid();
       n += bytesRead;
     }
+    if (zeroDev !== undefined && (!same(await file.stat({ bigint: true })) || !same(await lstat(path, { bigint: true })))) return invalid();
     return bytes;
   } finally { await file.close(); }
 }
@@ -108,11 +125,11 @@ export async function pairFolder(path: unknown, root: string, known: Set<string>
     if (!plain || (!id && !classify(name))) invalid();
     if (id && known.has(id)) found.add(id);
   });
-  if (found.size > 1 || identity !== await directory(folder)) return invalid();
+  if (found.size > 1 || identity.key !== (await directory(folder)).key) return invalid();
   const space = found.size ? [...found][0] : randomBytes(16).toString('hex');
   const pathId = join(folder, anchorName(space));
   if (!found.size) await exclusive(pathId, marker);
-  if (!(await readRegular(pathId, marker.length)).equals(marker)) return invalid();
+  if (!(await readRegular(pathId, marker.length, identity.zeroDev)).equals(marker)) return invalid();
   return { folder, space };
 }
 
@@ -121,8 +138,8 @@ export async function openFolder(target: Target, root: string, active: () => boo
   const identity = await directory(folder);
   const markerPath = join(folder, anchorName(target.space));
   const guard = async () => {
-    if (!active() || identity !== await directory(folder) ||
-        !(await readRegular(markerPath, marker.length)).equals(marker) || !active()) invalid();
+    if (!active() || identity.key !== (await directory(folder)).key ||
+        !(await readRegular(markerPath, marker.length, identity.zeroDev)).equals(marker) || !active()) invalid();
   };
   await guard();
   const events: Files = new Map(), blobs: Files = new Map();
@@ -143,7 +160,7 @@ export async function openFolder(target: Target, root: string, active: () => boo
     for (const name of files.get(hash) ?? []) {
       await guard();
       try {
-        const data = await readRegular(join(folder, name), files === events ? MAX_EVENT : NOTE_ASSET_MAX);
+        const data = await readRegular(join(folder, name), files === events ? MAX_EVENT : NOTE_ASSET_MAX, identity.zeroDev);
         if (sha(data) === hash) {
           if (files === blobs) verified.add(hash);
           return data;

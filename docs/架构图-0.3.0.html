@@ -157,7 +157,7 @@ footer { color: var(--soft); font-size: 13px; }
         </g>
       </svg>
     </div>
-    <figcaption><code>published</code> 表示已放进本机目录。到另一台看 <code>received</code> 和实际记录才能确认收到。目录保留明文历史，仅限本人使用。</figcaption>
+    <figcaption>Google Drive 虚拟盘报告零链接时，主机会逐级核对卷和文件身份。<code>published</code> 表示已放进本机目录。到另一台看 <code>received</code> 和实际记录才能确认收到。目录保留明文历史，仅限本人使用。</figcaption>
   </figure>
   <p>每机按账号和配对标志记录条目映射、版本回执及项目指纹。仅交换通过校验的便利贴、任务、对话记手账成品、涂鸦板及附图、相纸与墙归档副本、标签和批注。先核对停用标志，缺父版本、缺附件或当天画板已满则等待重试。停用条目不重建，不远程删除已有本机副本。两边都改时分开保留。SQLite、凭证、机器路径、桌面布局、源码和原始对话不随目录传输。</p>
   <p><strong>个人分支 · 对话记手账</strong>　正式单机版「我的 AI」→ 本机口令保护的 <code>/api/admin/work-journal</code>。GET 查开关、进度和计数。POST 分别处理 <code>workJournal</code>、<code>workLark</code> 开关组合和按两项数量清理当前账号旧报告。两项授权默认关闭，原开关不继承。熊 CLI 通过 <code>work status</code>、<code>work start</code>、<code>work clear-reports</code> 核对和操作。清理需单独确认。旧报告不再生成。</p>
