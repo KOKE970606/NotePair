@@ -16,6 +16,7 @@ const line = (s: string) => s.replace(/\s+/gu, ' ').trim();
 const normalized = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/gu, '').replace(/[。.!！?？,，;；]+$/u, '');
 const key = (s: string) => createHash('sha256').update(normalized(s)).digest('hex');
 const units = (s: string) => Array.from(s).reduce((n, c) => n + (c.charCodeAt(0) < 128 ? .56 : 1), 0);
+export const specificTask = (label: string) => units(normalized(label).replace(/[^\p{L}\p{N}]/gu, '')) >= 6;
 type Tasks = Map<string, { label: string; progress: number }>;
 type Paper = { note_id: string; auto_rev: number; body: string | null; present: number };
 type Box = { x: number; y: number; width: number; height: number };
@@ -40,7 +41,7 @@ function unpack(body: string) {
   return { title: head.slice(1), facts, tasks };
 }
 
-function diagram(title: string, steps: string[]) {
+export function diagram(title: string, steps: string[]) {
   // 普通可拖动的框和真正锚定在框上的箭头。编号、手绘种子固定，重放不会改变笔迹。
   const shapes = steps.map((text, i) => ({
     id: 's' + i, kind: 'rect', text, x: 54, y: 60 + i * 104, w: 352, h: 60,
@@ -57,7 +58,7 @@ function diagram(title: string, steps: string[]) {
 }
 
 // 主机看不到当前窗口。按默认画板宽度略留余量，从最靠上的空位开始找，只取其他原件的几何数据。
-function position(db: DatabaseSync, user: string, date: string, width: number, height: number) {
+export function position(db: DatabaseSync, user: string, date: string, width: number, height: number) {
   const occupied = db.prepare(`SELECT x,y,width,height,color FROM notes WHERE user_id=? AND work_date=? AND deleted=0
     UNION ALL SELECT json_extract(body,'$.x'),json_extract(body,'$.y'),json_extract(body,'$.w'),json_extract(body,'$.h'),NULL
     FROM board_stickers WHERE user_id=? AND work_date=? AND body IS NOT NULL`).all(user, date, user, date) as (Box & { color?: string })[];
@@ -74,7 +75,7 @@ function position(db: DatabaseSync, user: string, date: string, width: number, h
     const dy = Math.max(0, Math.ceil((p.width * s + (p.height + 2 * extra) * c - p.height) / 2));
     occupied.push({ x: p.x - dx, y: p.y - dy, width: p.width + 2 * dx, height: p.height + Math.max(2 * dy, extra + dy) });
   }
-  const gap = 24, room = 980;
+  const gap = 24, room = Math.max(980, width + 40);
   for (const p of occupied) p.x = Math.min(p.x, Math.max(0, room - p.width));
   occupied.sort((a, b) => a.x - b.x);
   const rows = new Set([28, ...occupied.map(p => Math.ceil(p.y + p.height + gap))]);
@@ -96,6 +97,7 @@ const intact = `n.deleted=0 AND n.work_date=p.work_date AND n.row_version=p.auto
   AND NOT EXISTS (SELECT 1 FROM note_reuses r WHERE r.user_id=p.user_id AND r.source_id=p.note_id)`;
 const papers = 'work_papers p JOIN notes n ON n.user_id=p.user_id AND n.note_id=p.note_id';
 const tasks = papers + ' JOIN work_tasks t ON t.user_id=p.user_id AND t.note_id=p.note_id';
+export { key as workKey, intact as workIntact };
 
 export function createWorkPaper(db: DatabaseSync, notes: NoteStore, user: string) {
   if (!user || notes.db !== db) throw Error('手账账号或数据库不符');
@@ -118,7 +120,7 @@ export function createWorkPaper(db: DatabaseSync, notes: NoteStore, user: string
     // 标题有变时，须有足够具体的同名事项，且所有命中的事项都指向同一主题。
     const matches = new Set<string>();
     for (const [id, { label }] of incoming) {
-      if (units(normalized(label).replace(/[^\p{L}\p{N}]/gu, '')) < 6) continue;
+      if (!specificTask(label)) continue;
       const found = db.prepare(`SELECT DISTINCT p.topic_id FROM ${tasks} WHERE p.user_id=? AND p.scope=? AND t.task_key=? LIMIT 2`)
         .all(user, scope, id);
       for (const row of found) matches.add(String(row.topic_id));
@@ -126,7 +128,7 @@ export function createWorkPaper(db: DatabaseSync, notes: NoteStore, user: string
     return matches.size === 1 ? [...matches][0] : titleKey;
   }
 
-  function apply(date: string, scope: string, topic: WorkTopic): void {
+  function apply(date: string, scope: string, topic: WorkTopic, onPaper?: (noteId: string) => void): void {
     const title = line(topic.title).replace(/^[❖#]+\s*/u, '');
     if (!isValidDateKey(date) || !scope.trim() || !normalized(title)) throw Error('手账日期、来源或主题无效');
     const incoming: Tasks = new Map();
@@ -181,6 +183,7 @@ export function createWorkPaper(db: DatabaseSync, notes: NoteStore, user: string
         });
         if ('error' in result) throw Error('手账原件保存冲突');
       }
+      if (items) onPaper?.(noteId);
     }
 
     const paper = lookup('note');

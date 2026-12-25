@@ -18,6 +18,10 @@ const boolFields = ['autoCarry', 'skipReview'];
 const commands = new Map([
   ['status', []],
   ['review status', []],
+  ['sync status', []],
+  ['sync enable', ['folder', 'confirm']],
+  ['sync now', []],
+  ['sync disable', ['confirm']],
   ['work status', []],
   ['work start', ['confirm', 'lark']],
   ['work clear-reports', ['confirm', 'days', 'weeks']],
@@ -283,13 +287,15 @@ async function organizeKnowledge(notes, input, expectedOwnerId, check) {
   return { knowledge };
 }
 
-function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, photoArchive, workJournal, reviewStatus, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
+function createPen({ notes, town, desktopTray, nativeImage, available, requestQuit, photoArchive, workJournal, reviewStatus, folderSync, interfaceLanguage = () => 'zh-CN', now = () => new Date() }) {
   const photos = createPhotoCommands({ notes, town, nativeImage });
   const stickers = createStickerCommands({ notes, town, version, nativeImage, interfaceLanguage });
   return async (input, connected = () => true, afterReply) => {
     validate(input);
-    if (input.command === 'review status') {
-      if (!reviewStatus) throw Error('每日整理进度仅限已安装的定制单机版');
+    const sync = input.command.startsWith('sync ');
+    if (sync || input.command === 'review status') {
+      if (sync && !folderSync) throw Error(require('./cli/doubear.cjs').SYNC_ERRORS[404]);
+      if (!sync && !reviewStatus) throw Error('每日整理进度仅限已安装的定制单机版');
       // snapshot 会在跨日时加载当天手账。只核对已验证的账号，查询本身不触发换日或自动带入。
       const owner = notes.getVerifiedUserId();
       const check = () => {
@@ -297,6 +303,31 @@ function createPen({ notes, town, desktopTray, nativeImage, available, requestQu
           throw Error('当前账号或连接不可用，请先核对单机版');
       };
       check();
+      if (sync) {
+        const { syncRequest, syncReceipt, SYNC_ERRORS } = require('./cli/doubear.cjs');
+        const body = syncRequest(input);
+        // 编辑队列本来会稍等片刻再送稿。主动同步时给它一秒，超时也不催交、不打断输入。
+        if (body?.action === 'now') {
+          for (let i = 0; i < 10 && !notes.readyForUpgrade(); i++) {
+            await new Promise(done => setTimeout(done, 100));
+            check();
+          }
+        }
+        const pending = !notes.readyForUpgrade();
+        let status, progress;
+        try {
+          const response = await folderSync({
+            signal: AbortSignal.timeout(10000),
+            ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+              : { method: 'GET' }),
+          });
+          status = response.status;
+          if (status === 200) progress = await response.json();
+        } catch { throw Error(SYNC_ERRORS.unknown); }
+        check();
+        if (status !== 200) throw Error(Object.hasOwn(SYNC_ERRORS, status) ? SYNC_ERRORS[status] : SYNC_ERRORS.unknown);
+        return syncReceipt(progress, input.command, pending || !notes.readyForUpgrade());
+      }
       let result;
       try {
         const response = await reviewStatus();

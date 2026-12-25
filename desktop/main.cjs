@@ -850,7 +850,10 @@ app.whenReady().then(async () => {
   if (!gotLock) return;
   setupLanguages();
   const archiveEnabled = solo && app.isPackaged && !soloCheck &&
-    !process.argv.some(arg => /^--(?:user-data-dir|town-test|solo-check)(?:=|$)/.test(arg));
+    !process.argv.some(arg => /^--(?:user-data-dir|town-test|solo-check|first-day-check)(?:=|$)/i.test(arg));
+  // 文件夹授权只属于日用的个人单机版。检核副本即使带有已启用的设置也不访问同步目录。
+  const folderSyncEnabled = archiveEnabled && !config.officialUpdate && process.platform === 'win32' &&
+    !process.env.DOUBEAR_VERIFY_LOCAL_SOLO && !process.env.DOUBEAR_TEST_USER_DATA && !process.env.DOUBEAR_CHECK;
   // 退出时装好的新版只在用户主动打开后核验。离线或未登录先照常使用，不误判为启动失败。
   if ((solo || client) && config.officialUpdate && !confirmingBuild) {
     const base = process.env.LOCALAPPDATA, exe = process.execPath;
@@ -868,6 +871,7 @@ app.whenReady().then(async () => {
       personal = await startSolo({
         // 检核副本没有读取真实生图的能力。
         nativeImage: archiveEnabled ? nativeImage : null,
+        folderSync: folderSyncEnabled,
         runtime: soloCheck ? process.env.DOUBEAR_CHECK_NODE : path.join(process.resourcesPath, 'node.exe'),
         base: soloCheck ? path.resolve(__dirname, '..') : process.resourcesPath,
         root: path.join(publicRoot, 'journal'),
@@ -1048,7 +1052,9 @@ app.whenReady().then(async () => {
       pen = await openPen(app.getPath('userData'), {
         interfaceLanguage: () => languages.locale,
         requestQuit: requestQuitFromPen,
-        // 只交给 CLI 这个动作。不能传入主机地址、路径、凭据或其余设置。
+        // 各命令只能使用自己的固定接口。只有开启文件夹同步时才传入用户确认的本机目录。
+        folderSync: folderSyncEnabled ? init => personal.fetch(personal.url + '/api/admin/folder-sync',
+          { ...init, headers: { ...init.headers, 'x-notepair-cli': '1' } }) : undefined,
         photoArchive: archiveEnabled ? init => personal.fetch(personal.url + '/api/admin/photo-archive', init) : undefined,
         workJournal: archiveEnabled ? init => personal.fetch(personal.url + '/api/admin/work-journal', init) : undefined,
         reviewStatus: archiveEnabled && !config.officialUpdate ? () => personal.fetch(personal.url + '/api/admin/background',

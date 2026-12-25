@@ -211,7 +211,7 @@ function version(stat: BigIntStats) {
     ? [stat.dev, stat.ino, stat.birthtimeNs, stat.mtimeNs, stat.ctimeNs, stat.size].join(':') : '';
 }
 
-async function select(path: string, source: Source, expected: string) {
+async function select(path: string, source: Source, expected: string, continuing: () => boolean) {
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const stat = await file.stat({ bigint: true });
@@ -221,6 +221,7 @@ async function select(path: string, source: Source, expected: string) {
     const stream = file.createReadStream({ autoClose: false, end: Number(stat.size) - 1, highWaterMark: 128 * 1024 });
     let carry = '', skipping = false;
     for await (const part of stream.setEncoding('utf8')) {
+      if (!continuing()) return;
       const pieces = part.split('\n');
       for (let i = 0; i < pieces.length; i++) {
         if (!skipping && carry.length + pieces[i].length > 512 * 1024) {
@@ -248,16 +249,17 @@ export function createWorkSources(options: Options = {
   antigravityHomes: ['antigravity', 'antigravity-cli'].map(name => join(homedir(), '.gemini', name)),
 }) {
   const cache = new Map<string, { version: string; data: Selection }>();
-  return async (): Promise<Selection> => {
+  return async (continuing = () => true): Promise<Selection> => {
     const active = new Set<string>(), roots = new Set<string>(), events: WorkEvent[] = [];
     for await (const [source, path] of transcripts(options)) {
+      if (!continuing()) return { roots: [], events: [] };
       try {
         if (active.has(path)) continue;
         const key = version(await lstat(path, { bigint: true }));
         if (!key || relative(path, await realpath(path))) continue;
         active.add(path);
         const previous = cache.get(path);
-        const data = previous?.version === key ? previous.data : await select(path, source, key);
+        const data = previous?.version === key ? previous.data : await select(path, source, key, continuing);
         if (!data) continue;
         cache.set(path, { version: key, data });
         for (const event of data.events) events.push({ ...event });

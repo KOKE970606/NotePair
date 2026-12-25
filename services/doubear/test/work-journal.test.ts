@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { copyFile, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { FetchLike } from '../src/gateway.ts';
+import { createFolderSync } from '../src/folder-sync.ts';
+import { createFolderWork } from '../src/folder-work.ts';
 import { readModelCalls } from '../src/ledger.ts';
 import { saveReviewLanguage } from '../src/review-language.ts';
 import { loadSettings, savePersonalModel } from '../src/settings.ts';
 import { DouBearStore } from '../src/store.ts';
 import { createWorkJournal } from '../src/work-journal.ts';
+import { createWorkPaper, type WorkTopic } from '../src/work-paper.ts';
+import { localFingerprint } from '../src/work-privacy.ts';
 import { NoteStore, noteView } from '../src/notes.ts';
 import type { WorkEvent } from '../src/work-sources.ts';
 
@@ -72,6 +77,207 @@ async function fixture(t: TestContext) {
   }
   return { mock, db, notes, root, create, job, request, step };
 }
+
+async function computer(t: TestContext, user: string) {
+  const { mock, notes, root, create } = await fixture(t);
+  const sync = createFolderSync({ root, notes, user, prepare: async () => { await journal.prepareFolder(); } });
+  const folder = await mkdtemp(join(tmpdir(), 'np-work-drive-'));
+  t.after(async () => { sync.stop(); await rm(folder, { recursive: true, force: true }); });
+  const path = join(root, 'Private-' + user);
+  const scope = localFingerprint(path);
+  mock.events[0].scope = scope;
+  const journal = create({
+    user, folderSync: sync.enabled,
+    scan: async () => { mock.scans++; return { roots: [path], events: mock.events }; },
+    git: async (_roots: string[], projects?: Map<string, string>) => {
+      if (sync.enabled()) projects!.set(scope, 'd'.repeat(64));
+      else assert.equal(projects, undefined);
+      return [];
+    },
+  });
+  async function enable() {
+    assert.equal(await sync.control({ action: 'enable', folder, confirm: true }), 200);
+    await sync.tick();
+  }
+  async function mirror(to: string) {
+    await sync.tick(true);
+    assert.equal(sync.status().issue, null);
+    for (const name of await readdir(folder)) {
+      await copyFile(join(folder, name), join(to, name));
+      if (name.endsWith('.json')) assert.doesNotMatch(await readFile(join(folder, name), 'utf8'),
+        /Private-|first-owner|second-owner|sk-cp-|能用水彩|先做两版|[A-Z]:\\/);
+    }
+  }
+  const list = () => notes.listByDate(user, mock.day);
+  const old = createHash('sha256').update(JSON.stringify([false, scope])).digest('hex');
+  function paper(state: WorkTopic['tasks'][number]['state'], text = '确定检票顺序。') {
+    createWorkPaper(notes.db, notes, user).apply(mock.day, old, {
+      title: '车站检票', text, tasks: [{ label: '核对进站和检票顺序', state }],
+      diagram: ['到达车站', '核对车票', '进入站台'],
+    });
+  }
+  return { journal, mock, notes, user, sync, scope, folder, enable, mirror, list, paper };
+}
+
+test('两库两目录接续旧工作贴，不同本机项目路径首次识别后复用已收原件，新材料才消耗订阅', async t => {
+  const a = await computer(t, 'first-owner'), b = await computer(t, 'second-owner');
+  await a.journal.setEnabled(true, false);
+  await a.journal.tick();
+  assert.equal(a.mock.requests.length, 1);
+  const local = a.list()[0].note_id;
+  await a.enable();
+  await b.enable();
+  await a.journal.tick();
+  assert.equal(a.mock.requests.length, 1);
+  assert.equal(a.list()[0].note_id, local);
+  const meta = createFolderWork(a.notes, a.user).describe(local)!;
+  assert.equal(meta.project, 'd'.repeat(64));
+  assert.equal(meta.seen.length, 1);
+  await a.mirror(b.folder);
+  await b.sync.tick(true);
+  assert.equal(b.sync.status().issue, null);
+  assert.equal(b.list().length, 1);
+  const imported = b.list()[0].note_id;
+  assert.notEqual(imported, local);
+  assert.deepEqual(createFolderWork(b.notes, b.user).describe(imported), meta);
+  await b.journal.setEnabled(true, false);
+  await b.journal.tick();
+  assert.equal(b.mock.quota + b.mock.requests.length, 0);
+  b.mock.events.push({ ...b.mock.events[0], time: b.mock.events[0].time + 5000, user: '需要试印' });
+  b.mock.now += 60 * minute;
+  await b.journal.tick();
+  assert.equal(b.mock.requests.length, 1);
+  assert.equal(b.list().length, 1);
+  assert.equal(b.list()[0].note_id, imported);
+  assert.match(b.list()[0].body, /更喜欢深蓝.*等待试印/);
+  await b.mirror(a.folder);
+  await a.sync.tick(true);
+  assert.equal(a.sync.status().issue, null);
+  assert.equal(a.list().length, 1);
+  assert.equal(a.list()[0].body, b.list()[0].body);
+  assert.equal(createFolderWork(a.notes, a.user).describe(local)?.manual, false);
+  assert.equal(await b.sync.control({ action: 'disable', confirm: true }), 200);
+  await b.journal.tick();
+  assert.equal(b.mock.requests.length, 1);
+});
+
+test('首次开启恰逢旧扫描在途，等旧队列退出后再核对项目，不能跳过预扫', async t => {
+  const { create, mock, notes, root } = await fixture(t);
+  let enabled = false;
+  const scope = localFingerprint(root);
+  const local = createHash('sha256').update(JSON.stringify([false, scope])).digest('hex');
+  createWorkPaper(notes.db, notes, 'test').apply(mock.day, local, { title: '装订', text: '先打孔。', tasks: [] });
+  const journal = create({
+    folderSync: () => enabled,
+    scan: async () => { mock.scans++; return { roots: [root], events: mock.events }; },
+    git: async (_roots: string[], projects?: Map<string, string>) => {
+      projects!.set(scope, 'd'.repeat(64));
+      return [];
+    },
+  });
+  await journal.setEnabled(true, false);
+  const first = journal.tick();
+  assert.equal(mock.scans, 1);
+  enabled = true;
+  await Promise.all([first, journal.prepareFolder()]);
+  assert.equal(mock.scans, 2);
+  assert.equal(mock.requests.length + mock.quota, 0);
+  const note = notes.listByDate('test', mock.day)[0];
+  assert.equal(createFolderWork(notes, 'test').describe(note.note_id)?.project, 'd'.repeat(64));
+});
+
+test('两库都已有同项目工作贴和流程板，首次启用前预扫、同日任务接续，无额外订阅或幽灵待办', async t => {
+  const a = await computer(t, 'first-owner'), b = await computer(t, 'second-owner');
+  for (const pc of [a, b]) {
+    pc.mock.events.length = 0;
+    pc.paper('doing');
+    await pc.journal.setEnabled(true, false);
+    await pc.enable();
+    assert.equal(pc.mock.scans, 1);
+    assert.equal(pc.sync.status().published, 2);
+    assert.equal(pc.journal.read().status.open, 1);
+  }
+  await a.mirror(b.folder);
+  await b.sync.tick(true);
+  assert.equal(b.list().length, 2);
+  b.paper('done');
+  await b.mirror(a.folder);
+  await a.sync.tick(true);
+  for (const pc of [a, b]) {
+    await pc.journal.tick();
+    assert.equal(pc.mock.scans, 1);
+    assert.equal(pc.mock.requests.length + pc.mock.quota, 0);
+    assert.equal(pc.sync.status().issue, null);
+    assert.equal(pc.sync.status().conflicts, 0);
+    assert.equal(pc.list().length, 2);
+    assert.equal(pc.journal.read().status.open, 0);
+  }
+});
+
+test('两机同一任务正文相同、各自有不同的处理回执，接续时不产生冲突，异文仍分开', async t => {
+  const a = await computer(t, 'first-owner'), b = await computer(t, 'second-owner');
+  for (const pc of [a, b]) {
+    pc.mock.events.length = 0;
+    pc.paper('doing');
+    const original = pc.list().find(n => n.format_version === 2)!;
+    createFolderWork(pc.notes, pc.user).remember(original.note_id, [(pc === a ? 'a' : 'b').repeat(64)]);
+    await pc.journal.setEnabled(true, false);
+    await pc.enable();
+  }
+  async function round() {
+    await a.mirror(b.folder);
+    await b.mirror(a.folder);
+    await a.sync.tick(true);
+  }
+  await round();
+  await round();
+  b.paper('done', '完成进站演练。');
+  await round();
+  await round();
+  await round();
+  for (const pc of [a, b]) {
+    assert.equal(pc.sync.status().conflictTotal, 0);
+    assert.equal(pc.journal.read().status.open, 0);
+    assert.equal(pc.list().length, 2);
+    assert.ok(pc.list().some(n => n.body.includes('完成进站演练')));
+  }
+  const paper = a.list().find(n => n.format_version === 2)!;
+  assert.match(paper.body, /☑/);
+  assert.equal(createFolderWork(a.notes, a.user).describe(paper.note_id)?.seen.length, 2);
+  for (const pc of [a, b]) {
+    const n = pc.list().find(r => r.format_version === 2)!;
+    const body = n.body.replace('确定检票顺序', pc === a ? '保留第一台改动' : '保留第二台改动');
+    assert.ok('ok' in pc.notes.saveBody(pc.user, { noteId: n.note_id, baseRev: n.content_rev, body,
+      formatVersion: 2, opId: 'edit-each' }));
+  }
+  await b.mirror(a.folder);
+  await a.sync.tick(true);
+  assert.equal(a.sync.status().conflicts, 1);
+  assert.match(a.notes.get(a.user, paper.note_id)!.body, /第一台改动/);
+  assert.ok(a.list().some(n => /第二台改动/.test(n.body)));
+});
+
+test('对端未授权扫描不读本机对话，后续才识别项目时保留异文、停止重复原件的旧待办', async t => {
+  const a = await computer(t, 'first-owner'), b = await computer(t, 'second-owner');
+  a.mock.events.length = b.mock.events.length = 0;
+  a.paper('doing');
+  b.paper('done');
+  await b.journal.setEnabled(true, false);
+  await a.enable();
+  await b.enable();
+  await a.mirror(b.folder);
+  await b.sync.tick(true);
+  assert.equal(a.mock.scans, 0);
+  assert.equal(b.list().length, 4);
+  const originals = b.list();
+  await a.journal.setEnabled(true, false);
+  await a.mirror(b.folder);
+  await b.sync.tick(true);
+  assert.equal(a.mock.scans, 1);
+  assert.equal(b.sync.status().issue, null);
+  assert.deepEqual(b.list(), originals);
+  assert.equal(b.journal.read().status.open, 0);
+});
 
 test('授权单独保存，关闭、模拟、按量密钥、非官方网关均不读会话，照片授权不能代开', async t => {
   const { job, root, mock } = await fixture(t);

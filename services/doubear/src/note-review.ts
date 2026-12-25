@@ -150,6 +150,17 @@ export class NoteReview {
     const rows = store.listByDate(user, date).sort((a, b) => a.note_id.localeCompare(b.note_id));
     const filledBody = this.saved(store.db, user, previousDate(date))?.filled_body;
     const notes: Source['notes'] = [];
+    // 首次接收历史，不自动把另一台的成批记录再次交给模型。已在本机整理过的来源
+    // 继续按原规则更新，手动整理同样可以主动纳入新收到的记录。
+    let prior: Source | undefined;
+    function include(kind: 'note' | 'photo', id: string, rev: number) {
+      if (manual || !store.fromFolder?.(user, kind, id, rev)) return true;
+      if (!prior) {
+        const saved = NoteReview.saved(store.db, user, date);
+        prior = saved?.result_json ? JSON.parse(saved.source_json) as Source : { notes: [], photos: [] };
+      }
+      return kind === 'note' ? prior.notes.some(n => n.noteId === id) : prior.photos.some(p => p.assetId === id);
+    }
     // 手动整理过的旧板保留在本日来源，后台不会再次把它从既有纪要中删掉。
     const reviewed = new Set<string>();
     if (!manual && rows.some(row => row.sketch_before_review != null)) {
@@ -160,7 +171,7 @@ export class NoteReview {
       }
     }
     for (const row of rows) {
-      if (noteFlags(row).skipReview || blankFirstNote(row)) continue;
+      if (noteFlags(row).skipReview || blankFirstNote(row) || !include('note', row.note_id, row.content_rev)) continue;
       if (isSketchColor(row.color)) {
         if (row.format_version !== 1) continue;
         const before = row.sketch_before_review;
@@ -193,6 +204,7 @@ export class NoteReview {
       if (images.length || text && !automatic) notes.push({ noteId: row.note_id, revision: row.content_rev, text: automatic ? '' : text });
     }
     for (const image of store.listAssetsByDate(user, date)) {
+      if (!include('photo', image.asset_id, image.row_version)) continue;
       if (!photos.has(image.asset_id)) photos.set(image.asset_id, {
         assetId: image.asset_id, noteId: null, date: image.label_date, note: image.label_text,
       });

@@ -103,3 +103,34 @@ test('不横扫子目录，不跟随目录联接、伪造工作树指针或外�
   await writeFile(join(repo, '.git', 'objects', 'info', 'alternates'), join(home, 'other'));
   assert.deepEqual(await listWorkGit([repo]), []);
 });
+
+test('仅显式请求时归一 Git 项目身份，HTTPS 和 SSH 同源可接续，不跟随配置或保留账号地址', async t => {
+  const { home, repo, git, commit } = await fixture(t);
+  const sub = join(repo, 'Sub');
+  await mkdir(sub);
+  await commit('完成检票');
+  const remote = new URL('https://github.com/Fixture/Tickets.git');
+  remote.username = 'alice';
+  remote.password = 'private';
+  await git('remote', 'add', 'origin', remote.href);
+  await writeFile(join(repo, '.git', 'foreign'), '[remote "origin"]\nurl = https://github.com/other/wrong.git\n');
+  await appendFile(join(repo, '.git', 'config'), '[include]\npath = foreign\n');
+  const first = new Map<string, string>();
+  const events = await listWorkGit([sub], first);
+  const project = first.get(localFingerprint(repo));
+  assert.match(project!, /^[0-9a-f]{64}$/);
+  assert.equal(first.get(localFingerprint(sub)), project);
+  assert.doesNotMatch(JSON.stringify([events, ...first]), /alice|private|github|fixture|tickets/i);
+  const id = async (value: string) => {
+    await git('config', '--local', '--replace-all', 'remote.origin.url', value);
+    const projects = new Map<string, string>();
+    await listWorkGit([repo], projects);
+    return projects.get(localFingerprint(repo));
+  };
+  assert.equal(await id('git@github.com:fixture/Tickets.git'), project);
+  assert.equal(await id('ssh://git@github.com:22/fixture/tickets'), project);
+  assert.notEqual(await id('https://github.com/another/Tickets'), project);
+  assert.equal(await id('file:///' + home), undefined);
+  assert.equal(await id('ext::echo private'), undefined);
+  assert.equal(await id('https://github.com/fixture/tickets?token=private'), undefined);
+});

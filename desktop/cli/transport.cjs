@@ -157,6 +157,8 @@ async function exchange(session, input) {
 
 async function requestOnce(session, input) {
   const body = JSON.stringify(input);
+  const sync = typeof input.command === 'string' && input.command.startsWith('sync ');
+  const syncError = '无法确认文件夹同步结果，请先运行 doubear --target solo sync status 核对';
   if (Buffer.byteLength(body) > MAX) throw Error('输入过长，请分开写入');
   return new Promise((resolve, reject) => {
     const req = http.request({
@@ -166,9 +168,12 @@ async function requestOnce(session, input) {
       if (res.statusCode !== 200) { res.resume(); reject(Error('桌面端已更换，请重新连接')); return; }
       if (input.command === 'sketch export' && res.headers['content-type'] === 'image/png')
         receiveImage(res).then(resolve, reject);
-      else packet(res).then(resolve, error => reject(input.command === 'review status' ? Error('无法确认每日整理进度') : error));
+      else packet(res).then(resolve, error => {
+        if (sync) reject(Error(syncError));
+        else reject(input.command === 'review status' ? Error('无法确认每日整理进度') : error);
+      });
     });
-    req.on('error', () => reject(Error(input.command === 'quit'
+    req.on('error', () => reject(Error(sync ? syncError : input.command === 'quit'
       ? '未收到退出回执，请先核对运行状态' : '未收到桌面端回执，请检查目标版本和今天的画板后再试')));
     req.setTimeout(longCommands.has(input.command) ? 90000 : 25000, () => req.destroy());
     req.end(body);

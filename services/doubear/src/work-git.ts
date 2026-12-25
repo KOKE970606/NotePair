@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
@@ -97,6 +98,23 @@ async function worktree(path: string) {
 }
 type Tree = NonNullable<Awaited<ReturnType<typeof worktree>>>;
 
+// 仅在同时授权工作扫描和文件夹同步时调用。把已核实的普通文件作为 stdin 数据解析，
+// 不在项目中启动 Git，不跟随 include，不解析本机路径、远程助手或其他别名。
+async function originId(tmp: string, tree: Tree) {
+  const config = await text(join(tree.common, 'config'), 256 * 1024);
+  const raw = await git(tmp, ['config', '--no-includes', '--file', '-', '-z', '--get-all', 'remote.origin.url'], undefined, [config]);
+  const urls = raw.split('\0');
+  if (urls.length !== 2 || urls[1] || /[\s\\?#%]|(?:^|\/)\.{1,2}(?:\/|$)/.test(urls[0])) return;
+  const address = urls[0].replace(/^(?:[\w.-]+@)?([\w.-]+\.[\w.-]+):(?=[\w.-]+\/)/, 'ssh://$1/');
+  const u = new URL(address);
+  if (!['https:', 'http:', 'ssh:', 'git:'].includes(u.protocol) || !/^[\w.-]+\.[\w.-]+$/.test(u.hostname)) return;
+  const host = u.protocol === 'ssh:' && u.port === '22' || u.protocol === 'git:' && u.port === '9418' ? u.hostname : u.host;
+  const repo = u.pathname.replace(/\/$/, '').replace(/\.git$/, '');
+  if (!/^(?:\/[\w.-]+){2,}$/.test(repo)) return;
+  // GitHub 仓库名大小写等价，其他主机保守区分大小写。登录名、口令、协议都不参与身份。
+  return createHash('sha256').update('notepair-git-v1:' + host + (host === 'github.com' ? repo.toLowerCase() : repo)).digest('hex');
+}
+
 async function localHeads({ dir, common }: Tree) {
   const head = await text(join(dir, 'HEAD'));
   if (!oid.test(head) && !/^ref: refs\/heads\/[^\s]+$/.test(head)) skip();
@@ -178,23 +196,38 @@ async function history(tmp: string, tree: Tree, email: string) {
   return result;
 }
 
-export async function listWorkGit(roots: string[]): Promise<WorkEvent[]> {
+export async function listWorkGit(roots: string[], projects?: Map<string, string>, continuing = () => true): Promise<WorkEvent[]> {
   if (!roots.length) return [];
   const tmp = await mkdtemp(join(tmpdir(), 'doubear-git-')).catch(() => '');
   if (!tmp) return [];
   try {
-    const email = await globalEmail(tmp);
-    if (!/^[^\s<>@]+@[^\s<>@]+$/.test(email)) return [];
+    const email = await globalEmail(tmp).catch(() => '');
+    const author = /^[^\s<>@]+@[^\s<>@]+$/.test(email);
+    if (!author && !projects) return [];
     const trees = new Map<string, Tree>();
+    const origins = new Map<string, string | undefined>();
     for (const root of new Set(roots)) {
+      if (!continuing()) return [];
       try {
         const tree = await worktree(root);
-        if (tree) trees.set(key(tree.root), tree);
+        if (!tree) continue;
+        trees.set(key(tree.root), tree);
+        if (projects) {
+          const id = key(tree.common);
+          if (!origins.has(id)) origins.set(id, await originId(tmp, tree).catch(() => undefined));
+          const origin = origins.get(id);
+          if (origin) {
+            projects.set(localFingerprint(resolve(root)), origin);
+            projects.set(localFingerprint(tree.root), origin);
+          }
+        }
       } catch { /* 不存在、指向别处或无法核对的目录跳过，不记录原路径。 */ }
     }
+    if (!author) return [];
     const events = new Map<string, WorkEvent>();
     const queue = [...trees.values()];
     for (let i = 0; i < queue.length; i += 2) {
+      if (!continuing()) return [];
       const groups = await Promise.all(queue.slice(i, i + 2).map(tree => history(tmp, tree, email).catch(() => [])));
       for (const rows of groups) for (const [hash, event] of rows) if (!events.has(hash)) events.set(hash, event);
     }

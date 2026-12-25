@@ -1,8 +1,58 @@
 #!/usr/bin/env node
-// 使用现有桌面会话。文件只在调用端读取，不把路径交给桌面程序。
+// 使用现有桌面会话。输入文件只在调用端读取。仅 sync enable 将授权的目录交给本机服务。
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
+
+const SYNC_ERRORS = {
+  400: '请核对参数。请选择已有的私人空文件夹，或此前专用于 NotePair 同步的文件夹',
+  404: '文件夹同步仅限已安装且支持这项功能的个人定制单机版',
+  409: '同步开关或目录与请求不符，请先运行 doubear --target solo sync status 核对',
+  503: '文件夹同步暂不可用，请稍后运行 doubear --target solo sync status 核对',
+  unknown: '无法确认文件夹同步结果，请先运行 doubear --target solo sync status 核对',
+};
+
+// 只核对路径形式，不在 CLI 扫盘。真实路径、文件夹用途及资料区边界由本机服务复核。
+function syncRequest({ command, folder, confirm }) {
+  if (command === 'sync status') return;
+  if (command === 'sync now') return { action: 'now' };
+  if (command === 'sync disable') {
+    if (confirm !== true) throw Error('请先确认停止本机同步，再用 --confirm 确认');
+    return { action: 'disable', confirm };
+  }
+  if (command !== 'sync enable' || typeof folder !== 'string' || folder.length > 1024 ||
+      !/^[A-Za-z]:[\\/][^\\/]/.test(folder) || /[<>:"|?*\x00-\x1f]/.test(folder.slice(2)) ||
+      folder.slice(3).split(/[\\/]/).some(part => /[. ]$/.test(part)))
+    throw Error('请用 --folder 指定本机已有专用文件夹的绝对路径');
+  if (confirm !== true)
+    throw Error('先确认私人目录及新旧手账、任务、涂鸦板和照片原图副本等将以明文交换，再用 --confirm 确认');
+  return { action: 'enable', folder, confirm };
+}
+
+// 主机与命令行管道都只转述状态、日期和固定分类计数。路径、正文、账号及诊断原文留在本机。
+function syncReceipt(value, command, desktopPending = value?.desktopPending) {
+  const { enabled, state, lastRun, published, received, conflicts, skipped, pending, invalid, issue, reasons } = value ?? {};
+  const { publishedTotal, receivedTotal, conflictTotal } = value ?? {};
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  if (typeof desktopPending !== 'boolean' || enabled !== (state !== 'off') || !['off', 'running', 'idle', 'error'].includes(state) ||
+      (command === 'sync disable' && enabled) || (['sync enable', 'sync now'].includes(command) && !enabled) ||
+      (lastRun !== null && !(typeof lastRun === 'string' && Number.isFinite(Date.parse(lastRun)) &&
+        new Date(lastRun).toISOString() === lastRun)) ||
+      ![published, received, conflicts, skipped, pending, invalid, publishedTotal, receivedTotal, conflictTotal].every(count) ||
+      published > publishedTotal || received > receivedTotal || conflicts > received ||
+      conflicts > conflictTotal || conflictTotal > receivedTotal ||
+      ![null, 'folder', 'storage', 'limit', 'incomplete'].includes(issue) ||
+      !reasons || typeof reasons !== 'object' || Array.isArray(reasons))
+    throw Error(SYNC_ERRORS.unknown);
+  const counts = {};
+  for (const key of ['privacy', 'unsupported', 'unavailable', 'protected', 'deleted', 'conflict', 'malformed', 'missing', 'limit']) {
+    if (!Object.hasOwn(reasons, key)) continue;
+    if (!count(reasons[key])) throw Error(SYNC_ERRORS.unknown);
+    counts[key] = reasons[key];
+  }
+  return { enabled, state, lastRun, published, received, conflicts, skipped, pending, invalid, issue,
+    publishedTotal, receivedTotal, conflictTotal, reasons: counts, desktopPending };
+}
 
 // 管道两端都只返回开关和计数。即使主机以后扩充设置，也不把别的字段带给调用者。
 function archiveReceipt(value, antigravity) {
@@ -89,7 +139,7 @@ const fields = ['target', 'profile', 'id', 'date', 'text', 'file', 'width', 'hei
   'version', 'near', 'caption', 'year', 'query', 'title', 'layout', 'template', 'sections', 'json', 'weather', 'mood',
   'frame', 'tape-layout', 'tape-count', 'rot', 'line', 'state', 'side',
   'cursor', 'tag', 'sketch', 'shape', 'art', 'name', 'size', 'key', 'from', 'to', 'output', 'scale', 'antigravity',
-  'days', 'weeks'];
+  'days', 'weeks', 'folder'];
 async function main(args) {
   // Markdown 的第一行经常就是「- 要点」，不要把正文当成命令行选项；负角度 --rot -12 也要原样接收。
   args = [...args];
@@ -123,6 +173,17 @@ async function main(args) {
   const drink = positionals[0] === 'drink';
   const command = jot ? 'note create' : drink ? 'drink' : positionals.join(' ');
   const document = command === 'guide' || command === 'reference';
+  const sync = command === 'sync' || command.startsWith('sync ');
+  if (sync) {
+    const allowed = command === 'sync enable' ? ['target', 'folder', 'confirm']
+      : command === 'sync disable' ? ['target', 'confirm']
+      : ['sync now', 'sync status'].includes(command) ? ['target'] : null;
+    const keys = Object.keys(values);
+    if (!allowed || values.target !== 'solo' || keys.some(k => !allowed.includes(k)) ||
+        keys.length !== tokens.filter(t => t.kind === 'option').length)
+      throw Error('sync 命令须指定 --target solo，请核对参数，每个选项只能用一次');
+    syncRequest({ command, ...values });
+  } else if (values.folder !== undefined) throw Error('--folder 仅用于 sync enable');
   if (command === 'review' || command.startsWith('review ')) {
     if (command !== 'review status' || Object.keys(values).some(k => k !== 'target') ||
         (values.target !== undefined && values.target !== 'solo') || tokens.filter(t => t.kind === 'option').length > 1)
@@ -145,8 +206,8 @@ async function main(args) {
         values[key] = Number(values[key]);
       }
     }
-  } else if (['lark', 'confirm', 'days', 'weeks'].some(k => values[k] !== undefined))
-    throw Error('--lark、--confirm、--days 和 --weeks 仅用于对应的 work 命令');
+  } else if (!sync && ['lark', 'confirm', 'days', 'weeks'].some(k => values[k] !== undefined))
+    throw Error('--lark、--days 和 --weeks 仅用于对应的 work 命令，--confirm 仅用于指定的 work 与 sync 命令');
   if (command === 'photo archive' || command.startsWith('photo archive ')) {
     if (command !== 'photo archive' || Object.keys(values).some(k => !['antigravity', 'target'].includes(k)) ||
         (values.target !== undefined && values.target !== 'solo'))
@@ -263,6 +324,12 @@ async function main(args) {
   const input = { command, ...options };
   const result = explicit ? await send(root, input) : await sendToRunning(
     ['personal', 'solo', 'client', 'check'].map(target => ({ target, root: profile({ target }) })), input);
+  if (sync) {
+    if (result?.ok !== true)
+      throw Error(Object.values(SYNC_ERRORS).includes(result?.error) ? result.error : SYNC_ERRORS.unknown);
+    process.stdout.write(JSON.stringify({ ok: true, ...syncReceipt(result, command) }) + '\n');
+    return;
+  }
   if (command === 'review status') {
     if (result?.ok !== true) throw Error('无法确认每日整理进度，请核对单机版和连接');
     process.stdout.write(JSON.stringify({ ok: true, ...reviewReceipt(result) }) + '\n');
@@ -311,7 +378,7 @@ async function main(args) {
   process.stdout.write(JSON.stringify(jot ? { ok, id, status, location } : result) + '\n');
 }
 
-module.exports = { archiveReceipt, workReceipt, reviewReceipt, WORK_COUNTS_CHANGED };
+module.exports = { archiveReceipt, workReceipt, reviewReceipt, WORK_COUNTS_CHANGED, syncRequest, syncReceipt, SYNC_ERRORS };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + '\n');
   process.exitCode = 1;

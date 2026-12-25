@@ -20,6 +20,7 @@ import { createModelRuntime } from './model.ts';
 import { subscriptionAccess } from './codex-vision.ts';
 import { loadSettings } from './settings.ts';
 import { createWorkJournal } from './work-journal.ts';
+import { createFolderSync } from './folder-sync.ts';
 import { createCodexArchive, desktopThumbnail } from './codex-archive.ts';
 import { createAdmin, hostErrorPayload } from './admin.ts';
 import { LetterStore } from './letters.ts';
@@ -195,9 +196,12 @@ async function personalUser(): Promise<SessionUser> {
 const archive = installed ? createCodexArchive({
   root, store: noteStore, user: installed.id, today: notes.today, thumbnail: desktopThumbnail,
 }) : null;
+const folderSync: ReturnType<typeof createFolderSync> | undefined = installed && process.env.DOUBEAR_FOLDER_SYNC === '1'
+  ? createFolderSync({ root, notes: noteStore, user: installed.id,
+    prepare: async () => { await workJournal?.prepareFolder(); } }) : undefined;
 // 复用正式单机版的运行边界。照片、工作对话分别授权。
 const workJournal = owner && archive ? createWorkJournal({
-  root, user: owner.id, notes: noteStore, today: notes.today, timezone,
+  root, user: owner.id, notes: noteStore, today: notes.today, timezone, folderSync: folderSync?.enabled,
 }) : undefined;
 // 检核主机（scripts/check.ps1）设 DOUBEAR_CHECK_TOOLS=1：管理页多两个检核按钮。知识库一页寄一次；后台一页整理和寄送各跑一次。
 const admin = createAdmin({
@@ -265,6 +269,19 @@ const server = createServer(async (req, res) => {
         return res.writeHead(404).end('not found');
       }
       return await sendFile(res, UPDATES, name);
+    }
+
+    // 只允许正式个人单机版的 CLI 桥。网页、检核与自部署都不接受目录授权。
+    if (p === '/api/admin/folder-sync') {
+      if (!folderSync || req.headers['x-notepair-cli'] !== '1' || req.headers.origin !== undefined || url.search)
+        return json(res, 404, { error: 'not found' });
+      if (req.method === 'GET') return json(res, 200, folderSync.status());
+      if (req.method !== 'POST') return json(res, 400, { error: 'request' });
+      let action: unknown;
+      try { action = await readBody(req, 8192); }
+      catch { return json(res, 400, { error: 'request' }); }
+      const code = await folderSync.control(action);
+      return json(res, code, code === 200 ? folderSync.status() : { error: 'request' });
     }
 
     // 管理页接口：上面已经只放本机和局域网进来；没登录管理密码的由 admin 自己挡住
@@ -415,6 +432,7 @@ if (solo) {
     if (process.connected) process.send!({ type: 'upgrade-backup', id: m.id, ok }, () => {});
   });
   process.once('disconnect', () => {
+    folderSync?.stop();
     archive?.stop();
     workJournal?.stop();
     server.close(() => process.exit(0));
@@ -426,10 +444,13 @@ server.listen(port, host, () => {
   if (!address || typeof address === 'string') throw new Error('未能取得主机端口');
   function review() {
     if (managed && !managed.accepting()) return;
+    // 先让已到账的原件和片段指纹参与查重。断盘或坏文件不能卡住本机记录。
+    if (folderSync?.enabled()) void folderSync.tick();
+    const syncing = folderSync?.status().state === 'running';
     managed?.enter();
     void Promise.allSettled([
-      workJournal?.tick().catch(() => logError('work-journal', new Error('对话记手账待重试'))),
-      archive?.tick().catch(() => logError('codex-photos', new Error('图片整理待重试'))),
+      !syncing && workJournal?.tick().catch(() => logError('work-journal', new Error('对话记手账待重试'))),
+      !syncing && archive?.tick().catch(() => logError('codex-photos', new Error('图片整理待重试'))),
       noteReview.tick(notes.today).catch(error => { console.error('便利贴每日整理待重试', (error as Error).message); logError('note-review', error); }),
       kb.tick(notes.today).catch(error => { console.error('知识库寄送待重试', (error as Error).message); logError('kb', error); }),
     ]).finally(() => managed?.leave());

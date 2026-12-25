@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 import { subscriptionAccess, type Pause } from './codex-vision.ts';
+import { createFolderWork } from './folder-work.ts';
 import type { FetchLike } from './gateway.ts';
 import { isValidDateKey, type NoteStore } from './notes.ts';
 import { reviewLanguage } from './review-language.ts';
@@ -9,7 +11,7 @@ import { listWorkGit } from './work-git.ts';
 import type { readWorkLark } from './work-lark.ts';
 import { createWorkLarkSync } from './work-lark-sync.ts';
 import { createWorkPaper, type WorkTopic } from './work-paper.ts';
-import { cleanWorkText } from './work-privacy.ts';
+import { cleanWorkText, localFingerprint } from './work-privacy.ts';
 import { createWorkSources, type WorkEvent } from './work-sources.ts';
 import { selectFragment, summarizeWork, type Material, type WorkIssue } from './work-summary.ts';
 
@@ -17,7 +19,7 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE, RETRY = 15 * MINUTE;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 type State = Pause | 'running' | 'idle' | 'missing';
 type Job = {
-  date: string; scope: string; lark: boolean; hashes: string[]; input: Material;
+  date: string; scope: string; lark: boolean; hashes: string[]; receipts: string[]; input: Material;
   retry?: { at: number; issue: WorkIssue }; single?: boolean; ready?: WorkTopic[];
 };
 
@@ -39,7 +41,7 @@ function excerpts(items: Material['items']) {
 export function createWorkJournal(opts: {
   notes: NoteStore; user: string; root: string; today: () => string; timezone: string;
   now?: () => number; scan?: ReturnType<typeof createWorkSources>; git?: typeof listWorkGit;
-  lark?: typeof readWorkLark; request?: FetchLike;
+  lark?: typeof readWorkLark; request?: FetchLike; folderSync?: () => boolean;
 }) {
   const { notes, user, root, today, timezone, now = Date.now, git = listWorkGit, request = fetch } = opts;
   const db = notes.db;
@@ -49,10 +51,16 @@ export function createWorkJournal(opts: {
   db.exec('CREATE TABLE IF NOT EXISTS work_seen (user_id TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(user_id,digest))');
   const mark = db.prepare('INSERT OR IGNORE INTO work_seen VALUES (?,?)');
   const seen = new Set(db.prepare('SELECT digest FROM work_seen WHERE user_id=?').all(user).map(r => String(r.digest)));
+  // 停用后仍沿用已关联的本机原件，避免重复整理已接续的工作。不再扫描额外项目身份。
+  let folder = opts.folderSync && db.prepare("SELECT 1 FROM sqlite_master WHERE name='work_folder_projects'").get()
+    ? createFolderWork(notes, user) : undefined;
+  let syncing = false;
   let scan: ReturnType<typeof createWorkSources> | undefined;
+  let pendingCaptions: WorkEvent[] | undefined;
   let lark: ReturnType<typeof createWorkLarkSync> | undefined;
   const queue: Job[] = [];
-  let stopped = false, busy = false, generation = 0, next = 0, rescan = 0, lastDay = '', empty = false;
+  let running: Promise<void> | undefined;
+  let stopped = false, generation = 0, next = 0, rescan = 0, lastDay = '', empty = false;
   let state: State = 'off', issue: WorkIssue | undefined;
 
   // 兼容旧库只做计数和按明确数量清理。从不新建旧表、不读报告内容、不碰日历整理。
@@ -86,7 +94,7 @@ export function createWorkJournal(opts: {
   function clear() {
     generation++;
     queue.length = 0;
-    scan = lark = undefined;
+    scan = lark = pendingCaptions = undefined;
     rescan = next = 0;
     lastDay = '';
     state = 'off';
@@ -99,9 +107,11 @@ export function createWorkJournal(opts: {
     clear();
   }
 
-  function enqueue(events: WorkEvent[], day: string, feishu: boolean) {
-    const queued = new Set(queue.flatMap(job => job.hashes));
+  function enqueue(events: WorkEvent[], day: string, feishu: boolean, projects?: Map<string, string>) {
+    const queued = new Set(queue.flatMap(job => [...job.hashes, ...job.receipts]));
     const batches = new Map<string, Job>();
+    const links = new Map<string, { scope: string; project?: string }>();
+    const old = new Map<string, { scope: string; date: string; digests: string[] }>();
     for (const e of events.sort((a, b) => a.time - b.time)) {
       if ((e.source === 'lark') !== feishu || !Number.isSafeInteger(e.time) || e.time <= 0 || e.time > now()) continue;
       const date = calendar.format(e.time);
@@ -109,16 +119,33 @@ export function createWorkJournal(opts: {
       const item = selectFragment(e);
       if (!item) continue;
       const name = feishu ? 'Feishu' : cleanWorkText(e.project, 60) || item.from;
-      const scope = digest([feishu, e.scope || name]);
-      const hash = digest([scope, e.time, item]);
-      if (seen.has(hash) || queued.has(hash)) continue;
-      queued.add(hash);
+      const local = digest([feishu, e.scope || name]);
+      if (!links.has(local)) {
+        const project = syncing && e.scope ? feishu ? digest(['feishu-v1', e.scope]) : projects?.get(e.scope) : undefined;
+        links.set(local, folder?.link(local, project) ?? { scope: local });
+      }
+      const { scope, project } = links.get(local)!;
+      const hash = digest([local, e.time, item]);
+      const receipt = project && digest(['work-seen-v1', project, date, e.time, item]);
       const key = date + scope;
-      if (!batches.has(key)) batches.set(key, { date, scope, hashes: [], lark: feishu, input: { name, items: [] } });
+      if (seen.has(hash)) {
+        if (syncing && receipt && local === scope) {
+          if (!old.has(key)) old.set(key, { scope, date, digests: [] });
+          old.get(key)!.digests.push(receipt);
+        }
+        continue;
+      }
+      if (queued.has(hash) || receipt && (queued.has(receipt) || folder!.knows(scope, date, receipt))) continue;
+      queued.add(hash);
+      if (!batches.has(key)) batches.set(key, { date, scope, hashes: [], receipts: [], lark: feishu, input: { name, items: [] } });
       const job = batches.get(key)!;
       job.hashes.push(hash);
+      if (receipt) { queued.add(receipt); job.receipts.push(receipt); }
       job.input.items.push(item);
     }
+    if (old.size) notes.tx(() => {
+      for (const group of old.values()) folder!.backfill(group.scope, group.date, group.digests);
+    });
     for (const job of batches.values()) {
       job.input.items = excerpts(job.input.items);
       queue.push(job);
@@ -134,8 +161,12 @@ export function createWorkJournal(opts: {
     return { ...job.input, context };
   }
   function write(job: Job) {
-    for (const topic of job.ready!) paper.apply(job.date, job.scope, topic);
-    notes.tx(() => { for (const key of job.hashes) mark.run(user, key); });
+    const written = new Set<string>();
+    for (const topic of job.ready!) paper.apply(job.date, job.scope, topic, id => written.add(id));
+    notes.tx(() => {
+      for (const key of job.hashes) mark.run(user, key);
+      if (syncing && written.size === 1) folder!.remember([...written][0], job.receipts);
+    });
     for (const key of job.hashes) seen.add(key);
     queue.splice(queue.indexOf(job), 1);
   }
@@ -152,19 +183,35 @@ export function createWorkJournal(opts: {
     next = ready ? now() + MINUTE : Math.min(rescan, lark?.due() ?? Infinity, ...pending.map(j => j.retry!.at));
   }
 
-  async function run(day: string, active: () => boolean, withLark: boolean) {
+  async function run(day: string, active: () => boolean, withLark: boolean, prepare: boolean, continuing: () => boolean) {
     if (now() >= rescan || day !== lastDay) {
       scan ??= opts.scan ?? createWorkSources();
-      const { events, roots } = await scan();
+      const { events, roots } = await scan(continuing);
       if (!active()) return;
-      const commits = await git(roots);
+      const projects = syncing ? new Map<string, string>() : undefined;
+      const commits = await git(roots, projects, continuing);
       if (!active()) return;
-      enqueue([...events, ...commits], day, false);
+      if (projects) {
+        // 无目录会话的 scope 是来源和会话号的摘要。普通目录即使同名也不能据此相认。
+        const local = new Set(roots.map(root => localFingerprint(resolve(root))));
+        for (const e of events) if (e.scope && !local.has(e.scope) && !projects.has(e.scope))
+          projects.set(e.scope, digest(['thread-v1', e.scope]));
+        notes.tx(() => {
+          for (const [scope, project] of projects) folder!.link(digest([false, scope]), project);
+        });
+      }
+      enqueue([...events, ...commits], day, false, projects);
       empty = !events.length && !commits.length;
       lastDay = day;
       rescan = now() + HOUR;
-      await captions.fill(events, day, active);
+      pendingCaptions = events;
+    }
+    // 只在第一次交换前核实旧项目和回执。复用这次扫描，等交换完成才补注、读飞书或请求模型。
+    if (prepare) { state = queue.length ? 'running' : 'idle'; return; }
+    if (pendingCaptions) {
+      await captions.fill(pendingCaptions, day, active);
       if (!active()) return;
+      pendingCaptions = undefined;
     }
     if (withLark) {
       lark ??= createWorkLarkSync(db, user, opts.lark);
@@ -175,12 +222,18 @@ export function createWorkJournal(opts: {
     // 新材料优先。旧任务按重试时间轮转，防止最早的一批反复失败，永远占住队首。
     const eligible = queue.filter(job => !job.retry || job.retry.at <= now())
       .sort((a, b) => (a.retry?.at ?? 0) - (b.retry?.at ?? 0));
-    const first = eligible[0];
+    // 在队列等待时，另一台电脑可能刚刚交回了完整结果。再查一次才发起模型请求。
+    function needed(job: Job) {
+      if (job.ready || !job.receipts.length || !job.receipts.every(k => folder!.knows(job.scope, job.date, k))) return true;
+      queue.splice(queue.indexOf(job), 1);
+      return false;
+    }
+    const first = eligible.find(needed);
     if (!first) return progress();
     const batch = [first];
-    if (!first.ready && !first.single) for (const job of eligible.slice(1)) {
+    if (!first.ready && !first.single) for (const job of eligible.slice(eligible.indexOf(first) + 1)) {
       if (batch.length === 4 || job.date !== first.date) break;
-      if (!job.ready && !job.single && !batch.some(other => other.scope === job.scope)) batch.push(job);
+      if (!job.ready && !job.single && !batch.some(other => other.scope === job.scope) && needed(job)) batch.push(job);
     }
     if (!first.ready) {
       const language = reviewLanguage(db, user);
@@ -212,8 +265,8 @@ export function createWorkJournal(opts: {
     progress();
   }
 
-  async function tick() {
-    if (busy || stopped) return;
+  async function advance(prepare: boolean) {
+    if (stopped) return;
     const s = loadSettings(root);
     if (!s.workJournal || subscriptionAccess(s) !== 'ready') {
       const desired = s.workJournal ? 'unavailable' : 'off';
@@ -222,26 +275,41 @@ export function createWorkJournal(opts: {
       return;
     }
     if (!s.workLark && lark) clear();
+    const enabled = !!opts.folderSync?.();
+    if (syncing !== enabled) {
+      clear();
+      syncing = enabled;
+      if (syncing) folder ??= createFolderWork(notes, user);
+    }
+    if (prepare && (!syncing || lastDay || !folder!.unbound())) return;
     const day = today();
     if (now() < next && !(day !== lastDay && (state === 'idle' || state === 'missing'))) return;
     const id = generation;
+    const continuing = () => !stopped && id === generation && syncing === !!opts.folderSync?.();
     const active = () => {
-      if (stopped || id !== generation) return false;
+      if (!continuing()) return false;
       const cur = loadSettings(root);
       return !!cur.workJournal && cur.workLark === s.workLark && subscriptionAccess(cur) === 'ready' &&
         cur.gateway.apiKey === s.gateway.apiKey && cur.gateway.baseUrl === s.gateway.baseUrl;
     };
-    busy = true;
     state = 'running';
     issue = undefined;
-    try { await run(day, active, !!s.workLark); }
+    try { await run(day, active, !!s.workLark, prepare, continuing); }
     catch {
       if (id === generation) { state = 'retry'; issue = 'local'; next = now() + RETRY; }
     } finally {
       if (id === generation && !active()) clear();
-      busy = false;
     }
   }
 
-  return { read, setEnabled, clearReports, tick, stop: () => { stopped = true; clear(); } };
+  function start(prepare: boolean) {
+    return running ??= advance(prepare).finally(() => { running = undefined; });
+  }
+  async function prepareFolder() {
+    // 开关可能在原有扫描中途打开。旧循环退出并清空未绑定队列后，再按新的授权预扫。
+    if (running) await running;
+    if (!stopped && opts.folderSync?.()) await start(true);
+  }
+  return { read, setEnabled, clearReports, tick: () => start(false), prepareFolder,
+    stop: () => { stopped = true; clear(); } };
 }

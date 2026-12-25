@@ -616,6 +616,8 @@ export class NoteStore {
   db: DatabaseSync;
   readonly assetsRoot: string | null;
   readonly stickers: StickerStore;
+  // 个人单机版用接收时的本机版本区分外机成品与此后自己动过的纸。
+  fromFolder?: (user: string, kind: 'note' | 'photo', id: string, revision: number) => boolean;
 
   constructor(db: DatabaseSync, assetsRoot?: string) {
     this.db = db;

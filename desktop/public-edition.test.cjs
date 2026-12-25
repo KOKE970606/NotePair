@@ -256,6 +256,8 @@ test('设置窗口首帧按设备语言取名，沙箱、同源口令、禁止�
   const send = url => new Promise(resolve => hooks.send({ url, requestHeaders: {} }, resolve));
   const url = solo.url + '/api/admin/personal-model';
   assert.deepEqual(await send('https://outside.invalid/'), { cancel: true });
+  assert.deepEqual(await send(solo.url + '/api/admin/folder-sync'), { cancel: true });
+  assert.deepEqual(await send(solo.url + '/api/admin/folder-sync?test=1'), { cancel: true });
   const own = await send(solo.url + '/api/admin/status');
   assert.equal((await fetch(solo.url + '/api/admin/status', { headers: own.requestHeaders })).status, 200);
   hooks.complete({ url, statusCode: 400 });

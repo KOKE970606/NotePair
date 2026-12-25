@@ -1,6 +1,7 @@
 {
   "guide": [
     ["NotePair 白皮书 · 和 AI 对话，本身就应该是一种记录方式","NotePair white paper · A conversation with AI can be a journal entry","f2a23b6f2fbbc51a","096873db5f85ebab"],
+    ["文件夹同步","Folder sync","d88f6a0871c316e7","3180723ad6597b00"],
     ["每日整理进度","Daily digest progress","bf9772aff7c0ebf5","c505e30f741388d2"],
     ["对话记手账","Journal from chats","692f46427339ad0e","d87e9c348b00f38a"],
     ["让自己的 AI 整理已有知识库","Reorganize your knowledge base with your own AI","447999acae3cbf5f","413227407e02debb"],
@@ -22,6 +23,7 @@
   "reference": [
     ["NotePair CLI 用法","NotePair CLI command reference","b392cf656eb3312d","4016934de21a0ded"],
     ["桌面收纳盒","Desktop boxes","3aa5af11f32ee37b","40c7ebd2a9c1b8ab"],
+    ["文件夹同步","Folder sync","072489eec06508a1","6105410252aeab1b"],
     ["每日整理进度","Daily digest progress","479ec50473c402d8","2d6fba1d88e4b540"],
     ["对话记手账","Journal from chats","a8fe4942782f633c","cd4c16a99b8009bf"],
     ["手账示例","Journal examples","fcf8dc552e0ab81a","b4025c48f8e32bc6"],

@@ -88,7 +88,7 @@ window.stepsCopy = function () {
         [msg('selectDate'), msg('selectDateHint')],
         [msg('digestBox'), msg('digestBoxHint')],
       ],
-      tips: [msg('dayHint'), msg('digestHint'), msg('oldDigest')],
+      tips: [msg('dayHint'), msg('digestHint'), msg('folderSync'), msg('oldDigest')],
     },
   ];
 };

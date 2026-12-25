@@ -13,10 +13,13 @@ function hostAddress(input) {
   } catch { return null; }
 }
 
-function startSolo({ runtime, base, root, onLost, nativeImage }) {
+function startSolo({ runtime, base, root, onLost, nativeImage, folderSync }) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, DOUBEAR_ROOT: root, DOUBEAR_SOLO: '1', DOUBEAR_ADMIN_ACCESS: 'local' };
     env.DOUBEAR_CODEX_PREVIEW = nativeImage ? '1' : '0';
+    // Windows 环境变量不区分大小写。只接受主进程明确授予的能力。
+    for (const key of Object.keys(env)) if (key.toUpperCase() === 'DOUBEAR_FOLDER_SYNC') delete env[key];
+    if (folderSync === true && nativeImage) env.DOUBEAR_FOLDER_SYNC = '1';
     for (const k of ['NODE_OPTIONS', 'NODE_PATH', 'DOUBEAR_MODEL_SETTINGS_ROOT', 'DOUBEAR_SERVER_URL',
       'DOUBEAR_CHECK_TOOLS', 'DOUBEAR_TICK_MS', 'DOUBEAR_AUTO_BACKUP', 'DOUBEAR_LETTER_DRAFTS', 'DOUBEAR_TIMEZONE']) delete env[k];
     const child = spawn(runtime, [path.join(base, 'services', 'doubear', 'src', 'server.ts')], {
@@ -82,7 +85,9 @@ function startSolo({ runtime, base, root, onLost, nativeImage }) {
             if (details.url === url + '/api/admin/personal-model' && details.statusCode === 200) void onSave();
           });
           partition.webRequest.onBeforeSendHeaders((request, next) => {
-            if (new URL(request.url).origin !== url || child.exitCode !== null || stopping) return next({ cancel: true });
+            const target = new URL(request.url);
+            if (target.origin !== url || target.pathname === '/api/admin/folder-sync' ||
+                child.exitCode !== null || stopping) return next({ cancel: true });
             next({ requestHeaders: { ...request.requestHeaders, ...headers } });
           });
           const win = new BrowserWindow({

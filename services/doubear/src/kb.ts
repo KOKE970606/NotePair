@@ -288,7 +288,7 @@ export class KnowledgeBase {
     ).all(user, today, SKETCH_COLOR) as unknown as NoteRow[];
     const out: Batch[] = [];
     for (const row of rows) {
-      if (!includeToday && row.work_date >= today) continue;
+      if (!includeToday && (row.work_date >= today || this.notes.fromFolder?.(user, 'note', row.note_id, row.content_rev))) continue;
       if (row.format_version === 1) {
         let key;
         try { key = JSON.parse(row.body)?.starNote; } catch { continue; }

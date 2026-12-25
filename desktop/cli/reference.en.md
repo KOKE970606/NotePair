@@ -42,6 +42,35 @@ For a new box, use a `ref` starting with @ followed by 1 to 32 ASCII letters, di
 3. The preview returns `created`, `changes` and `dissolved`. The `from` and `to` fields are box IDs. A `null` value means outside any box. Explain changes using new and existing box names. **Wait for confirmation of the itemized plan** before running `node desktop/cli/doubear.cjs tray apply --id <PREVIEW_ID>`. Only the latest preview for the current account on this client is valid. It expires after 10 minutes and works once. All changes save together. If the inventory changes, take a new inventory, preview again and get fresh confirmation. This includes a rename done on the desktop stage. Box commands cannot rename files.
 4. Run `tray list` again to verify. A receipt with `applied: true` means saved. If `refreshed: false`, check the desktop display. On timeout or a lost receipt, verify first. Never repeat the operation blindly. To cancel, stop at the preview and skip `tray apply`. There is no separate cancel command. Preview and confirm again if the user later wants to proceed.
 
+## Folder sync
+
+Use the matching CLI, desktop app and host from a custom Windows standalone installation on `codex/personal` with folder sync support. It starts off. **Specify `--target solo` on every command.** Check builds, temporary profiles, public releases and self-hosted editions cannot use this feature. Review the [privacy guidance](guide.en.md#folder-sync) first. Google Drive for desktop handles sign-in and networking. NotePair works with local files.
+
+1. Run `doubear --target solo sync status` on each computer for a read-only local check. Back up both journals. Have the user choose the same private, dedicated folder. Drive letters and local paths can differ. Select an existing empty folder on the first computer. Wait for Drive to finish transferring it, then select the corresponding folder on the second computer. Avoid drive roots, home directories, program or journal data folders, network shares and links. Keep unrelated files out.
+2. Explain which data will be exchanged in plain text and obtain explicit consent. Replace the example below with the absolute path on each computer. Enable once per computer. There is no additional confirmation dialog.
+
+```powershell
+doubear --target solo sync enable --folder 'G:\My Drive\NotePair' --confirm
+```
+
+3. Exchange runs on activation, on startup and about every two minutes while the app runs. Use `doubear --target solo sync now` for an immediate pass. An active pass continues. Check the result with `doubear --target solo sync status`. You can still write offline. Verify both computers once the folder is available again. If the receipt is unclear, check status before retrying.
+4. After the user confirms, run `doubear --target solo sync disable --confirm` and check that `enabled` is false. This leaves local entries, folder contents, previous versions and the other computer’s setting intact. To change the local path, disable first, wait for the original folder markers and contents to arrive, then confirm the new path and enable again.
+
+**Read the receipt**
+
+- `ok` acknowledges the command. The `state` values are `off`, `running`, `idle` between passes and `error` on failure. The last completed pass time is `lastRun` in UTC, or `null` if unavailable. If `desktopPending` is true, editing, saving or other desktop work is still in progress. The pass may have used an earlier version. Check again once the flag clears.
+- `published` counts writes to this computer’s folder. `received` counts items actually received here, excluding duplicates with identical content. Check `conflicts`, `skipped`, `pending` and `invalid` for the current or latest pass. Compare `publishedTotal`, `receivedTotal` and `conflictTotal` for local totals with the current folder pairing. Verify delivery on the receiving computer by checking the entry itself.
+- `issue` can show `folder` for an unavailable folder, `storage` for local processing failure, `limit` for a size or count limit, `incomplete` for incomplete results or `null`. Check Drive delivery, folder availability and local storage. Never delete files to force a retry.
+- Check `reasons` even if no error appears. It can count `privacy` for privacy filtering, `unsupported` for excluded types, `unavailable` for unreadable items, `protected` for protected local entries, `deleted` for deletions, `conflict` for conflicts, `malformed` for invalid data, `missing` for missing parts and `limit` for exceeded limits. If a day’s Board has too few free slots, `limit` also increases. Existing entries stay intact and incoming items wait for the next pass after you make room. Report only observed counts. Progress excludes paths, accounts and journal text.
+
+**Scope and conflicts**　Eligible items saved to the local host include old and new sticky notes and tasks, entries from Journal from chats, sketchboards and their images, full photo copies on the Board and Photo Wall, tags and captions. If both computers make edits, the local version stays intact and the other version appears as a separate copy for review. Edits to that copy stay local.
+
+**Deletions**　A deletion marker stops further exchange of that entry. Replaying old files does not restore locally deleted items. A partially downloaded marker pauses just its own entry. If an earlier version reached the other computer before any marker arrived, it stays there. Deletion cannot recall a delivered entry.
+
+**Exclusions**　Folder sync currently skips automatic carry and carry chains, drinks, paper clips, tape, standalone or custom stickers, legacy inline images, moves between sketchboard images and separate photo cards, and items flagged for sensitive content or unusual metadata. Daily digest results, knowledge bases, desktop layouts, settings, credentials, chat logs, source code and device paths are outside its scope.
+
+**Model usage**　Background daily digests and knowledge base processing skip incoming historical entries that this computer has never processed or edited. Manual processing, local edits and updates to earlier digests can still use a model according to local settings. Journal from chats uses fingerprints such as a verified Git project, date and task to reduce duplicate work. Unmatched items, batches with multiple topics, delayed delivery or simultaneous offline processing can still incur duplicate model usage.
+
 ## Daily digest progress
 
 Use the matching script, desktop app and host from an installed custom standalone build on `codex/personal` that supports this command. The CLI finds the running instance by default. Confirm the target if several are running. Only `--target solo` is accepted. The command rejects `--check`, dates and custom paths. If the host returns multiple accounts or an incomplete response, stop and check the versions and connection before trying again. This read-only check never starts a digest or retry, writes data or returns account details, journal text, logs or raw errors.
