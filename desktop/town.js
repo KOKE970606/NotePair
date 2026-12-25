@@ -20,6 +20,8 @@ const TEA_COLOR = '#ecd9bd';
 const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR];
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 const SKETCH_COLOR = '#ffffff';
+const CLIP_COLOR = '#fff4ca';
+const isClip = item => item.kind === 'note' && item.color === CLIP_COLOR;
 const isSketch = item => !!item && item.color === SKETCH_COLOR;
 /** 星的编号。 */
 const STAR_KEY = /^[a-z0-9]{4,16}$/;
@@ -395,7 +397,7 @@ function beginHistoryDrag(event, id, grip, reuse = true) {
     const x = Math.max(0, Math.min(parseFloat(node.style.left), boardWidth() - node.offsetWidth));
     const y = Math.max(0, parseFloat(node.style.top));
     Object.assign(node.style, { left: `${x}px`, top: `${y}px` });
-    api.patch({ id, x, y });
+    clipBoard.patch({ id, x, y }, release.clientY);
   };
   grip.addEventListener('pointermove', follow);
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(name, finish);
@@ -1021,7 +1023,7 @@ async function applyDoodleTemplate(item, spec) {
       return false;
     }
     if (!floatId && (item.width !== result.width || item.height !== result.height)) {
-      api.patch({ id: item.id, width: result.width, height: result.height, x: Math.max(0, Math.min(item.x, boardWidth() - result.width)) });
+      clipBoard.patch({ id: item.id, width: result.width, height: result.height, x: Math.max(0, Math.min(item.x, boardWidth() - result.width)) });
     }
   } else if (floatId || isHistory()) announce(() => boardWord('moved'));
   else {
@@ -1349,11 +1351,13 @@ async function addIndependentPhoto(files, point, { paste = false, token } = {}) 
   const current = () => state?.editable && !isHistory() && state.today === workDate &&
     state.accountName === owner && state.templateScope === templateScope;
   const place = paste ? paperPastePlacement(point) : () => point;
+  const grabY = paste && point ? clipBoard.at(point.y) : point?.y;
   let index = 0;
   async function save(name, mime, data) {
     if (!current()) return;
     const assetId = crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const placement = { ...place(index++), ...newPhotoSize, ...freshPhotoLook(), labelDate: workDate };
+    if (clipBoard.active() && (!await clipBoard.room(placement, placement.height, grabY) || !current())) return;
     freshPhotos.set(assetId, { reveal: !paste });
     try {
       const staged = await api.uploadImage({ assetId, noteId: null, owner, workDate, name, mime, data, placement });
@@ -1481,7 +1485,7 @@ function createNode(item) {
       if (kind === 'rotate') handle.addEventListener('click', event => {
         if (event.detail !== 0 || !state?.editable) return;
         const current = state.items.find(row => row.id === item.id);
-        if (current) api.patch({ id: item.id, rot: wrapRotation(current.placement.rot + 15) });
+        if (current) clipBoard.patch({ id: item.id, rot: wrapRotation(current.placement.rot + 15) });
       });
       if (item.formal && item.kind === 'photo') handle.addEventListener('keydown', event => {
         const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 };
@@ -1494,7 +1498,7 @@ function createNode(item) {
         if (kind === 'resize' || kind === 'resize-x') patch.width = current.width + delta;
         if (kind === 'resize' || kind === 'resize-y') patch.height = current.height + delta;
         event.preventDefault();
-        api.patch({ id: item.id, ...patch });
+        clipBoard.patch({ id: item.id, ...patch });
       });
       node.append(handle);
     }
@@ -1958,6 +1962,7 @@ function updateDraggedItem() {
   const node = current && nodes.get(current.id);
   if (!node || state.detached.includes(current.id)) return;
   const { dx, dy } = current.point;
+  clipBoard.highlight(current.point.y);
   if (current.original.kind === 'photo') {
     const target = photoTarget(current.id, current.point.x, current.point.y);
     if (target !== current.targetPaper) {
@@ -2061,18 +2066,19 @@ function endGesture(event) {
   if (!gesture) return;
   if (event?.pointerId != null && event.pointerId !== gesture.pointerId) return;
   const current = gesture; gesture = null;
+  clipBoard.highlight(null);
   current.targetPaper?.classList.remove('is-catching-image');
   cancelAnimationFrame(scrollFrame); scrollFrame = 0;
   if (event?.type === 'pointerup' && current.kind === 'rotate' && !current.started) {
-    api.patch({ id: current.id, rot: wrapRotation(current.original.placement.rot + 15) });
+    clipBoard.patch({ id: current.id, rot: wrapRotation(current.original.placement.rot + 15) });
   } else if (current.started && nodes.has(current.id)) {
     const node = nodes.get(current.id);
-    if (current.kind === 'rotate') api.patch({ id: current.id, rot: current.rotation });
+    if (current.kind === 'rotate') clipBoard.patch({ id: current.id, rot: current.rotation });
     else if (current.kind.startsWith('resize')) {
       const patch = { id: current.id };
       if (current.kind !== 'resize-y') patch.width = parseFloat(node.style.width);
       if (current.kind !== 'resize-x') patch.height = parseFloat(node.style.getPropertyValue(heightProperty(current.original)));
-      api.patch(patch);
+      clipBoard.patch(patch);
     }
     else {
       const photo = current.original.kind === 'photo';
@@ -2096,7 +2102,7 @@ function endGesture(event) {
         const w = isSketch(current.original) ? current.original.width : node.offsetWidth;
         const x = Math.max(0, Math.min(parseFloat(node.style.left), boardWidth() - w));
         node.style.left = `${x}px`;
-        api.patch({ id: current.id, x, y: parseFloat(node.style.top) });
+        clipBoard.patch({ id: current.id, x, y: parseFloat(node.style.top) }, event?.clientY);
       }
       if (current.original.kind === 'note') api.dragEnd(event?.type === 'pointerup');
       // 桌面贴窗口里拖动只是挪窗口，不动贴里的东西；加高、滚动画板只属于小镇窗口。
@@ -2190,7 +2196,7 @@ function localizeBoardBar(next) {
 // 只根据可见外框计算滚动范围，缩小时不留下原先的长空白。
 function fitBoardHeight(next = state) {
   if (!next || floatId) return;
-  const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0,
+  const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0, clipBoard.height(),
     ...(next.stickers || []).map(s => s.y + s.h + 55), ...next.items.filter(item => item.day === next.viewDate).map(item => {
       const h = item.kind === 'photo' || isSketch(item) ? nodes.get(item.id)?.offsetHeight ?? item.height : item.height;
       return (nodes.get(item.id)?.offsetTop ?? item.y) + h + 55;
@@ -2229,8 +2235,9 @@ function render(next) {
   const shelfPhotos = document.getElementById('shelfPhotos');
   if (shelfPhotos) shelfPhotos.hidden = !next.accountEditable;
   document.body.classList.toggle('is-history', isHistory());
-  const visible = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
-  const carriedTops = wrapCarriedPapers(visible, next.stickers || []);
+  const daily = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
+  const visible = daily.filter(item => !isClip(item));
+  const carriedTops = clipBoard.wrap(daily.filter(isClip), visible, next.stickers || []);
   if (floatId) document.title = isSketch(visible[0]) ? noticeWord('sketchWindow') : boardWord('note');
   const live = new Set(visible.map(item => item.id));
   for (const [id, node] of nodes) {
@@ -2285,6 +2292,7 @@ function render(next) {
   if (!floatId) {
     // 画板不往右撑：东西都收在画板宽里（fitOnBoard），右边留白才空得出来。
     board.style.width = boardWidth() + 'px';
+    clipBoard.sync(next, visible, carriedTops);
     fitBoardHeight(next);
     // 可以连续从历史页挑多张。等用户自己回今天后才定位最后一张，不激活编辑器也不改变板内滚动。
     if (carriedTarget && (carriedTarget.day !== next.today || carriedTarget.scope !== next.templateScope)) carriedTarget = null;
@@ -2304,7 +2312,7 @@ function render(next) {
       dialog.dataset.date = state.viewDate;
     }
   }
-  syncBlankDay(next, visible);
+  syncBlankDay(next, daily);
   if (photoSettingsId) {
     const alive = next.editable && !isHistory() && next.items.some(row => row.kind === 'photo' && row.id === photoSettingsId);
     if (alive) { syncPhotoSettings(); requestAnimationFrame(positionPhotoSettings); }

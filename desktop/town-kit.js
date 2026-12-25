@@ -272,6 +272,6 @@ if (drawer && shelfTrayBox) {
 }
 const boardPointAt = ({ clientX, clientY }) => {
   const rect = board.getBoundingClientRect();
-  return { x: Math.max(0, clientX - rect.left - 20), y: Math.max(0, clientY - rect.top - 14) };
+  return { x: Math.max(0, clientX - rect.left - 20), y: Math.max(0, clientY - rect.top - 14), grabY: clientY - rect.top };
 };
 

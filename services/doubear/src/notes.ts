@@ -31,6 +31,21 @@ export const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR] a
 export const isDrinkColor = (color: unknown) => (DRINK_COLORS as readonly string[]).includes(String(color));
 export const SKETCH_COLOR = '#ffffff';
 export const isSketchColor = (color: unknown) => String(color) === SKETCH_COLOR;
+// 分区回形针。纸色仅标记类型，夹子和标题纸实际用色由正文中的 color 决定。
+export const CLIP_COLOR = '#fff4ca';
+type Clip = { v: 1; kind: 'clip'; title: string; color: number; autoCarry?: boolean };
+function parseClip(body: string, format: number): Clip | null {
+  if (format !== 1) return null;
+  try {
+    const clip = JSON.parse(body);
+    if (clip?.kind !== 'clip' || clip.v !== 1 || typeof clip.title !== 'string' || clip.title.length > 48 ||
+        /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/u.test(clip.title) || Array.from(clip.title).length > 24 ||
+        !Number.isInteger(clip.color) || clip.color < 0 || clip.color > 7 ||
+        (clip.autoCarry !== undefined && typeof clip.autoCarry !== 'boolean') ||
+        Object.keys(clip).some(key => !['v', 'kind', 'title', 'color', 'autoCarry'].includes(key))) return null;
+    return clip;
+  } catch { return null; }
+}
 /** 每种饮品在统计里的名字。 */
 export const DRINK_KEYS: Record<string, 'water' | 'coffee' | 'milk' | 'tea'> = {
   [WATER_COLOR]: 'water', [COFFEE_COLOR]: 'coffee', [MILK_COLOR]: 'milk', [TEA_COLOR]: 'tea',
@@ -81,6 +96,8 @@ const CARRY = { x: 40, y: 38, gap: 22 };
 // 与 desktop/town.cjs 的 footprint 一致。喝水和胶带也用普通贴存储，库里的最小高度是 180。
 const DRINK_HEIGHT = 96;
 const TAPE_HEIGHT = 46;
+const CLIP_BAND = 84;
+const CLIP_ROOM = 144;
 
 const ID = /^[A-Za-z0-9_-]{8,80}$/;
 const dailyPlanId = (date: string) => `daily-plan-${date}`;
@@ -195,6 +212,10 @@ const clampInt = (value: unknown, [min, max]: readonly [number, number], fallbac
 };
 
 function placementOf(row: Partial<NoteRow>): NoteView['placement'] {
+  if (String(row.color) === CLIP_COLOR) {
+    return { x: 0, y: clampInt(row.y, LIMITS.y, 0), width: 220, height: 180,
+      color: CLIP_COLOR, z: clampInt(row.z, LIMITS.z, 0) };
+  }
   const sketch = isSketchColor(row.color);
   const color = NOTE_COLORS.includes(row.color as (typeof NOTE_COLORS)[number])
     || (TAPE_COLORS as readonly string[]).includes(String(row.color))
@@ -212,6 +233,7 @@ function placementOf(row: Partial<NoteRow>): NoteView['placement'] {
   };
 }
 
+type CarryRow = { papers: NoteRow[]; x: number; height: number; clipTail?: number };
 // 按日期、上沿排过序。原来靠齐且左右分开的几张才并排，不把不同日期或上下压住的纸拼在一起。
 function carryRows(sources: NoteRow[]) {
   const groups: NoteRow[][] = [];
@@ -222,7 +244,7 @@ function carryRows(sources: NoteRow[]) {
       group.push(paper);
     } else groups.push([paper]);
   }
-  const rows: { papers: NoteRow[]; x: number; height: number }[] = [];
+  const rows: CarryRow[] = [];
   for (const group of groups) {
     group.sort((a, b) => a.x - b.x);
     // 主机不知道窗口宽度。并排时不超出原排右界，先整排左移，留不下间距再换行。
@@ -246,15 +268,21 @@ function carryRows(sources: NoteRow[]) {
   return rows;
 }
 
-type CarrySlot = { x: number; y: number; height: number; peers: Set<string> };
+type CarrySlot = Omit<CarryRow, 'papers'> & { y: number; peers: Set<string> };
+type Occupied = { top: number; bottom: number; clip?: boolean };
 
-function nextCarryY(occupied: { top: number; bottom: number }[], y: number, height: number): number | null {
+function nextCarryY(occupied: Occupied[], y: number, height: number, clipTail?: number): number | null {
+  if (clipTail !== undefined) {
+    // 新分区接在已有纸面之后，不能把原有内容划入新分区。空区也要留出落笔的位置。
+    y = Math.max(y, CLIP_ROOM);
+    for (const item of occupied) y = Math.max(y, Math.ceil(item.bottom + (item.clip ? CLIP_ROOM : CARRY.gap)));
+  }
   for (const { top, bottom } of occupied) {
     if (y + height + CARRY.gap <= top) break;
     y = Math.max(y, Math.ceil(bottom + CARRY.gap));
   }
   // 限制的是纸的左上角，不能让 placementOf 把下一张截回已被占用的最后一个位置。
-  return y <= LIMITS.y[1] ? y : null;
+  return y + (clipTail ?? 0) <= LIMITS.y[1] ? y : null;
 }
 
 // 与熊 CLI 的 pen-paper.mjs 一样按存储宽度估算相纸备注。备注向下长，旋转中心仍是原图框中心。
@@ -274,7 +302,9 @@ function photoCarryBounds(photo: NoteAssetRow) {
 
 export function noteView(row: NoteRow): NoteView {
   let plainText = row.body;
-  if (isSketchColor(row.color)) {
+  if (row.color === CLIP_COLOR) {
+    plainText = '';
+  } else if (isSketchColor(row.color)) {
     try {
       const parsed = JSON.parse(row.body);
       const title = typeof parsed?.title === 'string' ? parsed.title.trim() : '';
@@ -338,6 +368,9 @@ export const STAR_KEY = /^[a-z0-9]{4,16}$/;
 
 /** 便利贴（v2 marks）与涂鸦板（v1 顶层）共用的两个纸面标记：自动带到今天、不加入每日整理。 */
 export function noteFlags(row: Pick<NoteRow, 'color' | 'body' | 'format_version'>): { autoCarry: boolean; skipReview: boolean } {
+  if (row.color === CLIP_COLOR) {
+    return { autoCarry: parseClip(row.body, row.format_version)?.autoCarry === true, skipReview: true };
+  }
   if (isDrinkColor(row.color) || (TAPE_COLORS as readonly string[]).includes(row.color)) {
     return { autoCarry: false, skipReview: false };
   }
@@ -670,7 +703,7 @@ export class NoteStore {
       .prepare(
         `WITH entries AS (
            SELECT work_date AS date, 1 AS present, 1 AS weight FROM notes
-           WHERE user_id = ? AND deleted = 0 AND (
+           WHERE user_id = ? AND deleted = 0 AND color <> ? AND (
              (format_version = 1 AND length(trim(body)) > 0)
              OR (format_version = 2 AND json_valid(body) AND (
                length(trim(json_extract(body, '$.text'))) > 0 OR json_array_length(body, '$.images') > 0
@@ -682,7 +715,7 @@ export class NoteStore {
          )
          SELECT date, SUM(weight) AS count FROM entries GROUP BY date ORDER BY date DESC`,
       )
-      .all(userId, userId) as Array<{ date: string; count: number }>;
+      .all(userId, CLIP_COLOR, userId) as Array<{ date: string; count: number }>;
     return rows.map((r) => ({ date: r.date, count: Number(r.count) }));
   }
 
@@ -862,11 +895,13 @@ export class NoteStore {
       imageAssetIds?: string[];
       reuse?: { source: NoteRow; assets: Array<{ original: NoteAssetRow; id: string }> };
     },
-  ): { created: boolean; note: NoteView } | { error: 'images' | 'source' } {
+  ): { created: boolean; note: NoteView } | { error: 'images' | 'source' | 'clip' } {
     const existing = this.get(userId, input.noteId);
     if (existing) return { created: false, note: noteView(existing) };
     const ts = this.now();
     const place = placementOf(input.placement);
+    if (place.color === CLIP_COLOR && (input.noteId.startsWith('daily-plan-') ||
+        !parseClip(input.body, input.formatVersion))) return { error: 'clip' };
     return this.tx(() => {
       if (input.reuse) {
         const { source, assets } = input.reuse;
@@ -930,12 +965,12 @@ export class NoteStore {
   private carryBounds(userId: string, date: string, slot?: CarrySlot) {
     const papers = this.db.prepare('SELECT note_id, x, y, width, height, color FROM notes WHERE user_id = ? AND work_date = ? AND deleted = 0')
       .all(userId, date) as Pick<NoteRow, 'note_id' | 'x' | 'y' | 'width' | 'height' | 'color'>[];
-    const occupied = papers
+    const occupied: Occupied[] = papers
       .filter(r => !(slot?.peers.has(r.note_id) && r.y === slot.y && r.x + r.width + CARRY.gap <= slot.x))
       .map(r => {
-        const height = isDrinkColor(r.color) ? DRINK_HEIGHT :
+        const height = r.color === CLIP_COLOR ? CLIP_BAND : isDrinkColor(r.color) ? DRINK_HEIGHT :
           (TAPE_COLORS as readonly string[]).includes(r.color) ? TAPE_HEIGHT : r.height;
-        return { top: r.y, bottom: r.y + height };
+        return { top: r.y, bottom: r.y + height, clip: r.color === CLIP_COLOR };
       });
     for (const s of this.stickers.day(userId, date).stickers) occupied.push({ top: s.y, bottom: s.y + s.h });
     // 只取独立相纸。板内图片的位置是板内坐标，随板一起避让。
@@ -943,7 +978,43 @@ export class NoteStore {
     return occupied.sort((a, b) => a.top - b.top);
   }
 
-  private autoCarryStart(userId: string, date: string, rows: { height: number }[], waterY?: number) {
+  private sectionRows(userId: string, sources: NoteRow[]) {
+    const sections = sources.filter(row => row.color === CLIP_COLOR);
+    if (!sections.length) return carryRows(sources);
+    // 归属取原纸上沿最近的一枚，包括未钉的夹子。未带走的分区内，单独钉住的纸回到自由区。
+    const boundaries = this.db.prepare(`SELECT note_id, y FROM notes
+      WHERE user_id = ? AND work_date = ? AND deleted = 0 AND color = ? ORDER BY y, x, z, created_at, note_id`);
+    const dates = new Set(sections.map(clip => clip.work_date));
+    const groups = new Map(sections.map(clip => [clip.note_id, [] as NoteRow[]]));
+    const free: NoteRow[] = [];
+    let date = '';
+    let markers: { note_id: string; y: number }[] = [];
+    let index = -1;
+    for (const source of sources) {
+      if (source.color === CLIP_COLOR) continue;
+      if (date !== source.work_date) {
+        date = source.work_date;
+        markers = dates.has(date) ? boundaries.all(userId, date, CLIP_COLOR) as typeof markers : [];
+        index = -1;
+      }
+      while (index + 1 < markers.length && markers[index + 1].y <= source.y) index++;
+      (groups.get(markers[index]?.note_id) ?? free).push(source);
+    }
+    const rows = carryRows(free);
+    for (const clip of sections) {
+      const content = carryRows(groups.get(clip.note_id)!);
+      // 整区预留到最后一排的上沿，长板下沿可继续延伸。空间不足时不单带夹子，避免重试时纸回到自由区。
+      let clipTail = 0, height = CLIP_BAND;
+      for (const row of content) {
+        clipTail += height + CARRY.gap;
+        height = row.height;
+      }
+      rows.push({ papers: [clip], x: 0, height: CLIP_BAND, clipTail }, ...content);
+    }
+    return rows;
+  }
+
+  private autoCarryStart(userId: string, date: string, rows: CarryRow[], waterY?: number) {
     // 只认本机明确要恢复的顶部水条。今天已摆或撕掉都不用再留位，不凭历史水条推断。
     if (!rows.length || waterY === undefined || !Number.isInteger(waterY) || waterY < 0 || waterY > DRINK_HEIGHT ||
         this.db.prepare('SELECT 1 FROM notes WHERE user_id = ? AND work_date = ? AND color = ? LIMIT 1')
@@ -952,9 +1023,12 @@ export class NoteStore {
     const start = Math.max(CARRY.y, waterY + DRINK_HEIGHT + CARRY.gap);
     const occupied = this.carryBounds(userId, date);
     let y = start;
+    let nextClip = CLIP_ROOM;
     for (const row of rows) {
-      const top = nextCarryY(occupied, y, row.height);
+      const clip = row.clipTail !== undefined;
+      const top = nextCarryY(occupied, clip ? Math.max(y, nextClip) : y, row.height, row.clipTail);
       if (top === null) return CARRY.y;
+      if (clip) nextClip = top + CLIP_BAND + CLIP_ROOM;
       y = top + row.height + CARRY.gap;
     }
     return start;
@@ -968,6 +1042,8 @@ export class NoteStore {
       ? { created: false, note: noteView(existing) } : { error: 'source' };
     const source = this.get(userId, input.sourceId);
     if (!source || source.deleted || source.work_date >= input.workDate || source.content_rev !== input.revision) return { error: 'source' };
+    const clip = source.color === CLIP_COLOR;
+    if (clip && !input.autoCarry) return { error: 'source' };
     const body = parseNoteBody(source.body, source.format_version);
     if (!body) return { error: 'source' };
     const sketch = isSketchColor(source.color) && source.format_version === 1 ? parseSketchContent(source.body) : undefined;
@@ -995,7 +1071,7 @@ export class NoteStore {
       const sourcePlace = placementOf(source);
       // 复制附件可能耗时，等原图就绪再看今天的空位，之后同步写入。
       const y = nextCarryY(this.carryBounds(userId, input.workDate, slot), slot?.y ?? CARRY.y,
-        Math.max(sourcePlace.height, slot?.height ?? 0));
+        clip ? CLIP_BAND : Math.max(sourcePlace.height, slot?.height ?? 0), clip ? slot?.clipTail ?? 0 : undefined);
       if (y === null) return { error: 'space' };
       const placement = { ...sourcePlace, x: slot?.x ?? CARRY.x, y, z: input.autoCarry ? sourcePlace.z : 0 };
       let copiedBody = body.body;
@@ -1026,6 +1102,7 @@ export class NoteStore {
         placement, reuse: { source, assets },
       });
       committed = 'created' in result && result.created;
+      if ('error' in result) return { error: result.error === 'clip' ? 'source' : result.error };
       return result;
     } finally {
       if (!committed) await Promise.all(files.map(file => rm(file, { force: true }).catch(() => undefined)));
@@ -1058,10 +1135,10 @@ export class NoteStore {
          )
        ORDER BY work_date, y, x, z, created_at, note_id`,
     ).all(userId, today) as NoteRow[];
-    const rows = carryRows(candidates.filter(source => noteFlags(source).autoCarry));
+    const rows = this.sectionRows(userId, candidates.filter(source => noteFlags(source).autoCarry));
     let y = this.autoCarryStart(userId, today, rows, waterY);
     for (const row of rows) {
-      const slot: CarrySlot = { x: row.x, y, height: row.height, peers: new Set() };
+      const slot: CarrySlot = { x: row.x, y, height: row.height, clipTail: row.clipTail, peers: new Set() };
       for (const source of row.papers) {
         const hash = createHash('sha256').update(`${source.note_id}:${today}`).digest('hex').slice(0, 24);
         const noteId = `ac-${hash}`;
@@ -1078,7 +1155,7 @@ export class NoteStore {
           slot.peers.add(noteId);
           slot.x = placed.x + placed.width + CARRY.gap;
           slot.y = placed.y;
-          y = Math.max(y, placed.y + placed.height + CARRY.gap);
+          y = Math.max(y, placed.y + (placed.color === CLIP_COLOR ? CLIP_BAND : placed.height) + CARRY.gap);
         } catch {
           // 单条原件异常（如文件丢失）不影响其它贴与当天打开。
         }
@@ -1108,11 +1185,12 @@ export class NoteStore {
     userId: string,
     input: { opId: string; noteId: string; baseRev: number; body: string; formatVersion: number; imageAssetIds?: string[] },
     onChanged?: () => void,
-  ): { ok: true; note: NoteView; changed: boolean } | { error: 'missing' | 'deleted' | 'conflict' | 'images' | 'format'; note?: NoteView } {
+  ): { ok: true; note: NoteView; changed: boolean } | { error: 'missing' | 'deleted' | 'conflict' | 'images' | 'format' | 'clip'; note?: NoteView } {
     const row = this.get(userId, input.noteId);
     if (!row) return { error: 'missing' };
     if (row.deleted === 1) return { error: 'deleted', note: noteView(row) };
     if (row.format_version === 2 && input.formatVersion === 1) return { error: 'format' };
+    if (row.color === CLIP_COLOR && !parseClip(input.body, input.formatVersion)) return { error: 'clip' };
     if (row.body === input.body && row.format_version === input.formatVersion) {
       // 同一个正文的重试/重复提交：确认成功，不新增修订。
       this.saveOp(userId, input.opId, 'save', input.noteId, {
@@ -1146,7 +1224,8 @@ export class NoteStore {
     const place = placementOf({ ...input.placement, color: input.placement.color ?? row.color });
     if (input.baseRow !== row.row_version) return { error: 'conflict', note: noteView(row) };
     // 白色是涂鸦板的类型标记。仅改摆放不能绕开图片归属校验或把原始 JSON 送去每日整理。
-    if (isSketchColor(place.color) !== isSketchColor(row.color)) return { error: 'format' };
+    if (isSketchColor(place.color) !== isSketchColor(row.color) ||
+        (place.color === CLIP_COLOR) !== (row.color === CLIP_COLOR)) return { error: 'format' };
     const ts = this.now();
     return this.tx(() => {
       this.db
@@ -1325,7 +1404,8 @@ export class NoteStore {
     if (!row || row.purged) return { error: 'missing' };
     const association = input.association;
     const note = association ? this.get(userId, association.noteId) : null;
-    if (association && (!note || note.deleted || isSketchColor(note.color) || note.work_date !== row.work_date)) return { error: 'missing' };
+    if (association && (!note || note.deleted || isSketchColor(note.color) || note.color === CLIP_COLOR ||
+        note.work_date !== row.work_date)) return { error: 'missing' };
     if (row.note_id !== (association?.toBoard ? association.noteId : null)) return { error: 'missing' };
     if (row.deleted === 1) return { error: 'deleted', asset: noteAssetView(row) };
     if (input.baseRow !== row.row_version) return { error: 'conflict', asset: noteAssetView(row) };
@@ -1572,6 +1652,7 @@ export function createNotesApi(opts: {
             today,
             serverTime: clock().toISOString(),
             formatVersion: NOTE_FORMAT_VERSION,
+            paperClips: true,
             sketchImages: true,
             multipartAsset: true,
             stickers: true,
@@ -1600,9 +1681,10 @@ export function createNotesApi(opts: {
           status: 200,
           body: {
             date, today, editable: date === today, ownerId: userId,
-            paperExtras: true, stickerSheets: true, firstPagePending: date === today && firstPagePending(store, userId),
+            paperExtras: true, stickerSheets: true, paperClips: true, firstPagePending: date === today && firstPagePending(store, userId),
             deletions: store.deletionsByDate(userId, date),
-            notes: store.listByDate(userId, date).map(noteView),
+            // 旧桌面不认识分区标记，不能把 JSON 当作一张可编辑的普通便利贴。
+            notes: store.listByDate(userId, date).filter(row => row.color !== CLIP_COLOR || query.get('paperClips') === '1').map(noteView),
             ...(plan?.deleted === 1 ? { deletedDailyPlan: noteView(plan) } : {}),
             assets: store.listAssetsByDate(userId, date).map(noteAssetView),
             attachedAssets: store.listAssetsByDate(userId, date, true).map(noteAssetView),
@@ -1629,7 +1711,7 @@ export function createNotesApi(opts: {
           WHERE user_id = ? AND deleted = 0 AND work_date BETWEEN ? AND ? AND work_date <= ?
             AND body != '' AND body != '今天规划' ORDER BY work_date, created_at`).all(userId, from, to, today) as Array<{ work_date: string; color: string }>;
         for (const row of notes) {
-          if ((TAPE_COLORS as readonly string[]).includes(row.color) || isDrinkColor(row.color)) continue;
+          if ((TAPE_COLORS as readonly string[]).includes(row.color) || isDrinkColor(row.color) || row.color === CLIP_COLOR) continue;
           const entry = day(row.work_date);
           entry.notes += 1;
           if (entry.colors.length < 5) {
@@ -1842,6 +1924,7 @@ export function createNotesApi(opts: {
           const note = store.get(userId, noteId);
           if (!note) return { status: 404, body: { error: '没有这张便利贴' } };
           if (note.deleted === 1) return { status: 409, body: { error: '这张便利贴已删除', code: 'deleted' } };
+          if (note.color === CLIP_COLOR) return bad('回形针不能添加图片');
           if (note.work_date !== body.workDate) return bad('图片工作日与便利贴不一致');
         }
         const decoded = decodeNoteAsset(body.data, body.mime);
@@ -1939,6 +2022,7 @@ export function createNotesApi(opts: {
           imageAssetIds: parsed.images.map((image) => image.assetId),
           placement,
         });
+        if ('error' in result && result.error === 'clip') return bad('回形针格式无效', 'invalid_clip');
         if ('error' in result) return bad('图片或贴纸引用无效', 'image_reference');
         await opts.log.append('note.create', { user: userId, noteId: body.noteId, date: body.workDate, created: result.created });
         return { status: 200, body: { ok: true, opId: body.opId, created: result.created, note: result.note } };
@@ -1962,6 +2046,7 @@ export function createNotesApi(opts: {
         if ('error' in result) {
           if (result.error === 'missing') return { status: 404, body: { error: '没有这张便利贴' } };
           if (result.error === 'images') return bad('图片或贴纸引用无效', 'image_reference');
+          if (result.error === 'clip') return bad('回形针格式无效', 'invalid_clip');
           if (result.error === 'format') return bad('请更新客户端后再编辑这张便利贴', 'format_downgrade');
           if (result.error === 'deleted') {
             return {
@@ -1992,7 +2077,7 @@ export function createNotesApi(opts: {
         });
         if ('error' in result) {
           if (result.error === 'missing') return { status: 404, body: { error: '没有这张便利贴' } };
-          if (result.error === 'format') return bad('涂鸦板和便利贴不能通过换色互相转换');
+          if (result.error === 'format') return bad('涂鸦板、回形针和便利贴不能通过换色互相转换');
           if (result.error === 'deleted') return { status: 409, body: { error: '这张便利贴已删除', code: 'deleted', note: result.note } };
           return conflictFor(userId, result.note!);
         }

@@ -2004,6 +2004,217 @@ async function sketchBrowser(t, start = {}) {
   return { page, stage, note, smaller, original, body, errors };
 }
 
+if (process.argv.includes('--browser')) test('左侧回形针可拖、可改一行标题、跨区扩展、跳转后直接操作、撕掉再撤销', async t => {
+  const { page, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(4000);
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    sample.paperClips = true;
+    const trash = new Map();
+    window.changes = [];
+    doubearTown.clip = async b => {
+      changes.push(b);
+      const item = sample.items.find(p => p.id === b.id);
+      if (b.action === 'create') {
+        sample.items.push({ ...paper, id: 'clip-' + changes.length, x: 0, y: b.y, color: CLIP_COLOR,
+          width: 220, height: 180, body: JSON.stringify({ kind: 'clip', v: 1, color: b.color, title: '' }) });
+      } else if (b.action === 'edit') {
+        item.body = JSON.stringify({ kind: 'clip', v: 1, color: b.color, title: b.title, autoCarry: b.autoCarry });
+      } else if (b.action === 'remove') {
+        trash.set(b.id, item);
+        sample.items.splice(sample.items.indexOf(item), 1);
+      } else if (b.action === 'restore') sample.items.push(trash.get(b.id));
+      for (const m of b.moves) Object.assign(sample.items.find(p => p.id === m.id), m);
+      refresh();
+      return { ok: true };
+    };
+    refresh();
+  });
+  const drag = async (selector, dx, dy) => {
+    const box = await page.locator(selector).boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 8 });
+    if (selector === '.clip-nav') {
+      const top = await page.evaluate(() => nodes.get(paper.id).offsetTop);
+      await page.evaluate(() => refresh());
+      assert.equal(await page.evaluate(() => nodes.get(paper.id).offsetTop), top, '位移中收到同步回执不闪回');
+    }
+    await page.mouse.up();
+  };
+  const view = await page.locator('#viewport').boundingBox();
+  const tool = await page.locator('#clip-tool').boundingBox();
+  await drag('#clip-tool', -340, view.y + 125 - tool.y - tool.height / 2);
+  await page.waitForSelector('.clip-band:not(.docking) .clip-nav');
+  const firstY = await page.evaluate(() => paper.y);
+  assert.ok(firstY >= 180, '第一枚夹子让开已有的涂鸦板');
+  assert.equal(await page.locator('.note').count(), 1);
+  assert.equal(await page.locator('.clip-slip').isVisible(), false);
+  assert.equal(await page.locator('.clip-more').evaluate(b => getComputedStyle(b).pointerEvents), 'none');
+  const menu = async target => {
+    await target.locator('.clip-nav').hover();
+    await target.locator('.clip-more').click();
+  };
+  await menu(page.locator('.clip-band'));
+  assert.equal(await page.locator('.clip-menu .clip-color').count(), 8);
+  await page.locator('.clip-color[data-color="3"]').click();
+  await menu(page.locator('.clip-band'));
+  await page.locator('.clip-write').click();
+  const input = page.locator('.clip-edit input');
+  assert.equal(await page.locator('.clip-edit textarea').count(), 0);
+  await input.fill('海边小记');
+  assert.equal(await page.evaluate(() => canInstallUpdate()), false);
+  await page.evaluate(() => NotePair.set('en'));
+  assert.equal(await input.getAttribute('placeholder'), 'Add title');
+  assert.equal(await input.inputValue(), '海边小记');
+  await page.evaluate(() => NotePair.set('zh-CN'));
+  await page.locator('.clip-pin').click();
+  assert.equal(await page.locator('.clip-edit .clip-inks, .clip-edit .clip-color, .clip-edit .more').count(), 0);
+  await input.press('Enter');
+  assert.equal(await page.locator('.clip-title').textContent(), '海边小记');
+  assert.deepEqual(await page.evaluate(() => JSON.parse(state.items.at(-1).body)),
+    { kind: 'clip', v: 1, color: 3, title: '海边小记', autoCarry: true });
+  await drag('.clip-nav', 1, 49);
+  assert.equal(await page.evaluate(() => paper.y), firstY + 49);
+  await page.evaluate(() => {
+    const marker = state.items.at(-1);
+    marker.y = 70;
+    paper.y = 182;
+    paper.height = 320;
+    state.items.push({ ...marker, id: 'other', y: 550 }, { ...marker, id: 'last', y: 1450 });
+    refresh();
+  });
+  await drag('.note.is-sketch > .grip', 0, 112);
+  assert.ok(await page.evaluate(() => state.items.find(p => p.id === 'other').y >= paper.y + paper.height + 14));
+  const atBottom = page.locator('.clip-nav[data-id="last"]');
+  assert.equal(await atBottom.getAttribute('data-place'), 'below');
+  await atBottom.click();
+  const last = page.locator('.clip-band[data-id="last"]');
+  await menu(last);
+  const before = await page.evaluate(() => paper.y);
+  await page.locator('.clip-tear').click();
+  await last.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => paper.y), before);
+  await page.keyboard.press('Control+z');
+  await last.waitFor();
+  await page.evaluate(() => { viewport.scrollTop = 0; });
+  await page.waitForSelector('.clip-nav[data-id="last"][data-place="below"]');
+  await atBottom.dblclick();
+  await page.waitForFunction(() => viewport.scrollTop === 0);
+  // 真的派发一张图片粘贴。鼠标落在夹口时不上传，放到夹后空区时相纸下方要留出下一枚夹子的位置。
+  await page.evaluate(() => {
+    paper.y = 980;
+    state.items.find(p => p.id === 'other').y = 305;
+    window.photos = [];
+    doubearTown.uploadImage = async ({ placement }) => { photos.push(placement); return { ok: true }; };
+    window.tryPaste = () => {
+      const data = new DataTransfer();
+      data.items.add(new File(['sample'], 'test.png', { type: 'image/png' }));
+      board.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+    };
+    refresh();
+  });
+  await page.mouse.move(740, view.y + 110);
+  await page.evaluate(() => tryPaste());
+  await page.waitForFunction(() => !pendingImages.size);
+  assert.equal(await page.evaluate(() => photos.length), 0);
+  await page.mouse.move(740, view.y + 196);
+  await page.evaluate(() => tryPaste());
+  await page.waitForFunction(() => photos.length === 1);
+  assert.ok(await page.evaluate(() => photos[0].y >= 154 &&
+    state.items.find(p => p.id === 'other').y >= photos[0].y + photos[0].height + 14));
+  assert.deepEqual(errors, []);
+});
+
+if (process.argv.includes('--browser')) test('放下回形针立即起飞，先到的广播不能画出第二枚，纸和后针一起让位', async t => {
+  const { page, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(5000);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    sample.paperClips = true;
+    const marker = { ...paper, id: 'old', x: 0, y: 476, width: 220, height: 180, color: CLIP_COLOR,
+      body: JSON.stringify({ kind: 'clip', v: 1, color: 1, title: '原分区' }) };
+    sample.items.push(marker);
+    refresh();
+    window.framesSeen = [];
+    doubearTown.clip = async data => {
+      const x = document.querySelector('.clip-air').getAnimations()[0];
+      window.startedBeforeSave = !!x;
+      const fresh = { ...marker, id: 'new', y: data.y, body: JSON.stringify({ kind: 'clip', v: 1, color: data.color, title: '' }) };
+      for (const m of data.moves) Object.assign(sample.items.find(p => p.id === m.id), m);
+      sample.items.push(fresh);
+      refresh();
+      // 模拟先收到本机稿广播，主机贴纸回执还在路上。逐帧核对可见的针和实际纸面位置。
+      function sampleFrame() {
+        const air = document.querySelector('.clip-air');
+        const nav = document.querySelector('.clip-nav[data-id="new"]');
+        framesSeen.push({
+          x: air?.getBoundingClientRect().left, visible: getComputedStyle(nav).visibility === 'visible',
+          top: nodes.get(paper.id).getBoundingClientRect().top - board.getBoundingClientRect().top,
+          other: document.querySelector('.clip-band[data-id="old"]').getBoundingClientRect().top - board.getBoundingClientRect().top,
+        });
+        if (air || framesSeen.at(-1).top < paper.y - .5) requestAnimationFrame(sampleFrame);
+        else window.landed = true;
+      }
+      sampleFrame();
+      return new Promise(resolve => { window.ack = () => resolve({ ok: true, id: fresh.id }); });
+    };
+  });
+  const tool = await page.locator('#clip-tool').boundingBox(), area = await page.locator('#viewport').boundingBox();
+  await page.mouse.move(tool.x + 18, tool.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(720, area.y + 136, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.landed);
+  const frames = await page.evaluate(() => { ack(); return framesSeen; });
+  assert.equal(await page.evaluate(() => startedBeforeSave), true);
+  assert.ok(frames.every(f => (f.x == null) === f.visible), '有且仅有一枚针');
+  assert.ok(frames.some(f => f.x > 100 && f.x < 670), '回执前已在飞');
+  assert.ok(frames.some(f => f.top > 82 && f.top < 188 && f.other > 477 && f.other < 587), '一同平滑让位');
+  await page.waitForFunction(() => !clipBoard.busy());
+  assert.equal(await page.locator('.clip-air').count(), 0);
+  assert.equal(await page.locator('.clip-nav').count(), 2);
+  // 第一枚夹子落到长板的下半部，真实分界在屏外。让主机回执晚于整段飞行，期间针不能飞出窗口。
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    sample.items = [paper];
+    paper.y = 80;
+    paper.height = 3500;
+    refresh();
+    viewport.scrollTop = 1650;
+    window.inFlight = [];
+    doubearTown.clip = async data => {
+      function track() {
+        const air = document.querySelector('.clip-air');
+        if (!air) return;
+        inFlight.push(air.getBoundingClientRect().top);
+        requestAnimationFrame(track);
+      }
+      track();
+      return new Promise(resolve => {
+        window.ackLate = () => {
+          sample.items.push({ ...paper, id: 'late', y: data.y, color: CLIP_COLOR, width: 220, height: 180,
+            body: JSON.stringify({ kind: 'clip', v: 1, color: data.color, title: '' }) });
+          refresh();
+          resolve({ ok: true, id: 'late' });
+        };
+      });
+    };
+  });
+  await page.mouse.move(tool.x + 18, tool.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(450, area.y + 410, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(() => viewport.scrollTop > 3000 && document.querySelector('.clip-air')?.getAnimations()[0]?.playState === 'finished');
+  const positions = await page.evaluate(() => { ackLate(); return inFlight; });
+  assert.ok(positions.every(y => y >= area.y && y < area.y + area.height), '自动滚动期间整枚针保持可见');
+  await page.locator('.clip-nav[data-id="late"][data-place="inside"]').waitFor();
+  assert.equal(await page.locator('.clip-air').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 if (process.argv.includes('--browser')) test('面板外框可在八个方向抓取，最大化与还原不改原稿和纸面位置', async t => {
   const { page, note, errors } = await sketchBrowser(t);
   page.setDefaultTimeout(4000);

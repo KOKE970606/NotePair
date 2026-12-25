@@ -42,10 +42,10 @@ function assertSame(file, pairs) {
 }
 
 test('note-kinds.cjs：几样固定值齐全，颜色互不重复', () => {
-  assert.deepEqual(Object.keys(kinds).sort(), ['BODY_MAX', 'COLORS', 'DRINK_COLORS', 'DRINK_KEYS', 'NOTE_ID', 'SKETCH_COLOR', 'STAR_KEY', 'TAPE_COLORS', 'WATER_COLOR']);
+  assert.deepEqual(Object.keys(kinds).sort(), ['BODY_MAX', 'CLIP_COLOR', 'COLORS', 'DRINK_COLORS', 'DRINK_KEYS', 'NOTE_ID', 'SKETCH_COLOR', 'STAR_KEY', 'TAPE_COLORS', 'WATER_COLOR']);
   assert.deepEqual(kinds.DRINK_KEYS, ['water', 'coffee', 'milk', 'tea']);
   assert.equal(kinds.DRINK_COLORS[0], kinds.WATER_COLOR, '饮品第一种是喝水');
-  const all = [...kinds.COLORS, ...kinds.TAPE_COLORS, ...kinds.DRINK_COLORS, kinds.SKETCH_COLOR];
+  const all = [...kinds.COLORS, ...kinds.TAPE_COLORS, ...kinds.DRINK_COLORS, kinds.SKETCH_COLOR, kinds.CLIP_COLOR];
   assert.equal(new Set(all).size, all.length, '纸色、胶带色、饮品色、草图纸色互不重复：记录靠颜色认种类');
 });
 
@@ -66,6 +66,7 @@ test('桌面主进程三份都从 note-kinds.cjs 取，不再自己写', () => {
 test('页面 town.js 那一份和 note-kinds.cjs 一样', () => {
   // 页面不校验编号、不限正文长度，没有 NOTE_ID、BODY_MAX。
   const values = assertSame(PAGE, [
+    ['CLIP_COLOR', 'CLIP_COLOR'],
     ['COLORS', 'COLORS'],
     ['TAPE_COLORS', 'TAPE_COLORS'],
     ['WATER_COLOR', 'WATER_COLOR'],
@@ -83,6 +84,7 @@ test('页面 town.js 那一份和 note-kinds.cjs 一样', () => {
 
 test('主机 notes.ts 那一份和 note-kinds.cjs 一样', () => {
   const values = assertSame(HOST, [
+    ['CLIP_COLOR', 'CLIP_COLOR'],
     ['NOTE_COLORS', 'COLORS'],
     ['TAPE_COLORS', 'TAPE_COLORS'],
     ['WATER_COLOR', 'WATER_COLOR'],

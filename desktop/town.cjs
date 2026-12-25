@@ -17,7 +17,7 @@ const { renderSketch } = require('./sketch-export.cjs');
 const { text: doodleText } = require('./doodle-words.js');
 
 // 纸色、胶带色、饮品色：见 note-kinds.cjs。
-const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR, NOTE_ID } = require('./note-kinds.cjs');
+const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR, CLIP_COLOR, NOTE_ID } = require('./note-kinds.cjs');
 
 // 画板胶带画成固定大小的一条，只属于小镇窗口，不能拖到桌面。
 const TAPE_SIZE = { width: 240, height: 46 };
@@ -25,9 +25,10 @@ const isTape = item => !!item && TAPE_COLORS.includes(item.color);
 // 饮品纸上只画杯子，可以拖到桌面。
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 const isSketch = item => !!item && item.color === SKETCH_COLOR;
+const isClip = item => item?.color === CLIP_COLOR;
 const DRINK_SIZE = { width: 380, height: 96 };
 /** 摆放时占的大小：胶带、饮品按画出来的那一条算，不按记录里的默认纸张大小。 */
-const footprint = item => (isTape(item) ? TAPE_SIZE : isDrink(item) ? DRINK_SIZE : item);
+const footprint = item => (isClip(item) ? { width: 20_000, height: 84 } : isTape(item) ? TAPE_SIZE : isDrink(item) ? DRINK_SIZE : item);
 // 桌面贴窗口四周留给影子的边；纸在屏幕上的位置 = 窗口位置 + 这个边。
 const FLOAT_PAD = 12;
 const numeric = (n, fallback, min, max) => Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -369,7 +370,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   function itemForWindow(win, id) {
     const state = snapshot(win);
     const item = state.items.find(row => row.id === id);
-    if (!item || !state.editable) return null;
+    if (!item || isClip(item) || !state.editable) return null;
     return win === board ? (!floats.has(id) ? item : null) : (floats.get(id) === win ? item : null);
   }
   function attachGuards(win) {
@@ -543,6 +544,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     broadcast();
   }
   function add(data = {}) {
+    if (isClip(data)) return null;
     const current = store.snapshot();
     const sketch = isSketch(data);
     const blank = sketch && DoodleTemplates.blankSize(boardViewport?.width, boardViewport?.height);
@@ -596,6 +598,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   }
 
   function detach(item, point, held = null) {
+    if (isClip(item)) return null;
     const id = item.id;
     if (floats.has(id)) return floats.get(id);
     const current = floatSize(itemOf(id) || item);
@@ -936,6 +939,12 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!board || ownWindow(event) !== board) return null;
     return add(data || {});
   });
+  // 分区只归画板。历史权限、账号、整批位置和正文格式由离线存储一起核对。
+  ipcMain.handle('town:clip', (event, data) => {
+    if (!board || ownWindow(event) !== board || !data || !store.clip ||
+        (Array.isArray(data.moves) && data.moves.some(row => !row?.sticker && floats.has(row?.id)))) return { ok: false };
+    return store.clip(data);
+  });
   // 只校验当前窗口有权使用的原板。模板只用本地排版函数，不调用模型。
   ipcMain.handle('town:doodle-template', async (event, data) => {
     const win = ownWindow(event);
@@ -979,7 +988,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const state = snapshot(win);
       if (state.viewDate !== state.today) {
         const item = state.items.find(row => row.id === patch.id);
-        if (!state.accountEditable || !item || !['note', 'photo'].includes(item.kind)) return;
+        if (!state.accountEditable || !item || isClip(item) || !['note', 'photo'].includes(item.kind)) return;
         store.moveHistory?.(item.id, { x: patch.x, y: patch.y }, item.kind);
         return;
       }
@@ -1009,7 +1018,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (win !== board || !data || typeof data.body !== 'string') return;
     const state = snapshot(win);
     const item = state.items.find(row => row.id === data.id && row.kind === 'note');
-    if (!item || !state.accountEditable || (item.formatVersion === 1 && DRINK_COLORS.includes(item.color))) return;
+    if (!item || isClip(item) || !state.accountEditable || (item.formatVersion === 1 && DRINK_COLORS.includes(item.color))) return;
     if (isSketch(item) && (state.viewDate === state.today || item.formatVersion !== 1 || !kbAllowed())) return;
     store.stars?.(item.id, data.body);
   });

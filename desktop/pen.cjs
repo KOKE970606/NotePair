@@ -457,6 +457,8 @@ function createPen({ notes, town, desktopTray, nativeImage, available, interface
     for (const n of page.notes) {
       areas.set(n.noteId, occupied(n.placement));
     }
+    // 回形针不属于可读写的便签，自动找空位时仍要避开整行分隔带。
+    for (const y of page.clipBands || []) areas.set('clip:' + y, { x: 0, y, width: room, height: 84 });
     for (const a of page.assets) areas.set(a.assetId, bounds(a.placement, room));
     const board = { account, page, check, room, areas, viewport };
     if (command.startsWith('sticker ')) return stickers(input, board);

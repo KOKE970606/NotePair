@@ -453,6 +453,58 @@ async function sketchApi(t: TestContext) {
 const sticker = { kind: 'sticker', id: 'b', art: 'bear-pencil', x: 17.5, y: 8, w: 53, h: 41, weight: 3, rim: '#feaC39', seed: 0 };
 const stickerGif = { name: '小熊.gif', mime: 'image/gif', data: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' };
 
+test('回形针：隔离主机按能力返回，限制标题、纸色和附件，支持编辑、移动、撕掉恢复和跨日', async t => {
+  const { get, post, today, expectedOwnerId, base, bob } = await sketchApi(t);
+  const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  const clip = { v: 1, kind: 'clip', title: '', color: 7, autoCarry: true };
+  const placement = { x: 200, y: 670, width: 600, height: 700, color: '#fff4ca', z: 1 };
+  const create = { opId: opId('pin'), noteId: noteId('pin'), workDate: yesterday, expectedOwnerId,
+    placement, formatVersion: 1, body: JSON.stringify(clip) };
+  assert.equal((await get('status')).data.paperClips, true);
+  for (const invalid of [{ v: 2 }, { kind: 'sketch' }, { color: -1 }, { color: 8 }, { color: 1.2 },
+    { title: '😀'.repeat(25) }, { title: '两\n行' }, { title: '\u2028' }, { title: null },
+    { memo: '多余的备注' }, { autoCarry: 1 }, { starNote: 'star1' }, { images: [] }]) {
+    const result = await post('create', { ...create, body: JSON.stringify({ ...clip, ...invalid }) });
+    assert.equal(result.data.code, 'invalid_clip');
+  }
+  assert.equal((await post('create', { ...create, noteId: 'daily-plan-' + yesterday })).status, 400);
+  assert.equal((await post('create', create, bob)).status, 401);
+  const created = await post('create', create);
+  assert.equal(created.status, 200);
+  assert.deepEqual(created.data.note.placement, { ...placement, x: 0, width: 220, height: 180 });
+  assert.equal(created.data.note.plainText, '');
+  const day = 'day?date=' + yesterday;
+  assert.deepEqual((await get(day)).data.notes, []);
+  const enabled = day + '&paperClips=1';
+  assert.deepEqual((await call(base, bob, 'GET', '/api/notes/' + enabled)).data.notes, []);
+  assert.equal((await get(enabled)).data.paperClips, true);
+  assert.deepEqual((await get('history')).data.dates, []);
+  assert.deepEqual((await get('month?month=' + yesterday.slice(0, 7))).data.days, []);
+  const edit = { opId: opId('update'), noteId: create.noteId, baseRev: 1, formatVersion: 1,
+    body: JSON.stringify({ ...clip, title: '😀'.repeat(24), color: 0 }) };
+  assert.equal((await post('save', { ...edit, body: '不能改成正文' })).status, 400);
+  assert.equal((await post('save', { ...edit, formatVersion: 2,
+    body: JSON.stringify({ version: 2, text: '正文', images: [], marks: { v: 1, hl: {} } }) })).status, 400);
+  assert.equal((await post('save', edit)).data.note.contentRev, 2);
+  const move = { opId: opId('move'), noteId: create.noteId, baseRow: 2, placement: { ...placement, y: 960 } };
+  assert.equal((await post('placement', { ...move, placement: { color: '#fff0ad' } })).status, 400);
+  assert.equal((await post('placement', move)).data.note.placement.y, 960);
+  assert.equal((await post('asset/create', { ...stickerGif, workDate: yesterday, noteId: create.noteId,
+    assetId: 'image-on-pin', opId: opId('image') })).status, 400);
+  assert.equal((await post('delete', { noteId: create.noteId, opId: opId('tear') })).status, 200);
+  assert.deepEqual((await get(enabled)).data.notes, []);
+  assert.equal((await post('restore', { noteId: create.noteId, opId: opId('restore') })).status, 200);
+  assert.equal((await get(enabled)).data.notes[0].body, edit.body);
+  assert.deepEqual((await get('day')).data.notes, []);
+  const incoming = (await get('day?paperClips=1')).data.notes;
+  assert.equal(incoming.length, 1);
+  assert.equal(incoming[0].body, edit.body);
+  assert.equal(incoming[0].source.noteId, create.noteId);
+  assert.equal((await post('create', { ...create, noteId: noteId('plain'), opId: opId('plain'),
+    body: '普通纸', placement: { color: '#fff0ad' } })).status, 200);
+  assert.equal((await post('placement', { ...move, noteId: noteId('plain'), opId: opId('paint'), baseRow: 1 })).status, 400);
+});
+
 test('首次进入只在新账号落一次真实纸张，隔离账号、日期和先于面板的记录', async t => {
   const { base, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
   const page = { width: 1072, height: 762, language: 'zh-CN', planeX: 738, workDate: today, expectedOwnerId };

@@ -226,7 +226,7 @@ test('静默升级不会代为提交输入框、涂鸦板编辑纸或关闭弹�
   const ctx = vm.createContext({
     api: { onFlushRequest(fn) { check = fn; }, flushReady(_, ok) { ready = ok; } },
     document: { activeElement, hasFocus: () => true, querySelector: () => dialog },
-    gesture: null, pendingImages: new Set(), composingPhotoInputs: new Set(), formalEditors: new Map(),
+    gesture: null, clipBoard: { busy: () => false }, pendingImages: new Set(), composingPhotoInputs: new Set(), formalEditors: new Map(),
     sketchEditors: new Map([['s', { isBusy: () => busy, flush: () => true }]]),
     commitAllTorn() { commits++; },
   });
@@ -240,6 +240,10 @@ test('静默升级不会代为提交输入框、涂鸦板编辑纸或关闭弹�
   check('t', undefined, false);
   assert.equal(ready, true);
   activeElement.isContentEditable = false;
+  ctx.clipBoard.busy = () => true;
+  check('t', undefined, true);
+  assert.equal(ready, false);
+  ctx.clipBoard.busy = () => false;
   check('t', undefined, true);
   assert.equal(ready, true);
   assert.equal(commits, 2);

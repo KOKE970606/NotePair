@@ -4,7 +4,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 // 纸色、胶带色、饮品色、编号和星的格式、正文上限：见 note-kinds.cjs。
-const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, DRINK_KEYS, SKETCH_COLOR, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
+const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, DRINK_KEYS, SKETCH_COLOR, CLIP_COLOR, NOTE_ID, STAR_KEY, BODY_MAX } = require('./note-kinds.cjs');
 const { LocalNoteStore, hostKeyOf, USER_ID } = require('./local-note-store.cjs');
 const { PhotoCache } = require('./photo-cache.cjs');
 const { validCaption, matchesCaption } = require('./photo-caption.cjs');
@@ -54,6 +54,9 @@ function validTimeZone(value, fallback) {
 
 function cleanPlacement(raw = {}) {
   const p = raw && typeof raw === 'object' ? raw : {};
+  if (p.color === CLIP_COLOR) return {
+    x: 0, y: clampInt(p.y, LIMITS.y, 0), width: 220, height: 180, color: CLIP_COLOR, z: clampInt(p.z, LIMITS.z, 0),
+  };
   const sketch = p.color === SKETCH_COLOR;
   const color = COLORS.includes(p.color) || TAPE_COLORS.includes(p.color) || DRINK_COLORS.includes(p.color) || sketch ? p.color : COLORS[0];
   return {
@@ -371,14 +374,16 @@ function createNotesDesktop({
     const crosses = p => place.x < p.x + p.width && p.x < place.x + width;
     const live = r => r.workDate === date && !r.desired.deleted;
     const hits = p => crosses(p) && place.y < p.y + p.height && p.y < place.y + height;
-    if ([...records.values()].some(r => live(r) && r.source && hits(r.desired.placement))) {
+    const obstacle = p => p.color === CLIP_COLOR ? { ...p, width: Infinity, height: 84 } : p;
+    if ([...records.values()].some(r => live(r) && (r.source || r.desired.placement.color === CLIP_COLOR) &&
+        hits(obstacle(r.desired.placement)))) {
       const { bounds } = await import('./pen-paper.mjs');
       if (waterHome(date, owner) !== home) return;
       const occupied = [...records.values()].filter(live).map(r => {
         const p = r.desired.placement;
         if (TAPE_COLORS.includes(p.color)) return { ...p, width: 240, height: 46 };
         if (DRINK_COLORS.includes(p.color)) return { ...p, width: 380, height };
-        return p;
+        return obstacle(p);
       });
       for (const a of visibleAssets(date)) occupied.push(bounds(a.placement, Infinity));
       for (const s of stickerShelf?.days.get(date) || []) occupied.push({ x: s.x, y: s.y, width: s.w, height: s.h });
@@ -457,6 +462,7 @@ function createNotesDesktop({
   let user = null;
   let templateScope = '';
   let firstPageDate = '', paperExtras, stickerSheets = false;
+  let paperClips = false;
   let today = dayKeyInZone(now(), timezone);
   let viewDate = today;
   let needsLogin = false;
@@ -581,6 +587,7 @@ function createNotesDesktop({
   let persistError = '';
 
   function isDirty(record) {
+    if (clipRemoved(record)) return false;
     return (
       !record.created ||
       record.desired.body !== record.synced.body ||
@@ -588,6 +595,11 @@ function createNotesDesktop({
       record.desired.deleted !== record.synced.deleted ||
       !samePlacement(record.desired.placement, record.synced.placement)
     );
+  }
+
+  // 快速撕掉、撤销、移动后再撕掉时，首次删除的回执可能最后才到。再次恢复后再提交中间的变化。
+  function clipRemoved(record) {
+    return record.created && record.desired.placement.color === CLIP_COLOR && record.synced.deleted && record.desired.deleted;
   }
 
   function statusOf(record) {
@@ -1754,6 +1766,7 @@ function createNotesDesktop({
       templateScope: user && !needsLogin ? templateScope : '',
       paperExtras,
       stickerSheets,
+      paperClips: !!user && !needsLogin && paperClips,
       firstPagePending: canOpenFirstPage(),
       needsLogin,
       today,
@@ -1822,7 +1835,18 @@ function createNotesDesktop({
     return null;
   }
 
-  function updatePhotoSession(owner, status) {
+  // 能力跟主机和账号一起离线恢复。遇到旧主机时保留本机稿，不能让旧版把保留色清成黄纸。
+  function updateClipSupport(enabled, remember = true) {
+    if (paperClips === enabled) return;
+    paperClips = enabled;
+    if (remember && user && !needsLogin) track(local.rememberIdentity(user, timezone, paperClips).catch(() => {}));
+    if (paperClips) for (const record of records.values()) {
+      if (record.desired.placement.color === CLIP_COLOR && isDirty(record)) schedule(record.noteId);
+    }
+  }
+
+  function updatePhotoSession(owner, status, remember = true) {
+    updateClipSupport(status.paperClips === true, remember);
     photoSession ??= { owner, listed: new Map() };
     photoSession.sketchImages = status.sketchImages === true;
     photoSession.stickers = status.stickers === true;
@@ -1945,8 +1969,11 @@ function createNotesDesktop({
       };
     }
     // 主机拒绝给已撕掉的纸补图、补正文。即使离线插图后马上撕掉，也先存好可撤回的原稿。
-    const saveBeforeDelete = record.desired.placement.color === SKETCH_COLOR && record.desired.deleted &&
-      record.desired.body !== record.synced.body;
+    if (clipRemoved(record)) return null;
+    const saveBeforeDelete = record.desired.deleted && (
+      (record.desired.placement.color === SKETCH_COLOR && record.desired.body !== record.synced.body) ||
+      (record.desired.placement.color === CLIP_COLOR && (record.desired.body !== record.synced.body ||
+        !samePlacement(record.desired.placement, record.synced.placement))));
     if (record.desired.deleted !== record.synced.deleted && !saveBeforeDelete) {
       const kind = record.desired.deleted ? 'delete' : 'restore';
       return { kind, opId: null, baseRev: 0, baseRow: 0 };
@@ -1995,6 +2022,7 @@ function createNotesDesktop({
         return;
       }
     }
+    if (!paperClips && record.desired.placement.color === CLIP_COLOR) return;
     const next = nextOp(record);
     if (!next) return;
     if (!record.op && record.desired.placement.color === SKETCH_COLOR && (next.kind === 'save' || next.kind === 'delete')) {
@@ -2210,9 +2238,9 @@ function createNotesDesktop({
         refreshToday({ respectComposing: true, next: servedToday });
       }
       if (epoch !== identityEpoch) return false;
-      if (user?.id === next.id && !needsLogin) updatePhotoSession(next.id, status.data);
+      if (user?.id === next.id && !needsLogin) updatePhotoSession(next.id, status.data, false);
       if (viewDate > today) viewDate = today;
-      track(local.rememberIdentity(user, timezone).catch(() => {}));
+      track(local.rememberIdentity(user, timezone, paperClips).catch(() => {}));
       broadcast();
       return true;
     } catch {
@@ -2235,6 +2263,7 @@ function createNotesDesktop({
         viewDate = today;
         await loadLocal();
         if (epoch !== identityEpoch) return false;
+        paperClips = last.paperClips === true;
       }
     }
     lastError = user ? message : noUserMessage;
@@ -2248,6 +2277,7 @@ function createNotesDesktop({
     firstPageDate = '';
     paperExtras = undefined;
     stickerSheets = false;
+    paperClips = false;
     // 「我的模板」留在本机。只交给窗口当前主机和账号分区的摘要，离线重开仍落在同一本。
     templateScope = crypto.createHash('sha256').update(local.userDir(owner)).digest('hex');
     await loadDayQueue(owner);
@@ -2358,6 +2388,20 @@ function createNotesDesktop({
   async function loadRemote(date) {
     const owner = user?.id;
     if (!owner || needsLogin || stopped) return;
+    // 查今天会触发主机接力。昨天关掉钉子后立即退出，或离线跨日，先交完分区和其中接力纸的位置。
+    if (date === today && paperClips && identityChecked) {
+      const rows = [...records.values()].filter(r => r.ownerId === owner && r.workDate < date);
+      const days = new Set(rows.filter(r => r.desired.placement.color === CLIP_COLOR).map(r => r.workDate));
+      const pending = rows.filter(r => days.has(r.workDate) && (r.op || isDirty(r)) &&
+        (r.desired.placement.color === CLIP_COLOR || [r.desired.body, r.synced.body].some(text => text.includes('"autoCarry"'))));
+      for (let round = 0; round < 4; round++) {
+        const ready = pending.filter(r => records.get(r.noteId) === r && !r.conflict && !r.rejected && !r.persistFailed &&
+          !movingPictures.has(r) && (r.op || isDirty(r)));
+        if (!ready.length) break;
+        await Promise.all(ready.map(r => pump(r.noteId)));
+        if (owner !== user?.id || stopped || needsLogin || today !== date || !identityChecked) return;
+      }
+    }
     const shelf = stickerShelf;
     const revision = shelf?.revision;
     // 只接管请求前后都干净的缓存。期间新建、编辑再撤销或刚提交的稿也留到下次核对。
@@ -2376,7 +2420,7 @@ function createNotesDesktop({
     try {
       const y = waterHome(date, owner)?.y;
       const reserve = Number.isInteger(y) && y >= 0 && y <= 96 ? `&waterY=${y}` : '';
-      res = await request('GET', `/api/notes/day?date=${date}${reserve}`);
+      res = await request('GET', `/api/notes/day?date=${date}${reserve}&paperClips=1`);
       if (remoteReads.get(date) !== before || user?.id !== owner || needsLogin || stopped) return;
     } catch {
       return; // 离线：只用本机稿
@@ -2393,6 +2437,7 @@ function createNotesDesktop({
       paperExtras = res.data.paperExtras === true;
       // 旧主机可能已有复制签，但不认识新版贴纸编号。只有当日同账号的回执可开启。
       stickerSheets = paperExtras && res.data.stickerSheets === true;
+      updateClipSupport(res.data.paperClips === true);
       firstPageDate = res.data.firstPagePending === true ? date : '';
     }
     // 当天拉取的旧快照不能覆盖刚刚提交的贴纸或自定义图案。
@@ -2693,6 +2738,7 @@ function createNotesDesktop({
     const owner = user?.id;
     const source = records.get(sourceId);
     if (!owner || needsLogin || !source || source.workDate !== viewDate || viewDate >= today || source.desired.deleted ||
+        source.desired.placement.color === CLIP_COLOR ||
         isDirty(source) || !source.synced.contentRev) return { error: '请在历史画板选一张已同步的便利贴' };
     // 旧主机会原样抄正文，副本却拿不到原纸的图。只对带图的涂鸦板检查能否连图复制。
     if (source.desired.placement.color === SKETCH_COLOR && sketchImages(sketchSheet(source.desired.body)).length &&
@@ -2760,13 +2806,14 @@ function createNotesDesktop({
       if (needsLogin || stopped || user?.id !== owner || result.status !== 200 ||
           result.data?.ownerId !== owner || result.data.date !== date) throw Error('没有读到这一天，请核对日期和账号');
       const { notes, assets, stickers = [], stickerLibrary = [] } = result.data;
-      return { date, notes, assets, stickers, stickerLibrary, kbSent: result.data.kbSent };
+      return { date, notes: notes.filter(n => n.placement.color !== CLIP_COLOR), assets, stickers, stickerLibrary, kbSent: result.data.kbSent };
     }
     if (today !== zoneToday()) throw Error('正在换日，稍后再试');
     const live = [...records.values()].filter(r => r.ownerId === owner && r.workDate === date && !r.desired.deleted);
     // 命令行读今天时，小镇可能正在看历史，不能借用当前视图里的贴纸。
     const shelf = stickerShelf?.owner === owner ? stickerShelf : null;
-    return { date, notes: live.map(view), assets: visibleAssets(date),
+    return { date, notes: live.filter(r => r.desired.placement.color !== CLIP_COLOR).map(view), assets: visibleAssets(date),
+      clipBands: live.filter(r => r.desired.placement.color === CLIP_COLOR).map(r => r.desired.placement.y),
       stickers: (shelf?.days.get(date) || []).map(row => ({ ...row })),
       stickerLibrary: (shelf?.library || []).map(({ art, name }) => ({ art, name })) };
   }
@@ -2805,6 +2852,7 @@ function createNotesDesktop({
   }
 
   async function add(seed = {}) {
+    if (seed.color === CLIP_COLOR) return null;
     if (!user) {
       needsLogin = true;
       lastError = '请先登录再新建便利贴';
@@ -2944,10 +2992,122 @@ function createNotesDesktop({
     return view(record);
   }
 
+  // 先按当前账号、页面和真实纸种校验整批。只替换变化的字段，防止移动时覆盖刚输入的文字、批注和笔迹。
+  // 本机一次呈现所有落点，持久化和补传复用每张纸原有的串行队列。
+  async function clip(input) {
+    const { owner, scope, workDate, action, moves = [] } = input || {};
+    const stale = { ok: false, error: '这页已变化，请重新操作' };
+    const ownerId = user?.id;
+    const same = () => !!ownerId && !stopped && !needsLogin && user?.id === ownerId && user.name === owner &&
+      scope === templateScope && workDate === viewDate && workDate <= today;
+    if (!same() || !Array.isArray(moves) || !['create', 'edit', 'move', 'remove', 'restore'].includes(action)) return stale;
+    if (!paperClips) return { ok: false, error: '请先更新主机，再使用回形针' };
+    const history = workDate < today;
+    if (history && action !== 'move') return { ok: false, error: '历史只读' };
+    const id = action === 'create' ? crypto.randomUUID() : input.id;
+    let target = null;
+    const batch = new Map(), decals = new Map();
+    const localRow = row => row && row.ownerId === ownerId && row.workDate === workDate && !row.conflict && !movingPictures.has(row);
+    const validY = y => Number.isFinite(y) && y >= 0 && y <= LIMITS.y[1];
+    if (action !== 'create' && action !== 'move') {
+      target = records.get(id);
+      if (!localRow(target) || target.desired.placement.color !== CLIP_COLOR ||
+          target.desired.deleted !== (action === 'restore')) return stale;
+      batch.set(target, { ...target.desired, deleted: action === 'remove' });
+    }
+    if (action === 'create' || action === 'edit') {
+      let previous = { title: '', color: 0 };
+      if (target) {
+        try { previous = JSON.parse(target.desired.body); } catch { return stale; }
+        if (previous?.kind !== 'clip' || previous.v !== 1) return stale;
+      }
+      const { title = previous.title, color = previous.color, autoCarry = previous.autoCarry } = input;
+      if (typeof title !== 'string' || title.length > 48 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/u.test(title) || [...title].length > 24 ||
+          !Number.isInteger(color) || color < 0 || color > 7 || (autoCarry !== undefined && typeof autoCarry !== 'boolean'))
+        return { ok: false, error: '请用一行写下标题，最多 24 个字' };
+      const body = JSON.stringify({ v: 1, kind: 'clip', title, color, autoCarry });
+      if (!target) {
+        if (!validY(input.y)) return stale;
+        target = newLocalNote(id, workDate, cleanPlacement({ color: CLIP_COLOR, y: input.y }), { body, formatVersion: 1 });
+      }
+      batch.set(target, { ...target.desired, body });
+    }
+    const seen = new Set();
+    for (const move of moves) {
+      if (!move || typeof move.id !== 'string' || (move.y !== undefined && !validY(move.y))) return stale;
+      if (move.sticker === true) {
+        const shelf = stickerShelf;
+        const row = shelf?.days.get(workDate)?.find(s => s.id === move.id);
+        if (!row || history || shelf.busy.has(row.id) || decals.has(row.id) ||
+            (move.version !== undefined && move.version !== row.version)) return stale;
+        const next = { ...row };
+        for (const key of ['x', 'y', 'w', 'h']) if (Object.hasOwn(move, key)) next[key] = move[key];
+        if (!validSticker(next, shelf.library, true)) return stale;
+        decals.set(row.id, next);
+        continue;
+      }
+      if (seen.has(move.id)) return stale;
+      seen.add(move.id);
+      const paper = records.get(move.id), photo = assetRecords.get(move.id);
+      const row = paper || photo;
+      if (!localRow(row) || (paper && photo)) return stale;
+      const draft = paper ? batch.get(paper) || paper.desired : photo;
+      if (draft.deleted || (photo && (photo.noteId !== null || photo.purged || photo.syncedDeleted ||
+          purging.has(photoKey(ownerId, move.id)) || captioning.has(photoKey(ownerId, move.id))))) return stale;
+      const place = { ...draft.placement };
+      const fields = place.color === CLIP_COLOR ? ['y'] : history ? ['x', 'y'] :
+        photo ? ['x', 'y', 'width', 'height', 'rot', 'size'] : ['x', 'y', 'width', 'height'];
+      for (const key of fields) if (Object.hasOwn(move, key)) {
+        if (!Number.isFinite(move[key])) return stale;
+        place[key] = move[key];
+      }
+      const placement = photo ? cleanAssetPlacement(place) : cleanPlacement(place);
+      if (fields.some(key => placement[key] !== draft.placement[key])) batch.set(row, { ...draft, placement });
+    }
+
+    // 不按逐条提交的中间态判重叠。允许撕掉一枚来解除其他设备并发插入的拥挤。
+    if (action === 'create' || action === 'restore' || (action !== 'remove' &&
+        [...batch].some(([row, next]) => next.placement.color === CLIP_COLOR && next.placement.y !== row.desired.placement.y))) {
+      const ys = [];
+      if (action === 'create') ys.push(target.desired.placement.y);
+      for (const row of records.values()) {
+        const draft = batch.get(row) || row.desired;
+        if (row.workDate === workDate && !draft.deleted && draft.placement.color === CLIP_COLOR) ys.push(draft.placement.y);
+      }
+      ys.sort((a, b) => a - b);
+      if (ys.some((y, i) => i && y - ys[i - 1] < 84 + 144)) return { ok: false, error: '两枚回形针之间需要多留一点空白' };
+    }
+    if (action === 'create') records.set(id, target);
+    const pending = [];
+    for (const [row, next] of batch) {
+      if (row.assetId) {
+        row.placement = next.placement;
+        pending.push(persistAsset(row).then(() => true, () => false));
+        scheduleAsset(row.assetId, 220);
+      } else {
+        row.desired = next;
+        row.updatedAt = new Date().toISOString();
+        if (!history && next.placement.color === WATER_COLOR) void rememberWater(row);
+        pending.push(persist(row));
+        schedule(row.noteId, action === 'edit' ? 320 : 0);
+      }
+    }
+    if (batch.size) broadcast();
+    // 独立贴纸有自己的在线版本锁。断网不能冒充已写入，也不能撤销已保存的整批纸张。
+    const savedDecals = [...decals.values()].map(row => sticker({ action: 'place', owner, workDate, sticker: row }));
+    const results = await Promise.all(pending);
+    const failed = (await Promise.allSettled(savedDecals)).some(r => r.status !== 'fulfilled' || !r.value?.ok);
+    if (!same()) return stale;
+    const result = { ok: true, ...(target ? { id } : {}) };
+    if (results.includes(false)) return { ...result, ok: false, error: '本机暂存失败，编辑现场已保留' };
+    if (failed) return { ...result, ok: !!batch.size, stickerFailed: true, error: '贴纸位置未能保存，请连上主机后再试' };
+    return result;
+  }
+
   function edit(noteId, body, version) {
     if (!user) return;
     const record = records.get(noteId);
-    if (!record || record.workDate !== today || record.desired.deleted) return;
+    if (!record || record.workDate !== today || record.desired.deleted || record.desired.placement.color === CLIP_COLOR) return;
     const text = cleanBody(body);
     const formatVersion = bodyFormatVersion(body, version);
     if (text === record.desired.body && formatVersion === record.desired.formatVersion) return;
@@ -2967,7 +3127,7 @@ function createNotesDesktop({
   function editStars(noteId, body, version) {
     if (!user) return { ok: false };
     const record = records.get(noteId);
-    if (!record || record.desired.deleted) return { ok: false };
+    if (!record || record.desired.deleted || record.desired.placement.color === CLIP_COLOR) return { ok: false };
     const current = record.desired;
     const allowed = current.placement.color === SKETCH_COLOR
       ? current.formatVersion === 1 && version === 1 && onlySketchStarDiffers(current.body, body)
@@ -2990,7 +3150,7 @@ function createNotesDesktop({
     if (!user) return;
     const record = records.get(noteId);
     // 只改今天的贴；小镇正在看过去某一天时，桌面上的今天的贴照样能换色、改大小。
-    if (!record || record.workDate !== today) return;
+    if (!record || record.workDate !== today || patch?.color === CLIP_COLOR || record.desired.placement.color === CLIP_COLOR) return;
     record.desired.placement = cleanPlacement({ ...record.desired.placement, ...(patch || {}) });
     record.updatedAt = new Date().toISOString();
     void rememberWater(record);
@@ -3006,7 +3166,7 @@ function createNotesDesktop({
   function placeHistory(noteId, patch) {
     if (!user) return { ok: false };
     const record = records.get(noteId);
-    if (!record || record.desired.deleted || record.workDate >= today) return { ok: false };
+    if (!record || record.desired.deleted || record.workDate >= today || record.desired.placement.color === CLIP_COLOR) return { ok: false };
     const next = {};
     for (const key of ['x', 'y']) if (Number.isFinite(Number(patch?.[key]))) next[key] = Number(patch[key]);
     if (!Object.keys(next).length) return { ok: false };
@@ -3021,7 +3181,7 @@ function createNotesDesktop({
   function setDeleted(noteId, deleted) {
     if (!user) return null;
     const record = records.get(noteId);
-    if (!record) return null;
+    if (!record || record.desired.placement.color === CLIP_COLOR) return null;
     record.desired.deleted = !!deleted;
     void rememberWater(record);
     // 恢复时如果冲突来自“服务端已删除”，这条冲突已经由显式恢复解决。
@@ -3245,6 +3405,7 @@ function createNotesDesktop({
     shutdown,
     flush,
     add,
+    clip,
     edit,
     place,
     setDeleted,

@@ -78,10 +78,12 @@ const paperClipboard = (() => {
     const pointer = pastePointer;
     const repeat = from.x === at.x && from.y === at.y && from.pointer?.x === pointer?.x &&
       from.pointer?.y === pointer?.y ? from.repeat + 1 : 0;
-    const { x, y } = place(repeat);
+    const point = place(repeat);
+    const grabY = pointer ? clipBoard.at(pointer.y) : point.y;
     const previous = selected;
     run(async current => {
-      const result = await api.paperPaste({ token, x, y, ...scope() });
+      if (clipBoard.active() && (!await clipBoard.room(point, from.height, grabY, from.cut ? from.id : null) || !current())) return;
+      const result = await api.paperPaste({ token, ...point, ...scope() });
       if (!current()) return;
       if (!result?.ok) { notice(result?.error === 'changed' ? 'paperChanged' : 'paperFailed'); return; }
       if (from.cut) release(false);

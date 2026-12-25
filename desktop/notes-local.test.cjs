@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createNotesDesktop, cleanPlacement, dayKeyInZone, hostKeyOf, WATER_COLOR } = require('./notes-local.cjs');
 const { createStickyNotesAdapter } = require('./sticky-notes-adapter.cjs');
-const { SKETCH_COLOR } = require('./note-kinds.cjs');
+const { SKETCH_COLOR, CLIP_COLOR } = require('./note-kinds.cjs');
 
 /**
  * 受控的主机替身：模拟幂等、版本冲突、删除、断线与 401。
@@ -31,7 +31,7 @@ function fakeServer() {
     const notes = rows(server.notes), assets = rows(server.assets);
     const plan = server.notes.get(key(`daily-plan-${date}`));
     return copy({
-      date, today: server.today, ownerId: `u-${server.current}`,
+      date, today: server.today, ownerId: `u-${server.current}`, paperClips: server.paperClips,
       notes: notes.filter(row => !row.deleted), assets: assets.filter(row => !row.deleted && row.noteId == null),
       attachedAssets: assets.filter(row => !row.deleted && row.noteId != null),
       deletedDailyPlan: plan?.deleted ? plan : undefined,
@@ -64,9 +64,10 @@ function fakeServer() {
 
     if (u.pathname === '/api/notes/status') {
       return replied({ user: { id: `u-${server.current}`, name: server.current }, timezone: 'Asia/Singapore', today: server.today,
-        sketchImages: server.sketchImages, stickers: !!server.sticker, multipartAsset: server.multipartAsset });
+        sketchImages: server.sketchImages, stickers: !!server.sticker, multipartAsset: server.multipartAsset, paperClips: server.paperClips });
     }
     if (u.pathname === '/api/notes/day') {
+      server.clipQuery = u.searchParams.get('paperClips');
       return replied(await server.day(u.searchParams.get('date')));
     }
     if (u.pathname === '/api/notes/day-meta') {
@@ -285,6 +286,153 @@ function setup(t, over = {}) {
     localDir: () => path.join(root, 'sticky-m2', hostKeyOf(serverUrl), 'u-alice', 'notes'),
   };
 }
+
+test('回形针：离线新建重开、编辑和同号撤销撕掉，旧主机暂缓补传，普通贴与 CLI 不读取夹子', async t => {
+  const serverUrl = 'http://mock.invalid', { controller, root, server } = setup(t, { serverUrl });
+  const store = createStickyNotesAdapter({ notes: controller });
+  await store.start();
+  const add = { owner: 'alice', workDate: server.today, scope: store.snapshot().templateScope, action: 'create', y: 0, color: 7 };
+  assert.equal(store.snapshot().paperClips, false);
+  assert.equal((await store.clip(add)).ok, false);
+  server.paperClips = true;
+  await store.start();
+  assert.equal(server.clipQuery, '1');
+  assert.equal(store.snapshot().paperClips, true);
+  await controller.shutdown();
+  server.online = false;
+  const reopen = () => setup(t, { serverUrl, root, server }).controller;
+  const notes = reopen(), offline = createStickyNotesAdapter({ notes });
+  await offline.start();
+  for (const bad of [{ title: 'a\nb' }, { title: '\u0000' }, { title: '\ud83d' }, { title: '🌼'.repeat(25) }, { color: -1 }, { color: 8 }, { color: 2.5 },
+    { autoCarry: 'yes' }, { y: 20001 }, { owner: 'bob' }, { scope: '' }, { workDate: '2026-11-08' }]) {
+    assert.equal((await offline.clip({ ...add, ...bad })).ok, false);
+  }
+  const { id } = await offline.clip(add);
+  assert.ok(id);
+  assert.equal(offline.floating(id), null);
+  assert.equal(await offline.add({ color: CLIP_COLOR }), null);
+  assert.equal(offline.patch(id, { body: '普通文字' }).ok, false);
+  assert.equal(offline.stars(id, '星').ok, false);
+  offline.remove(id);
+  assert.deepEqual(JSON.parse(notes.getNote(id).body), { v: 1, kind: 'clip', title: '', color: 7 });
+  const action = { ...add, id, action: 'edit', title: '🌼'.repeat(24), autoCarry: true };
+  assert.equal((await offline.clip(action)).ok, true);
+  assert.equal((await offline.clip({ ...action, action: 'remove' })).ok, true);
+  assert.equal(notes.getNote(id), null);
+  await notes.shutdown();
+  const again = reopen();
+  await again.start();
+  assert.equal((await again.clip({ ...action, action: 'restore' })).ok, true);
+  assert.deepEqual(again.getNote(id).placement, { x: 0, y: 0, width: 220, height: 180, color: CLIP_COLOR, z: 0 });
+  assert.equal(JSON.parse(again.getNote(id).body).title, action.title);
+  server.online = true;
+  server.paperClips = false;
+  await again.start();
+  await again._internals.settle(2);
+  assert.equal(server.notes.size, 0);
+  assert.equal(again.snapshot().paperClips, false);
+  server.paperClips = true;
+  await again.start();
+  assert.equal(await again._internals.settle(), true);
+  assert.equal(JSON.parse(server.note(id).body).autoCarry, true);
+  assert.equal((await again.penDay()).notes.length, 0);
+  server.online = false;
+  assert.equal((await again.clip({ ...action, action: 'move', moves: [{ id, y: 555 }] })).ok, true);
+  assert.equal((await again.clip({ ...action, action: 'remove' })).ok, true);
+  server.online = true;
+  assert.equal(await again._internals.settle(), true);
+  assert.equal(server.note(id).deleted, true);
+  assert.equal(server.note(id).placement.y, 555);
+  assert.equal((await again.clip({ ...action, action: 'restore' })).ok, true);
+  assert.equal(await again._internals.settle(), true);
+  assert.equal(server.note(id).deleted, false);
+  server.current = 'bob';
+  await again.start();
+  assert.equal((await again.clip({ ...add, owner: 'bob' })).ok, false);
+  assert.equal(again.snapshot().notes.length, 0);
+});
+
+test('回形针：便签、板、照片和贴纸一次布局，校验整批后才移动，历史不能改字和大小', async t => {
+  const { controller: notes, server } = setup(t, { serverUrl: 'http://mock.invalid' });
+  const date = server.today, day = server.day;
+  server.paperClips = true;
+  server.assets.set('alice:clip-photo', { assetId: 'clip-photo', user: 'alice', workDate: date, noteId: null,
+    rowVersion: 1, mime: 'image/png', deleted: false, placement: { x: 15, y: 50, labelText: '不覆盖批注' } });
+  server.day = d => ({ ...day(d), stickerLibrary: [], stickers: [{ ...stickerShape, version: 1 }] });
+  server.sticker = async (_, body) => ({ sticker: { ...body.sticker, version: body.baseVersion + 1 } });
+  const store = createStickyNotesAdapter({ notes });
+  await store.start();
+  const paper = await store.add({ x: 18, y: 300 });
+  const sketch = await store.add({ x: 80, y: 600, color: SKETCH_COLOR });
+  const start = { owner: 'alice', workDate: date, scope: store.snapshot().templateScope, action: 'create', y: 250, color: 5, title: '分区' };
+  const { id } = await store.clip(start);
+  assert.ok(id);
+  const moves = [{ id, y: 478 }, { id: paper.id, y: 580 }, { id: sketch.id, y: 880, height: 1000 },
+    { id: 'clip-photo', y: 1910, rot: 12 }, { sticker: true, id: stickerShape.id, y: 2300 }];
+  assert.equal((await store.clip({ ...start, moves: [...moves, { id: 'missing-001', y: 999 }] })).ok, false);
+  assert.equal((await store.clip({ ...start, y: 251, moves })).ok, false);
+  assert.equal(notes.getNote(id).placement.y, 250);
+  assert.equal(notes.getNote(paper.id).placement.y, 300);
+  assert.equal((await store.clip({ ...start, moves })).ok, true);
+  assert.equal(await notes._internals.settle(), true);
+  assert.equal(server.note(id).placement.y, 478);
+  assert.equal(server.note(paper.id).placement.x, 18);
+  assert.equal(server.note(paper.id).placement.y, 580);
+  assert.equal(server.note(sketch.id).placement.height, 1000);
+  assert.equal(server.note(sketch.id).body, sketch.body);
+  const photo = server.assets.get('alice:clip-photo').placement;
+  assert.deepEqual([photo.y, photo.rot, photo.labelText], [1910, 12, '不覆盖批注']);
+  assert.equal(store.snapshot().stickers[0].y, 2300);
+  server.sticker = async () => null;
+  const partial = await store.clip({ ...start, action: 'move', moves: [{ id, y: 479 }, { ...moves.at(-1), y: 2301 }] });
+  assert.equal(partial.stickerFailed, true);
+  assert.equal(store.snapshot().stickers[0].y, 2300);
+  assert.equal(await notes._internals.settle(), true);
+  assert.equal(server.note(id).placement.y, 479);
+  server.today = '2026-11-10';
+  await notes.start();
+  await notes.switchDate(date);
+  assert.equal((await store.clip({ ...start, action: 'remove', id })).ok, false);
+  assert.equal((await store.clip({ ...start, action: 'move', moves: [{ id, y: 480 }, { id: sketch.id, y: 900, height: 700 }] })).ok, true);
+  assert.equal(notes.getNote(sketch.id).placement.height, 1000);
+  assert.equal(notes.getNote(sketch.id).placement.y, 900);
+  assert.equal(notes.getNote(id).placement.y, 480);
+});
+
+test('回形针：断网拔钉、另夹一枚并立即退出，重开先交完再查今日，饮品自动避开整行夹口', async t => {
+  const serverUrl = 'http://mock.invalid', { controller, root, server } = setup(t, { serverUrl });
+  server.paperClips = true;
+  await controller.start();
+  const add = { owner: 'alice', workDate: server.today, scope: controller.snapshot().templateScope,
+    action: 'create', color: 3, y: 30, autoCarry: true };
+  const { id } = await controller.clip(add);
+  await controller.add({ x: 640, y: 30, color: WATER_COLOR });
+  assert.equal(await controller._internals.settle(), true);
+  server.online = false;
+  await controller.clip({ ...add, id, action: 'edit', autoCarry: false });
+  const second = await controller.clip({ ...add, y: 290, title: '明天' });
+  assert.equal((await controller.shutdown()).ok, true);
+  server.online = true;
+  server.today = '2026-11-10';
+  const day = server.day, checks = [];
+  server.day = date => {
+    if (date === server.today) {
+      const old = server.note(id);
+      const source = server.notes.get('alice:' + second.id);
+      checks.push([JSON.parse(old.body).autoCarry, !!source && JSON.parse(source.body).autoCarry]);
+      if (source) server.notes.set('alice:carried-clip', { ...source, noteId: 'carried-clip', workDate: date,
+        placement: { ...source.placement, y: 30 } });
+    }
+    return day(date);
+  };
+  const next = setup(t, { serverUrl, root, server, clock: new Date('2026-11-10T01:00:00+08:00') }).controller;
+  await next.start();
+  await next._internals.settle();
+  assert.deepEqual(checks[0], [false, true]);
+  const water = next.getNote('water-' + server.today);
+  assert.deepEqual([water.placement.x, water.placement.y], [640, 30 + 84 + 22]);
+  assert.equal(JSON.parse(next.getNote('carried-clip').body).title, '明天');
+});
 
 test('涂鸦板外框可独立拉高到两万，离线重开和联机回执不覆盖高度或正文', async t => {
   const { controller, root, server } = setup(t);

@@ -8,6 +8,7 @@ ipcRenderer.on('town:motion', (_event, data) => {
 contextBridge.exposeInMainWorld('doubearTown', {
   get: () => ipcRenderer.invoke('town:get'),
   add: data => ipcRenderer.invoke('town:add', data),
+  clip: data => ipcRenderer.invoke('town:clip', data),
   patch: data => ipcRenderer.send('town:patch', data),
   remove: id => ipcRenderer.send('town:remove', id),
   // 一键复制整张贴（含收起的要点）的纯文本。

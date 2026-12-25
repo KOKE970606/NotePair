@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
   <title data-msg="board.board">NotePair · 面板</title>
   <link rel="stylesheet" href="town.css">
+  <link rel="stylesheet" href="town-clips.css">
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
   <link rel="stylesheet" href="../assets/looseleaf/brand.css">
   <link rel="stylesheet" href="paper-loading.css">
@@ -132,6 +133,7 @@
         <ellipse cx="17" cy="21" rx="6.800000" ry="7.200000" fill="#f8f5ee" stroke="#4a423b" stroke-width="1.100000"/>
       </svg>
     </button>
+    <button type="button" id="clip-tool" hidden></button>
     <button type="button" id="kitBox" aria-label="抽出整理" data-msg="board.digest:aria-label">
       <svg viewBox="0 0 44 40" aria-hidden="true">
         <path d="M5.500000 17.500000 38.500000 16.800000 37 37.200000 7.200000 37.800000Z" fill="#dcc8a3" stroke="#4a423b" stroke-width="1.200000" stroke-linejoin="round"/>
@@ -320,6 +322,9 @@
   <script src="doodle-snap.js"></script>
   <script src="town-sketch.js"></script>
   <script src="town-sketch-assist.js"></script>
+  <script src="town-clip-layout.js"></script>
+  <script src="town-clips.js"></script>
+  <script src="town-clip-controller.js"></script>
   <script src="town-paper-clipboard.js"></script>
   <script src="town-welcome.js"></script>
   <script src="town-boot.js"></script>

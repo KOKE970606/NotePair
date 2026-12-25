@@ -150,7 +150,7 @@ api.onKbOriginal?.(async target => {
 });
 api.onFlushRequest((token, editingId, forUpgrade) => {
   // 只在静默更新时等待弹层与编辑结束，不能替用户提交还敞开的涂鸦板文字框。
-  if (forUpgrade && (gesture || document.querySelector('dialog[open], [role="dialog"]:not([hidden])')
+  if (forUpgrade && (gesture || clipBoard.busy() || document.querySelector('dialog[open], [role="dialog"]:not([hidden])')
       || (document.hasFocus() && (document.activeElement?.isContentEditable || document.activeElement?.matches('textarea, input')))
       || (typeof sketchEditors !== 'undefined' && [...sketchEditors.values()].some(entry => entry.isBusy())))) {
     api.flushReady(token, false);
@@ -173,7 +173,8 @@ api.onFlushRequest((token, editingId, forUpgrade) => {
   const ready = !pendingImages.size && ![...composingPhotoInputs].some(input => input.isConnected)
     && [...formalEditors.values()].every(({ instance }) => instance.flush())
     && (typeof sketchEditors === 'undefined' || [...sketchEditors.values()].every(entry => entry.flush()));
-  api.flushReady(token, ready);
+  if (!ready || !clipBoard.busy()) api.flushReady(token, ready);
+  else void clipBoard.flush().then(ok => api.flushReady(token, ok), () => api.flushReady(token, false));
 });
 {
   const photoPop = document.getElementById('photoSettings');
@@ -294,6 +295,7 @@ function localizeBoard() {
   showStatus();
   if (!floatId) {
     localizeBoardBar(state);
+    clipBoard.relabel();
     drawStamps();
     if (bookMonth && !book.hidden) {
       const focused = bookGrid.contains(document.activeElement) ? document.activeElement.dataset.date : null;

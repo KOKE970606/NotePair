@@ -1,11 +1,11 @@
 // 整张纸的剪贴标记与撤销栈只属于今天的面板。正文和图片不经过系统剪贴板。
-const { DRINK_COLORS, TAPE_COLORS } = require('./note-kinds.cjs');
+const { DRINK_COLORS, TAPE_COLORS, CLIP_COLOR } = require('./note-kinds.cjs');
 
 function paperIn(state, id) {
   const paper = state?.items.find(row => row.id === id);
   if (!paper || paper.day !== state.today || state.detached?.includes(id) || paper.status === 'conflict') return;
   if (paper.kind === 'photo' || (paper.kind === 'note' && !DRINK_COLORS.includes(paper.color) &&
-      !TAPE_COLORS.includes(paper.color))) return paper;
+      !TAPE_COLORS.includes(paper.color) && paper.color !== CLIP_COLOR)) return paper;
 }
 
 // 保存用户可修改的内容，不比较后台上传状态、原图缓存号或服务端修订号。

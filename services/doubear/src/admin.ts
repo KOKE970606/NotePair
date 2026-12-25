@@ -21,6 +21,7 @@ import { isLoopback, type AdminAccess } from './net.ts';
 import type { HostStatus } from './official-host.ts';
 import type { KnowledgeBase } from './kb.ts';
 import type { NoteReview } from './note-review.ts';
+import { CLIP_COLOR } from './notes.ts';
 import { RETRY_MAX } from './retry.ts';
 import { loadSketchAssistPrompt, SKETCH_ASSIST_FILE } from './prompt.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
@@ -293,9 +294,9 @@ export function createAdmin(opts: {
         .all(u.id, from, today) as Array<{ work_date: string; source_json: string; result_json: string | null; claim: string | null; retry_at: number; attempts: number }>;
       const byDate = new Map(rows.map((r) => [r.work_date, r]));
       // 还没进整理表的日子（后台还没轮到）：有没撕的贴或单独的图就算在排队。
-      const written = new Set((db!.prepare(`SELECT work_date FROM notes WHERE user_id = ? AND deleted = 0 AND work_date >= ? AND work_date < ?
+      const written = new Set((db!.prepare(`SELECT work_date FROM notes WHERE user_id = ? AND deleted = 0 AND color <> ? AND work_date >= ? AND work_date < ?
         UNION SELECT work_date FROM note_assets WHERE user_id = ? AND note_id IS NULL AND deleted = 0 AND work_date >= ? AND work_date < ?`)
-        .all(u.id, from, today, u.id, from, today) as Array<{ work_date: string }>).map((r) => r.work_date));
+        .all(u.id, CLIP_COLOR, from, today, u.id, from, today) as Array<{ work_date: string }>).map((r) => r.work_date));
       const days = [];
       for (let n = 0; n <= 7; n++) {
         const date = daysBack(today, n);

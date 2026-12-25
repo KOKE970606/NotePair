@@ -621,7 +621,9 @@ const townStickers = (() => {
       return;
     }
     if (d.resizing) {
-      await place({ ...d.model, ...d.size });
+      const resized = { ...d.model, ...d.size };
+      if (!floatId && clipBoard.active() && !await clipBoard.room(resized, resized.h, d.model.y, resized.id)) return;
+      await place(resized);
       return;
     }
     const { clientX: x, clientY: y } = e;
@@ -650,6 +652,7 @@ const townStickers = (() => {
     }
     if (y < viewport.getBoundingClientRect().top) return;
     const model = atClient(d.model, x + shiftX, y + shiftY);
+    if (clipBoard.active() && !await clipBoard.room(model, model.h, clipBoard.at(y), model.id)) return;
     await place(d.piece ? model : { ...model, version: 0 }, false, 'place', () => putBack(d));
   }
   function createOnBoard(model) {
@@ -798,5 +801,6 @@ const townStickers = (() => {
     btn.addEventListener('pointerdown', e => start(e, btn, null, editor));
     btn.addEventListener('click', e => { if (!e.detail && editable()) editor.addSticker(random()); });
   }
-  return { open, close, sync, draw, ghost, bind, settle, expectDrop, atClient, tear, clearScrap, stickerError, choosingFile: () => choosingFile };
+  return { open, close, sync, draw, ghost, bind, settle, expectDrop, atClient, tear, clearScrap, stickerError,
+    boardElement: id => pieces.get(id)?.el, choosingFile: () => choosingFile };
 })();
