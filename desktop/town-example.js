@@ -146,7 +146,7 @@ export function createExample({ t, en, el, less, logo, plane, play }) {
       make('s-wall-wave', 'ink') +
       shot(2) +
       '<p>' +
-      t('拉开日期下的抽屉，拖出相机。', 'Open the drawer under the date. Pull out the camera.') +
+      t('点开日期下的抽屉，拖出那叠相纸。', 'Drag the stack of photos out of the drawer below the date.') +
       '</p><p>' +
       t('右键相纸贴标签，点「海边」找回这三张。', 'Right-click a photo to tag it. Pick Seaside to see all three.') +
       '</p></section>' +

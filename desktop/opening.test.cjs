@@ -35,6 +35,7 @@ function setup(t) {
     hide() { this.visible = false; }
     show() { this.visible = true; events.push({ phase: 'show' }); }
     showInactive() { this.visible = true; events.push({ phase: 'inactive' }); }
+    moveTop() { assert.ok(this.visible); events.push({ phase: 'front' }); }
     focus() { events.push({ phase: 'focus' }); }
     setBounds(b) { this.bounds = b; }
   }
@@ -72,6 +73,21 @@ function setup(t) {
   }
   return { layer, release, create, expanded, present, events, last, fx, blur() { focused = null; }, logout() { valid = false; } };
 }
+
+test('抽屉窗跨屏收回时先提起透明层，复用同层也不抢焦点，浮贴维持原顺序', t => {
+  const { fx, events } = setup(t);
+  const rect = { x: -810, y: 0, width: 720, height: 400 }, to = { x: 40, y: 96 };
+  for (const drawerReturn of [true, true, false]) {
+    const before = events.length;
+    fx.fly({ rect, to, drawerReturn });
+    const sent = events.slice(before);
+    assert.deepEqual(sent.filter(e => e.phase).map(e => e.phase).filter(p => p !== 'inactive'),
+      drawerReturn ? ['front'] : []);
+    assert.equal(sent.at(-1).channel, 'fx:fly');
+    assert.equal(sent.at(-1).drawerReturn, drawerReturn);
+    assert.deepEqual(sent.at(-1).to, { x: 1320, y: 196 });
+  }
+});
 
 test('松手先投递展开再建窗，跨屏坐标保持 DIP，实窗先就绪也要等本次展开', async t => {
   const h = setup(t);

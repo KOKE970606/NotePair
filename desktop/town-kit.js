@@ -183,11 +183,8 @@ function desktopPullSource(button, { kind, fallback }) {
   button.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     event.preventDefault(); event.stopPropagation();
-    const rect = button.getBoundingClientRect();
-    const anchor = {
-      x: Math.round(window.screenX + rect.left + rect.width / 2),
-      y: Math.round(window.screenY + rect.top + rect.height / 2),
-    };
+    // 文字也能拖。用实际按下的位置算拉出距离，按住名称不动时不提前弹出预览。
+    const anchor = { x: Math.round(event.screenX), y: Math.round(event.screenY) };
     pull = { pointer: event.pointerId, x: event.clientX, y: event.clientY, started: false, startedApi: false, popped: false };
     button.setPointerCapture(event.pointerId);
     if (api.drawerPull) {
@@ -267,7 +264,7 @@ async function addDrink(color, at) {
 }
 const shelfTrayBox = document.getElementById('shelfTrayBox');
 if (drawer && shelfTrayBox) {
-  shelfTrayBox.innerHTML = icon('trayBasket');
+  shelfTrayBox.insertAdjacentHTML('afterbegin', icon('trayBasket'));
   desktopPullSource(shelfTrayBox, {
     kind: 'tray-box',
     fallback: ({ screenX, screenY }) => api.spawnTrayBox?.({ screenX, screenY }),

@@ -95,11 +95,11 @@
           <button type="button" class="shelf-tool shelf-tool--sheet" id="shelfStats" title="饮品统计：按住拖出来一张方格纸" aria-label="拖出饮品统计" hidden data-msg="board.drink:title board.drinkLabel:aria-label"></button>
           <button type="button" class="shelf-tool shelf-tool--sheet" id="shelfKeys" title="键盘和鼠标：按住拖出来一张方格纸" aria-label="拖出键鼠统计" hidden data-msg="board.keys:title board.keysLabel:aria-label"></button>
         </div>
-        <!-- 第三排：知识库图标与主题收纳盒并排；拖出窗口即覆盖全电脑桌面预览并放置。 -->
+        <!-- 第三排的知识库、照片墙、收纳盒都可以从图标或名称拖出。 -->
         <div class="shelf-row">
-          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfKb" title="知识库：按住拖出来，打了星的都在这里" aria-label="拖出知识库" hidden data-msg="board.kb:title board.kbLabel:aria-label"><img src="kb-lens.svg" alt="" draggable="false"></button>
-          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfPhotos" title="照片墙：按住小相机拖出来，翻看历年的相纸" aria-label="拖出照片墙" hidden data-msg="board.photos:title board.photosLabel:aria-label"><img src="photo-camera.svg" alt="" draggable="false"></button>
-          <button type="button" class="shelf-tool shelf-tool--tray" id="shelfTrayBox" title="桌面收纳盒：按住拖到桌面上" aria-label="拖出桌面收纳盒" data-msg="board.box:title board.boxLabel:aria-label"></button>
+          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfKb" title="知识库：按住拖出来，打了星的都在这里" aria-label="拖出知识库" hidden data-msg="board.kb:title board.kbLabel:aria-label"><img src="kb-lens.svg" alt="" draggable="false"><span data-msg="board.kbName">知识库</span></button>
+          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfPhotos" title="照片墙：拖出这叠相纸，翻看历年的照片" aria-label="拖出照片墙" hidden data-msg="board.photos:title board.photosLabel:aria-label"><img src="photo-camera.svg" alt="" draggable="false"><span data-msg="board.photosName">照片墙</span></button>
+          <button type="button" class="shelf-tool shelf-tool--tray" id="shelfTrayBox" title="桌面收纳盒：按住拖到桌面上" aria-label="拖出桌面收纳盒" data-msg="board.box:title board.boxLabel:aria-label"><span data-msg="board.boxName">收纳盒</span></button>
         </div>
       </div>
     </div>

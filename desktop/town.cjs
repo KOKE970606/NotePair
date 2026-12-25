@@ -1158,7 +1158,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   ipcMain.on('town:viewport', (event, v) => {
     if (board && ownWindow(event) === board && v &&
         ['x', 'y', 'width', 'height', 'scrollLeft', 'scrollTop'].every(key => Number.isFinite(v[key]))) {
-      // 书本、相机（或收着的小抽屉）在小镇窗口里的中心，未上报或无效时用面板上沿。
+      // 知识库图标、叠放相纸（或收着的小抽屉）在小镇窗口里的中心，未上报或无效时用面板上沿。
       const home = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null;
       boardViewport = { ...v, kbHome: home(v.kbHome), photoHome: home(v.photoHome) };
     }

@@ -1045,6 +1045,7 @@ test('小熊头收回知识库（12-01）：小镇开着飞回知识库图标、
   assert.equal(flights.length, 1);
   assert.deepEqual(flights[0].to, { x: board.bounds.x + 40, y: board.bounds.y + 96 }, '飞回小镇里知识库图标的位置');
   assert.equal(flights[0].land, undefined, '钻进去，不是落在画板上');
+  assert.equal(flights[0].drawerReturn, true, '知识库等原位截图绘制后再交接');
   assert.equal(kbWin.isDestroyed(), false, '假纸画出前真实窗口还在');
   h.ipc.emit('kb:close', h.event(kbWin));
   await tickLater();

@@ -151,11 +151,11 @@ const nodes = new Map();
 if (floatId) document.body.classList.add('floating');
 /** 把画板位置再报一次给主进程（抽屉开关、换天时工具图标挪了位置）。小镇窗口里才有。 */
 let reportBoard = () => {};
-/** 抽屉开着就回书本或相机，收着就回日期下面的小抽屉；都看不见就不报。 */
+/** 抽屉开着就回知识库或相纸图标，收着就回日期下面的小抽屉；都看不见就不报。 */
 function kbHomeTarget(kind) {
   const icon = document.getElementById(kind === 'photos' ? 'shelfPhotos' : 'shelfKb');
   const pull = document.getElementById('drawerPull');
-  for (const el of [icon, pull]) {
+  for (const el of [icon?.querySelector('img') || icon, pull]) {
     if (!el || el.closest('[hidden]')) continue;
     const r = el.getBoundingClientRect();
     if (r.width && r.height) return el;
