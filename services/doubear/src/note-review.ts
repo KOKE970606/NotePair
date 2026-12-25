@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { reviewLanguage, type ReviewLanguage } from './review-language.ts';
 import type { ReviewFailure, Summary, Summarizer } from './model.ts';
-import { NoteStore, drinkLine, isDrinkColor, isSketchColor, noteFlags, noteView, parseNoteBody } from './notes.ts';
+import { CLIP_COLOR, NoteStore, drinkLine, isDrinkColor, isSketchColor, noteFlags, noteView, parseNoteBody } from './notes.ts';
+import { blankFirstNote } from './first-page.ts';
 import { RETRY_MAX, retryNextAt } from './retry.ts';
 
 type Photo = { assetId: string; noteId: string | null; date: string; note: string };
@@ -159,7 +160,7 @@ export class NoteReview {
       }
     }
     for (const row of rows) {
-      if (noteFlags(row).skipReview) continue;
+      if (noteFlags(row).skipReview || blankFirstNote(row)) continue;
       if (isSketchColor(row.color)) {
         if (row.format_version !== 1) continue;
         const before = row.sketch_before_review;
@@ -347,8 +348,8 @@ export class NoteReview {
           ORDER BY note_id
         ) AS sig,
         SUM(CASE WHEN deleted = 0 THEN 1 ELSE 0 END) AS active
-      FROM notes WHERE work_date < ? GROUP BY user_id, work_date
-    `).all(today) as Array<{ user_id: string; work_date: string; sig: string | null; active: number }>;
+      FROM notes WHERE work_date < ? AND color <> ? GROUP BY user_id, work_date
+    `).all(today, CLIP_COLOR) as Array<{ user_id: string; work_date: string; sig: string | null; active: number }>;
     for (const r of noteRows) {
       notesMeta.set(`${r.user_id}\0${r.work_date}`, { sig: r.sig ?? '', active: r.active });
     }

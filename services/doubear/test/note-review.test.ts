@@ -167,6 +167,22 @@ test('纪要式整理：起始贴线头取还要做的和想记住的；马克�
   assert.equal(notes.get('alice', planId)?.body, '昨天留下的：\n接着验证\n记住这个');
 });
 
+test('分区回形针不触发整理，也不向模型提供标题或原始 JSON', async t => {
+  const { db, notes } = await fixture(t);
+  notes.setDeleted('alice', { opId: randomUUID(), noteId: rawId, deleted: true });
+  const created = notes.create('alice', { opId: randomUUID(), noteId: 'section-clip', workDate: yesterday, formatVersion: 1,
+    placement: { color: '#fff4ca' }, body: JSON.stringify({ v: 1, kind: 'clip', title: '随手一夹', color: 0 }) });
+  assert.ok('created' in created && created.created);
+  const drafts: string[] = [];
+  const review = new NoteReview(db, notes, async ({ draft }) => { drafts.push(draft); return result(draft); }, () => true);
+  await review.tick(todayKey);
+  assert.deepEqual(drafts, []);
+  notes.create('alice', { opId: randomUUID(), noteId: 'plain-note', workDate: yesterday, formatVersion: 1, placement: {}, body: '写了一点' });
+  await review.tick(todayKey);
+  assert.match(drafts[0], /写了一点/);
+  assert.doesNotMatch(drafts[0], /随手一夹|clip/);
+});
+
 test('每日整理分开汇总喝水、喝茶和奶茶，保留各自的计量单位', async (t) => {
   const { db, notes } = await fixture(t);
   notes.create('alice', { opId: randomUUID(), noteId: 'plain-note', workDate: yesterday, formatVersion: 1, placement: {}, body: '写了一点' });

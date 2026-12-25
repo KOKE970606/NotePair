@@ -17,7 +17,7 @@ const { renderSketch } = require('./sketch-export.cjs');
 const { text: doodleText } = require('./doodle-words.js');
 
 // 纸色、胶带色、饮品色：见 note-kinds.cjs。
-const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR, NOTE_ID } = require('./note-kinds.cjs');
+const { COLORS, TAPE_COLORS, WATER_COLOR, DRINK_COLORS, SKETCH_COLOR, CLIP_COLOR, NOTE_ID } = require('./note-kinds.cjs');
 
 // 画板胶带画成固定大小的一条，只属于小镇窗口，不能拖到桌面。
 const TAPE_SIZE = { width: 240, height: 46 };
@@ -25,9 +25,10 @@ const isTape = item => !!item && TAPE_COLORS.includes(item.color);
 // 饮品纸上只画杯子，可以拖到桌面。
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 const isSketch = item => !!item && item.color === SKETCH_COLOR;
+const isClip = item => item?.color === CLIP_COLOR;
 const DRINK_SIZE = { width: 380, height: 96 };
 /** 摆放时占的大小：胶带、饮品按画出来的那一条算，不按记录里的默认纸张大小。 */
-const footprint = item => (isTape(item) ? TAPE_SIZE : isDrink(item) ? DRINK_SIZE : item);
+const footprint = item => (isClip(item) ? { width: 20_000, height: 84 } : isTape(item) ? TAPE_SIZE : isDrink(item) ? DRINK_SIZE : item);
 // 桌面贴窗口四周留给影子的边；纸在屏幕上的位置 = 窗口位置 + 这个边。
 const FLOAT_PAD = 12;
 const numeric = (n, fallback, min, max) => Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -60,8 +61,8 @@ function fitPosition(point, size, area) {
 const BOARD_DEFAULT = { width: 1200, height: 880 };
 
 function boardSize(size, area) {
-  const minWidth = Math.min(748, area.width);
-  const minHeight = Math.min(460, area.height);
+  const minWidth = Math.min(BOARD_DEFAULT.width, area.width);
+  const minHeight = Math.min(BOARD_DEFAULT.height, area.height);
   return {
     width: Math.max(minWidth, Math.min(area.width, size.width)),
     height: Math.max(minHeight, Math.min(area.height, size.height)),
@@ -96,7 +97,7 @@ function fitBoardBounds(saved, screen) {
     });
   }
   const area = hit?.workArea || screen.getDisplayMatching?.(rect)?.workArea || primary;
-  // 仅把旧版默认尺寸换成宽版，尽量在原屏幕上保持窗口中心。之后手动调回旧尺寸也照常记住。
+  // 旧默认尺寸首次换版时保留窗口中心，其他尺寸沿用原位置并按当前屏幕收边。
   const upgrade = (saved.layoutVersion == null && rect.width === 848 && rect.height === 920) ||
     ((saved.layoutVersion ?? 0) < 3 && rect.width === 1200 && rect.height === 760);
   const size = boardSize(upgrade ? BOARD_DEFAULT : rect, area);
@@ -171,6 +172,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   let subscribedStore = null;
   let unsubscribe = null;
   let boundsTimer = null;
+  let restoreMaximized = false;
+  let resizing = null;
 
   function clearBoundsTimer() {
     if (boundsTimer) { clearTimeout(boundsTimer); boundsTimer = null; }
@@ -181,7 +184,8 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (board.isMinimized?.()) return;
     const b = typeof board.getNormalBounds === 'function' ? board.getNormalBounds() : board.getBounds();
     if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y) || b.width < 200 || b.height < 200) return;
-    saveBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+    saveBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height),
+      ...((restoreMaximized || board.isMaximized?.()) && { maximized: true }) });
   }
   function scheduleSaveBounds() {
     if (!saveBounds) return;
@@ -193,7 +197,57 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     boundsTimer.unref?.();
   }
 
+  // 最大化只能在实际打开时恢复。首帧前被收起的面板仍要等待下一次主动打开。
+  function showBoard(win) {
+    win.show();
+    if (restoreMaximized) {
+      restoreMaximized = false;
+      win.maximize();
+    }
+  }
+  // 换屏或工作区变小时重算下限。普通拖动只在尺寸不合适时收边，允许窗口跨屏。
+  function fitCurrentScreen(force = false) {
+    if (!board || board.isDestroyed() || board.isMinimized?.()) return;
+    const b = board.getBounds();
+    const { minWidth, minHeight, ...fit } = fitBoardBounds({ ...b, layoutVersion: 3 }, screen);
+    const minimum = board.getMinimumSize?.();
+    if (minimum?.[0] !== minWidth || minimum?.[1] !== minHeight) board.setMinimumSize?.(minWidth, minHeight);
+    if (!board.isMaximized?.() && (b.width !== fit.width || b.height !== fit.height ||
+        (force && (b.x !== fit.x || b.y !== fit.y)))) board.setBounds(fit);
+  }
+  ipcMain.on('town:toggle-maximize', event => {
+    if (!board || ownWindow(event) !== board || !board.isVisible()) return;
+    resizing = null;
+    if (board.isMaximized()) board.unmaximize();
+    else board.maximize();
+  });
+  // 透明无框窗的外沿在部分显示缩放下没有原生拉伸区。页面只报方向，坐标由主进程读取。
+  ipcMain.on('town:board-resize', (event, action, edge) => {
+    if (!board || ownWindow(event) !== board || !board.isVisible() || board.isMaximized?.()) return;
+    if (action === 'start') {
+      if (!['e', 'w', 's', 'n', 'se', 'sw', 'ne', 'nw'].includes(edge)) return;
+      const bounds = board.getBounds();
+      const area = screen.getDisplayMatching(bounds).workArea;
+      resizing = { edge, bounds, area, start: screen.getCursorScreenPoint() };
+      return;
+    }
+    if (!resizing || (action !== 'move' && action !== 'end')) return;
+    const { edge: side, bounds: b, area, start } = resizing;
+    const cursor = screen.getCursorScreenPoint();
+    const dx = cursor.x - start.x, dy = cursor.y - start.y;
+    const { minWidth, minHeight } = boardSize(b, area);
+    let left = b.x, right = b.x + b.width, top = b.y, bottom = b.y + b.height;
+    if (side.includes('w')) left = Math.min(right - minWidth, Math.max(area.x, left + dx));
+    if (side.includes('e')) right = Math.max(left + minWidth, Math.min(area.x + area.width, right + dx));
+    if (side.includes('n')) top = Math.min(bottom - minHeight, Math.max(area.y, top + dy));
+    if (side.includes('s')) bottom = Math.max(top + minHeight, Math.min(area.y + area.height, bottom + dy));
+    board.setBounds({ x: left, y: top, width: right - left, height: bottom - top });
+    if (action === 'end') { resizing = null; persistBoardBounds(); }
+  });
+
   let doodleClip = null;
+  const paperOps = require('./town-paper-ops.cjs').installPaperOps(ipcMain, store,
+    event => board && ownWindow(event) === board && !closing && !rolloverPending ? snapshot(board) : null, sameImageDay);
   function releaseWindowFlush(win, result) {
     for (const request of [...flushRequests.values()]) {
       if (request.win === win) request.finish(result);
@@ -236,6 +290,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       }
     });
     unsubscribe = target?.subscribe(state => {
+      paperOps.sync(state);
       if (doodleClip && (!state.accountEditable || state.templateScope !== doodleClip.scope)) doodleClip = null;
       photoWall.sync(state);
       if (state.today !== previousDay) {
@@ -315,7 +370,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   function itemForWindow(win, id) {
     const state = snapshot(win);
     const item = state.items.find(row => row.id === id);
-    if (!item || !state.editable) return null;
+    if (!item || isClip(item) || !state.editable) return null;
     return win === board ? (!floats.has(id) ? item : null) : (floats.get(id) === win ? item : null);
   }
   function attachGuards(win) {
@@ -374,16 +429,36 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!board || board.isDestroyed()) {
       if (!visible) return;
       const start = turnBear();
-      const initBounds = fitBoardBounds(typeof readBounds === 'function' ? readBounds() : null, screen);
-      const win = board = new BrowserWindow({ ...options(), ...initBounds, title: 'NotePair' });
+      const saved = readBounds?.();
+      const initBounds = fitBoardBounds(saved, screen);
+      restoreMaximized = saved?.maximized === true;
+      const win = board = new BrowserWindow({ ...options(), ...initBounds, resizable: true, maximizable: true, title: 'NotePair' });
       const first = opening = { start, wanted: true };
       attachGuards(board);
       watchCrash(board, '小镇');
       watchFront(board);
       board.on('move', scheduleSaveBounds);
       board.on('resize', scheduleSaveBounds);
-      board.on('moved', persistBoardBounds);
-      board.on('resized', persistBoardBounds);
+      board.on('moved', () => {
+        if (resizing || win !== board) return;
+        fitCurrentScreen();
+        persistBoardBounds();
+      });
+      // 外沿拖动会连续调用 setBounds，松手时再落盘一次。
+      board.on('resized', () => { if (!resizing) persistBoardBounds(); });
+      const reportMaximized = () => win.webContents.send('town:maximized', !!win.isMaximized?.());
+      const changed = () => {
+        resizing = null;
+        if (!win.isMaximized()) fitCurrentScreen(true);
+        reportMaximized();
+        persistBoardBounds();
+      };
+      win.on('maximize', changed);
+      win.on('unmaximize', changed);
+      win.on('hide', () => { resizing = null; });
+      const refit = () => { resizing = null; fitCurrentScreen(true); };
+      const displayEvents = ['display-removed', 'display-added', 'display-metrics-changed'];
+      for (const name of displayEvents) screen.on?.(name, refit);
       const failed = () => {
         if (opening === first && !win.isDestroyed()) win.destroy();
       };
@@ -396,7 +471,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
         win.webContents.removeListener('render-process-gone', failed);
         opening = null;
         if (!first.wanted) return;
-        win.show();
+        showBoard(win);
         if (boardDirty) pushBoardState();
         playOpen(first.start);
       });
@@ -406,13 +481,17 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       });
       win.on('closed', () => {
         clearTimeout(timeout);
+        for (const name of displayEvents) screen.removeListener?.(name, refit);
         if (win !== board) return;
+        paperOps.reset();
+        resizing = null;
         clearBoundsTimer(); cancelClosing();
         board = null; boardViewport = null; boardDirty = false; opening = null; hiding = null;
       });
       let loaded = false;
       win.webContents.on('did-finish-load', () => {
         if (win !== board || win.isDestroyed()) return;
+        reportMaximized();
         const reload = loaded;
         loaded = true;
         if (subscribedStore !== store) return;
@@ -430,12 +509,13 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const interrupted = cancelClosing();
       const away = interrupted || !board.isVisible();
       const start = away ? turnBear() : null;
-      board.show(); board.focus();
+      showBoard(board); board.focus();
       if (away) playOpen(start, interrupted);
       if (!resumingEdit && (away || boardDirty)) pushBoardState();
       if (!resumingEdit) void refreshFormal();
     } else {
       if (closing || !board.isVisible()) return Promise.resolve({ ok: true });
+      resizing = null;
       persistBoardBounds();
       const win = board;
       const task = flush([win]).then((result) => {
@@ -464,6 +544,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     broadcast();
   }
   function add(data = {}) {
+    if (isClip(data)) return null;
     const current = store.snapshot();
     const sketch = isSketch(data);
     const blank = sketch && DoodleTemplates.blankSize(boardViewport?.width, boardViewport?.height);
@@ -517,6 +598,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   }
 
   function detach(item, point, held = null) {
+    if (isClip(item)) return null;
     const id = item.id;
     if (floats.has(id)) return floats.get(id);
     const current = floatSize(itemOf(id) || item);
@@ -779,6 +861,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     cancelClosing();
     if (opening) opening.wanted = false;
     doodleClip = null;
+    paperOps.reset();
     photoWall.close();
     kbWindow.destroy();
     handbook.destroy();
@@ -832,6 +915,15 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     win.setPosition(Math.round(cursor.x - width * x), Math.round(top));
   }
 
+  ipcMain.handle('town:first-page', (event, data) => {
+    // 既有自动回归要在空画板上逐项创建记录。独立新用户验收不传这个参数。
+    if (process.argv.includes('--town-test')) return false;
+    if (!board || ownWindow(event) !== board || closing || rolloverPending || !data ||
+        ![data.width, data.height, data.planeX].every(Number.isSafeInteger)) return false;
+    const page = snapshot(board);
+    if (!page.editable || !page.firstPagePending || page.templateScope !== data.scope || page.today !== data.workDate) return false;
+    return store.openFirstPage(data);
+  });
   ipcMain.handle('town:get', event => {
     const win = ownWindow(event);
     if (!win) return null;
@@ -846,6 +938,12 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   ipcMain.handle('town:add', (event, data) => {
     if (!board || ownWindow(event) !== board) return null;
     return add(data || {});
+  });
+  // 分区只归画板。历史权限、账号、整批位置和正文格式由离线存储一起核对。
+  ipcMain.handle('town:clip', (event, data) => {
+    if (!board || ownWindow(event) !== board || !data || !store.clip ||
+        (Array.isArray(data.moves) && data.moves.some(row => !row?.sticker && floats.has(row?.id)))) return { ok: false };
+    return store.clip(data);
   });
   // 只校验当前窗口有权使用的原板。模板只用本地排版函数，不调用模型。
   ipcMain.handle('town:doodle-template', async (event, data) => {
@@ -890,7 +988,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
       const state = snapshot(win);
       if (state.viewDate !== state.today) {
         const item = state.items.find(row => row.id === patch.id);
-        if (!state.accountEditable || !item || !['note', 'photo'].includes(item.kind)) return;
+        if (!state.accountEditable || !item || isClip(item) || !['note', 'photo'].includes(item.kind)) return;
         store.moveHistory?.(item.id, { x: patch.x, y: patch.y }, item.kind);
         return;
       }
@@ -920,14 +1018,14 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (win !== board || !data || typeof data.body !== 'string') return;
     const state = snapshot(win);
     const item = state.items.find(row => row.id === data.id && row.kind === 'note');
-    if (!item || !state.accountEditable || (item.formatVersion === 1 && DRINK_COLORS.includes(item.color))) return;
+    if (!item || isClip(item) || !state.accountEditable || (item.formatVersion === 1 && DRINK_COLORS.includes(item.color))) return;
     if (isSketch(item) && (state.viewDate === state.today || item.formatVersion !== 1 || !kbAllowed())) return;
     store.stars?.(item.id, data.body);
   });
   // 一键复制：页面把整张贴的纯文本交过来，主进程写进系统剪贴板。
-  ipcMain.on('town:copy-text', (event, text) => {
-    if (!ownWindow(event) || typeof text !== 'string' || text.length > 200_000) return;
-    clipboard?.writeText(text);
+  ipcMain.handle('town:copy-text', (event, text) => {
+    if (!ownWindow(event) || typeof text !== 'string' || !text || text.length > 200_000 || !clipboard) return false;
+    try { clipboard.writeText(text); return true; } catch { return false; }
   });
   ipcMain.on('town:remove', (event, id) => {
     const win = ownWindow(event);
@@ -1069,7 +1167,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   ipcMain.on('town:viewport', (event, v) => {
     if (board && ownWindow(event) === board && v &&
         ['x', 'y', 'width', 'height', 'scrollLeft', 'scrollTop'].every(key => Number.isFinite(v[key]))) {
-      // 书本、相机（或收着的小抽屉）在小镇窗口里的中心，未上报或无效时用面板上沿。
+      // 知识库图标、叠放相纸（或收着的小抽屉）在小镇窗口里的中心，未上报或无效时用面板上沿。
       const home = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null;
       boardViewport = { ...v, kbHome: home(v.kbHome), photoHome: home(v.photoHome) };
     }
@@ -1192,8 +1290,14 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
   ipcMain.handle('town:doodle-paste', async (event, data) => {
     const win = ownWindow(event);
     const clip = doodleClip;
-    const allowed = () => win && clip && clip === doodleClip && clip.token === data?.token &&
-      ownWindow(event) === win && snapshot(win).templateScope === clip.scope && imagePaper(win, data.id, data);
+    const allowed = () => {
+      if (!win || !clip || clip !== doodleClip || clip.token !== data?.token || ownWindow(event) !== win) return false;
+      const current = snapshot(win);
+      if (current.templateScope !== clip.scope) return false;
+      // 面板只能把复制的板内图片另放为相纸，不能借空目标取出文字或其他组件。
+      if (data.id === null) return win === board && !!clip.image && clip.part.kind === 'image' && sameImageDay(current, data);
+      return imagePaper(win, data.id, data, current);
+    };
     if (!allowed()) return null;
     const url = clip.image ? await clip.image : '';
     if (!allowed() || (clip.image && !url)) return null;
@@ -1205,6 +1309,7 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
     if (!win || !data) return { ok: false, error: '当前窗口无法保存图片' };
     if (data.noteId == null) {
       const state = snapshot();
+      if (data.owner != null && !sameImageDay(state, data)) return imageChanged;
       if (win !== board || !state.editable || (data.workDate != null && data.workDate !== state.today)) {
         return { ok: false, error: '图片放在今天的手账上' };
       }
@@ -1297,8 +1402,11 @@ function createTown({ BrowserWindow, ipcMain, screen, onExit, backend, fx, solo 
         if (data.toBoard) {
           const point = boardPoint(screen.getCursorScreenPoint());
           if (!point || board.isMinimized?.()) return { ok: false, error: '请把贴纸放到今天的大画板上' };
-          input.sticker = { ...sticker, x: Math.max(0, Math.min(boardViewport.width - sticker.w, Math.round(point.x - sticker.w / 2))),
-            y: Math.max(8, Math.round(point.y - sticker.h / 2)) };
+          // 同窗已按松手瞬间的抓点换算过，跨窗才需要按桌面指针换成画板坐标。
+          const x = win === board ? sticker.x : point.x - sticker.w / 2;
+          const y = win === board ? sticker.y : point.y - sticker.h / 2;
+          input.sticker = { ...sticker, x: Math.max(0, Math.min(boardViewport.width - sticker.w, Math.round(x))),
+            y: Math.max(8, Math.min(20000, Math.round(y))) };
         } else {
           if (!source || !board.isVisible() || board.isMinimized?.()) return imageChanged;
           if (win !== board) {

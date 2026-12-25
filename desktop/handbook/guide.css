@@ -137,6 +137,26 @@ button,.cursor-interaction{cursor:pointer}
 }
 #db-story #db-window .native-screen>img{inset:0;width:100%;height:100%;object-fit:fill}
 #db-story .native-menu{position:absolute;display:block;background-size:100% 100%;border-radius:.35cqw;box-shadow:0 2px 4px #61432e2b}
+/* 以原抽屉宽 182 为标尺，只沿用上面两排。下方的图案、名称与拖动起点随语言一起排。 */
+#db-story .db-tray{container-type:inline-size;box-shadow:none}
+#db-story .db-tray-tools{
+  position:absolute;display:flex;gap:12em;width:182em;box-sizing:border-box;padding:100em 12em 7em;
+  font-size:calc(100cqw / 182);border-radius:5em;background:#eae0cd;
+  box-shadow:inset 0 0 0 1px #b0864740,0 2px 4px #61432e2b;
+}
+#db-story .db-tray-tools::before{
+  content:"";position:absolute;inset:2em auto auto 2em;width:178em;height:94em;
+  background:url("media/tray.webp") -2em -2em / 182em auto no-repeat;
+}
+#db-story .db-tray-tools>span{display:grid;width:40em;justify-items:center;gap:3em}
+#db-story .db-tray-tools .db-sign{width:34em;height:34em}
+#db-story .db-tray-tools span span{font:13em/1.38 var(--ll-reading-font,sans-serif);color:#554732;text-align:center;white-space:nowrap}
+#db-story:lang(en) .db-tray-tools{gap:8em;width:246em}
+#db-story:lang(en) .db-tray-tools>span{width:68em}
+#db-story:lang(en) .db-tray-tools span span{width:min-content;font-size:12em;line-height:1.33;white-space:normal}
+#db-story :is(.db-sign,.real-token).db-books{background:url("../kb-lens.svg") center/contain no-repeat;mix-blend-mode:normal}
+#db-story :is(.db-sign,.real-token).db-photo-stack{background:url("../photo-camera.svg") center/contain no-repeat;mix-blend-mode:normal}
+#db-story .real-token:is(.db-books,.db-photo-stack){box-shadow:none;filter:drop-shadow(0 2px 2px #39231936)}
 #db-story #db-window,#db-story #db-detail{overflow:hidden}
 #db-story .pet-view{position:absolute;inset:0;background:radial-gradient(ellipse at 15% 25%,#c5dbe6,transparent 62%),linear-gradient(135deg,#92b9d3,#5e85a4);display:grid;place-items:center}
 #db-story .pet-view span{display:block;width:41%;aspect-ratio:90/110;background:center/contain no-repeat;filter:drop-shadow(1px 5px 5px #17335222)}

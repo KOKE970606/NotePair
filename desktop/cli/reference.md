@@ -162,6 +162,12 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 
 ### 原生贴纸和箭头
 
+先用 `sticker list` 查 `library`，按 `name` 找到图案，把同一项的 `art` 传给 `sticker add`。非方形贴纸的 `--size` 按长边计算，实际宽高看 `w` 和 `h`。
+
+配套开发版有 119 个内置图案。「日常」从 `np-daily-01` 到 `np-daily-45`，YouBear 从 `np-you-01` 到 `np-you-24`，DouBear 从 `np-dou-01` 到 `np-dou-25`，AI 娘从 `np-ai-01` 到 `np-ai-25`。各页最后一枚是字标。旧手账保留原图。旧主机仍返回旧版图案，请以实际清单为准。
+
+便利贴「⋯」里的「添加复制签」由用户操作。点签会复制整张贴的纯文字，包括折叠的要点。熊 CLI 改写原贴时保留签名，不提供改签或操作剪贴板的命令。
+
 `sticker import` 和 `sticker delete` 适用于个人版 0.6.14 起及开发版，个人版 0.6.13 和公开版 0.6.0 不支持。删除图案需要配套的主机和桌面端。
 
 | 命令 | 作用 |
@@ -177,11 +183,15 @@ node $pen --check photo add --file desktop/assets/pet.png --near $p.id --caption
 
 摆放、移动、缩放和单枚移除只改今天。默认操作面板画板，面板贴纸用每一枚的 `version`，新增不传版本。**在涂鸦板内**，三个写命令都加 `--sketch 板编号`，并使用 `sticker list --sketch 板编号` 返回的顶层 `version`。板内坐标从涂鸦板左上角起算。每次修改后使用最新版本。
 
-`--key` 用 1–80 位英文字母、数字、短横线或下划线。在同一账号、日期和目标上重试同一添加请求时沿用这个键，不会再加一枚。换位置用 `update`。八个方向分别为 `arrow-left`、`arrow-right`、`arrow-up`、`arrow-down`、`arrow-up-left`、`arrow-up-right`、`arrow-down-left`、`arrow-down-right`。
+`--key` 用 1–80 位英文字母、数字、短横线或下划线。在同一账号、日期和目标上重试同一添加请求时沿用这个键，不会再加一枚。换位置用 `update`。
+
+已有脚本仍可用旧方向编号 `arrow-left`、`arrow-right`、`arrow-up`、`arrow-down`、`arrow-up-left`、`arrow-up-right`、`arrow-down-left`、`arrow-down-right`。
+
+例如，先看清单里有没有向右箭头 `np-daily-40`。如果旧主机列出的是 `arrow-right`，把第二行的图案编号换成它。
 
 ```powershell
 node $pen --check sticker list
-node $pen --check sticker add --art arrow-right --size 64 --key flower-next
+node $pen --check sticker add --art np-daily-40 --size 64 --key flower-next
 ```
 
 ### 涂鸦板放图与移除（个人版 0.6.13 起及开发版）

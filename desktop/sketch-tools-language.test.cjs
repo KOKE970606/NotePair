@@ -128,6 +128,7 @@ function createMiniDom() {
         let cur = el;
         while (cur) {
           for (const fn of [...(cur._listeners?.get(type) || [])]) fn(e);
+          if (type === 'blur') break; // 输入框失焦不冒泡成窗口失焦。
           cur = cur.parentElement;
         }
         return e;
@@ -301,6 +302,8 @@ test('涂鸦板空白右键按落点放入图片，右键只移除该图，撤�
   assert.equal(uploads.length, 1);
 });
 
+const paperOrder = read('town.js').match(/let boardOrder[\s\S]*?^}/m)[0];
+
 function createEnv(initialLocale = 'zh-CN') {
   const dom = createMiniDom();
   const ui = create(initialLocale);
@@ -342,6 +345,7 @@ function createEnv(initialLocale = 'zh-CN') {
     window: null,
     viewport: dom.viewport,
     board: dom.board,
+    town: true,
     state,
     api,
     nodes: new Map(),
@@ -378,6 +382,7 @@ function createEnv(initialLocale = 'zh-CN') {
   };
   sandbox.window = sandbox;
   const vmCtx = vm.createContext(sandbox);
+  vm.runInContext(paperOrder, vmCtx);
   for (const f of ['board-words.js', 'doodle-words.js', 'town-stickers.js', 'town-sketch.js']) {
     vm.runInContext(read(f), vmCtx);
   }
@@ -536,6 +541,30 @@ test('涂鸦板标题、旧版添一件、组合输入、撤销重做、双板�
   assert.equal(patches.length, 3);
 });
 
+test('已确认的旧主机不分发新图案，已有旧熊原样显示，换新版主机恢复两页图案', async () => {
+  const { dom, sandbox, state, stickerCalls } = createEnv();
+  const picker = dom.document.getElementById('stickerPicker');
+  const count = page => picker.querySelectorAll('[data-grid="' + page + '"] [data-art]').length;
+  state.stickers = [{ id: 'old', art: 'bear-pencil', w: 80, h: 80, x: 50, y: 70, weight: 0, rim: '#ffffff', version: 1 }];
+  state.paperExtras = false;
+  sandbox.townStickers.sync(state);
+  assert.deepEqual([count('builtin'), count('arrows')], [7, 8]);
+  const legacy = dom.board.querySelector('.board-sticker').firstChild;
+  assert.equal(legacy.src, '../assets/looseleaf/doodle/bear-pencil.png');
+  // 取候选集末尾一张，能区分新旧主机的默认随机图。
+  vm.runInContext('Math.random = () => .999', sandbox);
+  dom.kitSticker.dispatch('click', { detail: 0 });
+  await settled();
+  assert.equal(stickerCalls.at(-1).sticker.art, 'daisy');
+  state.paperExtras = true;
+  sandbox.townStickers.sync(state);
+  assert.deepEqual([count('builtin'), count('arrows')], [21, 18]);
+  assert.equal(dom.board.querySelector('.board-sticker').firstChild, legacy);
+  dom.kitSticker.dispatch('click', { detail: 0 });
+  await settled();
+  assert.equal(stickerCalls.at(-1).sticker.art, 'origami');
+});
+
 test('贴纸选择器三页签与同名自定义贴纸，切换零写入不重置页签，面板撕掉失败按当前语言提示', async () => {
   const env = createEnv('zh-CN');
   const { dom, ui, state, sandbox, announced, stickerCalls, getApiGets } = env;
@@ -563,10 +592,12 @@ test('贴纸选择器三页签与同名自定义贴纸，切换零写入不重�
   assert.equal(picker.hidden, false);
   assert.equal(picker.getAttribute('aria-label'), 'Change sticker');
   assert.equal(picker.querySelector('[data-page="mine"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(picker.querySelector('[data-grid="builtin"] [data-art="bear-pencil"]').getAttribute('aria-label'), 'Bear with pencil');
+  assert.equal(picker.querySelector('[data-grid="builtin"] [data-art="you-flight"]').getAttribute('aria-label'), 'YouBear launches a plane');
+  assert.equal(picker.querySelector('[data-grid="builtin"] [data-art="bear-pencil"]'), null);
   assert.equal(picker.querySelector('[data-grid="arrows"] [data-art="arrow-up-right"]').getAttribute('aria-label'), 'Up-right arrow');
   assert.equal(mineTile.getAttribute('aria-label'), '抱笔熊');
-  assert.equal(picker.querySelector('.sticker-tear').textContent, 'Remove sticker');
+  assert.equal(picker.querySelector('.sticker-more').getAttribute('aria-label'), 'More');
+  assert.equal(picker.querySelector('.sticker-tear span').textContent, 'Remove sticker');
   assert.equal(picker.querySelector('[data-weight="3"]').getAttribute('aria-pressed'), 'true');
   assert.equal(picker.querySelector('[data-rim="#ffe197"]').getAttribute('aria-pressed'), 'true');
   assert.equal(stickerCalls.length, callsBefore);
@@ -918,26 +949,89 @@ test('英文冷启动、草图纸哨兵、标题输入、分栏和连线不改�
   assert.equal(editor.handleKey({ key: 'z', ctrlKey: true }), false);
 });
 
-test('面板相纸和贴纸在同一层，最后点过的一件在前，普通贴菜单和调整手柄在其上', () => {
+test('面板点击纸面子元素只抬起所属整张纸，独立贴纸单独激活', () => {
   const { board, makeEl } = createMiniDom();
-  const css = read('town.css');
-  assert.match(css, /\.note\.photo, \.board-sticker \{ z-index: 22; \}/);
-  assert.match(css, /\.note\.photo\.is-front-media, \.board-sticker\.is-front-media \{ z-index: 23; \}/);
-  assert.match(css, /\.tools \{[^}]*z-index: 30;/);
-  assert.match(css, /\.note\.is-selected:not\(\.photo\) > \.resize \{ z-index: 29; \}/);
-  const listener = read('town.js').match(/board\.addEventListener\('pointerdown',[\s\S]*?\}, true\);/)[0];
-  vm.runInNewContext(listener, { board });
+  const listener = read('town.js').match(/const raiseTarget =[\s\S]*?board\.addEventListener\('beforeinput',.*?\);/)[0];
+  vm.runInNewContext(paperOrder + '\n' + listener, { board, town: true });
   const photo = makeEl('section', { class: 'note photo' });
   const sticker = makeEl('button', { class: 'board-sticker' });
   const text = makeEl('section', { class: 'note' });
-  const image = makeEl('img');
-  photo.append(image);
-  board.append(photo, sticker, text);
-  for (const item of [image, sticker, text, image]) {
-    item.dispatch('pointerdown', { button: 0 });
-    assert.equal(board.querySelectorAll('.is-front-media').length, 1);
-    assert.equal(board.querySelector('.is-front-media'), item === image ? photo : sticker);
+  const sketch = makeEl('section', { class: 'note is-sketch' });
+  const papers = [photo, sticker, text, sketch];
+  board.append(...papers);
+  const order = el => Number(el.style.getPropertyValue('--board-order'));
+  for (const [parent, child, type] of [[photo, 'img', 'pointerdown'], [sticker, 'img', 'pointerdown'],
+    [sketch, 'svg', 'focusin'], [text, 'p', 'beforeinput']]) {
+    const target = makeEl(child);
+    parent.append(target);
+    const previous = Math.max(...papers.map(order));
+    target.dispatch(type, { button: 0 });
+    assert.ok(order(parent) > previous);
+    assert.equal(order(target), 0);
   }
+  const before = papers.map(order);
+  board.dispatch('pointerdown', { button: 0 });
+  assert.deepEqual(papers.map(order), before, '点空白不重排纸张');
+  assert.deepEqual(board.children, papers, '抬起时不重挂节点');
+});
+
+test('纯文字四边能拉出连线，也能接线，搬动改字后仍随文字边界走', () => {
+  const shapes = [
+    { id: 'first', kind: 'text', text: '出发', x: 100, y: 100, w: 80, h: 40, fontSize: 20 },
+    { id: 'last', kind: 'text', text: '到达', x: 400, y: 100, w: 80, h: 40, fontSize: 20 },
+    { id: 'box', kind: 'rect', x: 100, y: 300, w: 80, h: 40, text: '准备' },
+  ];
+  const { find, editor, sandbox, dom, item } = mountEnglish({ shapes });
+  sandbox.DoodleSnap = require('./doodle-snap.js');
+  const svg = find('.sketch-svg');
+  const point = (x, y) => ({ button: 0, pointerId: 1, clientX: x + 20, clientY: y + 20 });
+  const press = key => editor.handleKey({ key, ctrlKey: true, preventDefault() {}, stopPropagation() {} });
+  const edges = () => {
+    assert.ok(editor.flush());
+    return JSON.parse(editor.assistBody()).edges.map(e => [e.fromId, e.toId]);
+  };
+  const select = (x, y) => {
+    svg.dispatch('pointerdown', point(x, y));
+    svg.dispatch('pointerup', point(x, y));
+  };
+  select(140, 120);
+  assert.deepEqual(svg.querySelectorAll('.ui-hit-port').map(p => p.dataset.port).sort(), ['e', 'n', 's', 'w']);
+  find('[data-port="e"]').dispatch('pointerdown', point(195, 120));
+  svg.dispatch('pointermove', point(440, 120));
+  assert.equal(find('[data-snap-target]')?.dataset.snapTarget, 'last');
+  svg.dispatch('pointerup', point(440, 120));
+  assert.deepEqual(edges(), [['first', 'last']]);
+  const line = () => find('.edge-hit').getAttribute('d');
+  assert.match(line(), /^M 184\.0 120\.0 Q .* 396\.0 120\.0$/);
+  select(140, 320);
+  find('[data-port="n"]').dispatch('pointerdown', point(140, 285));
+  svg.dispatch('pointerup', point(140, 120));
+  const both = [['first', 'last'], ['box', 'first']];
+  assert.deepEqual(edges(), both);
+  svg.dispatch('pointerdown', point(140, 120));
+  svg.dispatch('pointermove', point(180, 120));
+  svg.dispatch('pointerup', point(180, 120));
+  const moved = line();
+  assert.match(moved, /^M 224\.0 120\.0 /);
+  svg.dispatch('dblclick', point(180, 120));
+  const input = find('.sketch-card-textarea');
+  // 模拟 Chrome 关闭浮层至下一帧之间的窗口。设 hidden 不会马上释放焦点。
+  Object.defineProperty(find('.sketch-text-card'), 'hidden', { value: false, writable: true });
+  assert.equal(dom.document.activeElement, input);
+  input.value = '出发\n到车站';
+  find('.sketch-measure').offsetWidth = 94;
+  input.dispatch('keydown', { key: 'Enter', ctrlKey: true });
+  assert.notEqual(dom.document.activeElement, input);
+  const edited = line();
+  assert.match(edited, /^M 252\.0 /);
+  press('z');
+  assert.equal(line(), moved);
+  press('y');
+  assert.equal(line(), edited);
+  assert.deepEqual(edges(), both);
+  const print = sandbox.mountSketchEditor(dom.makeEl('div'), { ...item, id: 'print', body: editor.assistBody() }, true);
+  assert.equal(print.querySelectorAll('.edge-group').length, 2);
+  assert.equal(print.querySelector('.ui-hit-port'), null);
 });
 
 test('涂鸦板和导出预览都把图片、贴纸画在后写的字上，命中、拖动和撤销遵守同层顺序', () => {
@@ -1228,9 +1322,12 @@ test('面板与板内都能换图、改边、撕掉，切换时保留图源和�
   dom.kitSticker.dispatch('click', { detail: 0 });
   await settled();
   assert.equal(panel.hidden, false);
-  await click('[data-art="bear-pencil"]');
+  await click('[data-art="notepair"]');
   const original = state.stickers[0];
+  assert.deepEqual([original.w, original.h], [184, 56]);
   await click('[data-page="arrows"]');
+  await click('[data-art="arrow-rise"]');
+  assert.ok(state.stickers[0].h > state.stickers[0].w);
   await click('[data-art="arrow-up-right"]');
   await click('[data-weight="0"]');
   assert.equal(state.stickers[0].weight, 0);

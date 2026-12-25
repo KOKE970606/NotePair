@@ -12,7 +12,7 @@ window.stepsCopy = function () {
         [msg('split'), msg('splitHint')],
         [msg('lineMenu'), msg('lineMenuHint')],
       ],
-      tips: [msg('todoHint'), msg('starLine'), msg('carryHint'), msg('stopCarry'), msg('moreHint')],
+      tips: [msg('firstPage'), msg('moreHint'), msg('todoHint'), msg('starLine'), msg('carryHint'), msg('stopCarry'), msg('morePaper')],
     },
     {
       title: msg('photosWall'),
@@ -60,7 +60,7 @@ window.stepsCopy = function () {
         [msg('mindMap'), msg('mindMapHint')],
         [msg('apply'), msg('applyHint')],
       ],
-      tips: [msg('dropSketch'), msg('sketchHint'), msg('editSketch'), msg('exportHint'), msg('model')],
+      tips: [msg('dropSketch'), msg('sketchHint'), msg('stickerTabs'), msg('editSketch'), msg('exportHint'), msg('model')],
     },
     {
       title: msg('sources'),

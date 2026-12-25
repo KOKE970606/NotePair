@@ -21,6 +21,8 @@ const PLAIN_TEA_COLOR = '#d8e9bd';
 const DRINK_COLORS = [WATER_COLOR, COFFEE_COLOR, MILK_COLOR, TEA_COLOR, PLAIN_TEA_COLOR];
 const isDrink = item => !!item && DRINK_COLORS.includes(item.color);
 const SKETCH_COLOR = '#ffffff';
+const CLIP_COLOR = '#fff4ca';
+const isClip = item => item.kind === 'note' && item.color === CLIP_COLOR;
 const isSketch = item => !!item && item.color === SKETCH_COLOR;
 /** 星的编号。 */
 const STAR_KEY = /^[a-z0-9]{4,16}$/;
@@ -153,11 +155,11 @@ const nodes = new Map();
 if (floatId) document.body.classList.add('floating');
 /** 把画板位置再报一次给主进程（抽屉开关、换天时工具图标挪了位置）。小镇窗口里才有。 */
 let reportBoard = () => {};
-/** 抽屉开着就回书本或相机，收着就回日期下面的小抽屉；都看不见就不报。 */
+/** 抽屉开着就回知识库或相纸图标，收着就回日期下面的小抽屉；都看不见就不报。 */
 function kbHomeTarget(kind) {
   const icon = document.getElementById(kind === 'photos' ? 'shelfPhotos' : 'shelfKb');
   const pull = document.getElementById('drawerPull');
-  for (const el of [icon, pull]) {
+  for (const el of [icon?.querySelector('img') || icon, pull]) {
     if (!el || el.closest('[hidden]')) continue;
     const r = el.getBoundingClientRect();
     if (r.width && r.height) return el;
@@ -177,15 +179,21 @@ function catchKb(kind) {
     { transform: 'translateY(-3px) scale(.94, 1.08) rotate(-4deg)' }, { transform: 'none' },
   ], { duration: 420, easing: 'cubic-bezier(.3, 1.4, .5, 1)' });
 }
+// 只记这一页的拿起顺序。取消选择时不还原，也不重挂节点，以免丢失光标或拖动捕获。
+let boardOrder = 0;
+function bringPaperForward(node) {
+  if (!town || node?.parentElement !== board || node.matches('.is-detached, .tear-half')) return;
+  if (node.style.getPropertyValue('--board-order') === String(boardOrder)) return;
+  const order = String(++boardOrder);
+  node.style.setProperty('--board-order', order);
+  board.style.setProperty('--board-front', order);
+}
 if (town) {
   document.body.classList.add('town');
-  // 记住这页上最后拿起的相纸或贴纸。只调显示顺序，不重挂节点，保留批注光标和拖动捕获。
-  board.addEventListener('pointerdown', event => {
-    const media = event.target.closest('.note.photo, .board-sticker');
-    if (!media || media.parentElement !== board || event.button !== 0 || media.classList.contains('is-front-media')) return;
-    board.querySelector('.is-front-media')?.classList.remove('is-front-media');
-    media.classList.add('is-front-media');
-  }, true);
+  const raiseTarget = event => bringPaperForward(event.target.closest?.('.note, .board-sticker'));
+  board.addEventListener('pointerdown', event => { if (event.button === 0) raiseTarget(event); }, true);
+  board.addEventListener('focusin', raiseTarget, true);
+  board.addEventListener('beforeinput', raiseTarget, true);
   // 每次打开面板只选一次。翻日、重绘和切语言都不打扰它。
   const bear = document.querySelector('.board-bear img');
   const writing = Math.random() < .3;
@@ -391,7 +399,7 @@ function beginHistoryDrag(event, id, grip, reuse = true) {
     const x = Math.max(0, Math.min(parseFloat(node.style.left), boardWidth() - node.offsetWidth));
     const y = Math.max(0, parseFloat(node.style.top));
     Object.assign(node.style, { left: `${x}px`, top: `${y}px` });
-    api.patch({ id, x, y });
+    clipBoard.patch({ id, x, y }, release.clientY);
   };
   grip.addEventListener('pointermove', follow);
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(name, finish);
@@ -413,30 +421,7 @@ function tearAway(id) {
   api.feel?.().then(next => { if (next?.tear) tearFeel = next.tear; }, () => {});
   if (selected === id) select(null);
   const w = node.offsetWidth, h = node.offsetHeight;
-  // 一条从上到下的锯齿撕裂线。
-  const steps = Math.max(5, Math.round(h / 34));
-  const base = w * (0.38 + Math.random() * 0.24);
-  const line = Array.from({ length: steps + 1 }, (_, i) => [
-    Math.max(8, Math.min(w - 8, base + (i % 2 ? 1 : -1) * (5 + Math.random() * 9) + (Math.random() - 0.5) * 6)), h * i / steps,
-  ]);
-  const polygon = points => `polygon(${points.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(',')})`;
-  const shapes = [[[0, 0], ...line, [0, h]], [[w, 0], ...line, [w, h]]];
-  const duration = still ? 1 : tearFeel.ms;
-  const motions = [];
-  const halves = shapes.map((shape, index) => {
-    const half = node.cloneNode(true);
-    half.classList.remove('is-selected'); half.classList.add('tear-half'); half.inert = true;
-    half.removeAttribute('data-id');
-    half.style.clipPath = polygon(shape);
-    board.append(half);
-    const side = index ? 1 : -1;
-    motions.push(half.animate([
-      { transform: 'none', opacity: 1 },
-      { transform: `translate(${side * 5}px, 1px) rotate(${side * 1.6}deg)`, opacity: 1, offset: 0.22, easing: 'cubic-bezier(.5, 0, .9, .5)' },
-      { transform: `translate(${side * (16 + Math.random() * 10)}px, ${54 + Math.random() * 30}px) rotate(${side * (8 + Math.random() * 5)}deg)`, opacity: 0 },
-    ], { duration, fill: 'forwards' }));
-    return half;
-  });
+  const { halves, motions, duration, seam } = tearHalves(node, board, w, h);
   node.classList.add('is-torn');
   // 纸屑沿撕裂线掉下来，落成一小堆；这一堆就是撤销入口。
   const pile = document.createElement('button');
@@ -446,7 +431,7 @@ function tearAway(id) {
   else if (isSketch(item)) pile.dataset.sketchUndo = '1';
   else pile.dataset.msg = 'notice.undoNote:aria-label';
   pile.setAttribute('aria-label', item.kind === 'photo' ? photoWord('undoTear') : isSketch(item) ? NotePair.t('sketchTools.undoTear') : noticeWord('undoNote'));
-  let pileLeft = node.offsetLeft + line[Math.floor(steps / 2)][0] - 34;
+  let pileLeft = node.offsetLeft + seam - 34;
   let pileTop = node.offsetTop + h - 46;
   if (floatId) {
     pileLeft = Math.max(node.offsetLeft, Math.min(Math.max(node.offsetLeft, node.offsetLeft + w - 68), pileLeft));
@@ -455,19 +440,7 @@ function tearAway(id) {
   pile.style.left = `${pileLeft}px`;
   pile.style.top = `${pileTop}px`;
   pile.style.setProperty('--paper', item.kind === 'photo' ? '#fffdf7' : paperTint(item.color));
-  for (let i = 0; i < tearFeel.scraps; i++) {
-    const scrap = document.createElement('i');
-    const size = 7 + Math.random() * 8;
-    const x = 8 + Math.random() * 44, y = 14 + Math.random() * 18, turn = Math.random() * 360;
-    scrap.style.cssText = `left:${x}px;top:${y}px;width:${size}px;height:${size * (0.6 + Math.random() * 0.5)}px;transform:rotate(${turn}deg);`;
-    scrap.style.clipPath = polygon([[0, size * 0.2], [size * 0.5, 0], [size, size * 0.3], [size * 0.8, size], [size * 0.15, size * 0.8]]);
-    pile.append(scrap);
-    motions.push(scrap.animate([
-      { transform: `translate(${(Math.random() - 0.5) * 30}px, ${-(h * (0.25 + Math.random() * 0.6))}px) rotate(${turn - 160}deg)`, opacity: 0 },
-      { opacity: 1, offset: 0.2 },
-      { transform: `rotate(${turn}deg)`, opacity: 1 },
-    ], { duration: duration * (0.75 + Math.random() * 0.4), easing: 'cubic-bezier(.4, 0, .7, 1)', fill: 'backwards' }));
-  }
+  fillTearPile(pile, h, motions, duration);
   pile.onclick = () => mendTorn(id);
   pile.addEventListener('pointerdown', event => event.stopPropagation());
   board.append(pile);
@@ -475,6 +448,105 @@ function tearAway(id) {
   window.syncFloatPass?.(true);
   const entry = { node, halves, motions, pile, kind: item.kind, formal: !!item.formal, timer: setTimeout(() => commitTorn(id), tearFeel.undoMs) };
   torn.set(id, entry);
+}
+function tearPolygon(points) {
+  return `polygon(${points.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(',')})`;
+}
+function tearHalves(node, parent, w, h, scale = 1) {
+  // 一条从上到下的锯齿撕裂线。
+  const steps = Math.max(5, Math.round(h / 34));
+  const base = w * (0.38 + Math.random() * 0.24);
+  const line = Array.from({ length: steps + 1 }, (_, i) => [
+    Math.max(8, Math.min(w - 8, base + ((i % 2 ? 1 : -1) * (5 + Math.random() * 9) + (Math.random() - 0.5) * 6) * scale)), h * i / steps,
+  ]);
+  const shapes = [[[0, 0], ...line, [0, h]], [[w, 0], ...line, [w, h]]];
+  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : tearFeel.ms;
+  const motions = [];
+  const halves = shapes.map((shape, index) => {
+    const half = node.cloneNode(true);
+    half.classList.remove('is-selected'); half.classList.add('tear-half'); half.inert = true;
+    half.removeAttribute('data-id');
+    half.style.clipPath = tearPolygon(shape);
+    parent.append(half);
+    const side = index ? 1 : -1;
+    motions.push(half.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: `translate(${side * 5}px, 1px) rotate(${side * 1.6}deg)`, opacity: 1, offset: 0.22, easing: 'cubic-bezier(.5, 0, .9, .5)' },
+      { transform: `translate(${side * (16 + Math.random() * 10) * scale}px, ${(54 + Math.random() * 30) * scale}px) rotate(${side * (8 + Math.random() * 5)}deg)`, opacity: 0 },
+    ], { duration, fill: 'forwards' }));
+    return half;
+  });
+  return { halves, motions, duration, seam: line[Math.floor(steps / 2)][0] };
+}
+function fillTearPile(pile, h, motions, duration, scale = 1, image) {
+  for (let i = 0; i < tearFeel.scraps; i++) {
+    const scrap = document.createElement('i');
+    const size = (7 + Math.random() * 8) * scale;
+    const x = (8 + Math.random() * 44) * scale, y = (14 + Math.random() * 18) * scale, turn = Math.random() * 360;
+    scrap.style.cssText = `left:${x}px;top:${y}px;width:${size}px;height:${size * (0.6 + Math.random() * 0.5)}px;transform:rotate(${turn}deg);`;
+    scrap.style.clipPath = tearPolygon([[0, size * 0.2], [size * 0.5, 0], [size, size * 0.3], [size * 0.8, size], [size * 0.15, size * 0.8]]);
+    if (image && i % 3) {
+      const print = image.cloneNode(false);
+      print.style.cssText = 'position:absolute;inset:-40%;width:180%;height:180%;object-fit:cover';
+      scrap.append(print);
+    }
+    pile.append(scrap);
+    motions.push(scrap.animate([
+      { transform: `translate(${(Math.random() - 0.5) * 30}px, ${-(h * (0.25 + Math.random() * 0.6))}px) rotate(${turn - 160}deg)`, opacity: 0 },
+      { opacity: 1, offset: 0.2 },
+      { transform: `rotate(${turn}deg)`, opacity: 1 },
+    ], { duration: duration * (0.75 + Math.random() * 0.4), easing: 'cubic-bezier(.4, 0, .7, 1)', fill: 'backwards' }));
+  }
+}
+// 贴纸只借用撕纸的画面，原件、撤销期限和写入由各自的画板管理。
+function stickerTearEffect({ image, parent, left, top, width, height, label, undo }) {
+  const scale = Math.max(.7, Math.min(1, Math.sqrt(width * height) / 110));
+  const pad = 8; // 给白边和阴影留出裁切余量。
+  const holder = document.createElement('div');
+  holder.style.cssText = `position:absolute;left:${left - pad}px;top:${top - pad}px;width:${width + 2 * pad}px;height:${height + 2 * pad}px`;
+  const art = image.cloneNode(false);
+  art.removeAttribute('id');
+  art.className = '';
+  art.alt = '';
+  art.style.cssText = `position:absolute;left:${pad}px;top:${pad}px;width:${width}px;height:${height}px;object-fit:contain`;
+  art.style.filter = image.style.filter;
+  holder.append(art);
+  const { halves, motions, duration, seam } = tearHalves(holder, parent, width + 2 * pad, height + 2 * pad, scale);
+  const pile = document.createElement('button');
+  pile.type = 'button';
+  pile.className = 'tear-pile is-sticker-pile';
+  pile.setAttribute('aria-label', label);
+  pile.title = label;
+  // 放大过的板内坐标可能落在已滚过的区域，撤销入口留在当前可见范围内。
+  const x = Math.max(parent.scrollLeft, Math.min(parent.scrollLeft + parent.clientWidth - 68 * scale, left - pad + seam - 34 * scale));
+  const y = Math.max(parent.scrollTop, Math.min(parent.scrollTop + parent.clientHeight - 46 * scale, top + height - 46 * scale));
+  pile.style.cssText = `left:${x}px;top:${y}px;width:${68 * scale}px;height:${46 * scale}px;--paper:#fffaf0;filter:drop-shadow(0 1px 1px #51351c70)`;
+  if (duration === 1) { pile.style.transition = 'none'; pile.style.transform = 'none'; }
+  fillTearPile(pile, height, motions, duration, scale, art);
+  pile.addEventListener('pointerdown', event => event.stopPropagation());
+  pile.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+  });
+  pile.onclick = event => { event.stopPropagation(); undo(); };
+  parent.append(pile);
+  let reversing, cleared = false;
+  function reverse() {
+    if (cleared) return Promise.resolve();
+    if (reversing) return reversing;
+    pile.disabled = true;
+    pile.classList.add('is-leaving');
+    for (const motion of motions) motion.reverse();
+    reversing = Promise.allSettled(motions.map(motion => motion.finished));
+    return reversing;
+  }
+  function clear() {
+    if (cleared) return;
+    cleared = true;
+    for (const motion of motions) motion.cancel();
+    for (const half of halves) half.remove();
+    pile.remove();
+  }
+  return { pile, reverse, clear };
 }
 /** 撤销：纸屑飞回去，两半拼合。 */
 function mendTorn(id) {
@@ -611,6 +683,7 @@ const kbVisible = (next = state) => !(next?.solo && !next?.aiReady);
 function select(id) {
   if (photoSettingsId && id !== photoSettingsId) closePhotoSettings();
   selected = id;
+  if (id) bringPaperForward(nodes.get(id));
   for (const [key, node] of nodes) node.classList.toggle('is-selected', key === id);
 }
 function focusEditor(id) {
@@ -678,10 +751,11 @@ const ICONS = {
   frame: '<path d="M5.4 3.6 18.6 3.4 19 20.4 5 20.6Z"/><path class="shade" d="M7.6 5.8 16.4 5.6 16.6 15.2 7.6 15.4Z"/><path class="tape" d="M9.2 2.4 15 2.2 15 4.8 9.2 5Z"/>',
   // 旋转贴纸：略歪的蜂蜜黄圆贴纸底 + 晴蓝粗弯弧 + 亮橘红箭头与两笔俏皮动感线（不用熊的粉色）。
   rotate: '<path d="M12.3 2.1C18.5 1.8 22.7 5.8 22.4 12.1 22.2 18.2 18 22.4 11.7 22.1 5.6 21.8 1.5 17.8 1.8 11.7 2 5.9 6.3 2.3 12.3 2.1Z" fill="#ffe178" stroke="#6f5a43" stroke-width="1.35" stroke-linejoin="round"/><path d="M17.3 12.8a5.4 5.4 0 1 1 -2.2 -5.2" fill="none" stroke="#4a97d2" stroke-width="2.35" stroke-linecap="round"/><path d="M12.6 5 16.4 7.7 13.1 10.4Z" fill="#e05832" stroke="#6f5a43" stroke-width=".95" stroke-linejoin="round"/><path d="M18.9 5.5l1.9-1.2M19.8 8.2l2.1-.2" fill="none" stroke="#e05832" stroke-width="1.45" stroke-linecap="round"/>',
-  // 复制：后面一张浅色的纸，前面一张带字的，像复写纸揭下来一张。
   star: '<path class="gold" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/>',
   unstar: '<path class="gold" d="M12 2.4 14.7 8.5 21.2 9.1 16.2 13.5 17.8 20.1 12 16.6 6.2 20 7.8 13.6 2.8 9.2 9.3 8.4Z"/><path class="red" d="M4.2 19.6 19.8 4.6"/>',
-  copy: '<path class="shade" d="M4.4 3.8 14.8 3.4 15.2 15.8 4.8 16.2Z"/><path d="M8.6 7.6 19.4 7.2 19.8 20.4 9 20.8Z"/><path class="line" d="M11.4 11.4h5.4M11.6 14.2h4.6M11.6 17h3.4"/>',
+  copySignAdd: '<path class="tape" d="M2.6 5.5 21 5l-1.7 3.8 2 3-1.5 3.2 1.8 3.3-18.8.5 1.6-3.3-1.8-3.2 1.7-3.5Z"/><path d="M8.5 11.9h7M12 8.3v7"/>',
+  copySignEdit: '<path class="gold" d="M4 16.5 16.5 4l3.2 3.1L7 19.7l-4 1Z"/><path d="m14.5 6 3.1 3.1M11.2 19.8l9.3-.4"/>',
+  copySignRemove: '<path class="tape" d="M2.6 5.5 21 5l-1.7 3.8 2 3-1.5 3.2 1.8 3.3-18.8.5 1.6-3.3-1.8-3.2 1.7-3.5Z"/><path d="m8.3 12.2 7.8-.3"/>',
   // 只看清单：一张纸下半截折到后面，红箭头往上收。
   tuck: '<path d="M4.4 3.8 19.6 3.4 19.9 12 4.6 12.4Z"/><path class="line" d="M7 6.8h9M7 9.4h6.2"/><path class="shade" d="M4.6 12.4 19.9 12 18.8 15.2 5.6 15.6Z"/><path class="red" d="M12.2 21.2V17.6M10 19.4l2.2-2.2 2.2 2.2"/>',
   // 全部摊开：折着的纸拉直，红箭头往下抽。
@@ -951,7 +1025,7 @@ async function applyDoodleTemplate(item, spec) {
       return false;
     }
     if (!floatId && (item.width !== result.width || item.height !== result.height)) {
-      api.patch({ id: item.id, width: result.width, height: result.height, x: Math.max(0, Math.min(item.x, boardWidth() - result.width)) });
+      clipBoard.patch({ id: item.id, width: result.width, height: result.height, x: Math.max(0, Math.min(item.x, boardWidth() - result.width)) });
     }
   } else if (floatId || isHistory()) announce(() => boardWord('moved'));
   else {
@@ -1012,7 +1086,6 @@ function menuEntries(item) {
     if (item.kind === 'note' && !tape) {
       foldEntry(item, entries);
       if (state?.accountEditable) starEntry(item, entries);
-      entries.push(['copy', actionWord('copy'), () => copyNote(item.id)]);
       entries.push(['reuse', actionWord('bring'), () => void reuseHistory(item.id)]);
     }
     if (item.kind === 'photo') entries.push(['original', actionWord('original'), () => showOriginal(item.id)]);
@@ -1022,7 +1095,8 @@ function menuEntries(item) {
     foldEntry(item, entries);
     starEntry(item, entries);
     flagEntries(item, entries);
-    entries.push(['copy', actionWord('copy'), () => copyNote(item.id)]);
+    const entry = formalEditors.get(item.id);
+    if (entry && state.paperExtras !== false && entry.instance.canEdit) window.firstCopySigns.append(entry, entries);
   }
   if (item.kind === 'photo') {
     entries.push(['original', actionWord('original'), () => showOriginal(item.id)]);
@@ -1040,25 +1114,6 @@ function foldEntry(item, entries) {
   entries.push(allTucked
     ? ['untuck', actionWord('unfold'), () => formalEditors.get(item.id)?.instance?.setAllFolds(false)]
     : ['tuck', actionWord('checklist'), () => formalEditors.get(item.id)?.instance?.setAllFolds(true)]);
-}
-/** 一键复制：整张贴的纯文本，收起的要点也在；☐ ☑ • 1. 和缩进照原样，标题和胶带的记号去掉。 */
-function copyNote(id) {
-  const entry = formalEditors.get(id);
-  if (!entry) return;
-  api.copyText?.(entry.instance.copyText());
-  // 不出「已复制」：纸面上揭起一层薄影再落下，像揭下一张复写纸。
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const box = entry.node.getBoundingClientRect();
-  const sheet = document.createElement('div');
-  sheet.className = 'copy-sheet';
-  Object.assign(sheet.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
-  sheet.style.setProperty('--paper', paperTint(entry.node.dataset.paper || '#fff0ad'));
-  document.body.append(sheet);
-  sheet.animate([
-    { opacity: .7, transform: 'none' },
-    { opacity: .55, transform: 'translate(-5px, -9px) rotate(-2.5deg)', offset: .45 },
-    { opacity: 0, transform: 'translate(-3px, -14px) rotate(-3.5deg)' },
-  ], { duration: 520, easing: 'cubic-bezier(.3, .7, .4, 1)' }).finished.finally(() => sheet.remove());
 }
 function toolsFor(item) {
   const tools = document.createElement('div'); tools.className = 'tools';
@@ -1144,22 +1199,12 @@ async function mountFormalEditor(node, item, editor) {
   });
   entry.instance = instance;
   watchBlank(editor);
+  entry.copyText = () => entry.instance.copyText();
   formalEditors.set(item.id, entry);
   node._formal = entry;
   editor.addEventListener('compositionstart', () => api.composition({ id: item.id, active: true }));
   editor.addEventListener('compositionend', () => api.composition({ id: item.id, active: false }));
-  // 图片只在画板上，不进便利贴：在贴里粘贴、往贴上拖文件，图都落到画板上（小镇里）。
-  // 粘贴落在这张贴右边；拖的落在松手的地方，叠在贴上面。桌面贴没有画板，说一句不放。
-  editor.addEventListener('paste', (event) => {
-    if (editor.contentEditable !== 'true') return;
-    const files = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
-    if (!files.length) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (!town || floatId) { announce(() => photoWord('boardOnly')); return; }
-    const here = state?.items.find(row => row.id === item.id) || item;
-    stageImages('board', () => addIndependentPhoto(files, { x: here.x + here.width + 16, y: here.y }));
-  }, true);
+  // 图片粘贴由文档在捕获阶段按鼠标位置统一接收，正文编辑器只处理文字。
   editor.addEventListener('drop', (event) => {
     if (![...(event.dataTransfer?.files || [])].some(file => file.type.startsWith('image/'))) return;
     // 交给画板去放；这里只拦住浏览器把图塞进正文。
@@ -1201,18 +1246,20 @@ function syncFormalEntry(item) {
   entry.editor.contentEditable = String(state.editable && !isHistory() && !detachedHere);
   // 正在输入的贴由编辑器自己守住 DOM；这里只同步记录。
   entry.instance.sync(item.body ?? '', item.formatVersion);
+  if (!isTape(item)) window.firstCopySigns.sync(entry);
 }
 document.addEventListener('keydown', (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.isComposing) return;
   const host = document.activeElement?.closest?.('.note[data-id]');
   const entry = host && formalEditors.get(host.dataset.id);
-  if (!entry) return;
+  if (!entry || !entry.editor.contains(document.activeElement)) return;
   const key = event.key.toLowerCase();
   if (key !== 'z' && key !== 'y') return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if (key === 'z' && !event.shiftKey) entry.instance.undo();
   else entry.instance.redo();
+  window.firstCopySigns.sync(entry);
 }, true);
 
 function stageImages(id, job, finished) {
@@ -1237,15 +1284,15 @@ function readFileBase64(file) {
  * 上传在后台继续，断网也不影响显示与摆放。
  */
 // 刚放进来的相片：先闪一下，相纸从上往下吐出来，画面慢慢显影。只对这次新放的那张播放。
-const freshPhotos = new Set();
-function playFresh(target) {
+const freshPhotos = new Map();
+function playFresh(target, { reveal }) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const face = target.querySelector('.photo-card-face');
   const picture = target.querySelector('.photo-image');
   // 先把新相片轻轻移到视野中间，再让它吐出来；否则相片落在边上时只看得到一半。
   const frames = [viewport, target.closest('.note-scroll')].filter(Boolean).map(element => element.getBoundingClientRect());
   const rect = target.getBoundingClientRect();
-  const inView = frames.every(frame => rect.top >= frame.top + 4 && rect.bottom <= frame.bottom - 4);
+  const inView = !reveal || frames.every(frame => rect.top >= frame.top + 4 && rect.bottom <= frame.bottom - 4);
   if (!inView) target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: calm ? 'auto' : 'smooth' });
   if (calm) return;
   // 等它滚到位的这一小会儿先不露出相片，免得先看到成品再看到吐出。
@@ -1281,18 +1328,60 @@ function playFresh(target) {
     ], { duration: 2500, delay: 200, easing: 'ease-out', fill: 'backwards' });
   }, inView ? 0 : 420);
 }
-async function addIndependentPhoto(files, point) {
+const newPhotoSize = { width: 240, height: 260 };
+// 在读图前锁住这次粘贴的纸面坐标和可见边界。滚动或挪鼠标都不再改变落点。
+function paperPastePlacement(pointer, size = newPhotoSize) {
+  const area = viewport.getBoundingClientRect(), paper = board.getBoundingClientRect();
+  const room = boardWidth(), width = Math.min(room, size.width);
+  const top = Math.max(0, area.top - paper.top);
+  const x = pointer ? pointer.x - paper.left : room / 2;
+  const y = pointer ? pointer.y - paper.top : top + area.height / 2;
+  function place(value, min, max, index) {
+    const base = Math.max(min, Math.min(max, value));
+    const offset = index * 18;
+    // 第一张已贴右边或下边时，下一张往纸面里错开，免得整张压在原处。
+    const next = base + offset > max && base - min > max - base ? base - offset : base + offset;
+    return Math.round(Math.min(20_000, Math.max(min, Math.min(max, next))));
+  }
+  return index => ({
+    x: place(x - width / 2, 0, room - width, index),
+    y: place(y - size.height / 2, top, area.bottom - paper.top - size.height, index),
+  });
+}
+async function addIndependentPhoto(files, point, { paste = false, token } = {}) {
+  const { accountName: owner, today: workDate, templateScope } = state;
+  const current = () => state?.editable && !isHistory() && state.today === workDate &&
+    state.accountName === owner && state.templateScope === templateScope;
+  const place = paste ? paperPastePlacement(point) : () => point;
+  const grabY = paste && point ? clipBoard.at(point.y) : point?.y;
+  let index = 0;
+  async function save(name, mime, data) {
+    if (!current()) return;
+    const assetId = crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const placement = { ...place(index++), ...newPhotoSize, ...freshPhotoLook(), labelDate: workDate };
+    if (clipBoard.active() && (!await clipBoard.room(placement, placement.height, grabY) || !current())) return;
+    freshPhotos.set(assetId, { reveal: !paste });
+    try {
+      const staged = await api.uploadImage({ assetId, noteId: null, owner, workDate, name, mime, data, placement });
+      if (!staged?.ok) { announce(() => photoUploadError(staged?.error)); return; }
+      const next = await api.get();
+      if (next && current()) render(next);
+    } finally { freshPhotos.delete(assetId); }
+  }
+  if (token) {
+    const copy = await api.doodlePaste({ token, id: null, owner, workDate });
+    if (!current()) return;
+    const header = /^data:(image\/(?:png|jpeg|gif|webp));base64,/.exec(copy?.url);
+    if (!header || copy.part?.kind !== 'image') { announce(sketchWord('copyReselect')); return; }
+    return save('image.' + header[1].slice(6), header[1], copy.url.slice(header[0].length));
+  }
   for (const file of files) {
+    if (!current()) return;
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { announce(() => photoWord('unsupportedFormat')); continue; }
     if (file.size > 8 * 1024 * 1024) { announce(() => photoWord('tooLarge')); continue; }
     let data;
     try { data = await readFileBase64(file); } catch { announce(() => photoWord('readFailed')); continue; }
-    const assetId = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-    freshPhotos.add(assetId);
-    const staged = await api.uploadImage({ assetId, noteId: null, workDate: state.today, name: file.name || 'image.png', mime: file.type, data, placement: { x: point.x, y: point.y, width: 240, height: 260, ...freshPhotoLook(), labelDate: state.today } });
-    if (!staged?.ok) { announce(() => photoUploadError(staged?.error)); continue; }
-    const next = await api.get();
-    if (next) render(next);
+    await save(file.name || 'image.png', file.type, data);
   }
 }
 
@@ -1398,7 +1487,7 @@ function createNode(item) {
       if (kind === 'rotate') handle.addEventListener('click', event => {
         if (event.detail !== 0 || !state?.editable) return;
         const current = state.items.find(row => row.id === item.id);
-        if (current) api.patch({ id: item.id, rot: wrapRotation(current.placement.rot + 15) });
+        if (current) clipBoard.patch({ id: item.id, rot: wrapRotation(current.placement.rot + 15) });
       });
       if (item.formal && item.kind === 'photo') handle.addEventListener('keydown', event => {
         const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 };
@@ -1411,7 +1500,7 @@ function createNode(item) {
         if (kind === 'resize' || kind === 'resize-x') patch.width = current.width + delta;
         if (kind === 'resize' || kind === 'resize-y') patch.height = current.height + delta;
         event.preventDefault();
-        api.patch({ id: item.id, ...patch });
+        clipBoard.patch({ id: item.id, ...patch });
       });
       node.append(handle);
     }
@@ -1795,7 +1884,15 @@ function beginGesture(event, id, kind, handle) {
   if (photoSettingsId) closePhotoSettings();
   // 拖出后主进程只接收浮窗的正文，交接前先发出画板上最后一笔。
   if (isSketch(item) && !sketchEditors.get(id)?.flush()) return;
-  event.preventDefault(); event.stopPropagation(); select(id);
+  event.preventDefault(); event.stopPropagation();
+  if (town && kind === 'move' && !isTape(item) && !isDrink(item)) {
+    // 上沿或相纸正面表示操作整张，不能让上一个输入框继续接走快捷键。
+    const paper = nodes.get(id);
+    if (!isSketch(item)) paper.tabIndex = -1;
+    paper.focus({ preventScroll: true });
+    sketchEditors.get(id)?.selectPaper();
+  }
+  select(id);
   const rect = nodes.get(id).getBoundingClientRect();
   const centerX = rect.x + rect.width / 2;
   const centerY = rect.y + (item.kind === 'photo' ? item.height : rect.height) / 2;
@@ -1803,9 +1900,15 @@ function beginGesture(event, id, kind, handle) {
     id, kind, startX: event.screenX, startY: event.screenY, original: { ...item, ...fitOnBoard(item), y: nodes.get(id).offsetTop },
     x: event.clientX - rect.x, y: event.clientY - rect.y, centerX, centerY,
     angle: Math.atan2(event.clientY - centerY, event.clientX - centerX),
-    scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight, visibleHeight: rect.height,
+    scrollTop: viewport.scrollTop, boardHeight: board.offsetHeight,
     started: false, handle, pointerId: event.pointerId,
   };
+  if (town && kind === 'move' && !isTape(item) && !isDrink(item)) {
+    // 相纸的旋转、缩放和多行备注都会改变可见边缘。抓起时量一次，滚动中只平移。
+    const face = item.kind === 'photo' && nodes.get(id).querySelector('.photo-card-face');
+    const box = face ? face.getBoundingClientRect() : rect;
+    gesture.paperEdges = { above: event.clientY - box.top, below: box.bottom - event.clientY };
+  }
   handle.setPointerCapture(event.pointerId);
 }
 document.addEventListener('pointermove', event => {
@@ -1839,9 +1942,8 @@ document.addEventListener('pointermove', event => {
       node.style.setProperty(heightProperty(gesture.original), `${height}px`);
     }
   } else if (!floatId && !state.detached.includes(gesture.id)) {
-    const previousY = gesture.point?.y ?? event.clientY - dy;
-    if (event.clientY !== previousY) gesture.movingDown = event.clientY > previousY;
-    gesture.point = { x: event.clientX, y: event.clientY, dx, dy };
+    const direction = gesture.paperEdges ? paperMoveDirection(gesture, dx, dy) : 0;
+    gesture.point = { x: event.clientX, y: event.clientY, dx, dy, direction };
     updateDraggedItem();
     if (town && !scrollFrame) scrollFrame = requestAnimationFrame(scrollWhileDragging);
   }
@@ -1862,6 +1964,7 @@ function updateDraggedItem() {
   const node = current && nodes.get(current.id);
   if (!node || state.detached.includes(current.id)) return;
   const { dx, dy } = current.point;
+  clipBoard.highlight(current.point.y);
   if (current.original.kind === 'photo') {
     const target = photoTarget(current.id, current.point.x, current.point.y);
     if (target !== current.targetPaper) {
@@ -1881,33 +1984,82 @@ function resizeSketchFrame() {
   gesture.frameHeight = Math.max(280, Math.min(DoodleTemplates.canvasMaxHeight, height));
   nodes.get(gesture.id).style.height = gesture.frameHeight + 'px';
 }
-function scrollWhileDragging() {
+// 整纸移动看前进方向那条纸边。拉角仍看抓点，越界后交给原有的桌面拖放处理。
+function dragScrollSpeed(x, y, rect, current) {
+  if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return 0;
+  let band = Math.min(120, rect.height / 4);
+  const up = y - rect.top, down = rect.bottom - y;
+  let direction = up < down ? -1 : 1;
+  let distance = Math.min(up, down);
+  if (current.paperEdges) {
+    direction = current.point.direction;
+    if (!direction) return 0;
+    const { above, below } = current.paperEdges;
+    let reach = direction > 0 ? below : above;
+    const spare = rect.height - above - below;
+    if (spare >= band) {
+      // 小窗里只要纸还放得下，仍看真实纸边。两端平分剩余空间，避免回拉时撞上另一端。
+      band = Math.min(band, spare / 2);
+    } else {
+      // 接近一屏或更长的纸给抓点留出中间的微调区，不让屏外纸底直接触发满速。
+      reach = Math.min(reach, Math.max(0, rect.height / 2 - band - 12));
+    }
+    distance = (direction > 0 ? down : up) - reach;
+  }
+  if (distance >= band) return 0;
+  const pressure = 1 - Math.max(0, distance) / band;
+  return direction * rect.height * pressure * (1 + pressure);
+}
+// 累积短距离位移，避免慢拖时每个事件都只有一个像素。反向先刹住，停在边缘则保持滚动。
+function paperMoveDirection(current, dx, dy) {
+  const last = current.point;
+  const horizontal = dx - (current.axisX ?? 0);
+  const vertical = dy - (current.axisY ?? 0);
+  if (Math.max(Math.abs(horizontal), Math.abs(vertical)) < 4) {
+    if (last && (dy - last.dy) * last.direction < 0) return 0;
+    return last?.direction || 0;
+  }
+  current.axisX = dx;
+  current.axisY = dy;
+  return Math.abs(vertical) >= Math.abs(horizontal) ? Math.sign(vertical) : 0;
+}
+function scrollWhileDragging(now) {
   scrollFrame = 0;
   if (!gesture?.point || state.detached.includes(gesture.id)) return;
   const { x, y } = gesture.point;
-  const rect = viewport.getBoundingClientRect();
-  if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return;
-  const gripBottom = y - gesture.y + Math.min(gesture.visibleHeight, rect.height * 0.65);
-  const cardNearBottom = gesture.movingDown && y >= rect.top + rect.height * 0.5
-    ? gripBottom - rect.bottom + 16 : 0;
-  const downwardPressure = Math.max(y - rect.bottom + 56, cardNearBottom);
-  let speed = downwardPressure > 0 ? Math.min(16, Math.ceil(downwardPressure / 4))
-    : y < rect.top + 35 ? -Math.ceil((35 - (y - rect.top)) / 4) : 0;
-  if (gesture.frameHeight) {
-    if (Math.sign(speed) !== gesture.point.direction) return;
-    speed = Math.max((280 - gesture.frameHeight), Math.min(speed, (DoodleTemplates.canvasMaxHeight - gesture.frameHeight)));
+  const speed = dragScrollSpeed(x, y, viewport.getBoundingClientRect(), gesture);
+  const direction = Math.sign(speed);
+  const previous = gesture.scrollTick;
+  gesture.scrollTick = null;
+  if (!speed || (gesture.frameHeight && direction !== gesture.point.direction)) return;
+  const before = viewport.scrollTop;
+  if (speed < 0 && before === 0) return;
+  // 时间积分消除刷新率差异。保留未滚出的亚像素，低速时不强推每帧 1px，卡顿后也不追赶整段时间。
+  const tick = previous?.direction === direction ? previous : { direction, time: now, remainder: 0 };
+  const delta = speed * Math.min(50, now - tick.time) / 1000 + tick.remainder;
+  gesture.scrollTick = { direction, time: now, remainder: delta };
+  if (Math.abs(delta) < 1) {
+    scrollFrame = requestAnimationFrame(scrollWhileDragging);
+    return;
   }
-  if (!speed || (speed < 0 && viewport.scrollTop === 0)) return;
-  if (speed > 0) {
-    const needed = viewport.scrollTop + viewport.clientHeight + 128;
+  let step = delta;
+  if (gesture.frameHeight) {
+    step = Math.max(280 - gesture.frameHeight, Math.min(delta, DoodleTemplates.canvasMaxHeight - gesture.frameHeight));
+  } else if (step > 0) {
+    const top = gesture.original.y + gesture.point.dy + before - gesture.scrollTop;
+    step = Math.min(step, 20_000 - top);
+  }
+  if (Math.sign(step) !== direction) return;
+  if (step > 0) {
+    const needed = before + viewport.clientHeight + Math.max(128, step);
     // 纸的顶边最大坐标仍是 20,000，底边还要容下整张长板和页尾留白。
     const limit = gesture.frameHeight ? gesture.original.y + DoodleTemplates.canvasMaxHeight + 55 : 20_940;
     board.style.height = `${Math.max(board.offsetHeight, Math.min(limit, needed))}px`;
   }
-  const before = viewport.scrollTop;
-  viewport.scrollTop += speed;
+  viewport.scrollTop += step;
   if (viewport.scrollTop === before) return;
-  if (speed > 0) gesture.scrolledDown = true;
+  gesture.scrollTick.remainder = step - (viewport.scrollTop - before);
+  if (step > 0) gesture.scrolledDown = true;
   if (gesture.frameHeight) resizeSketchFrame();
   else updateDraggedItem();
   scrollFrame = requestAnimationFrame(scrollWhileDragging);
@@ -1916,18 +2068,19 @@ function endGesture(event) {
   if (!gesture) return;
   if (event?.pointerId != null && event.pointerId !== gesture.pointerId) return;
   const current = gesture; gesture = null;
+  clipBoard.highlight(null);
   current.targetPaper?.classList.remove('is-catching-image');
   cancelAnimationFrame(scrollFrame); scrollFrame = 0;
   if (event?.type === 'pointerup' && current.kind === 'rotate' && !current.started) {
-    api.patch({ id: current.id, rot: wrapRotation(current.original.placement.rot + 15) });
+    clipBoard.patch({ id: current.id, rot: wrapRotation(current.original.placement.rot + 15) });
   } else if (current.started && nodes.has(current.id)) {
     const node = nodes.get(current.id);
-    if (current.kind === 'rotate') api.patch({ id: current.id, rot: current.rotation });
+    if (current.kind === 'rotate') clipBoard.patch({ id: current.id, rot: current.rotation });
     else if (current.kind.startsWith('resize')) {
       const patch = { id: current.id };
       if (current.kind !== 'resize-y') patch.width = parseFloat(node.style.width);
       if (current.kind !== 'resize-x') patch.height = parseFloat(node.style.getPropertyValue(heightProperty(current.original)));
-      api.patch(patch);
+      clipBoard.patch(patch);
     }
     else {
       const photo = current.original.kind === 'photo';
@@ -1951,7 +2104,7 @@ function endGesture(event) {
         const w = isSketch(current.original) ? current.original.width : node.offsetWidth;
         const x = Math.max(0, Math.min(parseFloat(node.style.left), boardWidth() - w));
         node.style.left = `${x}px`;
-        api.patch({ id: current.id, x, y: parseFloat(node.style.top) });
+        clipBoard.patch({ id: current.id, x, y: parseFloat(node.style.top) }, event?.clientY);
       }
       if (current.original.kind === 'note') api.dragEnd(event?.type === 'pointerup');
       // 桌面贴窗口里拖动只是挪窗口，不动贴里的东西；加高、滚动画板只属于小镇窗口。
@@ -1959,8 +2112,9 @@ function endGesture(event) {
       if (!floatId) {
         board.style.height = `${Math.max(current.boardHeight, node.offsetTop + node.offsetHeight + 55)}px`;
         if (town && current.scrolledDown && event?.type === 'pointerup' && current.original.kind === 'note'
-            && !state.detached.includes(current.id) && node.offsetHeight <= viewport.clientHeight) {
-          const bottom = node.offsetTop + node.offsetHeight + 16;
+            && !state.detached.includes(current.id) && node.offsetHeight <= viewport.clientHeight
+            && dragScrollSpeed(event.clientX, event.clientY, viewport.getBoundingClientRect(), current) > 0) {
+          const bottom = node.offsetTop + Math.min(node.offsetHeight + 16, viewport.clientHeight);
           viewport.scrollTop = Math.max(viewport.scrollTop, bottom - viewport.clientHeight);
         }
       }
@@ -2044,7 +2198,7 @@ function localizeBoardBar(next) {
 // 只根据可见外框计算滚动范围，缩小时不留下原先的长空白。
 function fitBoardHeight(next = state) {
   if (!next || floatId) return;
-  const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0,
+  const height = Math.max(viewport.clientHeight, gesture?.point ? board.offsetHeight : 0, clipBoard.height(),
     ...(next.stickers || []).map(s => s.y + s.h + 55), ...next.items.filter(item => item.day === next.viewDate).map(item => {
       const h = item.kind === 'photo' || isSketch(item) ? nodes.get(item.id)?.offsetHeight ?? item.height : item.height;
       return (nodes.get(item.id)?.offsetTop ?? item.y) + h + 55;
@@ -2055,6 +2209,7 @@ function fitBoardHeight(next = state) {
 
 function render(next) {
   if (!next) return;
+  paperClipboard?.sync(next);
   syncSketchExport(next);
   if (originalId && (next.templateScope !== state?.templateScope || next.viewDate !== state?.viewDate ||
       !next.items.some(row => row.kind === 'photo' && row.id === originalId))) {
@@ -2082,8 +2237,9 @@ function render(next) {
   const shelfPhotos = document.getElementById('shelfPhotos');
   if (shelfPhotos) shelfPhotos.hidden = !next.accountEditable;
   document.body.classList.toggle('is-history', isHistory());
-  const visible = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
-  const carriedTops = wrapCarriedPapers(visible, next.stickers || []);
+  const daily = next.items.filter(item => floatId ? item.id === floatId : item.day === next.viewDate);
+  const visible = daily.filter(item => !isClip(item));
+  const carriedTops = clipBoard.wrap(daily.filter(isClip), visible, next.stickers || []);
   if (floatId) document.title = isSketch(visible[0]) ? noticeWord('sketchWindow') : boardWord('note');
   const live = new Set(visible.map(item => item.id));
   for (const [id, node] of nodes) {
@@ -2100,7 +2256,12 @@ function render(next) {
     let node = nodes.get(item.id);
     if (!node) {
       node = createNode(item); nodes.set(item.id, node); board.append(node);
-      if (item.kind === 'photo' && freshPhotos.delete(item.id)) { const fresh = node; requestAnimationFrame(() => { if (fresh.isConnected) playFresh(fresh); }); }
+      if (!isTape(item) && !isDrink(item)) bringPaperForward(node);
+      if (item.kind === 'photo' && freshPhotos.has(item.id)) {
+        const fresh = node, options = freshPhotos.get(item.id);
+        freshPhotos.delete(item.id);
+        requestAnimationFrame(() => { if (fresh.isConnected) playFresh(fresh, options); });
+      }
     }
     node.style.setProperty('--paper', paperTint(item.color));
     node.classList.toggle('is-tape', isTape(item));
@@ -2133,6 +2294,7 @@ function render(next) {
   if (!floatId) {
     // 画板不往右撑：东西都收在画板宽里（fitOnBoard），右边留白才空得出来。
     board.style.width = boardWidth() + 'px';
+    clipBoard.sync(next, visible, carriedTops);
     fitBoardHeight(next);
     // 可以连续从历史页挑多张。等用户自己回今天后才定位最后一张，不激活编辑器也不改变板内滚动。
     if (carriedTarget && (carriedTarget.day !== next.today || carriedTarget.scope !== next.templateScope)) carriedTarget = null;
@@ -2152,7 +2314,7 @@ function render(next) {
       dialog.dataset.date = state.viewDate;
     }
   }
-  syncBlankDay(next, visible);
+  syncBlankDay(next, daily);
   if (photoSettingsId) {
     const alive = next.editable && !isHistory() && next.items.some(row => row.kind === 'photo' && row.id === photoSettingsId);
     if (alive) { syncPhotoSettings(); requestAnimationFrame(positionPhotoSettings); }

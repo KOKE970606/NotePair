@@ -1,11 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 48" aria-hidden="true">
-  <g stroke="#504436" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.1" transform="rotate(-7 29 24)">
-    <path fill="#ed9971" d="M9 12V7.5Q9 6 15 6.6L16 12"/>
-    <path fill="#fdf9e9" d="M7 11l13 .1 3-6Q24 3 36 4L40 11 51 11Q56 11 56 16L55 37Q55 42 51 42L8 41Q3 41 4 35L4 15Q4 11 7 11Z"/>
-    <path fill="#94c9b1" d="M4 19Q29 18 56 19L55.5 34Q28 34 4 33Z"/>
-    <circle cx="29" cy="26" r="12" fill="#fffbec"/><circle cx="29" cy="26" r="7.8" fill="#53585a"/>
-    <path stroke="#fff7d7" d="M25 25q0-2 3-3"/>
-    <path fill="#ffd36e" stroke-width="1.4" d="M43 15h6v4h-6Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 48" aria-hidden="true">
+  <!-- 两张错开的相纸，保留底部宽白边。 -->
+  <g stroke="#584632" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="rotate(-16 20 23)">
+      <path fill="#fff6e4" stroke-width="1.9" d="M7 5.7Q6 5.8 6 7.4L5.7 37q0 1.5 1.6 1.5l27 .3q1.2 0 1.2-1.5L35 7q0-1.6-1.5-1.5Z"/>
+      <path fill="#f3a086" stroke-width="1.4" d="M9.6 9.8 31.7 9.5 32 30 9.5 30.2Z"/>
+    </g>
+    <g transform="rotate(9 32 26)">
+      <path fill="#fffdf1" stroke-width="2" d="M16 8.6Q14.5 8.5 14.5 10l.3 31q0 1.6 1.6 1.5l30.2-.4q1.4 0 1.4-1.5L47.6 10q0-1.5-1.6-1.5Z"/>
+      <path fill="#a6d4e6" stroke-width="1.5" d="M18.4 12.6 44 12.3l.3 22.3-25.8.2Z"/>
+      <circle fill="#ffce58" stroke-width="1.25" cx="36.9" cy="19.1" r="3.8"/>
+      <path fill="#9bc4a1" stroke-width="1.5" d="m18.5 29 8-9.3q.8-.9 1.6.1l7.2 9.3 3.3-3.5q.7-.8 1.4 0l4.3 4.6v4.4l-25.8.2Z"/>
+    </g>
   </g>
-  <path stroke="#c58528" stroke-linecap="round" stroke-width="2.4" d="M48 6l3-4m1 8 5-2"/>
 </svg>

@@ -295,19 +295,19 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
       const node = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).closest('.note, .board-sticker');
       return node.dataset.id || node.dataset.stickerId;
     };
-    // 相纸上沿露在板外，点到它时也不能让相纸穿过板面。展开的菜单另算。
+    // 相纸上沿露在板外，点哪张哪张在前。独立贴纸一直盖在两张纸上。
     await page.locator('.photo').click({ position: { x: 40, y: 15 } });
     assert.equal(await page.locator('.photo.is-selected').count(), 1);
-    async function checkOverlap() {
-      assert.equal(await page.locator('.photo').evaluate(hit), paper.id, '相纸重叠处应点到涂鸦板');
-      assert.equal(await page.locator('.board-sticker').evaluate(hit), paper.id, '贴纸重叠处应点到涂鸦板');
+    async function checkOverlap(front) {
+      assert.equal(await page.locator('.photo').evaluate(hit), front.id, '相纸与涂鸦板重叠处应点到最后激活的纸');
+      assert.equal(await page.locator('.board-sticker').evaluate(hit), sticker.id, '贴纸重叠处应点到独立贴纸');
     }
-    await checkOverlap();
+    await checkOverlap(photo);
     await page.locator('.photo .more').click();
     await page.locator('.photo .more-menu .menu-item').last().click({ trial: true });
     await page.locator('.photo .more').click();
-    await note.click({ position: { x: 150, y: 110 } });
-    await checkOverlap();
+    await note.click({ position: { x: 248, y: 110 } });
+    await checkOverlap(paper);
     const title = await note.locator('.sketch-title-corner').boundingBox();
     const bar = await note.locator('.sketch-zoom-bar').boundingBox();
     const menu = await more.boundingBox();
@@ -395,8 +395,10 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     }
     for (const percent of [90, 75, 100, 110, 125, 150]) await zoomTo(percent);
     assert.deepEqual(await page.evaluate(() => changes), []);
-    // 在放大状态下拖上沿和右下角，既看拖动中的像素，也查松手后的回写。
+    // 在放大状态下拖上沿和右下角。把抓点放在上下自动滚动区之间，单独核对像素和回写。
     for (const [selector, dx, dy] of [['.grip', 18, 12], ['.resize', 24, 18]]) {
+      await page.evaluate(top => { viewport.scrollTop = top; }, selector === '.grip' ? 30 : 140);
+      await waitFrames(page);
       const rect = await note.boundingBox();
       const box = await note.locator(':scope > ' + selector).boundingBox();
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -572,6 +574,9 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     await page.mouse.move(width - 6, Math.round(height / 2));
     await page.waitForFunction(() => document.querySelector('#viewport + .paper-scroll').classList.contains('is-live'));
     const thumb = page.locator('#viewport + .paper-scroll .paper-scroll-thumb');
+    const rail = await page.locator('#viewport + .paper-scroll .paper-scroll-rail').boundingBox();
+    const resizeCorner = await page.locator('.board-window-edge[data-edge="se"]').boundingBox();
+    assert.ok(rail.y + rail.height <= resizeCorner.y, '滑块到底也要让开整个拉角');
     const box = await thumb.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -821,7 +826,7 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     await page.keyboard.press('Escape');
     await page.waitForSelector('#letterStack', { state: 'hidden' });
 
-    // 5. 贴纸选择器：等待所有可见贴纸解码完成再截图，检验紧凑滑块与无溢出页签
+    // 5. 贴纸册不展示滑块，长页仍可滚动，可见图片仍按需解码。
     await page.evaluate(() => {
       const el = document.querySelector('.board-sticker') || document.querySelector('.note');
       townStickers.open(el, () => ({ art: 'bear-pencil', weight: 3, rim: '#ffffff' }), async () => true);
@@ -831,7 +836,7 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     await waitFrames(page, 2);
     assert.equal(await page.evaluate(() => {
       const g = document.querySelector('#stickerPicker [data-grid="arrows"]');
-      return g.scrollHeight - g.clientHeight <= 1 ? g.nextElementSibling.hidden : true;
+      return !g.parentNode.querySelector('.paper-scroll-thumb');
     }), true);
     await page.click('#stickerPicker [data-page="mine"]');
     const grid = page.locator('#stickerPicker [data-grid="mine"]');
@@ -858,20 +863,12 @@ if (process.argv.includes('--browser')) test('无头页面核对滚动提示、�
     });
     const stickerMeta = await page.evaluate(() => {
       const g = document.querySelector('#stickerPicker [data-grid="mine"]');
-      const ui = g.nextElementSibling;
-      return {
-        compact: ui.classList.contains('is-compact'),
-        thumbH: parseFloat(ui.querySelector('.paper-scroll-thumb').style.height),
-        fadeH: parseFloat(ui.querySelector('.paper-scroll-fade-top').style.height),
-        paper: ui.style.getPropertyValue('--paper-scroll-paper'),
-      };
+      return { thumb: !!g.parentNode.querySelector('.paper-scroll-thumb'), top: g.scrollTop };
     });
-    assert.equal(stickerMeta.compact, true);
-    assert.ok(stickerMeta.thumbH >= 18, JSON.stringify(stickerMeta));
-    assert.equal(stickerMeta.fadeH, 7);
-    assert.equal(stickerMeta.paper, '#fffaf0');
+    assert.equal(stickerMeta.thumb, false);
+    assert.ok(stickerMeta.top > 0);
     const stickerTrack = await measureTrack(page, '#stickerPicker [data-grid="mine"]');
-    assert.equal(stickerTrack.ready, true, JSON.stringify(stickerTrack));
+    assert.equal(stickerTrack.ready, false, JSON.stringify(stickerTrack));
     assert.equal(stickerTrack.scrollbarWidth, 'none', JSON.stringify(stickerTrack));
     assert.equal(stickerTrack.trackWidth, 0, JSON.stringify(stickerTrack));
     await page.screenshot({ path: path.join(shots, `stickers-${tag}.png`) });

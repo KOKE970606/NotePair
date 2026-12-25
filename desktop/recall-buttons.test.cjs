@@ -41,8 +41,10 @@ test('有熊收回图独立打包，手账里的熊头贴纸仍用原编号', ()
   const entry = require('./package.json').build.extraResources.find(row => row.to === 'assets/looseleaf');
   assert.equal(entry.from, path.dirname(art).replaceAll('\\', '/'));
   assert.equal(entry.filter, undefined);
-  assert.match(read('town-stickers.js'), /'stamp-bear'/);
-  assert.match(read('pen-sticker.cjs'), /'stamp-bear'/);
+  const { stickerChoices, validSticker } = require('./doodle-templates.js');
+  assert.equal(stickerChoices().includes('stamp-bear'), false);
+  assert.ok(validSticker({ id: 'old-stamp', kind: 'sticker', art: 'stamp-bear',
+    x: 4, y: 5, w: 40, h: 40, weight: 0, rim: '#ffffff', seed: 1 }));
   const css = read('town.css');
   assert.match(css, /\.ink-button \{ width: 26px; height: 24px;/);
   assert.match(css, /\.ink\.ink-recall \{ width: 24px; height: 24px;/);

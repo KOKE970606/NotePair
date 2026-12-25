@@ -99,9 +99,9 @@ function Copy-PublicHost($Dest) {
     } else {
       $files = @(git -C $repo ls-files -- "services/doubear/$part")
       if ($LASTEXITCODE -ne 0) { throw "无法读取 $part 文件清单" }
-      # 开发中的主机更新模块未提交时也要随单机内置服务一起验证。只补这三项。
+      # 开发时也要把新增的主机依赖带进隔离打包验证。只补明确列出的模块。
       if ($part -eq 'src') {
-        foreach ($name in 'host-launcher.ts','host-archive.ts','official-host.ts') {
+        foreach ($name in 'host-launcher.ts','host-archive.ts','official-host.ts','first-page.ts') {
           $item = "services/doubear/src/$name"
           if ($item -notin $files -and (Test-Path -LiteralPath (Join-Path $repo $item))) { $files += $item }
         }

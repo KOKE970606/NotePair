@@ -326,7 +326,8 @@ test('喝茶按每杯 300mL 单独统计，空行和非时间行不计', () => {
 
 test('咖啡、牛奶、奶茶：总结按固定估计值算（咖啡一杯约 100mg、奶茶一杯约 30g 糖）', () => {
   assert.equal(drinkLine(COFFEE_COLOR, '08:30\n14:00'), '咖啡 2 杯（约 200mg 咖啡因）');
-  assert.equal(drinkLine(MILK_COLOR, '07:40'), '牛奶 1 杯');
+  assert.equal(drinkLine(MILK_COLOR, '07:40'), '喝茶 1 杯');
+  assert.equal(drinkLine('#f4efe4', '07:40\n10:20'), '喝茶 2 杯');
   assert.equal(drinkLine(TEA_COLOR, '15:20'), '奶茶 1 杯（约 30g 糖）');
   assert.equal(drinkLine(COFFEE_COLOR, ''), '');
   assert.equal(drinkLine('#fff0ad', '10:00'), '', '普通便利贴不算饮品');

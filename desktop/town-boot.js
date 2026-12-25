@@ -9,6 +9,43 @@ document.addEventListener('keydown', event => {
 }, true);
 
 if (!floatId) document.getElementById('openHandbook')?.addEventListener('click', () => api.openHandbook());
+if (!floatId) {
+  const sizeButton = document.getElementById('boardSize');
+  const bar = document.getElementById('bar');
+  sizeButton.onclick = () => api.toggleMaximize();
+  // Windows 的原生拖动区自行处理双击。仅在页面实际收到顶栏空白双击时接手。
+  bar.addEventListener('dblclick', event => {
+    if (event.target === bar && event.button === 0) api.toggleMaximize();
+  });
+  api.onMaximized?.(maximized => {
+    document.body.classList.toggle('is-maximized', maximized);
+    // 小屏上最大化前后外框可能一样大，仍需重算留给拉角的滑动范围。
+    fitBoardHeight();
+    const key = maximized ? 'restoreWindow' : 'maximize';
+    sizeButton.dataset.msg = 'board.' + key + ':title board.' + key + ':aria-label';
+    labelControl(sizeButton, boardWord(key));
+  });
+  for (const edge of ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se']) {
+    const handle = document.createElement('div');
+    handle.className = 'board-window-edge';
+    handle.dataset.edge = edge;
+    if (edge === 'se') {
+      handle.classList.add('ink-button');
+      handle.innerHTML = icon('resize');
+    }
+    handle.onpointerdown = e => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      api.resizeBoard('start', edge);
+    };
+    handle.onpointermove = e => {
+      if (handle.hasPointerCapture(e.pointerId)) api.resizeBoard('move');
+    };
+    handle.onlostpointercapture = () => api.resizeBoard('end');
+    document.body.append(handle);
+  }
+}
 // 只让模板册临时借用桌面贴的窗口。监听 open 属性，覆盖 Esc、应用、切号和跨日关闭。
 if (floatId) {
   const book = document.getElementById('sketchAssist');
@@ -33,16 +70,39 @@ document.addEventListener('copy', event => {
   if (event.defaultPrevented || isHistory() || event.target.closest('.editor, input, textarea, dialog, [contenteditable=true]')) return;
   sketchEditors.get(floatId || selected)?.copyPart(event);
 });
+// paste 本身没有坐标。滚动后鼠标即使没动，下面的纸也可能换了，要到按下粘贴时再命中。
+let pastePointer = null;
+function rememberPointer(event) { pastePointer = { x: event.clientX, y: event.clientY }; }
+document.addEventListener('pointerenter', rememberPointer);
+document.addEventListener('pointermove', rememberPointer, true);
+document.addEventListener('pointerdown', rememberPointer, true);
+document.addEventListener('pointerleave', () => { pastePointer = null; });
 document.addEventListener('paste', event => {
-  if (isHistory() || event.target.closest('.editor, input, textarea, dialog')) return;
-  if (event.defaultPrevented || sketchEditors.get(floatId || selected)?.pastePart(event)) return;
+  if (event.defaultPrevented || isHistory() || event.target.closest('input, textarea, dialog')) return;
+  const token = isSketchImagePaste(event);
   const files = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
-  if (!files.length) return;
+  if (!token && !files.length) return;
   event.preventDefault();
-  const paper = sketchEditors.get(floatId || selected);
-  if (paper) { paper.putImages(files); return; }
-  if (!town || !state?.editable || floatId) return;
-  stageImages('board', () => addIndependentPhoto(files, { x: viewport.scrollLeft + 40, y: viewport.scrollTop + 40 }));
+  event.stopImmediatePropagation();
+  const point = pastePointer;
+  const hit = point && document.elementFromPoint(point.x, point.y);
+  const paper = hit?.closest('.note.is-sketch:not(.is-detached)');
+  const target = floatId || (point ? paper?.dataset.id : selected);
+  const sketch = sketchEditors.get(target);
+  if (sketch) {
+    if (!token) sketch.pasteImages(files, point?.x, point?.y);
+    else if (!sketch.pastePart(event, point?.x, point?.y)) announce(sketchWord('waitSaveBeforeAdd'));
+    return;
+  }
+  if (floatId) { announce(() => photoWord('boardOnly')); return; }
+  if (!state?.editable) return;
+  // 像点到板外一样立即退出旧板。读图期间若用户转去编辑其他纸，回执不再改变键盘目标。
+  sketchEditors.get(selected)?.deactivateBoard();
+  stageImages('board', () => addIndependentPhoto(files, point, { paste: true, token }));
+}, true);
+document.addEventListener('paste', event => {
+  if (event.defaultPrevented || isHistory() || event.target.closest('.editor, input, textarea, dialog')) return;
+  sketchEditors.get(floatId || selected)?.pastePart(event);
 });
 document.addEventListener('keydown', event => {
   // 浮窗只放这一张纸。撕开后先拼回整张，不能把 Ctrl+Z 送给纸下的涂鸦板撤销笔迹。
@@ -73,6 +133,7 @@ function receiveTownState(next) {
   if (!next) { townOpening?.failed(); return; }
   render(next);
   townOpening?.painted(next);
+  window.firstMeeting?.receive(next);
 }
 api.onState(receiveTownState);
 api.onFocus(id => focusEditor(id));
@@ -89,7 +150,7 @@ api.onKbOriginal?.(async target => {
 });
 api.onFlushRequest((token, editingId, forUpgrade) => {
   // 只在静默更新时等待弹层与编辑结束，不能替用户提交还敞开的涂鸦板文字框。
-  if (forUpgrade && (gesture || document.querySelector('dialog[open], [role="dialog"]:not([hidden])')
+  if (forUpgrade && (gesture || clipBoard.busy() || document.querySelector('dialog[open], [role="dialog"]:not([hidden])')
       || (document.hasFocus() && (document.activeElement?.isContentEditable || document.activeElement?.matches('textarea, input')))
       || (typeof sketchEditors !== 'undefined' && [...sketchEditors.values()].some(entry => entry.isBusy())))) {
     api.flushReady(token, false);
@@ -112,7 +173,8 @@ api.onFlushRequest((token, editingId, forUpgrade) => {
   const ready = !pendingImages.size && ![...composingPhotoInputs].some(input => input.isConnected)
     && [...formalEditors.values()].every(({ instance }) => instance.flush())
     && (typeof sketchEditors === 'undefined' || [...sketchEditors.values()].every(entry => entry.flush()));
-  api.flushReady(token, ready);
+  if (!ready || !clipBoard.busy()) api.flushReady(token, ready);
+  else void clipBoard.flush().then(ok => api.flushReady(token, ok), () => api.flushReady(token, false));
 });
 {
   const photoPop = document.getElementById('photoSettings');
@@ -233,6 +295,7 @@ function localizeBoard() {
   showStatus();
   if (!floatId) {
     localizeBoardBar(state);
+    clipBoard.relabel();
     drawStamps();
     if (bookMonth && !book.hidden) {
       const focused = bookGrid.contains(document.activeElement) ? document.activeElement.dataset.date : null;

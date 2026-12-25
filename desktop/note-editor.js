@@ -211,6 +211,23 @@ export function createNoteEditor({ draft, menu, initialBody, initialVersion, edi
       lastEditAt = -Infinity;
       return true;
     },
+    // 只保存签面文字。点签时始终从当前正文取字，取下时不留空字段。
+    get copySign() { return write.noteCopySign(); },
+    setCopySign(name) {
+      if (!editable() || composing || typeof name !== 'string' || name.length > 20 ||
+          name !== name.trim() || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/u.test(name)) return false;
+      const before = write.noteCopySign();
+      if (name === before) return false;
+      write.setNoteCopySign(name);
+      if (name && capture().length > 200_000) {
+        write.setNoteCopySign(before);
+        return false;
+      }
+      lastEditAt = -Infinity;
+      commit();
+      lastEditAt = -Infinity;
+      return true;
+    },
     /** 勾选项的要点：有几行能收、几行收着。 */
     folds: () => write.foldInfo(),
     /** 整张一起收起（true）或摊开（false）；看过去的一天只改眼前的样子，不记。 */

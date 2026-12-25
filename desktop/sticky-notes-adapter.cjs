@@ -1,6 +1,6 @@
 // 正式记录 ↔ 小镇窗口里条目的形状。只管内容与摆放的存取，不管窗口、手势和回收。
 // 与正式存储同一套纸色（见 note-kinds.cjs）；独立相纸条目需要一个基础色。
-const { COLORS, NOTE_ID, BODY_MAX, DRINK_COLORS, SKETCH_COLOR, STAR_KEY } = require('./note-kinds.cjs');
+const { COLORS, NOTE_ID, BODY_MAX, DRINK_COLORS, SKETCH_COLOR, CLIP_COLOR, STAR_KEY } = require('./note-kinds.cjs');
 const { validSticker } = require('./pen-sketch.cjs');
 
 const imageFields = new Set(['kind', 'id', 'assetId', 'x', 'y', 'w', 'h', 'seed']);
@@ -237,7 +237,7 @@ function createStickyNotesAdapter({
 
   function floating(id) {
     const note = notes.getNote?.(id);
-    return note && note.workDate === latest.today ? noteItem(note) : null;
+    return note && note.placement.color !== CLIP_COLOR && note.workDate === latest.today ? noteItem(note) : null;
   }
 
   function publish() {
@@ -276,6 +276,10 @@ function createStickyNotesAdapter({
       storage: 'notes',
       needsLogin: latest.needsLogin,
       accountName: latest.user?.name || '',
+      paperExtras: latest.paperExtras,
+      stickerSheets: latest.stickerSheets === true,
+      paperClips: latest.paperClips === true,
+      firstPagePending: latest.firstPagePending === true,
       templateScope: latest.templateScope || '',
       editable: latest.editable && latest.viewDate === latest.today,
       accountEditable: !!latest.user && !latest.needsLogin,
@@ -285,6 +289,7 @@ function createStickyNotesAdapter({
   }
 
   async function add(seed = {}) {
+    if (seed.color === CLIP_COLOR) return null;
     // 图片不走这里：放到画板上的图走 uploadImage。
     if (seed.kind === 'photo') throw new Error('图片走 uploadImage，不建便利贴');
     const toToday = seed.toToday === true;
@@ -345,6 +350,20 @@ function createStickyNotesAdapter({
     };
   }
 
+  async function duplicatePaper(id, point, valid) {
+    const epoch = assetOwnerEpoch;
+    const current = () => epoch === assetOwnerEpoch && latest.editable && latest.viewDate === latest.today &&
+      !rejected.has(id) && valid();
+    const source = latest.notes.find(note => note.noteId === id);
+    if ((!source && !livePhotos.has(id)) || !current()) return { ok: false, error: '原件或当前页已变化，请重新复制' };
+    if (source?.placement.color === SKETCH_COLOR &&
+        !isSketchBody(source.body, assetId => notes.hasSketchImage(id, assetId), latest.stickerLibrary)) {
+      return { ok: false, error: '涂鸦板内容或图片归属不对' };
+    }
+    // 换电脑后看过的独立相纸可能只在当前页内存里。复用这份完整原图，离线也可以粘贴。
+    return notes.duplicatePaper(id, point, current, source ? undefined : getCachedAsset(id)?.url);
+  }
+
   /** 正文与摆放分开提交；正文先过「能否保存」检查，超长就不写、留在编辑现场。 */
   function patch(id, patch = {}, fromFloat = false) {
     if (!NOTE_ID.test(String(id))) return { ok: false, error: '便利贴标识无效' };
@@ -356,7 +375,8 @@ function createStickyNotesAdapter({
       return { ok: false, error: lastError };
     }
     const current = fromFloat ? notes.getNote?.(id) : latest.notes.find((note) => note.noteId === id);
-    if (!current || current.workDate !== latest.today) return { ok: false, error: '没有这张便利贴' };
+    if (!current || current.placement.color === CLIP_COLOR || patch.color === CLIP_COLOR || current.workDate !== latest.today)
+      return { ok: false, error: '没有这张便利贴' };
     lastError = '';
 
     // v2 结构正文：正文、格式原样交给正式存储，不再截断或转义。
@@ -466,8 +486,11 @@ function createStickyNotesAdapter({
   return {
     start,
     snapshot,
+    openFirstPage: input => notes.openFirstPage(input),
+    clip: input => notes.clip(input),
     floating,
     add,
+    duplicatePaper,
     patch,
     placePhoto,
     uploadImage,

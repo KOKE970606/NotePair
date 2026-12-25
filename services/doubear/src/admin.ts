@@ -22,6 +22,7 @@ import type { HostStatus } from './official-host.ts';
 import type { KnowledgeBase } from './kb.ts';
 import { reviewWaitStatus, type NoteReview } from './note-review.ts';
 import type { createWorkJournal } from './work-journal.ts';
+import { CLIP_COLOR } from './notes.ts';
 import { loadSketchAssistPrompt, SKETCH_ASSIST_FILE } from './prompt.ts';
 import { LETTER_ADVICE, LETTER_LIMITS, LetterError, dayInZone, letterAdvice, type Letter, type LetterStore } from './letters.ts';
 import {
@@ -334,10 +335,10 @@ export function createAdmin(opts: {
       // 后台尚未轮到的日期：未撕的贴和独立相纸按天去重，排除已有整理行和仅在照片墙里的副本。
       const start = counts ? '' : from;
       const written = new Set<string>();
-      const unscanned = db!.prepare(`SELECT work_date FROM notes WHERE user_id = ? AND deleted = 0 AND work_date >= ? AND work_date < ?
+      const unscanned = db!.prepare(`SELECT work_date FROM notes WHERE user_id = ? AND deleted = 0 AND color <> ? AND work_date >= ? AND work_date < ?
         UNION SELECT work_date FROM note_assets WHERE user_id = ? AND note_id IS NULL AND wall_only = 0 AND deleted = 0 AND work_date >= ? AND work_date < ?
         EXCEPT SELECT work_date FROM note_daily_reviews WHERE user_id = ? AND work_date >= ? AND work_date < ?`)
-        .iterate(u.id, start, today, u.id, start, today, u.id, start, today);
+        .iterate(u.id, CLIP_COLOR, start, today, u.id, start, today, u.id, start, today);
       for (const { work_date } of unscanned) {
         if (counts) counts.queued++;
         if (typeof work_date === 'string' && work_date >= from) written.add(work_date);

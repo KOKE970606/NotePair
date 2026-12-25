@@ -162,6 +162,12 @@ All three plans also take UTF-8 JSON via `--file` or `--stdin`. Only the latest 
 
 ### Native stickers and arrows
 
+Run `sticker list` first. Find a design by `name` in the returned `library` and pass its `art` ID to `sticker add`. For rectangular stickers, `--size` sets the longer side. Read `w` and `h` for actual dimensions.
+
+Matching development builds include 119 designs. Daily runs from `np-daily-01` to `np-daily-45`, YouBear from `np-you-01` to `np-you-24`, DouBear from `np-dou-01` to `np-dou-25`, and AI Girls from `np-ai-01` to `np-ai-25`. The last sticker on each sheet is its wordmark. Existing journals keep their original artwork. Older hosts return the earlier designs, so use the IDs in the current list.
+
+Users choose ⋯ → Add copy tab on a sticky note. Clicking the tab copies the whole note as plain text, including folded details. The CLI preserves the tab label when rewriting the note. It has no command to edit tabs or operate the clipboard.
+
 `sticker import` and `sticker delete` require personal edition 0.6.14+ or a development build. Personal edition 0.6.13 and public release 0.6.0 lack these commands. Deleting a design requires matching host and desktop versions.
 
 | Command | Effect |
@@ -177,11 +183,15 @@ Show the user the preview’s account `account`, design `name` and `art`, affect
 
 Placing, moving, resizing and removing individual stickers affect only today. The Board is the default. Each Board sticker has its own `version`. Omit the version when adding one there. **Inside a sketchboard**, all three writes need `--sketch BOARD_ID` and the top-level `version` from `sticker list --sketch BOARD_ID`. Coordinates start at the sketchboard’s upper-left corner. Use the latest version after every change.
 
-For `--key`, use 1–80 ASCII letters, digits, hyphens or underscores. Reuse the key when retrying the same addition on the same account, date and target to avoid duplicates. Move it with `update`. The eight directions are `arrow-left`, `arrow-right`, `arrow-up`, `arrow-down`, `arrow-up-left`, `arrow-up-right`, `arrow-down-left` and `arrow-down-right`.
+For `--key`, use 1–80 ASCII letters, digits, hyphens or underscores. Reuse the key when retrying the same addition on the same account, date and target to avoid duplicates. Move it with `update`.
+
+Existing scripts can still use the earlier arrow IDs `arrow-left`, `arrow-right`, `arrow-up`, `arrow-down`, `arrow-up-left`, `arrow-up-right`, `arrow-down-left` and `arrow-down-right`.
+
+For example, check for the right arrow `np-daily-40` first. If an older host lists `arrow-right`, use that ID on the second line instead.
 
 ```powershell
 node $pen --check sticker list
-node $pen --check sticker add --art arrow-right --size 64 --key flower-next
+node $pen --check sticker add --art np-daily-40 --size 64 --key flower-next
 ```
 
 ### Sketchboard images (personal edition 0.6.13+ and development builds)

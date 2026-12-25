@@ -100,6 +100,7 @@ export function createWrite(app, signal) {
   let noteStar = '';
   let autoCarry = false;
   let skipReview = false;
+  let copySign = '';
 
   /* ---------------- 星的编号 ---------------- */
 
@@ -305,6 +306,7 @@ export function createWrite(app, signal) {
     noteStar = typeof marks?.starNote === 'string' ? marks.starNote : marks?.starNote === true ? starKey() : '';
     autoCarry = marks?.autoCarry === true;
     skipReview = marks?.skipReview === true;
+    copySign = typeof marks?.copySign === 'string' ? marks.copySign : '';
     draft.textContent = '';
 
     for (let i = 0; i < lines.length; i++) {
@@ -391,6 +393,7 @@ export function createWrite(app, signal) {
     if (noteStar) marks.starNote = noteStar;
     if (autoCarry) marks.autoCarry = true;
     if (skipReview) marks.skipReview = true;
+    if (copySign) marks.copySign = copySign;
     return { text: lines.join('\n'), marks };
   }
 
@@ -1496,10 +1499,13 @@ export function createWrite(app, signal) {
   function setNoteAutoCarry(on) { autoCarry = !!on; }
   const noteSkipReview = () => skipReview;
   function setNoteSkipReview(on) { skipReview = !!on; }
+  const noteCopySign = () => copySign;
+  function setNoteCopySign(name) { copySign = name; }
 
   return {
     renderDraft, serialize, hideMenu, foldInfo, setAllFolds, noteStarred, setNoteStar,
     noteAutoCarry, setNoteAutoCarry, noteSkipReview, setNoteSkipReview,
+    noteCopySign, setNoteCopySign,
     copyText: () => copyableText(serialize(true).text),
   };
 }

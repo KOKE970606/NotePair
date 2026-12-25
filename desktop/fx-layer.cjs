@@ -241,7 +241,7 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
    * 返回 { shown, arrived }：shown 表示假纸已画出，可以关真实窗口；arrived 表示快钻进去了。
    */
   /** land 为真时纸落回小镇画板里的原位（大小不变、不钻进去）；否则飞回小熊。 */
-  function fly({ rect, to, color, image, land = false }) {
+  function fly({ rect, to, color, image, land = false, drawerReturn = false }) {
     const id = ++flightSerial;
     const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     let shown, arrived;
@@ -252,9 +252,11 @@ function createFxLayer({ BrowserWindow, ipcMain, screen, feelFile = FEEL_FILE })
     const flight = { points: [center, to], shown, arrived, timer: null };
     flights.set(id, flight);
     wake();
+    // 跨屏重排或复用可见的动画层时也从面板前方接纸，不激活任何窗口。
+    if (drawerReturn) win.moveTop();
     flight.timer = setTimeout(() => endFlight(id), 2500);
     send('fx:fly', {
-      id, feel: readFeel(feelFile).recycle, color, image, land,
+      id, feel: readFeel(feelFile).recycle, color, image, land, drawerReturn,
       rect: { ...local(rect), width: rect.width, height: rect.height }, to: local(to),
     });
     return result;

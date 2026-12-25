@@ -185,6 +185,7 @@ async function closeBook() {
 /** 点一天：那一格像一张纸被拿起来，放大铺到画板上，月历收起，画板翻到那天。 */
 async function goDay(date, cell, info) {
   if (!state || bookBusy) return;
+  if (clipBoard.busy() && !await clipBoard.flush()) return;
   if (date === state.viewDate) { void closeBook(); return; }
   if (!noMotion) {
     const from = cell.getBoundingClientRect();

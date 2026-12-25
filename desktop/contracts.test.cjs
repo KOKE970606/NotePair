@@ -75,13 +75,23 @@ test('契约：知识库 UNTAGGED / MIN_SUMMARY 在 kb.js 与 kb.ts 一致', () 
   assert.equal(Number(kbJs.match(/const MIN_SUMMARY = (\d+);/)[1]), Number(kbTs.match(/export const MIN_SUMMARY = (\d+);/)[1]));
 });
 
-test('契约：18 枚内置贴纸 STICKER_ART 与服务端 stickers.ts 一致', () => {
-  const tplJs = readDesktop('doodle-templates.js');
+test('契约：四页贴纸与原有 42 枚图案在桌面和主机上使用相同编号', async () => {
   const stickerTs = readServer('stickers.ts');
-  const dList = evalLiteral(tplJs, /const STICKER_ART = new Set\((\[[\s\S]*?\])\);/, 'desktop STICKER_ART');
-  const sList = evalLiteral(stickerTs, /const BUILTIN = new Set\((\[[\s\S]*?\])\);/, 'server BUILTIN');
-  assert.equal(dList.length, 18);
-  assert.deepEqual(dList, sList);
+  const original = evalLiteral(stickerTs, /const BUILTIN = new Set\((\[[\s\S]*?\])\);/, 'server BUILTIN');
+  const counts = evalLiteral(stickerTs, /const SHEET_COUNTS = (\{[^;]+\});/, 'server SHEET_COUNTS');
+  const { validSticker } = await import('../services/doubear/src/stickers.ts');
+  const { stickerChoices, stickerArt } = require('./doodle-templates.js');
+  const sheets = Object.entries(counts).flatMap(([page, count]) =>
+    Array.from({ length: count }, (_, i) => 'np-' + page + '-' + String(i + 1).padStart(2, '0')));
+  assert.equal(original.length, 42);
+  assert.equal(sheets.length, 119);
+  assert.deepEqual([...stickerArt].sort(), [...original, ...sheets].sort());
+  assert.deepEqual([...stickerChoices(true, true)].sort(), [...sheets].sort());
+  assert.deepEqual(stickerChoices(true, false), original.slice(0, 39));
+  assert.equal(stickerChoices(false).length, 15);
+  for (const art of stickerArt) {
+    assert.ok(validSticker({ kind: 'sticker', id: 's', art, x: 0, y: 0, w: 60, h: 60, weight: 6, rim: '#ffffff', seed: 1 }), art);
+  }
 });
 
 test('契约：marks/noteFlags 字段与流程图占位字 flowPlaceholders 两端一致', () => {

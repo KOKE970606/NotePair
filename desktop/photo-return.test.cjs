@@ -55,7 +55,7 @@ function setup(t) {
   return { town, panel, viewport, open, close, captures, flights, reactions, backend, state, fx, image };
 }
 
-test('照片墙按面板上报的相机或抽屉位置飞回，面板收起或最小化回有熊，等假纸画出再关', async t => {
+test('照片墙按面板上报的相纸或抽屉位置飞回，面板收起或最小化回有熊，等假纸画出再关', async t => {
   const h = setup(t);
   for (const [home, to, mode] of [
     [{ x: 126, y: 152 }, { x: -1074, y: 202 }],
@@ -74,7 +74,7 @@ test('照片墙按面板上报的相机或抽屉位置飞回，面板收起或�
     assert.equal(h.captures.length, count + 1);
     assert.equal(h.flights.length, count + 1);
     const flight = h.flights.at(-1);
-    assert.deepEqual(flight.data, { rect: win.bounds, image: h.image.toDataURL(), color: '#fffdf8', to });
+    assert.deepEqual(flight.data, { rect: win.bounds, image: h.image.toDataURL(), color: '#fffdf8', to, drawerReturn: true });
     assert.equal(win.isDestroyed(), false);
     flight.shown();
     await tick();

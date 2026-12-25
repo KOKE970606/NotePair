@@ -66,7 +66,7 @@ function createKbWindow({
     const rect = win.getContentBounds();
     void win.webContents.capturePage().then(image => image.toDataURL(), () => '').then(image => {
       if (win.isDestroyed() || kbWin !== win) return;
-      const flight = fx.fly({ rect, to: target.to, color: '#fffdf8', image });
+      const flight = fx.fly({ rect, to: target.to, color: '#fffdf8', image, drawerReturn: true });
       void flight.shown.then(() => { if (!win.isDestroyed()) win.close(); });
       void flight.arrived.then(target.arrived);
     });

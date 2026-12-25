@@ -130,7 +130,7 @@ class LocalNoteStore {
     try {
       const raw = JSON.parse(await fsp.readFile(path.join(this.base, 'last-identity.json'), 'utf8'));
       if (raw && typeof raw.id === 'string' && USER_ID.test(raw.id) && typeof raw.name === 'string') {
-        return { id: raw.id, name: raw.name, timezone: raw.timezone };
+        return { id: raw.id, name: raw.name, timezone: raw.timezone, paperClips: raw.paperClips === true };
       }
     } catch {
       /* 还没有确认过身份 */
@@ -138,9 +138,9 @@ class LocalNoteStore {
     return null;
   }
 
-  async rememberIdentity(user, timezone) {
+  async rememberIdentity(user, timezone, paperClips = false) {
     if (!user || !USER_ID.test(user.id)) return;
-    const data = JSON.stringify({ id: user.id, name: user.name, timezone, at: new Date().toISOString() });
+    const data = JSON.stringify({ id: user.id, name: user.name, timezone, paperClips, at: new Date().toISOString() });
     return this.#queueIdentity(async () => {
       await fsp.mkdir(this.base, { recursive: true });
       await writeDurable(path.join(this.base, 'last-identity.json'), data + '\n');

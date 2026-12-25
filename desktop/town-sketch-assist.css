@@ -3,7 +3,11 @@
   --book-grain: url('../assets/looseleaf/paper-grain.svg');
   --hand: 'Excalifont', 'Xiaolai', 'Yozai', sans-serif;
   --book-band: 56px;
-  --book-bottom: 95px;
+  --book-options: 32px;
+  --book-go: 46px;
+  --book-gap: var(--ll-picker-row);
+  --book-tail: 14px;
+  --book-bottom: calc(var(--book-options) + var(--book-gap) + var(--book-go) + var(--book-tail));
   width: min(100vw, 952px); height: min(100vh, 678px); max-width: none; max-height: none;
   padding: 0; border: 0; outline: none; border-radius: 10px; overflow: hidden; user-select: none;
   color: #403c35; font: 17px/1.35 var(--ll-reading-font);
@@ -80,7 +84,10 @@
 #assistStatus:empty { display: none; }
 
 /* 布局和移除共用第一行。没有布局时留住主操作，翻页不挪纸。 */
-#sketchAssist footer { display: grid; justify-items: center; grid-template: 32px 46px / minmax(0,1fr); row-gap: 3px; }
+#sketchAssist footer {
+  display: grid; justify-items: center;
+  grid-template: var(--book-options) var(--book-go) / minmax(0,1fr); row-gap: var(--book-gap);
+}
 #sketchAssist footer svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
 #sketchAssist .template-go {
   grid-row: 2; display: flex; align-items: center; justify-content: center; width: 256px; max-width: 96%;
@@ -98,7 +105,7 @@
 #sketchAssist .template-remove { grid-row: 1; padding: 0 10px; color: #9a4a32; font-size: 15px; }
 #sketchAssist .template-remove:hover { text-decoration: underline; }
 #templateCounts { grid-row: 1; display: flex; align-items: center; justify-content: center; }
-#sketchAssist #templateCounts button { width: 38px; height: 32px; position: relative; color: #796e5c; display: grid; place-items: center; }
+#sketchAssist #templateCounts button { width: 38px; height: var(--book-options); position: relative; color: #796e5c; display: grid; place-items: center; }
 #templateCounts svg { width: 21px; height: 18px; stroke-width: 1.85; position: relative; }
 #sketchAssist #templateCounts button:is([aria-pressed=true],:hover) { color: #514735; }
 #templateCounts button[aria-pressed=true]::before {
@@ -133,14 +140,16 @@
   box-shadow: 0 3px 8px rgb(84 70 50 / .22);
 }
 @media (max-width: 600px), (max-height: 500px) {
-  #sketchAssist { --book-band: 46px; --book-bottom: 76px; }
+  #sketchAssist {
+    --book-band: 46px; --book-options: 29px; --book-go: 38px;
+    --book-gap: 4px; --book-tail: 8px;
+  }
   #sketchAssist header { padding: 0 10px; gap: 8px; }
   #sketchAssist .brand-mark { font-size: 17px; }
   #sketchAssist .brand-name { font-size: 10px; }
   #assistTitle { padding-left: 9px; font-size: 16px; }
   #sketchAssist nav { gap: 9px; }
   #sketchAssist nav button { font-size: 14px; }
-  #sketchAssist footer { grid-template-rows: 29px 38px; row-gap: 1px; }
   #sketchAssist .template-go { font-size: 16px; }
 }
 @media (max-width: 485px) {

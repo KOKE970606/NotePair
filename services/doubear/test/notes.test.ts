@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { DouBearStore } from '../src/store.ts';
 import { EventLog } from '../src/events.ts';
-import { NoteStore, SKETCH_COLOR, WATER_COLOR, DRINK_COLORS, TAPE_COLORS, createNotesApi, dayKeyInZone,
+import { NoteStore, SKETCH_COLOR, WATER_COLOR, DRINK_COLORS, TAPE_COLORS, CLIP_COLOR, createNotesApi, dayKeyInZone,
   isValidDateKey, noteFlags, noteView, parseNoteBody } from '../src/notes.ts';
 
 async function fresh() {
@@ -24,6 +24,18 @@ const base = (over: Record<string, unknown> = {}) => ({
   formatVersion: 1,
   placement: { x: 60, y: 70, width: 320, height: 280, color: '#f8dce1', z: 1 },
   ...over,
+});
+
+test('便利贴复制签只接受非空单行短签名，不接受另存的复制内容', () => {
+  const body = (copySign: unknown) => JSON.stringify({
+    version: 2, text: '第一天', marks: { v: 1, hl: {}, copySign }, images: [],
+  });
+  for (const name of [undefined, '给我的 AI', '📝 My note', 'a'.repeat(20)]) {
+    assert.equal(parseNoteBody(body(name), 2)?.body, body(name));
+  }
+  for (const bad of [null, '', ' ', 'a ', '\n', 'a\u0000b', 'a\nb', 'a\ud800', 'x'.repeat(21), { label: '复制', content: '隐藏正文' }]) {
+    assert.equal(parseNoteBody(body(bad), 2), null);
+  }
 });
 
 test('便利贴：稳定标识创建一次，重试不新建也不覆盖正文', async () => {
@@ -358,7 +370,7 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     // 跳过空白日接力：Day 3 新建带 autoCarry 贴，跳过 Day 4/5，Day 6 打开时带到 Day 6，Day 4/5 仍为空
     notes.create('u1', base({
       opId: 'op-d3-new', noteId: 'note-carry-d3-0001', workDate: '2026-12-03', formatVersion: 2,
-      body: JSON.stringify({ version: 2, text: '跨空白日', marks: { v: 1, hl: {}, autoCarry: true, skipReview: true }, images: [] }),
+      body: JSON.stringify({ version: 2, text: '跨空白日', marks: { v: 1, hl: {}, autoCarry: true, skipReview: true, copySign: '复制清单' }, images: [] }),
       placement: { x: 88, y: 77, width: 260, height: 200, color: '#e4dff3', z: 1 },
     }));
     await notes.ensureAutoCarried('u1', '2026-12-06');
@@ -369,6 +381,7 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     assert.equal(day6[0].x, 40);
     assert.equal(day6[0].y, 38);
     assert.deepEqual(noteFlags(day6[0]), { autoCarry: true, skipReview: true });
+    assert.equal(JSON.parse(day6[0].body).marks.copySign, '复制清单');
 
     // 手动「带到今天」剥离 autoCarry 但保留 skipReview
     const manual = await notes.reuse('u1', {
@@ -378,6 +391,7 @@ test('纸面标记：validMarks 仅放行 true；ensureAutoCarried 支持接力�
     assert.ok('created' in manual && manual.created);
     const manualRow = notes.get('u1', 'note-manual-d7-01')!;
     assert.deepEqual(noteFlags(manualRow), { autoCarry: false, skipReview: true });
+    assert.equal(JSON.parse(manualRow.body).marks.copySign, '复制清单');
     assert.equal(manualRow.x, 40);
 
     // 手动「带到今天」无图涂鸦板也应剥离 autoCarry
@@ -413,6 +427,67 @@ function carryPaper(notes: NoteStore, id: string, x: number, y: number, width: n
   });
   assert.ok('created' in result && result.created);
 }
+
+function carryClip(notes: NoteStore, id: string, y: number, autoCarry = true, day = '2026-12-22') {
+  const result = notes.create('u1', { opId: 'op-' + id, noteId: id, workDate: day, formatVersion: 1,
+    placement: { color: CLIP_COLOR, y }, body: JSON.stringify({ v: 1, kind: 'clip', title: id, color: 3, autoCarry }) });
+  assert.ok('created' in result && result.created);
+}
+
+test('回形针接力：自由区先排，分区和纸分别看钉子，空区留位，原有纸张不跟着重排', async t => {
+  const { root, db, notes } = await fresh();
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  carryPaper(notes, 'free-first', 60, 100, 220, 180);
+  carryClip(notes, 'pin-one', 420);
+  carryPaper(notes, 'in-section-note', 630, 600, 220, 180);
+  carryPaper(notes, 'in-section-board', 50, 606, 520, 280);
+  carryClip(notes, 'pin-disabled', 980, false);
+  carryPaper(notes, 'orphan-board', 80, 1200, 520, 280);
+  carryClip(notes, 'pin-empty', 1680);
+  notes.create('u1', base({ noteId: 'stay-behind', workDate: '2026-12-22', placement: { y: 1900 } }));
+  carryClip(notes, 'pin-last', 7000);
+  const original = notes.listByDate('u1', '2026-12-22');
+  await Promise.all([notes.ensureAutoCarried('u1', carryDay), notes.ensureAutoCarried('u1', carryDay)]);
+  const placed = notes.listByDate('u1', carryDay);
+  assert.deepEqual(placed.map(r => [r.source_id, r.x, r.y]).sort(), [
+    ['free-first', 40, 38], ['orphan-board', 40, 240], ['pin-one', 0, 542],
+    ['in-section-note', 582, 648], ['in-section-board', 40, 648], ['pin-empty', 0, 950], ['pin-last', 0, 1178],
+  ].sort());
+  assert.deepEqual(notes.listByDate('u1', '2026-12-22'), original);
+  const first = placed.find(r => r.source_id === 'pin-one')!;
+  assert.equal(first.body, notes.get('u1', 'pin-one')!.body);
+  assert.deepEqual(noteFlags(first), { autoCarry: true, skipReview: true });
+  notes.setDeleted('u1', { opId: 'op-merge', noteId: first.note_id, deleted: true });
+  await notes.ensureAutoCarried('u1', carryDay);
+  assert.deepEqual(notes.listByDate('u1', carryDay), placed.filter(r => r !== first));
+  await notes.ensureAutoCarried('u1', '2026-12-27');
+  const next = notes.listByDate('u1', '2026-12-27');
+  assert.equal(next.length, 6);
+  assert.equal(next.filter(r => r.color === CLIP_COLOR).length, 2);
+  assert.deepEqual(next.filter(r => r.color === CLIP_COLOR).map(r => r.y).sort((a, b) => a - b), [844, 1072]);
+});
+
+test('手动带入避开分隔带，自动接力不切开已摆区域，满页留待下次', async t => {
+  const { root, db, notes } = await fresh();
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  carryClip(notes, 'pin-today', 180, false, carryDay);
+  notes.create('u1', base({ noteId: 'manual-original' }));
+  const copy = await notes.reuse('u1', { opId: 'op-manual', noteId: 'manual-now', sourceId: 'manual-original',
+    revision: 1, workDate: carryDay, today: () => carryDay });
+  assert.ok('created' in copy && copy.created);
+  assert.equal(copy.note.placement.y, 286);
+  carryClip(notes, 'pin-block', 19700, false, carryDay);
+  carryClip(notes, 'pin-new', 540);
+  carryPaper(notes, 'pinned-board', 60, 720, 520, 20_000);
+  // 剩下的空间只够夹子，不够板的上沿。反复打开不能把板挤到自由区。
+  await notes.ensureAutoCarried('u1', carryDay);
+  await notes.ensureAutoCarried('u1', carryDay);
+  assert.equal(notes.listByDate('u1', carryDay).length, 3);
+  notes.setDeleted('u1', { opId: 'op-clear', noteId: 'pin-block', deleted: true });
+  await notes.ensureAutoCarried('u1', carryDay);
+  assert.equal(notes.listByDate('u1', carryDay).find(r => r.source_id === 'pin-new')!.y, 588);
+  assert.equal(notes.listByDate('u1', carryDay).find(r => r.source_id === 'pinned-board')!.y, 694);
+});
 
 test('自动带入按日期、上下与左右顺序靠上，同行可左移，原本遮挡或间隔放不下则换行，重开不重排', async t => {
   const root = await mkdtemp(join(tmpdir(), 'doubear-carry-order-'));

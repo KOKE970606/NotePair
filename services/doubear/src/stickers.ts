@@ -2,8 +2,18 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
-const BUILTIN = new Set(['bear-pencil', 'stamp-bear', 'bird-1', 'cloud', 'sun-1', 'bear-sitting', 'tulip', 'daisy', 'smile-2', 'bird-2',
-  'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right']);
+// 原有编号保留给历史纸张、首日示例和旧桌面。新贴纸按页生成连续的两位编号。
+const BUILTIN = new Set([
+  'notepair', 'you-flight', 'you-write', 'origami', 'spark', 'star', 'moon', 'sunrise', 'breeze',
+  'day-page', 'day-box', 'post', 'tulip', 'ink', 'flight', 'daisy', 'bird-1', 'cloud', 'sun-1', 'smile-2', 'bird-2',
+  'arrow-lift', 'arrow-fold', 'arrow-drop', 'arrow-loop', 'arrow-anchor', 'arrow-swoop', 'arrow-rise', 'arrow-curl', 'arrow-arrival', 'arrow-pathway',
+  'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right',
+  'bear-pencil', 'stamp-bear', 'bear-sitting',
+]);
+const SHEET_COUNTS = { daily: 45, you: 24, dou: 25, ai: 25 };
+for (const [page, count] of Object.entries(SHEET_COUNTS)) {
+  for (let n = 1; n <= count; n++) BUILTIN.add(`np-${page}-${String(n).padStart(2, '0')}`);
+}
 const CUSTOM = /^u-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const FIELDS = new Set(['kind', 'id', 'art', 'x', 'y', 'w', 'h', 'weight', 'rim', 'seed']);

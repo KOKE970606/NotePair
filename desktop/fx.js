@@ -99,9 +99,24 @@ function stepPull(s, now, dt) {
 }
 
 function stepFlight(s, now) {
+  // 抽屉窗在图片解码后先原位铺一帧，下一帧才通知实窗退出并开始计时。
+  if (s.start === null) {
+    if (!s.ready) return;
+    if (!s.placed) {
+      s.node.style.transform = `translate(${s.c.x - s.w / 2}px, ${s.c.y - s.h / 2}px)`;
+      if (!s.node.isConnected) document.body.append(s.node);
+      s.placed = true;
+      return;
+    }
+    s.start = now;
+  }
   const f = s.feel;
   const age = now - s.start;
-  if (!s.shown) { s.shown = true; window.fx.flight(s.id, 'shown'); }
+  if (!s.shown) {
+    s.shown = true;
+    window.fx.flight(s.id, 'shown');
+    if (s.placed) return;
+  }
   let x = s.c.x, y = s.c.y, scale = 1, squeeze = 1, turn = 0, alpha = 1, lift = 0;
   if (age < f.liftMs) {
     // 先抬起一点。
@@ -174,6 +189,7 @@ window.fx.onShift(({ dx, dy }) => {
   }
   for (const flight of flights.values()) {
     for (const point of [flight.c, flight.mid, flight.to]) { point.x += dx; point.y += dy; }
+    if (flight.start === null) flight.placed = false;
   }
   for (const sheet of sheets.values()) {
     sheet.x += dx; sheet.y += dy;
@@ -200,13 +216,34 @@ window.fx.onPullCancel(() => {
   wake();
 });
 
+async function prepareDrawerReturn(state, image) {
+  if (image) {
+    const snapshot = new Image();
+    let timer;
+    try {
+      snapshot.src = image;
+      const decoded = await Promise.race([
+        snapshot.decode().then(() => true),
+        new Promise(resolve => { timer = setTimeout(() => resolve(false), 400); }),
+      ]);
+      if (decoded) {
+        Object.assign(snapshot.style, { display: 'block', width: '100%', height: '100%', borderRadius: 'inherit' });
+        state.node.append(snapshot);
+      }
+    } catch { /* 截图不可用就用纸色接住实窗。 */ }
+    finally { clearTimeout(timer); }
+  }
+  state.ready = true;
+  wake();
+}
+
 window.fx.onFly(data => {
   const node = document.createElement('div');
   node.className = 'flyer';
   node.style.width = `${data.rect.width}px`;
   node.style.height = `${data.rect.height}px`;
   node.style.setProperty('--paper', data.color || '#fff0ad');
-  if (typeof data.image === 'string' && data.image.startsWith('data:image/')) node.style.backgroundImage = `url("${data.image}")`;
+  const image = typeof data.image === 'string' && data.image.startsWith('data:image/') ? data.image : '';
   const c = { x: data.rect.x + data.rect.width / 2, y: data.rect.y + data.rect.height / 2 };
   const dist = Math.hypot(data.to.x - c.x, data.to.y - c.y);
   const f = data.feel;
@@ -214,9 +251,15 @@ window.fx.onFly(data => {
   const mid = { x: (c.x + data.to.x) / 2, y: Math.min(c.y, data.to.y) - clamp(dist * f.arc, 30, 240) };
   const duration = calmQuery.matches ? 160 : clamp(f.flyMinMs + dist * f.flyMsPerPx, f.flyMinMs, f.flyMaxMs);
   const state = { land: data.land === true, id: data.id, feel: calmQuery.matches ? { ...f, liftMs: 0 } : f, node, c, mid, to: data.to, w: data.rect.width, h: data.rect.height, duration, start: performance.now(), shown: false, arrived: false };
+  flights.set(data.id, state);
+  if (data.drawerReturn === true) {
+    state.start = null;
+    void prepareDrawerReturn(state, image);
+    return;
+  }
+  if (image) node.style.backgroundImage = `url("${image}")`;
   node.style.transform = `translate(${data.rect.x}px, ${data.rect.y}px)`;
   document.body.append(node);
-  flights.set(data.id, state);
   wake();
 });
 

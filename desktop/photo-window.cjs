@@ -42,7 +42,7 @@ function createPhotoWall({ BrowserWindow, ipcMain, screen, store, fx, dialog, op
       if (!capture || !alive(session) || !store.snapshot().accountEditable || !win.isVisible() || win.isMinimized?.()) return;
       const image = capture.toDataURL();
       if (!image.startsWith('data:image/')) return;
-      const flight = fx.fly({ rect, to: target.to, color: '#fffdf8', image });
+      const flight = fx.fly({ rect, to: target.to, color: '#fffdf8', image, drawerReturn: true });
       await Promise.all([flight.shown.then(() => {
         if (current === session) win.destroy();
       }), flight.arrived]);

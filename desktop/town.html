@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
   <title data-msg="board.board">NotePair · 面板</title>
   <link rel="stylesheet" href="town.css">
+  <link rel="stylesheet" href="town-clips.css">
   <link rel="stylesheet" href="../assets/looseleaf/theme.css">
   <link rel="stylesheet" href="../assets/looseleaf/brand.css">
   <link rel="stylesheet" href="paper-loading.css">
@@ -14,6 +15,8 @@
   <link rel="stylesheet" href="../assets/looseleaf/parcel-tip.css">
   <link rel="stylesheet" href="note-editor/blocks.css">
   <link rel="stylesheet" href="town-stickers.css">
+  <link rel="stylesheet" href="town-copy-sign.css">
+  <link rel="stylesheet" href="town-welcome.css">
   <link rel="stylesheet" href="town-sketch.css">
   <link rel="stylesheet" href="town-sketch-assist.css">
 </head>
@@ -31,7 +34,7 @@
       <button type="button" class="stamp" id="dayMood" aria-label="今天的心情" aria-haspopup="true"></button>
     </div>
     <nav aria-label="窗口操作" data-msg="board.controls:aria-label">
-      <!-- 右上角一排：手册、信封、门、「—」。最常点的「—」在最角上。 -->
+      <!-- 右上角一排：手册、信封、门、最大化或还原、「—」。收起仍在最右。 -->
       <!-- 来信：一个手画小信封；有没读过的信时封口上一枚小红封蜡。不写数字、不弹提示。 -->
       <!-- 新版的包裹：下载时淡淡的、底下一道铅笔进度线；下好了点开才换上。没有新版时不在。 -->
       <button id="updateParcel" type="button" hidden><span class="bar-text" data-msg="board.update">新版</span>
@@ -63,6 +66,12 @@
       <button id="exit" title="登录"><span class="bar-text">登录</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M8.200000 4.600000 19.600000 3.800000 20.200000 24 7.600000 24.600000Z" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.400000" stroke-linejoin="round"/><circle cx="16.600000" cy="14.600000" r="1.200000" fill="#4a423b"/><path d="M22.500000 14.200000h5M25.500000 11.600000 28 14.200000 25.500000 16.800000" fill="none" stroke="#c2412d" stroke-width="1.500000" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
+      <button type="button" id="boardSize" title="最大化窗口" aria-label="最大化窗口" data-msg="board.maximize:title board.maximize:aria-label">
+        <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true" fill="#fbf8f1" stroke="#4a423b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path class="expand-window" d="M6.6 6.8Q15.6 6.9 23.6 6L23.9 21.7Q13.6 21.6 6.3 22.2Z"/>
+          <g class="restore-window"><path d="M10.7 5.2 24.7 4.8 25 18.4 11.3 18.6Z"/><path d="M5.6 10 19.6 9.4 19.2 22.7 5.4 23.1Z"/></g>
+        </svg>
+      </button>
       <button id="hide" title="收起窗口，桌面贴继续保留" aria-label="收起窗口" data-msg="board.hide:title board.minimize:aria-label"><span class="bar-text">—</span>
         <svg class="bar-icon" viewBox="0 0 30 28" aria-hidden="true"><path d="M6.500000 15.200000C11 14.200000 18 15.800000 23.800000 14.300000" fill="none" stroke="#4a423b" stroke-width="2.200000" stroke-linecap="round"/></svg>
       </button>
@@ -79,7 +88,7 @@
         <div class="shelf-row">
           <button type="button" class="shelf-tool" id="shelfWater" data-drink="#cfe8f4" title="喝水：按住拖出来一排水瓶" aria-label="拖出喝水一排" data-msg="board.water:title board.waterLabel:aria-label"></button>
           <button type="button" class="shelf-tool" id="shelfCoffee" data-drink="#e6d3bf" title="咖啡：按住拖出来一排咖啡杯" aria-label="拖出咖啡一排" data-msg="board.coffee:title board.coffeeLabel:aria-label"></button>
-          <button type="button" class="shelf-tool" id="shelfMilk" data-drink="#f4efe4" title="牛奶：按住拖出来一排牛奶" aria-label="拖出牛奶一排" data-msg="board.milk:title board.milkLabel:aria-label"></button>
+          <button type="button" class="shelf-tool" id="shelfMilk" data-drink="#f4efe4" title="喝茶：按住拖出来一排茶杯" aria-label="拖出一排茶杯" data-msg="board.milk:title board.milkLabel:aria-label"></button>
           <button type="button" class="shelf-tool" id="shelfTea" data-drink="#ecd9bd" title="奶茶：按住拖出来一排奶茶" aria-label="拖出奶茶一排" data-msg="board.tea:title board.teaLabel:aria-label"></button>
           <button type="button" class="shelf-tool" id="shelfPlainTea" data-drink="#d8e9bd" title="喝茶：按住拖出来一排茶杯，每杯 300 mL" aria-label="拖出喝茶一排" data-msg="board.plaintea:title board.plainteaLabel:aria-label"></button>
         </div>
@@ -88,11 +97,11 @@
           <button type="button" class="shelf-tool shelf-tool--sheet" id="shelfStats" title="饮品统计：按住拖出来一张方格纸" aria-label="拖出饮品统计" hidden data-msg="board.drink:title board.drinkLabel:aria-label"></button>
           <button type="button" class="shelf-tool shelf-tool--sheet" id="shelfKeys" title="键盘和鼠标：按住拖出来一张方格纸" aria-label="拖出键鼠统计" hidden data-msg="board.keys:title board.keysLabel:aria-label"></button>
         </div>
-        <!-- 第三排：知识库图标与主题收纳盒并排；拖出窗口即覆盖全电脑桌面预览并放置。 -->
+        <!-- 第三排的知识库、照片墙、收纳盒都可以从图标或名称拖出。 -->
         <div class="shelf-row">
-          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfKb" title="知识库：按住拖出来，打了星的都在这里" aria-label="拖出知识库" hidden data-msg="board.kb:title board.kbLabel:aria-label"><img src="kb-lens.svg" alt="" draggable="false"></button>
-          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfPhotos" title="照片墙：按住小相机拖出来，翻看历年的相纸" aria-label="拖出照片墙" hidden data-msg="board.photos:title board.photosLabel:aria-label"><img src="photo-camera.svg" alt="" draggable="false"></button>
-          <button type="button" class="shelf-tool shelf-tool--tray" id="shelfTrayBox" title="桌面收纳盒：按住拖到桌面上" aria-label="拖出桌面收纳盒" data-msg="board.box:title board.boxLabel:aria-label"></button>
+          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfKb" title="知识库：按住拖出来，打了星的都在这里" aria-label="拖出知识库" hidden data-msg="board.kb:title board.kbLabel:aria-label"><img src="kb-lens.svg" alt="" draggable="false"><span data-msg="board.kbName">知识库</span></button>
+          <button type="button" class="shelf-tool shelf-tool--lens" id="shelfPhotos" title="照片墙：拖出这叠相纸，翻看历年的照片" aria-label="拖出照片墙" hidden data-msg="board.photos:title board.photosLabel:aria-label"><img src="photo-camera.svg" alt="" draggable="false"><span data-msg="board.photosName">照片墙</span></button>
+          <button type="button" class="shelf-tool shelf-tool--tray" id="shelfTrayBox" title="桌面收纳盒：按住拖到桌面上" aria-label="拖出桌面收纳盒" data-msg="board.box:title board.boxLabel:aria-label"><span data-msg="board.boxName">收纳盒</span></button>
         </div>
       </div>
     </div>
@@ -125,6 +134,7 @@
         <ellipse cx="17" cy="21" rx="6.800000" ry="7.200000" fill="#f8f5ee" stroke="#4a423b" stroke-width="1.100000"/>
       </svg>
     </button>
+    <button type="button" id="clip-tool" hidden></button>
     <button type="button" id="kitBox" aria-label="抽出整理" data-msg="board.digest:aria-label">
       <svg viewBox="0 0 44 40" aria-hidden="true">
         <path d="M5.500000 17.500000 38.500000 16.800000 37 37.200000 7.200000 37.800000Z" fill="#dcc8a3" stroke="#4a423b" stroke-width="1.200000" stroke-linejoin="round"/>
@@ -294,7 +304,9 @@
   <script src="paper-loading.js"></script>
   <script src="town-opening.js"></script>
   <script src="photo-words.js"></script>
+  <script src="sticker-sheets.js"></script>
   <script src="doodle-words.js"></script>
+  <script src="town-copy-sign.js"></script>
   <script src="town.js"></script>
   <script src="town-review.js"></script>
   <script src="town-drinks.js"></script>
@@ -305,12 +317,17 @@
   <script src="town-float.js"></script>
   <script src="vendor/rough.js"></script>
   <script src="vendor/perfect-freehand.js"></script>
-  <script src="town-stickers.js"></script>
   <script src="doodle-templates.js"></script>
+  <script src="town-stickers.js"></script>
   <script src="doodle-cards.js"></script>
   <script src="doodle-snap.js"></script>
   <script src="town-sketch.js"></script>
   <script src="town-sketch-assist.js"></script>
+  <script src="town-clip-layout.js"></script>
+  <script src="town-clips.js"></script>
+  <script src="town-clip-controller.js"></script>
+  <script src="town-paper-clipboard.js"></script>
+  <script src="town-welcome.js"></script>
   <script src="town-boot.js"></script>
   <script src="letter-stack.js"></script>
 </body>

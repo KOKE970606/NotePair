@@ -2,6 +2,11 @@
 /* global rough, PerfectFreehand, api, select, announce, isHistory, state, floatId, SKETCH_COLOR, STAR_KEY, kbVisible */
 
 const sketchEditors = new Map();
+// 图片沿用组件快照的随机令牌，面板取回快照前即可按鼠标位置选定目标。
+const sketchImageClipType = 'application/x-doubear-doodle-image';
+function isSketchImagePaste(event) {
+  return event.clipboardData?.getData(sketchImageClipType) || '';
+}
 const sketchZoomSteps = [5, 10, 15, 20, 25, 33, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400];
 const sketchLocaleRefreshers = new Set();
 const sketchWord = (key, params) => NotePair.t('sketchTools.' + key, params);
@@ -328,6 +333,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
   let editAnchor = null;
   let rclickTarget = null;
   let interaction = null;
+  let departingSticker = null;
   let holding = false;
   let composing = false;
   let leaveAfterEdit = false;
@@ -620,31 +626,64 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       y: Math.round(Math.max(header, Math.min(maxY, y - h / 2 + offset))),
     };
   }
-  function imageShape(assetId, img, point, offset = 0) {
-    const frame = frameSize();
+
+  // 粘贴时就把鼠标和露出的纸面换算到原稿，读图或上传期间滚动、缩放都不再改落点。
+  function imagePasteTarget(clientX, clientY) {
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+    const point = clientToWorld(clientX, clientY);
+    const box = stage.getBoundingClientRect();
+    const view = node.closest?.('#viewport')?.getBoundingClientRect() || box;
+    // 标题和文具固定在外框上，按窗口像素让开。只露出窄条时按整板收边，避免把图存成一条线。
+    const clip = (start, end, low, high) => {
+      const a = Math.max(start, low), b = Math.min(end, high);
+      return b - a >= 64 ? [a, b] : [start, end];
+    };
+    const [left, right] = clip(box.left + 12, box.right - 12, view.left + 8, view.right - 8);
+    const [top, bottom] = clip(box.top + 48, Math.min(box.bottom - 70, svg.getBoundingClientRect().bottom),
+      view.top + 8, view.bottom - 8);
+    if (right <= left || bottom <= top) return;
+    const a = clientToWorld(left, top), b = clientToWorld(right, bottom);
+    return {
+      frame: frameSize(),
+      place(width, height, offset = 0) {
+        const scale = Math.min(1, (b.x - a.x) / width, (b.y - a.y) / height);
+        const w = width * scale, h = height * scale;
+        const x = Math.max(a.x, Math.min(b.x - w, point.x - w / 2 + offset));
+        const y = Math.max(a.y, Math.min(b.y - h, point.y - h / 2 + offset));
+        return { x, y, w, h };
+      },
+    };
+  }
+
+  function imageShape(assetId, img, point, offset = 0, paste) {
+    const frame = paste?.frame ?? frameSize();
     const scale = Math.min(1, Math.min(240, frame.width - 40) / img.naturalWidth,
       Math.min(200, frame.height - 130) / img.naturalHeight);
+    const image = { id: uid('img'), kind: 'image', assetId, seed: randSeed() };
+    if (paste) return { ...image, ...paste.place(img.naturalWidth * scale, img.naturalHeight * scale, offset) };
     const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
-    return { id: uid('img'), kind: 'image', assetId, seed: randSeed(), w, h,
-      ...mediaPosition(w, h, point, offset, 12, 48, 70) };
+    return { ...image, w, h, ...mediaPosition(w, h, point, offset, 12, 48, 70) };
   }
 
   function stickerAt(model, point) {
     const { version, ...sticker } = model;
     return { ...sticker, ...mediaPosition(sticker.w, sticker.h, point, 0, 8, 32, 68) };
   }
-  function editSticker(id) {
+  const stickerGroup = id => layerMedia.querySelector('[data-shape-id="' + CSS.escape(id) + '"]');
+  function editSticker(id, withMenu = false) {
     const get = () => !disposed && sheet.shapes.find(s => s.id === id && s.kind === 'sticker');
-    const el = layerMedia.querySelector('[data-shape-id="' + CSS.escape(id) + '"]');
+    const el = stickerGroup(id);
     if (!el || !get()) return;
     townStickers.open(el, get, patch => {
       if (!isEditable() || !get() || interaction || root.inert) return;
       if (!patch) { deleteItem('shape', id); return; }
       pushHistory();
+      const changed = patch.art && patch.art !== get().art;
       Object.assign(get(), patch);
-      saveSheet();
+      const saved = saveSheet();
       render();
-    }, item.id);
+      if (saved && changed) townStickers.settle(stickerGroup(id), 'swap');
+    }, item.id, withMenu);
   }
   function addSticker(model, point) {
     if (!canPutImages() || !instance.flush()) return;
@@ -653,8 +692,9 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     sheet.shapes.push(stickerAt(model, point));
     setTool('select');
     selection = { type: 'shape', id: model.id };
-    saveSheet();
+    const saved = saveSheet();
     render();
+    if (saved) townStickers.settle(stickerGroup(model.id), 'drop');
     if (!point) editSticker(model.id);
   }
 
@@ -680,12 +720,13 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     }
     root.inert = true;
     select(item.id);
+    const handoff = sticker ? Promise.withResolvers() : null;
     stageImages(item.id, async () => {
       syncHold();
       if (sticker) {
         if (!toBoard) next.shapes.push(stickerAt(source, point));
       } else if (toBoard) {
-        if (!floatId) freshPhotos.add(assetId);
+        if (!floatId) freshPhotos.set(assetId, { reveal: true });
       } else {
         const url = source.url || await api.readImage(assetId);
         if (!imageType.test(url)) { announce(sketchWord('cannotReadImage')); return; }
@@ -721,12 +762,15 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       if (!disposed && !toBoard && lastSavedBody === request.body) {
         selection = { type: 'shape', id: next.shapes.at(-1).id };
         renderSelectionOverlay();
+        if (sticker) townStickers.settle(stickerGroup(source.id), 'drop');
       }
     }, () => {
       if (toBoard && !sticker) freshPhotos.delete(assetId);
       root.inert = false;
       if (!disposed) syncHold();
+      handoff?.resolve();
     });
+    return handoff?.promise;
   }
 
   // Ctrl+C / Ctrl+V 走浏览器原生复制粘贴事件，让文字输入和外部图片沿用原来的通道。
@@ -740,6 +784,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     const token = crypto.randomUUID();
     const line = edge && resolveEdgeGeometry(part);
     event.clipboardData.setData(clipType, token);
+    if (part.kind === 'image') event.clipboardData.setData(sketchImageClipType, token);
     const text = edge ? part.label : part.text;
     if (text) event.clipboardData.setData('text/plain', text);
     event.preventDefault();
@@ -747,14 +792,24 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       start: line?.p0, end: line?.p2, ...pictureScope() });
   }
 
-  function pastePart(event) {
-    const token = event.clipboardData?.getData(clipType);
+  function focusImagePaste() {
+    rclickSlip.hidden = true;
+    node.focus({ preventScroll: true });
+    if (!node.classList.contains('doodle-active')) activateBoard();
+    select(item.id);
+  }
+
+  function pastePart(event, clientX, clientY) {
+    const imageToken = isSketchImagePaste(event);
+    const token = imageToken || event.clipboardData?.getData(clipType);
     if (!token || !canPutImages() || !instance.flush()) return false;
+    const paste = imagePasteTarget(clientX, clientY);
     event.preventDefault();
     townStickers.close();
+    if (paste) focusImagePaste();
     const scope = pictureScope();
     const account = state.templateScope;
-    const current = () => !disposed && node.isConnected && isEditable() && account === state.templateScope &&
+    const current = () => !disposed && node.isConnected && isEditable() && account === state.templateScope && scope.owner === state.accountName &&
       state.today === scope.workDate && !interaction && !composing && textEditorCard.hidden && titleInput.hidden;
     if (lastToken !== token) { lastToken = token; copies = 0; }
     const offset = 22 * (++copies);
@@ -762,7 +817,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       syncHold();
       const copy = await api.doodlePaste({ token, id: item.id, ...scope });
       if (!current()) return;
-      if (!copy) { announce(sketchWord('copyReselect')); return; }
+      if (!copy?.part || (imageToken && copy.part.kind !== 'image')) { announce(sketchWord('copyReselect')); return; }
       const { edge, part, same, url } = copy;
       part.id = part.kind === 'sticker' ? DoodleTemplates.copyStickerId(part) : crypto.randomUUID();
       if (part.kind === 'image') {
@@ -795,16 +850,20 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
         if (!lane) {
           delete part.tplGroup;
           delete part.tplRole;
-          part.x = Math.round(part.x + x(part.x, part.w));
-          part.y = Math.round(part.y + y(part.y, part.h));
+          if (part.kind === 'image' && paste) Object.assign(part, paste.place(part.w, part.h));
+          else {
+            part.x = Math.round(part.x + x(part.x, part.w));
+            part.y = Math.round(part.y + y(part.y, part.h));
+          }
         }
         sheet.shapes.push(part);
         if (lane) sheet = DoodleTemplates.reflow(sheet, frameSize().width);
       }
       setTool('select');
       selection = { type: edge ? 'edge' : 'shape', id: part.id };
-      saveSheet();
+      const saved = saveSheet();
       render();
+      if (saved && part.kind === 'sticker') townStickers.settle(stickerGroup(part.id), 'drop');
       if (lane) {
         const row = sheet.shapes.find(s => s.id === part.id);
         if (row) stage.scrollTop = Math.max(0, (row.y + row.h) * zoom - stage.clientHeight + 98, Math.min(stage.scrollTop, row.y * zoom - 48));
@@ -831,12 +890,17 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     imageFiles.click();
   }
 
-  function putImages(files, point) {
+  function pasteImages(files, clientX, clientY) {
+    putImages(files, null, imagePasteTarget(clientX, clientY));
+  }
+
+  function putImages(files, point, paste) {
     if (!canPutImages() || !instance.flush()) { announce(sketchWord('waitSaveBeforeAdd')); return; }
     const scope = pictureScope();
     const current = () => !disposed && isEditable() && scope.owner === state.accountName &&
       scope.workDate === state.today && !interaction && !composing && node.isConnected;
-    select(item.id);
+    if (paste) focusImagePaste();
+    else select(item.id);
     stageImages(item.id, async () => {
       syncHold();
       const added = [];
@@ -860,7 +924,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
         if (!result?.ok) { announce(sketchError(result?.error, 'uploadFailed')); continue; }
         if (!current()) return;
         cachePicture(result.assetId, url);
-        added.push(imageShape(result.assetId, img, point, added.length * 18));
+        added.push(imageShape(result.assetId, img, point, added.length * 18, paste));
       }
       if (!added.length || !current()) return;
       pushHistory();
@@ -881,8 +945,10 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
 
   function pictureGhost(act, s, e) {
     if (!act.ghost) {
-      if (s.kind === 'sticker') act.ghost = townStickers.ghost(s);
-      else {
+      if (s.kind === 'sticker') {
+        act.offset = { x: (act.startX - act.origX) * zoom, y: (act.startY - act.origY) * zoom };
+        act.ghost = townStickers.ghost(s, { width: s.w * zoom, height: s.h * zoom }, act.offset);
+      } else {
         const href = pictures.get(s.assetId);
         if (!href) return;
         act.ghost = document.createElement('img');
@@ -895,6 +961,23 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     }
     act.ghost.style.left = e.clientX + 'px';
     act.ghost.style.top = e.clientY + 'px';
+  }
+
+  // 画板接手前只留指尖这一枚。回执失败时按最新正文恢复，绝不把旧快照写回。
+  async function sendSticker(act, s, e) {
+    departingSticker = act;
+    const removeGhost = () => act.ghost.remove();
+    const finish = townStickers.expectDrop(s.id, removeGhost);
+    try {
+      const placed = floatId ? s : townStickers.atClient(s,
+        e.clientX + s.w * zoom / 2 - act.offset.x, e.clientY + s.h * zoom / 2 - act.offset.y);
+      await transferImage(placed);
+    } finally {
+      finish?.();
+      removeGhost();
+      departingSticker = null;
+      if (!disposed && sheet.shapes.some(shape => shape.id === s.id)) render();
+    }
   }
 
   node.addEventListener('dragover', e => {
@@ -1491,6 +1574,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
           }
           layerShapes.appendChild(g);
         } else if (s.kind === 'sticker') {
+          if (departingSticker?.shapeId === s.id || (interaction?.ghost && interaction.shapeId === s.id)) continue;
           townStickers.draw(g, s);
           layerMedia.appendChild(g);
         } else if (s.kind === 'image') {
@@ -1584,6 +1668,8 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     if (selection.type === 'shape') {
       const s = sheet.shapes.find(item => item.id === selection.id);
       if (!s) { selection = null; return; }
+      if (s.kind === 'sticker' && (departingSticker?.shapeId === s.id ||
+          (interaction?.shapeId === s.id && interaction.moved))) return;
       const baseSeed = (s.seed || 100) + 500;
       const box = svgEl('g', { style: 'pointer-events:none' });
       appendHandDashedRect(box, s.x - 5, s.y - 5, s.w + 10, s.h + 10, 8, {
@@ -1606,21 +1692,20 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
         layerUi.appendChild(svgEl('rect', { x: hx - 8, y: hy - 8, width: 16, height: 16, class: 'ui-hit-handle', 'data-resize': dir }));
       });
 
-      if (s.kind !== 'text') {
-        const ports = [
-          ['n', s.x + s.w / 2, s.y - 15], ['s', s.x + s.w / 2, s.y + s.h + 15],
-          ['w', s.x - 15, s.y + s.h / 2], ['e', s.x + s.w + 15, s.y + s.h / 2],
-        ];
-        ports.forEach(([side, px, py], i) => {
-          const ring = rc.circle(px, py, 11, {
-            seed: baseSeed + 30 + i, roughness: 1.25,
-            stroke: '#c2412d', strokeWidth: 1.5, fill: '#fff8e2', fillStyle: 'solid',
-          });
-          ring.setAttribute('pointer-events', 'none');
-          layerUi.appendChild(ring);
-          layerUi.appendChild(svgEl('circle', { cx: px, cy: py, r: 9, class: 'ui-hit-port', 'data-port': side }));
+      // 无框文字沿用排版后的文字范围，连线点只画在选中层。
+      const ports = [
+        ['n', s.x + s.w / 2, s.y - 15], ['s', s.x + s.w / 2, s.y + s.h + 15],
+        ['w', s.x - 15, s.y + s.h / 2], ['e', s.x + s.w + 15, s.y + s.h / 2],
+      ];
+      ports.forEach(([side, px, py], i) => {
+        const ring = rc.circle(px, py, 11, {
+          seed: baseSeed + 30 + i, roughness: 1.25,
+          stroke: '#c2412d', strokeWidth: 1.5, fill: '#fff8e2', fillStyle: 'solid',
         });
-      }
+        ring.setAttribute('pointer-events', 'none');
+        layerUi.appendChild(ring);
+        layerUi.appendChild(svgEl('circle', { cx: px, cy: py, r: 9, class: 'ui-hit-port', 'data-port': side }));
+      });
       if (s.kind === 'sticker' || dragging) return;
       const showFills = s.kind === 'rect' || s.kind === 'ellipse';
       positionCtxPop(s.x + s.w / 2, s.y - 28, s.fill || '', showFills, s.y + s.h + 28, s);
@@ -1871,6 +1956,8 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     viewport.removeEventListener('scroll', positionTextCard);
     window.removeEventListener('resize', fitTextCard);
     textEditorCard.hidePopover();
+    // 浏览器可能到下一帧才释放隐藏输入框的焦点，不能让它接走紧接着的撤销。
+    if (document.activeElement === cardTextarea) cardTextarea.blur();
     textEditorCard.hidden = true;
     syncHold();
     render({ updated });
@@ -1947,6 +2034,24 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     pushHistory();
     if (type === 'shape') {
       const target = sheet.shapes.find(s => s.id === id);
+      if (target?.kind === 'sticker') {
+        const before = undoStack.at(-1);
+        townStickers.tear(target, stickerGroup(id), stage, () => {
+          if (disposed || !isEditable() || interaction || root.inert || !undoStack.includes(before) ||
+              sheet.shapes.some(s => s.id === id)) return;
+          if (undoStack.at(-1) === before) { undo(); return; }
+          // 撕下后若又写了别的内容，只拼回这一张及两端仍在的连线。
+          pushHistory();
+          sheet.shapes.splice(before.shapes.findIndex(s => s.id === id), 0, clone(target));
+          for (const edge of before.edges) {
+            if (edge.fromId !== id && edge.toId !== id) continue;
+            if (sheet.edges.some(e => e.id === edge.id)) continue;
+            if ([edge.fromId, edge.toId].every(end => !end || sheet.shapes.some(s => s.id === end))) sheet.edges.push(clone(edge));
+          }
+          saveSheet();
+          render();
+        });
+      }
       const entry = target?.tplRole === 'entry';
       if (id === 'main' && target?.sampleText === sheet.title) { sheet.title = '涂鸦板'; syncTitleDom(); }
       sheet.shapes = sheet.shapes.filter(s => s.id !== id);
@@ -1984,6 +2089,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     if (!undoStack.length) return;
     redoStack.push(clone(sheet));
     sheet = undoStack.pop();
+    for (const s of sheet.shapes) if (s.kind === 'sticker') townStickers.clearScrap(s.id);
     selection = null;
     saveSheet(true);
     syncTitleDom();
@@ -2348,6 +2454,13 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     if (!isEditable()) return;
     const w = clientToWorld(e.clientX, e.clientY);
     const hit = hitTestWorld(w.x, w.y);
+    if (hit?.type === 'shape' && sheet.shapes.some(s => s.id === hit.id && s.kind === 'sticker')) {
+      rclickSlip.hidden = true;
+      selection = { ...hit };
+      renderSelectionOverlay();
+      editSticker(hit.id, true);
+      return;
+    }
     if (hit && sheet.shapes.some(s => s.id === hit.id && s.tplRole === 'add')) { rclickSlip.hidden = true; return; }
     rclickTarget = hit;
     insertPoint = w;
@@ -2497,7 +2610,8 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       selection = hit;
       renderSelectionOverlay();
       if (s) {
-        startPointer(e, { kind: 'move-shape', shapeId: s.id, startX: w.x, startY: w.y, origX: s.x, origY: s.y, moved: false });
+        startPointer(e, { kind: 'move-shape', shapeId: s.id, sticker: s.kind === 'sticker',
+          startX: w.x, startY: w.y, origX: s.x, origY: s.y, moved: false });
       }
       return;
     }
@@ -2520,10 +2634,20 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     const clampX = v => Math.max(28 - s.w, Math.min(svg.clientWidth - 28, v));
     const clampY = v => Math.max(60 - s.h, Math.min(svg.clientHeight - 60, DoodleTemplates.canvasMaxHeight - s.h, v));
     const raw = { ...s, x: clampX(Math.round(x)), y: clampY(Math.round(y)) };
-    const snap = DoodleSnap.snap(raw, sheet.shapes, free ? 0 : 5);
+    const reach = s.kind === 'sticker' ? 5 / Math.max(1, zoom) : 5;
+    const snap = DoodleSnap.snap(raw, sheet.shapes, free ? 0 : reach);
     s.x = clampX(snap.x);
     s.y = clampY(snap.y);
-    render({ keepStrokes: true, dragging: true });
+    // 没有连线的贴纸直接挪原图，避免逐帧重建整板、反复读图。带线时仍同步重算端点。
+    const group = s.kind === 'sticker' && stickerGroup(s.id);
+    if (group && !sheet.edges.some(edge => edge.fromId === s.id || edge.toId === s.id)) {
+      if (layerMedia.lastElementChild !== group) layerMedia.appendChild(group);
+      for (const child of group.children) {
+        child.setAttribute('x', s.x);
+        child.setAttribute('y', s.y);
+      }
+      renderSelectionOverlay(true);
+    } else render({ keepStrokes: true, dragging: true });
     if (s.x === snap.x && s.y === snap.y) drawGuides(snap.guides);
   }
 
@@ -2694,11 +2818,14 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
   }
 
   function endPointer(release) {
+    const act = interaction;
+    const stickerDrag = act.sticker && act.moved;
+    // 松手时可能刚过纸边，最后一次移动事件还没有送到。
+    if (release && stickerDrag) movePointer(release);
     flushPendingMove();
     if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
     setPinching(false);
-    const act = interaction;
-    act.ghost?.remove();
+    if (!release || !stickerDrag) act.ghost?.remove();
     layerUi.querySelector('.alignment-guides')?.remove();
     interaction = null;
     if (leaveAfterEdit) queueMicrotask(deactivateBoard);
@@ -2718,14 +2845,18 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     const w = clientToWorld(e.clientX, e.clientY);
     const base = act.snapshot || sheet;
 
-    if (act.kind === 'move-shape' && !act.moved && base.shapes.some(s => s.id === act.shapeId && s.kind === 'sticker')) {
+    if (act.sticker && !act.moved) {
       editSticker(act.shapeId);
       return;
     }
-    if (act.kind === 'move-shape' && act.moved && outsidePaper(w)) {
+    if (act.kind === 'move-shape' && act.moved && (act.sticker ? act.ghost : outsidePaper(w))) {
       const image = base.shapes.find(s => s.id === act.shapeId && (s.kind === 'image' || s.kind === 'sticker'));
       if (image) {
         sheet = base;
+        if (image.kind === 'sticker') {
+          void sendSticker(act, image, e);
+          return;
+        }
         render();
         transferImage(image);
         return;
@@ -2764,8 +2895,9 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     } else if (act.snapshot && (act.kind !== 'move-shape' || act.moved)) {
       // 擦除、挪动和变形都等松手后再记一次，并完整恢复浮条与笔迹层。
       pushHistory(act.snapshot);
-      saveSheet();
+      const saved = saveSheet();
       render();
+      if (saved && act.sticker) townStickers.settle(stickerGroup(act.shapeId), 'drop');
     } else if (act.kind === 'connect') {
       const plan = connectionAt(act, w);
       if (plan) {
@@ -3097,7 +3229,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
 
   const instance = {
     id: item.id,
-    copyPart, pastePart, canPutImages, putImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
+    copyPart, pastePart, canPutImages, putImages, pasteImages, acceptPhoto: transferImage, acceptSticker: transferImage, addSticker, clientToWorld,
     assistBody: () => lastSavedBody,
     get starNote() { return sheet.starNote || ''; },
     setStarNote(on) {
@@ -3175,7 +3307,13 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
     hasActiveOverlay() {
       return !textEditorCard.hidden || !titleInput.hidden || !rclickSlip.hidden || !!selection || currentTool !== 'select';
     },
-    handleKey,
+    handleKey, deactivateBoard,
+    selectPaper() {
+      selection = null;
+      rclickSlip.hidden = true;
+      setTool('select');
+      renderSelectionOverlay();
+    },
     get zoom() { return zoom; },
     onResize() {
       requestAnimationFrame(() => paintDock());
@@ -3197,6 +3335,7 @@ function mountSketchEditor(node, item, preview = false, previewPictures = []) {
       node.removeEventListener('pointerdown', activateBoard, true);
       node.removeEventListener('focusout', onFocusOut);
       interaction?.ghost?.remove();
+      departingSticker?.ghost.remove();
       for (const href of pictures.values()) if (href) URL.revokeObjectURL(href);
       pictures.clear();
       if (holding) api.composition({ id: item.id, active: false });

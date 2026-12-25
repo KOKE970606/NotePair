@@ -236,12 +236,24 @@ function mount(state) {
       const [x, y, w, h] = overlays[name],
         overlay = document.createElement('span');
       overlay.className = 'native-menu';
+      if (name === 'tray') {
+        overlay.classList.add('db-tray');
+        const tools = document.createElement('span');
+        tools.className = 'db-tray-tools';
+        for (const [id, label] of [[21, msg('drawerKb')], [22, msg('drawerPhotos')], [17, msg('drawerBox')]]) {
+          const tool = document.createElement('span');
+          tool.innerHTML = mark(id) + '<span></span>';
+          tool.lastElementChild.textContent = label;
+          tools.append(tool);
+        }
+        overlay.append(tools);
+      }
       Object.assign(overlay.style, {
         left: x + '%',
         top: y + '%',
         width: w + '%',
         height: h + '%',
-        backgroundImage: 'url(' + images[name] + ')',
+        backgroundImage: name === 'tray' ? 'none' : 'url(' + images[name] + ')',
       });
       node.append(overlay);
     }
@@ -271,9 +283,11 @@ function mount(state) {
       '<path d="M10 3.4 14 3l-.2 7.2 3.7-.2-5.4 6.1-5.7-5.7 3.8-.1Z"/><path class="line" d="M3.5 15.5 4 20l16-.3.3-4.4"/>',
   };
   const noteSymbols = { 0: 'more', 6: 'fold', 7: 'unfold', 36: 'exportImage' };
+  const drawerSymbols = { 21: 'db-books', 22: 'db-photo-stack' };
   function mark(id) {
     if (id === 'pet') return '<i class="db-sign pet" aria-hidden="true"></i>';
     if (id === 11) return '<i class="db-sign db-recall" aria-hidden="true"></i>';
+    if (drawerSymbols[id]) return '<i class="db-sign ' + drawerSymbols[id] + '" aria-hidden="true"></i>';
     if (typeof id === 'string') return '<span class="db-key">' + id + '</span>';
     if (noteSymbols[id]) {
       return (
@@ -475,9 +489,16 @@ function mount(state) {
       r(10210, 120) -
       r(10820, 180);
   }
-  function cue({ pos, type, zoom }) {
+  function cue({ pos, type, zoom, symbol }) {
     if (!pos) return;
-    const [x, y, u = x, v = y] = pos;
+    let [x, y, u = x, v = y] = pos;
+    // 英文名称占两行，抽屉也更宽。捏住当前画面里的图案中心再拖动。
+    const tool = drawerSymbols[symbol] && area.querySelector('.db-tray .' + drawerSymbols[symbol]);
+    if (tool) {
+      const rect = tool.getBoundingClientRect(), scene = area.getBoundingClientRect();
+      x = (rect.left + rect.width / 2 - scene.left) * 100 / scene.width;
+      y = (rect.top + rect.height / 2 - scene.top) * 100 / scene.height;
+    }
     const cursor = document.createElement('span'),
       spot = document.createElement('span'),
       token = document.createElement('span');
@@ -487,7 +508,9 @@ function mount(state) {
     spot.style.left = x + '%';
     spot.style.top = y + '%';
 
-    if (type === 'drag') {
+    if (type === 'drag' && drawerSymbols[symbol]) {
+      token.classList.add(drawerSymbols[symbol]);
+    } else if (type === 'drag') {
       const fromTray = previous === 'tray';
       const file = fromTray ? 'tray' : baseImage;
       const fx = fromTray ? (x - 8.89) / 18.39 : x / 100,

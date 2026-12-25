@@ -365,10 +365,16 @@
     },
     stickers: {
       changeTitle: ['更换贴纸', 'Change sticker'],
+      more: ['更多', 'More'],
+      undoTear: ['撤销撕掉贴纸', 'Restore sticker'],
       tabBuiltin: ['内置', 'Built-in'],
       tabArrows: ['箭头', 'Arrows'],
+      tabDaily: ['日常', 'Daily'],
+      tabYou: ['YouBear', 'YouBear'],
+      tabDou: ['DouBear', 'DouBear'],
+      tabAI: ['AI 娘', 'AI Girls'],
+      tabPersonal: ['我的', 'Mine'],
       tabMine: ['我的贴纸', 'My stickers'],
-      close: ['收起', 'Close'],
       addTitle: ['添加图片', 'Add image'],
       addButton: ['＋ 添加图片', '+ Add image'],
       outline: ['描边', 'Outline'],
@@ -403,6 +409,30 @@
       art_arrow_up_right: ['右上', 'Up-right arrow'],
       art_arrow_down_left: ['左下', 'Down-left arrow'],
       art_arrow_down_right: ['右下', 'Down-right arrow'],
+      art_notepair: ['NotePair 标志', 'NotePair logo'],
+      art_you_flight: ['有熊放飞机', 'YouBear launches a plane'],
+      art_you_write: ['有熊写手账', 'YouBear writes'],
+      art_origami: ['纸飞机', 'Paper plane'],
+      art_spark: ['闪闪星光', 'Sparkles'],
+      art_star: ['小黄星', 'Yellow star'],
+      art_moon: ['弯月', 'Crescent moon'],
+      art_sunrise: ['海上日出', 'Sunrise at sea'],
+      art_breeze: ['高光线', 'Accent lines'],
+      art_day_page: ['月历', 'Calendar'],
+      art_day_box: ['整理盒', 'Digest box'],
+      art_post: ['第一天邮戳', 'Day one postmark'],
+      art_ink: ['小海浪', 'Waves'],
+      art_flight: ['飞行轨迹', 'Flight trail'],
+      art_arrow_lift: ['右上弧线箭头', 'Rising arrow'],
+      art_arrow_fold: ['向左下回转', 'Curl down and left'],
+      art_arrow_drop: ['向下绕一圈', 'Long downward loop'],
+      art_arrow_loop: ['向右绕一圈', 'Loop to the right'],
+      art_arrow_anchor: ['向左上回转', 'Curl up and left'],
+      art_arrow_swoop: ['左下短箭头', 'Short arrow down and left'],
+      art_arrow_rise: ['朝上卷线箭头', 'Curved arrow up'],
+      art_arrow_curl: ['向左回转', 'Curl to the left'],
+      art_arrow_arrival: ['向左长箭头', 'Long arrow to the left'],
+      art_arrow_pathway: ['向右短箭头', 'Short arrow to the right'],
       saveFailed: ['贴纸未能保存，请稍后再试', 'Couldn’t save sticker. Try again later.'],
       invalidImage: ['请选择 8 MB 以内的 PNG、JPEG、WebP 或 GIF 图片', 'Choose a PNG, JPEG, WebP, or GIF image up to 8 MB.'],
       readFailed: ['这张图片没有读成功', 'Couldn’t load this image.'],
@@ -421,6 +451,9 @@
       dropOnBoard: ['请把贴纸放到今天的大画板上', 'Drop the sticker onto today’s board.'],
     },
   };
+
+  const sheets = typeof module === 'object' && module.exports ? require('./sticker-sheets.js') : globalThis.StickerSheets || [];
+  for (const { art, zh, en } of sheets) groups.stickers['art_' + art.replaceAll('-', '_')] = [zh, en];
 
   function register(ui) {
     for (const [name, rows] of Object.entries(groups)) ui.add(name, rows);

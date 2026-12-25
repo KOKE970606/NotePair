@@ -210,7 +210,12 @@ async function addNote(point, body = '') {
       seed.x = Math.max(0, Math.min(point.x, boardWidth() - seed.width));
       seed.y = Math.max(viewport.scrollTop + 20, Math.min(point.y, viewport.scrollTop + viewport.clientHeight - seed.height - 20));
     }
-    const item = await api.add(seed || { x: viewport.scrollLeft + 55 + count % 4 * 36, y: viewport.scrollTop + 48 + count % 4 * 30 });
+    const position = seed || { x: viewport.scrollLeft + 55 + count % 4 * 36, y: viewport.scrollTop + 48 + count % 4 * 30 };
+    if (town && clipBoard.active()) {
+      const height = TAPE_COLORS.includes(position.color) ? 46 : position.height || 270;
+      if (!await clipBoard.room(position, height, point?.grabY ?? point?.y)) return;
+    }
+    const item = await api.add(position);
     if (!item) return;
     // 带着字建的贴（整理卡「带到今天」）：先写进去再画出来、再聚焦，编辑器一出来就是这些字。
     if (body) api.patch({ id: item.id, body });

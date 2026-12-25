@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readModelCalls } from '../src/ledger.ts';
 import { savePersonalModel } from '../src/settings.ts';
+import { validSticker } from '../src/stickers.ts';
 
 const SERVICE = resolve(import.meta.dirname, '..');
 
@@ -452,6 +453,87 @@ async function sketchApi(t: TestContext) {
 const sticker = { kind: 'sticker', id: 'b', art: 'bear-pencil', x: 17.5, y: 8, w: 53, h: 41, weight: 3, rim: '#feaC39', seed: 0 };
 const stickerGif = { name: '小熊.gif', mime: 'image/gif', data: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' };
 
+test('回形针：隔离主机按能力返回，限制标题、纸色和附件，支持编辑、移动、撕掉恢复和跨日', async t => {
+  const { get, post, today, expectedOwnerId, base, bob } = await sketchApi(t);
+  const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  const clip = { v: 1, kind: 'clip', title: '', color: 7, autoCarry: true };
+  const placement = { x: 200, y: 670, width: 600, height: 700, color: '#fff4ca', z: 1 };
+  const create = { opId: opId('pin'), noteId: noteId('pin'), workDate: yesterday, expectedOwnerId,
+    placement, formatVersion: 1, body: JSON.stringify(clip) };
+  assert.equal((await get('status')).data.paperClips, true);
+  for (const invalid of [{ v: 2 }, { kind: 'sketch' }, { color: -1 }, { color: 8 }, { color: 1.2 },
+    { title: '😀'.repeat(25) }, { title: '两\n行' }, { title: '\u2028' }, { title: null },
+    { memo: '多余的备注' }, { autoCarry: 1 }, { starNote: 'star1' }, { images: [] }]) {
+    const result = await post('create', { ...create, body: JSON.stringify({ ...clip, ...invalid }) });
+    assert.equal(result.data.code, 'invalid_clip');
+  }
+  assert.equal((await post('create', { ...create, noteId: 'daily-plan-' + yesterday })).status, 400);
+  assert.equal((await post('create', create, bob)).status, 401);
+  const created = await post('create', create);
+  assert.equal(created.status, 200);
+  assert.deepEqual(created.data.note.placement, { ...placement, x: 0, width: 220, height: 180 });
+  assert.equal(created.data.note.plainText, '');
+  const day = 'day?date=' + yesterday;
+  assert.deepEqual((await get(day)).data.notes, []);
+  const enabled = day + '&paperClips=1';
+  assert.deepEqual((await call(base, bob, 'GET', '/api/notes/' + enabled)).data.notes, []);
+  assert.equal((await get(enabled)).data.paperClips, true);
+  assert.deepEqual((await get('history')).data.dates, []);
+  assert.deepEqual((await get('month?month=' + yesterday.slice(0, 7))).data.days, []);
+  const edit = { opId: opId('update'), noteId: create.noteId, baseRev: 1, formatVersion: 1,
+    body: JSON.stringify({ ...clip, title: '😀'.repeat(24), color: 0 }) };
+  assert.equal((await post('save', { ...edit, body: '不能改成正文' })).status, 400);
+  assert.equal((await post('save', { ...edit, formatVersion: 2,
+    body: JSON.stringify({ version: 2, text: '正文', images: [], marks: { v: 1, hl: {} } }) })).status, 400);
+  assert.equal((await post('save', edit)).data.note.contentRev, 2);
+  const move = { opId: opId('move'), noteId: create.noteId, baseRow: 2, placement: { ...placement, y: 960 } };
+  assert.equal((await post('placement', { ...move, placement: { color: '#fff0ad' } })).status, 400);
+  assert.equal((await post('placement', move)).data.note.placement.y, 960);
+  assert.equal((await post('asset/create', { ...stickerGif, workDate: yesterday, noteId: create.noteId,
+    assetId: 'image-on-pin', opId: opId('image') })).status, 400);
+  assert.equal((await post('delete', { noteId: create.noteId, opId: opId('tear') })).status, 200);
+  assert.deepEqual((await get(enabled)).data.notes, []);
+  assert.equal((await post('restore', { noteId: create.noteId, opId: opId('restore') })).status, 200);
+  assert.equal((await get(enabled)).data.notes[0].body, edit.body);
+  assert.deepEqual((await get('day')).data.notes, []);
+  const incoming = (await get('day?paperClips=1')).data.notes;
+  assert.equal(incoming.length, 1);
+  assert.equal(incoming[0].body, edit.body);
+  assert.equal(incoming[0].source.noteId, create.noteId);
+  assert.equal((await post('create', { ...create, noteId: noteId('plain'), opId: opId('plain'),
+    body: '普通纸', placement: { color: '#fff0ad' } })).status, 200);
+  assert.equal((await post('placement', { ...move, noteId: noteId('plain'), opId: opId('paint'), baseRow: 1 })).status, 400);
+});
+
+test('首次进入只在新账号落一次真实纸张，隔离账号、日期和先于面板的记录', async t => {
+  const { base, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
+  const page = { width: 1072, height: 762, language: 'zh-CN', planeX: 738, workDate: today, expectedOwnerId };
+  const before = (await get('day')).data;
+  assert.equal(before.firstPagePending, true);
+  assert.deepEqual(before.notes, []);
+  assert.equal((await post('first-page', page, bob)).status, 401);
+  for (const invalid of [{ language: 'xx' }, { width: 0 }, { planeX: -1 }, { workDate: '1999-01-01' }]) {
+    assert.equal((await post('first-page', { ...page, ...invalid })).status, 400);
+  }
+  const both = await Promise.all([post('first-page', page), post('first-page', page)]);
+  assert.deepEqual(both.map(x => x.data.created).sort(), [false, true]);
+  const day = (await get('day')).data;
+  assert.equal(day.firstPagePending, false);
+  assert.equal(day.notes.length, 3);
+  assert.equal(day.assets.length, 0);
+  assert.equal(day.stickerLibrary.length, 0);
+  assert.deepEqual(day.stickers.map((s: {art:string}) => s.art).sort(), ['arrow-rise', 'notepair', 'spark']);
+  const note = day.notes.find((n: {formatVersion:number}) => n.formatVersion === 2);
+  assert.match(note.body, /今天想做的事/);
+  assert.equal((await post('delete', { noteId: note.noteId, opId: opId('tear-first'), baseRow: note.rowVersion })).status, 200);
+  assert.equal((await post('first-page', page)).data.created, false);
+  assert.equal((await get('day')).data.notes.length, 2);
+  const owner = (await call(base, bob, 'GET', '/api/notes/status')).data.user.id;
+  await post('create', { opId: opId('earlier'), noteId: noteId('earlier'), workDate: today, formatVersion: 1, body: '写过了' }, bob);
+  assert.equal((await post('first-page', { ...page, expectedOwnerId: owner }, bob)).data.created, false);
+  assert.equal((await call(base, bob, 'GET', '/api/notes/day')).data.notes.length, 1);
+});
+
 test('原图上传：新旧格式共用操作编号、归属和原件，拒绝越权及不完整的表单', async t => {
   const { base, alice, bob, get, post, today, expectedOwnerId } = await sketchApi(t);
   assert.equal((await get('status')).data.multipartAsset, true);
@@ -786,12 +868,32 @@ test('删除自定义图案跨日复核，拒绝跨账号、内置和过期范�
   assert.equal((await post('sticker/place', { ...place, opId: opId('retry') })).status, 400);
 });
 
+test('四页贴纸只接受已发行的两位编号，画板按原图案编号读回', async t => {
+  const { get, post, today, expectedOwnerId } = await sketchApi(t);
+  const day = (await get('day')).data;
+  assert.equal(day.paperExtras, true);
+  assert.equal(day.stickerSheets, true);
+  const place = (art: string) => post('sticker/place', {
+    expectedOwnerId, workDate: today, id: sticker.id, baseVersion: 0, sticker: { ...sticker, art }, opId: opId('place'),
+  });
+  for (const [page, last] of Object.entries({ daily: 45, you: 24, dou: 25, ai: 25 })) {
+    const valid = (part: string) => validSticker({ ...sticker, art: 'np-' + page + '-' + part });
+    assert.ok(valid('01') && valid(String(last)));
+    for (const part of ['00', '1', '001', String(last + 1), '01.png']) assert.equal(valid(part), false);
+  }
+  assert.equal((await place('np-ai-26')).status, 400);
+  assert.equal((await place('np-user-01')).status, 400);
+  assert.equal((await place('np-ai-25')).status, 200);
+  assert.equal((await get('day')).data.stickers[0].art, 'np-ai-25');
+});
+
 test('草图贴纸认自己的图案，带到今天保留同一引用，不能伪造外账号图案或把版号写入纸面', async t => {
   const { get, post, bob, today, expectedOwnerId } = await sketchApi(t);
   const { art } = (await post('sticker/upload', { ...stickerGif, opId: opId('upload'), expectedOwnerId })).data;
   const custom = { ...sticker, id: 'mine', art };
   const builtin = ['bear-pencil', 'stamp-bear', 'bird-1', 'cloud', 'sun-1', 'bear-sitting', 'tulip', 'daisy', 'smile-2', 'bird-2',
-    'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right']
+    'arrow-left', 'arrow-up', 'arrow-right', 'arrow-down', 'arrow-up-left', 'arrow-up-right', 'arrow-down-left', 'arrow-down-right',
+    'np-daily-45', 'np-you-24', 'np-dou-25', 'np-ai-25']
     .map(art => ({ ...sticker, id: art, art }));
   const body = (...shapes: object[]) => JSON.stringify({ kind: 'sketch', v: 1, shapes, edges: [], strokes: [] });
   const create = { opId: opId('sheet'), noteId: noteId('paper'), placement: { color: '#ffffff' },

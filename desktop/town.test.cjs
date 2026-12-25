@@ -355,6 +355,53 @@ test('town:doodle-template 透传合法语言、缺省回退简中、拒绝非�
   );
 });
 
+test('整张纸剪切只挪一次，复制可续贴，撤销不会带走编辑过的副本', async t => {
+  const h = setup(t);
+  Object.assign(h.store.state, { accountName: '小雨', templateScope: '本机小雨' });
+  h.controller.show();
+  const event = h.event(h.windows[0]);
+  const original = await h.add({ body: '散步', x: 90, y: 8600 });
+  const data = { token: '10000000-fafa-4fee-8888-111111111111', owner: '小雨', workDate: h.store.state.today };
+  const copy = (cut, sender = event) => h.ipc.emit('town:paper-copy', sender, { ...data, id: original.id, cut });
+  const paste = (props, sender = event) => h.handlers.get('town:paper-paste')(sender, { ...data, x: 40, y: 60, ...props });
+  const undo = id => h.handlers.get('town:paper-undo')(event, { ...data, id });
+  const subframe = { ...event, senderFrame: {} };
+  copy(true, subframe);
+  assert.equal((await paste()).ok, false);
+  copy(true);
+  for (const props of [{ token: '旧' }, { owner: '别人' }, { workDate: '2026-11-08' }, { y: 20001 }, { x: NaN }]) {
+    assert.equal((await paste(props)).ok, false);
+  }
+  assert.equal((await paste({}, subframe)).ok, false);
+  assert.equal(h.store.patches.length, 0);
+  assert.deepEqual(await paste(), { ok: true, id: original.id, cut: true });
+  assert.equal(original.y, 60);
+  assert.equal((await paste()).ok, false);
+  assert.equal(undo(original.id).ok, true);
+  assert.deepEqual([original.x, original.y], [90, 8600]);
+  copy(true);
+  h.ipc.emit('town:paper-cancel', event, data.token);
+  assert.equal((await paste()).ok, false);
+  copy(true);
+  h.store.publish({ templateScope: '另一台主机' });
+  assert.equal((await paste()).ok, false);
+  h.store.duplicatePaper = async (id, at, valid) => {
+    assert.equal(id, original.id);
+    assert.ok(valid());
+    return { ok: true, id: (await h.add({ ...at, body: original.body })).id };
+  };
+  copy(false);
+  const a = await paste(), b = await paste({ y: 78 });
+  assert.ok(a.ok && b.ok && a.id !== b.id);
+  assert.equal(undo(a.id).ok, false);
+  assert.ok(undo(b.id).ok);
+  h.store.patch(a.id, { body: '散步和喝茶' });
+  assert.equal(undo(a.id).ok, false);
+  assert.deepEqual(h.store.removed, [b.id]);
+  h.store.patch(original.id, { body: '已经变了' });
+  assert.equal((await paste()).ok, false);
+});
+
 test('涂鸦板组件复制只读原板，跨板和重复粘贴不串账号，箭头副本不再牵住原图', async t => {
   const h = setup(t);
   h.store.state.accountName = '小雨';
@@ -373,6 +420,7 @@ test('涂鸦板组件复制只读原板，跨板和重复粘贴不串账号，�
   assert.equal(await paste(), null);
   copy('a', { text: '不能由窗口指定' });
   assert.equal((await paste()).part.text, '带上雨伞');
+  assert.equal(await paste({ id: null }), null);
   assert.equal((await paste()).same, false);
   assert.equal((await paste({ id: source.id })).same, true);
   assert.equal(await paste({ token: '过期' }), null);
@@ -384,13 +432,23 @@ test('涂鸦板组件复制只读原板，跨板和重复粘贴不串账号，�
   assert.equal(part.toId, null);
   assert.equal(part.label, '再去');
   assert.equal(part.toPos.x, 160);
+  h.store.sketchImageUrl = async () => 'data:image/png;base64,example';
+  copy('b');
+  assert.equal((await paste({ id: null })).url, 'data:image/png;base64,example');
+  assert.equal(await paste({ id: null, owner: '别人' }), null);
+  assert.equal(await paste({ id: null, workDate: '2000-01-01' }), null);
+  assert.equal(await paste({ id: null }, { sender: {} }), null);
+  const float = await pullNote(h);
+  assert.equal(await paste({ id: null }, h.event(float)), null);
   let complete;
   h.store.sketchImageUrl = () => new Promise(resolve => { complete = resolve; });
   copy('b');
   const delayed = paste();
+  const delayedPhoto = paste({ id: null });
   h.store.publish({ templateScope: '另一台主机的小雨' });
   complete('data:image/png;base64,example');
   assert.equal(await delayed, null);
+  assert.equal(await delayedPhoto, null);
   assert.equal(await paste(), null);
   assert.equal(source.body, body);
   assert.deepEqual(h.store.patches, []);
@@ -542,10 +600,12 @@ test('一键复制只认自己的窗口；喝水一排的颜色改得上，不�
   const floating = await pullNote(h);
   const board = h.windows[0];
   const noteId = h.get(board).detached[0];
-  h.ipc.emit('town:copy-text', h.event(board), '☐ 第一件\n　　○ 要点');
-  h.ipc.emit('town:copy-text', h.event(floating), '桌面贴里复制');
-  h.ipc.emit('town:copy-text', { sender: {}, senderFrame: {} }, '陌生窗口');
-  h.ipc.emit('town:copy-text', h.event(board), 42);
+  const copy = h.handlers.get('town:copy-text');
+  assert.equal(copy(h.event(board), '☐ 第一件\n　　○ 要点'), true);
+  assert.equal(copy(h.event(floating), '桌面贴里复制'), true);
+  assert.equal(copy({ sender: {}, senderFrame: {} }, '陌生窗口'), false);
+  assert.equal(copy(h.event(board), 42), false);
+  assert.equal(copy(h.event(board), 'a'.repeat(200001)), false);
   assert.deepEqual(h.copied, ['☐ 第一件\n　　○ 要点', '桌面贴里复制']);
   h.ipc.emit('town:patch', h.event(floating), { id: noteId, color: WATER_COLOR });
   assert.deepEqual(h.store.patches.at(-1), { id: noteId, next: { color: WATER_COLOR }, fromFloat: true });
@@ -1007,6 +1067,7 @@ test('小熊头收回知识库（12-01）：小镇开着飞回知识库图标、
   assert.equal(flights.length, 1);
   assert.deepEqual(flights[0].to, { x: board.bounds.x + 40, y: board.bounds.y + 96 }, '飞回小镇里知识库图标的位置');
   assert.equal(flights[0].land, undefined, '钻进去，不是落在画板上');
+  assert.equal(flights[0].drawerReturn, true, '知识库等原位截图绘制后再交接');
   assert.equal(kbWin.isDestroyed(), false, '假纸画出前真实窗口还在');
   h.ipc.emit('kb:close', h.event(kbWin));
   await tickLater();
@@ -1091,10 +1152,15 @@ test('独立相纸只收小镇画板上传，不允许放进普通便利贴，�
   assert.deepEqual(await upload(board, { assetId: 'asset-0000aaaa', noteId: null }), { ok: true });
   assert.equal(uploads[0].noteId, null);
   assert.equal(uploads[0].workDate, h.store.state.today);
+  h.store.state.accountName = '小雨';
+  const paste = { assetId: 'asset-0000dddd', owner: '小雨', noteId: null, workDate: h.store.state.today };
+  assert.equal((await upload(board, { ...paste, owner: '别的账号' })).ok, false);
+  assert.equal((await upload(board, { ...paste, workDate: '2000-01-01' })).ok, false);
+  assert.equal((await upload(board, paste)).ok, true);
   assert.equal((await upload(board, { assetId: 'asset-0000bbbb', noteId: 'note-0000photo' })).ok, false);
   const float = await pullNote(h);
   assert.equal((await upload(float, { assetId: 'asset-0000cccc', noteId: null })).ok, false);
-  assert.equal(uploads.length, 1);
+  assert.equal(uploads.length, 2);
   assert.equal(h.handlers.has('town:release-photo'), false);
   assert.equal(h.handlers.has('town:adopt-photo'), false);
 });
@@ -1253,6 +1319,28 @@ test('贴纸只能由当前账号的窗口上传与读取，换号后不返回�
   const pending = call({ action: 'read', art });
   store.publish({ accountName: '另一个账号' });
   assert.equal((await pending).ok, false);
+});
+
+test('贴纸在同窗涂鸦板拖回画板保留抓点，仍检查画板边界', async t => {
+  const h = await sketchPhotos(t);
+  const { board, sheet, input: { owner, workDate } } = h;
+  const sticker = { kind: 'sticker', id: 'sticker-grip', art: 'np-daily-45', x: 375, y: 300,
+    w: 184, h: 53, seed: 1, weight: 6, rim: '#ffffff' };
+  const original = JSON.parse(sheet.body);
+  original.shapes.push(sticker);
+  const body = sheet.body;
+  sheet.body = JSON.stringify(original);
+  const moves = [];
+  h.store.sticker = async move => { moves.push(move); return { ok: true }; };
+  h.ipc.emit('town:viewport', h.event(board), { x: 64, y: 112, width: 1072, height: 648, scrollLeft: 0, scrollTop: 115 });
+  const send = () => h.invoke(board, 'sticker', { owner, workDate, action: 'move', noteId: sheet.id,
+    original: sheet.body, body, toBoard: true, sticker: { ...sticker, version: 0 } });
+  h.cursor({ x: 664, y: 412 });
+  assert.ok((await send()).ok);
+  assert.deepEqual(moves[0].sticker, { ...sticker, version: 0 });
+  h.cursor({ x: 10, y: 10 });
+  assert.equal((await send()).ok, false);
+  assert.equal(moves.length, 1);
 });
 
 test('贴纸在大画板与独立草图间移动，核对落点、版本、一次性凭据和原纸', async t => {
@@ -1614,28 +1702,34 @@ test('带到今天不跳回（12-05）：历史画板拖出仍弹出桌面贴；
   assert.match(themeCss, /#backToToday \.carry-badge/);
 });
 
-test('小镇旧默认尺寸在原屏幕中心位置展开一次，允许手动调回竖版', () => {
+test('面板以 1200×880 为下限，旧默认居中迁移，手改过的尺寸只补足不足的轴', () => {
   const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
   const left = { workArea: { x: -1920, y: 0, width: 1920, height: 1040 } };
   const screen = { getPrimaryDisplay: () => primary, getAllDisplays: () => [primary, left] };
+  const min = { minWidth: 1200, minHeight: 880 };
+  assert.deepEqual(fitBoardBounds(null, screen), { width: 1200, height: 880, ...min });
   const saved = { x: -1424, y: 40, width: 848, height: 920 };
   assert.deepEqual(fitBoardBounds(saved, screen),
-    { x: -1600, y: 60, width: 1200, height: 880, minWidth: 748, minHeight: 460 });
+    { x: -1600, y: 60, width: 1200, height: 880, ...min });
   assert.deepEqual(fitBoardBounds({ ...saved, layoutVersion: 2 }, screen),
-    { ...saved, minWidth: 748, minHeight: 460 });
+    { ...saved, width: 1200, ...min });
   const wide = { x: -1500, y: 90, width: 1200, height: 760 };
   assert.deepEqual(fitBoardBounds({ ...wide, layoutVersion: 2 }, screen),
-    { ...wide, y: 30, height: 880, minWidth: 748, minHeight: 460 });
-  assert.equal(fitBoardBounds({ ...wide, layoutVersion: 3 }, screen).height, 760);
-  assert.equal(fitBoardBounds({ ...wide, width: 1201, layoutVersion: 2 }, screen).height, 760);
+    { ...wide, y: 30, height: 880, ...min });
+  assert.deepEqual(fitBoardBounds({ ...wide, layoutVersion: 3 }, screen),
+    { ...wide, height: 880, ...min });
+  assert.deepEqual(fitBoardBounds({ ...wide, width: 1201, layoutVersion: 2 }, screen),
+    { ...wide, width: 1201, height: 880, ...min });
 });
 
 test('小镇首次打开和旧默认尺寸换宽版时都不超出小屏工作区', () => {
   const screen = { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 24, width: 1024, height: 696 } }) };
-  const size = { width: 1024, height: 696, minWidth: 748, minHeight: 460 };
+  const size = { width: 1024, height: 696, minWidth: 1024, minHeight: 696 };
   assert.deepEqual(fitBoardBounds(null, screen), size);
   assert.deepEqual(fitBoardBounds({ x: 500, y: 30, width: 848, height: 920 }, screen),
     { x: 0, y: 24, ...size });
+  const short = { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 810 } }) };
+  assert.deepEqual(fitBoardBounds(null, short), { width: 1200, height: 810, minWidth: 1200, minHeight: 810 });
 });
 
 test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉副屏安全回主屏；知识库仍按拖出落点', () => {
@@ -1650,7 +1744,7 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   };
   assert.deepEqual(
     fitBoardBounds(savedOnSecond, dualScreen),
-    { x: 2240, y: 90, width: 920, height: 780, minWidth: 748, minHeight: 460 },
+    { x: 2240, y: 90, width: 1200, height: 880, minWidth: 1200, minHeight: 880 },
   );
 
   // 拔掉副屏后安全收回到主屏工作区内
@@ -1662,7 +1756,7 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   };
   assert.deepEqual(
     fitBoardBounds(savedOnSecond, singleScreen),
-    { x: 1000, y: 90, width: 920, height: 780, minWidth: 748, minHeight: 460 },
+    { x: 720, y: 90, width: 1200, height: 880, minWidth: 1200, minHeight: 880 },
   );
 
   let stored = { x: 2200, y: 120, width: 880, height: 760 };
@@ -1716,13 +1810,13 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   const board = windows[0];
   assert.equal(board.options.x, 2200);
   assert.equal(board.options.y, 120);
-  assert.equal(board.options.width, 880);
-  assert.equal(board.options.height, 760);
+  assert.equal(board.options.width, 1200);
+  assert.equal(board.options.height, 880);
 
   // 拖动或改大小后触发 moved / resized 立即持久化
-  board.bounds = { x: 2450, y: 150, width: 960, height: 820 };
+  board.bounds = { x: 2230, y: 80, width: 1470, height: 920 };
   board.emit('moved');
-  assert.deepEqual(stored, { x: 2450, y: 150, width: 960, height: 820 });
+  assert.deepEqual(stored, { x: 2230, y: 80, width: 1470, height: 920 });
 
   // 知识库窗口仍按拖出落点开，不写也不读小镇窗口记忆
   cursor = { x: 600, y: 400 };
@@ -1730,9 +1824,168 @@ test('小镇主窗口支持本机保存并恢复双屏位置与大小；拔掉�
   const kb = windows[1];
   assert.equal(kb.options.x, 520);
   assert.equal(kb.options.y, 360);
-  assert.deepEqual(stored, { x: 2450, y: 150, width: 960, height: 820 });
+  assert.deepEqual(stored, { x: 2230, y: 80, width: 1470, height: 920 });
 
   controller.shutdown();
+});
+
+// 用内存窗口区分 Windows 最大化边界和还原矩形，模拟原生事件与显示器工作区变化。
+function boardSession(t) {
+  let saved, cursor;
+  const display = { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const screen = Object.assign(new EventEmitter(), {
+    getPrimaryDisplay: () => display, getAllDisplays: () => [display],
+    getDisplayNearestPoint: () => display, getDisplayMatching: () => display,
+    getCursorScreenPoint: () => cursor,
+  });
+  const h = setup(t, { extra: { screen, readBounds: () => saved, saveBounds: next => { saved = next; } } });
+  function open(beforeReady) {
+    h.controller.show();
+    const win = h.windows.at(-1);
+    const { x = 200, y = 80, width, height, minWidth, minHeight } = win.options;
+    win.bounds = { x, y, width, height };
+    win.minimum = [minWidth, minHeight];
+    win.setMinimumSize = (w, h) => { win.minimum = [w, h]; };
+    win.getMinimumSize = () => win.minimum;
+    win.isMinimized = () => false;
+    let normal;
+    win.isMaximized = () => !!normal;
+    win.getBounds = () => ({ ...win.bounds });
+    win.getNormalBounds = () => ({ ...(normal || win.bounds) });
+    win.maximize = () => {
+      normal = win.getBounds();
+      win.bounds = { ...display.workArea };
+      win.show();
+      win.emit('maximize');
+    };
+    win.unmaximize = () => {
+      win.bounds = normal;
+      normal = null;
+      win.emit('unmaximize');
+    };
+    assert.equal(win.isVisible(), false, '首帧未就绪不能抢先显示');
+    beforeReady?.(win);
+    win.emit('ready-to-show');
+    return win;
+  }
+  return { ...h, open, screen, display, saved: () => saved, cursor: (x, y) => { cursor = { x, y }; } };
+}
+
+test('面板最大化重开时保留原窗口矩形，还原后重开仍为普通窗口', t => {
+  const h = boardSession(t);
+  const normal = { x: 125, y: 60, width: 1490, height: 945 };
+  const first = h.open();
+  first.setBounds(normal);
+  first.emit('resized');
+  assert.deepEqual(h.saved(), normal);
+  h.ipc.emit('town:toggle-maximize', h.event(first));
+  assert.equal(first.isMaximized(), true);
+  const reported = win => win.webContents.sent.filter(([channel]) => channel === 'town:maximized').at(-1)?.[1];
+  assert.equal(reported(first), true);
+  assert.deepEqual(h.saved(), { ...normal, maximized: true });
+  first.destroy();
+  const second = h.open(() => h.controller.show(false));
+  assert.equal(second.isVisible(), false, '等待首帧时收起，最大化不能重新显示面板');
+  h.ipc.emit('town:toggle-maximize', h.event(second));
+  assert.equal(second.isVisible(), false);
+  h.controller.show();
+  assert.equal(second.isMaximized(), true);
+  assert.deepEqual(second.getNormalBounds(), normal);
+  assert.equal(reported(second), true);
+  h.ipc.emit('town:toggle-maximize', h.event(second));
+  assert.deepEqual(second.getBounds(), normal);
+  assert.equal(reported(second), false);
+  assert.deepEqual(h.saved(), normal);
+  second.destroy();
+  const third = h.open();
+  assert.equal(third.isMaximized(), false);
+  assert.deepEqual(third.getBounds(), normal);
+});
+
+test('面板拖四边和四角时对边固定，连续拖动不累加偏差，向内拖不小于默认大小', t => {
+  const h = boardSession(t), win = h.open();
+  const resize = (...args) => h.ipc.emit('town:board-resize', h.event(win), ...args);
+  const original = { x: 200, y: 80, width: 1300, height: 920 };
+  for (const edge of ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se']) {
+    win.setBounds(original);
+    const dx = edge.includes('w') ? -1 : edge.includes('e') ? 1 : 0;
+    const dy = edge.includes('n') ? -1 : edge.includes('s') ? 1 : 0;
+    const x = dx < 0 ? 200 : dx > 0 ? 1500 : 850;
+    const y = dy < 0 ? 80 : dy > 0 ? 1000 : 540;
+    h.cursor(x, y);
+    resize('start', edge);
+    h.cursor(x + 15 * dx, y + 10 * dy);
+    resize('move');
+    h.cursor(x + 35 * dx, y + 20 * dy);
+    resize('move');
+    assert.deepEqual(win.getBounds(), {
+      x: dx < 0 ? 165 : 200, y: dy < 0 ? 60 : 80,
+      width: dx ? 1335 : 1300, height: dy ? 940 : 920,
+    }, edge);
+    h.cursor(x - 300 * dx, y - 200 * dy);
+    resize('move');
+    resize('end');
+    h.cursor(x, y);
+    resize('move');
+    assert.deepEqual(win.getBounds(), {
+      x: dx < 0 ? 300 : 200, y: dy < 0 ? 120 : 80,
+      width: dx ? 1200 : 1300, height: dy ? 880 : 920,
+    }, edge);
+    assert.deepEqual(h.saved(), win.getBounds());
+  }
+  // 松手时仍采一次光标，拖出屏幕也不遮住任务栏。
+  win.setBounds(original);
+  h.cursor(1500, 1000);
+  resize('start', 'se');
+  h.cursor(2500, 1400);
+  resize('end');
+  assert.deepEqual(win.getBounds(), { x: 200, y: 80, width: 1720, height: 960 });
+});
+
+test('浮窗、子框架和未知边不能改面板，最大化时不接收拖边', async t => {
+  const h = boardSession(t), win = h.open(), initial = win.getBounds();
+  const note = await h.store.add({});
+  await h.controller.floatPaper(note.id, 'left', () => {});
+  const float = h.windows.at(-1);
+  float.emit('ready-to-show');
+  const drag = (event, edge) => {
+    h.cursor(1400, 960);
+    h.ipc.emit('town:board-resize', event, 'start', edge);
+    h.cursor(1600, 1030);
+    h.ipc.emit('town:board-resize', event, 'move');
+    h.ipc.emit('town:board-resize', event, 'end');
+  };
+  for (const sender of [h.event(float), { ...h.event(win), senderFrame: {} }]) {
+    h.ipc.emit('town:toggle-maximize', sender);
+    assert.equal(win.isMaximized(), false);
+    drag(sender, 'se');
+    assert.deepEqual(win.getBounds(), initial);
+  }
+  drag(h.event(win), 'see');
+  assert.deepEqual(win.getBounds(), initial);
+  win.maximize();
+  drag(h.event(win), 'nw');
+  assert.deepEqual(win.getBounds(), h.display.workArea);
+  assert.deepEqual(win.getNormalBounds(), initial);
+});
+
+test('工作区缩小时面板完整露出，恢复大屏后重新执行 1200×880 下限', t => {
+  const h = boardSession(t), win = h.open();
+  const change = area => {
+    h.display.workArea = area;
+    h.screen.emit('display-metrics-changed', {}, h.display, ['workArea']);
+  };
+  const small = { x: 0, y: 30, width: 1024, height: 684 };
+  change(small);
+  assert.deepEqual(win.minimum, [1024, 684]);
+  assert.deepEqual(win.getBounds(), small);
+  change({ x: 0, y: 0, width: 1920, height: 1040 });
+  assert.deepEqual(win.minimum, [1200, 880]);
+  assert.ok(win.bounds.width >= 1200 && win.bounds.height >= 880);
+  win.destroy();
+  for (const name of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    assert.equal(h.screen.listenerCount(name), 0);
+  }
 });
 
 async function sketchBrowser(t, start = {}) {
@@ -1758,6 +2011,7 @@ async function sketchBrowser(t, start = {}) {
     window.doubearTown = new Proxy({
       get: async () => sample, dayMeta: async () => ({}), onMotion: null, passThrough: null,
       onState(fn) { window.refresh = () => fn(sample); },
+      onMaximized(fn) { window.reportMaximized = fn; },
       onFlushRequest(fn) { window.canInstallUpdate = () => { window.reply = null; fn('test', undefined, true); return window.reply; }; },
       flushReady(token, ok) { if (token === 'test') window.reply = ok; },
       patch(change) { patches.push(change); Object.assign(paper, change); refresh(); return { ok: true }; },
@@ -1771,6 +2025,404 @@ async function sketchBrowser(t, start = {}) {
   assert.equal(await smaller.isVisible(), false);
   return { page, stage, note, smaller, original, body, errors };
 }
+
+if (process.argv.includes('--browser')) test('左侧回形针可拖、可改一行标题、跨区扩展、跳转后直接操作、撕掉再撤销', async t => {
+  const { page, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(4000);
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    sample.paperClips = true;
+    const trash = new Map();
+    window.changes = [];
+    doubearTown.clip = async b => {
+      changes.push(b);
+      const item = sample.items.find(p => p.id === b.id);
+      if (b.action === 'create') {
+        sample.items.push({ ...paper, id: 'clip-' + changes.length, x: 0, y: b.y, color: CLIP_COLOR,
+          width: 220, height: 180, body: JSON.stringify({ kind: 'clip', v: 1, color: b.color, title: '' }) });
+      } else if (b.action === 'edit') {
+        item.body = JSON.stringify({ kind: 'clip', v: 1, color: b.color, title: b.title, autoCarry: b.autoCarry });
+      } else if (b.action === 'remove') {
+        trash.set(b.id, item);
+        sample.items.splice(sample.items.indexOf(item), 1);
+      } else if (b.action === 'restore') sample.items.push(trash.get(b.id));
+      for (const m of b.moves) Object.assign(sample.items.find(p => p.id === m.id), m);
+      refresh();
+      return { ok: true };
+    };
+    refresh();
+  });
+  const drag = async (selector, dx, dy) => {
+    const box = await page.locator(selector).boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 8 });
+    if (selector === '.clip-nav') {
+      const top = await page.evaluate(() => nodes.get(paper.id).offsetTop);
+      await page.evaluate(() => refresh());
+      assert.equal(await page.evaluate(() => nodes.get(paper.id).offsetTop), top, '位移中收到同步回执不闪回');
+    }
+    await page.mouse.up();
+  };
+  const view = await page.locator('#viewport').boundingBox();
+  const tool = await page.locator('#clip-tool').boundingBox();
+  await drag('#clip-tool', -340, view.y + 125 - tool.y - tool.height / 2);
+  await page.waitForSelector('.clip-band:not(.docking) .clip-nav');
+  const firstY = await page.evaluate(() => paper.y);
+  assert.ok(firstY >= 180, '第一枚夹子让开已有的涂鸦板');
+  assert.equal(await page.locator('.note').count(), 1);
+  assert.equal(await page.locator('.clip-slip').isVisible(), false);
+  assert.equal(await page.locator('.clip-more').evaluate(b => getComputedStyle(b).pointerEvents), 'none');
+  const menu = async target => {
+    await target.locator('.clip-nav').hover();
+    await target.locator('.clip-more').click();
+  };
+  await menu(page.locator('.clip-band'));
+  assert.equal(await page.locator('.clip-menu .clip-color').count(), 8);
+  await page.locator('.clip-color[data-color="3"]').click();
+  await menu(page.locator('.clip-band'));
+  await page.locator('.clip-write').click();
+  const input = page.locator('.clip-edit input');
+  assert.equal(await page.locator('.clip-edit textarea').count(), 0);
+  await input.fill('海边小记');
+  assert.equal(await page.evaluate(() => canInstallUpdate()), false);
+  await page.evaluate(() => NotePair.set('en'));
+  assert.equal(await input.getAttribute('placeholder'), 'Add title');
+  assert.equal(await input.inputValue(), '海边小记');
+  await page.evaluate(() => NotePair.set('zh-CN'));
+  await page.locator('.clip-pin').click();
+  assert.equal(await page.locator('.clip-edit .clip-inks, .clip-edit .clip-color, .clip-edit .more').count(), 0);
+  await input.press('Enter');
+  assert.equal(await page.locator('.clip-title').textContent(), '海边小记');
+  assert.deepEqual(await page.evaluate(() => JSON.parse(state.items.at(-1).body)),
+    { kind: 'clip', v: 1, color: 3, title: '海边小记', autoCarry: true });
+  await drag('.clip-nav', 1, 49);
+  assert.equal(await page.evaluate(() => paper.y), firstY + 49);
+  await page.evaluate(() => {
+    const marker = state.items.at(-1);
+    marker.y = 70;
+    paper.y = 182;
+    paper.height = 320;
+    state.items.push({ ...marker, id: 'other', y: 550 }, { ...marker, id: 'last', y: 1450 });
+    refresh();
+  });
+  await drag('.note.is-sketch > .grip', 0, 112);
+  assert.ok(await page.evaluate(() => state.items.find(p => p.id === 'other').y >= paper.y + paper.height + 14));
+  const atBottom = page.locator('.clip-nav[data-id="last"]');
+  assert.equal(await atBottom.getAttribute('data-place'), 'below');
+  await atBottom.click();
+  const last = page.locator('.clip-band[data-id="last"]');
+  await menu(last);
+  const before = await page.evaluate(() => paper.y);
+  await page.locator('.clip-tear').click();
+  await last.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => paper.y), before);
+  await page.keyboard.press('Control+z');
+  await last.waitFor();
+  await page.evaluate(() => { viewport.scrollTop = 0; });
+  await page.waitForSelector('.clip-nav[data-id="last"][data-place="below"]');
+  await atBottom.dblclick();
+  await page.waitForFunction(() => viewport.scrollTop === 0);
+  // 真的派发一张图片粘贴。鼠标落在夹口时不上传，放到夹后空区时相纸下方要留出下一枚夹子的位置。
+  await page.evaluate(() => {
+    paper.y = 980;
+    state.items.find(p => p.id === 'other').y = 305;
+    window.photos = [];
+    doubearTown.uploadImage = async ({ placement }) => { photos.push(placement); return { ok: true }; };
+    window.tryPaste = () => {
+      const data = new DataTransfer();
+      data.items.add(new File(['sample'], 'test.png', { type: 'image/png' }));
+      board.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+    };
+    refresh();
+  });
+  await page.mouse.move(740, view.y + 110);
+  await page.evaluate(() => tryPaste());
+  await page.waitForFunction(() => !pendingImages.size);
+  assert.equal(await page.evaluate(() => photos.length), 0);
+  await page.mouse.move(740, view.y + 196);
+  await page.evaluate(() => tryPaste());
+  await page.waitForFunction(() => photos.length === 1);
+  assert.ok(await page.evaluate(() => photos[0].y >= 154 &&
+    state.items.find(p => p.id === 'other').y >= photos[0].y + photos[0].height + 14));
+  assert.deepEqual(errors, []);
+});
+
+if (process.argv.includes('--browser')) test('放下回形针立即起飞，先到的广播不能画出第二枚，纸和后针一起让位', async t => {
+  const { page, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(5000);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    sample.paperClips = true;
+    const marker = { ...paper, id: 'old', x: 0, y: 476, width: 220, height: 180, color: CLIP_COLOR,
+      body: JSON.stringify({ kind: 'clip', v: 1, color: 1, title: '原分区' }) };
+    sample.items.push(marker);
+    refresh();
+    window.framesSeen = [];
+    doubearTown.clip = async data => {
+      const x = document.querySelector('.clip-air').getAnimations()[0];
+      window.startedBeforeSave = !!x;
+      const fresh = { ...marker, id: 'new', y: data.y, body: JSON.stringify({ kind: 'clip', v: 1, color: data.color, title: '' }) };
+      for (const m of data.moves) Object.assign(sample.items.find(p => p.id === m.id), m);
+      sample.items.push(fresh);
+      refresh();
+      // 模拟先收到本机稿广播，主机贴纸回执还在路上。逐帧核对可见的针和实际纸面位置。
+      function sampleFrame() {
+        const air = document.querySelector('.clip-air');
+        const nav = document.querySelector('.clip-nav[data-id="new"]');
+        framesSeen.push({
+          x: air?.getBoundingClientRect().left, visible: getComputedStyle(nav).visibility === 'visible',
+          top: nodes.get(paper.id).getBoundingClientRect().top - board.getBoundingClientRect().top,
+          other: document.querySelector('.clip-band[data-id="old"]').getBoundingClientRect().top - board.getBoundingClientRect().top,
+        });
+        if (air || framesSeen.at(-1).top < paper.y - .5) requestAnimationFrame(sampleFrame);
+        else window.landed = true;
+      }
+      sampleFrame();
+      return new Promise(resolve => { window.ack = () => resolve({ ok: true, id: fresh.id }); });
+    };
+  });
+  const tool = await page.locator('#clip-tool').boundingBox(), area = await page.locator('#viewport').boundingBox();
+  await page.mouse.move(tool.x + 18, tool.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(720, area.y + 136, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.landed);
+  const frames = await page.evaluate(() => { ack(); return framesSeen; });
+  assert.equal(await page.evaluate(() => startedBeforeSave), true);
+  assert.ok(frames.every(f => (f.x == null) === f.visible), '有且仅有一枚针');
+  assert.ok(frames.some(f => f.x > 100 && f.x < 670), '回执前已在飞');
+  assert.ok(frames.some(f => f.top > 82 && f.top < 188 && f.other > 477 && f.other < 587), '一同平滑让位');
+  await page.waitForFunction(() => !clipBoard.busy());
+  assert.equal(await page.locator('.clip-air').count(), 0);
+  assert.equal(await page.locator('.clip-nav').count(), 2);
+  // 第一枚夹子落到长板的下半部，真实分界在屏外。让主机回执晚于整段飞行，期间针不能飞出窗口。
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    sample.items = [paper];
+    paper.y = 80;
+    paper.height = 3500;
+    refresh();
+    viewport.scrollTop = 1650;
+    window.inFlight = [];
+    doubearTown.clip = async data => {
+      function track() {
+        const air = document.querySelector('.clip-air');
+        if (!air) return;
+        inFlight.push(air.getBoundingClientRect().top);
+        requestAnimationFrame(track);
+      }
+      track();
+      return new Promise(resolve => {
+        window.ackLate = () => {
+          sample.items.push({ ...paper, id: 'late', y: data.y, color: CLIP_COLOR, width: 220, height: 180,
+            body: JSON.stringify({ kind: 'clip', v: 1, color: data.color, title: '' }) });
+          refresh();
+          resolve({ ok: true, id: 'late' });
+        };
+      });
+    };
+  });
+  await page.mouse.move(tool.x + 18, tool.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(450, area.y + 410, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(() => viewport.scrollTop > 3000 && document.querySelector('.clip-air')?.getAnimations()[0]?.playState === 'finished');
+  const positions = await page.evaluate(() => { ackLate(); return inFlight; });
+  assert.ok(positions.every(y => y >= area.y && y < area.y + area.height), '自动滚动期间整枚针保持可见');
+  await page.locator('.clip-nav[data-id="late"][data-place="inside"]').waitFor();
+  assert.equal(await page.locator('.clip-air').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+if (process.argv.includes('--browser')) test('面板外框可在八个方向抓取，最大化与还原不改原稿和纸面位置', async t => {
+  const { page, note, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(4000);
+  await page.setViewportSize({ width: 1200, height: 880 });
+  await page.evaluate(() => {
+    window.grabs = [];
+    window.toggles = 0;
+    doubearTown.resizeBoard = (action, edge) => grabs.push([action, edge || '']);
+    doubearTown.toggleMaximize = () => reportMaximized(++toggles % 2 === 1);
+  });
+  const original = await note.boundingBox();
+  const corner = page.locator('.board-window-edge[data-edge="se"] svg.ink');
+  assert.equal(await page.locator('.board-window-edge svg').count(), 1);
+  assert.equal(await corner.isVisible(), true);
+  assert.ok(await corner.evaluate(el => el.isEqualNode(document.querySelector('.note > .resize.ink-button .ink'))),
+    '面板右下角沿用纸张的双斜线');
+  const mark = await corner.boundingBox();
+  await page.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(1060, 760);
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => grabs.splice(0)), [['start', 'se'], ['move', ''], ['end', '']]);
+  for (const side of ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se']) {
+    const x = side.includes('w') ? 4 : side.includes('e') ? 1195 : 620;
+    const y = side.includes('n') ? 4 : side.includes('s') ? 875 : 450;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(580, 450);
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => grabs.splice(0)), [['start', side], ['move', ''], ['end', '']]);
+  }
+  const size = page.locator('#boardSize');
+  assert.equal(await size.getAttribute('title'), '最大化窗口');
+  await size.click();
+  await page.setViewportSize({ width: 1660, height: 1010 });
+  assert.equal(await size.locator('.restore-window').isVisible(), true);
+  assert.equal(await page.locator('.board-window-edge:visible').count(), 0);
+  assert.equal(await corner.isVisible(), false);
+  assert.deepEqual(await note.boundingBox(), original);
+  await page.evaluate(() => NotePair.set('en'));
+  assert.equal(await size.getAttribute('aria-label'), 'Restore window');
+  await page.locator('#bar').dblclick({ position: { x: 650, y: 25 } });
+  await page.setViewportSize({ width: 1200, height: 880 });
+  assert.equal(await page.locator('.board-window-edge:visible').count(), 8);
+  assert.equal(await corner.isVisible(), true);
+  assert.equal(await size.getAttribute('title'), 'Maximize window');
+  await page.locator('#townDate').dblclick();
+  assert.deepEqual(await page.evaluate(() => ({ toggles, patches })), { toggles: 2, patches: [] });
+  assert.deepEqual(await note.boundingBox(), original);
+  assert.deepEqual(errors, []);
+});
+
+if (process.argv.includes('--browser')) test('面板三张纸按激活顺序叠放，独立贴纸盖住纸面和控件，取消选中与重绘不乱序', async t => {
+  const { page, note: sketch, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    const memo = { id: 'memo', kind: 'note', day: sample.today, formal: true, formatVersion: 1,
+      color: '#fff0ad', body: '草稿', x: 20, y: 138, width: 370, height: 210 };
+    sample.items.push(memo, {
+      id: 'photo', kind: 'photo', day: sample.today, formal: true, srcRev: 1, x: 200, y: 98, width: 465, height: 280,
+      placement: { frame: 'sage-tape', tapeLayout: 'top', tapeCount: 1, rot: 0, size: 100, labelText: '相纸' },
+    });
+    doubearTown.readImage = async () => new URL('assets/sketch-icon.png', location.href).href;
+    doubearTown.patch = ({ id, labelText, ...changes }) => {
+      const item = sample.items.find(row => row.id === id);
+      if (labelText != null) item.placement.labelText = labelText;
+      Object.assign(item, changes);
+      refresh();
+      return { ok: true };
+    };
+    doubearTown.add = async seed => {
+      const item = { ...memo, ...seed, id: 'new', body: '' };
+      sample.items.push(item);
+      return item;
+    };
+    refresh();
+  });
+  const memo = page.locator('[data-id="memo"]'), photo = page.locator('.note.photo');
+  const editor = memo.locator('.editor[contenteditable=true]');
+  await photo.locator('.photo-image').evaluate(img => img.decode());
+  await editor.waitFor();
+  const board = await page.locator('#board').boundingBox();
+  const at = (x, y) => [board.x + x, board.y + y];
+  const center = async el => {
+    const r = await el.boundingBox();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  };
+  // 每张纸可能有很多子元素命中，同一张只记第一次。核对完整顺序，不能只记最上面一张。
+  const stack = point => page.evaluate(([x, y]) => {
+    const layers = document.elementsFromPoint(x, y).map(el => el.closest('.note, .board-sticker'))
+      .filter(Boolean).map(el => el.dataset.id || el.dataset.stickerId);
+    return [...new Set(layers)];
+  }, point);
+  const common = at(260, 224);
+  const blank = async () => {
+    await page.mouse.click(...at(750, 480));
+    assert.equal(await page.locator('.note.is-selected, .board-sticker.is-open').count(), 0);
+  };
+  const drawId = await sketch.getAttribute('data-id');
+  await editor.click({ position: { x: 30, y: 16 } });
+  await page.keyboard.insertText('已写');
+  assert.match(await editor.textContent(), /已写/);
+  assert.equal((await stack(common))[0], 'memo');
+  const more = memo.locator('.tools > .more'), handle = memo.locator(':scope > .resize');
+  await more.click();
+  await memo.locator('.more-menu .menu-item').first().click({ trial: true });
+  await more.click();
+  const oldHandle = await center(handle);
+  await sketch.click({ position: { x: 28, y: 300 } });
+  assert.equal((await stack(oldHandle))[0], drawId, '便利贴缩放角不能穿过上面的涂鸦板');
+  await photo.locator('.polaroid__caption').focus();
+  await page.keyboard.insertText('改');
+  assert.match(await photo.locator('.polaroid__caption').inputValue(), /改/);
+  const afterEdit = ['photo', drawId, 'memo'];
+  assert.deepEqual(await stack(common), afterEdit);
+  await blank();
+  await page.evaluate(async () => { (await doubearTown.get()).items.reverse(); refresh(); });
+  assert.deepEqual(await stack(common), afterEdit);
+
+  // 从便利贴露出的左上沿起拖。按下就应抬起整张纸，松手后的同步回执也不改变遮挡关系。
+  await page.mouse.move(...at(35, 146));
+  await page.mouse.down();
+  const afterDrag = ['memo', 'photo', drawId];
+  assert.deepEqual(await stack(common), afterDrag);
+  await page.mouse.move(...at(45, 152), { steps: 3 });
+  await page.mouse.up();
+  assert.equal((await memo.boundingBox()).x, board.x + 30);
+  assert.deepEqual(await stack(common), afterDrag);
+  const menuPoint = await center(more), corner = await center(handle);
+  await page.evaluate(async ({ board, menuPoint, corner }) => {
+    const sample = await doubearTown.get();
+    const piece = (id, [x, y], dx) => ({ id, kind: 'sticker', version: 1, x: x - board.x - 36 + dx, y: y - board.y - 36,
+      w: 72, h: 72, art: 'bear-pencil', weight: 3, rim: '#ffffff' });
+    sample.stickers = [piece('left', menuPoint, -18), piece('right', menuPoint, 18), piece('corner', corner, 0)];
+    doubearTown.sticker = async ({ sticker }) => {
+      sample.stickers = sample.stickers.map(s => s.id === sticker.id ? { ...sticker, version: s.version + 1 } : s);
+      return { ok: true };
+    };
+    refresh();
+  }, { board, menuPoint, corner });
+  // 从贴纸盖住的缩放角拖动，只能挪贴纸，便利贴尺寸不变。
+  const initial = await memo.boundingBox();
+  assert.equal((await stack(corner))[0], 'corner');
+  await page.mouse.move(...corner);
+  await page.mouse.down();
+  await page.mouse.move(corner[0] - 55, corner[1] - 25, { steps: 3 });
+  await page.mouse.up();
+  assert.deepEqual(await memo.boundingBox(), initial);
+  assert.equal((await stack(corner))[0], 'memo');
+  assert.equal((await stack([corner[0] - 55, corner[1] - 25]))[0], 'corner');
+  // 分别点两张贴纸露出的边，收起浮层再选中便利贴。点「⋯」所在位置应命中最后点的贴纸。
+  for (const [dx, id] of [[-36, 'left'], [36, 'right']]) {
+    await page.mouse.click(menuPoint[0] + dx, menuPoint[1]);
+    await blank();
+    await page.evaluate(() => refresh());
+    await editor.click({ position: { x: 20, y: 16 } });
+    assert.deepEqual(await center(more), menuPoint);
+    assert.equal((await stack(menuPoint))[0], id);
+    await page.mouse.click(...menuPoint);
+    assert.equal(await page.locator('.board-sticker.is-open').getAttribute('data-sticker-id'), id);
+    assert.equal(await memo.locator('.more-menu').isVisible(), false);
+    await blank();
+  }
+  // 双击空白让一张新贴从左上方压过三张旧纸，仍在独立贴纸下方。
+  await page.mouse.dblclick(...at(45, 50));
+  const fresh = page.locator('[data-id="new"]');
+  await fresh.locator('.editor:focus').waitFor();
+  await blank();
+  assert.deepEqual(await stack(common), ['new', ...afterDrag]);
+  assert.deepEqual((await stack(menuPoint)).slice(0, 3), ['right', 'left', 'new']);
+
+  // 同步送来新相纸时，原贴还在编辑。即使控件仍已展开，也要随整张纸一起被盖住。
+  await fresh.locator('.editor').click();
+  const buttons = await Promise.all(['.tools > .more', ':scope > .resize'].map(sel => center(fresh.locator(sel))));
+  await page.evaluate(async () => {
+    const { items } = await doubearTown.get();
+    items.push({ ...items.find(item => item.kind === 'photo'), id: 'arrival', y: 40 });
+    refresh();
+  });
+  for (const p of buttons) assert.deepEqual((await stack(p)).slice(0, 2), ['arrival', 'new']);
+  await page.mouse.click(...buttons[0]);
+  assert.equal(await page.locator('.note.is-selected').getAttribute('data-id'), 'arrival');
+  assert.equal(await fresh.locator('.more-menu').isVisible(), false);
+  assert.deepEqual(errors, []);
+});
 
 if (process.argv.includes('--browser')) test('文字编辑纸按需放大、保留原稿与纯文本，仅在改好时点亮对应文字', async t => {
   const lines = Array.from({ length: 50 }, (_, i) => '• 第 ' + (i + 1) + ' 项\t核对这段计划的图稿、说明和排版。');
@@ -1929,6 +2581,166 @@ if (process.argv.includes('--browser')) test('涂鸦板 Ctrl 滚轮锚定原稿�
   await page.keyboard.press('z');
   await page.keyboard.up('Control');
   assert.equal(await note.locator('.stroke-path').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('面板边缘滚动上下对称，小屏缩窄触发区，低速和高速不随刷新率改变', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'town.js'), 'utf8');
+  const rect = { left: 0, right: 1200, top: 120, bottom: 880, height: 760 };
+  let top, next;
+  const viewport = {
+    getBoundingClientRect: () => rect, clientHeight: rect.height,
+    get scrollTop() { return top; }, set scrollTop(value) { top = Math.round(value); },
+  };
+  const env = {
+    state: { detached: [] }, viewport, board: { style: {}, offsetHeight: 6000 },
+    requestAnimationFrame(fn) { next = fn; return 1; }, updateDraggedItem() {},
+  };
+  require('node:vm').runInNewContext(source.slice(source.indexOf('function dragScrollSpeed('), source.indexOf('function endGesture(')), env);
+  const speed = (x, y, area, current = {}) => env.dragScrollSpeed(x, y, area, current);
+  assert.equal(speed(200, 240, rect), 0);
+  assert.equal(speed(200, 760, rect), 0);
+  assert.equal(speed(200, 880, rect), 1520);
+  const small = { ...rect, top: 0, bottom: 320, height: 320 };
+  assert.equal(speed(200, 80, small), 0);
+  assert.equal(speed(200, 40, small), -240);
+  const moving = (direction, above, below) => ({ point: { direction }, paperEdges: { above, below } });
+  assert.equal(speed(200, 550, rect, moving(1, 10, 270)), 570, '底边距底 60px，抓点仍距底 330px');
+  assert.equal(speed(200, 450, rect, moving(-1, 270, 10)), -570, '从相纸下方抓起，上拖看纸顶');
+  assert.equal(speed(200, 720, rect, moving(1, 10, 270)), 1520, '纸底越界也不超过两屏每秒');
+  assert.equal(speed(200, 720, rect, moving(-1, 10, 270)), 0, '反向时不能继续向下');
+  assert.equal(speed(200, 720, rect, moving(0, 10, 270)), 0, '横移时不启动');
+  assert.equal(speed(-1, 720, rect, moving(1, 10, 270)), 0, '抓点离开窗口即停');
+  assert.equal(speed(200, 500, rect, moving(1, 10, 2800)), 0, '超长板底在窗外，中间仍可微调');
+  assert.ok(speed(200, 550, rect, moving(1, 10, 2800)) > 0);
+  const compact = { ...rect, top: 0, height: 520, bottom: 520 };
+  assert.ok(speed(200, 95, compact, moving(1, 10, 350)) > 0, '较小窗口中 360px 的板，底边离底 75px 即能触发');
+  assert.equal(speed(200, 95, compact, moving(-1, 10, 350)), 0, '顶边离顶 85px，回拉不会误触另一端');
+  const current = {};
+  function move(dx, dy) {
+    const direction = env.paperMoveDirection(current, dx, dy);
+    current.point = { dx, dy, direction };
+    return direction;
+  }
+  assert.equal(move(40, 2), 0);
+  for (let y = 3; y <= 6; y++) assert.equal(move(40, y), y < 6 ? 0 : 1, '慢拖累积位移');
+  assert.equal(move(40, 6), 1, '停在边缘持续滚动');
+  assert.equal(move(40, 5), 0, '轻微反向先停');
+  assert.equal(move(40, 1), -1);
+  assert.equal(move(54, 0), 0, '改成横移停下');
+  for (const distance of [0, 10, 60, 110, 119]) {
+    const down = speed(200, rect.bottom - distance, rect);
+    assert.ok(down > speed(200, rect.bottom - distance - 1, rect));
+    assert.equal(speed(200, rect.top + distance, rect), -down);
+    for (const hz of [30, 60, 144]) {
+      top = 2000;
+      env.gesture = { original: { y: 2100 }, paperEdges: { above: 10, below: 270 },
+        point: { x: 200, y: rect.bottom - distance - 270, dy: 180, direction: 1 }, scrollTop: top };
+      next = env.scrollWhileDragging;
+      for (let frame = 0; frame <= hz; frame++) next(frame * 1000 / hz);
+      assert.ok(Math.abs(top - 2000 - down) <= 1, `${hz}Hz 离边 ${distance}px，实滚 ${top - 2000}，预期 ${down}`);
+    }
+  }
+});
+
+if (process.argv.includes('--browser')) test('面板拖三种纸按纸底和纸顶滚动，超长板限高，横移、回拉和离开面板不误滚', async t => {
+  const { page, errors } = await sketchBrowser(t);
+  page.setDefaultTimeout(4000);
+  const view = await page.locator('#viewport').boundingBox();
+  const scroll = () => page.evaluate(() => viewport.scrollTop);
+  async function stopped(reason, expected) {
+    expected ??= await scroll();
+    await page.evaluate(async () => {
+      for (let n = 0; n < 4; n++) await new Promise(requestAnimationFrame);
+    });
+    assert.equal(await scroll(), expected, reason);
+  }
+  await page.evaluate(async () => {
+    const sample = await doubearTown.get();
+    const item = { formal: true, day: sample.today, x: 630, width: 280, height: 285, formatVersion: 1 };
+    sample.items.push(
+      { ...item, id: 'memo', kind: 'note', color: '#fff0ad', body: '清单', y: 2360 },
+      { ...item, id: 'photo', kind: 'photo', srcRev: 1, y: 3350,
+        placement: { rot: 0, size: 100, frame: 'sage-tape', tapeLayout: 'top', tapeCount: 1 } },
+      { ...item, id: 'tail', kind: 'note', color: '#fff0ad', body: '页尾', y: 5000 },
+    );
+    paper.y = 1870;
+    doubearTown.readImage = async () => new URL('assets/sketch-icon.png', location.href).href;
+    doubearTown.patch = change => {
+      patches.push(change);
+      Object.assign(sample.items.find(i => i.id === change.id), change);
+      refresh();
+    };
+    refresh();
+  });
+  for (const [id, tall] of [['memo'], ['test-001'], ['photo'], ['test-001', true]]) {
+    if (tall) await page.evaluate(() => { paper.height = 2400; refresh(); });
+    const target = page.locator('[data-id="' + id + '"]');
+    const initial = await target.evaluate(el => viewport.scrollTop = el.offsetTop - 65);
+    if (id === 'test-001') await target.click({ position: { x: 41, y: 68 } });
+    const box = await target.boundingBox();
+    const grip = await target.locator(id === 'photo' ? '.photo-card-face' : ':scope > .grip').boundingBox();
+    const x = Math.round(grip.x + grip.width / 2);
+    const grab = Math.round(grip.y + (id === 'photo' ? grip.height * .55 : 12));
+    const offset = grab - box.y;
+    await page.mouse.move(x, grab);
+    await page.mouse.down();
+    assert.equal(await page.evaluate(() => gesture?.id), id, '从上沿或照片正面抓起整张纸');
+    await page.mouse.move(x + 30, grab);
+    await stopped('纸顶已在上边缘，横向拖动不启动滚动', initial);
+    const middle = view.y + (tall ? view.height / 2 : (view.height - box.height) / 2 + offset);
+    await page.mouse.move(x, middle);
+    await stopped('中间位置不滚动，不能拿长板越界的纸底直接触发', initial);
+
+    // 普通纸先让底边抵达下方触发区，鼠标尚未接近窗口边缘。
+    const down = view.y + (tall ? view.height * .62 : view.height - 75 - box.height + offset);
+    assert.ok(view.y + view.height - down > 120);
+    await page.mouse.move(x, down);
+    await page.waitForFunction(start => viewport.scrollTop > start + 12, initial);
+    await page.waitForFunction(start => viewport.scrollTop > start + 12, await scroll());
+    assert.ok(Math.abs((await target.boundingBox()).y - down + offset) <= 3, id + ' 向下滚动时纸张应跟手');
+    await page.mouse.move(x, down - 12);
+    await stopped('小幅反向回拉时即使底边还在触发区也要停');
+
+    const up = view.y + 74 + offset;
+    if (id === 'photo') assert.ok(up - view.y > 120, '从相纸中下部拖动时应由纸顶触发');
+    const beforeUp = await scroll();
+    await page.mouse.move(x, up);
+    await page.waitForFunction(start => viewport.scrollTop < start - 12, beforeUp);
+    assert.ok(Math.abs((await target.boundingBox()).y - up + offset) <= 3, id + ' 向上滚动时纸张应跟手');
+    await page.mouse.move(x, up + 12);
+    await stopped('向下微调时不能继续向上滚');
+    const resume = await scroll();
+    await page.mouse.move(x, up);
+    await page.waitForFunction(start => viewport.scrollTop < start - 12, resume);
+    for (const y of [view.y - 5, middle]) {
+      await page.mouse.move(x, y);
+      await stopped('离开边缘应停止');
+    }
+    const end = await scroll();
+    await page.mouse.up();
+    await stopped('退回中间再松手不跳动', end);
+    assert.equal(await page.evaluate(() => patches.at(-1).id), id);
+  }
+  // 小窗口里这张板仍能放下，抓点还在上方时，必须能由纸底向下滚。
+  await page.setViewportSize({ width: 1100, height: 640 });
+  const compact = await page.locator('#viewport').boundingBox();
+  const start = await page.evaluate(() => {
+    Object.assign(paper, { height: 360, y: 1870 });
+    refresh();
+    viewport.scrollTop = paper.y - 60;
+    return viewport.scrollTop;
+  });
+  const grip = await page.locator('.is-sketch > .grip').boundingBox();
+  const x = grip.x + grip.width / 2;
+  const y = compact.y + compact.height - 40 - 360 + 12;
+  await page.mouse.move(x, grip.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(x, y);
+  await page.waitForFunction(before => viewport.scrollTop > before + 12, start);
+  await page.mouse.move(x, y - 10);
+  await stopped('小窗轻微回拉不反向滚动');
+  await page.mouse.up();
   assert.deepEqual(errors, []);
 });
 
@@ -2137,7 +2949,6 @@ test('桌面浮窗撕掉接线：普通贴与涂鸦板可撕，饮品一排不�
   assert.match(townJs, /templateSave:\s*'<path/, '注册 templateSave 收藏模板图标');
   assert.match(townJs, /entries\.push\(\['templateSave', actionWord\('favorite'\)/, '收藏为模板不再复用黄星');
   assert.match(townCss, /\.note \{[^}]*isolation: isolate;/, '每张纸独立层叠上下文防止贴纸穿透');
-  assert.match(townCss, /\.note\.menu-open \{ z-index: 35; \}/, '展开菜单时抬高当前纸张层级');
   assert.match(townJs, /if \(isDrink\(item\)\)\s*\{\s*if \(!floatId && !isHistory\(\)\) entries\.push\(\['tear'/, '饮品浮窗不显示撕掉');
   assert.match(townJs, /if \(!isHistory\(\)\) entries\.push\(\['tear', actionWord\('tear'\), \(\) => tearAway\(item\.id\), 'tear'\]\);/, '涂鸦板浮窗显示撕掉');
   assert.match(townJs, /if \(!floatId \|\| \(item\.kind === 'note' && !tape\)\) entries\.push\(\['tear', actionWord\('tear'\), \(\) => tearAway\(item\.id\), 'tear'\]\);/, '普通便利贴浮窗显示撕掉');
@@ -2810,7 +3621,11 @@ test('P2：涂鸦板拖动合帧冲刷、延后撤销快照、笔迹层跳过与
   assert.match(sketchJs, /function renderStrokes\(\)/);
   assert.match(sketchJs, /render\(\{ keepStrokes: true, dragging: true \}\)/);
   assert.match(sketchJs, /function flushPendingMove\(\)/);
-  assert.match(sketchJs, /function endPointer\(release\) \{\s*flushPendingMove\(\);/);
+  // 贴纸先补上松手位置，所有手势都要在清空交互状态和提交之前冲刷最后一帧。
+  const end = sketchJs.match(/function endPointer\(release\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(end, /if \(release && stickerDrag\) movePointer\(release\);\s*flushPendingMove\(\);/);
+  assert.ok(end.indexOf('flushPendingMove();') < end.indexOf('interaction = null;'));
+  assert.ok(end.indexOf('interaction = null;') < end.indexOf('commitPointer(act, release);'));
   assert.match(sketchJs, /function toggleSnap\(e\) \{\s*if \([^)]+\) return;\s*flushPendingMove\(\);/);
   assert.match(sketchJs, /interaction\.snapshot \?\?= clone\(sheet\);/);
   assert.match(sketchJs, /act\.snapshot \?\?= clone\(sheet\);/);

@@ -437,16 +437,21 @@
   max-height: calc(100vh - 24px);
   height: auto;
   overflow: visible;
-  padding: 14px 16px 11px;
+  padding: var(--ll-picker-pad-y) var(--ll-picker-pad-x);
   border-radius: var(--ll-pen-corners, 6px 9px 7px 10px / 8px 6px 10px 7px);
   background: #fbf8f1 url('../assets/looseleaf/paper-grain.svg');
   box-shadow: var(--ll-paper-shadow, 1px 2px 1px #3a2c1e1a, 2px 5px 12px #3a2c1e19);
   display: flex;
   flex-direction: column;
-  gap: 7px;
 }
 .sketch-text-card.is-long { width: 740px; }
 .sketch-text-card.is-wide { width: calc(100vw - 24px); }
+@media (max-width: 365px), (max-height: 480px) {
+  .sketch-text-card {
+    --ll-picker-pad-x: 13px; --ll-picker-pad-y: 12px;
+    --ll-picker-section: 11px; --ll-picker-inset: 9px; --ll-picker-row: 6px;
+  }
+}
 
 .sketch-text-card[hidden] {
   display: none;
@@ -460,8 +465,8 @@
 .sketch-card-textarea {
   width: 100%;
   field-sizing: content;
-  min-height: 76px;
-  padding: 4px;
+  min-height: clamp(24px, 100vh - 150px, 76px);
+  padding: 0;
   border: 0;
   background: transparent;
   font: 400 15px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
@@ -481,7 +486,7 @@ body[data-looseleaf] .sketch-text-card .sketch-card-textarea:focus-visible { out
   height: 6px;
   display: block;
   flex: none;
-  margin: -1px 0 0;
+  margin: var(--ll-picker-section) 0 var(--ll-picker-inset);
   pointer-events: none;
 }
 
@@ -489,10 +494,10 @@ body[data-looseleaf] .sketch-text-card .sketch-card-textarea:focus-visible { out
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-top: 2px;
   flex-wrap: wrap;
 }
 .sketch-text-card :is(.card-style-bar, .ribbon-bar, .column-tip) { flex: none; }
+.sketch-text-card :is(.column-tip, .ribbon-bar) { margin-top: var(--ll-picker-row); }
 
 .sketch-text-card .column-tip {
   color: #816d57;
